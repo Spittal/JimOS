@@ -1,33 +1,45 @@
 /*
  * The OP-1's panel as the stock TE-BOOT drives it (docs/hardware/display.md):
- * frames of 400 lines of 200 RGB565 pixels, streamed by DMA channel 0
- * through the PPI. The frame is stored rotated: screen column x (0-399, left
- * to right with the panel landscape) is line 399 - x, screen row y (0-199) is
- * the pixel within the line.
+ * frames of RGB565 pixels streamed by DMA channel 0 through the PPI, one
+ * frame at a time. The size depends on the panel variant the guarded panel
+ * driver found (op1_panel.h): 400 x 200 for the default panel, 320 x 156 for
+ * variant A. The frame is stored rotated: screen column x (left to right with
+ * the panel landscape) is line width - 1 - x, screen row y is the pixel
+ * within the line.
  *
  * Streaming only: the panel is powered up and initialised first by the
- * guarded panel driver (op1_panel.h, SAFETY.md S8), which also hands the
- * bus pins to the PPI (jim_op1_panel_frame_pins). op1emu shows PPI frames
- * without that; hardware does not. Emulator only until the emulator gate
- * exists (SAFETY.md S5).
+ * guarded panel driver (SAFETY.md S8), which also puts its frame command and
+ * the bus pins in place before each frame (jim_op1_panel_frame_start).
+ * Emulator only until the emulator gate exists (SAFETY.md S5).
  */
 #ifndef JIM_PLATFORM_OP1_DISPLAY_H
 #define JIM_PLATFORM_OP1_DISPLAY_H
 
 #include <stdint.h>
 
-#define JIM_OP1_DISPLAY_WIDTH 400  /* landscape, as the user sees it */
-#define JIM_OP1_DISPLAY_HEIGHT 200
+#define JIM_OP1_DISPLAY_MAX_PIXELS (400 * 200)
 
 typedef uint16_t jim_rgb565;
 
+typedef struct jim_op1_screen {
+    int width, height; /* landscape, as the user sees it */
+    char script;       /* the panel script that set it up (jim_op1_panel_result.script) */
+} jim_op1_screen;
+
+/* The screen of the panel set up by the script `script` ('D' or 'A'); width 0 for any other. */
+jim_op1_screen jim_op1_display_screen(char script);
+
 /* Pixel (x, y) of the landscape screen inside a rotated frame. */
-static inline jim_rgb565 *jim_op1_display_pixel(jim_rgb565 *frame, int x, int y)
+static inline jim_rgb565 *jim_op1_display_pixel(jim_rgb565 *frame, jim_op1_screen screen, int x, int y)
 {
-    return frame + (JIM_OP1_DISPLAY_WIDTH - 1 - x) * JIM_OP1_DISPLAY_HEIGHT + y;
+    return frame + (screen.width - 1 - x) * screen.height + y;
 }
 
-/* Streams `frame` (400 x 200 pixels, rotated as above) to the panel, over and over. */
-void jim_op1_display_start(const jim_rgb565 *frame);
+/*
+ * Sends `frame` (screen.width lines of screen.height pixels, rotated as above)
+ * to the panel once, and returns when the DMA has finished: the panel keeps
+ * showing it. Returns 0, or 1 if the DMA did not finish within a second.
+ */
+int jim_op1_display_show(const jim_rgb565 *frame, jim_op1_screen screen);
 
 #endif

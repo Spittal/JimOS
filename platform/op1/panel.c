@@ -12,12 +12,13 @@
  * script is waited in full. A run of identical words (the memory clear) has
  * no gap: TE-BOOT wrote those back to back.
  *
- * The script is the 400x200 panel's. TE-BOOT probes the panel first and takes
- * another path for the other variants; their probe answers (from
- * Hundekraft/op1emu's study of R246, reproduced by TE-BOOT in op1emu, E16) are
- * checked at the same points, and the driver stops there if the panel is not
- * the one the script was recorded from. Everything before those points is the
- * same for every variant in TE-BOOT's traces.
+ * One script per panel variant (panel_sequence.def). TE-BOOT probes the panel
+ * and takes another path for each variant; the driver checks the same probe
+ * answers with TE-BOOT's own tests (found by varying the emulated panel's
+ * answers, E17) and, at the probe step that names another variant, continues
+ * in that variant's script if there is one and both scripts are the same up
+ * to that step (tools/check_safety.py checks this too). Otherwise it stops
+ * there: the steps before are the same for every variant in TE-BOOT's traces.
  */
 #include "jim/platform/op1_panel.h"
 
@@ -55,16 +56,21 @@
 #define GAP 8000u
 #define I2C_GAP 40000u /* after an I2C write: TE-BOOT left about 32,000 cycles between its back-to-back ones */
 
-enum op { BUS_PINS, WAIT_MS, CMD, CMD_RUN, WRITE, WRITE_READ, ID, TWI, PPI_PINS };
+enum op {
+    SCRIPT, BUS_PINS, WAIT_MS, CMD, CMD_RUN, WRITE, WRITE_READ, ID, CMD_PARAMS, PARAM, PARAM_RUN, END, TWI,
+    PPI_PINS, FRAME_CMD
+};
+enum { VARIANT_DEFAULT = 'D', VARIANT_A = 'A', VARIANT_B = 'B', VARIANT_C2 = 'C' };
 
 typedef struct step {
     uint8_t op;
-    uint8_t a, b;     /* TWI: device, register */
+    uint8_t a, b;     /* TWI: device, register; SCRIPT: the variant */
     uint16_t word;    /* bus word, or the TWI value */
-    uint32_t count;   /* WAIT_MS: milliseconds; CMD_RUN: words; ID: reads */
+    uint32_t count;   /* WAIT_MS: milliseconds; CMD_RUN, PARAM_RUN: words; ID: reads */
 } step;
 
 static const step script[] = {
+#define JIM_PANEL_SCRIPT(variant, src) { SCRIPT, VARIANT_##variant, 0, 0, 0 },
 #define JIM_PANEL_BUS_PINS(src) { BUS_PINS, 0, 0, 0, 0 },
 #define JIM_PANEL_WAIT_MS(ms, src) { WAIT_MS, 0, 0, 0, ms },
 #define JIM_PANEL_CMD(word, src) { CMD, 0, 0, word, 1 },
@@ -72,10 +78,22 @@ static const step script[] = {
 #define JIM_PANEL_WRITE(word, src) { WRITE, 0, 0, word, 1 },
 #define JIM_PANEL_WRITE_READ(word, src) { WRITE_READ, 0, 0, word, 1 },
 #define JIM_PANEL_ID(word, reads, src) { ID, 0, 0, word, reads },
+#define JIM_PANEL_CMD_PARAMS(word, src) { CMD_PARAMS, 0, 0, word, 1 },
+#define JIM_PANEL_PARAM(word, src) { PARAM, 0, 0, word, 1 },
+#define JIM_PANEL_PARAM_RUN(word, n, src) { PARAM_RUN, 0, 0, word, n },
+#define JIM_PANEL_END(src) { END, 0, 0, 0, 0 },
 #define JIM_PANEL_TWI(device, reg, value, src) { TWI, device, reg, value, 0 },
 #define JIM_PANEL_PPI_PINS(src) { PPI_PINS, 0, 0, 0, 0 },
+#define JIM_PANEL_FRAME_CMD(word, src) { FRAME_CMD, 0, 0, word, 1 },
 #include "panel_sequence.def"
 };
+
+#define STEPS (sizeof script / sizeof script[0])
+#define NONE 0xFFFFFFFFu
+
+/* The played script's FRAME_CMD word, if it has one: sent before each frame. */
+static uint16_t frame_cmd;
+static int has_frame_cmd;
 
 static inline void sync_wait(uint32_t cycles)
 {
@@ -147,6 +165,42 @@ static uint16_t transaction(int rs_high, uint16_t word, uint32_t reads, int rs_h
     return last;
 }
 
+/*
+ * JIM_PANEL_CMD_PARAMS, PARAM, END, in TE-BOOT's order for them (variant A's
+ * trace): the word on PORTF before WR falls, latched as WR rises; RS raised
+ * once after the command; CS kept low until END.
+ */
+static void open_command(uint16_t word)
+{
+    PORTGIO_CLEAR = RS;
+    sync_wait(EDGE);
+    PORTGIO_CLEAR = CS;
+    PORTFIO = word;
+    sync_wait(EDGE);
+    PORTGIO_CLEAR = WR;
+    sync_wait(EDGE);
+    PORTGIO_SET = WR;
+    sync_wait(EDGE);
+    PORTGIO_SET = RS;
+    sync_wait(EDGE);
+}
+
+static void param(uint16_t word)
+{
+    PORTFIO = word;
+    sync_wait(EDGE);
+    PORTGIO_CLEAR = WR;
+    sync_wait(EDGE);
+    PORTGIO_SET = WR;
+    sync_wait(EDGE);
+}
+
+static void end_command(void)
+{
+    PORTGIO_SET = CS;
+    __asm__ volatile("SSYNC;");
+}
+
 /* JIM_PANEL_PPI_PINS: hand the bus to the PPI, PG3 (frame sync) an input; as TE-BOOT, by read-modify-write. */
 static void ppi_pins(void)
 {
@@ -162,24 +216,59 @@ static void ppi_pins(void)
     __asm__ volatile("SSYNC;");
 }
 
-/* Another variant's answer to a probe, or 0: 'B' (SSD1963, 376x188), 'A' (8-bit, 320x156), 'C' (C2, 376x188). */
-static char other_variant(uint16_t probe, const uint16_t *answer, uint32_t count)
+/*
+ * The variant a probe's answer names, or 0: TE-BOOT's own tests (E17), on the
+ * low byte of each read. 'B' (SSD1963, 376x188): reads 2 and 3 after 0x00A1
+ * are 0x57, 0x61. 'A' (8-bit, 320x156): those after 0x0004 are 0xFE, 0x94.
+ * 'C' (C2, 376x188): the read after 0x0F15 is 0xEF. tools/check_safety.py's
+ * PANEL_PROBES names the same steps.
+ */
+static char probe_variant(uint16_t probe, const uint16_t *answer, uint32_t count)
 {
-    static const uint8_t ssd1963[5] = { 0x01, 0x57, 0x61, 0x01, 0xFF };
-    if (probe == 0x00A1 && count == 5) {
-        uint32_t same = 0;
-        for (uint32_t i = 0; i < 5; i++) {
-            same += (answer[i] & 0xFFu) == ssd1963[i];
-        }
-        return same == 5 ? 'B' : 0;
+    if (probe == 0x00A1 && count >= 3) {
+        return (answer[1] & 0xFFu) == 0x57 && (answer[2] & 0xFFu) == 0x61 ? VARIANT_B : 0;
     }
     if (probe == 0x0004 && count >= 3) {
-        return (answer[1] & 0xFFu) == 0xFE && (answer[2] & 0xFFu) == 0x94 ? 'A' : 0;
+        return (answer[1] & 0xFFu) == 0xFE && (answer[2] & 0xFFu) == 0x94 ? VARIANT_A : 0;
     }
     if (probe == 0x0F15 && count == 1) {
-        return (answer[0] & 0xFFu) == 0xEF ? 'C' : 0;
+        return (answer[0] & 0xFFu) == 0xEF ? VARIANT_C2 : 0;
     }
     return 0;
+}
+
+/* The index of the first step of `variant`'s script, or NONE. */
+static uint32_t script_start(char variant)
+{
+    for (uint32_t i = 0; i < STEPS; i++) {
+        if (script[i].op == SCRIPT && script[i].a == (uint8_t)variant) {
+            return i + 1;
+        }
+    }
+    return NONE;
+}
+
+static int same_step(const step *x, const step *y)
+{
+    return x->op == y->op && x->a == y->a && x->b == y->b && x->word == y->word && x->count == y->count;
+}
+
+/*
+ * Where the played script, at index `at` (started at `from`), may continue in
+ * the script starting at `to`: the same position, if the two are the same up
+ * to and including it. NONE otherwise.
+ */
+static uint32_t switch_to(uint32_t from, uint32_t at, uint32_t to)
+{
+    if (to == NONE) {
+        return NONE;
+    }
+    for (uint32_t k = 0; k <= at - from; k++) {
+        if (to + k >= STEPS || script[to + k].op == SCRIPT || !same_step(&script[from + k], &script[to + k])) {
+            return NONE;
+        }
+    }
+    return to + (at - from);
 }
 
 uint32_t jim_op1_panel_init(jim_op1_panel_result *result)
@@ -189,8 +278,15 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result)
     result->steps = 0;
     result->twi_failed = 0;
     result->variant = 0;
-    for (uint32_t i = 0; i < sizeof script / sizeof script[0]; i++) {
+    result->script = VARIANT_DEFAULT;
+    has_frame_cmd = 0;
+    uint32_t from = script_start(VARIANT_DEFAULT);
+    if (from == NONE) {
+        return 1;
+    }
+    for (uint32_t i = from; i < STEPS && script[i].op != SCRIPT; i++) {
         const step *s = &script[i];
+        char named = 0;
         switch (s->op) {
         case BUS_PINS:
             bus_pins();
@@ -214,10 +310,7 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result)
         case WRITE_READ:
             answer[0] = transaction(1, s->word, 1, 0, 0);
             sync_wait(GAP);
-            result->variant = other_variant(s->word, answer, 1);
-            if (result->variant) {
-                return i + 1;
-            }
+            named = probe_variant(s->word, answer, 1);
             break;
         case ID:
             transaction(0, s->word, s->count, 1, answer);
@@ -225,33 +318,85 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result)
                 result->id[ids++] = answer[n];
             }
             sync_wait(GAP);
-            result->variant = other_variant(s->word, answer, s->count);
-            if (result->variant) {
-                return i + 1;
+            named = probe_variant(s->word, answer, s->count);
+            break;
+        case CMD_PARAMS:
+            open_command(s->word);
+            break;
+        case PARAM:
+        case PARAM_RUN:
+            for (uint32_t n = 0; n < s->count; n++) {
+                param(s->word);
             }
+            break;
+        case END:
+            end_command();
+            sync_wait(GAP);
             break;
         case TWI:
             if (jim_op1_twi_write(s->a, s->b, (uint8_t)s->word) != JIM_TWI_OK) {
                 result->twi_failed++;
-                return i + 1;
+                return result->steps + 1;
             }
             sync_wait(I2C_GAP);
             break;
         case PPI_PINS:
             ppi_pins();
             break;
+        case FRAME_CMD:
+            frame_cmd = s->word;
+            has_frame_cmd = 1;
+            break;
         default:
-            return i + 1;
+            return result->steps + 1;
         }
         result->steps++;
+        if (named && named != result->script) {
+            /* Another variant: its script, if it has one and agrees so far; else stop here. */
+            const uint32_t to = result->script == VARIANT_DEFAULT ? switch_to(from, i, script_start(named)) : NONE;
+            if (to == NONE) {
+                result->variant = named;
+                return result->steps;
+            }
+            from = script_start(named);
+            i = to;
+            result->script = named;
+        }
     }
     return 0;
 }
 
-void jim_op1_panel_frame_pins(void)
+void jim_op1_panel_frame_start(void)
 {
+    if (!has_frame_cmd) {
+        PORTGIO_CLEAR = RS;
+        PORTF_FER = 0xFFFFu;
+        PORTG_FER = PORTG_FER | WR;
+        __asm__ volatile("SSYNC;");
+        return;
+    }
+    /* As TE-BOOT before each of variant A's frames: the bus back to GPIO, the command, then to the PPI. */
+    PORTF_FER = 0;
+    PORTFIO_DIR = 0xFFFFu;
+    PORTFIO = 0;
+    PORTG_FER = PORTG_FER & ~BUS;
+    PORTGIO_DIR = PORTGIO_DIR | BUS;
+    PORTGIO_SET = BUS;
+    sync_wait(EDGE);
     PORTGIO_CLEAR = RS;
+    sync_wait(EDGE);
+    PORTGIO_CLEAR = CS;
+    PORTFIO = frame_cmd;
+    sync_wait(EDGE);
+    PORTGIO_CLEAR = WR;
+    sync_wait(EDGE);
+    PORTGIO_SET = WR;
+    sync_wait(EDGE);
+    PORTGIO_SET = RS | CS;
+    sync_wait(EDGE);
+    PORTG_FER = PORTG_FER | CS;
     PORTF_FER = 0xFFFFu;
     PORTG_FER = PORTG_FER | WR;
+    PORTGIO_CLEAR = FS;
     __asm__ volatile("SSYNC;");
 }

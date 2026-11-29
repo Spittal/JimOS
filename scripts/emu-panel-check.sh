@@ -9,9 +9,11 @@
 # 2. The image booted the real way (scripts/emu-e6.sh --boot-rom: ADI's boot ROM,
 #    TE-BOOT's INIT, the image from NAND block 4) with the same traces.
 # 3. tools/panel_script.py compare. Exit 0 only if they agree.
-# 4. The same for the other panel variants (op1emu patch 0006, OP1EMU_PANEL=a|b|c2):
-#    the script is the 400x200 panel's, so the image must stop where TE-BOOT takes
-#    that variant's path, having sent only what TE-BOOT sends it (prefix).
+# 4. The same for the other panel variants (op1emu patch 0006, OP1EMU_PANEL=a|b|c2).
+#    Variant A has its own script: the image must send exactly TE-BOOT's traffic
+#    for it, then only TE-BOOT's per-frame command. B and C2 have none: the image
+#    must stop where TE-BOOT takes their path, having sent only what TE-BOOT
+#    sends them (prefix), and then send no frame.
 #
 # Emulator only: NAND images are local files opened read-only.
 set -euo pipefail
@@ -57,7 +59,9 @@ for variant in a b c2; do
   reference "$REF-$variant" "$variant"
   RUN="$(image_run "$variant")"
   echo "panel $variant, image run: ${RUN#"$ROOT"/}"
-  python3 -I "$ROOT/tools/panel_script.py" prefix "$REF-$variant/pins.trace" "$REF-$variant/twi.trace" \
+  check=prefix
+  [[ "$variant" == a ]] && check=compare
+  python3 -I "$ROOT/tools/panel_script.py" "$check" "$REF-$variant/pins.trace" "$REF-$variant/twi.trace" \
     "$RUN/pins.trace" "$RUN/twi.trace" || status=1
 done
 exit $status

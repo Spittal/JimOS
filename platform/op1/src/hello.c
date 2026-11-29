@@ -2,9 +2,10 @@
  * jimos-emu-hello: the first JimOS image (experiment E14). EMULATOR ONLY
  * until the emulator gate exists (SAFETY.md S5): never flash it.
  *
- * Powers up and initialises the panel as TE-BOOT does (op1_panel.h, M2.1),
- * draws colour bars and "JIMOS", starts the display, then renders the sub
- * engine's chords scenario through the runner and shows the output hash
+ * Powers up and initialises the panel as TE-BOOT does (op1_panel.h, M2.1);
+ * if the panel script stopped, sends no frame and stops. Otherwise draws
+ * colour bars and "JIMOS" at the panel's size, shows them, then renders the
+ * sub engine's chords scenario through the runner and shows the output hash
  * (it must equal tests/test_engine_sub.c's GOLDEN_CHORDS) and the cycles it
  * took per 32-frame block.
  */
@@ -17,11 +18,10 @@
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
 
-#define W JIM_OP1_DISPLAY_WIDTH
-#define H JIM_OP1_DISPLAY_HEIGHT
 #define BLOCK 32u
 
-static jim_rgb565 frame[W * H] __attribute__((section(".sdram"), aligned(32)));
+static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".sdram"), aligned(32)));
+static jim_op1_screen screen;
 static uint64_t state[2048 / 8];
 
 /* 5x7 glyphs, one byte per row, bit 4 the leftmost column. */
@@ -43,7 +43,7 @@ static void fill(int x0, int y0, int x1, int y1, jim_rgb565 colour)
 {
     for (int x = x0; x < x1; x++) {
         for (int y = y0; y < y1; y++) {
-            *jim_op1_display_pixel(frame, x, y) = colour;
+            *jim_op1_display_pixel(frame, screen, x, y) = colour;
         }
     }
 }
@@ -98,30 +98,34 @@ static inline uint32_t cycles(void)
 int main(void)
 {
     static const jim_rgb565 bars[8] = { 0xFFFF, 0xFFE0, 0x07FF, 0x07E0, 0xF81F, 0xF800, 0x001F, 0x0000 };
+    static jim_op1_panel_result panel;
+    if (jim_op1_panel_init(&panel) != 0) {
+        return 2; /* the panel is not set up: no frame may be sent to it (SAFETY.md S8) */
+    }
+    screen = jim_op1_display_screen(panel.script);
+    const int W = screen.width, H = screen.height;
+    const int row2 = H * 2 / 5, row3 = H * 14 / 25, bars_top = H * 3 / 4;
+    if (W == 0) {
+        return 2;
+    }
     fill(0, 0, W, H, 0x0000);
     for (int i = 0; i < 8; i++) {
-        fill(i * W / 8, 150, (i + 1) * W / 8, H, bars[i]);
+        fill(i * W / 8, bars_top, (i + 1) * W / 8, H, bars[i]);
     }
     fill(0, 0, W, 2, 0xFFFF);
-    fill(0, 0, 2, 150, 0xFFFF);
-    fill(W - 2, 0, W, 150, 0xFFFF);
+    fill(0, 0, 2, bars_top, 0xFFFF);
+    fill(W - 2, 0, W, bars_top, 0xFFFF);
     text(20, 16, 6, "JIMOS", 0xFFFF);
-    static jim_op1_panel_result panel;
-    const uint32_t failed = jim_op1_panel_init(&panel);
-    if (failed) {
-        char step[12];
-        decimal(step, failed);
-        text(20, 112, 3, step, 0xF800); /* red: the script step that failed */
-    }
-    jim_op1_panel_frame_pins();
-    jim_op1_display_start(frame);
+    text(W - 20 - 6 * 3, 16, 3, panel.script == 'A' ? "A" : "D", 0x07FF); /* the panel script played */
+    jim_op1_display_show(frame, screen);
 
     /* The sub engine, the same render as tests/test_engine_sub.c's golden. */
     jim_runner runner;
     const jim_scenario *scenario = &jim_scenario_chords;
     if (jim_runner_init(&runner, &jim_engine_sub, state, sizeof state, BLOCK, scenario->events,
                         scenario->event_count) != JIM_RUNNER_OK) {
-        text(20, 80, 3, "E", 0xF800);
+        text(20, row2, 3, "E", 0xF800);
+        jim_op1_display_show(frame, screen);
         return 1;
     }
     q31 left[BLOCK], right[BLOCK];
@@ -143,8 +147,9 @@ int main(void)
     }
     char line[12];
     hex(line, hash);
-    text(20, 80, 3, line, hash == 0x327F3EA7u ? 0x07E0 : 0xF800); /* green: the golden hash */
+    text(20, row2, 3, line, hash == 0x327F3EA7u ? 0x07E0 : 0xF800); /* green: the golden hash */
     decimal(line, spent / blocks);
-    text(20, 112, 3, line, 0x07FF);
+    text(20, row3, 3, line, 0x07FF);
+    jim_op1_display_show(frame, screen);
     return 0;
 }
