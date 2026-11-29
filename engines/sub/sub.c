@@ -34,6 +34,10 @@
 #ifndef JIM_SUB_MONO
 #define JIM_SUB_MONO 0
 #endif
+/* JIM_SUB_BLEP4: 4-point polyBLEP oscillators (E13) instead of 2-point. */
+#ifndef JIM_SUB_BLEP4
+#define JIM_SUB_BLEP4 0
+#endif
 #ifndef JIM_SUB_DESCRIPTOR
 #define JIM_SUB_DESCRIPTOR jim_engine_sub
 #endif
@@ -289,14 +293,26 @@ static void render_voice(voice *v, q31 *restrict left, q31 *restrict right, uint
         const jim_blep_norm n1 = v->norm1, n2 = v->norm2;
         uint32_t width = v->width;
         const uint32_t width_step = v->width_step;
-        for (uint32_t n = 0; n < frames; n++) {
-            q31 saw = jim_blep_saw(p1, inc1, n1);
-            q31 pulse = (jim_blep_saw(p2, inc2, n2) >> 1) - (jim_blep_saw(p2 + width, inc2, n2) >> 1);
-            buffer[n] = (saw >> 2) + (pulse >> 2); /* +-0.5: headroom for resonance */
-            p1 += inc1;
-            p2 += inc2;
-            width += width_step;
+#define OSC_LOOP(SAW)                                                                         \
+    for (uint32_t n = 0; n < frames; n++) {                                                  \
+        q31 saw = SAW(p1, inc1, n1);                                                         \
+        q31 pulse = (SAW(p2, inc2, n2) >> 1) - (SAW(p2 + width, inc2, n2) >> 1);             \
+        buffer[n] = (saw >> 2) + (pulse >> 2); /* +-0.5: headroom for resonance */           \
+        p1 += inc1;                                                                          \
+        p2 += inc2;                                                                          \
+        width += width_step;                                                                 \
+    }
+#if JIM_SUB_BLEP4
+        /* Fundamentals above 11 kHz (fewer than four samples a cycle) keep the 2-point form. */
+        if (inc1 < JIM_BLEP4_MAX_INCREMENT && inc2 < JIM_BLEP4_MAX_INCREMENT) {
+            OSC_LOOP(jim_blep4_saw)
+        } else {
+            OSC_LOOP(jim_blep_saw)
         }
+#else
+        OSC_LOOP(jim_blep_saw)
+#endif
+#undef OSC_LOOP
         v->phase1 = p1;
         v->phase2 = p2;
         v->width = width;
@@ -373,8 +389,8 @@ static void render(void *state, q31 *left, q31 *right, uint32_t frames)
 
 const jim_engine JIM_SUB_DESCRIPTOR = {
     .abi_version = JIM_ENGINE_ABI_VERSION,
-    .id = JIM_SUB_MONO ? "org.jimos.sub-mono" : "org.jimos.sub",
-    .name = JIM_SUB_MONO ? "sub (mono)" : "sub",
+    .id = JIM_SUB_MONO ? "org.jimos.sub-mono" : JIM_SUB_BLEP4 ? "org.jimos.sub-blep4" : "org.jimos.sub",
+    .name = JIM_SUB_MONO ? "sub (mono)" : JIM_SUB_BLEP4 ? "sub (blep4)" : "sub",
     .state_size = sizeof(sub_state),
     .state_align = _Alignof(sub_state),
     .params = {

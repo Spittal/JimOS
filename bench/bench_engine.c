@@ -106,6 +106,8 @@ int main(void)
         { &jim_engine_sub, &jim_scenario_stress16, 16 },
         { &jim_engine_sub_mono, &jim_scenario_stress16, 16 },
         { &jim_engine_sub, &jim_scenario_high16, 16 },
+        { &jim_engine_sub_blep4, &jim_scenario_stress16, 16 },
+        { &jim_engine_sub_blep4, &jim_scenario_high16, 16 },
     };
     jim_sim_puts("cycles/sample/voice; budget/block ");
     jim_sim_put_u32(BUDGET_PER_BLOCK);

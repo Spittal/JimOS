@@ -9,6 +9,7 @@
  *                              apparent scheme (op1-sdk: voices at 88.2 kHz,
  *                              decimation removes 22-44 kHz)
  *       <prefix>-blep2x.wav    polyBLEP at 88.2 kHz, decimated
+ *       <prefix>-blep4fx.wav   the same in fixed point (jim_blep4_saw, E13)
  *       <prefix>-blep4.wav     4-point polyBLEP (integrated cubic B-spline) at
  *                              44.1 kHz, in floating point: a quality reference
  *                              for deciding whether a fixed-point version is worth it
@@ -85,6 +86,9 @@ static q31 saw(int blep, jim_phase phase, uint32_t increment, jim_blep_norm norm
         double out = naive + blep4_correction(t);
         return (q31)(out * 2147483647.0);
     }
+    if (blep == 3) {
+        return jim_blep4_saw(phase, increment, norm);
+    }
     return blep ? jim_blep_saw(phase, increment, norm) : (q31)(phase ^ 0x80000000u);
 }
 
@@ -133,6 +137,7 @@ int main(int argc, char **argv)
     uint8_t note = (uint8_t)atoi(argv[1]);
     static const struct { const char *suffix; int blep, oversample; } kinds[] = {
         { "naive", 0, 1 }, { "blep", 1, 1 }, { "naive2x", 0, 2 }, { "blep2x", 1, 2 }, { "blep4", 2, 1 },
+        { "blep4fx", 3, 1 },
     };
     int failed = 0;
     for (unsigned i = 0; i < sizeof kinds / sizeof kinds[0]; i++) {

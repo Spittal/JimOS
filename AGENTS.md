@@ -19,7 +19,7 @@ this, stop and ask the user.
 scripts/check.sh            # safety + layering + tables + host build + tests (run before finishing)
 scripts/check.sh --device   # also Blackfin build, simulator tests, cycle benchmark
 cmake --preset host && cmake --build --preset host && ctest --preset host
-./build/host/platform/host/jimos-render chords out.wav sub   # engine: sine (default) or sub
+./build/host/platform/host/jimos-render chords out.wav sub   # engine: sine (default), sub, sub-blep4
 python3 -I tools/audio_stats.py out.wav                     # levels, clipping, DC, stereo, brightness
 ./build/host/platform/host/jimos-osc-probe 84 /tmp/saw      # bare oscillators, then audio_stats.py --tone
 scripts/emu-teboot.sh       # TE-BOOT in op1emu with I2C trace (needs local/stock)

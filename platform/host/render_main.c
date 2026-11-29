@@ -30,15 +30,17 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    static const jim_engine *const engines[] = { &jim_engine_sine, &jim_engine_sub };
+    static const struct { const char *name; const jim_engine *engine; } engines[] = {
+        { "sine", &jim_engine_sine }, { "sub", &jim_engine_sub }, { "sub-blep4", &jim_engine_sub_blep4 },
+    };
     const jim_engine *engine = NULL;
     for (size_t i = 0; i < sizeof engines / sizeof engines[0]; i++) {
-        if (strcmp(engines[i]->name, engine_name) == 0) {
-            engine = engines[i];
+        if (strcmp(engines[i].name, engine_name) == 0) {
+            engine = engines[i].engine;
         }
     }
     if (!engine) {
-        fprintf(stderr, "unknown engine '%s' (try: sine, sub)\n", engine_name);
+        fprintf(stderr, "unknown engine '%s' (try: sine, sub, sub-blep4)\n", engine_name);
         return 2;
     }
     void *state = aligned_alloc(engine->state_align < sizeof(void *) ? sizeof(void *) : engine->state_align,

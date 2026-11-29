@@ -12,16 +12,18 @@
  *   sample = (sine * gain in Q31) >> shift       q15_mul_q31, then shift
  *   acc   += sample
  * using jim_sine_packed (a in the high half, d in the low half, one load):
- *   d * f       R5 = R4.L * R6.L (M, IS)   mixed mode: R4.L signed, R6.L unsigned
- *   round, + a  R5 = R5 + R7 (NS); R5.L = R5.H + R4.H (NS)
+ *   d * f       R5 = R4.L * R5.L (M, IS)   mixed mode: R4.L signed, R5.L unsigned
+ *   round, + a  R5 = R5 + R6 (NS); R5.L = R5.H + R4.H (NS)
  *               (the sum is a sine value, so the 16-bit add never wraps)
  *
  * Software pipelined: sample n+1's table address is formed while sample n
  * finishes, and sample n's result is stored in parallel with sample n+1's
- * phase step. That gives the address register some slack before its load
- * (on hardware a data-to-pointer register move stalls a load that uses it
- * straight away; the simulator does not model this). 11 instructions per
- * sample; three callee-saved registers.
+ * phase step. 11 instructions per sample; four callee-saved registers.
+ *
+ * Scheduled for the hardware's pipeline, which the simulator does not model
+ * (E12): the next index is moved into P1 three instructions before P1's
+ * address arithmetic, that arithmetic sits two instructions before the load,
+ * and the first multiply's result is not used by the next instruction.
  *
  * Calling convention (GCC bfin): R0-R2 first three arguments, the rest at
  * [SP + 12] onwards; R4-R7 and P3-P5 are callee-saved; I, B, M and loop
@@ -39,9 +41,10 @@ _jim_sine_mix_block_bfin:
 	[--SP] = R4;
 	[--SP] = R5;
 	[--SP] = R6;
-	/* Three registers pushed: the stack arguments are now 12 bytes further. */
-	R5 = [SP + 12 + 12];		/* gain */
-	R6 = [SP + 12 + 16];		/* shift */
+	[--SP] = R7;
+	/* Four registers pushed: the stack arguments are now 16 bytes further. */
+	R5 = [SP + 16 + 12];		/* gain */
+	R6 = [SP + 16 + 16];		/* shift */
 	R6 = -R6;
 	R3 = R1;			/* R3: phase */
 	R1 = PACK(R5.L, R6.L);		/* R1.H: gain, R1.L: -shift */
@@ -80,18 +83,19 @@ _jim_sine_mix_block_bfin:
 	R5 = R3 >> 7 || R4 = [P1] || NOP;
 	R3 = R3 + R2 (NS) || [P0++] = R0 || NOP;
 	R5 = R4.L * R5.L (M, IS) || R0 = [I0++] || NOP;
+	R7 = R3 >> 23;			/* next index, early: */
+	P1 = R7;			/* 3 instructions before P1's arithmetic */
 	R5 = R5 + R6 (NS);
 	R5.L = R5.H + R4.H (NS);
-	R4 = R3 >> 23;
-	P1 = R4;
 	R5 = R5.L * R1.H;
+	P1 = P2 + (P1 << 2);		/* 2 instructions before the load */
 	R5 = ASHIFT R5 BY R1.L;
-	P1 = P2 + (P1 << 2);
 .Lend:
 	R0 = R0 + R5 (NS);
 .Ldone:
 	[P0++] = R0;			/* the last sample */
 	R0 = R3;			/* phase + frames * increment */
+	R7 = [SP++];
 	R6 = [SP++];
 	R5 = [SP++];
 	R4 = [SP++];

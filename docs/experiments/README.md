@@ -16,6 +16,8 @@ Results that change a decision link to the ADR or plan they affected.
 | E9 | What does a real subtractive voice cost, in stereo, and how many fit? | 151.7 cycles/sample/voice stereo, 136.0 mono; 29 voices in 50% (simulator) |
 | E10 | What does drawing the screen cost? | Full 320x160 redraw ≈ 459K cycles: 3.4% CPU at 30 fps (simulator, L1 tiles) |
 | E11 | Hardware versus simulator cycles (M1.6) | Warm: compiled engine code within 1% of the simulator (16 sub voices 77,674 vs 77,625); hand-written sine kernel 1.18x; cold cache inside TE +7-9K cycles a block |
+| E12 | Why does the sine kernel run 18% over on the device? | prepared: three schedules of the same kernel, waiting for the device run |
+| E13 | 4-point polyBLEP in fixed point | matches the float reference; aliasing -62.5 to -66.7 dB below 10 kHz (2-point: -48.8 to -53.7); +6.5% voice cost (+18.6% on high notes); top harmonics 1.4-6 dB duller than 2-point |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -402,6 +404,95 @@ Device divided by simulator (second, warm):
 **Not measured:** display DMA contention against L1-resident audio code (no
 L1 code in a plugin), and the case without TE's load. Next: reschedule the
 sine kernel and measure again on the device, to test the stall explanation.
+
+## E12: The sine kernel's 18% on the device (prepared 2026-11-28)
+
+**Question.** E11 measured the hand-written sine mix kernel 18% over its
+simulator count, while compiled code matched within 1%. Is it the pipeline
+hazard in its loop (the table index moved from a data register into P1, then
+used by P1's address arithmetic two instructions later and by the load after
+that), or something else (multiply results used straight away)?
+
+**Method.** Three schedules of the same 11-instruction loop, bit-identical
+output (simulator: same hash), timed alone on 256 frames on the device by
+the measurement plugin (page 6, "kernels"):
+
+| Kernel | Move into P1 → P1 arithmetic | P1 arithmetic → load | First multiply → its use | Simulator, 256 frames |
+|---|---|---|---|---|
+| `k0` (E7 schedule) | 2 instructions between | 1 | 0 | 2,883 |
+| `k1` | 4 | 2 | 0 | 2,886 |
+| `mix` (now the library's) | 3 | 2 | 2 | 2,888 |
+| `mul` (block multiply, for comparison) | none in the loop | | 0 | 1,588 |
+
+The library kernel now uses the `mix` schedule. It needs a fourth saved
+register (2 instructions a call: sine engine sustain 7,370 → 7,402 cycles a
+block in the simulator); the golden hash is unchanged.
+
+**Result.** Waiting for the device run. If `k1` or `mix` recovers most of
+the 18%, the hazard explanation holds and the rule for assembly kernels is:
+no data-to-pointer move within N instructions of the pointer's use, N from
+this measurement.
+
+## E13: 4-point polyBLEP in fixed point (2026-11-28)
+
+**Question.** E8's float reference showed the 4-point form matching 2x
+oversampling below 10 kHz. What does it cost in fixed point, and how much
+does it dull the top harmonics?
+
+**Method.** `jim_blep4_saw` (`jim/dsp/osc_blep.h`): x = distance / increment
+in Q15 from the 2-point form's reciprocal, the integrated cubic B-spline
+`h(x)` in Q30 from 16x16 products (`1/2 - 2x/3 + x^3/3 - x^4/8` below one
+sample, `(2-x)^4/24` from one to two), correction `±2h` in Q31. Fundamentals
+under 11,025 Hz (four samples a cycle); the engine falls back to 2-point
+above. Tests: exact naive output two or more samples from the step, a 64-bit
+reference at 40,000 random pitches and phases within 2^19, largest jump 1.2
+full scale (2-point 1.5). The probe (`jimos-osc-probe`, now with
+`blep4fx`) and `audio_stats.py --tone`, which now also prints each
+harmonic's level against an ideal saw's 1/k.
+
+**Aliasing** (non-harmonic energy, dB re fundamental, < 5 / 10 / 20 kHz):
+
+| Note | 2-point | **4-point fixed** | 4-point float | 2-point at 2x |
+|---|---|---|---|---|
+| C5 | −64.9 / −53.7 / −35.5 | **−66.7 / −66.3 / −47.5** | same | −66.6 / −65.5 / −56.2 |
+| C6 | −61.7 / −50.1 / −32.9 | **−62.8 / −62.5 / −45.1** | same | −62.8 / −61.8 / −53.4 |
+| C7 | −61.9 / −48.8 / −29.1 | **−68.2 / −66.7 / −41.0** | same | −67.7 / −64.3 / −50.3 |
+
+**Brightness** (harmonic level against an ideal saw, dB, C5; C6 and C7
+within 0.5 dB up to 15 kHz):
+
+| | ~5 kHz | ~10 kHz | ~15 kHz | ~20 kHz |
+|---|---|---|---|---|
+| 2-point | −0.4 | −1.5 | −3.5 | −6.3 |
+| **4-point** | **−0.8** | **−2.9** | **−7.0** | **−12.5** |
+| 2-point at 2x | −0.1 | −0.4 | −0.9 | −1.5 |
+
+**Cost** (`sub (blep4)`, the same engine built with `JIM_SUB_BLEP4`;
+simulator, which E11 showed within 1% of the device for compiled code):
+
+| Scenario | 2-point | 4-point | Change |
+|---|---|---|---|
+| stress16 (16 voices, mid range) | 151.7 | 161.6 | +9.9 (+6.5%) |
+| high16 (C6 to D#7) | 157.6 | 186.9 | +29.3 (+18.6%) |
+
+Golden hash of the variant `0xbfc08a9e`, identical on host and simulator,
+block-size invariant.
+
+**Findings.**
+- The fixed-point form is indistinguishable from the float reference (to
+  0.1 dB in every figure). It meets −60 dB to 10 kHz at every note tested;
+  2-point misses it above about 5 kHz.
+- It costs 6.5% of a voice in the middle of the range and 18.6% on high
+  notes, where cycles are short and four of every few samples need the
+  correction. 16 voices stay under 33% of the CPU.
+- The price is brightness: the B-spline acts like a gentle fixed low-pass,
+  1.4 dB duller than 2-point at 10 kHz and 6 dB at 20 kHz. It is the same at
+  every pitch, so a fixed high-shelf after the mix could restore much of it
+  (not built). With the voice's low-pass filter closed below about 8 kHz it
+  makes no audible difference.
+- Not decided here: which form the sub engine uses. That is a sound choice
+  (cleaner highs against a slightly darker open filter); both are built,
+  `jimos-render chords out.wav sub-blep4` renders the 4-point one.
 
 ## E6 (planned): Does TE-BOOT accept a plaintext application?
 

@@ -91,11 +91,112 @@ static void test_matches_reference(void)
     }
 }
 
+/* ---- 4-point form ---- */
+
+/* Two or more increments from the step, the 4-point saw is the naive saw exactly. */
+static void test_blep4_naive_away_from_step(void)
+{
+    uint32_t seed = 3;
+    for (int i = 0; i < 5000; i++) {
+        uint32_t increment = (lcg(&seed) >> 3) | (1u << 14); /* below 2^29 */
+        jim_blep_norm norm = jim_blep_norm_for(increment);
+        jim_phase phase = lcg(&seed);
+        uint32_t distance = (int32_t)phase < 0 ? (uint32_t)-(int32_t)phase : phase;
+        if (distance >= 2u * increment && jim_blep4_saw(phase, increment, norm) != (q31)(phase ^ 0x80000000u)) {
+            CHECK(0);
+            return;
+        }
+    }
+}
+
+/*
+ * 64-bit reference with x = distance / increment in Q30:
+ *     h = 1/2 - 2x/3 + x^3/3 - x^4/8   (x < 1),   (2 - x)^4 / 24   (1 <= x < 2)
+ * in Q60, and the saw is naive + sign * 2h.
+ */
+static int64_t reference_saw4(jim_phase phase, uint32_t increment)
+{
+    int64_t d = (int32_t)phase;
+    int64_t distance = d < 0 ? -d : d;
+    int64_t naive = (int32_t)(phase ^ 0x80000000u);
+    if (distance >= 2 * (int64_t)increment) {
+        return naive;
+    }
+    int64_t x = (distance << 30) / increment; /* Q30, < 2^31 */
+    int64_t h;
+    if (x >= (1LL << 30)) {
+        int64_t v = (1LL << 31) - x;
+        int64_t v2 = (v * v) >> 30;
+        h = v2 * v2 / 24;
+    } else {
+        int64_t x2 = (x * x) >> 30;
+        h = (1LL << 59) - ((x << 31) / 3) + ((x2 * x) / 3) - ((x2 * x2) >> 3);
+    }
+    int64_t correction = h >> 28; /* Q60 -> 2h in Q31 */
+    return naive + (d >= 0 ? correction : -correction);
+}
+
+/*
+ * Every pitch up to JIM_BLEP4_MAX_INCREMENT, within two samples of the step:
+ * the fixed-point result matches the reference to within its Q15 resolution
+ * of x (about 2^18 at most, from the reciprocal and the shifts).
+ */
+static void test_blep4_matches_reference(void)
+{
+    uint32_t seed = 4;
+    int64_t worst = 0;
+    for (int i = 0; i < 40000; i++) {
+        uint32_t increment = (lcg(&seed) % (JIM_BLEP4_MAX_INCREMENT - (1u << 14))) + (1u << 14);
+        jim_blep_norm norm = jim_blep_norm_for(increment);
+        jim_phase phase = (lcg(&seed) % (4u * increment)) - 2u * increment;
+        int64_t error = jim_blep4_saw(phase, increment, norm) - reference_saw4(phase, increment);
+        /* The exact value can be 0 or -1 right at the step: compare modulo 2^32 like the saw's sum. */
+        error = (int64_t)(int32_t)(uint32_t)error;
+        error = error < 0 ? -error : error;
+        worst = error > worst ? error : worst;
+    }
+    if (worst > (1 << 19)) {
+        test_print("     worst error ");
+        test_print_hex((uint32_t)worst);
+        test_print("\n");
+    }
+    CHECK(worst <= (1 << 19));
+}
+
+/*
+ * The step is spread over four samples. The largest jump between neighbours
+ * is twice the integral of the cubic B-spline over one sample centred on its
+ * peak, 2 * 0.599 = 1.198 full-scale units (2-point: 1.5, naive: 2).
+ */
+static void test_blep4_step_is_smoothed(void)
+{
+    for (uint8_t note = 24; note <= 120; note += 12) {
+        uint32_t increment = jim_note_to_increment(note);
+        jim_blep_norm norm = jim_blep_norm_for(increment);
+        jim_phase phase = 0x80000000u + 12345u;
+        int64_t worst_jump = 0;
+        q31 previous = jim_blep4_saw(phase, increment, norm);
+        for (uint32_t n = 0; n < 3u * (0xFFFFFFFFu / increment); n++) {
+            phase += increment;
+            q31 out = jim_blep4_saw(phase, increment, norm);
+            int64_t jump = (int64_t)previous - out;
+            worst_jump = jump > worst_jump ? jump : worst_jump;
+            previous = out;
+        }
+        CHECK(worst_jump <= 0x9A000000LL + 2 * (int64_t)increment + (1 << 19));
+        /* Still a step, not smeared away (the ramp rises by the increment each sample meanwhile). */
+        CHECK(worst_jump > 0x80000000LL - 2 * (int64_t)increment);
+    }
+}
+
 int main(void)
 {
     test_print("test_osc_blep\n");
     RUN(test_naive_away_from_step);
     RUN(test_step_is_smoothed);
     RUN(test_matches_reference);
+    RUN(test_blep4_naive_away_from_step);
+    RUN(test_blep4_matches_reference);
+    RUN(test_blep4_step_is_smoothed);
     return test_summary();
 }

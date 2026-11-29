@@ -16,6 +16,11 @@
  * mean and the smallest single block are kept, which filters out the
  * interrupts that land inside a timed block on the device.
  *
+ * After the engines, single kernels (E12): each version of the sine mix
+ * kernel and the block multiply, timed alone on JIM_MEASURE_KERNEL_FRAMES
+ * frames, best of JIM_MEASURE_KERNEL_REPS calls; the sine versions must
+ * produce identical output.
+ *
  * The caller places the struct (on the device: L1 data memory, where the
  * simulator's flat timing is closest to the truth) and calls step once per
  * audio block until it returns 1.
@@ -31,6 +36,9 @@
 #define JIM_MEASURE_RUNS 4u
 #define JIM_MEASURE_CASES 5u
 #define JIM_MEASURE_STATE_BYTES 2048u
+#define JIM_MEASURE_KERNELS 4u
+#define JIM_MEASURE_KERNEL_FRAMES 256u
+#define JIM_MEASURE_KERNEL_REPS 8u
 
 typedef struct jim_measure_phase {
     uint32_t blocks;
@@ -63,7 +71,14 @@ typedef struct jim_measure {
     uint32_t overhead;             /* smallest empty timed interval */
     uint32_t error;                /* non-zero: setup failed (case index + 1) */
     jim_measure_result results[JIM_MEASURE_CASES];
+    /* Kernels: k0, k1 (bench/sine_mix_variants.S), the library's sine mix, the block multiply. */
+    q31 kernel_buffer[JIM_MEASURE_KERNEL_FRAMES];
+    uint32_t kernel_index, kernel_rep;
+    uint32_t kernel_min[JIM_MEASURE_KERNELS];
+    uint32_t kernel_hash[JIM_MEASURE_KERNELS];
 } jim_measure;
+
+extern const char *const jim_measure_kernel_names[JIM_MEASURE_KERNELS];
 
 /* Sets up the first case. Returns 0, or non-zero if an engine refused. */
 uint32_t jim_measure_init(jim_measure *m);
@@ -71,7 +86,7 @@ uint32_t jim_measure_init(jim_measure *m);
 /* One timed block pair. Returns 1 once every case and run is done. */
 int jim_measure_step(jim_measure *m);
 
-/* Cases finished so far (results[0..n-1] are final). */
+/* Cases finished so far (results[0..n-1] are final); kernels count as one more. */
 uint32_t jim_measure_done(const jim_measure *m);
 
 #endif

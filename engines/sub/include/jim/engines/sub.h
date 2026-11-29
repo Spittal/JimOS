@@ -8,5 +8,7 @@ extern const jim_engine jim_engine_sub;
 
 /* The same engine without the stereo spread; built only for the benchmark. */
 extern const jim_engine jim_engine_sub_mono;
+/* The same with 4-point polyBLEP oscillators (E13), for comparison. */
+extern const jim_engine jim_engine_sub_blep4;
 
 #endif

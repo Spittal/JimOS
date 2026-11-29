@@ -107,6 +107,17 @@ def tone(path: str, f0: float, start_s: float) -> None:
     worst = max((spec[k], k) for k in range(4, top) if not harmonic[k])
     print("  non-harmonic energy, dB re fundamental: " + "   ".join(cells))
     print(f"  worst single non-harmonic bin: {db(worst[0] / fundamental):6.1f} dB at {worst[1] * bin_hz:.0f} Hz")
+    # Sawtooth droop: an ideal saw's harmonic k has 1/k of the fundamental's amplitude,
+    # so k^2 * power(k) / power(1) is 0 dB; band-limiting pulls the top harmonics below that.
+    cells = []
+    for target in (5000, 10000, 15000, 20000):
+        k = max(1, round(target / f0))
+        if k * f0 >= rate / 2:
+            continue
+        centre = round(k * f0 / bin_hz)
+        power = sum(spec[j] for j in range(centre - 3, centre + 4))
+        cells.append(f"{k * f0 / 1000:.1f}k {db(power * k * k / fundamental):+5.1f}")
+    print("  saw harmonic level re 1/k, dB: " + "   ".join(cells))
 
 
 def main(argv: list[str]) -> int:
