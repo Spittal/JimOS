@@ -91,7 +91,7 @@ The power chip sets regulator voltages. The speaker amplifier, the OLED supply a
 I/O expander outputs can switch power rails. A wrong value can damage hardware.
 
 - The I²C controller (`0xFFC01400`–`0xFFC014FF`) may be touched only by the guarded
-  driver, `platform/op1/twi.c` (not yet written).
+  driver, `platform/op1/twi.c`.
 - That driver may only write `(device, register, value)` triples listed in
   [`platform/op1/twi_allowlist.def`](platform/op1/twi_allowlist.def). Every entry
   carries its provenance: the exact observation that TE's own firmware wrote it.
@@ -146,16 +146,29 @@ The OLED panel's controller has registers that look like its own power supply
   and `0xFFC01500`–`0xFFC0154F`) and the pin function and multiplexing
   registers (`0xFFC03200`–`0xFFC032FF`) may be touched only by files listed in
   `PANEL_DRIVER_FILES` in `tools/check_safety.py`: the guarded panel driver,
-  `platform/op1/panel.c` (not yet written).
-- That driver may only send the steps listed in
+  `platform/op1/panel.c`.
+- That driver may only play the bus script in
   [`platform/op1/panel_sequence.def`](platform/op1/panel_sequence.def), in
-  their order, each with its provenance: the exact observation that TE's own
-  firmware sent it. Ordered because the power-up is staged.
+  its order: every word TE-BOOT put on the panel's bus, every read, every
+  pause, the pin set-up and the hand-over to the PPI, generated from a
+  pin-level trace of TE-BOOT (`tools/panel_script.py`), each step with its
+  provenance. It replays traffic, not an interpretation of it, and never
+  waits less than TE-BOOT did: the power-up is staged.
+- It preserves every pin it does not drive (PG14 is set by TE-BOOT's INIT
+  before an application runs).
+- A script is one panel variant's. TE-BOOT probes the panel and takes another
+  path for another variant; the driver checks the same probe answers and stops
+  there if the panel is not the script's (having sent only what TE-BOOT sends
+  every variant up to that point). Before a hardware run, the unit's panel
+  variant is confirmed to be the script's.
 - Streaming pixels through the PPI and its DMA channel is not covered: it
   writes no controller register.
-- **Enforced by:** `tools/check_safety.py` (source scan, and every sequence step
-  must be well formed and have a non-empty source); review of the driver,
-  once written.
+- **Enforced by:** `tools/check_safety.py` (source scan; every step well
+  formed, with a `P<n>` source, no bus traffic before the pin set-up, no pause
+  over a second, every I²C step in the S4 allowlist);
+  `scripts/emu-panel-check.sh` (the driver's traffic on both buses equals
+  TE-BOOT's for the script's panel, and stops where TE-BOOT's path for each
+  other variant begins); review of the driver.
 
 ### S7. The first-flash checklist (human)
 

@@ -50,9 +50,14 @@ OTP_NAMES = re.compile(r"\b(OTP_[A-Z0-9_]+|bfrom_Otp\w*)\b")
 NFC_NAMES = re.compile(r"\bNFC_[A-Z0-9_]+\b")
 TWI_NAMES = re.compile(r"\bTWI_[A-Z0-9_]+\b")
 PANEL_NAMES = re.compile(r"\b(PORT[FG][A-Z0-9_]*|PORT_MUX|PORT[FGH]_(FER|MUX|HYSTERESIS|DRIVE|SLEW))\b")
-PANEL_STEP = re.compile(
-    r"^JIM_PANEL_STEP\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
-)
+# S8: the panel bus script's steps (platform/op1/panel_sequence.def documents each). Arguments, then the source.
+PANEL_STEPS = {
+    "BUS_PINS": (), "PPI_PINS": (), "WAIT_MS": ("int",), "CMD": ("word",), "WRITE": ("word",),
+    "WRITE_READ": ("word",), "CMD_RUN": ("word", "int"), "ID": ("word", "int"),
+    "TWI": ("byte", "byte", "byte"),
+}
+PANEL_STEP = re.compile(r'^JIM_PANEL_([A-Z_]+)\((.*?)\s*"([^"]*)"\s*\)\s*$')
+PANEL_SOURCE = re.compile(r"^P\d+ ")
 # S4: the embedded codec (data sheet: Software Control Interface, CSB selects the address). Its entries may
 # cite the data sheet ("DS ...") instead of a trace ("E<n>"), within limits checked in check_codec_entry.
 CODEC_TWI_ADDRESSES = (0x1A, 0x1B)
@@ -169,19 +174,52 @@ def check_allowlist(path: str, text: str) -> list[Finding]:
     return findings
 
 
-def check_panel_sequence(path: str, text: str) -> list[Finding]:
+def allowed_twi_writes() -> set[tuple[int, int, int]]:
+    path = ROOT / TWI_ALLOWLIST
+    if not path.is_file():
+        return set()
+    out = set()
+    for line in strip_comments(path.read_text()).splitlines():
+        match = ALLOW_ENTRY.match(line.strip())
+        if match:
+            out.add(tuple(int(x, 16) for x in match.groups()[:3]))
+    return out
+
+
+def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]] | None = None) -> list[Finding]:
     findings: list[Finding] = []
+    allowed = allowed_twi_writes() if allowed is None else allowed
     steps = 0
+    pins = False
     for number, line in enumerate(strip_comments(text).splitlines(), 1):
         line = line.strip()
         if not line:
             continue
         match = PANEL_STEP.match(line)
-        if not match:
-            findings.append(Finding("S8", path, number, "not a well-formed JIM_PANEL_STEP entry"))
+        kinds = PANEL_STEPS.get(match.group(1)) if match else None
+        args = [a.strip() for a in match.group(2).split(",") if a.strip()] if match else []
+        if kinds is None or len(args) != len(kinds):
+            findings.append(Finding("S8", path, number, "not a well-formed JIM_PANEL_ step"))
             continue
-        if not match.group(3).strip():
-            findings.append(Finding("S8", path, number, "step has no provenance"))
+        for kind, arg in zip(kinds, args):
+            pattern = {"word": r"0x[0-9A-F]{4}", "byte": r"0x[0-9A-F]{2}", "int": r"[1-9]\d{0,5}"}[kind]
+            ok = re.fullmatch(pattern, arg) is not None
+            if not ok:
+                findings.append(Finding("S8", path, number, f"bad argument {arg!r}"))
+        name = match.group(1)
+        if name == "WAIT_MS" and args and args[0].isdigit() and int(args[0]) > 1000:
+            findings.append(Finding("S8", path, number, "pause over a second"))
+        if name == "ID" and args[-1].isdigit() and int(args[-1]) > 16:
+            findings.append(Finding("S8", path, number, "more than 16 reads"))
+        if name == "TWI" and all(re.fullmatch(r"0x[0-9A-F]{2}", a) for a in args):
+            if tuple(int(a, 16) for a in args) not in allowed:
+                findings.append(Finding("S8", path, number, "I2C write not in the S4 allowlist"))
+        if not PANEL_SOURCE.match(match.group(3)):
+            findings.append(Finding("S8", path, number, "step has no provenance (P<n> ...)"))
+        if name == "BUS_PINS":
+            pins = True
+        elif name not in ("WAIT_MS", "PPI_PINS", "TWI") and not pins:
+            findings.append(Finding("S8", path, number, "bus traffic before the bus pins are set up"))
         steps += 1
     if steps == 0:
         findings.append(Finding("S8", path, 0, "sequence has no steps"))
@@ -258,8 +296,13 @@ def self_test() -> int:
         ("S8", "platform/op1/display.c", b"*(volatile short *)0xFFC00708 = 0x0800;\n"),
         ("S8", "platform/op1/keys.S", b"P0.H = 0xFFC0;\nP0.L = 0x1530;\n"),
         ("S8", "core/x.c", b"PORTG_FER = 0;\n"),
-        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_STEP(0x20, 0x01, \"\")\n"),
-        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_STEP(0x20, 0x1, \"E\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_STEP(0x20, 0x01, \"P1 #1\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_WRITE(0x2001, \"\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_WRITE(0x201, \"P1 #2\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_WRITE(0x2001, \"P1 #2\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_WAIT_MS(5000, \"P1 #2\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_POKE(0x2001, \"P1 #2\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_TWI(0x09, 0x02, 0x07, \"P1 twi 1\")\n"),
         ("S6", "local-copy/OP1_vdk.ldr", b"\0"),
         ("S6", "data/dump.dat", b"\0" * OTP_DUMP_SIZE),
         ("S6", "release/JIMOS.KEY", b"x"),
@@ -275,7 +318,8 @@ def self_test() -> int:
         (TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x05, 0x61, \"DS BF52xC Rev.A p17\")\n"),
         ("platform/op1/twi.c", b"#define TWI_BASE 0xFFC01400\n"),
         ("platform/op1/panel.c", b"#define PORTF_BASE 0xFFC00700\n"),
-        (PANEL_SEQUENCE, b"JIM_PANEL_STEP(0x20, 0x01, \"display.md\")\n"),
+        (PANEL_SEQUENCE, b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_CMD_RUN(0x0000, 96000, \"P1 #2\")\n"
+                         b"JIM_PANEL_ID(0x00A1, 5, \"P1 #3\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"),
         ("platform/op1/src/op1_display.c", b"#define PPI_CONTROL 0xFFC01000\n#define DMA0 0xFFC00C00\n"),
     ]
     for path, data in clean:
