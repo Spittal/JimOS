@@ -3,7 +3,10 @@
 set(JIM_TESTS
     test_fixed:jim_dsp
     test_osc_sine:jim_dsp
+    test_osc_blep:jim_dsp
+    test_svf:jim_dsp
     test_engine_sine:jim_engine_sine,jim_runtime,jim_scenarios
+    test_engine_sub:jim_engine_sub,jim_runtime,jim_scenarios
 )
 
 foreach(spec IN LISTS JIM_TESTS)

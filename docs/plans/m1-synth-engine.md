@@ -31,6 +31,10 @@ before building an OS around it.
 | Bit-exact host and Blackfin, golden tests | done (E4) |
 | Simulator cycle benchmark | done (E5) |
 | Baseline: naive sine voice | **79 cycles/sample/voice** |
+| M1.1 fast primitives | done (E7): **14.4** sustain, 29.0 attack; golden hash unchanged |
+| M1.3 engine, first version | `engines/sub` (E9): 151.7 cycles/sample/voice stereo, 16 voices 26.7% (simulator); missing: ladder, sub oscillator, noise, voice cost per mode |
+| Oscillator quality | E8: polyBLEP at 1x beats naive 2x by ~40 dB below 5 kHz; 2-point misses −60 dB above 5 kHz, 4-point (float reference) meets it to 10 kHz |
+| Whole-system view | [system-budget.md](system-budget.md): scheduling, memory, display pipeline (E10) |
 
 ## Work
 
@@ -53,6 +57,9 @@ Make the DSP core fast without losing bit-exactness.
 
 - `JIM_HOT` and `JIM_FAST_DATA` section macros; `sim.ld` and, later, the device
   linker script place them in L1 instruction and data memory.
+- L1 instruction SRAM cannot be loaded or stored by the core (a data access
+  faults; op1-sdk hung a device this way). Code reaches it only through the boot
+  loader or memory DMA / DTEST: see [l1-memory.md](../hardware/l1-memory.md).
 - `tools/l1_report.py` reads the link map and reports L1 use per module.
 - CI fails if L1 use exceeds its budget. Starting budgets, to refine: engine
   code ≤ 16 KB and engine state ≤ 16 KB.
@@ -94,13 +101,26 @@ Reference renders at 88.2 kHz in floating point (host only) show what we trade.
 
 ### M1.6 Hardware correlation
 
-Both simulators ignore cache and SDRAM latency, so simulator cycles are a lower
-bound. We need one real measurement before trusting the thesis:
+The simulator ignores cache and SDRAM latency and pipeline stalls, so its
+cycles are an estimate, not a bound (docs/architecture.md). We need one real
+measurement before trusting the thesis:
 
 - **Option A, zero flash risk:** wrap the engine's render kernel as an Opus 2
   plugin and time it on the device with the `CYCLES` register (the same C code;
   Opus is only the host). Requires Opus 2 on the test unit.
 - **Option B:** wait for M2's own image (needs E6 first).
+- **Option C:** build the kernel into an op1-sdk feature image and time it with
+  its `cpuinfo` tool (`CYCLES` is already enabled by TE's firmware). This
+  flashes a patched stock image through TE-BOOT's upload mode; TE-BOOT itself is
+  untouched and the stock image restores it. The owner decides; never automated
+  from this repository (SAFETY.md S5).
+
+Reference points from op1-sdk's device measurements (R246, 2026-11-14,
+[performance.md](https://github.com/BertBrandstifter/op1-sdk/blob/main/docs/performance.md)):
+a 64-frame block is about 580K cycles at 400 MHz; TE alone (idle synth screen)
+uses about 10%; a typical stock engine adds 15–20%, dsynth about 50%; op1-sdk's
+own engines 10–19%. TE's voices render 128 samples at 88.2 kHz per block, and
+its decimator removes only 22–44 kHz.
 
 **Exit:** the hardware-to-simulator cycle ratio is known for this kernel, and
 budgets are restated in hardware terms.

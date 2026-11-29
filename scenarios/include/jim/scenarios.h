@@ -24,6 +24,14 @@ extern const jim_scenario jim_scenario_chords;
 /* Worst case for benchmarks: 16 notes held for the whole run. */
 extern const jim_scenario jim_scenario_stress16;
 
+/* The first 1, 4 or 8 notes of stress16, for cost against voice count. */
+extern const jim_scenario jim_scenario_held1;
+extern const jim_scenario jim_scenario_held4;
+extern const jim_scenario jim_scenario_held8;
+
+/* Sixteen held notes from C6 to D#7: the band-limited oscillators' worst case. */
+extern const jim_scenario jim_scenario_high16;
+
 /* Look a scenario up by name; NULL if unknown. */
 const jim_scenario *jim_scenario_find(const char *name);
 

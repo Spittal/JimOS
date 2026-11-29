@@ -2,10 +2,12 @@
  * Cycle benchmark: an engine through a scenario, in the Blackfin simulator.
  *
  * Reports cycles per block and the share of the real-time budget. The
- * simulator has no cache or SDRAM latency model, so these are lower bounds,
- * accurate for L1-resident code and data (docs/plans/m1-synth-engine.md).
+ * simulator charges about one cycle per instruction and models no stalls,
+ * cache or SDRAM latency: an instruction-level estimate, not a bound
+ * (docs/architecture.md, "What simulator cycle counts mean").
  */
 #include "jim/engines/sine.h"
+#include "jim/engines/sub.h"
 #include "jim/platform/sim.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
@@ -15,53 +17,102 @@
 /* Cycles available per block at 44.1 kHz: 400e6 * 32 / 44100. */
 #define BUDGET_PER_BLOCK ((uint32_t)(((uint64_t)CORE_HZ * BLOCK) / JIM_SAMPLE_RATE))
 
-static uint64_t state_memory[512];
+static uint64_t state_memory[2048]; /* 16 KB: the L1 engine-state budget (M1.2) */
 
-static void report(const char *label, uint32_t value)
-{
-    jim_sim_puts(label);
-    jim_sim_put_u32(value);
-    jim_sim_puts("\n");
-}
+typedef struct stats {
+    uint32_t mean, worst;
+} stats;
 
-static int bench(const jim_engine *engine, const jim_scenario *scenario, uint32_t voices)
+/* Render `blocks` blocks and time each one. */
+static stats measure(jim_runner *runner, uint32_t blocks)
 {
-    jim_runner runner;
-    if (jim_runner_init(&runner, engine, state_memory, sizeof state_memory, BLOCK,
-                        scenario->events, scenario->event_count) != JIM_RUNNER_OK) {
-        jim_sim_puts("runner init failed\n");
-        return 1;
-    }
     q31 left[BLOCK], right[BLOCK];
-    /* Warm up past the attack so every voice is in steady state. */
-    for (int i = 0; i < 64; i++) {
-        jim_runner_render(&runner, left, right, BLOCK);
-    }
-    uint32_t blocks = 200, worst = 0;
+    uint32_t worst = 0;
     uint64_t total = 0;
     for (uint32_t i = 0; i < blocks; i++) {
         uint32_t start = jim_cycles();
-        jim_runner_render(&runner, left, right, BLOCK);
+        jim_runner_render(runner, left, right, BLOCK);
         uint32_t spent = jim_cycles() - start;
         total += spent;
         worst = spent > worst ? spent : worst;
     }
-    uint32_t mean = (uint32_t)(total / blocks);
+    return (stats){ (uint32_t)(total / blocks), worst };
+}
 
-    jim_sim_puts("engine ");
-    jim_sim_puts(engine->name);
-    jim_sim_puts(", scenario ");
-    jim_sim_puts(scenario->name);
+/* Cycles per sample per voice in tenths, rounded up, so a figure is never
+ * rounded into meeting its target. */
+static void put_tenths(uint32_t cycles_per_block, uint32_t voices)
+{
+    uint32_t tenths = (cycles_per_block * 10u + BLOCK * voices - 1u) / (BLOCK * voices);
+    jim_sim_put_u32(tenths / 10u);
+    jim_sim_puts(".");
+    jim_sim_put_u32(tenths % 10u);
+}
+
+typedef struct bench_case {
+    const jim_engine *engine;
+    const jim_scenario *scenario;
+    uint32_t voices;
+} bench_case;
+
+/*
+ * Two phases, measured separately because they take different code paths:
+ *   attack   blocks 0-63: every voice's envelope is moving (the sine engine's
+ *            default attack lasts 2735 frames, about 85 blocks)
+ *   sustain  blocks 128-327: every voice is held (the headline figure)
+ * One line per case:
+ *   engine scenario voices | attack c/s/v | sustain c/s/v | mean worst per-mille
+ */
+static int bench(const bench_case *c)
+{
+    jim_runner runner;
+    if (jim_runner_init(&runner, c->engine, state_memory, sizeof state_memory, BLOCK,
+                        c->scenario->events, c->scenario->event_count) != JIM_RUNNER_OK) {
+        jim_sim_puts("runner init failed\n");
+        return 1;
+    }
+    stats attack = measure(&runner, 64);
+    measure(&runner, 64); /* finish the attack; not reported */
+    stats sustain = measure(&runner, 200);
+
+    jim_sim_puts(c->engine->name);
+    jim_sim_puts(" | ");
+    jim_sim_puts(c->scenario->name);
+    jim_sim_puts(" | ");
+    jim_sim_put_u32(c->voices);
+    jim_sim_puts(" | attack ");
+    put_tenths(attack.mean, c->voices);
+    jim_sim_puts(" | sustain ");
+    put_tenths(sustain.mean, c->voices);
+    jim_sim_puts(" | sustain block mean ");
+    jim_sim_put_u32(sustain.mean);
+    jim_sim_puts(" worst ");
+    jim_sim_put_u32(sustain.worst);
+    jim_sim_puts(" | worst incl. note-ons ");
+    jim_sim_put_u32(attack.worst > sustain.worst ? attack.worst : sustain.worst);
+    jim_sim_puts(" | cpu/1000 ");
+    jim_sim_put_u32((uint32_t)((uint64_t)sustain.mean * 1000u / BUDGET_PER_BLOCK));
     jim_sim_puts("\n");
-    report("  cycles/block (mean):        ", mean);
-    report("  cycles/block (worst):       ", worst);
-    report("  cycles/sample/voice:        ", mean / (BLOCK * voices));
-    report("  budget/block:               ", BUDGET_PER_BLOCK);
-    report("  share of CPU (per mille):   ", (uint32_t)((uint64_t)mean * 1000u / BUDGET_PER_BLOCK));
     return 0;
 }
 
 int main(void)
 {
-    return bench(&jim_engine_sine, &jim_scenario_stress16, 16);
+    static const bench_case cases[] = {
+        { &jim_engine_sine, &jim_scenario_stress16, 16 },
+        { &jim_engine_sub, &jim_scenario_held1, 1 },
+        { &jim_engine_sub, &jim_scenario_held4, 4 },
+        { &jim_engine_sub, &jim_scenario_held8, 8 },
+        { &jim_engine_sub, &jim_scenario_stress16, 16 },
+        { &jim_engine_sub_mono, &jim_scenario_stress16, 16 },
+        { &jim_engine_sub, &jim_scenario_high16, 16 },
+    };
+    jim_sim_puts("cycles/sample/voice; budget/block ");
+    jim_sim_put_u32(BUDGET_PER_BLOCK);
+    jim_sim_puts(" (32 frames, 400 MHz)\n");
+    int failed = 0;
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        failed |= bench(&cases[i]);
+    }
+    return failed;
 }

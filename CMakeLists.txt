@@ -29,6 +29,7 @@ add_subdirectory(core/engine)     # the engine ABI (header only)
 add_subdirectory(core/runtime)    # drives engines through event timelines
 add_subdirectory(scenarios)       # shared test and benchmark inputs
 add_subdirectory(engines/sine)    # instruments
+add_subdirectory(engines/sub)
 
 if(JIM_TARGET STREQUAL "host")
     add_subdirectory(platform/host)

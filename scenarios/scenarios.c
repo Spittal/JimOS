@@ -26,10 +26,22 @@ static const jim_event stress16[] = {
     ON(0, 64), ON(0, 67), ON(0, 71), ON(0, 74), ON(0, 76), ON(0, 79), ON(0, 83), ON(0, 86),
 };
 
+/* Sixteen held notes from C6 to D#7: the oscillators' worst case, since band
+ * limiting does its work near each waveform step and high notes have more. */
+static const jim_event high16[] = {
+    ON(0, 84), ON(0, 85), ON(0, 86), ON(0, 87), ON(0, 88), ON(0, 89), ON(0, 90), ON(0, 91),
+    ON(0, 92), ON(0, 93), ON(0, 94), ON(0, 95), ON(0, 96), ON(0, 97), ON(0, 98), ON(0, 99),
+};
+
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 const jim_scenario jim_scenario_chords = { "chords", chords, COUNT(chords), MS(4000) };
 const jim_scenario jim_scenario_stress16 = { "stress16", stress16, COUNT(stress16), MS(1000) };
+/* The first N notes of stress16: cost against voice count. */
+const jim_scenario jim_scenario_held1 = { "held1", stress16, 1, MS(1000) };
+const jim_scenario jim_scenario_held4 = { "held4", stress16, 4, MS(1000) };
+const jim_scenario jim_scenario_held8 = { "held8", stress16, 8, MS(1000) };
+const jim_scenario jim_scenario_high16 = { "high16", high16, COUNT(high16), MS(1000) };
 
 static int same(const char *a, const char *b)
 {
@@ -42,7 +54,9 @@ static int same(const char *a, const char *b)
 
 const jim_scenario *jim_scenario_find(const char *name)
 {
-    static const jim_scenario *const all[] = { &jim_scenario_chords, &jim_scenario_stress16 };
+    static const jim_scenario *const all[] = { &jim_scenario_chords, &jim_scenario_stress16, &jim_scenario_held1,
+                                                &jim_scenario_held4, &jim_scenario_held8,
+                                                &jim_scenario_high16 };
     for (size_t i = 0; i < COUNT(all); i++) {
         if (same(all[i]->name, name)) {
             return all[i];

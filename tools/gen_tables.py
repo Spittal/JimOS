@@ -25,6 +25,25 @@ def sine_table() -> list[int]:
     return [round(math.sin(2 * math.pi * i / (SINE_SIZE - 1)) * 32767) for i in range(SINE_SIZE)]
 
 
+def sine_packed() -> list[int]:
+    """Segment i of the sine table as one word: a[i] in the high half and
+    a[i+1] - a[i] in the low half, so a kernel loads both with one read."""
+    a = sine_table()
+    return [((a[i] & 0xFFFF) << 16) | ((a[i + 1] - a[i]) & 0xFFFF) for i in range(SINE_SIZE - 1)]
+
+
+SVF_POINTS = 129                   # MIDI notes 0..128; 128 is the interpolation guard
+
+
+def svf_g() -> list[int]:
+    """Prewarped SVF coefficient g = tan(pi * f / fs) in Q28 at each MIDI note."""
+    out = []
+    for note in range(SVF_POINTS):
+        freq = 440.0 * 2.0 ** ((note - 69) / 12.0)
+        out.append(round(math.tan(math.pi * freq / SAMPLE_RATE) * 2**28))
+    return out
+
+
 def note_increments() -> list[int]:
     """Phase increment per sample for MIDI notes 0..127, 32-bit phase."""
     out = []
@@ -49,6 +68,16 @@ def render() -> str:
 /* sin(2*pi*i/{SINE_SIZE - 1}) in Q15, one guard point for interpolation. */
 const q15 jim_sine_table[JIM_SINE_TABLE_SIZE] = {{
 {rows(sine_table(), 8, "{:6d}")}
+}};
+
+/* The same segments packed for the Blackfin mix kernel: (a[i] << 16) | (a[i+1] - a[i]). */
+const uint32_t jim_sine_packed[JIM_SINE_TABLE_SIZE - 1] = {{
+{rows(sine_packed(), 6, "0x{:08x}u")}
+}};
+
+/* State-variable filter g = tan(pi * f / {SAMPLE_RATE}) in Q28 at MIDI notes 0..{SVF_POINTS - 1}. */
+const q31 jim_svf_g_table[JIM_SVF_G_POINTS] = {{
+{rows(svf_g(), 6, "{:10d}")}
 }};
 
 /* Phase increment per sample at {SAMPLE_RATE} Hz for MIDI notes 0..127 (A4 = 440 Hz). */

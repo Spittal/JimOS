@@ -5,11 +5,14 @@
 #include <stdint.h>
 
 #include "jim/dsp/fixed.h"
+#include "jim/dsp/osc_sine.h" /* declares jim_sine_table, used by inline code */
 
-#define JIM_SINE_TABLE_BITS 9
-#define JIM_SINE_TABLE_SIZE ((1 << JIM_SINE_TABLE_BITS) + 1)
+/* (a[i] << 16) | (uint16_t)(a[i+1] - a[i]) for segment i of jim_sine_table. */
+extern const uint32_t jim_sine_packed[JIM_SINE_TABLE_SIZE - 1];
 
-extern const q15 jim_sine_table[JIM_SINE_TABLE_SIZE];
 extern const uint32_t jim_note_increment[128];
+
+#define JIM_SVF_G_POINTS 129
+extern const q31 jim_svf_g_table[JIM_SVF_G_POINTS];
 
 #endif

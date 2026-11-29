@@ -19,7 +19,9 @@ this, stop and ask the user.
 scripts/check.sh            # safety + layering + tables + host build + tests (run before finishing)
 scripts/check.sh --device   # also Blackfin build, simulator tests, cycle benchmark
 cmake --preset host && cmake --build --preset host && ctest --preset host
-./build/host/platform/host/jimos-render chords out.wav
+./build/host/platform/host/jimos-render chords out.wav sub   # engine: sine (default) or sub
+python3 -I tools/audio_stats.py out.wav                     # levels, clipping, DC, stereo, brightness
+./build/host/platform/host/jimos-osc-probe 84 /tmp/saw      # bare oscillators, then audio_stats.py --tone
 scripts/emu-teboot.sh       # TE-BOOT in op1emu with I2C trace (needs local/stock)
 ```
 
@@ -35,7 +37,8 @@ scripts/emu-teboot.sh       # TE-BOOT in op1emu with I2C trace (needs local/stoc
 - **Golden hashes** change only on purpose: render and inspect the audio, then
   update the constant and explain why in the commit message.
 - **Performance claims** need a benchmark number from `bench/`. Simulator cycles
-  are a lower bound (no cache model); say so.
+  are an instruction-level estimate, not a bound: no cache, SDRAM or pipeline
+  stall model (docs/architecture.md, "Test tiers"); say so.
 - **Generated files** (`core/dsp/src/tables.c`): edit `tools/gen_tables.py`, rerun it.
 - Names: `jim_` prefix, `snake_case`, one module per directory, public headers under
   `include/jim/...`, private headers next to the sources.

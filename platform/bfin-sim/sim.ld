@@ -1,7 +1,8 @@
 /*
  * Memory layout for bfin-elf-run. The simulator models flat memory with no
- * cache or SDRAM latency, so cycle counts measured here are a lower bound:
- * they match hardware only for code and data that live in L1.
+ * cache or SDRAM latency, and no pipeline stalls, so cycle counts measured
+ * here are an instruction-level estimate (docs/architecture.md, "What
+ * simulator cycle counts mean"), closest to hardware for L1-resident code.
  */
 ENTRY(start)
 

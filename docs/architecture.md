@@ -58,9 +58,26 @@ Its key properties:
 | Tier | Runs | Proves | Speed |
 |---|---|---|---|
 | Host | native tests, WAV renders | logic, sound, golden output | instant |
-| Blackfin simulator | the same tests via `bfin-elf-run` | bit-exactness on the real ISA; cycle counts (lower bound) | seconds |
+| Blackfin simulator | the same tests via `bfin-elf-run` | bit-exactness on the real ISA; cycle estimates (see below) | seconds |
 | op1emu | boot images through the real TE-BOOT | boot path, peripherals, I²C behaviour | minutes |
 | Hardware | the device | the truth: cache and SDRAM timing, analogue audio | rare, gated by SAFETY.md |
+
+### What simulator cycle counts mean
+
+`bfin-elf-run` charges one cycle per instruction or parallel bundle, plus
+fixed costs for taken branches, calls and multi-register push/pop
+(`interp_insn_bfin` in GDB's `sim/bfin/bfin-sim.c`). It models no pipeline
+stalls (multi-cycle multiplies, a data register feeding an address register),
+no cache and no SDRAM latency. So its counts are an **instruction-level
+estimate**, not a bound in either direction. Code that runs from L1 with few
+stalls comes close on hardware; anything else is slower. op1-sdk also reports
+one engine measuring *faster* on the device than its simulator estimate,
+unexplained. M1.6 measures the real ratio.
+
+Practical consequence: simulator cycles reward fewer instructions and fewer
+branches. Stall avoidance (scheduling loads early, keeping addresses in
+pointer registers) is invisible here and is judged from the disassembly
+until hardware numbers exist.
 
 ## Decisions
 

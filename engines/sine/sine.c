@@ -109,41 +109,66 @@ static void handle_event(void *state, const jim_event *event)
     }
 }
 
-static q31 advance_envelope(voice *v)
+/*
+ * A ramping voice: the envelope moves by envelope_step every sample.
+ *
+ * Saturating at Q31_MAX and clamping at 0 reproduce the envelope's end
+ * points without branches: once a rising envelope saturates, further steps
+ * keep it at Q31_MAX, and once a falling one clamps, it stays at 0. So the
+ * loop needs no per-sample state change; the step is cleared after the
+ * block. (A falling envelope that lands exactly on 0 keeps a negative step
+ * until the next block; either way render() skips the voice, so the output
+ * is identical.)
+ */
+static void render_ramp(voice *v, q31 *restrict acc, uint32_t frames)
 {
-    q31 next = q31_add_sat(v->envelope, v->envelope_step);
-    if (next < 0) {
-        next = 0;
-        v->envelope_step = 0;
-    } else if (next == Q31_MAX) {
-        v->envelope_step = 0; /* sustain */
+    jim_phase phase = v->phase;
+    q31 envelope = v->envelope;
+    const q31 step = v->envelope_step;
+    const uint32_t increment = v->increment;
+    /* Computed, not carried out of the loop: keeps GCC from adding a counter. */
+    const jim_phase end_phase = phase + increment * frames;
+    for (uint32_t n = 0; n < frames; n++) {
+        envelope = q31_add_sat(envelope, step);
+        envelope = envelope < 0 ? 0 : envelope;
+        q31 sample = q15_mul_q31(jim_sine_q15_at(phase), q31_to_q15(envelope));
+        acc[n] += sample >> VOICE_HEADROOM_SHIFT;
+        phase += increment;
     }
-    v->envelope = next;
-    return next;
+    if (envelope == 0 || envelope == Q31_MAX) {
+        v->envelope_step = 0; /* silent, or sustaining */
+    }
+    v->envelope = envelope;
+    v->phase = end_phase;
 }
 
 static void render(void *state, q31 *left, q31 *right, uint32_t frames)
 {
     sine_state *s = state;
+    if (frames == 0) {
+        return;
+    }
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;
     }
     for (size_t i = 0; i < VOICES; i++) {
         voice *v = &s->voices[i];
-        if (v->envelope == 0 && v->envelope_step <= 0) {
-            continue;
-        }
-        for (uint32_t n = 0; n < frames; n++) {
-            q15 osc = q31_to_q15(jim_sine_at(v->phase));
-            q15 env = q31_to_q15(advance_envelope(v));
-            left[n] += q15_mul_q31(osc, env) >> VOICE_HEADROOM_SHIFT;
-            v->phase += v->increment;
+        if (v->envelope_step == 0) {
+            if (v->envelope == 0) {
+                continue; /* idle */
+            }
+            /* Sustaining: constant gain, the cheapest path. */
+            v->phase = jim_sine_mix_block(left, v->phase, v->increment, q31_to_q15(v->envelope),
+                                          VOICE_HEADROOM_SHIFT, frames);
+        } else if (v->envelope == 0 && v->envelope_step < 0) {
+            continue; /* released to silence */
+        } else {
+            render_ramp(v, left, frames);
         }
     }
+    q31_mul_q15_block(left, left, s->level, frames);
     for (uint32_t n = 0; n < frames; n++) {
-        q31 out = q31_mul_q15(left[n], s->level);
-        left[n] = out;
-        right[n] = out;
+        right[n] = left[n];
     }
 }
 
