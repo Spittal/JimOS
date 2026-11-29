@@ -18,6 +18,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E11 | Hardware versus simulator cycles (M1.6) | Warm: compiled engine code within 1% of the simulator (16 sub voices 77,674 vs 77,625); hand-written sine kernel 1.18x; cold cache inside TE +7-9K cycles a block |
 | E12 | Why does the sine kernel run 18% over on the device? | prepared: three schedules of the same kernel, waiting for the device run |
 | E13 | 4-point polyBLEP in fixed point | matches the float reference; aliasing -62.5 to -66.7 dB below 10 kHz (2-point: -48.8 to -53.7); +6.5% voice cost (+18.6% on high notes); top harmonics 1.4-6 dB duller than 2-point |
+| E14 | Can a JimOS image boot on the emulated OP-1? | Yes: draws on the panel, and the sub engine renders there bit-exact (hash `0x327f3ea7`) |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -501,3 +502,30 @@ to L1), place it in an op1emu NAND image as `OP1_vdk.ldr`, boot through the real
 TE-BOOT and observe: runs, rejected, or decrypted into garbage. Needs NAND
 provisioning (op1emu `tools/provision_nand.py` and `mkyaffs2`). Decides the
 hardware path for M2.
+
+## E14: The first JimOS image, on the emulated OP-1 (2026-11-28)
+
+**Question.** Can we build an image the OP-1's loader format accepts, and
+does our code run in the OP-1's environment as it does in the simulator?
+
+**Method.** `platform/op1/`: a linker script (code in L1 instruction SRAM at
+`0xFFA00000`, data in L1 bank A, stack in the scratchpad, frame buffer in
+SDRAM at `0x02000000`), startup code, and an emulator-only display driver
+that streams frames through the PPI as TE-BOOT does (no controller register
+writes: [display.md](../hardware/display.md)). `tools/mkldr.py` writes the
+LDR (its `check` reads both stock images without a problem: every header
+checksum cancels). `jimos-emu-hello` draws a test pattern, then renders the
+sub engine's `chords` scenario through the runner and shows the output hash
+and cycles per block. Booted directly: `op1emu <nand> jimos-emu-hello.ldr`.
+
+**Result.** It boots, draws the right way up (screenshot checked pixel by
+pixel at the border), and shows **`327F3EA7`**, the sub engine's golden hash:
+the engine runs bit-exact inside the emulated OP-1 as on the host and in the
+simulator. 49,759 cycles per 32-frame block (op1emu's issue model, one cycle
+per instruction packet, so this is an instruction count like the simulator's,
+not a hardware time). Image: 14,040 bytes; 8.3 KB of code.
+
+**Limits.** Direct boot uses op1emu's host-side loader, which checks nothing:
+this proves the image's layout and our code, not that TE-BOOT or the boot
+ROM would accept it (E6). The image does not power or initialise the panel,
+so it is for the emulator only and must never be flashed.

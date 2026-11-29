@@ -104,7 +104,7 @@ per-voice one.
 | Question | Experiment | Risk if wrong |
 |---|---|---|
 | Hardware cycles versus simulator | answered (E11): within 1% for compiled code in L1 | none for compiled code; assembly kernels need a device check |
-| Panel interface: parallel bus, which controller, partial windows? DMA or CPU in the stock firmware? | trace the stock firmware's display writes in op1emu (emulator only; nothing touches hardware) | pipeline C impossible; B still works |
+| Panel interface: parallel bus, which controller, partial windows? DMA or CPU in the stock firmware? | partly answered ([display.md](../hardware/display.md)): PPI DMA, full 400x200 frames every time in TE-BOOT; registers on a CPU-driven bus; controller unidentified, partial windows unknown | pipeline C impossible; B still works |
 | Does display traffic hurt audio if audio stays in L1? | needs hardware (M1.6 option A or C), with the display running | worst-block budget |
 | Display power-up | TE-BOOT draws its menu, so its I²C writes (E3, already allowlisted) power the panel; confirm which ones | none if E3 covers it; otherwise new allowlist entries need provenance (SAFETY.md S4) |
 | Aliasing above 5 kHz (E8) | 4-point polyBLEP in fixed point (its float reference matches 2x below 10 kHz): cost and droop | sound quality on high notes |

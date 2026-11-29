@@ -23,6 +23,7 @@ cmake --preset host && cmake --build --preset host && ctest --preset host
 python3 -I tools/audio_stats.py out.wav                     # levels, clipping, DC, stereo, brightness
 ./build/host/platform/host/jimos-osc-probe 84 /tmp/saw      # bare oscillators, then audio_stats.py --tone
 scripts/emu-teboot.sh       # TE-BOOT in op1emu with I2C trace (needs local/stock)
+python3 -I tools/mkldr.py check x.ldr   # LDR structure and header checksums
 ```
 
 ## Rules for code

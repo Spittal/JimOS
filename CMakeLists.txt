@@ -35,6 +35,7 @@ if(JIM_TARGET STREQUAL "host")
     add_subdirectory(platform/host)
 else()
     add_subdirectory(platform/bfin-sim)
+    add_subdirectory(platform/op1)     # emulator-only images (E14)
     add_subdirectory(bench)
 endif()
 
