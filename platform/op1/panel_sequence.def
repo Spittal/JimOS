@@ -1,31 +1,45 @@
 /*
- * Panel controller bus script (SAFETY.md, rule S8).
+ * Panel controller bus scripts (SAFETY.md, rule S8).
  *
- * The guarded panel driver (platform/op1/panel.c) plays these steps, in this
- * order, and puts nothing else on the panel's bus. They are what the stock
- * TE-BOOT v2.30 put on it, word for word, with the I2C writes that power and
- * reset the panel in their places, generated from pin-level and I2C traces by
- * tools/panel_script.py; the driver never waits less than TE-BOOT did.
+ * The guarded panel driver (platform/op1/panel.c) plays one of these scripts,
+ * step by step, in order, and puts nothing else on the panel's bus. Each is
+ * what the stock TE-BOOT v2.30 put on it for one panel variant, word for word,
+ * with the I2C writes that power and reset the panel in their places,
+ * generated from pin-level and I2C traces by tools/panel_script.py; the driver
+ * never waits less than TE-BOOT did.
  *
- * Source:
- *   P1  TE-BOOT v2.30 booted to its menu in op1emu (pinned commit, see
- *       scripts/bootstrap-emulator.sh) with patches/op1emu/0005-pin-trace.patch,
- *       deterministic, erased NAND, synthetic OTP: local/emu-runs/pins-teboot
- *       (pins.trace, twi.trace). "#n" is the transaction's number in the pin
- *       trace, "twi c" an I2C write's guest cycle. The 400x200 (rev 1)
- *       panel op1emu emulates. Caveats: op1emu answers every read with the last
- *       word written, so TE-BOOT never saw a real panel's ID or read-back here;
- *       on a panel that answers differently, or another panel variant, TE-BOOT
- *       may send something else. What the words mean is not known: the driver
- *       replays traffic, not an interpretation of it (docs/hardware/display.md).
- *   (It replaces D1, which listed 51 register writes read from op1emu's own
- *   panel log; the pin trace shows 65 and the pauses between them.)
+ * Variants (docs/hardware/display.md): TE-BOOT probes the panel and takes a
+ * different path for each. The driver starts with the DEFAULT script; when a
+ * probe step's answer names another variant, it continues in that variant's
+ * script at the next step, which it may only do if both scripts are the same
+ * up to and including that probe (checked by tools/check_safety.py, and again
+ * by the driver). A variant with no script here stops the driver. TE-BOOT's
+ * tests, found by varying the emulated panel's answers (E17): A, the low
+ * bytes of the 2nd and 3rd reads after command 0x0004 are 0xFE, 0x94; B,
+ * those of 0x00A1 are 0x57, 0x61; C2, the low byte of the read after 0x0F15
+ * is 0xEF.
+ *
+ * Sources: TE-BOOT v2.30 booted to its menu in op1emu (pinned commit, see
+ * scripts/bootstrap-emulator.sh) with patches/op1emu 0005 (pin trace) and
+ * 0006 (panel variants), deterministic, erased NAND, synthetic OTP. "#n" is
+ * the transaction's number in the pin trace, "twi c" an I2C write's guest
+ * cycle. Caveat for all: op1emu answers reads other than the probes with the
+ * last word written, so TE-BOOT never saw a real panel's status or
+ * read-backs; a real panel answering differently could make TE-BOOT send
+ * something else. What the words mean is not known for P1, and is the
+ * standard display command set for P2: the driver replays traffic, not an
+ * interpretation of it.
+ *   P1  the default panel, 400x200 (op1emu's own): local/emu-runs/pins-teboot.
+ *   P2  variant A, 320x156 on an 8-bit bus (OP1EMU_PANEL=a):
+ *       local/emu-runs/pins-teboot-a.
  *
  * The bus: data on PORTF (PF0-15); on PORTG, register select RS = PG2, read
  * RD = PG4, chip select CS = PG5, write WR = PG11, all active low. No other
  * pin is touched (PG14, set by TE-BOOT's INIT before an application runs, is
  * preserved by read-modify-write). Steps:
  *
+ *   JIM_PANEL_SCRIPT(variant, src) the start of a variant's script: DEFAULT,
+ *                                  A, B or C2
  *   JIM_PANEL_BUS_PINS(src)        bus pins to GPIO: PORTF_FER = 0, PORTFIO_DIR
  *                                  = 0xFFFF, PORTFIO = 0; PORTG_FER &= ~(RS|RD|
  *                                  CS|WR), PORTGIO_DIR |= those, all four high
@@ -40,6 +54,11 @@
  *                                  back to output
  *   JIM_PANEL_ID(word, reads, src) a write with RS low, then RS high and that
  *                                  many reads, as above
+ *   JIM_PANEL_CMD_PARAMS(word, src)   a write with RS low, CS left low: a
+ *                                  command whose parameters follow
+ *   JIM_PANEL_PARAM(word, src)     in that chip select, a write with RS high
+ *   JIM_PANEL_PARAM_RUN(word, n, src)  n such writes
+ *   JIM_PANEL_END(src)             CS high: the end of the command
  *   JIM_PANEL_TWI(dev, reg, value, src)   one I2C write through the guarded
  *                                  TWI driver (SAFETY.md S4): it must be in
  *                                  twi_allowlist.def. The power manager's
@@ -51,12 +70,22 @@
  *                                  identified), PG3 (the panel's frame sync) to
  *                                  an input: PORTGIO_INEN, PORTG_HYSTERESIS,
  *                                  PORTGIO_POLAR, PORTGIO_EDGE |= PG3, BOTH
- *                                  &= ~PG3. Then, before each frame streamed:
+ *                                  &= ~PG3. The script's last step but for
+ *                                  FRAME_CMD. Then, before each frame streamed:
  *                                  RS low, PORTF_FER = 0xFFFF, PORTG_FER |= WR
+ *   JIM_PANEL_FRAME_CMD(word, src) instead, before each frame: PORTF_FER = 0,
+ *                                  PORTFIO_DIR = 0xFFFF, PORTFIO = 0, PORTG_FER
+ *                                  &= ~(RS|RD|CS|WR), PORTGIO_DIR |= those, all
+ *                                  four high; the word with RS low, then RS and
+ *                                  CS high together; PORTG_FER |= CS, PORTF_FER
+ *                                  = 0xFFFF, PORTG_FER |= WR, PORTGIO_CLEAR =
+ *                                  PG3 (the frame sync's latched edge). The
+ *                                  pixels follow with RS high
  *
- * Generated: python3 -I tools/panel_script.py generate <pins.trace> <twi.trace> P1
+ * Generated: python3 -I tools/panel_script.py generate <pins.trace> <twi.trace> <P1|P2> <DEFAULT|A>
  */
 
+JIM_PANEL_SCRIPT(DEFAULT, "P1 script")
 JIM_PANEL_TWI(0x09, 0x02, 0x00, "P1 twi 202517778")
 JIM_PANEL_WAIT_MS(40, "P1 #1")
 JIM_PANEL_BUS_PINS("P1 #1")
@@ -436,3 +465,192 @@ JIM_PANEL_WRITE(0x0402, "P1 #96349")
 JIM_PANEL_WRITE_READ(0x0F04, "P1 #96350")
 JIM_PANEL_WAIT_MS(2, "P1 PPI switch")
 JIM_PANEL_PPI_PINS("P1 PPI switch")
+
+JIM_PANEL_SCRIPT(A, "P2 script")
+JIM_PANEL_TWI(0x09, 0x02, 0x00, "P2 twi 202517778")
+JIM_PANEL_WAIT_MS(40, "P2 #1")
+JIM_PANEL_BUS_PINS("P2 #1")
+JIM_PANEL_TWI(0x09, 0x02, 0x03, "P2 twi 218529820")
+JIM_PANEL_TWI(0x20, 0x15, 0x00, "P2 twi 218538340")
+JIM_PANEL_WAIT_MS(6, "P2 #1")
+JIM_PANEL_TWI(0x20, 0x15, 0x08, "P2 twi 220549986")
+JIM_PANEL_WAIT_MS(3, "P2 #1")
+JIM_PANEL_ID(0x00A1, 5, "P2 #1")
+JIM_PANEL_BUS_PINS("P2 #2")
+JIM_PANEL_TWI(0x20, 0x15, 0x00, "P2 twi 221370854")
+JIM_PANEL_TWI(0x20, 0x15, 0x08, "P2 twi 221402514")
+JIM_PANEL_ID(0x0004, 5, "P2 #2")
+JIM_PANEL_BUS_PINS("P2 #3")
+JIM_PANEL_TWI(0x20, 0x15, 0x28, "P2 twi 221415164")
+JIM_PANEL_TWI(0x20, 0x15, 0x28, "P2 twi 221426704")
+JIM_PANEL_WAIT_MS(101, "P2 #3")
+JIM_PANEL_TWI(0x20, 0x15, 0x20, "P2 twi 261438362")
+JIM_PANEL_TWI(0x20, 0x15, 0x28, "P2 twi 261470022")
+JIM_PANEL_WAIT_MS(11, "P2 #3")
+JIM_PANEL_CMD(0x0011, "P2 #3")
+JIM_PANEL_WAIT_MS(21, "P2 #4")
+JIM_PANEL_ID(0x0004, 4, "P2 #4")
+JIM_PANEL_ID(0x0009, 4, "P2 #5")
+JIM_PANEL_ID(0x000A, 4, "P2 #6")
+JIM_PANEL_ID(0x000B, 4, "P2 #7")
+JIM_PANEL_ID(0x000D, 4, "P2 #8")
+JIM_PANEL_ID(0x000E, 4, "P2 #9")
+JIM_PANEL_CMD_PARAMS(0x0026, "P2 #10")
+JIM_PANEL_PARAM(0x0001, "P2 #10")
+JIM_PANEL_PARAM(0x0000, "P2 #10")
+JIM_PANEL_END("P2 #10")
+JIM_PANEL_ID(0x000C, 4, "P2 #11")
+JIM_PANEL_CMD_PARAMS(0x003A, "P2 #12")
+JIM_PANEL_PARAM(0x0005, "P2 #12")
+JIM_PANEL_PARAM(0x0095, "P2 #12")
+JIM_PANEL_END("P2 #12")
+JIM_PANEL_CMD_PARAMS(0x002D, "P2 #13")
+JIM_PANEL_PARAM(0x0000, "P2 #13")
+JIM_PANEL_PARAM(0x0008, "P2 #13")
+JIM_PANEL_PARAM(0x0010, "P2 #13")
+JIM_PANEL_PARAM(0x0018, "P2 #13")
+JIM_PANEL_PARAM(0x0021, "P2 #13")
+JIM_PANEL_PARAM(0x0029, "P2 #13")
+JIM_PANEL_PARAM(0x0031, "P2 #13")
+JIM_PANEL_PARAM(0x0039, "P2 #13")
+JIM_PANEL_PARAM(0x0042, "P2 #13")
+JIM_PANEL_PARAM(0x004A, "P2 #13")
+JIM_PANEL_PARAM(0x0052, "P2 #13")
+JIM_PANEL_PARAM(0x005A, "P2 #13")
+JIM_PANEL_PARAM(0x0063, "P2 #13")
+JIM_PANEL_PARAM(0x006B, "P2 #13")
+JIM_PANEL_PARAM(0x0073, "P2 #13")
+JIM_PANEL_PARAM(0x007B, "P2 #13")
+JIM_PANEL_PARAM(0x0084, "P2 #13")
+JIM_PANEL_PARAM(0x008C, "P2 #13")
+JIM_PANEL_PARAM(0x0094, "P2 #13")
+JIM_PANEL_PARAM(0x009C, "P2 #13")
+JIM_PANEL_PARAM(0x00A5, "P2 #13")
+JIM_PANEL_PARAM(0x00AD, "P2 #13")
+JIM_PANEL_PARAM(0x00B5, "P2 #13")
+JIM_PANEL_PARAM(0x00BD, "P2 #13")
+JIM_PANEL_PARAM(0x00C6, "P2 #13")
+JIM_PANEL_PARAM(0x00CE, "P2 #13")
+JIM_PANEL_PARAM(0x00D6, "P2 #13")
+JIM_PANEL_PARAM(0x00DE, "P2 #13")
+JIM_PANEL_PARAM(0x00E7, "P2 #13")
+JIM_PANEL_PARAM(0x00EF, "P2 #13")
+JIM_PANEL_PARAM(0x00F7, "P2 #13")
+JIM_PANEL_PARAM(0x00FF, "P2 #13")
+JIM_PANEL_PARAM_RUN(0x0000, 33, "P2 #13")
+JIM_PANEL_PARAM(0x0004, "P2 #13")
+JIM_PANEL_PARAM(0x0008, "P2 #13")
+JIM_PANEL_PARAM(0x000C, "P2 #13")
+JIM_PANEL_PARAM(0x0010, "P2 #13")
+JIM_PANEL_PARAM(0x0014, "P2 #13")
+JIM_PANEL_PARAM(0x0018, "P2 #13")
+JIM_PANEL_PARAM(0x001C, "P2 #13")
+JIM_PANEL_PARAM(0x0020, "P2 #13")
+JIM_PANEL_PARAM(0x0024, "P2 #13")
+JIM_PANEL_PARAM(0x0028, "P2 #13")
+JIM_PANEL_PARAM(0x002C, "P2 #13")
+JIM_PANEL_PARAM(0x0030, "P2 #13")
+JIM_PANEL_PARAM(0x0034, "P2 #13")
+JIM_PANEL_PARAM(0x0038, "P2 #13")
+JIM_PANEL_PARAM(0x003C, "P2 #13")
+JIM_PANEL_PARAM(0x0041, "P2 #13")
+JIM_PANEL_PARAM(0x0045, "P2 #13")
+JIM_PANEL_PARAM(0x0049, "P2 #13")
+JIM_PANEL_PARAM(0x004D, "P2 #13")
+JIM_PANEL_PARAM(0x0051, "P2 #13")
+JIM_PANEL_PARAM(0x0055, "P2 #13")
+JIM_PANEL_PARAM(0x0059, "P2 #13")
+JIM_PANEL_PARAM(0x005D, "P2 #13")
+JIM_PANEL_PARAM(0x0061, "P2 #13")
+JIM_PANEL_PARAM(0x0065, "P2 #13")
+JIM_PANEL_PARAM(0x0069, "P2 #13")
+JIM_PANEL_PARAM(0x006D, "P2 #13")
+JIM_PANEL_PARAM(0x0071, "P2 #13")
+JIM_PANEL_PARAM(0x0075, "P2 #13")
+JIM_PANEL_PARAM(0x0079, "P2 #13")
+JIM_PANEL_PARAM(0x007D, "P2 #13")
+JIM_PANEL_PARAM(0x0082, "P2 #13")
+JIM_PANEL_PARAM(0x0086, "P2 #13")
+JIM_PANEL_PARAM(0x008A, "P2 #13")
+JIM_PANEL_PARAM(0x008E, "P2 #13")
+JIM_PANEL_PARAM(0x0092, "P2 #13")
+JIM_PANEL_PARAM(0x0096, "P2 #13")
+JIM_PANEL_PARAM(0x009A, "P2 #13")
+JIM_PANEL_PARAM(0x009E, "P2 #13")
+JIM_PANEL_PARAM(0x00A2, "P2 #13")
+JIM_PANEL_PARAM(0x00A6, "P2 #13")
+JIM_PANEL_PARAM(0x00AA, "P2 #13")
+JIM_PANEL_PARAM(0x00AE, "P2 #13")
+JIM_PANEL_PARAM(0x00B2, "P2 #13")
+JIM_PANEL_PARAM(0x00B6, "P2 #13")
+JIM_PANEL_PARAM(0x00BA, "P2 #13")
+JIM_PANEL_PARAM(0x00BE, "P2 #13")
+JIM_PANEL_PARAM(0x00C3, "P2 #13")
+JIM_PANEL_PARAM(0x00C7, "P2 #13")
+JIM_PANEL_PARAM(0x00CB, "P2 #13")
+JIM_PANEL_PARAM(0x00CF, "P2 #13")
+JIM_PANEL_PARAM(0x00D3, "P2 #13")
+JIM_PANEL_PARAM(0x00D7, "P2 #13")
+JIM_PANEL_PARAM(0x00DB, "P2 #13")
+JIM_PANEL_PARAM(0x00DF, "P2 #13")
+JIM_PANEL_PARAM(0x00E3, "P2 #13")
+JIM_PANEL_PARAM(0x00E7, "P2 #13")
+JIM_PANEL_PARAM(0x00EB, "P2 #13")
+JIM_PANEL_PARAM(0x00EF, "P2 #13")
+JIM_PANEL_PARAM(0x00F3, "P2 #13")
+JIM_PANEL_PARAM(0x00F7, "P2 #13")
+JIM_PANEL_PARAM(0x00FB, "P2 #13")
+JIM_PANEL_PARAM(0x00FF, "P2 #13")
+JIM_PANEL_PARAM(0x0000, "P2 #13")
+JIM_PANEL_PARAM(0x0008, "P2 #13")
+JIM_PANEL_PARAM(0x0010, "P2 #13")
+JIM_PANEL_PARAM(0x0018, "P2 #13")
+JIM_PANEL_PARAM(0x0021, "P2 #13")
+JIM_PANEL_PARAM(0x0029, "P2 #13")
+JIM_PANEL_PARAM(0x0031, "P2 #13")
+JIM_PANEL_PARAM(0x0039, "P2 #13")
+JIM_PANEL_PARAM(0x0042, "P2 #13")
+JIM_PANEL_PARAM(0x004A, "P2 #13")
+JIM_PANEL_PARAM(0x0052, "P2 #13")
+JIM_PANEL_PARAM(0x005A, "P2 #13")
+JIM_PANEL_PARAM(0x0063, "P2 #13")
+JIM_PANEL_PARAM(0x006B, "P2 #13")
+JIM_PANEL_PARAM(0x0073, "P2 #13")
+JIM_PANEL_PARAM(0x007B, "P2 #13")
+JIM_PANEL_PARAM(0x0084, "P2 #13")
+JIM_PANEL_PARAM(0x008C, "P2 #13")
+JIM_PANEL_PARAM(0x0094, "P2 #13")
+JIM_PANEL_PARAM(0x009C, "P2 #13")
+JIM_PANEL_PARAM(0x00A5, "P2 #13")
+JIM_PANEL_PARAM(0x00AD, "P2 #13")
+JIM_PANEL_PARAM(0x00B5, "P2 #13")
+JIM_PANEL_PARAM(0x00BD, "P2 #13")
+JIM_PANEL_PARAM(0x00C6, "P2 #13")
+JIM_PANEL_PARAM(0x00CE, "P2 #13")
+JIM_PANEL_PARAM(0x00D6, "P2 #13")
+JIM_PANEL_PARAM(0x00DE, "P2 #13")
+JIM_PANEL_PARAM(0x00E7, "P2 #13")
+JIM_PANEL_PARAM(0x00EF, "P2 #13")
+JIM_PANEL_PARAM(0x00F7, "P2 #13")
+JIM_PANEL_PARAM(0x00FF, "P2 #13")
+JIM_PANEL_PARAM_RUN(0x0000, 33, "P2 #13")
+JIM_PANEL_END("P2 #13")
+JIM_PANEL_CMD_PARAMS(0x0036, "P2 #14")
+JIM_PANEL_PARAM(0x00C0, "P2 #14")
+JIM_PANEL_PARAM(0x0000, "P2 #14")
+JIM_PANEL_END("P2 #14")
+JIM_PANEL_CMD_PARAMS(0x002C, "P2 #15")
+JIM_PANEL_PARAM_RUN(0x0000, 153600, "P2 #15")
+JIM_PANEL_END("P2 #15")
+JIM_PANEL_CMD_PARAMS(0x002A, "P2 #16")
+JIM_PANEL_PARAM(0x0000, "P2 #16")
+JIM_PANEL_PARAM(0x0008, "P2 #16")
+JIM_PANEL_PARAM(0x0000, "P2 #16")
+JIM_PANEL_PARAM(0x00A3, "P2 #16")
+JIM_PANEL_PARAM(0x0000, "P2 #16")
+JIM_PANEL_END("P2 #16")
+JIM_PANEL_CMD(0x0035, "P2 #17")
+JIM_PANEL_CMD(0x0029, "P2 #18")
+JIM_PANEL_WAIT_MS(2, "P2 PPI switch")
+JIM_PANEL_PPI_PINS("P2 PPI switch")
+JIM_PANEL_FRAME_CMD(0x002C, "P2 #19-3461")

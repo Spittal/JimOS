@@ -52,10 +52,14 @@ TWI_NAMES = re.compile(r"\bTWI_[A-Z0-9_]+\b")
 PANEL_NAMES = re.compile(r"\b(PORT[FG][A-Z0-9_]*|PORT_MUX|PORT[FGH]_(FER|MUX|HYSTERESIS|DRIVE|SLEW))\b")
 # S8: the panel bus script's steps (platform/op1/panel_sequence.def documents each). Arguments, then the source.
 PANEL_STEPS = {
-    "BUS_PINS": (), "PPI_PINS": (), "WAIT_MS": ("int",), "CMD": ("word",), "WRITE": ("word",),
-    "WRITE_READ": ("word",), "CMD_RUN": ("word", "int"), "ID": ("word", "int"),
-    "TWI": ("byte", "byte", "byte"),
+    "SCRIPT": ("variant",), "BUS_PINS": (), "PPI_PINS": (), "WAIT_MS": ("int",), "CMD": ("word",),
+    "WRITE": ("word",), "WRITE_READ": ("word",), "CMD_RUN": ("word", "int"), "ID": ("word", "int"),
+    "CMD_PARAMS": ("word",), "PARAM": ("word",), "PARAM_RUN": ("word", "int"), "END": (),
+    "TWI": ("byte", "byte", "byte"), "FRAME_CMD": ("word",),
 }
+# S8: the probe step whose answer names each variant (platform/op1/panel.c, other_variant; E17). A variant's
+# script must equal the DEFAULT script up to and including this step: the driver switches scripts there.
+PANEL_PROBES = {"A": ("ID", "0x0004"), "B": ("ID", "0x00A1"), "C2": ("WRITE_READ", "0x0F15")}
 PANEL_STEP = re.compile(r'^JIM_PANEL_([A-Z_]+)\((.*?)\s*"([^"]*)"\s*\)\s*$')
 PANEL_SOURCE = re.compile(r"^P\d+ ")
 # S4: the embedded codec (data sheet: Software Control Interface, CSB selects the address). Its entries may
@@ -189,8 +193,20 @@ def allowed_twi_writes() -> set[tuple[int, int, int]]:
 def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]] | None = None) -> list[Finding]:
     findings: list[Finding] = []
     allowed = allowed_twi_writes() if allowed is None else allowed
+    scripts: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+    current: str | None = None
+    pins = opened = ppi = False
+    frame_cmds = 0
     steps = 0
-    pins = False
+
+    def close_script(number: int) -> None:
+        if current is None:
+            return
+        if opened:
+            findings.append(Finding("S8", path, number, f"script {current}: a command's parameters are not ended"))
+        if not ppi:
+            findings.append(Finding("S8", path, number, f"script {current}: never hands the bus to the PPI"))
+
     for number, line in enumerate(strip_comments(text).splitlines(), 1):
         line = line.strip()
         if not line:
@@ -202,11 +218,30 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
             findings.append(Finding("S8", path, number, "not a well-formed JIM_PANEL_ step"))
             continue
         for kind, arg in zip(kinds, args):
-            pattern = {"word": r"0x[0-9A-F]{4}", "byte": r"0x[0-9A-F]{2}", "int": r"[1-9]\d{0,5}"}[kind]
+            pattern = {"word": r"0x[0-9A-F]{4}", "byte": r"0x[0-9A-F]{2}", "int": r"[1-9]\d{0,5}",
+                       "variant": r"DEFAULT|A|B|C2"}[kind]
             ok = re.fullmatch(pattern, arg) is not None
             if not ok:
                 findings.append(Finding("S8", path, number, f"bad argument {arg!r}"))
         name = match.group(1)
+        if not PANEL_SOURCE.match(match.group(3)):
+            findings.append(Finding("S8", path, number, "step has no provenance (P<n> ...)"))
+        if name == "SCRIPT":
+            close_script(number)
+            current = args[0]
+            if current in scripts:
+                findings.append(Finding("S8", path, number, f"second script for variant {current}"))
+            if not scripts and current != "DEFAULT":
+                findings.append(Finding("S8", path, number, "the first script must be DEFAULT's"))
+            scripts[current] = []
+            pins = opened = ppi = False
+            frame_cmds = 0
+            continue
+        if current is None:
+            findings.append(Finding("S8", path, number, "step before any JIM_PANEL_SCRIPT"))
+            current = "DEFAULT"
+            scripts[current] = []
+        scripts[current].append((name, tuple(args)))
         if name == "WAIT_MS" and args and args[0].isdigit() and int(args[0]) > 1000:
             findings.append(Finding("S8", path, number, "pause over a second"))
         if name == "ID" and args[-1].isdigit() and int(args[-1]) > 16:
@@ -214,15 +249,37 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
         if name == "TWI" and all(re.fullmatch(r"0x[0-9A-F]{2}", a) for a in args):
             if tuple(int(a, 16) for a in args) not in allowed:
                 findings.append(Finding("S8", path, number, "I2C write not in the S4 allowlist"))
-        if not PANEL_SOURCE.match(match.group(3)):
-            findings.append(Finding("S8", path, number, "step has no provenance (P<n> ...)"))
+        if name in ("PARAM", "PARAM_RUN", "END") and not opened:
+            findings.append(Finding("S8", path, number, "a parameter or END outside a CMD_PARAMS"))
+        elif opened and name not in ("PARAM", "PARAM_RUN", "END"):
+            findings.append(Finding("S8", path, number, "another step inside a command's parameters"))
+        opened = name == "CMD_PARAMS" or (opened and name in ("PARAM", "PARAM_RUN"))
+        if ppi and name != "FRAME_CMD":
+            findings.append(Finding("S8", path, number, "a step after the bus was handed to the PPI"))
+        if name == "FRAME_CMD":
+            frame_cmds += 1
+            if not ppi or frame_cmds > 1:
+                findings.append(Finding("S8", path, number, "FRAME_CMD only once, after PPI_PINS"))
+        if name == "PPI_PINS":
+            ppi = True
         if name == "BUS_PINS":
             pins = True
-        elif name not in ("WAIT_MS", "PPI_PINS", "TWI") and not pins:
+        elif name not in ("WAIT_MS", "PPI_PINS", "TWI", "FRAME_CMD") and not pins:
             findings.append(Finding("S8", path, number, "bus traffic before the bus pins are set up"))
         steps += 1
+    close_script(0)
     if steps == 0:
         findings.append(Finding("S8", path, 0, "sequence has no steps"))
+    default = scripts.get("DEFAULT", [])
+    for variant, script in scripts.items():
+        if variant == "DEFAULT":
+            continue
+        shared = next((i for i, (a, b) in enumerate(zip(default, script)) if a != b), min(len(default), len(script)))
+        probe, word = PANEL_PROBES[variant]
+        at = next((i for i, (n, a) in enumerate(default) if n == probe and a[0] == word), None)
+        if at is None or at >= shared:
+            findings.append(Finding("S8", path, 0, f"script {variant} is not the DEFAULT script up to and "
+                                                   f"including the probe that names {variant}"))
     return findings
 
 
@@ -296,13 +353,26 @@ def self_test() -> int:
         ("S8", "platform/op1/display.c", b"*(volatile short *)0xFFC00708 = 0x0800;\n"),
         ("S8", "platform/op1/keys.S", b"P0.H = 0xFFC0;\nP0.L = 0x1530;\n"),
         ("S8", "core/x.c", b"PORTG_FER = 0;\n"),
-        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_STEP(0x20, 0x01, \"P1 #1\")\n"),
-        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_WRITE(0x2001, \"\")\n"),
-        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_WRITE(0x201, \"P1 #2\")\n"),
-        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_WRITE(0x2001, \"P1 #2\")\n"),
-        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_WAIT_MS(5000, \"P1 #2\")\n"),
-        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_POKE(0x2001, \"P1 #2\")\n"),
-        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_TWI(0x09, 0x02, 0x07, \"P1 twi 1\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_STEP(0x20, 0x01, \"P1 #1\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_WRITE(0x2001, \"\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_WRITE(0x201, \"P1 #2\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_WRITE(0x2001, \"P1 #2\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_WAIT_MS(5000, \"P1 #2\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_POKE(0x2001, \"P1 #2\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_TWI(0x09, 0x02, 0x07, \"P1 twi 1\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PARAM(0x0001, \"P1 #2\")\n"
+                               b"JIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_CMD_PARAMS(0x002A, \"P1 #2\")\n"
+                               b"JIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"
+                               b"JIM_PANEL_CMD(0x0011, \"P1 #2\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_CMD(0x0011, \"P1 #2\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(A, \"P2 script\")\nJIM_PANEL_BUS_PINS(\"P2 #1\")\n"
+                               b"JIM_PANEL_PPI_PINS(\"P2 PPI switch\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_ID(0x0004, 5, \"P1 #2\")\n"
+                         b"JIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"
+                               b"JIM_PANEL_SCRIPT(A, \"P2 script\")\nJIM_PANEL_BUS_PINS(\"P2 #1\")\nJIM_PANEL_CMD(0x0011, \"P2 #2\")\n"
+                               b"JIM_PANEL_PPI_PINS(\"P2 PPI switch\")\n"),
         ("S6", "local-copy/OP1_vdk.ldr", b"\0"),
         ("S6", "data/dump.dat", b"\0" * OTP_DUMP_SIZE),
         ("S6", "release/JIMOS.KEY", b"x"),
@@ -318,8 +388,13 @@ def self_test() -> int:
         (TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x05, 0x61, \"DS BF52xC Rev.A p17\")\n"),
         ("platform/op1/twi.c", b"#define TWI_BASE 0xFFC01400\n"),
         ("platform/op1/panel.c", b"#define PORTF_BASE 0xFFC00700\n"),
-        (PANEL_SEQUENCE, b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_CMD_RUN(0x0000, 96000, \"P1 #2\")\n"
-                         b"JIM_PANEL_ID(0x00A1, 5, \"P1 #3\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"),
+        (PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\n"
+                         b"JIM_PANEL_CMD_RUN(0x0000, 96000, \"P1 #2\")\nJIM_PANEL_ID(0x0004, 5, \"P1 #3\")\n"
+                         b"JIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"
+                         b"JIM_PANEL_SCRIPT(A, \"P2 script\")\nJIM_PANEL_BUS_PINS(\"P2 #1\")\nJIM_PANEL_CMD_RUN(0x0000, 96000, \"P2 #2\")\n"
+                         b"JIM_PANEL_ID(0x0004, 5, \"P2 #3\")\nJIM_PANEL_CMD_PARAMS(0x002C, \"P2 #4\")\n"
+                         b"JIM_PANEL_PARAM_RUN(0x0000, 153600, \"P2 #4\")\nJIM_PANEL_END(\"P2 #4\")\n"
+                         b"JIM_PANEL_PPI_PINS(\"P2 PPI switch\")\nJIM_PANEL_FRAME_CMD(0x002C, \"P2 #5-9\")\n"),
         ("platform/op1/src/op1_display.c", b"#define PPI_CONTROL 0xFFC01000\n#define DMA0 0xFFC00C00\n"),
     ]
     for path, data in clean:

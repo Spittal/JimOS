@@ -147,28 +147,39 @@ The OLED panel's controller has registers that look like its own power supply
   registers (`0xFFC03200`–`0xFFC032FF`) may be touched only by files listed in
   `PANEL_DRIVER_FILES` in `tools/check_safety.py`: the guarded panel driver,
   `platform/op1/panel.c`.
-- That driver may only play the bus script in
+- That driver may only play the bus scripts in
   [`platform/op1/panel_sequence.def`](platform/op1/panel_sequence.def), in
-  its order: every word TE-BOOT put on the panel's bus, every read, every
-  pause, the pin set-up and the hand-over to the PPI, generated from a
-  pin-level trace of TE-BOOT (`tools/panel_script.py`), each step with its
-  provenance. It replays traffic, not an interpretation of it, and never
-  waits less than TE-BOOT did: the power-up is staged.
+  their order: every word TE-BOOT put on the panel's bus, every read, every
+  pause, the pin set-up, the hand-over to the PPI and the command it sent
+  before each frame, generated from a pin-level trace of TE-BOOT
+  (`tools/panel_script.py`), each step with its provenance. It replays
+  traffic, not an interpretation of it, and never waits less than TE-BOOT
+  did: the power-up is staged.
 - It preserves every pin it does not drive (PG14 is set by TE-BOOT's INIT
   before an application runs).
-- A script is one panel variant's. TE-BOOT probes the panel and takes another
-  path for another variant; the driver checks the same probe answers and stops
-  there if the panel is not the script's (having sent only what TE-BOOT sends
-  every variant up to that point). Before a hardware run, the unit's panel
-  variant is confirmed to be the script's.
-- Streaming pixels through the PPI and its DMA channel is not covered: it
-  writes no controller register.
+- A script is one panel variant's, from TE-BOOT's trace for that variant.
+  TE-BOOT probes the panel and takes another path for each variant; the
+  driver starts with the DEFAULT script and applies TE-BOOT's own tests to
+  the same probe answers (found by varying the emulated panel's answers, E17).
+  Where a probe names another variant, it continues in that variant's script
+  only if both scripts are the same up to and including that probe; if there
+  is no such script, it stops there, having sent only what TE-BOOT sends every
+  variant up to that point.
+- No frame is sent unless a whole script has played. Streaming pixels through
+  the PPI and its DMA channel, after the script's hand-over and its per-frame
+  command, is otherwise not covered: it writes no controller register.
+- Before a hardware run, the unit's panel variant is confirmed to be one with
+  a script, by comparing its TE-BOOT menu with TE-BOOT's in op1emu for each
+  variant (docs/hardware/display.md).
 - **Enforced by:** `tools/check_safety.py` (source scan; every step well
   formed, with a `P<n>` source, no bus traffic before the pin set-up, no pause
-  over a second, every I²C step in the S4 allowlist);
-  `scripts/emu-panel-check.sh` (the driver's traffic on both buses equals
-  TE-BOOT's for the script's panel, and stops where TE-BOOT's path for each
-  other variant begins); review of the driver.
+  over a second, every I²C step in the S4 allowlist, a command's parameters
+  closed, nothing after the hand-over but one per-frame command, each
+  variant's script the DEFAULT one's up to the probe that names it);
+  `scripts/emu-panel-check.sh` (the image's traffic on both buses equals
+  TE-BOOT's for each variant with a script, frames included, and for each
+  other variant stops where TE-BOOT's path for it begins and sends no frame);
+  review of the driver.
 
 ### S7. The first-flash checklist (human)
 
