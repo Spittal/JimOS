@@ -1,0 +1,76 @@
+diff --git a/src/cpu/cpu.cpp b/src/cpu/cpu.cpp
+index 2082471..c298e4b 100644
+--- a/src/cpu/cpu.cpp
++++ b/src/cpu/cpu.cpp
+@@ -169,7 +169,10 @@ struct UploadHook {
+ UploadHook& Upload() { static UploadHook hook; return hook; }
+ }  // namespace
+ 
++extern const TimeSource* g_pinTraceTime;  // emu.cpp, OP1EMU_PIN_TRACE (JimOS patch)
++
+ BlackFinCpu::BlackFinCpu(bool deterministic) : time_(deterministic), pc(0) {
++    g_pinTraceTime = &time_;
+     cpuState_ = std::make_unique<bcore::CpuState>();
+     memset(cpuState_.get(), 0, sizeof(bcore::CpuState));
+ 
+diff --git a/src/cpu/emu.cpp b/src/cpu/emu.cpp
+index db99c81..8010c7d 100644
+--- a/src/cpu/emu.cpp
++++ b/src/cpu/emu.cpp
+@@ -4,6 +4,33 @@
+ #include <functional>
+ #include <typeinfo>
+ #include "emu.h"
++#include "time_source.h"
++#include <cstdio>
++#include <cstdlib>
++
++// Opt-in pin trace (JimOS patch): OP1EMU_PIN_TRACE=path appends one line per
++// core load or store to GPIO ports F and G (0xFFC00700-0xFFC0074F,
++// 0xFFC01500-0xFFC0154F) and the pin function registers (0xFFC03200-
++// 0xFFC032FF), and the TWI controller (0xFFC01400-0xFFC014FF): "<guest
++// cycles> R|W<bytes> <address> <value>". The panel controller's bus is
++// bit-banged on those ports (SAFETY.md S8); the TWI drives the I2C bus (S4).
++const TimeSource* g_pinTraceTime = nullptr;
++static FILE* PinTraceFile() {
++    static FILE* file = [] {
++        const char* path = std::getenv("OP1EMU_PIN_TRACE");
++        return path ? std::fopen(path, "a") : nullptr;
++    }();
++    return file;
++}
++static void PinTrace(char kind, u32 addr, u32 value, unsigned bytes) {
++    if (!((addr >= 0xFFC00700 && addr <= 0xFFC0074F) || (addr >= 0xFFC01500 && addr <= 0xFFC0154F) ||
++          (addr >= 0xFFC03200 && addr <= 0xFFC032FF) || (addr >= 0xFFC01400 && addr <= 0xFFC014FF))) return;
++    FILE* file = PinTraceFile();
++    if (!file) return;
++    std::fprintf(file, "%llu %c%u 0x%08X 0x%X\n",
++                 (unsigned long long)(g_pinTraceTime ? g_pinTraceTime->Cycles() : 0), kind, bytes,
++                 (unsigned)addr, (unsigned)value);
++}
+ #include <utils/log.h>
+ 
+ // Unique across every Emulator and every change to one's device map.
+@@ -283,12 +310,14 @@ T Emulator::ReadAttended(u32 addr, bool& hostWork, bool& stable)
+         else dev->Read(offset, &value, sizeof(T));                  // as MemoryRead
+         hostWork = dev->HostWorkAfterAccess(offset, false);
+         stable = dev->ReadStable(offset);
++        PinTrace('R', addr, value, sizeof(T));
+         return value;
+     }
+     T value;
+     if constexpr (sizeof(T) == 1) value = MemoryRead8(addr);
+     else if constexpr (sizeof(T) == 2) value = MemoryRead16(addr);
+     else value = MemoryRead32(addr);
++    PinTrace('R', addr, value, sizeof(T));
+     hostWork = HostWorkAfter(addr, sizeof(T), false);
+     // Plain memory with no hook in its page: only stores change it.
+     stable = Quiet(addr);
+@@ -298,6 +327,7 @@ T Emulator::ReadAttended(u32 addr, bool& hostWork, bool& stable)
+ template <typename T>
+ void Emulator::WriteAttended(u32 addr, T value, bool& hostWork)
+ {
++    PinTrace('W', addr, value, sizeof(T));
+     const bool hooks = !readHooks.empty() || !writeHooks.empty();
+     if (Device* dev = WholeMmrAccess<T>(addr >= 0xFFC00000 ? Find(addr) : nullptr, addr, hooks)) {
+         const u32 offset = addr - dev->BaseAddress();
