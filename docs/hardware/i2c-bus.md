@@ -12,6 +12,7 @@ Some of them control power, which is why every write goes through an allowlist
 | 0x20–0x27 | MCP23017 16-bit I/O expanders (keys, encoders, LEDs, some outputs) | verified (emulator) | op1emu models them; TE-BOOT configures all of them (E3) |
 | 0x53 | ADXL345-style accelerometer | documented | op1emu model |
 | 0x58 | Speaker class-D amplifier with AGC | inferred | write pattern to registers 1–7 matches TE's `classd_controller` strings (enable, AGC attack/release/hold, gain, limiter, compression) |
+| 0x1A | Embedded audio codec (SSM2603-compatible, inside the BF524C) | documented / inferred | the BF52xC data sheet gives 0x1A or 0x1B by the CSB pin; op1emu attaches a device at 0x1A; see [audio-codec.md](audio-codec.md) |
 | 0x18 | Unknown | — | op1emu attaches a dummy; TE-BOOT does not write it |
 
 ## What TE-BOOT writes (E3)
@@ -38,4 +39,5 @@ All 69 distinct (device, register, value) writes are in
   and write other values. The allowlist is a floor, not a full map; hardware
   observation (for example with a logic analyser on the bus) would complete it.
 - What the register values mean is not yet decoded. We replay them; we do not
-  invent new ones.
+  invent new ones. The one exception is the audio codec, configured from its
+  data sheet (SAFETY.md S4; [audio-codec.md](audio-codec.md)).
