@@ -2,7 +2,9 @@
 """The panel controller's bus script (SAFETY.md S8) from an op1emu pin trace.
 
 usage:
-  panel_script.py generate <pins.trace> <twi.trace> <tag>  print panel_sequence.def's body
+  panel_script.py generate <pins.trace> <twi.trace> <tag> [variant]
+                                                           print one script of panel_sequence.def
+                                                           (variant: DEFAULT, A, B or C2)
   panel_script.py decode <pins.trace> [twi.trace]          print the panel's bus transactions and
                                                            the panel's I2C writes, one a line
   panel_script.py compare <reference pins> <reference twi> <pins> <twi>
@@ -12,7 +14,8 @@ usage:
   panel_script.py prefix <reference pins> <reference twi> <pins> <twi>
                                                            exit 0 if the second pair's steps are the
                                                            start of the reference's: a driver that
-                                                           stopped where TE-BOOT took another path
+                                                           stopped where TE-BOOT took another path,
+                                                           and never handed the bus to the PPI
 
 A pin trace is op1emu's OP1EMU_PIN_TRACE output (patches/op1emu/0005): every core
 load and store to GPIO ports F and G and the pin function registers, with the
@@ -27,7 +30,11 @@ read follows it, runs of identical writes, the panel's I2C writes in between
 (PANEL_TWI: the power manager's register 2 and the expander output that switches
 the panel's supply and reset, from the power manager's first write on), the pauses
 TE-BOOT made (rounded up to the next millisecond), and the switch of the pins to
-the PPI. Each step's source is the tag and the transaction's number in the trace.
+the PPI. A command followed by parameter words in the same chip select becomes
+CMD_PARAMS, PARAM or PARAM_RUN for each run of equal words, and END. Transactions
+after the switch to the PPI are TE-BOOT's per-frame command (variant A's memory
+write): one FRAME_CMD. Each step's source is the tag and the transaction's number
+in the trace.
 `decode` and `compare` check that a driver put exactly that traffic on the buses.
 
 Reads a local trace; writes only to stdout. Standard library only.
@@ -116,6 +123,11 @@ def load_twi(path: str) -> list[tuple[int, int, int, int]]:
     return out
 
 
+def ppi_switch(rows) -> int | None:
+    """The cycle of the first switch of the bus to the PPI (a PORTF_MUX or PORTG_MUX write), if any."""
+    return next((t for t, op, a, v in rows if op == "W" and a in (PORTF_MUX, PORTG_MUX)), None)
+
+
 def timeline(pins: str, twi: str | None) -> list[tuple[int, int, str]]:
     """(start cycle, end cycle, step) for each bus transaction and panel I2C write, in time order."""
     txns, _ = transactions(load(pins))
@@ -126,21 +138,46 @@ def timeline(pins: str, twi: str | None) -> list[tuple[int, int, str]]:
     return sorted(events)
 
 
+def setup_and_frames(pins: str, twi: str | None):
+    """The timeline split at the switch to the PPI: the set-up, and the per-frame steps after it."""
+    events = timeline(pins, twi)
+    switch = ppi_switch(load(pins))
+    if switch is None:
+        return events, []
+    return [e for e in events if e[0] < switch], [e for e in events if e[0] >= switch]
+
+
 def decode(pins: str, twi: str | None) -> None:
     for n, (start, _, step) in enumerate(timeline(pins, twi), 1):
         print(f"{n} {start} {step}")
 
 
-def pin_writes(path: str, since: int = 0, upto: int | None = None) -> set[tuple[int, int]]:
-    """Distinct (address, value) stores to the panel's pins, outside the data and strobe registers."""
+def pin_writes(path: str, since: int = 0, upto: int | None = None) -> set[tuple[int, int, int]]:
+    """The changes stored to the panel's pins outside the data and strobe registers, as (address, bits
+    changed, their new values): the bits differ from the register's last value read or written in the
+    trace, or all 16 when it has none (a read-modify-write that sets one bit changes only that bit)."""
     skip = {PORTFIO, PORTGIO_CLEAR, PORTGIO_SET}
-    return {(a, v) for t, op, a, v in load(path)
-            if op == "W" and a not in skip and not 0xFFC01400 <= a <= 0xFFC014FF and t >= since
-            and (upto is None or t <= upto)}
+    last: dict[int, int] = {}
+    out = set()
+    for t, op, a, v in load(path):
+        if a in skip or 0xFFC01400 <= a <= 0xFFC014FF:
+            continue
+        if op == "W" and t >= since and (upto is None or t <= upto):
+            mask = 0xFFFF if a not in last else (last[a] ^ v) & 0xFFFF
+            if mask:
+                out.add((a, mask, v & mask))
+        last[a] = v
+    return out
+
+
+def uncovered(changes: set[tuple[int, int, int]], ref: set[tuple[int, int, int]]) -> list[tuple[int, int, int]]:
+    """The changes no reference change includes: same register, a superset of the bits, same values there."""
+    return sorted(c for c in changes
+                  if not any(a == c[0] and c[1] & ~m == 0 and v & c[1] == c[2] for a, m, v in ref))
 
 
 def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
-    ref, got = timeline(ref_pins, ref_twi), timeline(pins, twi)
+    (ref, ref_frames), (got, got_frames) = setup_and_frames(ref_pins, ref_twi), setup_and_frames(pins, twi)
     problems = []
     if [e[2] for e in ref] != [e[2] for e in got]:
         for n, (a, b) in enumerate(zip(ref, got), 1):
@@ -154,22 +191,51 @@ def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
             if got[n][0] - got[n - 1][1] < ref[n][0] - ref[n - 1][1]:
                 problems.append(f"step {n + 1} ({got[n][2]}): {got[n][0] - got[n - 1][1]} cycles after the step "
                                 f"before, TE-BOOT {ref[n][0] - ref[n - 1][1]}")
-    extra = (pin_writes(pins, got[0][0], got[-1][1]) if got else set()) - pin_writes(ref_pins)
-    for a, v in sorted(extra):
-        problems.append(f"pin register 0x{a:08X} written 0x{v:04X}, which TE-BOOT never wrote")
+    # After the switch to the PPI: only TE-BOOT's per-frame steps, and some if TE-BOOT had some.
+    allowed = {e[2] for e in ref_frames}
+    for e in got_frames:
+        if e[2] not in allowed:
+            problems.append(f"after the switch to the PPI: {e[2][:60]!r}, which TE-BOOT never sent there")
+            break
+    if allowed and not got_frames:
+        problems.append("no per-frame command after the switch to the PPI; TE-BOOT sent one each frame")
+    whole = got + got_frames
+    extra = uncovered(pin_writes(pins, whole[0][0], whole[-1][1]) if whole else set(), pin_writes(ref_pins))
+    for a, m, v in extra:
+        problems.append(f"pin register 0x{a:08X}: bits 0x{m:04X} set to 0x{v:04X}, a change TE-BOOT never made")
     for p in problems[:20]:
         print("PROBLEM " + p)
-    print(f"panel: {len(got)} steps, {'same as TE-BOOT' if not problems else f'{len(problems)} problems'}")
+    print(f"panel: {len(got)} steps, {'same as TE-BOOT' if not problems else f'{len(problems)} problems'}"
+          + (f"; {len(got_frames)} frame commands" if got_frames else ""))
     return 1 if problems else 0
 
 
-def generate(path: str, twi_path: str, tag: str) -> None:
+VARIANTS = ("DEFAULT", "A", "B", "C2")
+
+
+def runs(words: list[int]) -> list[tuple[int, int]]:
+    """(word, count) for each run of equal words."""
+    out: list[tuple[int, int]] = []
+    for w in words:
+        if out and out[-1][0] == w:
+            out[-1] = (w, out[-1][1] + 1)
+        else:
+            out.append((w, 1))
+    return out
+
+
+def generate(path: str, twi_path: str, tag: str, variant: str = "DEFAULT") -> None:
+    if variant not in VARIANTS:
+        sys.exit(f"variant: one of {', '.join(VARIANTS)}")
     rows = load(path)
     txns, outside = transactions(rows)
     if not txns:
         sys.exit("no panel transactions in the trace")
+    switch = ppi_switch(rows)
+    frames = [x for x in txns if switch is not None and x.start >= switch]
+    txns = [x for x in txns if switch is None or x.start < switch]
     twi = load_twi(twi_path)
-    lines: list[str] = []
+    lines: list[str] = [f'JIM_PANEL_SCRIPT({variant}, "{tag} script")']
     src = lambda n: f'"{tag} #{n}"'
 
     def setup_groups(lo: int, hi: int) -> list[int]:
@@ -185,8 +251,6 @@ def generate(path: str, twi_path: str, tag: str) -> None:
         lo = prev_end if prev_end is not None else 0
         events = [(t, "pins", None) for t in setup_groups(lo, x.start)]
         events += [(e[0], "twi", e) for e in twi if lo <= e[0] < x.start]
-        if lo == 0:
-            events += [(e[0], "twi", e) for e in twi if e[0] < lo]
         for t, kind, e in sorted(events):
             if prev_end is not None and t - prev_end >= PAUSE_MIN:
                 lines.append(f"JIM_PANEL_WAIT_MS({-(-(t - prev_end) // CYCLES_PER_MS)}, {src(n)})")
@@ -197,8 +261,22 @@ def generate(path: str, twi_path: str, tag: str) -> None:
             prev_end = t
         if prev_end is not None and x.start - prev_end >= PAUSE_MIN:
             lines.append(f"JIM_PANEL_WAIT_MS({-(-(x.start - prev_end) // CYCLES_PER_MS)}, {src(n)})")
-        if len(x.writes) != 1:
-            sys.exit(f"transaction {n}: {len(x.writes)} writes; not a pattern this tool knows")
+        if len(x.writes) > 1:
+            # A command, then its parameters, in one chip select.
+            if x.reads or x.writes[0][0] or not all(rs for rs, _ in x.writes[1:]):
+                sys.exit(f"transaction {n}: several writes, but not a command and its parameters")
+            lines.append(f"JIM_PANEL_CMD_PARAMS(0x{x.writes[0][1]:04X}, {src(n)})")
+            for word, count in runs([w for _, w in x.writes[1:]]):
+                if count > 1:
+                    lines.append(f"JIM_PANEL_PARAM_RUN(0x{word:04X}, {count}, {src(n)})")
+                else:
+                    lines.append(f"JIM_PANEL_PARAM(0x{word:04X}, {src(n)})")
+            lines.append(f"JIM_PANEL_END({src(n)})")
+            prev_end = x.end
+            i += 1
+            continue
+        if not x.writes:
+            sys.exit(f"transaction {n}: no write; not a pattern this tool knows")
         rs, word = x.writes[0]
         if x.reads > 1:
             if rs:
@@ -219,12 +297,17 @@ def generate(path: str, twi_path: str, tag: str) -> None:
             x = txns[i]
         prev_end = x.end
         i += 1
-    # After the last transaction: the switch of the pins to the PPI (PORTG_MUX and PORTF_MUX changed).
-    after = [r for r in outside if r[0] > prev_end]
-    mux = [t for t, op, a, v in after if op == "W" and a in (PORTF_MUX, PORTG_MUX)]
-    if mux:
-        lines.append(f"JIM_PANEL_WAIT_MS({-(-(mux[0] - prev_end) // CYCLES_PER_MS)}, \"{tag} PPI switch\")")
+    # The switch of the pins to the PPI (PORTG_MUX and PORTF_MUX changed).
+    if switch is not None:
+        lines.append(f"JIM_PANEL_WAIT_MS({-(-(switch - prev_end) // CYCLES_PER_MS)}, \"{tag} PPI switch\")")
         lines.append(f"JIM_PANEL_PPI_PINS(\"{tag} PPI switch\")")
+    # After it, the command TE-BOOT sent before each frame, if any: one, the same every frame.
+    if frames:
+        kinds = {tuple(x.writes) + (x.reads,) for x in frames}
+        if len(kinds) != 1 or len(frames[0].writes) != 1 or frames[0].writes[0][0] or frames[0].reads:
+            sys.exit("after the switch to the PPI: not one command repeated each frame")
+        lines.append(f"JIM_PANEL_FRAME_CMD(0x{frames[0].writes[0][1]:04X}, "
+                     f"\"{tag} #{len(txns) + 1}-{len(txns) + len(frames)}\")")
     print("\n".join(lines))
 
 
@@ -232,13 +315,16 @@ def prefix(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     ref, got = [e[2] for e in timeline(ref_pins, ref_twi)], [e[2] for e in timeline(pins, twi)]
     ok = 0 < len(got) < len(ref) and ref[:len(got)] == got
     print(f"panel: {len(got)} steps, {'the start of' if ok else 'NOT the start of'} TE-BOOT's {len(ref)}"
-          + (f", stopped before {ref[len(got)]!r}" if ok else ""))
+          + (f", stopped before {ref[len(got)][:60]!r}" if ok else ""))
+    if ppi_switch(load(pins)) is not None:
+        print("PROBLEM the bus was handed to the PPI after the script stopped")
+        ok = False
     return 0 if ok else 1
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) == 5 and argv[1] == "generate":
-        generate(argv[2], argv[3], argv[4])
+    if len(argv) in (5, 6) and argv[1] == "generate":
+        generate(*argv[2:])
         return 0
     if len(argv) in (3, 4) and argv[1] == "decode":
         decode(argv[2], argv[3] if len(argv) == 4 else None)

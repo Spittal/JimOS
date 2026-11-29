@@ -1,0 +1,15 @@
+diff --git a/src/cpu/ppi.cpp b/src/cpu/ppi.cpp
+--- a/src/cpu/ppi.cpp
++++ b/src/cpu/ppi.cpp
+@@ -54,7 +54,10 @@
+             std::fflush(f);
+         }
+         if (enabled) {
+-            display->Initialize(rowCount + 1, lineCount);
++            // JimOS patch: 8-bit data, packed: each 16-bit DMA word leaves as two
++            // samples, so a line of PPI_COUNT + 1 samples is half as many pixels.
++            const int samples = rowCount + 1;
++            display->Initialize(dataLength == PPI_DATALEN_8 && packingEnabled ? samples / 2 : samples, lineCount);
+         }
+     };
+ 

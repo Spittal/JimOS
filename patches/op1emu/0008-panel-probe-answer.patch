@@ -1,0 +1,45 @@
+diff --git a/src/peripheral/oled.cpp b/src/peripheral/oled.cpp
+--- a/src/peripheral/oled.cpp
++++ b/src/peripheral/oled.cpp
+@@ -48,6 +48,18 @@
+         else if (std::strcmp(v, "default") && *v) LogError("OP1EMU_PANEL: unknown variant %s (default|c2|a|b)", v);
+         if (panel) LogInfo("OLED: answering panel probes as variant %s", v);
+     }
++    // OP1EMU_PANEL_ANSWER="w0 w1 ..." (JimOS patch): up to five hex words replacing the variant's probe answer
++    // (for c2, the first is the answer to 0x0F15), to find which bytes the firmware checks.
++    if (const char* v = std::getenv("OP1EMU_PANEL_ANSWER")) {
++        char* end = nullptr;
++        for (answerLength = 0; answerLength < 5; answerLength++) {
++            const unsigned long b = std::strtoul(v, &end, 16);
++            if (end == v) break;
++            answer[answerLength] = static_cast<u16>(b);
++            v = end;
++        }
++        LogInfo("OLED: probe answer overridden, %d words", answerLength);
++    }
+ }
+ 
+ // Probe replies (Hundekraft/op1emu): the read of register 0x15 (word 0x0F15) -> 0xEF, then 0x0F8B..0x0F8D -> 0
+@@ -57,6 +69,10 @@
+     static const u8 rddid[5] = {0x00, 0xFE, 0x94, 0x00, 0x00};
+     static const u8 ddb[5] = {0x01, 0x57, 0x61, 0x01, 0xFF};
+     const int i = readIndex++;
++    if (i < answerLength && ((panel == 'c' && lastWord == 0xF15) || (panel == 'a' && lastWord == 0x04) ||
++                             (panel == 'b' && lastWord == 0xA1))) {
++        WriteToBus(answer[i]); return true;
++    }
+     if (panel == 'c') {
+         if (lastWord == 0xF15) { WriteToBus(0xEF); return true; }
+         if (lastWord >= 0xF8B && lastWord <= 0xF8D) { WriteToBus(0); return true; }
+diff --git a/src/peripheral/oled.h b/src/peripheral/oled.h
+--- a/src/peripheral/oled.h
++++ b/src/peripheral/oled.h
+@@ -36,5 +36,7 @@
+     char panel = 0;
+     u32 lastWord = 0;   // the bus word at the last WR rising edge
+     int readIndex = 0;  // reads since that word
++    u16 answer[5] = {};  // OP1EMU_PANEL_ANSWER (JimOS patch): replaces the probe answer (16-bit words)
++    int answerLength = 0;
+     bool AnswerProbe();
+ };
+\ No newline at end of file
