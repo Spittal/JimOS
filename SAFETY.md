@@ -15,15 +15,23 @@ CI runs the same script. It must pass before anything merges.
 
 ## Why these rules: how the OP-1 boots
 
-1. The chip's **mask boot ROM** (Analog Devices, unchangeable) loads TE-BOOT from NAND.
-2. **TE-BOOT** (Teenage Engineering's bootloader) shows its menu when COM is held at
-   power-on, and otherwise loads the application `OP1_vdk.ldr` from the YAFFS2 filesystem.
+1. The chip's **mask boot ROM** (Analog Devices, unchangeable) starts reading TE-BOOT
+   from the NAND boot area (blocks 0–1).
+2. A short **INIT routine at the start of TE-BOOT** checks COM and the OTP key. With COM
+   held (or no key) it lets the ROM load the rest of **TE-BOOT**, which shows its menu.
+   Otherwise it sends the ROM straight to the application stored raw in the boot area
+   from block 4, decrypting TE's encrypted blocks on the way.
 3. **The application** is what JimOS replaces.
 
-TE-BOOT runs before any JimOS code. As long as TE-BOOT, the NAND it lives in and the
+(Steps 1–2 as observed in op1emu running ADI's real boot ROM and the stock TE-BOOT,
+experiment E6; not yet confirmed on hardware.)
+
+TE-BOOT's COM check runs before any JimOS code. As long as TE-BOOT, the NAND it lives in and the
 OTP memory are untouched, a broken JimOS can always be replaced by flashing the stock
-firmware from TE-BOOT's menu. Every rule below protects that escape route, or the
-hardware itself. Background: [docs/hardware/boot-chain.md](docs/hardware/boot-chain.md).
+firmware from TE-BOOT's menu. Note what that means: the application lives in the same
+NAND boot area as TE-BOOT, so installing one writes there (through TE-BOOT's own
+upload mode, never through JimOS code: S3). Every rule below protects that escape
+route, or the hardware itself. Background: [docs/hardware/boot-chain.md](docs/hardware/boot-chain.md).
 
 ## The rules
 
