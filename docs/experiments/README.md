@@ -10,7 +10,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E3 | What does TE-BOOT write over I²C? | 69 distinct writes; seed allowlist |
 | E4 | Is our fixed-point output bit-exact on Blackfin? | Yes, golden hash identical |
 | E5 | What does a naive sine voice cost? | 79 cycles/sample/voice |
-| E6 | Will TE-BOOT run a plaintext image we built? | Planned (M2) |
+| E6 | Will TE-BOOT run a plaintext image we built? | Not answerable in op1emu yet: TE-BOOT loaded by the emulator never reads NAND before its menu, for the stock image too |
 | E7 | Can the sine voice reach ≤ 15 cycles/sample, bit-exact? (M1.1) | Yes: 14.4 sustain, 29.0 attack; golden hash unchanged |
 | E8 | Band-limit at 44.1 kHz, or oversample like the stock firmware? | polyBLEP at 1x beats naive at 2x by ~40 dB below 5 kHz; 4-point polyBLEP matches 2x below 10 kHz |
 | E9 | What does a real subtractive voice cost, in stereo, and how many fit? | 151.7 cycles/sample/voice stereo, 136.0 mono; 29 voices in 50% (simulator) |
@@ -495,13 +495,56 @@ block-size invariant.
   (cleaner highs against a slightly darker open filter); both are built,
   `jimos-render chords out.wav sub-blep4` renders the 4-point one.
 
-## E6 (planned): Does TE-BOOT accept a plaintext application?
+## E6: Does TE-BOOT accept a plaintext application? (2026-11-28, open)
 
-Build a minimal JimOS image (no encrypted blocks, SDRAM only, then copy hot code
-to L1), place it in an op1emu NAND image as `OP1_vdk.ldr`, boot through the real
-TE-BOOT and observe: runs, rejected, or decrypted into garbage. Needs NAND
-provisioning (op1emu `tools/provision_nand.py` and `mkyaffs2`). Decides the
-hardware path for M2.
+**Question.** Will the stock TE-BOOT load and run an application image we
+built (plaintext, no TE-encrypted blocks, no TE trailer)? Decides the hardware
+path for M2.
+
+**Method.** `scripts/emu-e6.sh [image.ldr]`: an op1emu NAND image whose
+YAFFS2 root holds the image as `/yaffs2/OP1_vdk.ldr` (TE-BOOT's path, from
+its strings), built with op1emu's provisioning functions and `mkyaffs2`
+(yaffs2utils `1edc168`, built in `.cache/yaffs2utils` with the macOS
+`dirname()` fix from op1emu's docs/nand-provisioning.md). The stock TE-BOOT
+boots normally (COM not held), with display, I²C, NAND and OTP read traces
+(patches 0002 and 0003). Control: the same harness with the stock
+`OP1_vdk.ldr`.
+
+**Result so far.** With our image (E14's) and with the stock image alike,
+TE-BOOT shows its menu without COM held, and **issues no NAND command at
+all** before it: it never looks for an application. Before deciding, it reads
+OTP pages `0xD0` and `0xD8` (with `0xFA`, `0xFB`, `0xE0`: presumably their
+ECC and protection pages) and the chip id page `0x004`; the synthetic OTP
+holds zeros there. Filling `0xD0`–`0xDF` with a made-up pattern (valid ECC,
+`OP1EMU_OTP_FAKE_KEY=1`) changes nothing. So in this set-up the menu is not
+explained by the OTP key pages alone.
+
+**Likely cause, not yet tested.** op1emu loads TE-BOOT from the host here
+(the LDR argument), not through the boot ROM from NAND as the hardware does;
+the boot ROM hands a booted program its boot context, and TE-BOOT may stay in
+its menu when it was not booted from NAND. op1emu's maintainer reports the
+stock application booting "behind a real device's boot area (blocks 0–131)",
+that is, the boot ROM loading TE-BOOT from NAND.
+
+**Next, any of:**
+1. Build a NAND boot area holding the stock `te-boot.ldr` in the format the
+   BF52x boot ROM reads (op1emu runs ADI's real boot ROM, so it would
+   validate it), then boot with no LDR argument. Needs the NAND boot format
+   from the hardware reference.
+2. Let TE-BOOT write its own boot area: its upload mode installs a package's
+   `te-boot.ldr` ("Updating te-boot"). Needs USB mass storage into op1emu
+   (USB/IP on Linux, or the browser build's in-process drive).
+3. Find TE-BOOT's branch to the menu in its (plaintext) code and see what it
+   tests.
+
+**Caveat that stays.** The emulator's OTP is synthetic. Whatever TE-BOOT does
+with the OTP key pages can only be observed on a real unit's OTP contents,
+which this project never reads or writes (SAFETY.md S1). If TE-BOOT verifies
+the image against the key, op1emu cannot show it.
+
+**Hazard noted for later.** TE-BOOT's strings show it programs OTP from a
+`KEY` file found in upload mode ("Signature Key programming succeeded!").
+Any future flashing guide must make sure no such file is ever present.
 
 ## E14: The first JimOS image, on the emulated OP-1 (2026-11-28)
 
