@@ -63,9 +63,10 @@ Registers `0x20`–`0x27` look like the panel's own power supply, stepped up in
 stages (`0x20`: 01 → 11 → 31 → 71 → 72 → 73). A wrong value there could
 plausibly harm an OLED panel. Until a rule covers it, JimOS code sends no
 controller register writes at all: `platform/op1/op1_display.h` only streams
-pixels, which is enough for the emulator. The proposal is a rule like S4 for
-the controller (writes only from an allowlist with provenance, this sequence
-being the first), which needs its own change to SAFETY.md.
+pixels, which is enough for the emulator. SAFETY.md rule S8 covers it: only
+the guarded driver may touch the controller's bus, and it may only replay
+[`platform/op1/panel_sequence.def`](../../platform/op1/panel_sequence.def),
+this sequence, in order, each step with its provenance.
 
 ## Open questions
 

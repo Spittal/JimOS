@@ -91,6 +91,26 @@ this project.
 - **Enforced by:** `.gitignore`; `tools/check_safety.py` (forbidden file types and
   OTP-sized binaries).
 
+### S8. The panel controller is written only from a recorded sequence
+
+The OLED panel's controller has registers that look like its own power supply
+(docs/hardware/display.md). A wrong value there could damage the panel.
+
+- The panel's controller bus (GPIO ports F and G, `0xFFC00700`–`0xFFC0074F`
+  and `0xFFC01500`–`0xFFC0154F`) and the pin function and multiplexing
+  registers (`0xFFC03200`–`0xFFC032FF`) may be touched only by files listed in
+  `PANEL_DRIVER_FILES` in `tools/check_safety.py`: the guarded panel driver,
+  `platform/op1/panel.c` (not yet written).
+- That driver may only send the steps listed in
+  [`platform/op1/panel_sequence.def`](platform/op1/panel_sequence.def), in
+  their order, each with its provenance: the exact observation that TE's own
+  firmware sent it. Ordered because the power-up is staged.
+- Streaming pixels through the PPI and its DMA channel is not covered: it
+  writes no controller register.
+- **Enforced by:** `tools/check_safety.py` (source scan, and every sequence step
+  must be well formed and have a non-empty source); review of the driver,
+  once written.
+
 ### S7. The first-flash checklist (human)
 
 Before the first JimOS flash on any unit, the owner confirms:
@@ -101,5 +121,6 @@ Before the first JimOS flash on any unit, the owner confirms:
 
 ## Changing these rules
 
-Changes to this file, `tools/check_safety.py` or `platform/op1/twi_allowlist.def`
+Changes to this file, `tools/check_safety.py`, `platform/op1/twi_allowlist.def` or
+`platform/op1/panel_sequence.def`
 need a dedicated pull request that explains the change and its evidence.

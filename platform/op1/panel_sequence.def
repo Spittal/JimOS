@@ -1,0 +1,82 @@
+/*
+ * Panel controller sequence (SAFETY.md, rule S8).
+ *
+ * The guarded panel driver (platform/op1/panel.c, not yet written) sends
+ * exactly these steps, in this order, and nothing else. Each step is one
+ * controller register write: on the bus, the word (register << 8 | value)
+ * followed by 0x0F00 | register (docs/hardware/display.md). Steps come only
+ * from observing Teenage Engineering's own firmware; the last field records
+ * where.
+ *
+ * Sources:
+ *   D1  TE-BOOT v2.30 booted to its menu in op1emu (pinned commit, see
+ *       scripts/bootstrap-emulator.sh) with the patches/op1emu display trace
+ *       (0002); the 400x200 (rev 1) panel op1emu emulates. Caveat: op1emu
+ *       answers the controller's ID read with its own default, so TE-BOOT may
+ *       send other values for other panel variants on hardware. The ID read
+ *       before these steps, the read-back pass and the memory clear after
+ *       them are bus traffic, not register writes, and are not listed here.
+ *
+ * Format: JIM_PANEL_STEP(register, value, "source")
+ */
+
+/* power settings */
+JIM_PANEL_STEP(0x20, 0x01, "D1 step 1")
+JIM_PANEL_STEP(0x21, 0x33, "D1 step 2")
+JIM_PANEL_STEP(0x22, 0x06, "D1 step 3")
+JIM_PANEL_STEP(0x23, 0x0F, "D1 step 4")
+JIM_PANEL_STEP(0x24, 0x6A, "D1 step 5")
+JIM_PANEL_STEP(0x25, 0x05, "D1 step 6")
+JIM_PANEL_STEP(0x26, 0x06, "D1 step 7")
+JIM_PANEL_STEP(0x27, 0x42, "D1 step 8")
+
+/* power-up, in stages */
+JIM_PANEL_STEP(0x20, 0x11, "D1 step 9")
+JIM_PANEL_STEP(0x20, 0x31, "D1 step 10")
+JIM_PANEL_STEP(0x20, 0x71, "D1 step 11")
+JIM_PANEL_STEP(0x20, 0x72, "D1 step 12")
+JIM_PANEL_STEP(0x20, 0x73, "D1 step 13")
+
+/* configuration */
+JIM_PANEL_STEP(0x03, 0x04, "D1 step 14")
+JIM_PANEL_STEP(0x01, 0x00, "D1 step 15")
+JIM_PANEL_STEP(0x02, 0x42, "D1 step 16")
+JIM_PANEL_STEP(0x06, 0x0C, "D1 step 17")
+JIM_PANEL_STEP(0x07, 0x0C, "D1 step 18")
+JIM_PANEL_STEP(0x08, 0x0C, "D1 step 19")
+JIM_PANEL_STEP(0x09, 0x74, "D1 step 20")
+JIM_PANEL_STEP(0x0A, 0x11, "D1 step 21")
+JIM_PANEL_STEP(0x0B, 0x00, "D1 step 22")
+JIM_PANEL_STEP(0x0C, 0x00, "D1 step 23")
+JIM_PANEL_STEP(0x0D, 0x00, "D1 step 24")
+JIM_PANEL_STEP(0x0E, 0x00, "D1 step 25")
+
+/* gamma */
+JIM_PANEL_STEP(0x30, 0x05, "D1 step 26")
+JIM_PANEL_STEP(0x31, 0x05, "D1 step 27")
+JIM_PANEL_STEP(0x32, 0x05, "D1 step 28")
+JIM_PANEL_STEP(0x33, 0x39, "D1 step 29")
+JIM_PANEL_STEP(0x34, 0x40, "D1 step 30")
+JIM_PANEL_STEP(0x35, 0x4B, "D1 step 31")
+JIM_PANEL_STEP(0x36, 0x17, "D1 step 32")
+JIM_PANEL_STEP(0x37, 0x18, "D1 step 33")
+JIM_PANEL_STEP(0x38, 0x15, "D1 step 34")
+JIM_PANEL_STEP(0x39, 0x12, "D1 step 35")
+JIM_PANEL_STEP(0x3A, 0x14, "D1 step 36")
+JIM_PANEL_STEP(0x3B, 0x11, "D1 step 37")
+JIM_PANEL_STEP(0x3C, 0x0F, "D1 step 38")
+JIM_PANEL_STEP(0x3D, 0x1A, "D1 step 39")
+JIM_PANEL_STEP(0x3E, 0x14, "D1 step 40")
+JIM_PANEL_STEP(0x3F, 0x00, "D1 step 41")
+JIM_PANEL_STEP(0x40, 0x3B, "D1 step 42")
+JIM_PANEL_STEP(0x41, 0x3C, "D1 step 43")
+
+/* RAM / window */
+JIM_PANEL_STEP(0x10, 0x00, "D1 step 44")
+JIM_PANEL_STEP(0x12, 0x00, "D1 step 45")
+JIM_PANEL_STEP(0x13, 0x00, "D1 step 46")
+JIM_PANEL_STEP(0x14, 0x00, "D1 step 47")
+JIM_PANEL_STEP(0x15, 0xEF, "D1 step 48")
+JIM_PANEL_STEP(0x16, 0x0F, "D1 step 49")
+JIM_PANEL_STEP(0x17, 0x18, "D1 step 50")
+JIM_PANEL_STEP(0x11, 0x08, "D1 step 51")

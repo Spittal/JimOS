@@ -25,12 +25,17 @@ OTP_MMR = (0xFFC03600, 0xFFC036FF)
 OTP_BOOTROM_CALLS = {0xEF000018, 0xEF00001A, 0xEF00001C}
 NFC_MMR = (0xFFC03700, 0xFFC037FF)
 TWI_MMR = (0xFFC01400, 0xFFC014FF)
+# S8: the panel controller's bus (GPIO ports F and G) and the pin function registers.
+PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC03200, 0xFFC032FF))
 
 # S3: files allowed to touch the NAND controller. Empty until a driver is proven.
 NAND_DRIVER_FILES: tuple[str, ...] = ()
 # S4: the only file allowed to touch the I2C controller.
 TWI_DRIVER_FILES = ("platform/op1/twi.c",)
 TWI_ALLOWLIST = "platform/op1/twi_allowlist.def"
+# S8: the only file allowed to touch the panel controller's bus and pin functions.
+PANEL_DRIVER_FILES = ("platform/op1/panel.c",)
+PANEL_SEQUENCE = "platform/op1/panel_sequence.def"
 # S5: the only place that may address device volumes.
 DEVICE_TOOL_DIR = "tools/device/"
 # S6: file types that are Teenage Engineering material or device dumps.
@@ -43,6 +48,10 @@ ASM_LOW = re.compile(r"\.L\s*=\s*0[xX]([0-9a-fA-F]{1,4})\b")
 OTP_NAMES = re.compile(r"\b(OTP_[A-Z0-9_]+|bfrom_Otp\w*)\b")
 NFC_NAMES = re.compile(r"\bNFC_[A-Z0-9_]+\b")
 TWI_NAMES = re.compile(r"\bTWI_[A-Z0-9_]+\b")
+PANEL_NAMES = re.compile(r"\b(PORT[FG][A-Z0-9_]*|PORT_MUX|PORT[FGH]_(FER|MUX|HYSTERESIS|DRIVE|SLEW))\b")
+PANEL_STEP = re.compile(
+    r"^JIM_PANEL_STEP\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
+)
 ALLOW_ENTRY = re.compile(
     r"^JIM_TWI_ALLOW\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
 )
@@ -88,6 +97,10 @@ def check_device_source(path: str, text: str) -> list[Finding]:
             findings.append(Finding("S3", path, number, "touches the NAND controller outside an approved driver"))
         if path not in TWI_DRIVER_FILES and (any(in_range(v, TWI_MMR) for v in values) or TWI_NAMES.search(line)):
             findings.append(Finding("S4", path, number, "touches the I2C controller outside the guarded driver"))
+        if path not in PANEL_DRIVER_FILES and (
+            any(in_range(v, r) for v in values for r in PANEL_MMR) or PANEL_NAMES.search(line)
+        ):
+            findings.append(Finding("S8", path, number, "touches the panel bus or pin functions outside the guarded driver"))
     # Split .H/.L loads can sit on different lines: check the whole file too.
     whole = addresses_in(code)
     if not findings:
@@ -97,6 +110,8 @@ def check_device_source(path: str, text: str) -> list[Finding]:
             findings.append(Finding("S3", path, 0, "assembles a NAND controller address from .H/.L halves"))
         if path not in TWI_DRIVER_FILES and any(in_range(v, TWI_MMR) for v in whole):
             findings.append(Finding("S4", path, 0, "assembles an I2C controller address from .H/.L halves"))
+        if path not in PANEL_DRIVER_FILES and any(in_range(v, r) for v in whole for r in PANEL_MMR):
+            findings.append(Finding("S8", path, 0, "assembles a panel bus or pin function address from .H/.L halves"))
     return findings
 
 
@@ -123,6 +138,25 @@ def check_allowlist(path: str, text: str) -> list[Finding]:
     return findings
 
 
+def check_panel_sequence(path: str, text: str) -> list[Finding]:
+    findings: list[Finding] = []
+    steps = 0
+    for number, line in enumerate(strip_comments(text).splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        match = PANEL_STEP.match(line)
+        if not match:
+            findings.append(Finding("S8", path, number, "not a well-formed JIM_PANEL_STEP entry"))
+            continue
+        if not match.group(3).strip():
+            findings.append(Finding("S8", path, number, "step has no provenance"))
+        steps += 1
+    if steps == 0:
+        findings.append(Finding("S8", path, 0, "sequence has no steps"))
+    return findings
+
+
 def check_any_file(path: str, data: bytes) -> list[Finding]:
     findings: list[Finding] = []
     lower = path.lower()
@@ -142,6 +176,8 @@ def check_file(path: str, data: bytes) -> list[Finding]:
         text = data.decode("utf-8", errors="replace")
         if path == TWI_ALLOWLIST:
             findings += check_allowlist(path, text)
+        elif path == PANEL_SEQUENCE:
+            findings += check_panel_sequence(path, text)
         else:
             findings += check_device_source(path, text)
     return findings
@@ -164,6 +200,8 @@ def check_tree() -> int:
             findings += check_file(path, full.read_bytes())
     if not (ROOT / TWI_ALLOWLIST).is_file():
         findings.append(Finding("S4", TWI_ALLOWLIST, 0, "allowlist file is missing"))
+    if not (ROOT / PANEL_SEQUENCE).is_file():
+        findings.append(Finding("S8", PANEL_SEQUENCE, 0, "panel sequence file is missing"))
     for finding in findings:
         print(finding)
     print(f"safety: {len(files)} files, {len(findings)} findings")
@@ -180,6 +218,11 @@ def self_test() -> int:
         ("S4", "platform/op1/codec.c", b"x = TWI_MASTER_CTL;\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"\")\n"),
         ("S5", "tools/flash.py", b"open('/Volumes/OP-1/x', 'wb')\n"),
+        ("S8", "platform/op1/display.c", b"*(volatile short *)0xFFC00708 = 0x0800;\n"),
+        ("S8", "platform/op1/keys.S", b"P0.H = 0xFFC0;\nP0.L = 0x1530;\n"),
+        ("S8", "core/x.c", b"PORTG_FER = 0;\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_STEP(0x20, 0x01, \"\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_STEP(0x20, 0x1, \"E\")\n"),
         ("S6", "local-copy/OP1_vdk.ldr", b"\0"),
         ("S6", "data/dump.dat", b"\0" * OTP_DUMP_SIZE),
     ]
@@ -192,6 +235,9 @@ def self_test() -> int:
         ("core/dsp/src/x.c", b"/* OTP_CONTROL lives at 0xFFC03600 */\nint x = 0x7FFF;\n"),
         (TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"E3\")\n"),
         ("platform/op1/twi.c", b"#define TWI_BASE 0xFFC01400\n"),
+        ("platform/op1/panel.c", b"#define PORTF_BASE 0xFFC00700\n"),
+        (PANEL_SEQUENCE, b"JIM_PANEL_STEP(0x20, 0x01, \"display.md\")\n"),
+        ("platform/op1/src/op1_display.c", b"#define PPI_CONTROL 0xFFC01000\n#define DMA0 0xFFC00C00\n"),
     ]
     for path, data in clean:
         found = check_file(path, data)
