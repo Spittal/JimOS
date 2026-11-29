@@ -50,15 +50,18 @@ int main(void)
         jim_sim_puts("\n");
         failed |= r->mismatches != 0;
     }
-    jim_sim_puts("kernels, 256 frames, best of 8 (cycles, hash)\n");
+    jim_sim_puts("kernels, 256 frames, best of 8 (cold cycles, warm cycles, loop start mod 32, hash)\n");
     for (uint32_t k = 0; k < JIM_MEASURE_KERNELS; k++) {
         jim_sim_puts(jim_measure_kernel_names[k]);
-        put_field(" ", measure.kernel_min[k]);
+        put_field(" ", measure.kernel_cold[k]);
+        put_field(" ", measure.kernel_warm[k]);
+        put_field(" a", (uint32_t)jim_measure_kernel_loops[k] & 31u);
         jim_sim_puts(" ");
         jim_sim_put_hex32(measure.kernel_hash[k]);
         jim_sim_puts("\n");
     }
     /* The three sine mix schedules must compute the same thing. */
-    failed |= measure.kernel_hash[0] != measure.kernel_hash[2] || measure.kernel_hash[1] != measure.kernel_hash[2];
+    failed |= measure.kernel_hash[0] != measure.kernel_hash[2] || measure.kernel_hash[1] != measure.kernel_hash[2] ||
+              measure.kernel_hash[3] != measure.kernel_hash[2] || measure.kernel_mismatches != 0;
     return failed;
 }

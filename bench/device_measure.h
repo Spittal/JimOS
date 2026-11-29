@@ -18,8 +18,13 @@
  *
  * After the engines, single kernels (E12): each version of the sine mix
  * kernel and the block multiply, timed alone on JIM_MEASURE_KERNEL_FRAMES
- * frames, best of JIM_MEASURE_KERNEL_REPS calls; the sine versions must
- * produce identical output.
+ * frames, best of JIM_MEASURE_KERNEL_REPS steps; the sine versions must
+ * produce identical output. Each step calls the kernel twice on the same
+ * input, like the engine cases: cold (as the OS left the caches) and warm
+ * (straight after: code and table cached). E12c times k1 and the library's
+ * schedule ("mix"), each with its loop at 0 and at 24 bytes past a 32-byte
+ * boundary (bench/sine_mix_variants.S). E12 and E12b's lists (k0, k1, mix,
+ * the table read from an L1 copy) are in docs/experiments/README.md.
  *
  * The caller places the struct (on the device: L1 data memory, where the
  * simulator's flat timing is closest to the truth) and calls step once per
@@ -36,7 +41,7 @@
 #define JIM_MEASURE_RUNS 4u
 #define JIM_MEASURE_CASES 5u
 #define JIM_MEASURE_STATE_BYTES 2048u
-#define JIM_MEASURE_KERNELS 4u
+#define JIM_MEASURE_KERNELS 5u
 #define JIM_MEASURE_KERNEL_FRAMES 256u
 #define JIM_MEASURE_KERNEL_REPS 8u
 
@@ -71,14 +76,18 @@ typedef struct jim_measure {
     uint32_t overhead;             /* smallest empty timed interval */
     uint32_t error;                /* non-zero: setup failed (case index + 1) */
     jim_measure_result results[JIM_MEASURE_CASES];
-    /* Kernels: k0, k1 (bench/sine_mix_variants.S), the library's sine mix, the block multiply. */
+    /* Kernels: jim_measure_kernel_names. */
     q31 kernel_buffer[JIM_MEASURE_KERNEL_FRAMES];
     uint32_t kernel_index, kernel_rep;
-    uint32_t kernel_min[JIM_MEASURE_KERNELS];
+    uint32_t kernel_cold[JIM_MEASURE_KERNELS]; /* best first call */
+    uint32_t kernel_warm[JIM_MEASURE_KERNELS]; /* best second call */
     uint32_t kernel_hash[JIM_MEASURE_KERNELS];
+    uint32_t kernel_mismatches;                /* second call's output differed from the first's */
 } jim_measure;
 
 extern const char *const jim_measure_kernel_names[JIM_MEASURE_KERNELS];
+/* Each kernel's loop start address (0 for the block multiply), for its placement. */
+extern void *const jim_measure_kernel_loops[JIM_MEASURE_KERNELS];
 
 /* Sets up the first case. Returns 0, or non-zero if an engine refused. */
 uint32_t jim_measure_init(jim_measure *m);

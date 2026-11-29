@@ -21,13 +21,21 @@ static const measure_case cases[JIM_MEASURE_CASES] = {
     { &jim_engine_sub, &jim_scenario_stress16, 16 },
 };
 
-/* The E7 and an intermediate schedule of the sine mix kernel (bench/sine_mix_variants.S). */
-jim_phase bench_sine_mix_k0(q31 *acc, jim_phase phase, uint32_t increment, q15 gain, unsigned shift,
-                            uint32_t frames);
-jim_phase bench_sine_mix_k1(q31 *acc, jim_phase phase, uint32_t increment, q15 gain, unsigned shift,
-                            uint32_t frames);
-
-const char *const jim_measure_kernel_names[JIM_MEASURE_KERNELS] = { "k0", "k1", "mix", "mul" };
+/* E12c: k1 and the library's schedule with the loop at 0 or 24 bytes past a 32-byte boundary. */
+jim_phase bench_sine_mix_k1_a0(q31 *acc, jim_phase phase, uint32_t increment, q15 gain, unsigned shift,
+                               uint32_t frames);
+jim_phase bench_sine_mix_k1_a24(q31 *acc, jim_phase phase, uint32_t increment, q15 gain, unsigned shift,
+                                uint32_t frames);
+jim_phase bench_sine_mix_mix_a0(q31 *acc, jim_phase phase, uint32_t increment, q15 gain, unsigned shift,
+                                uint32_t frames);
+jim_phase bench_sine_mix_mix_a24(q31 *acc, jim_phase phase, uint32_t increment, q15 gain, unsigned shift,
+                                 uint32_t frames);
+extern char bench_sine_mix_k1_a0_loop[], bench_sine_mix_k1_a24_loop[];
+extern char bench_sine_mix_mix_a0_loop[], bench_sine_mix_mix_a24_loop[];
+const char *const jim_measure_kernel_names[JIM_MEASURE_KERNELS] = { "k1 a0", "k1 a24", "mix a0", "mix a24", "mul" };
+void *const jim_measure_kernel_loops[JIM_MEASURE_KERNELS] = {
+    bench_sine_mix_k1_a0_loop, bench_sine_mix_k1_a24_loop, bench_sine_mix_mix_a0_loop, bench_sine_mix_mix_a24_loop, 0,
+};
 
 #define ATTACK_END 64u
 #define SUSTAIN_START 128u
@@ -129,9 +137,10 @@ uint32_t jim_measure_init(jim_measure *m)
     m->kernel_index = 0;
     m->kernel_rep = 0;
     for (uint32_t k = 0; k < JIM_MEASURE_KERNELS; k++) {
-        m->kernel_min[k] = 0xFFFFFFFFu;
+        m->kernel_cold[k] = m->kernel_warm[k] = 0xFFFFFFFFu;
         m->kernel_hash[k] = 0;
     }
+    m->kernel_mismatches = 0;
     return start_run(m);
 }
 
@@ -172,14 +181,28 @@ static int blocks_equal(const jim_measure *m)
     return diff == 0;
 }
 
-/* One kernel call: a fresh buffer (untimed), the timed call, the output hashed on the first rep. */
-static int kernel_step(jim_measure *m)
+static void kernel_fill(q31 *buffer)
 {
-    const uint32_t k = m->kernel_index;
-    q31 *buffer = m->kernel_buffer;
     for (uint32_t n = 0; n < JIM_MEASURE_KERNEL_FRAMES; n++) {
         buffer[n] = (q31)(n * 0x00123457u);
     }
+}
+
+static uint32_t kernel_hash(const q31 *buffer, jim_phase end)
+{
+    uint32_t hash = 2166136261u;
+    for (uint32_t n = 0; n <= JIM_MEASURE_KERNEL_FRAMES; n++) {
+        uint32_t word = n < JIM_MEASURE_KERNEL_FRAMES ? (uint32_t)buffer[n] : (uint32_t)end;
+        hash = (hash ^ word) * 16777619u;
+    }
+    return hash;
+}
+
+/* One timed kernel call on a fresh buffer (filled untimed). Returns the cycles; *hash gets the output's. */
+static uint32_t kernel_call(jim_measure *m, uint32_t k, uint32_t *hash)
+{
+    q31 *buffer = m->kernel_buffer;
+    kernel_fill(buffer);
     const jim_phase phase = 0x12345678u;
     const uint32_t increment = 41000000u; /* about 421 Hz */
     const q15 gain = 20000;
@@ -188,27 +211,38 @@ static int kernel_step(jim_measure *m)
     uint32_t t0 = cycles();
     switch (k) {
     case 0:
-        end = bench_sine_mix_k0(buffer, phase, increment, gain, shift, JIM_MEASURE_KERNEL_FRAMES);
+        end = bench_sine_mix_k1_a0(buffer, phase, increment, gain, shift, JIM_MEASURE_KERNEL_FRAMES);
         break;
     case 1:
-        end = bench_sine_mix_k1(buffer, phase, increment, gain, shift, JIM_MEASURE_KERNEL_FRAMES);
+        end = bench_sine_mix_k1_a24(buffer, phase, increment, gain, shift, JIM_MEASURE_KERNEL_FRAMES);
         break;
     case 2:
-        end = jim_sine_mix_block_bfin(buffer, phase, increment, gain, shift, JIM_MEASURE_KERNEL_FRAMES);
+        end = bench_sine_mix_mix_a0(buffer, phase, increment, gain, shift, JIM_MEASURE_KERNEL_FRAMES);
+        break;
+    case 3:
+        end = bench_sine_mix_mix_a24(buffer, phase, increment, gain, shift, JIM_MEASURE_KERNEL_FRAMES);
         break;
     default:
         q31_mul_q15_block_bfin(buffer, buffer, gain, JIM_MEASURE_KERNEL_FRAMES);
         break;
     }
     uint32_t spent = cycles() - t0;
-    m->kernel_min[k] = min_u32(m->kernel_min[k], spent);
+    *hash = kernel_hash(buffer, end);
+    return spent;
+}
+
+/* One step: the kernel cold, then warm on the same input; best of JIM_MEASURE_KERNEL_REPS steps. */
+static int kernel_step(jim_measure *m)
+{
+    const uint32_t k = m->kernel_index;
+    uint32_t cold_hash, warm_hash;
+    uint32_t cold = kernel_call(m, k, &cold_hash);
+    uint32_t warm = kernel_call(m, k, &warm_hash);
+    m->kernel_cold[k] = min_u32(m->kernel_cold[k], cold);
+    m->kernel_warm[k] = min_u32(m->kernel_warm[k], warm);
+    m->kernel_mismatches += cold_hash != warm_hash;
     if (m->kernel_rep == 0) {
-        uint32_t hash = 2166136261u;
-        for (uint32_t n = 0; n <= JIM_MEASURE_KERNEL_FRAMES; n++) {
-            uint32_t word = n < JIM_MEASURE_KERNEL_FRAMES ? (uint32_t)buffer[n] : (uint32_t)end;
-            hash = (hash ^ word) * 16777619u;
-        }
-        m->kernel_hash[k] = hash;
+        m->kernel_hash[k] = cold_hash;
     }
     if (++m->kernel_rep < JIM_MEASURE_KERNEL_REPS) {
         return 0;

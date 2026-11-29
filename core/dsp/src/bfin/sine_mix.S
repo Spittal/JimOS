@@ -20,10 +20,11 @@
  * finishes, and sample n's result is stored in parallel with sample n+1's
  * phase step. 11 instructions per sample; four callee-saved registers.
  *
- * Scheduled for the hardware's pipeline, which the simulator does not model
- * (E12): the next index is moved into P1 three instructions before P1's
- * address arithmetic, that arithmetic sits two instructions before the load,
- * and the first multiply's result is not used by the next instruction.
+ * Scheduled for the hardware's pipeline, which the simulator does not model:
+ * the table word is first used three instructions after its load. Used one
+ * instruction after it (the E7 schedule), the loop ran 18% over its
+ * simulator count on the OP-1; this way 9.4%, wherever the loop sits in the
+ * instruction cache (E12b, E12c; bench_sine_mix_k1 is this loop).
  *
  * Calling convention (GCC bfin): R0-R2 first three arguments, the rest at
  * [SP + 12] onwards; R4-R7 and P3-P5 are callee-saved; I, B, M and loop
@@ -82,9 +83,9 @@ _jim_sine_mix_block_bfin:
 .Lbegin:
 	R5 = R3 >> 7 || R4 = [P1] || NOP;
 	R3 = R3 + R2 (NS) || [P0++] = R0 || NOP;
-	R5 = R4.L * R5.L (M, IS) || R0 = [I0++] || NOP;
-	R7 = R3 >> 23;			/* next index, early: */
-	P1 = R7;			/* 3 instructions before P1's arithmetic */
+	R7 = R3 >> 23 || R0 = [I0++] || NOP;	/* next index */
+	P1 = R7;
+	R5 = R4.L * R5.L (M, IS);	/* the loaded word, 3 instructions after its load */
 	R5 = R5 + R6 (NS);
 	R5.L = R5.H + R4.H (NS);
 	R5 = R5.L * R1.H;

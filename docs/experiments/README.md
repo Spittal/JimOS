@@ -16,7 +16,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E9 | What does a real subtractive voice cost, in stereo, and how many fit? | 151.7 cycles/sample/voice stereo, 136.0 mono; 29 voices in 50% (simulator) |
 | E10 | What does drawing the screen cost? | Full 320x160 redraw ≈ 459K cycles: 3.4% CPU at 30 fps (simulator, L1 tiles) |
 | E11 | Hardware versus simulator cycles (M1.6) | Warm: compiled engine code within 1% of the simulator (16 sub voices 77,674 vs 77,625); hand-written sine kernel 1.18x; cold cache inside TE +7-9K cycles a block |
-| E12 | Why does the sine kernel run 18% over on the device? | prepared: three schedules of the same kernel, waiting for the device run |
+| E12 | Why does the sine kernel run 18% over on the device? | A load-to-use stall the simulator doesn't charge: using the loaded table word one instruction after its load runs 18% over, three instructions after it 9.4%, at any placement (E12c). Not the cache: warm, table in cache or L1 costs the same; cold, the 2 KB table costs about 2,900 cycles to refill. The library kernel now uses the faster schedule |
 | E13 | 4-point polyBLEP in fixed point | matches the float reference; aliasing -62.5 to -66.7 dB below 10 kHz (2-point: -48.8 to -53.7); +6.5% voice cost (+18.6% on high notes); top harmonics 1.4-6 dB duller than 2-point |
 | E14 | Can a JimOS image boot on the emulated OP-1? | Yes: draws on the panel, and the sub engine renders there bit-exact (hash `0x327f3ea7`) |
 | E15 | How does TE-BOOT's upload install an application? | It unpacks the whole package into YAFFS2, then writes `OP1_vdk.ldr` raw from block 4, unchanged and unchecked beyond the package CRC-32; `te-boot.ldr` only if its version string is not 2.30 or the file name has `FRC`. In op1emu TE-BOOT's own installer put our plaintext image at block 4 and the ROM booted it bit-exact. The OTP writes are only on a `.KEY` file's path |
@@ -407,7 +407,7 @@ Device divided by simulator (second, warm):
 L1 code in a plugin), and the case without TE's load. Next: reschedule the
 sine kernel and measure again on the device, to test the stall explanation.
 
-## E12: The sine kernel's 18% on the device (prepared 2026-11-28)
+## E12: The sine kernel's 18% on the device (2026-11-28, run 2026-11-29)
 
 **Question.** E11 measured the hand-written sine mix kernel 18% over its
 simulator count, while compiled code matched within 1%. Is it the pipeline
@@ -430,10 +430,172 @@ The library kernel now uses the `mix` schedule. It needs a fourth saved
 register (2 instructions a call: sine engine sustain 7,370 → 7,402 cycles a
 block in the simulator); the golden hash is unchanged.
 
-**Result.** Waiting for the device run. If `k1` or `mix` recovers most of
-the 18%, the hazard explanation holds and the rule for assembly kernels is:
-no data-to-pointer move within N instructions of the pointer's use, N from
-this measurement.
+**Result** (device, 2026-11-29, plugin 0.2.0, same setup as E11: `i 7 d
+101b`, state in L1, timer overhead 1; this time the code sat at 8 mod 32,
+not 0). All five engine hashes equal the simulator's, first and second never
+differed, and the four sine kernels agree.
+
+Engine cases, cycles per 32-frame block, device (simulator second sustain in
+brackets):
+
+| Case | 1st attack / sustain | 2nd attack / sustain | Sustain min 1st / 2nd | Worst 1st / 2nd | 2nd sustain ÷ sim |
+|---|---|---|---|---|---|
+| sine stress16 | 19,409 / 12,087 | 16,340 / 8,710 | 9,413 / 8,708 | 33,293 / 20,360 | 1.177 (7,400) |
+| sub held1 | 11,433 / 11,252 | 5,405 / 5,387 | 8,072 / 5,368 | 27,143 / 6,722 | 1.008 (5,343) |
+| sub held4 | 25,881 / 25,736 | 19,746 / 19,675 | 22,392 / 19,592 | 40,688 / 24,968 | 1.001 (19,652) |
+| sub held8 | 44,972 / 44,887 | 38,954 / 38,800 | 41,102 / 38,547 | 74,392 / 50,061 | 1.000 (38,794) |
+| sub stress16 | 84,246 / 83,710 | 78,005 / 77,659 | 79,479 / 77,132 | 125,438 / 101,154 | 1.000 (77,625) |
+
+Kernels alone, 256 frames, best of 8 (one call per audio block):
+
+| Kernel | Device | Simulator | Ratio |
+|---|---|---|---|
+| `k0` | 4,706 | 2,883 | 1.63 |
+| `k1` | 4,999 | 2,886 | 1.73 |
+| `mix` | 4,302 | 2,888 | 1.49 |
+| `mul` | 1,793 | 1,588 | 1.13 |
+
+**Findings.**
+
+1. **The new schedule did not help where it counts.** Inside the engine
+   (warm, the second render) the sine voice runs 8,710 cycles a block
+   against E11's 8,676 with the old kernel: the same 1.177 ratio, plus the
+   32 cycles of the extra saved register. Moving the index into P1 one
+   instruction earlier, and the multiply's use two later, changed nothing.
+   So the hazard explanation, at least at these distances, is wrong or
+   incomplete. About 2.5 cycles a sample per voice are still unexplained.
+   The sub engine and the placement change (8 instead of 0 mod 32) left the
+   compiled code's match at 1.000-1.008.
+2. **The standalone kernel numbers don't measure the pipeline.** Each was
+   one call per audio block, so TE's code ran before every call: code and
+   the sine table (2 KB, cached from SDRAM) start cold each time, and "best
+   of 8" never sees a warm call. `mul`, which reads no table, is 13% over;
+   the sine kernels are 49-73% over, about 1,400-2,100 cycles: consistent
+   with refilling the table's 64 cache lines from SDRAM (20-35 cycles each),
+   not proven. Their order (`mix` <
+   `k0` < `k1`) doesn't follow the hazard distances either, so it's not
+   evidence for or against them.
+
+**E12b (prepared, plugin 0.3.1).** Results now come back as a text file
+as well as on the panel: when a measurement finishes, the plugin's main
+thread writes every figure to `/yaffs2/mod/jimos/measure.txt` (an Opus
+folder, `mods/jimos/measure.txt` on the USB disk in disk mode), only if
+`opus_flash_headroom` allows, rewriting the same small file each time. It
+is the first time our code writes on the device: Opus's file API, the
+plugin's own folder, nothing else; no photos to transcribe.
+
+**What 0.3.0 added.** Each kernel step now calls the kernel
+twice on the same input in one audio block, cold then warm, like the engine
+cases, and keeps the best of each over 8 steps. A fifth kernel, `mix l1`
+(`bench_sine_mix_kt`), is the library's loop reading a copy of the table in
+L1 data memory (in the measurement struct, which the plugin places in
+`opus_fast`). The kernel page also shows each kernel's address mod 32.
+Simulator (the same for cold and warm): `k0` 2,888, `k1` 2,877, `mix` 2,886,
+`mix l1` 2,892, `mul` 1,601; the sine hash `0x6c341377`. The plugin's code is
+instruction-identical to `bench_device_mirror.elf` (24 functions; libgcc's
+`__modsi3` differs and is not measured).
+
+What the answers mean:
+- warm `mix` near 1.18 × 2,886 and `mix l1` near 1.0: reading the table
+  through the data cache costs the extra cycles, even when it hits. Fix:
+  the table goes in L1 (JimOS's plan already puts DSP data there).
+- warm `mix` and `mix l1` both near 1.18: the loop itself stalls; compare
+  `k0`, `k1` and `mix` warm for which schedule matters.
+- warm everything near 1.0: the 18% is something about the engine around
+  the kernel (its call pattern or buffers), not the loop.
+
+**E12b result** (device, 2026-11-29, plugin 0.3.1, read from
+`mods/jimos/measure.txt`; same setup: `i 7 d 101b`, state in L1, code at
+8 mod 32). All hashes equal the simulator's again; every warm call matched
+its cold one. Kernels, 256 frames, best of 8:
+
+| Kernel | Cold | Warm | Simulator | Warm ÷ sim | Cold − warm | Loop start mod 32 |
+|---|---|---|---|---|---|---|
+| `k0` | 9,045 | 3,416 | 2,888 | 1.183 | 5,629 | 6 |
+| `k1` | 6,475 | 3,150 | 2,877 | **1.095** | 3,325 | 0 |
+| `mix` | 6,328 | 3,414 | 2,886 | 1.183 | 2,914 | 24 |
+| `mix l1` | 3,483 | 3,420 | 2,892 | 1.183 | 63 | 18 |
+| `mul` | 1,668 | 1,609 | 1,601 | 1.005 | 59 | |
+
+(Loop start: the function's address mod 32 on the device plus the loop's
+offset in the function, from the simulator build's disassembly; the code
+is identical.) The engine cases repeat 0.2.0's: sine 2nd sustain 8,760
+(1.184), sub 1.000-1.015.
+
+**Findings.**
+
+1. **Warm, a cache hit costs what L1 does.** `mix` and `mix l1` are the
+   same loop reading the same table from the data cache and from L1 SRAM:
+   3,414 against 3,420. The 18% is not the cache.
+2. **Cold, the table is nearly all of the cost.** `mix l1` cold is only 63
+   cycles over warm (the code refilling the instruction cache); `mix` cold
+   is 2,914 over: refilling the 2 KB table from SDRAM, about 45 cycles per
+   32-byte line. For JimOS: DSP tables in L1 data memory, not cached SDRAM,
+   or every block that follows other work pays this. (Under TE's OS, E11's
+   7-9K "first" penalty is mostly this too.)
+3. **The loop itself stalls about 2 cycles a sample,** and the schedule
+   matters: `k0` and `mix` 1.183 (2.06 cycles a sample over), `k1` 1.095
+   (1.07 over). What `k1` has and `k0`/`mix` lack: the loaded table word
+   (`R4 = [P1]`) is used by the first multiply three instructions later, not
+   one. That fits a load-to-use stall that the simulator does not charge.
+   E12's hypotheses (the P1 move, the multiply result) don't fit: `mix`
+   fixed both and gained nothing.
+4. **Not yet ruled out: placement.** `k1`'s loop starts at 0 mod 32 (two
+   instruction cache lines), `mix`'s at 24 (three). The loop start mod 8
+   does not matter (`mix` 0, `mix l1` 2: the same warm time). E12c
+   separates the two.
+5. **The block multiply is right** (1.005): its loads are used two
+   instructions later.
+
+**E12c (prepared, plugin 0.4.0).** Four kernels, two schedules at two
+placements: `k1` and `mix` (the library's), each with its loop starting
+0 and 24 bytes past a 32-byte boundary (NOP padding before `LSETUP`, run
+once; each loop start exported as a symbol, and the plugin reports where
+it really landed). Simulator, warm: `k1 a0` 2,914, `k1 a24` 2,897,
+`mix a0` 2,910, `mix a24` 2,910 (the padding costs about 20-30 cycles a
+call); `mul` 1,601. The plugin's 32 functions are instruction-identical
+to `bench_device_mirror.elf`.
+
+- `k1` faster than `mix` at both placements: the load-to-use distance.
+- Each schedule faster at one placement than the other, `k1` ≈ `mix` at
+  the same one: placement in instruction cache lines.
+
+**E12c result** (device, 2026-11-29, plugin 0.4.0, `mods/jimos/measure.txt`;
+the loops landed where intended: 0 and 24 mod 32). All hashes equal the
+simulator's; no cold/warm mismatch.
+
+| Kernel | Cold | Warm | Simulator | Warm ÷ sim |
+|---|---|---|---|---|
+| `k1 a0` | 8,847 | 3,187 | 2,914 | 1.094 |
+| `k1 a24` | 6,292 | 3,170 | 2,897 | 1.094 |
+| `mix a0` | 6,453 | 3,440 | 2,910 | 1.182 |
+| `mix a24` | 9,213 | 3,438 | 2,910 | 1.181 |
+| `mul` | 1,678 | 1,607 | 1,601 | 1.004 |
+
+**Placement doesn't matter; the schedule does.** Each schedule costs the
+same at both placements (within 17 cycles in 3,000), and `k1` beats `mix`
+by the same 0.09 at both. So the 18% is a load-to-use stall: with one
+instruction between the table load and the first use of the loaded word
+(`k0`, `mix`) the loop runs about 2.1 cycles a sample over; with three
+between (`k1`), about 1.1 (a smaller stall or a different one, not yet
+located). Cold times vary by 3,000 cycles between runs of the same code
+(what TE's OS did just before): only warm times compare schedules.
+
+**Decision.** The library kernel (`core/dsp/src/bfin/sine_mix.S`) now runs
+`k1`'s loop: same output (golden hashes unchanged), simulator sine engine
+sustain 7,402 cycles a block (unchanged), expected about 8% faster on the
+device. **Rule for assembly kernels:** use a loaded register no sooner than
+three instructions after its load, and measure warm on the device (E12b's
+cold/warm method) before trusting a simulator count.
+
+**Confirmed in the engine** (device, plugin 0.4.1, the new library kernel;
+`local/emu-runs/device/e12d-measure-041.txt`). The sine engine's second
+sustain fell from 8,742 to **8,247 cycles a block** (−5.7%; 1.114 × the
+simulator's 7,402, from 1.18), where 8,100 was expected: the engine has
+more around the kernel. All five hashes unchanged; the sub cases within 0.2%
+of 0.4.0. The warm kernel times repeated 0.4.0's to the cycle (3,187,
+3,170, 3,440, 3,438, 1,607): warm device numbers are exactly reproducible.
+Sine voice on the device: 16.1 cycles a sample per voice (was 17.1).
 
 ## E13: 4-point polyBLEP in fixed point (2026-11-28)
 
