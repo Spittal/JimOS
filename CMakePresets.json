@@ -1,0 +1,33 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "host",
+      "displayName": "Mac/Linux native build (fast iteration, renders WAVs)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/host",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "JIM_WERROR": "ON" }
+    },
+    {
+      "name": "bfin-sim",
+      "displayName": "Blackfin build, tests and benchmarks in the instruction simulator",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/bfin-sim",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-bfin-elf.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "JIM_WERROR": "ON" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "host", "configurePreset": "host" },
+    { "name": "bfin-sim", "configurePreset": "bfin-sim" }
+  ],
+  "testPresets": [
+    { "name": "host", "configurePreset": "host", "output": { "outputOnFailure": true } },
+    {
+      "name": "bfin-sim",
+      "configurePreset": "bfin-sim",
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "bench" } }
+    }
+  ]
+}

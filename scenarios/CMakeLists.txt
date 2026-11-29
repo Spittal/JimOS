@@ -1,0 +1,3 @@
+add_library(jim_scenarios STATIC scenarios.c)
+target_include_directories(jim_scenarios PUBLIC include)
+target_link_libraries(jim_scenarios PUBLIC jim_engine_api)

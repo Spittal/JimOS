@@ -1,0 +1,3 @@
+add_library(jim_engine_sine STATIC sine.c)
+target_include_directories(jim_engine_sine PUBLIC include)
+target_link_libraries(jim_engine_sine PUBLIC jim_engine_api jim_dsp)

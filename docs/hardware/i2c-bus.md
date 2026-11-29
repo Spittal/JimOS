@@ -1,0 +1,41 @@
+# I²C bus
+
+The BF524's TWI controller (`0xFFC01400`) talks to the OP-1's external chips.
+Some of them control power, which is why every write goes through an allowlist
+([SAFETY.md](../../SAFETY.md), rule S4).
+
+## Devices
+
+| Address | Device | Confidence | Evidence |
+|---|---|---|---|
+| 0x09 | Power manager, LTC3576 (charger, USB power, 3 I²C-adjustable buck regulators) | inferred | community board identification; LTC3576's fixed I²C address; op1emu models a dummy device here |
+| 0x20–0x27 | MCP23017 16-bit I/O expanders (keys, encoders, LEDs, some outputs) | verified (emulator) | op1emu models them; TE-BOOT configures all of them (E3) |
+| 0x53 | ADXL345-style accelerometer | documented | op1emu model |
+| 0x58 | Speaker class-D amplifier with AGC | inferred | write pattern to registers 1–7 matches TE's `classd_controller` strings (enable, AGC attack/release/hold, gain, limiter, compression) |
+| 0x18 | Unknown | — | op1emu attaches a dummy; TE-BOOT does not write it |
+
+## What TE-BOOT writes (E3)
+
+Recorded by booting TE-BOOT v2.30 to its menu in op1emu with our bus-trace
+patch. `scripts/emu-teboot.sh` reproduces it.
+
+- **Power manager (0x09):** a single register, 0x02, written 0x00 and then 0x03
+  about 40 ms later. Nothing else.
+- **Amplifier (0x58):** registers 0x01–0x07 written in order at boot, then
+  re-written after about 1.1 s, with register 0x01 finally set to 0x23.
+- **Expanders:** direction, pull-up, polarity and interrupt configuration, plus
+  output latch writes on 0x20 port B (values 0x00, 0x08, 0x20, 0x28). Those
+  outputs may switch power rails, which is why expander writes are allowlisted
+  value by value too.
+
+All 69 distinct (device, register, value) writes are in
+[`platform/op1/twi_allowlist.def`](../../platform/op1/twi_allowlist.def).
+
+## Caveats
+
+- op1emu answers reads from unmodelled chips (0x09, 0x18, 0x58) with 0x00. On
+  hardware, TE-BOOT may branch differently (for example on battery or USB state)
+  and write other values. The allowlist is a floor, not a full map; hardware
+  observation (for example with a logic analyser on the bus) would complete it.
+- What the register values mean is not yet decoded. We replay them; we do not
+  invent new ones.

@@ -1,0 +1,3 @@
+add_library(jim_engine_api INTERFACE)
+target_include_directories(jim_engine_api INTERFACE include)
+target_link_libraries(jim_engine_api INTERFACE jim_dsp)

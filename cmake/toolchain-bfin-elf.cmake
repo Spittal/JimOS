@@ -1,0 +1,21 @@
+# Cross-compile for the OP-1's ADSP-BF524 with the toolchain from
+# scripts/bootstrap-toolchain.sh. Test programs run in GDB's Blackfin
+# simulator through CTest's cross-compiling emulator hook.
+set(CMAKE_SYSTEM_NAME Generic)
+set(CMAKE_SYSTEM_PROCESSOR bfin)
+
+set(JIM_BFIN_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.cache/toolchain/bfin" CACHE PATH "bfin-elf toolchain prefix")
+set(CMAKE_C_COMPILER "${JIM_BFIN_ROOT}/bin/bfin-elf-gcc")
+set(CMAKE_ASM_COMPILER "${JIM_BFIN_ROOT}/bin/bfin-elf-gcc")
+set(CMAKE_OBJDUMP "${JIM_BFIN_ROOT}/bin/bfin-elf-objdump")
+set(CMAKE_CROSSCOMPILING_EMULATOR "${JIM_BFIN_ROOT}/bin/bfin-elf-run")
+
+set(CMAKE_C_FLAGS_INIT "-mcpu=bf524-any -ffreestanding -fno-tree-loop-distribute-patterns")
+set(CMAKE_ASM_FLAGS_INIT "-mcpu=bf524-any")
+set(CMAKE_EXE_LINKER_FLAGS_INIT "-nostdlib")
+
+# No libc and no host executables can run: test the compiler by building a library.
+set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)

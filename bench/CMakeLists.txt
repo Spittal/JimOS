@@ -1,0 +1,4 @@
+jim_add_sim_executable(bench_engine bench_engine.c)
+target_link_libraries(bench_engine PRIVATE jim_engine_sine jim_runtime jim_scenarios)
+add_test(NAME bench_engine COMMAND bench_engine)
+set_tests_properties(bench_engine PROPERTIES LABELS bench)

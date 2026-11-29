@@ -1,0 +1,59 @@
+# JimOS: guide for AI agents
+
+JimOS is an open-source, from-scratch firmware for the original Teenage
+Engineering OP-1 (ADSP-BF524 Blackfin, 400 MHz, no FPU). Read README.md for the
+vision and docs/architecture.md for the structure.
+
+## Read first, always
+
+**[SAFETY.md](SAFETY.md).** Never write code that references OTP, the NAND
+controller, or the I²C controller outside the files the rules allow. Never
+create a tool that writes to a device or a `/Volumes/` path. Never edit
+`platform/op1/twi_allowlist.def` except to add entries with real provenance
+from a trace. Never commit anything from `local/`. If a task seems to need any of
+this, stop and ask the user.
+
+## Commands
+
+```sh
+scripts/check.sh            # safety + layering + tables + host build + tests (run before finishing)
+scripts/check.sh --device   # also Blackfin build, simulator tests, cycle benchmark
+cmake --preset host && cmake --build --preset host && ctest --preset host
+./build/host/platform/host/jimos-render chords out.wav
+scripts/emu-teboot.sh       # TE-BOOT in op1emu with I2C trace (needs local/stock)
+```
+
+## Rules for code
+
+- **Layers:** dsp ← engine ← runtime / scenarios / engines ← platform. Check with
+  `tools/check_layers.py`. Engines never include other engines, the runtime or a platform.
+- **Portable code** (core, engines, scenarios) is freestanding C17: only
+  `stdint.h`, `stddef.h`, `stdbool.h`, `limits.h`, `stdalign.h`. No heap, no
+  floating point, no 64-bit multiplies in DSP paths (they become `__muldi3` calls).
+- **Fixed point** goes through `jim/dsp/fixed.h`. New operations need exact
+  semantics, edge-case tests and a sweep against a 64-bit reference.
+- **Golden hashes** change only on purpose: render and inspect the audio, then
+  update the constant and explain why in the commit message.
+- **Performance claims** need a benchmark number from `bench/`. Simulator cycles
+  are a lower bound (no cache model); say so.
+- **Generated files** (`core/dsp/src/tables.c`): edit `tools/gen_tables.py`, rerun it.
+- Names: `jim_` prefix, `snake_case`, one module per directory, public headers under
+  `include/jim/...`, private headers next to the sources.
+
+## Adding an engine
+
+1. `engines/<name>/` with `include/jim/engines/<name>.h` exporting
+   `extern const jim_engine jim_engine_<name>;` and its sources.
+2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp`; add it to the root.
+3. A test in `tests/` (golden hash plus block-size invariance), and a benchmark entry.
+
+## Where things are
+
+- Background research (stock firmware teardown, Opus, op1r, Hundekraft, the full
+  report): `docs/research/`, git-ignored and present only on the original machine.
+  It links into `local/` (also git-ignored): unpacked TE
+  firmware in `local/firmware-analysis/`, third-party clones in `local/sources/`
+  (op1emu, op1-sdk, Opus, op1r, Hundekraft...). Treat `local/sources/` as
+  read-only reference; never copy TE code from anywhere.
+- Experiments and measured results: `docs/experiments/README.md`. Log new ones there.
+- Current plan: `docs/plans/m1-synth-engine.md`.

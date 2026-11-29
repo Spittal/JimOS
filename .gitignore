@@ -1,0 +1,28 @@
+# Build output
+/build/
+/out/
+
+# Fetched and built third-party tools (emulator, cross toolchain)
+/.cache/
+
+# Teenage Engineering material and anything derived from a real device.
+# It is yours to use locally; it must never be committed or redistributed.
+# See SAFETY.md, rule S6.
+/local/
+
+# Background research: quotes strings from TE's firmware as evidence and links
+# into local/. Kept on the machine it was written on, not published.
+/docs/research/
+
+# Editors and OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Python
+__pycache__/
+*.pyc
+
+# Local logs
+*.log

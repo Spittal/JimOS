@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Mechanical enforcement of SAFETY.md. Exit status 0 only if every rule holds.
+
+usage:
+  check_safety.py              check the working tree (tracked + untracked, not ignored)
+  check_safety.py --self-test  prove each rule catches a planted violation
+
+Changing this file needs its own pull request (SAFETY.md, "Changing these rules").
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Code that is (or may become) part of a device image.
+DEVICE_DIRS = ("core/", "engines/", "platform/", "scenarios/", "bench/")
+DEVICE_SUFFIXES = (".c", ".h", ".S", ".s", ".ld", ".def", ".inc")
+
+OTP_MMR = (0xFFC03600, 0xFFC036FF)
+OTP_BOOTROM_CALLS = {0xEF000018, 0xEF00001A, 0xEF00001C}
+NFC_MMR = (0xFFC03700, 0xFFC037FF)
+TWI_MMR = (0xFFC01400, 0xFFC014FF)
+
+# S3: files allowed to touch the NAND controller. Empty until a driver is proven.
+NAND_DRIVER_FILES: tuple[str, ...] = ()
+# S4: the only file allowed to touch the I2C controller.
+TWI_DRIVER_FILES = ("platform/op1/twi.c",)
+TWI_ALLOWLIST = "platform/op1/twi_allowlist.def"
+# S5: the only place that may address device volumes.
+DEVICE_TOOL_DIR = "tools/device/"
+# S6: file types that are Teenage Engineering material or device dumps.
+FORBIDDEN_SUFFIXES = (".op1", ".ldr", ".db", ".aif", ".aiff", ".nand", ".img", ".bin")
+OTP_DUMP_SIZE = 8192
+
+HEX = re.compile(r"0[xX]([0-9a-fA-F]{1,8})\b")
+ASM_HIGH = re.compile(r"\.H\s*=\s*0[xX]([0-9a-fA-F]{1,4})\b")
+ASM_LOW = re.compile(r"\.L\s*=\s*0[xX]([0-9a-fA-F]{1,4})\b")
+OTP_NAMES = re.compile(r"\b(OTP_[A-Z0-9_]+|bfrom_Otp\w*)\b")
+NFC_NAMES = re.compile(r"\bNFC_[A-Z0-9_]+\b")
+TWI_NAMES = re.compile(r"\bTWI_[A-Z0-9_]+\b")
+ALLOW_ENTRY = re.compile(
+    r"^JIM_TWI_ALLOW\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
+)
+
+
+@dataclass
+class Finding:
+    rule: str
+    path: str
+    line: int
+    message: str
+
+    def __str__(self) -> str:
+        return f"{self.rule}  {self.path}:{self.line}  {self.message}"
+
+
+def in_range(value: int, bounds: tuple[int, int]) -> bool:
+    return bounds[0] <= value <= bounds[1]
+
+
+def addresses_in(text: str) -> list[int]:
+    """Full 32-bit literals, plus Blackfin .H/.L halves loaded in the same file."""
+    values = [int(m.group(1), 16) for m in HEX.finditer(text)]
+    highs = {int(m.group(1), 16) for m in ASM_HIGH.finditer(text)}
+    lows = {int(m.group(1), 16) for m in ASM_LOW.finditer(text)}
+    values += [(h << 16) | l for h in highs for l in lows]
+    return values
+
+
+def strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def check_device_source(path: str, text: str) -> list[Finding]:
+    findings: list[Finding] = []
+    code = strip_comments(text)
+    for number, line in enumerate(code.splitlines(), 1):
+        values = addresses_in(line)
+        if any(in_range(v, OTP_MMR) or v in OTP_BOOTROM_CALLS for v in values) or OTP_NAMES.search(line):
+            findings.append(Finding("S1", path, number, "references OTP memory (never allowed)"))
+        if path not in NAND_DRIVER_FILES and (any(in_range(v, NFC_MMR) for v in values) or NFC_NAMES.search(line)):
+            findings.append(Finding("S3", path, number, "touches the NAND controller outside an approved driver"))
+        if path not in TWI_DRIVER_FILES and (any(in_range(v, TWI_MMR) for v in values) or TWI_NAMES.search(line)):
+            findings.append(Finding("S4", path, number, "touches the I2C controller outside the guarded driver"))
+    # Split .H/.L loads can sit on different lines: check the whole file too.
+    whole = addresses_in(code)
+    if not findings:
+        if any(in_range(v, OTP_MMR) or v in OTP_BOOTROM_CALLS for v in whole):
+            findings.append(Finding("S1", path, 0, "assembles an OTP address from .H/.L halves"))
+        if path not in NAND_DRIVER_FILES and any(in_range(v, NFC_MMR) for v in whole):
+            findings.append(Finding("S3", path, 0, "assembles a NAND controller address from .H/.L halves"))
+        if path not in TWI_DRIVER_FILES and any(in_range(v, TWI_MMR) for v in whole):
+            findings.append(Finding("S4", path, 0, "assembles an I2C controller address from .H/.L halves"))
+    return findings
+
+
+def check_allowlist(path: str, text: str) -> list[Finding]:
+    findings: list[Finding] = []
+    seen: set[tuple[str, str, str]] = set()
+    for number, line in enumerate(strip_comments(text).splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        match = ALLOW_ENTRY.match(line)
+        if not match:
+            findings.append(Finding("S4", path, number, "not a well-formed JIM_TWI_ALLOW entry"))
+            continue
+        device, register, value, source = match.groups()
+        if int(device, 16) > 0x77 or int(device, 16) < 0x08:
+            findings.append(Finding("S4", path, number, "device is not a valid 7-bit address"))
+        if not source.strip():
+            findings.append(Finding("S4", path, number, "entry has no provenance"))
+        key = (device.upper(), register.upper(), value.upper())
+        if key in seen:
+            findings.append(Finding("S4", path, number, "duplicate entry"))
+        seen.add(key)
+    return findings
+
+
+def check_any_file(path: str, data: bytes) -> list[Finding]:
+    findings: list[Finding] = []
+    lower = path.lower()
+    if lower.endswith(FORBIDDEN_SUFFIXES) or "te-boot" in Path(lower).name:
+        findings.append(Finding("S6", path, 0, "TE firmware/asset or device dump file type; keep it in local/"))
+    elif len(data) == OTP_DUMP_SIZE and b"\0" in data:
+        findings.append(Finding("S6", path, 0, "binary of exactly OTP size; looks like an OTP dump"))
+    if not path.startswith(DEVICE_TOOL_DIR) and path.endswith((".py", ".sh", ".c")) and b"/Volumes/" in data:
+        if path != "tools/check_safety.py":
+            findings.append(Finding("S5", path, 0, f"addresses device volumes outside {DEVICE_TOOL_DIR}"))
+    return findings
+
+
+def check_file(path: str, data: bytes) -> list[Finding]:
+    findings = check_any_file(path, data)
+    if path.startswith(DEVICE_DIRS) and path.endswith(DEVICE_SUFFIXES):
+        text = data.decode("utf-8", errors="replace")
+        if path == TWI_ALLOWLIST:
+            findings += check_allowlist(path, text)
+        else:
+            findings += check_device_source(path, text)
+    return findings
+
+
+def repo_files() -> list[str]:
+    out = subprocess.run(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
+        cwd=ROOT, capture_output=True, check=True,
+    ).stdout
+    return sorted(p for p in out.decode().split("\0") if p)
+
+
+def check_tree() -> int:
+    findings: list[Finding] = []
+    files = repo_files()
+    for path in files:
+        full = ROOT / path
+        if full.is_file():
+            findings += check_file(path, full.read_bytes())
+    if not (ROOT / TWI_ALLOWLIST).is_file():
+        findings.append(Finding("S4", TWI_ALLOWLIST, 0, "allowlist file is missing"))
+    for finding in findings:
+        print(finding)
+    print(f"safety: {len(files)} files, {len(findings)} findings")
+    return 1 if findings else 0
+
+
+def self_test() -> int:
+    """Each planted violation must be caught, and clean code must pass."""
+    cases = [
+        ("S1", "core/x.c", b"#define OTP_CTL 0xFFC03600\n"),
+        ("S1", "platform/op1/a.S", b"P0.H = 0xFFC0;\nP0.L = 0x3604;\n"),
+        ("S1", "engines/e/e.c", b"void (*f)(void) = (void *)0xEF00001C;\n"),
+        ("S3", "platform/op1/nand.c", b"*(volatile short *)0xFFC03700 = 1;\n"),
+        ("S4", "platform/op1/codec.c", b"x = TWI_MASTER_CTL;\n"),
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"\")\n"),
+        ("S5", "tools/flash.py", b"open('/Volumes/OP-1/x', 'wb')\n"),
+        ("S6", "local-copy/OP1_vdk.ldr", b"\0"),
+        ("S6", "data/dump.dat", b"\0" * OTP_DUMP_SIZE),
+    ]
+    failures = 0
+    for rule, path, data in cases:
+        if not any(f.rule == rule for f in check_file(path, data)):
+            print(f"self-test FAILED: {rule} not raised for {path}")
+            failures += 1
+    clean = [
+        ("core/dsp/src/x.c", b"/* OTP_CONTROL lives at 0xFFC03600 */\nint x = 0x7FFF;\n"),
+        (TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"E3\")\n"),
+        ("platform/op1/twi.c", b"#define TWI_BASE 0xFFC01400\n"),
+    ]
+    for path, data in clean:
+        found = check_file(path, data)
+        if found:
+            print(f"self-test FAILED: false positive on {path}: {found[0]}")
+            failures += 1
+    print(f"safety self-test: {len(cases) + len(clean)} cases, {failures} failures")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--self-test"]:
+        sys.exit(self_test())
+    if sys.argv[1:]:
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
+    sys.exit(check_tree())

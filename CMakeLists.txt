@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.24)
+project(jimos VERSION 0.0.1 LANGUAGES C ASM)
+
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(JIM_WERROR "Treat warnings as errors" OFF)
+
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "bfin")
+    set(JIM_TARGET bfin-sim)
+else()
+    set(JIM_TARGET host)
+endif()
+message(STATUS "JimOS target: ${JIM_TARGET}")
+
+add_compile_options(-Wall -Wextra -Wshadow -Wstrict-prototypes -Wmissing-prototypes)
+if(JIM_WERROR)
+    add_compile_options(-Werror)
+endif()
+
+enable_testing()
+
+# Layers, lowest first. Each may depend only on layers above it in this list;
+# tools/check_layers.py enforces the same rule on #include lines.
+add_subdirectory(core/dsp)        # fixed-point DSP, no dependencies
+add_subdirectory(core/engine)     # the engine ABI (header only)
+add_subdirectory(core/runtime)    # drives engines through event timelines
+add_subdirectory(scenarios)       # shared test and benchmark inputs
+add_subdirectory(engines/sine)    # instruments
+
+if(JIM_TARGET STREQUAL "host")
+    add_subdirectory(platform/host)
+else()
+    add_subdirectory(platform/bfin-sim)
+    add_subdirectory(bench)
+endif()
+
+add_subdirectory(tests)
