@@ -28,6 +28,16 @@ patch. `scripts/emu-teboot.sh` reproduces it.
   output latch writes on 0x20 port B (values 0x00, 0x08, 0x20, 0x28). Those
   outputs may switch power rails, which is why expander writes are allowlisted
   value by value too.
+- **Which of these belong to the panel (M2.1).** The pin and I²C traces of
+  the same run put the power manager's two writes and every 0x20 port B write
+  inside the panel's power-up, interleaved with its bus traffic: power manager
+  0x00, 40 ms, 0x03, then port B 0x00 → 0x08 → 0x00 → 0x08 → 0x28 around the
+  ID reads and a 0x28 → 0x20 → 0x28 pulse 100 ms later. So register 2 likely
+  enables the panel's supply, and port B bits 3 and 5 its supply and reset
+  (inferred; [display.md](display.md)). On the real boot path TE-BOOT's INIT
+  writes only expander 0x20's configuration (port B outputs 0x00), the
+  amplifier, expander 0x25 and a one-byte probe of 0x1A before an application
+  runs; the rest is the application's to do.
 
 All 69 distinct (device, register, value) writes are in
 [`platform/op1/twi_allowlist.def`](../../platform/op1/twi_allowlist.def).

@@ -20,6 +20,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E13 | 4-point polyBLEP in fixed point | matches the float reference; aliasing -62.5 to -66.7 dB below 10 kHz (2-point: -48.8 to -53.7); +6.5% voice cost (+18.6% on high notes); top harmonics 1.4-6 dB duller than 2-point |
 | E14 | Can a JimOS image boot on the emulated OP-1? | Yes: draws on the panel, and the sub engine renders there bit-exact (hash `0x327f3ea7`) |
 | E15 | How does TE-BOOT's upload install an application? | It unpacks the whole package into YAFFS2, then writes `OP1_vdk.ldr` raw from block 4, unchanged and unchecked beyond the package CRC-32; `te-boot.ldr` only if its version string is not 2.30 or the file name has `FRC`. In op1emu TE-BOOT's own installer put our plaintext image at block 4 and the ROM booted it bit-exact. The OTP writes are only on a `.KEY` file's path |
+| E16 | Can JimOS drive the panel exactly as TE-BOOT does? (M2.1) | In op1emu, for the 400x200 panel, yes: 65 register writes (not 51), read-backs, pauses up to 100 ms and power/reset over I²C, replayed step for step (96,360 steps). TE-BOOT has three other panel paths; the driver stops where they part. The test unit's panel is most likely variant A (8-bit, 320x156) |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -948,3 +949,64 @@ run. The ECC format is TE-BOOT's as the code computes it; whether op1emu's
 NFC model equals the silicon is still open (E6). The stock application
 contains the same `tar.cpp`, `flasher.cpp` (with `te_boot_version`) and
 boot-block NAND writer; when it uses them is not known.
+
+## E16: The panel bring-up, at the pin level (2026-11-29, M2.1)
+
+**Question.** What exactly does TE-BOOT put on the panel's bus and on I²C to
+bring the panel up, and can a JimOS image do the same, step for step?
+
+**Method.** Patch 0005 (`OP1EMU_PIN_TRACE`) logs every core access to GPIO
+ports F and G, the pin function registers and the TWI controller, with the
+guest cycle. Stock TE-BOOT v2.30 booted to its menu with it and the I²C trace,
+deterministic: `local/emu-runs/pins-teboot/`. `tools/panel_script.py` decodes
+the bit-banged bus (data on PORTF; RS PG2, RD PG4, CS PG5, WR PG11; a word
+latched when WR rises) and generates the script; the same tool compares an
+image's traces with TE-BOOT's. `scripts/emu-panel-check.sh` does both runs.
+
+**What TE-BOOT does** (docs/hardware/display.md has the detail):
+
+- 65 register writes, each followed by a `0x0F00 | register` word and a read;
+  E14's reading from op1emu's own panel log had 51, because it took a word as
+  latched at WR's falling edge, where TE-BOOT sometimes sets the data later.
+- Pauses: 40 ms around the power manager's writes, 10/20/60/60/20/10 ms
+  between the stages of register 0x20's power-up, 100 ms after `0x03 = 0x04`,
+  40 ms before the last step.
+- I²C interleaved: the power manager's register 2 (0x00, then 0x03) and
+  expander 0x20's port B (0x00, 0x08, 0x28; a 0x20 pulse): the panel's supply
+  and reset, inferred. On the real boot path INIT does none of these, so the
+  application must.
+- A 218-word read-back pass before, a 96,000-word memory clear (400 x 240) in
+  the middle, the window set again for 200 lines and four more writes after,
+  then the pins handed to the PPI.
+- PG14 is set high by INIT before the application runs (a power hold,
+  inferred); TE-BOOT's later pin writes preserve it.
+- I²C per write: clear status, flush the FIFO, address, first byte, master
+  transmit of two bytes, second byte on XMTSERV, wait for MCOMP; three clock
+  settings (about 75, 100 and 400 kHz).
+
+**Result.** `panel_sequence.def` is now the whole script (388 steps, SAFETY.md
+S8 revised); `platform/op1/panel.c` plays it, with timing never shorter
+than TE-BOOT's, and `platform/op1/twi.c` (S4) sends its I²C steps, refusing
+anything not allowlisted, always at the slowest clock. The hello image runs
+it first. Booted the real way (boot ROM, INIT, block 4), its traffic equals
+TE-BOOT's: 96,360 steps in the same order, none sooner after the step
+before, and no pin register value TE-BOOT never wrote. The display and the
+golden audio hash (`0x327f3ea7`) are unchanged.
+
+**Panel variants.** TE-BOOT does branch on the reads. With patch 0006
+answering the probes as Hundekraft documented them, TE-BOOT takes three other
+paths: B (SSD1963) and C2 at 376x188, and A, an 8-bit DCS-style controller,
+at 320x156 (display.md, "Panel variants"). op1emu cannot show A's 8-bit
+frames; the traces are complete. The driver now checks the same answers and
+stops where the paths part: booted as A, B and C2 it sends 8, 5 and 13 steps,
+each exactly the start of TE-BOOT's own traffic for that panel
+(`emu-panel-check.sh`, `panel_script.py prefix`).
+
+**The test unit's panel.** The user's photo of TE-BOOT's menu on their OP-1
+fits about 330 x 170 panel pixels, with the text about 18 pixels in: most
+likely variant A, not the 400x200 panel the script was recorded from. On it,
+the hello image would stop after the second probe. A script for A is next.
+
+**Not shown here.** What a real panel answers (op1emu echoes, or answers with
+patch 0006's values); whether these four are all the variants. None of this
+has run on hardware.

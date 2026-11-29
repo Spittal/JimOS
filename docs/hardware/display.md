@@ -28,50 +28,95 @@ noted where it matters.
 
 ## TE-BOOT's controller sequence
 
-Observed with `OP1EMU_DISPLAY_TRACE` (patch 0002), stock TE-BOOT v2.30,
-erased NAND, synthetic OTP, deterministic run. Each register write is two bus
-words, `reg << 8 | value` and then `0x0F00 | reg`.
+Observed at the pin level with `OP1EMU_PIN_TRACE` (patch 0005) and
+`OP1EMU_TWI_TRACE`: stock TE-BOOT v2.30 booted to its menu in op1emu, erased
+NAND, synthetic OTP, deterministic (M2.1). An earlier reading from op1emu's own
+panel log (patch 0002) missed 14 register writes and every pause; that log's
+idea of register select and data is not the bus's. *verified (emulator)*
 
-1. Select `0x000`, then `0x0A1` and read it five times (an ID read), select
-   `0x004` and read five times.
-2. A read-back pass: for each of `0xF00`–`0xFD8`, write the word and read one.
-3. 51 register writes, in this order:
+**The bus.** Data on PORTF (PF0-15). On PORTG, all active low: register
+select RS = PG2, read RD = PG4, chip select CS = PG5, write WR = PG11. A
+write: RS to its level, CS low, WR low, the word on PORTF, WR high (the word is
+latched here), CS high. A read, inside the same chip select: PORTF to input,
+RD low, RD high, then PORTF is sampled. TE-BOOT sets the pins up three times
+(PORTF and the four strobes to GPIO outputs, all high). PG14 is set high, as
+an output, by TE-BOOT's INIT, before an application runs; nothing here
+changes it. *verified (emulator)*
 
-   ```
-   20=01 21=33 22=06 23=0F 24=6A 25=05 26=06 27=42      power settings
-   20=11 20=31 20=71 20=72 20=73                        power-up in stages
-   03=04 01=00 02=42 06=0C 07=0C 08=0C 09=74 0A=11
-   0B=00 0C=00 0D=00 0E=00                              configuration
-   30=05 31=05 32=05 33=39 34=40 35=4B 36=17 37=18
-   38=15 39=12 3A=14 3B=11 3C=0F 3D=1A 3E=14 3F=00
-   40=3B 41=3C                                          gamma
-   10=00 12=00 13=00 14=00 15=EF 16=0F 17=18 11=08      RAM / window
-   ```
+**The sequence**, 0.5-1.0 s after reset (times from the trace):
 
-4. `0x1100`, select `0xF11`, then 96,025 data words of 0 (a memory clear),
-   then the PPI set-up above.
+1. **Power:** the power manager's register 2 to 0x00 (I²C 0x09), 40 ms, the
+   bus pins set up, register 2 to 0x03. Then expander 0x20's port B outputs
+   (register 0x15) go 0x00 → 0x08, around the ID reads 0x00 → 0x08 → 0x28.
+2. **ID reads:** RS low write 0x00A1, then RS high and 5 reads; the same for
+   0x0004.
+3. **A pulse:** 100 ms later port B 0x28 → 0x20 → 0x28 (bit 3 low and back:
+   a reset, inferred), 11 ms.
+4. **A read-back pass:** 218 RS-high writes `0x0F15`, `0x0F00` … `0x0FD8`,
+   each followed by one read.
+5. **65 register writes,** each an RS-high word `register << 8 | value`
+   followed by `0x0F00 | register` and one read (a read-back, inferred), with
+   pauses: 8 power settings `0x20`-`0x27`; the power-up of register 0x20 in
+   stages, 01 → 11 → 31 → 71 → 72 → 73, after pauses of 10, 20, 60, 60 and 20
+   ms; 10 ms; `0x03` = 0x04; 100 ms; configuration `0x01`-`0x0E`, gamma
+   `0x30`-`0x41`, window `0x10`-`0x17`, `0x11` = 0x08 then 0x00.
+6. **Memory clear:** 96,000 RS-low words of 0 (400 × 240: the controller's
+   memory is taller than the 200 lines shown), 9.4 ms.
+7. **13 more register writes:** the window again with `0x15` = 0xC7 (199)
+   where it was 0xEF (239), `0x11` = 0x08, 0x00, then `0x10` = 0x01,
+   `0xD4` = 0x02, `0x03` = 0x0C, 40 ms, `0x04` = 0x02 (display on, inferred).
+8. **To the PPI:** PORTG_MUX |= 0x0400, PG5 to its peripheral function,
+   PORTF_MUX |= 0x1000, `0xFFC03288` |= 1 (not identified), PG3 (the panel's
+   frame sync) an interrupt input. Before each frame: RS low, PORTF to the PPI,
+   PG11 to the PPI.
 
-The register groups (power `0x20`–`0x27`, configuration `0x01`–`0x0E`, RAM
-`0x10`–`0x17`, gamma `0x30`–`0x41`) are op1emu's names; we have not
-identified the controller. op1emu treats most of these words as data with no
-register selected, so its model of the register-select line is incomplete;
-the words themselves are what TE-BOOT puts on the bus.
+The whole script, with every word, read and pause, is
+[`platform/op1/panel_sequence.def`](../../platform/op1/panel_sequence.def),
+generated from the traces by `tools/panel_script.py`.
+
+**Caveats.** op1emu answers every read with the last word written, so
+TE-BOOT never saw a real ID or read-back here, and it does not model the
+panel's registers; on hardware TE-BOOT may branch on what it reads. What the
+words mean (whether `0x0Fxx` reads a register or writes register 0x0F) is not
+known, which is why JimOS replays the traffic, not an interpretation.
+
+## Panel variants
+
+The firmware supports three panel families, chosen at boot by probes
+(Hundekraft's study of R246; op1emu patch 0006 answers them, and TE-BOOT v2.30
+then takes each path, E16):
+
+| Variant | Pixels | Probe answer | TE-BOOT's set-up |
+|---|---|---|---|
+| default | 400x200 | none of the below | the 65-write sequence above, 16-bit bus |
+| B (SSD1963) | 376x188 | command `0xA1`, 5 reads: `01 57 61 01 FF` | another sequence after the first probe |
+| C2 | 376x188 | read of register `0x15` (word `0x0F15`): `0xEF` | another sequence after the read-back pass begins |
+| A | 320x156 | command `0x04`, 5 reads: `xx FE 94` | standard DCS-style commands over an 8-bit bus: sleep out (`0x11`), status reads, gamma (`0x26`), `0x3A` = 0x05 (16-bit colour), a colour table (`0x2D`), `0x36`; a 153,600-byte clear (320x240 x 2); `0x2A`, tearing effect on (`0x35`), display on (`0x29`); then `0x2C` before each frame |
+
+Everything before the probe that tells them apart (the I²C power steps and
+the ID reads) is the same in every path. **The test unit (2026-11-29):**
+TE-BOOT v2.30's menu, photographed, fits a window of about 330 x 170 panel
+pixels (measured with the menu's own 37-character id line as the ruler), and
+starts its text about 18 pixels in, where the 400x200 and 376x188 menus
+start at 82 and 60: most likely variant A. *inferred (photo)*
 
 ## Safety
 
-Registers `0x20`–`0x27` look like the panel's own power supply, stepped up in
-stages (`0x20`: 01 → 11 → 31 → 71 → 72 → 73). A wrong value there could
-plausibly harm an OLED panel. Until a rule covers it, JimOS code sends no
-controller register writes at all: `platform/op1/op1_display.h` only streams
-pixels, which is enough for the emulator. SAFETY.md rule S8 covers it: only
-the guarded driver may touch the controller's bus, and it may only replay
-[`platform/op1/panel_sequence.def`](../../platform/op1/panel_sequence.def),
-this sequence, in order, each step with its provenance.
+The register groups look like the panel's own power supply (`0x20`-`0x27`,
+stepped up in stages) behind a supply and reset switched over I²C. A wrong
+value or order could plausibly harm an OLED panel. SAFETY.md S8: the guarded
+driver, `platform/op1/panel.c`, only plays `panel_sequence.def`, never sooner
+than TE-BOOT, and its I²C steps go through the S4 allowlist.
+`scripts/emu-panel-check.sh` boots an image the real way in op1emu and checks
+that its traffic on both buses equals TE-BOOT's, step for step (M2.1: 96,360
+steps, identical).
 
 ## Open questions
 
 | Question | How to answer |
 |---|---|
-| Does the controller accept partial windows (system-budget option C)? | identify the controller from the ID read and its datasheet; or the RAM/window registers `0x10`–`0x17` set from a JimOS image on hardware, once allowed |
+| Does the controller accept partial windows (system-budget option C)? | identify the controller from the ID read and its datasheet; the window registers `0x10`-`0x17` are set twice by TE-BOOT already |
+| What does the real panel answer to the ID and read-back reads, and does TE-BOOT branch on it? | read TE-BOOT's code around the reads; record the answers on hardware (the driver keeps the ID words) |
+| Which panel does a given unit have? | the TE-BOOT menu's size on screen; the script is for the 400x200 one |
 | What the stock application (not TE-BOOT) sends: other values, other panels? | trace the application in op1emu; needs it to boot there (E6) |
-| Why 96,025 words in the clear? | likely the controller's RAM size; unexplained |
+| Why 96,000 words in the clear? | 400 × 240: the controller's memory; the window is then set to 200 lines |

@@ -26,8 +26,9 @@ Sources, kept locally in `local/datasheets/adi/` (not redistributed):
 - **Bus and address.** With CMODE low the control port is 2-wire (TWI); the
   address is `0011010` (0x1A) with CSB low, `0011011` (0x1B) with CSB high. CSB
   has an internal pull-up, so the board decides. op1emu attaches a device at
-  0x1A, which suggests TE's application uses it. *documented (data sheet p. 11);
-  the OP-1's choice inferred*
+  0x1A, and TE-BOOT's INIT addresses 0x1A first thing (a one-byte write of
+  0x00, M2.1's I²C trace): a probe of the codec, it seems. *documented (data
+  sheet p. 11); the OP-1's choice inferred, with TE-BOOT's evidence*
 - **Write format.** 16 bits, MSB first: 7-bit register address, then 9-bit
   data. On TWI that is two bytes after the device address: `R << 1 | D8`,
   then `D7..D0`. Registers can also be read back (data sheet, Figure 13).
