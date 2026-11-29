@@ -1,9 +1,9 @@
 /*
- * jimos-emu-hello: the first JimOS image (experiment E14). EMULATOR ONLY:
- * it streams frames without powering or initialising the panel (see
- * op1_display.h) and must never be flashed.
+ * jimos-emu-hello: the first JimOS image (experiment E14). EMULATOR ONLY
+ * until the emulator gate exists (SAFETY.md S5): never flash it.
  *
- * Draws colour bars and "JIMOS", starts the display, then renders the sub
+ * Powers up and initialises the panel as TE-BOOT does (op1_panel.h, M2.1),
+ * draws colour bars and "JIMOS", starts the display, then renders the sub
  * engine's chords scenario through the runner and shows the output hash
  * (it must equal tests/test_engine_sub.c's GOLDEN_CHORDS) and the cycles it
  * took per 32-frame block.
@@ -13,6 +13,7 @@
 
 #include "jim/engines/sub.h"
 #include "jim/platform/op1_display.h"
+#include "jim/platform/op1_panel.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
 
@@ -105,6 +106,14 @@ int main(void)
     fill(0, 0, 2, 150, 0xFFFF);
     fill(W - 2, 0, W, 150, 0xFFFF);
     text(20, 16, 6, "JIMOS", 0xFFFF);
+    static jim_op1_panel_result panel;
+    const uint32_t failed = jim_op1_panel_init(&panel);
+    if (failed) {
+        char step[12];
+        decimal(step, failed);
+        text(20, 112, 3, step, 0xF800); /* red: the script step that failed */
+    }
+    jim_op1_panel_frame_pins();
     jim_op1_display_start(frame);
 
     /* The sub engine, the same render as tests/test_engine_sub.c's golden. */

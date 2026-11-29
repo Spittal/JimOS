@@ -25,6 +25,7 @@ python3 -I tools/audio_stats.py out.wav                     # levels, clipping, 
 scripts/emu-teboot.sh       # TE-BOOT in op1emu with I2C trace (needs local/stock)
 scripts/emu-e6.sh [x.ldr]   # TE-BOOT loading an image from emulated NAND (E6; default: the hello image)
 python3 -I tools/mkldr.py check x.ldr   # LDR structure and header checksums
+scripts/emu-panel-check.sh [x.ldr]      # M2.1: the image's panel and I2C traffic equals TE-BOOT's (S8)
 ```
 
 ## Rules for code

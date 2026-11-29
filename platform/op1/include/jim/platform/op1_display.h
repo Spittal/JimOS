@@ -5,10 +5,11 @@
  * to right with the panel landscape) is line 399 - x, screen row y (0-199) is
  * the pixel within the line.
  *
- * EMULATOR ONLY. This does not power up or initialise the panel controller:
- * on hardware that needs the I2C supply writes (SAFETY.md S4) and the
- * controller's register sequence, which no JimOS code may send until it is
- * covered by an allowlist like S4's. op1emu shows PPI frames without them.
+ * Streaming only: the panel is powered up and initialised first by the
+ * guarded panel driver (op1_panel.h, SAFETY.md S8), which also hands the
+ * bus pins to the PPI (jim_op1_panel_frame_pins). op1emu shows PPI frames
+ * without that; hardware does not. Emulator only until the emulator gate
+ * exists (SAFETY.md S5).
  */
 #ifndef JIM_PLATFORM_OP1_DISPLAY_H
 #define JIM_PLATFORM_OP1_DISPLAY_H

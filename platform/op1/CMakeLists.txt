@@ -1,7 +1,7 @@
 # JimOS images for the OP-1's processor. EMULATOR ONLY until the emulator gate
-# exists (SAFETY.md S5): nothing here powers or initialises the panel, and no
-# tool in this repository writes an image to a device.
-add_library(jim_platform_op1 OBJECT src/crt0.S src/op1_display.c)
+# exists (SAFETY.md S5): no tool in this repository writes an image to a device.
+# panel.c and twi.c are the guarded drivers of SAFETY.md S8 and S4.
+add_library(jim_platform_op1 OBJECT src/crt0.S src/op1_display.c panel.c twi.c)
 target_include_directories(jim_platform_op1 PUBLIC include)
 
 # jimos-emu-hello (E14): boots in op1emu, draws, and renders the sub engine.
