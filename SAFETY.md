@@ -96,8 +96,26 @@ I/O expander outputs can switch power rails. A wrong value can damage hardware.
   [`platform/op1/twi_allowlist.def`](platform/op1/twi_allowlist.def). Every entry
   carries its provenance: the exact observation that TE's own firmware wrote it.
 - Any write not in the list is refused at runtime and logged.
-- **Enforced by:** `tools/check_safety.py` (source scan, and every allowlist entry
-  must have a non-empty source); the runtime guard, once written.
+- **The audio codec is the one exception to trace-only provenance.** No TE
+  firmware we can run configures it (TE-BOOT makes no sound; the stock
+  application needs the unit's OTP key to run in op1emu), so its entries cite
+  Analog Devices' data sheet for the BF52xC's embedded codec instead of a trace:
+  source `DS <document> <revision> p<page>`. It is an audio converter, not a power
+  device: the worst outcome of a wrong value is silence, noise or loud output.
+  The checker accepts a `DS` source only for the codec's addresses (`0x1A`; `0x1B`
+  if the board ties CSB high: data sheet, Software Control Interface), which no
+  other chip on the bus uses (E3, op1emu's device list); only for codec registers
+  R0–R9 and R15; never with headphone volume above 0 dB; and never powering down
+  the codec's oscillator or clock output, which other parts of the board may use.
+  Every other device stays trace-only.
+- The codec driver writes nothing until the codec acknowledges an address-only
+  probe (no data sent). It follows the data sheet's control register sequencing
+  (outputs powered up last, the digital core activated after the VMID delay)
+  and starts with the DAC muted and the outputs off. Its first hardware run
+  keeps the outputs off and only measures the codec's frame clock.
+- **Enforced by:** `tools/check_safety.py` (source scan; every allowlist entry
+  must have a source, `E<n>` for a trace or `DS ...` within the codec's limits);
+  the runtime guard, once written.
 
 ### S5. The emulator gate
 

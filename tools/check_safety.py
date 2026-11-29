@@ -53,6 +53,12 @@ PANEL_NAMES = re.compile(r"\b(PORT[FG][A-Z0-9_]*|PORT_MUX|PORT[FGH]_(FER|MUX|HYS
 PANEL_STEP = re.compile(
     r"^JIM_PANEL_STEP\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
 )
+# S4: the embedded codec (data sheet: Software Control Interface, CSB selects the address). Its entries may
+# cite the data sheet ("DS ...") instead of a trace ("E<n>"), within limits checked in check_codec_entry.
+CODEC_TWI_ADDRESSES = (0x1A, 0x1B)
+CODEC_REGISTERS = set(range(10)) | {15}
+TRACE_SOURCE = re.compile(r"^E\d+$")
+DATASHEET_SOURCE = re.compile(r"^DS \S.*$")
 ALLOW_ENTRY = re.compile(
     r"^JIM_TWI_ALLOW\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
 )
@@ -116,6 +122,21 @@ def check_device_source(path: str, text: str) -> list[Finding]:
     return findings
 
 
+def check_codec_entry(register_byte: int, value_byte: int) -> str | None:
+    """Why a data-sheet-sourced codec write is refused, or None. The codec takes 7-bit register R and 9-bit data D
+    as two bytes: (R << 1 | D >> 8, D & 0xFF)."""
+    register, data = register_byte >> 1, (register_byte & 1) << 8 | value_byte
+    if register not in CODEC_REGISTERS:
+        return f"codec register R{register} does not exist"
+    if register == 15 and data != 0:
+        return "codec reset (R15) takes only 0"
+    if register in (2, 3) and (data & 0x7F) > 0x79:
+        return "codec headphone volume above 0 dB"
+    if register == 6 and data & 0x60:
+        return "codec oscillator or clock output powered down"
+    return None
+
+
 def check_allowlist(path: str, text: str) -> list[Finding]:
     findings: list[Finding] = []
     seen: set[tuple[str, str, str]] = set()
@@ -132,6 +153,15 @@ def check_allowlist(path: str, text: str) -> list[Finding]:
             findings.append(Finding("S4", path, number, "device is not a valid 7-bit address"))
         if not source.strip():
             findings.append(Finding("S4", path, number, "entry has no provenance"))
+        elif DATASHEET_SOURCE.match(source):
+            if int(device, 16) not in CODEC_TWI_ADDRESSES:
+                findings.append(Finding("S4", path, number, "data sheet provenance is allowed only for the codec"))
+            else:
+                why = check_codec_entry(int(register, 16), int(value, 16))
+                if why:
+                    findings.append(Finding("S4", path, number, why))
+        elif not TRACE_SOURCE.match(source):
+            findings.append(Finding("S4", path, number, "source is neither a trace (E<n>) nor the data sheet (DS ...)"))
         key = (device.upper(), register.upper(), value.upper())
         if key in seen:
             findings.append(Finding("S4", path, number, "duplicate entry"))
@@ -218,6 +248,12 @@ def self_test() -> int:
         ("S3", "platform/op1/nand.c", b"*(volatile short *)0xFFC03700 = 1;\n"),
         ("S4", "platform/op1/codec.c", b"x = TWI_MASTER_CTL;\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"\")\n"),
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"DS BF52xC Rev.A p20\")\n"),
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x04, 0x7F, \"DS BF52xC Rev.A p17\")\n"),
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x0C, 0x67, \"DS BF52xC Rev.A p19\")\n"),
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x16, 0x00, \"DS BF52xC Rev.A p20\")\n"),
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x1E, 0x01, \"DS BF52xC Rev.A p20\")\n"),
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x20, 0x00, 0xFF, \"guess\")\n"),
         ("S5", "tools/flash.py", b"open('/Volumes/OP-1/x', 'wb')\n"),
         ("S8", "platform/op1/display.c", b"*(volatile short *)0xFFC00708 = 0x0800;\n"),
         ("S8", "platform/op1/keys.S", b"P0.H = 0xFFC0;\nP0.L = 0x1530;\n"),
@@ -236,6 +272,7 @@ def self_test() -> int:
     clean = [
         ("core/dsp/src/x.c", b"/* OTP_CONTROL lives at 0xFFC03600 */\nint x = 0x7FFF;\n"),
         (TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"E3\")\n"),
+        (TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x05, 0x61, \"DS BF52xC Rev.A p17\")\n"),
         ("platform/op1/twi.c", b"#define TWI_BASE 0xFFC01400\n"),
         ("platform/op1/panel.c", b"#define PORTF_BASE 0xFFC00700\n"),
         (PANEL_SEQUENCE, b"JIM_PANEL_STEP(0x20, 0x01, \"display.md\")\n"),

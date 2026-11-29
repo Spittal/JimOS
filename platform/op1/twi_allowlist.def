@@ -10,6 +10,10 @@
  *       scripts/bootstrap-emulator.sh) with the patches/op1emu TWI trace.
  *       Caveat: the emulator answers reads from unmodelled chips with 0x00,
  *       so firmware branches that depend on chip state may differ on hardware.
+ *   DS  Analog Devices data sheet, for the embedded audio codec only
+ *       (SAFETY.md S4's codec exception): "ADSP-BF522C/BF523C/BF524C/BF525C/
+ *       BF526C/BF527C", Rev. A, March 2010, register map pages 15-20, control
+ *       register sequencing as in the SSM2603 data sheet, Rev. D, page 17.
  *
  * Device identities are inferred and marked as such; see
  * docs/hardware/i2c-bus.md for the evidence.
@@ -95,3 +99,26 @@ JIM_TWI_ALLOW(0x26, 0x15, 0x00, "E3")
 JIM_TWI_ALLOW(0x27, 0x00, 0xDF, "E3")
 JIM_TWI_ALLOW(0x27, 0x06, 0xC0, "E3")
 JIM_TWI_ALLOW(0x27, 0x0A, 0x00, "E3")
+
+/* 0x1A: the BF52xC's embedded audio codec (data sheet, Software Control
+ * Interface: 0011010 with CSB low; op1emu also places a device at 0x1A).
+ * Each write is 7-bit register R and 9-bit data D as two bytes:
+ * (R << 1 | D >> 8, D & 0xFF). Order of use (SSM2603 Rev. D p17): reset,
+ * power up everything needed but the outputs, configure, wait for VMID,
+ * activate, unmute, outputs on last. Headphone volume starts at -24 dB.
+ * The sampling-rate register has three candidates because the OP-1's codec
+ * clock is not known yet: the first hardware run measures it, outputs off. */
+JIM_TWI_ALLOW(0x1A, 0x1E, 0x00, "DS BF52xC Rev.A p20 R15 reset to defaults")
+JIM_TWI_ALLOW(0x1A, 0x0C, 0x17, "DS BF52xC Rev.A p19 R6 chip, clocks, DAC on; outputs, ADC, mic, line in off")
+JIM_TWI_ALLOW(0x1A, 0x0C, 0x07, "DS BF52xC Rev.A p19 R6 as above with outputs on")
+JIM_TWI_ALLOW(0x1A, 0x08, 0x12, "DS BF52xC Rev.A p18 R4 DAC to outputs, bypass off, mic muted")
+JIM_TWI_ALLOW(0x1A, 0x0A, 0x08, "DS BF52xC Rev.A p19 R5 DAC muted")
+JIM_TWI_ALLOW(0x1A, 0x0A, 0x00, "DS BF52xC Rev.A p19 R5 DAC unmuted")
+JIM_TWI_ALLOW(0x1A, 0x0E, 0x4A, "DS BF52xC Rev.A p20 R7 codec master, 24-bit, I2S")
+JIM_TWI_ALLOW(0x1A, 0x10, 0x20, "DS BF52xC Rev.A p9,20 R8 44.1 kHz from 11.2896 MHz (normal, 256 fs)")
+JIM_TWI_ALLOW(0x1A, 0x10, 0x22, "DS BF52xC Rev.A p9,20 R8 44.1 kHz from 16.9344 MHz (normal, 384 fs)")
+JIM_TWI_ALLOW(0x1A, 0x10, 0x23, "DS BF52xC Rev.A p10,20 R8 44.118 kHz from 12 MHz (USB, 272 fs)")
+JIM_TWI_ALLOW(0x1A, 0x12, 0x01, "DS BF52xC Rev.A p20 R9 digital core active")
+JIM_TWI_ALLOW(0x1A, 0x12, 0x00, "DS BF52xC Rev.A p20 R9 digital core inactive")
+JIM_TWI_ALLOW(0x1A, 0x05, 0x61, "DS BF52xC Rev.A p17 R2 both headphone channels -24 dB")
+JIM_TWI_ALLOW(0x1A, 0x05, 0x00, "DS BF52xC Rev.A p17 R2 both headphone channels muted")
