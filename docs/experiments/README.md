@@ -15,6 +15,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E8 | Band-limit at 44.1 kHz, or oversample like the stock firmware? | polyBLEP at 1x beats naive at 2x by ~40 dB below 5 kHz; 4-point polyBLEP matches 2x below 10 kHz |
 | E9 | What does a real subtractive voice cost, in stereo, and how many fit? | 151.7 cycles/sample/voice stereo, 136.0 mono; 29 voices in 50% (simulator) |
 | E10 | What does drawing the screen cost? | Full 320x160 redraw ≈ 459K cycles: 3.4% CPU at 30 fps (simulator, L1 tiles) |
+| E11 | Hardware versus simulator cycles (M1.6) | Warm: compiled engine code within 1% of the simulator (16 sub voices 77,674 vs 77,625); hand-written sine kernel 1.18x; cold cache inside TE +7-9K cycles a block |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -295,6 +296,112 @@ area, a 320-point anti-aliased waveform, copy out: **459K cycles per frame,
   (can it take partial-window writes, so only changed tiles are sent?), and
   how the stock firmware moves the frame (DMA or CPU). Both can be observed
   in op1emu. See [system-budget.md](../plans/system-budget.md).
+
+## E11: Hardware versus simulator cycles (M1.6, 2026-11-28)
+
+**Question.** How far are the simulator's cycle counts from the OP-1's, for
+exactly the code they count?
+
+**Method.** Option A of the plan: an Opus 2 plugin (`local/opus-measure/`,
+not in the repository: it builds against the Opus kit's headers). The
+measured code is `bench/device_measure.c` and everything it calls (sine and
+sub engines, runner, scenarios, DSP). `local/opus-measure/gen_sources.py`
+compiles it with the bfin-sim build's exact flags to assembly, and checks
+that the assembly gives the same code bytes and relocations as the build's
+objects; the kit only assembles it. Checked after linking: all 20 measured
+functions are instruction-identical to `bench_device_mirror.elf`.
+
+On the device, inside the audio interrupt (`opus_on_block_end`), each audio
+block renders one 32-frame block twice through two runners with identical
+state: *first* (caches as the OS left them) and *second* (warm, the same
+work). State and buffers are in L1 data memory (`opus_fast`); code runs from
+SDRAM through the instruction cache (the kit cannot put plugin code in L1).
+The outputs must match each other and the simulator's hashes. The simulator
+half is `bench_device_mirror` (same core, same cases).
+
+**Things that would have made it inaccurate, and what was done.**
+
+| Risk | Handling |
+|---|---|
+| The kit compiles with GCC 13.3 `-O2`; ours is GCC 14.2 `-O3` | ship our compiler's assembly; verified identical code |
+| Fetch alignment (64-bit) differed between images: most functions sat 4 bytes off the simulator's | `-falign-functions=8` in the bfin toolchain file, `.balign 8` in the two kernels; now every measured function has the same address mod 8 in both. Sound and simulator cycles unchanged. The plugin shows the loader's placement mod 32 to confirm |
+| Engine state in SDRAM: about 2x read cost while the display sends a frame | state, runners and buffers in L1 (`opus_fast`), as JimOS plans |
+| Interrupts landing inside a timed block | best of 4 runs per phase, plus the smallest single block |
+| Different work on the device | output hash per case must equal the simulator's; first and second renders compared every block |
+| Caches off | the plugin reads IMEM_CONTROL and DMEM_CONTROL (reads only) and shows them |
+| Plugin switched off for CPU use | developer mode; heaviest case about 27% of a block (simulator), lightest first |
+
+**What it cannot show.** Code in L1 instruction SRAM (JimOS's plan): *second*
+is the nearest stand-in (warm cache hits cost what L1 does). It also can't
+show whether display DMA slows L1-resident audio, and it doesn't test without
+TE's own load.
+
+**Simulator reference** (cycles per 32-frame block; first, second within 5):
+
+| Case | Attack mean | Sustain mean | Sustain min | Worst | Hash |
+|---|---|---|---|---|---|
+| sine stress16 | 14,813 | 7,373 | 7,373 | 18,993 | `0xb1123cc9` |
+| sub held1 | 5,367 | 5,348 | 5,336 | 6,729 | `0xf22ddcfa` |
+| sub held4 | 19,736 | 19,657 | 19,589 | 25,201 | `0x5e2a4126` |
+| sub held8 | 38,966 | 38,799 | 38,593 | 50,311 | `0xb1da0aeb` |
+| sub stress16 | 77,992 | 77,630 | 77,173 | 102,111 | `0xd6e146a1` |
+
+**Result** (device, 2026-11-28, Opus 2, developer mode, idle on the synth
+screen; panel photos). Setup: instruction cache on (`IMEM_CONTROL` 0x7),
+data bank A as cache (`DMEM_CONTROL` 0x101b), state in L1, code at an
+address 0 mod 32, timer overhead 1 cycle. **All five hashes equal the
+simulator's; first and second renders never differed.**
+
+Cycles per 32-frame block, device:
+
+| Case | 1st attack / sustain | 2nd attack / sustain | Sustain min 1st / 2nd | Worst 1st / 2nd |
+|---|---|---|---|---|
+| sine stress16 | 17,687 / 11,172 | 16,345 / 8,676 | 8,882 / 8,674 | 33,254 / 20,328 |
+| sub held1 | 12,738 / 12,556 | 5,433 / 5,410 | 9,079 / 5,363 | 22,129 / 6,955 |
+| sub held4 | 27,602 / 27,482 | 19,770 / 19,702 | 23,425 / 19,583 | 42,962 / 25,419 |
+| sub held8 | 47,489 / 47,312 | 38,978 / 38,815 | 42,854 / 38,542 | 74,708 / 50,619 |
+| sub stress16 | 86,685 / 86,422 | 78,019 / 77,674 | 81,906 / 77,130 | 122,915 / 101,732 |
+
+Device divided by simulator (second, warm):
+
+| Case | Sustain mean | Sustain min | Attack mean | Worst |
+|---|---|---|---|---|
+| sine stress16 | 1.178 | 1.178 | 1.104 | 1.070 |
+| sub held1 | 1.013 | 1.006 | 1.013 | 1.034 |
+| sub held4 | 1.003 | 1.000 | 1.002 | 1.009 |
+| sub held8 | 1.001 | 0.999 | 1.000 | 1.006 |
+| sub stress16 | 1.001 | 0.999 | 1.000 | 0.996 |
+
+**Findings.**
+
+1. **For GCC-compiled engine code, the simulator is right to within about
+   1%** when code and data are in fast memory (warm cache, L1 data). The
+   sub engine with 16 voices: 77,674 cycles a block on the device against
+   77,625 simulated. Some blocks run slightly *under* the estimate (the
+   simulator's fixed branch costs are pessimistic), which matches op1-sdk's
+   unexplained "faster on the device".
+2. **The hand-written sine kernel runs 18% over** (16.9 instead of 14.4
+   cycles/sample/voice). Likely cause, not yet proven: its loop moves the
+   table index from a data register into P1 and uses P1 as an address two
+   instructions later, a pipeline stall the simulator does not charge.
+   GCC's scheduler knows these hazards, so its code didn't show any. Rule
+   until a fix proves it: every assembly kernel needs a device measurement,
+   not just a simulator count.
+3. **Code from SDRAM after TE's own work costs a fixed 7-9K cycles a block**
+   (first minus second: 7,146 / 7,780 / 8,497 / 8,748 for 1, 4, 8, 16
+   voices; 2,496 for the smaller sine engine). That is refilling the
+   instruction cache with about 5 KB of engine code, not a per-voice cost:
+   3% of a block, 25% of a single voice's block. JimOS's plan to keep audio
+   code in L1 instruction memory removes it; under the stock OS it is the
+   price of a plugin.
+4. **M1 in hardware terms.** 16 sub voices: 26.8% of the CPU warm (L1-like),
+   29.8% cold inside TE; worst block (16 note-ons at once) 35.0% warm, 42.3%
+   cold. The hardware target (≤ 65%) is met with room to spare. Per voice,
+   1.67% (warm) of the CPU at 44.1 kHz, measured on the device.
+
+**Not measured:** display DMA contention against L1-resident audio code (no
+L1 code in a plugin), and the case without TE's load. Next: reschedule the
+sine kernel and measure again on the device, to test the stall explanation.
 
 ## E6 (planned): Does TE-BOOT accept a plaintext application?
 

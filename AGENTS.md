@@ -37,8 +37,10 @@ scripts/emu-teboot.sh       # TE-BOOT in op1emu with I2C trace (needs local/stoc
 - **Golden hashes** change only on purpose: render and inspect the audio, then
   update the constant and explain why in the commit message.
 - **Performance claims** need a benchmark number from `bench/`. Simulator cycles
-  are an instruction-level estimate, not a bound: no cache, SDRAM or pipeline
-  stall model (docs/architecture.md, "Test tiers"); say so.
+  are an instruction-level estimate with no cache, SDRAM or stall model. On the
+  device (E11) compiled code in L1 matched them within 1%, a hand-written
+  kernel ran 18% over: say which kind a figure is, and measure new assembly
+  kernels on the device (docs/architecture.md, "What simulator cycle counts mean").
 - **Generated files** (`core/dsp/src/tables.c`): edit `tools/gen_tables.py`, rerun it.
 - Names: `jim_` prefix, `snake_case`, one module per directory, public headers under
   `include/jim/...`, private headers next to the sources.

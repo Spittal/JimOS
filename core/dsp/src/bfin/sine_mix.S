@@ -28,7 +28,7 @@
  * registers are scratch; L registers are zero on entry and stay zero.
  */
 	.text
-	.align 4
+	.balign 8	/* 64-bit fetch: same alignment in every image (M1.6) */
 	.global _jim_sine_mix_block_bfin
 	.type _jim_sine_mix_block_bfin, STT_FUNC
 _jim_sine_mix_block_bfin:

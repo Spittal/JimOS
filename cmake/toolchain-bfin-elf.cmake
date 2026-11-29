@@ -10,7 +10,9 @@ set(CMAKE_ASM_COMPILER "${JIM_BFIN_ROOT}/bin/bfin-elf-gcc")
 set(CMAKE_OBJDUMP "${JIM_BFIN_ROOT}/bin/bfin-elf-objdump")
 set(CMAKE_CROSSCOMPILING_EMULATOR "${JIM_BFIN_ROOT}/bin/bfin-elf-run")
 
-set(CMAKE_C_FLAGS_INIT "-mcpu=bf524-any -ffreestanding -fno-tree-loop-distribute-patterns")
+# -falign-functions=8: every function starts on a 64-bit fetch boundary, so its loops sit
+# at the same alignment in every image (simulator, Opus plugin, device), whatever the link order.
+set(CMAKE_C_FLAGS_INIT "-mcpu=bf524-any -ffreestanding -fno-tree-loop-distribute-patterns -falign-functions=8")
 set(CMAKE_ASM_FLAGS_INIT "-mcpu=bf524-any")
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-nostdlib")
 

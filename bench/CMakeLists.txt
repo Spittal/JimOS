@@ -9,3 +9,9 @@ jim_add_sim_executable(bench_gfx bench_gfx.c)
 add_test(NAME bench_gfx COMMAND bench_gfx)
 set_tests_properties(bench_gfx PROPERTIES LABELS bench)
 
+# M1.6 device measurement, simulator half: the same core the Opus 2 plugin runs.
+jim_add_sim_executable(bench_device_mirror bench_device_mirror.c device_measure.c)
+target_link_libraries(bench_device_mirror PRIVATE jim_engine_sine jim_engine_sub
+                      jim_runtime jim_scenarios)
+add_test(NAME bench_device_mirror COMMAND bench_device_mirror)
+set_tests_properties(bench_device_mirror PROPERTIES LABELS bench)

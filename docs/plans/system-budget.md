@@ -25,10 +25,13 @@ Decisions taken from this note get ADRs.
 | UI logic and drawing | ≤ 10% | full 320x160 redraw at 30 fps 3.4% (E10, simulator, L1 tiles) |
 | Display transfer | DMA: about 0% CPU, 3–6 MB/s of SDRAM bandwidth | frame size times frame rate |
 | Input, MIDI, USB, storage | a few % | not measured |
-| Headroom | the rest | hardware factor unknown until M1.6 |
+| Headroom | the rest | device measured (E11): 16 sub voices 26.8% warm, 29.8% inside TE |
 
-The hardware-to-simulator ratio (M1.6) scales every audio row. If it is 1.5,
-16 sub voices are about 40% of the CPU: still inside the budget.
+Measured on the device (E11): compiled engine code in L1 runs within 1% of
+the simulator, so the audio rows hold as stated. Hand-written kernels need
+their own device check (the sine kernel ran 18% over), and code fetched
+from SDRAM through a cold cache adds a fixed several thousand cycles a block:
+audio code belongs in L1.
 
 ## Scheduling
 
@@ -100,7 +103,7 @@ per-voice one.
 
 | Question | Experiment | Risk if wrong |
 |---|---|---|
-| Hardware cycles versus simulator | M1.6 | budgets off by the ratio |
+| Hardware cycles versus simulator | answered (E11): within 1% for compiled code in L1 | none for compiled code; assembly kernels need a device check |
 | Panel interface: parallel bus, which controller, partial windows? DMA or CPU in the stock firmware? | trace the stock firmware's display writes in op1emu (emulator only; nothing touches hardware) | pipeline C impossible; B still works |
 | Does display traffic hurt audio if audio stays in L1? | needs hardware (M1.6 option A or C), with the display running | worst-block budget |
 | Display power-up | TE-BOOT draws its menu, so its I²C writes (E3, already allowlisted) power the panel; confirm which ones | none if E3 covers it; otherwise new allowlist entries need provenance (SAFETY.md S4) |

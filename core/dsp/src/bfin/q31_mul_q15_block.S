@@ -24,7 +24,7 @@
  * registers are scratch; L registers are zero on entry and must be on exit.
  */
 	.text
-	.align 4
+	.balign 8	/* 64-bit fetch: same alignment in every image (M1.6) */
 	.global _q31_mul_q15_block_bfin
 	.type _q31_mul_q15_block_bfin, STT_FUNC
 _q31_mul_q15_block_bfin:

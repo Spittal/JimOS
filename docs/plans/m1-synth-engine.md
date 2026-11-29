@@ -34,6 +34,7 @@ before building an OS around it.
 | M1.1 fast primitives | done (E7): **14.4** sustain, 29.0 attack; golden hash unchanged |
 | M1.3 engine, first version | `engines/sub` (E9): 151.7 cycles/sample/voice stereo, 16 voices 26.7% (simulator); missing: ladder, sub oscillator, noise, voice cost per mode |
 | Oscillator quality | E8: polyBLEP at 1x beats naive 2x by ~40 dB below 5 kHz; 2-point misses −60 dB above 5 kHz, 4-point (float reference) meets it to 10 kHz |
+| M1.6 hardware correlation | done (E11, Opus 2 plugin): compiled code within 1% of the simulator; 16 sub voices 26.8% of the CPU on the device (warm), 29.8% inside TE; sine kernel 1.18x (stall, to fix) |
 | Whole-system view | [system-budget.md](system-budget.md): scheduling, memory, display pipeline (E10) |
 
 ## Work
@@ -138,7 +139,7 @@ to M2's developer experience.
 |---|---|
 | Full voice cost (simulator) | ≤ 250 cycles/sample |
 | 16 voices (simulator) | ≤ 50% of the 44.1 kHz budget |
-| 16 voices (hardware-corrected, M1.6) | ≤ 65% |
+| 16 voices (hardware-corrected, M1.6) | ≤ 65% (measured: 26.8% mean, 35% worst block) |
 | Quality | all M1.4 targets met |
 | Bit-exact | golden hashes identical on host and simulator |
 | L1 | within budget (M1.2) |

@@ -69,15 +69,20 @@ fixed costs for taken branches, calls and multi-register push/pop
 (`interp_insn_bfin` in GDB's `sim/bfin/bfin-sim.c`). It models no pipeline
 stalls (multi-cycle multiplies, a data register feeding an address register),
 no cache and no SDRAM latency. So its counts are an **instruction-level
-estimate**, not a bound in either direction. Code that runs from L1 with few
-stalls comes close on hardware; anything else is slower. op1-sdk also reports
-one engine measuring *faster* on the device than its simulator estimate,
-unexplained. M1.6 measures the real ratio.
+estimate**, not a bound in either direction.
 
-Practical consequence: simulator cycles reward fewer instructions and fewer
-branches. Stall avoidance (scheduling loads early, keeping addresses in
-pointer registers) is invisible here and is judged from the disassembly
-until hardware numbers exist.
+Measured on an OP-1 (E11, M1.6), same instructions, data in L1, warm cache:
+
+- GCC-compiled engine code: device within about 1% of the simulator (some
+  blocks slightly under: the simulator's branch costs are pessimistic).
+- A hand-written kernel with a pipeline hazard: 18% over.
+- Code fetched from SDRAM with a cold cache: a fixed several thousand cycles
+  a block on top (7-9K for the sub engine inside TE's audio interrupt).
+
+Practical consequence: simulator figures are trustworthy for compiled code
+kept in L1. Every hand-written assembly kernel needs a device measurement
+(bench/device_measure.c through the Opus plugin), because stalls are
+invisible here.
 
 ## Decisions
 
