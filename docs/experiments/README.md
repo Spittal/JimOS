@@ -10,7 +10,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E3 | What does TE-BOOT write over I²C? | 69 distinct writes; seed allowlist |
 | E4 | Is our fixed-point output bit-exact on Blackfin? | Yes, golden hash identical |
 | E5 | What does a naive sine voice cost? | 79 cycles/sample/voice |
-| E6 | Will TE-BOOT run a plaintext image we built? | Not answerable in op1emu yet: TE-BOOT loaded by the emulator never reads NAND before its menu, for the stock image too |
+| E6 | Will TE-BOOT run a plaintext image we built? | In op1emu, yes, but not through TE-BOOT: the boot ROM loads the application from NAND block 4, steered by TE's INIT routine (OTP key, COM); our plaintext image boots and runs bit-exact. Hardware unconfirmed |
 | E7 | Can the sine voice reach ≤ 15 cycles/sample, bit-exact? (M1.1) | Yes: 14.4 sustain, 29.0 attack; golden hash unchanged |
 | E8 | Band-limit at 44.1 kHz, or oversample like the stock firmware? | polyBLEP at 1x beats naive at 2x by ~40 dB below 5 kHz; 4-point polyBLEP matches 2x below 10 kHz |
 | E9 | What does a real subtractive voice cost, in stereo, and how many fit? | 151.7 cycles/sample/voice stereo, 136.0 mono; 29 voices in 50% (simulator) |
@@ -495,52 +495,109 @@ block-size invariant.
   (cleaner highs against a slightly darker open filter); both are built,
   `jimos-render chords out.wav sub-blep4` renders the 4-point one.
 
-## E6: Does TE-BOOT accept a plaintext application? (2026-11-28, open)
+## E6: Does TE-BOOT accept a plaintext application? (2026-11-28)
 
-**Question.** Will the stock TE-BOOT load and run an application image we
+**Question.** Will the stock boot chain load and run an application image we
 built (plaintext, no TE-encrypted blocks, no TE trailer)? Decides the hardware
 path for M2.
 
-**Method.** `scripts/emu-e6.sh [image.ldr]`: an op1emu NAND image whose
-YAFFS2 root holds the image as `/yaffs2/OP1_vdk.ldr` (TE-BOOT's path, from
-its strings), built with op1emu's provisioning functions and `mkyaffs2`
-(yaffs2utils `1edc168`, built in `.cache/yaffs2utils` with the macOS
-`dirname()` fix from op1emu's docs/nand-provisioning.md). The stock TE-BOOT
-boots normally (COM not held), with display, I²C, NAND and OTP read traces
-(patches 0002 and 0003). Control: the same harness with the stock
-`OP1_vdk.ldr`.
+**Answer (emulator).** The question was put the wrong way round: on a unit
+with its OTP key, TE-BOOT does not load the application at all. The boot ROM
+does, from a raw NAND boot area, steered by a small INIT routine at the start
+of `te-boot.ldr`. Through that path op1emu boots our plaintext image and it
+runs bit-exact (hash `327F3EA7`). The stock image does not run in op1emu,
+because its callback blocks need the real key, which the emulator does not
+have.
 
-**Result so far.** With our image (E14's) and with the stock image alike,
-TE-BOOT shows its menu without COM held, and **issues no NAND command at
-all** before it: it never looks for an application. Before deciding, it reads
-OTP pages `0xD0` and `0xD8` (with `0xFA`, `0xFB`, `0xE0`: presumably their
-ECC and protection pages) and the chip id page `0x004`; the synthetic OTP
-holds zeros there. Filling `0xD0`–`0xDF` with a made-up pattern (valid ECC,
-`OP1EMU_OTP_FAKE_KEY=1`) changes nothing. So in this set-up the menu is not
-explained by the OTP key pages alone.
+**First attempt (host-loaded TE-BOOT).** `scripts/emu-e6.sh [image.ldr]`: an
+op1emu NAND whose YAFFS2 root holds the image as `/yaffs2/OP1_vdk.ldr`
+(TE-BOOT's path, from its strings), built with op1emu's provisioning
+functions and `mkyaffs2` (yaffs2utils `1edc168`, built in `.cache/yaffs2utils`
+with the macOS `dirname()` fix from op1emu's docs/nand-provisioning.md),
+TE-BOOT given to op1emu as its LDR argument. With our image and with the
+stock one alike, TE-BOOT shows its menu without COM held and issues no NAND
+command. The OTP fake key (`OP1EMU_OTP_FAKE_KEY=1`) changes nothing there.
+Both are explained below.
 
-**Likely cause, not yet tested.** op1emu loads TE-BOOT from the host here
-(the LDR argument), not through the boot ROM from NAND as the hardware does;
-the boot ROM hands a booted program its boot context, and TE-BOOT may stay in
-its menu when it was not booted from NAND. op1emu's maintainer reports the
-stock application booting "behind a real device's boot area (blocks 0–131)",
-that is, the boot ROM loading TE-BOOT from NAND.
+**The NAND boot area (verified in op1emu, from ADI's BF526 boot ROM).**
+Disassembly of the ROM op1emu runs (`ext/bfin_sim/bf526-0.2.h`), checked
+against the NAND trace:
+- The ROM resets the chip, issues `0x50` (op1emu: "unknown command",
+  harmless), reads the ID and takes the geometry from ID byte 4
+  (`0xEF0075B4`): 2048-byte pages, 64-byte OOB.
+- It reads each page as eight 256-byte chunks (NFC page size 256,
+  `0xEF007438`) and checks each against a 22-bit ECC stored in the OOB as a
+  little-endian word at offset 8 × chunk (ECC0 in bits 0-10, ECC1 in bits
+  11-21; `0xEF007AA2`, `0xEF007B28`). An uncorrectable chunk stops the boot
+  in the ROM's error loop (`0xEF00074E`, called from `0xEF0079E8`): this is
+  what the first probe (`local/emu-runs/boot-probe/`, OOB left erased) hit.
+- A block is skipped as bad unless OOB byte 63 of its pages 0 and 1 is `0xFF`
+  (`0xEF0078D8`).
+- The LDR stream starts at page 0, byte 0 and runs through consecutive pages.
 
-**Next, any of:**
-1. Build a NAND boot area holding the stock `te-boot.ldr` in the format the
-   BF52x boot ROM reads (op1emu runs ADI's real boot ROM, so it would
-   validate it), then boot with no LDR argument. Needs the NAND boot format
-   from the hardware reference.
-2. Let TE-BOOT write its own boot area: its upload mode installs a package's
-   `te-boot.ldr` ("Updating te-boot"). Needs USB mass storage into op1emu
-   (USB/IP on Linux, or the browser build's in-process drive).
-3. Find TE-BOOT's branch to the menu in its (plaintext) code and see what it
-   tests.
+`tools/emu_nand_boot.py install <nand> <file.ldr> [block]` writes an LDR in
+that format (ECC computed as op1emu's NFC model computes it; whether that
+equals the silicon's NFC bit for bit is not checked). With the stock
+`te-boot.ldr` at block 0, op1emu started with no LDR argument boots TE-BOOT
+through the ROM: NAND trace reads pages 0-127, then its menu
+(`local/emu-runs/bootrom-1/`). TE-BOOT still never touches NAND.
 
-**Caveat that stays.** The emulator's OTP is synthetic. Whatever TE-BOOT does
-with the OTP key pages can only be observed on a real unit's OTP contents,
-which this project never reads or writes (SAFETY.md S1). If TE-BOOT verifies
-the image against the key, op1emu cannot show it.
+**TE's INIT routine decides (verified).** `te-boot.ldr`'s first DXE ends
+with an INIT block the ROM runs after loading it. It reads OTP pages `0xD0`
+(into the ROM's boot structure) and `0xD8` (key present if non-zero), and
+the COM key through I/O expander `0x25` (pin 12 of the 16-bit port, active
+low). Then:
+
+| OTP key page 0xD8 | COM held | ROM continues with | Run |
+|---|---|---|---|
+| empty | no | TE-BOOT (rest of the stream): menu | `e6-20261128-212927` |
+| set | no | **block 4**, with TE's block callback | `e6-20261128-214347` |
+| empty | yes | **block 4**, with TE's block callback | `e6-block4-hello-nokey-com` |
+| set | yes | TE-BOOT: menu (a shorter one) | `e6-block4-hello-key-com` |
+
+Inference: a real OP-1 has its key and boots its application without COM,
+so the application lives raw at block 4 (consistent with op1emu's maintainer
+booting "behind a real device's boot area, blocks 0-131"), and TE-BOOT runs
+only when COM is held. The callback the INIT routine installs decrypts, in
+each block the LDR marks CALLBACK, 8 bytes of every 24 with XTEA (32 rounds)
+under the OTP key; the stock application's 46 CALLBACK blocks and its
+trailer (the same 8 bytes every 24) fit that. Our image has no CALLBACK
+blocks, so the callback never touches it.
+
+**Result.** `scripts/emu-e6.sh --boot-rom [image.ldr]`: `te-boot.ldr` at
+block 0, the image at block 4 (YAFFS2 as before), synthetic OTP with the
+made-up key (`OP1EMU_OTP_FAKE_KEY=1`, patch 0003), COM not held.
+- (a) `jimos-emu-hello.ldr`: the ROM reads TE's DXE0 (pages 0-1), then block
+  4; the panel shows `JIMOS`, the sub engine's golden hash `327F3EA7` and
+  49,759 cycles per block (`local/emu-runs/e6-20261128-214347/`).
+- (b) stock `OP1_vdk.ldr` (control): the ROM reads all of it (blocks 4-20),
+  then nothing ever reaches the panel (no PPI or panel-bus activity in 60 s;
+  `local/emu-runs/e6-20261128-214407/`). Expected: its callback blocks were
+  decrypted with a made-up key. op1emu cannot show the stock image booting
+  this way without a real unit's key.
+
+**What this does not show.**
+- That the hardware behaves the same: the ROM and its ECC check ran in an
+  emulator, and our image was put at block 4 by this tool. On a device,
+  something has to write it there: presumably TE-BOOT's upload mode
+  ("Writing firmware..."), whose handling of a plaintext image, and whether
+  it adds or checks anything, is not yet known.
+- That the device has no other check: the callback only decrypts, and the
+  parts of the INIT routine read so far verify nothing, but not all of it
+  has been read.
+- Our image does not set up PLL or SDRAM itself (op1emu does not model
+  either); what TE's INIT routine sets up before block 4 is not yet read.
+
+**Side finding (host-loaded TE-BOOT).** TE-BOOT v2.30's main loop stays in
+its menu while a flag it copies from MCP23017 `0x20` pin GPA6 is set; op1emu
+ties that pin high (`src/cpu/cpu.cpp`, "TODO: this bit controls
+DAT_01f007e0"). Tied low (a local, unkept change), TE-BOOT instead shows
+`R. 00244` and, with no OTP key, loops animating the LEDs. Neither path
+reads NAND. What drives GPA6 on an OP-1 is unknown.
+
+**Caveat that stays.** The emulator's OTP is synthetic. This project never
+reads or writes a real unit's OTP (SAFETY.md S1), so the stock image's
+decryption can only be checked on a device.
 
 **Hazard noted for later.** TE-BOOT's strings show it programs OTP from a
 `KEY` file found in upload mode ("Signature Key programming succeeded!").
