@@ -21,6 +21,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E14 | Can a JimOS image boot on the emulated OP-1? | Yes: draws on the panel, and the sub engine renders there bit-exact (hash `0x327f3ea7`) |
 | E15 | How does TE-BOOT's upload install an application? | It unpacks the whole package into YAFFS2, then writes `OP1_vdk.ldr` raw from block 4, unchanged and unchecked beyond the package CRC-32; `te-boot.ldr` only if its version string is not 2.30 or the file name has `FRC`. In op1emu TE-BOOT's own installer put our plaintext image at block 4 and the ROM booted it bit-exact. The OTP writes are only on a `.KEY` file's path |
 | E16 | Can JimOS drive the panel exactly as TE-BOOT does? (M2.1) | In op1emu, for the 400x200 panel, yes: 65 register writes (not 51), read-backs, pauses up to 100 ms and power/reset over I²C, replayed step for step (96,360 steps). TE-BOOT has three other panel paths; the driver stops where they part. The test unit's panel is most likely variant A (8-bit, 320x156) |
+| E17 | Can JimOS drive panel variant A as TE-BOOT does, and which probe answers does TE-BOOT accept? (M2.1) | In op1emu, yes: variant A's 28 steps and its per-frame command, step for step; the image shows on an emulated A panel. TE-BOOT tests only the low bytes of reads 2 and 3 for A (`FE 94`) and B (`57 61`), and `EF` for C2; our B test was stricter, now the same. B and C2 still stop the driver, with no frame sent |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1010,3 +1011,105 @@ the hello image would stop after the second probe. A script for A is next.
 **Not shown here.** What a real panel answers (op1emu echoes, or answers with
 patch 0006's values); whether these four are all the variants. None of this
 has run on hardware.
+
+## E17: Panel variant A, and TE-BOOT's probe tests (2026-11-29, M2.1)
+
+**Question.** E16 suggests the test unit has variant A (8-bit, 320x156), for
+which the driver had no script. Can a JimOS image bring up A exactly as
+TE-BOOT does? And which probe answers does TE-BOOT take as each variant?
+If our test differed, a panel could get another variant's script.
+
+**Method.** TE-BOOT v2.30 traced as in E16 with `OP1EMU_PANEL=a`
+(`local/emu-runs/pins-teboot-a`), and with the display trace
+(`local/emu-runs/display-teboot-a`). Two op1emu patches:
+
+- 0007: with 8-bit packed PPI data, a line is half as many pixels as
+  `PPI_COUNT` + 1, so A's frames display;
+- 0008: `OP1EMU_PANEL_ANSWER` replaces a variant's probe answer with chosen
+  16-bit words.
+
+A sweep (`local/panel-analysis/probe_sweep.sh`) booted TE-BOOT for 2.5 s per
+answer and classified the run by which reference path its traffic followed
+longest.
+
+**Probe tests.** 37 answers (20 for A, 10 for B, 7 for C2):
+
+- A: reads 2 and 3 after `0x04` must be `FE`, `94` exactly. Reads 1, 4 and 5
+  are ignored; single-bit changes to `FE` or `94` (`FC`, `7E`, `FF`, `14`,
+  `96`, `84`, `90`, `B4`, `95`) and changes to both are rejected.
+- B: reads 2 and 3 after `0xA1` must be `57`, `61`; reads 1, 4 and 5 are
+  ignored (`00 57 61 00 00` is B).
+- C2: the read after `0x0F15` must be `EF` (`EE`, `6F`, `FF` and `00` are
+  rejected).
+- All three: the upper byte of each 16-bit read is ignored.
+
+The driver's A and C2 tests already matched. Its B test required all five
+bytes, so a B panel answering differently in reads 1, 4 or 5 would have been
+B to TE-BOOT but the default to the driver. It is now TE-BOOT's test.
+
+**Variant A's path.** It is the same as the default's for 20 steps: the
+probes, then the panel's supply and reset pulse over I²C. It parts after the
+reset, not at the probe. Then:
+
+- standard display commands: sleep out (`0x11`), 21 ms, status reads (`0x04`,
+  `0x09`-`0x0E`, 4 reads each);
+- gamma (`0x26`), pixel format (`0x3A`: `05 95`), a 193-word colour table
+  (`0x2D`), orientation (`0x36`: `C0 00`);
+- a 153,600-byte memory clear (`0x2C`, 320 x 240 x 2), window (`0x2A`),
+  tearing effect on (`0x35`), display on (`0x29`);
+- the same PPI hand-over as the default panel;
+- before each frame, `0x2C` sent over GPIO, with register select left high for
+  the pixels.
+
+PPI: `PPI_CONTROL` 0x008F (8-bit, packed), 312 bytes a line, 320 lines, about
+30 frames a second.
+
+**Changes.**
+
+- `panel_sequence.def` holds one script per variant: DEFAULT (P1, unchanged)
+  and A (P2, 187 steps). New steps:
+  - a command and its parameters in one chip select (`CMD_PARAMS`, `PARAM`,
+    `PARAM_RUN`, `END`), in TE-BOOT's pin order for them;
+  - `FRAME_CMD`.
+- The driver starts with DEFAULT. At the probe that names A it continues in
+  A's script, because the two are identical up to that probe, which the
+  checker verifies and the driver checks again.
+- `check_safety.py` checks the structure: parameters only inside a command,
+  nothing after the hand-over but one per-frame command, each variant's
+  script the default's up to the probe that names it. 39 self-test cases.
+- The display sends one frame per call, at the variant's size.
+- The hello image sends no frame if the panel script stopped. Before, it
+  streamed anyway, which on hardware would have put pixel words on the bus
+  of a panel that was never set up.
+
+**Result.** `emu-panel-check.sh`:
+
+- default: 96,360 steps, the same as TE-BOOT's;
+- A: 28 steps, the same as TE-BOOT's, plus the per-frame command;
+- B and C2: 5 and 13 steps, the start of TE-BOOT's, and no frame.
+
+The compare now judges pin registers by the bits each write changes (from the
+trace's reads). TE-BOOT's read-modify-writes of PG3's input settings carry a
+PG0 bit its menu code had set; the image's do not, and should not. The
+image on emulated A shows "JIMOS", the A marker, the golden hash
+`0x327f3ea7` and the colour bars at 320x156.
+
+**Which panel is the test unit's?** TE-BOOT's menu as TE-BOOT renders it in
+op1emu, per variant (display.md):
+
+| Variant | Id line, share of the width | Text starts at |
+|---|---|---|
+| A | 62% | 3 px |
+| default | 50% | 83 px |
+| B | 52% | 120 px |
+| C2 | 52% | 59 px |
+
+The photo's id line spans about 60%. The owner then compared the unit's menu
+by eye with the four emulated menus: it matches A's.
+
+**Not shown here.**
+
+- What a real panel answers to the status reads.
+- Which byte of an A pixel leaves first. TE-BOOT's menu is only white on
+  black, so it can't tell; the hello image's colour bars will.
+- Anything on hardware.

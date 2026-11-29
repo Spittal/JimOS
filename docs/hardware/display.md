@@ -8,23 +8,29 @@ noted where it matters.
 
 ## Interface
 
-- **Pixels:** the PPI, 16-bit output, fed by DMA channel 0. TE-BOOT sets
-  `PPI_COUNT` 199 (200 pixels a line), `PPI_FRAME` 400 lines, `PPI_DELAY` 0,
-  then `PPI_CONTROL` 0x380F (enabled, output, transfer type 3, port
-  configuration 0, 16-bit data), and writes `PPI_CONTROL` again for every
-  frame. Every frame is the full 400 lines of 200 pixels: TE-BOOT never sends
-  a partial frame. *verified (TE-BOOT menu run, display trace)*
+- **Pixels:** the PPI, fed by DMA channel 0. For the default panel TE-BOOT
+  sets `PPI_COUNT` 199 (200 pixels a line), `PPI_FRAME` 400 lines,
+  `PPI_DELAY` 0, then `PPI_CONTROL` 0x380F (enabled, output, transfer type 3,
+  port configuration 0, 16-bit data), and writes `PPI_CONTROL` again for
+  every frame. Every frame is the full 400 lines of 200 pixels: TE-BOOT never
+  sends a partial frame. For variant A: `PPI_CONTROL` 0x008F (8-bit data,
+  packing: each 16-bit DMA word leaves as two bytes), `PPI_COUNT` 311 (312
+  bytes, 156 pixels), `PPI_FRAME` 320, and the command `0x2C` on the bus
+  before each frame, about 30 a second. *verified (TE-BOOT menu runs, display
+  and pin traces, E17)*
 - **Orientation:** the frame is the landscape screen rotated: screen column x
-  is line 399 − x, screen row y is the pixel in the line. *verified (E14: a
-  test pattern drawn that way shows the right way up)*
+  is line width − 1 − x, screen row y is the pixel in the line. *verified (E14
+  for the default panel; E17 for variant A, TE-BOOT's own menu)*
+- **Byte order on variant A's 8-bit bus:** which byte of a pixel leaves first,
+  and which the panel expects, is not known; TE-BOOT's menu is white on black,
+  which looks the same either way. The first hardware frame (colour bars)
+  will show it. *open*
 - **Controller registers:** a separate 16-bit bus on PORTF (data) and PORTG
   (chip select PG5, register select PG2, read PG4, write PG11), driven by the
   CPU, not by DMA. *documented (op1emu's wiring, cpu.cpp)*
 - **Frame sync:** the panel's tearing-effect signal on PG3, 60 Hz in the
   emulator. *documented (op1emu)*
-- **Panel variants:** 400×200 (rev 1, what op1emu emulates), 376×188 (rev 2)
-  and 320×160 (FE). TE-BOOT reads an ID register first; it probably selects
-  geometry from it. *inferred*
+- **Panel variants:** four, told apart by probes: see [Panel variants](#panel-variants).
 
 ## TE-BOOT's controller sequence
 
@@ -82,41 +88,59 @@ known, which is why JimOS replays the traffic, not an interpretation.
 
 ## Panel variants
 
-The firmware supports three panel families, chosen at boot by probes
-(Hundekraft's study of R246; op1emu patch 0006 answers them, and TE-BOOT v2.30
-then takes each path, E16):
+The firmware supports four panels, chosen at boot by probes (Hundekraft's
+study of R246; op1emu patch 0006 answers them, and TE-BOOT v2.30 then takes
+each path, E16). TE-BOOT's tests, found by varying the emulated answers (patch
+0008, E17), look at the low byte of each read only:
 
 | Variant | Pixels | Probe answer | TE-BOOT's set-up |
 |---|---|---|---|
 | default | 400x200 | none of the below | the 65-write sequence above, 16-bit bus |
-| B (SSD1963) | 376x188 | command `0xA1`, 5 reads: `01 57 61 01 FF` | another sequence after the first probe |
-| C2 | 376x188 | read of register `0x15` (word `0x0F15`): `0xEF` | another sequence after the read-back pass begins |
-| A | 320x156 | command `0x04`, 5 reads: `xx FE 94` | standard DCS-style commands over an 8-bit bus: sleep out (`0x11`), status reads, gamma (`0x26`), `0x3A` = 0x05 (16-bit colour), a colour table (`0x2D`), `0x36`; a 153,600-byte clear (320x240 x 2); `0x2A`, tearing effect on (`0x35`), display on (`0x29`); then `0x2C` before each frame |
+| B (SSD1963) | 376x188 | command `0xA1`, 5 reads: `01 57 61 01 FF`; tested: reads 2 and 3 are `57 61` | another sequence after the first probe |
+| C2 | 376x188 | read of register `0x15` (word `0x0F15`): `0xEF`; tested: exactly that | another sequence after the read-back pass |
+| A | 320x156 | command `0x04`, 5 reads: `xx FE 94`; tested: reads 2 and 3 are `FE 94` | standard DCS-style commands over an 8-bit bus: sleep out (`0x11`), status reads, gamma (`0x26`), `0x3A` = 0x05 (16-bit colour), a colour table (`0x2D`), `0x36`; a 153,600-byte clear (320x240 x 2); `0x2A`, tearing effect on (`0x35`), display on (`0x29`); then `0x2C` before each frame |
 
 Everything before the probe that tells them apart (the I²C power steps and
-the ID reads) is the same in every path. **The test unit (2026-11-29):**
-TE-BOOT v2.30's menu, photographed, fits a window of about 330 x 170 panel
-pixels (measured with the menu's own 37-character id line as the ruler), and
-starts its text about 18 pixels in, where the 400x200 and 376x188 menus
-start at 82 and 60: most likely variant A. *inferred (photo)*
+the ID reads) is the same in every path; variant A's path stays the same for
+seven steps more (the panel's reset pulse), and parts at step 21.
+`panel_sequence.def` holds the DEFAULT script and variant A's (P2); the
+driver switches at the probe, as TE-BOOT does.
+
+**Which panel is this unit's?** TE-BOOT's menu, rendered by TE-BOOT itself in
+op1emu for each variant (E17), measured:
+
+| Variant | Screen | Menu text starts at x | Id line (37 characters) |
+|---|---|---|---|
+| default | 400x200 | 83 | 200 px, 50% of the width |
+| A | 320x156 | 3 | 198 px, 62% |
+| B | 376x188 | 120 (and mirrored) | 197 px, 52% |
+| C2 | 376x188 | 59 | 195 px, 52% |
+
+The test unit's menu (photographed 2026-11-29) has the id line about 60% of
+the visible width, with the text near the left edge: variant A. *verified
+(the owner compared the unit's menu by eye with the four emulated menus,
+2026-11-29, as SAFETY.md S8 requires)*
 
 ## Safety
 
 The register groups look like the panel's own power supply (`0x20`-`0x27`,
 stepped up in stages) behind a supply and reset switched over I²C. A wrong
 value or order could plausibly harm an OLED panel. SAFETY.md S8: the guarded
-driver, `platform/op1/panel.c`, only plays `panel_sequence.def`, never sooner
-than TE-BOOT, and its I²C steps go through the S4 allowlist.
-`scripts/emu-panel-check.sh` boots an image the real way in op1emu and checks
-that its traffic on both buses equals TE-BOOT's, step for step (M2.1: 96,360
-steps, identical).
+driver, `platform/op1/panel.c`, only plays `panel_sequence.def`'s scripts,
+never sooner than TE-BOOT, and its I²C steps go through the S4 allowlist. No
+frame is sent unless a whole script has played. `scripts/emu-panel-check.sh`
+boots an image the real way in op1emu and checks that its traffic on both
+buses equals TE-BOOT's, step for step: default 96,360 steps, variant A 28
+steps and its per-frame command, identical; B and C2 stop on TE-BOOT's common
+prefix and send no frame.
 
 ## Open questions
 
 | Question | How to answer |
 |---|---|
 | Does the controller accept partial windows (system-budget option C)? | identify the controller from the ID read and its datasheet; the window registers `0x10`-`0x17` are set twice by TE-BOOT already |
-| What does the real panel answer to the ID and read-back reads, and does TE-BOOT branch on it? | read TE-BOOT's code around the reads; record the answers on hardware (the driver keeps the ID words) |
-| Which panel does a given unit have? | the TE-BOOT menu's size on screen; the script is for the 400x200 one |
+| What does the real panel answer to the status and read-back reads, and does TE-BOOT branch on them? | vary the emulated answers as for the probes (patch 0008); record them on hardware (the driver keeps the ID words) |
+| Which panel does a given unit have? | its TE-BOOT menu against the table above |
+| Variant A: which byte of a pixel first? | colour bars on the first hardware frame |
 | What the stock application (not TE-BOOT) sends: other values, other panels? | trace the application in op1emu; needs it to boot there (E6) |
 | Why 96,000 words in the clear? | 400 × 240: the controller's memory; the window is then set to 200 lines |
