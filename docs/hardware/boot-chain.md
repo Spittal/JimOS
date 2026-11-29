@@ -103,10 +103,8 @@ CRC-32 and tar format, and op1emu boots the result. What remains:
    this project never reads or writes (SAFETY.md S1).
 5. **Per-unit TE-BOOT.** A unit's stored TE-BOOT probably carries its own
    test results and gamma calibration, so it is likely not byte-identical
-   to `te-boot.ldr` (E15, inferred). SAFETY.md S2 has every package carry
-   the stock `te-boot.ldr`; TE-BOOT then skips it unless the file name
-   contains `FRC`. A package without it never reaches the TE-BOOT updater;
-   whether S2 should say that instead is for a SAFETY.md change.
+   to `te-boot.ldr` (E15, inferred). Settled for JimOS by SAFETY.md S2: a
+   JimOS package never contains `te-boot.ldr`, so the updater never runs.
 6. **The stock application's own flasher.** It contains the same
    unpacker, TE-BOOT updater and boot-block writer; when it runs them is
    unknown.

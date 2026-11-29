@@ -39,6 +39,10 @@ route, or the hardware itself. Background: [docs/hardware/boot-chain.md](docs/ha
 
 OTP (one-time programmable) memory holds the boot key. A write is permanent.
 
+TE-BOOT itself writes OTP when it finds a file whose name contains `.KEY` on its
+upload disk (E15). Install instructions must have the user check that the upload
+disk holds nothing but the JimOS package.
+
 - Device code must not reference the OTP controller (`0xFFC03600`–`0xFFC036FF`)
   or the boot ROM OTP entry points (`0xEF000018`, `0xEF00001A`, `0xEF00001C`).
 - **Enforced by:** `tools/check_safety.py` (source scan of all device code).
@@ -47,12 +51,28 @@ OTP (one-time programmable) memory holds the boot key. A write is permanent.
 
 A broken TE-BOOT means desoldering the NAND chip to recover.
 
-- Any hardware package must contain the stock `te-boot.ldr`, byte-identical,
-  verified against the SHA-256 in `tools/stock_fw.py`.
+How an install can reach TE-BOOT (E15, TE-BOOT v2.30's code and op1emu runs): its
+upload mode rewrites TE-BOOT (NAND blocks 0–3) only if the uploaded package
+contains `te-boot.ldr` and that file's version differs or the package name
+contains `FRC`. The application is written from block 4, after TE-BOOT, so an
+install that never runs the updater cannot touch TE-BOOT. Hence:
+
+- **A JimOS package never contains `te-boot.ldr`** (no member of that name, in any
+  directory). TE-BOOT's updater then never runs.
+- **Package names** are plain 8.3 names ending in `.OP1` and never contain `FRC`,
+  `RBT` or `KEY` (TE-BOOT reads `FRC` as "force", `RBT` as "reboot").
+- **The application image is at most 8 MiB.** The installer erases 16 MiB from
+  block 4 and writes past that into the filesystem without erasing; 8 MiB leaves
+  room for bad blocks. (The stock image is 2.1 MB.)
+- **Restoring stock** uses TE's own `op1_246.op1`, never renamed: its `te-boot.ldr`
+  is the same version, so TE-BOOT skips it.
 - No TE-BOOT image, patched or not, is ever stored in this repository.
-- **Enforced by:** `tools/check_safety.py` (no `.ldr` or `.op1` files tracked);
-  `tools/stock_fw.py` (hash-verified extraction). The packaging tool does not exist
-  yet; when written it must take TE-BOOT only from `tools/stock_fw.py`.
+- **Enforced by:** `tools/check_safety.py` (no `.ldr`, `.op1` or `.key` files
+  tracked); `tools/stock_fw.py` (hash-verified extraction). The packaging tool does
+  not exist yet. When written it must refuse a package that breaks any point above,
+  and pass the emulator gate (S5) by installing the exact package with TE-BOOT's
+  own installer in op1emu (patch 0004) and showing NAND blocks 0–3 byte-identical
+  before and after.
 
 ### S3. No NAND program or erase without a proven driver
 

@@ -39,7 +39,8 @@ PANEL_SEQUENCE = "platform/op1/panel_sequence.def"
 # S5: the only place that may address device volumes.
 DEVICE_TOOL_DIR = "tools/device/"
 # S6: file types that are Teenage Engineering material or device dumps.
-FORBIDDEN_SUFFIXES = (".op1", ".ldr", ".db", ".aif", ".aiff", ".nand", ".img", ".bin")
+# .key: TE-BOOT programs OTP from a .KEY file on its upload disk (S1, E15).
+FORBIDDEN_SUFFIXES = (".op1", ".ldr", ".db", ".aif", ".aiff", ".nand", ".img", ".bin", ".key")
 OTP_DUMP_SIZE = 8192
 
 HEX = re.compile(r"0[xX]([0-9a-fA-F]{1,8})\b")
@@ -225,6 +226,7 @@ def self_test() -> int:
         ("S8", PANEL_SEQUENCE, b"JIM_PANEL_STEP(0x20, 0x1, \"E\")\n"),
         ("S6", "local-copy/OP1_vdk.ldr", b"\0"),
         ("S6", "data/dump.dat", b"\0" * OTP_DUMP_SIZE),
+        ("S6", "release/JIMOS.KEY", b"x"),
     ]
     failures = 0
     for rule, path, data in cases:

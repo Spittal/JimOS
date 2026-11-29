@@ -2,8 +2,8 @@
 """Verify and unpack your own copy of the stock OP-1 firmware into local/.
 
 JimOS never ships Teenage Engineering's files. Some workflows still need them
-on your machine: the emulator boots TE-BOOT, and a future hardware package must
-carry the stock te-boot.ldr byte for byte (SAFETY.md, rules S2 and S6). This
+on your machine: the emulator boots TE-BOOT, and restoring a unit uses TE's own
+package (SAFETY.md, rules S2 and S6). This
 tool is the single place where stock files enter the project, and it only
 accepts the exact release it knows.
 
