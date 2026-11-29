@@ -19,6 +19,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E12 | Why does the sine kernel run 18% over on the device? | prepared: three schedules of the same kernel, waiting for the device run |
 | E13 | 4-point polyBLEP in fixed point | matches the float reference; aliasing -62.5 to -66.7 dB below 10 kHz (2-point: -48.8 to -53.7); +6.5% voice cost (+18.6% on high notes); top harmonics 1.4-6 dB duller than 2-point |
 | E14 | Can a JimOS image boot on the emulated OP-1? | Yes: draws on the panel, and the sub engine renders there bit-exact (hash `0x327f3ea7`) |
+| E15 | How does TE-BOOT's upload install an application? | It unpacks the whole package into YAFFS2, then writes `OP1_vdk.ldr` raw from block 4, unchanged and unchecked beyond the package CRC-32; `te-boot.ldr` only if its version string is not 2.30 or the file name has `FRC`. In op1emu TE-BOOT's own installer put our plaintext image at block 4 and the ROM booted it bit-exact. The OTP writes are only on a `.KEY` file's path |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -629,3 +630,158 @@ not a hardware time). Image: 14,040 bytes; 8.3 KB of code.
 this proves the image's layout and our code, not that TE-BOOT or the boot
 ROM would accept it (E6). The image does not power or initialise the panel,
 so it is for the emulator only and must never be flashed.
+
+## E15: How TE-BOOT's upload installs an application (2026-11-28)
+
+**Question.** What does the stock TE-BOOT v2.30's "1. Upload firmware" do
+with an `.op1` package: what it reads, where each part goes, whether it
+transforms or checks the application, when it rewrites TE-BOOT itself, and
+what in that path writes OTP? Every hardware install would take this path
+(SAFETY.md, "how the OP-1 boots").
+
+**Method.** Static: TE-BOOT's code runs from SDRAM (`te-boot.ldr`'s second
+DXE, `0x4`-`0x29294`), disassembled from the flat image with
+`bfin-elf-objdump`. Addresses below are TE-BOOT SDRAM addresses; strings in
+L1 data (`0xff80....`, `0xff90....`) were tied to code by their load
+instructions. Dynamic: patch 0004 (`OP1EMU_UPLOAD_PACKAGE`) makes the
+host-loaded stock TE-BOOT select upload mode, skip its USB disk setup
+(which waits for a USB host op1emu cannot provide on macOS) and call its
+own installer on a file, then its YAFFS2 unmount; TE-BOOT's directory scan,
+and so its KEY-file path, never runs. The NAND starts as a unit's would:
+stock TE-BOOT at block 0, stock application at block 4 (`emu_nand_boot.py`),
+YAFFS2 from block 132. After the install the boot ROM boots that NAND with
+the synthetic key and COM not held (E6's path to block 4). Test packages,
+their builder and run script stay in `local/upload-analysis/`; runs in
+`local/emu-runs/upload-*/`.
+
+**The upload loop (`0x648`; verified, static).** After the USB disk is
+ejected TE-BOOT scans its RAM disk's root (FatFs). Per entry: skipped if its
+size is 0, its name starts with `.` or `_` (so macOS `._` files are
+ignored), or it is 15 MiB (`0xF00000`) or larger (`0x732`-`0x750`).
+Otherwise the whole file is read to `0x01000000`, then:
+- name contains `.KEY` (`strstr`, `0x7f4`): the KEY path, below;
+- name contains `.OP1` (`0x884`), and no package has been installed yet in
+  this scan (`0x89a`): `RBT` in the name sets a reboot flag, `FRC` a force
+  flag (`0x8a4`, `0x8c2`), "Found firmware package...", YAFFS2 mount
+  (`0x1af2`), the installer `0xefca(0x01000000, size, force)`, unmount,
+  "Done!" or "No firmware written. Try again.".
+The names are FatFs `FILINFO.fname`, a 13-byte 8.3 name (inferred from its
+offset, `FP-0x57`, 9 bytes after the size), so the matches are on the
+upper-case short name. Only the first package that installs is used.
+
+**The installer, `0xefca` (verified, static and in op1emu).**
+1. CRC-32 of bytes 4.. against the little-endian word at 0; a mismatch
+   prints "Wrong CRC-32, aborting!" and writes nothing (`0xeff0`-`0xf028`;
+   run `upload-badcrc`: NAND unchanged).
+2. Deletes `/yaffs2/te-boot.ldr` and `/yaffs2/OP1_vdk.ldr` (`0xf04e`,
+   `0xf05e`).
+3. LZMA-alone, then tar, streamed into YAFFS2: **every** member is written
+   to `/yaffs2/<name>`, directories created (`0xede8`, `tar.cpp`). Each tar
+   header's checksum is checked and its magic compared with `"ustar "` over
+   6 bytes (`0xebc2`-`0xebd4`): GNU tar format is required. A POSIX
+   (`ustar\0`) archive fails: "ERROR: Missing ustar tag! Decode failed,
+   aborting!", boot area untouched (run `upload-posix`). Only types `0`/NUL
+   (file) and `5` (directory) are handled.
+4. If `/yaffs2/te-boot.ldr` now exists: "Updating te-boot..." and the
+   TE-BOOT updater (below), then the file is deleted again (`0x1370`).
+5. If `/yaffs2/OP1_vdk.ldr` exists: "Writing firmware..." and the
+   application writer `0x1388`. The file stays in YAFFS2.
+6. Neither: "No firmware found.", returns 0.
+
+Member order in the tar does not matter: TE-BOOT acts on the two fixed
+paths after unpacking everything.
+
+**The application writer, `0x1388` (verified).** Erases blocks 4-131
+(`0x8482`: 128 blocks; a block whose erase fails is marked bad), then reads the file 128 KiB at a time and programs one block per
+read from block 4 on (`0x833c`). It parses nothing: no LDR header, FIRST
+block argument, CALLBACK block, trailer, signature, version, size or OTP is
+looked at. Each page is read back and compared; a failing block is marked
+bad (OOB of pages 0 and 1 zeroed, `0x8132`, which the ROM's byte-63 check
+then skips) and the data is retried, up to 3 times, on the next block
+(`0x8378`; the remap through the bad-block list at `0xff907400` is read,
+not run). Blocks already marked bad before the install are not looked up
+(no OOB read in `0x8482`; inferred). ECC is the NFC's, written
+in the boot ROM's format (`0x78f8`: per 256 bytes, ECC0 | ECC1 << 11 with
+bits 22-31 set, at OOB offset 8 × chunk, the next 4 bytes `0xFF`).
+In op1emu:
+- `upload-jimos-only` (package: our `jimos-emu-hello.ldr` as `OP1_vdk.ldr`,
+  nothing else) and `upload-jimos-teboot` (plus stock `te-boot.ldr`): block 4
+  holds the image byte for byte, blocks 5-131 are erased, blocks 0-3 are
+  unchanged; the boot ROM then boots it and the panel shows `JIMOS`,
+  `327F3EA7`, 49,759 (`boot/boot.png`). **TE-BOOT's own installer accepts a
+  plaintext image and the result boots** (emulator).
+- `upload-stock` (the stock `op1_246.op1`): blocks 4-20 hold `OP1_vdk.ldr`
+  byte for byte. TE's encrypted blocks are written as shipped; nothing is
+  re-encrypted with the unit's key.
+- The block's tail after the file's end is whatever was in TE-BOOT's
+  128 KiB buffer, not `0xFF` (seen in op1emu). The ROM stops at the FINAL
+  block, so this is harmless.
+- TE-BOOT's ECC words have bits 22-23 set; `tools/emu_nand_boot.py` writes
+  them as 0 (the ROM masks them, so both boot), so its `check` reports
+  TE-BOOT-written pages as mismatched.
+
+There is no upper bound: an application larger than the 128 erased blocks
+(16 MiB less bad blocks) would be programmed into block 132 on, YAFFS2,
+without an erase (inferred from the loop at `0x13ec`, which stops only at
+the end of the file).
+
+**When TE-BOOT rewrites itself (`0x1068`, verified, static; one run).**
+Only if the package contains `te-boot.ldr`. It reads up to 256 KiB, then:
+- 0x3FF00 bytes or more: "te-boot too large, abort...", skipped;
+- contains `te_boot_version:2.30` and the force flag is clear: skipped
+  ("te_boot skipped", seen in `upload-jimos-teboot` and `upload-stock`);
+- otherwise it parses the number after `te_boot_version:` (a float) and
+  copies the running TE-BOOT's per-unit data into the new image in RAM: the
+  factory test results after "Test results goes here:" (version ≥ 1.1) and
+  the 54-byte CMEL gamma calibration after "CMEL gamma values:" (≥ 2.05;
+  below that it is skipped, with "No room for gamma calibration in target
+  te-boot" if calibration is present and not forced). Below 2.3: "version
+  number ... is too low", skipped. So only a version ≥ 2.3 is ever written.
+- If still accepted: erases blocks 0-3 (`0x84e4`) and writes the image
+  from block 0, 128 KiB per block, through the same block writer.
+
+So with the stock 2.30 file TE-BOOT is rewritten only when the package's
+file name contains `FRC` (run `upload-force-teboot`: "te_boot written",
+blocks 0-1 rewritten). In op1emu the result equals `te-boot.ldr` byte for
+byte, because the emulated TE-BOOT carries the stock placeholders. On a
+unit, TE-BOOT's stored image carries that unit's test results and gamma
+calibration (they are read from TE-BOOT's own L1 data, loaded from NAND
+blocks 0-1), so a unit's blocks 0-1 are probably not byte-identical to
+`te-boot.ldr` (inferred).
+
+**What writes OTP (verified, static; not exercised).** The boot ROM's
+`bfrom_OtpWrite` (`0xEF00001C`) is called in exactly two functions, and
+those are called only from the `.KEY` branch of the upload loop:
+- `0x8b04` (from `0x81e`), as soon as a `.KEY` file has been read and
+  before its content is looked at: unless OTP page `0xDF` already reads
+  `TEENAGE ENGINEER` (`0x88a0`), it powers OTP programming (`0x3bec`) and
+  writes that string to page `0xDF`.
+- `0x8bfc` (from `0x5d2`, inside `0x1da`): the KEY file is plain text with
+  `0x10=` and `0xd0=` lines, or hex that is first XTEA-decrypted (`0x3f2`)
+  with a key built from TE-BOOT's table `0xff8040c0` and OTP page 4. Each
+  line names a page and 128 bits; a page that differs is programmed.
+No function pointer to either was found in TE-BOOT's data. The installer
+(`0xefca` and everything it calls) does not touch OTP. **Trigger: any file
+whose 8.3 name contains `.KEY` on the upload disk** (e.g. `X.KEY`),
+non-empty, under 15 MiB, not starting with `.` or `_`. The package's
+contents cannot trigger it: tar members go to YAFFS2, and nothing reads a
+KEY file from there.
+
+**What a JimOS package has to be (emulator evidence).** CRC-32 (LE) over
+the rest, LZMA-alone (`5d 00 00 80 00`, size unknown, as TE's), a GNU tar
+holding `OP1_vdk.ldr` = our plaintext LDR. Nothing else is needed:
+without `te-boot.ldr` the TE-BOOT updater does not run at all. With the
+stock one, as SAFETY.md S2 currently requires, it is skipped only because
+its version string is `2.30` and the file name lacks `FRC`; dropping it
+from packages would remove that dependence, but that is a change to S2,
+not made here. The file name: a plain 8.3 name
+ending `.OP1`, without `FRC`, `RBT` or `.KEY`, e.g. `JIMOS.OP1`. Under
+15 MiB, and the image well under 16 MiB.
+
+**Limits.** All dynamic results are op1emu's: its NAND and NFC models, a
+synthetic OTP, and a hook that skips the USB disk and the directory scan
+(those two parts are static analysis only). The `.KEY` path was read, not
+run. The ECC format is TE-BOOT's as the code computes it; whether op1emu's
+NFC model equals the silicon is still open (E6). The stock application
+contains the same `tar.cpp`, `flasher.cpp` (with `te_boot_version`) and
+boot-block NAND writer; when it uses them is not known.

@@ -1,0 +1,108 @@
+diff --git a/src/cpu/cpu.cpp b/src/cpu/cpu.cpp
+index 25b0b14..2082471 100644
+--- a/src/cpu/cpu.cpp
++++ b/src/cpu/cpu.cpp
+@@ -130,6 +130,45 @@ public:
+     }
+ };
+ 
++// OP1EMU_UPLOAD_PACKAGE=path (JimOS experiment E15, emulator only): drives the
++// stock TE-BOOT v2.30's package installer with a file, in place of a USB
++// upload. Addresses are that build's (te-boot.ldr SHA-256 f6233b97...): the
++// menu poll 0xf5f2 gets the "1. Upload firmware" flag (0xff907a56) set; at
++// the USB disk setup 0xa22 (which waits for a host) is skipped; at
++// the upload wait loop 0x1034 the package goes to 0x01000000 (where TE-BOOT's
++// own scan reads files) and the hook calls, one after another, the YAFFS2
++// mount 0x1af2, the installer 0xefca(buf, size, force) and the unmount 0x1bda,
++// each returning to 0x1034, which then waits forever. TE-BOOT's directory scan
++// (and with it its KEY-file/OTP path) is never run.
++#include <cstdio>
++#include <cstdlib>
++#include <vector>
++namespace {
++struct UploadHook {
++    bool enabled = false;
++    int state = 0;
++    std::vector<u8> package;
++    u32 force = 0;
++    UploadHook() {
++        const char* path = std::getenv("OP1EMU_UPLOAD_PACKAGE");
++        if (!path || !path[0]) return;
++        FILE* f = std::fopen(path, "rb");
++        if (!f) { LogError("upload hook: cannot open %s", path); return; }
++        u8 buf[65536];
++        size_t n;
++        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) package.insert(package.end(), buf, buf + n);
++        std::fclose(f);
++        if (package.empty() || package.size() >= 0xf00000) { LogError("upload hook: bad size"); package.clear(); return; }
++        const char* frc = std::getenv("OP1EMU_UPLOAD_FORCE");
++        force = (frc && frc[0] == '1') ? 1 : 0;
++        enabled = true;
++        LogInfo("upload hook: %zu bytes from %s, force %u", package.size(), path, force);
++    }
++    static bool Watched(u32 pc) { return pc == 0xf5f2 || pc == 0xa22 || pc == 0x1034; }
++};
++UploadHook& Upload() { static UploadHook hook; return hook; }
++}  // namespace
++
+ BlackFinCpu::BlackFinCpu(bool deterministic) : time_(deterministic), pc(0) {
+     cpuState_ = std::make_unique<bcore::CpuState>();
+     memset(cpuState_.get(), 0, sizeof(bcore::CpuState));
+@@ -354,6 +393,7 @@ BlackFinCpu::BlackFinCpu(bool deterministic) : time_(deterministic), pc(0) {
+     // (SetChaining); the host runs every block at a PC it rejects here.
+     core_->set_chain_filter([this](uint32_t pc) {
+         if (pc == 0xFFA00000) return false;
++        if (Upload().enabled && UploadHook::Watched(pc)) return false;
+ #ifdef ENABLE_PROFILING
+         if (profiler_ && profiler_->HostOnly(pc)) return false;
+ #endif
+@@ -375,6 +415,7 @@ BlackFinCpu::BlackFinCpu(bool deterministic) : time_(deterministic), pc(0) {
+     SetTierBackground(true);
+ }
+ 
++
+ BlackFinCpu::~BlackFinCpu() {
+ }
+ 
+@@ -431,6 +472,41 @@ HaltReason BlackFinCpu::Run() {
+ #endif
+     // Hit entry point, invalidating core to reset cached translations
+     if (cpuState_->pc == 0xFFA00000) InvalidateTranslations();
++    if (Upload().enabled && UploadHook::Watched(cpuState_->pc)) {
++        UploadHook& up = Upload();
++        const u32 pc = cpuState_->pc;
++        if (pc == 0xf5f2 && up.state == 0) {
++            emulator.MemoryWrite8(0xff907a56, 1);
++            up.state = 1;
++            LogInfo("upload hook: menu, selecting upload mode");
++        } else if (pc == 0xa22 && up.state == 1) {
++            // USB mass-storage setup, which waits for a host: skipped, as if it succeeded.
++            cpuState_->dpregs[0] = 1; cpuState_->pc = cpuState_->rets;
++            LogInfo("upload hook: USB disk setup skipped");
++        } else if (pc == 0x1034 && up.state >= 1 && up.state <= 3) {
++            if (up.state == 1) {
++                emulator.MemoryWrite(0x01000000, up.package.data(), (int)up.package.size());
++                cpuState_->rets = 0x1034; cpuState_->pc = 0x1af2;
++                LogInfo("upload hook: package at 0x01000000, mounting YAFFS2");
++            } else if (up.state == 2) {
++                LogInfo("upload hook: mount returned %d, calling installer", (int)cpuState_->dpregs[0]);
++                cpuState_->dpregs[0] = 0x01000000;
++                cpuState_->dpregs[1] = (u32)up.package.size();
++                cpuState_->dpregs[2] = up.force;
++                cpuState_->rets = 0x1034; cpuState_->pc = 0xefca;
++            } else {
++                LogInfo("upload hook: installer returned %u, unmounting", cpuState_->dpregs[0] & 0xff);
++                cpuState_->rets = 0x1034; cpuState_->pc = 0x1bda;
++            }
++            up.state++;
++        } else if (pc == 0x1034 && up.state == 4) {
++            emulator.MemoryWrite8(0xff906551, 0);  // stay in the wait loop: no directory scan
++            LogInfo("upload hook: done");
++            up.state = 5;
++        } else if (pc == 0x1034 && up.state == 5) {
++            emulator.MemoryWrite8(0xff906551, 0);
++        }
++    }
+ #ifdef ENABLE_PROFILING
+     if (auto* stats = Service()) stats->current = stats->block;
+ #endif
