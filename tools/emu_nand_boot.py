@@ -93,7 +93,8 @@ def page_oob(data: bytes) -> bytes:
     """OOB record for one boot-area page: the eight chunk ECC words, the rest erased."""
     oob = bytearray(b"\xff" * OOB_SIZE)
     for i in range(PAGE_SIZE // CHUNK):
-        word = 0xFF000000 | ecc256(data[i * CHUNK:(i + 1) * CHUNK])
+        # Bits 22-31 stay erased, as TE-BOOT's own boot-block writer leaves them (E15).
+        word = 0xFFC00000 | ecc256(data[i * CHUNK:(i + 1) * CHUNK])
         struct.pack_into("<I", oob, i * ECC_STRIDE, word)
     assert oob[BAD_BLOCK_BYTE] == 0xFF
     return bytes(oob)

@@ -716,9 +716,10 @@ In op1emu:
 - The block's tail after the file's end is whatever was in TE-BOOT's
   128 KiB buffer, not `0xFF` (seen in op1emu). The ROM stops at the FINAL
   block, so this is harmless.
-- TE-BOOT's ECC words have bits 22-23 set; `tools/emu_nand_boot.py` writes
-  them as 0 (the ROM masks them, so both boot), so its `check` reports
-  TE-BOOT-written pages as mismatched.
+- TE-BOOT's ECC words have bits 22-23 set. `tools/emu_nand_boot.py` first
+  wrote them as 0 (the ROM masks them, so both booted); it now leaves them
+  set, and its `check` matches every page TE-BOOT wrote bit for bit (block 4
+  of both installs, and all 128 pages of the TE-BOOT it rewrote with `FRC`).
 
 There is no upper bound: an application larger than the 128 erased blocks
 (16 MiB less bad blocks) would be programmed into block 132 on, YAFFS2,
