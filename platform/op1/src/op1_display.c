@@ -45,6 +45,23 @@
 #define DMA_DONE 0x0001u
 #define DMA_RUN 0x0008u
 
+/* Memory DMA stream 0 (channels 12 and 13: destination, source; DMA base 0xFFC00C00 + 0x40 per channel, as
+ * op1emu's model). Lower priority than DMA0, the PPI's video, so a copy never starves the panel (E40). Not among
+ * the frame-streaming registers S8's compare holds to TE-BOOT's values. */
+#define MDMA_D0(reg) (0xFFC00F00u + (reg))
+#define MDMA_S0(reg) (0xFFC00F40u + (reg))
+#define START_ADDR 0x04u
+#define CONFIG 0x08u
+#define X_COUNT 0x10u
+#define X_MODIFY 0x14u
+#define Y_COUNT 0x18u
+#define Y_MODIFY 0x1Cu
+#define IRQ_STATUS 0x28u
+#define DMA_WNR 0x0002u
+#define DMA_DI_EN 0x0080u
+#define DMA_ERR 0x0002u
+#define MDMA_BAND 32 /* rows a transfer: the largest source step, (32 - 1) rows back, fits a 16-bit modify */
+
 /* PPI. */
 #define PPI_CONTROL MMR16(0xFFC01000u)
 #define PPI_STATUS MMR16(0xFFC01004u) /* read only here: never cleared, so no write differs from TE-BOOT's */
@@ -112,6 +129,70 @@ static void set_up(const mode *m, jim_op1_screen screen)
     PPI_CONTROL = m->setup_control;
     __asm__ volatile("SSYNC;");
     configured = screen.script;
+}
+
+/* One 2D transfer: columns x0..x1-1 (stored lines first - x, contiguous and decreasing, plus `lines` if past
+ * the wrap) of rows y0..y0+n-1. Source along a canvas column, destination along a stored line. 0, or 1 on a
+ * timeout or a DMA error. */
+static int copy_block(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *canvas, int stride, int x0, int x1,
+                      int y0, int n)
+{
+    int line = screen.first - x0;
+    if (line < 0) {
+        line += screen.lines;
+    }
+    const uint32_t src = (uint32_t)(canvas + y0 * stride + x0);
+    const uint32_t dst = (uint32_t)(frame + line * screen.stride + y0);
+    MMR16(MDMA_D0(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+    MMR32(MDMA_S0(START_ADDR)) = src;
+    MMR16(MDMA_S0(X_COUNT)) = (uint16_t)n;
+    MMR16(MDMA_S0(X_MODIFY)) = (uint16_t)(stride * 2);
+    MMR16(MDMA_S0(Y_COUNT)) = (uint16_t)(x1 - x0);
+    MMR16(MDMA_S0(Y_MODIFY)) = (uint16_t)(int16_t)(2 - (n - 1) * stride * 2);
+    MMR32(MDMA_D0(START_ADDR)) = dst;
+    MMR16(MDMA_D0(X_COUNT)) = (uint16_t)n;
+    MMR16(MDMA_D0(X_MODIFY)) = 2;
+    MMR16(MDMA_D0(Y_COUNT)) = (uint16_t)(x1 - x0);
+    MMR16(MDMA_D0(Y_MODIFY)) = (uint16_t)(int16_t)(-(screen.stride * 2) - (n - 1) * 2);
+    MMR16(MDMA_S0(CONFIG)) = DMA_WDSIZE_16 | DMA_2D | DMA_EN;
+    MMR16(MDMA_D0(CONFIG)) = DMA_WNR | DMA_WDSIZE_16 | DMA_2D | DMA_DI_EN | DMA_EN;
+    __asm__ volatile("SSYNC;");
+    const uint32_t start = jim_op1_cycles();
+    for (;;) {
+        const uint16_t status = MMR16(MDMA_D0(IRQ_STATUS));
+        if (status & DMA_ERR) {
+            break;
+        }
+        if (status & DMA_DONE) {
+            MMR16(MDMA_D0(IRQ_STATUS)) = DMA_DONE;
+            MMR16(MDMA_S0(CONFIG)) = 0;
+            MMR16(MDMA_D0(CONFIG)) = 0;
+            return 0;
+        }
+        if (jim_op1_cycles() - start >= 10u * JIM_OP1_CYCLES_PER_MS) {
+            break;
+        }
+    }
+    MMR16(MDMA_S0(CONFIG)) = 0;
+    MMR16(MDMA_D0(CONFIG)) = 0;
+    MMR16(MDMA_D0(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+    return 1;
+}
+
+int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *canvas, int stride, int width,
+                         int height)
+{
+    const int wrap = screen.first + 1; /* columns from here on are stored past the frame's wrap */
+    for (int y0 = 0; y0 < height; y0 += MDMA_BAND) {
+        const int n = height - y0 < MDMA_BAND ? height - y0 : MDMA_BAND;
+        if (wrap > 0 && copy_block(frame, screen, canvas, stride, 0, wrap < width ? wrap : width, y0, n)) {
+            return 1;
+        }
+        if (wrap < width && copy_block(frame, screen, canvas, stride, wrap > 0 ? wrap : 0, width, y0, n)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 uint32_t jim_op1_display_status(void)

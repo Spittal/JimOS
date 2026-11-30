@@ -44,7 +44,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E37 | The log over USB | In op1emu, `./jimos log --target emu` reads jimos-os's log (text or JSON) over USB/IP; the ring's edge cases pass on both targets. Not yet on the unit |
 | E38 | Which pin is each key? | All 57 keys and 4 encoders measured on the unit, every one where op1emu's map puts it (docs/hardware/keys.md). The volume knob is not on the expanders |
 | E39 | The keys drive the shell; the safe area | On the unit the keys and encoders drive the shell, and the safe area works (bottom 15 rows, by eye); but the picture shifts at redraws (E40) |
-| E40 | The picture shifts at each redraw | Hypothesis: the row-by-row copy into the rotated frame starved the video DMA. The copy now runs in frame order, and the log reports the PPI's error flags. `SHELL2.OP1` pending the unit |
+| E40 | The picture shifts at each redraw | The PPI underruns (PPI_STATUS UNDR, read on the unit): the core's SDRAM copy starves the video DMA. A frame-order copy helped, not enough; the copy now goes by memory DMA, which yields to the video. `SHELL3.OP1` pending the unit |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2325,3 +2325,39 @@ picture holds, the hypothesis stands. If it still shifts, the status lines in
 the log say whether the PPI reported an underrun or a frame-track error. Then
 the next steps are DMA priority over the core in the SDRAM controller, or
 drawing into a second frame and switching between them.
+
+**Result with `SHELL2.OP1` (device, 2026-11-30, the owner's second video
+and the log).** Still shifting, less than before. The log confirms the
+cause:
+
+- `PPI_STATUS` read 0x0800 at boot. That is FT_ERR, the frame-track flag,
+  already set before any redraw, so it's a baseline, not this bug.
+- At the first redraw it became 0x2800: UNDR, a PPI underrun. It is sticky
+  and never cleared here, so it doesn't say how many underruns followed.
+- `DMA0_IRQ_STATUS` showed no error, only running and done.
+
+The writes were sequential now, but the copy read the canvas, which is also
+in SDRAM, column by column. The core's scattered SDRAM traffic still won
+over the video DMA. TE-BOOT never writes `EBIU_AMGCTL` (its core/DMA
+priority bit stays at reset: core first, per op1emu's register traces), so
+changing that priority would have no provenance.
+
+**Change: the copy by memory DMA**
+(`jim_op1_display_copy`, `op1_display.c`).
+
+- Memory DMA stream 0 (channels 12/13, 0xFFC00F00/0xFFC00F40, as op1emu
+  models them) does the rotation. Among DMA channels the PPI's DMA0 has the
+  higher priority, so the copy cannot starve the video. op1emu's notes say
+  the stock firmware also feeds its display by memory DMA.
+- A DMA modify step is a signed 16-bit value, so the copy goes in bands of
+  32 rows (the source steps back 31 rows), and in two blocks per band at
+  the frame's wrap: 10 transfers for the Samsung screen.
+- The core waits without touching SDRAM. If a transfer fails, the core
+  copies and the log says so.
+- These registers are not among the frame-streaming values S8's compare
+  holds to TE-BOOT's.
+
+**Result (op1emu).** After taps the frame is drawn correctly, wrap
+included, and no copy failed. op1emu doesn't model SDRAM contention, so
+whether the shifting is gone is for the unit to show. `SHELL3.OP1` gated on
+every variant and released.
