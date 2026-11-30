@@ -45,9 +45,10 @@ int main(void)
     }
     jim_hal_op1_init(frame, screen);
     const jim_canvas canvas = { canvas_pixels, screen.width, screen.height, screen.width };
-    /* The safe area (jim/ui.h): on the Samsung panel the bezel covers the right column (E35) and about the
-     * bottom 15 rows (the owner's eye, E39; to be measured to the pixel). Other panels: all of it, until seen. */
-    const jim_rect safe = { 0, 0, screen.width - (panel.script == 'S' ? 1 : 0),
+    /* The safe area (jim/ui.h): on the Samsung panel the bezel covers the right edge (column 319, E35; the owner
+     * asked for 5 more, E40) and about the bottom 15 rows (the owner's eye, E39). Provisional: M3.17 measures it
+     * to the pixel. Other panels: all of it, until seen. */
+    const jim_rect safe = { 0, 0, screen.width - (panel.script == 'S' ? 6 : 0),
                             screen.height - (panel.script == 'S' ? 15 : 0) };
     jim_os_start(canvas, safe, 0);
 

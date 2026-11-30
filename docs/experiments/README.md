@@ -43,7 +43,8 @@ Results that change a decision link to the ADR or plan they affected.
 | E36 | One core behind a hardware layer: a headless simulator and the Blackfin | Yes: `jimos-sim` runs the shell from scripts against golden screens in milliseconds; the same core, as `jimos-os`, boots through TE-BOOT in op1emu and draws the same screen |
 | E37 | The log over USB | In op1emu, `./jimos log --target emu` reads jimos-os's log (text or JSON) over USB/IP; the ring's edge cases pass on both targets. Not yet on the unit |
 | E38 | Which pin is each key? | All 57 keys and 4 encoders measured on the unit, every one where op1emu's map puts it (docs/hardware/keys.md). The volume knob is not on the expanders |
-| E39 | The keys drive the shell; the safe area | In op1emu the shell answers taps; the UI lays out inside the safe area (the Samsung bezel hides about 15 bottom rows and the right column). `SHELL.OP1` released, pending the unit |
+| E39 | The keys drive the shell; the safe area | On the unit the keys and encoders drive the shell, and the safe area works (bottom 15 rows, by eye); but the picture shifts at redraws (E40) |
+| E40 | The picture shifts at each redraw | Hypothesis: the row-by-row copy into the rotated frame starved the video DMA. The copy now runs in frame order, and the log reports the PPI's error flags. `SHELL2.OP1` pending the unit |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2283,3 +2284,44 @@ by eye.
 - `SHELL.OP1` (`b22e7df0…`) gated on every variant and released.
 
 Pending: the shell on the unit, driven by its keys and encoders.
+
+**Result (device, 2026-11-30, the owner's video and the log).**
+
+- The keys and encoders drive the shell. The log shows every press,
+  release and turn, and the screen follows: modes, values, the help page.
+- The safe area looks right. The owner asked for about 5 more columns on
+  the right (E40).
+- **Bug:** at many redraws the whole picture came back shifted, wrapping
+  sideways or up and down, and stayed shifted until the next redraw (E40).
+
+## E40: The picture shifts at each redraw (2026-11-30)
+
+**Seen.** The owner's video of `SHELL.OP1` on the unit: after a key press or
+an encoder turn the whole picture comes back offset. The header's halves are
+swapped ("MASTER JIMOS"), and the bars sit at the top or bottom. The offset
+stays until the next redraw.
+
+**Why (hypothesis).** On the Samsung panel the frame streams from SDRAM
+continuously (PPI, DMA0 in a loop; E26). A wrapped, lasting offset is the
+PPI losing its place against the line and frame syncs, as an underrun
+would make it. `jim_hal_present` copied the canvas row by row, and a screen
+row crosses every stored line of the rotated frame, so each write jumped
+512 bytes. That scattered SDRAM traffic during the copy could starve the
+video DMA. The older test screens wrote along the stored lines
+(`jim_op1_fill`: x outer, y inner) and never showed this.
+
+**Change.**
+
+- `jim_hal_present` copies in the frame's own order, sequential in SDRAM.
+- After each redraw the log says when `PPI_STATUS` and `DMA0_IRQ_STATUS`
+  change (`jim_op1_display_status`). It only reads them and clears nothing,
+  so the display writes stay TE-BOOT's.
+- The safe area's right edge moves in to x 314, as the owner asked; M3.17
+  measures the bezel to the pixel.
+- `SHELL2.OP1` (`495f3cc8…`) gated on every variant and released.
+
+**To check on the unit.** Turn the encoders quickly for a while. If the
+picture holds, the hypothesis stands. If it still shifts, the status lines in
+the log say whether the PPI reported an underrun or a frame-track error. Then
+the next steps are DMA priority over the core in the SDRAM controller, or
+drawing into a second frame and switching between them.

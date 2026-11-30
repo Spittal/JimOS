@@ -25,6 +25,7 @@
 static jim_rgb565 *panel_frame;
 static jim_op1_screen panel_screen;
 static uint32_t now_ms;
+static uint32_t last_status;
 
 static jim_log_ring ring __attribute__((section(".sdram"), aligned(4)));
 
@@ -53,13 +54,26 @@ void jim_hal_present(const jim_canvas *c)
 {
     const int w = c->width < panel_screen.width ? c->width : panel_screen.width;
     const int h = c->height < panel_screen.height ? c->height : panel_screen.height;
-    for (int y = 0; y < h; y++) {
-        const jim_rgb565 *row = c->pixels + y * c->stride;
-        for (int x = 0; x < w; x++) {
-            *jim_op1_display_pixel(panel_frame, panel_screen, x, y) = row[x];
+    /* In the frame's own order (E40): a screen column is one stored line, so the writes run sequentially
+     * through SDRAM. Row by row, every write jumped to another line, and the scattered SDRAM traffic starved
+     * the Samsung panel's continuous video DMA: the picture came back shifted after each redraw. */
+    for (int x = 0; x < w; x++) {
+        jim_rgb565 *line = jim_op1_display_pixel(panel_frame, panel_screen, x, 0);
+        const jim_rgb565 *column = c->pixels + x;
+        for (int y = 0; y < h; y++) {
+            line[y] = column[y * c->stride];
         }
     }
     jim_op1_display_show(panel_frame, panel_screen);
+    const uint32_t status = jim_op1_display_status();
+    if (status != last_status) { /* the PPI's and the DMA's flags, when they change (E40) */
+        char line[40], hex[10];
+        jim_str_copy(line, sizeof line, "PPI/DMA status ");
+        jim_hex(hex, status, 8);
+        jim_str_append(line, sizeof line, hex);
+        jim_hal_log(JIM_LOG_INFO, "display", line);
+        last_status = status;
+    }
 }
 
 void jim_hal_log(jim_log_level level, const char *module, const char *text)

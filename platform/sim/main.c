@@ -22,8 +22,8 @@
  *   expect log TEXT          some log line so far contains TEXT
  *   expect visible           every widget on screen lies inside the safe area (none under the bezel)
  *
- * The safe area (jim/ui.h) is the Samsung panel's by default: 320 x 160 minus the right column and the bottom
- * 15 rows, which its bezel covers (E35, E39). --safe sets another; --size alone makes it the whole screen.
+ * The safe area (jim/ui.h) is the Samsung panel's by default: 320 x 160 minus the right 6 columns and the bottom
+ * 15 rows, which its bezel covers, and 5 more columns on the right for comfort (E35, E39, E40). --safe sets another; --size alone makes it the whole screen.
  *
  * Log lines go to stderr: "[   0.000] info  os: ..." or, with --json, one JSON object per line.
  * Exit status: 0 all expectations held; 1 an expectation failed (every failure is reported); 2 a bad command.
@@ -45,7 +45,7 @@
 
 static jim_rgb565 pixels[MAX_W * MAX_H];
 static jim_canvas screen = { pixels, 320, 160, 320 };
-static jim_rect safe = { 0, 0, 319, 145 }; /* the Samsung panel's (E35, E39) */
+static jim_rect safe = { 0, 0, 314, 145 }; /* the Samsung panel's (E35, E39, E40) */
 static jim_canvas shown; /* what jim_hal_present last showed */
 static jim_rgb565 shown_pixels[MAX_W * MAX_H];
 static uint32_t now_ms;
@@ -431,7 +431,7 @@ int main(int argc, char **argv)
             safe = (jim_rect){ 0, 0, w, h };
         } else if (!strcmp(argv[i], "--safe") && i + 1 < argc) {
             if (sscanf(argv[++i], "%d,%d,%d,%d", &safe.x0, &safe.y0, &safe.x1, &safe.y1) != 4) {
-                fprintf(stderr, "--safe X0,Y0,X1,Y1 (exclusive ends), for example 0,0,319,145\n");
+                fprintf(stderr, "--safe X0,Y0,X1,Y1 (exclusive ends), for example 0,0,314,145\n");
                 return 2;
             }
         } else {

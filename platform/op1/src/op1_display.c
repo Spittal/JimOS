@@ -47,6 +47,7 @@
 
 /* PPI. */
 #define PPI_CONTROL MMR16(0xFFC01000u)
+#define PPI_STATUS MMR16(0xFFC01004u) /* read only here: never cleared, so no write differs from TE-BOOT's */
 #define PPI_COUNT MMR16(0xFFC01008u)
 #define PPI_DELAY MMR16(0xFFC0100Cu)
 #define PPI_FRAME MMR16(0xFFC01010u)
@@ -111,6 +112,11 @@ static void set_up(const mode *m, jim_op1_screen screen)
     PPI_CONTROL = m->setup_control;
     __asm__ volatile("SSYNC;");
     configured = screen.script;
+}
+
+uint32_t jim_op1_display_status(void)
+{
+    return (uint32_t)PPI_STATUS | (uint32_t)DMA0_IRQ_STATUS << 16;
 }
 
 int jim_op1_display_show(const jim_rgb565 *frame, jim_op1_screen screen)

@@ -56,4 +56,8 @@ static inline jim_rgb565 *jim_op1_display_pixel(jim_rgb565 *frame, jim_op1_scree
  */
 int jim_op1_display_show(const jim_rgb565 *frame, jim_op1_screen screen);
 
+/* PPI_STATUS (low 16 bits: its sticky error flags, such as a FIFO underrun or a frame-track error) and
+ * DMA0_IRQ_STATUS (high 16), as read now. Reads only (E40). */
+uint32_t jim_op1_display_status(void);
+
 #endif
