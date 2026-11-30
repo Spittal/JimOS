@@ -39,7 +39,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E32 | The panel's window to the pixel | 320 x 160 panel rows: columns x 21-340 (wrapping, mod 334); rows: 30 rows of the line's held last sample (y 239), then samples 0-129. With TE-BOOT's timing only 320 x 130 of the frame shows |
 | E33 | All 160 rows (`PPI_DELAY` 0), and which pin is the power switch | All 160 rows show samples 0-159. PG0 is not the switch: it is the key expander's (0x22) interrupt. With USB in, TE-BOOT (menu and upload mode) turns off when the switch goes off and the unit reboots; JimOS keeps running |
 | E34 | A restart over USB, into TE-BOOT with COM held | Works: `tools/op1_usb.py --reboot` with COM held opens TE-BOOT's menu with USB in (second try; the first, a brief boot screen, then JimOS again) |
-| E35 | JimOS drawn in the panel's window; the restart in the main image | The picture sits in the panel; the right, top edges show, the left one (line 312) does not: the window starts one column later, line 311. Rebuilt; pending its photo |
+| E35 | JimOS drawn in the panel's window; the restart in the main image | With screen column 0 at frame line 311: left (yellow) and top (cyan) edges show; the right (magenta) one is driven but sits under the bezel; the bottom row (159) does not show. JimOS's screen: 320 x 160, the right column and bottom row not to be relied on |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2078,4 +2078,22 @@ told in this photo (the bezel at an angle).
 
 **Then.** `first` 311: the window is ruler x 22-341 (mod 334). `JIMOS.OP1`
 rebuilt, gated, released; its photo should show all four edges.
+
+**Result with `first` 311 (device, 2026-11-30, photo and the owner's
+eye).** The left edge (yellow) shows its whole height, the top (cyan) its
+whole width. The right edge (magenta, column 319) is lit, its whole height
+in the photo, but sits under the bezel: not seen in normal viewing. The
+bottom row (159, green) does not show, by eye up close: either the panel does
+not light it or the bezel covers it. Row 0 shows, so the window is not
+shifted down.
+
+So JimOS's screen is 320 x 160 to draw into (`jim_op1_display_screen('S')`),
+with screen column 0 at frame line 311; for anything that must be seen,
+column 319 and row 159 are not to be relied on.
+
+**The restart, in practice.** With COM held, `--reboot` opened TE-BOOT's
+menu only now and then (once in two tries in E34, once in about seven here);
+the other times JimOS came back. Not yet known why; the key expander keeps its
+state through a watchdog reset (it is not reset with the processor), which
+may hide a COM held throughout from INIT's key read.
 
