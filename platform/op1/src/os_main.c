@@ -15,15 +15,18 @@
 #include "jim/platform/op1_codec.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
+#include "jim/platform/op1_ramrun.h"
 #include "jim/platform/op1_usb.h"
 
-static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".sdram"), aligned(32)));
+/* In .persist (op1.ld, E45): the same address in every image, so the panel keeps streaming it across a RAM run. */
+static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".persist.1frame"), aligned(32)));
 
 static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *out, unsigned max)
 {
     return request == JIM_OP1_USB_LOG_REQUEST ? jim_hal_op1_log_reply(value, index, out, max) : -1;
 }
 
+static void log_number(const char *what, uint32_t value, int hex);
 static void log_number(const char *what, uint32_t value, int hex)
 {
     char line[48], n[12];
@@ -68,11 +71,19 @@ static inline uint32_t cycles(void)
 
 int main(void)
 {
-    static jim_op1_clocks clocks;
-    jim_op1_clocks_as_te_boot(&clocks); /* 400 MHz core (E21) */
+    /* Loaded from RAM by an earlier image (E45)? Then the clocks are set and the panel is up and streaming this
+     * very frame buffer (in .persist): skip both, and feed the watchdog the loader armed. */
+    static jim_op1_ramrun_handoff handoff;
+    const int warm = jim_op1_ramrun_handoff_take(&handoff);
     static jim_op1_panel_result panel;
-    if (jim_op1_panel_init(&panel, 0, frame) != 0) {
-        return 2; /* the panel is not set up: no frame may be sent to it (SAFETY.md S8) */
+    if (warm) {
+        panel.script = handoff.script;
+    } else {
+        static jim_op1_clocks clocks;
+        jim_op1_clocks_as_te_boot(&clocks); /* 400 MHz core (E21) */
+        if (jim_op1_panel_init(&panel, 0, frame) != 0) {
+            return 2; /* the panel is not set up: no frame may be sent to it (SAFETY.md S8) */
+        }
     }
     const jim_op1_screen screen = jim_op1_display_screen(panel.script);
     if (screen.width == 0) {
@@ -88,13 +99,24 @@ int main(void)
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);
     measure_codec(panel.script); /* E43: the codec's clock, outputs off (before USB: it blocks a second) */
+    if (warm) {
+        char line[40], n[12];
+        jim_str_copy(line, sizeof line, "running from RAM, load ");
+        jim_decimal(n, (int32_t)handoff.loads);
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "ramrun", line);
+    }
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
+    jim_op1_usb_on_vendor_out(jim_op1_ramrun_vendor_out); /* images to run from RAM: jimos run (E45) */
+    jim_op1_ramrun_set_script(panel.script);
     jim_op1_usb_start();
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     jim_keys_init(); /* the keys and encoders (E39) */
     uint32_t last = cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
+        jim_op1_ramrun_service(); /* and a run from RAM (E45) */
+        jim_op1_ramrun_feed();    /* the loader's watchdog, if it armed one */
         if (panel.script == 'S') {
             jim_op1_panel_video_service(); /* the Samsung panel's video streams on (E28) */
         }

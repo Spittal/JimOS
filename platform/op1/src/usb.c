@@ -74,6 +74,7 @@ static const uint8_t languages[4] = { 4, 3, 0x09, 0x04 }; /* English (US) */
 static uint8_t strings[JIM_OP1_USB_STRINGS][2 + 2 * JIM_OP1_USB_STRING_MAX];
 
 static jim_op1_usb_vendor_in vendor_in;
+static jim_op1_usb_vendor_out vendor_out;
 static uint8_t vendor_reply[JIM_OP1_USB_VENDOR_MAX];
 
 static int restart_asked;
@@ -101,6 +102,11 @@ void jim_op1_usb_set_string(int index, const char *text)
 void jim_op1_usb_on_vendor_in(jim_op1_usb_vendor_in handler)
 {
     vendor_in = handler;
+}
+
+void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler)
+{
+    vendor_out = handler;
 }
 
 int jim_op1_usb_restart_asked(void)
@@ -205,6 +211,11 @@ static void stall(void)
     USB_CSR0 = CSR0_SERVICED_RXPKTRDY | CSR0_SENDSTALL;
 }
 
+/* Data that came in the same FIFO load as the setup packet: op1emu's model delivers a host-to-device control
+ * transfer's data that way (gui/usbipd.cpp); the hardware sends it as a separate packet (E45). */
+static uint8_t early[JIM_OP1_USB_VENDOR_MAX];
+static unsigned early_length;
+
 static void setup(const uint8_t *p)
 {
     const uint8_t type = p[0], request = p[1];
@@ -227,6 +238,40 @@ static void setup(const uint8_t *p)
         length == 0) {
         restart_asked = 1; /* acknowledged now; the image restarts after the status stage (SAFETY.md S5) */
         no_data();
+        return;
+    }
+    if (type == 0x40 && vendor_out && length <= JIM_OP1_USB_VENDOR_MAX) { /* vendor, host to device, with data */
+        if (length == 0) {
+            if (vendor_out(request, value, index, vendor_reply, 0) == 0) {
+                no_data();
+            } else {
+                stall();
+            }
+            return;
+        }
+        if (early_length) { /* op1emu: the data came with the setup packet */
+            const int ok = early_length == length && vendor_out(request, value, index, early, early_length) == 0;
+            early_length = 0;
+            USB_CSR0 = (uint16_t)(CSR0_SERVICED_RXPKTRDY | (ok ? CSR0_DATAEND : CSR0_SENDSTALL));
+            return;
+        }
+        USB_CSR0 = CSR0_SERVICED_RXPKTRDY; /* the setup packet taken; the data stage follows (no DATAEND yet) */
+        const uint32_t start = jim_op1_cycles();
+        while (!(USB_CSR0 & CSR0_RXPKTRDY)) {
+            if ((USB_CSR0 & CSR0_SETUPEND) || jim_op1_cycles() - start >= PACKET_WAIT) {
+                return; /* the host gave up; the next poll sees what it does next */
+            }
+        }
+        const uint16_t count = USB_COUNT0;
+        for (unsigned i = 0; i < count && i < JIM_OP1_USB_VENDOR_MAX; i += 2) {
+            const uint16_t word = USB_EP0_FIFO;
+            vendor_reply[i] = (uint8_t)word;
+            if (i + 1 < JIM_OP1_USB_VENDOR_MAX) {
+                vendor_reply[i + 1] = (uint8_t)(word >> 8);
+            }
+        }
+        const int ok = count == length && vendor_out(request, value, index, vendor_reply, count) == 0;
+        USB_CSR0 = (uint16_t)(CSR0_SERVICED_RXPKTRDY | (ok ? CSR0_DATAEND : CSR0_SENDSTALL));
         return;
     }
     if ((type & 0x60) != 0) { /* any other class or vendor request: none */
@@ -332,20 +377,25 @@ void jim_op1_usb_poll(void)
     if (!(csr & CSR0_RXPKTRDY)) {
         return;
     }
-    uint8_t packet[8] = { 0 };
+    uint8_t packet[8 + JIM_OP1_USB_VENDOR_MAX]; /* only the bytes read below are used */
     const uint16_t count = USB_COUNT0;
-    for (unsigned i = 0; i < count && i < 8u; i += 2) {
+    for (unsigned i = 0; i < count && i < sizeof packet; i += 2) {
         const uint16_t word = USB_EP0_FIFO;
         packet[i] = (uint8_t)word;
-        if (i + 1 < 8u) {
+        if (i + 1 < sizeof packet) {
             packet[i + 1] = (uint8_t)(word >> 8);
         }
     }
-    if (count != 8) {
+    if (count < 8 || count > sizeof packet) {
         stall();
         return;
     }
+    early_length = count - 8u;
+    for (unsigned i = 0; i < early_length; i++) {
+        early[i] = packet[8 + i];
+    }
     setup(packet);
+    early_length = 0;
 }
 
 void jim_op1_usb_service(void)

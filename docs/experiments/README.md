@@ -49,6 +49,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E42 | The safe-area finder | Measured on the unit: visible columns 0–316, rows 0–146 (the bezel hides 3 columns and 13 rows). Safe area 0,0,317,147 |
 | E43 | The codec's clock, outputs off | On the unit, no clock reaches SPORT0 in either direction (0 words; the transmit FIFO full). Next: read the stock firmware's SPORT, DMA and pin set-up with `jimos.regs` 0.3.0 |
 | E44 | The stock audio set-up, read statically | Codec clock 16.9344 MHz (R8 0x22), 32-bit I²S, the SPORT bits (stereo at bit 9); before audio the stock raises expander 0x27's only output (GP5), which TE-BOOT holds low. `CLOCK3.OP1` does the same; pending the unit |
+| E45 | Run an image from RAM over USB | In op1emu: an image sent with `./jimos run` loads and starts in under a second, the panel and the log carry over, runs chain. `BASE.OP1` released for the one install |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2609,3 +2610,67 @@ notes from reading it, not copied code (ADR 0005).
 - In op1emu: 88,200 words a second each way. That reads as 44,100 frames
   and a 16.934 MHz master clock (op1emu's rate is fixed, so this proves the
   mechanics only). `CLOCK3.OP1` gated on every variant and released.
+
+## E45: Run an image from RAM over USB (2026-11-30, M3.3)
+
+**Why.** Each hardware experiment needed the owner's hands: COM, TE-BOOT,
+upload, eject, install, power cycle. The owner asked for a hot-swappable
+loop. SAFETY.md S5's developer commands (the owner's approval, 2026-11-30)
+allow it: the installed image receives an image into RAM and runs it, and
+nothing is written to NAND, OTP or I²C.
+
+**Built.**
+
+- **USB.** Host-to-device vendor requests with data on endpoint 0
+  (`jim_op1_usb_on_vendor_out`). On the unit the data comes as its own
+  packet. op1emu's model puts it in the same FIFO load as the setup packet,
+  and the driver accepts both.
+- **The protocol** (`op1_ramrun.h`):
+  - request 4 sends a chunk (value | index << 16 is the offset) into a 1 MB
+    staging area at 0x02800000;
+  - request 5 (value 0x7E57, data: length and CRC-32) checks the length,
+    the CRC and the first LDR header, then starts the run after the status
+    stage.
+- **The loader** (`ramrun.c`, section `.ramrun_text` at 0x02C00000 in SDRAM:
+  it replaces L1, so it can't live there and calls nothing outside itself).
+  It runs these steps in order:
+  1. Arms the watchdog for 8 s.
+  2. Disconnects USB and stops SPORT0, its DMA and memory DMA. The panel's
+     video DMA keeps running.
+  3. Loads the LDR's blocks as the boot ROM would: memory DMA into L1
+     instruction memory, core copies and fills elsewhere.
+  4. Writes the hand-off record and jumps.
+- **What outlives a run** (`.persist` at 0x02400000, never loaded or zeroed,
+  in a fixed order): the hand-off record, the frame buffer, the video's DMA
+  descriptor (moved from L1 `.bss`) and the log ring. One log covers the
+  base and every run.
+- **Hand-off.** The record carries the 64-bit cycle count at the jump. A
+  watchdog restart zeroes the counter, so a stale record reads as from the
+  future and is ignored. A loaded image skips the clocks and the panel's
+  power-up and feeds the watchdog every loop. If it hangs or faults, the
+  watchdog restarts the unit into the installed image; COM isn't held, so
+  TE-BOOT isn't involved.
+- **`./jimos run IMAGE.ldr [--target device|emu]`.** It packages the image,
+  requires a passing gate record for its exact bytes (running the gate if
+  needed, S5), then sends it in 56-byte chunks (op1emu's EP0 FIFO holds 64
+  with the setup packet) and starts it.
+- **`tools/mkldr.py` emits no FILL block for a segment with no file bytes.**
+  `.persist` and `.sdram_bss` had been zeroed by the boot ROM and the loader
+  at every load; crt0 zeroes `.sdram_bss` anyway. This changes every image's
+  bytes (fewer blocks); all were rebuilt.
+
+**Results (op1emu).**
+
+- The base boots through TE-BOOT, takes 39 KB in well under a second, and
+  jumps.
+- The loaded image skips the panel's power-up, logs `ramrun: running from
+  RAM, load 1`, reconnects USB and serves its log. A second run from the
+  loaded image works too (load 2).
+- One log stream: boot 1 (the base), boot 2 (load 1), boot 3 (load 2).
+- The watchdog's recovery can't be tested there (op1emu doesn't model the
+  watchdog); the unit will show it.
+- `BASE.OP1` (`96119f2f…`) gated on every variant and released. It also runs
+  E44's measurement at start-up.
+
+**On the unit.** One install of `BASE.OP1`, then experiments by
+`./jimos run`, unattended.

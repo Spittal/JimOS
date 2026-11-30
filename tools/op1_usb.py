@@ -66,6 +66,13 @@ class Device:
             raise OSError(f"vendor request {request}: libusb error {n}")
         return buf.raw[:n]
 
+    def vendor_out(self, request: int, value: int, index: int, data: bytes) -> None:
+        """A developer command (SAFETY.md S5): vendor, host to device, at most 64 bytes of data."""
+        buf = ctypes.create_string_buffer(data, len(data)) if data else None
+        n = self.lib.libusb_control_transfer(self.handle, 0x40, request, value, index, buf, len(data), 2000)
+        if n < 0:
+            raise OSError(f"vendor request {request} (out): libusb error {n}")
+
     def restart(self) -> None:
         n = self.lib.libusb_control_transfer(self.handle, 0x40, 2, 0x7E57, 0, None, 0, 1000)
         if n < 0:

@@ -135,6 +135,14 @@ the restart request (`RULER4.OP1` and later, E34), hold COM and run
 for a few seconds after it (through the restart and INIT's start). If JimOS
 comes back instead of TE-BOOT's menu, COM was let go too soon: send it again.
 
+## Running images without installing them (E45)
+
+With `BASE.OP1`, or any later `jimos-os`, installed and USB in, `./jimos run
+IMAGE.ldr` sends a gated image into RAM and starts it. Nothing is installed:
+power-cycling returns to the installed image, and COM still opens TE-BOOT.
+If a loaded image hangs, the watchdog restarts the unit into the installed
+image within about 8 seconds.
+
 ## What is not known before the first run
 
 - Whether the real NAND controller's ECC matches op1emu's model. TE-BOOT

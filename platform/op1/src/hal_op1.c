@@ -29,7 +29,8 @@ static uint32_t now_ms;
 static uint32_t last_status;
 static int copy_failed;
 
-static jim_log_ring ring __attribute__((section(".sdram"), aligned(4)));
+/* In .persist (E45): one log across images run from RAM, at the same address in every image. */
+static jim_log_ring ring __attribute__((section(".persist.3log"), aligned(4)));
 
 static void log_put(const char *s)
 {

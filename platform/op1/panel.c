@@ -426,7 +426,8 @@ static int spi_packet(uint8_t b0, uint8_t b1, uint8_t b2)
 }
 
 /* The video's DMA descriptor (large list, 4 elements: the next descriptor's address, the start address). */
-static struct { uint32_t next, start; } rgb_descriptor __attribute__((aligned(4)));
+/* In .persist (op1.ld, E45): an image run from RAM replaces L1, and the video keeps streaming through this. */
+static struct { uint32_t next, start; } rgb_descriptor __attribute__((section(".persist.2desc"), aligned(4)));
 
 /* JIM_PANEL_RGB_START: the video on, as TE-BOOT (E25), streaming `frame`. */
 static void rgb_start(const uint16_t *frame)

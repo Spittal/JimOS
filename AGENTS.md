@@ -24,6 +24,7 @@ this, stop and ask the user.
 ./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
 ./jimos sim                 # the simulator, commands from stdin (usage: platform/sim/main.c)
 ./jimos log --target device --once    # a running jimos-os image's log over USB (--target emu: op1emu; --json)
+./jimos run build/bfin-sim/platform/op1/jimos-os.ldr   # gate, then run it from RAM on the unit (E45; S5)
 scripts/check.sh            # safety + layering + tables + host build + tests (run before finishing)
 scripts/check.sh --device   # also Blackfin build, simulator tests, cycle benchmark
 cmake --preset host && cmake --build --preset host && ctest --preset host

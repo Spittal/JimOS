@@ -11,6 +11,11 @@ usage:
                                            the screen as a PNG, after the commands; --bezel dims what the
                                            unit's bezel hides (outside the safe area)
   jimos test [--update-goldens] [NAME...]  the simulator sessions in tests/ui (all, or the NAMEd ones)
+  jimos run IMAGE.ldr [--target device|emu] [--port N]
+                                           run an image from RAM on a unit running jimos-os (E45; SAFETY.md
+                                           S5): packaged and gated in op1emu first (refused without a passing
+                                           gate record for its exact bytes), then sent over USB and started.
+                                           Nothing is installed: the next power-on runs the installed image.
   jimos log [--target device|emu] [--once] [--json] [--port N]
                                            a running JimOS image's log (jimos-os, E37): new lines as they
                                            come until Ctrl-C, or with --once what is there now, then exit.
@@ -30,6 +35,7 @@ import re
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -164,16 +170,63 @@ def log(args: list[str]) -> int:
         sys.exit(f"jimos: log: {e}")
 
 
+CHUNK_REQUEST, RUN_REQUEST, RUN_VALUE = 4, 5, 0x7E57
+CHUNK = 56  # bytes a request: op1emu's EP0 FIFO holds 64 with the 8-byte setup packet (the unit takes 64)
+
+
+def run(args: list[str]) -> int:
+    paths = [a for a in args if not a.startswith("-") and a not in (option(args, "--target", ""), option(args, "--port", ""))]
+    if len(paths) != 1:
+        sys.exit("jimos: run IMAGE.ldr [--target device|emu]")
+    target = option(args, "--target", "device")
+    mkpkg = tool("mkpkg")
+    package = ROOT / "build" / "pkg" / "RAMRUN.OP1"
+    if mkpkg.build(paths[0], str(package)) != 0:
+        return 2
+    blob, image = mkpkg.check(str(package))
+    try:
+        mkpkg.gate_record(blob, image)
+        print("jimos: gate record found for these exact bytes")
+    except mkpkg.Refused:
+        print("jimos: no gate record for these bytes: running the emulator gate (SAFETY.md S5)...", flush=True)
+        done = subprocess.run(["scripts/emu-gate.sh", str(package.relative_to(ROOT))], cwd=ROOT)
+        try:
+            mkpkg.gate_record(blob, image)
+        except mkpkg.Refused as error:
+            sys.exit(f"jimos: REFUSED, the gate did not pass ({done.returncode}): {error}")
+    if target == "device":
+        dev = tool("op1_usb").Device()
+        send = dev.vendor_out
+    elif target == "emu":
+        usbip = tool("usbip_read")
+        dev = usbip.Device(usbip.attach(int(option(args, "--port", "3240")), 30.0))
+        def send(request, value, index, data):  # noqa: E306
+            status = dev.control_out(request, value, index, data)
+            if status != 0:
+                raise OSError(f"request {request}: status {status}")
+    else:
+        sys.exit("jimos: run --target device|emu")
+    started = time.monotonic()
+    for offset in range(0, len(image), CHUNK):
+        send(CHUNK_REQUEST, offset & 0xFFFF, offset >> 16, image[offset:offset + CHUNK])
+    send(RUN_REQUEST, RUN_VALUE, 0, len(image).to_bytes(4, "little") + zlib.crc32(image).to_bytes(4, "little"))
+    print(f"jimos: sent {len(image)} bytes in {time.monotonic() - started:.1f} s and started it; "
+          f"`jimos log --target {target}` once it reconnects")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
         print(__doc__)
         return 0 if len(argv) >= 2 else 2
     verb, args = argv[1], argv[2:]
-    if verb not in ("sim", "ui", "screenshot", "test", "log"):
+    if verb not in ("sim", "ui", "screenshot", "test", "log", "run"):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
     if verb == "log":
         return log(args)
+    if verb == "run":
+        return run(args)
     build()
     if verb == "sim":
         return subprocess.run([str(SIM)] + args).returncode

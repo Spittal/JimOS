@@ -48,6 +48,13 @@ typedef int (*jim_op1_usb_vendor_in)(uint8_t request, uint16_t value, uint16_t i
                                      unsigned max);
 void jim_op1_usb_on_vendor_in(jim_op1_usb_vendor_in handler);
 
+/* A vendor request from host to device (bmRequestType 0x40) with at most JIM_OP1_USB_VENDOR_MAX bytes of data
+ * (the developer commands, SAFETY.md S5: run from RAM, E45): the data received, returns 0 to accept or -1 to
+ * stall. Called from jim_op1_usb_poll. The restart request is handled before it. */
+typedef int (*jim_op1_usb_vendor_out)(uint8_t request, uint16_t value, uint16_t index, const uint8_t *data,
+                                      unsigned length);
+void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler);
+
 /* The restart request (SAFETY.md S5, E34): vendor, host to device, no data, request 2, value 0x7E57
  * (tools/op1_usb.py --reboot). Acknowledged; then jim_op1_usb_restart_asked() is 1 and the image
  * should, after a few more polls (the host sees the status stage), call jim_op1_restart(). */

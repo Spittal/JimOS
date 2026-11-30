@@ -64,6 +64,10 @@ def build(elf_path: str, out_path: str) -> None:
     entry, segments = load_segments(open(elf_path, "rb").read())
     body = bytearray()
     for address, data, memsz in segments:
+        if not data:
+            # A segment with no file bytes holds only NOLOAD sections: .sdram_bss, which crt0 zeroes, and
+            # .persist, which must keep its contents across an image run from RAM (E45). No FILL block.
+            continue
         data = bytes(data) + b"\0" * (-len(data) % 4)
         for start in range(0, len(data), MAX_CHUNK):
             chunk = data[start:start + MAX_CHUNK]

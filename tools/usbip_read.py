@@ -84,6 +84,16 @@ class Device:
         reply = recv_exact(self.sock, 48)
         return struct.unpack(">i", reply[20:24])[0]
 
+    def control_out(self, request: int, value: int, index: int, data: bytes) -> int:
+        """A vendor request from host to device with data (the developer commands, SAFETY.md S5). Its status."""
+        self.seq += 1
+        setup = struct.pack("<BBHHH", 0x40, request, value, index, len(data))
+        header = struct.pack(">IIIII", CMD_SUBMIT, self.seq, 0x00010002, 0, 0)
+        header += struct.pack(">IiiiI", 0, len(data), 0, 0, 0) + setup
+        self.sock.sendall(header + data)
+        reply = recv_exact(self.sock, 48)
+        return struct.unpack(">i", reply[20:24])[0]
+
     def control_in(self, request_type: int, request: int, value: int, index: int, length: int) -> bytes:
         self.seq += 1
         setup = struct.pack("<BBHHH", request_type, request, value, index, length)
