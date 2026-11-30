@@ -37,8 +37,9 @@ static void log_number(const char *what, uint32_t value, int hex)
     jim_hal_log(JIM_LOG_INFO, "codec", line);
 }
 
-/* E43: SPORT0's pins as the stock firmware sets them, then the codec as master with its outputs off, and the
- * frame rate it sends. With R8 0x20 the frame rate is the master clock / 256: 44,100 Hz means 11.2896 MHz. */
+/* E43, E44: SPORT0's pins as the stock firmware sets them, expander 0x27's GP5 high, then the codec as master with
+ * its outputs off, and the frame rate it sends. With R8 0x22 the frame rate is the master clock / 384: 44,100 Hz
+ * means 16.9344 MHz, the stock application's clock. */
 static void measure_codec(char script)
 {
     if (jim_op1_panel_audio_pins(script) != 0) {
@@ -51,7 +52,7 @@ static void measure_codec(char script)
     log_number("received words in 1000 ms (ADC clock): ", m.words, 0);
     log_number("transmitted words in 1000 ms (DAC clock): ", m.tx_words, 0);
     log_number("tx frames a second (if 2 words each): ", m.tx_words / 2u, 0);
-    log_number("master clock / 1000 Hz (tx frames x 256): ", m.tx_words / 2u * 256u / 1000u, 0);
+    log_number("master clock / 1000 Hz (tx frames x 384): ", m.tx_words / 2u * 384u / 1000u, 0);
     log_number("overflows ", m.overflows, 0);
     log_number("SPORT0 RCR1 ", m.rcr1, 1);
     log_number("SPORT0 RCR2 ", m.rcr2, 1);

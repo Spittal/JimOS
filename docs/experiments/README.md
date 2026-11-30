@@ -48,6 +48,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E41 | Drawing in L1 tiles | Fixed on the unit: no underrun in about 247 redraws. The core draws 32 x 32 tiles in L1, memory DMA moves them, and the core makes no SDRAM traffic to draw. Tiles equal the whole scene pixel for pixel (both targets) |
 | E42 | The safe-area finder | Measured on the unit: visible columns 0–316, rows 0–146 (the bezel hides 3 columns and 13 rows). Safe area 0,0,317,147 |
 | E43 | The codec's clock, outputs off | On the unit, no clock reaches SPORT0 in either direction (0 words; the transmit FIFO full). Next: read the stock firmware's SPORT, DMA and pin set-up with `jimos.regs` 0.3.0 |
+| E44 | The stock audio set-up, read statically | Codec clock 16.9344 MHz (R8 0x22), 32-bit I²S, the SPORT bits (stereo at bit 9); before audio the stock raises expander 0x27's only output (GP5), which TE-BOOT holds low. `CLOCK3.OP1` does the same; pending the unit |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2553,3 +2554,58 @@ registers), DMA channels 1–7, `SIC_IAR4`–`SIC_IAR7` and the DMA traffic
 control registers. It reads only, as in E23.
 
 Logs: `local/hardware-runs/e43-clock1-20261130.log`, `e43-clock2-20261130.log`.
+
+## E44: The stock application's audio set-up, read statically (2026-11-30)
+
+**Why.** On the unit no clock reached SPORT0 in either direction (E43). The
+owner asked whether Opus was really needed to see what the stock firmware
+does. It wasn't: the teardown's disassembly of the stock application
+(`local/firmware-analysis/disasm_vdk_*.txt`) answers it directly. These are
+notes from reading it, not copied code (ADR 0005).
+
+**The audio set-up** (around 0x191AB40, called from the start-up sequence at
+0x19F05EA):
+
+- **Pins.** `PORTG_MUX` = (old & 0xFC00) | 0x150 and `PORTG_FER` |= 0x87C0,
+  giving E23's 0x0550 and 0x8FFC, plus `PORTG_HYST` bit 8.
+- **SPORT0.** `RCR1` and `TCR1` 0x4400 (clock falling edge, frame sync
+  required); `RCR2` and `TCR2` 0x021F. The stereo frame sync is bit 9 and
+  the words are 32-bit. op1emu models the stereo bit at bit 8, wrongly.
+- **A branch on a flag** (`0xFF906A54`, set through a pointer): either the
+  embedded codec at 0x1A, or three routines writing a chip at **0x4A**
+  (registers 0x02–0x17). That chip is not on our bus map, and its register
+  pattern resembles a Cirrus Logic CS42L5x codec (not identified). Likely
+  board revisions: our unit's embedded codec answers (E29).
+- **The embedded codec's sequence.**
+  1. R15 reset; R6 0x10 (everything on but the outputs); R9 0.
+  2. R0–R5 from a table.
+  3. **R7 0x4E:** master, 32-bit, I²S.
+  4. **R8 0x22:** normal mode, 384 fs, so the master clock is **16.9344
+     MHz**.
+  5. 100 ms, R6 0x00 (outputs on), 100 ms, then R9 active.
+- **Before it** (0x19A4588, two start-up steps earlier): a helper (0x19AF064)
+  sets bit 5 of a shadow byte and writes it to expander **0x27 register
+  0x0A**, waits 1 ms, and writes it again with bit 5 set. 0x27 is an
+  **MCP23008**: TE-BOOT gives it `IODIR` 0xDF (GP5 the only output) and
+  `OLAT` 0x00. So the stock application raises GP5 at every start and
+  TE-BOOT never does. It is likely the codec's reset, its oscillator enable
+  or audio power: without it the codec answers I²C but makes no clock, as
+  E43 saw.
+- **Other stock settings seen:**
+  - `VR_CTL` 0x70B0 (CLKBUF output on), where our boot path leaves it 0;
+  - `EBIU_AMGCTL` 0x01F2 (DMA has SDRAM priority);
+  - the data cache on.
+
+  Not needed for this step.
+
+**Change (`CLOCK3.OP1`).**
+
+- An S4 allowlist entry, `0x27 0x0A 0x20`, with this static reading as its
+  provenance (the owner's approval, its own commit). Also R7 0x4E under the
+  codec's data-sheet exception.
+- The measurement now drives GP5 high and waits 50 ms. Then it uses the
+  stock values: R7 0x4E, R8 0x22, `RCR2`/`TCR2` 0x021F. The outputs stay off
+  and the DAC muted.
+- In op1emu: 88,200 words a second each way. That reads as 44,100 frames
+  and a 16.934 MHz master clock (op1emu's rate is fixed, so this proves the
+  mechanics only). `CLOCK3.OP1` gated on every variant and released.

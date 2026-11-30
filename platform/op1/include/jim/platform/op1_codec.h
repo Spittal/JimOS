@@ -19,9 +19,10 @@ typedef struct jim_op1_codec_measure {
 } jim_op1_codec_measure;
 
 /*
- * Probes the codec (its board-check read must answer), writes the outputs-off set-up (reset; DAC on with the
- * outputs, ADC, microphone and line in off; DAC muted; master, 24-bit I2S; R8 0x20: normal mode, 256 fs, so the
- * frame rate is the master clock / 256), waits 200 ms for VMID, activates it, and counts the words SPORT0
+ * Drives expander 0x27's GP5 high (as the stock application does first, E44), probes the codec (its board-check
+ * read must answer), writes the outputs-off set-up (reset; DAC on with the outputs, ADC, microphone and line in
+ * off; DAC muted; master, 32-bit I2S; R8 0x22: normal mode, 384 fs, so the frame rate is the master clock / 384:
+ * the stock application's values), waits 200 ms for VMID, activates it, and counts the words SPORT0
  * receives by DMA (channel 3, a 256-word ring in L1) for `ms` milliseconds (blocking). Two words a frame in I2S stereo.
  */
 void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms);

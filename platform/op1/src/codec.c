@@ -16,16 +16,13 @@
 #define RSPEN 0x0001u /* receive enabled */
 #define RFSR 0x0400u  /* a frame sync for every word */
 #define RCKFE 0x4000u /* sample on the clock's falling edge */
-/* RCR2/TCR2 bits 8 and 9: the stereo frame sync (I2S, a word per frame-sync edge) and the secondary channel. op1emu
- * models the stereo bit as bit 8; ADI's headers, from memory, put it at bit 9. Unverified without the hardware
- * reference, so the measurement sets both (E43): whichever is the stereo bit, words are counted; the secondary
- * channel can only double the count. */
-#define STEREO_BOTH 0x0300u
+/* RCR2/TCR2: the stock application's value (E44): stereo frame sync at bit 9 (op1emu models it at bit 8, wrongly),
+ * 32-bit words. RCR1/TCR1 0x4400 as the stock's, then enabled. */
+#define SPORT_STOCK_CR2 0x021Fu
 #define SPORT0_TCR1 MMR16(0xFFC00800u)
 #define SPORT0_TCR2 MMR16(0xFFC00804u)
 #define TSPEN 0x0001u
 #define TFSR 0x0400u
-#define SLEN_32 31u
 #define ROVF 0x0004u
 
 /* DMA channel 3: SPORT0 receive (peripheral map 3, as op1emu models it), autobuffer into a ring in L1. */
@@ -55,14 +52,21 @@ static const uint8_t outputs_off[][2] = {
     { 0x0C, 0x17 }, /* R6 chip, clocks, DAC on; outputs, ADC, mic, line in off */
     { 0x08, 0x12 }, /* R4 DAC to outputs, bypass off, mic muted */
     { 0x0A, 0x08 }, /* R5 DAC muted */
-    { 0x0E, 0x4A }, /* R7 codec master, 24-bit, I2S */
-    { 0x10, 0x20 }, /* R8 normal mode, 256 fs: 44.1 kHz from 11.2896 MHz */
+    { 0x0E, 0x4E }, /* R7 codec master, 32-bit, I2S: the stock application's (E44) */
+    { 0x10, 0x22 }, /* R8 normal mode, 384 fs: 44.1 kHz from 16.9344 MHz, the stock application's (E44) */
 };
 
 void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms)
 {
     out->words = out->overflows = 0;
     out->ms = ms;
+    /* Expander 0x27's GP5 high, as the stock application does just before its audio set-up (E44; S4, the owner's
+     * approval). TE-BOOT holds it low: likely the codec's reset, clock or audio power. Then 50 ms for it to settle. */
+    if (jim_op1_twi_write(0x27, 0x0A, 0x20) != JIM_TWI_OK) {
+        out->status = 2;
+        return;
+    }
+    jim_op1_wait_cycles(50u * JIM_OP1_CYCLES_PER_MS);
     uint16_t answer;
     if (jim_op1_twi_read_codec(&answer) != JIM_TWI_OK) { /* the probe: nothing is written unless it answers */
         out->status = 1;
@@ -98,8 +102,8 @@ void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms)
     MMR16(DMA4(X_MODIFY)) = 4;
     MMR16(DMA3(CONFIG)) = DMA_AUTOBUFFER | DMA_DI_EN | DMA_WDSIZE_32 | DMA_WNR | DMA_EN;
     MMR16(DMA4(CONFIG)) = DMA_AUTOBUFFER | DMA_DI_EN | DMA_WDSIZE_32 | DMA_EN;
-    SPORT0_RCR2 = STEREO_BOTH | SLEN_32;
-    SPORT0_TCR2 = STEREO_BOTH | SLEN_32;
+    SPORT0_RCR2 = SPORT_STOCK_CR2;
+    SPORT0_TCR2 = SPORT_STOCK_CR2;
     SPORT0_RCR1 = RCKFE | RFSR | RSPEN;
     SPORT0_TCR1 = TFSR | TSPEN;
     __asm__ volatile("SSYNC;");
