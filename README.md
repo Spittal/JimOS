@@ -14,10 +14,9 @@ rebuilds everything underneath for performance and openness:
 - **For the future:** develop on a laptop with no device attached: render to
   WAV, test bit-exact against the Blackfin build, boot in an emulator.
 
-> **Status: M1, synth engine only.** Nothing here runs on hardware yet. JimOS
-> currently builds an engine, proves its output is bit-identical on Mac and
-> Blackfin, and measures its cost in a Blackfin simulator.
-> See [the M1 plan](docs/plans/m1-synth-engine.md).
+> **Status: M3, hardware baseline.** JimOS boots on a real OP-1 through
+> TE-BOOT, draws on its screen and talks over USB. Next are keys, sound,
+> battery and power. See [the roadmap](docs/plans/roadmap.md).
 
 ## Safety first
 
@@ -67,6 +66,7 @@ scripts/emu-teboot.sh
 
 - [Architecture](docs/architecture.md) and [decisions](docs/adr/)
 - [Hardware notes](docs/hardware/): boot chain, I²C bus
+- [Roadmap](docs/plans/roadmap.md): milestones and the module types
 - [Experiment log](docs/experiments/README.md): what we tried and measured
 - Research (`docs/research/`, local only, git-ignored): the stock firmware teardown and the custom-firmware landscape that led here
 - [Contributing](CONTRIBUTING.md)
