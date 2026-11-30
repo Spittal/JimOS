@@ -25,8 +25,8 @@ OTP_MMR = (0xFFC03600, 0xFFC036FF)
 OTP_BOOTROM_CALLS = {0xEF000018, 0xEF00001A, 0xEF00001C}
 NFC_MMR = (0xFFC03700, 0xFFC037FF)
 TWI_MMR = (0xFFC01400, 0xFFC014FF)
-# S8: the panel controller's bus (GPIO ports F and G) and the pin function registers.
-PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC03200, 0xFFC032FF))
+# S8: the panel controller's bus (GPIO ports F and G), port H (PH9, E19) and the pin function registers.
+PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC01700, 0xFFC0174F), (0xFFC03200, 0xFFC032FF))
 
 # S3: files allowed to touch the NAND controller. Empty until a driver is proven.
 NAND_DRIVER_FILES: tuple[str, ...] = ()
@@ -49,14 +49,16 @@ ASM_LOW = re.compile(r"\.L\s*=\s*0[xX]([0-9a-fA-F]{1,4})\b")
 OTP_NAMES = re.compile(r"\b(OTP_[A-Z0-9_]+|bfrom_Otp\w*)\b")
 NFC_NAMES = re.compile(r"\bNFC_[A-Z0-9_]+\b")
 TWI_NAMES = re.compile(r"\bTWI_[A-Z0-9_]+\b")
-PANEL_NAMES = re.compile(r"\b(PORT[FG][A-Z0-9_]*|PORT_MUX|PORT[FGH]_(FER|MUX|HYSTERESIS|DRIVE|SLEW))\b")
+PANEL_NAMES = re.compile(r"\b(PORT[FGH][A-Z0-9_]*|PORT_MUX|PORT[FGH]_(FER|MUX|HYSTERESIS|DRIVE|SLEW))\b")
 # S8: the panel bus script's steps (platform/op1/panel_sequence.def documents each). Arguments, then the source.
 PANEL_STEPS = {
     "SCRIPT": ("variant",), "BUS_PINS": (), "PPI_PINS": (), "WAIT_MS": ("int",), "CMD": ("word",),
     "WRITE": ("word",), "WRITE_READ": ("word",), "CMD_RUN": ("word", "int"), "ID": ("word", "int"),
     "CMD_PARAMS": ("word",), "PARAM": ("word",), "PARAM_RUN": ("word", "int"), "END": (),
-    "TWI": ("byte", "byte", "byte"), "FRAME_CMD": ("word",),
+    "TWI": ("byte", "byte", "byte"), "FRAME_CMD": ("word",), "PORTH_LOW": ("word",),
 }
+# S8: the port H pins the panel script may drive low: PH9, which TE-BOOT drives low first (E19).
+PANEL_PORTH_LOW = {0x0200}
 # S8: the probe step whose answer names each variant (platform/op1/panel.c, other_variant; E17). A variant's
 # script must equal the DEFAULT script up to and including this step: the driver switches scripts there.
 PANEL_PROBES = {"A": ("ID", "0x0004"), "B": ("ID", "0x00A1"), "C2": ("WRITE_READ", "0x0F15")}
@@ -246,6 +248,9 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
             findings.append(Finding("S8", path, number, "pause over a second"))
         if name == "ID" and args[-1].isdigit() and int(args[-1]) > 16:
             findings.append(Finding("S8", path, number, "more than 16 reads"))
+        if name == "PORTH_LOW" and args and re.fullmatch(r"0x[0-9A-F]{4}", args[0]) \
+                and int(args[0], 16) not in PANEL_PORTH_LOW:
+            findings.append(Finding("S8", path, number, "port H pin not allowed to be driven"))
         if name == "TWI" and all(re.fullmatch(r"0x[0-9A-F]{2}", a) for a in args):
             if tuple(int(a, 16) for a in args) not in allowed:
                 findings.append(Finding("S8", path, number, "I2C write not in the S4 allowlist"))
@@ -264,7 +269,7 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
             ppi = True
         if name == "BUS_PINS":
             pins = True
-        elif name not in ("WAIT_MS", "PPI_PINS", "TWI", "FRAME_CMD") and not pins:
+        elif name not in ("WAIT_MS", "PPI_PINS", "TWI", "FRAME_CMD", "PORTH_LOW") and not pins:
             findings.append(Finding("S8", path, number, "bus traffic before the bus pins are set up"))
         steps += 1
     close_script(0)
@@ -373,6 +378,9 @@ def self_test() -> int:
                          b"JIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"
                                b"JIM_PANEL_SCRIPT(A, \"P2 script\")\nJIM_PANEL_BUS_PINS(\"P2 #1\")\nJIM_PANEL_CMD(0x0011, \"P2 #2\")\n"
                                b"JIM_PANEL_PPI_PINS(\"P2 PPI switch\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_PORTH_LOW(0x0100, \"P1 porth 1\")\n"
+                               b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"),
+        ("S8", "platform/op1/keys.c", b"PORTHIO_DIR = 0;\n"),
         ("S6", "local-copy/OP1_vdk.ldr", b"\0"),
         ("S6", "data/dump.dat", b"\0" * OTP_DUMP_SIZE),
         ("S6", "release/JIMOS.KEY", b"x"),

@@ -153,7 +153,9 @@ The OLED panel's controller has registers that look like its own power supply
 (docs/hardware/display.md). A wrong value there could damage the panel.
 
 - The panel's controller bus (GPIO ports F and G, `0xFFC00700`–`0xFFC0074F`
-  and `0xFFC01500`–`0xFFC0154F`) and the pin function and multiplexing
+  and `0xFFC01500`–`0xFFC0154F`), GPIO port H (`0xFFC01700`–`0xFFC0174F`:
+  TE-BOOT drives PH9 low as the panel's first power-up step, E19) and the pin
+  function and multiplexing
   registers (`0xFFC03200`–`0xFFC032FF`) may be touched only by files listed in
   `PANEL_DRIVER_FILES` in `tools/check_safety.py`: the guarded panel driver,
   `platform/op1/panel.c`.
@@ -170,11 +172,16 @@ The OLED panel's controller has registers that look like its own power supply
 - A script is one panel variant's, from TE-BOOT's trace for that variant.
   TE-BOOT probes the panel and takes another path for each variant; the
   driver starts with the DEFAULT script and applies TE-BOOT's own tests to
-  the same probe answers (found by varying the emulated panel's answers, E17).
-  Where a probe names another variant, it continues in that variant's script
-  only if both scripts are the same up to and including that probe; if there
-  is no such script, it stops there, having sent only what TE-BOOT sends every
-  variant up to that point.
+  the same probe answers (found by varying the emulated panel's answers, E17),
+  sampling each word as TE-BOOT does, while the read strobe is low. **It fails
+  closed:** past the probe where TE-BOOT's paths part, it continues only in the
+  script of a variant the answers positively identify, and only if both
+  scripts are the same up to and including that probe. Any other answer stops
+  it there, having sent only what TE-BOOT sends every variant up to that
+  point. The default panel has no positive test (its real answers are
+  unknown), so today only variant A goes on. (E19: on the first hardware run,
+  answers read after the strobe rose were empty, "not A" was taken as
+  "default", and the default script ran on an A panel.)
 - No frame is sent unless a whole script has played. Streaming pixels through
   the PPI and its DMA channel, after the script's hand-over and its per-frame
   command, is otherwise not covered: it writes no controller register.
@@ -186,10 +193,11 @@ The OLED panel's controller has registers that look like its own power supply
   over a second, every I²C step in the S4 allowlist, a command's parameters
   closed, nothing after the hand-over but one per-frame command, each
   variant's script the DEFAULT one's up to the probe that names it);
-  `scripts/emu-panel-check.sh` (the image's traffic on both buses equals
-  TE-BOOT's for each variant with a script, frames included, and for each
-  other variant stops where TE-BOOT's path for it begins and sends no frame);
-  review of the driver.
+  `scripts/emu-panel-check.sh` (in op1emu with a panel that releases the bus
+  when the read strobe rises, patch 0009: the image's traffic on both buses
+  equals TE-BOOT's for each variant it identifies, frames included, and its
+  timer, PPI and DMA values equal TE-BOOT's; for every other variant it stops
+  where TE-BOOT's paths part and sends no frame); review of the driver.
 
 ### S7. The first-flash checklist (human)
 

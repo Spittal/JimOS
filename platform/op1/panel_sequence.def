@@ -21,9 +21,9 @@
  *
  * Sources: TE-BOOT v2.30 booted to its menu in op1emu (pinned commit, see
  * scripts/bootstrap-emulator.sh) with patches/op1emu 0005 (pin trace) and
- * 0006 (panel variants), deterministic, erased NAND, synthetic OTP. "#n" is
- * the transaction's number in the pin trace, "twi c" an I2C write's guest
- * cycle. Caveat for all: op1emu answers reads other than the probes with the
+ * 0006 (panel variants) and 0011 (port H stores), deterministic, erased NAND,
+ * synthetic OTP. "#n" is the transaction's number in the pin trace, "twi c"
+ * an I2C write's guest cycle, "porth c" a port H store's. Caveat for all: op1emu answers reads other than the probes with the
  * last word written, so TE-BOOT never saw a real panel's status or
  * read-backs; a real panel answering differently could make TE-BOOT send
  * something else. What the words mean is not known for P1, and is the
@@ -40,6 +40,12 @@
  *
  *   JIM_PANEL_SCRIPT(variant, src) the start of a variant's script: DEFAULT,
  *                                  A, B or C2
+ *   JIM_PANEL_PORTH_LOW(mask, src) drive those port H pins low: PORTH_FER &=
+ *                                  ~mask, PORTHIO_CLEAR = mask, PORTHIO_DIR |=
+ *                                  mask. Only PH9 (0x0200), which TE-BOOT drives
+ *                                  low just before the panel's first I2C write
+ *                                  on every path (E19); what it switches is not
+ *                                  known
  *   JIM_PANEL_BUS_PINS(src)        bus pins to GPIO: PORTF_FER = 0, PORTFIO_DIR
  *                                  = 0xFFFF, PORTFIO = 0; PORTG_FER &= ~(RS|RD|
  *                                  CS|WR), PORTGIO_DIR |= those, all four high
@@ -86,6 +92,7 @@
  */
 
 JIM_PANEL_SCRIPT(DEFAULT, "P1 script")
+JIM_PANEL_PORTH_LOW(0x0200, "P1 porth 202515486")
 JIM_PANEL_TWI(0x09, 0x02, 0x00, "P1 twi 202517778")
 JIM_PANEL_WAIT_MS(40, "P1 #1")
 JIM_PANEL_BUS_PINS("P1 #1")
@@ -467,6 +474,7 @@ JIM_PANEL_WAIT_MS(2, "P1 PPI switch")
 JIM_PANEL_PPI_PINS("P1 PPI switch")
 
 JIM_PANEL_SCRIPT(A, "P2 script")
+JIM_PANEL_PORTH_LOW(0x0200, "P2 porth 202515486")
 JIM_PANEL_TWI(0x09, 0x02, 0x00, "P2 twi 202517778")
 JIM_PANEL_WAIT_MS(40, "P2 #1")
 JIM_PANEL_BUS_PINS("P2 #1")
@@ -653,4 +661,4 @@ JIM_PANEL_CMD(0x0035, "P2 #17")
 JIM_PANEL_CMD(0x0029, "P2 #18")
 JIM_PANEL_WAIT_MS(2, "P2 PPI switch")
 JIM_PANEL_PPI_PINS("P2 PPI switch")
-JIM_PANEL_FRAME_CMD(0x002C, "P2 #19-3461")
+JIM_PANEL_FRAME_CMD(0x002C, "P2 #19-81")
