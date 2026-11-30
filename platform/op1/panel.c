@@ -356,6 +356,22 @@ void jim_op1_panel_spi_seen(jim_op1_panel_spi *out)
     *out = spi_seen;
 }
 
+int jim_op1_panel_audio_pins(char played)
+{
+    /* SAFETY.md S8 (the owner's approval, 2026-11-30): the stock firmware's port G pin functions, read on the test
+     * unit while it drove this Samsung panel and its audio (E23), so that SPORT0 reaches the codec. Exactly these
+     * two values, only after the Samsung script; the multiplexer before the function enables, so no pin is handed
+     * to a peripheral with the old multiplexing. The emulator gate accepts exactly these final values (E43). */
+    if (played != 'S') {
+        return 1;
+    }
+    PORTG_MUX = 0x0550u;
+    __asm__ volatile("SSYNC;");
+    PORTG_FER = 0x8FFCu;
+    __asm__ volatile("SSYNC;");
+    return 0;
+}
+
 void jim_op1_panel_pins(jim_op1_panel_pins_seen *out)
 {
     /* PG0's input buffer on, as TE-BOOT and the stock firmware leave it (their only input, E33); nothing else. */

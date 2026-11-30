@@ -264,6 +264,12 @@ def uncovered(changes: set[tuple[int, int, int]], ref: set[tuple[int, int, int]]
                   if not any(a == c[0] and c[1] & ~m == 0 and v & c[1] == c[2] for a, m, v in ref))
 
 
+# The one pin setting that is not TE-BOOT's (SAFETY.md S8, the owner's approval, 2026-11-30, E43): on the Samsung
+# path, the stock firmware's port G functions as read on the test unit (E23), which hand SPORT0's pins to the codec.
+# Accepted only on the Samsung path, only as these exact stores, and only as these final values.
+STOCK_AUDIO_PINS = {0xFFC03214: 0x0550, 0xFFC03204: 0x8FFC}  # PORTG_MUX, PORTG_FER
+
+
 def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     (ref, ref_frames), (got, got_frames) = setup_and_frames(ref_pins, ref_twi), setup_and_frames(pins, twi)
     problems = []
@@ -295,12 +301,19 @@ def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     if allowed and not got_frames:
         problems.append("no per-frame command after the switch to the PPI; TE-BOOT sent one each frame")
     whole = got + got_frames
-    extra = uncovered(pin_writes(pins, whole[0][0], whole[-1][1]) if whole else set(), pin_writes(ref_pins))
+    samsung = any(e[2].startswith("SPI ") for e in got)
+    allowed_pins = pin_writes(ref_pins)
+    if samsung:
+        allowed_pins |= {(a, 0xFFFF, v) for a, v in STOCK_AUDIO_PINS.items()}
+    extra = uncovered(pin_writes(pins, whole[0][0], whole[-1][1]) if whole else set(), allowed_pins)
     for a, m, v in extra:
         problems.append(f"pin register 0x{a:08X}: bits 0x{m:04X} set to 0x{v:04X}, a change TE-BOOT never made")
     # Where the multiplexers end up: as TE-BOOT leaves them (E28).
     ref_last, got_last = final_pin_muxes(ref_pins), final_pin_muxes(pins)
     for a in sorted(ref_last):
+        if samsung and a in STOCK_AUDIO_PINS and got_last.get(a) == STOCK_AUDIO_PINS[a]:
+            print(f"pin register 0x{a:08X} ends 0x{got_last[a]:04X}: the stock firmware's audio pins (SAFETY.md S8, E43)")
+            continue
         if got_last.get(a, 0) != ref_last[a]:
             problems.append(f"pin register 0x{a:08X} ends 0x{got_last.get(a, 0):04X}, TE-BOOT left it 0x{ref_last[a]:04X}")
     for p in problems[:20]:

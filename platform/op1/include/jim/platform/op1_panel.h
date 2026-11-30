@@ -73,6 +73,11 @@ typedef struct jim_op1_panel_pins_seen {
 
 void jim_op1_panel_pins(jim_op1_panel_pins_seen *out);
 
+/* After the Samsung script ('S'): the stock firmware's port G pin functions (E23: PORTG_MUX 0x0550, PORTG_FER
+ * 0x8FFC), which hand SPORT0's pins to the codec (SAFETY.md S8, E43). Returns 0, or 1 (and changes nothing) for
+ * any other script: no stock reading exists for those boards. */
+int jim_op1_panel_audio_pins(char script);
+
 /*
  * Codec signal, for diagnostics: when the Samsung script is chosen, pause
  * first 10 s if the codec read answered (nonzero), 30 s if it failed (the

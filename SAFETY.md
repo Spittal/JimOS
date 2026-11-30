@@ -256,6 +256,15 @@ The OLED panel's controller has registers that look like its own power supply
   registers read on it (E23). The TE-BOOT menu comparison is not enough:
   variant A's and the Samsung panel's menus look alike, and that comparison
   was wrong for the test unit (E20-E26).
+- **One pin setting is not TE-BOOT's: the stock firmware's audio pins** (the
+  owner's approval, 2026-11-30, E43). TE-BOOT makes no sound, so it never
+  hands SPORT0's pins to the codec. On the Samsung path only, after the panel
+  script, `panel.c` (`jim_op1_panel_audio_pins`) sets port G as the stock
+  firmware leaves it while it drives this same panel and its audio, read on
+  the test unit (E23): `PORTG_MUX` 0x0550, then `PORTG_FER` 0x8FFC. That is
+  PG7–PG10 and PG15 handed to peripherals beyond TE-BOOT's setting. Exactly
+  these values. The compare accepts them only on the Samsung path, only as
+  these stores and final values.
 - **One display timing value is not TE-BOOT's: `PPI_DELAY` 0 instead of 29**
   on the Samsung panel (E32, E33; the owner's decision, 2026-11-30). With
   TE-BOOT's 29 the panel shows, for its first 30 rows, the PPI's held last
@@ -276,7 +285,8 @@ The OLED panel's controller has registers that look like its own power supply
   panel's devices, the power manager (0x09) and expander 0x20 (the owner's
   decision, 2026-11-30: writes to other devices, such as the key expanders,
   the amplifier and the codec, are S4's to police and may come at any time), frames included, and its
-  timer, PPI and DMA values equal TE-BOOT's, but `PPI_DELAY` above; for every other variant it stops
+  timer, PPI and DMA values equal TE-BOOT's, but `PPI_DELAY` above, and its pin
+  functions TE-BOOT's, but the stock audio pins above on the Samsung path; for every other variant it stops
   where TE-BOOT's paths part and sends no frame; an owner-confirmed image
   plays exactly A's traffic also when the probe reads nothing, and stops on
   B; on the Samsung panel, the codec answering as a BF524C's, every I²C write,
