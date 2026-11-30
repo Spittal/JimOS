@@ -40,12 +40,41 @@
 #define PORTHIO_CLEAR MMR16(0xFFC01704u)
 #define PORTHIO_DIR MMR16(0xFFC01730u)
 #define PORTH_FER MMR16(0xFFC03208u)
+#define PORTHIO_SET MMR16(0xFFC01708u)
+#define PORTH_MUX MMR16(0xFFC03218u)
+#define MMR32(address) (*(volatile uint32_t *)(address))
+/* The Samsung path (E25): the SPI controller, the timers, the PPI and DMA channel 0. */
+#define SPI_CTL MMR16(0xFFC00500u)
+#define SPI_STAT MMR16(0xFFC00508u)
+#define SPI_TDBR MMR16(0xFFC0050Cu)
+#define SPI_RDBR MMR16(0xFFC00510u)
+#define SPI_BAUD MMR16(0xFFC00514u)
+#define SPI_RXS 0x0020u
+#define TIMER_CONFIG(n) MMR16(0xFFC00600u + 0x10u * (n))
+#define TIMER_PERIOD(n) MMR32(0xFFC00608u + 0x10u * (n))
+#define TIMER_WIDTH(n) MMR32(0xFFC0060Cu + 0x10u * (n))
+#define TIMER_ENABLE MMR16(0xFFC00680u)
+#define TIMER_DISABLE MMR16(0xFFC00684u)
+#define TIMER_STATUS MMR32(0xFFC00688u)
+#define PPI_CONTROL MMR16(0xFFC01000u)
+#define PPI_COUNT MMR16(0xFFC01008u)
+#define PPI_DELAY MMR16(0xFFC0100Cu)
+#define PPI_FRAME MMR16(0xFFC01010u)
+#define DMA0_NEXT_DESC MMR32(0xFFC00C00u)
+#define DMA0_START_ADDR MMR32(0xFFC00C04u)
+#define DMA0_CONFIG MMR16(0xFFC00C08u)
+#define DMA0_X_COUNT MMR16(0xFFC00C10u)
+#define DMA0_X_MODIFY MMR16(0xFFC00C14u)
+#define DMA0_Y_COUNT MMR16(0xFFC00C18u)
+#define DMA0_Y_MODIFY MMR16(0xFFC00C1Cu)
+#define DMA0_PERIPHERAL_MAP MMR16(0xFFC00C2Cu)
 #define PORTF_FER MMR16(0xFFC03200u)
 #define PORTG_FER MMR16(0xFFC03204u)
 #define PORTF_MUX MMR16(0xFFC03210u)
 #define PORTG_MUX MMR16(0xFFC03214u)
 #define PORTG_HYSTERESIS MMR16(0xFFC03244u)
 #define PIN_0xFFC03288 MMR16(0xFFC03288u) /* not identified; TE-BOOT sets bit 0 when it starts the PPI */
+#define PORTF_MUX_PPI 0x1000u
 
 #define RS 0x0004u  /* PG2, register select */
 #define FS 0x0008u  /* PG3, the panel's frame sync, an input */
@@ -60,10 +89,10 @@
 #define I2C_GAP 100000u /* after an I2C write: at least any gap TE-BOOT left without a recorded pause (panel_script.py PAUSE_MIN) */
 
 enum op {
-    SCRIPT, PORTH_LOW, BUS_PINS, WAIT_MS, CMD, CMD_RUN, WRITE, WRITE_READ, ID, CMD_PARAMS, PARAM, PARAM_RUN, END, TWI,
+    SCRIPT, PORTH_LOW, SPI_PINS, SPI_PACKET, RGB_TIMERS, RGB_START, BUS_PINS, WAIT_MS, CMD, CMD_RUN, WRITE, WRITE_READ, ID, CMD_PARAMS, PARAM, PARAM_RUN, END, TWI,
     PPI_PINS, FRAME_CMD
 };
-enum { VARIANT_DEFAULT = 'D', VARIANT_A = 'A', VARIANT_B = 'B', VARIANT_C2 = 'C' };
+enum { VARIANT_DEFAULT = 'D', VARIANT_A = 'A', VARIANT_B = 'B', VARIANT_C2 = 'C', VARIANT_SAMSUNG = 'S' };
 
 typedef struct step {
     uint8_t op;
@@ -72,9 +101,14 @@ typedef struct step {
     uint32_t count;   /* WAIT_MS: milliseconds; CMD_RUN, PARAM_RUN: words; ID: reads */
 } step;
 
-static const step script[] = {
+/* In L1 data bank A with .data (op1.ld): bank B holds the rest of the read-only data. */
+static const step script[] __attribute__((section(".data.panel_script"))) = {
 #define JIM_PANEL_SCRIPT(variant, src) { SCRIPT, VARIANT_##variant, 0, 0, 0 },
 #define JIM_PANEL_PORTH_LOW(mask, src) { PORTH_LOW, 0, 0, mask, 0 },
+#define JIM_PANEL_SPI_PINS(src) { SPI_PINS, 0, 0, 0, 0 },
+#define JIM_PANEL_SPI(b0, b1, b2, src) { SPI_PACKET, b0, b1, b2, 0 },
+#define JIM_PANEL_RGB_TIMERS(src) { RGB_TIMERS, 0, 0, 0, 0 },
+#define JIM_PANEL_RGB_START(src) { RGB_START, 0, 0, 0, 0 },
 #define JIM_PANEL_BUS_PINS(src) { BUS_PINS, 0, 0, 0, 0 },
 #define JIM_PANEL_WAIT_MS(ms, src) { WAIT_MS, 0, 0, 0, ms },
 #define JIM_PANEL_CMD(word, src) { CMD, 0, 0, word, 1 },
@@ -226,6 +260,118 @@ static void ppi_pins(void)
     __asm__ volatile("SSYNC;");
 }
 
+static void wait_ms(uint32_t ms)
+{
+    for (uint32_t i = 0; i < ms; i++) {
+        jim_op1_wait_cycles(JIM_OP1_CYCLES_PER_MS);
+    }
+}
+
+/* JIM_PANEL_RGB_TIMERS: as TE-BOOT, with its 10 ms pauses (E25). */
+static void rgb_timers(void)
+{
+    TIMER_DISABLE = 0x0080u;
+    sync_wait(0);
+    wait_ms(10);
+    TIMER_CONFIG(7) = 0x020Du;
+    sync_wait(0);
+    wait_ms(10);
+    PORTG_MUX = (PORTG_MUX & ~0x0C00u) | 0x0400u;
+    sync_wait(0);
+    wait_ms(10);
+    PORTG_FER = PORTG_FER | 0x0800u; /* PG11: timer 7's output, the PPI's clock */
+    sync_wait(0);
+    wait_ms(10);
+    TIMER_WIDTH(7) = 3u;
+    TIMER_PERIOD(7) = 21u;
+    sync_wait(0);
+    wait_ms(10);
+    PORTG_FER = PORTG_FER | 0x0060u; /* PG5, PG6: timers 0 and 1, the line and frame syncs */
+    PORTG_MUX = PORTG_MUX & ~0x000Cu;
+    TIMER_DISABLE = 0x0001u;
+    TIMER_STATUS = 0x1011u;
+    TIMER_PERIOD(0) = 270u;
+    TIMER_WIDTH(0) = 30u;
+    TIMER_CONFIG(0) = 0x02B9u;
+    TIMER_DISABLE = 0x0002u;
+    TIMER_STATUS = 0x2022u;
+    TIMER_PERIOD(1) = 90180u;
+    TIMER_WIDTH(1) = 2160u;
+    TIMER_CONFIG(1) = 0x02B9u;
+    sync_wait(0);
+    wait_ms(20);
+    PORTF_FER = 0xFFFFu;
+    PORTF_MUX = PORTF_MUX | PORTF_MUX_PPI;
+    PIN_0xFFC03288 = (PIN_0xFFC03288 & ~0x0003u) | 0x0001u;
+    PPI_DELAY = 29u;
+    PPI_COUNT = 239u;
+    PPI_FRAME = 0;
+    PPI_CONTROL = 0xB81Eu;
+    sync_wait(0);
+}
+
+/* JIM_PANEL_SPI_PINS: as TE-BOOT's SPI set-up (E25). PH8 (another device's chip select) stays high. */
+static void spi_pins(void)
+{
+    SPI_CTL = 0x0400u;
+    PORTG_FER = PORTG_FER | 0x001Cu;
+    PORTG_MUX = (PORTG_MUX & ~0x0003u) | 0x0002u;
+    SPI_BAUD = 0x0028u;
+    SPI_CTL = 0x1C08u;
+    PORTH_FER = PORTH_FER & ~0x0100u;
+    PORTHIO_DIR = PORTHIO_DIR | 0x0100u;
+    sync_wait(0);
+    SPI_CTL = 0x1008u;
+    sync_wait(0);
+}
+
+/* JIM_PANEL_SPI: one 3-byte packet, each byte started by a read of SPI_RDBR (TIMOD 0) and waited for. */
+static int spi_packet(uint8_t b0, uint8_t b1, uint8_t b2)
+{
+    const uint8_t bytes[3] = { b0, b1, b2 };
+    SPI_CTL = 0x5008u;
+    sync_wait(0);
+    for (int i = 0; i < 3; i++) {
+        SPI_TDBR = bytes[i];
+        __asm__ volatile("SSYNC;");
+        (void)SPI_RDBR;
+        const uint32_t start = jim_op1_cycles();
+        while (!(SPI_STAT & SPI_RXS)) {
+            if (jim_op1_cycles() - start >= JIM_OP1_CYCLES_PER_MS) {
+                SPI_CTL = 0x1008u;
+                return 1;
+            }
+        }
+    }
+    SPI_CTL = 0x1008u; /* SPE off first, as TE-BOOT's handler: with SPE on, a read of SPI_RDBR starts a transfer */
+    sync_wait(0);
+    (void)SPI_RDBR;
+    return 0;
+}
+
+/* The video's DMA descriptor (large list, 4 elements: the next descriptor's address, the start address). */
+static struct { uint32_t next, start; } rgb_descriptor __attribute__((aligned(4)));
+
+/* JIM_PANEL_RGB_START: the video on, as TE-BOOT (E25), streaming `frame`. */
+static void rgb_start(const uint16_t *frame)
+{
+    rgb_descriptor.next = (uint32_t)&rgb_descriptor;
+    rgb_descriptor.start = (uint32_t)frame;
+    DMA0_NEXT_DESC = (uint32_t)&rgb_descriptor;
+    DMA0_START_ADDR = (uint32_t)frame;
+    DMA0_X_COUNT = 240u;
+    DMA0_X_MODIFY = 2u;
+    DMA0_Y_COUNT = 334u;
+    DMA0_Y_MODIFY = 34u;
+    DMA0_PERIPHERAL_MAP = 0;
+    DMA0_CONFIG = 0x74B4u;
+    TIMER_ENABLE = 0x0080u;
+    DMA0_CONFIG = 0x74B5u;
+    TIMER_ENABLE = 0x0003u;
+    PPI_CONTROL = 0x381Fu;
+    sync_wait(0);
+}
+
 /*
  * The variant a probe's answer names, or 0: TE-BOOT's own tests (E17), on the
  * low byte of each read. 'B' (SSD1963, 376x188): reads 2 and 3 after 0x00A1
@@ -281,7 +427,7 @@ static uint32_t switch_to(uint32_t from, uint32_t at, uint32_t to)
     return to + (at - from);
 }
 
-uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed)
+uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const uint16_t *frame)
 {
     uint32_t ids = 0;
     uint16_t answer[16];
@@ -291,7 +437,28 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed)
     result->script = VARIANT_DEFAULT;
     result->by_owner = 0;
     has_frame_cmd = 0;
+    /*
+     * The board check TE-BOOT makes first (E24): the codec's register 0. Nonzero:
+     * the Samsung panel, its own script. Zero: the parallel-bus family, chosen by
+     * the panel probes. A failed read is that family too, as for TE-BOOT, unless
+     * the owner confirmed the Samsung panel.
+     */
+    uint16_t codec = 0;
+    const jim_twi_status read = jim_op1_twi_read_codec(&codec);
+    result->codec = codec;
+    result->codec_read = (uint8_t)read;
     uint32_t from = script_start(VARIANT_DEFAULT);
+    if ((read == JIM_TWI_OK && codec != 0) || (read != JIM_TWI_OK && confirmed == VARIANT_SAMSUNG)) {
+        from = script_start(VARIANT_SAMSUNG);
+        result->script = VARIANT_SAMSUNG;
+        result->by_owner = read != JIM_TWI_OK;
+        if (!frame) {
+            return 1;
+        }
+    } else if (confirmed == VARIANT_SAMSUNG) {
+        result->variant = '?'; /* the codec says this is not a Samsung-panel board: the owner's word is wrong */
+        return 1;
+    }
     if (from == NONE) {
         return 1;
     }
@@ -299,6 +466,20 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed)
         const step *s = &script[i];
         char named = 0;
         switch (s->op) {
+        case SPI_PINS:
+            spi_pins();
+            break;
+        case SPI_PACKET:
+            if (spi_packet(s->a, s->b, (uint8_t)s->word)) {
+                return result->steps + 1;
+            }
+            break;
+        case RGB_TIMERS:
+            rgb_timers();
+            break;
+        case RGB_START:
+            rgb_start(frame);
+            break;
         case PORTH_LOW:
             /* As TE-BOOT: the pins to GPIO (INIT already has them so), driven low, then outputs. */
             PORTH_FER = PORTH_FER & ~s->word;

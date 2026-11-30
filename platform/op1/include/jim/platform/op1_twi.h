@@ -22,4 +22,11 @@ jim_twi_status jim_op1_twi_write(uint8_t device, uint8_t reg, uint8_t value);
 /* Writes refused since start (each one a bug to fix, never to allow away). */
 uint32_t jim_op1_twi_refused(void);
 
+/*
+ * The board check TE-BOOT and INIT make (E24, E25): the embedded codec's
+ * register 0 (device 0x1A), read as they read it. A BF524C's answers its reset
+ * value (0x0097 as two bytes). Nonzero means a Samsung-panel board.
+ */
+jim_twi_status jim_op1_twi_read_codec(uint16_t *value);
+
 #endif

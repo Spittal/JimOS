@@ -13,9 +13,12 @@ typedef struct jim_op1_panel_result {
     uint32_t steps;       /* script steps played */
     uint32_t twi_failed;  /* I2C steps that did not complete: the script stopped at the first */
     uint16_t id[10];      /* the words the first ID reads returned, as read */
-    char script;          /* the script played: 'D' (default, 400x200) or 'A' (variant A, 320x156) */
+    char script;          /* the script played: 'D' (default, 400x200), 'A' (variant A, 320x156) or 'S' (the
+                             Samsung panel, 320 x 160 visible, RGB video) */
     char variant;         /* not 0: the driver stopped at a probe: the panel answered as a variant with no
                              script here ('B', 'C'), or as none it can identify ('?') */
+    uint16_t codec;       /* the codec's register 0, as read (TE-BOOT's board check) */
+    uint8_t codec_read;   /* that read's jim_twi_status: 0 = read */
     uint8_t by_owner;     /* 1: the probe identified no variant and the driver went on in the owner-confirmed
                              variant's script (jim_op1_panel_init's `confirmed`) */
 } jim_op1_panel_result;
@@ -28,12 +31,18 @@ typedef struct jim_op1_panel_result {
  * where it stopped: an I2C write that failed, or a probe that did not identify
  * a variant it can continue in (result->variant), before any panel's own set-up.
  *
+ * First the board check TE-BOOT makes: the codec's register 0. Nonzero: the
+ * SAMSUNG script, whose video streams `frame` (op1_display.h's layout for
+ * 'S') from its RGB_START step on; zero: the parallel-bus family.
+ *
  * `confirmed`: 0 for images meant for any unit. 'A' only in an image built for
  * a unit whose owner confirmed it has variant A (SAFETY.md S7 item 5, S8): a
  * probe that identifies nothing then continues in A's script (by_owner = 1);
- * a probe that names another variant still stops it.
+ * a probe that names another variant still stops it. 'S' for the Samsung
+ * panel: a codec read that fails then plays the SAMSUNG script (by_owner = 1);
+ * a codec that answers 0 stops it.
  */
-uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed);
+uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const uint16_t *frame);
 
 /*
  * Before streaming each frame, as TE-BOOT does: for the default panel, register

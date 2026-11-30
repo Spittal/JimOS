@@ -1,6 +1,8 @@
 /*
  * The guarded I2C driver (SAFETY.md S4; op1_twi.h). The only file that may
- * touch the TWI controller (0xFFC01400-0xFFC014FF).
+ * touch the TWI controller (0xFFC01400-0xFFC014FF). It writes only allowlisted
+ * triples, and reads only the codec's register 0, the board check TE-BOOT
+ * makes (E25).
  *
  * Each write follows TE-BOOT v2.30's own sequence (op1emu pin trace, M2.1):
  * clear the master and interrupt status, flush the FIFO, address, first byte
@@ -24,13 +26,16 @@
 #define TWI_INT_STAT MMR16(0xFFC01420u)
 #define TWI_FIFO_CTL MMR16(0xFFC01428u)
 #define TWI_XMT_DATA8 MMR16(0xFFC01480u)
+#define TWI_RCV_DATA8 MMR16(0xFFC01488u)
 
 #define TWI_ENA_PRESCALE_8 0x0088u   /* enabled, 10 MHz reference from 80 MHz SCLK: TE-BOOT's value */
 #define TWI_CLKDIV_75KHZ 0x4243u      /* TE-BOOT's slowest clock */
 #define MASTER_STAT_CLEAR 0x003Eu     /* TE-BOOT's value: every sticky error bit */
 #define FIFO_FLUSH 0x0003u
 #define MEN 0x0001u
+#define DCNT_1 (1u << 6)
 #define DCNT_2 (2u << 6)
+#define MDIR 0x0004u
 #define MCOMP 0x0010u
 #define MERR 0x0020u
 #define XMTSERV 0x0040u
@@ -117,6 +122,45 @@ jim_twi_status jim_op1_twi_write(uint8_t device, uint8_t reg, uint8_t value)
         __asm__ volatile("SSYNC;");
     }
     return result;
+}
+
+/* One master transfer of up to two bytes, set up as jim_op1_twi_write's; waits for completion. */
+static jim_twi_status transfer(uint8_t device, uint16_t control, int first_byte)
+{
+    TWI_CONTROL = TWI_ENA_PRESCALE_8;
+    TWI_FIFO_CTL = FIFO_FLUSH;
+    TWI_MASTER_STAT = MASTER_STAT_CLEAR;
+    TWI_INT_STAT = 0xFFu;
+    TWI_FIFO_CTL = 0;
+    TWI_MASTER_ADDR = device;
+    if (first_byte >= 0) {
+        TWI_XMT_DATA8 = (uint16_t)first_byte;
+    }
+    TWI_CLKDIV = TWI_CLKDIV_75KHZ;
+    __asm__ volatile("SSYNC;");
+    TWI_MASTER_CTL = control;
+    __asm__ volatile("SSYNC;");
+    const uint16_t got = wait_for(MCOMP);
+    return got == 0 ? JIM_TWI_TIMEOUT : got & MERR ? JIM_TWI_NACK : JIM_TWI_OK;
+}
+
+jim_twi_status jim_op1_twi_read_codec(uint16_t *value)
+{
+    /* As TE-BOOT and INIT (E25): register address 0x00 written alone, then two bytes read; changes nothing. */
+    jim_twi_status result = transfer(0x1Au, DCNT_1 | MEN, 0x00);
+    if (result == JIM_TWI_OK) {
+        result = transfer(0x1Au, DCNT_2 | MDIR | MEN, -1);
+    }
+    if (result != JIM_TWI_OK) {
+        stop();
+        return result;
+    }
+    const uint16_t high = TWI_RCV_DATA8 & 0xFFu;
+    const uint16_t low = TWI_RCV_DATA8 & 0xFFu;
+    *value = (uint16_t)(high << 8 | low);
+    TWI_INT_STAT = 0xFFu;
+    __asm__ volatile("SSYNC;");
+    return JIM_TWI_OK;
 }
 
 uint32_t jim_op1_twi_refused(void)

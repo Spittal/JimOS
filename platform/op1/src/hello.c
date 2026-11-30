@@ -37,7 +37,7 @@ int main(void)
     static jim_op1_clocks clocks;
     jim_op1_clocks_as_te_boot(&clocks); /* 400 MHz core, 80 MHz system clock, as TE-BOOT (E21) */
     static jim_op1_panel_result panel;
-    if (jim_op1_panel_init(&panel, 0) != 0) {
+    if (jim_op1_panel_init(&panel, 0, frame) != 0) {
         return 2; /* the panel is not set up: no frame may be sent to it (SAFETY.md S8) */
     }
     const jim_canvas c = { frame, jim_op1_display_screen(panel.script) };
@@ -52,7 +52,8 @@ int main(void)
     jim_fill(&c, 0, 0, 2, bars_top, JIM_WHITE);
     jim_fill(&c, W - 2, 0, W, bars_top, JIM_WHITE);
     jim_text(&c, 20, 16, 6, "JIMOS", JIM_WHITE);
-    jim_text(&c, W - 20 - 6 * 3, 16, 3, panel.script == 'A' ? "A" : "D", JIM_CYAN); /* the panel script played */
+    const char played[2] = { panel.script, 0 };
+    jim_text(&c, W - 20 - 6 * 3, 16, 3, played, JIM_CYAN); /* the panel script played: D, A or S */
     jim_op1_display_show(frame, c.screen);
 
     /* The sub engine, the same render as tests/test_engine_sub.c's golden. */

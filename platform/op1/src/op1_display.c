@@ -81,13 +81,13 @@ static char configured;
 
 jim_op1_screen jim_op1_display_screen(char script)
 {
-    jim_op1_screen screen = { 0, 0, script };
+    jim_op1_screen screen = { 0, 0, script, 0, 0 };
     if (script == 'D') {
-        screen.width = 400;
-        screen.height = 200;
+        screen = (jim_op1_screen){ 400, 200, script, 400, 200 };
     } else if (script == 'A') {
-        screen.width = 320;
-        screen.height = 156;
+        screen = (jim_op1_screen){ 320, 156, script, 320, 156 };
+    } else if (script == 'S') {
+        screen = (jim_op1_screen){ 320, 160, script, 334, 256 };
     }
     return screen;
 }
@@ -115,6 +115,9 @@ static void set_up(const mode *m, jim_op1_screen screen)
 
 int jim_op1_display_show(const jim_rgb565 *frame, jim_op1_screen screen)
 {
+    if (screen.script == 'S') {
+        return 0; /* streamed continuously since the panel script's RGB_START: the frame shows as drawn */
+    }
     const mode *m = screen.script == 'A' ? &a_mode : screen.script == 'D' ? &default_mode : 0;
     if (!m || screen.width <= 0 || screen.height <= 0) {
         return 1;
