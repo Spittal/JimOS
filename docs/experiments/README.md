@@ -32,6 +32,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E25 | Does TE-BOOT take the Samsung path in op1emu when the codec answers as a real one? | Yes. With the codec answering 0x97 and an SPI controller modelled, TE-BOOT sends its 84 SPI bytes and streams RGB video exactly as the stock firmware does on the unit (E23), and its menu shows, with a "shift + 4. Flip Display" line the other panels' menus lack |
 | E26 | Can JimOS follow TE-BOOT's Samsung path exactly? | In op1emu, yes: the hello image and the panel diagnostic play 156 steps (I²C writes, PH9, 28 SPI packets) and 27 timer, PPI and DMA values, all the same as TE-BOOT's, and show on the emulated Samsung panel. The codec read chooses the path, as TE-BOOT's does. The test unit's menu cannot tell A from Samsung (a factory-tested unit gets a shorter menu); the panel is Samsung by E23 |
 | E27 | Does JimOS run on the unit at all? | Yes: with a 20 s (8-billion-cycle) wait first, the screen stayed black 54 s, then went white for about 5 s, then black. The white is JimOS's panel power-up; the boot clock is about 150 MHz. The black comes about 5 s after a script that ends in 0.32 s |
+| E28 | Which step lights the panel, and which darkens it? | Pending: `SLOWDG.OP1` plays the Samsung script in slow motion; both diagnostics now also set port H's multiplexer and clear the video DMA's frame-done status, as TE-BOOT does |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1652,7 +1653,7 @@ SDRAM running too. No watchdog is started.
 **The image.** `jimos-diag-live`: the panel diagnostic built with
 `JIM_DIAG_HOLD_MS=20000`. It first waits 20 s by the cycle counter (8
 billion cycles: longer at the boot clocks), writing no register at all, then
-runs as `PANELDG.OP1`. Gated `--confirmed S` with `JIM_GATE_QUIET_MS=40000`
+runs as `PANELDG.OP1`. Gated `--confirmed S` with `JIM_GATE_RUN_MS=40000`
 (the gate's quiet runs must outlast the wait to see the codec read: they do,
 and stop there with no panel traffic); Samsung: 156 steps and 27 values the
 same as TE-BOOT's, the screen as `PANELDG.OP1`'s.
@@ -1682,4 +1683,55 @@ same as TE-BOOT's, the screen as `PANELDG.OP1`'s.
   service; its only watchdog use is a deliberate reboot.
 - **The screen never shows the frame.** The panel lit but took neither the
   SPI set-up nor the video, or took them and showed nothing.
+
+**E27, the white does not return (2026-11-29).** Left on for 3 minutes:
+black 0:00-0:54, white 0:54-1:00, then black to 3:00. No reset loop: the
+image is still running (or stopped) after the black; the panel or its
+supply goes dark by itself.
+
+## E28: Which step lights the panel, and which darkens it? (2026-11-29, pending the hardware run)
+
+**Two differences from TE-BOOT** that the compare did not see, because it
+only looked for pin changes TE-BOOT never made, not ones it made that the
+image did not:
+
+- **`PORTH_MUX`.** TE-BOOT sets port H's multiplexer to 0x00CC, then
+  `PORTH_FER` to 0xFCFF, right after its 41 ms pause and before powering the
+  panel's supply (E23: the stock firmware leaves 0x000C). The image never
+  wrote it, leaving 0, so port H's peripheral pins (INIT already hands most of
+  them to peripherals, `PORTH_FER` 0xFCFF) carried the wrong functions. New
+  step `JIM_PANEL_PORTH_PINS(0x00CC, 0xFCFF)`, generated from the trace, only
+  that value allowed (`check_safety.py`, two self-test cases). The compare
+  now also lists TE-BOOT's port H multiplexer write as a step, and checks
+  every pin multiplexer ends as TE-BOOT leaves it. With the new compare, the
+  E26 image fails: "step 57: TE-BOOT 'PH PINS 00CC FCFF'", "0xFFC03218 ends
+  0x0000, TE-BOOT left it 0x00CC".
+- **The video's frame-done status.** TE-BOOT's DMA 0 interrupt handler, after
+  the script, only writes 1 to `DMA0_IRQ_STATUS` after every frame (2,578
+  times in 2.8 s of its trace). The image left the interrupt masked and the
+  status set. `jim_op1_panel_video_service()` clears it; the diagnostic and
+  hello call it in their final loop.
+
+**Slow motion.** `jim_op1_panel_slow_motion(ms)` adds `ms` to every pause of
+the script, so every step comes only later than TE-BOOT's.
+`jimos-diag-slow` (`SLOWDG.OP1`) adds 8 s. In op1emu, from the script's
+start (about 1 s after power-on):
+
+| Time | Steps |
+|---|---|
+| 0 s | expander set-up (53 I²C writes) |
+| 8 s | PH9 low; supply 0x09 register 2 = 0 |
+| 16 s | port H multiplexer; expander 0x26 register 1 = 0x7F; supply 0x09 register 2 = 3 |
+| 24 s | video timers, PPI configured; expander 0x20 register 0x15 = 0 |
+| 32 s | expander 0x20 register 0x15 = 0x08 |
+| 40 s | SPI pins; R02, R03, R10 over SPI |
+| 48 s | the video starts |
+| 56 s | expander 0x20 register 0x15 = 0x28 |
+| 64 s | gamma R70-R78, R22, R05 = 1 (display on); 0x58 registers 1-4 |
+| 72 s | 0x58 registers 5-7 and 1; expander 0x20 IODIRA = 0xDF |
+
+`PANELDG.OP1` (normal speed) has the same two changes. Both gated
+`--confirmed S` (the slow one with `JIM_GATE_RUN_MS=90000`): Samsung 157
+steps and 27 display values the same as TE-BOOT's; boards whose codec answers
+0, no panel traffic.
 

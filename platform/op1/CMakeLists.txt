@@ -29,6 +29,6 @@ jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_sub jim_runtim
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
 jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)
-# jimos-diag-live (E27): the same, after 20 s of doing nothing: does the screen change when it starts?
-jim_op1_image(jimos-diag-live SOURCES src/diag_panel.c)
-target_compile_definitions(jimos-diag-live PRIVATE JIM_DIAG_HOLD_MS=20000)
+# jimos-diag-slow (E28): the same in slow motion, 8 s more at every pause: which step changes the screen?
+jim_op1_image(jimos-diag-slow SOURCES src/diag_panel.c)
+target_compile_definitions(jimos-diag-slow PRIVATE JIM_DIAG_SLOW_MS=8000)

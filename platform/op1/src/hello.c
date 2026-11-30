@@ -88,5 +88,10 @@ int main(void)
     jim_decimal(line, spent / blocks);
     jim_text(&c, 20, row3, 3, line, JIM_CYAN);
     jim_op1_display_show(frame, c.screen);
+    if (panel.script == 'S') {
+        for (;;) {
+            jim_op1_panel_video_service(); /* the Samsung panel's video streams on (E28) */
+        }
+    }
     return 0;
 }

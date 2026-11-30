@@ -45,6 +45,20 @@ typedef struct jim_op1_panel_result {
 uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const uint16_t *frame);
 
 /*
+ * Slow motion, for diagnostics: `ms` more at every pause of the script (so
+ * every step only comes later than TE-BOOT's), letting a person time which
+ * step changes the screen. Call before jim_op1_panel_init; 0 is normal.
+ */
+void jim_op1_panel_slow_motion(uint32_t ms);
+
+/*
+ * While the Samsung panel's video streams: clears the DMA's frame-done status,
+ * as TE-BOOT's interrupt handler does after each frame (its only work there).
+ * Call it often (at least once a frame, about 24 ms).
+ */
+void jim_op1_panel_video_service(void);
+
+/*
  * Before streaming each frame, as TE-BOOT does: for the default panel, register
  * select low and the data and write pins to the PPI; for variant A, the script's
  * frame command (memory write) on the bus, then the pins to the PPI.

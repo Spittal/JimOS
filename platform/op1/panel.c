@@ -67,6 +67,7 @@
 #define DMA0_X_MODIFY MMR16(0xFFC00C14u)
 #define DMA0_Y_COUNT MMR16(0xFFC00C18u)
 #define DMA0_Y_MODIFY MMR16(0xFFC00C1Cu)
+#define DMA0_IRQ_STATUS MMR16(0xFFC00C28u)
 #define DMA0_PERIPHERAL_MAP MMR16(0xFFC00C2Cu)
 #define PORTF_FER MMR16(0xFFC03200u)
 #define PORTG_FER MMR16(0xFFC03204u)
@@ -89,7 +90,7 @@
 #define I2C_GAP 100000u /* after an I2C write: at least any gap TE-BOOT left without a recorded pause (panel_script.py PAUSE_MIN) */
 
 enum op {
-    SCRIPT, PORTH_LOW, SPI_PINS, SPI_PACKET, RGB_TIMERS, RGB_START, BUS_PINS, WAIT_MS, CMD, CMD_RUN, WRITE, WRITE_READ, ID, CMD_PARAMS, PARAM, PARAM_RUN, END, TWI,
+    SCRIPT, PORTH_LOW, PORTH_PINS, SPI_PINS, SPI_PACKET, RGB_TIMERS, RGB_START, BUS_PINS, WAIT_MS, CMD, CMD_RUN, WRITE, WRITE_READ, ID, CMD_PARAMS, PARAM, PARAM_RUN, END, TWI,
     PPI_PINS, FRAME_CMD
 };
 enum { VARIANT_DEFAULT = 'D', VARIANT_A = 'A', VARIANT_B = 'B', VARIANT_C2 = 'C', VARIANT_SAMSUNG = 'S' };
@@ -105,6 +106,7 @@ typedef struct step {
 static const step script[] __attribute__((section(".data.panel_script"))) = {
 #define JIM_PANEL_SCRIPT(variant, src) { SCRIPT, VARIANT_##variant, 0, 0, 0 },
 #define JIM_PANEL_PORTH_LOW(mask, src) { PORTH_LOW, 0, 0, mask, 0 },
+#define JIM_PANEL_PORTH_PINS(mux, fer, src) { PORTH_PINS, 0, 0, mux, fer },
 #define JIM_PANEL_SPI_PINS(src) { SPI_PINS, 0, 0, 0, 0 },
 #define JIM_PANEL_SPI(b0, b1, b2, src) { SPI_PACKET, b0, b1, b2, 0 },
 #define JIM_PANEL_RGB_TIMERS(src) { RGB_TIMERS, 0, 0, 0, 0 },
@@ -128,6 +130,14 @@ static const step script[] __attribute__((section(".data.panel_script"))) = {
 
 #define STEPS (sizeof script / sizeof script[0])
 #define NONE 0xFFFFFFFFu
+
+/* jim_op1_panel_slow_motion: added to every pause (only ever longer than TE-BOOT's). */
+static uint32_t extra_pause_ms;
+
+void jim_op1_panel_slow_motion(uint32_t ms)
+{
+    extra_pause_ms = ms;
+}
 
 /* The played script's FRAME_CMD word, if it has one: sent before each frame. */
 static uint16_t frame_cmd;
@@ -487,11 +497,17 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const 
             PORTHIO_DIR = PORTHIO_DIR | s->word;
             __asm__ volatile("SSYNC;");
             break;
+        case PORTH_PINS:
+            /* As TE-BOOT: port H's multiplexer, then its pin functions (E28). */
+            PORTH_MUX = s->word;
+            PORTH_FER = (uint16_t)s->count;
+            __asm__ volatile("SSYNC;");
+            break;
         case BUS_PINS:
             bus_pins();
             break;
         case WAIT_MS:
-            for (uint32_t ms = 0; ms < s->count; ms++) {
+            for (uint32_t ms = 0; ms < s->count + extra_pause_ms; ms++) {
                 jim_op1_wait_cycles(JIM_OP1_CYCLES_PER_MS);
             }
             break;
@@ -643,3 +659,11 @@ int jim_op1_panel_frame_gpio(const uint16_t *pixels, uint32_t count)
     sync_wait(GAP);
     return 0;
 }
+
+void jim_op1_panel_video_service(void)
+{
+    if (DMA0_IRQ_STATUS & 0x0001u) { /* DMA_DONE: a frame sent */
+        DMA0_IRQ_STATUS = 0x0001u;   /* write 1 to clear, as TE-BOOT's handler does each frame (E28) */
+    }
+}
+

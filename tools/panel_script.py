@@ -56,6 +56,10 @@ PORTFIO, PORTFIO_DIR, PORTFIO_INEN = 0xFFC00700, 0xFFC00730, 0xFFC00740
 PORTGIO_CLEAR, PORTGIO_SET, PORTGIO_DIR = 0xFFC01504, 0xFFC01508, 0xFFC01530
 PORTF_FER, PORTG_FER, PORTF_MUX, PORTG_MUX = 0xFFC03200, 0xFFC03204, 0xFFC03210, 0xFFC03214
 PORTHIO_CLEAR, PORTHIO_DIR = 0xFFC01704, 0xFFC01730
+PORTH_FER, PORTH_MUX = 0xFFC03208, 0xFFC03218
+# The multiplexers: no start-up sets them, so where TE-BOOT leaves them is where the image must (E28). (The pin
+# function registers differ by start-up: INIT sets PORTH_FER, a host-loaded TE-BOOT does not.)
+PIN_MUXES = (PORTF_MUX, 0xFFC03214, PORTH_MUX)
 PORTH_FROM = 1_000_000  # port H writes before this are TE-BOOT's start-up (INIT's, on the real boot path)
 RS, RD, CS, WR = 0x0004, 0x0010, 0x0020, 0x0800
 BUS_PINS = RS | RD | CS | WR
@@ -187,7 +191,27 @@ def timeline(pins: str, twi: str | None) -> list[tuple[int, int, str]]:
     events += [(t, t, f"PH LOW {v:04X}") for t, op, a, v in load(pins)
                if op == "W" and a == PORTHIO_CLEAR and v & 0x0200]  # PH9 low (TE-BOOT's start-up never clears it)
     events += [(t, t, "SPI " + " ".join(f"{b:02X}" for b in packet)) for t, packet in load_spi(mmr_path(pins))]
+    events += [(t, t, f"PH PINS {v:04X} {fer:04X}") for t, fer, v in porth_pins(load(pins))]
     return sorted(events)
+
+
+def porth_pins(rows) -> list[tuple[int, int, int]]:
+    """Port H's multiplexer set after the start-up (E28): (cycle, the pin functions written next, the mux)."""
+    out = []
+    for i, (t, op, a, v) in enumerate(rows):
+        if op == "W" and a == PORTH_MUX and t >= PORTH_FROM:
+            fer = next((w for _, o, b, w in rows[i + 1:] if o == "W" and b == PORTH_FER), None)
+            out.append((t, fer if fer is not None else 0xFFFF, v))
+    return out
+
+
+def final_pin_muxes(path: str) -> dict[int, int]:
+    """The last value seen (read or written) of each pin multiplexer register."""
+    last = {}
+    for t, op, a, v in load(path):
+        if a in PIN_MUXES:
+            last[a] = v
+    return last
 
 
 def setup_and_frames(pins: str, twi: str | None):
@@ -262,6 +286,11 @@ def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     extra = uncovered(pin_writes(pins, whole[0][0], whole[-1][1]) if whole else set(), pin_writes(ref_pins))
     for a, m, v in extra:
         problems.append(f"pin register 0x{a:08X}: bits 0x{m:04X} set to 0x{v:04X}, a change TE-BOOT never made")
+    # Where the multiplexers end up: as TE-BOOT leaves them (E28).
+    ref_last, got_last = final_pin_muxes(ref_pins), final_pin_muxes(pins)
+    for a in sorted(ref_last):
+        if got_last.get(a, 0) != ref_last[a]:
+            problems.append(f"pin register 0x{a:08X} ends 0x{got_last.get(a, 0):04X}, TE-BOOT left it 0x{ref_last[a]:04X}")
     for p in problems[:20]:
         print("PROBLEM " + p)
     print(f"panel: {len(got)} steps, {'same as TE-BOOT' if not problems else f'{len(problems)} problems'}"
@@ -432,6 +461,8 @@ def generate_samsung(path: str, twi_path: str, tag: str) -> None:
     for t, op, a, v in load(path):
         if op == "W" and a == PORTHIO_CLEAR and v & 0x0200 and t >= PORTH_FROM:
             events.append((t, t, f'JIM_PANEL_PORTH_LOW(0x0200, "{tag} porth {t}")'))
+    for t, fer, mux in porth_pins(load(path)):
+        events.append((t, t, f'JIM_PANEL_PORTH_PINS(0x{mux:04X}, 0x{fer:04X}, "{tag} porth_pins {t}")'))
     for t, packet in load_spi(mmr):
         b = ", ".join(f"0x{x:02X}" for x in packet)
         events.append((t, t, f'JIM_PANEL_SPI({b}, "{tag} spi {t}")'))

@@ -19,21 +19,19 @@
  *
  * Nothing else: no audio, no NAND, no codec register written.
  *
- * jimos-diag-live (E27) is the same image built with JIM_DIAG_HOLD_MS: it
- * first waits that long, touching no register at all, so the owner can see
- * whether the screen changes when the image starts doing something: the
- * only sign, short of a picture, that JimOS runs on the unit.
+ * jimos-diag-slow (E28) is the same image built with JIM_DIAG_SLOW_MS: every
+ * pause of the script is that much longer (jim_op1_panel_slow_motion), so
+ * the owner can time which step changes the screen.
  */
 #include <stdint.h>
 
 #include "jim/platform/op1_clocks.h"
-#include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
 #include "screen_text.h"
 
-#ifndef JIM_DIAG_HOLD_MS
-#define JIM_DIAG_HOLD_MS 0
+#ifndef JIM_DIAG_SLOW_MS
+#define JIM_DIAG_SLOW_MS 0
 #endif
 
 static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".sdram"), aligned(32)));
@@ -71,16 +69,12 @@ static void draw(const jim_canvas *c, const jim_op1_panel_result *panel, const j
 
 int main(void)
 {
-#if JIM_DIAG_HOLD_MS > 0
-    for (uint32_t ms = 0; ms < JIM_DIAG_HOLD_MS; ms++) {
-        jim_op1_wait_cycles(JIM_OP1_CYCLES_PER_MS); /* at the boot clocks, slower than 400 MHz: longer */
-    }
-#endif
     static jim_op1_clocks clocks;
     jim_op1_clocks_as_te_boot(&clocks);
     static jim_op1_panel_result panel;
     const jim_canvas c = { frame, jim_op1_display_screen('S') };
     draw(&c, &panel, &clocks, 0);
+    jim_op1_panel_slow_motion(JIM_DIAG_SLOW_MS);
     if (jim_op1_panel_init(&panel, 'S', frame) != 0) {
         return 2; /* stopped: what the frame shows is all there is (SAFETY.md S8) */
     }
@@ -88,5 +82,7 @@ int main(void)
         return 2;
     }
     draw(&c, &panel, &clocks, 1);
-    return 0;
+    for (;;) {
+        jim_op1_panel_video_service(); /* as TE-BOOT's handler, after each frame (E28) */
+    }
 }
