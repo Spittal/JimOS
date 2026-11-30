@@ -1,7 +1,7 @@
 # M4: The module platform
 
 **Status:** sketch, 2026-11-30. It becomes a plan once M3's keys, sound and
-`jimos run` work. API design and the desktop build (M3.14) can start before
+`jimos run` work. API design and the simulator (M3.14, developer-experience.md) can start before
 then.
 
 ## Goal
@@ -62,7 +62,7 @@ memory**: the host allocates their state. Reloading a module is:
 5. State is kept if the module's declared state layout version is unchanged,
    and otherwise zeroed and re-initialised (a click, not a crash).
 
-The desktop build does the same with shared libraries, so the loop is the same
+The simulator does the same with shared libraries, so the loop is the same
 on the Mac and the unit.
 
 ### Isolation

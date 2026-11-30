@@ -67,6 +67,7 @@ scripts/emu-teboot.sh
 - [Architecture](docs/architecture.md) and [decisions](docs/adr/)
 - [Hardware notes](docs/hardware/): boot chain, I²C bus
 - [Roadmap](docs/plans/roadmap.md): milestones and the module types
+- [Developer experience](docs/plans/developer-experience.md): the simulator and AI-first tooling
 - [Experiment log](docs/experiments/README.md): what we tried and measured
 - Research (`docs/research/`, local only, git-ignored): the stock firmware teardown and the custom-firmware landscape that led here
 - [Contributing](CONTRIBUTING.md)

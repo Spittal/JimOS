@@ -21,9 +21,19 @@ quickly someone can try an idea. So JimOS aims for:
 - tight loops: build, send over USB and run in seconds, with no reinstall;
 - modules that reload while the OS plays;
 - logs, crash reports, meters and screenshots over USB;
-- a desktop build of the whole OS.
+- a simulator of the whole OS, where about 99% of the work can be done and
+  tested with no hardware.
 
-These ship with the hardware work (M3), not after it.
+Almost all JimOS development is expected to be done with AI coding agents.
+So every tool is built for an agent to run, read and act on:
+
+- headless and deterministic;
+- text and JSON beside the pixels;
+- golden screenshots and audio hashes;
+- an MCP server.
+
+See [developer-experience.md](developer-experience.md). These ship with the
+hardware work (M3), not after it.
 
 ## Module types
 
@@ -58,6 +68,7 @@ Global services are part of the core, not modules:
 | M1 | One synth engine, measured | [m1-synth-engine.md](m1-synth-engine.md) | done except the polyBLEP default |
 | M2 | Boot and screen on the device | experiments E14–E35 | done: JimOS boots, draws the 320x160 window, serves USB, restarts into TE-BOOT |
 | M3 | Hardware baseline (power, battery, keys, sound) and the developer loop (log, crash report, run over USB, desktop build) | [m3-hardware-baseline.md](m3-hardware-baseline.md) | next |
+| DX | The simulator, the `jimos` CLI and MCP server, op1emu as the exact tier | [developer-experience.md](developer-experience.md) | starts with M3 |
 | M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | sketch |
 | M5+ | Real modules, storage, USB MIDI and audio | to be planned | |
 

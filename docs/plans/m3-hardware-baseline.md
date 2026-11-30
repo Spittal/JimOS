@@ -51,7 +51,7 @@ releases.
 
 ## The list
 
-Developer-experience items are marked **DX**. They are ordered with the
+Developer-experience items are marked **DX**; the simulator, the AI-first tooling and the op1emu work behind them have their own plan, [developer-experience.md](developer-experience.md). The simulator (3.14) starts first, alongside 3.1, despite its number: hardware items are built against it and then brought to the device. They are ordered with the
 hardware items, so that each one lands as soon as it pays off.
 
 | # | Item | Safety | What we know | First step |
@@ -69,7 +69,7 @@ hardware items, so that each one lands as soon as it pays off.
 | 3.11 | **Charging** | R at first | The power manager is an LTC3576 at 0x09 *inferred*. Chargers of this kind usually charge on their own with no firmware help; to check against the data sheet. TE-BOOT writes only register 0x02. | Measure before writing code: with JimOS running and USB in, does the gauge's charge go up? If yes, M3 only needs to show it. If no, replay the stock firmware's writes under S4. |
 | 3.12 | **Power switch and shutdown** | R, then W | With USB in, the switch doesn't turn JimOS off (E33). The cause is unknown, but TE-BOOT does turn off, so it does something JimOS doesn't. | Trace what TE-BOOT reads or writes when the switch moves (op1emu, idle loop and interrupts, port H too). Also a low-battery cut-off and a clean stop (audio muted first). |
 | 3.13 | **Display pipeline** | none | The CPU draws into one frame (E35). system-budget.md recommends L1 tiles and dirty rectangles. | A frame timer and dirty tiles. Protect the OLED by dimming or blanking after inactivity. |
-| 3.14 | **DX: desktop JimOS.** The whole OS on the Mac, in a window: the screen at 2x, the keyboard and mouse as OP-1 keys and encoders, audio out, and modules as shared libraries reloaded when rebuilt. Most module work never needs the unit. | none | Everything below `platform/` is already portable and bit-exact (E4). | A `platform/desktop` built on SDL, sharing the core with the device. Grows with every item above. |
+| 3.14 | **DX: the simulator.** The whole OS on the Mac against a simulated hardware layer, headless and deterministic, with an optional window; the same `jimos` verbs as the device. Built early: every item above is written sim-first. | none | Everything below `platform/` is already portable and bit-exact (E4). | The HAL headers and a headless `platform/sim` that reaches the first screen: see [developer-experience.md](developer-experience.md). |
 | 3.15 | **Sound in** | W (codec, S4) | The mic and line in come through the codec ADC. FM radio is a separate chip *unknown*. | After 3.6: ADC on, levels on screen. |
 | 3.16 | **Accelerometer** | R | 0x53, ADXL345-style *documented (op1emu)*. | Read and report it. |
 
