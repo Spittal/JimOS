@@ -105,6 +105,17 @@ memory. Whether that's worth its cost is to be measured.
 - **A getting-started guide** that goes from nothing to a module making sound
   on the unit, in under fifteen minutes.
 
+## Settings pages
+
+shift + help opens the settings menu, a list of pages (roadmap.md). A
+settings page is a module type of its own:
+
+- a name, a draw and an input handler;
+- its values, which the core saves once storage exists.
+
+The safe-area finder (E42) becomes the first page. The menu itself is a UI
+kit list (the same widget as stacks).
+
 ## Stacks: LFOs and effects
 
 A synth's effects, its LFOs and the master rack are stacks: ordered lists of

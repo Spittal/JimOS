@@ -62,6 +62,13 @@ the audio budget is exceeded (system-budget.md). It's part of the UI kit
 The master bus key opens an effects rack: master EQ, compressor, drive, all
 ordinary effect modules.
 
+**Settings** (the owner's direction, 2026-11-30). shift + help opens the
+settings menu: one list of settings pages, each its own small module. The
+safe-area finder (E42) is the first. Others to come include display
+brightness and dimming, MIDI, USB mode, the metronome's sound, and
+developer options. Any module can add a page through the same API, and
+settings persist once storage exists. Until then they last until restart.
+
 Global services are part of the core, not modules:
 
 - the metronome and tempo;
@@ -95,6 +102,8 @@ Taken by the owner, 2026-11-30:
 - **"Multitrack"** is the tape key's module type. "Recorder" (COM) stays a
   working name.
 - **The UI kit:** one public library every module draws with (ui-kit.md).
+- **Settings live behind shift + help:** a menu of settings pages, which are
+  modules too, starting with the safe-area finder.
 
 - **Developer commands over USB** (run from RAM, push a module, inject
   input): SAFETY.md S5.
