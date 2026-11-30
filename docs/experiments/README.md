@@ -35,6 +35,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E28 | Which step lights the panel, and which darkens it? | Expander 0x20 output latch B = 0x28 (bit 5) lights it white; about 6 s later it goes dark by itself, whatever the script is doing. The SPI set-up and display-on change nothing visible. Port H's multiplexer and the frame-done status, now as TE-BOOT's, changed nothing |
 | E29 | What does the unit's codec answer? | Nonzero: the panel lit at 10 s. By TE-BOOT's own test the unit is the Samsung board, and the Samsung script is the right one. Register by register (op1emu) the image leaves the panel's pins, SPI, timers, PPI and DMA as TE-BOOT does; on the unit the panel still never takes the set-up |
 | E30 | A diagnostic channel over USB | **The panel shows JimOS's frame** (first time; shifted sideways, wrapping), and the unit enumerates on a Mac with the report: codec 0x9700, Samsung script 169 steps, SPI received only 0xFF, PLL found 0x2000/0x0005 |
+| E31 | Which part of the video frame does the panel show? | Pending the hardware run. `RULERDG.OP1` draws a ruler over the whole 334 x 240 frame |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1877,4 +1878,24 @@ COM, USB cable to a Mac.
   the unit. The likeliest fix is E28's port H multiplexer; the ~6 s dark in
   E28 and E29 then belongs to those variants' pauses. Not yet proved: the
   next runs repeat it and check the shift.
+
+## E31: Which part of the video frame does the panel show? (2026-11-30, pending the hardware run)
+
+**Why.** In E30 the panel showed the image's frame shifted sideways and
+wrapping, the same on every boot (owner, three boots), and the colour bars
+at the bottom of the 320 x 160 window did not show: the panel's window into
+the 334 x 240 video frame is not where `op1_display` assumes (x = 0 at the
+last line, y = 0 at each line's first pixel). TE-BOOT's menu on the unit
+(owner's earlier photo) also starts well inside the panel's left edge, while
+in op1emu it starts at pixel 3: TE-BOOT's start of the video is the image's
+(same register values, same order, no gap: `rgb_start`), so the window is
+the panel's, not a race.
+
+**The image.** `jimos-diag-ruler` (`RULERDG.OP1`): `USBDG.OP1` (product
+string "JimOS diagnostics E31") drawing, instead of its text, a ruler over
+the whole frame: a grid line every 10 pixels (every 50 white), x labelled
+every 20 in yellow on three rows, y every 20 in cyan on three columns, x
+320-333 tinted blue and y 160-239 red, the frame's first line (x = 333)
+magenta. Gated `--confirmed S`: 157 steps and 27 display values the same as
+TE-BOOT's.
 

@@ -38,3 +38,6 @@ target_compile_definitions(jimos-diag-codec PRIVATE JIM_DIAG_CODEC_SIGNAL=1)
 # jimos-diag-usb (E30): the same, then everything it found as USB string descriptors.
 jim_op1_image(jimos-diag-usb SOURCES src/diag_panel.c)
 target_compile_definitions(jimos-diag-usb PRIVATE JIM_DIAG_USB=1)
+# jimos-diag-ruler (E31): the same, drawing a ruler over the whole video frame: which part does the panel show?
+jim_op1_image(jimos-diag-ruler SOURCES src/diag_panel.c)
+target_compile_definitions(jimos-diag-ruler PRIVATE JIM_DIAG_USB=1 JIM_DIAG_RULER=1)

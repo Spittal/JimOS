@@ -31,6 +31,14 @@
  *   serial         S<script><variant> C<codec> R<read> O<by owner> N<steps> T<I2C failures>
  *   configuration  SPI <packets> OR <rx or> AND <rx and> LAST <3 bytes> STAT <SPI_STAT>
  *   interface      PLL <ctl found> <div found> <stat> USB <requests>
+ *
+ * jimos-diag-ruler (E31) is jimos-diag-usb drawing, instead of its text, a
+ * ruler over the whole 334 x 240 video frame, not only the 320 x 160 window
+ * JimOS draws in: a grid line every 10 pixels (every 50 white), the x
+ * (landscape column, x = 0 at the frame's last line) labelled every 20 in
+ * yellow along three rows, y labelled every 20 in cyan along three columns.
+ * The frame outside the 320 x 160 window is tinted (x 320-333 blue, y
+ * 160-239 red). A photo of the panel tells which part of the frame it shows.
  */
 #include <stdint.h>
 
@@ -45,6 +53,9 @@
 #endif
 #ifndef JIM_DIAG_USB
 #define JIM_DIAG_USB 0
+#endif
+#ifndef JIM_DIAG_RULER
+#define JIM_DIAG_RULER 0
 #endif
 #ifndef JIM_DIAG_SLOW_MS
 #define JIM_DIAG_SLOW_MS 0
@@ -81,6 +92,41 @@ static void draw(const jim_canvas *c, const jim_op1_panel_result *panel, const j
     jim_fill(c, 0, H - 1, W, H, JIM_WHITE);
     jim_fill(c, 0, 0, 1, H, JIM_WHITE);
     jim_fill(c, W - 1, 0, W, H, JIM_WHITE);
+}
+
+#define GREY 0x4208u
+#define DARK_BLUE 0x0008u
+#define DARK_RED 0x4000u
+
+/* The ruler over the whole video frame (E31). */
+static void draw_ruler(void)
+{
+    const jim_op1_screen s = jim_op1_display_screen('S');
+    const jim_canvas c = { frame, { s.lines, 240, s.script, s.lines, s.stride } };
+    const int W = c.screen.width, H = c.screen.height;
+    jim_fill(&c, 0, 0, W, H, JIM_BLACK);
+    jim_fill(&c, s.width, 0, W, H, DARK_BLUE);
+    jim_fill(&c, 0, s.height, s.width, H, DARK_RED);
+    for (int x = 0; x < W; x += 10) {
+        jim_fill(&c, x, 0, x + 1, H, x % 50 == 0 ? JIM_WHITE : GREY);
+    }
+    for (int y = 0; y < H; y += 10) {
+        jim_fill(&c, 0, y, W, y + 1, y % 50 == 0 ? JIM_WHITE : GREY);
+    }
+    jim_fill(&c, W - 1, 0, W, H, JIM_MAGENTA); /* the frame's first line */
+    char n[12];
+    for (int x = 0; x < W; x += 20) {
+        jim_decimal(n, (uint32_t)x);
+        for (int row = 12; row < H; row += 80) {
+            jim_text(&c, x + 2, row, 1, n, JIM_YELLOW);
+        }
+    }
+    for (int y = 0; y < H; y += 20) {
+        jim_decimal(n, (uint32_t)y);
+        for (int col = 42; col < W; col += 110) {
+            jim_text(&c, col, y + 2, 1, n, JIM_CYAN);
+        }
+    }
 }
 
 #if JIM_DIAG_USB
@@ -144,7 +190,7 @@ static void report(const jim_op1_panel_result *panel, const jim_op1_clocks *cloc
 static void serve(const jim_op1_panel_result *panel, const jim_op1_clocks *clocks)
 {
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
-    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS diagnostics E30");
+    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, JIM_DIAG_RULER ? "JimOS diagnostics E31" : "JimOS diagnostics E30");
     report(panel, clocks);
     jim_op1_usb_start();
     for (;;) {
@@ -162,7 +208,11 @@ int main(void)
     jim_op1_clocks_as_te_boot(&clocks);
     static jim_op1_panel_result panel;
     const jim_canvas c = { frame, jim_op1_display_screen('S') };
-    draw(&c, &panel, &clocks, 0);
+    if (JIM_DIAG_RULER) {
+        draw_ruler();
+    } else {
+        draw(&c, &panel, &clocks, 0);
+    }
     jim_op1_panel_slow_motion(JIM_DIAG_SLOW_MS);
     jim_op1_panel_codec_signal(JIM_DIAG_CODEC_SIGNAL);
     if (jim_op1_panel_init(&panel, 'S', frame) != 0 || panel.script != 'S') {
@@ -171,7 +221,9 @@ int main(void)
 #endif
         return 2; /* stopped: what the frame shows is all there is (SAFETY.md S8) */
     }
-    draw(&c, &panel, &clocks, 1);
+    if (!JIM_DIAG_RULER) {
+        draw(&c, &panel, &clocks, 1);
+    }
 #if JIM_DIAG_USB
     serve(&panel, &clocks);
 #endif
