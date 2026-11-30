@@ -45,6 +45,7 @@
 #include <stdint.h>
 
 #include "jim/platform/op1_clocks.h"
+#include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
 #include "jim/platform/op1_usb.h"
@@ -198,12 +199,45 @@ static void report(const jim_op1_panel_result *panel, const jim_op1_clocks *cloc
     jim_op1_usb_set_string(JIM_OP1_USB_INTERFACE, line);
 }
 
+/* Vendor request 1 (E33): the pins now, as 22 bytes, little-endian: "JP", PORTFIO, PORTGIO,
+ * PORTHIO, their INEN, PORTGIO_DIR, PORTHIO_DIR, then the cycle counter. */
+static void put16(uint8_t *out, uint16_t v)
+{
+    out[0] = (uint8_t)v;
+    out[1] = (uint8_t)(v >> 8);
+}
+
+static int vendor_in(uint8_t request, uint16_t value, uint8_t *out, unsigned max)
+{
+    (void)value;
+    if (request != 1 || max < 22) {
+        return -1;
+    }
+    jim_op1_panel_pins_seen p;
+    jim_op1_panel_pins(&p);
+    out[0] = 'J';
+    out[1] = 'P';
+    put16(out + 2, p.f);
+    put16(out + 4, p.g);
+    put16(out + 6, p.h);
+    put16(out + 8, p.f_inen);
+    put16(out + 10, p.g_inen);
+    put16(out + 12, p.h_inen);
+    put16(out + 14, p.g_dir);
+    put16(out + 16, p.h_dir);
+    const uint32_t t = jim_op1_cycles();
+    put16(out + 18, (uint16_t)t);
+    put16(out + 20, (uint16_t)(t >> 16));
+    return 22;
+}
+
 /* Serves the report over USB, and the video if it runs, for ever. */
 static void serve(const jim_op1_panel_result *panel, const jim_op1_clocks *clocks)
 {
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
-    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, JIM_DIAG_RULER ? "JimOS diagnostics E32" : "JimOS diagnostics E30");
+    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, JIM_DIAG_RULER ? "JimOS diagnostics E33" : "JimOS diagnostics E30");
     report(panel, clocks);
+    jim_op1_usb_on_vendor_in(vendor_in);
     jim_op1_usb_start();
     for (;;) {
         jim_op1_usb_poll();

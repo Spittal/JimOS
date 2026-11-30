@@ -38,6 +38,7 @@ any package, and installed the same way:
 | `USBDG.OP1` | `jimos-diag-usb` (E30) | `PANELDG.OP1`, then a report over the USB port: the OP-1 enumerates as "JimOS diagnostics" (1209:0001), its serial number, configuration and interface strings holding the codec's answer, the script and steps played, what the SPI controller received, and the PLL. Read with `system_profiler SPUSBDataType` (macOS) or `tools/usbip_read.py` (op1emu). `--confirmed S` |
 | `RULERDG.OP1` | `jimos-diag-ruler` (E31) | `USBDG.OP1` drawing a ruler over the whole 334 x 240 video frame instead of text: grid every 10 pixels, x labelled in yellow, y in cyan, the frame outside JimOS's 320 x 160 window tinted (x 320-333 blue, y 160-239 red). A photo tells which part of the frame the panel shows. `--confirmed S` |
 | `RULER2.OP1` | `jimos-diag-ruler` (E32) | The ruler with sawteeth (a tooth's length is the pixel's last digit): the panel's window to the pixel. `--confirmed S` |
+| `RULER3.OP1` | `jimos-diag-ruler` (E33) | The ruler with `PPI_DELAY` 0 (S8: the panel's 160 rows), and the GPIO pins live over USB: `python3 -I tools/op1_usb.py --watch 60` while moving the power switch. `--confirmed S` |
 
 ```sh
 python3 -I tools/mkpkg.py build build/bfin-sim/platform/op1/jimos-diag-panel.ldr build/pkg/PANELDG.OP1

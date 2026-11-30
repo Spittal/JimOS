@@ -63,6 +63,16 @@ typedef struct jim_op1_panel_spi {
 
 void jim_op1_panel_spi_seen(jim_op1_panel_spi *out);
 
+/* The GPIO ports' levels, for diagnostics (E33). Turns on PG0's input buffer first, as TE-BOOT and
+ * the stock firmware have it (PG0, likely the power switch); writes nothing else. */
+typedef struct jim_op1_panel_pins_seen {
+    uint16_t f, g, h;                /* PORTxIO: an input reads its pin only if its INEN bit is on */
+    uint16_t f_inen, g_inen, h_inen;
+    uint16_t g_dir, h_dir;
+} jim_op1_panel_pins_seen;
+
+void jim_op1_panel_pins(jim_op1_panel_pins_seen *out);
+
 /*
  * Codec signal, for diagnostics: when the Samsung script is chosen, pause
  * first 10 s if the codec read answered (nonzero), 30 s if it failed (the

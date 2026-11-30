@@ -2,11 +2,12 @@
 """Read a USB device's descriptors from op1emu's USB/IP server (the emulated OP-1's USB port).
 
 usage:
-  usbip_read.py [--port 3240] [--wait SECONDS] [--raw]
+  usbip_read.py [--port 3240] [--wait SECONDS] [--raw] [--pins]
 
 Attaches to bus id 1-1 on 127.0.0.1 (retrying until the firmware has connected to the bus, or
 --wait runs out), then reads, as a host enumerating it would: the device descriptor, the
-configuration descriptor, the language list and every string the descriptors name. Prints them;
+configuration descriptor, the language list and every string the descriptors name; with --pins,
+also a JimOS diagnostic's vendor request 1 (device to host: the GPIO ports, E33). Prints them;
 exit 0 if all were read. Control transfers on endpoint 0 only, nothing written to the device but
 the standard requests' setup packets. Standard library only.
 
@@ -70,8 +71,11 @@ class Device:
         self.seq = 0
 
     def get_descriptor(self, kind: int, index: int, length: int, lang: int = 0) -> bytes:
+        return self.control_in(0x80, GET_DESCRIPTOR, (kind << 8) | index, lang, length)
+
+    def control_in(self, request_type: int, request: int, value: int, index: int, length: int) -> bytes:
         self.seq += 1
-        setup = struct.pack("<BBHHH", 0x80, GET_DESCRIPTOR, (kind << 8) | index, lang, length)
+        setup = struct.pack("<BBHHH", request_type, request, value, index, length)
         header = struct.pack(">IIIII", CMD_SUBMIT, self.seq, 0x00010002, 1, 0)
         header += struct.pack(">IiiiI", 0, length, 0, 0, 0) + setup
         self.sock.sendall(header)
@@ -81,7 +85,7 @@ class Device:
             raise RuntimeError(f"unexpected reply {command} {seq}")
         data = recv_exact(self.sock, actual) if actual else b""
         if status != 0:
-            raise RuntimeError(f"descriptor {kind}/{index}: status {status}")
+            raise RuntimeError(f"request {request_type:02X}/{request} value {value:04X}: status {status}")
         return data
 
 
@@ -94,7 +98,7 @@ def string(dev: Device, index: int, lang: int) -> str:
 
 
 def main(argv: list[str]) -> int:
-    port, wait, raw = 3240, 30.0, False
+    port, wait, raw, want_pins = 3240, 30.0, False, False
     args = argv[1:]
     while args:
         a = args.pop(0)
@@ -104,6 +108,8 @@ def main(argv: list[str]) -> int:
             wait = float(args.pop(0))
         elif a == "--raw":
             raw = True
+        elif a == "--pins":
+            want_pins = True
         else:
             print(__doc__)
             return 2
@@ -132,6 +138,14 @@ def main(argv: list[str]) -> int:
     for name, index in names.items():
         if index:
             print(f"{name}: {string(dev, index, lang)}")
+    if want_pins:
+        data = dev.control_in(0xC0, 1, 0, 0, 22)
+        if len(data) != 22 or data[:2] != b"JP":
+            print(f"pins: unexpected reply {data.hex()}")
+            return 1
+        f, g, h, fi, gi, hi, gd, hd, t = struct.unpack("<8HI", data[2:])
+        print(f"pins: F {f:04X} G {g:04X} H {h:04X} INEN {fi:04X} {gi:04X} {hi:04X} DIR G {gd:04X} H {hd:04X} "
+              f"cycles {t}")
     return 0
 
 

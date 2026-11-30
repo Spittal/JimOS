@@ -37,6 +37,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E30 | A diagnostic channel over USB | **The panel shows JimOS's frame** (first time; shifted sideways, wrapping), and the unit enumerates on a Mac with the report: codec 0x9700, Samsung script 169 steps, SPI received only 0xFF, PLL found 0x2000/0x0005 |
 | E31 | Which part of the video frame does the panel show? | Columns x of about 21 to 340 (wrapping past 333) and rows y of about -31 to 118 (the top rows from the line before, samples 209-239), to about 2 pixels |
 | E32 | The panel's window to the pixel | 320 x 160 panel rows: columns x 21-340 (wrapping, mod 334); rows: 30 rows of the line's held last sample (y 239), then samples 0-129. With TE-BOOT's timing only 320 x 130 of the frame shows |
+| E33 | All 160 rows (`PPI_DELAY` 0), and which pin is the power switch | Pending the hardware run. `RULER3.OP1`; PG0 (TE-BOOT's and stock's only GPIO input) read live over USB |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1950,4 +1951,37 @@ can only repeat each column's last sample. TE-BOOT lives with it (its menu's
 lower lines, below sample 130, do not show on the unit). Using all 160 rows
 needs the data to start at the line sync (`PPI_DELAY` 0 instead of 29), a
 change to TE-BOOT's display values: SAFETY.md S8, the owner's decision.
+
+## E33: All 160 rows, and which pin is the power switch (2026-11-30, pending the hardware run)
+
+**All 160 rows.** The owner allowed one display value to differ from
+TE-BOOT's (SAFETY.md S8): `PPI_DELAY` 0 instead of 29, so the PPI drives
+each line's samples from the line sync on. Expected: the panel's 160 rows
+show samples 0-159 (E32: it shows the first 160 PPI clocks after the line
+sync). `tools/panel_script.py display` expects exactly this value in place
+of TE-BOOT's.
+
+**The power switch.** With USB connected the unit runs whatever the switch
+says (USB powers it; the switch cuts only the battery, S7 item 4), so the
+owner cannot power-cycle into TE-BOOT with USB in. The stock firmware's
+strings name a battery controller, charger and VBUS status and a "poweroff
+mode". Its only GPIO input is PG0 (E23 snapshot: `PORTGIO_INEN` 0x0001,
+PG0 reading 0 with the switch on), and TE-BOOT sets PG0 up as an
+edge-triggered interrupt (op1emu trace: `PORTGIO_INEN` 1, `POLAR` 1, `EDGE`
+1, `MASKA` 1). The likeliest power switch.
+
+**The image.** `RULER3.OP1` (`jimos-diag-ruler`, product "JimOS diagnostics
+E33"): the E32 ruler with `PPI_DELAY` 0, and a vendor request (device to
+host, request 1) that answers the GPIO ports' levels, input enables and
+directions and the cycle counter, turning on PG0's input buffer first as
+TE-BOOT and the stock firmware have it (`jim_op1_panel_pins`, in the panel
+driver). `usb.c` gains vendor device-to-host requests, if the image
+handles them; nothing goes from host to device. `tools/op1_usb.py` (new,
+libusb) reads the strings and, with `--watch`, prints each change of the
+pins while the owner moves the switch; `tools/usbip_read.py --pins` reads the
+same in op1emu.
+
+**Result (op1emu).** Through the boot ROM path: "pins: F 0000 G 0000 H
+0100 INEN 0000 0001 0000 DIR G 4000 H 0300". Gated `--confirmed S`: 157
+steps, 27 display values, the same as TE-BOOT's but `PPI_DELAY` 0.
 

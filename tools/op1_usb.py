@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Read a JimOS diagnostic image's report from the OP-1 over USB, on this computer (libusb).
+
+usage:
+  op1_usb.py                 the device's strings (manufacturer, product, serial, configuration, interface)
+  op1_usb.py --pins          also the GPIO ports' levels, once (vendor request 1, E33)
+  op1_usb.py --watch [S]     the pins every 0.1 s for S seconds (default 30), printing each change
+
+Only reads: GET_DESCRIPTOR and the image's vendor request 1 (device to host). Nothing is sent to the
+device but the requests' setup packets; nothing is written to it. Device 1209:0001 (JimOS diagnostics).
+Needs libusb-1.0 (Homebrew: brew install libusb). Standard library otherwise.
+"""
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import struct
+import sys
+import time
+
+VENDOR, PRODUCT = 0x1209, 0x0001
+NAMES = ["manufacturer", "product", "serial", "configuration", "interface"]
+
+
+def load() -> ctypes.CDLL:
+    for path in (ctypes.util.find_library("usb-1.0"), "/opt/homebrew/lib/libusb-1.0.0.dylib",
+                 "/usr/local/lib/libusb-1.0.0.dylib"):
+        if path:
+            try:
+                return ctypes.CDLL(path)
+            except OSError:
+                pass
+    sys.exit("libusb-1.0 not found (brew install libusb)")
+
+
+class Device:
+    def __init__(self) -> None:
+        self.lib = lib = load()
+        lib.libusb_open_device_with_vid_pid.restype = ctypes.c_void_p
+        lib.libusb_open_device_with_vid_pid.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16]
+        lib.libusb_get_string_descriptor_ascii.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_char_p,
+                                                           ctypes.c_int]
+        lib.libusb_control_transfer.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_uint8, ctypes.c_uint16,
+                                                ctypes.c_uint16, ctypes.c_char_p, ctypes.c_uint16, ctypes.c_uint]
+        lib.libusb_close.argtypes = [ctypes.c_void_p]
+        self.ctx = ctypes.c_void_p()
+        if lib.libusb_init(ctypes.byref(self.ctx)) != 0:
+            sys.exit("libusb_init failed")
+        self.handle = lib.libusb_open_device_with_vid_pid(self.ctx, VENDOR, PRODUCT)
+        if not self.handle:
+            sys.exit(f"no JimOS diagnostics device ({VENDOR:04x}:{PRODUCT:04x}) found")
+
+    def string(self, index: int) -> str:
+        buf = ctypes.create_string_buffer(128)
+        n = self.lib.libusb_get_string_descriptor_ascii(self.handle, index, buf, len(buf))
+        return buf.value.decode(errors="replace") if n >= 0 else f"<error {n}>"
+
+    def vendor_in(self, request: int, length: int) -> bytes:
+        buf = ctypes.create_string_buffer(length)
+        n = self.lib.libusb_control_transfer(self.handle, 0xC0, request, 0, 0, buf, length, 1000)
+        if n < 0:
+            raise OSError(f"vendor request {request}: libusb error {n}")
+        return buf.raw[:n]
+
+    def close(self) -> None:
+        self.lib.libusb_close(self.handle)
+
+
+def pins(dev: Device) -> dict[str, int]:
+    data = dev.vendor_in(1, 22)
+    if len(data) != 22 or data[:2] != b"JP":
+        raise OSError(f"unexpected pin report {data.hex()}")
+    f, g, h, fi, gi, hi, gd, hd, t = struct.unpack("<8HI", data[2:])
+    return {"F": f, "G": g, "H": h, "F_INEN": fi, "G_INEN": gi, "H_INEN": hi, "G_DIR": gd, "H_DIR": hd, "cycles": t}
+
+
+def show(p: dict[str, int]) -> str:
+    return " ".join(f"{k} {v:04X}" for k, v in p.items() if k != "cycles") + f"  PG0 {p['G'] & 1}"
+
+
+def main(argv: list[str]) -> int:
+    args = argv[1:]
+    want_pins = "--pins" in args
+    watch = None
+    if "--watch" in args:
+        i = args.index("--watch")
+        watch = float(args[i + 1]) if i + 1 < len(args) else 30.0
+    if any(a.startswith("-") and a not in ("--pins", "--watch") for a in args):
+        print(__doc__)
+        return 2
+    dev = Device()
+    try:
+        for i, name in enumerate(NAMES, 1):
+            print(f"{name}: {dev.string(i)}")
+        if want_pins or watch is not None:
+            last = pins(dev)
+            print(time.strftime("%H:%M:%S"), show(last))
+        if watch is not None:
+            end = time.monotonic() + watch
+            while time.monotonic() < end:
+                time.sleep(0.1)
+                now = pins(dev)
+                if {k: v for k, v in now.items() if k != "cycles"} != {k: v for k, v in last.items() if k != "cycles"}:
+                    print(time.strftime("%H:%M:%S"), show(now), flush=True)
+                last = now
+    finally:
+        dev.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

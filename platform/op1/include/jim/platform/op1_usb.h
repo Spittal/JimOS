@@ -7,7 +7,8 @@
  *
  * The controller is set up with TE-BOOT's register values (its upload mode,
  * traced in op1emu, E30), at full speed. Polled: no interrupts. Endpoint 0
- * only; standard requests only; anything else is stalled.
+ * only; standard requests, and vendor requests from device to host (reads)
+ * if the image handles them; anything else is stalled.
  */
 #ifndef JIM_PLATFORM_OP1_USB_H
 #define JIM_PLATFORM_OP1_USB_H
@@ -37,6 +38,12 @@ void jim_op1_usb_reconnect(void);
 
 /* Serves the host: call often (every few milliseconds at least). */
 void jim_op1_usb_poll(void);
+
+/* A vendor request from device to host (bmRequestType 0xC0): fills `out` (at most `max` bytes) and
+ * returns how many, or -1 to stall. Called from jim_op1_usb_poll. Nothing goes from host to device. */
+#define JIM_OP1_USB_VENDOR_MAX 64
+typedef int (*jim_op1_usb_vendor_in)(uint8_t request, uint16_t value, uint8_t *out, unsigned max);
+void jim_op1_usb_on_vendor_in(jim_op1_usb_vendor_in handler);
 
 /* What happened so far: setup packets served, and the address the host gave. */
 uint32_t jim_op1_usb_requests(void);

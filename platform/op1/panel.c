@@ -41,6 +41,9 @@
 #define PORTHIO_DIR MMR16(0xFFC01730u)
 #define PORTH_FER MMR16(0xFFC03208u)
 #define PORTHIO_SET MMR16(0xFFC01708u)
+#define PORTGIO MMR16(0xFFC01500u)
+#define PORTHIO MMR16(0xFFC01700u)
+#define PORTHIO_INEN MMR16(0xFFC01740u)
 #define PORTH_MUX MMR16(0xFFC03218u)
 #define MMR32(address) (*(volatile uint32_t *)(address))
 /* The Samsung path (E25): the SPI controller, the timers, the PPI and DMA channel 0. */
@@ -321,7 +324,8 @@ static void rgb_timers(void)
     PORTF_FER = 0xFFFFu;
     PORTF_MUX = PORTF_MUX | PORTF_MUX_PPI;
     PIN_0xFFC03288 = (PIN_0xFFC03288 & ~0x0003u) | 0x0001u;
-    PPI_DELAY = 29u;
+    PPI_DELAY = 0u; /* TE-BOOT: 29. The data from the line sync on, so the panel's 160 rows show samples 0-159
+                       (SAFETY.md S8, E32/E33) */
     PPI_COUNT = 239u;
     PPI_FRAME = 0;
     PPI_CONTROL = 0xB81Eu;
@@ -350,6 +354,23 @@ static jim_op1_panel_spi spi_seen = { 0, 0, 0xFFu, 0, { 0, 0, 0 } };
 void jim_op1_panel_spi_seen(jim_op1_panel_spi *out)
 {
     *out = spi_seen;
+}
+
+void jim_op1_panel_pins(jim_op1_panel_pins_seen *out)
+{
+    /* PG0's input buffer on, as TE-BOOT and the stock firmware leave it (their only input, E33); nothing else. */
+    if (!(PORTGIO_INEN & 0x0001u)) {
+        PORTGIO_INEN = PORTGIO_INEN | 0x0001u;
+        __asm__ volatile("SSYNC;");
+    }
+    out->f = PORTFIO;
+    out->g = PORTGIO;
+    out->h = PORTHIO;
+    out->f_inen = PORTFIO_INEN;
+    out->g_inen = PORTGIO_INEN;
+    out->h_inen = PORTHIO_INEN;
+    out->g_dir = PORTGIO_DIR;
+    out->h_dir = PORTHIO_DIR;
 }
 
 static void spi_received(int i, uint16_t value)

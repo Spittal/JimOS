@@ -72,6 +72,9 @@ static const uint8_t languages[4] = { 4, 3, 0x09, 0x04 }; /* English (US) */
 /* String descriptors, built in place: length, type 3, then UTF-16LE. */
 static uint8_t strings[JIM_OP1_USB_STRINGS][2 + 2 * JIM_OP1_USB_STRING_MAX];
 
+static jim_op1_usb_vendor_in vendor_in;
+static uint8_t vendor_reply[JIM_OP1_USB_VENDOR_MAX];
+
 static uint8_t pending_address;
 static uint8_t address;
 static uint32_t requests;
@@ -90,6 +93,11 @@ void jim_op1_usb_set_string(int index, const char *text)
     }
     s[0] = (uint8_t)(2 + 2 * n);
     s[1] = 3;
+}
+
+void jim_op1_usb_on_vendor_in(jim_op1_usb_vendor_in handler)
+{
+    vendor_in = handler;
 }
 
 uint32_t jim_op1_usb_requests(void)
@@ -197,7 +205,16 @@ static void setup(const uint8_t *p)
     static const uint8_t zero[2] = { 0, 0 };
     static uint8_t configuration;
     requests++;
-    if ((type & 0x60) != 0) { /* class or vendor: none */
+    if (type == 0xC0 && vendor_in) { /* vendor, device to host: the image's handler */
+        const int n = vendor_in(request, value, vendor_reply, sizeof vendor_reply);
+        if (n < 0) {
+            stall();
+        } else {
+            reply(vendor_reply, (uint32_t)n, length);
+        }
+        return;
+    }
+    if ((type & 0x60) != 0) { /* any other class or vendor request: none */
         stall();
         return;
     }
