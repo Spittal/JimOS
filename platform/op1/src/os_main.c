@@ -112,6 +112,13 @@ int main(void)
     jim_op1_usb_start();
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     jim_keys_init(); /* the keys and encoders (E39) */
+#ifdef JIM_TEST_HANG
+    /* jimos-os-hangtest (E45): stop feeding the watchdog, so the loader's watchdog must restart the unit into the
+     * installed image. Only for testing that safety net, by a RAM run. */
+    jim_hal_log(JIM_LOG_WARN, "test", "hanging on purpose: the watchdog should restart the unit");
+    for (;;) {
+    }
+#endif
     uint32_t last = cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */

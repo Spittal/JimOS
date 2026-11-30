@@ -92,7 +92,8 @@ int jim_op1_ramrun_handoff_take(jim_op1_ramrun_handoff *out)
 
 void jim_op1_ramrun_feed(void)
 {
-    MMR16(0xFFC00208u) = 0; /* WDOG_STAT: any write reloads the count */
+    MMR32(0xFFC00208u) = 0; /* WDOG_STAT, a 32-bit register: any 32-bit write reloads the count (a 16-bit store
+                             * is ignored: E45's first RAM run on the unit was restarted after 8 s) */
 }
 
 /* ---- the loader: SDRAM only, calls nothing ---- */

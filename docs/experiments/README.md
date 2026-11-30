@@ -49,7 +49,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E42 | The safe-area finder | Measured on the unit: visible columns 0–316, rows 0–146 (the bezel hides 3 columns and 13 rows). Safe area 0,0,317,147 |
 | E43 | The codec's clock, outputs off | On the unit, no clock reaches SPORT0 in either direction (0 words; the transmit FIFO full). Next: read the stock firmware's SPORT, DMA and pin set-up with `jimos.regs` 0.3.0 |
 | E44 | The stock audio set-up, read statically | Codec clock 16.9344 MHz (R8 0x22), 32-bit I²S, the SPORT bits (stereo at bit 9); before audio the stock raises expander 0x27's only output (GP5), which TE-BOOT holds low. `CLOCK3.OP1` does the same; pending the unit |
-| E45 | Run an image from RAM over USB | In op1emu: an image sent with `./jimos run` loads and starts in under a second, the panel and the log carry over, runs chain. `BASE.OP1` released for the one install |
+| E45 | Run an image from RAM over USB | Works on the unit: `./jimos run` starts an image in 0.2 s, the screen and log carry over, and a hanging image is restarted into the installed base by the watchdog |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2674,3 +2674,18 @@ nothing is written to NAND, OTP or I²C.
 
 **On the unit.** One install of `BASE.OP1`, then experiments by
 `./jimos run`, unattended.
+
+**Result (device, 2026-11-30).** The owner installed `BASE.OP1` once.
+
+- **A run:** `./jimos run` sent 39 KB in 0.2 s, and the loaded image
+  reconnected and logged `running from RAM, load 1`. The screen held across
+  the jump (the owner).
+- **The watchdog:** `jimos-os-hangtest`, run from RAM, logged its warning
+  and hung. The watchdog restarted the unit into the installed base, back on
+  USB about 6 s later (boot 5).
+- **A bug the log showed:** the first RAM image had itself been restarted
+  after 8 s, an unplanned boot 3. `jim_op1_ramrun_feed` wrote `WDOG_STAT`
+  with a 16-bit store, and `WDOG_STAT` is a 32-bit register: the store is
+  ignored. Now 32-bit. The feed runs in the loaded image, not the base, so
+  no reinstall was needed. A RAM image with the fix ran past 30 s without a
+  restart.
