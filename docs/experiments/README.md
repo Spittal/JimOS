@@ -37,7 +37,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E30 | A diagnostic channel over USB | **The panel shows JimOS's frame** (first time; shifted sideways, wrapping), and the unit enumerates on a Mac with the report: codec 0x9700, Samsung script 169 steps, SPI received only 0xFF, PLL found 0x2000/0x0005 |
 | E31 | Which part of the video frame does the panel show? | Columns x of about 21 to 340 (wrapping past 333) and rows y of about -31 to 118 (the top rows from the line before, samples 209-239), to about 2 pixels |
 | E32 | The panel's window to the pixel | 320 x 160 panel rows: columns x 21-340 (wrapping, mod 334); rows: 30 rows of the line's held last sample (y 239), then samples 0-129. With TE-BOOT's timing only 320 x 130 of the frame shows |
-| E33 | All 160 rows (`PPI_DELAY` 0), and which pin is the power switch | Pending the hardware run. `RULER3.OP1`; PG0 (TE-BOOT's and stock's only GPIO input) read live over USB |
+| E33 | All 160 rows (`PPI_DELAY` 0), and which pin is the power switch | All 160 rows show samples 0-159. PG0 is not the switch: it is the key expander's (0x22) interrupt. With USB in, TE-BOOT (menu and upload mode) turns off when the switch goes off and the unit reboots; JimOS keeps running |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1952,7 +1952,7 @@ lower lines, below sample 130, do not show on the unit). Using all 160 rows
 needs the data to start at the line sync (`PPI_DELAY` 0 instead of 29), a
 change to TE-BOOT's display values: SAFETY.md S8, the owner's decision.
 
-## E33: All 160 rows, and which pin is the power switch (2026-11-30, pending the hardware run)
+## E33: All 160 rows, and which pin is the power switch (2026-11-30)
 
 **All 160 rows.** The owner allowed one display value to differ from
 TE-BOOT's (SAFETY.md S8): `PPI_DELAY` 0 instead of 29, so the PPI drives
@@ -1984,4 +1984,25 @@ same in op1emu.
 **Result (op1emu).** Through the boot ROM path: "pins: F 0000 G 0000 H
 0100 INEN 0000 0001 0000 DIR G 4000 H 0300". Gated `--confirmed S`: 157
 steps, 27 display values, the same as TE-BOOT's but `PPI_DELAY` 0.
+
+**Result (device, 2026-11-30).**
+
+- **All 160 rows.** The y = 0 grid line is at the panel's top edge, y 140's
+  labels near the bottom and the red tint (y 160) just under the last row:
+  the panel shows samples 0-159. With E32's columns, the panel's window is
+  x 21-340 (mod 334), y 0-159.
+- **PG0 is not the switch.** Polled every 0.1 s over USB through seven
+  moves of the switch, PG0 read 0 throughout (the watch then lost the
+  device once; see below). TE-BOOT's disassembly says what PG0 is: its
+  port G interrupt handler (L1 code at 0xFFA005E6), on PG0 set, queues an
+  I²C read of two bytes from device 0x22 register 0x12 (an MCP23017's
+  GPIOA/B, the key expander), masks PG0 and clears it; the read's callback
+  (0xFFA00BEC) decodes bits 0-3 as four keys and bits 4-15 as the rest, and
+  reads again until the inputs settle. PG0 is the key expander's interrupt.
+- **The switch with USB in.** In TE-BOOT, menu and upload mode alike (USB
+  enumerated as the disk), moving the switch off turns the unit off, and USB
+  power then boots it again (into JimOS). With JimOS (`RULER3.OP1`) running
+  and enumerated, moving it off changed nothing on the screen and the device
+  stayed on the bus (presence polled every 0.2 s). So TE-BOOT's state lets
+  the switch cut power and JimOS's does not; what differs is not yet known.
 
