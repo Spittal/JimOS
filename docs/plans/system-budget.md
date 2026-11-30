@@ -81,6 +81,11 @@ Three options, cheapest last:
 | B. L1 tiles, SDRAM frame | redraw only dirty 32x32 tiles in L1, DMA each to the SDRAM frame, DMA the frame to the panel | CPU never touches SDRAM for drawing; panel DMA still full frames | B is a superset of A |
 | C. L1 tiles, straight to the panel | DMA dirty tiles directly into the panel controller's window | minimal traffic: only what changed | the controller accepting partial-window writes |
 
+**Measured on the unit (E40, E41):** the core's uncached SDRAM traffic
+(drawing or copying a canvas there) makes the Samsung panel's continuous
+video DMA underrun, and the picture shifts. B, with tiles in L1 and copies
+by memory DMA, is not just cheaper: it is required.
+
 Recommendation: build B (it works whatever the panel is), and move to C if
 the panel allows it. A retained scene (widgets that know their bounds) gives
 the dirty tiles for free; most frames on an OP-1 change a few dials and a

@@ -45,7 +45,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E38 | Which pin is each key? | All 57 keys and 4 encoders measured on the unit, every one where op1emu's map puts it (docs/hardware/keys.md). The volume knob is not on the expanders |
 | E39 | The keys drive the shell; the safe area | On the unit the keys and encoders drive the shell, and the safe area works (bottom 15 rows, by eye); but the picture shifts at redraws (E40) |
 | E40 | The picture shifts at each redraw | The PPI underruns (PPI_STATUS UNDR, read on the unit): the core's SDRAM copy starves the video DMA. A frame-order copy helped, not enough; the copy now goes by memory DMA, which yields to the video. `SHELL3.OP1` still underran on the unit |
-| E41 | Drawing in L1 tiles | The core draws 32 x 32 tiles in L1, memory DMA moves them: no core SDRAM traffic to draw. Tiles equal the whole scene pixel for pixel (both targets). `SHELL4.OP1` pending the unit |
+| E41 | Drawing in L1 tiles | Fixed on the unit: no underrun in about 247 redraws. The core draws 32 x 32 tiles in L1, memory DMA moves them, and the core makes no SDRAM traffic to draw. Tiles equal the whole scene pixel for pixel (both targets) |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2395,4 +2395,16 @@ by DMA).
   simulator's goldens are unchanged.
 
 **Result (op1emu).** The help overlay and the modes draw correctly, wrap
-included. `SHELL4.OP1` gated on every variant and released. Pending the unit.
+included. `SHELL4.OP1` gated on every variant and released.
+
+**Result (device, 2026-11-30).** "Works great!" (the owner).
+
+- The picture holds through hard encoder spinning and key mashing.
+- In the log, 228 inputs and about 247 redraws passed without `PPI_STATUS`
+  ever showing UNDR: it stayed 0x0800, the frame-track flag set since boot.
+- The shift is fixed.
+- The lesson: on this unit the core must not stream through uncached SDRAM
+  while the panel's video runs. Draw in L1, move with DMA, and leave SDRAM
+  to DMA, or to the cache once it's on.
+
+Logs: `local/hardware-runs/e39-e41-shell-20261130.log`.
