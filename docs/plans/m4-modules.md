@@ -20,6 +20,7 @@ examples a new developer copies.
 | Recorder | the master recorded to RAM, played back | the end of the chain |
 | Input | the mic, with level and monitoring | the codec ADC path |
 | Sequencer | a plain endless-style step recorder | note generation, tempo and sync |
+| LFO / modulator | a sine LFO bound to any parameter | modulation routing, tempo sync |
 
 ## How modules get onto a unit
 
@@ -104,10 +105,18 @@ memory. Whether that's worth its cost is to be measured.
 - **A getting-started guide** that goes from nothing to a module making sound
   on the unit, in under fifteen minutes.
 
+## Stacks: LFOs and effects
+
+A synth's effects, its LFOs and the master rack are stacks: ordered lists of
+modules. The UI kit gets one list widget (add, remove, reorder, bypass,
+select to edit) with each entry's CPU cost shown. The stack refuses or warns
+before a new entry would exceed the audio budget, using the measured cost
+per module (M3.8's meters). This is the owner's request, 2026-11-30.
+
 ## Open questions
 
-- **Effects on a synth.** How many slots, and whether order is fixed or user
-  chosen.
+- **Stack limits.** Fixed slot counts or limited only by CPU, and how a
+  warning looks before a stack would exceed the budget.
 - **Multitrack and recorder memory.** RAM only until storage exists. 64 MB of
   SDRAM, shared with everything else, holds at most about 3 minutes of four
   mono 16-bit tracks (about 1 minute of four stereo 24-bit tracks). A

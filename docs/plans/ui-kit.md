@@ -72,7 +72,7 @@ the bezel, and `screenshot ... bezel` shows what the user would miss.
 | Layer | What | Where |
 |---|---|---|
 | gfx | pixels: canvas, fill, lines, text, coverage-mask icons; fonts | `core/gfx` |
-| ui: widgets | label, value, encoder bar, dial, meter, waveform, envelope, list, slider grid, keyboard strip, and the help overlay | `core/ui` |
+| ui: widgets | label, value, encoder bar, dial, meter, waveform, envelope, list, slider grid, keyboard strip, the help overlay, and the stack (an editable list of modules with CPU costs and budget warnings, for LFOs and effects) | `core/ui` |
 | ui: layout | the screen's regions: header (module name, mode), body, encoder row, status; a grid so widgets line up across modules | `core/ui` |
 | ui: binding | a parameter bound to an encoder: turning, acceleration, shift for fine steps, value formatting (Hz, dB, ms, notes), help text | `core/ui` |
 | ui: theme | the encoder colours (blue, green, white, orange), the palette, spacing and fonts, as named constants | `core/ui` |

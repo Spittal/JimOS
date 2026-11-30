@@ -50,6 +50,14 @@ behind a small, versioned C ABI, like today's engine ABI
 | Recorder | COM | the final stage of the audio chain: records the master | plain WAV, tape emulation |
 | Input | mic | brings audio in | mic, line in, FM radio |
 | Sequencer | sequencer | generates notes for an engine | endless, pattern, arpeggiator |
+| LFO / modulator | on a synth or effect parameter | moves parameters over time | sine LFO, random, envelope follower, tempo-synced |
+
+**Stacks** (the owner's direction, 2026-11-30). LFOs and effects are added
+as stacks: a list UI where modules are added, removed, reordered and
+bypassed. The same list pattern works for a synth's effects, its LFOs and
+the master rack. Each entry shows its CPU cost, and the stack warns before
+the audio budget is exceeded (system-budget.md). It's part of the UI kit
+(ui-kit.md) and of M4.
 
 The master bus key opens an effects rack: master EQ, compressor, drive, all
 ordinary effect modules.
