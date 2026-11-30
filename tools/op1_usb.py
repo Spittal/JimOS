@@ -7,7 +7,8 @@ usage:
   op1_usb.py --watch [S]     the pins every 0.1 s for S seconds (default 30), printing each change
   op1_usb.py --reboot        ask the image to restart (hold COM on the OP-1 for TE-BOOT's menu)
 
-Otherwise only reads: GET_DESCRIPTOR and the image's vendor request 1 (device to host). --reboot is
+Otherwise only reads: GET_DESCRIPTOR and the image's vendor requests 1 and 3 (device to host; 3, the
+log, is read by tools/jimos.py log). --reboot is
 the one command a device receives from this repository (SAFETY.md S5): vendor request 2, value
 0x7E57, no data; the image restarts through its watchdog. Nothing is written to the device.
 Device 1209:0001 (JimOS diagnostics).
@@ -58,9 +59,9 @@ class Device:
         n = self.lib.libusb_get_string_descriptor_ascii(self.handle, index, buf, len(buf))
         return buf.value.decode(errors="replace") if n >= 0 else f"<error {n}>"
 
-    def vendor_in(self, request: int, length: int) -> bytes:
+    def vendor_in(self, request: int, length: int, value: int = 0, index: int = 0) -> bytes:
         buf = ctypes.create_string_buffer(length)
-        n = self.lib.libusb_control_transfer(self.handle, 0xC0, request, 0, 0, buf, length, 1000)
+        n = self.lib.libusb_control_transfer(self.handle, 0xC0, request, value, index, buf, length, 1000)
         if n < 0:
             raise OSError(f"vendor request {request}: libusb error {n}")
         return buf.raw[:n]

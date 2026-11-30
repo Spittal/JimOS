@@ -2,22 +2,51 @@
  * jim/hal.h on the OP-1. The core draws into a landscape canvas in SDRAM;
  * presenting copies it into the panel's rotated frame (op1_display.h), which
  * the panel shows (the Samsung panel's video streams it continuously).
- * Log lines go to a buffer in SDRAM, for M3.1's USB log stream.
+ *
+ * The log (E37): lines "[   s.mmm] level module: text", as the simulator
+ * prints them, into a 16 KB ring in SDRAM, read over USB with vendor
+ * request 3 (`jimos log`). The ring is not cleared at start when it is
+ * intact (its magic and position make sense), so a restart without power
+ * loss (the watchdog, `jimos run`) keeps the lines before it: each start
+ * adds a "boot N" line.
+ *
+ * Request 3: the position to read from is value | index << 16 (bytes since the
+ * log began). The reply is the position its data starts at (4 bytes, little
+ * endian), then up to 60 bytes of log. The start is later than asked when
+ * the ring overwrote those bytes, and earlier than asked when the device
+ * restarted with a new log (the host's position is ahead of the log's end):
+ * then it starts at the oldest byte kept.
  */
 #include "hal_op1.h"
 
 #include "jim/platform/op1_display.h"
+#include "log_ring.h"
 
 static jim_rgb565 *panel_frame;
 static jim_op1_screen panel_screen;
+static uint32_t now_ms;
 
-static char log_buffer[16384] __attribute__((section(".sdram")));
-static uint32_t log_used;
+static jim_log_ring ring __attribute__((section(".sdram"), aligned(4)));
+
+static void log_put(const char *s)
+{
+    jim_log_ring_put(&ring, s);
+}
 
 void jim_hal_op1_init(jim_rgb565 *frame, jim_op1_screen screen)
 {
     panel_frame = frame;
     panel_screen = screen;
+    char number[12];
+    jim_decimal(number, (int32_t)jim_log_ring_boot(&ring));
+    log_put("--- boot ");
+    log_put(number);
+    log_put(" ---\n");
+}
+
+void jim_hal_op1_set_time(uint32_t ms)
+{
+    now_ms = ms;
 }
 
 void jim_hal_present(const jim_canvas *c)
@@ -33,16 +62,29 @@ void jim_hal_present(const jim_canvas *c)
     jim_op1_display_show(panel_frame, panel_screen);
 }
 
-static void log_put(const char *s)
-{
-    while (*s && log_used < sizeof log_buffer) {
-        log_buffer[log_used++] = *s++;
-    }
-}
-
 void jim_hal_log(jim_log_level level, const char *module, const char *text)
 {
-    static const char *const levels[] = { "debug ", "info ", "warn ", "error " };
+    static const char *const levels[] = { "debug ", "info  ", "warn  ", "error " };
+    char stamp[20], number[12];
+    /* "[%4u.%03u] " */
+    int n = jim_decimal(number, (int32_t)(now_ms / 1000u));
+    int at = 0;
+    stamp[at++] = '[';
+    for (int pad = n; pad < 4; pad++) {
+        stamp[at++] = ' ';
+    }
+    for (int i = 0; i < n; i++) {
+        stamp[at++] = number[i];
+    }
+    stamp[at++] = '.';
+    const uint32_t ms = now_ms % 1000u;
+    stamp[at++] = (char)('0' + ms / 100u);
+    stamp[at++] = (char)('0' + ms / 10u % 10u);
+    stamp[at++] = (char)('0' + ms % 10u);
+    stamp[at++] = ']';
+    stamp[at++] = ' ';
+    stamp[at] = 0;
+    log_put(stamp);
     log_put(levels[level & 3]);
     log_put(module);
     log_put(": ");
@@ -50,8 +92,7 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text)
     log_put("\n");
 }
 
-const char *jim_hal_op1_log(uint32_t *length)
+int jim_hal_op1_log_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max)
 {
-    *length = log_used;
-    return log_buffer;
+    return jim_log_ring_reply(&ring, (uint32_t)value | (uint32_t)index << 16, out, max);
 }

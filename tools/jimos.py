@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """jimos: one command for working on JimOS (docs/plans/developer-experience.md).
 
-Target: the simulator (jimos-sim, the whole OS on this computer, headless). The device and op1emu come next,
-with the same verbs.
+Targets: the simulator (jimos-sim, the whole OS on this computer, headless), op1emu (over its USB/IP port)
+and the device (over USB, libusb). Not every verb reaches every target yet.
 
 usage:
   jimos sim [jimos-sim options]            the simulator, reading commands from stdin (or --script FILE)
   jimos ui [--do "CMDS"]                   what is on screen as JSON, after the commands
   jimos screenshot OUT.png [--do "CMDS"]   the screen as a PNG, after the commands
   jimos test [--update-goldens] [NAME...]  the simulator sessions in tests/ui (all, or the NAMEd ones)
+  jimos log [--target device|emu] [--once] [--json] [--port N]
+                                           a running JimOS image's log (jimos-os, E37): new lines as they
+                                           come until Ctrl-C, or with --once what is there now, then exit.
+                                           Target device by default (USB); emu: op1emu's USB/IP port 3240.
+                                           In the simulator the log is jimos-sim's stderr.
 
 CMDS are simulator commands separated by ';', for example "press drum; turn blue 5; down help".
 Each command builds what it needs first (cmake --build --preset host). Exit status: 0 ok, 1 a test or
@@ -16,10 +21,13 @@ expectation failed, 2 bad usage or a build failure.
 """
 from __future__ import annotations
 
+import importlib.util
+import json
 import os
+import re
 import subprocess
 import sys
-import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,14 +89,89 @@ def test(args: list[str]) -> int:
     return 1 if failed else 0
 
 
+LOG_REQUEST = 3
+LINE = re.compile(r"^\[\s*(\d+)\.(\d{3})\] (\w+)\s+([^:]+): (.*)$")
+
+
+def tool(name: str):
+    """A sibling tool as a module (python -I does not put this directory on the path)."""
+    spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def option(args: list[str], name: str, default: str) -> str:
+    if name in args:
+        i = args.index(name)
+        if i + 1 < len(args):
+            return args[i + 1]
+        sys.exit(f"jimos: {name} needs a value")
+    return default
+
+
+def log(args: list[str]) -> int:
+    target = option(args, "--target", "device")
+    once, as_json = "--once" in args, "--json" in args
+    if target == "device":
+        dev = tool("op1_usb").Device()
+        read = lambda pos: dev.vendor_in(LOG_REQUEST, 64, pos & 0xFFFF, pos >> 16)  # noqa: E731
+    elif target == "emu":
+        usbip = tool("usbip_read")
+        dev = usbip.Device(usbip.attach(int(option(args, "--port", "3240")), 30.0))
+        read = lambda pos: dev.control_in(0xC0, LOG_REQUEST, pos & 0xFFFF, pos >> 16, 64)  # noqa: E731
+    else:
+        sys.exit("jimos: log --target device|emu (in the simulator the log is jimos-sim's stderr)")
+
+    def emit(line: str) -> None:
+        if not as_json:
+            print(line, flush=True)
+            return
+        m = LINE.match(line)
+        if m:
+            record = {"t": int(m[1]) * 1000 + int(m[2]), "level": m[3], "module": m[4], "text": m[5]}
+        else:
+            record = {"text": line}
+        print(json.dumps(record), flush=True)
+
+    pos, partial = 0, ""
+    try:
+        while True:
+            reply = read(pos)
+            if len(reply) < 4:
+                sys.exit(f"jimos: short log reply {reply.hex()} (is the image jimos-os, E37 or later?)")
+            start = int.from_bytes(reply[:4], "little")
+            data = reply[4:].decode("ascii", errors="replace")
+            if start > pos:
+                emit(f"[... {start - pos} bytes overwritten before they were read]")
+            elif start < pos:
+                emit("[... the device restarted with a new log]")
+                partial = ""
+            pos = start + len(reply) - 4
+            partial += data
+            *lines, partial = partial.split("\n")
+            for line in lines:
+                emit(line)
+            if not data:
+                if once:
+                    return 0
+                time.sleep(0.1)
+    except KeyboardInterrupt:
+        return 0
+    except OSError as e:
+        sys.exit(f"jimos: log: {e}")
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
         print(__doc__)
         return 0 if len(argv) >= 2 else 2
     verb, args = argv[1], argv[2:]
-    if verb not in ("sim", "ui", "screenshot", "test"):
+    if verb not in ("sim", "ui", "screenshot", "test", "log"):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
+    if verb == "log":
+        return log(args)
     build()
     if verb == "sim":
         return subprocess.run([str(SIM)] + args).returncode

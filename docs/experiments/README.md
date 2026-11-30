@@ -41,6 +41,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E34 | A restart over USB, into TE-BOOT with COM held | Works: `tools/op1_usb.py --reboot` with COM held opens TE-BOOT's menu with USB in (second try; the first, a brief boot screen, then JimOS again) |
 | E35 | JimOS drawn in the panel's window; the restart in the main image | With screen column 0 at frame line 311: left (yellow) and top (cyan) edges show; the right (magenta) one is driven but sits under the bezel; the bottom row (159) does not show. JimOS's screen: 320 x 160, the right column and bottom row not to be relied on |
 | E36 | One core behind a hardware layer: a headless simulator and the Blackfin | Yes: `jimos-sim` runs the shell from scripts against golden screens in milliseconds; the same core, as `jimos-os`, boots through TE-BOOT in op1emu and draws the same screen |
+| E37 | The log over USB | In op1emu, `./jimos log --target emu` reads jimos-os's log (text or JSON) over USB/IP; the ring's edge cases pass on both targets. Not yet on the unit |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2140,3 +2141,37 @@ without hardware (developer-experience.md, ADR 0006)?
 
 `jimos-os` has not been gated or run on the unit. It has no keys yet (M3.4),
 so on the unit it would only show its first screen.
+
+## E37: The log over USB (2026-11-30, M3.1)
+
+**Built.**
+
+- **On the device** (`jimos-os`, `platform/op1/src/hal_op1.c` and
+  `log_ring.c`): `jim_hal_log` writes lines in the simulator's format
+  (`[   s.mmm] level module: text`) into a 16 KB ring in SDRAM.
+  - The ring is kept over a restart without power loss when its magic and
+    position make sense, and each start adds a `--- boot N ---` line.
+  - Vendor request 3 reads it from a position: `value | index << 16`. The
+    reply is the position its data starts at (4 bytes), then up to 60 bytes.
+    A later start means bytes were overwritten. An earlier one means the
+    device restarted with a new log.
+  - USB vendor handlers now get the setup packet's index too.
+- **On the computer:** `./jimos log [--target device|emu] [--once] [--json]`.
+  The device is reached through libusb (`tools/op1_usb.py`), op1emu through
+  USB/IP (`tools/usbip_read.py`). `--once` reads what is there and exits;
+  `--json` gives one object per line (`t`, `level`, `module`, `text`).
+- `scripts/emu-e6.sh` takes `EMU_HOLD_MS` to keep the emulator up for a USB/IP
+  client.
+
+**Results.**
+
+- In op1emu (`EMU_HOLD_MS=40000 OP1EMU_CODEC_READ=97 scripts/emu-e6.sh
+  --boot-rom jimos-os.ldr`), `./jimos log --target emu --once` read the boot
+  line, "JimOS 0.1.0 started" and "usb: started", both as text and as JSON.
+- `test_log_ring` passes on the host and in the Blackfin simulator. It covers
+  reads, the reply limit, a restart keeping the log, a host ahead of a new
+  log, and 20 KB through the 16 KB ring.
+
+Not yet on the unit. Whether the ring survives the watchdog restart on
+hardware depends on TE-BOOT's INIT not touching that SDRAM; the boot counter
+will tell.

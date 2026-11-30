@@ -2,12 +2,17 @@
 #ifndef JIM_HAL_OP1_H
 #define JIM_HAL_OP1_H
 
+#include <stdint.h>
+
 #include "jim/hal.h"
 #include "jim/platform/op1_display.h"
 
-/* The panel frame and screen that jim_hal_present draws into. */
+/* The panel frame and screen that jim_hal_present draws into; starts the log (a "boot N" line). */
 void jim_hal_op1_init(jim_rgb565 *frame, jim_op1_screen screen);
-/* The log so far (it stops when its 16 KB are full, for now). */
-const char *jim_hal_op1_log(uint32_t *length);
+/* The time the log stamps lines with, in ms since start. */
+void jim_hal_op1_set_time(uint32_t ms);
+/* Vendor request 3, the log (hal_op1.c's comment): the reply into `out`, or -1. */
+#define JIM_OP1_USB_LOG_REQUEST 3u
+int jim_hal_op1_log_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max);
 
 #endif

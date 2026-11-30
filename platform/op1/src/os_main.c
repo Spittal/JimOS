@@ -1,7 +1,8 @@
 /*
  * jimos-os: the JimOS core (core/os) on the OP-1, behind jim/hal.h. The same
  * shell the simulator runs (tests/ui/shell.jss); no keys yet (M3.4), so it
- * shows its first screen. Serves USB for the restart request (E34).
+ * shows its first screen. Serves USB: the restart request (E34) and the
+ * log (vendor request 3, `jimos log`, E37).
  * Built and gated like any image; to hardware only as a released package
  * (SAFETY.md S5).
  */
@@ -16,6 +17,11 @@
 
 static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".sdram"), aligned(32)));
 static jim_rgb565 canvas_pixels[400 * 200] __attribute__((section(".sdram"), aligned(32)));
+
+static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *out, unsigned max)
+{
+    return request == JIM_OP1_USB_LOG_REQUEST ? jim_hal_op1_log_reply(value, index, out, max) : -1;
+}
 
 static inline uint32_t cycles(void)
 {
@@ -42,7 +48,9 @@ int main(void)
 
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);
+    jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
     jim_op1_usb_start();
+    jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     uint32_t last = cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
@@ -54,6 +62,7 @@ int main(void)
         last = t;
         now_ms += spare / 400000u;
         spare %= 400000u;
+        jim_hal_op1_set_time(now_ms);
         jim_os_tick(now_ms);
     }
 }

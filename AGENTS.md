@@ -23,6 +23,7 @@ this, stop and ask the user.
 ./jimos ui --do "press drum; turn blue 5"        # what is on screen, as JSON
 ./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
 ./jimos sim                 # the simulator, commands from stdin (usage: platform/sim/main.c)
+./jimos log --target device --once    # a running jimos-os image's log over USB (--target emu: op1emu; --json)
 scripts/check.sh            # safety + layering + tables + host build + tests (run before finishing)
 scripts/check.sh --device   # also Blackfin build, simulator tests, cycle benchmark
 cmake --preset host && cmake --build --preset host && ctest --preset host

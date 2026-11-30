@@ -39,10 +39,13 @@ void jim_op1_usb_reconnect(void);
 /* Serves the host: call often (every few milliseconds at least). */
 void jim_op1_usb_poll(void);
 
-/* A vendor request from device to host (bmRequestType 0xC0): fills `out` (at most `max` bytes) and
- * returns how many, or -1 to stall. Called from jim_op1_usb_poll. Nothing goes from host to device. */
+/* A vendor request from device to host (bmRequestType 0xC0) with the setup packet's value and index:
+ * fills `out` (at most `max` bytes) and returns how many, or -1 to stall. Called from jim_op1_usb_poll.
+ * Nothing goes from host to device. Requests in use: 1 the GPIO pins (diagnostic images, E33), 3 the log
+ * (jimos-os, E37). */
 #define JIM_OP1_USB_VENDOR_MAX 64
-typedef int (*jim_op1_usb_vendor_in)(uint8_t request, uint16_t value, uint8_t *out, unsigned max);
+typedef int (*jim_op1_usb_vendor_in)(uint8_t request, uint16_t value, uint16_t index, uint8_t *out,
+                                     unsigned max);
 void jim_op1_usb_on_vendor_in(jim_op1_usb_vendor_in handler);
 
 /* The restart request (SAFETY.md S5, E34): vendor, host to device, no data, request 2, value 0x7E57

@@ -207,9 +207,10 @@ static void put16(uint8_t *out, uint16_t v)
     out[1] = (uint8_t)(v >> 8);
 }
 
-static int vendor_in(uint8_t request, uint16_t value, uint8_t *out, unsigned max)
+static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *out, unsigned max)
 {
     (void)value;
+    (void)index;
     if (request != 1 || max < 22) {
         return -1;
     }

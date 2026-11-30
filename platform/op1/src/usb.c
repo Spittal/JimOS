@@ -209,12 +209,13 @@ static void setup(const uint8_t *p)
 {
     const uint8_t type = p[0], request = p[1];
     const uint16_t value = (uint16_t)(p[2] | p[3] << 8);
+    const uint16_t index = (uint16_t)(p[4] | p[5] << 8);
     const uint16_t length = (uint16_t)(p[6] | p[7] << 8);
     static const uint8_t zero[2] = { 0, 0 };
     static uint8_t configuration;
     requests++;
     if (type == 0xC0 && vendor_in) { /* vendor, device to host: the image's handler */
-        const int n = vendor_in(request, value, vendor_reply, sizeof vendor_reply);
+        const int n = vendor_in(request, value, index, vendor_reply, sizeof vendor_reply);
         if (n < 0) {
             stall();
         } else {
