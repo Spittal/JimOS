@@ -2093,7 +2093,7 @@ column 319 and row 159 are not to be relied on.
 
 **The restart, in practice.** With COM held, `--reboot` opened TE-BOOT's
 menu only now and then (once in two tries in E34, once in about seven here);
-the other times JimOS came back. Not yet known why; the key expander keeps its
-state through a watchdog reset (it is not reset with the processor), which
-may hide a COM held throughout from INIT's key read.
+the other times JimOS came back. The owner then found the cause: COM let go
+too soon. Held for several seconds after the request, through the restart
+and INIT's start, it opens the menu at once (next try, first time).
 

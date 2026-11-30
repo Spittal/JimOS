@@ -131,8 +131,9 @@ the traces); the first flash confirms it*
 With USB in, the power switch does not turn a JimOS image off (E33): USB
 powers the unit. Unplug USB first, as above, or, with an image that answers
 the restart request (`RULER4.OP1` and later, E34), hold COM and run
-`python3 -I tools/op1_usb.py --reboot` on the computer. If JimOS comes back
-instead of TE-BOOT's menu, send it again.
+`python3 -I tools/op1_usb.py --reboot` on the computer, and keep holding COM
+for a few seconds after it (through the restart and INIT's start). If JimOS
+comes back instead of TE-BOOT's menu, COM was let go too soon: send it again.
 
 ## What is not known before the first run
 
