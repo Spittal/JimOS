@@ -212,8 +212,15 @@ def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
                                 f"before, TE-BOOT {ref[n][0] - ref[n - 1][1]}")
     # After the switch to the PPI: only TE-BOOT's per-frame steps, and some if TE-BOOT had some.
     allowed = {e[2] for e in ref_frames}
+    # A frame written by the CPU over the bus (op1_panel.h, jim_op1_panel_frame_gpio): TE-BOOT's frame
+    # command, then pixel data with RS high and no reads (SAFETY.md S8).
+    commands = {a.split()[0] for a in allowed if a.endswith(" R0") and len(a.split()) == 2}
+    def gpio_frame(step: str) -> bool:
+        words = step.split()
+        return (len(words) > 2 and words[0] in commands and words[-1] == "R0"
+                and all(w.startswith("W") for w in words[1:-1]))
     for e in got_frames:
-        if e[2] not in allowed:
+        if e[2] not in allowed and not gpio_frame(e[2]):
             problems.append(f"after the switch to the PPI: {e[2][:60]!r}, which TE-BOOT never sent there")
             break
     if allowed and not got_frames:
