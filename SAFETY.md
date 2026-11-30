@@ -179,7 +179,15 @@ The OLED panel's controller has registers that look like its own power supply
   scripts are the same up to and including that probe. Any other answer stops
   it there, having sent only what TE-BOOT sends every variant up to that
   point. The default panel has no positive test (its real answers are
-  unknown), so today only variant A goes on. (E19: on the first hardware run,
+  unknown), so today only variant A goes on.
+- **Owner-confirmed images.** An image built for a unit whose owner confirmed
+  its panel variant (S7 item 5) may continue in that variant's script where
+  the decision probe identifies nothing (`jim_op1_panel_init`'s `confirmed`;
+  today only `'A'`), so that it can show what the probe read. It still sends
+  nothing but TE-BOOT's traffic for that variant, still stops where a probe
+  positively names another variant, and goes only to the confirming owner's
+  unit. Its gate is `scripts/emu-gate.sh --confirmed A`, and its record and
+  release say so. (E19: on the first hardware run,
   answers read after the strobe rose were empty, "not A" was taken as
   "default", and the default script ran on an A panel.)
 - No frame is sent unless a whole script has played. Streaming pixels through
@@ -197,7 +205,9 @@ The OLED panel's controller has registers that look like its own power supply
   when the read strobe rises, patch 0009: the image's traffic on both buses
   equals TE-BOOT's for each variant it identifies, frames included, and its
   timer, PPI and DMA values equal TE-BOOT's; for every other variant it stops
-  where TE-BOOT's paths part and sends no frame); review of the driver.
+  where TE-BOOT's paths part and sends no frame; an owner-confirmed image
+  plays exactly A's traffic also when the probe reads nothing, and stops on
+  B); review of the driver.
 
 ### S7. The first-flash checklist (human)
 
