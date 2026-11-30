@@ -38,6 +38,10 @@ VDK="$ROOT/local/stock/246/OP1_vdk.ldr"
 MKYAFFS2="$ROOT/.cache/yaffs2utils/mkyaffs2"
 REF="$ROOT/local/emu-runs/pins-teboot"
 CONFIRMED=""
+# How long a run that must send nothing to the panel is watched (emulated ms). An image that
+# waits before starting (jimos-diag-live, E27) needs a longer one: JIM_GATE_QUIET_MS.
+QUIET_MS="${JIM_GATE_QUIET_MS:-6000}"
+[[ "$QUIET_MS" =~ ^[0-9]+$ && "$QUIET_MS" -ge 6000 ]] || { echo "JIM_GATE_QUIET_MS: at least 6000" >&2; exit 2; }
 if [[ "${1:-}" == "--confirmed" ]]; then CONFIRMED="$2"; shift 2; fi
 [[ $# -eq 1 && ( -z "$CONFIRMED" || "$CONFIRMED" == A || "$CONFIRMED" == S ) ]] || {
   echo "usage: scripts/emu-gate.sh [--confirmed A|S] <package.op1>" >&2; exit 2; }
@@ -101,7 +105,7 @@ for run in "${runs[@]}"; do
   if [[ -z "$expect" && ( "$variant" == a || "$variant" == samsung ) ]]; then
     printf 'wait-frames 1 60000\nwait 1000\nscreenshot screen.ppm\nquit\n' > "$dir/script.txt"
   else
-    printf 'wait 6000\nquit\n' > "$dir/script.txt"
+    printf 'wait %s\nquit\n' "$QUIET_MS" > "$dir/script.txt"
   fi
   (cd "$dir" && env $(panel_env "$variant") OP1EMU_OTP_FAKE_KEY=1 OP1EMU_PANEL_ANSWER="$answer" \
     OP1EMU_PIN_TRACE=pins.trace OP1EMU_TWI_TRACE=twi.trace \

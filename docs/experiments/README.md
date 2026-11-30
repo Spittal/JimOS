@@ -31,6 +31,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E24 | Why did every replay of TE-BOOT's panel path fail on the test unit? (static reading of TE-BOOT and the stock firmware) | TE-BOOT has a fifth panel path, Samsung (SPI-configured, RGB-streamed), chosen when an I²C read of the embedded codec's register 0 succeeds with a nonzero value; op1emu's codec answers 0, so no trace ever took it. The test unit takes it, as the stock firmware's identical SPI/RGB set-up (E23) shows. Every hardware run replayed the wrong panel's path |
 | E25 | Does TE-BOOT take the Samsung path in op1emu when the codec answers as a real one? | Yes. With the codec answering 0x97 and an SPI controller modelled, TE-BOOT sends its 84 SPI bytes and streams RGB video exactly as the stock firmware does on the unit (E23), and its menu shows, with a "shift + 4. Flip Display" line the other panels' menus lack |
 | E26 | Can JimOS follow TE-BOOT's Samsung path exactly? | In op1emu, yes: the hello image and the panel diagnostic play 156 steps (I²C writes, PH9, 28 SPI packets) and 27 timer, PPI and DMA values, all the same as TE-BOOT's, and show on the emulated Samsung panel. The codec read chooses the path, as TE-BOOT's does. The test unit's menu cannot tell A from Samsung (a factory-tested unit gets a shorter menu); the panel is Samsung by E23 |
+| E27 | Does JimOS run on the unit at all? | The Samsung diagnostic gave the same white, then black, as every earlier image. Pending: `LIVEDG.OP1` waits 20 s touching nothing, then runs the diagnostic |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1628,3 +1629,39 @@ The hello image shows on the emulated Samsung panel. The diagnostic
 - Samsung: the same 156 steps and 27 values, showing "CODEC 9797 00", "ID BY
   CODEC", "S 168";
 - boards whose codec answers 0: no panel traffic at all.
+
+**E26 result (2026-11-29).** Power-on: white for about 3 s, then black, no
+text. Power-off: white for about 3 s. The same as E19-E22.
+
+## E27: Does JimOS run on the unit at all? (2026-11-29, pending the hardware run)
+
+**Why.** Six hardware runs on two different panel paths (A's parallel bus,
+the Samsung panel's SPI and RGB video), with and without the PLL set-up, all
+looked the same: white for a few seconds at power-on, then black. In op1emu
+each of them played exactly TE-BOOT's traffic. Nothing so far shows that the
+image runs on the unit: the white and the black could both come from INIT and
+the hardware, with JimOS hanging early or never starting.
+
+**Checked, not the cause (op1emu traces).** INIT sets up the SDRAM
+controller (`EBIU_SDRRC` 0x26B, `EBIU_SDBCTL` 0x25, `EBIU_SDGCTL`
+0xC49111C9) before block 4, as on TE-BOOT's own path, so the frame buffer at
+0x02000000 is usable; the stock application loads straight into SDRAM with
+no set-up of its own, which needs the same. TE-BOOT changes the PLL with the
+SDRAM running too. No watchdog is started.
+
+**The image.** `jimos-diag-live`: the panel diagnostic built with
+`JIM_DIAG_HOLD_MS=20000`. It first waits 20 s by the cycle counter (8
+billion cycles: longer at the boot clocks), writing no register at all, then
+runs as `PANELDG.OP1`. Gated `--confirmed S` with `JIM_GATE_QUIET_MS=40000`
+(the gate's quiet runs must outlast the wait to see the codec read: they do,
+and stop there with no panel traffic); Samsung: 156 steps and 27 values the
+same as TE-BOOT's, the screen as `PANELDG.OP1`'s.
+
+**Reading the result.**
+
+| Seen | Meaning |
+|---|---|
+| white for 20 s or more, then a change (black, or the screen) | JimOS runs; the earlier black came from its own script, so the fault is in the panel set-up on hardware |
+| white about 3 s, then black, as before | the white and black are not JimOS's doing; it may not be running |
+| white, never changing | JimOS never starts, or hangs in the wait |
+

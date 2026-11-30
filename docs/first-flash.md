@@ -33,6 +33,7 @@ any package, and installed the same way:
 | Package | Image | Shows |
 |---|---|---|
 | `PANELDG.OP1` | `jimos-diag-panel` (E20-E26) | For a unit whose owner confirmed the Samsung panel (by E23's register snapshot). Draws its screen, then plays the panel script chosen by the codec, as TE-BOOT does; the Samsung panel's video shows the screen from its start. Shows the codec's answer, whether the codec ("ID BY CODEC") or the owner's word chose the script, the steps played, the PLL registers, and the colour bars. `--confirmed S` |
+| `LIVEDG.OP1` | `jimos-diag-live` (E27) | The same as `PANELDG.OP1`, after 20 s (or more, at the boot clocks) of touching nothing: whether the screen changes when the image starts shows whether JimOS runs at all. `--confirmed S`, gated with `JIM_GATE_QUIET_MS=40000` |
 
 ```sh
 python3 -I tools/mkpkg.py build build/bfin-sim/platform/op1/jimos-diag-panel.ldr build/pkg/PANELDG.OP1
