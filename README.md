@@ -32,7 +32,7 @@ brew install cmake ninja llvm@15
 cmake --preset host && cmake --build --preset host   # native build
 ctest --preset host                                  # tests
 ./jimos test                                         # the whole OS in the simulator, against golden screens
-./jimos screenshot shot.png --do "press drum; turn blue 5"
+./jimos screenshot shot.png --do "press drum; turn enc1 5"
 ./build/host/platform/host/jimos-render chords out.wav   # hear it
 
 scripts/bootstrap-toolchain.sh   # bfin-elf GCC + simulator (~15 min, once)

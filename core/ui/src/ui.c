@@ -2,6 +2,33 @@
 
 static jim_ui_item items[JIM_UI_MAX_ITEMS];
 static int count;
+static jim_rect safe = { 0, 0, 1 << 14, 1 << 14 }; /* everything, until set */
+static int safe_set;
+
+void jim_ui_set_safe(jim_rect area)
+{
+    safe = area;
+    safe_set = 1;
+}
+
+jim_rect jim_ui_safe(void)
+{
+    return safe;
+}
+
+int jim_ui_item_visible(const jim_ui_item *item)
+{
+    return item->x >= safe.x0 && item->y >= safe.y0 && item->x + item->w <= safe.x1 && item->y + item->h <= safe.y1;
+}
+
+static jim_rect area_of(const jim_canvas *c)
+{
+    if (!safe_set) {
+        const jim_rect whole = { 0, 0, c->width, c->height };
+        return whole;
+    }
+    return safe;
+}
 
 jim_rgb565 jim_ui_encoder_colour(jim_encoder encoder)
 {
@@ -51,14 +78,15 @@ const jim_ui_item *jim_ui_find(const char *name)
 
 void jim_ui_header(const jim_canvas *c, const char *title, const char *mode)
 {
-    const int y = 5, h = 2 * JIM_GLYPH_H;
+    const jim_rect a = area_of(c);
+    const int y = a.y0 + 5, h = 2 * JIM_GLYPH_H;
     const int title_w = jim_text_width(2, title), mode_w = jim_text_width(2, mode);
-    jim_text(c, JIM_UI_MARGIN, y, 2, title, JIM_UI_TEXT);
-    jim_ui_note("header.title", title, JIM_UI_MARGIN, y, title_w, h);
-    const int mode_x = c->width - JIM_UI_MARGIN - mode_w;
+    jim_text(c, a.x0 + JIM_UI_MARGIN, y, 2, title, JIM_UI_TEXT);
+    jim_ui_note("header.title", title, a.x0 + JIM_UI_MARGIN, y, title_w, h);
+    const int mode_x = a.x1 - JIM_UI_MARGIN - mode_w;
     jim_text(c, mode_x, y, 2, mode, JIM_UI_ACCENT);
     jim_ui_note("header.mode", mode, mode_x, y, mode_w, h);
-    jim_fill(c, 0, JIM_UI_HEADER_H - 1, c->width, JIM_UI_HEADER_H, JIM_UI_LINE);
+    jim_fill(c, a.x0, a.y0 + JIM_UI_HEADER_H - 1, a.x1, a.y0 + JIM_UI_HEADER_H, JIM_UI_LINE);
 }
 
 void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max)
@@ -82,14 +110,16 @@ void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, 
 
 void jim_ui_status(const jim_canvas *c, const char *text)
 {
-    const int y = c->height - JIM_UI_STATUS_H + 4;
-    jim_text(c, JIM_UI_MARGIN, y, 1, text, JIM_UI_DIM);
-    jim_ui_note("status", text, JIM_UI_MARGIN, y, jim_text_width(1, text), JIM_GLYPH_H);
+    const jim_rect a = area_of(c);
+    const int y = a.y1 - JIM_UI_STATUS_H + 4;
+    jim_text(c, a.x0 + JIM_UI_MARGIN, y, 1, text, JIM_UI_DIM);
+    jim_ui_note("status", text, a.x0 + JIM_UI_MARGIN, y, jim_text_width(1, text), JIM_GLYPH_H);
 }
 
 void jim_ui_help(const jim_canvas *c, const char *title, const char *const *lines, int lines_count)
 {
-    const int x0 = 16, y0 = JIM_UI_HEADER_H + 5, x1 = c->width - 16, y1 = c->height - JIM_UI_STATUS_H - 2;
+    const jim_rect a = area_of(c);
+    const int x0 = a.x0 + 16, y0 = a.y0 + JIM_UI_HEADER_H + 5, x1 = a.x1 - 16, y1 = a.y1 - JIM_UI_STATUS_H - 2;
     jim_fill(c, x0, y0, x1, y1, JIM_BLACK);
     jim_frame(c, x0, y0, x1, y1, JIM_UI_TEXT);
     jim_text(c, x0 + 8, y0 + 8, 2, title, JIM_UI_TEXT);

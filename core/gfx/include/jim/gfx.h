@@ -24,6 +24,11 @@ typedef uint16_t jim_rgb565;
 #define JIM_MAGENTA 0xF81Fu
 #define JIM_ORANGE 0xFD20u
 
+/* A rectangle: x0..x1-1, y0..y1-1. */
+typedef struct jim_rect {
+    int x0, y0, x1, y1;
+} jim_rect;
+
 typedef struct jim_canvas {
     jim_rgb565 *pixels; /* row y starts at pixels + y * stride */
     int width, height, stride;

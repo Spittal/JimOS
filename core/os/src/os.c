@@ -30,10 +30,11 @@ static void draw(void)
     jim_ui_begin();
     jim_fill(c, 0, 0, c->width, c->height, JIM_BLACK);
     jim_ui_header(c, "jimos", mode_names[os.mode]);
-    const int cell = c->width / JIM_ENCODER_COUNT, top = JIM_UI_HEADER_H + 10;
-    const int height = c->height - JIM_UI_STATUS_H - 4 - top;
+    const jim_rect a = jim_ui_safe();
+    const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + JIM_UI_HEADER_H + 10;
+    const int height = a.y1 - JIM_UI_STATUS_H - 4 - top;
     for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
-        jim_ui_encoder_bar(c, (jim_encoder)e, e * cell, top, cell, height, os.values[os.mode][e], VALUE_MAX);
+        jim_ui_encoder_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.values[os.mode][e], VALUE_MAX);
     }
     jim_ui_status(c, os.status);
     if (os.help) {
@@ -54,10 +55,11 @@ static void present(void)
     os.dirty = 0;
 }
 
-void jim_os_start(jim_canvas screen, uint32_t now_ms)
+void jim_os_start(jim_canvas screen, jim_rect safe, uint32_t now_ms)
 {
     (void)now_ms;
     os.screen = screen;
+    jim_ui_set_safe(safe);
     os.mode = MODE_SYNTH;
     for (int m = 0; m < MODE_COUNT; m++) {
         for (int e = 0; e < JIM_ENCODER_COUNT; e++) {

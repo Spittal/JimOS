@@ -13,6 +13,7 @@ Some of them control power, which is why every write goes through an allowlist
 | 0x53 | ADXL345-style accelerometer | documented | op1emu model |
 | 0x58 | Speaker class-D amplifier with AGC | inferred | write pattern to registers 1–7 matches TE's `classd_controller` strings (enable, AGC attack/release/hold, gain, limiter, compression) |
 | 0x1A | Embedded audio codec (SSM2603-compatible, inside the BF524C) | documented / inferred | the BF52xC data sheet gives 0x1A or 0x1B by the CSB pin; op1emu attaches a device at 0x1A; see [audio-codec.md](audio-codec.md) |
+| 0x54 | The volume knob, read as a value (op1emu models a "potentiometer" here, device unidentified) | inferred | op1emu's model; the knob moves no expander pin (E38) |
 | 0x18 | Unknown | — | op1emu attaches a dummy; TE-BOOT does not write it |
 
 ## What TE-BOOT writes (E3)

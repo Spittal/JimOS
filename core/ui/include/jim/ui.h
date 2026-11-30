@@ -17,6 +17,17 @@
 #include "jim/gfx.h"
 #include "jim/input.h"
 
+/* The record. */
+#define JIM_UI_NAME_MAX 32
+#define JIM_UI_VALUE_MAX 48
+#define JIM_UI_MAX_ITEMS 64
+
+typedef struct jim_ui_item {
+    char name[JIM_UI_NAME_MAX];   /* dotted: "header.mode", "encoder.enc1", "help" */
+    char value[JIM_UI_VALUE_MAX]; /* as shown */
+    int16_t x, y, w, h;
+} jim_ui_item;
+
 /* Theme. The encoders' colours mean position: blue first, orange last. */
 jim_rgb565 jim_ui_encoder_colour(jim_encoder encoder);
 #define JIM_UI_TEXT JIM_WHITE
@@ -24,21 +35,24 @@ jim_rgb565 jim_ui_encoder_colour(jim_encoder encoder);
 #define JIM_UI_LINE JIM_DARK
 #define JIM_UI_ACCENT JIM_YELLOW
 
-/* Layout: the regions every screen shares. */
+/*
+ * The safe area: the part of the canvas the user can see. A panel can drive
+ * pixels its bezel covers (the Samsung panel: the right column and about the
+ * bottom 15 rows, E35 and the owner's eye), like a TV's overscan. The kit lays
+ * its widgets out inside it; drawing may still use the whole canvas (a
+ * background, an animation running off the edge). Set by the core from what
+ * the platform says (jim_os_start); the whole canvas until then.
+ */
+void jim_ui_set_safe(jim_rect safe);
+jim_rect jim_ui_safe(void);
+/* 1 if the item lies wholly inside the safe area. */
+int jim_ui_item_visible(const jim_ui_item *item);
+
+/* Layout: the regions every screen shares, inside the safe area. */
 #define JIM_UI_MARGIN 6
 #define JIM_UI_HEADER_H 25 /* the header, its rule included */
 #define JIM_UI_STATUS_H 14 /* the status line at the bottom */
 
-/* The record. */
-#define JIM_UI_NAME_MAX 32
-#define JIM_UI_VALUE_MAX 48
-#define JIM_UI_MAX_ITEMS 64
-
-typedef struct jim_ui_item {
-    char name[JIM_UI_NAME_MAX];   /* dotted: "header.mode", "encoder.blue", "help" */
-    char value[JIM_UI_VALUE_MAX]; /* as shown */
-    int16_t x, y, w, h;
-} jim_ui_item;
 
 void jim_ui_begin(void);
 /* Records an item; widgets call it, and so can a module for something it draws itself. Long names and values
@@ -50,18 +64,20 @@ const jim_ui_item *jim_ui_find(const char *name); /* or 0 */
 
 /* Widgets. */
 
-/* The header: `title` on the left, `mode` on the right in the accent colour, and the rule under them.
+/* The header, along the top of the safe area: `title` on the left, `mode` on the right in the accent colour, and
+ * the rule under them.
  * Records "header.title" and "header.mode". */
 void jim_ui_header(const jim_canvas *c, const char *title, const char *mode);
 
 /* A vertical bar for an encoder's value (0..max) in the encoder's colour, with the value under it, centred in
- * the column x..x+w, from y to y+h. Records "encoder.<colour>" with the value. */
+ * the column x..x+w, from y to y+h. Records "encoder.<name>" (encoder.enc1 ... enc4) with the value. */
 void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max);
 
-/* The status line along the bottom. Records "status". */
+/* The status line along the bottom of the safe area. Records "status". */
 void jim_ui_status(const jim_canvas *c, const char *text);
 
-/* The help overlay: a title and up to 8 lines, over the body. Records "help" with the title. */
+/* The help overlay: a title and up to 8 lines, over the body (between the header and the status line). Records
+ * "help" with the title. */
 void jim_ui_help(const jim_canvas *c, const char *title, const char *const *lines, int count);
 
 #endif

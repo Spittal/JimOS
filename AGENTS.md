@@ -20,7 +20,7 @@ this, stop and ask the user.
 
 ```sh
 ./jimos test                # the simulator sessions (tests/ui/*.jss): the whole OS, headless, against goldens
-./jimos ui --do "press drum; turn blue 5"        # what is on screen, as JSON
+./jimos ui --do "press drum; turn enc1 5"        # what is on screen, as JSON
 ./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
 ./jimos sim                 # the simulator, commands from stdin (usage: platform/sim/main.c)
 ./jimos log --target device --once    # a running jimos-os image's log over USB (--target emu: op1emu; --json)

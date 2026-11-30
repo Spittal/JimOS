@@ -28,7 +28,7 @@ The **same CLI** drives all three:
 ```sh
 jimos run    --target sim|emu|device   # build and start
 jimos log    --target ...              # stream the log (JSON lines with --json)
-jimos press  shift+T1                  # keys; jimos turn blue +5 for encoders
+jimos press  shift+T1                  # keys; jimos turn enc1 +5 for encoders
 jimos screenshot out.png               # the 320x160 screen, exact pixels
 jimos ui     --json                    # the widget tree: what is on screen, as text
 jimos push   build/mods/delay.jmod     # hot-reload a module
@@ -75,7 +75,7 @@ HAL header lands.
 
   ```text
   press synth
-  turn blue +10
+  turn enc1 +10
   wait 100ms
   expect ui synth.param[0] == 42
   expect screen golden/synth-blue.png

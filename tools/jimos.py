@@ -7,7 +7,9 @@ and the device (over USB, libusb). Not every verb reaches every target yet.
 usage:
   jimos sim [jimos-sim options]            the simulator, reading commands from stdin (or --script FILE)
   jimos ui [--do "CMDS"]                   what is on screen as JSON, after the commands
-  jimos screenshot OUT.png [--do "CMDS"]   the screen as a PNG, after the commands
+  jimos screenshot OUT.png [--bezel] [--do "CMDS"]
+                                           the screen as a PNG, after the commands; --bezel dims what the
+                                           unit's bezel hides (outside the safe area)
   jimos test [--update-goldens] [NAME...]  the simulator sessions in tests/ui (all, or the NAMEd ones)
   jimos log [--target device|emu] [--once] [--json] [--port N]
                                            a running JimOS image's log (jimos-os, E37): new lines as they
@@ -15,7 +17,7 @@ usage:
                                            Target device by default (USB); emu: op1emu's USB/IP port 3240.
                                            In the simulator the log is jimos-sim's stderr.
 
-CMDS are simulator commands separated by ';', for example "press drum; turn blue 5; down help".
+CMDS are simulator commands separated by ';', for example "press drum; turn enc1 5; down help".
 Each command builds what it needs first (cmake --build --preset host). Exit status: 0 ok, 1 a test or
 expectation failed, 2 bad usage or a build failure.
 """
@@ -57,7 +59,7 @@ def take_do(args: list[str]) -> tuple[str, list[str]]:
     if "--do" in args:
         i = args.index("--do")
         if i + 1 >= len(args):
-            sys.exit("jimos: --do needs the commands, for example --do \"press drum; turn blue 5\"")
+            sys.exit("jimos: --do needs the commands, for example --do \"press drum; turn enc1 5\"")
         return args[i + 1], args[:i] + args[i + 2:]
     return "", args
 
@@ -180,9 +182,11 @@ def main(argv: list[str]) -> int:
     commands, rest = take_do(args)
     if verb == "ui":
         return sim_with(commands, ["ui"])
+    bezel = " bezel" if "--bezel" in rest else ""
+    rest = [r for r in rest if r != "--bezel"]
     if len(rest) != 1:
-        sys.exit("jimos: screenshot OUT.png [--do \"CMDS\"]")
-    return sim_with(commands, [f"screenshot {Path(rest[0]).resolve()}"])
+        sys.exit("jimos: screenshot OUT.png [--bezel] [--do \"CMDS\"]")
+    return sim_with(commands, [f"screenshot {Path(rest[0]).resolve()}{bezel}"])
 
 
 if __name__ == "__main__":

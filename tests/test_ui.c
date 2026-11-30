@@ -54,19 +54,21 @@ static void test_names(void)
         CHECK(jim_key_name((jim_key)k)[0] != 0);
         CHECK_EQ_I(jim_key_from_name(jim_key_name((jim_key)k)), k);
     }
-    CHECK_EQ_I(jim_key_from_name("note23"), JIM_KEY_NOTE_LAST);
+    CHECK_EQ_I(jim_key_from_name("e5"), JIM_KEY_NOTE_LAST);
     CHECK_EQ_I(jim_key_from_name("nope"), JIM_KEY_NONE);
-    CHECK_EQ_I(jim_encoder_from_name("orange"), JIM_ENCODER_ORANGE);
+    CHECK_EQ_I(jim_key_from_name("f3#"), JIM_KEY_NOTE_0 + 1);
+    CHECK_EQ_I(jim_key_from_name("enc1"), JIM_KEY_ENC1);
+    CHECK_EQ_I(jim_encoder_from_name("enc4"), JIM_ENCODER_4);
     CHECK_EQ_I(jim_encoder_from_name("red"), JIM_ENCODER_COUNT);
 }
 
 static void test_record(void)
 {
     jim_ui_begin();
-    jim_ui_encoder_bar(&canvas, JIM_ENCODER_GREEN, 0, 0, 30, 30, 7, 10);
+    jim_ui_encoder_bar(&canvas, JIM_ENCODER_2, 0, 0, 30, 30, 7, 10);
     jim_ui_note("custom", "a value longer than the record keeps, which is forty-seven characters", 1, 2, 3, 4);
     CHECK_EQ_I(jim_ui_count(), 2);
-    const jim_ui_item *bar = jim_ui_find("encoder.green");
+    const jim_ui_item *bar = jim_ui_find("encoder.enc2");
     CHECK(bar != 0 && jim_str_equal(bar->value, "7"));
     const jim_ui_item *custom = jim_ui_find("custom");
     CHECK(custom != 0 && custom->value[JIM_UI_VALUE_MAX - 1] == 0 && custom->h == 4);

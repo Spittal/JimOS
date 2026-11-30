@@ -42,7 +42,8 @@ Results that change a decision link to the ADR or plan they affected.
 | E35 | JimOS drawn in the panel's window; the restart in the main image | With screen column 0 at frame line 311: left (yellow) and top (cyan) edges show; the right (magenta) one is driven but sits under the bezel; the bottom row (159) does not show. JimOS's screen: 320 x 160, the right column and bottom row not to be relied on |
 | E36 | One core behind a hardware layer: a headless simulator and the Blackfin | Yes: `jimos-sim` runs the shell from scripts against golden screens in milliseconds; the same core, as `jimos-os`, boots through TE-BOOT in op1emu and draws the same screen |
 | E37 | The log over USB | In op1emu, `./jimos log --target emu` reads jimos-os's log (text or JSON) over USB/IP; the ring's edge cases pass on both targets. Not yet on the unit |
-| E38 | Which pin is each key? | Pending the unit. `PINMAP.OP1` logs every expander pin change over USB; in op1emu taps of synth, t1 and the blue encoder land where op1emu's map says |
+| E38 | Which pin is each key? | All 57 keys and 4 encoders measured on the unit, every one where op1emu's map puts it (docs/hardware/keys.md). The volume knob is not on the expanders |
+| E39 | The keys drive the shell; the safe area | In op1emu the shell answers taps; the UI lays out inside the safe area (the Samsung bezel hides about 15 bottom rows and the right column). `SHELL.OP1` released, pending the unit |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2177,7 +2178,7 @@ Not yet on the unit. Whether the ring survives the watchdog restart on
 hardware depends on TE-BOOT's INIT not touching that SDRAM; the boot counter
 will tell.
 
-## E38: Which pin is each key? (2026-11-30, M3.4, pending the hardware run)
+## E38: Which pin is each key? (2026-11-30, M3.4)
 
 **Why.** Key events need the map from expander pins to the OP-1's keys and
 encoders.
@@ -2223,3 +2224,62 @@ TE-BOOT's).
 **On the unit.** Install `PINMAP.OP1`. With USB in, `./jimos log` streams
 the pins while the owner presses each key in a given order, then turns each
 encoder.
+
+**Result (device, 2026-11-30).**
+
+- The log streamed from the unit over USB, the first time `jimos log` ran on
+  hardware. The ring started at "boot 1": the install and power cycle lost
+  power, so nothing was kept.
+- The owner pressed all 57 keys and turned and pressed all four encoders.
+  Every pin was where op1emu's map puts it, and every key was clean and
+  active low. The map is in [docs/hardware/keys.md](../hardware/keys.md).
+- The key expanders' interrupt lines arrive on 0x22: 0x23 on A0, 0x24 on A1,
+  0x26 on A2, 0x25 on A3.
+- The volume knob moved no expander pin. op1emu reads it from an I²C device
+  at 0x54.
+- 0x20 A6 and B6 toggle on their own; A7 and B7 pulse with key interrupts.
+- The session log is kept locally: `local/hardware-runs/e38-pinmap-20261130.log`.
+
+## E39: The keys drive the shell; the safe area (2026-11-30, M3.4)
+
+**Names.** The keys now use op1emu's names, as the owner asked: help,
+tempo, synth … t1–t4, lift, drop, split, s1–s8, seq, rec, play, stop, left,
+right, shift, mic, usb, enc1–enc4, and f3 … e5. The same word works in
+`jim/input.h`, the simulator's scripts, the log, and op1emu's `tap`.
+
+**The driver** (`platform/op1/src/keys.c`, `keys_decode.c`).
+
+- Every 5 ms it reads 0x22 (the encoders and the interrupt lines). It reads
+  a key expander when that expander's line is low, and all of them every
+  100 ms.
+- Its events go into `jim_os_input`, so the unit's keys drive the same shell
+  the simulator tests.
+- The map and the quadrature decoding are plain C, tested on both targets
+  (`test_keys_decode`): every key on exactly one pin, detents at 00 and 11,
+  and a skipped state counted in the last direction.
+- It makes no I²C writes.
+- Polled I²C costs about 12% of the CPU, which is fine before audio. M3.7
+  moves it to interrupts.
+
+**The safe area.** Running `PINMAP.OP1`, the owner saw that the bottom of
+the screen is under the bezel, like the right column (E35): about 15 rows,
+by eye.
+
+- `jim_os_start` now takes the safe area from the platform. On the Samsung
+  panel that is 320 x 145 minus the right column, as a provisional figure
+  until it is measured to the pixel.
+- The UI kit lays out its header, status line and help inside it; drawing
+  may still use the whole canvas.
+- The simulator defaults to the same safe area (`--safe` sets another).
+  `ui` reports each widget's `visible`; `expect visible` fails a test when a
+  widget runs into the hidden area; `screenshot PATH bezel` and
+  `./jimos screenshot --bezel` hatch what the bezel hides.
+
+**Results.**
+
+- The simulator session passes with `expect visible`.
+- In op1emu, `tap drum`, `tap enc2` and holding help logged "mode drum", the
+  encoder press and the help overlay, all drawn inside the safe area.
+- `SHELL.OP1` (`b22e7df0…`) gated on every variant and released.
+
+Pending: the shell on the unit, driven by its keys and encoders.

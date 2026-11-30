@@ -41,6 +41,20 @@ target_include_directories(test_log_ring PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME test_log_ring COMMAND test_log_ring)
 set_tests_properties(test_log_ring PROPERTIES LABELS unit TIMEOUT 300)
 
+# The OP-1's key map and encoder decoding (E38): plain C from platform/op1, tested on both targets.
+if(JIM_TARGET STREQUAL "host")
+    add_executable(test_keys_decode test_keys_decode.c ../platform/op1/src/keys_decode.c support/test.c
+                   support/test_io_host.c)
+    target_compile_definitions(test_keys_decode PRIVATE JIM_TEST_HOST)
+else()
+    jim_add_sim_executable(test_keys_decode test_keys_decode.c ../platform/op1/src/keys_decode.c support/test.c
+                           support/test_io_sim.c)
+endif()
+target_include_directories(test_keys_decode PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(test_keys_decode PRIVATE jim_hal)
+add_test(NAME test_keys_decode COMMAND test_keys_decode)
+set_tests_properties(test_keys_decode PROPERTIES LABELS unit TIMEOUT 300)
+
 # Simulator sessions (tests/ui/*.jss): the whole OS in jimos-sim, checked against goldens. Host only.
 if(JIM_TARGET STREQUAL "host")
     file(GLOB JIM_UI_SESSIONS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ui/*.jss)

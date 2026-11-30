@@ -58,6 +58,15 @@ own. So:
   and fully custom-drawn, to prove all of this, and to be what people copy
   when they want to make something beautiful.
 
+## The safe area
+
+Panels drive pixels their bezel hides, like a TV's overscan. On the Samsung
+unit that's the right column and about the bottom 15 rows (E35, E39). The
+platform tells the core the visible rectangle, and the kit lays every widget
+out inside it (`jim_ui_safe`). Custom drawing may still use the whole canvas.
+In the simulator, `expect visible` fails a screen that puts a widget under
+the bezel, and `screenshot ... bezel` shows what the user would miss.
+
 ## Layers
 
 | Layer | What | Where |

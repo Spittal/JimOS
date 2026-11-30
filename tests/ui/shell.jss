@@ -5,21 +5,22 @@
 expect log JimOS
 expect ui header.title == jimos
 expect ui header.mode == synth
-expect ui encoder.blue == 50
+expect ui encoder.enc1 == 50
 expect screen golden/shell-start.png
+expect visible                         # nothing under the bezel (the safe area)
 
-turn blue 12
-turn orange -50
-expect ui encoder.blue == 62
-expect ui encoder.orange == 0
-expect ui status == orange 0
+turn enc1 12
+turn enc4 -50
+expect ui encoder.enc1 == 62
+expect ui encoder.enc4 == 0
+expect ui status == enc4 0
 expect screen golden/shell-turned.png
 
 press drum
 expect ui header.mode == drum
-expect ui encoder.blue == 50          # each mode keeps its own values
+expect ui encoder.enc1 == 50          # each mode keeps its own values
 press synth
-expect ui encoder.blue == 62
+expect ui encoder.enc1 == 62
 press tape
 expect ui header.mode == multitrack
 expect log mode multitrack
@@ -27,8 +28,9 @@ expect log mode multitrack
 down help
 expect ui help == help
 expect screen golden/shell-help.png
+expect visible
 up help
 expect no ui help
 
-turn green 1000                        # clamps
-expect ui encoder.green == 100
+turn enc2 1000                        # clamps
+expect ui encoder.enc2 == 100

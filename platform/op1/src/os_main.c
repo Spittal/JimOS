@@ -1,8 +1,7 @@
 /*
  * jimos-os: the JimOS core (core/os) on the OP-1, behind jim/hal.h. The same
- * shell the simulator runs (tests/ui/shell.jss). No key events yet (M3.4):
- * it scans the expanders' pins every 10 ms and logs each change, for the key
- * map (E38). Serves USB: the restart request (E34) and the log (vendor
+ * shell the simulator runs (tests/ui/shell.jss), driven by the unit's keys
+ * and encoders (keys.c, E39). Serves USB: the restart request (E34) and the log (vendor
  * request 3, `jimos log`, E37).
  * Built and gated like any image; to hardware only as a released package
  * (SAFETY.md S5).
@@ -10,7 +9,7 @@
 #include <stdint.h>
 
 #include "hal_op1.h"
-#include "keys_scan.h"
+#include "keys.h"
 #include "jim/os.h"
 #include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_display.h"
@@ -46,15 +45,18 @@ int main(void)
     }
     jim_hal_op1_init(frame, screen);
     const jim_canvas canvas = { canvas_pixels, screen.width, screen.height, screen.width };
-    jim_os_start(canvas, 0);
+    /* The safe area (jim/ui.h): on the Samsung panel the bezel covers the right column (E35) and about the
+     * bottom 15 rows (the owner's eye, E39; to be measured to the pixel). Other panels: all of it, until seen. */
+    const jim_rect safe = { 0, 0, screen.width - (panel.script == 'S' ? 1 : 0),
+                            screen.height - (panel.script == 'S' ? 15 : 0) };
+    jim_os_start(canvas, safe, 0);
 
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
     jim_op1_usb_start();
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
-    jim_keys_scan_init(); /* raw pins in the log, for the key map (E38) */
-    uint32_t next_scan = 0;
+    jim_keys_init(); /* the keys and encoders (E39) */
     uint32_t last = cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
@@ -67,10 +69,7 @@ int main(void)
         now_ms += spare / 400000u;
         spare %= 400000u;
         jim_hal_op1_set_time(now_ms);
-        if (now_ms >= next_scan) {
-            jim_keys_scan();
-            next_scan = now_ms + 10;
-        }
+        jim_keys_poll(now_ms, jim_os_input);
         jim_os_tick(now_ms);
     }
 }

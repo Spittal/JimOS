@@ -4,21 +4,26 @@
  * jim/hal.h. A session is a script of commands, from a file or stdin, one per
  * line; it runs in milliseconds and gives the same pixels every time.
  *
- * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--update-goldens]
+ * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] [--update-goldens]
  *        (no --script: commands from stdin, so a person or an agent can type them)
  *
  * Commands ('#' starts a comment):
- *   press KEY [MS]           down, MS ms (default 50), up: keys as jim/input.h names them (synth, t1, note12...)
+ *   press KEY [MS]           down, MS ms (default 50), up: keys by op1emu's names, as jim/input.h (synth, t1, s3, f3#, enc1...)
  *   down KEY / up KEY
- *   turn ENCODER N           blue, green, white or orange; N detents, negative anticlockwise
+ *   turn ENCODER N           enc1 (blue) to enc4 (orange); N detents, negative anticlockwise
  *   wait DURATION            100ms, 2s; the clock runs at 30 frames a second
- *   screenshot PATH          the screen as a PNG (relative to the working directory)
+ *   screenshot PATH [bezel]  the screen as a PNG (relative to the working directory); with "bezel", what the
+ *                            bezel hides (outside the safe area) is dimmed, as the user would not see it
  *   ui                       what is on screen, as one JSON line on stdout
  *   expect ui NAME == TEXT   a widget's value (also !=); "expect ui NAME" / "expect no ui NAME": present or not
  *   expect screen PATH       the screen equals a golden PNG (relative to the script); with --update-goldens
  *                            (or JIMOS_UPDATE_GOLDENS=1) the golden is written instead. On a mismatch the screen
  *                            goes to PATH with .actual.png, and the differing pixels are counted.
  *   expect log TEXT          some log line so far contains TEXT
+ *   expect visible           every widget on screen lies inside the safe area (none under the bezel)
+ *
+ * The safe area (jim/ui.h) is the Samsung panel's by default: 320 x 160 minus the right column and the bottom
+ * 15 rows, which its bezel covers (E35, E39). --safe sets another; --size alone makes it the whole screen.
  *
  * Log lines go to stderr: "[   0.000] info  os: ..." or, with --json, one JSON object per line.
  * Exit status: 0 all expectations held; 1 an expectation failed (every failure is reported); 2 a bad command.
@@ -40,6 +45,7 @@
 
 static jim_rgb565 pixels[MAX_W * MAX_H];
 static jim_canvas screen = { pixels, 320, 160, 320 };
+static jim_rect safe = { 0, 0, 319, 145 }; /* the Samsung panel's (E35, E39) */
 static jim_canvas shown; /* what jim_hal_present last showed */
 static jim_rgb565 shown_pixels[MAX_W * MAX_H];
 static uint32_t now_ms;
@@ -149,7 +155,7 @@ static jim_key key_named(const char *name)
             strcat(list, jim_key_name((jim_key)k));
             strcat(list, " ");
         }
-        strcat(list, "note0..note23");
+        strcat(list, "f3 f3# g3 ... e5");
         fprintf(stdout, "%s:%d: unknown key '%s'; keys: %s\n", script_name, line_number, name, list);
         exit(2);
     }
@@ -179,7 +185,7 @@ static uint32_t duration(const char *text)
     return 0;
 }
 
-static uint8_t *screen_rgb(void)
+static uint8_t *screen_rgb(int bezel)
 {
     uint8_t *rgb = malloc((size_t)shown.width * shown.height * 3);
     for (int i = 0; i < shown.width * shown.height; i++) {
@@ -188,14 +194,20 @@ static uint8_t *screen_rgb(void)
         rgb[i * 3] = (uint8_t)(r << 3 | r >> 2);
         rgb[i * 3 + 1] = (uint8_t)(g << 2 | g >> 4);
         rgb[i * 3 + 2] = (uint8_t)(b << 3 | b >> 2);
+        const int x = i % shown.width, y = i / shown.width;
+        if (bezel && (x < safe.x0 || x >= safe.x1 || y < safe.y0 || y >= safe.y1)) {
+            for (int k = 0; k < 3; k++) {
+                rgb[i * 3 + k] = (uint8_t)(rgb[i * 3 + k] / 4 + ((x + y) % 6 == 0 ? 40 : 0)); /* dim, hatched */
+            }
+        }
     }
     return rgb;
 }
 
-static void screenshot(const char *path)
+static void screenshot(const char *path, int bezel)
 {
     settle();
-    uint8_t *rgb = screen_rgb();
+    uint8_t *rgb = screen_rgb(bezel);
     if (jim_png_write(path, shown.width, shown.height, rgb)) {
         fail("can't write %s: %s", path, strerror(errno));
     }
@@ -205,15 +217,16 @@ static void screenshot(const char *path)
 static void print_ui(void)
 {
     settle();
-    printf("{\"t\":%u,\"frames\":%u,\"width\":%d,\"height\":%d,\"items\":[", now_ms, jim_os_frames(), shown.width,
-           shown.height);
+    printf("{\"t\":%u,\"frames\":%u,\"width\":%d,\"height\":%d,\"safe\":[%d,%d,%d,%d],\"items\":[", now_ms,
+           jim_os_frames(), shown.width, shown.height, safe.x0, safe.y0, safe.x1, safe.y1);
     for (int i = 0; i < jim_ui_count(); i++) {
         const jim_ui_item *item = jim_ui_item_at(i);
         printf("%s{\"name\":", i ? "," : "");
         json_string(stdout, item->name);
         printf(",\"value\":");
         json_string(stdout, item->value);
-        printf(",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}", item->x, item->y, item->w, item->h);
+        printf(",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"visible\":%s}", item->x, item->y, item->w, item->h,
+               jim_ui_item_visible(item) ? "true" : "false");
     }
     printf("]}\n");
     fflush(stdout);
@@ -224,7 +237,7 @@ static void expect_screen(const char *relative)
     settle();
     char path[2048];
     snprintf(path, sizeof path, "%s%s", script_dir, relative);
-    uint8_t *rgb = screen_rgb();
+    uint8_t *rgb = screen_rgb(0);
     if (update_goldens) {
         if (jim_png_write(path, shown.width, shown.height, rgb)) {
             fail("can't write %s: %s", path, strerror(errno));
@@ -336,7 +349,7 @@ static void run_line(char *line)
         const jim_encoder e = jim_encoder_from_name(a);
         char *n = strtok(NULL, " \t");
         if (e == JIM_ENCODER_COUNT) {
-            bad_command("unknown encoder '%s'; encoders: blue green white orange", a);
+            bad_command("unknown encoder '%s'; encoders: enc1 enc2 enc3 enc4", a);
         }
         if (!n) {
             bad_command("turn %s needs a number of detents", a);
@@ -349,7 +362,11 @@ static void run_line(char *line)
     } else if (!strcmp(command, "wait") && a) {
         advance(duration(a));
     } else if (!strcmp(command, "screenshot") && a) {
-        screenshot(a);
+        char *mode = strtok(NULL, " \t");
+        if (mode && strcmp(mode, "bezel")) {
+            bad_command("screenshot PATH [bezel], not '%s'", mode);
+        }
+        screenshot(a, mode != NULL);
     } else if (!strcmp(command, "ui") && !a) {
         print_ui();
     } else if (!strcmp(command, "expect") && a) {
@@ -362,6 +379,18 @@ static void run_line(char *line)
             expect_ui(negated);
         } else if (!strcmp(a, "screen") && rest) {
             expect_screen(rest);
+        } else if (!strcmp(a, "visible") && !rest) {
+            settle();
+            for (int i = 0; i < jim_ui_count(); i++) {
+                const jim_ui_item *item = jim_ui_item_at(i);
+                if (!jim_ui_item_visible(item)) {
+                    char where[96];
+                    snprintf(where, sizeof where, "x %d..%d, y %d..%d; the safe area is x %d..%d, y %d..%d", item->x,
+                             item->x + item->w - 1, item->y, item->y + item->h - 1, safe.x0, safe.x1 - 1, safe.y0,
+                             safe.y1 - 1);
+                    fail("ui item '%s' is partly under the bezel: %s", item->name, where);
+                }
+            }
         } else if (!strcmp(a, "log") && rest) {
             int found = 0;
             for (int i = 0; i < log_count && !found; i++) {
@@ -371,7 +400,7 @@ static void run_line(char *line)
                 fail("no log line contains '%s'%s", rest, "");
             }
         } else {
-            bad_command("expect ui|screen|log ..., not 'expect %s'", a);
+            bad_command("expect ui|screen|log|visible ..., not 'expect %s'", a);
         }
     } else {
         bad_command("unknown or incomplete command '%s' (see jimos-sim's usage: press down up turn wait "
@@ -399,8 +428,15 @@ int main(int argc, char **argv)
             }
             screen.width = screen.stride = w;
             screen.height = h;
+            safe = (jim_rect){ 0, 0, w, h };
+        } else if (!strcmp(argv[i], "--safe") && i + 1 < argc) {
+            if (sscanf(argv[++i], "%d,%d,%d,%d", &safe.x0, &safe.y0, &safe.x1, &safe.y1) != 4) {
+                fprintf(stderr, "--safe X0,Y0,X1,Y1 (exclusive ends), for example 0,0,319,145\n");
+                return 2;
+            }
         } else {
-            fprintf(stderr, "usage: jimos-sim [--script FILE] [--json] [--size WxH] [--update-goldens]\n");
+            fprintf(stderr, "usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] "
+                            "[--update-goldens]\n");
             return 2;
         }
     }
@@ -417,7 +453,7 @@ int main(int argc, char **argv)
             memcpy(script_dir, script, (size_t)(slash - script + 1));
         }
     }
-    jim_os_start(screen, now_ms);
+    jim_os_start(screen, safe, now_ms);
     char line[1024];
     while (fgets(line, sizeof line, in)) {
         line_number++;

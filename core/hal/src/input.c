@@ -1,20 +1,17 @@
 #include "jim/input.h"
 
 static const char *const key_names[JIM_KEY_NOTE_0] = {
-    "",          "help",     "metronome",  "synth",       "drum",        "tape",        "mixer",
-    "t1",        "t2",       "t3",         "t4",          "lift",        "drop",        "split",
-    "left",      "right",    "record",     "play",        "stop",        "sequencer",   "mic",
-    "com",       "shift",    "octave-",    "octave+",     "blue-press",  "green-press", "white-press",
-    "orange-press",
+    "",     "help", "tempo", "synth", "drum", "tape", "mixer", "t1",    "t2",    "t3",  "t4",  "lift",
+    "drop", "split", "s1",   "s2",    "s3",   "s4",   "s5",    "s6",    "s7",    "s8",  "seq", "rec",
+    "play", "stop", "left",  "right", "shift", "mic", "usb",   "enc1",  "enc2",  "enc3", "enc4",
 };
 
 static const char *const note_names[24] = {
-    "note0",  "note1",  "note2",  "note3",  "note4",  "note5",  "note6",  "note7",
-    "note8",  "note9",  "note10", "note11", "note12", "note13", "note14", "note15",
-    "note16", "note17", "note18", "note19", "note20", "note21", "note22", "note23",
+    "f3", "f3#", "g3", "g3#", "a3", "a3#", "b3", "c4", "c4#", "d4", "d4#", "e4",
+    "f4", "f4#", "g4", "g4#", "a4", "a4#", "b4", "c5", "c5#", "d5", "d5#", "e5",
 };
 
-static const char *const encoder_names[JIM_ENCODER_COUNT] = { "blue", "green", "white", "orange" };
+static const char *const encoder_names[JIM_ENCODER_COUNT] = { "enc1", "enc2", "enc3", "enc4" };
 
 static int same(const char *a, const char *b)
 {

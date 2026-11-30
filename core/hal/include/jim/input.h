@@ -1,8 +1,11 @@
 /*
- * The OP-1's controls, as the core sees them: keys and four encoders. The
- * names are the panel's. Which expander pin is which key is M3.4's job
- * (docs/plans/m3-hardware-baseline.md); the platform translates, the core
- * only ever sees these.
+ * The OP-1's controls, as the core sees them: keys and four encoders.
+ *
+ * Names are op1emu's (gui/ui.json; the owner's choice, 2026-11-30), so a
+ * script, a log line and op1emu's own input commands use the same word for
+ * the same key. Which expander pin each one is was measured on a unit (E38,
+ * docs/hardware/keys.md); the platform translates pins, the core only ever
+ * sees these.
  */
 #ifndef JIM_INPUT_H
 #define JIM_INPUT_H
@@ -11,51 +14,52 @@
 
 typedef enum jim_key {
     JIM_KEY_NONE = 0,
-    /* Top left */
     JIM_KEY_HELP,
-    JIM_KEY_METRONOME,
-    /* Mode keys */
-    JIM_KEY_SYNTH,
+    JIM_KEY_TEMPO,
+    JIM_KEY_SYNTH, /* the four mode keys, in this order */
     JIM_KEY_DRUM,
     JIM_KEY_TAPE,
     JIM_KEY_MIXER,
-    /* Under the screen */
-    JIM_KEY_T1,
+    JIM_KEY_T1, /* the four keys under the mode keys */
     JIM_KEY_T2,
     JIM_KEY_T3,
     JIM_KEY_T4,
-    /* Tape and transport */
     JIM_KEY_LIFT,
     JIM_KEY_DROP,
     JIM_KEY_SPLIT,
-    JIM_KEY_LEFT,
-    JIM_KEY_RIGHT,
-    JIM_KEY_RECORD,
+    JIM_KEY_S1, /* the eight keys s1-s8 */
+    JIM_KEY_S2,
+    JIM_KEY_S3,
+    JIM_KEY_S4,
+    JIM_KEY_S5,
+    JIM_KEY_S6,
+    JIM_KEY_S7,
+    JIM_KEY_S8,
+    JIM_KEY_SEQ,
+    JIM_KEY_REC,
     JIM_KEY_PLAY,
     JIM_KEY_STOP,
-    /* Left column */
-    JIM_KEY_SEQUENCER,
-    JIM_KEY_MIC,
-    JIM_KEY_COM,
+    JIM_KEY_LEFT,
+    JIM_KEY_RIGHT,
     JIM_KEY_SHIFT,
-    JIM_KEY_OCTAVE_DOWN,
-    JIM_KEY_OCTAVE_UP,
-    /* Encoders pressed */
-    JIM_KEY_BLUE_PRESS,
-    JIM_KEY_GREEN_PRESS,
-    JIM_KEY_WHITE_PRESS,
-    JIM_KEY_ORANGE_PRESS,
-    /* The keyboard: two octaves, lowest key first */
+    JIM_KEY_MIC,
+    JIM_KEY_USB, /* the COM key */
+    JIM_KEY_ENC1, /* the encoders pressed, enc1 (blue) to enc4 (orange) */
+    JIM_KEY_ENC2,
+    JIM_KEY_ENC3,
+    JIM_KEY_ENC4,
+    /* The keyboard: 24 keys, F3 (note 0) to E5, named "f3", "f3#", "g3" ... "e5" */
     JIM_KEY_NOTE_0,
     JIM_KEY_NOTE_LAST = JIM_KEY_NOTE_0 + 23,
     JIM_KEY_COUNT
 } jim_key;
 
+/* The encoders, left to right; colours by position: blue, green, white, orange. */
 typedef enum jim_encoder {
-    JIM_ENCODER_BLUE,
-    JIM_ENCODER_GREEN,
-    JIM_ENCODER_WHITE,
-    JIM_ENCODER_ORANGE,
+    JIM_ENCODER_1,
+    JIM_ENCODER_2,
+    JIM_ENCODER_3,
+    JIM_ENCODER_4,
     JIM_ENCODER_COUNT
 } jim_encoder;
 
@@ -71,7 +75,8 @@ typedef struct jim_input {
     int8_t delta;
 } jim_input;
 
-/* "synth", "t1", "note12", "blue": lower case, no spaces. "" for an id out of range. */
+/* op1emu's names: "synth", "t1", "s3", "f3#", "enc1". "" for an id out of range. A key "enc1" is the encoder
+ * pressed; an encoder "enc1" is the same encoder turned. */
 const char *jim_key_name(jim_key key);
 const char *jim_encoder_name(jim_encoder encoder);
 /* The inverse, or JIM_KEY_NONE / JIM_ENCODER_COUNT for an unknown name. Case-sensitive. */
