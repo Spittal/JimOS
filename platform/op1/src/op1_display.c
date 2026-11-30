@@ -131,20 +131,19 @@ static void set_up(const mode *m, jim_op1_screen screen)
     configured = screen.script;
 }
 
-/* One 2D transfer: columns x0..x1-1 (stored lines first - x, contiguous and decreasing, plus `lines` if past
- * the wrap) of rows y0..y0+n-1. Source along a canvas column, destination along a stored line. 0, or 1 on a
- * timeout or a DMA error. */
-static int copy_block(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *canvas, int stride, int x0, int x1,
+/* One 2D transfer: screen columns x0..x1-1 (stored lines first - x, contiguous and decreasing, plus `lines` if past
+ * the wrap) of screen rows y0..y0+n-1, from `src`, the source pixel for (x0, y0), rows `stride` apart. Source
+ * along a column, destination along a stored line. 0, or 1 on a timeout or a DMA error. */
+static int copy_block(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0, int x1,
                       int y0, int n)
 {
     int line = screen.first - x0;
     if (line < 0) {
         line += screen.lines;
     }
-    const uint32_t src = (uint32_t)(canvas + y0 * stride + x0);
     const uint32_t dst = (uint32_t)(frame + line * screen.stride + y0);
     MMR16(MDMA_D0(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
-    MMR32(MDMA_S0(START_ADDR)) = src;
+    MMR32(MDMA_S0(START_ADDR)) = (uint32_t)src;
     MMR16(MDMA_S0(X_COUNT)) = (uint16_t)n;
     MMR16(MDMA_S0(X_MODIFY)) = (uint16_t)(stride * 2);
     MMR16(MDMA_S0(Y_COUNT)) = (uint16_t)(x1 - x0);
@@ -179,16 +178,19 @@ static int copy_block(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565
     return 1;
 }
 
-int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *canvas, int stride, int width,
-                         int height)
+int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0, int y0,
+                         int width, int height)
 {
-    const int wrap = screen.first + 1; /* columns from here on are stored past the frame's wrap */
-    for (int y0 = 0; y0 < height; y0 += MDMA_BAND) {
-        const int n = height - y0 < MDMA_BAND ? height - y0 : MDMA_BAND;
-        if (wrap > 0 && copy_block(frame, screen, canvas, stride, 0, wrap < width ? wrap : width, y0, n)) {
+    const int wrap = screen.first + 1; /* screen columns from here on are stored past the frame's wrap */
+    for (int dy = 0; dy < height; dy += MDMA_BAND) {
+        const int n = height - dy < MDMA_BAND ? height - dy : MDMA_BAND;
+        const jim_rgb565 *row = src + dy * stride;
+        const int x1 = x0 + width;
+        const int split = wrap < x0 ? x0 : wrap > x1 ? x1 : wrap;
+        if (split > x0 && copy_block(frame, screen, row, stride, x0, split, y0 + dy, n)) {
             return 1;
         }
-        if (wrap < width && copy_block(frame, screen, canvas, stride, wrap > 0 ? wrap : 0, width, y0, n)) {
+        if (x1 > split && copy_block(frame, screen, row + (split - x0), stride, split, x1, y0 + dy, n)) {
             return 1;
         }
     }

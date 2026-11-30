@@ -19,6 +19,7 @@
  */
 #include "hal_op1.h"
 
+#include "jim/os.h"
 #include "jim/platform/op1_display.h"
 #include "log_ring.h"
 
@@ -26,7 +27,7 @@ static jim_rgb565 *panel_frame;
 static jim_op1_screen panel_screen;
 static uint32_t now_ms;
 static uint32_t last_status;
-static int mdma_failed;
+static int copy_failed;
 
 static jim_log_ring ring __attribute__((section(".sdram"), aligned(4)));
 
@@ -51,24 +52,27 @@ void jim_hal_op1_set_time(uint32_t ms)
     now_ms = ms;
 }
 
-void jim_hal_present(const jim_canvas *c)
+/* The tile the core draws into: L1 data (E41). Drawing never touches SDRAM; memory DMA, which yields to the
+ * panel's video DMA, moves each tile into the frame. */
+#define TILE 32
+static jim_rgb565 tile[TILE * TILE] __attribute__((aligned(4)));
+
+void jim_hal_present(void)
 {
-    int w = c->width < panel_screen.width ? c->width : panel_screen.width;
-    const int h = c->height < panel_screen.height ? c->height : panel_screen.height;
-    /* By memory DMA (E40): the core's own SDRAM copy, row by row or column by column, starved the Samsung
-     * panel's continuous video DMA (the PPI underran, PPI_STATUS UNDR) and the picture came back shifted. Memory
-     * DMA yields to the video's DMA0. If it fails, the core copies, in the frame's order, and says so. */
-    if (jim_op1_display_copy(panel_frame, panel_screen, c->pixels, c->stride, w, h) == 0) {
-        w = 0; /* done */
-    } else if (!mdma_failed) {
-        mdma_failed = 1;
-        jim_hal_log(JIM_LOG_WARN, "display", "memory DMA copy failed; copying with the core");
-    }
-    for (int x = 0; x < w; x++) {
-        jim_rgb565 *line = jim_op1_display_pixel(panel_frame, panel_screen, x, 0);
-        const jim_rgb565 *column = c->pixels + x;
-        for (int y = 0; y < h; y++) {
-            line[y] = column[y * c->stride];
+    /* E40, E41: the core's own SDRAM traffic (a canvas drawn and copied in SDRAM, uncached, the core first in the
+     * SDRAM controller's arbitration) made the Samsung panel's continuous video DMA underrun (PPI_STATUS UNDR),
+     * and the picture came back shifted. Now the scene is drawn a 32 x 32 tile at a time in L1 and each tile is
+     * copied by memory DMA. */
+    const int w = panel_screen.width, h = panel_screen.height;
+    for (int y0 = 0; y0 < h; y0 += TILE) {
+        for (int x0 = 0; x0 < w; x0 += TILE) {
+            const int tw = w - x0 < TILE ? w - x0 : TILE, th = h - y0 < TILE ? h - y0 : TILE;
+            const jim_canvas c = { tile, tw, th, TILE, x0, y0 };
+            jim_os_draw(&c);
+            if (jim_op1_display_copy(panel_frame, panel_screen, tile, TILE, x0, y0, tw, th) && !copy_failed) {
+                copy_failed = 1;
+                jim_hal_log(JIM_LOG_WARN, "display", "memory DMA copy failed");
+            }
         }
     }
     jim_op1_display_show(panel_frame, panel_screen);

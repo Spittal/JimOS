@@ -44,7 +44,8 @@ Results that change a decision link to the ADR or plan they affected.
 | E37 | The log over USB | In op1emu, `./jimos log --target emu` reads jimos-os's log (text or JSON) over USB/IP; the ring's edge cases pass on both targets. Not yet on the unit |
 | E38 | Which pin is each key? | All 57 keys and 4 encoders measured on the unit, every one where op1emu's map puts it (docs/hardware/keys.md). The volume knob is not on the expanders |
 | E39 | The keys drive the shell; the safe area | On the unit the keys and encoders drive the shell, and the safe area works (bottom 15 rows, by eye); but the picture shifts at redraws (E40) |
-| E40 | The picture shifts at each redraw | The PPI underruns (PPI_STATUS UNDR, read on the unit): the core's SDRAM copy starves the video DMA. A frame-order copy helped, not enough; the copy now goes by memory DMA, which yields to the video. `SHELL3.OP1` pending the unit |
+| E40 | The picture shifts at each redraw | The PPI underruns (PPI_STATUS UNDR, read on the unit): the core's SDRAM copy starves the video DMA. A frame-order copy helped, not enough; the copy now goes by memory DMA, which yields to the video. `SHELL3.OP1` still underran on the unit |
+| E41 | Drawing in L1 tiles | The core draws 32 x 32 tiles in L1, memory DMA moves them: no core SDRAM traffic to draw. Tiles equal the whole scene pixel for pixel (both targets). `SHELL4.OP1` pending the unit |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2361,3 +2362,37 @@ changing that priority would have no provenance.
 included, and no copy failed. op1emu doesn't model SDRAM contention, so
 whether the shifting is gone is for the unit to show. `SHELL3.OP1` gated on
 every variant and released.
+
+**Result with `SHELL3.OP1` (device, 2026-11-30).** It still shifts. The log
+shows the first few redraws clean, then UNDR again at 2.4 s. The memory DMA
+copy helped, but the core still drew the whole 100 KB canvas in SDRAM at
+every redraw, uncached and with the core first in the SDRAM controller's
+arbitration.
+
+## E41: Drawing in L1 tiles (2026-11-30)
+
+**Evidence.** op1-sdk's measurements of the stock firmware on a unit
+(`local/sources/landscape-op1-sdk/features/meminfo/README.md`): it runs with
+data CPLBs over all of SDRAM, so with the data cache on, and its screen
+buffers are write-through. Its core does not make uncached SDRAM accesses
+the way the canvas did.
+
+**Change** (the design system-budget.md chose: draw in L1 tiles, move them
+by DMA).
+
+- **Canvases have an origin** (`jim_canvas.x0, y0`). Drawing takes screen
+  coordinates and is clipped to the canvas, so a scene can be drawn whole or
+  tile by tile.
+- **The platform asks for drawing.** `jim_hal_present(void)` asks the
+  platform to draw the scene with `jim_os_draw(&canvas)`. The simulator does
+  it in one pass. The unit draws 32 x 32 tiles into a buffer in L1 data, and
+  memory DMA moves each into the frame (`jim_op1_display_copy`, now per
+  block).
+- The core touches no SDRAM to draw. The 100 KB canvas in SDRAM is gone.
+- `test_os_tiles`, on the host and in the Blackfin simulator: the scene drawn
+  in 32 x 32, 40 x 40, 7 x 13 and 32 x 5 tiles equals the scene drawn whole,
+  pixel for pixel, at start, after inputs and with the help overlay. The
+  simulator's goldens are unchanged.
+
+**Result (op1emu).** The help overlay and the modes draw correctly, wrap
+included. `SHELL4.OP1` gated on every variant and released. Pending the unit.

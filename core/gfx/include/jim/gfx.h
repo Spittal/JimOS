@@ -29,12 +29,19 @@ typedef struct jim_rect {
     int x0, y0, x1, y1;
 } jim_rect;
 
+/*
+ * A canvas: `width` x `height` pixels of the screen starting at screen position (x0, y0); row y (in screen
+ * coordinates) starts at pixels + (y - y0) * stride. Drawing always takes screen coordinates and is clipped to
+ * the canvas, so one scene can be drawn whole (x0 = y0 = 0, the screen's size) or tile by tile (a small canvas
+ * in fast memory per tile, the device's way: E41).
+ */
 typedef struct jim_canvas {
-    jim_rgb565 *pixels; /* row y starts at pixels + y * stride */
+    jim_rgb565 *pixels;
     int width, height, stride;
+    int x0, y0;
 } jim_canvas;
 
-/* x0..x1-1, y0..y1-1, clipped to the canvas. */
+/* x0..x1-1, y0..y1-1 (screen coordinates), clipped to the canvas. */
 void jim_fill(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 colour);
 /* A one-pixel outline of the same rectangle. */
 void jim_frame(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 colour);

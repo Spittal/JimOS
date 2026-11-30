@@ -41,7 +41,7 @@ jim_rgb565 jim_ui_encoder_colour(jim_encoder encoder);
  * bottom 15 rows, E35 and the owner's eye), like a TV's overscan. The kit lays
  * its widgets out inside it; drawing may still use the whole canvas (a
  * background, an animation running off the edge). Set by the core from what
- * the platform says (jim_os_start); the whole canvas until then.
+ * the platform says (jim_os_start); until then, the canvas drawn into (set it before drawing in tiles).
  */
 void jim_ui_set_safe(jim_rect safe);
 jim_rect jim_ui_safe(void);

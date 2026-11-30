@@ -15,7 +15,7 @@ static const char *const mode_names[MODE_COUNT] = { "synth", "drum", "multitrack
 #define VALUE_MAX 100
 
 static struct {
-    jim_canvas screen;
+    int width, height;
     int mode;
     int values[MODE_COUNT][JIM_ENCODER_COUNT];
     int help; /* the help key is held */
@@ -24,11 +24,10 @@ static struct {
     uint32_t frames;
 } os;
 
-static void draw(void)
+void jim_os_draw(const jim_canvas *c)
 {
-    const jim_canvas *c = &os.screen;
     jim_ui_begin();
-    jim_fill(c, 0, 0, c->width, c->height, JIM_BLACK);
+    jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     jim_ui_header(c, "jimos", mode_names[os.mode]);
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + JIM_UI_HEADER_H + 10;
@@ -49,16 +48,16 @@ static void draw(void)
 
 static void present(void)
 {
-    draw();
-    jim_hal_present(&os.screen);
+    jim_hal_present();
     os.frames++;
     os.dirty = 0;
 }
 
-void jim_os_start(jim_canvas screen, jim_rect safe, uint32_t now_ms)
+void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 {
     (void)now_ms;
-    os.screen = screen;
+    os.width = width;
+    os.height = height;
     jim_ui_set_safe(safe);
     os.mode = MODE_SYNTH;
     for (int m = 0; m < MODE_COUNT; m++) {

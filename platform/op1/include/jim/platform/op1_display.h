@@ -57,13 +57,13 @@ static inline jim_rgb565 *jim_op1_display_pixel(jim_rgb565 *frame, jim_op1_scree
 int jim_op1_display_show(const jim_rgb565 *frame, jim_op1_screen screen);
 
 /*
- * Copies a landscape canvas (`width` x `height`, rows `stride` pixels apart, in SDRAM) into the rotated frame by
- * memory DMA (E40): bands of 32 rows, split at the frame's wrap. Memory DMA has a lower priority than the PPI's
- * DMA0, so the copy cannot starve the video; the core waits, touching no SDRAM. Returns 0, or 1 if a transfer
- * failed (the frame may be partly copied).
+ * Copies a block of the landscape screen, `width` x `height` pixels at screen position (x0, y0), from `src` (rows
+ * `stride` pixels apart; a tile in L1, E41) into the rotated frame by memory DMA (E40): bands of 32 rows, split
+ * at the frame's wrap. Memory DMA has a lower priority than the PPI's DMA0, so the copy cannot starve the video;
+ * the core waits, touching no SDRAM. Returns 0, or 1 if a transfer failed (the block may be partly copied).
  */
-int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *canvas, int stride, int width,
-                         int height);
+int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb565 *src, int stride, int x0, int y0,
+                         int width, int height);
 
 /* PPI_STATUS (low 16 bits: its sticky error flags, such as a FIFO underrun or a frame-track error) and
  * DMA0_IRQ_STATUS (high 16), as read now. Reads only (E40). */

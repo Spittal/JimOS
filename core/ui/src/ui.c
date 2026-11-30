@@ -24,7 +24,7 @@ int jim_ui_item_visible(const jim_ui_item *item)
 static jim_rect area_of(const jim_canvas *c)
 {
     if (!safe_set) {
-        const jim_rect whole = { 0, 0, c->width, c->height };
+        const jim_rect whole = { c->x0, c->y0, c->x0 + c->width, c->y0 + c->height };
         return whole;
     }
     return safe;

@@ -5,7 +5,7 @@
 #include "support/test.h"
 
 static jim_rgb565 pixels[64 * 32];
-static const jim_canvas canvas = { pixels, 64, 32, 64 };
+static const jim_canvas canvas = { pixels, 64, 32, 64, 0, 0 };
 
 static void test_fill_clips(void)
 {

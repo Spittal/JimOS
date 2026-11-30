@@ -17,7 +17,6 @@
 #include "jim/platform/op1_usb.h"
 
 static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".sdram"), aligned(32)));
-static jim_rgb565 canvas_pixels[400 * 200] __attribute__((section(".sdram"), aligned(32)));
 
 static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *out, unsigned max)
 {
@@ -44,13 +43,12 @@ int main(void)
         return 2;
     }
     jim_hal_op1_init(frame, screen);
-    const jim_canvas canvas = { canvas_pixels, screen.width, screen.height, screen.width };
     /* The safe area (jim/ui.h): on the Samsung panel the bezel covers the right edge (column 319, E35; the owner
      * asked for 5 more, E40) and about the bottom 15 rows (the owner's eye, E39). Provisional: M3.17 measures it
      * to the pixel. Other panels: all of it, until seen. */
     const jim_rect safe = { 0, 0, screen.width - (panel.script == 'S' ? 6 : 0),
                             screen.height - (panel.script == 'S' ? 15 : 0) };
-    jim_os_start(canvas, safe, 0);
+    jim_os_start(screen.width, screen.height, safe, 0);
 
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);

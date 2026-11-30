@@ -38,12 +38,12 @@ static const uint8_t unknown[JIM_GLYPH_H] = { 0x1F, 0x11, 0x11, 0x11, 0x11, 0x11
 
 void jim_fill(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 colour)
 {
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > c->width) x1 = c->width;
-    if (y1 > c->height) y1 = c->height;
+    if (x0 < c->x0) x0 = c->x0;
+    if (y0 < c->y0) y0 = c->y0;
+    if (x1 > c->x0 + c->width) x1 = c->x0 + c->width;
+    if (y1 > c->y0 + c->height) y1 = c->y0 + c->height;
     for (int y = y0; y < y1; y++) {
-        jim_rgb565 *row = c->pixels + y * c->stride;
+        jim_rgb565 *row = c->pixels + (y - c->y0) * c->stride - c->x0;
         for (int x = x0; x < x1; x++) {
             row[x] = colour;
         }

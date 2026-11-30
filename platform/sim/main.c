@@ -43,8 +43,7 @@
 #define MAX_H 200
 #define LOG_KEEP 4096
 
-static jim_rgb565 pixels[MAX_W * MAX_H];
-static jim_canvas screen = { pixels, 320, 160, 320 };
+static int screen_w = 320, screen_h = 160;
 static jim_rect safe = { 0, 0, 314, 145 }; /* the Samsung panel's (E35, E39, E40) */
 static jim_canvas shown; /* what jim_hal_present last showed */
 static jim_rgb565 shown_pixels[MAX_W * MAX_H];
@@ -80,14 +79,10 @@ static void json_string(FILE *f, const char *s)
 
 /* The hardware layer, as the simulator implements it. */
 
-void jim_hal_present(const jim_canvas *c)
+void jim_hal_present(void)
 {
-    shown = *c;
-    shown.pixels = shown_pixels;
-    shown.stride = c->width;
-    for (int y = 0; y < c->height; y++) {
-        memcpy(shown_pixels + y * c->width, c->pixels + y * c->stride, (size_t)c->width * sizeof(jim_rgb565));
-    }
+    shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0 }; /* the whole screen in one pass */
+    jim_os_draw(&shown);
 }
 
 void jim_hal_log(jim_log_level level, const char *module, const char *text)
@@ -426,8 +421,8 @@ int main(int argc, char **argv)
                 fprintf(stderr, "--size WxH, at most %dx%d (the OP-1's panels: 320x160, 400x200)\n", MAX_W, MAX_H);
                 return 2;
             }
-            screen.width = screen.stride = w;
-            screen.height = h;
+            screen_w = w;
+            screen_h = h;
             safe = (jim_rect){ 0, 0, w, h };
         } else if (!strcmp(argv[i], "--safe") && i + 1 < argc) {
             if (sscanf(argv[++i], "%d,%d,%d,%d", &safe.x0, &safe.y0, &safe.x1, &safe.y1) != 4) {
@@ -453,7 +448,7 @@ int main(int argc, char **argv)
             memcpy(script_dir, script, (size_t)(slash - script + 1));
         }
     }
-    jim_os_start(screen, safe, now_ms);
+    jim_os_start(screen_w, screen_h, safe, now_ms);
     char line[1024];
     while (fgets(line, sizeof line, in)) {
         line_number++;

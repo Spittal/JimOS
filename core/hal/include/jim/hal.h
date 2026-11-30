@@ -28,8 +28,9 @@ typedef enum jim_log_level {
     JIM_LOG_ERROR,
 } jim_log_level;
 
-/* The core finished drawing a frame into the screen canvas it was given: show it. */
-void jim_hal_present(const jim_canvas *screen);
+/* The scene changed: draw it with jim_os_draw (jim/os.h) into the platform's canvases and show it. The platform
+ * chooses how: the simulator in one pass into one canvas, the device tile by tile in fast memory (E41). */
+void jim_hal_present(void);
 
 /* One log line, without a newline. `module` names the part of JimOS that wrote it ("os", "ui", a module id).
  * Platforms keep or send it (simulator: stdout; device: a ring buffer read over USB). Must not block. */
