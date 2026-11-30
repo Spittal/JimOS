@@ -1,0 +1,15 @@
+diff --git a/src/peripheral/oled.cpp b/src/peripheral/oled.cpp
+--- a/src/peripheral/oled.cpp
++++ b/src/peripheral/oled.cpp
+@@ -132,6 +132,11 @@
+         registerSelection = (level == GPIOPinLevel::Low); // Active low
+         return true;
+     } else if (pin == RD_PIN) {
++        if (read && chipSelection && level == GPIOPinLevel::High) {
++            // JimOS patch: a real panel stops driving the data lines when RD rises, so a word
++            // must be sampled while RD is low. Model the released lines as 0.
++            WriteToBus(0);
++        }
+         read = (level == GPIOPinLevel::Low); // Active low
+         if (read && chipSelection && panel && !registerSelection && AnswerProbe()) {
+             if (FILE* f = DisplayTraceFile()) { std::fprintf(f, "oled read (probe answer)\n"); std::fflush(f); }

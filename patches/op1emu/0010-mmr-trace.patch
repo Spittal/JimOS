@@ -1,0 +1,36 @@
+diff --git a/src/cpu/emu.cpp b/src/cpu/emu.cpp
+--- a/src/cpu/emu.cpp
++++ b/src/cpu/emu.cpp
+@@ -31,6 +31,24 @@
+                  (unsigned long long)(g_pinTraceTime ? g_pinTraceTime->Cycles() : 0), kind, bytes,
+                  (unsigned)addr, (unsigned)value);
+ }
++// Opt-in register write trace (JimOS patch): OP1EMU_MMR_TRACE=path appends
++// "<guest cycles> W<bytes> <address> <value>" for every core store to the
++// system and core registers (0xFFC00000 up), to compare what two programs set up.
++static void MmrTrace(u32 addr, u32 value, unsigned bytes) {
++    if (addr < 0xFFC00000) return;
++    // Not the GPIO data, clear, set and toggle registers of ports F, G and H: the
++    // panel's bit-banged bus, already in OP1EMU_PIN_TRACE, and far too many.
++    const u32 port = addr & ~0xFu;
++    if (port == 0xFFC00700 || port == 0xFFC01500 || port == 0xFFC01700) return;
++    static FILE* file = [] {
++        const char* path = std::getenv("OP1EMU_MMR_TRACE");
++        return path ? std::fopen(path, "a") : nullptr;
++    }();
++    if (!file) return;
++    std::fprintf(file, "%llu W%u 0x%08X 0x%X\n",
++                 (unsigned long long)(g_pinTraceTime ? g_pinTraceTime->Cycles() : 0), bytes,
++                 (unsigned)addr, (unsigned)value);
++}
+ #include <utils/log.h>
+ 
+ // Unique across every Emulator and every change to one's device map.
+@@ -328,6 +346,7 @@
+ void Emulator::WriteAttended(u32 addr, T value, bool& hostWork)
+ {
+     PinTrace('W', addr, value, sizeof(T));
++    MmrTrace(addr, value, sizeof(T));
+     const bool hooks = !readHooks.empty() || !writeHooks.empty();
+     if (Device* dev = WholeMmrAccess<T>(addr >= 0xFFC00000 ? Find(addr) : nullptr, addr, hooks)) {
+         const u32 offset = addr - dev->BaseAddress();

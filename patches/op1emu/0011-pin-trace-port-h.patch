@@ -1,0 +1,21 @@
+diff --git a/src/cpu/emu.cpp b/src/cpu/emu.cpp
+--- a/src/cpu/emu.cpp
++++ b/src/cpu/emu.cpp
+@@ -24,7 +24,16 @@
+ }
+ static void PinTrace(char kind, u32 addr, u32 value, unsigned bytes) {
+     if (!((addr >= 0xFFC00700 && addr <= 0xFFC0074F) || (addr >= 0xFFC01500 && addr <= 0xFFC0154F) ||
+-          (addr >= 0xFFC03200 && addr <= 0xFFC032FF) || (addr >= 0xFFC01400 && addr <= 0xFFC014FF))) return;
++          (addr >= 0xFFC03200 && addr <= 0xFFC032FF) || (addr >= 0xFFC01400 && addr <= 0xFFC014FF) ||
++          (kind == 'W' && addr >= 0xFFC01700 && addr <= 0xFFC0174F))) return;  // JimOS patch 0011: port H stores
++    if (addr >= 0xFFC01700 && addr <= 0xFFC0174F) {  // ... each only when it differs from the last to that register
++        static u32 last[0x50 / 2] = {};
++        static bool seen[0x50 / 2] = {};
++        const u32 i = (addr - 0xFFC01700) / 2;
++        if (seen[i] && last[i] == value) return;
++        seen[i] = true;
++        last[i] = value;
++    }
+     FILE* file = PinTraceFile();
+     if (!file) return;
+     std::fprintf(file, "%llu %c%u 0x%08X 0x%X\n",

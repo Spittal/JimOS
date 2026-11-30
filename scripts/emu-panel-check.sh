@@ -4,16 +4,15 @@
 #
 #   scripts/emu-panel-check.sh [image.ldr]   default: the hello image
 #
+# For each panel (default, and op1emu patch 0006's a, b, c2):
 # 1. The reference, once: the stock TE-BOOT booted to its menu with the pin and
-#    TWI traces (patches/op1emu 0001, 0005), in local/emu-runs/pins-teboot/.
+#    TWI traces (patches/op1emu 0001, 0005), in local/emu-runs/pins-teboot[-v]/.
 # 2. The image booted the real way (scripts/emu-e6.sh --boot-rom: ADI's boot ROM,
 #    TE-BOOT's INIT, the image from NAND block 4) with the same traces.
-# 3. tools/panel_script.py compare. Exit 0 only if they agree.
-# 4. The same for the other panel variants (op1emu patch 0006, OP1EMU_PANEL=a|b|c2).
-#    Variant A has its own script: the image must send exactly TE-BOOT's traffic
-#    for it, then only TE-BOOT's per-frame command. B and C2 have none: the image
-#    must stop where TE-BOOT takes their path, having sent only what TE-BOOT
-#    sends them (prefix), and then send no frame.
+# 3. Variant A, the one the driver identifies and plays: tools/panel_script.py
+#    compare, TE-BOOT's traffic exactly, then only its per-frame command. The
+#    others (the default panel has no positive test yet, E19; B and C2 have no
+#    script): prefix, stopped where TE-BOOT's paths part, no frame.
 #
 # Emulator only: NAND images are local files opened read-only.
 set -euo pipefail
@@ -33,9 +32,12 @@ source "$ROOT/scripts/emu-panel-lib.sh"
 image_run() {
   local pins result run
   pins="$(mktemp -t jimos-pins)"
-  result="$(OP1EMU_PANEL="$1" OP1EMU_PIN_TRACE="$pins" "$ROOT/scripts/emu-e6.sh" --boot-rom "$IMAGE" | tail -1)"
+  mmr="$(mktemp -t jimos-mmr)"
+  result="$(OP1EMU_PANEL="$1" OP1EMU_PIN_TRACE="$pins" OP1EMU_MMR_TRACE="$mmr" "$ROOT/scripts/emu-e6.sh" --boot-rom \
+    "$IMAGE" | tail -1)"
   run="$ROOT/${result#results: }"
   mv "$pins" "$run/pins.trace"
+  mv "$mmr" "$run/mmr.trace"
   echo "$run"
 }
 

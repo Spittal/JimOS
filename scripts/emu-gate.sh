@@ -13,8 +13,8 @@
 #    erased.
 # 5. ADI's boot ROM boots that NAND as a unit would with COM not held (E6), once
 #    per panel variant (patch 0006), traced: the panel traffic must equal
-#    TE-BOOT's for the default panel and variant A, frames included, and stop on
-#    TE-BOOT's common prefix with no frame for B and C2 (scripts/emu-panel-lib.sh).
+#    TE-BOOT's for variant A, frames included, and stop on TE-BOOT's common
+#    prefix with no frame for the default panel, B and C2 (scripts/emu-panel-lib.sh).
 # 6. Only if all pass: tools/emu_gate.py record writes build/gate/<package sha256>.json,
 #    which tools/mkpkg.py release requires.
 #
@@ -79,18 +79,19 @@ for variant in "" a b c2; do
   panel_reference "$REF${variant:+-$variant}" "$variant"
   mkdir -p "$dir/gui"
   ln -s "$ROOT/.cache/op1emu/gui/ui.json" "$dir/gui/ui.json"
-  if [[ -z "$variant" || "$variant" == a ]]; then
+  if [[ "$variant" == a ]]; then
     printf 'wait-frames 2 60000\nwait 1000\nscreenshot screen.ppm\nquit\n' > "$dir/script.txt"
   else
     printf 'wait 6000\nquit\n' > "$dir/script.txt"
   fi
   (cd "$dir" && OP1EMU_OTP_FAKE_KEY=1 OP1EMU_PANEL="$variant" OP1EMU_PIN_TRACE=pins.trace OP1EMU_TWI_TRACE=twi.trace \
+    OP1EMU_MMR_TRACE=mmr.trace \
     "$EMU" "$RUN/nand-after.img" --nand-snapshot --headless --deterministic --input-script script.txt \
     > run.log 2>&1) || true
   echo -n "boot, panel $name: "
   panel_verify "$variant" "$REF${variant:+-$variant}" "$dir" || fail "panel $name"
   checks+=("panel-$name=ok")
-  if [[ -z "$variant" || "$variant" == a ]]; then
+  if [[ "$variant" == a ]]; then
     [[ -s "$dir/screen.ppm" ]] || fail "panel $name: no complete frame"
     command -v sips >/dev/null && sips -s format png "$dir/screen.ppm" --out "$dir/screen.png" >/dev/null
     checks+=("frame-$name=ok")

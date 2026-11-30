@@ -11,6 +11,10 @@ usage:
                                                            exit 0 if the second pair put the same
                                                            steps on the buses, in the same order,
                                                            never sooner after the step before
+  panel_script.py display <reference mmr.trace> <mmr.trace>
+                                                           exit 0 if the second wrote the same timer,
+                                                           PPI and DMA configuration values as the
+                                                           reference (op1emu patch 0010)
   panel_script.py prefix <reference pins> <reference twi> <pins> <twi>
                                                            exit 0 if the second pair's steps are the
                                                            start of the reference's: a driver that
@@ -30,7 +34,8 @@ read follows it, runs of identical writes, the panel's I2C writes in between
 (PANEL_TWI: the power manager's register 2 and the expander output that switches
 the panel's supply and reset, from the power manager's first write on), the pauses
 TE-BOOT made (rounded up to the next millisecond), and the switch of the pins to
-the PPI. A command followed by parameter words in the same chip select becomes
+the PPI, and the port H pin TE-BOOT drives low first (PH9, PORTH_LOW). A
+command followed by parameter words in the same chip select becomes
 CMD_PARAMS, PARAM or PARAM_RUN for each run of equal words, and END. Transactions
 after the switch to the PPI are TE-BOOT's per-frame command (variant A's memory
 write): one FRAME_CMD. Each step's source is the tag and the transaction's number
@@ -47,6 +52,8 @@ from dataclasses import dataclass
 PORTFIO, PORTFIO_DIR, PORTFIO_INEN = 0xFFC00700, 0xFFC00730, 0xFFC00740
 PORTGIO_CLEAR, PORTGIO_SET, PORTGIO_DIR = 0xFFC01504, 0xFFC01508, 0xFFC01530
 PORTF_FER, PORTG_FER, PORTF_MUX, PORTG_MUX = 0xFFC03200, 0xFFC03204, 0xFFC03210, 0xFFC03214
+PORTHIO_CLEAR, PORTHIO_DIR = 0xFFC01704, 0xFFC01730
+PORTH_FROM = 1_000_000  # port H writes before this are TE-BOOT's start-up (INIT's, on the real boot path)
 RS, RD, CS, WR = 0x0004, 0x0010, 0x0020, 0x0800
 BUS_PINS = RS | RD | CS | WR
 CYCLES_PER_MS = 400_000
@@ -135,6 +142,8 @@ def timeline(pins: str, twi: str | None) -> list[tuple[int, int, str]]:
               for x in txns]
     if twi:
         events += [(t, t, f"TWI {d:02X} {r:02X} {v:02X}") for t, d, r, v in load_twi(twi)]
+    events += [(t, t, f"PH LOW {v:04X}") for t, op, a, v in load(pins)
+               if op == "W" and a == PORTHIO_CLEAR and v & 0x0200]  # PH9 low (TE-BOOT's start-up never clears it)
     return sorted(events)
 
 
@@ -235,6 +244,18 @@ def generate(path: str, twi_path: str, tag: str, variant: str = "DEFAULT") -> No
     frames = [x for x in txns if switch is not None and x.start >= switch]
     txns = [x for x in txns if switch is None or x.start < switch]
     twi = load_twi(twi_path)
+    # Port H after start-up and before the PPI switch: only "drive a pin low" (CLEAR, then DIR |= it).
+    porth = [(t, a, v) for t, op, a, v in rows if op == "W" and 0xFFC01700 <= a <= 0xFFC0174F
+             and PORTH_FROM <= t and (switch is None or t < switch)]
+    porth_lows = []
+    i = 0
+    while i < len(porth):
+        t, a, v = porth[i]
+        if a == PORTHIO_CLEAR and i + 1 < len(porth) and porth[i + 1][1] == PORTHIO_DIR and porth[i + 1][2] & v == v:
+            porth_lows.append((t, v))
+            i += 2
+            continue
+        sys.exit(f"port H write 0x{a:08X} = 0x{v:04X} at {t}: not a pattern this tool knows")
     lines: list[str] = [f'JIM_PANEL_SCRIPT({variant}, "{tag} script")']
     src = lambda n: f'"{tag} #{n}"'
 
@@ -250,12 +271,15 @@ def generate(path: str, twi_path: str, tag: str, variant: str = "DEFAULT") -> No
         n = i + 1
         lo = prev_end if prev_end is not None else 0
         events = [(t, "pins", None) for t in setup_groups(lo, x.start)]
+        events += [(t, "porth", m) for t, m in porth_lows if lo <= t < x.start]
         events += [(e[0], "twi", e) for e in twi if lo <= e[0] < x.start]
         for t, kind, e in sorted(events):
             if prev_end is not None and t - prev_end >= PAUSE_MIN:
                 lines.append(f"JIM_PANEL_WAIT_MS({-(-(t - prev_end) // CYCLES_PER_MS)}, {src(n)})")
             if kind == "pins":
                 lines.append(f"JIM_PANEL_BUS_PINS({src(n)})")
+            elif kind == "porth":
+                lines.append(f"JIM_PANEL_PORTH_LOW(0x{e:04X}, \"{tag} porth {t}\")")
             else:
                 lines.append(f"JIM_PANEL_TWI(0x{e[1]:02X}, 0x{e[2]:02X}, 0x{e[3]:02X}, \"{tag} twi {e[0]}\")")
             prev_end = t
@@ -311,6 +335,33 @@ def generate(path: str, twi_path: str, tag: str, variant: str = "DEFAULT") -> No
     print("\n".join(lines))
 
 
+# The frame-streaming registers whose values must equal TE-BOOT's: the timers, the PPI, and DMA channel 0's
+# configuration (not its addresses or row stride, which follow each program's frame buffer).
+DISPLAY_REGS = set(range(0xFFC00600, 0xFFC0068C)) | set(range(0xFFC01000, 0xFFC01014)) | {
+    0xFFC00C08, 0xFFC00C10, 0xFFC00C14, 0xFFC00C18, 0xFFC00C2C}
+
+
+def display_writes(path: str) -> set[tuple[int, int]]:
+    out = set()
+    for line in open(path):
+        t, op, a, v = line.split()
+        if int(a, 16) in DISPLAY_REGS:
+            out.add((int(a, 16), int(v, 16)))
+    return out
+
+
+def display(ref_mmr: str, mmr: str) -> int:
+    """Exit 0 if the image wrote the same frame-streaming register values as TE-BOOT, no more, no fewer."""
+    ref, got = display_writes(ref_mmr), display_writes(mmr)
+    for a, v in sorted(got - ref):
+        print(f"PROBLEM display register 0x{a:08X} = 0x{v:X}, which TE-BOOT never wrote")
+    for a, v in sorted(ref - got):
+        print(f"PROBLEM display register 0x{a:08X} = 0x{v:X} written by TE-BOOT, not by the image")
+    ok = ref == got and bool(ref)
+    print(f"display: {len(got)} timer, PPI and DMA values, {'same as TE-BOOT' if ok else 'NOT the same as TE-BOOT'}")
+    return 0 if ok else 1
+
+
 def prefix(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     ref, got = [e[2] for e in timeline(ref_pins, ref_twi)], [e[2] for e in timeline(pins, twi)]
     ok = 0 < len(got) < len(ref) and ref[:len(got)] == got
@@ -331,6 +382,8 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) == 6 and argv[1] == "compare":
         return compare(*argv[2:6])
+    if len(argv) == 4 and argv[1] == "display":
+        return display(argv[2], argv[3])
     if len(argv) == 6 and argv[1] == "prefix":
         return prefix(*argv[2:6])
     print(__doc__)
