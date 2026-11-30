@@ -30,6 +30,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E23 | How does the stock firmware drive this unit's panel? (read-only register snapshot, on the device) | Not as TE-BOOT's panel-A path does: 16-bit RGB video, continuous: line and frame syncs from timers 0 and 1, the PPI clock from timer 7 (80 MHz / 21), a one-descriptor DMA loop over 334 lines of 240 pixels (512-byte stride), two frame buffers. PLL 400/80, cycle counter on, no watchdog |
 | E24 | Why did every replay of TE-BOOT's panel path fail on the test unit? (static reading of TE-BOOT and the stock firmware) | TE-BOOT has a fifth panel path, Samsung (SPI-configured, RGB-streamed), chosen when an I²C read of the embedded codec's register 0 succeeds with a nonzero value; op1emu's codec answers 0, so no trace ever took it. The test unit takes it, as the stock firmware's identical SPI/RGB set-up (E23) shows. Every hardware run replayed the wrong panel's path |
 | E25 | Does TE-BOOT take the Samsung path in op1emu when the codec answers as a real one? | Yes. With the codec answering 0x97 and an SPI controller modelled, TE-BOOT sends its 84 SPI bytes and streams RGB video exactly as the stock firmware does on the unit (E23), and its menu shows, with a "shift + 4. Flip Display" line the other panels' menus lack |
+| E26 | Can JimOS follow TE-BOOT's Samsung path exactly? | In op1emu, yes: the hello image and the panel diagnostic play 156 steps (I²C writes, PH9, 28 SPI packets) and 27 timer, PPI and DMA values, all the same as TE-BOOT's, and show on the emulated Samsung panel. The codec read chooses the path, as TE-BOOT's does. The test unit's menu cannot tell A from Samsung (a factory-tested unit gets a shorter menu); the panel is Samsung by E23 |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1562,3 +1563,68 @@ with the codec answering too. Then JimOS can follow this path:
 - a guarded SPI driver;
 - allowlist entries for this path's I²C writes;
 - SAFETY.md S8 choosing the path by the codec, as TE-BOOT does.
+
+## E26: JimOS on the Samsung panel path (2026-11-29)
+
+**The test unit's menu.** The owner's photo of TE-BOOT's menu has "1. Upload
+firmware", "2. Function test", 7 and 8: no "shift + 2/3/4" lines. TE-BOOT
+picks the short menu when a byte in its data says the unit passed its
+factory tests (`0xFF802E55`); only the long menu lists "Flip Display", and
+only on the codec-chosen path (`0xFF802894` clear). So the menu cannot tell
+the panels apart, and the menu comparison of E17/E19 had matched the wrong
+one: A's and the Samsung panel's menus look alike. The panel is the Samsung
+one by E23, the stock firmware's own set-up read on the unit.
+
+**INIT on a Samsung board.** It reads the codec too (traced with
+`OP1EMU_CODEC_READ=97` on the real boot path) and sets expander 0x20 up for
+that board: `0C`=03, `15`=08, IODIRA `CF`, IODIRB `D0`. Every earlier image
+then rewrote those registers to the other board's values, among them IODIRA
+`EF`, which turned the panel's chip select (port A bit 5) back into an input.
+
+**Changes.**
+
+- `panel_script.py`:
+  - INIT's Samsung start-up variant;
+  - SPI packets from the register trace (`SPI_TDBR` stores, three to a
+    packet);
+  - `generate ... SAMSUNG`: the script from TE-BOOT's trace (P3, 168 steps):
+    its I²C writes after the start-up, PH9 low, `RGB_TIMERS`, `SPI_PINS`, the
+    `SPI` packets, `RGB_START`, and the pauses;
+  - a `none` check.
+- `panel_sequence.def`: the SAMSUNG script and its four new steps.
+- `twi_allowlist.def`: five E25 entries for expander 0x20 (chip select,
+  directions, pull-ups).
+- `check_safety.py`:
+  - the SPI controller is protected;
+  - SPI packets must start 0x70 or 0x72 and come after `SPI_PINS`;
+  - the SAMSUNG script must start the video and has no parallel-bus steps;
+  - 46 self-test cases.
+- `twi.c`: `jim_op1_twi_read_codec`, the board check, read as TE-BOOT reads
+  it.
+- `panel.c`:
+  - reads the codec first; nonzero plays SAMSUNG;
+  - the four steps, each as TE-BOOT does it (an SPI packet: SPE on, each byte
+    to `SPI_TDBR` and started by reading `SPI_RDBR`, waiting for RXS; SPE off
+    before the last read);
+  - the video's DMA from a descriptor that loops to itself, with its
+    interrupt left masked.
+- `op1_display`: the Samsung screen, 320 x 160 of a 334 x 256-pixel-line
+  frame, streamed continuously.
+- `diag_panel.c`: draws first, then plays the script, so its screen shows
+  from `RGB_START` on. It shows the codec's answer, ID BY CODEC or BY OWNER,
+  the steps and the PLL.
+- The script table moved to L1 data bank A (bank B was full).
+
+**Result (op1emu).** `emu-panel-check.sh`:
+
+- Samsung: 156 steps, the same as TE-BOOT's, never sooner, and 27 timer, PPI
+  and DMA values the same;
+- A: 84 steps and 24 values, the same as before;
+- default, B and C2: stopped at the probe.
+
+The hello image shows on the emulated Samsung panel. The diagnostic
+(`PANELDG.OP1`, `--confirmed S`) passes its gate:
+
+- Samsung: the same 156 steps and 27 values, showing "CODEC 9797 00", "ID BY
+  CODEC", "S 168";
+- boards whose codec answers 0: no panel traffic at all.

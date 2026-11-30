@@ -32,11 +32,11 @@ any package, and installed the same way:
 
 | Package | Image | Shows |
 |---|---|---|
-| `PANELDG.OP1` | `jimos-diag-panel` (E20, E21) | The same screen twice: first written by the CPU over the panel's bus ("GPIO FRAME"), then after a pause through the PPI ("PPI FRAME"). It shows the ten words the panel probes read, whether the probe identified panel A ("ID OK") or the owner's confirmation was used ("ID BY OWNER"), the script steps played, the PLL registers as found and the PLL status after the image sets the clocks as TE-BOOT does, and the colour bars. Built for a unit whose owner confirmed variant A only (SAFETY.md S8). |
+| `PANELDG.OP1` | `jimos-diag-panel` (E20-E26) | For a unit whose owner confirmed the Samsung panel (by E23's register snapshot). Draws its screen, then plays the panel script chosen by the codec, as TE-BOOT does; the Samsung panel's video shows the screen from its start. Shows the codec's answer, whether the codec ("ID BY CODEC") or the owner's word chose the script, the steps played, the PLL registers, and the colour bars. `--confirmed S` |
 
 ```sh
 python3 -I tools/mkpkg.py build build/bfin-sim/platform/op1/jimos-diag-panel.ldr build/pkg/PANELDG.OP1
-scripts/emu-gate.sh --confirmed A build/pkg/PANELDG.OP1
+scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1
 python3 -I tools/mkpkg.py release build/pkg/PANELDG.OP1
 ```
 

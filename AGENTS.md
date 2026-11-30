@@ -28,7 +28,7 @@ python3 -I tools/mkldr.py check x.ldr   # LDR structure and header checksums
 scripts/emu-panel-check.sh [x.ldr]      # M2.1: the image's panel and I2C traffic equals TE-BOOT's (S8)
 python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); check / release too
 scripts/emu-gate.sh build/pkg/JIMOS.OP1  # emulator gate (S5): install with TE-BOOT, boot, record
-scripts/emu-gate.sh --confirmed A build/pkg/PANELDG.OP1   # gate for an owner-confirmed variant A image
+scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-confirmed Samsung-panel image
 ```
 
 ## Git
