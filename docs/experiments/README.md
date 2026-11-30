@@ -22,6 +22,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E15 | How does TE-BOOT's upload install an application? | It unpacks the whole package into YAFFS2, then writes `OP1_vdk.ldr` raw from block 4, unchanged and unchecked beyond the package CRC-32; `te-boot.ldr` only if its version string is not 2.30 or the file name has `FRC`. In op1emu TE-BOOT's own installer put our plaintext image at block 4 and the ROM booted it bit-exact. The OTP writes are only on a `.KEY` file's path |
 | E16 | Can JimOS drive the panel exactly as TE-BOOT does? (M2.1) | In op1emu, for the 400x200 panel, yes: 65 register writes (not 51), read-backs, pauses up to 100 ms and power/reset over I²C, replayed step for step (96,360 steps). TE-BOOT has three other panel paths; the driver stops where they part. The test unit's panel is most likely variant A (8-bit, 320x156) |
 | E17 | Can JimOS drive panel variant A as TE-BOOT does, and which probe answers does TE-BOOT accept? (M2.1) | In op1emu, yes: variant A's 28 steps and its per-frame command, step for step; the image shows on an emulated A panel. TE-BOOT tests only the low bytes of reads 2 and 3 for A (`FE 94`) and B (`57 61`), and `EF` for C2; our B test was stricter, now the same. B and C2 still stop the driver, with no frame sent |
+| E18 | Does the hello package pass the emulator gate, the last check before hardware? (S2, S5) | Yes: TE-BOOT's own installer installs `JIMOS.OP1` (12,888 bytes), blocks 0-3 unchanged, the image at block 4 byte for byte; the boot ROM boots it for all four panels and every panel check passes. Planted NAND changes, bad packages and a callback-flagged image are refused |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1113,3 +1114,62 @@ by eye with the four emulated menus: it matches A's.
 - Which byte of an A pixel leaves first. TE-BOOT's menu is only white on
   black, so it can't tell; the hello image's colour bars will.
 - Anything on hardware.
+
+## E18: The emulator gate, and the first package (2026-11-29, S2, S5)
+
+**Question.** Does the package meant for the first hardware run pass every
+check the emulator can make? And do the packaging tool and the gate refuse
+what they should?
+
+**Method.**
+
+- `tools/mkpkg.py` builds the package as E15 found TE-BOOT reads it: a CRC-32,
+  LZMA-alone (TE's properties), and a GNU tar whose one member is
+  `OP1_vdk.ldr`.
+- `scripts/emu-gate.sh` lays out a NAND as a unit's: stock TE-BOOT at block 0,
+  the stock application at block 4, YAFFS2 at block 132.
+- TE-BOOT's own installer installs the package (patch 0004).
+- `tools/emu_gate.py nand` compares before and after.
+- The boot ROM then boots the result with COM not held, once per panel
+  variant, and `emu-panel-lib.sh` checks each against TE-BOOT's traces.
+- Only if all pass does it write `build/gate/<package sha256>.json`, which
+  `mkpkg.py release` requires.
+
+**Result.** `JIMOS.OP1`, 12,888 bytes; image 25,944 bytes, SHA-256
+`b7cd6e3d…`; package SHA-256 `931f9224…`. In 28 s:
+
+- the installer returned success;
+- blocks 0-3 were unchanged, spare bytes included;
+- the image sat at block 4 byte for byte, and blocks 5-131 were erased;
+- default panel: 96,360 steps, the same as TE-BOOT's, and a frame;
+- variant A: 28 steps, the same as TE-BOOT's, two frame commands, and a frame
+  showing "JIMOS", "A", the golden hash and the bars;
+- B and C2: TE-BOOT's prefix, then no frame.
+
+The record notes the TE-BOOT hash, the op1emu commit, a hash of its patches
+and the JimOS commit. `mkpkg.py release` then copied the package to
+`build/release/`.
+
+**What is refused.**
+
+- Package names with FRC, RBT or KEY, lower case, a leading `_`, or longer
+  than 8.3.
+- Output outside `build/`.
+- A `te-boot.ldr` member, alone or with `OP1_vdk.ldr`.
+- A POSIX tar, a wrong CRC-32, or an image that is not an LDR.
+- An image with a callback-flagged block, which INIT would decrypt with the
+  unit's key.
+- A NAND with one changed byte in block 1, or one changed spare byte in
+  block 1.
+- `release` without a gate record.
+
+**Limits.** Everything is the emulator's: its NAND and NFC, a synthetic key,
+and an upload hook that skips the USB disk. Not shown here:
+
+- the power switch (op1emu does not model it). The owner checked it instead
+  (S7 item 4): it turns the unit off from TE-BOOT's menu on battery. TE-BOOT
+  reads no port F or G pin and no I²C there (port H and interrupts were not
+  traced), so the switch most likely cuts power in hardware
+  (docs/first-flash.md);
+- the real chip's ECC;
+- variant A's byte order.

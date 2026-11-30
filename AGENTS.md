@@ -26,7 +26,19 @@ scripts/emu-teboot.sh       # TE-BOOT in op1emu with I2C trace (needs local/stoc
 scripts/emu-e6.sh [x.ldr]   # TE-BOOT loading an image from emulated NAND (E6; default: the hello image)
 python3 -I tools/mkldr.py check x.ldr   # LDR structure and header checksums
 scripts/emu-panel-check.sh [x.ldr]      # M2.1: the image's panel and I2C traffic equals TE-BOOT's (S8)
+python3 -I tools/mkpkg.py build x.ldr build/pkg/JIMOS.OP1   # package (S2); check / release too
+scripts/emu-gate.sh build/pkg/JIMOS.OP1  # emulator gate (S5): install with TE-BOOT, boot, record
 ```
+
+## Git
+
+- Agents commit and push to `main` as they see fit; no need to ask. Before a
+  commit: `scripts/check.sh --device` passes and the experiment log is current.
+- Changes to SAFETY.md, `tools/check_safety.py`, `twi_allowlist.def` or
+  `panel_sequence.def` go in a dedicated commit that explains the change and its
+  evidence (SAFETY.md, "Changing these rules").
+- Never commit anything from `local/`, TE material, or a unit's personal data
+  (device ids, OTP contents). Choosing a license is the owner's decision: ask.
 
 ## Rules for code
 

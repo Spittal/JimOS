@@ -1,0 +1,109 @@
+# The first flash: running a JimOS image on an OP-1
+
+This is the procedure for SAFETY.md S7. It installs the hello image
+(`platform/op1/src/hello.c`), which only does this:
+
+- brings up the panel with TE-BOOT's own traffic (S8);
+- shows a test screen;
+- renders audio in memory to check the engine (the hash);
+- then idles.
+
+It makes no sound and writes no NAND, OTP or codec register. Its only I²C
+writes are the panel's, from the allowlist (S4).
+
+## Why the escape route holds
+
+TE-BOOT lives in NAND blocks 0–3. Holding COM at power-on starts it before
+anything in block 4, where the application goes, is read (E6). The JimOS
+package has no `te-boot.ldr`, so TE-BOOT's installer never rewrites itself
+(S2). The emulator gate shows that for the exact package (S5).
+
+Whatever the image does, these two steps bring back the menu, from which the
+stock firmware installs again:
+
+1. Power off.
+2. Power on with COM held.
+
+## Build, gate, release
+
+```sh
+cmake --build --preset bfin-sim
+python3 -I tools/mkpkg.py build build/bfin-sim/platform/op1/jimos-emu-hello.ldr build/pkg/JIMOS.OP1
+scripts/emu-gate.sh build/pkg/JIMOS.OP1
+python3 -I tools/mkpkg.py release build/pkg/JIMOS.OP1
+```
+
+`release` refuses without a passing gate record for the package's exact
+SHA-256. Only `build/release/JIMOS.OP1` goes to the OP-1.
+
+## The checklist (SAFETY.md S7)
+
+1. Holding COM at power-on shows the TE-BOOT menu.
+2. Installing your current firmware package from that menu works on this
+   unit, and that file is at hand: stock `op1_246.op1`, never renamed, or
+   the package you run now (for example Opus).
+3. The battery is charged and USB is connected.
+4. With TE-BOOT's menu showing and USB unplugged, the power switch turns the
+   unit off.
+5. The panel variant has a script. Compare the TE-BOOT menu with
+   `local/panel-analysis/teboot-menu-variants.png` (display.md).
+6. The package comes from `build/release/`. When the upload disk appears, it
+   holds nothing but `JIMOS.OP1`: no `.KEY` file, ever (S1).
+7. Your tapes, synth and drum patches are backed up.
+
+### The test unit (2026-11-29)
+
+| Item | Status |
+|---|---|
+| 1. COM shows TE-BOOT | yes: TE-BOOT v2.30's menu (photo) |
+| 2. Reinstalling works, file at hand | yes: the owner has installed from TE-BOOT before and has the package the unit runs (Opus 2) |
+| 3. Battery and USB | at flash time |
+| 4. The power switch | yes: it turns the unit off from TE-BOOT's menu on battery |
+| 5. Panel variant | A, compared by eye; a script exists |
+| 6. Released package, alone on the disk | at flash time |
+| 7. Content backed up | at flash time |
+
+Item 4 also hints at how the switch works. In op1emu, TE-BOOT's menu reads no
+port F or G pin and makes no I²C transfer (E16's traces; port H and
+interrupts were not traced). So the switch most likely cuts power in hardware,
+and a JimOS image is switched off the same way. *inferred (owner's test and
+the traces); the first flash confirms it*
+
+## Install
+
+1. Hold COM and power on: TE-BOOT's menu.
+2. Press 1, "Upload firmware". The OP-1 appears as a USB disk.
+3. Copy `JIMOS.OP1` onto it, nothing else, then eject.
+4. TE-BOOT installs it: "Found firmware package...", "Writing firmware...",
+   "Done!".
+5. Power off, then on without COM.
+
+## What to expect
+
+- **Test screen.** "JIMOS" in white, an "A" (the panel script played), a hash
+  in green (`327F3EA7`), a cycle count in cyan, then eight colour bars:
+  white, yellow, cyan, green, magenta, red, blue, black.
+- **Wrong colours.** Wrong colours but the right layout mean variant A's byte
+  order is the other way round (display.md, open). Note what you see; it is
+  harmless.
+- **Black screen.** The panel script stopped, or something earlier failed.
+  Power off and recover.
+- **Leave it running only briefly.** The image does nothing more after the
+  screen. The panel is an OLED, so don't leave a still picture on for long.
+
+## Recover
+
+1. Unplug USB.
+2. Power off.
+3. Hold COM and power on.
+4. Press 1.
+5. Copy your firmware package and eject.
+
+## What is not known before the first run
+
+- Whether the real NAND controller's ECC matches op1emu's model. TE-BOOT
+  writes it with the controller's own ECC, as for TE's images.
+- How the real panel answers the status reads.
+- Variant A's byte order.
+
+Nothing here has run on hardware yet. Log the first run as an experiment.
