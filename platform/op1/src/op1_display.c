@@ -81,13 +81,13 @@ static char configured;
 
 jim_op1_screen jim_op1_display_screen(char script)
 {
-    jim_op1_screen screen = { 0, 0, script, 0, 0 };
+    jim_op1_screen screen = { 0, 0, script, 0, 0, 0 };
     if (script == 'D') {
-        screen = (jim_op1_screen){ 400, 200, script, 400, 200 };
+        screen = (jim_op1_screen){ 400, 200, script, 400, 200, 399 };
     } else if (script == 'A') {
-        screen = (jim_op1_screen){ 320, 156, script, 320, 156 };
+        screen = (jim_op1_screen){ 320, 156, script, 320, 156, 319 };
     } else if (script == 'S') {
-        screen = (jim_op1_screen){ 320, 160, script, 334, 256 };
+        screen = (jim_op1_screen){ 320, 160, script, 334, 256, 312 } /* the panel's window: E32, E33 */;
     }
     return screen;
 }

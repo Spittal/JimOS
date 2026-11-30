@@ -5,7 +5,8 @@
  * driver found (op1_panel.h): 400 x 200 for the default panel, 320 x 156 for
  * variant A, 320 x 160 for the Samsung panel. The frame is stored rotated:
  * screen column x (left to right with the panel landscape) is line
- * lines - 1 - x, screen row y is the pixel within the line.
+ * first - x (plus lines if that is negative), screen row y is the pixel
+ * within the line.
  *
  * Streaming only: the panel is powered up and initialised first by the
  * guarded panel driver (SAFETY.md S8), which also puts its frame command and
@@ -25,20 +26,27 @@ typedef struct jim_op1_screen {
     int width, height; /* landscape, as the user sees it */
     char script;       /* the panel script that set it up (jim_op1_panel_result.script) */
     int lines, stride; /* the frame: lines, and pixels from one line to the next */
+    int first;         /* the frame line that holds screen column 0 */
 } jim_op1_screen;
 
 /*
  * The screen of the panel set up by the script `script`; width 0 for any other.
- * 'D' 400 x 200 and 'A' 320 x 156, sent a frame at a time; 'S' the Samsung
- * panel, 320 x 160 of its 334 x 240 video frame (x = 0 at the last line, as
- * TE-BOOT draws it), streamed continuously from the panel script's RGB_START.
+ * 'D' 400 x 200 and 'A' 320 x 156, sent a frame at a time (x = 0 at the last
+ * line); 'S' the Samsung panel, 320 x 160 of its 334 x 240 video frame,
+ * streamed continuously from the panel script's RGB_START: the part the panel
+ * shows (E32, E33), x = 0 at line 312, wrapping from line 0 to line 333 at
+ * x = 313; y = 0-159 the line's first 160 samples (PPI_DELAY 0, S8).
  */
 jim_op1_screen jim_op1_display_screen(char script);
 
 /* Pixel (x, y) of the landscape screen inside a rotated frame. */
 static inline jim_rgb565 *jim_op1_display_pixel(jim_rgb565 *frame, jim_op1_screen screen, int x, int y)
 {
-    return frame + (screen.lines - 1 - x) * screen.stride + y;
+    int line = screen.first - x;
+    if (line < 0) {
+        line += screen.lines;
+    }
+    return frame + line * screen.stride + y;
 }
 
 /*

@@ -8,6 +8,12 @@
  * sub engine's chords scenario through the runner and shows the output hash
  * (it must equal tests/test_engine_sub.c's GOLDEN_CHORDS) and the cycles it
  * took per 32-frame block.
+ *
+ * The screen's edges are drawn one pixel wide, each its own colour (left
+ * yellow, right magenta, top cyan, bottom green), so a photo shows whether the
+ * drawing window is the panel's to the pixel (E35). Then it serves USB, as
+ * "JimOS" 1209:0001, for the restart request (E34: tools/op1_usb.py --reboot,
+ * COM held, opens TE-BOOT's menu with USB in) and the Samsung panel's video.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -16,6 +22,7 @@
 #include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
+#include "jim/platform/op1_usb.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
 #include "screen_text.h"
@@ -47,10 +54,11 @@ int main(void)
         return 2;
     }
     jim_fill(&c, 0, 0, W, H, JIM_BLACK);
-    jim_bars(&c, bars_top, H);
-    jim_fill(&c, 0, 0, W, 2, JIM_WHITE);
-    jim_fill(&c, 0, 0, 2, bars_top, JIM_WHITE);
-    jim_fill(&c, W - 2, 0, W, bars_top, JIM_WHITE);
+    jim_bars(&c, bars_top, H - 1);
+    jim_fill(&c, 0, 0, 1, H, JIM_YELLOW);      /* the screen's edges, one pixel each (E35) */
+    jim_fill(&c, W - 1, 0, W, H, JIM_MAGENTA);
+    jim_fill(&c, 1, 0, W - 1, 1, JIM_CYAN);
+    jim_fill(&c, 1, H - 1, W - 1, H, JIM_GREEN);
     jim_text(&c, 20, 16, 6, "JIMOS", JIM_WHITE);
     const char played[2] = { panel.script, 0 };
     jim_text(&c, W - 20 - 6 * 3, 16, 3, played, JIM_CYAN); /* the panel script played: D, A or S */
@@ -88,10 +96,19 @@ int main(void)
     jim_decimal(line, spent / blocks);
     jim_text(&c, 20, row3, 3, line, JIM_CYAN);
     jim_op1_display_show(frame, c.screen);
-    if (panel.script == 'S') {
-        for (;;) {
+    jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
+    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS");
+    char serial[12];
+    serial[0] = 'S';
+    serial[1] = panel.script;
+    serial[2] = ' ';
+    jim_hex(&serial[3], hash, 8);
+    jim_op1_usb_set_string(JIM_OP1_USB_SERIAL, serial);
+    jim_op1_usb_start();
+    for (;;) {
+        jim_op1_usb_service(); /* and the restart request (E34) */
+        if (panel.script == 'S') {
             jim_op1_panel_video_service(); /* the Samsung panel's video streams on (E28) */
         }
     }
-    return 0;
 }

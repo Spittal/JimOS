@@ -15,6 +15,7 @@
 #include <stddef.h>
 
 #include "jim/platform/op1_cycles.h"
+#include "jim/platform/op1_restart.h"
 
 #define REG(offset) (*(volatile uint16_t *)(0xFFC03800u + (offset)))
 #define USB_FADDR REG(0x000)
@@ -344,4 +345,16 @@ void jim_op1_usb_poll(void)
         return;
     }
     setup(packet);
+}
+
+void jim_op1_usb_service(void)
+{
+    jim_op1_usb_poll();
+    if (restart_asked) {
+        const uint32_t start = jim_op1_cycles();
+        while (jim_op1_cycles() - start < 50u * JIM_OP1_CYCLES_PER_MS) {
+            jim_op1_usb_poll(); /* the status stage */
+        }
+        jim_op1_restart();
+    }
 }

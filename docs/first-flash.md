@@ -103,9 +103,15 @@ the traces); the first flash confirms it*
 
 ## What to expect
 
-- **Test screen.** "JIMOS" in white, an "A" (the panel script played), a hash
-  in green (`327F3EA7`), a cycle count in cyan, then eight colour bars:
-  white, yellow, cyan, green, magenta, red, blue, black.
+- **Test screen.** "JIMOS" in white, the panel script played ("S" on the
+  Samsung panel, "A" on variant A), a hash in green (`327F3EA7`), a cycle
+  count in cyan, then eight colour bars: white, yellow, cyan, green, magenta,
+  red, blue, black. The screen's edges, one pixel each: left yellow, right
+  magenta, top cyan, bottom green (all four show if the drawing window is
+  the panel's, E35).
+- **USB.** With USB in, it shows up as "JimOS" (1209:0001), serial "SS
+  327F3EA7". `python3 -I tools/op1_usb.py --reboot` with COM held restarts it
+  into TE-BOOT's menu (E34).
 - **Wrong colours.** Wrong colours but the right layout mean variant A's byte
   order is the other way round (display.md, open). Note what you see; it is
   harmless.

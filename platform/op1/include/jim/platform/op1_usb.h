@@ -52,6 +52,10 @@ void jim_op1_usb_on_vendor_in(jim_op1_usb_vendor_in handler);
 #define JIM_OP1_USB_RESTART_VALUE 0x7E57u
 int jim_op1_usb_restart_asked(void);
 
+/* jim_op1_usb_poll, and when the restart request has come, a few more polls (50 ms: the host sees
+ * the status stage), then jim_op1_restart(). The loop body of an image that serves USB. */
+void jim_op1_usb_service(void);
+
 /* What happened so far: setup packets served, and the address the host gave. */
 uint32_t jim_op1_usb_requests(void);
 uint8_t jim_op1_usb_address(void);
