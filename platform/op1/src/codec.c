@@ -1,0 +1,113 @@
+#include "jim/platform/op1_codec.h"
+
+#include "jim/platform/op1_cycles.h"
+#include "jim/platform/op1_twi.h"
+
+#define MMR16(address) (*(volatile uint16_t *)(address))
+#define MMR32(address) (*(volatile uint32_t *)(address))
+
+/* SPORT0 (ADSP-BF52x hardware reference, SPORT chapter). Receive only: the codec is the master, it drives the
+ * bit clock and the frame sync. */
+#define SPORT0_RCR1 MMR16(0xFFC00820u)
+#define SPORT0_RCR2 MMR16(0xFFC00824u)
+#define SPORT0_RX MMR32(0xFFC00818u)
+#define SPORT0_STAT MMR16(0xFFC00830u)
+
+#define RSPEN 0x0001u /* receive enabled */
+#define RFSR 0x0400u  /* a frame sync for every word */
+#define RCKFE 0x4000u /* sample on the clock's falling edge */
+#define RSFSE 0x0100u /* RCR2: stereo frame sync (I2S), a word per edge (bit 8; bit 9 is RXSE, the secondary) */
+#define SLEN_32 31u
+#define ROVF 0x0004u
+
+/* DMA channel 3: SPORT0 receive (peripheral map 3, as op1emu models it), autobuffer into a ring in L1. */
+#define DMA3(reg) (0xFFC00CC0u + (reg))
+#define START_ADDR 0x04u
+#define CONFIG 0x08u
+#define X_COUNT 0x10u
+#define X_MODIFY 0x14u
+#define IRQ_STATUS 0x28u
+#define CURR_X_COUNT 0x30u
+#define DMA_EN 0x0001u
+#define DMA_WNR 0x0002u
+#define DMA_WDSIZE_32 0x0008u
+#define DMA_DI_EN 0x0080u
+#define DMA_AUTOBUFFER 0x1000u
+#define DMA_DONE 0x0001u
+#define DMA_ERR 0x0002u
+#define RING 256u
+
+static uint32_t ring[RING];
+
+/* The set-up, in the data sheet's order (SSM2603 Rev. D p17), every write in twi_allowlist.def as (R << 1 | D8, D). */
+static const uint8_t outputs_off[][2] = {
+    { 0x1E, 0x00 }, /* R15 reset */
+    { 0x0C, 0x17 }, /* R6 chip, clocks, DAC on; outputs, ADC, mic, line in off */
+    { 0x08, 0x12 }, /* R4 DAC to outputs, bypass off, mic muted */
+    { 0x0A, 0x08 }, /* R5 DAC muted */
+    { 0x0E, 0x4A }, /* R7 codec master, 24-bit, I2S */
+    { 0x10, 0x20 }, /* R8 normal mode, 256 fs: 44.1 kHz from 11.2896 MHz */
+};
+
+void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms)
+{
+    out->words = out->overflows = 0;
+    out->ms = ms;
+    uint16_t answer;
+    if (jim_op1_twi_read_codec(&answer) != JIM_TWI_OK) { /* the probe: nothing is written unless it answers */
+        out->status = 1;
+        return;
+    }
+    for (unsigned i = 0; i < sizeof outputs_off / sizeof outputs_off[0]; i++) {
+        if (jim_op1_twi_write(0x1A, outputs_off[i][0], outputs_off[i][1]) != JIM_TWI_OK) {
+            out->status = 2;
+            return;
+        }
+    }
+    jim_op1_wait_cycles(200u * JIM_OP1_CYCLES_PER_MS); /* VMID: 34 ms for 4.7 uF; the OP-1's capacitor unknown */
+    if (jim_op1_twi_write(0x1A, 0x12, 0x01) != JIM_TWI_OK) { /* R9 digital core active */
+        out->status = 2;
+        return;
+    }
+
+    /* Receive by DMA: the way audio will run, and the way op1emu delivers SPORT data. Count the ring's passes
+     * (each sets DMA_DONE) for the measuring time, then the words of the pass under way. */
+    SPORT0_RCR1 = 0;
+    MMR16(DMA3(CONFIG)) = 0;
+    MMR16(DMA3(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+    MMR32(DMA3(START_ADDR)) = (uint32_t)ring;
+    MMR16(DMA3(X_COUNT)) = RING;
+    MMR16(DMA3(X_MODIFY)) = 4;
+    MMR16(DMA3(CONFIG)) = DMA_AUTOBUFFER | DMA_DI_EN | DMA_WDSIZE_32 | DMA_WNR | DMA_EN;
+    SPORT0_RCR2 = RSFSE | SLEN_32;
+    SPORT0_RCR1 = RCKFE | RFSR | RSPEN;
+    __asm__ volatile("SSYNC;");
+    out->rcr1 = SPORT0_RCR1;
+    out->rcr2 = SPORT0_RCR2;
+    jim_op1_wait_cycles(10u * JIM_OP1_CYCLES_PER_MS); /* settle */
+    MMR16(DMA3(IRQ_STATUS)) = DMA_DONE;
+    const uint32_t first = RING - MMR16(DMA3(CURR_X_COUNT)); /* words of the pass under way at the start */
+    uint32_t passes = 0;
+    const uint32_t span = ms * JIM_OP1_CYCLES_PER_MS, start = jim_op1_cycles();
+    while (jim_op1_cycles() - start < span) {
+        const uint16_t status = MMR16(DMA3(IRQ_STATUS));
+        if (status & DMA_DONE) {
+            passes++;
+            MMR16(DMA3(IRQ_STATUS)) = DMA_DONE; /* write 1 to clear; a pass takes ~3 ms at 44.1 kHz, the loop far less */
+        }
+        if (status & DMA_ERR) {
+            out->overflows++;
+            MMR16(DMA3(IRQ_STATUS)) = DMA_ERR;
+        }
+        if (SPORT0_STAT & ROVF) {
+            out->overflows++;
+            SPORT0_STAT = ROVF;
+        }
+    }
+    const uint32_t now = RING - MMR16(DMA3(CURR_X_COUNT));
+    out->words = passes * RING + now - first;
+    out->stat = SPORT0_STAT;
+    SPORT0_RCR1 = 0; /* receive off; the codec stays active, outputs off */
+    MMR16(DMA3(CONFIG)) = 0;
+    out->status = out->words ? 0 : 3;
+}

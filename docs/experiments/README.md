@@ -47,6 +47,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E40 | The picture shifts at each redraw | The PPI underruns (PPI_STATUS UNDR, read on the unit): the core's SDRAM copy starves the video DMA. A frame-order copy helped, not enough; the copy now goes by memory DMA, which yields to the video. `SHELL3.OP1` still underran on the unit |
 | E41 | Drawing in L1 tiles | Fixed on the unit: no underrun in about 247 redraws. The core draws 32 x 32 tiles in L1, memory DMA moves them, and the core makes no SDRAM traffic to draw. Tiles equal the whole scene pixel for pixel (both targets) |
 | E42 | The safe-area finder | Measured on the unit: visible columns 0–316, rows 0–146 (the bezel hides 3 columns and 13 rows). Safe area 0,0,317,147 |
+| E43 | The codec's clock, outputs off | The stock audio pins (S8), the codec as master with its outputs off, SPORT0 receive by DMA: 44,100 frames a second in op1emu (its fixed rate). `CLOCK.OP1` pending the unit |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2446,3 +2447,60 @@ the logged rect.
 - The log line no longer repeats "safe:".
 - `SHELL6.OP1` gated on every variant and released.
 - Log: `local/hardware-runs/e42-finder-20261130.log`.
+
+## E43: The codec's clock, outputs off (2026-11-30, M3.6)
+
+**Question.** Which master clock does the OP-1 feed its codec? The sample
+rate depends on it (docs/hardware/audio-codec.md).
+
+**Pins (SAFETY.md S8, the owner's approval).** TE-BOOT makes no sound, so it
+never hands SPORT0's pins to the codec. On the Samsung path, after the panel
+script, `jim_op1_panel_audio_pins` now sets port G as the stock firmware
+leaves it on the test unit (E23): `PORTG_MUX` 0x0550, `PORTG_FER` 0x8FFC.
+The gate accepts exactly those final values, only on that path.
+
+**The measurement** (`platform/op1/src/codec.c`). It writes nothing unless
+the codec answers its board-check read. Then it writes the allowlist's
+data-sheet set-up, outputs off:
+
+- R15 reset;
+- R6 0x17: the DAC on; the outputs, ADC, microphone and line in off;
+- R4 0x12;
+- R5 0x08: the DAC muted;
+- R7 0x4A: master, 24-bit I²S;
+- R8 0x20: normal mode at 256 fs, so the frame rate is the master clock
+  divided by 256;
+- then 200 ms for VMID, and R9 active.
+
+SPORT0 receives by DMA (channel 3, a 256-word autobuffer in L1). The
+measurement counts the words received in one second of the core's cycle
+counter. The headphone volume is never written, and the outputs stay powered
+down: no sound.
+
+Expected frame rates, by master clock:
+
+| Master clock | Frame rate |
+|---|---|
+| 11.2896 MHz | 44,100 |
+| 12 MHz | 46,875 |
+| 12.288 MHz | 48,000 |
+| 16.9344 MHz | 66,150 |
+
+**On the way.**
+
+- The first version polled SPORT0's FIFO. op1emu delivers SPORT data only
+  by DMA, so DMA it is, which is also how audio will run.
+- Bit 9 of RCR2 is RXSE (the secondary channel), not the stereo frame sync,
+  which is bit 8. op1emu's register model showed it.
+- **A bug in the emulator tool, not the image.** With `emu-e6.sh --boot-rom`
+  the image hung the emulated boot ROM at about 4 ms when its boot stream
+  ended just past the seventh 256-byte chunk of its last NAND page. The same
+  image installed by TE-BOOT's own installer (the gate) booted fine.
+  `tools/emu_nand_boot.py` now writes one ECC-valid blank page after the
+  stream: an erased page's OOB is not the ECC of its all-0xFF data, and the
+  ROM reads past the stream's end. The boot-ROM path boots again.
+
+**Result (op1emu).** 88,200 words in 1,000 ms: 44,100 frames a second, the
+emulator's fixed rate, with no overflows. This proves the mechanics, not the
+board. `CLOCK.OP1` gated on every variant and released. It runs the
+measurement at start-up and logs it, then runs the shell. Pending the unit.

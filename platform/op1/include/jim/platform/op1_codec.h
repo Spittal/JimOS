@@ -1,0 +1,28 @@
+/*
+ * The embedded codec (docs/hardware/audio-codec.md), through the guarded I2C driver: only the allowlist's
+ * data-sheet writes (SAFETY.md S4's codec exception). First step (E43): bring it up as the clock master with the
+ * outputs powered down and the DAC muted, and measure the frame rate SPORT0 receives, which tells the codec's
+ * master clock. No sound: the outputs stay off.
+ */
+#ifndef JIM_PLATFORM_OP1_CODEC_H
+#define JIM_PLATFORM_OP1_CODEC_H
+
+#include <stdint.h>
+
+typedef struct jim_op1_codec_measure {
+    int status;        /* 0 measured; 1 the codec did not answer its probe; 2 a write failed; 3 no words came */
+    uint32_t words;    /* words SPORT0 received (by DMA) in the measuring time */
+    uint32_t ms;       /* the measuring time */
+    uint32_t overflows; /* receive FIFO overflows and DMA errors seen (the count may be short then) */
+    uint16_t rcr1, rcr2, stat; /* SPORT0's receive set-up and its status at the end */
+} jim_op1_codec_measure;
+
+/*
+ * Probes the codec (its board-check read must answer), writes the outputs-off set-up (reset; DAC on with the
+ * outputs, ADC, microphone and line in off; DAC muted; master, 24-bit I2S; R8 0x20: normal mode, 256 fs, so the
+ * frame rate is the master clock / 256), waits 200 ms for VMID, activates it, and counts the words SPORT0
+ * receives by DMA (channel 3, a 256-word ring in L1) for `ms` milliseconds (blocking). Two words a frame in I2S stereo.
+ */
+void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms);
+
+#endif

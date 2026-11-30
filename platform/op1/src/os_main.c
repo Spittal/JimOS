@@ -12,6 +12,7 @@
 #include "keys.h"
 #include "jim/os.h"
 #include "jim/platform/op1_clocks.h"
+#include "jim/platform/op1_codec.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
 #include "jim/platform/op1_usb.h"
@@ -21,6 +22,39 @@ static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".sdr
 static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *out, unsigned max)
 {
     return request == JIM_OP1_USB_LOG_REQUEST ? jim_hal_op1_log_reply(value, index, out, max) : -1;
+}
+
+static void log_number(const char *what, uint32_t value, int hex)
+{
+    char line[48], n[12];
+    jim_str_copy(line, sizeof line, what);
+    if (hex) {
+        jim_hex(n, value, 4);
+    } else {
+        jim_decimal(n, (int32_t)value);
+    }
+    jim_str_append(line, sizeof line, n);
+    jim_hal_log(JIM_LOG_INFO, "codec", line);
+}
+
+/* E43: SPORT0's pins as the stock firmware sets them, then the codec as master with its outputs off, and the
+ * frame rate it sends. With R8 0x20 the frame rate is the master clock / 256: 44,100 Hz means 11.2896 MHz. */
+static void measure_codec(char script)
+{
+    if (jim_op1_panel_audio_pins(script) != 0) {
+        jim_hal_log(JIM_LOG_INFO, "codec", "not measured: no stock pin reading for this panel's board");
+        return;
+    }
+    static jim_op1_codec_measure m;
+    jim_op1_codec_measure_clock(&m, 1000);
+    log_number("status ", (uint32_t)m.status, 0);
+    log_number("words in 1000 ms: ", m.words, 0);
+    log_number("frames a second (2 words each): ", m.words / 2u, 0);
+    log_number("master clock / 1000 Hz (frames x 256): ", m.words / 2u * 256u / 1000u, 0);
+    log_number("overflows ", m.overflows, 0);
+    log_number("SPORT0 RCR1 ", m.rcr1, 1);
+    log_number("SPORT0 RCR2 ", m.rcr2, 1);
+    log_number("SPORT0 STAT ", m.stat, 1);
 }
 
 static inline uint32_t cycles(void)
@@ -51,6 +85,7 @@ int main(void)
 
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);
+    measure_codec(panel.script); /* E43: the codec's clock, outputs off (before USB: it blocks a second) */
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
     jim_op1_usb_start();
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");

@@ -116,8 +116,13 @@ def install(image: str, ldr: str, block: int = 0) -> int:
             first + pages > BOOT_AREA_BLOCKS * PAGES_PER_BLOCK:
         raise SystemExit(f"{ldr}: empty, or does not fit in the boot area from block {block}")
     payload += b"\xff" * (pages * PAGE_SIZE - len(payload))
+    # One blank page more, with a valid ECC (E43): the ROM may read past the stream's end, and an erased page's
+    # OOB (all 0xFF) is not the ECC of its all-0xFF data. Without it, a boot stream ending just past the 7th
+    # 256-byte chunk of its last page hung the emulated boot ROM.
+    if first + pages < BOOT_AREA_BLOCKS * PAGES_PER_BLOCK:
+        payload += b"\xff" * PAGE_SIZE
     with _open_image(image, "r+b") as f:
-        for i in range(pages):
+        for i in range(len(payload) // PAGE_SIZE):
             data = payload[i * PAGE_SIZE:(i + 1) * PAGE_SIZE]
             f.seek((first + i) * PAGE_SIZE)
             f.write(data)
