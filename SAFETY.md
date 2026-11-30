@@ -68,11 +68,12 @@ install that never runs the updater cannot touch TE-BOOT. Hence:
   is the same version, so TE-BOOT skips it.
 - No TE-BOOT image, patched or not, is ever stored in this repository.
 - **Enforced by:** `tools/check_safety.py` (no `.ldr`, `.op1` or `.key` files
-  tracked); `tools/stock_fw.py` (hash-verified extraction). The packaging tool does
-  not exist yet. When written it must refuse a package that breaks any point above,
-  and pass the emulator gate (S5) by installing the exact package with TE-BOOT's
-  own installer in op1emu (patch 0004) and showing NAND blocks 0–3 byte-identical
-  before and after.
+  tracked); `tools/stock_fw.py` (hash-verified extraction); `tools/mkpkg.py`, the
+  packaging tool, which refuses a package that breaks any point above (one member,
+  `OP1_vdk.ldr`; the name; the sizes; and an image with no block TE-BOOT's INIT
+  would decrypt with the unit's key); the emulator gate (S5), which installs the
+  exact package with TE-BOOT's own installer in op1emu (patch 0004) and shows NAND
+  blocks 0–3 byte-identical before and after, spare bytes included.
 
 ### S3. No NAND program or erase without a proven driver
 
@@ -121,11 +122,20 @@ I/O expander outputs can switch power rails. A wrong value can damage hardware.
 
 Every image meant for hardware first boots through the real TE-BOOT in op1emu.
 
-- The future packaging and flashing tools must refuse an image unless a passing
-  emulator gate record exists for its exact SHA-256.
-- No tool in this repository writes to a device today.
-- **Enforced by:** review, until the gate tool exists. `tools/check_safety.py`
-  rejects code that addresses device volumes (`/Volumes/`) outside `tools/device/`.
+- The gate is `scripts/emu-gate.sh <package>`: TE-BOOT's installer installs the
+  exact package on a NAND laid out as a unit's (stock TE-BOOT and application),
+  blocks 0–3 must be unchanged and the image written as is, and the boot ROM
+  then boots it for every panel variant, whose traffic must pass S8's checks
+  (`emu-panel-lib.sh`). Only then is a record written: `build/gate/<package
+  SHA-256>.json`.
+- `tools/mkpkg.py release` refuses a package unless a passing gate record exists
+  for its exact SHA-256; only released packages (`build/release/`) go to
+  hardware, and only after the first-flash checklist (S7).
+- No tool in this repository writes to a device. Copying a released package to
+  TE-BOOT's upload disk is done by hand.
+- **Enforced by:** `tools/mkpkg.py`, `scripts/emu-gate.sh`, `tools/emu_gate.py`;
+  review. `tools/check_safety.py` rejects code that addresses device volumes
+  (`/Volumes/`) outside `tools/device/`.
 
 ### S6. Teenage Engineering's material stays local
 
@@ -186,8 +196,19 @@ The OLED panel's controller has registers that look like its own power supply
 Before the first JimOS flash on any unit, the owner confirms:
 
 1. Holding COM at power-on shows the TE-BOOT menu.
-2. Flashing stock `op1_246.op1` from that menu works on this unit.
+2. Flashing stock `op1_246.op1` (or the package the unit runs now, such as an
+   Opus one) from that menu works on this unit, and that file is at hand.
 3. The battery is charged and USB is connected.
+4. With TE-BOOT's menu showing and USB unplugged, the power switch turns the
+   unit off. A JimOS image may not handle the switch; the way back to TE-BOOT
+   is a power cycle with COM held.
+5. The unit's panel variant has a script in `panel_sequence.def` (S8), by
+   comparing its TE-BOOT menu with the emulated ones (docs/hardware/display.md).
+6. The package is from `build/release/` (gate passed, S5), and the upload disk
+   holds nothing but it (S1).
+7. The unit's own content (tapes, synth and drum patches) is backed up.
+
+The procedure: [docs/first-flash.md](docs/first-flash.md).
 
 ## Changing these rules
 
