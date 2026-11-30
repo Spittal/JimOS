@@ -1,6 +1,6 @@
 /*
  * The guarded panel driver (SAFETY.md S8; op1_panel.h). The only file that
- * may touch GPIO ports F and G and the pin function registers, and it only
+ * may touch GPIO ports F, G and H and the pin function registers, and it only
  * plays panel_sequence.def: each step is defined in that file's header, and
  * implemented here with TE-BOOT's own pin order (op1emu pin trace, M2.1).
  *
@@ -37,6 +37,9 @@
 #define PORTGIO_EDGE MMR16(0xFFC01538u)
 #define PORTGIO_BOTH MMR16(0xFFC0153Cu)
 #define PORTGIO_INEN MMR16(0xFFC01540u)
+#define PORTHIO_CLEAR MMR16(0xFFC01704u)
+#define PORTHIO_DIR MMR16(0xFFC01730u)
+#define PORTH_FER MMR16(0xFFC03208u)
 #define PORTF_FER MMR16(0xFFC03200u)
 #define PORTG_FER MMR16(0xFFC03204u)
 #define PORTF_MUX MMR16(0xFFC03210u)
@@ -57,7 +60,7 @@
 #define I2C_GAP 40000u /* after an I2C write: TE-BOOT left about 32,000 cycles between its back-to-back ones */
 
 enum op {
-    SCRIPT, BUS_PINS, WAIT_MS, CMD, CMD_RUN, WRITE, WRITE_READ, ID, CMD_PARAMS, PARAM, PARAM_RUN, END, TWI,
+    SCRIPT, PORTH_LOW, BUS_PINS, WAIT_MS, CMD, CMD_RUN, WRITE, WRITE_READ, ID, CMD_PARAMS, PARAM, PARAM_RUN, END, TWI,
     PPI_PINS, FRAME_CMD
 };
 enum { VARIANT_DEFAULT = 'D', VARIANT_A = 'A', VARIANT_B = 'B', VARIANT_C2 = 'C' };
@@ -71,6 +74,7 @@ typedef struct step {
 
 static const step script[] = {
 #define JIM_PANEL_SCRIPT(variant, src) { SCRIPT, VARIANT_##variant, 0, 0, 0 },
+#define JIM_PANEL_PORTH_LOW(mask, src) { PORTH_LOW, 0, 0, mask, 0 },
 #define JIM_PANEL_BUS_PINS(src) { BUS_PINS, 0, 0, 0, 0 },
 #define JIM_PANEL_WAIT_MS(ms, src) { WAIT_MS, 0, 0, 0, ms },
 #define JIM_PANEL_CMD(word, src) { CMD, 0, 0, word, 1 },
@@ -113,14 +117,20 @@ static void bus_pins(void)
     sync_wait(GAP);
 }
 
-/* One read inside a chip select: PORTF already an input. As TE-BOOT, sampled after RD rises. */
+/*
+ * One read inside a chip select: PORTF already an input. As TE-BOOT: RD low,
+ * PORTF sampled while RD is still low (the panel stops driving the lines when
+ * RD rises; sampling after that read nothing on the first hardware run, E19),
+ * then RD high.
+ */
 static uint16_t read_word(void)
 {
     PORTGIO_CLEAR = RD;
     sync_wait(READ_EDGE);
+    const uint16_t word = PORTFIO;
     PORTGIO_SET = RD;
     sync_wait(READ_EDGE);
-    return PORTFIO;
+    return word;
 }
 
 /*
@@ -288,6 +298,13 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result)
         const step *s = &script[i];
         char named = 0;
         switch (s->op) {
+        case PORTH_LOW:
+            /* As TE-BOOT: the pins to GPIO (INIT already has them so), driven low, then outputs. */
+            PORTH_FER = PORTH_FER & ~s->word;
+            PORTHIO_CLEAR = s->word;
+            PORTHIO_DIR = PORTHIO_DIR | s->word;
+            __asm__ volatile("SSYNC;");
+            break;
         case BUS_PINS:
             bus_pins();
             break;
@@ -351,6 +368,16 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result)
             return result->steps + 1;
         }
         result->steps++;
+        if (!named && result->script == VARIANT_DEFAULT && s->op == ID && s->word == 0x0004) {
+            /*
+             * Fail closed (E19): past this probe TE-BOOT's paths part, and only a
+             * variant identified by its answer may go on. The default panel has no
+             * positive test (its real answers are unknown), and an unreadable answer
+             * would look the same, so the DEFAULT script stops here.
+             */
+            result->variant = '?';
+            return result->steps;
+        }
         if (named && named != result->script) {
             /* Another variant: its script, if it has one and agrees so far; else stop here. */
             const uint32_t to = result->script == VARIANT_DEFAULT ? switch_to(from, i, script_start(named)) : NONE;

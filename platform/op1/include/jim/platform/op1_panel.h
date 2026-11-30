@@ -14,16 +14,17 @@ typedef struct jim_op1_panel_result {
     uint32_t twi_failed;  /* I2C steps that did not complete: the script stopped at the first */
     uint16_t id[10];      /* the words the first ID reads returned, as read */
     char script;          /* the script played: 'D' (default, 400x200) or 'A' (variant A, 320x156) */
-    char variant;         /* not 0: the panel answered as a variant with no script here ('A', 'B', 'C') and
-                             the driver stopped */
+    char variant;         /* not 0: the driver stopped at a probe: the panel answered as a variant with no
+                             script here ('B', 'C'), or as none it can identify ('?') */
 } jim_op1_panel_result;
 
 /*
  * Plays the DEFAULT script, continuing in another variant's where a probe
- * names it (panel_sequence.def). Returns 0, or the 1-based step (in the order
- * played) where it stopped: an I2C write that failed, or a probe that named a
- * variant it cannot continue in (result->variant), before any of that panel's
- * own set-up.
+ * names it (panel_sequence.def). Fails closed: past the probe where TE-BOOT's
+ * paths part, only a positively identified variant goes on (today A); any
+ * other answer stops it. Returns 0, or the 1-based step (in the order played)
+ * where it stopped: an I2C write that failed, or a probe that did not identify
+ * a variant it can continue in (result->variant), before any panel's own set-up.
  */
 uint32_t jim_op1_panel_init(jim_op1_panel_result *result);
 
