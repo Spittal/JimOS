@@ -212,6 +212,15 @@ The OLED panel's controller has registers that look like its own power supply
   registers read on it (E23). The TE-BOOT menu comparison is not enough:
   variant A's and the Samsung panel's menus look alike, and that comparison
   was wrong for the test unit (E20-E26).
+- **One display timing value is not TE-BOOT's: `PPI_DELAY` 0 instead of 29**
+  on the Samsung panel (E32, E33; the owner's decision, 2026-11-30). With
+  TE-BOOT's 29 the panel shows, for its first 30 rows, the PPI's held last
+  sample, and only 130 rows of the frame (E32: the panel shows the first 160
+  PPI clocks after the line sync; the data starts 30 clocks in). The delay
+  is when the processor's PPI puts each line's samples out after its line
+  sync: it writes no panel register and changes no supply, reset, SPI or
+  I²C step. The compare (`tools/panel_script.py display`) expects exactly
+  this value in place of TE-BOOT's, and nothing else different.
 - **Enforced by:** `tools/check_safety.py` (source scan; every step well
   formed, with a `P<n>` source, no bus traffic before the pin set-up, no pause
   over a second, every I²C step in the S4 allowlist, a command's parameters
@@ -220,7 +229,7 @@ The OLED panel's controller has registers that look like its own power supply
   `scripts/emu-panel-check.sh` (in op1emu with a panel that releases the bus
   when the read strobe rises, patch 0009: the image's traffic on both buses
   equals TE-BOOT's for each variant it identifies, frames included, and its
-  timer, PPI and DMA values equal TE-BOOT's; for every other variant it stops
+  timer, PPI and DMA values equal TE-BOOT's, but `PPI_DELAY` above; for every other variant it stops
   where TE-BOOT's paths part and sends no frame; an owner-confirmed image
   plays exactly A's traffic also when the probe reads nothing, and stops on
   B; on the Samsung panel, the codec answering as a BF524C's, every I²C write,

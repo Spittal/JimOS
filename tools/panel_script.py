@@ -429,15 +429,25 @@ def display_writes(path: str) -> set[tuple[int, int]]:
     return out
 
 
+# The one frame-streaming value the image writes differently, by decision (SAFETY.md S8, E32/E33): the PPI's delay
+# after the line sync, 0 instead of TE-BOOT's 29, so the Samsung panel's 160 rows show samples 0-159.
+DISPLAY_CHANGES = {(0xFFC0100C, 29): (0xFFC0100C, 0)}
+
+
 def display(ref_mmr: str, mmr: str) -> int:
-    """Exit 0 if the image wrote the same frame-streaming register values as TE-BOOT, no more, no fewer."""
-    ref, got = display_writes(ref_mmr), display_writes(mmr)
+    """Exit 0 if the image wrote the same frame-streaming register values as TE-BOOT (but DISPLAY_CHANGES), no more,
+    no fewer."""
+    ref = {DISPLAY_CHANGES.get(w, w) for w in display_writes(ref_mmr)}
+    got = display_writes(mmr)
     for a, v in sorted(got - ref):
         print(f"PROBLEM display register 0x{a:08X} = 0x{v:X}, which TE-BOOT never wrote")
     for a, v in sorted(ref - got):
         print(f"PROBLEM display register 0x{a:08X} = 0x{v:X} written by TE-BOOT, not by the image")
     ok = ref == got and bool(ref)
-    print(f"display: {len(got)} timer, PPI and DMA values, {'same as TE-BOOT' if ok else 'NOT the same as TE-BOOT'}")
+    changed = sorted(a for (a, v) in DISPLAY_CHANGES.values() if (a, v) in got)
+    note = "".join(f" (0x{a:08X} as SAFETY.md S8 allows)" for a in changed)
+    print(f"display: {len(got)} timer, PPI and DMA values, {'same as TE-BOOT' if ok else 'NOT the same as TE-BOOT'}"
+          f"{note}")
     return 0 if ok else 1
 
 
