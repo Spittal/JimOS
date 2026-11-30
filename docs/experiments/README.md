@@ -39,7 +39,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E32 | The panel's window to the pixel | 320 x 160 panel rows: columns x 21-340 (wrapping, mod 334); rows: 30 rows of the line's held last sample (y 239), then samples 0-129. With TE-BOOT's timing only 320 x 130 of the frame shows |
 | E33 | All 160 rows (`PPI_DELAY` 0), and which pin is the power switch | All 160 rows show samples 0-159. PG0 is not the switch: it is the key expander's (0x22) interrupt. With USB in, TE-BOOT (menu and upload mode) turns off when the switch goes off and the unit reboots; JimOS keeps running |
 | E34 | A restart over USB, into TE-BOOT with COM held | Works: `tools/op1_usb.py --reboot` with COM held opens TE-BOOT's menu with USB in (second try; the first, a brief boot screen, then JimOS again) |
-| E35 | JimOS drawn in the panel's window; the restart in the main image | Pending the hardware run. `JIMOS.OP1`: screen column 0 at frame line 312, wrapping; one-pixel coloured edges; USB with the restart request |
+| E35 | JimOS drawn in the panel's window; the restart in the main image | The picture sits in the panel; the right, top edges show, the left one (line 312) does not: the window starts one column later, line 311. Rebuilt; pending its photo |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2044,7 +2044,7 @@ So the watchdog restart works on the unit and runs the whole boot path.
 While USB powers the unit, `--reboot` with COM held is the way into
 TE-BOOT; if COM is not seen, send it again.
 
-## E35: JimOS in the panel's window (2026-11-30, pending the hardware run)
+## E35: JimOS in the panel's window (2026-11-30)
 
 **The window.** `jim_op1_screen` gains `first`, the frame line that holds
 screen column 0: a pixel's line is `first - x`, plus the frame's lines if
@@ -2066,4 +2066,16 @@ green. Over USB/IP: "JimOS", serial "SS 327F3EA7"; the restart request
 acknowledged and the watchdog armed. Gated (no owner confirmation: the codec
 chooses the Samsung script): Samsung 157 steps, 27 display values the same
 as TE-BOOT's but `PPI_DELAY` 0; every other variant as before.
+
+**Result (device, 2026-11-30, photo).** The test screen sits in the panel:
+"JIMOS", the golden hash `327F3EA7` in green, 53,575 cycles a block (op1emu
+49,761; device code and SDRAM, not comparable as a benchmark), the bars. The
+magenta right edge shows its whole height, the cyan top edge meets it. The
+yellow left edge does not show anywhere, not even over the white bar it is
+drawn on: screen column 0 (line 312, ruler x 21) is outside the panel; E32's
+sawtooth reading was one column early. The bottom (green) edge cannot be
+told in this photo (the bezel at an angle).
+
+**Then.** `first` 311: the window is ruler x 22-341 (mod 334). `JIMOS.OP1`
+rebuilt, gated, released; its photo should show all four edges.
 

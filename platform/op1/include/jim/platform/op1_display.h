@@ -34,8 +34,8 @@ typedef struct jim_op1_screen {
  * 'D' 400 x 200 and 'A' 320 x 156, sent a frame at a time (x = 0 at the last
  * line); 'S' the Samsung panel, 320 x 160 of its 334 x 240 video frame,
  * streamed continuously from the panel script's RGB_START: the part the panel
- * shows (E32, E33), x = 0 at line 312, wrapping from line 0 to line 333 at
- * x = 313; y = 0-159 the line's first 160 samples (PPI_DELAY 0, S8).
+ * shows (E32, E33, E35), x = 0 at line 311, wrapping from line 0 to line
+ * 333 at x = 312; y = 0-159 the line's first 160 samples (PPI_DELAY 0, S8).
  */
 jim_op1_screen jim_op1_display_screen(char script);
 

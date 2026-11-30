@@ -87,7 +87,7 @@ jim_op1_screen jim_op1_display_screen(char script)
     } else if (script == 'A') {
         screen = (jim_op1_screen){ 320, 156, script, 320, 156, 319 };
     } else if (script == 'S') {
-        screen = (jim_op1_screen){ 320, 160, script, 334, 256, 312 } /* the panel's window: E32, E33 */;
+        screen = (jim_op1_screen){ 320, 160, script, 334, 256, 311 }; /* the panel's window: E32, E33, E35 */
     }
     return screen;
 }
