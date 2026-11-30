@@ -192,7 +192,10 @@ The OLED panel's controller has registers that look like its own power supply
   "default", and the default script ran on an A panel.)
 - No frame is sent unless a whole script has played. Streaming pixels through
   the PPI and its DMA channel, after the script's hand-over and its per-frame
-  command, is otherwise not covered: it writes no controller register.
+  command, is otherwise not covered: it writes no controller register. A
+  frame may also be written by the CPU over the bus, for diagnostics: the
+  script's frame command, then the pixel data with register select high, as
+  the script's own memory clear writes it (`jim_op1_panel_frame_gpio`).
 - Before a hardware run, the unit's panel variant is confirmed to be one with
   a script, by comparing its TE-BOOT menu with TE-BOOT's in op1emu for each
   variant (docs/hardware/display.md).
