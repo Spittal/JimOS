@@ -31,8 +31,9 @@ A write is latched at the write strobe's rising edge.
 `generate` turns TE-BOOT's traces into the steps the guarded driver may send, in
 order: the bus pin set-up, the ID reads, each write (RS high or low) and whether a
 read follows it, runs of identical writes, the panel's I2C writes in between
-(PANEL_TWI: the power manager's register 2 and the expander output that switches
-the panel's supply and reset, from the power manager's first write on), the pauses
+(every two-byte write after TE-BOOT's start-up, STARTUP_TWI, which INIT makes on
+the real boot path: the expanders' set-up, the power manager's register 2 and the
+expander output that switches the panel's supply and reset), the pauses
 TE-BOOT made (rounded up to the next millisecond), and the switch of the pins to
 the PPI, and the port H pin TE-BOOT drives low first (PH9, PORTH_LOW). A
 command followed by parameter words in the same chip select becomes
@@ -59,7 +60,6 @@ BUS_PINS = RS | RD | CS | WR
 CYCLES_PER_MS = 400_000
 PAUSE_MIN = 100_000  # a gap this long (0.25 ms) between transactions is one of TE-BOOT's pauses
 # I2C writes that belong to the panel's power-up (docs/hardware/display.md): (device, register).
-PANEL_TWI = {(0x09, 0x02), (0x20, 0x15)}
 
 
 @dataclass
@@ -109,8 +109,19 @@ def transactions(rows) -> tuple[list[Txn], list[tuple[int, str, int, int]]]:
     return txns, outside
 
 
+# TE-BOOT's I2C start-up, which INIT makes on the real boot path before an application runs (E19): stripped
+# from the front of a trace, so a script holds TE-BOOT's writes after it, from every device.
+STARTUP_TWI = [
+    (0x20, 0x0A, 0x20), (0x20, 0x0C, 0x23), (0x20, 0x0D, 0x00), (0x20, 0x14, 0x00), (0x20, 0x15, 0x00),
+    (0x20, 0x00, 0xEF), (0x20, 0x01, 0xC0), (0x20, 0x04, 0xCB), (0x20, 0x05, 0x00),
+    (0x58, 0x01, 0x03), (0x58, 0x02, 0x3F), (0x58, 0x03, 0x01), (0x58, 0x04, 0x00), (0x58, 0x05, 0x10),
+    (0x58, 0x06, 0x74), (0x58, 0x07, 0x03),
+    (0x25, 0x0A, 0x60), (0x25, 0x0C, 0xFF), (0x25, 0x0D, 0xFF), (0x25, 0x04, 0x00), (0x25, 0x05, 0x00),
+]
+
+
 def load_twi(path: str) -> list[tuple[int, int, int, int]]:
-    """Completed I2C writes as (guest cycle, device, register, value), for the PANEL_TWI pairs."""
+    """Completed two-byte I2C writes as (guest cycle, device, register, value), after the start-up."""
     out = []
     cur = None
     for line in open(path):
@@ -121,12 +132,11 @@ def load_twi(path: str) -> list[tuple[int, int, int, int]]:
                 cur = [t, dev, []]
             cur[2] += [int(b, 16) for b in p[3:]]
         elif kind == "P":
-            if cur and len(cur[2]) == 2 and (cur[1], cur[2][0]) in PANEL_TWI:
+            if cur and len(cur[2]) == 2:
                 out.append((cur[0] * 400 // 1000, cur[1], cur[2][0], cur[2][1]))
             cur = None
-    if out:
-        first = next(i for i, e in enumerate(out) if e[1] == 0x09)
-        out = out[first:]
+    if [e[1:] for e in out[:len(STARTUP_TWI)]] == STARTUP_TWI:
+        out = out[len(STARTUP_TWI):]
     return out
 
 

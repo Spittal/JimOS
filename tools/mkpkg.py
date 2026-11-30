@@ -177,6 +177,8 @@ def release(path: str) -> int:
     if sha256(out.read_bytes()) != sha256(blob):
         raise Refused("copy differs")
     print(f"{out.relative_to(ROOT)}: gate passed {record.get('date')}, package sha256 {sha256(blob)}")
+    if record.get("confirmed_variant"):
+        print(f"FOR A UNIT WHOSE OWNER CONFIRMED PANEL VARIANT {record['confirmed_variant']} ONLY (SAFETY.md S8)")
     return 0
 
 

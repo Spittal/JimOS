@@ -87,6 +87,8 @@ def record(package: str, run: str, checks: list[str]) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({
         "result": "pass",
+        "confirmed_variant": next((c.split("=")[0][len("confirmed-"):] for c in checks
+                                   if c.startswith("confirmed-")), None),
         "package": Path(package).name,
         "package_sha256": mkpkg.sha256(blob),
         "image_sha256": mkpkg.sha256(image),

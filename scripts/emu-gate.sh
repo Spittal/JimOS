@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # The emulator gate (SAFETY.md S2, S5): may this exact package go to hardware?
 #
-#   scripts/emu-gate.sh <package.op1>      (made by tools/mkpkg.py build)
+#   scripts/emu-gate.sh [--confirmed A] <package.op1>      (made by tools/mkpkg.py build)
+#
+# --confirmed A: the image is built for a unit whose owner confirmed panel
+# variant A (jim_op1_panel_init's `confirmed`, SAFETY.md S8). It is checked on
+# A with TE-BOOT's probe answers, on A with probe answers that read as nothing
+# (it must still play exactly A's traffic), and on B (it must stop). The record
+# says so.
 #
 # 1. tools/mkpkg.py check: every S2 rule.
 # 2. A NAND laid out as a unit's: the stock TE-BOOT at block 0, the stock
@@ -28,7 +34,10 @@ TEBOOT="$ROOT/local/stock/246/te-boot.ldr"
 VDK="$ROOT/local/stock/246/OP1_vdk.ldr"
 MKYAFFS2="$ROOT/.cache/yaffs2utils/mkyaffs2"
 REF="$ROOT/local/emu-runs/pins-teboot"
-[[ $# -eq 1 ]] || { echo "usage: scripts/emu-gate.sh <package.op1>" >&2; exit 2; }
+CONFIRMED=""
+if [[ "${1:-}" == "--confirmed" ]]; then CONFIRMED="$2"; shift 2; fi
+[[ $# -eq 1 && ( -z "$CONFIRMED" || "$CONFIRMED" == A ) ]] || {
+  echo "usage: scripts/emu-gate.sh [--confirmed A] <package.op1>" >&2; exit 2; }
 PKG="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 
 [[ -x "$EMU" ]] || { echo "emulator missing: run scripts/bootstrap-emulator.sh" >&2; exit 1; }
@@ -73,18 +82,23 @@ checks+=(install=ok)
 python3 -I "$ROOT/tools/emu_gate.py" nand "$RUN/nand-before.img" "$RUN/nand-after.img" "$PKG" || fail "NAND"
 checks+=(nand=ok)
 
-# 5. The boot ROM boots it, once per panel variant.
-for variant in "" a b c2; do
-  name="${variant:-default}" dir="$RUN/boot-${variant:-default}"
+# 5. The boot ROM boots it, once per panel variant (for a confirmed-A image: A, A unread, B).
+runs=("" a b c2)
+[[ -n "$CONFIRMED" ]] && runs=(a a-unread b)
+for run in "${runs[@]}"; do
+  variant="${run%-unread}" answer=""
+  [[ "$run" == *-unread ]] && answer="0 0 0 0 0"
+  name="${run:-default}" dir="$RUN/boot-${run:-default}"
   panel_reference "$REF${variant:+-$variant}" "$variant"
   mkdir -p "$dir/gui"
   ln -s "$ROOT/.cache/op1emu/gui/ui.json" "$dir/gui/ui.json"
   if [[ "$variant" == a ]]; then
-    printf 'wait-frames 2 60000\nwait 1000\nscreenshot screen.ppm\nquit\n' > "$dir/script.txt"
+    printf 'wait-frames 1 60000\nwait 1000\nscreenshot screen.ppm\nquit\n' > "$dir/script.txt"
   else
     printf 'wait 6000\nquit\n' > "$dir/script.txt"
   fi
-  (cd "$dir" && OP1EMU_OTP_FAKE_KEY=1 OP1EMU_PANEL="$variant" OP1EMU_PIN_TRACE=pins.trace OP1EMU_TWI_TRACE=twi.trace \
+  (cd "$dir" && OP1EMU_OTP_FAKE_KEY=1 OP1EMU_PANEL="$variant" OP1EMU_PANEL_ANSWER="$answer" \
+    OP1EMU_PIN_TRACE=pins.trace OP1EMU_TWI_TRACE=twi.trace \
     OP1EMU_MMR_TRACE=mmr.trace \
     "$EMU" "$RUN/nand-after.img" --nand-snapshot --headless --deterministic --input-script script.txt \
     > run.log 2>&1) || true
@@ -97,6 +111,8 @@ for variant in "" a b c2; do
     checks+=("frame-$name=ok")
   fi
 done
+
+[[ -n "$CONFIRMED" ]] && checks+=("confirmed-$CONFIRMED=ok")
 
 # 6. The record.
 python3 -I "$ROOT/tools/emu_gate.py" record "$PKG" "$RUN" "${checks[@]}"
