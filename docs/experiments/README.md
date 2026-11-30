@@ -29,6 +29,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E22 | Does setting the clocks as TE-BOOT does change the outcome? (diagnostic v3) | Run: white for a few seconds, then black; no text. The clock was not it (or not all of it). INIT leaves the PLL as the boot ROM set it; TE-BOOT sets 400 MHz core and 80 MHz system clock before the panel; the image now does the same, first thing |
 | E23 | How does the stock firmware drive this unit's panel? (read-only register snapshot, on the device) | Not as TE-BOOT's panel-A path does: 16-bit RGB video, continuous: line and frame syncs from timers 0 and 1, the PPI clock from timer 7 (80 MHz / 21), a one-descriptor DMA loop over 334 lines of 240 pixels (512-byte stride), two frame buffers. PLL 400/80, cycle counter on, no watchdog |
 | E24 | Why did every replay of TE-BOOT's panel path fail on the test unit? (static reading of TE-BOOT and the stock firmware) | TE-BOOT has a fifth panel path, Samsung (SPI-configured, RGB-streamed), chosen when an I²C read of the embedded codec's register 0 succeeds with a nonzero value; op1emu's codec answers 0, so no trace ever took it. The test unit takes it, as the stock firmware's identical SPI/RGB set-up (E23) shows. Every hardware run replayed the wrong panel's path |
+| E25 | Does TE-BOOT take the Samsung path in op1emu when the codec answers as a real one? | Yes. With the codec answering 0x97 and an SPI controller modelled, TE-BOOT sends its 84 SPI bytes and streams RGB video exactly as the stock firmware does on the unit (E23), and its menu shows, with a "shift + 4. Flip Display" line the other panels' menus lack |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1514,3 +1515,50 @@ its chip select, PH8, never driven), but it could never work.
   path can be traced and replayed as its other paths were.
 - The panel identification in SAFETY.md S8 must cover the Samsung path:
   TE-BOOT chooses by the codec, not by a panel probe.
+
+## E25: TE-BOOT's Samsung path in op1emu (2026-11-29)
+
+**Method.** op1emu patches:
+
+- 0012: the codec at 0x1A answers `OP1EMU_CODEC_READ` (0x97, a BF524C's
+  reset value for register 0), and an SPI controller (master, transfers
+  complete at once, interrupt 21);
+- 0013: continuous RGB frames are displayed.
+
+Stock TE-BOOT v2.30, host-loaded, traced with all four traces:
+`local/emu-runs/pins-teboot-samsung/`.
+
+**Result.** TE-BOOT takes the Samsung path. In order:
+
+1. Expander 0x20 set up for this board: `0C`=03, `15`=08, IODIRA `CF`
+   (port A bits 4 and 5 outputs), IODIRB `D0`; the other expanders as on the
+   other path; then power manager `09 02 00`, expander `26 01 7F`, `09 02 03`.
+2. Timer 7 (`0x20D`, period 21, width 3) and PG5/PG6/PG11 to their functions
+   (`PORTG_FER` 0x860, mux 0x400).
+3. Timers 0 (period 270, width 30) and 1 (period 90,180, width 2,160), both
+   `0x2B9`; `PORTF_FER` 0xFFFF, `PORTF_MUX` 0x1000.
+4. PPI delay 29, count 239, frame 0, control 0xB81E.
+5. Reset: `20 15 00`, about 1 ms, `20 15 08`.
+6. SPI: `SPI_CTL` 0x400, `PORTG_FER` 0x87C (PG2-PG4 to SPI), mux 0x402,
+   `SPI_BAUD` 0x28, `SPI_CTL` 0x1C08, then 0x1008.
+7. Three packets: R02=0192, R03=0130, R10=0000. Each packet is `SPI_CTL`
+   0x5008, 3 bytes, 0x1008. The chip select is expander 0x20 port A bit 5,
+   active low, written over I²C between packets (`20 14 20` / `20 14 00`).
+8. The video stream starts: DMA 0x74B5, timer 7, then timers 0 and 1, PPI
+   0x381F. All values equal what the stock firmware runs on the unit (E23).
+9. 80 ms; panel supply on, `20 15 28`; 32 ms.
+10. Gamma R70-R78, R22, R05=0001 (display on), R22.
+11. Chip select released, the amplifier (0x58) set up, IODIRA back to `DF`.
+
+The menu (`local/panel-analysis/teboot-menu-samsung.png`, 240 x 334 lines)
+lists "shift + 4. Flip Display", which the parallel-bus panels' menus do not
+have.
+
+**Next.** The codec read also decides INIT's I²C start-up (TE-BOOT's own
+start-up here has the Samsung values), so the real boot path must be traced
+with the codec answering too. Then JimOS can follow this path:
+
+- a Samsung script with SPI packet steps;
+- a guarded SPI driver;
+- allowlist entries for this path's I²C writes;
+- SAFETY.md S8 choosing the path by the codec, as TE-BOOT does.
