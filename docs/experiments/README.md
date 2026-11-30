@@ -31,7 +31,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E24 | Why did every replay of TE-BOOT's panel path fail on the test unit? (static reading of TE-BOOT and the stock firmware) | TE-BOOT has a fifth panel path, Samsung (SPI-configured, RGB-streamed), chosen when an I²C read of the embedded codec's register 0 succeeds with a nonzero value; op1emu's codec answers 0, so no trace ever took it. The test unit takes it, as the stock firmware's identical SPI/RGB set-up (E23) shows. Every hardware run replayed the wrong panel's path |
 | E25 | Does TE-BOOT take the Samsung path in op1emu when the codec answers as a real one? | Yes. With the codec answering 0x97 and an SPI controller modelled, TE-BOOT sends its 84 SPI bytes and streams RGB video exactly as the stock firmware does on the unit (E23), and its menu shows, with a "shift + 4. Flip Display" line the other panels' menus lack |
 | E26 | Can JimOS follow TE-BOOT's Samsung path exactly? | In op1emu, yes: the hello image and the panel diagnostic play 156 steps (I²C writes, PH9, 28 SPI packets) and 27 timer, PPI and DMA values, all the same as TE-BOOT's, and show on the emulated Samsung panel. The codec read chooses the path, as TE-BOOT's does. The test unit's menu cannot tell A from Samsung (a factory-tested unit gets a shorter menu); the panel is Samsung by E23 |
-| E27 | Does JimOS run on the unit at all? | The Samsung diagnostic gave the same white, then black, as every earlier image. Pending: `LIVEDG.OP1` waits 20 s touching nothing, then runs the diagnostic |
+| E27 | Does JimOS run on the unit at all? | Yes: with a 20 s (8-billion-cycle) wait first, the screen stayed black 54 s, then went white for about 5 s, then black. The white is JimOS's panel power-up; the boot clock is about 150 MHz. The black comes about 5 s after a script that ends in 0.32 s |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1664,4 +1664,22 @@ same as TE-BOOT's, the screen as `PANELDG.OP1`'s.
 | white for 20 s or more, then a change (black, or the screen) | JimOS runs; the earlier black came from its own script, so the fault is in the panel set-up on hardware |
 | white about 3 s, then black, as before | the white and black are not JimOS's doing; it may not be running |
 | white, never changing | JimOS never starts, or hangs in the wait |
+
+**E27 result (2026-11-29, timed by the owner with a stopwatch).** Black for
+54 s, then white for about 5 s, then black.
+
+- **JimOS runs.** The white waits for the image, so it is the image's own
+  panel power-up (expander 0x26 and the supply at 0x09, 20-61 ms into the
+  script), in this run and every earlier one.
+- **The boot clock.** 8 billion cycles in about 54 s: a core clock of about
+  150 MHz before `jim_op1_clocks_as_te_boot`. E20-E22's "15-30 times slower"
+  was wrong: those timings were counted, not measured.
+- **The black is not a step.** At 400 MHz the whole Samsung script takes
+  0.32 s in op1emu, and a failed I²C transfer times out in 2 ms. After the
+  script the image only idles while the DMA streams the frame. So the black
+  about 5 s later comes from the hardware (the panel, its supply, or a reset
+  op1emu does not model), not from a script step. TE's code has no watchdog
+  service; its only watchdog use is a deliberate reboot.
+- **The screen never shows the frame.** The panel lit but took neither the
+  SPI set-up nor the video, or took them and showed nothing.
 
