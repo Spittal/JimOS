@@ -102,9 +102,21 @@ I/O expander outputs can switch power rails. A wrong value can damage hardware.
   [`platform/op1/twi_allowlist.def`](platform/op1/twi_allowlist.def). Every entry
   carries its provenance: the exact observation that TE's own firmware wrote it.
 - Any write not in the list is refused at runtime and logged.
-- The driver reads one thing: the codec's register 0, the board check TE-BOOT
-  and INIT make (a one-byte address write of 0x00 to device 0x1A, then a
-  two-byte read; E24, E25). It changes no register.
+- The driver reads only what [`platform/op1/twi_reads.def`](platform/op1/twi_reads.def)
+  lists, as `(device, register, bytes)`. A read sends the register address
+  alone, then reads one or two bytes, and changes no setting. Anything else is
+  refused, as unlisted writes are. The list may hold only:
+  - the codec's register 0 (two bytes), the board check TE-BOOT and INIT make
+    (E24, E25);
+  - **the owner's approval, 2026-11-30:** registers 0x00–0x14 of expanders
+    0x20 and 0x22–0x26, and register 0x0C of 0x27. These are the registers
+    TE-BOOT reads at boot (E3) and its key handler's GPIO read (E33), with the
+    B half of each A/B pair. Reading an expander's GPIO or INTCAP clears its
+    pending interrupt, as TE's own key handler does.
+
+  Every entry cites its source: `E<n>`, or `E<n> pair` for the B half. Nothing
+  else on the bus is read, the power manager (0x09) included, until a
+  further approval with provenance.
 - **The audio codec is the one exception to trace-only provenance.** No TE
   firmware we can run configures it (TE-BOOT makes no sound; the stock
   application needs the unit's OTP key to run in op1emu), so its entries cite
@@ -123,8 +135,10 @@ I/O expander outputs can switch power rails. A wrong value can damage hardware.
   and starts with the DAC muted and the outputs off. Its first hardware run
   keeps the outputs off and only measures the codec's frame clock.
 - **Enforced by:** `tools/check_safety.py` (source scan; every allowlist entry
-  must have a source, `E<n>` for a trace or `DS ...` within the codec's limits);
-  the runtime guard, once written.
+  must have a source, `E<n>` for a trace or `DS ...` within the codec's limits;
+  every read entry within the devices and registers above, 1 or 2 bytes, with
+  a trace source); the guarded driver at runtime (`platform/op1/twi.c` refuses
+  any write or read not listed).
 
 ### S5. The emulator gate
 

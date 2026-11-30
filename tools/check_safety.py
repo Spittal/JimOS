@@ -35,6 +35,7 @@ NAND_DRIVER_FILES: tuple[str, ...] = ()
 # S4: the only file allowed to touch the I2C controller.
 TWI_DRIVER_FILES = ("platform/op1/twi.c",)
 TWI_ALLOWLIST = "platform/op1/twi_allowlist.def"
+TWI_READS = "platform/op1/twi_reads.def"
 # S8: the only file allowed to touch the panel controller's bus and pin functions.
 PANEL_DRIVER_FILES = ("platform/op1/panel.c",)
 PANEL_SEQUENCE = "platform/op1/panel_sequence.def"
@@ -78,6 +79,11 @@ CODEC_TWI_ADDRESSES = (0x1A, 0x1B)
 CODEC_REGISTERS = set(range(10)) | {15}
 TRACE_SOURCE = re.compile(r"^E\d+$")
 DATASHEET_SOURCE = re.compile(r"^DS \S.*$")
+# S4 reads (owner's approval, 2026-11-30): the codec's board check, and the expanders' registers TE-BOOT reads.
+READ_ENTRY = re.compile(r'^JIM_TWI_READ\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*([0-9]+)\s*,\s*"([^"]*)"\s*\)$')
+READ_SOURCE = re.compile(r"^E\d+( pair)?$")
+READ_EXPANDERS = {0x20, 0x22, 0x23, 0x24, 0x25, 0x26}
+READ_EXPANDER_LAST_REGISTER = 0x14
 ALLOW_ENTRY = re.compile(
     r"^JIM_TWI_ALLOW\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
 )
@@ -185,6 +191,38 @@ def check_allowlist(path: str, text: str) -> list[Finding]:
         if key in seen:
             findings.append(Finding("S4", path, number, "duplicate entry"))
         seen.add(key)
+    return findings
+
+
+def check_reads(path: str, text: str) -> list[Finding]:
+    findings: list[Finding] = []
+    seen: set[tuple[int, int, int]] = set()
+    for number, line in enumerate(strip_comments(text).splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        match = READ_ENTRY.match(line)
+        if not match:
+            findings.append(Finding("S4", path, number, "not a well-formed JIM_TWI_READ entry"))
+            continue
+        device, register, count, source = int(match[1], 16), int(match[2], 16), int(match[3]), match[4]
+        if not READ_SOURCE.match(source):
+            findings.append(Finding("S4", path, number, "read has no trace provenance (E<n> or E<n> pair)"))
+        if count not in (1, 2):
+            findings.append(Finding("S4", path, number, "a read is 1 or 2 bytes"))
+        if device in CODEC_TWI_ADDRESSES:
+            ok = register == 0x00 and count == 2
+        elif device in READ_EXPANDERS:
+            ok = register + count - 1 <= READ_EXPANDER_LAST_REGISTER
+        elif device == 0x27:
+            ok = register == 0x0C and count == 1
+        else:
+            ok = False
+        if not ok:
+            findings.append(Finding("S4", path, number, "read outside the approved devices and registers (SAFETY.md S4)"))
+        if (device, register, count) in seen:
+            findings.append(Finding("S4", path, number, "duplicate entry"))
+        seen.add((device, register, count))
     return findings
 
 
@@ -337,6 +375,8 @@ def check_file(path: str, data: bytes) -> list[Finding]:
         text = data.decode("utf-8", errors="replace")
         if path == TWI_ALLOWLIST:
             findings += check_allowlist(path, text)
+        elif path == TWI_READS:
+            findings += check_reads(path, text)
         elif path == PANEL_SEQUENCE:
             findings += check_panel_sequence(path, text)
         else:
@@ -361,6 +401,8 @@ def check_tree() -> int:
             findings += check_file(path, full.read_bytes())
     if not (ROOT / TWI_ALLOWLIST).is_file():
         findings.append(Finding("S4", TWI_ALLOWLIST, 0, "allowlist file is missing"))
+    if not (ROOT / TWI_READS).is_file():
+        findings.append(Finding("S4", TWI_READS, 0, "read list file is missing"))
     if not (ROOT / PANEL_SEQUENCE).is_file():
         findings.append(Finding("S8", PANEL_SEQUENCE, 0, "panel sequence file is missing"))
     for finding in findings:
@@ -372,6 +414,13 @@ def check_tree() -> int:
 def self_test() -> int:
     """Each planted violation must be caught, and clean code must pass."""
     cases = [
+        ("S4", TWI_READS, b"JIM_TWI_READ(0x09, 0x00, 1, \"E3\")\n"),         # the power manager: not approved
+        ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x14, 2, \"E3 pair\")\n"),    # reaches OLATB, past 0x14
+        ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 3, \"E33\")\n"),        # three bytes
+        ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2, \"guess\")\n"),      # no trace provenance
+        ("S4", TWI_READS, b"JIM_TWI_READ(0x27, 0x12, 1, \"E3\")\n"),         # 0x27: only register 0x0C
+        ("S4", TWI_READS, b"JIM_TWI_READ(0x1A, 0x02, 2, \"E25\")\n"),        # the codec: only register 0
+        ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2)\n"),                  # malformed
         ("S1", "core/x.c", b"#define OTP_CTL 0xFFC03600\n"),
         ("S1", "platform/op1/a.S", b"P0.H = 0xFFC0;\nP0.L = 0x3604;\n"),
         ("S1", "engines/e/e.c", b"void (*f)(void) = (void *)0xEF00001C;\n"),
@@ -436,6 +485,9 @@ def self_test() -> int:
         ("core/dsp/src/x.c", b"/* OTP_CONTROL lives at 0xFFC03600 */\nint x = 0x7FFF;\n"),
         (TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"E3\")\n"),
         (TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x05, 0x61, \"DS BF52xC Rev.A p17\")\n"),
+        (TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2, \"E33\")\nJIM_TWI_READ(0x22, 0x12, 1, \"E3\")\n"
+                    b"JIM_TWI_READ(0x23, 0x13, 2, \"E3 pair\")\nJIM_TWI_READ(0x1A, 0x00, 2, \"E25\")\n"
+                    b"JIM_TWI_READ(0x27, 0x0C, 1, \"E3\")\n"),
         ("platform/op1/twi.c", b"#define TWI_BASE 0xFFC01400\n"),
         ("platform/op1/panel.c", b"#define PORTF_BASE 0xFFC00700\n"),
         (PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_BUS_PINS(\"P1 #1\")\n"

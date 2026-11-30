@@ -1,8 +1,9 @@
 /*
  * The guarded I2C driver (SAFETY.md S4; op1_twi.h). The only file that may
  * touch the TWI controller (0xFFC01400-0xFFC014FF). It writes only allowlisted
- * triples, and reads only the codec's register 0, the board check TE-BOOT
- * makes (E25).
+ * triples (twi_allowlist.def), and reads only the (device, register, bytes)
+ * listed in twi_reads.def: the codec's board check (E25) and the expander
+ * registers TE-BOOT reads (E3, E33; the owner's approval, 2026-11-30).
  *
  * Each write follows TE-BOOT v2.30's own sequence (op1emu pin trace, M2.1):
  * clear the master and interrupt status, flush the FIFO, address, first byte
@@ -50,6 +51,16 @@ static const allowed_write allowlist[] = {
 #define JIM_TWI_ALLOW(device, reg, value, source) { device, reg, value },
 #include "twi_allowlist.def"
 #undef JIM_TWI_ALLOW
+};
+
+typedef struct allowed_read {
+    uint8_t device, reg, bytes;
+} allowed_read;
+
+static const allowed_read reads[] = {
+#define JIM_TWI_READ(device, reg, bytes, source) { device, reg, bytes },
+#include "twi_reads.def"
+#undef JIM_TWI_READ
 };
 
 static uint32_t refused;
@@ -144,23 +155,41 @@ static jim_twi_status transfer(uint8_t device, uint16_t control, int first_byte)
     return got == 0 ? JIM_TWI_TIMEOUT : got & MERR ? JIM_TWI_NACK : JIM_TWI_OK;
 }
 
-jim_twi_status jim_op1_twi_read_codec(uint16_t *value)
+jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsigned bytes)
 {
-    /* As TE-BOOT and INIT (E25): register address 0x00 written alone, then two bytes read; changes nothing. */
-    jim_twi_status result = transfer(0x1Au, DCNT_1 | MEN, 0x00);
+    int listed = 0;
+    for (uint32_t i = 0; i < sizeof reads / sizeof reads[0]; i++) {
+        listed |= reads[i].device == device && reads[i].reg == reg && reads[i].bytes == bytes;
+    }
+    if (!listed) {
+        refused++;
+        return JIM_TWI_REFUSED;
+    }
+    /* As TE-BOOT and INIT (E25): the register address written alone, then the bytes read; changes nothing. */
+    jim_twi_status result = transfer(device, DCNT_1 | MEN, reg);
     if (result == JIM_TWI_OK) {
-        result = transfer(0x1Au, DCNT_2 | MDIR | MEN, -1);
+        result = transfer(device, (uint16_t)((bytes << 6) | MDIR | MEN), -1);
     }
     if (result != JIM_TWI_OK) {
         stop();
         return result;
     }
-    const uint16_t high = TWI_RCV_DATA8 & 0xFFu;
-    const uint16_t low = TWI_RCV_DATA8 & 0xFFu;
-    *value = (uint16_t)(high << 8 | low);
+    for (unsigned i = 0; i < bytes; i++) {
+        out[i] = (uint8_t)(TWI_RCV_DATA8 & 0xFFu);
+    }
     TWI_INT_STAT = 0xFFu;
     __asm__ volatile("SSYNC;");
     return JIM_TWI_OK;
+}
+
+jim_twi_status jim_op1_twi_read_codec(uint16_t *value)
+{
+    uint8_t bytes[2];
+    const jim_twi_status result = jim_op1_twi_read(0x1Au, 0x00, bytes, 2);
+    if (result == JIM_TWI_OK) {
+        *value = (uint16_t)(bytes[0] << 8 | bytes[1]);
+    }
+    return result;
 }
 
 uint32_t jim_op1_twi_refused(void)
