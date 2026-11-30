@@ -25,7 +25,8 @@ Results that change a decision link to the ADR or plan they affected.
 | E18 | Does the hello package pass the emulator gate, the last check before hardware? (S2, S5) | Yes: TE-BOOT's own installer installs `JIMOS.OP1` (12,888 bytes), blocks 0-3 unchanged, the image at block 4 byte for byte; the boot ROM boots it for all four panels and every panel check passes. Planted NAND changes, bad packages and a callback-flagged image are refused |
 | E19 | The first hardware run: why was the screen black? | The driver read the panel's probe answers after releasing the read strobe; a real panel has let go of the bus by then, so "is it A?" read "no" and the default script ran on an A panel (harmless: its I²C steps are A's, its bus words were ignored). Also missing: the PPI's timers and PH9 low. Fixed, the driver now fails closed, and op1emu now catches all three |
 | E20 | What does the real panel answer to the probes? (the panel diagnostic image) | Run: white for about 2 s at power-on, then black; no text. So the frame did not reach the screen (E21). Built: the driver may go on in an owner-confirmed variant's script, TE-BOOT's expander set-up joins the scripts, and `PANELDG.OP1` shows the probes' words on screen; gated on A, A with unreadable answers, and B |
-| E21 | Does a frame written by the CPU over the bus show where the PPI's did not? (diagnostic v2) | Pending the hardware run. `PANELDG.OP1` v2 writes its screen over the bus first ("GPIO FRAME"), then through the PPI ("PPI FRAME"), and shows PLL_CTL and PLL_DIV |
+| E21 | Does a frame written by the CPU over the bus show where the PPI's did not? (diagnostic v2) | Run: white for about 3 s at power-on, then black; neither frame appeared (E22). `PANELDG.OP1` v2 writes its screen over the bus first ("GPIO FRAME"), then through the PPI ("PPI FRAME"), and shows PLL_CTL and PLL_DIV |
+| E22 | Does setting the clocks as TE-BOOT does change the outcome? (diagnostic v3) | Pending the hardware run. INIT leaves the PLL as the boot ROM set it; TE-BOOT sets 400 MHz core and 80 MHz system clock before the panel; the image now does the same, first thing |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1352,3 +1353,26 @@ unreadable answers, and B all pass. The trace shows the frame command with
 | "GPIO FRAME", then "PPI FRAME" | both paths work |
 | "GPIO FRAME" stays | set-up works; the PPI path fails |
 | black | set-up (or power) fails; the probe and PLL text never appears |
+
+**E21 result (2026-11-29).** Power-on: white for about 3 s, then black.
+Neither the CPU-written frame nor the PPI frame appeared.
+
+## E22: The clocks (2026-11-29, pending the hardware run)
+
+**Why.** TE-BOOT holds the panel powered and not yet set up for about 0.1 s
+(the script's 101 ms pause, then the reset pulse); on the unit our image
+shows white for 2-3 s. The driver's pauses are cycle counts, so the core
+probably runs 15-30 times slower than 400 MHz.
+
+TE-BOOT sets the PLL before anything else: wake-up only from the PLL
+(`SIC_IWR0` = 1, `SIC_IWR1` = 0), `PLL_DIV` = 0x0005, `PLL_CTL` = 0x2000,
+IDLE until it relocks, wake-up masks restored. That gives a 400 MHz core and
+an 80 MHz system clock. INIT does not do this on the real boot path (the
+register trace of INIT plus the image), so every JimOS run so far brought
+the panel up at the boot ROM's clocks, with the bus timing, I²C clock and
+PPI clock all scaled down from TE-BOOT's.
+
+**Change.** `jim_op1_clocks_as_te_boot()` (`src/clocks.c`) runs that sequence
+first in both images, and records `PLL_CTL`/`PLL_DIV` as found and
+`PLL_STAT` after. In op1emu its writes are TE-BOOT's, in TE-BOOT's order. The
+diagnostic (v3) shows `PLL <ctl> <div> <stat>`. Gated `--confirmed A`.

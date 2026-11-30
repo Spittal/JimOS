@@ -13,6 +13,7 @@
 #include <stdint.h>
 
 #include "jim/engines/sub.h"
+#include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
 #include "jim/runtime/runner.h"
@@ -33,6 +34,8 @@ static inline uint32_t cycles(void)
 
 int main(void)
 {
+    static jim_op1_clocks clocks;
+    jim_op1_clocks_as_te_boot(&clocks); /* 400 MHz core, 80 MHz system clock, as TE-BOOT (E21) */
     static jim_op1_panel_result panel;
     if (jim_op1_panel_init(&panel, 0) != 0) {
         return 2; /* the panel is not set up: no frame may be sent to it (SAFETY.md S8) */
