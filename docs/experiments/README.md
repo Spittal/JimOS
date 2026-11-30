@@ -46,6 +46,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E39 | The keys drive the shell; the safe area | On the unit the keys and encoders drive the shell, and the safe area works (bottom 15 rows, by eye); but the picture shifts at redraws (E40) |
 | E40 | The picture shifts at each redraw | The PPI underruns (PPI_STATUS UNDR, read on the unit): the core's SDRAM copy starves the video DMA. A frame-order copy helped, not enough; the copy now goes by memory DMA, which yields to the video. `SHELL3.OP1` still underran on the unit |
 | E41 | Drawing in L1 tiles | Fixed on the unit: no underrun in about 247 redraws. The core draws 32 x 32 tiles in L1, memory DMA moves them, and the core makes no SDRAM traffic to draw. Tiles equal the whole scene pixel for pixel (both targets) |
+| E42 | The safe-area finder | shift + help: four lines on the encoders, logged; tested in the simulator. `SHELL5.OP1` pending the unit |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2408,3 +2409,27 @@ included. `SHELL4.OP1` gated on every variant and released.
   to DMA, or to the cache once it's on.
 
 Logs: `local/hardware-runs/e39-e41-shell-20261130.log`.
+
+## E42: The safe-area finder (2026-11-30, M3.17)
+
+**Why.** The safe area (E39, E40) is the owner's estimate. The owner asked for
+a tool to set it to the pixel on the unit.
+
+**Built** (`core/os/src/safe_finder.c`).
+
+- shift + help opens a page with four one-pixel lines over a faint 10-pixel
+  grid, one per encoder in its colour: enc1 (blue) the left edge, enc2
+  (green) the top, enc3 (white) the right, enc4 (orange) the bottom.
+- Each detent moves its line one pixel, clockwise right or down. A line
+  stops at the screen's edge and never crosses its opposite.
+- The values show in the middle, and each change is logged, for example
+  `safe: left 0 top 0 right 313 bottom 144 rect 0,0,314,145`.
+- help closes the page, and its rectangle becomes the safe area until the
+  next restart.
+- The finder is part of the core, so the simulator tests it
+  (`tests/ui/safe_finder.jss`: opening, moving, clamping, closing, the shell
+  laid out in the new area, two goldens).
+
+**On the unit.** `SHELL5.OP1` (`82def697…`) gated on every variant and
+released. The owner moves each line to the last pixel visible and reads out
+the logged rect.

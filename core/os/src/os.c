@@ -7,6 +7,7 @@
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "jim/ui.h"
+#include "safe_finder.h"
 
 enum { MODE_SYNTH, MODE_DRUM, MODE_MULTITRACK, MODE_MASTER, MODE_COUNT };
 
@@ -18,7 +19,9 @@ static struct {
     int width, height;
     int mode;
     int values[MODE_COUNT][JIM_ENCODER_COUNT];
-    int help; /* the help key is held */
+    int help;   /* the help key is held */
+    int shift;  /* the shift key is held */
+    int finder; /* the safe-area finder is open (shift + help, E42) */
     char status[JIM_UI_VALUE_MAX];
     int dirty;
     uint32_t frames;
@@ -27,6 +30,10 @@ static struct {
 void jim_os_draw(const jim_canvas *c)
 {
     jim_ui_begin();
+    if (os.finder) {
+        jim_safe_finder_draw(c);
+        return;
+    }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     jim_ui_header(c, "jimos", mode_names[os.mode]);
     const jim_rect a = jim_ui_safe();
@@ -66,6 +73,8 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
         }
     }
     os.help = 0;
+    os.shift = 0;
+    os.finder = 0;
     os.frames = 0;
     jim_str_copy(os.status, JIM_UI_VALUE_MAX, "ready");
     jim_hal_log(JIM_LOG_INFO, "os", "JimOS " JIM_OS_VERSION " started");
@@ -75,6 +84,10 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 void jim_os_input(const jim_input *event, uint32_t now_ms)
 {
     (void)now_ms;
+    if (os.finder && event->kind == JIM_INPUT_TURN) {
+        os.dirty |= jim_safe_finder_turn(event);
+        return;
+    }
     if (event->kind == JIM_INPUT_TURN) {
         if (event->id >= JIM_ENCODER_COUNT) {
             return;
@@ -99,7 +112,21 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_copy(os.status, JIM_UI_VALUE_MAX, name);
     jim_str_append(os.status, JIM_UI_VALUE_MAX, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
-    if (key == JIM_KEY_HELP) {
+    if (key == JIM_KEY_SHIFT) {
+        os.shift = down;
+    } else if (key == JIM_KEY_HELP && down && (os.shift || os.finder)) {
+        /* shift + help: the safe-area finder (E42); help (with or without shift) closes it, applying its rect */
+        if (os.finder) {
+            jim_ui_set_safe(jim_safe_finder_rect());
+            jim_hal_log(JIM_LOG_INFO, "safe", "finder closed; its rect is the safe area until restart");
+        } else {
+            jim_safe_finder_open(jim_ui_safe(), os.width, os.height);
+        }
+        os.finder = !os.finder;
+        os.help = 0;
+    } else if (os.finder) {
+        /* other keys do nothing while the finder is open */
+    } else if (key == JIM_KEY_HELP) {
         os.help = down;
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         os.mode = key - JIM_KEY_SYNTH;
