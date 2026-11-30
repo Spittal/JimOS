@@ -67,7 +67,7 @@ Global services are part of the core, not modules:
 |---|---|---|---|
 | M1 | One synth engine, measured | [m1-synth-engine.md](m1-synth-engine.md) | done except the polyBLEP default |
 | M2 | Boot and screen on the device | experiments E14–E35 | done: JimOS boots, draws the 320x160 window, serves USB, restarts into TE-BOOT |
-| M3 | Hardware baseline (power, battery, keys, sound) and the developer loop (log, crash report, run over USB, desktop build) | [m3-hardware-baseline.md](m3-hardware-baseline.md) | next |
+| M3 | Hardware baseline (power, battery, keys, sound) and the developer loop (log, crash report, run over USB, the simulator) | [m3-hardware-baseline.md](m3-hardware-baseline.md) | next |
 | DX | The simulator, the `jimos` CLI and MCP server, op1emu as the exact tier | [developer-experience.md](developer-experience.md) | starts with M3 |
 | M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | sketch |
 | M5+ | Real modules, storage, USB MIDI and audio | to be planned | |

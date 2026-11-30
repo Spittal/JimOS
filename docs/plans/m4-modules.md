@@ -98,7 +98,7 @@ memory. Whether that's worth its cost is to be measured.
 - **`jimos new <type> <name>`:** a working module from a template, with a
   test.
 - **`jimos dev`:** watch, rebuild, push, and stream the log, against the
-  desktop build or the unit.
+  simulator or the unit.
 - **Tests:** a golden hash and a block-size invariance test for every audio
   module, run on the host and in the Blackfin simulator (today's pattern).
 - **`jimos check`:** the ABI version, the imports against the core's exports,
