@@ -15,6 +15,16 @@ same API as everyone else's.
 It should feel different from TE's firmware, but familiar. The OP-1's
 hardware keys stay; we take their workflow cues from the stock firmware.
 
+**Developer experience is a goal of its own.** A platform lives or dies by how
+quickly someone can try an idea. So JimOS aims for:
+
+- tight loops: build, send over USB and run in seconds, with no reinstall;
+- modules that reload while the OS plays;
+- logs, crash reports, meters and screenshots over USB;
+- a desktop build of the whole OS.
+
+These ship with the hardware work (M3), not after it.
+
 ## Module types
 
 One mode key per type, where the hardware has one. Every type is a plugin
@@ -26,7 +36,7 @@ behind a small, versioned C ABI, like today's engine ABI
 | Synth engine, melodic | synth | plays notes across the keyboard | sub (exists), FM, sampler |
 | Synth engine, rhythmic | drum | one sound per key | drum sampler, analog kit |
 | Effect | on a synth, or in the master rack | processes stereo audio | delay, EQ, drive, compressor |
-| Timeline | tape | multitrack recording and arrangement | tape, tracker, clip launcher |
+| Multitrack | tape | multitrack recording and arrangement | tape, tracker, clip launcher |
 | Recorder | COM | the final stage of the audio chain: records the master | plain WAV, tape emulation |
 | Input | mic | brings audio in | mic, line in, FM radio |
 | Sequencer | sequencer | generates notes for an engine | endless, pattern, arpeggiator |
@@ -47,7 +57,7 @@ Global services are part of the core, not modules:
 |---|---|---|---|
 | M1 | One synth engine, measured | [m1-synth-engine.md](m1-synth-engine.md) | done except the polyBLEP default |
 | M2 | Boot and screen on the device | experiments E14–E35 | done: JimOS boots, draws the 320x160 window, serves USB, restarts into TE-BOOT |
-| M3 | Hardware baseline: power, battery, keys, sound | [m3-hardware-baseline.md](m3-hardware-baseline.md) | next |
+| M3 | Hardware baseline (power, battery, keys, sound) and the developer loop (log, crash report, run over USB, desktop build) | [m3-hardware-baseline.md](m3-hardware-baseline.md) | next |
 | M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | sketch |
 | M5+ | Real modules, storage, USB MIDI and audio | to be planned | |
 
@@ -55,11 +65,18 @@ M3 comes before M4 because a module platform with no keys, no sound and no
 battery reading can't be tried on the device. M4's API work can start on the
 host while M3 runs, since modules are tested there first anyway.
 
-## Decisions waiting for the owner
+## Decisions
 
-- **License:** undecided. It must be chosen before modules from other people
-  are invited.
-- **How modules get onto a unit:** compiled into the firmware image, or loaded
-  from storage at runtime. See m4-modules.md.
-- **Naming:** "timeline" for the tape key's type and "recorder" for COM's are
-  working names.
+Taken by the owner, 2026-11-30:
+
+- **License: MIT** (LICENSE).
+- **Modules:** an Opus-style `mods` folder in disk mode for users, and hot
+  reload on the device for developers (m4-modules.md).
+- **"Multitrack"** is the tape key's module type. "Recorder" (COM) stays a
+  working name.
+
+Waiting:
+
+- **The S5 change for developer commands over USB** (run from RAM, push a
+  module, inject input), proposed in m3-hardware-baseline.md.
+- **The storage milestone,** which the `mods` folder and saving depend on.

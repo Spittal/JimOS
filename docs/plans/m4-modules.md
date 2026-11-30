@@ -1,24 +1,77 @@
 # M4: The module platform
 
-**Status:** sketch, 2026-11-30. It becomes a plan once M3's keys and sound
-work. API design can start on the host before then.
+**Status:** sketch, 2026-11-30. It becomes a plan once M3's keys, sound and
+`jimos run` work. API design and the desktop build (M3.14) can start before
+then.
 
 ## Goal
 
 The goal is one very simple module of each type, written only against public
-headers, together with the primitives other developers will reuse. The simple
-modules aren't the point. They prove the API, and they are the examples a new
-developer copies.
+headers, together with the primitives and tools other developers will reuse.
+The simple modules aren't the point. They prove the API, and they are the
+examples a new developer copies.
 
 | Type | First module | Proves |
 |---|---|---|
 | Synth, melodic | `sub` (exists), with a UI | the engine ABI with parameters, a UI and help |
 | Synth, rhythmic | a minimal drum voice per key | the per-key sound model |
 | Effect | a simple delay or drive | one ABI for a synth's slot and the master rack |
-| Timeline | a 4-track tape in RAM, no storage | transport, tracks and the playhead |
-| Recorder | the master recorded to RAM, played back | the end of the chain, with no storage yet |
+| Multitrack | a 4-track tape in RAM | transport, tracks and the playhead |
+| Recorder | the master recorded to RAM, played back | the end of the chain |
 | Input | the mic, with level and monitoring | the codec ADC path |
 | Sequencer | a plain endless-style step recorder | note generation, tempo and sync |
+
+## How modules get onto a unit
+
+The owner's direction (2026-11-30) has two parts:
+
+- **For users,** an Opus-style `mods` folder: copy module files onto the disk
+  in disk mode, and they load.
+- **For developers,** hot reload on the device with no restart.
+
+Both use one file format, the **module file**:
+
+- position-independent by relocation;
+- a manifest (id, type, ABI version, name, the controls it uses, help text);
+- imports by name from the core's API;
+- a CRC.
+
+It's our own format. Opus's documentation shows the idea is sound (relocate,
+link by name, refuse with a reason), but none of its code is used (ADR 0005's
+clean-room rule).
+
+There are three delivery paths, in the order they become possible:
+
+| Path | Needs | Persists | Reload without a restart |
+|---|---|---|---|
+| `jimos push x.jmod` over USB into RAM | M3.3's channel (the S5 change) | no: gone at power-off | yes |
+| Bundled into the firmware package (`mkpkg` adds module files as data blocks; TE-BOOT installs them with the image) | nothing new: TE-BOOT already writes the package | yes | no: reinstall |
+| The `mods` folder on disk | the storage milestone (NAND filesystem, USB mass storage; S3) | yes | yes: on eject, changed modules reload |
+
+Push is first because it is the developer's loop and needs no NAND.
+
+### Hot reload
+
+The engine ABI already makes this tractable, because **modules own no
+memory**: the host allocates their state. Reloading a module is:
+
+1. Load and relocate the new code beside the old.
+2. Check its manifest and ABI version.
+3. At an audio-block boundary, the audio interrupt swaps the pointers.
+4. Old code is freed one block later.
+5. State is kept if the module's declared state layout version is unchanged,
+   and otherwise zeroed and re-initialised (a click, not a crash).
+
+The desktop build does the same with shared libraries, so the loop is the same
+on the Mac and the unit.
+
+### Isolation
+
+A module that faults or overruns its audio deadline is unloaded and named in
+the log and on screen, and the OS keeps running. Opus has the same "skipped:
+crashed" behaviour, and it's what makes hot reload safe to use all day. The
+Blackfin's memory protection (CPLBs) can keep a module out of the core's
+memory. Whether that's worth its cost is to be measured.
 
 ## What every module gets from the core
 
@@ -32,24 +85,34 @@ developer copies.
 - **Drawing.** A canvas clipped to the module's area, text in one or two
   fonts (`screen_text.c` is the start), lines, fills, coverage-mask icons,
   and standard widgets: dial, value readout, meter, waveform.
-- **UI conventions,** written down once and followed everywhere: the
-  encoder colours, where the parameter names go, what shift does, and how a
-  module shows that it's selected.
+- **UI conventions,** written down once and followed everywhere: the encoder
+  colours, where the parameter names go, what shift does, and how a module
+  shows that it's selected.
 - **Services.** Tempo, the metronome, the transport, the battery and volume.
   Modules read these and never own them.
+- **Logging and meters.** `jim_log` goes to `jimos log`, and the module's CPU
+  share shows in `jimos top` (M3.1, M3.8).
 
-## Open design questions
+## The developer kit
 
-- **How modules get onto a unit.** They could be compiled into the image,
-  which is simple, safe and needs one reinstall per change. Or they could be
-  loaded at runtime from storage, which is how a platform grows but needs
-  storage, relocation and a sandbox story. A decision is needed, recorded as
-  an ADR. A likely path is compiled-in first, with the ABI kept loadable.
-- **Real-time safety.** Audio callbacks must never block or allocate. That
-  can be enforced by review and tests, or by the loader's checks.
+- **`jimos new <type> <name>`:** a working module from a template, with a
+  test.
+- **`jimos dev`:** watch, rebuild, push, and stream the log, against the
+  desktop build or the unit.
+- **Tests:** a golden hash and a block-size invariance test for every audio
+  module, run on the host and in the Blackfin simulator (today's pattern).
+- **`jimos check`:** the ABI version, the imports against the core's exports,
+  and the real-time rules (no blocking calls in audio callbacks, enforced by
+  the import list).
+- **A getting-started guide** that goes from nothing to a module making sound
+  on the unit, in under fifteen minutes.
+
+## Open questions
+
 - **Effects on a synth.** How many slots, and whether order is fixed or user
   chosen.
-- **Timeline and recorder memory.** RAM only until storage exists. 64 MB of
+- **Multitrack and recorder memory.** RAM only until storage exists. 64 MB of
   SDRAM, shared with everything else, holds at most about 3 minutes of four
   mono 16-bit tracks (about 1 minute of four stereo 24-bit tracks). A
   stock-length tape needs storage.
+- **Module memory protection:** the CPLBs' cost against the safety they buy.

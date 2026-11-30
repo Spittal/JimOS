@@ -40,7 +40,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
   `panel_sequence.def` go in a dedicated commit that explains the change and its
   evidence (SAFETY.md, "Changing these rules").
 - Never commit anything from `local/`, TE material, or a unit's personal data
-  (device ids, OTP contents). Choosing a license is the owner's decision: ask.
+  (device ids, OTP contents). The license is MIT (LICENSE).
 
 ## Rules for code
 

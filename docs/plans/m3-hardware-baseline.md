@@ -1,53 +1,107 @@
-# M3: Hardware baseline
+# M3: Hardware baseline, and the developer loop
 
-**Status:** plan, 2026-11-30. M3 covers the core firmware that every module
-needs and that no module should have to write.
+**Status:** plan, 2026-11-30. M3 covers the core firmware every module needs
+and no module should have to write. It also covers the tools that make
+working on the device fast. Developer experience is a goal of its own here
+(roadmap.md), not polish for later.
 
 **Confidence labels** are as in docs/hardware: *verified*, *inferred*,
 *unknown*.
 
-**Safety.** Every item follows SAFETY.md. Reading a chip is always allowed.
-Writes to the power manager, expanders and amplifier must replay TE's
-observed values (S4). Anything that writes NAND or a new register needs the
-owner's go-ahead first. A **R** in the safety column means the item only
-reads. A **W** means it writes, and it is shaded by S4 or S3.
+**Safety.** Every item follows SAFETY.md. S4 limits the guarded I²C driver to
+one read (the codec's board check) and to allowlisted writes. So new reads
+(keys, battery gauge, accelerometer) need an S4 amendment, with provenance
+from TE's traces. Reads are low risk, but they are still a rule change, in a
+dedicated commit. Writes replay TE's observed values (S4). Anything that
+writes NAND or adds a register needs the owner first.
+
+In the Safety column:
+
+- **R** means it only reads, and needs the S4 read amendment.
+- **W** means it writes under S4.
+- **S5** means the item needs the S5 change proposed below.
+- **none** means it touches no external chip.
 
 ## Already done (M2)
 
 - Boot through TE-BOOT, clocks, crt0 (E14–E22).
-- The panel: Samsung variant, 320x160 window to the pixel (E26–E35). Variant A
-  and the 400x200 panel are untested on hardware.
+- The panel: Samsung variant, 320x160 window to the pixel (E26–E35).
 - A USB device on endpoint 0: strings, vendor reads, and the restart request
   (E30, E34).
 - Restart into TE-BOOT with COM held (E34).
 
+## How the loop works today, and the target
+
+Today, changing one line of device code means:
+
+1. Hold COM and switch on.
+2. Upload mode, copy the package, eject.
+3. TE-BOOT installs it.
+4. Power cycle.
+5. Read the result from the screen or a photo.
+
+That takes about a minute of the owner's hands per try. Logs are strings in
+USB descriptors.
+
+The target is `jimos run`. It builds, sends the image over USB into RAM, starts
+it, and streams its log to the terminal, in seconds and with no hands on the
+unit. A module change goes further: `jimos push` swaps the module while the
+OS keeps playing. Installing with TE-BOOT becomes something done only for
+releases.
+
 ## The list
 
-Ordered by what unblocks the most. Each item gets an experiment number when
-it starts.
+Developer-experience items are marked **DX**. They are ordered with the
+hardware items, so that each one lands as soon as it pays off.
 
 | # | Item | Safety | What we know | First step |
 |---|---|---|---|---|
-| 3.1 | **Keys and encoders** | R (plus the expander set-up TE-BOOT already writes) | MCP23017 expanders at 0x20–0x27 *verified (emulator)*. PG0 is the key interrupt; TE-BOOT's handler reads 0x22 register 0x12 *verified (static analysis, E33)*. | Report raw expander reads over USB while each key and encoder is pressed or turned, to build the key map. Then add a driver: interrupt, debounce, quadrature decoding, and a key event queue. |
-| 3.2 | **Sound out** | W (codec under S4's data-sheet exception; amplifier replays E3) | The codec is SSM2603-compatible at 0x1A; its MCLK is unknown (audio-codec.md). The plan is to measure MCLK with the outputs off. | Measure MCLK. Then run the SPORT0 DMA audio interrupt with the sub engine and headphones at −24 dB. Then the speaker amplifier with TE's values. |
-| 3.3 | **Volume knob** | R | *unknown*: either a potentiometer in the analogue path or an input the firmware reads. | Watch the expander reads (3.1) and the GPIO report (E33) while turning it. |
-| 3.4 | **Battery level** | R | An LTC2941 battery gas gauge, according to op1hacks' hardware notes *inferred*. Its address isn't on our bus map yet. TE's strings include a battery debug line (`chg: %i vbus: %i`). | Find the gauge's address and its reads in TE-BOOT, the stock app and the data sheet. Report charge over USB with USB in and out. |
-| 3.5 | **Charging** | R at first | The power manager is an LTC3576 at 0x09 *inferred*. Chargers of this kind usually charge on their own with no firmware help; to check against the data sheet. TE-BOOT writes only register 0x02. | Before writing any code, measure it: with JimOS running and USB in, does the gauge's charge go up? If yes, M3 only needs to show charging. If no, find the stock firmware's writes and replay them under S4. |
-| 3.6 | **Power switch and shutdown** | R, then W | With USB in, the switch doesn't turn JimOS off (E33). The cause is unknown. TE-BOOT does turn off, so it must do something JimOS doesn't. | Find what TE-BOOT reads or writes when the switch moves (op1emu trace of its idle loop and interrupts, port H included). Shutdown also needs a low-battery cut-off and a clean stop (audio muted first). |
-| 3.7 | **Audio interrupt and main loop** | none | Designed in system-budget.md: audio IRQ, frame timer, main loop, lock-free queues. | Build it in the simulator with the runner, then move it to the device with 3.2. |
-| 3.8 | **Display pipeline** | none | The CPU draws into one frame (E35). system-budget.md recommends L1 tiles and dirty rectangles. | A frame timer and dirty tiles. Protect the OLED: dim, or blank after inactivity. |
-| 3.9 | **Crash screen** | none | Today a crash shows nothing. | Exception and watchdog handlers that draw the fault and report it over USB, then wait for a restart. |
-| 3.10 | **Sound in** | W (codec, S4) | The mic and line in come through the codec ADC. FM radio is a separate chip *unknown*. | After 3.2: ADC on, levels shown on screen. |
-| 3.11 | **Accelerometer** | R | 0x53, ADXL345-style *documented (op1emu)*. | Read and report it. It's cheap, and modules may want it. |
+| 3.1 | **DX: log stream.** `jim_log(level, ...)` into a ring buffer in SDRAM that survives a warm restart, read over USB by `jimos log` (vendor reads on endpoint 0 at first, a bulk endpoint later). | none | The USB device and vendor reads work (E30, E33). | Add the log module, put the hello and diagnostic output through it, and write the `jimos` CLI (it grows out of `tools/op1_usb.py`). |
+| 3.2 | **DX: crash report.** Exception, watchdog and "audio stalled for 2 s" handlers that draw the fault on screen and keep a record (SEQSTAT, RETX, registers, stack, log tail). The record survives the restart, and `jimos crash` reads it with symbols resolved from the ELF. | none | A crash today freezes the picture and nothing else. | Exception vector, record, crash screen, then a deliberate fault image to test it. |
+| 3.3 | **DX: run over USB.** The resident JimOS takes an image over USB into SDRAM, checks it, and jumps to it. Nothing is written to NAND, and power-cycling brings back the installed JimOS. | S5 | TE-BOOT's LDR format and our loader are known (E6, E14). The image format is ours. | Needs the S5 change below. Then: receive, check CRC and the image header, quiesce USB and DMA, jump. Also op1emu support, so that `jimos run --emu` works the same. |
+| 3.4 | **Keys and encoders** | R | MCP23017 expanders at 0x20–0x27 *verified (emulator)*. PG0 is the key interrupt, and TE-BOOT's handler reads 0x22 register 0x12 *verified (static analysis, E33)*. | Raw expander reads in the log while the owner presses every key and turns every encoder, to build the key map. Then the driver: interrupt, debounce, quadrature decoding, and a key event queue. |
+| 3.5 | **DX: input injection and screenshots.** `jimos press shift+T1`, `jimos turn blue +5`, `jimos screenshot out.png`, so on-device tests can be scripted and docs illustrated. | S5 (injection writes events into the running OS) | The frame buffer is in SDRAM (E35). | It rides on the same vendor channel as 3.3. |
+| 3.6 | **Sound out** | W (codec under S4's data-sheet exception; amplifier replays E3) | The codec is SSM2603-compatible at 0x1A, and its MCLK is unknown (audio-codec.md). | Measure MCLK with the outputs off. Then the SPORT0 DMA audio interrupt with the sub engine, headphones at −24 dB. Then the speaker amplifier with TE's values. |
+| 3.7 | **Audio interrupt and main loop** | none | Designed in system-budget.md: audio IRQ, frame timer, main loop, lock-free queues. | Build in the simulator with the runner, then on the device with 3.6. |
+| 3.8 | **DX: live meters.** A CPU meter per module, audio deadline misses, and memory use, overlaid on screen (a debug key combination) and in `jimos top`. | none | The cycle counter works (E11). | Count cycles around each module's callback in the audio interrupt. |
+| 3.9 | **Volume knob** | R | *unknown*: either a potentiometer in the analogue path or an input the firmware reads. | Watch the logged expander and GPIO reads while turning it. |
+| 3.10 | **Battery level** | R | An LTC2941 battery gas gauge, according to op1hacks' hardware notes *inferred*; its address isn't on our bus map yet. TE's strings include a battery debug line (`chg: %i vbus: %i`). | Find the gauge's address and reads (TE-BOOT, the stock app, the data sheet). Log the charge with USB in and out. |
+| 3.11 | **Charging** | R at first | The power manager is an LTC3576 at 0x09 *inferred*. Chargers of this kind usually charge on their own with no firmware help; to check against the data sheet. TE-BOOT writes only register 0x02. | Measure before writing code: with JimOS running and USB in, does the gauge's charge go up? If yes, M3 only needs to show it. If no, replay the stock firmware's writes under S4. |
+| 3.12 | **Power switch and shutdown** | R, then W | With USB in, the switch doesn't turn JimOS off (E33). The cause is unknown, but TE-BOOT does turn off, so it does something JimOS doesn't. | Trace what TE-BOOT reads or writes when the switch moves (op1emu, idle loop and interrupts, port H too). Also a low-battery cut-off and a clean stop (audio muted first). |
+| 3.13 | **Display pipeline** | none | The CPU draws into one frame (E35). system-budget.md recommends L1 tiles and dirty rectangles. | A frame timer and dirty tiles. Protect the OLED by dimming or blanking after inactivity. |
+| 3.14 | **DX: desktop JimOS.** The whole OS on the Mac, in a window: the screen at 2x, the keyboard and mouse as OP-1 keys and encoders, audio out, and modules as shared libraries reloaded when rebuilt. Most module work never needs the unit. | none | Everything below `platform/` is already portable and bit-exact (E4). | A `platform/desktop` built on SDL, sharing the core with the device. Grows with every item above. |
+| 3.15 | **Sound in** | W (codec, S4) | The mic and line in come through the codec ADC. FM radio is a separate chip *unknown*. | After 3.6: ADC on, levels on screen. |
+| 3.16 | **Accelerometer** | R | 0x53, ADXL345-style *documented (op1emu)*. | Read and report it. |
+
+## The S5 change that 3.3 and 3.5 need
+
+This is proposed and not yet in SAFETY.md. It needs the owner's approval, and
+then gets its own commit.
+
+> Besides the restart request, `tools/jimos` may send a running JimOS image
+> developer commands over USB: an image to run from RAM, a module to load into
+> RAM, and input events. The receiving code is part of the installed image.
+>
+> - It writes only SDRAM and L1 (through memory DMA).
+> - It never writes NAND, OTP, or an I²C register.
+> - The I²C allowlist and the S8 panel rules are compiled into every image as
+>   today, and `scripts/check.sh` checks images sent this way like installed
+>   ones.
+> - An image run from RAM must pass the gate's boot and panel checks in op1emu
+>   (no install, so no NAND check). It is gone at the next power-on.
+
+The risk is the same as installing an image, because a RAM image runs the same
+code, and it is lower in one way: nothing persists, so power-cycling recovers.
 
 ## Not in M3
 
-- **Storage.** A user filesystem on NAND, USB disk mode, saving patches and
-  recordings. NAND is SAFETY.md's most guarded area. It needs its own plan,
-  its own safety review and the owner's approval before any code is written.
-  Until then, everything lives in RAM, and patches can come over USB.
+- **Storage.** A user filesystem on NAND, USB disk mode, the mods folder,
+  saving patches and recordings. NAND is SAFETY.md's most guarded area (S3),
+  so it is its own milestone with its own safety review and the owner's
+  approval. Until then, modules arrive over USB into RAM, or are bundled into
+  the firmware package (m4-modules.md).
 - **USB MIDI and USB audio.** These come after the module platform. The
-  endpoint-0 device stays the diagnostic channel.
+  diagnostic channel stays.
 - **Variant A and the 400x200 panel.** They need owners of those units.
 
 ## Exit criteria
@@ -57,6 +111,8 @@ it starts.
   four parameters.
 - The screen shows the battery level and whether it is charging.
 - The power switch turns the unit off, with or without USB.
-- A crash shows a crash screen instead of a frozen picture.
+- A crash shows a crash screen, and `jimos crash` explains it.
+- `jimos run` puts a new build on the unit in under 10 seconds with no hands
+  on it, and `jimos log` streams its log.
 - Every item is logged in docs/experiments, and `scripts/check.sh --device`
   passes.

@@ -80,4 +80,4 @@ Teenage Engineering code or assets.
 
 ## License
 
-To be decided before the first public release.
+[MIT](LICENSE). Modules may use any license their authors choose.
