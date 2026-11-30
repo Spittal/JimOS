@@ -3,6 +3,9 @@
 #
 #   scripts/emu-gate.sh [--confirmed A] <package.op1>      (made by tools/mkpkg.py build)
 #
+# --confirmed S: built for an owner-confirmed Samsung-panel unit: checked on the
+# Samsung panel (the codec answering as a BF524C's), and on the default panel and
+# variant A, where the codec answers 0: it must send nothing to the panel.
 # --confirmed A: the image is built for a unit whose owner confirmed panel
 # variant A (jim_op1_panel_init's `confirmed`, SAFETY.md S8). It is checked on
 # A with TE-BOOT's probe answers, on A with probe answers that read as nothing
@@ -36,8 +39,8 @@ MKYAFFS2="$ROOT/.cache/yaffs2utils/mkyaffs2"
 REF="$ROOT/local/emu-runs/pins-teboot"
 CONFIRMED=""
 if [[ "${1:-}" == "--confirmed" ]]; then CONFIRMED="$2"; shift 2; fi
-[[ $# -eq 1 && ( -z "$CONFIRMED" || "$CONFIRMED" == A ) ]] || {
-  echo "usage: scripts/emu-gate.sh [--confirmed A] <package.op1>" >&2; exit 2; }
+[[ $# -eq 1 && ( -z "$CONFIRMED" || "$CONFIRMED" == A || "$CONFIRMED" == S ) ]] || {
+  echo "usage: scripts/emu-gate.sh [--confirmed A|S] <package.op1>" >&2; exit 2; }
 PKG="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 
 [[ -x "$EMU" ]] || { echo "emulator missing: run scripts/bootstrap-emulator.sh" >&2; exit 1; }
@@ -83,29 +86,36 @@ python3 -I "$ROOT/tools/emu_gate.py" nand "$RUN/nand-before.img" "$RUN/nand-afte
 checks+=(nand=ok)
 
 # 5. The boot ROM boots it, once per panel variant (for a confirmed-A image: A, A unread, B).
-runs=("" a b c2)
-[[ -n "$CONFIRMED" ]] && runs=(a a-unread b)
+runs=("" a b c2 samsung)
+[[ "$CONFIRMED" == A ]] && runs=(a a-unread b)
+[[ "$CONFIRMED" == S ]] && runs=(samsung none-default none-a)
 for run in "${runs[@]}"; do
-  variant="${run%-unread}" answer=""
+  variant="${run%-unread}" answer="" expect=""
   [[ "$run" == *-unread ]] && answer="0 0 0 0 0"
+  [[ "$run" == none-* ]] && variant="${run#none-}" expect=none
+  [[ "$variant" == default ]] && variant=""
   name="${run:-default}" dir="$RUN/boot-${run:-default}"
   panel_reference "$REF${variant:+-$variant}" "$variant"
   mkdir -p "$dir/gui"
   ln -s "$ROOT/.cache/op1emu/gui/ui.json" "$dir/gui/ui.json"
-  if [[ "$variant" == a ]]; then
+  if [[ -z "$expect" && ( "$variant" == a || "$variant" == samsung ) ]]; then
     printf 'wait-frames 1 60000\nwait 1000\nscreenshot screen.ppm\nquit\n' > "$dir/script.txt"
   else
     printf 'wait 6000\nquit\n' > "$dir/script.txt"
   fi
-  (cd "$dir" && OP1EMU_OTP_FAKE_KEY=1 OP1EMU_PANEL="$variant" OP1EMU_PANEL_ANSWER="$answer" \
+  (cd "$dir" && env $(panel_env "$variant") OP1EMU_OTP_FAKE_KEY=1 OP1EMU_PANEL_ANSWER="$answer" \
     OP1EMU_PIN_TRACE=pins.trace OP1EMU_TWI_TRACE=twi.trace \
     OP1EMU_MMR_TRACE=mmr.trace \
     "$EMU" "$RUN/nand-after.img" --nand-snapshot --headless --deterministic --input-script script.txt \
     > run.log 2>&1) || true
   echo -n "boot, panel $name: "
-  panel_verify "$variant" "$REF${variant:+-$variant}" "$dir" || fail "panel $name"
+  if [[ "$expect" == none ]]; then
+    python3 -I "$ROOT/tools/panel_script.py" none "$dir/pins.trace" "$dir/twi.trace" || fail "panel $name"
+  else
+    panel_verify "$variant" "$REF${variant:+-$variant}" "$dir" || fail "panel $name"
+  fi
   checks+=("panel-$name=ok")
-  if [[ "$variant" == a ]]; then
+  if [[ -z "$expect" && ( "$variant" == a || "$variant" == samsung ) ]]; then
     [[ -s "$dir/screen.ppm" ]] || fail "panel $name: no complete frame"
     command -v sips >/dev/null && sips -s format png "$dir/screen.ppm" --out "$dir/screen.png" >/dev/null
     checks+=("frame-$name=ok")

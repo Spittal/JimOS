@@ -9,7 +9,8 @@
 #    TWI traces (patches/op1emu 0001, 0005), in local/emu-runs/pins-teboot[-v]/.
 # 2. The image booted the real way (scripts/emu-e6.sh --boot-rom: ADI's boot ROM,
 #    TE-BOOT's INIT, the image from NAND block 4) with the same traces.
-# 3. Variant A, the one the driver identifies and plays: tools/panel_script.py
+# 3. Variant A and the Samsung panel (the codec answering as a BF524C's, op1emu 0012), the
+#    ones the driver identifies and plays: tools/panel_script.py
 #    compare, TE-BOOT's traffic exactly, then only its per-frame command. The
 #    others (the default panel has no positive test yet, E19; B and C2 have no
 #    script): prefix, stopped where TE-BOOT's paths part, no frame.
@@ -33,8 +34,8 @@ image_run() {
   local pins result run
   pins="$(mktemp -t jimos-pins)"
   mmr="$(mktemp -t jimos-mmr)"
-  result="$(OP1EMU_PANEL="$1" OP1EMU_PIN_TRACE="$pins" OP1EMU_MMR_TRACE="$mmr" "$ROOT/scripts/emu-e6.sh" --boot-rom \
-    "$IMAGE" | tail -1)"
+  result="$(env $(panel_env "$1") OP1EMU_PIN_TRACE="$pins" OP1EMU_MMR_TRACE="$mmr" "$ROOT/scripts/emu-e6.sh" \
+    --boot-rom "$IMAGE" | tail -1)"
   run="$ROOT/${result#results: }"
   mv "$pins" "$run/pins.trace"
   mv "$mmr" "$run/mmr.trace"
@@ -42,7 +43,7 @@ image_run() {
 }
 
 status=0
-for variant in "" a b c2; do
+for variant in "" a b c2 samsung; do
   ref="$REF${variant:+-$variant}"
   panel_reference "$ref" "$variant"
   RUN="$(image_run "$variant")"

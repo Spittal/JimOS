@@ -4,13 +4,15 @@
 usage:
   panel_script.py generate <pins.trace> <twi.trace> <tag> [variant]
                                                            print one script of panel_sequence.def
-                                                           (variant: DEFAULT, A, B or C2)
+                                                           (variant: DEFAULT, A, B or C2; SAMSUNG from
+                                                           a trace with the codec answering, E25)
   panel_script.py decode <pins.trace> [twi.trace]          print the panel's bus transactions and
                                                            the panel's I2C writes, one a line
   panel_script.py compare <reference pins> <reference twi> <pins> <twi>
                                                            exit 0 if the second pair put the same
                                                            steps on the buses, in the same order,
                                                            never sooner after the step before
+  panel_script.py none <pins> <twi>                       exit 0 if nothing was sent to the panel
   panel_script.py display <reference mmr.trace> <mmr.trace>
                                                            exit 0 if the second wrote the same timer,
                                                            PPI and DMA configuration values as the
@@ -120,6 +122,13 @@ STARTUP_TWI = [
 ]
 
 
+# The same start-up on a Samsung-panel board (INIT reads the codec too; E25): expander 0x20 set up differently.
+STARTUP_TWI_SAMSUNG = [
+    (0x20, 0x0A, 0x20), (0x20, 0x0C, 0x03), (0x20, 0x0D, 0x00), (0x20, 0x14, 0x00), (0x20, 0x15, 0x08),
+    (0x20, 0x00, 0xCF), (0x20, 0x01, 0xD0), (0x20, 0x04, 0xCB), (0x20, 0x05, 0x00),
+] + STARTUP_TWI[9:]
+
+
 def load_twi(path: str) -> list[tuple[int, int, int, int]]:
     """Completed two-byte I2C writes as (guest cycle, device, register, value), after the start-up."""
     out = []
@@ -135,9 +144,32 @@ def load_twi(path: str) -> list[tuple[int, int, int, int]]:
             if cur and len(cur[2]) == 2:
                 out.append((cur[0] * 400 // 1000, cur[1], cur[2][0], cur[2][1]))
             cur = None
-    if [e[1:] for e in out[:len(STARTUP_TWI)]] == STARTUP_TWI:
-        out = out[len(STARTUP_TWI):]
+    for startup in (STARTUP_TWI, STARTUP_TWI_SAMSUNG):
+        if [e[1:] for e in out[:len(startup)]] == startup:
+            return out[len(startup):]
     return out
+
+
+SPI_TDBR = 0xFFC0050C
+
+
+def mmr_path(pins: str) -> str | None:
+    """The register trace beside a pin trace (op1emu patch 0010), if there is one."""
+    import os
+    path = os.path.join(os.path.dirname(pins), "mmr.trace")
+    return path if os.path.exists(path) else None
+
+
+def load_spi(mmr: str | None) -> list[tuple[int, tuple[int, ...]]]:
+    """SPI packets, three bytes each, as (guest cycle of the first byte, bytes): SPI_TDBR stores in the trace."""
+    if not mmr:
+        return []
+    stores = []
+    for line in open(mmr):
+        t, w, a, v = line.split()
+        if int(a, 16) == SPI_TDBR:
+            stores.append((int(t), int(v, 16) & 0xFF))
+    return [(stores[i][0], tuple(b for _, b in stores[i:i + 3])) for i in range(0, len(stores) - len(stores) % 3, 3)]
 
 
 def ppi_switch(rows) -> int | None:
@@ -154,6 +186,7 @@ def timeline(pins: str, twi: str | None) -> list[tuple[int, int, str]]:
         events += [(t, t, f"TWI {d:02X} {r:02X} {v:02X}") for t, d, r, v in load_twi(twi)]
     events += [(t, t, f"PH LOW {v:04X}") for t, op, a, v in load(pins)
                if op == "W" and a == PORTHIO_CLEAR and v & 0x0200]  # PH9 low (TE-BOOT's start-up never clears it)
+    events += [(t, t, "SPI " + " ".join(f"{b:02X}" for b in packet)) for t, packet in load_spi(mmr_path(pins))]
     return sorted(events)
 
 
@@ -161,8 +194,8 @@ def setup_and_frames(pins: str, twi: str | None):
     """The timeline split at the switch to the PPI: the set-up, and the per-frame steps after it."""
     events = timeline(pins, twi)
     switch = ppi_switch(load(pins))
-    if switch is None:
-        return events, []
+    if switch is None or any(e[2].startswith("SPI ") for e in events):
+        return events, []  # the Samsung path: its SPI packets go on after the video starts; no per-frame steps
     return [e for e in events if e[0] < switch], [e for e in events if e[0] >= switch]
 
 
@@ -236,7 +269,7 @@ def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     return 1 if problems else 0
 
 
-VARIANTS = ("DEFAULT", "A", "B", "C2")
+VARIANTS = ("DEFAULT", "A", "B", "C2", "SAMSUNG")
 
 
 def runs(words: list[int]) -> list[tuple[int, int]]:
@@ -379,6 +412,56 @@ def display(ref_mmr: str, mmr: str) -> int:
     return 0 if ok else 1
 
 
+# Register stores that mark the Samsung path's composite steps (E25): (first store, last store) of each.
+SAMSUNG_MARKS = {
+    "RGB_TIMERS": ((0xFFC00684, 0x0080), (0xFFC01000, 0xB81E)),  # timer 7 stopped .. the PPI configured
+    "SPI_PINS": ((0xFFC00500, 0x0400), (0xFFC00500, 0x1008)),    # SPI off .. its mode set
+    "RGB_START": ((0xFFC00C08, 0x74B4), (0xFFC01000, 0x381F)),   # the DMA loop .. the PPI enabled
+}
+
+
+def generate_samsung(path: str, twi_path: str, tag: str) -> None:
+    """The SAMSUNG script from a TE-BOOT trace with the codec answering (op1emu 0012): I2C writes after the
+    start-up, PH9 low, the composite steps, the SPI packets, and the pauses between them."""
+    mmr = mmr_path(path)
+    if not mmr:
+        sys.exit("no mmr.trace beside the pin trace (op1emu patch 0010)")
+    events: list[tuple[int, int, str]] = []
+    for t, dev, reg, val in load_twi(twi_path):
+        events.append((t, t, f'JIM_PANEL_TWI(0x{dev:02X}, 0x{reg:02X}, 0x{val:02X}, "{tag} twi {t}")'))
+    for t, op, a, v in load(path):
+        if op == "W" and a == PORTHIO_CLEAR and v & 0x0200 and t >= PORTH_FROM:
+            events.append((t, t, f'JIM_PANEL_PORTH_LOW(0x0200, "{tag} porth {t}")'))
+    for t, packet in load_spi(mmr):
+        b = ", ".join(f"0x{x:02X}" for x in packet)
+        events.append((t, t, f'JIM_PANEL_SPI({b}, "{tag} spi {t}")'))
+    stores = [(int(l.split()[0]), int(l.split()[2], 16), int(l.split()[3], 16)) for l in open(mmr)]
+    for name, (first, last) in SAMSUNG_MARKS.items():
+        start = next((t for t, a, v in stores if (a, v) == first), None)
+        end = next((t for t, a, v in stores if (a, v) == last and start is not None and t >= start), None)
+        if start is None or end is None:
+            sys.exit(f"{name}: its stores are not in the trace")
+        events.append((start, end, f'JIM_PANEL_{name}("{tag} {name.lower()} {start}")'))
+    events.sort()
+    lines = [f'JIM_PANEL_SCRIPT(SAMSUNG, "{tag} script")']
+    prev_end = None
+    for start, end, step in events:
+        if prev_end is not None and start - prev_end >= PAUSE_MIN:
+            lines.append(f'JIM_PANEL_WAIT_MS({-(-(start - prev_end) // CYCLES_PER_MS)}, "{tag} pause {start}")')
+        lines.append(step)
+        prev_end = end
+    print("\n".join(lines))
+
+
+def none(pins: str, twi: str) -> int:
+    """Exit 0 if the run put nothing on the panel: no bus step, I2C write after the start-up, SPI packet or
+    hand-over to the PPI (an owner-confirmed image on a board whose codec says otherwise, SAFETY.md S8)."""
+    got = timeline(pins, twi)
+    ok = not got and ppi_switch(load(pins)) is None
+    print(f"panel: {len(got)} steps{'' if ok else ', expected none'}" + ("" if ok else f": {got[0][2][:60]!r}..."))
+    return 0 if ok else 1
+
+
 def prefix(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     ref, got = [e[2] for e in timeline(ref_pins, ref_twi)], [e[2] for e in timeline(pins, twi)]
     ok = 0 < len(got) < len(ref) and ref[:len(got)] == got
@@ -391,6 +474,9 @@ def prefix(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 6 and argv[1] == "generate" and argv[5] == "SAMSUNG":
+        generate_samsung(*argv[2:5])
+        return 0
     if len(argv) in (5, 6) and argv[1] == "generate":
         generate(*argv[2:])
         return 0
@@ -399,6 +485,8 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) == 6 and argv[1] == "compare":
         return compare(*argv[2:6])
+    if len(argv) == 4 and argv[1] == "none":
+        return none(argv[2], argv[3])
     if len(argv) == 4 and argv[1] == "display":
         return display(argv[2], argv[3])
     if len(argv) == 6 and argv[1] == "prefix":
