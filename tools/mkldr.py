@@ -25,7 +25,10 @@ import sys
 
 DMACODE_16BIT = 0x6  # what the stock images use (16-bit DMA from 16-bit memory)
 FLAG_FILL = 0x0100
+FLAG_CALLBACK = 0x0400
+FLAG_INIT = 0x0800
 FLAG_IGNORE = 0x1000
+FLAG_INDIRECT = 0x2000
 FLAG_FIRST = 0x4000
 FLAG_FINAL = 0x8000
 FLAG_NAMES = {0x0010: "safe", 0x0020: "aux", 0x0100: "fill", 0x0200: "quickboot", 0x0400: "callback",

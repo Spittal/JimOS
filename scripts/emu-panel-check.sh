@@ -27,18 +27,7 @@ IMAGE="${1:-$ROOT/build/bfin-sim/platform/op1/jimos-emu-hello.ldr}"
 [[ -x "$EMU" ]] || { echo "emulator missing: run scripts/bootstrap-emulator.sh" >&2; exit 1; }
 [[ -f "$TEBOOT" ]] || { echo "stock firmware missing: run tools/stock_fw.py extract" >&2; exit 1; }
 
-# reference <dir> <variant>: TE-BOOT to its menu (or as far as it gets), traced, once.
-reference() {
-  local dir="$1" variant="$2"
-  [[ -s "$dir/pins.trace" && -s "$dir/twi.trace" ]] && return
-  echo "reference: TE-BOOT, panel ${variant:-default}, traced"
-  rm -rf "$dir"
-  mkdir -p "$dir/gui"
-  ln -s "$ROOT/.cache/op1emu/gui/ui.json" "$dir/gui/ui.json"
-  printf 'wait-frames 1 300000\nwait 8000\nscreenshot menu.ppm\nquit\n' > "$dir/script.txt"
-  (cd "$dir" && OP1EMU_PANEL="$variant" OP1EMU_PIN_TRACE=pins.trace OP1EMU_TWI_TRACE=twi.trace "$EMU" erased.nand \
-    "$TEBOOT" --te-boot --nand-snapshot --headless --deterministic --input-script script.txt > run.log 2>&1) || true
-}
+source "$ROOT/scripts/emu-panel-lib.sh"
 
 # image_run <variant>: the image booted the real way, traced; prints the run directory.
 image_run() {
@@ -51,17 +40,11 @@ image_run() {
 }
 
 status=0
-reference "$REF" ""
-RUN="$(image_run "")"
-echo "panel default, image run: ${RUN#"$ROOT"/}"
-python3 -I "$ROOT/tools/panel_script.py" compare "$REF/pins.trace" "$REF/twi.trace" "$RUN/pins.trace" "$RUN/twi.trace" || status=1
-for variant in a b c2; do
-  reference "$REF-$variant" "$variant"
+for variant in "" a b c2; do
+  ref="$REF${variant:+-$variant}"
+  panel_reference "$ref" "$variant"
   RUN="$(image_run "$variant")"
-  echo "panel $variant, image run: ${RUN#"$ROOT"/}"
-  check=prefix
-  [[ "$variant" == a ]] && check=compare
-  python3 -I "$ROOT/tools/panel_script.py" "$check" "$REF-$variant/pins.trace" "$REF-$variant/twi.trace" \
-    "$RUN/pins.trace" "$RUN/twi.trace" || status=1
+  echo "panel ${variant:-default}, image run: ${RUN#"$ROOT"/}"
+  panel_verify "$variant" "$ref" "$RUN" || status=1
 done
 exit $status
