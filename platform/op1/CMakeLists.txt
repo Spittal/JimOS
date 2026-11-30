@@ -32,3 +32,6 @@ jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)
 # jimos-diag-slow (E28): the same in slow motion, 8 s more at every pause: which step changes the screen?
 jim_op1_image(jimos-diag-slow SOURCES src/diag_panel.c)
 target_compile_definitions(jimos-diag-slow PRIVATE JIM_DIAG_SLOW_MS=8000)
+# jimos-diag-codec (E29): the codec's answer, told by when the panel lights (10 s, 30 s, or never).
+jim_op1_image(jimos-diag-codec SOURCES src/diag_panel.c)
+target_compile_definitions(jimos-diag-codec PRIVATE JIM_DIAG_CODEC_SIGNAL=1)

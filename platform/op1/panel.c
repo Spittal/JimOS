@@ -139,6 +139,14 @@ void jim_op1_panel_slow_motion(uint32_t ms)
     extra_pause_ms = ms;
 }
 
+/* jim_op1_panel_codec_signal: a pause after the codec read whose length tells how the read went. */
+static int codec_signal;
+
+void jim_op1_panel_codec_signal(int on)
+{
+    codec_signal = on;
+}
+
 /* The played script's FRAME_CMD word, if it has one: sent before each frame. */
 static uint16_t frame_cmd;
 static int has_frame_cmd;
@@ -464,6 +472,10 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const 
         result->by_owner = read != JIM_TWI_OK;
         if (!frame) {
             return 1;
+        }
+        /* Codec signal (diagnostics): the panel lights 10 s later if the codec answered, 30 s if not. */
+        for (uint32_t ms = 0; ms < (codec_signal ? (read == JIM_TWI_OK ? 10000u : 30000u) : 0u); ms++) {
+            jim_op1_wait_cycles(JIM_OP1_CYCLES_PER_MS);
         }
     } else if (confirmed == VARIANT_SAMSUNG) {
         result->variant = '?'; /* the codec says this is not a Samsung-panel board: the owner's word is wrong */

@@ -52,6 +52,14 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const 
 void jim_op1_panel_slow_motion(uint32_t ms);
 
 /*
+ * Codec signal, for diagnostics: when the Samsung script is chosen, pause
+ * first 10 s if the codec read answered (nonzero), 30 s if it failed (the
+ * owner's word chose the script). A codec that answers 0 stops the script, so
+ * the panel never lights. The time the panel lights shows which happened.
+ */
+void jim_op1_panel_codec_signal(int on);
+
+/*
  * While the Samsung panel's video streams: clears the DMA's frame-done status,
  * as TE-BOOT's interrupt handler does after each frame (its only work there).
  * Call it often (at least once a frame, about 24 ms).

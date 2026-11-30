@@ -32,7 +32,8 @@ Results that change a decision link to the ADR or plan they affected.
 | E25 | Does TE-BOOT take the Samsung path in op1emu when the codec answers as a real one? | Yes. With the codec answering 0x97 and an SPI controller modelled, TE-BOOT sends its 84 SPI bytes and streams RGB video exactly as the stock firmware does on the unit (E23), and its menu shows, with a "shift + 4. Flip Display" line the other panels' menus lack |
 | E26 | Can JimOS follow TE-BOOT's Samsung path exactly? | In op1emu, yes: the hello image and the panel diagnostic play 156 steps (I²C writes, PH9, 28 SPI packets) and 27 timer, PPI and DMA values, all the same as TE-BOOT's, and show on the emulated Samsung panel. The codec read chooses the path, as TE-BOOT's does. The test unit's menu cannot tell A from Samsung (a factory-tested unit gets a shorter menu); the panel is Samsung by E23 |
 | E27 | Does JimOS run on the unit at all? | Yes: with a 20 s (8-billion-cycle) wait first, the screen stayed black 54 s, then went white for about 5 s, then black. The white is JimOS's panel power-up; the boot clock is about 150 MHz. The black comes about 5 s after a script that ends in 0.32 s |
-| E28 | Which step lights the panel, and which darkens it? | Pending: `SLOWDG.OP1` plays the Samsung script in slow motion; both diagnostics now also set port H's multiplexer and clear the video DMA's frame-done status, as TE-BOOT does |
+| E28 | Which step lights the panel, and which darkens it? | Expander 0x20 output latch B = 0x28 (bit 5) lights it white; about 6 s later it goes dark by itself, whatever the script is doing. The SPI set-up and display-on change nothing visible. Port H's multiplexer and the frame-done status, now as TE-BOOT's, changed nothing |
+| E29 | What does the unit's codec answer? | Pending: `CODECDG.OP1` lights the panel 10 s (answered), 30 s (read failed) or never (answered 0) after the start |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1734,4 +1735,46 @@ start (about 1 s after power-on):
 `--confirmed S` (the slow one with `JIM_GATE_RUN_MS=90000`): Samsung 157
 steps and 27 display values the same as TE-BOOT's; boards whose codec answers
 0, no panel traffic.
+
+**E28 result (2026-11-29, stopwatch).** Black 0:00-0:56, white 0:56-1:02,
+black to 1:45.
+
+- **What lights it.** At 56.3 s the script sets expander 0x20 register 0x15
+  (MCP23017 output latch B) to 0x28: bit 5 comes on (bit 3 was already on
+  from 32 s). That is the step that turns the panel white, in this run and in
+  every earlier one (E27: 0.27 s after the hold, matching its 54 s).
+- **What darkens it.** About 6 s after that, every time (E27: 6 s; E19-E22:
+  "3-5 s", counted). Nothing in the script happens then: display-on (R05)
+  comes at 64.3 s, after the black. A fixed time after the panel lights,
+  independent of the script, points at the hardware: the panel or its supply
+  shutting down (for instance an over-current or fault timer while the
+  panel, not set up, shows full white).
+- **What never shows.** The SPI set-up at 40 s came before the white, and
+  the white showed no sign of it. The video started at 48 s. Neither the
+  port H multiplexer nor clearing the frame-done status changed anything.
+  The SPI packets themselves completed: each waits for the controller's
+  receive flag with a 1 ms timeout, and a timeout stops the script, which
+  would have stopped it before the white.
+
+## E29: What does the unit's codec answer? (2026-11-29, pending the hardware run)
+
+**Why.** Every run since E26 played the SAMSUNG script with the owner's
+confirmation, which also plays it when the codec read fails. TE-BOOT chooses
+the Samsung path only when the codec answers nonzero. E23 shows the stock
+firmware driving RGB video, but a parallel-bus panel can also be put in an
+RGB mode, so E23 alone does not prove the board is the Samsung one. Nothing
+yet shows what this unit's codec answers.
+
+**The image.** `jimos-diag-codec`: `PANELDG.OP1` with
+`jim_op1_panel_codec_signal`: after the codec read, when the SAMSUNG script
+is chosen, it pauses 10 s if the read answered nonzero and 30 s if the read
+failed. A codec answering 0 stops the script (`--confirmed S`, S8), so the
+panel never lights. In op1emu (codec answering 0x9797) the white step comes
+10.3 s after the read; gated `--confirmed S` with `JIM_GATE_RUN_MS=40000`.
+
+| The panel lights at | The codec |
+|---|---|
+| about 10 s | answered nonzero: TE-BOOT's Samsung board |
+| about 30 s | did not answer (the read failed) |
+| never | answered 0: TE-BOOT's parallel-bus family |
 

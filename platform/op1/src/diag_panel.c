@@ -21,7 +21,10 @@
  *
  * jimos-diag-slow (E28) is the same image built with JIM_DIAG_SLOW_MS: every
  * pause of the script is that much longer (jim_op1_panel_slow_motion), so
- * the owner can time which step changes the screen.
+ * the owner can time which step changes the screen. jimos-diag-codec (E29)
+ * is built with JIM_DIAG_CODEC_SIGNAL: the panel lights 10 s after the start
+ * if the codec answered nonzero, 30 s if the read failed, never if it
+ * answered 0 (jim_op1_panel_codec_signal).
  */
 #include <stdint.h>
 
@@ -30,6 +33,9 @@
 #include "jim/platform/op1_panel.h"
 #include "screen_text.h"
 
+#ifndef JIM_DIAG_CODEC_SIGNAL
+#define JIM_DIAG_CODEC_SIGNAL 0
+#endif
 #ifndef JIM_DIAG_SLOW_MS
 #define JIM_DIAG_SLOW_MS 0
 #endif
@@ -75,6 +81,7 @@ int main(void)
     const jim_canvas c = { frame, jim_op1_display_screen('S') };
     draw(&c, &panel, &clocks, 0);
     jim_op1_panel_slow_motion(JIM_DIAG_SLOW_MS);
+    jim_op1_panel_codec_signal(JIM_DIAG_CODEC_SIGNAL);
     if (jim_op1_panel_init(&panel, 'S', frame) != 0) {
         return 2; /* stopped: what the frame shows is all there is (SAFETY.md S8) */
     }
