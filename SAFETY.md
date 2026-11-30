@@ -136,6 +136,13 @@ Every image meant for hardware first boots through the real TE-BOOT in op1emu.
   hardware, and only after the first-flash checklist (S7).
 - No tool in this repository writes to a device. Copying a released package to
   TE-BOOT's upload disk is done by hand.
+- **One exception: the restart request** (the owner's decision, 2026-11-30,
+  E34). `tools/op1_usb.py --reboot` sends a running JimOS image one USB
+  vendor request with no data (host to device, request 2, value 0x7E57),
+  which the image answers by restarting the processor through its watchdog,
+  so the owner can reach TE-BOOT (COM held) while USB powers the unit and
+  the power switch does not turn it off (E33). It writes nothing the device
+  stores and carries no data; only images that handle it act on it.
 - **Enforced by:** `tools/mkpkg.py`, `scripts/emu-gate.sh`, `tools/emu_gate.py`;
   review. `tools/check_safety.py` rejects code that addresses device volumes
   (`/Volumes/`) outside `tools/device/`.

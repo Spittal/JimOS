@@ -8,7 +8,8 @@ vision and docs/architecture.md for the structure.
 
 **[SAFETY.md](SAFETY.md).** Never write code that references OTP, the NAND
 controller, or the I²C controller outside the files the rules allow. Never
-create a tool that writes to a device or a `/Volumes/` path. Never edit
+create a tool that writes to a device or a `/Volumes/` path (the one
+exception: `tools/op1_usb.py --reboot`'s restart request, SAFETY.md S5). Never edit
 `platform/op1/twi_allowlist.def` except to add entries with real provenance
 from a trace. Never commit anything from `local/`. If a task seems to need any of
 this, stop and ask the user.
