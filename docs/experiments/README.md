@@ -42,6 +42,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E35 | JimOS drawn in the panel's window; the restart in the main image | With screen column 0 at frame line 311: left (yellow) and top (cyan) edges show; the right (magenta) one is driven but sits under the bezel; the bottom row (159) does not show. JimOS's screen: 320 x 160, the right column and bottom row not to be relied on |
 | E36 | One core behind a hardware layer: a headless simulator and the Blackfin | Yes: `jimos-sim` runs the shell from scripts against golden screens in milliseconds; the same core, as `jimos-os`, boots through TE-BOOT in op1emu and draws the same screen |
 | E37 | The log over USB | In op1emu, `./jimos log --target emu` reads jimos-os's log (text or JSON) over USB/IP; the ring's edge cases pass on both targets. Not yet on the unit |
+| E38 | Which pin is each key? | Pending the unit. `PINMAP.OP1` logs every expander pin change over USB; in op1emu taps of synth, t1 and the blue encoder land where op1emu's map says |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2175,3 +2176,50 @@ so on the unit it would only show its first screen.
 Not yet on the unit. Whether the ring survives the watchdog restart on
 hardware depends on TE-BOOT's INIT not touching that SDRAM; the boot counter
 will tell.
+
+## E38: Which pin is each key? (2026-11-30, M3.4, pending the hardware run)
+
+**Why.** Key events need the map from expander pins to the OP-1's keys and
+encoders.
+
+**Access.** SAFETY.md S4 now lets the guarded driver read a listed set of
+expander registers (`platform/op1/twi_reads.def`; the owner's approval,
+2026-11-30).
+
+**What the panel script already does.** Every panel script plays TE-BOOT's
+whole expander configuration as part of its I²C traffic (`panel_sequence.def`):
+
+- pull-ups, directions and interrupt-on-change on 0x22–0x26;
+- 0x26 port B bit 7 driven low;
+- 0x27's outputs.
+
+So every JimOS image since the first panel run has left the expanders as
+TE-BOOT leaves them, and the key scan needs no write. (An earlier version
+replayed part of that set-up again after the panel. The emulator gate
+refused it, because S8's compare sees every I²C write as panel traffic.)
+
+**The image.** `jimos-os` (`PINMAP.OP1`, sha256 `f465a370…`, gated and
+released) reads GPIOA/B (two bytes at register 0x12) of 0x20 and 0x22–0x26
+every 10 ms. It logs the first values, then every pin that changes, for
+example `keys: 0x23 A2 0`. Read it with `./jimos log`.
+
+**A map to test.** op1emu's `gui/ui.json` (MIT) models a map, read as
+expander 0x20 + bank:
+
+- encoders: quadrature on 0x22 bits 4–11, presses on 0x22 B4–B7;
+- mode keys: 0x23 A0–A7 (help, tempo, synth, drum, tape, mixer, t1, t2);
+- 0x23 B0–B4: t3, t4, lift, drop, split;
+- transport and shift: 0x25 A1–A6;
+- the 24 keyboard keys across 0x23–0x26;
+- eight keys s1–s8;
+- mic and "usb" (COM?) on 0x25 B3 and B4;
+- no pin for the volume knob.
+
+**Result in op1emu.** `tap synth`, `tap t1` and `tap enc1` logged 0x23 A2,
+0x23 A6 and 0x22 B4, as that map says. op1emu also pulses 0x22 A0 on every
+change. The gate passed on every variant (Samsung 157 steps, the same as
+TE-BOOT's).
+
+**On the unit.** Install `PINMAP.OP1`. With USB in, `./jimos log` streams
+the pins while the owner presses each key in a given order, then turns each
+encoder.

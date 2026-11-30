@@ -68,7 +68,9 @@ if (( BOOT_ROM )); then
 fi
 
 # EMU_HOLD_MS=n keeps the emulator running n ms more after the last screenshot, for a client on its
-# USB/IP port (3240), for example: tools/jimos.py log --target emu.
+# USB/IP port (3240), for example: tools/jimos.py log --target emu. EMU_INPUT="tap synth; tap t1" runs
+# op1emu headless commands (';'-separated) after the last screenshot, before the hold.
+EXTRA="$(printf '%s' "${EMU_INPUT:-}" | tr ';' '\n' | sed 's/^ *//')"
 cat > "$RUN/script.txt" <<EOF
 wait-frames 1 60000
 screenshot first.ppm
@@ -76,6 +78,7 @@ wait 5000
 screenshot t5.ppm
 wait 10000
 screenshot t15.ppm
+${EXTRA}
 ${EMU_HOLD_MS:+wait $EMU_HOLD_MS}
 quit
 EOF

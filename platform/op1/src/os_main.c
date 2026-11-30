@@ -1,14 +1,16 @@
 /*
  * jimos-os: the JimOS core (core/os) on the OP-1, behind jim/hal.h. The same
- * shell the simulator runs (tests/ui/shell.jss); no keys yet (M3.4), so it
- * shows its first screen. Serves USB: the restart request (E34) and the
- * log (vendor request 3, `jimos log`, E37).
+ * shell the simulator runs (tests/ui/shell.jss). No key events yet (M3.4):
+ * it scans the expanders' pins every 10 ms and logs each change, for the key
+ * map (E38). Serves USB: the restart request (E34) and the log (vendor
+ * request 3, `jimos log`, E37).
  * Built and gated like any image; to hardware only as a released package
  * (SAFETY.md S5).
  */
 #include <stdint.h>
 
 #include "hal_op1.h"
+#include "keys_scan.h"
 #include "jim/os.h"
 #include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_display.h"
@@ -51,6 +53,8 @@ int main(void)
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
     jim_op1_usb_start();
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
+    jim_keys_scan_init(); /* raw pins in the log, for the key map (E38) */
+    uint32_t next_scan = 0;
     uint32_t last = cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
@@ -63,6 +67,10 @@ int main(void)
         now_ms += spare / 400000u;
         spare %= 400000u;
         jim_hal_op1_set_time(now_ms);
+        if (now_ms >= next_scan) {
+            jim_keys_scan();
+            next_scan = now_ms + 10;
+        }
         jim_os_tick(now_ms);
     }
 }
