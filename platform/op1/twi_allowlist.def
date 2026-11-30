@@ -108,6 +108,10 @@ JIM_TWI_ALLOW(0x26, 0x15, 0x00, "E3")
 JIM_TWI_ALLOW(0x27, 0x00, 0xDF, "E3")
 JIM_TWI_ALLOW(0x27, 0x06, 0xC0, "E3")
 JIM_TWI_ALLOW(0x27, 0x0A, 0x00, "E3")
+/* 0x27 is an MCP23008 (8-bit): 0x00 IODIR, 0x06 GPPU, 0x0A OLAT. Its one output, GP5, is held low by TE-BOOT and
+ * driven high by the stock application at every start, just before it sets up audio (static reading of its code,
+ * E44; SAFETY.md S4, the owner's approval, 2026-11-30): likely the codec's reset, clock or audio power. */
+JIM_TWI_ALLOW(0x27, 0x0A, 0x20, "E44")
 
 /* 0x1A: the BF52xC's embedded audio codec (data sheet, Software Control
  * Interface: 0011010 with CSB low; op1emu also places a device at 0x1A).
@@ -124,6 +128,7 @@ JIM_TWI_ALLOW(0x1A, 0x08, 0x12, "DS BF52xC Rev.A p18 R4 DAC to outputs, bypass o
 JIM_TWI_ALLOW(0x1A, 0x0A, 0x08, "DS BF52xC Rev.A p19 R5 DAC muted")
 JIM_TWI_ALLOW(0x1A, 0x0A, 0x00, "DS BF52xC Rev.A p19 R5 DAC unmuted")
 JIM_TWI_ALLOW(0x1A, 0x0E, 0x4A, "DS BF52xC Rev.A p20 R7 codec master, 24-bit, I2S")
+JIM_TWI_ALLOW(0x1A, 0x0E, 0x4E, "DS BF52xC Rev.A p20 R7 codec master, 32-bit, I2S (the stock application's value, E44)")
 JIM_TWI_ALLOW(0x1A, 0x10, 0x20, "DS BF52xC Rev.A p9,20 R8 44.1 kHz from 11.2896 MHz (normal, 256 fs)")
 JIM_TWI_ALLOW(0x1A, 0x10, 0x22, "DS BF52xC Rev.A p9,20 R8 44.1 kHz from 16.9344 MHz (normal, 384 fs)")
 JIM_TWI_ALLOW(0x1A, 0x10, 0x23, "DS BF52xC Rev.A p10,20 R8 44.118 kHz from 12 MHz (USB, 272 fs)")

@@ -101,6 +101,12 @@ I/O expander outputs can switch power rails. A wrong value can damage hardware.
 - That driver may only write `(device, register, value)` triples listed in
   [`platform/op1/twi_allowlist.def`](platform/op1/twi_allowlist.def). Every entry
   carries its provenance: the exact observation that TE's own firmware wrote it.
+  Observation is normally a trace of TE's firmware running. One entry instead
+  cites a static reading of the stock application's code, by the owner's
+  approval of 2026-11-30: `0x27 0x0A 0x20`, expander 0x27's single output GP5
+  driven high. The stock application does this at every start, just before
+  its audio set-up, and TE-BOOT holds the pin low (E44). A further entry of
+  this kind needs the owner's approval too, documented in the experiment log.
 - Any write not in the list is refused at runtime and logged.
 - The driver reads only what [`platform/op1/twi_reads.def`](platform/op1/twi_reads.def)
   lists, as `(device, register, bytes)`. A read sends the register address
