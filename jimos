@@ -1,0 +1,3 @@
+#!/bin/sh
+# jimos: the JimOS developer command (tools/jimos.py). On Windows: python tools\jimos.py ...
+exec python3 -I "$(dirname "$0")/tools/jimos.py" "$@"

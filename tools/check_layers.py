@@ -23,7 +23,7 @@ INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)
 def module_of_file(path: str) -> str | None:
     parts = path.split("/")
     if parts[0] == "core" and len(parts) > 1:
-        return parts[1]                      # dsp, engine, runtime
+        return parts[1]                      # dsp, engine, runtime, gfx, hal, ui, os
     if parts[0] == "engines" and len(parts) > 1:
         return f"engines/{parts[1]}"
     if parts[0] == "scenarios":
@@ -38,6 +38,14 @@ def module_of_include(header: str) -> str | None:
         return "engine"
     if header.startswith("jim/runtime/"):
         return "runtime"
+    if header == "jim/gfx.h":
+        return "gfx"
+    if header in ("jim/hal.h", "jim/input.h"):
+        return "hal"
+    if header == "jim/ui.h":
+        return "ui"
+    if header == "jim/os.h":
+        return "os"
     if header == "jim/scenarios.h":
         return "scenarios"
     match = re.match(r"jim/engines/(\w+)\.h$", header)
@@ -54,6 +62,10 @@ def allowed(module: str) -> set[str]:
         "engine": {"dsp", "engine"},
         "runtime": {"dsp", "engine", "runtime"},
         "scenarios": {"dsp", "engine", "scenarios"},
+        "gfx": {"gfx"},
+        "hal": {"gfx", "hal"},
+        "ui": {"gfx", "hal", "ui"},
+        "os": {"dsp", "engine", "runtime", "gfx", "hal", "ui", "os"},
     }
     if module.startswith("engines/"):
         return {"dsp", "engine", module}

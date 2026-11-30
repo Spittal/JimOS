@@ -1,0 +1,38 @@
+/*
+ * The hardware layer: what the JimOS core needs from a platform, and what it
+ * tells a platform. The core and modules reach hardware only through here, so
+ * the same core runs on the device (platform/op1), in the simulator
+ * (platform/sim) and in tests. docs/plans/developer-experience.md.
+ *
+ * Direction of calls:
+ *   platform -> core: jim/os.h (start, input events, time).
+ *   core -> platform: the jim_hal_* functions below, which every platform
+ *   implements.
+ *
+ * Safety (SAFETY.md): the guarded drivers (I2C, panel, any NAND code) stay
+ * inside platform/op1, behind these functions. Nothing here can name a
+ * register.
+ */
+#ifndef JIM_HAL_H
+#define JIM_HAL_H
+
+#include <stdint.h>
+
+#include "jim/gfx.h"
+#include "jim/input.h"
+
+typedef enum jim_log_level {
+    JIM_LOG_DEBUG,
+    JIM_LOG_INFO,
+    JIM_LOG_WARN,
+    JIM_LOG_ERROR,
+} jim_log_level;
+
+/* The core finished drawing a frame into the screen canvas it was given: show it. */
+void jim_hal_present(const jim_canvas *screen);
+
+/* One log line, without a newline. `module` names the part of JimOS that wrote it ("os", "ui", a module id).
+ * Platforms keep or send it (simulator: stdout; device: a ring buffer read over USB). Must not block. */
+void jim_hal_log(jim_log_level level, const char *module, const char *text);
+
+#endif

@@ -124,9 +124,11 @@ we keep small and offer upstream:
 
 Things land as soon as they pay off:
 
-1. **Now:** the HAL headers and a headless `platform/sim` that boots the OS to
-   its first screen: screenshot, log and press. It is small, and every later
-   M3 item is built sim-first.
+1. **Done (E36):** the HAL headers and a headless `platform/sim` that boots
+   the OS to its first screen, with screenshot, log, press, turn, `ui`, and
+   `expect` against goldens. The CLI is `./jimos test | ui | screenshot |
+   sim`. The same core runs on the Blackfin as `jimos-os`, booted through
+   TE-BOOT in op1emu. Every later M3 item is built sim-first.
 2. **With M3's keys and sound:** the window, scripted sessions and goldens,
    and op1emu input and audio.
 3. **With M3's USB work:** the same verbs on the device, and the MCP server.

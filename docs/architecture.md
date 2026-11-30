@@ -16,15 +16,17 @@
 ## Layers
 
 ```
-            platform/host      platform/bfin-sim      platform/op1 (M2)
-                  \                   |                    /
-                   +------- tests, bench, tools ----------+
+   platform/host   platform/sim   platform/bfin-sim   platform/op1
+          \             |  (jim/hal.h, jim/os.h)  |          /
+           +-------------------- tests, bench, tools --------+
                                      |
-        engines/*            core/runtime           scenarios
-            \                    |                     /
-             +-------------- core/engine --------------+
-                                 |
-                             core/dsp
+                                  core/os  ------------------+
+                                /    |    \                  |
+                         core/ui  core/hal  core/runtime   scenarios
+                              \    |            |             |
+                              core/gfx      engines/* -- core/engine
+                                                \           |
+                                                 +---- core/dsp
 ```
 
 | Module | Responsibility | May include |
@@ -34,6 +36,10 @@
 | `core/runtime` | The runner: applies events at exact frames, splits blocks | dsp, engine |
 | `scenarios` | Named event timelines shared by renders, tests, benchmarks | dsp, engine |
 | `engines/<name>` | One instrument each; never another engine | dsp, engine |
+| `core/gfx` | Drawing: canvas, rectangles, the 5x7 font, formatting | itself |
+| `core/hal` | The hardware layer's interface (`jim/hal.h`, implemented by each platform) and the control names (`jim/input.h`) | gfx |
+| `core/ui` | The UI kit: widgets, theme, the record of what was drawn ([ui-kit.md](plans/ui-kit.md)) | gfx, hal |
+| `core/os` | The JimOS core: platforms drive it through `jim/os.h` (ADR 0006) | dsp, engine, runtime, gfx, hal, ui |
 | `platform/*` | Everything target-specific | anything |
 
 Portable modules may use only freestanding headers: `stdint.h`, `stddef.h`,
@@ -58,6 +64,7 @@ Its key properties:
 | Tier | Runs | Proves | Speed |
 |---|---|---|---|
 | Host | native tests, WAV renders | logic, sound, golden output | instant |
+| Simulator | `jimos-sim` sessions (`tests/ui/*.jss`): the whole OS, headless | UI, input handling, golden screens, the log | instant |
 | Blackfin simulator | the same tests via `bfin-elf-run` | bit-exactness on the real ISA; cycle estimates (see below) | seconds |
 | op1emu | boot images through the real TE-BOOT | boot path, peripherals, I²C behaviour | minutes |
 | Hardware | the device | the truth: cache and SDRAM timing, analogue audio | rare, gated by SAFETY.md |

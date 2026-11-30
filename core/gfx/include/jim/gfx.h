@@ -1,0 +1,59 @@
+/*
+ * Drawing for JimOS: a landscape RGB565 canvas (x to the right, y down, as the
+ * user sees the screen), rectangles and 5x7 text. Portable: the simulator
+ * shows the canvas as it is, the device copies it into the panel's frame.
+ */
+#ifndef JIM_GFX_H
+#define JIM_GFX_H
+
+#include <stdint.h>
+
+typedef uint16_t jim_rgb565;
+
+#define JIM_RGB(r, g, b) ((jim_rgb565)((((r) & 0xF8u) << 8) | (((g) & 0xFCu) << 3) | ((b) >> 3)))
+
+#define JIM_WHITE 0xFFFFu
+#define JIM_BLACK 0x0000u
+#define JIM_GREY 0x8410u
+#define JIM_DARK 0x2104u
+#define JIM_RED 0xF800u
+#define JIM_GREEN 0x07E0u
+#define JIM_BLUE 0x001Fu
+#define JIM_YELLOW 0xFFE0u
+#define JIM_CYAN 0x07FFu
+#define JIM_MAGENTA 0xF81Fu
+#define JIM_ORANGE 0xFD20u
+
+typedef struct jim_canvas {
+    jim_rgb565 *pixels; /* row y starts at pixels + y * stride */
+    int width, height, stride;
+} jim_canvas;
+
+/* x0..x1-1, y0..y1-1, clipped to the canvas. */
+void jim_fill(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 colour);
+/* A one-pixel outline of the same rectangle. */
+void jim_frame(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 colour);
+
+#define JIM_GLYPH_W 5
+#define JIM_GLYPH_H 7
+#define JIM_GLYPH_ADVANCE 6 /* per character, at scale 1 */
+
+/* The 5x7 glyph for `ch`: seven rows, bit 4 the leftmost column. Lower case draws as upper case; characters
+ * outside the font as a box. */
+const uint8_t *jim_glyph(char ch);
+/* Text at scale `scale` (each character JIM_GLYPH_ADVANCE * scale wide). Returns the x after the last character. */
+int jim_text(const jim_canvas *c, int x, int y, int scale, const char *s, jim_rgb565 colour);
+/* The width jim_text would draw. */
+int jim_text_width(int scale, const char *s);
+
+/* Formatting into caller buffers, NUL-terminated. */
+void jim_hex(char *out, uint32_t value, int digits);  /* `digits` hex digits */
+int jim_decimal(char *out, int32_t value);            /* returns the length; at most 11 characters */
+
+/* Strings, for code with no libc. jim_str_copy copies at most max - 1 characters and terminates; returns the
+ * length copied. jim_str_append appends to the string already in `out`. */
+int jim_str_copy(char *out, int max, const char *s);
+int jim_str_append(char *out, int max, const char *s);
+int jim_str_equal(const char *a, const char *b);
+
+#endif

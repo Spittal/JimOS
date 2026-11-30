@@ -66,22 +66,22 @@
 
 static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".sdram"), aligned(32)));
 
-static void draw(const jim_canvas *c, const jim_op1_panel_result *panel, const jim_op1_clocks *clocks, int done)
+static void draw(const jim_op1_canvas *c, const jim_op1_panel_result *panel, const jim_op1_clocks *clocks, int done)
 {
     const int W = c->screen.width, H = c->screen.height;
-    jim_fill(c, 0, 0, W, H, JIM_BLACK);
-    jim_text(c, 4, 4, 2, done ? (panel->script == 'S' ? "PANEL DIAG S" : "PANEL DIAG ?") : "PANEL DIAG ...",
+    jim_op1_fill(c, 0, 0, W, H, JIM_BLACK);
+    jim_op1_text(c, 4, 4, 2, done ? (panel->script == 'S' ? "PANEL DIAG S" : "PANEL DIAG ?") : "PANEL DIAG ...",
              JIM_CYAN);
     char line[24] = "CODEC ";
     jim_hex(&line[6], panel->codec, 4);
     line[10] = ' ';
     jim_hex(&line[11], panel->codec_read, 2);
-    jim_text(c, 4, 24, 2, done ? line : "CODEC ....", JIM_WHITE);
+    jim_op1_text(c, 4, 24, 2, done ? line : "CODEC ....", JIM_WHITE);
     if (done) {
-        jim_text(c, 4, 42, 2, panel->by_owner ? "ID BY OWNER" : "ID BY CODEC", panel->by_owner ? JIM_YELLOW : JIM_GREEN);
+        jim_op1_text(c, 4, 42, 2, panel->by_owner ? "ID BY OWNER" : "ID BY CODEC", panel->by_owner ? JIM_YELLOW : JIM_GREEN);
         char steps[16] = "S ";
         jim_decimal(&steps[2], panel->steps);
-        jim_text(c, 4 + 12 * 13, 42, 2, steps, JIM_WHITE);
+        jim_op1_text(c, 4 + 12 * 13, 42, 2, steps, JIM_WHITE);
     }
     char pll[24] = "PLL ";
     jim_hex(&pll[4], clocks->pll_ctl_found, 4);
@@ -89,12 +89,12 @@ static void draw(const jim_canvas *c, const jim_op1_panel_result *panel, const j
     jim_hex(&pll[9], clocks->pll_div_found, 4);
     pll[13] = ' ';
     jim_hex(&pll[14], clocks->pll_stat, 4);
-    jim_text(c, 4, 60, 2, pll, JIM_WHITE);
-    jim_bars(c, H - 40, H);
-    jim_fill(c, 0, 0, W, 1, JIM_WHITE); /* the screen's edges: where the window cuts the picture */
-    jim_fill(c, 0, H - 1, W, H, JIM_WHITE);
-    jim_fill(c, 0, 0, 1, H, JIM_WHITE);
-    jim_fill(c, W - 1, 0, W, H, JIM_WHITE);
+    jim_op1_text(c, 4, 60, 2, pll, JIM_WHITE);
+    jim_op1_bars(c, H - 40, H);
+    jim_op1_fill(c, 0, 0, W, 1, JIM_WHITE); /* the screen's edges: where the window cuts the picture */
+    jim_op1_fill(c, 0, H - 1, W, H, JIM_WHITE);
+    jim_op1_fill(c, 0, 0, 1, H, JIM_WHITE);
+    jim_op1_fill(c, W - 1, 0, W, H, JIM_WHITE);
 }
 
 #define GREY 0x4208u
@@ -105,40 +105,40 @@ static void draw(const jim_canvas *c, const jim_op1_panel_result *panel, const j
 static void draw_ruler(void)
 {
     const jim_op1_screen s = jim_op1_display_screen('S');
-    const jim_canvas c = { frame, { s.lines, 240, s.script, s.lines, s.stride, s.lines - 1 } };
+    const jim_op1_canvas c = { frame, { s.lines, 240, s.script, s.lines, s.stride, s.lines - 1 } };
     const int W = c.screen.width, H = c.screen.height;
-    jim_fill(&c, 0, 0, W, H, JIM_BLACK);
-    jim_fill(&c, s.width, 0, W, H, DARK_BLUE);
-    jim_fill(&c, 0, s.height, s.width, H, DARK_RED);
+    jim_op1_fill(&c, 0, 0, W, H, JIM_BLACK);
+    jim_op1_fill(&c, s.width, 0, W, H, DARK_BLUE);
+    jim_op1_fill(&c, 0, s.height, s.width, H, DARK_RED);
     for (int x = 0; x < W; x += 10) {
-        jim_fill(&c, x, 0, x + 1, H, x % 50 == 0 ? JIM_WHITE : GREY);
+        jim_op1_fill(&c, x, 0, x + 1, H, x % 50 == 0 ? JIM_WHITE : GREY);
     }
     for (int y = 0; y < H; y += 10) {
-        jim_fill(&c, 0, y, W, y + 1, y % 50 == 0 ? JIM_WHITE : GREY);
+        jim_op1_fill(&c, 0, y, W, y + 1, y % 50 == 0 ? JIM_WHITE : GREY);
     }
     /* Sawteeth: the tooth at column x is 3 * (x % 10 + 1) rows tall (green), the one at row y
      * 3 * (y % 10 + 1) columns long (magenta), so the first tooth inside an edge gives the pixel. */
     for (int x = 0; x < W; x++) {
         const int tooth = 3 * (x % 10 + 1);
-        jim_fill(&c, x, 30, x + 1, 30 + tooth, JIM_GREEN);
-        jim_fill(&c, x, 208, x + 1, 208 + tooth, JIM_GREEN);
+        jim_op1_fill(&c, x, 30, x + 1, 30 + tooth, JIM_GREEN);
+        jim_op1_fill(&c, x, 208, x + 1, 208 + tooth, JIM_GREEN);
     }
     for (int y = 0; y < H; y++) {
         const int tooth = 3 * (y % 10 + 1);
-        jim_fill(&c, 150, y, 150 + tooth, y + 1, JIM_MAGENTA);
-        jim_fill(&c, 250, y, 250 + tooth, y + 1, JIM_MAGENTA);
+        jim_op1_fill(&c, 150, y, 150 + tooth, y + 1, JIM_MAGENTA);
+        jim_op1_fill(&c, 250, y, 250 + tooth, y + 1, JIM_MAGENTA);
     }
-    jim_fill(&c, W - 1, 0, W, H, JIM_MAGENTA); /* the frame's first line */
+    jim_op1_fill(&c, W - 1, 0, W, H, JIM_MAGENTA); /* the frame's first line */
     char n[12];
     for (int x = 0; x < W; x += 20) {
         jim_decimal(n, (uint32_t)x);
-        jim_text(&c, x + 2, 12, 1, n, JIM_YELLOW);
-        jim_text(&c, x + 2, 92, 1, n, JIM_YELLOW);
+        jim_op1_text(&c, x + 2, 12, 1, n, JIM_YELLOW);
+        jim_op1_text(&c, x + 2, 92, 1, n, JIM_YELLOW);
     }
     for (int y = 0; y < H; y += 20) {
         jim_decimal(n, (uint32_t)y);
-        jim_text(&c, 192, y + 2, 1, n, JIM_CYAN);
-        jim_text(&c, 292, y + 2, 1, n, JIM_CYAN);
+        jim_op1_text(&c, 192, y + 2, 1, n, JIM_CYAN);
+        jim_op1_text(&c, 292, y + 2, 1, n, JIM_CYAN);
     }
 }
 
@@ -253,7 +253,7 @@ int main(void)
     static jim_op1_clocks clocks;
     jim_op1_clocks_as_te_boot(&clocks);
     static jim_op1_panel_result panel;
-    const jim_canvas c = { frame, jim_op1_display_screen('S') };
+    const jim_op1_canvas c = { frame, jim_op1_display_screen('S') };
     if (JIM_DIAG_RULER) {
         draw_ruler();
     } else {

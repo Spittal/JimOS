@@ -31,6 +31,8 @@ brew install cmake ninja llvm@15
 
 cmake --preset host && cmake --build --preset host   # native build
 ctest --preset host                                  # tests
+./jimos test                                         # the whole OS in the simulator, against golden screens
+./jimos screenshot shot.png --do "press drum; turn blue 5"
 ./build/host/platform/host/jimos-render chords out.wav   # hear it
 
 scripts/bootstrap-toolchain.sh   # bfin-elf GCC + simulator (~15 min, once)
@@ -54,8 +56,10 @@ scripts/emu-teboot.sh
 | `core/engine` | the engine ABI (`jim/engine.h`) | dsp |
 | `core/runtime` | drives engines through event timelines | dsp, engine |
 | `scenarios` | shared inputs for renders, tests and benchmarks | dsp, engine |
+| `core/gfx`, `core/hal`, `core/ui`, `core/os` | drawing, the hardware layer, the UI kit, the JimOS core | see docs/architecture.md |
 | `engines/*` | instruments | dsp, engine |
 | `platform/host` | Mac/Linux: offline renderer | anything |
+| `platform/sim` | `jimos-sim`: the whole OS on this computer, headless | anything |
 | `platform/bfin-sim` | Blackfin simulator runtime | anything |
 | `platform/op1` | the device (allowlist only, so far) | anything |
 | `tests`, `bench` | run on host and in the Blackfin simulator | anything |
@@ -68,6 +72,7 @@ scripts/emu-teboot.sh
 - [Hardware notes](docs/hardware/): boot chain, I²C bus
 - [Roadmap](docs/plans/roadmap.md): milestones and the module types
 - [Developer experience](docs/plans/developer-experience.md): the simulator and AI-first tooling
+- [UI kit](docs/plans/ui-kit.md): one look and feel for every module
 - [Experiment log](docs/experiments/README.md): what we tried and measured
 - Research (`docs/research/`, local only, git-ignored): the stock firmware teardown and the custom-firmware landscape that led here
 - [Contributing](CONTRIBUTING.md)

@@ -47,21 +47,21 @@ int main(void)
     if (jim_op1_panel_init(&panel, 0, frame) != 0) {
         return 2; /* the panel is not set up: no frame may be sent to it (SAFETY.md S8) */
     }
-    const jim_canvas c = { frame, jim_op1_display_screen(panel.script) };
+    const jim_op1_canvas c = { frame, jim_op1_display_screen(panel.script) };
     const int W = c.screen.width, H = c.screen.height;
     const int row2 = H * 2 / 5, row3 = H * 14 / 25, bars_top = H * 3 / 4;
     if (W == 0) {
         return 2;
     }
-    jim_fill(&c, 0, 0, W, H, JIM_BLACK);
-    jim_bars(&c, bars_top, H - 1);
-    jim_fill(&c, 0, 0, 1, H, JIM_YELLOW);      /* the screen's edges, one pixel each (E35) */
-    jim_fill(&c, W - 1, 0, W, H, JIM_MAGENTA);
-    jim_fill(&c, 1, 0, W - 1, 1, JIM_CYAN);
-    jim_fill(&c, 1, H - 1, W - 1, H, JIM_GREEN);
-    jim_text(&c, 20, 16, 6, "JIMOS", JIM_WHITE);
+    jim_op1_fill(&c, 0, 0, W, H, JIM_BLACK);
+    jim_op1_bars(&c, bars_top, H - 1);
+    jim_op1_fill(&c, 0, 0, 1, H, JIM_YELLOW);      /* the screen's edges, one pixel each (E35) */
+    jim_op1_fill(&c, W - 1, 0, W, H, JIM_MAGENTA);
+    jim_op1_fill(&c, 1, 0, W - 1, 1, JIM_CYAN);
+    jim_op1_fill(&c, 1, H - 1, W - 1, H, JIM_GREEN);
+    jim_op1_text(&c, 20, 16, 6, "JIMOS", JIM_WHITE);
     const char played[2] = { panel.script, 0 };
-    jim_text(&c, W - 20 - 6 * 3, 16, 3, played, JIM_CYAN); /* the panel script played: D, A or S */
+    jim_op1_text(&c, W - 20 - 6 * 3, 16, 3, played, JIM_CYAN); /* the panel script played: D, A or S */
     jim_op1_display_show(frame, c.screen);
 
     /* The sub engine, the same render as tests/test_engine_sub.c's golden. */
@@ -69,7 +69,7 @@ int main(void)
     const jim_scenario *scenario = &jim_scenario_chords;
     if (jim_runner_init(&runner, &jim_engine_sub, state, sizeof state, BLOCK, scenario->events,
                         scenario->event_count) != JIM_RUNNER_OK) {
-        jim_text(&c, 20, row2, 3, "E", JIM_RED);
+        jim_op1_text(&c, 20, row2, 3, "E", JIM_RED);
         jim_op1_display_show(frame, c.screen);
         return 1;
     }
@@ -92,9 +92,9 @@ int main(void)
     }
     char line[12];
     jim_hex(line, hash, 8);
-    jim_text(&c, 20, row2, 3, line, hash == 0x327F3EA7u ? JIM_GREEN : JIM_RED); /* green: the golden hash */
+    jim_op1_text(&c, 20, row2, 3, line, hash == 0x327F3EA7u ? JIM_GREEN : JIM_RED); /* green: the golden hash */
     jim_decimal(line, spent / blocks);
-    jim_text(&c, 20, row3, 3, line, JIM_CYAN);
+    jim_op1_text(&c, 20, row3, 3, line, JIM_CYAN);
     jim_op1_display_show(frame, c.screen);
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS");

@@ -30,9 +30,14 @@ add_subdirectory(core/runtime)    # drives engines through event timelines
 add_subdirectory(scenarios)       # shared test and benchmark inputs
 add_subdirectory(engines/sine)    # instruments
 add_subdirectory(engines/sub)
+add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
+add_subdirectory(core/hal)        # the hardware layer's interface and the control names
+add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn
+add_subdirectory(core/os)         # the JimOS core
 
 if(JIM_TARGET STREQUAL "host")
     add_subdirectory(platform/host)
+    add_subdirectory(platform/sim)     # jimos-sim: the whole OS, headless
 else()
     add_subdirectory(platform/bfin-sim)
     add_subdirectory(platform/op1)     # emulator-only images (E14)

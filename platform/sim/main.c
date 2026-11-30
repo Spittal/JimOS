@@ -1,0 +1,434 @@
+/*
+ * jimos-sim: JimOS on this computer, headless, with a virtual clock
+ * (docs/plans/developer-experience.md). The same core as the device, behind
+ * jim/hal.h. A session is a script of commands, from a file or stdin, one per
+ * line; it runs in milliseconds and gives the same pixels every time.
+ *
+ * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--update-goldens]
+ *        (no --script: commands from stdin, so a person or an agent can type them)
+ *
+ * Commands ('#' starts a comment):
+ *   press KEY [MS]           down, MS ms (default 50), up: keys as jim/input.h names them (synth, t1, note12...)
+ *   down KEY / up KEY
+ *   turn ENCODER N           blue, green, white or orange; N detents, negative anticlockwise
+ *   wait DURATION            100ms, 2s; the clock runs at 30 frames a second
+ *   screenshot PATH          the screen as a PNG (relative to the working directory)
+ *   ui                       what is on screen, as one JSON line on stdout
+ *   expect ui NAME == TEXT   a widget's value (also !=); "expect ui NAME" / "expect no ui NAME": present or not
+ *   expect screen PATH       the screen equals a golden PNG (relative to the script); with --update-goldens
+ *                            (or JIMOS_UPDATE_GOLDENS=1) the golden is written instead. On a mismatch the screen
+ *                            goes to PATH with .actual.png, and the differing pixels are counted.
+ *   expect log TEXT          some log line so far contains TEXT
+ *
+ * Log lines go to stderr: "[   0.000] info  os: ..." or, with --json, one JSON object per line.
+ * Exit status: 0 all expectations held; 1 an expectation failed (every failure is reported); 2 a bad command.
+ */
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "jim/hal.h"
+#include "jim/os.h"
+#include "jim/ui.h"
+#include "png.h"
+
+#define FRAME_MS 33u
+#define MAX_W 400
+#define MAX_H 200
+#define LOG_KEEP 4096
+
+static jim_rgb565 pixels[MAX_W * MAX_H];
+static jim_canvas screen = { pixels, 320, 160, 320 };
+static jim_canvas shown; /* what jim_hal_present last showed */
+static jim_rgb565 shown_pixels[MAX_W * MAX_H];
+static uint32_t now_ms;
+static int json;
+static char *log_lines[LOG_KEEP];
+static int log_count;
+
+static const char *level_name(jim_log_level level)
+{
+    switch (level) {
+    case JIM_LOG_DEBUG: return "debug";
+    case JIM_LOG_INFO: return "info";
+    case JIM_LOG_WARN: return "warn";
+    default: return "error";
+    }
+}
+
+static void json_string(FILE *f, const char *s)
+{
+    fputc('"', f);
+    for (; *s; s++) {
+        if (*s == '"' || *s == '\\') {
+            fprintf(f, "\\%c", *s);
+        } else if ((unsigned char)*s < 0x20) {
+            fprintf(f, "\\u%04x", *s);
+        } else {
+            fputc(*s, f);
+        }
+    }
+    fputc('"', f);
+}
+
+/* The hardware layer, as the simulator implements it. */
+
+void jim_hal_present(const jim_canvas *c)
+{
+    shown = *c;
+    shown.pixels = shown_pixels;
+    shown.stride = c->width;
+    for (int y = 0; y < c->height; y++) {
+        memcpy(shown_pixels + y * c->width, c->pixels + y * c->stride, (size_t)c->width * sizeof(jim_rgb565));
+    }
+}
+
+void jim_hal_log(jim_log_level level, const char *module, const char *text)
+{
+    if (json) {
+        fprintf(stderr, "{\"t\":%u,\"level\":\"%s\",\"module\":", now_ms, level_name(level));
+        json_string(stderr, module);
+        fputs(",\"text\":", stderr);
+        json_string(stderr, text);
+        fputs("}\n", stderr);
+    } else {
+        fprintf(stderr, "[%4u.%03u] %-5s %s: %s\n", now_ms / 1000, now_ms % 1000, level_name(level), module, text);
+    }
+    if (log_count < LOG_KEEP) {
+        size_t n = strlen(module) + strlen(text) + 3;
+        log_lines[log_count] = malloc(n);
+        snprintf(log_lines[log_count++], n, "%s: %s", module, text);
+    }
+}
+
+/* The session. */
+
+static const char *script_name = "<stdin>";
+static char script_dir[1024] = "";
+static int line_number, failures, update_goldens;
+
+static void fail(const char *fmt, const char *a, const char *b)
+{
+    fprintf(stdout, "%s:%d: ", script_name, line_number);
+    fprintf(stdout, fmt, a, b);
+    fputc('\n', stdout);
+    fflush(stdout);
+    failures++;
+}
+
+static void bad_command(const char *fmt, const char *a)
+{
+    fprintf(stdout, "%s:%d: ", script_name, line_number);
+    fprintf(stdout, fmt, a);
+    fputc('\n', stdout);
+    exit(2);
+}
+
+static void advance(uint32_t ms)
+{
+    const uint32_t end = now_ms + ms;
+    while (now_ms < end) {
+        uint32_t step = end - now_ms < FRAME_MS ? end - now_ms : FRAME_MS;
+        now_ms += step;
+        jim_os_tick(now_ms);
+    }
+}
+
+static void settle(void)
+{
+    jim_os_tick(now_ms);
+}
+
+static jim_key key_named(const char *name)
+{
+    jim_key key = jim_key_from_name(name);
+    if (key == JIM_KEY_NONE) {
+        char list[1024] = "";
+        for (int k = 1; k < JIM_KEY_NOTE_0; k++) {
+            strcat(list, jim_key_name((jim_key)k));
+            strcat(list, " ");
+        }
+        strcat(list, "note0..note23");
+        fprintf(stdout, "%s:%d: unknown key '%s'; keys: %s\n", script_name, line_number, name, list);
+        exit(2);
+    }
+    return key;
+}
+
+static void send(jim_input_kind kind, int id, int delta)
+{
+    const jim_input event = { kind, (uint8_t)id, (int8_t)delta };
+    jim_os_input(&event, now_ms);
+}
+
+static uint32_t duration(const char *text)
+{
+    char *end;
+    double value = strtod(text, &end);
+    if (end == text || value < 0) {
+        bad_command("bad duration '%s' (examples: 100ms, 2s)", text);
+    }
+    if (!strcmp(end, "s")) {
+        return (uint32_t)(value * 1000.0 + 0.5);
+    }
+    if (!strcmp(end, "ms") || !*end) {
+        return (uint32_t)(value + 0.5);
+    }
+    bad_command("bad duration '%s' (examples: 100ms, 2s)", text);
+    return 0;
+}
+
+static uint8_t *screen_rgb(void)
+{
+    uint8_t *rgb = malloc((size_t)shown.width * shown.height * 3);
+    for (int i = 0; i < shown.width * shown.height; i++) {
+        const jim_rgb565 v = shown.pixels[i];
+        const int r = v >> 11, g = (v >> 5) & 63, b = v & 31;
+        rgb[i * 3] = (uint8_t)(r << 3 | r >> 2);
+        rgb[i * 3 + 1] = (uint8_t)(g << 2 | g >> 4);
+        rgb[i * 3 + 2] = (uint8_t)(b << 3 | b >> 2);
+    }
+    return rgb;
+}
+
+static void screenshot(const char *path)
+{
+    settle();
+    uint8_t *rgb = screen_rgb();
+    if (jim_png_write(path, shown.width, shown.height, rgb)) {
+        fail("can't write %s: %s", path, strerror(errno));
+    }
+    free(rgb);
+}
+
+static void print_ui(void)
+{
+    settle();
+    printf("{\"t\":%u,\"frames\":%u,\"width\":%d,\"height\":%d,\"items\":[", now_ms, jim_os_frames(), shown.width,
+           shown.height);
+    for (int i = 0; i < jim_ui_count(); i++) {
+        const jim_ui_item *item = jim_ui_item_at(i);
+        printf("%s{\"name\":", i ? "," : "");
+        json_string(stdout, item->name);
+        printf(",\"value\":");
+        json_string(stdout, item->value);
+        printf(",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}", item->x, item->y, item->w, item->h);
+    }
+    printf("]}\n");
+    fflush(stdout);
+}
+
+static void expect_screen(const char *relative)
+{
+    settle();
+    char path[2048];
+    snprintf(path, sizeof path, "%s%s", script_dir, relative);
+    uint8_t *rgb = screen_rgb();
+    if (update_goldens) {
+        if (jim_png_write(path, shown.width, shown.height, rgb)) {
+            fail("can't write %s: %s", path, strerror(errno));
+        } else {
+            fprintf(stdout, "%s:%d: wrote golden %s\n", script_name, line_number, path);
+        }
+        free(rgb);
+        return;
+    }
+    int w, h;
+    uint8_t *golden = NULL;
+    const int read = jim_png_read(path, &w, &h, &golden);
+    if (read == -1) {
+        fail("no golden %s (%s); run with --update-goldens to create it", path, strerror(errno));
+    } else if (read == -2) {
+        fail("%s is not a PNG this tool reads (8-bit RGB, uncompressed, as it writes them)%s", path, "");
+    } else if (w != shown.width || h != shown.height) {
+        fail("%s: the golden's size differs from the screen's%s", path, "");
+    } else {
+        int differ = 0, x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (int i = 0; i < w * h; i++) {
+            if (memcmp(rgb + i * 3, golden + i * 3, 3)) {
+                const int x = i % w, y = i / w;
+                differ++;
+                x0 = x < x0 ? x : x0;
+                y0 = y < y0 ? y : y0;
+                x1 = x > x1 ? x : x1;
+                y1 = y > y1 ? y : y1;
+            }
+        }
+        if (differ) {
+            char actual[2100], detail[256];
+            snprintf(actual, sizeof actual, "%s.actual.png", path);
+            jim_png_write(actual, shown.width, shown.height, rgb);
+            snprintf(detail, sizeof detail, "%d pixels differ, in x %d..%d, y %d..%d", differ, x0, x1, y0, y1);
+            fail("screen differs from %s: %s", path, detail);
+            fprintf(stdout, "    actual: %s\n", actual);
+        }
+    }
+    free(golden);
+    free(rgb);
+}
+
+static void expect_ui(char *rest)
+{
+    settle();
+    int negate = 0;
+    if (!strncmp(rest, "no ", 3)) {
+        negate = 1;
+        rest += 3;
+    }
+    char *name = strtok(rest, " ");
+    if (!name) {
+        bad_command("expect ui needs a name%s", "");
+    }
+    char *op = strtok(NULL, " ");
+    const jim_ui_item *item = jim_ui_find(name);
+    if (!op) {
+        if ((item == 0) != negate) {
+            fail(negate ? "ui item '%s' is on screen%s" : "no ui item '%s' on screen%s", name, "");
+        }
+        return;
+    }
+    char *want = strtok(NULL, "");
+    if (!want || (strcmp(op, "==") && strcmp(op, "!="))) {
+        bad_command("expect ui NAME == TEXT (or !=), not '%s'", op);
+    }
+    if (!item) {
+        fail("no ui item '%s' on screen (expected %s)", name, want);
+        return;
+    }
+    const int equal = !strcmp(item->value, want);
+    if (equal != !strcmp(op, "==")) {
+        char detail[256];
+        snprintf(detail, sizeof detail, "'%s' %s '%s'", item->value, equal ? "==" : "!=", want);
+        fail("ui %s: %s", name, detail);
+    }
+}
+
+static void run_line(char *line)
+{
+    char *hash = strchr(line, '#');
+    if (hash) {
+        *hash = 0;
+    }
+    char *end = line + strlen(line);
+    while (end > line && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n')) {
+        *--end = 0;
+    }
+    while (*line == ' ' || *line == '\t') {
+        line++;
+    }
+    if (!*line) {
+        return;
+    }
+    char *command = strtok(line, " \t");
+    char *a = strtok(NULL, " \t");
+    if (!strcmp(command, "press") && a) {
+        char *ms = strtok(NULL, " \t");
+        const jim_key key = key_named(a);
+        send(JIM_INPUT_KEY_DOWN, key, 0);
+        advance(ms ? duration(ms) : 50);
+        send(JIM_INPUT_KEY_UP, key, 0);
+    } else if (!strcmp(command, "down") && a) {
+        send(JIM_INPUT_KEY_DOWN, key_named(a), 0);
+    } else if (!strcmp(command, "up") && a) {
+        send(JIM_INPUT_KEY_UP, key_named(a), 0);
+    } else if (!strcmp(command, "turn") && a) {
+        const jim_encoder e = jim_encoder_from_name(a);
+        char *n = strtok(NULL, " \t");
+        if (e == JIM_ENCODER_COUNT) {
+            bad_command("unknown encoder '%s'; encoders: blue green white orange", a);
+        }
+        if (!n) {
+            bad_command("turn %s needs a number of detents", a);
+        }
+        for (int left = atoi(n); left;) {
+            const int step = left > 127 ? 127 : left < -127 ? -127 : left;
+            send(JIM_INPUT_TURN, e, step);
+            left -= step;
+        }
+    } else if (!strcmp(command, "wait") && a) {
+        advance(duration(a));
+    } else if (!strcmp(command, "screenshot") && a) {
+        screenshot(a);
+    } else if (!strcmp(command, "ui") && !a) {
+        print_ui();
+    } else if (!strcmp(command, "expect") && a) {
+        char *rest = strtok(NULL, "");
+        if (!strcmp(a, "ui") && rest) {
+            expect_ui(rest);
+        } else if (!strcmp(a, "no") && rest && !strncmp(rest, "ui ", 3)) {
+            char negated[1024];
+            snprintf(negated, sizeof negated, "no %s", rest + 3);
+            expect_ui(negated);
+        } else if (!strcmp(a, "screen") && rest) {
+            expect_screen(rest);
+        } else if (!strcmp(a, "log") && rest) {
+            int found = 0;
+            for (int i = 0; i < log_count && !found; i++) {
+                found = strstr(log_lines[i], rest) != NULL;
+            }
+            if (!found) {
+                fail("no log line contains '%s'%s", rest, "");
+            }
+        } else {
+            bad_command("expect ui|screen|log ..., not 'expect %s'", a);
+        }
+    } else {
+        bad_command("unknown or incomplete command '%s' (see jimos-sim's usage: press down up turn wait "
+                    "screenshot ui expect)",
+                    command);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    const char *script = NULL;
+    update_goldens = getenv("JIMOS_UPDATE_GOLDENS") && !strcmp(getenv("JIMOS_UPDATE_GOLDENS"), "1");
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--script") && i + 1 < argc) {
+            script = argv[++i];
+        } else if (!strcmp(argv[i], "--json")) {
+            json = 1;
+        } else if (!strcmp(argv[i], "--update-goldens")) {
+            update_goldens = 1;
+        } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
+            int w, h;
+            if (sscanf(argv[++i], "%dx%d", &w, &h) != 2 || w < 64 || h < 64 || w > MAX_W || h > MAX_H) {
+                fprintf(stderr, "--size WxH, at most %dx%d (the OP-1's panels: 320x160, 400x200)\n", MAX_W, MAX_H);
+                return 2;
+            }
+            screen.width = screen.stride = w;
+            screen.height = h;
+        } else {
+            fprintf(stderr, "usage: jimos-sim [--script FILE] [--json] [--size WxH] [--update-goldens]\n");
+            return 2;
+        }
+    }
+    FILE *in = stdin;
+    if (script) {
+        in = fopen(script, "r");
+        if (!in) {
+            fprintf(stderr, "%s: %s\n", script, strerror(errno));
+            return 2;
+        }
+        script_name = script;
+        const char *slash = strrchr(script, '/');
+        if (slash && (size_t)(slash - script + 1) < sizeof script_dir) {
+            memcpy(script_dir, script, (size_t)(slash - script + 1));
+        }
+    }
+    jim_os_start(screen, now_ms);
+    char line[1024];
+    while (fgets(line, sizeof line, in)) {
+        line_number++;
+        run_line(line);
+    }
+    if (in != stdin) {
+        fclose(in);
+    }
+    if (failures) {
+        fprintf(stdout, "%s: %d expectation%s failed\n", script_name, failures, failures == 1 ? "" : "s");
+        return 1;
+    }
+    return 0;
+}

@@ -1,0 +1,124 @@
+/*
+ * The first JimOS shell (developer-experience.md, step 1): the four mode
+ * keys choose a mode, the four encoders each move a value per mode, and
+ * holding help shows what the controls do. No modules or sound yet; it is
+ * the frame the module platform (M4) fills in. Drawn only with the UI kit.
+ */
+#include "jim/hal.h"
+#include "jim/os.h"
+#include "jim/ui.h"
+
+enum { MODE_SYNTH, MODE_DRUM, MODE_MULTITRACK, MODE_MASTER, MODE_COUNT };
+
+static const char *const mode_names[MODE_COUNT] = { "synth", "drum", "multitrack", "master" };
+
+#define VALUE_MAX 100
+
+static struct {
+    jim_canvas screen;
+    int mode;
+    int values[MODE_COUNT][JIM_ENCODER_COUNT];
+    int help; /* the help key is held */
+    char status[JIM_UI_VALUE_MAX];
+    int dirty;
+    uint32_t frames;
+} os;
+
+static void draw(void)
+{
+    const jim_canvas *c = &os.screen;
+    jim_ui_begin();
+    jim_fill(c, 0, 0, c->width, c->height, JIM_BLACK);
+    jim_ui_header(c, "jimos", mode_names[os.mode]);
+    const int cell = c->width / JIM_ENCODER_COUNT, top = JIM_UI_HEADER_H + 10;
+    const int height = c->height - JIM_UI_STATUS_H - 4 - top;
+    for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
+        jim_ui_encoder_bar(c, (jim_encoder)e, e * cell, top, cell, height, os.values[os.mode][e], VALUE_MAX);
+    }
+    jim_ui_status(c, os.status);
+    if (os.help) {
+        static const char *const lines[] = {
+            "synth drum tape mixer: mode",
+            "encoders: values of this mode",
+            "hold help: this page",
+        };
+        jim_ui_help(c, "help", lines, 3);
+    }
+}
+
+static void present(void)
+{
+    draw();
+    jim_hal_present(&os.screen);
+    os.frames++;
+    os.dirty = 0;
+}
+
+void jim_os_start(jim_canvas screen, uint32_t now_ms)
+{
+    (void)now_ms;
+    os.screen = screen;
+    os.mode = MODE_SYNTH;
+    for (int m = 0; m < MODE_COUNT; m++) {
+        for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
+            os.values[m][e] = VALUE_MAX / 2;
+        }
+    }
+    os.help = 0;
+    os.frames = 0;
+    jim_str_copy(os.status, JIM_UI_VALUE_MAX, "ready");
+    jim_hal_log(JIM_LOG_INFO, "os", "JimOS " JIM_OS_VERSION " started");
+    present();
+}
+
+void jim_os_input(const jim_input *event, uint32_t now_ms)
+{
+    (void)now_ms;
+    if (event->kind == JIM_INPUT_TURN) {
+        if (event->id >= JIM_ENCODER_COUNT) {
+            return;
+        }
+        int *value = &os.values[os.mode][event->id];
+        *value += event->delta;
+        *value = *value < 0 ? 0 : *value > VALUE_MAX ? VALUE_MAX : *value;
+        char number[12];
+        jim_decimal(number, *value);
+        jim_str_copy(os.status, JIM_UI_VALUE_MAX, jim_encoder_name((jim_encoder)event->id));
+        jim_str_append(os.status, JIM_UI_VALUE_MAX, " ");
+        jim_str_append(os.status, JIM_UI_VALUE_MAX, number);
+        os.dirty = 1;
+        return;
+    }
+    const jim_key key = (jim_key)event->id;
+    const char *name = jim_key_name(key);
+    if (!name[0]) {
+        return;
+    }
+    const int down = event->kind == JIM_INPUT_KEY_DOWN;
+    jim_str_copy(os.status, JIM_UI_VALUE_MAX, name);
+    jim_str_append(os.status, JIM_UI_VALUE_MAX, down ? " down" : " up");
+    jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
+    if (key == JIM_KEY_HELP) {
+        os.help = down;
+    } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
+        os.mode = key - JIM_KEY_SYNTH;
+        char line[JIM_UI_VALUE_MAX];
+        jim_str_copy(line, JIM_UI_VALUE_MAX, "mode ");
+        jim_str_append(line, JIM_UI_VALUE_MAX, mode_names[os.mode]);
+        jim_hal_log(JIM_LOG_INFO, "os", line);
+    }
+    os.dirty = 1;
+}
+
+void jim_os_tick(uint32_t now_ms)
+{
+    (void)now_ms;
+    if (os.dirty) {
+        present();
+    }
+}
+
+uint32_t jim_os_frames(void)
+{
+    return os.frames;
+}

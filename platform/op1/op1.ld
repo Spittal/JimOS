@@ -6,7 +6,10 @@
  *   data, bss   L1 data bank A       0xFF800000, 16 KB
  *   rodata      L1 data bank B       0xFF900000, 16 KB
  *   stack       scratchpad           0xFFB00000, 4 KB (grows down from the top)
- *   .sdram      SDRAM                0x02000000, not loaded (frame buffers)
+ *   .sdram_bss  SDRAM                0x02000000, zeroed by crt0: the JimOS core's
+ *                                    state (core/gfx, hal, ui, os), kept out of L1,
+ *                                    which is for audio (docs/plans/system-budget.md)
+ *   .sdram      SDRAM                after it, not loaded (frame buffers)
  *
  * The loader (TE-BOOT, or op1emu's host loader) puts the sections in place
  * by DMA; nothing ever writes L1 instruction memory with core stores
@@ -34,10 +37,22 @@ SECTIONS
     .data : { *(.data .data.*) } > l1_data_a
     .bss (NOLOAD) : {
         __bss_start = .;
-        *(.bss .bss.* COMMON)
+        *(EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) .bss
+          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) .bss.*
+          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) COMMON)
         . = ALIGN(4);
         __bss_end = .;
     } > l1_data_a
+    .sdram_bss (NOLOAD) : {
+        . = ALIGN(4);
+        __sdram_bss_start = .;
+        *libjim_gfx.a:*(.bss .bss.* COMMON)
+        *libjim_hal.a:*(.bss .bss.* COMMON)
+        *libjim_ui.a:*(.bss .bss.* COMMON)
+        *libjim_os.a:*(.bss .bss.* COMMON)
+        . = ALIGN(4);
+        __sdram_bss_end = .;
+    } > sdram
     .sdram (NOLOAD) : { *(.sdram .sdram.*) } > sdram
     __stack_top = ORIGIN(scratch) + LENGTH(scratch) - 16;
 

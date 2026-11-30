@@ -82,12 +82,9 @@ memory. Whether that's worth its cost is to be measured.
   today's four parameters.
 - **Help.** Each module declares what every control does. Holding the help
   key shows it, drawn by the core so it looks the same everywhere.
-- **Drawing.** A canvas clipped to the module's area, text in one or two
-  fonts (`screen_text.c` is the start), lines, fills, coverage-mask icons,
-  and standard widgets: dial, value readout, meter, waveform.
-- **UI conventions,** written down once and followed everywhere: the encoder
-  colours, where the parameter names go, what shift does, and how a module
-  shows that it's selected.
+- **The UI kit** ([ui-kit.md](ui-kit.md)): widgets, layout, encoder
+  binding, theme and the guidelines, so every module looks and behaves alike
+  and its screen is testable as data.
 - **Services.** Tempo, the metronome, the transport, the battery and volume.
   Modules read these and never own them.
 - **Logging and meters.** `jim_log` goes to `jimos log`, and the module's CPU

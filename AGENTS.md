@@ -19,6 +19,10 @@ this, stop and ask the user.
 ## Commands
 
 ```sh
+./jimos test                # the simulator sessions (tests/ui/*.jss): the whole OS, headless, against goldens
+./jimos ui --do "press drum; turn blue 5"        # what is on screen, as JSON
+./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
+./jimos sim                 # the simulator, commands from stdin (usage: platform/sim/main.c)
 scripts/check.sh            # safety + layering + tables + host build + tests (run before finishing)
 scripts/check.sh --device   # also Blackfin build, simulator tests, cycle benchmark
 cmake --preset host && cmake --build --preset host && ctest --preset host
@@ -70,6 +74,16 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    `extern const jim_engine jim_engine_<name>;` and its sources.
 2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp`; add it to the root.
 3. A test in `tests/` (golden hash plus block-size invariance), and a benchmark entry.
+
+## Working on the UI and the core
+
+- Build and check in the simulator first (ADR 0006): write or extend a
+  session in `tests/ui/`, run `./jimos test`, look at the screenshots.
+- New goldens: `./jimos test --update-goldens NAME`, then look at every
+  changed PNG before committing; a golden is a claim that the screen is right.
+- Draw with the UI kit (`jim/ui.h`) so what is drawn is recorded (`expect ui`).
+- The core reaches hardware only through `jim/hal.h`; device code stays in
+  `platform/op1`.
 
 ## Where things are
 

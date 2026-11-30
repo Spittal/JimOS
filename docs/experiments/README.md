@@ -40,6 +40,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E33 | All 160 rows (`PPI_DELAY` 0), and which pin is the power switch | All 160 rows show samples 0-159. PG0 is not the switch: it is the key expander's (0x22) interrupt. With USB in, TE-BOOT (menu and upload mode) turns off when the switch goes off and the unit reboots; JimOS keeps running |
 | E34 | A restart over USB, into TE-BOOT with COM held | Works: `tools/op1_usb.py --reboot` with COM held opens TE-BOOT's menu with USB in (second try; the first, a brief boot screen, then JimOS again) |
 | E35 | JimOS drawn in the panel's window; the restart in the main image | With screen column 0 at frame line 311: left (yellow) and top (cyan) edges show; the right (magenta) one is driven but sits under the bezel; the bottom row (159) does not show. JimOS's screen: 320 x 160, the right column and bottom row not to be relied on |
+| E36 | One core behind a hardware layer: a headless simulator and the Blackfin | Yes: `jimos-sim` runs the shell from scripts against golden screens in milliseconds; the same core, as `jimos-os`, boots through TE-BOOT in op1emu and draws the same screen |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2097,3 +2098,45 @@ the other times JimOS came back. The owner then found the cause: COM let go
 too soon. Held for several seconds after the request, through the restart
 and INIT's start, it opens the menu at once (next try, first time).
 
+
+## E36: The JimOS core behind a hardware layer, in a simulator and on the Blackfin (2026-11-30)
+
+**Question.** Can one core run unchanged in a headless simulator on the Mac
+and on the OP-1's processor, so that most work can be done and tested
+without hardware (developer-experience.md, ADR 0006)?
+
+**Built.**
+
+- `core/gfx` holds the drawing; the 5x7 font moved here from `screen_text.c`,
+  which now uses it.
+- `core/hal` holds `jim/hal.h` (`jim_hal_present`, `jim_hal_log`) and
+  `jim/input.h` (the OP-1's keys and encoders by name; the pin map is M3.4).
+- `core/ui` holds the UI kit's start: the record of what was drawn, the
+  encoder colours, header, encoder bar, status and help overlay.
+- `core/os` holds the first shell. The mode keys choose synth, drum,
+  multitrack or master; the encoders move four values per mode; holding help
+  shows the help overlay.
+- `platform/sim` holds `jimos-sim`: headless, a virtual clock at 30 frames a
+  second, session scripts (`press`, `turn`, `wait`, `screenshot`, `ui`,
+  `expect ui|screen|log`), and exact PNGs.
+- `./jimos` (`tools/jimos.py`) adds `test`, `ui`, `screenshot` and `sim`.
+- `platform/op1/src/hal_op1.c` and the `jimos-os` image hold the same core
+  on the device. It presents by copying the canvas into the panel's rotated
+  frame and logs to a buffer in SDRAM. The core's state is in SDRAM
+  (`.sdram_bss`, zeroed by crt0): 5.8 KB, none of it in L1.
+
+**Results.**
+
+- In the simulator, `tests/ui/shell.jss` passes: 14 expectations and three
+  golden screens, all looked at. A run takes milliseconds, and the same
+  pixels come out every time. Errors name the line, what was expected and
+  what was found; an unknown key lists the valid ones.
+- `test_ui` (drawing, formatting, control names, the record) passes on the
+  host and in the Blackfin simulator.
+- In op1emu, `jimos-os` booted through the stock TE-BOOT from the NAND boot
+  area (`OP1EMU_CODEC_READ=97 scripts/emu-e6.sh --boot-rom`, the Samsung
+  path) and drew the shell. The screenshot of the whole 334 x 240 video frame
+  shows the simulator's start screen, wrapped as E35's window predicts.
+
+`jimos-os` has not been gated or run on the unit. It has no keys yet (M3.4),
+so on the unit it would only show its first screen.

@@ -7,6 +7,7 @@ set(JIM_TESTS
     test_svf:jim_dsp
     test_engine_sine:jim_engine_sine,jim_runtime,jim_scenarios
     test_engine_sub:jim_engine_sub,jim_engine_sub_blep4,jim_runtime,jim_scenarios
+    test_ui:jim_ui
 )
 
 foreach(spec IN LISTS JIM_TESTS)
@@ -27,3 +28,13 @@ foreach(spec IN LISTS JIM_TESTS)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES LABELS unit TIMEOUT 300)
 endforeach()
+
+# Simulator sessions (tests/ui/*.jss): the whole OS in jimos-sim, checked against goldens. Host only.
+if(JIM_TARGET STREQUAL "host")
+    file(GLOB JIM_UI_SESSIONS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ui/*.jss)
+    foreach(session IN LISTS JIM_UI_SESSIONS)
+        get_filename_component(name ${session} NAME_WE)
+        add_test(NAME ui_${name} COMMAND jimos-sim --script ${session})
+        set_tests_properties(ui_${name} PROPERTIES LABELS ui TIMEOUT 60)
+    endforeach()
+endif()

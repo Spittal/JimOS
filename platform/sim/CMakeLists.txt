@@ -1,0 +1,3 @@
+# jimos-sim: JimOS on this computer, headless (docs/plans/developer-experience.md).
+add_executable(jimos-sim main.c png.c)
+target_link_libraries(jimos-sim PRIVATE jim_os)
