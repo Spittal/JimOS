@@ -86,8 +86,13 @@ Taken by the owner, 2026-11-30:
 - **"Multitrack"** is the tape key's module type. "Recorder" (COM) stays a
   working name.
 
+- **Developer commands over USB** (run from RAM, push a module, inject
+  input): SAFETY.md S5.
+
 Waiting:
 
-- **The S5 change for developer commands over USB** (run from RAM, push a
-  module, inject input), proposed in m3-hardware-baseline.md.
+- **Windows.** The owner works on macOS, but many OP-1 owners use Windows.
+  The simulator, the CLI and the toolchain must get there; it's planned for
+  later, so meanwhile avoid choices that would block it (POSIX-only tools in
+  the developer path, macOS-only libraries).
 - **The storage milestone,** which the `mods` folder and saving depend on.

@@ -75,8 +75,8 @@ hardware items, so that each one lands as soon as it pays off.
 
 ## The S5 change that 3.3 and 3.5 need
 
-This is proposed and not yet in SAFETY.md. It needs the owner's approval, and
-then gets its own commit.
+Approved by the owner on 2026-11-30 and adopted in SAFETY.md S5 ("Developer
+commands"). The proposal as written:
 
 > Besides the restart request, `tools/jimos` may send a running JimOS image
 > developer commands over USB: an image to run from RAM, a module to load into
