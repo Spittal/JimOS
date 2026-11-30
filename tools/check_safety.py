@@ -58,12 +58,15 @@ PANEL_STEPS = {
     "WRITE": ("word",), "WRITE_READ": ("word",), "CMD_RUN": ("word", "int"), "ID": ("word", "int"),
     "CMD_PARAMS": ("word",), "PARAM": ("word",), "PARAM_RUN": ("word", "int"), "END": (),
     "TWI": ("byte", "byte", "byte"), "FRAME_CMD": ("word",), "PORTH_LOW": ("word",),
+    "PORTH_PINS": ("word", "word"),
     "SPI_PINS": (), "SPI": ("byte", "byte", "byte"), "RGB_TIMERS": (), "RGB_START": (),
 }
 # S8: the Samsung panel's SPI packets: an index (0x70) or a data (0x72) start byte, then 16 bits (E24, E25).
 PANEL_SPI_START = {0x70, 0x72}
 # S8: the port H pins the panel script may drive low: PH9, which TE-BOOT drives low first (E19).
 PANEL_PORTH_LOW = {0x0200}
+# S8: port H's multiplexer and pin functions, as TE-BOOT sets them on the Samsung path (E28).
+PANEL_PORTH_PINS = {(0x00CC, 0xFCFF)}
 # S8: the probe step whose answer names each variant (platform/op1/panel.c, other_variant; E17). A variant's
 # script must equal the DEFAULT script up to and including this step: the driver switches scripts there.
 PANEL_PROBES = {"A": ("ID", "0x0004"), "B": ("ID", "0x00A1"), "C2": ("WRITE_READ", "0x0F15")}
@@ -259,7 +262,10 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
         if name == "PORTH_LOW" and args and re.fullmatch(r"0x[0-9A-F]{4}", args[0]) \
                 and int(args[0], 16) not in PANEL_PORTH_LOW:
             findings.append(Finding("S8", path, number, "port H pin not allowed to be driven"))
-        samsung_step = name in ("SPI_PINS", "SPI", "RGB_TIMERS", "RGB_START")
+        if name == "PORTH_PINS" and len(args) == 2 and all(re.fullmatch(r"0x[0-9A-F]{4}", a) for a in args) \
+                and (int(args[0], 16), int(args[1], 16)) not in PANEL_PORTH_PINS:
+            findings.append(Finding("S8", path, number, "port H pin set-up not allowed"))
+        samsung_step = name in ("SPI_PINS", "SPI", "RGB_TIMERS", "RGB_START", "PORTH_PINS")
         if samsung_step and current != "SAMSUNG":
             findings.append(Finding("S8", path, number, f"{name} outside the SAMSUNG script"))
         if current == "SAMSUNG" and name in ("BUS_PINS", "CMD", "CMD_RUN", "WRITE", "WRITE_READ", "ID",
@@ -292,8 +298,8 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
             ppi = True
         if name == "BUS_PINS":
             pins = True
-        elif name not in ("WAIT_MS", "PPI_PINS", "TWI", "FRAME_CMD", "PORTH_LOW", "SPI_PINS", "SPI", "RGB_TIMERS",
-                          "RGB_START") and not pins:
+        elif name not in ("WAIT_MS", "PPI_PINS", "TWI", "FRAME_CMD", "PORTH_LOW", "PORTH_PINS", "SPI_PINS", "SPI",
+                          "RGB_TIMERS", "RGB_START") and not pins:
             findings.append(Finding("S8", path, number, "bus traffic before the bus pins are set up"))
         steps += 1
     close_script(0)
@@ -405,6 +411,10 @@ def self_test() -> int:
         ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_PORTH_LOW(0x0100, \"P1 porth 1\")\n"
                                b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"),
         ("S8", "platform/op1/keys.c", b"PORTHIO_DIR = 0;\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\nJIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n" b"JIM_PANEL_SCRIPT(SAMSUNG, \"P3 script\")\n" b"JIM_PANEL_PORTH_PINS(0x00CC, 0xFFFF, \"P3 porth_pins 1\")\n"
+                               b"JIM_PANEL_RGB_START(\"P3 rgb\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\nJIM_PANEL_PORTH_PINS(0x00CC, 0xFCFF, \"P1 porth_pins 1\")\n"
+                               b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"),
         ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\nJIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n" b"JIM_PANEL_SCRIPT(SAMSUNG, \"P3 script\")\n" b"JIM_PANEL_SPI(0x70, 0x00, 0x02, \"P3 spi 1\")\n"
                                b"JIM_PANEL_RGB_START(\"P3 rgb\")\n"),
         ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\nJIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n" b"JIM_PANEL_SCRIPT(SAMSUNG, \"P3 script\")\n" b"JIM_PANEL_SPI_PINS(\"P3 s\")\nJIM_PANEL_SPI(0x71, 0x00, 0x02, \"P3 spi 1\")\n"

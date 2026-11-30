@@ -57,6 +57,9 @@
  *   JIM_PANEL_BUS_PINS(src)        bus pins to GPIO: PORTF_FER = 0, PORTFIO_DIR
  *                                  = 0xFFFF, PORTFIO = 0; PORTG_FER &= ~(RS|RD|
  *                                  CS|WR), PORTGIO_DIR |= those, all four high
+ *   JIM_PANEL_PORTH_PINS(mux, fer, src)  SAMSUNG only: PORTH_MUX = mux, then
+ *                                  PORTH_FER = fer, as TE-BOOT (E28); only
+ *                                  0x00CC, 0xFCFF is allowed
  *   JIM_PANEL_WAIT_MS(ms, src)     at least that long with the bus idle
  *   JIM_PANEL_CMD(word, src)       one write with RS low: RS low; CS low, WR
  *                                  low, word on PORTF, WR high, CS high
@@ -875,7 +878,8 @@ JIM_PANEL_TWI(0x27, 0x06, 0xC0, "P3 twi 202356842")
 JIM_PANEL_WAIT_MS(4, "P3 pause 203715421")
 JIM_PANEL_PORTH_LOW(0x0200, "P3 porth 203715421")
 JIM_PANEL_TWI(0x09, 0x02, 0x00, "P3 twi 203717714")
-JIM_PANEL_WAIT_MS(41, "P3 pause 219723942")
+JIM_PANEL_WAIT_MS(41, "P3 pause 219723760")
+JIM_PANEL_PORTH_PINS(0x00CC, 0xFCFF, "P3 porth_pins 219723760")
 JIM_PANEL_TWI(0x26, 0x01, 0x7F, "P3 twi 219723942")
 JIM_PANEL_TWI(0x09, 0x02, 0x03, "P3 twi 219729744")
 JIM_PANEL_WAIT_MS(22, "P3 pause 228231743")
