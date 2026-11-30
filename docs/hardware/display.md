@@ -18,6 +18,19 @@ noted where it matters.
   bytes, 156 pixels), `PPI_FRAME` 320, and the command `0x2C` on the bus
   before each frame, about 30 a second. *verified (TE-BOOT menu runs, display
   and pin traces, E17)*
+- **Clocks and syncs:** the PPI sends with frame syncs from timers 0 (each
+  line: period = samples a line, counting the PPI clock) and 1 (the frame:
+  width = samples × lines), and its clock comes from timer 7 (from the system
+  clock: period 14 for the default panel, 7 for variant A, width 3). TE-BOOT
+  sets them up once, and each frame stops timers 0 and 1, sets the DMA,
+  enables the PPI and starts timers 0, 1 and 7. Without them the PPI sends
+  nothing on hardware; op1emu does not model them. *verified (register write
+  traces, E19); their wiring to the panel inferred*
+- **Reads** are sampled while RD is low: the panel releases the data lines as
+  RD rises. *verified (TE-BOOT's trace; the first hardware run, E19)*
+- **PH9** is driven low by TE-BOOT just before the panel's first I²C write,
+  on every path. What it switches is not known (a panel supply or reset,
+  inferred from where it sits). *verified (pin trace, E19)*
 - **Orientation:** the frame is the landscape screen rotated: screen column x
   is line width − 1 − x, screen row y is the pixel in the line. *verified (E14
   for the default panel; E17 for variant A, TE-BOOT's own menu)*

@@ -23,6 +23,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E16 | Can JimOS drive the panel exactly as TE-BOOT does? (M2.1) | In op1emu, for the 400x200 panel, yes: 65 register writes (not 51), read-backs, pauses up to 100 ms and power/reset over I²C, replayed step for step (96,360 steps). TE-BOOT has three other panel paths; the driver stops where they part. The test unit's panel is most likely variant A (8-bit, 320x156) |
 | E17 | Can JimOS drive panel variant A as TE-BOOT does, and which probe answers does TE-BOOT accept? (M2.1) | In op1emu, yes: variant A's 28 steps and its per-frame command, step for step; the image shows on an emulated A panel. TE-BOOT tests only the low bytes of reads 2 and 3 for A (`FE 94`) and B (`57 61`), and `EF` for C2; our B test was stricter, now the same. B and C2 still stop the driver, with no frame sent |
 | E18 | Does the hello package pass the emulator gate, the last check before hardware? (S2, S5) | Yes: TE-BOOT's own installer installs `JIMOS.OP1` (12,888 bytes), blocks 0-3 unchanged, the image at block 4 byte for byte; the boot ROM boots it for all four panels and every panel check passes. Planted NAND changes, bad packages and a callback-flagged image are refused |
+| E19 | The first hardware run: why was the screen black? | The driver read the panel's probe answers after releasing the read strobe; a real panel has let go of the bus by then, so "is it A?" read "no" and the default script ran on an A panel (harmless: its I²C steps are A's, its bus words were ignored). Also missing: the PPI's timers and PH9 low. Fixed, the driver now fails closed, and op1emu now catches all three |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1173,3 +1174,79 @@ and an upload hook that skips the USB disk. Not shown here:
   (docs/first-flash.md);
 - the real chip's ECC;
 - variant A's byte order.
+
+## E19: The first hardware run, and why the screen stayed black (2026-11-29)
+
+**What happened.** The gated hello package (E18) was installed on the test
+unit through TE-BOOT's upload mode. After that, every power-on without COM
+showed a white screen, then black, and nothing else. TE-BOOT with COM still
+worked, and its menu displayed normally.
+
+**Cause 1: reads sampled too late.** TE-BOOT samples each panel read
+about 500 cycles after pulling RD low, then raises RD (its trace). The driver
+raised RD first, then sampled. A real panel stops driving the data lines when
+RD rises; op1emu kept the last value on them, so the emulator never showed
+the difference.
+
+On the unit, the probe for variant A read nothing useful, "not A" was taken
+as "the default panel", and the driver played the default panel's script on
+the A panel. That was the failure S8's variant rule was written against. In
+this case it was harmless:
+
+- the default script's ten I²C writes are exactly the ten TE-BOOT makes for
+  A, in the same order;
+- its only command words are `0xA1` and `0x04` (reads every panel gets) and
+  `0x00` (no-op);
+- all its other words are parameters with no command taking them;
+- the two frames went out with register select low, so the panel took each
+  pixel's low byte as a command (`0x00`, `0xFF`, `0xE0`, `0x1F`) with no
+  parameters;
+- the panel never got sleep out or display on, so it stayed black. It works
+  in TE-BOOT afterwards.
+
+**Cause 2: no PPI clock or syncs.** A trace of every register write (op1emu
+patch 0010), TE-BOOT against the image, both booted by the boot ROM on panel
+A, showed TE-BOOT configuring timers 0, 1 and 7 before its first frame, and
+restarting 0 and 1 each frame. Timer 7 is the PPI's clock (system clock / 7
+for A, / 14 for the default panel); timers 0 and 1 are its line and frame
+syncs (display.md). The image set none, so even a correct init would have
+shown nothing.
+
+**Cause 3, possibly: PH9.** TE-BOOT drives PH9 low about 2,300 cycles before
+the panel's first I²C write, on every path (pin trace with port H, patch
+0011). The image never touched port H, so after INIT PH9 was an undriven
+input.
+
+**Also seen.** TE-BOOT sets the PLL (`PLL_CTL` 0x2000, `PLL_DIV` 5:
+400 MHz core, 80 MHz system clock) and caches; INIT does not, and neither does
+the image. It runs at the chip's default clocks. Every wait the drivers make
+is a cycle count, so it only gets longer. Left as is.
+
+**Fixes.**
+
+- Reads are sampled while RD is low.
+- The driver fails closed: past the probe where the paths part, only a
+  positively identified variant goes on. The default panel has no positive
+  test yet, so it stops.
+- PH9 low is the first step of both scripts (`JIM_PANEL_PORTH_LOW`, only PH9
+  allowed; port H joins S8's protected registers).
+- The display sets up and runs timers 0, 1 and 7 with TE-BOOT's values and
+  order.
+
+**Emulator.**
+
+- op1emu's panel releases the bus when RD rises (patch 0009). The old driver
+  then fails `emu-panel-check.sh` exactly as on the unit: on A it plays all
+  96,360 default steps.
+- `panel_script.py display` compares the image's timer, PPI and DMA values
+  with TE-BOOT's.
+- Result: A, 29 steps the same as TE-BOOT's, frame commands, and 24 display
+  values the same; the default panel, B and C2 stop at the probe (9, 6 and 9
+  steps) with no frame.
+
+**Not known until the next run.**
+
+- Whether these were all the gaps.
+- PH9's role.
+- Variant A's byte order.
+- The white flash at power-on: whether the stock firmware shows it too.
