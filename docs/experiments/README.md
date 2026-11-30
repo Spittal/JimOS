@@ -28,6 +28,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E21 | Does a frame written by the CPU over the bus show where the PPI's did not? (diagnostic v2) | Run: white for about 3 s at power-on, then black; neither frame appeared (E22). `PANELDG.OP1` v2 writes its screen over the bus first ("GPIO FRAME"), then through the PPI ("PPI FRAME"), and shows PLL_CTL and PLL_DIV |
 | E22 | Does setting the clocks as TE-BOOT does change the outcome? (diagnostic v3) | Run: white for a few seconds, then black; no text. The clock was not it (or not all of it). INIT leaves the PLL as the boot ROM set it; TE-BOOT sets 400 MHz core and 80 MHz system clock before the panel; the image now does the same, first thing |
 | E23 | How does the stock firmware drive this unit's panel? (read-only register snapshot, on the device) | Not as TE-BOOT's panel-A path does: 16-bit RGB video, continuous: line and frame syncs from timers 0 and 1, the PPI clock from timer 7 (80 MHz / 21), a one-descriptor DMA loop over 334 lines of 240 pixels (512-byte stride), two frame buffers. PLL 400/80, cycle counter on, no watchdog |
+| E24 | Why did every replay of TE-BOOT's panel path fail on the test unit? (static reading of TE-BOOT and the stock firmware) | TE-BOOT has a fifth panel path, Samsung (SPI-configured, RGB-streamed), chosen when an I²C read of the embedded codec's register 0 succeeds with a nonzero value; op1emu's codec answers 0, so no trace ever took it. The test unit takes it, as the stock firmware's identical SPI/RGB set-up (E23) shows. Every hardware run replayed the wrong panel's path |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1443,3 +1444,73 @@ only TE-BOOT's. This does not yet say why the replayed TE-BOOT path fails,
 but it gives the set-up that runs on this unit every day. What is still
 missing is the panel's start-up commands that select RGB mode: they happen
 at boot, before any plugin runs.
+
+## E24: TE-BOOT's Samsung panel path (2026-11-29, static analysis)
+
+**Question.** Why does TE-BOOT's panel-A traffic, replayed exactly, do
+nothing on a unit where TE-BOOT itself works? E23 showed that the stock
+firmware drives this panel as an RGB video panel.
+
+**Method.** Both programs disassembled with `bfin-elf-objdump`, read to
+understand, not copied:
+
+- the stock application's SDRAM code (plaintext; only its L1 blocks are
+  encrypted);
+- TE-BOOT's L1 and SDRAM code, which is not encrypted.
+
+Functions were located through their assert strings
+(`..\src\bf\RGB.cpp`, `SPI.cpp`, `samsung.cpp`, `cmel.cpp`).
+
+**The stock firmware's panel start-up** (`0x019617E4`):
+
+1. The RGB stream (`0x01A2FDC4`): timers 7, 0 and 1 and the PPI with exactly
+   the values E23 read on the device, then the self-looping DMA descriptor.
+2. Expander 0x20 register 0x15 bit 3 low, 1 ms, high: the reset pulse.
+3. SPI, 18 bytes.
+4. 20 ms, an enable, 80 ms.
+5. Bit 5 high: the panel's supply.
+6. 32 ms, then SPI, 57 + 9 bytes.
+7. Poll until ready.
+
+The SPI controller runs as master, 8-bit, `SPI_BAUD` 40 (1 MHz), on PG2-PG4
+(`PORTG_FER |= 0x1C`, mux 2). The panel's chip select is PH8, a GPIO that
+INIT leaves high. Transfers are interrupt-driven (SIC interrupt 21 to IVG8),
+in 3-byte packets (`SPI.cpp`: `length % 3 == 0`).
+
+**TE-BOOT has the same path** (`0xFFA0782C`), with its tables in L1 data A,
+readable in the file. Samsung-style 16-bit register writes, `70 00 rr`
+(index) then `72 hh ll` (data):
+
+- after reset: R02 = 0x0192, R03 = 0x0130, R10 = 0x0000;
+- after the supply: gamma R70-R78 (`2580 2780 3380 1D18 1F11 2419 1A14 211A
+  2013`), then R22;
+- last: R05 = 0x0001 (display on), R22.
+
+There is a second gamma set, a per-unit calibration file
+(`/yaffs2/samsung.dat`), and a power-down (R05 = 0, R10 = 1).
+
+**How TE-BOOT chooses** (`0xF4E6`-`0xF5AE`): `0xFFA061F4` reads the embedded
+codec's register 0 over I²C (device 0x1A).
+
+- If the read fails or gives 0, a flag is set and TE-BOOT takes the
+  parallel-bus family (default, A, B, C2, chosen by the panel probes of
+  E16/E17).
+- Otherwise it takes the Samsung path: the RGB set-up, then `0xFFA0782C`.
+
+On a BF524C the codec's register 0 resets to 0x097. op1emu's dummy device
+at 0x1A answers 0 (its source calls the flag "is_not_display_flip"), so
+every TE-BOOT trace here followed the parallel family.
+
+**Consequence.** The test unit's panel is the Samsung one. Its menu
+geometry matched variant A's because both are 320-pixel panels. E19-E22
+replayed another panel's path: harmless (its I²C steps are the same power
+and reset pins, and its bus words fell on lines the panel uses as SPI, with
+its chip select, PH8, never driven), but it could never work.
+
+**Next.**
+
+- op1emu: the codec answering its reset value, an SPI controller (registers,
+  transfer completion, interrupt 21) and an SPI trace, so TE-BOOT's Samsung
+  path can be traced and replayed as its other paths were.
+- The panel identification in SAFETY.md S8 must cover the Samsung path:
+  TE-BOOT chooses by the codec, not by a panel probe.
