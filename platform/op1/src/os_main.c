@@ -48,9 +48,10 @@ static void measure_codec(char script)
     static jim_op1_codec_measure m;
     jim_op1_codec_measure_clock(&m, 1000);
     log_number("status ", (uint32_t)m.status, 0);
-    log_number("words in 1000 ms: ", m.words, 0);
-    log_number("frames a second (2 words each): ", m.words / 2u, 0);
-    log_number("master clock / 1000 Hz (frames x 256): ", m.words / 2u * 256u / 1000u, 0);
+    log_number("received words in 1000 ms (ADC clock): ", m.words, 0);
+    log_number("transmitted words in 1000 ms (DAC clock): ", m.tx_words, 0);
+    log_number("tx frames a second (if 2 words each): ", m.tx_words / 2u, 0);
+    log_number("master clock / 1000 Hz (tx frames x 256): ", m.tx_words / 2u * 256u / 1000u, 0);
     log_number("overflows ", m.overflows, 0);
     log_number("SPORT0 RCR1 ", m.rcr1, 1);
     log_number("SPORT0 RCR2 ", m.rcr2, 1);

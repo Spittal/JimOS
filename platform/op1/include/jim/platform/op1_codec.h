@@ -10,8 +10,9 @@
 #include <stdint.h>
 
 typedef struct jim_op1_codec_measure {
-    int status;        /* 0 measured; 1 the codec did not answer its probe; 2 a write failed; 3 no words came */
-    uint32_t words;    /* words SPORT0 received (by DMA) in the measuring time */
+    int status;        /* 0 measured; 1 the codec did not answer its probe; 2 a write failed; 3 no words came either way */
+    uint32_t words;    /* words SPORT0 received (by DMA) in the measuring time: framed by the ADC's clock */
+    uint32_t tx_words; /* words SPORT0 transmitted (zeros, by DMA) in the same time: framed by the DAC's clock */
     uint32_t ms;       /* the measuring time */
     uint32_t overflows; /* receive FIFO overflows and DMA errors seen (the count may be short then) */
     uint16_t rcr1, rcr2, stat; /* SPORT0's receive set-up and its status at the end */

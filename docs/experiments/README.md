@@ -47,7 +47,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E40 | The picture shifts at each redraw | The PPI underruns (PPI_STATUS UNDR, read on the unit): the core's SDRAM copy starves the video DMA. A frame-order copy helped, not enough; the copy now goes by memory DMA, which yields to the video. `SHELL3.OP1` still underran on the unit |
 | E41 | Drawing in L1 tiles | Fixed on the unit: no underrun in about 247 redraws. The core draws 32 x 32 tiles in L1, memory DMA moves them, and the core makes no SDRAM traffic to draw. Tiles equal the whole scene pixel for pixel (both targets) |
 | E42 | The safe-area finder | Measured on the unit: visible columns 0–316, rows 0–146 (the bezel hides 3 columns and 13 rows). Safe area 0,0,317,147 |
-| E43 | The codec's clock, outputs off | The stock audio pins (S8), the codec as master with its outputs off, SPORT0 receive by DMA: 44,100 frames a second in op1emu (its fixed rate). `CLOCK.OP1` pending the unit |
+| E43 | The codec's clock, outputs off | On the unit, receive counted nothing (its frame clock is likely the ADC's, powered down). `CLOCK2.OP1` counts transmit too (the DAC's clock), with both stereo-bit candidates; pending the unit |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2504,3 +2504,29 @@ Expected frame rates, by master clock:
 emulator's fixed rate, with no overflows. This proves the mechanics, not the
 board. `CLOCK.OP1` gated on every variant and released. It runs the
 measurement at start-up and logs it, then runs the shell. Pending the unit.
+
+**Result with `CLOCK.OP1` (device, 2026-11-30).**
+
+- The codec answered and took every write.
+- SPORT0 received nothing: 0 words, `RCR1` 0x4401, `RCR2` 0x011F, `STAT`
+  0x0040 (only the idle transmit-hold flag).
+- No bit clock or frame sync reached the receive side. The likeliest reason
+  is that receive is framed by the ADC's clock (RECLRC), which the outputs-off
+  set-up powers down with the ADC.
+- A second doubt: which RCR2/TCR2 bit is the stereo frame sync. op1emu models
+  bit 8; ADI's headers (from memory) put it at bit 9, with bit 8 the
+  secondary channel. The hardware reference wasn't available.
+
+**Change (`CLOCK2.OP1`).**
+
+- Both directions are measured at once. Transmit sends zeros by DMA (channel
+  4) to the muted DAC, with the outputs still powered down, and is framed by
+  the DAC's clock (PBLRC).
+- Bits 8 and 9 are set on both sides: whichever is the stereo bit, words
+  count. The secondary channel can only double the count, and the doubled
+  candidates (88,200, 93,750, 96,000, 132,300 frames a second) don't collide
+  with the single ones.
+- In op1emu: 176,400 words received and 176,400 transmitted. That's 44,100
+  frames, doubled by the secondary channel as predicted.
+- `CLOCK2.OP1` gated on every variant and released.
+- The first log: `local/hardware-runs/e43-clock1-20261130.log`.
