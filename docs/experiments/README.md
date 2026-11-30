@@ -47,7 +47,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E40 | The picture shifts at each redraw | The PPI underruns (PPI_STATUS UNDR, read on the unit): the core's SDRAM copy starves the video DMA. A frame-order copy helped, not enough; the copy now goes by memory DMA, which yields to the video. `SHELL3.OP1` still underran on the unit |
 | E41 | Drawing in L1 tiles | Fixed on the unit: no underrun in about 247 redraws. The core draws 32 x 32 tiles in L1, memory DMA moves them, and the core makes no SDRAM traffic to draw. Tiles equal the whole scene pixel for pixel (both targets) |
 | E42 | The safe-area finder | Measured on the unit: visible columns 0–316, rows 0–146 (the bezel hides 3 columns and 13 rows). Safe area 0,0,317,147 |
-| E43 | The codec's clock, outputs off | On the unit, receive counted nothing (its frame clock is likely the ADC's, powered down). `CLOCK2.OP1` counts transmit too (the DAC's clock), with both stereo-bit candidates; pending the unit |
+| E43 | The codec's clock, outputs off | On the unit, no clock reaches SPORT0 in either direction (0 words; the transmit FIFO full). Next: read the stock firmware's SPORT, DMA and pin set-up with `jimos.regs` 0.3.0 |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2530,3 +2530,26 @@ measurement at start-up and logs it, then runs the shell. Pending the unit.
   frames, doubled by the secondary channel as predicted.
 - `CLOCK2.OP1` gated on every variant and released.
 - The first log: `local/hardware-runs/e43-clock1-20261130.log`.
+
+**Result with `CLOCK2.OP1` (device, 2026-11-30).** Neither direction moved:
+
+- 0 words received, 0 transmitted.
+- `STAT` 0x0008: TXF, the transmit FIFO full. The DMA filled it, and no bit
+  clock shifted anything out.
+- So no clock reaches SPORT0 at all. The suspects:
+  - the pins: SPORT0 on other pins, or the stock firmware's `PORTH_MUX`
+    0x000C, against TE-BOOT's 0x00CC that JimOS keeps;
+  - the codec's master clock: from somewhere the stock firmware enables;
+  - settings that didn't take.
+- E23's snapshot has no SPORT registers. It does show two more stock
+  settings: `EBIU_AMGCTL` 0x01F2, with CDPRIO set, so DMA has priority over
+  the core for SDRAM (E40's question), and the data cache on (`DMEM_CONTROL`
+  0x101B).
+
+**Next: read the stock firmware's audio set-up on the unit.** `jimos.regs`
+0.3.0 (local, not in this repository; built with the Opus kit and JimOS's
+toolchain) adds SPORT0/1 configuration and status (never their data
+registers), DMA channels 1–7, `SIC_IAR4`–`SIC_IAR7` and the DMA traffic
+control registers. It reads only, as in E23.
+
+Logs: `local/hardware-runs/e43-clock1-20261130.log`, `e43-clock2-20261130.log`.
