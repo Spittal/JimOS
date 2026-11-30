@@ -214,9 +214,21 @@ def final_pin_muxes(path: str) -> dict[int, int]:
     return last
 
 
+# The panel's I2C devices (SAFETY.md S8; M2.1, E3): the power manager, whose register 2 enables the panel's supply,
+# and expander 0x20, whose port B switches the panel's supply and reset. The checks below compare only these
+# devices' writes; writes to every other device (the key expanders, the amplifier, the codec) are S4's to police
+# (the allowlist, enforced by the guarded driver), and may come at any time (the owner's decision, 2026-11-30).
+PANEL_TWI_DEVICES = {0x09, 0x20}
+
+
+def panel_view(events: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """The events without I2C writes to devices other than the panel's."""
+    return [e for e in events if not e[2].startswith("TWI ") or int(e[2].split()[1], 16) in PANEL_TWI_DEVICES]
+
+
 def setup_and_frames(pins: str, twi: str | None):
     """The timeline split at the switch to the PPI: the set-up, and the per-frame steps after it."""
-    events = timeline(pins, twi)
+    events = panel_view(timeline(pins, twi))
     switch = ppi_switch(load(pins))
     if switch is None or any(e[2].startswith("SPI ") for e in events):
         return events, []  # the Samsung path: its SPI packets go on after the video starts; no per-frame steps
@@ -498,14 +510,15 @@ def generate_samsung(path: str, twi_path: str, tag: str) -> None:
 def none(pins: str, twi: str) -> int:
     """Exit 0 if the run put nothing on the panel: no bus step, I2C write after the start-up, SPI packet or
     hand-over to the PPI (an owner-confirmed image on a board whose codec says otherwise, SAFETY.md S8)."""
-    got = timeline(pins, twi)
+    got = panel_view(timeline(pins, twi))
     ok = not got and ppi_switch(load(pins)) is None
     print(f"panel: {len(got)} steps{'' if ok else ', expected none'}" + ("" if ok else f": {got[0][2][:60]!r}..."))
     return 0 if ok else 1
 
 
 def prefix(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
-    ref, got = [e[2] for e in timeline(ref_pins, ref_twi)], [e[2] for e in timeline(pins, twi)]
+    ref = [e[2] for e in panel_view(timeline(ref_pins, ref_twi))]
+    got = [e[2] for e in panel_view(timeline(pins, twi))]
     ok = 0 < len(got) < len(ref) and ref[:len(got)] == got
     print(f"panel: {len(got)} steps, {'the start of' if ok else 'NOT the start of'} TE-BOOT's {len(ref)}"
           + (f", stopped before {ref[len(got)][:60]!r}" if ok else ""))

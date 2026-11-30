@@ -272,7 +272,10 @@ The OLED panel's controller has registers that look like its own power supply
   variant's script the DEFAULT one's up to the probe that names it);
   `scripts/emu-panel-check.sh` (in op1emu with a panel that releases the bus
   when the read strobe rises, patch 0009: the image's traffic on both buses
-  equals TE-BOOT's for each variant it identifies, frames included, and its
+  equals TE-BOOT's for each variant it identifies, on I²C counting only the
+  panel's devices, the power manager (0x09) and expander 0x20 (the owner's
+  decision, 2026-11-30: writes to other devices, such as the key expanders,
+  the amplifier and the codec, are S4's to police and may come at any time), frames included, and its
   timer, PPI and DMA values equal TE-BOOT's, but `PPI_DELAY` above; for every other variant it stops
   where TE-BOOT's paths part and sends no frame; an owner-confirmed image
   plays exactly A's traffic also when the probe reads nothing, and stops on
