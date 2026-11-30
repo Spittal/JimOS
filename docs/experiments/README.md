@@ -34,6 +34,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E27 | Does JimOS run on the unit at all? | Yes: with a 20 s (8-billion-cycle) wait first, the screen stayed black 54 s, then went white for about 5 s, then black. The white is JimOS's panel power-up; the boot clock is about 150 MHz. The black comes about 5 s after a script that ends in 0.32 s |
 | E28 | Which step lights the panel, and which darkens it? | Expander 0x20 output latch B = 0x28 (bit 5) lights it white; about 6 s later it goes dark by itself, whatever the script is doing. The SPI set-up and display-on change nothing visible. Port H's multiplexer and the frame-done status, now as TE-BOOT's, changed nothing |
 | E29 | What does the unit's codec answer? | Nonzero: the panel lit at 10 s. By TE-BOOT's own test the unit is the Samsung board, and the Samsung script is the right one. Register by register (op1emu) the image leaves the panel's pins, SPI, timers, PPI and DMA as TE-BOOT does; on the unit the panel still never takes the set-up |
+| E30 | A diagnostic channel over USB | Pending the hardware run. In op1emu the image enumerates over USB/IP and its strings carry the codec's answer, the steps played, the bytes the SPI controller received, and the PLL |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1798,4 +1799,52 @@ So, as far as op1emu can show, the image does what TE-BOOT does, and on the
 unit the panel lights (power) but shows neither the set-up nor the video.
 What op1emu cannot show is the electrical side: the SPI and chip-select
 waveforms at the panel, and the video's clock and syncs.
+
+## E30: A diagnostic channel over USB (2026-11-29, pending the hardware run)
+
+**Why.** Every hardware result so far was the owner timing a white screen.
+The OP-1's USB port can carry a report instead: a device enumerates on any
+computer with no driver, and its string descriptors are shown as they are
+(macOS: `system_profiler SPUSBDataType`).
+
+**TE-BOOT's USB, traced.** op1emu serves the USB port over USB/IP (port
+3240). `tools/usbip_read.py` (new, standard library only) attaches and reads
+the descriptors as a host enumerating would. On TE-BOOT's upload mode
+(`local/emu-runs/usb-teboot`, key `t1` in the menu) it reads "OP-1 Disk"
+(2367:0002, mass storage), and the register trace shows all of TE-BOOT's USB
+set-up: `USB_GLOBINTR` 7, `USB_GLOBAL_CTL` 1, `USB_POWER` 0x20 then 0x60
+(high speed, soft connect), `USB_INTRUSBE` 0x27, `USB_INTRTXE` 1,
+`USB_INTRRXE` 0, interrupt flags cleared, EP0's packet size 64. No PHY or
+USB clock register is written: the reset values serve. Each control request:
+`USB_INTRTX` = 1 (write 1 to clear), `CSR0` = 0x41, EP0's TX count, the
+reply into the FIFO 16 bits at a time, `CSR0` = 0x0A.
+
+**The driver.** `platform/op1/src/usb.c` (`op1_usb.h`): the same set-up at
+full speed (high speed off, so no host asks for a device qualifier), polled.
+EP0 as TE-BOOT answers it, in 64-byte packets; GET_DESCRIPTOR (device,
+configuration, strings), SET_ADDRESS (applied after the status stage),
+SET_CONFIGURATION, GET_CONFIGURATION, GET_STATUS, SET_INTERFACE, the
+features; anything else stalled. Device 1209:0001 (pid.codes' test id),
+vendor-specific, one interface, no endpoints but EP0. Five strings of up to
+60 characters, set before connecting.
+
+**The image.** `jimos-diag-usb` (`USBDG.OP1`): `PANELDG.OP1`, then, whether
+the script played or stopped, the report:
+
+| String | Holds |
+|---|---|
+| serial | `S<script><variant> C<codec> R<read status> O<by owner> N<steps> T<I2C failures>` |
+| configuration | `SPI <packets> OR <bytes received, OR-ed> AND <AND-ed> LAST <the last packet's 3> STAT <SPI_STAT>` |
+| interface | `PLL <PLL_CTL found> <PLL_DIV found> <PLL_STAT>` |
+
+The SPI bytes cost no new traffic: the driver always read `SPI_RDBR` for each
+byte; it now keeps what it read. On the unit they show whether the panel's
+data-out line reaches the processor, and its level.
+
+**Result (op1emu).** Through the real boot path (boot ROM, INIT, the image
+from NAND): with the codec answering 0x9797, "SS- C9797 R0 O0 N169 T0",
+"SPI 28 OR 00 AND 00 LAST 000000 STAT 0021" (op1emu's SPI receives zeros),
+"PLL 0000 0000 0000" (op1emu does not model the PLL); with the codec
+answering 0, "SD? C0000 R0 O0 N0 T0" and no SPI. Gated `--confirmed S`: 157
+steps and 27 display values the same as TE-BOOT's.
 

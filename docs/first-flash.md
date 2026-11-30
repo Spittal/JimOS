@@ -35,6 +35,7 @@ any package, and installed the same way:
 | `PANELDG.OP1` | `jimos-diag-panel` (E20-E26) | For a unit whose owner confirmed the Samsung panel (by E23's register snapshot). Draws its screen, then plays the panel script chosen by the codec, as TE-BOOT does; the Samsung panel's video shows the screen from its start. Shows the codec's answer, whether the codec ("ID BY CODEC") or the owner's word chose the script, the steps played, the PLL registers, and the colour bars. `--confirmed S` |
 | `SLOWDG.OP1` | `jimos-diag-slow` (E28) | The same as `PANELDG.OP1` in slow motion: 8 s more at each of the script's nine pauses, so a stopwatch shows which step changes the screen. `--confirmed S`, gated with `JIM_GATE_RUN_MS=90000` |
 | `CODECDG.OP1` | `jimos-diag-codec` (E29) | The codec's answer, told by the panel: it lights about 10 s after power-on if the codec answered nonzero (TE-BOOT's Samsung board), about 30 s if the read failed, never if it answered 0. `--confirmed S`, gated with `JIM_GATE_RUN_MS=40000` |
+| `USBDG.OP1` | `jimos-diag-usb` (E30) | `PANELDG.OP1`, then a report over the USB port: the OP-1 enumerates as "JimOS diagnostics" (1209:0001), its serial number, configuration and interface strings holding the codec's answer, the script and steps played, what the SPI controller received, and the PLL. Read with `system_profiler SPUSBDataType` (macOS) or `tools/usbip_read.py` (op1emu). `--confirmed S` |
 
 ```sh
 python3 -I tools/mkpkg.py build build/bfin-sim/platform/op1/jimos-diag-panel.ldr build/pkg/PANELDG.OP1

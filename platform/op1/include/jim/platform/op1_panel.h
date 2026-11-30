@@ -51,6 +51,18 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed, const 
  */
 void jim_op1_panel_slow_motion(uint32_t ms);
 
+/* What the SPI controller received while the Samsung script sent its packets (E30): the panel's
+ * data-out, if it is wired to the processor, or the line's idle level. */
+typedef struct jim_op1_panel_spi {
+    uint32_t packets;   /* packets sent whole */
+    uint8_t rx_or;      /* every byte received, OR-ed */
+    uint8_t rx_and;     /* and AND-ed (0xFF before any) */
+    uint16_t stat_last; /* SPI_STAT after the last packet's last byte */
+    uint8_t rx_last[3]; /* the last packet's three received bytes */
+} jim_op1_panel_spi;
+
+void jim_op1_panel_spi_seen(jim_op1_panel_spi *out);
+
 /*
  * Codec signal, for diagnostics: when the Samsung script is chosen, pause
  * first 10 s if the codec read answered (nonzero), 30 s if it failed (the

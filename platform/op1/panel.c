@@ -344,6 +344,21 @@ static void spi_pins(void)
 }
 
 /* JIM_PANEL_SPI: one 3-byte packet, each byte started by a read of SPI_RDBR (TIMOD 0) and waited for. */
+/* What the SPI controller received during the packets (the panel's data-out line, if wired; E30). */
+static jim_op1_panel_spi spi_seen = { 0, 0, 0xFFu, 0, { 0, 0, 0 } };
+
+void jim_op1_panel_spi_seen(jim_op1_panel_spi *out)
+{
+    *out = spi_seen;
+}
+
+static void spi_received(int i, uint16_t value)
+{
+    spi_seen.rx_last[i] = (uint8_t)value;
+    spi_seen.rx_or |= (uint8_t)value;
+    spi_seen.rx_and &= (uint8_t)value;
+}
+
 static int spi_packet(uint8_t b0, uint8_t b1, uint8_t b2)
 {
     const uint8_t bytes[3] = { b0, b1, b2 };
@@ -352,18 +367,24 @@ static int spi_packet(uint8_t b0, uint8_t b1, uint8_t b2)
     for (int i = 0; i < 3; i++) {
         SPI_TDBR = bytes[i];
         __asm__ volatile("SSYNC;");
-        (void)SPI_RDBR;
+        const uint16_t rx = SPI_RDBR; /* starts this byte's transfer; holds the byte before's */
+        if (i > 0) {
+            spi_received(i - 1, rx);
+        }
         const uint32_t start = jim_op1_cycles();
         while (!(SPI_STAT & SPI_RXS)) {
             if (jim_op1_cycles() - start >= JIM_OP1_CYCLES_PER_MS) {
+                spi_seen.stat_last = SPI_STAT;
                 SPI_CTL = 0x1008u;
                 return 1;
             }
         }
     }
+    spi_seen.stat_last = SPI_STAT;
     SPI_CTL = 0x1008u; /* SPE off first, as TE-BOOT's handler: with SPE on, a read of SPI_RDBR starts a transfer */
     sync_wait(0);
-    (void)SPI_RDBR;
+    spi_received(2, SPI_RDBR);
+    spi_seen.packets++;
     return 0;
 }
 

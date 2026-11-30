@@ -24,17 +24,27 @@
  * the owner can time which step changes the screen. jimos-diag-codec (E29)
  * is built with JIM_DIAG_CODEC_SIGNAL: the panel lights 10 s after the start
  * if the codec answered nonzero, 30 s if the read failed, never if it
- * answered 0 (jim_op1_panel_codec_signal).
+ * answered 0 (jim_op1_panel_codec_signal). jimos-diag-usb (E30) is built
+ * with JIM_DIAG_USB: after the script (played or stopped) it also tells
+ * everything over the USB port, as string descriptors (op1_usb.h):
+ *
+ *   serial         S<script><variant> C<codec> R<read> O<by owner> N<steps> T<I2C failures>
+ *   configuration  SPI <packets> OR <rx or> AND <rx and> LAST <3 bytes> STAT <SPI_STAT>
+ *   interface      PLL <ctl found> <div found> <stat> USB <requests>
  */
 #include <stdint.h>
 
 #include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
+#include "jim/platform/op1_usb.h"
 #include "screen_text.h"
 
 #ifndef JIM_DIAG_CODEC_SIGNAL
 #define JIM_DIAG_CODEC_SIGNAL 0
+#endif
+#ifndef JIM_DIAG_USB
+#define JIM_DIAG_USB 0
 #endif
 #ifndef JIM_DIAG_SLOW_MS
 #define JIM_DIAG_SLOW_MS 0
@@ -73,6 +83,79 @@ static void draw(const jim_canvas *c, const jim_op1_panel_result *panel, const j
     jim_fill(c, W - 1, 0, W, H, JIM_WHITE);
 }
 
+#if JIM_DIAG_USB
+/* Appends `text` at *at. */
+static void put_text(char *line, unsigned *at, const char *text)
+{
+    while (*text && *at < JIM_OP1_USB_STRING_MAX) {
+        line[(*at)++] = *text++;
+    }
+    line[*at] = 0;
+}
+
+/* Appends `text`, then `value` in `digits` hex digits (0: decimal), at *at. */
+static void put(char *line, unsigned *at, const char *text, uint32_t value, int digits)
+{
+    put_text(line, at, text);
+    char number[12];
+    if (digits) {
+        jim_hex(number, value, digits);
+    } else {
+        jim_decimal(number, value);
+    }
+    for (const char *n = number; *n && *at < JIM_OP1_USB_STRING_MAX; n++) {
+        line[(*at)++] = *n;
+    }
+    line[*at] = 0;
+}
+
+static void report(const jim_op1_panel_result *panel, const jim_op1_clocks *clocks)
+{
+    char line[JIM_OP1_USB_STRING_MAX + 1];
+    unsigned at = 0;
+    const char sv[3] = { panel->script ? panel->script : '-', panel->variant ? panel->variant : '-', 0 };
+    put_text(line, &at, "S");
+    put_text(line, &at, sv);
+    put(line, &at, " C", panel->codec, 4);
+    put(line, &at, " R", panel->codec_read, 1);
+    put(line, &at, " O", panel->by_owner, 1);
+    put(line, &at, " N", panel->steps, 0);
+    put(line, &at, " T", panel->twi_failed, 0);
+    jim_op1_usb_set_string(JIM_OP1_USB_SERIAL, line);
+
+    jim_op1_panel_spi spi;
+    jim_op1_panel_spi_seen(&spi);
+    at = 0;
+    put(line, &at, "SPI ", spi.packets, 0);
+    put(line, &at, " OR ", spi.rx_or, 2);
+    put(line, &at, " AND ", spi.rx_and, 2);
+    put(line, &at, " LAST ", (uint32_t)spi.rx_last[0] << 16 | (uint32_t)spi.rx_last[1] << 8 | spi.rx_last[2], 6);
+    put(line, &at, " STAT ", spi.stat_last, 4);
+    jim_op1_usb_set_string(JIM_OP1_USB_CONFIGURATION, line);
+
+    at = 0;
+    put(line, &at, "PLL ", clocks->pll_ctl_found, 4);
+    put(line, &at, " ", clocks->pll_div_found, 4);
+    put(line, &at, " ", clocks->pll_stat, 4);
+    jim_op1_usb_set_string(JIM_OP1_USB_INTERFACE, line);
+}
+
+/* Serves the report over USB, and the video if it runs, for ever. */
+static void serve(const jim_op1_panel_result *panel, const jim_op1_clocks *clocks)
+{
+    jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
+    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS diagnostics E30");
+    report(panel, clocks);
+    jim_op1_usb_start();
+    for (;;) {
+        jim_op1_usb_poll();
+        if (panel->script == 'S') {
+            jim_op1_panel_video_service();
+        }
+    }
+}
+#endif
+
 int main(void)
 {
     static jim_op1_clocks clocks;
@@ -82,13 +165,16 @@ int main(void)
     draw(&c, &panel, &clocks, 0);
     jim_op1_panel_slow_motion(JIM_DIAG_SLOW_MS);
     jim_op1_panel_codec_signal(JIM_DIAG_CODEC_SIGNAL);
-    if (jim_op1_panel_init(&panel, 'S', frame) != 0) {
+    if (jim_op1_panel_init(&panel, 'S', frame) != 0 || panel.script != 'S') {
+#if JIM_DIAG_USB
+        serve(&panel, &clocks); /* stopped: no frame, but the report */
+#endif
         return 2; /* stopped: what the frame shows is all there is (SAFETY.md S8) */
     }
-    if (panel.script != 'S') {
-        return 2;
-    }
     draw(&c, &panel, &clocks, 1);
+#if JIM_DIAG_USB
+    serve(&panel, &clocks);
+#endif
     for (;;) {
         jim_op1_panel_video_service(); /* as TE-BOOT's handler, after each frame (E28) */
     }

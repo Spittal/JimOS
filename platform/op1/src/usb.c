@@ -1,0 +1,317 @@
+/*
+ * The OP-1's USB port as a minimal diagnostic device (op1_usb.h, E30).
+ *
+ * The ADSP-BF52x USB controller (a Mentor USB OTG core, registers 16 bits wide
+ * at a 4-byte stride from 0xFFC03800). Set up and driven with the register
+ * values TE-BOOT's upload mode uses (op1emu MMR trace, E30): interrupts routed
+ * as it routes them, the controller enabled, EP0's packet size 64, then soft
+ * connect. Endpoint 0 as TE-BOOT answers it: acknowledge the setup packet
+ * (CSR0 0x41), the reply's length in EP0's TX count, the reply into the FIFO
+ * 16 bits at a time, then TXPKTRDY with DATAEND (0x0A). Unlike TE-BOOT, full
+ * speed only (high speed off), so no host asks for a device qualifier.
+ */
+#include "jim/platform/op1_usb.h"
+
+#include <stddef.h>
+
+#include "jim/platform/op1_cycles.h"
+
+#define REG(offset) (*(volatile uint16_t *)(0xFFC03800u + (offset)))
+#define USB_FADDR REG(0x000)
+#define USB_POWER REG(0x004)
+#define USB_INTRTX REG(0x008)
+#define USB_INTRRX REG(0x00C)
+#define USB_INTRTXE REG(0x010)
+#define USB_INTRRXE REG(0x014)
+#define USB_INTRUSB REG(0x018)
+#define USB_INTRUSBE REG(0x01C)
+#define USB_INDEX REG(0x024)
+#define USB_GLOBINTR REG(0x02C)
+#define USB_GLOBAL_CTL REG(0x030)
+#define USB_CSR0 REG(0x044)    /* indexed: EP0's with USB_INDEX 0 */
+#define USB_COUNT0 REG(0x050)  /* indexed */
+#define USB_EP0_FIFO REG(0x080)
+#define USB_EP0_TXMAXP REG(0x200)
+#define USB_EP0_RXMAXP REG(0x208)
+#define USB_EP0_TXCOUNT REG(0x228)
+
+#define POWER_SOFT_CONN 0x0040u
+#define INTRUSB_RESET 0x0004u
+
+#define CSR0_RXPKTRDY 0x0001u
+#define CSR0_TXPKTRDY 0x0002u
+#define CSR0_SENTSTALL 0x0004u
+#define CSR0_DATAEND 0x0008u
+#define CSR0_SETUPEND 0x0010u
+#define CSR0_SENDSTALL 0x0020u
+#define CSR0_SERVICED_RXPKTRDY 0x0040u
+#define CSR0_SERVICED_SETUPEND 0x0080u
+
+#define EP0_PACKET 64u
+#define PACKET_WAIT (20u * JIM_OP1_CYCLES_PER_MS)
+
+/* pid.codes (an open-source vendor id); product 0x0001 is its test id. */
+#define VENDOR 0x1209u
+#define PRODUCT 0x0001u
+
+static const uint8_t device_descriptor[18] = {
+    18, 1, 0x00, 0x02, /* USB 2.0 */
+    0, 0, 0, EP0_PACKET,
+    VENDOR & 0xFF, VENDOR >> 8, PRODUCT & 0xFF, PRODUCT >> 8,
+    0x30, 0x00, /* release: E30 */
+    JIM_OP1_USB_MANUFACTURER, JIM_OP1_USB_PRODUCT, JIM_OP1_USB_SERIAL, 1,
+};
+
+static const uint8_t config_descriptor[18] = {
+    9, 2, 18, 0, 1, 1, JIM_OP1_USB_CONFIGURATION, 0x80, 50, /* bus powered, 100 mA */
+    9, 4, 0, 0, 0, 0xFF, 0, 0, JIM_OP1_USB_INTERFACE,       /* vendor-specific, no endpoints */
+};
+
+static const uint8_t languages[4] = { 4, 3, 0x09, 0x04 }; /* English (US) */
+
+/* String descriptors, built in place: length, type 3, then UTF-16LE. */
+static uint8_t strings[JIM_OP1_USB_STRINGS][2 + 2 * JIM_OP1_USB_STRING_MAX];
+
+static uint8_t pending_address;
+static uint8_t address;
+static uint32_t requests;
+
+void jim_op1_usb_set_string(int index, const char *text)
+{
+    if (index < 1 || index > JIM_OP1_USB_STRINGS) {
+        return;
+    }
+    uint8_t *s = strings[index - 1];
+    unsigned n = 0;
+    while (text[n] && n < JIM_OP1_USB_STRING_MAX) {
+        s[2 + 2 * n] = (uint8_t)text[n] < 0x80 ? (uint8_t)text[n] : '?';
+        s[3 + 2 * n] = 0;
+        n++;
+    }
+    s[0] = (uint8_t)(2 + 2 * n);
+    s[1] = 3;
+}
+
+uint32_t jim_op1_usb_requests(void)
+{
+    return requests;
+}
+
+uint8_t jim_op1_usb_address(void)
+{
+    return address;
+}
+
+void jim_op1_usb_start(void)
+{
+    for (int i = 1; i <= JIM_OP1_USB_STRINGS; i++) {
+        if (strings[i - 1][1] != 3) {
+            jim_op1_usb_set_string(i, "");
+        }
+    }
+    USB_GLOBINTR = 0x0007u;  /* as TE-BOOT: every interrupt to INT0 (none is enabled in the SIC) */
+    USB_GLOBAL_CTL = 0x0001u; /* GLOBAL_ENA */
+    USB_POWER = 0x0000u;     /* full speed only */
+    USB_INTRUSBE = 0x0027u;  /* as TE-BOOT */
+    USB_INTRTXE = 0x0001u;
+    USB_INTRRXE = 0x0000u;
+    USB_INTRTX = 0x00FFu;    /* clear */
+    USB_INTRRX = 0x00FFu;
+    USB_INDEX = 0;
+    USB_EP0_RXMAXP = EP0_PACKET;
+    USB_EP0_TXMAXP = EP0_PACKET;
+    __asm__ volatile("SSYNC;");
+    USB_POWER = POWER_SOFT_CONN;
+    __asm__ volatile("SSYNC;");
+}
+
+void jim_op1_usb_reconnect(void)
+{
+    USB_POWER = 0;
+    __asm__ volatile("SSYNC;");
+    jim_op1_wait_cycles(200u * JIM_OP1_CYCLES_PER_MS); /* the host sees the device leave */
+    pending_address = 0;
+    address = 0;
+    USB_FADDR = 0;
+    USB_POWER = POWER_SOFT_CONN;
+    __asm__ volatile("SSYNC;");
+}
+
+/* Waits for the controller to send the packet in EP0's FIFO; 0 when sent, 1 if the host ended
+ * the transfer first (a new setup packet or SETUPEND), or the wait ran out. */
+static int wait_sent(void)
+{
+    const uint32_t start = jim_op1_cycles();
+    for (;;) {
+        const uint16_t csr = USB_CSR0;
+        if (!(csr & CSR0_TXPKTRDY)) {
+            return 0;
+        }
+        if (csr & (CSR0_SETUPEND | CSR0_RXPKTRDY) || jim_op1_cycles() - start >= PACKET_WAIT) {
+            return 1;
+        }
+    }
+}
+
+/* The data stage of an IN request: `data`, at most `limit` bytes, in packets of 64. */
+static void reply(const uint8_t *data, uint32_t length, uint32_t limit)
+{
+    if (length > limit) {
+        length = limit;
+    }
+    USB_CSR0 = CSR0_SERVICED_RXPKTRDY | CSR0_RXPKTRDY; /* 0x41, as TE-BOOT */
+    uint32_t sent = 0;
+    for (;;) {
+        const uint32_t n = length - sent < EP0_PACKET ? length - sent : EP0_PACKET;
+        USB_EP0_TXCOUNT = (uint16_t)n;
+        for (uint32_t i = 0; i < n; i += 2) {
+            const uint16_t lo = data[sent + i];
+            const uint16_t hi = i + 1 < n ? data[sent + i + 1] : 0;
+            USB_EP0_FIFO = (uint16_t)(lo | (hi << 8));
+        }
+        sent += n;
+        /* The last packet: all of it sent, and short (or exactly what the host asked for). */
+        const int last = sent == length && (n < EP0_PACKET || sent == limit);
+        USB_CSR0 = (uint16_t)(CSR0_TXPKTRDY | (last ? CSR0_DATAEND : 0)); /* 0x0A last, as TE-BOOT */
+        if (last || wait_sent()) {
+            return;
+        }
+    }
+}
+
+static void no_data(void)
+{
+    USB_CSR0 = CSR0_SERVICED_RXPKTRDY | CSR0_DATAEND;
+}
+
+static void stall(void)
+{
+    USB_CSR0 = CSR0_SERVICED_RXPKTRDY | CSR0_SENDSTALL;
+}
+
+static void setup(const uint8_t *p)
+{
+    const uint8_t type = p[0], request = p[1];
+    const uint16_t value = (uint16_t)(p[2] | p[3] << 8);
+    const uint16_t length = (uint16_t)(p[6] | p[7] << 8);
+    static const uint8_t zero[2] = { 0, 0 };
+    static uint8_t configuration;
+    requests++;
+    if ((type & 0x60) != 0) { /* class or vendor: none */
+        stall();
+        return;
+    }
+    switch (request) {
+    case 6: /* GET_DESCRIPTOR */
+        if (type != 0x80) {
+            break;
+        }
+        switch (value >> 8) {
+        case 1:
+            reply(device_descriptor, sizeof device_descriptor, length);
+            return;
+        case 2:
+            reply(config_descriptor, sizeof config_descriptor, length);
+            return;
+        case 3:
+            if ((value & 0xFF) == 0) {
+                reply(languages, sizeof languages, length);
+                return;
+            }
+            if ((value & 0xFF) <= JIM_OP1_USB_STRINGS) {
+                const uint8_t *s = strings[(value & 0xFF) - 1];
+                reply(s, s[0], length);
+                return;
+            }
+            break;
+        }
+        break;
+    case 5: /* SET_ADDRESS: takes effect after the status stage */
+        if (type == 0x00) {
+            pending_address = (uint8_t)(value & 0x7F);
+            no_data();
+            return;
+        }
+        break;
+    case 9: /* SET_CONFIGURATION */
+        if (type == 0x00 && value <= 1) {
+            configuration = (uint8_t)value;
+            no_data();
+            return;
+        }
+        break;
+    case 8: /* GET_CONFIGURATION */
+        if (type == 0x80) {
+            reply(&configuration, 1, length);
+            return;
+        }
+        break;
+    case 0: /* GET_STATUS */
+        if (type & 0x80) {
+            reply(zero, 2, length);
+            return;
+        }
+        break;
+    case 11: /* SET_INTERFACE: alternate setting 0 only */
+        if (type == 0x01 && value == 0) {
+            no_data();
+            return;
+        }
+        break;
+    case 1: /* CLEAR_FEATURE */
+    case 3: /* SET_FEATURE */
+        if ((type & 0x80) == 0) {
+            no_data();
+            return;
+        }
+        break;
+    }
+    stall();
+}
+
+void jim_op1_usb_poll(void)
+{
+    const uint16_t usb = USB_INTRUSB;
+    if (usb) {
+        USB_INTRUSB = usb;
+        if (usb & INTRUSB_RESET) { /* the controller is back at address 0 */
+            pending_address = 0;
+            address = 0;
+        }
+    }
+    const uint16_t tx = USB_INTRTX;
+    if (tx) {
+        USB_INTRTX = tx; /* write 1 to clear, as TE-BOOT */
+        if ((tx & 1u) && pending_address) {
+            /* EP0's interrupt after SET_ADDRESS was acknowledged: its status stage is done. */
+            address = pending_address;
+            pending_address = 0;
+            USB_FADDR = address;
+        }
+    }
+    USB_INDEX = 0;
+    const uint16_t csr = USB_CSR0;
+    if (csr & CSR0_SENTSTALL) {
+        USB_CSR0 = 0; /* clears SENTSTALL */
+    }
+    if (csr & CSR0_SETUPEND) {
+        USB_CSR0 = CSR0_SERVICED_SETUPEND;
+    }
+    if (!(csr & CSR0_RXPKTRDY)) {
+        return;
+    }
+    uint8_t packet[8] = { 0 };
+    const uint16_t count = USB_COUNT0;
+    for (unsigned i = 0; i < count && i < 8u; i += 2) {
+        const uint16_t word = USB_EP0_FIFO;
+        packet[i] = (uint8_t)word;
+        if (i + 1 < 8u) {
+            packet[i + 1] = (uint8_t)(word >> 8);
+        }
+    }
+    if (count != 8) {
+        stall();
+        return;
+    }
+    setup(packet);
+}
