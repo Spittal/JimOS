@@ -33,7 +33,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E26 | Can JimOS follow TE-BOOT's Samsung path exactly? | In op1emu, yes: the hello image and the panel diagnostic play 156 steps (I²C writes, PH9, 28 SPI packets) and 27 timer, PPI and DMA values, all the same as TE-BOOT's, and show on the emulated Samsung panel. The codec read chooses the path, as TE-BOOT's does. The test unit's menu cannot tell A from Samsung (a factory-tested unit gets a shorter menu); the panel is Samsung by E23 |
 | E27 | Does JimOS run on the unit at all? | Yes: with a 20 s (8-billion-cycle) wait first, the screen stayed black 54 s, then went white for about 5 s, then black. The white is JimOS's panel power-up; the boot clock is about 150 MHz. The black comes about 5 s after a script that ends in 0.32 s |
 | E28 | Which step lights the panel, and which darkens it? | Expander 0x20 output latch B = 0x28 (bit 5) lights it white; about 6 s later it goes dark by itself, whatever the script is doing. The SPI set-up and display-on change nothing visible. Port H's multiplexer and the frame-done status, now as TE-BOOT's, changed nothing |
-| E29 | What does the unit's codec answer? | Pending: `CODECDG.OP1` lights the panel 10 s (answered), 30 s (read failed) or never (answered 0) after the start |
+| E29 | What does the unit's codec answer? | Nonzero: the panel lit at 10 s. By TE-BOOT's own test the unit is the Samsung board, and the Samsung script is the right one. Register by register (op1emu) the image leaves the panel's pins, SPI, timers, PPI and DMA as TE-BOOT does; on the unit the panel still never takes the set-up |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1777,4 +1777,25 @@ panel never lights. In op1emu (codec answering 0x9797) the white step comes
 | about 10 s | answered nonzero: TE-BOOT's Samsung board |
 | about 30 s | did not answer (the read failed) |
 | never | answered 0: TE-BOOT's parallel-bus family |
+
+**E29 result (2026-11-29, stopwatch).** Black 0:00-0:10, white 0:10-0:16,
+black to 1:30. The codec answered nonzero: TE-BOOT, on this unit, takes the
+Samsung path, and so does the image, on the codec's word, not only the
+owner's. The ~6 s from white to black again.
+
+**Then, in op1emu, everything TE-BOOT leaves set against what the image
+leaves** (last value of every register stored, whole runs): the differences
+are caches and their CPLBs, interrupt routing and masks (TE-BOOT takes the
+video DMA's interrupt; the image polls), DMA channels 1-4's peripheral map
+and channel 3 (NAND), the NAND controller, and PG0's interrupt and port G's
+hysteresis bit. Nothing on the panel's pins, SPI, timers, PPI or video DMA.
+TE-BOOT's I²C writes during the panel set-up depend on no value it reads (its
+only reads there: the expander's GPIO, and 0x58 register 0 before writing
+0x58, which looks like the speaker amplifier). TE-BOOT's SPI stores are the
+image's, including mode 0 (`SPI_CTL` 0x5008).
+
+So, as far as op1emu can show, the image does what TE-BOOT does, and on the
+unit the panel lights (power) but shows neither the set-up nor the video.
+What op1emu cannot show is the electrical side: the SPI and chip-select
+waveforms at the panel, and the video's clock and syncs.
 
