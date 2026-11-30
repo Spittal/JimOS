@@ -24,7 +24,8 @@ Results that change a decision link to the ADR or plan they affected.
 | E17 | Can JimOS drive panel variant A as TE-BOOT does, and which probe answers does TE-BOOT accept? (M2.1) | In op1emu, yes: variant A's 28 steps and its per-frame command, step for step; the image shows on an emulated A panel. TE-BOOT tests only the low bytes of reads 2 and 3 for A (`FE 94`) and B (`57 61`), and `EF` for C2; our B test was stricter, now the same. B and C2 still stop the driver, with no frame sent |
 | E18 | Does the hello package pass the emulator gate, the last check before hardware? (S2, S5) | Yes: TE-BOOT's own installer installs `JIMOS.OP1` (12,888 bytes), blocks 0-3 unchanged, the image at block 4 byte for byte; the boot ROM boots it for all four panels and every panel check passes. Planted NAND changes, bad packages and a callback-flagged image are refused |
 | E19 | The first hardware run: why was the screen black? | The driver read the panel's probe answers after releasing the read strobe; a real panel has let go of the bus by then, so "is it A?" read "no" and the default script ran on an A panel (harmless: its I²C steps are A's, its bus words were ignored). Also missing: the PPI's timers and PH9 low. Fixed, the driver now fails closed, and op1emu now catches all three |
-| E20 | What does the real panel answer to the probes? (the panel diagnostic image) | Pending the hardware run. Built: the driver may go on in an owner-confirmed variant's script, TE-BOOT's expander set-up joins the scripts, and `PANELDG.OP1` shows the probes' words on screen; gated on A, A with unreadable answers, and B |
+| E20 | What does the real panel answer to the probes? (the panel diagnostic image) | Run: white for about 2 s at power-on, then black; no text. So the frame did not reach the screen (E21). Built: the driver may go on in an owner-confirmed variant's script, TE-BOOT's expander set-up joins the scripts, and `PANELDG.OP1` shows the probes' words on screen; gated on A, A with unreadable answers, and B |
+| E21 | Does a frame written by the CPU over the bus show where the PPI's did not? (diagnostic v2) | Pending the hardware run. `PANELDG.OP1` v2 writes its screen over the bus first ("GPIO FRAME"), then through the PPI ("PPI FRAME"), and shows PLL_CTL and PLL_DIV |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1301,3 +1302,53 @@ The gate (`--confirmed A`) checks three panels:
   fixed, and the bars show the byte order.
 - Still black: the cause is after the probe (the display path) or in the
   power-up, not the probe.
+
+**E20 result (2026-11-29).** Power-on: white for about 2 s, then black, no
+text. White is the panel's supply coming on before it is set up; it came
+with the default script on the first run too, so it shows power, not a
+working set-up. That the earlier fail-closed run had no white means its probe
+misread. The frame never appeared, so the probe words are still unknown.
+
+The 2 s is a clue to the clock. TE-BOOT holds the panel in that state for
+about 0.1 s, and the driver's pauses are cycle counts calibrated at 400 MHz.
+TE-BOOT sets the PLL itself (400 MHz core); INIT does not. So the image
+probably runs much slower (all pauses only get longer).
+
+The register state at the first frame, TE-BOOT against the image in op1emu:
+pin functions, directions and the multiplexer are the same (PG0's input bit
+aside). Only the PLL, caches, interrupt set-up and the TWI's own registers
+differ. So the frame path is configured as TE-BOOT's; what fails on hardware
+is something op1emu does not model.
+
+## E21: A frame written by the CPU (2026-11-29, pending the hardware run)
+
+**Question.** Does the panel take pixels when the CPU writes them over the
+bus, the way the script's memory clear is written, with no PPI and no
+timers? That separates "the panel is not set up" from "the PPI path does not
+work".
+
+**The image.** `PANELDG.OP1` v2, after the confirmed-A script:
+
+1. Draws its screen and writes it over the bus with
+   `jim_op1_panel_frame_gpio`: command `0x2C`, then each pixel's high byte
+   and low byte with RS high. It is titled "GPIO FRAME A", and the CPU sends
+   each pixel's high byte first, the display command set's order.
+2. Pauses 800 million cycles: 2 s at 400 MHz, longer at a slower clock.
+3. Draws "PPI FRAME A" and streams it through the PPI.
+
+Both screens show the probe words, ID OK or ID BY OWNER, the steps played,
+`PLL_CTL` and `PLL_DIV` as found (TE-BOOT sets 0x2000 and 0x0005), and the
+colour bars.
+
+The compare accepts a CPU-written frame after the hand-over (the frame
+command, then data words only, S8). Gated `--confirmed A`: A, A with
+unreadable answers, and B all pass. The trace shows the frame command with
+99,840 data bytes, then the PPI frame.
+
+**Reading the result.**
+
+| Seen | Meaning |
+|---|---|
+| "GPIO FRAME", then "PPI FRAME" | both paths work |
+| "GPIO FRAME" stays | set-up works; the PPI path fails |
+| black | set-up (or power) fails; the probe and PLL text never appears |

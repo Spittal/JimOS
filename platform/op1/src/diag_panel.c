@@ -1,28 +1,37 @@
 /*
  * jimos-diag-panel: a diagnostic image for a unit whose owner confirmed it
- * has panel variant A (SAFETY.md S7 item 5, S8; experiment E20). Goes to
- * hardware only as a gated, released package (S5).
+ * has panel variant A (SAFETY.md S7 item 5, S8; experiments E20, E21). Goes
+ * to hardware only as a gated, released package (S5).
  *
  * Plays the panel script with the owner's confirmation: where the probe
  * identifies no variant, it goes on in A's script, TE-BOOT's own traffic for
- * that panel, instead of stopping. Then it shows what the probes read:
+ * that panel, instead of stopping. Then it shows the same screen twice:
  *
- *   PANEL DIAG A
+ *   1. "GPIO FRAME": written by the CPU over the panel's bus (the frame
+ *      command, then each pixel's high byte, then its low byte), the way the
+ *      script's memory clear is written: no PPI, no timers.
+ *   2. After a pause (2 s at 400 MHz, longer at a slower clock), "PPI FRAME":
+ *      streamed by the PPI and its timers, as TE-BOOT streams frames.
+ *
  *   A1 wwww wwww wwww    the five words read after command 0x00A1
  *      wwww wwww
  *   04 wwww wwww wwww    the five read after 0x0004 (TE-BOOT's test for A:
  *      wwww wwww         the low bytes of the 2nd and 3rd are FE, 94)
- *   ID OK  or  ID BY OWNER   the probe identified A, or the owner's word did
- *   S nnn                the script steps played
+ *   ID OK  or  ID BY OWNER, and S nnn (script steps played)
+ *   PLL cccc DIV dddd    PLL_CTL and PLL_DIV as found (TE-BOOT sets 2000, 0005)
  *   colour bars          white yellow cyan green magenta red blue black
  *
  * Nothing else: no audio, no NAND, no codec.
  */
 #include <stdint.h>
 
+#include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
 #include "screen_text.h"
+
+#define PLL_CTL (*(volatile uint16_t *)0xFFC00000u)
+#define PLL_DIV (*(volatile uint16_t *)0xFFC00004u)
 
 static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".sdram"), aligned(32)));
 
@@ -50,27 +59,45 @@ static void words(const jim_canvas *c, int y, const char *label, const uint16_t 
     jim_text(c, 4, y, 2, line, JIM_WHITE);
 }
 
+static void draw(const jim_canvas *c, const jim_op1_panel_result *panel, const char *title, jim_rgb565 colour,
+                 uint16_t pll_ctl, uint16_t pll_div)
+{
+    const int W = c->screen.width, H = c->screen.height;
+    jim_fill(c, 0, 0, W, H, JIM_BLACK);
+    jim_text(c, 4, 4, 2, title, colour);
+    words(c, 24, "A1", &panel->id[0]);
+    words(c, 60, "04", &panel->id[5]);
+    jim_text(c, 4, 96, 2, panel->by_owner ? "ID BY OWNER" : "ID OK", panel->by_owner ? JIM_YELLOW : JIM_GREEN);
+    char line[24] = "S ";
+    jim_decimal(&line[2], panel->steps);
+    jim_text(c, 4 + 12 * 13, 96, 2, line, JIM_WHITE);
+    char pll[24] = "PLL xxxx DIV xxxx";
+    jim_hex(&pll[4], pll_ctl, 4);
+    pll[8] = ' ';
+    jim_hex(&pll[13], pll_div, 4);
+    jim_text(c, 4, 114, 2, pll, JIM_WHITE);
+    jim_bars(c, H - 22, H);
+}
+
 int main(void)
 {
+    const uint16_t pll_ctl = PLL_CTL, pll_div = PLL_DIV;
     static jim_op1_panel_result panel;
     if (jim_op1_panel_init(&panel, 'A') != 0) {
         return 2; /* stopped: a probe named another variant, or I2C failed; no frame (SAFETY.md S8) */
     }
     const jim_canvas c = { frame, jim_op1_display_screen(panel.script) };
-    const int W = c.screen.width, H = c.screen.height;
-    if (W == 0) {
+    if (c.screen.width == 0) {
         return 2;
     }
-    jim_fill(&c, 0, 0, W, H, JIM_BLACK);
-    jim_text(&c, 4, 4, 2, "PANEL DIAG", JIM_CYAN);
-    jim_text(&c, 4 + 12 * 11, 4, 2, panel.script == 'A' ? "A" : "?", JIM_CYAN);
-    words(&c, 24, "A1", &panel.id[0]);
-    words(&c, 60, "04", &panel.id[5]);
-    jim_text(&c, 4, 96, 2, panel.by_owner ? "ID BY OWNER" : "ID OK", panel.by_owner ? JIM_YELLOW : JIM_GREEN);
-    char line[16] = "S ";
-    jim_decimal(&line[2], panel.steps);
-    jim_text(&c, 4 + 12 * 13, 96, 2, line, JIM_WHITE);
-    jim_bars(&c, H - 36, H);
+    draw(&c, &panel, "GPIO FRAME A", JIM_CYAN, pll_ctl, pll_div);
+    jim_op1_panel_frame_gpio(frame, (uint32_t)(c.screen.width * c.screen.height));
+
+    for (int ms = 0; ms < 2000; ms++) {
+        jim_op1_wait_cycles(JIM_OP1_CYCLES_PER_MS);
+    }
+
+    draw(&c, &panel, "PPI FRAME A", JIM_MAGENTA, pll_ctl, pll_div);
     jim_op1_display_show(frame, c.screen);
     return 0;
 }

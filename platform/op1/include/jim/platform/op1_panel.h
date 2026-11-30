@@ -42,4 +42,13 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed);
  */
 void jim_op1_panel_frame_start(void);
 
+/*
+ * Variant A only (the script has a frame command): one frame written by the
+ * CPU over the panel's bus instead of the PPI, for diagnostics: the frame
+ * command, then `count` pixels in the order the PPI would send them, each as
+ * its high byte, then its low byte, with RS high. Returns 0, or 1 if the
+ * played script has no frame command. Leaves the bus pins as GPIO.
+ */
+int jim_op1_panel_frame_gpio(const uint16_t *pixels, uint32_t count);
+
 #endif

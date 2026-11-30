@@ -434,3 +434,31 @@ void jim_op1_panel_frame_start(void)
     PORTGIO_CLEAR = FS;
     __asm__ volatile("SSYNC;");
 }
+
+int jim_op1_panel_frame_gpio(const uint16_t *pixels, uint32_t count)
+{
+    if (!has_frame_cmd) {
+        return 1;
+    }
+    /*
+     * The bus back to GPIO as before each PPI frame, then the frame command and
+     * the pixels as its parameters with RS high, as the script's memory clear
+     * writes them (CMD_PARAMS, PARAM_RUN): each pixel's high byte, then its low
+     * byte (the display command set's order for 16-bit colour on an 8-bit bus).
+     */
+    PORTF_FER = 0;
+    PORTFIO_DIR = 0xFFFFu;
+    PORTFIO = 0;
+    PORTG_FER = PORTG_FER & ~BUS;
+    PORTGIO_DIR = PORTGIO_DIR | BUS;
+    PORTGIO_SET = BUS;
+    sync_wait(EDGE);
+    open_command(frame_cmd);
+    for (uint32_t i = 0; i < count; i++) {
+        param((uint16_t)(pixels[i] >> 8));
+        param((uint16_t)(pixels[i] & 0xFFu));
+    }
+    end_command();
+    sync_wait(GAP);
+    return 0;
+}
