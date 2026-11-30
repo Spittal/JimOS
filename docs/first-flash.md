@@ -24,6 +24,22 @@ stock firmware installs again:
 1. Power off.
 2. Power on with COM held.
 
+## Diagnostic images
+
+When a hardware run shows less than expected, a diagnostic image shows what
+one part of the hardware did, on the screen. Each is gated and released like
+any package, and installed the same way:
+
+| Package | Image | Shows |
+|---|---|---|
+| `PANELDG.OP1` | `jimos-diag-panel` (E20) | The ten words the panel probes read, whether the probe identified panel A ("ID OK") or the owner's confirmation was used ("ID BY OWNER"), the script steps played, and the colour bars. Built for a unit whose owner confirmed variant A only (SAFETY.md S8). |
+
+```sh
+python3 -I tools/mkpkg.py build build/bfin-sim/platform/op1/jimos-diag-panel.ldr build/pkg/PANELDG.OP1
+scripts/emu-gate.sh --confirmed A build/pkg/PANELDG.OP1
+python3 -I tools/mkpkg.py release build/pkg/PANELDG.OP1
+```
+
 ## Build, gate, release
 
 ```sh

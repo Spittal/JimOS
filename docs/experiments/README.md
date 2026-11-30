@@ -24,6 +24,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E17 | Can JimOS drive panel variant A as TE-BOOT does, and which probe answers does TE-BOOT accept? (M2.1) | In op1emu, yes: variant A's 28 steps and its per-frame command, step for step; the image shows on an emulated A panel. TE-BOOT tests only the low bytes of reads 2 and 3 for A (`FE 94`) and B (`57 61`), and `EF` for C2; our B test was stricter, now the same. B and C2 still stop the driver, with no frame sent |
 | E18 | Does the hello package pass the emulator gate, the last check before hardware? (S2, S5) | Yes: TE-BOOT's own installer installs `JIMOS.OP1` (12,888 bytes), blocks 0-3 unchanged, the image at block 4 byte for byte; the boot ROM boots it for all four panels and every panel check passes. Planted NAND changes, bad packages and a callback-flagged image are refused |
 | E19 | The first hardware run: why was the screen black? | The driver read the panel's probe answers after releasing the read strobe; a real panel has let go of the bus by then, so "is it A?" read "no" and the default script ran on an A panel (harmless: its I²C steps are A's, its bus words were ignored). Also missing: the PPI's timers and PH9 low. Fixed, the driver now fails closed, and op1emu now catches all three |
+| E20 | What does the real panel answer to the probes? (the panel diagnostic image) | Pending the hardware run. Built: the driver may go on in an owner-confirmed variant's script, TE-BOOT's expander set-up joins the scripts, and `PANELDG.OP1` shows the probes' words on screen; gated on A, A with unreadable answers, and B |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1250,3 +1251,53 @@ is a cycle count, so it only gets longer. Left as is.
 - PH9's role.
 - Variant A's byte order.
 - The white flash at power-on: whether the stock firmware shows it too.
+
+## E20: The panel diagnostic image (2026-11-29, pending the hardware run)
+
+**Question.** The second hardware run (E19's fixes) gave a black screen with
+no white flash. On the first run the flash came with the panel's power-on,
+which the fail-closed driver only reaches after the probe recognises A. So
+most likely the probe still did not recognise the panel. What does it
+actually read?
+
+**Other sources.** None documents the panel below TE's firmware:
+
+- op1r, Opus, Hundekraft's workshop and OP1PLAY draw through TE's code;
+- Hundekraft's emulator infers the panel from the firmware, as we do (its PPI
+  clock note: "inferred from the firmware, not from the board's wiring");
+- op1hacks lists the parts: an MCP23017 expander, a "5810D" OLED supply, and
+  a 320x240 panel with about 320x150 visible.
+
+TE-BOOT is the only complete description, and it works on the unit.
+
+**Also found.** TE-BOOT makes 54 I²C writes after its start-up and before
+the panel: the expanders at 0x20 and 0x22-0x27 (pull-ups, interrupt set-up,
+directions; 0x27's GPA5 becomes an output). INIT makes only the start-up
+part on the real boot path. All 54 were already allowlisted (E3). The scripts
+now include every I²C write TE-BOOT makes after its start-up
+(`panel_script.py STARTUP_TWI`), and the driver leaves at least 100,000
+cycles after each I²C write, so none comes sooner than TE-BOOT's.
+
+**The image.** `jimos-diag-panel` calls `jim_op1_panel_init(&r, 'A')`: where
+the decision probe identifies nothing, the driver goes on in A's script
+(S8's owner-confirmed rule) and records it. It shows:
+
+- the ten probe words;
+- "ID OK" or "ID BY OWNER";
+- the steps played;
+- the colour bars.
+
+The gate (`--confirmed A`) checks three panels:
+
+- A with TE-BOOT's answers: 84 steps and 24 display values, the same as
+  TE-BOOT's;
+- A with answers that read as 0 (`OP1EMU_PANEL_ANSWER`): the same 84 steps,
+  "ID BY OWNER";
+- B: it stops at B's probe.
+
+**What the run will tell.**
+
+- A screen: the words show what the probe really reads, the probe can be
+  fixed, and the bars show the byte order.
+- Still black: the cause is after the probe (the display path) or in the
+  power-up, not the probe.
