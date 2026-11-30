@@ -35,7 +35,8 @@ Results that change a decision link to the ADR or plan they affected.
 | E28 | Which step lights the panel, and which darkens it? | Expander 0x20 output latch B = 0x28 (bit 5) lights it white; about 6 s later it goes dark by itself, whatever the script is doing. The SPI set-up and display-on change nothing visible. Port H's multiplexer and the frame-done status, now as TE-BOOT's, changed nothing |
 | E29 | What does the unit's codec answer? | Nonzero: the panel lit at 10 s. By TE-BOOT's own test the unit is the Samsung board, and the Samsung script is the right one. Register by register (op1emu) the image leaves the panel's pins, SPI, timers, PPI and DMA as TE-BOOT does; on the unit the panel still never takes the set-up |
 | E30 | A diagnostic channel over USB | **The panel shows JimOS's frame** (first time; shifted sideways, wrapping), and the unit enumerates on a Mac with the report: codec 0x9700, Samsung script 169 steps, SPI received only 0xFF, PLL found 0x2000/0x0005 |
-| E31 | Which part of the video frame does the panel show? | Pending the hardware run. `RULERDG.OP1` draws a ruler over the whole 334 x 240 frame |
+| E31 | Which part of the video frame does the panel show? | Columns x of about 21 to 340 (wrapping past 333) and rows y of about -31 to 118 (the top rows from the line before, samples 209-239), to about 2 pixels |
+| E32 | The panel's window to the pixel | Pending the hardware run. `RULER2.OP1`: the ruler with sawteeth |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1879,7 +1880,7 @@ COM, USB cable to a Mac.
   E28 and E29 then belongs to those variants' pauses. Not yet proved: the
   next runs repeat it and check the shift.
 
-## E31: Which part of the video frame does the panel show? (2026-11-30, pending the hardware run)
+## E31: Which part of the video frame does the panel show? (2026-11-30)
 
 **Why.** In E30 the panel showed the image's frame shifted sideways and
 wrapping, the same on every boot (owner, three boots), and the colour bars
@@ -1898,4 +1899,29 @@ every 20 in yellow on three rows, y every 20 in cyan on three columns, x
 320-333 tinted blue and y 160-239 red, the frame's first line (x = 333)
 magenta. Gated `--confirmed S`: 157 steps and 27 display values the same as
 TE-BOOT's.
+
+**Result (device, 2026-11-30, one photo, grid 3.45 photo pixels a frame
+pixel).** The panel shows about 320 x 150 of the frame:
+
+- columns from x of about 21 (the label "20", at x 22, is the first thing
+  at the left edge; the x = 20 grid line is not there) to the magenta
+  first line (x = 333) and about 6 more past it;
+- rows from about y = -31 (red-tinted, so samples 209-239: the end of the
+  line sent before) to about y = 118.
+
+So the panel's window starts about 21 lines into the frame and about 31
+samples before each line's first, the same on every boot, and TE-BOOT's
+menu sits in it the same way (its text, at pixel 3 of the frame, starts well
+inside the panel's left and top edges). The timing is TE-BOOT's (S8), so
+JimOS will move its drawing window, not the timing. Not exact enough to
+draw a border on: E32.
+
+## E32: The panel's window to the pixel (2026-11-30, pending the hardware run)
+
+`RULER2.OP1` (`jimos-diag-ruler`, product "JimOS diagnostics E32"): E31's
+ruler plus sawteeth whose length is the pixel's last digit: at every column
+x a green tooth 3 x (x mod 10 + 1) rows tall (at y 30 and y 208), at every
+row y a magenta tooth 3 x (y mod 10 + 1) columns long (at x 150 and 250).
+The first tooth inside each edge of the panel, with the grid's tens, gives
+the edge's pixel. Gated `--confirmed S`.
 

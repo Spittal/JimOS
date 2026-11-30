@@ -32,13 +32,15 @@
  *   configuration  SPI <packets> OR <rx or> AND <rx and> LAST <3 bytes> STAT <SPI_STAT>
  *   interface      PLL <ctl found> <div found> <stat> USB <requests>
  *
- * jimos-diag-ruler (E31) is jimos-diag-usb drawing, instead of its text, a
- * ruler over the whole 334 x 240 video frame, not only the 320 x 160 window
- * JimOS draws in: a grid line every 10 pixels (every 50 white), the x
+ * jimos-diag-ruler (E31, E32) is jimos-diag-usb drawing, instead of its
+ * text, a ruler over the whole 334 x 240 video frame, not only the 320 x 160
+ * window JimOS draws in: a grid line every 10 pixels (every 50 white), the x
  * (landscape column, x = 0 at the frame's last line) labelled every 20 in
- * yellow along three rows, y labelled every 20 in cyan along three columns.
+ * yellow, y every 20 in cyan; sawteeth whose height is the pixel's last
+ * digit (green: columns, at y 30 and 208; magenta: rows, at x 150 and 250).
  * The frame outside the 320 x 160 window is tinted (x 320-333 blue, y
- * 160-239 red). A photo of the panel tells which part of the frame it shows.
+ * 160-239 red). A photo of the panel tells which part of the frame it shows,
+ * to the pixel.
  */
 #include <stdint.h>
 
@@ -113,19 +115,29 @@ static void draw_ruler(void)
     for (int y = 0; y < H; y += 10) {
         jim_fill(&c, 0, y, W, y + 1, y % 50 == 0 ? JIM_WHITE : GREY);
     }
+    /* Sawteeth: the tooth at column x is 3 * (x % 10 + 1) rows tall (green), the one at row y
+     * 3 * (y % 10 + 1) columns long (magenta), so the first tooth inside an edge gives the pixel. */
+    for (int x = 0; x < W; x++) {
+        const int tooth = 3 * (x % 10 + 1);
+        jim_fill(&c, x, 30, x + 1, 30 + tooth, JIM_GREEN);
+        jim_fill(&c, x, 208, x + 1, 208 + tooth, JIM_GREEN);
+    }
+    for (int y = 0; y < H; y++) {
+        const int tooth = 3 * (y % 10 + 1);
+        jim_fill(&c, 150, y, 150 + tooth, y + 1, JIM_MAGENTA);
+        jim_fill(&c, 250, y, 250 + tooth, y + 1, JIM_MAGENTA);
+    }
     jim_fill(&c, W - 1, 0, W, H, JIM_MAGENTA); /* the frame's first line */
     char n[12];
     for (int x = 0; x < W; x += 20) {
         jim_decimal(n, (uint32_t)x);
-        for (int row = 12; row < H; row += 80) {
-            jim_text(&c, x + 2, row, 1, n, JIM_YELLOW);
-        }
+        jim_text(&c, x + 2, 12, 1, n, JIM_YELLOW);
+        jim_text(&c, x + 2, 92, 1, n, JIM_YELLOW);
     }
     for (int y = 0; y < H; y += 20) {
         jim_decimal(n, (uint32_t)y);
-        for (int col = 42; col < W; col += 110) {
-            jim_text(&c, col, y + 2, 1, n, JIM_CYAN);
-        }
+        jim_text(&c, 192, y + 2, 1, n, JIM_CYAN);
+        jim_text(&c, 292, y + 2, 1, n, JIM_CYAN);
     }
 }
 
@@ -190,7 +202,7 @@ static void report(const jim_op1_panel_result *panel, const jim_op1_clocks *cloc
 static void serve(const jim_op1_panel_result *panel, const jim_op1_clocks *clocks)
 {
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
-    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, JIM_DIAG_RULER ? "JimOS diagnostics E31" : "JimOS diagnostics E30");
+    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, JIM_DIAG_RULER ? "JimOS diagnostics E32" : "JimOS diagnostics E30");
     report(panel, clocks);
     jim_op1_usb_start();
     for (;;) {
