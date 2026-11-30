@@ -94,16 +94,12 @@ commands"). The proposal as written:
 The risk is the same as installing an image, because a RAM image runs the same
 code, and it is lower in one way: nothing persists, so power-cycling recovers.
 
-## A gate question ahead (S8)
+## The gate and I²C (S8, resolved)
 
-The emulator gate's panel compare (`tools/panel_script.py`, S8) counts every
-I²C write as panel traffic and accepts only TE-BOOT's. E38 found this when a
-key-scan set-up after the panel was refused. Writes the panel scripts don't
-already make will hit the same check: the codec (3.6) and any later chip.
-Before 3.6, the compare should be scoped to the panel's own devices (the
-power manager's register 2 and expander 0x20's panel pins), with other
-devices left to S4's allowlist. That is a change to S8's enforcement, so it
-needs the owner's approval and its own commit.
+The emulator gate's panel compare counted every I²C write as panel traffic.
+Since the owner's approval of 2026-11-30, it counts only the panel's devices:
+the power manager (0x09) and expander 0x20. Other chips, the codec included,
+are governed by S4's allowlist.
 
 ## Not in M3
 
