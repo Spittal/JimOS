@@ -5,6 +5,11 @@ rules exist so that no contributor, human or AI, can turn an OP-1 into a brick.
 They are not guidelines. Each one names how it is enforced; a rule that is not
 yet enforced by a tool says so, and is enforced by review until it is.
 
+**The golden rule** (the owner's words, 2026-11-30): *we need to not brick the
+device, and we need to allow for reversal with TE-BOOT.* Every rule below
+serves it. When a rule is unclear, or a case isn't covered, choose what keeps
+TE-BOOT reachable and the stock firmware installable, and ask the owner.
+
 Run every mechanical check with:
 
 ```sh
@@ -143,6 +148,24 @@ Every image meant for hardware first boots through the real TE-BOOT in op1emu.
   so the owner can reach TE-BOOT (COM held) while USB powers the unit and
   the power switch does not turn it off (E33). It writes nothing the device
   stores and carries no data; only images that handle it act on it.
+- **Developer commands** (the owner's decision, 2026-11-30;
+  docs/plans/m3-hardware-baseline.md). Besides the restart request,
+  `tools/jimos` may send a running JimOS image three kinds of developer
+  command over USB: an image to run from RAM, a module to load into RAM,
+  and input events (keys, encoders). The receiving code is part of the
+  installed image, which passed this gate. Limits:
+  - The receiver writes only SDRAM and L1 (L1 through memory DMA). It never
+    writes NAND, OTP or an I²C register, and nothing it receives persists:
+    the next power-on runs the installed image, and COM still opens TE-BOOT.
+  - An image run from RAM is built by this repository with the same rules
+    compiled in (the S4 allowlist, the S8 panel script, no NAND or OTP
+    code: `tools/check_safety.py`). It passes the gate's boot and panel
+    checks in op1emu before it is sent (no install, so no NAND check). The
+    tool refuses an image without a passing record for its exact SHA-256.
+  - A module runs with the core's I²C, NAND and OTP access out of its reach:
+    it can only call the core's exported API, which has no such calls.
+  - The command and data go only to a device answering as JimOS
+    (1209:0001); never to TE-BOOT, the stock firmware or a disk.
 - **Enforced by:** `tools/mkpkg.py`, `scripts/emu-gate.sh`, `tools/emu_gate.py`;
   review. `tools/check_safety.py` rejects code that addresses device volumes
   (`/Volumes/`) outside `tools/device/`.

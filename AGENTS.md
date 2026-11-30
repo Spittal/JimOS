@@ -6,10 +6,12 @@ vision and docs/architecture.md for the structure.
 
 ## Read first, always
 
-**[SAFETY.md](SAFETY.md).** Never write code that references OTP, the NAND
+**[SAFETY.md](SAFETY.md).** The golden rule: never brick a unit, and always
+keep the way back through TE-BOOT. Never write code that references OTP, the NAND
 controller, or the I²C controller outside the files the rules allow. Never
-create a tool that writes to a device or a `/Volumes/` path (the one
-exception: `tools/op1_usb.py --reboot`'s restart request, SAFETY.md S5). Never edit
+create a tool that writes to a device or a `/Volumes/` path (the
+exceptions: the restart request and the developer commands to a running
+JimOS image, SAFETY.md S5). Never edit
 `platform/op1/twi_allowlist.def` except to add entries with real provenance
 from a trace. Never commit anything from `local/`. If a task seems to need any of
 this, stop and ask the user.
