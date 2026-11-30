@@ -34,7 +34,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E27 | Does JimOS run on the unit at all? | Yes: with a 20 s (8-billion-cycle) wait first, the screen stayed black 54 s, then went white for about 5 s, then black. The white is JimOS's panel power-up; the boot clock is about 150 MHz. The black comes about 5 s after a script that ends in 0.32 s |
 | E28 | Which step lights the panel, and which darkens it? | Expander 0x20 output latch B = 0x28 (bit 5) lights it white; about 6 s later it goes dark by itself, whatever the script is doing. The SPI set-up and display-on change nothing visible. Port H's multiplexer and the frame-done status, now as TE-BOOT's, changed nothing |
 | E29 | What does the unit's codec answer? | Nonzero: the panel lit at 10 s. By TE-BOOT's own test the unit is the Samsung board, and the Samsung script is the right one. Register by register (op1emu) the image leaves the panel's pins, SPI, timers, PPI and DMA as TE-BOOT does; on the unit the panel still never takes the set-up |
-| E30 | A diagnostic channel over USB | Pending the hardware run. In op1emu the image enumerates over USB/IP and its strings carry the codec's answer, the steps played, the bytes the SPI controller received, and the PLL |
+| E30 | A diagnostic channel over USB | **The panel shows JimOS's frame** (first time; shifted sideways, wrapping), and the unit enumerates on a Mac with the report: codec 0x9700, Samsung script 169 steps, SPI received only 0xFF, PLL found 0x2000/0x0005 |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1800,7 +1800,7 @@ unit the panel lights (power) but shows neither the set-up nor the video.
 What op1emu cannot show is the electrical side: the SPI and chip-select
 waveforms at the panel, and the video's clock and syncs.
 
-## E30: A diagnostic channel over USB (2026-11-29, pending the hardware run)
+## E30: A diagnostic channel over USB (2026-11-29; hardware run 2026-11-30)
 
 **Why.** Every hardware result so far was the owner timing a white screen.
 The OP-1's USB port can carry a report instead: a device enumerates on any
@@ -1847,4 +1847,34 @@ from NAND): with the codec answering 0x9797, "SS- C9797 R0 O0 N169 T0",
 "PLL 0000 0000 0000" (op1emu does not model the PLL); with the codec
 answering 0, "SD? C0000 R0 O0 N0 T0" and no SPI. Gated `--confirmed S`: 157
 steps and 27 display values the same as TE-BOOT's.
+
+**Result (device, 2026-11-30).** Installed with TE-BOOT, powered on without
+COM, USB cable to a Mac.
+
+- **The panel shows the image's frame**, for the first time on this unit:
+  the diagnostic text ("PANEL DIAG S", the codec, "BY CODEC S 169", the
+  PLL), in colour, and it stays on (no dark after 6 s). It is shifted
+  sideways and wraps: the frame's left border (x = 0, line 333) shows near
+  the panel's right edge, after a black band about as wide as the 14 unused
+  lines (0-13); the left of the panel shows x of about 13 onwards. So the
+  panel's first visible line is not the frame's line 333 but one about 13
+  lines on: a cyclic shift of the lines, as when the PPI's first line is
+  not the line the panel counts from.
+- **USB enumerates** at full speed (1209:0001, "JimOS diagnostics E30"),
+  read with macOS's registry and libusb's string read (standard requests
+  only):
+  - serial `SS- C9700 R0 O0 N169 T0`: Samsung script by the codec's answer
+    (0x9700, read OK), all 169 steps, no I²C failure;
+  - configuration `SPI 28 OR FF AND FF LAST FFFFFF STAT 0020`: 28 packets,
+    every byte received 0xFF: during writes nothing drives the SPI's data-in
+    line low (a panel drives its data out only when read, if it is wired);
+  - interface `PLL 2000 0005 00A2`: as the boot ROM and INIT left them,
+    `PLL_CTL` 0x2000 (multiplier 16), `PLL_DIV` 0x0005, `PLL_STAT` 0x00A2.
+- **Why now.** This image is `PANELDG.OP1` (E28's port H multiplexer and
+  frame-done status, at TE-BOOT's timing) plus the USB report after the
+  script. Every hardware run since E28 was a slowed (E28) or delayed (E29)
+  variant; `PANELDG.OP1` with E28's changes at normal timing had not run on
+  the unit. The likeliest fix is E28's port H multiplexer; the ~6 s dark in
+  E28 and E29 then belongs to those variants' pauses. Not yet proved: the
+  next runs repeat it and check the shift.
 
