@@ -26,7 +26,8 @@ Results that change a decision link to the ADR or plan they affected.
 | E19 | The first hardware run: why was the screen black? | The driver read the panel's probe answers after releasing the read strobe; a real panel has let go of the bus by then, so "is it A?" read "no" and the default script ran on an A panel (harmless: its I²C steps are A's, its bus words were ignored). Also missing: the PPI's timers and PH9 low. Fixed, the driver now fails closed, and op1emu now catches all three |
 | E20 | What does the real panel answer to the probes? (the panel diagnostic image) | Run: white for about 2 s at power-on, then black; no text. So the frame did not reach the screen (E21). Built: the driver may go on in an owner-confirmed variant's script, TE-BOOT's expander set-up joins the scripts, and `PANELDG.OP1` shows the probes' words on screen; gated on A, A with unreadable answers, and B |
 | E21 | Does a frame written by the CPU over the bus show where the PPI's did not? (diagnostic v2) | Run: white for about 3 s at power-on, then black; neither frame appeared (E22). `PANELDG.OP1` v2 writes its screen over the bus first ("GPIO FRAME"), then through the PPI ("PPI FRAME"), and shows PLL_CTL and PLL_DIV |
-| E22 | Does setting the clocks as TE-BOOT does change the outcome? (diagnostic v3) | Pending the hardware run. INIT leaves the PLL as the boot ROM set it; TE-BOOT sets 400 MHz core and 80 MHz system clock before the panel; the image now does the same, first thing |
+| E22 | Does setting the clocks as TE-BOOT does change the outcome? (diagnostic v3) | Run: white for a few seconds, then black; no text. The clock was not it (or not all of it). INIT leaves the PLL as the boot ROM set it; TE-BOOT sets 400 MHz core and 80 MHz system clock before the panel; the image now does the same, first thing |
+| E23 | How does the stock firmware drive this unit's panel? (read-only register snapshot, on the device) | Not as TE-BOOT's panel-A path does: 16-bit RGB video, continuous: line and frame syncs from timers 0 and 1, the PPI clock from timer 7 (80 MHz / 21), a one-descriptor DMA loop over 334 lines of 240 pixels (512-byte stride), two frame buffers. PLL 400/80, cycle counter on, no watchdog |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1376,3 +1377,69 @@ PPI clock all scaled down from TE-BOOT's.
 first in both images, and records `PLL_CTL`/`PLL_DIV` as found and
 `PLL_STAT` after. In op1emu its writes are TE-BOOT's, in TE-BOOT's order. The
 diagnostic (v3) shows `PLL <ctl> <div> <stat>`. Gated `--confirmed A`.
+
+**E22 result (2026-11-29).** Power-on: white for a few seconds, then black,
+no text. The owner counted the durations in their head, so E20-E22's timings
+are rough and no conclusion rests on them.
+
+## E23: The stock firmware's display set-up, read on the device (2026-11-29)
+
+**Why.** Four hardware runs gave no feedback beyond white, then black. Every
+difference found so far came from TE-BOOT in op1emu, not from hardware. On
+the unit, Opus 2 runs plugins inside the stock firmware #246 while TE's own
+driver keeps the screen working, so a plugin can read the working state.
+
+**Method.** `jimos.regs`, an Opus 2 plugin kept in
+`local/opus-regs/` (it builds against the Opus kit; not in this
+repository). It is a deep plugin that only reads: about 130 ADSP-BF52x
+registers, twice, 300 main passes apart, after the screen has been up a
+while. From 0.2 it also reads the DMA descriptor loop and counts lit pixels
+per line of the frame. Every memory read is range-checked. Its only write is
+`mods/jimregs/regs.txt`. Results are in `local/emu-runs/device/regs-stock-a*.txt`.
+
+**Result.** Two boots gave the same values.
+
+- Clocks: `PLL_CTL` 0x2000, `PLL_DIV` 5, `PLL_STAT` 0xA2 (locked): 400 MHz
+  core, 80 MHz system clock, as TE-BOOT sets. `SYSCFG` 0x32 (cycle counter
+  on). `WDOG_CTL` 0x0AD0 (disabled). SDRAM controller enabled.
+- PPI: `PPI_CONTROL` 0xB81F, that is:
+  - enabled, output, transfer type 3;
+  - port configuration 1, more than one frame sync;
+  - 16-bit data, frame sync polarity inverted.
+
+  `PPI_COUNT` 239 (240 samples a line), `PPI_DELAY` 29, `PPI_FRAME` 0.
+- Timers:
+  - 0: `0x02B9` (PWM, counting the PPI clock), period 270, width 30. The line
+    sync: 240 samples, 29 of delay and one more.
+  - 1: `0x02B9`, period 90,180 (270 × 334), width 2,160 (8 lines). The frame
+    sync.
+  - 7: `0x020D`, period 21, width 3. The PPI clock, 80 MHz / 21 ≈ 3.8 MHz:
+    about 14 kHz lines and 42 Hz frames.
+  - `TIMER_ENABLE` 0x83.
+- DMA channel 0: `0x74B5`, that is:
+  - large descriptor list, NDSIZE 4;
+  - interrupt on completion, synchronised, 2D, 16-bit, enabled.
+
+  X 240 (modify 2), Y 334 (modify 34): a 512-byte line stride. One
+  descriptor at `0xFF80193C` pointing to itself, start `0x03000000`, while
+  the channel was reading `0x02000000`: two frame buffers, swapped by the
+  descriptor's address.
+- Pins:
+  - `PORTF_FER` 0xFFFF, `PORTF_MUX` 0x1000;
+  - `PORTG_FER` 0x8FFC: PG2-PG11 and PG15 handed to peripherals, among them
+    every pin TE-BOOT's panel bus uses;
+  - `PORTG_MUX` 0x550, `PORTH_MUX` 0x000C;
+  - `PORTGIO` 0x0002: PG14 low;
+  - PH8 high, PH9 an output, low.
+- Frame: content from line 0, lit pixels from x about 2 onwards, RGB565 as
+  plain 16-bit words (samples 0x05CE, 0x18E4).
+
+**What it means.** On this unit the stock firmware runs the panel as an RGB
+video panel: the CPU scans the whole picture continuously, with line and
+frame syncs. TE-BOOT's variant A path, which JimOS replays, instead writes
+into the panel's own memory over an 8-bit bus, one frame per memory-write
+command. Both are modes such controllers offer. op1emu and Hundekraft model
+only TE-BOOT's. This does not yet say why the replayed TE-BOOT path fails,
+but it gives the set-up that runs on this unit every day. What is still
+missing is the panel's start-up commands that select RGB mode: they happen
+at boot, before any plugin runs.
