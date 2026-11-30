@@ -36,7 +36,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E29 | What does the unit's codec answer? | Nonzero: the panel lit at 10 s. By TE-BOOT's own test the unit is the Samsung board, and the Samsung script is the right one. Register by register (op1emu) the image leaves the panel's pins, SPI, timers, PPI and DMA as TE-BOOT does; on the unit the panel still never takes the set-up |
 | E30 | A diagnostic channel over USB | **The panel shows JimOS's frame** (first time; shifted sideways, wrapping), and the unit enumerates on a Mac with the report: codec 0x9700, Samsung script 169 steps, SPI received only 0xFF, PLL found 0x2000/0x0005 |
 | E31 | Which part of the video frame does the panel show? | Columns x of about 21 to 340 (wrapping past 333) and rows y of about -31 to 118 (the top rows from the line before, samples 209-239), to about 2 pixels |
-| E32 | The panel's window to the pixel | Pending the hardware run. `RULER2.OP1`: the ruler with sawteeth |
+| E32 | The panel's window to the pixel | 320 x 160 panel rows: columns x 21-340 (wrapping, mod 334); rows: 30 rows of the line's held last sample (y 239), then samples 0-129. With TE-BOOT's timing only 320 x 130 of the frame shows |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -1916,7 +1916,7 @@ inside the panel's left and top edges). The timing is TE-BOOT's (S8), so
 JimOS will move its drawing window, not the timing. Not exact enough to
 draw a border on: E32.
 
-## E32: The panel's window to the pixel (2026-11-30, pending the hardware run)
+## E32: The panel's window to the pixel (2026-11-30)
 
 `RULER2.OP1` (`jimos-diag-ruler`, product "JimOS diagnostics E32"): E31's
 ruler plus sawteeth whose length is the pixel's last digit: at every column
@@ -1924,4 +1924,30 @@ x a green tooth 3 x (x mod 10 + 1) rows tall (at y 30 and y 208), at every
 row y a magenta tooth 3 x (y mod 10 + 1) columns long (at x 150 and 250).
 The first tooth inside each edge of the panel, with the grid's tens, gives
 the edge's pixel. Gated `--confirmed S`.
+
+**Result (device, 2026-11-30, one photo, the panel's pixels resolved).**
+
+- **Columns.** The first column at the left edge is x = 21 (its tooth 6
+  rows; the grey x = 30 line 9 columns on). After the magenta first line
+  (x = 333) the teeth go on for about 7 columns, x = 0-6 (label "0" after
+  "32"): the window is 320 columns, x 21 to 340, wrapping at 334. In time,
+  the panel's first visible line is frame line 327, 7 lines before the DMA's
+  frame start; frame lines 313-326 (x 7-20) are its vertical blanking.
+- **Rows.** The bottom 130 rows show samples 0-129 (y = 0 grid line right
+  under the band; y = 120's labels cut at the bottom). Above them, 30 rows
+  (29.6 measured) show one colour per column: the line's last sample (y =
+  239): red tint, the grid's vertical lines, the magenta tooth full length
+  (239 mod 10 = 9: 30 columns), no green tooth, no label. That is the PPI
+  holding its last output through the line sync (timer 0 width 30) and the
+  delay (`PPI_DELAY` 29): the panel shows the first 160 PPI clocks after the
+  line sync starts, the data comes 30 clocks in.
+- **Not mirrored**: the teeth and text run as in op1emu.
+- Reflections of the panel in the bezel (left and right of the screen) are
+  not pixels.
+
+So with TE-BOOT's timing a picture is 320 x 130, under a 30-row band that
+can only repeat each column's last sample. TE-BOOT lives with it (its menu's
+lower lines, below sample 130, do not show on the unit). Using all 160 rows
+needs the data to start at the line sync (`PPI_DELAY` 0 instead of 29), a
+change to TE-BOOT's display values: SAFETY.md S8, the owner's decision.
 
