@@ -48,6 +48,7 @@
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
+#include "jim/platform/op1_restart.h"
 #include "jim/platform/op1_usb.h"
 #include "screen_text.h"
 
@@ -235,12 +236,19 @@ static int vendor_in(uint8_t request, uint16_t value, uint8_t *out, unsigned max
 static void serve(const jim_op1_panel_result *panel, const jim_op1_clocks *clocks)
 {
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
-    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, JIM_DIAG_RULER ? "JimOS diagnostics E33" : "JimOS diagnostics E30");
+    jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, JIM_DIAG_RULER ? "JimOS diagnostics E34" : "JimOS diagnostics E30");
     report(panel, clocks);
     jim_op1_usb_on_vendor_in(vendor_in);
     jim_op1_usb_start();
     for (;;) {
         jim_op1_usb_poll();
+        if (jim_op1_usb_restart_asked()) {
+            const uint32_t start = jim_op1_cycles();
+            while (jim_op1_cycles() - start < 50u * JIM_OP1_CYCLES_PER_MS) {
+                jim_op1_usb_poll(); /* the status stage */
+            }
+            jim_op1_restart();
+        }
         if (panel->script == 'S') {
             jim_op1_panel_video_service();
         }

@@ -5,9 +5,12 @@ usage:
   op1_usb.py                 the device's strings (manufacturer, product, serial, configuration, interface)
   op1_usb.py --pins          also the GPIO ports' levels, once (vendor request 1, E33)
   op1_usb.py --watch [S]     the pins every 0.1 s for S seconds (default 30), printing each change
+  op1_usb.py --reboot        ask the image to restart (hold COM on the OP-1 for TE-BOOT's menu)
 
-Only reads: GET_DESCRIPTOR and the image's vendor request 1 (device to host). Nothing is sent to the
-device but the requests' setup packets; nothing is written to it. Device 1209:0001 (JimOS diagnostics).
+Otherwise only reads: GET_DESCRIPTOR and the image's vendor request 1 (device to host). --reboot is
+the one command a device receives from this repository (SAFETY.md S5): vendor request 2, value
+0x7E57, no data; the image restarts through its watchdog. Nothing is written to the device.
+Device 1209:0001 (JimOS diagnostics).
 Needs libusb-1.0 (Homebrew: brew install libusb). Standard library otherwise.
 """
 from __future__ import annotations
@@ -62,6 +65,11 @@ class Device:
             raise OSError(f"vendor request {request}: libusb error {n}")
         return buf.raw[:n]
 
+    def restart(self) -> None:
+        n = self.lib.libusb_control_transfer(self.handle, 0x40, 2, 0x7E57, 0, None, 0, 1000)
+        if n < 0:
+            raise OSError(f"restart request: libusb error {n}")
+
     def close(self) -> None:
         self.lib.libusb_close(self.handle)
 
@@ -80,12 +88,21 @@ def show(p: dict[str, int]) -> str:
 
 def main(argv: list[str]) -> int:
     args = argv[1:]
+    if "--reboot" in args:
+        dev = Device()
+        try:
+            print(f"product: {dev.string(2)}")
+            dev.restart()
+        finally:
+            dev.close()
+        print("restart acknowledged; the OP-1 restarts now (COM held: TE-BOOT's menu)")
+        return 0
     want_pins = "--pins" in args
     watch = None
     if "--watch" in args:
         i = args.index("--watch")
         watch = float(args[i + 1]) if i + 1 < len(args) else 30.0
-    if any(a.startswith("-") and a not in ("--pins", "--watch") for a in args):
+    if any(a.startswith("-") and a not in ("--pins", "--watch", "--reboot") for a in args):
         print(__doc__)
         return 2
     dev = Device()

@@ -38,6 +38,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E31 | Which part of the video frame does the panel show? | Columns x of about 21 to 340 (wrapping past 333) and rows y of about -31 to 118 (the top rows from the line before, samples 209-239), to about 2 pixels |
 | E32 | The panel's window to the pixel | 320 x 160 panel rows: columns x 21-340 (wrapping, mod 334); rows: 30 rows of the line's held last sample (y 239), then samples 0-129. With TE-BOOT's timing only 320 x 130 of the frame shows |
 | E33 | All 160 rows (`PPI_DELAY` 0), and which pin is the power switch | All 160 rows show samples 0-159. PG0 is not the switch: it is the key expander's (0x22) interrupt. With USB in, TE-BOOT (menu and upload mode) turns off when the switch goes off and the unit reboots; JimOS keeps running |
+| E34 | A restart over USB, into TE-BOOT with COM held | Pending the hardware run. `RULER4.OP1`: `tools/op1_usb.py --reboot`; in op1emu acknowledged and the watchdog armed (op1emu does not model its reset) |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2005,4 +2006,27 @@ steps, 27 display values, the same as TE-BOOT's but `PPI_DELAY` 0.
   and enumerated, moving it off changed nothing on the screen and the device
   stayed on the bus (presence polled every 0.2 s). So TE-BOOT's state lets
   the switch cut power and JimOS's does not; what differs is not yet known.
+
+## E34: A restart over USB (2026-11-30, pending the hardware run)
+
+**Why.** E33: with USB powering the unit, the power switch does not turn
+JimOS off, so the owner cannot power-cycle into TE-BOOT during experiments
+without unplugging USB. The owner chose a restart over USB (SAFETY.md S5's
+one exception).
+
+**The image.** `RULER4.OP1`: `RULER3.OP1` (product "JimOS diagnostics
+E34") answering the restart request: vendor, host to device, no data,
+request 2, value 0x7E57 (`usb.c`). Acknowledged at once; the image polls
+USB 50 ms more (the status stage), then `jim_op1_restart()` (new,
+`restart.c`): interrupts off, watchdog disabled, count 0x100 system clocks,
+enabled with its reset event. A watchdog reset resets core and system; the
+boot ROM boots as at power-on (`SYSCR` boot code 0, as the boot path leaves
+it), so INIT runs, and with COM held opens TE-BOOT's menu.
+`tools/op1_usb.py --reboot` sends it on the Mac; `tools/usbip_read.py
+--reboot` in op1emu.
+
+**Result (op1emu).** Request acknowledged (status 0); the image then wrote
+`WDOG_CTL` 0x0AD0, `WDOG_CNT` 0x100, `WDOG_CTL` 0. op1emu does not model
+the watchdog, so the reset itself is the device's to show. Gated
+`--confirmed S`.
 

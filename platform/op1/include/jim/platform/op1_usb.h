@@ -7,8 +7,8 @@
  *
  * The controller is set up with TE-BOOT's register values (its upload mode,
  * traced in op1emu, E30), at full speed. Polled: no interrupts. Endpoint 0
- * only; standard requests, and vendor requests from device to host (reads)
- * if the image handles them; anything else is stalled.
+ * only; standard requests, vendor requests from device to host (reads) if the
+ * image handles them, and the restart request; anything else is stalled.
  */
 #ifndef JIM_PLATFORM_OP1_USB_H
 #define JIM_PLATFORM_OP1_USB_H
@@ -44,6 +44,13 @@ void jim_op1_usb_poll(void);
 #define JIM_OP1_USB_VENDOR_MAX 64
 typedef int (*jim_op1_usb_vendor_in)(uint8_t request, uint16_t value, uint8_t *out, unsigned max);
 void jim_op1_usb_on_vendor_in(jim_op1_usb_vendor_in handler);
+
+/* The restart request (SAFETY.md S5, E34): vendor, host to device, no data, request 2, value 0x7E57
+ * (tools/op1_usb.py --reboot). Acknowledged; then jim_op1_usb_restart_asked() is 1 and the image
+ * should, after a few more polls (the host sees the status stage), call jim_op1_restart(). */
+#define JIM_OP1_USB_RESTART_REQUEST 2u
+#define JIM_OP1_USB_RESTART_VALUE 0x7E57u
+int jim_op1_usb_restart_asked(void);
 
 /* What happened so far: setup packets served, and the address the host gave. */
 uint32_t jim_op1_usb_requests(void);

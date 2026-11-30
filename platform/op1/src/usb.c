@@ -75,6 +75,8 @@ static uint8_t strings[JIM_OP1_USB_STRINGS][2 + 2 * JIM_OP1_USB_STRING_MAX];
 static jim_op1_usb_vendor_in vendor_in;
 static uint8_t vendor_reply[JIM_OP1_USB_VENDOR_MAX];
 
+static int restart_asked;
+
 static uint8_t pending_address;
 static uint8_t address;
 static uint32_t requests;
@@ -98,6 +100,11 @@ void jim_op1_usb_set_string(int index, const char *text)
 void jim_op1_usb_on_vendor_in(jim_op1_usb_vendor_in handler)
 {
     vendor_in = handler;
+}
+
+int jim_op1_usb_restart_asked(void)
+{
+    return restart_asked;
 }
 
 uint32_t jim_op1_usb_requests(void)
@@ -212,6 +219,12 @@ static void setup(const uint8_t *p)
         } else {
             reply(vendor_reply, (uint32_t)n, length);
         }
+        return;
+    }
+    if (type == 0x40 && request == JIM_OP1_USB_RESTART_REQUEST && value == JIM_OP1_USB_RESTART_VALUE &&
+        length == 0) {
+        restart_asked = 1; /* acknowledged now; the image restarts after the status stage (SAFETY.md S5) */
+        no_data();
         return;
     }
     if ((type & 0x60) != 0) { /* any other class or vendor request: none */

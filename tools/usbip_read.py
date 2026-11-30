@@ -2,12 +2,13 @@
 """Read a USB device's descriptors from op1emu's USB/IP server (the emulated OP-1's USB port).
 
 usage:
-  usbip_read.py [--port 3240] [--wait SECONDS] [--raw] [--pins]
+  usbip_read.py [--port 3240] [--wait SECONDS] [--raw] [--pins] [--reboot]
 
 Attaches to bus id 1-1 on 127.0.0.1 (retrying until the firmware has connected to the bus, or
 --wait runs out), then reads, as a host enumerating it would: the device descriptor, the
 configuration descriptor, the language list and every string the descriptors name; with --pins,
-also a JimOS diagnostic's vendor request 1 (device to host: the GPIO ports, E33). Prints them;
+also a JimOS diagnostic's vendor request 1 (device to host: the GPIO ports, E33); with --reboot,
+last, the restart request (SAFETY.md S5, E34: vendor, no data). Prints them;
 exit 0 if all were read. Control transfers on endpoint 0 only, nothing written to the device but
 the standard requests' setup packets. Standard library only.
 
@@ -73,6 +74,16 @@ class Device:
     def get_descriptor(self, kind: int, index: int, length: int, lang: int = 0) -> bytes:
         return self.control_in(0x80, GET_DESCRIPTOR, (kind << 8) | index, lang, length)
 
+    def restart(self) -> int:
+        """The restart request: vendor, host to device, request 2, value 0x7E57, no data. Returns its status."""
+        self.seq += 1
+        setup = struct.pack("<BBHHH", 0x40, 2, 0x7E57, 0, 0)
+        header = struct.pack(">IIIII", CMD_SUBMIT, self.seq, 0x00010002, 0, 0)
+        header += struct.pack(">IiiiI", 0, 0, 0, 0, 0) + setup
+        self.sock.sendall(header)
+        reply = recv_exact(self.sock, 48)
+        return struct.unpack(">i", reply[20:24])[0]
+
     def control_in(self, request_type: int, request: int, value: int, index: int, length: int) -> bytes:
         self.seq += 1
         setup = struct.pack("<BBHHH", request_type, request, value, index, length)
@@ -98,7 +109,7 @@ def string(dev: Device, index: int, lang: int) -> str:
 
 
 def main(argv: list[str]) -> int:
-    port, wait, raw, want_pins = 3240, 30.0, False, False
+    port, wait, raw, want_pins, reboot = 3240, 30.0, False, False, False
     args = argv[1:]
     while args:
         a = args.pop(0)
@@ -110,6 +121,8 @@ def main(argv: list[str]) -> int:
             raw = True
         elif a == "--pins":
             want_pins = True
+        elif a == "--reboot":
+            reboot = True
         else:
             print(__doc__)
             return 2
@@ -146,6 +159,8 @@ def main(argv: list[str]) -> int:
         f, g, h, fi, gi, hi, gd, hd, t = struct.unpack("<8HI", data[2:])
         print(f"pins: F {f:04X} G {g:04X} H {h:04X} INEN {fi:04X} {gi:04X} {hi:04X} DIR G {gd:04X} H {hd:04X} "
               f"cycles {t}")
+    if reboot:
+        print(f"restart request: status {dev.restart()}")
     return 0
 
 

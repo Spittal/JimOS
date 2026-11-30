@@ -1,7 +1,7 @@
 # JimOS images for the OP-1's processor. EMULATOR ONLY until the emulator gate
 # exists (SAFETY.md S5): no tool in this repository writes an image to a device.
 # panel.c and twi.c are the guarded drivers of SAFETY.md S8 and S4.
-add_library(jim_platform_op1 OBJECT src/crt0.S src/clocks.c src/op1_display.c src/usb.c panel.c twi.c)
+add_library(jim_platform_op1 OBJECT src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c panel.c twi.c)
 target_include_directories(jim_platform_op1 PUBLIC include)
 
 add_library(jim_op1_screen OBJECT src/screen_text.c)
