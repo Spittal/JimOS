@@ -122,6 +122,12 @@ the traces); the first flash confirms it*
 4. Press 1.
 5. Copy your firmware package and eject.
 
+With USB in, the power switch does not turn a JimOS image off (E33): USB
+powers the unit. Unplug USB first, as above, or, with an image that answers
+the restart request (`RULER4.OP1` and later, E34), hold COM and run
+`python3 -I tools/op1_usb.py --reboot` on the computer. If JimOS comes back
+instead of TE-BOOT's menu, send it again.
+
 ## What is not known before the first run
 
 - Whether the real NAND controller's ECC matches op1emu's model. TE-BOOT
