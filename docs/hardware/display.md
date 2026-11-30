@@ -157,3 +157,10 @@ prefix and send no frame.
 | Variant A: which byte of a pixel first? | colour bars on the first hardware frame |
 | What the stock application (not TE-BOOT) sends: other values, other panels? | trace the application in op1emu; needs it to boot there (E6) |
 | Why 96,000 words in the clear? | 400 × 240: the controller's memory; the window is then set to 200 lines |
+
+## The visible area (Samsung panel, test unit)
+
+Of the 320 x 160 window (E35), the bezel hides columns 317–319 and rows
+147–159. Measured with the safe-area finder (shift + help) on the test unit
+(E42). JimOS's safe area is 0,0,317,147. Other units may differ by a pixel:
+the finder is in every `jimos-os` image.

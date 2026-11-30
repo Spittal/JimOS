@@ -43,11 +43,10 @@ int main(void)
         return 2;
     }
     jim_hal_op1_init(frame, screen);
-    /* The safe area (jim/ui.h): on the Samsung panel the bezel covers the right edge (column 319, E35; the owner
-     * asked for 5 more, E40) and about the bottom 15 rows (the owner's eye, E39). Provisional: M3.17 measures it
-     * to the pixel. Other panels: all of it, until seen. */
-    const jim_rect safe = { 0, 0, screen.width - (panel.script == 'S' ? 6 : 0),
-                            screen.height - (panel.script == 'S' ? 15 : 0) };
+    /* The safe area (jim/ui.h): on the Samsung panel, measured with the safe-area finder on the test unit (E42):
+     * columns 0-316 and rows 0-146 visible; the bezel hides columns 317-319 and rows 147-159. Other panels: all
+     * of it, until measured. */
+    const jim_rect safe = { 0, 0, panel.script == 'S' ? 317 : screen.width, panel.script == 'S' ? 147 : screen.height };
     jim_os_start(screen.width, screen.height, safe, 0);
 
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");

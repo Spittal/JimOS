@@ -61,7 +61,7 @@ static void check_tilings(void)
 
 static void test_tiles_equal_whole(void)
 {
-    const jim_rect safe = { 0, 0, 314, 145 };
+    const jim_rect safe = { 0, 0, 317, 147 };
     jim_os_start(W, H, safe, 0);
     check_tilings();
     const jim_input turn = { JIM_INPUT_TURN, JIM_ENCODER_1, 17 }, drum = { JIM_INPUT_KEY_DOWN, JIM_KEY_DRUM, 0 },

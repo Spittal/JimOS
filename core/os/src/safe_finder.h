@@ -2,8 +2,8 @@
  * The safe-area finder (M3.17, E42): a diagnostic page for measuring the bezel. Four one-pixel lines, one per
  * encoder in its colour: enc1 (blue) the left edge, enc2 (green) the top, enc3 (white) the right, enc4 (orange)
  * the bottom, a pixel a detent. Move each line out until it disappears under the bezel, then back one: the lines
- * then sit on the outermost visible pixels. Every change is logged ("safe: left 0 top 0 right 313 bottom 144
- * rect 0,0,314,145"). Private to core/os.
+ * then sit on the outermost visible pixels. Every change is logged ("safe: left 0 top 0 right 316 bottom 146
+ * rect 0,0,317,147": module "safe"). Private to core/os.
  */
 #ifndef JIM_OS_SAFE_FINDER_H
 #define JIM_OS_SAFE_FINDER_H

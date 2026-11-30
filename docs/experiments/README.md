@@ -46,7 +46,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E39 | The keys drive the shell; the safe area | On the unit the keys and encoders drive the shell, and the safe area works (bottom 15 rows, by eye); but the picture shifts at redraws (E40) |
 | E40 | The picture shifts at each redraw | The PPI underruns (PPI_STATUS UNDR, read on the unit): the core's SDRAM copy starves the video DMA. A frame-order copy helped, not enough; the copy now goes by memory DMA, which yields to the video. `SHELL3.OP1` still underran on the unit |
 | E41 | Drawing in L1 tiles | Fixed on the unit: no underrun in about 247 redraws. The core draws 32 x 32 tiles in L1, memory DMA moves them, and the core makes no SDRAM traffic to draw. Tiles equal the whole scene pixel for pixel (both targets) |
-| E42 | The safe-area finder | shift + help: four lines on the encoders, logged; tested in the simulator. `SHELL5.OP1` pending the unit |
+| E42 | The safe-area finder | Measured on the unit: visible columns 0–316, rows 0–146 (the bezel hides 3 columns and 13 rows). Safe area 0,0,317,147 |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2433,3 +2433,16 @@ a tool to set it to the pixel on the unit.
 **On the unit.** `SHELL5.OP1` (`82def697…`) gated on every variant and
 released. The owner moves each line to the last pixel visible and reads out
 the logged rect.
+
+**Result (device, 2026-11-30, the owner's eye and the log).**
+
+- The owner set each line to the last pixel visible. Final values: left 0,
+  top 0, right 316, bottom 146. On the test unit's Samsung panel the visible
+  screen is columns 0–316 and rows 0–146. The bezel hides columns 317–319
+  and rows 147–159 (13 rows), which agrees with E35 (column 319 and row 159
+  hidden).
+- The safe area is now 0,0,317,147 in `jimos-os` and the simulator's
+  default. Goldens were regenerated and looked at.
+- The log line no longer repeats "safe:".
+- `SHELL6.OP1` gated on every variant and released.
+- Log: `local/hardware-runs/e42-finder-20261130.log`.

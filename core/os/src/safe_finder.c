@@ -11,9 +11,11 @@ static const char *const names[4] = { "left", "top", "right", "bottom" };
 static void log_edges(void)
 {
     char line[96], n[12];
-    jim_str_copy(line, sizeof line, "safe:");
+    line[0] = 0;
     for (int i = 0; i < 4; i++) {
-        jim_str_append(line, sizeof line, " ");
+        if (i) {
+            jim_str_append(line, sizeof line, " ");
+        }
         jim_str_append(line, sizeof line, names[i]);
         jim_str_append(line, sizeof line, " ");
         jim_decimal(n, edge[i]);
