@@ -57,7 +57,7 @@
 #define EDGE 40u
 #define READ_EDGE 600u
 #define GAP 8000u
-#define I2C_GAP 40000u /* after an I2C write: TE-BOOT left about 32,000 cycles between its back-to-back ones */
+#define I2C_GAP 100000u /* after an I2C write: at least any gap TE-BOOT left without a recorded pause (panel_script.py PAUSE_MIN) */
 
 enum op {
     SCRIPT, PORTH_LOW, BUS_PINS, WAIT_MS, CMD, CMD_RUN, WRITE, WRITE_READ, ID, CMD_PARAMS, PARAM, PARAM_RUN, END, TWI,
@@ -281,7 +281,7 @@ static uint32_t switch_to(uint32_t from, uint32_t at, uint32_t to)
     return to + (at - from);
 }
 
-uint32_t jim_op1_panel_init(jim_op1_panel_result *result)
+uint32_t jim_op1_panel_init(jim_op1_panel_result *result, char confirmed)
 {
     uint32_t ids = 0;
     uint16_t answer[16];
@@ -289,6 +289,7 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result)
     result->twi_failed = 0;
     result->variant = 0;
     result->script = VARIANT_DEFAULT;
+    result->by_owner = 0;
     has_frame_cmd = 0;
     uint32_t from = script_start(VARIANT_DEFAULT);
     if (from == NONE) {
@@ -373,10 +374,16 @@ uint32_t jim_op1_panel_init(jim_op1_panel_result *result)
              * Fail closed (E19): past this probe TE-BOOT's paths part, and only a
              * variant identified by its answer may go on. The default panel has no
              * positive test (its real answers are unknown), and an unreadable answer
-             * would look the same, so the DEFAULT script stops here.
+             * would look the same, so the DEFAULT script stops here, unless the
+             * image was built for a variant the owner confirmed (SAFETY.md S8):
+             * then it continues in that variant's script, recorded in by_owner.
              */
-            result->variant = '?';
-            return result->steps;
+            if (!confirmed) {
+                result->variant = '?';
+                return result->steps;
+            }
+            named = confirmed;
+            result->by_owner = 1;
         }
         if (named && named != result->script) {
             /* Another variant: its script, if it has one and agrees so far; else stop here. */

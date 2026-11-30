@@ -4,13 +4,28 @@
 add_library(jim_platform_op1 OBJECT src/crt0.S src/op1_display.c panel.c twi.c)
 target_include_directories(jim_platform_op1 PUBLIC include)
 
-# jimos-emu-hello (E14): boots in op1emu, draws, and renders the sub engine.
-add_executable(jimos-emu-hello src/hello.c $<TARGET_OBJECTS:jim_platform_op1>)
-target_include_directories(jimos-emu-hello PRIVATE include)
-target_link_libraries(jimos-emu-hello PRIVATE jim_engine_sub jim_runtime jim_scenarios gcc)
-target_link_options(jimos-emu-hello PRIVATE -T ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld -Wl,--no-warn-rwx-segments)
-set_target_properties(jimos-emu-hello PROPERTIES SUFFIX ".elf" LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld)
-add_custom_command(TARGET jimos-emu-hello POST_BUILD
-    COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkldr.py build
-            $<TARGET_FILE:jimos-emu-hello> ${CMAKE_CURRENT_BINARY_DIR}/jimos-emu-hello.ldr
-    VERBATIM)
+add_library(jim_op1_screen OBJECT src/screen_text.c)
+target_include_directories(jim_op1_screen PRIVATE include)
+
+# jim_op1_image(name source... [LIBS lib...]): an image linked with the platform and
+# converted to name.ldr by tools/mkldr.py. To hardware only through mkpkg.py and
+# scripts/emu-gate.sh (SAFETY.md S2, S5).
+function(jim_op1_image name)
+    cmake_parse_arguments(IMG "" "" "SOURCES;LIBS" ${ARGN})
+    add_executable(${name} ${IMG_SOURCES} $<TARGET_OBJECTS:jim_platform_op1> $<TARGET_OBJECTS:jim_op1_screen>)
+    target_include_directories(${name} PRIVATE include src)
+    target_link_libraries(${name} PRIVATE ${IMG_LIBS} gcc)
+    target_link_options(${name} PRIVATE -T ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld -Wl,--no-warn-rwx-segments)
+    set_target_properties(${name} PROPERTIES SUFFIX ".elf" LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld)
+    add_custom_command(TARGET ${name} POST_BUILD
+        COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkldr.py build
+                $<TARGET_FILE:${name}> ${CMAKE_CURRENT_BINARY_DIR}/${name}.ldr
+        VERBATIM)
+endfunction()
+
+# jimos-emu-hello (E14): boots, draws, and renders the sub engine.
+jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_sub jim_runtime jim_scenarios)
+
+# Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
+# jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
+jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)
