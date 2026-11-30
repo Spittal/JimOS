@@ -10,6 +10,9 @@
  *       scripts/bootstrap-emulator.sh) with the patches/op1emu TWI trace.
  *       Caveat: the emulator answers reads from unmodelled chips with 0x00,
  *       so firmware branches that depend on chip state may differ on hardware.
+ *   E25 TE-BOOT v2.30 in op1emu with the codec answering as a BF524C's does
+ *       (op1emu patch 0012): its Samsung panel path, which the test unit
+ *       takes (E23-E25). Same caveat as E3.
  *   DS  Analog Devices data sheet, for the embedded audio codec only
  *       (SAFETY.md S4's codec exception): "ADSP-BF522C/BF523C/BF524C/BF525C/
  *       BF526C/BF527C", Rev. A, March 2010, register map pages 15-20, control
@@ -55,6 +58,12 @@ JIM_TWI_ALLOW(0x20, 0x15, 0x00, "E3")
 JIM_TWI_ALLOW(0x20, 0x15, 0x08, "E3")
 JIM_TWI_ALLOW(0x20, 0x15, 0x20, "E3")
 JIM_TWI_ALLOW(0x20, 0x15, 0x28, "E3")
+/* The Samsung panel path (E25). */
+JIM_TWI_ALLOW(0x20, 0x00, 0xCF, "E25") /* IODIRA: port A bits 4 and 5 outputs (bit 5: the Samsung panel's SPI chip select) */
+JIM_TWI_ALLOW(0x20, 0x00, 0xDF, "E25") /* IODIRA: bit 5 back to an input after the panel's set-up */
+JIM_TWI_ALLOW(0x20, 0x01, 0xD0, "E25") /* IODIRB on a Samsung-panel board */
+JIM_TWI_ALLOW(0x20, 0x0C, 0x03, "E25") /* GPPUA on a Samsung-panel board */
+JIM_TWI_ALLOW(0x20, 0x14, 0x20, "E25") /* OLATA: the Samsung panel's chip select released (high) */
 JIM_TWI_ALLOW(0x22, 0x00, 0xFF, "E3")
 JIM_TWI_ALLOW(0x22, 0x01, 0xFF, "E3")
 JIM_TWI_ALLOW(0x22, 0x04, 0xFF, "E3")

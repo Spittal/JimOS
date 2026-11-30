@@ -32,6 +32,12 @@
  *   P1  the default panel, 400x200 (op1emu's own): local/emu-runs/pins-teboot.
  *   P2  variant A, 320x156 on an 8-bit bus (OP1EMU_PANEL=a):
  *       local/emu-runs/pins-teboot-a.
+ *   P3  the Samsung panel (SPI-configured, RGB-streamed), which TE-BOOT takes
+ *       when the embedded codec answers an I2C read of its register 0 with a
+ *       nonzero value, as a BF524C's does (OP1EMU_CODEC_READ=97, op1emu
+ *       patches 0010-0013; E24, E25): local/emu-runs/pins-teboot-samsung.
+ *       "spi c" is an SPI packet's first byte's guest cycle; the composite
+ *       steps' sources name their first register store.
  *
  * The bus: data on PORTF (PF0-15); on PORTG, register select RS = PG2, read
  * RD = PG4, chip select CS = PG5, write WR = PG11, all active low. No other
@@ -39,7 +45,9 @@
  * preserved by read-modify-write). Steps:
  *
  *   JIM_PANEL_SCRIPT(variant, src) the start of a variant's script: DEFAULT,
- *                                  A, B or C2
+ *                                  A, B or C2 (chosen by the panel probes), or
+ *                                  SAMSUNG (chosen by the codec, before any
+ *                                  panel traffic)
  *   JIM_PANEL_PORTH_LOW(mask, src) drive those port H pins low: PORTH_FER &=
  *                                  ~mask, PORTHIO_CLEAR = mask, PORTHIO_DIR |=
  *                                  mask. Only PH9 (0x0200), which TE-BOOT drives
@@ -92,7 +100,37 @@
  *                                  PG3 (the frame sync's latched edge). The
  *                                  pixels follow with RS high
  *
- * Generated: python3 -I tools/panel_script.py generate <pins.trace> <twi.trace> <P1|P2> <DEFAULT|A>
+ * The SAMSUNG script's own steps, each as TE-BOOT does it (E25):
+ *
+ *   JIM_PANEL_RGB_TIMERS(src)      the video's timers and pins, PPI configured
+ *                                  but not enabled: timer 7 stopped, set up as
+ *                                  the PPI clock (0x020D, width 3, period 21);
+ *                                  PORTG_MUX |= 0x0400, PORTG_FER |= PG11, then
+ *                                  |= PG5|PG6; timers 0 (period 270, width 30)
+ *                                  and 1 (period 90,180, width 2,160), 0x02B9;
+ *                                  PORTF_FER = 0xFFFF, PORTF_MUX |= 0x1000,
+ *                                  0xFFC03288 bit 0; PPI delay 29, count 239,
+ *                                  frame 0, control 0xB81E. TE-BOOT's 10 ms
+ *                                  pauses between these are kept
+ *   JIM_PANEL_SPI_PINS(src)        the SPI controller: SPI_CTL 0x0400, PG2-PG4
+ *                                  to SPI (PORTG_FER |= 0x1C, mux bits 0-1 =
+ *                                  2), SPI_BAUD 40 (1 MHz), SPI_CTL 0x1C08,
+ *                                  then 0x1008 (master, 8-bit, TIMOD 0)
+ *   JIM_PANEL_SPI(b0, b1, b2, src) one packet: SPI_CTL 0x5008, the three bytes
+ *                                  (each written to SPI_TDBR and started by a
+ *                                  read of SPI_RDBR, waiting for RXS), SPI_CTL
+ *                                  0x1008. The chip select (expander 0x20 port
+ *                                  A bit 5, active low) is the script's own TWI
+ *                                  steps around it
+ *   JIM_PANEL_RGB_START(src)       the video on: DMA channel 0 from a
+ *                                  descriptor that loops to itself (the frame,
+ *                                  240 x 334, 512-byte lines: X 240 modify 2,
+ *                                  Y 334 modify 34, 0x74B4, then 0x74B5),
+ *                                  timer 7 started, then timers 0 and 1, PPI
+ *                                  control 0x381F. Its per-frame interrupt stays
+ *                                  masked
+ *
+ * Generated: python3 -I tools/panel_script.py generate <pins.trace> <twi.trace> <P1|P2|P3> <DEFAULT|A|SAMSUNG>
  */
 
 JIM_PANEL_SCRIPT(DEFAULT, "P1 script")
@@ -778,3 +816,173 @@ JIM_PANEL_CMD(0x0029, "P2 #18")
 JIM_PANEL_WAIT_MS(2, "P2 PPI switch")
 JIM_PANEL_PPI_PINS("P2 PPI switch")
 JIM_PANEL_FRAME_CMD(0x002C, "P2 #19-112")
+
+JIM_PANEL_SCRIPT(SAMSUNG, "P3 script")
+JIM_PANEL_TWI(0x20, 0x0A, 0x20, "P3 twi 201671912")
+JIM_PANEL_TWI(0x20, 0x0C, 0x03, "P3 twi 201683108")
+JIM_PANEL_TWI(0x20, 0x0D, 0x00, "P3 twi 201694304")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 201705500")
+JIM_PANEL_TWI(0x20, 0x15, 0x08, "P3 twi 201716696")
+JIM_PANEL_TWI(0x20, 0x00, 0xCF, "P3 twi 201727892")
+JIM_PANEL_TWI(0x20, 0x01, 0xD0, "P3 twi 201739088")
+JIM_PANEL_TWI(0x20, 0x06, 0x80, "P3 twi 201750284")
+JIM_PANEL_TWI(0x20, 0x06, 0x80, "P3 twi 201761480")
+JIM_PANEL_TWI(0x20, 0x08, 0x80, "P3 twi 201772676")
+JIM_PANEL_TWI(0x20, 0x08, 0x80, "P3 twi 201783872")
+JIM_PANEL_TWI(0x20, 0x04, 0xCB, "P3 twi 201795068")
+JIM_PANEL_TWI(0x20, 0x05, 0x00, "P3 twi 201806264")
+JIM_PANEL_TWI(0x22, 0x0A, 0x60, "P3 twi 201893310")
+JIM_PANEL_TWI(0x22, 0x0C, 0xF0, "P3 twi 201904510")
+JIM_PANEL_TWI(0x22, 0x0D, 0xFF, "P3 twi 201915710")
+JIM_PANEL_TWI(0x22, 0x06, 0x0F, "P3 twi 201926910")
+JIM_PANEL_TWI(0x22, 0x08, 0x0F, "P3 twi 201938110")
+JIM_PANEL_TWI(0x23, 0x0A, 0x60, "P3 twi 201949310")
+JIM_PANEL_TWI(0x23, 0x0C, 0xFF, "P3 twi 201960510")
+JIM_PANEL_TWI(0x23, 0x0D, 0xFF, "P3 twi 201971710")
+JIM_PANEL_TWI(0x24, 0x0A, 0x60, "P3 twi 201982910")
+JIM_PANEL_TWI(0x24, 0x0C, 0xFF, "P3 twi 201994110")
+JIM_PANEL_TWI(0x24, 0x0D, 0xFF, "P3 twi 202005310")
+JIM_PANEL_TWI(0x25, 0x0A, 0x60, "P3 twi 202016510")
+JIM_PANEL_TWI(0x25, 0x0C, 0xFF, "P3 twi 202027710")
+JIM_PANEL_TWI(0x25, 0x0D, 0xFF, "P3 twi 202038910")
+JIM_PANEL_TWI(0x22, 0x00, 0xFF, "P3 twi 202050110")
+JIM_PANEL_TWI(0x22, 0x01, 0xFF, "P3 twi 202061310")
+JIM_PANEL_TWI(0x22, 0x04, 0xFF, "P3 twi 202072510")
+JIM_PANEL_TWI(0x22, 0x05, 0xFF, "P3 twi 202083710")
+JIM_PANEL_TWI(0x23, 0x00, 0xFF, "P3 twi 202094910")
+JIM_PANEL_TWI(0x23, 0x01, 0xFF, "P3 twi 202106110")
+JIM_PANEL_TWI(0x23, 0x04, 0xFF, "P3 twi 202117310")
+JIM_PANEL_TWI(0x23, 0x05, 0xFF, "P3 twi 202128510")
+JIM_PANEL_TWI(0x24, 0x00, 0xFF, "P3 twi 202139710")
+JIM_PANEL_TWI(0x24, 0x01, 0xFF, "P3 twi 202150910")
+JIM_PANEL_TWI(0x24, 0x04, 0xFF, "P3 twi 202162110")
+JIM_PANEL_TWI(0x24, 0x05, 0xFF, "P3 twi 202173310")
+JIM_PANEL_TWI(0x25, 0x00, 0xFF, "P3 twi 202184510")
+JIM_PANEL_TWI(0x25, 0x01, 0xFF, "P3 twi 202195710")
+JIM_PANEL_TWI(0x25, 0x04, 0xFF, "P3 twi 202206910")
+JIM_PANEL_TWI(0x25, 0x05, 0xFF, "P3 twi 202218110")
+JIM_PANEL_TWI(0x26, 0x0A, 0x20, "P3 twi 202229310")
+JIM_PANEL_TWI(0x26, 0x0C, 0x3F, "P3 twi 202240510")
+JIM_PANEL_TWI(0x26, 0x0D, 0x00, "P3 twi 202251710")
+JIM_PANEL_TWI(0x26, 0x00, 0xFF, "P3 twi 202262910")
+JIM_PANEL_TWI(0x26, 0x01, 0xFF, "P3 twi 202274110")
+JIM_PANEL_TWI(0x26, 0x04, 0x3F, "P3 twi 202285310")
+JIM_PANEL_TWI(0x26, 0x05, 0x00, "P3 twi 202296510")
+JIM_PANEL_TWI(0x26, 0x15, 0x00, "P3 twi 202307710")
+JIM_PANEL_TWI(0x27, 0x0A, 0x00, "P3 twi 202334392")
+JIM_PANEL_TWI(0x27, 0x00, 0xDF, "P3 twi 202345646")
+JIM_PANEL_TWI(0x27, 0x06, 0xC0, "P3 twi 202356842")
+JIM_PANEL_WAIT_MS(4, "P3 pause 203715421")
+JIM_PANEL_PORTH_LOW(0x0200, "P3 porth 203715421")
+JIM_PANEL_TWI(0x09, 0x02, 0x00, "P3 twi 203717714")
+JIM_PANEL_WAIT_MS(41, "P3 pause 219723942")
+JIM_PANEL_TWI(0x26, 0x01, 0x7F, "P3 twi 219723942")
+JIM_PANEL_TWI(0x09, 0x02, 0x03, "P3 twi 219729744")
+JIM_PANEL_WAIT_MS(22, "P3 pause 228231743")
+JIM_PANEL_RGB_TIMERS("P3 rgb_timers 228231743")
+JIM_PANEL_TWI(0x20, 0x15, 0x00, "P3 twi 256240472")
+JIM_PANEL_WAIT_MS(2, "P3 pause 256652140")
+JIM_PANEL_TWI(0x20, 0x15, 0x08, "P3 twi 256652140")
+JIM_PANEL_WAIT_MS(11, "P3 pause 260656092")
+JIM_PANEL_SPI_PINS("P3 spi_pins 260656092")
+JIM_PANEL_SPI(0x70, 0x00, 0x02, "P3 spi 260656980")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 260663894")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 260675106")
+JIM_PANEL_SPI(0x72, 0x01, 0x92, "P3 spi 260679965")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 260686962")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 260698162")
+JIM_PANEL_SPI(0x70, 0x00, 0x03, "P3 spi 260703022")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 260710020")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 260721220")
+JIM_PANEL_SPI(0x72, 0x01, 0x30, "P3 spi 260726079")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 260733076")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 260744276")
+JIM_PANEL_SPI(0x70, 0x00, 0x10, "P3 spi 260749136")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 260756134")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 260767334")
+JIM_PANEL_SPI(0x72, 0x00, 0x00, "P3 spi 260772193")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 260779190")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 260790390")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 260802242")
+JIM_PANEL_WAIT_MS(20, "P3 pause 268795415")
+JIM_PANEL_RGB_START("P3 rgb_start 268795415")
+JIM_PANEL_WAIT_MS(81, "P3 pause 300803282")
+JIM_PANEL_TWI(0x20, 0x15, 0x28, "P3 twi 300803282")
+JIM_PANEL_WAIT_MS(33, "P3 pause 313607418")
+JIM_PANEL_SPI(0x70, 0x00, 0x70, "P3 spi 313607418")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313615130")
+JIM_PANEL_SPI(0x72, 0x25, 0x80, "P3 spi 313619990")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313626988")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313638188")
+JIM_PANEL_SPI(0x70, 0x00, 0x71, "P3 spi 313643047")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313650044")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313661244")
+JIM_PANEL_SPI(0x72, 0x27, 0x80, "P3 spi 313666104")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313673102")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313684302")
+JIM_PANEL_SPI(0x70, 0x00, 0x72, "P3 spi 313689156")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313696154")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313707354")
+JIM_PANEL_SPI(0x72, 0x33, 0x80, "P3 spi 313712213")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313719210")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313730410")
+JIM_PANEL_SPI(0x70, 0x00, 0x73, "P3 spi 313735270")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313742268")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313753468")
+JIM_PANEL_SPI(0x72, 0x1D, 0x18, "P3 spi 313758327")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313765324")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313776524")
+JIM_PANEL_SPI(0x70, 0x00, 0x74, "P3 spi 313781384")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313788382")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313799582")
+JIM_PANEL_SPI(0x72, 0x1F, 0x11, "P3 spi 313804441")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313811438")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313822638")
+JIM_PANEL_SPI(0x70, 0x00, 0x75, "P3 spi 313827498")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313834496")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313845696")
+JIM_PANEL_SPI(0x72, 0x24, 0x19, "P3 spi 313850555")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313857552")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313868752")
+JIM_PANEL_SPI(0x70, 0x00, 0x76, "P3 spi 313873612")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313880610")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313891810")
+JIM_PANEL_SPI(0x72, 0x1A, 0x14, "P3 spi 313896669")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313903666")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313914866")
+JIM_PANEL_SPI(0x70, 0x00, 0x77, "P3 spi 313919726")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313926724")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313937924")
+JIM_PANEL_SPI(0x72, 0x21, 0x1A, "P3 spi 313942783")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313949780")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313960980")
+JIM_PANEL_SPI(0x70, 0x00, 0x78, "P3 spi 313965840")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313972838")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 313984038")
+JIM_PANEL_SPI(0x72, 0x20, 0x13, "P3 spi 313988897")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 313995894")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 314007090")
+JIM_PANEL_SPI(0x70, 0x00, 0x22, "P3 spi 314011949")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 314018946")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 314030146")
+JIM_PANEL_SPI(0x70, 0x00, 0x05, "P3 spi 314035068")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 314041994")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 314053206")
+JIM_PANEL_SPI(0x72, 0x00, 0x01, "P3 spi 314058065")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 314065062")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 314076262")
+JIM_PANEL_SPI(0x70, 0x00, 0x22, "P3 spi 314081122")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 314088120")
+JIM_PANEL_TWI(0x20, 0x14, 0x00, "P3 twi 314099320")
+JIM_PANEL_TWI(0x20, 0x14, 0x20, "P3 twi 314111170")
+JIM_PANEL_TWI(0x58, 0x01, 0x03, "P3 twi 314121390")
+JIM_PANEL_TWI(0x58, 0x02, 0x3F, "P3 twi 314124500")
+JIM_PANEL_TWI(0x58, 0x03, 0x01, "P3 twi 314128640")
+JIM_PANEL_TWI(0x58, 0x04, 0x00, "P3 twi 314131764")
+JIM_PANEL_WAIT_MS(1, "P3 pause 314440284")
+JIM_PANEL_TWI(0x58, 0x05, 0x10, "P3 twi 314440284")
+JIM_PANEL_TWI(0x58, 0x06, 0x74, "P3 twi 314443392")
+JIM_PANEL_TWI(0x58, 0x07, 0x03, "P3 twi 314446496")
+JIM_PANEL_TWI(0x58, 0x01, 0x23, "P3 twi 314449606")
+JIM_PANEL_TWI(0x58, 0x01, 0x23, "P3 twi 314452710")
+JIM_PANEL_TWI(0x20, 0x00, 0xDF, "P3 twi 314461214")

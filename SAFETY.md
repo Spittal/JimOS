@@ -97,6 +97,9 @@ I/O expander outputs can switch power rails. A wrong value can damage hardware.
   [`platform/op1/twi_allowlist.def`](platform/op1/twi_allowlist.def). Every entry
   carries its provenance: the exact observation that TE's own firmware wrote it.
 - Any write not in the list is refused at runtime and logged.
+- The driver reads one thing: the codec's register 0, the board check TE-BOOT
+  and INIT make (a one-byte address write of 0x00 to device 0x1A, then a
+  two-byte read; E24, E25). It changes no register.
 - **The audio codec is the one exception to trace-only provenance.** No TE
   firmware we can run configures it (TE-BOOT makes no sound; the stock
   application needs the unit's OTP key to run in op1emu), so its entries cite
@@ -154,8 +157,9 @@ The OLED panel's controller has registers that look like its own power supply
 
 - The panel's controller bus (GPIO ports F and G, `0xFFC00700`–`0xFFC0074F`
   and `0xFFC01500`–`0xFFC0154F`), GPIO port H (`0xFFC01700`–`0xFFC0174F`:
-  TE-BOOT drives PH9 low as the panel's first power-up step, E19) and the pin
-  function and multiplexing
+  TE-BOOT drives PH9 low as the panel's first power-up step, E19), the SPI
+  controller (`0xFFC00500`–`0xFFC005FF`: the Samsung panel's set-up, E25) and
+  the pin function and multiplexing
   registers (`0xFFC03200`–`0xFFC032FF`) may be touched only by files listed in
   `PANEL_DRIVER_FILES` in `tools/check_safety.py`: the guarded panel driver,
   `platform/op1/panel.c`.
@@ -169,6 +173,11 @@ The OLED panel's controller has registers that look like its own power supply
   did: the power-up is staged.
 - It preserves every pin it does not drive (PG14 is set by TE-BOOT's INIT
   before an application runs).
+- First, as TE-BOOT, the driver reads the codec's register 0 (S4). Nonzero, as
+  on a BF524C board: the SAMSUNG script, TE-BOOT's path for the
+  SPI-configured, RGB-streamed Samsung panel (E24, E25). Its SPI packets are
+  only Samsung index (0x70) or data (0x72) packets from the trace. Zero, or a
+  failed read: the parallel-bus family, as below.
 - A script is one panel variant's, from TE-BOOT's trace for that variant.
   TE-BOOT probes the panel and takes another path for each variant; the
   driver starts with the DEFAULT script and applies TE-BOOT's own tests to
@@ -187,7 +196,9 @@ The OLED panel's controller has registers that look like its own power supply
   nothing but TE-BOOT's traffic for that variant, still stops where a probe
   positively names another variant, and goes only to the confirming owner's
   unit. Its gate is `scripts/emu-gate.sh --confirmed A`, and its record and
-  release say so. (E19: on the first hardware run,
+  release say so. An image confirmed for the Samsung panel ('S') plays the
+  SAMSUNG script when the codec read fails, and sends nothing to the panel
+  when the codec answers 0 (`--confirmed S`). (E19: on the first hardware run,
   answers read after the strobe rose were empty, "not A" was taken as
   "default", and the default script ran on an A panel.)
 - No frame is sent unless a whole script has played. Streaming pixels through
@@ -197,8 +208,10 @@ The OLED panel's controller has registers that look like its own power supply
   script's frame command, then the pixel data with register select high, as
   the script's own memory clear writes it (`jim_op1_panel_frame_gpio`).
 - Before a hardware run, the unit's panel variant is confirmed to be one with
-  a script, by comparing its TE-BOOT menu with TE-BOOT's in op1emu for each
-  variant (docs/hardware/display.md).
+  a script, by evidence from the unit itself: the stock firmware's display
+  registers read on it (E23). The TE-BOOT menu comparison is not enough:
+  variant A's and the Samsung panel's menus look alike, and that comparison
+  was wrong for the test unit (E20-E26).
 - **Enforced by:** `tools/check_safety.py` (source scan; every step well
   formed, with a `P<n>` source, no bus traffic before the pin set-up, no pause
   over a second, every I²C step in the S4 allowlist, a command's parameters
@@ -210,7 +223,9 @@ The OLED panel's controller has registers that look like its own power supply
   timer, PPI and DMA values equal TE-BOOT's; for every other variant it stops
   where TE-BOOT's paths part and sends no frame; an owner-confirmed image
   plays exactly A's traffic also when the probe reads nothing, and stops on
-  B); review of the driver.
+  B; on the Samsung panel, the codec answering as a BF524C's, every I²C write,
+  SPI packet and timer, PPI and DMA value equals TE-BOOT's); review of the
+  driver.
 
 ### S7. The first-flash checklist (human)
 

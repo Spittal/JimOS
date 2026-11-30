@@ -25,8 +25,10 @@ OTP_MMR = (0xFFC03600, 0xFFC036FF)
 OTP_BOOTROM_CALLS = {0xEF000018, 0xEF00001A, 0xEF00001C}
 NFC_MMR = (0xFFC03700, 0xFFC037FF)
 TWI_MMR = (0xFFC01400, 0xFFC014FF)
-# S8: the panel controller's bus (GPIO ports F and G), port H (PH9, E19) and the pin function registers.
-PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC01700, 0xFFC0174F), (0xFFC03200, 0xFFC032FF))
+# S8: the panel controller's bus (GPIO ports F and G), port H (PH9, E19), the pin function registers, and the
+# SPI controller (the Samsung panel's set-up, E25).
+PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC01700, 0xFFC0174F), (0xFFC03200, 0xFFC032FF),
+             (0xFFC00500, 0xFFC005FF))  # and the SPI controller: the Samsung panel's set-up (E25)
 
 # S3: files allowed to touch the NAND controller. Empty until a driver is proven.
 NAND_DRIVER_FILES: tuple[str, ...] = ()
@@ -49,14 +51,17 @@ ASM_LOW = re.compile(r"\.L\s*=\s*0[xX]([0-9a-fA-F]{1,4})\b")
 OTP_NAMES = re.compile(r"\b(OTP_[A-Z0-9_]+|bfrom_Otp\w*)\b")
 NFC_NAMES = re.compile(r"\bNFC_[A-Z0-9_]+\b")
 TWI_NAMES = re.compile(r"\bTWI_[A-Z0-9_]+\b")
-PANEL_NAMES = re.compile(r"\b(PORT[FGH][A-Z0-9_]*|PORT_MUX|PORT[FGH]_(FER|MUX|HYSTERESIS|DRIVE|SLEW))\b")
+PANEL_NAMES = re.compile(r"\b(PORT[FGH][A-Z0-9_]*|PORT_MUX|PORT[FGH]_(FER|MUX|HYSTERESIS|DRIVE|SLEW)|SPI_[A-Z]+)\b")
 # S8: the panel bus script's steps (platform/op1/panel_sequence.def documents each). Arguments, then the source.
 PANEL_STEPS = {
     "SCRIPT": ("variant",), "BUS_PINS": (), "PPI_PINS": (), "WAIT_MS": ("int",), "CMD": ("word",),
     "WRITE": ("word",), "WRITE_READ": ("word",), "CMD_RUN": ("word", "int"), "ID": ("word", "int"),
     "CMD_PARAMS": ("word",), "PARAM": ("word",), "PARAM_RUN": ("word", "int"), "END": (),
     "TWI": ("byte", "byte", "byte"), "FRAME_CMD": ("word",), "PORTH_LOW": ("word",),
+    "SPI_PINS": (), "SPI": ("byte", "byte", "byte"), "RGB_TIMERS": (), "RGB_START": (),
 }
+# S8: the Samsung panel's SPI packets: an index (0x70) or a data (0x72) start byte, then 16 bits (E24, E25).
+PANEL_SPI_START = {0x70, 0x72}
 # S8: the port H pins the panel script may drive low: PH9, which TE-BOOT drives low first (E19).
 PANEL_PORTH_LOW = {0x0200}
 # S8: the probe step whose answer names each variant (platform/op1/panel.c, other_variant; E17). A variant's
@@ -197,7 +202,7 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
     allowed = allowed_twi_writes() if allowed is None else allowed
     scripts: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
     current: str | None = None
-    pins = opened = ppi = False
+    pins = opened = ppi = spi = video = False
     frame_cmds = 0
     steps = 0
 
@@ -206,7 +211,10 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
             return
         if opened:
             findings.append(Finding("S8", path, number, f"script {current}: a command's parameters are not ended"))
-        if not ppi:
+        if current == "SAMSUNG":
+            if not video:
+                findings.append(Finding("S8", path, number, "script SAMSUNG: never starts the video (RGB_START)"))
+        elif not ppi:
             findings.append(Finding("S8", path, number, f"script {current}: never hands the bus to the PPI"))
 
     for number, line in enumerate(strip_comments(text).splitlines(), 1):
@@ -221,7 +229,7 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
             continue
         for kind, arg in zip(kinds, args):
             pattern = {"word": r"0x[0-9A-F]{4}", "byte": r"0x[0-9A-F]{2}", "int": r"[1-9]\d{0,5}",
-                       "variant": r"DEFAULT|A|B|C2"}[kind]
+                       "variant": r"DEFAULT|A|B|C2|SAMSUNG"}[kind]
             ok = re.fullmatch(pattern, arg) is not None
             if not ok:
                 findings.append(Finding("S8", path, number, f"bad argument {arg!r}"))
@@ -236,7 +244,7 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
             if not scripts and current != "DEFAULT":
                 findings.append(Finding("S8", path, number, "the first script must be DEFAULT's"))
             scripts[current] = []
-            pins = opened = ppi = False
+            pins = opened = ppi = spi = video = False
             frame_cmds = 0
             continue
         if current is None:
@@ -251,6 +259,21 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
         if name == "PORTH_LOW" and args and re.fullmatch(r"0x[0-9A-F]{4}", args[0]) \
                 and int(args[0], 16) not in PANEL_PORTH_LOW:
             findings.append(Finding("S8", path, number, "port H pin not allowed to be driven"))
+        samsung_step = name in ("SPI_PINS", "SPI", "RGB_TIMERS", "RGB_START")
+        if samsung_step and current != "SAMSUNG":
+            findings.append(Finding("S8", path, number, f"{name} outside the SAMSUNG script"))
+        if current == "SAMSUNG" and name in ("BUS_PINS", "CMD", "CMD_RUN", "WRITE", "WRITE_READ", "ID",
+                                             "CMD_PARAMS", "PARAM", "PARAM_RUN", "END", "PPI_PINS", "FRAME_CMD"):
+            findings.append(Finding("S8", path, number, f"{name}: a parallel-bus step in the SAMSUNG script"))
+        if name == "SPI_PINS":
+            spi = True
+        if name == "SPI":
+            if not spi:
+                findings.append(Finding("S8", path, number, "an SPI packet before SPI_PINS"))
+            if args and re.fullmatch(r"0x[0-9A-F]{2}", args[0]) and int(args[0], 16) not in PANEL_SPI_START:
+                findings.append(Finding("S8", path, number, "an SPI packet that is not an index (0x70) or data (0x72)"))
+        if name == "RGB_START":
+            video = True
         if name == "TWI" and all(re.fullmatch(r"0x[0-9A-F]{2}", a) for a in args):
             if tuple(int(a, 16) for a in args) not in allowed:
                 findings.append(Finding("S8", path, number, "I2C write not in the S4 allowlist"))
@@ -269,7 +292,8 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
             ppi = True
         if name == "BUS_PINS":
             pins = True
-        elif name not in ("WAIT_MS", "PPI_PINS", "TWI", "FRAME_CMD", "PORTH_LOW") and not pins:
+        elif name not in ("WAIT_MS", "PPI_PINS", "TWI", "FRAME_CMD", "PORTH_LOW", "SPI_PINS", "SPI", "RGB_TIMERS",
+                          "RGB_START") and not pins:
             findings.append(Finding("S8", path, number, "bus traffic before the bus pins are set up"))
         steps += 1
     close_script(0)
@@ -277,7 +301,7 @@ def check_panel_sequence(path: str, text: str, allowed: set[tuple[int, int, int]
         findings.append(Finding("S8", path, 0, "sequence has no steps"))
     default = scripts.get("DEFAULT", [])
     for variant, script in scripts.items():
-        if variant == "DEFAULT":
+        if variant in ("DEFAULT", "SAMSUNG"):  # SAMSUNG is chosen by the codec before any panel traffic (E24)
             continue
         shared = next((i for i, (a, b) in enumerate(zip(default, script)) if a != b), min(len(default), len(script)))
         probe, word = PANEL_PROBES[variant]
@@ -381,6 +405,14 @@ def self_test() -> int:
         ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\n" b"JIM_PANEL_PORTH_LOW(0x0100, \"P1 porth 1\")\n"
                                b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"),
         ("S8", "platform/op1/keys.c", b"PORTHIO_DIR = 0;\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\nJIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n" b"JIM_PANEL_SCRIPT(SAMSUNG, \"P3 script\")\n" b"JIM_PANEL_SPI(0x70, 0x00, 0x02, \"P3 spi 1\")\n"
+                               b"JIM_PANEL_RGB_START(\"P3 rgb\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\nJIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n" b"JIM_PANEL_SCRIPT(SAMSUNG, \"P3 script\")\n" b"JIM_PANEL_SPI_PINS(\"P3 s\")\nJIM_PANEL_SPI(0x71, 0x00, 0x02, \"P3 spi 1\")\n"
+                               b"JIM_PANEL_RGB_START(\"P3 rgb\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\nJIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n" b"JIM_PANEL_SCRIPT(SAMSUNG, \"P3 script\")\n" b"JIM_PANEL_SPI_PINS(\"P3 s\")\nJIM_PANEL_SPI(0x70, 0x00, 0x02, \"P3 spi 1\")\n"),
+        ("S8", PANEL_SEQUENCE, b"JIM_PANEL_SCRIPT(DEFAULT, \"P1 script\")\nJIM_PANEL_SPI_PINS(\"P1 s\")\n"
+                               b"JIM_PANEL_BUS_PINS(\"P1 #1\")\nJIM_PANEL_PPI_PINS(\"P1 PPI switch\")\n"),
+        ("S8", "platform/op1/display.c", b"#define SPI_CTL (*(volatile short *)0xFFC00500)\n"),
         ("S6", "local-copy/OP1_vdk.ldr", b"\0"),
         ("S6", "data/dump.dat", b"\0" * OTP_DUMP_SIZE),
         ("S6", "release/JIMOS.KEY", b"x"),
@@ -402,7 +434,10 @@ def self_test() -> int:
                          b"JIM_PANEL_SCRIPT(A, \"P2 script\")\nJIM_PANEL_BUS_PINS(\"P2 #1\")\nJIM_PANEL_CMD_RUN(0x0000, 96000, \"P2 #2\")\n"
                          b"JIM_PANEL_ID(0x0004, 5, \"P2 #3\")\nJIM_PANEL_CMD_PARAMS(0x002C, \"P2 #4\")\n"
                          b"JIM_PANEL_PARAM_RUN(0x0000, 153600, \"P2 #4\")\nJIM_PANEL_END(\"P2 #4\")\n"
-                         b"JIM_PANEL_PPI_PINS(\"P2 PPI switch\")\nJIM_PANEL_FRAME_CMD(0x002C, \"P2 #5-9\")\n"),
+                         b"JIM_PANEL_PPI_PINS(\"P2 PPI switch\")\nJIM_PANEL_FRAME_CMD(0x002C, \"P2 #5-9\")\n"
+                         b"JIM_PANEL_SCRIPT(SAMSUNG, \"P3 script\")\n" b"JIM_PANEL_TWI(0x20, 0x14, 0x00, \"P3 twi 1\")\nJIM_PANEL_SPI_PINS(\"P3 s\")\n"
+                         b"JIM_PANEL_SPI(0x70, 0x00, 0x02, \"P3 spi 1\")\nJIM_PANEL_SPI(0x72, 0x01, 0x92, \"P3 spi 2\")\n"
+                         b"JIM_PANEL_RGB_TIMERS(\"P3 t\")\nJIM_PANEL_RGB_START(\"P3 r\")\n"),
         ("platform/op1/src/op1_display.c", b"#define PPI_CONTROL 0xFFC01000\n#define DMA0 0xFFC00C00\n"),
     ]
     for path, data in clean:
