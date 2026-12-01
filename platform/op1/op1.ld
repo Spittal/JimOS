@@ -6,16 +6,20 @@
  *   data, bss   L1 data bank A       0xFF800000, 16 KB
  *   rodata      L1 data bank B       0xFF900000, 16 KB
  *   stack       scratchpad           0xFFB00000, 4 KB (grows down from the top)
- *   .sdram_bss  SDRAM                0x02000000, zeroed by crt0: the JimOS core's
- *                                    state (core/gfx, hal, ui, os), kept out of L1,
- *                                    which is for audio (docs/plans/system-budget.md)
+ *   .sdram_bss  L1 data bank A       after .bss, zeroed by crt0: the JimOS core's state
+ *                                    (core/gfx, hal, ui, os). Named for where it was until
+ *                                    E63: in SDRAM, uncached, the core's traffic to it made
+ *                                    the video underrun
  *   .sdram      SDRAM                after it, not loaded (buffers)
  *   .persist    SDRAM                0x02400000, not loaded, never zeroed: what outlives an image
  *                                    run from RAM (E45): the frame buffer, the video's DMA
  *                                    descriptor, the hand-off record
  *   (staging)   SDRAM                0x02800000, 1 MB: an image received over USB (ramrun.c)
- *   .ramrun_text SDRAM               0x02C00000, loaded: the loader that replaces L1 with a
- *                                    received image, so it must not live in L1 itself
+ *   .ramrun_text SDRAM               loaded at 0x02C01000, run at 0x02C08000: the loader that
+ *                                    replaces L1 with a received image, so it must not live in L1
+ *                                    itself; copied to where it runs first, which no image loads
+ *                                    into (E63: SOUND2's loader, run where it was loaded, overwrote
+ *                                    itself with a changed loader and hung)
  *
  * The loader (TE-BOOT, or op1emu's host loader) puts the sections in place
  * by DMA; nothing ever writes L1 instruction memory with core stores
@@ -32,7 +36,8 @@ MEMORY
     scratch    (rw)  : ORIGIN = 0xFFB00000, LENGTH = 4K
     sdram      (rw)  : ORIGIN = 0x02000000, LENGTH = 4M
     persist    (rw)  : ORIGIN = 0x02400000, LENGTH = 4M
-    ramrun     (rx)  : ORIGIN = 0x02C00000, LENGTH = 64K
+    ramrun_ld  (rx)  : ORIGIN = 0x02C01000, LENGTH = 28K
+    ramrun_run (rx)  : ORIGIN = 0x02C08000, LENGTH = 32K
 }
 
 SECTIONS
@@ -62,7 +67,9 @@ SECTIONS
         *libjim_os.a:*(.bss .bss.* COMMON)
         . = ALIGN(4);
         __sdram_bss_end = .;
-    } > sdram
+    } > l1_data_a /* E63: in L1 after all. In SDRAM the core's uncached traffic to it (the UI kit's 5.6 KB record of
+                   * what is drawn, rewritten at every tile of every redraw) starved the video while keys were
+                   * played: PPI underruns, the picture shifted (E40's cause again) */
     .sdram (NOLOAD) : { *(.sdram .sdram.*) } > sdram
     /* Read-only data used rarely, loaded into SDRAM (E59): the panel's start-up script, read once at power-on. */
     .sdram_rodata : { *(.sdram_rodata .sdram_rodata.*) } > sdram
@@ -75,7 +82,15 @@ SECTIONS
         KEEP(*(.persist.3log))
         *(.persist .persist.*)
     } > persist
-    .ramrun_text : { *(.ramrun_text .ramrun_text.*) } > ramrun
+    /* Loaded at 0x02C01000, run from 0x02C08000 once copied there (ramrun.c, E63): the running loader's own
+     * address is never a block of the image it loads, so a changed loader cannot overwrite itself mid-copy.
+     * Images before E63 (SOUND2) run their loader from 0x02C00000: 0x02C01000 is clear of it. */
+    .ramrun_text : {
+        ___ramrun_text_start = .;
+        *(.ramrun_text .ramrun_text.*)
+        ___ramrun_text_end = .;
+    } > ramrun_run AT> ramrun_ld
+    ___ramrun_text_load = LOADADDR(.ramrun_text);
     __stack_top = ORIGIN(scratch) + LENGTH(scratch) - 16;
 
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame) }

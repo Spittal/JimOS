@@ -151,8 +151,11 @@ static void ramrun_load(uint32_t length, char script, uint32_t count)
             continue;
         }
         const int fill = (flags & 0x0100u) != 0;
-        if (addr >= 0xFFA00000u && addr < 0xFFB00000u) {
-            /* L1 instruction memory: by memory DMA only, 16 bits at a time (counts are even). */
+        /* L1 instruction memory must be written by memory DMA. Everything else is too when the count is even (E63):
+         * the core's byte copies into SDRAM, beside the panel's video DMA reading its frame there, could starve the
+         * PPI and shift the picture for good; memory DMA ranks below the PPI's channel. */
+        if ((addr >= 0xFFA00000u && addr < 0xFFB00000u) || (n % 2u == 0u && addr % 2u == 0u && n / 2u <= 0xFFFFu)) {
+            /* By memory DMA, 16 bits at a time. */
             MMR16(MDMA_D0 + 0x28) = 0x0003u;
             MMR32(MDMA_S0 + 0x04) = fill ? (uint32_t)&zero : (uint32_t)(STAGING + pos);
             MMR16(MDMA_S0 + 0x10) = (uint16_t)(n / 2u);
@@ -207,6 +210,19 @@ void jim_op1_ramrun_service(void)
     const uint32_t start = jim_op1_cycles();
     while (jim_op1_cycles() - start < 50u * JIM_OP1_CYCLES_PER_MS) {
         jim_op1_usb_poll(); /* the status stage */
+    }
+    /* E63: the loader is copied from where it was loaded to where it runs (op1.ld), an address no image loads
+     * into: loading cannot overwrite the loader that is running, however it changes. */
+    extern const uint8_t __ramrun_text_load[], __ramrun_text_start[], __ramrun_text_end[];
+    volatile const uint8_t *from = __ramrun_text_load;
+    volatile uint8_t *to = (volatile uint8_t *)__ramrun_text_start;
+    const uint32_t size = (uint32_t)(__ramrun_text_end - __ramrun_text_start);
+    for (uint32_t i = 0; i < size; i++) {
+        to[i] = from[i];
+    }
+    __asm__ volatile("SSYNC;");
+    for (uint32_t at = (uint32_t)__ramrun_text_start & ~31u; at < (uint32_t)__ramrun_text_end; at += 32u) {
+        __asm__ volatile("IFLUSH [%0]; SSYNC;" : : "a"(at)); /* no stale instructions, if a cache holds any */
     }
     /* Through a pointer: the loader is in SDRAM, out of a direct CALL's reach from L1. */
     void (*volatile load)(uint32_t, char, uint32_t) = ramrun_load;

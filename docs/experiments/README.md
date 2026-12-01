@@ -3381,3 +3381,57 @@ drop to IVG15 works from the boot ROM's reset context. The codec clocked
 (4,410 words in 50 ms), and the outputs and amplifier came on. A chord sent
 with `jimos do` rendered at peak 21%, 0 late, 2.0% mean audio load (5.4%
 worst). SOUND2 is the unit's installed image.
+
+## E63: Keys by interrupt (negative), the RAM-run loader overwriting itself, the screen shift while playing (2026-12-01)
+
+**Keys by interrupt: PG0 is not the key line on this unit.** The plan was the
+stock firmware's: the expanders' INT through 0x22 to PG0, its falling edge on
+GPIO interrupt A (peripheral interrupt 40, IVG12). On the unit no key
+interrupt ever came: PG0 showed the expected settings (INEN, MASKA, POLAR,
+EDGE), but no edge was latched. 0x22's set-up read back as GPINTEN FF FF,
+DEFVAL 0F 00, INTCON 0F 00, IOCON 60 60 (INT mirrored, active-low push-pull).
+A diagnostic then sampled PG0 by level on every main-loop pass while the owner
+played keys and turned encoders for minutes: **0 level changes, low 99.9% of
+samples.** Whatever the stock firmware's PG0 interrupt is for, the key
+expanders' INT does not reach it. Keys stay polled: 0x22 every 5 ms, as
+E38-E62. With the interrupt attempt in between, the keys felt 300 ms late and
+missed hits; with polling the owner found them quick. The interrupt work is
+kept out of the tree (no PG0 interrupt setting was ever committed, so S8 is
+unchanged).
+
+**The RAM-run loader overwrote itself.** E63 changed the loader (ramrun.c:
+every even-sized block by memory DMA, not core byte stores into SDRAM, which
+could starve the video). From then on every RAM run from SOUND2 hung, and its
+8 s watchdog restarted the unit into SOUND2. The cause: the loader runs from
+`.ramrun_text` at 0x02C00000, and the new image has a block for that very
+address. While the loader's code was the same in every image, overwriting it
+wrote identical bytes. Once it changed (632 to 680 bytes), the old loader
+overwrote itself mid-copy. Reproduced in op1emu (SOUND2 booted, the image
+RAM-run over USB/IP: it never connected); the image run by its own loader was
+fine, which is why the first emulator test missed it.
+
+Fix (op1.ld, ramrun.c): `.ramrun_text` is loaded at 0x02C01000, clear of
+where SOUND2's loader runs, and linked to run at 0x02C08000. Before the jump
+the image copies it there (and flushes those instruction lines). No image
+loads into 0x02C08000, so however the loader changes, loading can't overwrite
+the loader that is running. In op1emu: SOUND2 to the new image, then the new
+image to itself; both ran. On the unit: SOUND2 to the new image ran.
+
+**The screen shift while playing.** SOUND2 itself logged `PPI_STATUS` 0x2800
+(UNDR) while the owner played. It is E40's cause again: uncached core
+traffic to SDRAM beside the video DMA. `.sdram_bss`, the core's state, was
+still in SDRAM, and in it the UI kit's record of what is drawn (`items`,
+5.6 KB) is rewritten at every tile of every redraw. Playing means redraws.
+Moved: `.sdram_bss` (6.6 KB) now goes to L1 data bank A, after `.bss`
+(12 KB of the bank's 16 KB used). The only core writes left in SDRAM are the
+log ring and the USB staging buffer.
+
+Seen on the unit: a RAM run of this image from SOUND2 already started with
+UNDR set. SOUND2's loader copies blocks into SDRAM with core byte stores
+(the image's own loader no longer does). The flag latches and the shift
+stays, so playing after it showed nothing either way.
+
+**Release.** `SOUND3.OP1` (package sha256 9a484b31…): SOUND2 plus the
+loader fix and the core's state in L1; keys polled. To check on the unit
+from a cold boot: does the picture stay put while keys are played hard, and
+do RAM runs from it now load without a shift?
