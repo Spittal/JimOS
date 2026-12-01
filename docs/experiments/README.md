@@ -55,6 +55,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E48 | The core plays an instrument | Keyboard notes and synth-mode encoders drive the sub engine; the simulator renders it, and in op1emu the notes come out of SPORT0 (captured by a new WAV patch). On the unit, waiting for the codec's clock |
 | E49 | The core clock; do codec writes take? | CCLK 400.03 MHz against USB frames (CLKIN 25 MHz; CLKBUF already on). Codec writes take (R0 read back) |
 | E50 | SPORT as clock master, codec as slave | Silent. The codec has no master clock; the power manager (a rail only the stock switches on) is the remaining suspect |
+| E51 | The stock power-manager writes, read statically | In progress: the stock firmware writes PM register 1 = 0x02 at start-up (TE-BOOT never does); register 2 holds four 2-bit regulator fields. Meanings need the LTC3576 data sheet |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2844,3 +2845,24 @@ run time. An audio supply rail that only the stock application switches on
 would leave the codec's control interface answering and its oscillator dead.
 That is a hypothesis, unconfirmed. The power manager sets regulator
 voltages: no write without hard evidence and the owner's approval (S4).
+
+## E51: The stock application's power-manager writes, read statically (2026-12-01, in progress)
+
+The power manager (0x09, an LTC3576, inferred) driver keeps a shadow byte
+per register at 0x01DE4F78–7B, zeroed at start (a FILL block). Each setter
+changes some bits and writes the whole byte. The register numbers come from
+variables in the stock image's unencrypted SDRAM data:
+
+| Shadow | Register | Setters (callers) |
+|---|---|---|
+| 0x01DE4F78 | 0 | 0x1A1152C (bit 9 of a 16-bit field); 0x1A119EC |
+| 0x01DE4F79 | 1 | 0x1A11410: bit 1 set or cleared by its argument (start-up 0x19F0120, R0 = 1, if a flag is set; and a power state machine at 0x193Cxxx) |
+| 0x01DE4F7A | 2 | 0x1A11498: four 2-bit fields, (channel, value < 4); TE-BOOT's 0x00 then 0x03 are this register |
+| 0x01DE4F7B | 3 | 0x1A11454: bit 7 |
+
+So the stock application writes **register 1 = 0x02** (bit 1) early in its
+start-up; TE-BOOT never writes register 1. Register 2's 2-bit fields look
+like per-regulator modes. What these bits do needs the LTC3576 data sheet,
+which this machine couldn't fetch (analog.com timed out); the owner is
+fetching it. No write to the power manager without it and the owner's
+approval.
