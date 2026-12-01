@@ -13,24 +13,74 @@
  * over to an application (its remapping, seen in op1emu, belongs to its menu's path; the stock firmware remaps for
  * itself). E48-E59 used channel 1 mapped to SPORT0 as well: two channels on one peripheral, and channel 1 starved
  * after two words. Channel 4 it is, and channel 1 back to its own default. */
-#define DMA1(reg) (0xFFC00D00u + (reg)) /* channel 4 (the name kept for the diff's sake) */
-#define DMA1_PMAP_DEFAULT_ADDR 0xFFC00C6Cu
+#define DMA4(reg) (0xFFC00D00u + (reg))
+#define DMA1_PMAP 0xFFC00C6Cu
 #define START_ADDR 0x04u
 #define CONFIG 0x08u
 #define X_COUNT 0x10u
 #define X_MODIFY 0x14u
+#define Y_COUNT 0x18u
+#define Y_MODIFY 0x1Cu
+#define CURR_ADDR 0x24u
 #define IRQ_STATUS 0x28u
 #define PERIPHERAL_MAP 0x2Cu
-#define CURR_X_COUNT 0x30u
+#define DMA_DONE 0x0001u
+#define DMA_ERR 0x0002u
 
-#define WORDS (2u * JIM_OP1_AUDIO_HALF * 2u) /* two halves of stereo frames */
+/* M3.7 (E60): the DMA's interrupt. Channel 4 is peripheral interrupt 17 (SIC_IMASK0 bit 17, SIC_IAR2 bits 7-4),
+ * routed to IVG11 as the stock firmware routes its audio DMA (E52: its channel 1, interrupt 28, at IVG11). */
+#define SIC_IMASK0 MMR32(0xFFC0010Cu)
+#define SIC_IAR2 MMR32(0xFFC00118u)
+#define EVT11 MMR32(0xFFE0202Cu)
+#define AUDIO_IRQ 17u
+#define AUDIO_IVG 11u
+
+#define HALF_WORDS (JIM_OP1_AUDIO_HALF * 2u) /* a half's stereo words */
+#define WORDS (2u * HALF_WORDS)
 
 /* In L1 data bank A (.bss; E59): in SDRAM its DMA and the core's writes brought back the picture shifts (E40). */
 static uint32_t ring[WORDS] __attribute__((aligned(32)));
 static q31 left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), right[JIM_OP1_AUDIO_HALF]
     __attribute__((section(".l1b")));
-static int filled;   /* the half rendered last */
-static uint32_t rendered, late, peak;
+static volatile uint32_t rendered, late, peak;
+
+/* The half the DMA is reading now. At the end of the second row its address points just past the ring, about to
+ * wrap to the first (E60: read as the second half, every other render was of the half about to play). */
+static uint32_t playing(void)
+{
+    const uint32_t at = MMR32(DMA4(CURR_ADDR));
+    return at >= (uint32_t)(ring + HALF_WORDS) && at < (uint32_t)(ring + WORDS) ? 1u : 0u;
+}
+
+/* Renders one half, the one not playing. */
+static void render(uint32_t half)
+{
+    jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
+    uint32_t *out = ring + half * HALF_WORDS;
+    uint32_t loudest = peak;
+    for (uint32_t i = 0; i < JIM_OP1_AUDIO_HALF; i++) {
+        out[2u * i] = (uint32_t)left[i];
+        out[2u * i + 1u] = (uint32_t)right[i];
+        const uint32_t m = left[i] < 0 ? (uint32_t)-(left[i] + 1) : (uint32_t)left[i];
+        if (m > loudest) {
+            loudest = m;
+        }
+    }
+    peak = loudest;
+    rendered = rendered + 1u;
+    if (playing() == half) { /* the DMA reached it before it was done: a glitch */
+        late = late + 1u;
+    }
+}
+
+/* At the end of each half (a row of the DMA's two): render that half while the DMA plays the other. It preempts
+ * the main loop (IVG15, crt0.S), so drawing never makes audio late: only the render's own time counts. */
+static void __attribute__((interrupt_handler)) audio_interrupt(void)
+{
+    MMR16(DMA4(IRQ_STATUS)) = DMA_DONE;
+    __asm__ volatile("SSYNC;");
+    render(1u - playing());
+}
 
 void jim_op1_audio_start(int sport_master)
 {
@@ -38,15 +88,26 @@ void jim_op1_audio_start(int sport_master)
         ring[i] = 0;
     }
     SPORT0_TCR1 = 0;
-    MMR16(DMA1(CONFIG)) = 0;
-    MMR16(DMA1(IRQ_STATUS)) = 0x0003u;
-    MMR16(DMA1_PMAP_DEFAULT_ADDR) = 0x1000u; /* channel 1: its default peripheral, no longer SPORT0 (an earlier
-                                               * image may have mapped it there; a RAM run inherits it) */
-    MMR16(DMA1(PERIPHERAL_MAP)) = 0x4000u;   /* channel 4: SPORT0 transmit, its default */
-    MMR32(DMA1(START_ADDR)) = (uint32_t)ring;
-    MMR16(DMA1(X_COUNT)) = (uint16_t)WORDS;
-    MMR16(DMA1(X_MODIFY)) = 4;
-    MMR16(DMA1(CONFIG)) = 0x1009u; /* autobuffer, 32-bit, read from memory, enabled */
+    MMR16(DMA4(CONFIG)) = 0;
+    MMR16(DMA4(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+    MMR16(DMA1_PMAP) = 0x1000u;            /* channel 1: its default peripheral, no longer SPORT0 (an earlier image
+                                             * may have mapped it there; a RAM run inherits it) */
+    MMR16(DMA4(PERIPHERAL_MAP)) = 0x4000u; /* channel 4: SPORT0 transmit, its default */
+    MMR32(DMA4(START_ADDR)) = (uint32_t)ring;
+    /* Two rows, one a half, contiguous; an interrupt after each row; autobuffer, 32-bit, read from memory. */
+    MMR16(DMA4(X_COUNT)) = (uint16_t)HALF_WORDS;
+    MMR16(DMA4(X_MODIFY)) = 4;
+    MMR16(DMA4(Y_COUNT)) = 2;
+    MMR16(DMA4(Y_MODIFY)) = 4;
+    /* The interrupt: its vector, its routing (IVG11), unmasked in the SIC and in the core. */
+    EVT11 = (uint32_t)audio_interrupt;
+    SIC_IAR2 = (SIC_IAR2 & ~(0xFu << ((AUDIO_IRQ - 16u) * 4u))) | (AUDIO_IVG - 7u) << ((AUDIO_IRQ - 16u) * 4u);
+    SIC_IMASK0 = SIC_IMASK0 | 1u << AUDIO_IRQ;
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    mask |= 1u << AUDIO_IVG;
+    __asm__ volatile("SSYNC; STI %0;" : : "d"(mask));
+    MMR16(DMA4(CONFIG)) = 0x10D9u; /* autobuffer, DI_EN, DI_SEL (each row), 2D, 32-bit, read from memory, enabled */
     SPORT0_TCR2 = 0x021Fu;          /* the stock application's: stereo frame sync (bit 9), 32-bit words */
     if (sport_master) {
         SPORT0_TCLKDIV = 13;        /* 80 MHz / (2 x 14) = 2.857 MHz */
@@ -56,35 +117,11 @@ void jim_op1_audio_start(int sport_master)
         SPORT0_TCR1 = 0x4401u;      /* the stock's 0x4400 (frame sync required, clock falling edge), enabled */
     }
     __asm__ volatile("SSYNC;");
-    filled = 1; /* the DMA starts on half 0, so half 1 is next to render... once half 0 is playing */
 }
 
 void jim_op1_audio_service(void)
 {
-    /* Which half is the DMA in? CURR_X_COUNT counts the words left in the ring. */
-    const uint32_t left_words = MMR16(DMA1(CURR_X_COUNT));
-    const int playing = left_words > WORDS / 2u ? 0 : 1;
-    const int next = 1 - filled;
-    if (next == playing) {
-        return; /* the half to render is still playing */
-    }
-    jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
-    uint32_t *out = ring + (uint32_t)next * (WORDS / 2u);
-    for (uint32_t i = 0; i < JIM_OP1_AUDIO_HALF; i++) {
-        out[2u * i] = (uint32_t)left[i];
-        out[2u * i + 1u] = (uint32_t)right[i];
-        const uint32_t m = left[i] < 0 ? (uint32_t)-(left[i] + 1) : (uint32_t)left[i];
-        if (m > peak) {
-            peak = m;
-        }
-    }
-    filled = next;
-    rendered++;
-    /* If the DMA already left the other half too, this one came late. */
-    const uint32_t now = MMR16(DMA1(CURR_X_COUNT));
-    if ((now > WORDS / 2u ? 0 : 1) == next) {
-        late++;
-    }
+    /* M3.7 (E60): the DMA's interrupt renders; nothing is left for the main loop. */
 }
 
 uint32_t jim_op1_audio_rendered(void)

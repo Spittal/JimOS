@@ -1,9 +1,9 @@
 /*
- * Sound out on the OP-1 (E48): SPORT0 transmit, as the stock application sets it (E44: TCR1 0x4400, TCR2
- * 0x021F, 32-bit I2S words, the codec the clock master), fed by DMA channel 1 mapped to SPORT0 transmit (the
- * stock application's mapping, peripheral map 0x4000) from a ring in L1: two halves of JIM_OP1_AUDIO_HALF stereo
- * frames. The main loop calls jim_op1_audio_service, which renders the half the DMA is not playing with
- * jim_os_audio. (An interrupt comes later, M3.7.)
+ * Sound out on the OP-1 (E48, E59, E60): SPORT0 transmit, as the stock application sets it (E44: TCR1 0x4400, TCR2
+ * 0x021F, 32-bit I2S words, the codec the clock master), fed by DMA channel 4 (its default map) from a ring in L1:
+ * two halves of JIM_OP1_AUDIO_HALF stereo frames, a row each of a 2D autobuffer. At the end of each row the DMA's
+ * interrupt (IVG11) renders that half with jim_os_audio while the other plays (M3.7): the main loop, at IVG15
+ * (crt0.S), cannot make it late.
  *
  * This only moves samples: whether they become sound is the codec's business (op1_codec.h), and with the
  * outputs off nothing is heard.
@@ -19,7 +19,7 @@
  * sync (the stock application's way); 1, the SPORT does (E50: 80 MHz / 28 = 2.857 MHz bit clock, 32 a channel:
  * about 44.6 kHz). */
 void jim_op1_audio_start(int sport_master);
-/* Renders the next half when the DMA has moved on to the other one. Call often (every ms or so). */
+/* Nothing since M3.7 (the interrupt renders); kept for the main loop's call. */
 void jim_op1_audio_service(void);
 /* Halves rendered, and halves the DMA played before they were rendered (late: a glitch). */
 uint32_t jim_op1_audio_rendered(void);

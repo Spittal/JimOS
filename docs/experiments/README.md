@@ -3300,3 +3300,35 @@ make audio late. The late counter still rises a little while playing.
   either fails. Twice, a failed build behind a pipe had sent the previous
   image.
 - `jimos log --for N` follows the log for N seconds.
+
+## E60: Audio rendered from the DMA's interrupt (M3.7) (2026-12-01)
+
+**Why.** Rendering from the main loop, any long step (a screen redraw, an
+I²C poll) could make a block late (E59).
+
+**Change.**
+- **`crt0.S`:** `main` runs at IVG15, the lowest priority, so interrupts can
+  preempt it.
+  - The boot ROM enters in its reset context, which nothing preempts. A RAM
+    run enters from the previous image.
+  - Either way: EVT15 points at `main`'s entry, IVG15 is unmasked and
+    raised, and `RTI` leaves the current level. `main` then pushes `RETI`,
+    so interrupts nest.
+  - Logged on the unit and in op1emu: `IPEND` 0x8000.
+- **The audio DMA** (channel 4) runs a two-row autobuffer, one row per half
+  of 512 frames, with an interrupt at each row's end (`DI_SEL`).
+  - Peripheral interrupt 17 is routed to IVG11, as the stock firmware routes
+    its audio DMA (E52: its channel 1, interrupt 28, at IVG11).
+  - The handler clears `DMA_DONE` and renders the half that just finished.
+  - The main loop no longer renders.
+  - The keyboard reaches the engine through the core's single-producer,
+    single-consumer queue (volatile indices, compiler barriers), which is
+    safe from an interrupt.
+- **op1emu patch 0015:** DMA channels 4–6 raise SIC interrupts 17–19.
+  Upstream binds only channels 0–3 (op1emu's own table: DMA3 is 16), so the
+  interrupt never came there. With the patch, `tap c4; e4; g4` comes out of
+  SPORT0 at −18.9 dBFS peak, as in E48.
+- **Bug found on the unit.** At the end of the second row, the DMA's
+  address points just past the ring, about to wrap. Read as the second
+  half, every other render was of the half about to play: 484 of 968
+  late. Fixed. Now 861 blocks in 10 s (86.1 a second), 0 late.
