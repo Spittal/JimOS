@@ -3195,3 +3195,15 @@ Two corrections follow.
 **Package.** `AUDIO2.OP1` (package sha256 9363d1c8…), gated and released.
 In op1emu the measurement now counts nothing (SPORT0 is modelled on
 channels 3 and 4), so the emulator doesn't exercise the outputs path.
+
+**Result** (cold boot, 2026-12-01; log
+`local/hardware-runs/e57-audio2-20261201.log`): **still no clock**, now
+measured on the right channels.
+- Status 3: no words received or transmitted in 1000 ms. The outputs and
+  amplifier stayed off.
+- `SPORT0_STAT` 0x0040: transmit overflow. The DMA on channel 1 fills
+  SPORT0's transmit FIFO (the mapping works), and nothing clocks it out.
+
+Unlike E43–E55, this is a real negative. Taken with E56 (the stock audio
+survives losing PG1, GP5 and the regulator enables), the difference lies
+in the codec's own set-up or on the processor's side of SPORT0.
