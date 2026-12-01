@@ -122,3 +122,8 @@ JIM_TWI_READ(0x26, 0x12, 2, "E3 pair") /* GPIOA/B */
 
 /* 0x27: MCP23017 expander. */
 JIM_TWI_READ(0x27, 0x0C, 1, "E3") /* GPPUA */
+
+/* 0x4A: an I2C device the stock application configures as its audio codec on some boards (E44: registers
+ * 0x02-0x17, a Cirrus-style layout, unidentified). One read, of register 0x01 (a chip ID on such codecs), to see
+ * whether this board has it (the owner's approval, 2026-11-30, E46). */
+JIM_TWI_READ(0x4A, 0x01, 1, "E44")

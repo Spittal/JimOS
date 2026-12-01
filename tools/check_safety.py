@@ -216,6 +216,8 @@ def check_reads(path: str, text: str) -> list[Finding]:
             ok = register + count - 1 <= READ_EXPANDER_LAST_REGISTER
         elif device == 0x27:
             ok = register == 0x0C and count == 1
+        elif device == 0x4A:  # the stock application's other codec (E44, E46): its chip-ID register only
+            ok = register == 0x01 and count == 1
         else:
             ok = False
         if not ok:
@@ -420,6 +422,7 @@ def self_test() -> int:
         ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2, \"guess\")\n"),      # no trace provenance
         ("S4", TWI_READS, b"JIM_TWI_READ(0x27, 0x12, 1, \"E3\")\n"),         # 0x27: only register 0x0C
         ("S4", TWI_READS, b"JIM_TWI_READ(0x1A, 0x02, 2, \"E25\")\n"),        # the codec: only register 0
+        ("S4", TWI_READS, b"JIM_TWI_READ(0x4A, 0x02, 1, \"E44\")\n"),        # 0x4A: only register 0x01
         ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2)\n"),                  # malformed
         ("S1", "core/x.c", b"#define OTP_CTL 0xFFC03600\n"),
         ("S1", "platform/op1/a.S", b"P0.H = 0xFFC0;\nP0.L = 0x3604;\n"),

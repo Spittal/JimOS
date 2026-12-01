@@ -120,6 +120,10 @@ I/O expander outputs can switch power rails. A wrong value can damage hardware.
     B half of each A/B pair. Reading an expander's GPIO or INTCAP clears its
     pending interrupt, as TE's own key handler does.
 
+  - **the owner's approval, 2026-11-30 (E46):** register 0x01 (one byte) of
+    device 0x4A, which the stock application configures as its audio codec
+    on some boards (E44), to see whether this board has it.
+
   Every entry cites its source: `E<n>`, or `E<n> pair` for the B half. Nothing
   else on the bus is read, the power manager (0x09) included, until a
   further approval with provenance.
