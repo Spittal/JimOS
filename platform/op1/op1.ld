@@ -42,6 +42,8 @@ SECTIONS
         *(.text .text.*)
     } > l1_code
     .rodata : { *(.rodata .rodata.*) } > l1_data_b
+    /* L1 data bank B's free space, not loaded or zeroed: buffers their owners fill (the audio ring, E48). */
+    .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b
     .data : { *(.data .data.*) } > l1_data_a
     .bss (NOLOAD) : {
         __bss_start = .;

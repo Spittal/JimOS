@@ -43,6 +43,7 @@ git -C "$DEST" submodule update --init --recursive --quiet
 # Our instrumentation patches (patches/op1emu/*.patch), applied on a clean tree
 # so the build always equals pinned upstream + exactly these patches.
 git -C "$DEST" reset --quiet --hard
+git -C "$DEST" clean -fdq -e build   # files earlier patches added (reset keeps untracked files)
 for patch in "$ROOT"/patches/op1emu/*.patch; do
   [[ -e "$patch" ]] || continue
   say "applying $(basename "$patch")"

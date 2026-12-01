@@ -11,6 +11,8 @@
 #include "hal_op1.h"
 #include "keys.h"
 #include "jim/os.h"
+#include "jim/engines/sub.h"
+#include "jim/platform/op1_audio.h"
 #include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_codec.h"
 #include "jim/platform/op1_display.h"
@@ -71,6 +73,9 @@ static void measure_codec(char script)
     log_number("SPORT0 STAT ", m.stat, 1);
 }
 
+/* The instrument's state, in L1 data bank B (E48): render reads it every sample. */
+static uint64_t synth_state[2048 / 8] __attribute__((section(".l1b"), aligned(8)));
+
 static inline uint32_t cycles(void)
 {
     uint32_t value;
@@ -99,6 +104,7 @@ int main(void)
         return 2;
     }
     jim_hal_op1_init(frame, screen);
+    jim_os_set_engine(&jim_engine_sub, synth_state, sizeof synth_state); /* the keyboard plays it (E48) */
     /* The safe area (jim/ui.h): on the Samsung panel, measured with the safe-area finder on the test unit (E42):
      * columns 0-316 and rows 0-146 visible; the bezel hides columns 317-319 and rows 147-159. Other panels: all
      * of it, until measured. */
@@ -108,6 +114,7 @@ int main(void)
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);
     measure_codec(panel.script); /* E43: the codec's clock, outputs off (before USB: it blocks a second) */
+    jim_op1_audio_start();       /* E48: samples to SPORT0 (heard only once the codec's outputs are on) */
     if (warm) {
         char line[40], n[12];
         jim_str_copy(line, sizeof line, "running from RAM, load ");
@@ -133,6 +140,7 @@ int main(void)
         jim_op1_usb_service(); /* and the restart request (E34) */
         jim_op1_ramrun_service(); /* and a run from RAM (E45) */
         jim_op1_ramrun_feed();    /* the loader's watchdog, if it armed one */
+        jim_op1_audio_service();  /* the next half of the audio ring (E48) */
         if (panel.script == 'S') {
             jim_op1_panel_video_service(); /* the Samsung panel's video streams on (E28) */
         }

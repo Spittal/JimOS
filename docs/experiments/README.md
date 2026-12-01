@@ -52,7 +52,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E45 | Run an image from RAM over USB | Works on the unit: `./jimos run` starts an image in 0.2 s, the screen and log carry over, and a hanging image is restarted into the installed base by the watchdog |
 | E46 | Is the stock firmware's other codec (0x4A) on this board? | Prepared: a read of its chip-ID register at start-up (approved). The stock firmware first raises expander 0x20 port B bit 4, which may power that chip: a write that needs approval (S4, S8) |
 | E47 | The screen blanker | After 30 s without input: black but for a moving dim dot; the first input wakes it. Simulator and op1emu |
-| E48 | The core plays an instrument | Keyboard notes and synth-mode encoders drive the sub engine through a lock-free queue; the simulator renders it on its virtual clock, writes WAVs and checks for sound |
+| E48 | The core plays an instrument | Keyboard notes and synth-mode encoders drive the sub engine; the simulator renders it, and in op1emu the notes come out of SPORT0 (captured by a new WAV patch). On the unit, waiting for the codec's clock |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2765,3 +2765,22 @@ asleep at 30 s. Every image built from now on blanks itself.
   the release, and an octave up.
 - `audio_stats.py` on its WAV: peaks around −19 dBFS, no clipping, the
   release dying out over about 2 s.
+
+**On the device side (op1emu).**
+
+- `platform/op1/src/audio_op1.c` drives SPORT0 transmit with the stock
+  application's settings (`TCR1` 0x4400, `TCR2` 0x021F). DMA channel 1 is
+  mapped to SPORT0 transmit, as in the stock (peripheral map 0x4000).
+- It plays an autobuffer ring in L1 data bank B: two halves of 128 stereo
+  frames. The main loop renders the half the DMA isn't playing, with
+  `jim_os_audio`.
+- `jimos-os` plays the sub engine, its state also in bank B. Bank B now
+  holds 12.5 of 16 KB.
+- An op1emu patch (0014) writes the SPORTs' output to a WAV file
+  (`OP1EMU_AUDIO_WAV`). `scripts/bootstrap-emulator.sh` now also removes
+  untracked files before applying the patches; a patch that adds files
+  failed on a second run otherwise.
+- **Result:** `tap c4`, `tap e4` and `tap g4` in op1emu came out of SPORT0
+  as three notes. Peaks around −19 dBFS, as in the simulator; no clipping;
+  the same release.
+- On the unit this is silent until the codec makes a clock (E43–E46).
