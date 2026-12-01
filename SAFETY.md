@@ -105,8 +105,19 @@ I/O expander outputs can switch power rails. A wrong value can damage hardware.
   cites a static reading of the stock application's code, by the owner's
   approval of 2026-11-30: `0x27 0x0A 0x20`, expander 0x27's single output GP5
   driven high. The stock application does this at every start, just before
-  its audio set-up, and TE-BOOT holds the pin low (E44). A further entry of
-  this kind needs the owner's approval too, documented in the experiment log.
+  its audio set-up, and TE-BOOT holds the pin low (E44). A second, by the
+  owner's approval of 2026-12-01: `0x09 0x01 0xFE`, the power manager's
+  (LTC3576) register 1.
+  - Per its data sheet, that value keeps regulator 3 at its power-on voltage,
+    sets the I²C enables of regulators 1–3, and leaves USB on-the-go power
+    off.
+  - The stock application writes it at every start, before plugins load
+    (its start-up function and setter, read statically).
+  - On the test unit its copy of the register read 0xFE, with the register
+    number confirmed (E52, E54). TE-BOOT never writes register 1.
+
+  A further entry of this kind needs the owner's approval too, documented in
+  the experiment log.
 - Any write not in the list is refused at runtime and logged.
 - The driver reads only what [`platform/op1/twi_reads.def`](platform/op1/twi_reads.def)
   lists, as `(device, register, bytes)`. A read sends the register address
@@ -287,6 +298,12 @@ The OLED panel's controller has registers that look like its own power supply
   changes, and PG1 is never driven low afterwards. The compare checks port
   G's final directions (`PORTGIO_DIR`), whenever they were written: TE-BOOT's
   exactly, plus PG1 on the Samsung path only.
+- **And one power-manager write: `0x09 0x01 0xFE`** (S4's second static
+  entry, the owner's approval, 2026-12-01, E54). On the Samsung path only,
+  after the panel's script, before the codec's set-up, as the stock firmware
+  enables its regulators. The compare accepts exactly this write, at most
+  once, on that path only. Every other write to 0x09 is still compared with
+  TE-BOOT's.
 - **One display timing value is not TE-BOOT's: `PPI_DELAY` 0 instead of 29**
   on the Samsung panel (E32, E33; the owner's decision, 2026-11-30). With
   TE-BOOT's 29 the panel shows, for its first 30 rows, the PPI's held last

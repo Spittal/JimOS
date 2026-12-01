@@ -281,11 +281,23 @@ STOCK_AUDIO_PINS = {0xFFC03214: 0x0550, 0xFFC03204: 0x8FFC}  # PORTG_MUX, PORTG_
 # owner's approval, 2026-12-01, E52): on the Samsung path only, exactly PORTGIO_DIR's bit 1 set (the clear and set
 # registers are not pin settings and are not compared).
 STOCK_AUDIO_POWER = (PORTGIO_DIR, 0x0002, 0x0002)
+# And the power manager's register 1 = 0xFE, the stock firmware's regulator enables (SAFETY.md S4 and S8, the
+# owner's approval, 2026-12-01, E54): on the Samsung path only, at most once, after the panel's set-up.
+STOCK_PM_ENABLES = "TWI 09 01 FE"
 
 
 def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     (ref, ref_frames), (got, got_frames) = setup_and_frames(ref_pins, ref_twi), setup_and_frames(pins, twi)
     problems = []
+    if any(e[2].startswith("SPI ") for e in got):
+        enables = [n for n, e in enumerate(got) if e[2] == STOCK_PM_ENABLES]
+        if len(enables) > 1:
+            problems.append(f"{STOCK_PM_ENABLES} {len(enables)} times; the stock firmware's enables are accepted once")
+        elif enables and any(e[2].startswith("SPI ") for e in got[enables[0]:]):
+            problems.append(f"{STOCK_PM_ENABLES} before the panel's set-up ended; accepted only after it")
+        elif enables:
+            print(f"{STOCK_PM_ENABLES}: the stock firmware's regulator enables, after the panel's set-up (SAFETY.md S4, S8, E54)")
+            got = got[:enables[0]] + got[enables[0] + 1:]
     if [e[2] for e in ref] != [e[2] for e in got]:
         for n, (a, b) in enumerate(zip(ref, got), 1):
             if a[2] != b[2]:

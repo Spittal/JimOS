@@ -28,6 +28,12 @@
  * the address). TE-BOOT writes only register 0x02. */
 JIM_TWI_ALLOW(0x09, 0x02, 0x00, "E3")
 JIM_TWI_ALLOW(0x09, 0x02, 0x03, "E3")
+/* Register 1 = 0xFE: regulator 3's voltage at its power-on full scale (bits 7-4), the I2C enables of regulators
+ * 1-3 (bits 3-1, each OR'd with its EN pin), USB on-the-go off (bit 0) (LTC3576 data sheet, Table 3). The stock
+ * application writes it at every start, before plugins load: its start-up fills the copy with 0xFC and its setter
+ * (0x01A11410) adds bit 1. On the test unit the copy read 0xFE, with the register number 1 (E52, E54). A static and
+ * device-copy provenance, by the owner's approval of 2026-12-01 (SAFETY.md S4). */
+JIM_TWI_ALLOW(0x09, 0x01, 0xFE, "E54")
 
 /* 0x58: speaker class-D amplifier with AGC (inferred: register layout
  * matches TE's classd_controller strings: enable, attack, release, hold,
