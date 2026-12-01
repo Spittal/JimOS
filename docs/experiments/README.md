@@ -2867,7 +2867,7 @@ which this machine couldn't fetch (analog.com timed out); the owner is
 fetching it. No write to the power manager without it and the owner's
 approval.
 
-## E52: A bus tap in the stock firmware: one capture of everything (2026-12-01, built, not yet run)
+## E52: A bus tap in the stock firmware: one capture of everything (2026-12-01)
 
 **Why.** Each question about what the stock firmware does to the hardware
 has so far cost a round trip: install Opus, read, reinstall JimOS. The owner
@@ -2912,5 +2912,72 @@ about once a second, kept within Opus's flash headroom and stopped at 8 MB.
 - hardware the session doesn't exercise;
 - register changes shorter than a quarter second.
 
-**Run:** to come, with a checklist that exercises each piece of hardware
-once.
+**Run (2026-12-01).** One session on the unit (Opus 2 core 2.68) of about
+5 minutes, following a checklist:
+- idle;
+- notes on the speaker;
+- the volume knob from minimum to maximum;
+- headphones in and out;
+- USB out and back in;
+- the mic key cycled;
+- a recording to tape;
+- tilting;
+- every encoder.
+
+The capture is `local/captures/bustap-20261201.txt`: 1.07 MB for the
+session, then a second start. No events were dropped.
+
+0.1.0's file never reached the USB disk: Opus didn't show it. 0.1.1 raised
+the folder's `max` from 16 KB to 16 MB and the whole file appeared. So the
+folder's `max` also limits what is copied out, which the kit's docs don't
+say. 0.1.1 never truncates and splits an earlier capture into 15 KB parts.
+Side effect: the plugin's folder took Opus's last free disk folder, so
+`opus.splash` got none while it was installed.
+
+**First findings** (codec bytes as sent: the first byte is the register
+times two plus data bit 8):
+
+- **The codec's whole set-up comes after plugins load**, about 3.7 s after
+  the plugin started, so the log has it in order:
+
+  | Order | Write | Value |
+  |---|---|---|
+  | 1 | R15 | reset |
+  | 2 | R6 | 0x010 |
+  | 3 | R9 | 0 |
+  | 4 | R0, R1 | 0x100 |
+  | 5 | R2, R3 | 0x080 |
+  | 6 | R4 | 0x010 |
+  | 7 | R5 | 0 |
+  | 8 | R7 | 0x4E |
+  | 9 | R8 | 0x22 |
+  | 10 (0.1 s later) | R6 | 0x000 |
+  | 11 (0.1 s later) | R9 | 1 |
+  | 12 | R1 | 0x117 |
+
+  Later:
+  - volume changes are writes to R2 and R3 (0x07B at the knob's top end);
+  - R4 0x014 and back while the mic was in use.
+- **Expander 0x27, just before:** `OLAT` 0x00, then 0x20. After the codec's
+  set-up:
+  - `IODIR` 0xDF, then 0x5F (GP7 an output, driven low) for about 3.4 s,
+    then 0xDF again;
+  - around 45 s, `IODIR` stepped through 0xD0, 0xD8, 0xDC and 0xDE
+    repeatedly, with `GPIO` reads following. That looks like open-drain
+    signalling on GP0–GP3, during the checklist; not yet matched to a step.
+- **0x58: a speaker amplifier,** inferred (register 1 written 0x23, then
+  0x43, at 7.2 s; its address matches TI's TPA2028D1 class amplifiers).
+  JimOS has never written it.
+- **The power manager:**
+  - after plugins load, only register 2 (0x03, then cycled 0x00/0x03) and
+    register 3 (0x00);
+  - register 1 isn't written after plugin load (E51's start-up write
+    happens before, or wasn't taken).
+- **Also on the bus:**
+  - 0x53, the accelerometer: set up with 0x2C 0x0A, 0x31 0x04, 0x2D 0x03
+    then 0x0B, then read from 0x32 (6 bytes);
+  - 0x54, the volume knob: register 0, read about 137 times with changes;
+  - 0x64, the LTC2941 battery gauge: control 0xE0, then registers 0–3 every
+    8 s, with the count rising while charging.
+
+Analysis continues against JimOS's codec sequence (E43–E50).
