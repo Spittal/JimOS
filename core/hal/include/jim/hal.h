@@ -36,4 +36,8 @@ void jim_hal_present(void);
  * Platforms keep or send it (simulator: stdout; device: a ring buffer read over USB). Must not block. */
 void jim_hal_log(jim_log_level level, const char *module, const char *text);
 
+/* The battery's charge in percent (0-100), or -1 when the platform has no estimate (the simulator). The device's is
+ * an estimate (platform/op1/src/gauge.h, E67). Must not block. */
+int jim_hal_battery_percent(void);
+
 #endif

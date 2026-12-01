@@ -6,6 +6,25 @@
 
 #define GAUGE 0x64u
 #define POLL_MS 8000u /* as the stock firmware polls it (E52) */
+/* E67's assumptions (gauge.h): unverified. */
+#define COUNT_FULL 0xFFFFu
+#define LSB_UAH_AT_M128 85u /* 0.085 mAh a count at M = 128 and 50 mOhm, in uAh */
+#define CAPACITY_UAH 1800000u
+
+int jim_gauge_percent(uint8_t control, uint16_t count)
+{
+    const uint32_t m = 1u << ((control >> 3) & 7u);
+    const uint32_t below_full = COUNT_FULL - count;
+    const uint32_t used_uah = below_full * LSB_UAH_AT_M128 * m / 128u; /* at most 65535 x 85 x 128: fits */
+    return used_uah >= CAPACITY_UAH ? 0 : (int)(100u - used_uah * 100u / CAPACITY_UAH);
+}
+
+static int last_percent = -1;
+
+int jim_gauge_last_percent(void)
+{
+    return last_percent;
+}
 
 void jim_gauge_read(jim_gauge_reading *out)
 {
@@ -34,7 +53,7 @@ void jim_gauge_poll(uint32_t now_ms)
         }
         return;
     }
-    char line[64], n[12];
+    char line[80], n[12];
     jim_str_copy(line, sizeof line, "status ");
     jim_hex(n, r.status, 2);
     jim_str_append(line, sizeof line, n);
@@ -51,6 +70,11 @@ void jim_gauge_poll(uint32_t now_ms)
         jim_str_append(line, sizeof line, n);
         jim_str_append(line, sizeof line, change > 0 ? " (charging)" : change < 0 ? " (draining)" : "");
     }
+    last_percent = jim_gauge_percent(r.control, r.count);
+    jim_str_append(line, sizeof line, " ~");
+    jim_decimal(n, last_percent);
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, "%");
     jim_hal_log(JIM_LOG_INFO, "battery", line);
     last_count = r.count;
     have_last = 1;

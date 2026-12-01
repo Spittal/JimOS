@@ -68,6 +68,8 @@ const jim_ui_item *jim_ui_find(const char *name); /* or 0 */
  * the rule under them.
  * Records "header.title" and "header.mode". */
 void jim_ui_header(const jim_canvas *c, const char *title, const char *mode);
+/* The battery's percent in the header's middle, dim ("94%"); nothing when `percent` is negative (no estimate). */
+void jim_ui_header_battery(const jim_canvas *c, int percent);
 
 /* A vertical bar for an encoder's value (0..max) in the encoder's colour, with the value under it, centred in
  * the column x..x+w, from y to y+h. Records "encoder.<name>" (encoder.enc1 ... enc4) with the value. */

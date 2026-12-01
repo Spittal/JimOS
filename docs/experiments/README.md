@@ -3536,3 +3536,31 @@ counts a full charge holds. JimOS can't keep a learned mark across power-offs
 - work out the count's scale from the sense resistor and the 1,800 mAh
   battery;
 - log a full charge and discharge to measure it.
+
+## E67: A battery percentage, estimated (M3.10) (2026-12-01)
+
+**The owner's choice:** an estimate from the count's scale now (E66's second
+option), with the proper job kept as a task (m3-hardware-baseline.md, 3.10b).
+
+**The estimate** (`jim_gauge_percent`, gauge.c). The LTC2941 data sheet
+couldn't be fetched (analog.com timed out), so every constant here is
+unverified:
+- the prescaler M is 2^(control bits 5–3), so 16 for 0xE0;
+- a count is 0.085 mAh × (50 mΩ / R_sense) × M / 128, with R_sense taken as
+  50 mΩ;
+- full is 0xFFFF (Opus's notes: the stock firmware charges up to it, then
+  rescales);
+- the battery holds 1,800 mAh (op1hacks).
+
+The percentage is 100 − (0xFFFF − count) × LSB / 1,800 mAh, held between 0
+and 100. All of it is integer arithmetic (the worst product, 65,535 × 85 ×
+128, fits in 32 bits).
+
+**In the OS.** `jim_hal_battery_percent()` (jim/hal.h) returns 0–100, or −1
+when the platform has none: the simulator and the tile test. The header
+shows it, dimmed, in its middle (`jim_ui_header_battery`, noted as
+`header.battery`), only when it's known. So no simulator golden changed.
+
+**Result (unit, on USB).** Count 0xD63D, control 0xE0: about 94%. The
+screenshot over USB shows "94%" in the header. It updates at the next
+redraw, not by itself.

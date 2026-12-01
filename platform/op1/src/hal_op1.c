@@ -28,6 +28,7 @@
 
 #include "jim/os.h"
 #include "jim/platform/op1_display.h"
+#include "gauge.h"
 #include "log_ring.h"
 
 static jim_rgb565 *panel_frame;
@@ -93,6 +94,11 @@ void jim_hal_present(void)
         jim_hal_log(JIM_LOG_INFO, "display", line);
         last_status = status;
     }
+}
+
+int jim_hal_battery_percent(void)
+{
+    return jim_gauge_last_percent(); /* an estimate (gauge.h, E67) */
 }
 
 void jim_hal_log(jim_log_level level, const char *module, const char *text)

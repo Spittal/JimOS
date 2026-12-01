@@ -57,6 +57,7 @@ void jim_os_draw(const jim_canvas *c)
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     jim_ui_header(c, "jimos", mode_names[os.mode]);
+    jim_ui_header_battery(c, jim_hal_battery_percent());
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + JIM_UI_HEADER_H + 10;
     const int height = a.y1 - JIM_UI_STATUS_H - 4 - top;

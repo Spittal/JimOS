@@ -97,6 +97,11 @@ void jim_hal_present(void)
     jim_os_draw(&shown);
 }
 
+int jim_hal_battery_percent(void)
+{
+    return -1; /* no battery here */
+}
+
 void jim_hal_log(jim_log_level level, const char *module, const char *text)
 {
     if (json) {
