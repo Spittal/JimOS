@@ -53,7 +53,8 @@ static uint32_t zeros[RING]; /* transmitted: silence, to a muted DAC with its ou
 /* The set-up, in the data sheet's order (SSM2603 Rev. D p17), every write in twi_allowlist.def as (R << 1 | D8, D). */
 static const uint8_t outputs_off[][2] = {
     { 0x1E, 0x00 }, /* R15 reset */
-    { 0x0C, 0x17 }, /* R6 chip, clocks, DAC on; outputs, ADC, mic, line in off */
+    { 0x0C, 0x10 }, /* R6 everything on but the outputs, as the stock firmware (E52). E58: with the input side off
+                     * (0x017, E43-E57) the codec as master makes no clock at all */
     { 0x08, 0x12 }, /* R4 DAC to outputs, bypass off, mic muted */
     { 0x0A, 0x08 }, /* R5 DAC muted */
     { 0x0E, 0x4E }, /* R7 codec master, 32-bit, I2S: the stock application's (E44) */
@@ -187,7 +188,7 @@ int jim_op1_codec_outputs_on(void)
 {
     /* Headphones at -24 dB first, then unmute, then the outputs last (SSM2603 Rev. D p17). */
     if (jim_op1_twi_write(0x1A, 0x05, 0x61) != JIM_TWI_OK || jim_op1_twi_write(0x1A, 0x0A, 0x00) != JIM_TWI_OK ||
-        jim_op1_twi_write(0x1A, 0x0C, 0x07) != JIM_TWI_OK) {
+        jim_op1_twi_write(0x1A, 0x0C, 0x00) != JIM_TWI_OK) { /* R6 all on, as the stock firmware (E52, E58) */
         return 2;
     }
     return 0;

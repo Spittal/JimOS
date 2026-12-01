@@ -133,6 +133,11 @@ JIM_TWI_ALLOW(0x1A, 0x00, 0x97, "DS BF52xC Rev.A p17 R0 left line in: muted, 0 d
 JIM_TWI_ALLOW(0x1A, 0x00, 0x96, "DS BF52xC Rev.A p17 R0 left line in: muted, one 1.5 dB step down (E49: do writes take?)")
 JIM_TWI_ALLOW(0x1A, 0x0C, 0x17, "DS BF52xC Rev.A p19 R6 chip, clocks, DAC on; outputs, ADC, mic, line in off")
 JIM_TWI_ALLOW(0x1A, 0x0C, 0x07, "DS BF52xC Rev.A p19 R6 as above with outputs on")
+/* E58: in master mode the codec makes no clock with its input side powered down (R6 0x017 stopped the stock firmware's
+ * own audio; 0x000 restored it). The stock firmware's values, seen on the bus (E52): 0x010 during set-up (outputs off),
+ * 0x000 at the end (everything on). */
+JIM_TWI_ALLOW(0x1A, 0x0C, 0x10, "E52")
+JIM_TWI_ALLOW(0x1A, 0x0C, 0x00, "E52")
 JIM_TWI_ALLOW(0x1A, 0x08, 0x12, "DS BF52xC Rev.A p18 R4 DAC to outputs, bypass off, mic muted")
 JIM_TWI_ALLOW(0x1A, 0x0A, 0x08, "DS BF52xC Rev.A p19 R5 DAC muted")
 JIM_TWI_ALLOW(0x1A, 0x0A, 0x00, "DS BF52xC Rev.A p19 R5 DAC unmuted")

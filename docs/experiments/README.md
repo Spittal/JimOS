@@ -3228,3 +3228,33 @@ moves. Four variants, each starting with the codec's reset:
    the knob moves.
 
 Results go to `mods/jimtap/knock.txt`.
+
+**Result** (on the unit, 2026-12-01; `local/captures/transplant-20261201.txt`).
+The audio DMA's moves in 20 ms, each variant after a codec reset:
+
+| Variant | Transmit | Receive |
+|---|---|---|
+| 0, stock, before | 20/20 | 20/20 |
+| **1, JimOS's exact sequence** | **0/20** | **0/20** |
+| 2, JimOS's, then R6 0x000 | 20/20 | 20/20 |
+| 3, JimOS's values, stock order | 20/20 | 20/20 |
+| 4, the stock sequence | 20/20 | 20/20 |
+
+**JimOS's codec set-up stops the stock firmware's own audio,** and one
+write restores it: R6 0x000. With R6 0x017 the line input, mic, ADC and
+outputs are powered down, and in master mode the codec then makes no clock
+at all. JimOS's processor side was never the problem. Neither were PG1,
+GP5 or the regulator enables (E56).
+
+## E59: The stock R6, from a cold boot (2026-12-01, released)
+
+**Change.**
+- The codec's set-up uses R6 0x010: everything on but the outputs, as the
+  stock firmware does.
+- Turning the outputs on writes R6 0x000.
+- Both values are new allowlist entries, seen on the bus in E52.
+- Everything else is as in E57: the measurement on DMA channels 1 and 2;
+  if it sees the clock, the outputs (headphones at −24 dB) and the speaker
+  amplifier come on, then the keyboard plays.
+
+**Package.** `AUDIO3.OP1` (package sha256 20ffdb5d…), gated and released.
