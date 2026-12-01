@@ -3134,3 +3134,27 @@ sees:
   code;
 - registers outside the tap's list;
 - or a fault in the measurement itself.
+
+## E56: Knockouts inside the stock firmware: which signal does its audio need? (2026-12-01, built)
+
+**Why.** Copying every stock set-up step we can see, from a cold boot, gave
+no clock (E55). Work backwards instead: in the stock firmware, where audio
+works, switch one candidate at a time to its TE-BOOT and JimOS state, and
+see whether the audio stops. That also shows the "is it running" test
+works where audio is known to run.
+
+**Tool.** `jimos.bustap` 0.2.0 (local, S9; the owner's approval,
+2026-12-01). 20 s after start, with the tap logging, it does three steps in
+order of risk:
+1. PG1 low, then high;
+2. expander 0x27 `OLAT` 0x00, then 0x20 (GP5 low, then high);
+3. the power manager's register 1 = 0xF0, its power-on value and the state
+   under TE-BOOT, then 0xFE.
+
+Each value is held 300 ms. Before, during and after, it counts how often
+the audio DMA's current addresses move in 20 ms. In the stock mapping that's
+DMA1 for SPORT0 transmit and DMA2 for receive. Every value written is one
+the stock firmware or TE-BOOT uses on this board. The I²C writes go through
+the stock driver, so the tap logs them and whatever the stock firmware does
+in response. The results go to `mods/jimtap/knock.txt`, written after every
+step.
