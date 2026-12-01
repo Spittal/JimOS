@@ -27,9 +27,10 @@ anything else covered by the rules, stop and ask the user.
 ./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
 ./jimos sim                 # the simulator, commands from stdin (usage: platform/sim/main.c)
 ./jimos log --target device --once    # a running jimos-os image's log over USB (--target emu: op1emu; --json)
-./jimos run build/bfin-sim/platform/op1/jimos-os.ldr   # gate, then run it from RAM on the unit (E45; S5)
-scripts/check.sh            # safety + layering + tables + host build + tests (run before finishing)
-scripts/check.sh --device   # also Blackfin build, simulator tests, cycle benchmark
+./jimos run build/bfin-sim/platform/op1/jimos-os.ldr   # build, safety check, gate, then run it from RAM (E45; S5)
+./jimos log --target device --for 20   # follow the unit's log for 20 s (--once: what's there now)
+scripts/check.sh            # ~2 s: safety, layering, tables, host build + tests, Blackfin build (before every commit)
+scripts/check.sh --device   # also the Blackfin simulator tests (~100 s) and benchmark: core/ or engines/ changed, releases
 cmake --preset host && cmake --build --preset host && ctest --preset host
 ./build/host/platform/host/jimos-render chords out.wav sub   # engine: sine (default), sub, sub-blep4
 python3 -I tools/audio_stats.py out.wav                     # levels, clipping, DC, stereo, brightness
@@ -46,7 +47,9 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 ## Git
 
 - Agents commit and push to `main` as they see fit; no need to ask. Before a
-  commit: `scripts/check.sh --device` passes and the experiment log is current.
+  commit: `scripts/check.sh` passes (about 2 s) and the experiment log is
+  current. `scripts/check.sh --device` (the Blackfin simulator tests, about
+  100 s) too when `core/` or `engines/` changed, and before a release.
 - Changes to SAFETY.md, `tools/check_safety.py` or `panel_sequence.def` go in
   a dedicated commit that explains the change and its evidence. Allowlist and
   read entries may go with the code that needs them, each citing its source

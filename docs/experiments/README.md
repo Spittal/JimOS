@@ -3258,3 +3258,45 @@ GP5 or the regulator enables (E56).
   amplifier come on, then the keyboard plays.
 
 **Package.** `AUDIO3.OP1` (package sha256 20ffdb5d…), gated and released.
+
+**Result: sound** (2026-12-01; logs `local/hardware-runs/e59*.log`). From AUDIO3
+(cold boot) and RAM runs over it:
+
+1. **The codec clocks.** Received words counted by the core: 88,199 in
+   1000 ms, which is 44.1 kHz stereo. E58's R6 was the fix.
+2. **The transmit DMA starved after two words.** Two channels were mapped to
+   SPORT0 transmit: channel 1 (the audio driver's `PMAP` 0x4000) and
+   channel 4 (the chip's default). Receive was the same, channels 2 and 3.
+   - **Correction to E56:** TE-BOOT's remapping (channels 1 and 2 to SPORT0)
+     happens on its menu's path in op1emu. An application booted directly
+     keeps the chip's default map, SPORT0 on channels 3 and 4. So E43–E55's
+     measurement *was* on SPORT0, and their "no clock" was real. The cause
+     was E58's R6.
+   - The stock firmware remaps the channels for itself, which is where E48's
+     channel 1 came from.
+   - The audio driver now uses channel 4, the default, and sets channel 1
+     back to its own default.
+3. **Crackle:** with halves of 128 frames (2.9 ms), the main loop rendered
+   late while the screen redrew (18 late blocks in a short session).
+   - Halves of 512 frames (11.6 ms) fixed it by ear, with a few late blocks
+     left.
+   - With the ring in SDRAM, its DMA and the core's writes brought back the
+     picture shifts (E40). The ring moved to L1 data bank A. Its 10 KB came
+     from the panel's start-up script, moved to a loaded SDRAM section
+     (`.sdram_rodata`) because it is read once at power-on. The gate's panel
+     compare passes, so the script loads and plays as before.
+4. **On the unit, the owner played the keyboard:** "sounds and looks great"
+   on the speaker, no crackle, no picture shift. **JimOS makes sound on the
+   OP-1.**
+
+Still to do: render from the DMA's interrupt (M3.7), so drawing can never
+make audio late. The late counter still rises a little while playing.
+
+**Tooling from this session:**
+- `scripts/check.sh` is two tiers. The default (about 2 s) adds the
+  Blackfin build. `--device` runs the simulator tests in parallel (157 s
+  down to 100 s).
+- `jimos run` builds and runs the safety checker first, and refuses if
+  either fails. Twice, a failed build behind a pipe had sent the previous
+  image.
+- `jimos log --for N` follows the log for N seconds.

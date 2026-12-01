@@ -9,7 +9,12 @@
 #define SPORT0_TCR2 MMR16(0xFFC00804u)
 #define SPORT0_TCLKDIV MMR16(0xFFC00808u)
 #define SPORT0_TFSDIV MMR16(0xFFC0080Cu)
-#define DMA1(reg) (0xFFC00C40u + (reg))
+/* E59: SPORT0 transmit is DMA channel 4 by the chip's default map (0x4000), which the unit keeps when TE-BOOT hands
+ * over to an application (its remapping, seen in op1emu, belongs to its menu's path; the stock firmware remaps for
+ * itself). E48-E59 used channel 1 mapped to SPORT0 as well: two channels on one peripheral, and channel 1 starved
+ * after two words. Channel 4 it is, and channel 1 back to its own default. */
+#define DMA1(reg) (0xFFC00D00u + (reg)) /* channel 4 (the name kept for the diff's sake) */
+#define DMA1_PMAP_DEFAULT_ADDR 0xFFC00C6Cu
 #define START_ADDR 0x04u
 #define CONFIG 0x08u
 #define X_COUNT 0x10u
@@ -20,11 +25,12 @@
 
 #define WORDS (2u * JIM_OP1_AUDIO_HALF * 2u) /* two halves of stereo frames */
 
-static uint32_t ring[WORDS] __attribute__((section(".l1b"), aligned(4)));
+/* In L1 data bank A (.bss; E59): in SDRAM its DMA and the core's writes brought back the picture shifts (E40). */
+static uint32_t ring[WORDS] __attribute__((aligned(32)));
 static q31 left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), right[JIM_OP1_AUDIO_HALF]
     __attribute__((section(".l1b")));
 static int filled;   /* the half rendered last */
-static uint32_t rendered, late;
+static uint32_t rendered, late, peak;
 
 void jim_op1_audio_start(int sport_master)
 {
@@ -34,7 +40,9 @@ void jim_op1_audio_start(int sport_master)
     SPORT0_TCR1 = 0;
     MMR16(DMA1(CONFIG)) = 0;
     MMR16(DMA1(IRQ_STATUS)) = 0x0003u;
-    MMR16(DMA1(PERIPHERAL_MAP)) = 0x4000u; /* SPORT0 transmit, as the stock application maps it */
+    MMR16(DMA1_PMAP_DEFAULT_ADDR) = 0x1000u; /* channel 1: its default peripheral, no longer SPORT0 (an earlier
+                                               * image may have mapped it there; a RAM run inherits it) */
+    MMR16(DMA1(PERIPHERAL_MAP)) = 0x4000u;   /* channel 4: SPORT0 transmit, its default */
     MMR32(DMA1(START_ADDR)) = (uint32_t)ring;
     MMR16(DMA1(X_COUNT)) = (uint16_t)WORDS;
     MMR16(DMA1(X_MODIFY)) = 4;
@@ -65,6 +73,10 @@ void jim_op1_audio_service(void)
     for (uint32_t i = 0; i < JIM_OP1_AUDIO_HALF; i++) {
         out[2u * i] = (uint32_t)left[i];
         out[2u * i + 1u] = (uint32_t)right[i];
+        const uint32_t m = left[i] < 0 ? (uint32_t)-(left[i] + 1) : (uint32_t)left[i];
+        if (m > peak) {
+            peak = m;
+        }
     }
     filled = next;
     rendered++;
@@ -83,4 +95,11 @@ uint32_t jim_op1_audio_rendered(void)
 uint32_t jim_op1_audio_late(void)
 {
     return late;
+}
+
+uint32_t jim_op1_audio_peak(void)
+{
+    const uint32_t p = peak;
+    peak = 0;
+    return p;
 }

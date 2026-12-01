@@ -105,8 +105,9 @@ typedef struct step {
     uint32_t count;   /* WAIT_MS: milliseconds; CMD_RUN, PARAM_RUN: words; ID: reads */
 } step;
 
-/* In L1 data bank A with .data (op1.ld): bank B holds the rest of the read-only data. */
-static const step script[] __attribute__((section(".data.panel_script"))) = {
+/* In SDRAM (op1.ld, .sdram_rodata; E59): read once, at power-on, before the video starts. Its 10 KB in L1 data bank A
+ * went to the audio ring. */
+static const step script[] __attribute__((section(".sdram_rodata.panel_script"))) = {
 #define JIM_PANEL_SCRIPT(variant, src) { SCRIPT, VARIANT_##variant, 0, 0, 0 },
 #define JIM_PANEL_PORTH_LOW(mask, src) { PORTH_LOW, 0, 0, mask, 0 },
 #define JIM_PANEL_PORTH_PINS(mux, fer, src) { PORTH_PINS, 0, 0, mux, fer },

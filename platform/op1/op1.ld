@@ -64,6 +64,8 @@ SECTIONS
         __sdram_bss_end = .;
     } > sdram
     .sdram (NOLOAD) : { *(.sdram .sdram.*) } > sdram
+    /* Read-only data used rarely, loaded into SDRAM (E59): the panel's start-up script, read once at power-on. */
+    .sdram_rodata : { *(.sdram_rodata .sdram_rodata.*) } > sdram
     /* In a fixed order, so every image finds each at the same address (E45): the hand-off record, then the
      * frame buffer (a fixed size), then the video's DMA descriptor. */
     .persist (NOLOAD) : {

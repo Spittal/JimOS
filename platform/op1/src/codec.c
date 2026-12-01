@@ -24,6 +24,7 @@
 #define TSPEN 0x0001u
 #define TFSR 0x0400u
 #define ROVF 0x0004u
+#define RXNE 0x0001u /* SPORT_STAT: receive FIFO not empty */
 
 /* E56: TE-BOOT's start-up maps SPORT0 receive to DMA channel 2 and transmit to channel 1 (peripheral maps 0x3000 and
  * 0x4000; channels 3 and 4 then serve other peripherals), and the stock firmware keeps that. E43-E55 counted on
@@ -47,8 +48,6 @@
 #define RING 256u
 #define DMA4(reg) (0xFFC00C40u + (reg)) /* channel 1: SPORT0 transmit */
 
-static uint32_t ring[RING];
-static uint32_t zeros[RING]; /* transmitted: silence, to a muted DAC with its outputs powered down */
 
 /* The set-up, in the data sheet's order (SSM2603 Rev. D p17), every write in twi_allowlist.def as (R << 1 | D8, D). */
 static const uint8_t outputs_off[][2] = {
@@ -96,67 +95,40 @@ void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms)
         return;
     }
 
-    /* Both directions by DMA, the way audio will run and the way op1emu delivers SPORT data. Receive is framed by
-     * the ADC's clock (RECLRC), which may stop with the ADC powered down; transmit by the DAC's (PBLRC), which runs:
-     * E43's first run on the unit received nothing. Count each ring's passes (each sets DMA_DONE) for the
-     * measuring time, plus the words of the pass under way. */
+    /* E59: receive counted by the core, word by word (no DMA: certain, and the codec's clock is what is measured);
+     * transmit by DMA on channel 1, the way audio runs (E48), zeros. On the unit with E59's codec set-up, the receive
+     * FIFO overflowed about 88,200 times a second (44.1 kHz stereo) while the DMA counts stayed at zero. */
+    /* E59b: receive only, counted by the core. The transmit side is left alone until the codec is fully on and the
+     * audio starts (jim_op1_audio_start): started here with the DAC side powered down, it stalled for good. */
     SPORT0_RCR1 = 0;
-    SPORT0_TCR1 = 0;
-    MMR16(DMA3(CONFIG)) = 0;
-    MMR16(DMA4(CONFIG)) = 0;
-    MMR16(DMA3(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
-    MMR16(DMA4(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
-    MMR16(DMA3(PERIPHERAL_MAP)) = 0x3000u; /* SPORT0 receive, as TE-BOOT and the stock firmware map it */
-    MMR16(DMA4(PERIPHERAL_MAP)) = 0x4000u; /* SPORT0 transmit */
-    MMR32(DMA3(START_ADDR)) = (uint32_t)ring;
-    MMR16(DMA3(X_COUNT)) = RING;
-    MMR16(DMA3(X_MODIFY)) = 4;
-    MMR32(DMA4(START_ADDR)) = (uint32_t)zeros;
-    MMR16(DMA4(X_COUNT)) = RING;
-    MMR16(DMA4(X_MODIFY)) = 4;
-    MMR16(DMA3(CONFIG)) = DMA_AUTOBUFFER | DMA_DI_EN | DMA_WDSIZE_32 | DMA_WNR | DMA_EN;
-    MMR16(DMA4(CONFIG)) = DMA_AUTOBUFFER | DMA_DI_EN | DMA_WDSIZE_32 | DMA_EN;
     SPORT0_RCR2 = SPORT_STOCK_CR2;
-    SPORT0_TCR2 = SPORT_STOCK_CR2;
     SPORT0_RCR1 = RCKFE | RFSR | RSPEN;
-    SPORT0_TCR1 = TFSR | TSPEN;
     __asm__ volatile("SSYNC;");
     out->rcr1 = SPORT0_RCR1;
     out->rcr2 = SPORT0_RCR2;
     jim_op1_wait_cycles(10u * JIM_OP1_CYCLES_PER_MS); /* settle */
-    MMR16(DMA3(IRQ_STATUS)) = DMA_DONE;
-    MMR16(DMA4(IRQ_STATUS)) = DMA_DONE;
-    const uint32_t rx_first = RING - MMR16(DMA3(CURR_X_COUNT)), tx_first = RING - MMR16(DMA4(CURR_X_COUNT));
-    uint32_t rx_passes = 0, tx_passes = 0;
+    while (SPORT0_STAT & RXNE) { /* empty the receive FIFO, then start counting */
+        (void)SPORT0_RX;
+    }
+    SPORT0_STAT = ROVF;
+    uint32_t rx_words = 0;
     const uint32_t span = ms * JIM_OP1_CYCLES_PER_MS, start = jim_op1_cycles();
     while (jim_op1_cycles() - start < span) {
-        const uint16_t rx = MMR16(DMA3(IRQ_STATUS)), tx = MMR16(DMA4(IRQ_STATUS));
-        if (rx & DMA_DONE) {
-            rx_passes++;
-            MMR16(DMA3(IRQ_STATUS)) = DMA_DONE; /* write 1 to clear; a pass takes ~3 ms, the loop far less */
-        }
-        if (tx & DMA_DONE) {
-            tx_passes++;
-            MMR16(DMA4(IRQ_STATUS)) = DMA_DONE;
-        }
-        if ((rx | tx) & DMA_ERR) {
-            out->overflows++;
-            MMR16(DMA3(IRQ_STATUS)) = DMA_ERR;
-            MMR16(DMA4(IRQ_STATUS)) = DMA_ERR;
+        while (SPORT0_STAT & RXNE) {
+            (void)SPORT0_RX;
+            rx_words++;
         }
         if (SPORT0_STAT & ROVF) {
             out->overflows++;
             SPORT0_STAT = ROVF;
         }
     }
-    out->words = rx_passes * RING + (RING - MMR16(DMA3(CURR_X_COUNT))) - rx_first;
-    out->tx_words = tx_passes * RING + (RING - MMR16(DMA4(CURR_X_COUNT))) - tx_first;
+    out->words = rx_words;
+    out->tx_words = 0;
     out->stat = SPORT0_STAT;
-    SPORT0_RCR1 = 0; /* both off; the codec stays active, outputs off */
-    SPORT0_TCR1 = 0;
-    MMR16(DMA3(CONFIG)) = 0;
-    MMR16(DMA4(CONFIG)) = 0;
-    out->status = (out->words || out->tx_words) ? 0 : 3;
+    out->rx_dma = out->tx_dma = 0;
+    SPORT0_RCR1 = 0; /* off; the codec stays active, outputs off */
+    out->status = out->words ? 0 : 3; /* the codec's clock: words received */
 }
 
 int jim_op1_codec_slave_start(void)

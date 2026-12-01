@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Everything CI checks, runnable locally. Fast checks first.
+# Everything CI checks, runnable locally, in two tiers.
 #
-#   scripts/check.sh            safety, layering, tables, host build + tests
-#   scripts/check.sh --device   also the Blackfin build, its tests in the simulator,
-#                               and the cycle benchmark (needs scripts/bootstrap-toolchain.sh)
+#   scripts/check.sh            about 2 s: safety, layering, tables, the Mac build and tests, the Blackfin build.
+#                               Before every commit.
+#   scripts/check.sh --device   also the Blackfin tests in GDB's simulator (in parallel, about 100 s) and the cycle
+#                               benchmark: when core/ or engines/ change (the DSP's bits on the Blackfin), and before
+#                               a release. They never exercise the drivers (platform/op1).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
+jobs=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 
 say "safety rules (SAFETY.md)"
 python3 -I tools/check_safety.py --self-test
@@ -22,13 +25,19 @@ python3 -I tools/gen_tables.py --check
 say "host build and tests"
 cmake --preset host >/dev/null
 cmake --build --preset host
-ctest --preset host
+ctest --preset host -j "$jobs"
 
-if [[ "${1:-}" == "--device" ]]; then
-  say "Blackfin build and tests (simulator)"
+say "Blackfin build"
+if [[ -x .cache/toolchain/bfin/bin/bfin-elf-gcc ]]; then
   cmake --preset bfin-sim >/dev/null
   cmake --build --preset bfin-sim
-  ctest --preset bfin-sim
+else
+  echo "no Blackfin toolchain (scripts/bootstrap-toolchain.sh): skipped"
+fi
+
+if [[ "${1:-}" == "--device" ]]; then
+  say "Blackfin tests (simulator, $jobs at a time)"
+  ctest --preset bfin-sim -j "$jobs"
   say "cycle benchmark"
   ctest --test-dir build/bfin-sim -L bench --verbose | grep -E '^[0-9]+: ' | sed -E 's/^[0-9]+: //'
 fi

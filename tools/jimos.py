@@ -13,12 +13,14 @@ usage:
   jimos test [--update-goldens] [NAME...]  the simulator sessions in tests/ui (all, or the NAMEd ones)
   jimos run IMAGE.ldr [--target device|emu] [--port N]
                                            run an image from RAM on a unit running jimos-os (E45; SAFETY.md
-                                           S5): packaged and gated in op1emu first (refused without a passing
+                                           S5): built and safety-checked first (refused if either fails),
+                                           packaged and gated in op1emu (refused without a passing
                                            gate record for its exact bytes), then sent over USB and started.
                                            Nothing is installed: the next power-on runs the installed image.
-  jimos log [--target device|emu] [--once] [--json] [--port N]
+  jimos log [--target device|emu] [--once | --for SECONDS] [--json] [--port N]
                                            a running JimOS image's log (jimos-os, E37): new lines as they
-                                           come until Ctrl-C, or with --once what is there now, then exit.
+                                           come until Ctrl-C; --once: what is there now, then exit; --for N:
+                                           follow for N seconds, then exit (for agents).
                                            Target device by default (USB); emu: op1emu's USB/IP port 3240.
                                            In the simulator the log is jimos-sim's stderr.
 
@@ -121,6 +123,7 @@ def option(args: list[str], name: str, default: str) -> str:
 def log(args: list[str]) -> int:
     target = option(args, "--target", "device")
     once, as_json = "--once" in args, "--json" in args
+    until = time.monotonic() + float(option(args, "--for", "0")) if "--for" in args else None
     if target == "device":
         dev = tool("op1_usb").Device()
         read = lambda pos: dev.vendor_in(LOG_REQUEST, 64, pos & 0xFFFF, pos >> 16)  # noqa: E731
@@ -160,6 +163,8 @@ def log(args: list[str]) -> int:
             *lines, partial = partial.split("\n")
             for line in lines:
                 emit(line)
+            if until is not None and time.monotonic() >= until:
+                return 0
             if not data:
                 if once:
                     return 0
@@ -179,6 +184,12 @@ def run(args: list[str]) -> int:
     if len(paths) != 1:
         sys.exit("jimos: run IMAGE.ldr [--target device|emu]")
     target = option(args, "--target", "device")
+    # Build first and check the safety rules: an image left over from an earlier build is never sent by mistake (E59:
+    # a failed build behind a pipe sent the previous image twice).
+    for step in (["cmake", "--build", "--preset", "bfin-sim"], [sys.executable, "-I", "tools/check_safety.py"]):
+        done = subprocess.run(step, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if done.returncode != 0:
+            sys.exit(f"jimos: REFUSED, {' '.join(step[:3])} failed:\n{done.stdout.strip()[-2000:]}")
     mkpkg = tool("mkpkg")
     package = ROOT / "build" / "pkg" / "RAMRUN.OP1"
     if mkpkg.build(paths[0], str(package)) != 0:

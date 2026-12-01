@@ -92,6 +92,7 @@ static void measure_codec(char script)
     log_number("SPORT0 RCR1 ", m.rcr1, 1);
     log_number("SPORT0 RCR2 ", m.rcr2, 1);
     log_number("SPORT0 STAT ", m.stat, 1);
+    log_number("transmit DMA IRQ_STATUS ", m.tx_dma, 1);
 }
 
 /* The instrument's state, in L1 data bank B (E48): render reads it every sample. */
@@ -176,14 +177,22 @@ int main(void)
     jim_op1_audio_start(1);
     log_number("slave test: outputs on ", (uint32_t)jim_op1_codec_outputs_on(), 0);
 #else
-    jim_op1_audio_start(0);      /* E48: samples to SPORT0 (heard only once the codec's outputs are on) */
     if (codec_clocked) {
-        /* E57: the codec clocks (measured on the right DMA channels, E56): its outputs on, headphones at -24 dB
-         * (jim_op1_codec_outputs_on), then the speaker amplifier as the stock firmware enables it (E52: register 1
-         * 0x23, then 0x43). The keyboard plays. */
+        /* E57, E59b: the codec clocks: its outputs on (headphones at -24 dB, R6 all on), the speaker amplifier as
+         * the stock firmware enables it (E52: register 1 0x23, then 0x43), and only then the audio's transmit side,
+         * as the stock firmware orders it. */
         log_number("outputs on: ", (uint32_t)jim_op1_codec_outputs_on(), 0);
         log_number("amplifier 0x23: ", (uint32_t)jim_op1_twi_write(0x58, 0x01, 0x23), 0);
         log_number("amplifier 0x43: ", (uint32_t)jim_op1_twi_write(0x58, 0x01, 0x43), 0);
+        jim_op1_wait_cycles(50u * JIM_OP1_CYCLES_PER_MS);
+    }
+    jim_op1_audio_start(0);      /* E48: samples to SPORT0 */
+    { /* E59: is the audio's transmit DMA (channel 1) moving? Its count now and 20 ms later. */
+        const uint16_t a = *(volatile uint16_t *)0xFFC00D30u;
+        jim_op1_wait_cycles(20u * JIM_OP1_CYCLES_PER_MS);
+        const uint16_t b = *(volatile uint16_t *)0xFFC00D30u;
+        log_number("audio DMA count, then 20 ms later: ", (uint32_t)a << 16 | b, 1);
+        log_number("audio DMA IRQ_STATUS ", *(volatile uint16_t *)0xFFC00D28u, 1);
     }
 #endif
     if (warm) {
@@ -230,5 +239,26 @@ int main(void)
         jim_hal_op1_set_time(now_ms);
         jim_keys_poll(now_ms, jim_os_input);
         jim_os_tick(now_ms);
+        static uint32_t next_report = 10000;
+        if (now_ms >= next_report) { /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
+            next_report = now_ms + 10000;
+            char line[64], n[12];
+            jim_str_copy(line, sizeof line, "rendered ");
+            jim_decimal(n, (int32_t)jim_op1_audio_rendered());
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " late ");
+            jim_decimal(n, (int32_t)jim_op1_audio_late());
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " peak ");
+            jim_hex(n, jim_op1_audio_peak(), 8);
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " stat ");
+            jim_hex(n, *(volatile uint16_t *)0xFFC00830u, 4);
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " dma ");
+            jim_hex(n, *(volatile uint16_t *)0xFFC00D30u, 4);
+            jim_str_append(line, sizeof line, n);
+            jim_hal_log(JIM_LOG_INFO, "audio", line);
+        }
     }
 }

@@ -16,6 +16,7 @@ typedef struct jim_op1_codec_measure {
     uint32_t ms;       /* the measuring time */
     uint32_t overflows; /* receive FIFO overflows and DMA errors seen (the count may be short then) */
     uint16_t rcr1, rcr2, stat; /* SPORT0's receive set-up and its status at the end */
+    uint16_t rx_dma, tx_dma;   /* E59: the DMA channels' IRQ_STATUS at the end (receive unused since E59: 0) */
 } jim_op1_codec_measure;
 
 /*
