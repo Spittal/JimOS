@@ -47,6 +47,8 @@ static void log_number(const char *what, uint32_t value, int hex)
 /* E43, E44: SPORT0's pins as the stock firmware sets them, expander 0x27's GP5 high, then the codec as master with
  * its outputs off, and the frame rate it sends. With R8 0x22 the frame rate is the master clock / 384: 44,100 Hz
  * means 16.9344 MHz, the stock application's clock. */
+static int codec_clocked; /* E57: the measurement saw the codec's clock (status 0) */
+
 static void measure_codec(char script)
 {
     /* E46: is the stock application's other codec, at 0x4A, on this board? Its chip-ID register (S4's read list). */
@@ -81,6 +83,7 @@ static void measure_codec(char script)
     static jim_op1_codec_measure m;
     jim_op1_codec_measure_clock(&m, 1000);
     log_number("status ", (uint32_t)m.status, 0);
+    codec_clocked = m.status == 0;
     log_number("received words in 1000 ms (ADC clock): ", m.words, 0);
     log_number("transmitted words in 1000 ms (DAC clock): ", m.tx_words, 0);
     log_number("tx frames a second (if 2 words each): ", m.tx_words / 2u, 0);
@@ -174,6 +177,14 @@ int main(void)
     log_number("slave test: outputs on ", (uint32_t)jim_op1_codec_outputs_on(), 0);
 #else
     jim_op1_audio_start(0);      /* E48: samples to SPORT0 (heard only once the codec's outputs are on) */
+    if (codec_clocked) {
+        /* E57: the codec clocks (measured on the right DMA channels, E56): its outputs on, headphones at -24 dB
+         * (jim_op1_codec_outputs_on), then the speaker amplifier as the stock firmware enables it (E52: register 1
+         * 0x23, then 0x43). The keyboard plays. */
+        log_number("outputs on: ", (uint32_t)jim_op1_codec_outputs_on(), 0);
+        log_number("amplifier 0x23: ", (uint32_t)jim_op1_twi_write(0x58, 0x01, 0x23), 0);
+        log_number("amplifier 0x43: ", (uint32_t)jim_op1_twi_write(0x58, 0x01, 0x43), 0);
+    }
 #endif
     if (warm) {
         char line[40], n[12];

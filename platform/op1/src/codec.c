@@ -25,8 +25,12 @@
 #define TFSR 0x0400u
 #define ROVF 0x0004u
 
-/* DMA channel 3: SPORT0 receive (peripheral map 3, as op1emu models it), autobuffer into a ring in L1. */
-#define DMA3(reg) (0xFFC00CC0u + (reg))
+/* E56: TE-BOOT's start-up maps SPORT0 receive to DMA channel 2 and transmit to channel 1 (peripheral maps 0x3000 and
+ * 0x4000; channels 3 and 4 then serve other peripherals), and the stock firmware keeps that. E43-E55 counted on
+ * channels 3 and 4, so they read nothing whatever the codec did. The measurement now uses 2 and 1, mapped
+ * explicitly. (op1emu models SPORT0 on 3 and 4 whatever the map says: in the emulator this counts nothing.) */
+#define DMA3(reg) (0xFFC00C80u + (reg)) /* channel 2: SPORT0 receive */
+#define PERIPHERAL_MAP 0x2Cu
 #define START_ADDR 0x04u
 #define CONFIG 0x08u
 #define X_COUNT 0x10u
@@ -41,7 +45,7 @@
 #define DMA_DONE 0x0001u
 #define DMA_ERR 0x0002u
 #define RING 256u
-#define DMA4(reg) (0xFFC00D00u + (reg)) /* SPORT0 transmit (peripheral map 4) */
+#define DMA4(reg) (0xFFC00C40u + (reg)) /* channel 1: SPORT0 transmit */
 
 static uint32_t ring[RING];
 static uint32_t zeros[RING]; /* transmitted: silence, to a muted DAC with its outputs powered down */
@@ -101,6 +105,8 @@ void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms)
     MMR16(DMA4(CONFIG)) = 0;
     MMR16(DMA3(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
     MMR16(DMA4(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+    MMR16(DMA3(PERIPHERAL_MAP)) = 0x3000u; /* SPORT0 receive, as TE-BOOT and the stock firmware map it */
+    MMR16(DMA4(PERIPHERAL_MAP)) = 0x4000u; /* SPORT0 transmit */
     MMR32(DMA3(START_ADDR)) = (uint32_t)ring;
     MMR16(DMA3(X_COUNT)) = RING;
     MMR16(DMA3(X_MODIFY)) = 4;

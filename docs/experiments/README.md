@@ -3158,3 +3158,40 @@ the stock firmware or TE-BOOT uses on this board. The I²C writes go through
 the stock driver, so the tap logs them and whatever the stock firmware does
 in response. The results go to `mods/jimtap/knock.txt`, written after every
 step.
+
+**Result** (on the unit, 2026-12-01; `local/captures/knock-20261201.txt`):
+**none of the three stopped the stock audio.** Both DMA channels moved
+20/20 before, during and after every knockout. The owner heard one blip
+from the speaker.
+
+Two corrections follow.
+- **`SPORT0_STAT` 0x0008 is normal while the stock audio runs.** E43–E55
+  read it as "never clocked out".
+- **E43–E55's measurement was broken.** TE-BOOT's start-up maps SPORT0
+  receive to DMA channel 2 and transmit to channel 1 (`DMA1_PMAP` 0x4000,
+  `DMA2_PMAP` 0x3000, `DMA3_PMAP` 0x2000, `DMA4_PMAP` 0x1000, in its trace),
+  and the stock firmware keeps that mapping. The measurement counted on
+  channels 3 and 4 with the default mapping assumed. On the unit those serve
+  other peripherals, so it read zero whatever the codec did. op1emu models
+  SPORT0 on channels 3 and 4 regardless, which is why it worked there.
+
+  So E43–E55 never showed that the codec lacks a clock, and the
+  hypotheses they produced (PG1, the regulators, GP5) were chasing a
+  measuring fault. JimOS's audio path (E48) has used channel 1 for SPORT0
+  transmit all along, the right one.
+
+## E57: The measurement on the right channels, then sound (2026-12-01, released)
+
+**Change.**
+- The clock measurement uses DMA channels 2 (receive) and 1 (transmit),
+  mapped explicitly as TE-BOOT maps them.
+- If it sees the clock, `jimos-os` turns the codec's outputs on
+  (headphones at −24 dB: R2 0x161, R5 0x000, R6 0x007).
+- Then it enables the speaker amplifier as the stock firmware does: 0x58
+  register 1 = 0x23, then 0x43. 0x43 is a new allowlist entry, seen on the
+  bus in E52.
+- The keyboard then plays the sub engine (E48).
+
+**Package.** `AUDIO2.OP1` (package sha256 9363d1c8…), gated and released.
+In op1emu the measurement now counts nothing (SPORT0 is modelled on
+channels 3 and 4), so the emulator doesn't exercise the outputs path.
