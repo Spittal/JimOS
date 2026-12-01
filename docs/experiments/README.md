@@ -3120,3 +3120,17 @@ From a cold boot, after the panel:
 
 The GP5 writes are TE-BOOT's (E3) and E44's entries. Installed through
 TE-BOOT, with the unit switched fully off first.
+
+**Result** (cold boot, 2026-12-01; log
+`local/hardware-runs/e55-cold-20261201.log`, not a RAM run):
+- PG1 high and the power manager's write were both acknowledged.
+- **Still no clock:** status 3, no word in either direction, `STAT` 0x0008
+  (the transmit FIFO full, never clocked out).
+
+Every set-up step the capture and the static reading show is now copied, in
+the stock order, from a cold boot. What's missing is something neither
+sees:
+- the stock firmware's start-up before plugins load, in its encrypted L1
+  code;
+- registers outside the tap's list;
+- or a fault in the measurement itself.
