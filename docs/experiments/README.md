@@ -3020,7 +3020,7 @@ times two plus data bit 8):
   - The speaker would then also need the amplifier at 0x58 (register 1 0x23,
     then 0x43, from this trace; S4's allowlist). Headphones don't.
 
-## E53: PG1 high before the codec: does the clock start? (2026-12-01, gated, not yet run)
+## E53: PG1 high before the codec: does the clock start? (2026-12-01)
 
 **Why.** E52: the stock firmware drives PG1 high from its power code, and
 JimOS never had. Hypothesis: PG1 enables the audio section's power or its
@@ -3040,4 +3040,25 @@ clock oscillator.
 - The new final-direction check fails the same run with the exception
   switched off.
 
-**Run:** from RAM (`jimos run`) once BASE3 is back on the unit.
+**Run** (from RAM over BASE3, 2026-12-01; log
+`local/hardware-runs/e53-pg1-20261201.log`).
+
+**Result: no clock.**
+- `PG1 high: 0`, so the pin was driven.
+- Then, as in E43–E50:
+  - status 3: no word received and none transmitted in 1000 ms;
+  - SPORT0 `STAT` 0x0008: the transmit FIFO full, never clocked out.
+
+PG1 alone isn't what the codec lacks.
+
+**Left, from E52's capture:**
+- The power-manager shadows at plugin start read register 0 = 0xFF and
+  register 1 = 0xFE. E51 had expected register 1 = 0x02. Register 2 later
+  becomes 0x03. These are values the stock firmware wrote before plugins
+  load, never written by TE-BOOT or JimOS. Their meaning needs the LTC3576
+  data sheet. No power-manager write without it and the owner's approval
+  (S4).
+- The rest of the stock firmware's start-up before plugin load is visible
+  only statically (the start-up sequence around 0x19F0xxx).
+- Minor differences in the codec sequence: R0–R3 levels, and R6 0x010 with
+  the ADC on.
