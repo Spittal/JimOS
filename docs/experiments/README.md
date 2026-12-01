@@ -3094,3 +3094,29 @@ tied on run.
 entry, S8's exception). After PG1 and before the codec, `jimos-os` writes
 0x09 register 1 = 0xFE, then waits 100 ms. The gate passes. With the
 exception removed, the compare fails the Samsung run.
+
+**Result** (from RAM over BASE3, 2026-12-01; log
+`local/hardware-runs/e54-pm-20261201.log`): the write was acknowledged
+(status 0), and still no clock (status 3, `STAT` 0x0008).
+
+## E55: The stock power-up order, from a cold boot (2026-12-01)
+
+**Why.** E53 and E54 ran from RAM: a warm start that inherits what the
+installed image left. In particular:
+- GP5 was already high, so it never rose after the regulators came on;
+- the codec's registers and the DMA mapping were left as BASE3 set them.
+
+A power-up sequence can only be judged from a cold boot. E52's capture also
+shows the stock firmware pulsing GP5 just before its codec set-up:
+`OLAT` 0x00, then 0x20, 2 ms apart.
+
+**Image.** `AUDIO1.OP1` (package sha256 1d656224…), gated and released.
+From a cold boot, after the panel:
+1. the stock audio pins;
+2. PG1 high;
+3. power manager register 1 = 0xFE, then 100 ms;
+4. GP5 low, 20 ms, GP5 high, 50 ms;
+5. the codec's set-up and E43's one-second clock measurement.
+
+The GP5 writes are TE-BOOT's (E3) and E44's entries. Installed through
+TE-BOOT, with the unit switched fully off first.

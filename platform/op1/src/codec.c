@@ -62,6 +62,13 @@ void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms)
     out->ms = ms;
     /* Expander 0x27's GP5 high, as the stock application does just before its audio set-up (E44; S4, the owner's
      * approval). TE-BOOT holds it low: likely the codec's reset, clock or audio power. Then 50 ms for it to settle. */
+    /* E55: low first, then high, as the stock firmware writes it just before its codec set-up (E52: OLAT 0x00, then
+     * 0x20, 2 ms apart): an edge after the regulators are on, also when an earlier image left it high. */
+    if (jim_op1_twi_write(0x27, 0x0A, 0x00) != JIM_TWI_OK) {
+        out->status = 2;
+        return;
+    }
+    jim_op1_wait_cycles(20u * JIM_OP1_CYCLES_PER_MS);
     if (jim_op1_twi_write(0x27, 0x0A, 0x20) != JIM_TWI_OK) {
         out->status = 2;
         return;
