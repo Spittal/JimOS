@@ -72,6 +72,8 @@ static void measure_codec(char script)
         jim_hal_log(JIM_LOG_INFO, "codec", "not measured: no stock pin reading for this panel's board");
         return;
     }
+    /* E53: PG1 high first, as the stock firmware's power code does (E52; SAFETY.md S8). */
+    log_number("PG1 high: ", (uint32_t)jim_op1_panel_audio_power(script), 0);
     static jim_op1_codec_measure m;
     jim_op1_codec_measure_clock(&m, 1000);
     log_number("status ", (uint32_t)m.status, 0);

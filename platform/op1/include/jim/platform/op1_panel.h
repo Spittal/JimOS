@@ -78,6 +78,11 @@ void jim_op1_panel_pins(jim_op1_panel_pins_seen *out);
  * any other script: no stock reading exists for those boards. */
 int jim_op1_panel_audio_pins(char script);
 
+/* After jim_op1_panel_audio_pins on the Samsung script: PG1 an output, driven high, as the stock firmware's power code
+ * does (SAFETY.md S8, E52; likely the audio section's power or clock). Returns 0, or 1 (and changes nothing) for
+ * another script or when PG1 is not a GPIO. */
+int jim_op1_panel_audio_power(char script);
+
 /*
  * Codec signal, for diagnostics: when the Samsung script is chosen, pause
  * first 10 s if the codec read answered (nonzero), 30 s if it failed (the

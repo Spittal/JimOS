@@ -3019,3 +3019,25 @@ times two plus data bit 8):
     so it coexists with the panel.
   - The speaker would then also need the amplifier at 0x58 (register 1 0x23,
     then 0x43, from this trace; S4's allowlist). Headphones don't.
+
+## E53: PG1 high before the codec: does the clock start? (2026-12-01, gated, not yet run)
+
+**Why.** E52: the stock firmware drives PG1 high from its power code, and
+JimOS never had. Hypothesis: PG1 enables the audio section's power or its
+clock oscillator.
+
+**Change.**
+- `jim_op1_panel_audio_power` (panel.c; SAFETY.md S8, the owner's approval,
+  2026-12-01): on the Samsung path, after the audio pins, it drives PG1 as
+  the stock firmware does: clear, make it an output, set it high.
+- `jimos-os` calls it before E43's clock measurement (GP5 high, then 50 ms,
+  then the codec as master, then counting SPORT0's words for a second).
+
+**Gate.**
+- `RAMRUN.OP1` (package sha256 7bfc023f…) passes the emulator gate. The
+  Samsung run ends with `PORTGIO_DIR` 0x4002, which the compare accepts
+  only on that path.
+- The new final-direction check fails the same run with the exception
+  switched off.
+
+**Run:** from RAM (`jimos run`) once BASE3 is back on the unit.

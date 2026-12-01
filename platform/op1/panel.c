@@ -372,6 +372,22 @@ int jim_op1_panel_audio_pins(char played)
     return 0;
 }
 
+int jim_op1_panel_audio_power(char played)
+{
+    /* SAFETY.md S8 (the owner's approval, 2026-12-01, E52): PG1 high, as the stock firmware's power code does at every
+     * start on this same Samsung unit (one function, 0x0193EE7C): low first, then an output, then high. Its function
+     * enable bit is already clear (the audio pins, 0x8FFC). Only after the Samsung script; never driven low again. */
+    if (played != 'S' || (PORTG_FER & 0x0002u)) {
+        return 1;
+    }
+    PORTGIO_CLEAR = 0x0002u;
+    PORTGIO_DIR = PORTGIO_DIR | 0x0002u;
+    __asm__ volatile("SSYNC;");
+    PORTGIO_SET = 0x0002u;
+    __asm__ volatile("SSYNC;");
+    return 0;
+}
+
 void jim_op1_panel_pins(jim_op1_panel_pins_seen *out)
 {
     /* PG0's input buffer on, as TE-BOOT and the stock firmware leave it (their only input, E33); nothing else. */
