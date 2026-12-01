@@ -151,3 +151,5 @@ JIM_TWI_ALLOW(0x1A, 0x12, 0x01, "DS BF52xC Rev.A p20 R9 digital core active")
 JIM_TWI_ALLOW(0x1A, 0x12, 0x00, "DS BF52xC Rev.A p20 R9 digital core inactive")
 JIM_TWI_ALLOW(0x1A, 0x05, 0x61, "DS BF52xC Rev.A p17 R2 both headphone channels -24 dB")
 JIM_TWI_ALLOW(0x1A, 0x05, 0x00, "DS BF52xC Rev.A p17 R2 both headphone channels muted")
+/* E65: headphones at 0 dB once the knob's gain is set (the stock firmware: +2 dB, above S4's limit). */
+JIM_TWI_ALLOW(0x1A, 0x05, 0x79, "DS BF52xC Rev.A p17 R2 both headphone channels 0 dB")

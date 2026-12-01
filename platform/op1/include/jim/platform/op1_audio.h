@@ -21,6 +21,8 @@
 void jim_op1_audio_start(int sport_master);
 /* Nothing since M3.7 (the interrupt renders); kept for the main loop's call. */
 void jim_op1_audio_service(void);
+/* The output's gain, Q15 (0 silent, 32767 full; E65, the volume knob): each half rendered ramps to it. 0 at start. */
+void jim_op1_audio_set_gain(uint16_t gain);
 /* Halves rendered, and halves the DMA played before they were rendered (late: a glitch). */
 uint32_t jim_op1_audio_rendered(void);
 uint32_t jim_op1_audio_late(void);

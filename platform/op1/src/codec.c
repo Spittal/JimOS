@@ -165,3 +165,12 @@ int jim_op1_codec_outputs_on(void)
     }
     return 0;
 }
+
+int jim_op1_codec_headphone(uint8_t hpvol)
+{
+    /* R2 with LRHPBOTH (D8): both channels. 0 mutes; 0x30-0x79 is -73 to 0 dB; above 0x79 is refused (S4). */
+    if (hpvol > 0x79u || (hpvol != 0u && hpvol < 0x30u)) {
+        return 1;
+    }
+    return jim_op1_twi_write(0x1A, 0x05, hpvol) == JIM_TWI_OK ? 0 : 2;
+}

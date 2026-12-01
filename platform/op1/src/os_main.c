@@ -10,6 +10,7 @@
 
 #include "hal_op1.h"
 #include "keys.h"
+#include "volume.h"
 #include "jim/os.h"
 #include "jim/engines/sub.h"
 #include "jim/platform/op1_audio.h"
@@ -162,6 +163,7 @@ int main(void)
     /* jimos-os-slavetest (E50): the codec as slave, the SPORT as clock master, outputs on at -24 dB, c4 held. */
     log_number("slave test: codec ", (uint32_t)jim_op1_codec_slave_start(), 0);
     jim_op1_audio_start(1);
+    jim_op1_audio_set_gain(32767); /* E65: no knob read in this test */
     log_number("slave test: outputs on ", (uint32_t)jim_op1_codec_outputs_on(), 0);
 #else
     if (codec_clocked) {
@@ -217,6 +219,9 @@ int main(void)
         spare %= 400000u;
         jim_hal_op1_set_time(now_ms);
         jim_keys_poll(now_ms, jim_os_input);
+        if (codec_clocked) {
+            jim_volume_poll(now_ms); /* the volume knob (E65) */
+        }
         while (injected_tail != injected_head) { /* E61: events sent over USB, as real ones */
             jim_os_input(&injected[injected_tail & 31u], now_ms);
             injected_tail = injected_tail + 1u;

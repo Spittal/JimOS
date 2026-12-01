@@ -127,3 +127,6 @@ JIM_TWI_READ(0x27, 0x0C, 1, "E3") /* GPPUA */
  * 0x02-0x17, a Cirrus-style layout, unidentified). One read, of register 0x01 (a chip ID on such codecs), to see
  * whether this board has it (the owner's approval, 2026-11-30, E46). */
 JIM_TWI_READ(0x4A, 0x01, 1, "E44")
+
+/* 0x54: the volume knob, an 8-bit ADC (ADC081C021 layout): the conversion result, as the stock firmware reads it. */
+JIM_TWI_READ(0x54, 0x00, 2, "E52")

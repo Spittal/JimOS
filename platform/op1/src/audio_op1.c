@@ -1,5 +1,6 @@
 #include "jim/platform/op1_audio.h"
 
+#include "jim/dsp/fixed.h"
 #include "jim/os.h"
 
 #define MMR16(address) (*(volatile uint16_t *)(address))
@@ -43,6 +44,10 @@ static uint32_t ring[WORDS] __attribute__((aligned(32)));
 static q31 left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), right[JIM_OP1_AUDIO_HALF]
     __attribute__((section(".l1b")));
 static volatile uint32_t rendered, late, peak;
+/* E65: the volume knob's gain (Q15), and the gain the last render ended at: each render ramps from one to the other
+ * across its half, so a turn of the knob never steps (no zipper). Silent until the knob is first read. */
+static volatile int32_t gain_target;
+static int32_t gain_now;
 static volatile uint32_t busy_max, busy_sum, busy_n; /* E61: cycles a render takes (the interrupt's own) */
 
 /* The half the DMA is reading now. At the end of the second row its address points just past the ring, about to
@@ -59,14 +64,20 @@ static void render(uint32_t half)
     jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
     uint32_t *out = ring + half * HALF_WORDS;
     uint32_t loudest = peak;
+    const int32_t target = gain_target;
+    const int32_t step = (target - gain_now) * 256 / (int32_t)JIM_OP1_AUDIO_HALF; /* Q15 << 8 a frame */
+    int32_t g = gain_now * 256;
     for (uint32_t i = 0; i < JIM_OP1_AUDIO_HALF; i++) {
-        out[2u * i] = (uint32_t)left[i];
-        out[2u * i + 1u] = (uint32_t)right[i];
+        g += step;
+        const q15 gain = (q15)(g >> 8);
+        out[2u * i] = (uint32_t)q31_mul_q15(left[i], gain);
+        out[2u * i + 1u] = (uint32_t)q31_mul_q15(right[i], gain);
         const uint32_t m = left[i] < 0 ? (uint32_t)-(left[i] + 1) : (uint32_t)left[i];
         if (m > loudest) {
             loudest = m;
         }
     }
+    gain_now = target;
     peak = loudest;
     rendered = rendered + 1u;
     if (playing() == half) { /* the DMA reached it before it was done: a glitch */
@@ -132,6 +143,11 @@ void jim_op1_audio_start(int sport_master)
 void jim_op1_audio_service(void)
 {
     /* M3.7 (E60): the DMA's interrupt renders; nothing is left for the main loop. */
+}
+
+void jim_op1_audio_set_gain(uint16_t gain)
+{
+    gain_target = gain > 32767u ? 32767 : (int32_t)gain;
 }
 
 uint32_t jim_op1_audio_rendered(void)

@@ -28,16 +28,16 @@ endfunction()
 jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_sub jim_runtime jim_scenarios)
 
 # jimos-os: the JimOS core (core/os) behind the OP-1's jim/hal.h (src/hal_op1.c): the simulator's shell on the unit.
-jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/audio_op1.c
+jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/audio_op1.c
               LIBS jim_os jim_engine_sub)
 
 # jimos-os-hangtest (E45): jimos-os that hangs after start-up, to test the RAM run's watchdog. Never installed.
-jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c
+jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
               src/audio_op1.c LIBS jim_os jim_engine_sub)
 target_compile_definitions(jimos-os-hangtest PRIVATE JIM_TEST_HANG=1)
 
 # jimos-os-slavetest (E50): the codec as slave, the SPORT driving the clocks, outputs on at -24 dB, c4 held.
-jim_op1_image(jimos-os-slavetest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c
+jim_op1_image(jimos-os-slavetest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
               src/audio_op1.c LIBS jim_os jim_engine_sub)
 target_compile_definitions(jimos-os-slavetest PRIVATE JIM_AUDIO_SLAVE_TEST=1)
 

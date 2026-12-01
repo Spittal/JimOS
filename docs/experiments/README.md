@@ -3464,3 +3464,36 @@ colours, in 0.1 s. Unit (RAM run from SOUND3): 320x160 in 0.3 s (1,601
 requests). `PPI_STATUS` stayed 0x0800 through three shots, so reading the
 frame didn't disturb the video. After `jimos do "turn enc1 10; turn enc3
 -8"` the shot showed 60 and 42 and the status line "ENC3 42": live state.
+
+## E65: The volume knob (M3.9) (2026-12-01)
+
+**Evidence (E52's captures).** 0x54 is read as register 0, 2 bytes, and
+never written. The values run from 0x0160 to 0x0EA0, always with a zero low
+nibble: an 8-bit ADC result in bits 11–4 (TI ADC081C021's layout, its default
+address). The knob reads 0x16 to 0xEA. The stock firmware writes the codec's
+headphone volume (R2/R3) only at start-up, +2 dB at the end. While its knob
+turned, it wrote no register at all, so its volume is a gain on the samples.
+
+**First try (wrong, on the unit).** The knob set codec R2 in 1 dB steps
+(−60 to 0 dB). The owner found:
+- the direction backwards (0x16 is the knob fully *up*);
+- the speaker didn't follow (R2 is the headphone amplifier only);
+- clicks as it turned (1 dB steps with no zero-cross);
+- a dB-linear taper too quiet for most of the travel.
+
+**Change.**
+- `volume.c` reads 0x54 every 20 ms (a read cited E52; no writes) with
+  2-count hysteresis.
+- The gain is Q15 and rises with the square of the knob's travel (half way
+  −12 dB, a quarter −24 dB).
+- `jim_op1_audio_set_gain` sets it, and each 128-frame render ramps from the
+  last gain to the new one, so nothing steps.
+- At the first read the headphones go to 0 dB, once: the most SAFETY.md S4
+  allows (the stock firmware's +2 dB is above it). The allowlist gains R2
+  0x79 only.
+- Audio starts silent and fades in to the knob's level.
+
+**Result (unit, RAM run from SOUND3).** The knob sweeps 234 to 22, gain 0 to
+32767. The owner: smooth, no clicks, the speaker and the headphones both
+follow it, and the loudness at the top is fine. Audio 0 late; no PPI
+underrun.
