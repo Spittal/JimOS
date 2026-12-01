@@ -3355,3 +3355,18 @@ gives the mean and worst render, in thousandths of a half's time.
   17% worst, 344 blocks a second, 0 late.** Rendering from the interrupt
   (E60) makes the small buffer safe that E59 had to give up. The fixed cost
   per block grows as blocks shrink, and the headroom is still wide.
+
+## E62: A faster start-up (2026-12-01)
+
+Removed from `jimos-os`'s start-up, their questions answered:
+- the 0x4A codec probe (E46: absent);
+- the R0 write test (E49: writes take);
+- the one-second clock measurement (E58, E59: the clock is understood);
+- the core clock counted against USB frames (E49: 400 MHz).
+
+The codec's clock is now checked for 50 ms. On the unit: **4,410 words,
+exactly 44.1 kHz stereo.** The outputs and amplifier come on only if it
+clocks, as before. PG1 and the power manager's enables stay, because the
+stock firmware does them. They were never shown necessary, but they're
+approved and harmless. Start-up is more than 2 s shorter. Audio after it:
+peak 18%, 0 late.

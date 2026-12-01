@@ -93,25 +93,6 @@ static int codec_clocked; /* E57: the measurement saw the codec's clock (status 
 
 static void measure_codec(char script)
 {
-    /* E46: is the stock application's other codec, at 0x4A, on this board? Its chip-ID register (S4's read list). */
-    uint8_t id = 0;
-    const jim_twi_status probe = jim_op1_twi_read(0x4A, 0x01, &id, 1);
-    if (probe == JIM_TWI_OK) {
-        log_number("0x4A answered; register 0x01 = ", id, 1);
-    } else {
-        log_number("0x4A: no answer, status ", (uint32_t)probe, 0);
-    }
-    /* E49: do codec writes take? R0 (left line in, muted either way) read, written one step down, read back,
-     * restored, read again. */
-    uint16_t r0;
-    jim_op1_twi_read_codec(&r0);
-    log_number("R0 before: ", r0, 1);
-    jim_op1_twi_write(0x1A, 0x00, 0x96);
-    jim_op1_twi_read_codec(&r0);
-    log_number("R0 after writing 0x096: ", r0, 1);
-    jim_op1_twi_write(0x1A, 0x00, 0x97);
-    jim_op1_twi_read_codec(&r0);
-    log_number("R0 after restoring 0x097: ", r0, 1);
     if (jim_op1_panel_audio_pins(script) != 0) {
         jim_hal_log(JIM_LOG_INFO, "codec", "not measured: no stock pin reading for this panel's board");
         return;
@@ -123,57 +104,16 @@ static void measure_codec(char script)
     log_number("power manager register 1 = 0xFE: status ", (uint32_t)jim_op1_twi_write(0x09, 0x01, 0xFE), 0);
     jim_op1_wait_cycles(100u * JIM_OP1_CYCLES_PER_MS);
     static jim_op1_codec_measure m;
-    jim_op1_codec_measure_clock(&m, 1000);
+    jim_op1_codec_measure_clock(&m, 50); /* E62: 50 ms tells whether the clock runs (about 4,410 words) */
     log_number("status ", (uint32_t)m.status, 0);
     codec_clocked = m.status == 0;
-    log_number("received words in 1000 ms (ADC clock): ", m.words, 0);
-    log_number("transmitted words in 1000 ms (DAC clock): ", m.tx_words, 0);
-    log_number("tx frames a second (if 2 words each): ", m.tx_words / 2u, 0);
-    log_number("master clock / 1000 Hz (tx frames x 384): ", m.tx_words / 2u * 384u / 1000u, 0);
+    log_number("words in 50 ms (4410 = clocked): ", m.words, 0);
     log_number("overflows ", m.overflows, 0);
-    log_number("SPORT0 RCR1 ", m.rcr1, 1);
-    log_number("SPORT0 RCR2 ", m.rcr2, 1);
     log_number("SPORT0 STAT ", m.stat, 1);
-    log_number("transmit DMA IRQ_STATUS ", m.tx_dma, 1);
 }
 
 /* The instrument's state, in L1 data bank B (E48): render reads it every sample. */
 static uint64_t synth_state[2048 / 8] __attribute__((section(".l1b"), aligned(8)));
-
-/* E49: the core clock, counted against USB start-of-frame (exactly 1 ms each, from the host): 1000 frames.
- * PLL_CTL's MSEL is 16, so CLKIN = CCLK / 16. And VR_CTL as it stands (read only). */
-static void measure_cclk(void)
-{
-    uint32_t t0 = jim_op1_cycles();
-    while (jim_op1_usb_address() == 0) { /* enumerated first: the host sends frames then */
-        jim_op1_usb_poll();
-        if (jim_op1_cycles() - t0 > 4000u * JIM_OP1_CYCLES_PER_MS) {
-            jim_hal_log(JIM_LOG_WARN, "clock", "not enumerated in 10 s: no measurement");
-            return;
-        }
-    }
-    uint16_t f = jim_op1_usb_frame();
-    while (jim_op1_usb_frame() == f) {
-        jim_op1_usb_poll();
-    }
-    f = jim_op1_usb_frame();
-    const uint32_t start = jim_op1_cycles();
-    uint32_t frames = 0;
-    uint16_t last = f;
-    while (frames < 1000u) {
-        jim_op1_usb_poll();
-        const uint16_t now = jim_op1_usb_frame();
-        if (now != last) {
-            frames += (uint16_t)((now - last) & 0x07FFu);
-            last = now;
-        }
-    }
-    const uint32_t cclk = jim_op1_cycles() - start; /* cycles in 1000 frames: CCLK in Hz */
-    log_number("CCLK (Hz, per 1000 USB frames): ", cclk, 0);
-    log_number("so CLKIN = CCLK / 16 (Hz): ", cclk / 16u, 0);
-    log_number("PLL_CTL ", *(volatile uint16_t *)0xFFC00000u, 1);
-    log_number("VR_CTL ", *(volatile uint16_t *)0xFFC00008u, 1);
-}
 
 static inline uint32_t cycles(void)
 {
@@ -212,7 +152,7 @@ int main(void)
 
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);
-    measure_codec(panel.script); /* E43: the codec's clock, outputs off (before USB: it blocks a second) */
+    measure_codec(panel.script); /* the codec set up and its clock checked (50 ms), outputs off until it clocks (E62) */
 #ifdef JIM_AUDIO_SLAVE_TEST
     /* jimos-os-slavetest (E50): the codec as slave, the SPORT as clock master, outputs on at -24 dB, c4 held. */
     log_number("slave test: codec ", (uint32_t)jim_op1_codec_slave_start(), 0);
@@ -229,13 +169,6 @@ int main(void)
         jim_op1_wait_cycles(50u * JIM_OP1_CYCLES_PER_MS);
     }
     jim_op1_audio_start(0);      /* E48: samples to SPORT0 */
-    { /* E59: is the audio's transmit DMA (channel 1) moving? Its count now and 20 ms later. */
-        const uint16_t a = *(volatile uint16_t *)0xFFC00D30u;
-        jim_op1_wait_cycles(20u * JIM_OP1_CYCLES_PER_MS);
-        const uint16_t b = *(volatile uint16_t *)0xFFC00D30u;
-        log_number("audio DMA count, then 20 ms later: ", (uint32_t)a << 16 | b, 1);
-        log_number("audio DMA IRQ_STATUS ", *(volatile uint16_t *)0xFFC00D28u, 1);
-    }
 #endif
     if (warm) {
         char line[40], n[12];
@@ -256,7 +189,6 @@ int main(void)
         jim_os_input(&c4, 0); /* held: a tone until the image is replaced */
     }
 #endif
-    measure_cclk();  /* E49: the core clock against the host's 1 ms USB frames */
 #ifdef JIM_TEST_HANG
     /* jimos-os-hangtest (E45): stop feeding the watchdog, so the loader's watchdog must restart the unit into the
      * installed image. Only for testing that safety net, by a RAM run. */
