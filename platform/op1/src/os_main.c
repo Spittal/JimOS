@@ -74,6 +74,10 @@ static void measure_codec(char script)
     }
     /* E53: PG1 high first, as the stock firmware's power code does (E52; SAFETY.md S8). */
     log_number("PG1 high: ", (uint32_t)jim_op1_panel_audio_power(script), 0);
+    /* E54: the power manager's regulator enables, register 1 = 0xFE, as the stock firmware writes at every start
+     * (SAFETY.md S4, S8; the owner's approval), then 100 ms for the regulators to come up. */
+    log_number("power manager register 1 = 0xFE: status ", (uint32_t)jim_op1_twi_write(0x09, 0x01, 0xFE), 0);
+    jim_op1_wait_cycles(100u * JIM_OP1_CYCLES_PER_MS);
     static jim_op1_codec_measure m;
     jim_op1_codec_measure_clock(&m, 1000);
     log_number("status ", (uint32_t)m.status, 0);

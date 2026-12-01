@@ -3062,3 +3062,35 @@ PG1 alone isn't what the codec lacks.
   only statically (the start-up sequence around 0x19F0xxx).
 - Minor differences in the codec sequence: R0–R3 levels, and R6 0x010 with
   the ADC on.
+
+## E54: The power manager's regulator enables (2026-12-01)
+
+**Why.** PG1 alone didn't start the codec's clock (E53). The LTC3576 data
+sheet (`local/datasheets/adi/LTC3576.pdf`) explains the power manager. It
+is write-only, with four registers:
+- 0: the voltages of regulators 1 and 2;
+- 1: regulator 3's voltage, the I²C enables of regulators 1–3 (bits 1–3,
+  each OR'd with its EN pin), and USB on-the-go (bit 0);
+- 2: modes and the input current limit;
+- 3: charger disable and suspend.
+
+Register 1's power-on value is 0xF0: no I²C enables. TE-BOOT never writes
+it.
+
+**Evidence.**
+- The stock start-up function 0x01A1152C fills the copies with 0xFF, 0xFC,
+  0x03 and 0x00, and drives PH9 low as TE-BOOT does.
+- The setter 0x01A11410 sets or clears bit 1 and writes the whole byte to
+  the register named by 0x018B62CC.
+- On the test unit (E52) that variable was 1, and the copy read 0xFE at
+  plugin start. Register 2's copy followed its bus writes exactly, so the
+  copies reflect what was sent.
+
+So the stock firmware runs with register 1 = 0xFE: all three regulators
+enabled over I²C. Under TE-BOOT and JimOS, only those whose EN pins are
+tied on run.
+
+**Change** (the owner's approval, 2026-12-01; SAFETY.md S4's second static
+entry, S8's exception). After PG1 and before the codec, `jimos-os` writes
+0x09 register 1 = 0xFE, then waits 100 ms. The gate passes. With the
+exception removed, the compare fails the Samsung run.
