@@ -50,6 +50,8 @@ Results that change a decision link to the ADR or plan they affected.
 | E43 | The codec's clock, outputs off | On the unit, no clock reaches SPORT0 in either direction (0 words; the transmit FIFO full). Next: read the stock firmware's SPORT, DMA and pin set-up with `jimos.regs` 0.3.0 |
 | E44 | The stock audio set-up, read statically | Codec clock 16.9344 MHz (R8 0x22), 32-bit I²S, the SPORT bits (stereo at bit 9); before audio the stock raises expander 0x27's only output (GP5), which TE-BOOT holds low. `CLOCK3.OP1` does the same; pending the unit |
 | E45 | Run an image from RAM over USB | Works on the unit: `./jimos run` starts an image in 0.2 s, the screen and log carry over, and a hanging image is restarted into the installed base by the watchdog |
+| E46 | Is the stock firmware's other codec (0x4A) on this board? | Prepared: a read of its chip-ID register at start-up (approved). The stock firmware first raises expander 0x20 port B bit 4, which may power that chip: a write that needs approval (S4, S8) |
+| E47 | The screen blanker | After 30 s without input: black but for a moving dim dot; the first input wakes it. Simulator and op1emu |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2689,3 +2691,49 @@ nothing is written to NAND, OTP or I²C.
   ignored. Now 32-bit. The feed runs in the loaded image, not the base, so
   no reinstall was needed. A RAM image with the fix ran past 30 s without a
   restart.
+
+## E46: Is the stock application's other codec, at 0x4A, on this board? (2026-11-30, prepared)
+
+**Why.** No audio clock ever reached SPORT0 from the embedded codec (E43,
+E44). The stock application branches between the embedded codec at 0x1A
+and a chip at 0x4A. The flag that chooses is set in its encrypted L1 code
+and data (CALLBACK|INDIRECT boot blocks), which static reading can't see.
+
+**The probe (the owner's approval, S4's read list).** At start-up `jimos-os`
+reads register 0x01 (one byte) of 0x4A and logs the answer or the I²C
+status. In op1emu it "answers" 0x00, because the emulator acknowledges every
+address and returns 0 for unmodelled chips. Only the unit can say.
+
+**What the stock application does on the 0x4A branch** (static reading,
+literal values only; `??` marks values computed at run time):
+
+1. Through its expander helper (0x19AE914), it sets **bit 4 of expander
+   0x20's port B latch** (register 0x15), then waits 1 ms. TE-BOOT only ever
+   writes 0x00, 0x08, 0x20 and 0x28 there, so bit 4 is never set; the panel
+   uses bits 3 and 5.
+2. It reads one byte from 0x4A, then writes 0x05 = 0x20 and 0x06 = 0xA5.
+3. It writes 0x02 = ??, 0x08 = 0x09 = 0, 0x12 = 0x13 = 0, 0x16 = 0x17 = 0,
+   0x0D = 0x80, 0x04 = ??.
+4. It writes 0x0F, 0x0E, 0x03 and 0x07 = ??, then 0x08 = 0x90, 0x0C = 0,
+   0x10 = 0x40, followed by volume steps on 0x08, 0x09, 0x16 and 0x17.
+
+**So a "no answer" from 0x4A is not proof that it's absent:** bit 4 of
+0x20's port B may hold it in reset or unpowered. If the probe on the unit
+doesn't answer, the next step is to raise that bit. That is a write to the
+panel's own expander (0x20 0x15 0x38: bit 4 with the panel's bits 3 and 5),
+which needs the owner's approval under S4 (the allowlist) and S8 (0x20 is a
+panel device in the gate's compare).
+
+**The image.** `BASE2.OP1` (`bd9b074b…`) has the probe, the screen blanker
+(E47) and the 32-bit watchdog feed. It is gated and released, for the next
+session's install.
+
+## E47: The screen blanker (2026-11-30)
+
+The panel is an OLED, and a still picture held for hours burns in (the
+owner's worry). The core now blanks the screen after 30 s without input:
+black, but for one dim 2x2 dot inside the safe area that moves every 2 s
+(a redraw every 2 s, nothing else). The first input only wakes the screen.
+It's logged ("screen asleep", "screen awake") and recorded (`sleep`).
+`tests/ui/sleep.jss` covers it, with a golden; in op1emu the screen fell
+asleep at 30 s. Every image built from now on blanks itself.

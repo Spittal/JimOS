@@ -16,6 +16,7 @@
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
 #include "jim/platform/op1_ramrun.h"
+#include "jim/platform/op1_twi.h"
 #include "jim/platform/op1_usb.h"
 
 /* In .persist (op1.ld, E45): the same address in every image, so the panel keeps streaming it across a RAM run. */
@@ -45,6 +46,14 @@ static void log_number(const char *what, uint32_t value, int hex)
  * means 16.9344 MHz, the stock application's clock. */
 static void measure_codec(char script)
 {
+    /* E46: is the stock application's other codec, at 0x4A, on this board? Its chip-ID register (S4's read list). */
+    uint8_t id = 0;
+    const jim_twi_status probe = jim_op1_twi_read(0x4A, 0x01, &id, 1);
+    if (probe == JIM_TWI_OK) {
+        log_number("0x4A answered; register 0x01 = ", id, 1);
+    } else {
+        log_number("0x4A: no answer, status ", (uint32_t)probe, 0);
+    }
     if (jim_op1_panel_audio_pins(script) != 0) {
         jim_hal_log(JIM_LOG_INFO, "codec", "not measured: no stock pin reading for this panel's board");
         return;

@@ -15,6 +15,12 @@ static const char *const mode_names[MODE_COUNT] = { "synth", "drum", "multitrack
 
 #define VALUE_MAX 100
 
+/* The screen blanker (E47): the panel is an OLED, and a still picture held for hours burns in. After SLEEP_MS
+ * without input the screen goes black but for one dim dot that moves every DOT_MS; the first input wakes it and
+ * does nothing else. */
+#define SLEEP_MS 30000u
+#define DOT_MS 2000u
+
 static struct {
     int width, height;
     int mode;
@@ -23,6 +29,11 @@ static struct {
     int shift;  /* the shift key is held */
     int finder; /* the safe-area finder is open (shift + help, E42) */
     char status[JIM_UI_VALUE_MAX];
+    uint32_t last_input; /* ms */
+    int asleep;
+    uint32_t next_dot;   /* ms */
+    uint32_t seed;
+    int dot_x, dot_y;
     int dirty;
     uint32_t frames;
 } os;
@@ -30,6 +41,12 @@ static struct {
 void jim_os_draw(const jim_canvas *c)
 {
     jim_ui_begin();
+    if (os.asleep) {
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_fill(c, os.dot_x, os.dot_y, os.dot_x + 2, os.dot_y + 2, JIM_DARK);
+        jim_ui_note("sleep", "asleep", os.dot_x, os.dot_y, 2, 2);
+        return;
+    }
     if (os.finder) {
         jim_safe_finder_draw(c);
         return;
@@ -72,6 +89,9 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
             os.values[m][e] = VALUE_MAX / 2;
         }
     }
+    os.last_input = now_ms;
+    os.asleep = 0;
+    os.seed = 12345u;
     os.help = 0;
     os.shift = 0;
     os.finder = 0;
@@ -83,7 +103,13 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 
 void jim_os_input(const jim_input *event, uint32_t now_ms)
 {
-    (void)now_ms;
+    os.last_input = now_ms;
+    if (os.asleep) {
+        os.asleep = 0; /* the first input only wakes the screen */
+        os.dirty = 1;
+        jim_hal_log(JIM_LOG_INFO, "os", "screen awake");
+        return;
+    }
     if (os.finder && event->kind == JIM_INPUT_TURN) {
         os.dirty |= jim_safe_finder_turn(event);
         return;
@@ -138,9 +164,27 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     os.dirty = 1;
 }
 
+static void move_dot(uint32_t now_ms)
+{
+    const jim_rect a = jim_ui_safe();
+    os.seed = os.seed * 1103515245u + 12345u;
+    os.dot_x = a.x0 + (int)((os.seed >> 16) % (uint32_t)(a.x1 - a.x0 - 2));
+    os.seed = os.seed * 1103515245u + 12345u;
+    os.dot_y = a.y0 + (int)((os.seed >> 16) % (uint32_t)(a.y1 - a.y0 - 2));
+    os.next_dot = now_ms + DOT_MS;
+    os.dirty = 1;
+}
+
 void jim_os_tick(uint32_t now_ms)
 {
-    (void)now_ms;
+    if (!os.asleep && now_ms - os.last_input >= SLEEP_MS) {
+        os.asleep = 1;
+        os.help = 0;
+        jim_hal_log(JIM_LOG_INFO, "os", "screen asleep (no input for 30 s)");
+        move_dot(now_ms);
+    } else if (os.asleep && (int32_t)(now_ms - os.next_dot) >= 0) {
+        move_dot(now_ms);
+    }
     if (os.dirty) {
         present();
     }
