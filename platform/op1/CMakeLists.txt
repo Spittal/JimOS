@@ -36,6 +36,11 @@ jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/hal_op1.c src/log_ring
               src/audio_op1.c LIBS jim_os jim_engine_sub)
 target_compile_definitions(jimos-os-hangtest PRIVATE JIM_TEST_HANG=1)
 
+# jimos-os-slavetest (E50): the codec as slave, the SPORT driving the clocks, outputs on at -24 dB, c4 held.
+jim_op1_image(jimos-os-slavetest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c
+              src/audio_op1.c LIBS jim_os jim_engine_sub)
+target_compile_definitions(jimos-os-slavetest PRIVATE JIM_AUDIO_SLAVE_TEST=1)
+
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
 jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)

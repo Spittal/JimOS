@@ -26,6 +26,7 @@
 #define USB_INTRRXE REG(0x014)
 #define USB_INTRUSB REG(0x018)
 #define USB_INTRUSBE REG(0x01C)
+#define USB_FRAME REG(0x020)
 #define USB_INDEX REG(0x024)
 #define USB_GLOBINTR REG(0x02C)
 #define USB_GLOBAL_CTL REG(0x030)
@@ -117,6 +118,11 @@ int jim_op1_usb_restart_asked(void)
 uint32_t jim_op1_usb_requests(void)
 {
     return requests;
+}
+
+uint16_t jim_op1_usb_frame(void)
+{
+    return (uint16_t)(USB_FRAME & 0x07FFu);
 }
 
 uint8_t jim_op1_usb_address(void)

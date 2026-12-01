@@ -50,9 +50,11 @@ Results that change a decision link to the ADR or plan they affected.
 | E43 | The codec's clock, outputs off | On the unit, no clock reaches SPORT0 in either direction (0 words; the transmit FIFO full). Next: read the stock firmware's SPORT, DMA and pin set-up with `jimos.regs` 0.3.0 |
 | E44 | The stock audio set-up, read statically | Codec clock 16.9344 MHz (R8 0x22), 32-bit I²S, the SPORT bits (stereo at bit 9); before audio the stock raises expander 0x27's only output (GP5), which TE-BOOT holds low. `CLOCK3.OP1` does the same; pending the unit |
 | E45 | Run an image from RAM over USB | Works on the unit: `./jimos run` starts an image in 0.2 s, the screen and log carry over, and a hanging image is restarted into the installed base by the watchdog |
-| E46 | Is the stock firmware's other codec (0x4A) on this board? | Prepared: a read of its chip-ID register at start-up (approved). The stock firmware first raises expander 0x20 port B bit 4, which may power that chip: a write that needs approval (S4, S8) |
+| E46 | Is the stock firmware's other codec (0x4A) on this board? | No: it doesn't answer, and the bit that would power it is an input on this board. The built-in codec is the one |
 | E47 | The screen blanker | After 30 s without input: black but for a moving dim dot; the first input wakes it. Simulator and op1emu |
 | E48 | The core plays an instrument | Keyboard notes and synth-mode encoders drive the sub engine; the simulator renders it, and in op1emu the notes come out of SPORT0 (captured by a new WAV patch). On the unit, waiting for the codec's clock |
+| E49 | The core clock; do codec writes take? | CCLK 400.03 MHz against USB frames (CLKIN 25 MHz; CLKBUF already on). Codec writes take (R0 read back) |
+| E50 | SPORT as clock master, codec as slave | Silent. The codec has no master clock; the power manager (a rail only the stock switches on) is the remaining suspect |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2789,3 +2791,56 @@ asleep at 30 s. Every image built from now on blanks itself.
 It has the 0x4A probe, the screen blanker, the 32-bit watchdog feed and the
 audio path, and is gated on every variant. Install it once; the rest goes by
 `./jimos run`.
+
+**Result (device, 2026-12-01).** With `BASE3.OP1` installed, the probe of
+0x4A gets no answer (status 2, a NACK). On this board that's taken as
+absence: TE's start-up on Samsung boards makes expander 0x20's port B bit 4
+an input (`IODIRB` 0xD0), so it can't be the 0x4A chip's power or reset
+here. The stock application's 0x4A branch, which drives that bit, is for
+the other board type. The request to write it is withdrawn.
+
+## E49: The core clock, and whether codec writes take (2026-12-01)
+
+- **The CPU clock.** Counted against the host's USB frames (1 ms each,
+  exactly): CCLK = 400,026,823 Hz over 1,000 frames, so CLKIN is 25.0 MHz.
+  `VR_CTL` reads 0x70B0, the stock's value, so the CLKBUF output was already
+  on. (The `VR_CTL` = 0 write seen earlier happens only in op1emu's boot
+  ROM.) CLKBUF passes 25 MHz, so it can't be the codec's 16.9344 MHz.
+- **Codec writes take.** R0 (left line in, muted) read 0x9700, then 0x9600
+  after writing 0x096, then 0x9700 after restoring 0x097 (data-sheet
+  entries, own commit). The codec's control side works: master mode, the
+  rate and "active" are all set.
+
+## E50: The SPORT as clock master, the codec as slave: a tone? (2026-12-01)
+
+**Test.**
+
+- The codec as slave (R7 0x0E, data-sheet entry), outputs off and muted
+  while set up.
+- SPORT0 drives the bit clock and frame sync: 80 MHz / 28 = 2.857 MHz,
+  32 clocks a channel, about 44.6 kHz.
+- Then headphones at −24 dB, the DAC unmuted, the outputs on, and C4 held
+  from the sub engine.
+- The image (`jimos-os-slavetest`) needed more than 32 KB of L1 code.
+  `op1.ld` now uses all 48 KB of L1 instruction SRAM (32 + 16, contiguous;
+  the stock image uses 48), gated.
+
+**Result (the owner, listening).** Nothing. Every codec write succeeded.
+
+**What it means.** The codec makes no clock as master (E43–E44) and no sound
+as slave. In both cases its DAC needs the master clock (16.9344 MHz, R8
+0x22), and the master clock is the missing piece. Ruled out so far:
+
+- CLKBUF (25 MHz, and already on);
+- the CPU timers (the stock uses none but the display's);
+- expanders 0x26 (its only output stays low in the stock too) and 0x27 (GP5
+  already raised);
+- 0x20's port B bit 4 (an input on this board).
+
+**Left.** The power manager (0x09, an LTC3576 with three switching
+regulators). TE-BOOT writes only its register 2 (0x00, then 0x03) for the
+panel. The stock application writes it 13 times, with values computed at
+run time. An audio supply rail that only the stock application switches on
+would leave the codec's control interface answering and its oscillator dead.
+That is a hypothesis, unconfirmed. The power manager sets regulator
+voltages: no write without hard evidence and the owner's approval (S4).

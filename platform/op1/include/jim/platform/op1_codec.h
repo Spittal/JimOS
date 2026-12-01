@@ -27,4 +27,9 @@ typedef struct jim_op1_codec_measure {
  */
 void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms);
 
+/* E50: the codec as slave (the SPORT drives the clocks), outputs off and muted. 0, or 1 no answer, 2 a write failed. */
+int jim_op1_codec_slave_start(void);
+/* Headphones at -24 dB, the DAC unmuted, the outputs powered (last, as the data sheet says). 0, or 2. */
+int jim_op1_codec_outputs_on(void);
+
 #endif

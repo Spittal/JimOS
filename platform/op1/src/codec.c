@@ -144,3 +144,38 @@ void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms)
     MMR16(DMA4(CONFIG)) = 0;
     out->status = (out->words || out->tx_words) ? 0 : 3;
 }
+
+int jim_op1_codec_slave_start(void)
+{
+    /* E50: the codec as slave (R7 0x0E), the SPORT drives the clocks. Outputs off and muted until
+     * jim_op1_codec_outputs_on. */
+    static const uint8_t slave[][2] = {
+        { 0x1E, 0x00 }, /* R15 reset */
+        { 0x0C, 0x17 }, /* R6 chip, clocks, DAC on; outputs, ADC, mic, line in off */
+        { 0x08, 0x12 }, /* R4 DAC to outputs */
+        { 0x0A, 0x08 }, /* R5 DAC muted */
+        { 0x0E, 0x0E }, /* R7 slave, 32-bit, I2S */
+        { 0x10, 0x22 }, /* R8 normal mode, 384 fs */
+    };
+    uint16_t answer;
+    if (jim_op1_twi_read_codec(&answer) != JIM_TWI_OK) {
+        return 1;
+    }
+    for (unsigned i = 0; i < sizeof slave / sizeof slave[0]; i++) {
+        if (jim_op1_twi_write(0x1A, slave[i][0], slave[i][1]) != JIM_TWI_OK) {
+            return 2;
+        }
+    }
+    jim_op1_wait_cycles(200u * JIM_OP1_CYCLES_PER_MS); /* VMID */
+    return jim_op1_twi_write(0x1A, 0x12, 0x01) == JIM_TWI_OK ? 0 : 2; /* R9 active */
+}
+
+int jim_op1_codec_outputs_on(void)
+{
+    /* Headphones at -24 dB first, then unmute, then the outputs last (SSM2603 Rev. D p17). */
+    if (jim_op1_twi_write(0x1A, 0x05, 0x61) != JIM_TWI_OK || jim_op1_twi_write(0x1A, 0x0A, 0x00) != JIM_TWI_OK ||
+        jim_op1_twi_write(0x1A, 0x0C, 0x07) != JIM_TWI_OK) {
+        return 2;
+    }
+    return 0;
+}

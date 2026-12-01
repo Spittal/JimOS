@@ -14,6 +14,7 @@
 #include "jim/engines/sub.h"
 #include "jim/platform/op1_audio.h"
 #include "jim/platform/op1_clocks.h"
+#include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_codec.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
@@ -56,6 +57,17 @@ static void measure_codec(char script)
     } else {
         log_number("0x4A: no answer, status ", (uint32_t)probe, 0);
     }
+    /* E49: do codec writes take? R0 (left line in, muted either way) read, written one step down, read back,
+     * restored, read again. */
+    uint16_t r0;
+    jim_op1_twi_read_codec(&r0);
+    log_number("R0 before: ", r0, 1);
+    jim_op1_twi_write(0x1A, 0x00, 0x96);
+    jim_op1_twi_read_codec(&r0);
+    log_number("R0 after writing 0x096: ", r0, 1);
+    jim_op1_twi_write(0x1A, 0x00, 0x97);
+    jim_op1_twi_read_codec(&r0);
+    log_number("R0 after restoring 0x097: ", r0, 1);
     if (jim_op1_panel_audio_pins(script) != 0) {
         jim_hal_log(JIM_LOG_INFO, "codec", "not measured: no stock pin reading for this panel's board");
         return;
@@ -75,6 +87,41 @@ static void measure_codec(char script)
 
 /* The instrument's state, in L1 data bank B (E48): render reads it every sample. */
 static uint64_t synth_state[2048 / 8] __attribute__((section(".l1b"), aligned(8)));
+
+/* E49: the core clock, counted against USB start-of-frame (exactly 1 ms each, from the host): 1000 frames.
+ * PLL_CTL's MSEL is 16, so CLKIN = CCLK / 16. And VR_CTL as it stands (read only). */
+static void measure_cclk(void)
+{
+    uint32_t t0 = jim_op1_cycles();
+    while (jim_op1_usb_address() == 0) { /* enumerated first: the host sends frames then */
+        jim_op1_usb_poll();
+        if (jim_op1_cycles() - t0 > 4000u * JIM_OP1_CYCLES_PER_MS) {
+            jim_hal_log(JIM_LOG_WARN, "clock", "not enumerated in 10 s: no measurement");
+            return;
+        }
+    }
+    uint16_t f = jim_op1_usb_frame();
+    while (jim_op1_usb_frame() == f) {
+        jim_op1_usb_poll();
+    }
+    f = jim_op1_usb_frame();
+    const uint32_t start = jim_op1_cycles();
+    uint32_t frames = 0;
+    uint16_t last = f;
+    while (frames < 1000u) {
+        jim_op1_usb_poll();
+        const uint16_t now = jim_op1_usb_frame();
+        if (now != last) {
+            frames += (uint16_t)((now - last) & 0x07FFu);
+            last = now;
+        }
+    }
+    const uint32_t cclk = jim_op1_cycles() - start; /* cycles in 1000 frames: CCLK in Hz */
+    log_number("CCLK (Hz, per 1000 USB frames): ", cclk, 0);
+    log_number("so CLKIN = CCLK / 16 (Hz): ", cclk / 16u, 0);
+    log_number("PLL_CTL ", *(volatile uint16_t *)0xFFC00000u, 1);
+    log_number("VR_CTL ", *(volatile uint16_t *)0xFFC00008u, 1);
+}
 
 static inline uint32_t cycles(void)
 {
@@ -114,7 +161,14 @@ int main(void)
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);
     measure_codec(panel.script); /* E43: the codec's clock, outputs off (before USB: it blocks a second) */
-    jim_op1_audio_start();       /* E48: samples to SPORT0 (heard only once the codec's outputs are on) */
+#ifdef JIM_AUDIO_SLAVE_TEST
+    /* jimos-os-slavetest (E50): the codec as slave, the SPORT as clock master, outputs on at -24 dB, c4 held. */
+    log_number("slave test: codec ", (uint32_t)jim_op1_codec_slave_start(), 0);
+    jim_op1_audio_start(1);
+    log_number("slave test: outputs on ", (uint32_t)jim_op1_codec_outputs_on(), 0);
+#else
+    jim_op1_audio_start(0);      /* E48: samples to SPORT0 (heard only once the codec's outputs are on) */
+#endif
     if (warm) {
         char line[40], n[12];
         jim_str_copy(line, sizeof line, "running from RAM, load ");
@@ -128,6 +182,13 @@ int main(void)
     jim_op1_usb_start();
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     jim_keys_init(); /* the keys and encoders (E39) */
+#ifdef JIM_AUDIO_SLAVE_TEST
+    {
+        const jim_input c4 = { JIM_INPUT_KEY_DOWN, (uint8_t)jim_key_from_name("c4"), 0 };
+        jim_os_input(&c4, 0); /* held: a tone until the image is replaced */
+    }
+#endif
+    measure_cclk();  /* E49: the core clock against the host's 1 ms USB frames */
 #ifdef JIM_TEST_HANG
     /* jimos-os-hangtest (E45): stop feeding the watchdog, so the loader's watchdog must restart the unit into the
      * installed image. Only for testing that safety net, by a RAM run. */

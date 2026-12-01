@@ -2,7 +2,7 @@
  * Memory layout for JimOS images on the OP-1's ADSP-BF524 (emulator only
  * until the emulator gate exists, SAFETY.md S5).
  *
- *   code        L1 instruction SRAM  0xFFA00000, 32 KB
+ *   code        L1 instruction SRAM  0xFFA00000, 48 KB (32 KB and 16 KB, contiguous; the stock image uses all 48)
  *   data, bss   L1 data bank A       0xFF800000, 16 KB
  *   rodata      L1 data bank B       0xFF900000, 16 KB
  *   stack       scratchpad           0xFFB00000, 4 KB (grows down from the top)
@@ -26,7 +26,7 @@ ENTRY(start)
 
 MEMORY
 {
-    l1_code    (rx)  : ORIGIN = 0xFFA00000, LENGTH = 32K
+    l1_code    (rx)  : ORIGIN = 0xFFA00000, LENGTH = 48K
     l1_data_a  (rw)  : ORIGIN = 0xFF800000, LENGTH = 16K
     l1_data_b  (rw)  : ORIGIN = 0xFF900000, LENGTH = 16K
     scratch    (rw)  : ORIGIN = 0xFFB00000, LENGTH = 4K

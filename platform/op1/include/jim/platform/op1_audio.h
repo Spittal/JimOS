@@ -15,8 +15,10 @@
 
 #define JIM_OP1_AUDIO_HALF 128u /* frames: 2.9 ms at 44.1 kHz */
 
-/* Starts SPORT0 transmit and its DMA, the ring silent. */
-void jim_op1_audio_start(void);
+/* Starts SPORT0 transmit and its DMA, the ring silent. `sport_master`: 0, the codec drives the bit clock and frame
+ * sync (the stock application's way); 1, the SPORT does (E50: 80 MHz / 28 = 2.857 MHz bit clock, 32 a channel:
+ * about 44.6 kHz). */
+void jim_op1_audio_start(int sport_master);
 /* Renders the next half when the DMA has moved on to the other one. Call often (every ms or so). */
 void jim_op1_audio_service(void);
 /* Halves rendered, and halves the DMA played before they were rendered (late: a glitch). */
