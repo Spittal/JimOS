@@ -13,7 +13,7 @@
 
 #include <stdint.h>
 
-#define JIM_OP1_AUDIO_HALF 512u /* frames: 11.6 ms at 44.1 kHz (E59: 128, 2.9 ms, ran dry while the screen redrew) */
+#define JIM_OP1_AUDIO_HALF 128u /* frames: 2.9 ms at 44.1 kHz. E59: 128 ran dry while the main loop rendered and the screen redrew; E61: from the interrupt (M3.7) it does not */
 
 /* Starts SPORT0 transmit and its DMA, the ring silent. `sport_master`: 0, the codec drives the bit clock and frame
  * sync (the stock application's way); 1, the SPORT does (E50: 80 MHz / 28 = 2.857 MHz bit clock, 32 a channel:
@@ -27,5 +27,9 @@ uint32_t jim_op1_audio_late(void);
 
 /* The loudest left sample (magnitude, Q31) rendered since the last call (E59: is the synth making sound?). */
 uint32_t jim_op1_audio_peak(void);
+
+/* The audio interrupt's load since the last call, in thousandths of a half's time: the worst render and the mean
+ * (E61; the start of M3.8's meters). Resets the counts. */
+void jim_op1_audio_load(uint32_t *max_permille, uint32_t *mean_permille);
 
 #endif

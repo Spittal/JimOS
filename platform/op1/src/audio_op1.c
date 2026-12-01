@@ -43,6 +43,7 @@ static uint32_t ring[WORDS] __attribute__((aligned(32)));
 static q31 left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), right[JIM_OP1_AUDIO_HALF]
     __attribute__((section(".l1b")));
 static volatile uint32_t rendered, late, peak;
+static volatile uint32_t busy_max, busy_sum, busy_n; /* E61: cycles a render takes (the interrupt's own) */
 
 /* The half the DMA is reading now. At the end of the second row its address points just past the ring, about to
  * wrap to the first (E60: read as the second half, every other render was of the half about to play). */
@@ -77,9 +78,18 @@ static void render(uint32_t half)
  * the main loop (IVG15, crt0.S), so drawing never makes audio late: only the render's own time counts. */
 static void __attribute__((interrupt_handler)) audio_interrupt(void)
 {
+    uint32_t t0, t1;
+    __asm__ volatile("%0 = CYCLES;" : "=d"(t0));
     MMR16(DMA4(IRQ_STATUS)) = DMA_DONE;
     __asm__ volatile("SSYNC;");
     render(1u - playing());
+    __asm__ volatile("%0 = CYCLES;" : "=d"(t1));
+    const uint32_t busy = t1 - t0;
+    if (busy > busy_max) {
+        busy_max = busy;
+    }
+    busy_sum = busy_sum + busy;
+    busy_n = busy_n + 1u;
 }
 
 void jim_op1_audio_start(int sport_master)
@@ -139,4 +149,14 @@ uint32_t jim_op1_audio_peak(void)
     const uint32_t p = peak;
     peak = 0;
     return p;
+}
+
+void jim_op1_audio_load(uint32_t *max_permille, uint32_t *mean_permille)
+{
+    /* A half lasts JIM_OP1_AUDIO_HALF / 44,100 s: at 400 MHz, HALF x 400e6 / 44100 cycles (9070.3 a frame). */
+    const uint32_t period = JIM_OP1_AUDIO_HALF * 9070u;
+    const uint32_t n = busy_n ? busy_n : 1u;
+    *max_permille = busy_max / (period / 1000u);
+    *mean_permille = busy_sum / n / (period / 1000u);
+    busy_max = busy_sum = busy_n = 0;
 }

@@ -30,6 +30,48 @@ static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *o
     return request == JIM_OP1_USB_LOG_REQUEST ? jim_hal_op1_log_reply(value, index, out, max) : -1;
 }
 
+/* ---- E61: input events over USB (SAFETY.md S5's developer commands): vendor request 6, the action in value (0 key
+ * down, 1 key up, 2 encoder turn), the turn's detents in index (signed), the key's or encoder's name as data
+ * (op1emu's names: "c4", "synth", "enc1"). Queued here; the main loop feeds them to the OS as real ones. ---- */
+#define INPUT_REQUEST 6u
+static jim_input injected[32];
+static volatile uint32_t injected_head, injected_tail;
+
+static int vendor_out(uint8_t request, uint16_t value, uint16_t index, const uint8_t *data, unsigned length)
+{
+    if (request != INPUT_REQUEST) {
+        return jim_op1_ramrun_vendor_out(request, value, index, data, length); /* jimos run (E45) */
+    }
+    char name[16];
+    if (length == 0 || length >= sizeof name || value > 2u || injected_head - injected_tail >= 32u) {
+        return -1;
+    }
+    for (unsigned i = 0; i < length; i++) {
+        name[i] = (char)data[i];
+    }
+    name[length] = 0;
+    jim_input event = { JIM_INPUT_KEY_DOWN, 0, 0 };
+    if (value == 2u) {
+        const jim_encoder encoder = jim_encoder_from_name(name);
+        if (encoder >= JIM_ENCODER_COUNT) {
+            return -1;
+        }
+        event.kind = JIM_INPUT_TURN;
+        event.id = (uint8_t)encoder;
+        event.delta = (int8_t)(uint8_t)index;
+    } else {
+        const jim_key key = jim_key_from_name(name);
+        if (key == JIM_KEY_NONE) {
+            return -1;
+        }
+        event.kind = value == 0u ? JIM_INPUT_KEY_DOWN : JIM_INPUT_KEY_UP;
+        event.id = (uint8_t)key;
+    }
+    injected[injected_head & 31u] = event;
+    injected_head = injected_head + 1u;
+    return 0;
+}
+
 static void log_number(const char *what, uint32_t value, int hex);
 static void log_number(const char *what, uint32_t value, int hex)
 {
@@ -203,7 +245,7 @@ int main(void)
         jim_hal_log(JIM_LOG_INFO, "ramrun", line);
     }
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
-    jim_op1_usb_on_vendor_out(jim_op1_ramrun_vendor_out); /* images to run from RAM: jimos run (E45) */
+    jim_op1_usb_on_vendor_out(vendor_out); /* images to run from RAM (jimos run, E45), input events (jimos do, E61) */
     jim_op1_ramrun_set_script(panel.script);
     jim_op1_usb_start();
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
@@ -238,11 +280,15 @@ int main(void)
         spare %= 400000u;
         jim_hal_op1_set_time(now_ms);
         jim_keys_poll(now_ms, jim_os_input);
+        while (injected_tail != injected_head) { /* E61: events sent over USB, as real ones */
+            jim_os_input(&injected[injected_tail & 31u], now_ms);
+            injected_tail = injected_tail + 1u;
+        }
         jim_os_tick(now_ms);
         static uint32_t next_report = 10000;
         if (now_ms >= next_report) { /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
             next_report = now_ms + 10000;
-            char line[64], n[12];
+            char line[96], n[12];
             jim_str_copy(line, sizeof line, "rendered ");
             jim_decimal(n, (int32_t)jim_op1_audio_rendered());
             jim_str_append(line, sizeof line, n);
@@ -252,6 +298,15 @@ int main(void)
             jim_str_append(line, sizeof line, " peak ");
             jim_hex(n, jim_op1_audio_peak(), 8);
             jim_str_append(line, sizeof line, n);
+            uint32_t worst, mean;
+            jim_op1_audio_load(&worst, &mean);
+            jim_str_append(line, sizeof line, " cpu ");
+            jim_decimal(n, (int32_t)mean);
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, "/");
+            jim_decimal(n, (int32_t)worst);
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " permille");
             jim_str_append(line, sizeof line, " stat ");
             jim_hex(n, *(volatile uint16_t *)0xFFC00830u, 4);
             jim_str_append(line, sizeof line, n);

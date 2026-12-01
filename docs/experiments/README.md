@@ -3332,3 +3332,26 @@ I²C poll) could make a block late (E59).
   address points just past the ring, about to wrap. Read as the second
   half, every other render was of the half about to play: 484 of 968
   late. Fixed. Now 861 blocks in 10 s (86.1 a second), 0 late.
+
+## E61: Input over USB, the audio load, and 128-frame halves (2026-12-01)
+
+**Input injection** (SAFETY.md S5's developer commands).
+- Vendor request 6 carries one event: the action in value (0 key down,
+  1 key up, 2 encoder turn), the turn's detents in index, and the name as
+  data (op1emu's names, looked up with the core's own table).
+- `jimos-os` queues the event, and the main loop feeds it to the OS like a
+  real one.
+- On the Mac: `./jimos do "down c4; wait 300; up c4; tap e4; turn enc1 5"`.
+  An unknown name is refused, and the tool says so.
+- On the unit, a chord, three notes and encoder turns played: peak about 23%
+  of full scale, 0 late. On-device audio tests no longer need the owner's
+  hands.
+
+**The audio load.** The interrupt counts its own cycles. Every 10 s the log
+gives the mean and worst render, in thousandths of a half's time.
+- With 512-frame halves and a 4-note chord: 3.3% mean, 6.9% worst.
+- **With 128-frame halves** (2.9 ms each, about 6 ms of latency), under 20 s
+  of chords, runs and encoder turns that redraw the screen: **10.8% mean,
+  17% worst, 344 blocks a second, 0 late.** Rendering from the interrupt
+  (E60) makes the small buffer safe that E59 had to give up. The fixed cost
+  per block grows as blocks shrink, and the headroom is still wide.

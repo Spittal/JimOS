@@ -24,6 +24,11 @@ usage:
                                            Target device by default (USB); emu: op1emu's USB/IP port 3240.
                                            In the simulator the log is jimos-sim's stderr.
 
+  jimos do "CMDS" [--target device|emu] [--port N]
+                                           input events to a running jimos-os image over USB (E61; SAFETY.md
+                                           S5's developer commands): down NAME, up NAME, tap NAME [MS],
+                                           turn ENC N, wait MS (names as op1emu's: c4, f3#, synth, enc1)
+
 CMDS are simulator commands separated by ';', for example "press drum; turn enc1 5; down help".
 Each command builds what it needs first (cmake --build --preset host). Exit status: 0 ok, 1 a test or
 expectation failed, 2 bad usage or a build failure.
@@ -226,18 +231,63 @@ def run(args: list[str]) -> int:
     return 0
 
 
+INPUT_REQUEST = 6  # E61: value 0 down, 1 up, 2 turn; index the turn's detents; data the name
+
+
+def do(args: list[str]) -> int:
+    rest = [a for a in args if not a.startswith("--") and a not in (option(args, "--target", ""), option(args, "--port", ""))]
+    if len(rest) != 1:
+        sys.exit('jimos: do "down c4; wait 300; up c4; tap e4; turn enc1 5" [--target device|emu]')
+    target = option(args, "--target", "device")
+    if target == "device":
+        send = tool("op1_usb").Device().vendor_out
+    elif target == "emu":
+        usbip = tool("usbip_read")
+        dev = usbip.Device(usbip.attach(int(option(args, "--port", "3240")), 30.0))
+        send = lambda request, value, index, data: dev.control_out(request, value, index, data)  # noqa: E731
+    else:
+        sys.exit("jimos: do --target device|emu")
+
+    def event(action: int, name: str, detents: int = 0) -> None:
+        try:
+            send(INPUT_REQUEST, action, detents & 0xFF, name.encode("ascii"))
+        except OSError as error:
+            sys.exit(f"jimos: do: the device refused {name!r} ({error}): an unknown name, or an image before E61")
+
+    for command in (c.strip() for c in rest[0].split(";")):
+        words = command.split()
+        if not words:
+            continue
+        verb, operands = words[0], words[1:]
+        if verb in ("down", "up") and len(operands) == 1:
+            event(0 if verb == "down" else 1, operands[0])
+        elif verb == "tap" and len(operands) in (1, 2):
+            event(0, operands[0])
+            time.sleep(int(operands[1]) / 1000 if len(operands) == 2 else 0.08)
+            event(1, operands[0])
+        elif verb == "turn" and len(operands) == 2 and -128 <= int(operands[1]) <= 127:
+            event(2, operands[0], int(operands[1]))
+        elif verb == "wait" and len(operands) == 1:
+            time.sleep(int(operands[0]) / 1000)
+        else:
+            sys.exit(f"jimos: do: unknown command {command!r} (down, up, tap, turn, wait)")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
         print(__doc__)
         return 0 if len(argv) >= 2 else 2
     verb, args = argv[1], argv[2:]
-    if verb not in ("sim", "ui", "screenshot", "test", "log", "run"):
+    if verb not in ("sim", "ui", "screenshot", "test", "log", "run", "do"):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
     if verb == "log":
         return log(args)
     if verb == "run":
         return run(args)
+    if verb == "do":
+        return do(args)
     build()
     if verb == "sim":
         return subprocess.run([str(SIM)] + args).returncode
