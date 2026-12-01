@@ -3564,3 +3564,7 @@ shows it, dimmed, in its middle (`jim_ui_header_battery`, noted as
 **Result (unit, on USB).** Count 0xD63D, control 0xE0: about 94%. The
 screenshot over USB shows "94%" in the header. It updates at the next
 redraw, not by itself.
+
+**Release.** `SOUND4.OP1` (package sha256 9a09eed0…): SOUND3 plus E64–E67
+(screenshots over USB, the volume knob, the battery gauge and its estimate),
+gated after the full checks (`check.sh --device`).
