@@ -122,6 +122,8 @@ JIM_TWI_ALLOW(0x27, 0x0A, 0x20, "E44")
  * The sampling-rate register has three candidates because the OP-1's codec
  * clock is not known yet: the first hardware run measures it, outputs off. */
 JIM_TWI_ALLOW(0x1A, 0x1E, 0x00, "DS BF52xC Rev.A p20 R15 reset to defaults")
+JIM_TWI_ALLOW(0x1A, 0x00, 0x97, "DS BF52xC Rev.A p17 R0 left line in: muted, 0 dB (the reset value)")
+JIM_TWI_ALLOW(0x1A, 0x00, 0x96, "DS BF52xC Rev.A p17 R0 left line in: muted, one 1.5 dB step down (E49: do writes take?)")
 JIM_TWI_ALLOW(0x1A, 0x0C, 0x17, "DS BF52xC Rev.A p19 R6 chip, clocks, DAC on; outputs, ADC, mic, line in off")
 JIM_TWI_ALLOW(0x1A, 0x0C, 0x07, "DS BF52xC Rev.A p19 R6 as above with outputs on")
 JIM_TWI_ALLOW(0x1A, 0x08, 0x12, "DS BF52xC Rev.A p18 R4 DAC to outputs, bypass off, mic muted")
