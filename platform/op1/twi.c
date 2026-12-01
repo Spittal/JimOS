@@ -37,6 +37,7 @@
 #define DCNT_1 (1u << 6)
 #define DCNT_2 (2u << 6)
 #define MDIR 0x0004u
+#define RSTART 0x0020u /* TWI_MASTER_CTL: a repeated start, not a stop, when the count runs out (E66) */
 #define MCOMP 0x0010u
 #define MERR 0x0020u
 #define XMTSERV 0x0040u
@@ -165,10 +166,25 @@ jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsig
         refused++;
         return JIM_TWI_REFUSED;
     }
-    /* As TE-BOOT and INIT (E25): the register address written alone, then the bytes read; changes nothing. */
-    jim_twi_status result = transfer(device, DCNT_1 | MEN, reg);
-    if (result == JIM_TWI_OK) {
-        result = transfer(device, (uint16_t)((bytes << 6) | MDIR | MEN), -1);
+    jim_twi_status result;
+    if (device == 0x64u) {
+        /* E66: the battery gauge (LTC2941) starts again from register 0 after a stop, so its register address and
+         * the read are joined by a repeated start, as SMBus devices expect. Still only a read. */
+        result = transfer(device, DCNT_1 | RSTART | MEN, reg);
+        if (result == JIM_TWI_OK) {
+            TWI_INT_STAT = MCOMP;
+            __asm__ volatile("SSYNC;");
+            TWI_MASTER_CTL = (uint16_t)((bytes << 6) | MDIR | MEN); /* RSTART clear: a stop after these bytes */
+            __asm__ volatile("SSYNC;");
+            const uint16_t got = wait_for(MCOMP);
+            result = got == 0 ? JIM_TWI_TIMEOUT : got & MERR ? JIM_TWI_NACK : JIM_TWI_OK;
+        }
+    } else {
+        /* As TE-BOOT and INIT (E25): the register address written alone, then the bytes read; changes nothing. */
+        result = transfer(device, DCNT_1 | MEN, reg);
+        if (result == JIM_TWI_OK) {
+            result = transfer(device, (uint16_t)((bytes << 6) | MDIR | MEN), -1);
+        }
     }
     if (result != JIM_TWI_OK) {
         stop();

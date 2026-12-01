@@ -3497,3 +3497,42 @@ turned, it wrote no register at all, so its volume is a gain on the samples.
 32767. The owner: smooth, no clicks, the speaker and the headphones both
 follow it, and the loudness at the top is fine. Audio 0 late; no PPI
 underrun.
+
+## E66: The battery gauge (M3.10) (2026-12-01)
+
+**Evidence.** E52's captures show the stock firmware at 0x64 (an LTC2941
+coulomb counter, per op1hacks' board notes):
+- it reads control (register 1) and finds 0xE0 already there: the gauge runs
+  from the battery and keeps its setting;
+- it writes 0xE0 anyway;
+- it then reads registers 0–3 (status, control, the 16-bit count,
+  big-endian) every 8 s;
+- the counts were 0xD57C–0xD617, rising while charging.
+
+Opus's notes on the stock callback: on an overflow of the count it switches
+to a coarser prescaler (control 0xF0), rewrites the counter, and keeps a
+learned full mark ("battmax") in its own memory. So the count alone is not a
+percentage.
+
+**Change (reads only).** `gauge.c` reads status (1 byte), control (1 byte)
+and the count (2 bytes, register 2) every 8 s and logs them, with the change
+since the last read (charging or draining).
+
+The first run on the unit read status 0x80, then 0x80 for "control" and 0x80E0
+for "count": every read started at register 0. The LTC2941 starts again from
+register 0 after a stop, and the driver's reads (as TE-BOOT's, E25) write the
+register address, stop, then read. For 0x64 only, `twi.c` now joins the two
+with a repeated start (`TWI_MASTER_CTL` RSTART), as SMBus devices expect.
+Every other device's reads are unchanged.
+
+**Result (unit, RAM run from SOUND3, on USB).** Status 0x80, control 0xE0,
+count 0xD63D, steady over 16 s: in the stock firmware's range.
+
+**Open: a percentage.** It needs a reference: the count at full and how many
+counts a full charge holds. JimOS can't keep a learned mark across power-offs
+(it never writes NAND). The options, for the owner:
+- set the counter at a known point (a gauge write, which needs evidence and
+  approval);
+- work out the count's scale from the sense resistor and the 1,800 mAh
+  battery;
+- log a full charge and discharge to measure it.

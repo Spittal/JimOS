@@ -130,3 +130,8 @@ JIM_TWI_READ(0x4A, 0x01, 1, "E44")
 
 /* 0x54: the volume knob, an 8-bit ADC (ADC081C021 layout): the conversion result, as the stock firmware reads it. */
 JIM_TWI_READ(0x54, 0x00, 2, "E52")
+
+/* 0x64: the battery gauge, an LTC2941: status, control, the charge count (the stock firmware reads 0-3, E52). */
+JIM_TWI_READ(0x64, 0x00, 1, "E52") /* A: status */
+JIM_TWI_READ(0x64, 0x01, 1, "E52") /* B: control */
+JIM_TWI_READ(0x64, 0x02, 2, "E52 pair") /* C, D: the charge count, big-endian */

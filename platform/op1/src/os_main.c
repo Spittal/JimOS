@@ -11,6 +11,7 @@
 #include "hal_op1.h"
 #include "keys.h"
 #include "volume.h"
+#include "gauge.h"
 #include "jim/os.h"
 #include "jim/engines/sub.h"
 #include "jim/platform/op1_audio.h"
@@ -222,6 +223,7 @@ int main(void)
         if (codec_clocked) {
             jim_volume_poll(now_ms); /* the volume knob (E65) */
         }
+        jim_gauge_poll(now_ms); /* the battery gauge (E66) */
         while (injected_tail != injected_head) { /* E61: events sent over USB, as real ones */
             jim_os_input(&injected[injected_tail & 31u], now_ms);
             injected_tail = injected_tail + 1u;
