@@ -2866,3 +2866,51 @@ like per-regulator modes. What these bits do needs the LTC3576 data sheet,
 which this machine couldn't fetch (analog.com timed out); the owner is
 fetching it. No write to the power manager without it and the owner's
 approval.
+
+## E52: A bus tap in the stock firmware: one capture of everything (2026-12-01, built, not yet run)
+
+**Why.** Each question about what the stock firmware does to the hardware
+has so far cost a round trip: install Opus, read, reinstall JimOS. The owner
+asked for one capture that logs everything, kept as a file to search later.
+
+**The tool.** `jimos.bustap` 0.1.0, an Opus 2 plugin kept in
+`local/opus-bustap/` (built with the Opus kit and JimOS's toolchain; not in
+this repository, like `jimos.regs`). `decode.py` there turns its log into
+seconds and device names. What it records, in
+`mods/jimtap/tap.txt`:
+
+- **At plugin start:**
+  - about 110 configuration registers (clocks, pins, timers, SPORT0/1, DMA
+    1–4, interrupts, TWI);
+  - the stock drivers' shadows: the power manager (0x01DE4F70), the power
+    driver's variables (0x018B62A0), the expanders (0xFF907860), and the
+    codec's register 0 as read at start (0x01BA1600).
+- **From then on, every call of the stock I²C driver's two entry points.**
+  - The driver queues requests and an interrupt serves them.
+    `twi_write(dev, n, bytes, cb)` at 0x01A69024 and
+    `twi_read(dev, reg, n, cb(data or 0, ctx), ctx)` at 0x01A69238 (read
+    from the disassembly).
+  - Both entries are `jump` places with way-back stubs (the same 8 bytes at
+    each: LINK, push, SP adjust).
+  - Writes are logged with their bytes.
+  - For reads, the callback is wrapped, so the log holds the bytes each read
+    returned. The wrapper then calls the caller's own callback with the
+    caller's own context. A result identical to the last from the same
+    device and register is counted, not logged.
+  - Both hooks call the stock function as ordinary calls with their own
+    arguments. A tail call would write into the caller's argument slots
+    (checked in the disassembly).
+- **Every quarter second,** the registers and shadows again; changes are
+  logged.
+
+It never writes a hardware register. Its only write is the log, appended
+about once a second, kept within Opus's flash headroom and stopped at 8 MB.
+
+**What it can't see:**
+- the order of the writes before plugins load (only their results, through
+  the shadows);
+- hardware the session doesn't exercise;
+- register changes shorter than a quarter second.
+
+**Run:** to come, with a checklist that exercises each piece of hardware
+once.
