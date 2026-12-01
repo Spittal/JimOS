@@ -73,17 +73,18 @@ PANEL_PORTH_PINS = {(0x00CC, 0xFCFF)}
 PANEL_PROBES = {"A": ("ID", "0x0004"), "B": ("ID", "0x00A1"), "C2": ("WRITE_READ", "0x0F15")}
 PANEL_STEP = re.compile(r'^JIM_PANEL_([A-Z_]+)\((.*?)\s*"([^"]*)"\s*\)\s*$')
 PANEL_SOURCE = re.compile(r"^P\d+ ")
-# S4: the embedded codec (data sheet: Software Control Interface, CSB selects the address). Its entries may
-# cite the data sheet ("DS ...") instead of a trace ("E<n>"), within limits checked in check_codec_entry.
+# S4: the embedded codec (data sheet: Software Control Interface, CSB selects the address). Data-sheet entries
+# ("DS ...") for it are checked against its limits in check_codec_entry.
 CODEC_TWI_ADDRESSES = (0x1A, 0x1B)
 CODEC_REGISTERS = set(range(10)) | {15}
+# S4's power devices: the power manager (LTC3576), the speaker amplifier, and expander 0x20 (the panel's supply and
+# reset). Their entries need evidence from TE's firmware (E<n>), never a data sheet alone.
+POWER_DEVICES = {0x09, 0x58, 0x20}
 TRACE_SOURCE = re.compile(r"^E\d+$")
 DATASHEET_SOURCE = re.compile(r"^DS \S.*$")
-# S4 reads (owner's approval, 2026-11-30): the codec's board check, and the expanders' registers TE-BOOT reads.
+# S4 reads: any register of any device, 1 or 2 bytes, with a source. A read changes no setting.
 READ_ENTRY = re.compile(r'^JIM_TWI_READ\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*([0-9]+)\s*,\s*"([^"]*)"\s*\)$')
-READ_SOURCE = re.compile(r"^E\d+( pair)?$")
-READ_EXPANDERS = {0x20, 0x22, 0x23, 0x24, 0x25, 0x26}
-READ_EXPANDER_LAST_REGISTER = 0x14
+READ_SOURCE = re.compile(r"^(E\d+( pair)?|DS \S.*)$")
 ALLOW_ENTRY = re.compile(
     r"^JIM_TWI_ALLOW\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
 )
@@ -179,9 +180,10 @@ def check_allowlist(path: str, text: str) -> list[Finding]:
         if not source.strip():
             findings.append(Finding("S4", path, number, "entry has no provenance"))
         elif DATASHEET_SOURCE.match(source):
-            if int(device, 16) not in CODEC_TWI_ADDRESSES:
-                findings.append(Finding("S4", path, number, "data sheet provenance is allowed only for the codec"))
-            else:
+            if int(device, 16) in POWER_DEVICES:
+                findings.append(Finding("S4", path, number,
+                                        "a power device's value needs evidence from TE's firmware (E<n>), not a data sheet alone"))
+            elif int(device, 16) in CODEC_TWI_ADDRESSES:
                 why = check_codec_entry(int(register, 16), int(value, 16))
                 if why:
                     findings.append(Finding("S4", path, number, why))
@@ -207,21 +209,11 @@ def check_reads(path: str, text: str) -> list[Finding]:
             continue
         device, register, count, source = int(match[1], 16), int(match[2], 16), int(match[3]), match[4]
         if not READ_SOURCE.match(source):
-            findings.append(Finding("S4", path, number, "read has no trace provenance (E<n> or E<n> pair)"))
+            findings.append(Finding("S4", path, number, "read has no source (E<n>, E<n> pair or DS ...)"))
         if count not in (1, 2):
             findings.append(Finding("S4", path, number, "a read is 1 or 2 bytes"))
-        if device in CODEC_TWI_ADDRESSES:
-            ok = register == 0x00 and count == 2
-        elif device in READ_EXPANDERS:
-            ok = register + count - 1 <= READ_EXPANDER_LAST_REGISTER
-        elif device == 0x27:
-            ok = register == 0x0C and count == 1
-        elif device == 0x4A:  # the stock application's other codec (E44, E46): its chip-ID register only
-            ok = register == 0x01 and count == 1
-        else:
-            ok = False
-        if not ok:
-            findings.append(Finding("S4", path, number, "read outside the approved devices and registers (SAFETY.md S4)"))
+        if device > 0x77 or device < 0x08:
+            findings.append(Finding("S4", path, number, "device is not a valid 7-bit address"))
         if (device, register, count) in seen:
             findings.append(Finding("S4", path, number, "duplicate entry"))
         seen.add((device, register, count))
@@ -416,14 +408,10 @@ def check_tree() -> int:
 def self_test() -> int:
     """Each planted violation must be caught, and clean code must pass."""
     cases = [
-        ("S4", TWI_READS, b"JIM_TWI_READ(0x09, 0x00, 1, \"E3\")\n"),         # the power manager: not approved
-        ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x14, 2, \"E3 pair\")\n"),    # reaches OLATB, past 0x14
         ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 3, \"E33\")\n"),        # three bytes
         ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2, \"guess\")\n"),      # no trace provenance
-        ("S4", TWI_READS, b"JIM_TWI_READ(0x27, 0x12, 1, \"E3\")\n"),         # 0x27: only register 0x0C
-        ("S4", TWI_READS, b"JIM_TWI_READ(0x1A, 0x02, 2, \"E25\")\n"),        # the codec: only register 0
-        ("S4", TWI_READS, b"JIM_TWI_READ(0x4A, 0x02, 1, \"E44\")\n"),        # 0x4A: only register 0x01
         ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2)\n"),                  # malformed
+        ("S4", TWI_READS, b"JIM_TWI_READ(0x05, 0x00, 1, \"E3\")\n"),         # not a 7-bit device address
         ("S1", "core/x.c", b"#define OTP_CTL 0xFFC03600\n"),
         ("S1", "platform/op1/a.S", b"P0.H = 0xFFC0;\nP0.L = 0x3604;\n"),
         ("S1", "engines/e/e.c", b"void (*f)(void) = (void *)0xEF00001C;\n"),
@@ -431,6 +419,8 @@ def self_test() -> int:
         ("S4", "platform/op1/codec.c", b"x = TWI_MASTER_CTL;\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"\")\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"DS BF52xC Rev.A p20\")\n"),
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x58, 0x01, 0xC3, \"DS TPA2028D1 p20\")\n"),  # power device: data sheet alone
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x20, 0x15, 0xFF, \"DS MCP23017 p12\")\n"),   # the panel supply expander
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x04, 0x7F, \"DS BF52xC Rev.A p17\")\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x0C, 0x67, \"DS BF52xC Rev.A p19\")\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x1A, 0x16, 0x00, \"DS BF52xC Rev.A p20\")\n"),

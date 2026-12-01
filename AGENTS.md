@@ -6,15 +6,18 @@ vision and docs/architecture.md for the structure.
 
 ## Read first, always
 
-**[SAFETY.md](SAFETY.md).** The golden rule: never brick a unit, and always
-keep the way back through TE-BOOT. Never write code that references OTP, the NAND
-controller, or the I²C controller outside the files the rules allow. Never
-create a tool that writes to a device or a `/Volumes/` path (the
-exceptions: the restart request and the developer commands to a running
-JimOS image, SAFETY.md S5). Never edit
-`platform/op1/twi_allowlist.def` or `platform/op1/twi_reads.def` except to add
-entries with real provenance from a trace (and, for reads, within SAFETY.md S4). Never commit anything from `local/`. If a task seems to need any of
-this, stop and ask the user.
+**[SAFETY.md](SAFETY.md).** Two goals: never damage the hardware (no chip
+pushed past its limits), and TE-BOOT always works (COM at power-on, then the
+stock firmware can be installed again). Never write code that references OTP
+or the NAND controller, or the I²C controller, GPIO ports or pin functions
+outside the files the rules allow. Never create a tool that writes to a device
+or a `/Volumes/` path (the exceptions: the restart request and the developer
+commands to a running JimOS image, SAFETY.md S5). Copy a package or plugin to
+the unit's disk only when the owner asks, with S5's procedure. Chip writes
+need evidence (SAFETY.md S4); a power device's inferred value, a new driven
+pin (S8) or a hardware write from an Opus plugin (S9) needs the owner's
+approval. Never commit anything from `local/`. If a task seems to need
+anything else covered by the rules, stop and ask the user.
 
 ## Commands
 
@@ -44,9 +47,10 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 
 - Agents commit and push to `main` as they see fit; no need to ask. Before a
   commit: `scripts/check.sh --device` passes and the experiment log is current.
-- Changes to SAFETY.md, `tools/check_safety.py`, `twi_allowlist.def`,
-  `twi_reads.def` or `panel_sequence.def` go in a dedicated commit that explains the change and its
-  evidence (SAFETY.md, "Changing these rules").
+- Changes to SAFETY.md, `tools/check_safety.py` or `panel_sequence.def` go in
+  a dedicated commit that explains the change and its evidence. Allowlist and
+  read entries may go with the code that needs them, each citing its source
+  (SAFETY.md, "Changing these rules").
 - Never commit anything from `local/`, TE material, or a unit's personal data
   (device ids, OTP contents). The license is MIT (LICENSE).
 

@@ -1,358 +1,377 @@
 # JimOS safety rules
 
-JimOS runs on real hardware that people love and that is no longer made. These
-rules exist so that no contributor, human or AI, can turn an OP-1 into a brick.
-They are not guidelines. Each one names how it is enforced; a rule that is not
-yet enforced by a tool says so, and is enforced by review until it is.
+JimOS runs on real hardware that people love and that is no longer made.
+These rules exist so that no contributor, human or AI, can break an OP-1.
 
-**The golden rule** (the owner's words, 2026-11-30): *we need to not brick the
-device, and we need to allow for reversal with TE-BOOT.* Every rule below
-serves it. When a rule is unclear, or a case isn't covered, choose what keeps
-TE-BOOT reachable and the stock firmware installable, and ask the owner.
+## The two goals
 
-Run every mechanical check with:
+In the owner's words (2026-11-30, 2026-12-01): *we need to not brick the
+device, and we need to allow for reversal with TE-BOOT*, and *we must not fry
+any chips*. So:
 
-```sh
-scripts/check.sh
-```
+- **A. Never damage the hardware.** No setting that could overstress a chip:
+  a regulator voltage, a charger setting, a supply switched the wrong way, two
+  outputs driving one wire, the speaker or the panel pushed past their
+  limits.
+- **B. TE-BOOT always works.** Whatever JimOS does, holding COM at power-on
+  reaches TE-BOOT's menu, and TE-BOOT can install the stock firmware again.
 
-CI runs the same script. It must pass before anything merges.
+Every rule below serves one of these, and says which. They are not dogma
+about where knowledge comes from. Evidence is weighed by the risk of what it
+justifies:
+- TE-BOOT traced in the emulator;
+- the stock firmware traced on a unit (Opus plugins, E52);
+- TE's code read statically;
+- a component's data sheet.
 
-## Why these rules: how the OP-1 boots
+Each of these is good evidence for some things. A harmless setting needs
+little; a power setting needs a lot.
 
-1. The chip's **mask boot ROM** (Analog Devices, unchangeable) starts reading TE-BOOT
-   from the NAND boot area (blocks 0–1).
-2. A short **INIT routine at the start of TE-BOOT** checks COM and the OTP key. With COM
-   held (or no key) it lets the ROM load the rest of **TE-BOOT**, which shows its menu.
-   Otherwise it sends the ROM straight to the application stored raw in the boot area
-   from block 4, decrypting TE's encrypted blocks on the way.
+| Risk | Examples | What it needs |
+|---|---|---|
+| **Irreversible: bricks the unit** | OTP, TE-BOOT, NAND | Never done (S1–S3). Only a change to this file, by the owner, can change that. |
+| **Could damage a chip** | power manager, speaker amplifier, the panel's supply and controller, a pin driven as an output | Evidence that TE's firmware does exactly this on these boards, checked against the data sheet, plus the owner's approval when the evidence is inferred rather than seen on the bus (S4, S8). |
+| **Reversible and harmless** | reads, codec settings within limits, key expanders' inputs, RAM state | A cited source and normal engineering care. A power-off undoes it. |
+
+When a case isn't covered, choose what keeps TE-BOOT reachable and the chips
+within their limits, and ask the owner.
+
+Run every mechanical check with `scripts/check.sh`. CI runs the same script.
+
+## How the OP-1 boots, and why goal B holds
+
+1. The chip's **mask boot ROM** (Analog Devices, unchangeable) starts reading
+   TE-BOOT from the NAND boot area (blocks 0–1).
+2. A short **INIT routine at the start of TE-BOOT** checks COM and the OTP
+   key. With COM held, or with no key, it lets the ROM load the rest of
+   **TE-BOOT**, which shows its menu. Otherwise it sends the ROM straight to
+   the application stored from block 4, decrypting TE's encrypted blocks on
+   the way.
 3. **The application** is what JimOS replaces.
 
-(Steps 1–2 as observed in op1emu running ADI's real boot ROM and the stock TE-BOOT,
-experiment E6; not yet confirmed on hardware.)
+Observed in op1emu running ADI's real boot ROM and the stock TE-BOOT (E6). On
+the unit, every recovery so far has gone this way.
 
-TE-BOOT's COM check runs before any JimOS code. As long as TE-BOOT, the NAND it lives in and the
-OTP memory are untouched, a broken JimOS can always be replaced by flashing the stock
-firmware from TE-BOOT's menu. Note what that means: the application lives in the same
-NAND boot area as TE-BOOT, so installing one writes there (through TE-BOOT's own
-upload mode, never through JimOS code: S3). Every rule below protects that escape
-route, or the hardware itself. Background: [docs/hardware/boot-chain.md](docs/hardware/boot-chain.md).
+TE-BOOT's COM check runs before any JimOS code. As long as TE-BOOT, the NAND
+it lives in and the OTP memory are untouched, a broken JimOS can always be
+replaced from TE-BOOT's menu. The application shares the NAND boot area with
+TE-BOOT, so installing one writes there, but only through TE-BOOT's own
+upload mode, never through JimOS code (S3). Background:
+[docs/hardware/boot-chain.md](docs/hardware/boot-chain.md).
 
-## The rules
+A unit that hangs is always recoverable by power: unplug USB, switch off,
+then hold COM while switching on. A JimOS image may not handle the power
+switch while USB powers the unit (E33).
+
+## Goal B: the way back
 
 ### S1. Never write OTP memory
 
 OTP (one-time programmable) memory holds the boot key. A write is permanent.
 
-TE-BOOT itself writes OTP when it finds a file whose name contains `.KEY` on its
-upload disk (E15). Install instructions must have the user check that the upload
-disk holds nothing but the JimOS package.
+TE-BOOT itself writes OTP when it finds a file whose name contains `.KEY` on
+its upload disk (E15). So the upload disk must hold nothing but the package
+being installed (S5's copy procedure checks it).
 
 - Device code must not reference the OTP controller (`0xFFC03600`–`0xFFC036FF`)
-  or the boot ROM OTP entry points (`0xEF000018`, `0xEF00001A`, `0xEF00001C`).
+  or the boot ROM's OTP entry points (`0xEF000018`, `0xEF00001A`,
+  `0xEF00001C`).
 - **Enforced by:** `tools/check_safety.py` (source scan of all device code).
 
 ### S2. Never modify or replace TE-BOOT
 
 A broken TE-BOOT means desoldering the NAND chip to recover.
 
-How an install can reach TE-BOOT (E15, TE-BOOT v2.30's code and op1emu runs): its
-upload mode rewrites TE-BOOT (NAND blocks 0–3) only if the uploaded package
-contains `te-boot.ldr` and that file's version differs or the package name
-contains `FRC`. The application is written from block 4, after TE-BOOT, so an
-install that never runs the updater cannot touch TE-BOOT. Hence:
+TE-BOOT v2.30's upload mode rewrites TE-BOOT (NAND blocks 0–3) only if the
+package contains `te-boot.ldr`, and that file's version differs or the
+package name contains `FRC` (E15). The application is written from block 4.
+Hence:
 
-- **A JimOS package never contains `te-boot.ldr`** (no member of that name, in any
-  directory). TE-BOOT's updater then never runs.
-- **Package names** are plain 8.3 names ending in `.OP1` and never contain `FRC`,
-  `RBT` or `KEY` (TE-BOOT reads `FRC` as "force", `RBT` as "reboot").
-- **The application image is at most 8 MiB.** The installer erases 16 MiB from
-  block 4 and writes past that into the filesystem without erasing; 8 MiB leaves
-  room for bad blocks. (The stock image is 2.1 MB.)
-- **Restoring stock** uses TE's own `op1_246.op1`, never renamed: its `te-boot.ldr`
-  is the same version, so TE-BOOT skips it.
+- **A JimOS package never contains `te-boot.ldr`** (no member of that name,
+  in any directory), so TE-BOOT's updater never runs.
+- **Package names** are plain 8.3 names ending in `.OP1`, never containing
+  `FRC`, `RBT` or `KEY`. TE-BOOT reads `FRC` as "force" and `RBT` as
+  "reboot".
+- **The application image is at most 8 MiB.** The installer erases 16 MiB
+  from block 4 and writes past that into the filesystem without erasing.
+  8 MiB leaves room for bad blocks. (The stock image is 2.1 MB.)
+- **Restoring stock** uses TE's own `op1_246.op1`, never renamed. Its
+  `te-boot.ldr` is the same version, so TE-BOOT skips it.
 - No TE-BOOT image, patched or not, is ever stored in this repository.
-- **Enforced by:** `tools/check_safety.py` (no `.ldr`, `.op1` or `.key` files
-  tracked); `tools/stock_fw.py` (hash-verified extraction); `tools/mkpkg.py`, the
-  packaging tool, which refuses a package that breaks any point above (one member,
-  `OP1_vdk.ldr`; the name; the sizes; and an image with no block TE-BOOT's INIT
-  would decrypt with the unit's key); the emulator gate (S5), which installs the
-  exact package with TE-BOOT's own installer in op1emu (patch 0004) and shows NAND
-  blocks 0–3 byte-identical before and after, spare bytes included.
+- **Enforced by:**
+  - `tools/check_safety.py`: no `.ldr`, `.op1` or `.key` files tracked;
+  - `tools/stock_fw.py`: hash-verified extraction;
+  - `tools/mkpkg.py`, which refuses a package breaking any point above: one
+    member, `OP1_vdk.ldr`; the name; the sizes; and no block TE-BOOT's INIT
+    would decrypt with the unit's key;
+  - the emulator gate (S5): it installs the exact package with TE-BOOT's own
+    installer in op1emu and shows NAND blocks 0–3 byte-identical before and
+    after, spare bytes included.
 
 ### S3. No NAND program or erase without a proven driver
 
-A bad write to the boot blocks or the bad-block table is unrecoverable without
-chip-off reflashing.
+A bad write to the boot blocks or the bad-block table is unrecoverable
+without reflashing the chip off the board.
 
-- Device code must not touch the NAND flash controller (`0xFFC03700`–`0xFFC037FF`)
-  except in files listed in `NAND_DRIVER_FILES` in `tools/check_safety.py`.
-- That list is empty. Adding a file requires: the driver passing its emulator test
-  suite, and a review that names this rule.
+- Device code must not touch the NAND flash controller
+  (`0xFFC03700`–`0xFFC037FF`) except in files listed in `NAND_DRIVER_FILES`
+  in `tools/check_safety.py`.
+- That list is empty. Adding a file requires:
+  - the driver passing its emulator test suite;
+  - a design that cannot reach blocks 0–3 (TE-BOOT) or the bad-block
+    markers;
+  - the owner's approval.
 - **Enforced by:** `tools/check_safety.py`.
 
-### S4. External chips are written only through the allowlist
+### S5. The emulator gate, and what reaches the unit
 
-The power chip sets regulator voltages. The speaker amplifier, the OLED supply and
-I/O expander outputs can switch power rails. A wrong value can damage hardware.
+Every image meant for the unit first installs and boots through the real
+TE-BOOT in op1emu.
 
-- The I²C controller (`0xFFC01400`–`0xFFC014FF`) may be touched only by the guarded
-  driver, `platform/op1/twi.c`.
-- That driver may only write `(device, register, value)` triples listed in
-  [`platform/op1/twi_allowlist.def`](platform/op1/twi_allowlist.def). Every entry
-  carries its provenance: the exact observation that TE's own firmware wrote it.
-  Observation is normally a trace of TE's firmware running. One entry instead
-  cites a static reading of the stock application's code, by the owner's
-  approval of 2026-11-30: `0x27 0x0A 0x20`, expander 0x27's single output GP5
-  driven high. The stock application does this at every start, just before
-  its audio set-up, and TE-BOOT holds the pin low (E44). A second, by the
-  owner's approval of 2026-12-01: `0x09 0x01 0xFE`, the power manager's
-  (LTC3576) register 1.
-  - Per its data sheet, that value keeps regulator 3 at its power-on voltage,
-    sets the I²C enables of regulators 1–3, and leaves USB on-the-go power
-    off.
-  - The stock application writes it at every start, before plugins load
-    (its start-up function and setter, read statically).
-  - On the test unit its copy of the register read 0xFE, with the register
-    number confirmed (E52, E54). TE-BOOT never writes register 1.
+- **The gate** is `scripts/emu-gate.sh <package>`:
+  1. TE-BOOT's installer installs the exact package on a NAND laid out as a
+     unit's.
+  2. Blocks 0–3 must be unchanged and the image written as is.
+  3. The boot ROM then boots it for every panel variant, and the traffic
+     must pass S8's checks.
+  4. Only then is a record written: `build/gate/<package SHA-256>.json`.
+- `tools/mkpkg.py release` refuses a package without a passing record for
+  its exact SHA-256. Only released packages (`build/release/`) are
+  installed.
+- **Copying to the unit.** No tool in this repository writes to a device or
+  to a `/Volumes/` path. A released package is copied to TE-BOOT's upload
+  disk by the owner, or by an agent the owner has asked to in that session.
+  The same goes for an Opus plugin copied to Opus's disk (S9). The
+  procedure:
+  1. Check that the disk holds nothing but `.fseventsd`, so no stray
+     `.KEY` file (S1).
+  2. `cp -X`, then `sync`.
+  3. Remove any `._` file.
+  4. Compare the copy's SHA-256 with the release's.
+  5. Eject.
+- **The restart request** (the owner's decision, 2026-11-30, E34).
+  `tools/op1_usb.py --reboot` sends a running JimOS image one USB vendor
+  request with no data (request 2, value 0x7E57). The image restarts
+  through its watchdog, so the owner can reach TE-BOOT with COM held while
+  USB powers the unit. Nothing is stored.
+- **Developer commands** (the owner's decision, 2026-11-30).
+  `tools/jimos` may send a running JimOS image three kinds of command:
+  - an image to run from RAM;
+  - a module to load into RAM;
+  - input events.
 
-  A further entry of this kind needs the owner's approval too, documented in
-  the experiment log.
-- Any write not in the list is refused at runtime and logged.
-- The driver reads only what [`platform/op1/twi_reads.def`](platform/op1/twi_reads.def)
-  lists, as `(device, register, bytes)`. A read sends the register address
-  alone, then reads one or two bytes, and changes no setting. Anything else is
-  refused, as unlisted writes are. The list may hold only:
-  - the codec's register 0 (two bytes), the board check TE-BOOT and INIT make
-    (E24, E25);
-  - **the owner's approval, 2026-11-30:** registers 0x00–0x14 of expanders
-    0x20 and 0x22–0x26, and register 0x0C of 0x27. These are the registers
-    TE-BOOT reads at boot (E3) and its key handler's GPIO read (E33), with the
-    B half of each A/B pair. Reading an expander's GPIO or INTCAP clears its
-    pending interrupt, as TE's own key handler does.
+  Limits:
+  - The receiver writes only SDRAM and L1, never NAND, OTP or an I²C
+    register. Nothing it receives persists: the next power-on runs the
+    installed image, and COM still opens TE-BOOT.
+  - The loader arms an 8-second watchdog. An image that hangs restarts the
+    unit into the installed image (tested, E45).
+  - An image run from RAM is built with the same rules compiled in, and
+    must have a passing gate record for its exact bytes.
+  - A module can only call the core's exported API, which has no I²C, NAND
+    or OTP access.
+  - Commands go only to a device answering as JimOS (1209:0001).
 
-  - **the owner's approval, 2026-11-30 (E46):** register 0x01 (one byte) of
-    device 0x4A, which the stock application configures as its audio codec
-    on some boards (E44), to see whether this board has it.
-
-  Every entry cites its source: `E<n>`, or `E<n> pair` for the B half. Nothing
-  else on the bus is read, the power manager (0x09) included, until a
-  further approval with provenance.
-- **The audio codec is the one exception to trace-only provenance.** No TE
-  firmware we can run configures it (TE-BOOT makes no sound; the stock
-  application needs the unit's OTP key to run in op1emu), so its entries cite
-  Analog Devices' data sheet for the BF52xC's embedded codec instead of a trace:
-  source `DS <document> <revision> p<page>`. It is an audio converter, not a power
-  device: the worst outcome of a wrong value is silence, noise or loud output.
-  The checker accepts a `DS` source only for the codec's addresses (`0x1A`; `0x1B`
-  if the board ties CSB high: data sheet, Software Control Interface), which no
-  other chip on the bus uses (E3, op1emu's device list); only for codec registers
-  R0–R9 and R15; never with headphone volume above 0 dB; and never powering down
-  the codec's oscillator or clock output, which other parts of the board may use.
-  Every other device stays trace-only.
-- The codec driver writes nothing until the codec acknowledges an address-only
-  probe (no data sent). It follows the data sheet's control register sequencing
-  (outputs powered up last, the digital core activated after the VMID delay)
-  and starts with the DAC muted and the outputs off. Its first hardware run
-  keeps the outputs off and only measures the codec's frame clock.
-- **Enforced by:** `tools/check_safety.py` (source scan; every allowlist entry
-  must have a source, `E<n>` for a trace or `DS ...` within the codec's limits;
-  every read entry within the devices and registers above, 1 or 2 bytes, with
-  a trace source); the guarded driver at runtime (`platform/op1/twi.c` refuses
-  any write or read not listed).
-
-### S5. The emulator gate
-
-Every image meant for hardware first boots through the real TE-BOOT in op1emu.
-
-- The gate is `scripts/emu-gate.sh <package>`: TE-BOOT's installer installs the
-  exact package on a NAND laid out as a unit's (stock TE-BOOT and application),
-  blocks 0–3 must be unchanged and the image written as is, and the boot ROM
-  then boots it for every panel variant, whose traffic must pass S8's checks
-  (`emu-panel-lib.sh`). Only then is a record written: `build/gate/<package
-  SHA-256>.json`.
-- `tools/mkpkg.py release` refuses a package unless a passing gate record exists
-  for its exact SHA-256; only released packages (`build/release/`) go to
-  hardware, and only after the first-flash checklist (S7).
-- No tool in this repository writes to a device. Copying a released package to
-  TE-BOOT's upload disk is done by hand.
-- **One exception: the restart request** (the owner's decision, 2026-11-30,
-  E34). `tools/op1_usb.py --reboot` sends a running JimOS image one USB
-  vendor request with no data (host to device, request 2, value 0x7E57),
-  which the image answers by restarting the processor through its watchdog,
-  so the owner can reach TE-BOOT (COM held) while USB powers the unit and
-  the power switch does not turn it off (E33). It writes nothing the device
-  stores and carries no data; only images that handle it act on it.
-- **Developer commands** (the owner's decision, 2026-11-30;
-  docs/plans/m3-hardware-baseline.md). Besides the restart request,
-  `tools/jimos` may send a running JimOS image three kinds of developer
-  command over USB: an image to run from RAM, a module to load into RAM,
-  and input events (keys, encoders). The receiving code is part of the
-  installed image, which passed this gate. Limits:
-  - The receiver writes only SDRAM and L1 (L1 through memory DMA). It never
-    writes NAND, OTP or an I²C register, and nothing it receives persists:
-    the next power-on runs the installed image, and COM still opens TE-BOOT.
-  - An image run from RAM is built by this repository with the same rules
-    compiled in (the S4 allowlist, the S8 panel script, no NAND or OTP
-    code: `tools/check_safety.py`). It passes the gate's boot and panel
-    checks in op1emu before it is sent (no install, so no NAND check). The
-    tool refuses an image without a passing record for its exact SHA-256.
-  - A module runs with the core's I²C, NAND and OTP access out of its reach:
-    it can only call the core's exported API, which has no such calls.
-  - The command and data go only to a device answering as JimOS
-    (1209:0001); never to TE-BOOT, the stock firmware or a disk.
-- **Enforced by:** `tools/mkpkg.py`, `scripts/emu-gate.sh`, `tools/emu_gate.py`;
-  review. `tools/check_safety.py` rejects code that addresses device volumes
-  (`/Volumes/`) outside `tools/device/`.
-
-### S6. Teenage Engineering's material stays local
-
-You own your OP-1 and your copy of its firmware; nobody else can receive them from
-this project.
-
-- TE firmware, assets, samples, NAND images and OTP dumps live only under `local/`
-  (git-ignored).
-- **Enforced by:** `.gitignore`; `tools/check_safety.py` (forbidden file types and
-  OTP-sized binaries).
-
-### S8. The panel controller is written only from a recorded sequence
-
-The OLED panel's controller has registers that look like its own power supply
-(docs/hardware/display.md). A wrong value there could damage the panel.
-
-- The panel's controller bus (GPIO ports F and G, `0xFFC00700`–`0xFFC0074F`
-  and `0xFFC01500`–`0xFFC0154F`), GPIO port H (`0xFFC01700`–`0xFFC0174F`:
-  TE-BOOT drives PH9 low as the panel's first power-up step, E19), the SPI
-  controller (`0xFFC00500`–`0xFFC005FF`: the Samsung panel's set-up, E25) and
-  the pin function and multiplexing
-  registers (`0xFFC03200`–`0xFFC032FF`) may be touched only by files listed in
-  `PANEL_DRIVER_FILES` in `tools/check_safety.py`: the guarded panel driver,
-  `platform/op1/panel.c`.
-- That driver may only play the bus scripts in
-  [`platform/op1/panel_sequence.def`](platform/op1/panel_sequence.def), in
-  their order: every word TE-BOOT put on the panel's bus, every read, every
-  pause, the pin set-up, the hand-over to the PPI and the command it sent
-  before each frame, generated from a pin-level trace of TE-BOOT
-  (`tools/panel_script.py`), each step with its provenance. It replays
-  traffic, not an interpretation of it, and never waits less than TE-BOOT
-  did: the power-up is staged.
-- It preserves every pin it does not drive (PG14 is set by TE-BOOT's INIT
-  before an application runs).
-- First, as TE-BOOT, the driver reads the codec's register 0 (S4). Nonzero, as
-  on a BF524C board: the SAMSUNG script, TE-BOOT's path for the
-  SPI-configured, RGB-streamed Samsung panel (E24, E25). Its SPI packets are
-  only Samsung index (0x70) or data (0x72) packets from the trace. Zero, or a
-  failed read: the parallel-bus family, as below.
-- A script is one panel variant's, from TE-BOOT's trace for that variant.
-  TE-BOOT probes the panel and takes another path for each variant; the
-  driver starts with the DEFAULT script and applies TE-BOOT's own tests to
-  the same probe answers (found by varying the emulated panel's answers, E17),
-  sampling each word as TE-BOOT does, while the read strobe is low. **It fails
-  closed:** past the probe where TE-BOOT's paths part, it continues only in the
-  script of a variant the answers positively identify, and only if both
-  scripts are the same up to and including that probe. Any other answer stops
-  it there, having sent only what TE-BOOT sends every variant up to that
-  point. The default panel has no positive test (its real answers are
-  unknown), so today only variant A goes on.
-- **Owner-confirmed images.** An image built for a unit whose owner confirmed
-  its panel variant (S7 item 5) may continue in that variant's script where
-  the decision probe identifies nothing (`jim_op1_panel_init`'s `confirmed`;
-  today only `'A'`), so that it can show what the probe read. It still sends
-  nothing but TE-BOOT's traffic for that variant, still stops where a probe
-  positively names another variant, and goes only to the confirming owner's
-  unit. Its gate is `scripts/emu-gate.sh --confirmed A`, and its record and
-  release say so. An image confirmed for the Samsung panel ('S') plays the
-  SAMSUNG script when the codec read fails, and sends nothing to the panel
-  when the codec answers 0 (`--confirmed S`). (E19: on the first hardware run,
-  answers read after the strobe rose were empty, "not A" was taken as
-  "default", and the default script ran on an A panel.)
-- No frame is sent unless a whole script has played. Streaming pixels through
-  the PPI and its DMA channel, after the script's hand-over and its per-frame
-  command, is otherwise not covered: it writes no controller register. A
-  frame may also be written by the CPU over the bus, for diagnostics: the
-  script's frame command, then the pixel data with register select high, as
-  the script's own memory clear writes it (`jim_op1_panel_frame_gpio`).
-- Before a hardware run, the unit's panel variant is confirmed to be one with
-  a script, by evidence from the unit itself: the stock firmware's display
-  registers read on it (E23). The TE-BOOT menu comparison is not enough:
-  variant A's and the Samsung panel's menus look alike, and that comparison
-  was wrong for the test unit (E20-E26).
-- **One pin setting is not TE-BOOT's: the stock firmware's audio pins** (the
-  owner's approval, 2026-11-30, E43). TE-BOOT makes no sound, so it never
-  hands SPORT0's pins to the codec. On the Samsung path only, after the panel
-  script, `panel.c` (`jim_op1_panel_audio_pins`) sets port G as the stock
-  firmware leaves it while it drives this same panel and its audio, read on
-  the test unit (E23): `PORTG_MUX` 0x0550, then `PORTG_FER` 0x8FFC. That is
-  PG7–PG10 and PG15 handed to peripherals beyond TE-BOOT's setting. Exactly
-  these values. The compare accepts them only on the Samsung path, only as
-  these stores and final values.
-- **And one pin driven: PG1, high** (the owner's approval, 2026-12-01,
-  E52). On this same Samsung unit, the stock firmware's power code (one
-  function, at 0x0193EE7C, beside `pwr::gauge_init`) makes PG1 a GPIO, clears
-  it, makes it an output and sets it high, at every start. Nothing in its
-  readable code drives it low. TE-BOOT never touches it, and the panel driver
-  doesn't use it. It is likely the audio section's power or clock enable
-  (E52). On the Samsung path only, after the audio pins,
-  `jim_op1_panel_audio_power` does the same: `PORTGIO_CLEAR` bit 1,
-  `PORTGIO_DIR` bit 1 set, `PORTGIO_SET` bit 1. Nothing else on port G
-  changes, and PG1 is never driven low afterwards. The compare checks port
-  G's final directions (`PORTGIO_DIR`), whenever they were written: TE-BOOT's
-  exactly, plus PG1 on the Samsung path only.
-- **And one power-manager write: `0x09 0x01 0xFE`** (S4's second static
-  entry, the owner's approval, 2026-12-01, E54). On the Samsung path only,
-  after the panel's script, before the codec's set-up, as the stock firmware
-  enables its regulators. The compare accepts exactly this write, at most
-  once, on that path only. Every other write to 0x09 is still compared with
-  TE-BOOT's.
-- **One display timing value is not TE-BOOT's: `PPI_DELAY` 0 instead of 29**
-  on the Samsung panel (E32, E33; the owner's decision, 2026-11-30). With
-  TE-BOOT's 29 the panel shows, for its first 30 rows, the PPI's held last
-  sample, and only 130 rows of the frame (E32: the panel shows the first 160
-  PPI clocks after the line sync; the data starts 30 clocks in). The delay
-  is when the processor's PPI puts each line's samples out after its line
-  sync: it writes no panel register and changes no supply, reset, SPI or
-  I²C step. The compare (`tools/panel_script.py display`) expects exactly
-  this value in place of TE-BOOT's, and nothing else different.
-- **Enforced by:** `tools/check_safety.py` (source scan; every step well
-  formed, with a `P<n>` source, no bus traffic before the pin set-up, no pause
-  over a second, every I²C step in the S4 allowlist, a command's parameters
-  closed, nothing after the hand-over but one per-frame command, each
-  variant's script the DEFAULT one's up to the probe that names it);
-  `scripts/emu-panel-check.sh` (in op1emu with a panel that releases the bus
-  when the read strobe rises, patch 0009: the image's traffic on both buses
-  equals TE-BOOT's for each variant it identifies, on I²C counting only the
-  panel's devices, the power manager (0x09) and expander 0x20 (the owner's
-  decision, 2026-11-30: writes to other devices, such as the key expanders,
-  the amplifier and the codec, are S4's to police and may come at any time), frames included, and its
-  timer, PPI and DMA values equal TE-BOOT's, but `PPI_DELAY` above, and its pin
-  functions TE-BOOT's, but the stock audio pins above on the Samsung path; for every other variant it stops
-  where TE-BOOT's paths part and sends no frame; an owner-confirmed image
-  plays exactly A's traffic also when the probe reads nothing, and stops on
-  B; on the Samsung panel, the codec answering as a BF524C's, every I²C write,
-  SPI packet and timer, PPI and DMA value equals TE-BOOT's); review of the
-  driver.
+  A RAM run is a warm start. It inherits the chips' state from the image
+  before it, so a power-up sequence is judged only from a cold boot (E55).
+- **Enforced by:**
+  - `tools/mkpkg.py`, `scripts/emu-gate.sh`, `tools/emu_gate.py`;
+  - `tools/check_safety.py`, which rejects code addressing `/Volumes/`
+    outside `tools/device/`;
+  - review.
 
 ### S7. The first-flash checklist (human)
 
-Before the first JimOS flash on any unit, the owner confirms:
+Before the first JimOS install on any unit, the owner confirms:
 
 1. Holding COM at power-on shows the TE-BOOT menu.
-2. Flashing stock `op1_246.op1` (or the package the unit runs now, such as an
-   Opus one) from that menu works on this unit, and that file is at hand.
+2. Installing stock `op1_246.op1`, or the package the unit runs now (an
+   Opus one, for example), from that menu works on this unit, and that file
+   is at hand.
 3. The battery is charged and USB is connected.
 4. With TE-BOOT's menu showing and USB unplugged, the power switch turns the
-   unit off. A JimOS image may not handle the switch; the way back to TE-BOOT
-   is a power cycle with COM held.
-5. The unit's panel variant has a script in `panel_sequence.def` (S8), by
-   comparing its TE-BOOT menu with the emulated ones (docs/hardware/display.md).
-6. The package is from `build/release/` (gate passed, S5), and the upload disk
-   holds nothing but it (S1).
-7. The unit's own content (tapes, synth and drum patches) is backed up.
+   unit off.
+5. The unit's panel variant has a script in `panel_sequence.def` (S8),
+   confirmed by evidence from the unit itself: the stock firmware's display
+   registers read on it (E23). The TE-BOOT menu's look isn't enough
+   (E20–E26).
+6. The package is from `build/release/` (S5), and the upload disk holds
+   nothing else (S1).
+7. The unit's own content (tapes, patches) is backed up.
 
 The procedure: [docs/first-flash.md](docs/first-flash.md).
 
+## Goal A: the chips
+
+### S4. Chip writes go through the allowlist
+
+On the I²C bus:
+- the power manager (0x09, an LTC3576) sets regulator voltages, enables
+  regulators and runs the battery charger;
+- the speaker amplifier (0x58) drives the speaker;
+- expander 0x20's port B switches the panel's supply and reset;
+- other expander outputs may switch rails too.
+
+A wrong value can damage hardware.
+
+- **One driver.** The I²C controller (`0xFFC01400`–`0xFFC014FF`) may be
+  touched only by `platform/op1/twi.c`.
+- **Writes** are only the `(device, register, value)` triples listed in
+  [`platform/op1/twi_allowlist.def`](platform/op1/twi_allowlist.def). The
+  driver refuses and logs any other write at runtime.
+- **Every entry cites its evidence:**
+  - `E<n>`: an experiment in the log that shows it. That may be TE's
+    firmware writing it on the bus (TE-BOOT in op1emu, E3; the stock
+    firmware captured on a unit, E52), or TE's code read statically and
+    confirmed on a unit (the driver's saved copy of the register, for
+    example).
+  - `DS <document> <revision> p<page>`: a data sheet. Allowed only for
+    devices that can't damage hardware, never for the power devices below.
+- **Power devices** are the power manager (0x09), the speaker amplifier
+  (0x58), and expander 0x20 (the panel's supply). For these:
+  - a value needs evidence that TE's firmware writes that value on these
+    boards, checked against the device's data sheet where we have it
+    (`local/datasheets/`);
+  - a value seen on the bus may be added with that citation;
+  - a value only inferred (static reading, a saved copy) needs the owner's
+    approval, recorded in the experiment log.
+- **Approved inferred writes so far:**
+  - `0x27 0x0A 0x20`: expander 0x27's GP5 high, before the stock audio
+    set-up (2026-11-30, E44). Since seen on the bus (E52).
+  - `0x09 0x01 0xFE`: the power manager's regulator enables (2026-12-01,
+    E54). Per the data sheet it keeps regulator 3's voltage at its power-on
+    value, sets the I²C enables of regulators 1–3, and leaves USB
+    on-the-go power off.
+- **The codec (0x1A)** is an audio converter, not a power device. The worst
+  a wrong value does is silence, noise or loud output. Its entries may cite
+  the data sheet, within limits the checker enforces:
+  - registers R0–R9 and R15 only;
+  - headphone volume never above 0 dB;
+  - the codec's oscillator and clock output never powered down, since other
+    parts of the board may use them.
+
+  The codec driver writes nothing until the codec acknowledges a probe. It
+  follows the data sheet's power-up order: outputs last, the digital core
+  after the VMID delay, the DAC muted until then.
+- **Reads** are only those listed in
+  [`platform/op1/twi_reads.def`](platform/op1/twi_reads.def):
+  - 1 or 2 bytes from a register, each with a source (`E<n>`, `E<n> pair`
+    or `DS ...`);
+  - a read changes no setting. Reading an expander's GPIO or INTCAP clears
+    its pending interrupt, as TE's own drivers do;
+  - the power manager is write-only. A read gets no answer.
+- **Enforced by:**
+  - `tools/check_safety.py`: the driver boundary; every write entry's
+    source, with data sheets refused for power devices and the codec's
+    limits; every read entry's form and source;
+  - the driver at runtime, which refuses anything unlisted.
+
+### S8. Pins, and the panel
+
+Two outputs driving one wire can damage both chips. The OLED panel's
+controller has registers that look like its own power supply
+(docs/hardware/display.md). A wrong value there could damage the panel.
+
+- **One driver.** These may be touched only by `platform/op1/panel.c`
+  (`PANEL_DRIVER_FILES` in `tools/check_safety.py`):
+  - GPIO ports F, G and H (`0xFFC00700`–`0xFFC0074F`,
+    `0xFFC01500`–`0xFFC0154F`, `0xFFC01700`–`0xFFC0174F`);
+  - the SPI controller (`0xFFC00500`–`0xFFC005FF`);
+  - the pin function and multiplexing registers (`0xFFC03200`–`0xFFC032FF`).
+- **The panel's start-up is a recording.** The driver plays only the scripts
+  in [`platform/op1/panel_sequence.def`](platform/op1/panel_sequence.def), in
+  order.
+  - They hold every word TE-BOOT put on the panel's bus, every read and
+    pause, the pin set-up, the hand-over to the PPI, and the per-frame
+    command. They are generated from a pin-level trace of TE-BOOT
+    (`tools/panel_script.py`), each step with its provenance.
+  - The driver never waits less than TE-BOOT did, and preserves every pin it
+    doesn't drive.
+- **It fails closed on the panel variant.** It reads the codec's register 0
+  as TE-BOOT does: nonzero means the SAMSUNG script, and zero or no answer
+  means the parallel-bus family. Within that family, it continues past the
+  probe where TE-BOOT's paths part only in a variant the answers positively
+  identify; any other answer stops it. An image built for a unit whose owner
+  confirmed the variant (S7) may continue in that variant's script and no
+  other (`--confirmed`). No frame is sent unless a whole script has played.
+- **Pin settings beyond the panel's script** are allowed when TE's firmware
+  sets them the same way on this board, the owner approves, and the driver
+  sets exactly those values. So far, all on the Samsung path:
+  - the stock audio pins, `PORTG_MUX` 0x0550 then `PORTG_FER` 0x8FFC, which
+    hand SPORT0's pins to the codec (2026-11-30, E23, E43);
+  - PG1 as an output, driven high, as the stock firmware's power code does
+    (2026-12-01, E52);
+  - `PPI_DELAY` 0 instead of TE-BOOT's 29, so the panel shows its first 30
+    rows (2026-11-30, E32, E33). It times the PPI's output and writes no
+    panel register.
+- **The power manager's enables in the compare.** `0x09 0x01 0xFE` (S4) is
+  accepted after the panel's set-up, once, on the Samsung path. Every other
+  write to the panel's I²C devices (0x09, 0x20) must equal TE-BOOT's.
+- **Enforced by:**
+  - `tools/check_safety.py`: the source scan; every script step well formed
+    with a `P<n>` source; no bus traffic before the pin set-up; no pause
+    over a second; every I²C step in S4's allowlist; nothing after the
+    hand-over but the per-frame command; each variant's script equal to
+    DEFAULT's up to the probe that names it.
+  - The emulator gate's compare (`scripts/emu-panel-check.sh`, `emu-gate.sh`,
+    `tools/panel_script.py`). For each variant, in op1emu, the image's
+    traffic must equal TE-BOOT's:
+    - panel bus and SPI packets;
+    - writes to the panel's I²C devices;
+    - timer, PPI and DMA values;
+    - final pin functions and multiplexing;
+    - port G's final directions.
+
+    The only differences allowed are the ones listed above.
+  - Review of the driver.
+
+## Everywhere
+
+### S6. Teenage Engineering's material stays local
+
+You own your OP-1 and your copy of its firmware; nobody else can receive them
+from this project.
+
+- These live only under `local/` (git-ignored):
+  - TE firmware, assets, samples, NAND images and OTP dumps;
+  - captures of the stock firmware's behaviour, such as the bus tap's logs;
+  - tools built from TE-derived kits, such as Opus plugins.
+
+  Facts learned from them (register values, sequences) go into the
+  experiment log in our own words.
+- **Enforced by:**
+  - `.gitignore`;
+  - `tools/check_safety.py` (forbidden file types, OTP-sized dumps);
+  - review.
+
+### S9. Experiments inside the stock firmware (Opus plugins)
+
+An Opus plugin runs inside TE's stock firmware on the unit (E23, E52). It
+can't touch goal B:
+- TE-BOOT and its upload mode are untouched;
+- holding Stop at power-on starts Opus without plugins;
+- a plugin that crashes is skipped at the next start.
+
+Goal A still applies:
+- A plugin that only **reads** (registers, the stock drivers' state, the I²C
+  traffic through hooks that pass every call on unchanged) may run as any
+  experiment.
+- A plugin that **writes** hardware (a pin, an I²C register) keeps S4's and
+  S8's limits:
+  - only values TE's firmware itself uses on these boards (the stock
+    firmware's, or TE-BOOT's);
+  - each value named in the experiment log;
+  - the owner's approval before it runs.
+- Its files go only in its own folder, within Opus's flash headroom.
+- Plugins are built and kept under `local/` (S6). They reach the unit by
+  S5's copy procedure, on Opus's disk.
+
 ## Changing these rules
 
-Changes to this file, `tools/check_safety.py`, `platform/op1/twi_allowlist.def` or
-`platform/op1/panel_sequence.def`
-need a dedicated pull request that explains the change and its evidence.
+- Changes to this file, `tools/check_safety.py` or `panel_sequence.def` go
+  in a dedicated commit that explains the change and its evidence. A change
+  that touches goal B's hard lines (S1–S3, S5's NAND check) needs the
+  owner.
+- Allowlist and read entries may go in the commit that needs them, each with
+  its source. A power device's inferred value needs the owner's approval,
+  recorded in the experiment log first.

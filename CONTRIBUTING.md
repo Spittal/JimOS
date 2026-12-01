@@ -12,7 +12,8 @@ Thanks for helping build a future for the OP-1.
 1. Run `scripts/check.sh` before opening a pull request; `--device` too if you
    touched anything under `core/`, `engines/` or `platform/bfin-sim/`.
 2. One topic per pull request. Changes to SAFETY.md, `tools/check_safety.py` or
-   `platform/op1/twi_allowlist.def` go in their own pull request, with evidence.
+   `platform/op1/panel_sequence.def` go in their own pull request, with evidence.
+   Allowlist entries go with the code that needs them, each citing its source.
 3. If you change how something sounds, the golden test will fail. Listen to a
    render, update the hash, and explain the change in the commit message.
 4. If you claim something is faster, include before and after benchmark numbers.
