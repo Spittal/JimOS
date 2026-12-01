@@ -3207,3 +3207,24 @@ measured on the right channels.
 Unlike E43–E55, this is a real negative. Taken with E56 (the stock audio
 survives losing PG1, GP5 and the regulator enables), the difference lies
 in the codec's own set-up or on the processor's side of SPORT0.
+
+## E58: JimOS's codec set-up inside the stock firmware (2026-12-01, built)
+
+**Why.** Under JimOS no clock reaches SPORT0 (E57). Either the codec isn't
+producing one (its set-up) or it doesn't reach the port (the processor's
+side). Run only JimOS's codec half inside the stock firmware, whose
+processor side is known to work.
+
+**Tool.** `jimos.bustap` 0.3.0 (local; S9, the owner's approval,
+2026-12-01). 20 s after start it sends codec writes through the stock I²C
+driver, then checks whether the stock audio DMA (channels 1 and 2) still
+moves. Four variants, each starting with the codec's reset:
+1. JimOS's exact sequence: R6 0x017, R4 0x012, R5 0x008 (DAC muted), R7
+   0x04E, R8 0x022, then 200 ms, then R9 1.
+2. The same, then R6 0x000 (everything powered).
+3. JimOS's values in the stock order and timing (E52).
+4. The stock firmware's own sequence (E52), the control. It leaves the codec
+   as the stock firmware does at start, with the headphone volume muted until
+   the knob moves.
+
+Results go to `mods/jimtap/knock.txt`.
