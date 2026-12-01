@@ -2784,3 +2784,8 @@ asleep at 30 s. Every image built from now on blanks itself.
   as three notes. Peaks around −19 dBFS, as in the simulator; no clipping;
   the same release.
 - On the unit this is silent until the codec makes a clock (E43–E46).
+
+**For the next session.** `BASE3.OP1` (`6674703f…`) replaces `BASE2.OP1`.
+It has the 0x4A probe, the screen blanker, the 32-bit watchdog feed and the
+audio path, and is gated on every variant. Install it once; the rest goes by
+`./jimos run`.
