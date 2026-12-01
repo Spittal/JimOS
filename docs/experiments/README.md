@@ -52,6 +52,7 @@ Results that change a decision link to the ADR or plan they affected.
 | E45 | Run an image from RAM over USB | Works on the unit: `./jimos run` starts an image in 0.2 s, the screen and log carry over, and a hanging image is restarted into the installed base by the watchdog |
 | E46 | Is the stock firmware's other codec (0x4A) on this board? | Prepared: a read of its chip-ID register at start-up (approved). The stock firmware first raises expander 0x20 port B bit 4, which may power that chip: a write that needs approval (S4, S8) |
 | E47 | The screen blanker | After 30 s without input: black but for a moving dim dot; the first input wakes it. Simulator and op1emu |
+| E48 | The core plays an instrument | Keyboard notes and synth-mode encoders drive the sub engine through a lock-free queue; the simulator renders it on its virtual clock, writes WAVs and checks for sound |
 
 ## E1: op1emu on macOS (2026-11-28)
 
@@ -2737,3 +2738,30 @@ black, but for one dim 2x2 dot inside the safe area that moves every 2 s
 It's logged ("screen asleep", "screen awake") and recorded (`sleep`).
 `tests/ui/sleep.jss` covers it, with a golden; in op1emu the screen fell
 asleep at 30 s. Every image built from now on blanks itself.
+
+## E48: The core plays an instrument (2026-11-30, simulator first)
+
+**Built.**
+
+- `jim_os_set_engine` takes the platform's instrument and its state memory.
+  The core doesn't include engines (the layer rules), so modules will plug
+  in the same way.
+- **The keyboard plays it in every mode:** f3 is MIDI 53. Left and right
+  shift the octave from −2 to +2, and each held key remembers its note, so
+  an octave change mid-press still releases the right one.
+- **The encoders set its four parameters in synth mode,** and the core sends
+  the starting values once so the engine matches the screen.
+- **The platform pulls audio** with `jim_os_audio` (up to 512 frames a
+  call). Input reaches it through a lock-free single-producer,
+  single-consumer queue, ready for an audio interrupt.
+- **The simulator** renders on its virtual clock (44.1 frames a
+  millisecond, exactly), writes the session to a WAV file with `--wav`, and
+  checks it with `expect audio active` and `expect audio silent` (the peak
+  over the last 100 ms against −60 dBFS).
+
+**Result.**
+
+- `tests/ui/sound.jss` passes: silence, a held c4 sounding, silence after
+  the release, and an octave up.
+- `audio_stats.py` on its WAV: peaks around −19 dBFS, no clipping, the
+  release dying out over about 2 s.

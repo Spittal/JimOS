@@ -22,6 +22,7 @@
 
 #include <stdint.h>
 
+#include "jim/engine.h"
 #include "jim/gfx.h"
 #include "jim/input.h"
 
@@ -33,6 +34,19 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms);
 void jim_os_draw(const jim_canvas *target);
 void jim_os_input(const jim_input *event, uint32_t now_ms);
 void jim_os_tick(uint32_t now_ms);
+
+/*
+ * Sound (E48). The platform chooses the instrument and gives its state memory (state_size bytes, aligned as
+ * the engine says), before jim_os_start; the core plays it from the keyboard (f3 is MIDI 53; left and right
+ * shift by octaves) with the four encoders as its parameters in synth mode.
+ *
+ * The platform pulls audio: jim_os_audio renders `frames` (at most JIM_OS_AUDIO_MAX) stereo Q31 frames at
+ * 44.1 kHz. Input reaches it through a single-producer, single-consumer queue, so jim_os_audio may run in an
+ * interrupt while jim_os_input runs in the main loop.
+ */
+#define JIM_OS_AUDIO_MAX 512u
+void jim_os_set_engine(const jim_engine *engine, void *state, uint32_t state_size);
+void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
 
 /* Frames presented since start. */
 uint32_t jim_os_frames(void);

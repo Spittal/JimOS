@@ -7,6 +7,7 @@
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "jim/ui.h"
+#include "audio.h"
 #include "safe_finder.h"
 
 enum { MODE_SYNTH, MODE_DRUM, MODE_MULTITRACK, MODE_MASTER, MODE_COUNT };
@@ -19,6 +20,7 @@ static const char *const mode_names[MODE_COUNT] = { "synth", "drum", "multitrack
  * without input the screen goes black but for one dim dot that moves every DOT_MS; the first input wakes it and
  * does nothing else. */
 #define SLEEP_MS 30000u
+static void send_param(int e);
 #define DOT_MS 2000u
 
 static struct {
@@ -29,6 +31,8 @@ static struct {
     int shift;  /* the shift key is held */
     int finder; /* the safe-area finder is open (shift + help, E42) */
     char status[JIM_UI_VALUE_MAX];
+    int octave;                /* -2..2: left and right */
+    uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
     uint32_t last_input; /* ms */
     int asleep;
     uint32_t next_dot;   /* ms */
@@ -89,6 +93,13 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
             os.values[m][e] = VALUE_MAX / 2;
         }
     }
+    os.octave = 0;
+    for (int k = 0; k < 24; k++) {
+        os.held[k] = 0;
+    }
+    for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
+        send_param(e); /* the engine starts where the screen does */
+    }
     os.last_input = now_ms;
     os.asleep = 0;
     os.seed = 12345u;
@@ -99,6 +110,30 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     jim_str_copy(os.status, JIM_UI_VALUE_MAX, "ready");
     jim_hal_log(JIM_LOG_INFO, "os", "JimOS " JIM_OS_VERSION " started");
     present();
+}
+
+/* The keyboard: f3 (the lowest key) is MIDI 53. */
+#define LOWEST_NOTE 53
+
+static void send_param(int e)
+{
+    const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)e, (q15)(os.values[MODE_SYNTH][e] * Q15_MAX / VALUE_MAX) };
+    jim_audio_send(&ev);
+}
+
+static void play(jim_key key, int down)
+{
+    const int k = key - JIM_KEY_NOTE_0;
+    if (down) {
+        const int note = LOWEST_NOTE + k + 12 * os.octave;
+        os.held[k] = (uint8_t)note;
+        const jim_event ev = { 0, JIM_EVENT_NOTE_ON, (uint8_t)note, 100, 0, 0 };
+        jim_audio_send(&ev);
+    } else if (os.held[k]) {
+        const jim_event ev = { 0, JIM_EVENT_NOTE_OFF, os.held[k], 0, 0, 0 };
+        jim_audio_send(&ev);
+        os.held[k] = 0;
+    }
 }
 
 void jim_os_input(const jim_input *event, uint32_t now_ms)
@@ -121,6 +156,9 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         int *value = &os.values[os.mode][event->id];
         *value += event->delta;
         *value = *value < 0 ? 0 : *value > VALUE_MAX ? VALUE_MAX : *value;
+        if (os.mode == MODE_SYNTH) {
+            send_param(event->id); /* the synth's four parameters (E48) */
+        }
         char number[12];
         jim_decimal(number, *value);
         jim_str_copy(os.status, JIM_UI_VALUE_MAX, jim_encoder_name((jim_encoder)event->id));
@@ -138,7 +176,16 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_copy(os.status, JIM_UI_VALUE_MAX, name);
     jim_str_append(os.status, JIM_UI_VALUE_MAX, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
-    if (key == JIM_KEY_SHIFT) {
+    if (key >= JIM_KEY_NOTE_0 && key <= JIM_KEY_NOTE_LAST) {
+        play(key, down); /* the keyboard plays in every mode, as on the OP-1 */
+    } else if (down && (key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT)) {
+        os.octave += key == JIM_KEY_RIGHT ? 1 : -1;
+        os.octave = os.octave < -2 ? -2 : os.octave > 2 ? 2 : os.octave;
+        char n[12];
+        jim_decimal(n, os.octave);
+        jim_str_copy(os.status, JIM_UI_VALUE_MAX, "octave ");
+        jim_str_append(os.status, JIM_UI_VALUE_MAX, n);
+    } else if (key == JIM_KEY_SHIFT) {
         os.shift = down;
     } else if (key == JIM_KEY_HELP && down && (os.shift || os.finder)) {
         /* shift + help: the safe-area finder (E42); help (with or without shift) closes it, applying its rect */

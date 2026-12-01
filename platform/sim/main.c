@@ -4,7 +4,7 @@
  * jim/hal.h. A session is a script of commands, from a file or stdin, one per
  * line; it runs in milliseconds and gives the same pixels every time.
  *
- * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] [--update-goldens]
+ * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] [--wav PATH] [--update-goldens]
  *        (no --script: commands from stdin, so a person or an agent can type them)
  *
  * Commands ('#' starts a comment):
@@ -21,6 +21,10 @@
  *                            goes to PATH with .actual.png, and the differing pixels are counted.
  *   expect log TEXT          some log line so far contains TEXT
  *   expect visible           every widget on screen lies inside the safe area (none under the bezel)
+ *   expect audio active      the sound's peak over the last 100 ms is above -60 dBFS ("silent": below it)
+ *
+ * Sound (E48): the core plays the sub engine, rendered on the virtual clock (44.1 frames a ms); --wav writes
+ * the whole session as a 16-bit stereo WAV.
  *
  * The safe area (jim/ui.h) is the Samsung panel's by default: 320 x 160 minus the right 3 columns and the bottom
  * 13 rows, which its bezel covers (measured with the safe-area finder, E42). --safe sets another; --size alone makes it the whole screen.
@@ -33,6 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "jim/engines/sub.h"
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "jim/ui.h"
@@ -48,6 +53,13 @@ static jim_rect safe = { 0, 0, 317, 147 }; /* the Samsung panel's, measured (E42
 static jim_canvas shown; /* what jim_hal_present last showed */
 static jim_rgb565 shown_pixels[MAX_W * MAX_H];
 static uint32_t now_ms;
+static uint64_t audio_frames; /* rendered since start */
+static FILE *wav;
+static uint32_t wav_frames;
+#define PEAK_WINDOW 4410u
+static int32_t recent[PEAK_WINDOW]; /* |sample| peaks of the last 100 ms, a ring */
+static uint32_t recent_at;
+static uint64_t sub_state[4096 / 8];
 static int json;
 static char *log_lines[LOG_KEEP];
 static int log_count;
@@ -126,12 +138,48 @@ static void bad_command(const char *fmt, const char *a)
     exit(2);
 }
 
+static void wav_header(FILE *f, uint32_t frames)
+{
+    const uint32_t data = frames * 4u;
+    const uint8_t h[44] = { 'R', 'I', 'F', 'F', (uint8_t)(data + 36), (uint8_t)((data + 36) >> 8),
+                            (uint8_t)((data + 36) >> 16), (uint8_t)((data + 36) >> 24), 'W', 'A', 'V', 'E', 'f', 'm',
+                            't', ' ', 16, 0, 0, 0, 1, 0, 2, 0, 0x44, 0xAC, 0, 0, 0x10, 0xB1, 2, 0, 4, 0, 16, 0, 'd',
+                            'a', 't', 'a', (uint8_t)data, (uint8_t)(data >> 8), (uint8_t)(data >> 16),
+                            (uint8_t)(data >> 24) };
+    fseek(f, 0, SEEK_SET);
+    fwrite(h, 1, sizeof h, f);
+    fseek(f, 0, SEEK_END);
+}
+
+/* Renders the sound up to now_ms: frames due = now * 44.1, exactly. */
+static void render_audio(void)
+{
+    const uint64_t due = (uint64_t)now_ms * 441u / 10u;
+    static q31 left[JIM_OS_AUDIO_MAX], right[JIM_OS_AUDIO_MAX];
+    while (audio_frames < due) {
+        const uint32_t n = due - audio_frames < JIM_OS_AUDIO_MAX ? (uint32_t)(due - audio_frames) : JIM_OS_AUDIO_MAX;
+        jim_os_audio(left, right, n);
+        for (uint32_t i = 0; i < n; i++) {
+            const int32_t l = left[i] >> 16, r = right[i] >> 16;
+            const int32_t peak = (l < 0 ? -l : l) > (r < 0 ? -r : r) ? (l < 0 ? -l : l) : (r < 0 ? -r : r);
+            recent[recent_at++ % PEAK_WINDOW] = peak;
+            if (wav) {
+                const uint8_t s[4] = { (uint8_t)l, (uint8_t)(l >> 8), (uint8_t)r, (uint8_t)(r >> 8) };
+                fwrite(s, 1, 4, wav);
+                wav_frames++;
+            }
+        }
+        audio_frames += n;
+    }
+}
+
 static void advance(uint32_t ms)
 {
     const uint32_t end = now_ms + ms;
     while (now_ms < end) {
         uint32_t step = end - now_ms < FRAME_MS ? end - now_ms : FRAME_MS;
         now_ms += step;
+        render_audio();
         jim_os_tick(now_ms);
     }
 }
@@ -386,6 +434,17 @@ static void run_line(char *line)
                     fail("ui item '%s' is partly under the bezel: %s", item->name, where);
                 }
             }
+        } else if (!strcmp(a, "audio") && rest && (!strcmp(rest, "active") || !strcmp(rest, "silent"))) {
+            int32_t peak = 0;
+            for (uint32_t i = 0; i < PEAK_WINDOW; i++) {
+                peak = recent[i] > peak ? recent[i] : peak;
+            }
+            const int active = peak > 33; /* -60 dBFS of 16 bits */
+            if (active != !strcmp(rest, "active")) {
+                char detail[64];
+                snprintf(detail, sizeof detail, "peak %d of 32767 over the last 100 ms", peak);
+                fail("audio is not %s: %s", rest, detail);
+            }
         } else if (!strcmp(a, "log") && rest) {
             int found = 0;
             for (int i = 0; i < log_count && !found; i++) {
@@ -413,6 +472,13 @@ int main(int argc, char **argv)
             script = argv[++i];
         } else if (!strcmp(argv[i], "--json")) {
             json = 1;
+        } else if (!strcmp(argv[i], "--wav") && i + 1 < argc) {
+            wav = fopen(argv[++i], "wb");
+            if (!wav) {
+                fprintf(stderr, "%s: %s\n", argv[i], strerror(errno));
+                return 2;
+            }
+            wav_header(wav, 0);
         } else if (!strcmp(argv[i], "--update-goldens")) {
             update_goldens = 1;
         } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
@@ -448,6 +514,7 @@ int main(int argc, char **argv)
             memcpy(script_dir, script, (size_t)(slash - script + 1));
         }
     }
+    jim_os_set_engine(&jim_engine_sub, sub_state, sizeof sub_state);
     jim_os_start(screen_w, screen_h, safe, now_ms);
     char line[1024];
     while (fgets(line, sizeof line, in)) {
@@ -456,6 +523,10 @@ int main(int argc, char **argv)
     }
     if (in != stdin) {
         fclose(in);
+    }
+    if (wav) {
+        wav_header(wav, wav_frames);
+        fclose(wav);
     }
     if (failures) {
         fprintf(stdout, "%s: %d expectation%s failed\n", script_name, failures, failures == 1 ? "" : "s");
