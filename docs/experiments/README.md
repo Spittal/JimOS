@@ -3375,3 +3375,9 @@ peak 18%, 0 late.
 the full checks. To check on the unit with a cold boot: start-up's drop to
 IVG15 from the boot ROM's reset context. op1emu boots it that way
 (`IPEND` 0x8000), but the unit has only run it from RAM so far.
+
+**On the unit** (`SOUND2.OP1` installed, cold boot, 2026-12-01): start-up's
+drop to IVG15 works from the boot ROM's reset context. The codec clocked
+(4,410 words in 50 ms), and the outputs and amplifier came on. A chord sent
+with `jimos do` rendered at peak 21%, 0 late, 2.0% mean audio load (5.4%
+worst). SOUND2 is the unit's installed image.
