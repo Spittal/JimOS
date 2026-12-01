@@ -3435,3 +3435,10 @@ stays, so playing after it showed nothing either way.
 loader fix and the core's state in L1; keys polled. To check on the unit
 from a cold boot: does the picture stay put while keys are played hard, and
 do RAM runs from it now load without a shift?
+
+**On the unit** (`SOUND3.OP1` installed, cold boot, 2026-12-01): the owner
+played keys and encoders (70 events). `PPI_STATUS` stayed 0x0800 (FT_ERR, the
+baseline) with no UNDR, the picture didn't move, and audio had 0 late. Then a
+RAM run of the same image from SOUND3, its loader copying by memory DMA,
+started with 0x0800 too: no underrun at load. SOUND3 is the unit's installed
+image.
