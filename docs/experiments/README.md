@@ -3370,3 +3370,8 @@ clocks, as before. PG1 and the power manager's enables stay, because the
 stock firmware does them. They were never shown necessary, but they're
 approved and harmless. Start-up is more than 2 s shorter. Audio after it:
 peak 18%, 0 late.
+
+**Release.** `SOUND2.OP1` (package sha256 6bebae91…): E59–E62, gated after
+the full checks. To check on the unit with a cold boot: start-up's drop to
+IVG15 from the boot ROM's reset context. op1emu boots it that way
+(`IPEND` 0x8000), but the unit has only run it from RAM so far.
