@@ -16,6 +16,13 @@
  * the ring overwrote those bytes, and earlier than asked when the device
  * restarted with a new log (the host's position is ahead of the log's end):
  * then it starts at the oldest byte kept.
+ *
+ * Request 7 (M3.5, E64): the screen as shown, for `jimos screenshot --target device`. The position is value |
+ * index << 16. 0xFFFFFFFF: the screen's width and height (two 16-bit words, little endian). Otherwise the byte
+ * offset into the screen column by column (column x, then its rows top to bottom, RGB565 little endian): the reply
+ * is up to 64 bytes from there, never past the column's end. A column is one stored line of the panel's rotated
+ * frame, so each reply reads contiguous SDRAM, 16 words: no run of scattered reads to starve the video (E40). The
+ * frame is read while it may be redrawn: a shot taken while the screen changes can mix two frames.
  */
 #include "hal_op1.h"
 
@@ -116,6 +123,49 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text)
     log_put(": ");
     log_put(text);
     log_put("\n");
+}
+
+int jim_hal_op1_screen_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max)
+{
+    const uint32_t at = (uint32_t)value | (uint32_t)index << 16;
+    const int w = panel_screen.width, h = panel_screen.height;
+    if (!panel_frame || w <= 0 || h <= 0 || max < 4u) {
+        return -1;
+    }
+    if (at == 0xFFFFFFFFu) {
+        out[0] = (uint8_t)w;
+        out[1] = (uint8_t)(w >> 8);
+        out[2] = (uint8_t)h;
+        out[3] = (uint8_t)(h >> 8);
+        return 4;
+    }
+    const uint32_t column_bytes = (uint32_t)h * 2u;
+    if (at % 4u != 0u || at >= (uint32_t)w * column_bytes) {
+        return -1;
+    }
+    const int x = (int)(at / column_bytes);
+    const uint32_t in_column = at % column_bytes;
+    uint32_t n = column_bytes - in_column;
+    if (n > (max & ~3u)) {
+        n = max & ~3u;
+    }
+    int line = panel_screen.first - x;
+    if (line < 0) {
+        line += panel_screen.lines;
+    }
+    const volatile uint32_t *from =
+        (const volatile uint32_t *)(panel_frame + line * panel_screen.stride + (int)(in_column / 2u));
+    if ((uint32_t)from % 4u != 0u) {
+        return -1; /* every stored line starts 4-byte aligned (an even stride); a frame that broke it says so */
+    }
+    for (uint32_t i = 0; i < n / 4u; i++) {
+        const uint32_t word = from[i];
+        out[4u * i] = (uint8_t)word;
+        out[4u * i + 1u] = (uint8_t)(word >> 8);
+        out[4u * i + 2u] = (uint8_t)(word >> 16);
+        out[4u * i + 3u] = (uint8_t)(word >> 24);
+    }
+    return (int)n;
 }
 
 int jim_hal_op1_log_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max)

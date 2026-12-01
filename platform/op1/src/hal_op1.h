@@ -14,5 +14,7 @@ void jim_hal_op1_set_time(uint32_t ms);
 /* Vendor request 3, the log (hal_op1.c's comment): the reply into `out`, or -1. */
 #define JIM_OP1_USB_LOG_REQUEST 3u
 int jim_hal_op1_log_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max);
+/* Vendor request 7, the screen (hal_op1.c's comment, E64): the reply into `out`, or -1. */
+int jim_hal_op1_screen_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max);
 
 #endif

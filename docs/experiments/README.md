@@ -3442,3 +3442,25 @@ baseline) with no UNDR, the picture didn't move, and audio had 0 late. Then a
 RAM run of the same image from SOUND3, its loader copying by memory DMA,
 started with 0x0800 too: no underrun at load. SOUND3 is the unit's installed
 image.
+
+## E64: Screenshots over USB (M3.5) (2026-12-01)
+
+**Change.** Vendor request 7 (device to host; reads only) returns what the
+running image shows: `jimos screenshot OUT.png --target device` (or
+`--target emu`, op1emu's USB/IP port).
+
+- Position 0xFFFFFFFF gives the screen's width and height. Any other position
+  is a byte offset into the screen, column by column.
+- Each reply is up to 64 bytes and never runs past a column's end.
+- A column is one stored line of the panel's rotated frame, so a reply is 16
+  contiguous 32-bit reads of SDRAM. That is E40's lesson: no run of scattered
+  core reads beside the video. The host undoes the rotation and writes the
+  PNG (no new dependency).
+- The frame is read while it may be redrawn, so a shot taken while the screen
+  changes can mix two frames.
+
+**Result.** op1emu: the home screen, the right way up and in the right
+colours, in 0.1 s. Unit (RAM run from SOUND3): 320x160 in 0.3 s (1,601
+requests). `PPI_STATUS` stayed 0x0800 through three shots, so reading the
+frame didn't disturb the video. After `jimos do "turn enc1 10; turn enc3
+-8"` the shot showed 60 and 42 and the status line "ENC3 42": live state.

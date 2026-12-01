@@ -25,8 +25,13 @@
 /* In .persist (op1.ld, E45): the same address in every image, so the panel keeps streaming it across a RAM run. */
 static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".persist.1frame"), aligned(32)));
 
+#define SCREEN_REQUEST 7u
+
 static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *out, unsigned max)
 {
+    if (request == SCREEN_REQUEST) {
+        return jim_hal_op1_screen_reply(value, index, out, max); /* jimos screenshot --target device (E64) */
+    }
     return request == JIM_OP1_USB_LOG_REQUEST ? jim_hal_op1_log_reply(value, index, out, max) : -1;
 }
 

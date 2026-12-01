@@ -10,6 +10,9 @@ usage:
   jimos screenshot OUT.png [--bezel] [--do "CMDS"]
                                            the screen as a PNG, after the commands; --bezel dims what the
                                            unit's bezel hides (outside the safe area)
+  jimos screenshot OUT.png --target device|emu [--port N]
+                                           what a running jimos-os image shows (E64, vendor request 7; reads
+                                           only), about 1,600 requests
   jimos test [--update-goldens] [NAME...]  the simulator sessions in tests/ui (all, or the NAMEd ones)
   jimos run IMAGE.ldr [--target device|emu] [--port N]
                                            run an image from RAM on a unit running jimos-os (E45; SAFETY.md
@@ -180,6 +183,57 @@ def log(args: list[str]) -> int:
         sys.exit(f"jimos: log: {e}")
 
 
+SCREEN_REQUEST, SCREEN_SIZE = 7, 0xFFFFFFFF  # E64: hal_op1.c's comment
+
+
+def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
+    """An 8-bit RGB PNG, unfiltered."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+    rows = b"".join(b"\0" + rgb[y * width * 3:(y + 1) * width * 3] for y in range(height))
+    ihdr = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes((8, 2, 0, 0, 0))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(rows, 9))
+                     + chunk(b"IEND", b""))
+
+
+def screenshot_target(out: str, target: str, port: int) -> int:
+    """The screen of a running jimos-os image (device or op1emu), column by column, as a PNG."""
+    if target == "device":
+        dev = tool("op1_usb").Device()
+        read = lambda at: dev.vendor_in(SCREEN_REQUEST, 64, at & 0xFFFF, at >> 16)  # noqa: E731
+    elif target == "emu":
+        usbip = tool("usbip_read")
+        dev = usbip.Device(usbip.attach(port, 30.0))
+        read = lambda at: dev.control_in(0xC0, SCREEN_REQUEST, at & 0xFFFF, at >> 16, 64)  # noqa: E731
+    else:
+        sys.exit("jimos: screenshot --target device|emu")
+    started = time.monotonic()
+    try:
+        size = read(SCREEN_SIZE)
+    except OSError as e:
+        sys.exit(f"jimos: screenshot: {e} (is the image jimos-os, E64 or later?)")
+    if len(size) != 4:
+        sys.exit(f"jimos: screenshot: odd size reply {size.hex()}")
+    width, height = int.from_bytes(size[:2], "little"), int.from_bytes(size[2:], "little")
+    total, data = width * height * 2, bytearray()
+    while len(data) < total:
+        part = read(len(data))
+        if not part:
+            sys.exit(f"jimos: screenshot: empty reply at {len(data)}")
+        data += part
+    rgb = bytearray(width * height * 3)
+    for x in range(width):
+        for y in range(height):
+            at = (x * height + y) * 2
+            v = data[at] | data[at + 1] << 8
+            r, g, b = v >> 11, (v >> 5) & 0x3F, v & 0x1F
+            o = (y * width + x) * 3
+            rgb[o:o + 3] = bytes(((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2)))
+    write_png(Path(out), width, height, bytes(rgb))
+    print(f"jimos: {out}: {width}x{height} in {time.monotonic() - started:.1f} s")
+    return 0
+
+
 CHUNK_REQUEST, RUN_REQUEST, RUN_VALUE = 4, 5, 0x7E57
 CHUNK = 56  # bytes a request: op1emu's EP0 FIFO holds 64 with the 8-byte setup packet (the unit takes 64)
 
@@ -288,6 +342,12 @@ def main(argv: list[str]) -> int:
         return run(args)
     if verb == "do":
         return do(args)
+    if verb == "screenshot" and "--target" in args and option(args, "--target", "sim") != "sim":
+        paths = [a for a in args if not a.startswith("-") and a not in (option(args, "--target", ""),
+                                                                         option(args, "--port", ""))]
+        if len(paths) != 1:
+            sys.exit("jimos: screenshot OUT.png --target device|emu [--port N]")
+        return screenshot_target(paths[0], option(args, "--target", "device"), int(option(args, "--port", "3240")))
     build()
     if verb == "sim":
         return subprocess.run([str(SIM)] + args).returncode
