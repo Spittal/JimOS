@@ -275,6 +275,18 @@ The OLED panel's controller has registers that look like its own power supply
   PG7–PG10 and PG15 handed to peripherals beyond TE-BOOT's setting. Exactly
   these values. The compare accepts them only on the Samsung path, only as
   these stores and final values.
+- **And one pin driven: PG1, high** (the owner's approval, 2026-12-01,
+  E52). On this same Samsung unit, the stock firmware's power code (one
+  function, at 0x0193EE7C, beside `pwr::gauge_init`) makes PG1 a GPIO, clears
+  it, makes it an output and sets it high, at every start. Nothing in its
+  readable code drives it low. TE-BOOT never touches it, and the panel driver
+  doesn't use it. It is likely the audio section's power or clock enable
+  (E52). On the Samsung path only, after the audio pins,
+  `jim_op1_panel_audio_power` does the same: `PORTGIO_CLEAR` bit 1,
+  `PORTGIO_DIR` bit 1 set, `PORTGIO_SET` bit 1. Nothing else on port G
+  changes, and PG1 is never driven low afterwards. The compare checks port
+  G's final directions (`PORTGIO_DIR`), whenever they were written: TE-BOOT's
+  exactly, plus PG1 on the Samsung path only.
 - **One display timing value is not TE-BOOT's: `PPI_DELAY` 0 instead of 29**
   on the Samsung panel (E32, E33; the owner's decision, 2026-11-30). With
   TE-BOOT's 29 the panel shows, for its first 30 rows, the PPI's held last

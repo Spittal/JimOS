@@ -205,6 +205,15 @@ def porth_pins(rows) -> list[tuple[int, int, int]]:
     return out
 
 
+def final_value(path: str, address: int) -> int | None:
+    """The last value seen (read or written) of one register in a pin trace, or None."""
+    last = None
+    for t, op, a, v in load(path):
+        if a == address:
+            last = v
+    return last
+
+
 def final_pin_muxes(path: str) -> dict[int, int]:
     """The last value seen (read or written) of each pin multiplexer register."""
     last = {}
@@ -268,6 +277,10 @@ def uncovered(changes: set[tuple[int, int, int]], ref: set[tuple[int, int, int]]
 # path, the stock firmware's port G functions as read on the test unit (E23), which hand SPORT0's pins to the codec.
 # Accepted only on the Samsung path, only as these exact stores, and only as these final values.
 STOCK_AUDIO_PINS = {0xFFC03214: 0x0550, 0xFFC03204: 0x8FFC}  # PORTG_MUX, PORTG_FER
+# And PG1 driven high, as the stock firmware's power code does at every start on the same unit (SAFETY.md S8, the
+# owner's approval, 2026-12-01, E52): on the Samsung path only, exactly PORTGIO_DIR's bit 1 set (the clear and set
+# registers are not pin settings and are not compared).
+STOCK_AUDIO_POWER = (PORTGIO_DIR, 0x0002, 0x0002)
 
 
 def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
@@ -304,7 +317,7 @@ def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     samsung = any(e[2].startswith("SPI ") for e in got)
     allowed_pins = pin_writes(ref_pins)
     if samsung:
-        allowed_pins |= {(a, 0xFFFF, v) for a, v in STOCK_AUDIO_PINS.items()}
+        allowed_pins |= {(a, 0xFFFF, v) for a, v in STOCK_AUDIO_PINS.items()} | {STOCK_AUDIO_POWER}
     extra = uncovered(pin_writes(pins, whole[0][0], whole[-1][1]) if whole else set(), allowed_pins)
     for a, m, v in extra:
         problems.append(f"pin register 0x{a:08X}: bits 0x{m:04X} set to 0x{v:04X}, a change TE-BOOT never made")
@@ -316,6 +329,15 @@ def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
             continue
         if got_last.get(a, 0) != ref_last[a]:
             problems.append(f"pin register 0x{a:08X} ends 0x{got_last.get(a, 0):04X}, TE-BOOT left it 0x{ref_last[a]:04X}")
+    # Port G's directions at the end of the run (any time, not only during the set-up): TE-BOOT's, plus PG1 as an
+    # output on the Samsung path only (SAFETY.md S8, E52).
+    ref_dir, got_dir = final_value(ref_pins, PORTGIO_DIR), final_value(pins, PORTGIO_DIR)
+    want_dir = ref_dir | STOCK_AUDIO_POWER[1] if samsung and got_dir is not None and got_dir & STOCK_AUDIO_POWER[1] else ref_dir
+    if got_dir != want_dir:
+        problems.append(f"PORTGIO_DIR ends 0x{got_dir or 0:04X}, expected 0x{want_dir or 0:04X} (TE-BOOT's"
+                        + (", plus PG1, the stock firmware's audio power" if samsung else "") + ")")
+    elif samsung and got_dir != ref_dir:
+        print(f"PORTGIO_DIR ends 0x{got_dir:04X}: TE-BOOT's plus PG1, the stock firmware's audio power (SAFETY.md S8, E52)")
     for p in problems[:20]:
         print("PROBLEM " + p)
     print(f"panel: {len(got)} steps, {'same as TE-BOOT' if not problems else f'{len(problems)} problems'}"
