@@ -2980,4 +2980,42 @@ times two plus data bit 8):
   - 0x64, the LTC2941 battery gauge: control 0xE0, then registers 0–3 every
     8 s, with the count rising while charging.
 
-Analysis continues against JimOS's codec sequence (E43–E50).
+**Compared with JimOS (E43–E50).**
+
+- **JimOS's codec writes match the stock firmware's where clocking is
+  concerned:** the same R7 0x4E, R8 0x22, the oscillator powered, and R9
+  active last. The rest are levels and input routing.
+- **The registers the tap logged changing** (the first look, 7.25 s, comes
+  after the codec's set-up, so these are the state audio runs with):
+  - the stock audio pins (`PORTG_FER` 0x8FFC, `PORTG_MUX` 0x0550, as JimOS
+    already sets);
+  - `PORTG_HYST` 0x0101;
+  - SPORT0 `TCR1` and `RCR1` 0x4401, `TCR2` and `RCR2` 0x021F;
+  - DMA1 and DMA2 in descriptor mode;
+  - `TWI_CLKDIV` 0x0811;
+  - **`PORTGIO_DIR` 0x4000 → 0x4002 and `PORTGIO` bit 1 set: PG1 driven
+    high.** JimOS has never driven PG1.
+- **PG1 in the stock code.** One function, at 0x0193EE7C in the stock
+  image's power code: the same source file as `pwr::gauge_init`
+  (`bf_utils.cpp`). It is called from the encrypted L1 code. It does two
+  things:
+  - once, guarded by a flag at 0xFF900464: clears `PORTG_FER` bit 1 (PG1 a
+    GPIO), clears PG1 (`PORTGIO_CLEAR`), makes it an output (`PORTGIO_DIR`
+    bit 1);
+  - every call: sets it high (`PORTGIO_SET`).
+
+  Nothing in the readable code drives PG1 low.
+- **Hypothesis:** PG1 enables the audio section's supply or its clock
+  oscillator. The codec's control interface answers (its digital supply is
+  on) but no clock comes out. That is consistent with E43–E50 and replaces
+  E51's power-manager suspect, whose register 1 the stock firmware doesn't
+  write after start-up.
+- **To test:** drive PG1 high as the stock firmware does (FER bit 1 clear,
+  clear, DIR bit 1, set) before the codec's set-up, then measure the clock
+  (E43's measurement).
+  - That is port G, under S8, so it needs the owner's approval and an S8
+    exception like the stock audio pins'.
+  - The stock firmware drives it on this same Samsung unit with this panel,
+    so it coexists with the panel.
+  - The speaker would then also need the amplifier at 0x58 (register 1 0x23,
+    then 0x43, from this trace; S4's allowlist). Headphones don't.
