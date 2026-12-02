@@ -6,7 +6,7 @@
  *   2-5    bells        250 Hz, 700 Hz, 2 kHz, 5 kHz      1
  *   6      high shelf   10 kHz                            0.71
  *
- * Analog-matched (E97). Each band is a state-variable filter in Simper's trapezoidal form (as jim/dsp/svf.h) whose
+ * Analog-matched (E97). Each band is a state-variable filter in Simper's trapezoidal form (jim_svf_step_g) whose
  * coefficients come from gen_coefs.py: the analog prototype (the RBJ cookbook's shelves and bell) at each whole dB
  * from -12 to +12, with its poles mapped exactly (z = e^(sT)) and its numerator fitted to the analog magnitude over
  * the whole band (Vicanek's matched design, least squares). So a band's curve follows the analog one up to Nyquist
@@ -36,13 +36,12 @@
 
 #include "coefs.h"
 #include "jim/dsp/fft.h"
+#include "jim/dsp/svf.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
 
 /* coefs.h (private, beside the generated tables) and the public header count the same bands and columns. */
 _Static_assert(EQ_BANDS == JIM_EQ_BANDS && EQ_COLUMNS == JIM_EQ_COLUMNS, "coefs.h and eq.h disagree");
-
-#define INLINE static inline __attribute__((always_inline))
 
 #define TICK 16u           /* frames between control updates */
 #define GLIDE_SHIFT 3      /* 1/8 of the way each tick: a time constant of 128 frames */
@@ -189,24 +188,18 @@ static const uint8_t band_terms[JIM_EQ_BANDS] = { TERMS_V1_V2, TERMS_V1, TERMS_A
 
 /* One band over a buffer of one channel, in place; ic1, ic2 its filter's state. `terms` is a constant at each call
  * (run_band below), so each loop is compiled with only its products. */
-INLINE void run_band_terms(const eq_coefs *c, q31 *ic1_p, q31 *ic2_p, q31 *buffer, uint32_t frames, int terms)
+JIM_INLINE void run_band_terms(const eq_coefs *c, q31 *ic1_p, q31 *ic2_p, q31 *buffer, uint32_t frames, int terms)
 {
     const q31 a1 = c->a1, a2 = c->a2, g_half = c->g_half, m0 = c->m0, m1 = c->m1, m2 = c->m2;
     const q31 high = Q31_MAX >> CORRECTION_SHIFT, low = -high - 1;
-    q31 ic1 = *ic1_p, ic2 = *ic2_p;
+    jim_svf f = { *ic1_p, *ic2_p };
     for (uint32_t n = 0; n < frames; n++) {
         q31 y = buffer[n];
         q31 v0 = y >> FILTER_SHIFT;
-        q31 v3 = q31_sub_sat(v0, ic2);
-        q31 v1 = q31_add_sat(q31_mul_q31(a1, ic1), q31_mul_q31(a2, v3));
-        /* svf.h's a2 ic1 + a3 v3 is g v1 (a2 = g a1, a3 = g a2): one product, not two. */
-        q31 g_v1 = q31_mul_q31(v1, g_half);
-        q31 v2 = q31_add_sat(ic2, q31_add_sat(g_v1, g_v1));
-        ic1 = q31_sub_sat(q31_add_sat(v1, v1), ic1);
-        ic2 = q31_sub_sat(q31_add_sat(v2, v2), ic2);
-        q31 correction = q31_mul_q31(v1, m1);
+        const jim_svf_out v = jim_svf_step_g(&f, a1, a2, g_half, v0); /* the three-product step: the table has g */
+        q31 correction = q31_mul_q31(v.band, m1);
         if (terms >= TERMS_V1_V2) {
-            correction = q31_add_sat(correction, q31_mul_q31(v2, m2));
+            correction = q31_add_sat(correction, q31_mul_q31(v.low, m2));
         }
         if (terms == TERMS_ALL) {
             correction = q31_add_sat(correction, q31_mul_q31(v0, m0));
@@ -215,8 +208,8 @@ INLINE void run_band_terms(const eq_coefs *c, q31 *ic1_p, q31 *ic2_p, q31 *buffe
         correction = correction < low ? low : correction;
         buffer[n] = q31_add_sat(y, (q31)((uint32_t)correction << CORRECTION_SHIFT));
     }
-    *ic1_p = ic1;
-    *ic2_p = ic2;
+    *ic1_p = f.ic1;
+    *ic2_p = f.ic2;
 }
 
 static void run_band(uint32_t band, const eq_coefs *c, q31 *ic1, q31 *ic2, q31 *buffer, uint32_t frames)
@@ -226,13 +219,6 @@ static void run_band(uint32_t band, const eq_coefs *c, q31 *ic1, q31 *ic2, q31 *
     case TERMS_V1_V2: run_band_terms(c, ic1, ic2, buffer, frames, TERMS_V1_V2); break;
     default: run_band_terms(c, ic1, ic2, buffer, frames, TERMS_ALL); break;
     }
-}
-
-/* x + mix (y - x), the difference at half scale and added back twice, saturating. */
-INLINE q31 wet_dry(q31 x, q31 y, q31 mix)
-{
-    q31 half = q31_mul_q31((y >> 1) - (x >> 1), mix);
-    return q31_add_sat(q31_add_sat(x, half), half);
 }
 
 /* One channel of one stretch between ticks. */
@@ -257,7 +243,7 @@ static void channel(eq_state *s, unsigned ch, const q31 *in, q31 *out, uint32_t 
     /* Reads in[n] before writing out[n]: in place is allowed (ADR 0007). */
     const q31 mix = s->mix;
     for (uint32_t n = 0; n < frames; n++) {
-        out[n] = wet_dry(in != NULL ? in[n] : 0, buffer[n], mix);
+        out[n] = q31_crossfade(in != NULL ? in[n] : 0, buffer[n], mix);
     }
 }
 
@@ -348,9 +334,9 @@ static JIM_COLD void analyse_response(eq_state *s)
         }
     }
     s->drawn_mix = s->mix;
-    x[0] = wet_dry(IMPULSE, x[0], s->mix);
+    x[0] = q31_crossfade(IMPULSE, x[0], s->mix);
     for (uint32_t n = 1; n < RESPONSE; n++) {
-        x[n] = wet_dry(0, x[n], s->mix);
+        x[n] = q31_crossfade(0, x[n], s->mix);
     }
     jim_fft_real((jim_complex *)x, EQ_RESPONSE_BITS);
     const jim_complex *bins = (const jim_complex *)x;

@@ -27,6 +27,10 @@
  * Block operations (name_block) follow the same pattern; their Blackfin fast
  * paths are hand-scheduled assembly in src/bfin/.
  *
+ * Signal operations (q31_soft_clip, q31_crossfade) are built from the
+ * operations above and follow the same pattern: reach for them instead of
+ * writing a clipper or a dry/wet mix out again.
+ *
  * Platform assumptions (checked in tests/test_fixed.c): two's complement,
  * arithmetic right shift of negative values, and modulo conversion from
  * uint32_t to int32_t. GCC and Clang guarantee all three.
@@ -48,6 +52,18 @@ typedef int32_t q31;
 #define JIM_DSP_BFIN_FAST_PATHS 1
 #else
 #define JIM_DSP_BFIN_FAST_PATHS 0
+#endif
+
+/*
+ * For a module's own audio-path helpers (a voice's step, a band's loop):
+ * always inlined, whatever the compiler's size heuristics say, so the loop
+ * that calls them stays one loop with its values in registers. Not for code
+ * off the audio path: that is JIM_COLD (jim/module.h).
+ */
+#if defined(__GNUC__)
+#define JIM_INLINE static inline __attribute__((always_inline))
+#else
+#define JIM_INLINE static inline
 #endif
 
 /* ---- Portable definitions: the specification. ---- */
@@ -129,6 +145,50 @@ static inline q31 q31_mul_q31_portable(q31 a, q31 b)
     return (q31)(sum - (uint32_t)(sum == 0x80000000u));
 }
 
+/*
+ * The cubic soft clip 1.5 g - 0.5 g^3: odd, slope 1.5 at 0, flat at +-1 where
+ * it reaches full scale. For a unity-gain knee feed it 2/3 of the signal: the
+ * output then reaches full scale, and stays there, once the signal reaches
+ * 1.5. Scale and saturate g first; the clip itself has no gain control.
+ *
+ * Defined as g + (g - cube) / 2 with the cube in Q15:
+ *     g15  = q31_to_q15(g)
+ *     cube = q15_mul_q31(q31_to_q15(q15_mul_q31(g15, g15)), g15)
+ *     q31_add_sat(g, (g - cube) >> 1)
+ * so it costs two 16x16 multiplies. The cube only shapes the distortion: its
+ * Q15 rounding leaves the result within 2^-15 of the exact curve (about
+ * -90 dB; tests/test_fixed.c checks the bound), so it is odd and rising
+ * only to that precision (q31_soft_clip(-1) is -2). cube has g's sign and
+ * |cube| <= 2^31, so g - cube cannot overflow; the last sum saturates only
+ * for |g| above 0.996, where the exact curve is within 2^-15 of +-1 anyway.
+ * q31_soft_clip(0) is 0.
+ */
+static inline q31 q31_soft_clip_portable(q31 g)
+{
+    q15 g15 = q31_to_q15_portable(g);
+    q31 cube = q15_mul_q31_portable(q31_to_q15_portable(q15_mul_q31_portable(g15, g15)), g15);
+    return q31_add_sat_portable(g, (g - cube) >> 1);
+}
+
+/*
+ * a + mix (b - a): a at mix 0, b at mix 1 (a dry/wet mix: a dry, b wet).
+ *
+ * The difference is taken at half scale, where it always fits, and added
+ * back twice, saturating:
+ *     half = q31_mul_q31((b >> 1) - (a >> 1), mix)
+ *     q31_add_sat(q31_add_sat(a, half), half)
+ * One q31_mul_q31. mix is Q31 and meant to be 0..Q31_MAX: mix 0 (and b == a)
+ * returns a exactly; over that range the result is at most 8 LSB below and
+ * 1 LSB above a + floor(mix (b - a) / 2^31), so Q31_MAX gives b to within
+ * that, not exactly (tests/test_fixed.c checks the bound). A negative mix
+ * extrapolates beyond a, saturating.
+ */
+static inline q31 q31_crossfade_portable(q31 a, q31 b, q31 mix)
+{
+    q31 half = q31_mul_q31_portable((b >> 1) - (a >> 1), mix);
+    return q31_add_sat_portable(q31_add_sat_portable(a, half), half);
+}
+
 /* ---- What DSP code calls. ---- */
 
 static inline q31 q31_add_sat(q31 a, q31 b)
@@ -201,6 +261,20 @@ static inline q15 q31_to_q15(q31 a)
 static inline q31 q15_to_q31(q15 a)
 {
     return (q31)a * 65536;
+}
+
+/* The same sequences on the fast operations: bit-identical, as each step is. */
+static inline q31 q31_soft_clip(q31 g)
+{
+    q15 g15 = q31_to_q15(g);
+    q31 cube = q15_mul_q31(q31_to_q15(q15_mul_q31(g15, g15)), g15);
+    return q31_add_sat(g, (g - cube) >> 1);
+}
+
+static inline q31 q31_crossfade(q31 a, q31 b, q31 mix)
+{
+    q31 half = q31_mul_q31((b >> 1) - (a >> 1), mix);
+    return q31_add_sat(q31_add_sat(a, half), half);
 }
 
 /* ---- Block operations. ---- */

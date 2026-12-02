@@ -62,7 +62,7 @@ typedef struct voice {
     q31 env_factor;         /* per tick */
     q31 noise_mix, shape_gain, drive_gain; /* Q31, Q28, Q28 */
     jim_svf_coefs colour;
-    q31 ic1, ic2;           /* the noise filter */
+    jim_svf filter;         /* the noise filter */
     uint32_t rng;
 } voice;
 
@@ -147,18 +147,13 @@ static q31 exp2_q31_down(int32_t e)
 
 /* ---- the sound ---- */
 
-#define INLINE static inline __attribute__((always_inline))
-
-/* x times gain (1..8), saturated, then 1.5g - 0.5g^3; the cube in Q15, as the drive's (E94): it only shapes. */
-INLINE q31 soft_clip(q31 x, q31 gain_q28)
+/* x times gain (1..8), saturated, then 1.5g - 0.5g^3 (q31_soft_clip, as the drive's: E94). */
+JIM_INLINE q31 soft_clip(q31 x, q31 gain_q28)
 {
     q31 g = q31_mul_q31(x, gain_q28);
     const q31 high = Q31_MAX >> 3, low = -high - 1;
     g = g > high ? high : g < low ? low : g;
-    g = (q31)((uint32_t)g << 3);
-    q15 g15 = q31_to_q15(g);
-    q31 cube = q15_mul_q31(q31_to_q15(q15_mul_q31(g15, g15)), g15);
-    return q31_add_sat(g, (g - cube) >> 1);
+    return q31_soft_clip((q31)((uint32_t)g << 3));
 }
 
 /* The per-tick decay factor for a decay control: -60 dB over T60 = 10 ms x 200^v, `faster` octaves quicker. */
@@ -224,7 +219,7 @@ static void hit(drum_state *s, unsigned key, uint8_t velocity)
     n->has_drive = k[JIM_DRUMSYNTH_DRIVE] > 0;
     /* colour: the band-pass at MIDI note 36 + 92 v, damping 1 (Q 1) */
     n->colour = jim_svf_design((36 << 8) + ((k[JIM_DRUMSYNTH_COLOUR] * (92 << 8)) >> 15), ONE_Q28);
-    n->ic1 = n->ic2 = 0;
+    n->filter = (jim_svf){ 0, 0 };
     n->rng = 0x9E3779B9u ^ (s->hits * 2654435761u); /* each hit its own noise, the same every run */
 }
 
@@ -252,13 +247,14 @@ enum { HAS_NOISE = 1, HAS_SHAPE = 2, HAS_DRIVE = 4 };
  * (render_voice's switch), so each combination is its own loop with only its work; the voice's values are copied into
  * locals, which the compiler keeps in registers (through the pointer, every write to `mix` might change them).
  */
-INLINE void run_voice(voice *v, q31 *restrict mix, uint32_t run, int features)
+JIM_INLINE void run_voice(voice *v, q31 *restrict mix, uint32_t run, int features)
 {
-    q31 env = v->env, ic1 = v->ic1, ic2 = v->ic2;
+    q31 env = v->env;
+    jim_svf filter = v->filter;
     jim_phase phase = v->phase;
     uint32_t rng = v->rng;
     const q31 env_step = v->env_step, noise_mix = v->noise_mix, shape_gain = v->shape_gain, drive_gain = v->drive_gain;
-    const q31 a1 = v->colour.a1, a2 = v->colour.a2, a3 = v->colour.a3;
+    const jim_svf_coefs colour = v->colour;
     const uint32_t increment = v->increment;
     for (uint32_t i = 0; i < run; i++) {
         env += env_step;
@@ -271,16 +267,11 @@ INLINE void run_voice(voice *v, q31 *restrict mix, uint32_t run, int features)
             rng ^= rng << 13;
             rng ^= rng >> 17;
             rng ^= rng << 5;
-            /* svf.h's step, keeping the band-pass: white noise in at half scale, its band out times four (a band
-             * holds a small share of white noise's power) */
-            q31 v3 = q31_sub_sat((q31)rng >> 1, ic2);
-            q31 v1 = q31_add_sat(q31_mul_q31(a1, ic1), q31_mul_q31(a2, v3));
-            q31 v2 = q31_add_sat(ic2, q31_add_sat(q31_mul_q31(a2, ic1), q31_mul_q31(a3, v3)));
-            ic1 = q31_sub_sat(q31_add_sat(v1, v1), ic1);
-            ic2 = q31_sub_sat(q31_add_sat(v2, v2), ic2);
-            q31 noise = q31_add_sat(q31_add_sat(v1, v1), q31_add_sat(v1, v1));
-            q31 half = q31_mul_q31((noise >> 1) - (x >> 1), noise_mix);
-            x = q31_add_sat(q31_add_sat(x, half), half);
+            /* The band-pass: white noise in at half scale, its band out times four (a band holds a small share of
+             * white noise's power) */
+            q31 band = jim_svf_step(&filter, &colour, (q31)rng >> 1).band;
+            q31 noise = q31_add_sat(q31_add_sat(band, band), q31_add_sat(band, band));
+            x = q31_crossfade(x, noise, noise_mix);
         }
         x = q31_mul_q31(x, env);
         if (features & HAS_DRIVE) {
@@ -289,8 +280,7 @@ INLINE void run_voice(voice *v, q31 *restrict mix, uint32_t run, int features)
         mix[i] = q31_add_sat(mix[i], x >> 2); /* quarter scale: the bus's headroom */
     }
     v->env = env;
-    v->ic1 = ic1;
-    v->ic2 = ic2;
+    v->filter = filter;
     v->phase = phase;
     v->rng = rng;
 }
@@ -388,11 +378,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     for (uint32_t n = 0; n < frames; n++) {
         /* g = 2/3 u = 4/3 the quarter-scale sum: the sum x 2/3, doubled (saturating: the knee's top, u = 1.5) */
         q31 g = q31_mul_q31(left[n], 0x55555555);
-        g = q31_add_sat(g, g);
-        q15 g15 = q31_to_q15(g);
-        q31 cube = q15_mul_q31(q31_to_q15(q15_mul_q31(g15, g15)), g15);
-        q31 y = q31_add_sat(g, (g - cube) >> 1);
-        left[n] = right[n] = y;
+        left[n] = right[n] = q31_soft_clip(q31_add_sat(g, g));
     }
 }
 

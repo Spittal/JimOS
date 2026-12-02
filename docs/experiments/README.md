@@ -5506,3 +5506,52 @@ the spectrum live.
 as one (`DMEM_CONTROL` 0x101b, E11). It would make SDRAM data access cached
 for every module, but bank A's upper half holds the core's state and the
 arena now. Worth weighing once memory is planned per module.
+
+## E102: One soft clip, one crossfade, one filter step in core/dsp (2026-12-02)
+
+**The question.** The drive, the drumsynth and the EQ each wrote out the same
+pieces of DSP. Are the copies the same bits, and can each be one operation in
+`core/dsp` at no cost in cycles or L1?
+
+**The copies.**
+
+| Piece | Where | Same bits? |
+|---|---|---|
+| cubic soft clip, `g + (g - cube) / 2`, cube in Q15 | drive `shape`, drumsynth `soft_clip` and its bus knee | yes; only the gain stage before it differs, and stays in each module |
+| half-scale dry/wet mix | drive `mix_level`, drumsynth's noise blend, EQ `wet_dry` | yes |
+| SVF step | `jim_svf_lowpass`, drumsynth's noise band-pass | yes |
+| SVF step | EQ's bands | no: the low-pass sum is one product `g v1`, not `a2 ic1 + a3 v3`; other rounding |
+
+**What was built.** `q31_soft_clip` and `q31_crossfade` (`jim/dsp/fixed.h`),
+`jim_svf_step` and, for the EQ's form, its own exactly specified
+`jim_svf_step_g` (`jim/dsp/svf.h`); `JIM_INLINE` in `fixed.h` for the macro
+three modules defined. Each operation is checked against 64-bit references
+(`tests/support/reference.h`) on edge cases and sweeps, on the host and in the
+Blackfin simulator. Measured bounds: the soft clip is within 2^-15 of
+`1.5g - 0.5g^3`; the crossfade within -8..+1 LSB of
+`a + floor(mix (b - a) / 2^31)`; the two filter steps within 2^-22 of each
+other on an impulse.
+
+**Cost** (simulator cycles, an instruction-level estimate; a 32-frame block).
+The soft clip and crossfade changed no instruction in any object. The filter
+steps, as plain `static inline`, did:
+
+| Benchmark | Before | Steps `static inline` | Steps `JIM_INLINE` |
+|---|---|---|---|
+| drumsynth kick | 6502 | 6534 | 6502 |
+| drumsynth open hat | 5328 | 5392 | 5328 |
+| drumsynth eight voices | 37183 | 37401 | 37183 |
+| eq, two bands moved | 14233 | 14049 | 14233 |
+| eq, all six, half wet | 37965 | 37093 | 37965 |
+| L1 `.text` of jimos-os.elf | 27128 | 27104 | 27128 |
+
+Inlined late, the same source gets another register allocation in loops that
+already spill: worse in the drum, better in the EQ, by luck either way. The
+steps are `JIM_INLINE`: the objects are then the code they were (two
+registers' names and the order of two stores differ), so every figure,
+golden hash and the L1 size are unchanged.
+
+**Not taken.** The EQ's 2.3% with a late-inlined `jim_svf_step_g`: it is
+register-allocation luck, not a property of the operation, and would make
+the two steps differ for no reason an author could follow. Worth a look if
+the EQ's band loop is ever tuned on purpose.
