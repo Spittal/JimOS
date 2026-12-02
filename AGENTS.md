@@ -111,7 +111,9 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    ADR 0007: kind `JIM_MODULE_SYNTH`, help lines, `process`) and its sources.
 2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp`; add it to the root.
 3. A test in `tests/` (golden hash plus block-size invariance), and a benchmark entry.
-4. Code off the audio path (drawing, help, menus) is `JIM_COLD`: on the unit it runs from SDRAM through the
+4. Help is built from your declared parameters and taps; `help` lines are notes on anything else, never
+   "blue: cutoff" (docs/plans/ui-kit.md). Name every control well: those names are the help.
+5. Code off the audio path (drawing, help, menus) is `JIM_COLD`: on the unit it runs from SDRAM through the
    instruction cache, leaving L1 for audio (E95). Never on anything `process` calls.
 
 ## Working on the UI and the core

@@ -211,12 +211,7 @@ const jim_module jim_engine_drive = {
         [JIM_DRIVE_PARAM_MIX] = { "mix", Q15_MAX },
         [JIM_DRIVE_PARAM_LEVEL] = { "level", 9000 }, /* -11 dB: the chords come out about as loud as they went in */
     },
-    .help = {
-        "blue: drive (input gain)",
-        "green: tone (dark to open)",
-        "white: mix (dry to wet)",
-        "orange: output level",
-    },
+    .help = { "a soft clipper, then the tone" }, /* notes only: the host shows the controls (ui-kit.md) */
     .init = init,
     .handle_event = handle_event,
     .process = process,

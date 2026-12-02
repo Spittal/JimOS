@@ -188,11 +188,7 @@ const jim_module jim_engine_sine = {
         { "level", 26000 },
         { "-", 0 },
     },
-    .help = {
-        "blue: attack",
-        "green: release",
-        "white: level",
-    },
+    .help = { 0 }, /* notes only: the host shows the controls (ui-kit.md) */
     .init = init,
     .handle_event = handle_event,
     .process = process,

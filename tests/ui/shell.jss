@@ -24,7 +24,8 @@ expect ui bar.crumbs == master / no effect    # the master's effects page, empty
 press synth
 expect ui encoder.enc1 == 55
 down help
-expect ui help == sub                 # the module's own help (M4.2)
+expect ui help == synth / sub         # its controls, left to right (ui-kit.md help conventions)
+expect ui hint.0 == blue turn: cutoff
 expect screen golden/shell-synth-help.png
 up help
 press tape
@@ -33,7 +34,7 @@ expect log mode multitrack
 expect ui bar.crumbs == multitrack / tape   # the tape slot's module (tape.md)
 press synth                           # the shell's help, over the synth: help shows the module's lines
 down help
-expect ui help == sub
+expect ui help == synth / sub
 expect visible
 up help
 expect no ui help

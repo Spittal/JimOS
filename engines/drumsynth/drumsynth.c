@@ -551,12 +551,7 @@ const jim_module jim_engine_drumsynth = {
         { "pitch", 0 }, { "decay", 0 }, { "sweep", 0 }, { "noise", 0 },
         { "colour", 0 }, { "shape", 0 }, { "choke", 0 }, { "drive", 0 },
     },
-    .help = {
-        "a key plays it, knobs edit it",
-        "pitch decay sweep noise",
-        "shift: colour shape choke drive",
-        "choke: a hit cuts its group",
-    },
+    .help = { "a key plays it, knobs edit it", "choke: a hit cuts its group" }, /* notes only (ui-kit.md) */
     .init = init,
     .handle_event = handle_event,
     .process = process,

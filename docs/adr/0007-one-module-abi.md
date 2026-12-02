@@ -114,3 +114,12 @@ gains `uint8_t listed[3]`:
 
 `JIM_MODULE_ABI_VERSION` is 4. The drive and the EQ list only their mix, on
 orange (the owner).
+
+## Amendment: `help` lines are notes (2026-12-02, the owner's help audit, E100)
+
+Help shows a module's controls as icons, left to right by encoder, built by
+the host from its declared parameters and taps (docs/plans/ui-kit.md). A
+module's `help` lines therefore no longer describe its encoders. They are
+notes on anything else: which keys do what, or what a range means. Every
+module's lines were rewritten that way: the tape keeps its number keys, the
+EQ its range, the drumsynth its choke; sub and sine have none. No ABI change.

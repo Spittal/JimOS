@@ -5314,7 +5314,7 @@ The audio interrupt's own figure: 270–301 mean, 327 worst; late 0, `ppi`
   shift + T3 to add".
 - An effects list, open with shift + T3:
   - blue scrolls, shift + blue reorders;
-  - a orange click adds, through a list of the available effects, then opens
+  - an orange click adds, through a list of the available effects, then opens
     the new effect's page;
   - shift + orange click deletes after a pop-up;
   - white turns the highlighted effect's dry/wet.
@@ -5353,7 +5353,7 @@ and the EQ added with orange clicks, the list reopened, and white turning the
 EQ's dry/wet to 70, shown in its row.
 
 **Follow-up (2026-12-02, the owner).**
-- **An arrow on every effect row,** since a orange click opens it.
+- **An arrow on every effect row,** since an orange click opens it.
 - **Listed controls on every encoder but blue:** green, white and orange
   (`listed[3]`, ABI 4 amended before any release). Each is drawn as a small
   bar in its encoder's colour, filled to its value, left of the arrow. The
@@ -5361,7 +5361,7 @@ EQ's dry/wet to 70, shown in its row.
   are recorded as `list.green`, `list.white` and `list.orange`.
 - **The drive and the EQ list only their mix, on orange.**
 - **Help, held, explains the row the cursor is on:** each bar's control and
-  the encoder that turns it, a orange click opening it, shift + blue moving it,
+  the encoder that turns it, an orange click opening it, shift + blue moving it,
   shift + orange click deleting it. On "add new effect" and among the effects to
   add, help says how adding works.
 
@@ -5419,3 +5419,35 @@ Checks before release (first-flash.md):
   restart, reported as a hang), crashtest (misaligned data access), stalltest
   (the audio stopped for 2 s).
 - It is gated.
+
+**Follow-up (2026-12-02): the help audit (the owner).** Every help screen now
+follows the same rules (docs/plans/ui-kit.md):
+- **Module pages** (sub, sine, drive, EQ, tape, drumsynth): help is built by
+  the host from the declared controls. A line per encoder's turn, with its
+  shift parameter on the same line; a line per click, with its shift tap;
+  then the module's notes; then, in synth, drum and master modes, the T
+  keys. Before, each module wrote four lines of its own, worded differently
+  ("blue: drive", "blue scrub; shift: slide take", "blue green white: 100
+  250 700"). The modules' `help` lines are now notes only (an ADR 0007
+  amendment). The tape fits its eight controls, the bounce click and its
+  keys in seven lines.
+- **The effects list:** "blue turn: scroll list | shift: move it", then
+  "blue click: back" (new: leaves the list for the effect shown), the listed
+  controls, then "orange click: open it | shift: delete it". On "add new
+  effect" and among the effects to add, there is also a blue click back.
+- **The delete pop-up:** "blue click: keep it", "orange click: delete it",
+  then "any other key: keep it".
+- **"No effect":** the page shows the orange click icon with "add an effect",
+  and an orange click now opens the effects to add.
+- **Settings** had no help; now it has "settings / <row>": blue turn and
+  click, then orange: "change it", or "open it" on the finder's row.
+- **The safe-area finder** labels its own controls on screen, and help closes
+  it; unchanged.
+- **The hint widget** (`jim_ui_hints`) draws a control's shift variant in a
+  second column on the same line. `hint.N` records both ("orange click: open
+  it | shift: delete it").
+- **Wording:** "a orange" from the earlier rename fixed to "an orange".
+
+Sessions updated and extended (`effects.jss`: no-effect help and its orange
+click, blue click back from the list and from the effects to add;
+`settings.jss`: its help). Five goldens looked at.

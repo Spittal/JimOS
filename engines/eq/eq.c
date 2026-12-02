@@ -521,12 +521,7 @@ const jim_module jim_engine_eq = {
         [JIM_EQ_PARAM_HIGH] = { "high 10k", JIM_EQ_FLAT },
         /* shift + orange: unused */
     },
-    .help = {
-        "blue green white: 100 250 700",
-        "shift + them: 2k 5k 10k",
-        "middle flat, +-12 dB",
-        "orange: dry to wet",
-    },
+    .help = { "each band: middle flat, +-12 dB" }, /* notes only: the host shows the controls (ui-kit.md) */
     .init = init,
     .handle_event = handle_event,
     .process = process,

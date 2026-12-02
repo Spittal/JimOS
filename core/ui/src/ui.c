@@ -120,7 +120,7 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
             right = x1 - 6 - w;
             jim_text(c, right, ty, 1, rows[i].value, orange);
         } else {
-            jim_ui_arrow(c, right, ty, 1, jim_ui_encoder_colour(JIM_ENCODER_4)); /* opens something: a orange click, always orange */
+            jim_ui_arrow(c, right, ty, 1, jim_ui_encoder_colour(JIM_ENCODER_4)); /* opens something: an orange click, always orange */
         }
         /* E100: the row's bars, right to left: orange next to the arrow, then white, then green */
         static const char *const bar_names[3] = { "list.green", "list.white", "list.orange" };
@@ -313,26 +313,43 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
     jim_frame(c, x0, y0, x1, y1, JIM_UI_TEXT);
     jim_text(c, x0 + 8, y0 + 8, 2, title, JIM_UI_TEXT);
     static const char *const names[JIM_ENCODER_COUNT] = { "blue", "green", "white", "orange" };
+    const int half = x0 + (x1 - x0) / 2; /* the shift variant's column */
     for (int i = 0; i < hint_count && i < 7; i++) {
         const int cy = y0 + 34 + i * 13;
-        int x = x0 + 14; /* columns: shift's arrow, the encoder's icon, the text: the same on every line */
+        const jim_ui_hint *h = &hints[i];
         char note[JIM_UI_VALUE_MAX];
         note[0] = 0;
-        if (hints[i].shift) {
-            jim_ui_icon_shift(c, x, cy);
-            jim_str_copy(note, JIM_UI_VALUE_MAX, "shift+");
-        }
-        x += 12;
-        if (hints[i].encoder >= 0 && hints[i].encoder < (int)JIM_ENCODER_COUNT) {
-            jim_ui_icon(c, x, cy, (jim_encoder)hints[i].encoder, hints[i].press);
-            x += 16;
-            jim_str_append(note, JIM_UI_VALUE_MAX, names[hints[i].encoder]);
-            jim_str_append(note, JIM_UI_VALUE_MAX, hints[i].press ? " click: " : " turn: ");
+        const int control = h->encoder >= 0 && h->encoder < (int)JIM_ENCODER_COUNT;
+        if (!control) { /* a line of text */
+            jim_text(c, x0 + 8, cy - JIM_GLYPH_H / 2, 1, h->text ? h->text : "", JIM_UI_DIM);
+            jim_str_copy(note, JIM_UI_VALUE_MAX, h->text ? h->text : "");
         } else {
-            x = x0 + 8;
+            /* columns: shift's arrow, the encoder's icon, the text: the same on every line */
+            if (h->text && h->text[0]) {
+                if (h->shift) {
+                    jim_ui_icon_shift(c, x0 + 14, cy);
+                    jim_str_copy(note, JIM_UI_VALUE_MAX, "shift+");
+                }
+                jim_ui_icon(c, x0 + 26, cy, (jim_encoder)h->encoder, h->press);
+                jim_text(c, x0 + 42, cy - JIM_GLYPH_H / 2, 1, h->text, JIM_UI_DIM);
+                jim_str_append(note, JIM_UI_VALUE_MAX, names[h->encoder]);
+                jim_str_append(note, JIM_UI_VALUE_MAX, h->press ? " click: " : " turn: ");
+                jim_str_append(note, JIM_UI_VALUE_MAX, h->text);
+            }
+            if (h->shifted && h->shifted[0]) { /* the same control with shift: after it, on the same line */
+                jim_ui_icon_shift(c, half, cy);
+                jim_ui_icon(c, half + 12, cy, (jim_encoder)h->encoder, h->press);
+                jim_text(c, half + 28, cy - JIM_GLYPH_H / 2, 1, h->shifted, JIM_UI_DIM);
+                if (note[0]) {
+                    jim_str_append(note, JIM_UI_VALUE_MAX, " | shift: ");
+                } else {
+                    jim_str_copy(note, JIM_UI_VALUE_MAX, "shift+");
+                    jim_str_append(note, JIM_UI_VALUE_MAX, names[h->encoder]);
+                    jim_str_append(note, JIM_UI_VALUE_MAX, h->press ? " click: " : " turn: ");
+                }
+                jim_str_append(note, JIM_UI_VALUE_MAX, h->shifted);
+            }
         }
-        jim_text(c, x, cy - JIM_GLYPH_H / 2, 1, hints[i].text, JIM_UI_DIM);
-        jim_str_append(note, JIM_UI_VALUE_MAX, hints[i].text);
         char name[JIM_UI_NAME_MAX], n[12];
         jim_str_copy(name, JIM_UI_NAME_MAX, "hint.");
         jim_decimal(n, i);

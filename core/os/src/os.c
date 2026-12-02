@@ -40,7 +40,7 @@ static void to_module(jim_unit unit, unsigned place, const jim_event *ev);
 static const char saver_logo[] = "JimOS";
 
 #define SETTINGS 3 /* rows on the settings page */
-#define ROW_FINDER 2 /* the safe-area finder: a orange click on it opens it (the owner, 2026-12-01) */
+#define ROW_FINDER 2 /* the safe-area finder: an orange click on it opens it (the owner, 2026-12-01) */
 
 static struct {
     int width, height;
@@ -53,7 +53,7 @@ static struct {
     unsigned browse;                /* the highlighted row of the effects to add */
     int help;   /* the help key is held */
     int shift;  /* the shift key is held */
-    int finder; /* the safe-area finder is open (E42; from settings, a orange click on its row) */
+    int finder; /* the safe-area finder is open (E42; from settings, an orange click on its row) */
     int settings;        /* the settings page is open (shift + help; the owner, 2026-12-01) */
     int setting;         /* the selected row */
     int timeout;         /* index into timeouts_ms */
@@ -191,8 +191,32 @@ static int layer(const jim_module *module)
 }
 
 /* E100: the effects list, the effects to add, and the delete pop-up (the owner's design). A row per effect in its
- * chain's order, with a small bar per listed control in its encoder's colour (ABI 4) and the arrow (a orange click opens
+ * chain's order, with a small bar per listed control in its encoder's colour (ABI 4) and the arrow (an orange click opens
  * it), then "add new effect"; or the platform's effects. Help explains the row the cursor is on. */
+/* A module's help (the conventions, docs/plans/ui-kit.md): from what it declares, the encoders left to right, each
+ * one's turn (its shift parameter on the same line) then its click (its shift tap alongside); then its `help` lines,
+ * which are notes on what isn't an encoder. At most `max` lines. */
+static int module_hints(const jim_module *m, jim_ui_hint *h, int max)
+{
+    int n = 0;
+    for (unsigned e = 0; m && e < JIM_ENCODERS && n < max; e++) {
+        const char *turn = m->params[e].name, *shift_turn = m->params[JIM_PARAM_SHIFT + e].name;
+        if ((turn || shift_turn) && n < max) {
+            h[n++] = (jim_ui_hint){ 0, (int8_t)e, 0, turn, shift_turn };
+        }
+        const char *tap = m->taps[e], *shift_tap = m->taps[JIM_PARAM_SHIFT + e];
+        if ((tap || shift_tap) && n < max) {
+            h[n++] = (jim_ui_hint){ 0, (int8_t)e, 1, tap, shift_tap };
+        }
+    }
+    for (unsigned i = 0; m && i < JIM_HELP_LINES && n < max; i++) {
+        if (m->help[i]) {
+            h[n++] = (jim_ui_hint){ 0, -1, 0, m->help[i], 0 };
+        }
+    }
+    return n;
+}
+
 /* The parameter an effect lists for green (0), white (1) or orange (2), or -1. */
 static int listed_param(const jim_module *m, unsigned k)
 {
@@ -242,8 +266,9 @@ static void draw_effects_list(const jim_canvas *c, jim_unit unit)
         jim_str_copy(title, sizeof title, "delete ");
         jim_str_append(title, sizeof title, m ? m->name : "");
         jim_str_append(title, sizeof title, "?");
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "delete" };
-        hints[n++] = (jim_ui_hint){ 0, -1, 0, "any other key: keep" };
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 1, "keep it", 0 };
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "delete it", 0 };
+        hints[n++] = (jim_ui_hint){ 0, -1, 0, "any other key: keep it", 0 };
         jim_ui_hints(c, title, hints, n);
         jim_ui_note("confirm", title, 0, 0, 0, 0);
         return;
@@ -259,27 +284,27 @@ static void draw_effects_list(const jim_canvas *c, jim_unit unit)
             jim_str_append(title, sizeof title, " / ");
             jim_str_append(title, sizeof title, list[os.browse]->name);
         }
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 0, "scroll list" };
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 1, "back to the effects" };
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "add it at the end" };
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 0, "scroll list", 0 };
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 1, "back to the effects", 0 };
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "add it", 0 };
     } else if (os.row[unit] > length) {
         jim_str_copy(title, sizeof title, "effects / add new effect");
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 0, "scroll list" };
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "choose an effect to add" };
-    } else { /* an effect's row: what each bar is and what turns it */
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 0, "scroll list", 0 };
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 1, "back", 0 };
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "choose an effect", 0 };
+    } else { /* an effect's row: blue, then each listed control, then orange's click */
         const jim_module *m = jim_os_slot_module(unit, os.row[unit]);
         jim_str_copy(title, sizeof title, "effects / ");
         jim_str_append(title, sizeof title, m ? m->name : "");
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 0, "scroll list" };
-        hints[n++] = (jim_ui_hint){ 1, JIM_ENCODER_1, 0, "move it" };
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 0, "scroll list", "move it" };
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 1, "back", 0 };
         for (unsigned k = 0; k < 3u; k++) { /* green, white, orange: each listed control */
             const int lp = listed_param(m, k);
             if (lp >= 0) {
-                hints[n++] = (jim_ui_hint){ 0, (int8_t)(JIM_ENCODER_2 + k), 0, m->params[lp].name };
+                hints[n++] = (jim_ui_hint){ 0, (int8_t)(JIM_ENCODER_2 + k), 0, m->params[lp].name, 0 };
             }
         }
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "open it" };
-        hints[n++] = (jim_ui_hint){ 1, JIM_ENCODER_4, 1, "delete it" };
+        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "open it", "delete it" };
     }
     jim_ui_hints(c, title, hints, n);
 }
@@ -320,6 +345,18 @@ void jim_os_draw(const jim_canvas *c)
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_list(c, rows, SETTINGS, os.setting);
         jim_ui_bar(c, "settings", "page 1", os.battery, os.charging, 1, 0); /* a blue click goes back */
+        if (os.help) { /* the help conventions: blue, then orange; what orange does depends on the row */
+            static char title[JIM_UI_VALUE_MAX];
+            jim_str_copy(title, sizeof title, "settings / ");
+            jim_str_append(title, sizeof title, rows[os.setting].name);
+            const jim_ui_hint hints[] = {
+                { 0, JIM_ENCODER_1, 0, "scroll list", 0 },
+                { 0, JIM_ENCODER_1, 1, "back", 0 },
+                os.setting == ROW_FINDER ? (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "open it", 0 }
+                                         : (jim_ui_hint){ 0, JIM_ENCODER_4, 0, "change it", 0 },
+            };
+            jim_ui_hints(c, title, hints, 3);
+        }
         return;
     }
     if (os.crash_lines) {
@@ -374,13 +411,20 @@ void jim_os_draw(const jim_canvas *c)
     }
     if (on_effects(os.mode) && !module) { /* E100: an empty chain */
         const jim_rect a = jim_ui_safe();
-        static const char *const lines[] = { "shift + T3 to add" };
         jim_text(c, a.x0 + 8, a.y0 + 40, 2, "no effect", JIM_WHITE);
-        jim_text(c, a.x0 + 8, a.y0 + 64, 1, lines[0], jim_ui_encoder_colour(JIM_ENCODER_4));
+        jim_ui_icon(c, a.x0 + 14, a.y0 + 67, JIM_ENCODER_4, 1); /* orange click: add one (shift + T3: the list) */
+        jim_text(c, a.x0 + 26, a.y0 + 64, 1, "add an effect", jim_ui_encoder_colour(JIM_ENCODER_4));
         jim_ui_note("effects", "no effect", a.x0 + 8, a.y0 + 40, 0, 0);
         if (os.help) {
-            static const char *const help[] = { "shift + T3: the effects list", "T1: the sound" };
-            jim_ui_help(c, "effects", help, 2);
+            static char title[JIM_UI_VALUE_MAX];
+            jim_str_copy(title, sizeof title, mode_names[os.mode]);
+            jim_str_append(title, sizeof title, " / no effect");
+            const jim_ui_hint hints[] = {
+                { 0, JIM_ENCODER_4, 1, "add an effect", 0 },
+                { 0, -1, 0, "shift + T3: the effects list", 0 },
+                { 0, -1, 0, os.mode == MODE_MASTER ? "" : "T1: the sound", 0 },
+            };
+            jim_ui_hints(c, title, hints, os.mode == MODE_MASTER ? 2 : 3);
         }
         return;
     }
@@ -401,22 +445,20 @@ void jim_os_draw(const jim_canvas *c)
             }
         }
     }
-    if (os.help && module) { /* M4.2: the module's own help lines */
-        const char *lines[JIM_HELP_LINES];
-        int n = 0;
-        for (unsigned i = 0; i < JIM_HELP_LINES; i++) {
-            if (module->help[i]) {
-                lines[n++] = module->help[i];
-            }
+    if (os.help) { /* the help conventions (docs/plans/ui-kit.md): the module's controls, then its notes */
+        jim_ui_hint hints[7];
+        int n = module_hints(module, hints, 7);
+        if (has_effects(os.mode) && n < 7) {
+            hints[n++] = (jim_ui_hint){ 0, -1, 0, os.mode == MODE_MASTER ? "T3: effects, shift + T3: the list"
+                                                                         : "T1 sound, T3 effects, shift+T3 list", 0 };
+        } else if (!module && n < 7) {
+            hints[n++] = (jim_ui_hint){ 0, -1, 0, "synth drum tape mixer: the modes", 0 };
         }
-        jim_ui_help(c, module->name, lines, n);
-    } else if (os.help) {
-        static const char *const lines[] = {
-            "synth drum tape mixer: mode",
-            "T1: the sound, T3: its effects",
-            "hold help: this page",
-        };
-        jim_ui_help(c, "help", lines, 3);
+        static char title[JIM_UI_VALUE_MAX];
+        jim_str_copy(title, sizeof title, mode_names[os.mode]);
+        jim_str_append(title, sizeof title, " / ");
+        jim_str_append(title, sizeof title, module ? module->name : "help");
+        jim_ui_hints(c, title, hints, n);
     }
 }
 
@@ -525,7 +567,7 @@ static void send_param(jim_unit unit, unsigned place, int e)
 }
 
 /* The settings page's controls; 1 if `event` was one of them. Blue (enc1) turned scrolls, orange (enc4)
- * turned edits the selected row; a blue click goes back (closes the page), a orange click goes to the next page (there
+ * turned edits the selected row; a blue click goes back (closes the page), an orange click goes to the next page (there
  * is only one so far). Notes still play. */
 static int settings_input(const jim_input *event)
 {
@@ -632,6 +674,14 @@ static int effects_key(jim_key key, int down)
         }
         return 1;
     }
+    if (os.view == VIEW_PAGE && on_effects(mode) && !shown_effect(unit) && key == JIM_KEY_ENC4) {
+        if (down) { /* "no effect": an orange click adds one (the effects to add; a blue click there: the list) */
+            os.view = VIEW_ADD;
+            os.browse = 0;
+            os.row[unit] = length + 1u;
+        }
+        return 1;
+    }
     if (os.view == VIEW_PAGE || !encoder) {
         return 0; /* the other keys, and an effect's own page, as before */
     }
@@ -655,7 +705,12 @@ static int effects_key(jim_key key, int down)
         return 1;
     }
     /* the effects list */
-    if (key == JIM_KEY_ENC4 && os.shift) {
+    if (key == JIM_KEY_ENC1) { /* blue click: back to the effect shown */
+        os.view = VIEW_PAGE;
+        if (mode != MODE_MASTER) {
+            os.page[mode] = PAGE_EFFECTS;
+        }
+    } else if (key == JIM_KEY_ENC4 && os.shift) {
         if (os.row[unit] <= length) {
             os.view = VIEW_CONFIRM;
         }

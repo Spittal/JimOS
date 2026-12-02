@@ -1,4 +1,4 @@
-# The safe-area finder (E42): a row in settings (shift + help), opened with a orange click on it, with the lines
+# The safe-area finder (E42): a row in settings (shift + help), opened with an orange click on it, with the lines
 # on the safe area's edges; each encoder moves its line a pixel a detent; a blue click (or help) closes it, its rect
 # becomes the safe area, and settings shows again.
 

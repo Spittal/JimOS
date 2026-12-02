@@ -90,9 +90,18 @@ the bezel, and `screenshot ... bezel` shows what the user would miss.
   - a turn is a disc in the encoder's colour with arrows going round it; a
     click is the disc with rays bursting off it;
   - both move a little while shown.
-- **Help runs left to right:** lines go in encoder order (blue, green, white,
-  orange), each encoder's turn before its click. The title says where the
-  cursor is ("effects / drive").
+- **Help runs left to right:** a line per control, in encoder order (blue,
+  green, white, orange), each encoder's turn before its click. A control's
+  shift variant sits on the same line, after shift's arrow. Notes that aren't
+  encoders (the T keys, number keys) come last, as text. The title says
+  where the cursor is ("synth / sub", "effects / drive", "settings / screen
+  timeout").
+- **A module's help is built by the host** from what it declares: its
+  parameters (shift layer alongside) and its taps. A module's `help` lines
+  are notes on anything else, never a description of its encoders.
+- **Clicks mean the same everywhere:** an orange click enters, opens, adds
+  or confirms; a blue click goes back or cancels, wherever there is
+  somewhere to go back to.
 - Values show units, and the same quantity is formatted the same everywhere.
 - What each key does across modules: shift as the modifier, holding help,
   the T1–T4 pages.

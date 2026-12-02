@@ -100,20 +100,20 @@ replaces stage 1's first version, which stepped through effects with T3).
 - **Shift + T3** opens the **effects list**: a row per effect in the chain's
   order, then "add new effect". Each effect's row has a small bar for each
   control it lists (ABI 4, `listed`), in the colour of the encoder that turns
-  it, and the arrow: a orange click opens it.
+  it, and the arrow: an orange click opens it.
   - **Blue** scrolls the rows. **Shift + blue** moves the highlighted effect
     earlier or later; never the "add" row.
   - **Green, white and orange** turn the highlighted effect's listed
     controls. The drive and the EQ list only their mix, on orange.
-  - **A orange click** on an effect opens its page. On "add new effect" it
-    opens the effects to add, where blue scrolls, a orange click adds the effect
+  - **An orange click** on an effect opens its page. On "add new effect" it
+    opens the effects to add, where blue scrolls, an orange click adds the effect
     at the end and opens its page, and a blue click goes back.
   - **Help, held,** explains the row the cursor is on, titled with where it
     is ("effects / drive"), in icons, left to right by encoder: blue turn
     scrolls the list, shift + blue turn moves it, each listed control, the
     orange click opens it, shift + orange click deletes it.
   - **Shift + orange click** asks to delete the effect, in a pop-up like the
-    crash page: a orange click deletes, any other key keeps it.
+    crash page: an orange click deletes, any other key keeps it.
 - **Lift does nothing here:** the list is the one way to delete.
 - **The master mode** works the same way, without a source.
 

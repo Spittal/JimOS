@@ -170,8 +170,7 @@ static void test_descriptor(void)
         while (m->params[i].name[length]) {
             length++;
         }
-        CHECK(length <= JIM_NAME_MAX);
-        CHECK(m->help[i] != 0);
+        CHECK(length <= JIM_NAME_MAX); /* help lines are notes only now: the host shows the controls (ui-kit.md) */
     }
 }
 

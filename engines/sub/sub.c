@@ -403,12 +403,7 @@ const jim_module JIM_SUB_DESCRIPTOR = {
         { "env", 16000 },
         { "detune", 9000 },
     },
-    .help = {
-        "blue: filter cutoff",
-        "green: filter resonance",
-        "white: filter envelope",
-        "orange: oscillator detune",
-    },
+    .help = { 0 }, /* notes only: the host shows the controls (ui-kit.md) */
     .init = init,
     .handle_event = handle_event,
     .process = process,

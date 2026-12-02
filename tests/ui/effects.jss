@@ -9,6 +9,10 @@ press t3
 expect ui bar.crumbs == synth / no effect
 expect ui effects == no effect
 expect screen golden/effects-none.png
+down help
+expect ui help == synth / no effect
+expect ui hint.0 == orange click: add an effect
+up help
 
 # Shift + T3: the list, only "add new effect" so far
 down shift
@@ -20,7 +24,8 @@ expect ui row.0 == add new effect
 down help
 expect ui help == effects / add new effect # help explains the row, in icons, left to right by encoder
 expect ui hint.0 == blue turn: scroll list
-expect ui hint.1 == orange click: choose an effect to add
+expect ui hint.1 == blue click: back
+expect ui hint.2 == orange click: choose an effect
 up help
 press enc4                                  # orange click: the effects to add
 expect ui bar.crumbs == synth / add effect
@@ -79,11 +84,10 @@ turn enc4 -50                               # the drive's mix
 expect ui list.orange == 50
 down help
 expect ui help == effects / drive           # the row: blue, then the bars' encoders, then orange's clicks
-expect ui hint.0 == blue turn: scroll list
-expect ui hint.1 == shift+blue turn: move it
+expect ui hint.0 == blue turn: scroll list | shift: move it
+expect ui hint.1 == blue click: back
 expect ui hint.2 == orange turn: mix
-expect ui hint.3 == orange click: open it
-expect ui hint.4 == shift+orange click: delete it
+expect ui hint.3 == orange click: open it | shift: delete it
 expect screen golden/effects-row-help.png
 up help
 expect screen golden/effects-list.png
@@ -113,7 +117,8 @@ down shift
 press enc4
 up shift
 expect ui confirm == delete eq?
-expect ui hint.0 == orange click: delete
+expect ui hint.0 == blue click: keep it
+expect ui hint.1 == orange click: delete it
 expect screen golden/effects-confirm.png
 press enc1                                  # blue click: keep it
 expect no ui confirm
@@ -149,3 +154,20 @@ wait 200
 expect audio active                         # synth through the master's EQ
 up c4
 expect visible
+
+# A blue click leaves the list for the effect shown; on "no effect" an orange click goes straight to adding
+press synth
+down shift
+press t3
+up shift
+expect ui bar.crumbs == synth / effects
+press enc1
+expect ui bar.crumbs == synth / 1/1 drive
+press drum
+press t3
+expect ui bar.crumbs == drum / no effect
+press enc4
+expect ui bar.crumbs == drum / add effect
+press enc1                                  # blue click: back to the (empty) list
+expect ui bar.crumbs == drum / effects
+expect ui list.selected == add new effect

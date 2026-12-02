@@ -1,4 +1,4 @@
-# The settings page (the owner, 2026-12-01): shift + help opens it; a list, blue (enc1) scrolls, orange (enc4) edits; a blue click goes back, a orange click is the next page (none yet).
+# The settings page (the owner, 2026-12-01): shift + help opens it; a list, blue (enc1) scrolls, orange (enc4) edits; a blue click goes back, an orange click is the next page (none yet).
 
 down shift
 press help
@@ -10,6 +10,12 @@ expect ui list.selected == screen timeout
 expect ui list.value == 30 s
 expect visible
 expect screen golden/settings.png
+down help                       # help: the row's controls, blue then orange
+expect ui help == settings / screen timeout
+expect ui hint.0 == blue turn: scroll list
+expect ui hint.1 == blue click: back
+expect ui hint.2 == orange turn: change it
+up help
 turn enc4 -1                    # 30 s -> 10 s
 expect ui list.value == 10 s
 turn enc1 1

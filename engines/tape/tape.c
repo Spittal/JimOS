@@ -1302,8 +1302,7 @@ const jim_module jim_engine_tape = {
         { "out level", Q15_MAX },
     },
     .taps = { 0, 0, 0, "bounce" },
-    .help = { "blue scrub; shift: slide take", "green loop end; shift: start",
-              "white speed; orange rec level", "1-3 loop 4 brk 5 rev 6 chop" },
+    .help = { "keys 1-3 loop, 4 break, 5 reverse", "6 chop" }, /* notes only: the host shows the controls */
     .init = init,
     .handle_event = handle_event,
     .process = process,

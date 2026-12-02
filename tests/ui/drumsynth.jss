@@ -33,7 +33,8 @@ expect ui drumsynth.drive == 25%
 expect screen golden/drumsynth-hat-edited.png
 
 down help
-expect ui help == drumsynth                 # the module's own help (ADR 0007)
+expect ui help == drum / drumsynth         # its controls, left to right (ui-kit.md help conventions)
+expect ui hint.0 == blue turn: pitch | shift: colour
 expect screen golden/drumsynth-help.png
 up help
 

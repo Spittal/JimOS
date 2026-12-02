@@ -71,7 +71,7 @@ const jim_ui_item *jim_ui_find(const char *name); /* or 0 */
 /* A list (the settings page; the model for every list view, the owner, 2026-12-01): rows of a name and a value,
  * scrolled so `selected` shows, which is highlighted with a blue marker (blue scrolls) and its value in the orange
  * encoder's colour (orange edits). A row with no value opens something: a small orange arrow pointing right where
- * its value would be (a orange click opens it). Draws inside the safe area above the bottom bar. Records "list.selected"
+ * its value would be (an orange click opens it). Draws inside the safe area above the bottom bar. Records "list.selected"
  * (its name), "list.value" (its value), "list.rows" (the count) and "row.N" (each shown row's name). */
 typedef struct jim_ui_row {
     const char *name;
@@ -82,7 +82,7 @@ typedef struct jim_ui_row {
     uint8_t bars[3];
 } jim_ui_row;
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected);
-/* A small arrow, 4 x 7 pixels, (x, y) its top left: pointing right (`right`: a orange click opens) or left (a blue click
+/* A small arrow, 4 x 7 pixels, (x, y) its top left: pointing right (`right`: an orange click opens) or left (a blue click
  * goes back), in `colour`. */
 void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colour);
 
@@ -116,13 +116,15 @@ void jim_ui_icon(const jim_canvas *c, int cx, int cy, jim_encoder encoder, int p
 void jim_ui_set_time(uint32_t ms);
 void jim_ui_icon_shift(const jim_canvas *c, int cx, int cy);
 typedef struct jim_ui_hint {
-    uint8_t shift;    /* 1: with shift held (its arrow first) */
-    int8_t encoder;   /* a jim_encoder, or -1 for a line of text only */
-    uint8_t press;    /* 1: a click; 0: a turn */
-    const char *text; /* what it does: a word or two */
+    uint8_t shift;       /* 1: with shift held (its arrow first) */
+    int8_t encoder;      /* a jim_encoder, or -1 for a line of text only */
+    uint8_t press;       /* 1: a click; 0: a turn */
+    const char *text;    /* what it does: a word or two; null or "": nothing without shift */
+    const char *shifted; /* what the same control does with shift held, on the same line; null: nothing */
 } jim_ui_hint;
-/* A help pop-up as jim_ui_help, each line the control's icons then its text. Records "help" (the title) and "hint.N",
- * for example "shift+orange click: delete" ("turn" for a turn; the text alone for a text-only line). */
+/* A help pop-up as jim_ui_help (the help conventions: docs/plans/ui-kit.md): a line per control, its icons then its
+ * text, and its shift variant after it on the same line. Records "help" (the title) and "hint.N", for example
+ * "orange click: open it | shift: delete it" ("turn" for a turn; the text alone for a text-only line). */
 void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int count);
 
 #endif
