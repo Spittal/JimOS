@@ -65,12 +65,12 @@ static uint32_t window_frames;
 static volatile uint32_t window_done; /* frames in the published window */
 #define WINDOW_FRAMES JIM_SAMPLE_RATE
 
-uint32_t jim_audio_mark(void)
+JIM_COLD uint32_t jim_audio_mark(void)
 {
     return head;
 }
 
-int jim_audio_reached(uint32_t mark)
+JIM_COLD int jim_audio_reached(uint32_t mark)
 {
     return (int32_t)(tail - mark) >= 0;
 }
@@ -84,7 +84,7 @@ static q31 add_sat(q31 a, q31 b)
     return (q31)s;
 }
 
-void jim_audio_monitor(int on)
+JIM_COLD void jim_audio_monitor(int on)
 {
     monitor = on;
 }

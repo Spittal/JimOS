@@ -109,7 +109,7 @@ _Static_assert(sizeof(tape_state) <= JIM_TAPE_STATE_BYTES, "JIM_TAPE_STATE_BYTES
 
 static const int32_t steps[7] = { 32768, 43691, 49152, 65536, 87381, 98304, 131072 }; /* 1/2, 2/3, 3/4, 1, 4/3, 3/2, 2 */
 
-static void init(void *state, const jim_module_config *config)
+static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     tape_state *s = state;
     s->pool = config->bulk;
@@ -1267,7 +1267,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
 }
 
 /* The screen moves by itself while the tape or a voice does. */
-static int animating(const void *state)
+static JIM_COLD int animating(const void *state)
 {
     const tape_state *s = state;
     return s->transport == PLAYING || s->transport == RECORDING || s->push != 0 || s->wind != 0 ||

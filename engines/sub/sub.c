@@ -129,7 +129,7 @@ static void place_voices(sub_state *s)
     }
 }
 
-static void init(void *state, const jim_module_config *config)
+static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     (void)config;
     sub_state *s = state;

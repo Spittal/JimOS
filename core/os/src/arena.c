@@ -1,9 +1,11 @@
 /* Memory for modules added while the OS runs (arena.h, ADR 0008). */
 #include "arena.h"
 
+#include "jim/module.h" /* JIM_COLD: main loop only, so in SDRAM on the unit (E95) */
+
 #define GRAIN 32u
 
-void jim_arena_init(jim_arena *a, void *base, uint32_t size)
+JIM_COLD void jim_arena_init(jim_arena *a, void *base, uint32_t size)
 {
     a->base = base;
     a->size = base ? size & ~(GRAIN - 1u) : 0u;
@@ -15,7 +17,7 @@ void jim_arena_init(jim_arena *a, void *base, uint32_t size)
     }
 }
 
-void *jim_arena_alloc(jim_arena *a, uint32_t bytes, uint32_t align)
+JIM_COLD void *jim_arena_alloc(jim_arena *a, uint32_t bytes, uint32_t align)
 {
     if (!bytes || align > GRAIN || (align & (align - 1u))) {
         return 0;
@@ -44,7 +46,7 @@ void *jim_arena_alloc(jim_arena *a, uint32_t bytes, uint32_t align)
     return 0;
 }
 
-static void merge(jim_arena *a, uint32_t i) /* block i with the one after it, both free */
+JIM_COLD static void merge(jim_arena *a, uint32_t i) /* block i with the one after it, both free */
 {
     a->blocks[i].length += a->blocks[i + 1u].length;
     for (uint32_t j = i + 1u; j + 1u < a->count; j++) {
@@ -53,7 +55,7 @@ static void merge(jim_arena *a, uint32_t i) /* block i with the one after it, bo
     a->count--;
 }
 
-void jim_arena_free(jim_arena *a, void *p)
+JIM_COLD void jim_arena_free(jim_arena *a, void *p)
 {
     if (!p || !a->base || (uint8_t *)p < a->base) {
         return;

@@ -52,7 +52,7 @@ static void set_param(sine_state *s, uint8_t index, q15 value)
     }
 }
 
-static void init(void *state, const jim_module_config *config)
+static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     (void)config;
     sine_state *s = state;

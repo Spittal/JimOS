@@ -119,7 +119,7 @@ static void set_param(eq_state *s, uint8_t param, q15 value)
     }
 }
 
-static void init(void *state, const jim_module_config *config)
+static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     eq_state *s = state;
     for (uint8_t p = 0; p < JIM_PARAM_COUNT; p++) {

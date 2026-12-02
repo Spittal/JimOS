@@ -325,7 +325,7 @@ static void render_voice(voice *v, q31 *mix, uint32_t frames)
 
 /* ---- the module ---- */
 
-static void init(void *state, const jim_module_config *config)
+static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     (void)config;
     drum_state *s = state;
@@ -398,7 +398,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
 }
 
-static int animating(const void *state)
+static JIM_COLD int animating(const void *state)
 {
     return jim_drumsynth_voices_sounding(state) != 0u; /* the key strip lights the sounding keys */
 }
