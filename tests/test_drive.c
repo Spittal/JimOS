@@ -32,20 +32,6 @@ static const jim_event drive_events[] = {
 #define DRIVE_EVENTS (sizeof drive_events / sizeof drive_events[0])
 
 /* FNV-1a over every output sample, little-endian, left then right. */
-static uint32_t hash_block(uint32_t hash, const q31 *left, const q31 *right, uint32_t frames)
-{
-    for (uint32_t n = 0; n < frames; n++) {
-        uint32_t samples[2] = { (uint32_t)left[n], (uint32_t)right[n] };
-        for (int c = 0; c < 2; c++) {
-            for (int byte = 0; byte < 4; byte++) {
-                hash ^= (samples[c] >> (8 * byte)) & 0xFFu;
-                hash *= 16777619u;
-            }
-        }
-    }
-    return hash;
-}
-
 static void drive_init(void)
 {
     for (uint32_t i = 0; i < sizeof drive_memory / sizeof drive_memory[0]; i++) {
@@ -75,7 +61,7 @@ static uint32_t render_hash(uint32_t block)
                JIM_RUNNER_OK);
     drive_init();
     q31 left[MAX_BLOCK], right[MAX_BLOCK];
-    uint32_t hash = 2166136261u;
+    uint32_t hash = TEST_HASH_START;
     uint32_t next = 0;
     for (uint32_t done = 0; done < scenario->frames;) {
         uint32_t frames = scenario->frames - done < block ? scenario->frames - done : block;
@@ -91,7 +77,7 @@ static uint32_t render_hash(uint32_t block)
             jim_engine_drive.process(drive_memory, left + at, right + at, left + at, right + at, run);
             at += run;
         }
-        hash = hash_block(hash, left, right, frames);
+        hash = test_hash_stereo(hash, left, right, frames);
         done += frames;
     }
     return hash;

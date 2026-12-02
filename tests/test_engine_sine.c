@@ -20,20 +20,6 @@
 static uint64_t state_memory[STATE_WORDS];
 
 /* FNV-1a over every output sample, little-endian, left then right. */
-static uint32_t hash_block(uint32_t hash, const q31 *left, const q31 *right, uint32_t frames)
-{
-    for (uint32_t n = 0; n < frames; n++) {
-        uint32_t samples[2] = { (uint32_t)left[n], (uint32_t)right[n] };
-        for (int c = 0; c < 2; c++) {
-            for (int byte = 0; byte < 4; byte++) {
-                hash ^= (samples[c] >> (8 * byte)) & 0xFFu;
-                hash *= 16777619u;
-            }
-        }
-    }
-    return hash;
-}
-
 static uint32_t render_hash(const jim_scenario *scenario, uint32_t block)
 {
     jim_runner runner;
@@ -42,11 +28,11 @@ static uint32_t render_hash(const jim_scenario *scenario, uint32_t block)
                                                scenario->events, scenario->event_count);
     CHECK_EQ_I(status, JIM_RUNNER_OK);
     q31 left[MAX_BLOCK], right[MAX_BLOCK];
-    uint32_t hash = 2166136261u;
+    uint32_t hash = TEST_HASH_START;
     for (uint32_t done = 0; done < scenario->frames; done += block) {
         uint32_t frames = scenario->frames - done < block ? scenario->frames - done : block;
         jim_runner_render(&runner, left, right, frames);
-        hash = hash_block(hash, left, right, frames);
+        hash = test_hash_stereo(hash, left, right, frames);
     }
     return hash;
 }

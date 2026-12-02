@@ -23,6 +23,11 @@ void test_fail_at(const char *file, int line, const char *expression);
 void test_fail_int(const char *file, int line, const char *expression, int64_t got, int64_t want);
 int test_summary(void);
 
+/* The golden hash of rendered audio: 32-bit FNV-1a over each frame's left then right sample, low byte first.
+ * Start from TEST_HASH_START and feed every block in order. */
+#define TEST_HASH_START 2166136261u
+uint32_t test_hash_stereo(uint32_t hash, const int32_t *left, const int32_t *right, uint32_t frames);
+
 #define CHECK(cond) \
     do { \
         if (!(cond)) test_fail_at(__FILE__, __LINE__, #cond); \

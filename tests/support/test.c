@@ -60,3 +60,17 @@ int test_summary(void)
     test_print(test_failures ? "FAILED\n" : "ok\n");
     return test_failures ? 1 : 0;
 }
+
+uint32_t test_hash_stereo(uint32_t hash, const int32_t *left, const int32_t *right, uint32_t frames)
+{
+    for (uint32_t n = 0; n < frames; n++) {
+        uint32_t samples[2] = { (uint32_t)left[n], (uint32_t)right[n] };
+        for (int c = 0; c < 2; c++) {
+            for (int byte = 0; byte < 4; byte++) {
+                hash ^= (samples[c] >> (8 * byte)) & 0xFFu;
+                hash *= 16777619u;
+            }
+        }
+    }
+    return hash;
+}
