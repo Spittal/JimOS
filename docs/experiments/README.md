@@ -4586,3 +4586,10 @@ decoder, so they hid this.
 0, ppi 0800. The only gap logged so far is a 494 ms stall at boot. The flick
 itself needs the owner's hand: a fast flick of blue should now move the tape,
 and the log line shows the read gaps.
+
+**The owner's flicks (2026-12-02).** "Looks good". The log while flicking
+said `fast steps` 5–41 in each 10 s, so the new decoding rule was doing the
+work. Reads were at most 7.4–9.2 ms apart, not the 2 ms aimed at: something
+else holds up the main loop that long. The suspects are the other I2C
+polls (gauge, accelerometer, clock, volume, key scans) and a frame's drawing.
+Worth finding before relying on faster reads.
