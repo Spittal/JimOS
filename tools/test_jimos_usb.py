@@ -273,6 +273,11 @@ with tempfile.TemporaryDirectory() as d:
         pass
     check(loaded == [True], "the holder: the claim, then libusb")
     check("last used by `jimos log`" in load("device_lock").status(), "the claim records the use")
+    try:
+        usb.Device()
+    except RuntimeError:
+        pass
+    check("last used by `test_jimos_usb.py`" in load("device_lock").status(), "with no use given: the command line")
 
 print(f"jimos usb: {failures} failures")
 sys.exit(1 if failures else 0)

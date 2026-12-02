@@ -7,10 +7,11 @@ usage:
   op1_usb.py --watch [S]     the pins every 0.1 s for S seconds (default 30), printing each change
   op1_usb.py --reboot        ask the image to restart (hold COM on the OP-1 for TE-BOOT's menu)
 
-Otherwise only reads: GET_DESCRIPTOR and the image's vendor requests 1 and 3 (device to host; 3, the
-log, is read by tools/jimos.py log). --reboot is
-the one command a device receives from this repository (SAFETY.md S5): vendor request 2, value
-0x7E57, no data; the image restarts through its watchdog. Nothing is written to the device.
+Otherwise this tool only reads: GET_DESCRIPTOR and the image's vendor request 1 (device to host). --reboot is
+the restart request (SAFETY.md S5): vendor request 2, value 0x7E57, no data; the image restarts through its
+watchdog. tools/jimos.py reaches the unit through Device too: its reads (vendor requests 3, 7 and 8: the log, the
+screen, the crash record) and S5's developer commands (vendor_out, requests 4 to 6: an image to run from RAM,
+input events). Nothing is stored on the device.
 Device 1209:0001 (JimOS diagnostics). Every use takes or renews the unit's claim first (tools/device_lock.py,
 docs/parallel.md): refused while another agent holds it.
 Needs libusb-1.0 (Homebrew: brew install libusb). Standard library otherwise.
@@ -22,13 +23,13 @@ import ctypes.util
 import struct
 import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I does not put this directory on the path
+import device_lock  # noqa: E402
 
 VENDOR, PRODUCT = 0x1209, 0x0001
 NAMES = ["manufacturer", "product", "serial", "configuration", "interface"]
-
-
-def _base_name(arg: str) -> str:
-    return arg.rsplit("/", 1)[-1]
 
 
 def load() -> ctypes.CDLL:
@@ -42,20 +43,10 @@ def load() -> ctypes.CDLL:
     sys.exit("libusb-1.0 not found (brew install libusb)")
 
 
-def _device_lock():
-    """tools/device_lock.py (python -I does not put this directory on the path)."""
-    import importlib.util
-    from pathlib import Path
-    spec = importlib.util.spec_from_file_location("device_lock", Path(__file__).resolve().parent / "device_lock.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 class Device:
     def __init__(self, use: str | None = None) -> None:
         # One holder uses the unit at a time (docs/parallel.md): take or renew the claim, or exit with who holds it.
-        _device_lock().guard(use or " ".join(_base_name(a) for a in sys.argv[:2]))
+        device_lock.guard(use or " ".join(a.rsplit("/", 1)[-1] for a in sys.argv[:2]))
         self.lib = lib = load()
         lib.libusb_open_device_with_vid_pid.restype = ctypes.c_void_p
         lib.libusb_open_device_with_vid_pid.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16]
