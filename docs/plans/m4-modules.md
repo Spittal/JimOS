@@ -1,8 +1,21 @@
 # M4: The module platform
 
-**Status:** sketch, 2026-11-30. It becomes a plan once M3's keys, sound and
-`jimos run` work. API design and the simulator (M3.14, developer-experience.md) can start before
-then.
+**Status:** a plan, 2026-12-01 (M3's keys, sound, sound in and `jimos run` work). The order below; each step
+sim-first (ADR 0006), then on the unit, logged in docs/experiments.
+
+## The order
+
+| # | Step | Done when |
+|---|---|---|
+| 4.1 | **The module ABI** (ADR 0007): one descriptor for every kind (synth, effect, input, tape...): its kind, parameters (name, range, how shown), help lines, state, and the audio callback with an input and an output (a synth ignores its input; an effect processes it). The engine ABI (v1) becomes its synth case. | the header and the ADR; `sub` and `sine` ported, goldens unchanged |
+| 4.2 | **The host**: slots in a chain (synth, its effect, the master rack, out), the four encoders bound to the slot on screen, help drawn by the core from the module's declaration, parameters drawn by the UI kit | the shell's synth mode is `sub` in a slot; session tests |
+| 4.3 | **The first effect** (a drive), in the synth's effect slot and the master rack: one ABI in both | sessions, a golden hash, the unit |
+| 4.4 | **Per-module CPU meters** (M3.8): cycles per module in the audio interrupt, in the log and `jimos top` | the unit's numbers |
+| 4.5 | **Module files and `jimos push`**: our relocatable format (manifest, imports by name from the core's export table, CRC); the simulator loads the same modules as shared libraries | `sub` pushed to the unit into RAM and played |
+| 4.6 | **Hot reload and isolation**: swap at a block boundary keeping state; a module that faults or overruns is unloaded and named, the OS keeps running (E69's crash handler, per module) | a push while playing; a deliberately faulting module |
+| 4.7 | **The rest of the first modules**: drum voice, input (mic: meter, gain, monitoring), tape in RAM, recorder, sequencer, LFO and modulation routing (with the core's tempo service and MIDI clock), PO sync | each with its session and unit check |
+| 4.8 | **The developer kit**: `jimos new`, `jimos dev`, `jimos check`, the getting-started guide | a new module from nothing to sound on the unit in under fifteen minutes |
+| 4.9 | **Settings pages** (shift + help), the safe-area finder the first | the page list in the simulator |
 
 ## Goal
 
