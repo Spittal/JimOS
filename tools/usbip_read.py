@@ -76,13 +76,7 @@ class Device:
 
     def restart(self) -> int:
         """The restart request: vendor, host to device, request 2, value 0x7E57, no data. Returns its status."""
-        self.seq += 1
-        setup = struct.pack("<BBHHH", 0x40, 2, 0x7E57, 0, 0)
-        header = struct.pack(">IIIII", CMD_SUBMIT, self.seq, 0x00010002, 0, 0)
-        header += struct.pack(">IiiiI", 0, 0, 0, 0, 0) + setup
-        self.sock.sendall(header)
-        reply = recv_exact(self.sock, 48)
-        return struct.unpack(">i", reply[20:24])[0]
+        return self.control_out(2, 0x7E57, 0, b"")
 
     def control_out(self, request: int, value: int, index: int, data: bytes) -> int:
         """A vendor request from host to device with data (the developer commands, SAFETY.md S5). Its status."""
