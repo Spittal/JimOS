@@ -112,6 +112,9 @@ typedef struct jim_module {
     /* Optional (null: the core draws its standard screen from params): the module's own screen, drawn with the UI
      * kit into `canvas` (a struct jim_canvas). Called from the main loop, never the audio path; reads state only. */
     void (*draw)(const void *state, const struct jim_canvas *canvas);
+    /* Optional: nonzero while its screen moves by itself (a tape rolling): the host redraws it every frame (at most 30
+     * a second, the frame clock) while it is on screen. Main loop only; reads state only. */
+    int (*animating)(const void *state);
 } jim_module;
 
 #endif

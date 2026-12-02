@@ -4343,3 +4343,45 @@ Simulator: `tests/ui/tape.jss` records the synth, goes back and plays it
   tape's state had to shrink its map to 256 blocks a track).
 - More tape (T3–T9) needs the instruction cache and code in SDRAM first
   (M4.5's prerequisite, now urgent).
+
+## E87: Drawing fast enough for a moving tape (M4.7) (2026-12-01)
+
+**The owner, on E86's tape:** "very unresponsive and janky, it should be
+buttery smooth". Two causes:
+- The tape's screen only redrew on input, so while the tape rolled the head
+  and time froze, then jumped.
+- Drawing was slow: 15.4 ms a present. The main loop, which also polls the
+  keys, stalls for that long.
+
+**Measured** (the 10 s line now gives a present and its drawing share,
+`draw N (scene M) us`):
+- **Before:** a present 15.4 ms, 13.0 of it drawing the scene; copying the
+  tiles was only 2.3 ms.
+- **The cause:** on the unit the scene is drawn once per 32 × 32 tile, 50
+  times a frame, and most of each pass lands outside the tile.
+
+**Changes.**
+- `jim_text` skips characters (and whole lines) that can't touch the canvas.
+- On the unit the UI kit doesn't record what it draws
+  (`jim_ui_set_recording(0)`): nothing there reads the record, and it was a
+  string copy per widget per tile.
+- The tape's lanes are drawn only in the tiles they cross, and step the map
+  without a division a column (the Blackfin has no divider).
+- The tape's screen code is compiled for size (L1 code is full). The
+  pin-watch image is built only on request (E73's job is done; it no longer
+  fits).
+- `animating`, an optional module callback: nonzero while its screen moves
+  by itself. The host redraws it every frame (at most 30 a second, E78's
+  frame clock). The tape animates while it rolls or the push dies away.
+
+**Result (unit, RAM runs).**
+
+| Screen | Before | After |
+|---|---|---|
+| shell (synth) | 8.2 ms (drawing 6.3) | 4.9 ms (3.3) |
+| tape | 12.3 ms (drawing 9.9) | 4.6 ms (2.7) |
+| tape, rolling and recording, every frame | not redrawn | 5.3 ms at most; late 0, `ppi` 0800 |
+
+**Also:** the disk filled. 308 gate runs kept three NAND images each (about
+1.6 GB a run). Their images were removed (the records, traces and screens
+stay), and the gate now deletes them itself once the record is written.

@@ -42,9 +42,16 @@ void jim_ui_begin(void)
     count = 0;
 }
 
+static int recording = 1;
+
+void jim_ui_set_recording(int on)
+{
+    recording = on;
+}
+
 void jim_ui_note(const char *name, const char *value, int x, int y, int w, int h)
 {
-    if (count == JIM_UI_MAX_ITEMS) {
+    if (!recording || count == JIM_UI_MAX_ITEMS) {
         return;
     }
     jim_ui_item *item = &items[count++];

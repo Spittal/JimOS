@@ -29,6 +29,7 @@
 #include "jim/platform/op1_codec.h"
 
 #include "jim/os.h"
+#include "jim/ui.h"
 #include "jim/platform/op1_display.h"
 #include "gauge.h"
 #include "log_ring.h"
@@ -49,6 +50,7 @@ static void log_put(const char *s)
 
 void jim_hal_op1_init(jim_rgb565 *frame, jim_op1_screen screen)
 {
+    jim_ui_set_recording(0); /* E87: nothing on the unit reads the record of what is drawn */
     panel_frame = frame;
     panel_screen = screen;
     char number[12];
@@ -68,6 +70,7 @@ void jim_hal_op1_set_time(uint32_t ms)
 #define TILE 32
 static jim_rgb565 tile[TILE * TILE] __attribute__((aligned(4)));
 static uint32_t present_max; /* E68: the slowest present since the last report, in cycles */
+static uint32_t draw_cycles, draw_at_max; /* E87: drawing's share of a present (the rest: the tiles' copies) */
 
 static void present_tiles(int tx0, int ty0, int tx1, int ty1);
 
@@ -120,12 +123,17 @@ static void present_tiles(int tx0, int ty0, int tx1, int ty1)
      * and the picture came back shifted. Now the scene is drawn a 32 x 32 tile at a time in L1 and each tile is
      * copied by memory DMA. */
     uint32_t t0, t1;
+    draw_cycles = 0;
     __asm__ volatile("%0 = CYCLES;" : "=d"(t0));
     for (int y0 = ty0; y0 < ty1; y0 += TILE) {
         for (int x0 = tx0; x0 < tx1; x0 += TILE) {
             const int tw = tx1 - x0 < TILE ? tx1 - x0 : TILE, th = ty1 - y0 < TILE ? ty1 - y0 : TILE;
             const jim_canvas c = { tile, tw, th, TILE, x0, y0 };
+            uint32_t d0, d1;
+            __asm__ volatile("%0 = CYCLES;" : "=d"(d0));
             jim_os_draw(&c);
+            __asm__ volatile("%0 = CYCLES;" : "=d"(d1));
+            draw_cycles += d1 - d0; /* E87: the scene drawn, against the copies */
             if (jim_op1_display_copy(panel_frame, panel_screen, tile, TILE, x0, y0, tw, th) && !copy_failed) {
                 copy_failed = 1;
                 jim_hal_log(JIM_LOG_WARN, "display", "memory DMA copy failed");
@@ -135,6 +143,7 @@ static void present_tiles(int tx0, int ty0, int tx1, int ty1)
     jim_op1_display_show(panel_frame, panel_screen);
     __asm__ volatile("%0 = CYCLES;" : "=d"(t1));
     if (t1 - t0 > present_max) {
+        draw_at_max = draw_cycles;
         present_max = t1 - t0;
     }
     const uint32_t status = jim_op1_display_status();
@@ -155,6 +164,11 @@ uint32_t jim_hal_op1_present_max_us(void)
     const uint32_t m = present_max;
     present_max = 0;
     return m / 400u; /* 400 cycles a microsecond */
+}
+
+uint32_t jim_hal_op1_draw_at_max_us(void)
+{
+    return draw_at_max / 400u;
 }
 
 int jim_hal_sound_in_select(jim_sound_in source)

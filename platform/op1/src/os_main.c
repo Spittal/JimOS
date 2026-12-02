@@ -485,7 +485,14 @@ int main(void)
             jim_hex(n, *(volatile uint16_t *)0xFFC00D30u, 4);
             jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, " draw ");
+            const uint32_t scene = jim_hal_op1_draw_at_max_us();
             jim_decimal(n, (int32_t)jim_hal_op1_present_max_us());
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " (scene ");
+            jim_decimal(n, (int32_t)scene);
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, ")");
+            n[0] = 0;
             jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, " us");
             { /* E80: the input's loudest sample since the last report (Q15), and blocks read while being written */

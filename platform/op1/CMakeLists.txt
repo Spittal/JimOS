@@ -46,24 +46,28 @@ jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/hal_op1.c src/log_rin
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape)
 target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
 
+# jimos-os-pinwatch (E73): built only with -DJIM_BUILD_PINWATCH=ON since its job (finding the power switch) is done
+# and L1 code is full (E86).
+if(JIM_BUILD_PINWATCH)
 # jimos-os-pinwatch (E73): jimos-os that turns on the GPIO inputs' buffers and logs their levels, to find the power
-# switch (SAFETY.md S8, the owner's approval, 2026-12-01). Gated with --diagnostic-inputs: run from RAM, never released.
-add_library(jim_platform_op1_pinwatch OBJECT src/mem.c src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c
-            src/ramrun.c panel.c twi.c)
-target_include_directories(jim_platform_op1_pinwatch PUBLIC include)
-target_compile_definitions(jim_platform_op1_pinwatch PRIVATE JIM_DIAG_INPUTS=1)
-add_executable(jimos-os-pinwatch src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
-               src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c
-               $<TARGET_OBJECTS:jim_platform_op1_pinwatch> $<TARGET_OBJECTS:jim_op1_screen>)
-target_include_directories(jimos-os-pinwatch PRIVATE include src)
-target_compile_definitions(jimos-os-pinwatch PRIVATE JIM_DIAG_INPUTS=1)
-target_link_libraries(jimos-os-pinwatch PRIVATE jim_os jim_engine_sub jim_engine_tape jim_gfx gcc)
-target_link_options(jimos-os-pinwatch PRIVATE -T ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld -Wl,--no-warn-rwx-segments)
-set_target_properties(jimos-os-pinwatch PROPERTIES SUFFIX ".elf" LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld)
-add_custom_command(TARGET jimos-os-pinwatch POST_BUILD
-    COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkldr.py build
-            $<TARGET_FILE:jimos-os-pinwatch> ${CMAKE_CURRENT_BINARY_DIR}/jimos-os-pinwatch.ldr
-    VERBATIM)
+    # switch (SAFETY.md S8, the owner's approval, 2026-12-01). Gated with --diagnostic-inputs: run from RAM, never released.
+    add_library(jim_platform_op1_pinwatch OBJECT src/mem.c src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c
+                src/ramrun.c panel.c twi.c)
+    target_include_directories(jim_platform_op1_pinwatch PUBLIC include)
+    target_compile_definitions(jim_platform_op1_pinwatch PRIVATE JIM_DIAG_INPUTS=1)
+    add_executable(jimos-os-pinwatch src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
+                   src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c
+                   $<TARGET_OBJECTS:jim_platform_op1_pinwatch> $<TARGET_OBJECTS:jim_op1_screen>)
+    target_include_directories(jimos-os-pinwatch PRIVATE include src)
+    target_compile_definitions(jimos-os-pinwatch PRIVATE JIM_DIAG_INPUTS=1)
+    target_link_libraries(jimos-os-pinwatch PRIVATE jim_os jim_engine_sub jim_engine_tape jim_gfx gcc)
+    target_link_options(jimos-os-pinwatch PRIVATE -T ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld -Wl,--no-warn-rwx-segments)
+    set_target_properties(jimos-os-pinwatch PROPERTIES SUFFIX ".elf" LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld)
+    add_custom_command(TARGET jimos-os-pinwatch POST_BUILD
+        COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkldr.py build
+                $<TARGET_FILE:jimos-os-pinwatch> ${CMAKE_CURRENT_BINARY_DIR}/jimos-os-pinwatch.ldr
+        VERBATIM)
+endif()
 
 # jimos-os-slavetest (E50): the codec as slave, the SPORT driving the clocks, outputs on at -24 dB, c4 held.
 jim_op1_image(jimos-os-slavetest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S

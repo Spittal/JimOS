@@ -56,6 +56,9 @@ int jim_ui_item_visible(const jim_ui_item *item);
 
 
 void jim_ui_begin(void);
+/* Whether widgets record what they draw (on by default). The unit turns it off (E87): it draws the scene once per
+ * tile and nothing there reads the record, which was a string copy per widget per tile. */
+void jim_ui_set_recording(int on);
 /* Records an item; widgets call it, and so can a module for something it draws itself. Long names and values
  * are cut; items past JIM_UI_MAX_ITEMS are dropped. */
 void jim_ui_note(const char *name, const char *value, int x, int y, int w, int h);

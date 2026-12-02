@@ -73,7 +73,13 @@ const uint8_t *jim_glyph(char ch)
 
 int jim_text(const jim_canvas *c, int x, int y, int scale, const char *s, jim_rgb565 colour)
 {
+    /* E87: on the unit the scene is drawn once per 32 x 32 tile, so most text lies outside the canvas: skip what
+     * can't touch it, a line or a character at a time, before testing pixels. */
+    const int outside_rows = y >= c->y0 + c->height || y + JIM_GLYPH_H * scale <= c->y0;
     for (; *s; s++, x += JIM_GLYPH_ADVANCE * scale) {
+        if (outside_rows || x >= c->x0 + c->width || x + JIM_GLYPH_W * scale <= c->x0) {
+            continue;
+        }
         const uint8_t *rows = jim_glyph(*s);
         for (int row = 0; row < JIM_GLYPH_H; row++) {
             for (int col = 0; col < JIM_GLYPH_W; col++) {

@@ -192,11 +192,18 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
 
 /* ---- the screen (T9 makes it the full one: reels, takes, loop, bars) ---- */
 
+/* The screen is off the audio path: compiled for size on the unit, where L1 code is full (E86). */
+#if defined(__GNUC__) && !defined(__clang__)
+#define COLD __attribute__((optimize("Os")))
+#else
+#define COLD
+#endif
+
 #define LANE_H 7
 #define LANE_GAP 2
 #define WINDOW_SECONDS 8 /* the lanes show 8 s of tape, the head in the middle */
 
-static void draw(const void *state, const struct jim_canvas *canvas)
+static COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const tape_state *s = state;
     const jim_canvas *c = canvas;
@@ -204,19 +211,31 @@ static void draw(const void *state, const struct jim_canvas *canvas)
     const int x0 = a.x0 + 4, x1 = a.x1 - 4, mid = (x0 + x1) / 2, y0 = a.y0 + 4;
     const int32_t per_px = (int32_t)(WINDOW_SECONDS * JIM_SAMPLE_RATE) / (x1 - x0);
     const uint32_t block_len = s->len / MAP_BLOCKS ? s->len / MAP_BLOCKS : 1u;
+    /* only this canvas's columns and lanes: on the unit the screen is drawn a tile at a time (E87) */
+    const int cx0 = c->x0 > x0 ? c->x0 : x0, cx1 = c->x0 + c->width < x1 ? c->x0 + c->width : x1;
     for (uint32_t t = 0; t < TRACKS; t++) {
         const int y = y0 + (int)t * (LANE_H + LANE_GAP);
+        if (y >= c->y0 + c->height || y + LANE_H <= c->y0) {
+            continue;
+        }
         jim_fill(c, x0, y + LANE_H / 2, x1, y + LANE_H / 2 + 1, JIM_UI_LINE); /* the lane */
-        /* only this canvas's columns: on the unit the screen is drawn a tile at a time */
-        const int cx0 = c->x0 > x0 ? c->x0 : x0, cx1 = c->x0 + c->width < x1 ? c->x0 + c->width : x1;
-        for (int x = cx0; x < cx1; x++) {
-            const int32_t at = (int32_t)s->pos + (x - mid) * per_px;
-            if (at < 0 || (uint32_t)at >= s->len) {
-                continue;
-            }
-            const uint32_t block = (uint32_t)at / block_len;
-            if (block < MAP_BLOCKS && (s->map[t][block / 8] & (1u << (block % 8)))) {
+        /* the map block under each column, stepped without a division a column (none in hardware) */
+        int32_t at = (int32_t)s->pos + (cx0 - mid) * per_px;
+        int32_t block = at >= 0 ? (int32_t)((uint32_t)at / block_len) : -1;
+        int32_t into = at >= 0 ? (int32_t)((uint32_t)at % block_len) : 0;
+        for (int x = cx0; x < cx1; x++, at += per_px) {
+            if (at >= 0 && (uint32_t)at < s->len && block >= 0 && block < (int32_t)MAP_BLOCKS &&
+                (s->map[t][block / 8] & (1u << (block % 8)))) {
                 jim_fill(c, x, y + 1, x + 1, y + LANE_H - 1, t == s->track ? JIM_ORANGE : JIM_GREY);
+            }
+            into += per_px;
+            while (into >= (int32_t)block_len) {
+                into -= (int32_t)block_len;
+                block++;
+            }
+            if (at < 0 && at + per_px >= 0) { /* crossing the tape's start */
+                block = 0;
+                into = at + per_px;
             }
         }
         if (t == s->track) {
@@ -245,6 +264,13 @@ static void draw(const void *state, const struct jim_canvas *canvas)
     jim_ui_note("tape.time", line, x1 - jim_text_width(2, line), lanes_end + 8, jim_text_width(2, line), 14);
 }
 
+/* The screen moves by itself while the tape does (the head, the time, the lanes). */
+static int animating(const void *state)
+{
+    const tape_state *s = state;
+    return s->transport != STOPPED || s->push != 0;
+}
+
 const jim_module jim_engine_tape = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_TAPE,
@@ -269,4 +295,5 @@ const jim_module jim_engine_tape = {
     .handle_event = handle_event,
     .process = process,
     .draw = draw,
+    .animating = animating,
 };

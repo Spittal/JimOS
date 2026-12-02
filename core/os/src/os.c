@@ -539,6 +539,13 @@ void jim_os_tick(uint32_t now_ms)
             os.dirty |= !os.asleep;
         }
     }
+    { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown */
+        const jim_module *module = mode_module(os.mode);
+        if (module && module->animating && module->draw && !os.asleep && !os.standby && !os.settings &&
+            !os.finder && !os.crash_lines && module->animating(jim_audio_state(mode_slot(os.mode)))) {
+            os.dirty = 1;
+        }
+    }
     if ((os.dirty || os.partly) && now_ms - os.last_present < FRAME_MS) {
         return; /* the frame clock: drawn at the next frame */
     }
