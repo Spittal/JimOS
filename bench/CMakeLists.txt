@@ -5,6 +5,12 @@ target_link_libraries(bench_engine PRIVATE jim_engine_sine jim_engine_sub jim_en
 add_test(NAME bench_engine COMMAND bench_engine)
 set_tests_properties(bench_engine PROPERTIES LABELS bench)
 
+# Effect modules (M4.3): one block through the effect alone; see bench_effect.c.
+jim_add_sim_executable(bench_effect bench_effect.c)
+target_link_libraries(bench_effect PRIVATE jim_engine_drive)
+add_test(NAME bench_effect COMMAND bench_effect)
+set_tests_properties(bench_effect PROPERTIES LABELS bench)
+
 # Display prototype (E9): drawing kernel costs; see bench_gfx.c.
 jim_add_sim_executable(bench_gfx bench_gfx.c)
 add_test(NAME bench_gfx COMMAND bench_gfx)

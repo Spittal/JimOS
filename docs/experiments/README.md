@@ -4684,4 +4684,79 @@ Tested in `test_device_lock.py` and on the unit: a run recorded `jimos-os.ldr
 from jimos at 623e35e with changes`. The Windows path is untested, as there
 is no Windows machine here.
 
-## E94: The drive, the first effect module (in progress, drive lane)
+## E94: The drive, the first effect module (M4.3) (2026-12-02)
+
+**The question.** Phase 2 of docs/parallel.md is one module per lane, written
+only against `jim/module.h`. Does the module ABI (v2, ADR 0007) carry an
+effect as well as it carries a synth? M4's goal table asks for "a simple delay
+or drive", proving one ABI for a synth's effect slot and the master rack.
+
+**The module.** `engines/drive` (`org.jimos.drive`, kind
+`JIM_MODULE_EFFECT`), per channel:
+
+| Stage | What | Why |
+|---|---|---|
+| gain | 1x to 64x (+36 dB), cubic on the encoder | a quiet signal is gained by exactly this |
+| clipper | `1.5g - 0.5g^3` on g saturated to [-1, 1] | smooth knee, flat at full scale, odd |
+| DC blocker | one-pole highpass at 6.9 Hz | a lopsided wave (sub's pulse) clips more on one side: DC was -29 dB at full drive, now -45 to -69 |
+| tone | one-pole lowpass, about 1 kHz to open | |
+| mix, level | dry to wet; silent to unity | |
+
+Encoders: blue drive, green tone, white mix, orange level; no shift layer, no
+taps. All four glide per sample (time constant 128 samples), so the output
+doesn't zipper and doesn't depend on the host's block size. It isn't
+oversampled, so it aliases at high drive: an oversampled shaper is for a later
+module.
+
+**Defaults.** Drive about 5x (+14 dB), level 9000 (-11 dB). The sub chords
+come out within 1-2 dB RMS of the dry render, peaking at -11.2 dBFS (the
+level). At first the level was 16000, which made them 6-7 dB louder: too hot
+for an effect that is on from the start.
+
+**Tests** (`tests/test_drive.c`, host and Blackfin simulator):
+- **The golden hash** (`0x181090f2`): the sub engine's chords through the
+  drive, in place, with each control moved at frames no block size aligns
+  to. It is identical in blocks of 1, 7, 32 and 64 frames, and on the Mac
+  and the Blackfin.
+- **Behaviour:**
+  - no input is exact silence;
+  - in place is bit-identical to separate buffers;
+  - never louder than the level, and reaches it;
+  - more drive is louder but squashed (64x the gain is under 48x louder);
+  - drive 0 is clean (within 4%, the DC blocker's 1.8 degrees at 220 Hz);
+  - mix 0 is dry;
+  - a dark tone slows the edges 4.9x;
+  - no DC from a symmetric input.
+
+A test found one mistake on the way: the clipper's slope at zero is 1.5, so
+"drive 0" was 3.5 dB hot until the 2/3 went into the gain.
+
+**Cost** (`bench/bench_effect.c`, simulator estimate, one 32-frame stereo
+block in place). The cost is the same at every setting: no branches on the
+controls.
+
+| Version | Cycles a stereo frame | Of the audio budget |
+|---|---|---|
+| first: `q31_mul_q15` (two 32-bit multiplies each, no fast path), helpers not inlined | 524.6 | 5.7% |
+| `q31_mul_q31` on the Q31 glides (three single-cycle 16x16 multiplies), inlined, mix as `dry + mix (wet - dry)` | 256.8 | 2.8% |
+| each channel in its own pass (both at once spilled the eight data registers) | 249.1 | 2.7% |
+| the clipper's cube in Q15 (its rounding is about -100 dB at the output) | **227.1** | **2.5%** |
+
+That is about 1.5 sub voices. Code: 1.3 KB (the Blackfin build, -O3). A lesson for every module
+lane: on the Blackfin, `q31_mul_q15` costs several times what `q31_mul_q31`
+does. Keep controls as Q31 and multiply with that.
+
+**Not done: the Core lane's part of M4.3.** The shell has no effect slot yet,
+so the drive isn't heard in the simulator or on the unit. The host's side
+(M4.2's chain: a synth's effect slot and the master rack) belongs to the Core
+lane, and the drive needs nothing from the ABI that isn't in v2. When the slot
+exists:
+- a `tests/ui/drive.jss` session: its bars, its help;
+- a device check for Platform: `jimos do "press synth; turn enc1 20"` with the
+  drive in sub's slot. Expect the bars to move, the sound to drive, and
+  `late 0` in the log;
+- the per-module CPU meters (M4.4) check the 2.5% on the unit. The simulator
+  matched compiled L1 code within 1% in E11.
+- the drive isn't linked into the OS image yet, so it takes no L1 today. Its
+  1.3 KB of code needs room agreed with Platform when it is (L1 code holds
+  45.0 of 48 KB: parallel.md, "Budgets").
