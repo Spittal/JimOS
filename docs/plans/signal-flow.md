@@ -62,8 +62,8 @@ m4-modules.md differ, this is newer.
 | Source | notes (a sampler: audio too) | audio | synth, drum, sampler, input (mic, line, out-to-in; USB, FM later) |
 | Modulation | the clock, optionally | parameter changes | LFO, envelope, envelope follower |
 | Insert effect | audio | audio | drive, EQ (E94, E96, E97) |
-| Multitrack | channels | tracks | the tape (tape.md) |
-| Mixer | tracks and live channels | stereo | ours: each track's level and pan; others: sends, per-track effects |
+| Multitrack | channels | tracks (as many as it declares) | ours: the tape, 8 tracks (tape.md); others: a 2-track overdubber, a looper, a tracker |
+| Mixer | the multitrack's tracks, however many, and the live channels | stereo | ours: each track's level and pan; others: sends, per-track effects |
 | Master effect | audio | audio | the same modules as inserts |
 | Recorder | the master | a recording | album |
 | Utility | — | a settings page | safe-area finder (E42) |
@@ -113,6 +113,13 @@ An effect module is written once and works as an insert or on the master.
   - key binding: everything collapses into a key or scale;
   - auto-chord;
   - sequencers.
+
+- **No fixed number of tracks** (the owner, 2026-12-02). The multitrack is a
+  slot, and its module declares how many tracks it has: 8 for our tape, but
+  2 for an overdubber, 1 for a looper, or a tracker with its own idea of
+  tracks. The mixer adapts to the count it's given, and nothing in the host
+  assumes 8. The same goes for the rest of the graph: no count is built in
+  that a module could declare instead.
 
 ## Noted for later
 
