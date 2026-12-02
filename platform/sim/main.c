@@ -123,6 +123,12 @@ int jim_hal_battery_percent(void)
     return battery_percent;
 }
 
+int jim_hal_sound_in_select(jim_sound_in source)
+{
+    (void)source;
+    return -1; /* no input here */
+}
+
 int jim_hal_battery_charging(void)
 {
     return battery_charging;

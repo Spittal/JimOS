@@ -35,6 +35,8 @@ int jim_op1_codec_outputs_on(void);
 /* Sound in (E80): the mic to the ADC (R4 0x014, the stock firmware's), nothing from the input to the outputs. 0 if
  * the write was acknowledged. */
 int jim_op1_codec_mic_in(void);
+/* The line input instead (E81: R0/R1 to 0 dB, then R4 0x010, the stock firmware's values). 0 if acknowledged. */
+int jim_op1_codec_line_in(void);
 
 /* The headphone volume, both channels (R2 with LRHPBOTH; E65): 0 muted, or 0x30-0x79 (-73 to 0 dB). 0, 1 (refused:
  * above 0 dB or not a level), or 2 (the write failed). */

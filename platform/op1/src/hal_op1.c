@@ -26,6 +26,7 @@
  */
 #include "hal_op1.h"
 #include "jim/platform/op1_twi.h"
+#include "jim/platform/op1_codec.h"
 
 #include "jim/os.h"
 #include "jim/platform/op1_display.h"
@@ -154,6 +155,15 @@ uint32_t jim_hal_op1_present_max_us(void)
     const uint32_t m = present_max;
     present_max = 0;
     return m / 400u; /* 400 cycles a microsecond */
+}
+
+int jim_hal_sound_in_select(jim_sound_in source)
+{
+    const int status = source == JIM_SOUND_IN_LINE ? jim_op1_codec_line_in() : jim_op1_codec_mic_in();
+    jim_hal_log(status ? JIM_LOG_WARN : JIM_LOG_INFO, "audio",
+                source == JIM_SOUND_IN_LINE ? (status ? "line in: write failed" : "input: line")
+                                         : (status ? "mic in: write failed" : "input: mic"));
+    return status ? -1 : 0;
 }
 
 int jim_hal_battery_charging(void)

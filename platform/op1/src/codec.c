@@ -166,6 +166,16 @@ int jim_op1_codec_outputs_on(void)
     return 0;
 }
 
+int jim_op1_codec_line_in(void)
+{
+    /* E81: as the stock firmware sets the line input (E52): R0 then R1 (both channels, ending at 0 dB, unmuted), then
+     * R4 0x010, the line input to the ADC. Nothing reaches the outputs (bypass and sidetone off). */
+    if (jim_op1_twi_write(0x1A, 0x01, 0x00) != JIM_TWI_OK || jim_op1_twi_write(0x1A, 0x03, 0x17) != JIM_TWI_OK) {
+        return 2;
+    }
+    return jim_op1_twi_write(0x1A, 0x08, 0x10) == JIM_TWI_OK ? 0 : 2;
+}
+
 int jim_op1_codec_mic_in(void)
 {
     /* E80: R4 0x014, as the stock firmware while the mic is in use (E52): the mic to the ADC, the DAC to the

@@ -4115,3 +4115,25 @@ drew a meter in the core's status line was taken back out; it's kept in
 - **Not tested:** a note played over USB didn't reach the mic, probably
   because the volume knob was down (the gain comes after the output peak).
   The owner talking into it is still to do.
+
+## E81: Line in, selectable (M3.19) (2026-12-01)
+
+**Change.**
+- `jim_op1_codec_line_in()` writes the stock firmware's line-input values
+  from the bus capture (E52), allowlisted with that citation:
+  - R0 = 0x100 (both channels, unmuted);
+  - R1 = 0x117 (both channels, 0 dB, unmuted);
+  - R4 = 0x010 (the line input to the ADC; bypass and sidetone off).
+- `jim_op1_codec_mic_in()` goes back to the mic (R4 0x014, E80).
+- `jim_hal_sound_in_select(JIM_SOUND_IN_MIC | JIM_SOUND_IN_LINE)` is the
+  choice M4's Input module will make. The simulator has no input, so it
+  returns −1 there.
+- JimOS starts on the mic.
+
+**Result (unit).** A throwaway RAM-run build, not committed, selected line
+and then mic at start-up: "input: line", "input: mic", every write
+acknowledged.
+
+**Not tested:** sound through the line input. That needs a cable in the jack.
+The guide calls the jack "audio in / mic", and whether the stock firmware
+switches to line in by itself when something is plugged in is unknown.
