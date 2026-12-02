@@ -1,8 +1,7 @@
 /*
- * The first JimOS shell (developer-experience.md, step 1): the four mode
- * keys choose a mode, the four encoders each move a value per mode, and
- * holding help shows what the controls do. No modules or sound yet; it is
- * the frame the module platform (M4) fills in. Drawn only with the UI kit.
+ * The JimOS shell (developer-experience.md): the mode keys choose a mode and show its module (the synth, the drum,
+ * the tape, the master's effects), the four encoders turn its parameters, holding help shows what the controls do;
+ * the effects lists, settings, the screensaver, the crash and battery pages. Drawn only with the UI kit.
  */
 #include "jim/hal.h"
 #include "jim/os.h"
@@ -60,7 +59,6 @@ static struct {
     int force_simple;    /* synths get the standard screen even if they draw their own */
     int monitor;         /* the mic key: the external input is heard, and so recorded (tape.md T8) */
     int line_in;         /* shift + mic: the line input rather than the mic */
-    char status[JIM_UI_VALUE_MAX];
     int octave;                /* -2..2: left and right */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
     uint8_t held_slot[24];     /* and the slot it went to (E98) */
@@ -71,7 +69,6 @@ static struct {
     int logo_x, logo_y;  /* the logo's top left */
     int dx, dy;          /* +1 or -1 a step */
     int colour;          /* which encoder's colour */
-    uint32_t bounces;
     char crash[JIM_OS_CRASH_LINES][JIM_UI_VALUE_MAX]; /* the crash page's lines (E69) */
     int crash_lines;     /* 0: no crash page */
     int standby;         /* the power switch is off (E74), or the battery ran low (E83) */
@@ -547,7 +544,6 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.timeout = TIMEOUT_START;
     os.force_simple = 0;
     os.frames = 0;
-    jim_str_copy(os.status, JIM_UI_VALUE_MAX, "ready");
     jim_hal_log(JIM_LOG_INFO, "os", "JimOS " JIM_OS_VERSION " started");
     present();
 }
@@ -829,11 +825,6 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (module) {
             send_param(mode_unit(os.mode), mode_place(os.mode), p); /* both layers, the module ABI */
         }
-        char number[12];
-        jim_decimal(number, *value);
-        jim_str_copy(os.status, JIM_UI_VALUE_MAX, jim_encoder_name((jim_encoder)event->id));
-        jim_str_append(os.status, JIM_UI_VALUE_MAX, " ");
-        jim_str_append(os.status, JIM_UI_VALUE_MAX, number);
         os.dirty = 1;
         return;
     }
@@ -843,9 +834,10 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         return;
     }
     const int down = event->kind == JIM_INPUT_KEY_DOWN;
-    jim_str_copy(os.status, JIM_UI_VALUE_MAX, name);
-    jim_str_append(os.status, JIM_UI_VALUE_MAX, down ? " down" : " up");
-    jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
+    char line[JIM_UI_VALUE_MAX];
+    jim_str_copy(line, sizeof line, name);
+    jim_str_append(line, sizeof line, down ? " down" : " up");
+    jim_hal_log(JIM_LOG_DEBUG, "input", line);
     const jim_module *keyed = os.settings || os.finder || os.help ? 0 : mode_module(os.mode);
     /* the mode's own key, pressed again, is the module's MODE key (shift + tape: erase) */
     const jim_module_key mkey = (int)key == (int)JIM_KEY_SYNTH + os.mode ? JIM_MKEY_MODE : module_key(key);
@@ -862,19 +854,15 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (module && module->taps[t]) {
             const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
             to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
-            jim_str_copy(os.status, JIM_UI_VALUE_MAX, "tap ");
-            jim_str_append(os.status, JIM_UI_VALUE_MAX, module->taps[t]);
-            jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
+            jim_str_copy(line, sizeof line, "tap ");
+            jim_str_append(line, sizeof line, module->taps[t]);
+            jim_hal_log(JIM_LOG_DEBUG, "input", line);
         }
     } else if (key >= JIM_KEY_NOTE_0 && key <= JIM_KEY_NOTE_LAST) {
         play(key, down); /* the keyboard plays in every mode, as on the OP-1 */
     } else if (down && (key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT)) {
         os.octave += key == JIM_KEY_RIGHT ? 1 : -1;
         os.octave = os.octave < -2 ? -2 : os.octave > 2 ? 2 : os.octave;
-        char n[12];
-        jim_decimal(n, os.octave);
-        jim_str_copy(os.status, JIM_UI_VALUE_MAX, "octave ");
-        jim_str_append(os.status, JIM_UI_VALUE_MAX, n);
     } else if (key == JIM_KEY_SHIFT) {
         os.shift = down;
     } else if (key == JIM_KEY_HELP && down && os.shift && !os.settings && !os.finder) {
@@ -900,9 +888,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) {
             os.drums = os.mode == MODE_DRUM; /* E98: the keyboard's instrument, kept through tape and mixer */
         }
-        char line[JIM_UI_VALUE_MAX];
-        jim_str_copy(line, JIM_UI_VALUE_MAX, "mode ");
-        jim_str_append(line, JIM_UI_VALUE_MAX, mode_names[os.mode]);
+        jim_str_copy(line, sizeof line, "mode ");
+        jim_str_append(line, sizeof line, mode_names[os.mode]);
         jim_hal_log(JIM_LOG_INFO, "os", line);
     }
     os.dirty = 1;
@@ -929,7 +916,6 @@ static void saver_step(void)
     os.logo_y = os.logo_y < a.y0 ? a.y0 : os.logo_y + h > a.y1 ? a.y1 - h : os.logo_y;
     if (bounced) {
         os.colour = (os.colour + 1) % JIM_ENCODER_COUNT;
-        os.bounces++;
     }
     changed((jim_rect){ os.logo_x, os.logo_y, os.logo_x + w, os.logo_y + h }); /* where it is */
 }
