@@ -29,8 +29,8 @@
  *   module probe|sub|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
  *                            name, so the host refuses it), the shell restarted
  *
- * Sound (E48): the core plays the sub engine, rendered on the virtual clock (44.1 frames a ms); --wav writes
- * the whole session as a 16-bit stereo WAV.
+ * Sound (E48): the core plays the sub engine (and in drum mode the drumsynth, E98), rendered on the virtual clock (44.1
+ * frames a ms); --wav writes the whole session as a 16-bit stereo WAV.
  *
  * The safe area (jim/ui.h) is the Samsung panel's by default: 320 x 160 minus the right 3 columns and the bottom
  * 13 rows, which its bezel covers (measured with the safe-area finder, E42). --safe sets another; --size alone makes it the whole screen.
@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "jim/engines/drumsynth.h"
 #include "jim/engines/sub.h"
 #include "jim/hal.h"
 #include "jim/os.h"
@@ -620,6 +621,9 @@ int main(int argc, char **argv)
     void *tape_memory = calloc(1, jim_engine_tape.bulk_size);
     jim_os_set_module(JIM_SLOT_TAPE, &jim_engine_tape, tape_state, sizeof tape_state, tape_memory,
                       tape_memory ? jim_engine_tape.bulk_size : 0u);
+    /* The drum slot (E98): drum mode's instrument. */
+    static uint64_t drum_state[512];
+    jim_os_set_module(JIM_SLOT_DRUM, &jim_engine_drumsynth, drum_state, sizeof drum_state, 0, 0);
     jim_os_start(screen_w, screen_h, safe, now_ms);
     char line[1024];
     while (fgets(line, sizeof line, in)) {

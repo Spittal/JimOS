@@ -18,10 +18,10 @@ expect ui encoder.enc1 == 55
 expect ui encoder.enc4 == 0
 expect screen golden/shell-turned.png
 
-press drum
-expect ui bar.mode == drum
+press mixer
+expect ui bar.mode == master
 expect ui encoder.enc1 == 50          # each mode keeps its own values
-expect no ui label.enc1               # other modes: no module yet
+expect no ui label.enc1               # the mixer: no module yet (drum mode has the drum: drum.jss, E98)
 press synth
 expect ui encoder.enc1 == 55
 down help
@@ -32,7 +32,7 @@ press tape
 expect ui bar.mode == multitrack
 expect log mode multitrack
 expect ui bar.crumbs == multitrack / tape   # the tape slot's module (tape.md)
-press drum                            # a mode without a module: the shell's own help and values
+press mixer                           # a mode without a module: the shell's own help and values
 
 down help
 expect ui help == help

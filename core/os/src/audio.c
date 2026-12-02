@@ -8,6 +8,8 @@
 
 #include "jim/hal.h"
 
+#define DRUM_CHUNK 64u /* E98: the drum slot's mixing buffer, frames */
+
 #define QUEUE 64u /* a power of two */
 
 static struct {
@@ -116,7 +118,7 @@ void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uint32_t siz
     }
     slots[slot].ready = 0;
     const char *why = refusal(e, s, size);
-    if (!why && e->kind != (slot == JIM_SLOT_TAPE ? JIM_MODULE_TAPE : JIM_MODULE_SYNTH)) {
+    if (!why && e->kind != (slot == JIM_SLOT_TAPE ? JIM_MODULE_TAPE : JIM_MODULE_SYNTH)) { /* the drum slot: a synth */
         why = "refused: not a module of this slot's kind";
     }
     if (why) {
@@ -193,6 +195,17 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         } else {
             for (uint32_t i = 0; i < n; i++) {
                 left[i] = right[i] = 0;
+            }
+        }
+        if (slots[JIM_SLOT_DRUM].ready) { /* E98: the drum, added to the synth, through a short buffer (L1 is tight) */
+            static q31 drum_left[DRUM_CHUNK], drum_right[DRUM_CHUNK];
+            for (uint32_t at = 0; at < n; at += DRUM_CHUNK) {
+                const uint32_t m = n - at < DRUM_CHUNK ? n - at : DRUM_CHUNK;
+                slots[JIM_SLOT_DRUM].module->process(slots[JIM_SLOT_DRUM].state, 0, 0, drum_left, drum_right, m);
+                for (uint32_t i = 0; i < m; i++) {
+                    left[at + i] = add_sat(left[at + i], drum_left[i]);
+                    right[at + i] = add_sat(right[at + i], drum_right[i]);
+                }
             }
         }
         const uint32_t done = total - frames;

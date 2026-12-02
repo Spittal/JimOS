@@ -58,6 +58,8 @@ static struct {
     char status[JIM_UI_VALUE_MAX];
     int octave;                /* -2..2: left and right */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
+    uint8_t held_slot[24];     /* and the slot it went to (E98) */
+    uint8_t drums;             /* E98: the keyboard plays the drum slot (drum mode chosen last, and a drum is loaded) */
     uint32_t last_input; /* ms */
     int asleep;
     uint32_t next_step;  /* ms */
@@ -81,11 +83,12 @@ static struct {
     uint32_t next_battery; /* ms */
 } os;
 
-/* The slot a mode shows (tape.md T1): synth mode the synth slot, tape (multitrack) mode the tape slot; none for the
- * others yet. */
+/* The slot a mode shows (tape.md T1): synth mode the synth slot, tape (multitrack) mode the tape slot, drum mode the
+ * drum slot (E98); none for the mixer yet. */
 static jim_slot mode_slot(int mode)
 {
-    return mode == MODE_SYNTH ? JIM_SLOT_SYNTH : mode == MODE_MULTITRACK ? JIM_SLOT_TAPE : JIM_SLOTS;
+    return mode == MODE_SYNTH ? JIM_SLOT_SYNTH : mode == MODE_MULTITRACK ? JIM_SLOT_TAPE
+           : mode == MODE_DRUM ? JIM_SLOT_DRUM : JIM_SLOTS;
 }
 
 static const jim_module *mode_module(int mode)
@@ -283,14 +286,15 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
         }
     }
     os.octave = 0;
+    os.drums = 0;
     for (int k = 0; k < 24; k++) {
         os.held[k] = 0;
     }
     for (int m = 0; m < MODE_COUNT; m++) {
         const jim_module *module = mode_module(m);
         for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
-            if (module && module->params[p].name) {
-                send_param(m, p); /* the module starts where the screen does */
+            if (module && module->params[p].name && !(module->endless & (1u << p))) {
+                send_param(m, p); /* the module starts where the screen does; an endless control has no value (E98) */
             }
         }
     }
@@ -314,6 +318,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 
 /* The keyboard: f3 (the lowest key) is MIDI 53. */
 #define LOWEST_NOTE 53
+#define DRUM_NOTE 36 /* E98: the drum slot's key 0 (jim/engines/drumsynth.h's JIM_DRUMSYNTH_NOTE_BASE) */
 
 static void send_param(int mode, int e)
 {
@@ -372,13 +377,17 @@ static void play(jim_key key, int down)
 {
     const int k = key - JIM_KEY_NOTE_0;
     if (down) {
-        const int note = LOWEST_NOTE + k + 12 * os.octave;
+        /* E98: the keyboard plays the instrument chosen last, as on the OP-1: the drum's 24 keys are notes 36 to 59
+         * (its kit; the octave keys don't move them), the synth's follow the octave */
+        const int drums = os.drums && jim_audio_module(JIM_SLOT_DRUM);
+        const int note = drums ? DRUM_NOTE + k : LOWEST_NOTE + k + 12 * os.octave;
         os.held[k] = (uint8_t)note;
+        os.held_slot[k] = (uint8_t)(drums ? JIM_SLOT_DRUM : JIM_SLOT_SYNTH);
         const jim_event ev = { 0, JIM_EVENT_NOTE_ON, (uint8_t)note, 100, 0, 0 };
-        jim_audio_send(JIM_SLOT_SYNTH, &ev);
+        jim_audio_send((jim_slot)os.held_slot[k], &ev);
     } else if (os.held[k]) {
         const jim_event ev = { 0, JIM_EVENT_NOTE_OFF, os.held[k], 0, 0, 0 };
-        jim_audio_send(JIM_SLOT_SYNTH, &ev);
+        jim_audio_send((jim_slot)os.held_slot[k], &ev);
         os.held[k] = 0;
     }
 }
@@ -503,6 +512,9 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         }
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         os.mode = key - JIM_KEY_SYNTH;
+        if (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) {
+            os.drums = os.mode == MODE_DRUM; /* E98: the keyboard's instrument, kept through tape and mixer */
+        }
         char line[JIM_UI_VALUE_MAX];
         jim_str_copy(line, JIM_UI_VALUE_MAX, "mode ");
         jim_str_append(line, JIM_UI_VALUE_MAX, mode_names[os.mode]);

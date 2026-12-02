@@ -13,6 +13,7 @@ set(JIM_TESTS
     test_tape:jim_engine_tape,jim_ui
     test_drive:jim_engine_drive,jim_engine_sub,jim_runtime,jim_scenarios
     test_eq:jim_engine_eq,jim_engine_sub,jim_runtime,jim_scenarios,jim_ui
+    test_drumsynth:jim_engine_drumsynth,jim_runtime,jim_ui
 )
 
 foreach(spec IN LISTS JIM_TESTS)

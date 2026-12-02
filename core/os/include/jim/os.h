@@ -61,7 +61,8 @@ void jim_os_set_engine(const jim_module *engine, void *state, uint32_t state_siz
  * jim_os_set_engine is the synth slot. `bulk` is the big memory the module may ask for (bulk_size; SDRAM on the
  * unit), already zeroed by the platform (the unit clears it by memory DMA: E40), up to bulk_bytes, or null. A module of the wrong kind for its slot is
  * refused. */
-typedef enum jim_slot { JIM_SLOT_SYNTH, JIM_SLOT_TAPE, JIM_SLOTS } jim_slot;
+/* JIM_SLOT_DRUM (E98): drum mode's instrument, a synth-kind module; mixed with the synth before the tape. */
+typedef enum jim_slot { JIM_SLOT_SYNTH, JIM_SLOT_TAPE, JIM_SLOT_DRUM, JIM_SLOTS } jim_slot;
 void jim_os_set_module(jim_slot slot, const jim_module *module, void *state, uint32_t state_size, void *bulk,
                        uint32_t bulk_bytes);
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames);

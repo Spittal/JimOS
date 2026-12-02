@@ -4892,6 +4892,21 @@ unplug:
   caches, reset state) and the latest anomaly list, which may explain the
   open question.
 
+**Follow-up (2026-12-02): an anomaly the tests missed.** With the
+Programming Reference and the anomaly list now in `local/datasheets`, anomaly
+05000475 turned up: "Possible Lockup Condition when Modifying PLL from
+External Memory… an infinite stall will occur". E95 had put `clocks.c`
+(which sets the PLL as TE-BOOT does) in `.text_sdram`.
+- **Why the unit never showed it:** every test was a RAM run, which skips
+  the clock set-up. A cold boot of an installed image would have run it from
+  SDRAM, though only if TE-BOOT's PLL values differed, which they normally
+  don't.
+- **Fixed:** `clocks.c` is back in L1, with the anomaly cited in `op1.ld` and
+  `clocks.c`.
+- **The open question** (an image without its main loop not surviving a
+  watchdog reset): nothing in the anomaly list matches it. The Programming
+  Reference is still to be read for it.
+
 ## E96: The EQ, a six-band effect module (2026-12-02)
 
 **The ask.** The owner, after E94: a six-band EQ effect, orange for dry/wet.
@@ -5111,19 +5126,93 @@ Tests (`tests/test_fft.c`, both targets):
 - a hand-written band kernel;
 - the FFT's unbiased mode.
 
-## E98: The drum, a drum-synth module, and the drum slot (in progress, drum lane)
+## E98: The drumsynth, a drum-synth module, and the drum slot (2026-12-02)
 
-**Follow-up (2026-12-02): an anomaly the tests missed.** With the
-Programming Reference and the anomaly list now in `local/datasheets`, anomaly
-05000475 turned up: "Possible Lockup Condition when Modifying PLL from
-External Memory… an infinite stall will occur". E95 had put `clocks.c`
-(which sets the PLL as TE-BOOT does) in `.text_sdram`.
-- **Why the unit never showed it:** every test was a RAM run, which skips
-  the clock set-up. A cold boot of an installed image would have run it from
-  SDRAM, though only if TE-BOOT's PLL values differed, which they normally
-  don't.
-- **Fixed:** `clocks.c` is back in L1, with the anomaly cited in `op1.ld` and
-  `clocks.c`.
-- **The open question** (an image without its main loop not surviving a
-  watchdog reset): nothing in the anomaly list matches it. The Programming
-  Reference is still to be read for it.
+**The ask.** The owner wanted a drum voice, "drumsynth like", inspired by Opus 2's SIM drum engine.
+
+**What SIM is.** A third-party Opus plugin ("SIM by LizardMan"), not TE's stock engine. Its source is "not
+published yet", so only its public description was used (its plugin page on oplug1 and Opus's plugin-kit docs,
+`api.md`, "Drum engines"). Nothing of its code exists here to copy (ADR 0005).
+- **What it is:** a drum engine of 24 keys, each with eight controls. The encoders edit the key played last: blue
+  pitch, green decay, white sweep, orange noise; with shift, colour, shape, choke and drive.
+- **Its page:** a physics box (its own idea, not taken).
+- **Its cost:** 19.5% of an audio block, its page says, measured on the unit.
+
+**The module** (`engines/drumsynth`, `org.jimos.drumsynth`, kind `JIM_MODULE_SYNTH`; named by the owner). SIM's control layout, with this
+module's own sound:
+
+| Control | What it does |
+|---|---|
+| pitch (blue) | the body's pitch: a sine, C1 to C8 (33 Hz to 4.2 kHz) |
+| decay (green) | one exponential envelope to -60 dB, 10 ms to 2 s |
+| sweep (white) | the body starts 0-4 octaves higher and falls to its pitch 8x faster than it decays |
+| noise (orange) | body (0) to white noise (max) |
+| colour (shift + blue) | the noise's band-pass (Q 1), 65 Hz to 13 kHz |
+| shape (shift + green) | the body, waveshaped from sine towards square |
+| choke (shift + white) | off or groups 1-3: a hit cuts the group's other keys within 8 ms |
+| drive (shift + orange) | saturation, the drive's cubic (E94) |
+
+- **Voices:** eight, one-shot. A key played again takes its own voice back. Otherwise a free voice, or the oldest.
+- **Bus:** the voices sum at quarter scale through a soft knee at unity gain. A single hit is 0.3 dB softer, and
+  coinciding hits saturate smoothly. Before the knee, a two-bar beat hard-clipped 156 samples; after it, none.
+- **Controls take effect on the next hit.** A hit takes its key's controls when it starts. All eight controls are
+  endless (`JIM_EVENT_TURN`) and edit the key played last.
+- **Block size:** control rate is every 16 samples of a voice's own age, so output doesn't depend on block size.
+- **Fixed point:** exp2 by a 33-point table; no 64-bit arithmetic, no floating point.
+- **Lifetime:** a voice ends at -90 dB, after 1.5 times its decay. At first it ran to -126 dB, 2.1 times.
+
+**The default kit:** 24 sounds designed in physical units, turned into controls by the mappings above: kicks,
+snares, rim, clap, closed and open hats (choke group 1), three toms, cowbell, clave, shaker, crash, ride, zap, laser,
+boom, blip, burst, metal, tick, thump. Rendered one by one (`audio_stats`), each lands where intended:
+- kick 60 Hz, toms 103 / 148 / 213 Hz, boom 46 Hz;
+- snares at 3.2 / 5.8 kHz, hats around 10 kHz;
+- no clipping.
+
+**The drum slot** (core/os, platform/sim). The OS had only synth and tape slots, so drum mode couldn't host a
+module:
+- **The slot:** `JIM_SLOT_DRUM` takes a synth-kind module. `audio.c` adds it to the synth through a 64-frame buffer
+  (512 bytes, not 4 KB: L1 is tight), before the tape.
+- **The keyboard:** it plays the instrument chosen last, synth or drum, as on the OP-1, and tape mode keeps it. The
+  drum's keys are notes 36-59; the octave keys don't move them.
+- **The simulator** loads the drumsynth. The unit's image doesn't yet: `platform/op1` is unchanged, so on the unit drum
+  mode still plays the synth.
+
+**A host bug found on the way.** At start the shell sent every named parameter's value, endless ones included. For
+an endless control the host keeps no value (`module.h`), so the drumsynth read those zeros as edits and wiped its kit.
+The tape never noticed. `jim_os_start` now skips endless parameters.
+
+**Tests:**
+- **`tests/test_drumsynth.c`**, host and Blackfin simulator:
+  - **golden** `0x1b32c955`: a two-bar pattern with a choke, a retrigger, edits mid-way and an ignored note-off.
+    Identical in blocks of 1, 7, 32 and 64.
+  - **measured:** silence when idle; a crash finishes and is then exactly silent; pitch (110 Hz: 55 crossings in
+    0.5 s); decay (-30 dB at half the decay, -60 at the decay, within 3 dB); choke; retrigger; voice stealing;
+    edits and their limits; the screen's values.
+- **Sessions:**
+  - **`tests/ui/drumsynth.jss`** (new): drum mode shows the drumsynth; a key plays and selects; the encoders and shift edit
+    the key played last; help; the keyboard keeps the drumsynth in tape mode. Three goldens, looked at.
+- **`tests/ui/shell.jss`**: its "mode without a module" checks moved from drum to the mixer. The help golden
+  differs only in the bar's mode name.
+
+**Cost** (`bench_drumsynth`, simulator estimate). Copying each voice's values into locals and one specialised loop per
+feature combination took eight voices from 21.3% to 12.6%, before the bus. The Q15 cube was part of it, and the
+sound was unchanged to 0.1 dB.
+
+| Voices ringing | Cycles a sample a voice | Of the audio budget |
+|---|---|---|
+| one kick (body, sweep, shape, noise, drive) | 203 | 2.2% |
+| one open hat (noise) | 166 | 1.8% |
+| four | 165 | 7.2% |
+| eight (the worst case) | 145 | 12.8% |
+
+Code: 10.4 KB (-O3; the eight loop variants).
+
+**Heard through the whole OS:** a two-bar beat played by `jimos-sim` (drum mode, the keyboard, the drum slot) and
+written with `--wav`. It peaks between -0.2 and -2.2 dBFS, with no clipping.
+
+**Not done:**
+- the unit: linking the drumsynth into the OS image needs L1 room agreed with Platform, and the owner's go-ahead for
+  device tests;
+- kit storage (none until storage exists);
+- an LFO on the controls (M4.7);
+- a screen of its own beyond the values and key strip.

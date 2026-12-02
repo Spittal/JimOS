@@ -17,6 +17,12 @@ target_link_libraries(bench_fft PRIVATE jim_dsp)
 add_test(NAME bench_fft COMMAND bench_fft)
 set_tests_properties(bench_fft PROPERTIES LABELS bench)
 
+# The drum (E98): blocks with 1, 4 and 8 voices ringing; see bench_drumsynth.c.
+jim_add_sim_executable(bench_drumsynth bench_drumsynth.c)
+target_link_libraries(bench_drumsynth PRIVATE jim_engine_drumsynth)
+add_test(NAME bench_drumsynth COMMAND bench_drumsynth)
+set_tests_properties(bench_drumsynth PROPERTIES LABELS bench)
+
 # Display prototype (E9): drawing kernel costs; see bench_gfx.c.
 jim_add_sim_executable(bench_gfx bench_gfx.c)
 add_test(NAME bench_gfx COMMAND bench_gfx)
