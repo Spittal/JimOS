@@ -6,7 +6,7 @@
  *   2-5    bells        250 Hz, 700 Hz, 2 kHz, 5 kHz      1
  *   6      high shelf   10 kHz                            0.71
  *
- * Analog-matched (E97). Each band is a state-variable filter in Simper's trapezoidal form (as jim/dsp/svf.h) whose
+ * Analog-matched (E97). Each band is a state-variable filter in Simper's trapezoidal form (jim_svf_step_g) whose
  * coefficients come from gen_coefs.py: the analog prototype (the RBJ cookbook's shelves and bell) at each whole dB
  * from -12 to +12, with its poles mapped exactly (z = e^(sT)) and its numerator fitted to the analog magnitude over
  * the whole band (Vicanek's matched design, least squares). So a band's curve follows the analog one up to Nyquist
@@ -36,6 +36,7 @@
 
 #include "coefs.h"
 #include "jim/dsp/fft.h"
+#include "jim/dsp/svf.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
 
@@ -191,20 +192,14 @@ JIM_INLINE void run_band_terms(const eq_coefs *c, q31 *ic1_p, q31 *ic2_p, q31 *b
 {
     const q31 a1 = c->a1, a2 = c->a2, g_half = c->g_half, m0 = c->m0, m1 = c->m1, m2 = c->m2;
     const q31 high = Q31_MAX >> CORRECTION_SHIFT, low = -high - 1;
-    q31 ic1 = *ic1_p, ic2 = *ic2_p;
+    jim_svf f = { *ic1_p, *ic2_p };
     for (uint32_t n = 0; n < frames; n++) {
         q31 y = buffer[n];
         q31 v0 = y >> FILTER_SHIFT;
-        q31 v3 = q31_sub_sat(v0, ic2);
-        q31 v1 = q31_add_sat(q31_mul_q31(a1, ic1), q31_mul_q31(a2, v3));
-        /* svf.h's a2 ic1 + a3 v3 is g v1 (a2 = g a1, a3 = g a2): one product, not two. */
-        q31 g_v1 = q31_mul_q31(v1, g_half);
-        q31 v2 = q31_add_sat(ic2, q31_add_sat(g_v1, g_v1));
-        ic1 = q31_sub_sat(q31_add_sat(v1, v1), ic1);
-        ic2 = q31_sub_sat(q31_add_sat(v2, v2), ic2);
-        q31 correction = q31_mul_q31(v1, m1);
+        const jim_svf_out v = jim_svf_step_g(&f, a1, a2, g_half, v0); /* the three-product step: the table has g */
+        q31 correction = q31_mul_q31(v.band, m1);
         if (terms >= TERMS_V1_V2) {
-            correction = q31_add_sat(correction, q31_mul_q31(v2, m2));
+            correction = q31_add_sat(correction, q31_mul_q31(v.low, m2));
         }
         if (terms == TERMS_ALL) {
             correction = q31_add_sat(correction, q31_mul_q31(v0, m0));
@@ -213,8 +208,8 @@ JIM_INLINE void run_band_terms(const eq_coefs *c, q31 *ic1_p, q31 *ic2_p, q31 *b
         correction = correction < low ? low : correction;
         buffer[n] = q31_add_sat(y, (q31)((uint32_t)correction << CORRECTION_SHIFT));
     }
-    *ic1_p = ic1;
-    *ic2_p = ic2;
+    *ic1_p = f.ic1;
+    *ic2_p = f.ic2;
 }
 
 static void run_band(uint32_t band, const eq_coefs *c, q31 *ic1, q31 *ic2, q31 *buffer, uint32_t frames)
