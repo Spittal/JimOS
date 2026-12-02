@@ -1,5 +1,7 @@
 #include "jim/input.h"
 
+#include "jim/gfx.h"
+
 static const char *const key_names[JIM_KEY_NOTE_0] = {
     "",     "help", "tempo", "synth", "drum", "tape", "mixer", "t1",    "t2",    "t3",  "t4",  "lift",
     "drop", "split", "s1",   "s2",    "s3",   "s4",   "s5",    "s6",    "s7",    "s8",  "seq", "rec",
@@ -12,15 +14,6 @@ static const char *const note_names[24] = {
 };
 
 static const char *const encoder_names[JIM_ENCODER_COUNT] = { "enc1", "enc2", "enc3", "enc4" };
-
-static int same(const char *a, const char *b)
-{
-    while (*a && *a == *b) {
-        a++;
-        b++;
-    }
-    return *a == *b;
-}
 
 const char *jim_key_name(jim_key key)
 {
@@ -41,7 +34,7 @@ const char *jim_encoder_name(jim_encoder encoder)
 jim_key jim_key_from_name(const char *name)
 {
     for (int k = JIM_KEY_NONE + 1; k < JIM_KEY_COUNT; k++) {
-        if (same(name, jim_key_name((jim_key)k))) {
+        if (jim_str_equal(name, jim_key_name((jim_key)k))) {
             return (jim_key)k;
         }
     }
@@ -51,7 +44,7 @@ jim_key jim_key_from_name(const char *name)
 jim_encoder jim_encoder_from_name(const char *name)
 {
     for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
-        if (same(name, encoder_names[e])) {
+        if (jim_str_equal(name, encoder_names[e])) {
             return (jim_encoder)e;
         }
     }
