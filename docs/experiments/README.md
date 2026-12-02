@@ -4761,4 +4761,19 @@ exists:
   1.3 KB of code needs room agreed with Platform when it is (L1 code holds
   45.0 of 48 KB: parallel.md, "Budgets").
 
+**Release (2026-12-02).** `SOUND8.OP1` (package sha256 483a17d1…) is `main` at
+45b2dc1. It is the first release since SOUND7 and adds:
+- the whole tape (E90): eight tracks, every guide feature, the weighted
+  scrub;
+- strip drawing and frame pacing (E89);
+- the L1 halves (E88);
+- fast encoder flicks (E91);
+- the main loop's stalls cut (E92).
+
+It has no cache code (E95 isn't done). The drive module (E94) is built but
+not in the image.
+
+The full checks passed (`check.sh --device`), and it is gated: a worktree
+build of the same commit gave the same package hash.
+
 ## E95: The instruction cache and code in SDRAM (in progress, platform lane)
