@@ -433,7 +433,11 @@ int main(void)
             (void)got;
         }
 #endif
+        static uint32_t worst_keys, worst_sensors, worst_tick; /* E92: what holds up the main loop, worst a 10 s */
+        uint32_t c0 = cycles();
         jim_keys_poll(now_ms, jim_os_input);
+        uint32_t c1 = cycles();
+        worst_keys = c1 - c0 > worst_keys ? c1 - c0 : worst_keys;
         static int switch_was = 1;
         const int power_switch = jim_keys_power_switch();
         if (power_switch >= 0 && power_switch != switch_was) { /* E74: off with USB in: standby */
@@ -457,19 +461,40 @@ int main(void)
                 jim_op1_restart();
             }
         }
+        c0 = cycles();
         if (codec_clocked) {
             jim_volume_poll(now_ms); /* the volume knob (E65) */
         }
         jim_gauge_poll(now_ms); /* the battery gauge (E66) */
         jim_accel_poll(now_ms); /* the accelerometer (E79) */
         jim_rtc_poll(now_ms);   /* the real-time clock, read (E82) */
+        c1 = cycles();
+        worst_sensors = c1 - c0 > worst_sensors ? c1 - c0 : worst_sensors;
         while (injected_tail != injected_head) { /* E61: events sent over USB, as real ones */
             jim_os_input(&injected[injected_tail & 31u], now_ms);
             injected_tail = injected_tail + 1u;
         }
+        c0 = cycles();
         jim_os_tick(now_ms);
+        c1 = cycles();
+        worst_tick = c1 - c0 > worst_tick ? c1 - c0 : worst_tick;
         static uint32_t next_report = 10000;
-        if (now_ms >= next_report) { /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
+        if (now_ms >= next_report) {
+            { /* E92 */
+                char line[80], n[12];
+                jim_str_copy(line, sizeof line, "longest: keys ");
+                jim_decimal(n, (int32_t)(worst_keys / 400u));
+                jim_str_append(line, sizeof line, n);
+                jim_str_append(line, sizeof line, " us, sensors ");
+                jim_decimal(n, (int32_t)(worst_sensors / 400u));
+                jim_str_append(line, sizeof line, n);
+                jim_str_append(line, sizeof line, " us, tick ");
+                jim_decimal(n, (int32_t)(worst_tick / 400u));
+                jim_str_append(line, sizeof line, n);
+                jim_str_append(line, sizeof line, " us");
+                jim_hal_log(JIM_LOG_INFO, "loop", line);
+                worst_keys = worst_sensors = worst_tick = 0;
+            } /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
             next_report = now_ms + 10000;
             char line[160], n[12];
             jim_str_copy(line, sizeof line, "rendered ");

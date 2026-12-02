@@ -4593,3 +4593,35 @@ work. Reads were at most 7.4–9.2 ms apart, not the 2 ms aimed at: something
 else holds up the main loop that long. The suspects are the other I2C
 polls (gauge, accelerometer, clock, volume, key scans) and a frame's drawing.
 Worth finding before relying on faster reads.
+
+## E92: What holds up the main loop (2026-12-02)
+
+**The question.** The owner asked whether the battery, the accelerometer and
+the clock need reading all the time, or only when a module asks. E91 had
+found encoder reads up to 9 ms apart.
+
+**The measurement.** A new log line every 10 s gives the longest key poll,
+sensor poll and tick (drawing) of that window. Each I2C read blocks the main
+loop for 0.6–0.75 ms at 75 kHz. The audio isn't affected: it runs in its
+interrupt.
+
+| Main-loop step | Before | After |
+|---|---|---|
+| keys: the 100 ms safety-net scan read the panel expander and all four key expanders at once | 4.5 ms every window | 1.4 ms |
+| sensors: the volume knob (about 2 ms a read, likely the chip holding the bus), gauge, clock, accelerometer | 2.0 ms, 3.8–5.0 with the accelerometer | 2.0 ms, 2.6 with the gauge |
+| tick (drawing; the encoders are sampled between strips, E91) | 2.9–3.5 ms | about the same |
+
+**What changed.**
+- **Accelerometer:** read every 100 ms only while something asks
+  (`jim_accel_last`, kept on for a second). Nothing does yet, so now it's read
+  every 10 s for the log. Before, it was three reads every 100 ms for no one.
+- **Battery gauge:** stays polled (every 8 s, as stock). The low-battery
+  shutdown depends on it whatever module runs, and it costs nothing.
+- **Clock:** stays polled (every 60 s), which also costs nothing.
+- **Key scan:** the panel expander (the power switch) and each key expander
+  are still read once every 100 ms, but one at a time, 20 ms apart.
+- **Volume knob:** read every 60 ms at rest, and every 20 ms for a second
+  after it moves.
+
+**Next.** The real fix is interrupt-driven I2C (M3.7): the bus moves bytes
+while the CPU draws, and none of these reads blocks.

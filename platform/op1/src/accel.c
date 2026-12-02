@@ -6,12 +6,15 @@
 #include "jim/platform/op1_twi.h"
 
 #define DEVICE 0x53u
-#define POLL_MS 100u
+#define POLL_MS 100u   /* while something wants the readings */
+#define IDLE_MS 10000u  /* otherwise: three blocking reads (about 1.8 ms of the main loop) only for the log */
+#define WANT_MS 1000u   /* a jim_accel_last call keeps the fast reads on this long */
 #define LOG_MS 10000u
 
 static int32_t last[3];
 static int have, started;
-static uint32_t next_poll, next_log, failures;
+static uint32_t next_poll, next_log, failures, wanted_until;
+static int wanted;
 
 int jim_accel_start(void)
 {
@@ -31,7 +34,8 @@ void jim_accel_poll(uint32_t now_ms)
     if (!started || (int32_t)(now_ms - next_poll) < 0) {
         return;
     }
-    next_poll = now_ms + POLL_MS;
+    wanted = wanted && (int32_t)(wanted_until - now_ms) > 0;
+    next_poll = now_ms + (wanted ? POLL_MS : IDLE_MS);
     int32_t v[3];
     for (unsigned axis = 0; axis < 3; axis++) {
         uint8_t b[2];
@@ -62,8 +66,13 @@ void jim_accel_poll(uint32_t now_ms)
     }
 }
 
-int jim_accel_last(int32_t out[3])
+int jim_accel_last(int32_t out[3], uint32_t now_ms)
 {
+    if (!wanted || (int32_t)(next_poll - (now_ms + POLL_MS)) > 0) {
+        next_poll = now_ms; /* asked for: read at the next poll, then every 100 ms while asked */
+    }
+    wanted = 1;
+    wanted_until = now_ms + WANT_MS;
     for (unsigned axis = 0; axis < 3; axis++) {
         out[axis] = last[axis];
     }

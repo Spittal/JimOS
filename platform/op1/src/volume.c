@@ -7,7 +7,9 @@
 #include "jim/platform/op1_twi.h"
 
 #define KNOB 0x54u
-#define POLL_MS 20u
+#define POLL_MS 20u      /* while the knob moves */
+#define IDLE_POLL_MS 60u /* at rest (E92: a read holds the main loop about 2 ms) */
+#define MOVING_MS 1000u
 #define KNOB_UP 0x16u /* the knob's ends as read (E52; E65: the low reading is the knob fully up) */
 #define KNOB_DOWN 0xEAu
 #define SPAN (KNOB_DOWN - KNOB_UP)
@@ -20,7 +22,7 @@ uint16_t jim_volume_gain(uint32_t raw)
     return (uint16_t)(32767u * (travel * travel) / (SPAN * SPAN));
 }
 
-static uint32_t next_poll, last_raw = 0xFFFFu, failures, logged_at;
+static uint32_t next_poll, last_raw = 0xFFFFu, failures, logged_at, moved_at;
 static int started;
 
 void jim_volume_poll(uint32_t now_ms)
@@ -28,7 +30,7 @@ void jim_volume_poll(uint32_t now_ms)
     if (started && (int32_t)(now_ms - next_poll) < 0) {
         return;
     }
-    next_poll = now_ms + POLL_MS;
+    next_poll = now_ms + (now_ms - moved_at < MOVING_MS ? POLL_MS : IDLE_POLL_MS);
     uint8_t bytes[2];
     if (jim_op1_twi_read(KNOB, 0x00, bytes, 2) != JIM_TWI_OK) {
         if (failures++ < 4) {
@@ -41,6 +43,7 @@ void jim_volume_poll(uint32_t now_ms)
         return;
     }
     last_raw = raw;
+    moved_at = now_ms;
     const uint16_t gain = jim_volume_gain(raw);
     jim_op1_audio_set_gain(gain);
     if (!started) {

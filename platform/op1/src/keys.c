@@ -20,7 +20,7 @@
 static uint16_t keys_last[JIM_KEYS_EXPANDERS];
 static uint16_t encoder_last;
 static jim_quad quads[JIM_ENCODER_COUNT];
-static uint32_t next_full;
+static uint32_t next_full, scan_turn;
 static uint16_t encoder_now;    /* 0x22 as last read */
 static int16_t pending[JIM_ENCODER_COUNT]; /* detents read, not yet sent */
 static uint32_t read_at, moved_at, stats_at; /* CYCLES */
@@ -242,9 +242,16 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
     encoder_last = enc;
     const int fresh = encoder_fresh; /* the key expanders' lines as read since the last poll, not seen before */
     encoder_fresh = 0;
-    const int full = (int32_t)(now_ms - next_full) >= 0;
-    if (full) {
-        next_full = now_ms + FULL_SCAN_MS;
+    /* The safety net (a missed interrupt line) and the power switch: the panel expander and each key expander once
+     * every FULL_SCAN_MS, one of them at a time, so a poll never stalls the main loop with a burst of reads (E92:
+     * all five at once were 4.5 ms). */
+    int background = -1; /* 0: the panel expander, 1-4: key expander 0-3 */
+    if ((int32_t)(now_ms - next_full) >= 0) {
+        background = (int)scan_turn;
+        scan_turn = (scan_turn + 1u) % (JIM_KEYS_EXPANDERS + 1u);
+        next_full = now_ms + FULL_SCAN_MS / (JIM_KEYS_EXPANDERS + 1u);
+    }
+    if (background == 0) {
         uint16_t panel;
         if (panel_ok && read_pair(PANEL_EXPANDER, &panel)) {
             log_unmapped(PANEL_EXPANDER, panel_last, panel, (uint16_t)~PANEL_NOISY);
@@ -253,7 +260,7 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
         }
     }
     for (unsigned x = 0; x < JIM_KEYS_EXPANDERS; x++) {
-        if (full || (fresh && !bit(enc, jim_keys_interrupt_bit(x)))) { /* its interrupt line is low: it has news */
+        if (background == (int)x + 1 || (fresh && !bit(enc, jim_keys_interrupt_bit(x)))) { /* it has news */
             scan_expander(x, now_ms, sink);
         }
     }

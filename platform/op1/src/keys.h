@@ -5,10 +5,11 @@
  *
  * Polled from the main loop: 0x22 (encoders, their presses, and the key
  * expanders' interrupt lines) every 4 ms, every 2 ms while an encoder turns,
- * also between the strips of a screen being drawn (jim_keys_sample); a key expander when its interrupt
- * line is low, and all of them every 100 ms. Each read is about 0.6 ms of
- * blocking I2C at 75 kHz: about 12% of the CPU, acceptable before audio;
- * M3.7 moves it to interrupts (PG0).
+ * and between the strips of a screen being drawn (jim_keys_sample, E91). A
+ * key expander is read when its interrupt line is low, and each of them (and
+ * the power switch's expander) once every 100 ms, one read at a time (E92).
+ * Each read is 0.6-0.75 ms of blocking I2C at 75 kHz, on the main loop only
+ * (audio is in its interrupt); M3.7 moves it to interrupts (PG0).
  */
 #ifndef JIM_KEYS_H
 #define JIM_KEYS_H
