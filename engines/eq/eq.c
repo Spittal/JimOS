@@ -39,6 +39,9 @@
 #include "jim/gfx.h"
 #include "jim/ui.h"
 
+/* coefs.h (private, beside the generated tables) and the public header count the same bands and columns. */
+_Static_assert(EQ_BANDS == JIM_EQ_BANDS && EQ_COLUMNS == JIM_EQ_COLUMNS, "coefs.h and eq.h disagree");
+
 #define INLINE static inline __attribute__((always_inline))
 
 #define TICK 16u           /* frames between control updates */
