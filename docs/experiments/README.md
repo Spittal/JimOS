@@ -3822,3 +3822,33 @@ count still. What's left:
 - an interrupt source (SIC_ISR, which can be read without that);
 - the power manager's own state. Its CHRG pin and its switching between USB
   and battery can't be read over I²C.
+
+## E72: The power switch and the interrupt controller (M3.12) (2026-12-01)
+
+**Change (reads only, jimos-os).** Every main-loop pass reads SIC_ISR0 and
+SIC_ISR1: each peripheral's raw interrupt line, masked or not. A bit that
+starts moving is logged once, with the time.
+
+**Baseline (unit, RAM run on SOUND5).**
+- At start: ISR0 = 0x00000040 (bit 6, the PPI's error line, set throughout:
+  FT_ERR) and ISR1 = 0x00000003.
+- Moving within the first 0.3 s: ISR1 bit 20, and ISR0 bit 15 (DMA0, the
+  video).
+- Nothing after that.
+
+**Result.** The owner moved the switch off for 10 s and back on, with USB in
+and the unit idle. No new bit moved, no expander pin changed (E71), and the
+gauge read on as before. The unit showed no reaction, and the image kept
+running (no restart in the log).
+
+So with USB in, the switch reaches the processor nowhere JimOS can see: not
+the expanders, the gauge, or any interrupt line. What's left:
+- a port pin with its input buffer off, as all but PG0 are. Reading it
+  needs an INEN write (S8, the owner's approval);
+- the switch working purely in hardware on the battery side, with TE-BOOT's
+  shutdown under USB caused by some state of the board TE-BOOT leaves and
+  JimOS doesn't. E33's image (before PG1 and the E54 regulator enables)
+  stayed on too.
+
+TE-BOOT's own code for port H and its interrupts hasn't been read yet
+(static analysis, E18's gap).

@@ -127,6 +127,45 @@ static void measure_codec(char script)
 /* The instrument's state, in L1 data bank B (E48): render reads it every sample. */
 static uint64_t synth_state[2048 / 8] __attribute__((section(".l1b"), aligned(8)));
 
+/* E72: the power switch hunt (M3.12). The system interrupt controller's raw status (SIC_ISR0, SIC_ISR1: a
+ * peripheral's interrupt line, masked or not; reads only): each bit that starts to move is logged once, with the
+ * time. The busy ones (audio DMA, USB, I2C) show up in the first seconds; a later one came from something else. */
+#define SIC_ISR0 (*(volatile uint32_t *)0xFFC00120u)
+#define SIC_ISR1 (*(volatile uint32_t *)0xFFC00160u)
+
+static void watch_interrupts(void)
+{
+    static uint32_t last[2], seen[2];
+    static int started;
+    const uint32_t now[2] = { SIC_ISR0, SIC_ISR1 };
+    for (int i = 0; i < 2; i++) {
+        const uint32_t fresh = started ? (now[i] ^ last[i]) & ~seen[i] : 0u;
+        if (fresh) {
+            seen[i] |= fresh;
+            char line[64], n[12];
+            jim_str_copy(line, sizeof line, i ? "SIC_ISR1 new " : "SIC_ISR0 new ");
+            jim_hex(n, fresh, 8);
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, ", now ");
+            jim_hex(n, now[i], 8);
+            jim_str_append(line, sizeof line, n);
+            jim_hal_log(JIM_LOG_INFO, "irq", line);
+        }
+        last[i] = now[i];
+    }
+    if (!started) {
+        started = 1;
+        char line[64], n[12];
+        jim_str_copy(line, sizeof line, "SIC_ISR0 ");
+        jim_hex(n, now[0], 8);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " SIC_ISR1 ");
+        jim_hex(n, now[1], 8);
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "irq", line);
+    }
+}
+
 static inline uint32_t cycles(void)
 {
     uint32_t value;
@@ -247,6 +286,7 @@ int main(void)
         spare %= 400000u;
         jim_hal_op1_set_time(now_ms);
         jim_crash_tick(now_ms);
+        watch_interrupts();
         static uint32_t heard, heard_at;
         const uint32_t rendered = jim_op1_audio_rendered();
         if (rendered != heard || !codec_clocked) {
