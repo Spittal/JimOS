@@ -138,7 +138,10 @@ def build(elf_path: str, out_path: str) -> None:
 
 
 def check(path: str) -> int:
-    data = open(path, "rb").read()
+    return check_image(open(path, "rb").read(), path)
+
+
+def check_image(data: bytes, path: str) -> int:
     pos, blocks, problems = 0, 0, []
     dxe_end = None
     summary: dict[str, int] = {}

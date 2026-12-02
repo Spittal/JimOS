@@ -84,16 +84,10 @@ def under_build(path: Path) -> Path:
 def check_image(image: bytes, label: str) -> None:
     if len(image) > MAX_IMAGE:
         raise Refused(f"{label}: {len(image)} bytes, over 8 MiB")
-    tmp = BUILD / "mkpkg-check.ldr"
-    BUILD.mkdir(exist_ok=True)
-    tmp.write_bytes(image)
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            bad = mkldr.check(str(tmp)) != 0
-        if bad:
-            raise Refused(f"{label}: not a well-formed LDR")
-    finally:
-        tmp.unlink()
+    with contextlib.redirect_stdout(io.StringIO()):
+        bad = mkldr.check_image(image, label) != 0
+    if bad:
+        raise Refused(f"{label}: not a well-formed LDR")
     forbidden = mkldr.FLAG_CALLBACK | mkldr.FLAG_INDIRECT | mkldr.FLAG_INIT
     pos = 0
     while pos + 16 <= len(image):
