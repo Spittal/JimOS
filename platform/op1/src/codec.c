@@ -166,6 +166,13 @@ int jim_op1_codec_outputs_on(void)
     return 0;
 }
 
+int jim_op1_codec_mic_in(void)
+{
+    /* E80: R4 0x014, as the stock firmware while the mic is in use (E52): the mic to the ADC, the DAC to the
+     * outputs, bypass and sidetone off. The ADC and mic are already powered (R6 0x000). */
+    return jim_op1_twi_write(0x1A, 0x08, 0x14) == JIM_TWI_OK ? 0 : 2;
+}
+
 int jim_op1_codec_headphone(uint8_t hpvol)
 {
     /* R2 with LRHPBOTH (D8): both channels. 0 mutes; 0x30-0x79 is -73 to 0 dB; above 0x79 is refused (S4). */

@@ -55,6 +55,13 @@ void jim_os_crash(const char *const *lines, int count);
 #define JIM_OS_AUDIO_MAX 512u
 void jim_os_set_engine(const jim_engine *engine, void *state, uint32_t state_size);
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
+/* Sound in (M3.15, E80): the platform hands over the input frames that line up with the next jim_os_audio call,
+ * stereo Q31, before making it, from the same context (the audio interrupt on the unit); null when it has no
+ * input. Kept for that one block, read through jim_os_audio_input. Nothing in the core uses it yet: it is the
+ * path M4's input-using modules (the mic, the recorder) will read. */
+void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
+/* The current block's input, as handed over (null pointers and 0 frames when none). Only from the audio path. */
+uint32_t jim_os_audio_input(const q31 **left, const q31 **right);
 
 /* Frames presented since start. */
 uint32_t jim_os_frames(void);

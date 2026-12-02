@@ -32,6 +32,10 @@ void jim_op1_codec_measure_clock(jim_op1_codec_measure *out, uint32_t ms);
 int jim_op1_codec_slave_start(void);
 /* Headphones at -24 dB, the DAC unmuted, the outputs powered (last, as the data sheet says). 0, or 2. */
 int jim_op1_codec_outputs_on(void);
+/* Sound in (E80): the mic to the ADC (R4 0x014, the stock firmware's), nothing from the input to the outputs. 0 if
+ * the write was acknowledged. */
+int jim_op1_codec_mic_in(void);
+
 /* The headphone volume, both channels (R2 with LRHPBOTH; E65): 0 muted, or 0x30-0x79 (-73 to 0 dB). 0, 1 (refused:
  * above 0 dB or not a level), or 2 (the write failed). */
 int jim_op1_codec_headphone(uint8_t hpvol);

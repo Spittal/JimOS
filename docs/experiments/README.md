@@ -4074,3 +4074,44 @@ seen on the bus, so S4 allows them with that citation.
 
 **Result (unit, RAM run, lying flat).** "measuring", then x −19, y −11,
 z 1006 mg, and z 1002 mg 20 s later: 1 g down, steady.
+
+## E80: Sound in, the foundation (M3.15) (2026-12-01)
+
+**Scope** (the owner's call, 2026-12-01). The input path is foundation. Its
+meter, gain and monitoring belong to M4's Input module. A first try that
+drew a meter in the core's status line was taken back out; it's kept in
+`local/patches`.
+
+**Change.**
+- **Codec.** R4 = 0x014, the stock firmware's value while the mic was in use
+  (E52): the mic goes to the ADC, the DAC to the outputs, and bypass and
+  sidetone are off, so nothing from the input reaches the outputs. The ADC
+  and mic were already powered (R6 = 0x000).
+- **SPORT0 receive**, as the stock application sets it (RCR1 0x4401, RCR2
+  0x021F), on DMA channel 3 (its default map, 0x3000). It fills a ring in L1
+  like the transmit one: two halves of 128 stereo frames, autobuffer, no
+  interrupt. It starts just before transmit.
+- **Each audio interrupt**:
+  - takes the half the receive DMA isn't writing;
+  - splits it into left and right Q31 blocks in L1 bank B;
+  - keeps the peak;
+  - hands the blocks to the core with `jim_os_audio_in()` before
+    `jim_os_audio()`.
+
+  The core keeps them for that block (`jim_os_audio_input()`), the path M4's
+  input modules will read. Nothing in the core uses them yet.
+- **The 10 s audio line** adds `in PEAK/LATE @PHASE`: the input's peak
+  (Q15), the blocks read too close to the receive DMA, and where it was.
+
+**Results (unit, RAM runs).**
+- **First try:** reading the same-numbered half was late in 3448 blocks of
+  3448, so receive runs behind transmit.
+- **Fixed by** reading whichever half receive isn't writing. Receive sits at
+  word 247 of 256 at every block: steady, about 100 µs before it crosses into
+  the half being read, and the copy takes a few µs. Late 0 after that.
+- **The mic, quiet room:** peaks 0x0011–0x0096 (−65 to −47 dBFS).
+- **Output unaffected:** late 0, and the audio interrupt's load went from 8
+  to 9 per mille.
+- **Not tested:** a note played over USB didn't reach the mic, probably
+  because the volume knob was down (the gain comes after the output peak).
+  The owner talking into it is still to do.

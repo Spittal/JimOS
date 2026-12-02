@@ -139,6 +139,9 @@ JIM_TWI_ALLOW(0x1A, 0x0C, 0x07, "DS BF52xC Rev.A p19 R6 as above with outputs on
 JIM_TWI_ALLOW(0x1A, 0x0C, 0x10, "E52")
 JIM_TWI_ALLOW(0x1A, 0x0C, 0x00, "E52")
 JIM_TWI_ALLOW(0x1A, 0x08, 0x12, "DS BF52xC Rev.A p18 R4 DAC to outputs, bypass off, mic muted")
+/* E80: R4 0x014, the stock firmware's while the mic was in use (E52): the mic to the ADC (INSEL), unmuted, no boost;
+ * the DAC to the outputs; bypass and sidetone off (no input reaches the outputs). */
+JIM_TWI_ALLOW(0x1A, 0x08, 0x14, "E52")
 JIM_TWI_ALLOW(0x1A, 0x0A, 0x08, "DS BF52xC Rev.A p19 R5 DAC muted")
 JIM_TWI_ALLOW(0x1A, 0x0A, 0x00, "DS BF52xC Rev.A p19 R5 DAC unmuted")
 JIM_TWI_ALLOW(0x1A, 0x0E, 0x4A, "DS BF52xC Rev.A p20 R7 codec master, 24-bit, I2S")

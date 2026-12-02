@@ -14,6 +14,22 @@ static void *state;
 static jim_event queue[QUEUE];
 static volatile uint32_t head, tail; /* head: written by the producer only; tail: by the consumer only */
 static int ready;
+static const q31 *in_left, *in_right; /* E80: this block's input, if the platform has one */
+static uint32_t in_frames;
+
+void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames)
+{
+    in_left = left;
+    in_right = right;
+    in_frames = left && right ? frames : 0u;
+}
+
+uint32_t jim_os_audio_input(const q31 **left, const q31 **right)
+{
+    *left = in_left;
+    *right = in_right;
+    return in_frames;
+}
 
 void jim_os_set_engine(const jim_engine *e, void *s, uint32_t size)
 {

@@ -12,6 +12,10 @@ void jim_crash_note_pc(uint32_t pc) __attribute__((weak)); /* E69 (crash.c) */
 #define SPORT0_TCR2 MMR16(0xFFC00804u)
 #define SPORT0_TCLKDIV MMR16(0xFFC00808u)
 #define SPORT0_TFSDIV MMR16(0xFFC0080Cu)
+#define SPORT0_RCR1 MMR16(0xFFC00820u)
+#define SPORT0_RCR2 MMR16(0xFFC00824u)
+/* E80: sound in, SPORT0 receive on DMA channel 3 (its default map, 0x3000), into a ring like the transmit one. */
+#define DMA3(reg) (0xFFC00CC0u + (reg))
 /* E59: SPORT0 transmit is DMA channel 4 by the chip's default map (0x4000), which the unit keeps when TE-BOOT hands
  * over to an application (its remapping, seen in op1emu, belongs to its menu's path; the stock firmware remaps for
  * itself). E48-E59 used channel 1 mapped to SPORT0 as well: two channels on one peripheral, and channel 1 starved
@@ -43,6 +47,13 @@ void jim_crash_note_pc(uint32_t pc) __attribute__((weak)); /* E69 (crash.c) */
 
 /* In L1 data bank A (.bss; E59): in SDRAM its DMA and the core's writes brought back the picture shifts (E40). */
 static uint32_t ring[WORDS] __attribute__((aligned(32)));
+static uint32_t in_ring[WORDS] __attribute__((aligned(32))); /* E80: what the ADC sends, in L1 too */
+static volatile uint32_t in_peak; /* the loudest input sample's magnitude, Q31, since the last read */
+static volatile uint32_t in_late; /* blocks read with receive within 2 frames of crossing into the half read */
+static volatile uint32_t in_phase; /* words into its half the receive DMA was, at the last block */
+static int in_running;
+static q31 in_left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), in_right[JIM_OP1_AUDIO_HALF]
+    __attribute__((section(".l1b")));
 static q31 left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), right[JIM_OP1_AUDIO_HALF]
     __attribute__((section(".l1b")));
 static volatile uint32_t rendered, late, peak;
@@ -63,6 +74,31 @@ static uint32_t playing(void)
 /* Renders one half, the one not playing. */
 static void render(uint32_t half)
 {
+    if (in_running) {
+        /* E80: the input half the receive DMA isn't writing: the one it last filled. (Receive turned out to run
+         * behind transmit, 3448 blocks of 3448 on the unit, so the same-numbered half is the one still being
+         * written.) How far into its half receive is, is noted: on the unit 247 of 256 words, steady, so it crosses into
+         * the half being read about 100 us later; the copy takes a few. Within 4 words of that is counted as late. */
+        const uint32_t at = MMR32(DMA3(CURR_ADDR));
+        const uint32_t writing = at >= (uint32_t)(in_ring + HALF_WORDS) && at < (uint32_t)(in_ring + WORDS) ? 1u : 0u;
+        const uint32_t into = ((at - (uint32_t)in_ring) / 4u) % HALF_WORDS;
+        in_phase = into;
+        if (into >= HALF_WORDS - 4u) {
+            in_late = in_late + 1u;
+        }
+        const int32_t *in = (const int32_t *)(in_ring + (1u - writing) * HALF_WORDS);
+        uint32_t top = in_peak;
+        for (uint32_t i = 0; i < JIM_OP1_AUDIO_HALF; i++) {
+            in_left[i] = in[2u * i];
+            in_right[i] = in[2u * i + 1u];
+            const uint32_t ml = in_left[i] < 0 ? (uint32_t)-(in_left[i] + 1) : (uint32_t)in_left[i];
+            const uint32_t mr = in_right[i] < 0 ? (uint32_t)-(in_right[i] + 1) : (uint32_t)in_right[i];
+            top = ml > top ? ml : top;
+            top = mr > top ? mr : top;
+        }
+        in_peak = top;
+        jim_os_audio_in(in_left, in_right, JIM_OP1_AUDIO_HALF);
+    }
     jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
     uint32_t *out = ring + half * HALF_WORDS;
     uint32_t loudest = peak;
@@ -136,6 +172,25 @@ void jim_op1_audio_start(int sport_master)
     mask |= 1u << AUDIO_IVG;
     __asm__ volatile("SSYNC; STI %0;" : : "d"(mask));
     MMR16(DMA4(CONFIG)) = 0x10D9u; /* autobuffer, DI_EN, DI_SEL (each row), 2D, 32-bit, read from memory, enabled */
+    if (!sport_master) {
+        /* E80: receive, as the stock application sets it (E52: RCR1 0x4401, RCR2 0x021F), its DMA first. */
+        for (uint32_t i = 0; i < WORDS; i++) {
+            in_ring[i] = 0;
+        }
+        SPORT0_RCR1 = 0;
+        MMR16(DMA3(CONFIG)) = 0;
+        MMR16(DMA3(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+        MMR16(DMA3(PERIPHERAL_MAP)) = 0x3000u; /* SPORT0 receive, its default */
+        MMR32(DMA3(START_ADDR)) = (uint32_t)in_ring;
+        MMR16(DMA3(X_COUNT)) = (uint16_t)HALF_WORDS;
+        MMR16(DMA3(X_MODIFY)) = 4;
+        MMR16(DMA3(Y_COUNT)) = 2;
+        MMR16(DMA3(Y_MODIFY)) = 4;
+        MMR16(DMA3(CONFIG)) = 0x101Bu; /* autobuffer, 2D, 32-bit, write to memory, enabled; no interrupt */
+        SPORT0_RCR2 = 0x021Fu;
+        SPORT0_RCR1 = 0x4401u;
+        in_running = 1;
+    }
     SPORT0_TCR2 = 0x021Fu;          /* the stock application's: stereo frame sync (bit 9), 32-bit words */
     if (sport_master) {
         SPORT0_TCLKDIV = 13;        /* 80 MHz / (2 x 14) = 2.857 MHz */
@@ -155,6 +210,26 @@ void jim_op1_audio_service(void)
 void jim_op1_audio_set_gain(uint16_t gain)
 {
     gain_target = gain > 32767u ? 32767 : (int32_t)gain;
+}
+
+int jim_op1_audio_input_peak(void)
+{
+    if (!in_running) {
+        return -1;
+    }
+    const uint32_t p = in_peak;
+    in_peak = 0;
+    return (int)(p >> 16);
+}
+
+uint32_t jim_op1_audio_input_late(void)
+{
+    return in_late;
+}
+
+uint32_t jim_op1_audio_input_phase(void)
+{
+    return in_phase;
 }
 
 uint32_t jim_op1_audio_rendered(void)

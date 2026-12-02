@@ -29,6 +29,13 @@ uint32_t jim_op1_audio_late(void);
 
 /* The loudest left sample (magnitude, Q31) rendered since the last call (E59: is the synth making sound?). */
 uint32_t jim_op1_audio_peak(void);
+/* Sound in (E80): the loudest input sample (both channels, magnitude, Q15) since the last call; -1 if receive isn't
+ * running (the SPORT-master test). */
+int jim_op1_audio_input_peak(void);
+/* Blocks read with the receive DMA within 2 frames of crossing into the half read, too close (E80: should stay 0),
+ * and how many words into its half it was at the last block (0..255). */
+uint32_t jim_op1_audio_input_late(void);
+uint32_t jim_op1_audio_input_phase(void);
 
 /* The audio interrupt's load since the last call, in thousandths of a half's time: the worst render and the mean
  * (E61; the start of M3.8's meters). Resets the counts. */

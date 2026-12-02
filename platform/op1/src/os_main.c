@@ -238,6 +238,7 @@ int main(void)
         log_number("outputs on: ", (uint32_t)jim_op1_codec_outputs_on(), 0);
         log_number("amplifier 0x23: ", (uint32_t)jim_op1_twi_write(0x58, 0x01, 0x23), 0);
         log_number("amplifier 0x43: ", (uint32_t)jim_op1_twi_write(0x58, 0x01, 0x43), 0);
+        log_number("mic in: ", (uint32_t)jim_op1_codec_mic_in(), 0); /* E80: the mic to the ADC */
         jim_op1_wait_cycles(50u * JIM_OP1_CYCLES_PER_MS);
     }
     jim_op1_audio_start(0);      /* E48: samples to SPORT0 */
@@ -436,7 +437,7 @@ int main(void)
         static uint32_t next_report = 10000;
         if (now_ms >= next_report) { /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
             next_report = now_ms + 10000;
-            char line[96], n[12];
+            char line[128], n[12];
             jim_str_copy(line, sizeof line, "rendered ");
             jim_decimal(n, (int32_t)jim_op1_audio_rendered());
             jim_str_append(line, sizeof line, n);
@@ -465,6 +466,18 @@ int main(void)
             jim_decimal(n, (int32_t)jim_hal_op1_present_max_us());
             jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, " us");
+            { /* E80: the input's loudest sample since the last report (Q15), and blocks read while being written */
+                const int in = jim_op1_audio_input_peak();
+                jim_str_append(line, sizeof line, " in ");
+                jim_hex(n, in < 0 ? 0u : (uint32_t)in, 4);
+                jim_str_append(line, sizeof line, n);
+                jim_str_append(line, sizeof line, "/");
+                jim_decimal(n, (int32_t)jim_op1_audio_input_late());
+                jim_str_append(line, sizeof line, n);
+                jim_str_append(line, sizeof line, " @");
+                jim_decimal(n, (int32_t)jim_op1_audio_input_phase());
+                jim_str_append(line, sizeof line, n);
+            }
             jim_str_append(line, sizeof line, " ppi ");
             jim_hex(n, jim_op1_display_status() & 0xFFFFu, 4);
             jim_str_append(line, sizeof line, n);
