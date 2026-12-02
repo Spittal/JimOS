@@ -226,13 +226,6 @@ static void run_band(uint32_t band, const eq_coefs *c, q31 *ic1, q31 *ic2, q31 *
     }
 }
 
-/* x + mix (y - x), the difference at half scale and added back twice, saturating. */
-JIM_INLINE q31 wet_dry(q31 x, q31 y, q31 mix)
-{
-    q31 half = q31_mul_q31((y >> 1) - (x >> 1), mix);
-    return q31_add_sat(q31_add_sat(x, half), half);
-}
-
 /* One channel of one stretch between ticks. */
 static void channel(eq_state *s, unsigned ch, const q31 *in, q31 *out, uint32_t frames)
 {
@@ -255,7 +248,7 @@ static void channel(eq_state *s, unsigned ch, const q31 *in, q31 *out, uint32_t 
     /* Reads in[n] before writing out[n]: in place is allowed (ADR 0007). */
     const q31 mix = s->mix;
     for (uint32_t n = 0; n < frames; n++) {
-        out[n] = wet_dry(in != NULL ? in[n] : 0, buffer[n], mix);
+        out[n] = q31_crossfade(in != NULL ? in[n] : 0, buffer[n], mix);
     }
 }
 
@@ -346,9 +339,9 @@ static JIM_COLD void analyse_response(eq_state *s)
         }
     }
     s->drawn_mix = s->mix;
-    x[0] = wet_dry(IMPULSE, x[0], s->mix);
+    x[0] = q31_crossfade(IMPULSE, x[0], s->mix);
     for (uint32_t n = 1; n < RESPONSE; n++) {
-        x[n] = wet_dry(0, x[n], s->mix);
+        x[n] = q31_crossfade(0, x[n], s->mix);
     }
     jim_fft_real((jim_complex *)x, EQ_RESPONSE_BITS);
     const jim_complex *bins = (const jim_complex *)x;

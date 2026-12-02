@@ -23,7 +23,7 @@
  *
  * Fixed point (jim/dsp/fixed.h): signal and the smoothed parameters in Q31, every product q31_mul_q31 (three 16x16
  * multiplies on the Blackfin; q31_mul_q15 has no fast path and costs two 32-bit multiplies), but for the clipper's
- * cube. No 64-bit arithmetic, no floating point.
+ * cube. The clipper is q31_soft_clip and the mix q31_crossfade. No 64-bit arithmetic, no floating point.
  */
 #include "jim/engines/drive.h"
 
@@ -124,12 +124,7 @@ JIM_INLINE q31 shape(q31 x, q31 gain)
     g = g > GAIN_HIGH ? GAIN_HIGH : g;
     g = g < GAIN_LOW ? GAIN_LOW : g;
     g = (q31)((uint32_t)g << GAIN_SHIFT);
-    /* The cube in Q15 (one multiply instruction each on the Blackfin): it only shapes the distortion, and its
-     * rounding (2^-16) is about -100 dB at the output. g - g^3 lies in [-0.385, 0.385] for g in [-1, 1]: no
-     * overflow; the sum saturates only at the very top. */
-    q15 g15 = q31_to_q15(g);
-    q31 cube = q15_mul_q31(q31_to_q15(q15_mul_q31(g15, g15)), g15);
-    return q31_add_sat(g, (g - cube) >> 1);
+    return q31_soft_clip(g); /* fixed.h: the cube in Q15, one multiply instruction each on the Blackfin */
 }
 
 /*
@@ -147,11 +142,10 @@ JIM_INLINE q31 filter(filters *f, q31 s, q31 tone)
     return q31_add_sat(f->lowpass, f->lowpass);
 }
 
-/* dry + mix (wet - dry), then the level. The difference is taken at half scale and added back twice, saturating. */
+/* dry + mix (wet - dry), then the level. */
 JIM_INLINE q31 mix_level(q31 dry, q31 wet, q31 mix, q31 level)
 {
-    q31 half = q31_mul_q31((wet >> 1) - (dry >> 1), mix);
-    return q31_mul_q31(q31_add_sat(q31_add_sat(dry, half), half), level);
+    return q31_mul_q31(q31_crossfade(dry, wet, mix), level);
 }
 
 /* The four settings, gliding. */
