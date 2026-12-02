@@ -19,6 +19,18 @@ pin (S8) or a hardware write from an Opus plugin (S9) needs the owner's
 approval. Never commit anything from `local/`. If a task seems to need
 anything else covered by the rules, stop and ask the user.
 
+## Read the manual before experimenting
+
+Before code or a device test that touches a chip or a core feature (registers,
+reset, interrupts, caches, DMA, a peripheral), read what its manual says, and
+cite the chapter and page in the comment and the experiment entry. The PDFs are
+in `local/datasheets/`; `grep` their text copies in `local/datasheets/text/`.
+[docs/hardware/references.md](docs/hardware/references.md) is the index.
+
+The manual predicts, the unit confirms. TE's own behaviour stays the evidence
+for writes (SAFETY.md). A device test that fails often means a page wasn't
+read.
+
 ## Working in parallel
 
 Several agents may work at once, each in its own worktree (`scripts/worktree.sh NAME`). Read
@@ -119,4 +131,6 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
   (op1emu, op1-sdk, Opus, op1r, Hundekraft...). Treat `local/sources/` as
   read-only reference; never copy TE code from anywhere.
 - Experiments and measured results: `docs/experiments/README.md`. Log new ones there.
+- Vendor manuals (git-ignored): `local/datasheets/`, as text in `local/datasheets/text/`; the index is
+  `docs/hardware/references.md`.
 - Current plan: `docs/plans/m1-synth-engine.md`.
