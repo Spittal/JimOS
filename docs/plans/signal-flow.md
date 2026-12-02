@@ -34,6 +34,8 @@ m4-modules.md differ, this is newer.
                                                   ▼
                                    ┌──────────────────────────────────┐
                                    │ MASTER BUS: effects (0..n)       │
+                                   │ modulators (0..n): the global    │
+                                   │ ones, any channel may use them   │
                                    └──────────────┬───────────────────┘
                                                   ▼
                                    ┌──────────────────────────────────┐
@@ -78,11 +80,18 @@ An effect module is written once and works as an insert or on the master.
     likes within CPU, like its effects: LFOs, envelopes, followers.
   - A channel's modulators are part of its sound, and aim at parameters of
     its source or its effects.
-- **Keep the door open to a global pool.** The owner finds it interesting: a
-  few modulators shared by the whole device, each aimable at any parameter of
-  any slot, the master's included. So aim modulation by parameter (slot,
-  parameter), not by a link that only works inside one channel. A pool can
-  then come later without changing modules.
+- **The master's modulators are the global pool** (the owner, the same day).
+  - The master has any number of modulators, like a channel, aimed at its
+    own effects.
+  - They are also shared: any channel's parameter can follow a master
+    modulator. A channel's own modulators come first; the master's are the
+    ones everybody can reach.
+  - Because modulation is aimed by slot and parameter, this needs nothing
+    beyond a master modulator aiming outside the master.
+  - **To settle when built:** a channel's sound that refers to a master
+    modulator absent from the current project (the sound loaded elsewhere).
+    Proposed: the link is kept but inactive, and the screen shows it as
+    missing.
 - **The clock slot** (not "metronome": the owner's name).
   - It provides tempo, meter (odd and loose meters included) and the click,
     and replaces the tape's fixed 120 BPM.
@@ -117,7 +126,8 @@ An effect module is written once and works as an insert or on the master.
    Drive and EQ become playable as inserts and on the master.
 2. **The clock slot and the tempo service:** the tape's bars and the
    sequencers follow it.
-3. **Note-effect and modulation kinds** in the ABI (modulators per channel,
-   any number, aimed by slot and parameter), then **the ABI freeze**.
+3. **Note-effect and modulation kinds** in the ABI (modulators per channel
+   and on the master, any number, aimed by slot and parameter; the master's
+   reachable from every channel), then **the ABI freeze**.
 4. **Per-module CPU meters (Platform, M4.4)** go with step 1, because
    "unlimited within CPU" needs them to say no.
