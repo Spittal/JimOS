@@ -1,0 +1,310 @@
+/*
+ * The tape module (docs/plans/tape.md) through its module ABI: what is recorded is what plays back, forwards and
+ * reversed; overdub adds; the takes' edits (lift, drop, split, join, slide, erase) and the loop. The state is read
+ * through what the tape's screen records (jim/ui.h), as the simulator's sessions do.
+ */
+#include "jim/engines/tape.h"
+#include "jim/ui.h"
+#include "support/test.h"
+
+#define POOL (4u * 44100u) /* four seconds of pool */
+#define BLOCK 32u
+
+static uint64_t state[JIM_TAPE_STATE_BYTES / 8u];
+static int16_t pool[POOL];
+static q31 in_l[BLOCK], in_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
+static jim_rgb565 pixels[320 * 160];
+static int32_t ramp; /* the input: a rising count, so order and direction show in what is recorded */
+
+static void start(void)
+{
+    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    for (unsigned i = 0; i < POOL; i++) {
+        pool[i] = 0;
+    }
+    const jim_module_config config = { BLOCK, pool, sizeof pool };
+    jim_engine_tape.init(state, &config);
+    jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
+    const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX }; /* record level: all of it */
+    jim_engine_tape.handle_event(state, &full);
+    ramp = 1;
+}
+
+static void send(jim_event_type type, uint8_t param, int down, int shift, q15 value)
+{
+    const jim_event e = { 0, type, (uint8_t)shift, (uint8_t)down, param, value };
+    jim_engine_tape.handle_event(state, &e);
+}
+
+static void press(jim_module_key k, int shift)
+{
+    send(JIM_EVENT_KEY, (uint8_t)k, 1, shift, 0);
+    send(JIM_EVENT_KEY, (uint8_t)k, 0, shift, 0);
+}
+
+/* Runs `frames` frames with the ramp as input (or silence); keeps the last output sample. */
+static q31 run(uint32_t frames, int input)
+{
+    q31 last = 0;
+    while (frames) {
+        const uint32_t n = frames < BLOCK ? frames : BLOCK;
+        for (uint32_t i = 0; i < n; i++) {
+            const int32_t v = input ? ramp++ : 0;
+            in_l[i] = in_r[i] = (q31)(v & 0x3FFF) << 16;
+        }
+        jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
+        last = out_l[n - 1u];
+        frames -= n;
+    }
+    return last;
+}
+
+static const char *note(const char *name)
+{
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0 };
+    jim_ui_begin();
+    jim_engine_tape.draw(state, &c);
+    const jim_ui_item *item = jim_ui_find(name);
+    return item ? item->value : "";
+}
+
+static int note_is(const char *name, const char *want)
+{
+    const char *got = note(name);
+    if (!jim_str_equal(got, want)) {
+        test_print("    ");
+        test_print(name);
+        test_print(": ");
+        test_print(got);
+        test_print(" (wanted ");
+        test_print(want);
+        test_print(")\n");
+        return 0;
+    }
+    return 1;
+}
+
+/* Record + play for `frames`, then stop. */
+static void record(uint32_t frames)
+{
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    run(frames, 1);
+    press(JIM_MKEY_STOP, 0);
+}
+
+static void to_start(void)
+{
+    send(JIM_EVENT_KEY, JIM_MKEY_STOP, 1, 0, 0);
+    press(JIM_MKEY_LEFT, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_STOP, 0, 0, 0);
+}
+
+/* Plays from the start and checks every frame's output equals what `expect` says for it. */
+static int plays_back(uint32_t frames, int32_t (*expect)(uint32_t))
+{
+    to_start();
+    press(JIM_MKEY_PLAY, 0);
+    int bad = 0;
+    for (uint32_t done = 0; done < frames;) {
+        const uint32_t n = frames - done < BLOCK ? frames - done : BLOCK;
+        for (uint32_t i = 0; i < n; i++) {
+            in_l[i] = in_r[i] = 0;
+        }
+        jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
+        for (uint32_t i = 0; i < n; i++) {
+            const int32_t got = out_l[i] >> 16, want = expect(done + i);
+            if (got != want && bad++ < 3) {
+                test_print("    frame ");
+                test_print_int(done + i);
+                test_print(": ");
+                test_print_int(got);
+                test_print(" (wanted ");
+                test_print_int(want);
+                test_print(")\n");
+            }
+        }
+        done += n;
+    }
+    press(JIM_MKEY_STOP, 0);
+    return bad == 0;
+}
+
+static int32_t forwards(uint32_t frame)
+{
+    return frame < 1000u ? (int32_t)(frame + 1u) : 0;
+}
+
+static int32_t forwards_long(uint32_t frame)
+{
+    return frame < 44100u ? (int32_t)((frame + 1u) & 0x3FFFu) : 0;
+}
+
+static void test_records_and_plays_back(void)
+{
+    start();
+    record(1000);
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(plays_back(1200, forwards));
+}
+
+static int32_t backwards(uint32_t frame)
+{
+    /* recorded with the tape running backwards from 1000 down to 1: the first sample written (1) is at 1000 */
+    return frame >= 1u && frame <= 1000u ? (int32_t)(1001u - frame) : 0;
+}
+
+static void test_reverse_recording_plays_reversed(void)
+{
+    start();
+    run(0, 0);
+    /* the head to 1000: play forwards for 1000 frames, stop */
+    press(JIM_MKEY_PLAY, 0);
+    run(1000, 0);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_PLAY, 1); /* shift + play: reverse, rolling */
+    record(1000);
+    CHECK(note_is("tape.dir", "reverse"));
+    press(JIM_MKEY_PLAY, 1); /* forwards again */
+    press(JIM_MKEY_STOP, 0);
+    CHECK(plays_back(1100, backwards));
+}
+
+static int32_t doubled(uint32_t frame)
+{
+    if (frame >= 1000u) {
+        return 0;
+    }
+    return (int32_t)(frame + 1u) + (int32_t)(frame + 1001u);
+}
+
+static void test_overdub_adds(void)
+{
+    start();
+    record(1000);
+    to_start();
+    record(1000); /* the ramp goes on: 1001..2000 over 1..1000 */
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(plays_back(1100, doubled));
+}
+
+/* Rec arm: the tape moved by hand, forwards, then back past where it started. */
+static void test_rec_arm_by_hand(void)
+{
+    start();
+    press(JIM_MKEY_PLAY, 0);
+    run(44100, 0); /* the head at 1 s */
+    press(JIM_MKEY_STOP, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 1, 0); /* shift + record: armed */
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 1, 0);
+    CHECK(note_is("tape.transport", "arm"));
+    send(JIM_EVENT_TURN, 0, 0, 0, 30);
+    run(13230, 1);
+    send(JIM_EVENT_TURN, 0, 0, 0, -60);
+    run(44100, 1);
+    press(JIM_MKEY_STOP, 0);
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(note("tape.take")[0] != 'n'); /* the head is on what it recorded last */
+}
+
+static void test_edits(void)
+{
+    start();
+    record(44100); /* 0:00.0-0:01.0 */
+    to_start();
+    send(JIM_EVENT_TURN, 0, 0, 0, 1);
+    press(JIM_MKEY_PLAY, 0);
+    run(22050 - 8, 0);
+    press(JIM_MKEY_STOP, 0);
+    run(2000, 0); /* the push dies away */
+    press(JIM_MKEY_SPLIT, 0);
+    CHECK(note_is("tape.takes", "2"));
+    CHECK(note_is("tape.take", "0:00.5-0:01.0"));
+    press(JIM_MKEY_LIFT, 0);
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(note_is("tape.clip", "1"));
+    CHECK(note_is("tape.take", "0:00.0-0:00.5")); /* the take before the hole: it ends at the head */
+    press(JIM_MKEY_DROP, 0); /* back where it was; the tape moves to its end */
+    CHECK(note_is("tape.takes", "2"));
+    CHECK(note_is("tape.time", "0:01.0"));
+    to_start();
+    press(JIM_MKEY_SPLIT, 1); /* shift + split: joined with the nearest */
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(note_is("tape.take", "0:00.0-0:01.0"));
+    send(JIM_EVENT_TURN, 4, 0, 0, 10); /* shift + blue: the take slides */
+    CHECK(note_is("tape.take", "none")); /* it left the head behind */
+    send(JIM_EVENT_KEY, JIM_MKEY_MODE, 1, 1, 0); /* shift + tape: erase, then T1 */
+    send(JIM_EVENT_KEY, JIM_MKEY_MODE, 0, 1, 0);
+    CHECK(note_is("tape.say", "erase: which track? (t1-t4)"));
+    press(JIM_MKEY_T1, 0);
+    CHECK(note_is("tape.takes", "0"));
+}
+
+static void test_loop_overdub(void)
+{
+    start();
+    press(JIM_MKEY_S3, 0); /* loop on: the bar the head is in, 0:00.0-0:02.0 */
+    CHECK(note_is("tape.loop", "on"));
+    CHECK(note_is("tape.loop_span", "0:00.0-0:02.0"));
+    send(JIM_EVENT_TURN, 1, 0, 0, -12); /* green: the loop's end 12 16ths earlier, 0:00.5 */
+    CHECK(note_is("tape.loop_span", "0:00.0-0:00.5"));
+    record(3u * 22050u); /* three times round */
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(note_is("tape.take", "0:00.0-0:00.5"));
+}
+
+/* Looping, lift takes the region between the loop points; drop puts it back at the head. */
+static void test_region_lift(void)
+{
+    start();
+    record(44100);
+    to_start();
+    press(JIM_MKEY_S3, 0); /* loop on: 0:00.0-0:02.0 */
+    send(JIM_EVENT_TURN, 1, 0, 0, -12); /* its end at 0:00.5 */
+    press(JIM_MKEY_LIFT, 0);
+    CHECK(note_is("tape.clip", "1"));
+    CHECK(note_is("tape.takes", "1"));
+    press(JIM_MKEY_S3, 0); /* loop off */
+    CHECK(note_is("tape.take", "none")); /* the hole at the head */
+    press(JIM_MKEY_DROP, 0);
+    CHECK(note_is("tape.takes", "2"));
+    CHECK(note_is("tape.time", "0:00.5"));
+    CHECK(plays_back(44100, forwards_long));
+}
+
+/* Shift + lift takes the takes under the head on every track; drop puts each back on its own track. */
+static void test_lift_all_tracks(void)
+{
+    start();
+    record(22050);
+    to_start();
+    press(JIM_MKEY_T4, 1); /* shift + T4: track 8 */
+    record(22050);
+    to_start();
+    press(JIM_MKEY_LIFT, 1);
+    CHECK(note_is("tape.clip", "2"));
+    CHECK(note_is("tape.takes", "0"));
+    press(JIM_MKEY_T1, 0);
+    CHECK(note_is("tape.takes", "0"));
+    press(JIM_MKEY_DROP, 0);
+    CHECK(note_is("tape.takes", "1"));
+    press(JIM_MKEY_T4, 1);
+    CHECK(note_is("tape.takes", "1"));
+}
+
+int main(void)
+{
+    test_print("test_tape\n");
+    RUN(test_records_and_plays_back);
+    RUN(test_reverse_recording_plays_reversed);
+    RUN(test_overdub_adds);
+    RUN(test_rec_arm_by_hand);
+    RUN(test_edits);
+    RUN(test_loop_overdub);
+    RUN(test_region_lift);
+    RUN(test_lift_all_tracks);
+    return test_summary();
+}

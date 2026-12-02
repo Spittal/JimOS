@@ -51,6 +51,7 @@ typedef enum jim_module_key {
     JIM_MKEY_LIFT, JIM_MKEY_DROP, JIM_MKEY_SPLIT,
     JIM_MKEY_S1, JIM_MKEY_S2, JIM_MKEY_S3, JIM_MKEY_S4, JIM_MKEY_S5, JIM_MKEY_S6, JIM_MKEY_S7, JIM_MKEY_S8,
     JIM_MKEY_MIC, JIM_MKEY_SEQ,
+    JIM_MKEY_MODE, /* the key of the mode showing the module, pressed again (the tape: shift + tape, erase) */
     JIM_MKEY_COUNT
 } jim_module_key;
 #define JIM_MKEY_BIT(k) (1u << (k))

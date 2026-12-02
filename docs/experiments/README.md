@@ -4465,3 +4465,67 @@ also copied every time, changed or not.
 A whole-screen copy now costs more than E87's (32 × 20 blocks are 80 DMA
 transfers instead of 50), but a frame rarely changes everything. The
 screens (synth, settings, tape) look right on the unit, with nothing stale.
+
+## E90: The whole tape (M4.7, tape.md T3–T10) (2026-12-02)
+
+**What was built** (tape.md, "How it is built"):
+- **Speed and direction.** Varispeed, fixed steps, reverse, rewind and fast forward.
+- **The scrub and rec arm**, by hand.
+- **Loops and bars.** Loop points, the loop toggle, moving the loop.
+- **Takes.** Lift, drop, split, join, slide, all-tracks lift, the loop region lift.
+- **Tricks.** Break, reverse, chop and the memos.
+- **Input and erase.** Bounce (out to in), erase, and the core's mic key (input monitoring, mic or line).
+- **The full screen.** Lanes on top, small turning reels, takes coloured by track and head, the loop, and bar
+  ticks.
+
+The audio lives in a pool and tracks are segment tables, so every edit is a
+change to a few table entries, safe in the audio interrupt.
+
+**Bugs found on the way.**
+- **Recording was a frame late.** It wrote at the sample after the head (and
+  the first sample twice). Now the input goes to the sample under the head,
+  and to every sample the head crosses before the next frame.
+- **Levels at the top lost an LSB.** Out and record levels at their top now
+  pass the signal at exactly unity.
+- **Stale screens (core).** When a key or a turn reached a module, the
+  screen could be redrawn before the audio path had handled the event, and
+  then showed the old state until something else redrew. That was part of
+  E87's "unresponsive". The shell now remembers where its last event to a
+  module sits in the queue, and redraws once the audio path has passed it;
+  `jim_os_pending` counts it.
+- **Lift with a loop set but off** cut the loop's region. Now that happens
+  only while the loop is on.
+
+**Tests.**
+- `tests/test_tape.c`, eight cases on both the host and Blackfin:
+  - what is recorded plays back sample for sample, forwards and recorded
+    backwards (reversed);
+  - overdub adds;
+  - rec arm by hand;
+  - split, lift, drop, join, slide and erase;
+  - a loop overdubbed three times stays one take;
+  - the loop region lift;
+  - the all-tracks lift and drop.
+- `tests/ui/tape_features.jss` drives every feature through the shell's
+  keys.
+
+**Code space.** At -O3 the tape was 15 KB and L1 code overflowed.
+- The tape is now compiled for size on the unit, but for `process` (-O2).
+  That makes it 12 KB.
+- The shell is compiled for size too: `jim_dsp` now provides
+  `__umulsi3_highpart`, which -Os divisions by constants call and this
+  libgcc lacks.
+- L1 code: 45.0 of 48 KB, and 11.6 of 16 KB in the second bank (E88). The
+  next large module needs the instruction cache, or code in SDRAM.
+
+**Result (unit, RAM run).**
+
+| | Audio CPU (mean/worst, ‰) | Late | `ppi` | Present (worst) |
+|---|---|---|---|---|
+| idle, empty tape (E87: 120) | 82/84 | 0 | 0800 | n/a |
+| recording the synth, track by track | 136–229 / up to 264 | 0 | 0800 | 3.7 ms |
+| 8 tracks playing, looped, synth idle | 216–219 / 233 | 0 | 0800 | 3.6 ms |
+
+Eight tracks read from uncached SDRAM, two samples each a frame, didn't
+make the video underrun. The screen showed the eight takes, the loop and the
+head as in the simulator.

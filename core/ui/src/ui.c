@@ -132,7 +132,8 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
     }
 }
 
-void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back)
+void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back,
+                const char *status)
 {
     const jim_rect a = area_of(c);
     const int y = a.y1 - JIM_UI_BAR_H + 3;
@@ -152,17 +153,24 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
     jim_text(c, x, y, 1, crumbs, JIM_UI_DIM);
     jim_ui_note("bar.mode", mode, x, y, jim_text_width(1, mode), JIM_GLYPH_H);
     jim_ui_note("bar.crumbs", crumbs, x, y, jim_text_width(1, crumbs), JIM_GLYPH_H);
-    if (percent < 0) {
-        return;
+    int right = a.x1 - JIM_UI_MARGIN;
+    if (percent >= 0) {
+        char text[8];
+        const int n = jim_decimal(text, percent > 100 ? 100 : percent);
+        text[n] = '%';
+        text[n + 1] = charging == 1 ? '+' : 0;
+        text[n + 2] = 0;
+        const int w = jim_text_width(1, text);
+        right -= w;
+        jim_text(c, right, y, 1, text, JIM_UI_DIM);
+        jim_ui_note("bar.battery", text, right, y, w, JIM_GLYPH_H);
+        right -= 10;
     }
-    char text[8];
-    const int n = jim_decimal(text, percent > 100 ? 100 : percent);
-    text[n] = '%';
-    text[n + 1] = charging == 1 ? '+' : 0;
-    text[n + 2] = 0;
-    const int w = jim_text_width(1, text), bx = a.x1 - JIM_UI_MARGIN - w;
-    jim_text(c, bx, y, 1, text, JIM_UI_DIM);
-    jim_ui_note("bar.battery", text, bx, y, w, JIM_GLYPH_H);
+    if (status && status[0]) {
+        const int w = jim_text_width(1, status);
+        jim_text(c, right - w, y, 1, status, JIM_UI_TEXT);
+        jim_ui_note("bar.status", status, right - w, y, w, JIM_GLYPH_H);
+    }
 }
 
 void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max)

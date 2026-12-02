@@ -21,7 +21,7 @@ wait 2s
 press stop
 up c4
 expect ui tape.transport == stop
-expect ui tape.time == 2.0 s
+expect ui tape.time == 0:02.0
 expect screen golden/tape-recorded.png
 wait 2s
 expect audio silent               # the synth has stopped
@@ -29,7 +29,7 @@ expect audio silent               # the synth has stopped
 down stop
 press left                        # stop + left: the start
 up stop
-expect ui tape.time == 0.0 s
+expect ui tape.time == 0:00.0
 press play
 wait 500ms
 expect audio active               # the tape plays back what was recorded

@@ -1,6 +1,6 @@
 # The tape module (M4.7, first)
 
-**Status:** a plan, 2026-12-01. The owner's direction: the first tape recreates the original OP-1's tape, every
+**Status:** T1–T9 built, 2026-12-02 (E86, E87, E90); T10 measured on the unit (E90), the owner's playing to come. The owner's direction: the first tape recreates the original OP-1's tape, every
 feature in its guide, because it is the most demanding module and shows the platform's limits. Built from the
 guide's description of behaviour (`teenage.engineering/guides/op-1/original/tape-mode`, read 2026-12-01); none of
 TE's code, art or sounds (ADR 0005).
@@ -93,3 +93,26 @@ shift + T1–T4 tracks 5–8. Each track is mono. The track count is a single co
 
 Each step gets session tests in the simulator (the tape's state recorded as UI items, and audio expectations), and
 golden hashes for its sound.
+
+## How it is built (E90)
+
+- **A pool and segment tables.** Audio lives in a pool, the module's big memory, written only by recording, at its
+  end. A track is a table of up to 32 segments: a stretch of tape and where its samples are in the pool, forwards or
+  reversed. Segments with the same take number are one take. Edits change table entries, never audio: instant and
+  safe in the audio path, and a dropped copy doesn't change when the original is recorded over.
+- **Overdub** writes the old audio plus the input into new pool space, put over the old segments. The pool is never
+  reclaimed (no compaction yet): when it is full, recording stops and the screen says "tape full".
+- **Our choices where the guide is silent:**
+  - Tricks on 1–8: 1 loop in, 2 loop out, 3 loop on and off (shift: loop the take under the head), 4 break,
+    5 reverse, 6 chop, 7 and 8 memos (shift stores; held recalls; both held, halfway).
+  - Break, reverse and chop play from a second head, which gives the sound back to the tape on release, in time.
+  - Green moves a loop point a 16th a detent; shift + arrows while looping move the loop by its length.
+  - Lift takes the loop's region only while the loop is on; otherwise the take under the head.
+  - The take "under the head" includes one the head has just stopped after (or before, recorded backwards).
+  - An orange click: bounce (out to in), the tape's own sound recorded too.
+  - The mic key (the core's): the external input on or off, shown in the bar; shift + mic: mic or line.
+  - Erase: shift + tape, then T1–T4 (with shift, 5–8).
+  - Rewind and fast forward: eight times, while held.
+  - Shift + white: speed in seven steps, 1/2 to 2.
+- **Not yet:** the tempo service (bars at a fixed 120 BPM), the mixer's parameters in the memos (no mixer yet), FM
+  radio and USB audio as inputs, keeping a tape over a power-off (the storage milestone), the pool's compaction.

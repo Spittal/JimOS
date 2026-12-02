@@ -9,6 +9,7 @@ set(JIM_TESTS
     test_engine_sub:jim_engine_sub,jim_engine_sub_blep4,jim_runtime,jim_scenarios
     test_ui:jim_ui
     test_os_tiles:jim_os
+    test_tape:jim_engine_tape,jim_ui
 )
 
 foreach(spec IN LISTS JIM_TESTS)

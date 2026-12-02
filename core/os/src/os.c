@@ -26,6 +26,7 @@ static const char *const timeout_names[] = { "10 s", "30 s", "1 min", "2 min", "
 #define TIMEOUTS ((int)(sizeof timeouts_ms / sizeof timeouts_ms[0]))
 #define TIMEOUT_START 1
 static void send_param(int mode, int e);
+static void to_module(jim_slot slot, const jim_event *ev);
 #define SAVER_MS 40u    /* a step: 25 a second */
 /* The frame clock (M3.13, E78): at most one present every FRAME_MS; changes in between wait for it and are drawn
  * together, so a fast encoder turn costs one redraw a frame, not one an event. */
@@ -52,6 +53,8 @@ static struct {
     int setting;         /* the selected row */
     int timeout;         /* index into timeouts_ms */
     int force_simple;    /* synths get the standard screen even if they draw their own */
+    int monitor;         /* the mic key: the external input is heard, and so recorded (tape.md T8) */
+    int line_in;         /* shift + mic: the line input rather than the mic */
     char status[JIM_UI_VALUE_MAX];
     int octave;                /* -2..2: left and right */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
@@ -72,6 +75,8 @@ static struct {
     uint32_t frames;
     uint32_t last_present; /* ms */
     uint32_t frame_ms;     /* E89: the frame clock's period now */
+    int awaiting;          /* E90: an event for a module is queued: redraw once the audio path has handled it */
+    uint32_t await_mark;
     int battery, charging; /* as drawn (E70): redrawn when the platform's change */
     uint32_t next_battery; /* ms */
 } os;
@@ -140,7 +145,7 @@ void jim_os_draw(const jim_canvas *c)
         static const char *const lines[] = { "below 3.0 v: charge me", "standing by in 10 s" };
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_help(c, "battery low", lines, 2);
-        jim_ui_bar(c, "battery", "", os.battery, os.charging, 0);
+        jim_ui_bar(c, "battery", "", os.battery, os.charging, 0, 0);
         return;
     }
     if (os.asleep) {
@@ -163,7 +168,7 @@ void jim_os_draw(const jim_canvas *c)
         };
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_list(c, rows, SETTINGS, os.setting);
-        jim_ui_bar(c, "settings", "page 1", os.battery, os.charging, 1); /* a blue click goes back */
+        jim_ui_bar(c, "settings", "page 1", os.battery, os.charging, 1, 0); /* a blue click goes back */
         return;
     }
     if (os.crash_lines) {
@@ -173,14 +178,15 @@ void jim_os_draw(const jim_canvas *c)
         }
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_help(c, "last run crashed", lines, os.crash_lines);
-        jim_ui_bar(c, "crashed", "any key: carry on", -1, -1, 0);
+        jim_ui_bar(c, "crashed", "any key: carry on", -1, -1, 0, 0);
         jim_ui_note("crash", os.crash[0], 0, 0, 0, 0);
         return;
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     const jim_module *module = mode_module(os.mode);
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
-    jim_ui_bar(c, mode_names[os.mode], module ? module->name : "", os.battery, os.charging, 0);
+    jim_ui_bar(c, mode_names[os.mode], module ? module->name : "", os.battery, os.charging, 0,
+               os.monitor ? (os.line_in ? "line in" : "mic in") : 0);
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
     const int height = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - top;
@@ -312,7 +318,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 static void send_param(int mode, int e)
 {
     const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)e, (q15)(os.values[mode][e] * Q15_MAX / VALUE_MAX) };
-    jim_audio_send(mode_slot(mode), &ev);
+    to_module(mode_slot(mode), &ev);
 }
 
 /* The settings page's controls; 1 if `event` was one of them. Blue (enc1) turned scrolls, red (enc4, orange)
@@ -350,6 +356,16 @@ static int settings_input(const jim_input *event)
         return 1; /* red click elsewhere: the next page; there is no page 2 yet */
     }
     return event->id == JIM_KEY_ENC1 || event->id == JIM_KEY_ENC4; /* their key-ups */
+}
+
+/* An event for a mode's module. Its screen shows the module's state, which changes only when the audio path handles
+ * the event: the shell redraws then too, or a present between the input and the audio's next block would show the
+ * state before it until something else redrew (E90). */
+static void to_module(jim_slot slot, const jim_event *ev)
+{
+    jim_audio_send(slot, ev);
+    os.await_mark = jim_audio_mark();
+    os.awaiting = 1;
 }
 
 static void play(jim_key key, int down)
@@ -413,7 +429,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         }
         if (module && (module->endless & (1u << p))) { /* endless: the detents, no value kept (tape.md) */
             const jim_event ev = { 0, JIM_EVENT_TURN, 0, 0, (uint8_t)p, (q15)event->delta };
-            jim_audio_send(mode_slot(os.mode), &ev);
+            to_module(mode_slot(os.mode), &ev);
             return;
         }
         int *value = &os.values[os.mode][p];
@@ -440,18 +456,19 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_append(os.status, JIM_UI_VALUE_MAX, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
     const jim_module *keyed = os.settings || os.finder || os.help ? 0 : mode_module(os.mode);
-    const jim_module_key mkey = module_key(key);
+    /* the mode's own key, pressed again, is the module's MODE key (shift + tape: erase) */
+    const jim_module_key mkey = (int)key == (int)JIM_KEY_SYNTH + os.mode ? JIM_MKEY_MODE : module_key(key);
     if (keyed && mkey < JIM_MKEY_COUNT && (keyed->keys & JIM_MKEY_BIT(mkey))) {
         /* a key the mode's module asked for (tape.md T1): it gets it, down and up, with the shift state */
         const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)(os.shift ? 1 : 0), (uint8_t)(down ? 1 : 0), (uint8_t)mkey, 0 };
-        jim_audio_send(mode_slot(os.mode), &ev);
+        to_module(mode_slot(os.mode), &ev);
     } else if (key >= JIM_KEY_ENC1 && key < JIM_KEY_ENC1 + (int)JIM_ENCODERS && down && !os.finder) {
         /* An encoder pressed: the module's tap (4-7 with shift), if it declares one (the module ABI) */
         const jim_module *module = mode_module(os.mode);
         const int t = (os.shift ? (int)JIM_PARAM_SHIFT : 0) + (key - JIM_KEY_ENC1);
         if (module && module->taps[t]) {
             const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
-            jim_audio_send(mode_slot(os.mode), &ev);
+            to_module(mode_slot(os.mode), &ev);
             jim_str_copy(os.status, JIM_UI_VALUE_MAX, "tap ");
             jim_str_append(os.status, JIM_UI_VALUE_MAX, module->taps[t]);
             jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
@@ -475,6 +492,15 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         /* other keys do nothing while the finder is open */
     } else if (key == JIM_KEY_HELP) {
         os.help = down;
+    } else if (key == JIM_KEY_MIC && down) {
+        if (os.shift) { /* shift + mic: the other source */
+            os.line_in = !os.line_in;
+            jim_hal_sound_in_select(os.line_in ? JIM_SOUND_IN_LINE : JIM_SOUND_IN_MIC);
+        } else { /* mic: the external input on or off (tape.md T8: in tape mode it is what gets recorded) */
+            os.monitor = !os.monitor;
+            jim_audio_monitor(os.monitor);
+            jim_hal_log(JIM_LOG_INFO, "os", os.monitor ? "input on" : "input off");
+        }
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         os.mode = key - JIM_KEY_SYNTH;
         char line[JIM_UI_VALUE_MAX];
@@ -562,6 +588,10 @@ void jim_os_tick(uint32_t now_ms)
             os.dirty |= !os.asleep;
         }
     }
+    if (os.awaiting && jim_audio_reached(os.await_mark)) { /* E90: the module has its events now */
+        os.awaiting = 0;
+        os.dirty |= !os.asleep;
+    }
     { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown */
         const jim_module *module = mode_module(os.mode);
         if (module && module->animating && module->draw && !os.asleep && !os.standby && !os.settings &&
@@ -622,7 +652,7 @@ int jim_os_standby(void)
 
 int jim_os_pending(void)
 {
-    return os.dirty || os.partly;
+    return os.dirty || os.partly || os.awaiting; /* E90: or a module has events still to handle */
 }
 
 uint32_t jim_os_frames(void)

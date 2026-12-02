@@ -67,15 +67,16 @@ void jim_os_set_module(jim_slot slot, const jim_module *module, void *state, uin
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
 /* Sound in (M3.15, E80): the platform hands over the input frames that line up with the next jim_os_audio call,
  * stereo Q31, before making it, from the same context (the audio interrupt on the unit); null when it has no
- * input. Kept for that one block, read through jim_os_audio_input. Nothing in the core uses it yet: it is the
- * path M4's input-using modules (the mic, the recorder) will read. */
+ * input. Kept for that one block, read through jim_os_audio_input. While the mic key has the input on (tape.md
+ * T8), the core adds it to what is heard after the synth, so the tape records it. */
 void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
 /* The current block's input, as handed over (null pointers and 0 frames when none). Only from the audio path. */
 uint32_t jim_os_audio_input(const q31 **left, const q31 **right);
 
 /* Frames presented since start. */
 uint32_t jim_os_frames(void);
-/* 1 if a change waits for the next frame (the frame clock, E78): the screen doesn't show it yet. */
+/* 1 if a change waits for the next frame (the frame clock, E78), or a module has yet to handle an event (E90): the
+ * screen doesn't show it yet. */
 int jim_os_pending(void);
 
 #endif

@@ -22,6 +22,31 @@ static struct {
 static volatile uint32_t head, tail; /* head: written by the producer only; tail: by the consumer only */
 static const q31 *in_left, *in_right; /* E80: this block's input, if the platform has one */
 static uint32_t in_frames;
+static volatile int monitor; /* the mic key: the input is heard (and so recorded) */
+
+uint32_t jim_audio_mark(void)
+{
+    return head;
+}
+
+int jim_audio_reached(uint32_t mark)
+{
+    return (int32_t)(tail - mark) >= 0;
+}
+
+static q31 add_sat(q31 a, q31 b)
+{
+    const uint32_t s = (uint32_t)a + (uint32_t)b;
+    if ((int32_t)(((uint32_t)a ^ s) & ((uint32_t)b ^ s)) < 0) {
+        return a < 0 ? INT32_MIN : INT32_MAX;
+    }
+    return (q31)s;
+}
+
+void jim_audio_monitor(int on)
+{
+    monitor = on;
+}
 
 void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames)
 {
@@ -155,6 +180,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         __asm__ volatile("" ::: "memory");
         tail = t + 1u;
     }
+    const uint32_t total = frames;
     while (frames) {
         const uint32_t n = frames < JIM_OS_AUDIO_MAX ? frames : JIM_OS_AUDIO_MAX;
         if (slots[JIM_SLOT_SYNTH].ready) {
@@ -162,6 +188,13 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         } else {
             for (uint32_t i = 0; i < n; i++) {
                 left[i] = right[i] = 0;
+            }
+        }
+        const uint32_t done = total - frames;
+        if (monitor && in_frames >= done + n) { /* the input, heard, added with saturation */
+            for (uint32_t i = 0; i < n; i++) {
+                left[i] = add_sat(left[i], in_left[done + i]);
+                right[i] = add_sat(right[i], in_right[done + i]);
             }
         }
         if (slots[JIM_SLOT_TAPE].ready) { /* the chain: the tape hears the synth, in place (ADR 0007) */

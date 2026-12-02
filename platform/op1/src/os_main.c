@@ -202,7 +202,7 @@ int main(void)
     jim_hal_op1_init(frame, screen);
     jim_os_set_engine(&jim_engine_sub, synth_state, sizeof synth_state); /* the keyboard plays it (E48) */
     { /* the tape slot (tape.md): its state, and the big memory cleared by memory DMA */
-        static uint64_t tape_state[64]; /* 512 bytes in L1 (the tape's is about 300) */
+        static uint64_t tape_state[JIM_TAPE_STATE_BYTES / 8u]; /* in L1 (E88 made room) */
         const int cleared = jim_op1_bulk_zero();
         jim_os_set_module(JIM_SLOT_TAPE, &jim_engine_tape, tape_state, sizeof tape_state, cleared == 0 ? jim_op1_bulk : 0,
                           cleared == 0 ? JIM_OP1_BULK_BYTES : 0u);

@@ -85,8 +85,10 @@ void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colou
 /* The bottom bar, along the bottom of the safe area, small and dim: breadcrumbs on the left ("synth / sub") and the
  * battery's percent on the right ("94%", "+" while charging; nothing when `percent` is negative). With `back`, a small
  * blue arrow pointing left before the crumbs: a blue click goes back (the owner, 2026-12-01). Records "bar.mode" (the
- * first crumb), "bar.crumbs" (all of them), "bar.back" and "bar.battery". */
-void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back);
+ * first crumb), "bar.crumbs" (all of them), "bar.back" and "bar.battery". `status`, if not null or empty, is shown
+ * before the battery, brighter ("mic in"), and recorded as "bar.status". */
+void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back,
+                const char *status);
 
 /* A vertical bar for an encoder's value (0..max) in the encoder's colour, with the value under it, centred in
  * the column x..x+w, from y to y+h. Records "encoder.<name>" (encoder.enc1 ... enc4) with the value. */
