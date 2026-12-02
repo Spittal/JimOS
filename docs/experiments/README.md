@@ -4031,3 +4031,23 @@ key event).
 
 **Result (unit, RAM run).** The log started afresh ("boot 1"), and a read
 takes a fraction of a second.
+
+## E78: A frame clock (M3.13) (2026-12-01)
+
+**Why.** Every change presented at once. A full present costs 8 ms (13 ms
+while playing, E68), so a fast encoder turn or a burst of keys redrew once
+per event.
+
+**Change.**
+- `jim_os_tick` presents at most once every 33 ms (30 frames a second).
+  Changes in between wait and are drawn together.
+- `jim_os_pending()`: a change is waiting for the frame. Before it reads
+  the screen (`expect ui`, `expect screen`, `screenshot`, `ui`), the
+  simulator lets the clock run until the frame is drawn, as the unit shows it
+  within a frame. That's at most 33 ms, and only when something is pending.
+
+**Result.**
+- Every session passes with its goldens unchanged.
+- On the unit (RAM run), turns and a mode change injected over USB were
+  drawn correctly.
+- `check.sh --device` passes.

@@ -23,6 +23,9 @@ static const char *const mode_names[MODE_COUNT] = { "synth", "drum", "multitrack
 #define SLEEP_MS 30000u
 static void send_param(int e);
 #define SAVER_MS 40u    /* a step: 25 a second */
+/* The frame clock (M3.13, E78): at most one present every FRAME_MS; changes in between wait for it and are drawn
+ * together, so a fast encoder turn costs one redraw a frame, not one an event. */
+#define FRAME_MS 33u
 #define SAVER_SCALE 4   /* the logo's text scale */
 static const char saver_logo[] = "JimOS";
 
@@ -50,6 +53,7 @@ static struct {
     int partly;          /* only `changed` did (E68: the screensaver's logo) */
     jim_rect changed;
     uint32_t frames;
+    uint32_t last_present; /* ms */
     int battery, charging; /* as drawn (E70): redrawn when the platform's change */
     uint32_t next_battery; /* ms */
 } os;
@@ -335,12 +339,17 @@ void jim_os_tick(uint32_t now_ms)
             os.dirty |= !os.asleep;
         }
     }
+    if ((os.dirty || os.partly) && now_ms - os.last_present < FRAME_MS) {
+        return; /* the frame clock: drawn at the next frame */
+    }
     if (os.dirty) {
         present();
+        os.last_present = now_ms;
     } else if (os.partly) {
         jim_hal_present_area(os.changed);
         os.frames++;
         os.partly = 0;
+        os.last_present = now_ms;
     }
 }
 
@@ -374,6 +383,11 @@ void jim_os_crash(const char *const *lines, int count)
     os.crash_lines = count;
     os.help = 0;
     os.dirty = 1;
+}
+
+int jim_os_pending(void)
+{
+    return os.dirty || os.partly;
 }
 
 uint32_t jim_os_frames(void)

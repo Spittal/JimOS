@@ -215,9 +215,14 @@ static void advance(uint32_t ms)
     }
 }
 
+/* Before reading the screen: a change waiting for the frame clock (E78) is drawn first, as the unit shows it within
+ * a frame. The clock moves on by at most a frame, and only then. */
 static void settle(void)
 {
     jim_os_tick(now_ms);
+    for (int i = 0; i < 40 && jim_os_pending(); i++) {
+        advance(1);
+    }
 }
 
 static jim_key key_named(const char *name)

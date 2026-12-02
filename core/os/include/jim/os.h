@@ -58,5 +58,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
 
 /* Frames presented since start. */
 uint32_t jim_os_frames(void);
+/* 1 if a change waits for the next frame (the frame clock, E78): the screen doesn't show it yet. */
+int jim_os_pending(void);
 
 #endif
