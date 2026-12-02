@@ -70,8 +70,8 @@ void jim_os_draw(const jim_canvas *c)
     if (os.low_since) {
         static const char *const lines[] = { "below 3.0 v: charge me", "standing by in 10 s" };
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_ui_header(c, "jimos", "battery");
         jim_ui_help(c, "battery low", lines, 2);
+        jim_ui_bar(c, "battery", "", os.battery, os.charging);
         return;
     }
     if (os.asleep) {
@@ -92,25 +92,24 @@ void jim_os_draw(const jim_canvas *c)
             lines[i] = os.crash[i];
         }
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_ui_header(c, "jimos", "crashed");
         jim_ui_help(c, "last run crashed", lines, os.crash_lines);
-        jim_ui_status(c, "any key: carry on");
+        jim_ui_bar(c, "crashed", "any key: carry on", -1, -1);
         jim_ui_note("crash", os.crash[0], 0, 0, 0, 0);
         return;
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-    jim_ui_header(c, "jimos", mode_names[os.mode]);
-    jim_ui_header_battery(c, os.battery, os.charging);
-    const jim_rect a = jim_ui_safe();
-    const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + JIM_UI_HEADER_H + 10;
-    const int height = a.y1 - JIM_UI_STATUS_H - 4 - top;
     const jim_module *module = os.mode == MODE_SYNTH ? jim_audio_module() : 0;
+    /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
+    jim_ui_bar(c, mode_names[os.mode], module ? module->name : "", os.battery, os.charging);
+    const jim_rect a = jim_ui_safe();
+    const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
+    const int height = a.y1 - JIM_UI_BAR_H - 4 - top;
     if (module && module->draw) {
         module->draw(jim_audio_state(), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
         for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
             if (module) { /* M4.2: the core's standard screen, from the module's parameters */
-                jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top - 8, cell, height + 8, os.values[os.mode][e],
+                jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.values[os.mode][e],
                                  VALUE_MAX, module->params[e].name ? module->params[e].name : "");
             } else {
                 jim_ui_encoder_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.values[os.mode][e],
@@ -118,7 +117,6 @@ void jim_os_draw(const jim_canvas *c)
             }
         }
     }
-    jim_ui_status(c, os.status);
     if (os.help && module) { /* M4.2: the module's own help lines */
         const char *lines[JIM_HELP_LINES];
         int n = 0;

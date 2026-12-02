@@ -5,7 +5,7 @@ wait 200ms
 battery 3 low
 wait 1100ms
 expect ui help == battery low
-expect ui header.mode == battery
+expect ui bar.mode == battery
 expect log battery low: standby in 10 s
 expect visible
 expect screen golden/battery-low.png

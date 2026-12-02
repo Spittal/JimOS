@@ -3,10 +3,11 @@
 # Goldens: golden/*.png, made with --update-goldens and looked at before committing.
 
 expect log JimOS
-expect ui header.title == jimos
-expect ui header.mode == synth
+expect ui bar.mode == synth
+expect ui bar.crumbs == synth / sub   # breadcrumbs in the bottom bar (the owner, 2026-12-01: no top bar)
 expect ui encoder.enc1 == 43         # the synth slot's module (sub): its cutoff starts at 14000 of 32767 (M4.2)
 expect ui label.enc1 == cutoff       # its parameters named on the bars
+expect ui label.enc2 == reso
 expect ui label.enc4 == detune
 expect screen golden/shell-start.png
 expect visible                         # nothing under the bezel (the safe area)
@@ -15,11 +16,10 @@ turn enc1 12
 turn enc4 -50
 expect ui encoder.enc1 == 55
 expect ui encoder.enc4 == 0
-expect ui status == enc4 0
 expect screen golden/shell-turned.png
 
 press drum
-expect ui header.mode == drum
+expect ui bar.mode == drum
 expect ui encoder.enc1 == 50          # each mode keeps its own values
 expect no ui label.enc1               # other modes: no module yet
 press synth
@@ -29,7 +29,7 @@ expect ui help == sub                 # the module's own help (M4.2)
 expect screen golden/shell-synth-help.png
 up help
 press tape
-expect ui header.mode == multitrack
+expect ui bar.mode == multitrack
 expect log mode multitrack
 
 down help

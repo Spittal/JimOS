@@ -9,7 +9,6 @@ up c4
 wait 2s                     # the release dies away
 expect audio silent
 down right                  # an octave up
-expect ui status == octave 1
 up right
 down a4
 wait 100ms

@@ -7,7 +7,7 @@ wait 200ms
 expect audio active
 switch off
 expect ui standby == power switch off
-expect no ui header.mode
+expect no ui bar.mode
 expect log power switch off: standby
 wait 3s
 expect audio silent          # c4 was released
@@ -18,7 +18,7 @@ expect no ui screensaver
 expect screen golden/standby.png
 switch on
 expect no ui standby
-expect ui header.mode == drum
+expect ui bar.mode == drum
 expect log power switch on
 press synth
-expect ui header.mode == synth
+expect ui bar.mode == synth

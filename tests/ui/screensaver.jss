@@ -2,11 +2,11 @@
 # changing colour at each bounce; the first input only wakes the screen.
 
 wait 29s
-expect ui header.mode == synth
+expect ui bar.mode == synth
 expect no ui screensaver
 wait 2s
 expect ui screensaver == JimOS
-expect no ui header.mode
+expect no ui bar.mode
 expect log screensaver on
 expect visible
 expect screen golden/screensaver.png
@@ -16,10 +16,10 @@ wait 60s                    # many bounces, and never under the bezel
 expect ui screensaver == JimOS
 expect visible
 press drum                  # wakes the screen, and nothing else
-expect ui header.mode == synth
+expect ui bar.mode == synth
 expect log screensaver off
 press drum
-expect ui header.mode == drum
+expect ui bar.mode == drum
 turn enc1 5
 wait 29s
 expect no ui screensaver    # each input restarts the 30 s

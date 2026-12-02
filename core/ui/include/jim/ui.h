@@ -50,8 +50,8 @@ int jim_ui_item_visible(const jim_ui_item *item);
 
 /* Layout: the regions every screen shares, inside the safe area. */
 #define JIM_UI_MARGIN 6
-#define JIM_UI_HEADER_H 25 /* the header, its rule included */
-#define JIM_UI_STATUS_H 14 /* the status line at the bottom */
+#define JIM_UI_BAR_H 11 /* the bottom bar, its rule included (the owner, 2026-12-01: no top bar; the bezel's lip
+                          * hides the screen's bottom edge from most angles, so only what isn't critical goes there) */
 
 
 void jim_ui_begin(void);
@@ -64,24 +64,19 @@ const jim_ui_item *jim_ui_find(const char *name); /* or 0 */
 
 /* Widgets. */
 
-/* The header, along the top of the safe area: `title` on the left, `mode` on the right in the accent colour, and
- * the rule under them.
- * Records "header.title" and "header.mode". */
-void jim_ui_header(const jim_canvas *c, const char *title, const char *mode);
-/* The battery's percent in the header's middle, dim ("94%"), with a "+" while it charges (`charging` 1; E70);
- * nothing when `percent` is negative (no estimate). Records "header.battery". */
-void jim_ui_header_battery(const jim_canvas *c, int percent, int charging);
+/* The bottom bar, along the bottom of the safe area, small and dim: breadcrumbs on the left ("synth / sub") and the
+ * battery's percent on the right ("94%", "+" while charging; nothing when `percent` is negative). Records
+ * "bar.mode" (the first crumb), "bar.crumbs" (all of them) and "bar.battery". */
+void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging);
 
 /* A vertical bar for an encoder's value (0..max) in the encoder's colour, with the value under it, centred in
  * the column x..x+w, from y to y+h. Records "encoder.<name>" (encoder.enc1 ... enc4) with the value. */
 void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max);
-/* The same with what the encoder controls named above the bar (M4.2: a module's parameter name), dim, scale 1; the
- * bar starts below it. Also records "label.<enc>" with the name. */
+/* The same with what the encoder controls named above the bar (M4.2: a module's parameter name, at most 6
+ * characters), dim, scale 2; the bar starts below it. Also records "label.<enc>" with the name. */
 void jim_ui_param_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max,
                       const char *label);
 
-/* The status line along the bottom of the safe area. Records "status". */
-void jim_ui_status(const jim_canvas *c, const char *text);
 
 /* The help overlay: a title and up to 8 lines, over the body (between the header and the status line). Records
  * "help" with the title. */

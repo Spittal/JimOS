@@ -76,37 +76,31 @@ const jim_ui_item *jim_ui_find(const char *name)
     return 0;
 }
 
-void jim_ui_header(const jim_canvas *c, const char *title, const char *mode)
+void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging)
 {
     const jim_rect a = area_of(c);
-    const int y = a.y0 + 5, h = 2 * JIM_GLYPH_H;
-    const int title_w = jim_text_width(2, title), mode_w = jim_text_width(2, mode);
-    jim_text(c, a.x0 + JIM_UI_MARGIN, y, 2, title, JIM_UI_TEXT);
-    jim_ui_note("header.title", title, a.x0 + JIM_UI_MARGIN, y, title_w, h);
-    const int mode_x = a.x1 - JIM_UI_MARGIN - mode_w;
-    jim_text(c, mode_x, y, 2, mode, JIM_UI_ACCENT);
-    jim_ui_note("header.mode", mode, mode_x, y, mode_w, h);
-    jim_fill(c, a.x0, a.y0 + JIM_UI_HEADER_H - 1, a.x1, a.y0 + JIM_UI_HEADER_H, JIM_UI_LINE);
-}
-
-void jim_ui_header_battery(const jim_canvas *c, int percent, int charging)
-{
+    const int y = a.y1 - JIM_UI_BAR_H + 3;
+    jim_fill(c, a.x0, a.y1 - JIM_UI_BAR_H, a.x1, a.y1 - JIM_UI_BAR_H + 1, JIM_UI_LINE);
+    char crumbs[JIM_UI_VALUE_MAX];
+    jim_str_copy(crumbs, JIM_UI_VALUE_MAX, mode);
+    if (place && place[0]) {
+        jim_str_append(crumbs, JIM_UI_VALUE_MAX, " / ");
+        jim_str_append(crumbs, JIM_UI_VALUE_MAX, place);
+    }
+    jim_text(c, a.x0 + JIM_UI_MARGIN, y, 1, crumbs, JIM_UI_DIM);
+    jim_ui_note("bar.mode", mode, a.x0 + JIM_UI_MARGIN, y, jim_text_width(1, mode), JIM_GLYPH_H);
+    jim_ui_note("bar.crumbs", crumbs, a.x0 + JIM_UI_MARGIN, y, jim_text_width(1, crumbs), JIM_GLYPH_H);
     if (percent < 0) {
         return;
     }
-    if (percent > 100) {
-        percent = 100;
-    }
     char text[8];
-    const int n = jim_decimal(text, percent);
+    const int n = jim_decimal(text, percent > 100 ? 100 : percent);
     text[n] = '%';
     text[n + 1] = charging == 1 ? '+' : 0;
     text[n + 2] = 0;
-    const jim_rect a = area_of(c);
-    const int y = a.y0 + 5, h = 2 * JIM_GLYPH_H, w = jim_text_width(2, text);
-    const int x = (a.x0 + a.x1 - w) / 2;
-    jim_text(c, x, y, 2, text, JIM_UI_DIM);
-    jim_ui_note("header.battery", text, x, y, w, h);
+    const int w = jim_text_width(1, text), x = a.x1 - JIM_UI_MARGIN - w;
+    jim_text(c, x, y, 1, text, JIM_UI_DIM);
+    jim_ui_note("bar.battery", text, x, y, w, JIM_GLYPH_H);
 }
 
 void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max)
@@ -131,27 +125,19 @@ void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, 
 void jim_ui_param_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max,
                       const char *label)
 {
-    const int label_h = JIM_GLYPH_H + 5;
-    jim_text(c, x + (w - jim_text_width(1, label)) / 2, y, 1, label, JIM_UI_DIM);
+    const int label_h = 2 * JIM_GLYPH_H + 6;
+    jim_text(c, x + (w - jim_text_width(2, label)) / 2, y, 2, label, JIM_UI_DIM);
     char name[JIM_UI_NAME_MAX];
     jim_str_copy(name, JIM_UI_NAME_MAX, "label.");
     jim_str_append(name, JIM_UI_NAME_MAX, jim_encoder_name(encoder));
-    jim_ui_note(name, label, x + (w - jim_text_width(1, label)) / 2, y, jim_text_width(1, label), JIM_GLYPH_H);
+    jim_ui_note(name, label, x + (w - jim_text_width(2, label)) / 2, y, jim_text_width(2, label), 2 * JIM_GLYPH_H);
     jim_ui_encoder_bar(c, encoder, x, y + label_h, w, h - label_h, value, max);
-}
-
-void jim_ui_status(const jim_canvas *c, const char *text)
-{
-    const jim_rect a = area_of(c);
-    const int y = a.y1 - JIM_UI_STATUS_H + 4;
-    jim_text(c, a.x0 + JIM_UI_MARGIN, y, 1, text, JIM_UI_DIM);
-    jim_ui_note("status", text, a.x0 + JIM_UI_MARGIN, y, jim_text_width(1, text), JIM_GLYPH_H);
 }
 
 void jim_ui_help(const jim_canvas *c, const char *title, const char *const *lines, int lines_count)
 {
     const jim_rect a = area_of(c);
-    const int x0 = a.x0 + 16, y0 = a.y0 + JIM_UI_HEADER_H + 5, x1 = a.x1 - 16, y1 = a.y1 - JIM_UI_STATUS_H - 2;
+    const int x0 = a.x0 + 16, y0 = a.y0 + 6, x1 = a.x1 - 16, y1 = a.y1 - JIM_UI_BAR_H - 4;
     jim_fill(c, x0, y0, x1, y1, JIM_BLACK);
     jim_frame(c, x0, y0, x1, y1, JIM_UI_TEXT);
     jim_text(c, x0 + 8, y0 + 8, 2, title, JIM_UI_TEXT);

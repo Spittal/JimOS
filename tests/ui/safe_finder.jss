@@ -27,7 +27,7 @@ expect ui finder.left == 3
 
 press help                  # closes it: the shell, laid out in the new safe area
 expect no ui finder.left
-expect ui header.mode == synth
+expect ui bar.mode == synth
 expect log finder closed
 expect visible
 expect screen golden/finder-applied.png
