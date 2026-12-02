@@ -45,17 +45,21 @@
 Portable modules may use only freestanding headers: `stdint.h`, `stddef.h`,
 `stdbool.h`, `limits.h`, `stdalign.h`, `stdnoreturn.h`.
 
-## The engine contract
+## The module contract
 
-`core/engine/include/jim/engine.h` is the most important file in the project.
-Its key properties:
+`core/engine/include/jim/module.h` is the most important file in the project:
+one ABI for every module kind, synths, effects, input and the rest (ADR 0007;
+it was the engine ABI, `jim/engine.h`, until M4.1). Its key properties:
 
-- **Engines own no memory.** They declare `state_size` and `state_align`; the host
+- **Modules own no memory.** They declare `state_size` and `state_align`; the host
   places the state (in L1 when it fits) and zeroes it.
-- **The host owns time.** The runner splits render calls so every event lands on
-  its exact frame. Engines only ever see event, render, event, render. A test
+- **The host owns time.** The runner splits process calls so every event lands on
+  its exact frame. Modules only ever see event, process, event, process. A test
   proves output is identical for any block size.
-- **Q31 stereo, 44.1 kHz.** render() overwrites its outputs.
+- **Q31 stereo, 44.1 kHz, in and out.** process() reads its input (null when the
+  slot has none; a synth ignores it) and overwrites its outputs; in place is allowed.
+- **Help and screens.** Up to four help lines; the core draws a standard screen
+  from the parameters unless the module supplies `draw`.
 - **Four parameters**, one per encoder, Q15 from 0 to `Q15_MAX`.
 - **Versioned.** A mismatched `abi_version` is refused, never guessed at.
 

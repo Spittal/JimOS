@@ -35,7 +35,7 @@ static uint32_t hash_block(uint32_t hash, const q31 *left, const q31 *right, uin
     return hash;
 }
 
-static uint32_t render_hash(const jim_engine *engine, const jim_scenario *scenario, uint32_t block)
+static uint32_t render_hash(const jim_module *engine, const jim_scenario *scenario, uint32_t block)
 {
     jim_runner runner;
     jim_runner_status status = jim_runner_init(&runner, engine, state_memory,
@@ -98,8 +98,8 @@ static void test_blep4_golden(void)
 static void test_runner_refusals(void)
 {
     jim_runner runner;
-    jim_engine wrong_abi = jim_engine_sub;
-    wrong_abi.abi_version = JIM_ENGINE_ABI_VERSION + 1u;
+    jim_module wrong_abi = jim_engine_sub;
+    wrong_abi.abi_version = JIM_MODULE_ABI_VERSION + 1u;
     CHECK_EQ_I(jim_runner_init(&runner, &wrong_abi, state_memory, sizeof state_memory, 32, 0, 0),
                JIM_RUNNER_ABI_MISMATCH);
     CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_sub, state_memory, 4, 32, 0, 0),

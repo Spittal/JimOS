@@ -22,7 +22,7 @@
 
 #include <stdint.h>
 
-#include "jim/engine.h"
+#include "jim/module.h"
 #include "jim/gfx.h"
 #include "jim/input.h"
 
@@ -55,7 +55,7 @@ void jim_os_crash(const char *const *lines, int count);
  * interrupt while jim_os_input runs in the main loop.
  */
 #define JIM_OS_AUDIO_MAX 512u
-void jim_os_set_engine(const jim_engine *engine, void *state, uint32_t state_size);
+void jim_os_set_engine(const jim_module *engine, void *state, uint32_t state_size);
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
 /* Sound in (M3.15, E80): the platform hands over the input frames that line up with the next jim_os_audio call,
  * stereo Q31, before making it, from the same context (the audio interrupt on the unit); null when it has no

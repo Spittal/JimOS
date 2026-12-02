@@ -9,7 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "jim/engine.h"
+#include "jim/module.h"
 
 typedef struct jim_scenario {
     const char *name;

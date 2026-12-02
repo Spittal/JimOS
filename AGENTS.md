@@ -83,7 +83,8 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 ## Adding an engine
 
 1. `engines/<name>/` with `include/jim/engines/<name>.h` exporting
-   `extern const jim_engine jim_engine_<name>;` and its sources.
+   `extern const jim_module jim_engine_<name>;` (the module ABI, `jim/module.h`,
+   ADR 0007: kind `JIM_MODULE_SYNTH`, help lines, `process`) and its sources.
 2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp`; add it to the root.
 3. A test in `tests/` (golden hash plus block-size invariance), and a benchmark entry.
 

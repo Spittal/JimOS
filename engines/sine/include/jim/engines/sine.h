@@ -2,8 +2,8 @@
 #ifndef JIM_ENGINES_SINE_H
 #define JIM_ENGINES_SINE_H
 
-#include "jim/engine.h"
+#include "jim/module.h"
 
-extern const jim_engine jim_engine_sine;
+extern const jim_module jim_engine_sine;
 
 #endif

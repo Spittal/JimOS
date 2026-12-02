@@ -18,11 +18,11 @@ static int events_sorted(const jim_event *events, size_t count)
     return 1;
 }
 
-jim_runner_status jim_runner_init(jim_runner *runner, const jim_engine *engine,
+jim_runner_status jim_runner_init(jim_runner *runner, const jim_module *engine,
                                   void *state, size_t state_capacity, uint32_t max_frames,
                                   const jim_event *events, size_t event_count)
 {
-    if (engine->abi_version != JIM_ENGINE_ABI_VERSION) {
+    if (engine->abi_version != JIM_MODULE_ABI_VERSION) {
         return JIM_RUNNER_ABI_MISMATCH;
     }
     if (state_capacity < engine->state_size) {
@@ -43,14 +43,14 @@ jim_runner_status jim_runner_init(jim_runner *runner, const jim_engine *engine,
         .event_count = event_count,
     };
     zero_bytes(state, engine->state_size);
-    jim_engine_config config = { .max_frames = max_frames };
+    jim_module_config config = { .max_frames = max_frames };
     engine->init(state, &config);
     return JIM_RUNNER_OK;
 }
 
 void jim_runner_render(jim_runner *runner, q31 *left, q31 *right, uint32_t frames)
 {
-    const jim_engine *engine = runner->engine;
+    const jim_module *engine = runner->engine;
     uint32_t done = 0;
     while (done < frames) {
         uint32_t now = runner->frame + done;
@@ -65,7 +65,7 @@ void jim_runner_render(jim_runner *runner, q31 *left, q31 *right, uint32_t frame
                 span = until_event;
             }
         }
-        engine->render(runner->state, left + done, right + done, span);
+        engine->process(runner->state, 0, 0, left + done, right + done, span);
         done += span;
     }
     runner->frame += frames;

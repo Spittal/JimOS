@@ -34,7 +34,7 @@ def module_of_file(path: str) -> str | None:
 def module_of_include(header: str) -> str | None:
     if header.startswith("jim/dsp/"):
         return "dsp"
-    if header == "jim/engine.h":
+    if header == "jim/module.h":
         return "engine"
     if header.startswith("jim/runtime/"):
         return "runtime"

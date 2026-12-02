@@ -9,7 +9,7 @@
 
 #define QUEUE 64u /* a power of two */
 
-static const jim_engine *engine;
+static const jim_module *engine;
 static void *state;
 static jim_event queue[QUEUE];
 static volatile uint32_t head, tail; /* head: written by the producer only; tail: by the consumer only */
@@ -31,10 +31,10 @@ uint32_t jim_os_audio_input(const q31 **left, const q31 **right)
     return in_frames;
 }
 
-void jim_os_set_engine(const jim_engine *e, void *s, uint32_t size)
+void jim_os_set_engine(const jim_module *e, void *s, uint32_t size)
 {
     ready = 0;
-    if (!e || e->abi_version != JIM_ENGINE_ABI_VERSION || size < e->state_size ||
+    if (!e || e->abi_version != JIM_MODULE_ABI_VERSION || size < e->state_size ||
         ((uintptr_t)s & (e->state_align - 1u)) != 0) {
         jim_hal_log(JIM_LOG_ERROR, "audio", "engine refused: ABI, state size or alignment");
         return;
@@ -43,7 +43,7 @@ void jim_os_set_engine(const jim_engine *e, void *s, uint32_t size)
     for (uint32_t i = 0; i < e->state_size; i++) {
         bytes[i] = 0;
     }
-    const jim_engine_config config = { JIM_OS_AUDIO_MAX };
+    const jim_module_config config = { JIM_OS_AUDIO_MAX };
     e->init(s, &config);
     engine = e;
     state = s;
@@ -78,7 +78,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
     }
     while (frames) {
         const uint32_t n = frames < JIM_OS_AUDIO_MAX ? frames : JIM_OS_AUDIO_MAX;
-        engine->render(state, left, right, n);
+        engine->process(state, 0, 0, left, right, n);
         left += n;
         right += n;
         frames -= n;

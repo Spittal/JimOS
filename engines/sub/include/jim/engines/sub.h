@@ -2,13 +2,13 @@
 #ifndef JIM_ENGINES_SUB_H
 #define JIM_ENGINES_SUB_H
 
-#include "jim/engine.h"
+#include "jim/module.h"
 
-extern const jim_engine jim_engine_sub;
+extern const jim_module jim_engine_sub;
 
 /* The same engine without the stereo spread; built only for the benchmark. */
-extern const jim_engine jim_engine_sub_mono;
+extern const jim_module jim_engine_sub_mono;
 /* The same with 4-point polyBLEP oscillators (E13), for comparison. */
-extern const jim_engine jim_engine_sub_blep4;
+extern const jim_module jim_engine_sub_blep4;
 
 #endif

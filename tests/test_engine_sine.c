@@ -78,8 +78,8 @@ static void test_block_size_invariance(void)
 static void test_runner_refusals(void)
 {
     jim_runner runner;
-    jim_engine wrong_abi = jim_engine_sine;
-    wrong_abi.abi_version = JIM_ENGINE_ABI_VERSION + 1u;
+    jim_module wrong_abi = jim_engine_sine;
+    wrong_abi.abi_version = JIM_MODULE_ABI_VERSION + 1u;
     CHECK_EQ_I(jim_runner_init(&runner, &wrong_abi, state_memory, sizeof state_memory, 32, 0, 0),
                JIM_RUNNER_ABI_MISMATCH);
     CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_sine, state_memory, 4, 32, 0, 0),

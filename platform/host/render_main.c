@@ -30,10 +30,10 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    static const struct { const char *name; const jim_engine *engine; } engines[] = {
+    static const struct { const char *name; const jim_module *engine; } engines[] = {
         { "sine", &jim_engine_sine }, { "sub", &jim_engine_sub }, { "sub-blep4", &jim_engine_sub_blep4 },
     };
-    const jim_engine *engine = NULL;
+    const jim_module *engine = NULL;
     for (size_t i = 0; i < sizeof engines / sizeof engines[0]; i++) {
         if (strcmp(engines[i].name, engine_name) == 0) {
             engine = engines[i].engine;

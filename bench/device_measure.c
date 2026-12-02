@@ -7,7 +7,7 @@
 #include "jim/scenarios.h"
 
 typedef struct measure_case {
-    const jim_engine *engine;
+    const jim_module *engine;
     const jim_scenario *scenario;
     uint32_t voices;
 } measure_case;

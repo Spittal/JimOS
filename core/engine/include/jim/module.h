@@ -1,0 +1,84 @@
+/*
+ * The JimOS module ABI (ADR 0007): the contract between the OS and every module, whatever its kind.
+ *
+ * A module is a plain C descriptor (struct jim_module) with function pointers. Modules own no memory: they declare
+ * how much state they need and the host places it, in fast L1 memory where it fits. Modules never allocate, never
+ * block, and never touch hardware.
+ *
+ * Timing contract
+ *   - The host calls process() with at most `max_frames` frames.
+ *   - The host delivers each event between process() calls, at the exact frame it belongs to (it splits blocks as
+ *     needed). Modules see a simple sequence: event, process, event, process...
+ *   - All audio is Q31 stereo at 44.1 kHz. process() overwrites its outputs.
+ *   - The input may be null (the slot has none: a synth's usually). Input and output may be the same buffers (in
+ *     place): read each frame before writing it.
+ *
+ * Kinds: a synth ignores its input; an effect transforms it; an input or a recorder reads it.
+ *
+ * Versioning: a module built for a different JIM_MODULE_ABI_VERSION is refused at load time, never guessed at.
+ */
+#ifndef JIM_MODULE_H
+#define JIM_MODULE_H
+
+#include <stdint.h>
+
+#include "jim/dsp/fixed.h"
+
+#define JIM_MODULE_ABI_VERSION 2u /* 1 was the engine ABI (jim/engine.h): render(), synths only */
+#define JIM_SAMPLE_RATE 44100u
+#define JIM_PARAM_COUNT 4u /* one per encoder: blue, green, white, orange */
+#define JIM_HELP_LINES 4u
+
+typedef enum jim_module_kind {
+    JIM_MODULE_SYNTH = 1,
+    JIM_MODULE_EFFECT = 2,
+    JIM_MODULE_INPUT = 3,
+} jim_module_kind;
+
+typedef enum jim_event_type {
+    JIM_EVENT_NOTE_ON = 1,
+    JIM_EVENT_NOTE_OFF = 2,
+    JIM_EVENT_PARAM = 3,
+} jim_event_type;
+
+typedef struct jim_event {
+    uint32_t frame;      /* position in the host's timeline, in frames */
+    uint8_t type;        /* jim_event_type */
+    uint8_t note;        /* NOTE_ON / NOTE_OFF: MIDI note number */
+    uint8_t velocity;    /* NOTE_ON: 1..127 */
+    uint8_t param;       /* PARAM: 0..JIM_PARAM_COUNT-1 */
+    q15 value;           /* PARAM: 0..Q15_MAX */
+} jim_event;
+
+typedef struct jim_param_info {
+    const char *name;
+    q15 initial;
+} jim_param_info;
+
+typedef struct jim_module_config {
+    uint32_t max_frames; /* largest block process() will be asked for */
+} jim_module_config;
+
+struct jim_canvas; /* jim/gfx.h: only a module that draws includes it */
+
+typedef struct jim_module {
+    uint32_t abi_version;
+    uint32_t kind;             /* jim_module_kind */
+    const char *id;            /* reverse-DNS, stable forever: "org.jimos.sine" */
+    const char *name;          /* shown on screen */
+    uint32_t state_size;       /* bytes the host must provide */
+    uint32_t state_align;      /* power of two */
+    jim_param_info params[JIM_PARAM_COUNT];
+    const char *help[JIM_HELP_LINES]; /* what the controls do, shown while help is held; null: unused */
+
+    /* state points at state_size zeroed bytes, aligned to state_align. */
+    void (*init)(void *state, const jim_module_config *config);
+    void (*handle_event)(void *state, const jim_event *event);
+    void (*process)(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                    uint32_t frames);
+    /* Optional (null: the core draws its standard screen from params): the module's own screen, drawn with the UI
+     * kit into `canvas` (a struct jim_canvas). Called from the main loop, never the audio path; reads state only. */
+    void (*draw)(const void *state, const struct jim_canvas *canvas);
+} jim_module;
+
+#endif

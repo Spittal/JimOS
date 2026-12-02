@@ -129,7 +129,7 @@ static void place_voices(sub_state *s)
     }
 }
 
-static void init(void *state, const jim_engine_config *config)
+static void init(void *state, const jim_module_config *config)
 {
     (void)config;
     sub_state *s = state;
@@ -353,8 +353,11 @@ static void render_voice(voice *v, q31 *restrict left, q31 *restrict right, uint
     }
 }
 
-static void render(void *state, q31 *left, q31 *right, uint32_t frames)
+static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right,
+                    uint32_t frames)
 {
+    (void)in_left; /* a synth: no input (ADR 0007) */
+    (void)in_right;
     sub_state *s = state;
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;
@@ -387,8 +390,9 @@ static void render(void *state, q31 *left, q31 *right, uint32_t frames)
 #endif
 }
 
-const jim_engine JIM_SUB_DESCRIPTOR = {
-    .abi_version = JIM_ENGINE_ABI_VERSION,
+const jim_module JIM_SUB_DESCRIPTOR = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_SYNTH,
     .id = JIM_SUB_MONO ? "org.jimos.sub-mono" : JIM_SUB_BLEP4 ? "org.jimos.sub-blep4" : "org.jimos.sub",
     .name = JIM_SUB_MONO ? "sub (mono)" : JIM_SUB_BLEP4 ? "sub (blep4)" : "sub",
     .state_size = sizeof(sub_state),
@@ -399,7 +403,13 @@ const jim_engine JIM_SUB_DESCRIPTOR = {
         { "env", 16000 },
         { "detune", 9000 },
     },
+    .help = {
+        "blue: filter cutoff",
+        "green: filter resonance",
+        "white: filter envelope",
+        "orange: oscillator detune",
+    },
     .init = init,
     .handle_event = handle_event,
-    .render = render,
+    .process = process,
 };

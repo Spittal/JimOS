@@ -50,7 +50,7 @@ static void put_tenths(uint32_t cycles_per_block, uint32_t voices)
 }
 
 typedef struct bench_case {
-    const jim_engine *engine;
+    const jim_module *engine;
     const jim_scenario *scenario;
     uint32_t voices;
 } bench_case;

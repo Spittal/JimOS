@@ -38,8 +38,8 @@ hardware work (M3), not after it.
 ## Module types
 
 One mode key per type, where the hardware has one. Every type is a plugin
-behind a small, versioned C ABI, like today's engine ABI
-(`core/engine/include/jim/engine.h`).
+behind a small, versioned C ABI: the module ABI
+(`core/engine/include/jim/module.h`, ADR 0007).
 
 | Type | Key | What it is | Examples |
 |---|---|---|---|

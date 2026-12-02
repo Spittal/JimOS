@@ -53,7 +53,7 @@ scripts/emu-teboot.sh
 | Path | What | May depend on |
 |---|---|---|
 | `core/dsp` | fixed-point DSP primitives | nothing |
-| `core/engine` | the engine ABI (`jim/engine.h`) | dsp |
+| `core/engine` | the module ABI (`jim/module.h`, ADR 0007) | dsp |
 | `core/runtime` | drives engines through event timelines | dsp, engine |
 | `scenarios` | shared inputs for renders, tests and benchmarks | dsp, engine |
 | `core/gfx`, `core/hal`, `core/ui`, `core/os` | drawing, the hardware layer, the UI kit, the JimOS core | see docs/architecture.md |

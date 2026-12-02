@@ -52,7 +52,7 @@ static void set_param(sine_state *s, uint8_t index, q15 value)
     }
 }
 
-static void init(void *state, const jim_engine_config *config)
+static void init(void *state, const jim_module_config *config)
 {
     (void)config;
     sine_state *s = state;
@@ -142,8 +142,11 @@ static void render_ramp(voice *v, q31 *restrict acc, uint32_t frames)
     v->phase = end_phase;
 }
 
-static void render(void *state, q31 *left, q31 *right, uint32_t frames)
+static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right,
+                    uint32_t frames)
 {
+    (void)in_left; /* a synth: no input (ADR 0007) */
+    (void)in_right;
     sine_state *s = state;
     if (frames == 0) {
         return;
@@ -172,8 +175,9 @@ static void render(void *state, q31 *left, q31 *right, uint32_t frames)
     }
 }
 
-const jim_engine jim_engine_sine = {
-    .abi_version = JIM_ENGINE_ABI_VERSION,
+const jim_module jim_engine_sine = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_SYNTH,
     .id = "org.jimos.sine",
     .name = "sine",
     .state_size = sizeof(sine_state),
@@ -184,7 +188,12 @@ const jim_engine jim_engine_sine = {
         { "level", 26000 },
         { "-", 0 },
     },
+    .help = {
+        "blue: attack",
+        "green: release",
+        "white: level",
+    },
     .init = init,
     .handle_event = handle_event,
-    .render = render,
+    .process = process,
 };
