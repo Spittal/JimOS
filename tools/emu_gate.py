@@ -79,6 +79,16 @@ def digest(paths: list[Path]) -> str:
     return h.hexdigest()
 
 
+def run_path(run: str) -> str:
+    """The run directory, relative to the checkout if it is inside it. In a worktree (docs/parallel.md) local/ is a
+    link to the main checkout's, so the run is named through the link, not resolved out of the checkout."""
+    path = Path(run).absolute()
+    try:
+        return str(path.relative_to(ROOT))
+    except ValueError:
+        return str(path.resolve())
+
+
 def record(package: str, run: str, checks: list[str]) -> int:
     blob, image = mkpkg.check(package)
     if not checks or any(not c.endswith("=ok") for c in checks):
@@ -95,7 +105,7 @@ def record(package: str, run: str, checks: list[str]) -> int:
         "image_sha256": mkpkg.sha256(image),
         "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "checks": checks,
-        "run": str(Path(run).resolve().relative_to(ROOT)),
+        "run": run_path(run),
         "te_boot_sha256": mkpkg.sha256((ROOT / "local/stock/246/te-boot.ldr").read_bytes()),
         "op1emu_commit": git_head(ROOT / ".cache/op1emu"),
         "op1emu_patches_sha256": digest(sorted((ROOT / "patches/op1emu").glob("*.patch"))),
