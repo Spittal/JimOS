@@ -24,6 +24,16 @@
 
 #include "jim/dsp/fixed.h"
 
+/* Code off the audio path: drawing, help, menus, set-up (E95). On the unit it lives in SDRAM and runs through the
+ * instruction cache, keeping L1's fast memory for audio; elsewhere it changes nothing that matters. Never on
+ * anything `process` calls. GCC's and Clang's `cold`: such functions go in .text.unlikely, which the unit's linker
+ * script puts in SDRAM, and are compiled for size. */
+#if defined(__GNUC__)
+#define JIM_COLD __attribute__((cold))
+#else
+#define JIM_COLD
+#endif
+
 #define JIM_MODULE_ABI_VERSION 2u /* 1 was the engine ABI (jim/engine.h): render(), synths only */
 #define JIM_SAMPLE_RATE 44100u
 /* The controls (the owner, 2026-12-01: shift layers and taps are part of the contract). Parameters 0-3 are the

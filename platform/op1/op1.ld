@@ -3,9 +3,14 @@
  * until the emulator gate exists, SAFETY.md S5).
  *
  *   code        L1 instruction SRAM  0xFFA00000, 48 KB (32 KB and 16 KB, contiguous; the stock image uses all 48)
- *   .text_c     L1 instruction SRAM  0xFFA10000, 16 KB (E88): the bank that is SRAM or the instruction cache; the
- *                                    unit runs JimOS with IMEM_CONTROL 0x00000001, cache off, so SRAM. TE-BOOT's
- *                                    INIT loads its own code there. The shell and the UI kit
+ *   (cache)     L1 instruction       0xFFA10000, 16 KB: the instruction cache (E95, op1_cache.h), for .text_sdram.
+ *                                    Nothing is loaded there (TE-BOOT's INIT loads its own code there, as SRAM:
+ *                                    the cache is off at every reset and before every hand-over)
+ *   .text_sdram SDRAM                0x00040000, 768 KB (E95): code off the audio path, through the cache. Low
+ *                                    SDRAM, so a CALL reaches it from L1 and back (24-bit PC-relative, +-16 MB,
+ *                                    addresses wrapping at 32 bits). TE-BOOT runs from 0x00000004-0x00029294 while
+ *                                    it loads an image and its data is at 0x01000000 and up (its LDR): this lies
+ *                                    between. Its checksum is checked at start (code_sum.py, os_main.c)
  *   data, bss   L1 data bank A       0xFF800000, 16 KB
  *   rodata      L1 data bank B       0xFF900000, 16 KB
  *   .l1a_hi     L1 data bank A       0xFF804000, 16 KB (E88), and .l1b_hi, bank B 0xFF904000, 16 KB: the halves
@@ -40,7 +45,7 @@ ENTRY(start)
 MEMORY
 {
     l1_code    (rx)  : ORIGIN = 0xFFA00000, LENGTH = 48K
-    l1_code_c  (rx)  : ORIGIN = 0xFFA10000, LENGTH = 16K
+    sdram_code (rx)  : ORIGIN = 0x00040000, LENGTH = 768K
     l1_data_a  (rw)  : ORIGIN = 0xFF800000, LENGTH = 16K
     l1_data_a2 (rw)  : ORIGIN = 0xFF804000, LENGTH = 16K
     l1_data_b  (rw)  : ORIGIN = 0xFF900000, LENGTH = 16K
@@ -55,15 +60,45 @@ MEMORY
 
 SECTIONS
 {
+    /* E95: code off the audio path, in SDRAM through the instruction cache: the shell, the UI kit and drawing, the
+     * drivers polled from the main loop, and anything any module marks cold (JIM_COLD: .text.unlikely). Not here:
+     * the audio path (the audio interrupt, the core's audio.c, the modules' processing, the DSP library, libgcc),
+     * the crash report, the restart, the cache's own code and the RAM run (they turn the cache off). */
+    .text_sdram : {
+        ___text_sdram_start = .;
+        *(.text.unlikely .text.unlikely.*)
+        *libjim_os.a:os.c.obj(.text .text.*)
+        *libjim_os.a:safe_finder.c.obj(.text .text.*)
+        *libjim_ui.a:*(.text .text.*)
+        *libjim_gfx.a:*(.text .text.*)
+        *libjim_hal.a:*(.text .text.*)
+        *libjim_scenarios.a:*(.text .text.*)
+        *os_main.c.obj(.text .text.*)
+        *hal_op1.c.obj(.text .text.*)
+        *keys.c.obj(.text .text.*)
+        *keys_decode.c.obj(.text .text.*)
+        *keys_scan.c.obj(.text .text.*)
+        *gauge.c.obj(.text .text.*)
+        *rtc.c.obj(.text .text.*)
+        *accel.c.obj(.text .text.*)
+        *volume.c.obj(.text .text.*)
+        *leds.c.obj(.text .text.*)
+        *bulk.c.obj(.text .text.*)
+        *panel.c.obj(.text .text.*)
+        *twi.c.obj(.text .text.*)
+        *usb.c.obj(.text .text.*)
+        *codec.c.obj(.text .text.*)
+        *clocks.c.obj(.text .text.*)
+        *op1_display.c.obj(.text .text.*)
+        *screen_text.c.obj(.text .text.*)
+        . = ALIGN(32);
+        ___text_sdram_end = .;
+    } > sdram_code
+    ASSERT(___text_sdram_end <= 0x00100000, "E95: .text_sdram must end below .bulk (and within a CALL's reach of L1)")
     .text : {
         KEEP(*(.text.start))
-        *(EXCLUDE_FILE(*libjim_os.a:* *libjim_ui.a:*) .text EXCLUDE_FILE(*libjim_os.a:* *libjim_ui.a:*) .text.*)
+        *(.text .text.*)
     } > l1_code
-    /* E88: the second instruction bank, as fast as the first: the shell and the UI kit. */
-    .text_c : {
-        *libjim_os.a:*(.text .text.*)
-        *libjim_ui.a:*(.text .text.*)
-    } > l1_code_c
     .rodata : { *(.rodata .rodata.*) } > l1_data_b
     /* L1 data bank B's free space, not loaded or zeroed: buffers their owners fill (the audio ring, E48). */
     .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b

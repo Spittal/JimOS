@@ -21,6 +21,7 @@
 #include "jim/engines/sub.h"
 #include "jim/engines/tape.h"
 #include "jim/platform/op1_audio.h"
+#include "jim/platform/op1_cache.h"
 #include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_codec.h"
@@ -180,6 +181,11 @@ static inline uint32_t cycles(void)
 
 int main(void)
 {
+    /* E95: the instruction cache first, for the code in SDRAM (op1.ld's .text_sdram, main among it). It is off at
+     * every reset, and turned off before every restart and hand-over (restart.c, ramrun.c). */
+    const uint32_t imem_at_start = jim_op1_cache_imem();
+    jim_op1_watchdog_nmi(); /* first: a hang's reset must find the cache off (op1_restart.h) */
+    jim_op1_cache_on();
     /* Loaded from RAM by an earlier image (E45)? Then the clocks are set and the panel is up and streaming this
      * very frame buffer (in .persist): skip both, and feed the watchdog the loader armed. */
     jim_crash_init(); /* E69: how the last run ended, and the exception vectors */
@@ -262,15 +268,30 @@ int main(void)
     }
     {
         /* E88: how L1 is configured as this image runs (reads only): the instruction and data banks' second halves
-         * are SRAM unless IMEM_CONTROL's IMC (bit 2) or DMEM_CONTROL's DMC (bits 2-3) make them cache. */
-        char line[48], n[12];
+         * are SRAM unless IMEM_CONTROL's IMC (bit 2) or DMEM_CONTROL's DMC (bits 2-3) make them cache. E95: as
+         * found at start, then as this image set it (the cache on). */
+        char line[64], n[12];
         jim_str_copy(line, sizeof line, "imem ");
-        jim_hex(n, *(volatile uint32_t *)0xFFE01004u, 8);
+        jim_hex(n, imem_at_start, 8);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " -> ");
+        jim_hex(n, jim_op1_cache_imem(), 8);
         jim_str_append(line, sizeof line, n);
         jim_str_append(line, sizeof line, " dmem ");
         jim_hex(n, *(volatile uint32_t *)0xFFE00004u, 8);
         jim_str_append(line, sizeof line, n);
         jim_hal_log(JIM_LOG_INFO, "l1", line);
+        /* E95: the code in SDRAM as built? Whatever loaded it (TE-BOOT, or a RAM run) left it intact. */
+        uint32_t sum, bytes;
+        const int intact = jim_op1_text_sdram_check(&sum, &bytes);
+        jim_str_copy(line, sizeof line, "code in SDRAM: ");
+        jim_decimal(n, (int32_t)bytes);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " bytes, checksum ");
+        jim_hex(n, sum, 8);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, intact > 0 ? ", intact" : intact == 0 ? ", CHANGED since built" : "");
+        jim_hal_log(intact == 0 ? JIM_LOG_ERROR : JIM_LOG_INFO, "l1", line);
     }
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
     jim_op1_usb_on_vendor_out(vendor_out); /* images to run from RAM (jimos run, E45), input events (jimos do, E61) */
@@ -288,18 +309,30 @@ int main(void)
     if (!warm) {
         jim_op1_watchdog_start(); /* E69: a hang restarts the unit (a RAM run has the loader's already) */
     }
+#ifdef JIM_TEST_NMI
+    /* jimos-os-nmitest (E95): the watchdog unfed, its NMI only counted (no reset): does the NMI come, and run its
+     * handler, with the instruction cache on? Logged every 10 s with the audio line. Never installed. */
+    jim_op1_watchdog_nmi_count_only();
+    jim_op1_watchdog_start(); /* 8 s, then every 2 s */
+    jim_hal_log(JIM_LOG_WARN, "test", "watchdog unfed on purpose: its NMI should be counted every 2 s");
+#endif
 #ifdef JIM_TEST_HANG
-    /* jimos-os-hangtest (E45): stop feeding the watchdog, so the loader's watchdog must restart the unit into the
-     * installed image. Only for testing that safety net, by a RAM run. */
+    /* jimos-os-hangtest (E45, E95): stop feeding the watchdog, so its NMI must turn the cache off and restart the unit
+     * into the installed image. Only for testing that safety net, by a RAM run. The flag keeps the main loop in the
+     * image, as in a real hang (E95: an image whose main loop the compiler had dropped, never run either way, didn't
+     * come back from the reset; why is open). */
     jim_hal_log(JIM_LOG_WARN, "test", "hanging on purpose: the watchdog should restart the unit");
-    for (;;) {
+    static volatile int hung = 1;
+    while (hung) {
     }
 #endif
     uint32_t last = cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
         jim_op1_ramrun_service(); /* and a run from RAM (E45) */
+#ifndef JIM_TEST_NMI
         jim_op1_ramrun_feed();    /* the loader's watchdog, if it armed one */
+#endif
         jim_op1_audio_service();  /* the next half of the audio ring (E48) */
         if (panel.script == 'S') {
             jim_op1_panel_video_service(); /* the Samsung panel's video streams on (E28) */
@@ -480,6 +513,15 @@ int main(void)
         worst_tick = c1 - c0 > worst_tick ? c1 - c0 : worst_tick;
         static uint32_t next_report = 10000;
         if (now_ms >= next_report) {
+#ifdef JIM_TEST_NMI
+            {
+                char nl[40], nn[12];
+                jim_str_copy(nl, sizeof nl, "watchdog NMIs: ");
+                jim_decimal(nn, (int32_t)jim_op1_watchdog_nmis());
+                jim_str_append(nl, sizeof nl, nn);
+                jim_hal_log(JIM_LOG_INFO, "test", nl);
+            }
+#endif
             { /* E92 */
                 char line[80], n[12];
                 jim_str_copy(line, sizeof line, "longest: keys ");

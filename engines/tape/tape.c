@@ -1011,12 +1011,8 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
 
 /* ---- the screen ---- */
 
-/* The screen is off the audio path: compiled for size on the unit. */
-#if defined(__GNUC__) && !defined(__clang__)
-#define COLD __attribute__((optimize("Os")))
-#else
-#define COLD
-#endif
+/* The screen is off the audio path: in SDRAM on the unit, compiled for size (JIM_COLD, E95). */
+#define COLD JIM_COLD
 
 #define LANE_H 7
 #define LANE_GAP 2

@@ -59,6 +59,24 @@ python3 -I tools/mkpkg.py release build/pkg/JIMOS.OP1
 `release` refuses without a passing gate record for the package's exact
 SHA-256. Only `build/release/JIMOS.OP1` goes to the OP-1.
 
+**Before a release, from the release commit (E95):**
+- `scripts/check.sh --device` passes.
+- Four safety-net images, each run from RAM on the unit (`./jimos run
+  build/bfin-sim/platform/op1/<image>.ldr`), must bring the unit back by
+  themselves into the installed image, within about 15 s. Each must be
+  reported by the next boot's `crash:` log lines:
+
+  | Image | What it does | Reported as |
+  |---|---|---|
+  | `jimos-os-hangtest` | hangs | "no clean restart: hung" |
+  | `jimos-os-nmitest` | stops feeding the watchdog | three NMIs counted, then a restart |
+  | `jimos-os-crashtest` | a misaligned read | "misaligned data access" |
+  | `jimos-os-stalltest` | masks the audio interrupt | "the audio stopped for 2 s" |
+
+  These exercise every way the image restarts with the instruction cache on.
+  One that doesn't come back leaves the screen black until power is removed.
+  That is recoverable (TE-BOOT is untouched), but the release waits.
+
 ## The checklist (SAFETY.md S7)
 
 1. Holding COM at power-on shows the TE-BOOT menu.

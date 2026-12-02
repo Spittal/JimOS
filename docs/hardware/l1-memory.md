@@ -37,3 +37,20 @@ says nothing about L1 instruction access.
   emulator test before hardware.
 - Code review: any data pointer into `0xFFA00000`–`0xFFAFFFFF` is a bug until
   proven otherwise.
+
+## The instruction cache and code in SDRAM (E95)
+
+- **L1 code:** 0xFFA00000-0xFFA0BFFF (48 KB) is SRAM, holding the audio path
+  and the code that turns the cache off. 0xFFA10000-0xFFA13FFF is the
+  instruction cache (`IMEM_CONTROL` 0x7, as the stock application runs).
+  Nothing is loaded there. TE-BOOT's INIT loads its own code there, as SRAM,
+  so the cache is off at every reset. JimOS turns it off before every restart
+  and hand-over, and the watchdog's NMI does the same on a hang (E95).
+  *verified*
+- **Code off the audio path is in SDRAM:** `.text_sdram`, 0x00040000 (above
+  TE-BOOT's second stage, 0x00000004-0x00029294, below `.bulk`). It is in
+  direct `CALL` reach of L1, and checked against its build checksum at start.
+  *verified*
+- **A module's code off the audio path** (drawing, help, menus) is marked
+  `JIM_COLD` (`jim/module.h`) and goes to SDRAM. Never mark anything
+  `process` calls.

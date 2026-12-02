@@ -4776,7 +4776,121 @@ not in the image.
 The full checks passed (`check.sh --device`), and it is gated: a worktree
 build of the same commit gave the same package hash.
 
-## E95: The instruction cache and code in SDRAM (in progress, platform lane)
+## E95: The instruction cache and code in SDRAM (2026-12-02, platform lane)
+
+**Why.** L1 code held 45.0 of 48 KB plus 11.6 of 16 KB (E88, E90): the next
+module wouldn't fit. Code off the audio path should live in SDRAM and run
+through the instruction cache, as the stock application's does (`IMEM_CONTROL`
+0x7, E11).
+
+**Evidence first.**
+- **TE-BOOT's own CPLB map** (its menu path, the op1emu trace):
+  - every entry invalidated first;
+  - L1 code a 1 MB page, `0x20003` (locked, not cacheable);
+  - each 4 MB of SDRAM `0x31005` (cacheable);
+  - then `IMEM_CONTROL` 0x6.
+- **TE-BOOT's LDR:**
+  - its second stage runs from SDRAM 0x00000004-0x00029294;
+  - its zeroed data is at 0x01000000 and up;
+  - it loads and zero-fills all the L1 it uses itself.
+- **A `CALL` reaches ±16 MB, wrapping at 32 bits,** so low SDRAM (below
+  0x00A00000) is in direct reach of L1. No long calls are needed.
+
+**What was built.**
+- **`op1.ld`:** `.text_sdram` at 0x00040000 (768 KB of room) holds:
+  - the shell, the UI kit and drawing;
+  - the drivers polled from the main loop;
+  - anything marked `JIM_COLD` (new in `jim/module.h`: GCC's `cold`, so
+    `.text.unlikely`).
+
+  The audio path stays in L1: the audio interrupt, `audio.c`, the modules'
+  `process`, the DSP library, libgcc, the crash report, the restart, the
+  cache's code and the RAM run. The upper 16 KB of L1 code (0xFFA10000) is
+  now the cache, so nothing is loaded there.
+- **`cache.c`:** TE-BOOT's 16-entry map, entry for entry, then
+  `IMEM_CONTROL` 0x7. The cache is turned off before every restart
+  (`restart.c`) and before the RAM run's loader (`ramrun.c`).
+- **An integrity check:** `mkldr.py` writes a checksum of `.text_sdram` into
+  the image. At start the image checks it and logs `l1: code in SDRAM: N
+  bytes, checksum …, intact`.
+- **The tape's drawing** is `JIM_COLD`.
+
+**Measured (unit).**
+- **L1 code:** 21.9 of 48 KB, with 37.5 KB in SDRAM (was 58 KB, all in L1).
+- **The log:** `imem 00000001 -> 00000007`; the SDRAM code intact after RAM
+  runs.
+- **Same input script, cache off (previous build) / on:**
+
+  | Load | Present max | Main-loop tick max | Audio CPU mean/worst |
+  |---|---|---|---|
+  | Boot | 3,525 / 3,517 µs | 2,134 / 2,399 µs | 82/84 ‰, both |
+  | Tape recording + chord | 3,740 / 3,984 µs | 4,411 / 4,662 µs | 115/134 / 115/135 ‰ |
+  | 6 notes + encoders | 4,557 / 4,544 µs | 5,228 / 5,220 µs | 124/188 / 124/182 ‰ |
+
+  Late 0 and `ppi` 0800 throughout: no measurable cost, no video underrun.
+  The audio path never left L1.
+
+**The hang path: a black unit.** `jimos-os-hangtest` with the cache on didn't
+come back. The screen went black (the display stopped), even with COM held,
+so TE-BOOT never reached its menu. Power removed: back, every time (Goal B
+held). About 20 runs on the unit followed, each failure costing the owner an
+unplug:
+
+1. **A watchdog reset with the cache on (plain reset event):** failed, both
+   with our narrow CPLB map and with TE-BOOT's own.
+2. **The cache turned off before every reset.** The watchdog's event is now
+   an **NMI** (`WDEV` 01, HRM 12-8). Its handler, in L1, turns the cache off
+   and restarts through the watchdog's reset, as `jim_op1_restart` does. ADI
+   recommends a watchdog reset in the NMI handler (HRM 16-23).
+   - **First tries hung in the NMI:** `WDRO` "can be cleared only by writing
+     a 1 to the bit when the watchdog has been disabled first" (HRM 12-8),
+     and an enabled watchdog with `WDRO` set counts from 0xFFFFFFFF (54 s).
+     The handler had disabled and cleared in one write. `arm()` now
+     disables, clears, loads and enables in that order, and the RAM-run
+     loader clears `WDRO` too.
+   - **Fixed:** `jimos-os-nmitest` counted one NMI every 2 s, with the cache
+     on, the main loop running and late 0. Its fourth NMI restarts the unit:
+     that came back.
+3. **Bisection.** It came back every time when the image had its main loop:
+   - with groups of the main loop's work left out (audio service; keys and
+     sensors; the OS tick);
+   - with all three left out;
+   - hung but with the main loop *present* (twice).
+
+   It never came back when the compiler had dropped the main loop (code after
+   an infinite hang loop), whatever was changed:
+   - hung in L1 or in SDRAM;
+   - a jump to itself or a loop with work;
+   - answering USB, with the panel's video serviced;
+   - the code in SDRAM at 0x00800000 rather than 0x00040000;
+   - L1 data zeroed before the reset;
+   - **the cache never on;**
+   - 4 KB of padding.
+
+   The previous build's hang test (no SDRAM code) came back.
+
+**Conclusion.**
+- **Unexplained:** why an image laid out without its main loop doesn't
+  survive a watchdog reset. The code that runs before the hang is the same
+  (the same calls). TE-BOOT initialises all the L1 it uses. The cache isn't
+  involved.
+- **Every real image passes:** all have a main loop. `jimos-os-hangtest` now
+  hangs with its main loop kept (a `volatile` flag), as a real hang would.
+- **On the unit, from the final code:**
+  - hangtest: back, reported "hung, main loop at 000443F2";
+  - nmitest: back;
+  - crashtest: back, "misaligned data access at 0004463C";
+  - stalltest: back, "the audio stopped for 2 s".
+- **These four are now a release check** (first-flash.md). A failure costs a
+  power cycle, never TE-BOOT.
+
+**Lessons.**
+- The WDRO rule was on page 12-8. Reading the manual first would have saved
+  three unplugs. That's why AGENTS.md now has the rule and
+  docs/hardware/references.md.
+- **Still missing:** the Blackfin Programming Reference (the core: events,
+  caches, reset state) and the latest anomaly list, which may explain the
+  open question.
 
 ## E96: The EQ, a six-band effect module (2026-12-02)
 

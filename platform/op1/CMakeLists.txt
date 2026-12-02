@@ -1,7 +1,7 @@
 # JimOS images for the OP-1's processor. EMULATOR ONLY until the emulator gate
 # exists (SAFETY.md S5): no tool in this repository writes an image to a device.
 # panel.c and twi.c are the guarded drivers of SAFETY.md S8 and S4.
-add_library(jim_platform_op1 OBJECT src/mem.c src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c src/ramrun.c panel.c twi.c)
+add_library(jim_platform_op1 OBJECT src/mem.c src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c src/ramrun.c src/cache.c panel.c twi.c)
 target_include_directories(jim_platform_op1 PUBLIC include)
 
 add_library(jim_op1_screen OBJECT src/screen_text.c)
@@ -31,10 +31,17 @@ jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_sub jim_runtim
 jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c
               LIBS jim_os jim_engine_sub jim_engine_tape)
 
-# jimos-os-hangtest (E45): jimos-os that hangs after start-up, to test the RAM run's watchdog. Never installed.
+# jimos-os-hangtest (E45, E95): jimos-os that hangs after start-up: the watchdog's NMI must restart it into the
+# installed image. A release check. Never installed.
 jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
               src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape)
 target_compile_definitions(jimos-os-hangtest PRIVATE JIM_TEST_HANG=1)
+
+# jimos-os-nmitest (E95): jimos-os that stops feeding the watchdog; its first three NMIs are counted (logged), the fourth
+# restarts the unit through the cache-off path. A release check (docs/experiments E95). Never installed.
+jim_op1_image(jimos-os-nmitest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
+              src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape)
+target_compile_definitions(jimos-os-nmitest PRIVATE JIM_TEST_NMI=1)
 
 # jimos-os-crashtest (E69): jimos-os that makes a misaligned read 5 s after start, to test the crash report. Never
 # installed.
@@ -52,7 +59,7 @@ if(JIM_BUILD_PINWATCH)
 # jimos-os-pinwatch (E73): jimos-os that turns on the GPIO inputs' buffers and logs their levels, to find the power
     # switch (SAFETY.md S8, the owner's approval, 2026-12-01). Gated with --diagnostic-inputs: run from RAM, never released.
     add_library(jim_platform_op1_pinwatch OBJECT src/mem.c src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c
-                src/ramrun.c panel.c twi.c)
+                src/ramrun.c src/cache.c panel.c twi.c)
     target_include_directories(jim_platform_op1_pinwatch PUBLIC include)
     target_compile_definitions(jim_platform_op1_pinwatch PRIVATE JIM_DIAG_INPUTS=1)
     add_executable(jimos-os-pinwatch src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c

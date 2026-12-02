@@ -7,6 +7,7 @@
  */
 #include "jim/platform/op1_ramrun.h"
 
+#include "jim/platform/op1_cache.h"
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_usb.h"
 
@@ -117,6 +118,8 @@ static void ramrun_load(uint32_t length, char script, uint32_t count)
     /* The watchdog first: 8 s at the 80 MHz system clock. If anything below or the new image hangs, the
      * processor restarts into the installed image. */
     MMR16(WDOG_CTL) = 0x0AD0u;
+    __asm__ volatile("SSYNC;");
+    MMR16(WDOG_CTL) = 0x8AD0u; /* WDRO cleared, now it is disabled (HRM 12-8; else the count starts at 0xFFFFFFFF) */
     MMR32(WDOG_CNT) = 8u * 80000000u;
     MMR16(WDOG_CTL) = 0x0000u;
     __asm__ volatile("SSYNC;");
@@ -228,6 +231,10 @@ void jim_op1_ramrun_service(void)
     if (jim_crash_clean) {
         jim_crash_clean(); /* E69: a hand-over, not a hang */
     }
+    /* E95: the cache off before the loader runs: it loads the next image's L1 code, perhaps to 0xFFA10000 as SRAM, and
+     * its code in SDRAM where this image's cached lines would otherwise still be served. */
+    __asm__ volatile("CLI R0;" ::: "R0");
+    jim_op1_cache_off();
     /* Through a pointer: the loader is in SDRAM, out of a direct CALL's reach from L1. */
     void (*volatile load)(uint32_t, char, uint32_t) = ramrun_load;
     load(run_length, running_script, loads + 1);

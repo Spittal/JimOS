@@ -60,8 +60,62 @@ def load_segments(elf: bytes) -> tuple[int, list[tuple[int, bytes, int]]]:
     return entry, sorted(segments)
 
 
+def symbols(elf: bytes) -> dict[str, int]:
+    """Every symbol's value, from the ELF's symbol table (.symtab and the string table it links to)."""
+    shoff = struct.unpack_from("<I", elf, 0x20)[0]
+    shentsize, shnum = struct.unpack_from("<HH", elf, 0x2E)
+    sections = [struct.unpack_from("<IIIIIIIIII", elf, shoff + i * shentsize) for i in range(shnum)]
+    found: dict[str, int] = {}
+    for _name, sh_type, _flags, _addr, offset, size, link, _info, _align, entsize in sections:
+        if sh_type != 2:  # SHT_SYMTAB
+            continue
+        strtab = sections[link]
+        for at in range(offset, offset + size, entsize or 16):
+            st_name, st_value = struct.unpack_from("<II", elf, at)
+            if st_name:
+                start = strtab[4] + st_name
+                found[elf[start:elf.index(b"\0", start)].decode("ascii", "replace")] = st_value
+    return found
+
+
+def code_sum(data: bytes) -> int:
+    """The SDRAM code's checksum (E95), as the image computes it at start (cache.c): rotate left 1, add each
+    little-endian 32-bit word."""
+    s = 0
+    for (word,) in struct.iter_unpack("<I", data[:len(data) - len(data) % 4]):
+        s = (((s << 1) | (s >> 31)) + word) & 0xFFFFFFFF
+    return s
+
+
+def seal(elf: bytes, segments: list[tuple[int, bytes, int]]) -> list[tuple[int, bytes, int]]:
+    """E95: writes the checksum of .text_sdram into jim_op1_text_sdram_sum, in the LDR's copy (the ELF is not
+    changed), so the image can tell at start whether its code in SDRAM arrived intact. Images without them: as is."""
+    sym = symbols(elf)
+    names = ("___text_sdram_start", "___text_sdram_end", "_jim_op1_text_sdram_sum")  # C names gain a "_" (Blackfin)
+    if not set(names) <= sym.keys():
+        return segments
+    start, end, at = (sym[n] for n in names)
+    code = None
+    for address, data, _memsz in segments:
+        if address <= start and end <= address + len(data):
+            code = data[start - address:end - address]
+    if code is None:
+        raise ValueError(".text_sdram is not in one loaded segment")
+    sealed = []
+    for address, data, memsz in segments:
+        if address <= at and at + 4 <= address + len(data):
+            data = bytearray(data)
+            data[at - address:at - address + 4] = struct.pack("<I", code_sum(code))
+            data = bytes(data)
+        sealed.append((address, data, memsz))
+    print(f"code in SDRAM: {end - start} bytes, checksum 0x{code_sum(code):08X}")
+    return sealed
+
+
 def build(elf_path: str, out_path: str) -> None:
-    entry, segments = load_segments(open(elf_path, "rb").read())
+    elf = open(elf_path, "rb").read()
+    entry, segments = load_segments(elf)
+    segments = seal(elf, segments)
     body = bytearray()
     for address, data, memsz in segments:
         if not data:

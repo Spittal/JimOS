@@ -161,12 +161,13 @@ The unit's limits are shared: L1 code (48 KB plus 16 KB), L1 data, the audio CPU
 main-loop time (smooth frames). [system-budget.md](plans/system-budget.md) has the overall split between audio,
 UI and the rest.
 
-**Today.** L1 code holds 45.0 of 48 KB plus 11.6 of 16 KB (E88, E90). So until the code-space work lands,
-anything that adds to L1 asks the Platform lane first.
+**Today (E95).** L1 code holds 21.9 of 48 KB: the audio path only. Everything else, about 37.5 KB, is in SDRAM
+and runs through the instruction cache. A module's audio code (`process` and what it calls) costs L1; its drawing
+and menus are `JIM_COLD` and cost nothing there. Anything that adds more than 2 KB to L1 asks the Platform lane
+first.
 
-**After the code-space work.** Platform's first Phase 1 task sets an allowance per lane and module in
-system-budget.md, with a check at merge. After that, a change that needs more asks there first, rather than
-taking what's free.
+**Allowances (next).** Per-module allowances for L1 code and audio CPU go in system-budget.md, with a check at
+merge, once the per-module CPU meters (M4.4) can measure them.
 
 **How each limit is enforced.** L1 overflows fail the link. Audio CPU is measured by the benchmarks (`bench/`)
 and on the unit by the Platform lane.
