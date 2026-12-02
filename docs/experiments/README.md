@@ -3852,3 +3852,18 @@ the expanders, the gauge, or any interrupt line. What's left:
 
 TE-BOOT's own code for port H and its interrupts hasn't been read yet
 (static analysis, E18's gap).
+
+**TE-BOOT's code, read statically** (`local/firmware-analysis`, not
+committed). TE-BOOT has a factory test with steps like "Test %d. Move
+powerswitch towards you." That step (SDRAM code 0x9A92–0x9B36) only reprints
+its prompt until one of two flags is set:
+- a byte at 0x01F007E0, written at 0x2D38 by a command handler: one case of
+  a dispatch on command bytes whose other cases clamp screen rectangles to
+  320 x 160. That looks like the factory host's protocol;
+- a byte at 0xFF90763C, set by 0x9A7C. Its only call is at 0x2006, in a
+  chain of tests on flag bytes (0xFF9065AC–AF).
+
+Neither path reads a pin or a register for the switch. So the factory test
+has the operator or the host confirm the move, which fits a switch that
+works only in hardware. Why TE-BOOT turns off with USB in and JimOS doesn't
+is still open.
