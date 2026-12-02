@@ -4,7 +4,7 @@
 #
 #   scripts/emu-panel-check.sh [image.ldr]   default: the hello image
 #
-# For each panel (default, and op1emu patch 0006's a, b, c2):
+# For each panel (default, op1emu patch 0006's a, b and c2, and samsung):
 # 1. The reference, once: the stock TE-BOOT booted to its menu with the pin and
 #    TWI traces (patches/op1emu 0001, 0005), in local/emu-runs/pins-teboot[-v]/.
 # 2. The image booted the real way (scripts/emu-e6.sh --boot-rom: ADI's boot ROM,
@@ -18,20 +18,16 @@
 # Emulator only: NAND images are local files opened read-only.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-EMU="$ROOT/.cache/op1emu/build/op1emu"
-TEBOOT="$ROOT/local/stock/246/te-boot.ldr"
+source "$(dirname "${BASH_SOURCE[0]}")/emu-lib.sh"
+source "$ROOT/scripts/emu-panel-lib.sh"
 REF="$ROOT/local/emu-runs/pins-teboot"
 IMAGE="${1:-$ROOT/build/bfin-sim/platform/op1/jimos-emu-hello.ldr}"
 
-[[ -x "$EMU" ]] || { echo "emulator missing: run scripts/bootstrap-emulator.sh" >&2; exit 1; }
-[[ -f "$TEBOOT" ]] || { echo "stock firmware missing: run tools/stock_fw.py extract" >&2; exit 1; }
-
-source "$ROOT/scripts/emu-panel-lib.sh"
+emu_need
 
 # image_run <variant>: the image booted the real way, traced; prints the run directory.
 image_run() {
-  local pins result run
+  local pins mmr result run
   pins="$(mktemp -t jimos-pins)"
   mmr="$(mktemp -t jimos-mmr)"
   result="$(env $(panel_env "$1") OP1EMU_PIN_TRACE="$pins" OP1EMU_MMR_TRACE="$mmr" "$ROOT/scripts/emu-e6.sh" \

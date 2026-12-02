@@ -8,17 +8,11 @@
 #   python3 -I tools/stock_fw.py extract /path/to/op1_246.op1
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-EMU="$ROOT/.cache/op1emu/build/op1emu"
-TEBOOT="$ROOT/local/stock/246/te-boot.ldr"
-
-[[ -x "$EMU" ]] || { echo "emulator missing: run scripts/bootstrap-emulator.sh" >&2; exit 1; }
-python3 -I "$ROOT/tools/stock_fw.py" verify >/dev/null || {
-  echo "stock firmware missing or changed: run tools/stock_fw.py extract" >&2; exit 1; }
+source "$(dirname "${BASH_SOURCE[0]}")/emu-lib.sh"
+emu_need
 
 RUN="$ROOT/local/emu-runs/teboot-$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$RUN/gui"
-ln -s "$ROOT/.cache/op1emu/gui/ui.json" "$RUN/gui/ui.json"
+emu_dir "$RUN"
 cat > "$RUN/script.txt" <<'EOF'
 wait-frames 1 300000
 wait 8000

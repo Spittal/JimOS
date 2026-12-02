@@ -10,15 +10,14 @@
 #                                     identifies and plays (a, samsung), prefix for the others (default,
 #                                     b, c2): it stops at the probe and sends no frame (E19);
 #                                     for a, also the timer, PPI and DMA values (patch 0010)
-# Needs ROOT, EMU and TEBOOT set by the caller.
+# Needs scripts/emu-lib.sh sourced first.
 
 panel_reference() {
   local dir="$1" variant="$2"
   [[ -s "$dir/pins.trace" && -s "$dir/twi.trace" && -s "$dir/mmr.trace" ]] && return
   echo "reference: TE-BOOT, panel ${variant:-default}, traced"
   rm -rf "$dir"
-  mkdir -p "$dir/gui"
-  ln -s "$ROOT/.cache/op1emu/gui/ui.json" "$dir/gui/ui.json"
+  emu_dir "$dir"
   printf 'wait-frames 1 300000\nwait 8000\nscreenshot menu.ppm\nquit\n' > "$dir/script.txt"
   local panel="$variant" codec=""
   [[ "$variant" == samsung ]] && panel="" codec=97
