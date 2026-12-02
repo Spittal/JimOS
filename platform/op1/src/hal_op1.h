@@ -24,5 +24,6 @@ uint32_t jim_hal_op1_present_max_us(void);
 /* Of that slowest present, the time spent drawing the scene (E87); the rest is the tiles' copies. Call before
  * jim_hal_op1_present_max_us. */
 uint32_t jim_hal_op1_draw_at_max_us(void);
+uint32_t jim_hal_op1_blocks_at_max(void); /* E89: the blocks of 32 x 20 that present copied */
 
 #endif

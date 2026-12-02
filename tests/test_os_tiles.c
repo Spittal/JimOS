@@ -9,13 +9,15 @@
 
 static jim_rgb565 whole[W * H], tiled[W * H], tile[40 * 40];
 
-void jim_hal_present(void)
+uint32_t jim_hal_present(void)
 {
+    return 0;
 }
 
-void jim_hal_present_area(jim_rect area)
+uint32_t jim_hal_present_area(jim_rect area)
 {
     (void)area;
+    return 0;
 }
 
 int jim_hal_sound_in_select(jim_sound_in source)

@@ -471,7 +471,7 @@ int main(void)
         static uint32_t next_report = 10000;
         if (now_ms >= next_report) { /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
             next_report = now_ms + 10000;
-            char line[128], n[12];
+            char line[160], n[12];
             jim_str_copy(line, sizeof line, "rendered ");
             jim_decimal(n, (int32_t)jim_op1_audio_rendered());
             jim_str_append(line, sizeof line, n);
@@ -503,10 +503,10 @@ int main(void)
             jim_str_append(line, sizeof line, " (scene ");
             jim_decimal(n, (int32_t)scene);
             jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, ")");
-            n[0] = 0;
+            jim_str_append(line, sizeof line, " us, ");
+            jim_decimal(n, (int32_t)jim_hal_op1_blocks_at_max()); /* E89: blocks copied by that present */
             jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " us");
+            jim_str_append(line, sizeof line, " blocks)");
             { /* E80: the input's loudest sample since the last report (Q15), and blocks read while being written */
                 const int in = jim_op1_audio_input_peak();
                 jim_str_append(line, sizeof line, " in ");

@@ -30,6 +30,11 @@ static void send_param(int mode, int e);
 /* The frame clock (M3.13, E78): at most one present every FRAME_MS; changes in between wait for it and are drawn
  * together, so a fast encoder turn costs one redraw a frame, not one an event. */
 #define FRAME_MS 33u
+/* E89: frames slow down when drawing gets expensive, so it never takes more than a quarter of the main loop (which
+ * also reads the keys) and audio, whose interrupt preempts drawing, makes a present take longer: under a heavy
+ * audio load the screen gets choppier first. Never slower than FRAME_MS_MAX. */
+#define FRAME_SHARE 4u
+#define FRAME_MS_MAX 100u
 #define SAVER_SCALE 4   /* the logo's text scale */
 static const char saver_logo[] = "JimOS";
 
@@ -66,6 +71,7 @@ static struct {
     jim_rect changed;
     uint32_t frames;
     uint32_t last_present; /* ms */
+    uint32_t frame_ms;     /* E89: the frame clock's period now */
     int battery, charging; /* as drawn (E70): redrawn when the platform's change */
     uint32_t next_battery; /* ms */
 } os;
@@ -211,9 +217,26 @@ void jim_os_draw(const jim_canvas *c)
     }
 }
 
+/* E89: the frame clock follows what a present cost (microseconds; 0 where the platform doesn't say). */
+static void paced(uint32_t us)
+{
+    uint32_t ms = us * FRAME_SHARE / 1000u;
+    ms = ms < FRAME_MS ? FRAME_MS : ms > FRAME_MS_MAX ? FRAME_MS_MAX : ms;
+    const int slow = ms > FRAME_MS, was = os.frame_ms > FRAME_MS;
+    os.frame_ms = ms;
+    if (slow != was) {
+        char line[64], n[12];
+        jim_str_copy(line, sizeof line, slow ? "frames slowed: drawing took " : "frames at full rate: drawing took ");
+        jim_decimal(n, (int32_t)us);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " us");
+        jim_hal_log(JIM_LOG_INFO, "os", line);
+    }
+}
+
 static void present(void)
 {
-    jim_hal_present();
+    paced(jim_hal_present());
     os.frames++;
     os.dirty = 0;
     os.partly = 0;
@@ -546,14 +569,14 @@ void jim_os_tick(uint32_t now_ms)
             os.dirty = 1;
         }
     }
-    if ((os.dirty || os.partly) && now_ms - os.last_present < FRAME_MS) {
+    if ((os.dirty || os.partly) && now_ms - os.last_present < (os.frame_ms ? os.frame_ms : FRAME_MS)) {
         return; /* the frame clock: drawn at the next frame */
     }
     if (os.dirty) {
         present();
         os.last_present = now_ms;
     } else if (os.partly) {
-        jim_hal_present_area(os.changed);
+        paced(jim_hal_present_area(os.changed));
         os.frames++;
         os.partly = 0;
         os.last_present = now_ms;

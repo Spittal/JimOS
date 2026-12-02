@@ -65,14 +65,25 @@ void jim_hal_op1_set_time(uint32_t ms)
     now_ms = ms;
 }
 
-/* The tile the core draws into: L1 data (E41). Drawing never touches SDRAM; memory DMA, which yields to the
- * panel's video DMA, moves each tile into the frame. */
-#define TILE 32
-static jim_rgb565 tile[TILE * TILE] __attribute__((aligned(4)));
+/* E89: the core draws a strip at a time, the screen's width and STRIP rows, into L1 data (E41: drawing never
+ * touches SDRAM; memory DMA, which yields to the panel's video DMA, moves the pixels into the frame). The scene is
+ * walked once a strip, 8 times a frame on the unit (E87's 32 x 32 tiles walked it 50 times, and the walk, not the pixels, was
+ * most of drawing's cost). Each BLOCK-wide part of a strip is copied only when its pixels changed since the copy
+ * before: a checksum a block. */
+#define STRIP 20
+#define BLOCK 32
+#define STRIP_W 400 /* the widest screen: 'D' (op1emu's default panel) 400 x 200; the unit's is 320 x 160 */
+#define STRIP_ROWS_MAX 200
+#define STRIPS ((STRIP_ROWS_MAX + STRIP - 1) / STRIP)
+#define BLOCKS ((STRIP_W + BLOCK - 1) / BLOCK)
+static jim_rgb565 strip[STRIP_W * STRIP] __attribute__((section(".l1b_hi"), aligned(4)));
+static uint32_t sums[STRIPS][BLOCKS]; /* each block's checksum as last copied */
+static uint8_t copied[STRIPS][BLOCKS]; /* 1: the frame holds that block as `sums` says */
 static uint32_t present_max; /* E68: the slowest present since the last report, in cycles */
 static uint32_t draw_cycles, draw_at_max; /* E87: drawing's share of a present (the rest: the tiles' copies) */
+static uint32_t blocks_copied, blocks_at_max; /* E89: blocks copied by a present, of BLOCKS a strip */
 
-static void present_tiles(int tx0, int ty0, int tx1, int ty1);
+static uint32_t present_rows(int x0, int y0, int x1, int y1);
 
 static int display_off; /* E76: the panel's supply is off: nothing more to show */
 
@@ -90,60 +101,85 @@ void jim_hal_op1_panel_off(void)
                 status == JIM_TWI_OK ? "panel supply off (standby)" : "panel supply off: write failed");
 }
 
-void jim_hal_present(void)
+uint32_t jim_hal_present(void)
 {
-    if (display_off) {
-        return;
+    if (display_off || panel_screen.width > STRIP_W || panel_screen.height > STRIP_ROWS_MAX) {
+        return 0;
     }
-    present_tiles(0, 0, panel_screen.width, panel_screen.height);
+    return present_rows(0, 0, panel_screen.width, panel_screen.height);
 }
 
-/* E68: only the tiles the area touches. */
-void jim_hal_present_area(jim_rect a)
+/* E68: only the blocks the area touches. */
+uint32_t jim_hal_present_area(jim_rect a)
 {
-    if (display_off) {
-        return;
+    if (display_off || panel_screen.width > STRIP_W || panel_screen.height > STRIP_ROWS_MAX) {
+        return 0;
     }
-    a.x0 = a.x0 < 0 ? 0 : a.x0 / TILE * TILE;
-    a.y0 = a.y0 < 0 ? 0 : a.y0 / TILE * TILE;
-    a.x1 = (a.x1 + TILE - 1) / TILE * TILE; /* whole tiles, as a full present draws them */
-    a.y1 = (a.y1 + TILE - 1) / TILE * TILE;
+    a.x0 = a.x0 < 0 ? 0 : a.x0 / BLOCK * BLOCK;
+    a.y0 = a.y0 < 0 ? 0 : a.y0 / STRIP * STRIP;
+    a.x1 = (a.x1 + BLOCK - 1) / BLOCK * BLOCK;
+    a.y1 = (a.y1 + STRIP - 1) / STRIP * STRIP;
     a.x1 = a.x1 > panel_screen.width ? panel_screen.width : a.x1;
     a.y1 = a.y1 > panel_screen.height ? panel_screen.height : a.y1;
-    if (a.x1 > a.x0 && a.y1 > a.y0) {
-        present_tiles(a.x0, a.y0, a.x1, a.y1);
-    }
+    return a.x1 > a.x0 && a.y1 > a.y0 ? present_rows(a.x0, a.y0, a.x1, a.y1) : 0;
 }
 
-/* The tiles from (tx0, ty0), multiples of TILE, to (tx1, ty1). */
-static void present_tiles(int tx0, int ty0, int tx1, int ty1)
+/* A block's checksum: rotate and add, a 32-bit word (two pixels) at a time. */
+static uint32_t block_sum(const jim_rgb565 *p, int w, int h)
+{
+    uint32_t sum = 0x9E3779B9u;
+    for (int y = 0; y < h; y++) {
+        const uint32_t *row = (const uint32_t *)(p + y * STRIP_W);
+        for (int i = 0; i < w / 2; i++) {
+            sum = ((sum << 5) | (sum >> 27)) + row[i];
+        }
+    }
+    return sum;
+}
+
+/* Columns x0..x1 (multiples of BLOCK) of the strips from row y0 (a multiple of STRIP) to row y1. */
+static uint32_t present_rows(int x0, int y0, int x1, int y1)
 {
     /* E40, E41: the core's own SDRAM traffic (a canvas drawn and copied in SDRAM, uncached, the core first in the
      * SDRAM controller's arbitration) made the Samsung panel's continuous video DMA underrun (PPI_STATUS UNDR),
-     * and the picture came back shifted. Now the scene is drawn a 32 x 32 tile at a time in L1 and each tile is
-     * copied by memory DMA. */
+     * and the picture came back shifted. The scene is drawn in L1 and copied by memory DMA. */
     uint32_t t0, t1;
     draw_cycles = 0;
+    blocks_copied = 0;
     __asm__ volatile("%0 = CYCLES;" : "=d"(t0));
-    for (int y0 = ty0; y0 < ty1; y0 += TILE) {
-        for (int x0 = tx0; x0 < tx1; x0 += TILE) {
-            const int tw = tx1 - x0 < TILE ? tx1 - x0 : TILE, th = ty1 - y0 < TILE ? ty1 - y0 : TILE;
-            const jim_canvas c = { tile, tw, th, TILE, x0, y0 };
-            uint32_t d0, d1;
-            __asm__ volatile("%0 = CYCLES;" : "=d"(d0));
-            jim_os_draw(&c);
-            __asm__ volatile("%0 = CYCLES;" : "=d"(d1));
-            draw_cycles += d1 - d0; /* E87: the scene drawn, against the copies */
-            if (jim_op1_display_copy(panel_frame, panel_screen, tile, TILE, x0, y0, tw, th) && !copy_failed) {
-                copy_failed = 1;
-                jim_hal_log(JIM_LOG_WARN, "display", "memory DMA copy failed");
+    for (int sy = y0; sy < y1; sy += STRIP) {
+        const int th = y1 - sy < STRIP ? y1 - sy : STRIP;
+        const jim_canvas c = { strip + x0, x1 - x0, th, STRIP_W, x0, sy };
+        uint32_t d0, d1;
+        __asm__ volatile("%0 = CYCLES;" : "=d"(d0));
+        jim_os_draw(&c);
+        __asm__ volatile("%0 = CYCLES;" : "=d"(d1));
+        draw_cycles += d1 - d0; /* E87: the scene drawn, against the copies */
+        for (int bx = x0; bx < x1; bx += BLOCK) {
+            const int bw = x1 - bx < BLOCK ? x1 - bx : BLOCK;
+            const int s = sy / STRIP, b = bx / BLOCK;
+            const uint32_t sum = block_sum(strip + bx, bw, th);
+            if (copied[s][b] && sums[s][b] == sum) {
+                continue; /* the frame shows these pixels already */
             }
+            if (jim_op1_display_copy(panel_frame, panel_screen, strip + bx, STRIP_W, bx, sy, bw, th)) {
+                copied[s][b] = 0;
+                if (!copy_failed) {
+                    copy_failed = 1;
+                    jim_hal_log(JIM_LOG_WARN, "display", "memory DMA copy failed");
+                }
+                continue;
+            }
+            sums[s][b] = sum;
+            copied[s][b] = 1;
+            blocks_copied++;
         }
     }
     jim_op1_display_show(panel_frame, panel_screen);
     __asm__ volatile("%0 = CYCLES;" : "=d"(t1));
     if (t1 - t0 > present_max) {
         draw_at_max = draw_cycles;
+        blocks_at_max = blocks_copied;
         present_max = t1 - t0;
     }
     const uint32_t status = jim_op1_display_status();
@@ -157,6 +193,7 @@ static void present_tiles(int tx0, int ty0, int tx1, int ty1)
         jim_hal_log(JIM_LOG_INFO, "display", line);
         last_status = status;
     }
+    return (t1 - t0) / 400u; /* 400 cycles a microsecond */
 }
 
 uint32_t jim_hal_op1_present_max_us(void)
@@ -169,6 +206,11 @@ uint32_t jim_hal_op1_present_max_us(void)
 uint32_t jim_hal_op1_draw_at_max_us(void)
 {
     return draw_at_max / 400u;
+}
+
+uint32_t jim_hal_op1_blocks_at_max(void)
+{
+    return blocks_at_max;
 }
 
 int jim_hal_sound_in_select(jim_sound_in source)

@@ -25,6 +25,7 @@
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
  *   switch off|on            the power switch (E74)
+ *   draw-cost US             each present claims to take US microseconds, as on a loaded unit (E89: frame pacing)
  *   module probe|sub|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
  *                            name, so the host refuses it), the shell restarted
  *
@@ -98,13 +99,16 @@ static void json_string(FILE *f, const char *s)
 
 /* The hardware layer, as the simulator implements it. */
 
-void jim_hal_present(void)
+static uint32_t draw_cost_us; /* "draw-cost US" (E89): what a present claims to have taken, as on a slow unit */
+
+uint32_t jim_hal_present(void)
 {
     shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0 }; /* the whole screen in one pass */
     jim_os_draw(&shown);
+    return draw_cost_us;
 }
 
-void jim_hal_present_area(jim_rect a)
+uint32_t jim_hal_present_area(jim_rect a)
 {
     /* Only the rectangle, so that a scene that leaves something stale outside it shows the stale pixels, as the
      * device would, and the goldens catch it. */
@@ -113,11 +117,12 @@ void jim_hal_present_area(jim_rect a)
     a.x1 = a.x1 > screen_w ? screen_w : a.x1;
     a.y1 = a.y1 > screen_h ? screen_h : a.y1;
     if (a.x1 <= a.x0 || a.y1 <= a.y0) {
-        return;
+        return 0;
     }
     const jim_canvas c = { shown_pixels + a.y0 * screen_w + a.x0, a.x1 - a.x0, a.y1 - a.y0, screen_w, a.x0, a.y0 };
     jim_os_draw(&c);
     shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0 };
+    return draw_cost_us;
 }
 
 static int battery_percent = -1, battery_charging = -1; /* no battery here, until a "battery" command (E70) */
@@ -473,6 +478,8 @@ static void run_line(char *line)
             bad_command("switch off|on, not '%s'", a);
         }
         jim_os_power(!strcmp(a, "on"), now_ms);
+    } else if (!strcmp(command, "draw-cost") && a) {
+        draw_cost_us = (uint32_t)atoi(a);
     } else if (!strcmp(command, "battery") && a) {
         char *state = strtok(NULL, " \t");
         if (state && strcmp(state, "charging") && strcmp(state, "low")) {

@@ -4424,3 +4424,44 @@ Which is it on the unit, as JimOS runs?
 16 KB plus 7.1 of 16 KB. There is no new SDRAM traffic, which a cache would
 have added. The cache stays available for later: modules pushed into RAM
 could run from SDRAM through it, at the cost of this 16 KB of SRAM.
+
+## E89: Strips, copies only of what changed, and frame pacing (2026-12-01)
+
+**Why.** After E87, drawing was still the larger part of a present: 3.3 of
+4.9 ms on the shell. The scene was walked once per 32 × 32 tile, 50 times a
+frame, and that walk, not the pixels, was most of the cost. Every tile was
+also copied every time, changed or not.
+
+**Changes.**
+- **Strips.** The unit draws the screen in strips, the screen's width and 20
+  rows, in data bank B's free half (E88; 16,000 bytes, wide enough for
+  op1emu's 400 × 200 panel). That is 8 walks of the scene a frame instead of
+  50.
+- **Copies only of what changed.** Each 32-wide block of a strip gets a
+  checksum (rotate and add, a word at a time). It is copied by memory DMA
+  only if the checksum differs from the one at its last copy. A failed copy
+  forgets its checksum, so the next present copies it again.
+- **Frame pacing.**
+  - `jim_hal_present` and `jim_hal_present_area` return how long they took,
+    in µs (the simulator returns 0, or what `draw-cost US` sets).
+  - The shell's frame clock stretches so drawing takes at most a quarter of
+    the main loop's time: from 33 ms up to at most 100 ms.
+  - On the unit a present's time includes the audio interrupts that preempt
+    it, so a heavy audio load slows the frames first.
+  - It logs when frames slow and when they're back at full rate. Session
+    test: `tests/ui/pacing.jss`.
+- The 10 s audio line now gives the blocks the slowest present copied:
+  `draw N (scene M us, B blocks)`.
+
+**Result (unit, RAM runs).**
+
+| Screen | E87 | E89 |
+|---|---|---|
+| first frame (all 80 blocks copied) | 4.9 ms (drawing 3.3) | 3.5 ms (drawing 0.84) |
+| tape rolling, every frame | 5.3 ms | 2.2 ms (drawing 1.6), 3 blocks copied |
+| idle shell with the 1 s battery redraw | 4.9 ms | under 1 ms, 0–14 blocks |
+| 16 notes held, encoders turning (audio 38%) | n/a | 2.7 ms; late 0, `ppi` 0800; frames stay at 30 |
+
+A whole-screen copy now costs more than E87's (32 × 20 blocks are 80 DMA
+transfers instead of 50), but a frame rarely changes everything. The
+screens (synth, settings, tape) look right on the unit, with nothing stale.
