@@ -88,6 +88,11 @@ static struct {
 
 enum { PAGE_SOURCE, PAGE_EFFECTS };
 
+static int clamp(int v, int lo, int hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
 /* The unit a mode shows (ADR 0008): synth, drum, the tape, the master (the mixer key). */
 static jim_unit mode_unit(int mode)
 {
@@ -569,11 +574,9 @@ static int settings_input(const jim_input *event)
 {
     if (event->kind == JIM_INPUT_TURN) {
         if (event->id == JIM_ENCODER_1) {
-            os.setting += event->delta;
-            os.setting = os.setting < 0 ? 0 : os.setting >= SETTINGS ? SETTINGS - 1 : os.setting;
+            os.setting = clamp(os.setting + event->delta, 0, SETTINGS - 1);
         } else if (event->id == JIM_ENCODER_4 && os.setting == 0) {
-            os.timeout += event->delta;
-            os.timeout = os.timeout < 0 ? 0 : os.timeout >= TIMEOUTS ? TIMEOUTS - 1 : os.timeout;
+            os.timeout = clamp(os.timeout + event->delta, 0, TIMEOUTS - 1);
             jim_hal_log(JIM_LOG_INFO, "settings", timeout_names[os.timeout]);
         } else if (event->id == JIM_ENCODER_4 && os.setting == 1) {
             os.force_simple = event->delta > 0;
@@ -628,6 +631,15 @@ static void play(jim_key key, int down)
     }
 }
 
+/* Back to the effect T3 shows (the master has only that page). */
+static void show_effects(int mode)
+{
+    os.view = VIEW_PAGE;
+    if (mode != MODE_MASTER) {
+        os.page[mode] = PAGE_EFFECTS;
+    }
+}
+
 /* The effects keys (ADR 0008; the owner's design, E100), in synth, drum and master modes; 1 if `key` was one of them.
  *   T1: the source. T3: the effect last shown, or the first ("no effect" when there is none).
  *   Shift + T3: the effects list: a row per effect in order, then "add new effect".
@@ -660,10 +672,7 @@ static int effects_key(jim_key key, int down)
             const unsigned shown = shown_effect(unit);
             os.row[unit] = shown ? shown : length + 1u;
         } else if (down && key == JIM_KEY_T3) {
-            os.view = VIEW_PAGE;
-            if (mode != MODE_MASTER) {
-                os.page[mode] = PAGE_EFFECTS;
-            }
+            show_effects(mode);
         } else if (down && mode != MODE_MASTER) {
             os.view = VIEW_PAGE;
             os.page[mode] = PAGE_SOURCE;
@@ -690,10 +699,7 @@ static int effects_key(jim_key key, int down)
             const unsigned count = jim_audio_catalogue(&list);
             if (os.browse < count && jim_os_insert(unit, length + 1u, list[os.browse]) == 0) {
                 os.selected[unit] = length + 1u; /* straight to its page */
-                os.view = VIEW_PAGE;
-                if (mode != MODE_MASTER) {
-                    os.page[mode] = PAGE_EFFECTS;
-                }
+                show_effects(mode);
             }
         } else if (key == JIM_KEY_ENC1) {
             os.view = VIEW_LIST; /* blue click: back */
@@ -702,10 +708,7 @@ static int effects_key(jim_key key, int down)
     }
     /* the effects list */
     if (key == JIM_KEY_ENC1) { /* blue click: back to the effect shown */
-        os.view = VIEW_PAGE;
-        if (mode != MODE_MASTER) {
-            os.page[mode] = PAGE_EFFECTS;
-        }
+        show_effects(mode);
     } else if (key == JIM_KEY_ENC4 && os.shift) {
         if (os.row[unit] <= length) {
             os.view = VIEW_CONFIRM;
@@ -716,10 +719,7 @@ static int effects_key(jim_key key, int down)
             os.browse = 0;
         } else {
             os.selected[unit] = os.row[unit];
-            os.view = VIEW_PAGE;
-            if (mode != MODE_MASTER) {
-                os.page[mode] = PAGE_EFFECTS;
-            }
+            show_effects(mode);
         }
     }
     return 1;
@@ -738,8 +738,7 @@ static int effects_turn(const jim_input *event)
         const jim_module *const *list;
         const unsigned count = jim_audio_catalogue(&list);
         if (event->id == JIM_ENCODER_1 && count) {
-            const int b = (int)os.browse + event->delta;
-            os.browse = (unsigned)(b < 0 ? 0 : b >= (int)count ? (int)count - 1 : b);
+            os.browse = (unsigned)clamp((int)os.browse + event->delta, 0, (int)count - 1);
         }
     } else if (os.view == VIEW_LIST && event->id == JIM_ENCODER_1 && os.shift) {
         for (int d = event->delta; d != 0 && os.row[unit] <= length; d += d > 0 ? -1 : 1) {
@@ -750,16 +749,14 @@ static int effects_turn(const jim_input *event)
             os.selected[unit] = os.row[unit];
         }
     } else if (os.view == VIEW_LIST && event->id == JIM_ENCODER_1) {
-        const int r = (int)os.row[unit] + event->delta;
-        os.row[unit] = (unsigned)(r < 1 ? 1 : r > (int)length + 1 ? (int)length + 1 : r);
+        os.row[unit] = (unsigned)clamp((int)os.row[unit] + event->delta, 1, (int)length + 1);
     } else if (os.view == VIEW_LIST && event->id != JIM_ENCODER_1 && os.row[unit] <= length) {
         /* green, white, orange: the row's listed controls (ABI 4) */
         const jim_module *m = jim_os_slot_module(unit, os.row[unit]);
         uint8_t *values = jim_audio_values(unit, os.row[unit]);
         const int lp = listed_param(m, (unsigned)(event->id - JIM_ENCODER_2));
         if (values && lp >= 0) {
-            const int v = (int)values[lp] + event->delta;
-            values[lp] = (uint8_t)(v < 0 ? 0 : v > VALUE_MAX ? VALUE_MAX : v);
+            values[lp] = (uint8_t)clamp((int)values[lp] + event->delta, 0, VALUE_MAX);
             send_param(unit, os.row[unit], lp);
         }
     }
@@ -820,8 +817,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             return;
         }
         uint8_t *value = &mode_values(os.mode)[p];
-        const int v = (int)*value + event->delta;
-        *value = (uint8_t)(v < 0 ? 0 : v > VALUE_MAX ? VALUE_MAX : v);
+        *value = (uint8_t)clamp((int)*value + event->delta, 0, VALUE_MAX);
         if (module) {
             send_param(mode_unit(os.mode), mode_place(os.mode), p); /* both layers, the module ABI */
         }
@@ -861,8 +857,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     } else if (key >= JIM_KEY_NOTE_0 && key <= JIM_KEY_NOTE_LAST) {
         play(key, down); /* the keyboard plays in every mode, as on the OP-1 */
     } else if (down && (key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT)) {
-        os.octave += key == JIM_KEY_RIGHT ? 1 : -1;
-        os.octave = os.octave < -2 ? -2 : os.octave > 2 ? 2 : os.octave;
+        os.octave = clamp(os.octave + (key == JIM_KEY_RIGHT ? 1 : -1), -2, 2);
     } else if (key == JIM_KEY_SHIFT) {
         os.shift = down;
     } else if (key == JIM_KEY_HELP && down && os.shift && !os.settings && !os.finder) {
@@ -1033,7 +1028,7 @@ void jim_os_power(int on, uint32_t now_ms)
 
 void jim_os_crash(const char *const *lines, int count)
 {
-    count = count < 0 ? 0 : count > JIM_OS_CRASH_LINES ? JIM_OS_CRASH_LINES : count;
+    count = clamp(count, 0, JIM_OS_CRASH_LINES);
     for (int i = 0; i < count; i++) {
         jim_str_copy(os.crash[i], JIM_UI_VALUE_MAX, lines[i]);
     }
