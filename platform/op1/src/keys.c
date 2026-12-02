@@ -15,6 +15,33 @@ static uint16_t encoder_last;
 static jim_quad quads[JIM_ENCODER_COUNT];
 static uint32_t next_encoder, next_full;
 static uint32_t failures;
+/* E71: pins no key or encoder uses, watched for the power switch (M3.12): 0x22's other pins and the panel power
+ * expander 0x20's (but its A6/B6 and A7/B7, which move on their own, docs/hardware/keys.md). */
+#define PANEL_EXPANDER 0x20u
+#define PANEL_NOISY 0xC0C0u
+static uint16_t encoder_used, panel_last;
+static int panel_ok;
+static unsigned unmapped_lines;
+
+static void log_unmapped(uint8_t device, uint16_t was, uint16_t now, uint16_t watched)
+{
+    const uint16_t changed = (uint16_t)((was ^ now) & watched);
+    if (!changed || unmapped_lines >= 200u) { /* enough to see a switch move, not a flood */
+        return;
+    }
+    unmapped_lines++;
+    char line[64], hex[6];
+    jim_str_copy(line, sizeof line, "unmapped pins of 0x");
+    jim_hex(hex, device, 2);
+    jim_str_append(line, sizeof line, hex);
+    jim_str_append(line, sizeof line, " changed ");
+    jim_hex(hex, changed, 4);
+    jim_str_append(line, sizeof line, hex);
+    jim_str_append(line, sizeof line, ", now ");
+    jim_hex(hex, now, 4);
+    jim_str_append(line, sizeof line, hex);
+    jim_hal_log(JIM_LOG_INFO, "keys", line);
+}
 
 static int read_pair(uint8_t device, uint16_t *out)
 {
@@ -45,7 +72,12 @@ void jim_keys_init(void)
     for (unsigned e = 0; e < JIM_ENCODER_COUNT; e++) {
         const jim_encoder_pins *p = &jim_keys_encoder_pins[e];
         jim_quad_init(&quads[e], bit(encoder_last, p->first), bit(encoder_last, p->second));
+        encoder_used |= (uint16_t)(1u << p->first | 1u << p->second | 1u << p->press);
     }
+    for (unsigned x = 0; x < JIM_KEYS_EXPANDERS; x++) {
+        encoder_used |= (uint16_t)(1u << jim_keys_interrupt_bit(x));
+    }
+    panel_ok = read_pair(PANEL_EXPANDER, &panel_last);
     for (unsigned x = 0; x < JIM_KEYS_EXPANDERS; x++) {
         keys_last[x] = 0xFFFFu; /* nothing held, if the read fails */
         read_pair((uint8_t)(JIM_KEYS_EXPANDER_FIRST + x), &keys_last[x]);
@@ -78,12 +110,16 @@ static void scan_expander(unsigned x, uint32_t now_ms, jim_keys_sink sink)
         return;
     }
     const uint16_t changed = (uint16_t)(now ^ keys_last[x]);
-    keys_last[x] = now;
+    uint16_t unmapped = 0;
     for (unsigned b = 0; b < 16; b++) {
-        if (changed & (1u << b)) {
+        if (jim_keys_pin_key(x, b) == JIM_KEY_NONE) {
+            unmapped |= (uint16_t)(1u << b);
+        } else if (changed & (1u << b)) {
             key_event(jim_keys_pin_key(x, b), !bit(now, b), now_ms, sink); /* active low */
         }
     }
+    log_unmapped((uint8_t)(JIM_KEYS_EXPANDER_FIRST + x), keys_last[x], now, unmapped);
+    keys_last[x] = now;
 }
 
 void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
@@ -107,10 +143,16 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
             key_event((jim_key)(JIM_KEY_ENC1 + e), !bit(enc, p->press), now_ms, sink);
         }
     }
+    log_unmapped(ENCODER_EXPANDER, encoder_last, enc, (uint16_t)~encoder_used);
     encoder_last = enc;
     const int full = (int32_t)(now_ms - next_full) >= 0;
     if (full) {
         next_full = now_ms + FULL_SCAN_MS;
+        uint16_t panel;
+        if (panel_ok && read_pair(PANEL_EXPANDER, &panel)) {
+            log_unmapped(PANEL_EXPANDER, panel_last, panel, (uint16_t)~PANEL_NOISY);
+            panel_last = panel;
+        }
     }
     for (unsigned x = 0; x < JIM_KEYS_EXPANDERS; x++) {
         if (full || !bit(enc, jim_keys_interrupt_bit(x))) { /* its interrupt line is low: it has news */

@@ -11,7 +11,7 @@
 #define DCPLB_FAULT_ADDR MMR32(0xFFE00008u)
 #define ICPLB_FAULT_ADDR MMR32(0xFFE01008u)
 #define ILAT MMR32(0xFFE0210Cu)
-#define SWRST (*(volatile uint16_t *)0xFFC00100u) /* read only here: bits 15-13 the last reset's cause (sticky) */
+#define SWRST (*(volatile uint16_t *)0xFFC00100u) /* read only here: bits 15-13 the last reset's cause; reading clears them (E69) */
 #define IVHW 5u
 
 #define EARLY_MS 10000u /* a crash this soon after start counts towards `count` */
@@ -131,8 +131,7 @@ void jim_crash_init(void)
     /* The last run: still marked running means it never restarted cleanly. If a crash record is newer than it
      * (written by that very run, which then restarted), the record says more; otherwise it hung, or lost power
      * and SDRAM kept `alive` through a quick power cycle. So it takes SWRST's watchdog flag too, which a watchdog
-     * reset sets and keeps (E69: 0xC000 after watchdog restarts); a power-on should clear it (to confirm on a
-     * cold boot). */
+     * reset sets (E69: 0xC000 after watchdog restarts; reading clears it, and nothing before this image reads it). */
     if (alive.magic == JIM_ALIVE_MAGIC && alive.running && (swrst & 0x4000u) &&
         !(valid(&record) && !record.shown && record.identity == alive.identity)) {
         hang_found = 1;

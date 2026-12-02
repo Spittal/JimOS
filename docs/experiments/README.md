@@ -3683,10 +3683,12 @@ else.
 | hangtest | hangs before the main loop; the loader's watchdog restarted it into SOUND4 | "no clean restart: hung, or power", main loop at main+0x220 in jimos-os-hangtest.elf |
 | stalltest | 2 s after the mask: "audio stopped ... PC FFA03E96", restart | not checked |
 
-SWRST read 0xC000 at start, after these watchdog restarts: watchdog (bit 14)
-and software (bit 15) resets, kept across resets. Still to confirm: a
-power-on clears them. Hang reports rely on that to tell a hang from a quick
-power cycle, in which SDRAM can keep `alive`.
+SWRST read 0xC000 at start after these watchdog restarts: the watchdog (bit
+14) and software (bit 15) reset flags. A RAM run straight after read 0x0000,
+so reading SWRST clears it. The image that boots first after a reset sees
+the flags. Hang reports require bit 14, which tells a hang from a quick power
+cycle (SDRAM can keep `alive` through one). Still to confirm: a cold boot
+reads 0.
 
 **Not tested.**
 - The installed image's own watchdog: it starts only on a cold boot, so it
@@ -3732,3 +3734,42 @@ probably reads low (3.10b).
 
 **Still to measure.** The count rising under JimOS from a part-charged
 battery: run the unit on battery for a while, then plug in USB.
+
+## E71: Instruments for the power switch (M3.12) (2026-12-01)
+
+**What is known** (E18, E33).
+- On battery, the switch turns the unit off in hardware.
+- With USB in, TE-BOOT (menu or upload mode) turns off when the switch moves
+  off, and USB power then boots it again.
+- A JimOS image keeps running.
+- TE-BOOT reads no port F or G pin when it happens. PG0 belongs to the keys
+  (E33). Port H and the interrupts weren't traced, and op1emu doesn't model
+  the switch.
+- E33's image predates the key driver, so nobody has checked whether the
+  switch reaches an expander pin.
+
+**Change (reads only).** The key driver logs ("keys: unmapped pins of 0xNN
+changed MMMM, now VVVV", at most 200 lines a run) when these pins change:
+- pins of 0x23–0x26 that map to no key;
+- pins of 0x22 that no encoder or interrupt line uses;
+- the panel power expander 0x20's pins, every 100 ms, except A6/B6 and
+  A7/B7, which move on their own (docs/hardware/keys.md).
+
+**Result (unit, RAM run, idle).** A single line: 0x20 bit 2 at 0.4 s. Nothing
+after that.
+
+**The experiment (needs the owner).** With USB in and JimOS running:
+1. Move the switch off, wait 10 s, then move it on again.
+2. `./jimos log --target device --once`.
+
+What could show up:
+- an unmapped pin: the switch is readable, and JimOS can act on it;
+- "gauge read failed", or the count changing direction: the switch cuts the
+  battery side;
+- nothing: the switch acts only in hardware, and TE-BOOT's turning off comes
+  from the power manager's state, which differs under JimOS.
+
+Turning the unit off while USB powers it likely means putting the LTC3576's
+USB input in suspend (register 2, bits 1–0 = 10: 500 µA). The stock
+application writes register 2 with values it works out at run time. That is a
+power-device write: it needs evidence and the owner's approval (S4) first.
