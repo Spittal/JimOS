@@ -24,6 +24,11 @@ int jim_hal_sound_in_select(jim_sound_in source)
     return -1;
 }
 
+int jim_hal_battery_low(void)
+{
+    return 0;
+}
+
 int jim_hal_battery_charging(void)
 {
     return -1;

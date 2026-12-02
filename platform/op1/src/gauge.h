@@ -32,6 +32,8 @@ int jim_gauge_last_percent(void);
 /* E70: 1 if the count rose between the last two reads (the battery is taking charge), 0 if it fell or held, -1
  * before two reads. A full battery on USB holds: 0. */
 int jim_gauge_charging(void);
+/* E83: 1 once the gauge's VBAT alert (below 3.0 V) was set in two reads in a row while not charging; it stays 1. */
+int jim_gauge_low(void);
 /* Call from the main loop: reads every 8 s and logs the count and its change. */
 void jim_gauge_poll(uint32_t now_ms);
 

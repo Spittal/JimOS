@@ -166,6 +166,11 @@ int jim_hal_sound_in_select(jim_sound_in source)
     return status ? -1 : 0;
 }
 
+int jim_hal_battery_low(void)
+{
+    return jim_gauge_low(); /* the gauge's VBAT alert (gauge.h, E83) */
+}
+
 int jim_hal_battery_charging(void)
 {
     return jim_gauge_charging(); /* the gauge's count rising (gauge.h, E70) */

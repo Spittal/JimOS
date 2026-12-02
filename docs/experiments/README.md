@@ -4157,3 +4157,42 @@ set long ago. A count that large suggests the RTC keeps running across
 power-offs, on its own supply. Next: read the stock firmware's clock tool
 (shift + help, then tools) statically for its epoch, then put the date in the
 log. JimOS doesn't set the clock.
+
+## E83: The LTC2941 data sheet, and a low-battery standby (M3.10b, M3.21) (2026-12-01)
+
+**The data sheet** (`local/datasheets/adi/LTC2941.pdf`, Rev. C, saved by the
+owner) against E66–E67's assumptions:
+- **Control 0xE0**, the stock firmware's value:
+  - B[7:6] = 11: the VBAT alert at 3.0 V;
+  - B[5:3] = 100: prescaler M = 2⁴ = 16 (E67's formula ✓);
+  - B[2:1] = 00: the AL/CC pin off;
+  - B[0] = 0: running.
+- **Charge LSB** = 0.085 mAh × (50 mΩ / R_sense) × M/128 ✓. R_sense = 50 mΩ
+  is still an assumption, since it's on the board. The guide confirms the
+  1800 mAh battery.
+- **Status A:**
+  - A[7] = 1 means it's an LTC2941 (the 0x80 we read);
+  - A[5] counts at the top or bottom: the count **saturates** at 0xFFFF and
+    0x0000, it doesn't roll over;
+  - A[1] is the VBAT alert: the voltage at SENSE− fell below the threshold,
+    watched continuously;
+  - every bit but A[7] clears on read once its condition has gone.
+- **The count at power-up** is mid-scale, 0x7FFF. The host is expected to
+  set it when it knows the battery's state.
+
+**Change.**
+- `gauge.c` treats the battery as low once A[1] is set in two reads in a
+  row, 8 s apart, while the count isn't rising. It latches.
+  `jim_hal_battery_low()`.
+- **The core:** when the battery goes low, a "battery low" page (no
+  screensaver over it), then standby 10 s later ("battery low: standby").
+  `jim_os_standby()` tells the platform.
+- **The platform:** any standby now turns the panel's supply off (E76, the
+  approved action, now for either cause). A low-battery standby restarts
+  once the count rises (charging), or at switch-on (E76).
+- **Simulator:** `battery PERCENT low`; `tests/ui/battery_low.jss` with its
+  golden, looked at.
+
+**Result.** Simulator: page, standby, silence. Unit (RAM run): it runs
+normally, status 0x80, no alert. The low path itself is untested on the unit:
+that needs a battery close to empty.

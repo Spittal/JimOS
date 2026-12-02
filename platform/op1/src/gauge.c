@@ -27,6 +27,16 @@ int jim_gauge_charging(void)
     return charging;
 }
 
+/* E83: status bit A[1], the VBAT alert: the battery below the control register's threshold (B[7:6] = 11, 3.0 V,
+ * as the stock firmware leaves it; LTC2941 data sheet Rev. C, Table 2 and 3). Low once two reads in a row (8 s
+ * apart) have it while the count isn't rising. */
+static int vbat_alerts, low;
+
+int jim_gauge_low(void)
+{
+    return low;
+}
+
 int jim_gauge_last_percent(void)
 {
     return last_percent;
@@ -76,6 +86,11 @@ void jim_gauge_poll(uint32_t now_ms)
         jim_str_append(line, sizeof line, n);
         jim_str_append(line, sizeof line, change > 0 ? " (charging)" : change < 0 ? " (draining)" : "");
         charging = change > 0;
+        vbat_alerts = (r.status & 0x02u) && !charging ? vbat_alerts + 1 : 0;
+        if (vbat_alerts >= 2 && !low) {
+            low = 1;
+            jim_hal_log(JIM_LOG_WARN, "battery", "low: below 3.0 V (the gauge's VBAT alert) twice, not charging");
+        }
     }
     last_percent = jim_gauge_percent(r.control, r.count);
     jim_str_append(line, sizeof line, " ~");

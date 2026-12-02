@@ -423,7 +423,13 @@ int main(void)
                 jim_hal_log(JIM_LOG_INFO, "os", "power switch on: restarting");
                 jim_op1_restart();
             }
-            jim_hal_op1_panel_off(); /* E76: the panel's supply off (SAFETY.md S8) */
+        }
+        if (jim_os_standby()) {
+            jim_hal_op1_panel_off(); /* E76, E83: any standby, the panel's supply off (SAFETY.md S8); once */
+            if (jim_gauge_low() && jim_gauge_charging() == 1) { /* E83: charging again after a low battery */
+                jim_hal_log(JIM_LOG_INFO, "battery", "charging: restarting");
+                jim_op1_restart();
+            }
         }
         if (codec_clocked) {
             jim_volume_poll(now_ms); /* the volume knob (E65) */

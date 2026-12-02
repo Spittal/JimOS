@@ -41,6 +41,8 @@ void jim_os_tick(uint32_t now_ms);
  * to standby: every held note released, the screen black, input ignored, no screensaver. On again, it carries on
  * where it was. */
 void jim_os_power(int on, uint32_t now_ms);
+/* 1 while in standby (E74, E83: the switch off, or the battery ran low): the platform may power the panel down. */
+int jim_os_standby(void);
 void jim_os_crash(const char *const *lines, int count);
 
 /*

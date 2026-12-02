@@ -45,6 +45,9 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text);
 int jim_hal_battery_percent(void);
 /* 1 if the battery is charging now, 0 if not, -1 if the platform can't tell (E70). */
 int jim_hal_battery_charging(void);
+/* 1 if the battery is about to run out (M3.21, E83: on the OP-1 the gauge's VBAT alert, below 3.0 V, twice in a row
+ * while not charging), else 0. */
+int jim_hal_battery_low(void);
 /* Sound in's source (M3.19, E81): the built-in mic or the line input jack. 0 if the platform switched to it, -1 if
  * it has no such input. The input reaches the core through jim_os_audio_in (jim/os.h). */
 typedef enum { JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE } jim_sound_in;

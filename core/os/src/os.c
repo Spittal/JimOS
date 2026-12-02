@@ -48,7 +48,8 @@ static struct {
     uint32_t bounces;
     char crash[JIM_OS_CRASH_LINES][JIM_UI_VALUE_MAX]; /* the crash page's lines (E69) */
     int crash_lines;     /* 0: no crash page */
-    int standby;         /* the power switch is off (E74) */
+    int standby;         /* the power switch is off (E74), or the battery ran low (E83) */
+    uint32_t low_since;  /* E83: when the battery-low page went up; 0: not shown */
     int dirty;           /* the whole scene changed */
     int partly;          /* only `changed` did (E68: the screensaver's logo) */
     jim_rect changed;
@@ -63,7 +64,14 @@ void jim_os_draw(const jim_canvas *c)
     jim_ui_begin();
     if (os.standby) {
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_ui_note("standby", "power switch off", 0, 0, 0, 0);
+        jim_ui_note("standby", os.low_since ? "battery low" : "power switch off", 0, 0, 0, 0);
+        return;
+    }
+    if (os.low_since) {
+        static const char *const lines[] = { "below 3.0 v: charge me", "standing by in 10 s" };
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_ui_header(c, "jimos", "battery");
+        jim_ui_help(c, "battery low", lines, 2);
         return;
     }
     if (os.asleep) {
@@ -332,6 +340,15 @@ void jim_os_tick(uint32_t now_ms)
     }
     if ((int32_t)(now_ms - os.next_battery) >= 0) { /* E70: the header follows the battery */
         os.next_battery = now_ms + 1000u;
+        if (!os.low_since && jim_hal_battery_low()) { /* E83: the page, then standby 10 s later */
+            os.low_since = now_ms ? now_ms : 1u;
+            os.asleep = 0;
+            os.last_input = now_ms; /* no screensaver over the page */
+            os.dirty = 1;
+            jim_hal_log(JIM_LOG_WARN, "os", "battery low: standby in 10 s");
+        } else if (os.low_since && !os.standby && now_ms - os.low_since >= 10000u) {
+            jim_os_power(0, now_ms);
+        }
         const int percent = jim_hal_battery_percent(), charging = jim_hal_battery_charging();
         if (percent != os.battery || charging != os.charging) {
             os.battery = percent;
@@ -366,7 +383,7 @@ void jim_os_power(int on, uint32_t now_ms)
         os.help = 0;
         os.shift = 0;
         os.asleep = 0;
-        jim_hal_log(JIM_LOG_INFO, "os", "power switch off: standby");
+        jim_hal_log(JIM_LOG_INFO, "os", os.low_since ? "battery low: standby" : "power switch off: standby");
     } else {
         jim_hal_log(JIM_LOG_INFO, "os", "power switch on");
     }
@@ -383,6 +400,11 @@ void jim_os_crash(const char *const *lines, int count)
     os.crash_lines = count;
     os.help = 0;
     os.dirty = 1;
+}
+
+int jim_os_standby(void)
+{
+    return os.standby;
 }
 
 int jim_os_pending(void)
