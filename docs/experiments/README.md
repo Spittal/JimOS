@@ -3931,3 +3931,62 @@ switching on brought the shell back as it was.
   regulators stay on whatever their EN pins say. TE-BOOT runs with 0xF0 (no
   I²C enables). That may be why TE-BOOT goes off and JimOS doesn't, but E33's
   image, from before E54, stayed on too.
+
+## E75: What the stock application does at switch-off, read statically (M3.12) (2026-12-01)
+
+The stock application's disassembly was read, with nothing copied
+(`local/firmware-analysis/disasm_vdk_sdram.txt`, base 0x01000000; the L1
+input handler is partly scrambled). Addresses are given so the reading can
+be checked.
+
+**The stock firmware stands by in software too, the same way with or without
+USB.**
+1. **The switch.** On an interrupt from expander 0x20, the L1 input handler
+   tests port A bit 6 and sets a run flag (0x01001C59). Inferred: it's
+   written only in scrambled code.
+2. **The main loop ends** (main 0x019EFEEC loops while the flag is set;
+   0x19F0B96–0x19F0C06):
+   - input callbacks are turned off;
+   - the display is turned off: the PPI DMA interrupt masked, DMA0 left to
+     go idle, then 0x20 OLATB bits 3 and 5 cleared. Inferred: those are the
+     panel's power. Variants 0x1A4D4D4, 0x1A3A954 and 0x1961940;
+   - PH9 is driven low (PORTHIO_CLEAR = 0x0200);
+   - the USB current limit goes over to the host's negotiated value.
+3. **Standby** (0x193EC40):
+   - PLL_DIV 0x0005 → 0x0025, through the boot ROM's SysControl: the core
+     clock drops to a quarter;
+   - USB stays up;
+   - it loops on sleeps while the switch is off;
+   - while charging, it walks a pattern over expander 0x27's IODIR bits 0–4
+     (inferred: a charging indicator);
+   - every 100 rounds it reads the gauge.
+   - No IDLE, no hibernate (VR_CTL is never written), and no power-manager
+     write.
+4. **Switch on.** PLL_DIV goes back, and the chip resets through the
+   watchdog (0x1A88794): **a full restart**, not a resume. If the switch comes
+   on again within 800 ms of going off, it also resets.
+
+**The power manager is never used to turn off.**
+- Register 1's bit 1 is cleared only:
+  - after a TE-BOOT update ("Please restart your OP-1");
+  - after "Missing content folder";
+  - from a debug key.
+
+  Bits 3–2 are never cleared.
+- USB suspend (register 2 bits 1–0 = 10) is only the USB driver's answer to a
+  host offering under 100 mA. The switch never selects it.
+- Register 3 is never written, so the charger stays on.
+
+**Correction to E51.** 0x1A1152C doesn't write register 0: its "bit 9" is the
+PH9 pin set-up.
+
+**For JimOS.** E74's standby is the stock firmware's design. What the stock
+firmware adds on top:
+- the panel's power off (0x20 OLATB bits 3 and 5);
+- PH9 low;
+- the core clock at a quarter;
+- a charging indicator;
+- a full restart at switch-on.
+
+The first two are writes to the panel's devices and pins (S8: they must equal
+TE-BOOT's, or need the owner's approval with this evidence).
