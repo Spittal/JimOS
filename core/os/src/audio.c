@@ -75,15 +75,6 @@ JIM_COLD int jim_audio_reached(uint32_t mark)
     return (int32_t)(tail - mark) >= 0;
 }
 
-static q31 add_sat(q31 a, q31 b)
-{
-    const uint32_t s = (uint32_t)a + (uint32_t)b;
-    if ((int32_t)(((uint32_t)a ^ s) & ((uint32_t)b ^ s)) < 0) {
-        return a < 0 ? INT32_MIN : INT32_MAX;
-    }
-    return (q31)s;
-}
-
 JIM_COLD void jim_audio_monitor(int on)
 {
     monitor = on;
@@ -566,8 +557,8 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
                 heard = channel(unit, l, r, n, done); /* the first channel heard renders in place */
             } else if (channel(unit, tmp_left, tmp_right, n, done)) {
                 for (uint32_t i = 0; i < n; i++) { /* the others are added, with saturation */
-                    l[i] = add_sat(l[i], tmp_left[i]);
-                    r[i] = add_sat(r[i], tmp_right[i]);
+                    l[i] = q31_add_sat(l[i], tmp_left[i]);
+                    r[i] = q31_add_sat(r[i], tmp_right[i]);
                 }
             }
         }
