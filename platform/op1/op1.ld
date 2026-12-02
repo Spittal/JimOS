@@ -80,6 +80,13 @@ SECTIONS
         KEEP(*(.persist.1frame))
         KEEP(*(.persist.2desc))
         KEEP(*(.persist.3log))
+        /* E69: the crash record and `alive`, after the log so earlier addresses stay. First 32 bytes kept clear:
+         * images before E69 (SOUND4) put their loader's `zero` word (ramrun.c) right after the log, and a RAM run
+         * from them writes it. */
+        . = ALIGN(32);
+        . += 32;
+        KEEP(*(.persist.4crash))
+        KEEP(*(.persist.5stack))
         *(.persist .persist.*)
     } > persist
     /* Loaded at 0x02C01000, run from 0x02C08000 once copied there (ramrun.c, E63): the running loader's own

@@ -28,16 +28,26 @@ endfunction()
 jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_sub jim_runtime jim_scenarios)
 
 # jimos-os: the JimOS core (core/os) behind the OP-1's jim/hal.h (src/hal_op1.c): the simulator's shell on the unit.
-jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/audio_op1.c
+jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/crash.c src/crash_entry.S src/audio_op1.c
               LIBS jim_os jim_engine_sub)
 
 # jimos-os-hangtest (E45): jimos-os that hangs after start-up, to test the RAM run's watchdog. Never installed.
-jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/crash.c src/crash_entry.S
               src/audio_op1.c LIBS jim_os jim_engine_sub)
 target_compile_definitions(jimos-os-hangtest PRIVATE JIM_TEST_HANG=1)
 
+# jimos-os-crashtest (E69): jimos-os that makes a misaligned read 5 s after start, to test the crash report. Never
+# installed.
+jim_op1_image(jimos-os-crashtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub)
+target_compile_definitions(jimos-os-crashtest PRIVATE JIM_TEST_CRASH=1)
+# jimos-os-stalltest (E69): masks the audio interrupt 5 s after start, to test the "audio stopped" report.
+jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub)
+target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
+
 # jimos-os-slavetest (E50): the codec as slave, the SPORT driving the clocks, outputs on at -24 dB, c4 held.
-jim_op1_image(jimos-os-slavetest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+jim_op1_image(jimos-os-slavetest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/crash.c src/crash_entry.S
               src/audio_op1.c LIBS jim_os jim_engine_sub)
 target_compile_definitions(jimos-os-slavetest PRIVATE JIM_AUDIO_SLAVE_TEST=1)
 

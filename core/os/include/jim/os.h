@@ -34,6 +34,10 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms);
 void jim_os_draw(const jim_canvas *target);
 void jim_os_input(const jim_input *event, uint32_t now_ms);
 void jim_os_tick(uint32_t now_ms);
+/* The platform found that the last run crashed (E69): a page with these lines (at most JIM_OS_CRASH_LINES, each
+ * cut to JIM_UI_VALUE_MAX - 1 characters) until the next input, which only closes it. */
+#define JIM_OS_CRASH_LINES 4
+void jim_os_crash(const char *const *lines, int count);
 
 /*
  * Sound (E48). The platform chooses the instrument and gives its state memory (state_size bytes, aligned as

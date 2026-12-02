@@ -3621,3 +3621,74 @@ at 50 s), and I took two screenshots over USB. So "no underrun" held only for
 its first 12 s, and the source of the later underrun is not known. It needs a
 measurement from a clean boot: after the next cold boot, play for a while
 with no screenshots, then take screenshots, reading `ppi` between the two.
+
+## E69: The crash report (M3.2) (2026-12-01)
+
+**Goal.** When JimOS fails, say what happened and where, after the restart,
+on screen and over USB. Before this, a crash froze the picture and nothing
+else.
+
+**Change** (platform/op1/src/crash.c, crash_entry.S, crash.h):
+- **Exceptions and hardware errors.**
+  - The EVT3 and EVT5 entries save every register without touching the
+    stack: USP holds P0 meanwhile.
+  - They then move to a 1 KB stack of their own in `.persist`.
+  - `jim_crash_handle` fills a 256-byte record in `.persist.4crash`:
+    - kind, registers, SEQSTAT;
+    - the PC (RETX or RETI);
+    - uptime;
+    - the image's identity (an address in it);
+    - the CPLB fault addresses;
+    - 32 stack words;
+    - a check word.
+  - It logs a line and restarts through the watchdog, so it goes through
+    TE-BOOT and COM still opens TE-BOOT's menu.
+  - IVG5 (hardware errors) is unmasked only if none is latched already.
+- **Hangs.**
+  - The installed image now arms the same watchdog the RAM-run loader arms
+    (8 s, reset mode, E45). The main loop already fed it.
+  - The NMI mode, which could say where the hang was, is untested, so it
+    isn't used. Instead the audio interrupt notes the PC it preempted
+    (`alive.main_pc`).
+  - A boot that finds `alive` still marked running treats the last run as
+    hung. That holds only with SWRST's watchdog flag set, and only when no
+    newer crash record exists. A restart request or a hand-over to a RAM run
+    marks `alive` clean first.
+- **The audio stopping.** The main loop restarts with a record if the audio
+  interrupt hasn't rendered for 2 s while the codec clocks.
+- **The next boot.**
+  - It logs the record (three lines) and shows a crash page (core:
+    `jim_os_crash`, simulator: `crash LINE | LINE`, `tests/ui/crash.jss`). The
+    first input closes the page.
+  - Vendor request 8 serves the record.
+  - `jimos crash` decodes it. It finds the ELF that crashed by its identity
+    and names addresses from the symbol table (the images have no debug
+    information).
+- **Layout.**
+  - `.persist.4crash` comes after the log, so earlier images' addresses
+    stay put.
+  - Its first 32 bytes are kept clear: SOUND4's loader writes its `zero`
+    word right after the log.
+- **Test images**, never installed:
+  - `jimos-os-crashtest`: a misaligned 32-bit read at 5 s. It has to be in
+    assembly; from C, GCC split the misaligned read into two aligned halves,
+    so the first try didn't fault.
+  - `jimos-os-stalltest`: masks IVG11 at 5 s.
+
+**Result (unit, RAM runs, SOUND4 installed):**
+
+| Test | Log at the crash | Next image's report |
+|---|---|---|
+| crashtest | "exception, SEQSTAT 00000024 PC FFA03E3A", "restarting"; the unit came back in SOUND4 | jimos-os, RAM run: the crash page; `jimos crash`: misaligned data access, PC main+0x5e2 in jimos-os-crashtest.elf (found by identity), P1 = FF80038A (the odd address) |
+| hangtest | hangs before the main loop; the loader's watchdog restarted it into SOUND4 | "no clean restart: hung, or power", main loop at main+0x220 in jimos-os-hangtest.elf |
+| stalltest | 2 s after the mask: "audio stopped ... PC FFA03E96", restart | not checked |
+
+SWRST read 0xC000 at start, after these watchdog restarts: watchdog (bit 14)
+and software (bit 15) resets, kept across resets. Still to confirm: a
+power-on clears them. Hang reports rely on that to tell a hang from a quick
+power cycle, in which SDRAM can keep `alive`.
+
+**Not tested.**
+- The installed image's own watchdog: it starts only on a cold boot, so it
+  will be tested once installed.
+- A hardware error, since nothing raises one on purpose yet.

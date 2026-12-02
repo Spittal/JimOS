@@ -3,6 +3,8 @@
 #include "jim/dsp/fixed.h"
 #include "jim/os.h"
 
+void jim_crash_note_pc(uint32_t pc) __attribute__((weak)); /* E69 (crash.c) */
+
 #define MMR16(address) (*(volatile uint16_t *)(address))
 #define MMR32(address) (*(volatile uint32_t *)(address))
 
@@ -91,6 +93,11 @@ static void __attribute__((interrupt_handler)) audio_interrupt(void)
 {
     uint32_t t0, t1;
     __asm__ volatile("%0 = CYCLES;" : "=d"(t0));
+    uint32_t preempted;
+    __asm__ volatile("%0 = RETI;" : "=d"(preempted));
+    if (jim_crash_note_pc) {
+        jim_crash_note_pc(preempted); /* E69: where the main loop was, should it hang */
+    }
     MMR16(DMA4(IRQ_STATUS)) = DMA_DONE;
     __asm__ volatile("SSYNC;");
     render(1u - playing());

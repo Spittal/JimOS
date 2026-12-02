@@ -43,6 +43,8 @@ static struct {
     int dx, dy;          /* +1 or -1 a step */
     int colour;          /* which encoder's colour */
     uint32_t bounces;
+    char crash[JIM_OS_CRASH_LINES][JIM_UI_VALUE_MAX]; /* the crash page's lines (E69) */
+    int crash_lines;     /* 0: no crash page */
     int dirty;           /* the whole scene changed */
     int partly;          /* only `changed` did (E68: the screensaver's logo) */
     jim_rect changed;
@@ -62,6 +64,18 @@ void jim_os_draw(const jim_canvas *c)
     }
     if (os.finder) {
         jim_safe_finder_draw(c);
+        return;
+    }
+    if (os.crash_lines) {
+        const char *lines[JIM_OS_CRASH_LINES];
+        for (int i = 0; i < os.crash_lines; i++) {
+            lines[i] = os.crash[i];
+        }
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_ui_header(c, "jimos", "crashed");
+        jim_ui_help(c, "last run crashed", lines, os.crash_lines);
+        jim_ui_status(c, "any key: carry on");
+        jim_ui_note("crash", os.crash[0], 0, 0, 0, 0);
         return;
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
@@ -167,6 +181,11 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.asleep = 0; /* the first input only wakes the screen */
         os.dirty = 1;
         jim_hal_log(JIM_LOG_INFO, "os", "screensaver off");
+        return;
+    }
+    if (os.crash_lines) {
+        os.crash_lines = 0; /* the first input only closes the crash page */
+        os.dirty = 1;
         return;
     }
     if (os.finder && event->kind == JIM_INPUT_TURN) {
@@ -297,6 +316,17 @@ void jim_os_tick(uint32_t now_ms)
         os.frames++;
         os.partly = 0;
     }
+}
+
+void jim_os_crash(const char *const *lines, int count)
+{
+    count = count < 0 ? 0 : count > JIM_OS_CRASH_LINES ? JIM_OS_CRASH_LINES : count;
+    for (int i = 0; i < count; i++) {
+        jim_str_copy(os.crash[i], JIM_UI_VALUE_MAX, lines[i]);
+    }
+    os.crash_lines = count;
+    os.help = 0;
+    os.dirty = 1;
 }
 
 uint32_t jim_os_frames(void)

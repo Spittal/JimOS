@@ -8,6 +8,7 @@
  */
 #include <stdint.h>
 
+#include "crash.h"
 #include "hal_op1.h"
 #include "keys.h"
 #include "volume.h"
@@ -19,6 +20,7 @@
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_codec.h"
 #include "jim/platform/op1_display.h"
+#include "jim/platform/op1_restart.h"
 #include "jim/platform/op1_panel.h"
 #include "jim/platform/op1_ramrun.h"
 #include "jim/platform/op1_twi.h"
@@ -31,6 +33,9 @@ static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".per
 
 static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *out, unsigned max)
 {
+    if (request == JIM_CRASH_REQUEST) {
+        return jim_crash_reply(value, out, max); /* jimos crash (E69) */
+    }
     if (request == SCREEN_REQUEST) {
         return jim_hal_op1_screen_reply(value, index, out, max); /* jimos screenshot --target device (E64) */
     }
@@ -133,6 +138,7 @@ int main(void)
 {
     /* Loaded from RAM by an earlier image (E45)? Then the clocks are set and the panel is up and streaming this
      * very frame buffer (in .persist): skip both, and feed the watchdog the loader armed. */
+    jim_crash_init(); /* E69: how the last run ended, and the exception vectors */
     static jim_op1_ramrun_handoff handoff;
     const int warm = jim_op1_ramrun_handoff_take(&handoff);
     static jim_op1_panel_result panel;
@@ -156,6 +162,24 @@ int main(void)
      * of it, until measured. */
     const jim_rect safe = { 0, 0, panel.script == 'S' ? 317 : screen.width, panel.script == 'S' ? 147 : screen.height };
     jim_os_start(screen.width, screen.height, safe, 0);
+    {
+        char line[32], n[8];
+        jim_str_copy(line, sizeof line, "SWRST at start ");
+        jim_hex(n, jim_crash_swrst(), 4);
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "crash", line);
+    }
+    static jim_crash_record crashed;
+    if (jim_crash_take(&crashed)) { /* E69: the last run crashed: say so in the log and on screen */
+        static char lines[JIM_OS_CRASH_LINES][48];
+        const int count = jim_crash_describe(&crashed, lines, JIM_OS_CRASH_LINES);
+        const char *shown[JIM_OS_CRASH_LINES];
+        for (int i = 0; i < count; i++) {
+            jim_hal_log(JIM_LOG_ERROR, "crash", lines[i]);
+            shown[i] = lines[i];
+        }
+        jim_os_crash(shown, count);
+    }
 
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);
@@ -197,6 +221,9 @@ int main(void)
         jim_os_input(&c4, 0); /* held: a tone until the image is replaced */
     }
 #endif
+    if (!warm) {
+        jim_op1_watchdog_start(); /* E69: a hang restarts the unit (a RAM run has the loader's already) */
+    }
 #ifdef JIM_TEST_HANG
     /* jimos-os-hangtest (E45): stop feeding the watchdog, so the loader's watchdog must restart the unit into the
      * installed image. Only for testing that safety net, by a RAM run. */
@@ -219,6 +246,33 @@ int main(void)
         now_ms += spare / 400000u;
         spare %= 400000u;
         jim_hal_op1_set_time(now_ms);
+        jim_crash_tick(now_ms);
+        static uint32_t heard, heard_at;
+        const uint32_t rendered = jim_op1_audio_rendered();
+        if (rendered != heard || !codec_clocked) {
+            heard = rendered;
+            heard_at = now_ms;
+        } else if (now_ms - heard_at >= 2000u) {
+            jim_crash_now(JIM_CRASH_AUDIO); /* E69: the audio interrupt stopped: record it and restart */
+        }
+#if JIM_TEST_CRASH == 2
+        if (now_ms >= 5000u && heard_at < 5000u) { /* jimos-os-stalltest (E69): the audio interrupt masked */
+            jim_hal_log(JIM_LOG_WARN, "test", "stopping the audio interrupt on purpose");
+            uint32_t mask;
+            __asm__ volatile("CLI %0;" : "=d"(mask));
+            mask &= ~(1u << 11);
+            __asm__ volatile("STI %0;" : : "d"(mask));
+        }
+#elif defined JIM_TEST_CRASH
+        if (now_ms >= 5000u) { /* jimos-os-crashtest (E69): a misaligned 32-bit read, an exception */
+            jim_hal_log(JIM_LOG_WARN, "test", "crashing on purpose: a misaligned 32-bit read");
+            static uint32_t words[2];
+            uint32_t got;
+            /* In assembly: from C, GCC splits a read it knows is misaligned into aligned halves (the first try). */
+            __asm__ volatile("%0 = [%1];" : "=d"(got) : "a"((uint32_t)words + 2u) : "memory");
+            (void)got;
+        }
+#endif
         jim_keys_poll(now_ms, jim_os_input);
         if (codec_clocked) {
             jim_volume_poll(now_ms); /* the volume knob (E65) */

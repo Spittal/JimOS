@@ -10,6 +10,7 @@
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_usb.h"
 
+void jim_crash_clean(void) __attribute__((weak)); /* E69 (crash.c), in images that have it */
 #define MMR16(address) (*(volatile uint16_t *)(address))
 #define MMR32(address) (*(volatile uint32_t *)(address))
 
@@ -223,6 +224,9 @@ void jim_op1_ramrun_service(void)
     __asm__ volatile("SSYNC;");
     for (uint32_t at = (uint32_t)__ramrun_text_start & ~31u; at < (uint32_t)__ramrun_text_end; at += 32u) {
         __asm__ volatile("IFLUSH [%0]; SSYNC;" : : "a"(at)); /* no stale instructions, if a cache holds any */
+    }
+    if (jim_crash_clean) {
+        jim_crash_clean(); /* E69: a hand-over, not a hang */
     }
     /* Through a pointer: the loader is in SDRAM, out of a direct CALL's reach from L1. */
     void (*volatile load)(uint32_t, char, uint32_t) = ramrun_load;

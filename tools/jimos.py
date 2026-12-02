@@ -32,6 +32,12 @@ usage:
                                            S5's developer commands): down NAME, up NAME, tap NAME [MS],
                                            turn ENC N, wait MS (names as op1emu's: c4, f3#, synth, enc1)
 
+  jimos crash [--target device|emu] [--elf IMAGE.elf] [--port N]
+                                           the last crash a running jimos-os image found (E69, vendor request
+                                           8; reads only): its cause, registers and stack, addresses resolved
+                                           with the ELF of the image that crashed (found by its identity in
+                                           build/bfin-sim/platform/op1, or --elf)
+
 CMDS are simulator commands separated by ';', for example "press drum; turn enc1 5; down help".
 Each command builds what it needs first (cmake --build --preset host). Exit status: 0 ok, 1 a test or
 expectation failed, 2 bad usage or a build failure.
@@ -234,6 +240,104 @@ def screenshot_target(out: str, target: str, port: int) -> int:
     return 0
 
 
+CRASH_REQUEST, CRASH_SIZE = 8, 256  # E69: platform/op1/src/crash.h's record
+CRASH_KINDS = {1: "exception", 2: "hardware error", 3: "no clean restart (a hang, or the power)",
+               4: "the audio stopped for 2 s"}
+EXCAUSES = {0x21: "undefined instruction", 0x22: "illegal instruction combination", 0x23: "data access violation",
+            0x24: "misaligned data access", 0x25: "unrecoverable event", 0x26: "data CPLB miss",
+            0x27: "data CPLB multiple hits", 0x28: "watchpoint", 0x2A: "misaligned instruction fetch",
+            0x2B: "instruction access violation", 0x2C: "instruction CPLB miss",
+            0x2D: "instruction CPLB multiple hits", 0x2E: "supervisor resource in user mode"}
+BFIN_BIN = ROOT / ".cache/toolchain/bfin/bin"
+
+
+def crash(args: list[str]) -> int:
+    """The crash record of a running jimos-os image, decoded, with addresses resolved against the ELF."""
+    target, port = option(args, "--target", "device"), int(option(args, "--port", "3240"))
+    if target == "device":
+        dev = tool("op1_usb").Device()
+        read = lambda at: dev.vendor_in(CRASH_REQUEST, 64, at, 0)  # noqa: E731
+    elif target == "emu":
+        usbip = tool("usbip_read")
+        dev = usbip.Device(usbip.attach(port, 30.0))
+        read = lambda at: dev.control_in(0xC0, CRASH_REQUEST, at, 0, 64)  # noqa: E731
+    else:
+        sys.exit("jimos: crash --target device|emu")
+    data = bytearray()
+    try:
+        while len(data) < CRASH_SIZE:
+            part = read(len(data))
+            if not part:
+                break
+            data += part
+    except OSError as e:
+        sys.exit(f"jimos: crash: {e} (is the image jimos-os, E69 or later?)")
+    if len(data) != CRASH_SIZE:
+        sys.exit(f"jimos: crash: {len(data)} bytes, not {CRASH_SIZE}")
+    w = [int.from_bytes(data[i:i + 4], "little") for i in range(0, CRASH_SIZE, 4)]
+    if w[0] != 0x4A435231 or w[63] != (~sum(w[:63])) & 0xFFFFFFFF:
+        print("jimos: no crash recorded (no valid record)")
+        return 0
+    kind, r, p = w[1], w[2:10], w[10:16]
+    sp, fp, astat, rets, retx, reti, retn, seqstat = w[16:24]
+    pc, uptime, identity, shown, count, dcplb, icplb = w[24:31]
+    stack = w[31:63]
+
+    elf = option(args, "--elf", "")
+    candidates = [Path(elf)] if elf else sorted((ROOT / "build/bfin-sim/platform/op1").glob("*.elf"),
+                                                 key=lambda e: e.name != "jimos-os.elf")
+    elf_path = None
+    for e in candidates:
+        nm = subprocess.run([str(BFIN_BIN / "bfin-elf-nm"), str(e)], capture_output=True, text=True)
+        if any(line.split()[-1] == "_jim_crash_handle" and int(line.split()[0], 16) == identity
+               for line in nm.stdout.splitlines() if line.strip()):
+            elf_path = e
+            break
+    if elf_path is None and elf:
+        print(f"jimos: warning: {elf} is not the build that crashed (identity {identity:08X}); names may be wrong")
+        elf_path = Path(elf)
+
+    symbols: list[tuple[int, str]] = []
+    if elf_path is not None:
+        nm = subprocess.run([str(BFIN_BIN / "bfin-elf-nm"), "-n", str(elf_path)], capture_output=True, text=True)
+        for line in nm.stdout.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1] in "Tt":
+                symbols.append((int(parts[0], 16), parts[2].lstrip("_")))
+
+    def where(addr: int) -> str:
+        """The function holding `addr` (the nearest code symbol at or below it, within 64 KB), or ''."""
+        best = None
+        for at, name in symbols:
+            if at > addr:
+                break
+            best = (at, name)
+        return f"  {best[1]}+{addr - best[0]:#x}" if best and addr - best[0] < 0x10000 else ""
+
+    what = CRASH_KINDS.get(kind, f"kind {kind}")
+    if kind == 1:
+        what += f": {EXCAUSES.get(seqstat & 0x3F, f'EXCAUSE {seqstat & 0x3F:#04x}')}"
+    elif kind == 2:
+        what += f": HWERRCAUSE {(seqstat >> 14) & 0x1F:#04x}"
+    print(f"crash: {what}")
+    print(f"  after {uptime / 1000:.1f} s; {count} in a row within 10 s of start; "
+          f"{'already shown' if shown else 'not shown yet'}")
+    print(f"  image: {elf_path.name if elf_path else 'unknown build'} (identity {identity:08X})")
+    print(f"  PC    {pc:08X}{where(pc)}")
+    if kind in (1, 2):
+        print(f"  RETS  {rets:08X}{where(rets)}")
+        print(f"  RETX  {retx:08X}  RETI {reti:08X}  RETN {retn:08X}  SEQSTAT {seqstat:08X}  ASTAT {astat:08X}")
+        print("  " + "  ".join(f"R{i} {v:08X}" for i, v in enumerate(r)))
+        print("  " + "  ".join(f"P{i} {v:08X}" for i, v in enumerate(p)) + f"  SP {sp:08X}  FP {fp:08X}")
+        print(f"  DCPLB fault {dcplb:08X}  ICPLB fault {icplb:08X}")
+        print("  stack (from SP), code addresses resolved:")
+        for i, v in enumerate(stack):
+            name = where(v)
+            if name or i < 8:
+                print(f"    SP+{i * 4:3d}  {v:08X}{name}")
+    return 0
+
+
 CHUNK_REQUEST, RUN_REQUEST, RUN_VALUE = 4, 5, 0x7E57
 CHUNK = 56  # bytes a request: op1emu's EP0 FIFO holds 64 with the 8-byte setup packet (the unit takes 64)
 
@@ -333,7 +437,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0 if len(argv) >= 2 else 2
     verb, args = argv[1], argv[2:]
-    if verb not in ("sim", "ui", "screenshot", "test", "log", "run", "do"):
+    if verb not in ("sim", "ui", "screenshot", "test", "log", "run", "do", "crash"):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
     if verb == "log":
@@ -342,6 +446,8 @@ def main(argv: list[str]) -> int:
         return run(args)
     if verb == "do":
         return do(args)
+    if verb == "crash":
+        return crash(args)
     if verb == "screenshot" and "--target" in args and option(args, "--target", "sim") != "sim":
         paths = [a for a in args if not a.startswith("-") and a not in (option(args, "--target", ""),
                                                                          option(args, "--port", ""))]

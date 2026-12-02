@@ -31,6 +31,7 @@ anything else covered by the rules, stop and ask the user.
 ./jimos log --target device --for 20   # follow the unit's log for 20 s (--once: what's there now)
 ./jimos do "down c4; wait 500; up c4; turn enc1 5"   # input events to the unit over USB (E61; S5)
 ./jimos screenshot out.png --target device   # what the unit shows, as a PNG (E64; reads only; --target emu: op1emu)
+./jimos crash --target device   # the last crash the unit recorded, decoded with the ELF's symbols (E69; reads only)
 scripts/check.sh            # ~2 s: safety, layering, tables, host build + tests, Blackfin build (before every commit)
 scripts/check.sh --device   # also the Blackfin simulator tests (~100 s) and benchmark: core/ or engines/ changed, releases
 cmake --preset host && cmake --build --preset host && ctest --preset host

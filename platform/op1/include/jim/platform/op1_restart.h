@@ -8,5 +8,8 @@
 #define JIM_PLATFORM_OP1_RESTART_H
 
 void jim_op1_restart(void) __attribute__((noreturn));
+/* E69: the watchdog as the RAM run's loader arms it (8 s, reset), for the installed image: a hang restarts the
+ * unit through TE-BOOT. Fed by jim_op1_ramrun_feed. */
+void jim_op1_watchdog_start(void);
 
 #endif

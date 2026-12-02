@@ -22,6 +22,7 @@
  *   expect log TEXT          some log line so far contains TEXT
  *   expect visible           every widget on screen lies inside the safe area (none under the bezel)
  *   expect audio active      the sound's peak over the last 100 ms is above -60 dBFS ("silent": below it)
+ *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
  *
  * Sound (E48): the core plays the sub engine, rendered on the virtual clock (44.1 frames a ms); --wav writes
  * the whole session as a 16-bit stereo WAV.
@@ -425,6 +426,22 @@ static void run_line(char *line)
         }
     } else if (!strcmp(command, "wait") && a) {
         advance(duration(a));
+    } else if (!strcmp(command, "crash") && a) {
+        char *more = strtok(NULL, "");
+        char text[256];
+        snprintf(text, sizeof text, "%s%s%s", a, more ? " " : "", more ? more : "");
+        const char *crash_lines[JIM_OS_CRASH_LINES];
+        int count = 0;
+        for (char *part = strtok(text, "|"); part && count < JIM_OS_CRASH_LINES; part = strtok(NULL, "|")) {
+            while (*part == ' ') {
+                part++;
+            }
+            for (char *last = part + strlen(part); last > part && last[-1] == ' ';) {
+                *--last = 0;
+            }
+            crash_lines[count++] = part;
+        }
+        jim_os_crash(crash_lines, count);
     } else if (!strcmp(command, "screenshot") && a) {
         char *mode = strtok(NULL, " \t");
         if (mode && strcmp(mode, "bezel")) {
