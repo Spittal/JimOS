@@ -4760,3 +4760,5 @@ exists:
 - the drive isn't linked into the OS image yet, so it takes no L1 today. Its
   1.3 KB of code needs room agreed with Platform when it is (L1 code holds
   45.0 of 48 KB: parallel.md, "Budgets").
+
+## E95: The instruction cache and code in SDRAM (in progress, platform lane)
