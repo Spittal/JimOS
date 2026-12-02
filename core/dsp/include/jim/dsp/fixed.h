@@ -50,6 +50,18 @@ typedef int32_t q31;
 #define JIM_DSP_BFIN_FAST_PATHS 0
 #endif
 
+/*
+ * For a module's own audio-path helpers (a voice's step, a band's loop):
+ * always inlined, whatever the compiler's size heuristics say, so the loop
+ * that calls them stays one loop with its values in registers. Not for code
+ * off the audio path: that is JIM_COLD (jim/module.h).
+ */
+#if defined(__GNUC__)
+#define JIM_INLINE static inline __attribute__((always_inline))
+#else
+#define JIM_INLINE static inline
+#endif
+
 /* ---- Portable definitions: the specification. ---- */
 
 /* a + b, saturated. */

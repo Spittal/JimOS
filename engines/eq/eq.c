@@ -42,8 +42,6 @@
 /* coefs.h (private, beside the generated tables) and the public header count the same bands and columns. */
 _Static_assert(EQ_BANDS == JIM_EQ_BANDS && EQ_COLUMNS == JIM_EQ_COLUMNS, "coefs.h and eq.h disagree");
 
-#define INLINE static inline __attribute__((always_inline))
-
 #define TICK 16u           /* frames between control updates */
 #define GLIDE_SHIFT 3      /* 1/8 of the way each tick: a time constant of 128 frames */
 #define FILTER_SHIFT 2     /* the filters' input: a quarter of full scale */
@@ -189,7 +187,7 @@ static const uint8_t band_terms[JIM_EQ_BANDS] = { TERMS_V1_V2, TERMS_V1, TERMS_A
 
 /* One band over a buffer of one channel, in place; ic1, ic2 its filter's state. `terms` is a constant at each call
  * (run_band below), so each loop is compiled with only its products. */
-INLINE void run_band_terms(const eq_coefs *c, q31 *ic1_p, q31 *ic2_p, q31 *buffer, uint32_t frames, int terms)
+JIM_INLINE void run_band_terms(const eq_coefs *c, q31 *ic1_p, q31 *ic2_p, q31 *buffer, uint32_t frames, int terms)
 {
     const q31 a1 = c->a1, a2 = c->a2, g_half = c->g_half, m0 = c->m0, m1 = c->m1, m2 = c->m2;
     const q31 high = Q31_MAX >> CORRECTION_SHIFT, low = -high - 1;
@@ -229,7 +227,7 @@ static void run_band(uint32_t band, const eq_coefs *c, q31 *ic1, q31 *ic2, q31 *
 }
 
 /* x + mix (y - x), the difference at half scale and added back twice, saturating. */
-INLINE q31 wet_dry(q31 x, q31 y, q31 mix)
+JIM_INLINE q31 wet_dry(q31 x, q31 y, q31 mix)
 {
     q31 half = q31_mul_q31((y >> 1) - (x >> 1), mix);
     return q31_add_sat(q31_add_sat(x, half), half);

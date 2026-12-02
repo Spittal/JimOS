@@ -350,7 +350,7 @@ static void seek(tape_state *s, unsigned t, uint32_t p)
     c->silent = 1;
 }
 
-static inline __attribute__((always_inline)) int32_t sample(tape_state *s, unsigned t, uint32_t p)
+JIM_INLINE int32_t sample(tape_state *s, unsigned t, uint32_t p)
 {
     const cursor *c = &s->cur[t];
     if (p - c->lo >= c->hi - c->lo) {
@@ -874,7 +874,7 @@ static void effective(const tape_state *s, int32_t *speed, q15 *rec, q15 *out)
 }
 
 /* Moves a head (pos, frac) by `velocity` (Q16). The new whole sample, clamped to the tape. */
-static inline __attribute__((always_inline)) uint32_t advance(uint32_t *pos, uint32_t *frac, int32_t velocity)
+JIM_INLINE uint32_t advance(uint32_t *pos, uint32_t *frac, int32_t velocity)
 {
     const int32_t acc = (int32_t)*frac + velocity;
     int32_t to = (int32_t)*pos + (acc >> 16);

@@ -147,10 +147,8 @@ static q31 exp2_q31_down(int32_t e)
 
 /* ---- the sound ---- */
 
-#define INLINE static inline __attribute__((always_inline))
-
 /* x times gain (1..8), saturated, then 1.5g - 0.5g^3; the cube in Q15, as the drive's (E94): it only shapes. */
-INLINE q31 soft_clip(q31 x, q31 gain_q28)
+JIM_INLINE q31 soft_clip(q31 x, q31 gain_q28)
 {
     q31 g = q31_mul_q31(x, gain_q28);
     const q31 high = Q31_MAX >> 3, low = -high - 1;
@@ -252,7 +250,7 @@ enum { HAS_NOISE = 1, HAS_SHAPE = 2, HAS_DRIVE = 4 };
  * (render_voice's switch), so each combination is its own loop with only its work; the voice's values are copied into
  * locals, which the compiler keeps in registers (through the pointer, every write to `mix` might change them).
  */
-INLINE void run_voice(voice *v, q31 *restrict mix, uint32_t run, int features)
+JIM_INLINE void run_voice(voice *v, q31 *restrict mix, uint32_t run, int features)
 {
     q31 env = v->env, ic1 = v->ic1, ic2 = v->ic2;
     jim_phase phase = v->phase;

@@ -110,17 +110,15 @@ static void handle_event(void *state, const jim_event *event)
     }
 }
 
-#define INLINE static inline __attribute__((always_inline))
-
 /* One step of a glide. Both values are 0..2^31 - 1, so their difference fits. Arithmetic shift: it settles within
  * 128 LSB below the target (a rising glide) or on it (a falling one). */
-INLINE q31 glide(q31 value, q31 target)
+JIM_INLINE q31 glide(q31 value, q31 target)
 {
     return value + ((target - value) >> SMOOTH_SHIFT);
 }
 
 /* Gain, then the soft clipper. */
-INLINE q31 shape(q31 x, q31 gain)
+JIM_INLINE q31 shape(q31 x, q31 gain)
 {
     q31 g = q31_mul_q31(x, gain);
     g = g > GAIN_HIGH ? GAIN_HIGH : g;
@@ -139,7 +137,7 @@ INLINE q31 shape(q31 x, q31 gain)
  * 1 only for steps the clipper can't make. Then the tone: the lowpass moves a fraction `tone` of the way to y, and
  * stays between its old value and y. Returns full scale, saturated.
  */
-INLINE q31 filter(filters *f, q31 s, q31 tone)
+JIM_INLINE q31 filter(filters *f, q31 s, q31 tone)
 {
     q31 x = s >> 1;
     q31 y = q31_add_sat(x - f->dc_in, f->dc_out - (f->dc_out >> DC_SHIFT));
@@ -150,7 +148,7 @@ INLINE q31 filter(filters *f, q31 s, q31 tone)
 }
 
 /* dry + mix (wet - dry), then the level. The difference is taken at half scale and added back twice, saturating. */
-INLINE q31 mix_level(q31 dry, q31 wet, q31 mix, q31 level)
+JIM_INLINE q31 mix_level(q31 dry, q31 wet, q31 mix, q31 level)
 {
     q31 half = q31_mul_q31((wet >> 1) - (dry >> 1), mix);
     return q31_mul_q31(q31_add_sat(q31_add_sat(dry, half), half), level);
@@ -161,7 +159,7 @@ typedef struct settings {
     q31 gain, tone, mix, level;
 } settings;
 
-INLINE settings glide_all(settings now, const drive_state *s)
+JIM_INLINE settings glide_all(settings now, const drive_state *s)
 {
     return (settings){ glide(now.gain, s->gain.target), glide(now.tone, s->tone.target),
                        glide(now.mix, s->mix.target), glide(now.level, s->level.target) };
