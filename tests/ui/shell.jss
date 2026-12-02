@@ -7,7 +7,7 @@ expect ui bar.mode == synth
 expect ui bar.crumbs == synth / sub   # breadcrumbs in the bottom bar (the owner, 2026-12-01: no top bar)
 expect ui encoder.enc1 == 43         # the synth slot's module (sub): its cutoff starts at 14000 of 32767 (M4.2)
 expect ui label.enc1 == cutoff       # its parameters named on the bars
-expect ui label.enc2 == reso
+expect ui label.enc2 == resonance
 expect ui label.enc4 == detune
 expect screen golden/shell-start.png
 expect visible                         # nothing under the bezel (the safe area)

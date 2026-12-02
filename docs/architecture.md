@@ -59,7 +59,7 @@ it was the engine ABI, `jim/engine.h`, until M4.1). Its key properties:
 - **Q31 stereo, 44.1 kHz, in and out.** process() reads its input (null when the
   slot has none; a synth ignores it) and overwrites its outputs; in place is allowed.
 - **Controls.** Eight parameters (0-3 the encoders, 4-7 shift + the encoders) and
-  eight taps (the encoders pressed, 4-7 with shift), each named (6 characters at most);
+  eight taps (the encoders pressed, 4-7 with shift), each named (12 characters at most);
   unnamed means unused.
 - **Help and screens.** Up to four help lines; the core draws a standard screen
   from the parameters (the shift layer's while shift is held) unless the module

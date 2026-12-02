@@ -21,7 +21,7 @@ what it declares, or does the module draw it?
     - its state's size and alignment (the host still owns all memory);
     - **its controls** (the owner, 2026-12-01: shift layers and taps are part of
       the contract):
-      - eight parameters, each with a name of at most 6 characters and an
+      - eight parameters, each with a name of at most 12 characters and an
         initial value: 0–3 the encoders turned, 4–7 the same with shift
         held;
       - eight taps, each with a name: 0–3 the encoders pressed, 4–7 with

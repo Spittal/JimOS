@@ -58,7 +58,7 @@ typedef struct jim_event {
 } jim_event;
 
 typedef struct jim_param_info {
-    const char *name; /* at most 6 characters (the screen's labels, scale 2); null: the control is unused */
+    const char *name; /* at most 12 characters (the screen's labels); null: the control is unused */
     q15 initial;
 } jim_param_info;
 
@@ -76,7 +76,7 @@ typedef struct jim_module {
     uint32_t state_size;       /* bytes the host must provide */
     uint32_t state_align;      /* power of two */
     jim_param_info params[JIM_PARAM_COUNT]; /* 0-3 the encoders, 4-7 shift + the encoders */
-    const char *taps[JIM_TAP_COUNT];        /* what pressing an encoder does (4-7: with shift), at most 6 characters;
+    const char *taps[JIM_TAP_COUNT];        /* what pressing an encoder does (4-7: with shift), at most 12 characters;
                                              * null: nothing (no event is sent) */
     const char *help[JIM_HELP_LINES]; /* what the controls do, shown while help is held; null: unused */
 

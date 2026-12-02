@@ -125,12 +125,12 @@ void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, 
 void jim_ui_param_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max,
                       const char *label)
 {
-    const int label_h = 2 * JIM_GLYPH_H + 6;
-    jim_text(c, x + (w - jim_text_width(2, label)) / 2, y, 2, label, JIM_UI_DIM);
+    const int label_h = JIM_GLYPH_H + 6;
+    jim_text(c, x + (w - jim_text_width(1, label)) / 2, y, 1, label, JIM_UI_DIM);
     char name[JIM_UI_NAME_MAX];
     jim_str_copy(name, JIM_UI_NAME_MAX, "label.");
     jim_str_append(name, JIM_UI_NAME_MAX, jim_encoder_name(encoder));
-    jim_ui_note(name, label, x + (w - jim_text_width(2, label)) / 2, y, jim_text_width(2, label), 2 * JIM_GLYPH_H);
+    jim_ui_note(name, label, x + (w - jim_text_width(1, label)) / 2, y, jim_text_width(1, label), JIM_GLYPH_H);
     jim_ui_encoder_bar(c, encoder, x, y + label_h, w, h - label_h, value, max);
 }
 

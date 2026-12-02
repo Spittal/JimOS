@@ -73,8 +73,8 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
 /* A vertical bar for an encoder's value (0..max) in the encoder's colour, with the value under it, centred in
  * the column x..x+w, from y to y+h. Records "encoder.<name>" (encoder.enc1 ... enc4) with the value. */
 void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max);
-/* The same with what the encoder controls named above the bar (M4.2: a module's parameter name, at most 6
- * characters), dim, scale 2; the bar starts below it. Also records "label.<enc>" with the name. */
+/* The same with what the encoder controls named above the bar (M4.2: a module's parameter name, at most 12
+ * characters), dim, scale 1; the bar starts below it. Also records "label.<enc>" with the name. */
 void jim_ui_param_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max,
                       const char *label);
 

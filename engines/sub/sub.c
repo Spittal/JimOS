@@ -399,7 +399,7 @@ const jim_module JIM_SUB_DESCRIPTOR = {
     .state_align = _Alignof(sub_state),
     .params = {
         { "cutoff", 14000 },
-        { "reso", 12000 }, /* at most 6 characters: the screen's scale-2 label (M4.2) */
+        { "resonance", 12000 },
         { "env", 16000 },
         { "detune", 9000 },
     },
