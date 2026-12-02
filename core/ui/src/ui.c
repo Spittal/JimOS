@@ -76,6 +76,15 @@ const jim_ui_item *jim_ui_find(const char *name)
     return 0;
 }
 
+/* A small arrow, 4 x 7 pixels, its tip at the right (`right`) or the left, at (x, y) its top-left. */
+static void arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colour)
+{
+    for (int i = 0; i < 4; i++) {
+        const int col = right ? x + i : x + 3 - i;
+        jim_fill(c, col, y + i, col + 1, y + 7 - i, colour);
+    }
+}
+
 #define ROW_H 15
 
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected)
@@ -98,10 +107,12 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
         }
         const int ty = y + (ROW_H - 2 - JIM_GLYPH_H) / 2;
         jim_text(c, x0 + 8, ty, 1, rows[i].name, i == selected ? JIM_UI_TEXT : JIM_UI_DIM);
+        const jim_rgb565 red = i == selected ? jim_ui_encoder_colour(JIM_ENCODER_4) : JIM_UI_DIM;
         if (rows[i].value && rows[i].value[0]) {
             const int w = jim_text_width(1, rows[i].value);
-            jim_text(c, x1 - 6 - w, ty, 1, rows[i].value,
-                     i == selected ? jim_ui_encoder_colour(JIM_ENCODER_4) : JIM_UI_DIM);
+            jim_text(c, x1 - 6 - w, ty, 1, rows[i].value, red);
+        } else {
+            arrow(c, x1 - 10, ty, 1, jim_ui_encoder_colour(JIM_ENCODER_4)); /* opens something: a red click, always red */
         }
         char name[JIM_UI_NAME_MAX];
         jim_str_copy(name, JIM_UI_NAME_MAX, "row.");
@@ -110,15 +121,21 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
         jim_ui_note(name, rows[i].name, x0, y, x1 - x0, ROW_H - 2);
         if (i == selected) {
             jim_ui_note("list.selected", rows[i].name, x0, y, x1 - x0, ROW_H - 2);
-            jim_ui_note("list.value", rows[i].value ? rows[i].value : "", x0, y, x1 - x0, ROW_H - 2);
+            jim_ui_note("list.value", rows[i].value && rows[i].value[0] ? rows[i].value : ">", x0, y, x1 - x0, ROW_H - 2);
         }
     }
 }
 
-void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging)
+void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back)
 {
     const jim_rect a = area_of(c);
     const int y = a.y1 - JIM_UI_BAR_H + 3;
+    int x = a.x0 + JIM_UI_MARGIN;
+    if (back) { /* a blue click goes back */
+        arrow(c, x, y, 0, jim_ui_encoder_colour(JIM_ENCODER_1));
+        jim_ui_note("bar.back", "blue", x, y, 4, JIM_GLYPH_H);
+        x += 8;
+    }
     jim_fill(c, a.x0, a.y1 - JIM_UI_BAR_H, a.x1, a.y1 - JIM_UI_BAR_H + 1, JIM_UI_LINE);
     char crumbs[JIM_UI_VALUE_MAX];
     jim_str_copy(crumbs, JIM_UI_VALUE_MAX, mode);
@@ -126,9 +143,9 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
         jim_str_append(crumbs, JIM_UI_VALUE_MAX, " / ");
         jim_str_append(crumbs, JIM_UI_VALUE_MAX, place);
     }
-    jim_text(c, a.x0 + JIM_UI_MARGIN, y, 1, crumbs, JIM_UI_DIM);
-    jim_ui_note("bar.mode", mode, a.x0 + JIM_UI_MARGIN, y, jim_text_width(1, mode), JIM_GLYPH_H);
-    jim_ui_note("bar.crumbs", crumbs, a.x0 + JIM_UI_MARGIN, y, jim_text_width(1, crumbs), JIM_GLYPH_H);
+    jim_text(c, x, y, 1, crumbs, JIM_UI_DIM);
+    jim_ui_note("bar.mode", mode, x, y, jim_text_width(1, mode), JIM_GLYPH_H);
+    jim_ui_note("bar.crumbs", crumbs, x, y, jim_text_width(1, crumbs), JIM_GLYPH_H);
     if (percent < 0) {
         return;
     }
@@ -137,9 +154,9 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
     text[n] = '%';
     text[n + 1] = charging == 1 ? '+' : 0;
     text[n + 2] = 0;
-    const int w = jim_text_width(1, text), x = a.x1 - JIM_UI_MARGIN - w;
-    jim_text(c, x, y, 1, text, JIM_UI_DIM);
-    jim_ui_note("bar.battery", text, x, y, w, JIM_GLYPH_H);
+    const int w = jim_text_width(1, text), bx = a.x1 - JIM_UI_MARGIN - w;
+    jim_text(c, bx, y, 1, text, JIM_UI_DIM);
+    jim_ui_note("bar.battery", text, bx, y, w, JIM_GLYPH_H);
 }
 
 void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max)

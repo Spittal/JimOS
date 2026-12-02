@@ -97,7 +97,7 @@ void jim_os_draw(const jim_canvas *c)
         static const char *const lines[] = { "below 3.0 v: charge me", "standing by in 10 s" };
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_help(c, "battery low", lines, 2);
-        jim_ui_bar(c, "battery", "", os.battery, os.charging);
+        jim_ui_bar(c, "battery", "", os.battery, os.charging, 0);
         return;
     }
     if (os.asleep) {
@@ -120,7 +120,7 @@ void jim_os_draw(const jim_canvas *c)
         };
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_list(c, rows, SETTINGS, os.setting);
-        jim_ui_bar(c, "settings", "page 1", os.battery, os.charging);
+        jim_ui_bar(c, "settings", "page 1", os.battery, os.charging, 1); /* a blue click goes back */
         return;
     }
     if (os.crash_lines) {
@@ -130,14 +130,14 @@ void jim_os_draw(const jim_canvas *c)
         }
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_help(c, "last run crashed", lines, os.crash_lines);
-        jim_ui_bar(c, "crashed", "any key: carry on", -1, -1);
+        jim_ui_bar(c, "crashed", "any key: carry on", -1, -1, 0);
         jim_ui_note("crash", os.crash[0], 0, 0, 0, 0);
         return;
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     const jim_module *module = os.mode == MODE_SYNTH ? jim_audio_module() : 0;
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
-    jim_ui_bar(c, mode_names[os.mode], module ? module->name : "", os.battery, os.charging);
+    jim_ui_bar(c, mode_names[os.mode], module ? module->name : "", os.battery, os.charging, 0);
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
     const int height = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - top;

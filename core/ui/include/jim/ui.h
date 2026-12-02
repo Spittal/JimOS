@@ -67,18 +67,20 @@ const jim_ui_item *jim_ui_find(const char *name); /* or 0 */
 
 /* A list (the settings page; the model for every list view, the owner, 2026-12-01): rows of a name and a value,
  * scrolled so `selected` shows, which is highlighted with a blue marker (blue scrolls) and its value in the red
- * (orange) encoder's colour (red edits). Draws inside the safe area above the bottom bar. Records "list.selected"
+ * (orange) encoder's colour (red edits). A row with no value opens something: a small red arrow pointing right where
+ * its value would be (a red click opens it). Draws inside the safe area above the bottom bar. Records "list.selected"
  * (its name), "list.value" (its value), "list.rows" (the count) and "row.N" (each shown row's name). */
 typedef struct jim_ui_row {
     const char *name;
-    const char *value; /* null or "": none (a row that opens something) */
+    const char *value; /* null or "": a row that opens something (drawn as a red arrow; "list.value" records ">") */
 } jim_ui_row;
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected);
 
 /* The bottom bar, along the bottom of the safe area, small and dim: breadcrumbs on the left ("synth / sub") and the
- * battery's percent on the right ("94%", "+" while charging; nothing when `percent` is negative). Records
- * "bar.mode" (the first crumb), "bar.crumbs" (all of them) and "bar.battery". */
-void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging);
+ * battery's percent on the right ("94%", "+" while charging; nothing when `percent` is negative). With `back`, a small
+ * blue arrow pointing left before the crumbs: a blue click goes back (the owner, 2026-12-01). Records "bar.mode" (the
+ * first crumb), "bar.crumbs" (all of them), "bar.back" and "bar.battery". */
+void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back);
 
 /* A vertical bar for an encoder's value (0..max) in the encoder's colour, with the value under it, centred in
  * the column x..x+w, from y to y+h. Records "encoder.<name>" (encoder.enc1 ... enc4) with the value. */

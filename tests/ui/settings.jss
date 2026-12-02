@@ -5,6 +5,7 @@ down shift
 press help
 up shift
 expect ui bar.mode == settings
+expect ui bar.back == blue           # a blue click goes back: the blue arrow
 expect ui list.rows == 3
 expect ui list.selected == screen timeout
 expect ui list.value == 30 s
@@ -17,12 +18,14 @@ expect ui list.selected == force simple synth view
 expect ui list.value == off
 turn enc1 5                     # clamps at the last row
 expect ui list.selected == safe area finder
+expect ui list.value == >             # it opens something: the red arrow
 turn enc1 -1
 press enc4                      # red click on a setting: the next page; none yet, still here
 expect ui list.rows == 3
 press enc1                      # blue click: back
 expect no ui list.rows
 expect ui bar.mode == synth
+expect no ui bar.back
 
 wait 9s                          # the timeout is 10 s now
 expect no ui screensaver
