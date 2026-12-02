@@ -51,6 +51,16 @@ void jim_os_set_engine(const jim_module *e, void *s, uint32_t size)
     ready = 1;
 }
 
+const jim_module *jim_audio_module(void)
+{
+    return ready ? engine : 0;
+}
+
+const void *jim_audio_state(void)
+{
+    return ready ? state : 0;
+}
+
 int jim_audio_send(const jim_event *event)
 {
     const uint32_t h = head;

@@ -104,11 +104,31 @@ void jim_os_draw(const jim_canvas *c)
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + JIM_UI_HEADER_H + 10;
     const int height = a.y1 - JIM_UI_STATUS_H - 4 - top;
-    for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
-        jim_ui_encoder_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.values[os.mode][e], VALUE_MAX);
+    const jim_module *module = os.mode == MODE_SYNTH ? jim_audio_module() : 0;
+    if (module && module->draw) {
+        module->draw(jim_audio_state(), c); /* M4.2: the module's own screen (ADR 0007) */
+    } else {
+        for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
+            if (module) { /* M4.2: the core's standard screen, from the module's parameters */
+                jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top - 8, cell, height + 8, os.values[os.mode][e],
+                                 VALUE_MAX, module->params[e].name ? module->params[e].name : "");
+            } else {
+                jim_ui_encoder_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.values[os.mode][e],
+                                   VALUE_MAX);
+            }
+        }
     }
     jim_ui_status(c, os.status);
-    if (os.help) {
+    if (os.help && module) { /* M4.2: the module's own help lines */
+        const char *lines[JIM_HELP_LINES];
+        int n = 0;
+        for (unsigned i = 0; i < JIM_HELP_LINES; i++) {
+            if (module->help[i]) {
+                lines[n++] = module->help[i];
+            }
+        }
+        jim_ui_help(c, module->name, lines, n);
+    } else if (os.help) {
         static const char *const lines[] = {
             "synth drum tape mixer: mode",
             "encoders: values of this mode",
@@ -150,6 +170,12 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     for (int m = 0; m < MODE_COUNT; m++) {
         for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
             os.values[m][e] = VALUE_MAX / 2;
+        }
+    }
+    const jim_module *module = jim_audio_module();
+    if (module) { /* M4.2: the synth's encoders start where the module's parameters do */
+        for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
+            os.values[MODE_SYNTH][e] = (module->params[e].initial * VALUE_MAX + Q15_MAX / 2) / Q15_MAX;
         }
     }
     os.octave = 0;

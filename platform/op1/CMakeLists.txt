@@ -1,7 +1,7 @@
 # JimOS images for the OP-1's processor. EMULATOR ONLY until the emulator gate
 # exists (SAFETY.md S5): no tool in this repository writes an image to a device.
 # panel.c and twi.c are the guarded drivers of SAFETY.md S8 and S4.
-add_library(jim_platform_op1 OBJECT src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c src/ramrun.c panel.c twi.c)
+add_library(jim_platform_op1 OBJECT src/mem.c src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c src/ramrun.c panel.c twi.c)
 target_include_directories(jim_platform_op1 PUBLIC include)
 
 add_library(jim_op1_screen OBJECT src/screen_text.c)
@@ -48,7 +48,7 @@ target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
 
 # jimos-os-pinwatch (E73): jimos-os that turns on the GPIO inputs' buffers and logs their levels, to find the power
 # switch (SAFETY.md S8, the owner's approval, 2026-12-01). Gated with --diagnostic-inputs: run from RAM, never released.
-add_library(jim_platform_op1_pinwatch OBJECT src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c
+add_library(jim_platform_op1_pinwatch OBJECT src/mem.c src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c
             src/ramrun.c panel.c twi.c)
 target_include_directories(jim_platform_op1_pinwatch PUBLIC include)
 target_compile_definitions(jim_platform_op1_pinwatch PRIVATE JIM_DIAG_INPUTS=1)
@@ -85,3 +85,13 @@ target_compile_definitions(jimos-diag-usb PRIVATE JIM_DIAG_USB=1)
 # jimos-diag-ruler (E31): the same, drawing a ruler over the whole video frame: which part does the panel show?
 jim_op1_image(jimos-diag-ruler SOURCES src/diag_panel.c)
 target_compile_definitions(jimos-diag-ruler PRIVATE JIM_DIAG_USB=1 JIM_DIAG_RULER=1)
+
+# L1 instruction memory is full (M4.2: 47.3 of 48 KB at -O3). The code off the audio and drawing paths is compiled
+# for size: start-up (clocks, the panel's script, the codec's set-up), USB, the I2C driver and what it polls every
+# few ms, the crash handler and the log. audio_op1.c (the audio interrupt), hal_op1.c (drawing in tiles) and
+# op1_display.c (the video) keep -O3.
+set_source_files_properties(
+    src/clocks.c src/usb.c src/restart.c src/codec.c src/ramrun.c panel.c twi.c
+    src/os_main.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c
+    src/leds.c src/crash.c src/screen_text.c src/mem.c
+    PROPERTIES COMPILE_OPTIONS -Os)

@@ -25,7 +25,7 @@ enable_testing()
 # Layers, lowest first. Each may depend only on layers above it in this list;
 # tools/check_layers.py enforces the same rule on #include lines.
 add_subdirectory(core/dsp)        # fixed-point DSP, no dependencies
-add_subdirectory(core/engine)     # the engine ABI (header only)
+add_subdirectory(core/engine)     # the module ABI (header only, ADR 0007)
 add_subdirectory(core/runtime)    # drives engines through event timelines
 add_subdirectory(scenarios)       # shared test and benchmark inputs
 add_subdirectory(engines/sine)    # instruments

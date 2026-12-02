@@ -75,6 +75,10 @@ void jim_ui_header_battery(const jim_canvas *c, int percent, int charging);
 /* A vertical bar for an encoder's value (0..max) in the encoder's colour, with the value under it, centred in
  * the column x..x+w, from y to y+h. Records "encoder.<name>" (encoder.enc1 ... enc4) with the value. */
 void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max);
+/* The same with what the encoder controls named above the bar (M4.2: a module's parameter name), dim, scale 1; the
+ * bar starts below it. Also records "label.<enc>" with the name. */
+void jim_ui_param_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max,
+                      const char *label);
 
 /* The status line along the bottom of the safe area. Records "status". */
 void jim_ui_status(const jim_canvas *c, const char *text);
