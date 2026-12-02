@@ -19,7 +19,7 @@ sketched below where they differ.
 | 4.6 | **Hot reload and isolation**: swap at a block boundary keeping state; a module that faults or overruns is unloaded and named, the OS keeps running (E69's crash handler, per module) | a push while playing; a deliberately faulting module |
 | 4.7 | *The drum voice (2026-12-02, E98): the drumsynth, `engines/drumsynth`, 24 keys of eight controls (SIM's layout), and the core's drum slot; in the simulator, not yet the unit.* *The tape first (the owner, 2026-12-01): the original OP-1's tape, every feature in its guide, to find the platform's limits; [tape.md](tape.md).* **The rest of the first modules**: drum voice, input (mic: meter, gain, monitoring), tape in RAM, recorder, sequencer, LFO and modulation routing (with the core's tempo service and MIDI clock), PO sync | each with its session and unit check |
 | 4.8 | **The developer kit**: `jimos new`, `jimos dev`, `jimos check`, the getting-started guide | a new module from nothing to sound on the unit in under fifteen minutes |
-| 4.9 | *Started (2026-12-01): shift + help opens a settings list (blue scrolls, red edits, a blue click goes back, a red click the next page): screen timeout (30 s), force simple synth view, and the safe-area finder (a red click on its row).* **Settings pages** (shift + help) | the page list in the simulator |
+| 4.9 | *Started (2026-12-01): shift + help opens a settings list (blue scrolls, orange edits, a blue click goes back, a orange click the next page): screen timeout (30 s), force simple synth view, and the safe-area finder (a orange click on its row).* **Settings pages** (shift + help) | the page list in the simulator |
 
 ## Goal
 

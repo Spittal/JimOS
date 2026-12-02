@@ -1,7 +1,8 @@
 # The effects list (the owner's design, E100; ADR 0008): in synth, drum and master modes T1 is the source and T3 the
 # effect last shown (or the first, or "no effect"). Shift + T3 is the effects list: the chain in order, then "add new
-# effect". Blue scrolls (shift: moves the effect), white and green turn the row's listed controls (ABI 4), red click
-# opens the effect or adds one, shift + red click deletes after a pop-up. Run: jimos test. Goldens: golden/effects-*.png.
+# effect". Blue scrolls (shift: moves the effect); green, white and orange turn the row's listed controls, shown as bars
+# in their colours (ABI 4); orange click opens the effect or adds one; shift + orange click deletes after a pop-up; help
+# explains the row. Run: jimos test. Goldens: golden/effects-*.png.
 
 # Synth: no effects yet
 press t3
@@ -16,11 +17,16 @@ up shift
 expect ui bar.crumbs == synth / effects
 expect ui list.rows == 1
 expect ui row.0 == add new effect
-press enc4                                  # red click: the effects to add
+down help
+expect ui help == effects / add new effect # help explains the row, in icons, left to right by encoder
+expect ui hint.0 == blue turn: scroll list
+expect ui hint.1 == orange click: choose an effect to add
+up help
+press enc4                                  # orange click: the effects to add
 expect ui bar.crumbs == synth / add effect
 expect ui row.0 == drive
 expect ui row.1 == eq
-press enc4                                  # red click: add the drive, straight to its page
+press enc4                                  # orange click: add the drive, straight to its page
 expect ui bar.crumbs == synth / 1/1 drive
 expect log added drive
 expect ui label.enc1 == drive
@@ -57,17 +63,31 @@ expect ui bar.crumbs == synth / sub
 press t3
 expect ui bar.crumbs == synth / 2/2 eq
 
-# The list's rows show each effect's listed control; white turns it
+# The list's rows show each effect's listed control as a bar; the drive and the EQ list their mix on orange
 down shift
 press t3
 up shift
 expect ui list.selected == eq
-turn enc3 -30                               # white: the EQ's dry/wet
+expect ui list.orange == 100
+turn enc4 -30                               # orange: the EQ's dry/wet
+expect ui list.orange == 70
+turn enc3 5                                 # white: the EQ lists nothing there
+expect ui list.orange == 70
 turn enc1 -1
 expect ui list.selected == drive
-turn enc3 -50                               # the drive's mix
+turn enc4 -50                               # the drive's mix
+expect ui list.orange == 50
+down help
+expect ui help == effects / drive           # the row: blue, then the bars' encoders, then orange's clicks
+expect ui hint.0 == blue turn: scroll list
+expect ui hint.1 == shift+blue turn: move it
+expect ui hint.2 == orange turn: mix
+expect ui hint.3 == orange click: open it
+expect ui hint.4 == shift+orange click: delete it
+expect screen golden/effects-row-help.png
+up help
 expect screen golden/effects-list.png
-press enc4                                  # red click: open the drive
+press enc4                                  # orange click: open the drive
 expect ui bar.crumbs == synth / 1/2 drive
 expect ui encoder.enc3 == 50                # its mix, as turned on the list
 expect ui encoder.enc1 == 50                # its drive, as left
@@ -86,13 +106,14 @@ turn enc1 1                                 # not the "add" row: nothing moves
 up shift
 expect ui row.1 == drive
 
-# Shift + red click: the pop-up; any other key keeps it, red click deletes
+# Shift + orange click: the pop-up; any other key keeps it, orange click deletes
 turn enc1 -2
 expect ui list.selected == eq
 down shift
 press enc4
 up shift
 expect ui confirm == delete eq?
+expect ui hint.0 == orange click: delete
 expect screen golden/effects-confirm.png
 press enc1                                  # blue click: keep it
 expect no ui confirm
@@ -100,7 +121,7 @@ expect ui list.rows == 3
 down shift
 press enc4
 up shift
-press enc4                                  # red click: delete
+press enc4                                  # orange click: delete
 expect ui list.rows == 2
 expect ui row.0 == drive
 down c4

@@ -98,17 +98,22 @@ replaces stage 1's first version, which stepped through effects with T3).
 - **T1** shows the source. **T3** shows the effect last shown, or the first.
   With none, the page says "no effect, shift + T3 to add".
 - **Shift + T3** opens the **effects list**: a row per effect in the chain's
-  order, each showing its listed controls (ABI 4, `listed`), then "add new
-  effect".
+  order, then "add new effect". Each effect's row has a small bar for each
+  control it lists (ABI 4, `listed`), in the colour of the encoder that turns
+  it, and the arrow: a orange click opens it.
   - **Blue** scrolls the rows. **Shift + blue** moves the highlighted effect
     earlier or later; never the "add" row.
-  - **White and green** turn the highlighted effect's listed controls:
-    `listed[0]` and `listed[1]`, nearly always its dry/wet first.
-  - **A red click** on an effect opens its page. On "add new effect" it
-    opens the effects to add, where blue scrolls, a red click adds the effect
+  - **Green, white and orange** turn the highlighted effect's listed
+    controls. The drive and the EQ list only their mix, on orange.
+  - **A orange click** on an effect opens its page. On "add new effect" it
+    opens the effects to add, where blue scrolls, a orange click adds the effect
     at the end and opens its page, and a blue click goes back.
-  - **Shift + red click** asks to delete the effect, in a pop-up like the
-    crash page: a red click deletes, any other key keeps it.
+  - **Help, held,** explains the row the cursor is on, titled with where it
+    is ("effects / drive"), in icons, left to right by encoder: blue turn
+    scrolls the list, shift + blue turn moves it, each listed control, the
+    orange click opens it, shift + orange click deletes it.
+  - **Shift + orange click** asks to delete the effect, in a pop-up like the
+    crash page: a orange click deletes, any other key keeps it.
 - **Lift does nothing here:** the list is the one way to delete.
 - **The master mode** works the same way, without a source.
 

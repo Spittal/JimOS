@@ -5314,9 +5314,9 @@ The audio interrupt's own figure: 270–301 mean, 327 worst; late 0, `ppi`
   shift + T3 to add".
 - An effects list, open with shift + T3:
   - blue scrolls, shift + blue reorders;
-  - a red click adds, through a list of the available effects, then opens
+  - a orange click adds, through a list of the available effects, then opens
     the new effect's page;
-  - shift + red click deletes after a pop-up;
+  - shift + orange click deletes after a pop-up;
   - white turns the highlighted effect's dry/wet.
 - The list's controls are the module's to declare, not a host dry/wet. "99%
   of the time it should be a dry wet", and green can take a second control.
@@ -5336,18 +5336,66 @@ The audio interrupt's own figure: 270–301 mean, 327 worst; late 0, `ppi`
 - **`effects.jss`,** rewritten for the new flow:
   - "no effect";
   - the list with only "add new effect";
-  - adding by red clicks, straight to the effect's page;
+  - adding by orange clicks, straight to the effect's page;
   - the list opening on the effect shown;
   - a blue click back out of the effects to add;
   - T3 and T1;
   - white turning listed controls, seen on the effect's page;
   - shift + blue moving the drive, but never past "add";
-  - the pop-up kept by a blue click and confirmed by a red one;
+  - the pop-up kept by a blue click and confirmed by an orange one;
   - drum and master.
 
   Goldens looked at: `effects-none`, `effects-list`, `effects-confirm`.
 - `check.sh --device` passes.
 
 **On the unit (RAM run).** The same flow with the keys over USB: the drive
-and the EQ added with red clicks, the list reopened, and white turning the
+and the EQ added with orange clicks, the list reopened, and white turning the
 EQ's dry/wet to 70, shown in its row.
+
+**Follow-up (2026-12-02, the owner).**
+- **An arrow on every effect row,** since a orange click opens it.
+- **Listed controls on every encoder but blue:** green, white and orange
+  (`listed[3]`, ABI 4 amended before any release). Each is drawn as a small
+  bar in its encoder's colour, filled to its value, left of the arrow. The
+  list widget gained the bars (`jim_ui_row.bars`); the selected row's values
+  are recorded as `list.green`, `list.white` and `list.orange`.
+- **The drive and the EQ list only their mix, on orange.**
+- **Help, held, explains the row the cursor is on:** each bar's control and
+  the encoder that turns it, a orange click opening it, shift + blue moving it,
+  shift + orange click deleting it. On "add new effect" and among the effects to
+  add, help says how adding works.
+
+`effects.jss` checks the orange bar turning, the white encoder doing nothing
+on an effect that lists nothing there, and both kinds of row help. Goldens
+looked at: `effects-list`, `effects-row-help`.
+
+**Seen on the unit: the picture shifted** after a RAM run sent while the
+owner was playing. That's the video underrun of E40 and E63: the loader's
+copies and the audio load together starved the panel's DMA, and the shift
+lasts until a restart. A lead for the RAM-run loader: quiet the audio before
+copying. Not yet done.
+
+**Follow-up (2026-12-02, the owner): icons, orange, left to right.**
+- **Orange, not red.** The fourth encoder is orange everywhere. Every "red
+  click", "red edits" and "red arrow" about it, in code, tests and docs, now
+  says orange. The real reds stay (the diagnostic colour bars, the panel's
+  red tint in E26–E28, and the test that "red" isn't an encoder name).
+- **Help in icons** (`jim_ui_hints`, `jim_ui_icon`, `jim_ui_icon_shift` in
+  the UI kit):
+  - a turn is the encoder's disc with two arrows going round it;
+  - a click is the disc with eight rays;
+  - shift is an up arrow;
+  - lines are in columns (shift, icon, text), recorded as `hint.N` ("shift+
+    orange click: delete it").
+- **Animated** (`jim_ui_set_time`): the arrows go round (a turn in about a second) and
+  the rays burst out two steps, then pause (every 512 ms; powers of two only, since a division needs a helper the UI kit doesn't link on Blackfin), kept within their
+  line. The shell redraws while help's icons or the delete pop-up show; the
+  frame clock caps that at 30 a second.
+- **Left to right:** help on the effects list is titled with the cursor's
+  place ("effects / drive"). Its lines go blue turn (scroll list), shift +
+  blue turn (move it), each listed control (orange turn: mix), orange click
+  (open it), shift + orange click (delete it). On "add new effect", among the
+  effects to add, and in the delete pop-up, the same order.
+
+Frames 90 ms apart were looked at, enlarged: the arcs turn, the rays burst
+and pause.

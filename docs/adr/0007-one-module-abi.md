@@ -101,11 +101,16 @@ the module decides what the list shows. "99% of the time it should be a dry
 wet", but a module may show any parameter, or none, and the green encoder is
 free for a second.
 
-**Decision.** `jim_module` gains `uint8_t listed[2]`:
-- `listed[0]` is turned by the white encoder on the list; `listed[1]` by the
-  green.
-- Each is a parameter's number + 1, or 0 for none, so a descriptor that
-  doesn't set them lists nothing.
-- The row shows each listed parameter's name and value.
+**Decision** (revised the same day by the owner, before any release:
+listed controls on every encoder but blue, shown as bars). `jim_module`
+gains `uint8_t listed[3]`:
+- one entry per encoder other than blue, which scrolls the list: `[0]`
+  green, `[1]` white, `[2]` orange;
+- each is a parameter's number + 1, or 0 for none, so a descriptor that sets
+  nothing lists nothing;
+- the list draws each as a small bar in its encoder's colour, filled to its
+  value, and that encoder turns it;
+- help on the row names each bar and the encoder that turns it.
 
-`JIM_MODULE_ABI_VERSION` is 4. The drive and the EQ list their mix.
+`JIM_MODULE_ABI_VERSION` is 4. The drive and the EQ list only their mix, on
+orange (the owner).

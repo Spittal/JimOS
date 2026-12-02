@@ -1,5 +1,4 @@
-# The settings page (the owner, 2026-12-01): shift + help opens it; a list, blue (enc1) scrolls, red (enc4, the
-# orange encoder) edits; a blue click goes back, a red click is the next page (none yet).
+# The settings page (the owner, 2026-12-01): shift + help opens it; a list, blue (enc1) scrolls, orange (enc4) edits; a blue click goes back, a orange click is the next page (none yet).
 
 down shift
 press help
@@ -18,9 +17,9 @@ expect ui list.selected == force simple synth view
 expect ui list.value == off
 turn enc1 5                     # clamps at the last row
 expect ui list.selected == safe area finder
-expect ui list.value == >             # it opens something: the red arrow
+expect ui list.value == >             # it opens something: the orange arrow
 turn enc1 -1
-press enc4                      # red click on a setting: the next page; none yet, still here
+press enc4                      # orange click on a setting: the next page; none yet, still here
 expect ui list.rows == 3
 press enc1                      # blue click: back
 expect no ui list.rows

@@ -69,16 +69,20 @@ const jim_ui_item *jim_ui_find(const char *name); /* or 0 */
 /* Widgets. */
 
 /* A list (the settings page; the model for every list view, the owner, 2026-12-01): rows of a name and a value,
- * scrolled so `selected` shows, which is highlighted with a blue marker (blue scrolls) and its value in the red
- * (orange) encoder's colour (red edits). A row with no value opens something: a small red arrow pointing right where
- * its value would be (a red click opens it). Draws inside the safe area above the bottom bar. Records "list.selected"
+ * scrolled so `selected` shows, which is highlighted with a blue marker (blue scrolls) and its value in the orange
+ * encoder's colour (orange edits). A row with no value opens something: a small orange arrow pointing right where
+ * its value would be (a orange click opens it). Draws inside the safe area above the bottom bar. Records "list.selected"
  * (its name), "list.value" (its value), "list.rows" (the count) and "row.N" (each shown row's name). */
 typedef struct jim_ui_row {
     const char *name;
-    const char *value; /* null or "": a row that opens something (drawn as a red arrow; "list.value" records ">") */
+    const char *value; /* null or "": a row that opens something (drawn as an orange arrow; "list.value" records ">") */
+    /* E100: small bars, one per encoder that turns something on this row: green, white, orange (the encoder's colour,
+     * filled to the value), left of the value or the arrow. Each 1 + the value (0..100), or 0 for no bar. The
+     * selected row's are recorded as "list.green", "list.white", "list.orange". */
+    uint8_t bars[3];
 } jim_ui_row;
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected);
-/* A small arrow, 4 x 7 pixels, (x, y) its top left: pointing right (`right`: a red click opens) or left (a blue click
+/* A small arrow, 4 x 7 pixels, (x, y) its top left: pointing right (`right`: a orange click opens) or left (a blue click
  * goes back), in `colour`. */
 void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colour);
 
@@ -102,5 +106,23 @@ void jim_ui_param_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, in
 /* The help overlay: a title and up to 8 lines, over the body (between the header and the status line). Records
  * "help" with the title. */
 void jim_ui_help(const jim_canvas *c, const char *title, const char *const *lines, int count);
+
+/* E100: help drawn with icons rather than words for the controls (the owner, 2026-12-02). An encoder's icon is a small
+ * disc in its colour, 13 x 13 pixels centred on (cx, cy): turned, two arrows run round it; pressed (a click), rays come
+ * off it, like a sun. Shift is an up arrow. */
+void jim_ui_icon(const jim_canvas *c, int cx, int cy, jim_encoder encoder, int press);
+/* The icons move a little (the owner): a turn's arrows go round, a click's rays burst. The shell sets the time (ms)
+ * before each frame, the same for every part of it, and redraws while icons are shown. */
+void jim_ui_set_time(uint32_t ms);
+void jim_ui_icon_shift(const jim_canvas *c, int cx, int cy);
+typedef struct jim_ui_hint {
+    uint8_t shift;    /* 1: with shift held (its arrow first) */
+    int8_t encoder;   /* a jim_encoder, or -1 for a line of text only */
+    uint8_t press;    /* 1: a click; 0: a turn */
+    const char *text; /* what it does: a word or two */
+} jim_ui_hint;
+/* A help pop-up as jim_ui_help, each line the control's icons then its text. Records "help" (the title) and "hint.N",
+ * for example "shift+orange click: delete" ("turn" for a turn; the text alone for a text-only line). */
+void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int count);
 
 #endif

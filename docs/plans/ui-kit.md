@@ -81,6 +81,18 @@ the bezel, and `screenshot ... bezel` shows what the user would miss.
 ## Conventions to write down (docs/design/ui-guidelines.md, with the kit)
 
 - Encoder colours mean position, never anything else: blue first, orange last.
+  The four are **blue, green, white and orange**; the fourth is never called
+  red, in code, docs or on screen (the owner, 2026-12-02).
+- **Help shows controls as icons, not words** (the owner, 2026-12-02, E100;
+  `jim_ui_hints`):
+  - each line is shift's up arrow (when held), the encoder's icon, then a
+    word or two;
+  - a turn is a disc in the encoder's colour with arrows going round it; a
+    click is the disc with rays bursting off it;
+  - both move a little while shown.
+- **Help runs left to right:** lines go in encoder order (blue, green, white,
+  orange), each encoder's turn before its click. The title says where the
+  cursor is ("effects / drive").
 - Values show units, and the same quantity is formatted the same everywhere.
 - What each key does across modules: shift as the modifier, holding help,
   the T1–T4 pages.
