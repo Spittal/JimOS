@@ -4541,3 +4541,15 @@ head as in the simulator.
 - **The record level defaults to unity:** what is heard is recorded.
 - **The Blackfin simulator suite passes** with `test_tape`. On the unit
   (RAM run) recording and playback run with late 0 and `ppi` 0800.
+
+**Second follow-up (2026-12-02): a weighted scrub.** The owner, from the
+unit: the scrub should be "more dramatic and weighted", a fast spin moving
+about 3 s and ramping down with inertia. Before, a detent added 0.09 of normal
+speed and the push lost 1/16 a call (gone in tens of milliseconds, a step that
+depended on the block size). Now each detent adds about 0.27 (up to 12 times
+normal), and the push slows by drag (a time constant of 2^16 frames, about
+1.4 s) plus a constant friction, both per frame moved. A model of the sums
+picked the numbers: 20 detents in 160 ms carry the tape about 3.1 s and stop
+in about 1.5 s; six slow detents about 0.3 s; one detent about 16 ms.
+`test_scrub_flywheel` checks a fast spin travels 2.5–3.6 s, slows each
+stretch, and comes to rest.

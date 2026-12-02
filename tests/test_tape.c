@@ -191,6 +191,30 @@ static void test_overdub_adds(void)
     CHECK(plays_back(1100, doubled));
 }
 
+/* Blue is a weighted flywheel: a fast spin (20 detents in 160 ms) carries a stopped tape about 3 s, slowing as it
+ * goes, and it comes to rest by itself. */
+static void test_scrub_flywheel(void)
+{
+    start();
+    for (int i = 0; i < 20; i++) {
+        send(JIM_EVENT_TURN, 0, 0, 0, 1);
+        run(JIM_SAMPLE_RATE / 125u, 0); /* 8 ms */
+    }
+    run(JIM_SAMPLE_RATE / 2u, 0);
+    const char *t = note("tape.time"); /* m:ss.t: tenths below */
+    const int early = ((t[2] - '0') * 10 + (t[3] - '0')) * 10 + (t[5] - '0');
+    run(JIM_SAMPLE_RATE / 2u, 0);
+    t = note("tape.time");
+    const int mid = ((t[2] - '0') * 10 + (t[3] - '0')) * 10 + (t[5] - '0');
+    run(JIM_SAMPLE_RATE * 3u, 0);
+    t = note("tape.time");
+    const int rest = ((t[2] - '0') * 10 + (t[3] - '0')) * 10 + (t[5] - '0');
+    run(JIM_SAMPLE_RATE / 2u, 0);
+    CHECK(note_is("tape.time", t)); /* at rest */
+    CHECK(rest >= 25 && rest <= 36); /* about 3 s */
+    CHECK(mid - early < early && rest - mid < mid - early); /* it slows: each stretch moves less than the last */
+}
+
 /* Rec arm: the tape moved by hand, forwards, then back past where it started. */
 static void test_rec_arm_by_hand(void)
 {
@@ -201,10 +225,10 @@ static void test_rec_arm_by_hand(void)
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 1, 0); /* shift + record: armed */
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 1, 0);
     CHECK(note_is("tape.transport", "arm"));
-    send(JIM_EVENT_TURN, 0, 0, 0, 30);
-    run(13230, 1);
-    send(JIM_EVENT_TURN, 0, 0, 0, -60);
+    send(JIM_EVENT_TURN, 0, 0, 0, 3); /* a flick forwards: the flywheel carries the tape on */
     run(44100, 1);
+    send(JIM_EVENT_TURN, 0, 0, 0, -6); /* and back */
+    run(88200, 1);
     press(JIM_MKEY_STOP, 0);
     CHECK(note_is("tape.takes", "1"));
     CHECK(note("tape.take")[0] != 'n'); /* the head is on what it recorded last */
@@ -320,5 +344,6 @@ int main(void)
     RUN(test_region_lift);
     RUN(test_lift_all_tracks);
     RUN(test_stopped_is_silent);
+    RUN(test_scrub_flywheel);
     return test_summary();
 }

@@ -14,6 +14,10 @@ TE's code, art or sounds (ADR 0005).
   recording**: it is written at wherever the moving tape is, so played back at normal speed it comes out faster or
   slower. So the tape has one velocity, which playback, recording and the scrub all follow: playback reads at
   fractional positions, recording writes at them.
+  Later (2026-12-02): "more dramatic and weighted, a fast encoder spin will move like 3 seconds, but will ramp
+  downwards with inertia". So blue is a heavy flywheel: each detent kicks it by about a quarter of normal speed
+  (up to 12 times normal), and drag plus a constant friction slow it, so a fast spin carries the tape about 3 s
+  and comes to rest over about 1.5 s; one detent nudges it a few hundredths of a second.
 - **Shift + blue:** slides the selected take along the tape, stopping where it would touch another take.
 - **Green:** the loop's end. **Shift + green:** the loop's start.
 - **White:** tape speed (varispeed), even while recording. **Shift + white:** speed in fixed steps.

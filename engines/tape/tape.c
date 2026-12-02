@@ -35,9 +35,14 @@
 #define TAPE_LEN (6u * 60u * RATE) /* six minutes of tape, as the OP-1's; recording is limited by the pool */
 #define BAR (4u * 60u * RATE / JIM_TAPE_BPM) /* a 4/4 bar: the tempo service is a constant for now (tape.md) */
 #define STEP (BAR / 16u)      /* a 16th: green moves a loop point a step a detent */
-#define PUSH_PER_DETENT 6000  /* Q16 a frame added per blue detent (a nudge of about 9% while playing) */
-#define PUSH_MAX (8 * UNITY)
-#define FRICTION_SHIFT 4      /* each call the push loses 1/16: gone in about 150 ms */
+/* Blue is a weighted flywheel (the owner, 2026-12-02: "more dramatic and weighted"). Each detent kicks it by
+ * PUSH_PER_DETENT; it slows by drag (push / 2^DRAG_SHIFT a frame, a time constant of about 1.4 s) plus a constant
+ * friction (FRICTION a frame), so a fast spin (20 detents in 160 ms) carries the tape about 3 s and ramps down over
+ * about 1.5 s, while one detent nudges it about 16 ms. Tuned by a model of these sums. */
+#define PUSH_PER_DETENT 18000 /* Q16 a frame added per blue detent (about 0.27 of normal speed) */
+#define PUSH_MAX (12 * UNITY)
+#define DRAG_SHIFT 16
+#define FRICTION 3            /* Q16 a frame, a frame */
 #define WIND (8 * UNITY)      /* rewind and fast forward: eight times */
 #define FILL_MAX 16           /* whole samples written per frame at most (a fast tape) */
 #define SLIDE_STEP (STEP / 4u) /* shift + blue: a take moves a 64th a detent */
@@ -997,9 +1002,10 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
     if (!rec) {
         rec_commit(s);
     }
-    s->push -= s->push >> FRICTION_SHIFT; /* friction, once a block */
-    if (s->push > -64 && s->push < 64) {
-        s->push = 0;
+    if (s->push != 0) { /* the flywheel slows: drag and friction, for the frames this call moved */
+        const int32_t a = s->push < 0 ? -s->push : s->push;
+        const int32_t slow = (int32_t)(((uint32_t)a * frames) >> DRAG_SHIFT) + FRICTION * (int32_t)frames;
+        s->push = a <= slow ? 0 : s->push < 0 ? s->push + slow : s->push - slow;
     }
 }
 

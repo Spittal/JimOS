@@ -54,8 +54,8 @@ expect ui tape.time == 0:02.0
 down stop
 press left
 up stop
-turn enc1 40                      # blue, stopped: the tape moves by hand
-wait 1s
+turn enc1 3                       # blue, stopped: the tape moves by hand, and coasts
+wait 2s
 press split
 expect ui tape.takes == 2
 press lift
