@@ -16,11 +16,15 @@ static const char *const mode_names[MODE_COUNT] = { "synth", "drum", "multitrack
 
 #define VALUE_MAX 100
 
-/* The screensaver (E47, E68): the panel is an OLED, and a still picture held for hours burns in. After SLEEP_MS
+/* The screensaver (E47, E68): the panel is an OLED, and a still picture held for hours burns in. After the screen timeout (a setting, 30 s at start)
  * without input the screen goes black but for the JimOS logo, drifting diagonally and bouncing off the edges of
  * the safe area, changing colour at each bounce (the old DVD players' way). Nothing stays lit in one place. The
  * first input wakes it and does nothing else. */
-#define SLEEP_MS 30000u
+/* The screensaver's wait is a setting now (the owner, 2026-12-01): these, 30 s at start; 0 never. */
+static const uint32_t timeouts_ms[] = { 10000u, 30000u, 60000u, 120000u, 300000u, 600000u, 0u };
+static const char *const timeout_names[] = { "10 s", "30 s", "1 min", "2 min", "5 min", "10 min", "never" };
+#define TIMEOUTS ((int)(sizeof timeouts_ms / sizeof timeouts_ms[0]))
+#define TIMEOUT_START 1
 static void send_param(int e);
 #define SAVER_MS 40u    /* a step: 25 a second */
 /* The frame clock (M3.13, E78): at most one present every FRAME_MS; changes in between wait for it and are drawn
@@ -29,13 +33,19 @@ static void send_param(int e);
 #define SAVER_SCALE 4   /* the logo's text scale */
 static const char saver_logo[] = "JimOS";
 
+#define SETTINGS 2 /* rows on the settings page */
+
 static struct {
     int width, height;
     int mode;
     int values[MODE_COUNT][JIM_PARAM_COUNT]; /* 0-3 the encoders, 4-7 with shift (the module ABI's layers) */
     int help;   /* the help key is held */
     int shift;  /* the shift key is held */
-    int finder; /* the safe-area finder is open (shift + help, E42) */
+    int finder; /* the safe-area finder is open (shift + help in settings, E42) */
+    int settings;        /* the settings page is open (shift + help; the owner, 2026-12-01) */
+    int setting;         /* the selected row */
+    int timeout;         /* index into timeouts_ms */
+    int force_simple;    /* synths get the standard screen even if they draw their own */
     char status[JIM_UI_VALUE_MAX];
     int octave;                /* -2..2: left and right */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
@@ -101,6 +111,16 @@ void jim_os_draw(const jim_canvas *c)
         jim_safe_finder_draw(c);
         return;
     }
+    if (os.settings) { /* the settings page: a list; blue scrolls, red (orange) edits */
+        const jim_ui_row rows[] = {
+            { "screen timeout", timeout_names[os.timeout] },
+            { "force simple synth view", os.force_simple ? "on" : "off" },
+        };
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_ui_list(c, rows, SETTINGS, os.setting);
+        jim_ui_bar(c, "settings", "page 1", os.battery, os.charging);
+        return;
+    }
     if (os.crash_lines) {
         const char *lines[JIM_OS_CRASH_LINES];
         for (int i = 0; i < os.crash_lines; i++) {
@@ -119,7 +139,7 @@ void jim_os_draw(const jim_canvas *c)
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
     const int height = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - top;
-    if (module && module->draw) {
+    if (module && module->draw && !os.force_simple) {
         module->draw(jim_audio_state(), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
         for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
@@ -209,6 +229,10 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.help = 0;
     os.shift = 0;
     os.finder = 0;
+    os.settings = 0;
+    os.setting = 0;
+    os.timeout = TIMEOUT_START;
+    os.force_simple = 0;
     os.frames = 0;
     jim_str_copy(os.status, JIM_UI_VALUE_MAX, "ready");
     jim_hal_log(JIM_LOG_INFO, "os", "JimOS " JIM_OS_VERSION " started");
@@ -222,6 +246,37 @@ static void send_param(int e)
 {
     const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)e, (q15)(os.values[MODE_SYNTH][e] * Q15_MAX / VALUE_MAX) };
     jim_audio_send(&ev);
+}
+
+/* The settings page's controls; 1 if `event` was one of them. Blue (enc1) turned scrolls, red (enc4, orange)
+ * turned edits the selected row; a blue click goes back (closes the page), a red click goes to the next page (there
+ * is only one so far). Notes still play. */
+static int settings_input(const jim_input *event)
+{
+    if (event->kind == JIM_INPUT_TURN) {
+        if (event->id == JIM_ENCODER_1) {
+            os.setting += event->delta;
+            os.setting = os.setting < 0 ? 0 : os.setting >= SETTINGS ? SETTINGS - 1 : os.setting;
+        } else if (event->id == JIM_ENCODER_4 && os.setting == 0) {
+            os.timeout += event->delta;
+            os.timeout = os.timeout < 0 ? 0 : os.timeout >= TIMEOUTS ? TIMEOUTS - 1 : os.timeout;
+            jim_hal_log(JIM_LOG_INFO, "settings", timeout_names[os.timeout]);
+        } else if (event->id == JIM_ENCODER_4 && os.setting == 1) {
+            os.force_simple = event->delta > 0;
+            jim_hal_log(JIM_LOG_INFO, "settings", os.force_simple ? "force simple synth view: on"
+                                                                    : "force simple synth view: off");
+        }
+        return 1; /* every encoder belongs to the page while it is open */
+    }
+    if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC1) {
+        os.settings = 0; /* blue click: back */
+        jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
+        return 1;
+    }
+    if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC4) {
+        return 1; /* red click: the next page; there is no page 2 yet */
+    }
+    return event->id == JIM_KEY_ENC1 || event->id == JIM_KEY_ENC4; /* their key-ups */
 }
 
 static void play(jim_key key, int down)
@@ -258,6 +313,10 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     }
     if (os.finder && event->kind == JIM_INPUT_TURN) {
         os.dirty |= jim_safe_finder_turn(event);
+        return;
+    }
+    if (os.settings && settings_input(event)) {
+        os.dirty = 1;
         return;
     }
     if (event->kind == JIM_INPUT_TURN) {
@@ -314,8 +373,14 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         jim_str_append(os.status, JIM_UI_VALUE_MAX, n);
     } else if (key == JIM_KEY_SHIFT) {
         os.shift = down;
-    } else if (key == JIM_KEY_HELP && down && (os.shift || os.finder)) {
-        /* shift + help: the safe-area finder (E42); help (with or without shift) closes it, applying its rect */
+    } else if (key == JIM_KEY_HELP && down && os.shift && !os.settings && !os.finder) {
+        os.settings = 1; /* shift + help: the settings page (the owner, 2026-12-01) */
+        os.help = 0;
+        jim_hal_log(JIM_LOG_INFO, "os", "settings");
+    } else if (key == JIM_KEY_HELP && down && ((os.shift && os.settings) || os.finder)) {
+        /* shift + help again, in settings: the safe-area finder (E42, a developer's tool); help (with or without
+         * shift) closes it, applying its rect */
+        os.settings = 0;
         if (os.finder) {
             jim_ui_set_safe(jim_safe_finder_rect());
             jim_hal_log(JIM_LOG_INFO, "safe", "finder closed; its rect is the safe area until restart");
@@ -384,10 +449,11 @@ void jim_os_tick(uint32_t now_ms)
     if (os.standby) {
         os.last_input = now_ms; /* no screensaver: the screen is black already */
     }
-    if (!os.asleep && now_ms - os.last_input >= SLEEP_MS) {
+    const uint32_t sleep_ms = timeouts_ms[os.timeout];
+    if (!os.asleep && sleep_ms && now_ms - os.last_input >= sleep_ms) {
         os.asleep = 1;
         os.help = 0;
-        jim_hal_log(JIM_LOG_INFO, "os", "screensaver on (no input for 30 s)");
+        jim_hal_log(JIM_LOG_INFO, "os", "screensaver on (no input for the screen timeout)");
         saver_start(now_ms);
     } else if (os.asleep && (int32_t)(now_ms - os.next_step) >= 0) {
         os.next_step += SAVER_MS;

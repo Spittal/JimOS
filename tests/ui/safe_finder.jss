@@ -1,7 +1,10 @@
-# The safe-area finder (E42): shift + help opens it with the lines on the safe area's edges; each encoder moves
-# its line a pixel a detent; help closes it and its rect becomes the safe area.
+# The safe-area finder (E42): shift + help opens settings, shift + help again opens the finder (a developer's tool,
+# 2026-12-01) with the lines on the safe area's edges; each encoder moves its line a pixel a detent; help closes it
+# and its rect becomes the safe area.
 
 down shift
+press help
+expect ui list.selected == screen timeout
 press help
 up shift
 expect ui finder.left == 0

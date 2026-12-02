@@ -76,6 +76,45 @@ const jim_ui_item *jim_ui_find(const char *name)
     return 0;
 }
 
+#define ROW_H 15
+
+void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected)
+{
+    const jim_rect a = area_of(c);
+    const int y0 = a.y0 + 6, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
+    const int fits = (y1 - y0) / ROW_H;
+    selected = selected < 0 ? 0 : selected >= row_count ? row_count - 1 : selected;
+    int first = selected - fits + 1;
+    first = first < 0 ? 0 : first;
+    char n[12];
+    jim_decimal(n, row_count);
+    jim_ui_note("list.rows", n, a.x0, y0, a.x1 - a.x0, y1 - y0);
+    for (int i = first; i < row_count && i < first + fits; i++) {
+        const int y = y0 + (i - first) * ROW_H;
+        const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN;
+        if (i == selected) {
+            jim_fill(c, x0, y, x1, y + ROW_H - 2, JIM_UI_LINE);
+            jim_fill(c, x0, y, x0 + 3, y + ROW_H - 2, jim_ui_encoder_colour(JIM_ENCODER_1));
+        }
+        const int ty = y + (ROW_H - 2 - JIM_GLYPH_H) / 2;
+        jim_text(c, x0 + 8, ty, 1, rows[i].name, i == selected ? JIM_UI_TEXT : JIM_UI_DIM);
+        if (rows[i].value && rows[i].value[0]) {
+            const int w = jim_text_width(1, rows[i].value);
+            jim_text(c, x1 - 6 - w, ty, 1, rows[i].value,
+                     i == selected ? jim_ui_encoder_colour(JIM_ENCODER_4) : JIM_UI_DIM);
+        }
+        char name[JIM_UI_NAME_MAX];
+        jim_str_copy(name, JIM_UI_NAME_MAX, "row.");
+        jim_decimal(n, i);
+        jim_str_append(name, JIM_UI_NAME_MAX, n);
+        jim_ui_note(name, rows[i].name, x0, y, x1 - x0, ROW_H - 2);
+        if (i == selected) {
+            jim_ui_note("list.selected", rows[i].name, x0, y, x1 - x0, ROW_H - 2);
+            jim_ui_note("list.value", rows[i].value ? rows[i].value : "", x0, y, x1 - x0, ROW_H - 2);
+        }
+    }
+}
+
 void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging)
 {
     const jim_rect a = area_of(c);

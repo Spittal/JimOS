@@ -5,6 +5,8 @@
  */
 #include "probe.h"
 
+#include "jim/ui.h"
+
 typedef struct probe_state {
     int on;
     q15 level;
@@ -41,6 +43,14 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     }
 }
 
+/* Its own screen (ADR 0007's draw): a word, so sessions can tell it from the standard one. */
+static void draw(const void *state, const struct jim_canvas *canvas)
+{
+    const probe_state *s = state;
+    jim_text(canvas, 40, 50, 3, s->on ? "custom on" : "custom", JIM_UI_TEXT);
+    jim_ui_note("probe", "custom", 40, 50, 100, 21);
+}
+
 const jim_module jim_module_probe = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_SYNTH,
@@ -54,6 +64,21 @@ const jim_module jim_module_probe = {
     },
     .taps = { "on", 0, 0, 0, "off", 0, 0, 0 },
     .help = { "tap blue: tone on", "shift + tap blue: off" },
+    .init = init,
+    .handle_event = handle_event,
+    .process = process,
+    .draw = draw,
+};
+
+/* The probe with its second encoder's parameter unnamed: the host must refuse it (names are required). */
+const jim_module jim_module_unnamed = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_SYNTH,
+    .id = "org.jimos.unnamed",
+    .name = "unnamed",
+    .state_size = sizeof(probe_state),
+    .state_align = _Alignof(probe_state),
+    .params = { { "level", 16384 }, { 0, 0 }, { "three", 0 }, { "four", 0 } },
     .init = init,
     .handle_event = handle_event,
     .process = process,

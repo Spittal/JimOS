@@ -34,6 +34,7 @@
 #define JIM_PARAM_SHIFT 4u /* add to an encoder's number: its shift parameter or shift tap */
 #define JIM_TAP_COUNT 8u
 #define JIM_HELP_LINES 4u
+#define JIM_NAME_MAX 12u /* characters in a module's, parameter's or tap's name: the screen's labels */
 
 typedef enum jim_module_kind {
     JIM_MODULE_SYNTH = 1,
@@ -58,7 +59,8 @@ typedef struct jim_event {
 } jim_event;
 
 typedef struct jim_param_info {
-    const char *name; /* at most 12 characters (the screen's labels); null: the control is unused */
+    const char *name; /* at most JIM_NAME_MAX characters. Required for 0-3 (the host refuses a module without
+                       * them: the owner, 2026-12-01); for 4-7 null means the control is unused */
     q15 initial;
 } jim_param_info;
 

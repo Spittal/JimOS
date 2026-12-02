@@ -26,7 +26,10 @@ what it declares, or does the module draw it?
         held;
       - eight taps, each with a name: 0–3 the encoders pressed, 4–7 with
         shift. A tap arrives as a `JIM_EVENT_TAP` event;
-      - an unnamed parameter or tap is unused, and the host sends nothing
+      - names are required (the owner, 2026-12-01): the host refuses a module
+        whose four encoder parameters aren't all named, or whose name or any
+        named control is over 12 characters, and logs why;
+      - an unnamed shift parameter or tap is unused, and the host sends nothing
         for it. While shift is held, the encoders reach the shift layer only
         if the module has one;
     - up to four help lines;

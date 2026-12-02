@@ -25,7 +25,8 @@
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
  *   switch off|on            the power switch (E74)
- *   module probe|sub         the synth slot's module (M4.2: probe exercises the controls), the shell restarted
+ *   module probe|sub|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
+ *                            name, so the host refuses it), the shell restarted
  *
  * Sound (E48): the core plays the sub engine, rendered on the virtual clock (44.1 frames a ms); --wav writes
  * the whole session as a 16-bit stereo WAV.
@@ -458,6 +459,8 @@ static void run_line(char *line)
         static uint64_t probe_state[64];
         if (!strcmp(a, "probe")) {
             jim_os_set_engine(&jim_module_probe, probe_state, sizeof probe_state);
+        } else if (!strcmp(a, "unnamed")) {
+            jim_os_set_engine(&jim_module_unnamed, probe_state, sizeof probe_state);
         } else if (!strcmp(a, "sub")) {
             jim_os_set_engine(&jim_engine_sub, sub_state, sizeof sub_state);
         } else {

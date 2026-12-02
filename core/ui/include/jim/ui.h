@@ -65,6 +65,16 @@ const jim_ui_item *jim_ui_find(const char *name); /* or 0 */
 
 /* Widgets. */
 
+/* A list (the settings page; the model for every list view, the owner, 2026-12-01): rows of a name and a value,
+ * scrolled so `selected` shows, which is highlighted with a blue marker (blue scrolls) and its value in the red
+ * (orange) encoder's colour (red edits). Draws inside the safe area above the bottom bar. Records "list.selected"
+ * (its name), "list.value" (its value), "list.rows" (the count) and "row.N" (each shown row's name). */
+typedef struct jim_ui_row {
+    const char *name;
+    const char *value; /* null or "": none (a row that opens something) */
+} jim_ui_row;
+void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected);
+
 /* The bottom bar, along the bottom of the safe area, small and dim: breadcrumbs on the left ("synth / sub") and the
  * battery's percent on the right ("94%", "+" while charging; nothing when `percent` is negative). Records
  * "bar.mode" (the first crumb), "bar.crumbs" (all of them) and "bar.battery". */

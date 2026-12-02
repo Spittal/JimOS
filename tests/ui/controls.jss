@@ -1,6 +1,12 @@
 # The module ABI's controls (M4.2): a shift layer of parameters and encoder taps, through the probe module.
 
 module probe
+down shift                       # the probe draws its own screen: force the standard one (settings)
+press help
+up shift
+turn enc1 1
+turn enc4 1
+press enc1
 expect ui label.enc1 == level
 expect ui label.enc2 == two
 down shift                       # the shift layer while held

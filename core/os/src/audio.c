@@ -31,12 +31,59 @@ uint32_t jim_os_audio_input(const q31 **left, const q31 **right)
     return in_frames;
 }
 
+/* A name the screen can show: present, not empty, at most JIM_NAME_MAX characters. */
+static int named(const char *name)
+{
+    if (!name || !name[0]) {
+        return 0;
+    }
+    for (unsigned n = 0; name[n]; n++) {
+        if (n >= JIM_NAME_MAX) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Why the host refuses `e`, or null (ADR 0007: names are required, the owner, 2026-12-01). */
+static const char *refusal(const jim_module *e, void *s, uint32_t size)
+{
+    if (!e || e->abi_version != JIM_MODULE_ABI_VERSION) {
+        return "refused: not this module ABI version";
+    }
+    if (size < e->state_size || ((uintptr_t)s & (e->state_align - 1u)) != 0) {
+        return "refused: state size or alignment";
+    }
+    if (!e->id || !e->id[0] || !named(e->name)) {
+        return "refused: no id, or no name (12 characters at most)";
+    }
+    if (!e->process || !e->init || !e->handle_event) {
+        return "refused: a callback missing";
+    }
+    for (unsigned p = 0; p < JIM_ENCODERS; p++) {
+        if (!named(e->params[p].name)) {
+            return "refused: each encoder's parameter needs a name (12 characters at most)";
+        }
+    }
+    for (unsigned p = JIM_ENCODERS; p < JIM_PARAM_COUNT; p++) {
+        if (e->params[p].name && !named(e->params[p].name)) {
+            return "refused: a shift parameter's name is empty or over 12 characters";
+        }
+    }
+    for (unsigned t = 0; t < JIM_TAP_COUNT; t++) {
+        if (e->taps[t] && !named(e->taps[t])) {
+            return "refused: a tap's name is empty or over 12 characters";
+        }
+    }
+    return 0;
+}
+
 void jim_os_set_engine(const jim_module *e, void *s, uint32_t size)
 {
     ready = 0;
-    if (!e || e->abi_version != JIM_MODULE_ABI_VERSION || size < e->state_size ||
-        ((uintptr_t)s & (e->state_align - 1u)) != 0) {
-        jim_hal_log(JIM_LOG_ERROR, "audio", "engine refused: ABI, state size or alignment");
+    const char *why = refusal(e, s, size);
+    if (why) {
+        jim_hal_log(JIM_LOG_ERROR, "module", why);
         return;
     }
     uint8_t *bytes = s;
