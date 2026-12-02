@@ -75,6 +75,9 @@ typedef struct jim_ui_row {
     const char *value; /* null or "": a row that opens something (drawn as a red arrow; "list.value" records ">") */
 } jim_ui_row;
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected);
+/* A small arrow, 4 x 7 pixels, (x, y) its top left: pointing right (`right`: a red click opens) or left (a blue click
+ * goes back), in `colour`. */
+void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colour);
 
 /* The bottom bar, along the bottom of the safe area, small and dim: breadcrumbs on the left ("synth / sub") and the
  * battery's percent on the right ("94%", "+" while charging; nothing when `percent` is negative). With `back`, a small

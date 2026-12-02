@@ -323,6 +323,16 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.dirty |= jim_safe_finder_turn(event);
         return;
     }
+    if (os.finder && event->kind == JIM_INPUT_KEY_DOWN && (event->id == JIM_KEY_ENC1 || event->id == JIM_KEY_HELP)) {
+        /* a blue click (or help) closes the safe-area finder (E42), applying its rect, back to settings */
+        jim_ui_set_safe(jim_safe_finder_rect());
+        jim_hal_log(JIM_LOG_INFO, "safe", "finder closed; its rect is the safe area until restart");
+        os.finder = 0;
+        os.settings = 1;
+        os.help = 0;
+        os.dirty = 1;
+        return;
+    }
     if (os.settings && settings_input(event)) {
         os.dirty = 1;
         return;
@@ -385,13 +395,6 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.settings = 1; /* shift + help: the settings page (the owner, 2026-12-01) */
         os.help = 0;
         jim_hal_log(JIM_LOG_INFO, "os", "settings");
-    } else if (key == JIM_KEY_HELP && down && os.finder) {
-        /* help closes the safe-area finder (E42; opened from settings), applying its rect, back to settings */
-        jim_ui_set_safe(jim_safe_finder_rect());
-        jim_hal_log(JIM_LOG_INFO, "safe", "finder closed; its rect is the safe area until restart");
-        os.finder = 0;
-        os.settings = 1;
-        os.help = 0;
     } else if (os.finder) {
         /* other keys do nothing while the finder is open */
     } else if (key == JIM_KEY_HELP) {

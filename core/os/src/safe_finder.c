@@ -98,6 +98,12 @@ void jim_safe_finder_draw(const jim_canvas *c)
         jim_str_append(name, sizeof name, names[i]);
         jim_ui_note(name, n, x, y + 10, jim_text_width(2, n), 14);
     }
-    const char *hint = "lines on the last visible pixel. help: done";
+    const char *hint = "lines on the last visible pixel";
     jim_text(c, cx - jim_text_width(1, hint) / 2, cy + 20, 1, hint, JIM_UI_DIM);
+    /* Back: in the middle, as the bottom bar may be what is hidden (the owner, 2026-12-01). */
+    const char *back = "back to settings";
+    const int bw = jim_text_width(1, back) + 8, bx = cx - bw / 2;
+    jim_ui_arrow(c, bx, cy + 32, 0, jim_ui_encoder_colour(JIM_ENCODER_1));
+    jim_text(c, bx + 8, cy + 32, 1, back, JIM_UI_DIM);
+    jim_ui_note("finder.back", "blue", bx, cy + 32, bw, JIM_GLYPH_H);
 }

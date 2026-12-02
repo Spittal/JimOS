@@ -76,8 +76,7 @@ const jim_ui_item *jim_ui_find(const char *name)
     return 0;
 }
 
-/* A small arrow, 4 x 7 pixels, its tip at the right (`right`) or the left, at (x, y) its top-left. */
-static void arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colour)
+void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colour)
 {
     for (int i = 0; i < 4; i++) {
         const int col = right ? x + i : x + 3 - i;
@@ -112,7 +111,7 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
             const int w = jim_text_width(1, rows[i].value);
             jim_text(c, x1 - 6 - w, ty, 1, rows[i].value, red);
         } else {
-            arrow(c, x1 - 10, ty, 1, jim_ui_encoder_colour(JIM_ENCODER_4)); /* opens something: a red click, always red */
+            jim_ui_arrow(c, x1 - 10, ty, 1, jim_ui_encoder_colour(JIM_ENCODER_4)); /* opens something: a red click, always red */
         }
         char name[JIM_UI_NAME_MAX];
         jim_str_copy(name, JIM_UI_NAME_MAX, "row.");
@@ -132,7 +131,7 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
     const int y = a.y1 - JIM_UI_BAR_H + 3;
     int x = a.x0 + JIM_UI_MARGIN;
     if (back) { /* a blue click goes back */
-        arrow(c, x, y, 0, jim_ui_encoder_colour(JIM_ENCODER_1));
+        jim_ui_arrow(c, x, y, 0, jim_ui_encoder_colour(JIM_ENCODER_1));
         jim_ui_note("bar.back", "blue", x, y, 4, JIM_GLYPH_H);
         x += 8;
     }
