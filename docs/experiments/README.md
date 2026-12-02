@@ -3568,3 +3568,9 @@ redraw, not by itself.
 **Release.** `SOUND4.OP1` (package sha256 9a09eed0…): SOUND3 plus E64–E67
 (screenshots over USB, the volume knob, the battery gauge and its estimate),
 gated after the full checks (`check.sh --device`).
+
+**On the unit.** Copied to TE-BOOT's upload disk with S5's procedure (sha256
+matched), installed by TE-BOOT, cold boot. Log: the knob read at boot (234,
+fully down, gain 0) and followed after (232: gain 2); battery "count D63C
+~94%"; audio late 0; `PPI_STATUS` only 0x0800/0x0900 while keys were played
+(no underrun). The screenshot over USB (0.6 s) shows "94%" in the header.
