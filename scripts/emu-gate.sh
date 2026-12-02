@@ -139,4 +139,7 @@ done
 
 # 6. The record.
 python3 -I "$ROOT/tools/emu_gate.py" record "$PKG" "$RUN" "${checks[@]}"
+# The NAND images (about 1 GB a run) once the record is written: the verdict is in the record, the traces and
+# screens stay. 308 runs had filled the disk (2026-12-01).
+rm -f "$RUN"/nand-before.img "$RUN"/nand-after.img
 echo "gate passed; run: ${RUN#"$ROOT"/}"
