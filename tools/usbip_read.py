@@ -51,7 +51,7 @@ def attach(port: int, wait: float) -> socket.socket:
             continue
         sock.sendall(struct.pack(">HHI32s", VERSION, REQ_IMPORT, 0, b"1-1"))
         try:
-            version, command, status = struct.unpack(">HHI", recv_exact(sock, 8))
+            _, command, status = struct.unpack(">HHI", recv_exact(sock, 8))
         except (ConnectionError, OSError) as error:
             last = str(error)
             sock.close()
@@ -134,7 +134,7 @@ def main(argv: list[str]) -> int:
     d = dev.get_descriptor(DEVICE, 0, 18)
     if raw:
         print("device", d.hex(" "))
-    (blen, _, bcd, cls, sub, proto, mps, vid, pid, rel, i_man, i_prod, i_ser, ncfg) = struct.unpack("<BBHBBBBHHHBBBB", d)
+    (_, _, bcd, cls, sub, proto, mps, vid, pid, rel, i_man, i_prod, i_ser, ncfg) = struct.unpack("<BBHBBBBHHHBBBB", d)
     print(f"device: USB {bcd:04X}, class {cls:02X}/{sub:02X}/{proto:02X}, EP0 {mps}, "
           f"{vid:04X}:{pid:04X} release {rel:04X}, {ncfg} configuration(s)")
     head = dev.get_descriptor(CONFIG, 0, 9)
