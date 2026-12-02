@@ -5399,3 +5399,23 @@ copying. Not yet done.
 
 Frames 90 ms apart were looked at, enlarged: the arcs turn, the rays burst
 and pause.
+
+**Release (2026-12-02).** `SOUND9.OP1` (package sha256 9d3b5b9d…) is `main`
+at a38457c. It is SOUND8 plus:
+- **the instruction cache and code in SDRAM,** with the watchdog's NMI
+  restart (E95, including the PLL kept in L1 for anomaly 05000475);
+- **the slot graph:** effect chains on the synth, the drum, the input and
+  the master, live add, remove and reorder, and per-module CPU meters (E99);
+- **the effects list,** with listed controls as bars, help in animated
+  icons, and orange (E100);
+- **the drive and the EQ,** with its analyser (E94, E96, E97);
+- the drum synth isn't in the unit's image yet: the drum slot is
+  simulator-only (E98).
+
+Checks before release (first-flash.md):
+- `check.sh --device` passes.
+- The four safety-net images each came back by themselves on the unit and
+  were reported by the next boot: hangtest (hung), nmitest (the fourth NMI's
+  restart, reported as a hang), crashtest (misaligned data access), stalltest
+  (the audio stopped for 2 s).
+- It is gated.
