@@ -4868,3 +4868,5 @@ the saturating SVF updates and the correction. Code: 5.0 KB (-O3).
   Core lane's effect slot. For the device check: `jimos do "turn enc1 20"`
   with the EQ in the slot should move the 100 Hz bar, and the log should show
   `late 0`.
+
+## E97: Analog-matched EQ, a shared FFT, the EQ's analyser and ABI 3 (in progress, drive lane)
