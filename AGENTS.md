@@ -92,7 +92,8 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
   `stdint.h`, `stddef.h`, `stdbool.h`, `limits.h`, `stdalign.h`. No heap, no
   floating point, no 64-bit multiplies in DSP paths (they become `__muldi3` calls).
 - **Fixed point** goes through `jim/dsp/fixed.h`. New operations need exact
-  semantics, edge-case tests and a sweep against a 64-bit reference.
+  semantics, edge-case tests and a sweep against a 64-bit reference
+  (`tests/support/reference.h`).
 - **Golden hashes** change only on purpose: render and inspect the audio, then
   update the constant and explain why in the commit message.
 - **Performance claims** need a benchmark number from `bench/`. Simulator cycles
@@ -118,6 +119,10 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    `config->idle_scratch` inside `idle()`: copy in, work there, copy out.
 6. Code off the audio path (drawing, help, menus) is `JIM_COLD`: on the unit it runs from SDRAM through the
    instruction cache, leaving L1 for audio (E95). Never on anything `process` calls.
+7. Use `core/dsp`'s operations; don't write them out again (E102). In `jim/dsp/fixed.h`: `q31_soft_clip` (the cubic
+   clipper), `q31_crossfade` (a dry/wet mix) and `JIM_INLINE` for your own audio-path helpers. In `jim/dsp/svf.h`:
+   `jim_svf_step` (a filter step returning band-pass and low-pass; `jim_svf_step_g` if you have g). A piece of DSP a
+   second module needs moves to `core/dsp` with its semantics, tests and reference, then both call it.
 
 ## Working on the UI and the core
 
