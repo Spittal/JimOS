@@ -327,19 +327,6 @@ controller has registers that look like its own power supply
   panel isn't powered again until the unit restarts: switching on restarts
   through the watchdog, as the stock application does, and TE-BOOT's panel
   start-up runs again.
-- **Input buffers, for one diagnostic** (the owner's approval, 2026-12-01,
-  E73, to find the power switch). TE's firmware never sets these: the
-  exception is the owner's alone.
-  - Only an image built with `JIM_DIAG_INPUTS` (`jimos-os-pinwatch`), and
-    only from RAM.
-  - It sets `PORTFIO_INEN`, `PORTGIO_INEN` and `PORTHIO_INEN` bits, and only
-    for pins that are GPIO inputs (function enable 0, direction 0). It
-    clears no bit, and changes no direction, function, multiplexer or level.
-    An input buffer only reads its pin; it can't drive the wire.
-  - Gated with `scripts/emu-gate.sh --diagnostic-inputs`, which accepts
-    stores to those three registers and nothing else beyond the usual. The
-    record says `diagnostic`, and `tools/mkpkg.py release` refuses it, so
-    the image is never installed.
 - **The power manager's enables in the compare.** `0x09 0x01 0xFE` (S4) is
   accepted after the panel's set-up, once, on the Samsung path. Every other
   write to the panel's I²C devices (0x09, 0x20) must equal TE-BOOT's.

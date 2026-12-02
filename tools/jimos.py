@@ -20,7 +20,6 @@ usage:
                                            packaged and gated in op1emu (refused without a passing
                                            gate record for its exact bytes), then sent over USB and started.
                                            Nothing is installed: the next power-on runs the installed image.
-                                           --diagnostic-inputs: gate it as the pin watch (SAFETY.md S8, E73)
   jimos log [--target device|emu] [--once | --for SECONDS] [--json] [--port N]
                                            a running JimOS image's log (jimos-os, E37): new lines as they
                                            come until Ctrl-C; --once: what is there now, then exit; --for N:
@@ -353,7 +352,7 @@ CHUNK = 56  # bytes a request: op1emu's EP0 FIFO holds 64 with the 8-byte setup 
 def run(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: run IMAGE.ldr [--target device|emu] [--diagnostic-inputs]")
+        sys.exit("jimos: run IMAGE.ldr [--target device|emu]")
     target = option(args, "--target", "device")
     if target == "device":
         tool("device_lock").guard("jimos run")  # before a build and a gate that take minutes (docs/parallel.md)
@@ -373,7 +372,7 @@ def run(args: list[str]) -> int:
         print("jimos: gate record found for these exact bytes")
     except mkpkg.Refused:
         print("jimos: no gate record for these bytes: running the emulator gate (SAFETY.md S5)...", flush=True)
-        gate = ["scripts/emu-gate.sh"] + (["--diagnostic-inputs"] if "--diagnostic-inputs" in args else [])
+        gate = ["scripts/emu-gate.sh"]
         done = subprocess.run(gate + [str(package.relative_to(ROOT))], cwd=ROOT)
         try:
             mkpkg.gate_record(blob, image)
