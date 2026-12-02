@@ -96,13 +96,6 @@ void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames)
     in_frames = left && right ? frames : 0u;
 }
 
-uint32_t jim_os_audio_input(const q31 **left, const q31 **right)
-{
-    *left = in_left;
-    *right = in_right;
-    return in_frames;
-}
-
 /* ---- the main loop's side ----
  * JIM_COLD: this half of the file runs from the main loop only, so on the unit it lives in SDRAM (E95); the audio path
  * (apply, run, channel, jim_os_audio) stays in L1. */
@@ -430,16 +423,6 @@ JIM_COLD const void *jim_audio_slot_state(jim_unit unit, unsigned place)
 JIM_COLD void *jim_audio_slot_state_idle(jim_unit unit, unsigned place)
 {
     return (unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module ? view[unit][place].state : 0;
-}
-
-JIM_COLD const void *jim_audio_state(jim_slot slot)
-{
-    return (unsigned)slot < JIM_SLOTS ? jim_audio_slot_state(slot_unit(slot), 0) : 0;
-}
-
-JIM_COLD void *jim_audio_state_idle(jim_slot slot)
-{
-    return (unsigned)slot < JIM_SLOTS ? jim_audio_slot_state_idle(slot_unit(slot), 0) : 0;
 }
 
 JIM_COLD int jim_audio_send(jim_slot slot, const jim_event *event)

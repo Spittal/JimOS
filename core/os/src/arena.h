@@ -23,7 +23,5 @@ void jim_arena_init(jim_arena *a, void *base, uint32_t size);
 void *jim_arena_alloc(jim_arena *a, uint32_t bytes, uint32_t align);
 /* Gives back a block from jim_arena_alloc; anything else (null too) is ignored. */
 void jim_arena_free(jim_arena *a, void *p);
-/* Bytes free in all, and in the largest block. */
-uint32_t jim_arena_free_bytes(const jim_arena *a, uint32_t *largest);
 
 #endif

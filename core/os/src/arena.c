@@ -73,18 +73,3 @@ void jim_arena_free(jim_arena *a, void *p)
         return;
     }
 }
-
-uint32_t jim_arena_free_bytes(const jim_arena *a, uint32_t *largest)
-{
-    uint32_t total = 0, most = 0;
-    for (uint32_t i = 0; i < a->count; i++) {
-        if (!a->blocks[i].used) {
-            total += a->blocks[i].length;
-            most = a->blocks[i].length > most ? a->blocks[i].length : most;
-        }
-    }
-    if (largest) {
-        *largest = most;
-    }
-    return total;
-}

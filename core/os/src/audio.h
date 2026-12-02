@@ -13,8 +13,6 @@ int jim_audio_send_to(jim_unit unit, unsigned place, const jim_event *event);
 /* A source's module (null if none), by jim_slot. */
 const jim_module *jim_audio_module(jim_slot slot);
 /* A place's state, for its module's draw (reading) or idle (ABI 3, writable), from the main loop; null if empty. */
-const void *jim_audio_state(jim_slot slot);
-void *jim_audio_state_idle(jim_slot slot);
 const void *jim_audio_slot_state(jim_unit unit, unsigned place);
 void *jim_audio_slot_state_idle(jim_unit unit, unsigned place);
 /* The values (0..JIM_OS_VALUE_MAX) the screen shows for a place's eight parameters; null if the place is empty. */

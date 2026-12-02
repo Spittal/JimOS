@@ -70,11 +70,9 @@ void jim_os_set_module(jim_slot slot, const jim_module *module, void *state, uin
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
 /* Sound in (M3.15, E80): the platform hands over the input frames that line up with the next jim_os_audio call,
  * stereo Q31, before making it, from the same context (the audio interrupt on the unit); null when it has no
- * input. Kept for that one block, read through jim_os_audio_input. While the mic key has the input on (tape.md
- * T8), the core adds it to what is heard after the synth, so the tape records it. */
+ * input. Kept for that one block: the input channel's source (JIM_SLOT_INPUT) gets it as its process() input. While
+ * the mic key has the input on (tape.md T8), the input channel is heard with the others, so the tape records it. */
 void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
-/* The current block's input, as handed over (null pointers and 0 frames when none). Only from the audio path. */
-uint32_t jim_os_audio_input(const q31 **left, const q31 **right);
 
 /*
  * The slot graph (ADR 0008, docs/plans/signal-flow.md). Units: three channels (synth, drum, input), the tape, the
