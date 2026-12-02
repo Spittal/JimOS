@@ -14,7 +14,8 @@ what it declares, or does the module draw it?
 
 ## Decision
 
-- **One ABI for every kind** (`jim/module.h`, `JIM_MODULE_ABI_VERSION` 2; 3 adds `idle`, below).
+- **One ABI for every kind** (`jim/module.h`, `JIM_MODULE_ABI_VERSION` 2; 3 adds `idle`, 4 adds `listed`,
+  below).
   - A module is a `jim_module` descriptor:
     - its kind;
     - a stable reverse-DNS id and a name;
@@ -90,3 +91,21 @@ what it declares, or does the module draw it?
 
 `JIM_MODULE_ABI_VERSION` is 3. Existing modules only recompile: `idle` is the last member, and every descriptor
 uses designated initialisers.
+
+## Amendment: ABI 4, `listed` (2026-12-02, the owner's choice, E100)
+
+**Context.** The effects list (ADR 0008, the owner's redesign) shows a
+channel's effects in order. On each effect's row the owner wanted its dry/wet
+under the white encoder. He chose not to have the host mix dry and wet itself:
+the module decides what the list shows. "99% of the time it should be a dry
+wet", but a module may show any parameter, or none, and the green encoder is
+free for a second.
+
+**Decision.** `jim_module` gains `uint8_t listed[2]`:
+- `listed[0]` is turned by the white encoder on the list; `listed[1]` by the
+  green.
+- Each is a parameter's number + 1, or 0 for none, so a descriptor that
+  doesn't set them lists nothing.
+- The row shows each listed parameter's name and value.
+
+`JIM_MODULE_ABI_VERSION` is 4. The drive and the EQ list their mix.

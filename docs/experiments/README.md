@@ -5306,3 +5306,48 @@ The audio interrupt's own figure: 270–301 mean, 327 worst; late 0, `ppi`
 - the input channel's own module;
 - saving chains, which waits for storage;
 - then the mixer slot (any number of tracks, the owner).
+
+## E100: The effects list: the owner's redesign of the effects UI, ABI 4 (2026-12-02, platform lane)
+
+**The ask (the owner).**
+- T3 no longer cycles: it shows the last effect, or the first, or "no effect,
+  shift + T3 to add".
+- An effects list, open with shift + T3:
+  - blue scrolls, shift + blue reorders;
+  - a red click adds, through a list of the available effects, then opens
+    the new effect's page;
+  - shift + red click deletes after a pop-up;
+  - white turns the highlighted effect's dry/wet.
+- The list's controls are the module's to declare, not a host dry/wet. "99%
+  of the time it should be a dry wet", and green can take a second control.
+
+**What changed.**
+- **ABI 4,** an ADR 0007 amendment: `jim_module.listed[2]` holds the
+  parameters the white (`[0]`) and green (`[1]`) encoders turn on the list,
+  each its number + 1, 0 for none. The drive and the EQ list their mix.
+- **`jim_os_move`:** moves an effect one place, applied between blocks like
+  insert and remove.
+- **`os.c`:** the views are the effect's page, the list, the effects to add,
+  and the delete pop-up. T3 shows the effect last shown. A mode change goes
+  back to the page. ADR 0008's UI section is rewritten.
+
+**Tests.**
+- **`test_graph`:** moves both ways, and a move past either end refused.
+- **`effects.jss`,** rewritten for the new flow:
+  - "no effect";
+  - the list with only "add new effect";
+  - adding by red clicks, straight to the effect's page;
+  - the list opening on the effect shown;
+  - a blue click back out of the effects to add;
+  - T3 and T1;
+  - white turning listed controls, seen on the effect's page;
+  - shift + blue moving the drive, but never past "add";
+  - the pop-up kept by a blue click and confirmed by a red one;
+  - drum and master.
+
+  Goldens looked at: `effects-none`, `effects-list`, `effects-confirm`.
+- `check.sh --device` passes.
+
+**On the unit (RAM run).** The same flow with the keys over USB: the drive
+and the EQ added with red clicks, the list reopened, and white turning the
+EQ's dry/wet to 70, shown in its row.

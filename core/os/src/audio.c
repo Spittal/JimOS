@@ -29,14 +29,14 @@ static place_t graph[JIM_UNITS][PLACES];
 static uint8_t lengths[JIM_UNITS];
 /* The main loop's view: what it has queued (the same, once the audio path has drained the queue), with the values the
  * screen shows for each place's parameters and the memory each place's module was given. */
-static struct {
+static struct jim_view_place {
     const jim_module *module;
     void *state, *bulk;
     uint8_t values[JIM_PARAM_COUNT];
 } view[JIM_UNITS][PLACES];
 static uint8_t view_lengths[JIM_UNITS];
 
-enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE };
+enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP };
 static struct {
     uint8_t command, unit, place;
     jim_event event;
@@ -374,6 +374,23 @@ JIM_COLD int jim_os_remove(jim_unit unit, unsigned place)
     return 0;
 }
 
+JIM_COLD int jim_os_move(jim_unit unit, unsigned place, int delta)
+{
+    if ((unsigned)unit >= JIM_UNITS || (delta != -1 && delta != 1) || place < 1u || place > view_lengths[unit]) {
+        return -1;
+    }
+    const unsigned other = delta < 0 ? place - 1u : place + 1u;
+    if (other < 1u || other > view_lengths[unit] || queue_full()) {
+        return -1;
+    }
+    const unsigned first = place < other ? place : other;
+    push(CMD_SWAP, unit, first, 0, 0, 0); /* the audio path swaps `first` and the one after it */
+    const struct jim_view_place t = view[unit][first];
+    view[unit][first] = view[unit][first + 1u];
+    view[unit][first + 1u] = t;
+    return 0;
+}
+
 JIM_COLD unsigned jim_os_chain_length(jim_unit unit)
 {
     return (unsigned)unit < JIM_UNITS ? view_lengths[unit] : 0u;
@@ -488,6 +505,16 @@ static void apply(uint32_t t)
             graph[unit][lengths[unit]].module = 0;
             cycles_now[unit][lengths[unit]] = 0;
             lengths[unit]--;
+        }
+        break;
+    case CMD_SWAP:
+        if (place >= 1u && place < lengths[unit]) {
+            const place_t swapped = graph[unit][place];
+            graph[unit][place] = graph[unit][place + 1u];
+            graph[unit][place + 1u] = swapped;
+            const uint32_t c = cycles_now[unit][place];
+            cycles_now[unit][place] = cycles_now[unit][place + 1u];
+            cycles_now[unit][place + 1u] = c;
         }
         break;
     default:

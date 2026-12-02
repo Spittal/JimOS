@@ -47,10 +47,10 @@ static struct {
     int mode;
     uint8_t blank[JIM_PARAM_COUNT]; /* the bars of a mode with no module */
     int page[MODE_COUNT];           /* PAGE_SOURCE (T1) or PAGE_EFFECTS (T3) (ADR 0008) */
-    unsigned selected[JIM_UNITS];   /* the effect shown on the effects page: 1..length, or length + 1 ("+") */
-    int browsing;                   /* the effects browser is open (on "+", or shift + T3) */
-    unsigned browse;                /* its selected row */
-    unsigned insert_at;             /* where the browser's choice goes */
+    int view;                       /* E100: VIEW_PAGE, or the effects list, the effects to add, the delete pop-up */
+    unsigned selected[JIM_UNITS];   /* the effect T3 shows: the last one shown (1..length) */
+    unsigned row[JIM_UNITS];        /* the effects list's highlighted row: 1..length, length + 1 "add new effect" */
+    unsigned browse;                /* the highlighted row of the effects to add */
     int help;   /* the help key is held */
     int shift;  /* the shift key is held */
     int finder; /* the safe-area finder is open (E42; from settings, a red click on its row) */
@@ -97,27 +97,44 @@ static jim_unit mode_unit(int mode)
            : mode == MODE_MULTITRACK ? JIM_UNIT_TAPE : JIM_UNIT_MASTER;
 }
 
-/* 1 if the mode shows an effects page now: synth or drum after T3, the master always. */
+enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
+
+/* A mode with effects (ADR 0008, E100): synth, drum, and the master (the mixer key). */
+static int has_effects(int mode)
+{
+    return mode == MODE_SYNTH || mode == MODE_DRUM || mode == MODE_MASTER;
+}
+
+/* 1 if the mode shows an effect's page now (or "no effect"): synth or drum after T3, the master always. */
 static int on_effects(int mode)
 {
-    return mode == MODE_MASTER || ((mode == MODE_SYNTH || mode == MODE_DRUM) && os.page[mode] == PAGE_EFFECTS);
+    return os.view == VIEW_PAGE &&
+           (mode == MODE_MASTER || ((mode == MODE_SYNTH || mode == MODE_DRUM) && os.page[mode] == PAGE_EFFECTS));
 }
 
-/* The place the mode shows: 0 (its source, or the tape), or its selected effect. */
+/* The effect T3 shows: the last shown, or the first; 0 when the chain is empty. */
+static unsigned shown_effect(jim_unit unit)
+{
+    const unsigned length = jim_os_chain_length(unit);
+    return !length ? 0u : os.selected[unit] < 1u ? 1u : os.selected[unit] > length ? length : os.selected[unit];
+}
+
+/* The place the mode shows: 0 (its source, or the tape), or the effect shown. */
 static unsigned mode_place(int mode)
 {
-    return on_effects(mode) ? os.selected[mode_unit(mode)] : 0u;
+    return on_effects(mode) ? shown_effect(mode_unit(mode)) : 0u;
 }
 
-/* The browser is open: asked for, or the effects page is on "+" (past the last effect). */
-static int browser(int mode)
-{
-    return on_effects(mode) && (os.browsing || os.selected[mode_unit(mode)] > jim_os_chain_length(mode_unit(mode)));
-}
-
+/* The module on screen: none on the list views, nor on an effects page with no effect. */
 static const jim_module *mode_module(int mode)
 {
-    return browser(mode) ? 0 : jim_os_slot_module(mode_unit(mode), mode_place(mode));
+    if (has_effects(mode) && os.view != VIEW_PAGE) {
+        return 0;
+    }
+    if (on_effects(mode) && !shown_effect(mode_unit(mode))) {
+        return 0;
+    }
+    return jim_os_slot_module(mode_unit(mode), mode_place(mode));
 }
 
 /* The values the mode's bars show: its module's, or the blank bars of a mode with none. */
@@ -172,6 +189,75 @@ static int layer(const jim_module *module)
     return 0;
 }
 
+/* E100: the effects list, the effects to add, and the delete pop-up (the owner's design). A row per effect in its
+ * chain's order, showing its listed parameters (ABI 4), then "add new effect"; or the platform's effects. */
+static void listed_text(char *out, unsigned size, jim_unit unit, unsigned place)
+{
+    const jim_module *m = jim_os_slot_module(unit, place);
+    const uint8_t *v = jim_audio_values(unit, place);
+    out[0] = 0;
+    for (unsigned k = 0; m && v && k < 2u; k++) {
+        const unsigned p = m->listed[k];
+        if (p < 1u || p > JIM_PARAM_COUNT || !m->params[p - 1u].name) {
+            continue;
+        }
+        char n[12];
+        if (out[0]) {
+            jim_str_append(out, size, "  ");
+        }
+        jim_str_append(out, size, m->params[p - 1u].name);
+        jim_str_append(out, size, " ");
+        jim_decimal(n, v[p - 1u]);
+        jim_str_append(out, size, n);
+    }
+}
+
+static void draw_effects_list(const jim_canvas *c, jim_unit unit)
+{
+    jim_ui_row rows[JIM_CHAIN_MAX + 1u > 16u ? JIM_CHAIN_MAX + 1u : 16u];
+    static char values[JIM_CHAIN_MAX][JIM_UI_VALUE_MAX];
+    int count = 0, selected = 0;
+    if (os.view == VIEW_ADD) {
+        const jim_module *const *list;
+        const unsigned n = jim_audio_catalogue(&list);
+        for (unsigned i = 0; i < n && i < 16u; i++) {
+            rows[count].name = list[i]->name;
+            rows[count++].value = "";
+        }
+        selected = (int)os.browse;
+    } else {
+        const unsigned length = jim_os_chain_length(unit);
+        for (unsigned p = 1; p <= length; p++) {
+            listed_text(values[p - 1u], JIM_UI_VALUE_MAX, unit, p);
+            rows[count].name = jim_os_slot_module(unit, p)->name;
+            rows[count++].value = values[p - 1u][0] ? values[p - 1u] : " ";
+        }
+        rows[count].name = "add new effect";
+        rows[count++].value = "";
+        selected = (int)os.row[unit] - 1;
+    }
+    if (count) {
+        jim_ui_list(c, rows, count, selected);
+    }
+    if (os.view == VIEW_CONFIRM) { /* the owner: a pop-up, as the crash page */
+        static char title[JIM_UI_VALUE_MAX];
+        const jim_module *m = jim_os_slot_module(unit, os.row[unit]);
+        jim_str_copy(title, sizeof title, "delete ");
+        jim_str_append(title, sizeof title, m ? m->name : "");
+        jim_str_append(title, sizeof title, "?");
+        static const char *const lines[] = { "red click: delete", "any other key: keep" };
+        jim_ui_help(c, title, lines, 2);
+        jim_ui_note("confirm", title, 0, 0, 0, 0);
+    } else if (os.help && os.view == VIEW_ADD) {
+        static const char *const lines[] = { "blue: choose", "red click: add", "blue click: back" };
+        jim_ui_help(c, "add effect", lines, 3);
+    } else if (os.help) {
+        static const char *const lines[] = { "blue: choose; shift: move it", "white, green: its listed controls",
+                                             "red click: open, or add", "shift + red click: delete" };
+        jim_ui_help(c, "effects", lines, 4);
+    }
+}
+
 void jim_os_draw(const jim_canvas *c)
 {
     jim_ui_begin();
@@ -224,19 +310,23 @@ void jim_os_draw(const jim_canvas *c)
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     const jim_module *module = mode_module(os.mode);
     const jim_unit unit = mode_unit(os.mode);
+    const int listing = has_effects(os.mode) && os.view != VIEW_PAGE;
     char place[JIM_UI_VALUE_MAX];
-    if (browser(os.mode)) {
-        jim_str_copy(place, sizeof place, "add effect");
+    if (listing) {
+        jim_str_copy(place, sizeof place, os.view == VIEW_ADD ? "add effect" : "effects");
+    } else if (on_effects(os.mode) && !module) {
+        jim_str_copy(place, sizeof place, "no effect");
     } else if (on_effects(os.mode)) { /* ADR 0008: which effect of how many, and its share of the audio time */
+        const unsigned shown = shown_effect(unit);
         char n[12];
-        jim_decimal(n, (int32_t)os.selected[unit]);
+        jim_decimal(n, (int32_t)shown);
         jim_str_copy(place, sizeof place, n);
         jim_str_append(place, sizeof place, "/");
         jim_decimal(n, (int32_t)jim_os_chain_length(unit));
         jim_str_append(place, sizeof place, n);
         jim_str_append(place, sizeof place, " ");
-        jim_str_append(place, sizeof place, module ? module->name : "");
-        const uint32_t cpu = jim_os_cpu(unit, os.selected[unit]);
+        jim_str_append(place, sizeof place, module->name);
+        const uint32_t cpu = jim_os_cpu(unit, shown);
         if (cpu) {
             jim_str_append(place, sizeof place, " ");
             jim_decimal(n, (int32_t)(cpu / 10u));
@@ -252,22 +342,19 @@ void jim_os_draw(const jim_canvas *c)
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
     jim_ui_bar(c, mode_names[os.mode], place, os.battery, os.charging, 0,
                os.monitor ? (os.line_in ? "line in" : "mic in") : 0);
-    if (browser(os.mode)) { /* ADR 0008: the effects the platform registered; blue scrolls, a blue press adds */
-        const jim_module *const *list;
-        const unsigned count = jim_audio_catalogue(&list);
-        jim_ui_row rows[16];
-        for (unsigned i = 0; i < count && i < 16u; i++) {
-            rows[i].name = list[i]->name;
-            rows[i].value = "";
-        }
-        if (count) {
-            jim_ui_list(c, rows, (int)(count < 16u ? count : 16u), (int)os.browse);
-        } else {
-            jim_ui_note("browser", "no effects", 0, 0, 0, 0);
-        }
+    if (listing) {
+        draw_effects_list(c, unit);
+        return;
+    }
+    if (on_effects(os.mode) && !module) { /* E100: an empty chain */
+        const jim_rect a = jim_ui_safe();
+        static const char *const lines[] = { "shift + T3 to add" };
+        jim_text(c, a.x0 + 8, a.y0 + 40, 2, "no effect", JIM_WHITE);
+        jim_text(c, a.x0 + 8, a.y0 + 64, 1, lines[0], jim_ui_encoder_colour(JIM_ENCODER_4));
+        jim_ui_note("effects", "no effect", a.x0 + 8, a.y0 + 40, 0, 0);
         if (os.help) {
-            static const char *const lines[] = { "blue: choose", "blue press or T3: add", "T1: the source", "" };
-            jim_ui_help(c, "add effect", lines, 3);
+            static const char *const help[] = { "shift + T3: the effects list", "T1: the sound" };
+            jim_ui_help(c, "effects", help, 2);
         }
         return;
     }
@@ -361,8 +448,9 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     }
     for (unsigned u = 0; u < JIM_UNITS; u++) {
         os.selected[u] = 1;
+        os.row[u] = 1;
     }
-    os.browsing = 0;
+    os.view = VIEW_PAGE;
     os.browse = 0;
     os.octave = 0;
     os.drums = 0;
@@ -475,62 +563,130 @@ static void play(jim_key key, int down)
     }
 }
 
-/* The effects pages' keys (ADR 0008), in synth, drum and master modes; 1 if `key` was one of them. T1: the source.
- * T3: the effects page, then the next effect, then "+" (the browser), round again; shift + T3: the browser, to add
- * after the effect shown. On the browser a blue press adds the chosen effect (it opens on its first row). Lift removes
- * the effect shown. */
-static int pages_key(jim_key key, int down)
+/* The effects keys (ADR 0008; the owner's design, E100), in synth, drum and master modes; 1 if `key` was one of them.
+ *   T1: the source. T3: the effect last shown, or the first ("no effect" when there is none).
+ *   Shift + T3: the effects list: a row per effect in order, then "add new effect".
+ *   On the list: red click opens the effect, or on "add new effect" the effects to add; shift + red click asks to
+ *   delete the effect. On the effects to add: red click adds it at the end and opens it, blue click goes back.
+ *   On the pop-up: red click deletes, any other key keeps it. */
+static int effects_key(jim_key key, int down)
 {
     const int mode = os.mode;
-    if (os.settings || os.finder || !(mode == MODE_SYNTH || mode == MODE_DRUM || mode == MODE_MASTER)) {
+    if (os.settings || os.finder || !has_effects(mode)) {
         return 0;
     }
     const jim_unit unit = mode_unit(mode);
     const unsigned length = jim_os_chain_length(unit);
-    const int was_browsing = browser(mode);
-    const int adding = was_browsing && key == JIM_KEY_ENC1;
-    if (key != JIM_KEY_T1 && key != JIM_KEY_T3 && key != JIM_KEY_LIFT && !adding) {
-        return 0;
+    const int encoder = key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4;
+    if (os.view == VIEW_CONFIRM) { /* every key answers the pop-up */
+        if (down && key != JIM_KEY_SHIFT) {
+            if (key == JIM_KEY_ENC4 && !os.shift && jim_os_remove(unit, os.row[unit]) == 0) {
+                const unsigned left = jim_os_chain_length(unit);
+                os.row[unit] = os.row[unit] > left + 1u ? left + 1u : os.row[unit];
+                os.selected[unit] = os.selected[unit] > left ? left : os.selected[unit];
+            }
+            os.view = VIEW_LIST;
+        }
+        return key != JIM_KEY_SHIFT;
+    }
+    if (key == JIM_KEY_T1 || key == JIM_KEY_T3) {
+        if (down && key == JIM_KEY_T3 && os.shift) {
+            os.view = VIEW_LIST;
+            const unsigned shown = shown_effect(unit);
+            os.row[unit] = shown ? shown : length + 1u;
+        } else if (down && key == JIM_KEY_T3) {
+            os.view = VIEW_PAGE;
+            if (mode != MODE_MASTER) {
+                os.page[mode] = PAGE_EFFECTS;
+            }
+        } else if (down && mode != MODE_MASTER) {
+            os.view = VIEW_PAGE;
+            os.page[mode] = PAGE_SOURCE;
+        }
+        return 1;
+    }
+    if (os.view == VIEW_PAGE || !encoder) {
+        return 0; /* the other keys, and an effect's own page, as before */
     }
     if (!down) {
         return 1;
     }
-    if (adding) {
+    if (os.view == VIEW_ADD) {
+        if (key == JIM_KEY_ENC4) {
+            const jim_module *const *list;
+            const unsigned count = jim_audio_catalogue(&list);
+            if (os.browse < count && jim_os_insert(unit, length + 1u, list[os.browse]) == 0) {
+                os.selected[unit] = length + 1u; /* straight to its page */
+                os.view = VIEW_PAGE;
+                if (mode != MODE_MASTER) {
+                    os.page[mode] = PAGE_EFFECTS;
+                }
+            }
+        } else if (key == JIM_KEY_ENC1) {
+            os.view = VIEW_LIST; /* blue click: back */
+        }
+        return 1;
+    }
+    /* the effects list */
+    if (key == JIM_KEY_ENC4 && os.shift) {
+        if (os.row[unit] <= length) {
+            os.view = VIEW_CONFIRM;
+        }
+    } else if (key == JIM_KEY_ENC4) {
+        if (os.row[unit] > length) {
+            os.view = VIEW_ADD;
+            os.browse = 0;
+        } else {
+            os.selected[unit] = os.row[unit];
+            os.view = VIEW_PAGE;
+            if (mode != MODE_MASTER) {
+                os.page[mode] = PAGE_EFFECTS;
+            }
+        }
+    }
+    return 1;
+}
+
+/* Turns on the effects list and the effects to add (E100); 1 if it was one. Blue: the row (shift: moves the effect);
+ * white and green: the row's listed parameters (ABI 4). */
+static int effects_turn(const jim_input *event)
+{
+    if (!has_effects(os.mode) || os.view == VIEW_PAGE || os.settings || os.finder) {
+        return 0;
+    }
+    const jim_unit unit = mode_unit(os.mode);
+    const unsigned length = jim_os_chain_length(unit);
+    if (os.view == VIEW_ADD) {
         const jim_module *const *list;
         const unsigned count = jim_audio_catalogue(&list);
-        const unsigned at = os.browsing ? os.insert_at : length + 1u;
-        if (os.browse < count && jim_os_insert(unit, at, list[os.browse]) == 0) {
-            os.selected[unit] = at;
+        if (event->id == JIM_ENCODER_1 && count) {
+            const int b = (int)os.browse + event->delta;
+            os.browse = (unsigned)(b < 0 ? 0 : b >= (int)count ? (int)count - 1 : b);
         }
-        os.browsing = 0;
-    } else if (key == JIM_KEY_T1) {
-        if (mode != MODE_MASTER) {
-            os.page[mode] = PAGE_SOURCE;
+    } else if (os.view == VIEW_LIST && event->id == JIM_ENCODER_1 && os.shift) {
+        for (int d = event->delta; d != 0 && os.row[unit] <= length; d += d > 0 ? -1 : 1) {
+            if (jim_os_move(unit, os.row[unit], d > 0 ? 1 : -1) != 0) {
+                break;
+            }
+            os.row[unit] = d > 0 ? os.row[unit] + 1u : os.row[unit] - 1u;
+            os.selected[unit] = os.row[unit];
         }
-        os.browsing = 0;
-    } else if (key == JIM_KEY_T3 && os.shift) {
-        os.page[mode] = PAGE_EFFECTS;
-        os.insert_at = os.selected[unit] <= length ? os.selected[unit] + 1u : length + 1u;
-        os.browsing = 1;
-    } else if (key == JIM_KEY_T3) {
-        if (!on_effects(mode)) {
-            os.page[mode] = PAGE_EFFECTS;
-            os.selected[unit] = os.selected[unit] > length + 1u ? 1u : os.selected[unit];
-        } else {
-            os.selected[unit] = os.selected[unit] >= length + 1u ? 1u : os.selected[unit] + 1u;
+    } else if (os.view == VIEW_LIST && event->id == JIM_ENCODER_1) {
+        const int r = (int)os.row[unit] + event->delta;
+        os.row[unit] = (unsigned)(r < 1 ? 1 : r > (int)length + 1 ? (int)length + 1 : r);
+    } else if (os.view == VIEW_LIST && (event->id == JIM_ENCODER_3 || event->id == JIM_ENCODER_2) &&
+               os.row[unit] <= length) {
+        const jim_module *m = jim_os_slot_module(unit, os.row[unit]);
+        uint8_t *values = jim_audio_values(unit, os.row[unit]);
+        const unsigned p = m ? m->listed[event->id == JIM_ENCODER_3 ? 0 : 1] : 0u; /* white: [0], green: [1] */
+        if (values && p >= 1u && p <= JIM_PARAM_COUNT && m->params[p - 1u].name &&
+            !(m->endless & (1u << (p - 1u)))) {
+            const int v = (int)values[p - 1u] + event->delta;
+            values[p - 1u] = (uint8_t)(v < 0 ? 0 : v > VALUE_MAX ? VALUE_MAX : v);
+            send_param(unit, os.row[unit], (int)p - 1);
         }
-        os.browsing = 0;
-    } else if (key == JIM_KEY_LIFT && on_effects(mode) && !browser(mode)) {
-        if (jim_os_remove(unit, os.selected[unit]) == 0) {
-            const unsigned left = jim_os_chain_length(unit);
-            os.selected[unit] = os.selected[unit] > left ? (left ? left : 1u) : os.selected[unit];
-        }
-    } else {
-        return key != JIM_KEY_LIFT; /* lift elsewhere: not ours (the tape's, in its mode) */
     }
-    if (!was_browsing && browser(mode)) {
-        os.browse = 0;
-    }
+    os.dirty = 1;
     return 1;
 }
 
@@ -573,14 +729,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (event->id >= JIM_ENCODER_COUNT) {
             return;
         }
-        if (browser(os.mode)) { /* ADR 0008: blue chooses an effect to add */
-            const jim_module *const *list;
-            const unsigned count = jim_audio_catalogue(&list);
-            if (event->id == JIM_ENCODER_1 && count) {
-                const int b = (int)os.browse + event->delta;
-                os.browse = (unsigned)(b < 0 ? 0 : b >= (int)count ? (int)count - 1 : b);
-                os.dirty = 1;
-            }
+        if (effects_turn(event)) { /* E100: the effects list's turns */
             return;
         }
         const jim_module *module = mode_module(os.mode);
@@ -623,8 +772,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         /* a key the mode's module asked for (tape.md T1): it gets it, down and up, with the shift state */
         const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)(os.shift ? 1 : 0), (uint8_t)(down ? 1 : 0), (uint8_t)mkey, 0 };
         to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
-    } else if (pages_key(key, down)) {
-        /* T1, T3, lift and the browser's choice in synth, drum and master modes (ADR 0008) */
+    } else if (effects_key(key, down)) {
+        /* T1, T3 and the effects list's keys in synth, drum and master modes (ADR 0008, E100) */
     } else if (key >= JIM_KEY_ENC1 && key < JIM_KEY_ENC1 + (int)JIM_ENCODERS && down && !os.finder) {
         /* An encoder pressed: the module's tap (4-7 with shift), if it declares one (the module ABI) */
         const jim_module *module = mode_module(os.mode);
@@ -666,8 +815,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         }
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         os.mode = key - JIM_KEY_SYNTH;
-        os.browsing = 0;
-        os.browse = 0; /* a browser opens on its first row (ADR 0008) */
+        os.view = VIEW_PAGE; /* a mode opens on its page (E100) */
         if (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) {
             os.drums = os.mode == MODE_DRUM; /* E98: the keyboard's instrument, kept through tape and mixer */
         }

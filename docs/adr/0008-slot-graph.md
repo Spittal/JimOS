@@ -93,20 +93,24 @@ keep the memory the platform gave them.
   That is "unlimited within CPU": the CPU says no, not a count. *(Bypassing
   follows once the meters are measured on the unit.)*
 
-**The UI (synth, drum and master modes).**
-- **T1 to T4 are the host's** in these modes, as on the OP-1: T1 the source,
-  T3 the effects. *(T2: note effects, and T4: modulators, come in stage 3.)*
-  The tape's mode is unchanged: the tape still owns its keys.
-- **The effects page:**
-  - shows the chain, each effect named, with the selected one marked;
-  - the encoders are the selected effect's, on its standard screen or its own
-    `draw`;
-  - **T3 again** selects the next effect. After the last comes "+".
-  - **On "+", or shift + T3:** the browser opens, listing the effect modules
-    the platform has registered (`jim_os_catalogue_add`). Blue scrolls; a
-    blue press, or T3, inserts the effect after the selected one.
-  - **Lift** removes the selected effect.
-- **The master mode** opens on the master's effects page.
+**The UI (synth, drum and master modes)** (the owner's design, E100; it
+replaces stage 1's first version, which stepped through effects with T3).
+- **T1** shows the source. **T3** shows the effect last shown, or the first.
+  With none, the page says "no effect, shift + T3 to add".
+- **Shift + T3** opens the **effects list**: a row per effect in the chain's
+  order, each showing its listed controls (ABI 4, `listed`), then "add new
+  effect".
+  - **Blue** scrolls the rows. **Shift + blue** moves the highlighted effect
+    earlier or later; never the "add" row.
+  - **White and green** turn the highlighted effect's listed controls:
+    `listed[0]` and `listed[1]`, nearly always its dry/wet first.
+  - **A red click** on an effect opens its page. On "add new effect" it
+    opens the effects to add, where blue scrolls, a red click adds the effect
+    at the end and opens its page, and a blue click goes back.
+  - **Shift + red click** asks to delete the effect, in a pop-up like the
+    crash page: a red click deletes, any other key keeps it.
+- **Lift does nothing here:** the list is the one way to delete.
+- **The master mode** works the same way, without a source.
 
 **Not prescriptive about tracks** (the owner, 2026-12-02). The multitrack
 module declares its track count; stage 2's mixer takes whatever it declares.

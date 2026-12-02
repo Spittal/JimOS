@@ -504,6 +504,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 
 const jim_module jim_engine_eq = {
     .abi_version = JIM_MODULE_ABI_VERSION,
+    .listed = { JIM_EQ_PARAM_MIX + 1u, 0 }, /* the effects list's white encoder: its dry/wet (ABI 4) */
     .kind = JIM_MODULE_EFFECT,
     .id = "org.jimos.eq",
     .name = "eq",

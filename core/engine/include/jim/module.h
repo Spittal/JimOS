@@ -34,7 +34,8 @@
 #define JIM_COLD
 #endif
 
-#define JIM_MODULE_ABI_VERSION 3u /* 1 was the engine ABI (jim/engine.h): render(), synths only; 2 had no idle() */
+#define JIM_MODULE_ABI_VERSION 4u /* 1 was the engine ABI (jim/engine.h): render(), synths only; 2 had no idle(); 3 no
+                                  * listed[] */
 #define JIM_SAMPLE_RATE 44100u
 /* The controls (the owner, 2026-12-01: shift layers and taps are part of the contract). Parameters 0-3 are the
  * encoders turned (blue, green, white, orange), 4-7 the same with shift held. Taps 0-3 are the encoders pressed,
@@ -110,6 +111,10 @@ typedef struct jim_module {
     uint32_t bulk_size;        /* big memory it would like (SDRAM on the unit, slow; 0: none): config.bulk */
     uint32_t keys;             /* the keys it wants (JIM_MKEY_BIT mask) while its mode is on screen */
     uint32_t endless;          /* parameters that are endless (bit p): turns arrive as JIM_EVENT_TURN, no bar shown */
+    /* ABI 4 (E100): an effect's parameters shown and turned on the effects list, by the white encoder ([0]) and the
+     * green ([1]): the parameter's number + 1, or 0 for none. Nearly always [0] is the effect's dry/wet (the owner,
+     * 2026-12-02); a module may list any parameter, or none. */
+    uint8_t listed[2];
     jim_param_info params[JIM_PARAM_COUNT]; /* 0-3 the encoders, 4-7 shift + the encoders */
     const char *taps[JIM_TAP_COUNT];        /* what pressing an encoder does (4-7: with shift), at most 12 characters;
                                              * null: nothing (no event is sent) */

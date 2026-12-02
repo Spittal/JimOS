@@ -94,6 +94,8 @@ int jim_os_catalogue_add(const jim_module *module);
 int jim_os_insert(jim_unit unit, unsigned place, const jim_module *module);
 /* Removes the effect at `place` (1..length); its memory is freed once the audio path has let go of it. 0 or -1. */
 int jim_os_remove(jim_unit unit, unsigned place);
+/* Moves the effect at `place` one step earlier (delta -1) or later (+1) in its chain, between blocks. 0 or -1. */
+int jim_os_move(jim_unit unit, unsigned place, int delta);
 /* How many effects a channel or the master holds, and the module at a place (0: a channel's source), or null. */
 unsigned jim_os_chain_length(jim_unit unit);
 const jim_module *jim_os_slot_module(jim_unit unit, unsigned place);

@@ -1,23 +1,30 @@
-# The slot graph's effects (ADR 0008, E99): in synth, drum and master modes T1 is the source, T3 the effects page.
-# T3 again steps to the next effect, then to "+" (the browser), then round; on the browser blue chooses and a blue press
-# adds after the last; shift + T3 adds after the effect shown; lift removes it. Run: jimos test. Goldens: golden/effects-*.png, looked at first.
+# The effects list (the owner's design, E100; ADR 0008): in synth, drum and master modes T1 is the source and T3 the
+# effect last shown (or the first, or "no effect"). Shift + T3 is the effects list: the chain in order, then "add new
+# effect". Blue scrolls (shift: moves the effect), white and green turn the row's listed controls (ABI 4), red click
+# opens the effect or adds one, shift + red click deletes after a pop-up. Run: jimos test. Goldens: golden/effects-*.png.
 
-# Synth: no effects yet, so T3 opens the browser
+# Synth: no effects yet
 press t3
+expect ui bar.crumbs == synth / no effect
+expect ui effects == no effect
+expect screen golden/effects-none.png
+
+# Shift + T3: the list, only "add new effect" so far
+down shift
+press t3
+up shift
+expect ui bar.crumbs == synth / effects
+expect ui list.rows == 1
+expect ui row.0 == add new effect
+press enc4                                  # red click: the effects to add
 expect ui bar.crumbs == synth / add effect
-expect ui list.rows == 2
 expect ui row.0 == drive
 expect ui row.1 == eq
-down help
-expect ui help == add effect
-up help
-
-# Add the drive (the browser's first row)
-press enc1
+press enc4                                  # red click: add the drive, straight to its page
 expect ui bar.crumbs == synth / 1/1 drive
 expect log added drive
-expect ui label.enc1 == drive              # the drive's own parameters on the encoders
-expect ui encoder.enc1 == 40              # its drive starts at 40
+expect ui label.enc1 == drive
+expect ui encoder.enc1 == 40
 turn enc1 10
 expect ui encoder.enc1 == 50
 down c4
@@ -25,67 +32,99 @@ wait 200
 expect audio active
 up c4
 
-# T3: on to "+", then the EQ added after the drive
-press t3
-expect ui bar.crumbs == synth / add effect
-turn enc1 1
-expect ui list.selected == eq
-press enc1
-expect ui bar.crumbs == synth / 2/2 eq
-expect screen golden/effects-synth-eq.png
-
-# T3 goes round ("+", then the first): the drive again, its value kept
-press t3
-expect ui bar.crumbs == synth / add effect
-press t3
-expect ui bar.crumbs == synth / 1/2 drive
-expect ui encoder.enc1 == 50
-
-# T1: back to the synth's own controls; T3 returns to the effect last shown
-press t1
-expect ui bar.crumbs == synth / sub
-press t3
-expect ui bar.crumbs == synth / 1/2 drive
-
-# Shift + T3: add after the effect shown, here a second drive between the first and the EQ
+# Back to the list, and add the EQ after it
 down shift
 press t3
 up shift
-expect ui bar.crumbs == synth / add effect
-expect ui list.selected == drive           # the browser opens on its first row
-press enc1
-expect ui bar.crumbs == synth / 2/3 drive
-expect ui encoder.enc1 == 40               # a new drive starts at its own values
-
-# Lift removes the effect shown
-press lift
+expect ui list.rows == 2
+expect ui row.0 == drive
+expect ui list.selected == drive            # the list opens on the effect shown
+turn enc1 1
+expect ui list.selected == add new effect
+press enc4
+turn enc1 1
+expect ui list.selected == eq
+press enc1                                  # blue click: back to the list
+expect ui bar.crumbs == synth / effects
+press enc4
+turn enc1 1
+press enc4
 expect ui bar.crumbs == synth / 2/2 eq
-press lift
-press lift
-expect ui bar.crumbs == synth / add effect  # all gone: the browser again
+
+# T3 shows the effect last shown; T1 the sound
+press t1
+expect ui bar.crumbs == synth / sub
+press t3
+expect ui bar.crumbs == synth / 2/2 eq
+
+# The list's rows show each effect's listed control; white turns it
+down shift
+press t3
+up shift
+expect ui list.selected == eq
+turn enc3 -30                               # white: the EQ's dry/wet
+turn enc1 -1
+expect ui list.selected == drive
+turn enc3 -50                               # the drive's mix
+expect screen golden/effects-list.png
+press enc4                                  # red click: open the drive
+expect ui bar.crumbs == synth / 1/2 drive
+expect ui encoder.enc3 == 50                # its mix, as turned on the list
+expect ui encoder.enc1 == 50                # its drive, as left
+
+# Shift + blue moves the drive after the EQ
+down shift
+press t3
+turn enc1 1
+up shift
+expect ui row.0 == eq
+expect ui row.1 == drive
+expect ui list.selected == drive
+turn enc1 1
+down shift
+turn enc1 1                                 # not the "add" row: nothing moves
+up shift
+expect ui row.1 == drive
+
+# Shift + red click: the pop-up; any other key keeps it, red click deletes
+turn enc1 -2
+expect ui list.selected == eq
+down shift
+press enc4
+up shift
+expect ui confirm == delete eq?
+expect screen golden/effects-confirm.png
+press enc1                                  # blue click: keep it
+expect no ui confirm
+expect ui list.rows == 3
+down shift
+press enc4
+up shift
+press enc4                                  # red click: delete
+expect ui list.rows == 2
+expect ui row.0 == drive
 down c4
 wait 200
 expect audio active
 up c4
 
-# Drum mode has its own chain
+# Drum mode has its own chain; the master too (the mixer key)
 press drum
 press t3
-expect ui bar.crumbs == drum / add effect
-press enc1
-expect ui bar.crumbs == drum / 1/1 drive
-
-# The master: the mixer key shows its effects
+expect ui bar.crumbs == drum / no effect
 press mixer
 expect ui bar.mode == master
-expect ui bar.crumbs == master / add effect
+expect ui bar.crumbs == master / no effect
+down shift
+press t3
+up shift
+press enc4
 turn enc1 1
-press enc1
+press enc4
 expect ui bar.crumbs == master / 1/1 eq
 press synth
 down c4
 wait 200
-expect audio active                        # synth through the master's EQ
+expect audio active                         # synth through the master's EQ
 up c4
-expect screen golden/effects-synth-page.png
 expect visible

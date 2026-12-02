@@ -170,6 +170,13 @@ static void test_order(void)
     CHECK(jim_os_slot_module(JIM_UNIT_SYNTH, 1) == &fx_times2);
     CHECK(jim_os_slot_module(JIM_UNIT_SYNTH, 2) == &fx_plus);
     CHECK_EQ_I(block(), 0 * 2 + P); /* the source is at 0: x2 then +1000 (as sent) */
+    CHECK_EQ_I(jim_os_move(JIM_UNIT_SYNTH, 1, +1), 0); /* E100: x2 after +1000 now */
+    CHECK(jim_os_slot_module(JIM_UNIT_SYNTH, 1) == &fx_plus);
+    CHECK_EQ_I(block(), (0 + P) * 2);
+    CHECK_EQ_I(jim_os_move(JIM_UNIT_SYNTH, 2, +1), -1); /* nothing after the last */
+    CHECK_EQ_I(jim_os_move(JIM_UNIT_SYNTH, 1, -1), -1); /* nothing before the first */
+    CHECK_EQ_I(jim_os_move(JIM_UNIT_SYNTH, 2, -1), 0);  /* and back */
+    CHECK_EQ_I(block(), 0 * 2 + P);
 }
 
 static void test_master_after_channels(void)

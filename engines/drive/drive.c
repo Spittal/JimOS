@@ -199,6 +199,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
 
 const jim_module jim_engine_drive = {
     .abi_version = JIM_MODULE_ABI_VERSION,
+    .listed = { JIM_DRIVE_PARAM_MIX + 1u, 0 }, /* the effects list's white encoder: its mix (ABI 4) */
     .kind = JIM_MODULE_EFFECT,
     .id = "org.jimos.drive",
     .name = "drive",
