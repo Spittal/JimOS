@@ -294,9 +294,22 @@ controller has registers that look like its own power supply
   identify; any other answer stops it. An image built for a unit whose owner
   confirmed the variant (S7) may continue in that variant's script and no
   other (`--confirmed`). No frame is sent unless a whole script has played.
-- **Pin settings beyond the panel's script** are allowed when TE's firmware
-  sets them the same way on this board, the owner approves, and the driver
-  sets exactly those values. So far, all on the Samsung path:
+- **Pin settings beyond the panel's script** (amended 2026-12-01, the
+  owner's decision: TE's firmware means the stock application as much as
+  TE-BOOT, a boot loader):
+  - **Seen on this board:** a setting that TE's firmware (TE-BOOT or the
+    stock application) was seen making on this board, read from the unit or
+    captured on its bus, is allowed on that evidence. The driver sets
+    exactly those values and cites the experiment. No per-item approval, as
+    with S4's values seen on the bus.
+  - **Only read in TE's code** (static reading, a saved copy): this needs the
+    owner's approval, recorded in the experiment log.
+  - The emulator gate still compares the start-up with TE-BOOT's, the only
+    TE firmware it can run. A stock-application setting must be listed
+    there, in `tools/panel_script.py`, with its citation.
+
+  The settings so far, all on the Samsung path, each approved by the owner
+  before this amendment:
   - the stock audio pins, `PORTG_MUX` 0x0550 then `PORTG_FER` 0x8FFC, which
     hand SPORT0's pins to the codec (2026-11-30, E23, E43);
   - PG1 as an output, driven high, as the stock firmware's power code does
@@ -304,6 +317,16 @@ controller has registers that look like its own power supply
   - `PPI_DELAY` 0 instead of TE-BOOT's 29, so the panel shows its first 30
     rows (2026-11-30, E32, E33). It times the PPI's output and writes no
     panel register.
+- **The panel's supply off at standby** (the owner's approval, 2026-12-01,
+  E75, E76: read in the stock application's code). With the power switch
+  off, JimOS stops the video (frame timers, PPI, DMA), then writes 0x20
+  register 0x15 (OLATB) = 0x00, which switches off the panel's supply bits 3
+  and 5. TE-BOOT itself writes that value during its panel start-up (E3),
+  and the stock application clears the same two bits at switch-off. PH9 is
+  already low (the panel script drives it low and nothing raises it). The
+  panel isn't powered again until the unit restarts: switching on restarts
+  through the watchdog, as the stock application does, and TE-BOOT's panel
+  start-up runs again.
 - **Input buffers, for one diagnostic** (the owner's approval, 2026-12-01,
   E73, to find the power switch). TE's firmware never sets these: the
   exception is the owner's alone.
