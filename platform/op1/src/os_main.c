@@ -174,6 +174,10 @@ static void watch_interrupts(void)
     }
 }
 
+#ifdef JIM_TEST_BURST
+static uint32_t burst_passes; /* E103: the burst's main-loop passes since the last report */
+#endif
+
 int main(void)
 {
     /* E95: the instruction cache first, for the code in SDRAM (op1.ld's .text_sdram, main among it). It is off at
@@ -181,6 +185,11 @@ int main(void)
     const uint32_t imem_at_start = jim_op1_cache_imem();
     jim_op1_watchdog_nmi(); /* first: a hang's reset must find the cache off (op1_restart.h) */
     jim_op1_cache_on();
+#if JIM_TEST_BURST == 2
+    jim_op1_sdram_core_first(); /* jimos-os-bursttest's comparison run: the reset value's order, core first */
+#else
+    jim_op1_sdram_dma_first(); /* E103: the panel's video before the core on SDRAM, as the stock application runs */
+#endif
     /* Loaded from RAM by an earlier image (E45)? Then the clocks are set and the panel is up and streaming this
      * very frame buffer (in .persist): skip both, and feed the watchdog the loader armed. */
     jim_crash_init(); /* E69: how the last run ended, and the exception vectors */
@@ -336,6 +345,45 @@ int main(void)
         jim_hal_op1_set_time(now_ms);
         jim_crash_tick(now_ms);
         watch_interrupts();
+#ifdef JIM_TEST_BURST
+        { /* jimos-os-bursttest (E103): the worst a module could do to SDRAM, every pass of the main loop: 64 KB of
+           * back-to-back stores, then the same read, changed and written back, in order (E101's FFT ran like this, in
+           * open rows, at the bus's full speed; scattered accesses, each waiting for a row to open, didn't starve the
+           * video at all in the first try). With E103's priority the panel's video must never underrun (ppi in the
+           * 10 s line stays 0x0800). Never installed. */
+            static uint32_t burst[1u << 14] __attribute__((section(".sdram"), aligned(32)));
+            static uint32_t next_s = 10000u;
+            volatile uint32_t *const w = burst;
+            const int on = now_ms >= 10000u && now_ms < 30000u; /* 20 s of it, then quiet: USB and the log come back */
+            if (now_ms >= next_s && now_ms < 32000u) { /* every second: the loop alive, the bus setting, the video */
+                next_s += 1000u;
+                char bl[60], bn[12];
+                jim_str_copy(bl, sizeof bl, on ? "burst on: passes " : "burst off: passes ");
+                jim_decimal(bn, (int32_t)burst_passes);
+                jim_str_append(bl, sizeof bl, bn);
+                jim_str_append(bl, sizeof bl, " amgctl ");
+                jim_hex(bn, jim_op1_sdram_amgctl(), 4);
+                jim_str_append(bl, sizeof bl, bn);
+                jim_str_append(bl, sizeof bl, " ppi ");
+                jim_hex(bn, jim_op1_display_status(), 8);
+                jim_str_append(bl, sizeof bl, bn);
+                jim_hal_log(JIM_LOG_INFO, "test", bl);
+                burst_passes = 0;
+            }
+            for (uint32_t i = 0; on && i < (1u << 14); i += 4) {
+                w[i] = i;
+                w[i + 1] = i;
+                w[i + 2] = i;
+                w[i + 3] = i;
+            }
+            for (uint32_t i = 0; on && i < (1u << 14); i += 2) {
+                const uint32_t x = w[i], y = w[i + 1];
+                w[i] = y + 1u;
+                w[i + 1] = x + 1u;
+            }
+            burst_passes++;
+        }
+#endif
         static uint32_t heard, heard_at;
         const uint32_t rendered = jim_op1_audio_rendered();
         if (rendered != heard || !codec_clocked) {
@@ -433,6 +481,19 @@ int main(void)
                 jim_str_append(line, sizeof line, n);
                 jim_hal_log(JIM_LOG_INFO, "cpu", line);
             }
+#ifdef JIM_TEST_BURST
+            {
+                char bl[60], bn[12];
+                jim_str_copy(bl, sizeof bl, "burst passes ");
+                jim_decimal(bn, (int32_t)burst_passes);
+                jim_str_append(bl, sizeof bl, bn);
+                jim_str_append(bl, sizeof bl, ", amgctl ");
+                jim_hex(bn, jim_op1_sdram_amgctl(), 4);
+                jim_str_append(bl, sizeof bl, bn);
+                jim_hal_log(JIM_LOG_INFO, "test", bl);
+                burst_passes = 0;
+            }
+#endif
 #ifdef JIM_TEST_NMI
             {
                 char nl[40], nn[12];

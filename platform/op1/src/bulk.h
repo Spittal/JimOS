@@ -12,5 +12,14 @@ int jim_op1_bulk_zero(void);
 /* Zeroes `bytes` (a multiple of 4) at `p` (aligned to 4) by memory DMA; 0 when done (ADR 0008: jim_hal_clear). Main
  * loop only: memory DMA stream 0 is shared with the display's copies, which also run there. */
 int jim_op1_mdma_zero(void *p, uint32_t bytes);
+/* E103: DMA before the core on the external bus (EBIU_AMGCTL's CDPRIO), as the stock application runs (E44:
+ * 0x01F2, the reset value 0x00F2 plus CDPRIO). The panel's video DMA then always wins over the core's SDRAM accesses,
+ * so no burst of the core's (a module's FFT, E101) can starve it and shift the picture. Call once, early. */
+void jim_op1_sdram_dma_first(void);
+/* The reset value's order back (core first), as TE-BOOT leaves it: only for jimos-os-bursttest's comparison run, since
+ * a run from RAM inherits the bit from the image before. */
+void jim_op1_sdram_core_first(void);
+/* EBIU_AMGCTL now. */
+uint16_t jim_op1_sdram_amgctl(void);
 
 #endif

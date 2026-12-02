@@ -53,6 +53,13 @@ jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/hal_op1.c src/log_rin
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
 
+set(JIM_TEST_BURST_MODE 1 CACHE STRING "jimos-os-bursttest: 1 with E103's bus priority, 2 without (the A/B run)")
+# jimos-os-bursttest (E103): jimos-os whose main loop hammers SDRAM with scattered core accesses: with the bus giving
+# DMA priority, the panel's video must still never underrun. A release check. Never installed.
+jim_op1_image(jimos-os-bursttest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
+target_compile_definitions(jimos-os-bursttest PRIVATE JIM_TEST_BURST=${JIM_TEST_BURST_MODE})
+
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
 jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)

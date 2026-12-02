@@ -26,6 +26,9 @@
 #define DMA_DONE 0x0001u
 #define DMA_ERR 0x0002u
 
+#define EBIU_AMGCTL MMR16(0xFFC00A00u) /* HRM rev 1.2 p7-20 (fig. 7-6): reset 0x00F2 */
+#define CDPRIO 0x0100u               /* bit 8: DMA before the core, for the AMC and the SDC (p7-18, p7-43, p2-12) */
+
 #define ROW 0x4000u /* words a row: 64 KB */
 
 uint8_t jim_op1_bulk[JIM_OP1_BULK_BYTES] __attribute__((section(".bulk"), aligned(32)));
@@ -82,4 +85,26 @@ int jim_op1_mdma_zero(void *p, uint32_t bytes)
 int jim_op1_bulk_zero(void)
 {
     return jim_op1_mdma_zero(jim_op1_bulk, JIM_OP1_BULK_BYTES);
+}
+
+void jim_op1_sdram_dma_first(void)
+{
+    /* HRM rev 1.2 p2-8: by default the core's external accesses come before DMA's unless a DMA is "urgent", and the
+     * PPI's DMA only becomes urgent once its FIFO is already empty: too late for a panel that must be fed every
+     * pixel clock (E40's underruns). With CDPRIO (p7-43) every DMA request, the memory DMAs included, is served
+     * before the core's; the core waits only while a DMA is moving data. Only this bit changes (read-modify-write);
+     * the asynchronous banks' enables and CLKOUT keep TE-BOOT's values. A reset puts it back to 0x00F2. */
+    EBIU_AMGCTL = (uint16_t)(EBIU_AMGCTL | CDPRIO);
+    __asm__ volatile("SSYNC;");
+}
+
+void jim_op1_sdram_core_first(void)
+{
+    EBIU_AMGCTL = (uint16_t)(EBIU_AMGCTL & ~CDPRIO);
+    __asm__ volatile("SSYNC;");
+}
+
+uint16_t jim_op1_sdram_amgctl(void)
+{
+    return EBIU_AMGCTL;
 }

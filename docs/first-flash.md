@@ -74,6 +74,10 @@ SHA-256. Only `build/release/JIMOS.OP1` goes to the OP-1.
   | `jimos-os-stalltest` | masks the audio interrupt | "the audio stopped for 2 s" |
 
   These exercise every way the image restarts with the instruction cache on.
+- `jimos-os-bursttest` (E103), from RAM: from 10 s to 30 s it streams through
+  SDRAM as hard as the core can. Every `test: burst on` line must show `amgctl
+  01F2` and `ppi 00080800` (no underrun), and the picture must not move. Then
+  restart the unit (`python3 -I tools/op1_usb.py --reboot`).
   One that doesn't come back leaves the screen black until power is removed.
   That is recoverable (TE-BOOT is untouched), but the release waits.
 

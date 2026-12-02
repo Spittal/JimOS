@@ -114,9 +114,10 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 3. A test in `tests/` (golden hash plus block-size invariance), and a benchmark entry.
 4. Help is built from your declared parameters and taps; `help` lines are notes on anything else, never
    "blue: cutoff" (docs/plans/ui-kit.md). Name every control well: those names are the help.
-5. Never work in bursts on big memory (`bulk`: SDRAM on the unit): the core's own burst of accesses there starves
-   the panel's video and shifts the picture (E40, E63, E101). Heavy main-loop work (an FFT) goes in
-   `config->idle_scratch` inside `idle()`: copy in, work there, copy out.
+5. Heavy work goes in L1, not in big memory (`bulk`: SDRAM on the unit): L1 is about ten times faster. The panel's
+   video has priority on SDRAM (E103), so a burst there can no longer shift the picture, but it does wait behind the
+   video and audio DMA. Heavy main-loop work (an FFT) goes in `config->idle_scratch` inside `idle()`: copy in, work
+   there, copy out (E101).
 6. Code off the audio path (drawing, help, menus) is `JIM_COLD`: on the unit it runs from SDRAM through the
    instruction cache, leaving L1 for audio (E95). Never on anything `process` calls.
 7. Use `core/dsp`'s operations; don't write them out again (E102). In `jim/dsp/fixed.h`: `q31_soft_clip` (the cubic

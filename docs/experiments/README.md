@@ -5555,3 +5555,67 @@ golden hash and the L1 size are unchanged.
 register-allocation luck, not a property of the operation, and would make
 the two steps differ for no reason an author could follow. Worth a look if
 the EQ's band loop is ever tuned on purpose.
+
+## E103: DMA before the core on SDRAM: the picture can no longer shift (2026-12-02, platform lane)
+
+**Question.** The picture shifts whenever the core streams through SDRAM
+while the panel's video DMA reads its frame there (E40, E63, E101). Each time
+we moved the offending work into L1 and added a rule for module authors. The
+owner asked for the systematic fix instead: is the rule a patch?
+
+**The manual.** HRM rev 1.2 p2-8: on the external bus the order is a core
+locked access, then an *urgent* DMA, then the core, then a normal DMA. A DMA
+channel turns urgent only once its FIFO is already empty (p6-48): for the
+panel's PPI that is the underrun itself. `EBIU_AMGCTL`'s CDPRIO bit (p7-18 to
+p7-20, fig. 7-6; p7-43 for the SDRAM controller; p2-12) puts every DMA
+request, the memory DMAs included, before the core's. Reset value 0x00F2.
+**The evidence.** The stock application runs with 0x01F2: the reset value
+plus CDPRIO (E23's register snapshot, read in E43/E44). TE-BOOT leaves the
+reset value. A core register, no chip or pin (SAFETY.md).
+
+**Change.**
+- `jim_op1_sdram_dma_first()` (bulk.c) sets CDPRIO, read-modify-write, at
+  the top of `main` (after the instruction cache), so every jimos-os image,
+  and every RAM run, has it. A reset brings back 0x00F2.
+- `jimos-os-bursttest`: jimos-os whose main loop, from 10 s to 30 s after
+  start, writes 64 KB of SDRAM back to back and then reads, changes and
+  writes it back, in order, every pass. It logs every second: passes, `EBIU_AMGCTL`, and
+  `PPI_STATUS`/`DMA0_IRQ_STATUS`. With `-DJIM_TEST_BURST_MODE=2` it clears the
+  bit instead (the comparison: a RAM run inherits it from the image before).
+
+**Results (device, 2026-12-02).**
+- Scattered accesses (4096 read-modify-writes, each in another SDRAM row,
+  per pass) never underran, even core first: each waited for its row, so the
+  core never kept the bus busy. E101's FFT and E40's copy were sequential,
+  in open rows.
+- Sequential bursts, core first (`amgctl 00F2`): the PPI underran within the
+  first second (`ppi 2800`). The picture shifted and kept shifting, and an
+  unbounded run also lost USB (its main loop, about 4.5 ms a pass, too slow
+  for USB to reconnect after a RAM run).
+- Sequential bursts, DMA first (`amgctl 01F2`): no underrun in two 20 s runs
+  (`ppi 0800` every second), audio late 0. The burst made 156 passes a
+  second against 222 core first: the core, streaming nothing but SDRAM, got
+  about 30% less done while the video and audio DMA went first.
+- The real cost, jimos-os with the EQ added, a chord held and three
+  encoders turned for a minute (E101's case), the same session each way:
+
+  | | Core first | DMA first |
+  |---|---|---|
+  | audio CPU, mean / worst (per mille) | 273 / 280 | 274 / 283–289 |
+  | longest present (draw) | 6.0–6.1 ms | 6.2–6.5 ms |
+  | longest tick (the EQ's analyser) | 15.5–16.0 ms | 15.4–16.3 ms |
+  | late audio blocks | 0 | 0 |
+
+  About 1 per mille of audio and 0.3 ms on a redraw, against a picture that
+  can't be starved.
+- An owner report of "shifted" in the first DMA-first run was the earlier
+  core-first run's shift, inherited: a RAM run doesn't restart the panel. The
+  bounded runs read the flag instead of the screen.
+
+**Decision.** CDPRIO on, always. AGENTS.md's rule 5 is now advice for speed
+(L1 is still about ten times faster), no longer a correctness rule.
+`jimos-os-bursttest` joins the release checks (docs/first-flash.md): `ppi`
+must stay 0x0800 through the burst. The data cache remains the performance
+answer for SDRAM-heavy modules (samplers, the tape), not the screen's.
+Underrun recovery (restart the PPI at the next frame on UNDR) stays possible
+as a second net, not needed now.
