@@ -27,6 +27,7 @@
 #include "hal_op1.h"
 #include "bulk.h"
 #include "keys.h"
+#include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_twi.h"
 #include "jim/platform/op1_codec.h"
 
@@ -155,17 +156,17 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     draw_cycles = 0;
     blocks_copied = 0;
     uint32_t keys_cycles = 0;
-    __asm__ volatile("%0 = CYCLES;" : "=d"(t0));
+    t0 = jim_op1_cycles();
     for (int sy = y0; sy < y1; sy += STRIP) {
         const int th = y1 - sy < STRIP ? y1 - sy : STRIP;
         const jim_canvas c = { strip + x0, x1 - x0, th, STRIP_W, x0, sy };
         uint32_t d0, d1;
-        __asm__ volatile("%0 = CYCLES;" : "=d"(d0));
+        d0 = jim_op1_cycles();
         jim_os_draw(&c);
-        __asm__ volatile("%0 = CYCLES;" : "=d"(d1));
+        d1 = jim_op1_cycles();
         draw_cycles += d1 - d0; /* E87: the scene drawn, against the copies */
         jim_keys_sample(); /* a fast flick isn't lost while the screen is drawn (E91); not counted as drawing */
-        __asm__ volatile("%0 = CYCLES;" : "=d"(d0));
+        d0 = jim_op1_cycles();
         keys_cycles += d0 - d1;
         for (int bx = x0; bx < x1; bx += BLOCK) {
             const int bw = x1 - bx < BLOCK ? x1 - bx : BLOCK;
@@ -188,7 +189,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         }
     }
     jim_op1_display_show(panel_frame, panel_screen);
-    __asm__ volatile("%0 = CYCLES;" : "=d"(t1));
+    t1 = jim_op1_cycles();
     t1 -= keys_cycles;
     if (t1 - t0 > present_max) {
         draw_at_max = draw_cycles;

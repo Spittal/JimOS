@@ -2,6 +2,7 @@
 
 #include "jim/gfx.h"
 #include "jim/hal.h"
+#include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_twi.h"
 #include "keys_decode.h"
 
@@ -11,7 +12,6 @@
 /* 0x22 is read every ENCODER_IDLE_US, and every ENCODER_MOVING_US for a while after an encoder moved, from the main
  * loop and between the strips of a screen being drawn (jim_keys_sample): a fast flick crosses a quarter of a
  * quadrature cycle every few milliseconds, and reads further apart than that lose it (2026-12-02). */
-#define CYCLES_US 400u
 #define ENCODER_IDLE_US 4000u
 #define ENCODER_MOVING_US 2000u
 #define MOVING_US 500000u
@@ -27,12 +27,6 @@ static uint32_t read_at, moved_at, stats_at; /* CYCLES */
 static uint32_t gap_max, fast_steps, moved_any;
 static int sampled, encoder_fresh;
 
-static uint32_t cycles(void)
-{
-    uint32_t c;
-    __asm__ volatile("%0 = CYCLES;" : "=d"(c));
-    return c;
-}
 static uint32_t failures;
 /* E71: pins no key or encoder uses, watched for the power switch (M3.12): 0x22's other pins and the panel power
  * expander 0x20's (but its A6/B6 and A7/B7, which move on their own, docs/hardware/keys.md). */
@@ -170,20 +164,20 @@ static int read_encoders(uint16_t *enc)
 
 void jim_keys_sample(void)
 {
-    const uint32_t now = cycles();
+    const uint32_t now = jim_op1_cycles();
     if (!sampled) {
-        moved_at = now - MOVING_US * CYCLES_US; /* not moving yet */
+        moved_at = now - MOVING_US * JIM_OP1_CYCLES_PER_US; /* not moving yet */
         stats_at = now;
     }
-    const uint32_t interval = now - moved_at < MOVING_US * CYCLES_US ? ENCODER_MOVING_US : ENCODER_IDLE_US;
-    if (sampled && now - read_at < interval * CYCLES_US) {
+    const uint32_t interval = now - moved_at < MOVING_US * JIM_OP1_CYCLES_PER_US ? ENCODER_MOVING_US : ENCODER_IDLE_US;
+    if (sampled && now - read_at < interval * JIM_OP1_CYCLES_PER_US) {
         return;
     }
     uint16_t enc;
     if (!read_encoders(&enc)) {
         return;
     }
-    if (sampled && now - moved_at < MOVING_US * CYCLES_US && now - read_at > gap_max) {
+    if (sampled && now - moved_at < MOVING_US * JIM_OP1_CYCLES_PER_US && now - read_at > gap_max) {
         gap_max = now - read_at; /* only while turning: the gaps that matter */
     }
     sampled = 1;
@@ -221,13 +215,13 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
             key_event((jim_key)(JIM_KEY_ENC1 + e), !bit(enc, p->press), now_ms, sink);
         }
     }
-    const uint32_t now = cycles();
-    if (now - stats_at >= STATS_US * CYCLES_US) {
+    const uint32_t now = jim_op1_cycles();
+    if (now - stats_at >= STATS_US * JIM_OP1_CYCLES_PER_US) {
         stats_at = now;
         if (moved_any) { /* how far apart the reads were while an encoder turned (E91) */
             char line[64], number[12];
             jim_str_copy(line, sizeof line, "encoders: reads at most ");
-            jim_decimal(number, (int32_t)(gap_max / CYCLES_US));
+            jim_decimal(number, (int32_t)(gap_max / JIM_OP1_CYCLES_PER_US));
             jim_str_append(line, sizeof line, number);
             jim_str_append(line, sizeof line, " us apart, fast steps ");
             jim_decimal(number, (int32_t)fast_steps);

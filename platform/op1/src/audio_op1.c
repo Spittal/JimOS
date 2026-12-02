@@ -137,7 +137,7 @@ static void render(uint32_t half)
 static void __attribute__((interrupt_handler)) audio_interrupt(void)
 {
     uint32_t t0, t1;
-    __asm__ volatile("%0 = CYCLES;" : "=d"(t0));
+    t0 = jim_op1_cycles();
     uint32_t preempted;
     __asm__ volatile("%0 = RETI;" : "=d"(preempted));
     if (jim_crash_note_pc) {
@@ -146,7 +146,7 @@ static void __attribute__((interrupt_handler)) audio_interrupt(void)
     MMR16(DMA4(IRQ_STATUS)) = DMA_DONE;
     __asm__ volatile("SSYNC;");
     render(1u - playing());
-    __asm__ volatile("%0 = CYCLES;" : "=d"(t1));
+    t1 = jim_op1_cycles();
     const uint32_t busy = t1 - t0;
     if (busy > busy_max) {
         busy_max = busy;
@@ -279,9 +279,7 @@ void jim_op1_audio_load(uint32_t *max_permille, uint32_t *mean_permille)
  * HAL's other code is in SDRAM). */
 uint32_t jim_hal_cycles(void)
 {
-    uint32_t c;
-    __asm__ volatile("%0 = CYCLES;" : "=d"(c));
-    return c;
+    return jim_op1_cycles();
 }
 
 uint32_t jim_hal_cycles_hz(void)

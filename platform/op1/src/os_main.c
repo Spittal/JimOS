@@ -174,13 +174,6 @@ static void watch_interrupts(void)
     }
 }
 
-static inline uint32_t cycles(void)
-{
-    uint32_t value;
-    __asm__ volatile("%0 = CYCLES;" : "=d"(value));
-    return value;
-}
-
 int main(void)
 {
     /* E95: the instruction cache first, for the code in SDRAM (op1.ld's .text_sdram, main among it). It is off at
@@ -338,7 +331,7 @@ int main(void)
     while (hung) {
     }
 #endif
-    uint32_t last = cycles(), now_ms = 0, spare = 0;
+    uint32_t last = jim_op1_cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
         jim_op1_ramrun_service(); /* and a run from RAM (E45) */
@@ -349,7 +342,7 @@ int main(void)
         if (panel.script == 'S') {
             jim_op1_panel_video_service(); /* the Samsung panel's video streams on (E28) */
         }
-        const uint32_t t = cycles();
+        const uint32_t t = jim_op1_cycles();
         spare += t - last; /* 400,000 cycles a millisecond at 400 MHz */
         last = t;
         now_ms += spare / 400000u;
@@ -479,9 +472,9 @@ int main(void)
         }
 #endif
         static uint32_t worst_keys, worst_sensors, worst_tick; /* E92: what holds up the main loop, worst a 10 s */
-        uint32_t c0 = cycles();
+        uint32_t c0 = jim_op1_cycles();
         jim_keys_poll(now_ms, jim_os_input);
-        uint32_t c1 = cycles();
+        uint32_t c1 = jim_op1_cycles();
         worst_keys = c1 - c0 > worst_keys ? c1 - c0 : worst_keys;
         static int switch_was = 1;
         const int power_switch = jim_keys_power_switch();
@@ -506,22 +499,22 @@ int main(void)
                 jim_op1_restart();
             }
         }
-        c0 = cycles();
+        c0 = jim_op1_cycles();
         if (codec_clocked) {
             jim_volume_poll(now_ms); /* the volume knob (E65) */
         }
         jim_gauge_poll(now_ms); /* the battery gauge (E66) */
         jim_accel_poll(now_ms); /* the accelerometer (E79) */
         jim_rtc_poll(now_ms);   /* the real-time clock, read (E82) */
-        c1 = cycles();
+        c1 = jim_op1_cycles();
         worst_sensors = c1 - c0 > worst_sensors ? c1 - c0 : worst_sensors;
         while (injected_tail != injected_head) { /* E61: events sent over USB, as real ones */
             jim_os_input(&injected[injected_tail & 31u], now_ms);
             injected_tail = injected_tail + 1u;
         }
-        c0 = cycles();
+        c0 = jim_op1_cycles();
         jim_os_tick(now_ms);
-        c1 = cycles();
+        c1 = jim_op1_cycles();
         worst_tick = c1 - c0 > worst_tick ? c1 - c0 : worst_tick;
         static uint32_t next_report = 10000;
         if (now_ms >= next_report) {

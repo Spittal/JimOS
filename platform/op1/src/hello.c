@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include "jim/engines/sub.h"
+#include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
@@ -31,13 +32,6 @@
 
 static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".sdram"), aligned(32)));
 static uint64_t state[2048 / 8];
-
-static inline uint32_t cycles(void)
-{
-    uint32_t value;
-    __asm__ volatile("%0 = CYCLES;" : "=d"(value));
-    return value;
-}
 
 int main(void)
 {
@@ -77,9 +71,9 @@ int main(void)
     uint32_t hash = 2166136261u, blocks = 0, spent = 0;
     for (uint32_t done = 0; done < scenario->frames; done += BLOCK, blocks++) {
         uint32_t frames = scenario->frames - done < BLOCK ? scenario->frames - done : BLOCK;
-        uint32_t start = cycles();
+        uint32_t start = jim_op1_cycles();
         jim_runner_render(&runner, left, right, frames);
-        spent += cycles() - start;
+        spent += jim_op1_cycles() - start;
         for (uint32_t n = 0; n < frames; n++) {
             uint32_t samples[2] = { (uint32_t)left[n], (uint32_t)right[n] };
             for (int ch = 0; ch < 2; ch++) {
