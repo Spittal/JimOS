@@ -4529,3 +4529,15 @@ change to a few table entries, safe in the audio interrupt.
 Eight tracks read from uncached SDRAM, two samples each a frame, didn't
 make the video underrun. The screen showed the eight takes, the loop and the
 head as in the simulator.
+
+**Follow-up (2026-12-02).**
+- **A stopped tape was a held sample.** Playback read the sample under the head
+  even with the tape stopped: a DC offset, and a click on every stop.
+- **Fix.** The tape's sound now follows its motion, as a head's does: full
+  from a quarter of normal speed, fading towards nothing as the tape stops,
+  smoothed per call. Stopping fades, starting comes up in about 20 ms, slow
+  scrubs and break's spin-down get quieter, and a stopped tape is silent
+  (`test_stopped_is_silent`).
+- **The record level defaults to unity:** what is heard is recorded.
+- **The Blackfin simulator suite passes** with `test_tape`. On the unit
+  (RAM run) recording and playback run with late 0 and `ppi` 0800.

@@ -89,6 +89,7 @@ typedef struct tape_state {
     memo memos[2];
     uint8_t memo_held;            /* bits */
     uint16_t next_take, slide_take;
+    int32_t motion;               /* Q15: the sound follows the tape's motion, as a head's does (smoothed) */
     uint32_t end;                 /* one past the last sample any track holds */
     uint8_t count[TRACKS];
     seg segs[TRACKS][SEGS];
@@ -110,7 +111,7 @@ static void init(void *state, const jim_module_config *config)
     s->pool_len = config->bulk ? config->bulk_bytes / sizeof(int16_t) : 0u;
     s->speed = UNITY;
     s->steps_speed = UNITY;
-    s->rec_level = 16384;
+    s->rec_level = Q15_MAX; /* what is heard is what is recorded */
     s->out_level = Q15_MAX;
     s->next_take = 1;
     s->loop_start = 0;
@@ -920,6 +921,17 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
     }
     const int rec = recording(s);
     const unsigned rt = s->track;
+    /* A tape head's signal follows the tape's speed: full from a quarter of normal speed, fading to nothing as the
+     * tape stops (so a stopped tape is silent, not a held sample, and stopping doesn't click). Moved towards its
+     * target by at most an eighth of full scale a call. */
+    {
+        const int32_t v = s->trick != TRICK_NONE && s->vvel != 0x7FFFFFFF ? s->vvel : velocity;
+        const int32_t speed_abs = v < 0 ? -v : v;
+        const int32_t target = speed_abs >= UNITY / 4 ? Q15_MAX : speed_abs * 2;
+        const int32_t step = Q15_MAX / 8;
+        s->motion = target > s->motion + step ? s->motion + step : target < s->motion - step ? s->motion - step : target;
+    }
+    const int32_t gain = (int32_t)(((out_level + 1) >> 3) * (s->motion + 1) >> 15); /* Q12 */
     for (uint32_t i = 0; i < frames; i++) {
         const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
         /* what is heard of the tape: every track, interpolated, at the voice if a trick has it, else the head */
@@ -934,7 +946,7 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
                 own = v;
             }
         }
-        const int32_t tape = (sum * (((int32_t)out_level + 1) >> 3)) >> 12; /* x the output level; its top is unity */
+        const int32_t tape = (sum * gain) >> 12; /* x the output level and the motion; at their tops, unity */
         out_left[i] = (q31)sat16((l >> 16) + tape) << 16;
         out_right[i] = (q31)sat16((r >> 16) + tape) << 16;
         /* the voice moves on */
@@ -1281,7 +1293,7 @@ const jim_module jim_engine_tape = {
         { "scrub", 0 },
         { "loop end", 0 },
         { "speed", 16384 },
-        { "rec level", 16384 },
+        { "rec level", Q15_MAX },
         { "slide take", 0 },
         { "loop start", 0 },
         { "speed steps", 16384 },

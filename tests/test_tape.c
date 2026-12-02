@@ -295,6 +295,19 @@ static void test_lift_all_tracks(void)
     CHECK(note_is("tape.takes", "1"));
 }
 
+/* A stopped tape is silent: its sound follows its motion, as a tape head's does, not the sample under the head held. */
+static void test_stopped_is_silent(void)
+{
+    start();
+    record(4000);
+    to_start();
+    press(JIM_MKEY_PLAY, 0);
+    CHECK(run(2000, 0) != 0); /* the ramp plays */
+    press(JIM_MKEY_STOP, 0);
+    run(BLOCK * 16u, 0);
+    CHECK_EQ_I(run(BLOCK, 0), 0);
+}
+
 int main(void)
 {
     test_print("test_tape\n");
@@ -306,5 +319,6 @@ int main(void)
     RUN(test_loop_overdub);
     RUN(test_region_lift);
     RUN(test_lift_all_tracks);
+    RUN(test_stopped_is_silent);
     return test_summary();
 }
