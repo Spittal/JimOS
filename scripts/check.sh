@@ -19,6 +19,9 @@ python3 -I tools/check_safety.py
 say "module layering (docs/architecture.md)"
 python3 -I tools/check_layers.py
 
+say "the unit's claim (docs/parallel.md)"
+python3 -I tools/test_device_lock.py
+
 say "generated tables are current"
 python3 -I tools/gen_tables.py --check
 

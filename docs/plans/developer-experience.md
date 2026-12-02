@@ -19,6 +19,9 @@ person photographs the OP-1 and describes it. That is the loop to remove.
 | **emu** (op1emu, patched) | the real Blackfin image, through TE-BOOT | slower than real time | drivers, boot, register traffic, the safety gate (S5, S8) | analogue audio, real panel and chip quirks, cache and SDRAM timing |
 | **device** | the unit | real time | the truth | it needs a person's hands to recover |
 
+One unit is shared by every agent working at once: the device target takes the unit's claim first
+([parallel.md](../parallel.md)).
+
 The sim is where about 99% of development happens. The emu proves that what
 the sim ran also holds on the Blackfin's instructions and our drivers. The
 device is for what only hardware can say: sound, power, battery, the panel.

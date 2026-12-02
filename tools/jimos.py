@@ -39,6 +39,13 @@ usage:
                                            with the ELF of the image that crashed (found by its identity in
                                            build/bfin-sim/platform/op1, or --elf)
 
+  jimos device [status | claim [--for MINUTES] [--note TEXT] | release [--force]]
+                                           who holds the unit (docs/parallel.md, tools/device_lock.py). Every
+                                           --target device command above takes the claim, or renews it, for
+                                           15 minutes; it is refused while another holder ($JIMOS_AGENT, or
+                                           the checkout's directory name) has it. claim: hold it longer, with
+                                           a note; release: give it back (--force: the owner breaks a claim)
+
 CMDS are simulator commands separated by ';', for example "press drum; turn enc1 5; down help".
 Each command builds what it needs first (cmake --build --preset host). Exit status: 0 ok, 1 a test or
 expectation failed, 2 bad usage or a build failure.
@@ -140,7 +147,7 @@ def log(args: list[str]) -> int:
     once, as_json = "--once" in args, "--json" in args
     until = time.monotonic() + float(option(args, "--for", "0")) if "--for" in args else None
     if target == "device":
-        dev = tool("op1_usb").Device()
+        dev = tool("op1_usb").Device("jimos log")
         read = lambda pos: dev.vendor_in(LOG_REQUEST, 64, pos & 0xFFFF, pos >> 16)  # noqa: E731
     elif target == "emu":
         usbip = tool("usbip_read")
@@ -206,7 +213,7 @@ def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
 def screenshot_target(out: str, target: str, port: int) -> int:
     """The screen of a running jimos-os image (device or op1emu), column by column, as a PNG."""
     if target == "device":
-        dev = tool("op1_usb").Device()
+        dev = tool("op1_usb").Device("jimos screenshot")
         read = lambda at: dev.vendor_in(SCREEN_REQUEST, 64, at & 0xFFFF, at >> 16)  # noqa: E731
     elif target == "emu":
         usbip = tool("usbip_read")
@@ -256,7 +263,7 @@ def crash(args: list[str]) -> int:
     """The crash record of a running jimos-os image, decoded, with addresses resolved against the ELF."""
     target, port = option(args, "--target", "device"), int(option(args, "--port", "3240"))
     if target == "device":
-        dev = tool("op1_usb").Device()
+        dev = tool("op1_usb").Device("jimos crash")
         read = lambda at: dev.vendor_in(CRASH_REQUEST, 64, at, 0)  # noqa: E731
     elif target == "emu":
         usbip = tool("usbip_read")
@@ -348,6 +355,8 @@ def run(args: list[str]) -> int:
     if len(paths) != 1:
         sys.exit("jimos: run IMAGE.ldr [--target device|emu] [--diagnostic-inputs]")
     target = option(args, "--target", "device")
+    if target == "device":
+        tool("device_lock").guard("jimos run")  # before a build and a gate that take minutes (docs/parallel.md)
     # Build first and check the safety rules: an image left over from an earlier build is never sent by mistake (E59:
     # a failed build behind a pipe sent the previous image twice).
     for step in (["cmake", "--build", "--preset", "bfin-sim"], [sys.executable, "-I", "tools/check_safety.py"]):
@@ -371,7 +380,7 @@ def run(args: list[str]) -> int:
         except mkpkg.Refused as error:
             sys.exit(f"jimos: REFUSED, the gate did not pass ({done.returncode}): {error}")
     if target == "device":
-        dev = tool("op1_usb").Device()
+        dev = tool("op1_usb").Device("jimos run")
         send = dev.vendor_out
     elif target == "emu":
         usbip = tool("usbip_read")
@@ -400,7 +409,7 @@ def do(args: list[str]) -> int:
         sys.exit('jimos: do "down c4; wait 300; up c4; tap e4; turn enc1 5" [--target device|emu]')
     target = option(args, "--target", "device")
     if target == "device":
-        send = tool("op1_usb").Device().vendor_out
+        send = tool("op1_usb").Device("jimos do").vendor_out
     elif target == "emu":
         usbip = tool("usbip_read")
         dev = usbip.Device(usbip.attach(int(option(args, "--port", "3240")), 30.0))
@@ -439,9 +448,11 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0 if len(argv) >= 2 else 2
     verb, args = argv[1], argv[2:]
-    if verb not in ("sim", "ui", "screenshot", "test", "log", "run", "do", "crash"):
+    if verb not in ("sim", "ui", "screenshot", "test", "log", "run", "do", "crash", "device"):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
+    if verb == "device":
+        return tool("device_lock").main(["jimos device"] + args)
     if verb == "log":
         return log(args)
     if verb == "run":

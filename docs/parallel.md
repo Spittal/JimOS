@@ -1,0 +1,143 @@
+# Working in parallel: several agents, one unit
+
+**Status:** in force from 2026-12-02. The owner's direction: speed JimOS up with several agents working at once,
+sequenced so they don't conflict, on the unit or in the code.
+
+Read this before starting work as one of several agents. AGENTS.md and SAFETY.md still apply in full; this adds
+the rules for sharing.
+
+## What is shared, and how each is protected
+
+| Shared | What goes wrong | Protection |
+|---|---|---|
+| **The unit** (one OP-1, one USB cable) | one agent's RAM run replaces another's image; two agents' `jimos do` input and `jimos log` lines mix | **the unit's claim** (below): one holder at a time, enforced by the tools |
+| **The code** | two agents edit the same file, or one builds on an API another is changing | a worktree and branch per agent; **lanes** that own files; the module ABI frozen before modules fan out |
+| **Budgets** (L1 code and data, audio CPU, main-loop time) | each change fits alone, together they don't | the Platform lane keeps the allowances (below); L1 also fails the link |
+| **The experiment log** (sequential E numbers) | two agents both write "E93" | reserve a number on `main` first (below) |
+| **Safety approvals and releases** | — | the owner only, as before (SAFETY.md) |
+
+## The unit's claim
+
+Every use of the unit goes through `tools/op1_usb.py`'s `Device`. That covers `jimos run`, `do`, `log`,
+`screenshot` and `crash` with `--target device` (the default), and `op1_usb.py --reboot`. Each use first checks
+the unit's **claim** (`tools/device_lock.py`):
+
+- **If nobody holds it, or the claim has expired,** the caller takes it, for 15 minutes.
+- **If the caller already holds it,** using the unit renews it for 15 minutes from now. A longer claim made on
+  purpose is never shortened.
+- **If someone else holds it,** the command is refused at once, saying who holds it, their note, until when,
+  and what they last did. `jimos run` is refused before it builds or gates anything.
+
+```sh
+jimos device status                                   # who holds the unit
+jimos device claim --for 60 --note "soak: 8 tracks"   # hold it longer, saying why (1-480 minutes)
+jimos device release                                  # give it back when done
+jimos device release --force                          # break another holder's claim: the owner only, after asking
+```
+
+**Who you are.** The holder's name is `$JIMOS_AGENT` if set, otherwise the checkout's directory name. Each
+worktree made by `scripts/worktree.sh` is `jimos-NAME`, so agents in worktrees get distinct names without setting
+anything. The main checkout is `jimos`: the platform lane's.
+
+**One holder, several processes.** One holder's processes share the claim: following the log in one process
+while sending input from another works.
+
+**Crashed agents.** A claim expires by itself, so a crashed or abandoned agent frees the unit within 15 minutes
+of its last use, or at the end of the time it claimed.
+
+**Where it lives.** The claim is `~/.cache/jimos/device.claim` (or `$JIMOS_LOCK_DIR`), outside every checkout,
+so all worktrees see the same one. Reads and writes are serialised with `flock`.
+
+**The owner.** To play the unit by hand without an agent's RAM run arriving mid-tune, claim it as yourself:
+`JIMOS_AGENT=owner ./jimos device claim --for 60 --note "playing"`.
+
+**What it doesn't cover.**
+- **The TE-BOOT upload disk.** Copying a package to the upload disk (SAFETY.md S5's procedure) is done by
+  hand, at the owner's request, and isn't guarded. Claim the unit before you do it.
+- **op1emu runs.** Each emulator is its own process, so agents don't share them. The gate's run directories
+  (`local/emu-runs/gate-<timestamp>`) are named to the second.
+
+**For agents without the unit.** Work in the simulator: that's about 99% of the work (developer-experience.md).
+When the unit's word is needed, finish with a short **device check**: the `jimos do` input to send, and the log
+lines and screen to expect, in the branch's experiment entry. The platform lane holds the unit and runs device
+checks in turn.
+
+## Worktrees
+
+```sh
+scripts/worktree.sh drums             # ../jimos-drums on a new branch lane/drums from main
+scripts/worktree.sh --remove drums    # when merged (then: git branch -d lane/drums)
+```
+
+The script links the main checkout's git-ignored `.cache` (the Blackfin toolchain, op1emu), `local` (the TE
+material the emulator gate needs: never committed, SAFETY.md S6) and `docs/research`. It checks git ignores the
+links. Each worktree builds into its own `build/`, so builds and gate records don't mix.
+
+**Merging.**
+1. Rebase on `main`.
+2. Run `scripts/check.sh`, and also `scripts/check.sh --device` when `core/` or `engines/` changed.
+3. Push to `main`, as AGENTS.md says.
+
+Small, frequent merges beat a long branch: the other lanes see changes sooner.
+
+## Lanes: who owns which files
+
+An agent works in one lane, and edits files its lane owns. Another lane's file needs a change? Ask that lane's
+agent, through the owner or a note in the experiment entry; don't edit it. Tests and docs for your own work are
+always yours to add.
+
+| Lane | Owns | Uses the unit? |
+|---|---|---|
+| **Platform** (the main checkout) | `platform/op1/`, `op1.ld`, `tools/` for the device (`op1_usb.py`, `device_lock.py`, `mkldr.py`, `mkpkg.py`), `scripts/`, the safety files (with the owner, SAFETY.md) | **yes**: holds the unit and runs other lanes' device checks |
+| **Core / ABI** | `core/engine` (`module.h`: the module ABI), `core/os`, `core/hal/include` (with Platform for the device side) | no: the simulator |
+| **UI kit** | `core/ui`, `core/gfx` | no |
+| **Tooling** | `tools/jimos.py`'s simulator verbs, `platform/sim`, `platform/host`, module files and `jimos push` on the host side, `jimos new/dev` | no |
+| **A module** (one agent each: drums, sequencer, LFO, drive...) | `engines/<name>/`, its tests (`tests/test_<name>.c`, `tests/ui/<name>*.jss`) and its plan | no: hands device checks to Platform |
+
+Shared files every lane may touch, carefully: the root and `tests/` `CMakeLists.txt` (one line to add a
+target), `docs/experiments/README.md` (your own entries), and `docs/plans/` (your lane's plan).
+
+## The order (2026-12-02)
+
+**Phase 1: foundations, three lanes at once.** These are the critical path. Modules wait on them.
+- **Platform** (this thread):
+  - code space: the instruction cache and code in SDRAM, measured against the video underrun (M4.5's
+    prerequisite);
+  - interrupt-driven I2C (M3.7);
+  - per-module CPU meters (M4.4).
+- **Core / ABI:** the tempo service, the slot chain and the effect slot (M4.2, M4.3). **The ABI freeze** ends
+  this phase: `module.h` is versioned, and later changes need the Core lane and the owner.
+- **Tooling:** the module file format and loading modules in the simulator (M4.5's host side), then `jimos new`
+  and `jimos dev` (M4.8).
+
+**Phase 2: modules, one agent each,** after the freeze. Several run at once (4–5 is reasonable): drum voice,
+sequencer, LFO and modulation, drive, the mic input module (M4.7). They work in the simulator; Platform runs their
+device checks.
+
+**Later, gated by the owner:** storage (NAND, SAFETY.md), so a tape survives power-off.
+
+## The experiment log
+
+Entries keep their sequential numbers. To avoid two agents writing the same one, **reserve the number on `main`
+first**:
+1. Commit and push just the heading (`## E93: <title> (in progress, <lane>)`) to `docs/experiments/README.md`.
+2. Fill in the entry as you work.
+
+If a push fails because someone reserved the same number, take the next one. (A one-file-per-experiment layout
+may replace this once several lanes run.)
+
+## Budgets
+
+The unit's limits are shared: L1 code (48 KB plus 16 KB), L1 data, the audio CPU (late 0 is the bar) and
+main-loop time (smooth frames). [system-budget.md](plans/system-budget.md) has the overall split between audio,
+UI and the rest.
+
+**Today.** L1 code holds 45.0 of 48 KB plus 11.6 of 16 KB (E88, E90). So until the code-space work lands,
+anything that adds to L1 asks the Platform lane first.
+
+**After the code-space work.** Platform's first Phase 1 task sets an allowance per lane and module in
+system-budget.md, with a check at merge. After that, a change that needs more asks there first, rather than
+taking what's free.
+
+**How each limit is enforced.** L1 overflows fail the link. Audio CPU is measured by the benchmarks (`bench/`)
+and on the unit by the Platform lane.

@@ -4,15 +4,18 @@
 
 # Fetched and built third-party tools (emulator, cross toolchain)
 /.cache/
+/.cache
 
 # Teenage Engineering material and anything derived from a real device.
 # It is yours to use locally; it must never be committed or redistributed.
 # See SAFETY.md, rule S6.
 /local/
+/local
 
 # Background research: quotes strings from TE's firmware as evidence and links
 # into local/. Kept on the machine it was written on, not published.
 /docs/research/
+/docs/research
 
 # Editors and OS
 .DS_Store
@@ -23,6 +26,9 @@
 # Python
 __pycache__/
 *.pyc
+
+# A worktree's links to the main checkout's .cache, local and docs/research (scripts/worktree.sh) are
+# symlinks, which the directory patterns above don't match: hence the patterns without a slash.
 
 # Local logs
 *.log

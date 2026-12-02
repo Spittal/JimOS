@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""The unit's claim: one holder at a time uses the OP-1 over USB (docs/parallel.md).
+
+Several agents (and the owner) work on JimOS at once, each in its own git worktree, but there is one unit and one
+USB cable. A RAM run from one agent replaces another's image, and two agents' `jimos do` and `jimos log` mix their
+input and logs. So every use of the unit (tools/op1_usb.py's Device: `jimos run`, `do`, `log`, `screenshot` and
+`crash`, and the restart request) first checks the claim:
+
+- nobody holds it, or the claim has expired: the caller takes it;
+- the caller holds it: the claim is renewed;
+- someone else holds it: refused, with who, why and until when.
+
+A claim is a holder's name, a note, and an expiry. Using the unit renews it for DEFAULT_MINUTES, so an agent that
+stops or crashes frees the unit by itself. `jimos device claim --for 60 --note "..."` holds it longer, and
+`jimos device release` gives it back. `jimos device release --force` breaks someone else's claim: only the owner
+does that, after checking with the holder.
+
+The holder is $JIMOS_AGENT, or else the checkout's directory name (each worktree has its own). One holder's
+processes share the claim: an agent may follow the log in one process while sending input in another.
+
+The claim lives outside every checkout, so all worktrees see the same one: $JIMOS_LOCK_DIR, or ~/.cache/jimos.
+Reads and writes of the claim file are serialised with flock. Standard library only; nothing here touches the unit.
+
+usage:
+  device_lock.py status
+  device_lock.py claim [--for MINUTES] [--note TEXT]
+  device_lock.py release [--force]
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+DEFAULT_MINUTES = 15
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Refused(Exception):
+    """Someone else holds the unit."""
+
+
+def lock_dir() -> Path:
+    return Path(os.environ.get("JIMOS_LOCK_DIR") or Path.home() / ".cache" / "jimos")
+
+
+def holder() -> str:
+    return os.environ.get("JIMOS_AGENT") or ROOT.name
+
+
+class _Locked:
+    """The claim file, read and written under an exclusive flock."""
+
+    def __enter__(self) -> "_Locked":
+        d = lock_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        self.path = d / "device.claim"
+        self.fd = os.open(d / "device.lock", os.O_RDWR | os.O_CREAT, 0o644)
+        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        fcntl.flock(self.fd, fcntl.LOCK_UN)
+        os.close(self.fd)
+
+    def read(self) -> dict | None:
+        try:
+            claim = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            return None
+        if not isinstance(claim, dict) or claim.get("expires", 0) <= time.time():
+            return None  # none, unreadable, or expired: free
+        return claim
+
+    def write(self, claim: dict | None) -> None:
+        if claim is None:
+            self.path.unlink(missing_ok=True)
+            return
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(claim, indent=1) + "\n")
+        tmp.replace(self.path)
+
+
+def describe(claim: dict | None) -> str:
+    if claim is None:
+        return "the unit is free"
+    left = max(0, int(claim["expires"] - time.time()))
+    note = f" ({claim['note']})" if claim.get("note") else ""
+    return (f"the unit is held by {claim['holder']}{note}, for {left // 60} min {left % 60} s more"
+            f" (since {time.strftime('%H:%M', time.localtime(claim['since']))}, last used by `{claim.get('used', '?')}`)")
+
+
+def acquire(use: str, minutes: float = DEFAULT_MINUTES, note: str | None = None, keep_longer: bool = True) -> dict:
+    """Takes or renews the claim for this holder, or raises Refused. `use` names what is being done."""
+    me, now = holder(), time.time()
+    with _Locked() as c:
+        claim = c.read()
+        if claim is not None and claim["holder"] != me:
+            raise Refused(describe(claim))
+        if claim is None:
+            claim = {"holder": me, "since": now, "note": note or "", "expires": 0}
+        expires = now + minutes * 60
+        # Using the unit never shortens a longer claim the holder made on purpose.
+        claim["expires"] = max(claim["expires"], expires) if keep_longer else expires
+        claim["used"] = use
+        claim["checkout"] = str(ROOT)
+        if note is not None:
+            claim["note"] = note
+        c.write(claim)
+        return claim
+
+
+def release(force: bool = False) -> str:
+    me = holder()
+    with _Locked() as c:
+        claim = c.read()
+        if claim is None:
+            return "the unit was free"
+        if claim["holder"] != me and not force:
+            raise Refused(describe(claim) + "; only its holder releases it (--force: the owner, after asking them)")
+        c.write(None)
+        return f"released ({claim['holder']}'s claim)"
+
+
+def status() -> str:
+    with _Locked() as c:
+        return describe(c.read())
+
+
+def guard(use: str) -> None:
+    """For tools that reach the unit: take or renew the claim, or exit with who holds it."""
+    try:
+        acquire(use)
+    except Refused as why:
+        sys.exit(f"jimos: REFUSED, {why}.\n"
+                 f"  You are {holder()} (set JIMOS_AGENT to name yourself). Work in the simulator, or wait;\n"
+                 f"  `jimos device status` shows the claim. See docs/parallel.md.")
+
+
+def main(argv: list[str]) -> int:
+    args = argv[1:]
+    verb = args[0] if args else "status"
+
+    def option(name: str, default: str | None) -> str | None:
+        if name in args:
+            i = args.index(name)
+            if i + 1 >= len(args):
+                sys.exit(f"device: {name} needs a value")
+            return args[i + 1]
+        return default
+
+    try:
+        if verb == "status":
+            print(status())
+        elif verb == "claim":
+            minutes = float(option("--for", str(DEFAULT_MINUTES)))
+            if not 0 < minutes <= 480:
+                sys.exit("device: --for 1 to 480 minutes")
+            claim = acquire("device claim", minutes, option("--note", None), keep_longer=False)
+            print(f"claimed by {claim['holder']}: " + describe(claim).split(", ", 1)[1].split(" (since")[0])
+        elif verb == "release":
+            print(release("--force" in args))
+        else:
+            print(__doc__)
+            return 2
+    except Refused as why:
+        print(f"device: REFUSED, {why}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

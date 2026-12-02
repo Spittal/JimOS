@@ -19,6 +19,16 @@ pin (S8) or a hardware write from an Opus plugin (S9) needs the owner's
 approval. Never commit anything from `local/`. If a task seems to need
 anything else covered by the rules, stop and ask the user.
 
+## Working in parallel
+
+Several agents may work at once, each in its own worktree (`scripts/worktree.sh NAME`). Read
+[docs/parallel.md](docs/parallel.md) first:
+- **Lanes** own files.
+- **The module ABI** is frozen before modules fan out.
+- **The unit has one holder at a time.** Every `--target device` command takes or renews the unit's claim, and
+  is refused while another agent holds it. `jimos device status` shows who has it. Don't break someone else's
+  claim. Without the unit, work in the simulator and hand a device check to the Platform lane.
+
 ## Commands
 
 ```sh
@@ -32,6 +42,8 @@ anything else covered by the rules, stop and ask the user.
 ./jimos do "down c4; wait 500; up c4; turn enc1 5"   # input events to the unit over USB (E61; S5)
 ./jimos screenshot out.png --target device   # what the unit shows, as a PNG (E64; reads only; --target emu: op1emu)
 ./jimos crash --target device   # the last crash the unit recorded, decoded with the ELF's symbols (E69; reads only)
+./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
+scripts/worktree.sh NAME        # a worktree ../jimos-NAME on branch lane/NAME, for a parallel agent
 scripts/check.sh            # ~2 s: safety, layering, tables, host build + tests, Blackfin build (before every commit)
 scripts/check.sh --device   # also the Blackfin simulator tests (~100 s) and benchmark: core/ or engines/ changed, releases
 cmake --preset host && cmake --build --preset host && ctest --preset host

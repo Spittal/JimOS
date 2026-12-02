@@ -11,7 +11,8 @@ Otherwise only reads: GET_DESCRIPTOR and the image's vendor requests 1 and 3 (de
 log, is read by tools/jimos.py log). --reboot is
 the one command a device receives from this repository (SAFETY.md S5): vendor request 2, value
 0x7E57, no data; the image restarts through its watchdog. Nothing is written to the device.
-Device 1209:0001 (JimOS diagnostics).
+Device 1209:0001 (JimOS diagnostics). Every use takes or renews the unit's claim first (tools/device_lock.py,
+docs/parallel.md): refused while another agent holds it.
 Needs libusb-1.0 (Homebrew: brew install libusb). Standard library otherwise.
 """
 from __future__ import annotations
@@ -26,6 +27,10 @@ VENDOR, PRODUCT = 0x1209, 0x0001
 NAMES = ["manufacturer", "product", "serial", "configuration", "interface"]
 
 
+def _base_name(arg: str) -> str:
+    return arg.rsplit("/", 1)[-1]
+
+
 def load() -> ctypes.CDLL:
     for path in (ctypes.util.find_library("usb-1.0"), "/opt/homebrew/lib/libusb-1.0.0.dylib",
                  "/usr/local/lib/libusb-1.0.0.dylib"):
@@ -37,8 +42,20 @@ def load() -> ctypes.CDLL:
     sys.exit("libusb-1.0 not found (brew install libusb)")
 
 
+def _device_lock():
+    """tools/device_lock.py (python -I does not put this directory on the path)."""
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("device_lock", Path(__file__).resolve().parent / "device_lock.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class Device:
-    def __init__(self) -> None:
+    def __init__(self, use: str | None = None) -> None:
+        # One holder uses the unit at a time (docs/parallel.md): take or renew the claim, or exit with who holds it.
+        _device_lock().guard(use or " ".join(_base_name(a) for a in sys.argv[:2]))
         self.lib = lib = load()
         lib.libusb_open_device_with_vid_pid.restype = ctypes.c_void_p
         lib.libusb_open_device_with_vid_pid.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_uint16]

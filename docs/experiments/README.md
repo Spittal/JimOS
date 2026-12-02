@@ -4625,3 +4625,40 @@ interrupt.
 
 **Next.** The real fix is interrupt-driven I2C (M3.7): the bus moves bytes
 while the CPU draws, and none of these reads blocks.
+
+## E93: The unit's claim, for parallel agents (2026-12-02)
+
+**Why.** The owner wants several agents working at once. There is one unit,
+and a RAM run, `jimos do` or `jimos log` from two agents would collide.
+
+**What.**
+- **The claim** (`tools/device_lock.py`): every use of the unit
+  (`op1_usb.Device`, so `jimos run/do/log/screenshot/crash` and the restart
+  request) takes or renews it. While another holder has it, the use is
+  refused. Claims expire after 15 minutes without use. There are also
+  `jimos device status|claim|release`.
+- **Worktrees:** `scripts/worktree.sh` makes a worktree per agent, linked to
+  the main checkout's toolchain and `local/`.
+- **The rules:** `docs/parallel.md` has the lanes, file owners and phases.
+
+`tools/test_device_lock.py` runs in `check.sh` and covers:
+- take, renew and refuse;
+- an expired claim is free;
+- release and `--force`;
+- an unreadable claim file counts as free.
+
+**On the unit.**
+- **Free:** `jimos log` took the claim as `jimos`.
+- **Held by another agent:** with `JIMOS_AGENT=drums`, `jimos do`,
+  `jimos run` (before building) and `op1_usb.py --pins` were refused, naming
+  the holder, the note and the time left.
+- **A trial worktree (`jimos-trial`):**
+  - `git status` was clean (its links are ignored);
+  - `check.sh` passed (host and Blackfin builds through the linked
+    toolchain);
+  - it was refused the unit by name.
+
+**A fix on the way.** `.gitignore`'s `/local/` matched only a directory, so a
+worktree's `local` *symlink* would have been committable (TE material,
+SAFETY.md S6). Patterns without the slash now cover the links, and
+`worktree.sh` checks git ignores them.
