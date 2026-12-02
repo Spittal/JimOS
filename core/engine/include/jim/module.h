@@ -26,7 +26,13 @@
 
 #define JIM_MODULE_ABI_VERSION 2u /* 1 was the engine ABI (jim/engine.h): render(), synths only */
 #define JIM_SAMPLE_RATE 44100u
-#define JIM_PARAM_COUNT 4u /* one per encoder: blue, green, white, orange */
+/* The controls (the owner, 2026-12-01: shift layers and taps are part of the contract). Parameters 0-3 are the
+ * encoders turned (blue, green, white, orange), 4-7 the same with shift held. Taps 0-3 are the encoders pressed,
+ * 4-7 with shift held. */
+#define JIM_ENCODERS 4u
+#define JIM_PARAM_COUNT 8u
+#define JIM_PARAM_SHIFT 4u /* add to an encoder's number: its shift parameter or shift tap */
+#define JIM_TAP_COUNT 8u
 #define JIM_HELP_LINES 4u
 
 typedef enum jim_module_kind {
@@ -39,6 +45,7 @@ typedef enum jim_event_type {
     JIM_EVENT_NOTE_ON = 1,
     JIM_EVENT_NOTE_OFF = 2,
     JIM_EVENT_PARAM = 3,
+    JIM_EVENT_TAP = 4, /* an encoder pressed: `param` the tap, 0..JIM_TAP_COUNT-1 (4-7 with shift) */
 } jim_event_type;
 
 typedef struct jim_event {
@@ -46,12 +53,12 @@ typedef struct jim_event {
     uint8_t type;        /* jim_event_type */
     uint8_t note;        /* NOTE_ON / NOTE_OFF: MIDI note number */
     uint8_t velocity;    /* NOTE_ON: 1..127 */
-    uint8_t param;       /* PARAM: 0..JIM_PARAM_COUNT-1 */
+    uint8_t param;       /* PARAM: 0..JIM_PARAM_COUNT-1; TAP: 0..JIM_TAP_COUNT-1 */
     q15 value;           /* PARAM: 0..Q15_MAX */
 } jim_event;
 
 typedef struct jim_param_info {
-    const char *name;
+    const char *name; /* at most 6 characters (the screen's labels, scale 2); null: the control is unused */
     q15 initial;
 } jim_param_info;
 
@@ -68,7 +75,9 @@ typedef struct jim_module {
     const char *name;          /* shown on screen */
     uint32_t state_size;       /* bytes the host must provide */
     uint32_t state_align;      /* power of two */
-    jim_param_info params[JIM_PARAM_COUNT];
+    jim_param_info params[JIM_PARAM_COUNT]; /* 0-3 the encoders, 4-7 shift + the encoders */
+    const char *taps[JIM_TAP_COUNT];        /* what pressing an encoder does (4-7: with shift), at most 6 characters;
+                                             * null: nothing (no event is sent) */
     const char *help[JIM_HELP_LINES]; /* what the controls do, shown while help is held; null: unused */
 
     /* state points at state_size zeroed bytes, aligned to state_align. */

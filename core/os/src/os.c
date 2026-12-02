@@ -32,7 +32,7 @@ static const char saver_logo[] = "JimOS";
 static struct {
     int width, height;
     int mode;
-    int values[MODE_COUNT][JIM_ENCODER_COUNT];
+    int values[MODE_COUNT][JIM_PARAM_COUNT]; /* 0-3 the encoders, 4-7 with shift (the module ABI's layers) */
     int help;   /* the help key is held */
     int shift;  /* the shift key is held */
     int finder; /* the safe-area finder is open (shift + help, E42) */
@@ -58,6 +58,21 @@ static struct {
     int battery, charging; /* as drawn (E70): redrawn when the platform's change */
     uint32_t next_battery; /* ms */
 } os;
+
+/* The synth slot's module, and the layer of its controls the encoders reach now: 0, or JIM_PARAM_SHIFT while shift is
+ * held and the module has any shift parameter (the module ABI's layers). */
+static int layer(const jim_module *module)
+{
+    if (!module || !os.shift) {
+        return 0;
+    }
+    for (unsigned e = 0; e < JIM_ENCODERS; e++) {
+        if (module->params[JIM_PARAM_SHIFT + e].name) {
+            return (int)JIM_PARAM_SHIFT;
+        }
+    }
+    return 0;
+}
 
 void jim_os_draw(const jim_canvas *c)
 {
@@ -108,9 +123,10 @@ void jim_os_draw(const jim_canvas *c)
         module->draw(jim_audio_state(), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
         for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
-            if (module) { /* M4.2: the core's standard screen, from the module's parameters */
-                jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.values[os.mode][e],
-                                 VALUE_MAX, module->params[e].name ? module->params[e].name : "");
+            if (module) { /* M4.2: the core's standard screen, from the module's parameters (the shift layer's while held) */
+                const int p = layer(module) + e;
+                jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.values[os.mode][p],
+                                 VALUE_MAX, module->params[p].name ? module->params[p].name : "-");
             } else {
                 jim_ui_encoder_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.values[os.mode][e],
                                    VALUE_MAX);
@@ -166,22 +182,24 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     jim_ui_set_safe(safe);
     os.mode = MODE_SYNTH;
     for (int m = 0; m < MODE_COUNT; m++) {
-        for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
-            os.values[m][e] = VALUE_MAX / 2;
+        for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
+            os.values[m][p] = VALUE_MAX / 2;
         }
     }
     const jim_module *module = jim_audio_module();
-    if (module) { /* M4.2: the synth's encoders start where the module's parameters do */
-        for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
-            os.values[MODE_SYNTH][e] = (module->params[e].initial * VALUE_MAX + Q15_MAX / 2) / Q15_MAX;
+    if (module) { /* M4.2: the synth's encoders start where the module's parameters do, both layers */
+        for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
+            os.values[MODE_SYNTH][p] = (module->params[p].initial * VALUE_MAX + Q15_MAX / 2) / Q15_MAX;
         }
     }
     os.octave = 0;
     for (int k = 0; k < 24; k++) {
         os.held[k] = 0;
     }
-    for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
-        send_param(e); /* the engine starts where the screen does */
+    for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
+        if (module && module->params[p].name) {
+            send_param(p); /* the module starts where the screen does */
+        }
     }
     os.last_input = now_ms;
     os.asleep = 0;
@@ -246,11 +264,16 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (event->id >= JIM_ENCODER_COUNT) {
             return;
         }
-        int *value = &os.values[os.mode][event->id];
+        const jim_module *module = os.mode == MODE_SYNTH ? jim_audio_module() : 0;
+        const int p = layer(module) + event->id; /* shift held: the shift layer's parameter */
+        if (module && !module->params[p].name) {
+            return; /* the module doesn't use this control */
+        }
+        int *value = &os.values[os.mode][p];
         *value += event->delta;
         *value = *value < 0 ? 0 : *value > VALUE_MAX ? VALUE_MAX : *value;
-        if (os.mode == MODE_SYNTH) {
-            send_param(event->id); /* the synth's four parameters (E48) */
+        if (module) {
+            send_param(p); /* the synth's parameters (E48; both layers, the module ABI) */
         }
         char number[12];
         jim_decimal(number, *value);
@@ -269,7 +292,18 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_copy(os.status, JIM_UI_VALUE_MAX, name);
     jim_str_append(os.status, JIM_UI_VALUE_MAX, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
-    if (key >= JIM_KEY_NOTE_0 && key <= JIM_KEY_NOTE_LAST) {
+    if (key >= JIM_KEY_ENC1 && key < JIM_KEY_ENC1 + (int)JIM_ENCODERS && down && !os.finder) {
+        /* An encoder pressed: the module's tap (4-7 with shift), if it declares one (the module ABI) */
+        const jim_module *module = os.mode == MODE_SYNTH ? jim_audio_module() : 0;
+        const int t = (os.shift ? (int)JIM_PARAM_SHIFT : 0) + (key - JIM_KEY_ENC1);
+        if (module && module->taps[t]) {
+            const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
+            jim_audio_send(&ev);
+            jim_str_copy(os.status, JIM_UI_VALUE_MAX, "tap ");
+            jim_str_append(os.status, JIM_UI_VALUE_MAX, module->taps[t]);
+            jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
+        }
+    } else if (key >= JIM_KEY_NOTE_0 && key <= JIM_KEY_NOTE_LAST) {
         play(key, down); /* the keyboard plays in every mode, as on the OP-1 */
     } else if (down && (key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT)) {
         os.octave += key == JIM_KEY_RIGHT ? 1 : -1;

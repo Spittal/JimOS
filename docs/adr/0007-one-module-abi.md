@@ -19,8 +19,16 @@ what it declares, or does the module draw it?
     - its kind;
     - a stable reverse-DNS id and a name;
     - its state's size and alignment (the host still owns all memory);
-    - four parameters, one per encoder, each with a name and an initial
-      value;
+    - **its controls** (the owner, 2026-12-01: shift layers and taps are part of
+      the contract):
+      - eight parameters, each with a name of at most 6 characters and an
+        initial value: 0–3 the encoders turned, 4–7 the same with shift
+        held;
+      - eight taps, each with a name: 0–3 the encoders pressed, 4–7 with
+        shift. A tap arrives as a `JIM_EVENT_TAP` event;
+      - an unnamed parameter or tap is unused, and the host sends nothing
+        for it. While shift is held, the encoders reach the shift layer only
+        if the module has one;
     - up to four help lines;
     - `init`, `handle_event` and `process`;
     - an optional `draw`.
