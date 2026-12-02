@@ -97,6 +97,22 @@ void jim_hal_present(void)
     jim_os_draw(&shown);
 }
 
+void jim_hal_present_area(jim_rect a)
+{
+    /* Only the rectangle, so that a scene that leaves something stale outside it shows the stale pixels, as the
+     * device would, and the goldens catch it. */
+    a.x0 = a.x0 < 0 ? 0 : a.x0;
+    a.y0 = a.y0 < 0 ? 0 : a.y0;
+    a.x1 = a.x1 > screen_w ? screen_w : a.x1;
+    a.y1 = a.y1 > screen_h ? screen_h : a.y1;
+    if (a.x1 <= a.x0 || a.y1 <= a.y0) {
+        return;
+    }
+    const jim_canvas c = { shown_pixels + a.y0 * screen_w + a.x0, a.x1 - a.x0, a.y1 - a.y0, screen_w, a.x0, a.y0 };
+    jim_os_draw(&c);
+    shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0 };
+}
+
 int jim_hal_battery_percent(void)
 {
     return -1; /* no battery here */

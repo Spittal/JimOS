@@ -257,6 +257,13 @@ int main(void)
             jim_str_append(line, sizeof line, " dma ");
             jim_hex(n, *(volatile uint16_t *)0xFFC00D30u, 4);
             jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " draw ");
+            jim_decimal(n, (int32_t)jim_hal_op1_present_max_us());
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " us");
+            jim_str_append(line, sizeof line, " ppi ");
+            jim_hex(n, jim_op1_display_status() & 0xFFFFu, 4);
+            jim_str_append(line, sizeof line, n);
             jim_hal_log(JIM_LOG_INFO, "audio", line);
         }
     }

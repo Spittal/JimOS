@@ -31,6 +31,10 @@ typedef enum jim_log_level {
 /* The scene changed: draw it with jim_os_draw (jim/os.h) into the platform's canvases and show it. The platform
  * chooses how: the simulator in one pass into one canvas, the device tile by tile in fast memory (E41). */
 void jim_hal_present(void);
+/* Only part of the scene changed, inside `area` (screen coordinates): the platform may redraw just that much
+ * (E68: the device redraws the tiles it touches, the simulator the rectangle). Everything outside it must look
+ * as it did at the last present. */
+void jim_hal_present_area(jim_rect area);
 
 /* One log line, without a newline. `module` names the part of JimOS that wrote it ("os", "ui", a module id).
  * Platforms keep or send it (simulator: stdout; device: a ring buffer read over USB). Must not block. */

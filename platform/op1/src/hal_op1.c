@@ -65,17 +65,41 @@ void jim_hal_op1_set_time(uint32_t ms)
  * panel's video DMA, moves each tile into the frame. */
 #define TILE 32
 static jim_rgb565 tile[TILE * TILE] __attribute__((aligned(4)));
+static uint32_t present_max; /* E68: the slowest present since the last report, in cycles */
+
+static void present_tiles(int tx0, int ty0, int tx1, int ty1);
 
 void jim_hal_present(void)
+{
+    present_tiles(0, 0, panel_screen.width, panel_screen.height);
+}
+
+/* E68: only the tiles the area touches. */
+void jim_hal_present_area(jim_rect a)
+{
+    a.x0 = a.x0 < 0 ? 0 : a.x0 / TILE * TILE;
+    a.y0 = a.y0 < 0 ? 0 : a.y0 / TILE * TILE;
+    a.x1 = (a.x1 + TILE - 1) / TILE * TILE; /* whole tiles, as a full present draws them */
+    a.y1 = (a.y1 + TILE - 1) / TILE * TILE;
+    a.x1 = a.x1 > panel_screen.width ? panel_screen.width : a.x1;
+    a.y1 = a.y1 > panel_screen.height ? panel_screen.height : a.y1;
+    if (a.x1 > a.x0 && a.y1 > a.y0) {
+        present_tiles(a.x0, a.y0, a.x1, a.y1);
+    }
+}
+
+/* The tiles from (tx0, ty0), multiples of TILE, to (tx1, ty1). */
+static void present_tiles(int tx0, int ty0, int tx1, int ty1)
 {
     /* E40, E41: the core's own SDRAM traffic (a canvas drawn and copied in SDRAM, uncached, the core first in the
      * SDRAM controller's arbitration) made the Samsung panel's continuous video DMA underrun (PPI_STATUS UNDR),
      * and the picture came back shifted. Now the scene is drawn a 32 x 32 tile at a time in L1 and each tile is
      * copied by memory DMA. */
-    const int w = panel_screen.width, h = panel_screen.height;
-    for (int y0 = 0; y0 < h; y0 += TILE) {
-        for (int x0 = 0; x0 < w; x0 += TILE) {
-            const int tw = w - x0 < TILE ? w - x0 : TILE, th = h - y0 < TILE ? h - y0 : TILE;
+    uint32_t t0, t1;
+    __asm__ volatile("%0 = CYCLES;" : "=d"(t0));
+    for (int y0 = ty0; y0 < ty1; y0 += TILE) {
+        for (int x0 = tx0; x0 < tx1; x0 += TILE) {
+            const int tw = tx1 - x0 < TILE ? tx1 - x0 : TILE, th = ty1 - y0 < TILE ? ty1 - y0 : TILE;
             const jim_canvas c = { tile, tw, th, TILE, x0, y0 };
             jim_os_draw(&c);
             if (jim_op1_display_copy(panel_frame, panel_screen, tile, TILE, x0, y0, tw, th) && !copy_failed) {
@@ -85,8 +109,14 @@ void jim_hal_present(void)
         }
     }
     jim_op1_display_show(panel_frame, panel_screen);
+    __asm__ volatile("%0 = CYCLES;" : "=d"(t1));
+    if (t1 - t0 > present_max) {
+        present_max = t1 - t0;
+    }
     const uint32_t status = jim_op1_display_status();
-    if (status != last_status) { /* the PPI's and the DMA's flags, when they change (E40) */
+    /* The PPI's and the DMA's flags, when the PPI's change (E40; E68: the DMA's half toggles every frame, and the
+     * screensaver presents 25 times a second). */
+    if ((status ^ last_status) & 0xFFFFu) {
         char line[40], hex[10];
         jim_str_copy(line, sizeof line, "PPI/DMA status ");
         jim_hex(hex, status, 8);
@@ -94,6 +124,13 @@ void jim_hal_present(void)
         jim_hal_log(JIM_LOG_INFO, "display", line);
         last_status = status;
     }
+}
+
+uint32_t jim_hal_op1_present_max_us(void)
+{
+    const uint32_t m = present_max;
+    present_max = 0;
+    return m / 400u; /* 400 cycles a microsecond */
 }
 
 int jim_hal_battery_percent(void)

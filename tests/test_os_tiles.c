@@ -13,6 +13,11 @@ void jim_hal_present(void)
 {
 }
 
+void jim_hal_present_area(jim_rect area)
+{
+    (void)area;
+}
+
 int jim_hal_battery_percent(void)
 {
     return -1; /* no battery here */

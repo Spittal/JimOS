@@ -3574,3 +3574,50 @@ matched), installed by TE-BOOT, cold boot. Log: the knob read at boot (234,
 fully down, gain 0) and followed after (232: gain 2); battery "count D63C
 ~94%"; audio late 0; `PPI_STATUS` stayed at its baseline 0x0800 while keys were played (the
 DMA half alternated 0008/0009; no underrun). The screenshot over USB (0.6 s) shows "94%" in the header.
+
+## E68: The screensaver, and redrawing only what changed (M3.13) (2026-12-01)
+
+**Ask.** The owner: a screensaver instead of a blank screen, "old DVD logo
+but JimOS bouncing around".
+
+**Change.**
+- After 30 s without input (E47's timing and wake-up kept), the screen goes
+  black except for "JIMOS" (scale 4). It drifts a pixel along each axis every
+  40 ms (25 steps a second), bounces off the edges of the safe area, and takes
+  the next encoder colour at each bounce. Its starting point and direction
+  depend on the uptime. It replaces E47's dim dot, and nothing stays lit in
+  one place. Recorded as `screensaver`.
+- `jim_hal_present_area(rect)` (core/hal): only part of the scene changed.
+  - The device redraws just the 32 x 32 tiles the rectangle touches, rounded
+    out to whole tiles.
+  - The simulator redraws just the rectangle, so a scene that leaves stale
+    pixels outside it shows them, and the goldens catch it.
+  - The OS passes the union of the logo's old and new bounds.
+- On the device, the 10 s audio line now also gives the slowest present
+  since the last report (`draw N us`) and the PPI half of the status
+  (`ppi`). The "PPI/DMA status" line is logged only when the PPI half
+  changes: the DMA half toggles at every present.
+
+**Result (simulator).** `tests/ui/screensaver.jss`:
+- goldens at the start and 2 s later (it bounced off the right edge and
+  changed colour);
+- every item inside the safe area after another 60 s;
+- the wake-up behaves as before.
+
+The 2 s golden is identical with partial redraws (no trails).
+
+**Result (unit, RAM run).**
+- A full present of the shell takes 8.1 ms; the saver's first full frame
+  3.5 ms; each partial step at most 0.75 ms.
+- Screenshots over USB, 3 s apart, show the logo moving and changing colour,
+  with no trails.
+- `PPI_STATUS` read 0x2800 throughout, but it was inherited: the flag is
+  sticky and a RAM run doesn't clear it (JimOS only reads it).
+
+**Correction to SOUND4's note.** In SOUND4's session the flag was still 0x0800
+at 11.6 s and already 0x2800 by 40.7 s (the ring had dropped the line in
+between). In that window the owner played hard (audio load 231/278 per mille
+at 50 s), and I took two screenshots over USB. So "no underrun" held only for
+its first 12 s, and the source of the later underrun is not known. It needs a
+measurement from a clean boot: after the next cold boot, play for a while
+with no screenshots, then take screenshots, reading `ppi` between the two.

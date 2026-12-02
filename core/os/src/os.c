@@ -16,12 +16,15 @@ static const char *const mode_names[MODE_COUNT] = { "synth", "drum", "multitrack
 
 #define VALUE_MAX 100
 
-/* The screen blanker (E47): the panel is an OLED, and a still picture held for hours burns in. After SLEEP_MS
- * without input the screen goes black but for one dim dot that moves every DOT_MS; the first input wakes it and
- * does nothing else. */
+/* The screensaver (E47, E68): the panel is an OLED, and a still picture held for hours burns in. After SLEEP_MS
+ * without input the screen goes black but for the JimOS logo, drifting diagonally and bouncing off the edges of
+ * the safe area, changing colour at each bounce (the old DVD players' way). Nothing stays lit in one place. The
+ * first input wakes it and does nothing else. */
 #define SLEEP_MS 30000u
 static void send_param(int e);
-#define DOT_MS 2000u
+#define SAVER_MS 40u    /* a step: 25 a second */
+#define SAVER_SCALE 4   /* the logo's text scale */
+static const char saver_logo[] = "JimOS";
 
 static struct {
     int width, height;
@@ -35,10 +38,14 @@ static struct {
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
     uint32_t last_input; /* ms */
     int asleep;
-    uint32_t next_dot;   /* ms */
-    uint32_t seed;
-    int dot_x, dot_y;
-    int dirty;
+    uint32_t next_step;  /* ms */
+    int logo_x, logo_y;  /* the logo's top left */
+    int dx, dy;          /* +1 or -1 a step */
+    int colour;          /* which encoder's colour */
+    uint32_t bounces;
+    int dirty;           /* the whole scene changed */
+    int partly;          /* only `changed` did (E68: the screensaver's logo) */
+    jim_rect changed;
     uint32_t frames;
 } os;
 
@@ -47,8 +54,10 @@ void jim_os_draw(const jim_canvas *c)
     jim_ui_begin();
     if (os.asleep) {
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_fill(c, os.dot_x, os.dot_y, os.dot_x + 2, os.dot_y + 2, JIM_DARK);
-        jim_ui_note("sleep", "asleep", os.dot_x, os.dot_y, 2, 2);
+        jim_text(c, os.logo_x, os.logo_y, SAVER_SCALE, saver_logo,
+                 jim_ui_encoder_colour((jim_encoder)os.colour));
+        jim_ui_note("screensaver", saver_logo, os.logo_x, os.logo_y, jim_text_width(SAVER_SCALE, saver_logo),
+                    JIM_GLYPH_H * SAVER_SCALE);
         return;
     }
     if (os.finder) {
@@ -80,6 +89,21 @@ static void present(void)
     jim_hal_present();
     os.frames++;
     os.dirty = 0;
+    os.partly = 0;
+}
+
+/* Part of the scene changed: grow the area to redraw. */
+static void changed(jim_rect r)
+{
+    if (!os.partly) {
+        os.changed = r;
+        os.partly = 1;
+        return;
+    }
+    os.changed.x0 = r.x0 < os.changed.x0 ? r.x0 : os.changed.x0;
+    os.changed.y0 = r.y0 < os.changed.y0 ? r.y0 : os.changed.y0;
+    os.changed.x1 = r.x1 > os.changed.x1 ? r.x1 : os.changed.x1;
+    os.changed.y1 = r.y1 > os.changed.y1 ? r.y1 : os.changed.y1;
 }
 
 void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
@@ -103,7 +127,6 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     }
     os.last_input = now_ms;
     os.asleep = 0;
-    os.seed = 12345u;
     os.help = 0;
     os.shift = 0;
     os.finder = 0;
@@ -143,7 +166,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     if (os.asleep) {
         os.asleep = 0; /* the first input only wakes the screen */
         os.dirty = 1;
-        jim_hal_log(JIM_LOG_INFO, "os", "screen awake");
+        jim_hal_log(JIM_LOG_INFO, "os", "screensaver off");
         return;
     }
     if (os.finder && event->kind == JIM_INPUT_TURN) {
@@ -212,14 +235,44 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     os.dirty = 1;
 }
 
-static void move_dot(uint32_t now_ms)
+/* One step of the logo: a pixel along each axis; at an edge of the safe area it turns back and changes colour. */
+static void saver_step(void)
 {
     const jim_rect a = jim_ui_safe();
-    os.seed = os.seed * 1103515245u + 12345u;
-    os.dot_x = a.x0 + (int)((os.seed >> 16) % (uint32_t)(a.x1 - a.x0 - 2));
-    os.seed = os.seed * 1103515245u + 12345u;
-    os.dot_y = a.y0 + (int)((os.seed >> 16) % (uint32_t)(a.y1 - a.y0 - 2));
-    os.next_dot = now_ms + DOT_MS;
+    const int w = jim_text_width(SAVER_SCALE, saver_logo), h = JIM_GLYPH_H * SAVER_SCALE;
+    changed((jim_rect){ os.logo_x, os.logo_y, os.logo_x + w, os.logo_y + h }); /* where it was */
+    int bounced = 0;
+    os.logo_x += os.dx;
+    os.logo_y += os.dy;
+    if (os.logo_x <= a.x0 || os.logo_x + w >= a.x1) {
+        os.dx = -os.dx;
+        bounced = 1;
+    }
+    if (os.logo_y <= a.y0 || os.logo_y + h >= a.y1) {
+        os.dy = -os.dy;
+        bounced = 1;
+    }
+    os.logo_x = os.logo_x < a.x0 ? a.x0 : os.logo_x + w > a.x1 ? a.x1 - w : os.logo_x;
+    os.logo_y = os.logo_y < a.y0 ? a.y0 : os.logo_y + h > a.y1 ? a.y1 - h : os.logo_y;
+    if (bounced) {
+        os.colour = (os.colour + 1) % JIM_ENCODER_COUNT;
+        os.bounces++;
+    }
+    changed((jim_rect){ os.logo_x, os.logo_y, os.logo_x + w, os.logo_y + h }); /* where it is */
+}
+
+static void saver_start(uint32_t now_ms)
+{
+    const jim_rect a = jim_ui_safe();
+    const int w = jim_text_width(SAVER_SCALE, saver_logo), h = JIM_GLYPH_H * SAVER_SCALE;
+    /* Where it starts varies with how long the OS has run, so it doesn't always trace the same path. */
+    const uint32_t r = now_ms / SAVER_MS;
+    os.logo_x = a.x0 + 1 + (int)(r % (uint32_t)(a.x1 - a.x0 - w - 2));
+    os.logo_y = a.y0 + 1 + (int)((r / 7u) % (uint32_t)(a.y1 - a.y0 - h - 2));
+    os.dx = r & 1u ? -1 : 1;
+    os.dy = r & 2u ? -1 : 1;
+    os.colour = (int)(r % JIM_ENCODER_COUNT);
+    os.next_step = now_ms + SAVER_MS;
     os.dirty = 1;
 }
 
@@ -228,13 +281,21 @@ void jim_os_tick(uint32_t now_ms)
     if (!os.asleep && now_ms - os.last_input >= SLEEP_MS) {
         os.asleep = 1;
         os.help = 0;
-        jim_hal_log(JIM_LOG_INFO, "os", "screen asleep (no input for 30 s)");
-        move_dot(now_ms);
-    } else if (os.asleep && (int32_t)(now_ms - os.next_dot) >= 0) {
-        move_dot(now_ms);
+        jim_hal_log(JIM_LOG_INFO, "os", "screensaver on (no input for 30 s)");
+        saver_start(now_ms);
+    } else if (os.asleep && (int32_t)(now_ms - os.next_step) >= 0) {
+        os.next_step += SAVER_MS;
+        if ((int32_t)(now_ms - os.next_step) >= 0) {
+            os.next_step = now_ms + SAVER_MS; /* fell behind: don't run to catch up */
+        }
+        saver_step();
     }
     if (os.dirty) {
         present();
+    } else if (os.partly) {
+        jim_hal_present_area(os.changed);
+        os.frames++;
+        os.partly = 0;
     }
 }
 
