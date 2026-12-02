@@ -10,16 +10,18 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "jim/ui.h"
 #include "support/test.h"
 
-#define GOLDEN_SUB_CHORDS 0x9787756bu
+#define GOLDEN_SUB_CHORDS 0x4a78f98au
 
 #define MAX_BLOCK 64u
 #define BOOST Q15_MAX /* +12 dB (11.999) */
 #define CUT 0         /* -12 dB */
 
 static uint64_t synth_memory[2048];
-static uint64_t eq_memory[64];
+static uint64_t eq_memory[256];
+static q31 eq_bulk[3072]; /* the analyser's ring and FFT buffer (the module's bulk_size) */
 
 /* The EQ's timeline over the chords: a few bands boosted and cut, the mix moved, at frames no block aligns to. */
 static const jim_event eq_events[] = {
@@ -180,30 +182,44 @@ static void test_flat_is_exact(void)
     }
 }
 
+/* Within 0.3 dB of the analog value (thousandths): x0.966..1.035. */
+static int near_analog(uint32_t got, uint32_t want)
+{
+    return got * 1000u >= want * 966u && got * 1000u <= want * 1035u;
+}
+
 /*
- * Each band at +12 and -12 dB, measured at its centre (shelves well inside their shelf: 30 Hz, 16 kHz): within 1 dB
- * (x3.55..4.47 and x0.224..0.282). Its neighbours are flat, so this is the band alone.
+ * Each band at +12 and -12 dB against its analog prototype (E97: analog-matched), at its centre and, for the top
+ * bands, above it, where a plain digital design cramps (E96's 5 kHz bell was 1.1 dB off at 14 kHz, its 10 kHz shelf
+ * 1.6 dB). The analog values are gen_coefs.py's analog() at these frequencies, in thousandths.
  */
 static void test_band_gains(void)
 {
-    static const struct { uint8_t param; uint32_t hz; } bands[JIM_EQ_BANDS] = {
-        { JIM_EQ_PARAM_LOW, 30 }, { JIM_EQ_PARAM_250, 250 }, { JIM_EQ_PARAM_700, 700 },
-        { JIM_EQ_PARAM_2K, 2000 }, { JIM_EQ_PARAM_5K, 5000 }, { JIM_EQ_PARAM_HIGH, 16000 },
+    static const struct { uint8_t param; uint32_t hz, up, down; } checks[] = {
+        { JIM_EQ_PARAM_LOW, 30, 3922, 255 },     { JIM_EQ_PARAM_250, 250, 3981, 251 },
+        { JIM_EQ_PARAM_700, 700, 3981, 251 },    { JIM_EQ_PARAM_2K, 2000, 3981, 251 },
+        { JIM_EQ_PARAM_5K, 5000, 3981, 251 },    { JIM_EQ_PARAM_5K, 10000, 1578, 634 },
+        { JIM_EQ_PARAM_5K, 15000, 1227, 815 },   { JIM_EQ_PARAM_HIGH, 5000, 1109, 902 },
+        { JIM_EQ_PARAM_HIGH, 16000, 3200, 313 }, { JIM_EQ_PARAM_HIGH, 20000, 3590, 279 },
     };
-    for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
-        uint32_t up = gain_at(bands[b].hz, bands[b].param, BOOST);
-        uint32_t down = gain_at(bands[b].hz, bands[b].param, CUT);
-        if (up < 3550 || up > 4470 || down < 224 || down > 282) {
-            test_print("     band ");
-            test_print_int(b + 1);
-            test_print(": +12 dB x");
+    for (uint32_t i = 0; i < sizeof checks / sizeof checks[0]; i++) {
+        uint32_t up = gain_at(checks[i].hz, checks[i].param, BOOST);
+        uint32_t down = gain_at(checks[i].hz, checks[i].param, CUT);
+        if (!near_analog(up, checks[i].up) || !near_analog(down, checks[i].down)) {
+            test_print("     at ");
+            test_print_int(checks[i].hz);
+            test_print(" Hz: +12 dB x");
             test_print_int(up);
-            test_print("/1000, -12 dB x");
+            test_print("/1000 (analog ");
+            test_print_int(checks[i].up);
+            test_print("), -12 dB x");
             test_print_int(down);
-            test_print("/1000\n");
+            test_print("/1000 (analog ");
+            test_print_int(checks[i].down);
+            test_print(")\n");
         }
-        CHECK(up >= 3550 && up <= 4470);
-        CHECK(down >= 224 && down <= 282);
+        CHECK(near_analog(up, checks[i].up));
+        CHECK(near_analog(down, checks[i].down));
     }
 }
 
@@ -246,6 +262,92 @@ static void test_no_input_is_silence(void)
     }
 }
 
+/* A fresh EQ with the analyser's memory. */
+static void eq_init_analyser(void)
+{
+    for (uint32_t i = 0; i < sizeof eq_memory / sizeof eq_memory[0]; i++) {
+        eq_memory[i] = 0;
+    }
+    jim_module_config config = { .max_frames = MAX_BLOCK, .bulk = eq_bulk, .bulk_bytes = sizeof eq_bulk };
+    CHECK(jim_engine_eq.bulk_size <= sizeof eq_bulk);
+    jim_engine_eq.init(eq_memory, &config);
+}
+
+static jim_rgb565 pixels[320 * 160];
+
+/* Draw the EQ's screen and return a recorded value ("" if none). */
+static const char *drawn(const char *name)
+{
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0 };
+    jim_ui_begin();
+    jim_engine_eq.draw(eq_memory, &c);
+    const jim_ui_item *item = jim_ui_find(name);
+    return item ? item->value : "";
+}
+
+static int text_is(const char *got, const char *want)
+{
+    if (!jim_str_equal(got, want)) {
+        test_print("     got ");
+        test_print(got);
+        test_print(", wanted ");
+        test_print(want);
+        test_print("\n");
+        return 0;
+    }
+    return 1;
+}
+
+/*
+ * The analyser: a 1 kHz sine at -6 dBFS shows as a peak of about -6 dB in the column holding 1 kHz (within 1.5 dB:
+ * Hann scalloping), and the spectrum is low away from it. The curve of a 2 kHz bell at +12 dB peaks at +12 (within
+ * 0.5 dB: the columns' centres miss 2 kHz a little) and is flat far from it; flat, it is 0 everywhere.
+ */
+static void test_analyser(void)
+{
+    eq_init_analyser();
+    CHECK(jim_engine_eq.animating(eq_memory) == 1); /* no curve yet */
+    sine(1000, 0x40000000);
+    run();
+    jim_engine_eq.idle(eq_memory);
+    /* The column of 1 kHz is 36 (gen_coefs.py: 64 log10(50) / 3 = 36.2). */
+    unsigned best = 0;
+    for (unsigned c = 0; c < JIM_EQ_COLUMNS; c++) {
+        best = jim_eq_spectrum(eq_memory, c) > jim_eq_spectrum(eq_memory, best) ? c : best;
+    }
+    CHECK_EQ_I(best, 36);
+    CHECK(jim_eq_spectrum(eq_memory, 36) > -6 * 16 - 24 && jim_eq_spectrum(eq_memory, 36) < -6 * 16 + 24);
+    CHECK(jim_eq_spectrum(eq_memory, 10) < -60 * 16); /* about 50 Hz */
+    CHECK(jim_eq_spectrum(eq_memory, 60) < -60 * 16); /* about 15 kHz */
+    for (unsigned c = 0; c < JIM_EQ_COLUMNS; c++) {
+        CHECK(jim_eq_response(eq_memory, c) >= -1 && jim_eq_response(eq_memory, c) <= 1); /* flat: 0 within 1/16 dB */
+    }
+    CHECK(text_is(drawn("eq.2k"), "+0.0 dB"));
+    CHECK(text_is(drawn("eq.mix"), "wet 100%"));
+
+    eq_param(JIM_EQ_PARAM_2K, BOOST);
+    run(); /* the glide settles */
+    CHECK(jim_engine_eq.animating(eq_memory) == 1); /* sound, and a stale curve */
+    jim_engine_eq.idle(eq_memory);
+    unsigned top = 0;
+    for (unsigned c = 0; c < JIM_EQ_COLUMNS; c++) {
+        top = jim_eq_response(eq_memory, c) > jim_eq_response(eq_memory, top) ? c : top;
+    }
+    CHECK(jim_eq_response(eq_memory, top) > 12 * 16 - 8 && jim_eq_response(eq_memory, top) < 12 * 16 + 8);
+    CHECK(top == 42 || top == 43); /* 2 kHz is column 42.7 */
+    CHECK(jim_eq_response(eq_memory, 10) >= -2 && jim_eq_response(eq_memory, 10) <= 2); /* 50 Hz: untouched */
+    CHECK(text_is(drawn("eq.2k"), "+12.0 dB"));
+}
+
+/* Without bulk memory there is no analyser: idle() does nothing, the screen says so, the audio is unchanged. */
+static void test_no_analyser_memory(void)
+{
+    eq_init();
+    jim_engine_eq.idle(eq_memory);
+    CHECK(jim_engine_eq.animating(eq_memory) == 0);
+    CHECK(text_is(drawn("eq.mix"), "wet 100%"));
+}
+
 static void test_golden_and_block_size_invariance(void)
 {
     uint32_t reference = render_hash(32);
@@ -271,6 +373,8 @@ int main(void)
     RUN(test_band_gains);
     RUN(test_band_is_local);
     RUN(test_dry);
+    RUN(test_analyser);
+    RUN(test_no_analyser_memory);
     RUN(test_golden_and_block_size_invariance);
     return test_summary();
 }

@@ -10,6 +10,8 @@ int jim_audio_send(jim_slot slot, const jim_event *event);
  * module's draw), from the main loop. */
 const jim_module *jim_audio_module(jim_slot slot);
 const void *jim_audio_state(jim_slot slot);
+/* The same state, writable: for the module's idle() (ABI 3) only, from the main loop. */
+void *jim_audio_state_idle(jim_slot slot);
 /* Where the queue's end is now, and whether the audio path has handled every event before it: the shell redraws a
  * module's screen once its events have reached the module's state (E90). */
 uint32_t jim_audio_mark(void);

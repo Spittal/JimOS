@@ -11,6 +11,12 @@ target_link_libraries(bench_effect PRIVATE jim_engine_drive jim_engine_eq)
 add_test(NAME bench_effect COMMAND bench_effect)
 set_tests_properties(bench_effect PROPERTIES LABELS bench)
 
+# The FFTs (jim/dsp/fft.h): one transform at each size; see bench_fft.c.
+jim_add_sim_executable(bench_fft bench_fft.c)
+target_link_libraries(bench_fft PRIVATE jim_dsp)
+add_test(NAME bench_fft COMMAND bench_fft)
+set_tests_properties(bench_fft PROPERTIES LABELS bench)
+
 # Display prototype (E9): drawing kernel costs; see bench_gfx.c.
 jim_add_sim_executable(bench_gfx bench_gfx.c)
 add_test(NAME bench_gfx COMMAND bench_gfx)

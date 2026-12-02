@@ -14,7 +14,7 @@ what it declares, or does the module draw it?
 
 ## Decision
 
-- **One ABI for every kind** (`jim/module.h`, `JIM_MODULE_ABI_VERSION` 2).
+- **One ABI for every kind** (`jim/module.h`, `JIM_MODULE_ABI_VERSION` 2; 3 adds `idle`, below).
   - A module is a `jim_module` descriptor:
     - its kind;
     - a stable reverse-DNS id and a name;
@@ -70,3 +70,23 @@ what it declares, or does the module draw it?
   `tools/check_layers.py` allows that only for modules (M4.2).
 - A module built for ABI v1 is refused at load time, not guessed at, as
   before.
+
+## Amendment: ABI 3, `idle` (2026-12-02, the owner's choice, E97)
+
+**Context.** The EQ's spectrum analyser needs an FFT once a frame. Neither existing callback can run it:
+- `process` is the audio path, so an FFT there spends audio time on a picture;
+- `draw` gets read-only state and is called once per 20-row strip (E89), about 8 times a frame;
+- the main loop's stack is 4 KB (`op1.ld`), too small for FFT scratch.
+
+**Decision.** An optional `void (*idle)(void *state)`:
+- **When:** the host calls it from the main loop, once before each frame of the module's screen is drawn.
+- **State:** writable.
+- **Concurrency:** `process` may interrupt it, so the two share state the way a ring buffer does (`process`
+  writes, `idle` reads behind it).
+- **Other options considered:**
+  - a core spectrum service, which taps any slot. More general, but it is host work with no effect slots yet;
+    it can still come later, built on the same FFT;
+  - spreading each FFT across audio blocks, which costs audio time for a picture.
+
+`JIM_MODULE_ABI_VERSION` is 3. Existing modules only recompile: `idle` is the last member, and every descriptor
+uses designated initialisers.

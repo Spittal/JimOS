@@ -157,6 +157,11 @@ const void *jim_audio_state(jim_slot slot)
     return (unsigned)slot < JIM_SLOTS && slots[slot].ready ? slots[slot].state : 0;
 }
 
+void *jim_audio_state_idle(jim_slot slot)
+{
+    return (unsigned)slot < JIM_SLOTS && slots[slot].ready ? slots[slot].state : 0;
+}
+
 int jim_audio_send(jim_slot slot, const jim_event *event)
 {
     const uint32_t h = head;

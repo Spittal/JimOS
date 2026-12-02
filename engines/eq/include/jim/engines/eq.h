@@ -21,4 +21,10 @@ enum {
 
 extern const jim_module jim_engine_eq;
 
+/* What the screen shows, for tests and tools (main loop; `state` the module's). The display's columns are log-spaced
+ * from 20 Hz to 20 kHz. */
+#define JIM_EQ_COLUMNS 64u
+int32_t jim_eq_spectrum(const void *state, unsigned column); /* the analyser's level, dBFS of a sine, 1/16 dB */
+int32_t jim_eq_response(const void *state, unsigned column); /* the EQ's gain as drawn, 1/16 dB */
+
 #endif

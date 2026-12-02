@@ -1,90 +1,73 @@
 /*
- * EQ: six fixed bands and a dry/wet mix (M4.3's second effect).
+ * EQ: six fixed bands, a dry/wet mix and a spectrum analyser (M4.3's second effect; E96, E97).
  *
  *   band   kind         centre                            Q
  *   1      low shelf    100 Hz                            0.71
  *   2-5    bells        250 Hz, 700 Hz, 2 kHz, 5 kHz      1
  *   6      high shelf   10 kHz                            0.71
  *
- * Each band is a state-variable filter in Simper's trapezoidal form (as jim/dsp/svf.h) with his gain-dependent
- * designs, so a cut is the mirror image of the same boost (the RBJ cookbook's shelves and bells). With A = 10^(dB/40),
- * g = tan(pi fc / fs), k = 1/Q, the band's output is m0 v0 + m1 v1 + m2 v2 (v0 the input, v1 the band-pass, v2 the
- * low-pass):
- *   low shelf    g / sqrt(A), k          m0 1    m1 k (A - 1)     m2 A^2 - 1
- *   bell         g, k / A                m0 1    m1 k (A^2 - 1)   m2 0
- *   high shelf   g sqrt(A), k            m0 A^2  m1 k (1 - A) A   m2 1 - A^2
- * computed as the input plus a correction (m0 - 1) v0 + m1 v1 + m2 v2, which is exactly 0 at 0 dB: a band in the
- * middle passes its input bit for bit. Gains run from -12 dB to +12 dB across the encoder.
+ * Analog-matched (E97). Each band is a state-variable filter in Simper's trapezoidal form (as jim/dsp/svf.h) whose
+ * coefficients come from gen_coefs.py: the analog prototype (the RBJ cookbook's shelves and bell) at each whole dB
+ * from -12 to +12, with its poles mapped exactly (z = e^(sT)) and its numerator fitted to the analog magnitude over
+ * the whole band (Vicanek's matched design, least squares). So a band's curve follows the analog one up to Nyquist
+ * instead of cramping towards it: within 0.3 dB everywhere from 20 Hz to 20 kHz, where the plain design (E96) was
+ * 1.1 dB off at 5 kHz and 1.6 dB at 10 kHz. Between whole dB the coefficients are interpolated.
  *
- * Control rate. The gains glide on a 16-frame tick on the absolute frame count (time constant 128 frames), and only
- * a band whose gain moved is redesigned (one division). A band at 0 dB is skipped and its filter cleared, decided at
- * a tick: the output never depends on the host's block size, and a flat EQ only copies its input.
+ * A band's output is its input plus a correction (m0 - 1) v0 + m1 v1 + m2 v2 (v0 the input, v1 the band-pass, v2 the
+ * low-pass), exactly 0 at 0 dB: a band in the middle passes its input bit for bit, and is skipped.
+ *
+ * Control rate. The gains glide on a 16-frame tick on the absolute frame count (time constant 128 frames); a band
+ * whose gain moved gets its coefficients from the table (no division). Flat bands are skipped and their filters
+ * cleared, decided at a tick: the output never depends on the host's block size, and a flat EQ copies its input.
  *
  * The signal runs band by band through a buffer of at most one tick, so each band's loop keeps its values in
- * registers. The filters run at a quarter of full scale (headroom for their resonance); the signal between bands is
- * full scale and saturates there. Fixed point: Q31 signals, Q28 coefficients, every product q31_mul_q31 (its
- * Blackfin fast path: E94). No 64-bit arithmetic, no floating point.
+ * registers. The filters run at a quarter of full scale; the signal between bands is full scale and saturates there.
+ * Fixed point: Q31 signals, Q28 mixes, every product q31_mul_q31 (its Blackfin fast path: E94).
+ *
+ * The analyser (E97; ABI 3's idle). process() writes the output (mono) into a ring in the module's bulk memory;
+ * idle(), from the main loop before each frame, windows the last 1024 samples, runs jim/dsp/fft.h's real FFT and
+ * keeps a level per display column that rises at once and falls 1.5 dB a frame. The EQ's own curve comes from the same
+ * FFT: an impulse through copies of the live bands (and the mix), transformed, so the picture is exactly what the
+ * audio gets. It is recomputed only when a band or the mix moved. draw() only paints what idle() left.
  */
 #include "jim/engines/eq.h"
 
 #include <stddef.h>
 
+#include "coefs.h"
+#include "jim/dsp/fft.h"
+#include "jim/gfx.h"
+#include "jim/ui.h"
 
 #define INLINE static inline __attribute__((always_inline))
 
-#define TICK 16u            /* frames between control updates */
-#define GLIDE_SHIFT 3       /* 1/8 of the way each tick: a time constant of 128 frames */
-#define FILTER_SHIFT 2      /* the filters' input: a quarter of full scale */
-#define CORRECTION_SHIFT 5  /* (v/4 * m/8) back to full scale: times 32 */
-#define ONE_Q28 (1 << 28)
-#define SQRT2_Q28 379625062 /* the shelves' k = 1/Q, Q = 0.71 */
+#define TICK 16u           /* frames between control updates */
+#define GLIDE_SHIFT 3      /* 1/8 of the way each tick: a time constant of 128 frames */
+#define FILTER_SHIFT 2     /* the filters' input: a quarter of full scale */
+#define CORRECTION_SHIFT 5 /* (v/4 * m/8) back to full scale: times 32 */
 
 /* A band's position: dB above -12, in 1/32768 dB (0..24 << 15); flat is 12 << 15. */
 #define POSITION_FLAT (12 << 15)
-#define POSITION_SPAN (24 << 15)
 
-enum { LOW_SHELF, BELL, HIGH_SHELF };
-
-typedef struct band_design {
-    uint8_t kind;
-    q31 g; /* tan(pi fc / 44100), Q28 */
-} band_design;
-
-static const band_design designs[JIM_EQ_BANDS] = {
-    { LOW_SHELF, 1912311 },   /* 100 Hz */
-    { BELL, 4781202 },        /* 250 Hz */
-    { BELL, 13397057 },       /* 700 Hz */
-    { BELL, 38506477 },       /* 2 kHz */
-    { BELL, 99873789 },       /* 5 kHz */
-    { HIGH_SHELF, 231840786 }, /* 10 kHz */
-};
+/* The analyser. */
+#define RING (1u << EQ_SPECTRUM_BITS)
+#define RESPONSE (1u << EQ_RESPONSE_BITS)
+#define DB16(db) ((int16_t)((db) * 16)) /* levels are kept in 1/16 dB */
+#define SPECTRUM_FLOOR DB16(-96)
+#define SPECTRUM_FALL DB16(1.5)  /* per frame */
+#define HANN_GAIN_Q8 1541        /* +6.02 dB: the Hann window's coherent gain of 1/2, in 1/256 dB */
+#define IMPULSE 0x08000000       /* 1/16: the response's test impulse */
+#define IMPULSE_GAIN_Q8 21578    /* 20 log10(0.5 N / (1/16)) for N = 2048: |X| back to |H|, in 1/256 dB */
 
 /* The parameter of each band: bands 1-3 on the encoders, 4-6 on shift + the encoders. */
 static const uint8_t band_param[JIM_EQ_BANDS] = {
     JIM_EQ_PARAM_LOW, JIM_EQ_PARAM_250, JIM_EQ_PARAM_700, JIM_EQ_PARAM_2K, JIM_EQ_PARAM_5K, JIM_EQ_PARAM_HIGH,
 };
-
-/* 10^(dB/40) and 10^(dB/80) at -12, -11 .. +12 dB, Q28. Their inverses are the same tables read at -dB. */
-static const q31 a_table[25] = {
-    134536424, 142508208, 150952350, 159896839, 169371322, 179407204, 190037749, 201298194, 213225862,
-    225860289, 239243352, 253419412, 268435456, 284341257, 301189535, 319036137, 337940217, 357964434,
-    379175160, 401642701, 425441527, 450650522, 477353244, 505638202, 535599149,
-};
-static const q31 sqrt_a_table[25] = {
-    190037749, 195586952, 201298194, 207176207, 213225862, 219452169, 225860289, 232455528, 239243352,
-    246229384, 253419412, 260819392, 268435456, 276273913, 284341257, 292644171, 301189535, 309984429,
-    319036137, 328352161, 337940217, 347808249, 357964434, 368417184, 379175160,
-};
-
-typedef struct coefs {
-    q31 a1, a2; /* the SVF's, Q31 */
-    q31 g_half; /* g / 2, Q31 (g reaches 1.22: the high shelf at +12 dB) */
-    q31 m0, m1, m2; /* the correction: m0 - 1, m1, m2, Q28 */
-} coefs;
+static const char *const band_label[JIM_EQ_BANDS] = { "100", "250", "700", "2k", "5k", "10k" };
 
 typedef struct band_state {
     int32_t position, target; /* gliding */
-    coefs c;
+    eq_coefs c;
     q31 ic1[2], ic2[2]; /* the filter, per channel (left, right) */
 } band_state;
 
@@ -93,60 +76,33 @@ typedef struct eq_state {
     q31 mix, mix_target; /* Q15 << 16, gliding with the bands */
     uint32_t frame;      /* frames processed: the tick grid */
     uint32_t active;     /* bands not flat, as of the last tick */
+
+    /* The analyser: written by process() (ring, ring_pos, peak), the rest by idle(); draw() reads. */
+    q31 *ring;                       /* RING mono samples in bulk memory, or null: no analyser */
+    q31 *scratch;                    /* RESPONSE samples in bulk memory: the FFTs' buffer */
+    uint32_t ring_pos;               /* samples written */
+    q31 peak;                        /* the last block's largest output sample */
+    int16_t spectrum[EQ_COLUMNS];    /* dBFS of a sine, 1/16 dB */
+    int16_t response[EQ_COLUMNS];    /* the EQ's gain, 1/16 dB */
+    int32_t drawn_positions[JIM_EQ_BANDS]; /* what the response was computed for */
+    q31 drawn_mix;
+    uint8_t response_valid;
 } eq_state;
 
-/* A Q28 table at a position (0..POSITION_SPAN), interpolated between whole dB. */
-static q31 lookup(const q31 *table, int32_t position)
+/* A band's coefficients at a position (0..24 << 15), interpolated between whole dB. */
+static eq_coefs design(uint32_t band, int32_t position)
 {
     uint32_t index = (uint32_t)position >> 15;
-    int32_t fraction = position & 0x7FFF;
-    if (index >= 24u) {
-        return table[24];
+    if (index >= EQ_STEPS - 1u) {
+        return eq_coef_table[band][EQ_STEPS - 1u];
     }
-    return table[index] + q31_mul_q31(table[index + 1u] - table[index], fraction << 16);
-}
-
-/* Q28 times Q28. */
-static q31 mul28(q31 a, q31 b)
-{
-    return (q31)((uint32_t)q31_mul_q31(a, b) << 3);
-}
-
-/* The coefficients for a band at a position: svf.c's design, with g and k from the band's kind and gain. */
-static coefs design(const band_design *d, int32_t position)
-{
-    q31 a = lookup(a_table, position);
-    q31 inv_a = lookup(a_table, POSITION_SPAN - position);
-    q31 a2_minus_1 = mul28(a, a) - ONE_Q28;
-    q31 g = d->g, k = SQRT2_Q28;
-    coefs c;
-    switch (d->kind) {
-    case LOW_SHELF:
-        g = mul28(g, lookup(sqrt_a_table, POSITION_SPAN - position));
-        c.m0 = 0;
-        c.m1 = mul28(k, a - ONE_Q28);
-        c.m2 = a2_minus_1;
-        break;
-    case BELL:
-        k = inv_a; /* Q = 1 */
-        c.m0 = 0;
-        c.m1 = a - inv_a; /* k (A^2 - 1) = (A^2 - 1) / A */
-        c.m2 = 0;
-        break;
-    default: /* HIGH_SHELF */
-        g = mul28(g, lookup(sqrt_a_table, position));
-        c.m0 = a2_minus_1;
-        c.m1 = mul28(mul28(k, ONE_Q28 - a), a);
-        c.m2 = -a2_minus_1;
-        break;
-    }
-    /* 1 + g (g + k): Q28 x Q28 through q31_mul_q31 is Q25. */
-    q31 denominator = (1 << 25) + q31_mul_q31(g, g + k);
-    int32_t denominator_q12 = denominator >> 13; /* >= 4096 */
-    c.a1 = (q31)((uint32_t)(0x7FFFFFFF / denominator_q12) << 12);
-    c.a2 = (q31)((uint32_t)q31_mul_q31(g, c.a1) << 3);
-    c.g_half = (q31)((uint32_t)g << 2); /* Q28 -> Q31, halved */
-    return c;
+    const eq_coefs *lo = &eq_coef_table[band][index], *hi = lo + 1;
+    const q31 f = (position & 0x7FFF) << 16;
+    return (eq_coefs){
+        lo->a1 + q31_mul_q31(hi->a1 - lo->a1, f), lo->a2 + q31_mul_q31(hi->a2 - lo->a2, f),
+        lo->g_half + q31_mul_q31(hi->g_half - lo->g_half, f), lo->m0 + q31_mul_q31(hi->m0 - lo->m0, f),
+        lo->m1 + q31_mul_q31(hi->m1 - lo->m1, f), lo->m2 + q31_mul_q31(hi->m2 - lo->m2, f),
+    };
 }
 
 static void set_param(eq_state *s, uint8_t param, q15 value)
@@ -165,7 +121,6 @@ static void set_param(eq_state *s, uint8_t param, q15 value)
 
 static void init(void *state, const jim_module_config *config)
 {
-    (void)config;
     eq_state *s = state;
     for (uint8_t p = 0; p < JIM_PARAM_COUNT; p++) {
         if (jim_engine_eq.params[p].name != NULL) {
@@ -174,10 +129,17 @@ static void init(void *state, const jim_module_config *config)
     }
     for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
         s->bands[b].position = s->bands[b].target;
-        s->bands[b].c = design(&designs[b], s->bands[b].position);
+        s->bands[b].c = design(b, s->bands[b].position);
     }
     s->mix = s->mix_target;
     /* active is set by the first tick, at frame 0. */
+    if (config->bulk != NULL && config->bulk_bytes >= (RING + RESPONSE) * sizeof(q31)) {
+        s->ring = config->bulk;
+        s->scratch = s->ring + RING;
+    }
+    for (uint32_t c = 0; c < EQ_COLUMNS; c++) {
+        s->spectrum[c] = SPECTRUM_FLOOR;
+    }
 }
 
 static void handle_event(void *state, const jim_event *event)
@@ -197,31 +159,33 @@ static int32_t glide(int32_t value, int32_t target)
 /* On the tick grid: glide, redesign the bands that moved, clear the filters of bands that are flat. */
 static void tick(eq_state *s)
 {
+    s->active = 0;
     for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
         band_state *band = &s->bands[b];
         int32_t position = glide(band->position, band->target);
         if (position != band->position) {
             band->position = position;
-            band->c = design(&designs[b], position);
+            band->c = design(b, position);
         }
         if (position == POSITION_FLAT) {
             band->ic1[0] = band->ic1[1] = band->ic2[0] = band->ic2[1] = 0;
         }
-    }
-    s->active = 0;
-    for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
-        s->active += s->bands[b].position != POSITION_FLAT;
+        s->active += position != POSITION_FLAT;
     }
     s->mix = glide(s->mix, s->mix_target);
 }
 
-/* One band over a buffer of one channel, in place. */
-INLINE void run_band(band_state *band, uint8_t kind, unsigned ch, q31 *buffer, uint32_t frames)
+/* The correction terms a band computes (gen_coefs.py's TERMS: the others are zero in its table). */
+enum { TERMS_V1 = 1, TERMS_V1_V2 = 2, TERMS_ALL = 3 };
+static const uint8_t band_terms[JIM_EQ_BANDS] = { TERMS_V1_V2, TERMS_V1, TERMS_ALL, TERMS_ALL, TERMS_ALL, TERMS_ALL };
+
+/* One band over a buffer of one channel, in place; ic1, ic2 its filter's state. `terms` is a constant at each call
+ * (run_band below), so each loop is compiled with only its products. */
+INLINE void run_band_terms(const eq_coefs *c, q31 *ic1_p, q31 *ic2_p, q31 *buffer, uint32_t frames, int terms)
 {
-    const q31 a1 = band->c.a1, a2 = band->c.a2, g_half = band->c.g_half;
-    const q31 m0 = band->c.m0, m1 = band->c.m1, m2 = band->c.m2;
+    const q31 a1 = c->a1, a2 = c->a2, g_half = c->g_half, m0 = c->m0, m1 = c->m1, m2 = c->m2;
     const q31 high = Q31_MAX >> CORRECTION_SHIFT, low = -high - 1;
-    q31 ic1 = band->ic1[ch], ic2 = band->ic2[ch];
+    q31 ic1 = *ic1_p, ic2 = *ic2_p;
     for (uint32_t n = 0; n < frames; n++) {
         q31 y = buffer[n];
         q31 v0 = y >> FILTER_SHIFT;
@@ -233,18 +197,34 @@ INLINE void run_band(band_state *band, uint8_t kind, unsigned ch, q31 *buffer, u
         ic1 = q31_sub_sat(q31_add_sat(v1, v1), ic1);
         ic2 = q31_sub_sat(q31_add_sat(v2, v2), ic2);
         q31 correction = q31_mul_q31(v1, m1);
-        if (kind != BELL) {
+        if (terms >= TERMS_V1_V2) {
             correction = q31_add_sat(correction, q31_mul_q31(v2, m2));
         }
-        if (kind == HIGH_SHELF) {
+        if (terms == TERMS_ALL) {
             correction = q31_add_sat(correction, q31_mul_q31(v0, m0));
         }
         correction = correction > high ? high : correction;
         correction = correction < low ? low : correction;
         buffer[n] = q31_add_sat(y, (q31)((uint32_t)correction << CORRECTION_SHIFT));
     }
-    band->ic1[ch] = ic1;
-    band->ic2[ch] = ic2;
+    *ic1_p = ic1;
+    *ic2_p = ic2;
+}
+
+static void run_band(uint32_t band, const eq_coefs *c, q31 *ic1, q31 *ic2, q31 *buffer, uint32_t frames)
+{
+    switch (band_terms[band]) {
+    case TERMS_V1: run_band_terms(c, ic1, ic2, buffer, frames, TERMS_V1); break;
+    case TERMS_V1_V2: run_band_terms(c, ic1, ic2, buffer, frames, TERMS_V1_V2); break;
+    default: run_band_terms(c, ic1, ic2, buffer, frames, TERMS_ALL); break;
+    }
+}
+
+/* x + mix (y - x), the difference at half scale and added back twice, saturating. */
+INLINE q31 wet_dry(q31 x, q31 y, q31 mix)
+{
+    q31 half = q31_mul_q31((y >> 1) - (x >> 1), mix);
+    return q31_add_sat(q31_add_sat(x, half), half);
 }
 
 /* One channel of one stretch between ticks. */
@@ -262,23 +242,14 @@ static void channel(eq_state *s, unsigned ch, const q31 *in, q31 *out, uint32_t 
     }
     for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
         band_state *band = &s->bands[b];
-        if (band->position == POSITION_FLAT) {
-            continue; /* passes its input bit for bit: nothing to do */
-        }
-        /* The kind is a constant in each call, so each loop is compiled without the other kinds' work. */
-        switch (designs[b].kind) {
-        case LOW_SHELF: run_band(band, LOW_SHELF, ch, buffer, frames); break;
-        case BELL: run_band(band, BELL, ch, buffer, frames); break;
-        default: run_band(band, HIGH_SHELF, ch, buffer, frames); break;
+        if (band->position != POSITION_FLAT) {
+            run_band(b, &band->c, &band->ic1[ch], &band->ic2[ch], buffer, frames);
         }
     }
-    /* x + mix (y - x), the difference at half scale and added back twice, saturating. Reads in[n] before writing
-     * out[n]: in place is allowed (ADR 0007). */
+    /* Reads in[n] before writing out[n]: in place is allowed (ADR 0007). */
     const q31 mix = s->mix;
     for (uint32_t n = 0; n < frames; n++) {
-        q31 x = in != NULL ? in[n] : 0;
-        q31 half = q31_mul_q31((buffer[n] >> 1) - (x >> 1), mix);
-        out[n] = q31_add_sat(q31_add_sat(x, half), half);
+        out[n] = wet_dry(in != NULL ? in[n] : 0, buffer[n], mix);
     }
 }
 
@@ -299,6 +270,235 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
         s->frame += run;
         done += run;
     }
+    if (s->ring != NULL) { /* the analyser's input: what comes out, mono */
+        q31 peak = 0;
+        uint32_t pos = s->ring_pos;
+        for (uint32_t n = 0; n < frames; n++) {
+            q31 m = (out_left[n] >> 1) + (out_right[n] >> 1);
+            s->ring[pos++ & (RING - 1u)] = m;
+            m = m < 0 ? -m : m;
+            peak = m > peak ? m : peak;
+        }
+        s->ring_pos = pos; /* last: idle() reads behind it */
+        s->peak = peak;
+    }
+}
+
+/* ---- The analyser (main loop). ---- */
+
+static void analyse_spectrum(eq_state *s)
+{
+    q31 *x = s->scratch;
+    const uint32_t end = s->ring_pos; /* the newest RING samples, oldest first */
+    for (uint32_t n = 0; n < RING; n++) {
+        x[n] = s->ring[(end + n) & (RING - 1u)];
+    }
+    jim_fft_hann(x, EQ_SPECTRUM_BITS);
+    jim_fft_real((jim_complex *)x, EQ_SPECTRUM_BITS);
+    const jim_complex *bins = (const jim_complex *)x;
+    for (uint32_t c = 0; c < EQ_COLUMNS; c++) {
+        int32_t level = JIM_FFT_DB_FLOOR;
+        for (uint32_t k = eq_column_first[c]; k <= eq_column_last[c]; k++) {
+            int32_t db = jim_fft_db(bins[k]);
+            level = db > level ? db : level;
+        }
+        int32_t now = (level + HANN_GAIN_Q8) / 16; /* 1/256 dB to 1/16 */
+        now = now < SPECTRUM_FLOOR ? SPECTRUM_FLOOR : now;
+        int32_t fallen = s->spectrum[c] - SPECTRUM_FALL;
+        s->spectrum[c] = (int16_t)(now > fallen ? now : fallen);
+    }
+}
+
+static int response_current(const eq_state *s)
+{
+    if (!s->response_valid || s->drawn_mix != s->mix) {
+        return 0;
+    }
+    for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
+        if (s->drawn_positions[b] != s->bands[b].position) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The EQ's gain per column: an impulse through copies of the live bands and the mix, transformed. */
+static void analyse_response(eq_state *s)
+{
+    q31 *x = s->scratch;
+    for (uint32_t n = 0; n < RESPONSE; n++) {
+        x[n] = n == 0 ? IMPULSE : 0;
+    }
+    for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
+        const band_state *band = &s->bands[b];
+        s->drawn_positions[b] = band->position;
+        if (band->position != POSITION_FLAT) {
+            const eq_coefs c = band->c; /* a copy: process() may redesign the band meanwhile */
+            q31 ic1 = 0, ic2 = 0;
+            run_band(b, &c, &ic1, &ic2, x, RESPONSE);
+        }
+    }
+    s->drawn_mix = s->mix;
+    x[0] = wet_dry(IMPULSE, x[0], s->mix);
+    for (uint32_t n = 1; n < RESPONSE; n++) {
+        x[n] = wet_dry(0, x[n], s->mix);
+    }
+    jim_fft_real((jim_complex *)x, EQ_RESPONSE_BITS);
+    const jim_complex *bins = (const jim_complex *)x;
+    for (uint32_t c = 0; c < EQ_COLUMNS; c++) {
+        /* Between the two bins either side of the column's centre, in dB. */
+        uint32_t k = eq_column_centre[c] >> 8, f = eq_column_centre[c] & 0xFFu;
+        int32_t lo = jim_fft_db(k == 0 ? (jim_complex){ bins[0].re, 0 } : bins[k]);
+        int32_t hi = jim_fft_db(bins[k + 1u]);
+        int32_t db = lo + (int32_t)(((hi - lo) * (int32_t)f) / 256) + IMPULSE_GAIN_Q8;
+        s->response[c] = (int16_t)(db / 16);
+    }
+    s->response_valid = 1;
+}
+
+static void idle(void *state)
+{
+    eq_state *s = state;
+    if (s->ring == NULL) {
+        return;
+    }
+    analyse_spectrum(s);
+    if (!response_current(s)) {
+        analyse_response(s);
+    }
+}
+
+static int animating(const void *state)
+{
+    const eq_state *s = state;
+    if (s->ring == NULL) {
+        return 0;
+    }
+    if (s->peak > 0x00008000 || !response_current(s)) { /* sound (above -96 dB), or a curve to redraw */
+        return 1;
+    }
+    for (uint32_t c = 0; c < EQ_COLUMNS; c++) {
+        if (s->spectrum[c] > SPECTRUM_FLOOR) {
+            return 1; /* still falling */
+        }
+    }
+    return 0;
+}
+
+int32_t jim_eq_spectrum(const void *state, unsigned column)
+{
+    const eq_state *s = state;
+    return column < EQ_COLUMNS ? s->spectrum[column] : SPECTRUM_FLOOR;
+}
+
+int32_t jim_eq_response(const void *state, unsigned column)
+{
+    const eq_state *s = state;
+    return column < EQ_COLUMNS && s->response_valid ? s->response[column] : 0;
+}
+
+/* ---- The screen. ---- */
+
+#define CURVE_RANGE DB16(15) /* the curve's scale: +-15 dB over the graph's height */
+#define LABEL_ROW (JIM_GLYPH_H + 3)
+#define SPECTRUM_TOP DB16(0)
+
+static void db_text(char *out, int32_t offset) /* "+3.5 dB" from a position's offset from flat (1/32768 dB) */
+{
+    int32_t tenths = (offset * 10 + (offset >= 0 ? 16384 : -16384)) / 32768;
+    char n[12];
+    int at = 0;
+    out[at++] = tenths < 0 ? '-' : '+';
+    tenths = tenths < 0 ? -tenths : tenths;
+    jim_decimal(n, tenths / 10);
+    for (int i = 0; n[i]; i++) {
+        out[at++] = n[i];
+    }
+    out[at++] = '.';
+    out[at++] = (char)('0' + tenths % 10);
+    out[at] = 0;
+    jim_str_append(out, 16, " dB");
+}
+
+static void draw(const void *state, const struct jim_canvas *canvas)
+{
+    const eq_state *s = state;
+    const jim_canvas *c = canvas;
+    const jim_rect a = jim_ui_safe();
+    const int x0 = a.x0 + 6, x1 = a.x1 - 6, y0 = a.y0 + 6;
+    const int y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - 2 * LABEL_ROW - 2; /* room for the bands' names, values */
+    const int mid = (y0 + y1) / 2, w = x1 - x0, h = y1 - y0;
+    char text[24];
+
+    /* The grid: 0 dB, +-12 dB, and 100 Hz, 1 kHz, 10 kHz. */
+    jim_fill(c, x0, mid, x1, mid + 1, JIM_UI_DIM);
+    for (int sign = -1; sign <= 1; sign += 2) {
+        const int y = mid - sign * (h / 2) * DB16(12) / CURVE_RANGE;
+        jim_fill(c, x0, y, x1, y + 1, JIM_UI_LINE);
+    }
+    static const uint16_t decades[] = { 3817, 9279, 14740 }; /* 100 Hz, 1 kHz, 10 kHz as columns, Q8 (gen_coefs.py) */
+    for (unsigned i = 0; i < 3; i++) {
+        const int x = x0 + (int)(decades[i] * (uint32_t)w / (EQ_COLUMNS * 256u));
+        jim_fill(c, x, y0, x + 1, y1, JIM_UI_LINE);
+    }
+
+    if (s->ring != NULL) {
+        /* The spectrum: a bar a column, -96 dB at the bottom to 0 dB at the top. */
+        for (int col = 0; col < EQ_COLUMNS; col++) {
+            const int cx0 = x0 + col * w / EQ_COLUMNS, cx1 = x0 + (col + 1) * w / EQ_COLUMNS - 1;
+            const int32_t level = s->spectrum[col] > SPECTRUM_TOP ? SPECTRUM_TOP : s->spectrum[col];
+            const int top = y1 - (int)((level - SPECTRUM_FLOOR) * h / (SPECTRUM_TOP - SPECTRUM_FLOOR));
+            if (top < y1) {
+                jim_fill(c, cx0, top, cx1 > cx0 ? cx1 : cx0 + 1, y1, JIM_RGB(40, 70, 110));
+            }
+        }
+        /* The EQ's curve, joined column to column. */
+        if (s->response_valid) {
+            int last_y = 0;
+            for (int col = 0; col < EQ_COLUMNS; col++) {
+                int32_t db = s->response[col];
+                db = db > CURVE_RANGE ? CURVE_RANGE : db < -CURVE_RANGE ? -CURVE_RANGE : db;
+                const int y = mid - (int)(db * (h / 2) / CURVE_RANGE);
+                const int cx0 = x0 + col * w / EQ_COLUMNS, cx1 = x0 + (col + 1) * w / EQ_COLUMNS;
+                const int top = col == 0 ? y : (y < last_y ? y : last_y), bottom = col == 0 ? y : (y > last_y ? y : last_y);
+                jim_fill(c, cx0, top - 1, cx0 + 2, bottom + 1, JIM_UI_ACCENT);
+                jim_fill(c, cx0, y - 1, cx1, y + 1, JIM_UI_ACCENT);
+                last_y = y;
+            }
+        }
+    } else {
+        jim_text(c, x0 + 4, y0 + 4, 1, "no memory for the analyser", JIM_UI_DIM);
+    }
+
+    /* The bands: a dot on the curve's frequency, the encoder's colour; and a label each underneath. */
+    for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
+        const int32_t db = ((s->bands[b].target - POSITION_FLAT) * 16) >> 15; /* the target: what was asked */
+        const int x = x0 + (int)(eq_band_column[b] * (uint32_t)w / (EQ_COLUMNS * 256u));
+        int32_t clamped = db > CURVE_RANGE ? CURVE_RANGE : db < -CURVE_RANGE ? -CURVE_RANGE : db;
+        const int y = mid - (int)(clamped * (h / 2) / CURVE_RANGE);
+        const jim_rgb565 colour = jim_ui_encoder_colour((jim_encoder)(b % 3u));
+        jim_fill(c, x - 2, y - 2, x + 3, y + 3, colour);
+        if (b >= 3u) { /* the shift layer's: hollow */
+            jim_fill(c, x - 1, y - 1, x + 2, y + 2, JIM_BLACK);
+        }
+        const int lx = x0 + (int)b * w / (int)JIM_EQ_BANDS;
+        jim_text(c, lx, y1 + 4, 1, band_label[b], colour);
+        db_text(text, s->bands[b].target - POSITION_FLAT);
+        jim_text(c, lx, y1 + 4 + LABEL_ROW, 1, text, JIM_UI_TEXT);
+        char name[16] = "eq.";
+        jim_str_append(name, sizeof name, band_label[b]);
+        jim_ui_note(name, text, lx, y1 + 4, w / (int)JIM_EQ_BANDS, 2 * LABEL_ROW);
+    }
+    /* Dry/wet, orange, top right. */
+    const int32_t percent = (int32_t)(((s->mix_target >> 16) * 100 + 16383) / Q15_MAX);
+    char n[12];
+    jim_decimal(n, percent);
+    jim_str_copy(text, sizeof text, "wet ");
+    jim_str_append(text, sizeof text, n);
+    jim_str_append(text, sizeof text, "%");
+    const int tw = jim_text_width(1, text);
+    jim_text(c, x1 - tw, y0, 1, text, jim_ui_encoder_colour(JIM_ENCODER_COUNT - 1));
+    jim_ui_note("eq.mix", text, x1 - tw, y0, tw, 8);
 }
 
 const jim_module jim_engine_eq = {
@@ -308,6 +508,7 @@ const jim_module jim_engine_eq = {
     .name = "eq",
     .state_size = sizeof(eq_state),
     .state_align = _Alignof(eq_state),
+    .bulk_size = (RING + RESPONSE) * sizeof(q31), /* the analyser: its ring and the FFTs' buffer (12 KB) */
     .params = {
         [JIM_EQ_PARAM_LOW] = { "low 100", JIM_EQ_FLAT },
         [JIM_EQ_PARAM_250] = { "250", JIM_EQ_FLAT },
@@ -327,4 +528,7 @@ const jim_module jim_engine_eq = {
     .init = init,
     .handle_event = handle_event,
     .process = process,
+    .draw = draw,
+    .animating = animating,
+    .idle = idle,
 };

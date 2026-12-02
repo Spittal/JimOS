@@ -34,7 +34,7 @@
 #define JIM_COLD
 #endif
 
-#define JIM_MODULE_ABI_VERSION 2u /* 1 was the engine ABI (jim/engine.h): render(), synths only */
+#define JIM_MODULE_ABI_VERSION 3u /* 1 was the engine ABI (jim/engine.h): render(), synths only; 2 had no idle() */
 #define JIM_SAMPLE_RATE 44100u
 /* The controls (the owner, 2026-12-01: shift layers and taps are part of the contract). Parameters 0-3 are the
  * encoders turned (blue, green, white, orange), 4-7 the same with shift held. Taps 0-3 are the encoders pressed,
@@ -126,6 +126,11 @@ typedef struct jim_module {
     /* Optional: nonzero while its screen moves by itself (a tape rolling): the host redraws it every frame (at most 30
      * a second, the frame clock) while it is on screen. Main loop only; reads state only. */
     int (*animating)(const void *state);
+    /* Optional (ABI 3, E97): the module's main-loop work for its screen (an analyser's FFT), called once before each
+     * frame of its screen is drawn, with its state writable. process() may interrupt it (on the unit the audio path
+     * is an interrupt), so state shared with process() is handed over the way a ring is: process() writes, idle()
+     * reads behind it. Never called from the audio path; may take a while (it is main-loop time), not forever. */
+    void (*idle)(void *state);
 } jim_module;
 
 #endif

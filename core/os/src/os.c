@@ -603,6 +603,14 @@ void jim_os_tick(uint32_t now_ms)
         return; /* the frame clock: drawn at the next frame */
     }
     if (os.dirty) {
+        const jim_module *module = mode_module(os.mode); /* ABI 3: its main-loop work, once before each frame */
+        if (module && module->idle && module->draw && !os.asleep && !os.standby && !os.settings && !os.finder &&
+            !os.crash_lines) {
+            void *state = jim_audio_state_idle(mode_slot(os.mode));
+            if (state) {
+                module->idle(state);
+            }
+        }
         present();
         os.last_present = now_ms;
     } else if (os.partly) {

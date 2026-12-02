@@ -4983,7 +4983,133 @@ the saturating SVF updates and the correction. Code: 5.0 KB (-O3).
   with the EQ in the slot should move the 100 Hz bar, and the log should show
   `late 0`.
 
-## E97: Analog-matched EQ, a shared FFT, the EQ's analyser and ABI 3 (in progress, drive lane)
+## E97: Analog-matched EQ, a shared FFT, the EQ's analyser and ABI 3 (2026-12-02)
+
+**The ask.** The owner wanted a very good utility EQ, "like FabFilter Pro-Q 4", and a spectrum analyser, with the
+FFT made generic for other modules.
+
+**What Pro-Q does.** Its help ([processing modes](https://www.fabfilter.com/help/pro-q/using/processingmode)) has
+three modes:
+- **Zero Latency** matches an analog EQ's magnitude response with no delay.
+- **Natural Phase** also tracks the analog phase. Its method is unpublished, and ADR 0005 rules out copying it.
+- **Linear Phase** adds 3072–5120 samples (70–116 ms) of delay. FabFilter calls it a tool for specific problems
+  rather than a more transparent option.
+
+A delay that long on a synth being played is unusable, so the goal here is Zero Latency's: no cramping near
+Nyquist. The published methods are Vicanek's matched second-order filters
+([biquad fits](https://www.vicanek.de/articles/BiquadFits.pdf),
+[shelving fits](https://www.vicanek.de/articles/2poleShelvingFits.pdf)) and Orfanidis's equaliser design.
+
+**Analog-matched bands** (`engines/eq/gen_coefs.py`, generating `coefs.c`). The design runs offline, in floating
+point. For each band, at each whole dB from -12 to +12:
+1. Take the analog prototype: the RBJ cookbook's shelves (Q 0.71) and bell (Q 1).
+2. Map its poles exactly, z = e^(sT), instead of through the bilinear transform.
+3. Fit the numerator's power, which is linear in Vicanek's B0..B2, by least squares across the band (10 Hz to
+   Nyquist, 600 log-spaced points, weighted so the error is relative). Vicanek's three-point match left 0.63 dB at
+   5 kHz; the fit leaves 0.29.
+4. Write the biquad in the SVF form E96 already runs. Simper's trapezoidal SVF realises any biquad: g and k come
+   from the poles, m0, m1 and m2 from the numerator.
+
+Worst error against the analog curve, 20 Hz to 20 kHz (`gen_coefs.py --report`):
+
+| Band | E96 (bilinear, prewarped) | Matched |
+|---|---|---|
+| 100 Hz shelf | 0.00 dB | 0.00 dB |
+| 250 Hz | 0.00 | 0.01 |
+| 700 Hz | 0.03 | 0.01 |
+| 2 kHz | 0.20 | 0.05 |
+| 5 kHz | 1.11 | 0.29 (at 20 kHz) |
+| 10 kHz shelf | 1.57 | 0.16 |
+
+Interpolating between whole dB adds nothing measurable: the worst half-dB point is still 0.27 dB.
+
+At run time a band's redesign is six interpolated table reads with no division. The correction is
+(m0 - 1) v0 + m1 v1 + m2 v2, which is exactly 0 at 0 dB, so a flat EQ is still bit-exact and byte-identical to the
+dry render.
+
+**Which correction terms each band computes:**
+- The low shelf's m0 - 1 is 0, so it computes two terms.
+- The 250 Hz bell's m0 - 1 and m2 are at most 0.0004 (0.01 dB without them), so it computes m1 only.
+- Dropping the 700 Hz bell's terms (0.003) cost 0.11 dB at -12 dB, so it keeps all three, as do the bands above it.
+
+**Tests** (`tests/test_eq.c`):
+- **Against the analog curve:** each band at ±12 dB is within 0.3 dB of the analog value at its centre. The bands
+  that used to cramp are also checked above it: 5 kHz at 10 and 15 kHz, 10 kHz at 5, 16 and 20 kHz.
+- **Retuned test:** the 10 kHz shelf at 16 kHz is ×3.21, not ×3.98. The analog shelf hasn't reached full gain there;
+  E96's test expected ≈ +12 dB because the cramped design got there too soon.
+- **Golden:** `0x4a78f98a`, identical in blocks of 1, 7, 32 and 64 and on both targets. Rendered first: no
+  clipping, and bright and dark settings within 0.1 dB of E96's apart from the top end.
+
+**Cost** (`bench_effect`, simulator estimate). Matching costs CPU, because the top bands compute three correction
+products:
+
+| Setting | E96 | Now |
+|---|---|---|
+| flat | 37.6 cycles a stereo frame (0.4%) | 37.3 (0.4%) |
+| two bands moved | 385 (4.2%) | 443 (4.8%) |
+| all six moved | 966 (10.6%) | 1156 (12.7%; worst block 13.5% while gliding) |
+
+Code: 7.6 KB, plus 4.1 KB of coefficient tables. Every image's read-only data is placed in L1 (`op1.ld`), so linking
+the EQ into the OS needs room agreed with Platform (parallel.md, "Budgets").
+
+**A shared FFT** (`core/dsp`: `jim/dsp/fft.h`, `src/fft.c`). The FFT is meant for every module that needs one:
+- **What it has:** a complex radix-2 FFT of up to 1024 points and its inverse, a real FFT of up to 2048 points, a
+  Hann window, and a bin's level in dB.
+- **Arithmetic:** all of it is `fixed.h` operations, so it's bit-exact across targets. The forward transform is
+  scaled by 1/N and so can't overflow.
+- **Tables:** the twiddles are a quarter-wave cosine in Q31, and log2 fractions serve the dB readout. Both live in
+  their own object, `fft_tables.c` from `tools/gen_tables.py`. In `tables.c` they had pushed every OS image's L1
+  data over by 1.6 KB, because the image links that whole object for the sine table; the device build failed until
+  they moved.
+
+Tests (`tests/test_fft.c`, both targets):
+- **Accuracy:** at every size against a 64-bit reference DFT, forward within 2·bits + 2 LSB and inverse within 4N.
+  Impulse, tone and real-against-complex are checked too.
+- **Levels:** 0, -60 and -100 dB read within 0.03 dB; Hann reads -6.02.
+- **Round trip:** within about 2.5 N LSB (1024 points: -118 dB). The error is a bias, not noise: each stage floors
+  its halving and `q31_mul_q31` is 0–3 LSB low. Fine for analysers; mastering-grade FFT convolution would need an
+  unbiased rounding mode first.
+
+| FFT, simulator estimate (`bench_fft`) | Cycles | At 400 MHz |
+|---|---|---|
+| real, 1024 points | 269 260 | 0.67 ms |
+| real, 2048 points | 577 267 | 1.44 ms |
+| complex, 1024 points | 507 045 | 1.27 ms |
+| dB of 512 bins | 128 442 | 0.32 ms |
+
+**ABI 3: `idle`** (the owner's choice; ADR 0007's amendment). `draw` can't run an FFT: it's called once per
+20-row strip (E89) with read-only state, and the main loop's stack is 4 KB. So modules may now have
+`idle(state)`:
+- **When:** called from the main loop once before each frame of their screen, with writable state.
+- **Sharing with `process`:** state is handed over like a ring buffer.
+- **The OS:** `os.c` calls it before a full present, and `audio.c` gives it the state. `JIM_MODULE_ABI_VERSION` is 3;
+  existing modules only recompile.
+- **Not exercised in the OS yet:** no module on screen has `idle` until the Core lane's effect slot hosts the EQ.
+  The tests call it directly.
+
+**The EQ's analyser:**
+- **Input:** `process` writes the mono output into a 1024-sample ring in the module's bulk memory (12 KB with the
+  FFT buffer). Without bulk memory there's no analyser, and the screen says so.
+- **Spectrum:** `idle` runs Hann, then the FFT, then the largest bin per display column (64 log-spaced columns,
+  20 Hz to 20 kHz). Each column rises at once and falls 1.5 dB a frame. About 1.1 ms of main loop a frame (an
+  estimate from the parts above).
+- **Curve:** the EQ's curve is an impulse through copies of the live bands and the mix, sent through a 2048-point
+  FFT. It is redrawn only when a band or the mix moves (about 2–3 ms), so the picture is what the audio gets.
+- **Screen:** the curve, the spectrum, a dot per band in its encoder's colour (shift-layer bands hollow), names
+  and dB values, and wet % in orange. Checked by rendering it to a PNG.
+- **Read by tests:** `jim_eq_spectrum` and `jim_eq_response`. A 1 kHz sine at -6 dBFS peaks in the right column
+  within 1.5 dB; a +12 dB 2 kHz bell's curve peaks at +12 within 0.5.
+- **Note:** a band's dot shows its setting; the curve shows the result after the mix and its neighbours.
+- **Known limit:** below about 200 Hz the 1024-point FFT gives one 43 Hz bin per column, so the low end shows as
+  steps. 2048 points would fix it at twice the cost.
+
+`check.sh --device` (simulator only) passes, and the device image still links.
+
+**Not done:**
+- the session and device check, which wait for the effect slot (as E94 and E96);
+- a parametric EQ (frequency and Q per band), which needs a band-selection UI;
+- a hand-written band kernel;
+- the FFT's unbiased mode.
 
 ## E98: The drum, a drum-synth module, and the drum slot (in progress, drum lane)
 
