@@ -19,35 +19,8 @@
 /* RCR2/TCR2: the stock application's value (E44): stereo frame sync at bit 9 (op1emu models it at bit 8, wrongly),
  * 32-bit words. RCR1/TCR1 0x4400 as the stock's, then enabled. */
 #define SPORT_STOCK_CR2 0x021Fu
-#define SPORT0_TCR1 MMR16(0xFFC00800u)
-#define SPORT0_TCR2 MMR16(0xFFC00804u)
-#define TSPEN 0x0001u
-#define TFSR 0x0400u
 #define ROVF 0x0004u
 #define RXNE 0x0001u /* SPORT_STAT: receive FIFO not empty */
-
-/* E56: TE-BOOT's start-up maps SPORT0 receive to DMA channel 2 and transmit to channel 1 (peripheral maps 0x3000 and
- * 0x4000; channels 3 and 4 then serve other peripherals), and the stock firmware keeps that. E43-E55 counted on
- * channels 3 and 4, so they read nothing whatever the codec did. The measurement now uses 2 and 1, mapped
- * explicitly. (op1emu models SPORT0 on 3 and 4 whatever the map says: in the emulator this counts nothing.) */
-#define DMA3(reg) (0xFFC00C80u + (reg)) /* channel 2: SPORT0 receive */
-#define PERIPHERAL_MAP 0x2Cu
-#define START_ADDR 0x04u
-#define CONFIG 0x08u
-#define X_COUNT 0x10u
-#define X_MODIFY 0x14u
-#define IRQ_STATUS 0x28u
-#define CURR_X_COUNT 0x30u
-#define DMA_EN 0x0001u
-#define DMA_WNR 0x0002u
-#define DMA_WDSIZE_32 0x0008u
-#define DMA_DI_EN 0x0080u
-#define DMA_AUTOBUFFER 0x1000u
-#define DMA_DONE 0x0001u
-#define DMA_ERR 0x0002u
-#define RING 256u
-#define DMA4(reg) (0xFFC00C40u + (reg)) /* channel 1: SPORT0 transmit */
-
 
 /* The set-up, in the data sheet's order (SSM2603 Rev. D p17), every write in twi_allowlist.def as (R << 1 | D8, D). */
 static const uint8_t outputs_off[][2] = {
