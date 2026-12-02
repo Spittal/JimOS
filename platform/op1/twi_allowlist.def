@@ -153,3 +153,11 @@ JIM_TWI_ALLOW(0x1A, 0x05, 0x61, "DS BF52xC Rev.A p17 R2 both headphone channels 
 JIM_TWI_ALLOW(0x1A, 0x05, 0x00, "DS BF52xC Rev.A p17 R2 both headphone channels muted")
 /* E65: headphones at 0 dB once the knob's gain is set (the stock firmware: +2 dB, above S4's limit). */
 JIM_TWI_ALLOW(0x1A, 0x05, 0x79, "DS BF52xC Rev.A p17 R2 both headphone channels 0 dB")
+
+/* 0x53: the accelerometer (ADXL345 class, inferred from its registers; not a power device). The stock firmware's
+ * set-up, seen on the bus (E52), replayed in its order (E79): BW_RATE 0x0A (100 Hz), DATA_FORMAT 0x04 (left
+ * justified, +-2 g), POWER_CTL 0x03 then 0x0B (measure). */
+JIM_TWI_ALLOW(0x53, 0x2C, 0x0A, "E52")
+JIM_TWI_ALLOW(0x53, 0x31, 0x04, "E52")
+JIM_TWI_ALLOW(0x53, 0x2D, 0x03, "E52")
+JIM_TWI_ALLOW(0x53, 0x2D, 0x0B, "E52")

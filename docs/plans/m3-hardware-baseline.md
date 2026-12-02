@@ -73,7 +73,7 @@ hardware items, so that each one lands as soon as it pays off.
 | 3.14 | **DX: the simulator.** The whole OS on the Mac against a simulated hardware layer, headless and deterministic, with an optional window; the same `jimos` verbs as the device. Built early: every item above is written sim-first. | none | Everything below `platform/` is already portable and bit-exact (E4). | The HAL headers and a headless `platform/sim` that reaches the first screen: see [developer-experience.md](developer-experience.md). |
 | 3.15 | **Sound in** | W (codec, S4) | The mic and line in come through the codec ADC. FM radio is a separate chip *unknown*. | After 3.6: ADC on, levels on screen. |
 | 3.17 | **The bezel, to the pixel.** *Done (E42): the safe-area finder (shift + help) measured 0,0,317,147 on the test unit.* | none | E35: column 319 and row 159 hidden. | A ruler screen in the shell (a debug key combination): numbered edges at every pixel along the right and bottom; the owner reads the last one visible. |
-| 3.16 | **Accelerometer** | R | 0x53, ADXL345-style *documented (op1emu)*. | Read and report it. |
+| 3.16 | **Accelerometer** *Read (E79): set up as the stock firmware does, read every 100 ms, logged in milli-g. Not used by the OS yet.* | R | 0x53, ADXL345-style *documented (op1emu)*. | Read and report it. |
 
 ## The S5 change that 3.3 and 3.5 need
 

@@ -135,3 +135,9 @@ JIM_TWI_READ(0x54, 0x00, 2, "E52")
 JIM_TWI_READ(0x64, 0x00, 1, "E52") /* A: status */
 JIM_TWI_READ(0x64, 0x01, 1, "E52") /* B: control */
 JIM_TWI_READ(0x64, 0x02, 2, "E52 pair") /* C, D: the charge count, big-endian */
+
+/* 0x53: the accelerometer's data, X, Y and Z (DATAX0-DATAZ1), which the stock firmware reads as 6 bytes from 0x32
+ * (E52); here two bytes at a time (E79). */
+JIM_TWI_READ(0x53, 0x32, 2, "E52")
+JIM_TWI_READ(0x53, 0x34, 2, "E52")
+JIM_TWI_READ(0x53, 0x36, 2, "E52")

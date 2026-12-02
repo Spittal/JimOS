@@ -8,6 +8,7 @@
  */
 #include <stdint.h>
 
+#include "accel.h"
 #include "crash.h"
 #include "hal_op1.h"
 #include "keys.h"
@@ -254,6 +255,7 @@ int main(void)
     jim_op1_usb_start();
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     jim_keys_init(); /* the keys and encoders (E39) */
+    jim_accel_start(); /* the accelerometer, set up as the stock firmware does (E79) */
 #ifdef JIM_AUDIO_SLAVE_TEST
     {
         const jim_input c4 = { JIM_INPUT_KEY_DOWN, (uint8_t)jim_key_from_name("c4"), 0 };
@@ -425,6 +427,7 @@ int main(void)
             jim_volume_poll(now_ms); /* the volume knob (E65) */
         }
         jim_gauge_poll(now_ms); /* the battery gauge (E66) */
+        jim_accel_poll(now_ms); /* the accelerometer (E79) */
         while (injected_tail != injected_head) { /* E61: events sent over USB, as real ones */
             jim_os_input(&injected[injected_tail & 31u], now_ms);
             injected_tail = injected_tail + 1u;

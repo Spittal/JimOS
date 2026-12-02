@@ -4051,3 +4051,26 @@ per event.
 - On the unit (RAM run), turns and a mode change injected over USB were
   drawn correctly.
 - `check.sh --device` passes.
+
+## E79: The accelerometer (M3.16) (2026-12-01)
+
+**Evidence.** E52's bus capture shows the stock firmware at 0x53:
+- BW_RATE (0x2C) = 0x0A;
+- DATA_FORMAT (0x31) = 0x04;
+- POWER_CTL (0x2D) = 0x03, then 0x0B;
+- then reads of 6 bytes from 0x32.
+
+That is an ADXL345-class accelerometer (inferred from its registers): 100 Hz,
+±2 g, left-justified, measuring. It isn't a power device, and the values were
+seen on the bus, so S4 allows them with that citation.
+
+**Change.**
+- The four writes are on the allowlist (E52) and replayed in the stock
+  order at start-up.
+- Reads of X, Y and Z: two bytes each, from 0x32, 0x34 and 0x36. The driver
+  takes at most 2 bytes a read; the stock firmware reads all 6 in one.
+- `accel.c` reads every 100 ms and logs milli-g every 10 s (10 bits, 3.9 mg
+  each). `jim_accel_last()` is there for later use.
+
+**Result (unit, RAM run, lying flat).** "measuring", then x −19, y −11,
+z 1006 mg, and z 1002 mg 20 s later: 1 g down, steady.
