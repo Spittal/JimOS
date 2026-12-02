@@ -424,7 +424,7 @@ unsigned jim_drumsynth_voices_sounding(const void *state)
 /* ---- the screen ---- */
 
 /* A control as shown: "50 hz", "3.5 khz", "450 ms", "2.5 oct", "65%", "off". */
-static void control_text(char *out, int max, unsigned control, int32_t v)
+static JIM_COLD void control_text(char *out, int max, unsigned control, int32_t v)
 {
     char n[12];
     out[0] = 0;
@@ -487,7 +487,7 @@ static void control_text(char *out, int max, unsigned control, int32_t v)
     }
 }
 
-static void draw(const void *state, const struct jim_canvas *canvas)
+static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const drum_state *s = state;
     const jim_canvas *c = canvas;
