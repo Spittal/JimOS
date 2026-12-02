@@ -3806,3 +3806,19 @@ screensaver running for a while, then played music for about a minute.
 - **Lost:** the boot's first 100 s (SWRST, the screensaver starting). Debug
   "input" lines from playing filled the 16 KB log ring. A larger ring or
   quieter input logging is worth doing.
+
+**Result (unit, SOUND5, USB in, 2026-12-01).** The owner moved the switch
+off, waited 10 s, then moved it on, while the log was followed live
+(through t ≈ 245–304 s). Nothing changed:
+- no unmapped expander pin, on 0x20 or 0x22–0x26;
+- the gauge kept answering (no failed read): status 0x80, count 0xD63C,
+  change 0;
+- audio and display ran on (late 0, `ppi` 0800).
+
+So the switch reaches no expander, and it leaves the gauge powered and its
+count still. What's left:
+- a port pin JimOS doesn't read. Reading one needs its input buffer on: a
+  pin setting write, which needs the owner's approval (S8);
+- an interrupt source (SIC_ISR, which can be read without that);
+- the power manager's own state. Its CHRG pin and its switching between USB
+  and battery can't be read over I²C.
