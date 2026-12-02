@@ -5216,3 +5216,5 @@ written with `--wav`. It peaks between -0.2 and -2.2 dBFS, with no clipping.
 - kit storage (none until storage exists);
 - an LFO on the controls (M4.7);
 - a screen of its own beyond the values and key strip.
+
+## E99: The slot graph, stage 1: channels, effect chains, the master, CPU meters (in progress, platform lane)
