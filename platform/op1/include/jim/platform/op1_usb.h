@@ -66,11 +66,4 @@ int jim_op1_usb_restart_asked(void);
  * the status stage), then jim_op1_restart(). The loop body of an image that serves USB. */
 void jim_op1_usb_service(void);
 
-/* The USB frame number (11 bits), which the host advances every millisecond exactly (start of frame). */
-uint16_t jim_op1_usb_frame(void);
-
-/* What happened so far: setup packets served, and the address the host gave. */
-uint32_t jim_op1_usb_requests(void);
-uint8_t jim_op1_usb_address(void);
-
 #endif

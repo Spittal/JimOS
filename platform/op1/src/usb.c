@@ -26,7 +26,6 @@
 #define USB_INTRRXE REG(0x014)
 #define USB_INTRUSB REG(0x018)
 #define USB_INTRUSBE REG(0x01C)
-#define USB_FRAME REG(0x020)
 #define USB_INDEX REG(0x024)
 #define USB_GLOBINTR REG(0x02C)
 #define USB_GLOBAL_CTL REG(0x030)
@@ -82,7 +81,6 @@ static int restart_asked;
 
 static uint8_t pending_address;
 static uint8_t address;
-static uint32_t requests;
 
 void jim_op1_usb_set_string(int index, const char *text)
 {
@@ -113,21 +111,6 @@ void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler)
 int jim_op1_usb_restart_asked(void)
 {
     return restart_asked;
-}
-
-uint32_t jim_op1_usb_requests(void)
-{
-    return requests;
-}
-
-uint16_t jim_op1_usb_frame(void)
-{
-    return (uint16_t)(USB_FRAME & 0x07FFu);
-}
-
-uint8_t jim_op1_usb_address(void)
-{
-    return address;
 }
 
 void jim_op1_usb_start(void)
@@ -230,7 +213,6 @@ static void setup(const uint8_t *p)
     const uint16_t length = (uint16_t)(p[6] | p[7] << 8);
     static const uint8_t zero[2] = { 0, 0 };
     static uint8_t configuration;
-    requests++;
     if (type == 0xC0 && vendor_in) { /* vendor, device to host: the image's handler */
         const int n = vendor_in(request, value, index, vendor_reply, sizeof vendor_reply);
         if (n < 0) {
