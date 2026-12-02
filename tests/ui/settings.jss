@@ -5,7 +5,7 @@ down shift
 press help
 up shift
 expect ui bar.mode == settings
-expect ui list.rows == 2
+expect ui list.rows == 3
 expect ui list.selected == screen timeout
 expect ui list.value == 30 s
 expect visible
@@ -16,9 +16,10 @@ turn enc1 1
 expect ui list.selected == force simple synth view
 expect ui list.value == off
 turn enc1 5                     # clamps at the last row
-expect ui list.selected == force simple synth view
-press enc4                      # red click: no page 2 yet, still here
-expect ui list.rows == 2
+expect ui list.selected == safe area finder
+turn enc1 -1
+press enc4                      # red click on a setting: the next page; none yet, still here
+expect ui list.rows == 3
 press enc1                      # blue click: back
 expect no ui list.rows
 expect ui bar.mode == synth

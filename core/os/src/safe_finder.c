@@ -98,6 +98,6 @@ void jim_safe_finder_draw(const jim_canvas *c)
         jim_str_append(name, sizeof name, names[i]);
         jim_ui_note(name, n, x, y + 10, jim_text_width(2, n), 14);
     }
-    const char *hint = "lines on the last visible pixel. shift+help: done";
+    const char *hint = "lines on the last visible pixel. help: done";
     jim_text(c, cx - jim_text_width(1, hint) / 2, cy + 20, 1, hint, JIM_UI_DIM);
 }

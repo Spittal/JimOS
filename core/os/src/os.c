@@ -33,7 +33,8 @@ static void send_param(int e);
 #define SAVER_SCALE 4   /* the logo's text scale */
 static const char saver_logo[] = "JimOS";
 
-#define SETTINGS 2 /* rows on the settings page */
+#define SETTINGS 3 /* rows on the settings page */
+#define ROW_FINDER 2 /* the safe-area finder: a red click on it opens it (the owner, 2026-12-01) */
 
 static struct {
     int width, height;
@@ -41,7 +42,7 @@ static struct {
     int values[MODE_COUNT][JIM_PARAM_COUNT]; /* 0-3 the encoders, 4-7 with shift (the module ABI's layers) */
     int help;   /* the help key is held */
     int shift;  /* the shift key is held */
-    int finder; /* the safe-area finder is open (shift + help in settings, E42) */
+    int finder; /* the safe-area finder is open (E42; from settings, a red click on its row) */
     int settings;        /* the settings page is open (shift + help; the owner, 2026-12-01) */
     int setting;         /* the selected row */
     int timeout;         /* index into timeouts_ms */
@@ -115,6 +116,7 @@ void jim_os_draw(const jim_canvas *c)
         const jim_ui_row rows[] = {
             { "screen timeout", timeout_names[os.timeout] },
             { "force simple synth view", os.force_simple ? "on" : "off" },
+            { "safe area finder", "" },
         };
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_list(c, rows, SETTINGS, os.setting);
@@ -274,7 +276,13 @@ static int settings_input(const jim_input *event)
         return 1;
     }
     if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC4) {
-        return 1; /* red click: the next page; there is no page 2 yet */
+        if (os.setting == ROW_FINDER) { /* red click on a row that opens something: open it */
+            os.settings = 0;
+            os.finder = 1;
+            jim_safe_finder_open(jim_ui_safe(), os.width, os.height);
+            return 1;
+        }
+        return 1; /* red click elsewhere: the next page; there is no page 2 yet */
     }
     return event->id == JIM_KEY_ENC1 || event->id == JIM_KEY_ENC4; /* their key-ups */
 }
@@ -377,17 +385,12 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.settings = 1; /* shift + help: the settings page (the owner, 2026-12-01) */
         os.help = 0;
         jim_hal_log(JIM_LOG_INFO, "os", "settings");
-    } else if (key == JIM_KEY_HELP && down && ((os.shift && os.settings) || os.finder)) {
-        /* shift + help again, in settings: the safe-area finder (E42, a developer's tool); help (with or without
-         * shift) closes it, applying its rect */
-        os.settings = 0;
-        if (os.finder) {
-            jim_ui_set_safe(jim_safe_finder_rect());
-            jim_hal_log(JIM_LOG_INFO, "safe", "finder closed; its rect is the safe area until restart");
-        } else {
-            jim_safe_finder_open(jim_ui_safe(), os.width, os.height);
-        }
-        os.finder = !os.finder;
+    } else if (key == JIM_KEY_HELP && down && os.finder) {
+        /* help closes the safe-area finder (E42; opened from settings), applying its rect, back to settings */
+        jim_ui_set_safe(jim_safe_finder_rect());
+        jim_hal_log(JIM_LOG_INFO, "safe", "finder closed; its rect is the safe area until restart");
+        os.finder = 0;
+        os.settings = 1;
         os.help = 0;
     } else if (os.finder) {
         /* other keys do nothing while the finder is open */

@@ -1,12 +1,13 @@
-# The safe-area finder (E42): shift + help opens settings, shift + help again opens the finder (a developer's tool,
-# 2026-12-01) with the lines on the safe area's edges; each encoder moves its line a pixel a detent; help closes it
-# and its rect becomes the safe area.
+# The safe-area finder (E42): a row in settings (shift + help), opened with a red (orange) click on it, with the lines
+# on the safe area's edges; each encoder moves its line a pixel a detent; help closes it, its rect becomes the safe
+# area, and settings shows again.
 
 down shift
 press help
-expect ui list.selected == screen timeout
-press help
 up shift
+turn enc1 2
+expect ui list.selected == safe area finder
+press enc4
 expect ui finder.left == 0
 expect ui finder.top == 0
 expect ui finder.right == 316
@@ -28,9 +29,12 @@ expect ui finder.right == 319
 press synth                 # other keys do nothing here
 expect ui finder.left == 3
 
-press help                  # closes it: the shell, laid out in the new safe area
+press help                  # closes it, back to settings, laid out in the new safe area
 expect no ui finder.left
-expect ui bar.mode == synth
+expect ui bar.mode == settings
 expect log finder closed
+expect visible
+press enc1                  # blue click: back to the shell, in the new safe area
+expect ui bar.mode == synth
 expect visible
 expect screen golden/finder-applied.png
