@@ -50,6 +50,7 @@ int jim_ui_item_visible(const jim_ui_item *item);
 
 /* Layout: the regions every screen shares, inside the safe area. */
 #define JIM_UI_MARGIN 6
+#define JIM_UI_ABOVE_BAR 10 /* the gap kept clear above the bottom bar (the owner, 2026-12-01) */
 #define JIM_UI_BAR_H 11 /* the bottom bar, its rule included (the owner, 2026-12-01: no top bar; the bezel's lip
                           * hides the screen's bottom edge from most angles, so only what isn't critical goes there) */
 

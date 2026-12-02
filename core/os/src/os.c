@@ -118,7 +118,7 @@ void jim_os_draw(const jim_canvas *c)
     jim_ui_bar(c, mode_names[os.mode], module ? module->name : "", os.battery, os.charging);
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
-    const int height = a.y1 - JIM_UI_BAR_H - 4 - top;
+    const int height = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - top;
     if (module && module->draw) {
         module->draw(jim_audio_state(), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {

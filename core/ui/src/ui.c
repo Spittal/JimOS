@@ -137,7 +137,7 @@ void jim_ui_param_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, in
 void jim_ui_help(const jim_canvas *c, const char *title, const char *const *lines, int lines_count)
 {
     const jim_rect a = area_of(c);
-    const int x0 = a.x0 + 16, y0 = a.y0 + 6, x1 = a.x1 - 16, y1 = a.y1 - JIM_UI_BAR_H - 4;
+    const int x0 = a.x0 + 16, y0 = a.y0 + 6, x1 = a.x1 - 16, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
     jim_fill(c, x0, y0, x1, y1, JIM_BLACK);
     jim_frame(c, x0, y0, x1, y1, JIM_UI_TEXT);
     jim_text(c, x0 + 8, y0 + 8, 2, title, JIM_UI_TEXT);
