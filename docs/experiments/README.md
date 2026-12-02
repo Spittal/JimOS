@@ -4196,3 +4196,58 @@ owner) against E66–E67's assumptions:
 **Result.** Simulator: page, standby, silence. Unit (RAM run): it runs
 normally, status 0x80, no alert. The low path itself is untested on the unit:
 that needs a battery close to empty.
+
+## E84: The LEDs mapped, and the RTC's epoch (static reading and E52's capture) (M3.18, M3.20) (2026-12-01)
+
+A static read of the stock application's code, with nothing copied, checked
+against E52's bus capture (`local/captures/bustap-20261201.txt`).
+
+**The LEDs.**
+- **Where:** expander 0x27 is an MCP23008. The stock code only ever uses its
+  IODIR (0x00), GPPU (0x06), GPIO (0x09) and OLAT (0x0A).
+- **Set-up** (0x19AE444): OLAT = 0x00, IODIR = 0xDF, then GPPU = 0xC0.
+- **Which pins:** the five LEDs are GP0 (the bottom of the bar) to GP4.
+  - An LED lights when its pin is an output: OLAT holds it at 0, so the pin
+    sinks the LED's current.
+  - Off is an input (high impedance).
+  - IODIR's bits 7–5 are kept: GP5 is the codec's line (E44); GP6 and GP7 are
+    inputs.
+- **Values:** 0xDF none, 0xDE one, 0xDC two, 0xD8 three, 0xD0 four, 0xC0
+  five.
+- **The two setters** compare against a cached value and skip the write when
+  nothing changed:
+  - 0x1A88028 sets a count; the assert string names "vu.cpp", "lit_led_count
+    >= 0 && <= 5";
+  - 0x1A88090 sets a mask.
+- **The capture confirms it:**
+  - IODIR writes 0xD8 ×110, 0xD0 ×88, 0xDC ×65, 0xDE ×32, 0xC0 ×31 and 0xDF
+    ×14, on change only, on a tick of about 29 ms. Each burst ends with
+    0xDF.
+  - GPIO reads give 1 on the input bits, pulled up through the LEDs.
+  - There's no PWM: the LEDs are only ever on or off.
+- **What the stock firmware shows:**
+  - **VU meter** (L1, partly scrambled; medium confidence): above 0.9 of
+    full scale, all five; otherwise (level >> 13) + 1, linear in 0x2000
+    steps.
+  - **Battery** (0x19B3A0C, inferred): from the power driver's values; below
+    a threshold it blinks LED 1.
+  - **Standby** (E75):
+    - not charging: a fill ramp of about 160 ms a step, then off;
+    - charging: one LED chasing upwards, about 600 ms a step.
+- **Safety:** 0x27 isn't a power device under S4, and every value was seen on
+  the bus, so S4 allows them with that citation. Still, no writes until the
+  owner says go (asked, 2026-12-01).
+
+**The RTC's epoch is 2010-01-01** (read directly).
+- 0x1AA2A98 reads RTC_STAT. 0x1AA29F4 turns it into a date: days since the
+  epoch held at 0x18C2678. The C library's default is 1970-01-01; TE's
+  wrappers (0x1A32550 and two more) set it to 2010-01-01, right after the
+  RTC set-up, which writes RTC_PREN = 1.
+- So the unit's day 7103 is 2029-06-13 to the stock firmware. Today would be
+  day 6179: the clock was never set to the real date.
+- The "%04d-%02d-%02d %02d:%02d:%02d" format string looks like SQLite's
+  date functions (inferred). No clock UI was found in this reading.
+- `rtc.c` now logs that date as well. Checked on the unit: "day 7103
+  09:28:14, prescaler on (the stock firmware's date: 2029-06-13)". The
+  day-to-date arithmetic was checked on the host: day 0 → 2010-01-01, day
+  6179 → 2026-12-02.
