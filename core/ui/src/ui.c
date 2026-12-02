@@ -89,7 +89,7 @@ void jim_ui_header(const jim_canvas *c, const char *title, const char *mode)
     jim_fill(c, a.x0, a.y0 + JIM_UI_HEADER_H - 1, a.x1, a.y0 + JIM_UI_HEADER_H, JIM_UI_LINE);
 }
 
-void jim_ui_header_battery(const jim_canvas *c, int percent)
+void jim_ui_header_battery(const jim_canvas *c, int percent, int charging)
 {
     if (percent < 0) {
         return;
@@ -100,7 +100,8 @@ void jim_ui_header_battery(const jim_canvas *c, int percent)
     char text[8];
     const int n = jim_decimal(text, percent);
     text[n] = '%';
-    text[n + 1] = 0;
+    text[n + 1] = charging == 1 ? '+' : 0;
+    text[n + 2] = 0;
     const jim_rect a = area_of(c);
     const int y = a.y0 + 5, h = 2 * JIM_GLYPH_H, w = jim_text_width(2, text);
     const int x = (a.x0 + a.x1 - w) / 2;

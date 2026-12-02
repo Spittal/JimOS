@@ -49,6 +49,8 @@ static struct {
     int partly;          /* only `changed` did (E68: the screensaver's logo) */
     jim_rect changed;
     uint32_t frames;
+    int battery, charging; /* as drawn (E70): redrawn when the platform's change */
+    uint32_t next_battery; /* ms */
 } os;
 
 void jim_os_draw(const jim_canvas *c)
@@ -80,7 +82,7 @@ void jim_os_draw(const jim_canvas *c)
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     jim_ui_header(c, "jimos", mode_names[os.mode]);
-    jim_ui_header_battery(c, jim_hal_battery_percent());
+    jim_ui_header_battery(c, os.battery, os.charging);
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + JIM_UI_HEADER_H + 10;
     const int height = a.y1 - JIM_UI_STATUS_H - 4 - top;
@@ -141,6 +143,9 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     }
     os.last_input = now_ms;
     os.asleep = 0;
+    os.battery = jim_hal_battery_percent();
+    os.charging = jim_hal_battery_charging();
+    os.next_battery = now_ms + 1000u;
     os.help = 0;
     os.shift = 0;
     os.finder = 0;
@@ -308,6 +313,15 @@ void jim_os_tick(uint32_t now_ms)
             os.next_step = now_ms + SAVER_MS; /* fell behind: don't run to catch up */
         }
         saver_step();
+    }
+    if ((int32_t)(now_ms - os.next_battery) >= 0) { /* E70: the header follows the battery */
+        os.next_battery = now_ms + 1000u;
+        const int percent = jim_hal_battery_percent(), charging = jim_hal_battery_charging();
+        if (percent != os.battery || charging != os.charging) {
+            os.battery = percent;
+            os.charging = charging;
+            os.dirty |= !os.asleep;
+        }
     }
     if (os.dirty) {
         present();

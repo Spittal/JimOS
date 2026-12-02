@@ -23,6 +23,7 @@
  *   expect visible           every widget on screen lies inside the safe area (none under the bezel)
  *   expect audio active      the sound's peak over the last 100 ms is above -60 dBFS ("silent": below it)
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
+ *   battery PERCENT [charging]  as if the platform read the battery so (E70); "battery none": no battery
  *
  * Sound (E48): the core plays the sub engine, rendered on the virtual clock (44.1 frames a ms); --wav writes
  * the whole session as a 16-bit stereo WAV.
@@ -114,9 +115,16 @@ void jim_hal_present_area(jim_rect a)
     shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0 };
 }
 
+static int battery_percent = -1, battery_charging = -1; /* no battery here, until a "battery" command (E70) */
+
 int jim_hal_battery_percent(void)
 {
-    return -1; /* no battery here */
+    return battery_percent;
+}
+
+int jim_hal_battery_charging(void)
+{
+    return battery_charging;
 }
 
 void jim_hal_log(jim_log_level level, const char *module, const char *text)
@@ -426,6 +434,13 @@ static void run_line(char *line)
         }
     } else if (!strcmp(command, "wait") && a) {
         advance(duration(a));
+    } else if (!strcmp(command, "battery") && a) {
+        char *state = strtok(NULL, " \t");
+        if (state && strcmp(state, "charging")) {
+            bad_command("battery PERCENT [charging], not '%s'", state);
+        }
+        battery_percent = strcmp(a, "none") ? atoi(a) : -1;
+        battery_charging = battery_percent < 0 ? -1 : state != NULL;
     } else if (!strcmp(command, "crash") && a) {
         char *more = strtok(NULL, "");
         char text[256];

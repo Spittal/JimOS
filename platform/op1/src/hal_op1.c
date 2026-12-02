@@ -133,6 +133,11 @@ uint32_t jim_hal_op1_present_max_us(void)
     return m / 400u; /* 400 cycles a microsecond */
 }
 
+int jim_hal_battery_charging(void)
+{
+    return jim_gauge_charging(); /* the gauge's count rising (gauge.h, E70) */
+}
+
 int jim_hal_battery_percent(void)
 {
     return jim_gauge_last_percent(); /* an estimate (gauge.h, E67) */

@@ -20,6 +20,12 @@ int jim_gauge_percent(uint8_t control, uint16_t count)
 }
 
 static int last_percent = -1;
+static int charging = -1; /* E70: the count rose at the last read: 1; fell or held: 0; -1 not known yet */
+
+int jim_gauge_charging(void)
+{
+    return charging;
+}
 
 int jim_gauge_last_percent(void)
 {
@@ -69,6 +75,7 @@ void jim_gauge_poll(uint32_t now_ms)
         jim_decimal(n, change);
         jim_str_append(line, sizeof line, n);
         jim_str_append(line, sizeof line, change > 0 ? " (charging)" : change < 0 ? " (draining)" : "");
+        charging = change > 0;
     }
     last_percent = jim_gauge_percent(r.control, r.count);
     jim_str_append(line, sizeof line, " ~");

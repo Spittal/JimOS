@@ -3692,3 +3692,43 @@ power cycle, in which SDRAM can keep `alive`.
 - The installed image's own watchdog: it starts only on a cold boot, so it
   will be tested once installed.
 - A hardware error, since nothing raises one on purpose yet.
+
+## E70: Charging, shown (M3.11) (2026-12-01)
+
+**What the data sheet says** (`local/datasheets/adi/LTC3576.pdf`, Table 3
+and Table 6). The power manager charges the battery by itself. Register 3's
+bit 7 disables the charger, and its reset value is 0, so charging is on.
+Register 2's bits 1–0 set the USB input current limit:
+- 00 (reset): 100 mA;
+- 01: 1 A;
+- 11: 500 mA.
+
+TE-BOOT writes register 2 = 0x00, then 0x03, in its panel sequence. JimOS
+replays that sequence, so it runs on 500 mA from USB, as TE-BOOT does. The
+stock application writes register 2 with values worked out at run time,
+perhaps 1 A from a wall charger. JimOS writes nothing new to the power
+manager.
+
+The LTC3576 has no readable status. Its CHRG pin is the charge indicator,
+and how it is wired on the OP-1 is unknown. So JimOS judges charging from
+the gauge.
+
+**Change.**
+- `jim_gauge_charging()`: 1 when the gauge's count rose between its last
+  two reads (8 s apart).
+- `jim_hal_battery_charging()`; the simulator's `battery PERCENT [charging]`
+  command.
+- The header shows "94%+" while charging.
+- The OS reads the battery every second and redraws when the percent or the
+  charging state changes. Before, it waited for the next redraw (3.10b
+  item 5).
+- Session test `tests/ui/battery.jss` with its golden.
+
+**Result (unit, RAM run, USB in).** The header showed "94%" at once, with no
+input, and no "+". The count has held at 0xD63C for over an hour on USB.
+That fits a full battery whose charge has ended: the LTC3576 stops at the
+end of charge and starts again only 100 mV below float. So the 94% estimate
+probably reads low (3.10b).
+
+**Still to measure.** The count rising under JimOS from a part-charged
+battery: run the unit on battery for a while, then plug in USB.
