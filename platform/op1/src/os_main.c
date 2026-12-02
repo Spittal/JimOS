@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "accel.h"
+#include "leds.h"
 #include "rtc.h"
 #include "crash.h"
 #include "hal_op1.h"
@@ -423,6 +424,11 @@ int main(void)
                 jim_hal_log(JIM_LOG_INFO, "os", "power switch on: restarting");
                 jim_op1_restart();
             }
+        }
+        if (!jim_os_standby()) {
+            jim_leds_vu(now_ms, jim_op1_audio_heard()); /* E85: the LED strip as a VU meter */
+        } else {
+            jim_leds_off();
         }
         if (jim_os_standby()) {
             jim_hal_op1_panel_off(); /* E76, E83: any standby, the panel's supply off (SAFETY.md S8); once */

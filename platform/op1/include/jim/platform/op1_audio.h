@@ -32,6 +32,8 @@ uint32_t jim_op1_audio_peak(void);
 /* Sound in (E80): the loudest input sample (both channels, magnitude, Q15) since the last call; -1 if receive isn't
  * running (the SPORT-master test). */
 int jim_op1_audio_input_peak(void);
+/* The mix's loudest sample before the volume knob (both channels, Q15 magnitude: dBFS) since the last call (E85). */
+uint32_t jim_op1_audio_heard(void);
 /* Blocks read with the receive DMA within 2 frames of crossing into the half read, too close (E80: should stay 0),
  * and how many words into its half it was at the last block (0..255). */
 uint32_t jim_op1_audio_input_late(void);

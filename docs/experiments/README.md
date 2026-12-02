@@ -4262,3 +4262,39 @@ against E52's bus capture (`local/captures/bustap-20261201.txt`).
 
 The full checks passed (`check.sh --device`), and it is gated. Not installed
 yet.
+
+## E85: The LED strip as a VU meter (M3.18) (2026-12-01)
+
+**The owner's go-ahead** (2026-12-01): LEDs yes, as a VU meter for now. A
+charging animation in standby (screensaver-like) and the battery's capacity
+in the help screen come later.
+
+**Change.**
+- `leds.c` writes expander 0x27's IODIR: 0xDF none lit, up to 0xC0 all five
+  (E84). Every value was seen on the bus (E52), and they're allowlisted with
+  that citation.
+- Writes happen on change only, on a 30 ms tick like the stock firmware's,
+  and stop after a failed write.
+- The strip goes dark at standby.
+
+**Tuning with the owner, on the unit:**
+1. **The stock firmware's scale** (linear, on the level after the volume):
+   "a bit of activity", but volume fully up didn't reach the top. The owner:
+   measure the digital level in dBFS, not what the speaker plays.
+2. **Now the mix before the volume knob, on a dB scale:** one LED each at
+   −40, −30, −20, −12 and −6 dBFS. It was flickery on a held note: the peak
+   crossed a threshold back and forth.
+3. **Meter ballistics:**
+   - it still rises at once;
+   - it holds 300 ms;
+   - then it falls one LED every 100 ms;
+   - an LED only goes out once the level is 2 dB under its threshold.
+
+   The owner: "Great! sounds good".
+
+**The mic, from the same session** (the 10 s audio lines):
+- quiet: 0x000F–0x0039 (about −66 to −55 dBFS);
+- **the owner talking: 0x0BBF (about −21 dBFS)**;
+- while playing: 0x023A–0x026D (about −34 dBFS), the speaker picked up.
+
+Sound in (E80) works.

@@ -119,6 +119,14 @@ JIM_TWI_ALLOW(0x27, 0x0A, 0x00, "E3")
  * driven high by the stock application at every start, just before it sets up audio (static reading of its code,
  * E44; SAFETY.md S4, the owner's approval, 2026-11-30): likely the codec's reset, clock or audio power. */
 JIM_TWI_ALLOW(0x27, 0x0A, 0x20, "E44")
+/* E85: the LED strip (E84): 0x27's IODIR bits 0-4, an LED lit when its pin is an output (OLAT holds bits 0-4 at 0);
+ * bits 7-5 kept (GP5 the codec's output, GP6-7 inputs). 0xDF (none) is TE-BOOT's (E3, above); one to five lit, each
+ * seen on the bus as the stock firmware's VU meter drove it (E52: 0xDE x32, 0xDC x65, 0xD8 x110, 0xD0 x88, 0xC0 x31). */
+JIM_TWI_ALLOW(0x27, 0x00, 0xDE, "E52")
+JIM_TWI_ALLOW(0x27, 0x00, 0xDC, "E52")
+JIM_TWI_ALLOW(0x27, 0x00, 0xD8, "E52")
+JIM_TWI_ALLOW(0x27, 0x00, 0xD0, "E52")
+JIM_TWI_ALLOW(0x27, 0x00, 0xC0, "E52")
 
 /* 0x1A: the BF52xC's embedded audio codec (data sheet, Software Control
  * Interface: 0011010 with CSB low; op1emu also places a device at 0x1A).

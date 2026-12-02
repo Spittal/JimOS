@@ -57,6 +57,7 @@ static q31 in_left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), in_righ
 static q31 left[JIM_OP1_AUDIO_HALF] __attribute__((section(".l1b"))), right[JIM_OP1_AUDIO_HALF]
     __attribute__((section(".l1b")));
 static volatile uint32_t rendered, late, peak;
+static volatile uint32_t heard; /* E85: the loudest sample of the mix before the volume (both channels, Q31: dBFS) */
 /* E65: the volume knob's gain (Q15), and the gain the last render ended at: each render ramps from one to the other
  * across its half, so a turn of the knob never steps (no zipper). Silent until the knob is first read. */
 static volatile int32_t gain_target;
@@ -101,7 +102,7 @@ static void render(uint32_t half)
     }
     jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
     uint32_t *out = ring + half * HALF_WORDS;
-    uint32_t loudest = peak;
+    uint32_t loudest = peak, loud = heard;
     const int32_t target = gain_target;
     const int32_t step = (target - gain_now) * 256 / (int32_t)JIM_OP1_AUDIO_HALF; /* Q15 << 8 a frame */
     int32_t g = gain_now * 256;
@@ -110,6 +111,11 @@ static void render(uint32_t half)
         const q15 gain = (q15)(g >> 8);
         out[2u * i] = (uint32_t)q31_mul_q15(left[i], gain);
         out[2u * i + 1u] = (uint32_t)q31_mul_q15(right[i], gain);
+        /* the digital level, before the volume knob (the owner, 2026-12-01: dBFS, not what the speaker plays) */
+        const uint32_t ml = left[i] < 0 ? (uint32_t)-(left[i] + 1) : (uint32_t)left[i];
+        const uint32_t mr = right[i] < 0 ? (uint32_t)-(right[i] + 1) : (uint32_t)right[i];
+        loud = ml > loud ? ml : loud;
+        loud = mr > loud ? mr : loud;
         const uint32_t m = left[i] < 0 ? (uint32_t)-(left[i] + 1) : (uint32_t)left[i];
         if (m > loudest) {
             loudest = m;
@@ -117,6 +123,7 @@ static void render(uint32_t half)
     }
     gain_now = target;
     peak = loudest;
+    heard = loud;
     rendered = rendered + 1u;
     if (playing() == half) { /* the DMA reached it before it was done: a glitch */
         late = late + 1u;
@@ -210,6 +217,13 @@ void jim_op1_audio_service(void)
 void jim_op1_audio_set_gain(uint16_t gain)
 {
     gain_target = gain > 32767u ? 32767 : (int32_t)gain;
+}
+
+uint32_t jim_op1_audio_heard(void)
+{
+    const uint32_t h = heard;
+    heard = 0;
+    return h >> 16;
 }
 
 int jim_op1_audio_input_peak(void)
