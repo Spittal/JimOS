@@ -639,6 +639,8 @@ int main(int argc, char **argv)
     static uint64_t fast_memory[8192 / 8];
     static uint64_t slow_memory[(1u << 20) / 8];
     jim_os_memory(fast_memory, sizeof fast_memory, slow_memory, sizeof slow_memory);
+    static uint64_t idle_scratch[16384 / 8]; /* E101: as the unit's strip buffer */
+    jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);
     jim_os_catalogue_add(&jim_engine_drive);
     jim_os_catalogue_add(&jim_engine_eq);
     jim_os_set_engine(&jim_engine_sub, sub_state, sizeof sub_state);

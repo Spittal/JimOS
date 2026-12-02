@@ -24,7 +24,7 @@ static void start(void)
     for (unsigned i = 0; i < POOL; i++) {
         pool[i] = 0;
     }
-    const jim_module_config config = { BLOCK, pool, sizeof pool };
+    const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool };
     jim_engine_tape.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX }; /* record level: all of it */

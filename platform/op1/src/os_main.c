@@ -212,6 +212,9 @@ int main(void)
         static uint64_t fast[4096 / 8] __attribute__((section(".l1a_hi"), aligned(32)));
         static uint8_t slow[2u << 20] __attribute__((section(".sdram"), aligned(32)));
         jim_os_memory(fast, sizeof fast, slow, sizeof slow);
+        uint32_t scratch_bytes;
+        void *scratch = jim_hal_op1_idle_scratch(&scratch_bytes);
+        jim_os_idle_scratch(scratch, scratch_bytes); /* E101: idle()'s FFTs in L1, not SDRAM */
         jim_os_catalogue_add(&jim_engine_drive);
         jim_os_catalogue_add(&jim_engine_eq);
     }

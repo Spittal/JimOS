@@ -50,6 +50,8 @@ static uint32_t in_frames;
 static volatile int monitor; /* the mic key: the input channel is heard (and so recorded) */
 
 static jim_arena fast_arena, slow_arena;
+static void *idle_scratch; /* E101 */
+static uint32_t idle_scratch_bytes;
 static const jim_module *catalogue[CATALOGUE];
 static unsigned catalogue_count;
 static struct {
@@ -222,7 +224,7 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     }
     bulk_bytes = bulk && bulk_bytes > e->bulk_size ? e->bulk_size : bulk ? bulk_bytes : 0u;
     /* `bulk` comes zeroed from the platform: tens of MB, which on the unit only memory DMA may clear (E40, E63) */
-    const jim_module_config config = { JIM_OS_AUDIO_MAX, bulk, bulk_bytes };
+    const jim_module_config config = { JIM_OS_AUDIO_MAX, bulk, bulk_bytes, idle_scratch, idle_scratch_bytes };
     e->init(s, &config);
     view[unit][0].module = e;
     view[unit][0].state = s;
@@ -236,6 +238,12 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
 JIM_COLD void jim_os_set_engine(const jim_module *e, void *s, uint32_t size)
 {
     jim_os_set_module(JIM_SLOT_SYNTH, e, s, size, 0, 0);
+}
+
+JIM_COLD void jim_os_idle_scratch(void *p, uint32_t bytes)
+{
+    idle_scratch = p;
+    idle_scratch_bytes = p ? bytes : 0u;
 }
 
 JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_t slow_bytes)
@@ -324,7 +332,8 @@ JIM_COLD int jim_os_insert(jim_unit unit, unsigned place, const jim_module *e)
         jim_hal_log(JIM_LOG_ERROR, "module", why);
         return -1;
     }
-    const jim_module_config config = { JIM_OS_AUDIO_MAX, bulk, bulk ? e->bulk_size : 0u };
+    const jim_module_config config = { JIM_OS_AUDIO_MAX, bulk, bulk ? e->bulk_size : 0u, idle_scratch,
+                                       idle_scratch_bytes };
     e->init(state, &config);
     for (unsigned i = view_lengths[unit]; i >= place; i--) { /* make room in the view */
         view[unit][i + 1u] = view[unit][i];

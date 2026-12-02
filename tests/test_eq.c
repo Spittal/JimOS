@@ -273,6 +273,18 @@ static void eq_init_analyser(void)
     jim_engine_eq.init(eq_memory, &config);
 }
 
+/* E101: the same, its FFTs in the host's idle scratch (fast memory on the unit) rather than in bulk. */
+static q31 idle_scratch[2048];
+static void eq_init_analyser_scratch(void)
+{
+    for (uint32_t i = 0; i < sizeof eq_memory / sizeof eq_memory[0]; i++) {
+        eq_memory[i] = 0;
+    }
+    jim_module_config config = { .max_frames = MAX_BLOCK, .bulk = eq_bulk, .bulk_bytes = sizeof eq_bulk,
+                                 .idle_scratch = idle_scratch, .idle_scratch_bytes = sizeof idle_scratch };
+    jim_engine_eq.init(eq_memory, &config);
+}
+
 static jim_rgb565 pixels[320 * 160];
 
 /* Draw the EQ's screen and return a recorded value ("" if none). */
@@ -303,6 +315,32 @@ static int text_is(const char *got, const char *want)
  * Hann scalloping), and the spectrum is low away from it. The curve of a 2 kHz bell at +12 dB peaks at +12 (within
  * 0.5 dB: the columns' centres miss 2 kHz a little) and is flat far from it; flat, it is 0 everywhere.
  */
+static void test_analyser(void);
+
+/* E101: the analyser gives the same spectrum and curve with its FFTs in the idle scratch as in bulk memory. */
+static void test_analyser_in_scratch(void)
+{
+    int16_t spectrum[JIM_EQ_COLUMNS], response[JIM_EQ_COLUMNS];
+    eq_init_analyser();
+    eq_param(JIM_EQ_PARAM_2K, BOOST);
+    sine(1000, 0x40000000);
+    run();
+    jim_engine_eq.idle(eq_memory);
+    for (unsigned c = 0; c < JIM_EQ_COLUMNS; c++) {
+        spectrum[c] = (int16_t)jim_eq_spectrum(eq_memory, c);
+        response[c] = (int16_t)jim_eq_response(eq_memory, c);
+    }
+    eq_init_analyser_scratch();
+    eq_param(JIM_EQ_PARAM_2K, BOOST);
+    sine(1000, 0x40000000);
+    run();
+    jim_engine_eq.idle(eq_memory);
+    for (unsigned c = 0; c < JIM_EQ_COLUMNS; c++) {
+        CHECK_EQ_I(jim_eq_spectrum(eq_memory, c), spectrum[c]);
+        CHECK_EQ_I(jim_eq_response(eq_memory, c), response[c]);
+    }
+}
+
 static void test_analyser(void)
 {
     eq_init_analyser();
@@ -374,6 +412,7 @@ int main(void)
     RUN(test_band_is_local);
     RUN(test_dry);
     RUN(test_analyser);
+    RUN(test_analyser_in_scratch);
     RUN(test_no_analyser_memory);
     RUN(test_golden_and_block_size_invariance);
     return test_summary();

@@ -26,4 +26,7 @@ uint32_t jim_hal_op1_present_max_us(void);
 uint32_t jim_hal_op1_draw_at_max_us(void);
 uint32_t jim_hal_op1_blocks_at_max(void); /* E89: the blocks of 32 x 20 that present copied */
 
+/* E101: the strip buffer, lent to modules' idle() as fast scratch (jim_os_idle_scratch). */
+void *jim_hal_op1_idle_scratch(uint32_t *bytes);
+
 #endif

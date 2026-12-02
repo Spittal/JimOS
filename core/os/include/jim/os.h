@@ -87,6 +87,9 @@ typedef enum jim_unit { JIM_UNIT_SYNTH, JIM_UNIT_DRUM, JIM_UNIT_INPUT, JIM_UNIT_
 /* Memory for modules added at run time: `fast` (L1 on the unit) tried first for state, `slow` (SDRAM) for the rest and
  * for big memory. Before jim_os_start. Either may be null. */
 void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_t slow_bytes);
+/* Fast memory modules may use inside idle() (jim_module_config.idle_scratch, E101): on the unit, the screen's strip
+ * buffer, which only drawing uses. Before any module is set. */
+void jim_os_idle_scratch(void *p, uint32_t bytes);
 /* A module the user may add (the effects browser). 0, or -1 if the catalogue is full. */
 int jim_os_catalogue_add(const jim_module *module);
 /* Adds `module` (an effect) at `place` (1..length+1) of a channel or the master, ready to sound at the next block;

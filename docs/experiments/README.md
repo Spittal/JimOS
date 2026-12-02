@@ -5451,3 +5451,58 @@ follows the same rules (docs/plans/ui-kit.md):
 Sessions updated and extended (`effects.jss`: no-effect help and its orange
 click, blue click back from the list and from the effects to add;
 `settings.jss`: its help). Five goldens looked at.
+
+## E101: The picture shifted on the EQ's page: its analyser's FFT in SDRAM (2026-12-02, platform lane)
+
+**The report (the owner).** "A lot of screen shifting… if I play around with
+something like eq long enough I get a screen shift". It also showed up after
+a RAM run, which inherited the underrun from the run before.
+
+**The log.** Under SOUND9, from NAND:
+- the EQ was added at 190.2 s;
+- `PPI/DMA status 00092800` came at 195.7 s. 0x2000 is the PPI's underrun:
+  the E40/E63 shift, which lasts until a restart;
+- drawing took 8.5–9.9 ms a frame on the EQ's page.
+
+**Reproduced on the unit** (`jimos do`: the EQ added to the synth, a chord
+held, three bands moved every 1.5 s): the underrun came after 9 s.
+
+**Isolated.** The same image with the shell's `idle()` call removed (a test
+build, not committed): no underrun in 60 s, with the EQ's drawing and audio
+unchanged. So it's the analyser:
+- `idle()` ran a 1024-point FFT for the spectrum, and a 2048-point one for
+  the curve after a change, on an 8 KB buffer in the EQ's bulk memory, which
+  is SDRAM;
+- the FFT's twiddle tables were in SDRAM too, moved there in E99.
+
+Thousands of uncached core accesses to SDRAM in a burst, 30 times a second:
+the traffic E63 forbade, starving the panel's video DMA.
+
+**The fix.**
+- **`jim_module_config.idle_scratch`** (no ABI version change; an ADR 0007
+  amendment): fast memory a module may use only inside `idle()`, shared, its
+  contents not kept. On the unit it's the screen's 16 KB strip buffer (E89),
+  which only `present()` draws into, and `idle()` runs before `present()`,
+  never during it. The simulator gives 16 KB of its own. The host passes it
+  in every module's config (`jim_os_idle_scratch`).
+- **The EQ** runs both FFTs there when it fits (8 KB, aligned). It reads its
+  1024-sample ring from bulk once a frame and works in L1.
+- **The FFT's twiddles** (2.2 KB) are back in L1 `.rodata`: bank B had the
+  room.
+- **`test_eq`:** the analyser in the scratch gives bit-identical spectrum
+  and curve values to the bulk path.
+
+**On the unit.** The same workout for 120 s: no underrun, `ppi` 0800. The
+audio mean was 27.5%, worst 29.4%, late 0. Drawing took 6.3 ms a frame with
+the spectrum live.
+
+**The rule, for every module** (AGENTS.md):
+- Never work in bursts on big memory (SDRAM on the unit).
+- Do heavy main-loop work in `idle_scratch`: copy in, work there, copy out.
+- On the audio path, a sample at a time is fine: the tape reads eight tracks
+  that way (E90), and the EQ's ring writes do too.
+
+**Not yet:** a data cache. The stock application runs bank A's upper half
+as one (`DMEM_CONTROL` 0x101b, E11). It would make SDRAM data access cached
+for every module, but bank A's upper half holds the core's state and the
+arena now. Worth weighing once memory is planned per module.

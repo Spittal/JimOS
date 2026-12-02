@@ -79,6 +79,12 @@ void jim_hal_op1_set_time(uint32_t ms)
 #define STRIPS ((STRIP_ROWS_MAX + STRIP - 1) / STRIP)
 #define BLOCKS ((STRIP_W + BLOCK - 1) / BLOCK)
 static jim_rgb565 strip[STRIP_W * STRIP] __attribute__((section(".l1b_hi"), aligned(4)));
+
+void *jim_hal_op1_idle_scratch(uint32_t *bytes)
+{
+    *bytes = sizeof strip; /* E101: only present() draws into it; modules' idle() runs before, never during */
+    return strip;
+}
 static uint32_t sums[STRIPS][BLOCKS]; /* each block's checksum as last copied */
 static uint8_t copied[STRIPS][BLOCKS]; /* 1: the frame holds that block as `sums` says */
 static uint32_t present_max; /* E68: the slowest present since the last report, in cycles */

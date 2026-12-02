@@ -136,6 +136,11 @@ static void init(void *state, const jim_module_config *config)
     if (config->bulk != NULL && config->bulk_bytes >= (RING + RESPONSE) * sizeof(q31)) {
         s->ring = config->bulk;
         s->scratch = s->ring + RING;
+        if (config->idle_scratch != NULL && config->idle_scratch_bytes >= RESPONSE * sizeof(q31) &&
+            ((uintptr_t)config->idle_scratch & 3u) == 0) {
+            s->scratch = config->idle_scratch; /* E101: the FFTs in fast memory: in bulk (SDRAM) they shifted the
+                                                * unit's picture; only idle() uses it */
+        }
     }
     for (uint32_t c = 0; c < EQ_COLUMNS; c++) {
         s->spectrum[c] = SPECTRUM_FLOOR;

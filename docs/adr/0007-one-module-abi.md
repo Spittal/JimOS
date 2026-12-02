@@ -123,3 +123,17 @@ module's `help` lines therefore no longer describe its encoders. They are
 notes on anything else: which keys do what, or what a range means. Every
 module's lines were rewritten that way: the tape keeps its number keys, the
 EQ its range, the drumsynth its choke; sub and sine have none. No ABI change.
+
+## Amendment: `idle_scratch` (2026-12-02, E101)
+
+`jim_module_config` gains `idle_scratch` and `idle_scratch_bytes`.
+- **What it is:** fast memory a module may use only inside `idle()`. It is
+  shared, its contents aren't kept from one call to the next, and it is null
+  if the host has none. On the unit it is the screen's strip buffer.
+- **Why:** the EQ's analyser ran its FFTs on bulk memory (SDRAM), and the
+  burst of uncached accesses starved the panel's video DMA: the picture
+  shifted (E101).
+- **The rule:** heavy main-loop work goes in the scratch; bulk is for
+  storage, touched a little at a time.
+- **No ABI version change:** the config is the host's to fill, and a module
+  that ignores the fields is unaffected.

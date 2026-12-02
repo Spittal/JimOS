@@ -97,6 +97,12 @@ typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
     uint32_t bulk_bytes; /* how much of it the host gave: possibly less than asked (a tape: a shorter tape) */
+    /* E101: fast memory (L1 on the unit) the module may use only inside idle(), for its main-loop work (an FFT):
+     * shared, its contents not kept from one call to the next, null if none. Big memory is slow: SDRAM on the unit,
+     * where a heavy burst of the core's own accesses starves the panel's video and shifts the picture (E40, E63,
+     * E101). Work there in bursts and the picture shifts; copy in, work here, copy out. */
+    void *idle_scratch;
+    uint32_t idle_scratch_bytes;
 } jim_module_config;
 
 struct jim_canvas; /* jim/gfx.h: only a module that draws includes it */
