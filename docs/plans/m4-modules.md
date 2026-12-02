@@ -18,9 +18,13 @@ examples a new developer copies.
 | Effect | a simple delay or drive | one ABI for a synth's slot and the master rack |
 | Multitrack | a 4-track tape in RAM | transport, tracks and the playhead |
 | Recorder | the master recorded to RAM, played back | the end of the chain |
-| Input | the mic, with level and monitoring | the codec ADC path |
+| Input | the mic, with level, gain and monitoring | the input path the core passes to modules (M3.15: the codec ADC, SPORT0 receive) |
 | Sequencer | a plain endless-style step recorder | note generation, tempo and sync |
 | LFO / modulator | a sine LFO bound to any parameter | modulation routing, tempo sync |
+| Sync | pocket-operator sync (a click on the left channel, the mix on the right) | a module shaping the master out; the owner's call, 2026-12-01: PO sync is a module, not the core's |
+
+Tempo and MIDI clock (in and out, as the original OP-1's beat-match and sync modes) belong to the core's tempo
+service, which every sequencer, tempo-synced LFO and the tape share.
 
 ## How modules get onto a unit
 

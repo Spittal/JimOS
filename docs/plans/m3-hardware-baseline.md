@@ -74,6 +74,10 @@ hardware items, so that each one lands as soon as it pays off.
 | 3.15 | **Sound in** | W (codec, S4) | The mic and line in come through the codec ADC. FM radio is a separate chip *unknown*. | After 3.6: ADC on, levels on screen. |
 | 3.17 | **The bezel, to the pixel.** *Done (E42): the safe-area finder (shift + help) measured 0,0,317,147 on the test unit.* | none | E35: column 319 and row 159 hidden. | A ruler screen in the shell (a debug key combination): numbered edges at every pixel along the right and bottom; the owner reads the last one visible. |
 | 3.16 | **Accelerometer** *Read (E79): set up as the stock firmware does, read every 100 ms, logged in milli-g. Not used by the OS yet.* | R | 0x53, ADXL345-style *documented (op1emu)*. | Read and report it. |
+| 3.18 | **LEDs: the VU and battery strip** *Added 2026-12-01 (the original OP-1 guide: the strip shows output level, and battery level while help is held).* | W (expander outputs, S4) | Not mapped. The stock firmware's standby walks expander 0x27's IODIR bits 0-4 while charging (E75): likely these LEDs. | Static reading and the E52 capture first: which expander pins, driven how. Writes only with that evidence (S4). |
+| 3.19 | **Line in** *Added 2026-12-01.* | W (codec, S4) | The codec's line input: R4 0x010 (the stock firmware's, E52) selects it instead of the mic; R0/R1 its level (0x100, 0x117 seen, E52). | After 3.15: a selection, tested with a cable in the jack. FM radio and USB audio as sources come later (another chip, unidentified; USB audio after M4). |
+| 3.20 | **Real-time clock** *Added 2026-12-01 (the guide: a date and time setting).* | none (the processor's own RTC) | The BF524 has an RTC; JimOS doesn't use it. | Read it: is it running, kept by the battery? Then a time in the log and a setting. |
+| 3.21 | **Low-battery shutdown** *Added 2026-12-01 (the guide: the stock firmware switches itself off when the battery runs down).* | R, then likely W | The LTC2941's data sheet is in local/datasheets/adi (2026-12-01). | Part of 3.10b: what the gauge says near empty (its alert bits), then standby or off before the battery's own protection cuts in. |
 
 ## The S5 change that 3.3 and 3.5 need
 
@@ -104,7 +108,10 @@ are governed by S4's allowlist.
 
 ## Not in M3
 
-- **Storage.** A user filesystem on NAND, USB disk mode, the mods folder,
+- **Storage.** A user filesystem on NAND, USB disk mode, the mods folder, the
+  unit resuming where it was after a power-off (the guide: saved on the fly),
+  and the tape: four tracks of six minutes at 44.1 kHz/16-bit is about 127 MB,
+  twice the SDRAM, so a full tape streams to NAND (M4's tape lives in RAM, short),
   saving patches and recordings. NAND is SAFETY.md's most guarded area (S3),
   so it is its own milestone with its own safety review and the owner's
   approval. Until then, modules arrive over USB into RAM, or are bundled into
