@@ -46,6 +46,9 @@ for f in local/datasheets/*/*.pdf; do pdftotext -layout "$f" "local/datasheets/t
 | Document | Covers | Used for |
 |---|---|---|
 | ADSP-BF52x Hardware Reference, rev 1.2 (Feb 2013), `adi/ADSP-BF52x_hwr_rev1.2.pdf` | the chip's system side: chapters below | E95 (watchdog, resets, NMI) |
+| Blackfin Processor Programming Reference, rev 2.2 (Feb 2013), `adi/Blackfin_pgr_rev2.2.pdf` | the core: instruction set, events and interrupts (NMI, RETN, exceptions), L1 caches, CPLBs, `IMEM_CONTROL` | E95 and later; the crash handler (E69) |
+| ADSP-BF522/524/526 silicon anomaly list, rev H (Jan 2016), `adi/adsp-bf522-bf524-bf526-anomaly.pdf` | known silicon bugs and workarounds | 05000475: never change the PLL from SDRAM code (`clocks.c` stays in L1, E95) |
+| ADSP-BF52x data sheet, rev D (Jul 2013), `adi/ADSP-BF522_…BF527.pdf` | the non-C parts' data sheet: pins, limits, timing | |
 | ADSP-BF52xC data sheet, rev A, `adi/ADSP-BF522C_…pdf` | pins, electrical limits, timing, the memory map | SAFETY.md S4/S8 limits |
 | SSM2603 data sheet, rev D | the codec | E46–E65 (audio-codec.md) |
 | LTC3576 data sheet | the power manager (charger, USB OTG, regulators) | battery and power (E66, E74–E83) |
@@ -71,12 +74,8 @@ The BF52x hardware reference's chapters:
 
 ## Missing
 
-- **The Blackfin Processor Programming Reference** (ADI, rev 2.2).
-  - **What it covers:** the core. That means the instruction set, events
-    and interrupts (NMI, RETN, exceptions), the L1 caches, the CPLBs and
-    `IMEM_CONTROL`, and core reset state.
-  - **Why it's needed:** the cache work (E95) and the crash handler (E69)
-    need it.
-- **The ADSP-BF522/524/526 silicon anomaly list** (latest revision): known
-  silicon bugs.
 - **The panel's controller data sheets** (display.md).
+
+**Read the anomaly list** before relying on a peripheral or a core feature.
+It's 25 pages, and one entry (05000475) already caught a lockup E95 would have
+shipped.

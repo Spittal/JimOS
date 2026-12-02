@@ -1,4 +1,6 @@
 /* TE-BOOT's clock set-up (op1_clocks.h; ADSP-BF52x hardware reference, PLL chapter). */
+/* In L1, never in .text_sdram (op1.ld): silicon anomaly 05000475, "Possible Lockup Condition when Modifying PLL
+ * from External Memory" (ADSP-BF522/524/526 anomaly list): only change PLL_CTL and PLL_DIV from on-chip memory. */
 #include "jim/platform/op1_clocks.h"
 
 #define MMR16(address) (*(volatile uint16_t *)(address))

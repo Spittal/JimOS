@@ -4986,3 +4986,18 @@ the saturating SVF updates and the correction. Code: 5.0 KB (-O3).
 ## E97: Analog-matched EQ, a shared FFT, the EQ's analyser and ABI 3 (in progress, drive lane)
 
 ## E98: The drum, a drum-synth module, and the drum slot (in progress, drum lane)
+
+**Follow-up (2026-12-02): an anomaly the tests missed.** With the
+Programming Reference and the anomaly list now in `local/datasheets`, anomaly
+05000475 turned up: "Possible Lockup Condition when Modifying PLL from
+External Memory… an infinite stall will occur". E95 had put `clocks.c`
+(which sets the PLL as TE-BOOT does) in `.text_sdram`.
+- **Why the unit never showed it:** every test was a RAM run, which skips
+  the clock set-up. A cold boot of an installed image would have run it from
+  SDRAM, though only if TE-BOOT's PLL values differed, which they normally
+  don't.
+- **Fixed:** `clocks.c` is back in L1, with the anomaly cited in `op1.ld` and
+  `clocks.c`.
+- **The open question** (an image without its main loop not surviving a
+  watchdog reset): nothing in the anomaly list matches it. The Programming
+  Reference is still to be read for it.

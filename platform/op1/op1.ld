@@ -63,7 +63,8 @@ SECTIONS
     /* E95: code off the audio path, in SDRAM through the instruction cache: the shell, the UI kit and drawing, the
      * drivers polled from the main loop, and anything any module marks cold (JIM_COLD: .text.unlikely). Not here:
      * the audio path (the audio interrupt, the core's audio.c, the modules' processing, the DSP library, libgcc),
-     * the crash report, the restart, the cache's own code and the RAM run (they turn the cache off). */
+     * the crash report, the restart, the cache's own code and the RAM run (they turn the cache off), and the clocks:
+     * anomaly 05000475, the PLL changed by code in external memory can lock the part up (clocks.c stays in L1). */
     .text_sdram : {
         ___text_sdram_start = .;
         *(.text.unlikely .text.unlikely.*)
@@ -88,7 +89,6 @@ SECTIONS
         *twi.c.obj(.text .text.*)
         *usb.c.obj(.text .text.*)
         *codec.c.obj(.text .text.*)
-        *clocks.c.obj(.text .text.*)
         *op1_display.c.obj(.text .text.*)
         *screen_text.c.obj(.text .text.*)
         . = ALIGN(32);
