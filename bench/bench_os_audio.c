@@ -1,0 +1,149 @@
+/*
+ * Cycle benchmark for the core's audio path (jim_os_audio, ADR 0008), in the Blackfin simulator: the slot graph's own
+ * cost (draining the queue, the 64-frame passes, summing the channels with saturation, the CPU meters) around
+ * modules that cost almost nothing, so what is measured is the core and not a module. One 128-frame block, the size
+ * the unit renders (E48), with one channel heard and with two (the second is added to the first).
+ *
+ * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md,
+ * "What simulator cycle counts mean").
+ */
+#include "jim/hal.h"
+#include "jim/os.h"
+#include "jim/platform/sim.h"
+
+#define BLOCK 128u
+#define BLOCKS 200u
+
+/* ---- the HAL, as little as the core needs ---- */
+
+uint32_t jim_hal_present(void)
+{
+    return 0;
+}
+
+uint32_t jim_hal_present_area(jim_rect area)
+{
+    (void)area;
+    return 0;
+}
+
+uint32_t jim_hal_cycles(void)
+{
+    return jim_cycles(); /* as the unit: the CPU meters read the core's counter */
+}
+
+uint32_t jim_hal_cycles_hz(void)
+{
+    return 400000000u;
+}
+
+void jim_hal_clear(void *p, uint32_t bytes)
+{
+    uint8_t *b = p;
+    for (uint32_t i = 0; i < bytes; i++) {
+        b[i] = 0;
+    }
+}
+
+int jim_hal_sound_in_select(jim_sound_in source)
+{
+    (void)source;
+    return -1;
+}
+
+int jim_hal_battery_low(void)
+{
+    return 0;
+}
+
+int jim_hal_battery_charging(void)
+{
+    return -1;
+}
+
+int jim_hal_battery_percent(void)
+{
+    return -1;
+}
+
+void jim_hal_log(jim_log_level level, const char *module, const char *text)
+{
+    (void)level;
+    (void)module;
+    jim_sim_puts(text);
+    jim_sim_puts("\n");
+}
+
+/* ---- a source that costs almost nothing: a constant ---- */
+
+static void dc_init(void *state, const jim_module_config *config)
+{
+    (void)state;
+    (void)config;
+}
+
+static void dc_event(void *state, const jim_event *event)
+{
+    (void)state;
+    (void)event;
+}
+
+static void dc_process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
+{
+    (void)state;
+    (void)in_left;
+    (void)in_right;
+    for (uint32_t n = 0; n < frames; n++) {
+        left[n] = 0x20000000;
+        right[n] = -0x20000000;
+    }
+}
+
+static const jim_module dc = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_SYNTH,
+    .id = "org.jimos.bench.dc",
+    .name = "dc",
+    .state_size = 4,
+    .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = dc_init,
+    .handle_event = dc_event,
+    .process = dc_process,
+};
+
+static uint32_t mean_block(void)
+{
+    static q31 left[BLOCK], right[BLOCK];
+    uint64_t total = 0;
+    for (uint32_t b = 0; b < BLOCKS; b++) {
+        const uint32_t start = jim_cycles();
+        jim_os_audio(left, right, BLOCK);
+        total += jim_cycles() - start;
+    }
+    return (uint32_t)(total / BLOCKS);
+}
+
+static void report(const char *label, uint32_t mean)
+{
+    const uint32_t tenths = (mean * 10u + BLOCK - 1u) / BLOCK; /* per stereo frame, rounded up */
+    jim_sim_puts("core audio | ");
+    jim_sim_puts(label);
+    jim_sim_puts(" | block mean ");
+    jim_sim_put_u32(mean);
+    jim_sim_puts(" | cycles/frame ");
+    jim_sim_put_u32(tenths / 10u);
+    jim_sim_puts(".");
+    jim_sim_put_u32(tenths % 10u);
+    jim_sim_puts("\n");
+}
+
+int main(void)
+{
+    static uint32_t synth_state, drum_state;
+    jim_os_set_module(JIM_SLOT_SYNTH, &dc, &synth_state, sizeof synth_state, 0, 0);
+    report("one channel heard", mean_block());
+    jim_os_set_module(JIM_SLOT_DRUM, &dc, &drum_state, sizeof drum_state, 0, 0);
+    report("two channels heard", mean_block());
+    return 0;
+}

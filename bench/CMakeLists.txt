@@ -34,3 +34,9 @@ target_link_libraries(bench_device_mirror PRIVATE jim_engine_sine jim_engine_sub
                       jim_runtime jim_scenarios)
 add_test(NAME bench_device_mirror COMMAND bench_device_mirror)
 set_tests_properties(bench_device_mirror PROPERTIES LABELS bench)
+
+# The core's audio path (ADR 0008): the slot graph around near-free modules, one and two channels; see bench_os_audio.c.
+jim_add_sim_executable(bench_os_audio bench_os_audio.c)
+target_link_libraries(bench_os_audio PRIVATE jim_os)
+add_test(NAME bench_os_audio COMMAND bench_os_audio)
+set_tests_properties(bench_os_audio PROPERTIES LABELS bench)
