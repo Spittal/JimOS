@@ -43,7 +43,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "jim/engines/drive.h"
 #include "jim/engines/drumsynth.h"
+#include "jim/engines/eq.h"
 #include "jim/engines/sub.h"
 #include "jim/hal.h"
 #include "jim/os.h"
@@ -137,6 +139,23 @@ int jim_hal_battery_low(void)
 int jim_hal_battery_percent(void)
 {
     return battery_percent;
+}
+
+/* The slot graph (ADR 0008): no cycle counter here (sessions stay deterministic; the CPU meters read 0), and memory
+ * cleared the ordinary way. */
+uint32_t jim_hal_cycles(void)
+{
+    return 0;
+}
+
+uint32_t jim_hal_cycles_hz(void)
+{
+    return 0;
+}
+
+void jim_hal_clear(void *p, uint32_t bytes)
+{
+    memset(p, 0, bytes);
 }
 
 int jim_hal_sound_in_select(jim_sound_in source)
@@ -615,6 +634,13 @@ int main(int argc, char **argv)
             memcpy(script_dir, script, (size_t)(slash - script + 1));
         }
     }
+    /* The slot graph (ADR 0008): memory for effects added at run time (fast, as L1 on the unit, and slow), and the
+     * effects the browser offers. */
+    static uint64_t fast_memory[8192 / 8];
+    static uint64_t slow_memory[(1u << 20) / 8];
+    jim_os_memory(fast_memory, sizeof fast_memory, slow_memory, sizeof slow_memory);
+    jim_os_catalogue_add(&jim_engine_drive);
+    jim_os_catalogue_add(&jim_engine_eq);
     jim_os_set_engine(&jim_engine_sub, sub_state, sizeof sub_state);
     /* The tape slot (tape.md): its big memory, as much as it asks for (40 MB: eight tracks, about a minute). */
     static uint64_t tape_state[2048];

@@ -61,8 +61,10 @@ void jim_os_set_engine(const jim_module *engine, void *state, uint32_t state_siz
  * jim_os_set_engine is the synth slot. `bulk` is the big memory the module may ask for (bulk_size; SDRAM on the
  * unit), already zeroed by the platform (the unit clears it by memory DMA: E40), up to bulk_bytes, or null. A module of the wrong kind for its slot is
  * refused. */
-/* JIM_SLOT_DRUM (E98): drum mode's instrument, a synth-kind module; mixed with the synth before the tape. */
-typedef enum jim_slot { JIM_SLOT_SYNTH, JIM_SLOT_TAPE, JIM_SLOT_DRUM, JIM_SLOTS } jim_slot;
+/* JIM_SLOT_DRUM (E98): drum mode's instrument, a synth-kind module; mixed with the synth before the tape.
+ * JIM_SLOT_INPUT (ADR 0008): the input channel's source, an input-kind module that reads the platform's input (its
+ * process() input); with none, the input is heard as it comes. */
+typedef enum jim_slot { JIM_SLOT_SYNTH, JIM_SLOT_TAPE, JIM_SLOT_DRUM, JIM_SLOT_INPUT, JIM_SLOTS } jim_slot;
 void jim_os_set_module(jim_slot slot, const jim_module *module, void *state, uint32_t state_size, void *bulk,
                        uint32_t bulk_bytes);
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
@@ -73,6 +75,32 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
 void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
 /* The current block's input, as handed over (null pointers and 0 frames when none). Only from the audio path. */
 uint32_t jim_os_audio_input(const q31 **left, const q31 **right);
+
+/*
+ * The slot graph (ADR 0008, docs/plans/signal-flow.md). Units: three channels (synth, drum, input), the tape, the
+ * master. A channel's place 0 is its source (a jim_slot above), places 1..n its insert effects in order; the master's
+ * places 1..n are its effects. Each block: every active channel (source, then its inserts), summed; the tape; the
+ * master's effects.
+ */
+typedef enum jim_unit { JIM_UNIT_SYNTH, JIM_UNIT_DRUM, JIM_UNIT_INPUT, JIM_UNIT_TAPE, JIM_UNIT_MASTER, JIM_UNITS } jim_unit;
+#define JIM_CHAIN_MAX 8u /* effects a channel or the master may hold (the CPU is the real limit) */
+/* Memory for modules added at run time: `fast` (L1 on the unit) tried first for state, `slow` (SDRAM) for the rest and
+ * for big memory. Before jim_os_start. Either may be null. */
+void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_t slow_bytes);
+/* A module the user may add (the effects browser). 0, or -1 if the catalogue is full. */
+int jim_os_catalogue_add(const jim_module *module);
+/* Adds `module` (an effect) at `place` (1..length+1) of a channel or the master, ready to sound at the next block;
+ * 0, or -1 (and a log line saying why: full, no memory, not an effect, refused). */
+int jim_os_insert(jim_unit unit, unsigned place, const jim_module *module);
+/* Removes the effect at `place` (1..length); its memory is freed once the audio path has let go of it. 0 or -1. */
+int jim_os_remove(jim_unit unit, unsigned place);
+/* How many effects a channel or the master holds, and the module at a place (0: a channel's source), or null. */
+unsigned jim_os_chain_length(jim_unit unit);
+const jim_module *jim_os_slot_module(jim_unit unit, unsigned place);
+/* A slot's share of the audio time over the last second, per mille (0 where the platform has no cycle counter), and
+ * all of them together. */
+uint32_t jim_os_cpu(jim_unit unit, unsigned place);
+uint32_t jim_os_cpu_total(void);
 
 /* Frames presented since start. */
 uint32_t jim_os_frames(void);

@@ -286,7 +286,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
 
 /* ---- The analyser (main loop). ---- */
 
-static void analyse_spectrum(eq_state *s)
+/* E99: the analyser and the screen run from the main loop: JIM_COLD, in SDRAM on the unit (L1 code is for audio). */
+static JIM_COLD void analyse_spectrum(eq_state *s)
 {
     q31 *x = s->scratch;
     const uint32_t end = s->ring_pos; /* the newest RING samples, oldest first */
@@ -309,7 +310,7 @@ static void analyse_spectrum(eq_state *s)
     }
 }
 
-static int response_current(const eq_state *s)
+static JIM_COLD int response_current(const eq_state *s)
 {
     if (!s->response_valid || s->drawn_mix != s->mix) {
         return 0;
@@ -323,7 +324,7 @@ static int response_current(const eq_state *s)
 }
 
 /* The EQ's gain per column: an impulse through copies of the live bands and the mix, transformed. */
-static void analyse_response(eq_state *s)
+static JIM_COLD void analyse_response(eq_state *s)
 {
     q31 *x = s->scratch;
     for (uint32_t n = 0; n < RESPONSE; n++) {
@@ -356,7 +357,7 @@ static void analyse_response(eq_state *s)
     s->response_valid = 1;
 }
 
-static void idle(void *state)
+static JIM_COLD void idle(void *state)
 {
     eq_state *s = state;
     if (s->ring == NULL) {
@@ -368,7 +369,7 @@ static void idle(void *state)
     }
 }
 
-static int animating(const void *state)
+static JIM_COLD int animating(const void *state)
 {
     const eq_state *s = state;
     if (s->ring == NULL) {
@@ -403,7 +404,7 @@ int32_t jim_eq_response(const void *state, unsigned column)
 #define LABEL_ROW (JIM_GLYPH_H + 3)
 #define SPECTRUM_TOP DB16(0)
 
-static void db_text(char *out, int32_t offset) /* "+3.5 dB" from a position's offset from flat (1/32768 dB) */
+static JIM_COLD void db_text(char *out, int32_t offset) /* "+3.5 dB" from a position's offset from flat (1/32768 dB) */
 {
     int32_t tenths = (offset * 10 + (offset >= 0 ? 16384 : -16384)) / 32768;
     char n[12];
@@ -420,7 +421,7 @@ static void db_text(char *out, int32_t offset) /* "+3.5 dB" from a position's of
     jim_str_append(out, 16, " dB");
 }
 
-static void draw(const void *state, const struct jim_canvas *canvas)
+static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const eq_state *s = state;
     const jim_canvas *c = canvas;

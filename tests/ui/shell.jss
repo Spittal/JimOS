@@ -20,8 +20,7 @@ expect screen golden/shell-turned.png
 
 press mixer
 expect ui bar.mode == master
-expect ui encoder.enc1 == 50          # each mode keeps its own values
-expect no ui label.enc1               # the mixer: no module yet (drum mode has the drum: drum.jss, E98)
+expect ui bar.crumbs == master / add effect   # the master's effects page, empty: the browser (effects.jss, ADR 0008)
 press synth
 expect ui encoder.enc1 == 55
 down help
@@ -32,11 +31,9 @@ press tape
 expect ui bar.mode == multitrack
 expect log mode multitrack
 expect ui bar.crumbs == multitrack / tape   # the tape slot's module (tape.md)
-press mixer                           # a mode without a module: the shell's own help and values
-
+press synth                           # the shell's help, over the synth: help shows the module's lines
 down help
-expect ui help == help
-expect screen golden/shell-help.png
+expect ui help == sub
 expect visible
 up help
 expect no ui help

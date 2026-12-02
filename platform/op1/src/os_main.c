@@ -18,6 +18,8 @@
 #include "volume.h"
 #include "gauge.h"
 #include "jim/os.h"
+#include "jim/engines/drive.h"
+#include "jim/engines/eq.h"
 #include "jim/engines/sub.h"
 #include "jim/engines/tape.h"
 #include "jim/platform/op1_audio.h"
@@ -206,6 +208,13 @@ int main(void)
         return 2;
     }
     jim_hal_op1_init(frame, screen);
+    { /* the slot graph (ADR 0008, E99): memory for effects added at run time, and the effects the browser offers */
+        static uint64_t fast[4096 / 8] __attribute__((section(".l1a_hi"), aligned(32)));
+        static uint8_t slow[2u << 20] __attribute__((section(".sdram"), aligned(32)));
+        jim_os_memory(fast, sizeof fast, slow, sizeof slow);
+        jim_os_catalogue_add(&jim_engine_drive);
+        jim_os_catalogue_add(&jim_engine_eq);
+    }
     jim_os_set_engine(&jim_engine_sub, synth_state, sizeof synth_state); /* the keyboard plays it (E48) */
     { /* the tape slot (tape.md): its state, and the big memory cleared by memory DMA */
         static uint64_t tape_state[JIM_TAPE_STATE_BYTES / 8u]; /* in L1 (E88 made room) */
@@ -513,6 +522,30 @@ int main(void)
         worst_tick = c1 - c0 > worst_tick ? c1 - c0 : worst_tick;
         static uint32_t next_report = 10000;
         if (now_ms >= next_report) {
+            { /* E99: each module's share of the audio time over the last second (ADR 0008), the busy ones */
+                static const char *const units[JIM_UNITS] = { "synth", "drum", "input", "tape", "master" };
+                char line[160], n[12];
+                jim_str_copy(line, sizeof line, "per mille:");
+                for (unsigned u = 0; u < JIM_UNITS; u++) {
+                    for (unsigned p = 0; p <= JIM_CHAIN_MAX; p++) {
+                        const jim_module *m = jim_os_slot_module((jim_unit)u, p);
+                        if (!m) {
+                            continue;
+                        }
+                        jim_str_append(line, sizeof line, " ");
+                        jim_str_append(line, sizeof line, units[u]);
+                        jim_str_append(line, sizeof line, "/");
+                        jim_str_append(line, sizeof line, m->name);
+                        jim_str_append(line, sizeof line, " ");
+                        jim_decimal(n, (int32_t)jim_os_cpu((jim_unit)u, p));
+                        jim_str_append(line, sizeof line, n);
+                    }
+                }
+                jim_str_append(line, sizeof line, ", all ");
+                jim_decimal(n, (int32_t)jim_os_cpu_total());
+                jim_str_append(line, sizeof line, n);
+                jim_hal_log(JIM_LOG_INFO, "cpu", line);
+            }
 #ifdef JIM_TEST_NMI
             {
                 char nl[40], nn[12];

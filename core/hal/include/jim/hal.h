@@ -55,4 +55,13 @@ int jim_hal_battery_low(void);
 typedef enum { JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE } jim_sound_in;
 int jim_hal_sound_in_select(jim_sound_in source);
 
+/* The slot graph (ADR 0008). A free-running cycle counter, read from the audio path (cheap, never blocking; on the
+ * unit in L1), and its rate in counts a second: 0 where the platform has none (the core's CPU meters then read 0). */
+uint32_t jim_hal_cycles(void);
+uint32_t jim_hal_cycles_hz(void);
+/* Zeroes `bytes` at `p` (both multiples of 32 apart from p's alignment, which is 32): module state and big memory the
+ * core gives a module. The platform does it its own way: on the unit, memory DMA, since the core's own writes to SDRAM
+ * starve the panel's video (E40, E63). Main loop only; returns when done. */
+void jim_hal_clear(void *p, uint32_t bytes);
+
 #endif

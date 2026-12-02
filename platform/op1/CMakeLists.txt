@@ -29,28 +29,28 @@ jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_sub jim_runtim
 
 # jimos-os: the JimOS core (core/os) behind the OP-1's jim/hal.h (src/hal_op1.c): the simulator's shell on the unit.
 jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c
-              LIBS jim_os jim_engine_sub jim_engine_tape)
+              LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 
 # jimos-os-hangtest (E45, E95): jimos-os that hangs after start-up: the watchdog's NMI must restart it into the
 # installed image. A release check. Never installed.
 jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
-              src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape)
+              src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-hangtest PRIVATE JIM_TEST_HANG=1)
 
 # jimos-os-nmitest (E95): jimos-os that stops feeding the watchdog; its first three NMIs are counted (logged), the fourth
 # restarts the unit through the cache-off path. A release check (docs/experiments E95). Never installed.
 jim_op1_image(jimos-os-nmitest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
-              src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape)
+              src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-nmitest PRIVATE JIM_TEST_NMI=1)
 
 # jimos-os-crashtest (E69): jimos-os that makes a misaligned read 5 s after start, to test the crash report. Never
 # installed.
 jim_op1_image(jimos-os-crashtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape)
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-crashtest PRIVATE JIM_TEST_CRASH=1)
 # jimos-os-stalltest (E69): masks the audio interrupt 5 s after start, to test the "audio stopped" report.
 jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape)
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
 
 # jimos-os-pinwatch (E73): built only with -DJIM_BUILD_PINWATCH=ON since its job (finding the power switch) is done
@@ -67,7 +67,7 @@ if(JIM_BUILD_PINWATCH)
                    $<TARGET_OBJECTS:jim_platform_op1_pinwatch> $<TARGET_OBJECTS:jim_op1_screen>)
     target_include_directories(jimos-os-pinwatch PRIVATE include src)
     target_compile_definitions(jimos-os-pinwatch PRIVATE JIM_DIAG_INPUTS=1)
-    target_link_libraries(jimos-os-pinwatch PRIVATE jim_os jim_engine_sub jim_engine_tape jim_gfx gcc)
+    target_link_libraries(jimos-os-pinwatch PRIVATE jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq jim_gfx gcc)
     target_link_options(jimos-os-pinwatch PRIVATE -T ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld -Wl,--no-warn-rwx-segments)
     set_target_properties(jimos-os-pinwatch PROPERTIES SUFFIX ".elf" LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/op1.ld)
     add_custom_command(TARGET jimos-os-pinwatch POST_BUILD
@@ -78,7 +78,7 @@ endif()
 
 # jimos-os-slavetest (E50): the codec as slave, the SPORT driving the clocks, outputs on at -24 dB, c4 held.
 jim_op1_image(jimos-os-slavetest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
-              src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape)
+              src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-slavetest PRIVATE JIM_AUDIO_SLAVE_TEST=1)
 
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.

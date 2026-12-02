@@ -74,6 +74,7 @@ SECTIONS
         *libjim_gfx.a:*(.text .text.*)
         *libjim_hal.a:*(.text .text.*)
         *libjim_scenarios.a:*(.text .text.*)
+        *libjim_dsp.a:fft.c.obj(.text .text.*)
         *os_main.c.obj(.text .text.*)
         *hal_op1.c.obj(.text .text.*)
         *keys.c.obj(.text .text.*)
@@ -99,11 +100,19 @@ SECTIONS
         KEEP(*(.text.start))
         *(.text .text.*)
     } > l1_code
-    .rodata : { *(.rodata .rodata.*) } > l1_data_b
+    /* E99: L1 data is nearly full, so read-only data read off the audio path goes to SDRAM with .sdram_rodata: that
+     * of the code in .text_sdram (its strings: log lines, labels), and tables read only when something moves (the
+     * EQ's coefficients, the FFT's twiddles). Not the font (libjim_gfx): drawing reads it all the time. */
+    .rodata : {
+        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:safe_finder.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *fft_tables.c.obj) .rodata
+          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:safe_finder.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *fft_tables.c.obj) .rodata.*)
+    } > l1_data_b
     /* L1 data bank B's free space, not loaded or zeroed: buffers their owners fill (the audio ring, E48). */
     .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b
     /* E88: bank B's second half, not loaded or zeroed: more buffers their owners fill. */
     .l1b_hi (NOLOAD) : { *(.l1b_hi .l1b_hi.*) } > l1_data_b2
+    /* E99: the fast half of the slot graph's arena (ADR 0008), after the core's state in bank A's second half. */
+    .l1a_hi (NOLOAD) : { *(.l1a_hi .l1a_hi.*) } > l1_data_a2
     .data : { *(.data .data.*) } > l1_data_a
     .bss (NOLOAD) : {
         __bss_start = .;
@@ -129,7 +138,33 @@ SECTIONS
     /* tape.md T1: the big memory modules ask for, not loaded; cleared by memory DMA (bulk.c) */
     .bulk (NOLOAD) : { *(.bulk .bulk.*) } > bulk
     /* Read-only data used rarely, loaded into SDRAM (E59): the panel's start-up script, read once at power-on. */
-    .sdram_rodata : { *(.sdram_rodata .sdram_rodata.*) } > sdram
+    .sdram_rodata : {
+        *(.sdram_rodata .sdram_rodata.*)
+        *libjim_os.a:os.c.obj(.rodata .rodata.*)
+        *libjim_os.a:safe_finder.c.obj(.rodata .rodata.*)
+        *libjim_ui.a:*(.rodata .rodata.*)
+        *libjim_hal.a:*(.rodata .rodata.*)
+        *libjim_scenarios.a:*(.rodata .rodata.*)
+        *os_main.c.obj(.rodata .rodata.*)
+        *hal_op1.c.obj(.rodata .rodata.*)
+        *keys.c.obj(.rodata .rodata.*)
+        *keys_decode.c.obj(.rodata .rodata.*)
+        *keys_scan.c.obj(.rodata .rodata.*)
+        *gauge.c.obj(.rodata .rodata.*)
+        *rtc.c.obj(.rodata .rodata.*)
+        *accel.c.obj(.rodata .rodata.*)
+        *volume.c.obj(.rodata .rodata.*)
+        *leds.c.obj(.rodata .rodata.*)
+        *bulk.c.obj(.rodata .rodata.*)
+        *panel.c.obj(.rodata .rodata.*)
+        *twi.c.obj(.rodata .rodata.*)
+        *usb.c.obj(.rodata .rodata.*)
+        *codec.c.obj(.rodata .rodata.*)
+        *op1_display.c.obj(.rodata .rodata.*)
+        *screen_text.c.obj(.rodata .rodata.*)
+        *coefs.c.obj(.rodata .rodata.*)
+        *fft_tables.c.obj(.rodata .rodata.*)
+    } > sdram
     /* In a fixed order, so every image finds each at the same address (E45): the hand-off record, then the
      * frame buffer (a fixed size), then the video's DMA descriptor. */
     .persist (NOLOAD) : {

@@ -25,6 +25,7 @@
  * frame is read while it may be redrawn: a shot taken while the screen changes can mix two frames.
  */
 #include "hal_op1.h"
+#include "bulk.h"
 #include "keys.h"
 #include "jim/platform/op1_twi.h"
 #include "jim/platform/op1_codec.h"
@@ -217,6 +218,19 @@ uint32_t jim_hal_op1_draw_at_max_us(void)
 uint32_t jim_hal_op1_blocks_at_max(void)
 {
     return blocks_at_max;
+}
+
+/* ADR 0008: memory the core gives a module, zeroed: L1 data by the core's own stores, SDRAM by memory DMA (the core's
+ * writes to SDRAM starve the panel's video, E40, E63). */
+void jim_hal_clear(void *p, uint32_t bytes)
+{
+    if ((uintptr_t)p >= 0xFF800000u) {
+        for (volatile uint32_t *w = p; bytes >= 4u; bytes -= 4u) {
+            *w++ = 0;
+        }
+    } else if (jim_op1_mdma_zero(p, bytes & ~3u) != 0) {
+        jim_hal_log(JIM_LOG_ERROR, "memory", "clear by memory DMA failed");
+    }
 }
 
 int jim_hal_sound_in_select(jim_sound_in source)

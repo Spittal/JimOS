@@ -1,7 +1,9 @@
 #include "jim/platform/op1_audio.h"
 
 #include "jim/dsp/fixed.h"
+#include "jim/hal.h"
 #include "jim/os.h"
+#include "jim/platform/op1_cycles.h"
 
 void jim_crash_note_pc(uint32_t pc) __attribute__((weak)); /* E69 (crash.c) */
 
@@ -271,4 +273,18 @@ void jim_op1_audio_load(uint32_t *max_permille, uint32_t *mean_permille)
     *max_permille = busy_max / (period / 1000u);
     *mean_permille = busy_sum / n / (period / 1000u);
     busy_max = busy_sum = busy_n = 0;
+}
+
+/* The slot graph's CPU meters (ADR 0008): the core's cycle counter, read from the audio path, so here in L1 (E95: the
+ * HAL's other code is in SDRAM). */
+uint32_t jim_hal_cycles(void)
+{
+    uint32_t c;
+    __asm__ volatile("%0 = CYCLES;" : "=d"(c));
+    return c;
+}
+
+uint32_t jim_hal_cycles_hz(void)
+{
+    return JIM_OP1_CYCLES_PER_MS * 1000u;
 }

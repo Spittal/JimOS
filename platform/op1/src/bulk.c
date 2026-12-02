@@ -30,24 +30,35 @@
 
 uint8_t jim_op1_bulk[JIM_OP1_BULK_BYTES] __attribute__((section(".bulk"), aligned(32)));
 
-int jim_op1_bulk_zero(void)
+/* Zeroes `bytes` (a multiple of 4) at `p` (aligned to 4) by memory DMA, rows of up to 64 KB (2D when longer); 0 when
+ * done, nonzero on an error or after 3 s. The source is one zero word, read again and again. */
+int jim_op1_mdma_zero(void *p, uint32_t bytes)
 {
-    static const uint32_t zero = 0; /* the source: one word, read again and again */
+    static const uint32_t zero = 0;
+    uint32_t words = bytes / 4u, row = words, rows = 1u;
+    if (words > 0xFFFFu) { /* 2D: rows of ROW words; what's left over is done as a second, 1D pass */
+        row = ROW;
+        rows = words / ROW;
+    }
+    if (!words) {
+        return 0;
+    }
     MMR16(MDMA_S0(CONFIG)) = 0;
     MMR16(MDMA_D0(CONFIG)) = 0;
     MMR16(MDMA_D0(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
     MMR32(MDMA_S0(START_ADDR)) = (uint32_t)&zero;
-    MMR16(MDMA_S0(X_COUNT)) = (uint16_t)ROW;
+    MMR16(MDMA_S0(X_COUNT)) = (uint16_t)row;
     MMR16(MDMA_S0(X_MODIFY)) = 0;
-    MMR16(MDMA_S0(Y_COUNT)) = (uint16_t)(JIM_OP1_BULK_BYTES / (ROW * 4u));
+    MMR16(MDMA_S0(Y_COUNT)) = (uint16_t)rows;
     MMR16(MDMA_S0(Y_MODIFY)) = 0;
-    MMR32(MDMA_D0(START_ADDR)) = (uint32_t)jim_op1_bulk;
-    MMR16(MDMA_D0(X_COUNT)) = (uint16_t)ROW;
+    MMR32(MDMA_D0(START_ADDR)) = (uint32_t)p;
+    MMR16(MDMA_D0(X_COUNT)) = (uint16_t)row;
     MMR16(MDMA_D0(X_MODIFY)) = 4;
-    MMR16(MDMA_D0(Y_COUNT)) = (uint16_t)(JIM_OP1_BULK_BYTES / (ROW * 4u));
+    MMR16(MDMA_D0(Y_COUNT)) = (uint16_t)rows;
     MMR16(MDMA_D0(Y_MODIFY)) = 4;
-    MMR16(MDMA_S0(CONFIG)) = DMA_WDSIZE_32 | DMA_2D | DMA_EN;
-    MMR16(MDMA_D0(CONFIG)) = DMA_WNR | DMA_WDSIZE_32 | DMA_2D | DMA_DI_EN | DMA_EN;
+    const uint16_t twod = rows > 1u ? DMA_2D : 0u;
+    MMR16(MDMA_S0(CONFIG)) = DMA_WDSIZE_32 | twod | DMA_EN;
+    MMR16(MDMA_D0(CONFIG)) = DMA_WNR | DMA_WDSIZE_32 | twod | DMA_DI_EN | DMA_EN;
     __asm__ volatile("SSYNC;");
     const uint32_t start = jim_op1_cycles();
     int status = 1;
@@ -64,5 +75,11 @@ int jim_op1_bulk_zero(void)
     MMR16(MDMA_D0(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
     MMR16(MDMA_S0(CONFIG)) = 0;
     MMR16(MDMA_D0(CONFIG)) = 0;
-    return status;
+    const uint32_t done = row * rows * 4u;
+    return status ? status : done < bytes ? jim_op1_mdma_zero((uint8_t *)p + done, bytes - done) : 0;
+}
+
+int jim_op1_bulk_zero(void)
+{
+    return jim_op1_mdma_zero(jim_op1_bulk, JIM_OP1_BULK_BYTES);
 }

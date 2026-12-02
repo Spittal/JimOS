@@ -5217,4 +5217,92 @@ written with `--wav`. It peaks between -0.2 and -2.2 dBFS, with no clipping.
 - an LFO on the controls (M4.7);
 - a screen of its own beyond the values and key strip.
 
-## E99: The slot graph, stage 1: channels, effect chains, the master, CPU meters (in progress, platform lane)
+## E99: The slot graph, stage 1: channels, effect chains, the master, CPU meters (2026-12-02, platform lane)
+
+**Why.** The signal flow the owner set out (docs/plans/signal-flow.md):
+- effect chains on every channel and on the master, "unlimited within CPU";
+- the drive (E94) and EQ (E96, E97) playable, after waiting for a slot.
+
+The design is ADR 0008.
+
+**What was built.**
+- **The graph** (`core/os/src/audio.c`):
+  - **Units:** three channels (synth, drum, input), the tape and the master.
+    A channel is its source, then up to 8 inserts; the master has up to 8
+    effects.
+  - **Order:** each 64-frame chunk, the active channels are processed and
+    summed with saturation, then the tape, then the master's effects.
+  - **Changes:** inserts and removals travel in the same queue as the
+    events, so the audio path applies them between blocks, in order.
+  - **Memory:** a removed effect's memory is freed only once the audio path
+    has passed the removal.
+  - The input channel has a source of its own (`JIM_SLOT_INPUT`). Without
+    one, the input passes through as before.
+- **Memory** (`arena.c`): a fast region and a slow one, first-fit, freed
+  blocks merged. On the unit, 4 KB in L1 data bank A's upper half and 2 MB
+  of SDRAM. `jim_hal_clear` zeroes a module's memory: stores in L1, memory
+  DMA in SDRAM (E40, E63).
+- **CPU meters:** `jim_hal_cycles` (the CYCLES register, in L1) times every
+  `process`. A window is one second of audio, and the result is per mille.
+  - The effects page shows the effect's share next to its name.
+  - The unit logs every module's share every 10 s.
+  - Bypassing an effect over budget comes next, now that the figures exist.
+- **The UI** (`os.c`):
+  - In synth, drum and master modes, T1 is the source and T3 the effects
+    page. T3 again steps to the next effect, then "+" (the browser), then
+    round.
+  - On the browser, blue chooses and a blue press adds. Shift + T3 adds
+    after the effect shown. Lift removes.
+  - The master mode is its effects page.
+  - The breadcrumb says which effect of how many: "synth / 2/3 drive 2.5%".
+  - Parameter values now live with each place, so they follow an effect when
+    the chain shifts.
+  - The EQ's `idle` (ABI 3) and `draw` run through the host for the first
+    time.
+- **On the unit:**
+  - the drive and the EQ are registered;
+  - the EQ's coefficient tables and the FFT's go to SDRAM;
+  - the read-only data of the code already in SDRAM (strings, mostly) goes
+    to SDRAM too: L1 data was 1.7 KB over;
+  - the main-loop half of `audio.c`, and the EQ's analyser and screen, are
+    `JIM_COLD`;
+  - the FFT library runs from SDRAM.
+
+  L1 code is 28.6 of 48 KB; the drive's and EQ's audio code is the 6.7 KB
+  added since E95. No audio-path code calls into SDRAM.
+
+**Tests.**
+- **`tests/test_graph.c`:**
+  - order (x2 then +1000 differs from the reverse);
+  - channels summed before the master;
+  - each channel's own chain;
+  - live insert and remove;
+  - memory reused after a removal;
+  - the chain's cap and the refusals;
+  - the CPU arithmetic, with a fake counter: 10% read as 100.
+- **`tests/ui/effects.jss`:** the whole UI flow, with two goldens looked at.
+- **`shell.jss`:** the master mode now expects its effects page.
+- `check.sh --device` passes.
+
+**On the unit (RAM run).** Drive and EQ on the synth and a drive on the
+master were added with the keys while a chord played, all logged ("added
+drive"…). Over the last second of a 10 s report:
+
+| Module | Per mille |
+|---|---|
+| synth / sub | 1 (no notes that second) |
+| synth / drive | 25 |
+| synth / eq | 140 (bands moved) |
+| tape | 71 |
+| master / drive | 25 |
+| **all** | **262** |
+
+The audio interrupt's own figure: 270–301 mean, 327 worst; late 0, `ppi`
+0800. The EQ's screen with its analyser costs 5.5 ms of drawing a frame
+(from SDRAM), and frame pacing takes it.
+
+**Next (stage 1's rest, then stage 2):**
+- bypass over budget, and a message;
+- the input channel's own module;
+- saving chains, which waits for storage;
+- then the mixer slot (any number of tracks, the owner).

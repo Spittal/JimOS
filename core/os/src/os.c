@@ -14,7 +14,7 @@ enum { MODE_SYNTH, MODE_DRUM, MODE_MULTITRACK, MODE_MASTER, MODE_COUNT };
 
 static const char *const mode_names[MODE_COUNT] = { "synth", "drum", "multitrack", "master" };
 
-#define VALUE_MAX 100
+#define VALUE_MAX JIM_OS_VALUE_MAX
 
 /* The screensaver (E47, E68): the panel is an OLED, and a still picture held for hours burns in. After the screen timeout (a setting, 30 s at start)
  * without input the screen goes black but for the JimOS logo, drifting diagonally and bouncing off the edges of
@@ -25,8 +25,8 @@ static const uint32_t timeouts_ms[] = { 10000u, 30000u, 60000u, 120000u, 300000u
 static const char *const timeout_names[] = { "10 s", "30 s", "1 min", "2 min", "5 min", "10 min", "never" };
 #define TIMEOUTS ((int)(sizeof timeouts_ms / sizeof timeouts_ms[0]))
 #define TIMEOUT_START 1
-static void send_param(int mode, int e);
-static void to_module(jim_slot slot, const jim_event *ev);
+static void send_param(jim_unit unit, unsigned place, int e);
+static void to_module(jim_unit unit, unsigned place, const jim_event *ev);
 #define SAVER_MS 40u    /* a step: 25 a second */
 /* The frame clock (M3.13, E78): at most one present every FRAME_MS; changes in between wait for it and are drawn
  * together, so a fast encoder turn costs one redraw a frame, not one an event. */
@@ -45,7 +45,12 @@ static const char saver_logo[] = "JimOS";
 static struct {
     int width, height;
     int mode;
-    int values[MODE_COUNT][JIM_PARAM_COUNT]; /* 0-3 the encoders, 4-7 with shift (the module ABI's layers) */
+    uint8_t blank[JIM_PARAM_COUNT]; /* the bars of a mode with no module */
+    int page[MODE_COUNT];           /* PAGE_SOURCE (T1) or PAGE_EFFECTS (T3) (ADR 0008) */
+    unsigned selected[JIM_UNITS];   /* the effect shown on the effects page: 1..length, or length + 1 ("+") */
+    int browsing;                   /* the effects browser is open (on "+", or shift + T3) */
+    unsigned browse;                /* its selected row */
+    unsigned insert_at;             /* where the browser's choice goes */
     int help;   /* the help key is held */
     int shift;  /* the shift key is held */
     int finder; /* the safe-area finder is open (E42; from settings, a red click on its row) */
@@ -83,17 +88,48 @@ static struct {
     uint32_t next_battery; /* ms */
 } os;
 
-/* The slot a mode shows (tape.md T1): synth mode the synth slot, tape (multitrack) mode the tape slot, drum mode the
- * drum slot (E98); none for the mixer yet. */
-static jim_slot mode_slot(int mode)
+enum { PAGE_SOURCE, PAGE_EFFECTS };
+
+/* The unit a mode shows (ADR 0008): synth, drum, the tape, the master (the mixer key). */
+static jim_unit mode_unit(int mode)
 {
-    return mode == MODE_SYNTH ? JIM_SLOT_SYNTH : mode == MODE_MULTITRACK ? JIM_SLOT_TAPE
-           : mode == MODE_DRUM ? JIM_SLOT_DRUM : JIM_SLOTS;
+    return mode == MODE_SYNTH ? JIM_UNIT_SYNTH : mode == MODE_DRUM ? JIM_UNIT_DRUM
+           : mode == MODE_MULTITRACK ? JIM_UNIT_TAPE : JIM_UNIT_MASTER;
+}
+
+/* 1 if the mode shows an effects page now: synth or drum after T3, the master always. */
+static int on_effects(int mode)
+{
+    return mode == MODE_MASTER || ((mode == MODE_SYNTH || mode == MODE_DRUM) && os.page[mode] == PAGE_EFFECTS);
+}
+
+/* The place the mode shows: 0 (its source, or the tape), or its selected effect. */
+static unsigned mode_place(int mode)
+{
+    return on_effects(mode) ? os.selected[mode_unit(mode)] : 0u;
+}
+
+/* The browser is open: asked for, or the effects page is on "+" (past the last effect). */
+static int browser(int mode)
+{
+    return on_effects(mode) && (os.browsing || os.selected[mode_unit(mode)] > jim_os_chain_length(mode_unit(mode)));
 }
 
 static const jim_module *mode_module(int mode)
 {
-    return mode_slot(mode) < JIM_SLOTS ? jim_audio_module(mode_slot(mode)) : 0;
+    return browser(mode) ? 0 : jim_os_slot_module(mode_unit(mode), mode_place(mode));
+}
+
+/* The values the mode's bars show: its module's, or the blank bars of a mode with none. */
+static uint8_t *mode_values(int mode)
+{
+    uint8_t *v = mode_module(mode) ? jim_audio_values(mode_unit(mode), mode_place(mode)) : 0;
+    return v ? v : os.blank;
+}
+
+static const void *mode_state(int mode)
+{
+    return jim_audio_slot_state(mode_unit(mode), mode_place(mode));
 }
 
 /* The key a module may ask for, for a jim_key, or JIM_MKEY_COUNT. */
@@ -187,22 +223,67 @@ void jim_os_draw(const jim_canvas *c)
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     const jim_module *module = mode_module(os.mode);
+    const jim_unit unit = mode_unit(os.mode);
+    char place[JIM_UI_VALUE_MAX];
+    if (browser(os.mode)) {
+        jim_str_copy(place, sizeof place, "add effect");
+    } else if (on_effects(os.mode)) { /* ADR 0008: which effect of how many, and its share of the audio time */
+        char n[12];
+        jim_decimal(n, (int32_t)os.selected[unit]);
+        jim_str_copy(place, sizeof place, n);
+        jim_str_append(place, sizeof place, "/");
+        jim_decimal(n, (int32_t)jim_os_chain_length(unit));
+        jim_str_append(place, sizeof place, n);
+        jim_str_append(place, sizeof place, " ");
+        jim_str_append(place, sizeof place, module ? module->name : "");
+        const uint32_t cpu = jim_os_cpu(unit, os.selected[unit]);
+        if (cpu) {
+            jim_str_append(place, sizeof place, " ");
+            jim_decimal(n, (int32_t)(cpu / 10u));
+            jim_str_append(place, sizeof place, n);
+            jim_str_append(place, sizeof place, ".");
+            jim_decimal(n, (int32_t)(cpu % 10u));
+            jim_str_append(place, sizeof place, n);
+            jim_str_append(place, sizeof place, "%");
+        }
+    } else {
+        jim_str_copy(place, sizeof place, module ? module->name : "");
+    }
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
-    jim_ui_bar(c, mode_names[os.mode], module ? module->name : "", os.battery, os.charging, 0,
+    jim_ui_bar(c, mode_names[os.mode], place, os.battery, os.charging, 0,
                os.monitor ? (os.line_in ? "line in" : "mic in") : 0);
+    if (browser(os.mode)) { /* ADR 0008: the effects the platform registered; blue scrolls, a blue press adds */
+        const jim_module *const *list;
+        const unsigned count = jim_audio_catalogue(&list);
+        jim_ui_row rows[16];
+        for (unsigned i = 0; i < count && i < 16u; i++) {
+            rows[i].name = list[i]->name;
+            rows[i].value = "";
+        }
+        if (count) {
+            jim_ui_list(c, rows, (int)(count < 16u ? count : 16u), (int)os.browse);
+        } else {
+            jim_ui_note("browser", "no effects", 0, 0, 0, 0);
+        }
+        if (os.help) {
+            static const char *const lines[] = { "blue: choose", "blue press or T3: add", "T1: the source", "" };
+            jim_ui_help(c, "add effect", lines, 3);
+        }
+        return;
+    }
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
     const int height = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - top;
     if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
-        module->draw(jim_audio_state(mode_slot(os.mode)), c); /* M4.2: the module's own screen (ADR 0007) */
+        module->draw(mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
         for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
             if (module) { /* M4.2: the core's standard screen, from the module's parameters (the shift layer's while held) */
                 const int p = layer(module) + e;
-                jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.values[os.mode][p],
+                jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, mode_values(os.mode)[p],
                                  VALUE_MAX, module->params[p].name ? module->params[p].name : "-");
             } else {
-                jim_ui_encoder_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.values[os.mode][e],
+                jim_ui_encoder_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.blank[e],
                                    VALUE_MAX);
             }
         }
@@ -219,7 +300,7 @@ void jim_os_draw(const jim_canvas *c)
     } else if (os.help) {
         static const char *const lines[] = {
             "synth drum tape mixer: mode",
-            "encoders: values of this mode",
+            "T1: the sound, T3: its effects",
             "hold help: this page",
         };
         jim_ui_help(c, "help", lines, 3);
@@ -272,29 +353,27 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.height = height;
     jim_ui_set_safe(safe);
     os.mode = MODE_SYNTH;
-    for (int m = 0; m < MODE_COUNT; m++) {
-        for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
-            os.values[m][p] = VALUE_MAX / 2;
-        }
+    for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
+        os.blank[p] = VALUE_MAX / 2;
     }
     for (int m = 0; m < MODE_COUNT; m++) {
-        const jim_module *module = mode_module(m);
-        if (module) { /* M4.2: a mode's encoders start where its module's parameters do, both layers */
-            for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
-                os.values[m][p] = (module->params[p].initial * VALUE_MAX + Q15_MAX / 2) / Q15_MAX;
-            }
-        }
+        os.page[m] = PAGE_SOURCE;
     }
+    for (unsigned u = 0; u < JIM_UNITS; u++) {
+        os.selected[u] = 1;
+    }
+    os.browsing = 0;
+    os.browse = 0;
     os.octave = 0;
     os.drums = 0;
     for (int k = 0; k < 24; k++) {
         os.held[k] = 0;
     }
-    for (int m = 0; m < MODE_COUNT; m++) {
-        const jim_module *module = mode_module(m);
+    for (unsigned u = 0; u < JIM_UNITS; u++) { /* each source (and the tape) starts where its screen does */
+        const jim_module *module = jim_os_slot_module((jim_unit)u, 0);
         for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
             if (module && module->params[p].name && !(module->endless & (1u << p))) {
-                send_param(m, p); /* the module starts where the screen does; an endless control has no value (E98) */
+                send_param((jim_unit)u, 0, p); /* an endless control has no value (E98) */
             }
         }
     }
@@ -320,10 +399,14 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 #define LOWEST_NOTE 53
 #define DRUM_NOTE 36 /* E98: the drum slot's key 0 (jim/engines/drumsynth.h's JIM_DRUMSYNTH_NOTE_BASE) */
 
-static void send_param(int mode, int e)
+static void send_param(jim_unit unit, unsigned place, int e)
 {
-    const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)e, (q15)(os.values[mode][e] * Q15_MAX / VALUE_MAX) };
-    to_module(mode_slot(mode), &ev);
+    const uint8_t *values = jim_audio_values(unit, place);
+    if (!values) {
+        return;
+    }
+    const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)e, (q15)(values[e] * Q15_MAX / VALUE_MAX) };
+    to_module(unit, place, &ev);
 }
 
 /* The settings page's controls; 1 if `event` was one of them. Blue (enc1) turned scrolls, red (enc4, orange)
@@ -366,9 +449,9 @@ static int settings_input(const jim_input *event)
 /* An event for a mode's module. Its screen shows the module's state, which changes only when the audio path handles
  * the event: the shell redraws then too, or a present between the input and the audio's next block would show the
  * state before it until something else redrew (E90). */
-static void to_module(jim_slot slot, const jim_event *ev)
+static void to_module(jim_unit unit, unsigned place, const jim_event *ev)
 {
-    jim_audio_send(slot, ev);
+    jim_audio_send_to(unit, place, ev);
     os.await_mark = jim_audio_mark();
     os.awaiting = 1;
 }
@@ -390,6 +473,65 @@ static void play(jim_key key, int down)
         jim_audio_send((jim_slot)os.held_slot[k], &ev);
         os.held[k] = 0;
     }
+}
+
+/* The effects pages' keys (ADR 0008), in synth, drum and master modes; 1 if `key` was one of them. T1: the source.
+ * T3: the effects page, then the next effect, then "+" (the browser), round again; shift + T3: the browser, to add
+ * after the effect shown. On the browser a blue press adds the chosen effect (it opens on its first row). Lift removes
+ * the effect shown. */
+static int pages_key(jim_key key, int down)
+{
+    const int mode = os.mode;
+    if (os.settings || os.finder || !(mode == MODE_SYNTH || mode == MODE_DRUM || mode == MODE_MASTER)) {
+        return 0;
+    }
+    const jim_unit unit = mode_unit(mode);
+    const unsigned length = jim_os_chain_length(unit);
+    const int was_browsing = browser(mode);
+    const int adding = was_browsing && key == JIM_KEY_ENC1;
+    if (key != JIM_KEY_T1 && key != JIM_KEY_T3 && key != JIM_KEY_LIFT && !adding) {
+        return 0;
+    }
+    if (!down) {
+        return 1;
+    }
+    if (adding) {
+        const jim_module *const *list;
+        const unsigned count = jim_audio_catalogue(&list);
+        const unsigned at = os.browsing ? os.insert_at : length + 1u;
+        if (os.browse < count && jim_os_insert(unit, at, list[os.browse]) == 0) {
+            os.selected[unit] = at;
+        }
+        os.browsing = 0;
+    } else if (key == JIM_KEY_T1) {
+        if (mode != MODE_MASTER) {
+            os.page[mode] = PAGE_SOURCE;
+        }
+        os.browsing = 0;
+    } else if (key == JIM_KEY_T3 && os.shift) {
+        os.page[mode] = PAGE_EFFECTS;
+        os.insert_at = os.selected[unit] <= length ? os.selected[unit] + 1u : length + 1u;
+        os.browsing = 1;
+    } else if (key == JIM_KEY_T3) {
+        if (!on_effects(mode)) {
+            os.page[mode] = PAGE_EFFECTS;
+            os.selected[unit] = os.selected[unit] > length + 1u ? 1u : os.selected[unit];
+        } else {
+            os.selected[unit] = os.selected[unit] >= length + 1u ? 1u : os.selected[unit] + 1u;
+        }
+        os.browsing = 0;
+    } else if (key == JIM_KEY_LIFT && on_effects(mode) && !browser(mode)) {
+        if (jim_os_remove(unit, os.selected[unit]) == 0) {
+            const unsigned left = jim_os_chain_length(unit);
+            os.selected[unit] = os.selected[unit] > left ? (left ? left : 1u) : os.selected[unit];
+        }
+    } else {
+        return key != JIM_KEY_LIFT; /* lift elsewhere: not ours (the tape's, in its mode) */
+    }
+    if (!was_browsing && browser(mode)) {
+        os.browse = 0;
+    }
+    return 1;
 }
 
 void jim_os_input(const jim_input *event, uint32_t now_ms)
@@ -431,6 +573,16 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (event->id >= JIM_ENCODER_COUNT) {
             return;
         }
+        if (browser(os.mode)) { /* ADR 0008: blue chooses an effect to add */
+            const jim_module *const *list;
+            const unsigned count = jim_audio_catalogue(&list);
+            if (event->id == JIM_ENCODER_1 && count) {
+                const int b = (int)os.browse + event->delta;
+                os.browse = (unsigned)(b < 0 ? 0 : b >= (int)count ? (int)count - 1 : b);
+                os.dirty = 1;
+            }
+            return;
+        }
         const jim_module *module = mode_module(os.mode);
         const int p = layer(module) + event->id; /* shift held: the shift layer's parameter */
         if (module && !module->params[p].name) {
@@ -438,14 +590,14 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         }
         if (module && (module->endless & (1u << p))) { /* endless: the detents, no value kept (tape.md) */
             const jim_event ev = { 0, JIM_EVENT_TURN, 0, 0, (uint8_t)p, (q15)event->delta };
-            to_module(mode_slot(os.mode), &ev);
+            to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
             return;
         }
-        int *value = &os.values[os.mode][p];
-        *value += event->delta;
-        *value = *value < 0 ? 0 : *value > VALUE_MAX ? VALUE_MAX : *value;
+        uint8_t *value = &mode_values(os.mode)[p];
+        const int v = (int)*value + event->delta;
+        *value = (uint8_t)(v < 0 ? 0 : v > VALUE_MAX ? VALUE_MAX : v);
         if (module) {
-            send_param(os.mode, p); /* the mode's module's parameters (E48; both layers, the module ABI) */
+            send_param(mode_unit(os.mode), mode_place(os.mode), p); /* both layers, the module ABI */
         }
         char number[12];
         jim_decimal(number, *value);
@@ -470,14 +622,16 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     if (keyed && mkey < JIM_MKEY_COUNT && (keyed->keys & JIM_MKEY_BIT(mkey))) {
         /* a key the mode's module asked for (tape.md T1): it gets it, down and up, with the shift state */
         const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)(os.shift ? 1 : 0), (uint8_t)(down ? 1 : 0), (uint8_t)mkey, 0 };
-        to_module(mode_slot(os.mode), &ev);
+        to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
+    } else if (pages_key(key, down)) {
+        /* T1, T3, lift and the browser's choice in synth, drum and master modes (ADR 0008) */
     } else if (key >= JIM_KEY_ENC1 && key < JIM_KEY_ENC1 + (int)JIM_ENCODERS && down && !os.finder) {
         /* An encoder pressed: the module's tap (4-7 with shift), if it declares one (the module ABI) */
         const jim_module *module = mode_module(os.mode);
         const int t = (os.shift ? (int)JIM_PARAM_SHIFT : 0) + (key - JIM_KEY_ENC1);
         if (module && module->taps[t]) {
             const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
-            to_module(mode_slot(os.mode), &ev);
+            to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
             jim_str_copy(os.status, JIM_UI_VALUE_MAX, "tap ");
             jim_str_append(os.status, JIM_UI_VALUE_MAX, module->taps[t]);
             jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
@@ -512,6 +666,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         }
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         os.mode = key - JIM_KEY_SYNTH;
+        os.browsing = 0;
+        os.browse = 0; /* a browser opens on its first row (ADR 0008) */
         if (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) {
             os.drums = os.mode == MODE_DRUM; /* E98: the keyboard's instrument, kept through tape and mixer */
         }
@@ -600,6 +756,7 @@ void jim_os_tick(uint32_t now_ms)
             os.dirty |= !os.asleep;
         }
     }
+    jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
     if (os.awaiting && jim_audio_reached(os.await_mark)) { /* E90: the module has its events now */
         os.awaiting = 0;
         os.dirty |= !os.asleep;
@@ -607,7 +764,7 @@ void jim_os_tick(uint32_t now_ms)
     { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown */
         const jim_module *module = mode_module(os.mode);
         if (module && module->animating && module->draw && !os.asleep && !os.standby && !os.settings &&
-            !os.finder && !os.crash_lines && module->animating(jim_audio_state(mode_slot(os.mode)))) {
+            !os.finder && !os.crash_lines && module->animating(mode_state(os.mode))) {
             os.dirty = 1;
         }
     }
@@ -618,7 +775,7 @@ void jim_os_tick(uint32_t now_ms)
         const jim_module *module = mode_module(os.mode); /* ABI 3: its main-loop work, once before each frame */
         if (module && module->idle && module->draw && !os.asleep && !os.standby && !os.settings && !os.finder &&
             !os.crash_lines) {
-            void *state = jim_audio_state_idle(mode_slot(os.mode));
+            void *state = jim_audio_slot_state_idle(mode_unit(os.mode), mode_place(os.mode));
             if (state) {
                 module->idle(state);
             }

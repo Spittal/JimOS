@@ -20,6 +20,24 @@ uint32_t jim_hal_present_area(jim_rect area)
     return 0;
 }
 
+uint32_t jim_hal_cycles(void)
+{
+    return 0;
+}
+
+uint32_t jim_hal_cycles_hz(void)
+{
+    return 0;
+}
+
+void jim_hal_clear(void *p, uint32_t bytes)
+{
+    uint8_t *b = p;
+    for (uint32_t i = 0; i < bytes; i++) {
+        b[i] = 0;
+    }
+}
+
 int jim_hal_sound_in_select(jim_sound_in source)
 {
     (void)source;
