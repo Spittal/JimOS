@@ -69,4 +69,8 @@ int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb
  * DMA0_IRQ_STATUS (high 16), as read now. Reads only (E40). */
 uint32_t jim_op1_display_status(void);
 
+/* Stops the video for good (E76, standby): frame timers, PPI and DMA off, the DMA waited for. Only a restart
+ * starts it again. */
+void jim_op1_display_stop(void);
+
 #endif

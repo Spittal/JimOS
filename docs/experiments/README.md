@@ -3990,3 +3990,22 @@ firmware adds on top:
 
 The first two are writes to the panel's devices and pins (S8: they must equal
 TE-BOOT's, or need the owner's approval with this evidence).
+
+## E76: Standby like the stock application's: the panel off, and a restart at switch-on (M3.12) (2026-12-01)
+
+**Change** (SAFETY.md S8, amended and approved by the owner, 2026-12-01;
+committed on its own first). At switch-off, after E74's standby:
+- `jim_op1_display_stop()` stops the frame timers, the PPI and the video DMA,
+  and waits for the DMA (at most 50 ms);
+- `jim_hal_op1_panel_off()` writes 0x20 OLATB = 0x00, which turns off the
+  panel's supply bits, and stops presenting.
+
+At switch-on: `jim_op1_restart()`, through the watchdog and TE-BOOT, as the
+stock application resets (E75). TE-BOOT's panel start-up powers the panel up
+again. PH9 needs nothing: it is already low.
+
+**Result (unit, RAM run on SOUND5, USB in).** The owner: "seemed good". Log:
+- 8.311 s: "power switch off: standby" and "panel supply off (standby)";
+- 18.412 s: "power switch on: restarting";
+- boot 8, the installed SOUND5: SWRST 0xC000 (the watchdog, as expected) and
+  no crash report. The restart marked `alive` clean.

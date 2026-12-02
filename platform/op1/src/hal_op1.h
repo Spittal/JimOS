@@ -17,6 +17,8 @@ int jim_hal_op1_log_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned
 /* Vendor request 7, the screen (hal_op1.c's comment, E64): the reply into `out`, or -1. */
 int jim_hal_op1_screen_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max);
 
+/* Standby (E76): the video stopped and the panel's supply off, until a restart; presenting stops. */
+void jim_hal_op1_panel_off(void);
 /* The slowest jim_hal_present since the last call, in microseconds (E68); resets it. */
 uint32_t jim_hal_op1_present_max_us(void);
 

@@ -197,6 +197,19 @@ int jim_op1_display_copy(jim_rgb565 *frame, jim_op1_screen screen, const jim_rgb
     return 0;
 }
 
+void jim_op1_display_stop(void)
+{
+    /* E76: before the panel's supply goes off (standby), as the stock application stops its display DMA first:
+     * the frame timers, the PPI, then the DMA, waited for until it no longer runs (at most 50 ms). */
+    TIMER_DISABLE = TIMERS_ALL;
+    PPI_CONTROL = (uint16_t)(PPI_CONTROL & ~0x0001u);
+    DMA0_CONFIG = (uint16_t)(DMA0_CONFIG & ~DMA_EN);
+    __asm__ volatile("SSYNC;");
+    const uint32_t start = jim_op1_cycles();
+    while ((DMA0_IRQ_STATUS & DMA_RUN) && jim_op1_cycles() - start < 50u * JIM_OP1_CYCLES_PER_MS) {
+    }
+}
+
 uint32_t jim_op1_display_status(void)
 {
     return (uint32_t)PPI_STATUS | (uint32_t)DMA0_IRQ_STATUS << 16;

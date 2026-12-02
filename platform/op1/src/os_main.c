@@ -414,6 +414,12 @@ int main(void)
         if (power_switch >= 0 && power_switch != switch_was) { /* E74: off with USB in: standby */
             switch_was = power_switch;
             jim_os_power(power_switch, now_ms);
+            if (power_switch) {
+                /* E76: on again: restart, as the stock application does; TE-BOOT powers the panel up again */
+                jim_hal_log(JIM_LOG_INFO, "os", "power switch on: restarting");
+                jim_op1_restart();
+            }
+            jim_hal_op1_panel_off(); /* E76: the panel's supply off (SAFETY.md S8) */
         }
         if (codec_clocked) {
             jim_volume_poll(now_ms); /* the volume knob (E65) */

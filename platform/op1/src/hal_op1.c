@@ -25,6 +25,7 @@
  * frame is read while it may be redrawn: a shot taken while the screen changes can mix two frames.
  */
 #include "hal_op1.h"
+#include "jim/platform/op1_twi.h"
 
 #include "jim/os.h"
 #include "jim/platform/op1_display.h"
@@ -69,14 +70,36 @@ static uint32_t present_max; /* E68: the slowest present since the last report, 
 
 static void present_tiles(int tx0, int ty0, int tx1, int ty1);
 
+static int display_off; /* E76: the panel's supply is off: nothing more to show */
+
+void jim_hal_op1_panel_off(void)
+{
+    if (display_off) {
+        return;
+    }
+    display_off = 1;
+    jim_op1_display_stop();
+    /* 0x20 OLATB = 0x00: the panel's supply bits 3 and 5 off, as the stock application at switch-off (E75); the
+     * value is TE-BOOT's own (E3). SAFETY.md S8, the owner's approval, 2026-12-01. */
+    const jim_twi_status status = jim_op1_twi_write(0x20, 0x15, 0x00);
+    jim_hal_log(status == JIM_TWI_OK ? JIM_LOG_INFO : JIM_LOG_WARN, "display",
+                status == JIM_TWI_OK ? "panel supply off (standby)" : "panel supply off: write failed");
+}
+
 void jim_hal_present(void)
 {
+    if (display_off) {
+        return;
+    }
     present_tiles(0, 0, panel_screen.width, panel_screen.height);
 }
 
 /* E68: only the tiles the area touches. */
 void jim_hal_present_area(jim_rect a)
 {
+    if (display_off) {
+        return;
+    }
     a.x0 = a.x0 < 0 ? 0 : a.x0 / TILE * TILE;
     a.y0 = a.y0 < 0 ? 0 : a.y0 / TILE * TILE;
     a.x1 = (a.x1 + TILE - 1) / TILE * TILE; /* whole tiles, as a full present draws them */
