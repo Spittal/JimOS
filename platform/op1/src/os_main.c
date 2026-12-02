@@ -245,13 +245,6 @@ int main(void)
     jim_op1_usb_set_string(JIM_OP1_USB_MANUFACTURER, "JimOS");
     jim_op1_usb_set_string(JIM_OP1_USB_PRODUCT, "JimOS " JIM_OS_VERSION);
     measure_codec(panel.script); /* the codec set up and its clock checked (50 ms), outputs off until it clocks (E62) */
-#ifdef JIM_AUDIO_SLAVE_TEST
-    /* jimos-os-slavetest (E50): the codec as slave, the SPORT as clock master, outputs on at -24 dB, c4 held. */
-    log_number("slave test: codec ", (uint32_t)jim_op1_codec_slave_start(), 0);
-    jim_op1_audio_start(1);
-    jim_op1_audio_set_gain(32767); /* E65: no knob read in this test */
-    log_number("slave test: outputs on ", (uint32_t)jim_op1_codec_outputs_on(), 0);
-#else
     if (codec_clocked) {
         /* E57, E59b: the codec clocks: its outputs on (headphones at -24 dB, R6 all on), the speaker amplifier as
          * the stock firmware enables it (E52: register 1 0x23, then 0x43), and only then the audio's transmit side,
@@ -262,8 +255,7 @@ int main(void)
         log_number("mic in: ", (uint32_t)jim_op1_codec_mic_in(), 0); /* E80: the mic to the ADC */
         jim_op1_wait_cycles(50u * JIM_OP1_CYCLES_PER_MS);
     }
-    jim_op1_audio_start(0);      /* E48: samples to SPORT0 */
-#endif
+    jim_op1_audio_start(); /* E48: samples to SPORT0 */
     if (warm) {
         char line[40], n[12];
         jim_str_copy(line, sizeof line, "running from RAM, load ");
@@ -305,12 +297,6 @@ int main(void)
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     jim_keys_init(); /* the keys and encoders (E39) */
     jim_accel_start(); /* the accelerometer, set up as the stock firmware does (E79) */
-#ifdef JIM_AUDIO_SLAVE_TEST
-    {
-        const jim_input c4 = { JIM_INPUT_KEY_DOWN, (uint8_t)jim_key_from_name("c4"), 0 };
-        jim_os_input(&c4, 0); /* held: a tone until the image is replaced */
-    }
-#endif
     if (!warm) {
         jim_op1_watchdog_start(); /* E69: a hang restarts the unit (a RAM run has the loader's already) */
     }
@@ -350,101 +336,6 @@ int main(void)
         jim_hal_op1_set_time(now_ms);
         jim_crash_tick(now_ms);
         watch_interrupts();
-#ifdef JIM_DIAG_INPUTS
-        { /* the pin watch (E73): every GPIO input's level; changes logged (at most 300 lines) */
-            static uint16_t was[3];
-            static int lines = -1;
-            uint16_t watched[3], levels[3];
-            jim_op1_panel_diag_inputs(watched, levels);
-            char line[72], n[8];
-            if (lines < 0) {
-                lines = 0;
-                jim_str_copy(line, sizeof line, "inputs F/G/H ");
-                for (int i = 0; i < 3; i++) {
-                    jim_hex(n, watched[i], 4);
-                    jim_str_append(line, sizeof line, n);
-                    jim_str_append(line, sizeof line, i < 2 ? " " : ", levels ");
-                }
-                for (int i = 0; i < 3; i++) {
-                    jim_hex(n, levels[i] & watched[i], 4);
-                    jim_str_append(line, sizeof line, n);
-                    jim_str_append(line, sizeof line, " ");
-                }
-                jim_hal_log(JIM_LOG_INFO, "pins", line);
-            } else {
-                for (int i = 0; i < 3; i++) {
-                    const uint16_t changed = (uint16_t)((levels[i] ^ was[i]) & watched[i]);
-                    if (changed && lines < 300) {
-                        lines++;
-                        jim_str_copy(line, sizeof line, i == 0 ? "port F" : i == 1 ? "port G" : "port H");
-                        jim_str_append(line, sizeof line, " changed ");
-                        jim_hex(n, changed, 4);
-                        jim_str_append(line, sizeof line, n);
-                        jim_str_append(line, sizeof line, ", now ");
-                        jim_hex(n, levels[i] & watched[i], 4);
-                        jim_str_append(line, sizeof line, n);
-                        jim_hal_log(JIM_LOG_INFO, "pins", line);
-                    }
-                }
-            }
-            /* E73b: the switch pulses PG0, the expanders' shared interrupt line, too briefly for the pin polls. Each
-             * MCP23017 keeps INTCAP (its pins when it raised the interrupt) until the next one, and INTF (which pin)
-             * until INTCAP or GPIO is read: read both of every expander at each PG0 edge, and every 250 ms, and log
-             * what is new. */
-            static uint16_t intcap[7];
-            static uint32_t next_cap;
-            static int cap_lines;
-            const int edge = lines > 0 && ((levels[1] ^ was[1]) & 1u);
-            if ((edge || (int32_t)(now_ms - next_cap) >= 0) && cap_lines < 200) {
-                next_cap = now_ms + 250u;
-                static const uint8_t expanders[7] = { 0x20, 0x22, 0x23, 0x24, 0x25, 0x26, 0 };
-                for (int x = 0; expanders[x]; x++) {
-                    uint8_t f[2] = { 0, 0 }, c[2] = { 0, 0 };
-                    if (jim_op1_twi_read(expanders[x], 0x0E, f, 2) != JIM_TWI_OK ||
-                        jim_op1_twi_read(expanders[x], 0x10, c, 2) != JIM_TWI_OK) {
-                        continue;
-                    }
-                    const uint16_t flags = (uint16_t)(f[0] | f[1] << 8), cap = (uint16_t)(c[0] | c[1] << 8);
-                    if (flags || cap != intcap[x]) {
-                        cap_lines++;
-                        jim_str_copy(line, sizeof line, "0x");
-                        jim_hex(n, expanders[x], 2);
-                        jim_str_append(line, sizeof line, n);
-                        jim_str_append(line, sizeof line, edge ? " at a PG0 edge: INTF " : ": INTF ");
-                        jim_hex(n, flags, 4);
-                        jim_str_append(line, sizeof line, n);
-                        jim_str_append(line, sizeof line, " INTCAP ");
-                        jim_hex(n, cap, 4);
-                        jim_str_append(line, sizeof line, n);
-                        jim_hal_log(JIM_LOG_INFO, "pins", line);
-                        intcap[x] = cap;
-                    }
-                }
-            }
-            /* E73c: all of 0x20's pins, the noisy A6/B6/A7/B7 included, every 20 ms: is the switch a level? */
-            static uint32_t next_20;
-            static uint16_t gpio_20;
-            static int gpio_lines;
-            if ((int32_t)(now_ms - next_20) >= 0 && gpio_lines < 300) {
-                next_20 = now_ms + 20u;
-                uint8_t g[2];
-                if (jim_op1_twi_read(0x20, 0x12, g, 2) == JIM_TWI_OK) {
-                    const uint16_t v = (uint16_t)(g[0] | g[1] << 8);
-                    if (v != gpio_20) {
-                        gpio_lines++;
-                        jim_str_copy(line, sizeof line, "0x20 GPIO ");
-                        jim_hex(n, v, 4);
-                        jim_str_append(line, sizeof line, n);
-                        jim_hal_log(JIM_LOG_INFO, "pins", line);
-                        gpio_20 = v;
-                    }
-                }
-            }
-            for (int i = 0; i < 3; i++) {
-                was[i] = levels[i];
-            }
-        }
-#endif
         static uint32_t heard, heard_at;
         const uint32_t rendered = jim_op1_audio_rendered();
         if (rendered != heard || !codec_clocked) {

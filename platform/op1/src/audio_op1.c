@@ -12,8 +12,6 @@ void jim_crash_note_pc(uint32_t pc) __attribute__((weak)); /* E69 (crash.c) */
 
 #define SPORT0_TCR1 MMR16(0xFFC00800u)
 #define SPORT0_TCR2 MMR16(0xFFC00804u)
-#define SPORT0_TCLKDIV MMR16(0xFFC00808u)
-#define SPORT0_TFSDIV MMR16(0xFFC0080Cu)
 #define SPORT0_RCR1 MMR16(0xFFC00820u)
 #define SPORT0_RCR2 MMR16(0xFFC00824u)
 /* E80: sound in, SPORT0 receive on DMA channel 3 (its default map, 0x3000), into a ring like the transmit one. */
@@ -155,7 +153,7 @@ static void __attribute__((interrupt_handler)) audio_interrupt(void)
     busy_n = busy_n + 1u;
 }
 
-void jim_op1_audio_start(int sport_master)
+void jim_op1_audio_start(void)
 {
     for (uint32_t i = 0; i < WORDS; i++) {
         ring[i] = 0;
@@ -181,33 +179,25 @@ void jim_op1_audio_start(int sport_master)
     mask |= 1u << AUDIO_IVG;
     __asm__ volatile("SSYNC; STI %0;" : : "d"(mask));
     MMR16(DMA4(CONFIG)) = 0x10D9u; /* autobuffer, DI_EN, DI_SEL (each row), 2D, 32-bit, read from memory, enabled */
-    if (!sport_master) {
-        /* E80: receive, as the stock application sets it (E52: RCR1 0x4401, RCR2 0x021F), its DMA first. */
-        for (uint32_t i = 0; i < WORDS; i++) {
-            in_ring[i] = 0;
-        }
-        SPORT0_RCR1 = 0;
-        MMR16(DMA3(CONFIG)) = 0;
-        MMR16(DMA3(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
-        MMR16(DMA3(PERIPHERAL_MAP)) = 0x3000u; /* SPORT0 receive, its default */
-        MMR32(DMA3(START_ADDR)) = (uint32_t)in_ring;
-        MMR16(DMA3(X_COUNT)) = (uint16_t)HALF_WORDS;
-        MMR16(DMA3(X_MODIFY)) = 4;
-        MMR16(DMA3(Y_COUNT)) = 2;
-        MMR16(DMA3(Y_MODIFY)) = 4;
-        MMR16(DMA3(CONFIG)) = 0x101Bu; /* autobuffer, 2D, 32-bit, write to memory, enabled; no interrupt */
-        SPORT0_RCR2 = 0x021Fu;
-        SPORT0_RCR1 = 0x4401u;
-        in_running = 1;
+    /* E80: receive, as the stock application sets it (E52: RCR1 0x4401, RCR2 0x021F), its DMA first. */
+    for (uint32_t i = 0; i < WORDS; i++) {
+        in_ring[i] = 0;
     }
+    SPORT0_RCR1 = 0;
+    MMR16(DMA3(CONFIG)) = 0;
+    MMR16(DMA3(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+    MMR16(DMA3(PERIPHERAL_MAP)) = 0x3000u; /* SPORT0 receive, its default */
+    MMR32(DMA3(START_ADDR)) = (uint32_t)in_ring;
+    MMR16(DMA3(X_COUNT)) = (uint16_t)HALF_WORDS;
+    MMR16(DMA3(X_MODIFY)) = 4;
+    MMR16(DMA3(Y_COUNT)) = 2;
+    MMR16(DMA3(Y_MODIFY)) = 4;
+    MMR16(DMA3(CONFIG)) = 0x101Bu; /* autobuffer, 2D, 32-bit, write to memory, enabled; no interrupt */
+    SPORT0_RCR2 = 0x021Fu;
+    SPORT0_RCR1 = 0x4401u;
+    in_running = 1;
     SPORT0_TCR2 = 0x021Fu;          /* the stock application's: stereo frame sync (bit 9), 32-bit words */
-    if (sport_master) {
-        SPORT0_TCLKDIV = 13;        /* 80 MHz / (2 x 14) = 2.857 MHz */
-        SPORT0_TFSDIV = 31;         /* 32 bit clocks a channel */
-        SPORT0_TCR1 = 0x4603u;      /* the stock's, plus internal clock (bit 1) and frame sync (bit 9), enabled */
-    } else {
-        SPORT0_TCR1 = 0x4401u;      /* the stock's 0x4400 (frame sync required, clock falling edge), enabled */
-    }
+    SPORT0_TCR1 = 0x4401u; /* the stock's 0x4400 (frame sync required, clock falling edge), enabled */
     __asm__ volatile("SSYNC;");
 }
 

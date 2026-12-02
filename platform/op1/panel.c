@@ -754,28 +754,3 @@ void jim_op1_panel_video_service(void)
         DMA0_IRQ_STATUS = 0x0001u;   /* write 1 to clear, as TE-BOOT's handler does each frame (E28) */
     }
 }
-
-
-#ifdef JIM_DIAG_INPUTS
-void jim_op1_panel_diag_inputs(uint16_t watched[3], uint16_t levels[3])
-{
-    static int on;
-    static uint16_t inputs[3];
-    if (!on) {
-        on = 1;
-        inputs[0] = (uint16_t)(~PORTF_FER & ~PORTFIO_DIR);
-        inputs[1] = (uint16_t)(~PORTG_FER & ~PORTGIO_DIR);
-        inputs[2] = (uint16_t)(~PORTH_FER & ~PORTHIO_DIR);
-        PORTFIO_INEN = (uint16_t)(PORTFIO_INEN | inputs[0]); /* only set: an input buffer reads, never drives */
-        PORTGIO_INEN = (uint16_t)(PORTGIO_INEN | inputs[1]);
-        PORTHIO_INEN = (uint16_t)(PORTHIO_INEN | inputs[2]);
-        __asm__ volatile("SSYNC;");
-    }
-    for (int i = 0; i < 3; i++) {
-        watched[i] = inputs[i];
-    }
-    levels[0] = PORTFIO;
-    levels[1] = PORTGIO;
-    levels[2] = PORTHIO;
-}
-#endif

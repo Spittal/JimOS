@@ -15,10 +15,9 @@
 
 #define JIM_OP1_AUDIO_HALF 128u /* frames: 2.9 ms at 44.1 kHz. E59: 128 ran dry while the main loop rendered and the screen redrew; E61: from the interrupt (M3.7) it does not */
 
-/* Starts SPORT0 transmit and its DMA, the ring silent. `sport_master`: 0, the codec drives the bit clock and frame
- * sync (the stock application's way); 1, the SPORT does (E50: 80 MHz / 28 = 2.857 MHz bit clock, 32 a channel:
- * about 44.6 kHz). */
-void jim_op1_audio_start(int sport_master);
+/* Starts SPORT0 transmit and receive and their DMA, the ring silent. The codec drives the bit clock and frame sync
+ * (the stock application's way). */
+void jim_op1_audio_start(void);
 /* Nothing since M3.7 (the interrupt renders); kept for the main loop's call. */
 void jim_op1_audio_service(void);
 /* The output's gain, Q15 (0 silent, 32767 full; E65, the volume knob): each half rendered ramps to it. 0 at start. */
