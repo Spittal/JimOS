@@ -3,8 +3,8 @@ add_library(jim_ui STATIC src/ui.c)
 target_include_directories(jim_ui PUBLIC include)
 target_link_libraries(jim_ui PUBLIC jim_gfx jim_hal)
 
-# On the unit, L1 instruction memory is full (M4.2: 47.3 of 48 KB): the UI kit and the control names aren't on the
-# audio path, so they are compiled for size there.
+# Off the audio path: on the unit it runs from SDRAM through the instruction cache (E95; op1.ld), so it is compiled for
+# size there (M4.2 did so when L1 was full; now it keeps the cache's share small).
 if(JIM_TARGET STREQUAL "bfin-sim")
     target_compile_options(jim_ui PRIVATE -Os)
 endif()
