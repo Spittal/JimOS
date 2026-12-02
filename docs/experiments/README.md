@@ -3787,3 +3787,22 @@ boot, which checks:
 - SWRST reads 0 on a cold boot, with no false crash page;
 - the installed image's watchdog;
 - the switch experiment (E71).
+
+**On the unit (SOUND5, cold boot).** The copy used S5's procedure (sha256
+matched); the owner held COM through a restart request. The owner left the
+screensaver running for a while, then played music for about a minute.
+- **No underrun.** UNDR is sticky: in SOUND4's session it held 0x2800 for
+  good once set. Here the 10 s lines read `ppi 0` while playing, then
+  `ppi 0800` once idle; there was never a 0x2000 bit. So neither the
+  screensaver nor playing underran from a clean boot. That makes the most
+  likely cause of SOUND4's late underrun the two USB screenshots I took
+  during play (to recheck: screenshots while playing, reading `ppi`).
+- **The cost of a full redraw while playing:** 13.4 ms, against 8.1 ms
+  idle. The audio interrupt preempts it at 21–27% load; audio late 0.
+- **No false crash after a cold boot.** `jimos crash`: no valid record. The
+  power-off cleared SDRAM, so the old record went too, and no hang was
+  invented.
+- **The screensaver** was running when shown over USB (green logo).
+- **Lost:** the boot's first 100 s (SWRST, the screensaver starting). Debug
+  "input" lines from playing filled the 16 KB log ring. A larger ring or
+  quieter input logging is worth doing.
