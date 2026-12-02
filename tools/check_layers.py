@@ -68,7 +68,8 @@ def allowed(module: str) -> set[str]:
         "os": {"dsp", "engine", "runtime", "gfx", "hal", "ui", "os"},
     }
     if module.startswith("engines/"):
-        return {"dsp", "engine", module}
+        # A module may draw its own screen with the UI kit (ADR 0007's draw, M4); never the platform or the core.
+        return {"dsp", "engine", "gfx", "ui", module}
     return base[module]
 
 

@@ -1,7 +1,8 @@
 /*
- * The core's sound (jim/os.h, E48): one instrument, played from the keyboard, its parameters on the encoders.
- * Events go from the main loop (jim_os_input) to the audio path (jim_os_audio) through a lock-free
- * single-producer, single-consumer queue.
+ * The core's sound (jim/os.h, E48; M4 slots, tape.md T1): a module in each slot, synth and tape, chained: the synth
+ * renders, the tape takes that as its input (what is heard) and adds its own playback. Events go from the main loop
+ * (jim_os_input) to the audio path (jim_os_audio) through a lock-free single-producer, single-consumer queue, each
+ * addressed to a slot.
  */
 #include "audio.h"
 
@@ -9,11 +10,16 @@
 
 #define QUEUE 64u /* a power of two */
 
-static const jim_module *engine;
-static void *state;
-static jim_event queue[QUEUE];
+static struct {
+    const jim_module *module;
+    void *state;
+    int ready;
+} slots[JIM_SLOTS];
+static struct {
+    uint8_t slot;
+    jim_event event;
+} queue[QUEUE];
 static volatile uint32_t head, tail; /* head: written by the producer only; tail: by the consumer only */
-static int ready;
 static const q31 *in_left, *in_right; /* E80: this block's input, if the platform has one */
 static uint32_t in_frames;
 
@@ -78,10 +84,16 @@ static const char *refusal(const jim_module *e, void *s, uint32_t size)
     return 0;
 }
 
-void jim_os_set_engine(const jim_module *e, void *s, uint32_t size)
+void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uint32_t size, void *bulk, uint32_t bulk_bytes)
 {
-    ready = 0;
+    if ((unsigned)slot >= JIM_SLOTS) {
+        return;
+    }
+    slots[slot].ready = 0;
     const char *why = refusal(e, s, size);
+    if (!why && e->kind != (slot == JIM_SLOT_TAPE ? JIM_MODULE_TAPE : JIM_MODULE_SYNTH)) {
+        why = "refused: not a module of this slot's kind";
+    }
     if (why) {
         jim_hal_log(JIM_LOG_ERROR, "module", why);
         return;
@@ -90,31 +102,44 @@ void jim_os_set_engine(const jim_module *e, void *s, uint32_t size)
     for (uint32_t i = 0; i < e->state_size; i++) {
         bytes[i] = 0;
     }
-    const jim_module_config config = { JIM_OS_AUDIO_MAX };
+    if (!e->bulk_size) {
+        bulk = 0;
+        bulk_bytes = 0;
+    }
+    bulk_bytes = bulk && bulk_bytes > e->bulk_size ? e->bulk_size : bulk ? bulk_bytes : 0u;
+    /* `bulk` comes zeroed from the platform: tens of MB, which on the unit only memory DMA may clear (the core's own
+     * SDRAM traffic made the video underrun, E40, E63) */
+    const jim_module_config config = { JIM_OS_AUDIO_MAX, bulk, bulk_bytes };
     e->init(s, &config);
-    engine = e;
-    state = s;
+    slots[slot].module = e;
+    slots[slot].state = s;
     head = tail = 0;
-    ready = 1;
+    slots[slot].ready = 1;
 }
 
-const jim_module *jim_audio_module(void)
+void jim_os_set_engine(const jim_module *e, void *s, uint32_t size)
 {
-    return ready ? engine : 0;
+    jim_os_set_module(JIM_SLOT_SYNTH, e, s, size, 0, 0);
 }
 
-const void *jim_audio_state(void)
+const jim_module *jim_audio_module(jim_slot slot)
 {
-    return ready ? state : 0;
+    return (unsigned)slot < JIM_SLOTS && slots[slot].ready ? slots[slot].module : 0;
 }
 
-int jim_audio_send(const jim_event *event)
+const void *jim_audio_state(jim_slot slot)
+{
+    return (unsigned)slot < JIM_SLOTS && slots[slot].ready ? slots[slot].state : 0;
+}
+
+int jim_audio_send(jim_slot slot, const jim_event *event)
 {
     const uint32_t h = head;
     if (h - tail >= QUEUE) {
         return -1; /* full: dropped */
     }
-    queue[h & (QUEUE - 1u)] = *event;
+    queue[h & (QUEUE - 1u)].slot = (uint8_t)slot;
+    queue[h & (QUEUE - 1u)].event = *event;
     __asm__ volatile("" ::: "memory");
     head = h + 1u;
     return 0;
@@ -122,20 +147,26 @@ int jim_audio_send(const jim_event *event)
 
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
 {
-    if (!ready || frames == 0) {
-        for (uint32_t i = 0; i < frames; i++) {
-            left[i] = right[i] = 0;
-        }
-        return;
-    }
     for (uint32_t t = tail; t != head; t++) {
-        engine->handle_event(state, &queue[t & (QUEUE - 1u)]);
+        const unsigned slot = queue[t & (QUEUE - 1u)].slot;
+        if (slot < JIM_SLOTS && slots[slot].ready) {
+            slots[slot].module->handle_event(slots[slot].state, &queue[t & (QUEUE - 1u)].event);
+        }
         __asm__ volatile("" ::: "memory");
         tail = t + 1u;
     }
     while (frames) {
         const uint32_t n = frames < JIM_OS_AUDIO_MAX ? frames : JIM_OS_AUDIO_MAX;
-        engine->process(state, 0, 0, left, right, n);
+        if (slots[JIM_SLOT_SYNTH].ready) {
+            slots[JIM_SLOT_SYNTH].module->process(slots[JIM_SLOT_SYNTH].state, 0, 0, left, right, n);
+        } else {
+            for (uint32_t i = 0; i < n; i++) {
+                left[i] = right[i] = 0;
+            }
+        }
+        if (slots[JIM_SLOT_TAPE].ready) { /* the chain: the tape hears the synth, in place (ADR 0007) */
+            slots[JIM_SLOT_TAPE].module->process(slots[JIM_SLOT_TAPE].state, left, right, left, right, n);
+        }
         left += n;
         right += n;
         frames -= n;

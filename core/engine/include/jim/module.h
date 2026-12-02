@@ -40,13 +40,30 @@ typedef enum jim_module_kind {
     JIM_MODULE_SYNTH = 1,
     JIM_MODULE_EFFECT = 2,
     JIM_MODULE_INPUT = 3,
+    JIM_MODULE_TAPE = 4, /* the tape slot: records what is heard (its input), plays into the mix (tape.md) */
 } jim_module_kind;
+
+/* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
+ * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest. */
+typedef enum jim_module_key {
+    JIM_MKEY_REC, JIM_MKEY_PLAY, JIM_MKEY_STOP, JIM_MKEY_LEFT, JIM_MKEY_RIGHT,
+    JIM_MKEY_T1, JIM_MKEY_T2, JIM_MKEY_T3, JIM_MKEY_T4,
+    JIM_MKEY_LIFT, JIM_MKEY_DROP, JIM_MKEY_SPLIT,
+    JIM_MKEY_S1, JIM_MKEY_S2, JIM_MKEY_S3, JIM_MKEY_S4, JIM_MKEY_S5, JIM_MKEY_S6, JIM_MKEY_S7, JIM_MKEY_S8,
+    JIM_MKEY_MIC, JIM_MKEY_SEQ,
+    JIM_MKEY_COUNT
+} jim_module_key;
+#define JIM_MKEY_BIT(k) (1u << (k))
 
 typedef enum jim_event_type {
     JIM_EVENT_NOTE_ON = 1,
     JIM_EVENT_NOTE_OFF = 2,
     JIM_EVENT_PARAM = 3,
     JIM_EVENT_TAP = 4, /* an encoder pressed: `param` the tap, 0..JIM_TAP_COUNT-1 (4-7 with shift) */
+    JIM_EVENT_TURN = 6, /* an endless parameter turned (the module's `endless` mask): `param` which, `value` the detents
+                         * (signed); the host keeps no value for it (a scrub: tape.md) */
+    JIM_EVENT_KEY = 5, /* a key the module asked for: `param` the jim_module_key, `velocity` 1 down 0 up, `note` 1 if
+                        * shift was held */
 } jim_event_type;
 
 typedef struct jim_event {
@@ -66,6 +83,8 @@ typedef struct jim_param_info {
 
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
+    void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
+    uint32_t bulk_bytes; /* how much of it the host gave: possibly less than asked (a tape: a shorter tape) */
 } jim_module_config;
 
 struct jim_canvas; /* jim/gfx.h: only a module that draws includes it */
@@ -77,6 +96,9 @@ typedef struct jim_module {
     const char *name;          /* shown on screen */
     uint32_t state_size;       /* bytes the host must provide */
     uint32_t state_align;      /* power of two */
+    uint32_t bulk_size;        /* big memory it would like (SDRAM on the unit, slow; 0: none): config.bulk */
+    uint32_t keys;             /* the keys it wants (JIM_MKEY_BIT mask) while its mode is on screen */
+    uint32_t endless;          /* parameters that are endless (bit p): turns arrive as JIM_EVENT_TURN, no bar shown */
     jim_param_info params[JIM_PARAM_COUNT]; /* 0-3 the encoders, 4-7 shift + the encoders */
     const char *taps[JIM_TAP_COUNT];        /* what pressing an encoder does (4-7: with shift), at most 12 characters;
                                              * null: nothing (no event is sent) */

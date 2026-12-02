@@ -31,6 +31,8 @@ up help
 press tape
 expect ui bar.mode == multitrack
 expect log mode multitrack
+expect ui bar.crumbs == multitrack / tape   # the tape slot's module (tape.md)
+press drum                            # a mode without a module: the shell's own help and values
 
 down help
 expect ui help == help

@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "accel.h"
+#include "bulk.h"
 #include "leds.h"
 #include "rtc.h"
 #include "crash.h"
@@ -18,6 +19,7 @@
 #include "gauge.h"
 #include "jim/os.h"
 #include "jim/engines/sub.h"
+#include "jim/engines/tape.h"
 #include "jim/platform/op1_audio.h"
 #include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_cycles.h"
@@ -199,6 +201,12 @@ int main(void)
     }
     jim_hal_op1_init(frame, screen);
     jim_os_set_engine(&jim_engine_sub, synth_state, sizeof synth_state); /* the keyboard plays it (E48) */
+    { /* the tape slot (tape.md): its state, and the big memory cleared by memory DMA */
+        static uint64_t tape_state[64]; /* 512 bytes in L1 (the tape's is about 300) */
+        const int cleared = jim_op1_bulk_zero();
+        jim_os_set_module(JIM_SLOT_TAPE, &jim_engine_tape, tape_state, sizeof tape_state, cleared == 0 ? jim_op1_bulk : 0,
+                          cleared == 0 ? JIM_OP1_BULK_BYTES : 0u);
+    }
     /* The safe area (jim/ui.h): on the Samsung panel, measured with the safe-area finder on the test unit (E42):
      * columns 0-316 and rows 0-146 visible; the bezel hides columns 317-319 and rows 147-159. Other panels: all
      * of it, until measured. */

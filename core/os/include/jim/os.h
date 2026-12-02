@@ -56,6 +56,14 @@ void jim_os_crash(const char *const *lines, int count);
  */
 #define JIM_OS_AUDIO_MAX 512u
 void jim_os_set_engine(const jim_module *engine, void *state, uint32_t state_size);
+/* The slots (M4, tape.md T1): a module for each, chained synth -> tape -> out; the mode keys show the slot's screen
+ * and give it the encoders, taps and the keys it asks for (synth mode: the synth slot; tape mode: the tape slot).
+ * jim_os_set_engine is the synth slot. `bulk` is the big memory the module may ask for (bulk_size; SDRAM on the
+ * unit), already zeroed by the platform (the unit clears it by memory DMA: E40), up to bulk_bytes, or null. A module of the wrong kind for its slot is
+ * refused. */
+typedef enum jim_slot { JIM_SLOT_SYNTH, JIM_SLOT_TAPE, JIM_SLOTS } jim_slot;
+void jim_os_set_module(jim_slot slot, const jim_module *module, void *state, uint32_t state_size, void *bulk,
+                       uint32_t bulk_bytes);
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
 /* Sound in (M3.15, E80): the platform hands over the input frames that line up with the next jim_os_audio call,
  * stereo Q31, before making it, from the same context (the audio interrupt on the unit); null when it has no

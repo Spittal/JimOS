@@ -10,6 +10,8 @@
  *                                    (core/gfx, hal, ui, os). Named for where it was until
  *                                    E63: in SDRAM, uncached, the core's traffic to it made
  *                                    the video underrun
+ *   .bulk       SDRAM                0x00100000, 31 MB, not loaded: the big memory modules ask for (the
+ *                                    tape's tracks, tape.md), cleared by memory DMA (bulk.c)
  *   .sdram      SDRAM                after it, not loaded (buffers)
  *   .persist    SDRAM                0x02400000, not loaded, never zeroed: what outlives an image
  *                                    run from RAM (E45): the frame buffer, the video's DMA
@@ -34,6 +36,7 @@ MEMORY
     l1_data_a  (rw)  : ORIGIN = 0xFF800000, LENGTH = 16K
     l1_data_b  (rw)  : ORIGIN = 0xFF900000, LENGTH = 16K
     scratch    (rw)  : ORIGIN = 0xFFB00000, LENGTH = 4K
+    bulk       (rw)  : ORIGIN = 0x00100000, LENGTH = 31M
     sdram      (rw)  : ORIGIN = 0x02000000, LENGTH = 4M
     persist    (rw)  : ORIGIN = 0x02400000, LENGTH = 4M
     ramrun_ld  (rx)  : ORIGIN = 0x02C01000, LENGTH = 28K
@@ -71,6 +74,8 @@ SECTIONS
                    * what is drawn, rewritten at every tile of every redraw) starved the video while keys were
                    * played: PPI underruns, the picture shifted (E40's cause again) */
     .sdram (NOLOAD) : { *(.sdram .sdram.*) } > sdram
+    /* tape.md T1: the big memory modules ask for, not loaded; cleared by memory DMA (bulk.c) */
+    .bulk (NOLOAD) : { *(.bulk .bulk.*) } > bulk
     /* Read-only data used rarely, loaded into SDRAM (E59): the panel's start-up script, read once at power-on. */
     .sdram_rodata : { *(.sdram_rodata .sdram_rodata.*) } > sdram
     /* In a fixed order, so every image finds each at the same address (E45): the hand-off record, then the

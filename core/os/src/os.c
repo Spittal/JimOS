@@ -25,7 +25,7 @@ static const uint32_t timeouts_ms[] = { 10000u, 30000u, 60000u, 120000u, 300000u
 static const char *const timeout_names[] = { "10 s", "30 s", "1 min", "2 min", "5 min", "10 min", "never" };
 #define TIMEOUTS ((int)(sizeof timeouts_ms / sizeof timeouts_ms[0]))
 #define TIMEOUT_START 1
-static void send_param(int e);
+static void send_param(int mode, int e);
 #define SAVER_MS 40u    /* a step: 25 a second */
 /* The frame clock (M3.13, E78): at most one present every FRAME_MS; changes in between wait for it and are drawn
  * together, so a fast encoder turn costs one redraw a frame, not one an event. */
@@ -70,7 +70,44 @@ static struct {
     uint32_t next_battery; /* ms */
 } os;
 
-/* The synth slot's module, and the layer of its controls the encoders reach now: 0, or JIM_PARAM_SHIFT while shift is
+/* The slot a mode shows (tape.md T1): synth mode the synth slot, tape (multitrack) mode the tape slot; none for the
+ * others yet. */
+static jim_slot mode_slot(int mode)
+{
+    return mode == MODE_SYNTH ? JIM_SLOT_SYNTH : mode == MODE_MULTITRACK ? JIM_SLOT_TAPE : JIM_SLOTS;
+}
+
+static const jim_module *mode_module(int mode)
+{
+    return mode_slot(mode) < JIM_SLOTS ? jim_audio_module(mode_slot(mode)) : 0;
+}
+
+/* The key a module may ask for, for a jim_key, or JIM_MKEY_COUNT. */
+static jim_module_key module_key(jim_key key)
+{
+    switch (key) {
+    case JIM_KEY_REC: return JIM_MKEY_REC;
+    case JIM_KEY_PLAY: return JIM_MKEY_PLAY;
+    case JIM_KEY_STOP: return JIM_MKEY_STOP;
+    case JIM_KEY_LEFT: return JIM_MKEY_LEFT;
+    case JIM_KEY_RIGHT: return JIM_MKEY_RIGHT;
+    case JIM_KEY_LIFT: return JIM_MKEY_LIFT;
+    case JIM_KEY_DROP: return JIM_MKEY_DROP;
+    case JIM_KEY_SPLIT: return JIM_MKEY_SPLIT;
+    case JIM_KEY_MIC: return JIM_MKEY_MIC;
+    case JIM_KEY_SEQ: return JIM_MKEY_SEQ;
+    default: break;
+    }
+    if (key >= JIM_KEY_T1 && key <= JIM_KEY_T4) {
+        return (jim_module_key)(JIM_MKEY_T1 + (key - JIM_KEY_T1));
+    }
+    if (key >= JIM_KEY_S1 && key <= JIM_KEY_S8) {
+        return (jim_module_key)(JIM_MKEY_S1 + (key - JIM_KEY_S1));
+    }
+    return JIM_MKEY_COUNT;
+}
+
+/* The mode's module, and the layer of its controls the encoders reach now: 0, or JIM_PARAM_SHIFT while shift is
  * held and the module has any shift parameter (the module ABI's layers). */
 static int layer(const jim_module *module)
 {
@@ -135,14 +172,14 @@ void jim_os_draw(const jim_canvas *c)
         return;
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-    const jim_module *module = os.mode == MODE_SYNTH ? jim_audio_module() : 0;
+    const jim_module *module = mode_module(os.mode);
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
     jim_ui_bar(c, mode_names[os.mode], module ? module->name : "", os.battery, os.charging, 0);
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
     const int height = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - top;
-    if (module && module->draw && !os.force_simple) {
-        module->draw(jim_audio_state(), c); /* M4.2: the module's own screen (ADR 0007) */
+    if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
+        module->draw(jim_audio_state(mode_slot(os.mode)), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
         for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
             if (module) { /* M4.2: the core's standard screen, from the module's parameters (the shift layer's while held) */
@@ -208,19 +245,24 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
             os.values[m][p] = VALUE_MAX / 2;
         }
     }
-    const jim_module *module = jim_audio_module();
-    if (module) { /* M4.2: the synth's encoders start where the module's parameters do, both layers */
-        for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
-            os.values[MODE_SYNTH][p] = (module->params[p].initial * VALUE_MAX + Q15_MAX / 2) / Q15_MAX;
+    for (int m = 0; m < MODE_COUNT; m++) {
+        const jim_module *module = mode_module(m);
+        if (module) { /* M4.2: a mode's encoders start where its module's parameters do, both layers */
+            for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
+                os.values[m][p] = (module->params[p].initial * VALUE_MAX + Q15_MAX / 2) / Q15_MAX;
+            }
         }
     }
     os.octave = 0;
     for (int k = 0; k < 24; k++) {
         os.held[k] = 0;
     }
-    for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
-        if (module && module->params[p].name) {
-            send_param(p); /* the module starts where the screen does */
+    for (int m = 0; m < MODE_COUNT; m++) {
+        const jim_module *module = mode_module(m);
+        for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
+            if (module && module->params[p].name) {
+                send_param(m, p); /* the module starts where the screen does */
+            }
         }
     }
     os.last_input = now_ms;
@@ -244,10 +286,10 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 /* The keyboard: f3 (the lowest key) is MIDI 53. */
 #define LOWEST_NOTE 53
 
-static void send_param(int e)
+static void send_param(int mode, int e)
 {
-    const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)e, (q15)(os.values[MODE_SYNTH][e] * Q15_MAX / VALUE_MAX) };
-    jim_audio_send(&ev);
+    const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)e, (q15)(os.values[mode][e] * Q15_MAX / VALUE_MAX) };
+    jim_audio_send(mode_slot(mode), &ev);
 }
 
 /* The settings page's controls; 1 if `event` was one of them. Blue (enc1) turned scrolls, red (enc4, orange)
@@ -294,10 +336,10 @@ static void play(jim_key key, int down)
         const int note = LOWEST_NOTE + k + 12 * os.octave;
         os.held[k] = (uint8_t)note;
         const jim_event ev = { 0, JIM_EVENT_NOTE_ON, (uint8_t)note, 100, 0, 0 };
-        jim_audio_send(&ev);
+        jim_audio_send(JIM_SLOT_SYNTH, &ev);
     } else if (os.held[k]) {
         const jim_event ev = { 0, JIM_EVENT_NOTE_OFF, os.held[k], 0, 0, 0 };
-        jim_audio_send(&ev);
+        jim_audio_send(JIM_SLOT_SYNTH, &ev);
         os.held[k] = 0;
     }
 }
@@ -341,16 +383,21 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (event->id >= JIM_ENCODER_COUNT) {
             return;
         }
-        const jim_module *module = os.mode == MODE_SYNTH ? jim_audio_module() : 0;
+        const jim_module *module = mode_module(os.mode);
         const int p = layer(module) + event->id; /* shift held: the shift layer's parameter */
         if (module && !module->params[p].name) {
             return; /* the module doesn't use this control */
+        }
+        if (module && (module->endless & (1u << p))) { /* endless: the detents, no value kept (tape.md) */
+            const jim_event ev = { 0, JIM_EVENT_TURN, 0, 0, (uint8_t)p, (q15)event->delta };
+            jim_audio_send(mode_slot(os.mode), &ev);
+            return;
         }
         int *value = &os.values[os.mode][p];
         *value += event->delta;
         *value = *value < 0 ? 0 : *value > VALUE_MAX ? VALUE_MAX : *value;
         if (module) {
-            send_param(p); /* the synth's parameters (E48; both layers, the module ABI) */
+            send_param(os.mode, p); /* the mode's module's parameters (E48; both layers, the module ABI) */
         }
         char number[12];
         jim_decimal(number, *value);
@@ -369,13 +416,19 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_copy(os.status, JIM_UI_VALUE_MAX, name);
     jim_str_append(os.status, JIM_UI_VALUE_MAX, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", os.status);
-    if (key >= JIM_KEY_ENC1 && key < JIM_KEY_ENC1 + (int)JIM_ENCODERS && down && !os.finder) {
+    const jim_module *keyed = os.settings || os.finder || os.help ? 0 : mode_module(os.mode);
+    const jim_module_key mkey = module_key(key);
+    if (keyed && mkey < JIM_MKEY_COUNT && (keyed->keys & JIM_MKEY_BIT(mkey))) {
+        /* a key the mode's module asked for (tape.md T1): it gets it, down and up, with the shift state */
+        const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)(os.shift ? 1 : 0), (uint8_t)(down ? 1 : 0), (uint8_t)mkey, 0 };
+        jim_audio_send(mode_slot(os.mode), &ev);
+    } else if (key >= JIM_KEY_ENC1 && key < JIM_KEY_ENC1 + (int)JIM_ENCODERS && down && !os.finder) {
         /* An encoder pressed: the module's tap (4-7 with shift), if it declares one (the module ABI) */
-        const jim_module *module = os.mode == MODE_SYNTH ? jim_audio_module() : 0;
+        const jim_module *module = mode_module(os.mode);
         const int t = (os.shift ? (int)JIM_PARAM_SHIFT : 0) + (key - JIM_KEY_ENC1);
         if (module && module->taps[t]) {
             const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
-            jim_audio_send(&ev);
+            jim_audio_send(mode_slot(os.mode), &ev);
             jim_str_copy(os.status, JIM_UI_VALUE_MAX, "tap ");
             jim_str_append(os.status, JIM_UI_VALUE_MAX, module->taps[t]);
             jim_hal_log(JIM_LOG_DEBUG, "input", os.status);

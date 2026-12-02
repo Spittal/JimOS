@@ -4298,3 +4298,48 @@ in the help screen come later.
 - while playing: 0x023A–0x026D (about −34 dBFS), the speaker picked up.
 
 Sound in (E80) works.
+
+## E86: The tape's first steps on the unit (M4.7, tape.md T1–T2) (2026-12-01)
+
+**The platform** (T1, the gaps the tape found):
+- **Slots:** synth and tape, each with its event queue. The audio chain runs
+  synth → tape (its input is what is heard) → out. Each mode shows its slot's
+  module.
+- **The module ABI gains:**
+  - `JIM_MODULE_TAPE`;
+  - key events for the keys a module asks for (`keys`, `JIM_EVENT_KEY` with
+    the shift state);
+  - endless parameters (`endless`, `JIM_EVENT_TURN` with the detents);
+  - big memory (`bulk_size`; `config.bulk`, `bulk_bytes`).
+- **On the unit, the big memory** is 31 MB of SDRAM at 0x00100000 (`.bulk`,
+  NOLOAD). It is cleared by memory DMA at start, since the core's own SDRAM
+  writes starve the video (E40).
+- Modules may include the UI kit to draw (`tools/check_layers.py`).
+
+**The tape** (T2, `engines/tape`):
+- eight mono 16-bit tracks, one velocity (white's speed and blue's push,
+  which decays);
+- interpolated playback, and overdub recording at every sample the head
+  crosses;
+- T1–T4 (shift for 5–8), record + play, stop, stop + left/right;
+- its own screen: eight lanes along the top, head in the middle.
+
+Simulator: `tests/ui/tape.jss` records the synth, goes back and plays it
+(golden looked at).
+
+**Result (unit, RAM run, driven over USB).**
+- Recorded 2.1 s of a held c4 on track 1, and the lane showed it.
+- Stop + left, then play: the output's peak was 0x0348FFFF with the synth
+  silent, so the tape played back.
+- `ppi` stayed at 0800 (no underrun); audio late 0.
+- **Costs:**
+  - The audio interrupt's load went from about 1% to 13% mean (17% worst):
+    eight tracks read from uncached SDRAM, interpolated, every frame.
+  - The tape screen takes 17.5 ms a present (the shell's: 8 ms). The lane
+    loop walks the map for every pixel. T9's job.
+
+**The limits found.**
+- L1 code holds 47.2 of 48 KB again; L1 data bank A 16.2 of 16 KB (the
+  tape's state had to shrink its map to 256 blocks a track).
+- More tape (T3–T9) needs the instruction cache and code in SDRAM first
+  (M4.5's prerequisite, now urgent).

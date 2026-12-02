@@ -48,6 +48,7 @@
 #include "jim/ui.h"
 #include "png.h"
 #include "probe.h"
+#include "jim/engines/tape.h"
 
 #define FRAME_MS 33u
 #define MAX_W 400
@@ -607,6 +608,11 @@ int main(int argc, char **argv)
         }
     }
     jim_os_set_engine(&jim_engine_sub, sub_state, sizeof sub_state);
+    /* The tape slot (tape.md): its big memory, as much as it asks for (40 MB: eight tracks, about a minute). */
+    static uint64_t tape_state[2048];
+    void *tape_memory = calloc(1, jim_engine_tape.bulk_size);
+    jim_os_set_module(JIM_SLOT_TAPE, &jim_engine_tape, tape_state, sizeof tape_state, tape_memory,
+                      tape_memory ? jim_engine_tape.bulk_size : 0u);
     jim_os_start(screen_w, screen_h, safe, now_ms);
     char line[1024];
     while (fgets(line, sizeof line, in)) {
