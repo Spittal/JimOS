@@ -134,3 +134,45 @@ An effect module is written once and works as an insert or on the master.
    reachable from every channel), then **the ABI freeze**.
 4. **Per-module CPU meters (Platform, M4.4)** go with step 1, because
    "unlimited within CPU" needs them to say no.
+
+## Compared with the original OP-1 (its guide, v2.2, read 2026-12-02)
+
+Sections cited are the guide's, at `teenage.engineering/guides/op-1/original`.
+
+**What matches.**
+- **Effects:** one effect per sound, synth and drum (T3, 5.5 and 6.1), saved
+  with the sound (5.2, 5.7). Master effects are "the same effects… modified
+  for stereo" (9.5). JimOS: any number.
+- **LFO:** one per sound (T4), able to "modulate any synthesizer engine,
+  envelope or effect parameter" (5.6, 15.1). Its modes include sources such
+  as the mic, line, radio, g-force and MIDI CC (15.2). JimOS: any number per
+  channel, plus the master's as a global pool, which the OP-1 doesn't have.
+- **Sequencers:** "both Synthesizer and Drum mode have their own dedicated
+  sequencer memory" (7.1). They hold notes, not audio.
+- **Tempo:** "the master tempo for all sequencers, tempo-synced LFOs and
+  tape" (10.1), with free, beat-match (MIDI sync out), sync (MIDI clock in)
+  and PO sync modes. That's the clock slot, and why it is replaceable.
+- **Album:** "records directly from master out" (13.1). That's the recorder
+  stage.
+- **Inputs:** line, mic, FM radio, USB audio, and out-to-in, i.e. resample
+  (12.1, 8.11). They feed sampling in synth and drum mode (12.2-12.5), and
+  monitoring and recording on tape (12.3, 12.7).
+
+**Taken from it (2026-12-02).**
+1. **A mixer stage** between the multitrack and the master. "The mixer
+   transforms the four tape tracks into one stereo signal" (9.3): each
+   track's level and pan, then the master's EQ (9.4), effect (9.5) and drive
+   (9.6). In JimOS the master's chain is any number of effects, so EQ and
+   drive are effects like any other.
+2. **Note effects per instrument,** before its source, as the OP-1's
+   sequencers are, rather than one chain for the whole device. *Proposed; the
+   owner to confirm.*
+3. **Out-to-in:** the master's output as an input, a source for the sampler
+   and the tape (resampling, bouncing).
+4. **A sound-path page.** The OP-1 has a Sound Path screen in mixer mode
+   (shift + mixer, 9.2), "from the moment you hit a key… until it reaches the
+   speaker or line out". A warning symbol lights when "any critical level is
+   set to zero". JimOS's chains are longer, so a page showing them, and
+   flagging a muted or zeroed stage, is worth having. The guide doesn't show
+   the screen; op1emu running the stock firmware can (research only,
+   SAFETY.md S6).
