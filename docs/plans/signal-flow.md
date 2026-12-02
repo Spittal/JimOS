@@ -25,8 +25,8 @@ m4-modules.md differ, this is newer.
    │   • sampler (later) ◄── audio from the input (or tape)   │         │
    │   • input (mic / line; USB and FM later)                 │         │
    └──────────────────────────────────────────────────────────┼─────────┘
-          ▲ MODULATION: one slot per instrument (OP-1 style),  │
-            aimed at its source or its effects                 ▼
+          ▲ MODULATION (0..n per channel), aimed at the       │
+            channel's source or its effects                    ▼
                                    ┌──────────────────────────────────┐
                                    │ MULTITRACK (the tape): 8 tracks  │
                                    └──────────────┬───────────────────┘
@@ -73,10 +73,11 @@ An effect module is written once and works as an insert or on the master.
   - A channel's insert chain, and the master's, may be any length.
   - The limit is the audio budget, read from the per-module CPU meters
     (M4.4): the OS refuses an effect that wouldn't fit, and says so.
-- **Modulation: OP-1 style, for now** (the owner, revised the same day).
-  - Each instrument (synth, drum) has one modulation slot, an LFO for a
-    start. It belongs to that instrument's sound.
-  - It is aimed at a parameter of the instrument's source or of its effects.
+- **Modulation: per channel, any number** (the owner, clarified the same day).
+  - Each channel (synth, drum, input) has its own modulators, as many as it
+    likes within CPU, like its effects: LFOs, envelopes, followers.
+  - A channel's modulators are part of its sound, and aim at parameters of
+    its source or its effects.
 - **Keep the door open to a global pool.** The owner finds it interesting: a
   few modulators shared by the whole device, each aimable at any parameter of
   any slot, the master's included. So aim modulation by parameter (slot,
@@ -116,7 +117,7 @@ An effect module is written once and works as an insert or on the master.
    Drive and EQ become playable as inserts and on the master.
 2. **The clock slot and the tempo service:** the tape's bars and the
    sequencers follow it.
-3. **Note-effect and modulation kinds** in the ABI (a modulation slot per
-   instrument, aimed by slot and parameter), then **the ABI freeze**.
+3. **Note-effect and modulation kinds** in the ABI (modulators per channel,
+   any number, aimed by slot and parameter), then **the ABI freeze**.
 4. **Per-module CPU meters (Platform, M4.4)** go with step 1, because
    "unlimited within CPU" needs them to say no.
