@@ -4777,3 +4777,5 @@ The full checks passed (`check.sh --device`), and it is gated: a worktree
 build of the same commit gave the same package hash.
 
 ## E95: The instruction cache and code in SDRAM (in progress, platform lane)
+
+## E96: The EQ, a six-band effect module (in progress, drive lane)
