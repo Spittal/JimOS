@@ -4385,3 +4385,42 @@ buttery smooth". Two causes:
 **Also:** the disk filled. 308 gate runs kept three NAND images each (about
 1.6 GB a run). Their images were removed (the records, traces and screens
 stay), and the gate now deletes them itself once the record is written.
+
+## E88: The other half of L1 (2026-12-01)
+
+**Question.** L1 was full (code 47.7 of 48 KB, data bank A 16.2 of 16 KB).
+The plan was the instruction cache and cold code in SDRAM. But the BF52x has
+more L1 than JimOS used. Each of its three banks has a second half that is
+either SRAM or cache:
+- the instruction bank's 16 KB at `0xFFA10000`;
+- data bank A's 16 KB at `0xFF804000`;
+- data bank B's 16 KB at `0xFF904000`.
+
+Which is it on the unit, as JimOS runs?
+
+**Evidence first.**
+- TE-BOOT's menu path turns the instruction cache on (op1emu trace:
+  `IMEM_CONTROL` 0x6, with CPLBs). Its INIT, which runs before the boot ROM
+  loads the application, loads its own code to `0xFFA10000` and data to
+  `0xFF804000`, so they are SRAM then.
+- The stock application loads data into `0xFF904000`–`0xFF907E00`.
+
+**Measured (unit, a RAM run, reads only):** `l1: imem 00000001 dmem
+00001001`. Both caches are off, so all three halves are SRAM.
+
+**Change.**
+- `op1.ld`: a second code section, `.text_c`, at `0xFFA10000`, holding the
+  shell (`libjim_os`) and the UI kit. Both banks run at full speed.
+- The core's state (`.sdram_bss`, 7 KB) moved to data bank A's second half.
+- Bank B's second half is open for buffers (`.l1b_hi`).
+- Nothing is loaded into the data halves, only zeroed by `crt0` or filled by
+  its owner, so the boot ROM never writes them. Code at `0xFFA10000` is
+  loaded, as TE-BOOT's INIT is.
+- The boot log line `l1: imem … dmem …` stays: if a future boot path left a
+  cache on, the log would say why the image fails.
+
+**Result (unit, RAM run 19).** It starts and plays normally: late 0, `ppi`
+0800. L1 code is 35.1 of 48 KB plus 11.8 of 16 KB, and data bank A is 9.0 of
+16 KB plus 7.1 of 16 KB. There is no new SDRAM traffic, which a cache would
+have added. The cache stays available for later: modules pushed into RAM
+could run from SDRAM through it, at the cost of this 16 KB of SRAM.

@@ -3,10 +3,17 @@
  * until the emulator gate exists, SAFETY.md S5).
  *
  *   code        L1 instruction SRAM  0xFFA00000, 48 KB (32 KB and 16 KB, contiguous; the stock image uses all 48)
+ *   .text_c     L1 instruction SRAM  0xFFA10000, 16 KB (E88): the bank that is SRAM or the instruction cache; the
+ *                                    unit runs JimOS with IMEM_CONTROL 0x00000001, cache off, so SRAM. TE-BOOT's
+ *                                    INIT loads its own code there. The shell and the UI kit
  *   data, bss   L1 data bank A       0xFF800000, 16 KB
  *   rodata      L1 data bank B       0xFF900000, 16 KB
+ *   .l1a_hi     L1 data bank A       0xFF804000, 16 KB (E88), and .l1b_hi, bank B 0xFF904000, 16 KB: the halves
+ *                                    that are SRAM or the data cache (DMEM_CONTROL 0x00001001 on the unit: SRAM).
+ *                                    Nothing loaded there, only zeroed by crt0 or filled by its owner, so the
+ *                                    boot ROM never writes them
  *   stack       scratchpad           0xFFB00000, 4 KB (grows down from the top)
- *   .sdram_bss  L1 data bank A       after .bss, zeroed by crt0: the JimOS core's state
+ *   .sdram_bss  L1 data bank A       its second half (E88), zeroed by crt0: the JimOS core's state
  *                                    (core/gfx, hal, ui, os). Named for where it was until
  *                                    E63: in SDRAM, uncached, the core's traffic to it made
  *                                    the video underrun
@@ -33,8 +40,11 @@ ENTRY(start)
 MEMORY
 {
     l1_code    (rx)  : ORIGIN = 0xFFA00000, LENGTH = 48K
+    l1_code_c  (rx)  : ORIGIN = 0xFFA10000, LENGTH = 16K
     l1_data_a  (rw)  : ORIGIN = 0xFF800000, LENGTH = 16K
+    l1_data_a2 (rw)  : ORIGIN = 0xFF804000, LENGTH = 16K
     l1_data_b  (rw)  : ORIGIN = 0xFF900000, LENGTH = 16K
+    l1_data_b2 (rw)  : ORIGIN = 0xFF904000, LENGTH = 16K
     scratch    (rw)  : ORIGIN = 0xFFB00000, LENGTH = 4K
     bulk       (rw)  : ORIGIN = 0x00100000, LENGTH = 31M
     sdram      (rw)  : ORIGIN = 0x02000000, LENGTH = 4M
@@ -47,11 +57,18 @@ SECTIONS
 {
     .text : {
         KEEP(*(.text.start))
-        *(.text .text.*)
+        *(EXCLUDE_FILE(*libjim_os.a:* *libjim_ui.a:*) .text EXCLUDE_FILE(*libjim_os.a:* *libjim_ui.a:*) .text.*)
     } > l1_code
+    /* E88: the second instruction bank, as fast as the first: the shell and the UI kit. */
+    .text_c : {
+        *libjim_os.a:*(.text .text.*)
+        *libjim_ui.a:*(.text .text.*)
+    } > l1_code_c
     .rodata : { *(.rodata .rodata.*) } > l1_data_b
     /* L1 data bank B's free space, not loaded or zeroed: buffers their owners fill (the audio ring, E48). */
     .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b
+    /* E88: bank B's second half, not loaded or zeroed: more buffers their owners fill. */
+    .l1b_hi (NOLOAD) : { *(.l1b_hi .l1b_hi.*) } > l1_data_b2
     .data : { *(.data .data.*) } > l1_data_a
     .bss (NOLOAD) : {
         __bss_start = .;
@@ -70,7 +87,7 @@ SECTIONS
         *libjim_os.a:*(.bss .bss.* COMMON)
         . = ALIGN(4);
         __sdram_bss_end = .;
-    } > l1_data_a /* E63: in L1 after all. In SDRAM the core's uncached traffic to it (the UI kit's 5.6 KB record of
+    } > l1_data_a2 /* E88: in bank A's second half, zeroed by crt0. E63: in L1 after all. In SDRAM the core's uncached traffic to it (the UI kit's 5.6 KB record of
                    * what is drawn, rewritten at every tile of every redraw) starved the video while keys were
                    * played: PPI underruns, the picture shifted (E40's cause again) */
     .sdram (NOLOAD) : { *(.sdram .sdram.*) } > sdram

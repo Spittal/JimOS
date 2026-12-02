@@ -260,6 +260,18 @@ int main(void)
         jim_str_append(line, sizeof line, n);
         jim_hal_log(JIM_LOG_INFO, "ramrun", line);
     }
+    {
+        /* E88: how L1 is configured as this image runs (reads only): the instruction and data banks' second halves
+         * are SRAM unless IMEM_CONTROL's IMC (bit 2) or DMEM_CONTROL's DMC (bits 2-3) make them cache. */
+        char line[48], n[12];
+        jim_str_copy(line, sizeof line, "imem ");
+        jim_hex(n, *(volatile uint32_t *)0xFFE01004u, 8);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " dmem ");
+        jim_hex(n, *(volatile uint32_t *)0xFFE00004u, 8);
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "l1", line);
+    }
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
     jim_op1_usb_on_vendor_out(vendor_out); /* images to run from RAM (jimos run, E45), input events (jimos do, E61) */
     jim_op1_ramrun_set_script(panel.script);
