@@ -114,4 +114,12 @@ void jim_op1_panel_frame_start(void);
  */
 int jim_op1_panel_frame_gpio(const uint16_t *pixels, uint32_t count);
 
+#ifdef JIM_DIAG_INPUTS
+/* The pin watch (E73; SAFETY.md S8, the owner's approval, 2026-12-01; jimos-os-pinwatch only, run from RAM, never
+ * released). The first call turns on the input buffer of every pin of ports F, G and H that is a GPIO input
+ * (function enable 0, direction 0), clearing nothing and changing nothing else; `watched` gets those pins. Each call
+ * reads the three ports' levels into `levels`. */
+void jim_op1_panel_diag_inputs(uint16_t watched[3], uint16_t levels[3]);
+#endif
+
 #endif

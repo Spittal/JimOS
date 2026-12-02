@@ -66,7 +66,8 @@ cycle. Clockwise, the first pin changes first: 00 → 10 → 11 → 01 → 00.
   device at 0x54 that the firmware reads (its source: "figure out the exact
   device"). *inferred*. Reading it needs a further S4 approval with
   provenance.
-- **Expander 0x20** (the panel's power) has pins that move on their own. A6
-  and B6 toggle together in bursts. A7 and B7 pulse with key interrupts,
+- **Expander 0x20** (the panel's power): **A6 and B6 are the power switch**
+  (E73): 1 on, 0 off. A6 interrupts on change through PG0. They looked like
+  pins that "toggle together in bursts" before that was known. A7 and B7 pulse with key interrupts,
   which suggests 0x22's interrupt is also wired there. Their purpose is
   unknown.

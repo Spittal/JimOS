@@ -3867,3 +3867,36 @@ Neither path reads a pin or a register for the switch. So the factory test
 has the operator or the host confirm the move, which fits a switch that
 works only in hardware. Why TE-BOOT turns off with USB in and JimOS doesn't
 is still open.
+
+## E73: The pin watch finds the power switch (M3.12) (2026-12-01)
+
+**Change** (SAFETY.md S8, the owner's approval, 2026-12-01; committed on its
+own first). `jimos-os-pinwatch`, from RAM only (gated with
+`--diagnostic-inputs`; `mkpkg.py release` refuses it, checked):
+- It turns on the input buffers of the GPIO inputs (function enable 0 and
+  direction 0), clearing nothing. Only PG0, PG12 and PG13 qualify: every
+  other pin of ports F, G and H is driven or belongs to a peripheral.
+- It logs those pins' levels.
+- On each PG0 edge, and every 250 ms, it reads every expander's INTF and
+  INTCAP (approved reads, E3).
+- Every 20 ms it reads all of 0x20's pins.
+
+**Results** (unit, USB in, the owner moving the switch off and on three
+times):
+
+| Run | What changed |
+|---|---|
+| levels | PG0 went low for 5 ms at switch-off; at switch-on it toggled for about 0.6 s (bounce) |
+| INTF/INTCAP | each time, 0x20 INTF = 0x0040: **GPA6 raised the interrupt** (INTCAP 0x00B1 off, 0x00F1 on) |
+| 0x20's pins | **on: 0xE8F1; off: 0xA8B1**, held for the whole 15 s off. A6 and B6 are 1 with the switch on and 0 with it off |
+
+PG12 and PG13 didn't move. PG0 is the expanders' shared interrupt line: 0x20
+interrupts on A6's change and pulses it. JimOS's 5 ms poll of 0x22 clears its
+own share, so E63 never saw it.
+
+**So the switch is 0x20's A6 (and B6): 1 on, 0 off.** It can be read with an
+I²C read JimOS already makes (the E71 poll of 0x20 every 100 ms). No pin
+setting is needed. The pins docs/hardware/keys.md called "moving on their
+own" (A6/B6) were this switch moving. With USB out, the switch cuts power in
+hardware (E18). With USB in, nothing turns the unit off, so it is JimOS's
+move to make.
