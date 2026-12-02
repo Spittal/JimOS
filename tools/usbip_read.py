@@ -9,8 +9,9 @@ Attaches to bus id 1-1 on 127.0.0.1 (retrying until the firmware has connected t
 configuration descriptor, the language list and every string the descriptors name; with --pins,
 also a JimOS diagnostic's vendor request 1 (device to host: the GPIO ports, E33); with --reboot,
 last, the restart request (SAFETY.md S5, E34: vendor, no data). Prints them;
-exit 0 if all were read. Control transfers on endpoint 0 only, nothing written to the device but
-the standard requests' setup packets. Standard library only.
+exit 0 if all were read. Control transfers on endpoint 0 only; but for --reboot, nothing goes to the
+emulated device but the requests' setup packets. tools/jimos.py's --target emu verbs use attach() and
+Device from here (control_out carries S5's developer commands). Standard library only.
 
 USB/IP: Linux's Documentation/usb/usbip_protocol.rst (big-endian headers; the setup packet as on
 the wire).

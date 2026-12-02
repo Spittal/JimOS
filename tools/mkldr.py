@@ -15,8 +15,8 @@ that makes the XOR of all 16 header bytes zero) and the signature 0xAD (bits
 argument, the number of bytes to the next DXE.
 
 Output goes only to the path given; this tool never writes to a device
-(SAFETY.md S5). Images it builds are for the emulator until the emulator gate
-exists. Standard library only.
+(SAFETY.md S5). An image it builds reaches hardware only as a package
+(tools/mkpkg.py) that passed the emulator gate. Standard library only.
 """
 from __future__ import annotations
 
