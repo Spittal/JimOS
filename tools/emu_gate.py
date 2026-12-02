@@ -11,7 +11,8 @@ usage:
         with the checks the script ran (each "name=ok") and what they ran on
 
 Reads op1emu NAND images (262,144 pages of 2048 bytes, then their 64-byte spare
-areas); writes only the record. Standard library only.
+areas: tools/emu_nand_boot.py has the layout); writes only the record. Standard
+library only.
 """
 from __future__ import annotations
 
@@ -25,8 +26,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import mkpkg  # noqa: E402
+from emu_nand_boot import IMAGE_SIZE, OOB_AREA, OOB_SIZE as SPARE, PAGE_SIZE as PAGE  # noqa: E402
+from emu_nand_boot import PAGES_PER_BLOCK as PER_BLOCK  # noqa: E402
 
-PAGE, SPARE, PAGES, PER_BLOCK = 2048, 64, 262144, 64
 BLOCK = PAGE * PER_BLOCK
 TE_BOOT_BLOCKS = 4
 APP_FIRST, APP_BLOCKS = 4, 128  # the installer erases blocks 4-131 (E15)
@@ -34,9 +36,9 @@ APP_FIRST, APP_BLOCKS = 4, 128  # the installer erases blocks 4-131 (E15)
 
 def load(path: str) -> tuple[bytes, bytes]:
     data = Path(path).read_bytes()
-    if len(data) != (PAGE + SPARE) * PAGES:
+    if len(data) != IMAGE_SIZE:
         sys.exit(f"{path}: not an op1emu NAND image")
-    return data[:PAGE * PAGES], data[PAGE * PAGES:]
+    return data[:OOB_AREA], data[OOB_AREA:]
 
 
 def nand(before: str, after: str, package: str) -> int:

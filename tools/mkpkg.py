@@ -84,16 +84,10 @@ def under_build(path: Path) -> Path:
 def check_image(image: bytes, label: str) -> None:
     if len(image) > MAX_IMAGE:
         raise Refused(f"{label}: {len(image)} bytes, over 8 MiB")
-    tmp = BUILD / "mkpkg-check.ldr"
-    BUILD.mkdir(exist_ok=True)
-    tmp.write_bytes(image)
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            bad = mkldr.check(str(tmp)) != 0
-        if bad:
-            raise Refused(f"{label}: not a well-formed LDR")
-    finally:
-        tmp.unlink()
+    with contextlib.redirect_stdout(io.StringIO()):
+        bad = mkldr.check_image(image, label) != 0
+    if bad:
+        raise Refused(f"{label}: not a well-formed LDR")
     forbidden = mkldr.FLAG_CALLBACK | mkldr.FLAG_INDIRECT | mkldr.FLAG_INIT
     pos = 0
     while pos + 16 <= len(image):
@@ -103,16 +97,21 @@ def check_image(image: bytes, label: str) -> None:
         pos += 16 + (0 if code & mkldr.FLAG_FILL else count)
 
 
+def container(blob: bytes) -> bytes:
+    """The tar inside TE's container (E15; tools/stock_fw.py reads TE's own package with this too)."""
+    if len(blob) < 4 or struct.unpack("<I", blob[:4])[0] != zlib.crc32(blob[4:]):
+        raise Refused("CRC-32 does not match")
+    try:
+        return lzma.decompress(blob[4:], format=lzma.FORMAT_ALONE)
+    except lzma.LZMAError as error:
+        raise Refused(f"not LZMA-alone: {error}") from None
+
+
 def unpack(blob: bytes) -> bytes:
     """The image inside a package, after checking everything TE-BOOT's installer would see."""
     if len(blob) >= MAX_PACKAGE:
         raise Refused(f"package is {len(blob)} bytes; TE-BOOT skips 15 MiB or more")
-    if len(blob) < 4 or struct.unpack("<I", blob[:4])[0] != zlib.crc32(blob[4:]):
-        raise Refused("CRC-32 does not match")
-    try:
-        tar = lzma.decompress(blob[4:], format=lzma.FORMAT_ALONE)
-    except lzma.LZMAError as error:
-        raise Refused(f"not LZMA-alone: {error}") from None
+    tar = container(blob)
     if len(tar) < 512 or tar[257:263] != b"ustar ":
         raise Refused("not a GNU tar (TE-BOOT requires the 'ustar ' magic)")
     with tarfile.open(fileobj=io.BytesIO(tar), mode="r:") as archive:

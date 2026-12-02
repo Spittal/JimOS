@@ -3,7 +3,6 @@
 
 usage:
   twi_trace.py summary TRACE        distinct register writes per device
-  twi_trace.py allowlist TRACE      as JIM_TWI_ALLOW lines (to review, never to paste blindly)
   twi_trace.py verify TRACE         fail if any write is not in platform/op1/twi_allowlist.def
 
 `verify` is the emulator half of SAFETY.md rule S4: every image we boot in
@@ -62,7 +61,7 @@ def allowlist() -> set[Write]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3 or argv[1] not in ("summary", "allowlist", "verify"):
+    if len(argv) != 3 or argv[1] not in ("summary", "verify"):
         print(__doc__, file=sys.stderr)
         return 2
     command, trace = argv[1], Path(argv[2])
@@ -74,9 +73,6 @@ def main(argv: list[str]) -> int:
         for (device, register), values in sorted(by_register.items()):
             listed = " ".join(f"0x{v:02X}" for v in sorted(values))
             print(f"0x{device:02X} reg 0x{register:02X} <- {listed}")
-    elif command == "allowlist":
-        for device, register, value in sorted(seen):
-            print(f'JIM_TWI_ALLOW(0x{device:02X}, 0x{register:02X}, 0x{value:02X}, "SOURCE")')
     else:
         outside = sorted(seen - allowlist())
         for device, register, value in outside:

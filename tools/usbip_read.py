@@ -9,8 +9,9 @@ Attaches to bus id 1-1 on 127.0.0.1 (retrying until the firmware has connected t
 configuration descriptor, the language list and every string the descriptors name; with --pins,
 also a JimOS diagnostic's vendor request 1 (device to host: the GPIO ports, E33); with --reboot,
 last, the restart request (SAFETY.md S5, E34: vendor, no data). Prints them;
-exit 0 if all were read. Control transfers on endpoint 0 only, nothing written to the device but
-the standard requests' setup packets. Standard library only.
+exit 0 if all were read. Control transfers on endpoint 0 only; but for --reboot, nothing goes to the
+emulated device but the requests' setup packets. tools/jimos.py's --target emu verbs use attach() and
+Device from here (control_out carries S5's developer commands). Standard library only.
 
 USB/IP: Linux's Documentation/usb/usbip_protocol.rst (big-endian headers; the setup packet as on
 the wire).
@@ -51,7 +52,7 @@ def attach(port: int, wait: float) -> socket.socket:
             continue
         sock.sendall(struct.pack(">HHI32s", VERSION, REQ_IMPORT, 0, b"1-1"))
         try:
-            version, command, status = struct.unpack(">HHI", recv_exact(sock, 8))
+            _, command, status = struct.unpack(">HHI", recv_exact(sock, 8))
         except (ConnectionError, OSError) as error:
             last = str(error)
             sock.close()
@@ -76,13 +77,7 @@ class Device:
 
     def restart(self) -> int:
         """The restart request: vendor, host to device, request 2, value 0x7E57, no data. Returns its status."""
-        self.seq += 1
-        setup = struct.pack("<BBHHH", 0x40, 2, 0x7E57, 0, 0)
-        header = struct.pack(">IIIII", CMD_SUBMIT, self.seq, 0x00010002, 0, 0)
-        header += struct.pack(">IiiiI", 0, 0, 0, 0, 0) + setup
-        self.sock.sendall(header)
-        reply = recv_exact(self.sock, 48)
-        return struct.unpack(">i", reply[20:24])[0]
+        return self.control_out(2, 0x7E57, 0, b"")
 
     def control_out(self, request: int, value: int, index: int, data: bytes) -> int:
         """A vendor request from host to device with data (the developer commands, SAFETY.md S5). Its status."""
@@ -140,7 +135,7 @@ def main(argv: list[str]) -> int:
     d = dev.get_descriptor(DEVICE, 0, 18)
     if raw:
         print("device", d.hex(" "))
-    (blen, _, bcd, cls, sub, proto, mps, vid, pid, rel, i_man, i_prod, i_ser, ncfg) = struct.unpack("<BBHBBBBHHHBBBB", d)
+    (_, _, bcd, cls, sub, proto, mps, vid, pid, rel, i_man, i_prod, i_ser, ncfg) = struct.unpack("<BBHBBBBHHHBBBB", d)
     print(f"device: USB {bcd:04X}, class {cls:02X}/{sub:02X}/{proto:02X}, EP0 {mps}, "
           f"{vid:04X}:{pid:04X} release {rel:04X}, {ncfg} configuration(s)")
     head = dev.get_descriptor(CONFIG, 0, 9)

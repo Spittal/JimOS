@@ -21,6 +21,7 @@ python3 -I tools/check_layers.py
 
 say "the unit's claim (docs/parallel.md)"
 python3 -I tools/test_device_lock.py
+python3 -I tools/test_jimos_usb.py
 
 say "generated tables are current"
 python3 -I tools/gen_tables.py --check

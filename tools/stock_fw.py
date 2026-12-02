@@ -15,17 +15,16 @@ Run with `python3 -I` (the input is an untrusted download).
 """
 from __future__ import annotations
 
-import hashlib
 import io
-import lzma
-import struct
 import sys
 import tarfile
-import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEST = ROOT / "local" / "stock" / "246"
+
+sys.path.insert(0, str(ROOT / "tools"))
+from mkpkg import container, sha256  # noqa: E402  (TE's container format is the one our packages use)
 
 # The only firmware release JimOS accepts, and the files it may unpack from it.
 # Hashes are of the official TE release R246 (2022-11-09).
@@ -36,23 +35,15 @@ MEMBERS_SHA256 = {
 }
 
 
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def fail(message: str) -> int:
     print(f"error: {message}", file=sys.stderr)
     return 1
 
 
 def unpack_release(blob: bytes) -> dict[str, bytes]:
-    """Container: little-endian CRC-32 of the rest, then LZMA-alone, then ustar."""
-    (crc,) = struct.unpack_from("<I", blob)
-    if zlib.crc32(blob[4:]) != crc:
-        raise ValueError("container CRC-32 mismatch")
-    tar_bytes = lzma.decompress(blob[4:], format=lzma.FORMAT_ALONE)
+    """The files this project uses from TE's package: a tar in the container mkpkg.py describes."""
     found: dict[str, bytes] = {}
-    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tar:
+    with tarfile.open(fileobj=io.BytesIO(container(blob)), mode="r:") as tar:
         for member in tar.getmembers():
             name = member.name.lstrip("./")
             if name in MEMBERS_SHA256 and member.isfile():

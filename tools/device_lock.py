@@ -114,12 +114,7 @@ def describe(claim: dict | None) -> str:
     note = f" ({claim['note']})" if claim.get("note") else ""
     return (f"the unit is held by {claim['holder']}{note}, for {left // 60} min {left % 60} s more"
             f" (since {time.strftime('%H:%M', time.localtime(claim['since']))}, last used by `{claim.get('used', '?')}`)"
-            + _image_line(claim))
-
-
-def _image_line(claim: dict | None) -> str:
-    image = (claim or {}).get("image")
-    return f"; running {image}" if image else ""
+            + (f"; running {claim['image']}" if claim.get("image") else ""))
 
 
 def acquire(use: str, minutes: float = DEFAULT_MINUTES, note: str | None = None, keep_longer: bool = True,

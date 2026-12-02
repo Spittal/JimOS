@@ -145,19 +145,33 @@ def option(args: list[str], name: str, default: str) -> str:
     return default
 
 
-def log(args: list[str]) -> int:
+def positional(args: list[str], dashes: str = "-") -> list[str]:
+    """The arguments that are neither options nor the values of --target and --port."""
+    values = (option(args, "--target", ""), option(args, "--port", ""))
+    return [a for a in args if not a.startswith(dashes) and a not in values]
+
+
+def connect(verb: str, args: list[str], hint: str = ""):
+    """A running jimos-os image's vendor requests, on the unit (over USB: tools/op1_usb.py's Device, which takes or
+    renews the unit's claim before it opens anything) or in op1emu (its USB/IP port), as two functions:
+    read(request, at): up to 64 bytes from the image, `at` going in the request's value and index;
+    send(request, value, index, data): a developer command (SAFETY.md S5). The unit's raises OSError when refused;
+    op1emu's returns the transfer's status, 0 when accepted."""
     target = option(args, "--target", "device")
-    once, as_json = "--once" in args, "--json" in args
-    until = time.monotonic() + float(option(args, "--for", "0")) if "--for" in args else None
     if target == "device":
-        dev = tool("op1_usb").Device("jimos log")
-        read = lambda pos: dev.vendor_in(LOG_REQUEST, 64, pos & 0xFFFF, pos >> 16)  # noqa: E731
-    elif target == "emu":
+        dev = tool("op1_usb").Device(f"jimos {verb}")
+        return (lambda request, at: dev.vendor_in(request, 64, at & 0xFFFF, at >> 16)), dev.vendor_out
+    if target == "emu":
         usbip = tool("usbip_read")
         dev = usbip.Device(usbip.attach(int(option(args, "--port", "3240")), 30.0))
-        read = lambda pos: dev.control_in(0xC0, LOG_REQUEST, pos & 0xFFFF, pos >> 16, 64)  # noqa: E731
-    else:
-        sys.exit("jimos: log --target device|emu (in the simulator the log is jimos-sim's stderr)")
+        return (lambda request, at: dev.control_in(0xC0, request, at & 0xFFFF, at >> 16, 64)), dev.control_out
+    sys.exit(f"jimos: {verb} --target device|emu{hint}")
+
+
+def log(args: list[str]) -> int:
+    once, as_json = "--once" in args, "--json" in args
+    until = time.monotonic() + float(option(args, "--for", "0")) if "--for" in args else None
+    read, _ = connect("log", args, " (in the simulator the log is jimos-sim's stderr)")
 
     def emit(line: str) -> None:
         if not as_json:
@@ -173,7 +187,7 @@ def log(args: list[str]) -> int:
     pos, partial = 0, ""
     try:
         while True:
-            reply = read(pos)
+            reply = read(LOG_REQUEST, pos)
             if len(reply) < 4:
                 sys.exit(f"jimos: short log reply {reply.hex()} (is the image jimos-os, E37 or later?)")
             start = int.from_bytes(reply[:4], "little")
@@ -213,20 +227,12 @@ def write_png(path: Path, width: int, height: int, rgb: bytes) -> None:
                      + chunk(b"IEND", b""))
 
 
-def screenshot_target(out: str, target: str, port: int) -> int:
+def screenshot_target(out: str, args: list[str]) -> int:
     """The screen of a running jimos-os image (device or op1emu), column by column, as a PNG."""
-    if target == "device":
-        dev = tool("op1_usb").Device("jimos screenshot")
-        read = lambda at: dev.vendor_in(SCREEN_REQUEST, 64, at & 0xFFFF, at >> 16)  # noqa: E731
-    elif target == "emu":
-        usbip = tool("usbip_read")
-        dev = usbip.Device(usbip.attach(port, 30.0))
-        read = lambda at: dev.control_in(0xC0, SCREEN_REQUEST, at & 0xFFFF, at >> 16, 64)  # noqa: E731
-    else:
-        sys.exit("jimos: screenshot --target device|emu")
+    read, _ = connect("screenshot", args)
     started = time.monotonic()
     try:
-        size = read(SCREEN_SIZE)
+        size = read(SCREEN_REQUEST, SCREEN_SIZE)
     except OSError as e:
         sys.exit(f"jimos: screenshot: {e} (is the image jimos-os, E64 or later?)")
     if len(size) != 4:
@@ -234,7 +240,7 @@ def screenshot_target(out: str, target: str, port: int) -> int:
     width, height = int.from_bytes(size[:2], "little"), int.from_bytes(size[2:], "little")
     total, data = width * height * 2, bytearray()
     while len(data) < total:
-        part = read(len(data))
+        part = read(SCREEN_REQUEST, len(data))
         if not part:
             sys.exit(f"jimos: screenshot: empty reply at {len(data)}")
         data += part
@@ -264,20 +270,11 @@ BFIN_BIN = ROOT / ".cache/toolchain/bfin/bin"
 
 def crash(args: list[str]) -> int:
     """The crash record of a running jimos-os image, decoded, with addresses resolved against the ELF."""
-    target, port = option(args, "--target", "device"), int(option(args, "--port", "3240"))
-    if target == "device":
-        dev = tool("op1_usb").Device("jimos crash")
-        read = lambda at: dev.vendor_in(CRASH_REQUEST, 64, at, 0)  # noqa: E731
-    elif target == "emu":
-        usbip = tool("usbip_read")
-        dev = usbip.Device(usbip.attach(port, 30.0))
-        read = lambda at: dev.control_in(0xC0, CRASH_REQUEST, at, 0, 64)  # noqa: E731
-    else:
-        sys.exit("jimos: crash --target device|emu")
+    read, _ = connect("crash", args)
     data = bytearray()
     try:
         while len(data) < CRASH_SIZE:
-            part = read(len(data))
+            part = read(CRASH_REQUEST, len(data))
             if not part:
                 break
             data += part
@@ -354,7 +351,7 @@ CHUNK = 56  # bytes a request: op1emu's EP0 FIFO holds 64 with the 8-byte setup 
 
 
 def run(args: list[str]) -> int:
-    paths = [a for a in args if not a.startswith("-") and a not in (option(args, "--target", ""), option(args, "--port", ""))]
+    paths = positional(args)
     if len(paths) != 1:
         sys.exit("jimos: run IMAGE.ldr [--target device|emu] [--diagnostic-inputs]")
     target = option(args, "--target", "device")
@@ -382,18 +379,13 @@ def run(args: list[str]) -> int:
             mkpkg.gate_record(blob, image)
         except mkpkg.Refused as error:
             sys.exit(f"jimos: REFUSED, the gate did not pass ({done.returncode}): {error}")
-    if target == "device":
-        dev = tool("op1_usb").Device("jimos run")
-        send = dev.vendor_out
-    elif target == "emu":
-        usbip = tool("usbip_read")
-        dev = usbip.Device(usbip.attach(int(option(args, "--port", "3240")), 30.0))
-        def send(request, value, index, data):  # noqa: E306
-            status = dev.control_out(request, value, index, data)
-            if status != 0:
-                raise OSError(f"request {request}: status {status}")
-    else:
-        sys.exit("jimos: run --target device|emu")
+    _, request_out = connect("run", args)
+
+    def send(request: int, value: int, index: int, data: bytes) -> None:
+        status = request_out(request, value, index, data)
+        if status:
+            raise OSError(f"request {request}: status {status}")
+
     started = time.monotonic()
     for offset in range(0, len(image), CHUNK):
         send(CHUNK_REQUEST, offset & 0xFFFF, offset >> 16, image[offset:offset + CHUNK])
@@ -414,18 +406,10 @@ INPUT_REQUEST = 6  # E61: value 0 down, 1 up, 2 turn; index the turn's detents; 
 
 
 def do(args: list[str]) -> int:
-    rest = [a for a in args if not a.startswith("--") and a not in (option(args, "--target", ""), option(args, "--port", ""))]
+    rest = positional(args, "--")
     if len(rest) != 1:
         sys.exit('jimos: do "down c4; wait 300; up c4; tap e4; turn enc1 5" [--target device|emu]')
-    target = option(args, "--target", "device")
-    if target == "device":
-        send = tool("op1_usb").Device("jimos do").vendor_out
-    elif target == "emu":
-        usbip = tool("usbip_read")
-        dev = usbip.Device(usbip.attach(int(option(args, "--port", "3240")), 30.0))
-        send = lambda request, value, index, data: dev.control_out(request, value, index, data)  # noqa: E731
-    else:
-        sys.exit("jimos: do --target device|emu")
+    _, send = connect("do", args)
 
     def event(action: int, name: str, detents: int = 0) -> None:
         try:
@@ -458,25 +442,19 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0 if len(argv) >= 2 else 2
     verb, args = argv[1], argv[2:]
-    if verb not in ("sim", "ui", "screenshot", "test", "log", "run", "do", "crash", "device"):
+    image_verbs = {"log": log, "run": run, "do": do, "crash": crash}
+    if verb not in ("sim", "ui", "screenshot", "test", "device", *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
     if verb == "device":
         return tool("device_lock").main(["jimos device"] + args)
-    if verb == "log":
-        return log(args)
-    if verb == "run":
-        return run(args)
-    if verb == "do":
-        return do(args)
-    if verb == "crash":
-        return crash(args)
+    if verb in image_verbs:
+        return image_verbs[verb](args)
     if verb == "screenshot" and "--target" in args and option(args, "--target", "sim") != "sim":
-        paths = [a for a in args if not a.startswith("-") and a not in (option(args, "--target", ""),
-                                                                         option(args, "--port", ""))]
+        paths = positional(args)
         if len(paths) != 1:
             sys.exit("jimos: screenshot OUT.png --target device|emu [--port N]")
-        return screenshot_target(paths[0], option(args, "--target", "device"), int(option(args, "--port", "3240")))
+        return screenshot_target(paths[0], args)
     build()
     if verb == "sim":
         return subprocess.run([str(SIM)] + args).returncode

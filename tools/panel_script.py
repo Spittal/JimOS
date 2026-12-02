@@ -53,20 +53,18 @@ import os
 import sys
 from dataclasses import dataclass
 
-PORTFIO, PORTFIO_DIR, PORTFIO_INEN = 0xFFC00700, 0xFFC00730, 0xFFC00740
+PORTFIO = 0xFFC00700
 PORTGIO_CLEAR, PORTGIO_SET, PORTGIO_DIR = 0xFFC01504, 0xFFC01508, 0xFFC01530
 PORTF_FER, PORTG_FER, PORTF_MUX, PORTG_MUX = 0xFFC03200, 0xFFC03204, 0xFFC03210, 0xFFC03214
 PORTHIO_CLEAR, PORTHIO_DIR = 0xFFC01704, 0xFFC01730
 PORTH_FER, PORTH_MUX = 0xFFC03208, 0xFFC03218
 # The multiplexers: no start-up sets them, so where TE-BOOT leaves them is where the image must (E28). (The pin
 # function registers differ by start-up: INIT sets PORTH_FER, a host-loaded TE-BOOT does not.)
-PIN_MUXES = (PORTF_MUX, 0xFFC03214, PORTH_MUX)
+PIN_MUXES = (PORTF_MUX, PORTG_MUX, PORTH_MUX)
 PORTH_FROM = 1_000_000  # port H writes before this are TE-BOOT's start-up (INIT's, on the real boot path)
-RS, RD, CS, WR = 0x0004, 0x0010, 0x0020, 0x0800
-BUS_PINS = RS | RD | CS | WR
+RS, CS, WR = 0x0004, 0x0020, 0x0800
 CYCLES_PER_MS = 400_000
 PAUSE_MIN = 100_000  # a gap this long (0.25 ms) between transactions is one of TE-BOOT's pauses
-# I2C writes that belong to the panel's power-up (docs/hardware/display.md): (device, register).
 
 
 @dataclass
@@ -160,7 +158,6 @@ SPI_TDBR = 0xFFC0050C
 
 def mmr_path(pins: str) -> str | None:
     """The register trace beside a pin trace (op1emu patch 0010), if there is one."""
-    import os
     path = os.path.join(os.path.dirname(pins), "mmr.trace")
     return path if os.path.exists(path) else None
 
@@ -184,15 +181,16 @@ def ppi_switch(rows) -> int | None:
 
 def timeline(pins: str, twi: str | None) -> list[tuple[int, int, str]]:
     """(start cycle, end cycle, step) for each bus transaction and panel I2C write, in time order."""
-    txns, _ = transactions(load(pins))
+    rows = load(pins)
+    txns, _ = transactions(rows)
     events = [(x.start, x.end, " ".join(("W" if rs else "C") + f"{w:04X}" for rs, w in x.writes) + f" R{x.reads}")
               for x in txns]
     if twi:
         events += [(t, t, f"TWI {d:02X} {r:02X} {v:02X}") for t, d, r, v in load_twi(twi)]
-    events += [(t, t, f"PH LOW {v:04X}") for t, op, a, v in load(pins)
+    events += [(t, t, f"PH LOW {v:04X}") for t, op, a, v in rows
                if op == "W" and a == PORTHIO_CLEAR and v & 0x0200]  # PH9 low (TE-BOOT's start-up never clears it)
     events += [(t, t, "SPI " + " ".join(f"{b:02X}" for b in packet)) for t, packet in load_spi(mmr_path(pins))]
-    events += [(t, t, f"PH PINS {v:04X} {fer:04X}") for t, fer, v in porth_pins(load(pins))]
+    events += [(t, t, f"PH PINS {v:04X} {fer:04X}") for t, fer, v in porth_pins(rows)]
     return sorted(events)
 
 
@@ -277,7 +275,7 @@ def uncovered(changes: set[tuple[int, int, int]], ref: set[tuple[int, int, int]]
 # The one pin setting that is not TE-BOOT's (SAFETY.md S8, the owner's approval, 2026-11-30, E43): on the Samsung
 # path, the stock firmware's port G functions as read on the test unit (E23), which hand SPORT0's pins to the codec.
 # Accepted only on the Samsung path, only as these exact stores, and only as these final values.
-STOCK_AUDIO_PINS = {0xFFC03214: 0x0550, 0xFFC03204: 0x8FFC}  # PORTG_MUX, PORTG_FER
+STOCK_AUDIO_PINS = {PORTG_MUX: 0x0550, PORTG_FER: 0x8FFC}
 # And PG1 driven high, as the stock firmware's power code does at every start on the same unit (SAFETY.md S8, the
 # owner's approval, 2026-12-01, E52): on the Samsung path only, exactly PORTGIO_DIR's bit 1 set (the clear and set
 # registers are not pin settings and are not compared).
@@ -293,7 +291,8 @@ DIAG_INPUT_ENABLES = (0xFFC00740, 0xFFC01540, 0xFFC01740)  # PORTFIO_INEN, PORTG
 def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     (ref, ref_frames), (got, got_frames) = setup_and_frames(ref_pins, ref_twi), setup_and_frames(pins, twi)
     problems = []
-    if any(e[2].startswith("SPI ") for e in got):
+    samsung = any(e[2].startswith("SPI ") for e in got)
+    if samsung:
         enables = [n for n, e in enumerate(got) if e[2] == STOCK_PM_ENABLES]
         if len(enables) > 1:
             problems.append(f"{STOCK_PM_ENABLES} {len(enables)} times; the stock firmware's enables are accepted once")
@@ -330,7 +329,6 @@ def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     if allowed and not got_frames:
         problems.append("no per-frame command after the switch to the PPI; TE-BOOT sent one each frame")
     whole = got + got_frames
-    samsung = any(e[2].startswith("SPI ") for e in got)
     allowed_pins = pin_writes(ref_pins)
     if samsung:
         allowed_pins |= {(a, 0xFFFF, v) for a, v in STOCK_AUDIO_PINS.items()} | {STOCK_AUDIO_POWER}

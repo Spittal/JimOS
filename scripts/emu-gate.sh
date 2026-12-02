@@ -23,9 +23,10 @@
 #    included; the image from block 4 byte for byte; the rest of blocks 4-131
 #    erased.
 # 5. ADI's boot ROM boots that NAND as a unit would with COM not held (E6), once
-#    per panel variant (patch 0006), traced: the panel traffic must equal
-#    TE-BOOT's for variant A, frames included, and stop on TE-BOOT's common
-#    prefix with no frame for the default panel, B and C2 (scripts/emu-panel-lib.sh).
+#    per panel (patch 0006's variants, and the Samsung panel, 0012), traced: the
+#    panel traffic must equal TE-BOOT's for variant A and the Samsung panel,
+#    frames included, and stop on TE-BOOT's common prefix with no frame for the
+#    default panel, B and C2 (scripts/emu-panel-lib.sh).
 # 6. Only if all pass: tools/emu_gate.py record writes build/gate/<package sha256>.json,
 #    which tools/mkpkg.py release requires.
 #
@@ -33,11 +34,9 @@
 # Runs in local/emu-runs/gate-<timestamp>/.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-EMU="$ROOT/.cache/op1emu/build/op1emu"
-TEBOOT="$ROOT/local/stock/246/te-boot.ldr"
+source "$(dirname "${BASH_SOURCE[0]}")/emu-lib.sh"
+source "$ROOT/scripts/emu-panel-lib.sh"
 VDK="$ROOT/local/stock/246/OP1_vdk.ldr"
-MKYAFFS2="$ROOT/.cache/yaffs2utils/mkyaffs2"
 REF="$ROOT/local/emu-runs/pins-teboot"
 CONFIRMED=""
 # How long each boot is watched (emulated ms): a run that must send nothing to the panel, this long;
@@ -55,30 +54,18 @@ if [[ "${1:-}" == "--confirmed" ]]; then CONFIRMED="$2"; shift 2; fi
   echo "usage: scripts/emu-gate.sh [--diagnostic-inputs] [--confirmed A|S] <package.op1>" >&2; exit 2; }
 PKG="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 
-[[ -x "$EMU" ]] || { echo "emulator missing: run scripts/bootstrap-emulator.sh" >&2; exit 1; }
-[[ -x "$MKYAFFS2" ]] || { echo "mkyaffs2 missing: see docs/experiments/README.md, E6" >&2; exit 1; }
-python3 -I "$ROOT/tools/stock_fw.py" verify >/dev/null || {
-  echo "stock firmware missing or changed: run tools/stock_fw.py extract" >&2; exit 1; }
+emu_need mkyaffs2
 python3 -I "$ROOT/tools/mkpkg.py" check "$PKG"
-source "$ROOT/scripts/emu-panel-lib.sh"
 
 RUN="$ROOT/local/emu-runs/gate-$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$RUN/install/gui" "$RUN/install/fs-root"
-ln -s "$ROOT/.cache/op1emu/gui/ui.json" "$RUN/install/gui/ui.json"
+emu_dir "$RUN/install"
+mkdir "$RUN/install/fs-root"
 echo placeholder > "$RUN/install/fs-root/keep.txt"
 checks=()
 fail() { echo "GATE FAILED: $1"; echo "run: ${RUN#"$ROOT"/}"; exit 1; }
 
 # 2. The NAND as a unit's.
-python3 -I - "$ROOT/.cache/op1emu/tools" "$RUN/install" "$MKYAFFS2" <<'EOF' >/dev/null
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-import provision_nand as p
-run = Path(sys.argv[2])
-p.build_yaffs(run / "fs-root", run / "fs.yaffs2", sys.argv[3])
-p.provision(run / "fs.yaffs2", run / "nand.img")
-EOF
+emu_nand "$RUN/install" nand.img >/dev/null
 python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/install/nand.img" "$TEBOOT" 0 >/dev/null
 python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/install/nand.img" "$VDK" 4 >/dev/null
 cp "$RUN/install/nand.img" "$RUN/nand-before.img"
@@ -97,7 +84,8 @@ checks+=(install=ok)
 python3 -I "$ROOT/tools/emu_gate.py" nand "$RUN/nand-before.img" "$RUN/nand-after.img" "$PKG" || fail "NAND"
 checks+=(nand=ok)
 
-# 5. The boot ROM boots it, once per panel variant (for a confirmed-A image: A, A unread, B).
+# 5. The boot ROM boots it, once per panel (for a confirmed-A image: A, A unread, B; for a confirmed-S image:
+# the Samsung panel, then the default panel and A, where it must send nothing).
 runs=("" a b c2 samsung)
 [[ "$CONFIRMED" == A ]] && runs=(a a-unread b)
 [[ "$CONFIRMED" == S ]] && runs=(samsung none-default none-a)
@@ -108,8 +96,7 @@ for run in "${runs[@]}"; do
   [[ "$variant" == default ]] && variant=""
   name="${run:-default}" dir="$RUN/boot-${run:-default}"
   panel_reference "$REF${variant:+-$variant}" "$variant"
-  mkdir -p "$dir/gui"
-  ln -s "$ROOT/.cache/op1emu/gui/ui.json" "$dir/gui/ui.json"
+  emu_dir "$dir"
   if [[ -z "$expect" && ( "$variant" == a || "$variant" == samsung ) ]]; then
     printf 'wait-frames 1 %s\nwait 1000\nscreenshot screen.ppm\nwait %s\nquit\n' "$FRAME_MS" "$TAIL_MS" > "$dir/script.txt"
   else

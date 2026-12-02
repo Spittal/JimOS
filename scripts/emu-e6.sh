@@ -26,38 +26,20 @@
 # .cache/yaffs2utils/mkyaffs2 (docs/experiments, E6, for how it was built).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-EMU="$ROOT/.cache/op1emu/build/op1emu"
-TEBOOT="$ROOT/local/stock/246/te-boot.ldr"
-MKYAFFS2="$ROOT/.cache/yaffs2utils/mkyaffs2"
+source "$(dirname "${BASH_SOURCE[0]}")/emu-lib.sh"
 BOOT_ROM=0
 if [[ "${1:-}" == "--boot-rom" ]]; then BOOT_ROM=1; shift; fi
 IMAGE="$(cd "$(dirname "${1:-$ROOT/build/bfin-sim/platform/op1/jimos-emu-hello.ldr}")" && pwd)/$(basename "${1:-jimos-emu-hello.ldr}")"
 
-[[ -x "$EMU" ]] || { echo "emulator missing: run scripts/bootstrap-emulator.sh" >&2; exit 1; }
-[[ -x "$MKYAFFS2" ]] || { echo "mkyaffs2 missing: see docs/experiments/README.md, E6" >&2; exit 1; }
+emu_need mkyaffs2
 [[ -f "$IMAGE" ]] || { echo "no image: $IMAGE" >&2; exit 1; }
-python3 -I "$ROOT/tools/stock_fw.py" verify >/dev/null || {
-  echo "stock firmware missing or changed: run tools/stock_fw.py extract" >&2; exit 1; }
 python3 -I "$ROOT/tools/mkldr.py" check "$IMAGE" >/dev/null || { echo "malformed LDR: $IMAGE" >&2; exit 1; }
 
 RUN="$ROOT/local/emu-runs/e6-$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$RUN/gui" "$RUN/fs-root"
-ln -s "$ROOT/.cache/op1emu/gui/ui.json" "$RUN/gui/ui.json"
+emu_dir "$RUN"
+mkdir "$RUN/fs-root"
 cp "$IMAGE" "$RUN/fs-root/OP1_vdk.ldr"
-
-# YAFFS2 with the image at its root, laid out as op1emu's provisioning tool does
-# (its build and conversion functions; its own entry point nests files under content/).
-python3 -I - "$ROOT/.cache/op1emu/tools" "$RUN" "$MKYAFFS2" <<'EOF'
-import sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-import provision_nand as p
-run = Path(sys.argv[2])
-p.build_yaffs(run / "fs-root", run / "fs.yaffs2", sys.argv[3])
-pages = p.provision(run / "fs.yaffs2", run / "e6.nand")
-print(f"nand: {pages} YAFFS2 pages at block 132")
-EOF
+emu_nand "$RUN" e6.nand  # YAFFS2 with the image at its root
 TEBOOT_ARG=("$TEBOOT")
 FAKE_KEY=0
 if (( BOOT_ROM )); then
