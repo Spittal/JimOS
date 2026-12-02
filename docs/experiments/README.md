@@ -4683,3 +4683,5 @@ Added, from those tools:
 Tested in `test_device_lock.py` and on the unit: a run recorded `jimos-os.ldr
 from jimos at 623e35e with changes`. The Windows path is untested, as there
 is no Windows machine here.
+
+## E94: The drive, the first effect module (in progress, drive lane)
