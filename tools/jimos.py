@@ -20,6 +20,7 @@ usage:
                                            packaged and gated in op1emu (refused without a passing
                                            gate record for its exact bytes), then sent over USB and started.
                                            Nothing is installed: the next power-on runs the installed image.
+                                           --diagnostic-inputs: gate it as the pin watch (SAFETY.md S8, E73)
   jimos log [--target device|emu] [--once | --for SECONDS] [--json] [--port N]
                                            a running JimOS image's log (jimos-os, E37): new lines as they
                                            come until Ctrl-C; --once: what is there now, then exit; --for N:
@@ -345,7 +346,7 @@ CHUNK = 56  # bytes a request: op1emu's EP0 FIFO holds 64 with the 8-byte setup 
 def run(args: list[str]) -> int:
     paths = [a for a in args if not a.startswith("-") and a not in (option(args, "--target", ""), option(args, "--port", ""))]
     if len(paths) != 1:
-        sys.exit("jimos: run IMAGE.ldr [--target device|emu]")
+        sys.exit("jimos: run IMAGE.ldr [--target device|emu] [--diagnostic-inputs]")
     target = option(args, "--target", "device")
     # Build first and check the safety rules: an image left over from an earlier build is never sent by mistake (E59:
     # a failed build behind a pipe sent the previous image twice).
@@ -363,7 +364,8 @@ def run(args: list[str]) -> int:
         print("jimos: gate record found for these exact bytes")
     except mkpkg.Refused:
         print("jimos: no gate record for these bytes: running the emulator gate (SAFETY.md S5)...", flush=True)
-        done = subprocess.run(["scripts/emu-gate.sh", str(package.relative_to(ROOT))], cwd=ROOT)
+        gate = ["scripts/emu-gate.sh"] + (["--diagnostic-inputs"] if "--diagnostic-inputs" in args else [])
+        done = subprocess.run(gate + [str(package.relative_to(ROOT))], cwd=ROOT)
         try:
             mkpkg.gate_record(blob, image)
         except mkpkg.Refused as error:

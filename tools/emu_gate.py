@@ -89,6 +89,7 @@ def record(package: str, run: str, checks: list[str]) -> int:
         "result": "pass",
         "confirmed_variant": next((c.split("=")[0][len("confirmed-"):] for c in checks
                                    if c.startswith("confirmed-")), None),
+        "diagnostic": any(c.startswith("diagnostic-") for c in checks),  # SAFETY.md S8, E73: never released
         "package": Path(package).name,
         "package_sha256": mkpkg.sha256(blob),
         "image_sha256": mkpkg.sha256(image),

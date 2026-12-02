@@ -49,6 +49,7 @@ Reads a local trace; writes only to stdout. Standard library only.
 """
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass
 
@@ -284,6 +285,9 @@ STOCK_AUDIO_POWER = (PORTGIO_DIR, 0x0002, 0x0002)
 # And the power manager's register 1 = 0xFE, the stock firmware's regulator enables (SAFETY.md S4 and S8, the
 # owner's approval, 2026-12-01, E54): on the Samsung path only, at most once, after the panel's set-up.
 STOCK_PM_ENABLES = "TWI 09 01 FE"
+# And, only in a gate run with --diagnostic-inputs (JIM_GATE_DIAG_INPUTS=1): stores to the three ports' input
+# enables, for the pin watch diagnostic (SAFETY.md S8, the owner's approval, 2026-12-01, E73). Never released.
+DIAG_INPUT_ENABLES = (0xFFC00740, 0xFFC01540, 0xFFC01740)  # PORTFIO_INEN, PORTGIO_INEN, PORTHIO_INEN
 
 
 def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
@@ -331,6 +335,11 @@ def compare(ref_pins: str, ref_twi: str, pins: str, twi: str) -> int:
     if samsung:
         allowed_pins |= {(a, 0xFFFF, v) for a, v in STOCK_AUDIO_PINS.items()} | {STOCK_AUDIO_POWER}
     extra = uncovered(pin_writes(pins, whole[0][0], whole[-1][1]) if whole else set(), allowed_pins)
+    if os.environ.get("JIM_GATE_DIAG_INPUTS") == "1":
+        diag = [x for x in extra if x[0] in DIAG_INPUT_ENABLES]
+        if diag:
+            print(f"input enables stored {len(diag)} ways: the pin watch diagnostic (SAFETY.md S8, E73; never released)")
+        extra = [x for x in extra if x[0] not in DIAG_INPUT_ENABLES]
     for a, m, v in extra:
         problems.append(f"pin register 0x{a:08X}: bits 0x{m:04X} set to 0x{v:04X}, a change TE-BOOT never made")
     # Where the multiplexers end up: as TE-BOOT leaves them (E28).

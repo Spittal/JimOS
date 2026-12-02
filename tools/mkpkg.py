@@ -171,6 +171,8 @@ def gate_record(blob: bytes, image: bytes) -> dict:
 def release(path: str) -> int:
     blob, image = check(path)
     record = gate_record(blob, image)
+    if record.get("diagnostic") or any(c.startswith("diagnostic-") for c in record.get("checks", [])):
+        raise Refused("gated as a diagnostic (SAFETY.md S8, E73): run from RAM only, never released")
     RELEASE.mkdir(parents=True, exist_ok=True)
     out = RELEASE / Path(path).name
     shutil.copyfile(path, out)

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # The emulator gate (SAFETY.md S2, S5): may this exact package go to hardware?
 #
-#   scripts/emu-gate.sh [--confirmed A] <package.op1>      (made by tools/mkpkg.py build)
+#   scripts/emu-gate.sh [--diagnostic-inputs] [--confirmed A] <package.op1>      (made by tools/mkpkg.py build)
 #
+# --diagnostic-inputs: the pin watch diagnostic (SAFETY.md S8, E73) may store to the ports' input enables; the
+# record says so, and tools/mkpkg.py release refuses it (run from RAM only).
 # --confirmed S: built for an owner-confirmed Samsung-panel unit: checked on the
 # Samsung panel (the codec answering as a BF524C's), and on the default panel and
 # variant A, where the codec answers 0: it must send nothing to the panel.
@@ -45,9 +47,12 @@ RUN_MS="${JIM_GATE_RUN_MS:-6000}"
 [[ "$RUN_MS" =~ ^[0-9]+$ && "$RUN_MS" -ge 6000 ]] || { echo "JIM_GATE_RUN_MS: at least 6000" >&2; exit 2; }
 TAIL_MS=$(( RUN_MS > 6000 ? RUN_MS : 1000 ))
 FRAME_MS=$(( RUN_MS > 60000 ? RUN_MS : 60000 ))
+DIAG_INPUTS=0
+if [[ "${1:-}" == "--diagnostic-inputs" ]]; then DIAG_INPUTS=1; shift; fi  # SAFETY.md S8, E73: never released
+export JIM_GATE_DIAG_INPUTS=$DIAG_INPUTS
 if [[ "${1:-}" == "--confirmed" ]]; then CONFIRMED="$2"; shift 2; fi
 [[ $# -eq 1 && ( -z "$CONFIRMED" || "$CONFIRMED" == A || "$CONFIRMED" == S ) ]] || {
-  echo "usage: scripts/emu-gate.sh [--confirmed A|S] <package.op1>" >&2; exit 2; }
+  echo "usage: scripts/emu-gate.sh [--diagnostic-inputs] [--confirmed A|S] <package.op1>" >&2; exit 2; }
 PKG="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 
 [[ -x "$EMU" ]] || { echo "emulator missing: run scripts/bootstrap-emulator.sh" >&2; exit 1; }
@@ -130,6 +135,7 @@ for run in "${runs[@]}"; do
 done
 
 [[ -n "$CONFIRMED" ]] && checks+=("confirmed-$CONFIRMED=ok")
+[[ "$DIAG_INPUTS" == 1 ]] && checks+=("diagnostic-inputs=ok")
 
 # 6. The record.
 python3 -I "$ROOT/tools/emu_gate.py" record "$PKG" "$RUN" "${checks[@]}"
