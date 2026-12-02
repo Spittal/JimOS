@@ -4870,3 +4870,5 @@ the saturating SVF updates and the correction. Code: 5.0 KB (-O3).
   `late 0`.
 
 ## E97: Analog-matched EQ, a shared FFT, the EQ's analyser and ABI 3 (in progress, drive lane)
+
+## E98: The drum, a drum-synth module, and the drum slot (in progress, drum lane)
