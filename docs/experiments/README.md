@@ -4009,3 +4009,7 @@ again. PH9 needs nothing: it is already low.
 - 18.412 s: "power switch on: restarting";
 - boot 8, the installed SOUND5: SWRST 0xC000 (the watchdog, as expected) and
   no crash report. The restart marked `alive` clean.
+
+**Release.** `SOUND6.OP1` (package sha256 14c4ccbe…) is SOUND5 plus E73–E76:
+standby at switch-off, with the panel's supply off, and a restart at
+switch-on. The full checks passed (`check.sh --device`), and it is gated.
