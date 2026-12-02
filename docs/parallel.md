@@ -6,6 +6,10 @@ sequenced so they don't conflict, on the unit or in the code.
 Read this before starting work as one of several agents. AGENTS.md and SAFETY.md still apply in full; this adds
 the rules for sharing.
 
+**Working alone, none of this is visible.** The first device command claims the unit for you, every later one
+renews the claim, and nothing is ever refused. If the claim can't be kept (say `~/.cache` isn't writable), the
+tools warn and go ahead.
+
 ## What is shared, and how each is protected
 
 | Shared | What goes wrong | Protection |
@@ -31,6 +35,7 @@ the unit's **claim** (`tools/device_lock.py`):
 ```sh
 jimos device status                                   # who holds the unit
 jimos device claim --for 60 --note "soak: 8 tracks"   # hold it longer, saying why (1-480 minutes)
+jimos device claim --wait 30                          # wait up to 30 minutes for it to be free, then claim it
 jimos device release                                  # give it back when done
 jimos device release --force                          # break another holder's claim: the owner only, after asking
 ```
@@ -41,6 +46,10 @@ anything. The main checkout is `jimos`: the platform lane's.
 
 **One holder, several processes.** One holder's processes share the claim: following the log in one process
 while sending input from another works.
+
+**What the unit is running.** `jimos run` records which image it sent, from which checkout and commit, and
+whether there were uncommitted changes. `jimos device status` shows it, even after the claim has ended. The next
+holder then knows what is on the unit, and that the last run came from a different branch.
 
 **Crashed agents.** A claim expires by itself, so a crashed or abandoned agent frees the unit within 15 minutes
 of its last use, or at the end of the time it claimed.
@@ -61,6 +70,26 @@ so all worktrees see the same one. Reads and writes are serialised with `flock`.
 When the unit's word is needed, finish with a short **device check**: the `jimos do` input to send, and the log
 lines and screen to expect, in the branch's experiment entry. The platform lane holds the unit and runs device
 checks in turn.
+
+## How this compares with shared hardware labs
+
+Teams that share boards between developers and CI usually put a lock in front of each board:
+- **labgrid** has `acquire`/`release` for a board (a "place"), reservations that wait for a free board, and
+  `--kick` to break a stale lock after asking its holder.
+- **LAVA** queues jobs per board type, and runs health checks between jobs so a broken board is taken out of
+  use.
+- **Jenkins** has the Lockable Resources plugin, around pipeline stages.
+
+The unit's claim is the same idea, scaled to one board on one desk. It differs from them in three ways, on
+purpose:
+- **It's taken implicitly.** In labgrid you acquire before every use. Here the first use claims the unit, so one
+  developer, or one agent, never has to think about it.
+- **It refuses at once by default.** Waiting is `--wait`. An agent refused the unit should go back to the
+  simulator rather than sit in a queue.
+- **There is no health check between holders.** Each `jimos run` sends a fresh image and starts it, and TE-BOOT
+  stays reachable whatever ran (SAFETY.md). The recorded image says what the last holder left.
+
+If JimOS ever has a lab of several units, or CI on hardware, labgrid is the tool to adopt.
 
 ## Worktrees
 

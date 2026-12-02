@@ -39,12 +39,15 @@ usage:
                                            with the ELF of the image that crashed (found by its identity in
                                            build/bfin-sim/platform/op1, or --elf)
 
-  jimos device [status | claim [--for MINUTES] [--note TEXT] | release [--force]]
+  jimos device [status | claim [--for MINUTES] [--note TEXT] [--wait MINUTES] | release [--force]]
                                            who holds the unit (docs/parallel.md, tools/device_lock.py). Every
                                            --target device command above takes the claim, or renews it, for
                                            15 minutes; it is refused while another holder ($JIMOS_AGENT, or
                                            the checkout's directory name) has it. claim: hold it longer, with
-                                           a note; release: give it back (--force: the owner breaks a claim)
+                                           a note (--wait: until the unit is free, at most MINUTES);
+                                           release: give it back (--force: the owner breaks a claim).
+                                           status also says what image was last run on the unit. Working
+                                           alone, you never need these: the claim is taken for you
 
 CMDS are simulator commands separated by ';', for example "press drum; turn enc1 5; down help".
 Each command builds what it needs first (cmake --build --preset host). Exit status: 0 ok, 1 a test or
@@ -395,6 +398,13 @@ def run(args: list[str]) -> int:
     for offset in range(0, len(image), CHUNK):
         send(CHUNK_REQUEST, offset & 0xFFFF, offset >> 16, image[offset:offset + CHUNK])
     send(RUN_REQUEST, RUN_VALUE, 0, len(image).to_bytes(4, "little") + zlib.crc32(image).to_bytes(4, "little"))
+    if target == "device":  # what the unit runs now, for the next holder (docs/parallel.md)
+        head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()
+        tool("device_lock").guard("jimos run", image=f"{Path(paths[0]).name} from {ROOT.name} at {head or '?'}"
+                                  + (" with changes" if dirty else "") + time.strftime(", %H:%M"))
     print(f"jimos: sent {len(image)} bytes in {time.monotonic() - started:.1f} s and started it; "
           f"`jimos log --target {target}` once it reconnects")
     return 0

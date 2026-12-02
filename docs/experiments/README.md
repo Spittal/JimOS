@@ -4662,3 +4662,24 @@ and a RAM run, `jimos do` or `jimos log` from two agents would collide.
 worktree's `local` *symlink* would have been committable (TE material,
 SAFETY.md S6). Patterns without the slash now cover the links, and
 `worktree.sh` checks git ignores them.
+
+**Follow-up (2026-12-02): invisible when working alone, compared with labs.**
+The owner asked whether this is how shared-device work is usually done, and
+that a single developer shouldn't notice it. labgrid, LAVA and Jenkins'
+Lockable Resources put a lock or queue in front of each board, as here
+(docs/parallel.md has the comparison).
+
+Fixes, so it stays out of a lone developer's way:
+- **Windows:** `fcntl` doesn't exist there, so every device command would
+  have failed. It now locks with `msvcrt`.
+- **An unwritable lock directory** now warns and goes ahead.
+
+Added, from those tools:
+- **Waiting:** `jimos device claim --wait MINUTES`.
+- **What the unit runs:** recorded by `jimos run` (image, checkout, commit,
+  whether there were uncommitted changes, time). `jimos device status` shows
+  it, even after the claim ends.
+
+Tested in `test_device_lock.py` and on the unit: a run recorded `jimos-os.ldr
+from jimos at 623e35e with changes`. The Windows path is untested, as there
+is no Windows machine here.

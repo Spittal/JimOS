@@ -71,6 +71,28 @@ with tempfile.TemporaryDirectory() as d:
     check(not refused(lock.acquire, "jimos log"), "an unreadable claim is free")
     check(lock.release().startswith("released"), "the holder releases it")
     check(lock.release() == "the unit was free", "releasing a free unit")
+    # What was last run stays known after the claim ends.
+    be("platform")
+    lock.acquire("jimos run", image="jimos-os.ldr from jimos at abc123")
+    check("running jimos-os.ldr" in lock.status(), "status says what the holder runs")
+    lock.release()
+    check("last run on it: jimos-os.ldr" in lock.status(), "and what was last run, once free")
+    # Waiting: refused at once with no wait; granted once the holder lets go.
+    lock.acquire("jimos do")
+    be("drums")
+    check(refused(lock.wait_for, "device claim", 15, None, 0), "no wait: refused at once")
+    be("platform")
+    lock.release()
+    be("drums")
+    check(lock.wait_for("device claim", 15, "next", 1)["holder"] == "drums", "free: claimed without waiting")
+    # A lock directory that can't be written: the tools go ahead, with a warning.
+    os.environ["JIMOS_LOCK_DIR"] = str(Path(d) / "file-not-dir")
+    (Path(d) / "file-not-dir").write_text("")
+    try:
+        lock.guard("jimos log")
+        check(True, "unguarded")
+    except SystemExit:
+        check(False, "an unwritable lock directory doesn't stop the tools")
 
 print(f"device lock: {failures} failures")
 sys.exit(1 if failures else 0)
