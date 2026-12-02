@@ -51,7 +51,7 @@
 enum { STOPPED, PLAYING, RECORDING, ARMED };
 enum { P_SCRUB, P_LOOP_END, P_SPEED, P_LEVEL, P_SLIDE, P_LOOP_START, P_STEPS, P_OUT };
 enum { TRICK_NONE, TRICK_BREAK, TRICK_REVERSE, TRICK_CHOP };
-enum { WARN_NONE, WARN_FULL, WARN_TAKES, WARN_CLIP };
+enum { WARN_NONE, WARN_FULL, WARN_TAKES };
 
 typedef struct seg {
     uint32_t start, len; /* tape samples */
@@ -76,7 +76,7 @@ typedef struct tape_state {
     int16_t *pool;
     uint32_t pool_len, pool_used; /* samples */
     uint32_t pos, frac;           /* the true head: a whole sample and a Q16 fraction */
-    int32_t speed, steps_speed;   /* Q16: white, and shift + white's fixed steps; the last moved one plays */
+    int32_t speed;                /* Q16: white, or shift + white's fixed steps, the last moved */
     int32_t push;                 /* Q16, the blue encoder's push, decaying */
     q15 rec_level, out_level;
     uint8_t transport, track, reverse, rec_down, stop_down, erase_armed, bounce, warn;
@@ -115,7 +115,6 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->pool = config->bulk;
     s->pool_len = config->bulk ? config->bulk_bytes / sizeof(int16_t) : 0u;
     s->speed = UNITY;
-    s->steps_speed = UNITY;
     s->rec_level = Q15_MAX; /* what is heard is what is recorded */
     s->out_level = Q15_MAX;
     s->next_take = 1;
@@ -1226,7 +1225,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_ui_note("tape.loop", s->loop_on ? "on" : s->loop_set ? "set" : "off", tx, ty + 20, 30, JIM_GLYPH_H);
     jim_ui_note("tape.bounce", s->bounce ? "on" : "off", tx, ty + 20, 30, JIM_GLYPH_H);
     jim_ui_note("tape.trick", tricks[s->trick][0] ? tricks[s->trick] : "none", tx, ty + 20, 30, JIM_GLYPH_H);
-    static const char *const warnings[] = { "", "tape full", "too many takes", "" };
+    static const char *const warnings[] = { "", "tape full", "too many takes" };
     const char *say = s->erase_armed ? "erase: which track? (t1-t4)" : warnings[s->warn];
     if (say[0]) {
         jim_text(c, tx, ty + 32, 1, say, JIM_RED);

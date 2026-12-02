@@ -70,7 +70,6 @@ typedef struct drum_state {
     int16_t kit[JIM_DRUMSYNTH_KEYS][CONTROLS];
     voice voices[VOICES];
     uint8_t current;        /* the key the encoders edit */
-    uint8_t last_voice;     /* the voice of the latest hit: drawn */
     uint32_t hits;          /* for the oldest voice, and noise seeds */
     uint32_t ages[VOICES];  /* hit order */
 } drum_state;
@@ -203,7 +202,6 @@ static void hit(drum_state *s, unsigned key, uint8_t velocity)
     }
     voice *n = &s->voices[pick];
     s->ages[pick] = ++s->hits;
-    s->last_voice = (uint8_t)pick;
     n->active = 1;
     n->choked = 0;
     n->key = (uint8_t)key;
