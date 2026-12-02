@@ -4251,3 +4251,14 @@ against E52's bus capture (`local/captures/bustap-20261201.txt`).
   09:28:14, prescaler on (the stock firmware's date: 2029-06-13)". The
   day-to-date arithmetic was checked on the host: day 0 → 2010-01-01, day
   6179 → 2026-12-02.
+
+**Release.** `SOUND7.OP1` (package sha256 864f2990…) is SOUND6 plus E77–E84:
+- the 64 KB log;
+- the frame clock;
+- the accelerometer;
+- sound in (the mic) and line in, selectable;
+- the RTC in the log;
+- the low-battery standby.
+
+The full checks passed (`check.sh --device`), and it is gated. Not installed
+yet.
