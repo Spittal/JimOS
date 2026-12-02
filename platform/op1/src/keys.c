@@ -20,6 +20,25 @@ static uint32_t failures;
 #define PANEL_EXPANDER 0x20u
 #define PANEL_NOISY 0xC0C0u
 static uint16_t encoder_used, panel_last;
+/* E73: the power switch is 0x20's A6 (and B6): 1 on, 0 off. A new position counts once three reads in a row (100 ms
+ * apart) agree: it bounces when switched on. */
+#define SWITCH_PIN 6u
+static int power_switch = -1, switch_seen = -1, switch_reads;
+
+static void switch_read(uint16_t panel)
+{
+    const int now = (int)((panel >> SWITCH_PIN) & 1u);
+    switch_reads = now == switch_seen ? switch_reads + 1 : 1;
+    switch_seen = now;
+    if (switch_reads >= 3 || power_switch < 0) {
+        power_switch = now;
+    }
+}
+
+int jim_keys_power_switch(void)
+{
+    return power_switch;
+}
 static int panel_ok;
 static unsigned unmapped_lines;
 
@@ -78,6 +97,9 @@ void jim_keys_init(void)
         encoder_used |= (uint16_t)(1u << jim_keys_interrupt_bit(x));
     }
     panel_ok = read_pair(PANEL_EXPANDER, &panel_last);
+    if (panel_ok) {
+        switch_read(panel_last);
+    }
     for (unsigned x = 0; x < JIM_KEYS_EXPANDERS; x++) {
         keys_last[x] = 0xFFFFu; /* nothing held, if the read fails */
         read_pair((uint8_t)(JIM_KEYS_EXPANDER_FIRST + x), &keys_last[x]);
@@ -152,6 +174,7 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
         if (panel_ok && read_pair(PANEL_EXPANDER, &panel)) {
             log_unmapped(PANEL_EXPANDER, panel_last, panel, (uint16_t)~PANEL_NOISY);
             panel_last = panel;
+            switch_read(panel);
         }
     }
     for (unsigned x = 0; x < JIM_KEYS_EXPANDERS; x++) {

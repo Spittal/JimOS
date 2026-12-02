@@ -37,6 +37,10 @@ void jim_os_tick(uint32_t now_ms);
 /* The platform found that the last run crashed (E69): a page with these lines (at most JIM_OS_CRASH_LINES, each
  * cut to JIM_UI_VALUE_MAX - 1 characters) until the next input, which only closes it. */
 #define JIM_OS_CRASH_LINES 4
+/* The power switch moved (E74): 0 off, 1 on. Off while something still powers the unit (USB: E73), the OS goes
+ * to standby: every held note released, the screen black, input ignored, no screensaver. On again, it carries on
+ * where it was. */
+void jim_os_power(int on, uint32_t now_ms);
 void jim_os_crash(const char *const *lines, int count);
 
 /*

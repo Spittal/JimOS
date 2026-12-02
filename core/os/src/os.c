@@ -45,6 +45,7 @@ static struct {
     uint32_t bounces;
     char crash[JIM_OS_CRASH_LINES][JIM_UI_VALUE_MAX]; /* the crash page's lines (E69) */
     int crash_lines;     /* 0: no crash page */
+    int standby;         /* the power switch is off (E74) */
     int dirty;           /* the whole scene changed */
     int partly;          /* only `changed` did (E68: the screensaver's logo) */
     jim_rect changed;
@@ -56,6 +57,11 @@ static struct {
 void jim_os_draw(const jim_canvas *c)
 {
     jim_ui_begin();
+    if (os.standby) {
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_ui_note("standby", "power switch off", 0, 0, 0, 0);
+        return;
+    }
     if (os.asleep) {
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_text(c, os.logo_x, os.logo_y, SAVER_SCALE, saver_logo,
@@ -181,6 +187,9 @@ static void play(jim_key key, int down)
 
 void jim_os_input(const jim_input *event, uint32_t now_ms)
 {
+    if (os.standby) {
+        return; /* the switch is off: nothing plays */
+    }
     os.last_input = now_ms;
     if (os.asleep) {
         os.asleep = 0; /* the first input only wakes the screen */
@@ -302,6 +311,9 @@ static void saver_start(uint32_t now_ms)
 
 void jim_os_tick(uint32_t now_ms)
 {
+    if (os.standby) {
+        os.last_input = now_ms; /* no screensaver: the screen is black already */
+    }
     if (!os.asleep && now_ms - os.last_input >= SLEEP_MS) {
         os.asleep = 1;
         os.help = 0;
@@ -330,6 +342,27 @@ void jim_os_tick(uint32_t now_ms)
         os.frames++;
         os.partly = 0;
     }
+}
+
+void jim_os_power(int on, uint32_t now_ms)
+{
+    if (on == !os.standby) {
+        return;
+    }
+    os.standby = !on;
+    if (os.standby) {
+        for (int k = 0; k < 24; k++) {
+            play((jim_key)(JIM_KEY_NOTE_0 + k), 0); /* every held note released */
+        }
+        os.help = 0;
+        os.shift = 0;
+        os.asleep = 0;
+        jim_hal_log(JIM_LOG_INFO, "os", "power switch off: standby");
+    } else {
+        jim_hal_log(JIM_LOG_INFO, "os", "power switch on");
+    }
+    os.last_input = now_ms;
+    os.dirty = 1;
 }
 
 void jim_os_crash(const char *const *lines, int count)

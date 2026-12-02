@@ -24,6 +24,7 @@
  *   expect audio active      the sound's peak over the last 100 ms is above -60 dBFS ("silent": below it)
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
  *   battery PERCENT [charging]  as if the platform read the battery so (E70); "battery none": no battery
+ *   switch off|on            the power switch (E74)
  *
  * Sound (E48): the core plays the sub engine, rendered on the virtual clock (44.1 frames a ms); --wav writes
  * the whole session as a 16-bit stereo WAV.
@@ -434,6 +435,11 @@ static void run_line(char *line)
         }
     } else if (!strcmp(command, "wait") && a) {
         advance(duration(a));
+    } else if (!strcmp(command, "switch") && a) {
+        if (strcmp(a, "off") && strcmp(a, "on")) {
+            bad_command("switch off|on, not '%s'", a);
+        }
+        jim_os_power(!strcmp(a, "on"), now_ms);
     } else if (!strcmp(command, "battery") && a) {
         char *state = strtok(NULL, " \t");
         if (state && strcmp(state, "charging")) {

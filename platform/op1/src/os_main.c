@@ -409,6 +409,12 @@ int main(void)
         }
 #endif
         jim_keys_poll(now_ms, jim_os_input);
+        static int switch_was = 1;
+        const int power_switch = jim_keys_power_switch();
+        if (power_switch >= 0 && power_switch != switch_was) { /* E74: off with USB in: standby */
+            switch_was = power_switch;
+            jim_os_power(power_switch, now_ms);
+        }
         if (codec_clocked) {
             jim_volume_poll(now_ms); /* the volume knob (E65) */
         }

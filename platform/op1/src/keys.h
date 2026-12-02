@@ -23,4 +23,7 @@ void jim_keys_init(void);
 /* Call every millisecond or so; sends each key and encoder event to `sink`, in order. */
 void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink);
 
+/* The power switch (E73: expander 0x20's A6): 1 on, 0 off, -1 not read yet. Debounced; read every 100 ms. */
+int jim_keys_power_switch(void);
+
 #endif

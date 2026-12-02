@@ -3900,3 +3900,34 @@ setting is needed. The pins docs/hardware/keys.md called "moving on their
 own" (A6/B6) were this switch moving. With USB out, the switch cuts power in
 hardware (E18). With USB in, nothing turns the unit off, so it is JimOS's
 move to make.
+
+## E74: Standby when the switch is off and USB is in (M3.12) (2026-12-01)
+
+**Change.**
+- `keys.c` reads the switch (0x20's A6) in its existing 100 ms poll of 0x20.
+  A new position counts once three reads agree.
+- `jim_os_power(on)` (core):
+  - off: every held note is released, the screen goes black, input is
+    ignored, and there's no screensaver;
+  - on: the OS carries on where it was.
+- Simulator command `switch off|on`; `tests/ui/standby.jss` with its golden
+  (black, looked at).
+- No new hardware write: the processor, codec and panel keep running. This
+  is a software standby, not a power-off.
+
+**Result (unit, RAM run, USB in).** The owner: it works as described. A held
+note stopped and the screen went black at switch-off, keys did nothing, and
+switching on brought the shell back as it was.
+
+**Open: what TE does.** Not known yet. Leads:
+- E33: with USB in, TE-BOOT really loses power at switch-off, then boots
+  again from USB. So with USB in, a true power-off may not last on this
+  board.
+- E51: the stock application's power-manager setter for register 1 bit 1 (a
+  regulator's I²C enable) is called from a power state machine around
+  0x193Cxxx.
+- The stock strings mention a "poweroff mode".
+- Since E54, JimOS sets register 1 = 0xFE (all three I²C enables on), so its
+  regulators stay on whatever their EN pins say. TE-BOOT runs with 0xF0 (no
+  I²C enables). That may be why TE-BOOT goes off and JimOS doesn't, but E33's
+  image, from before E54, stayed on too.
