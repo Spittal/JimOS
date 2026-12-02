@@ -3,6 +3,10 @@
 **Status:** a plan, 2026-12-01 (M3's keys, sound, sound in and `jimos run` work). The order below; each step
 sim-first (ADR 0006), then on the unit, logged in docs/experiments.
 
+**The signal flow and the kinds of slot** (channels, note effects, the clock, global modulation, the master and the
+recorder) are in [signal-flow.md](signal-flow.md), the owner's direction of 2026-12-02. It supersedes the slot chain
+sketched below where they differ.
+
 ## The order
 
 | # | Step | Done when |
