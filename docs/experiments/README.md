@@ -3773,3 +3773,17 @@ Turning the unit off while USB powers it likely means putting the LTC3576's
 USB input in suspend (register 2, bits 1–0 = 10: 500 µA). The stock
 application writes register 2 with values it works out at run time. That is a
 power-device write: it needs evidence and the owner's approval (S4) first.
+
+**Release.** `SOUND5.OP1` (package sha256 d5c989a8…) is SOUND4 plus E68–E71:
+- the screensaver;
+- the crash report and the installed image's watchdog;
+- charging shown;
+- the switch instruments.
+
+It is gated: the full checks passed (`check.sh --device`), and the emulator's
+cold boot reaches the shell. Waiting for the owner to install it and cold
+boot, which checks:
+- `ppi` from a clean boot, through the screensaver and then playing;
+- SWRST reads 0 on a cold boot, with no false crash page;
+- the installed image's watchdog;
+- the switch experiment (E71).
