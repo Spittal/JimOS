@@ -16,26 +16,29 @@ m4-modules.md differ, this is newer.
                  │ chain (0..n)   │  sequencer, auto-chord
                  └───────┬────────┘
                          │ notes
-   ┌─────────────────────┼──────────────────────────────────────────────┐
-   │ CHANNELS: one synth, one drum, the input (OP-1 style)              │
-   │                                                                    │
-   │  SOURCE slot ──► INSERT EFFECTS (0..n) ──► channel out ──┐         │
-   │   • synth (melodic)                                      │         │
-   │   • drum                                                 │         │
-   │   • sampler (later) ◄── audio from the input (or tape)   │         │
-   │   • input (mic / line; USB and FM later)                 │         │
-   └──────────────────────────────────────────────────────────┼─────────┘
-          ▲ MODULATION (0..n per channel), aimed at the       │
-            channel's source or its effects                    ▼
-                                   ┌──────────────────────────────────┐
-                                   │ MULTITRACK (the tape): 8 tracks  │
-                                   └──────────────┬───────────────────┘
-                              tape out + live channels
-                                                  ▼
-                                   ┌──────────────────────────────────┐
-                                   │ MASTER BUS: effects (0..n)       │
-                                   │ modulators (0..n): the global    │
-                                   │ ones, any channel may use them   │
+   ┌─────────────────────┼──────────────────────────────────────┐
+   │ CHANNELS: one synth, one drum, the input (OP-1 style)      │
+   │                     ▼                                      │
+   │  SOURCE slot ──► INSERT EFFECTS (0..n) ──► channel out ──┐ │ ◄──────┐
+   │   • synth (melodic)        ▲                             │ │        │
+   │   • drum                   │ parameters moved by         │ │        │
+   │   • sampler (later)        │                             │ │  master
+   │     ◄── audio from the input (or the tape)               │ │  modulators
+   │   • input (mic / line; USB and FM later)                 │ │  reach any
+   │                            │                             │ │  channel
+   │  MODULATORS (0..n): the channel's own, used first        │ │        │
+   └──────────────────────────────────────────────────────────┼─┘        │
+                                                              ▼          │
+                                   ┌──────────────────────────────────┐  │
+                                   │ MULTITRACK (the tape): 8 tracks  │  │
+                                   └──────────────┬───────────────────┘  │
+                              tape out + live channels                   │
+                                                  ▼                      │
+                                   ┌──────────────────────────────────┐  │
+                                   │ MASTER BUS                       │  │
+                                   │  EFFECTS (0..n)                  │  │
+                                   │  MODULATORS (0..n): its own, and │  │
+                                   │  the global pool ────────────────┼──┘
                                    └──────────────┬───────────────────┘
                                                   ▼
                                    ┌──────────────────────────────────┐
