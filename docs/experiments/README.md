@@ -4137,3 +4137,23 @@ acknowledged.
 **Not tested:** sound through the line input. That needs a cable in the jack.
 The guide calls the jack "audio in / mic", and whether the stock firmware
 switches to line in by itself when something is plugged in is unknown.
+
+## E82: The real-time clock, read (M3.20) (2026-12-01)
+
+**Change (reads only).** `rtc.c` logs RTC_STAT (0xFFC00300) and RTC_PREN
+(0xFFC00314) at start, then once a minute. The field layout is the one
+op1emu models (`src/cpu/rtc.cpp`): days in bits 31–17, hours 16–12, minutes
+11–6, seconds 5–0.
+
+**Result (unit, RAM run, 2026-12-02 02:11 UTC).**
+- "day 7103 09:21:22, prescaler on", then 09:22:22 exactly 60 s later. The
+  clock runs at the right rate.
+- Day 7103 isn't today under any usual epoch: counting from 2007-01-01 gives
+  2026-06-13, from 2000-01-01 2019-06-13. And 09:21 matches no local or UTC
+  time now.
+
+So the stock firmware counts from an epoch of its own, or the clock was last
+set long ago. A count that large suggests the RTC keeps running across
+power-offs, on its own supply. Next: read the stock firmware's clock tool
+(shift + help, then tools) statically for its epoch, then put the date in the
+log. JimOS doesn't set the clock.

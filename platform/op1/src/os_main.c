@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include "accel.h"
+#include "rtc.h"
 #include "crash.h"
 #include "hal_op1.h"
 #include "keys.h"
@@ -429,6 +430,7 @@ int main(void)
         }
         jim_gauge_poll(now_ms); /* the battery gauge (E66) */
         jim_accel_poll(now_ms); /* the accelerometer (E79) */
+        jim_rtc_poll(now_ms);   /* the real-time clock, read (E82) */
         while (injected_tail != injected_head) { /* E61: events sent over USB, as real ones */
             jim_os_input(&injected[injected_tail & 31u], now_ms);
             injected_tail = injected_tail + 1u;
