@@ -1,5 +1,5 @@
 /*
- * The device log's ring (hal_op1.c, E37): bytes into a 16 KB ring with a
+ * The device log's ring (hal_op1.c, E37): bytes into a 64 KB ring with a
  * running position, kept over a restart without power loss when intact.
  * Plain C, so the host tests it (tests/test_log_ring.c).
  */
@@ -8,7 +8,7 @@
 
 #include <stdint.h>
 
-#define JIM_LOG_RING_SIZE 16384u /* a power of two */
+#define JIM_LOG_RING_SIZE 65536u /* a power of two; 16 KB until E77, when playing pushed a boot's first 100 s out */
 
 typedef struct jim_log_ring {
     uint32_t magic;

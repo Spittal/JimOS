@@ -4013,3 +4013,21 @@ again. PH9 needs nothing: it is already low.
 **Release.** `SOUND6.OP1` (package sha256 14c4ccbe…) is SOUND5 plus E73–E76:
 standby at switch-off, with the panel's supply off, and a restart at
 switch-on. The full checks passed (`check.sh --device`), and it is gated.
+
+## E77: A 64 KB log (2026-12-01)
+
+**Why.** On SOUND5 and again on SOUND6, a minute of playing pushed the boot's
+first lines out of the 16 KB ring (the debug "input" lines, about 40 bytes a
+key event).
+
+**Change.**
+- `JIM_LOG_RING_SIZE` is now 65536, about four times as much: roughly 1,600
+  key events, or the 10 s status lines for well over an hour.
+- The magic is now "JLG2", so a ring of the old size, left by an earlier
+  image in `.persist`, starts afresh instead of being misread.
+- `.persist.4crash` moves 48 KB later. That's harmless: the crash record and
+  `alive` are validated by their magic words and check.
+- `tests/test_log_ring.c` scales with the size.
+
+**Result (unit, RAM run).** The log started afresh ("boot 1"), and a read
+takes a fraction of a second.

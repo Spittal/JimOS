@@ -4,7 +4,7 @@
  * the panel shows (the Samsung panel's video streams it continuously).
  *
  * The log (E37): lines "[   s.mmm] level module: text", as the simulator
- * prints them, into a 16 KB ring in SDRAM, read over USB with vendor
+ * prints them, into a 64 KB ring in SDRAM (16 KB until E77), read over USB with vendor
  * request 3 (`jimos log`). The ring is not cleared at start when it is
  * intact (its magic and position make sense), so a restart without power
  * loss (the watchdog, `jimos run`) keeps the lines before it: each start

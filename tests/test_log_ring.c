@@ -43,7 +43,7 @@ static void test_overwrite(void)
     for (int i = 0; i < 1024; i++) {
         block[i] = (char)('a' + i % 26);
     }
-    for (int i = 0; i < 20; i++) { /* 20 KB through a 16 KB ring */
+    for (int i = 0; i < (int)(JIM_LOG_RING_SIZE / 1024u) + 4; i++) { /* 4 KB more than the ring holds */
         jim_log_ring_put(&ring, block);
     }
     const uint32_t total = ring.total, oldest = total - JIM_LOG_RING_SIZE;

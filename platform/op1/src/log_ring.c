@@ -1,6 +1,6 @@
 #include "log_ring.h"
 
-#define MAGIC 0x4A4C4F47u /* "JLOG" */
+#define MAGIC 0x4A4C4732u /* "JLG2": the 64 KB ring (E77); a ring of another size (an earlier image's) is not kept */
 
 uint32_t jim_log_ring_boot(jim_log_ring *ring)
 {
