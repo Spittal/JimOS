@@ -4553,3 +4553,36 @@ picked the numbers: 20 detents in 160 ms carry the tape about 3.1 s and stop
 in about 1.5 s; six slow detents about 0.3 s; one detent about 16 ms.
 `test_scrub_flywheel` checks a fast spin travels 2.5–3.6 s, slows each
 stretch, and comes to rest.
+
+## E91: A fast flick of an encoder was lost (2026-12-02)
+
+**The report.** The owner, from the unit, after the weighted scrub: "if you
+do a fast short flick it doesn't do anything".
+
+**The cause.** 0x22 (the encoders) was read every 5 ms from the main loop,
+which drawing can hold up for a few more. Each read is about 0.6 ms of
+blocking I2C at 75 kHz. A fast flick crosses a quarter of a quadrature cycle
+every couple of milliseconds. Three quarters forward between two reads look
+like one quarter back, so the flick counted backwards and cancelled itself.
+The USB-injected turns of the earlier test (E90's follow-up) bypass the
+decoder, so they hid this.
+
+**The fix.**
+- **The decoder** (`keys_decode.c`): while the encoder spins fast (its last
+  step was two quarters or more), a step that looks like one quarter back
+  counts as three forward. Slow wobbles decode as before.
+  `test_keys_decode` covers a flick read at 2, 3, 2 and 1 quarters a read,
+  then a slow wobble.
+- **Reads more often:** every 4 ms at rest, every 2 ms for half a second
+  after an encoder moved.
+- **Reads during drawing:** between the strips of a screen being drawn
+  (`jim_keys_sample`, which only keeps the detents; `jim_keys_poll` sends
+  them). The read time isn't counted as drawing, so frame pacing doesn't see
+  it.
+- **The log:** every 10 s in which an encoder turned, it says how far apart
+  the reads were at most, and how many fast steps there were.
+
+**On the unit (RAM run).** Idle audio is unchanged: cpu 82/84 permille, late
+0, ppi 0800. The only gap logged so far is a 494 ms stall at boot. The flick
+itself needs the owner's hand: a fast flick of blue should now move the tape,
+and the log line shows the read gaps.

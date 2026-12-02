@@ -7,13 +7,32 @@
 
 #define ENCODER_EXPANDER 0x22u
 #define GPIO_PAIR 0x12u /* GPIOA, then GPIOB */
-#define ENCODER_MS 5u
 #define FULL_SCAN_MS 100u
+/* 0x22 is read every ENCODER_IDLE_US, and every ENCODER_MOVING_US for a while after an encoder moved, from the main
+ * loop and between the strips of a screen being drawn (jim_keys_sample): a fast flick crosses a quarter of a
+ * quadrature cycle every few milliseconds, and reads further apart than that lose it (2026-12-02). */
+#define CYCLES_US 400u
+#define ENCODER_IDLE_US 4000u
+#define ENCODER_MOVING_US 2000u
+#define MOVING_US 500000u
+#define STATS_US 10000000u
 
 static uint16_t keys_last[JIM_KEYS_EXPANDERS];
 static uint16_t encoder_last;
 static jim_quad quads[JIM_ENCODER_COUNT];
-static uint32_t next_encoder, next_full;
+static uint32_t next_full;
+static uint16_t encoder_now;    /* 0x22 as last read */
+static int16_t pending[JIM_ENCODER_COUNT]; /* detents read, not yet sent */
+static uint32_t read_at, moved_at, stats_at; /* CYCLES */
+static uint32_t gap_max, fast_steps, moved_any;
+static int sampled, encoder_fresh;
+
+static uint32_t cycles(void)
+{
+    uint32_t c;
+    __asm__ volatile("%0 = CYCLES;" : "=d"(c));
+    return c;
+}
 static uint32_t failures;
 /* E71: pins no key or encoder uses, watched for the power switch (M3.12): 0x22's other pins and the panel power
  * expander 0x20's (but its A6/B6 and A7/B7, which move on their own, docs/hardware/keys.md). */
@@ -144,29 +163,85 @@ static void scan_expander(unsigned x, uint32_t now_ms, jim_keys_sink sink)
     keys_last[x] = now;
 }
 
-void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
+static int read_encoders(uint16_t *enc)
 {
-    if ((int32_t)(now_ms - next_encoder) < 0) {
+    return read_pair(ENCODER_EXPANDER, enc);
+}
+
+void jim_keys_sample(void)
+{
+    const uint32_t now = cycles();
+    if (!sampled) {
+        moved_at = now - MOVING_US * CYCLES_US; /* not moving yet */
+        stats_at = now;
+    }
+    const uint32_t interval = now - moved_at < MOVING_US * CYCLES_US ? ENCODER_MOVING_US : ENCODER_IDLE_US;
+    if (sampled && now - read_at < interval * CYCLES_US) {
         return;
     }
-    next_encoder = now_ms + ENCODER_MS;
     uint16_t enc;
-    if (!read_pair(ENCODER_EXPANDER, &enc)) {
+    if (!read_encoders(&enc)) {
         return;
     }
+    if (sampled && now - moved_at < MOVING_US * CYCLES_US && now - read_at > gap_max) {
+        gap_max = now - read_at; /* only while turning: the gaps that matter */
+    }
+    sampled = 1;
+    read_at = now;
     for (unsigned e = 0; e < JIM_ENCODER_COUNT; e++) {
         const jim_encoder_pins *p = &jim_keys_encoder_pins[e];
-        const int detents = jim_quad_update(&quads[e], bit(enc, p->first), bit(enc, p->second));
-        if (detents) {
-            const jim_input event = { JIM_INPUT_TURN, (uint8_t)e, (int8_t)detents };
+        const uint8_t was = quads[e].phase;
+        pending[e] = (int16_t)(pending[e] + jim_quad_update(&quads[e], bit(enc, p->first), bit(enc, p->second)));
+        if (quads[e].phase != was) {
+            moved_at = now;
+            moved_any = 1;
+            fast_steps += quads[e].fast;
+        }
+    }
+    encoder_now = enc;
+    encoder_fresh = 1;
+}
+
+void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
+{
+    jim_keys_sample();
+    if (!sampled) {
+        return;
+    }
+    const uint16_t enc = encoder_now;
+    for (unsigned e = 0; e < JIM_ENCODER_COUNT; e++) {
+        const jim_encoder_pins *p = &jim_keys_encoder_pins[e];
+        while (pending[e]) {
+            const int d = pending[e] > 127 ? 127 : pending[e] < -127 ? -127 : pending[e];
+            const jim_input event = { JIM_INPUT_TURN, (uint8_t)e, (int8_t)d };
             sink(&event, now_ms);
+            pending[e] = (int16_t)(pending[e] - d);
         }
         if (bit(enc ^ encoder_last, p->press)) {
             key_event((jim_key)(JIM_KEY_ENC1 + e), !bit(enc, p->press), now_ms, sink);
         }
     }
+    const uint32_t now = cycles();
+    if (now - stats_at >= STATS_US * CYCLES_US) {
+        stats_at = now;
+        if (moved_any) { /* how far apart the reads were while an encoder turned (E91) */
+            char line[64], number[12];
+            jim_str_copy(line, sizeof line, "encoders: reads at most ");
+            jim_decimal(number, (int32_t)(gap_max / CYCLES_US));
+            jim_str_append(line, sizeof line, number);
+            jim_str_append(line, sizeof line, " us apart, fast steps ");
+            jim_decimal(number, (int32_t)fast_steps);
+            jim_str_append(line, sizeof line, number);
+            jim_hal_log(JIM_LOG_INFO, "keys", line);
+        }
+        gap_max = 0;
+        fast_steps = 0;
+        moved_any = 0;
+    }
     log_unmapped(ENCODER_EXPANDER, encoder_last, enc, (uint16_t)~encoder_used);
     encoder_last = enc;
+    const int fresh = encoder_fresh; /* the key expanders' lines as read since the last poll, not seen before */
+    encoder_fresh = 0;
     const int full = (int32_t)(now_ms - next_full) >= 0;
     if (full) {
         next_full = now_ms + FULL_SCAN_MS;
@@ -178,7 +253,7 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
         }
     }
     for (unsigned x = 0; x < JIM_KEYS_EXPANDERS; x++) {
-        if (full || !bit(enc, jim_keys_interrupt_bit(x))) { /* its interrupt line is low: it has news */
+        if (full || (fresh && !bit(enc, jim_keys_interrupt_bit(x)))) { /* its interrupt line is low: it has news */
             scan_expander(x, now_ms, sink);
         }
     }

@@ -46,6 +46,7 @@ void jim_quad_init(jim_quad *q, unsigned first, unsigned second)
     q->phase = phase_of(first, second);
     q->quarters = 0;
     q->last = 1;
+    q->fast = 0;
 }
 
 int jim_quad_update(jim_quad *q, unsigned first, unsigned second)
@@ -53,15 +54,21 @@ int jim_quad_update(jim_quad *q, unsigned first, unsigned second)
     const uint8_t phase = phase_of(first, second);
     const unsigned step = (unsigned)(phase - q->phase) & 3u;
     q->phase = phase;
-    if (step == 1) {
-        q->quarters++;
-        q->last = 1;
-    } else if (step == 3) {
-        q->quarters--;
-        q->last = -1;
+    int moved; /* quarters, signed */
+    if (step == 0) {
+        moved = 0;
     } else if (step == 2) {
-        q->quarters = (int8_t)(q->quarters + 2 * q->last);
+        moved = 2 * q->last;
+    } else if (q->fast && (step == 3) == (q->last > 0)) {
+        moved = 3 * q->last; /* spinning fast: three quarters on, not one back */
+    } else {
+        moved = step == 1 ? 1 : -1;
     }
+    if (moved != 0) {
+        q->last = (int8_t)(moved > 0 ? 1 : -1);
+    }
+    q->fast = (uint8_t)(moved >= 2 || moved <= -2);
+    q->quarters = (int8_t)(q->quarters + moved);
     if (phase == 0 || phase == 2) { /* a detent: whole half cycles out */
         const int detents = q->quarters / 2;
         q->quarters = (int8_t)(q->quarters - detents * 2);

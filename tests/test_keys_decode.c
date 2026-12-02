@@ -48,6 +48,14 @@ static void test_quadrature(void)
     CHECK_EQ_I(feed(&q, "00"), 1);          /* skipped 01: two quarters in the last direction */
     jim_quad_init(&q, 1, 1);                /* starting at the other rest */
     CHECK_EQ_I(feed(&q, "01 00 10 11"), 2);
+    /* A fast flick read every few milliseconds: 2, then 3, then 3 quarters a read, clockwise. Read naively the
+     * threes were one quarter back each and the flick came to nothing. */
+    jim_quad_init(&q, 0, 0);
+    CHECK_EQ_I(feed(&q, "11 10 01 00"), 4); /* 2 quarters, 3 (11 01 00 10), 2, then 1: eight, four detents */
+    CHECK_EQ_I(feed(&q, "10 11"), 1);       /* slowing again: single quarters as they are */
+    CHECK_EQ_I(feed(&q, "10 11"), 0);       /* and a slow wobble back and forth is still nothing */
+    jim_quad_init(&q, 0, 0);
+    CHECK_EQ_I(feed(&q, "01 11 01"), -1);   /* anticlockwise, slow, then a quarter back: as read */
 }
 
 int main(void)
