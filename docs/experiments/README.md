@@ -4778,4 +4778,93 @@ build of the same commit gave the same package hash.
 
 ## E95: The instruction cache and code in SDRAM (in progress, platform lane)
 
-## E96: The EQ, a six-band effect module (in progress, drive lane)
+## E96: The EQ, a six-band effect module (2026-12-02)
+
+**The ask.** The owner, after E94: a six-band EQ effect, orange for dry/wet.
+It is the second effect on the module ABI (v2), and the first to use the
+shift layer.
+
+**The module.** `engines/eq` (`org.jimos.eq`, kind `JIM_MODULE_EFFECT`).
+
+| Control | Band | Kind |
+|---|---|---|
+| blue | 100 Hz | low shelf, Q 0.71 |
+| green | 250 Hz | bell, Q 1 |
+| white | 700 Hz | bell, Q 1 |
+| orange | dry/wet | |
+| shift + blue | 2 kHz | bell, Q 1 |
+| shift + green | 5 kHz | bell, Q 1 |
+| shift + white | 10 kHz | high shelf, Q 0.71 |
+| shift + orange | unused | |
+
+Each band runs -12 to +12 dB, flat in the middle of the encoder.
+
+**Design.** Each band is a state-variable filter in Simper's trapezoidal form
+(as `jim/dsp/svf.h`), with his gain-dependent shelf and bell designs.
+
+- **The simple form failed its test.** The first version added (G - 1) times
+  a fixed filter's low-pass, band-pass or high-pass output. Its bells were
+  exact at their centres, but its shelves cut only to -7 dB (100 Hz shelf,
+  at 30 Hz) and -5 dB (10 kHz, at 16 kHz). Low-pass, k band-pass and
+  high-pass sum to the input, so the band-pass term moves a cut shelf's
+  transition octaves away from its corner.
+- **What fixed it.** The gain-dependent designs (the RBJ cookbook's
+  equivalents) make a cut the mirror image of the boost.
+
+Measured at each band's centre (shelves at 30 Hz and 16 kHz):
+
+| Band | +12 dB | -12 dB |
+|---|---|---|
+| 100 Hz shelf | x3.93 | x0.253 |
+| 250 Hz | x4.05 | x0.246 |
+| 700 Hz | x4.00 | x0.251 |
+| 2 kHz | x3.99 | x0.250 |
+| 5 kHz | x3.98 | x0.251 |
+| 10 kHz shelf | x3.81 | x0.262 |
+
+The target is x3.98 and x0.251.
+
+**Control rate.** The coefficients depend on the gain, so:
+- **Gliding:** gains glide on a 16-frame tick on the absolute frame count,
+  so the output is the same in any block size.
+- **Redesign:** only a moving band is redesigned (one division).
+- **Flat bands:** a band at 0 dB is skipped and its filter cleared.
+  Corrections are computed as (m0 - 1) v0 + m1 v1 + m2 v2, which is exactly 0
+  at 0 dB, so a flat EQ passes its input bit for bit. A test checks this, and
+  the flat render matched the dry render byte for byte.
+
+**Tests** (`tests/test_eq.c`, host and Blackfin simulator):
+- **The golden hash** (`0x9787756b`): the sub chords through the EQ with
+  bands and the mix moved mid-render. It is identical in blocks of 1, 7, 32
+  and 64, and on both targets.
+- **The rest:** flat is exact, each band's gain as tabled, a 250 Hz boost
+  leaves 5 kHz within 0.5 dB, dry is the input, no input is silence.
+- **Simulator time:** 117 s, mostly the golden's two sub renders (the drive's
+  test takes 82 s). The device tests run in parallel, so `check.sh --device`
+  now takes about 2 minutes.
+
+**Rendered** (sub chords, `audio_stats.py`): no clipping, DC -70 dB or below.
+Low -12 dB with high +12 dB moved the opening's centroid from 280 to 331 Hz.
+The reverse moved it to 230 Hz.
+
+**Cost** (`bench/bench_effect.c`, simulator estimate; the mean is of settled
+blocks, the worst includes the glide's redesigns):
+
+| Version | Cycles a stereo frame |
+|---|---|
+| the simple form, six filters every sample, interleaved | 1166 (12.8%), flat or not |
+| Simper's designs, band by band through a 16-frame buffer, flat bands skipped | flat 92, two bands 473 |
+| the low-pass as g v1 (svf.h's a2 ic1 + a3 v3 = g v1: four products, not five), nothing done when all flat | **flat 37.6 (0.4%), two bands 385 (4.2%), all six 966 (10.6%; worst block 12.3% while all six glide)** |
+
+So each moved band costs about 155 cycles a stereo frame (1.7%). That is
+about 80 cycles a band, a channel and a sample: four 3-multiply Q31 products,
+the saturating SVF updates and the correction. Code: 5.0 KB (-O3).
+
+**Next:**
+- Six moved bands are heavy for one effect. A hand-written kernel (both
+  channels in the dual MACs) could likely halve it. It must be measured on
+  the unit (AGENTS.md: hand kernels ran 18% over the simulator in E11).
+- As for the drive (E94): the session, device check and L1 room wait for the
+  Core lane's effect slot. For the device check: `jimos do "turn enc1 20"`
+  with the EQ in the slot should move the 100 Hz bar, and the log should show
+  `late 0`.

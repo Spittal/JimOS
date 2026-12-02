@@ -2,16 +2,19 @@
  * Cycle benchmark for effect modules (M4.3), in the Blackfin simulator: the effect alone, processing a 32-frame
  * block of a full-scale stereo input in place, as a slot would.
  *
- * The input is fixed before timing, so only the effect is measured. Simulator cycles are an instruction-level
+ * The input is fixed before timing, so only the effect is measured. The mean is of settled blocks (the controls
+ * done gliding); the worst counts the glide too (the EQ redesigns its moving bands then). Simulator cycles are an instruction-level
  * estimate with no cache, SDRAM or stall model (docs/architecture.md, "What simulator cycle counts mean").
  */
 #include "jim/engines/drive.h"
+#include "jim/engines/eq.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/platform/sim.h"
 
 #define BLOCK 32u
 #define CORE_HZ 400000000u
 #define BUDGET_PER_BLOCK ((uint32_t)(((uint64_t)CORE_HZ * BLOCK) / JIM_SAMPLE_RATE))
+#define GLIDE_BLOCKS 100u /* first, untimed for the mean: 3200 frames, longer than any glide (the worst still counts) */
 #define BLOCKS 200u
 
 static uint64_t state_memory[256];
@@ -39,7 +42,7 @@ static int bench(const jim_module *effect, const char *label, const jim_event *e
     }
     uint64_t total = 0;
     uint32_t worst = 0;
-    for (uint32_t b = 0; b < BLOCKS; b++) {
+    for (uint32_t b = 0; b < GLIDE_BLOCKS + BLOCKS; b++) {
         for (uint32_t n = 0; n < BLOCK; n++) {
             left[n] = source_l[n];
             right[n] = source_r[n];
@@ -47,7 +50,7 @@ static int bench(const jim_module *effect, const char *label, const jim_event *e
         uint32_t start = jim_cycles();
         effect->process(state_memory, left, right, left, right, BLOCK);
         uint32_t spent = jim_cycles() - start;
-        total += spent;
+        total += b >= GLIDE_BLOCKS ? spent : 0u;
         worst = spent > worst ? spent : worst;
     }
     uint32_t mean = (uint32_t)(total / BLOCKS);
@@ -59,9 +62,9 @@ static int bench(const jim_module *effect, const char *label, const jim_event *e
     jim_sim_put_u32(tenths / 10u);
     jim_sim_puts(".");
     jim_sim_put_u32(tenths % 10u);
-    jim_sim_puts(" | block mean ");
+    jim_sim_puts(" | block mean settled ");
     jim_sim_put_u32(mean);
-    jim_sim_puts(" worst ");
+    jim_sim_puts(" worst incl. glide ");
     jim_sim_put_u32(worst);
     jim_sim_puts(" | cpu/1000 ");
     jim_sim_put_u32((uint32_t)((uint64_t)mean * 1000u / BUDGET_PER_BLOCK));
@@ -82,5 +85,21 @@ int main(void)
     int failed = 0;
     failed |= bench(&jim_engine_drive, "defaults", 0, 0);
     failed |= bench(&jim_engine_drive, "max drive, dark", turned, 2);
+    static const jim_event shaped[] = {
+        { .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_LOW, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_2K, .value = 0 },
+    };
+    failed |= bench(&jim_engine_eq, "flat", 0, 0);
+    failed |= bench(&jim_engine_eq, "two bands moved", shaped, 2);
+    static const jim_event all[] = {
+        { .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_LOW, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_250, .value = 0 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_700, .value = 24000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_2K, .value = 8000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_5K, .value = 30000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_HIGH, .value = 2000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_MIX, .value = 20000 },
+    };
+    failed |= bench(&jim_engine_eq, "all six moved, half wet", all, 7);
     return failed;
 }

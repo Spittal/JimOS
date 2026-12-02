@@ -1,0 +1,276 @@
+/*
+ * The EQ effect: golden output, block-size invariance, and each band's measured gain.
+ *
+ * The golden input is the sub engine playing the chords scenario, as for the drive (test_drive.c). The hash is the
+ * same on the Mac and in the Blackfin simulator. If you change the sound on purpose, render it and listen first,
+ * then update GOLDEN_SUB_CHORDS and say why in the commit message.
+ */
+#include "jim/engines/eq.h"
+#include "jim/engines/sub.h"
+#include "jim/dsp/osc_sine.h"
+#include "jim/runtime/runner.h"
+#include "jim/scenarios.h"
+#include "support/test.h"
+
+#define GOLDEN_SUB_CHORDS 0x9787756bu
+
+#define MAX_BLOCK 64u
+#define BOOST Q15_MAX /* +12 dB (11.999) */
+#define CUT 0         /* -12 dB */
+
+static uint64_t synth_memory[2048];
+static uint64_t eq_memory[64];
+
+/* The EQ's timeline over the chords: a few bands boosted and cut, the mix moved, at frames no block aligns to. */
+static const jim_event eq_events[] = {
+    { .frame = 0, .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_LOW, .value = 26000 },
+    { .frame = 0, .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_700, .value = 4000 },
+    { .frame = 0, .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_5K, .value = 30000 },
+    { .frame = 30001, .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_HIGH, .value = 0 },
+    { .frame = 55003, .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_250, .value = Q15_MAX },
+    { .frame = 80007, .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_MIX, .value = 9000 },
+    { .frame = 100011, .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_2K, .value = 2000 },
+};
+#define EQ_EVENTS (sizeof eq_events / sizeof eq_events[0])
+
+static uint32_t hash_block(uint32_t hash, const q31 *left, const q31 *right, uint32_t frames)
+{
+    for (uint32_t n = 0; n < frames; n++) {
+        uint32_t samples[2] = { (uint32_t)left[n], (uint32_t)right[n] };
+        for (int c = 0; c < 2; c++) {
+            for (int byte = 0; byte < 4; byte++) {
+                hash ^= (samples[c] >> (8 * byte)) & 0xFFu;
+                hash *= 16777619u;
+            }
+        }
+    }
+    return hash;
+}
+
+static void eq_init(void)
+{
+    for (uint32_t i = 0; i < sizeof eq_memory / sizeof eq_memory[0]; i++) {
+        eq_memory[i] = 0;
+    }
+    jim_module_config config = { .max_frames = MAX_BLOCK };
+    jim_engine_eq.init(eq_memory, &config);
+}
+
+static void eq_param(uint8_t param, q15 value)
+{
+    jim_event e = { .type = JIM_EVENT_PARAM, .param = param, .value = value };
+    jim_engine_eq.handle_event(eq_memory, &e);
+}
+
+/* The sub chords through the EQ in place, in blocks of `block`, each EQ event on its exact frame. */
+static uint32_t render_hash(uint32_t block)
+{
+    const jim_scenario *scenario = &jim_scenario_chords;
+    jim_runner runner;
+    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_sub, synth_memory, sizeof synth_memory, block,
+                               scenario->events, scenario->event_count),
+               JIM_RUNNER_OK);
+    eq_init();
+    q31 left[MAX_BLOCK], right[MAX_BLOCK];
+    uint32_t hash = 2166136261u;
+    uint32_t next = 0;
+    for (uint32_t done = 0; done < scenario->frames;) {
+        uint32_t frames = scenario->frames - done < block ? scenario->frames - done : block;
+        jim_runner_render(&runner, left, right, frames);
+        for (uint32_t at = 0; at < frames;) {
+            while (next < EQ_EVENTS && eq_events[next].frame <= done + at) {
+                jim_engine_eq.handle_event(eq_memory, &eq_events[next++]);
+            }
+            uint32_t run = frames - at;
+            if (next < EQ_EVENTS && eq_events[next].frame < done + frames) {
+                run = eq_events[next].frame - (done + at);
+            }
+            jim_engine_eq.process(eq_memory, left + at, right + at, left + at, right + at, run);
+            at += run;
+        }
+        hash = hash_block(hash, left, right, frames);
+        done += frames;
+    }
+    return hash;
+}
+
+/* Long enough for 30 Hz to settle; the peak is measured on the last 4096 frames (two 30 Hz cycles). */
+#define LONG 16384u
+#define SETTLED (LONG - 4096u)
+static q31 in_l[LONG], in_r[LONG], out_l[LONG], out_r[LONG];
+
+/* A sine of `hz`, peak `amplitude` (Q31), the same on both channels. */
+static void sine(uint32_t hz, q31 amplitude)
+{
+    jim_phase phase = 0;
+    uint32_t increment = (uint32_t)(((uint64_t)hz << 32) / JIM_SAMPLE_RATE);
+    for (uint32_t n = 0; n < LONG; n++) {
+        in_l[n] = in_r[n] = q31_mul_q31(jim_sine_at(phase), amplitude);
+        phase += increment;
+    }
+}
+
+static void run(void)
+{
+    for (uint32_t done = 0; done < LONG; done += MAX_BLOCK) {
+        jim_engine_eq.process(eq_memory, in_l + done, in_r + done, out_l + done, out_r + done, MAX_BLOCK);
+    }
+}
+
+static int32_t peak(const q31 *x)
+{
+    int32_t most = 0;
+    for (uint32_t n = SETTLED; n < LONG; n++) {
+        int32_t a = x[n] < 0 ? -x[n] : x[n];
+        most = a > most ? a : most;
+    }
+    return most;
+}
+
+/* Output peak over input peak, in thousandths, with only `param` moved to `value` (settled from the start). */
+static uint32_t gain_at(uint32_t hz, uint8_t param, q15 value)
+{
+    sine(hz, 0x0CCCCCCC); /* 0.1: -20 dBFS, room for +12 dB */
+    eq_init();
+    eq_param(param, value);
+    q31 scratch_l[MAX_BLOCK], scratch_r[MAX_BLOCK];
+    for (int i = 0; i < 64; i++) { /* the glide settles on silence */
+        jim_engine_eq.process(eq_memory, 0, 0, scratch_l, scratch_r, MAX_BLOCK);
+    }
+    run();
+    return (uint32_t)((uint64_t)peak(out_l) * 1000u / (uint64_t)peak(in_l));
+}
+
+static void test_descriptor(void)
+{
+    const jim_module *m = &jim_engine_eq;
+    CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
+    CHECK_EQ_I(m->kind, JIM_MODULE_EFFECT);
+    CHECK(m->state_size <= sizeof eq_memory);
+    for (uint32_t i = 0; i < JIM_PARAM_COUNT; i++) {
+        if (i == JIM_ENCODERS + 3u) {
+            CHECK(m->params[i].name == 0); /* shift + orange: unused */
+            continue;
+        }
+        CHECK(m->params[i].name != 0);
+        uint32_t length = 0;
+        while (m->params[i].name[length]) {
+            length++;
+        }
+        CHECK(length <= JIM_NAME_MAX);
+    }
+    CHECK(m->params[JIM_EQ_PARAM_MIX].name != 0 && m->params[JIM_EQ_PARAM_MIX].name[0] == 'd'); /* orange: dry/wet */
+}
+
+/* Flat (every band in the middle), the EQ passes its input bit for bit. */
+static void test_flat_is_exact(void)
+{
+    sine(440, Q31_MAX);
+    for (uint32_t n = 0; n < LONG; n++) {
+        in_r[n] = (q31)(n * 2654435761u); /* and noise on the right: every bit pattern */
+    }
+    eq_init();
+    run();
+    for (uint32_t n = 0; n < LONG; n++) {
+        if (out_l[n] != in_l[n] || out_r[n] != in_r[n]) {
+            CHECK_EQ_I(out_l[n], in_l[n]);
+            CHECK_EQ_I(out_r[n], in_r[n]);
+            return;
+        }
+    }
+}
+
+/*
+ * Each band at +12 and -12 dB, measured at its centre (shelves well inside their shelf: 30 Hz, 16 kHz): within 1 dB
+ * (x3.55..4.47 and x0.224..0.282). Its neighbours are flat, so this is the band alone.
+ */
+static void test_band_gains(void)
+{
+    static const struct { uint8_t param; uint32_t hz; } bands[JIM_EQ_BANDS] = {
+        { JIM_EQ_PARAM_LOW, 30 }, { JIM_EQ_PARAM_250, 250 }, { JIM_EQ_PARAM_700, 700 },
+        { JIM_EQ_PARAM_2K, 2000 }, { JIM_EQ_PARAM_5K, 5000 }, { JIM_EQ_PARAM_HIGH, 16000 },
+    };
+    for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
+        uint32_t up = gain_at(bands[b].hz, bands[b].param, BOOST);
+        uint32_t down = gain_at(bands[b].hz, bands[b].param, CUT);
+        if (up < 3550 || up > 4470 || down < 224 || down > 282) {
+            test_print("     band ");
+            test_print_int(b + 1);
+            test_print(": +12 dB x");
+            test_print_int(up);
+            test_print("/1000, -12 dB x");
+            test_print_int(down);
+            test_print("/1000\n");
+        }
+        CHECK(up >= 3550 && up <= 4470);
+        CHECK(down >= 224 && down <= 282);
+    }
+}
+
+/* A boosted band leaves a frequency far from it nearly alone: 250 Hz at +12 dB, measured at 5 kHz (within 0.5 dB). */
+static void test_band_is_local(void)
+{
+    uint32_t far = gain_at(5000, JIM_EQ_PARAM_250, BOOST);
+    CHECK(far >= 944 && far <= 1059);
+}
+
+/* Orange at dry: the input, whatever the bands (within the glide's last few LSBs). */
+static void test_dry(void)
+{
+    sine(700, 0x40000000);
+    eq_init();
+    eq_param(JIM_EQ_PARAM_700, BOOST);
+    eq_param(JIM_EQ_PARAM_MIX, 0);
+    run();
+    for (uint32_t n = SETTLED; n < LONG; n++) {
+        int32_t d = out_l[n] - in_l[n];
+        CHECK(d < (1 << 17) && d > -(1 << 17));
+        if (d >= (1 << 17) || d <= -(1 << 17)) {
+            return;
+        }
+    }
+}
+
+/* No input is silence. */
+static void test_no_input_is_silence(void)
+{
+    eq_init();
+    eq_param(JIM_EQ_PARAM_LOW, BOOST);
+    for (uint32_t n = 0; n < MAX_BLOCK; n++) {
+        out_l[n] = out_r[n] = 12345;
+    }
+    jim_engine_eq.process(eq_memory, 0, 0, out_l, out_r, MAX_BLOCK);
+    for (uint32_t n = 0; n < MAX_BLOCK; n++) {
+        CHECK_EQ_I(out_l[n], 0);
+        CHECK_EQ_I(out_r[n], 0);
+    }
+}
+
+static void test_golden_and_block_size_invariance(void)
+{
+    uint32_t reference = render_hash(32);
+    if (reference != GOLDEN_SUB_CHORDS) {
+        test_print("     sub chords through the eq: hash ");
+        test_print_hex(reference);
+        test_print("\n");
+    }
+    CHECK(reference == GOLDEN_SUB_CHORDS);
+    CHECK(render_hash(7) == reference);
+#ifdef JIM_TEST_HOST
+    CHECK(render_hash(64) == reference);
+    CHECK(render_hash(1) == reference);
+#endif
+}
+
+int main(void)
+{
+    test_print("test_eq\n");
+    RUN(test_descriptor);
+    RUN(test_flat_is_exact);
+    RUN(test_no_input_is_silence);
+    RUN(test_band_gains);
+    RUN(test_band_is_local);
+    RUN(test_dry);
+    RUN(test_golden_and_block_size_invariance);
+    return test_summary();
+}
