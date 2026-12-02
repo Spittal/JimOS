@@ -8,47 +8,49 @@ m4-modules.md differ, this is newer.
                      ┌──────────────────── CLOCK slot ────────────────────┐
                      │ tempo, meter (3/4, 7/8, loose), the click           │
                      │ ours first; external sync later (Ableton Link, MIDI)│
-                     └───┬───────────────┬───────────────┬─────────────────┘
-                         │ ticks         │ sync          │ bars
- keys / MIDI in          ▼               ▼               ▼
-      │          ┌────────────────┐  (modulation)   (the tape's bar marks)
-      └─────────►│ NOTE EFFECTS   │  arp, chord, scale/key lock,
-                 │ chain (0..n)   │  sequencer, auto-chord
-                 └───────┬────────┘
-                         │ notes
-   ┌─────────────────────┼──────────────────────────────────────┐
-   │ CHANNELS: one synth, one drum, the input (OP-1 style)      │
-   │                     ▼                                      │
-   │  SOURCE slot ──► INSERT EFFECTS (0..n) ──► channel out ──┐ │ ◄──────┐
-   │   • synth (melodic)        ▲                             │ │        │
-   │   • drum                   │ parameters moved by         │ │        │
-   │   • sampler (later)        │                             │ │  master
-   │     ◄── audio from the input (or the tape)               │ │  modulators
-   │   • input (mic / line; USB and FM later)                 │ │  reach any
-   │                            │                             │ │  channel
-   │  MODULATORS (0..n): the channel's own, used first        │ │        │
-   └──────────────────────────────────────────────────────────┼─┘        │
-                                                              ▼          │
-                                   ┌──────────────────────────────────┐  │
-                                   │ MULTITRACK (the tape): 8 tracks  │  │
-                                   └──────────────┬───────────────────┘  │
-                              tape out + live channels                   │
-                                                  ▼                      │
-                                   ┌──────────────────────────────────┐  │
-                                   │ MASTER BUS                       │  │
-                                   │  EFFECTS (0..n)                  │  │
-                                   │  MODULATORS (0..n): its own, and │  │
-                                   │  the global pool ────────────────┼──┘
+                     └────────┬──────────────────┬──────────────┬──────────┘
+                              │ ticks            │ sync         │ bars
+ keys / MIDI in               ▼                  ▼              ▼
+      │                (note effects)     (modulators)   (the tape's bar marks)
+      │ to the instrument chosen last
+   ┌──┼───────────────────────────────────────────────────────────┐
+   │  ▼     CHANNELS: one synth, one drum, the input (OP-1 style) │
+   │  NOTE EFFECTS (0..n) ──► SOURCE ──► INSERT EFFECTS (0..n) ─┐ │ ◄──────┐
+   │  arp, chord, key lock,   • synth (melodic)     ▲           │ │        │
+   │  sequencer, auto-chord   • drum                │           │ │  master
+   │                          • sampler (later) ◄── input,      │ │  modulators
+   │                            out-to-in, tape     │           │ │  reach any
+   │                          • input (mic, line;   │ moved by  │ │  channel
+   │                            USB, FM later)      │           │ │        │
+   │  MODULATORS (0..n): the channel's own, used first           │ │        │
+   └─────────────────────────────────────────────────────────────┼─┘        │
+                                                                 ▼          │
+                                   ┌──────────────────────────────────┐     │
+                                   │ MULTITRACK slot (the tape)       │     │
+                                   └──────────────┬───────────────────┘     │
+                            tape tracks + live channels                     │
+                                                  ▼                         │
+                                   ┌──────────────────────────────────┐     │
+                                   │ MIXER slot: each track's level   │     │
+                                   │ and pan, into one stereo signal  │     │
+                                   └──────────────┬───────────────────┘     │
+                                                  ▼                         │
+                                   ┌──────────────────────────────────┐     │
+                                   │ MASTER BUS                       │     │
+                                   │  EFFECTS (0..n): EQ, drive, …    │     │
+                                   │  MODULATORS (0..n): its own, and │     │
+                                   │  the global pool ────────────────┼─────┘
                                    └──────────────┬───────────────────┘
-                                                  ▼
+                                                  ├──► OUT-TO-IN: back as an
+                                                  ▼    input (resample, bounce)
                                    ┌──────────────────────────────────┐
                                    │ RECORDER slot: the final capture │
                                    └──────────────┬───────────────────┘
                                                   ▼
                                        headphones / line out / USB
 
-  UTILITY slots: settings pages (safe-area finder, tuner, meters, MIDI and
-  USB settings…), off the audio path or reading it only
+  UTILITY slots: settings pages (safe-area finder, tuner, meters, the sound
+  path, MIDI and USB settings…), off the audio path or reading it only
 ```
 
 ## Slot kinds
@@ -56,11 +58,12 @@ m4-modules.md differ, this is newer.
 | Kind | Takes | Gives | Examples |
 |---|---|---|---|
 | Clock | an external source, optionally | ticks, tempo, meter, a click | ours; Ableton Link, MIDI clock (others' packages) |
-| Note effect | notes | notes | arpeggiator, chord, scale/key lock, sequencer, auto-chord |
-| Source | notes (a sampler: audio too) | audio | synth, drum, sampler, input |
+| Note effect | notes | notes | arpeggiator, chord, scale/key lock, sequencer, auto-chord (per instrument) |
+| Source | notes (a sampler: audio too) | audio | synth, drum, sampler, input (mic, line, out-to-in; USB, FM later) |
 | Modulation | the clock, optionally | parameter changes | LFO, envelope, envelope follower |
 | Insert effect | audio | audio | drive, EQ (E94, E96, E97) |
-| Multitrack | channels | audio | the tape (tape.md) |
+| Multitrack | channels | tracks | the tape (tape.md) |
+| Mixer | tracks and live channels | stereo | ours: each track's level and pan; others: sends, per-track effects |
 | Master effect | audio | audio | the same modules as inserts |
 | Recorder | the master | a recording | album |
 | Utility | — | a settings page | safe-area finder (E42) |
@@ -103,7 +106,8 @@ An effect module is written once and works as an insert or on the master.
     enough for that.
   - **The click's destination is a setting:** headphones only, or into the
     master (recorded).
-- **Note effects** are their own kind ("performance" or "MIDI" effects):
+- **Note effects** are their own kind ("performance" or "MIDI" effects),
+  a chain per instrument before its source, as the OP-1's sequencers are:
   - arpeggiator;
   - chord;
   - key binding: everything collapses into a key or scale;
@@ -115,14 +119,16 @@ An effect module is written once and works as an insert or on the master.
 - **A sampler** is a source that takes audio: from the input live, or from
   the tape or the master. Build one eventually. The source slot's interface
   has to allow an audio input for it.
-- **Per-track effects on the multitrack:** keep the door open (the tape's
-  mix shouldn't assume dry tracks forever), but don't plan it now.
+- **Per-track effects on the multitrack:** keep the door open, but don't
+  plan it now. The mixer slot is where they would go: a replacement mixer
+  with per-track effects or sends.
 - **USB and FM as inputs** (tape.md's "not yet").
 
 ## What this means for the next steps
 
 1. **The slot chain (Core/ABI):**
    - the channels (source, inserts, out);
+   - the mixer slot (levels and pan);
    - the master bus and its effects;
    - the recorder stage, even if only a pass-through at first.
 
@@ -159,16 +165,16 @@ Sections cited are the guide's, at `teenage.engineering/guides/op-1/original`.
   monitoring and recording on tape (12.3, 12.7).
 
 **Taken from it (2026-12-02).**
-1. **A mixer stage** between the multitrack and the master. "The mixer
+1. **A mixer stage** between the multitrack and the master, *adopted as a
+   mixer slot (the owner): ours by default, replaceable*. "The mixer
    transforms the four tape tracks into one stereo signal" (9.3): each
    track's level and pan, then the master's EQ (9.4), effect (9.5) and drive
    (9.6). In JimOS the master's chain is any number of effects, so EQ and
    drive are effects like any other.
 2. **Note effects per instrument,** before its source, as the OP-1's
-   sequencers are, rather than one chain for the whole device. *Proposed; the
-   owner to confirm.*
+   sequencers are, rather than one chain for the whole device. *Adopted.*
 3. **Out-to-in:** the master's output as an input, a source for the sampler
-   and the tape (resampling, bouncing).
+   and the tape (resampling, bouncing). *Adopted.*
 4. **A sound-path page.** The OP-1 has a Sound Path screen in mixer mode
    (shift + mixer, 9.2), "from the moment you hit a key… until it reaches the
    speaker or line out". A warning symbol lights when "any critical level is
