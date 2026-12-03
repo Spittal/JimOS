@@ -40,6 +40,8 @@ add_subdirectory(engines/library)   # the sample library's input module (ADR 000
 add_subdirectory(engines/endless)   # note effects: the sequencers (M5, m5-time.md)
 add_subdirectory(engines/arp)
 add_subdirectory(engines/metronome) # the clock slot's module (M5)
+add_subdirectory(engines/mixer)   # the mixer slot (M5, m5-mix.md)
+add_subdirectory(engines/recorder) # the recorder slot: one recording of the master (m5-mix.md)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn

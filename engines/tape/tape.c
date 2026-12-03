@@ -897,14 +897,23 @@ JIM_INLINE uint32_t advance(uint32_t *pos, uint32_t *frac, int32_t velocity)
 #define HOT
 #endif
 
-static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
-                        uint32_t frames)
+/* The tape's per-sample work, shared by process() (the tracks summed into the live sound) and process_tracks() (each
+ * track on its own, for a mixer: ABI 6, m5-mix.md). Inlined into both, so `tracks` is a constant in each: process()
+ * keeps its code and its bits. A track is written as its 16-bit sample times the tape's gain (Q12) shifted up by 4:
+ * at the gain's top that is the sample << 16, and the sum of the tracks >> 16 is exactly what process() adds. */
+JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                         q31 *const *tracks, uint32_t count, uint32_t frames)
 {
-    tape_state *s = state;
     if (!s->pool || s->pool_len < 2) {
-        for (uint32_t i = 0; i < frames; i++) { /* no memory: the live sound passes */
-            out_left[i] = in_left ? in_left[i] : 0;
-            out_right[i] = in_right ? in_right[i] : 0;
+        for (uint32_t i = 0; i < frames; i++) { /* no memory: the live sound passes; a track is silent */
+            if (tracks) {
+                for (uint32_t t = 0; t < count; t++) {
+                    tracks[t][i] = 0;
+                }
+            } else {
+                out_left[i] = in_left ? in_left[i] : 0;
+                out_right[i] = in_right ? in_right[i] : 0;
+            }
         }
         return;
     }
@@ -949,10 +958,19 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
             if (t == rt) {
                 own = v;
             }
+            if (tracks && t < count) {
+                tracks[t][i] = (q31)((uint32_t)(v * gain) << 4); /* |v * gain| <= 2^27: fits Q31 shifted by 4 */
+            }
         }
-        const int32_t tape = (sum * gain) >> 12; /* x the output level and the motion; at their tops, unity */
-        out_left[i] = (q31)sat16((l >> 16) + tape) << 16;
-        out_right[i] = (q31)sat16((r >> 16) + tape) << 16;
+        if (tracks) {
+            for (uint32_t t = TRACKS; t < count; t++) { /* tracks it hasn't got are silent */
+                tracks[t][i] = 0;
+            }
+        } else {
+            const int32_t tape = (sum * gain) >> 12; /* x the output level and the motion; at their tops, unity */
+            out_left[i] = (q31)sat16((l >> 16) + tape) << 16;
+            out_right[i] = (q31)sat16((r >> 16) + tape) << 16;
+        }
         /* the voice moves on */
         if (voiced) {
             advance(&s->vpos, &s->vfrac, s->vvel);
@@ -1006,6 +1024,21 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
         const int32_t slow = (int32_t)(((uint32_t)a * frames) >> DRAG_SHIFT) + FRICTION * (int32_t)frames;
         s->push = a <= slow ? 0 : s->push < 0 ? s->push + slow : s->push - slow;
     }
+}
+
+static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                        uint32_t frames)
+{
+    run_tape(state, in_left, in_right, out_left, out_right, 0, 0, frames);
+}
+
+/* ABI 6: each track on its own for the mixer, which adds the live sound itself (the tape still records it). */
+static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_right, q31 *const *tracks,
+                               uint32_t count, q31 *out_left, q31 *out_right, uint32_t frames)
+{
+    (void)out_left;
+    (void)out_right;
+    run_tape(state, in_left, in_right, 0, 0, tracks, count, frames);
 }
 
 /* ---- the screen ---- */
@@ -1329,6 +1362,8 @@ const jim_module jim_engine_tape = {
     .init = init,
     .handle_event = handle_event,
     .process = process,
+    .process_tracks = process_tracks,
+    .tracks = TRACKS,
     .draw = draw,
     .animating = animating,
 };

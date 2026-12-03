@@ -118,5 +118,9 @@ golden hashes for its sound.
   - Erase: shift + tape, then T1–T4 (with shift, 5–8).
   - Rewind and fast forward: eight times, while held.
   - Shift + white: speed in seven steps, 1/2 to 2.
+- **Its tracks out (ABI 6, m5-mix.md):** `process_tracks` gives each of the 8 tracks on its own, as
+  its 16-bit sample times the tape's gain (Q12), shifted up by 4, so the mixer's sum at unity is
+  `process`'s bit for bit. The tape still records the live sound it's given, but in that mode it no
+  longer passes it on.
 - **Not yet:** the tempo service (bars at a fixed 120 BPM), the mixer's parameters in the memos (no mixer yet), FM
   radio and USB audio as inputs, keeping a tape over a power-off (the storage milestone), the pool's compaction.

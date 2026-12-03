@@ -332,6 +332,73 @@ static void test_stopped_is_silent(void)
     CHECK_EQ_I(run(BLOCK, 0), 0);
 }
 
+/* ABI 6 (m5-mix.md): process_tracks gives each track on its own; their sum is exactly what process adds. Plays from
+ * the start for `frames` with silence in, through process (tracks null) or process_tracks, into `into` (16-bit). */
+static q31 track_buffers[JIM_TAPE_TRACKS + 2u][BLOCK];
+static void play_into(int16_t *into, uint32_t frames, int by_tracks, uint32_t count)
+{
+    press(JIM_MKEY_STOP, 0);
+    run(BLOCK * 16u, 0); /* the motion settles at stopped, the same for both */
+    to_start();
+    press(JIM_MKEY_PLAY, 0);
+    q31 *tracks[JIM_TAPE_TRACKS + 2u];
+    for (unsigned t = 0; t < JIM_TAPE_TRACKS + 2u; t++) {
+        tracks[t] = track_buffers[t];
+    }
+    for (uint32_t done = 0; done < frames;) {
+        const uint32_t n = frames - done < BLOCK ? frames - done : BLOCK;
+        for (uint32_t i = 0; i < n; i++) {
+            in_l[i] = in_r[i] = 0;
+        }
+        if (!by_tracks) {
+            jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
+            for (uint32_t i = 0; i < n; i++) {
+                into[done + i] = (int16_t)(out_l[i] >> 16);
+            }
+        } else {
+            jim_engine_tape.process_tracks(state, in_l, in_r, tracks, count, 0, 0, n);
+            for (uint32_t i = 0; i < n; i++) {
+                int32_t sum = 0;
+                for (uint32_t t = 0; t < count; t++) {
+                    sum += tracks[t][i] >> 4; /* each is v * gain exactly: low 4 bits clear */
+                    CHECK((tracks[t][i] & 0xF) == 0);
+                }
+                sum >>= 12;
+                into[done + i] = (int16_t)(sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum);
+            }
+        }
+        done += n;
+    }
+}
+
+static void test_tracks_sum_to_process(void)
+{
+    static int16_t a[6000], b[6000];
+    start();
+    CHECK_EQ_I(jim_engine_tape.tracks, JIM_TAPE_TRACKS);
+    record(5000);
+    press(JIM_MKEY_T2, 0);
+    record(3000);
+    press(JIM_MKEY_T4, 1); /* track 8 */
+    record(4000);
+    for (int level = 0; level < 2; level++) {
+        if (level) {
+            send(JIM_EVENT_PARAM, 7, 0, 0, 12345); /* the tape's out level, lowered: gain below unity */
+        }
+        play_into(a, 6000, 0, 0);
+        play_into(b, 6000, 1, JIM_TAPE_TRACKS);
+        int bad = 0;
+        for (unsigned i = 0; i < 6000; i++) {
+            bad += a[i] != b[i];
+        }
+        CHECK_EQ_I(bad, 0);
+        CHECK(a[2000] != 0);
+    }
+    /* more tracks asked for than it has: the rest silent; fewer: only those written */
+    play_into(b, 1000, 1, JIM_TAPE_TRACKS + 2u);
+    CHECK_EQ_I(track_buffers[JIM_TAPE_TRACKS][0] | track_buffers[JIM_TAPE_TRACKS + 1u][BLOCK - 1u], 0);
+}
+
 int main(void)
 {
     test_print("test_tape\n");
@@ -345,5 +412,6 @@ int main(void)
     RUN(test_lift_all_tracks);
     RUN(test_stopped_is_silent);
     RUN(test_scrub_flywheel);
+    RUN(test_tracks_sum_to_process);
     return test_summary();
 }

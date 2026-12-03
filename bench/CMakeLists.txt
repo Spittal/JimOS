@@ -11,6 +11,18 @@ target_link_libraries(bench_effect PRIVATE jim_engine_drive jim_engine_eq)
 add_test(NAME bench_effect COMMAND bench_effect)
 set_tests_properties(bench_effect PROPERTIES LABELS bench)
 
+# The mixer (m5-mix.md): eight tracks and the live sound into stereo; see bench_mixer.c.
+jim_add_sim_executable(bench_mixer bench_mixer.c)
+target_link_libraries(bench_mixer PRIVATE jim_engine_mixer)
+add_test(NAME bench_mixer COMMAND bench_mixer)
+set_tests_properties(bench_mixer PROPERTIES LABELS bench)
+
+# The recorder (m5-mix.md): a block of the master recorded, and played back over it; see bench_recorder.c.
+jim_add_sim_executable(bench_recorder bench_recorder.c)
+target_link_libraries(bench_recorder PRIVATE jim_engine_recorder)
+add_test(NAME bench_recorder COMMAND bench_recorder)
+set_tests_properties(bench_recorder PROPERTIES LABELS bench)
+
 # The FFTs (jim/dsp/fft.h): one transform at each size; see bench_fft.c.
 jim_add_sim_executable(bench_fft bench_fft.c)
 target_link_libraries(bench_fft PRIVATE jim_dsp)

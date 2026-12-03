@@ -95,6 +95,8 @@ SECTIONS
         *libjim_engine_endless.a:*(.text .text.*)
         *libjim_engine_arp.a:*(.text .text.*)
         *libjim_engine_metronome.a:*(.text .text.*)
+        *libjim_engine_mixer.a:*(.text .text.*)
+        *libjim_engine_recorder.a:*(.text .text.*)
         *libjim_dsp.a:sample.c.obj(.text .text.*)
         *os_main.c.obj(.text .text.*)
         *hal_op1.c.obj(.text .text.*)
