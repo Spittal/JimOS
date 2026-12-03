@@ -6,6 +6,7 @@ set(JIM_TESTS
     test_osc_blep:jim_dsp
     test_svf:jim_dsp
     test_fft:jim_dsp
+    test_sample:jim_dsp
     test_engine_sine:jim_engine_sine,jim_runtime,jim_scenarios
     test_engine_sub:jim_engine_sub,jim_engine_sub_blep4,jim_runtime,jim_scenarios
     test_ui:jim_ui

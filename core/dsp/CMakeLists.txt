@@ -1,4 +1,4 @@
-add_library(jim_dsp STATIC src/osc_sine.c src/osc_blep.c src/svf.c src/fft.c src/fft_tables.c src/tables.c)
+add_library(jim_dsp STATIC src/osc_sine.c src/osc_blep.c src/svf.c src/fft.c src/fft_tables.c src/tables.c src/sample.c)
 target_include_directories(jim_dsp PUBLIC include PRIVATE src)
 
 # Blackfin fast paths: each is proven bit-exact against its portable
