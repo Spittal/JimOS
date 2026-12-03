@@ -332,6 +332,9 @@ static int shell_t_hints(jim_ui_hint *h, int n, int max)
         }
     } else if (jim_os_slot_module(JIM_UNIT_MIXER, 0) && n < max) {
         h[n++] = key_hint(JIM_UI_KEY_T1, "mixer", 0);
+        if (n < max) {
+            h[n++] = key_hint(JIM_UI_KEY_T2, "eq", 0);
+        }
     }
     if (n < max) {
         h[n++] = key_hint(JIM_UI_KEY_T3, "effects", "list");
@@ -1181,6 +1184,19 @@ static int pages_key(jim_key key, int down)
         }
         return 0;
     case JIM_KEY_T2: {
+        if (os.mode == MODE_MASTER) { /* ADR 0009: the mixer key's T2, the master's first EQ (its effects page) */
+            for (unsigned p = 1; down && p <= jim_os_chain_length(JIM_UNIT_MASTER); p++) {
+                const jim_module *m = jim_os_slot_module(JIM_UNIT_MASTER, p);
+                if (m && jim_str_equal(m->id, "org.jimos.eq")) {
+                    os.selected[JIM_UNIT_MASTER] = p;
+                    os.over = OVER_NONE;
+                    os.view = VIEW_PAGE;
+                    os.page[MODE_MASTER] = PAGE_EFFECTS;
+                    break;
+                }
+            }
+            return 1;
+        }
         const jim_module *src = channel_mode ? jim_os_slot_module(ch, 0) : 0;
         if (down && src && (src->flags & JIM_FLAG_VOICE)) {
             jim_browser_close();

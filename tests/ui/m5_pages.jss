@@ -64,6 +64,17 @@ press t3
 expect ui bar.crumbs == master / no effects
 press t1
 expect ui bar.crumbs == master / mixer
+press t2             # the master's first EQ: none yet, so nothing
+expect ui bar.crumbs == master / mixer
+down shift
+press t3
+up shift
+press enc4           # add new effect
+turn enc4 1          # eq
+press enc4
+press t1
+press t2             # T2: straight to it
+expect ui bar.crumbs == master / 1/1 eq
 
 # T4: the modulators; with none, the list; orange uses one; white picks its target, orange the target's parameter
 press synth
