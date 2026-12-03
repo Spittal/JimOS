@@ -5682,3 +5682,13 @@ the block checksum; the EQ's scale; the LEDs; the 10 min timeout; settings left 
 `scripts/check.sh --device` passed; the five safety-net images ran on the unit before the copy: the four restarts
 came back by themselves, each reported by the next boot, and bursttest's 20 lines all read `amgctl 01F2 ppi
 00080800`.
+
+## E105: The guard: over budget, the newest effect bypassed (2026-12-02, platform lane)
+
+ADR 0008's amendment. On the unit (jimos-os from RAM), a 4-note chord on sub, adding EQs (141 per mille each): five
+went in (843 per mille in all, audio late 0); the sixth was refused ("refused: over budget", "can't add eq"). Then 8
+notes held (sub 67 -> 134 per mille): the audio's worst block reached 928 per mille, the guard bypassed the newest EQ
+within the second ("over budget: bypassed eq"), and the load settled at 782/785 per mille; **0 late blocks
+throughout**. `test_graph`'s `test_guard`: the newest first, the next on a further overload, adding refused over
+budget, a removal re-enables. Seen on the way: at 843 per mille the screen's presents took 22-34 ms (the audio
+interrupt preempts drawing); the insert limit may want to come down for a smooth UI.

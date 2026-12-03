@@ -139,3 +139,12 @@ in a chain: a fixed table size for the audio path, not a design limit.
   storage.
 - **Undo:** none. A removed effect is gone; lift and drop as cut and paste can
   come later.
+
+## Amendment: the guard (stage 1's over-budget bypass, 2026-12-02, E105)
+
+Audio comes first. The audio path times each block; more than 90% of its real time, four blocks in a row, is an
+overload. The main loop then **bypasses the newest effect still running**: its `process` isn't called and the sound
+passes through, so the audio goes on instead of breaking up. The bottom bar says "over budget: NAME off" for 4 s; the
+effect's row on the list reads "bypassed", its page's path too. While the audio already takes over 800 per mille of
+its time, **no effect is added** ("can't add NAME"). **A removal gives every bypassed effect another go**; if that is
+still too much, the guard bypasses again, newest first. Sources and the tape are never bypassed.

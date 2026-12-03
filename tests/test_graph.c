@@ -3,6 +3,7 @@
  * output says what ran, in which order. */
 #include "jim/hal.h"
 #include "jim/os.h"
+#include "../core/os/src/audio.h" /* jim_audio_guard: the core's own, tested here */
 #include "support/test.h"
 
 /* ---- the HAL, as little as the core needs ---- */
@@ -247,6 +248,48 @@ static void test_cpu(void)
     cycles_step = 0;
 }
 
+/* The guard (ADR 0008 stage 1): blocks over 90% of their real time, four in a row, and the newest effect is bypassed
+ * (its sound passes through); while the audio is over 80%, nothing is added; a removal gives the bypassed another go. */
+static void test_guard(void)
+{
+    fresh();
+    static uint64_t s[4];
+    jim_os_set_engine(&source_100, s, sizeof s);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_plus), 0);   /* the older: +1000 */
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 2, &fx_times2), 0); /* the newest: x2 */
+    CHECK_EQ_I(block(), P * 2);
+    CHECK(jim_audio_guard() == 0); /* within budget: nothing */
+    cycles_step = 100000; /* every block now far over its 256 000 cycles */
+    for (int i = 0; i < 4; i++) {
+        block();
+    }
+    CHECK(jim_audio_guard() == &fx_times2); /* the newest */
+    CHECK_EQ_I(jim_os_bypassed(JIM_UNIT_SYNTH, 2), 1);
+    CHECK_EQ_I(jim_os_bypassed(JIM_UNIT_SYNTH, 1), 0);
+    cycles_step = 0;
+    CHECK_EQ_I(block(), P); /* x2 passes the sound through */
+    cycles_step = 100000;
+    for (int i = 0; i < 4; i++) {
+        block();
+    }
+    CHECK(jim_audio_guard() == &fx_plus); /* still over: the next newest */
+    for (int i = 0; i < 173; i++) {
+        block(); /* a window's worth: the meters say the audio is over its time */
+    }
+    CHECK(jim_os_cpu_total() > 800);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 3, &fx_plus), -1); /* over budget: refused */
+    cycles_step = 0;
+    for (int i = 0; i < 360; i++) {
+        block(); /* two windows at no cost */
+    }
+    CHECK_EQ_I(block(), 0); /* both bypassed: the source alone */
+    CHECK_EQ_I(jim_os_remove(JIM_UNIT_SYNTH, 1), 0); /* a removal: the bypassed x2 gets another go */
+    CHECK_EQ_I(jim_os_bypassed(JIM_UNIT_SYNTH, 1), 0);
+    CHECK_EQ_I(block(), 0 * 2);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_plus), 0); /* within budget again: added */
+    CHECK_EQ_I(block(), P * 2);
+}
+
 int main(void)
 {
     RUN(test_order);
@@ -254,5 +297,6 @@ int main(void)
     RUN(test_remove_and_memory);
     RUN(test_refusals);
     RUN(test_cpu);
+    RUN(test_guard);
     return test_summary();
 }

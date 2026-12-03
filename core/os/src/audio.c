@@ -22,6 +22,7 @@
 typedef struct {
     const jim_module *module;
     void *state;
+    uint8_t bypassed; /* over budget (the guard, below): its sound passes through, its process isn't called */
 } place_t;
 
 /* The audio path's graph. */
@@ -33,10 +34,12 @@ static struct jim_view_place {
     const jim_module *module;
     void *state, *bulk;
     uint8_t values[JIM_PARAM_COUNT];
+    uint8_t bypassed;
+    uint32_t added; /* when it was inserted (a count): the guard bypasses the newest first */
 } view[JIM_UNITS][PLACES];
 static uint8_t view_lengths[JIM_UNITS];
 
-enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP };
+enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS };
 static struct {
     uint8_t command, unit, place;
     jim_event event;
@@ -64,6 +67,17 @@ static uint32_t cycles_now[JIM_UNITS][PLACES], cycles_last[JIM_UNITS][PLACES];
 static uint32_t window_frames;
 static volatile uint32_t window_done; /* frames in the published window */
 #define WINDOW_FRAMES JIM_SAMPLE_RATE
+
+/* The guard (ADR 0008 stage 1): a block that took more than GUARD_SHARE tenths of its real time, GUARD_BLOCKS blocks
+ * in a row, is an overload; the main loop then bypasses the newest effect still running, so the sound goes on
+ * unprocessed rather than breaking up. And an effect isn't added while the audio already takes more than
+ * INSERT_LIMIT per mille. */
+#define GUARD_SHARE 9u
+#define GUARD_BLOCKS 4u
+#define INSERT_LIMIT 800u
+static volatile uint32_t overloads; /* counted by the audio path */
+static volatile uint32_t overloads_at_bypass; /* the count when the audio path applied the last bypass */
+static uint32_t over_run;
 
 JIM_COLD uint32_t jim_audio_mark(void)
 {
@@ -303,6 +317,9 @@ JIM_COLD int jim_os_insert(jim_unit unit, unsigned place, const jim_module *e)
     if (!why && head - tail + 1u + JIM_PARAM_COUNT > QUEUE) {
         why = "refused: busy, try again";
     }
+    if (!why && jim_os_cpu_total() > INSERT_LIMIT) {
+        why = "refused: over budget"; /* the guard: no room left in the audio time */
+    }
     void *state = 0, *bulk = 0;
     if (!why) {
         state = alloc(e->state_size, e->state_align, 1);
@@ -326,6 +343,9 @@ JIM_COLD int jim_os_insert(jim_unit unit, unsigned place, const jim_module *e)
     view[unit][place].module = e;
     view[unit][place].state = state;
     view[unit][place].bulk = bulk;
+    view[unit][place].bypassed = 0;
+    static uint32_t inserts;
+    view[unit][place].added = ++inserts;
     starting_values(unit, place, e);
     push(CMD_INSERT, unit, place, 0, e, state);
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) { /* it starts where its screen does; endless controls have none */
@@ -364,7 +384,60 @@ JIM_COLD int jim_os_remove(jim_unit unit, unsigned place)
     }
     view[unit][view_lengths[unit]].module = 0;
     view_lengths[unit]--;
+    for (unsigned u = 0; u < JIM_UNITS; u++) { /* room again, maybe: the bypassed get another go (the guard) */
+        for (unsigned p = 1; p <= view_lengths[u]; p++) {
+            if (view[u][p].bypassed && !queue_full()) {
+                const jim_event on = { 0, JIM_EVENT_PARAM, 0, 0, 0, 0 };
+                push(CMD_BYPASS, u, p, &on, 0, 0);
+                view[u][p].bypassed = 0;
+            }
+        }
+    }
     return 0;
+}
+
+JIM_COLD int jim_os_bypassed(jim_unit unit, unsigned place)
+{
+    return (unsigned)unit < JIM_UNITS && place >= 1u && place <= view_lengths[unit] && view[unit][place].bypassed;
+}
+
+JIM_COLD const jim_module *jim_audio_guard(void)
+{
+    static uint32_t seen, mark;
+    static int waiting;
+    if (waiting) {
+        if (!jim_audio_reached(mark)) {
+            return 0; /* the last bypass hasn't reached the audio path: its overloads don't count */
+        }
+        waiting = 0;
+        seen = overloads_at_bypass; /* overloads after the bypass took effect count */
+    }
+    if (overloads == seen || queue_full()) {
+        return 0;
+    }
+    seen = overloads;
+    unsigned best_u = 0, best_p = 0;
+    for (unsigned u = 0; u < JIM_UNITS; u++) {
+        for (unsigned p = 1; p <= view_lengths[u]; p++) {
+            if (!view[u][p].bypassed && (!best_p || view[u][p].added > view[best_u][best_p].added)) {
+                best_u = u;
+                best_p = p;
+            }
+        }
+    }
+    if (!best_p) {
+        return 0; /* nothing to bypass: the sources alone are too much */
+    }
+    const jim_event off = { 0, JIM_EVENT_PARAM, 1, 0, 0, 0 };
+    push(CMD_BYPASS, best_u, best_p, &off, 0, 0);
+    view[best_u][best_p].bypassed = 1;
+    mark = jim_audio_mark();
+    waiting = 1;
+    char line[48];
+    jim_str_copy(line, sizeof line, "over budget: bypassed ");
+    jim_str_append(line, sizeof line, view[best_u][best_p].module->name);
+    jim_hal_log(JIM_LOG_WARN, "audio", line);
+    return view[best_u][best_p].module;
 }
 
 JIM_COLD int jim_os_move(jim_unit unit, unsigned place, int delta)
@@ -476,6 +549,7 @@ static void apply(uint32_t t)
             lengths[unit]++;
             graph[unit][place].module = queue[i].module;
             graph[unit][place].state = queue[i].state;
+            graph[unit][place].bypassed = 0;
             cycles_now[unit][place] = 0;
         }
         break;
@@ -498,6 +572,13 @@ static void apply(uint32_t t)
             const uint32_t c = cycles_now[unit][place];
             cycles_now[unit][place] = cycles_now[unit][place + 1u];
             cycles_now[unit][place + 1u] = c;
+        }
+        break;
+    case CMD_BYPASS:
+        if (place >= 1u && place <= lengths[unit]) {
+            graph[unit][place].bypassed = queue[i].event.note;
+            over_run = 0;
+            overloads_at_bypass = overloads;
         }
         break;
     default:
@@ -534,13 +615,16 @@ static int channel(unsigned unit, q31 *l, q31 *r, uint32_t n, uint32_t done)
         return 0;
     }
     for (unsigned p = 1; p <= lengths[unit]; p++) {
-        run(unit, p, l, r, l, r, n);
+        if (!graph[unit][p].bypassed) {
+            run(unit, p, l, r, l, r, n);
+        }
     }
     return 1;
 }
 
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
 {
+    const uint32_t start = jim_hal_cycles();
     for (uint32_t t = tail; t != head; t++) {
         apply(t);
         __asm__ volatile("" ::: "memory");
@@ -571,9 +655,21 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
             run(JIM_UNIT_TAPE, 0, l, r, l, r, n);
         }
         for (unsigned p = 1; p <= lengths[JIM_UNIT_MASTER]; p++) {
-            run(JIM_UNIT_MASTER, p, l, r, l, r, n);
+            if (!graph[JIM_UNIT_MASTER][p].bypassed) {
+                run(JIM_UNIT_MASTER, p, l, r, l, r, n);
+            }
         }
         done += n;
+    }
+    /* the guard: this block's share of its real time (cycles a frame: the clock over the sample rate) */
+    const uint32_t per_frame = jim_hal_cycles_hz() / JIM_SAMPLE_RATE;
+    if (per_frame && jim_hal_cycles() - start > frames * per_frame / 10u * GUARD_SHARE) {
+        if (++over_run >= GUARD_BLOCKS) {
+            over_run = 0;
+            overloads = overloads + 1u;
+        }
+    } else {
+        over_run = 0;
     }
     window_frames += frames;
     if (window_frames >= WINDOW_FRAMES) { /* publish the window's cycles (ADR 0008) */

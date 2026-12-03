@@ -19,6 +19,9 @@ void *jim_audio_slot_state_idle(jim_unit unit, unsigned place);
 uint8_t *jim_audio_values(jim_unit unit, unsigned place);
 /* The effects the user may add (jim_os_catalogue_add). */
 unsigned jim_audio_catalogue(const jim_module *const **list);
+/* ADR 0008 stage 1, the guard: when the audio path has been over budget, bypasses the newest effect still running
+ * and returns it (the main loop; jim_os_tick calls it), else null. A removal gives the bypassed another go. */
+const jim_module *jim_audio_guard(void);
 /* Frees what removed modules held once the audio path has let go of them (main loop; jim_os_tick calls it). */
 void jim_audio_collect(void);
 /* Where the queue's end is now, and whether the audio path has handled every event before it: the shell redraws a
