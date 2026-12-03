@@ -76,6 +76,7 @@ static struct {
     uint8_t voice[2][JIM_PARAM_COUNT]; /* the synth's and the drum's voice banks (T2), 0..VALUE_MAX */
     const void *voice_sent[2];         /* the source state the bank was last sent to */
     int bend;                          /* shift + left or right held: -1, +1; 0 none */
+    uint32_t octave_until;             /* ms: the octave shown big in the middle until then (the stock's) */
     unsigned mod_row;                  /* the modulators list's highlighted row */
     struct { uint8_t unit, place; int8_t param; } target[JIM_UNITS]; /* each unit's modulator's target (T4) */
     uint32_t last_input; /* ms */
@@ -754,6 +755,9 @@ void jim_os_draw(const jim_canvas *c)
             jim_str_append(place, sizeof place, n);
             jim_str_append(place, sizeof place, "%");
         }
+    } else if (os.over == OVER_NOTE && module) { /* the sequencer's page says when it is off */
+        jim_str_copy(place, sizeof place, module->name);
+        jim_str_append(place, sizeof place, jim_os_note_is_on(mode_channel(os.mode)) ? "" : ": off");
     } else {
         jim_str_copy(place, sizeof place, module ? module->name : "");
         /* Presets hook: Platform to take or redo. "sub: bass", "3 sub: bass" (the sound's number when it isn't 1) */
@@ -824,6 +828,11 @@ void jim_os_draw(const jim_canvas *c)
                                    VALUE_MAX);
             }
         }
+    }
+    if (!os.help && os.octave_until && (int32_t)(os.now_ms - os.octave_until) < 0) { /* the stock's: the octave, big, for a moment */
+        char n[4];
+        jim_decimal(n, os.octave);
+        jim_ui_big_value(c, "octave", n, "octave");
     }
     if (os.help) { /* the help conventions (docs/plans/ui-kit.md): the module's controls, then its notes */
         jim_ui_hint hints[40];
@@ -1229,11 +1238,8 @@ static int pages_key(jim_key key, int down)
                     os.note_row = list[i] == jim_os_slot_module(ch, JIM_NOTE_PLACE) ? i : os.note_row;
                 }
                 os.over = OVER_NOTE_LIST;
-            } else if (os.over == OVER_NOTE) {
-                jim_os_note_on(ch, 0);
-                os.over = OVER_NONE;
-            } else {
-                jim_os_note_on(ch, 1);
+            } else { /* the owner (stock): a click turns it on or off, and shows its page either way */
+                jim_os_note_on(ch, !jim_os_note_is_on(ch));
                 os.over = OVER_NOTE;
             }
         }
@@ -1383,20 +1389,43 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_copy(line, sizeof line, name);
     jim_str_append(line, sizeof line, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", line);
-    if (down && key >= JIM_KEY_S1 && key <= JIM_KEY_S8 && (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) &&
-        !os.settings && !os.finder && (os.over == OVER_NONE || os.over == OVER_VOICE)) {
-        /* Presets hook: Platform to take or redo. Sounds 1-8 (ADR 0009: the shell's in synth and drum modes); shift +
-         * a number key: that sound, in the browser (as stock) */
-        const jim_unit unit = mode_unit(os.mode);
-        const int was_open = jim_browser_is_open();
-        jim_sounds_select(unit, key - JIM_KEY_S1);
-        if (os.shift || was_open) {
-            os.view = VIEW_PAGE;
-            os.page[os.mode] = PAGE_SOURCE;
-            jim_browser_open(unit);
+    const jim_module *shown = os.settings || os.finder || os.help ? 0 : mode_module(os.mode);
+    if (key >= JIM_KEY_S1 && key <= JIM_KEY_S8 && !os.settings && !os.finder &&
+        !(shown && (shown->keys & JIM_MKEY_BIT(module_key(key))))) {
+        /* Sounds 1-8 (ADR 0009; the owner, 2026-12-03: from any mode, for the synth or drum page shown last, unless a
+         * module on screen takes the number keys, as the tape does); shift + a number key: that sound, in the
+         * browser (as stock) */
+        if (down) {
+            const jim_unit unit = os.drums ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
+            const int was_open = jim_browser_is_open();
+            jim_sounds_select(unit, key - JIM_KEY_S1);
+            if (os.shift || was_open) {
+                os.mode = unit == JIM_UNIT_DRUM ? MODE_DRUM : MODE_SYNTH;
+                os.over = OVER_NONE;
+                os.view = VIEW_PAGE;
+                os.page[os.mode] = PAGE_SOURCE;
+                jim_browser_open(unit);
+            }
+            os.dirty = 1;
         }
-        os.dirty = 1;
         return;
+    }
+    if ((key == JIM_KEY_REC || key == JIM_KEY_PLAY || key == JIM_KEY_STOP) && !os.settings && !os.finder) {
+        /* The owner (2026-12-03): the tape's transport works from every page; the clock module hears play and stop
+         * too, so the click follows the tape. The module on screen still gets them below if it asks. */
+        const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)(os.shift ? 1 : 0), (uint8_t)(down ? 1 : 0),
+                               (uint8_t)module_key(key), 0 };
+        const jim_unit units[2] = { JIM_UNIT_TAPE, JIM_UNIT_CLOCK };
+        for (int i = 0; i < 2; i++) {
+            const jim_module *m = jim_os_slot_module(units[i], 0);
+            if (m && m != shown && (m->keys & JIM_MKEY_BIT(module_key(key)))) {
+                to_module(units[i], 0, &ev);
+            }
+        }
+        if (!(shown && (shown->keys & JIM_MKEY_BIT(module_key(key))))) {
+            os.dirty = 1;
+            return;
+        }
     }
     const jim_module *keyed = os.settings || os.finder || os.help || jim_browser_is_open() ? 0 : mode_module(os.mode);
     /* the mode's own key, pressed again, is the module's MODE key (shift + tape: erase); on the tempo page, the tempo
@@ -1442,6 +1471,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         jim_audio_send_to(keyboard_channel(), 0, &ev);
     } else if (down && (key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT)) {
         os.octave = clamp(os.octave + (key == JIM_KEY_RIGHT ? 1 : -1), -2, 2);
+        os.octave_until = os.now_ms + 1000u; /* shown big for a second (the stock's) */
     } else if (key == JIM_KEY_SHIFT) {
         os.shift = down;
     } else if (key == JIM_KEY_HELP && down && os.shift && !os.settings && !os.finder) {
@@ -1612,6 +1642,10 @@ void jim_os_tick(uint32_t now_ms)
         jim_str_append(os.notice, sizeof os.notice, bypassed->name);
         jim_str_append(os.notice, sizeof os.notice, " off");
         os.notice_until = now_ms + 4000u;
+        os.dirty |= !os.asleep;
+    }
+    if (os.octave_until && (int32_t)(now_ms - os.octave_until) >= 0) {
+        os.octave_until = 0; /* the octave's moment is over: redraw without it */
         os.dirty |= !os.asleep;
     }
     if (os.notice_until && (int32_t)(now_ms - os.notice_until) >= 0) {

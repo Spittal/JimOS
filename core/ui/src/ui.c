@@ -715,3 +715,17 @@ void jim_ui_empty(const jim_canvas *c, const char *title, const jim_ui_hint *hin
         jim_ui_note(name, note, mid - w / 2, cy - 6, w, 12);
     }
 }
+
+void jim_ui_big_value(const jim_canvas *c, const char *label, const char *value, const char *record)
+{
+    const jim_rect a = area_of(c);
+    const int vw = jim_text_width(5, value), lw = jim_text_width(1, label);
+    const int w = (vw > lw ? vw : lw) + 24, h = 5 * JIM_GLYPH_H + JIM_GLYPH_H + 20;
+    const int mx = (a.x0 + a.x1) / 2, my = (a.y0 + a.y1 - JIM_UI_BAR_H) / 2;
+    const int x0 = mx - w / 2, y0 = my - h / 2;
+    jim_fill(c, x0, y0, x0 + w, y0 + h, JIM_BLACK);
+    jim_frame(c, x0, y0, x0 + w, y0 + h, JIM_UI_LINE);
+    jim_text(c, mx - lw / 2, y0 + 6, 1, label, JIM_UI_DIM);
+    jim_text(c, mx - vw / 2, y0 + 12 + JIM_GLYPH_H, 5, value, JIM_UI_TEXT);
+    jim_ui_note(record, value, x0, y0, w, h);
+}

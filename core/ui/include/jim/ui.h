@@ -184,5 +184,9 @@ int jim_ui_hints_scroll_max(void);
  * it (its icon, then its words in the control's colour), and T-key hints above their keys along the bottom, lined up
  * with help's. Records "empty" (the title) and "empty.hint.N" as jim_ui_hints records "hint.N". */
 void jim_ui_empty(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int count);
+/* A value shown big in the middle of the page for a moment, over whatever is there (the stock firmware's octave when
+ * the arrows move it): `value` large in a black box with a frame, `label` small above it. Records `record` (the
+ * value). */
+void jim_ui_big_value(const jim_canvas *c, const char *label, const char *value, const char *record);
 
 #endif

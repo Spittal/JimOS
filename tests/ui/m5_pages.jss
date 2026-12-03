@@ -28,19 +28,51 @@ press s1
 press t1
 expect ui bar.crumbs == synth / sub
 
-# The sequencer key with none chosen: the list; orange chooses (and plays it); again: off
+# The sequencer key with none chosen: the list; orange chooses (and plays it). Then a click is on or off (the owner,
+# as stock), showing its page either way; off, the page says so
 press seq
 expect ui bar.crumbs == synth / sequencers
 expect screen golden/m5-sequencers.png
 press enc4
 expect ui bar.mode == sequencer
+expect ui bar.crumbs == sequencer / endless
 expect screen golden/m5-endless.png
 press seq
+expect ui bar.crumbs == sequencer / endless: off
+press synth          # a mode key leaves the page
+press seq            # from the synth page: on again, and its page
+expect ui bar.crumbs == sequencer / endless
+press synth          # the sequencer keeps playing
 expect ui bar.crumbs == synth / sub
-press seq            # on again, straight to its page
-expect ui bar.mode == sequencer
-press synth          # a mode key leaves the page (the sequencer keeps playing)
-expect ui bar.crumbs == synth / sub
+press seq            # off from wherever
+press synth
+
+# The arrows: the octave, shown big in the middle for a moment (the stock's)
+press right
+expect ui octave == 1
+expect screen golden/m5-octave.png
+press left
+expect ui octave == 0
+wait 1100ms
+expect no ui octave
+
+# The transport works from every page (the owner): play from the synth page starts the tape and the click
+press play
+wait 200ms
+press tempo
+expect ui metronome.click == click on       # the click follows the tape
+press tempo
+press tape
+expect ui tape.transport == play
+press synth
+press usb            # a page over the mode: still the tape's
+press stop
+press usb
+press tape
+expect ui tape.transport == stop
+press tempo
+expect ui metronome.click == click: play
+press synth
 
 # The tempo key: the metronome's page
 press tempo
@@ -102,3 +134,11 @@ expect ui bar.mode == input
 expect screen golden/m5-library.png
 press mic
 expect ui bar.crumbs == synth / sub
+
+# The number keys choose a sound of the synth or drum page shown last, from any mode (the owner); the tape's page
+# keeps them
+press mixer
+press s3
+press synth
+expect ui bar.crumbs == synth / 3 sub: pluck
+press s1
