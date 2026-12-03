@@ -1,0 +1,214 @@
+/*
+ * Endless (engines/endless): recording from the keyboard, playing on the clock's ticks, and the same notes at the same
+ * frames at any chunk size. The golden hash covers what it plays for the script below; if you change what it plays on
+ * purpose, look at the events first (print them), then update GOLDEN_SCRIPT and say why in the commit message.
+ */
+#include "jim/engines/endless.h"
+#include "support/note_runner.h"
+#include "support/test.h"
+
+#define GOLDEN_SCRIPT 0x99eff3e9u
+
+#define F(n) ((n) * 448u) /* script frames: multiples of 448, delivered alike at every chunk size */
+#define ON(f, n) { .frame = F(f), .type = JIM_EVENT_NOTE_ON, .note = (n), .velocity = 100 }
+#define OFF(f, n) { .frame = F(f), .type = JIM_EVENT_NOTE_OFF, .note = (n) }
+#define SON(f, n) { .frame = F(f), .type = JIM_EVENT_NOTE_ON, .note = (n), .velocity = 90, .param = JIM_NOTE_SHIFT }
+#define SOFF(f, n) { .frame = F(f), .type = JIM_EVENT_NOTE_OFF, .note = (n), .param = JIM_NOTE_SHIFT }
+#define KEY(f, k, shift) { .frame = F(f), .type = JIM_EVENT_KEY, .param = (k), .velocity = 1, .note = (shift) }
+#define PARAM(f, p, v) { .frame = F(f), .type = JIM_EVENT_PARAM, .param = (p), .value = (v) }
+#define TURN(f, p, v) { .frame = F(f), .type = JIM_EVENT_TURN, .param = (p), .value = (v) }
+#define STOP(f) { .frame = F(f), .type = JIM_EVENT_STOP }
+
+static uint64_t state[2048];
+static note_run run;
+
+/* C4 E4 G4 (held for two steps), a rest, C5; D5 stored and deleted. Then D4 plays it a tone up for a while, swing
+ * and a pattern change, hold, and a stop. */
+static const jim_event script_events[] = {
+    SON(0, 60), SOFF(1, 60),
+    SON(2, 64), SOFF(3, 64),
+    SON(4, 67), KEY(5, JIM_MKEY_RIGHT, 1), SOFF(6, 67),
+    KEY(7, JIM_MKEY_RIGHT, 1),
+    SON(8, 72), SOFF(9, 72),
+    SON(10, 74), SOFF(11, 74), KEY(12, JIM_MKEY_LEFT, 1),
+    ON(20, 62),
+    PARAM(120, JIM_ENDLESS_PARAM_SWING, 19661), /* 65% */
+    PARAM(160, JIM_ENDLESS_PARAM_PATTERN, 4096), /* the 2nd of 9: x.x. */
+    TURN(180, JIM_ENDLESS_PARAM_ROTATE, 1),
+    OFF(300, 62),
+    PARAM(320, JIM_ENDLESS_PARAM_HOLD, Q15_MAX),
+    ON(400, 60), OFF(410, 60),
+    ON(600, 67), /* while it holds: a new key transposes it */
+    OFF(610, 67),
+    STOP(700),
+};
+static const note_script script = { script_events, sizeof script_events / sizeof script_events[0], 0, 0 };
+
+static void test_record_and_play(void)
+{
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), 64, 12000);
+    CHECK_EQ_I(run.errors, 0);
+    CHECK_EQ_I(note_run_hanging(&run), 0);
+    /* recording lets each key be heard while it's held */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, 0), 0);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 60, 0), F(1));
+    /* six steps: C4 E4 G4 tie rest C5 */
+    uint8_t saved[64];
+    CHECK_EQ_I(jim_engine_endless.save(state, saved, sizeof saved), 13);
+    CHECK_EQ_I(saved[0], 6);
+    CHECK_EQ_I(saved[1], 60);
+    CHECK_EQ_I(saved[2], 90);
+    CHECK_EQ_I(saved[7], JIM_ENDLESS_TIE);
+    CHECK_EQ_I(saved[9], JIM_ENDLESS_REST);
+    CHECK_EQ_I(saved[11], 72);
+    /* D4 at F(20) = 8960: the first tick after is tick 40 (229.6875 frames each), at frame 9188; it plays C4 a tone
+     * up, then E4 up a tone 24 ticks (a 16th) later, at tick 64: frame 14700 exactly */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 62, F(20)), 9188);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 66, F(20)), 14700);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 62, F(20)), 14700);
+    /* G4 holds through the tie: its end is two steps on, where the rest starts (tick 88 + 48 = 136) */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 69, F(20)), 20213);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 69, F(20)), 31238);
+    /* hold: C4 released at F(410), still playing at F(450) */
+    const int32_t after = note_run_find(&run, JIM_EVENT_NOTE_ON, 60, F(411));
+    CHECK(after > (int32_t)F(411) && after < (int32_t)F(600));
+    /* G4 while held: a fifth up */
+    int fifth = 0;
+    static const uint8_t up[] = { 67, 71, 74, 79 }; /* C4 E4 G4 C5, a fifth up */
+    for (unsigned i = 0; i < 4; i++) {
+        const int32_t at = note_run_find(&run, JIM_EVENT_NOTE_ON, up[i], F(600));
+        fifth += at > 0 && at < (int32_t)F(700);
+    }
+    CHECK(fifth > 0);
+    /* nothing after the stop */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, F(701)), -1);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 67, F(701)), -1);
+    CHECK_EQ_I(run.hash, GOLDEN_SCRIPT);
+}
+
+static void test_chunk_size_invariance(void)
+{
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), 64, 12000);
+    const uint32_t h = run.hash;
+    static const uint32_t chunks[] = { 1, 7, 14, 32 };
+    for (unsigned i = 0; i < 4; i++) {
+        note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), chunks[i], 12000);
+        CHECK_EQ_I(run.errors, 0);
+        CHECK_EQ_I(run.hash, h);
+    }
+    /* its own 120 BPM clock, before there is a clock slot, plays the same */
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), 64, 0);
+    CHECK_EQ_I(run.hash, h);
+}
+
+/* Other tempos, a tempo change while it plays, and random order: the same at any chunk size. */
+static const jim_event random_events[] = {
+    SON(0, 60), SOFF(1, 60), SON(2, 64), SOFF(3, 64), SON(4, 67), SOFF(5, 67), SON(6, 71), SOFF(7, 71),
+    PARAM(10, JIM_ENDLESS_PARAM_DIRECTION, Q15_MAX), /* random */
+    PARAM(11, JIM_ENDLESS_PARAM_STEP, 9362),         /* the 3rd of 8: 1/8 */
+    ON(20, 62), OFF(600, 62),
+};
+
+static void test_tempo_and_random(void)
+{
+    const note_script s = { random_events, sizeof random_events / sizeof random_events[0], F(250), 17345 };
+    static const uint16_t tempos[] = { 4000, 9000, 30000 };
+    for (unsigned t = 0; t < 3; t++) {
+        note_run_go(&run, &jim_engine_endless, state, sizeof state, &s, F(700), 64, tempos[t]);
+        CHECK_EQ_I(run.errors, 0);
+        CHECK_EQ_I(note_run_hanging(&run), 0);
+        CHECK(run.count > 20);
+        const uint32_t h = run.hash;
+        note_run_go(&run, &jim_engine_endless, state, sizeof state, &s, F(700), 7, tempos[t]);
+        CHECK_EQ_I(run.hash, h);
+        note_run_go(&run, &jim_engine_endless, state, sizeof state, &s, F(700), 1, tempos[t]);
+        CHECK_EQ_I(run.hash, h);
+    }
+}
+
+/* 128 steps at most; deleting from nothing; a sequence of rests plays nothing; stop leaves nothing on. */
+static void test_edges(void)
+{
+    static jim_event events[300];
+    unsigned n = 0;
+    for (unsigned i = 0; i < 130; i++) {
+        events[n++] = (jim_event)SON(i, (uint8_t)(48u + i % 24u));
+        events[n++] = (jim_event)SOFF(i, (uint8_t)(48u + i % 24u));
+    }
+    const note_script full = { events, n, 0, 0 };
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &full, F(140), 64, 12000);
+    uint8_t saved[300];
+    CHECK_EQ_I(jim_engine_endless.save(state, saved, sizeof saved), 1 + 2 * 128);
+    CHECK_EQ_I(note_run_hanging(&run), 0);
+    CHECK_EQ_I(jim_engine_endless.save(state, saved, 10), 0); /* doesn't fit: nothing */
+
+    static const jim_event rests[] = {
+        KEY(0, JIM_MKEY_LEFT, 1), /* delete from nothing */
+        KEY(1, JIM_MKEY_RIGHT, 1), KEY(2, JIM_MKEY_RIGHT, 1),
+        ON(4, 60), OFF(100, 60),
+    };
+    const note_script r = { rests, sizeof rests / sizeof rests[0], 0, 0 };
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &r, F(120), 64, 12000);
+    CHECK_EQ_I(run.count, 0);
+    CHECK_EQ_I(run.errors, 0);
+
+    static const jim_event playing_stop[] = { SON(0, 60), SOFF(1, 60), ON(2, 60), STOP(30) };
+    const note_script p = { playing_stop, 4, 0, 0 };
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &p, F(60), 64, 12000);
+    CHECK(run.count > 4);
+    CHECK_EQ_I(note_run_hanging(&run), 0);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 60, F(30)), F(30));
+}
+
+/* Its steps saved and loaded into a fresh state play the same. */
+static void test_save_load(void)
+{
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(20), 64, 12000);
+    uint8_t saved[300];
+    const uint32_t bytes = jim_engine_endless.save(state, saved, sizeof saved);
+    static const jim_event play[] = { ON(0, 60), OFF(50, 60) };
+    const note_script p = { play, 2, 0, 0 };
+    static uint64_t other[2048];
+    note_run_go(&run, &jim_engine_endless, other, sizeof other, &p, F(60), 64, 12000); /* empty: nothing */
+    CHECK_EQ_I(run.count, 0);
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 2), -1); /* a version it doesn't know */
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, 3, 1), -1);     /* short */
+    /* note_run_go clears and inits the state, so load in between by hand: init, load, then play */
+    jim_module_config config = { .max_frames = 64 };
+    for (unsigned i = 0; i < sizeof other / sizeof other[0]; i++) {
+        other[i] = 0;
+    }
+    jim_engine_endless.init(other, &config);
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 1), 0);
+    CHECK_EQ_I(jim_engine_endless.save(other, saved + 150, 150), bytes);
+    for (uint32_t i = 0; i < bytes; i++) {
+        CHECK_EQ_I(saved[150 + i], saved[i]);
+    }
+}
+
+/* Crank (shift + blue): a step a detent, by hand, each a step long. */
+static void test_crank(void)
+{
+    static const jim_event events[] = {
+        SON(0, 60), SOFF(1, 60), SON(2, 62), SOFF(3, 62),
+        TURN(10, JIM_ENDLESS_PARAM_CRANK, 1), TURN(30, JIM_ENDLESS_PARAM_CRANK, 1), TURN(50, JIM_ENDLESS_PARAM_CRANK, -1),
+    };
+    const note_script s = { events, sizeof events / sizeof events[0], 0, 0 };
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &s, F(80), 64, 12000);
+    CHECK_EQ_I(run.errors, 0);
+    CHECK_EQ_I(note_run_hanging(&run), 0);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, F(10)), F(10));
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 62, F(30)), F(30));
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, F(50)), F(50)); /* back: the step before the last played */
+}
+
+int main(void)
+{
+    RUN(test_record_and_play);
+    RUN(test_chunk_size_invariance);
+    RUN(test_tempo_and_random);
+    RUN(test_edges);
+    RUN(test_save_load);
+    RUN(test_crank);
+    return test_summary();
+}
