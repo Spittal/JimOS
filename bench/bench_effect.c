@@ -8,6 +8,9 @@
  */
 #include "jim/engines/drive.h"
 #include "jim/engines/eq.h"
+#include "jim/engines/delay.h"
+#include "jim/engines/reverb.h"
+#include "jim/engines/lfo.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/platform/sim.h"
 
@@ -18,8 +21,13 @@
 #define BLOCKS 200u
 
 static uint64_t state_memory[256];
+static uint64_t bulk_memory[360000u / 8u]; /* the delay's and the reverb's lines: SDRAM on the unit, not modelled here */
+static uint64_t audio_scratch[1024u / 8u];  /* the host's fast scratch (ADR 0009: at least 1 KB) */
 
-static int bench(const jim_module *effect, const char *label, const jim_event *events, uint32_t event_count)
+/* with_bulk: give the module its bulk and the audio scratch (the drive's and the EQ's figures are without: the EQ's
+ * analyser would run). */
+static int bench_with(const jim_module *effect, const char *label, const jim_event *events, uint32_t event_count,
+                      int with_bulk)
 {
     if (effect->state_size > sizeof state_memory) {
         jim_sim_puts("state too large\n");
@@ -29,6 +37,19 @@ static int bench(const jim_module *effect, const char *label, const jim_event *e
         state_memory[i] = 0;
     }
     jim_module_config config = { .max_frames = BLOCK };
+    if (with_bulk) {
+        if (effect->bulk_size > sizeof bulk_memory) {
+            jim_sim_puts("bulk too large\n");
+            return 1;
+        }
+        for (uint32_t i = 0; i < sizeof bulk_memory / sizeof bulk_memory[0]; i++) {
+            bulk_memory[i] = 0;
+        }
+        config.bulk = bulk_memory;
+        config.bulk_bytes = effect->bulk_size;
+        config.audio_scratch = audio_scratch;
+        config.audio_scratch_bytes = sizeof audio_scratch;
+    }
     effect->init(state_memory, &config);
     for (uint32_t i = 0; i < event_count; i++) {
         effect->handle_event(state_memory, &events[i]);
@@ -72,6 +93,36 @@ static int bench(const jim_module *effect, const char *label, const jim_event *e
     return 0;
 }
 
+/* A modulator: cycles a modulate() call of a 32-frame period (the host's, ADR 0009), the mean of 1000. */
+static void bench_modulator(const jim_module *m, const char *label, const jim_event *events, uint32_t event_count)
+{
+    for (uint32_t i = 0; i < sizeof state_memory / sizeof state_memory[0]; i++) {
+        state_memory[i] = 0;
+    }
+    jim_module_config config = { .max_frames = BLOCK };
+    m->init(state_memory, &config);
+    for (uint32_t i = 0; i < event_count; i++) {
+        m->handle_event(state_memory, &events[i]);
+    }
+    uint32_t start = jim_cycles();
+    q15 sum = 0;
+    for (uint32_t i = 0; i < 1000u; i++) {
+        sum = (q15)(sum + m->modulate(state_memory, BLOCK));
+    }
+    uint32_t spent = jim_cycles() - start;
+    jim_sim_puts(m->name);
+    jim_sim_puts(" | ");
+    jim_sim_puts(label);
+    jim_sim_puts(" | cycles a 32-frame period ");
+    jim_sim_put_u32(spent / 1000u);
+    jim_sim_puts(sum == 12345 ? " \n" : "\n"); /* the sum keeps the calls */
+}
+
+static int bench(const jim_module *effect, const char *label, const jim_event *events, uint32_t event_count)
+{
+    return bench_with(effect, label, events, event_count, 0);
+}
+
 int main(void)
 {
     /* The path doesn't branch on the controls, so every setting should cost the same: two, to show it. */
@@ -101,5 +152,31 @@ int main(void)
         { .type = JIM_EVENT_PARAM, .param = JIM_EQ_PARAM_MIX, .value = 20000 },
     };
     failed |= bench(&jim_engine_eq, "all six moved, half wet", all, 7);
+    /* The delay: its lines in bulk (in the simulator plain memory: the unit's SDRAM costs more, E103). */
+    static const jim_event echoing[] = {
+        { .type = JIM_EVENT_PARAM, .param = JIM_DELAY_PARAM_FEEDBACK, .value = 30000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_DELAY_PARAM_PINGPONG, .value = 20000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_DELAY_PARAM_WOW, .value = 20000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_DELAY_PARAM_MIX, .value = 16000 },
+    };
+    static const jim_event bending[] = { /* the time gliding all the way, half a frame a frame */
+        { .type = JIM_EVENT_PARAM, .param = JIM_DELAY_PARAM_TIME, .value = 0 },
+    };
+    failed |= bench_with(&jim_engine_delay, "defaults", 0, 0, 1);
+    failed |= bench_with(&jim_engine_delay, "ping-pong, wow, high feedback", echoing, 4, 1);
+    failed |= bench_with(&jim_engine_delay, "time gliding down", bending, 1, 1);
+    /* The reverb: nine lines in bulk, read and written in bursts. */
+    static const jim_event resizing[] = { /* every line's length gliding */
+        { .type = JIM_EVENT_PARAM, .param = JIM_REVERB_PARAM_SIZE, .value = 0 },
+    };
+    failed |= bench_with(&jim_engine_reverb, "defaults", 0, 0, 1);
+    failed |= bench_with(&jim_engine_reverb, "size gliding", resizing, 1, 1);
+    /* The LFO: once a period, not per frame. */
+    static const jim_event random_shape[] = {
+        { .type = JIM_EVENT_PARAM, .param = JIM_LFO_PARAM_SHAPE, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_LFO_PARAM_RATE, .value = Q15_MAX },
+    };
+    bench_modulator(&jim_engine_lfo, "sine", 0, 0);
+    bench_modulator(&jim_engine_lfo, "random, 20 Hz", random_shape, 2);
     return failed;
 }

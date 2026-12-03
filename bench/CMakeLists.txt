@@ -7,7 +7,7 @@ set_tests_properties(bench_engine PROPERTIES LABELS bench)
 
 # Effect modules (M4.3): one block through the effect alone; see bench_effect.c.
 jim_add_sim_executable(bench_effect bench_effect.c)
-target_link_libraries(bench_effect PRIVATE jim_engine_drive jim_engine_eq)
+target_link_libraries(bench_effect PRIVATE jim_engine_drive jim_engine_eq jim_engine_delay jim_engine_reverb jim_engine_lfo)
 add_test(NAME bench_effect COMMAND bench_effect)
 set_tests_properties(bench_effect PROPERTIES LABELS bench)
 
