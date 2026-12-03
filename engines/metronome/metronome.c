@@ -70,7 +70,7 @@ static void publish(metronome_state *s)
 
 static void set_bpm(metronome_state *s, int32_t bpm_x100)
 {
-    s->bpm_x100 = (uint16_t)(bpm_x100 < (int32_t)BPM_MIN ? BPM_MIN : bpm_x100 > (int32_t)BPM_MAX ? BPM_MAX : bpm_x100);
+    s->bpm_x100 = (uint16_t)(bpm_x100 < (int32_t)BPM_MIN ? BPM_MIN : bpm_x100 > (int32_t)BPM_MAX ? BPM_MAX : (uint32_t)bpm_x100);
     publish(s);
 }
 
