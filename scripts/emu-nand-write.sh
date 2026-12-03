@@ -22,6 +22,14 @@ echo placeholder > "$RUN/fs-root/keep.txt"
 emu_nand "$RUN" nand.img >/dev/null
 python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/nand.img" "$TEBOOT" 0 >/dev/null
 python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/nand.img" "$IMAGE" 4 >/dev/null
+# A checkpoint's block for the image to erase (M7, E122): block 3000's page 0 tagged sequence 0x21.
+python3 -I - "$RUN/nand.img" <<'EOF'
+import sys
+PAGE, SPARE, PAGES, BLOCKS = 2048, 64, 64, 4096
+with open(sys.argv[1], "r+b") as f:
+    f.seek(3000 * PAGES * PAGE); f.write(bytes(range(256)) * 8)
+    f.seek(PAGE * PAGES * BLOCKS + 3000 * PAGES * SPARE); f.write(b"\xff" * 4 + (0x21).to_bytes(4, "little") + b"\0" * 24 + b"\xff" * 32)
+EOF
 cp "$RUN/nand.img" "$RUN/before.img"
 printf 'wait-frames 1 60000\nwait %s\nscreenshot result.ppm\nquit\n' "${JIM_NAND_WAIT_MS:-3000}" > "$RUN/script.txt"
 (cd "$RUN" && OP1EMU_PANEL=a OP1EMU_CODEC_READ= OP1EMU_OTP_FAKE_KEY=1 OP1EMU_NAND_TRACE=nand.trace "$EMU" nand.img \
@@ -40,9 +48,14 @@ for b in range(BLOCKS):
         differs |= before.read(PAGES * size) != after.read(PAGES * size)
     if differs:
         changed.append(b)
-outside = [b for b in changed if not 80 <= b <= 131]
+def free_or_checkpoint(b):  # in the stock storage area (M7): erased before, or the checkpoint's
+    if b < 132:
+        return False
+    before.seek(PAGE * PAGES * BLOCKS + b * PAGES * SPARE); s0 = before.read(SPARE)
+    return s0 == b"\xff" * SPARE or s0[4:8] == (0x21).to_bytes(4, "little")
+outside = [b for b in changed if not 80 <= b <= 131 and not free_or_checkpoint(b)]
 print("blocks changed:", changed)
-print("outside 80-131:", outside if outside else "none")
+print("outside 80-131 and not free or a checkpoint:", outside if outside else "none")
 sys.exit(1 if outside else 0)
 EOF
 # Then TE-BOOT's own installer on the NAND JimOS wrote (the owner: never compromise TE-BOOT's ability to flash):

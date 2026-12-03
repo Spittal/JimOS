@@ -93,6 +93,14 @@ jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/hal_op1.c src/log_ring
               src/nand_read.c src/yaffs_read.c LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
 
+# jimos-os-yaffsfirst (M7 storage stage 5, docs/plans/m7-full-hardware.md; SAFETY.md S3, the owner's approval):
+# jimos-os-nandread that then writes /jimos/test.txt into the stock storage area (or, finding it, checks and removes
+# it), through the guarded driver. Run from RAM, with the owner awake. Never installed.
+jim_op1_image(jimos-os-yaffsfirst SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
+              src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES}
+              src/yaffs_read.c src/yaffs_write.c LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-yaffsfirst PRIVATE JIM_TEST_NAND=1 JIM_TEST_YAFFS_WRITE=1)
+
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
 jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)
@@ -120,6 +128,6 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS -Os)
 
 foreach(image jimos-os jimos-os-hangtest jimos-os-nmitest jimos-os-crashtest jimos-os-stalltest jimos-os-bursttest
-              jimos-os-nandread)
+              jimos-os-nandread jimos-os-yaffsfirst)
     target_compile_definitions(${image} PRIVATE JIM_NAND_STORE=1)
 endforeach()

@@ -6181,3 +6181,36 @@ back, and a power cut after every operation of two files' writing (always mounta
 
 Not yet: the stock firmware itself reading JimOS's files (op1emu runs it only decrypted); JimOS writing on the unit
 (SAFETY.md S3: the driver writes blocks 80-131 only; widening it is the owner's decision, with this as evidence).
+
+## E122: The write driver's guards for the stock storage area (2026-12-03, platform lane; M7 storage stage 5)
+
+The owner approved writing the stock storage area under guards (SAFETY.md S3). `nand_write.c` now also writes
+blocks 132-4095, checking by reading the chip before any command:
+- **erase** only an unmarked block whose page 0 is erased (free) or a checkpoint's (sequence 0x21);
+- **program** only an erased page, spare bytes 0-3 0xFF, a sequence neither erased nor a checkpoint's:
+  - page 0 only in a free block;
+  - a later page only where page 0 has the same sequence (a block JimOS started).
+
+There a mark is spare byte 0 of page 0 or 1. Byte 63 is TE's last Hamming word (E119), so region A's byte-63 rule
+(the boot ROM's mark) would have refused TE's own checkpoint blocks. Region A's rules are unchanged; blocks 0-79 are
+never reached.
+
+**Emulator suite** (`scripts/emu-nand-write.sh`, `jimos-emu-nandwrite`, over a YAFFS2 and a made-up checkpoint block
+3000): REFUSE, ERASE, PROGRAM, AGAIN, LAST (region A, as before), and:
+- **YREFUSE**, all refused:
+  - erasing a block holding data (132);
+  - programming an erased page of it (another sequence);
+  - a free block's page 5 before its page 0;
+  - a spare with a mark byte, or with a checkpoint's sequence;
+  - erasing block 79.
+- **YWRITE**: a free block's pages 0 and 1 programmed and read back. Then refused: page 1 again, page 2 with another
+  sequence, and erasing the block (no longer free).
+- **YCKPT**: the checkpoint's block erases.
+
+All OK. Changed: blocks 131, 3000 and 4000 only (outside 80-131, only blocks that were free or a checkpoint).
+TE-BOOT's installer then installed SOUND15 over it, blocks 0-3 unchanged.
+
+**`jimos-os-yaffsfirst`** (RAM only, never installed): jimos-os-nandread that, once mounted, writes `/jimos/test.txt`
+(3,000 bytes) through the guarded driver, or, finding it, checks and removes it. In op1emu (E6's boot-ROM path):
+`/jimos` made and the file written in free block 136 (5 pages: two headers, two data, the last header); read back
+the same.

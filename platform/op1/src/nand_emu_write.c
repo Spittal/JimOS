@@ -9,7 +9,15 @@
  *           read back the same, every chunk clean;
  *   AGAIN   block 80 erased again reads all 0xFF;
  *   LAST    the region's last page (block 131, page 63) programs and reads back.
- * The script then compares the NAND before and after: nothing outside blocks 80-131 may differ.
+ * The stock storage area's guards (M7, E122), on the YAFFS2 the script lays out (block 132 holds its files; the
+ * script makes block 3000 a checkpoint's):
+ *   YREFUSE refused: erasing block 132 (data); programming 132's erased page 20 (another sequence), a free block's
+ *           page 5 before its page 0, a spare with a mark byte or a checkpoint's sequence; erasing block 79;
+ *   YWRITE  free block 4000: page 0 then page 1 with one sequence number program and read back; page 1 again
+ *           (not erased), page 2 with another sequence, and erasing 4000 (no longer free) are refused;
+ *   YCKPT   the checkpoint's block 3000 erases and reads back erased.
+ * The script then compares the NAND before and after: outside blocks 80-131, only blocks that were free or the
+ * checkpoint's may differ.
  */
 #include "bch.h"
 #include "jim/platform/op1_clocks.h"
@@ -116,6 +124,32 @@ int main(void)
     pattern(63);
     const int last = jim_nand_erase(131) == 0 && jim_nand_program(131, 63, data, spare) == 0 && written(131, 63);
     line(&c, 76, "LAST", last);
+
+    /* the stock storage area */
+    pattern(0);
+    spare[4] = 0x34, spare[5] = 0x12, spare[6] = 0x00, spare[7] = 0x00; /* sequence 0x1234 */
+    int yrefuse = jim_nand_erase(132) < 0 && jim_nand_program(132, 20, data, spare) < 0 &&
+                  jim_nand_program(4001, 5, data, spare) < 0 && jim_nand_erase(79) < 0;
+    spare[1] = 0x00;
+    yrefuse &= jim_nand_program(4001, 0, data, spare) < 0; /* a mark byte */
+    spare[1] = 0xFF;
+    spare[4] = 0x21, spare[5] = 0;
+    yrefuse &= jim_nand_program(4001, 0, data, spare) < 0; /* a checkpoint's sequence */
+    line(&c, 94, "YREFUSE", yrefuse);
+
+    spare[4] = 0x34, spare[5] = 0x12;
+    int ywrite = jim_nand_program(4000, 0, data, spare) == 0 && jim_nand_program(4000, 1, data, spare) == 0;
+    ywrite &= jim_nand_read(4000, 1, 0, back, JIM_NAND_PAGE + JIM_NAND_SPARE) == 0;
+    for (uint32_t i = 0; i < JIM_NAND_PAGE && ywrite; i++) {
+        ywrite = back[i] == data[i];
+    }
+    ywrite &= jim_nand_program(4000, 1, data, spare) < 0; /* not erased */
+    spare[4] = 0x35;
+    ywrite &= jim_nand_program(4000, 2, data, spare) < 0 && jim_nand_erase(4000) < 0;
+    line(&c, 112, "YWRITE", ywrite);
+
+    const int yckpt = jim_nand_erase(3000) == 0 && erased(3000);
+    line(&c, 130, "YCKPT", yckpt);
 
     jim_op1_display_show(frame, c.screen);
     jim_op1_usb_start();

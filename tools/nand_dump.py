@@ -9,6 +9,10 @@ usage:
         cut short (it appends from where it stopped)
   nand_dump.py pages OUT.bin BLOCK:PAGE... [--target device|emu] [--port N]
         whole pages (2048 + 64 bytes each), in the order given
+  nand_dump.py full OUT.bin [--blocks A-B] [--target device|emu] [--port N]
+        every written page of blocks A-B (default 132-4095): records of block (u32), page (u32), then 2048 + 64
+        bytes; erased pages and retired blocks skipped. Resumes an OUT.bin cut short. A copy of the whole stock area
+        before JimOS first writes there (M7 stage 5)
 """
 from __future__ import annotations
 
@@ -44,7 +48,7 @@ def under_local(out: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 3 or argv[1] not in ("spare", "pages"):
+    if len(argv) < 3 or argv[1] not in ("spare", "pages", "full"):
         print(__doc__)
         return 2
     j = jimos()
@@ -70,6 +74,40 @@ def main(argv: list[str]) -> int:
                     rate = (done - at_start) / max(time.monotonic() - started, 1e-6)
                     print(f"  block {block}: {done}/{total} pages, {rate:.0f} pages/s", flush=True)
         print(f"nand_dump: {out}: blocks {first}-{last}, {total * SPARE} bytes")
+        return 0
+    if argv[1] == "full":
+        first, last = (int(x) for x in j.option(rest, "--blocks", "132-4095").split("-"))
+        if not 132 <= first <= last <= 4095:
+            sys.exit("nand_dump: blocks within 132-4095")
+        read, _ = j.connect("nand dump", rest)
+        record = 8 + PAGE + SPARE
+        start_block, start_page = first, 0
+        if out.exists() and out.stat().st_size >= record:
+            size = out.stat().st_size // record * record
+            with out.open("rb") as f:
+                f.seek(size - record)
+                last_rec = f.read(8)
+            b, pg = int.from_bytes(last_rec[:4], "little"), int.from_bytes(last_rec[4:], "little")
+            start_block, start_page = (b, pg + 1) if pg + 1 < PAGES else (b + 1, 0)
+            with out.open("ab") as f:
+                f.truncate(size)
+        started, pages = time.monotonic(), 0
+        with out.open("ab") as f:
+            for block in range(start_block, last + 1):
+                for page in range(start_page if block == start_block else 0, PAGES):
+                    spare = read_at(read, block, page, PAGE, SPARE)
+                    if page == 0 and spare[0] != 0xFF:
+                        break  # retired
+                    if spare == b"\xff" * SPARE:
+                        continue
+                    f.write(block.to_bytes(4, "little") + page.to_bytes(4, "little")
+                            + read_at(read, block, page, 0, PAGE) + spare)
+                    pages += 1
+                if block % 64 == 0:
+                    f.flush()
+                    print(f"  block {block}: {pages} pages, {pages / max(time.monotonic() - started, 1e-6):.0f}/s",
+                          flush=True)
+        print(f"nand_dump: {out}: blocks {start_block}-{last}, {pages} pages this run")
         return 0
     pages = [tuple(int(x) for x in p.split(":")) for p in j.positional(rest)]
     read, _ = j.connect("nand dump", rest)

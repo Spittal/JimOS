@@ -125,7 +125,7 @@ JIM_COLD static int put_page(jim_yaffs_writer *w, uint32_t obj, uint32_t chunk, 
         return -1;
     }
     if (w->block && w->page == PAGES - 1u) { /* the block's last page: its summary */
-        static uint8_t keep[PAGE];
+        uint8_t *keep = w->keep;
         for (uint32_t i = 0; i < PAGE; i++) {
             keep[i] = w->data[i];
             w->data[i] = i < sizeof w->summary ? w->summary[i] : 0xFFu;

@@ -353,6 +353,64 @@ static void yaffs_line(const char *a, uint32_t v, const char *b, uint32_t w)
     jim_hal_log(JIM_LOG_INFO, "test", line);
 }
 
+#ifdef JIM_TEST_YAFFS_WRITE
+#include "nand_write.h"
+#include "yaffs_write.h"
+/* jimos-os-yaffsfirst (M7 storage stage 5, docs/plans/m7-full-hardware.md; SAFETY.md S3, the owner's approval): the
+ * unit's first write into the stock storage area, once mounted. No /jimos/test.txt: /jimos made if needed and the
+ * file written (3,000 bytes, two chunks), read back. There: its bytes checked, then removed. Only under /jimos. */
+static int yaffs_flash_erase(void *ctx, uint32_t block)
+{
+    (void)ctx;
+    return jim_nand_erase(block);
+}
+
+static int yaffs_flash_program(void *ctx, uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
+{
+    (void)ctx;
+    return jim_nand_program(block, page, data, spare);
+}
+
+static void yaffs_first_write(jim_yaffs *fs)
+{
+    static uint8_t want[3000] __attribute__((section(".sdram")));
+    static uint8_t back[3000] __attribute__((section(".sdram")));
+    static jim_yaffs_writer w __attribute__((section(".sdram")));
+    for (uint32_t i = 0; i < sizeof want; i++) {
+        want[i] = i < 15u ? (uint8_t)"JimOS was here."[i] : (uint8_t)('a' + (i * 7u) % 26u);
+    }
+    jim_yaffs_writer_init(&w, fs, (jim_yaffs_flash){ yaffs_flash_erase, yaffs_flash_program, 0 });
+    const uint32_t existing = jim_yaffs_lookup(fs, "/jimos/test.txt");
+    if (existing) {
+        const int32_t n = jim_yaffs_read(fs, existing, 0, back, sizeof back);
+        int same = n == (int32_t)sizeof want;
+        for (uint32_t i = 0; i < sizeof want && same; i++) {
+            same = back[i] == want[i];
+        }
+        yaffs_line("yaffs write: /jimos/test.txt found, bytes ", (uint32_t)n, " same ", (uint32_t)same);
+        const int removed = jim_yaffs_remove(&w, "/jimos/test.txt");
+        yaffs_line("yaffs write: removed (0 ok) ", (uint32_t)-removed, " in block ", w.block);
+        yaffs_line("yaffs write: lookup after ", jim_yaffs_lookup(fs, "/jimos/test.txt"), " ", 0);
+        return;
+    }
+    uint32_t dir = jim_yaffs_lookup(fs, "/jimos");
+    if (!dir) {
+        dir = jim_yaffs_mkdir(&w, "/", "jimos");
+        yaffs_line("yaffs write: mkdir /jimos id ", dir, " in block ", w.block);
+    }
+    const uint32_t id = dir ? jim_yaffs_create(&w, "/jimos", "test.txt", want, sizeof want) : 0;
+    yaffs_line("yaffs write: created /jimos/test.txt id ", id, " block ", w.block);
+    yaffs_line("yaffs write: sequence ", w.sequence, " pages ", w.page);
+    const int32_t n = id ? jim_yaffs_read(fs, id, 0, back, sizeof back) : -1;
+    int same = n == (int32_t)sizeof want;
+    for (uint32_t i = 0; i < sizeof want && same; i++) {
+        same = back[i] == want[i];
+    }
+    yaffs_line("yaffs write: read back bytes ", (uint32_t)n, " same ", (uint32_t)same);
+    yaffs_line("yaffs write: free blocks ", fs->blocks_free, " checkpoint ", fs->blocks_checkpoint);
+}
+#endif
+
 /* A step a main-loop pass (the audio is serviced there: E116's stall net restarts the unit after 2 s). 1 while
  * there's more. */
 static int yaffs_survey(void)
@@ -411,6 +469,9 @@ static int yaffs_survey(void)
             jim_str_append(line, sizeof line, n);
             jim_hal_log(JIM_LOG_INFO, "test", line);
         }
+#ifdef JIM_TEST_YAFFS_WRITE
+        yaffs_first_write(&fs);
+#endif
         ldr = jim_yaffs_lookup(&fs, "/OP1_vdk.ldr");
         h = 0x811C9DC5u;
         total = 0;

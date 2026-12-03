@@ -1,10 +1,17 @@
 /*
- * The NAND, written (M6 stage 2, docs/plans/m6-storage.md; SAFETY.md S3). Only inside JimOS's region, blocks 80-131
- * of the application area, which TE-BOOT's own installer erases at every install: every erase and program checks its
- * block against the region before any command reaches the chip, and refuses a block that carries a bad-block mark
- * (Micron's: spare byte 0 of page 0; the boot ROM's: spare byte 63 of pages 0 and 1). JimOS never writes those spare
- * bytes, so a mark there is never its own. Never SET FEATURES, never OTP, never random data input: the commands are
- * reset, read ID, read, status, program (80h/10h) and erase (60h/D0h).
+ * The NAND, written (M6 stage 2, docs/plans/m6-storage.md; SAFETY.md S3). Two places, every erase and program checked
+ * against them (and the chip read) before any command reaches it:
+ *   - JimOS's region, blocks 80-131 of the application area, which TE-BOOT's own installer erases at every install:
+ *     a block that carries a bad-block mark (Micron's: spare byte 0 of page 0; the boot ROM's: spare byte 63 of
+ *     pages 0 and 1) is refused, and JimOS never writes those spare bytes, so a mark there is never its own;
+ *   - the stock storage area, TE's YAFFS2, blocks 132-4095 (M7, E122; the owner's approval 2026-12-03): there byte 63
+ *     is the last Hamming word's (TE's format, E119) and a mark is spare byte 0 of page 0 or 1 (Micron's, and how
+ *     TE's code retires a block). Only a free block (page 0 erased) or a checkpoint's (sequence 0x21) may be erased;
+ *     only an erased page may be programmed, page 0 only in a free block, a later page only in a block whose page 0
+ *     has the same sequence number: so nothing holding TE's or the stock's data, nor TE's half-written block, can be
+ *     reached, whatever the caller asks.
+ * Blocks 0-79 (TE-BOOT, the application) are never reached. Never SET FEATURES, never OTP, never random data input:
+ * the commands are reset, read ID, read, status, program (80h/10h) and erase (60h/D0h).
  *
  * Proved in op1emu first (jimos-emu-nandwrite, E113); the first program or erase on a unit waits for the owner.
  * The controller as nand_read.c drives it (HRM rev 1.2 ch. 20): commands, addresses and data through the core's
@@ -36,6 +43,23 @@ static int in_region(uint32_t block)
 {
     return block >= JIM_NAND_REGION_FIRST && block <= JIM_NAND_REGION_LAST;
 }
+
+static int in_yaffs(uint32_t block)
+{
+    return block >= JIM_NAND_YAFFS_FIRST && block <= JIM_NAND_YAFFS_LAST;
+}
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+#define CHECKPOINT_SEQUENCE 0x21u
+#if defined(__bfin__)
+#define IN_SDRAM __attribute__((section(".sdram"))) /* main loop only; L1 data is full */
+#else
+#define IN_SDRAM
+#endif
 
 static int expired(uint32_t start, uint32_t us)
 {
@@ -107,10 +131,60 @@ static int marked(uint32_t block)
     return s0[0] != 0xFFu || s0[63] != 0xFFu || s1[63] != 0xFFu;
 }
 
+/* The YAFFS2 area: 1 if spare byte 0 of page 0 or 1 isn't 0xFF (Micron's mark, TE's retiring), or unreadable. Page
+ * 0's spare into `s0`. */
+static int yaffs_marked(uint32_t block, uint8_t s0[64])
+{
+    uint8_t s1[64];
+    if (jim_nand_read(block, 0, JIM_NAND_PAGE, s0, 64) || jim_nand_read(block, 1, JIM_NAND_PAGE, s1, sizeof s1)) {
+        return 1;
+    }
+    return s0[0] != 0xFFu || s1[0] != 0xFFu;
+}
+
+static int all_ff(const uint8_t *p, uint32_t n)
+{
+    unsigned v = 0xFFu;
+    for (uint32_t i = 0; i < n; i++) {
+        v &= p[i];
+    }
+    return v == 0xFFu;
+}
+
+/* Erasable in the YAFFS2 area: unmarked, and page 0 erased (a free block; its data too) or a checkpoint's. */
+static int yaffs_erasable(uint32_t block)
+{
+    static uint8_t page0[JIM_NAND_PAGE] IN_SDRAM;
+    uint8_t s0[64];
+    if (yaffs_marked(block, s0)) {
+        return 0;
+    }
+    if (le32(s0 + 4) == CHECKPOINT_SEQUENCE) {
+        return 1;
+    }
+    return all_ff(s0, sizeof s0) && !jim_nand_read(block, 0, 0, page0, sizeof page0) && all_ff(page0, sizeof page0);
+}
+
+/* Programmable in the YAFFS2 area: see nand_write.h. */
+static int yaffs_programmable(uint32_t block, uint32_t page, const uint8_t *spare)
+{
+    static uint8_t now[JIM_NAND_PAGE + JIM_NAND_SPARE] IN_SDRAM;
+    uint8_t s0[64];
+    const uint32_t sequence = le32(spare + 4);
+    if (page >= JIM_NAND_PAGES || !all_ff(spare, 4) || sequence == 0xFFFFFFFFu || sequence == CHECKPOINT_SEQUENCE ||
+        yaffs_marked(block, s0)) {
+        return 0;
+    }
+    if (jim_nand_read(block, page, 0, now, sizeof now) || !all_ff(now, sizeof now)) {
+        return 0; /* the page isn't erased */
+    }
+    return page == 0 || le32(s0 + 4) == sequence; /* page 0 erased (read just now); or the block JimOS started */
+}
+
 int jim_nand_erase(uint32_t block)
 {
-    if (!in_region(block) || marked(block)) {
-        return -1; /* outside JimOS's region, or a bad block: refused before any command */
+    if (in_yaffs(block) ? !yaffs_erasable(block) : !in_region(block) || marked(block)) {
+        return -1; /* outside both, a bad block, or a block holding data: refused before any command */
     }
     const uint32_t row = block * JIM_NAND_PAGES;
     MMR16(NFC_IRQSTAT) = NBUSYIRQ;
@@ -123,11 +197,13 @@ int jim_nand_erase(uint32_t block)
 
 int jim_nand_program(uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
 {
-    if (!in_region(block) || page >= JIM_NAND_PAGES || spare[0] != 0xFFu || spare[63] != 0xFFu) {
-        return -1; /* outside the region, or a write into the mark bytes: refused */
-    }
-    if (page < 2u && marked(block)) {
-        return -1;
+    if (in_yaffs(block)) {
+        if (!yaffs_programmable(block, page, spare)) {
+            return -1;
+        }
+    } else if (!in_region(block) || page >= JIM_NAND_PAGES || spare[0] != 0xFFu || spare[63] != 0xFFu ||
+               (page < 2u && marked(block))) {
+        return -1; /* outside the region, a write into the mark bytes, or a bad block: refused */
     }
     const uint32_t row = block * JIM_NAND_PAGES + page;
     MMR16(NFC_IRQSTAT) = NBUSYIRQ;

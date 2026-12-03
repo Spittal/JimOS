@@ -34,7 +34,7 @@ typedef struct {
     uint32_t block, page, sequence; /* the block being written (0: none yet) and its next page */
     int checkpoint_gone;
     uint8_t summary[63u * 12u];
-    uint8_t data[2048], spare[64];
+    uint8_t data[2048], spare[64], keep[2048]; /* keep: a page's data while the summary goes out */
 } jim_yaffs_writer;
 
 void jim_yaffs_writer_init(jim_yaffs_writer *w, jim_yaffs *fs, jim_yaffs_flash flash);
