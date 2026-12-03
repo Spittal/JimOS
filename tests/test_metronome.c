@@ -41,7 +41,8 @@ static uint32_t run(const script *s, uint32_t frames, uint32_t block)
         while (next < s->count && s->events[next].frame <= done) {
             jim_engine_metronome.handle_event(state, &s->events[next++]);
         }
-        jim_clock_follow(&counter, &wanted); /* the main loop */
+        jim_engine_metronome.idle(state); /* the main loop: a tapped tempo */
+        jim_clock_follow(&counter, &wanted);
         const uint32_t n = frames - done < block ? frames - done : block;
         jim_clock_publish(&counter);
         jim_engine_metronome.process(state, 0, 0, out_l + done, out_r, n);

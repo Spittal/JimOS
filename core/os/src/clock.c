@@ -22,7 +22,7 @@ JIM_COLD jim_clock_rate jim_clock_rate_for(uint16_t bpm_x100)
     jim_clock_rate r;
     r.bpm_x100 = clamp_bpm(bpm_x100);
     const uint32_t d = (uint32_t)r.bpm_x100 * JIM_PPQN; /* at most 2,880,000 */
-    uint32_t q = FRAMES_X100_A_MINUTE / d, rem = FRAMES_X100_A_MINUTE % d;
+    uint32_t q = FRAMES_X100_A_MINUTE / d, rem = FRAMES_X100_A_MINUTE - q * d;
     /* 17 more bits of the quotient, one at a time (rem < d < 2^22: no overflow), the last for rounding */
     for (int i = 0; i < 17; i++) {
         rem <<= 1;

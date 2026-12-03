@@ -40,3 +40,9 @@ jim_add_sim_executable(bench_os_audio bench_os_audio.c ${PROJECT_SOURCE_DIR}/tes
 target_link_libraries(bench_os_audio PRIVATE jim_os)
 add_test(NAME bench_os_audio COMMAND bench_os_audio)
 set_tests_properties(bench_os_audio PROPERTIES LABELS bench)
+
+# The Time lane (M5): the core's clock, endless's and the arpeggiator's notes(), the metronome; see bench_time.c.
+jim_add_sim_executable(bench_time bench_time.c)
+target_link_libraries(bench_time PRIVATE jim_os jim_engine_endless jim_engine_arp jim_engine_metronome gcc) # libgcc last: the main loop divides
+add_test(NAME bench_time COMMAND bench_time)
+set_tests_properties(bench_time PROPERTIES LABELS bench)

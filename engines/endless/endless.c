@@ -84,17 +84,19 @@ typedef struct endless_state {
     const jim_clock *clock;
 } endless_state;
 
-static uint32_t choice(q15 value, uint32_t n) /* the host sends i * Q15_MAX / (n - 1) for the i-th of n */
+static uint32_t choice(q15 value, uint32_t n)
 {
+    /* The host sends floor(i * Q15_MAX / (n - 1)) for the i-th of n: times n - 1 that is i * 2^15 less under 2^15, so
+     * rounding by 2^15 gives i back (n < 128), with a multiply and a shift, no division (the audio path calls this). */
     const uint32_t v = value < 0 ? 0u : (uint32_t)value;
-    const uint32_t i = (v * (n - 1u) + Q15_MAX / 2u) / Q15_MAX;
+    const uint32_t i = (v * (n - 1u) + 16384u) >> 15;
     return i < n ? i : n - 1u;
 }
 
 static void timing(endless_state *s)
 {
     s->pair = (uint16_t)(2u * step_ticks[s->step]);
-    s->swung = (uint16_t)(s->pair * s->swing_pct / 100u);
+    s->swung = (uint16_t)((s->pair * s->swing_pct * 41944u) >> 22); /* / 100, exact below 14,400 * 2 */
 }
 
 static void pend(endless_state *s, uint8_t type, uint8_t note, uint8_t velocity)

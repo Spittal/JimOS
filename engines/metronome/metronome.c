@@ -11,7 +11,8 @@
  * beat an octave up and louder. It goes to every output (the owner, ADR 0009): the host adds it after the master.
  *
  * Tap timing: the module counts the frames it has been asked for, and a tap arrives between blocks, so a tap is timed
- * to the block (2.9 ms on the unit); four averaged. One division per tap, never per block.
+ * to the block (2.9 ms on the unit); four averaged. The tempo's division is idle()'s, in the main loop, before the
+ * page's next frame (taps come from its page): nothing on the audio path divides.
  */
 #include "jim/engines/metronome.h"
 
@@ -56,6 +57,7 @@ typedef struct metronome_state {
     uint8_t tapped;          /* last_tap holds a tap */
     uint32_t intervals[JIM_METRONOME_TAPS];
     uint8_t interval_count;
+    volatile uint8_t tap_pending; /* a tap for idle() to turn into a tempo */
     jim_tick_reader reader;
 } metronome_state;
 
@@ -76,8 +78,10 @@ static void set_bpm(metronome_state *s, int32_t bpm_x100)
 
 static uint32_t choice(q15 value, uint32_t n)
 {
+    /* The host sends floor(i * Q15_MAX / (n - 1)) for the i-th of n: times n - 1 that is i * 2^15 less under 2^15, so
+     * rounding by 2^15 gives i back (n < 128), with a multiply and a shift, no division (the audio path calls this). */
     const uint32_t v = value < 0 ? 0u : (uint32_t)value;
-    const uint32_t i = (v * (n - 1u) + Q15_MAX / 2u) / Q15_MAX;
+    const uint32_t i = (v * (n - 1u) + 16384u) >> 15;
     return i < n ? i : n - 1u;
 }
 
@@ -95,29 +99,47 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     publish(s);
 }
 
+/* A tap (the tempo key on its page): the interval since the last goes in; idle() works out the tempo (a division:
+ * the main loop's). */
 static void tap(metronome_state *s)
 {
-    if (s->tapped && s->now - s->last_tap <= JIM_METRONOME_TAP_GAP && s->now != s->last_tap) {
-        for (uint32_t i = JIM_METRONOME_TAPS - 1u; i > 0; i--) {
-            s->intervals[i] = s->intervals[i - 1u];
+    if (s->tapped && s->now - s->last_tap <= JIM_METRONOME_TAP_GAP) {
+        if (s->now != s->last_tap) {
+            for (uint32_t i = JIM_METRONOME_TAPS - 1u; i > 0; i--) {
+                s->intervals[i] = s->intervals[i - 1u];
+            }
+            s->intervals[0] = s->now - s->last_tap;
+            if (s->interval_count < JIM_METRONOME_TAPS) {
+                s->interval_count++;
+            }
+            s->tap_pending = 1;
         }
-        s->intervals[0] = s->now - s->last_tap;
-        if (s->interval_count < JIM_METRONOME_TAPS) {
-            s->interval_count++;
-        }
-        uint32_t sum = 0;
-        for (uint32_t i = 0; i < s->interval_count; i++) {
-            sum += s->intervals[i];
-        }
-        /* bpm_x100 = 264,600,000 * count / sum, to a whole BPM; sum < 2^19, so * 4 fits */
-        const uint32_t frames_x4 = (sum * 4u + s->interval_count / 2u) / s->interval_count; /* a beat, x4 */
-        const uint32_t bpm = (FRAMES_X100_A_MINUTE / 25u + frames_x4 / 2u) / frames_x4;   /* whole BPM */
-        set_bpm(s, (int32_t)(bpm * 100u));
-    } else if (!s->tapped || s->now - s->last_tap > JIM_METRONOME_TAP_GAP) {
+    } else {
         s->interval_count = 0; /* the first tap, or after a pause: start again */
     }
     s->last_tap = s->now;
     s->tapped = 1;
+}
+
+/* The tapped tempo: 264,600,000 x count / the intervals' sum, to a whole BPM. Main loop. */
+static JIM_COLD void idle(void *state)
+{
+    metronome_state *s = state;
+    if (!s->tap_pending) {
+        return;
+    }
+    s->tap_pending = 0;
+    const uint32_t count = s->interval_count;
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        sum += s->intervals[i];
+    }
+    if (!count || !sum) {
+        return;
+    }
+    const uint32_t frames_x4 = (sum * 4u + count / 2u) / count; /* a beat, x4: sum < 2^19 */
+    const uint32_t bpm = (FRAMES_X100_A_MINUTE / 25u + frames_x4 / 2u) / frames_x4;
+    set_bpm(s, (int32_t)(bpm * 100u));
 }
 
 static void handle_event(void *state, const jim_event *e)
@@ -167,15 +189,18 @@ static void handle_event(void *state, const jim_event *e)
     }
 }
 
-/* A beat at `tick` (a multiple of 96): its place in the bar, counted on from the last, worked out afresh (one
- * division) only when the count was lost. */
+/* floor(x / b) for b in 2..7 and x < 2^26 (a beat count: ticks / 96), by a multiply: ceil(2^32 / b). */
+static const uint32_t over[8] = { 0, 0, 0x80000000u, 0x55555556u, 0x40000000u, 0x33333334u, 0x2AAAAAABu, 0x24924925u };
+
+/* A beat at `tick` (a multiple of 96): its place in the bar, counted on from the last, or worked out afresh when the
+ * count was lost. No division: the audio path. */
 static uint8_t bar_place(metronome_state *s, uint32_t tick)
 {
-    const uint32_t beat = tick / JIM_PPQN; /* a constant: a multiply */
+    const uint32_t beat = jim_tick_mul_hi(tick, 0xAAAAAAABu) >> 6; /* tick / 96: / 3 by its magic number, / 32 */
     if (s->counted && beat == s->beat + 1u) {
         s->bar_beat = (uint8_t)(s->bar_beat + 1u < s->beats_per_bar ? s->bar_beat + 1u : 0u);
     } else {
-        s->bar_beat = (uint8_t)(beat % s->beats_per_bar);
+        s->bar_beat = (uint8_t)(beat - jim_tick_mul_hi(beat, over[s->beats_per_bar]) * s->beats_per_bar);
     }
     s->beat = beat;
     s->counted = 1;
@@ -195,7 +220,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     uint32_t start[4], n = 0;
     uint8_t accent[4];
     for (uint32_t t = 0; t < k; t++) {
-        if (ticks[t] % JIM_PPQN == 0u) {
+        if (ticks[t] == (jim_tick_mul_hi(ticks[t], 0xAAAAAAABu) >> 6) * JIM_PPQN) { /* a beat: tick % 96 == 0 */
             const uint8_t place = bar_place(s, ticks[t]);
             if (s->running && s->pitch && s->level > 0) {
                 start[n] = at[t];
@@ -302,4 +327,5 @@ const jim_module jim_engine_metronome = {
     .process = process,
     .draw = draw,
     .animating = animating,
+    .idle = idle,
 };
