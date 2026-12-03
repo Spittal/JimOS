@@ -133,6 +133,15 @@ without reflashing the chip off the board.
   - program only an erased page, spare bytes 0–3 left 0xFF. Page 0 only in a free block; a later page only where
     page 0 carries the same sequence number. So it can only extend a block JimOS started, never TE's.
 
+  - **Ownership.** Every page JimOS programs there carries its mark, "JIM" in spare bytes 1–3; TE's code leaves
+    those bytes 0xFF and ignores them (E124). The owner approved it 2026-12-03 ("yup", to a plan naming it). So a
+    used block may also be erased when every written page in it carries the mark: a block JimOS wrote whole, for
+    its own garbage collection.
+  - **Well-formed pages only** (E124). TE-BOOT's installer hangs over a page whose tags claim object 0, with a
+    wrong tags ECC and data that doesn't match its ECC. So the driver programs a page only with an object id from
+    0x10, a chunk id other than 0, and the tags' ECC and the data's Hamming ECC both right; it recomputes them
+    itself.
+
   No block holding TE's or the stock's data can be reached, whatever the caller asks. What is written is TE's own
   format (`yaffs_write.c`, E121), proved in op1emu against TE's own code:
   - TE-BOOT opens a file JimOS wrote and honours its removal;
