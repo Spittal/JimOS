@@ -6371,3 +6371,12 @@ RAM, each read from the installed SOUND15's boot after it:
 
 The burst test: 20 burst-on lines, all `amgctl 01F2 ppi 00080800`. `build/release/SOUND16.OP1` (sha256
 fa2fdb42...5111c6), gate passed.
+
+**SOUND16 flashed** (2026-12-03): S5's copy (hash identical), TE-BOOT installed it, and the owner switched the unit
+on. It booted from the NAND (no "ramrun" line).
+- "store: nothing on the NAND yet": the installer erased region A, as every install does.
+- The stock area mounted in 4.6 s (547 free blocks): "files loaded 1", `sub 01`.
+- A backup equals the one taken before the move.
+
+**The first firmware update the user's store came through by itself, with no backup and restore.** (The "mounted" line
+is logged twice, once loading and once ready: cosmetic.)
