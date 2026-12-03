@@ -146,6 +146,7 @@ SECTIONS
         *(EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) .bss
           EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) .bss.*
           EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) COMMON)
+        *(.l1a_bss) /* the core's audio-path arrays that don't fit bank A2 (E99's .sdram_bss): zeroed with the rest */
         . = ALIGN(4);
         __bss_end = .;
     } > l1_data_a

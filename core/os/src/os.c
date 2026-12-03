@@ -182,8 +182,9 @@ static unsigned mode_place(int mode)
 /* The module on screen: none on the list views, nor on an effects page with no effects. */
 static const jim_module *mode_module(int mode)
 {
-    if (mode == os.mode && (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || os.over == OVER_MOD_LIST)) {
-        return 0; /* the core's own pages */
+    if (mode == os.mode && (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || os.over == OVER_MOD_LIST ||
+                            (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(mode))))) {
+        return 0; /* the core's own pages (the sequencer off: an empty state) */
     }
     if (has_effects(mode) && os.view != VIEW_PAGE) {
         return 0;
@@ -787,6 +788,17 @@ void jim_os_draw(const jim_canvas *c)
         draw_mod_list(c);
         return;
     }
+    if (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(os.mode))) { /* the owner: the feature off, as stock */
+        jim_ui_bar(c, over_names[os.over], "off", os.battery, os.charging, 0, 0);
+        const jim_ui_hint off[] = { key_hint(JIM_UI_KEY_SEQ, "turn it on", "sequencers") };
+        jim_ui_empty(c, "sequencer off", off, 1);
+        if (os.help) {
+            jim_ui_hint hints[2] = { key_hint(JIM_UI_KEY_SEQ, "on, off", "sequencers"),
+                                     note_hint("the keyboard plays the sound") };
+            over_help(c, "sequencer", hints, 2);
+        }
+        return;
+    }
     const jim_module *module = mode_module(os.mode);
     const jim_unit unit = mode_unit(os.mode);
     const int listing = has_effects(os.mode) && os.view != VIEW_PAGE;
@@ -817,9 +829,8 @@ void jim_os_draw(const jim_canvas *c)
             jim_str_append(place, sizeof place, n);
             jim_str_append(place, sizeof place, "%");
         }
-    } else if (os.over == OVER_NOTE && module) { /* the sequencer's page says when it is off */
-        jim_str_copy(place, sizeof place, module->name);
-        jim_str_append(place, sizeof place, jim_os_note_is_on(mode_channel(os.mode)) ? "" : ": off");
+    } else if (os.over == OVER_NOTE && !module) { /* the channel's sequencer off */
+        jim_str_copy(place, sizeof place, "off");
     } else {
         jim_str_copy(place, sizeof place, module ? module->name : "");
         /* Presets hook: Platform to take or redo. "sub: bass", "3 sub: bass" (the sound's number when it isn't 1) */
@@ -1321,15 +1332,19 @@ static int pages_key(jim_key key, int down)
         if (down && channel_mode) {
             jim_browser_close();
             os.view = VIEW_PAGE;
-            if (os.shift || !jim_os_slot_module(ch, JIM_NOTE_PLACE)) {
-                const jim_module *list[16];
-                const unsigned n = note_effects(list);
+            const jim_module *list[16];
+            const unsigned n = note_effects(list);
+            if (os.shift) { /* shift + it: which sequencer (the list) */
                 os.note_row = 0;
                 for (unsigned i = 0; i < n; i++) {
                     os.note_row = list[i] == jim_os_slot_module(ch, JIM_NOTE_PLACE) ? i : os.note_row;
                 }
                 os.over = OVER_NOTE_LIST;
-            } else { /* the owner (stock): a click turns it on or off, and shows its page either way */
+            } else if (!jim_os_slot_module(ch, JIM_NOTE_PLACE)) { /* none chosen yet: the first, on */
+                if (n && jim_os_put(ch, JIM_NOTE_PLACE, list[0]) == 0) {
+                    os.over = OVER_NOTE;
+                }
+            } else { /* the owner (stock): the channel's sequencer on or off, whichever it is; its page either way */
                 jim_os_note_on(ch, !jim_os_note_is_on(ch));
                 os.over = OVER_NOTE;
             }

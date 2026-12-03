@@ -90,3 +90,12 @@ colour, moving as notes are entered and as left and right step. time screens tes
 4. **Waveform previews** in the modules that use samples (the samplers, the library).
 
 And in general: UI and UX decisions follow the stock firmware and its manual (roadmap.md, Decisions).
+
+## The owner's second pass (2026-12-03, on SOUND12)
+
+- **The sequencer key is the channel's sequencer feature on or off** (synth and drum each their own, as stock),
+  whichever sequencer is chosen; off, its page is an empty state ("sequencer off"). With none chosen, the first
+  click turns on the first (endless). Shift + the key: the list. Built.
+- **Modulators: eight a unit,** as effects (JIM_MODS_MAX 8). Built.
+- **To do: the multitrack chooser,** shift + T1 on the tape's page, as shift + T1 chooses the engine in synth and
+  drum (the shell keeps shift + T1 there though the tape takes the T keys). Shift + tape stays the stock's erase.

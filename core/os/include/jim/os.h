@@ -97,7 +97,7 @@ typedef enum jim_unit {
  * chunk, at their frames; it plays the source while on (jim_os_note_on). */
 #define JIM_NOTE_PLACE (1u + JIM_CHAIN_MAX)
 /* ADR 0009: a channel's or the master's modulators (an LFO), each routed to one parameter. */
-#define JIM_MODS_MAX 4u
+#define JIM_MODS_MAX 8u /* as effects (the owner, 2026-12-03) */
 #define JIM_MOD_PLACE (2u + JIM_CHAIN_MAX)
 #define JIM_PLACES (JIM_MOD_PLACE + JIM_MODS_MAX)
 /* Memory for modules added at run time: `fast` (L1 on the unit) tried first for state, `slow` (SDRAM) for the rest and

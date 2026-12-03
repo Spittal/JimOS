@@ -28,13 +28,9 @@ press s1
 press t1
 expect ui bar.crumbs == synth / sub
 
-# The sequencer key with none chosen: the list; orange chooses (and plays it). Then a click is on or off (the owner,
-# as stock), showing its page either way; off, the page says so
+# The sequencer key (the owner, as stock): the channel's sequencer on or off, whichever is chosen, its page either way;
+# off, the page is an empty state. With none chosen yet, the first (endless) comes on. Shift + it: the list.
 press seq
-expect ui bar.crumbs == synth / sequencers
-expect screen golden/m5-sequencers.png
-press enc4
-expect ui bar.mode == sequencer
 expect ui bar.crumbs == sequencer / endless
 expect screen golden/m5-endless.png
 expect ui endless.edit == 1                 # the blue bar under the step being edited (the owner)
@@ -46,11 +42,23 @@ up shift
 expect ui endless.edit == 4
 expect screen golden/m5-endless-notes.png
 press seq
-expect ui bar.crumbs == sequencer / endless: off
+expect ui bar.crumbs == sequencer / off
+expect ui empty == sequencer off
+expect screen golden/m5-sequencer-off.png
 press synth          # a mode key leaves the page
 press seq            # from the synth page: on again, and its page
 expect ui bar.crumbs == sequencer / endless
-press synth          # the sequencer keeps playing
+down shift           # shift + it: the sequencers
+press seq
+up shift
+expect ui bar.crumbs == synth / sequencers
+expect screen golden/m5-sequencers.png
+press enc1           # back
+press drum           # drum has its own: still none chosen
+press seq
+expect ui bar.crumbs == sequencer / endless
+press seq
+press synth          # the synth's still on
 expect ui bar.crumbs == synth / sub
 press seq            # off from wherever
 press synth

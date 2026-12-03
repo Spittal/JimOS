@@ -105,7 +105,12 @@ static struct {
 } pending[PENDING];
 
 /* CPU (ADR 0008): cycles per place, summed over a window of a second of audio, then published for the main loop. */
-static uint32_t cycles_now[JIM_UNITS][PLACES];
+#if defined(__bfin__)
+#define L1_BANK_A __attribute__((section(".l1a_bss"))) /* op1.ld: bank A's .bss (bank A2, the core's, is full) */
+#else
+#define L1_BANK_A
+#endif
+static uint32_t cycles_now[JIM_UNITS][PLACES] L1_BANK_A; /* the audio path's, every run: L1 */
 static uint32_t cycles_last[JIM_UNITS][PLACES] MAIN_LOOP_DATA; /* written once a window; read after window_done */
 static uint32_t window_frames;
 static volatile uint32_t window_done; /* frames in the published window */
