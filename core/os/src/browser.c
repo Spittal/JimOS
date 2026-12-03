@@ -457,6 +457,19 @@ JIM_COLD const char *jim_browser_current(jim_unit channel)
     return o->module && jim_os_slot_module(channel, 0) == o->module ? o->name : 0;
 }
 
+/* Into the highlighted engine's presets: the cursor on the one playing, or the first (whose sound then plays). */
+JIM_COLD static void enter_presets(void)
+{
+    const jim_module *m = engine();
+    b.column = 1;
+    refresh_users(m); /* the store may have changed since */
+    const int row = current_row(m);
+    b.row = row >= 0 ? (unsigned)row : 0u;
+    if (row < 0 && jim_os_slot_module(b.channel, 0) != m) {
+        load(); /* another engine: its init plays, so the keys sound like the column shows */
+    }
+}
+
 JIM_COLD int jim_browser_input(const jim_input *event, int shift)
 {
     if (!b.open) {
@@ -478,8 +491,17 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
         return 1;
     }
     if (event->kind == JIM_INPUT_TURN) {
-        if (event->id != JIM_ENCODER_4) {
-            return 1; /* the browser's: blue, green and white turn nothing here */
+        /* The owner (2026-12-03, as stock): blue scrolls the engines, green the presets (entering them); orange
+         * scrolls the column the cursor is in; white turns nothing */
+        if (event->id == JIM_ENCODER_1) {
+            b.column = 0;
+        } else if (event->id == JIM_ENCODER_2 && b.column == 0) {
+            if (!engine()) {
+                return 1;
+            }
+            enter_presets();
+        } else if (event->id != JIM_ENCODER_2 && event->id != JIM_ENCODER_4) {
+            return 1;
         }
         if (b.column == 0) {
             const jim_module *const *list;
@@ -505,13 +527,7 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
         if (!m) {
             return 1;
         }
-        b.column = 1;
-        refresh_users(m); /* the store may have changed since */
-        const int row = current_row(m);
-        b.row = row >= 0 ? (unsigned)row : 0u;
-        if (row < 0 && jim_os_slot_module(b.channel, 0) != m) {
-            load(); /* another engine: its init plays, so the keys sound like the column shows */
-        }
+        enter_presets();
     } else if (event->id == JIM_KEY_ENC4 && shift) { /* a user's preset: delete it, after asking */
         b.confirm = m && row_kind(m, b.row) == ROW_USER;
     } else if (event->id == JIM_KEY_ENC4 && m && row_kind(m, b.row) == ROW_SAVE) {
@@ -569,7 +585,7 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
     }
     jim_ui_bar(c, mode, place, battery, charging, 1, 0); /* a blue click goes back */
     static char title[JIM_UI_VALUE_MAX];
-    jim_ui_hint hints[6];
+    jim_ui_hint hints[8];
     int count = 0;
     if (b.confirm) { /* as the effects list's (E100): a pop-up */
         jim_str_copy(title, sizeof title, "delete ");
@@ -589,16 +605,18 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
     if (b.column == 0) {
         jim_str_copy(title, sizeof title, "sound / ");
         jim_str_append(title, sizeof title, m ? m->name : "");
+        hints[count++] = enc(JIM_ENCODER_1, 0, "scroll engines", 0);
         hints[count++] = enc(JIM_ENCODER_1, 1, "back", 0);
-        hints[count++] = enc(JIM_ENCODER_4, 0, "scroll engines", 0);
+        hints[count++] = enc(JIM_ENCODER_2, 0, "its presets", 0);
         hints[count++] = enc(JIM_ENCODER_4, 1, "its presets", 0);
     } else {
         const int kind = m ? row_kind(m, b.row) : ROW_INIT;
         jim_str_copy(title, sizeof title, m ? m->name : "");
         jim_str_append(title, sizeof title, " / ");
         jim_str_append(title, sizeof title, row_name(m, b.row));
+        hints[count++] = enc(JIM_ENCODER_1, 0, "scroll engines", 0);
         hints[count++] = enc(JIM_ENCODER_1, 1, "engines", 0);
-        hints[count++] = enc(JIM_ENCODER_4, 0, "scroll presets", 0);
+        hints[count++] = enc(JIM_ENCODER_2, 0, "scroll presets", 0);
         if (kind == ROW_SAVE) {
             hints[count++] = enc(JIM_ENCODER_4, 1, "save it", 0);
             hints[count++] = note("saves the sound you opened with");
