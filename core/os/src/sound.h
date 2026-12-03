@@ -1,0 +1,93 @@
+/*
+ * Sounds (docs/plans/m5-presets.md): a channel's whole setup, its source and its insert effects, each with its values
+ * and its own state, and the JimOS sound file that holds one (.jsnd). Inside core/os.
+ *
+ * The file: all integers little-endian, every chunk padded to 4 bytes.
+ *
+ *   header  "JSND", u16 format (1), u16 flags (0), u32 bytes after the header, u32 CRC-32 of those bytes
+ *   chunk   4-char tag, u32 length, data, padding
+ *     NAME  the sound's name: 1-12 printable ASCII characters
+ *     CHAN  u8: 0 synth, 1 drum
+ *     MODL  one per module, in place order: u8 place (0 the source, 1..8 its effects), u8 id length, the id,
+ *           u16 the module's state version, u8 value count (8), the values as q15 (i16; -1: the host keeps none),
+ *           u8 sample name length, the sample's name in the library (0: none; the owner: samples live apart from
+ *           sounds, a sound only names one), u32 state length, the state (what the module's save() wrote)
+ *
+ * Unknown chunks are skipped, so an older JimOS reads a newer file's known parts; a newer format number is refused.
+ * Encoding and decoding are pure functions of buffers: the host tests them byte for byte (tests/test_sound_format.c).
+ */
+#ifndef JIM_OS_SOUND_H
+#define JIM_OS_SOUND_H
+
+#include <stdint.h>
+
+#include "jim/module.h"
+#include "jim/os.h"
+
+/* Main-loop buffers off L1 (the core's state there is nearly full, E88): in SDRAM on the unit, NOLOAD and not zeroed,
+ * so only for what is written before it is read. */
+#if defined(__bfin__)
+#define JIM_OS_SLOW __attribute__((section(".sdram")))
+#else
+#define JIM_OS_SLOW
+#endif
+
+#define JIM_SOUND_FORMAT 1u
+#define JIM_SOUND_MAX 2048u    /* a whole sound file, at most */
+#define JIM_STATE_MAX 512u     /* one module's state, at most (a drum kit: 384) */
+#define JIM_SOUND_ID_MAX 48u   /* a module's id, with its terminator */
+#define JIM_SAMPLE_NAME_MAX 17u /* a sample's name in the library, with its terminator */
+#define JIM_SOUND_MODULES (1u + JIM_CHAIN_MAX)
+#define JIM_SOUND_NO_VALUE (-1) /* a parameter the host keeps no value for (unnamed, or endless) */
+
+enum { JIM_SOUND_SYNTH = 0, JIM_SOUND_DRUM = 1 };
+
+/* Why a file was refused (jim_sound_decode). */
+enum {
+    JIM_SOUND_OK = 0,
+    JIM_SOUND_NOT_A_SOUND = -1, /* no "JSND" */
+    JIM_SOUND_TRUNCATED = -2,   /* shorter than it says */
+    JIM_SOUND_CORRUPT = -3,     /* the CRC doesn't match */
+    JIM_SOUND_NEWER = -4,       /* made by a newer JimOS */
+    JIM_SOUND_MALFORMED = -5,   /* a chunk or a field out of bounds, or a required chunk missing */
+};
+
+typedef struct jim_sound_module {
+    uint8_t place;
+    char id[JIM_SOUND_ID_MAX];
+    uint16_t state_version;
+    int16_t values[JIM_PARAM_COUNT]; /* q15, or JIM_SOUND_NO_VALUE */
+    char sample[JIM_SAMPLE_NAME_MAX]; /* "": none */
+    uint32_t state_bytes;
+    uint8_t state[JIM_STATE_MAX];
+} jim_sound_module;
+
+typedef struct jim_sound {
+    char name[JIM_NAME_MAX + 1u];
+    uint8_t channel; /* JIM_SOUND_SYNTH or JIM_SOUND_DRUM */
+    uint8_t count;   /* modules: the source first */
+    jim_sound_module modules[JIM_SOUND_MODULES];
+} jim_sound;
+
+/* The file for `sound`: its length, or -1 if it doesn't fit in `max` or a field is out of range. */
+int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t max);
+/* Reads a file into `sound`: JIM_SOUND_OK or a reason above. */
+int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t bytes);
+/* CRC-32 (IEEE, as zip and PNG), for the header and tests. */
+uint32_t jim_sound_crc32(const uint8_t *p, uint32_t bytes);
+
+/* A sound from a module's factory preset (`preset` null: "init", the module's initial values and no state). */
+void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim_module *module, const jim_module_preset *preset);
+
+/* What a channel holds now (main loop): its source and effects, their values and what each one's save() writes, and
+ * the sample each holds (bulk_used() > 0) by name: written to the library first if it changed since it was loaded
+ * (jim_os_slot_sample_changed). 0, or -1 if the channel has no source. */
+int jim_sound_capture(jim_unit channel, jim_sound *sound);
+/* Makes the channel hold `sound`: the source (from the channel's instruments); then, if the sound has effects, they
+ * replace the channel's, in order (from the effects catalogue), each loaded and given its values. A sound with none
+ * (every factory preset) leaves the channel's effects alone (docs/plans/m5-presets.md), unless `exact` (sounds 1-8:
+ * each keeps its own effects, none included). An effect not installed is left out, with a log line.
+ * 0, or -1 if the source isn't installed or was refused (the channel is unchanged). */
+int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact);
+
+#endif

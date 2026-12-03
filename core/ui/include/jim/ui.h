@@ -88,6 +88,23 @@ typedef struct jim_ui_row {
     uint8_t bars[3];
 } jim_ui_row;
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected);
+/* Two lists side by side (the preset browser, docs/plans/m5-presets.md; the owner, 2026-12-02): the left one narrow (an
+ * engine), the right one wide (its presets). `active` (0 left, 1 right) is the one orange scrolls: its selected row is
+ * highlighted with the orange marker; the other's selected row stays highlighted, without it, and its text dim. The left
+ * column's selected row has the orange arrow (an orange click enters the right one). Each column scrolls on its own so
+ * its selected row shows. Marks per row: JIM_UI_MARK_CURRENT, a small yellow dot (what is loaded now);
+ * JIM_UI_MARK_USER, a small hollow square (the user's own, not built in). Records "columns.active" ("left" or "right"),
+ * "left.rows", "right.rows", "left.selected", "right.selected", "left.N" and "right.N" (each shown row's name),
+ * "right.current" (the right row marked current, if shown) and "right.user" ("yes" or "no", for the selected row). */
+#define JIM_UI_MARK_CURRENT 0x1u
+#define JIM_UI_MARK_USER 0x2u
+typedef struct jim_ui_column {
+    const char *const *names;
+    const uint8_t *marks; /* per row (JIM_UI_MARK_*), or null */
+    int count;
+    int selected;
+} jim_ui_column;
+void jim_ui_columns(const jim_canvas *c, const jim_ui_column *left, const jim_ui_column *right, int active);
 /* A small arrow, 4 x 7 pixels, (x, y) its top left: pointing right (`right`: an orange click opens) or left (a blue click
  * goes back), in `colour`. */
 void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colour);

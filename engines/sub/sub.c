@@ -427,6 +427,18 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 #endif
 }
 
+/* Factory presets (the Presets lane, docs/plans/m5-presets.md): cutoff, resonance, env, detune. The shift layer's
+ * values are 0 until it has parameters. */
+static const jim_module_preset factory[] = {
+    { "bass", { 8000, 9000, 14000, 4000 }, 0, 0 },
+    { "pluck", { 6000, 14000, 26000, 6000 }, 0, 0 },
+    { "pad", { 18000, 6000, 6000, 16000 }, 0, 0 },
+    { "lead", { 22000, 16000, 12000, 10000 }, 0, 0 },
+    { "brass", { 12000, 8000, 22000, 12000 }, 0, 0 },
+    { "sweep", { 4000, 24000, 30000, 8000 }, 0, 0 },
+    { "bright", { 28000, 10000, 8000, 14000 }, 0, 0 },
+};
+
 const jim_module JIM_SUB_DESCRIPTOR = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_SYNTH,
@@ -442,6 +454,8 @@ const jim_module JIM_SUB_DESCRIPTOR = {
         { "detune", 9000 },
     },
     .help = { 0 }, /* notes only: the host shows the controls (ui-kit.md) */
+    .presets = factory,
+    .preset_count = sizeof factory / sizeof factory[0],
     .init = init,
     .handle_event = handle_event,
     .process = process,

@@ -1,0 +1,67 @@
+# Sounds 1-8 (docs/plans/m5-presets.md; ADR 0009: the number keys are the shell's in synth and drum modes). Each
+# channel has eight sounds; a number key picks one, keeping the one in play with its edits and its effects. A sound
+# never picked starts as one of the channel's factory presets in order (sound 2 the first). Shift + a number key: that
+# sound, in the browser (as stock). The breadcrumb shows the sound's number when it isn't 1. Run: jimos test.
+# Goldens: golden/sounds-*.png, looked at before committing.
+
+expect ui bar.crumbs == synth / sub
+expect ui encoder.enc1 == 43
+press s2                                    # sound 2: never picked, so sub's first preset
+expect log sound 2
+expect ui bar.crumbs == synth / 2 sub: bass
+expect ui encoder.enc1 == 24                # bass: cutoff 8000
+turn enc1 5                                 # edited
+expect ui encoder.enc1 == 29
+expect screen golden/sounds-2.png
+press s1                                    # back to sound 1, as it was
+expect ui bar.crumbs == synth / sub
+expect ui encoder.enc1 == 43
+press s2                                    # sound 2 kept its edit
+expect ui bar.crumbs == synth / 2 sub: bass
+expect ui encoder.enc1 == 29
+press s5                                    # sound 5: the fourth preset
+expect ui bar.crumbs == synth / 5 sub: lead
+
+# Each sound keeps its own effects
+press s2
+down shift
+press t3
+up shift
+press enc4
+press enc4                                  # a drive on sound 2
+expect ui bar.crumbs == synth / 1/1 drive
+press t1
+press s1
+press t3
+expect ui effects == no effects             # sound 1 has none
+press t1
+press s2
+press t3
+expect ui bar.crumbs == synth / 1/1 drive   # sound 2's is back
+press t1
+
+# Shift + a number key: that sound, in the browser
+down shift
+press s5
+up shift
+expect ui bar.crumbs == synth / sound 5 / sub
+expect ui right.current == lead
+expect screen golden/sounds-browser.png
+press s2                                    # a number key while browsing: the browser follows
+expect ui bar.crumbs == synth / sound 2 / sub
+expect ui right.current == bass
+press enc1
+press enc1
+expect ui bar.crumbs == synth / 2 sub: bass
+
+# Drum mode has its own eight: kits
+press drum
+expect ui bar.crumbs == drum / drumsynth
+press s2
+expect ui bar.crumbs == drum / 2 drumsynth: standard
+press s4
+expect ui bar.crumbs == drum / 4 drumsynth: boomy
+press f3
+expect ui drumsynth.pitch == 42 hz
+press synth                                 # the synth's sound is where it was
+expect ui bar.crumbs == synth / 2 sub: bass

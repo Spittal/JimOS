@@ -10,6 +10,7 @@
 #include "support/test.h"
 
 #define GOLDEN_PATTERN 0x1b32c955u
+#define GOLDEN_LOFI 0xe8c0e79du /* the factory kit "lo-fi", loaded, playing a few keys (test_presets) */
 
 #define MAX_BLOCK 64u
 #define NOTE(k) ((uint8_t)(JIM_DRUMSYNTH_NOTE_BASE + (k)))
@@ -256,6 +257,78 @@ static void test_screen(void)
     CHECK(jim_engine_drumsynth.animating(state) == 1);
 }
 
+
+/* ---- presets (ADR 0009): the kit saved and loaded ---- */
+
+/* Hits on a few keys, the audio's hash. */
+static uint32_t play_hash(void)
+{
+    static const uint8_t keys[] = { 0, 2, 6, 5, 8, 21 };
+    uint32_t hash = TEST_HASH_START;
+    for (unsigned i = 0; i < sizeof keys; i++) {
+        send(JIM_EVENT_NOTE_ON, NOTE(keys[i]), 100, 0, 0);
+        run(4410u);
+        hash = test_hash_stereo(hash, out_l, out_r, 4410u);
+    }
+    return hash;
+}
+
+static void test_presets(void)
+{
+    const jim_module *m = &jim_engine_drumsynth;
+    CHECK(m->save && m->load);
+    CHECK_EQ_I(m->state_version, 1);
+    CHECK(m->preset_count == 4);
+    /* an edited kit, saved, then loaded into a fresh state, plays the same */
+    static uint8_t blob[512], again[512];
+    fresh();
+    send(JIM_EVENT_NOTE_ON, NOTE(2), 100, 0, 0);
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSYNTH_PITCH, 7);
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSYNTH_SHAPE, 20);
+    run(LONG); /* let the snare ring out */
+    CHECK_EQ_I(m->save(state, blob, 383), 0); /* too small: nothing */
+    const uint32_t n = m->save(state, blob, sizeof blob);
+    CHECK_EQ_I(n, 384);
+    const uint32_t edited = play_hash();
+    fresh();
+    CHECK_EQ_I(m->load(state, blob, n, 1), 0);
+    CHECK_EQ_I(jim_drumsynth_control(state, 2, JIM_DRUMSYNTH_PITCH), 11883 + 7 * 683);
+    send(JIM_EVENT_NOTE_ON, NOTE(2), 100, 0, 0); /* the same hit as before saving: noise seeds follow the hits */
+    run(LONG);
+    CHECK(play_hash() == edited);
+    CHECK_EQ_I(m->save(state, again, sizeof again), n);
+    int same = 1;
+    for (uint32_t i = 0; i < n; i++) {
+        same &= blob[i] == again[i];
+    }
+    CHECK(same);
+    /* refused: another version, another size; the kit is untouched */
+    fresh();
+    CHECK_EQ_I(m->load(state, blob, n, 2), -1);
+    CHECK_EQ_I(m->load(state, blob, n - 2u, 1), -1);
+    CHECK_EQ_I(jim_drumsynth_control(state, 2, JIM_DRUMSYNTH_PITCH), 11883);
+    /* every factory kit loads; "standard" is the kit a fresh state starts with */
+    for (unsigned k = 0; k < m->preset_count; k++) {
+        fresh();
+        CHECK_EQ_I(m->load(state, m->presets[k].state, m->presets[k].state_bytes, m->state_version), 0);
+    }
+    fresh();
+    const uint32_t start = play_hash();
+    fresh();
+    m->load(state, m->presets[0].state, m->presets[0].state_bytes, 1);
+    CHECK(play_hash() == start);
+    fresh();
+    m->load(state, m->presets[3].state, m->presets[3].state_bytes, 1);
+    const uint32_t lofi = play_hash();
+    if (lofi != GOLDEN_LOFI) {
+        test_print("     lo-fi hash ");
+        test_print_hex(lofi);
+        test_print("\n");
+    }
+    CHECK(lofi == GOLDEN_LOFI);
+    CHECK(lofi != start);
+}
+
 static void test_golden_and_block_size_invariance(void)
 {
     uint32_t reference = render_hash(32);
@@ -283,6 +356,7 @@ int main(void)
     RUN(test_voices);
     RUN(test_editing);
     RUN(test_screen);
+    RUN(test_presets);
     RUN(test_golden_and_block_size_invariance);
     return test_summary();
 }

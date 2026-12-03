@@ -195,6 +195,15 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
 }
 
+/* Factory presets (the Presets lane, docs/plans/m5-presets.md): level only. Their envelopes (bell's fast attack,
+ * swell's slow one) moved to the voice bank on T2 with the Voice lane; they come back when sounds keep the bank. */
+static const jim_module_preset factory[] = {
+    { "bell", { 26000 }, 0, 0 },
+    { "soft keys", { 24000 }, 0, 0 },
+    { "organ", { 22000 }, 0, 0 },
+    { "swell", { 24000 }, 0, 0 },
+};
+
 const jim_module jim_engine_sine = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_SYNTH,
@@ -210,6 +219,8 @@ const jim_module jim_engine_sine = {
         { "-", 0 },
     },
     .help = { 0 }, /* notes only: the host shows the controls (ui-kit.md); the envelope is on T2 */
+    .presets = factory,
+    .preset_count = sizeof factory / sizeof factory[0],
     .init = init,
     .handle_event = handle_event,
     .process = process,

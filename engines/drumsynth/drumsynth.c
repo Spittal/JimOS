@@ -382,6 +382,140 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
 }
 
+/* ---- presets (ADR 0009; docs/plans/m5-presets.md) ----
+ * The kit is the module's state for a sound: 24 keys x 8 controls, each a little-endian 16-bit value (key by key, in
+ * control order): 384 bytes, state version 1. The voices and the key being edited are not saved. */
+
+#define KIT_VERSION 1u
+#define KIT_BYTES (JIM_DRUMSYNTH_KEYS * CONTROLS * 2u)
+
+static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
+{
+    const drum_state *s = state;
+    uint8_t *o = out;
+    if (max < KIT_BYTES) {
+        return 0;
+    }
+    for (unsigned k = 0; k < JIM_DRUMSYNTH_KEYS; k++) {
+        for (unsigned c = 0; c < CONTROLS; c++) {
+            const uint16_t v = (uint16_t)s->kit[k][c];
+            *o++ = (uint8_t)v;
+            *o++ = (uint8_t)(v >> 8);
+        }
+    }
+    return KIT_BYTES;
+}
+
+static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t version)
+{
+    drum_state *s = state;
+    const uint8_t *p = in;
+    if (version != KIT_VERSION || bytes != KIT_BYTES) {
+        return -1;
+    }
+    for (unsigned k = 0; k < JIM_DRUMSYNTH_KEYS; k++) {
+        for (unsigned c = 0; c < CONTROLS; c++) {
+            const int32_t v = (int16_t)(uint16_t)(p[0] | p[1] << 8);
+            s->kit[k][c] = (int16_t)(v < 0 ? 0 : v > Q15_MAX ? Q15_MAX : v);
+            p += 2;
+        }
+    }
+    return 0;
+}
+
+/* The factory kits, in the standard layout (the keys' names above: kick, kick 2, snare, snare 2, rim, clap, hat, open
+ * hat, toms...), so a sequence still makes sense after a kit change (as stock's factory kits, the OP-1 guide 6.6).
+ * Each is the default kit changed in physical terms. A kit's state is its table's bytes: both targets are
+ * little-endian, as the saved form is. */
+/* shorter decays, less sweep */
+static const int16_t kit_tight[JIM_DRUMSYNTH_KEYS][CONTROLS] = {
+    { 2867, 20542, 13652, 1638, 23590, 3277, 0, 9830 },
+    { 4098, 16907, 16383, 2621, 25363, 9830, 0, 16384 },
+    { 11883, 16116, 4368, 21299, 24540, 0, 0, 6553 },
+    { 13173, 13321, 2730, 24575, 27864, 3277, 0, 9830 },
+    { 19648, 5573, 1638, 9830, 25363, 19660, 0, 9830 },
+    { 22387, 17149, 0, 31129, 19316, 0, 0, 3277 },
+    { 30517, 8081, 0, 32112, 31013, 0, 12288, 0 },
+    { 30517, 22321, 0, 32112, 30364, 0, 12288, 0 },
+    { 6837, 21194, 5461, 3277, 21090, 0, 0, 3277 },
+    { 9320, 20115, 5461, 3277, 22465, 0, 0, 3277 },
+    { 11883, 19162, 5461, 3277, 23590, 0, 0, 3277 },
+    { 19182, 18034, 0, 0, 23590, 26214, 0, 6553 },
+    { 28423, 6953, 0, 0, 23590, 6553, 0, 0 },
+    { 32460, 10589, 0, 32767, 28814, 0, 0, 0 },
+    { 32460, 29115, 0, 32767, 27864, 0, 20479, 3277 },
+    { 31558, 27561, 0, 22937, 30364, 13107, 0, 0 },
+    { 16910, 18034, 21844, 0, 23590, 0, 0, 0 },
+    { 24329, 15527, 16383, 3277, 23590, 16384, 0, 0 },
+    { 1360, 27988, 5461, 0, 23590, 0, 0, 19660 },
+    { 25836, 3794, 5461, 0, 23590, 0, 0, 0 },
+    { 23098, 19814, 0, 32767, 15440, 0, 0, 0 },
+    { 21591, 22321, 1092, 9830, 26739, 29490, 0, 16384 },
+    { 32460, 1500, 0, 16384, 31013, 0, 0, 0 },
+    { 5139, 12368, 8192, 6553, 19316, 0, 0, 26214 },
+};
+/* longer decays; the kicks, toms, boom and thump lower and driven */
+static const int16_t kit_boomy[JIM_DRUMSYNTH_KEYS][CONTROLS] = {
+    { 1667, 26042, 20479, 1638, 23590, 3277, 0, 15830 },
+    { 2898, 22407, 24575, 2621, 25363, 9830, 0, 22384 },
+    { 11883, 21616, 6553, 21299, 24540, 0, 0, 6553 },
+    { 13173, 18821, 4096, 24575, 27864, 3277, 0, 9830 },
+    { 19648, 11073, 2458, 9830, 25363, 19660, 0, 9830 },
+    { 22387, 22649, 0, 31129, 19316, 0, 0, 3277 },
+    { 30517, 13581, 0, 32112, 31013, 0, 12288, 0 },
+    { 30517, 27821, 0, 32112, 30364, 0, 12288, 0 },
+    { 5637, 26694, 8192, 3277, 21090, 0, 0, 9277 },
+    { 8120, 25615, 8192, 3277, 22465, 0, 0, 9277 },
+    { 10683, 24662, 8192, 3277, 23590, 0, 0, 9277 },
+    { 19182, 23534, 0, 0, 23590, 26214, 0, 6553 },
+    { 28423, 12453, 0, 0, 23590, 6553, 0, 0 },
+    { 32460, 16089, 0, 32767, 28814, 0, 0, 0 },
+    { 32460, 32767, 0, 32767, 27864, 0, 20479, 3277 },
+    { 31558, 32767, 0, 22937, 30364, 13107, 0, 0 },
+    { 16910, 23534, 32767, 0, 23590, 0, 0, 0 },
+    { 24329, 21027, 24575, 3277, 23590, 16384, 0, 0 },
+    { 160, 32767, 8192, 0, 23590, 0, 0, 25660 },
+    { 25836, 9294, 8192, 0, 23590, 0, 0, 0 },
+    { 23098, 25314, 0, 32767, 15440, 0, 0, 0 },
+    { 21591, 27821, 1638, 9830, 26739, 29490, 0, 16384 },
+    { 32460, 5008, 0, 16384, 31013, 0, 0, 0 },
+    { 3939, 17868, 12288, 6553, 19316, 0, 0, 32214 },
+};
+/* darker noise, squarer bodies, more drive */
+static const int16_t kit_lofi[JIM_DRUMSYNTH_KEYS][CONTROLS] = {
+    { 2867, 23542, 20479, 1638, 19590, 8277, 0, 17830 },
+    { 4098, 19907, 24575, 2621, 21363, 14830, 0, 24384 },
+    { 11883, 19116, 6553, 21299, 20540, 5000, 0, 14553 },
+    { 13173, 16321, 4096, 24575, 23864, 8277, 0, 17830 },
+    { 19648, 8573, 2458, 9830, 21363, 24660, 0, 17830 },
+    { 22387, 20149, 0, 31129, 15316, 5000, 0, 11277 },
+    { 30517, 11081, 0, 32112, 27013, 5000, 12288, 8000 },
+    { 30517, 25321, 0, 32112, 26364, 5000, 12288, 8000 },
+    { 6837, 24194, 8192, 3277, 17090, 5000, 0, 11277 },
+    { 9320, 23115, 8192, 3277, 18465, 5000, 0, 11277 },
+    { 11883, 22162, 8192, 3277, 19590, 5000, 0, 11277 },
+    { 19182, 21034, 0, 0, 19590, 31214, 0, 14553 },
+    { 28423, 9953, 0, 0, 19590, 11553, 0, 8000 },
+    { 32460, 13589, 0, 32767, 24814, 5000, 0, 8000 },
+    { 32460, 32115, 0, 32767, 23864, 5000, 20479, 11277 },
+    { 31558, 30561, 0, 22937, 26364, 18107, 0, 8000 },
+    { 16910, 21034, 32767, 0, 19590, 5000, 0, 8000 },
+    { 24329, 18527, 24575, 3277, 19590, 21384, 0, 8000 },
+    { 1360, 30988, 8192, 0, 19590, 5000, 0, 27660 },
+    { 25836, 6794, 8192, 0, 19590, 5000, 0, 8000 },
+    { 23098, 22814, 0, 32767, 11440, 5000, 0, 8000 },
+    { 21591, 25321, 1638, 9830, 22739, 32767, 0, 24384 },
+    { 32460, 2508, 0, 16384, 27013, 5000, 0, 8000 },
+    { 5139, 15368, 12288, 6553, 15316, 5000, 0, 32767 },
+};
+
+static const jim_module_preset kits[] = {
+    { "standard", { 0 }, default_kit, KIT_BYTES },
+    { "tight", { 0 }, kit_tight, KIT_BYTES },
+    { "boomy", { 0 }, kit_boomy, KIT_BYTES },
+    { "lo-fi", { 0 }, kit_lofi, KIT_BYTES },
+};
+
 static JIM_COLD int animating(const void *state)
 {
     return jim_drumsynth_voices_sounding(state) != 0u; /* the key strip lights the sounding keys */
@@ -541,4 +675,9 @@ const jim_module jim_engine_drumsynth = {
     .process = process,
     .draw = draw,
     .animating = animating,
+    .state_version = KIT_VERSION,
+    .presets = kits,
+    .preset_count = sizeof kits / sizeof kits[0],
+    .save = save,
+    .load = load,
 };

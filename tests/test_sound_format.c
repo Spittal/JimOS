@@ -1,0 +1,324 @@
+/* The JimOS sound file (core/os/src/sound.h, docs/plans/m5-presets.md): exact bytes, round trips of every factory
+ * preset, and every way a file is refused. */
+#include "jim/engines/drumsynth.h"
+#include "jim/engines/sine.h"
+#include "jim/engines/sub.h"
+#include "jim/hal.h"
+#include "jim/os.h"
+#include "../core/os/src/sound.h"
+#include "support/test.h"
+
+/* ---- the HAL, as little as the core needs ---- */
+
+uint32_t jim_hal_present(void)
+{
+    return 0;
+}
+
+uint32_t jim_hal_present_area(jim_rect area)
+{
+    (void)area;
+    return 0;
+}
+
+uint32_t jim_hal_cycles(void)
+{
+    return 0;
+}
+
+uint32_t jim_hal_cycles_hz(void)
+{
+    return 0;
+}
+
+void jim_hal_clear(void *p, uint32_t bytes)
+{
+    uint8_t *b = p;
+    for (uint32_t i = 0; i < bytes; i++) {
+        b[i] = 0;
+    }
+}
+
+int jim_hal_sound_in_select(jim_sound_in source)
+{
+    (void)source;
+    return -1;
+}
+
+int jim_hal_battery_low(void)
+{
+    return 0;
+}
+
+int jim_hal_battery_charging(void)
+{
+    return -1;
+}
+
+int jim_hal_battery_percent(void)
+{
+    return -1;
+}
+
+int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t name_max, uint32_t *bytes)
+{
+    (void)dir, (void)index, (void)name, (void)name_max, (void)bytes;
+    return -1;
+}
+
+int32_t jim_hal_store_read(const char *path, uint32_t offset, void *buf, uint32_t max)
+{
+    (void)path, (void)offset, (void)buf, (void)max;
+    return -1;
+}
+
+int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes, const void *body, uint32_t body_bytes)
+{
+    (void)path, (void)head, (void)head_bytes, (void)body, (void)body_bytes;
+    return -1;
+}
+
+int jim_hal_store_remove(const char *path)
+{
+    (void)path;
+    return -1;
+}
+
+void jim_hal_log(jim_log_level level, const char *module, const char *text)
+{
+    (void)level;
+    (void)module;
+    (void)text;
+}
+
+/* ---- helpers ---- */
+
+static jim_sound a, b;
+static uint8_t file[JIM_SOUND_MAX], copy[JIM_SOUND_MAX];
+
+static int same_sound(const jim_sound *x, const jim_sound *y)
+{
+    if (x->channel != y->channel || x->count != y->count) {
+        return 0;
+    }
+    for (unsigned i = 0; i <= JIM_NAME_MAX; i++) {
+        if (x->name[i] != y->name[i]) {
+            return 0;
+        }
+        if (!x->name[i]) {
+            break;
+        }
+    }
+    for (unsigned m = 0; m < x->count; m++) {
+        const jim_sound_module *p = &x->modules[m], *q = &y->modules[m];
+        if (p->place != q->place || p->state_version != q->state_version || p->state_bytes != q->state_bytes) {
+            return 0;
+        }
+        for (unsigned i = 0; i < JIM_SOUND_ID_MAX && (p->id[i] || q->id[i]); i++) {
+            if (p->id[i] != q->id[i]) {
+                return 0;
+            }
+        }
+        for (unsigned i = 0; i < JIM_SAMPLE_NAME_MAX && (p->sample[i] || q->sample[i]); i++) {
+            if (p->sample[i] != q->sample[i]) {
+                return 0;
+            }
+        }
+        for (unsigned v = 0; v < JIM_PARAM_COUNT; v++) {
+            if (p->values[v] != q->values[v]) {
+                return 0;
+            }
+        }
+        for (uint32_t i = 0; i < p->state_bytes; i++) {
+            if (p->state[i] != q->state[i]) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+static void put_id(char *out, const char *s)
+{
+    jim_str_copy(out, (int)JIM_SOUND_ID_MAX, s);
+}
+
+/* A sound with a source and an effect, a state blob and a sample name: every field used. */
+static void example(jim_sound *s)
+{
+    jim_str_copy(s->name, (int)sizeof s->name, "bass 2");
+    s->channel = JIM_SOUND_SYNTH;
+    s->count = 2;
+    jim_sound_module *m = &s->modules[0];
+    m->place = 0;
+    put_id(m->id, "org.jimos.sub");
+    m->state_version = 3;
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+        m->values[p] = p < 4 ? (int16_t)(1000 * (p + 1)) : (int16_t)JIM_SOUND_NO_VALUE;
+    }
+    jim_str_copy(m->sample, (int)JIM_SAMPLE_NAME_MAX, "sample 01");
+    m->state_bytes = 5;
+    for (unsigned i = 0; i < 5; i++) {
+        m->state[i] = (uint8_t)(0xA0 + i);
+    }
+    m = &s->modules[1];
+    m->place = 1;
+    put_id(m->id, "org.jimos.drive");
+    m->state_version = 0;
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+        m->values[p] = (int16_t)(p == 0 ? Q15_MAX : 0);
+    }
+    m->sample[0] = 0;
+    m->state_bytes = 0;
+}
+
+static int32_t encoded(void)
+{
+    example(&a);
+    return jim_sound_encode(&a, file, sizeof file);
+}
+
+/* ---- tests ---- */
+
+static void test_crc32(void)
+{
+    const uint8_t check[9] = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+    CHECK_EQ_I(jim_sound_crc32(check, 9), 0xCBF43926u); /* CRC-32's standard check value */
+    CHECK_EQ_I(jim_sound_crc32(check, 0), 0);
+}
+
+/* The format is frozen: these bytes are what JimOS writes, and must always read. */
+static void test_exact_bytes(void)
+{
+    const int32_t n = encoded();
+    /* header 16; NAME 8 + 8; CHAN 8 + 4; MODL 8 + 64 (1+1+13+2+1+16+1+9+4+5 = 53, padded); MODL 8 + 44 (1+1+15+2+1+16+1+4 = 41) */
+    CHECK_EQ_I(n, 16 + 16 + 12 + 64 + 52);
+    CHECK(file[0] == 'J' && file[1] == 'S' && file[2] == 'N' && file[3] == 'D');
+    CHECK_EQ_I(file[4] | file[5] << 8, JIM_SOUND_FORMAT);
+    CHECK_EQ_I(file[8] | file[9] << 8 | file[10] << 16 | (uint32_t)file[11] << 24, n - 16);
+    CHECK(file[16] == 'N' && file[17] == 'A' && file[18] == 'M' && file[19] == 'E');
+    CHECK_EQ_I(file[20], 6);
+    CHECK(file[24] == 'b' && file[29] == '2' && file[30] == 0 && file[31] == 0); /* padded with zeros */
+    CHECK(file[32] == 'C' && file[40] == JIM_SOUND_SYNTH);
+    CHECK(file[44] == 'M' && file[45] == 'O' && file[46] == 'D' && file[47] == 'L');
+    CHECK_EQ_I(file[48], 53);
+    CHECK_EQ_I(file[52], 0);  /* place */
+    CHECK_EQ_I(file[53], 13); /* id length */
+    CHECK_EQ_I(file[67] | file[68] << 8, 3); /* state version */
+    CHECK_EQ_I(file[69], 8);                 /* values */
+    CHECK_EQ_I(file[70] | file[71] << 8, 1000);
+    CHECK_EQ_I(file[78] | file[79] << 8, 0xFFFF); /* no value */
+    CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0x638865AFu); /* the whole file: changes only with the format */
+}
+
+static void test_round_trip(void)
+{
+    const int32_t n = encoded();
+    CHECK(n > 0);
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
+    CHECK(same_sound(&a, &b));
+    CHECK_EQ_I(b.modules[0].values[5], JIM_SOUND_NO_VALUE);
+    /* a file read and written again is the same bytes */
+    CHECK_EQ_I(jim_sound_encode(&b, copy, sizeof copy), n);
+    int same = 1;
+    for (int32_t i = 0; i < n; i++) {
+        same &= file[i] == copy[i];
+    }
+    CHECK(same);
+}
+
+static void test_factory_presets(void)
+{
+    const jim_module *const modules[] = { &jim_engine_sub, &jim_engine_sine, &jim_engine_drumsynth };
+    unsigned presets = 0;
+    for (unsigned i = 0; i < 3; i++) {
+        const jim_module *m = modules[i];
+        for (int p = -1; p < (int)m->preset_count; p++) { /* -1: init */
+            jim_sound_from_preset(&a, i == 2 ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH, m, p < 0 ? 0 : &m->presets[p]);
+            const int32_t n = jim_sound_encode(&a, file, sizeof file);
+            CHECK(n > 0);
+            CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
+            CHECK(same_sound(&a, &b));
+            presets++;
+        }
+        CHECK(m->preset_count > 0); /* every built-in instrument ships some */
+    }
+    CHECK(presets > 3);
+}
+
+static void test_refusals(void)
+{
+    const int32_t n = encoded();
+    CHECK_EQ_I(jim_sound_decode(&b, file, 3), JIM_SOUND_NOT_A_SOUND);
+    CHECK_EQ_I(jim_sound_decode(&b, file, 10), JIM_SOUND_TRUNCATED);
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n - 1u), JIM_SOUND_TRUNCATED);
+    for (int32_t i = 0; i < n; i++) {
+        copy[i] = file[i];
+    }
+    copy[0] = 'X';
+    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_NOT_A_SOUND);
+    copy[0] = 'J';
+    copy[30] ^= 1u; /* a byte of the body: the CRC catches it */
+    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_CORRUPT);
+    copy[30] ^= 1u;
+    copy[4] = 2; /* a newer format */
+    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_NEWER);
+    copy[4] = 1;
+    /* a chunk longer than the file, with a CRC that matches it */
+    copy[20] = 200;
+    const uint32_t crc = jim_sound_crc32(copy + 16, (uint32_t)n - 16u);
+    copy[12] = (uint8_t)crc, copy[13] = (uint8_t)(crc >> 8), copy[14] = (uint8_t)(crc >> 16), copy[15] = (uint8_t)(crc >> 24);
+    CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_MALFORMED);
+}
+
+/* A file with a chunk this JimOS doesn't know (from a newer one) reads: the chunk is skipped. */
+static void test_unknown_chunk(void)
+{
+    const int32_t n = encoded();
+    for (int32_t i = 0; i < n; i++) {
+        copy[i] = file[i];
+    }
+    const uint8_t extra[12] = { 'L', 'F', 'O', ' ', 3, 0, 0, 0, 1, 2, 3, 0 };
+    for (unsigned i = 0; i < 12; i++) {
+        copy[n + (int32_t)i] = extra[i];
+    }
+    const uint32_t total = (uint32_t)n + 12u, body = total - 16u, crc = jim_sound_crc32(copy + 16, body);
+    copy[8] = (uint8_t)body, copy[9] = (uint8_t)(body >> 8), copy[10] = 0, copy[11] = 0;
+    copy[12] = (uint8_t)crc, copy[13] = (uint8_t)(crc >> 8), copy[14] = (uint8_t)(crc >> 16), copy[15] = (uint8_t)(crc >> 24);
+    CHECK_EQ_I(jim_sound_decode(&b, copy, total), JIM_SOUND_OK);
+    CHECK(same_sound(&a, &b));
+}
+
+static void test_encode_limits(void)
+{
+    example(&a);
+    CHECK_EQ_I(jim_sound_encode(&a, file, 100), -1); /* doesn't fit */
+    jim_str_copy(a.name, (int)sizeof a.name, "twelve chars");
+    CHECK(jim_sound_encode(&a, file, sizeof file) > 0);
+    a.name[0] = 0;
+    CHECK_EQ_I(jim_sound_encode(&a, file, sizeof file), -1); /* no name */
+    example(&a);
+    a.name[2] = '\n';
+    CHECK_EQ_I(jim_sound_encode(&a, file, sizeof file), -1); /* not printable */
+    example(&a);
+    a.modules[0].state_bytes = JIM_STATE_MAX + 1u;
+    CHECK_EQ_I(jim_sound_encode(&a, file, sizeof file), -1);
+    example(&a);
+    a.modules[1].place = 0; /* only the first module is the source */
+    CHECK_EQ_I(jim_sound_encode(&a, file, sizeof file), -1);
+    example(&a);
+    a.modules[0].state_bytes = JIM_STATE_MAX; /* the biggest state, with the effect, fits a file */
+    CHECK(jim_sound_encode(&a, file, sizeof file) > 0);
+}
+
+int main(void)
+{
+    RUN(test_crc32);
+    RUN(test_exact_bytes);
+    RUN(test_round_trip);
+    RUN(test_factory_presets);
+    RUN(test_refusals);
+    RUN(test_unknown_chunk);
+    RUN(test_encode_limits);
+    return test_summary();
+}
