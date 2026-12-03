@@ -87,7 +87,7 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
    checkpoint). The store moved there (E126, SOUND16: it outlives firmware updates). The mount takes 0.3 s at
    start, the fast way (E127), and a full mount only after TE-BOOT has written.
 
-### Big files (next: an ADR first)
+### Big files (next: an ADR first; proposed in ADR 0010, waiting for the owner)
 
 The store's RAM copy (6 MB) caps what it holds; an album side or a long sample should live only in the stock area.
 That changes the core's storage contract (`jim/hal.h`), so it needs an ADR first:
