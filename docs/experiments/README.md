@@ -5711,3 +5711,5 @@ screenshot 3.5-12 s against 0.4 s); a RAM run on a freshly booted unit, the same
 the scale's floor with its top at 0 dBFS). The spectrum's top now follows the loudest column, 3 dB above it, up at
 once and easing down 0.25 dB a frame: the 30 dB shown are the 30 that matter, still one scale with the curve. On
 the unit: a chord fills the graph; 250 Hz cut 12 dB drops the bars under the dip as far as the curve.
+
+## E107: The delay and the reverb (in progress, effects lane)
