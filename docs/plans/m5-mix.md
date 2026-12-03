@@ -15,7 +15,10 @@ ABI 6 ([ADR 0009](../adr/0009-abi-6-the-m5-contract.md)).
 - `engines/tape`'s `process_tracks` and `tracks` = 8 (test_tape: the tracks' sum equals `process`,
   frame for frame);
 - `engines/mixer` (test_mixer, bench_mixer);
-- the recorder follows.
+- `engines/recorder` (test_recorder, bench_recorder): one recording, T1 record, T2 play, T3 stop
+  (again: to the start), blue and green move the playhead, white trims the recording, orange sets the
+  playback level. In simulator cycles: recording 90 cycles a frame (9 ‰), playing 53 (5 ‰). The
+  unit's figure depends on SDRAM, so it needs the unit's meters.
 
 **The host's hooks (the Platform lane's), as the mixer uses them:**
 - **Init and track count:** init the mixer with `config.tracks` = the multitrack's `tracks`, and
@@ -30,6 +33,20 @@ ABI 6 ([ADR 0009](../adr/0009-abi-6-the-m5-contract.md)).
   - deliver T1 (`keys`) to the mixer when T1 is pressed while its page is shown: the next bank;
   - draw with `draw`, and redraw while `animating` (the meters);
   - `save`/`load` hold the levels, pans and bank (`state_version` 1).
+
+**The host's hooks for the recorder:**
+- **Where it runs:** in place after the master's effects (`in` is the master, `out` is the master
+  plus its playback), and before a headphones-only click.
+- **Memory:** its `bulk` (`bulk_size` 16 MB, so it takes what the slow arena has, ~14 MB, about 83 s).
+- **Keys:** the COM key shows its page and delivers T1-T3. Draw with `draw`, and redraw while
+  `animating`.
+- **Writing the file:**
+  - `bulk_used()` is 0 while recording. Otherwise it is the recording's bytes at `bulk`'s start:
+    interleaved stereo 16-bit frames, little-endian.
+  - When it turns nonzero, write them as a stereo 16-bit 44.1 kHz WAV, `recording.wav`, and keep
+    `save()`'s 4 bytes (the length) with it.
+- **At start:** fill `bulk` from `recording.wav`, then `load()` the saved state.
+- It never calls storage, and needs no `background()`.
 
 Scope:
 - **The mixer:** a module in a mixer slot. Each multitrack track's level and pan, the master's EQ and

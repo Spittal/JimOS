@@ -1,0 +1,247 @@
+/*
+ * The recorder (docs/plans/m5-mix.md, ADR 0009) through its module ABI: what it records plays back sample for
+ * sample over the master; recording passes the master through untouched, overwrites the last recording, stops when
+ * the memory is full; bulk_used is 0 while recording; the playhead moves; trim and level; save and load; the same
+ * bits whatever the block size.
+ */
+#include "jim/engines/recorder.h"
+#include "jim/ui.h"
+#include "support/test.h"
+
+#define CAPACITY 20000u /* frames of memory */
+#define BLOCK 64u
+
+static uint64_t state[1024];
+static int16_t memory[CAPACITY * 2u];
+static q31 in_l[BLOCK], in_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
+static jim_rgb565 pixels[320 * 160];
+static uint32_t frame; /* the input's clock */
+
+static void start(uint32_t bytes)
+{
+    CHECK(jim_engine_recorder.state_size <= sizeof state);
+    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    for (unsigned i = 0; i < CAPACITY * 2u; i++) {
+        memory[i] = 0x5555; /* not zeroed: the recorder must not read what it hasn't written */
+    }
+    const jim_module_config config = { .max_frames = BLOCK, .bulk = bytes ? memory : 0, .bulk_bytes = bytes };
+    jim_engine_recorder.init(state, &config);
+    frame = 0;
+}
+
+static void key(jim_module_key k)
+{
+    const jim_event down = { 0, JIM_EVENT_KEY, 0, 1, (uint8_t)k, 0 }, up = { 0, JIM_EVENT_KEY, 0, 0, (uint8_t)k, 0 };
+    jim_engine_recorder.handle_event(state, &down);
+    jim_engine_recorder.handle_event(state, &up);
+}
+
+static void event(jim_event_type type, uint8_t param, q15 value)
+{
+    const jim_event e = { 0, type, 0, 0, param, value };
+    jim_engine_recorder.handle_event(state, &e);
+}
+
+/* The master: a different value every frame, left and right apart, with bits below 16 to be rounded. */
+static q31 master(uint32_t f, int right)
+{
+    const int32_t v = (int32_t)((f * 2654435761u) >> 17) - 16384; /* -16384..16383 */
+    return (q31)((uint32_t)(right ? -v : v) << 16) + (q31)(f & 0x7FFFu);
+}
+
+static int16_t rounded(q31 x)
+{
+    const int32_t v = ((x >> 15) + 1) >> 1;
+    return (int16_t)(v > 32767 ? 32767 : v);
+}
+
+/* Runs `frames` with the master (or silence) in, in blocks of `block`; counts outputs that aren't `in` + `expect`. */
+static int run(uint32_t frames, int with_master, uint32_t block, int32_t (*expect)(uint32_t, int), uint32_t from)
+{
+    int bad = 0;
+    for (uint32_t done = 0; done < frames;) {
+        const uint32_t n = frames - done < block ? frames - done : block;
+        for (uint32_t i = 0; i < n; i++) {
+            in_l[i] = with_master ? master(frame + i, 0) : 0;
+            in_r[i] = with_master ? master(frame + i, 1) : 0;
+        }
+        jim_engine_recorder.process(state, in_l, in_r, out_l, out_r, n);
+        for (uint32_t i = 0; i < n; i++) {
+            const q31 el = q31_add_sat(with_master ? master(frame + i, 0) : 0,
+                                       (q31)((uint32_t)(expect ? expect(from + done + i, 0) : 0) << 16));
+            const q31 er = q31_add_sat(with_master ? master(frame + i, 1) : 0,
+                                       (q31)((uint32_t)(expect ? expect(from + done + i, 1) : 0) << 16));
+            bad += out_l[i] != el || out_r[i] != er;
+        }
+        frame += n;
+        done += n;
+    }
+    return bad;
+}
+
+static uint32_t rec_len; /* frames the expected recording holds */
+static int32_t recorded(uint32_t f, int right)
+{
+    return f < rec_len ? rounded(master(f, right)) : 0;
+}
+
+static const char *note(const char *name)
+{
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0 };
+    jim_ui_set_safe((jim_rect){ 0, 0, 317, 147 });
+    jim_ui_begin();
+    jim_engine_recorder.draw(state, &c);
+    const jim_ui_item *item = jim_ui_find(name);
+    return item ? item->value : "";
+}
+
+static void test_records_and_plays_back(void)
+{
+    start(sizeof memory);
+    rec_len = 5000;
+    key(JIM_MKEY_T1);
+    CHECK(jim_str_equal(note("recorder.state"), "rec"));
+    CHECK_EQ_I(run(5000, 1, BLOCK, 0, 0), 0); /* the master passes untouched while recording */
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 0); /* recording: not yet */
+    key(JIM_MKEY_T3);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 5000u * 4u);
+    CHECK(jim_str_equal(note("recorder.length"), "0:00.1"));
+    for (uint32_t f = 0; f < 5000u; f++) { /* what is in memory: interleaved, rounded */
+        if (memory[2u * f] != rounded(master(f, 0)) || memory[2u * f + 1u] != rounded(master(f, 1))) {
+            CHECK_EQ_I(f, -1);
+            break;
+        }
+    }
+    key(JIM_MKEY_T2); /* from where it stopped: the end, so from the start */
+    CHECK(jim_str_equal(note("recorder.state"), "play"));
+    CHECK_EQ_I(run(6000, 0, BLOCK, recorded, 0), 0); /* then silence after its end */
+    CHECK(jim_str_equal(note("recorder.state"), "stop"));
+    key(JIM_MKEY_T2);
+    frame = 0;
+    CHECK_EQ_I(run(3000, 1, BLOCK, recorded, 0), 0); /* over the master: added */
+}
+
+static void test_stop_twice_and_position(void)
+{
+    start(sizeof memory);
+    rec_len = 10000;
+    key(JIM_MKEY_T1);
+    run(10000, 1, BLOCK, 0, 0);
+    key(JIM_MKEY_T3);
+    key(JIM_MKEY_T3); /* again: to the start */
+    CHECK(jim_str_equal(note("recorder.time"), "0:00.0"));
+    event(JIM_EVENT_TURN, 1, 3); /* green: 3 x 10 ms */
+    CHECK(jim_str_equal(note("recorder.time"), "0:00.0"));
+    event(JIM_EVENT_TURN, 0, 1); /* blue: half a second, past the end: the end */
+    CHECK(jim_str_equal(note("recorder.time"), "0:00.2"));
+    event(JIM_EVENT_TURN, 0, -1);
+    event(JIM_EVENT_TURN, 1, 3);
+    key(JIM_MKEY_T2);
+    frame = 0;
+    CHECK_EQ_I(run(1000, 0, BLOCK, recorded, 3u * 441u), 0); /* from 30 ms: frame 1323 on */
+}
+
+static void test_overwrites_and_fills(void)
+{
+    start(sizeof memory);
+    key(JIM_MKEY_T1);
+    run(8000, 1, BLOCK, 0, 0);
+    key(JIM_MKEY_T3);
+    frame = 0;
+    key(JIM_MKEY_T1); /* over it: the new one only */
+    run(5000, 1, BLOCK, 0, 0);
+    key(JIM_MKEY_T3);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 5000u * 4u);
+    key(JIM_MKEY_T1);
+    run(CAPACITY + 500u, 1, BLOCK, 0, 0); /* the memory's end: it stops by itself */
+    CHECK(jim_str_equal(note("recorder.state"), "stop"));
+    CHECK(jim_str_equal(note("recorder.say"), "full"));
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), CAPACITY * 4u);
+
+    start(0); /* no memory: says so, passes the master */
+    key(JIM_MKEY_T1);
+    CHECK(jim_str_equal(note("recorder.say"), "no memory"));
+    CHECK_EQ_I(run(500, 1, BLOCK, 0, 0), 0);
+}
+
+static void test_trim_and_level(void)
+{
+    start(sizeof memory);
+    event(JIM_EVENT_PARAM, 2, Q15_MAX / 2); /* trim: half, reached over its ramp */
+    key(JIM_MKEY_T1);
+    run(4000, 1, BLOCK, 0, 0);
+    key(JIM_MKEY_T3);
+    const int16_t want = rounded(q31_mul_q15(master(3000, 0), Q15_MAX / 2));
+    CHECK_EQ_I(memory[2u * 3000u], want);
+    event(JIM_EVENT_PARAM, 3, 0); /* level: none */
+    key(JIM_MKEY_T3);
+    key(JIM_MKEY_T2);
+    run(2000, 0, BLOCK, 0, 0);
+    CHECK_EQ_I(out_l[BLOCK - 1u], 0);
+}
+
+static uint32_t render(uint32_t block)
+{
+    start(sizeof memory);
+    uint32_t hash = TEST_HASH_START;
+    key(JIM_MKEY_T1);
+    run(3000, 1, block, 0, 0);
+    key(JIM_MKEY_T2);
+    for (uint32_t done = 0; done < 4000u;) {
+        const uint32_t n = 4000u - done < block ? 4000u - done : block;
+        run(n, 1, n, 0, 0); /* compares against nothing useful: only the hash counts here */
+        hash = test_hash_stereo(hash, out_l, out_r, n);
+        done += n;
+    }
+    return hash;
+}
+
+static void test_block_size_invariance(void)
+{
+    const uint32_t h = render(BLOCK);
+    CHECK_EQ_I(render(7), h);
+    CHECK_EQ_I(render(1), h);
+    test_print("    hash ");
+    test_print_hex(h);
+    test_print("\n");
+    CHECK_EQ_I(h, 0xac60aaf1u); /* the golden: 3000 frames recorded, played back over the master (test_records_and_plays_back checks the same sample for sample) */
+}
+
+static void test_save_and_load(void)
+{
+    static uint8_t saved[16];
+    start(sizeof memory);
+    rec_len = 2500;
+    key(JIM_MKEY_T1);
+    run(2500, 1, BLOCK, 0, 0);
+    CHECK_EQ_I(jim_engine_recorder.save(state, saved, sizeof saved), 0); /* recording: nothing */
+    key(JIM_MKEY_T3);
+    const uint32_t n = jim_engine_recorder.save(state, saved, sizeof saved);
+    CHECK_EQ_I(n, 4);
+    /* as the host does at start: bulk filled from the file, then load() */
+    const jim_module_config config = { .max_frames = BLOCK, .bulk = memory, .bulk_bytes = sizeof memory };
+    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    jim_engine_recorder.init(state, &config);
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE + 1u), -1);
+    CHECK_EQ_I(jim_engine_recorder.load(state, saved, n, JIM_RECORDER_STATE_SAVE), 0);
+    CHECK_EQ_I(jim_engine_recorder.bulk_used(state), 2500u * 4u);
+    key(JIM_MKEY_T2);
+    frame = 0;
+    CHECK_EQ_I(run(2500, 0, BLOCK, recorded, 0), 0);
+}
+
+int main(void)
+{
+    test_print("test_recorder\n");
+    RUN(test_records_and_plays_back);
+    RUN(test_stop_twice_and_position);
+    RUN(test_overwrites_and_fills);
+    RUN(test_trim_and_level);
+    RUN(test_block_size_invariance);
+    RUN(test_save_and_load);
+    return test_summary();
+}
