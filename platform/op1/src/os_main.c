@@ -225,8 +225,11 @@ int main(void)
         jim_os_idle_scratch(scratch, scratch_bytes); /* E101: idle()'s FFTs in L1, not SDRAM */
         jim_os_catalogue_add(&jim_engine_drive);
         jim_os_catalogue_add(&jim_engine_eq);
+        /* ADR 0009: the synth's L1 joins the fast arena; the core places sources there at run time (the browser) */
+        jim_os_memory_fast_more(synth_state, sizeof synth_state);
+        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);
     }
-    jim_os_set_engine(&jim_engine_sub, synth_state, sizeof synth_state); /* the keyboard plays it (E48) */
+    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0); /* the keyboard plays it (E48) */
     { /* the tape slot (tape.md): its state, and the big memory cleared by memory DMA */
         static uint64_t tape_state[JIM_TAPE_STATE_BYTES / 8u]; /* in L1 (E88 made room) */
         const int cleared = jim_op1_bulk_zero();

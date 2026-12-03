@@ -116,7 +116,9 @@ Platform lane, some by the lanes themselves in files they own (below).
   (the owner): on saving a sound, the host writes a new recording to the
   library (`samples/sample 01.wav`) and the sound keeps only its name; on
   loading, the host fills `bulk` from the library first, then calls `load`.
-  Modules never see files.
+  Modules never see files. A sample loaded with no saved state (from the
+  library straight into a sampler): the host calls `load(state, NULL,
+  sample_bytes, 0)` (the Sampler lane's reading, 2026-12-02).
 - **Factory presets** (Presets): `const jim_module_preset *presets; uint8_t
   preset_count;` with `{ name (12 characters), values[8] q15, state, state_bytes }`.
 - **Note effects** (Time): `uint32_t (*notes)(void *state, uint32_t frames,

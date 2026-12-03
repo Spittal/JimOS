@@ -669,11 +669,15 @@ int main(int argc, char **argv)
     static uint64_t fast_memory[4096 / 8];             /* as the unit's (.l1a_hi) */
     static uint64_t slow_memory[0x013F0000u / 8];      /* as the unit's .slow (ADR 0009): what it refuses, so does this */
     jim_os_memory(fast_memory, sizeof fast_memory, slow_memory, sizeof slow_memory);
+    static uint64_t fast_more[2048 / 8]; /* as the unit's synth L1 (ADR 0009) */
+    jim_os_memory_fast_more(fast_more, sizeof fast_more);
+    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);
+    jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
     static uint64_t idle_scratch[16384 / 8]; /* E101: as the unit's strip buffer */
     jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);
     jim_os_catalogue_add(&jim_engine_drive);
     jim_os_catalogue_add(&jim_engine_eq);
-    jim_os_set_engine(&jim_engine_sub, sub_state, sizeof sub_state);
+    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0); /* as the unit (ADR 0009) */
     /* The tape slot (tape.md): its big memory, as much as it asks for (40 MB: eight tracks, about a minute). */
     static uint64_t tape_state[2048];
     void *tape_memory = calloc(1, jim_engine_tape.bulk_size);

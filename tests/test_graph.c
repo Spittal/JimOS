@@ -290,6 +290,52 @@ static void test_guard(void)
     CHECK_EQ_I(block(), P * 2);
 }
 
+/* ADR 0009: a channel's source changed at run time: the new one's values reach it, the old one is told to stop, its
+ * memory comes back once the audio path has let go, and a refused change leaves the channel as it was. */
+static int stops;
+static void counting_event(void *state, const jim_event *e)
+{
+    stops += e->type == JIM_EVENT_STOP;
+    one_event(state, e);
+}
+static const jim_module source_counting = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.count", .name = "count",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = one_init, .handle_event = counting_event, .process = dc,
+};
+
+static void test_set_source(void)
+{
+    fresh();
+    stops = 0;
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_counting, 0, 0, 0, 0, 0), 0);
+    block();
+    CHECK(jim_os_slot_module(JIM_UNIT_SYNTH, 0) == &source_counting);
+    const int16_t values[JIM_PARAM_COUNT] = { 5000, JIM_OS_NO_VALUE, -1, -1, -1, -1, -1, -1 };
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, values, 0, 0, 0, 0), 0); /* the old is told to stop */
+    CHECK_EQ_I(block(), 5000);
+    CHECK_EQ_I(stops, 1);
+    CHECK(jim_os_slot_module(JIM_UNIT_SYNTH, 0) == &source_7);
+    for (int i = 0; i < 40; i++) { /* swapping back and forth never runs out: each old state comes back */
+        CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, i & 1 ? &source_7 : &source_100, 0, 0, 0, 0, 0), 0);
+        block();
+        jim_os_tick(0);
+    }
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &fx_plus, 0, 0, 0, 0, 0), -1); /* an effect isn't a source */
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_TAPE, &source_7, 0, 0, 0, 0, 0), -1);   /* the tape's isn't changed */
+    CHECK(jim_os_slot_module(JIM_UNIT_SYNTH, 0) == &source_7);
+    uint32_t bytes = 1;
+    CHECK(jim_os_slot_bulk(JIM_UNIT_SYNTH, 0, &bytes) == 0 && bytes == 0); /* it asked for no big memory */
+    CHECK(jim_os_slot_sample(JIM_UNIT_SYNTH, 0)[0] == 0);
+    const jim_module *const *list;
+    CHECK_EQ_I(jim_os_instruments(JIM_UNIT_SYNTH, &list), 0);
+    CHECK_EQ_I(jim_os_instrument_add(JIM_UNIT_SYNTH, &source_7), 0);
+    CHECK_EQ_I(jim_os_instrument_add(JIM_UNIT_SYNTH, &fx_plus), -1);
+    CHECK_EQ_I(jim_os_instruments(JIM_UNIT_SYNTH, &list), 1);
+    CHECK(list[0] == &source_7);
+}
+
 int main(void)
 {
     RUN(test_order);
@@ -298,5 +344,6 @@ int main(void)
     RUN(test_refusals);
     RUN(test_cpu);
     RUN(test_guard);
+    RUN(test_set_source);
     return test_summary();
 }

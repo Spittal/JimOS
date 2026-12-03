@@ -20,6 +20,12 @@
 #define CATALOGUE 16u
 #define PENDING 8u /* removals waiting for the audio path to let go */
 
+#if defined(__bfin__)
+#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop only: SDRAM, not L1 (not loaded, so set at use) */
+#else
+#define MAIN_LOOP_DATA
+#endif
+
 typedef struct {
     const jim_module *module;
     void *state;
@@ -39,6 +45,16 @@ static struct jim_view_place {
     uint32_t added; /* when it was inserted (a count): the guard bypasses the newest first */
 } view[JIM_UNITS][PLACES];
 static uint8_t view_lengths[JIM_UNITS];
+/* ADR 0009: each place's big memory's size, and the library sample loaded into it (its name, and a checksum of what
+ * the module said it uses, so saving knows whether it changed). */
+static struct {
+    uint32_t bulk_bytes, sample_sum;
+    char sample[JIM_STORE_NAME_MAX + 1u];
+} records[JIM_UNITS][PLACES] MAIN_LOOP_DATA;
+/* The instruments a channel may hold (the Presets lane's browser). */
+#define INSTRUMENTS 16u
+static const jim_module *instruments[JIM_UNITS][INSTRUMENTS] MAIN_LOOP_DATA;
+static unsigned instrument_count[JIM_UNITS] MAIN_LOOP_DATA;
 
 enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS };
 static struct {
@@ -53,7 +69,8 @@ static const q31 *in_left, *in_right; /* E80: this block's input, if the platfor
 static uint32_t in_frames;
 static volatile int monitor; /* the mic key: the input channel is heard (and so recorded) */
 
-static jim_arena fast_arena, slow_arena;
+/* fast_more: the platform's other fast memory (ADR 0009). The arenas' records are main-loop data: SDRAM. */
+static jim_arena fast_arena MAIN_LOOP_DATA, fast_more MAIN_LOOP_DATA, slow_arena MAIN_LOOP_DATA;
 /* ADR 0009: the sample library, for modules' main-loop code (jim/store.h) */
 static const jim_samples library = { jim_samples_count, jim_samples_name, jim_samples_read };
 static void *idle_scratch; /* E101 */
@@ -202,6 +219,8 @@ JIM_COLD static void starting_values(unsigned unit, unsigned place, const jim_mo
     }
 }
 
+JIM_COLD static void record(unsigned unit, unsigned place, uint32_t bulk_bytes, const char *sample, uint32_t loaded);
+
 JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uint32_t size, void *bulk, uint32_t bulk_bytes)
 {
     if ((unsigned)slot >= JIM_SLOTS) {
@@ -234,8 +253,9 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     e->init(s, &config);
     view[unit][0].module = e;
     view[unit][0].state = s;
-    view[unit][0].bulk = 0; /* the platform's, not the arena's */
+    view[unit][0].bulk = bulk; /* the platform's: unalloc never frees it (ADR 0009: jim_os_slot_bulk reports it) */
     starting_values(unit, 0, e);
+    record(unit, 0, bulk_bytes, 0, 0);
     if (push(CMD_SET, unit, 0, 0, e, s) != 0) {
         jim_hal_log(JIM_LOG_ERROR, "module", "set: the queue is full");
     }
@@ -252,8 +272,22 @@ JIM_COLD void jim_os_idle_scratch(void *p, uint32_t bytes)
     idle_scratch_bytes = p ? bytes : 0u;
 }
 
+JIM_COLD void jim_os_memory_fast_more(void *fast, uint32_t bytes)
+{
+    jim_arena_init(&fast_more, fast, bytes);
+}
+
 JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_t slow_bytes)
 {
+    /* first of all (the platform calls this before anything else): main-loop data in SDRAM isn't zeroed at start */
+    jim_arena_init(&fast_more, 0, 0);
+    for (unsigned u = 0; u < JIM_UNITS; u++) {
+        instrument_count[u] = 0;
+        for (unsigned p = 0; p < PLACES; p++) {
+            records[u][p].bulk_bytes = records[u][p].sample_sum = 0;
+            records[u][p].sample[0] = 0;
+        }
+    }
     jim_arena_init(&fast_arena, fast, fast_bytes);
     jim_arena_init(&slow_arena, slow, slow_bytes);
 }
@@ -293,6 +327,7 @@ JIM_COLD void jim_audio_collect(void)
 JIM_COLD static void *alloc(uint32_t bytes, uint32_t align, int fast_first)
 {
     void *p = fast_first ? jim_arena_alloc(&fast_arena, bytes, align) : 0;
+    p = p || !fast_first ? p : jim_arena_alloc(&fast_more, bytes, align);
     p = p ? p : jim_arena_alloc(&slow_arena, bytes, align);
     if (p) {
         jim_hal_clear(p, (bytes + 31u) & ~31u);
@@ -302,11 +337,86 @@ JIM_COLD static void *alloc(uint32_t bytes, uint32_t align, int fast_first)
 
 JIM_COLD static void unalloc(void *p)
 {
-    jim_arena_free(&fast_arena, p);
+    jim_arena_free(&fast_arena, p); /* each ignores what isn't its own (the platform's memory too) */
+    jim_arena_free(&fast_more, p);
     jim_arena_free(&slow_arena, p);
 }
 
+
+/* A FNV-1a checksum over `bytes` at `p`: whether a place's sample changed since it was loaded. Main loop. */
+JIM_COLD static uint32_t sum_of(const void *p, uint32_t bytes)
+{
+    const uint8_t *b = p;
+    uint32_t h = 0x811C9DC5u;
+    for (uint32_t i = 0; b && i < bytes; i++) {
+        h = (h ^ b[i]) * 0x01000193u;
+    }
+    return h;
+}
+
+JIM_COLD static uint32_t used_now(unsigned unit, unsigned place)
+{
+    const jim_module *e = view[unit][place].module;
+    const uint32_t used = e && e->bulk_used && view[unit][place].bulk ? e->bulk_used(view[unit][place].state) : 0u;
+    return used < records[unit][place].bulk_bytes ? used : records[unit][place].bulk_bytes;
+}
+
+/* init, then the library's sample into bulk (ADR 0009: before load), then load: a state before it joins the audio
+ * graph. With a sample and no saved state the host calls load(state, NULL, sample_bytes, 0) (the Sampler lane). */
+JIM_COLD static void prepare(const jim_module *e, void *state, void *bulk, uint32_t bulk_bytes, const void *data,
+                             uint32_t bytes, uint16_t version, const char *sample, uint32_t *sample_bytes)
+{
+    const jim_module_config config = { .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk, .bulk_bytes = bulk_bytes,
+                                       .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
+                                       .samples = &library };
+    e->init(state, &config);
+    int32_t got = -1;
+    if (sample && sample[0] && bulk) {
+        got = jim_samples_read_named(sample, bulk, bulk_bytes);
+        if (got < 0) {
+            jim_hal_log(JIM_LOG_WARN, "module", "its sample isn't in the library");
+        }
+    }
+    *sample_bytes = got > 0 ? (uint32_t)got : 0u;
+    if (e->load && bytes && e->load(state, data, bytes, version) != 0) {
+        jim_hal_log(JIM_LOG_WARN, "module", "it refused its saved state: its values only");
+    } else if (e->load && !bytes && got > 0) {
+        e->load(state, 0, (uint32_t)got, 0);
+    }
+}
+
+/* A place's values: what the screen shows and the PARAM events, from q15 (JIM_OS_NO_VALUE: the shown value kept). */
+JIM_COLD static void send_values(unsigned unit, unsigned place, const int16_t *values)
+{
+    const jim_module *e = view[unit][place].module;
+    for (unsigned p = 0; e && p < JIM_PARAM_COUNT; p++) { /* endless controls have no value; unnamed ones aren't used */
+        if (!e->params[p].name || (e->endless & (1u << p))) {
+            continue;
+        }
+        q15 v = (q15)(view[unit][place].values[p] * Q15_MAX / JIM_OS_VALUE_MAX);
+        if (values && values[p] != JIM_OS_NO_VALUE) {
+            v = values[p] < 0 ? 0 : values[p];
+            view[unit][place].values[p] = (uint8_t)((v * JIM_OS_VALUE_MAX + Q15_MAX / 2) / Q15_MAX);
+        }
+        const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)p, v };
+        push(CMD_EVENT, unit, place, &ev, 0, 0);
+    }
+}
+
+JIM_COLD static void record(unsigned unit, unsigned place, uint32_t bulk_bytes, const char *sample, uint32_t loaded)
+{
+    records[unit][place].bulk_bytes = bulk_bytes;
+    jim_str_copy(records[unit][place].sample, sizeof records[unit][place].sample, loaded && sample ? sample : "");
+    records[unit][place].sample_sum = loaded ? sum_of(view[unit][place].bulk, used_now(unit, place)) : 0u;
+}
+
 JIM_COLD int jim_os_insert(jim_unit unit, unsigned place, const jim_module *e)
+{
+    return jim_os_insert_loaded(unit, place, e, 0, 0, 0, 0, 0);
+}
+
+JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_module *e, const int16_t *values,
+                                  const void *data, uint32_t bytes, uint16_t version, const char *sample)
 {
     collect();
     const char *why = refusal(e);
@@ -341,12 +451,11 @@ JIM_COLD int jim_os_insert(jim_unit unit, unsigned place, const jim_module *e)
         jim_hal_log(JIM_LOG_ERROR, "module", why);
         return -1;
     }
-    const jim_module_config config = { .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk,
-                                       .bulk_bytes = bulk ? e->bulk_size : 0u, .idle_scratch = idle_scratch,
-                                       .idle_scratch_bytes = idle_scratch_bytes, .samples = &library };
-    e->init(state, &config);
+    uint32_t loaded;
+    prepare(e, state, bulk, bulk ? e->bulk_size : 0u, data, bytes, version, sample, &loaded);
     for (unsigned i = view_lengths[unit]; i >= place; i--) { /* make room in the view */
         view[unit][i + 1u] = view[unit][i];
+        records[unit][i + 1u] = records[unit][i];
     }
     view_lengths[unit]++;
     view[unit][place].module = e;
@@ -356,14 +465,9 @@ JIM_COLD int jim_os_insert(jim_unit unit, unsigned place, const jim_module *e)
     static uint32_t inserts;
     view[unit][place].added = ++inserts;
     starting_values(unit, place, e);
+    record(unit, place, bulk ? e->bulk_size : 0u, sample, loaded);
     push(CMD_INSERT, unit, place, 0, e, state);
-    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) { /* it starts where its screen does; endless controls have none */
-        if (e->params[p].name && !(e->endless & (1u << p))) {
-            const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)p,
-                                   (q15)(view[unit][place].values[p] * Q15_MAX / JIM_OS_VALUE_MAX) };
-            push(CMD_EVENT, unit, place, &ev, 0, 0);
-        }
-    }
+    send_values(unit, place, values); /* it starts where its screen does */
     char line[48];
     jim_str_copy(line, sizeof line, "added ");
     jim_str_append(line, sizeof line, e->name);
@@ -390,6 +494,7 @@ JIM_COLD int jim_os_remove(jim_unit unit, unsigned place)
     pending[slot].mark = head;
     for (unsigned i = place; i < view_lengths[unit]; i++) {
         view[unit][i] = view[unit][i + 1u];
+        records[unit][i] = records[unit][i + 1u];
     }
     view[unit][view_lengths[unit]].module = 0;
     view_lengths[unit]--;
@@ -463,7 +568,130 @@ JIM_COLD int jim_os_move(jim_unit unit, unsigned place, int delta)
     const struct jim_view_place t = view[unit][first];
     view[unit][first] = view[unit][first + 1u];
     view[unit][first + 1u] = t;
+    char held[sizeof records[0][0]];
+    uint8_t *a = (uint8_t *)&records[unit][first], *b = (uint8_t *)&records[unit][first + 1u];
+    for (unsigned i = 0; i < sizeof held; i++) { /* the records follow their places */
+        held[i] = (char)a[i];
+        a[i] = b[i];
+        b[i] = (uint8_t)held[i];
+    }
     return 0;
+}
+
+JIM_COLD int jim_os_set_source(jim_unit channel, const jim_module *e, const int16_t *values, const void *data,
+                               uint32_t bytes, uint16_t version, const char *sample)
+{
+    collect();
+    const char *why = refusal(e);
+    if (!why && e->kind != JIM_MODULE_SYNTH) {
+        why = "refused: a channel's source is a synth";
+    }
+    if (!why && channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) {
+        why = "refused: only the synth and drum channels change their source";
+    }
+    if (!why && (e->state_align > 32u || head - tail + 2u + JIM_PARAM_COUNT > QUEUE)) {
+        why = e->state_align > 32u ? "refused: state alignment over 32" : "refused: busy, try again";
+    }
+    unsigned slot = PENDING;
+    for (unsigned i = 0; !why && i < PENDING && slot == PENDING; i++) {
+        slot = !pending[i].state && !pending[i].bulk ? i : PENDING;
+    }
+    if (!why && slot == PENDING) {
+        why = "refused: busy, try again"; /* too many changes still in flight */
+    }
+    void *state = 0, *bulk = 0;
+    if (!why) {
+        state = alloc(e->state_size, e->state_align, 1);
+        why = state ? 0 : "refused: no memory for its state";
+    }
+    if (!why && e->bulk_size) {
+        bulk = alloc(e->bulk_size, 32u, 0); /* none: the module runs without, as the ABI allows */
+    }
+    if (why) {
+        unalloc(state);
+        jim_hal_log(JIM_LOG_ERROR, "module", why);
+        return -1;
+    }
+    uint32_t loaded;
+    prepare(e, state, bulk, bulk ? e->bulk_size : 0u, data, bytes, version, sample, &loaded);
+    if (view[channel][0].module) { /* the old source: its notes stop now; its memory goes once the audio has let go */
+        const jim_event stop = { 0, JIM_EVENT_STOP, 0, 0, 0, 0 };
+        push(CMD_EVENT, channel, 0, &stop, 0, 0);
+        pending[slot].state = view[channel][0].state; /* the platform's own memory is never freed (unalloc) */
+        pending[slot].bulk = view[channel][0].bulk;
+    }
+    push(CMD_SET, channel, 0, 0, e, state);
+    pending[slot].mark = head;
+    view[channel][0].module = e;
+    view[channel][0].state = state;
+    view[channel][0].bulk = bulk;
+    starting_values(channel, 0, e);
+    record(channel, 0, bulk ? e->bulk_size : 0u, sample, loaded);
+    send_values(channel, 0, values);
+    char line[48];
+    jim_str_copy(line, sizeof line, "source: ");
+    jim_str_append(line, sizeof line, e->name);
+    jim_hal_log(JIM_LOG_INFO, "module", line);
+    return 0;
+}
+
+JIM_COLD void jim_os_set_values(jim_unit unit, unsigned place, const int16_t values[JIM_PARAM_COUNT])
+{
+    if ((unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module &&
+        head - tail + JIM_PARAM_COUNT <= QUEUE) {
+        send_values(unit, place, values);
+    }
+}
+
+JIM_COLD int jim_os_instrument_add(jim_unit channel, const jim_module *e)
+{
+    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || refusal(e) || e->kind != JIM_MODULE_SYNTH ||
+        instrument_count[channel] >= INSTRUMENTS) {
+        return -1;
+    }
+    instruments[channel][instrument_count[channel]++] = e;
+    return 0;
+}
+
+JIM_COLD unsigned jim_os_instruments(jim_unit channel, const jim_module *const **list)
+{
+    if ((unsigned)channel >= JIM_UNITS) {
+        return 0;
+    }
+    *list = instruments[channel];
+    return instrument_count[channel];
+}
+
+JIM_COLD const void *jim_os_slot_bulk(jim_unit unit, unsigned place, uint32_t *bytes)
+{
+    const int there = (unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module;
+    if (bytes) {
+        *bytes = there ? records[unit][place].bulk_bytes : 0u;
+    }
+    return there ? view[unit][place].bulk : 0;
+}
+
+JIM_COLD const char *jim_os_slot_sample(jim_unit unit, unsigned place)
+{
+    return (unsigned)unit < JIM_UNITS && place < PLACES ? records[unit][place].sample : "";
+}
+
+JIM_COLD int jim_os_slot_sample_changed(jim_unit unit, unsigned place)
+{
+    if ((unsigned)unit >= JIM_UNITS || place >= PLACES || !view[unit][place].module) {
+        return 0;
+    }
+    const uint32_t used = used_now(unit, place);
+    return used && (!records[unit][place].sample[0] ||
+                    sum_of(view[unit][place].bulk, used) != records[unit][place].sample_sum);
+}
+
+JIM_COLD void jim_os_slot_sample_saved(jim_unit unit, unsigned place, const char *name)
+{
+    if ((unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module) {
+        jim_str_copy(records[unit][place].sample, sizeof records[unit][place].sample, name ? name : "");
+        records[unit][place].sample_sum = sum_of(view[unit][place].bulk, used_now(unit, place));
+    }
 }
 
 JIM_COLD unsigned jim_os_chain_length(jim_unit unit)

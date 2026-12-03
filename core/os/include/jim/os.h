@@ -84,7 +84,7 @@ typedef enum jim_unit { JIM_UNIT_SYNTH, JIM_UNIT_DRUM, JIM_UNIT_INPUT, JIM_UNIT_
 #define JIM_CHAIN_MAX 8u /* effects a channel or the master may hold (the CPU is the real limit) */
 /* Memory for modules added at run time: `fast` (L1 on the unit) tried first for state, `slow` (SDRAM) for the rest and
  * for big memory. Before jim_os_start. Either may be null. */
-void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_t slow_bytes);
+void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_t slow_bytes); /* first, before any other jim_os_* */
 /* Fast memory modules may use inside idle() (jim_module_config.idle_scratch, E101): on the unit, the screen's strip
  * buffer, which only drawing uses. Before any module is set. */
 void jim_os_idle_scratch(void *p, uint32_t bytes);
@@ -97,6 +97,31 @@ int jim_os_insert(jim_unit unit, unsigned place, const jim_module *module);
 int jim_os_remove(jim_unit unit, unsigned place);
 /* Moves the effect at `place` one step earlier (delta -1) or later (+1) in its chain, between blocks. 0 or -1. */
 int jim_os_move(jim_unit unit, unsigned place, int delta);
+/* ADR 0009, the host side of M5 (the Presets and Sampler lanes). Main loop only. */
+#define JIM_OS_NO_VALUE (-1) /* in a values array: keep that parameter's shown value */
+/* More fast memory for the arenas (the platform's other L1: the synth's 2 KB on the unit). */
+void jim_os_memory_fast_more(void *fast, uint32_t bytes);
+/* The instruments a channel (JIM_UNIT_SYNTH, JIM_UNIT_DRUM) may hold; 0, or -1 if full or refused. */
+int jim_os_instrument_add(jim_unit channel, const jim_module *module);
+unsigned jim_os_instruments(jim_unit channel, const jim_module *const **list);
+/* A channel's source at run time: its state (and bulk) from the arenas; init; the library's `sample` (null or "":
+ * none) into bulk; load(state, data, bytes, version) if bytes (with a sample and no data: load(state, NULL,
+ * sample_bytes, 0)); the values (q15; JIM_OS_NO_VALUE, or null: the module's initial ones); the old source's notes
+ * stopped (JIM_EVENT_STOP) and its memory freed once the audio path has let go. 0, or -1 with the channel unchanged. */
+int jim_os_set_source(jim_unit channel, const jim_module *module, const int16_t *values, const void *data,
+                      uint32_t bytes, uint16_t version, const char *sample);
+/* An effect added already loaded, as jim_os_set_source prepares a source. 0, or -1. */
+int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_module *module, const int16_t *values,
+                         const void *data, uint32_t bytes, uint16_t version, const char *sample);
+/* A place's values set (q15; JIM_OS_NO_VALUE entries, endless and unnamed parameters left alone) and sent. */
+void jim_os_set_values(jim_unit unit, unsigned place, const int16_t values[JIM_PARAM_COUNT]);
+/* A place's big memory and its size, or null. */
+const void *jim_os_slot_bulk(jim_unit unit, unsigned place, uint32_t *bytes);
+/* The library sample loaded into a place ("" none); whether what its module uses of bulk changed since (a recording):
+ * then saving it writes a new sample (jim_samples_add) and tells the host its name with jim_os_slot_sample_saved. */
+const char *jim_os_slot_sample(jim_unit unit, unsigned place);
+int jim_os_slot_sample_changed(jim_unit unit, unsigned place);
+void jim_os_slot_sample_saved(jim_unit unit, unsigned place, const char *name);
 /* 1 if the effect at `place` is bypassed: over budget, its sound passes through (ADR 0008 stage 1). */
 int jim_os_bypassed(jim_unit unit, unsigned place);
 /* How many effects a channel or the master holds, and the module at a place (0: a channel's source), or null. */
