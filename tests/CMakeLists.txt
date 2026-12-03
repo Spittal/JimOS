@@ -12,6 +12,7 @@ set(JIM_TESTS
     test_os_tiles:jim_os
     test_graph:jim_os
     test_clock:jim_os
+    test_endless:jim_engine_endless,jim_os
     test_tape:jim_engine_tape,jim_ui
     test_drive:jim_engine_drive,jim_engine_sub,jim_runtime,jim_scenarios
     test_eq:jim_engine_eq,jim_engine_sub,jim_runtime,jim_scenarios,jim_ui
