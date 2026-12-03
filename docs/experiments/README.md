@@ -5619,3 +5619,8 @@ must stay 0x0800 through the burst. The data cache remains the performance
 answer for SDRAM-heavy modules (samplers, the tape), not the screen's.
 Underrun recovery (restart the PPI at the next frame on UNDR) stays possible
 as a second net, not needed now.
+
+**SOUND10.OP1 released (2026-12-02):** main at e029d3c (the help audit, E101, the cleanup, E102, E103). Copied while
+the unit was already in TE-BOOT's disk mode, so the five safety-net checks ran on the installed SOUND10 right after:
+hangtest, nmitest, crashtest and stalltest each brought the unit back by itself and were reported by the next boot;
+bursttest showed `amgctl 01F2` and `ppi 00080800` on all 20 burst lines.
