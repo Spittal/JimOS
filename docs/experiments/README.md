@@ -5938,3 +5938,8 @@ tape and the click with it (peak 0x3FFE8002, the audio path 141/151 per mille, l
 with a held note on its page (and stays empty with the mic on in a silent room: below -48 dB). The other items (the
 sequencer key, the sound keys, stacked modulators, the browser's blue and green, endless's edit bar, the library's
 waveform) are the shell's and the modules' drawing, checked in the simulator's sessions.
+
+**Release checks for SOUND13** (3b6aa78, 2026-12-03, the M5 polish): `check.sh --device` passes; from RAM the hang,
+NMI, crash and stall tests each came back into the installed image (SOUND12), which reported them; the burst test's
+22 lines all `amgctl 01F2 ppi 00080800` (the picture not watched: the owner asleep). `build/release/SOUND13.OP1`,
+gate passed. Not flashed: that waits for the owner.
