@@ -41,6 +41,14 @@ typedef struct jim_canvas {
     int x0, y0;
 } jim_canvas;
 
+/* Whether the canvas holds any of rows y0..y1-1: a drawing of many small fills (a waveform, column by column) skips
+ * them on a canvas that can't show them. The shell draws the screen in strips, each a canvas (E110: the sampler's
+ * waveform, 300 fills on every strip, made its page the slowest to draw). */
+static inline int jim_canvas_rows(const jim_canvas *c, int y0, int y1)
+{
+    return y1 > c->y0 && y0 < c->y0 + c->height;
+}
+
 /* x0..x1-1, y0..y1-1 (screen coordinates), clipped to the canvas. */
 void jim_fill(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 colour);
 /* A one-pixel outline of the same rectangle. */

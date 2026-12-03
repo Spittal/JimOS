@@ -570,7 +570,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 
     /* the recording: the region bright, the rest dim; its ends blue and green, the loop's start white */
     const int sx = frame_x(s->start, s->length, x0, w), ex = frame_x(s->end, s->length, x0, w);
-    for (int x = x0; x < x1; x++) {
+    for (int x = x0; x < x1 && jim_canvas_rows(c, top, top + height + 1); x++) { /* only where this strip shows */
         const unsigned col = (unsigned)(x - x0) * OVERVIEW / (unsigned)w;
         const int h = s->overview[col] * (height / 2) / 255;
         jim_fill(c, x, mid - h, x + 1, mid + h + 1, x >= sx && x < ex ? JIM_UI_TEXT : JIM_UI_LINE);

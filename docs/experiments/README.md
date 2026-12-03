@@ -5904,7 +5904,10 @@ from RAM within its budgets, and do the new pages and paths work on the hardware
   sequencer on, the keyboard plays it, everywhere (ADR 0009).
 
 **Watch.** One late block during the first sampling, with a 7 ms draw; the sampler's page draws in up to 10 ms
-(7.9 ms of scene), the heaviest page yet: its waveform. The log's per-place CPU line named the new units with
+(7.9 ms of scene), the heaviest page yet: its waveform, 300 one-column fills drawn again on every strip the shell
+draws. `jim_canvas_rows` (jim/gfx.h) lets a module skip them on strips that can't show them (the sampler, the drum
+sampler, the recorder): with eight voices sounding the scene is 4.6 ms and the frame 7.8 ms (7.9 and 10.4 before),
+the pixels the same (test_os_tiles, the goldens). The log's per-place CPU line named the new units with
 garbage (os_main.c's names had five entries): fixed.
 
 **A glitch on insert, found and fixed.** Adding the delay made the audio path take 3504 per mille of one block and

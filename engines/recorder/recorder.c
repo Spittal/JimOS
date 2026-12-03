@@ -276,7 +276,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     if (s->capacity) {
         const uint32_t per_px = s->capacity / (uint32_t)w + 1u; /* frames a pixel */
         const int recorded = (int)(s->length / per_px);
-        for (int x = 0; x < recorded && x < w; x++) {
+        for (int x = 0; x < recorded && x < w && jim_canvas_rows(c, oy, oy + oh); x++) { /* where the strip shows */
             const unsigned col = (unsigned)x * COLUMNS / (unsigned)w;
             const int h = s->loaded ? oh / 4 : s->overview[col] * (oh / 2 - 2) / 128;
             jim_fill(c, x0 + x, mid - h, x0 + x + 1, mid + h + 1, s->mode == RECORDING ? JIM_RED : JIM_ORANGE);
