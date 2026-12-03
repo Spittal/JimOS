@@ -192,6 +192,88 @@ static void watch_interrupts(void)
 static uint32_t burst_passes; /* E103: the burst's main-loop passes since the last report */
 #endif
 
+#ifdef JIM_TEST_NAND_FIRST
+#include "bch.h"
+#include "nand_read.h"
+#include "nand_write.h"
+/* jimos-os-nandfirst (M6 stage 5, E115; the owner awake and approving, 2026-12-03): the first write on a unit's NAND.
+ * TE-BOOT's blocks 0-3 hashed (data and spare); block 80's marks checked; block 80 erased, its page 0 programmed with
+ * a pattern and BCH parity, read back and checked; block 80 erased again (left as it was); blocks 0-3 hashed again.
+ * Every step logged. */
+static uint8_t first_page[JIM_NAND_PAGE + JIM_NAND_SPARE] __attribute__((section(".sdram")));
+
+static uint32_t boot_blocks_hash(void)
+{
+    uint32_t h = 0x811C9DC5u;
+    for (uint32_t b = 0; b < 4u; b++) {
+        for (uint32_t p = 0; p < JIM_NAND_PAGES; p++) {
+            if (jim_nand_read(b, p, 0, first_page, JIM_NAND_PAGE + JIM_NAND_SPARE)) {
+                return 0;
+            }
+            for (uint32_t i = 0; i < JIM_NAND_PAGE + JIM_NAND_SPARE; i++) {
+                h = (h ^ first_page[i]) * 0x01000193u;
+            }
+        }
+    }
+    return h;
+}
+
+static void first_log(const char *a, uint32_t v)
+{
+    char line[72], n[12];
+    jim_str_copy(line, sizeof line, a);
+    jim_hex(n, v, 8);
+    jim_str_append(line, sizeof line, n);
+    jim_hal_log(JIM_LOG_INFO, "test", line);
+}
+
+static void nand_first_write(void)
+{
+    jim_bch_init();
+    first_log("nand first: reset ", (uint32_t)jim_nand_reset());
+    const uint32_t before = boot_blocks_hash();
+    first_log("nand first: blocks 0-3 hash before ", before);
+    uint8_t s0[JIM_NAND_SPARE], s1[JIM_NAND_SPARE];
+    const int r = jim_nand_read(80, 0, JIM_NAND_PAGE, s0, sizeof s0) | jim_nand_read(80, 1, JIM_NAND_PAGE, s1, sizeof s1);
+    first_log("nand first: block 80 marks (s0[0] s0[63] s1[63]) ",
+              (uint32_t)r << 24 | (uint32_t)s0[0] << 16 | (uint32_t)s0[63] << 8 | s1[63]);
+    first_log("nand first: erase 80 ", (uint32_t)jim_nand_erase(80));
+    static uint8_t data[JIM_NAND_PAGE] __attribute__((section(".sdram")));
+    uint8_t spare[JIM_NAND_SPARE];
+    for (uint32_t i = 0; i < JIM_NAND_PAGE; i++) {
+        data[i] = (uint8_t)(i * 7u + (i >> 8) + 0x5Au);
+    }
+    for (uint32_t i = 0; i < JIM_NAND_SPARE; i++) {
+        spare[i] = 0xFF;
+    }
+    for (uint32_t k = 0; k < 4u; k++) {
+        jim_bch_encode(&data[k * JIM_BCH_DATA], &spare[8u + 8u * k]);
+    }
+    first_log("nand first: program 80/0 ", (uint32_t)jim_nand_program(80, 0, data, spare));
+    const int rd = jim_nand_read(80, 0, 0, first_page, JIM_NAND_PAGE + JIM_NAND_SPARE);
+    uint32_t raw_diff = 0;
+    for (uint32_t i = 0; i < JIM_NAND_PAGE; i++) {
+        raw_diff += first_page[i] != data[i];
+    }
+    int corrected = 0;
+    for (uint32_t k = 0; k < 4u; k++) {
+        const int c = jim_bch_correct(&first_page[k * JIM_BCH_DATA], &first_page[JIM_NAND_PAGE + 8u + 8u * k]);
+        corrected = c < 0 || corrected < 0 ? -1 : corrected + c;
+    }
+    first_log("nand first: read back ", (uint32_t)rd);
+    first_log("nand first: bytes differing before ECC ", raw_diff);
+    first_log("nand first: bits corrected (-1: too many) ", (uint32_t)corrected);
+    first_log("nand first: erase 80 again ", (uint32_t)jim_nand_erase(80));
+    int clean = !jim_nand_read(80, 0, 0, first_page, JIM_NAND_PAGE + JIM_NAND_SPARE);
+    for (uint32_t i = 0; i < JIM_NAND_PAGE + JIM_NAND_SPARE && clean; i++) {
+        clean = first_page[i] == 0xFFu;
+    }
+    first_log("nand first: block 80 erased after ", (uint32_t)clean);
+    const uint32_t after = boot_blocks_hash();
+    first_log("nand first: blocks 0-3 hash after ", after);
+    first_log("nand first: blocks 0-3 unchanged ", (uint32_t)(before == after && before != 0));
+}
+#endif
 #ifdef JIM_NAND_STORE
 #include "bch.h"
 #include "nand_read.h"
@@ -501,6 +583,15 @@ int main(void)
         jim_hal_op1_set_time(now_ms);
         jim_crash_tick(now_ms);
         watch_interrupts();
+#ifdef JIM_TEST_NAND_FIRST
+        {
+            static int done;
+            if (now_ms >= 3000u && !done) {
+                done = 1;
+                nand_first_write(); /* once, 3 s in (M6 stage 5) */
+            }
+        }
+#endif
 #ifdef JIM_TEST_NAND
         if (now_ms >= 3000u) {
             nand_survey_step(); /* jimos-os-nandread (M6 stage 4): a step a pass, read only */

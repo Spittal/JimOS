@@ -23,7 +23,7 @@ emu_nand "$RUN" nand.img >/dev/null
 python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/nand.img" "$TEBOOT" 0 >/dev/null
 python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/nand.img" "$IMAGE" 4 >/dev/null
 cp "$RUN/nand.img" "$RUN/before.img"
-printf 'wait-frames 1 60000\nwait 3000\nscreenshot result.ppm\nquit\n' > "$RUN/script.txt"
+printf 'wait-frames 1 60000\nwait %s\nscreenshot result.ppm\nquit\n' "${JIM_NAND_WAIT_MS:-3000}" > "$RUN/script.txt"
 (cd "$RUN" && OP1EMU_PANEL=a OP1EMU_CODEC_READ= OP1EMU_OTP_FAKE_KEY=1 OP1EMU_NAND_TRACE=nand.trace "$EMU" nand.img \
   --nand-rw --headless --deterministic --input-script script.txt > run.log 2>&1) || echo "emulator exit status $?"
 command -v sips >/dev/null && [[ -s "$RUN/result.ppm" ]] && sips -s format png "$RUN/result.ppm" --out "$RUN/result.png" >/dev/null

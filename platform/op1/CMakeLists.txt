@@ -73,6 +73,11 @@ jim_op1_image(jimos-emu-nandread SOURCES src/nand_emu.c src/nand_read.c)
 # a unit, never installed: the first write on a unit waits for the owner (docs/plans/m6-storage.md).
 jim_op1_image(jimos-emu-nandwrite SOURCES src/nand_emu_write.c src/nand_read.c src/nand_write.c src/bch.c)
 
+# jimos-os-nandfirst (M6 stage 5, E115): the first write on a unit's NAND, block 80 only, with the owner (SAFETY.md S3).
+# Run from RAM. Never installed.
+jim_op1_image(jimos-os-nandfirst SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/nand_read.c src/nand_write.c src/bch.c LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-nandfirst PRIVATE JIM_TEST_NAND_FIRST=1)
+
 # jimos-emu-nandstore (M6 stage 3, E114): the RAM store's snapshots on the NAND, in op1emu only
 # (scripts/emu-nand-write.sh build/bfin-sim/platform/op1/jimos-emu-nandstore.ldr). Never on a unit.
 jim_op1_image(jimos-emu-nandstore SOURCES src/nand_emu_store.c src/nand_read.c src/nand_write.c src/nand_store.c src/bch.c src/store_ram.c LIBS jim_hal jim_engine_api)
