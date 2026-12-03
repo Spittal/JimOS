@@ -34,6 +34,9 @@ add_subdirectory(engines/tape)  # the tape (M4.7, tape.md)
 add_subdirectory(engines/drive)   # effects: the drive (M4.3)
 add_subdirectory(engines/eq)
 add_subdirectory(engines/drumsynth)
+add_subdirectory(engines/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)
+add_subdirectory(engines/drumsampler)
+add_subdirectory(engines/library)   # the sample library's input module (ADR 0009)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn

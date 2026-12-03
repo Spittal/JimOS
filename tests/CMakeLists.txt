@@ -7,6 +7,7 @@ set(JIM_TESTS
     test_svf:jim_dsp
     test_voice:jim_dsp
     test_fft:jim_dsp
+    test_sample:jim_dsp
     test_engine_sine:jim_engine_sine,jim_runtime,jim_scenarios
     test_engine_sub:jim_engine_sub,jim_engine_sub_blep4,jim_runtime,jim_scenarios
     test_ui:jim_ui
@@ -18,6 +19,9 @@ set(JIM_TESTS
     test_drive:jim_engine_drive,jim_engine_sub,jim_runtime,jim_scenarios
     test_eq:jim_engine_eq,jim_engine_sub,jim_runtime,jim_scenarios,jim_ui
     test_drumsynth:jim_engine_drumsynth,jim_runtime,jim_ui
+    test_sampler:jim_engine_sampler,jim_ui
+    test_drumsampler:jim_engine_drumsampler,jim_ui
+    test_library:jim_engine_library,jim_ui
 )
 
 foreach(spec IN LISTS JIM_TESTS)

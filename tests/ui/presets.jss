@@ -10,7 +10,7 @@ press t1
 up shift
 expect ui columns.active == left
 expect ui left.selected == sub
-expect ui left.rows == 2
+expect ui left.rows == 3
 expect ui left.1 == sine
 expect ui right.rows == 9                   # init, sub's seven presets, save new preset (sub is in play)
 expect ui right.0 == init
