@@ -1,7 +1,15 @@
 # M5: Presets (the sound browser, save and recall, drum kits)
 
-**Status:** plan, 2026-12-02, the Presets lane (m5-stock-parity.md). No code yet: the needs at the end go to
-the Platform lane, which folds them into the module contract before the freeze.
+**Status:** building, 2026-12-02, the Presets lane (m5-stock-parity.md). ABI 6 (ADR 0009) has needs 1, 2 and 11.
+Built on `lane/presets`, in the simulator:
+- the format and its tests;
+- drumsynth's save, load and kits;
+- the factory presets;
+- `jim_ui_columns`;
+- the browser and its sessions.
+
+That build runs against `sound_host.h`, a stand-in for needs 3-6. It also needs marked hooks in os.c, for the
+Platform lane to take or redo. Next: sounds 1-8, then save and delete once storage exists.
 
 ## What the stock firmware does (the OP-1 guide v2.2, PDF pages 11-15)
 
@@ -95,8 +103,9 @@ chunk    4-char tag, u32 length, data, padding
   CHAN   u8: 0 synth, 1 drum (which channel's browser lists it)
   MODL   one per module, in place order: u8 place (0 the source, 1..8 its effects), u8 id length, the id
          ("org.jimos.sub"), u16 the module's state version, u8 value count (8), the values as q15 (i16;
-         -1 for one the host keeps none of: unnamed or endless), u32 state length, the state blob
-  (later) LFO , DATA (a reference to a big file: a recording, by storage name, its length and CRC-32)
+         -1 for one the host keeps none of: unnamed or endless), u8 sample name length, the sample's name
+         in the library (0: none), u32 state length, the state blob
+  (later) LFO
 ```
 
 - **Unknown chunks are skipped**, so an older JimOS reads a newer file's known parts. A higher `format` major
@@ -106,8 +115,11 @@ chunk    4-char tag, u32 length, data, padding
 - **The module's state version** goes to its `load`, which may convert an old blob or refuse it (then the values
   alone are applied). Values are q15, like `params[].initial`, so a finer host resolution later costs nothing.
 - **Sizes:** a whole sound is at most `JIM_SOUND_MAX` (2 KB), and each state blob at most `JIM_STATE_MAX`
-  (512 B). The drum kit is 24 × 8 × 2 = 384 B. A recording never goes in a sound; see `DATA` and open
-  question 4.
+  (512 B). The drum kit is 24 × 8 × 2 = 384 B.
+- **Samples live in a library, apart from sounds** (the owner, ADR 0009, as the OP-XY): a sound only names its
+  sample (`MODL`'s sample name). On saving, the host writes a new recording to `samples/` from the module's
+  `bulk` (`bulk_used`) and puts its name there. On loading, the host fills `bulk` from the library before
+  `load()`. A missing sample loads the sound without it, with a log line.
 - **Build variants:** sub's id changes with its build flags (`org.jimos.sub-mono`), so such a build doesn't list
   plain sub's presets. That's correct, but say so in the browser's empty cases.
 
@@ -119,10 +131,10 @@ chunk    4-char tag, u32 length, data, padding
   keys, organ). The Voice lane's envelope and play mode values are included once they land. I write the tables
   and hand them over as patches if the engine files aren't granted.
 - **Drum kits:** drumsynth's sound is its kit (the 24 × 8 control table is its state blob). There are 4 factory
-  kits (standard, tight, boomy, lo-fi), all in **one key layout** like stock's 6.6: kick 0, snare 1, rim 2,
-  clap 3, closed hat 5, open hat 6, toms after, so a sequence survives a kit change. I write the layout down in
-  drumsynth.h's comment. The drumsampler's kit (its slices and points) is its state blob too, with its
-  recording as a `DATA` reference: that part is the Sampler lane's.
+  kits (standard, tight, boomy, lo-fi), all in drumsynth's **one key layout**, like stock's 6.6: kick, kick 2,
+  snare, snare 2, rim, clap, hat, open hat, three toms... So a sequence survives a kit change. The
+  drumsampler's kit (its slices and points) is its state blob too, with its recording named from the sample
+  library: that part is the Sampler lane's.
 - Copying one key's sound to another inside a kit (stock's lift and drop on keys) is the drum module's, not mine.
   Lift and drop of a whole sound to the tape (guide 8.9) is out of scope for M5.
 
@@ -211,16 +223,13 @@ chunk    4-char tag, u32 length, data, padding
 4. The drum kits and the layout; a device check for the Platform lane (switching sounds while playing: no
    clicks beyond the one block, no late audio).
 
-## Open questions for the owner
+## The owner's answers (2026-12-02), and my defaults
 
-1. **Leaving after an audition:** keep the last preset loaded (stock), or should a blue click from column 2
-   restore the sound you came in with?
-2. **Overwrite and rename:** is "save new + delete" enough for M5? For names, use auto names (`sub 01`), or a
-   name typed on the keyboard's keys (a later text entry)?
-3. **Sounds 1-8 across power-off:** once NAND is approved, write the live sounds when the power switch goes off
-   (few writes) or on each sound switch? Until then they're lost at restart, like the user's presets.
-4. **A sampler's recording:** inside the sound file (one file, as stock; 1 MB for 6 s) or as a separate file the
-   sound points to (small sounds, kits sharing a recording, but a deleted recording breaks the sound)?
-5. **Effects in a preset:** stock carries the effect with the sound. Should loading a factory preset (which has
-   none) clear the channel's effects, or should presets without a chain keep the current one?
-6. **Engine only (stock's shift + T1):** worth a separate path, or is the two-column browser enough?
+1. **After an audition,** a blue click keeps the last preset loaded, as stock does.
+2. **Save new + delete, with automatic names,** is enough for M5. Renaming comes later.
+3. **Sounds 1-8 across power-off:** wait for NAND. Until then they're lost at restart.
+4. **Samples live in a library apart from sounds** (see the format).
+5. **Effects (my default):** a sound with effects replaces the channel's chain. A sound without (every
+   factory preset) keeps it, so auditioning presets never strips the effects you added.
+6. **Engine only (my default):** no separate path. Choosing another engine in column 1 plays its init and
+   keeps the effects (5), which is what stock's shift + T1 does.
