@@ -24,6 +24,14 @@
 #include "jim/module.h"
 #include "jim/os.h"
 
+/* Main-loop buffers off L1 (the core's state there is nearly full, E88): in SDRAM on the unit, NOLOAD and not zeroed,
+ * so only for what is written before it is read. */
+#if defined(__bfin__)
+#define JIM_OS_SLOW __attribute__((section(".sdram")))
+#else
+#define JIM_OS_SLOW
+#endif
+
 #define JIM_SOUND_FORMAT 1u
 #define JIM_SOUND_MAX 2048u    /* a whole sound file, at most */
 #define JIM_STATE_MAX 512u     /* one module's state, at most (a drum kit: 384) */
@@ -74,8 +82,9 @@ void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim_module *
 /* What a channel holds now (main loop): its source and effects, their values and what each one's save() writes.
  * 0, or -1 if the channel has no source. */
 int jim_sound_capture(jim_unit channel, jim_sound *sound);
-/* Makes the channel hold `sound`: the source (from the channel's instruments), then its effects in order (from the
- * effects catalogue), each loaded and given its values. An effect not installed is left out, with a log line.
+/* Makes the channel hold `sound`: the source (from the channel's instruments); then, if the sound has effects, they
+ * replace the channel's, in order (from the effects catalogue), each loaded and given its values. A sound with none
+ * (every factory preset) leaves the channel's effects alone (docs/plans/m5-presets.md). An effect not installed is left out, with a log line.
  * 0, or -1 if the source isn't installed or was refused (the channel is unchanged). */
 int jim_sound_apply(jim_unit channel, const jim_sound *sound);
 

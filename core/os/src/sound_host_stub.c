@@ -11,7 +11,7 @@
 
 #define INSTRUMENTS 8u
 
-static const jim_module *instruments[2][INSTRUMENTS];
+static const jim_module *instruments[2][INSTRUMENTS] JIM_OS_SLOW; /* each written before the count covers it */
 static unsigned instrument_count[2];
 
 JIM_COLD static int channel_index(jim_unit channel)

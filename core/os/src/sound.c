@@ -408,6 +408,9 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound)
     if (jim_os_set_source(channel, source, src->values, src->state, src->state_bytes, src->state_version) != 0) {
         return -1;
     }
+    if (sound->count < 2u) {
+        return 0; /* a sound without effects (every factory preset) keeps the channel's (docs/plans/m5-presets.md) */
+    }
     while (jim_os_chain_length(channel)) {
         jim_os_remove(channel, jim_os_chain_length(channel));
     }
