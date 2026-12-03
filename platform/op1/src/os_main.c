@@ -54,6 +54,26 @@ static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".per
 
 #define SCREEN_REQUEST 7u
 
+#ifdef JIM_TEST_NAND
+#include "nand_read.h"
+/* jimos-os-nandread (M7 storage stage 2, docs/plans/m7-full-hardware.md): the stock storage area read over USB, read
+ * only (SAFETY.md S3's read-only NAND code). Vendor request 13, `at` = (block * 64 + page) << 12 | column: up to 64
+ * bytes of that page from that column (0-2111, the spare at 2048). Only blocks 132-4095 (the YAFFS2), never
+ * TE-BOOT's or the application's. Main loop (the USB handlers run there), between the store's steps. */
+#define NAND_DUMP_REQUEST 13u
+static int nand_dump_reply(uint32_t at, uint8_t *out, unsigned max)
+{
+    const uint32_t page = at >> 12, column = at & 0xFFFu;
+    const uint32_t block = page / JIM_NAND_PAGES;
+    if (block < 132u || block >= JIM_NAND_BLOCKS || column >= JIM_NAND_PAGE + JIM_NAND_SPARE) {
+        return -1;
+    }
+    const uint32_t left = JIM_NAND_PAGE + JIM_NAND_SPARE - column;
+    const uint32_t n = left < max ? left : max;
+    return jim_nand_read(block, page % JIM_NAND_PAGES, column, out, n) ? -1 : (int)n;
+}
+#endif
+
 static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *out, unsigned max)
 {
     if (request == JIM_CRASH_REQUEST) {
@@ -62,6 +82,11 @@ static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *o
     if (request == SCREEN_REQUEST) {
         return jim_hal_op1_screen_reply(value, index, out, max); /* jimos screenshot --target device (E64) */
     }
+#ifdef JIM_TEST_NAND
+    if (request == NAND_DUMP_REQUEST) {
+        return nand_dump_reply((uint32_t)value | (uint32_t)index << 16, out, max); /* tools/nand_dump.py (M7) */
+    }
+#endif
     if (request == JIM_STORE_USB_READ) {
         return jim_op1_store_usb_in((uint32_t)value | (uint32_t)index << 16, out, max); /* jimos backup (M6) */
     }
