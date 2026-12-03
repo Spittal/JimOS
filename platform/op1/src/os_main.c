@@ -511,11 +511,12 @@ int main(void)
         static uint32_t next_report = 10000;
         if (now_ms >= next_report) {
             { /* E99: each module's share of the audio time over the last second (ADR 0008), the busy ones */
-                static const char *const units[JIM_UNITS] = { "synth", "drum", "input", "tape", "master" };
+                static const char *const units[JIM_UNITS] = { "synth", "drum",  "input",    "tape",
+                                                              "master", "mixer", "recorder", "clock" };
                 char line[160], n[12];
                 jim_str_copy(line, sizeof line, "per mille:");
                 for (unsigned u = 0; u < JIM_UNITS; u++) {
-                    for (unsigned p = 0; p <= JIM_CHAIN_MAX; p++) {
+                    for (unsigned p = 0; p < JIM_PLACES; p++) { /* the note effect and modulators too */
                         const jim_module *m = jim_os_slot_module((jim_unit)u, p);
                         if (!m) {
                             continue;

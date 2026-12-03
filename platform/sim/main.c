@@ -30,6 +30,7 @@
  *   instrument synth|drum NAME [SAMPLE]  Sampler hook: the channel's source at run time (jim_os_set_source), from
  *                            its instruments (sub, sampler; drumsynth, drumsampler), with a library sample if named
  *   input library            Sampler hook: the input channel's source is the sample library's module (ADR 0009)
+ *   input wav FILE           the platform's input from now on: FILE (relative to the script), then silence
  *   store put FILE PATH      a file (relative to the script) into the store at PATH (the rest of the line; ADR 0009)
  *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
  *   module probe|sub|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
@@ -246,6 +247,7 @@ static void wav_header(FILE *f, uint32_t frames)
  * PCM, mono or stereo, 44.1 kHz); silence after its end. */
 static int16_t *input_frames; /* interleaved stereo */
 static uint32_t input_count;
+static uint64_t input_start; /* the frame it starts at (input wav: when the command came) */
 
 static int load_input(const char *path)
 {
@@ -306,7 +308,7 @@ static void render_audio(void)
         if (input_frames) { /* Sampler hook: --input */
             static q31 in_left[JIM_OS_AUDIO_MAX], in_right[JIM_OS_AUDIO_MAX];
             for (uint32_t i = 0; i < n; i++) {
-                const uint64_t at = audio_frames + i;
+                const uint64_t at = audio_frames + i - input_start;
                 in_left[i] = at < input_count ? (q31)input_frames[2 * at] * 65536 : 0;
                 in_right[i] = at < input_count ? (q31)input_frames[2 * at + 1] * 65536 : 0;
             }
@@ -607,8 +609,18 @@ static void run_line(char *line)
     } else if (!strcmp(command, "input") && a) { /* Sampler hook: the input channel's source */
         static uint64_t library_state[256];
         static void *library_memory;
+        if (!strcmp(a, "wav")) { /* the platform's input from now on: a WAV (relative to the script), as --input */
+            char path[1024];
+            const char *file = strtok(0, "\r\n");
+            snprintf(path, sizeof path, "%s%s", file && file[0] == '/' ? "" : script_dir, file ? file : "");
+            if (!file || load_input(path) != 0) {
+                bad_command("input wav FILE: a 16-bit 44.1 kHz WAV, not '%s'", file ? file : "");
+            }
+            input_start = audio_frames;
+            return;
+        }
         if (strcmp(a, "library")) {
-            bad_command("input library, not '%s'", a);
+            bad_command("input library|wav FILE, not '%s'", a);
         }
         library_memory = library_memory ? library_memory : calloc(1, jim_engine_library.bulk_size);
         jim_os_set_module(JIM_SLOT_INPUT, &jim_engine_library, library_state, sizeof library_state, library_memory,

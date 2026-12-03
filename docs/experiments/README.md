@@ -5877,3 +5877,36 @@ glide, unison and bend range. It is drawn and tested on its own; the shell's hoo
 sending it, T2, shift + left/right for bend) are the Platform lane's. Device check once they are in: `jimos do
 "press t2; turn enc4 -20; down c4; wait 300; up c4"`, then the screenshot shows the release shorter, and the log
 shows no late blocks.
+
+## E110: M5 on the unit: every module in one image, the host hooks running (2026-12-03, platform lane)
+
+**Question.** With all of M5's modules linked into jimos-os (ADR 0009, c8ccd0a: the mixer, recorder and metronome
+put at start, the drum source, the catalogue's effects, sequencers, the library and the LFO), does the unit run it
+from RAM within its budgets, and do the new pages and paths work on the hardware?
+
+**Image.** L1 code 29.3 of 48 KB; `.text_sdram` 146 KB (every optional module's code, E109) and their rodata in
+`.sdram_rodata` (L1 bank B has 144 bytes left); L1 data bank A 15.9 of 16 KB with its second half 15.4.
+
+**Run** (`jimos run`, then `jimos do` and screenshots; the room silent, the owner asleep):
+- **Idle:** the audio path 125/135 per mille (mean/max), late 0. The tape is 93 (71 before: it now writes eight
+  tracks apart), the mixer 9-10, the recorder 3, the metronome 2-3; sub 1, drumsynth 0. All 108.
+- **Pages:** T2's voice bank, the mixer (the mixer key's T1), T4's modulators list, the sequencer's list and
+  endless's page, the tempo page, album (47 s of room: the recorder took the slow arena less 6 MB) all drew as in
+  the simulator's goldens (m5_pages.jss).
+- **The click** (tempo page, play): peak 0x3FFE8002, late 0.
+- **Endless into sub:** four notes recorded with shift + keys, played from a held c4: sub 69 per mille, the audio
+  path 140/207, late 0.
+- **The sampler** (chosen in the browser): the mic key's sampling page; a key held 2 s recorded 2.00 s from the
+  mic (silence: the room). With the loop on, **eight voices: 161 per mille** (the simulator's 52-55 plus E87's
+  ~17 a stream from SDRAM predicted ~190), the audio path 277/301, late 0.
+- **A trap, not a bug:** the first sampling stopped at 0.12 s because endless was still on for the synth channel:
+  the held key went to endless, whose 1/16 notes (0.125 s at 120 BPM) started and ended the recording. With a
+  sequencer on, the keyboard plays it, everywhere (ADR 0009).
+
+**Watch.** One late block during the first sampling, with a 7 ms draw; the sampler's page draws in up to 10 ms
+(7.9 ms of scene), the heaviest page yet: its waveform. The log's per-place CPU line named the new units with
+garbage (os_main.c's names had five entries): fixed.
+
+**Not yet on the unit:** the library (an empty store: nothing to browse), the LFO moving a parameter, the mixer's
+levels moved, a recording on album, the reverb and delay's SDRAM cost (E107's device check), the voice bank turned
+(E108's check).
