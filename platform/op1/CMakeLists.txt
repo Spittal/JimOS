@@ -62,6 +62,12 @@ target_compile_definitions(jimos-os-crashtest PRIVATE JIM_TEST_CRASH=1)
 jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
+# jimos-os-miditest (M7, E128): jimos-os that restarts into the installed image after 4 minutes, whatever happens:
+# the first USB MIDI run on a unit with no one there to switch it off (if the host's MIDI driver kept the developer
+# commands out, the restart request couldn't reach it). Run from RAM only.
+jim_op1_image(jimos-os-miditest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-miditest PRIVATE JIM_TEST_RESTART_MS=240000)
 
 set(JIM_TEST_BURST_MODE 1 CACHE STRING "jimos-os-bursttest: 1 with E103's bus priority, 2 without (the A/B run)")
 # jimos-os-bursttest (E103): jimos-os whose main loop hammers SDRAM with scattered core accesses: with the bus giving
@@ -130,11 +136,12 @@ set_source_files_properties(
     PROPERTIES COMPILE_OPTIONS -Os)
 
 foreach(image jimos-os jimos-os-hangtest jimos-os-nmitest jimos-os-crashtest jimos-os-stalltest jimos-os-bursttest
-              jimos-os-nandread jimos-os-yaffsfirst)
+              jimos-os-nandread jimos-os-yaffsfirst jimos-os-miditest)
     target_compile_definitions(${image} PRIVATE JIM_NAND_STORE=1)
 endforeach()
 # M7: the store kept in the stock storage area (yaffs_store.c), in every jimos-os image but the survey ones (which
 # mount it themselves)
-foreach(image jimos-os jimos-os-hangtest jimos-os-nmitest jimos-os-crashtest jimos-os-stalltest jimos-os-bursttest)
+foreach(image jimos-os jimos-os-hangtest jimos-os-nmitest jimos-os-crashtest jimos-os-stalltest jimos-os-bursttest
+              jimos-os-miditest)
     target_compile_definitions(${image} PRIVATE JIM_YAFFS_STORE=1)
 endforeach()

@@ -6438,3 +6438,13 @@ turned the mount into a full one. It is now printed when the store is ready.
   client at a time (the test reads the log on its own connection).
 - **Script lesson:** under `set -o pipefail`, `... | grep -q` fails when grep closes the pipe early (SIGPIPE). Both
   emulator scripts now read the log whole before searching it.
+
+**The unit** (`jimos-os-miditest` from RAM over SOUND16: jimos-os that restarts itself into the installed image after
+4 minutes, in case the Mac's MIDI driver kept the developer commands out, with no one there to switch it off).
+- macOS listed **"JimOS 0.1.0"** as a MIDI source and destination, and configured it 0.23 s after start. The
+  developer commands (`jimos log`, `jimos do`) kept working beside the Mac's MIDI driver.
+- A CoreMIDI probe (Swift, kept in /tmp: it isn't a repository tool) sent A4 on and off: the unit counted 2 received,
+  and its audio peak showed the note.
+- The key C4 played through `jimos do` reached CoreMIDI as `90 3c 64` and `80 3c 00` (MIDI 1.0 voice messages in
+  CoreMIDI's universal packets, `0x20903c64`).
+- At 4 minutes it restarted into SOUND16, as planned; the MIDI device left the Mac's list.

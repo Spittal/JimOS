@@ -813,6 +813,12 @@ int main(void)
     uint32_t last = jim_op1_cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
+#ifdef JIM_TEST_RESTART_MS
+        if (now_ms >= JIM_TEST_RESTART_MS) { /* jimos-os-miditest: back to the installed image, whatever happens */
+            jim_hal_log(JIM_LOG_WARN, "test", "restarting into the installed image, as planned");
+            jim_op1_restart();
+        }
+#endif
         { /* M7: the keyboard's notes to the host, as USB MIDI */
             uint8_t m[3];
             static uint32_t queued, dropped;
