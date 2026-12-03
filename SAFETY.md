@@ -122,6 +122,15 @@ without reflashing the chip off the board.
     markers;
   - the owner's approval.
 - **Enforced by:** `tools/check_safety.py`.
+- **Read-only NAND code** (the owner's approval, 2026-12-03, `docs/plans/m6-storage.md`): files in
+  `NAND_READ_ONLY_FILES` may touch the controller to read (reset, read ID, read a page, read status), and can't
+  change the chip: they contain none of the NAND's program, erase, feature (internal ECC, OTP mode) or OTP command
+  bytes, and never the controller's data-write or page-control registers; the driver also refuses, at run time, any
+  command outside its read list. **No code sends SET FEATURES (EFh):** a feature survives the NAND's RESET and lasts
+  until power-off (Micron MT29F4G08ABBDA, "Feature Operations", p. 49), so a watchdog restart would leave it set while the boot ROM
+  reads TE-BOOT. Program and erase stay as above: a proven driver, the region (docs/plans/m6-storage.md, blocks
+  80-131, which TE-BOOT's own installer erases) checked before every command, and the owner awake for the first
+  write on a unit.
 
 ### S5. The emulator gate, and what reaches the unit
 

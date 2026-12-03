@@ -32,6 +32,12 @@ PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC01700, 0x
 
 # S3: files allowed to touch the NAND controller. Empty until a driver is proven.
 NAND_DRIVER_FILES: tuple[str, ...] = ()
+# S3 (the owner's approval, 2026-12-03, docs/plans/m6-storage.md): read-only NAND code. It may touch the controller
+# but can't change the chip: none of the NAND's program, erase, feature or OTP command bytes as constants, and never
+# the controller's data-write or page-control registers.
+NAND_READ_ONLY_FILES = ("platform/op1/src/nand_read.c",)
+NAND_WRITE_OPCODES = re.compile(r"\b0[xX](80|81|85|10|11|15|60|[dD]0|[dD]1|[eE][fF]|[eE][dD]|[eE][cC]|[aA]0|[aA]5)[uU]?\b")
+NAND_WRITE_REGS = re.compile(r"\bNFC_(DATA_WR|PGCTL)\b|\b0[xX][fF][fF][cC]0372[8]\b|\b0[xX][fF][fF][cC]03748\b")
 # S4: the only file allowed to touch the I2C controller.
 TWI_DRIVER_FILES = ("platform/op1/twi.c",)
 TWI_ALLOWLIST = "platform/op1/twi_allowlist.def"
@@ -126,8 +132,11 @@ def check_device_source(path: str, text: str) -> list[Finding]:
         values = addresses_in(line)
         if any(in_range(v, OTP_MMR) or v in OTP_BOOTROM_CALLS for v in values) or OTP_NAMES.search(line):
             findings.append(Finding("S1", path, number, "references OTP memory (never allowed)"))
-        if path not in NAND_DRIVER_FILES and (any(in_range(v, NFC_MMR) for v in values) or NFC_NAMES.search(line)):
+        nand_ok = path in NAND_DRIVER_FILES or path in NAND_READ_ONLY_FILES
+        if not nand_ok and (any(in_range(v, NFC_MMR) for v in values) or NFC_NAMES.search(line)):
             findings.append(Finding("S3", path, number, "touches the NAND controller outside an approved driver"))
+        if path in NAND_READ_ONLY_FILES and (NAND_WRITE_OPCODES.search(line) or NAND_WRITE_REGS.search(line)):
+            findings.append(Finding("S3", path, number, "a write, erase, feature or OTP command in read-only NAND code"))
         if path not in TWI_DRIVER_FILES and (any(in_range(v, TWI_MMR) for v in values) or TWI_NAMES.search(line)):
             findings.append(Finding("S4", path, number, "touches the I2C controller outside the guarded driver"))
         if path not in PANEL_DRIVER_FILES and (
@@ -139,7 +148,7 @@ def check_device_source(path: str, text: str) -> list[Finding]:
     if not findings:
         if any(in_range(v, OTP_MMR) or v in OTP_BOOTROM_CALLS for v in whole):
             findings.append(Finding("S1", path, 0, "assembles an OTP address from .H/.L halves"))
-        if path not in NAND_DRIVER_FILES and any(in_range(v, NFC_MMR) for v in whole):
+        if path not in NAND_DRIVER_FILES and path not in NAND_READ_ONLY_FILES and any(in_range(v, NFC_MMR) for v in whole):
             findings.append(Finding("S3", path, 0, "assembles a NAND controller address from .H/.L halves"))
         if path not in TWI_DRIVER_FILES and any(in_range(v, TWI_MMR) for v in whole):
             findings.append(Finding("S4", path, 0, "assembles an I2C controller address from .H/.L halves"))
@@ -416,6 +425,10 @@ def self_test() -> int:
         ("S1", "platform/op1/a.S", b"P0.H = 0xFFC0;\nP0.L = 0x3604;\n"),
         ("S1", "engines/e/e.c", b"void (*f)(void) = (void *)0xEF00001C;\n"),
         ("S3", "platform/op1/nand.c", b"*(volatile short *)0xFFC03700 = 1;\n"),
+        ("S3", "platform/op1/src/nand_read.c", b"command(0x80);\n"),        # program, in read-only code
+        ("S3", "platform/op1/src/nand_read.c", b"command(0x60u);\n"),       # erase
+        ("S3", "platform/op1/src/nand_read.c", b"command(0xEF);\n"),        # SET FEATURES (internal ECC, OTP mode)
+        ("S3", "platform/op1/src/nand_read.c", b"x = NFC_DATA_WR;\n"),       # the data-write register
         ("S4", "platform/op1/codec.c", b"x = TWI_MASTER_CTL;\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"\")\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"DS BF52xC Rev.A p20\")\n"),
