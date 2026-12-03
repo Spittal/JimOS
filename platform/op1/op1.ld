@@ -64,7 +64,8 @@ SECTIONS
 {
     /* E95: code off the audio path, in SDRAM through the instruction cache: the shell, the UI kit and drawing, the
      * drivers polled from the main loop, and anything any module marks cold (JIM_COLD: .text.unlikely). Not here:
-     * the audio path (the audio interrupt, the core's audio.c, the modules' processing, the DSP library, libgcc),
+     * the audio path (the audio interrupt, the core's audio.c, the default engines' processing, the DSP library, libgcc;
+     * optional modules are here since E109),
      * the crash report, the restart, the cache's own code and the RAM run (they turn the cache off), and the clocks:
      * anomaly 05000475, the PLL changed by code in external memory can lock the part up (clocks.c stays in L1). */
     .text_sdram : {
@@ -77,6 +78,13 @@ SECTIONS
         *libjim_hal.a:*(.text .text.*)
         *libjim_scenarios.a:*(.text .text.*)
         *libjim_dsp.a:fft.c.obj(.text .text.*)
+        /* E109: optional modules' code, the audio path included, runs from here through the instruction cache at no
+         * measurable cost (the EQ 140 per mille from L1 and from SDRAM; sub too, help drawing meanwhile). L1 keeps the
+         * core's audio path and the default engines (sub, tape). Each new optional module joins this list. */
+        *libjim_engine_eq.a:*(.text .text.*)
+        *libjim_engine_drive.a:*(.text .text.*)
+        *libjim_engine_drumsynth.a:*(.text .text.*)
+        *libjim_engine_sine.a:*(.text .text.*)
         *os_main.c.obj(.text .text.*)
         *hal_op1.c.obj(.text .text.*)
         *keys.c.obj(.text .text.*)

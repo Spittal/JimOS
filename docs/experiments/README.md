@@ -5715,3 +5715,26 @@ the unit: a chord fills the graph; 250 Hz cut 12 dB drops the bars under the dip
 ## E107: The delay and the reverb (in progress, effects lane)
 
 ## E108: The shared voice: envelope and play mode for every synth (in progress, voice lane)
+
+## E109: A module's audio code from SDRAM, through the instruction cache (2026-12-02, platform lane)
+
+**Question.** L1 code had 4.3 KB free (28,464 of about 32 KB) with M5's modules asking for several KB each (the
+samplers 6.5 KB alone). E95 put code off the audio path in SDRAM behind the 16 KB instruction cache. Does audio code
+there cost more, with the main loop's drawing code passing through the same cache between blocks?
+**Method.** jimos-os from RAM, sub with the EQ on its page, the same chord, the per-module meters (ADR 0008) over 10 s
+windows: the EQ library's code in L1, then in `.text_sdram` (a temporary op1.ld line), then sub's too, with six
+notes and help's animated icons drawing.
+**Results.**
+
+| Build | sub | EQ | audio, all |
+|---|---|---|---|
+| both in L1, 3 notes | 50 | 140 | 273 |
+| EQ in SDRAM, 3 notes | 50 | 140 | 273 |
+| sub and EQ in SDRAM, 6 notes, help drawing | 85 (6 notes) | 142 | 309 |
+
+0 late blocks throughout. No measurable cost: the cache keeps the hot audio code resident; at most 1.4% with help
+redrawing at 30 frames a second.
+**Decision.** Optional modules' code goes in `.text_sdram` (op1.ld lists them: eq, drive, drumsynth, sine; each new
+one joins); L1 keeps the core's audio path and the default engines (sub, tape). L1 code 28,464 -> 23,320 bytes.
+AGENTS.md rule 6 says so. **To watch:** a session whose modules' audio code together outgrows 16 KB of cache; to be
+measured when the M5 lanes' modules are in.
