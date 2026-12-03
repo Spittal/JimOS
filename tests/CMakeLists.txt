@@ -14,6 +14,7 @@ set(JIM_TESTS
     test_clock:jim_os
     test_endless:jim_engine_endless,jim_os
     test_arp:jim_engine_arp,jim_os
+    test_metronome:jim_engine_metronome,jim_os
     test_tape:jim_engine_tape,jim_ui
     test_drive:jim_engine_drive,jim_engine_sub,jim_runtime,jim_scenarios
     test_eq:jim_engine_eq,jim_engine_sub,jim_runtime,jim_scenarios,jim_ui
