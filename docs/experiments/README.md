@@ -5706,3 +5706,8 @@ and read the address 32 MB below before and after: `bad 0 wrapped 0`. The memory
 there runs normally.
 **Seen on the way, not explained:** two RAM runs started on top of earlier RAM runs answered USB slowly (a
 screenshot 3.5-12 s against 0.4 s); a RAM run on a freshly booted unit, the same build, didn't. Watch for it.
+
+**The EQ's bars on the curve's 30 dB scale showed nothing for ordinary playing** (a chord's partials near -30 dBFS,
+the scale's floor with its top at 0 dBFS). The spectrum's top now follows the loudest column, 3 dB above it, up at
+once and easing down 0.25 dB a frame: the 30 dB shown are the 30 that matter, still one scale with the curve. On
+the unit: a chord fills the graph; 250 Hz cut 12 dB drops the bars under the dip as far as the curve.

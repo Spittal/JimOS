@@ -57,6 +57,8 @@ _Static_assert(EQ_BANDS == JIM_EQ_BANDS && EQ_COLUMNS == JIM_EQ_COLUMNS, "coefs.
 #define DB16(db) ((int16_t)((db) * 16)) /* levels are kept in 1/16 dB */
 #define SPECTRUM_FLOOR DB16(-96)
 #define SPECTRUM_FALL DB16(1.5)  /* per frame */
+#define TOP_FALL DB16(0.25)      /* E106: the screen's top easing down, per frame */
+#define SCALE_RANGE DB16(30)     /* the curve's scale, +-15 dB over the graph; the spectrum's too (one scale) */
 #define HANN_GAIN_Q8 1541        /* +6.02 dB: the Hann window's coherent gain of 1/2, in 1/256 dB */
 #define IMPULSE 0x08000000       /* 1/16: the response's test impulse */
 #define IMPULSE_GAIN_Q8 21578    /* 20 log10(0.5 N / (1/16)) for N = 2048: |X| back to |H|, in 1/256 dB */
@@ -85,6 +87,7 @@ typedef struct eq_state {
     uint32_t ring_pos;               /* samples written */
     q31 peak;                        /* the last block's largest output sample */
     int16_t spectrum[EQ_COLUMNS];    /* dBFS of a sine, 1/16 dB */
+    int16_t display_top;             /* E106: the spectrum's top on screen (1/16 dB): follows the loudest column */
     int16_t response[EQ_COLUMNS];    /* the EQ's gain, 1/16 dB */
     int32_t drawn_positions[JIM_EQ_BANDS]; /* what the response was computed for */
     q31 drawn_mix;
@@ -146,6 +149,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     }
     for (uint32_t c = 0; c < EQ_COLUMNS; c++) {
         s->spectrum[c] = SPECTRUM_FLOOR;
+        s->display_top = SPECTRUM_FLOOR + SCALE_RANGE;
     }
 }
 
@@ -302,6 +306,17 @@ static JIM_COLD void analyse_spectrum(eq_state *s)
         int32_t fallen = s->spectrum[c] - SPECTRUM_FALL;
         s->spectrum[c] = (int16_t)(now > fallen ? now : fallen);
     }
+    /* E106 (the owner: the bars should move, and show): the screen's top follows the loudest column, 3 dB above it,
+     * up at once and down slowly (TOP_FALL a frame), never under the floor's first SCALE_RANGE. So any level of sound
+     * fills the graph, and a band moves the bars as far as the curve (one scale). */
+    int32_t loudest = SPECTRUM_FLOOR;
+    for (uint32_t c = 0; c < EQ_COLUMNS; c++) {
+        loudest = s->spectrum[c] > loudest ? s->spectrum[c] : loudest;
+    }
+    int32_t top = loudest + DB16(3);
+    top = top > DB16(0) ? DB16(0) : top < SPECTRUM_FLOOR + SCALE_RANGE ? SPECTRUM_FLOOR + SCALE_RANGE : top;
+    const int32_t eased = s->display_top - TOP_FALL;
+    s->display_top = (int16_t)(top > eased ? top : eased);
 }
 
 static JIM_COLD int response_current(const eq_state *s)
@@ -394,14 +409,12 @@ int32_t jim_eq_response(const void *state, unsigned column)
 
 /* ---- The screen. ---- */
 
-/* E104 (the owner): the spectrum and the curve share one scale, the curve's own (+-15 dB over the graph's height), so
- * a band cut 12 dB moves the bars under it as far as the curve (the bars spanned 96 dB: they moved a fifth as much,
- * and looked as if they showed the sound before the EQ). The spectrum's top 30 dB show, 0 dBFS at the top. */
-#define SCALE_RANGE DB16(30)
+/* E104, E106 (the owner): the spectrum and the curve share one scale, the curve's own (+-15 dB over the graph's
+ * height), so a band cut 12 dB moves the bars under it as far as the curve. The spectrum's top follows the sound
+ * (display_top), so the 30 dB shown are the 30 dB that matter. */
 #define CURVE_RANGE (SCALE_RANGE / 2)
 #define LABEL_ROW (JIM_GLYPH_H + 3)
-#define SPECTRUM_TOP DB16(0)
-#define SPECTRUM_BOTTOM (SPECTRUM_TOP - SCALE_RANGE)
+
 
 static JIM_COLD void db_text(char *out, int32_t offset) /* "+3.5 dB" from a position's offset from flat (1/32768 dB) */
 {
@@ -443,13 +456,14 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
 
     if (s->ring != NULL) {
-        /* The spectrum: a bar a column, -30 dB at the bottom to 0 dB at the top. */
+        /* The spectrum: a bar a column, the top following the sound (display_top), 30 dB below it at the bottom. */
+        const int32_t spectrum_top = s->display_top, spectrum_bottom = s->display_top - SCALE_RANGE;
         for (int col = 0; col < EQ_COLUMNS; col++) {
             const int cx0 = x0 + col * w / EQ_COLUMNS, cx1 = x0 + (col + 1) * w / EQ_COLUMNS - 1;
-            const int32_t level = s->spectrum[col] > SPECTRUM_TOP      ? SPECTRUM_TOP
-                                  : s->spectrum[col] < SPECTRUM_BOTTOM ? SPECTRUM_BOTTOM
+            const int32_t level = s->spectrum[col] > spectrum_top      ? spectrum_top
+                                  : s->spectrum[col] < spectrum_bottom ? spectrum_bottom
                                                                        : s->spectrum[col];
-            const int top = y1 - (int)((level - SPECTRUM_BOTTOM) * h / SCALE_RANGE);
+            const int top = y1 - (int)((level - spectrum_bottom) * h / SCALE_RANGE);
             if (top < y1) {
                 jim_fill(c, cx0, top, cx1 > cx0 ? cx1 : cx0 + 1, y1, JIM_RGB(40, 70, 110));
             }
