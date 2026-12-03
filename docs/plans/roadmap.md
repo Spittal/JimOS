@@ -86,7 +86,7 @@ Global services are part of the core, not modules:
 | DX | The simulator, the `jimos` CLI and MCP server, op1emu as the exact tier | [developer-experience.md](developer-experience.md) | step 1 done (E36): `jimos-sim`, `./jimos` |
 | UI | The UI kit: widgets, layout, binding, theme, guidelines | [ui-kit.md](ui-kit.md) | started: record, theme, first widgets |
 | M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | sketch |
-| M5 | Pretty much stock parity: sampler, presets, envelope and play mode, tempo and two sequencers, mixer, album, delay, reverb, LFO, storage | [m5-stock-parity.md](m5-stock-parity.md) | started 2026-12-02 |
+| M5 | Pretty much stock parity: sampler, presets, envelope and play mode, tempo and two sequencers, mixer, album, delay, reverb, LFO, storage | [m5-stock-parity.md](m5-stock-parity.md) | built 2026-12-03 (E110); NAND storage next |
 | M6+ | More engines, effects and sequencers; USB MIDI and audio | to be planned | |
 
 M3 comes before M4 because a module platform with no keys, no sound and no

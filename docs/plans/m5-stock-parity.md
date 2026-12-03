@@ -1,6 +1,10 @@
 # M5: Pretty much stock parity
 
-**Status:** approved by the owner, 2026-12-02. Started.
+**Status:** approved by the owner, 2026-12-02. **Built, 2026-12-03:** every lane's modules are merged and the
+host's half of ADR 0009 is wired in core/os and on both platforms ("The host as built" in the ADR); E110 ran it all
+on the unit from RAM. Left: the scroll-style setting (the owner's to revisit), NAND storage (its experiment and
+safety review), the sine's factory envelopes (a preset can't carry a voice bank yet), more than one modulator a
+unit on screen (the host keeps four), and the stock's sides A and B (the owner chose one recording).
 
 The goal: what an OP-1 owner expects day to day, done the JimOS way. Not every
 stock engine, effect or sequencer: a few of each, and the services behind them
