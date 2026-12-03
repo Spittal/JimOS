@@ -1,6 +1,7 @@
 # M5 polish: the owner's first pass on SOUND12 (2026-12-03)
 
-**Status:** planned. Each item says what changes, where it lives (the lane that owns the file), and how it is
+**Status:** built 2026-12-03, all ten (the commits named in each item's test line), in the simulator; the unit's
+check comes with SOUND13. Each item says what changes, where it lives (the lane that owns the file), and how it is
 tested. Open questions for the owner are at the end. Order: the transport and the sound keys first (they are the
 most used), then the lists, then the pages' drawing.
 

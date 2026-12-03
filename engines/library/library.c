@@ -20,7 +20,8 @@
 #define BULK_BYTES (((JIM_LIBRARY_CAPACITY + 1u) * 2u + 31u) & ~31u)
 #define RAMP 64u
 #define TICK 16u
-#define ROWS 7       /* names cached around the cursor, for the screen */
+#define ROWS 5       /* names cached around the cursor, for the screen (the waveform below them) */
+#define OVERVIEW 100 /* the loaded sample's peaks across the waveform preview (the owner, 2026-12-03) */
 #define NAME_MAX 16u
 
 typedef struct library {
@@ -42,6 +43,7 @@ typedef struct library {
     uint32_t played; /* frames since the start */
     q31 env;         /* 0 to 1 over the first 64 frames; back to 0 over a once-played sample's last 64 */
     uint8_t ended, fading;
+    uint8_t overview[OVERVIEW]; /* the loaded sample's peak a column, 0-255 (idle(), main loop) */
 } library;
 
 static void start(library *s)
@@ -179,6 +181,15 @@ static JIM_COLD void idle(void *state)
         s->length = bytes > 0 ? (uint32_t)bytes / 2u : 0u;
         s->data[s->length] = s->length ? s->data[s->length - 1u] : 0; /* the guard */
         s->loaded = bytes >= 0 ? s->selected : -1;
+        for (uint32_t col = 0; col < OVERVIEW; col++) { /* its waveform: every 4th frame is plenty for a preview */
+            const uint32_t f0 = col * s->length / OVERVIEW, f1 = (col + 1u) * s->length / OVERVIEW;
+            int32_t most = 0;
+            for (uint32_t f = f0; f < f1; f += 4u) {
+                const int32_t a = s->data[f] < 0 ? -s->data[f] : s->data[f];
+                most = a > most ? a : most;
+            }
+            s->overview[col] = (uint8_t)(most >> 7 > 255 ? 255 : most >> 7);
+        }
         s->restart = 1;
         s->ready = 1; /* auditioned from the start */
     }
@@ -206,6 +217,25 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         rows[r].bars[0] = rows[r].bars[1] = rows[r].bars[2] = 0;
     }
     jim_ui_list(c, rows, s->named, s->selected - s->first_row);
+    /* the loaded sample's waveform below the list, the playhead on it (the owner: previews where samples are used) */
+    const jim_rect a = jim_ui_safe();
+    const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
+    const int top = a.y0 + 6 + ROWS * 15 + 4, bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - 2;
+    const int mid = (top + bottom) / 2, half = (bottom - top) / 2;
+    if (s->loaded < 0 || !s->length || bottom - top < 8 || !jim_canvas_rows(c, top, bottom + 1)) {
+        return;
+    }
+    for (int x = x0; x < x1; x++) {
+        const int h = s->overview[(unsigned)(x - x0) * OVERVIEW / (unsigned)w] * half / 255;
+        jim_fill(c, x, mid - h, x + 1, mid + h + 1, JIM_UI_TEXT);
+    }
+    if (s->ready && !s->ended) {
+        const uint32_t at = s->play.head.index < 0 ? 0u : (uint32_t)s->play.head.index;
+        const int px = x0 + (int)(at * (uint32_t)w / s->length); /* 24 s x 300 px fits 32 bits */
+        jim_fill(c, px, top, px + 1, bottom, jim_ui_encoder_colour(JIM_ENCODER_4));
+    }
+    jim_ui_note("library.waveform", s->names[s->loaded - s->first_row < s->named && s->loaded >= s->first_row
+                                                  ? s->loaded - s->first_row : 0], x0, top, w, bottom - top);
 }
 
 /* ---- for the host, tests and tools ---- */
