@@ -87,12 +87,15 @@ Global services are part of the core, not modules:
 | UI | The UI kit: widgets, layout, binding, theme, guidelines | [ui-kit.md](ui-kit.md) | in use: lists, bars, help with icons (E104), empty states, columns |
 | M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | done: the module ABI (6, ADR 0009), the slot graph and stacks (ADR 0008), the guard; loading modules from disk is still to come |
 | M5 | Pretty much stock parity: sampler, presets, envelope and play mode, tempo and two sequencers, mixer, album, delay, reverb, LFO | [m5-stock-parity.md](m5-stock-parity.md) | built 2026-12-03 (E110, SOUND12); the owner's polish in SOUND13 ([m5-polish.md](m5-polish.md)) |
-| M6 | Storage that survives a restart: the NAND, its experiment and safety review (SAFETY.md S3), then presets, samples, album and settings kept | [m6-storage.md](m6-storage.md) | started 2026-12-03 (the owner's grant to experiment) |
-| M7 | Modules from disk: the `modules` folder in disk mode, hot reload for developers | [m4-modules.md](m4-modules.md) | to be planned |
-| M8+ | More engines, effects and sequencers; USB MIDI and audio | to be planned | |
+| M6 | Storage that survives a restart: the NAND, its experiment and safety review (SAFETY.md S3), then presets, samples, album and settings kept | [m6-storage.md](m6-storage.md) | done for region A (E114-E117, SOUND15): the store kept across restarts, a backup and restore across updates |
+| M7 | The whole hardware: the stock storage area (YAFFS2), USB MIDI and audio, the accelerometer, input gain, idle for battery life, the FM radio (the owner, 2026-12-03: "unlocking the full hardware for JimOS") | [m7-full-hardware.md](m7-full-hardware.md) | started 2026-12-03 |
+| M8 | Modules from disk: the `modules` folder in disk mode, hot reload for developers | [m4-modules.md](m4-modules.md) | to be planned |
+| M9+ | More engines, effects and sequencers | to be planned | |
 
-Storage (M6) comes next because without it every preset, sample and album
-recording is lost at restart. Modules from disk (M7) need it too.
+Storage (M6) came first because without it every preset, sample and album
+recording was lost at restart. The whole hardware (M7) comes next, the owner's
+choice: JimOS should reach everything the OP-1 has. Modules from disk (M8) need
+its larger storage too.
 
 ## Decisions
 
