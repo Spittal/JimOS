@@ -1,0 +1,223 @@
+/*
+ * The arpeggiator (engines/arp): the order it plays a chord in for each mode and type, note lengths, the trigger
+ * pattern's dashes, hold, and the same notes at the same frames at any chunk size and tempo. The golden hash covers
+ * the script below; if you change what it plays on purpose, look at the events first (print them), then update
+ * GOLDEN_SCRIPT and say why in the commit message.
+ */
+#include "jim/engines/arp.h"
+#include "support/note_runner.h"
+#include "support/test.h"
+
+#define GOLDEN_SCRIPT 0x40bfd34cu
+
+#define F(n) ((n) * 448u)
+#define ON(f, n) { .frame = F(f), .type = JIM_EVENT_NOTE_ON, .note = (n), .velocity = 100 }
+#define OFF(f, n) { .frame = F(f), .type = JIM_EVENT_NOTE_OFF, .note = (n) }
+#define PARAM(f, p, v) { .frame = F(f), .type = JIM_EVENT_PARAM, .param = (p), .value = (v) }
+#define STOP(f) { .frame = F(f), .type = JIM_EVENT_STOP }
+#define CHOICE(i, n) ((q15)((i) * Q15_MAX / ((n) - 1))) /* what the host sends for the i-th of n choices */
+
+static uint64_t state[512];
+static note_run run;
+
+/* The note-ons, in order, from `from` to `to`. */
+static unsigned ons(uint8_t *out, unsigned max, uint32_t from, uint32_t to)
+{
+    unsigned n = 0;
+    for (uint32_t i = 0; i < run.count && n < max; i++) {
+        if (run.log[i].type == JIM_EVENT_NOTE_ON && run.log[i].frame >= from && run.log[i].frame < to) {
+            out[n++] = run.log[i].note;
+        }
+    }
+    return n;
+}
+
+static const jim_event chord_events[] = {
+    ON(10, 64), ON(10, 60), ON(10, 67), /* pressed E4, C4, G4 */
+    OFF(100, 64), OFF(100, 60), OFF(100, 67),
+};
+
+static void play(const jim_event *events, unsigned count, uint32_t frames, uint16_t bpm)
+{
+    const note_script s = { events, count, 0, 0 };
+    note_run_go(&run, &jim_engine_arp, state, sizeof state, &s, frames, 64, bpm);
+    CHECK_EQ_I(run.errors, 0);
+    CHECK_EQ_I(note_run_hanging(&run), 0);
+}
+
+static void test_chord(void)
+{
+    play(chord_events, 6, F(120), 12000);
+    /* low to high, a 16th apart (24 ticks), from the first tick after F(10) = 4480: tick 20, frame 4594 (rounded up) */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, 0), 4594);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0), 10107); /* tick 44 */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 67, 0), 15619); /* tick 68 */
+    /* each lasts 12 ticks */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 60, 0), 7350); /* tick 32: 7350.0 */
+    uint8_t got[8];
+    CHECK_EQ_I(ons(got, 8, 0, 25000), 4);
+    CHECK_EQ_I(got[3], 60); /* round again */
+    /* the keys up: nothing after */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, F(100) + 1), -1);
+}
+
+/* Modes and types: the order of one round. */
+static void mode_round(unsigned mode, unsigned type, const uint8_t *want, unsigned count)
+{
+    jim_event events[8] = {
+        PARAM(0, JIM_ARP_PARAM_MODE, CHOICE(mode, 5)),
+        PARAM(0, JIM_ARP_PARAM_TYPE, CHOICE(type, 4)),
+        ON(10, 64), ON(10, 60), ON(10, 67),
+        OFF(300, 64), OFF(300, 60), OFF(300, 67),
+    };
+    play(events, 8, F(310), 12000);
+    uint8_t got[32];
+    const unsigned n = ons(got, count, 0, F(300));
+    CHECK_EQ_I(n, count);
+    for (unsigned i = 0; i < n; i++) {
+        if (got[i] != want[i]) {
+            CHECK_EQ_I(got[i], want[i]);
+            test_print("    mode ");
+            test_print_int(mode);
+            test_print(" type ");
+            test_print_int(type);
+            test_print(" step ");
+            test_print_int(i);
+            test_print("\n");
+            return;
+        }
+    }
+}
+
+static void test_modes(void)
+{
+    static const uint8_t none[] = { 60, 64, 67, 60 };
+    static const uint8_t once[] = { 60, 64, 67, 79, 60 };          /* the last pressed, G4, an octave up */
+    static const uint8_t each[] = { 60, 72, 64, 76, 67, 79, 60 };  /* each with its octave */
+    static const uint8_t all1[] = { 60, 64, 67, 72, 76, 79, 48 };
+    static const uint8_t each2[] = { 60, 67, 69, 55, 64 };         /* +7 +9 -5 */
+    static const uint8_t trig[] = { 64, 60, 67, 64, 64, 60, 67, 64 }; /* order pressed, again every 4 steps */
+    mode_round(0, 0, none, 4);
+    mode_round(1, 0, once, 5);
+    mode_round(2, 0, each, 7);
+    mode_round(3, 1, all1, 7);
+    mode_round(2, 2, each2, 5);
+    mode_round(4, 0, trig, 8);
+}
+
+/* A dash: skip waits (no note lost), pause moves on (the note it falls on is left out). */
+static void test_dashes(void)
+{
+    const jim_event skip[] = {
+        PARAM(0, JIM_ARP_PARAM_PATTERN, CHOICE(6, 9)), /* x--- */
+        ON(10, 60), ON(10, 64), ON(10, 67), OFF(300, 60), OFF(300, 64), OFF(300, 67),
+    };
+    play(skip, 7, F(310), 12000);
+    uint8_t got[8];
+    CHECK_EQ_I(ons(got, 3, 0, F(300)), 3);
+    CHECK_EQ_I(got[0], 60);
+    CHECK_EQ_I(got[1], 64);
+    CHECK_EQ_I(got[2], 67);
+    /* a quarter apart: 96 ticks */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0) - note_run_find(&run, JIM_EVENT_NOTE_ON, 60, 0), 22050);
+    const jim_event pause[] = {
+        PARAM(0, JIM_ARP_PARAM_PATTERN, CHOICE(1, 9)), PARAM(0, JIM_ARP_PARAM_DASH, Q15_MAX), /* x-x- */
+        ON(10, 60), ON(10, 64), ON(10, 67), OFF(300, 60), OFF(300, 64), OFF(300, 67),
+    };
+    play(pause, 8, F(310), 12000);
+    CHECK_EQ_I(ons(got, 3, 0, F(300)), 3);
+    CHECK_EQ_I(got[0], 60);
+    CHECK_EQ_I(got[1], 67); /* E4 fell on a dash: left out */
+    CHECK_EQ_I(got[2], 64); /* then C4 on a dash, so E4 */
+}
+
+/* Hold: the chord stays after its keys go up; the next key with none down starts a new one; hold off stops it. */
+static void test_hold(void)
+{
+    const jim_event events[] = {
+        PARAM(0, JIM_ARP_PARAM_HOLD, Q15_MAX),
+        ON(10, 60), ON(10, 64), OFF(20, 60), OFF(20, 64),
+        ON(100, 70), OFF(110, 70),
+        PARAM(200, JIM_ARP_PARAM_HOLD, 0),
+    };
+    play(events, 8, F(260), 12000);
+    CHECK(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, F(50)) > 0);  /* still playing after the keys went up */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, F(101)), -1); /* the new chord is only B-flat */
+    CHECK(note_run_find(&run, JIM_EVENT_NOTE_ON, 70, F(150)) > 0);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 70, F(201)), -1); /* hold off: stopped */
+}
+
+/* Swing, length and a mix of everything, as a golden, the same at any chunk size, tempo, and with its own clock. */
+static const jim_event script_events[] = {
+    PARAM(0, JIM_ARP_PARAM_SWING, 19661),
+    PARAM(0, JIM_ARP_PARAM_LENGTH, 32767),
+    ON(10, 60), ON(10, 63), ON(10, 67),
+    PARAM(60, JIM_ARP_PARAM_MODE, CHOICE(3, 5)),
+    PARAM(90, JIM_ARP_PARAM_STEP, CHOICE(5, 8)), /* 1/16T */
+    OFF(120, 63), ON(130, 65),
+    PARAM(150, JIM_ARP_PARAM_PATTERN, CHOICE(2, 9)),
+    PARAM(170, JIM_ARP_PARAM_TYPE, CHOICE(3, 4)),
+    OFF(260, 60), OFF(260, 65), OFF(260, 67),
+    ON(300, 50), STOP(340),
+};
+
+static void test_script(void)
+{
+    const note_script s = { script_events, sizeof script_events / sizeof script_events[0], 0, 0 };
+    note_run_go(&run, &jim_engine_arp, state, sizeof state, &s, F(360), 64, 12000);
+    CHECK_EQ_I(run.errors, 0);
+    CHECK_EQ_I(note_run_hanging(&run), 0);
+    CHECK(run.count > 40);
+    const uint32_t h = run.hash;
+    CHECK_EQ_I(h, GOLDEN_SCRIPT);
+    static const uint32_t chunks[] = { 1, 7, 14, 32 };
+    for (unsigned i = 0; i < 4; i++) {
+        note_run_go(&run, &jim_engine_arp, state, sizeof state, &s, F(360), chunks[i], 12000);
+        CHECK_EQ_I(run.hash, h);
+    }
+    note_run_go(&run, &jim_engine_arp, state, sizeof state, &s, F(360), 64, 0);
+    CHECK_EQ_I(run.hash, h);
+    const note_script t = { script_events, sizeof script_events / sizeof script_events[0], F(200), 23456 };
+    static const uint16_t tempos[] = { 4000, 30000 };
+    for (unsigned i = 0; i < 2; i++) {
+        note_run_go(&run, &jim_engine_arp, state, sizeof state, &t, F(360), 64, tempos[i]);
+        CHECK_EQ_I(run.errors, 0);
+        CHECK_EQ_I(note_run_hanging(&run), 0);
+        const uint32_t ht = run.hash;
+        note_run_go(&run, &jim_engine_arp, state, sizeof state, &t, F(360), 7, tempos[i]);
+        CHECK_EQ_I(run.hash, ht);
+        note_run_go(&run, &jim_engine_arp, state, sizeof state, &t, F(360), 1, tempos[i]);
+        CHECK_EQ_I(run.hash, ht);
+    }
+}
+
+/* More notes than it holds, and every one of them a different note: nothing hangs. */
+static void test_edges(void)
+{
+    jim_event events[48];
+    unsigned n = 0;
+    for (unsigned i = 0; i < 20; i++) {
+        events[n++] = (jim_event)ON(10, (uint8_t)(40u + i));
+    }
+    for (unsigned i = 0; i < 20; i++) {
+        events[n++] = (jim_event)OFF(200, (uint8_t)(40u + i));
+    }
+    events[n++] = (jim_event)PARAM(210, JIM_ARP_PARAM_MODE, CHOICE(3, 5));
+    events[n++] = (jim_event)ON(220, 120); /* +12 is past 127: left out */
+    events[n++] = (jim_event)OFF(300, 120);
+    play(events, n, F(320), 30000);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 40, 0), -1); /* the oldest four went */
+    CHECK(note_run_find(&run, JIM_EVENT_NOTE_ON, 44, 0) > 0);
+    CHECK(note_run_find(&run, JIM_EVENT_NOTE_ON, 120, F(220)) > 0);
+}
+
+int main(void)
+{
+    RUN(test_chord);
+    RUN(test_modes);
+    RUN(test_dashes);
+    RUN(test_hold);
+    RUN(test_script);
+    RUN(test_edges);
+    return test_summary();
+}

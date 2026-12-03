@@ -1,0 +1,470 @@
+/*
+ * The arpeggiator (the OP-1 guide 7.13-7.14, p. 21-22; docs/plans/m5-time.md), a note effect.
+ *
+ * Hold a chord: its notes play one at a time, a step each, on the clock's ticks (jim/dsp/tick.h). The sequence is
+ * rebuilt whenever the notes held or the settings change:
+ *   none   the notes held, low to high
+ *   once   those, then the type's notes added once, to the last note pressed
+ *   each   each note followed by its added notes
+ *   all    the whole chord, then the whole chord moved by each added interval
+ *   trig   the notes in the order pressed, starting again every 4 steps, so the first one pressed stays on the
+ *          beat (at 1/16; "good for drums": no notes added)
+ * Types (from the base note): octave up; octave up and down; +7, +9, -5; +2, +4, +5, +7, +9 (the guide's list is cut
+ * there).
+ *
+ * A trigger pattern of 16 steps: on an x a note plays; on a dash the step is silent and, as the dash setting says, the
+ * arpeggio either waits (skip: no note is lost) or moves on (pause: that note is left out). Each note lasts its
+ * length in ticks (1-64), or until the next note if that comes first. Steps go in pairs and swing moves the second
+ * of each pair later. It starts on the tick after the first key, within 5 ms at 120 BPM.
+ *
+ * Hold latches the chord: released keys keep playing; the next key pressed with none down starts a new chord.
+ */
+#include "jim/engines/arp.h"
+
+#include <stddef.h>
+
+#include "jim/dsp/tick.h"
+#include "jim/gfx.h"
+#include "jim/ui.h"
+
+#define NO_NOTE 0xFFu
+#define SEQ_MAX 64u
+#define PENDING_MAX 4u
+#define STEP_CHOICES 8u
+#define MODES 5u
+#define PATTERNS 9u
+#define TYPES 4u
+#define VELOCITY 100u
+
+enum { MODE_NONE, MODE_ONCE, MODE_EACH, MODE_ALL, MODE_TRIG };
+
+static const uint8_t step_ticks[STEP_CHOICES] = { 96, 64, 48, 32, 24, 16, 12, 8 };
+static const char *const step_names[STEP_CHOICES + 1] = { "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32",
+                                                          "1/32T", 0 };
+static const char *const mode_names[MODES + 1] = { "none", "once", "each", "all", "trig", 0 };
+static const uint16_t pattern_masks[PATTERNS] = { 0xFFFFu, 0x5555u, 0xBBBBu, 0x9999u, 0x7777u,
+                                                  0xDDDDu, 0x1111u, 0x4949u, 0x3333u };
+static const char *const pattern_names[PATTERNS + 1] = { "none", "x-x-", "xx-x", "x--x", "xxx-", "x-xx", "x---",
+                                                         "x--x--x-", "xx--", 0 };
+static const char *const hold_names[] = { "off", "on", 0 };
+static const char *const type_names[TYPES + 1] = { "octave", "octave +/-", "+7 +9 -5", "2 4 5 7 9", 0 };
+static const char *const dash_names[] = { "skip", "pause", 0 };
+static const int8_t type_adds[TYPES][5] = { { 12 }, { 12, -12 }, { 7, 9, -5 }, { 2, 4, 5, 7, 9 } };
+static const uint8_t type_counts[TYPES] = { 1, 2, 3, 5 };
+
+typedef struct arp_state {
+    uint8_t held[JIM_ARP_HELD]; /* in the order pressed */
+    uint8_t down[JIM_ARP_HELD]; /* 1: its key is still down (0: kept by hold) */
+    uint8_t held_count;
+    uint8_t velocity;
+    uint8_t seq[SEQ_MAX];
+    uint8_t seq_len;
+    /* settings */
+    uint8_t step, mode, pattern, hold, length, type, dash, swing_pct;
+    uint16_t pair, swung;
+    /* playing */
+    uint8_t playing, starting;
+    uint8_t pos;      /* the next note in seq */
+    uint8_t grid;     /* steps since the start, 0..15 */
+    uint16_t pair_tick;
+    uint8_t sounding; /* NO_NOTE if none */
+    uint8_t ticks_on;
+    jim_event pending[PENDING_MAX];
+    uint8_t pending_count;
+    jim_tick_reader reader;
+    const jim_clock *clock;
+} arp_state;
+
+static uint32_t choice(q15 value, uint32_t n) /* the host sends i * Q15_MAX / (n - 1) for the i-th of n */
+{
+    const uint32_t v = value < 0 ? 0u : (uint32_t)value;
+    const uint32_t i = (v * (n - 1u) + Q15_MAX / 2u) / Q15_MAX;
+    return i < n ? i : n - 1u;
+}
+
+static void add(arp_state *s, int note)
+{
+    if (s->seq_len < SEQ_MAX && note >= 0 && note <= 127) {
+        s->seq[s->seq_len++] = (uint8_t)note;
+    }
+}
+
+/* The sequence from the notes held and the mode and type (top of the file). */
+static void rebuild(arp_state *s)
+{
+    uint8_t sorted[JIM_ARP_HELD];
+    const uint8_t n = s->held_count;
+    for (uint8_t i = 0; i < n; i++) { /* insertion sort, low to high */
+        uint8_t j = i;
+        while (j > 0 && sorted[j - 1u] > s->held[i]) {
+            sorted[j] = sorted[j - 1u];
+            j--;
+        }
+        sorted[j] = s->held[i];
+    }
+    const int8_t *adds = type_adds[s->type];
+    const uint8_t count = type_counts[s->type];
+    s->seq_len = 0;
+    switch (s->mode) {
+    case MODE_TRIG:
+        for (uint8_t i = 0; i < n; i++) {
+            add(s, s->held[i]);
+        }
+        break;
+    case MODE_EACH:
+        for (uint8_t i = 0; i < n; i++) {
+            add(s, sorted[i]);
+            for (uint8_t a = 0; a < count; a++) {
+                add(s, sorted[i] + adds[a]);
+            }
+        }
+        break;
+    case MODE_ALL:
+        for (uint8_t i = 0; i < n; i++) {
+            add(s, sorted[i]);
+        }
+        for (uint8_t a = 0; a < count; a++) {
+            for (uint8_t i = 0; i < n; i++) {
+                add(s, sorted[i] + adds[a]);
+            }
+        }
+        break;
+    default: /* none, once */
+        for (uint8_t i = 0; i < n; i++) {
+            add(s, sorted[i]);
+        }
+        if (s->mode == MODE_ONCE && n) {
+            for (uint8_t a = 0; a < count; a++) {
+                add(s, s->held[n - 1u] + adds[a]);
+            }
+        }
+        break;
+    }
+    if (s->pos >= s->seq_len) {
+        s->pos = 0;
+    }
+}
+
+static void timing(arp_state *s)
+{
+    s->pair = (uint16_t)(2u * step_ticks[s->step]);
+    s->swung = (uint16_t)(s->pair * s->swing_pct / 100u);
+    if (s->pair_tick >= s->pair) {
+        s->pair_tick = 0;
+    }
+}
+
+static void pend_off(arp_state *s)
+{
+    if (s->sounding != NO_NOTE && s->pending_count < PENDING_MAX) {
+        jim_event *e = &s->pending[s->pending_count++];
+        e->frame = 0;
+        e->type = JIM_EVENT_NOTE_OFF;
+        e->note = s->sounding;
+        e->velocity = 0;
+        e->param = 0;
+        e->value = 0;
+    }
+    s->sounding = NO_NOTE;
+}
+
+static void stop(arp_state *s)
+{
+    s->playing = 0;
+    s->starting = 0;
+    pend_off(s);
+}
+
+static JIM_COLD void init(void *state, const jim_module_config *config)
+{
+    arp_state *s = state;
+    s->step = 4; /* 1/16 (the guide, p. 22) */
+    s->length = 12;
+    s->swing_pct = 50;
+    s->velocity = VELOCITY;
+    s->sounding = NO_NOTE;
+    s->clock = config ? config->clock : NULL;
+    timing(s);
+}
+
+static void remove_at(arp_state *s, uint8_t i)
+{
+    for (uint8_t j = i; j + 1u < s->held_count; j++) {
+        s->held[j] = s->held[j + 1u];
+        s->down[j] = s->down[j + 1u];
+    }
+    s->held_count--;
+}
+
+static uint8_t keys_down(const arp_state *s)
+{
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < s->held_count; i++) {
+        n += s->down[i];
+    }
+    return n;
+}
+
+static void note_on(arp_state *s, const jim_event *e)
+{
+    if (s->hold && !keys_down(s)) {
+        s->held_count = 0; /* a new chord */
+    }
+    for (uint8_t i = 0; i < s->held_count; i++) {
+        if (s->held[i] == e->note) {
+            remove_at(s, i);
+            break;
+        }
+    }
+    if (s->held_count == JIM_ARP_HELD) {
+        remove_at(s, 0);
+    }
+    s->held[s->held_count] = e->note;
+    s->down[s->held_count++] = 1;
+    s->velocity = e->velocity ? e->velocity : VELOCITY;
+    rebuild(s);
+    if (!s->playing) {
+        s->playing = 1;
+        s->starting = 1;
+        s->pos = 0;
+        s->grid = 0;
+    }
+}
+
+static void note_off(arp_state *s, const jim_event *e)
+{
+    for (uint8_t i = 0; i < s->held_count; i++) {
+        if (s->held[i] == e->note) {
+            if (s->hold) {
+                s->down[i] = 0;
+            } else {
+                remove_at(s, i);
+            }
+            break;
+        }
+    }
+    rebuild(s);
+    if (!s->held_count) {
+        stop(s);
+    }
+}
+
+static void set_param(arp_state *s, uint8_t p, q15 v)
+{
+    switch (p) {
+    case JIM_ARP_PARAM_STEP: s->step = (uint8_t)choice(v, STEP_CHOICES); break;
+    case JIM_ARP_PARAM_MODE: s->mode = (uint8_t)choice(v, MODES); break;
+    case JIM_ARP_PARAM_PATTERN: s->pattern = (uint8_t)choice(v, PATTERNS); break;
+    case JIM_ARP_PARAM_HOLD:
+        s->hold = (uint8_t)choice(v, 2u);
+        if (!s->hold) { /* the latched notes whose keys are up go */
+            for (uint8_t i = s->held_count; i-- > 0;) {
+                if (!s->down[i]) {
+                    remove_at(s, i);
+                }
+            }
+            if (!s->held_count && s->playing) {
+                stop(s);
+            }
+        }
+        break;
+    case JIM_ARP_PARAM_LENGTH: s->length = (uint8_t)(1u + choice(v, 64u)); break;
+    case JIM_ARP_PARAM_TYPE: s->type = (uint8_t)choice(v, TYPES); break;
+    case JIM_ARP_PARAM_DASH: s->dash = (uint8_t)choice(v, 2u); break;
+    case JIM_ARP_PARAM_SWING: s->swing_pct = (uint8_t)(50u + choice(v, 26u)); break;
+    default: break;
+    }
+    if (s->length > 64u) {
+        s->length = 64u;
+    }
+    rebuild(s);
+    timing(s);
+}
+
+static void handle_event(void *state, const jim_event *e)
+{
+    arp_state *s = state;
+    switch (e->type) {
+    case JIM_EVENT_NOTE_ON: note_on(s, e); break;
+    case JIM_EVENT_NOTE_OFF: note_off(s, e); break;
+    case JIM_EVENT_PARAM: set_param(s, e->param, e->value); break;
+    case JIM_EVENT_STOP:
+        s->held_count = 0;
+        s->seq_len = 0;
+        stop(s);
+        break;
+    default: break;
+    }
+}
+
+static uint32_t emit(jim_event *out, uint32_t n, uint32_t max, uint32_t frame, uint8_t type, uint8_t note,
+                     uint8_t velocity)
+{
+    if (n < max) {
+        out[n].frame = frame;
+        out[n].type = type;
+        out[n].note = note;
+        out[n].velocity = velocity;
+        out[n].param = 0;
+        out[n].value = 0;
+        n++;
+    }
+    return n;
+}
+
+static uint32_t step_now(arp_state *s, jim_event *out, uint32_t n, uint32_t max, uint32_t frame)
+{
+    if (s->mode == MODE_TRIG && !(s->grid & 3u)) {
+        s->pos = 0; /* trig: the first note pressed on every beat (4 steps) */
+    }
+    const int dot = (pattern_masks[s->pattern] >> s->grid) & 1u;
+    s->grid = (uint8_t)((s->grid + 1u) & 15u);
+    if (!s->seq_len) {
+        return n;
+    }
+    if (!dot) {
+        if (s->dash) { /* pause: that note is left out */
+            s->pos = s->pos + 1u < s->seq_len ? (uint8_t)(s->pos + 1u) : 0u;
+        }
+        return n;
+    }
+    if (s->sounding != NO_NOTE) {
+        n = emit(out, n, max, frame, JIM_EVENT_NOTE_OFF, s->sounding, 0);
+    }
+    s->sounding = s->seq[s->pos < s->seq_len ? s->pos : 0u];
+    s->ticks_on = 0;
+    n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, s->sounding, s->velocity);
+    s->pos = s->pos + 1u < s->seq_len ? (uint8_t)(s->pos + 1u) : 0u;
+    return n;
+}
+
+static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max)
+{
+    arp_state *s = state;
+    uint32_t n = 0;
+    for (uint8_t i = 0; i < s->pending_count; i++) {
+        if (n < max) {
+            out[n++] = s->pending[i];
+        }
+    }
+    s->pending_count = 0;
+    uint32_t ticks[4], at[4];
+    const jim_clock *c = s->clock;
+    const uint32_t k = c ? jim_tick_read(&s->reader, c->tick, c->tick_fraction, c->frames_per_tick_q16, frames, ticks,
+                                         at, 4)
+                         : jim_tick_read_own(&s->reader, frames, ticks, at, 4);
+    for (uint32_t t = 0; t < k; t++) {
+        if (s->sounding != NO_NOTE && ++s->ticks_on >= s->length) { /* the note's length is up */
+            n = emit(out, n, max, at[t], JIM_EVENT_NOTE_OFF, s->sounding, 0);
+            s->sounding = NO_NOTE;
+        }
+        if (!s->playing) {
+            continue;
+        }
+        int step;
+        if (s->starting) {
+            s->starting = 0;
+            s->pair_tick = 0;
+            step = 1;
+        } else {
+            if (++s->pair_tick >= s->pair) {
+                s->pair_tick = 0;
+            }
+            step = s->pair_tick == 0 || s->pair_tick == s->swung;
+        }
+        if (step) {
+            n = step_now(s, out, n, max, at[t]);
+        }
+    }
+    return n;
+}
+
+static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                    uint32_t frames)
+{
+    (void)state, (void)in_left, (void)in_right, (void)out_left, (void)out_right, (void)frames; /* no audio */
+}
+
+static JIM_COLD int animating(const void *state)
+{
+    const arp_state *s = state;
+    return s->playing || s->sounding != NO_NOTE;
+}
+
+/* The notes held (a cell each, the one sounding lit), the sequence's length, then the settings in the encoders'
+ * colours, the shift layer dimmer under them. */
+static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+{
+    const arp_state *s = state;
+    const jim_canvas *c = canvas;
+    const jim_rect a = jim_ui_safe();
+    const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
+    const int top = a.y0 + JIM_UI_MARGIN;
+    char text[32];
+
+    /* the sequence: a bar per note at its pitch, the one sounding yellow */
+    const int cell = w / (int)SEQ_MAX * 2;
+    for (uint8_t i = 0; i < s->seq_len && i < SEQ_MAX / 2u; i++) {
+        const int cx = x0 + i * cell, y = top + 40 - 4 - (int)(s->seq[i] % 36u);
+        const uint8_t played = s->pos ? (uint8_t)(s->pos - 1u) : (uint8_t)(s->seq_len - 1u);
+        jim_fill(c, cx + 1, y, cx + cell - 1, y + 3,
+                 s->sounding != NO_NOTE && i == played ? JIM_UI_ACCENT : JIM_UI_TEXT);
+    }
+    jim_fill(c, x0, top + 39, x1, top + 40, JIM_UI_LINE);
+    jim_decimal(text, s->seq_len);
+    jim_ui_note("arp.notes", text, x0, top, w, 40);
+
+    const int y = top + 48, col = w / 4;
+    const char *const top_row[4] = { step_names[s->step], mode_names[s->mode], pattern_names[s->pattern],
+                                     s->hold ? "HOLD" : "" };
+    static const char *const names[4] = { "arp.step", "arp.mode", "arp.pattern", "arp.hold" };
+    for (int i = 0; i < 4; i++) {
+        jim_text(c, x0 + i * col, y, i == 2 ? 1 : 2, top_row[i], jim_ui_encoder_colour((jim_encoder)i));
+        jim_ui_note(names[i], i == 3 ? hold_names[s->hold] : top_row[i], x0 + i * col, y, col, 2 * JIM_GLYPH_H);
+    }
+    char length[8], swing[8];
+    jim_decimal(length, s->length);
+    jim_decimal(swing, s->swing_pct);
+    jim_str_append(swing, sizeof swing, "%");
+    const char *const shift_row[4] = { length, type_names[s->type], dash_names[s->dash], swing };
+    static const char *const shift_names[4] = { "arp.length", "arp.type", "arp.dash", "arp.swing" };
+    const int y2 = y + 2 * JIM_GLYPH_H + 8;
+    for (int i = 0; i < 4; i++) {
+        jim_text(c, x0 + i * col, y2, 1, shift_row[i], JIM_UI_DIM);
+        jim_ui_note(shift_names[i], shift_row[i], x0 + i * col, y2, col, JIM_GLYPH_H);
+    }
+}
+
+const jim_module jim_engine_arp = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_NOTE,
+    .id = "org.jimos.arp",
+    .name = "arp",
+    .state_size = sizeof(arp_state),
+    .state_align = _Alignof(arp_state),
+    .params = {
+        { "step", 18724 }, /* 1/16: the 5th of 8 */
+        { "mode", 0 },
+        { "pattern", 0 },
+        { "hold", 0 },
+        { "length", 5722 }, /* 12 ticks: half a 1/16 */
+        { "type", 0 },
+        { "dash", 0 },
+        { "swing", 0 },
+    },
+    .choices = {
+        [JIM_ARP_PARAM_STEP] = step_names,
+        [JIM_ARP_PARAM_MODE] = mode_names,
+        [JIM_ARP_PARAM_PATTERN] = pattern_names,
+        [JIM_ARP_PARAM_HOLD] = hold_names,
+        [JIM_ARP_PARAM_TYPE] = type_names,
+        [JIM_ARP_PARAM_DASH] = dash_names,
+    },
+    .help = { "hold a chord: one note a step", "mode and type add notes", "length in ticks, 96 a beat" },
+    .init = init,
+    .handle_event = handle_event,
+    .process = process,
+    .draw = draw,
+    .animating = animating,
+    .notes = notes,
+};
