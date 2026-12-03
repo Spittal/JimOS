@@ -785,6 +785,7 @@ int main(void)
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
     jim_op1_usb_on_vendor_out(vendor_out); /* images to run from RAM (jimos run, E45), input events (jimos do, E61) */
     jim_op1_ramrun_set_script(panel.script);
+    jim_op1_usb_midi(jim_os_midi); /* M7: USB MIDI, the host's notes to the OS */
     jim_op1_usb_start();
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     jim_keys_init(); /* the keys and encoders (E39) */
@@ -812,6 +813,40 @@ int main(void)
     uint32_t last = jim_op1_cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
+        { /* M7: the keyboard's notes to the host, as USB MIDI */
+            uint8_t m[3];
+            static uint32_t queued, dropped;
+            while (jim_os_midi_out(m)) {
+                if (jim_op1_usb_midi_send(m)) {
+                    dropped++; /* no host configured, or not reading */
+                } else {
+                    queued++;
+                }
+            }
+            static int ready_logged;
+            if (jim_op1_usb_midi_ready() != ready_logged) {
+                ready_logged = jim_op1_usb_midi_ready();
+                jim_hal_log(JIM_LOG_INFO, "usb", ready_logged ? "MIDI configured by the host" : "MIDI unconfigured");
+            }
+            static uint32_t logged_at;
+            if (now_ms - logged_at >= 10000u && (queued || dropped || jim_op1_usb_midi_count(0))) {
+                logged_at = now_ms;
+                char line[80], n[12];
+                jim_str_copy(line, sizeof line, "MIDI: queued ");
+                jim_decimal(n, (int32_t)queued);
+                jim_str_append(line, sizeof line, n);
+                jim_str_append(line, sizeof line, " sent ");
+                jim_decimal(n, (int32_t)jim_op1_usb_midi_count(1));
+                jim_str_append(line, sizeof line, n);
+                jim_str_append(line, sizeof line, " dropped ");
+                jim_decimal(n, (int32_t)dropped);
+                jim_str_append(line, sizeof line, n);
+                jim_str_append(line, sizeof line, " received ");
+                jim_decimal(n, (int32_t)jim_op1_usb_midi_count(0));
+                jim_str_append(line, sizeof line, n);
+                jim_hal_log(JIM_LOG_INFO, "usb", line);
+            }
+        }
         jim_op1_ramrun_service(); /* and a run from RAM (E45) */
 #ifndef JIM_TEST_NMI
         jim_op1_ramrun_feed();    /* the loader's watchdog, if it armed one */

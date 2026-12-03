@@ -132,6 +132,14 @@ int jim_os_set_source(jim_unit channel, const jim_module *module, const int16_t 
  * (null: empty it; a synth or drum channel keeps its source). jim_os_put is it with nothing loaded, for any place a
  * module is put rather than inserted: a place 0, JIM_NOTE_PLACE, a modulator's place. */
 int jim_os_put(jim_unit unit, unsigned place, const jim_module *module);
+/* M7: MIDI from outside (USB MIDI): a message's status and two data bytes. Note on and off, any channel, play what the
+ * keyboard plays (the instrument chosen last; through its note effect while that's on), at the velocity sent; a note
+ * on with velocity 0 is a note off; control change 123 (all notes off) stops every note MIDI started. Others are
+ * ignored for now. Main loop. */
+void jim_os_midi(uint8_t status, uint8_t data1, uint8_t data2);
+/* M7: MIDI for outside: the keyboard's notes as they're played (note on and off, channel 1), oldest first, a message
+ * a call: 1 and its three bytes, or 0 when there's none. The platform sends them (USB MIDI). Main loop. */
+int jim_os_midi_out(uint8_t message[3]);
 /* The note effect on or off (it starts on when put): off, it gets JIM_EVENT_STOP, its last notes reach the source,
  * and the keyboard plays the source again. 0, or -1 (none there). */
 int jim_os_note_on(jim_unit channel, int on);

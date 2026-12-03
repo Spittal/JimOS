@@ -89,6 +89,41 @@ class Device:
         reply = recv_exact(self.sock, 48)
         return struct.unpack(">i", reply[20:24])[0]
 
+    def standard_out(self, request: int, value: int, index: int = 0) -> int:
+        """A standard request from host to device with no data (SET_CONFIGURATION: 9): its status."""
+        self.seq += 1
+        setup = struct.pack("<BBHHH", 0x00, request, value, index, 0)
+        header = struct.pack(">IIIII", CMD_SUBMIT, self.seq, 0x00010002, 0, 0)
+        header += struct.pack(">IiiiI", 0, 0, 0, 0, 0) + setup
+        self.sock.sendall(header)
+        reply = recv_exact(self.sock, 48)
+        return struct.unpack(">IIIIIiI", reply[:28])[5]
+
+    def bulk_out(self, endpoint: int, data: bytes) -> int:
+        """Data to a bulk OUT endpoint (M7: USB MIDI): its status."""
+        self.seq += 1
+        header = struct.pack(">IIIII", CMD_SUBMIT, self.seq, 0x00010002, 0, endpoint)
+        header += struct.pack(">IiiiI", 0, len(data), 0, 0, 0) + bytes(8)
+        self.sock.sendall(header + data)
+        reply = recv_exact(self.sock, 48)
+        return struct.unpack(">IIIIIiI", reply[:28])[5]
+
+    def bulk_in(self, endpoint: int, length: int, timeout: float = 5.0) -> bytes:
+        """Up to `length` bytes from a bulk IN endpoint, waiting at most `timeout` s (b"" if nothing came)."""
+        self.seq += 1
+        header = struct.pack(">IIIII", CMD_SUBMIT, self.seq, 0x00010002, 1, endpoint)
+        header += struct.pack(">IiiiI", 0, length, 0, 0, 0) + bytes(8)
+        self.sock.sendall(header)
+        self.sock.settimeout(timeout)
+        try:
+            reply = recv_exact(self.sock, 48)
+        except (socket.timeout, TimeoutError):
+            return b""
+        finally:
+            self.sock.settimeout(None)
+        actual = struct.unpack(">IIIIIiI", reply[:28])[6]
+        return recv_exact(self.sock, actual) if actual else b""
+
     def control_in(self, request_type: int, request: int, value: int, index: int, length: int) -> bytes:
         self.seq += 1
         setup = struct.pack("<BBHHH", request_type, request, value, index, length)

@@ -27,8 +27,8 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
 
 1. **The stock storage area** (YAFFS2), below: the biggest change for users (room for samples, the album, a long
    tape, the modules folder), and the riskiest.
-2. **USB MIDI, then USB audio**: a composite device that keeps the developer interface. Low risk (no chip writes),
-   large protocol work.
+2. **USB MIDI, then USB audio**: a composite device that keeps the developer interface. Low risk (no chip writes).
+   MIDI done in op1emu (E128: both ways); next the unit, then USB audio.
 3. **The accelerometer** for modules (done, 2026-12-03: `JIM_FLAG_MOTION` and `config.motion`, ADR 0009's M7
    amendment; the simulator's `tilt`). The owner: expose it, don't build the module; the stock's G-force LFO can come
    later.

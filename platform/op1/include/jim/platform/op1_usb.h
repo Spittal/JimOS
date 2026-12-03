@@ -62,6 +62,18 @@ void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler);
 #define JIM_OP1_USB_RESTART_VALUE 0x7E57u
 int jim_op1_usb_restart_asked(void);
 
+/* M7: USB MIDI (USB Device Class Definition for MIDI Devices 1.0): a MIDI function beside the vendor interface,
+ * interfaces 1 (audio control) and 2 (MIDI streaming), one jack each way on bulk endpoint 1 (64-byte packets). Call
+ * before jim_op1_usb_start to have it; `in` gets each message from the host (status and two data bytes; note on/off,
+ * control change, pitch bend: the 3-byte kinds), from jim_op1_usb_poll. */
+typedef void (*jim_op1_usb_midi_in)(uint8_t status, uint8_t data1, uint8_t data2);
+void jim_op1_usb_midi(jim_op1_usb_midi_in in);
+/* A 3-byte message for the host (cable 0): 0 queued, -1 not configured or the queue full (the host isn't reading). */
+int jim_op1_usb_midi_send(const uint8_t message[3]);
+/* 1 once the host has configured the MIDI function; messages sent to the host and received from it, so far. */
+int jim_op1_usb_midi_ready(void);
+uint32_t jim_op1_usb_midi_count(int to_host);
+
 /* jim_op1_usb_poll, and when the restart request has come, a few more polls (50 ms: the host sees
  * the status stage), then jim_op1_restart(). The loop body of an image that serves USB. */
 void jim_op1_usb_service(void);

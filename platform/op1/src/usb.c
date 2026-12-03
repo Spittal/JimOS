@@ -68,6 +68,49 @@ static const uint8_t config_descriptor[18] = {
     9, 4, 0, 0, 0, 0xFF, 0, 0, JIM_OP1_USB_INTERFACE,       /* vendor-specific, no endpoints */
 };
 
+/* M7: the same with a MIDI function (USB MIDI 1.0, its appendix B layout): interface 1 audio control, interface 2
+ * MIDI streaming with an embedded and an external jack each way, bulk endpoint 1 OUT and IN. */
+#define MIDI_CONFIG_BYTES (9u + 9u + 9u + 9u + 9u + 7u + 6u + 6u + 9u + 9u + 9u + 5u + 9u + 5u)
+static const uint8_t midi_config_descriptor[MIDI_CONFIG_BYTES] = {
+    9, 2, MIDI_CONFIG_BYTES, 0, 3, 1, JIM_OP1_USB_CONFIGURATION, 0x80, 50,
+    9, 4, 0, 0, 0, 0xFF, 0, 0, JIM_OP1_USB_INTERFACE, /* the vendor interface (the developer commands) */
+    9, 4, 1, 0, 0, 1, 1, 0, 0,                        /* audio control */
+    9, 0x24, 1, 0x00, 0x01, 9, 0, 1, 2,               /* its header: ADC 1.0, its MIDI streaming interface 2 */
+    9, 4, 2, 0, 2, 1, 3, 0, 0,                        /* MIDI streaming, 2 endpoints */
+    7, 0x24, 1, 0x00, 0x01, 65, 0,                    /* its header: MS 1.0, 65 bytes of class descriptors */
+    6, 0x24, 2, 1, 1, 0,                              /* MIDI IN jack, embedded, id 1 */
+    6, 0x24, 2, 2, 2, 0,                              /* MIDI IN jack, external, id 2 */
+    9, 0x24, 3, 1, 3, 1, 2, 1, 0,                     /* MIDI OUT jack, embedded, id 3, from jack 2 */
+    9, 0x24, 3, 2, 4, 1, 1, 1, 0,                     /* MIDI OUT jack, external, id 4, from jack 1 */
+    9, 5, 0x01, 2, 64, 0, 0, 0, 0,                    /* bulk OUT endpoint 1 (host to OP-1) */
+    5, 0x25, 1, 1, 1,                                 /* into embedded IN jack 1 */
+    9, 5, 0x81, 2, 64, 0, 0, 0, 0,                    /* bulk IN endpoint 1 (OP-1 to host) */
+    5, 0x25, 1, 1, 3,                                 /* from embedded OUT jack 3 */
+};
+_Static_assert(sizeof midi_config_descriptor == 110u, "the MIDI configuration's length");
+
+/* Endpoint 1's registers (HRM 26: non-indexed, from 0xFFC03A40) and its FIFO (0xFFC03888). */
+#define USB_EP1_TXMAXP REG(0x240)
+#define USB_EP1_TXCSR REG(0x244)
+#define USB_EP1_RXMAXP REG(0x248)
+#define USB_EP1_RXCSR REG(0x24C)
+#define USB_EP1_RXCOUNT REG(0x250)
+#define USB_EP1_TXCOUNT REG(0x268)
+#define USB_EP1_FIFO REG(0x088)
+#define TXCSR_TXPKTRDY 0x0001u
+#define TXCSR_UNDERRUN 0x0004u
+#define TXCSR_FLUSH 0x0008u
+#define TXCSR_CLEAR_TOGGLE 0x0040u
+#define RXCSR_RXPKTRDY 0x0001u
+#define RXCSR_FLUSH 0x0010u
+#define RXCSR_CLEAR_TOGGLE 0x0080u
+
+static jim_op1_usb_midi_in midi_in;
+static int midi_configured;
+static uint8_t midi_out[64][4]; /* USB-MIDI event packets waiting for the host */
+static uint8_t midi_head, midi_tail;
+static uint32_t midi_sent, midi_received;
+
 static const uint8_t languages[4] = { 4, 3, 0x09, 0x04 }; /* English (US) */
 
 /* String descriptors, built in place: length, type 3, then UTF-16LE. */
@@ -276,7 +319,11 @@ static void setup(const uint8_t *p)
             reply(device_descriptor, sizeof device_descriptor, length);
             return;
         case 2:
-            reply(config_descriptor, sizeof config_descriptor, length);
+            if (midi_in) {
+                reply(midi_config_descriptor, sizeof midi_config_descriptor, length);
+            } else {
+                reply(config_descriptor, sizeof config_descriptor, length);
+            }
             return;
         case 3:
             if ((value & 0xFF) == 0) {
@@ -301,6 +348,18 @@ static void setup(const uint8_t *p)
     case 9: /* SET_CONFIGURATION */
         if (type == 0x00 && value <= 1) {
             configuration = (uint8_t)value;
+            midi_configured = 0;
+            if (midi_in && value == 1) { /* endpoint 1, both ways: 64-byte packets (double-buffered in 128) */
+                /* activated first: until then its CSR and FIFO writes aren't committed (HRM 26-96, USB_GLOBAL_CTL:
+                 * EP1_TX_ENA bit 1, EP1_RX_ENA bit 8) */
+                USB_GLOBAL_CTL = (uint16_t)(USB_GLOBAL_CTL | 0x0002u | 0x0100u);
+                USB_EP1_RXMAXP = 64;
+                USB_EP1_RXCSR = RXCSR_CLEAR_TOGGLE | RXCSR_FLUSH;
+                USB_EP1_TXMAXP = 64;
+                USB_EP1_TXCSR = TXCSR_CLEAR_TOGGLE | TXCSR_FLUSH;
+                midi_head = midi_tail = 0;
+                midi_configured = 1;
+            }
             no_data();
             return;
         }
@@ -334,6 +393,82 @@ static void setup(const uint8_t *p)
     stall();
 }
 
+void jim_op1_usb_midi(jim_op1_usb_midi_in in)
+{
+    midi_in = in;
+}
+
+int jim_op1_usb_midi_send(const uint8_t message[3])
+{
+    if (!midi_configured || (uint8_t)(midi_head - midi_tail) >= 64u) {
+        return -1;
+    }
+    uint8_t *e = midi_out[midi_head & 63u];
+    e[0] = (uint8_t)(message[0] >> 4); /* cable 0; the code index is the status's kind for the 3-byte messages */
+    e[1] = message[0];
+    e[2] = message[1];
+    e[3] = message[2];
+    midi_head++;
+    return 0;
+}
+
+/* Endpoint 1: what the host sent (USB-MIDI event packets, 4 bytes each), and what waits for it. */
+static void midi_poll(void)
+{
+    if (!midi_configured) {
+        return;
+    }
+    if (USB_EP1_RXCSR & RXCSR_RXPKTRDY) {
+        const uint16_t count = USB_EP1_RXCOUNT;
+        uint8_t packet[64];
+        for (unsigned i = 0; i < count && i < sizeof packet; i += 2) {
+            const uint16_t word = USB_EP1_FIFO;
+            packet[i] = (uint8_t)word;
+            if (i + 1 < sizeof packet) {
+                packet[i + 1] = (uint8_t)(word >> 8);
+            }
+        }
+        USB_EP1_RXCSR = 0; /* RXPKTRDY cleared: the FIFO may take the next packet */
+        for (unsigned i = 0; i + 3u < count && i + 3u < sizeof packet; i += 4u) {
+            const unsigned cin = packet[i] & 0x0Fu;
+            if (cin >= 0x8u && cin <= 0xEu && cin != 0xCu && cin != 0xDu) { /* the 3-byte channel messages */
+                midi_in(packet[i + 1], packet[i + 2], packet[i + 3]);
+                midi_received++;
+            }
+        }
+    }
+    const uint16_t tx = USB_EP1_TXCSR;
+    if (tx & TXCSR_UNDERRUN) {
+        USB_EP1_TXCSR = tx & (uint16_t)~TXCSR_UNDERRUN;
+    }
+    if (!(tx & TXCSR_TXPKTRDY) && midi_head != midi_tail) { /* a packet free: up to 16 events */
+        unsigned n = 0;
+        uint8_t packet[64];
+        while (midi_head != midi_tail && n < sizeof packet) {
+            const uint8_t *e = midi_out[midi_tail & 63u];
+            packet[n] = e[0], packet[n + 1] = e[1], packet[n + 2] = e[2], packet[n + 3] = e[3];
+            n += 4u;
+            midi_tail++;
+        }
+        USB_EP1_TXCOUNT = (uint16_t)n;
+        for (unsigned i = 0; i < n; i += 2) {
+            USB_EP1_FIFO = (uint16_t)(packet[i] | packet[i + 1] << 8);
+        }
+        USB_EP1_TXCSR = TXCSR_TXPKTRDY;
+        midi_sent += n / 4u;
+    }
+}
+
+int jim_op1_usb_midi_ready(void)
+{
+    return midi_configured;
+}
+
+uint32_t jim_op1_usb_midi_count(int to_host)
+{
+    return to_host ? midi_sent : midi_received;
+}
+
 void jim_op1_usb_poll(void)
 {
     const uint16_t usb = USB_INTRUSB;
@@ -342,6 +477,7 @@ void jim_op1_usb_poll(void)
         if (usb & INTRUSB_RESET) { /* the controller is back at address 0 */
             pending_address = 0;
             address = 0;
+            midi_configured = 0;
         }
     }
     const uint16_t tx = USB_INTRTX;
@@ -354,6 +490,7 @@ void jim_op1_usb_poll(void)
             USB_FADDR = address;
         }
     }
+    midi_poll();
     USB_INDEX = 0;
     const uint16_t csr = USB_CSR0;
     if (csr & CSR0_SENTSTALL) {

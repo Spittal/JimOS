@@ -48,7 +48,11 @@ boot() {
   mkdir -p "b$1" && ln -sf ../gui "b$1/gui" # its own directory: the installer's otp.bin (no key) not read
   (cd "b$1" && OP1EMU_PANEL=a OP1EMU_CODEC_READ= OP1EMU_OTP_FAKE_KEY=1 "$EMU" ../nand.img --nand-rw --headless \
     --deterministic --input-script ../hold.txt > "../boot-$1.log" 2>&1 &)
-  for _ in $(seq 1 60); do $J log --target emu --once 2>/dev/null | grep -q "files loaded" && break; sleep 3; done
+  for _ in $(seq 1 60); do # read whole, then searched: `| grep -q` under pipefail can fail by SIGPIPE
+    log="$($J log --target emu --once 2>/dev/null || true)"
+    [[ "$log" == *"files loaded"* ]] && break
+    sleep 3
+  done
   eval "$2"
   $J log --target emu --once > "log-$1.txt" 2>&1 || true
   pkill -f "op1emu ../nand.img" || true

@@ -6410,3 +6410,31 @@ never needs.
 
 The start-up log said "mounted (fast)" for boot 4: it was printed when loading began, before the snapshot's check
 turned the mount into a full one. It is now printed when the store is ready.
+
+## E128: USB MIDI, in op1emu (2026-12-03, platform lane; M7 the whole hardware)
+
+- **The core:** `jim_os_midi` plays note on and off from outside as the keyboard plays (the instrument chosen
+  last, through its note effect while on), at the velocity sent.
+  - Velocity 0 is a note off; control 123 (all notes off) stops them; standby releases them.
+  - `jim_os_midi_out` queues the keyboard's notes for outside (channel 1).
+  - The simulator's `midi S D1 D2` and `expect midi out`; `tests/ui/midi.jss` passes.
+- **The platform:** `usb.c` gains a USB MIDI 1.0 function beside the vendor interface, opt-in
+  (`jim_op1_usb_midi`, called by jimos-os only):
+  - interface 1 audio control, interface 2 MIDI streaming, an embedded and an external jack each way;
+  - bulk endpoint 1 OUT and IN, 64-byte packets, double-buffered in the 128-byte FIFOs (HRM Table 26-1);
+  - a 110-byte configuration, sent in two packets.
+
+  The main loop unpacks the host's USB-MIDI event packets and sends the keyboard's when the IN FIFO is free. The log
+  says when the host configures MIDI, and counts messages every 10 s.
+- **A lesson from the hardware reference:** an endpoint must be activated in `USB_GLOBAL_CTL` (EP1_TX_ENA bit 1,
+  EP1_RX_ENA bit 8) before its CSR and FIFO writes are committed (HRM 26-96). Without it nothing moved.
+- **`scripts/emu-midi.sh`** (jimos-os booted by the boot ROM; USB/IP; `tools/usbip_read.py` gained standard, bulk-out
+  and bulk-in transfers):
+  1. The configuration: the vendor interface, audio control, MIDI streaming. SET_CONFIGURATION, then the key C4
+     played through the developer commands: endpoint 1 IN gave `09 90 3c 64`, `08 80 3c 00`.
+  2. A note to endpoint 1 OUT (`09 90 45 7f`): the image's own audio report, peak `00000000` before, `11D58EA4` after.
+- **op1emu's limits:** a bulk IN transfer completes only at its full requested length (the test reads one 4-byte
+  event at a time); its WAV capture stayed silent here, so the image's report judged it; and it takes one USB/IP
+  client at a time (the test reads the log on its own connection).
+- **Script lesson:** under `set -o pipefail`, `... | grep -q` fails when grep closes the pipe early (SIGPIPE). Both
+  emulator scripts now read the log whole before searching it.

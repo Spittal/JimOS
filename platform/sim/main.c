@@ -26,6 +26,8 @@
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
  *   tilt X Y Z                  the accelerometer reads X, Y, Z milli-g from now (M7); "tilt none": no accelerometer
+ *   midi S D1 D2                a MIDI message from outside, hexadecimal bytes ("midi 90 3c 64": middle C on) (M7);
+ *                               "midi out" prints what the keyboard sent since the last "midi out"
  *   switch off|on            the power switch (E74)
  *   draw-cost US             each present claims to take US microseconds, as on a loaded unit (E89: frame pacing)
  *   instrument synth|drum NAME [SAMPLE]  Sampler hook: the channel's source at run time (jim_os_set_source), from
@@ -34,6 +36,7 @@
  *   input wav FILE           the platform's input from now on: FILE (relative to the script), then silence
  *   store put FILE PATH      a file (relative to the script) into the store at PATH (the rest of the line; ADR 0009)
  *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
+ *   expect midi out S D1 D2  the next MIDI message the keyboard sent for outside (hexadecimal; M7)
  *   module probe|sub|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
  *                            name, so the host refuses it), the shell restarted
  *
@@ -644,6 +647,18 @@ static void run_line(char *line)
         jim_os_power(!strcmp(a, "on"), now_ms);
     } else if (!strcmp(command, "draw-cost") && a) {
         draw_cost_us = (uint32_t)atoi(a);
+    } else if (!strcmp(command, "midi") && a && !strcmp(a, "out")) {
+        uint8_t m[3];
+        while (jim_os_midi_out(m)) {
+            printf("midi out %02x %02x %02x\n", m[0], m[1], m[2]);
+        }
+        fflush(stdout);
+    } else if (!strcmp(command, "midi") && a) {
+        const char *d1 = strtok(NULL, " \t"), *d2 = d1 ? strtok(NULL, " \t") : NULL;
+        if (!d1 || !d2) {
+            bad_command("midi STATUS DATA1 DATA2 (hexadecimal), or midi out, not '%s'", a);
+        }
+        jim_os_midi((uint8_t)strtoul(a, 0, 16), (uint8_t)strtoul(d1, 0, 16), (uint8_t)strtoul(d2, 0, 16));
     } else if (!strcmp(command, "tilt") && a) {
         tilted = strcmp(a, "none") != 0;
         const char *y = strtok(NULL, " \t"), *z = y ? strtok(NULL, " \t") : NULL;
@@ -738,6 +753,18 @@ static void run_line(char *line)
                 char detail[64];
                 snprintf(detail, sizeof detail, "peak %d of 32767 over the last 100 ms", peak);
                 fail("audio is not %s: %s", rest, detail);
+            }
+        } else if (!strcmp(a, "midi") && rest && !strncmp(rest, "out ", 4)) { /* M7: the next message for outside */
+            unsigned want[3] = { 0, 0, 0 };
+            uint8_t m[3];
+            if (sscanf(rest + 4, "%x %x %x", &want[0], &want[1], &want[2]) != 3) {
+                bad_command("expect midi out S D1 D2 (hexadecimal), not '%s'", rest);
+            } else if (!jim_os_midi_out(m)) {
+                fail("no midi out, wanted %s%s", rest + 4, "");
+            } else if (m[0] != want[0] || m[1] != want[1] || m[2] != want[2]) {
+                char got[16];
+                snprintf(got, sizeof got, "%02x %02x %02x", m[0], m[1], m[2]);
+                fail("midi out was %s, wanted %s", got, rest + 4);
             }
         } else if (!strcmp(a, "log") && rest) {
             int found = 0;

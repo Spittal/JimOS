@@ -71,6 +71,9 @@ static struct {
     uint8_t held_slot[24];     /* and the slot it went to (E98) */
     uint8_t drums;             /* E98: the keyboard plays the drum slot (drum mode chosen last, and a drum is loaded) */
     uint8_t held_note[24];     /* ADR 0009: the key went to the channel's note effect, not its source */
+    uint8_t midi_slot[128];    /* M7: where each note MIDI started went: slot + 1 (0: not on), | 0x80 its note effect */
+    uint8_t midi_out[32][3];   /* M7: the keyboard's notes for outside (jim_os_midi_out), a ring */
+    uint8_t midi_out_head, midi_out_tail;
     int over;                  /* ADR 0009: a page over the mode's (OVER_*): the voice, a sequencer, tempo, input, album */
     unsigned note_row;         /* the note effects list's highlighted row */
     unsigned tape_row;         /* the multitracks list's highlighted row */
@@ -1126,6 +1129,76 @@ static void to_module(jim_unit unit, unsigned place, const jim_event *ev)
     os.awaiting = 1;
 }
 
+/* M7: a message for outside (the ring drops the newest when full). */
+static void midi_send(uint8_t status, uint8_t data1, uint8_t data2)
+{
+    if ((uint8_t)(os.midi_out_head - os.midi_out_tail) >= 32u) {
+        return;
+    }
+    uint8_t *m = os.midi_out[os.midi_out_head & 31u];
+    m[0] = status, m[1] = data1, m[2] = data2;
+    os.midi_out_head++;
+}
+
+int jim_os_midi_out(uint8_t message[3])
+{
+    if (os.midi_out_head == os.midi_out_tail) {
+        return 0;
+    }
+    const uint8_t *m = os.midi_out[os.midi_out_tail & 31u];
+    message[0] = m[0], message[1] = m[1], message[2] = m[2];
+    os.midi_out_tail++;
+    return 1;
+}
+
+/* A MIDI note off for the note MIDI started, wherever it went. */
+static void midi_note_off(uint8_t note)
+{
+    const uint8_t at = os.midi_slot[note];
+    if (!at) {
+        return;
+    }
+    const jim_slot slot = (jim_slot)((at & 0x7Fu) - 1u);
+    const jim_event ev = { 0, JIM_EVENT_NOTE_OFF, note, 0, 0, 0 };
+    if (at & 0x80u) {
+        jim_audio_send_to(slot == JIM_SLOT_DRUM ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &ev);
+    } else {
+        jim_audio_send(slot, &ev);
+    }
+    os.midi_slot[note] = 0;
+}
+
+void jim_os_midi(uint8_t status, uint8_t data1, uint8_t data2)
+{
+    const uint8_t kind = status & 0xF0u, note = data1 & 0x7Fu;
+    if (os.standby) {
+        return;
+    }
+    if (kind == 0x80u || (kind == 0x90u && data2 == 0)) {
+        midi_note_off(note);
+        return;
+    }
+    if (kind == 0x90u) {
+        midi_note_off(note); /* the same note again: the old one ends first */
+        const jim_unit channel = keyboard_channel();
+        const jim_slot slot = channel == JIM_UNIT_DRUM ? JIM_SLOT_DRUM : JIM_SLOT_SYNTH;
+        const int via_effect = jim_os_note_is_on(channel);
+        const jim_event ev = { 0, JIM_EVENT_NOTE_ON, note, (uint8_t)(data2 & 0x7Fu), 0, 0 };
+        if (via_effect) {
+            jim_audio_send_to(channel, JIM_NOTE_PLACE, &ev);
+        } else {
+            jim_audio_send(slot, &ev);
+        }
+        os.midi_slot[note] = (uint8_t)((slot + 1u) | (via_effect ? 0x80u : 0u));
+        return;
+    }
+    if (kind == 0xB0u && data1 == 123u) { /* all notes off */
+        for (unsigned n = 0; n < 128u; n++) {
+            midi_note_off((uint8_t)n);
+        }
+    }
+}
+
 static void play(jim_key key, int down)
 {
     const int k = key - JIM_KEY_NOTE_0;
@@ -1139,6 +1212,7 @@ static void play(jim_key key, int down)
         /* ADR 0009: while the channel's note effect is on, the keyboard plays it (shift in `param`: endless records) */
         os.held_note[k] = (uint8_t)jim_os_note_is_on(keyboard_channel());
         const jim_event ev = { 0, JIM_EVENT_NOTE_ON, (uint8_t)note, 100, (uint8_t)(os.shift ? JIM_NOTE_SHIFT : 0), 0 };
+        midi_send(0x90u, (uint8_t)note, 100u); /* M7: for outside (USB MIDI) */
         if (os.held_note[k]) {
             jim_audio_send_to(keyboard_channel(), JIM_NOTE_PLACE, &ev);
         } else {
@@ -1146,6 +1220,7 @@ static void play(jim_key key, int down)
         }
     } else if (os.held[k]) {
         const jim_event ev = { 0, JIM_EVENT_NOTE_OFF, os.held[k], 0, (uint8_t)(os.shift ? JIM_NOTE_SHIFT : 0), 0 };
+        midi_send(0x80u, os.held[k], 0u);
         if (os.held_note[k]) {
             jim_audio_send_to(os.held_slot[k] == JIM_SLOT_DRUM ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &ev);
         } else {
@@ -1900,6 +1975,9 @@ void jim_os_power(int on, uint32_t now_ms)
     if (os.standby) {
         for (int k = 0; k < 24; k++) {
             play((jim_key)(JIM_KEY_NOTE_0 + k), 0); /* every held note released */
+        }
+        for (unsigned n = 0; n < 128u; n++) {
+            midi_note_off((uint8_t)n); /* M7: and MIDI's */
         }
         os.help = 0;
         os.shift = 0;
