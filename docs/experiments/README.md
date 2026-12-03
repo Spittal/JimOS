@@ -6114,3 +6114,33 @@ one at every start). Each block's page 63 is object 0x10, YAFFS2's block summary
   spare has no room for JimOS's BCH: protection beyond Hamming would go inside the file's data.
 - A JimOS writer must keep: the tags and their ECC, the data Hamming, block summaries (page 63), sequence numbers
   above the highest in use, checkpoint invalidation before the first write, and never touch a retired block.
+
+## E120: JimOS reads the stock filesystem (2026-12-03, platform lane; M7 storage stage 3)
+
+`platform/op1/src/yaffs_read.c`: a YAFFS2 reader written from the format E119 read off the unit (no YAFFS code), read
+only, pages through a callback. It mounts by scanning: each block's first spare (retired, free, checkpoint or used,
+by sequence number), the used blocks oldest first, each block's summary (page 63) or its pages' tags, then each
+object's newest header (type, parent, name, size); a data chunk's newest copy goes in a hash. Reads check each page's
+Hamming ECC per 256 bytes (correcting one bit) and the page's tags against the index. `jimos-yaffs` runs it on the
+host over an op1emu NAND image; `test_yaffs` covers the Hamming code and a small filesystem (newest copy by sequence
+then page, a deleted and a truncated file, a retired block and a checkpoint ignored, a summary with unknown entries,
+a corrected bit, a double error refused).
+
+- **op1emu:** TE-BOOT's own installer wrote SOUND15 into an emulated YAFFS2; `jimos-yaffs ... cat /OP1_vdk.ldr`
+  equals the package's image byte for byte (summaries, a checkpoint, mkyaffs2's pages without ECC).
+- **The unit** (`jimos-os-nandread` from RAM over SOUND15, read only): mounted 3,139 used blocks (553 free, 268
+  retired, 4 checkpoint), 336 objects, 170,994 data chunks; `/OP1_vdk.ldr` read back 367,784 bytes, FNV-1a
+  7C641485, **equal to SOUND15's image**. Single-bit errors corrected: 2 to 5 a mount, varying from run to run
+  (marginal bits, as E119's retired blocks suggest); none uncorrectable.
+- **Mounting all at once stalled the audio**: 5.9 s in one main-loop pass, and the stall net restarted the unit into
+  SOUND15 after 2 s, as designed. The mount is now steps (`jim_yaffs_begin`/`jim_yaffs_step`: 16 spares, one block's
+  summary or one header a pass): 4.9 s spread over the main loop (3.5 s busy), no stall. Summaries and headers read
+  only the 256-byte parts they need. Page reads by the core are slow (a 2 KB page about 3 ms; the 367 KB file in
+  0.72 s): DMA or the controller's timing is for later.
+- **Summaries have gaps.** The first runs listed `/OP1_vdk.ldr` twice: the old stock image (object 379) looked live.
+  Its newer headers (truncated, then moved to the deleted directory, named "deleted") were in block 2052, whose
+  summary has zeros for pages 0-36: pages written before a remount, unknown to the summary written after it. An
+  entry of zeros is now read from the page's tags: 1,594 such entries on the unit. Then one `/OP1_vdk.ldr`, and the
+  listing equals the one from the tags alone (E119's dump).
+- The unit's root: `/OP1_vdk.ldr`, `/cmel_gamma.dat`, `/content/` (factory sounds and graphics), `/mod/` (Opus's
+  plugins and settings), `/user/` (empty of stock tapes and albums).

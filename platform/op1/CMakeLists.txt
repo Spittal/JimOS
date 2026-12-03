@@ -90,7 +90,7 @@ jim_op1_image(jimos-emu-nandstore SOURCES src/nand_emu_store.c src/nand_read.c s
 # against the installed image, the application area's blocks), read only (SAFETY.md S3). Run from RAM. Never installed.
 jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
               src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES}
-              src/nand_read.c LIBS ${JIM_OS_IMAGE_LIBS})
+              src/nand_read.c src/yaffs_read.c LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
 
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.

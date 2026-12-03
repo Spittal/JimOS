@@ -314,6 +314,7 @@ static void nand_first_write(void)
 #endif
 #ifdef JIM_TEST_NAND
 #include "nand_read.h"
+#include "yaffs_read.h"
 /* jimos-os-nandread (M6 stage 4, docs/plans/m6-storage.md): the NAND read and logged, nothing written (the driver
  * can't: SAFETY.md S3's read-only NAND code). The ID and status; the controller's timing as TE-BOOT left it; block 4's first page and
  * a checksum (FNV-1a) of its first 16 pages, to compare with the installed image; then each block of the application
@@ -326,6 +327,115 @@ static void nand_log(const char *a, uint32_t v, int digits)
     jim_hex(n, v, digits);
     jim_str_append(line, sizeof line, n);
     jim_hal_log(JIM_LOG_INFO, "test", line);
+}
+
+/* M7 storage stage 3 (docs/plans/m7-full-hardware.md): the stock storage area's YAFFS2 mounted by JimOS's reader
+ * (yaffs_read.c), read only; what it found and how long it took, the root's entries, and /OP1_vdk.ldr's size and
+ * FNV-1a (TE-BOOT's copy of the installed image: compare with the package's). Blocks the main loop while it runs
+ * (a test image). */
+static uint8_t yaffs_memory[8u << 20] __attribute__((section(".slow"), aligned(32)));
+
+static int yaffs_page(void *ctx, uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
+{
+    (void)ctx;
+    return jim_nand_read(block, page, column, out, n);
+}
+
+static void yaffs_line(const char *a, uint32_t v, const char *b, uint32_t w)
+{
+    char line[96], n[12];
+    jim_str_copy(line, sizeof line, a);
+    jim_decimal(n, (int32_t)v);
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, b);
+    jim_decimal(n, (int32_t)w);
+    jim_str_append(line, sizeof line, n);
+    jim_hal_log(JIM_LOG_INFO, "test", line);
+}
+
+/* A step a main-loop pass (the audio is serviced there: E116's stall net restarts the unit after 2 s). 1 while
+ * there's more. */
+static int yaffs_survey(void)
+{
+    static jim_yaffs fs __attribute__((section(".sdram")));
+    static uint8_t chunk[2048] __attribute__((section(".sdram")));
+    static int stage;
+    static uint32_t start, ldr, h, total, cycles;
+    if (stage == 0) {
+        start = jim_op1_cycles();
+        cycles = 0;
+        stage = jim_yaffs_begin(&fs, yaffs_page, 0, yaffs_memory, sizeof yaffs_memory) ? 3 : 1;
+        if (stage == 3) {
+            jim_hal_log(JIM_LOG_WARN, "test", "yaffs: too little memory");
+        }
+        return stage != 3;
+    }
+    if (stage == 1) {
+        const uint32_t t = jim_op1_cycles();
+        const int r = jim_yaffs_step(&fs);
+        cycles += jim_op1_cycles() - t;
+        if (r > 0) {
+            return 1;
+        }
+        yaffs_line("yaffs: mount ", (uint32_t)-r, " busy ms ", cycles / (jim_hal_cycles_hz() / 1000u));
+        yaffs_line("yaffs: mount took ms ", (jim_op1_cycles() - start) / (jim_hal_cycles_hz() / 1000u), " ", 0);
+        if (r) {
+            stage = 3;
+            return 0;
+        }
+        yaffs_line("yaffs: blocks used ", fs.blocks_used, " free ", fs.blocks_free);
+        yaffs_line("yaffs: blocks retired ", fs.blocks_retired, " checkpoint ", fs.blocks_checkpoint);
+        yaffs_line("yaffs: summaries ", fs.summaries, " objects ", fs.object_count);
+        yaffs_line("yaffs: data chunks ", fs.chunks, " ecc fixed ", fs.ecc_fixed);
+        yaffs_line("yaffs: ecc failed ", fs.ecc_failed, " summary gaps ", fs.summary_gaps);
+        for (uint32_t i = 0;; i++) {
+            const uint32_t id = jim_yaffs_entry(&fs, JIM_YAFFS_ROOT, i);
+            const jim_yaffs_object *o = id ? jim_yaffs_object_of(&fs, id) : 0;
+            if (!o) {
+                break;
+            }
+            char line[96], n[12];
+            jim_str_copy(line, sizeof line, "yaffs: /");
+            jim_str_append(line, sizeof line, jim_yaffs_name(&fs, o));
+            jim_str_append(line, sizeof line, o->type == JIM_YAFFS_DIR ? "/ id " : " id ");
+            jim_decimal(n, (int32_t)o->id);
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " size ");
+            jim_decimal(n, (int32_t)o->size);
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " at ");
+            jim_decimal(n, (int32_t)(o->header >> 6));
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, ":");
+            jim_decimal(n, (int32_t)(o->header & 63u));
+            jim_str_append(line, sizeof line, n);
+            jim_hal_log(JIM_LOG_INFO, "test", line);
+        }
+        ldr = jim_yaffs_lookup(&fs, "/OP1_vdk.ldr");
+        h = 0x811C9DC5u;
+        total = 0;
+        start = jim_op1_cycles();
+        stage = 2;
+        return 1;
+    }
+    if (stage == 2) { /* /OP1_vdk.ldr, a page a pass */
+        const int32_t n = jim_yaffs_read(&fs, ldr, total, chunk, sizeof chunk);
+        for (int32_t i = 0; i < n; i++) {
+            h = (h ^ chunk[i]) * 0x01000193u;
+        }
+        if (n > 0) {
+            total += (uint32_t)n;
+            return 1;
+        }
+        if (n < 0) {
+            yaffs_line("yaffs: read failed at ", total, " id ", ldr);
+        }
+        yaffs_line("yaffs: /OP1_vdk.ldr bytes ", total, " in ms ",
+                   (jim_op1_cycles() - start) / (jim_hal_cycles_hz() / 1000u));
+        nand_log("yaffs: /OP1_vdk.ldr fnv1a ", h, 8);
+        stage = 3;
+    }
+    return 0;
 }
 
 static void nand_survey_step(void)
@@ -399,8 +509,12 @@ static void nand_survey_step(void)
             jim_str_copy(line, sizeof line, "nand: with data:");
             jim_str_append(line, sizeof line, used_list);
             jim_hal_log(JIM_LOG_INFO, "test", line);
-            step = 1000; /* done */
+            step = 1000;
         }
+        return;
+    }
+    if (step == 1000 && !yaffs_survey()) { /* M7 storage stage 3: the stock storage area's YAFFS2, read */
+        step = 1001; /* done */
     }
 }
 #endif
@@ -441,7 +555,11 @@ int main(void)
         static uint64_t fast[4096 / 8] __attribute__((section(".l1a_hi"), aligned(32)));
         /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
          * lines; it was 2 MB in .sdram */
+#ifdef JIM_TEST_NAND
+        static uint8_t slow[0x013F0000u - (6u << 20) - (8u << 20)] __attribute__((section(".slow"), aligned(32)));
+#else
         static uint8_t slow[0x013F0000u - (6u << 20)] __attribute__((section(".slow"), aligned(32)));
+#endif
         jim_os_memory(fast, sizeof fast, slow, sizeof slow);
         /* ADR 0009: storage, in SDRAM until NAND's review (gone at restart): the last 6 MB of .slow */
         static uint8_t files[6u << 20] __attribute__((section(".slow"), aligned(32)));

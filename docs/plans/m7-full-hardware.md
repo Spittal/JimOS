@@ -73,7 +73,9 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
    and block summaries; next, as needed: the object headers, to list the stock's files) with the read-only driver (`nand_read.c`, S3's read rules): the spare bytes of every page
    of blocks 132-4095 and some pages' data, to learn the real layout, ECC, sequence numbers, checkpoints, summaries
    and retired blocks. The data is the owner's (tapes, albums): kept in `local/`, never committed.
-3. **A reader** in JimOS: list and read the stock's files (samples from the stock's tape and album are a first use).
+3. **A reader** in JimOS (done, E120: `yaffs_read.c`; on the unit it reads TE-BOOT's copy of SOUND15 byte for byte;
+   mounting takes 4.9 s in main-loop steps). List and read the stock's files (samples from the stock's tape and
+   album are a first use).
 4. **A writer** for `/yaffs2/jimos/`, proven in op1emu: TE-BOOT mounts it, the stock firmware runs over it, a power
    cut mid-write leaves a mountable filesystem, TE-BOOT's installer and format still work.
 5. **The owner's approval**, then the unit; then the store moves there (region A stays as a fallback, or goes).
