@@ -84,3 +84,8 @@ JIM_COLD uint32_t jim_arena_largest(const jim_arena *a)
     }
     return largest;
 }
+
+JIM_COLD int jim_arena_owns(const jim_arena *a, const void *p)
+{
+    return a->base && (const uint8_t *)p >= a->base && (const uint8_t *)p < a->base + a->size;
+}

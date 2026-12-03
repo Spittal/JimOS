@@ -232,15 +232,26 @@ uint32_t jim_hal_op1_blocks_at_max(void)
 }
 
 /* ADR 0008: memory the core gives a module, zeroed: L1 data by the core's own stores, SDRAM by memory DMA (the core's
- * writes to SDRAM starve the panel's video, E40, E63). */
+ * writes to SDRAM starve the panel's video, E40, E63). E110: in pieces of CLEAR_PIECE bytes, because memory DMA has
+ * SDRAM before the core (E103): one 345 KB clear (the delay's line) held the audio interrupt's instruction fetches
+ * from SDRAM (a module's code, E109) for 3.5 blocks. A piece is about 80 us of the bus. */
+#define CLEAR_PIECE 8192u
 void jim_hal_clear(void *p, uint32_t bytes)
 {
     if ((uintptr_t)p >= 0xFF800000u) {
         for (volatile uint32_t *w = p; bytes >= 4u; bytes -= 4u) {
             *w++ = 0;
         }
-    } else if (jim_op1_mdma_zero(p, bytes & ~3u) != 0) {
-        jim_hal_log(JIM_LOG_ERROR, "memory", "clear by memory DMA failed");
+        return;
+    }
+    for (uint8_t *at = p; bytes >= 4u;) {
+        const uint32_t n = (bytes < CLEAR_PIECE ? bytes : CLEAR_PIECE) & ~3u;
+        if (jim_op1_mdma_zero(at, n) != 0) {
+            jim_hal_log(JIM_LOG_ERROR, "memory", "clear by memory DMA failed");
+            return;
+        }
+        at += n;
+        bytes -= n;
     }
 }
 

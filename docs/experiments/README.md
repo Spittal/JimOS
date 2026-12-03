@@ -5907,6 +5907,16 @@ from RAM within its budgets, and do the new pages and paths work on the hardware
 (7.9 ms of scene), the heaviest page yet: its waveform. The log's per-place CPU line named the new units with
 garbage (os_main.c's names had five entries): fixed.
 
+**A glitch on insert, found and fixed.** Adding the delay made the audio path take 3504 per mille of one block and
+two blocks late. Its 345 KB line was zeroed by one memory DMA (jim_hal_clear), and since E103 memory DMA has SDRAM
+before the core, so the audio interrupt's instruction fetches from SDRAM (the modules' code, E109) waited for the whole
+clear. Choosing the sampler (1 MB) had made the first late block above. jim_hal_clear now clears SDRAM in 8 KB
+pieces (about 80 us of the bus each; the same register writes, repeated). After it: the delay added late 0, max 180;
+the reverb added late 0.
+
+**E107's device check.** The delay 17-22 per mille on the unit (the simulator's 16 plus its bursts). The reverb 100
+with a chord held (the simulator's 48: its bursts from SDRAM are the other half), 144 while its glides settle after
+the insert. Both states in fast memory (the log now says where each state went: "(state fast)").
+
 **Not yet on the unit:** the library (an empty store: nothing to browse), the LFO moving a parameter, the mixer's
-levels moved, a recording on album, the reverb and delay's SDRAM cost (E107's device check), the voice bank turned
-(E108's check).
+levels moved, a recording on album, the voice bank turned (E108's check).

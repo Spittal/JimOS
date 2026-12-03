@@ -456,6 +456,12 @@ JIM_COLD static void *alloc(uint32_t bytes, uint32_t align, int fast_first)
     return p;
 }
 
+/* Where a state went, for the log: its process reads it every frame, so slow memory costs (E110). */
+JIM_COLD static const char *where(const void *state)
+{
+    return jim_arena_owns(&fast_arena, state) || jim_arena_owns(&fast_more, state) ? " (state fast)" : " (state slow)";
+}
+
 JIM_COLD static void unalloc(void *p)
 {
     jim_arena_free(&fast_arena, p); /* each ignores what isn't its own (the platform's memory too) */
@@ -603,9 +609,10 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
     record(unit, place, bulk ? e->bulk_size : 0u, sample, loaded);
     push(CMD_INSERT, unit, place, 0, e, state);
     send_values(unit, place, values); /* it starts where its screen does */
-    char line[48];
+    char line[64];
     jim_str_copy(line, sizeof line, "added ");
     jim_str_append(line, sizeof line, e->name);
+    jim_str_append(line, sizeof line, where(state));
     jim_hal_log(JIM_LOG_INFO, "module", line);
     return 0;
 }
@@ -821,9 +828,10 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
     if (e && e->kind == JIM_MODULE_CLOCK) {
         jim_clock_follow(&clock_counter, &clock_wanted);
     }
-    char line[48];
+    char line[64];
     jim_str_copy(line, sizeof line, place == 0 ? "source: " : "put: ");
     jim_str_append(line, sizeof line, e ? e->name : "none");
+    jim_str_append(line, sizeof line, e ? where(state) : "");
     jim_hal_log(JIM_LOG_INFO, "module", line);
     return 0;
 }
