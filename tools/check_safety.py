@@ -34,7 +34,7 @@ PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC01700, 0x
 # The write driver (M6, E113): proved in op1emu, its region checked before every command. Until the owner approves a
 # unit's first write, only the emulator's test image may link it (NAND_WRITE_IMAGES, checked in the build files).
 NAND_DRIVER_FILES: tuple[str, ...] = ("platform/op1/src/nand_write.c",)
-NAND_WRITE_IMAGES = re.compile(r"jim_op1_image\(jimos-emu-[a-z0-9-]+ ")
+NAND_WRITE_IMAGES = re.compile(r"jim_op1_image\((jimos-emu-[a-z0-9-]+|jimos-os-nandfirst) ")
 # S3 (the owner's approval, 2026-12-03, docs/plans/m6-storage.md): read-only NAND code. It may touch the controller
 # but can't change the chip: none of the NAND's program, erase, feature or OTP command bytes as constants, and never
 # the controller's data-write or page-control registers.

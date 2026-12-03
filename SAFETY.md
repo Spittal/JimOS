@@ -120,8 +120,10 @@ without reflashing the chip off the board.
   (JimOS's region in the application area, which TE-BOOT's own installer erases at every install) and refuses a
   block with a bad-block mark. It passed its emulator suite (`scripts/emu-nand-write.sh`: refusals outside the
   region, erase, program and read back with its BCH code, nothing outside 80-131 changed, then TE-BOOT's installer
-  installing a package over it with blocks 0-3 unchanged). **Until the owner approves a unit's first write, only an
-  emulator image (`jimos-emu-*`) may link it** (`check_safety.py` checks the build files). Adding a file requires:
+  installing a package over it with blocks 0-3 unchanged). Only an emulator image (`jimos-emu-*`) may link it, and
+  `jimos-os-nandfirst`, the unit's first write (block 80 erased, one page programmed and read back, erased again,
+  TE-BOOT's blocks hashed before and after), approved by the owner, awake, 2026-12-03 (`check_safety.py` checks the
+  build files). Adding a file requires:
   - the driver passing its emulator test suite;
   - a design that cannot reach blocks 0–3 (TE-BOOT) or the bad-block
     markers;
