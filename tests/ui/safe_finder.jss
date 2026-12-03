@@ -5,7 +5,7 @@
 down shift
 press help
 up shift
-turn enc1 2
+turn enc4 2                      # orange scrolls every list
 expect ui list.selected == safe area finder
 press enc4
 expect ui finder.left == 0

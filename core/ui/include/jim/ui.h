@@ -150,7 +150,7 @@ typedef struct jim_ui_hint {
 /* A help pop-up as jim_ui_help (the help conventions: docs/plans/ui-kit.md): the title small at the top, a line per
  * control, its icon then its text, its shift variant after it on the same line; the T keys in a row along the bottom
  * (the keys sit below the screen: "1: sound", shift's below). Lines that don't fit scroll: `scroll` is the first shown
- * (clamped), and a blue turn icon at the top right says so (the shell scrolls with blue). Records "help" (the title),
+ * (clamped), and an orange turn icon at the top right says so (the shell scrolls with orange, as every list). Records "help" (the title),
  * "help.scroll" ("first/most") when it scrolls, and "hint.N" for each line shown, for example "orange click: open it |
  * shift: delete it", "1: sound", "lift: lift take | shift: lift all tracks". */
 void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int count, int scroll);

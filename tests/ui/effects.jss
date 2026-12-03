@@ -1,7 +1,7 @@
 # The effects list (the owner's design, E100; ADR 0008): in synth, drum and master modes T1 is the source and T3 the
 # effect last shown (or the first, or "no effect"). Shift + T3 is the effects list: the chain in order, then "add new
-# effect". Blue scrolls (shift: moves the effect); green, white and orange turn the row's listed controls, shown as bars
-# in their colours (ABI 4); orange click opens the effect or adds one; shift + orange click deletes after a pop-up; help
+# effect". Orange scrolls, as every list (shift: moves the effect; the owner, 2026-12-02); blue, green and white turn
+# the row's listed controls, shown as bars in their colours (ABI 5); orange click opens the effect or adds one; shift + orange click deletes after a pop-up; help
 # explains the row. Run: jimos test. Goldens: golden/effects-*.png.
 
 # Synth: no effects yet
@@ -25,8 +25,8 @@ expect ui list.rows == 1
 expect ui row.0 == add new effect
 down help
 expect ui help == effects / add new effect # help explains the row, in icons, left to right by encoder
-expect ui hint.0 == blue turn: scroll list
-expect ui hint.1 == blue click: back
+expect ui hint.0 == blue click: back
+expect ui hint.1 == orange turn: scroll list
 expect ui hint.2 == orange click: choose an effect
 up help
 press enc4                                  # orange click: the effects to add
@@ -52,15 +52,15 @@ up shift
 expect ui list.rows == 2
 expect ui row.0 == drive
 expect ui list.selected == drive            # the list opens on the effect shown
-turn enc1 1
+turn enc4 1
 expect ui list.selected == add new effect
 press enc4
-turn enc1 1
+turn enc4 1
 expect ui list.selected == eq
 press enc1                                  # blue click: back to the list
 expect ui bar.crumbs == synth / effects
 press enc4
-turn enc1 1
+turn enc4 1
 press enc4
 expect ui bar.crumbs == synth / 2/2 eq
 
@@ -75,20 +75,20 @@ down shift
 press t3
 up shift
 expect ui list.selected == eq
-expect ui list.orange == 100
-turn enc4 -30                               # orange: the EQ's dry/wet
-expect ui list.orange == 70
-turn enc3 5                                 # white: the EQ lists nothing there
-expect ui list.orange == 70
-turn enc1 -1
+expect ui list.white == 100
+turn enc3 -30                               # white: the EQ's dry/wet
+expect ui list.white == 70
+turn enc2 5                                 # green: the EQ lists nothing there
+expect ui list.white == 70
+turn enc4 -1
 expect ui list.selected == drive
-turn enc4 -50                               # the drive's mix
-expect ui list.orange == 50
+turn enc3 -50                               # the drive's mix
+expect ui list.white == 50
 down help
 expect ui help == effects / drive           # the row: blue, then the bars' encoders, then orange's clicks
-expect ui hint.0 == blue turn: scroll list | shift: move it
-expect ui hint.1 == blue click: back
-expect ui hint.2 == orange turn: mix
+expect ui hint.0 == blue click: back
+expect ui hint.1 == white turn: mix
+expect ui hint.2 == orange turn: scroll list | shift: move it
 expect ui hint.3 == orange click: open it | shift: delete it
 expect screen golden/effects-row-help.png
 up help
@@ -101,19 +101,19 @@ expect ui encoder.enc1 == 50                # its drive, as left
 # Shift + blue moves the drive after the EQ
 down shift
 press t3
-turn enc1 1
+turn enc4 1
 up shift
 expect ui row.0 == eq
 expect ui row.1 == drive
 expect ui list.selected == drive
-turn enc1 1
+turn enc4 1
 down shift
-turn enc1 1                                 # not the "add" row: nothing moves
+turn enc4 1                                 # not the "add" row: nothing moves
 up shift
 expect ui row.1 == drive
 
 # Shift + orange click: the pop-up; any other key keeps it, orange click deletes
-turn enc1 -2
+turn enc4 -2
 expect ui list.selected == eq
 down shift
 press enc4
@@ -147,7 +147,7 @@ down shift
 press t3
 up shift
 press enc4
-turn enc1 1
+turn enc4 1
 press enc4
 expect ui bar.crumbs == master / 1/1 eq
 press synth
@@ -179,9 +179,9 @@ press synth
 down shift
 press t3
 up shift
-turn enc1 1                                 # "add new effect"
+turn enc4 1                                 # "add new effect"
 press enc4
-turn enc1 1                                 # the EQ
+turn enc4 1                                 # the EQ
 press enc4
 expect ui bar.crumbs == synth / 2/2 eq
 press drum

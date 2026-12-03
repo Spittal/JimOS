@@ -5659,3 +5659,8 @@ the EQ's curve sometimes not drawn on the unit; the EQ's analyser seemingly befo
 
 Tests: `effects.jss` (the mode keys' fresh start, the T keys' hints), `tape.jss` (the tape's help, scrolled to its
 end, with the tape not moving), `shell.jss`; goldens redrawn and looked at.
+
+**Then, the owner's change of heart: orange scrolls every list** (help, settings, the effects lists and the effects to
+add; shift + orange moves an effect), because the hand rests on orange while playing. `listed` moves left to blue,
+green, white (ABI 5, ADR 0007), white changes a setting, and the list's cursor, help's scroll icon and its bar are
+orange. Clicks are unchanged: orange enters or confirms, blue goes back.

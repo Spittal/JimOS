@@ -109,27 +109,27 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
         const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN;
         if (i == selected) {
             jim_fill(c, x0, y, x1, y + ROW_H - 2, JIM_UI_LINE);
-            jim_fill(c, x0, y, x0 + 3, y + ROW_H - 2, jim_ui_encoder_colour(JIM_ENCODER_1));
+            jim_fill(c, x0, y, x0 + 3, y + ROW_H - 2, jim_ui_encoder_colour(JIM_ENCODER_4)); /* orange scrolls */
         }
         const int ty = y + (ROW_H - 2 - JIM_GLYPH_H) / 2;
         jim_text(c, x0 + 8, ty, 1, rows[i].name, i == selected ? JIM_UI_TEXT : JIM_UI_DIM);
-        const jim_rgb565 orange = i == selected ? jim_ui_encoder_colour(JIM_ENCODER_4) : JIM_UI_DIM;
+        const jim_rgb565 value_colour = i == selected ? jim_ui_encoder_colour(JIM_ENCODER_3) : JIM_UI_DIM; /* white edits */
         int right = x1 - 10; /* where the value or the arrow starts */
         if (rows[i].value && rows[i].value[0]) {
             const int w = jim_text_width(1, rows[i].value);
             right = x1 - 6 - w;
-            jim_text(c, right, ty, 1, rows[i].value, orange);
+            jim_text(c, right, ty, 1, rows[i].value, value_colour);
         } else {
             jim_ui_arrow(c, right, ty, 1, jim_ui_encoder_colour(JIM_ENCODER_4)); /* opens something: an orange click, always orange */
         }
-        /* E100: the row's bars, right to left: orange next to the arrow, then white, then green */
-        static const char *const bar_names[3] = { "list.green", "list.white", "list.orange" };
+        /* E100: the row's bars, right to left: white next to the arrow, then green, then blue (ABI 5) */
+        static const char *const bar_names[3] = { "list.blue", "list.green", "list.white" };
         for (int b = 2; b >= 0; b--) {
             if (!rows[i].bars[b]) {
                 continue;
             }
             const int v = rows[i].bars[b] - 1, bw = 24, bx = right - 6 - bw, by = ty + 1, bh = JIM_GLYPH_H - 2;
-            const jim_rgb565 colour = jim_ui_encoder_colour((jim_encoder)(JIM_ENCODER_2 + b));
+            const jim_rgb565 colour = jim_ui_encoder_colour((jim_encoder)(JIM_ENCODER_1 + b));
             jim_fill(c, bx, by, bx + bw, by + bh, JIM_UI_LINE);
             jim_fill(c, bx, by, bx + (bw * (v < 0 ? 0 : v > 100 ? 100 : v) + 50) / 100, by + bh,
                      i == selected ? colour : JIM_UI_DIM);
@@ -524,11 +524,11 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
     help_scroll_max = lines > fits ? lines - fits : 0;
     scroll = scroll < 0 ? 0 : scroll > help_scroll_max ? help_scroll_max : scroll;
     if (help_scroll_max) { /* it scrolls: blue turned, at the top right, and where the view is down the right edge */
-        jim_ui_icon(c, x1 - 10, y0 + 9, JIM_ENCODER_1, 0);
+        jim_ui_icon(c, x1 - 10, y0 + 9, JIM_ENCODER_4, 0); /* orange scrolls every list (the owner) */
         const int track = strip_top - 4 - (body_top + 2), thumb = track * fits / lines;
         const int at = body_top + 2 + (track - thumb) * scroll / help_scroll_max;
         jim_fill(c, x1 - 4, body_top + 2, x1 - 3, strip_top - 4, JIM_UI_LINE);
-        jim_fill(c, x1 - 5, at, x1 - 2, at + thumb, jim_ui_encoder_colour(JIM_ENCODER_1));
+        jim_fill(c, x1 - 5, at, x1 - 2, at + thumb, jim_ui_encoder_colour(JIM_ENCODER_4));
         char sn[24], n[12];
         jim_decimal(sn, scroll);
         jim_str_append(sn, sizeof sn, "/");

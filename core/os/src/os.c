@@ -51,7 +51,7 @@ static struct {
     unsigned row[JIM_UNITS];        /* the effects list's highlighted row: 1..length, length + 1 "add new effect" */
     unsigned browse;                /* the highlighted row of the effects to add */
     int help;   /* the help key is held */
-    int help_scroll; /* E104: the first line of help shown (blue scrolls a help that doesn't fit) */
+    int help_scroll; /* E104: the first line of help shown (orange scrolls a help that doesn't fit) */
     int animated;    /* E104: the last frame drew icons, which move: keep drawing frames */
     int shift;  /* the shift key is held */
     int finder; /* the safe-area finder is open (E42; from settings, an orange click on its row) */
@@ -195,7 +195,7 @@ static int layer(const jim_module *module)
 }
 
 /* E100: the effects list, the effects to add, and the delete pop-up (the owner's design). A row per effect in its
- * chain's order, with a small bar per listed control in its encoder's colour (ABI 4) and the arrow (an orange click opens
+ * chain's order, with a small bar per listed control in its encoder's colour (ABI 5: blue, green, white) and the arrow (an orange click opens
  * it), then "add new effect"; or the platform's effects. Help explains the row the cursor is on. */
 /* A module's help (the conventions, docs/plans/ui-kit.md): from what it declares, the encoders left to right, each
  * one's turn (its shift parameter on the same line) then its click (its shift tap alongside); then its `help` lines,
@@ -342,26 +342,28 @@ static void draw_effects_list(const jim_canvas *c, jim_unit unit)
             jim_str_append(title, sizeof title, " / ");
             jim_str_append(title, sizeof title, list[os.browse]->name);
         }
-        hints[n++] = enc_hint(JIM_ENCODER_1, 0, "scroll list", 0);
         hints[n++] = enc_hint(JIM_ENCODER_1, 1, "back to the effects", 0);
+        hints[n++] = enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
         hints[n++] = enc_hint(JIM_ENCODER_4, 1, "add it", 0);
     } else if (os.row[unit] > length) {
         jim_str_copy(title, sizeof title, "effects / add new effect");
-        hints[n++] = enc_hint(JIM_ENCODER_1, 0, "scroll list", 0);
         hints[n++] = enc_hint(JIM_ENCODER_1, 1, "back", 0);
+        hints[n++] = enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
         hints[n++] = enc_hint(JIM_ENCODER_4, 1, "choose an effect", 0);
-    } else { /* an effect's row: blue, then each listed control, then orange's click */
+    } else { /* an effect's row: left to right, each listed control (blue's click: back), then orange */
         const jim_module *m = jim_os_slot_module(unit, os.row[unit]);
         jim_str_copy(title, sizeof title, "effects / ");
         jim_str_append(title, sizeof title, m ? m->name : "");
-        hints[n++] = enc_hint(JIM_ENCODER_1, 0, "scroll list", "move it");
-        hints[n++] = enc_hint(JIM_ENCODER_1, 1, "back", 0);
-        for (unsigned k = 0; k < 3u; k++) { /* green, white, orange: each listed control */
+        for (unsigned k = 0; k < 3u; k++) { /* blue, green, white: each listed control (ABI 5) */
             const int lp = listed_param(m, k);
             if (lp >= 0) {
-                hints[n++] = enc_hint((jim_encoder)(JIM_ENCODER_2 + k), 0, m->params[lp].name, 0);
+                hints[n++] = enc_hint((jim_encoder)(JIM_ENCODER_1 + k), 0, m->params[lp].name, 0);
+            }
+            if (k == 0) {
+                hints[n++] = enc_hint(JIM_ENCODER_1, 1, "back", 0);
             }
         }
+        hints[n++] = enc_hint(JIM_ENCODER_4, 0, "scroll list", "move it");
         hints[n++] = enc_hint(JIM_ENCODER_4, 1, "open it", "delete it");
     }
     jim_ui_hints(c, title, hints, n, os.help_scroll);
@@ -394,7 +396,7 @@ void jim_os_draw(const jim_canvas *c)
         jim_safe_finder_draw(c);
         return;
     }
-    if (os.settings) { /* the settings page: a list; blue scrolls, orange edits */
+    if (os.settings) { /* the settings page: a list; orange scrolls, white edits */
         const jim_ui_row rows[] = {
             { "screen timeout", timeout_names[os.timeout], { 0, 0, 0 } },
             { "force simple synth view", os.force_simple ? "on" : "off", { 0, 0, 0 } },
@@ -407,13 +409,17 @@ void jim_os_draw(const jim_canvas *c)
             static char title[JIM_UI_VALUE_MAX];
             jim_str_copy(title, sizeof title, "settings / ");
             jim_str_append(title, sizeof title, rows[os.setting].name);
-            const jim_ui_hint hints[] = {
-                enc_hint(JIM_ENCODER_1, 0, "scroll list", 0),
-                enc_hint(JIM_ENCODER_1, 1, "back", 0),
-                os.setting == ROW_FINDER ? enc_hint(JIM_ENCODER_4, 1, "open it", 0)
-                                         : enc_hint(JIM_ENCODER_4, 0, "change it", 0),
-            };
-            jim_ui_hints(c, title, hints, 3, 0);
+            jim_ui_hint hints[3]; /* left to right: blue's click, white's turn or orange's click, orange's turn */
+            int n = 0;
+            hints[n++] = enc_hint(JIM_ENCODER_1, 1, "back", 0);
+            if (os.setting != ROW_FINDER) {
+                hints[n++] = enc_hint(JIM_ENCODER_3, 0, "change it", 0);
+            }
+            hints[n++] = enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
+            if (os.setting == ROW_FINDER) {
+                hints[n++] = enc_hint(JIM_ENCODER_4, 1, "open it", 0);
+            }
+            jim_ui_hints(c, title, hints, n, 0);
         }
         return;
     }
@@ -624,18 +630,18 @@ static void send_param(jim_unit unit, unsigned place, int e)
     to_module(unit, place, &ev);
 }
 
-/* The settings page's controls; 1 if `event` was one of them. Blue (enc1) turned scrolls, orange (enc4)
- * turned edits the selected row; a blue click goes back (closes the page), an orange click goes to the next page (there
+/* The settings page's controls; 1 if `event` was one of them. Orange (enc4) turned scrolls (the owner, 2026-12-02:
+ * orange scrolls every list), white (enc3) turned edits the selected row; a blue click goes back (closes the page), an orange click goes to the next page (there
  * is only one so far). Notes still play. */
 static int settings_input(const jim_input *event)
 {
     if (event->kind == JIM_INPUT_TURN) {
-        if (event->id == JIM_ENCODER_1) {
+        if (event->id == JIM_ENCODER_4) { /* the owner, 2026-12-02: orange scrolls every list; white changes the row */
             os.setting = clamp(os.setting + event->delta, 0, SETTINGS - 1);
-        } else if (event->id == JIM_ENCODER_4 && os.setting == 0) {
+        } else if (event->id == JIM_ENCODER_3 && os.setting == 0) {
             os.timeout = clamp(os.timeout + event->delta, 0, TIMEOUTS - 1);
             jim_hal_log(JIM_LOG_INFO, "settings", timeout_names[os.timeout]);
-        } else if (event->id == JIM_ENCODER_4 && os.setting == 1) {
+        } else if (event->id == JIM_ENCODER_3 && os.setting == 1) {
             os.force_simple = event->delta > 0;
             jim_hal_log(JIM_LOG_INFO, "settings", os.force_simple ? "force simple synth view: on"
                                                                     : "force simple synth view: off");
@@ -782,8 +788,8 @@ static int effects_key(jim_key key, int down)
     return 1;
 }
 
-/* Turns on the effects list and the effects to add (E100); 1 if it was one. Blue: the row (shift: moves the effect);
- * green, white and orange: the row's listed parameters (ABI 4). */
+/* Turns on the effects list and the effects to add (E100); 1 if it was one. Orange: the row (shift: moves the effect);
+ * blue, green and white: the row's listed parameters (ABI 5). */
 static int effects_turn(const jim_input *event)
 {
     if (!has_effects(os.mode) || os.view == VIEW_PAGE || os.settings || os.finder) {
@@ -794,10 +800,10 @@ static int effects_turn(const jim_input *event)
     if (os.view == VIEW_ADD) {
         const jim_module *const *list;
         const unsigned count = jim_audio_catalogue(&list);
-        if (event->id == JIM_ENCODER_1 && count) {
+        if (event->id == JIM_ENCODER_4 && count) {
             os.browse = (unsigned)clamp((int)os.browse + event->delta, 0, (int)count - 1);
         }
-    } else if (os.view == VIEW_LIST && event->id == JIM_ENCODER_1 && os.shift) {
+    } else if (os.view == VIEW_LIST && event->id == JIM_ENCODER_4 && os.shift) {
         for (int d = event->delta; d != 0 && os.row[unit] <= length; d += d > 0 ? -1 : 1) {
             if (jim_os_move(unit, os.row[unit], d > 0 ? 1 : -1) != 0) {
                 break;
@@ -805,13 +811,13 @@ static int effects_turn(const jim_input *event)
             os.row[unit] = d > 0 ? os.row[unit] + 1u : os.row[unit] - 1u;
             os.selected[unit] = os.row[unit];
         }
-    } else if (os.view == VIEW_LIST && event->id == JIM_ENCODER_1) {
+    } else if (os.view == VIEW_LIST && event->id == JIM_ENCODER_4) {
         os.row[unit] = (unsigned)clamp((int)os.row[unit] + event->delta, 1, (int)length + 1);
-    } else if (os.view == VIEW_LIST && event->id != JIM_ENCODER_1 && os.row[unit] <= length) {
-        /* green, white, orange: the row's listed controls (ABI 4) */
+    } else if (os.view == VIEW_LIST && event->id != JIM_ENCODER_4 && os.row[unit] <= length) {
+        /* blue, green, white: the row's listed controls (ABI 5) */
         const jim_module *m = jim_os_slot_module(unit, os.row[unit]);
         uint8_t *values = jim_audio_values(unit, os.row[unit]);
-        const int lp = listed_param(m, (unsigned)(event->id - JIM_ENCODER_2));
+        const int lp = listed_param(m, (unsigned)(event->id - JIM_ENCODER_1));
         if (values && lp >= 0) {
             values[lp] = (uint8_t)clamp((int)values[lp] + event->delta, 0, VALUE_MAX);
             send_param(unit, os.row[unit], lp);
@@ -860,7 +866,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (event->id >= JIM_ENCODER_COUNT) {
             return;
         }
-        if (os.help && event->id == JIM_ENCODER_1 && jim_ui_hints_scroll_max() > 0) {
+        if (os.help && event->id == JIM_ENCODER_4 && jim_ui_hints_scroll_max() > 0) {
             os.help_scroll = clamp(os.help_scroll + event->delta, 0, jim_ui_hints_scroll_max()); /* E104 */
             os.dirty = 1;
             return;

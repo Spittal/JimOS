@@ -35,7 +35,7 @@ wait 500ms
 expect audio active               # the tape plays back what was recorded
 
 # E104: the tape's help: its encoders, then every key it uses as its icon (in, out, loop, the tape tricks, lift, drop,
-# split), the T keys along the bottom; blue scrolls what doesn't fit
+# split), the T keys along the bottom; orange scrolls what doesn't fit
 press tape
 press stop
 expect ui tape.time == 0:00.6
@@ -45,13 +45,13 @@ expect ui help == multitrack / tape
 expect ui help.scroll == 0/15
 expect ui hint.20 == 1: track 1 | shift: 5
 expect ui hint.0 == blue turn: scrub | shift: slide take
-turn enc1 9
+turn enc4 9
 wait 100ms
 expect ui help.scroll == 9/15
 expect ui hint.10 == in: loop in
 expect ui hint.12 == loop: loop on/off | shift: loop the take
 expect ui hint.13 == tape trick: hold: brake
-turn enc1 20
+turn enc4 20
 wait 100ms
 expect ui help.scroll == 15/15
 expect ui hint.16 == lift: lift take | shift: lift all tracks

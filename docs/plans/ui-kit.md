@@ -101,8 +101,12 @@ the bezel, and `screenshot ... bezel` shows what the user would miss.
   timeout").
 - **Every icon moves, everywhere** (E104): while any icon is on screen the
   shell draws frames; a page without icons draws none.
-- **Long help scrolls with blue** (E104): a blue turn icon at the top right
-  and a bar down the right edge say it does; help opens at its top.
+- **Orange scrolls every list** (the owner, 2026-12-02: that's where the
+  hand is while playing): help that doesn't fit, settings, the effects lists.
+  Shift + orange moves an effect in its list. On a list the other encoders
+  turn the row's controls (blue, green, white: a module's `listed`, ABI 5),
+  and white changes a setting. An orange turn icon at the top right of help
+  and a bar down its right edge say it scrolls; help opens at its top.
 - **A mode key opens the mode's main page** (E104), and the mode left
   forgets where it was (the effect T3 showed, the list's row), as the stock
   firmware does.

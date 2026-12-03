@@ -125,10 +125,11 @@ typedef struct jim_module {
     uint32_t bulk_size;        /* big memory it would like (SDRAM on the unit, slow; 0: none): config.bulk */
     uint32_t keys;             /* the keys it wants (JIM_MKEY_BIT mask) while its mode is on screen */
     uint32_t endless;          /* parameters that are endless (bit p): turns arrive as JIM_EVENT_TURN, no bar shown */
-    /* ABI 4 (E100): an effect's parameters on the effects list, one per encoder but blue (which scrolls the list):
-     * [0] green, [1] white, [2] orange. Each the parameter's number + 1, or 0 for none. The list shows each as a small
-     * bar in its encoder's colour, and that encoder turns it. Nearly always an effect lists its dry/wet (the owner,
-     * 2026-12-02: the drive and the EQ list only their mix, on orange); a module may list any parameter, or none. */
+    /* ABI 4 (E100), ABI 5 (E104): an effect's parameters on the effects list, one per encoder but orange (which
+     * scrolls every list, the owner, 2026-12-02): [0] blue, [1] green, [2] white. Each the parameter's number + 1, or 0
+     * for none. The list shows each as a small bar in its encoder's colour, and that encoder turns it. Nearly always an
+     * effect lists its dry/wet (the drive and the EQ list only their mix, on white); a module may list any parameter,
+     * or none. */
     uint8_t listed[3];
     jim_param_info params[JIM_PARAM_COUNT]; /* 0-3 the encoders, 4-7 shift + the encoders */
     const char *taps[JIM_TAP_COUNT];        /* what pressing an encoder does (4-7: with shift), at most 12 characters;

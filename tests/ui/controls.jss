@@ -4,8 +4,8 @@ module probe
 down shift                       # the probe draws its own screen: force the standard one (settings)
 press help
 up shift
-turn enc1 1
-turn enc4 1
+turn enc4 1                      # orange scrolls the list
+turn enc3 1                      # white: force simple synth view on
 press enc1
 expect ui label.enc1 == level
 expect ui label.enc2 == two

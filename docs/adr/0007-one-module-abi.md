@@ -144,4 +144,8 @@ Help shows every button as an icon (the owner: "never T3"). A module that takes 
 `key_help`: a list of `{ key, text, shifted }` (a `jim_module_key`, a word or two, its shift variant), ending at an
 entry with neither text. The host draws each as the key's icon and its words, in the module's order after the
 encoders; the T keys go in a row along the bottom of help, as they sit below the screen. `help` lines stay notes on
-anything else. Version 5; a module built for 4 is refused, as always.
+anything else.
+
+`listed` moves one encoder left in the same version (the owner, 2026-12-02: orange scrolls every list, since the hand
+rests there while playing): `[0]` blue, `[1]` green, `[2]` white. A control listed on orange before is on white now
+(the drive's and the EQ's mix, slot 2, unchanged). Version 5; a module built for 4 is refused, as always.
