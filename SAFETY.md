@@ -122,8 +122,10 @@ without reflashing the chip off the board.
   region, erase, program and read back with its BCH code, nothing outside 80-131 changed, then TE-BOOT's installer
   installing a package over it with blocks 0-3 unchanged). Only an emulator image (`jimos-emu-*`) may link it, and
   `jimos-os-nandfirst`, the unit's first write (block 80 erased, one page programmed and read back, erased again,
-  TE-BOOT's blocks hashed before and after), approved by the owner, awake, 2026-12-03 (`check_safety.py` checks the
-  build files). Adding a file requires:
+  TE-BOOT's blocks hashed before and after), approved by the owner, awake, 2026-12-03; and, after it (E115: the write read back
+  exact, TE-BOOT's blocks unchanged, TE-BOOT then installing a package), **every jimos-os image through
+  `JIM_OS_NAND_SOURCES`, releases included, for the store's snapshots** (the owner's explicit approval, 2026-12-03:
+  "That's fine I approve"). `check_safety.py` checks the build files. Adding a file requires:
   - the driver passing its emulator test suite;
   - a design that cannot reach blocks 0–3 (TE-BOOT) or the bad-block
     markers;
