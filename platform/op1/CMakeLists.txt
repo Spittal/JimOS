@@ -65,6 +65,17 @@ jim_op1_image(jimos-os-bursttest SOURCES src/os_main.c src/hal_op1.c src/log_rin
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-bursttest PRIVATE JIM_TEST_BURST=${JIM_TEST_BURST_MODE})
 
+# jimos-emu-nandread (M6 stage 4): the read-only NAND driver in op1emu, before a unit: booted from the emulated NAND
+# (scripts/emu-e6.sh --boot-rom), the results on screen. Never installed.
+jim_op1_image(jimos-emu-nandread SOURCES src/nand_emu.c src/nand_read.c)
+
+# jimos-os-nandread (M6 stage 4, docs/plans/m6-storage.md): jimos-os that reads the NAND and logs it (the ID, block 4
+# against the installed image, the application area's blocks), read only (SAFETY.md S3). Run from RAM. Never installed.
+jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
+              src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c
+              src/nand_read.c LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
+
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
 jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)

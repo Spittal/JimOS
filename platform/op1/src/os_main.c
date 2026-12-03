@@ -192,6 +192,99 @@ static void watch_interrupts(void)
 static uint32_t burst_passes; /* E103: the burst's main-loop passes since the last report */
 #endif
 
+#ifdef JIM_TEST_NAND
+#include "nand_read.h"
+/* jimos-os-nandread (M6 stage 4, docs/plans/m6-storage.md): the NAND read and logged, nothing written (the driver
+ * can't: SAFETY.md S3's read-only NAND code). The ID and status; the controller's timing as TE-BOOT left it; block 4's first page and
+ * a checksum (FNV-1a) of its first 16 pages, to compare with the installed image; then each block of the application
+ * area, 4-131: erased (page 0 all 0xFF, data and spare), holding data, or marked bad (page 0's spare byte 0, or byte
+ * 63 of page 0 or 1, not 0xFF: Micron's mark and the boot ROM's). A step a main-loop pass. */
+static void nand_log(const char *a, uint32_t v, int digits)
+{
+    char line[72], n[12];
+    jim_str_copy(line, sizeof line, a);
+    jim_hex(n, v, digits);
+    jim_str_append(line, sizeof line, n);
+    jim_hal_log(JIM_LOG_INFO, "test", line);
+}
+
+static void nand_survey_step(void)
+{
+    static int step = -1;
+    static uint8_t page[JIM_NAND_PAGE + JIM_NAND_SPARE] __attribute__((section(".sdram")));
+    static uint32_t erased, used, bad;
+    static char used_list[160] __attribute__((section(".sdram")));
+    if (step == -1) {
+        used_list[0] = 0;
+        erased = used = bad = 0;
+        nand_log("nand: read only; controller timing ", jim_nand_ctl(), 4);
+        nand_log("nand: reset ", (uint32_t)jim_nand_reset(), 1);
+        uint8_t id[5] = { 0 };
+        const int r = jim_nand_read_id(id);
+        nand_log("nand: id read ", (uint32_t)r, 1);
+        nand_log("nand: id ", (uint32_t)id[0] << 24 | (uint32_t)id[1] << 16 | (uint32_t)id[2] << 8 | id[3], 8);
+        nand_log("nand: id byte 4 ", id[4], 2);
+        nand_log("nand: status ", (uint32_t)jim_nand_status(), 2);
+        step = 0;
+        return;
+    }
+    if (step == 0) { /* block 4: the installed image */
+        uint32_t h = 0x811C9DC5u;
+        int failed = 0;
+        for (uint32_t p = 0; p < 16u && !failed; p++) {
+            failed = jim_nand_read(4, p, 0, page, JIM_NAND_PAGE);
+            for (uint32_t i = 0; i < JIM_NAND_PAGE && !failed; i++) {
+                h = (h ^ page[i]) * 0x01000193u;
+            }
+            if (p == 0 && !failed) {
+                nand_log("nand: block 4 page 0 bytes 0-3 ", (uint32_t)page[0] << 24 | (uint32_t)page[1] << 16 |
+                                                            (uint32_t)page[2] << 8 | page[3], 8);
+            }
+        }
+        nand_log("nand: block 4 read ", (uint32_t)failed, 1);
+        nand_log("nand: block 4 pages 0-15 fnv1a ", h, 8);
+        step = 4;
+        return;
+    }
+    if (step <= 131) {
+        const uint32_t b = (uint32_t)step;
+        uint8_t spare1[JIM_NAND_SPARE];
+        const int failed = jim_nand_read(b, 0, 0, page, JIM_NAND_PAGE + JIM_NAND_SPARE) ||
+                           jim_nand_read(b, 1, JIM_NAND_PAGE, spare1, JIM_NAND_SPARE);
+        int all_ff = 1; /* the data area: a block TE-BOOT wrote has ECC words in its spare, so data comes first */
+        for (uint32_t i = 0; i < JIM_NAND_PAGE; i++) {
+            all_ff &= page[i] == 0xFFu;
+        }
+        const int marked = page[JIM_NAND_PAGE] != 0xFFu || page[JIM_NAND_PAGE + 63u] != 0xFFu || spare1[63] != 0xFFu;
+        if (failed) {
+            nand_log("nand: read failed at block ", b, 3);
+        } else if (all_ff && marked) { /* an empty block with a mark; a block with data has ECC words in its spare */
+            bad++;
+            nand_log("nand: marked bad: block ", b, 3);
+        } else if (all_ff) {
+            erased++;
+        } else {
+            used++;
+            char n[12];
+            jim_decimal(n, (int32_t)b);
+            jim_str_append(used_list, sizeof used_list, " ");
+            jim_str_append(used_list, sizeof used_list, n);
+        }
+        step++;
+        if (step > 131) {
+            nand_log("nand: blocks 4-131 erased ", erased, 3);
+            nand_log("nand: blocks 4-131 with data ", used, 3);
+            nand_log("nand: blocks 4-131 marked bad ", bad, 3);
+            char line[200];
+            jim_str_copy(line, sizeof line, "nand: with data:");
+            jim_str_append(line, sizeof line, used_list);
+            jim_hal_log(JIM_LOG_INFO, "test", line);
+            step = 1000; /* done */
+        }
+    }
+}
+#endif
+
 int main(void)
 {
     /* E95: the instruction cache first, for the code in SDRAM (op1.ld's .text_sdram, main among it). It is off at
@@ -393,6 +486,11 @@ int main(void)
         jim_hal_op1_set_time(now_ms);
         jim_crash_tick(now_ms);
         watch_interrupts();
+#ifdef JIM_TEST_NAND
+        if (now_ms >= 3000u) {
+            nand_survey_step(); /* jimos-os-nandread (M6 stage 4): a step a pass, read only */
+        }
+#endif
 #ifdef JIM_TEST_BURST
         { /* jimos-os-bursttest (E103): the worst a module could do to SDRAM, every pass of the main loop: 64 KB of
            * back-to-back stores, then the same read, changed and written back, in order (E101's FFT ran like this, in

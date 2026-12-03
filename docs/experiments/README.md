@@ -5943,3 +5943,17 @@ waveform) are the shell's and the modules' drawing, checked in the simulator's s
 NMI, crash and stall tests each came back into the installed image (SOUND12), which reported them; the burst test's
 22 lines all `amgctl 01F2 ppi 00080800` (the picture not watched: the owner asleep). `build/release/SOUND13.OP1`,
 gate passed. Not flashed: that waits for the owner.
+
+## E112: The NAND, read only: the driver in op1emu, then the unit (2026-12-03, platform lane; M6 stage 4)
+
+**The driver** (`platform/op1/src/nand_read.c`, SAFETY.md S3's read-only NAND code): reset, READ ID, READ STATUS and
+page reads, every byte through the controller's core path (HRM rev 1.2 p. 20-9: NFC_DATA_RD, RD_RDY, NFC_READ), no
+DMA, NFC_CTL never written; any command outside FF, 90, 00, 30, 70 refused before it reaches the chip.
+
+**In op1emu** (`jimos-emu-nandread`, booted from the emulated NAND by the boot ROM and TE-BOOT:
+`OP1EMU_PANEL=a OP1EMU_CODEC_READ= scripts/emu-e6.sh --boot-rom <image>`; without a panel variant the panel script
+stops and no frame comes, which had made E6's own hello look broken): ID 2C DC 90 95 56 (op1emu's model), status C0;
+block 4's first 16 pages FNV-1a 327DF6EF, **the same as the emulated NAND file read on the host**; blocks 4-131: 2
+with data (the image), 126 erased, none marked. The NAND trace: 478 page reads (00/30), one status, ID and reset, and
+no program or erase. A first classification counted the image's blocks as bad: their spare holds TE-BOOT's ECC
+words, block 5's first byte 00; a mark now counts only on a block whose data is empty.

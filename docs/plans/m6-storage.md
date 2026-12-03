@@ -1,7 +1,7 @@
 # M6: storage that survives a restart (the NAND)
 
-**Status:** started 2026-12-03. Stage 1 (research and the safety review) written; waiting on the owner's choice of
-region before stage 2.
+**Status:** started 2026-12-03. Stage 1 done (the owner chose region A); stage 4's read-only driver proved in op1emu
+(E112); the unit's read next.
 
 **The owner's grant (2026-12-03, recorded here as SAFETY.md asks):** "I know that one has some safety concerns but I
 grant you the exception to experiment with the aim to never brick TE-boot." This is the owner's approval S3 asks for,
@@ -64,12 +64,12 @@ the NAND, behind the same HAL, so nothing above it changes.
 
 | Region | Survives a restart | Survives an install | Risk |
 |---|---|---|---|
-| **A. The application area above the image** (say blocks 64-131, 8.5 MiB) | yes | **no**: TE-BOOT's installer erases blocks 4-131 | Lowest: TE-BOOT already erases and rewrites these blocks at every install, so nothing there is TE-BOOT's or the stock's. Far from blocks 0-3. Lost at every update, so needs a backup (USB disk mode, later). |
+| **A. The application area above the image** (blocks 80-131, 6.5 MiB: the image may grow to 8 MiB, blocks 4-67, plus room for the installer's retries) | yes | **no**: TE-BOOT's installer erases blocks 4-131 | Lowest: TE-BOOT already erases and rewrites these blocks at every install, so nothing there is TE-BOOT's or the stock's. Far from blocks 0-3. Lost at every update, so needs a backup (USB disk mode, later). |
 | B. Inside the stock YAFFS2, as YAFFS2 files (`/yaffs2/jimos/...`) | yes | yes | High: a writer compatible with TE's YAFFS2 (spare layout and ECC unknown); a mistake corrupts the user's stock data and per-unit files. |
 | C. Raw blocks at the end of the chip | yes | yes | Unacceptable: those blocks are YAFFS2's; it would corrupt the stock filesystem and the unit's own files. |
 
 **Proposal: A first.** It can't reach TE-BOOT (blocks 0-3) by construction: the driver refuses any block outside
-64-131 before sending a command, and the check is a test in its suite. Its blocks are ones TE-BOOT's own installer
+80-131 before sending a command, and the check is a test in its suite. Its blocks are ones TE-BOOT's own installer
 erases, so even a driver bug there is undone by the next install. The cost: the store is wiped by every firmware
 update, so update means "export first" until something better exists. B can follow once A has run for weeks, with
 YAFFS2's layout read (not guessed) from a unit's dump.
@@ -93,3 +93,13 @@ YAFFS2's layout read (not guessed) from a unit's dump.
    kept across updates, much more work and risk)?
 2. **The Micron datasheet** (MT29F4G08ABBDA): the ECC requirement, NOP and the internal ECC's details decide the
    ECC design. Is it acceptable to fetch Micron's public datasheet into `local/datasheets/`?
+
+## The owner's answers (2026-12-03)
+
+1. **Region A** to start.
+2. The datasheet: given (`local/datasheets/adi/MT29F4G08ABBDAH4.PDF`). Read: the minimum required ECC is 4 bits per
+   528 bytes (Error Management, Table 21), so the controller's 1-bit Hamming is not enough for JimOS's data: a
+   software 4-bit code (BCH) in the main loop. Partial programs: 4 a page. The factory bad-block mark: the first spare
+   byte (2048) of a bad block's first page, 00h. Features (the internal ECC, OTP mode) survive RESET until power-off
+   (p. 49): never set (SAFETY.md S3). READ ID byte 4 bit 7 shows the internal ECC's state without asking.
+3. "Super super sure before doing anything that might compromise TE-BOOT's ability to flash things."
