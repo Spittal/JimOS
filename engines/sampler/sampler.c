@@ -189,7 +189,7 @@ static JIM_COLD __attribute__((noinline)) void turn(sampler *s, unsigned param, 
         return;
     }
     const int32_t length = (int32_t)s->length;
-    if (length < MIN_REGION && param != JIM_SAMPLER_TUNE && param != JIM_SAMPLER_CENTS) {
+    if (length < MIN_REGION && param != JIM_SAMPLER_TUNE && param != JIM_SAMPLER_CENTS && param != JIM_SAMPLER_LOOP) {
         return;
     }
     const int32_t coarse = length >> 7 > 1 ? length >> 7 : 1, fine = length >> 12 > 1 ? length >> 12 : 1;
@@ -206,6 +206,9 @@ static JIM_COLD __attribute__((noinline)) void turn(sampler *s, unsigned param, 
         break;
     case JIM_SAMPLER_LOOP_START:
         s->loop_start = clamp(s->loop_start + detents * coarse, s->start, s->end - 1);
+        break;
+    case JIM_SAMPLER_LOOP:
+        s->loop_mode = (uint8_t)clamp(s->loop_mode + detents, 0, 2);
         break;
     case JIM_SAMPLER_TUNE:
         s->semis = (int8_t)clamp(s->semis + detents, -24, 24);
@@ -257,7 +260,7 @@ static void handle_event(void *state, const jim_event *e)
         turn(s, e->param, e->value);
         break;
     case JIM_EVENT_PARAM:
-        if (e->param == JIM_SAMPLER_LOOP) { /* the host's choice: 0, Q15_MAX / 2, Q15_MAX */
+        if (e->param == JIM_SAMPLER_LOOP) { /* a value set by the host (a preset's): 0, Q15_MAX / 2, Q15_MAX */
             s->loop_mode = (uint8_t)clamp((e->value * 2 + Q15_MAX / 2) / Q15_MAX, 0, 2);
         }
         break;
@@ -449,7 +452,8 @@ static JIM_COLD void idle(void *state)
 static JIM_COLD int animating(const void *state)
 {
     const sampler *s = state;
-    return s->page == JIM_SAMPLER_PAGE_SAMPLING || jim_sampler_voices_sounding(state) != 0u;
+    /* while a loaded recording's peaks are still being worked out (idle(), a stretch a frame), frames keep coming */
+    return s->page == JIM_SAMPLER_PAGE_SAMPLING || s->peaks_valid < s->length || jim_sampler_voices_sounding(state) != 0u;
 }
 
 /* "1.23 s" from frames. */
@@ -610,7 +614,6 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 
 static const jim_key_help sound_keys[] = { { JIM_MKEY_MIC, "sample", 0 }, { 0, 0, 0 } };
 static const jim_key_help sampling_keys[] = { { JIM_MKEY_MIC, "back", 0 }, { 0, 0, 0 } };
-static const char *const loop_choices[] = { "off", "loop", "ping-pong", 0 };
 
 static const jim_param_info sound_params[JIM_PARAM_COUNT] = {
     { "start", 0 }, { "end", 0 }, { "loop", 0 }, { "tune", 0 },
@@ -627,7 +630,7 @@ static const char *const sampling_help[JIM_HELP_LINES] = { "hold a key: record w
                                                            0, 0 };
 
 static const jim_controls pages[2] = {
-    { sound_params, sound_taps, 0xFBu, sound_help, sound_keys },
+    { sound_params, sound_taps, 0xFFu, sound_help, sound_keys },
     { sampling_params, sampling_taps, 0xFFu, sampling_help, sampling_keys },
 };
 
@@ -680,7 +683,7 @@ const jim_module jim_engine_sampler = {
     .state_align = _Alignof(sampler),
     .bulk_size = BULK_BYTES,
     .keys = JIM_MKEY_BIT(JIM_MKEY_MIC),
-    .endless = 0xFBu, /* all but the loop, a choice */
+    .endless = 0xFFu, /* all eight: the module keeps them (the loop too, a step a detent), so both pages agree */
     .params = {
         { "start", 0 }, { "end", 0 }, { "loop", 0 }, { "tune", 0 },
         { "start fine", 0 }, { "end fine", 0 }, { "loop start", 0 }, { "fine tune", 0 },
@@ -690,7 +693,6 @@ const jim_module jim_engine_sampler = {
     .key_help = sound_keys,
     .flags = JIM_FLAG_INPUT,
     .state_version = 1,
-    .choices = { [JIM_SAMPLER_LOOP] = loop_choices },
     .init = init,
     .handle_event = handle_event,
     .process = process,

@@ -185,7 +185,7 @@ targets), velocity (exists).
   17 per mille a stream): a device check for the Platform lane.
 - **L1** (`.text`, bfin-sim -O3): sample.c 1.6 KB, sampler 2.1 KB, drum sampler 2.8 KB; drawing, menus and turns are
   JIM_COLD.
-- **Differences from this plan:** the loop is a host choice (`choices`), the other controls endless; the drum
+- **Differences from this plan:** every control is endless (the loop a step a detent), so both pages agree; the drum
   sampler's play modes are "to end", "gate" and "loop"; a new drum recording keeps each key's pitch, direction, mode
   and level (open question 5, as proposed).
 

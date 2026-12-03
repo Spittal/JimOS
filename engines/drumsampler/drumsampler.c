@@ -491,7 +491,8 @@ static JIM_COLD void idle(void *state)
 static JIM_COLD int animating(const void *state)
 {
     const drumsampler *s = state;
-    return s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING || jim_drumsampler_voices_sounding(state) != 0u;
+    /* while a loaded recording's peaks are still being worked out (idle(), a stretch a frame), frames keep coming */
+    return s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING || s->peaks_valid < s->length || jim_drumsampler_voices_sounding(state) != 0u;
 }
 
 /* ---- the screen ---- */

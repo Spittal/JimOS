@@ -15,12 +15,11 @@
 #define JIM_SAMPLER_CAPACITY (JIM_SAMPLER_SECONDS * JIM_SAMPLE_RATE) /* frames */
 #define JIM_SAMPLER_ROOT 60u                                          /* C4 plays the recording as it is */
 
-/* The controls: the encoders, then the same with shift. All are endless (the module keeps them) but the loop, a
- * choice the host keeps. On the sampling page white is the threshold and orange the gain (endless too). */
+/* The controls: the encoders, then the same with shift. All are endless (the module keeps them). On the sampling page white is the threshold and orange the gain (endless too). */
 enum {
     JIM_SAMPLER_START,      /* blue: where a note starts, 1/128 of the recording a detent */
     JIM_SAMPLER_END,        /* green: where it ends */
-    JIM_SAMPLER_LOOP,       /* white: off, loop, ping-pong (a choice) */
+    JIM_SAMPLER_LOOP,       /* white: off, loop, ping-pong, a step a detent */
     JIM_SAMPLER_TUNE,       /* orange: semitones, -24..+24 */
     JIM_SAMPLER_START_FINE, /* shift + blue: 1/4096 a detent */
     JIM_SAMPLER_END_FINE,   /* shift + green */

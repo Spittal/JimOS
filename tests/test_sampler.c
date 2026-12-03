@@ -107,8 +107,7 @@ static void test_descriptor(void)
     CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH);
     CHECK_EQ_I(m->flags, JIM_FLAG_INPUT);
     CHECK_EQ_I(m->keys, JIM_MKEY_BIT(JIM_MKEY_MIC));
-    CHECK_EQ_I(m->endless, 0xFB);
-    CHECK(m->choices[JIM_SAMPLER_LOOP] != 0);
+    CHECK_EQ_I(m->endless, 0xFF);
     CHECK(m->bulk_size >= JIM_SAMPLER_CAPACITY * 2u);
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         CHECK(m->params[p].name != 0);
@@ -424,8 +423,10 @@ static void test_screen(void)
     send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_TUNE, 7);
     send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_CENTS, -12);
     CHECK(text_is(drawn("sampler.tune"), "+7 -12 ct"));
-    send(JIM_EVENT_PARAM, 0, 0, JIM_SAMPLER_LOOP, Q15_MAX);
+    send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_LOOP, 5);
     CHECK(text_is(drawn("sampler.loop"), "ping-pong"));
+    send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_LOOP, -1);
+    CHECK(text_is(drawn("sampler.loop"), "loop"));
     CHECK(jim_engine_sampler.animating(state) == 0);
     send(JIM_EVENT_NOTE_ON, 60, 100, 0, 0);
     CHECK(jim_engine_sampler.animating(state) != 0);
