@@ -13,9 +13,8 @@ expect ui empty.hint.0 == shift+3: effects list   # above key 3
 expect screen golden/effects-none.png
 down help
 expect ui help == synth / no effect
-expect ui hint.0 == orange click: add an effect
-expect ui hint.1 == 1: sound                # E104: keys as icons, never "shift + T3"
-expect ui hint.2 == 3: effects | shift: list
+expect ui hint.0 == 1: sound                # E104: keys as icons, never "shift + T3"; nothing added from here
+expect ui hint.1 == 3: effects | shift: list
 up help
 
 # Shift + T3: the list, only "add new effect" so far
@@ -159,7 +158,8 @@ expect audio active                         # synth through the master's EQ
 up c4
 expect visible
 
-# A blue click leaves the list for the effect shown; on "no effect" an orange click goes straight to adding
+# A blue click leaves the list for the effect shown; on "no effect" an orange click does nothing (the owner: effects
+# are added only from the list)
 press synth
 down shift
 press t3
@@ -171,10 +171,7 @@ press drum
 press t3
 expect ui bar.crumbs == drum / no effect
 press enc4
-expect ui bar.crumbs == drum / add effect
-press enc1                                  # blue click: back to the (empty) list
-expect ui bar.crumbs == drum / effects
-expect ui list.selected == add new effect
+expect ui bar.crumbs == drum / no effect
 
 # E104 (the owner): a mode key opens the mode's main page, and the mode left forgets where it was
 press synth

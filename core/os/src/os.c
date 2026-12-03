@@ -475,7 +475,7 @@ void jim_os_draw(const jim_canvas *c)
     }
     if (on_effects(os.mode) && !module) { /* E100: an empty chain */
         /* E104 (the owner): an empty state: "no effect" in the middle and, above key 3, shift + 3 for the effects
-         * list. An orange click still adds one; help says so. */
+         * list, the only way to add one */
         const jim_ui_hint empty[] = { key_hint(JIM_UI_KEY_T3, 0, "effects list") };
         jim_ui_empty(c, "no effect", empty, 1);
         jim_ui_note("effects", "no effect", 0, 0, 0, 0);
@@ -483,9 +483,8 @@ void jim_os_draw(const jim_canvas *c)
             static char title[JIM_UI_VALUE_MAX];
             jim_str_copy(title, sizeof title, mode_names[os.mode]);
             jim_str_append(title, sizeof title, " / no effect");
-            jim_ui_hint hints[4];
-            hints[0] = enc_hint(JIM_ENCODER_4, 1, "add an effect", 0);
-            jim_ui_hints(c, title, hints, shell_t_hints(hints, 1, 4), os.help_scroll);
+            jim_ui_hint hints[4]; /* the owner: nothing is added from here, only from the effects list */
+            jim_ui_hints(c, title, hints, shell_t_hints(hints, 0, 4), os.help_scroll);
         }
         return;
     }
@@ -739,14 +738,6 @@ static int effects_key(jim_key key, int down)
         } else if (down && mode != MODE_MASTER) {
             os.view = VIEW_PAGE;
             os.page[mode] = PAGE_SOURCE;
-        }
-        return 1;
-    }
-    if (os.view == VIEW_PAGE && on_effects(mode) && !shown_effect(unit) && key == JIM_KEY_ENC4) {
-        if (down) { /* "no effect": an orange click adds one (the effects to add; a blue click there: the list) */
-            os.view = VIEW_ADD;
-            os.browse = 0;
-            os.row[unit] = length + 1u;
         }
         return 1;
     }

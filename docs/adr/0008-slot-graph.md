@@ -96,17 +96,19 @@ keep the memory the platform gave them.
 **The UI (synth, drum and master modes)** (the owner's design, E100; it
 replaces stage 1's first version, which stepped through effects with T3).
 - **T1** shows the source. **T3** shows the effect last shown, or the first.
-  With none, the page says "no effect, shift + T3 to add".
+  With none, the page is an empty state: "no effect", and shift + 3 "effects
+  list" above key 3. Nothing is added from there; only from the list (the
+  owner, E104).
 - **Shift + T3** opens the **effects list**: a row per effect in the chain's
   order, then "add new effect". Each effect's row has a small bar for each
-  control it lists (ABI 4, `listed`), in the colour of the encoder that turns
+  control it lists (ABI 5, `listed`), in the colour of the encoder that turns
   it, and the arrow: an orange click opens it.
-  - **Blue** scrolls the rows. **Shift + blue** moves the highlighted effect
-    earlier or later; never the "add" row.
-  - **Green, white and orange** turn the highlighted effect's listed
-    controls. The drive and the EQ list only their mix, on orange.
+  - **Orange** scrolls the rows, as every list (E104). **Shift + orange**
+    moves the highlighted effect earlier or later; never the "add" row.
+  - **Blue, green and white** turn the highlighted effect's listed
+    controls. The drive and the EQ list only their mix, on white.
   - **An orange click** on an effect opens its page. On "add new effect" it
-    opens the effects to add, where blue scrolls, an orange click adds the effect
+    opens the effects to add, where orange scrolls, an orange click adds the effect
     at the end and opens its page, and a blue click goes back.
   - **Help, held,** explains the row the cursor is on, titled with where it
     is ("effects / drive"), in icons, left to right by encoder: blue turn
