@@ -1,0 +1,53 @@
+/*
+ * The stock storage area's YAFFS2, written (M7 storage stage 4, docs/plans/m7-full-hardware.md): new files and
+ * directories, and removal, in the format TE's code writes (E119-E121), over a mounted reader (yaffs_read.h). Written
+ * from that format, not from any YAFFS code. Erase and program come through callbacks: on the host over an op1emu
+ * NAND image, in tests over memory; on the unit only once the owner approves (SAFETY.md S3).
+ *
+ * The rules, so TE-BOOT and the stock firmware keep reading the filesystem:
+ *   - before the first write, TE's checkpoint is erased (its blocks become free): TE's next mount scans everything,
+ *     as JimOS's reader does, instead of trusting a checkpoint that doesn't know JimOS's blocks;
+ *   - only free blocks are written (erased first), each with a sequence number above every one in use; a used,
+ *     retired or checkpoint block is never touched, nor any block below 132;
+ *   - JIM_YAFFS_RESERVE free blocks are always left for TE's own garbage collection;
+ *   - a file is a header (size 0), its data, then a header with its size: cut anywhere, it is absent, empty or
+ *     whole up to its last header; a full block gets a summary (page 63), as TE's do;
+ *   - a removal is TE's: one header moving the object to the deleted directory, named "deleted", size 0, shrinking.
+ * Tags carry TE's tags ECC (spare 20-31) and the data the NFC's Hamming ECC (spare 32-63).
+ */
+#ifndef JIM_OP1_YAFFS_WRITE_H
+#define JIM_OP1_YAFFS_WRITE_H
+
+#include "yaffs_read.h"
+
+#define JIM_YAFFS_RESERVE 32u
+
+typedef struct {
+    int (*erase)(void *ctx, uint32_t block);                       /* 0, or -1 (failed) */
+    int (*program)(void *ctx, uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare); /* same */
+    void *ctx;
+} jim_yaffs_flash;
+
+typedef struct {
+    jim_yaffs *fs;
+    jim_yaffs_flash flash;
+    uint32_t block, page, sequence; /* the block being written (0: none yet) and its next page */
+    int checkpoint_gone;
+    uint8_t summary[63u * 12u];
+    uint8_t data[2048], spare[64];
+} jim_yaffs_writer;
+
+void jim_yaffs_writer_init(jim_yaffs_writer *w, jim_yaffs *fs, jim_yaffs_flash flash);
+/* A new file `name` in directory `dir` ("/" or "/a/b") holding `bytes` bytes: its object id, or 0 (no such
+ * directory, the name taken or invalid, no room, or a flash error). */
+uint32_t jim_yaffs_create(jim_yaffs_writer *w, const char *dir, const char *name, const void *data, uint32_t bytes);
+/* A new directory: its object id, or 0. */
+uint32_t jim_yaffs_mkdir(jim_yaffs_writer *w, const char *dir, const char *name);
+/* Removes a file or an empty directory: 0, or -1. */
+int jim_yaffs_remove(jim_yaffs_writer *w, const char *path);
+
+/* The tags ECC TE's code keeps in spare 20-31 (fitted to 5,433 tags read from a unit, E121): over the 16 tag bytes,
+ * a column parity byte, then two line parities. */
+void jim_yaffs_tags_ecc(const uint8_t tags[16], uint8_t out[12]);
+
+#endif

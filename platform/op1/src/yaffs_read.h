@@ -58,6 +58,11 @@ typedef struct {
     /* what the mount found */
     uint32_t blocks_used, blocks_free, blocks_retired, blocks_checkpoint, summaries, summary_gaps;
     uint32_t ecc_fixed, ecc_failed;
+    /* for a writer (yaffs_write.c): the newest sequence number and the highest object id anywhere (deleted ones and
+     * stray chunks included), the free blocks (erased at page 0: one bit each from block 132), the checkpoint's */
+    uint32_t max_sequence, max_object;
+    uint8_t free_map[(JIM_YAFFS_BLOCKS - JIM_YAFFS_FIRST_BLOCK + 7u) / 8u];
+    uint16_t checkpoint[32];
 } jim_yaffs;
 
 /* Scans blocks 132-4095 and indexes every object and data chunk, in `memory` (a few MB for a full unit: objects,
@@ -78,6 +83,11 @@ const char *jim_yaffs_name(const jim_yaffs *fs, const jim_yaffs_object *o);
 /* Up to `n` bytes of a file from `offset`, each page's data corrected by its Hamming ECC: bytes read (0 at the
  * end), or -1 (no such file, a read failed, or an error the ECC can't correct). */
 int32_t jim_yaffs_read(jim_yaffs *fs, uint32_t id, uint32_t offset, void *buf, uint32_t n);
+
+/* For the writer (yaffs_write.c): a page it wrote, into the index as the mount's scan would take it (0, or -1: no
+ * room); then, for a header, the object as that header says (its name copied). */
+int jim_yaffs_note_chunk(jim_yaffs *fs, uint32_t block, uint32_t page, uint32_t obj, uint32_t chunk, uint32_t bytes);
+int jim_yaffs_note_header(jim_yaffs *fs, uint32_t id, uint32_t type, uint32_t parent, const char *name, uint32_t size);
 
 /* The NFC's Hamming ECC of 256 bytes: ECC0 (P1..P1024) and ECC1 (P1'..P1024'). */
 void jim_yaffs_hamming(const uint8_t *data, uint16_t *ecc0, uint16_t *ecc1);

@@ -1,8 +1,9 @@
-/* The YAFFS2 reader (platform/op1/src/yaffs_read.c, M7): the NFC's Hamming code, and a small filesystem laid out in
+/* The YAFFS2 reader and writer (platform/op1/src/yaffs_read.c, yaffs_write.c, M7): the NFC's Hamming code, and a small filesystem laid out in
  * the format read from a unit (E119): newest copy wins by sequence number then page, deleted and truncated files,
  * a retired block and a checkpoint ignored, summaries used, single-bit errors corrected, a double one refused. */
 #include "support/test.h"
 #include "yaffs_read.h"
+#include "yaffs_write.h"
 
 #define PAGE 2048u
 #define SPARE 64u
@@ -224,9 +225,184 @@ static void test_filesystem(void)
     CHECK_EQ_I(jim_yaffs_read(&fs, f, 0, buf, 100), -1);
 }
 
+/* ---- the writer ---- */
+
+static int ops_left; /* a power cut: the flash stops after this many operations (-1: never) */
+
+static int flash_erase(void *ctx, uint32_t block)
+{
+    (void)ctx;
+    if (block < JIM_YAFFS_FIRST_BLOCK || block >= JIM_YAFFS_FIRST_BLOCK + HELD || ops_left == 0) {
+        return -1;
+    }
+    ops_left -= ops_left > 0;
+    for (uint32_t p = 0; p < PAGES; p++) {
+        for (uint32_t i = 0; i < PAGE + SPARE; i++) {
+            nand[block - JIM_YAFFS_FIRST_BLOCK][p][i] = 0xFFu;
+        }
+    }
+    return 0;
+}
+
+static int flash_program(void *ctx, uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
+{
+    (void)ctx;
+    if (block < JIM_YAFFS_FIRST_BLOCK || block >= JIM_YAFFS_FIRST_BLOCK + HELD || page >= PAGES || ops_left == 0) {
+        return -1;
+    }
+    ops_left -= ops_left > 0;
+    uint8_t *p = nand[block - JIM_YAFFS_FIRST_BLOCK][page];
+    for (uint32_t i = 0; i < PAGE + SPARE; i++) {
+        if (p[i] != 0xFFu) {
+            return -1; /* programming a page twice: a writer bug */
+        }
+    }
+    for (uint32_t i = 0; i < PAGE; i++) {
+        p[i] = data[i];
+    }
+    for (uint32_t i = 0; i < SPARE; i++) {
+        p[PAGE + i] = spare[i];
+    }
+    return 0;
+}
+
+static void erase_all(void)
+{
+    for (uint32_t b = 0; b < HELD; b++) {
+        for (uint32_t p = 0; p < PAGES; p++) {
+            for (uint32_t i = 0; i < PAGE + SPARE; i++) {
+                nand[b][p][i] = 0xFFu;
+            }
+        }
+    }
+}
+
+static uint8_t big[70u * 2048u + 100u];
+
+static int same_file(jim_yaffs *fs, const char *path, const uint8_t *want, uint32_t n)
+{
+    const uint32_t id = jim_yaffs_lookup(fs, path);
+    const jim_yaffs_object *o = jim_yaffs_object_of(fs, id);
+    if (!o || o->size != n) {
+        return 0;
+    }
+    static uint8_t back[sizeof big];
+    if (jim_yaffs_read(fs, id, 0, back, n) != (int32_t)n) {
+        return 0;
+    }
+    int same = 1;
+    for (uint32_t i = 0; i < n; i++) {
+        same &= back[i] == want[i];
+    }
+    return same;
+}
+
+static void test_tags_ecc(void)
+{
+    /* two tags and their ECC as TE's code wrote them on a unit (E121) */
+    static const uint8_t tags1[16] = { 0x89, 0xe0, 0x06, 0, 0x01, 0, 0, 0x30, 0, 0, 0, 0x80, 0, 0, 0, 0 };
+    static const uint8_t ecc1[12] = { 0x33, 0xff, 0xff, 0xff, 0x0e, 0, 0, 0, 0x0e, 0, 0, 0 };
+    static const uint8_t tags2[16] = { 0x3d, 0x62, 0x06, 0, 0x19, 0x02, 0, 0, 0x9d, 0x99, 0x01, 0, 0, 0x08, 0, 0 };
+    static const uint8_t ecc2[12] = { 0x29, 0xff, 0xff, 0xff, 0x0f, 0, 0, 0, 0xf0, 0xff, 0xff, 0xff };
+    uint8_t out[12];
+    jim_yaffs_tags_ecc(tags1, out);
+    for (unsigned i = 0; i < 12u; i++) {
+        CHECK_EQ_I(out[i], ecc1[i]);
+    }
+    jim_yaffs_tags_ecc(tags2, out);
+    for (unsigned i = 0; i < 12u; i++) {
+        CHECK_EQ_I(out[i], ecc2[i]);
+    }
+}
+
+static void test_write(void)
+{
+    erase_all();
+    for (uint32_t i = 0; i < sizeof big; i++) {
+        big[i] = (uint8_t)(i * 13u + (i >> 11));
+    }
+    /* TE's filesystem: the root, a checkpoint in block 133 */
+    header(132, 0, 500, 1, JIM_YAFFS_DIR, 1, "", 0);
+    header(132, 1, 500, 300, JIM_YAFFS_FILE, 1, "te.txt", 3);
+    data(132, 2, 500, 300, 1, 3, 0x41);
+    data(133, 0, 0x21, 0, 0, 0, 0);
+    jim_yaffs fs;
+    CHECK_EQ_I(jim_yaffs_mount(&fs, read_page, 0, memory, sizeof memory), 0);
+    CHECK_EQ_I(fs.blocks_checkpoint, 1);
+    CHECK_EQ_I(fs.max_sequence, 500);
+    ops_left = -1;
+    jim_yaffs_writer w;
+    jim_yaffs_writer_init(&w, &fs, (jim_yaffs_flash){ flash_erase, flash_program, 0 });
+    const uint32_t dir = jim_yaffs_mkdir(&w, "/", "jimos");
+    CHECK(dir > 300u);
+    CHECK_EQ_I(jim_yaffs_mkdir(&w, "/", "jimos"), 0);       /* taken */
+    CHECK_EQ_I(jim_yaffs_mkdir(&w, "/nowhere", "x"), 0);    /* no such directory */
+    CHECK_EQ_I(jim_yaffs_create(&w, "/jimos", "a/b", "x", 1), 0); /* a bad name */
+    CHECK(jim_yaffs_create(&w, "/jimos", "big.bin", big, sizeof big) != 0); /* 71 chunks: past a block */
+    CHECK(jim_yaffs_create(&w, "/jimos", "small", "hello", 5) != 0);
+    CHECK(jim_yaffs_create(&w, "/jimos", "gone", "x", 1) != 0);
+    CHECK_EQ_I(jim_yaffs_remove(&w, "/jimos/gone"), 0);
+    CHECK_EQ_I(jim_yaffs_remove(&w, "/jimos"), -1); /* not empty */
+    CHECK_EQ_I(jim_yaffs_remove(&w, "/"), -1);
+    CHECK(same_file(&fs, "/jimos/big.bin", big, sizeof big)); /* the index kept up as it wrote */
+    CHECK_EQ_I(jim_yaffs_lookup(&fs, "/jimos/gone"), 0);
+    /* the checkpoint's block erased first; the writing went to free blocks: 133 (once the checkpoint's), 134 */
+    CHECK_EQ_I(nand[1][0][PAGE + 4] == 0x21, 0);
+    CHECK_EQ_I(nand[0][3][PAGE + 4], 0xFF); /* TE's block 132 left as it was */
+
+    /* mounted again from the flash: everything as written, the full block found by its summary */
+    CHECK_EQ_I(jim_yaffs_mount(&fs, read_page, 0, memory, sizeof memory), 0);
+    CHECK_EQ_I(fs.blocks_checkpoint, 0);
+    CHECK(fs.summaries >= 1u);
+    CHECK(same_file(&fs, "/jimos/big.bin", big, sizeof big));
+    CHECK(same_file(&fs, "/jimos/small", (const uint8_t *)"hello", 5));
+    CHECK(same_file(&fs, "/te.txt", (const uint8_t *)"\x41\x48\x4f", 3));
+    CHECK_EQ_I(jim_yaffs_lookup(&fs, "/jimos/gone"), 0);
+    CHECK_EQ_I(fs.ecc_failed, 0);
+}
+
+/* A power cut after every flash operation of a file's writing: the filesystem always mounts; the file is absent,
+ * empty or whole; what was there before is untouched. */
+static void test_power_cut(void)
+{
+    static const uint32_t sizes[] = { 5, 63u * 2048u + 7u };
+    for (unsigned s = 0; s < 2u; s++) {
+        const uint32_t n = sizes[s];
+        int completed = 0;
+        for (int cut = 0; cut < 80 && !completed; cut++) {
+            erase_all();
+            header(132, 0, 500, 1, JIM_YAFFS_DIR, 1, "", 0);
+            header(132, 1, 500, 300, JIM_YAFFS_FILE, 1, "te.txt", 3);
+            data(132, 2, 500, 300, 1, 3, 0x41);
+            jim_yaffs fs;
+            CHECK_EQ_I(jim_yaffs_mount(&fs, read_page, 0, memory, sizeof memory), 0);
+            jim_yaffs_writer w;
+            jim_yaffs_writer_init(&w, &fs, (jim_yaffs_flash){ flash_erase, flash_program, 0 });
+            ops_left = cut;
+            const uint32_t id = jim_yaffs_create(&w, "/", "f", big, n);
+            ops_left = -1;
+            CHECK_EQ_I(jim_yaffs_mount(&fs, read_page, 0, memory, sizeof memory), 0);
+            CHECK(same_file(&fs, "/te.txt", (const uint8_t *)"\x41\x48\x4f", 3));
+            const uint32_t f = jim_yaffs_lookup(&fs, "/f");
+            const jim_yaffs_object *o = jim_yaffs_object_of(&fs, f);
+            if (id) {
+                CHECK(same_file(&fs, "/f", big, n));
+            } else {
+                CHECK(!o || o->size == 0u); /* absent or empty, never part */
+            }
+            CHECK_EQ_I(fs.ecc_failed, 0);
+            completed = id != 0; /* the cut came after the end */
+        }
+        CHECK(completed);
+    }
+}
+
 int main(void)
 {
     RUN(test_hamming);
     RUN(test_filesystem);
+    RUN(test_tags_ecc);
+    RUN(test_write);
+    RUN(test_power_cut);
     return test_summary();
 }

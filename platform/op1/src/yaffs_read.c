@@ -131,6 +131,9 @@ JIM_COLD static int take(jim_yaffs *fs, uint32_t block, uint32_t page, uint32_t 
         return 0;
     }
     const uint32_t where = block << 6 | page;
+    if ((obj & 0x0FFFFFFFu) > fs->max_object) {
+        fs->max_object = obj & 0x0FFFFFFFu;
+    }
     if (chunk == 0 || (chunk & HEADER_FLAG)) {
         const uint32_t id = obj & 0x0FFFFFFFu; /* with extra information, the type is in the top bits */
         jim_yaffs_object *o = find(fs, id);
@@ -334,13 +337,19 @@ JIM_COLD int jim_yaffs_step(jim_yaffs *fs)
                 return fs->phase = -1;
             }
             const uint32_t sequence = le32(spare + 4);
+            const uint32_t i = fs->next - JIM_YAFFS_FIRST_BLOCK;
             if (spare[0] != 0xFFu) {
                 fs->blocks_retired++;
             } else if (sequence == 0xFFFFFFFFu) {
                 fs->blocks_free++;
+                fs->free_map[i >> 3] |= (uint8_t)(1u << (i & 7u));
             } else if (sequence == CHECKPOINT_SEQUENCE) {
+                if (fs->blocks_checkpoint < sizeof fs->checkpoint / sizeof fs->checkpoint[0]) {
+                    fs->checkpoint[fs->blocks_checkpoint] = (uint16_t)fs->next;
+                }
                 fs->blocks_checkpoint++;
             } else {
+                fs->max_sequence = sequence > fs->max_sequence ? sequence : fs->max_sequence;
                 fs->order[2u * fs->blocks_used] = sequence;
                 fs->order[2u * fs->blocks_used + 1u] = fs->next;
                 fs->blocks_used++;
@@ -387,6 +396,36 @@ JIM_COLD int jim_yaffs_mount(jim_yaffs *fs, jim_yaffs_page_fn read, void *ctx, v
     while ((r = jim_yaffs_step(fs)) > 0) {
     }
     return r;
+}
+
+/* ---- for the writer ---- */
+
+JIM_COLD int jim_yaffs_note_chunk(jim_yaffs *fs, uint32_t block, uint32_t page, uint32_t obj, uint32_t chunk,
+                                  uint32_t bytes)
+{
+    return take(fs, block, page, obj, chunk, bytes);
+}
+
+JIM_COLD int jim_yaffs_note_header(jim_yaffs *fs, uint32_t id, uint32_t type, uint32_t parent, const char *name,
+                                   uint32_t size)
+{
+    jim_yaffs_object *o = find(fs, id);
+    unsigned n = 0;
+    while (name[n]) {
+        n++;
+    }
+    if (!o || fs->names_used + n + 1u > fs->names_max) {
+        return -1;
+    }
+    o->type = (uint8_t)type;
+    o->parent = parent;
+    o->size = type == JIM_YAFFS_FILE ? size : 0;
+    o->name = fs->names_used;
+    for (unsigned k = 0; k <= n; k++) {
+        fs->names[fs->names_used++] = name[k];
+    }
+    o->live = parent != UNLINKED_DIR && parent != DELETED_DIR;
+    return 0;
 }
 
 /* ---- lookups and reads ---- */

@@ -120,7 +120,8 @@ endif()
 
 # The stock storage area's YAFFS2 reader (M7): host only (a 1 MB NAND in memory).
 if(JIM_TARGET STREQUAL "host")
-    add_executable(test_yaffs test_yaffs.c ../platform/op1/src/yaffs_read.c support/test.c support/test_io_host.c)
+    add_executable(test_yaffs test_yaffs.c ../platform/op1/src/yaffs_read.c ../platform/op1/src/yaffs_write.c
+                   support/test.c support/test_io_host.c)
     target_compile_definitions(test_yaffs PRIVATE JIM_TEST_HOST)
     target_include_directories(test_yaffs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
     target_link_libraries(test_yaffs PRIVATE jim_engine_api)

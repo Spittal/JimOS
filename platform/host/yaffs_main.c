@@ -7,12 +7,18 @@
  *   jimos-yaffs IMAGE ls [PATH]       a directory's entries (default /), with sizes
  *   jimos-yaffs IMAGE tree            every live object's path
  *   jimos-yaffs IMAGE cat PATH        a file's bytes to stdout
+ * Writing (yaffs_write.c), the image changed in place (work on a copy):
+ *   jimos-yaffs IMAGE put DIR NAME FILE   a new file NAME in DIR holding FILE's bytes
+ *   jimos-yaffs IMAGE mkdir DIR NAME      a new directory
+ *   jimos-yaffs IMAGE rm PATH             removes a file or an empty directory
+ * JIMOS_YAFFS_CUT=N stops the flash after N erases and programs, as a power cut would (the tool then fails).
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "yaffs_read.h"
+#include "yaffs_write.h"
 
 #define PAGE 2048u
 #define SPARE 64u
@@ -40,6 +46,55 @@ static int read_page(void *ctx, uint32_t block, uint32_t page, uint32_t column, 
         out += take;
         n -= take;
         column += take;
+    }
+    return 0;
+}
+
+/* The NAND's rules: an erase sets a block to 0xFF; a program only into an erased page; nothing below block 132. */
+static long cut = -1; /* JIMOS_YAFFS_CUT */
+
+static int image_erase(void *ctx, uint32_t block)
+{
+    (void)ctx;
+    if (cut == 0) {
+        return -1;
+    }
+    cut -= cut > 0;
+    static uint8_t ff[PAGE * PAGES];
+    memset(ff, 0xFF, sizeof ff);
+    if (block < JIM_YAFFS_FIRST_BLOCK || block >= JIM_YAFFS_BLOCKS) {
+        return -1;
+    }
+    const uint64_t index = (uint64_t)block * PAGES;
+    if (fseeko(image, (off_t)(index * PAGE), SEEK_SET) || fwrite(ff, 1, PAGE * PAGES, image) != PAGE * PAGES ||
+        fseeko(image, (off_t)((uint64_t)JIM_YAFFS_BLOCKS * PAGES * PAGE + index * SPARE), SEEK_SET) ||
+        fwrite(ff, 1, SPARE * PAGES, image) != SPARE * PAGES) {
+        return -1;
+    }
+    return 0;
+}
+
+static int image_program(void *ctx, uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
+{
+    if (cut == 0) {
+        return -1;
+    }
+    cut -= cut > 0;
+    uint8_t old[PAGE + SPARE];
+    if (block < JIM_YAFFS_FIRST_BLOCK || read_page(ctx, block, page, 0, old, PAGE + SPARE)) {
+        return -1;
+    }
+    for (uint32_t i = 0; i < PAGE + SPARE; i++) {
+        if (old[i] != 0xFFu) {
+            fprintf(stderr, "jimos-yaffs: block %u page %u programmed twice\n", block, page);
+            return -1;
+        }
+    }
+    const uint64_t index = (uint64_t)block * PAGES + page;
+    if (fseeko(image, (off_t)(index * PAGE), SEEK_SET) || fwrite(data, 1, PAGE, image) != PAGE ||
+        fseeko(image, (off_t)((uint64_t)JIM_YAFFS_BLOCKS * PAGES * PAGE + index * SPARE), SEEK_SET) ||
+        fwrite(spare, 1, SPARE, image) != SPARE) {
+        return -1;
     }
     return 0;
 }
@@ -78,7 +133,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: jimos-yaffs IMAGE stat | ls [PATH] | tree | cat PATH\n");
         return 2;
     }
-    image = fopen(argv[1], "rb");
+    const char *verb = argv[2];
+    const int writing = !strcmp(verb, "put") || !strcmp(verb, "mkdir") || !strcmp(verb, "rm");
+    image = fopen(argv[1], writing ? "r+b" : "rb");
     if (!image) {
         perror(argv[1]);
         return 1;
@@ -89,7 +146,27 @@ int main(int argc, char **argv)
         fprintf(stderr, "jimos-yaffs: mount failed\n");
         return 1;
     }
-    const char *verb = argv[2];
+    if (writing) {
+        cut = getenv("JIMOS_YAFFS_CUT") ? atol(getenv("JIMOS_YAFFS_CUT")) : -1;
+        static jim_yaffs_writer w;
+        jim_yaffs_writer_init(&w, &fs, (jim_yaffs_flash){ image_erase, image_program, 0 });
+        int ok = 0;
+        if (!strcmp(verb, "put") && argc == 6) {
+            FILE *in = fopen(argv[5], "rb");
+            static uint8_t data[64u << 20];
+            const size_t n = in ? fread(data, 1, sizeof data, in) : 0;
+            ok = in && jim_yaffs_create(&w, argv[3], argv[4], data, (uint32_t)n) != 0;
+        } else if (!strcmp(verb, "mkdir") && argc == 5) {
+            ok = jim_yaffs_mkdir(&w, argv[3], argv[4]) != 0;
+        } else if (!strcmp(verb, "rm") && argc == 4) {
+            ok = jim_yaffs_remove(&w, argv[3]) == 0;
+        }
+        fclose(image);
+        if (!ok) {
+            fprintf(stderr, "jimos-yaffs: %s failed\n", verb);
+        }
+        return ok ? 0 : 1;
+    }
     if (!strcmp(verb, "stat")) {
         printf("blocks: %u used, %u free, %u retired, %u checkpoint; %u summaries (%u gaps)\n", fs.blocks_used, fs.blocks_free,
                fs.blocks_retired, fs.blocks_checkpoint, fs.summaries, fs.summary_gaps);

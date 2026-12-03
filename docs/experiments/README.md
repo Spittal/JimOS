@@ -6144,3 +6144,40 @@ a corrected bit, a double error refused).
   listing equals the one from the tags alone (E119's dump).
 - The unit's root: `/OP1_vdk.ldr`, `/cmel_gamma.dat`, `/content/` (factory sounds and graphics), `/mod/` (Opus's
   plugins and settings), `/user/` (empty of stock tapes and albums).
+
+## E121: JimOS writes the stock filesystem, judged by TE's own code in op1emu (2026-12-03, platform lane; M7 storage stage 4)
+
+`platform/op1/src/yaffs_write.c`: new files and directories and removal, in TE's format, over the reader's index;
+erase and program through callbacks. Written from the format read off the unit, not from YAFFS code:
+- **Tags ECC** (spare 20-31), fitted to 5,433 tags from the unit's dump (E119): over the 16 tag bytes, a column
+  byte of six parities of their XOR (masks 0x55, 0xAA, 0x33, 0xCC, 0x0F, 0xF0), three 0xFF, then the XOR of the
+  indices of the odd-parity bytes and the XOR of their 32-bit complements. All 5,433 fit.
+- **Headers** as TE's (read from the unit): name zero-padded, mode 0x180 (file) or 0x4180 (directory), times 0,
+  a directory's size 0xFFFFFFFF, unset fields 0xFF. A removal as TE's own (block 2052, page 7): one header, parent
+  4 (deleted), name "deleted", size 0, the shrink flag in the header (508) and the tags (chunk 0xC0000004).
+- **The rules:** TE's checkpoint erased before the first write; only free blocks, erased first, with sequence
+  numbers above all; 32 blocks always left free for TE's garbage collection; a file is a header (size 0), its data,
+  then a header with its size; a full block gets a summary.
+
+On the host: `jimos-yaffs IMAGE put|mkdir|rm` over a copy of an op1emu NAND (NAND rules enforced: erased pages only,
+nothing below 132; `JIMOS_YAFFS_CUT=N` cuts the power after N operations). `test_yaffs`: the tags ECC against two
+of the unit's tags, a 71-chunk file across a block (its summary), a directory, removal, a remount reading it all
+back, and a power cut after every operation of two files' writing (always mountable; absent, empty or whole).
+
+**TE's code as the judge** (`scripts/emu-yaffs-write.sh`; base: a YAFFS2 TE-BOOT's installer wrote, SOUND15):
+- **A:** JimOS removed TE's `/OP1_vdk.ldr`, wrote another image there, `/jimos/` with a 300 KB file and a small one,
+  and `/samsung.dat`. TE-BOOT opens `/yaffs2/samsung.dat` at every start (E118): its menu came up **flipped**, as with
+  the file present: TE's own YAFFS2 found and opened a file JimOS wrote. (On a unit JimOS writes only under
+  `/jimos`: that file changes how TE-BOOT drives the panel.)
+- **A2:** JimOS removed `/samsung.dat`: TE-BOOT's menu as over the base: TE honours JimOS's removal.
+- **B:** TE-BOOT's start over that NAND erased block 145 (only JimOS's removed `samsung.dat`) and reused block 135
+  (the removed `/OP1_vdk.ldr`'s data) for its checkpoint: its garbage collection of dead blocks. Nothing retired,
+  nothing else changed; all 5 live entries read the same after.
+- **C:** TE-BOOT's installer over it installed SOUND15 (returned 1): `/OP1_vdk.ldr` equals the package's image (TE
+  removed JimOS's), and JimOS's files are intact.
+- **D:** a power cut after 0-3, 40, 75-77, 148-158 and 400 operations of a 300 KB file's writing: every NAND mounts
+  (JimOS) and TE-BOOT's menu comes up as over the base, its `/OP1_vdk.ldr` unchanged; the file is absent (0-2),
+  empty (3-154) or whole (155 on), never part.
+
+Not yet: the stock firmware itself reading JimOS's files (op1emu runs it only decrypted); JimOS writing on the unit
+(SAFETY.md S3: the driver writes blocks 80-131 only; widening it is the owner's decision, with this as evidence).

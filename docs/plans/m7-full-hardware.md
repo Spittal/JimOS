@@ -76,6 +76,8 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
 3. **A reader** in JimOS (done, E120: `yaffs_read.c`; on the unit it reads TE-BOOT's copy of SOUND15 byte for byte;
    mounting takes 4.9 s in main-loop steps). List and read the stock's files (samples from the stock's tape and
    album are a first use).
-4. **A writer** for `/yaffs2/jimos/`, proven in op1emu: TE-BOOT mounts it, the stock firmware runs over it, a power
+4. **A writer** (done in op1emu, E121: `yaffs_write.c`; TE-BOOT opens a file JimOS wrote, honours its removal,
+   garbage-collects around it, installs over it, and starts after a power cut at any point) for `/yaffs2/jimos/`,
+   proven in op1emu: TE-BOOT mounts it, the stock firmware runs over it, a power
    cut mid-write leaves a mountable filesystem, TE-BOOT's installer and format still work.
 5. **The owner's approval**, then the unit; then the store moves there (region A stays as a fallback, or goes).
