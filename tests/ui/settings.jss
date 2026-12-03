@@ -7,7 +7,7 @@ expect ui bar.mode == settings
 expect ui bar.back == blue           # a blue click goes back: the blue arrow
 expect ui list.rows == 3
 expect ui list.selected == screen timeout
-expect ui list.value == 30 s
+expect ui list.value == 10 min          # the default (the owner, 2026-12-02)
 expect visible
 expect screen golden/settings.png
 down help                       # help: the row's controls, blue then orange
@@ -16,7 +16,7 @@ expect ui hint.0 == blue click: back
 expect ui hint.1 == white turn: change it
 expect ui hint.2 == orange turn: scroll list
 up help
-turn enc3 -1                    # 30 s -> 10 s
+turn enc3 -5                    # 10 min -> 10 s
 expect ui list.value == 10 s
 turn enc4 1
 expect ui list.selected == force simple synth view

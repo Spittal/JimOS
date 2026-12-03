@@ -15,15 +15,15 @@ static const char *const mode_names[MODE_COUNT] = { "synth", "drum", "multitrack
 
 #define VALUE_MAX JIM_OS_VALUE_MAX
 
-/* The screensaver (E47, E68): the panel is an OLED, and a still picture held for hours burns in. After the screen timeout (a setting, 30 s at start)
+/* The screensaver (E47, E68): the panel is an OLED, and a still picture held for hours burns in. After the screen timeout (a setting, 10 min at start)
  * without input the screen goes black but for the JimOS logo, drifting diagonally and bouncing off the edges of
  * the safe area, changing colour at each bounce (the old DVD players' way). Nothing stays lit in one place. The
  * first input wakes it and does nothing else. */
-/* The screensaver's wait is a setting now (the owner, 2026-12-01): these, 30 s at start; 0 never. */
+/* The screensaver's wait is a setting now (the owner, 2026-12-01): these, 10 min at start (2026-12-02); 0 never. */
 static const uint32_t timeouts_ms[] = { 10000u, 30000u, 60000u, 120000u, 300000u, 600000u, 0u };
 static const char *const timeout_names[] = { "10 s", "30 s", "1 min", "2 min", "5 min", "10 min", "never" };
 #define TIMEOUTS ((int)(sizeof timeouts_ms / sizeof timeouts_ms[0]))
-#define TIMEOUT_START 1
+#define TIMEOUT_START 5 /* 10 min (the owner, 2026-12-02) */
 static void send_param(jim_unit unit, unsigned place, int e);
 static void to_module(jim_unit unit, unsigned place, const jim_event *ev);
 #define SAVER_MS 40u    /* a step: 25 a second */

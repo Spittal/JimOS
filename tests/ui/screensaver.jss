@@ -1,6 +1,13 @@
-# The screensaver (E47, E68): 30 s without input, then black but for the JimOS logo bouncing around the safe area,
-# changing colour at each bounce; the first input only wakes the screen.
+# The screensaver (E47, E68): the screen timeout without input (10 min at start; 30 s here, set in settings), then
+# black but for the JimOS logo bouncing around the safe area, changing colour at each bounce; the first input only
+# wakes the screen.
 
+down shift
+press help
+up shift
+turn enc3 -4                # 10 min -> 30 s
+expect ui list.value == 30 s
+press enc1
 wait 29s
 expect ui bar.mode == synth
 expect no ui screensaver

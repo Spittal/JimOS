@@ -5669,4 +5669,5 @@ orange. Clicks are unchanged: orange enters or confirms, blue goes back.
 or boosting 250 Hz by 12 dB moved the bars under it about 10 pixels while the curve moved 38: the spectrum spanned
 96 dB and the curve 30 dB over the same height. Now both span 48 dB (the owner's choice): a 12 dB cut moves the bars
 as far as the curve. The cost: only the top 48 dB of the spectrum show, so a quiet patch (this one peaks near -20
-dBFS) shows only its strongest partials.
+dBFS) shows only its strongest partials. Then the owner chose bigger moves: both on the curve's own scale, 30 dB over
+the graph (+-15 dB for the curve), the spectrum's top 30 dB.

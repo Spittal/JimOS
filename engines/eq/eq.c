@@ -394,11 +394,10 @@ int32_t jim_eq_response(const void *state, unsigned column)
 
 /* ---- The screen. ---- */
 
-/* E104 (the owner): the spectrum and the curve share one scale, 48 dB over the graph's height, so a band cut 12 dB
- * moves the bars under it as far as the curve (they were 96 dB and 30 dB: the bars moved a third as much, and looked
- * as if they showed the sound before the EQ). The spectrum's top 48 dB show, 0 dBFS at the top; the curve's 0 dB is
- * the middle, so it reaches +-24 dB. */
-#define SCALE_RANGE DB16(48)
+/* E104 (the owner): the spectrum and the curve share one scale, the curve's own (+-15 dB over the graph's height), so
+ * a band cut 12 dB moves the bars under it as far as the curve (the bars spanned 96 dB: they moved a fifth as much,
+ * and looked as if they showed the sound before the EQ). The spectrum's top 30 dB show, 0 dBFS at the top. */
+#define SCALE_RANGE DB16(30)
 #define CURVE_RANGE (SCALE_RANGE / 2)
 #define LABEL_ROW (JIM_GLYPH_H + 3)
 #define SPECTRUM_TOP DB16(0)
@@ -444,7 +443,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
 
     if (s->ring != NULL) {
-        /* The spectrum: a bar a column, -48 dB at the bottom to 0 dB at the top. */
+        /* The spectrum: a bar a column, -30 dB at the bottom to 0 dB at the top. */
         for (int col = 0; col < EQ_COLUMNS; col++) {
             const int cx0 = x0 + col * w / EQ_COLUMNS, cx1 = x0 + (col + 1) * w / EQ_COLUMNS - 1;
             const int32_t level = s->spectrum[col] > SPECTRUM_TOP      ? SPECTRUM_TOP
