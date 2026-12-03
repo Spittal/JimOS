@@ -203,6 +203,131 @@ static void test_steps(void)
     }
 }
 
+
+/* ---- regions ---- */
+
+/* The frames a region plays, as the samples they read (data[i] = 100 i, whole steps, full gain). */
+static uint32_t play_frames(jim_sample_play *p, int32_t *out, uint32_t frames, int *ended)
+{
+    for (int i = 0; i <= 64; i++) {
+        data[i] = (int16_t)(100 * i);
+    }
+    q31 mix[64] = { 0 };
+    p->head.gain = 0x7FFF0000;
+    *ended = !jim_sample_play_run(p, data, mix, frames);
+    uint32_t n = 0;
+    for (; n < frames && mix[n] != 0; n++) {
+        out[n] = mix[n] / (32767 * 2) / 100;
+    }
+    return n;
+}
+
+static int same(const int32_t *a, const int32_t *b, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        if (a[i] != b[i]) {
+            CHECK_EQ_I(a[i], b[i]);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void test_regions(void)
+{
+    jim_sample_play p;
+    int32_t out[64];
+    int ended;
+    /* once, forwards: 10..19 then the end */
+    jim_sample_play_start(&p, 10, 20, 10, JIM_SAMPLE_ONCE, 0, 0);
+    CHECK_EQ_I(jim_sample_play_left(&p), 10);
+    CHECK_EQ_I(play_frames(&p, out, 30, &ended), 10);
+    CHECK(ended);
+    static const int32_t once[] = { 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 };
+    CHECK(same(out, once, 10));
+    /* once, reversed: 19..10 */
+    jim_sample_play_start(&p, 10, 20, 10, JIM_SAMPLE_ONCE, 1, 0);
+    CHECK_EQ_I(jim_sample_play_left(&p), 10);
+    CHECK_EQ_I(play_frames(&p, out, 30, &ended), 10);
+    CHECK(ended);
+    static const int32_t back[] = { 19, 18, 17, 16, 15, 14, 13, 12, 11, 10 };
+    CHECK(same(out, back, 10));
+    /* looping 4..7 after 1..7 (start 1: frame 0 would read as silence) */
+    jim_sample_play_start(&p, 1, 8, 4, JIM_SAMPLE_LOOP, 0, 0);
+    CHECK_EQ_I(play_frames(&p, out, 16, &ended), 16);
+    CHECK(!ended);
+    static const int32_t loop[] = { 1, 2, 3, 4, 5, 6, 7, 4, 5, 6, 7, 4, 5, 6, 7, 4 };
+    CHECK(same(out, loop, 16));
+    /* looping, reversed: 7..4, then wrapping to 7 */
+    jim_sample_play_start(&p, 1, 8, 4, JIM_SAMPLE_LOOP, 1, 0);
+    CHECK_EQ_I(play_frames(&p, out, 10, &ended), 10);
+    static const int32_t loop_back[] = { 7, 6, 5, 4, 7, 6, 5, 4, 7, 6 };
+    CHECK(same(out, loop_back, 10));
+    /* ping-pong: up to 7, mirrored about 7 (6, 5, 4), about 4 (5, 6, 7), ... */
+    jim_sample_play_start(&p, 1, 8, 4, JIM_SAMPLE_PINGPONG, 0, 0);
+    CHECK_EQ_I(play_frames(&p, out, 16, &ended), 16);
+    static const int32_t pong[] = { 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 5, 6, 7, 6, 5, 4 };
+    CHECK(same(out, pong, 16));
+    /* twice the speed, looping 4..7: 1, 3, 5, 7, then 9 wraps to 5 */
+    jim_sample_play_start(&p, 1, 8, 4, JIM_SAMPLE_LOOP, 0, 1200);
+    CHECK_EQ_I(play_frames(&p, out, 8, &ended), 8);
+    static const int32_t fast[] = { 1, 3, 5, 7, 5, 7, 5, 7 };
+    CHECK(same(out, fast, 8));
+    /* a loop shorter than a step (eight times the speed, a 2-frame loop): stays inside it */
+    jim_sample_play_start(&p, 1, 8, 6, JIM_SAMPLE_LOOP, 0, 3600);
+    CHECK_EQ_I(play_frames(&p, out, 8, &ended), 8);
+    for (int i = 1; i < 8; i++) {
+        CHECK(out[i] >= 6 && out[i] <= 7);
+    }
+}
+
+/* ---- recording ---- */
+
+static int16_t tape[1000 + 1];
+static uint8_t peaks[(1000 >> JIM_SAMPLE_PEAK_SHIFT) + 1];
+
+static void test_recording(void)
+{
+    jim_sample_recorder r = { tape, peaks, 1000, 0, 0, 0, 0, 0, JIM_SAMPLE_REC_WAITING };
+    r.gain = jim_sample_gain_db(0);
+    r.threshold = 1000;
+    q31 in[600];
+    for (int n = 0; n < 600; n++) { /* quiet for 100 frames, then a ramp of 16-bit values */
+        in[n] = n < 100 ? (q31)(500 << 16) : (q31)((n * 50 - 30000) << 16);
+    }
+    jim_sample_record(&r, in, in, 600);
+    /* n * 50 - 30000 reaches |1000| at n = 580 going down? from -25000 at n = 100: loud at once */
+    CHECK_EQ_I(r.state, JIM_SAMPLE_REC_ON);
+    CHECK_EQ_I(r.frames, 500);
+    CHECK_EQ_I(tape[0], 100 * 50 - 30000);
+    CHECK_EQ_I(tape[499], 599 * 50 - 30000);
+    CHECK_EQ_I(r.meter, 25000);
+    CHECK_EQ_I(peaks[0], 25000 >> 7);
+    jim_sample_record(&r, in, 0, 600); /* right null: left alone, mono = left/2 + left/2 */
+    CHECK_EQ_I(r.state, JIM_SAMPLE_REC_FULL);
+    CHECK_EQ_I(r.frames, 1000);
+    CHECK_EQ_I(tape[500], 500);
+    CHECK_EQ_I(jim_sample_record_end(&r), 1000);
+    CHECK_EQ_I(tape[1000], tape[999]);
+    CHECK_EQ_I(r.state, JIM_SAMPLE_REC_OFF);
+    /* +24 dB saturates: 16x of 0.25 full scale clips to 32767 */
+    jim_sample_recorder loud = { tape, peaks, 1000, 0, 0, 0, 0, 0, JIM_SAMPLE_REC_WAITING };
+    loud.gain = jim_sample_gain_db(30);
+    CHECK_EQ_I(loud.gain, 2127207634);
+    q31 quarter[4] = { 0x20000000, -0x20000000, 1 << 16, 0 };
+    jim_sample_record(&loud, quarter, quarter, 4);
+    CHECK_EQ_I(tape[0], 32767);
+    CHECK_EQ_I(tape[1], -32768);
+    CHECK_EQ_I(tape[2], 16); /* 1 x 15.85, rounded */
+    /* waiting, never loud enough: nothing */
+    jim_sample_recorder quiet = { tape, peaks, 1000, 0, 0, 0, 0, 0, JIM_SAMPLE_REC_WAITING };
+    quiet.gain = jim_sample_gain_db(0);
+    quiet.threshold = 30000;
+    jim_sample_record(&quiet, in, in, 600);
+    CHECK_EQ_I(quiet.frames, 0);
+    CHECK_EQ_I(jim_sample_record_end(&quiet), 0);
+}
+
 int main(void)
 {
     RUN(test_sweep_against_reference);
@@ -210,5 +335,7 @@ int main(void)
     RUN(test_limits);
     RUN(test_carry);
     RUN(test_steps);
+    RUN(test_regions);
+    RUN(test_recording);
     return test_summary();
 }

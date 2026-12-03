@@ -1,0 +1,5 @@
+# The sampler (M5, docs/plans/m5-sampler.md): one recording played across the keyboard. A synth-kind module that hears
+# the input (JIM_FLAG_INPUT) and records into its bulk memory; it draws its own screen (the UI kit).
+add_library(jim_engine_sampler STATIC sampler.c)
+target_include_directories(jim_engine_sampler PUBLIC include)
+target_link_libraries(jim_engine_sampler PUBLIC jim_engine_api jim_dsp jim_ui)

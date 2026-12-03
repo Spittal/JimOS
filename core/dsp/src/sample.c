@@ -82,3 +82,128 @@ void jim_sample_backwards(jim_sample_head *head)
         head->step_fraction = 0u - head->step_fraction;
     }
 }
+
+/* ---- a region ---- */
+
+void jim_sample_play_start(jim_sample_play *play, int32_t start, int32_t end, int32_t loop_start, uint8_t mode,
+                           int reversed, int32_t cents)
+{
+    end = end > start ? end : start + 1;
+    loop_start = loop_start < start ? start : loop_start >= end ? end - 1 : loop_start;
+    play->start = start;
+    play->end = end;
+    play->loop_start = loop_start;
+    play->mode = mode;
+    jim_sample_step(&play->head, cents);
+    play->head.index = reversed ? end - 1 : start;
+    play->head.fraction = 0;
+    play->head.gain = 0;
+    play->head.gain_step = 0;
+    if (reversed) {
+        jim_sample_backwards(&play->head);
+    }
+}
+
+int jim_sample_play_run(jim_sample_play *play, const int16_t *data, q31 *mix, uint32_t frames)
+{
+    jim_sample_head *h = &play->head;
+    const int32_t loop_length = play->end - play->loop_start; /* >= 1 */
+    uint32_t done = 0;
+    while (done < frames) {
+        const int forwards = h->step_whole >= 0;
+        const int32_t limit = forwards ? play->end : play->mode == JIM_SAMPLE_ONCE ? play->start : play->loop_start;
+        done += jim_sample_mix(h, data, limit, mix + done, frames - done);
+        if (done >= frames) {
+            break;
+        }
+        if (play->mode == JIM_SAMPLE_ONCE) {
+            return 0;
+        }
+        /* at or past a loop end: how far past, in whole frames (the fraction stays) */
+        const int32_t past = forwards ? h->index - play->end : play->loop_start - 1 - h->index;
+        if (past >= loop_length) { /* a loop shorter than a step: back to its edge */
+            h->index = forwards ? play->loop_start : play->end - 1;
+            h->fraction = 0;
+        } else if (play->mode == JIM_SAMPLE_LOOP) {
+            h->index += forwards ? -loop_length : loop_length;
+        } else { /* ping-pong: mirrored about the last frame (forwards) or the loop's start (backwards), then turned */
+            const int32_t about = forwards ? 2 * (play->end - 1) : 2 * play->loop_start;
+            h->index = about - h->index - (h->fraction != 0u ? 1 : 0);
+            h->fraction = 0u - h->fraction;
+            h->index = h->index < play->loop_start ? play->loop_start : h->index >= play->end ? play->end - 1 : h->index;
+            jim_sample_backwards(h);
+        }
+    }
+    return 1;
+}
+
+int32_t jim_sample_play_left(const jim_sample_play *play)
+{
+    const int32_t left = play->head.step_whole >= 0 ? play->end - play->head.index : play->head.index - play->start + 1;
+    return left > 0 ? left : 0;
+}
+
+/* ---- recording ---- */
+
+void jim_sample_record(jim_sample_recorder *rec, const q31 *left, const q31 *right, uint32_t frames)
+{
+    if (!left) {
+        return;
+    }
+    right = right ? right : left;
+    int32_t meter = rec->meter;
+    uint8_t state = rec->state;
+    const q31 gain = rec->gain;
+    for (uint32_t n = 0; n < frames; n++) {
+        const q31 mono = (left[n] >> 1) + (right[n] >> 1);
+        q31 y = q31_mul_q31(mono, gain);
+        y = y > (1 << 27) - 1 ? (1 << 27) - 1 : y < -(1 << 27) ? -(1 << 27) : y;
+        const int32_t s = q31_add_sat((q31)((uint32_t)y << 4), 0x8000) >> 16;
+        const int32_t a = s < 0 ? -s : s;
+        meter = a > meter ? a : meter;
+        if (state == JIM_SAMPLE_REC_WAITING && a >= rec->threshold) {
+            state = JIM_SAMPLE_REC_ON;
+        }
+        if (state == JIM_SAMPLE_REC_ON) {
+            const uint32_t at = rec->frames;
+            rec->data[at] = (int16_t)s;
+            rec->peak = a > rec->peak ? a : rec->peak;
+            rec->frames = at + 1u;
+            if ((rec->frames & (JIM_SAMPLE_PEAK_FRAMES - 1u)) == 0u) {
+                const int32_t p = rec->peak >> 7;
+                rec->peaks[at >> JIM_SAMPLE_PEAK_SHIFT] = (uint8_t)(p > 255 ? 255 : p);
+                rec->peak = 0;
+            }
+            if (rec->frames >= rec->capacity) {
+                state = JIM_SAMPLE_REC_FULL;
+            }
+        }
+    }
+    rec->meter = meter;
+    rec->state = state;
+}
+
+uint32_t jim_sample_record_end(jim_sample_recorder *rec)
+{
+    const uint32_t length = rec->state == JIM_SAMPLE_REC_OFF ? 0u : rec->frames;
+    if (length & (JIM_SAMPLE_PEAK_FRAMES - 1u)) {
+        const int32_t p = rec->peak >> 7;
+        rec->peaks[length >> JIM_SAMPLE_PEAK_SHIFT] = (uint8_t)(p > 255 ? 255 : p);
+    }
+    if (rec->data) {
+        rec->data[length] = length ? rec->data[length - 1u] : 0;
+    }
+    rec->peak = 0;
+    rec->state = JIM_SAMPLE_REC_OFF;
+    return length;
+}
+
+q31 jim_sample_gain_db(int32_t db)
+{
+    static const int32_t gains[25] = { /* 10^(db/20) x 2^27 */
+        134217728, 150594768, 168970108, 189587580, 212720763, 238676622, 267799575, 300476065, 337139690,
+        378276954, 424433723, 476222470, 534330399, 599528569, 672682118, 754761750, 846856612, 950188747,
+        1066129310, 1196216760, 1342177280, 1505947677, 1689701085, 1895875800, 2127207634,
+    };
+    return gains[db < 0 ? 0 : db > 24 ? 24 : db];
+}
