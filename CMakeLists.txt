@@ -33,7 +33,9 @@ add_subdirectory(engines/sub)
 add_subdirectory(engines/tape)  # the tape (M4.7, tape.md)
 add_subdirectory(engines/drive)   # effects: the drive (M4.3)
 add_subdirectory(engines/eq)
-add_subdirectory(engines/delay)   # M5: the delay (docs/plans/m5-effects.md)
+add_subdirectory(engines/delay)   # M5: the delay and the reverb (docs/plans/m5-effects.md)
+add_subdirectory(engines/reverb)
+add_subdirectory(engines/lfo)     # M5: the LFO, a modulator
 add_subdirectory(engines/drumsynth)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names

@@ -170,7 +170,12 @@ static void test_hold(void)
     }
     run(in_l, in_r, out_l, out_r, RATE / 2u); /* the hold's glide settles */
     uint64_t first = loop_energy(out_l + RATE / 2u - 5512u);
-    for (int pass = 0; pass < 5; pass++) { /* 10 s held */
+#ifdef JIM_TEST_HOST
+    const int passes = 5; /* 10 s held */
+#else
+    const int passes = 2; /* 4 s: the Blackfin simulator is slow */
+#endif
+    for (int pass = 0; pass < passes; pass++) {
         run(in_l, in_r, out_l, out_r, LONG);
     }
     uint64_t last = loop_energy(out_l + LONG - 5512u);
@@ -366,8 +371,8 @@ static void test_golden_and_block_size_invariance(void)
     }
     CHECK(reference == GOLDEN_SUB_CHORDS);
     CHECK(render_hash(7, 1) == reference);
+#ifdef JIM_TEST_HOST /* the Blackfin simulator's 300 s allow two renders */
     CHECK(render_hash(32, 0) == reference); /* the scratch at bulk's end: the same bits */
-#ifdef JIM_TEST_HOST
     CHECK(render_hash(1, 1) == reference);
     CHECK(render_hash(16, 1) == reference);
     CHECK(render_hash(512, 1) == reference);

@@ -5754,4 +5754,63 @@ scratch in bulk.
 L1 code (Blackfin, -O3): the delay's audio path is 3.6 KB (`process` 2.6 KB, `run_side` 0.5 KB, `handle_event`
 0.6 KB); `init` is cold. State 100 bytes (L1, the fast arena).
 
+**The reverb** (`engines/reverb`, `org.jimos.reverb`), the plan's FDN.
+- The mono sum, a low cut, a pre-delay (17 frames to 100 ms), four allpass diffusers (210, 158, 561, 410 frames;
+  0.75, 0.75, 0.625, 0.625 as shifts), then four lines (1601, 2053, 2459, 2953 frames at size 1, x0.25 at size 0)
+  through a one-pole damping each and their gains, mixed by a Hadamard matrix (adds and a shift). Each gain is
+  2^(-L log2(1000) / (RT60 fs)), from exp2 tables, so the decay time is what is set.
+- All lines Q31 (a frozen tail recirculates for ever), 59 KB of bulk; each 16-frame sub-block reads and writes
+  every line in bursts, as the delay does. A length glides (at most 1/8 frame a frame) to a whole frame: a
+  settled line isn't interpolated, which would dull the tail on every pass (and fade a frozen one: the first
+  build's freeze lost 1 dB in seconds).
+- Out: mid (l0 + l2) / 4 and side (l1 - l3) / 4 times the width. The first try, left l0 + l2 and right l1 + l3,
+  left the tail anticorrelated (-0.6: the input's signs into the lines); this pairing gives an impulse's tail the
+  sides within 1 dB and correlation under 0.1. Fully wet it is about as loud as dry at a 4 s decay.
+- Controls: size / pre-delay, decay / width, tone / low cut, mix; green pressed: freeze (the gains to 1, the
+  damping open, the input's gain to exactly 0).
+- **Speed, step by step** (simulator, settled): 1215 cycles a frame as first written, then 758 with the glides'
+  values in locals (the outputs, q31 too, made the compiler reload state after every store), 510 with every
+  frame's work in passes over the sub-block and no glides when settled, 464 with mid/side (one multiply for the
+  width), 438 with a static silence for a null input (-O3 had copied every loop for null and not). The rest is
+  13 `q31_mul_q31` a frame (about 10 instructions each with their register moves): a q31 x q15 fast path in
+  fixed.h would be the next step.
+
+**Tests** (`tests/test_reverb.c`): the measured RT60 (Schroeder's backward integration, T30) 220, 940 and 2820 ms
+set 200, 1000 and 3000 (within 15%); the longest decay quieter every second; frozen 60 s (4 in the Blackfin
+simulator, which also skips the 3 s decay and the scratch-in-bulk render: its 300 s limit) within 1 dB; frozen, a loud new input changes only the dry part; width 0 both sides identical, full
+width the tail's correlation under 0.5; silence after a tail below 2^-23; no or short bulk the input exactly; the
+golden, and the same at blocks of 1, 7, 16, 32, 512 and with the scratch in bulk.
+
+**The LFO** (`engines/lfo`, `org.jimos.lfo`, `JIM_MODULE_MODULATOR`): the module only; its routing (the host
+adding the offset to a target, T4's lists) is the Platform lane's. Rate 0.05 to 20 Hz; depth -100% to +100%
+(the middle none); params 2 and 3 null (the host's target); shift: sync (off, 4 bars to 1/32, locked to the
+clock's position at each new block), shape (sine, triangle, saw up, saw down, square, random), retrigger (free,
+note), start phase. `tests/test_lfo.c`: each shape at 0, 90, 180, 270 degrees; 200 cycles of 20 Hz in 10 s and
+the 0.05 Hz saw halfway at 441000 frames; depth's middle 0 and below it inverted; retrigger; the same output
+whatever the split of frames; synced, the saw within 0.2% of the clock's place in the beat over 400 blocks.
+
+**Cost** (`bench_effect`, simulator; no SDRAM model):
+
+| | cycles a stereo frame | ‰ of the audio budget |
+|---|---|---|
+| reverb, settled (defaults) | 438.0 | 48 |
+| reverb, size gliding (every line interpolated) | 772.2 | 85 |
+| LFO, a modulate() a 32-frame period | 100-123 a period (3.8 a frame) | 0.4 |
+
+L1 code (-O3; since E109 module code runs from SDRAM through the instruction cache, so this is not a constraint): the reverb's audio path about 5.8 KB (`process` 4.4 KB, `read_line` 0.6 KB, `shape`,
+`set_param` and `handle_event` 1.3 KB); state 276 bytes; its scratch 720 bytes of `audio_scratch`. The LFO 0.8 KB.
+
+**What the host needs to do** (the Platform lane; this lane doesn't edit core/os or platform/):
+- Put `jim_engine_delay` and `jim_engine_reverb` in the effects catalogue (sim and unit) and `jim_engine_lfo` in
+  the modulators' (T4). Their bulk: 345 KB and 59 KB from the slow arena; their `audio_scratch` at least 256 and
+  720 bytes (ADR 0009 gives 1 KB).
+- `JIM_FLAG_TAIL`: run their chain on silence when the channel's source is off (the input channel's mic key).
+- The LFO: call `modulate` every 32 frames, add the offset to the target's base value, saturate, send the event;
+  send the channel's NOTE_ON to it; params 2 and 3 are the target, drawn and kept by the host.
+
+**Device check, for the Platform lane** (simulator figures don't count SDRAM): with both registered, a chord held
+on the synth with a delay and a reverb added (and a second pair on the master): the per-mille meters (E99), and
+`ppi` staying 0800. Expected from the simulator: 16 and 48 ‰ settled, plus the SDRAM bursts (each sub-block 33
+words of the delay's and about 160 of the reverb's).
+
 ## E108: The shared voice: envelope and play mode for every synth (in progress, voice lane)

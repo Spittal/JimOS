@@ -9,6 +9,8 @@
 #include "jim/engines/drive.h"
 #include "jim/engines/eq.h"
 #include "jim/engines/delay.h"
+#include "jim/engines/reverb.h"
+#include "jim/engines/lfo.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/platform/sim.h"
 
@@ -91,6 +93,31 @@ static int bench_with(const jim_module *effect, const char *label, const jim_eve
     return 0;
 }
 
+/* A modulator: cycles a modulate() call of a 32-frame period (the host's, ADR 0009), the mean of 1000. */
+static void bench_modulator(const jim_module *m, const char *label, const jim_event *events, uint32_t event_count)
+{
+    for (uint32_t i = 0; i < sizeof state_memory / sizeof state_memory[0]; i++) {
+        state_memory[i] = 0;
+    }
+    jim_module_config config = { .max_frames = BLOCK };
+    m->init(state_memory, &config);
+    for (uint32_t i = 0; i < event_count; i++) {
+        m->handle_event(state_memory, &events[i]);
+    }
+    uint32_t start = jim_cycles();
+    q15 sum = 0;
+    for (uint32_t i = 0; i < 1000u; i++) {
+        sum = (q15)(sum + m->modulate(state_memory, BLOCK));
+    }
+    uint32_t spent = jim_cycles() - start;
+    jim_sim_puts(m->name);
+    jim_sim_puts(" | ");
+    jim_sim_puts(label);
+    jim_sim_puts(" | cycles a 32-frame period ");
+    jim_sim_put_u32(spent / 1000u);
+    jim_sim_puts(sum == 12345 ? " \n" : "\n"); /* the sum keeps the calls */
+}
+
 static int bench(const jim_module *effect, const char *label, const jim_event *events, uint32_t event_count)
 {
     return bench_with(effect, label, events, event_count, 0);
@@ -138,5 +165,18 @@ int main(void)
     failed |= bench_with(&jim_engine_delay, "defaults", 0, 0, 1);
     failed |= bench_with(&jim_engine_delay, "ping-pong, wow, high feedback", echoing, 4, 1);
     failed |= bench_with(&jim_engine_delay, "time gliding down", bending, 1, 1);
+    /* The reverb: nine lines in bulk, read and written in bursts. */
+    static const jim_event resizing[] = { /* every line's length gliding */
+        { .type = JIM_EVENT_PARAM, .param = JIM_REVERB_PARAM_SIZE, .value = 0 },
+    };
+    failed |= bench_with(&jim_engine_reverb, "defaults", 0, 0, 1);
+    failed |= bench_with(&jim_engine_reverb, "size gliding", resizing, 1, 1);
+    /* The LFO: once a period, not per frame. */
+    static const jim_event random_shape[] = {
+        { .type = JIM_EVENT_PARAM, .param = JIM_LFO_PARAM_SHAPE, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_LFO_PARAM_RATE, .value = Q15_MAX },
+    };
+    bench_modulator(&jim_engine_lfo, "sine", 0, 0);
+    bench_modulator(&jim_engine_lfo, "random, 20 Hz", random_shape, 2);
     return failed;
 }

@@ -1,6 +1,7 @@
 # M5: Effects and LFO (the Effects and LFO lane)
 
-**Status:** a plan, 2026-12-02, for the owner and the Platform lane. No code yet.
+**Status:** a plan, 2026-12-02; the owner's answers are in ADR 0009. Built: the delay, the reverb and the LFO
+module (E107); the LFO's routing waits for the host.
 Lane: `engines/delay`, `engines/reverb`, `engines/lfo`, their tests, benches and sessions (m5-stock-parity.md).
 Guide references are pages of `local/datasheets/adi/op-1-manual-v2-2-479248.pdf` ("p54" is its 54th page).
 

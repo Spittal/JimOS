@@ -17,6 +17,8 @@ set(JIM_TESTS
     test_eq:jim_engine_eq,jim_engine_sub,jim_runtime,jim_scenarios,jim_ui
     test_drumsynth:jim_engine_drumsynth,jim_runtime,jim_ui
     test_delay:jim_engine_delay,jim_engine_sub,jim_runtime,jim_scenarios
+    test_reverb:jim_engine_reverb,jim_engine_sub,jim_runtime,jim_scenarios
+    test_lfo:jim_engine_lfo
 )
 
 foreach(spec IN LISTS JIM_TESTS)
