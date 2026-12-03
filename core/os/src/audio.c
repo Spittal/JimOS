@@ -1281,7 +1281,7 @@ static void multitrack(q31 *l, q31 *r, uint32_t n)
     const uint32_t count = tape->module->tracks < track_count ? tape->module->tracks : track_count;
     if (mixer->module && tape->module->process_tracks && count) {
         uint32_t t0 = jim_hal_cycles();
-        tape->module->process_tracks(tape->state, l, r, tracks, count, 0, 0, n);
+        tape->module->process_tracks(tape->state, l, r, tracks, count, l, r, n); /* the live it lets through */
         const uint32_t t1 = jim_hal_cycles();
         cycles_now[JIM_UNIT_TAPE][0] += t1 - t0;
         mixer->module->process_tracks(mixer->state, l, r, tracks, count, l, r, n);

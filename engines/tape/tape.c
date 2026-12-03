@@ -79,6 +79,10 @@ typedef struct tape_state {
     int32_t speed;                /* Q16: white, or shift + white's fixed steps, the last moved */
     int32_t push;                 /* Q16, the blue encoder's push, decaying */
     q15 rec_level, out_level;
+    /* The owner (2026-12-03, the stock's): on its page the live sound is heard at the record level, as it would be
+     * recorded; elsewhere in full. The meter: the live sound after the record level, a decaying peak (16-bit). */
+    uint8_t shown;
+    int32_t meter;
     uint8_t transport, track, reverse, rec_down, stop_down, erase_armed, bounce, warn;
     int8_t wind;                  /* -1 rewind, +1 fast forward, while left or right is held */
     uint8_t loop_on, loop_set;
@@ -809,7 +813,9 @@ static int32_t speed_of(q15 v)
 static void handle_event(void *state, const jim_event *e)
 {
     tape_state *s = state;
-    if (e->type == JIM_EVENT_KEY) {
+    if (e->type == JIM_EVENT_SHOWN) {
+        s->shown = e->value != 0;
+    } else if (e->type == JIM_EVENT_KEY) {
         key(s, e);
     } else if (e->type == JIM_EVENT_TURN) {
         if (e->param == P_SCRUB) {
@@ -945,8 +951,15 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
         s->motion = target > s->motion + step ? s->motion + step : target < s->motion - step ? s->motion - step : target;
     }
     const int32_t gain = (int32_t)(((out_level + 1) >> 3) * (s->motion + 1) >> 15); /* Q12 */
+    const int32_t level = ((int32_t)rec_level + 1) >> 1; /* Q14: what recording multiplies by */
+    int32_t meter = s->meter - (int32_t)(((uint32_t)s->meter * frames) >> 12); /* falls about 10 times a second */
+    meter = meter < 0 ? 0 : meter;
     for (uint32_t i = 0; i < frames; i++) {
         const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
+        { /* the meter: the live sound as it would be recorded */
+            const int32_t x = (int32_t)sat16(((l >> 1) + (r >> 1)) >> 16) * level >> 14, ax = x < 0 ? -x : x;
+            meter = ax > meter ? ax : meter;
+        }
         /* what is heard of the tape: every track, interpolated, at the voice if a trick has it, else the head */
         const int voiced = s->trick != TRICK_NONE;
         const uint32_t hp = voiced ? s->vpos : s->pos, hf = voiced ? s->vfrac : s->frac;
@@ -962,14 +975,20 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
                 tracks[t][i] = (q31)((uint32_t)(v * gain) << 4); /* |v * gain| <= 2^27: fits Q31 shifted by 4 */
             }
         }
+        /* the live sound let through: on its page at the record level (the preview), else in full */
+        const int32_t ll = s->shown ? (l >> 16) * level >> 14 : l >> 16, lr = s->shown ? (r >> 16) * level >> 14 : r >> 16;
         if (tracks) {
             for (uint32_t t = TRACKS; t < count; t++) { /* tracks it hasn't got are silent */
                 tracks[t][i] = 0;
             }
+            if (out_left) { /* a mixer adds the tracks to what this lets through */
+                out_left[i] = s->shown ? (q31)sat16(ll) << 16 : l;
+                out_right[i] = s->shown ? (q31)sat16(lr) << 16 : r;
+            }
         } else {
             const int32_t tape = (sum * gain) >> 12; /* x the output level and the motion; at their tops, unity */
-            out_left[i] = (q31)sat16((l >> 16) + tape) << 16;
-            out_right[i] = (q31)sat16((r >> 16) + tape) << 16;
+            out_left[i] = (q31)sat16(ll + tape) << 16;
+            out_right[i] = (q31)sat16(lr + tape) << 16;
         }
         /* the voice moves on */
         if (voiced) {
@@ -1016,6 +1035,7 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
             s->transport = STOPPED; /* the tape's end */
         }
     }
+    s->meter = meter;
     if (!rec) {
         rec_commit(s);
     }
@@ -1036,9 +1056,7 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
 static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_right, q31 *const *tracks,
                                uint32_t count, q31 *out_left, q31 *out_right, uint32_t frames)
 {
-    (void)out_left;
-    (void)out_right;
-    run_tape(state, in_left, in_right, 0, 0, tracks, count, frames);
+    run_tape(state, in_left, in_right, out_left, out_right, tracks, count, frames);
 }
 
 /* ---- the screen ---- */
@@ -1113,6 +1131,22 @@ static COLD void reel(const jim_canvas *c, int cx, int cy, int pack, unsigned an
 static COLD int x_of(uint32_t p, uint32_t head, int mid, int32_t per_px)
 {
     return mid + ((int32_t)p - (int32_t)head) / per_px;
+}
+
+/* The meter's width for a peak (16-bit): -48 dB to 0 dB across `w`, 6 dB an octave of the peak (its top bit), linear
+ * within it. */
+static COLD int meter_width(int32_t peak, int w)
+{
+    if (peak <= 0) {
+        return 0;
+    }
+    int b = 0;
+    while (b < 15 && (peak >> (b + 1))) {
+        b++;
+    }
+    const int sixteenths = b * 16 + (int)(((peak - (1 << b)) * 16) >> b); /* 0 .. 255 */
+    const int from = 7 * 16, to = 15 * 16 + 16;                            /* -48 dB .. 0 dB */
+    return sixteenths <= from ? 0 : (sixteenths - from) * w / (to - from);
 }
 
 static COLD void draw(const void *state, const struct jim_canvas *canvas)
@@ -1196,6 +1230,13 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         }
     }
     jim_fill(c, mid, top, mid + 1, lanes_end, recording(s) ? JIM_RED : JIM_UI_TEXT); /* the head */
+    { /* the record meter (the owner): the live sound after the record level, orange as its encoder; white at the top */
+        const int my = lanes_end + 1, mw = x1 - x0, filled = meter_width(s->meter, mw);
+        jim_fill(c, x0, my, x1, my + 2, JIM_UI_LINE);
+        jim_fill(c, x0, my, x0 + filled, my + 2, s->meter >= 32000 ? JIM_UI_TEXT : jim_ui_encoder_colour(JIM_ENCODER_4));
+        jim_decimal(n, meter_width(s->meter, 100));
+        jim_ui_note("tape.meter", n, x0, my, mw, 2); /* 0..100 of the -48..0 dB scale */
+    }
 
     /* the reels, small, under the lanes; between them the readout */
     const int ry = lanes_end + 6 + REEL_R;
@@ -1303,7 +1344,7 @@ static JIM_COLD int animating(const void *state)
 {
     const tape_state *s = state;
     return s->transport == PLAYING || s->transport == RECORDING || s->push != 0 || s->wind != 0 ||
-           s->trick != TRICK_NONE;
+           s->trick != TRICK_NONE || s->meter != 0; /* the meter moving */
 }
 
 static const jim_key_help key_help[] = {

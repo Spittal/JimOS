@@ -100,6 +100,8 @@ typedef enum jim_event_type {
                           * init, each again when turned */
     JIM_EVENT_BEND = 8,  /* ABI 6: pitch bend, `value` signed Q15: -1..+1 of the bend range */
     JIM_EVENT_STOP = 9,  /* ABI 6: all notes off, now (a note effect off, swapped or removed) */
+    JIM_EVENT_SHOWN = 10, /* ABI 6 amendment (2026-12-03): the module's page came on screen (`value` 1) or went (0); a
+                           * module that doesn't care ignores it, as it must every event type it doesn't know */
 } jim_event_type;
 /* ABI 6: NOTE_ON and NOTE_OFF carry shift in `param` bit 0 (endless stores a note with shift + a key). */
 #define JIM_NOTE_SHIFT 0x1u
@@ -247,8 +249,9 @@ typedef struct jim_module {
     /* JIM_MODULE_MODULATOR: advance `frames`, return the offset (-Q15_MAX..Q15_MAX, depth applied). Its params 2 and
      * 3 belong to the host: the target (slot, parameter), drawn and kept by it. */
     q15 (*modulate)(void *state, uint32_t frames);
-    /* A multitrack writes `tracks` (count mono tracks; its process() sums them, for a host without a mixer); a mixer
-     * reads them and the live sum `in_*` and writes `out_*`. */
+    /* A multitrack writes `tracks` (count mono tracks; its process() sums them, for a host without a mixer), and if
+     * `out_*` isn't null the live sound it lets through (in place over `in_*`: its preview level, 2026-12-03); a mixer
+     * reads the tracks and the live sum `in_*` and writes `out_*`. */
     void (*process_tracks)(void *state, const q31 *in_left, const q31 *in_right, q31 *const *tracks, uint32_t count,
                            q31 *out_left, q31 *out_right, uint32_t frames);
     /* The controls of the page shown now (a sampler's sampling page); null: the descriptor's. Main loop. */

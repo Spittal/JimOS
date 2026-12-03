@@ -77,6 +77,9 @@ static struct {
     const void *voice_sent[2];         /* the source state the bank was last sent to */
     int bend;                          /* shift + left or right held: -1, +1; 0 none */
     uint32_t octave_until;             /* ms: the octave shown big in the middle until then (the stock's) */
+    const jim_module *shown_module;    /* the module whose page is on screen (JIM_EVENT_SHOWN), its unit and place */
+    jim_unit shown_unit;
+    unsigned shown_place;
     unsigned mod_row;                  /* the modulators list's highlighted row (the add list's, while adding) */
     int mod_adding;                    /* the list shows the modulators to add */
     unsigned mod_shown[JIM_UNITS];     /* the modulator T4 shows: 0..JIM_MODS_MAX-1 */
@@ -1705,6 +1708,24 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
+    { /* JIM_EVENT_SHOWN: a module's page came or went (the tape previews its record level while shown) */
+        const jim_module *m = os.asleep || os.standby || os.settings || os.finder ? 0 : mode_module(os.mode);
+        const jim_unit u = mode_unit(os.mode);
+        const unsigned p = mode_place(os.mode);
+        if (m != os.shown_module || (m && (u != os.shown_unit || p != os.shown_place))) {
+            if (os.shown_module && jim_os_slot_module(os.shown_unit, os.shown_place) == os.shown_module) {
+                const jim_event gone = { 0, JIM_EVENT_SHOWN, 0, 0, 0, 0 };
+                jim_audio_send_to(os.shown_unit, os.shown_place, &gone);
+            }
+            if (m) {
+                const jim_event came = { 0, JIM_EVENT_SHOWN, 0, 0, 0, 1 };
+                jim_audio_send_to(u, p, &came);
+            }
+            os.shown_module = m;
+            os.shown_unit = u;
+            os.shown_place = p;
+        }
+    }
     jim_audio_album();
     for (int i = 0; i < 2; i++) { /* ADR 0009: a new source playing the shared voice gets the channel's bank */
         const jim_unit u = i ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;

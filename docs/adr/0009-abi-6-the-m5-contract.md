@@ -219,3 +219,14 @@ All of the host's half above is in `core/os` (audio.c, os.c) and both platforms;
   sound with the Presets format is next.
 - **Cost** (Blackfin simulator, bench_os_audio): the core's own per-frame overhead with one channel heard rose
   from 9.9 to 15.0 cycles a frame (0.06% of the budget): the clock, the modulator pass, the tail checks.
+
+### Amendment (2026-12-03): JIM_EVENT_SHOWN, and the multitrack's live sound
+
+For the owner's record preview (the stock's: on the tape's page you hear what will be recorded), two additions that
+leave every ABI 6 module working unchanged:
+- **`JIM_EVENT_SHOWN` (10):** the host tells a module when its page comes on screen (`value` 1) and goes (0).
+  Modules already ignore event types they don't know; ABI 6 stays.
+- **`process_tracks`' `out_*` for a multitrack:** the host passes the live buffers (in place) and a multitrack writes
+  the live sound it lets through there; a multitrack that ignores them leaves the live sound as it was.
+The tape uses both: on its page it lets the live sound through at its record level, and its meter (the live sound
+after that level) is drawn under the lanes.
