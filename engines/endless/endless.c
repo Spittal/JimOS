@@ -482,6 +482,14 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 
     const uint32_t focus = s->playing ? s->played : s->count ? s->count - 1u : 0u;
     const uint32_t first = focus / 32u * 32u, cell = (uint32_t)w / 32u;
+    int lo = 127, hi = 0; /* the page's notes span the strip's height (an octave at least) */
+    for (uint32_t i = first; i < first + 32u && i < s->count; i++) {
+        if (s->note[i] < JIM_ENDLESS_TIE) {
+            lo = s->note[i] < lo ? s->note[i] : lo;
+            hi = s->note[i] > hi ? s->note[i] : hi;
+        }
+    }
+    const int span = hi - lo < 12 ? 12 : hi - lo;
     for (uint32_t i = 0; i < 32u; i++) {
         const uint32_t step = first + i;
         const int cx = x0 + (int)(i * cell);
@@ -499,7 +507,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         if (v == JIM_ENDLESS_REST || v == JIM_ENDLESS_TIE) {
             continue;
         }
-        const int y = top + strip_h - 4 - (int)(v % 36u);
+        const int y = top + strip_h - 6 - ((int)v - lo) * (strip_h - 10) / span;
         jim_fill(c, joined ? cx - 1 : cx + 1, y, cx + (int)cell - 1, y + 3, colour);
     }
     jim_decimal(text, s->count);

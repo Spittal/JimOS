@@ -406,8 +406,14 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 
     /* the sequence: a bar per note at its pitch, the one sounding yellow */
     const int cell = w / (int)SEQ_MAX * 2;
+    int lo = 127, hi = 0; /* the notes span the strip's height (an octave at least) */
     for (uint8_t i = 0; i < s->seq_len && i < SEQ_MAX / 2u; i++) {
-        const int cx = x0 + i * cell, y = top + 40 - 4 - (int)(s->seq[i] % 36u);
+        lo = s->seq[i] < lo ? s->seq[i] : lo;
+        hi = s->seq[i] > hi ? s->seq[i] : hi;
+    }
+    const int span = hi - lo < 12 ? 12 : hi - lo;
+    for (uint8_t i = 0; i < s->seq_len && i < SEQ_MAX / 2u; i++) {
+        const int cx = x0 + i * cell, y = top + 40 - 6 - ((int)s->seq[i] - lo) * 30 / span;
         const uint8_t played = s->pos ? (uint8_t)(s->pos - 1u) : (uint8_t)(s->seq_len - 1u);
         jim_fill(c, cx + 1, y, cx + cell - 1, y + 3,
                  s->sounding != NO_NOTE && i == played ? JIM_UI_ACCENT : JIM_UI_TEXT);
@@ -424,8 +430,9 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         jim_text(c, x0 + i * col, y, i == 2 ? 1 : 2, top_row[i], jim_ui_encoder_colour((jim_encoder)i));
         jim_ui_note(names[i], i == 3 ? hold_names[s->hold] : top_row[i], x0 + i * col, y, col, 2 * JIM_GLYPH_H);
     }
-    char length[8], swing[8];
+    char length[12], swing[8];
     jim_decimal(length, s->length);
+    jim_str_append(length, sizeof length, " ticks");
     jim_decimal(swing, s->swing_pct);
     jim_str_append(swing, sizeof swing, "%");
     const char *const shift_row[4] = { length, type_names[s->type], dash_names[s->dash], swing };
