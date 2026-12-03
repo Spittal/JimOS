@@ -21,6 +21,11 @@
 #include "yaffs_read.h"
 
 #define JIM_YAFFS_RESERVE 32u
+/* Every page JimOS writes carries "JIM" in spare bytes 1-3 (TE's code leaves them 0xFF and ignores them, E124), so
+ * the driver can tell a block JimOS wrote from TE's by reading it (nand_write.c). */
+#define JIM_YAFFS_MARK_1 'J'
+#define JIM_YAFFS_MARK_2 'I'
+#define JIM_YAFFS_MARK_3 'M'
 
 typedef struct {
     int (*erase)(void *ctx, uint32_t block);                       /* 0, or -1 (failed) */

@@ -102,6 +102,9 @@ JIM_COLD static void make_spare(jim_yaffs_writer *w, uint32_t obj, uint32_t chun
     for (uint32_t i = 0; i < SPARE; i++) {
         s[i] = 0xFFu;
     }
+    s[1] = JIM_YAFFS_MARK_1; /* JimOS's mark (E124): byte 0, the bad-block mark, stays 0xFF */
+    s[2] = JIM_YAFFS_MARK_2;
+    s[3] = JIM_YAFFS_MARK_3;
     put32(s + 4, w->sequence);
     put32(s + 8, obj);
     put32(s + 12, chunk);

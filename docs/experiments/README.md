@@ -6245,3 +6245,43 @@ Then on the unit, comparing all spare bytes of blocks 132-4095 at each step:
    - **Changed: TE's new checkpoint erased, block 790 reused.** Nothing else.
 
 `/jimos/` stays (empty). TE-BOOT's own `/OP1_vdk.ldr` read FNV-1a 7C641485 (SOUND15) at every mount.
+
+## E124: JimOS's mark on its pages; TE-BOOT's installer and malformed pages (2026-12-03, platform lane; M7 storage stage 6)
+
+To collect its own garbage, JimOS must be able to erase its dead blocks, and the driver must tell them from TE's by
+reading the chip alone.
+
+**The mark.** Every page JimOS's writer produces carries "JIM" in spare bytes 1-3 (byte 0, the bad-block mark,
+stays 0xFF; TE's code writes 0xFF there). `scripts/emu-yaffs-write.sh` with marked pages passes as before:
+- TE-BOOT opened the marked `/samsung.dat` and honoured its removal;
+- TE's garbage collection erased a marked dead block;
+- its installer worked over marked blocks;
+- every one of 20 power cuts was fine.
+
+348 marked pages. In the image after TE's installer (test C, 367 KB written by TE) no block mixed TE's pages with
+JimOS's: TE never appends to a block JimOS started.
+
+**The driver** (`nand_write.c`):
+- programming in the stock area requires the mark;
+- a used block may be erased only if every written page in it carries the mark (a block JimOS wrote whole);
+- the suite's YMIXED: a block with one marked and one unmarked page is refused.
+
+**TE-BOOT's installer hangs over a malformed page.** The suite's first hand-made mixed block (crude spares) made
+TE-BOOT's installer never return, twice, within 30 s. With that block erased, it returned 1. One page at a time on
+fresh copies of that NAND:
+- **Hangs:** tags for object 0 chunk 0, with a wrong (all-zero) tags ECC and data (0x55) its all-zero Hamming ECC
+  doesn't match. The same with or without JimOS's mark; on one page or two.
+- **Passes:** each fault alone (a well-formed object-0 page; a wrong tags ECC with data matching its ECC; a
+  well-formed tags ECC with data not matching), a well-formed page of another object, and E118's 40 random blocks.
+
+So the installer, the recovery path, can be stopped by one bad page. A power cut can't make such a page from
+JimOS's writes: programming only clears bits, and JimOS never writes object 0 or chunk 0. A bug could, so the driver
+now programs only well-formed pages:
+- object id from 0x10, chunk id not 0;
+- the tags' ECC (spare 20-31) and the data's Hamming ECC (spare 32-63), recomputed by the driver itself.
+
+The suite's YREFUSE now also tries a wrong tags ECC, a wrong data ECC and object 0: all refused. The fixture is
+well-formed; all nine checks OK, and the installer returned 1 over the result, blocks 0-3 unchanged.
+
+The two blocks the unit's first write left (E123: 766, `/jimos`'s header; 790, the removal) carry no mark: JimOS will
+never erase them; TE's garbage collection may.

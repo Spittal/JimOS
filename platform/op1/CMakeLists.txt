@@ -75,7 +75,8 @@ jim_op1_image(jimos-emu-nandread SOURCES src/nand_emu.c src/nand_read.c)
 
 # jimos-emu-nandwrite (M6 stage 2, E113): the NAND write path in op1emu only (scripts/emu-nand-write.sh). Never run on
 # a unit, never installed: the first write on a unit waits for the owner (docs/plans/m6-storage.md).
-jim_op1_image(jimos-emu-nandwrite SOURCES src/nand_emu_write.c src/nand_read.c src/nand_write.c src/bch.c)
+jim_op1_image(jimos-emu-nandwrite SOURCES src/nand_emu_write.c src/nand_read.c src/nand_write.c src/bch.c src/yaffs_read.c
+              src/yaffs_write.c LIBS jim_engine_api)
 
 # jimos-os-nandfirst (M6 stage 5, E115): the first write on a unit's NAND, block 80 only, with the owner (SAFETY.md S3).
 # Run from RAM. Never installed.

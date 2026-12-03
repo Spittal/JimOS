@@ -13,9 +13,13 @@
  * script makes block 3000 a checkpoint's):
  *   YREFUSE refused: erasing block 132 (data); programming 132's erased page 20 (another sequence), a free block's
  *           page 5 before its page 0, a spare with a mark byte or a checkpoint's sequence; erasing block 79;
+ *           and a spare without JimOS's mark ("JIM" in bytes 1-3);
  *   YWRITE  free block 4000: page 0 then page 1 with one sequence number program and read back; page 1 again
- *           (not erased), page 2 with another sequence, and erasing 4000 (no longer free) are refused;
- *   YCKPT   the checkpoint's block 3000 erases and reads back erased.
+ *           (not erased) and page 2 with another sequence are refused; then 4000, JimOS's whole, erases;
+ *   YCKPT   the checkpoint's block 3000 erases and reads back erased;
+ *   YMIXED  block 3100 (the script: page 0 JimOS's, page 1 not) is refused an erase.
+ * The YAFFS2 pages are well-formed (tags ECC, data Hamming ECC: yaffs_page()); YREFUSE also tries a wrong tags ECC, a
+ * wrong data ECC and object 0 (E124: refused).
  * The script then compares the NAND before and after: outside blocks 80-131, only blocks that were free or the
  * checkpoint's may differ.
  */
@@ -26,6 +30,7 @@
 #include "jim/platform/op1_usb.h"
 #include "nand_read.h"
 #include "nand_write.h"
+#include "yaffs_write.h"
 #include "screen_text.h"
 
 static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".sdram"), aligned(32)));
@@ -51,6 +56,28 @@ static void pattern(uint32_t page)
     }
     for (uint32_t k = 0; k < 4u; k++) { /* the four chunks' parity at spare 8 + 8k (bytes 0 and 63 stay 0xFF) */
         jim_bch_encode(&data[k * JIM_BCH_DATA], &spare[8u + 8u * k]);
+    }
+}
+
+/* `data` and `spare` as a page of TE's YAFFS2 (E119, E121), with JimOS's mark: tags, their ECC, the data's ECC. */
+static void yaffs_page(uint32_t sequence, uint32_t object, uint32_t chunk)
+{
+    for (uint32_t i = 0; i < JIM_NAND_SPARE; i++) {
+        spare[i] = 0xFF;
+    }
+    spare[1] = 'J', spare[2] = 'I', spare[3] = 'M';
+    const uint32_t v[4] = { sequence, object, chunk, JIM_NAND_PAGE };
+    for (unsigned k = 0; k < 4u; k++) {
+        for (unsigned b = 0; b < 4u; b++) {
+            spare[4u + 4u * k + b] = (uint8_t)(v[k] >> (8u * b));
+        }
+    }
+    jim_yaffs_tags_ecc(spare + 4, spare + 20);
+    for (uint32_t k = 0; k < 8u; k++) {
+        uint16_t e0, e1;
+        jim_yaffs_hamming(data + 256u * k, &e0, &e1);
+        spare[32u + 4u * k] = (uint8_t)e0, spare[33u + 4u * k] = (uint8_t)(e0 >> 8);
+        spare[34u + 4u * k] = (uint8_t)e1, spare[35u + 4u * k] = (uint8_t)(e1 >> 8);
     }
 }
 
@@ -103,10 +130,10 @@ int main(void)
                  jim_nand_program(5, 0, data, spare) < 0;
     spare[0] = 0x00;
     refuse &= jim_nand_program(80, 0, data, spare) < 0;
-    line(&c, 4, "REFUSE", refuse);
+    line(&c, 2, "REFUSE", refuse);
 
     const int erase = jim_nand_erase(80) == 0 && erased(80);
-    line(&c, 22, "ERASE", erase);
+    line(&c, 18, "ERASE", erase);
 
     int program = 1;
     for (uint32_t p = 0; p < JIM_NAND_PAGES && program; p++) {
@@ -116,40 +143,52 @@ int main(void)
     for (uint32_t p = 0; p < JIM_NAND_PAGES && program; p++) {
         program = written(80, p);
     }
-    line(&c, 40, "PROGRAM", program);
+    line(&c, 34, "PROGRAM", program);
 
     const int again = jim_nand_erase(80) == 0 && erased(80);
-    line(&c, 58, "AGAIN", again);
+    line(&c, 50, "AGAIN", again);
 
     pattern(63);
     const int last = jim_nand_erase(131) == 0 && jim_nand_program(131, 63, data, spare) == 0 && written(131, 63);
-    line(&c, 76, "LAST", last);
+    line(&c, 66, "LAST", last);
 
     /* the stock storage area */
     pattern(0);
-    spare[4] = 0x34, spare[5] = 0x12, spare[6] = 0x00, spare[7] = 0x00; /* sequence 0x1234 */
+    yaffs_page(0x1234, 0x500, 1);
     int yrefuse = jim_nand_erase(132) < 0 && jim_nand_program(132, 20, data, spare) < 0 &&
                   jim_nand_program(4001, 5, data, spare) < 0 && jim_nand_erase(79) < 0;
-    spare[1] = 0x00;
-    yrefuse &= jim_nand_program(4001, 0, data, spare) < 0; /* a mark byte */
-    spare[1] = 0xFF;
-    spare[4] = 0x21, spare[5] = 0;
+    spare[0] = 0x00;
+    yrefuse &= jim_nand_program(4001, 0, data, spare) < 0; /* the bad-block mark byte */
+    spare[0] = 0xFF, spare[2] = 0xFF;
+    yrefuse &= jim_nand_program(4001, 0, data, spare) < 0; /* without JimOS's mark */
+    yaffs_page(0x21, 0x500, 1);
     yrefuse &= jim_nand_program(4001, 0, data, spare) < 0; /* a checkpoint's sequence */
-    line(&c, 94, "YREFUSE", yrefuse);
+    yaffs_page(0x1234, 0x500, 1);
+    spare[24] ^= 1u;
+    yrefuse &= jim_nand_program(4001, 0, data, spare) < 0; /* a wrong tags ECC */
+    yaffs_page(0x1234, 0x500, 1);
+    spare[40] ^= 1u;
+    yrefuse &= jim_nand_program(4001, 0, data, spare) < 0; /* a wrong data ECC */
+    yaffs_page(0x1234, 0, 0);
+    yrefuse &= jim_nand_program(4001, 0, data, spare) < 0; /* object 0, chunk 0 */
+    line(&c, 82, "YREFUSE", yrefuse);
 
-    spare[4] = 0x34, spare[5] = 0x12;
-    int ywrite = jim_nand_program(4000, 0, data, spare) == 0 && jim_nand_program(4000, 1, data, spare) == 0;
+    yaffs_page(0x1234, 0x500, 1);
+    int ywrite = jim_nand_program(4000, 0, data, spare) == 0;
+    yaffs_page(0x1234, 0x500, 2);
+    ywrite &= jim_nand_program(4000, 1, data, spare) == 0;
     ywrite &= jim_nand_read(4000, 1, 0, back, JIM_NAND_PAGE + JIM_NAND_SPARE) == 0;
     for (uint32_t i = 0; i < JIM_NAND_PAGE && ywrite; i++) {
         ywrite = back[i] == data[i];
     }
     ywrite &= jim_nand_program(4000, 1, data, spare) < 0; /* not erased */
-    spare[4] = 0x35;
-    ywrite &= jim_nand_program(4000, 2, data, spare) < 0 && jim_nand_erase(4000) < 0;
-    line(&c, 112, "YWRITE", ywrite);
+    yaffs_page(0x1235, 0x500, 3);
+    ywrite &= jim_nand_program(4000, 2, data, spare) < 0 && jim_nand_erase(4000) == 0 && erased(4000);
+    line(&c, 98, "YWRITE", ywrite);
 
     const int yckpt = jim_nand_erase(3000) == 0 && erased(3000);
-    line(&c, 130, "YCKPT", yckpt);
+    line(&c, 114, "YCKPT", yckpt);
+    line(&c, 130, "YMIXED", jim_nand_erase(3100) < 0);
 
     jim_op1_display_show(frame, c.screen);
     jim_op1_usb_start();

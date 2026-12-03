@@ -29,6 +29,19 @@ PAGE, SPARE, PAGES, BLOCKS = 2048, 64, 64, 4096
 with open(sys.argv[1], "r+b") as f:
     f.seek(3000 * PAGES * PAGE); f.write(bytes(range(256)) * 8)
     f.seek(PAGE * PAGES * BLOCKS + 3000 * PAGES * SPARE); f.write(b"\xff" * 4 + (0x21).to_bytes(4, "little") + b"\0" * 24 + b"\xff" * 32)
+    # block 3100: page 0 JimOS's (marked), page 1 TE's (not), both well-formed (E124): never erasable
+    def ecc_other(t):
+        par = lambda v: bin(v).count("1") & 1
+        x = lp = lpp = 0
+        for i, b in enumerate(t):
+            x ^= b
+            if par(b): lp ^= i; lpp ^= (~i) & 0xffffffff
+        col = sum(par(x & m) << k for k, m in enumerate((0x55, 0xAA, 0x33, 0xCC, 0x0F, 0xF0)))
+        return bytes([col, 0xff, 0xff, 0xff]) + lp.to_bytes(4, "little") + lpp.to_bytes(4, "little")
+    for page, head in ((0, b"\xffJIM"), (1, b"\xff" * 4)):
+        tags = (0x777).to_bytes(4, "little") + (0x500).to_bytes(4, "little") + (page + 1).to_bytes(4, "little") + (2048).to_bytes(4, "little")
+        f.seek(PAGE * PAGES * BLOCKS + (3100 * PAGES + page) * SPARE)
+        f.write(head + tags + ecc_other(tags) + bytes(32))  # data 0xFF: its Hamming ECC is 0
 EOF
 cp "$RUN/nand.img" "$RUN/before.img"
 printf 'wait-frames 1 60000\nwait %s\nscreenshot result.ppm\nquit\n' "${JIM_NAND_WAIT_MS:-3000}" > "$RUN/script.txt"
