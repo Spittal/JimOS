@@ -152,6 +152,75 @@ void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int
     }
 }
 
+/* One column of jim_ui_columns, between x0 and x1; `side` "left" or "right". */
+static void column(const jim_canvas *c, const jim_ui_column *col, int x0, int x1, int y0, int y1, int active,
+                   int arrow, const char *side)
+{
+    char name[JIM_UI_NAME_MAX], n[12];
+    const int fits = (y1 - y0) / ROW_H;
+    const int rows = col->count < 0 ? 0 : col->count;
+    const int selected = rows ? (col->selected < 0 ? 0 : col->selected >= rows ? rows - 1 : col->selected) : -1;
+    int first = selected - fits + 1;
+    first = first < 0 ? 0 : first;
+    jim_str_copy(name, JIM_UI_NAME_MAX, side);
+    jim_str_append(name, JIM_UI_NAME_MAX, ".rows");
+    jim_decimal(n, rows);
+    jim_ui_note(name, n, x0, y0, x1 - x0, y1 - y0);
+    for (int i = first; i < rows && i < first + fits; i++) {
+        const int y = y0 + (i - first) * ROW_H, ty = y + (ROW_H - 2 - JIM_GLYPH_H) / 2;
+        const uint8_t mark = col->marks ? col->marks[i] : 0u;
+        if (i == selected) {
+            jim_fill(c, x0, y, x1, y + ROW_H - 2, JIM_UI_LINE);
+            if (active) {
+                jim_fill(c, x0, y, x0 + 3, y + ROW_H - 2, jim_ui_encoder_colour(JIM_ENCODER_4)); /* orange scrolls */
+            }
+        }
+        const char *text = col->names[i] ? col->names[i] : "";
+        jim_text(c, x0 + 8, ty, 1, text, i == selected && active ? JIM_UI_TEXT : JIM_UI_DIM);
+        int right = x1 - 10;
+        if (arrow && i == selected) {
+            jim_ui_arrow(c, right, ty, 1, active ? jim_ui_encoder_colour(JIM_ENCODER_4) : JIM_UI_DIM);
+            right -= 8;
+        }
+        if (mark & JIM_UI_MARK_CURRENT) {
+            jim_fill(c, right, ty + 2, right + 3, ty + 5, JIM_UI_ACCENT);
+            right -= 7;
+        }
+        if (mark & JIM_UI_MARK_USER) {
+            const int ux = x0 + 8 + jim_text_width(1, text) + 4;
+            jim_frame(c, ux, ty + 1, ux + 4, ty + 5, JIM_UI_DIM);
+        }
+        jim_str_copy(name, JIM_UI_NAME_MAX, side);
+        jim_str_append(name, JIM_UI_NAME_MAX, ".");
+        jim_decimal(n, i);
+        jim_str_append(name, JIM_UI_NAME_MAX, n);
+        jim_ui_note(name, text, x0, y, x1 - x0, ROW_H - 2);
+        if (i == selected) {
+            jim_str_copy(name, JIM_UI_NAME_MAX, side);
+            jim_str_append(name, JIM_UI_NAME_MAX, ".selected");
+            jim_ui_note(name, text, x0, y, x1 - x0, ROW_H - 2);
+            if (!arrow) {
+                jim_ui_note("right.user", mark & JIM_UI_MARK_USER ? "yes" : "no", x0, y, x1 - x0, ROW_H - 2);
+            }
+        }
+        if (!arrow && (mark & JIM_UI_MARK_CURRENT)) {
+            jim_ui_note("right.current", text, x0, y, x1 - x0, ROW_H - 2);
+        }
+    }
+}
+
+void jim_ui_columns(const jim_canvas *c, const jim_ui_column *left, const jim_ui_column *right, int active)
+{
+    const jim_rect a = area_of(c);
+    const int y0 = a.y0 + 6, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
+    const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN;
+    const int split = x0 + (x1 - x0) * 2 / 5; /* the engines narrow, their presets wide */
+    jim_ui_note("columns.active", active ? "right" : "left", x0, y0, x1 - x0, y1 - y0);
+    column(c, left, x0, split - 3, y0, y1, !active, 1, "left");
+    jim_fill(c, split, y0, split + 1, y1, JIM_UI_LINE);
+    column(c, right, split + 4, x1, y0, y1, active, 0, "right");
+}
+
 void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back,
                 const char *status)
 {
