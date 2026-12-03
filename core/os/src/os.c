@@ -471,7 +471,14 @@ void jim_os_draw(const jim_canvas *c)
         }
     } else {
         jim_str_copy(place, sizeof place, module ? module->name : "");
-        const char *preset = jim_browser_current(unit); /* Presets hook: Platform to take or redo. "sub: bass" */
+        /* Presets hook: Platform to take or redo. "sub: bass", "3 sub: bass" (the sound's number when it isn't 1) */
+        const char *preset = jim_browser_current(unit);
+        const int sound = (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) ? jim_sounds_current(unit) : 0;
+        if (module && sound) {
+            const char number[3] = { (char)('1' + sound), ' ', 0 };
+            jim_str_copy(place, sizeof place, number);
+            jim_str_append(place, sizeof place, module->name);
+        }
         if (module && preset) {
             jim_str_append(place, sizeof place, ": ");
             jim_str_append(place, sizeof place, preset);
@@ -877,7 +884,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.dirty = 1;
         return;
     }
-    if (jim_browser_is_open() && !os.help && jim_browser_input(event)) { /* Presets hook: Platform to take or redo */
+    if (jim_browser_is_open() && !os.help && jim_browser_input(event, os.shift)) { /* Presets hook: Platform to take or redo */
         os.dirty = 1;
         return;
     }
@@ -921,6 +928,21 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_copy(line, sizeof line, name);
     jim_str_append(line, sizeof line, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", line);
+    if (down && key >= JIM_KEY_S1 && key <= JIM_KEY_S8 && (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) &&
+        !os.settings && !os.finder) {
+        /* Presets hook: Platform to take or redo. Sounds 1-8 (ADR 0009: the shell's in synth and drum modes); shift +
+         * a number key: that sound, in the browser (as stock) */
+        const jim_unit unit = mode_unit(os.mode);
+        const int was_open = jim_browser_is_open();
+        jim_sounds_select(unit, key - JIM_KEY_S1);
+        if (os.shift || was_open) {
+            os.view = VIEW_PAGE;
+            os.page[os.mode] = PAGE_SOURCE;
+            jim_browser_open(unit);
+        }
+        os.dirty = 1;
+        return;
+    }
     const jim_module *keyed = os.settings || os.finder || os.help || jim_browser_is_open() ? 0 : mode_module(os.mode);
     /* the mode's own key, pressed again, is the module's MODE key (shift + tape: erase) */
     const jim_module_key mkey = (int)key == (int)JIM_KEY_SYNTH + os.mode ? JIM_MKEY_MODE : module_key(key);

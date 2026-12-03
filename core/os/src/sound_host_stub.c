@@ -36,6 +36,13 @@ JIM_COLD unsigned jim_os_instruments(jim_unit channel, const jim_module *const *
     return c < 0 ? 0u : instrument_count[c];
 }
 
+JIM_COLD const void *jim_os_slot_bulk(jim_unit unit, unsigned place, uint32_t *bytes)
+{
+    (void)unit, (void)place;
+    *bytes = 0; /* the stand-in gives no source bulk */
+    return 0;
+}
+
 JIM_COLD void jim_os_set_values(jim_unit unit, unsigned place, const int16_t values[JIM_PARAM_COUNT])
 {
     const jim_module *m = jim_os_slot_module(unit, place);
@@ -71,8 +78,9 @@ JIM_COLD static void send_all(jim_unit unit, unsigned place, const jim_module *m
 }
 
 JIM_COLD int jim_os_set_source(jim_unit channel, const jim_module *module, const int16_t *values, const void *state,
-                               uint32_t state_bytes, uint16_t version)
+                               uint32_t state_bytes, uint16_t version, const char *sample)
 {
+    (void)sample; /* the stand-in has no bulk to fill */
     const int c = channel_index(channel);
     if (c < 0 || !module || module->state_size > STUB_STATE || module->bulk_size) {
         jim_hal_log(JIM_LOG_ERROR, "sound", "refused: the stand-in can't hold this source");
@@ -92,8 +100,9 @@ JIM_COLD int jim_os_set_source(jim_unit channel, const jim_module *module, const
 }
 
 JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_module *module, const int16_t *values,
-                                  const void *state, uint32_t state_bytes, uint16_t version)
+                                  const void *state, uint32_t state_bytes, uint16_t version, const char *sample)
 {
+    (void)sample;
     if (jim_os_insert(unit, place, module) != 0) {
         return -1;
     }
@@ -106,17 +115,17 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
 }
 #else
 JIM_COLD int jim_os_set_source(jim_unit channel, const jim_module *module, const int16_t *values, const void *state,
-                               uint32_t state_bytes, uint16_t version)
+                               uint32_t state_bytes, uint16_t version, const char *sample)
 {
-    (void)channel, (void)module, (void)values, (void)state, (void)state_bytes, (void)version;
+    (void)channel, (void)module, (void)values, (void)state, (void)state_bytes, (void)version, (void)sample;
     jim_hal_log(JIM_LOG_ERROR, "sound", "refused: changing a source needs the core's support (not built yet)");
     return -1;
 }
 
 JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_module *module, const int16_t *values,
-                                  const void *state, uint32_t state_bytes, uint16_t version)
+                                  const void *state, uint32_t state_bytes, uint16_t version, const char *sample)
 {
-    (void)unit, (void)place, (void)module, (void)values, (void)state, (void)state_bytes, (void)version;
+    (void)unit, (void)place, (void)module, (void)values, (void)state, (void)state_bytes, (void)version, (void)sample;
     return -1;
 }
 #endif

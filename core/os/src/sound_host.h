@@ -17,17 +17,22 @@ int jim_os_instrument_add(jim_unit channel, const jim_module *module);
 unsigned jim_os_instruments(jim_unit channel, const jim_module *const **list);
 
 /* A channel's source changed at run time (need 3): the channel's held notes released; the source taken out of the
- * audio graph and its memory reused (the same module) or replaced from the arenas (another); init; load(state, bytes,
- * version) if state_bytes and the module has load (its refusal is ignored: the values still apply); the values
- * (q15, JIM_SOUND_NO_VALUE or null: the module's initial ones) set and sent; back into the graph. 0, or -1 (and a
- * log line) with the channel unchanged. */
+ * audio graph and its memory reused (the same module) or replaced from the arenas (another); init; its bulk filled from
+ * the sample library if `sample` names one (jim_samples_read_named into bulk, ADR 0009: the host fills bulk before
+ * load; a missing sample: a log line, and on without it); load(state, bytes, version) if state_bytes and the module
+ * has load (its refusal is ignored: the values still apply); the values (q15, JIM_SOUND_NO_VALUE or null: the module's
+ * initial ones) set and sent; back into the graph. 0, or -1 (and a log line) with the channel unchanged. */
 int jim_os_set_source(jim_unit channel, const jim_module *module, const int16_t *values, const void *state,
-                      uint32_t state_bytes, uint16_t version);
+                      uint32_t state_bytes, uint16_t version, const char *sample);
 
 /* An effect added already loaded (need 4): as jim_os_insert, with load and values before it reaches the audio graph.
  * 0 or -1. */
 int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_module *module, const int16_t *values,
-                         const void *state, uint32_t state_bytes, uint16_t version);
+                         const void *state, uint32_t state_bytes, uint16_t version, const char *sample);
+
+/* A place's big memory (config.bulk) and how many bytes it has (need 12): for its module's bulk_used(), so the host
+ * can write its sample to the library when a sound is saved. Null (and 0) if none. Main loop. */
+const void *jim_os_slot_bulk(jim_unit unit, unsigned place, uint32_t *bytes);
 
 /* A place's values set from q15 (need 6): what the screen shows, and a PARAM event for each one sent. Entries that
  * are JIM_SOUND_NO_VALUE (-1), and endless or unnamed parameters, are left alone. */

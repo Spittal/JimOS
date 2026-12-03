@@ -1,9 +1,17 @@
 /*
- * The sound browser (docs/plans/m5-presets.md; the owner, 2026-12-02): two columns, the channel's engines then the
- * highlighted engine's presets, navigated the JimOS way. Orange scrolls the engines; an orange click enters their
+ * Sounds 1-8 and the sound browser (docs/plans/m5-presets.md; the owner, 2026-12-02). Inside core/os; the shell (os.c)
+ * opens the browser, routes input to it while it is open, and draws it.
+ *
+ * Sounds 1-8: each channel (synth, drum) has eight sounds; the number keys pick one. The one in play lives in the
+ * channel; the other seven are kept as sound files in memory (until restart). A sound never picked starts as one of
+ * the channel's presets: sound 1 what the channel held, 2-8 its factory presets in order.
+ *
+ * The browser: two columns, the channel's engines then the highlighted engine's presets (init, the factory presets,
+ * the user's own, "save new preset"), navigated the JimOS way. Orange scrolls the engines; an orange click enters their
  * presets; orange scrolls those, loading each as it goes (play the keys to hear it); an orange click keeps it; a blue
- * click goes back (from the engines: out, keeping what was loaded last, as stock). Inside core/os; the shell (os.c)
- * opens it, routes input to it while it is open, and draws it.
+ * click goes back (from the engines: out, keeping what was loaded last, as stock). On "save new preset" an orange click
+ * saves the sound as it was when the browser opened, named "<engine> NN"; on a user's preset shift + orange click asks
+ * to delete it.
  */
 #ifndef JIM_OS_BROWSER_H
 #define JIM_OS_BROWSER_H
@@ -12,20 +20,27 @@
 #include "jim/input.h"
 #include "jim/os.h"
 
+#define JIM_SOUNDS 8
+
+/* Picks sound `n` (0..7) of a channel: the sound in play kept, the picked one loaded. */
+void jim_sounds_select(jim_unit channel, int n);
+/* The channel's sound in play, 0..7. */
+int jim_sounds_current(jim_unit channel);
+
 /* Opens the browser for a channel (JIM_UNIT_SYNTH or JIM_UNIT_DRUM), on its current preset (in the presets column),
  * or on its engine (in the engines column) when what it holds came from no preset. */
 void jim_browser_open(jim_unit channel);
 void jim_browser_close(void);
 int jim_browser_is_open(void);
-/* An input while it is open: 1 if the browser took it (the orange and blue encoders, turned or clicked; the others
- * turned do nothing). Everything else is the shell's: the keyboard plays, a mode key or T1/T3 leaves (the shell calls
- * jim_browser_close). Closes itself on an orange click on a preset, or a blue click on the engines. */
-int jim_browser_input(const jim_input *event);
-/* The whole page: the two columns, the bottom bar ("synth / sound / sub", the back arrow) and, while help is held,
- * its help. */
+/* An input while it is open, with the shift key's state: 1 if the browser took it (the orange and blue encoders, turned
+ * or clicked; the others turned do nothing; every key while the delete pop-up is up). Everything else is the shell's:
+ * the keyboard plays, a mode key or T1/T3 leaves (the shell calls jim_browser_close). */
+int jim_browser_input(const jim_input *event, int shift);
+/* The whole page: the two columns, the bottom bar ("synth / sound 3 / sub", the back arrow), the delete pop-up and,
+ * while help is held, its help. */
 void jim_browser_draw(const jim_canvas *c, const char *mode, int battery, int charging, int help, int help_scroll);
-/* The preset the channel's sound came from ("bass", "init"), or null: for the breadcrumbs. Forgotten when the channel
- * changes otherwise (a turn of its parameters doesn't: it is still "bass", edited). */
+/* The preset the channel's sound came from ("bass", "init"), or null: for the breadcrumbs. Kept while its parameters
+ * are turned (it is still "bass", edited). */
 const char *jim_browser_current(jim_unit channel);
 
 #endif

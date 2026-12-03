@@ -1,43 +1,97 @@
 /*
- * The sound browser (browser.h; docs/plans/m5-presets.md). Main loop only: JIM_COLD, so on the unit it runs from SDRAM
- * through the instruction cache (E95), and its one big buffer (a sound, about 5 KB) lives in SDRAM.
+ * Sounds 1-8 and the sound browser (browser.h; docs/plans/m5-presets.md). Main loop only: JIM_COLD, so on the unit it
+ * runs from SDRAM through the instruction cache (E95). Its buffers (two sounds, a file, the eight sounds of each
+ * channel: about 45 KB) live in SDRAM too (JIM_OS_SLOW): L1's core state is nearly full.
  *
- * The presets column: "init" (the module's initial values), then its factory presets. The user's own presets and
- * "save new preset" come with the storage service (jim_store_*).
+ * The user's presets are files in the store (jim/store.h): sounds/<synth|drum>/<module id>/<name>.jsnd.
  */
 #include "browser.h"
 
 #include "jim/hal.h"
+#include "jim/store.h"
 #include "jim/ui.h"
 #include "sound.h"
 #include "sound_host.h"
 
-#define ROWS_MAX 40 /* init, factory presets */
+#define USERS_MAX 32 /* user presets listed for an engine */
+#define FACTORY_MAX 16
+#define ROWS_MAX (1 + FACTORY_MAX + USERS_MAX + 1)
+#define ENGINES_MAX 8
+#define EXT ".jsnd"
 
-static jim_sound loading JIM_OS_SLOW; /* written before every use */
+enum { ROW_INIT, ROW_FACTORY, ROW_USER, ROW_SAVE };
 
+/* Where a sound came from: an engine's init (row 0), a factory preset or a user's, by name. */
+typedef struct origin {
+    const jim_module *module; /* null: from no preset */
+    uint8_t user;
+    char name[JIM_NAME_MAX + 1u];
+} origin;
+
+/* SDRAM, not zeroed (JIM_OS_SLOW): each written before it is read; the per-channel ones once `ready` says so. */
+static jim_sound loading JIM_OS_SLOW;  /* a sound being loaded or kept */
+static jim_sound opened JIM_OS_SLOW;   /* the sound as the browser opened: what "save new preset" saves */
+static uint8_t file[JIM_SOUND_MAX] JIM_OS_SLOW;
+static char users[USERS_MAX][JIM_NAME_MAX + 1u] JIM_OS_SLOW;
+static uint8_t slots[2][JIM_SOUNDS][JIM_SOUND_MAX] JIM_OS_SLOW; /* sounds 1-8 not in play, as files */
+static uint16_t slot_bytes[2][JIM_SOUNDS] JIM_OS_SLOW;          /* 0: never picked */
+static origin slot_origin[2][JIM_SOUNDS] JIM_OS_SLOW;
+static origin came_from[2] JIM_OS_SLOW;
+static const char *left_names[ENGINES_MAX] JIM_OS_SLOW;
+static const char *right_names[ROWS_MAX] JIM_OS_SLOW;
+static uint8_t left_marks[ENGINES_MAX] JIM_OS_SLOW, right_marks[ROWS_MAX] JIM_OS_SLOW;
+
+/* L1: small, zeroed at start. */
+static uint8_t ready[2];
+static uint8_t current_slot[2];
 static struct {
-    int open;
+    uint8_t open, column, confirm, replaced;
     jim_unit channel;
-    int column;      /* 0 the engines, 1 the presets */
     unsigned engine; /* the highlighted engine: an index into the channel's instruments */
-    unsigned row;    /* the highlighted preset: 0 init, 1.. the factory presets */
+    unsigned row;    /* the highlighted preset row */
+    const jim_module *opened_module; /* the source when it opened: its column has "save new preset" */
+    const jim_module *users_of;      /* whose user presets `users` holds */
+    unsigned user_count;
 } b;
-
-/* What each channel's sound came from: the module and its row (0 init, 1.. factory), or no module. */
-static struct {
-    const jim_module *module;
-    unsigned row;
-} came_from[2];
 
 JIM_COLD static int index_of(jim_unit channel)
 {
     return channel == JIM_UNIT_DRUM ? 1 : 0;
 }
 
+JIM_COLD static void ensure_ready(jim_unit channel)
+{
+    const int c = index_of(channel);
+    if (ready[c]) {
+        return;
+    }
+    for (int i = 0; i < JIM_SOUNDS; i++) {
+        slot_bytes[c][i] = 0;
+        slot_origin[c][i].module = 0;
+    }
+    came_from[c].module = 0;
+    ready[c] = 1;
+}
+
+JIM_COLD static int clamp(int v, int lo, int hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+JIM_COLD static int same(const char *x, const char *y)
+{
+    while (*x && *x == *y) {
+        x++, y++;
+    }
+    return *x == *y;
+}
+
+/* ---- engines and their rows ---- */
+
 JIM_COLD static unsigned engines(const jim_module *const **list)
 {
-    return jim_os_instruments(b.channel, list);
+    const unsigned n = jim_os_instruments(b.channel, list);
+    return n < ENGINES_MAX ? n : ENGINES_MAX;
 }
 
 JIM_COLD static const jim_module *engine(void)
@@ -47,57 +101,329 @@ JIM_COLD static const jim_module *engine(void)
     return b.engine < n ? list[b.engine] : 0;
 }
 
-JIM_COLD static unsigned preset_rows(const jim_module *m)
+JIM_COLD static unsigned factory_count(const jim_module *m)
 {
-    return m ? 1u + m->preset_count : 0u;
+    return m->preset_count < FACTORY_MAX ? m->preset_count : FACTORY_MAX;
+}
+
+/* sounds/synth/org.jimos.sub */
+JIM_COLD static void dir_of(const jim_module *m, char *out)
+{
+    jim_str_copy(out, (int)JIM_STORE_PATH_MAX, b.channel == JIM_UNIT_DRUM ? "sounds/drum/" : "sounds/synth/");
+    jim_str_append(out, (int)JIM_STORE_PATH_MAX, m->id);
+}
+
+JIM_COLD static void file_of(const char *name, char *out)
+{
+    jim_str_copy(out, (int)JIM_STORE_NAME_MAX + 1, name);
+    jim_str_append(out, (int)JIM_STORE_NAME_MAX + 1, EXT);
+}
+
+/* The engine's user presets, from the store (name order). */
+JIM_COLD static void refresh_users(const jim_module *m)
+{
+    b.users_of = m;
+    b.user_count = 0;
+    if (!m) {
+        return;
+    }
+    char dir[JIM_STORE_PATH_MAX + 1u], name[JIM_STORE_NAME_MAX + 1u];
+    dir_of(m, dir);
+    for (unsigned i = 0; b.user_count < USERS_MAX && jim_store_list(dir, i, name, 0) == 0; i++) {
+        int n = 0;
+        while (name[n]) {
+            n++;
+        }
+        const int base = n - (int)(sizeof EXT - 1u);
+        if (base < 1 || base > (int)JIM_NAME_MAX || !same(name + base, EXT)) {
+            continue;
+        }
+        name[base] = 0;
+        jim_str_copy(users[b.user_count++], (int)JIM_NAME_MAX + 1, name);
+    }
+}
+
+JIM_COLD static unsigned user_count(const jim_module *m)
+{
+    if (b.users_of != m) {
+        refresh_users(m);
+    }
+    return b.user_count;
+}
+
+JIM_COLD static unsigned row_count(const jim_module *m)
+{
+    return m ? 1u + factory_count(m) + user_count(m) + (m == b.opened_module ? 1u : 0u) : 0u;
+}
+
+JIM_COLD static int row_kind(const jim_module *m, unsigned row)
+{
+    const unsigned f = factory_count(m), u = user_count(m);
+    return row == 0 ? ROW_INIT : row <= f ? ROW_FACTORY : row <= f + u ? ROW_USER : ROW_SAVE;
 }
 
 JIM_COLD static const char *row_name(const jim_module *m, unsigned row)
 {
-    return !m ? "" : row == 0 ? "init" : row <= m->preset_count ? m->presets[row - 1u].name : "";
+    if (!m) {
+        return "";
+    }
+    switch (row_kind(m, row)) {
+    case ROW_INIT: return "init";
+    case ROW_FACTORY: return m->presets[row - 1u].name;
+    case ROW_USER: return users[row - 1u - factory_count(m)];
+    default: return "save new preset";
+    }
 }
 
-/* What the channel holds came from this row of this engine. */
 JIM_COLD static int is_current(const jim_module *m, unsigned row)
 {
-    const int c = index_of(b.channel);
-    return came_from[c].module == m && came_from[c].row == row && jim_os_slot_module(b.channel, 0) == m;
+    const origin *o = &came_from[index_of(b.channel)];
+    const int kind = m ? row_kind(m, row) : ROW_SAVE;
+    return kind != ROW_SAVE && o->module == m && jim_os_slot_module(b.channel, 0) == m &&
+           o->user == (kind == ROW_USER) && same(o->name, row_name(m, row));
+}
+
+/* The row the channel's sound came from, in engine m's list, or -1. */
+JIM_COLD static int current_row(const jim_module *m)
+{
+    const unsigned rows = row_count(m);
+    for (unsigned r = 0; r < rows; r++) {
+        if (is_current(m, r)) {
+            return (int)r;
+        }
+    }
+    return -1;
+}
+
+JIM_COLD static void say(const char *what, const char *a, const char *b2)
+{
+    char line[JIM_UI_VALUE_MAX];
+    jim_str_copy(line, sizeof line, what);
+    jim_str_append(line, sizeof line, a);
+    jim_str_append(line, sizeof line, b2 ? " / " : "");
+    jim_str_append(line, sizeof line, b2 ? b2 : "");
+    jim_hal_log(JIM_LOG_INFO, "sound", line);
+}
+
+/* A sound file into `loading`: 0, or -1 (with a log line). */
+JIM_COLD static int read_sound(const char *dir, const char *name)
+{
+    char f[JIM_STORE_NAME_MAX + 1u];
+    file_of(name, f);
+    const int32_t n = jim_store_read(dir, f, 0, file, sizeof file);
+    if (n < 0 || jim_sound_decode(&loading, file, (uint32_t)n) != JIM_SOUND_OK) {
+        jim_hal_log(JIM_LOG_WARN, "sound", "a preset couldn't be read");
+        return -1;
+    }
+    return 0;
 }
 
 /* Loads the highlighted preset into the channel. */
 JIM_COLD static void load(void)
 {
     const jim_module *m = engine();
-    if (!m || b.row >= preset_rows(m)) {
+    if (!m || b.row >= row_count(m)) {
         return;
     }
-    jim_sound_from_preset(&loading, b.channel == JIM_UNIT_DRUM ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH, m,
-                          b.row ? &m->presets[b.row - 1u] : 0);
-    if (jim_sound_apply(b.channel, &loading) != 0) {
+    const int kind = row_kind(m, b.row);
+    const uint8_t channel = b.channel == JIM_UNIT_DRUM ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH;
+    if (kind == ROW_SAVE) {
+        return; /* nothing to hear: the row saves */
+    }
+    if (kind == ROW_USER) {
+        char dir[JIM_STORE_PATH_MAX + 1u];
+        dir_of(m, dir);
+        if (read_sound(dir, row_name(m, b.row)) != 0 || !same(loading.modules[0].id, m->id)) {
+            return;
+        }
+    } else {
+        jim_sound_from_preset(&loading, channel, m, kind == ROW_FACTORY ? &m->presets[b.row - 1u] : 0);
+    }
+    if (jim_sound_apply(b.channel, &loading, 0) != 0) {
         return;
     }
-    const int c = index_of(b.channel);
-    came_from[c].module = m;
-    came_from[c].row = b.row;
-    char line[JIM_UI_VALUE_MAX];
-    jim_str_copy(line, sizeof line, "loaded ");
-    jim_str_append(line, sizeof line, m->name);
-    jim_str_append(line, sizeof line, " / ");
-    jim_str_append(line, sizeof line, row_name(m, b.row));
-    jim_hal_log(JIM_LOG_INFO, "sound", line);
+    origin *o = &came_from[index_of(b.channel)];
+    o->module = m;
+    o->user = kind == ROW_USER;
+    jim_str_copy(o->name, (int)sizeof o->name, row_name(m, b.row));
+    b.replaced = 1;
+    say("loaded ", m->name, o->name);
 }
+
+/* "<engine> NN": the engine's name in the store's characters, cut to fit 12 with the number. */
+JIM_COLD static int free_name(const jim_module *m, const char *dir, char *out)
+{
+    char base[10];
+    int n = 0;
+    for (const char *p = m->name; *p && n < 9; p++) {
+        const char ch = *p >= 'A' && *p <= 'Z' ? (char)(*p - 'A' + 'a') : *p;
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == ' ' || ch == '-' || ch == '_') {
+            base[n++] = ch;
+        }
+    }
+    while (n && base[n - 1] == ' ') {
+        n--;
+    }
+    base[n] = 0;
+    for (int k = 1; k <= 99; k++) {
+        const char number[4] = { ' ', (char)('0' + k / 10), (char)('0' + k % 10), 0 };
+        jim_str_copy(out, (int)JIM_NAME_MAX + 1, n ? base : "sound");
+        jim_str_append(out, (int)JIM_NAME_MAX + 1, number);
+        char f[JIM_STORE_NAME_MAX + 1u];
+        file_of(out, f);
+        if (jim_store_read(dir, f, 0, file, 1) < 0) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
+/* "save new preset": the sound as it was when the browser opened, as a new preset of its engine. */
+JIM_COLD static void save(void)
+{
+    const jim_module *m = b.opened_module;
+    if (!m) {
+        return;
+    }
+    if (!b.replaced) {
+        jim_sound_capture(b.channel, &opened, 1); /* nothing auditioned: its sample (if any) to the library now */
+    }
+    char dir[JIM_STORE_PATH_MAX + 1u], f[JIM_STORE_NAME_MAX + 1u];
+    dir_of(m, dir);
+    if (free_name(m, dir, opened.name) != 0) {
+        jim_hal_log(JIM_LOG_WARN, "sound", "no free name: delete some presets");
+        return;
+    }
+    const int32_t n = jim_sound_encode(&opened, file, sizeof file);
+    file_of(opened.name, f);
+    if (n < 0 || jim_store_write(dir, f, file, (uint32_t)n) != 0) {
+        jim_hal_log(JIM_LOG_WARN, "sound", "the preset couldn't be saved");
+        return;
+    }
+    if (b.replaced && jim_sound_apply(b.channel, &opened, 1) == 0) {
+        b.replaced = 0; /* the saved sound plays again, as it was */
+    }
+    origin *o = &came_from[index_of(b.channel)];
+    o->module = m;
+    o->user = 1;
+    jim_str_copy(o->name, (int)sizeof o->name, opened.name);
+    refresh_users(m);
+    const int row = current_row(m);
+    b.row = row >= 0 ? (unsigned)row : b.row;
+    say("saved ", opened.name, 0);
+}
+
+JIM_COLD static void delete_highlighted(void)
+{
+    const jim_module *m = engine();
+    if (!m || row_kind(m, b.row) != ROW_USER) {
+        return;
+    }
+    char dir[JIM_STORE_PATH_MAX + 1u], f[JIM_STORE_NAME_MAX + 1u], name[JIM_NAME_MAX + 1u];
+    dir_of(m, dir);
+    jim_str_copy(name, (int)sizeof name, row_name(m, b.row));
+    file_of(name, f);
+    if (jim_store_remove(dir, f) != 0) {
+        jim_hal_log(JIM_LOG_WARN, "sound", "the preset couldn't be deleted");
+        return;
+    }
+    origin *o = &came_from[index_of(b.channel)];
+    if (o->module == m && o->user && same(o->name, name)) {
+        o->module = 0; /* the sound stays as it is, from no preset now */
+    }
+    refresh_users(m);
+    b.row = (unsigned)clamp((int)b.row, 0, (int)row_count(m) - 1);
+    say("deleted ", name, 0);
+}
+
+/* ---- sounds 1-8 ---- */
+
+/* Sound n's starting preset, never picked before: the channel's factory presets in order (sound 2 the first). */
+JIM_COLD static void starting_sound(int n)
+{
+    const jim_module *const *list;
+    const unsigned count = engines(&list);
+    unsigned total = 0;
+    for (unsigned i = 0; i < count; i++) {
+        total += factory_count(list[i]);
+    }
+    if (!count) {
+        loading.count = 0;
+        return;
+    }
+    const uint8_t channel = b.channel == JIM_UNIT_DRUM ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH;
+    origin *o = &came_from[index_of(b.channel)];
+    if (!total) {
+        jim_sound_from_preset(&loading, channel, list[0], 0);
+        o->module = list[0], o->user = 0;
+        jim_str_copy(o->name, (int)sizeof o->name, "init");
+        return;
+    }
+    unsigned k = (unsigned)(n - 1) % total;
+    for (unsigned i = 0; i < count; i++) {
+        if (k < factory_count(list[i])) {
+            jim_sound_from_preset(&loading, channel, list[i], &list[i]->presets[k]);
+            o->module = list[i], o->user = 0;
+            jim_str_copy(o->name, (int)sizeof o->name, list[i]->presets[k].name);
+            return;
+        }
+        k -= factory_count(list[i]);
+    }
+}
+
+JIM_COLD void jim_sounds_select(jim_unit channel, int n)
+{
+    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || n < 0 || n >= JIM_SOUNDS) {
+        return;
+    }
+    ensure_ready(channel);
+    const int c = index_of(channel), was = current_slot[c];
+    if (n == was) {
+        return;
+    }
+    const jim_unit keep = b.channel;
+    b.channel = channel;
+    if (jim_sound_capture(channel, &loading, 0) == 0) { /* the sound in play, kept (its sample by name only) */
+        const int32_t bytes = jim_sound_encode(&loading, slots[c][was], JIM_SOUND_MAX);
+        slot_bytes[c][was] = (uint16_t)(bytes > 0 ? bytes : 0);
+        slot_origin[c][was] = came_from[c];
+    }
+    if (slot_bytes[c][n] && jim_sound_decode(&loading, slots[c][n], slot_bytes[c][n]) == JIM_SOUND_OK) {
+        came_from[c] = slot_origin[c][n];
+    } else {
+        starting_sound(n);
+    }
+    if (loading.count && jim_sound_apply(channel, &loading, 1) == 0) {
+        current_slot[c] = (uint8_t)n;
+        char number[2] = { (char)('1' + n), 0 };
+        say("sound ", number, 0);
+    }
+    b.channel = keep;
+}
+
+JIM_COLD int jim_sounds_current(jim_unit channel)
+{
+    return channel == JIM_UNIT_DRUM || channel == JIM_UNIT_SYNTH ? current_slot[index_of(channel)] : 0;
+}
+
+/* ---- the browser ---- */
 
 JIM_COLD void jim_browser_open(jim_unit channel)
 {
     if (channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) {
         return;
     }
+    ensure_ready(channel);
     b.open = 1;
     b.channel = channel;
     b.engine = 0;
     b.row = 0;
     b.column = 0;
+    b.confirm = 0;
+    b.replaced = 0;
+    b.users_of = 0;
     const jim_module *source = jim_os_slot_module(channel, 0);
+    b.opened_module = jim_sound_capture(channel, &opened, 0) == 0 ? source : 0;
     const jim_module *const *list;
     const unsigned n = engines(&list);
     for (unsigned i = 0; i < n; i++) {
@@ -105,9 +431,9 @@ JIM_COLD void jim_browser_open(jim_unit channel)
             b.engine = i;
         }
     }
-    const int c = index_of(channel);
-    if (source && came_from[c].module == source) { /* straight to where it came from */
-        b.row = came_from[c].row;
+    const int row = engine() == source ? current_row(source) : -1;
+    if (row >= 0) { /* straight to where it came from */
+        b.row = (unsigned)row;
         b.column = 1;
     }
     jim_hal_log(JIM_LOG_INFO, "sound", "browser");
@@ -125,23 +451,32 @@ JIM_COLD int jim_browser_is_open(void)
 
 JIM_COLD const char *jim_browser_current(jim_unit channel)
 {
-    if (channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) {
+    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || !ready[index_of(channel)]) {
         return 0;
     }
-    const int c = index_of(channel);
-    const jim_module *m = came_from[c].module;
-    return m && jim_os_slot_module(channel, 0) == m ? row_name(m, came_from[c].row) : 0;
+    const origin *o = &came_from[index_of(channel)];
+    return o->module && jim_os_slot_module(channel, 0) == o->module ? o->name : 0;
 }
 
-JIM_COLD static int clamp(int v, int lo, int hi)
-{
-    return v < lo ? lo : v > hi ? hi : v;
-}
-
-JIM_COLD int jim_browser_input(const jim_input *event)
+JIM_COLD int jim_browser_input(const jim_input *event, int shift)
 {
     if (!b.open) {
         return 0;
+    }
+    if (b.confirm) { /* the delete pop-up: every key answers it (orange click deletes), every turn waits */
+        if (event->kind == JIM_INPUT_TURN) {
+            return 1;
+        }
+        if (event->id == JIM_KEY_SHIFT) {
+            return 0; /* the shell keeps track of shift */
+        }
+        if (event->kind == JIM_INPUT_KEY_DOWN) {
+            if (event->id == JIM_KEY_ENC4 && !shift) {
+                delete_highlighted();
+            }
+            b.confirm = 0;
+        }
+        return 1;
     }
     if (event->kind == JIM_INPUT_TURN) {
         if (event->id != JIM_ENCODER_4) {
@@ -152,7 +487,7 @@ JIM_COLD int jim_browser_input(const jim_input *event)
             const unsigned n = engines(&list);
             b.engine = n ? (unsigned)clamp((int)b.engine + event->delta, 0, (int)n - 1) : 0u;
         } else {
-            const unsigned was = b.row, rows = preset_rows(engine());
+            const unsigned was = b.row, rows = row_count(engine());
             b.row = rows ? (unsigned)clamp((int)b.row + event->delta, 0, (int)rows - 1) : 0u;
             if (b.row != was) {
                 load(); /* audition: what is highlighted is what plays */
@@ -166,22 +501,24 @@ JIM_COLD int jim_browser_input(const jim_input *event)
     if (event->kind != JIM_INPUT_KEY_DOWN) {
         return 1;
     }
+    const jim_module *m = engine();
     if (event->id == JIM_KEY_ENC4 && b.column == 0) { /* into the engine's presets */
-        const jim_module *m = engine();
         if (!m) {
             return 1;
         }
         b.column = 1;
-        if (jim_os_slot_module(b.channel, 0) == m && came_from[index_of(b.channel)].module == m) {
-            b.row = came_from[index_of(b.channel)].row;
-        } else {
-            b.row = 0;
-            if (jim_os_slot_module(b.channel, 0) != m) {
-                load(); /* another engine: its init plays, so the keys sound like the column shows */
-            }
+        refresh_users(m); /* the store may have changed since */
+        const int row = current_row(m);
+        b.row = row >= 0 ? (unsigned)row : 0u;
+        if (row < 0 && jim_os_slot_module(b.channel, 0) != m) {
+            load(); /* another engine: its init plays, so the keys sound like the column shows */
         }
+    } else if (event->id == JIM_KEY_ENC4 && shift) { /* a user's preset: delete it, after asking */
+        b.confirm = m && row_kind(m, b.row) == ROW_USER;
+    } else if (event->id == JIM_KEY_ENC4 && m && row_kind(m, b.row) == ROW_SAVE) {
+        save();
     } else if (event->id == JIM_KEY_ENC4) { /* keep it */
-        if (!is_current(engine(), b.row)) {
+        if (!is_current(m, b.row)) {
             load();
         }
         b.open = 0;
@@ -193,9 +530,9 @@ JIM_COLD int jim_browser_input(const jim_input *event)
     return 1;
 }
 
-JIM_COLD static jim_ui_hint enc(jim_encoder e, int press, const char *text)
+JIM_COLD static jim_ui_hint enc(jim_encoder e, int press, const char *text, const char *shifted)
 {
-    return (jim_ui_hint){ 0, (int8_t)e, (uint8_t)press, JIM_UI_KEY_NONE, text, 0 };
+    return (jim_ui_hint){ 0, (int8_t)e, (uint8_t)press, JIM_UI_KEY_NONE, text, shifted };
 }
 
 JIM_COLD static jim_ui_hint note(const char *text)
@@ -208,51 +545,71 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
 {
     const jim_module *const *list;
     const unsigned n = engines(&list);
-    static const char *left_names[8] JIM_OS_SLOW; /* each filled before it is drawn */
-    static const char *right_names[ROWS_MAX] JIM_OS_SLOW;
-    static uint8_t left_marks[8] JIM_OS_SLOW, right_marks[ROWS_MAX] JIM_OS_SLOW;
     const jim_module *source = jim_os_slot_module(b.channel, 0);
-    for (unsigned i = 0; i < n && i < 8u; i++) {
+    for (unsigned i = 0; i < n; i++) {
         left_names[i] = list[i]->name;
         left_marks[i] = list[i] == source ? JIM_UI_MARK_CURRENT : 0u;
     }
     const jim_module *m = engine();
-    const unsigned rows = preset_rows(m) < ROWS_MAX ? preset_rows(m) : ROWS_MAX;
+    const unsigned rows = row_count(m);
     for (unsigned r = 0; r < rows; r++) {
         right_names[r] = row_name(m, r);
-        right_marks[r] = is_current(m, r) ? JIM_UI_MARK_CURRENT : 0u;
+        right_marks[r] = (uint8_t)((is_current(m, r) ? JIM_UI_MARK_CURRENT : 0u) |
+                                   (row_kind(m, r) == ROW_USER ? JIM_UI_MARK_USER : 0u));
     }
-    const jim_ui_column left = { left_names, left_marks, (int)(n < 8u ? n : 8u), (int)b.engine };
+    const jim_ui_column left = { left_names, left_marks, (int)n, (int)b.engine };
     const jim_ui_column right = { right_names, right_marks, (int)rows, (int)b.row };
     jim_ui_columns(c, &left, &right, b.column);
     char place[JIM_UI_VALUE_MAX];
-    jim_str_copy(place, sizeof place, "sound");
+    const char number[2] = { (char)('1' + current_slot[index_of(b.channel)]), 0 };
+    jim_str_copy(place, sizeof place, "sound ");
+    jim_str_append(place, sizeof place, number);
     if (m) {
         jim_str_append(place, sizeof place, " / ");
         jim_str_append(place, sizeof place, m->name);
     }
     jim_ui_bar(c, mode, place, battery, charging, 1, 0); /* a blue click goes back */
+    static char title[JIM_UI_VALUE_MAX];
+    jim_ui_hint hints[6];
+    int count = 0;
+    if (b.confirm) { /* as the effects list's (E100): a pop-up */
+        jim_str_copy(title, sizeof title, "delete ");
+        jim_str_append(title, sizeof title, row_name(m, b.row));
+        jim_str_append(title, sizeof title, "?");
+        hints[count++] = enc(JIM_ENCODER_1, 1, "keep it", 0);
+        hints[count++] = enc(JIM_ENCODER_4, 1, "delete it", 0);
+        hints[count++] = note("any other key: keep it");
+        jim_ui_hints(c, title, hints, count, 0);
+        jim_ui_note("confirm", title, 0, 0, 0, 0);
+        return;
+    }
     if (!help) {
         return;
     }
     /* Help, left to right (ui-kit.md): blue's click, then orange's turn and click; titled with where the cursor is. */
-    static char title[JIM_UI_VALUE_MAX];
-    jim_ui_hint hints[5];
-    int count = 0;
     if (b.column == 0) {
         jim_str_copy(title, sizeof title, "sound / ");
         jim_str_append(title, sizeof title, m ? m->name : "");
-        hints[count++] = enc(JIM_ENCODER_1, 1, "back");
-        hints[count++] = enc(JIM_ENCODER_4, 0, "scroll engines");
-        hints[count++] = enc(JIM_ENCODER_4, 1, "its presets");
+        hints[count++] = enc(JIM_ENCODER_1, 1, "back", 0);
+        hints[count++] = enc(JIM_ENCODER_4, 0, "scroll engines", 0);
+        hints[count++] = enc(JIM_ENCODER_4, 1, "its presets", 0);
     } else {
+        const int kind = m ? row_kind(m, b.row) : ROW_INIT;
         jim_str_copy(title, sizeof title, m ? m->name : "");
         jim_str_append(title, sizeof title, " / ");
         jim_str_append(title, sizeof title, row_name(m, b.row));
-        hints[count++] = enc(JIM_ENCODER_1, 1, "engines");
-        hints[count++] = enc(JIM_ENCODER_4, 0, "scroll presets");
-        hints[count++] = enc(JIM_ENCODER_4, 1, "keep it");
-        hints[count++] = note("each plays as you scroll");
+        hints[count++] = enc(JIM_ENCODER_1, 1, "engines", 0);
+        hints[count++] = enc(JIM_ENCODER_4, 0, "scroll presets", 0);
+        if (kind == ROW_SAVE) {
+            hints[count++] = enc(JIM_ENCODER_4, 1, "save it", 0);
+            hints[count++] = note("saves the sound you opened with");
+        } else {
+            hints[count++] = enc(JIM_ENCODER_4, 1, "keep it", kind == ROW_USER ? "delete it" : 0);
+            hints[count++] = note("each plays as you scroll");
+            if (kind == ROW_FACTORY) {
+                hints[count++] = note("built in: can't be deleted");
+            }
+        }
     }
     jim_ui_hints(c, title, hints, count, help_scroll);
 }

@@ -6,6 +6,7 @@
 
 #include "audio.h"
 #include "jim/hal.h"
+#include "jim/store.h"
 #include "sound_host.h"
 
 static const uint8_t magic[4] = { 'J', 'S', 'N', 'D' };
@@ -339,7 +340,49 @@ JIM_COLD void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim
     }
 }
 
-JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
+/* The sample each place was loaded with (its name in the library, "" for none), so a sound captured without writing
+ * samples (a switch between sounds 1-8) still names it. Written before read: `sampled` says which are. */
+static char loaded_sample[2][JIM_SOUND_MODULES][JIM_SAMPLE_NAME_MAX] JIM_OS_SLOW;
+static uint8_t sampled[2]; /* bit per place */
+
+JIM_COLD static int channel_index(jim_unit channel)
+{
+    return channel == JIM_UNIT_DRUM ? 1 : 0;
+}
+
+JIM_COLD static void remember_sample(jim_unit channel, unsigned place, const char *name)
+{
+    const int c = channel_index(channel);
+    if (place < JIM_SOUND_MODULES) {
+        jim_str_copy(loaded_sample[c][place], (int)JIM_SAMPLE_NAME_MAX, name ? name : "");
+        sampled[c] = (uint8_t)(sampled[c] | 1u << place);
+    }
+}
+
+/* The sample a place's module holds, named in `out` (""; none): with `write`, its bulk saved to the library as a new
+ * sample (ADR 0009: the host does it, modules never see files); without, the one it was loaded with. */
+JIM_COLD static void sample_of(jim_unit channel, unsigned place, const jim_module *mod, const void *state, int write,
+                               char *out)
+{
+    out[0] = 0;
+    uint32_t bytes = 0;
+    const void *bulk = mod->bulk_used && state ? jim_os_slot_bulk(channel, place, &bytes) : 0;
+    const uint32_t used = bulk ? mod->bulk_used(state) : 0u;
+    if (!used || used > bytes) {
+        return;
+    }
+    if (write) {
+        if (jim_samples_add(bulk, used, out, JIM_SAMPLE_NAME_MAX) != 0) {
+            out[0] = 0;
+            jim_hal_log(JIM_LOG_WARN, "sound", "its sample couldn't be saved: the sound is saved without it");
+        }
+        remember_sample(channel, place, out);
+    } else if (sampled[channel_index(channel)] & (1u << place)) {
+        jim_str_copy(out, (int)JIM_SAMPLE_NAME_MAX, loaded_sample[channel_index(channel)][place]);
+    }
+}
+
+JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound, int write_samples)
 {
     const jim_module *source = jim_os_slot_module(channel, 0);
     if (!source) {
@@ -364,8 +407,8 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
             m->values[p] = kept ? (int16_t)((v[p] * Q15_MAX + JIM_OS_VALUE_MAX / 2) / JIM_OS_VALUE_MAX)
                                 : (int16_t)JIM_SOUND_NO_VALUE;
         }
-        m->sample[0] = 0; /* the sample library writes the recording and names it here (Platform, ADR 0009) */
         const void *state = jim_audio_slot_state(channel, place);
+        sample_of(channel, place, mod, state, write_samples, m->sample);
         m->state_bytes = mod->save && state ? mod->save(state, m->state, JIM_STATE_MAX) : 0u;
         m->state_bytes = m->state_bytes > JIM_STATE_MAX ? 0u : m->state_bytes;
     }
@@ -395,7 +438,7 @@ JIM_COLD static const jim_module *find(const jim_module *const *list, unsigned n
     return 0;
 }
 
-JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound)
+JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact)
 {
     const jim_module *const *list;
     const unsigned n = jim_os_instruments(channel, &list);
@@ -405,10 +448,12 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound)
         jim_hal_log(JIM_LOG_WARN, "sound", "its source isn't installed");
         return -1;
     }
-    if (jim_os_set_source(channel, source, src->values, src->state, src->state_bytes, src->state_version) != 0) {
+    if (jim_os_set_source(channel, source, src->values, src->state, src->state_bytes, src->state_version,
+                          src->sample) != 0) {
         return -1;
     }
-    if (sound->count < 2u) {
+    remember_sample(channel, 0, src->sample);
+    if (sound->count < 2u && !exact) {
         return 0; /* a sound without effects (every factory preset) keeps the channel's (docs/plans/m5-presets.md) */
     }
     while (jim_os_chain_length(channel)) {
@@ -423,8 +468,11 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound)
             jim_hal_log(JIM_LOG_WARN, "sound", "an effect isn't installed: left out");
             continue;
         }
-        jim_os_insert_loaded(channel, jim_os_chain_length(channel) + 1u, e, m->values, m->state, m->state_bytes,
-                             m->state_version);
+        const unsigned place = jim_os_chain_length(channel) + 1u;
+        if (jim_os_insert_loaded(channel, place, e, m->values, m->state, m->state_bytes, m->state_version,
+                                 m->sample) == 0) {
+            remember_sample(channel, place, m->sample);
+        }
     }
     return 0;
 }

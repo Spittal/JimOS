@@ -79,13 +79,16 @@ uint32_t jim_sound_crc32(const uint8_t *p, uint32_t bytes);
 /* A sound from a module's factory preset (`preset` null: "init", the module's initial values and no state). */
 void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim_module *module, const jim_module_preset *preset);
 
-/* What a channel holds now (main loop): its source and effects, their values and what each one's save() writes.
+/* What a channel holds now (main loop): its source and effects, their values and what each one's save() writes, and
+ * the sample each holds (bulk_used() > 0): with `write_samples`, saved to the library as a new sample and named (a
+ * preset saved); without, the name it was loaded with (a switch between sounds 1-8, which mustn't fill the library).
  * 0, or -1 if the channel has no source. */
-int jim_sound_capture(jim_unit channel, jim_sound *sound);
+int jim_sound_capture(jim_unit channel, jim_sound *sound, int write_samples);
 /* Makes the channel hold `sound`: the source (from the channel's instruments); then, if the sound has effects, they
  * replace the channel's, in order (from the effects catalogue), each loaded and given its values. A sound with none
- * (every factory preset) leaves the channel's effects alone (docs/plans/m5-presets.md). An effect not installed is left out, with a log line.
+ * (every factory preset) leaves the channel's effects alone (docs/plans/m5-presets.md), unless `exact` (sounds 1-8:
+ * each keeps its own effects, none included). An effect not installed is left out, with a log line.
  * 0, or -1 if the source isn't installed or was refused (the channel is unchanged). */
-int jim_sound_apply(jim_unit channel, const jim_sound *sound);
+int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact);
 
 #endif
