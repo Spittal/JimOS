@@ -5920,3 +5920,10 @@ the insert. Both states in fast memory (the log now says where each state went: 
 
 **Not yet on the unit:** the library (an empty store: nothing to browse), the LFO moving a parameter, the mixer's
 levels moved, a recording on album, the voice bank turned (E108's check).
+
+**Release checks for SOUND12** (08ca8f2, 2026-12-03): `check.sh --device` passes; from RAM, the hang test ("no
+clean restart: hung"), the NMI test (NMIs counted, then a restart), the crash test ("misaligned data access") and
+the stall test ("the audio stopped for 2 s") each brought the unit back into the installed image, which reported
+them; the burst test showed `amgctl 01F2 ppi 00080800` on every line from 10 s to 30 s (the picture not watched:
+the owner was asleep). `build/release/SOUND12.OP1`, package sha256 42ddcf0f...d82205, gate passed. Not flashed:
+that waits for the owner (COM held, the restart request, then 1).
