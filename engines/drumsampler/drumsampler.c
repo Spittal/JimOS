@@ -190,7 +190,9 @@ static void open_page(drumsampler *s, unsigned page)
     s->page = (uint8_t)page;
 }
 
-static void turn(drumsampler *s, unsigned param, int32_t d)
+/* Turns come as events, a few a second: off the audio path's L1 (E95), like the screen (not inlined into
+ * handle_event, which would bring it back). */
+static JIM_COLD __attribute__((noinline)) void turn(drumsampler *s, unsigned param, int32_t d)
 {
     if (s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING) {
         if (param == JIM_DRUMSAMPLER_THRESHOLD) {
@@ -428,8 +430,7 @@ static JIM_COLD void cut_at_hits(drumsampler *s)
     if (count == 0u) {
         return;
     }
-    for (unsigned k = 0; k < KEYS; k++) {
-        const unsigned h = k % count;
+    for (unsigned k = 0, h = 0; k < KEYS; k++, h = h + 1u < count ? h + 1u : 0u) { /* the hits again, in order */
         s->parts[k].start = starts[h];
         s->parts[k].end = h + 1u < count ? starts[h + 1u] : (int32_t)s->length;
     }
@@ -666,27 +667,27 @@ static JIM_COLD const jim_controls *controls(const void *state)
 
 /* ---- for tests and tools ---- */
 
-uint32_t jim_drumsampler_length(const void *state)
+JIM_COLD uint32_t jim_drumsampler_length(const void *state)
 {
     return ((const drumsampler *)state)->length;
 }
 
-unsigned jim_drumsampler_page(const void *state)
+JIM_COLD unsigned jim_drumsampler_page(const void *state)
 {
     return ((const drumsampler *)state)->page;
 }
 
-unsigned jim_drumsampler_recording(const void *state)
+JIM_COLD unsigned jim_drumsampler_recording(const void *state)
 {
     return ((const drumsampler *)state)->rec.state;
 }
 
-unsigned jim_drumsampler_current_key(const void *state)
+JIM_COLD unsigned jim_drumsampler_current_key(const void *state)
 {
     return ((const drumsampler *)state)->current;
 }
 
-unsigned jim_drumsampler_voices_sounding(const void *state)
+JIM_COLD unsigned jim_drumsampler_voices_sounding(const void *state)
 {
     const drumsampler *s = state;
     unsigned n = 0;
@@ -696,7 +697,7 @@ unsigned jim_drumsampler_voices_sounding(const void *state)
     return n;
 }
 
-jim_drumsampler_part jim_drumsampler_part_of(const void *state, unsigned key)
+JIM_COLD jim_drumsampler_part jim_drumsampler_part_of(const void *state, unsigned key)
 {
     return ((const drumsampler *)state)->parts[key % KEYS];
 }

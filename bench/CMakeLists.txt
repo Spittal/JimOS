@@ -40,3 +40,10 @@ jim_add_sim_executable(bench_os_audio bench_os_audio.c ${PROJECT_SOURCE_DIR}/tes
 target_link_libraries(bench_os_audio PRIVATE jim_os)
 add_test(NAME bench_os_audio COMMAND bench_os_audio)
 set_tests_properties(bench_os_audio PROPERTIES LABELS bench)
+
+# The samplers (M5): the sample reader alone, then each engine idle, recording, and with 1, 4 and 8 voices; see
+# bench_sampler.c.
+jim_add_sim_executable(bench_sampler bench_sampler.c)
+target_link_libraries(bench_sampler PRIVATE jim_engine_sampler jim_engine_drumsampler jim_dsp)
+add_test(NAME bench_sampler COMMAND bench_sampler)
+set_tests_properties(bench_sampler PROPERTIES LABELS bench)

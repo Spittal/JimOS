@@ -174,7 +174,9 @@ static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
     return v < lo ? lo : v > hi ? hi : v;
 }
 
-static void turn(sampler *s, unsigned param, int32_t detents)
+/* Turns come as events, a few a second: off the audio path's L1 (E95), like the screen (not inlined into
+ * handle_event, which would bring it back). */
+static JIM_COLD __attribute__((noinline)) void turn(sampler *s, unsigned param, int32_t detents)
 {
     if (s->page == JIM_SAMPLER_PAGE_SAMPLING) {
         if (param == JIM_SAMPLER_THRESHOLD) {
@@ -623,22 +625,22 @@ static JIM_COLD const jim_controls *controls(const void *state)
 
 /* ---- for tests and tools ---- */
 
-uint32_t jim_sampler_length(const void *state)
+JIM_COLD uint32_t jim_sampler_length(const void *state)
 {
     return ((const sampler *)state)->length;
 }
 
-unsigned jim_sampler_page(const void *state)
+JIM_COLD unsigned jim_sampler_page(const void *state)
 {
     return ((const sampler *)state)->page;
 }
 
-unsigned jim_sampler_recording(const void *state)
+JIM_COLD unsigned jim_sampler_recording(const void *state)
 {
     return ((const sampler *)state)->rec.state;
 }
 
-unsigned jim_sampler_voices_sounding(const void *state)
+JIM_COLD unsigned jim_sampler_voices_sounding(const void *state)
 {
     const sampler *s = state;
     unsigned n = 0;
@@ -648,7 +650,7 @@ unsigned jim_sampler_voices_sounding(const void *state)
     return n;
 }
 
-void jim_sampler_region(const void *state, int32_t *start, int32_t *end, int32_t *loop_start)
+JIM_COLD void jim_sampler_region(const void *state, int32_t *start, int32_t *end, int32_t *loop_start)
 {
     const sampler *s = state;
     *start = s->start;
