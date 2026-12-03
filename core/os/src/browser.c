@@ -11,7 +11,6 @@
 #include "jim/store.h"
 #include "jim/ui.h"
 #include "sound.h"
-#include "sound_host.h"
 
 #define USERS_MAX 32 /* user presets listed for an engine */
 #define FACTORY_MAX 16
@@ -286,7 +285,7 @@ JIM_COLD static void save(void)
         return;
     }
     if (!b.replaced) {
-        jim_sound_capture(b.channel, &opened, 1); /* nothing auditioned: its sample (if any) to the library now */
+        jim_sound_capture(b.channel, &opened); /* nothing auditioned: its sample (if any) to the library now */
     }
     char dir[JIM_STORE_PATH_MAX + 1u], f[JIM_STORE_NAME_MAX + 1u];
     dir_of(m, dir);
@@ -383,7 +382,7 @@ JIM_COLD void jim_sounds_select(jim_unit channel, int n)
     }
     const jim_unit keep = b.channel;
     b.channel = channel;
-    if (jim_sound_capture(channel, &loading, 0) == 0) { /* the sound in play, kept (its sample by name only) */
+    if (jim_sound_capture(channel, &loading) == 0) { /* the sound in play, kept (its sample by name; written only if recorded since) */
         const int32_t bytes = jim_sound_encode(&loading, slots[c][was], JIM_SOUND_MAX);
         slot_bytes[c][was] = (uint16_t)(bytes > 0 ? bytes : 0);
         slot_origin[c][was] = came_from[c];
@@ -423,7 +422,7 @@ JIM_COLD void jim_browser_open(jim_unit channel)
     b.replaced = 0;
     b.users_of = 0;
     const jim_module *source = jim_os_slot_module(channel, 0);
-    b.opened_module = jim_sound_capture(channel, &opened, 0) == 0 ? source : 0;
+    b.opened_module = jim_sound_capture(channel, &opened) == 0 ? source : 0;
     const jim_module *const *list;
     const unsigned n = engines(&list);
     for (unsigned i = 0; i < n; i++) {
