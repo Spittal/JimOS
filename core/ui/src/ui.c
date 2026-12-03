@@ -479,6 +479,57 @@ static int is_control(const jim_ui_hint *h)
            (h->key != JIM_UI_KEY_NONE && h->key < JIM_UI_KEY_COUNT);
 }
 
+/* The height the T keys' row takes along the bottom: a line for those with text, one for their shift variants (just
+ * one if none has text), and 4 pixels; 0 if no T key is among the hints. */
+static int t_key_rows(const jim_ui_hint *hints, int hint_count)
+{
+    int plain = 0, shifted = 0;
+    for (int i = 0; i < hint_count; i++) {
+        if (is_t_key(&hints[i])) {
+            plain |= hints[i].text && hints[i].text[0];
+            shifted |= hints[i].shifted && hints[i].shifted[0];
+        }
+    }
+    return plain || shifted ? 4 + HELP_LINE * (plain + shifted) : 0;
+}
+
+/* The T keys' row from `top`, between x0 and x1 in four columns, a key's column above the key. */
+static void t_key_row(const jim_canvas *c, const jim_ui_hint *hints, int hint_count, int x0, int x1, int top,
+                      const char *record)
+{
+    int plain = 0;
+    for (int i = 0; i < hint_count; i++) {
+        plain |= is_t_key(&hints[i]) && hints[i].text && hints[i].text[0];
+    }
+    const int column = (x1 - x0 - 8) / 4;
+    for (int i = 0; i < hint_count; i++) {
+        const jim_ui_hint *h = &hints[i];
+        if (!is_t_key(h)) {
+            continue;
+        }
+        const int x = x0 + 4 + (h->key - JIM_UI_KEY_T1) * column, cy = top + 2 + HELP_LINE / 2 + 1;
+        if (h->text && h->text[0]) {
+            if (h->shift) {
+                jim_ui_icon_shift(c, x + 4, cy);
+            }
+            jim_ui_key_icon(c, x + (h->shift ? 17 : 8), cy, (jim_ui_key)h->key); /* rays reach 7 either side */
+            jim_text(c, x + (h->shift ? 28 : 19), cy - JIM_GLYPH_H / 2, 1, h->text, JIM_UI_DIM);
+        }
+        if (h->shifted && h->shifted[0]) {
+            const int sy = cy + (plain ? HELP_LINE : 0);
+            jim_ui_icon_shift(c, x + 4, sy);
+            jim_ui_key_icon(c, x + 17, sy, (jim_ui_key)h->key);
+            jim_text(c, x + 28, sy - JIM_GLYPH_H / 2, 1, h->shifted, JIM_UI_DIM);
+        }
+        char note[JIM_UI_VALUE_MAX], name[JIM_UI_NAME_MAX], n[12];
+        hint_note(h, note);
+        jim_str_copy(name, JIM_UI_NAME_MAX, record);
+        jim_decimal(n, i);
+        jim_str_append(name, JIM_UI_NAME_MAX, n);
+        jim_ui_note(name, note, x, cy - 6, column, 12);
+    }
+}
+
 void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int hint_count, int scroll)
 {
     const jim_rect a = area_of(c);
@@ -489,38 +540,10 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
     jim_text(c, x0 + 8, y0 + 6, 1, title, JIM_UI_TEXT);
     jim_fill(c, x0 + 1, y0 + 17, x1 - 1, y0 + 18, JIM_UI_LINE);
     /* The T keys along the bottom, a column each, as they sit below the screen; their shift variants a row below. */
-    int t_keys = 0, t_shifted = 0;
-    for (int i = 0; i < hint_count; i++) {
-        if (is_t_key(&hints[i])) {
-            t_keys = 1;
-            t_shifted |= hints[i].shifted && hints[i].shifted[0];
-        }
-    }
-    const int strip_top = t_keys ? y1 - 4 - HELP_LINE * (t_shifted ? 2 : 1) : y1;
-    if (t_keys) {
-        const int column = (x1 - x0 - 8) / 4;
+    const int strip_top = y1 - t_key_rows(hints, hint_count);
+    if (strip_top < y1) {
         jim_fill(c, x0 + 1, strip_top, x1 - 1, strip_top + 1, JIM_UI_LINE);
-        for (int i = 0; i < hint_count; i++) {
-            const jim_ui_hint *h = &hints[i];
-            if (!is_t_key(h)) {
-                continue;
-            }
-            const int x = x0 + 4 + (h->key - JIM_UI_KEY_T1) * column, cy = strip_top + 2 + HELP_LINE / 2 + 1;
-            if (h->text && h->text[0]) {
-                if (h->shift) {
-                    jim_ui_icon_shift(c, x + 4, cy);
-                }
-                jim_ui_key_icon(c, x + (h->shift ? 17 : 8), cy, (jim_ui_key)h->key); /* rays reach 7 either side */
-                jim_text(c, x + (h->shift ? 28 : 19), cy - JIM_GLYPH_H / 2, 1, h->text, JIM_UI_DIM);
-            }
-            if (h->shifted && h->shifted[0]) {
-                const int sy = cy + HELP_LINE;
-                jim_ui_icon_shift(c, x + 4, sy);
-                jim_ui_key_icon(c, x + 17, sy, (jim_ui_key)h->key);
-                jim_text(c, x + 28, sy - JIM_GLYPH_H / 2, 1, h->shifted, JIM_UI_DIM);
-            }
-            record_hint(i, h, x, cy - 6, column);
-        }
+        t_key_row(c, hints, hint_count, x0, x1, strip_top, "hint.");
     }
     /* The other lines, scrolled: as many as fit between the title and the T keys. A module's notes come after its
      * controls with a gap above them, so they read as apart (the owner, E104). */
@@ -575,4 +598,51 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
         record_hint(body[k], h, x0, cy - 6, x1 - x0);
     }
     jim_ui_note("help", title, x0, y0, x1 - x0, y1 - y0);
+}
+
+void jim_ui_empty(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int hint_count)
+{
+    const jim_rect a = area_of(c);
+    const int x0 = a.x0 + 16, x1 = a.x1 - 16, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
+    const int row = t_key_rows(hints, hint_count), bottom = y1 - row; /* the T keys sit above their keys */
+    if (row) {
+        t_key_row(c, hints, hint_count, x0, x1, bottom, "empty.hint.");
+    }
+    int lines = 0;
+    for (int i = 0; i < hint_count; i++) {
+        lines += !is_t_key(&hints[i]);
+    }
+    const int title_h = JIM_GLYPH_H * 2, block = title_h + (lines ? 8 + lines * HELP_LINE : 0);
+    const int top = a.y0 + (bottom - a.y0 - block) / 2, mid = (a.x0 + a.x1) / 2;
+    const int tw = jim_text_width(2, title);
+    jim_text(c, mid - tw / 2, top, 2, title, JIM_UI_TEXT);
+    jim_ui_note("empty", title, mid - tw / 2, top, tw, title_h);
+    int line = 0;
+    for (int i = 0; i < hint_count; i++) { /* the other hints, a line each, centred: icon then words */
+        const jim_ui_hint *h = &hints[i];
+        if (is_t_key(h)) {
+            continue;
+        }
+        const char *text = h->text && h->text[0] ? h->text : h->shifted ? h->shifted : "";
+        const int shift = !(h->text && h->text[0]) || h->shift;
+        const int control = is_control(h), w = (shift ? 12 : 0) + (control ? 16 : 0) + jim_text_width(1, text);
+        const int cy = top + title_h + 8 + HELP_LINE / 2 + line++ * HELP_LINE;
+        int x = mid - w / 2;
+        if (shift && control) {
+            jim_ui_icon_shift(c, x + 4, cy);
+            x += 12;
+        }
+        if (control) {
+            control_icon(c, x + 6, cy, h);
+            x += 16;
+        }
+        jim_text(c, x, cy - JIM_GLYPH_H / 2, 1, text,
+                 control && h->encoder >= 0 ? jim_ui_encoder_colour((jim_encoder)h->encoder) : JIM_UI_DIM);
+        char note[JIM_UI_VALUE_MAX], name[JIM_UI_NAME_MAX], n[12];
+        hint_note(h, note);
+        jim_str_copy(name, JIM_UI_NAME_MAX, "empty.hint.");
+        jim_decimal(n, i);
+        jim_str_append(name, JIM_UI_NAME_MAX, n);
+        jim_ui_note(name, note, mid - w / 2, cy - 6, w, 12);
+    }
 }

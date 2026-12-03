@@ -157,4 +157,9 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
 /* The most `scroll` can be for the help drawn last: 0 if it all fits. */
 int jim_ui_hints_scroll_max(void);
 
+/* An empty page (the owner, 2026-12-02: "no effect"): `title` large in the middle, each hint centred on a line below
+ * it (its icon, then its words in the control's colour), and T-key hints above their keys along the bottom, lined up
+ * with help's. Records "empty" (the title) and "empty.hint.N" as jim_ui_hints records "hint.N". */
+void jim_ui_empty(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int count);
+
 #endif

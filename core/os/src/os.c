@@ -474,11 +474,12 @@ void jim_os_draw(const jim_canvas *c)
         return;
     }
     if (on_effects(os.mode) && !module) { /* E100: an empty chain */
-        const jim_rect a = jim_ui_safe();
-        jim_text(c, a.x0 + 8, a.y0 + 40, 2, "no effect", JIM_WHITE);
-        jim_ui_icon(c, a.x0 + 14, a.y0 + 67, JIM_ENCODER_4, 1); /* orange click: add one (shift + T3: the list) */
-        jim_text(c, a.x0 + 26, a.y0 + 64, 1, "add an effect", jim_ui_encoder_colour(JIM_ENCODER_4));
-        jim_ui_note("effects", "no effect", a.x0 + 8, a.y0 + 40, 0, 0);
+        /* E104 (the owner): an empty state: "no effect" in the middle, an orange click adds one, and above key 3,
+         * shift + 3 opens the effects list */
+        const jim_ui_hint empty[] = { enc_hint(JIM_ENCODER_4, 1, "add an effect", 0),
+                                      key_hint(JIM_UI_KEY_T3, 0, "effects list") };
+        jim_ui_empty(c, "no effect", empty, 2);
+        jim_ui_note("effects", "no effect", 0, 0, 0, 0);
         if (os.help) {
             static char title[JIM_UI_VALUE_MAX];
             jim_str_copy(title, sizeof title, mode_names[os.mode]);

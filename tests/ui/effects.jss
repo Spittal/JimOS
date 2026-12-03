@@ -8,6 +8,9 @@
 press t3
 expect ui bar.crumbs == synth / no effect
 expect ui effects == no effect
+expect ui empty == no effect                # E104: an empty state, centred
+expect ui empty.hint.0 == orange click: add an effect
+expect ui empty.hint.1 == shift+3: effects list   # above key 3
 expect screen golden/effects-none.png
 down help
 expect ui help == synth / no effect
