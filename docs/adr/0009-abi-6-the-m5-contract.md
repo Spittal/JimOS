@@ -1,0 +1,157 @@
+# ADR 0009: ABI 6, the M5 contract
+
+**Status:** proposed 2026-12-02 (Platform lane), from the six M5 lanes' plans
+(`docs/plans/m5-*.md` on each `lane/*` branch). Frozen once the owner has seen the
+open questions below; after the freeze, a change means ABI 7.
+
+## Context
+
+M5 ("pretty much stock parity", docs/plans/m5-stock-parity.md) fans out to six
+module lanes. Each listed what it needs that ABI 5 (ADR 0007, its amendments)
+doesn't give. This is one version that covers all of them, so the lanes build
+on something that won't move. The host services behind it are built by the
+Platform lane, some by the lanes themselves in files they own (below).
+
+## The contract (core/engine/include/jim/module.h)
+
+### Kinds
+
+| Kind | New | What it is | Lane |
+|---|---|---|---|
+| `SYNTH`, `EFFECT`, `INPUT`, `TAPE` | | as ABI 5; `TAPE` is "multitrack" | |
+| `NOTE` | yes | takes notes, gives notes; no audio (a sequencer, an arpeggiator) | Time |
+| `MODULATOR` | yes | gives an offset a host routes to a parameter (an LFO) | Effects |
+| `MIXER` | yes | mixes the multitrack's tracks and the live sound | Mix |
+| `RECORDER` | yes | records the master after its effects (album) | Mix |
+| `CLOCK` | yes | owns the tempo (BPM, the click); one at a time | Time |
+
+### Flags (`uint32_t flags`)
+
+- `JIM_FLAG_VOICE`: a synth that plays the shared voice (`jim/dsp/voice.h`):
+  the host keeps its voice bank and shows it on T2 (Voice).
+- `JIM_FLAG_INPUT`: a source that hears the platform's input: `process` gets
+  the input as `in_*` whether or not the mic key monitors it (Sampler).
+- `JIM_FLAG_TAIL`: runs on silence while its channel's source is off, so a
+  tail isn't cut (Effects: delay, reverb).
+
+### Parameters
+
+- `jim_param_info.steps`: 0 continuous; N, a choice of N (a play mode, a
+  shape). The host turns one choice a detent and shows the module's word
+  (`jim_param_info.choices`, N short names).
+
+### Events
+
+- `NOTE_ON` and `NOTE_OFF` carry shift in `param` bit 0 (endless stores a note
+  with shift + a key).
+- `VOICE`: the voice bank's setting `param` (0-7), `value` Q15. All 8 after
+  `init`, each again when turned.
+- `BEND`: `value` signed Q15, -1..+1 of the bend range (shift + left/right).
+- `STOP`: all notes off, now (a note effect turned off, swapped or removed; a
+  source after a note effect goes). The host also releases any note it
+  forwarded and never saw end.
+- **Timing:** the host delivers an event at its frame inside the block,
+  splitting `process` there (module.h promised this; ABI 5's host delivered at
+  the block's start). Modules don't change.
+
+### Configuration (`jim_module_config`)
+
+- `const jim_clock *clock`: the host's clock, read-only, updated between
+  blocks; null until a clock slot exists.
+  ```c
+  typedef struct jim_clock {
+      uint32_t tick;                /* JIM_PPQN (96) a beat, at the block's first frame */
+      uint32_t tick_fraction;       /* how far into that tick, 0..2^32-1 */
+      uint32_t frames_per_tick_q16; /* frames a tick, Q16.16: the next tick is (1 - fraction) of it away */
+      uint16_t bpm_x100;
+      uint8_t beats_per_bar;
+      uint8_t running;              /* the transport plays */
+  } jim_clock;
+  ```
+  Tick boundaries inside a block need only multiplies (Time's rule: no
+  division in the audio path). The delay's and the LFO's sync read it too.
+- `jim_clock *clock_out`: for a `CLOCK` module only (null for every other):
+  it sets `bpm_x100`, `beats_per_bar` and `running`; the host counts the
+  ticks.
+- `void *audio_scratch; uint32_t audio_scratch_bytes`: fast memory valid only
+  inside `process`, shared, not kept (Effects: the reverb's bursts, 612 B; at
+  least 1 KB given).
+- `uint8_t tracks`: for a `MIXER`, how many tracks the multitrack declares.
+
+### Optional entries
+
+- **State, for presets** (Presets, Sampler, Time, Mix):
+  `uint16_t state_version;`
+  `uint32_t (*save)(const void *state, void *out, uint32_t max);` what the
+  host's values don't hold, 0 for nothing; main loop, reads state like `draw`;
+  returns 0 while recording.
+  `int (*load)(void *state, const void *in, uint32_t bytes, uint16_t version);`
+  0, or -1 to refuse; called only on a state outside the audio graph, after
+  `init`.
+  `uint32_t (*bulk_used)(const void *state);` how many bytes at `bulk`'s start
+  are saved with the sound (16-bit mono 44.1 kHz little-endian: a sample);
+  on load the host fills `bulk` first, then calls `load`.
+- **Factory presets** (Presets): `const jim_module_preset *presets; uint8_t
+  preset_count;` with `{ name (12 characters), values[8] q15, state, state_bytes }`.
+- **Note effects** (Time): `uint32_t (*notes)(void *state, uint32_t frames,
+  jim_event *out, uint32_t max);` once a chunk before its channel's source:
+  up to `max` (`JIM_NOTES_MAX`, 16) events sorted by `frame`, each an offset
+  into the chunk. Notes played reach it through `handle_event`.
+- **Modulators** (Effects): `q15 (*modulate)(void *state, uint32_t frames);`
+  advance, return the offset (depth applied). Params 2 and 3 belong to the
+  host: the target (slot, parameter), drawn and kept by it.
+- **Tracks** (Mix): `uint8_t tracks` (a multitrack's mono tracks) and
+  `void (*process_tracks)(void *state, const q31 *in_l, const q31 *in_r,
+  q31 *const *tracks, uint32_t count, q31 *out_l, q31 *out_r, uint32_t
+  frames);` A multitrack writes `tracks`; a mixer reads them and the live sum
+  and writes `out`. `process` stays: a multitrack's sums its tracks, for a
+  host without a mixer.
+- **Pages** (Sampler): `const jim_controls *(*controls)(const void *state);`
+  the controls of the page now shown (params, taps, endless, help,
+  key_help), read by the host for labels and help; null: the descriptor's.
+- **Background work** (Mix: album to storage): `void (*background)(void
+  *state);` every main-loop pass, screen shown or not; short.
+
+### Rules
+
+- In synth and drum modes the number keys 1-8 are the shell's sound keys
+  (Presets): a synth or drum module may not claim `S1`-`S8` (refused).
+- Shift + mic stays the shell's (mic or line); a module may claim the plain
+  mic key (Sampler).
+
+## The host (not the contract)
+
+| Service | Who builds it |
+|---|---|
+| A channel's source chosen at run time, from an **instrument catalogue**, with its state and bulk from the arenas, the old one freed once the audio path lets go | Platform |
+| Exact-frame events; the note place before each synth and drum source; modulator routing (every 32 frames, base + offsets, master's pool then the channel's); the mixer and recorder units; `TAIL` and `INPUT` | Platform |
+| **Memory:** the unit has 64 MB of SDRAM (TE-BOOT's `EBIU_SDBCTL` 0x25: EBSZ 010, HRM table 7-5); JimOS maps 44 MB. The ~20 MB above the RAM-run loader (0x02C10000) becomes a second slow arena: samplers, album, delay, reverb. The simulator's slow arena matches what the unit gives | Platform |
+| **Storage** (`jim_store_list/read/write/remove`, then streams): host files in the simulator (each session starts empty), an SDRAM store on the unit until NAND's review (gone at restart), NAND after it (SAFETY.md S3, the owner's approval) | Platform |
+| The tick counting (`core/os/src/clock.c`) | Time |
+| The tempo key, the sequencer key, the T2 voice page (`core/os/src/voice_page.c`) | Time, Voice, with Platform's hooks in os.c |
+| Sounds and the browser (`core/os/src/sound.c`, `browser.c`), `jim_ui_columns` | Presets |
+| Shared DSP: `jim/dsp/voice.h` (Voice), a sample reader (Sampler), `jim/dsp/ring.h` (Effects) | each lane, its own file |
+| The tape's tracks out (`process_tracks`) | Mix, in `engines/tape` |
+| The simulator: `--input FILE.wav`, `store put`, `expect store` | Platform |
+
+## Keys
+
+| Key | Synth | Drum | Tape | Mixer |
+|---|---|---|---|---|
+| T1 | sound | sound | tracks | mixer (levels, pans; again: the next bank) |
+| T2 | voice (envelope, play mode) | - | - | the master's first EQ |
+| T3 | effects (shift: list) | effects | - | master effects (shift: list) |
+| T4 | modulators (shift: list) | modulators | - | master out (shift: the master's modulators) |
+| 1-8 | sounds (shift: browser) | sounds | tape keys | - |
+
+The tempo key: the clock's page (pressed again: tap). The sequencer key: the
+channel's note effect on and off (shift: the list). COM: album.
+
+## Consequences
+
+- One contract version for all of M5; the lanes stop waiting once it's in
+  module.h and the host has stubs that refuse what isn't built yet.
+- module.h grows by about 12 fields; every existing module still builds
+  (designated initialisers), and ABI 5 modules are refused, as always.
+- The audio path does more per block (event splitting, the note place,
+  modulators); each comes with a benchmark (bench_os_audio).
