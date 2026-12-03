@@ -59,10 +59,9 @@ FACE_LEFT = """
 """
 
 # The nose isn't mirrored: the owner's (his sketch, 2026-12-02). From under the glasses' bridge, out and down with a
-# bump high on the bridge, straight down to the tip, and a straight base back; 2 px thick, like the glasses.
-NOSE_LINE = [(15, 18), (16, 19), (16, 20), (17, 21), (18, 22), (18, 23), (19, 24), (19, 25), (19, 26), (18, 27),
-             (17, 27), (16, 27), (15, 27), (14, 27), (13, 27)]
-NOSE = NOSE_LINE + [(x - 1, y) for x, y in NOSE_LINE[:10]] + [(x, y - 1) for x, y in NOSE_LINE[10:]]
+# bump high on the bridge, straight down to the tip, and a straight base back.
+NOSE = [(16, 18), (16, 19), (16, 20), (17, 21), (18, 22), (18, 23), (19, 24), (19, 25), (19, 26), (18, 27),
+        (17, 27), (16, 27), (15, 27), (14, 27), (13, 27)]
 
 
 def face() -> list[list[int]]:
