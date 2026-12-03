@@ -20,14 +20,18 @@ expect screen golden/shell-turned.png
 
 press mixer
 expect ui bar.mode == master
-expect ui bar.crumbs == master / no effects    # the master's effects page, empty (effects.jss, E100)
+expect ui bar.crumbs == master / mixer    # ADR 0009: the mixer key's main page is the mixer (T1)
+press t3
+expect ui bar.crumbs == master / no effects    # T3: the master's effects page, empty (effects.jss, E100)
 press synth
 expect ui encoder.enc1 == 55
 down help
 expect ui help == synth / sub         # its controls, left to right (ui-kit.md help conventions)
 expect ui hint.0 == blue turn: cutoff
 expect ui hint.4 == 1: sound          # E104: the T keys along the bottom, as numbers, shift below
-expect ui hint.5 == 3: effects | shift: list
+expect ui hint.5 == 2: voice          # ADR 0009: sub plays the shared voice
+expect ui hint.6 == 3: effects | shift: list
+expect ui hint.7 == 4: mods | shift: list
 expect no ui help.scroll              # it all fits
 expect screen golden/shell-synth-help.png
 up help

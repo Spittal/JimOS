@@ -49,12 +49,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "jim/engines/arp.h"
+#include "jim/engines/delay.h"
 #include "jim/engines/drive.h"
 #include "jim/engines/drumsynth.h"
 #include "jim/engines/drumsampler.h" /* Sampler hook */
+#include "jim/engines/lfo.h"
 #include "jim/engines/library.h"
 #include "jim/engines/sampler.h"
+#include "jim/engines/endless.h"
 #include "jim/engines/eq.h"
+#include "jim/engines/metronome.h"
+#include "jim/engines/mixer.h"
+#include "jim/engines/recorder.h"
+#include "jim/engines/reverb.h"
 #include "jim/engines/sine.h"
 #include "jim/engines/sub.h"
 #include "jim/hal.h"
@@ -319,6 +327,18 @@ static void render_audio(void)
     }
 }
 
+/* ADR 0009: the library's orange click asks for its sample in the keyboard's sampler (a module never reaches another, so
+ * the platform, which knows the library, passes it on). */
+static void library_hook(void)
+{
+    if (jim_os_slot_module(JIM_UNIT_INPUT, 0) == &jim_engine_library) {
+        const int32_t index = jim_library_take_request(jim_os_slot_state(JIM_UNIT_INPUT, 0));
+        if (index >= 0 && jim_os_take_sample((uint32_t)index) != 0) {
+            jim_hal_log(JIM_LOG_WARN, "library", "no sampler to take it");
+        }
+    }
+}
+
 static void advance(uint32_t ms)
 {
     const uint32_t end = now_ms + ms;
@@ -327,6 +347,7 @@ static void advance(uint32_t ms)
         now_ms += step;
         render_audio();
         jim_os_tick(now_ms);
+        library_hook();
     }
 }
 
@@ -780,6 +801,12 @@ int main(int argc, char **argv)
     jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);
     jim_os_catalogue_add(&jim_engine_drive);
     jim_os_catalogue_add(&jim_engine_eq);
+    jim_os_catalogue_add(&jim_engine_delay);   /* M5 (ADR 0009): the effects lane's */
+    jim_os_catalogue_add(&jim_engine_reverb);
+    jim_os_catalogue_add(&jim_engine_endless); /* the sequencer key's list */
+    jim_os_catalogue_add(&jim_engine_arp);
+    jim_os_catalogue_add(&jim_engine_library); /* shift + mic: an input source */
+    jim_os_catalogue_add(&jim_engine_lfo);     /* T4: a modulator */
     jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0); /* as the unit (ADR 0009) */
     /* The tape slot (tape.md): its big memory, as much as it asks for (40 MB: eight tracks, about a minute). */
     static uint64_t tape_state[2048];
@@ -789,6 +816,12 @@ int main(int argc, char **argv)
     /* The drum slot (E98): drum mode's instrument. */
     static uint64_t drum_state[512];
     jim_os_set_module(JIM_SLOT_DRUM, &jim_engine_drumsynth, drum_state, sizeof drum_state, 0, 0);
+    /* ADR 0009: the mixer (the mixer key's T1), the recorder (COM: album) and the clock (the tempo key) */
+    jim_os_put(JIM_UNIT_MIXER, 0, &jim_engine_mixer);
+    jim_os_put(JIM_UNIT_RECORDER, 0, &jim_engine_recorder);
+    jim_os_put(JIM_UNIT_CLOCK, 0, &jim_engine_metronome);
+    static uint64_t audio_scratch[1024 / 8]; /* as the unit's */
+    jim_os_audio_scratch(audio_scratch, sizeof audio_scratch);
     if (jim_sim_store_open(store_dir)) { /* ADR 0009: an empty store each session, unless --store */
         fprintf(stderr, "jimos-sim: can't open the store\n");
         return 2;

@@ -64,7 +64,14 @@ void jim_os_set_engine(const jim_module *engine, void *state, uint32_t state_siz
 /* JIM_SLOT_DRUM (E98): drum mode's instrument, a synth-kind module; mixed with the synth before the tape.
  * JIM_SLOT_INPUT (ADR 0008): the input channel's source, an input-kind module that reads the platform's input (its
  * process() input); with none, the input is heard as it comes. */
-typedef enum jim_slot { JIM_SLOT_SYNTH, JIM_SLOT_TAPE, JIM_SLOT_DRUM, JIM_SLOT_INPUT, JIM_SLOTS } jim_slot;
+/* ADR 0009 (M5): JIM_SLOT_MIXER, a mixer between the multitrack and the master (it gets the multitrack's tracks; with
+ * none they are summed as they come); JIM_SLOT_RECORDER, in place after the master's effects (it hears the master and
+ * adds its playback); JIM_SLOT_CLOCK, the tempo's module (its clock_out sets the tempo; its process() makes the click,
+ * added to every output before the recorder). */
+typedef enum jim_slot {
+    JIM_SLOT_SYNTH, JIM_SLOT_TAPE, JIM_SLOT_DRUM, JIM_SLOT_INPUT, JIM_SLOT_MIXER, JIM_SLOT_RECORDER, JIM_SLOT_CLOCK,
+    JIM_SLOTS
+} jim_slot;
 void jim_os_set_module(jim_slot slot, const jim_module *module, void *state, uint32_t state_size, void *bulk,
                        uint32_t bulk_bytes);
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames);
@@ -80,8 +87,19 @@ void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
  * places 1..n are its effects. Each block: every active channel (source, then its inserts), summed; the tape; the
  * master's effects.
  */
-typedef enum jim_unit { JIM_UNIT_SYNTH, JIM_UNIT_DRUM, JIM_UNIT_INPUT, JIM_UNIT_TAPE, JIM_UNIT_MASTER, JIM_UNITS } jim_unit;
+typedef enum jim_unit {
+    JIM_UNIT_SYNTH, JIM_UNIT_DRUM, JIM_UNIT_INPUT, JIM_UNIT_TAPE, JIM_UNIT_MASTER,
+    JIM_UNIT_MIXER, JIM_UNIT_RECORDER, JIM_UNIT_CLOCK, /* ADR 0009: each only its place 0 */
+    JIM_UNITS
+} jim_unit;
 #define JIM_CHAIN_MAX 8u /* effects a channel or the master may hold (the CPU is the real limit) */
+/* ADR 0009: the synth's and the drum's note effect (a sequencer, an arpeggiator), before the source: its notes() each
+ * chunk, at their frames; it plays the source while on (jim_os_note_on). */
+#define JIM_NOTE_PLACE (1u + JIM_CHAIN_MAX)
+/* ADR 0009: a channel's or the master's modulators (an LFO), each routed to one parameter. */
+#define JIM_MODS_MAX 4u
+#define JIM_MOD_PLACE (2u + JIM_CHAIN_MAX)
+#define JIM_PLACES (JIM_MOD_PLACE + JIM_MODS_MAX)
 /* Memory for modules added at run time: `fast` (L1 on the unit) tried first for state, `slow` (SDRAM) for the rest and
  * for big memory. Before jim_os_start. Either may be null. */
 void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_t slow_bytes); /* first, before any other jim_os_* */
@@ -110,6 +128,25 @@ unsigned jim_os_instruments(jim_unit channel, const jim_module *const **list);
  * stopped (JIM_EVENT_STOP) and its memory freed once the audio path has let go. 0, or -1 with the channel unchanged. */
 int jim_os_set_source(jim_unit channel, const jim_module *module, const int16_t *values, const void *data,
                       uint32_t bytes, uint16_t version, const char *sample);
+/* Any unit's place 0 (but the master's) works the same way: the input's, the mixer's, the recorder's, the clock's
+ * (null: empty it; a synth or drum channel keeps its source). jim_os_put is it with nothing loaded, for any place a
+ * module is put rather than inserted: a place 0, JIM_NOTE_PLACE, a modulator's place. */
+int jim_os_put(jim_unit unit, unsigned place, const jim_module *module);
+/* The note effect on or off (it starts on when put): off, it gets JIM_EVENT_STOP, its last notes reach the source,
+ * and the keyboard plays the source again. 0, or -1 (none there). */
+int jim_os_note_on(jim_unit channel, int on);
+int jim_os_note_is_on(jim_unit channel);
+/* The library's sample `index` (jim_samples_*) into the keyboard's sampler (a source with bulk_used), its controls
+ * kept: the library module's orange click (jim_library_take_request, polled by the platform). 0, or -1. */
+int jim_os_take_sample(uint32_t index);
+/* A modulator's target (ADR 0009): modulator `mod` (0..JIM_MODS_MAX-1) of a channel or the master moves parameter
+ * `param` of the module at (target, place) (-1: none). Its base is what that parameter's screen shows; each chunk the
+ * modulator's offset is added and sent when it changed. Targets follow their places when a chain changes; a removed
+ * target is dropped. 0, or -1. */
+int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned place, int param);
+/* Fast memory modules may use inside process() (jim_module_config.audio_scratch): shared, not kept. Before any
+ * module is set. */
+void jim_os_audio_scratch(void *p, uint32_t bytes);
 /* An effect added already loaded, as jim_os_set_source prepares a source. 0, or -1. */
 int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_module *module, const int16_t *values,
                          const void *data, uint32_t bytes, uint16_t version, const char *sample);
@@ -127,6 +164,8 @@ int jim_os_bypassed(jim_unit unit, unsigned place);
 /* How many effects a channel or the master holds, and the module at a place (0: a channel's source), or null. */
 unsigned jim_os_chain_length(jim_unit unit);
 const jim_module *jim_os_slot_module(jim_unit unit, unsigned place);
+/* A place's state, for the platform's hooks into a module it knows (the library's take request); main loop. */
+void *jim_os_slot_state(jim_unit unit, unsigned place);
 /* A slot's share of the audio time over the last second, per mille (0 where the platform has no cycle counter), and
  * all of them together. */
 uint32_t jim_os_cpu(jim_unit unit, unsigned place);

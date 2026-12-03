@@ -112,6 +112,9 @@ const jim_clock *jim_clock_publish(jim_clock_counter *c)
 void jim_clock_advance(jim_clock_counter *c, uint32_t frames)
 {
     const uint32_t length = c->rate.frames_per_tick_q16;
+    if (!length) {
+        return; /* not started (jim_clock_init): no ticks, rather than no end */
+    }
     while (frames) {
         const uint32_t n = frames < 4096u ? frames : 4096u; /* n << 16 stays under 2^32 with the phase */
         frames -= n;

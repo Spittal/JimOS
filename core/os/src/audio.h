@@ -19,10 +19,15 @@ void *jim_audio_slot_state_idle(jim_unit unit, unsigned place);
 uint8_t *jim_audio_values(jim_unit unit, unsigned place);
 /* The effects the user may add (jim_os_catalogue_add). */
 unsigned jim_audio_catalogue(const jim_module *const **list);
+/* The catalogue's modules of one kind (the note effects, the modulators), up to `max`; how many. */
+unsigned jim_audio_catalogue_of(uint32_t kind, const jim_module **out, unsigned max);
+/* A shown value (0..JIM_OS_VALUE_MAX) as sent: a choice's i * Q15_MAX / (n - 1) (ADR 0009), else scaled. */
+q15 jim_audio_value_q15(const char *const *choices, int value);
 /* ADR 0008 stage 1, the guard: when the audio path has been over budget, bypasses the newest effect still running
  * and returns it (the main loop; jim_os_tick calls it), else null. A removal gives the bypassed another go. */
 const jim_module *jim_audio_guard(void);
-/* Frees what removed modules held once the audio path has let go of them (main loop; jim_os_tick calls it). */
+/* Frees what removed modules held once the audio path has let go of them; the clock follows its module; modules'
+ * background() (main loop; jim_os_tick calls it every pass). */
 void jim_audio_collect(void);
 /* Where the queue's end is now, and whether the audio path has handled every event before it: the shell redraws a
  * module's screen once its events have reached the module's state (E90). */

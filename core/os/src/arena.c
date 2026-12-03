@@ -75,3 +75,12 @@ JIM_COLD void jim_arena_free(jim_arena *a, void *p)
         return;
     }
 }
+
+JIM_COLD uint32_t jim_arena_largest(const jim_arena *a)
+{
+    uint32_t largest = 0;
+    for (uint32_t i = 0; i < a->count; i++) {
+        largest = !a->blocks[i].used && a->blocks[i].length > largest ? a->blocks[i].length : largest;
+    }
+    return largest;
+}

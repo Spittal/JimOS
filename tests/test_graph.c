@@ -155,7 +155,8 @@ static void fresh(void)
     while (jim_os_chain_length(JIM_UNIT_MASTER)) {
         jim_os_remove(JIM_UNIT_MASTER, 1);
     }
-    block();
+    jim_os_set_engine(&source_100, synth_state, sizeof synth_state); /* a source in the platform's memory, so no */
+    block();                                                         /* state from the old arenas is freed later */
     jim_os_memory(fast, sizeof fast, 0, 0); /* all of it free again */
 }
 
@@ -336,6 +337,261 @@ static void test_set_source(void)
     CHECK(list[0] == &source_7);
 }
 
+/* ---- ADR 0009 (M5): the note place, input to a source, tails, the mixer, the recorder, the clock ---- */
+
+/* A source whose level is the last note's number x 1000 (a note-off: 1). */
+static void level_event(void *state, const jim_event *e)
+{
+    if (e->type == JIM_EVENT_NOTE_ON) {
+        ((one_state *)state)->value = e->note * 1000;
+    } else if (e->type == JIM_EVENT_NOTE_OFF) {
+        ((one_state *)state)->value = 1;
+    }
+}
+static const jim_module source_level = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.level", .name = "level",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = one_init, .handle_event = level_event, .process = dc,
+};
+
+/* A note effect: note 7 at frame 10 of every chunk; asked to flush (0 frames), note 7 off. Its `value`: notes heard. */
+static uint32_t seq_notes(void *state, uint32_t frames, jim_event *out, uint32_t max)
+{
+    (void)state;
+    (void)max;
+    const jim_event on = { 10, JIM_EVENT_NOTE_ON, 7, 100, 0, 0 }, off = { 0, JIM_EVENT_NOTE_OFF, 7, 0, 0, 0 };
+    out[0] = frames ? on : off;
+    return 1;
+}
+static void seq_event(void *state, const jim_event *e)
+{
+    ((one_state *)state)->value += e->type == JIM_EVENT_NOTE_ON;
+}
+static const jim_module note_seq = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_NOTE, .id = "test.seq", .name = "seq",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = one_init, .handle_event = seq_event, .process = dc, .notes = seq_notes,
+};
+
+static void test_note_place(void)
+{
+    fresh();
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_level, 0, 0, 0, 0, 0), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &note_seq), 0);
+    CHECK_EQ_I(jim_os_note_is_on(JIM_UNIT_SYNTH), 1);
+    jim_os_audio(left, right, 64);
+    CHECK_EQ_I(left[9], 0);    /* the source's process split at the note's frame */
+    CHECK_EQ_I(left[10], 7000);
+    CHECK_EQ_I(jim_os_note_on(JIM_UNIT_SYNTH, 0), 0); /* off: its last notes, at frame 0 */
+    CHECK_EQ_I(jim_os_note_is_on(JIM_UNIT_SYNTH), 0);
+    CHECK_EQ_I(block(), 1);
+    CHECK_EQ_I(left[0], 1);
+    CHECK_EQ_I(block(), 1); /* and nothing more */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, 3, &note_seq), -1); /* a chain's place isn't put */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, JIM_NOTE_PLACE, &note_seq), -1);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &fx_plus), -1); /* not a note effect */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_NOTE_PLACE, 0), 0); /* emptied */
+    CHECK_EQ_I(jim_os_note_on(JIM_UNIT_SYNTH, 1), -1);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, 0, 0), -1); /* a channel keeps its source */
+}
+
+/* A source hearing the input (JIM_FLAG_INPUT): its input, or -1 with none. */
+static void echo(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    (void)state;
+    for (uint32_t i = 0; i < n; i++) {
+        ol[i] = il ? il[i] : -1;
+        or_[i] = ir ? ir[i] : -1;
+    }
+}
+static const jim_module source_hearing = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.hear", .name = "hear",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = one_init, .handle_event = one_event, .process = echo, .flags = JIM_FLAG_INPUT,
+};
+static const jim_module source_deaf = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.deaf", .name = "deaf",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = one_init, .handle_event = one_event, .process = echo,
+};
+static const jim_module fx_tail = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT, .id = "test.tail", .name = "tail",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 1000 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = one_init, .handle_event = one_event, .process = plus, .flags = JIM_FLAG_TAIL,
+};
+
+static void test_input_and_tails(void)
+{
+    fresh();
+    static q31 in[256];
+    for (int i = 0; i < 256; i++) {
+        in[i] = 500;
+    }
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_hearing, 0, 0, 0, 0, 0), 0);
+    jim_os_audio_in(in, in, 256);
+    CHECK_EQ_I(block(), 500); /* the input, not monitored: the sampler hears it, nobody else */
+    jim_os_audio_in(0, 0, 0);
+    CHECK_EQ_I(block(), -1); /* no input: null */
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_deaf, 0, 0, 0, 0, 0), 0);
+    jim_os_audio_in(in, in, 256);
+    CHECK_EQ_I(block(), -1); /* without the flag: null */
+    /* a tail: the input channel, not monitored, still runs its inserts on silence while one has JIM_FLAG_TAIL */
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_INPUT, 1, &fx_plus), 0);
+    CHECK_EQ_I(block(), 0);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_INPUT, 2, &fx_tail), 0);
+    CHECK_EQ_I(block(), P + P);
+    jim_os_remove(JIM_UNIT_INPUT, 2);
+    jim_os_remove(JIM_UNIT_INPUT, 1);
+    jim_os_audio_in(0, 0, 0);
+    block();
+}
+
+/* A multitrack of two tracks (100 and 200; its process: in + 300), a mixer (in + t0 + 2 t1), a recorder (+ its value)
+ * and a clock (a click of 3; its clock_out at 60 BPM). */
+static void tape_process(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    (void)state;
+    for (uint32_t i = 0; i < n; i++) {
+        ol[i] = il[i] + 300;
+        or_[i] = ir[i] + 300;
+    }
+}
+static void tape_tracks(void *state, const q31 *il, const q31 *ir, q31 *const *t, uint32_t count, q31 *ol, q31 *or_,
+                        uint32_t n)
+{
+    (void)state, (void)il, (void)ir, (void)ol, (void)or_;
+    for (uint32_t i = 0; i < n; i++) {
+        t[0][i] = 100;
+        if (count > 1) {
+            t[1][i] = 200;
+        }
+    }
+}
+static void mix_tracks(void *state, const q31 *il, const q31 *ir, q31 *const *t, uint32_t count, q31 *ol, q31 *or_,
+                       uint32_t n)
+{
+    (void)state;
+    for (uint32_t i = 0; i < n; i++) {
+        ol[i] = il[i] + t[0][i] + (count > 1 ? 2 * t[1][i] : 0);
+        or_[i] = ir[i];
+    }
+}
+static const jim_clock *seen_clock;
+static jim_clock *seen_clock_out;
+static void clock_init(void *state, const jim_module_config *config)
+{
+    one_init(state, config);
+    seen_clock = config->clock;
+    seen_clock_out = config->clock_out;
+    if (config->clock_out) {
+        config->clock_out->bpm_x100 = 6000;
+        config->clock_out->beats_per_bar = 4;
+    }
+}
+static void click(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    (void)state, (void)il, (void)ir;
+    for (uint32_t i = 0; i < n; i++) {
+        ol[i] = or_[i] = 3;
+    }
+}
+#define M5(var, kind_, fn, ...)                                                                                       \
+    static const jim_module var = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = kind_, .id = "test." #var,        \
+                                    .name = #var, .state_size = sizeof(one_state), .state_align = 4,                 \
+                                    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },                    \
+                                    .init = one_init, .handle_event = one_event, .process = fn, __VA_ARGS__ }
+M5(tape2, JIM_MODULE_TAPE, tape_process, .tracks = 2, .process_tracks = tape_tracks);
+M5(mixer, JIM_MODULE_MIXER, dc, .process_tracks = mix_tracks);
+M5(recorder, JIM_MODULE_RECORDER, plus);
+static const jim_module metronome = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_CLOCK,
+                                      .id = "test.metronome", .name = "metronome", .state_size = sizeof(one_state),
+                                      .state_align = 4, .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+                                      .init = clock_init, .handle_event = one_event, .process = click };
+
+static void test_mixer_recorder_clock(void)
+{
+    static uint64_t big[1024]; /* 8 KB: the tracks' buffers too */
+    jim_os_memory(big, sizeof big, 0, 0);
+    static uint64_t tape_state[4];
+    jim_os_set_engine(&source_7, synth_state, sizeof synth_state);
+    jim_os_set_module(JIM_SLOT_TAPE, &tape2, tape_state, sizeof tape_state, 0, 0);
+    CHECK_EQ_I(block(), 300); /* no mixer: the tape's own sum */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MIXER, 0, &mixer), 0);
+    CHECK_EQ_I(block(), 100 + 2 * 200); /* the mixer gets the two tracks */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MIXER, 0, &fx_plus), -1); /* not a mixer */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_RECORDER, 0, &recorder), 0);
+    const int16_t v[JIM_PARAM_COUNT] = { 50, -1, -1, -1, -1, -1, -1, -1 };
+    jim_os_set_values(JIM_UNIT_RECORDER, 0, v);
+    CHECK_EQ_I(block(), 500 + 50); /* after the master: its playback added */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_CLOCK, 0, &metronome), 0);
+    CHECK(seen_clock != 0 && seen_clock_out != 0);
+    CHECK_EQ_I(block(), 500 + 3 + 50); /* the click before the recorder: every output */
+    const uint32_t fpt = seen_clock->frames_per_tick_q16;
+    CHECK_EQ_I(seen_clock->bpm_x100, 6000); /* the module's tempo, followed */
+    CHECK_EQ_I(fpt, (uint32_t)((44100ull * 60u << 16) / (60u * 96u)));
+    const uint32_t tick = seen_clock->tick;
+    block();
+    CHECK(seen_clock->tick - tick <= 1u); /* 256 frames at 60 BPM: 0.56 of a tick */
+    for (int i = 0; i < 172; i++) {
+        block(); /* a second more: one beat */
+    }
+    CHECK(seen_clock->tick - tick >= 96u && seen_clock->tick - tick <= 97u);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_CLOCK, 0, 0), 0); /* emptied: no click */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_RECORDER, 0, 0), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MIXER, 0, 0), 0);
+    CHECK_EQ_I(block(), 300);
+}
+
+/* ADR 0009: a modulator's offset onto its target's base, once a chunk; the target follows its place; notes retrigger. */
+static int retriggers;
+static q15 offset_of(void *state, uint32_t frames)
+{
+    (void)frames;
+    return (q15)((one_state *)state)->value;
+}
+static void mod_event(void *state, const jim_event *e)
+{
+    retriggers += e->type == JIM_EVENT_NOTE_ON;
+    one_event(state, e);
+}
+static const jim_module modulator = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MODULATOR, .id = "test.mod", .name = "mod",
+    .state_size = sizeof(one_state), .state_align = 4, .params = { { "a", 0 }, { "b", 0 } },
+    .init = one_init, .handle_event = mod_event, .process = dc, .modulate = offset_of,
+};
+
+static void test_modulation(void)
+{
+    fresh();
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_plus), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &modulator), 0); /* params 2 and 3 unnamed: the host's */
+    const int16_t v[JIM_PARAM_COUNT] = { 2000, -1, -1, -1, -1, -1, -1, -1 };
+    jim_os_set_values(JIM_UNIT_SYNTH, JIM_MOD_PLACE, v); /* its offset: +2000 */
+    CHECK_EQ_I(jim_os_route(JIM_UNIT_SYNTH, 0, JIM_UNIT_SYNTH, 1, 0), 0); /* onto the +1000's amount */
+    block();
+    CHECK_EQ_I(block(), P + 2000 + 300); /* + the tape's 300 (test_mixer_recorder_clock) */
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_times2), 0); /* the target moves to place 2: followed */
+    block();
+    CHECK_EQ_I(block(), P + 2000 + 300); /* + the tape's 300 (test_mixer_recorder_clock) */
+    retriggers = 0;
+    const jim_event on = { 0, JIM_EVENT_NOTE_ON, 60, 100, 0, 0 };
+    jim_audio_send(JIM_SLOT_SYNTH, &on);
+    block();
+    CHECK_EQ_I(retriggers, 1); /* a channel's notes reach its modulators */
+    jim_os_remove(JIM_UNIT_SYNTH, 2); /* the target gone: the route with it */
+    CHECK_EQ_I(block(), 300);
+    CHECK_EQ_I(jim_os_route(JIM_UNIT_TAPE, 0, JIM_UNIT_SYNTH, 0, 0), -1); /* the tape has no modulators */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0), 0);
+    jim_os_remove(JIM_UNIT_SYNTH, 1);
+}
+
 int main(void)
 {
     RUN(test_order);
@@ -345,5 +601,9 @@ int main(void)
     RUN(test_cpu);
     RUN(test_guard);
     RUN(test_set_source);
+    RUN(test_note_place);
+    RUN(test_input_and_tails);
+    RUN(test_mixer_recorder_clock);
+    RUN(test_modulation);
     return test_summary();
 }

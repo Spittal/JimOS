@@ -184,3 +184,38 @@ recording of the master).
   (designated initialisers), and ABI 5 modules are refused, as always.
 - The audio path does more per block (event splitting, the note place,
   modulators); each comes with a benchmark (bench_os_audio).
+
+## The host as built (2026-12-03, the Platform lane)
+
+All of the host's half above is in `core/os` (audio.c, os.c) and both platforms; `tests/test_graph.c` and
+`tests/ui/m5_pages.jss` exercise it. Where it differs from the plan, and why:
+
+- **Units and places.** Three more units, each only a place 0 (`JIM_UNIT_MIXER`, `JIM_UNIT_RECORDER`,
+  `JIM_UNIT_CLOCK`; slots of the same names). The synth's and the drum's note effect is `JIM_NOTE_PLACE`, each
+  channel's and the master's modulators `JIM_MOD_PLACE` + 0..3. `jim_os_put(unit, place, module)` puts or empties
+  any of them (and a unit's place 0, through `jim_os_set_source`); effects are still inserted.
+- **The order of a chunk** (64 frames): the clock published; the modulators (the master's, then the channels');
+  the input channel's sound (its module's, run whether heard or not, so a sampler hears the library; or the
+  platform's input); the channels, a `JIM_FLAG_INPUT` source hearing that sound and the note effect's notes
+  delivered at their frames (the source's process split there); the multitrack, which with a mixer gives its
+  tracks and the mixer mixes them in; the master's effects; the click (the owner: every output); the recorder; the
+  clock advanced.
+- **Modulation every chunk (64 frames), not every 32.** The offset is applied between chunks, like every other
+  event; 32 would split every source in two. At 689 Hz into a module's own glide it is as smooth. A target's base
+  is the last PARAM it was sent (the player's), so turning a modulated control moves the centre.
+- **A tail** (`JIM_FLAG_TAIL`) keeps a silent channel's inserts running on silence; without one they stop as
+  before.
+- **A note effect turned off** gets `STOP`, then its notes() once more with 0 frames: what it gives (its
+  note-offs) reaches the source at the next chunk's start.
+- **The recorder takes what slow memory there is**, leaving 6 MB for samplers and effects (the ABI allows less
+  than asked): about 45 s on the unit, whose slow arena also holds the 6 MB file store.
+- **The library is an input source,** not a fixed slot: with it in the input slot the live input isn't heard, so
+  shift + mic steps mic, line, then each input module in the catalogue. Its orange click's request reaches the
+  core through the platform (`jim_os_take_sample`), which alone knows the library module.
+- **Pages over a mode** (os.c's `over`): T2 the voice bank; the sequencer key's note effect, shift + it the
+  list; the tempo key; COM; T4 and shift + T4. A mode key leaves any of them; T1 and T3 too. The mixer key's main
+  page is the mixer (T1), its effects T3.
+- **The voice bank is kept per channel** for now, sent whole whenever a source with `JIM_FLAG_VOICE` arrives; per
+  sound with the Presets format is next.
+- **Cost** (Blackfin simulator, bench_os_audio): the core's own per-frame overhead with one channel heard rose
+  from 9.9 to 15.0 cycles a frame (0.06% of the budget): the clock, the modulator pass, the tail checks.

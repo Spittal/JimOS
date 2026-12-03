@@ -12,13 +12,15 @@
 #include "jim/store.h"
 
 #include "arena.h"
+#include "clock.h"
 #include "jim/hal.h"
 
 #define CHUNK 64u /* frames a pass: the working buffers are this long (ADR 0008: 1 KB of L1) */
 #define QUEUE 64u /* a power of two */
-#define PLACES (1u + JIM_CHAIN_MAX)
-#define CATALOGUE 16u
+#define PLACES JIM_PLACES
+#define CATALOGUE 32u
 #define PENDING 8u /* removals waiting for the audio path to let go */
+#define RESERVE_SLOW (6u << 20) /* slow memory a recorder leaves for the rest (samplers, delays): 6 MB */
 
 #if defined(__bfin__)
 #define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop only: SDRAM, not L1 (not loaded, so set at use) */
@@ -43,7 +45,8 @@ static struct jim_view_place {
     uint8_t values[JIM_PARAM_COUNT];
     uint8_t bypassed;
     uint32_t added; /* when it was inserted (a count): the guard bypasses the newest first */
-} view[JIM_UNITS][PLACES];
+} view[JIM_UNITS][PLACES] MAIN_LOOP_DATA; /* main loop only: SDRAM (cleared once, at the first jim_os_memory) */
+static int view_ready; /* L1 .bss, zeroed at start: whether `view` has been cleared */
 static uint8_t view_lengths[JIM_UNITS];
 /* ADR 0009: each place's big memory's size, and the library sample loaded into it (its name, and a checksum of what
  * the module said it uses, so saving knows whether it changed). */
@@ -56,7 +59,7 @@ static struct {
 static const jim_module *instruments[JIM_UNITS][INSTRUMENTS] MAIN_LOOP_DATA;
 static unsigned instrument_count[JIM_UNITS] MAIN_LOOP_DATA;
 
-enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS };
+enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS, CMD_ROUTE };
 static struct {
     uint8_t command, unit, place;
     jim_event event;
@@ -66,6 +69,25 @@ static struct {
 static volatile uint32_t head, tail; /* head: written by the producer only; tail: by the consumer only */
 
 static const q31 *in_left, *in_right; /* E80: this block's input, if the platform has one */
+/* ADR 0009: the tempo. The counter is the audio path's; `clock_wanted` the clock module's clock_out. */
+static jim_clock_counter clock_counter;
+static jim_clock clock_wanted MAIN_LOOP_DATA;
+static void *audio_scratch; /* config.audio_scratch */
+static uint32_t audio_scratch_bytes;
+/* The multitrack's tracks for the mixer (ADR 0009): chunk-long mono buffers, allocated with the first mixer. */
+#define TRACKS_MAX 16u
+static q31 *tracks[TRACKS_MAX];
+static uint8_t track_count;
+static uint8_t flush[JIM_UNITS]; /* a note effect turned off: its last notes go to the source at the next chunk */
+/* ADR 0009, modulation (the audio path's): each modulator's target (unit, place, parameter), the target's base value
+ * (what the player set: the last PARAM it was sent) and what was last sent. Once a chunk each modulator's offset is
+ * added to the base, saturated, and sent when it changed. The channels' and the master's: index 0-2, 3. */
+typedef struct {
+    uint8_t unit, place, to; /* `to`: the parameter + 1; 0: no target (zeroed at start: none) */
+    q15 base, last;
+} route_t;
+static route_t routes[4][JIM_MODS_MAX];
+static uint8_t modulators_in; /* how many modulators the graph holds: none, no pass */
 static uint32_t in_frames;
 static volatile int monitor; /* the mic key: the input channel is heard (and so recorded) */
 
@@ -83,7 +105,8 @@ static struct {
 } pending[PENDING];
 
 /* CPU (ADR 0008): cycles per place, summed over a window of a second of audio, then published for the main loop. */
-static uint32_t cycles_now[JIM_UNITS][PLACES], cycles_last[JIM_UNITS][PLACES];
+static uint32_t cycles_now[JIM_UNITS][PLACES];
+static uint32_t cycles_last[JIM_UNITS][PLACES] MAIN_LOOP_DATA; /* written once a window; read after window_done */
 static uint32_t window_frames;
 static volatile uint32_t window_done; /* frames in the published window */
 #define WINDOW_FRAMES JIM_SAMPLE_RATE
@@ -181,6 +204,9 @@ JIM_COLD static const char *refusal(const jim_module *e)
         return "refused: a callback missing";
     }
     for (unsigned p = 0; p < JIM_ENCODERS; p++) {
+        if (e->kind == JIM_MODULE_MODULATOR && p >= 2u && !e->params[p].name) {
+            continue; /* a modulator's white and orange are the host's target (ADR 0009) */
+        }
         if (!named(e->params[p].name)) {
             return "refused: each encoder's parameter needs a name (12 characters at most)";
         }
@@ -195,6 +221,9 @@ JIM_COLD static const char *refusal(const jim_module *e)
             return "refused: a tap's name is empty or over 12 characters";
         }
     }
+    if (e->kind == JIM_MODULE_MODULATOR && (e->params[0].name == 0 || e->params[1].name == 0)) {
+        return "refused: a modulator names its first two parameters (2 and 3 are the host's target)";
+    }
     if (e->kind == JIM_MODULE_SYNTH && (e->keys & (0xFFu << JIM_MKEY_S1))) {
         return "refused: the number keys are the shell's sound keys"; /* ADR 0009 */
     }
@@ -203,8 +232,48 @@ JIM_COLD static const char *refusal(const jim_module *e)
 
 JIM_COLD static unsigned slot_unit(jim_slot slot)
 {
-    return slot == JIM_SLOT_SYNTH ? JIM_UNIT_SYNTH : slot == JIM_SLOT_DRUM ? JIM_UNIT_DRUM
-           : slot == JIM_SLOT_INPUT ? JIM_UNIT_INPUT : JIM_UNIT_TAPE;
+    static const uint8_t units[JIM_SLOTS] = { [JIM_SLOT_SYNTH] = JIM_UNIT_SYNTH, [JIM_SLOT_TAPE] = JIM_UNIT_TAPE,
+                                              [JIM_SLOT_DRUM] = JIM_UNIT_DRUM, [JIM_SLOT_INPUT] = JIM_UNIT_INPUT,
+                                              [JIM_SLOT_MIXER] = JIM_UNIT_MIXER,
+                                              [JIM_SLOT_RECORDER] = JIM_UNIT_RECORDER,
+                                              [JIM_SLOT_CLOCK] = JIM_UNIT_CLOCK };
+    return units[slot];
+}
+
+/* The kind a place takes: a unit's place 0 its slot's, the note place a note effect, a modulator's a modulator, the
+ * rest effects; 0: none (the master's place 0, the note place outside synth and drum). */
+JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
+{
+    static const uint8_t sources[JIM_UNITS] = { JIM_MODULE_SYNTH, JIM_MODULE_SYNTH, JIM_MODULE_INPUT, JIM_MODULE_TAPE, 0,
+                                                JIM_MODULE_MIXER, JIM_MODULE_RECORDER, JIM_MODULE_CLOCK };
+    if (unit >= JIM_UNITS || place >= PLACES) {
+        return 0;
+    }
+    if (place == 0) {
+        return sources[unit];
+    }
+    if (place == JIM_NOTE_PLACE) {
+        return unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM ? JIM_MODULE_NOTE : 0u;
+    }
+    if (place >= JIM_MOD_PLACE) {
+        return unit <= JIM_UNIT_INPUT || unit == JIM_UNIT_MASTER ? JIM_MODULE_MODULATOR : 0u;
+    }
+    return unit <= JIM_UNIT_INPUT || unit == JIM_UNIT_MASTER ? JIM_MODULE_EFFECT : 0u;
+}
+
+/* What a module at `unit` is given at init (ADR 0007, 0009). */
+JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e, void *bulk, uint32_t bulk_bytes)
+{
+    const jim_module_config config = {
+        .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk, .bulk_bytes = bulk_bytes,
+        .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
+        .clock = jim_clock_public(&clock_counter),
+        .clock_out = unit == JIM_UNIT_CLOCK && e->kind == JIM_MODULE_CLOCK ? &clock_wanted : 0,
+        .audio_scratch = audio_scratch, .audio_scratch_bytes = audio_scratch_bytes,
+        .tracks = e->kind == JIM_MODULE_MIXER ? track_count : 0u,
+        .samples = &library,
+    };
+    return config;
 }
 
 JIM_COLD static int is_channel(unsigned unit)
@@ -220,15 +289,30 @@ JIM_COLD static void starting_values(unsigned unit, unsigned place, const jim_mo
 }
 
 JIM_COLD static void record(unsigned unit, unsigned place, uint32_t bulk_bytes, const char *sample, uint32_t loaded);
+JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, const int16_t *values, const void *data,
+                        uint32_t bytes, uint16_t version, const char *sample);
+JIM_COLD static int make_tracks(void);
+
+/* The main loop's data in SDRAM cleared and the clock started, once, by whichever comes first: jim_os_memory, or a
+ * slot set by a platform (or a test) that has no arenas. */
+JIM_COLD static void ready(void)
+{
+    if (!view_ready) {
+        view_ready = 1;
+        jim_hal_clear(view, sizeof view);
+        jim_hal_clear(&clock_wanted, sizeof clock_wanted);
+        jim_clock_init(&clock_counter, JIM_CLOCK_BPM_START, 4);
+    }
+}
 
 JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uint32_t size, void *bulk, uint32_t bulk_bytes)
 {
+    ready();
     if ((unsigned)slot >= JIM_SLOTS) {
         return;
     }
     const unsigned unit = slot_unit(slot);
-    const uint32_t want = slot == JIM_SLOT_TAPE ? JIM_MODULE_TAPE : slot == JIM_SLOT_INPUT ? JIM_MODULE_INPUT
-                                                                                            : JIM_MODULE_SYNTH;
+    const uint32_t want = want_kind(unit, 0);
     const char *why = refusal(e);
     if (!why && (size < e->state_size || ((uintptr_t)s & (e->state_align - 1u)) != 0)) {
         why = "refused: state size or alignment";
@@ -247,10 +331,15 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     }
     bulk_bytes = bulk && bulk_bytes > e->bulk_size ? e->bulk_size : bulk ? bulk_bytes : 0u;
     /* `bulk` comes zeroed from the platform: tens of MB, which on the unit only memory DMA may clear (E40, E63) */
-    const jim_module_config config = { .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk, .bulk_bytes = bulk_bytes,
-                                       .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
-                                       .samples = &library };
+    if (e->kind == JIM_MODULE_MIXER && !make_tracks()) {
+        jim_hal_log(JIM_LOG_ERROR, "module", "refused: no memory for the tracks");
+        return;
+    }
+    const jim_module_config config = config_for(unit, e, bulk, bulk_bytes);
     e->init(s, &config);
+    if (e->kind == JIM_MODULE_CLOCK) {
+        jim_clock_follow(&clock_counter, &clock_wanted); /* its tempo from the start */
+    }
     view[unit][0].module = e;
     view[unit][0].state = s;
     view[unit][0].bulk = bulk; /* the platform's: unalloc never frees it (ADR 0009: jim_os_slot_bulk reports it) */
@@ -264,6 +353,12 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
 JIM_COLD void jim_os_set_engine(const jim_module *e, void *s, uint32_t size)
 {
     jim_os_set_module(JIM_SLOT_SYNTH, e, s, size, 0, 0);
+}
+
+JIM_COLD void jim_os_audio_scratch(void *p, uint32_t bytes)
+{
+    audio_scratch = p;
+    audio_scratch_bytes = p ? bytes : 0u;
 }
 
 JIM_COLD void jim_os_idle_scratch(void *p, uint32_t bytes)
@@ -281,12 +376,16 @@ JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_
 {
     /* first of all (the platform calls this before anything else): main-loop data in SDRAM isn't zeroed at start */
     jim_arena_init(&fast_more, 0, 0);
+    ready();
     for (unsigned u = 0; u < JIM_UNITS; u++) {
         instrument_count[u] = 0;
         for (unsigned p = 0; p < PLACES; p++) {
             records[u][p].bulk_bytes = records[u][p].sample_sum = 0;
             records[u][p].sample[0] = 0;
         }
+    }
+    for (unsigned i = 0; i < PENDING; i++) { /* frees waiting for the old arenas would land in the new ones */
+        pending[i].state = pending[i].bulk = 0;
     }
     jim_arena_init(&fast_arena, fast, fast_bytes);
     jim_arena_init(&slow_arena, slow, slow_bytes);
@@ -303,8 +402,20 @@ JIM_COLD int jim_os_catalogue_add(const jim_module *module)
 
 JIM_COLD unsigned jim_audio_catalogue(const jim_module *const **list)
 {
-    *list = catalogue;
-    return catalogue_count;
+    static const jim_module *effects[CATALOGUE]; /* the effects: the effects list's "add" */
+    *list = effects;
+    return jim_audio_catalogue_of(JIM_MODULE_EFFECT, effects, CATALOGUE);
+}
+
+JIM_COLD unsigned jim_audio_catalogue_of(uint32_t kind, const jim_module **out, unsigned max)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < catalogue_count && n < max; i++) {
+        if (catalogue[i]->kind == kind) {
+            out[n++] = catalogue[i];
+        }
+    }
+    return n;
 }
 
 JIM_COLD static void collect(void) /* frees what removed modules held, once the audio path has let go */
@@ -322,6 +433,16 @@ JIM_COLD static void collect(void) /* frees what removed modules held, once the 
 JIM_COLD void jim_audio_collect(void)
 {
     collect();
+    /* ADR 0009: the clock follows its module's wishes (the division done here, never on the audio path) */
+    jim_clock_follow(&clock_counter, view[JIM_UNIT_CLOCK][0].module ? &clock_wanted : 0);
+    for (unsigned u = 0; u < JIM_UNITS; u++) { /* every pass, screen shown or not: a recorder writing to storage */
+        for (unsigned p = 0; p < PLACES; p++) {
+            const jim_module *e = view[u][p].module;
+            if (e && e->background) {
+                e->background(view[u][p].state);
+            }
+        }
+    }
 }
 
 JIM_COLD static void *alloc(uint32_t bytes, uint32_t align, int fast_first)
@@ -363,12 +484,11 @@ JIM_COLD static uint32_t used_now(unsigned unit, unsigned place)
 
 /* init, then the library's sample into bulk (ADR 0009: before load), then load: a state before it joins the audio
  * graph. With a sample and no saved state the host calls load(state, NULL, sample_bytes, 0) (the Sampler lane). */
-JIM_COLD static void prepare(const jim_module *e, void *state, void *bulk, uint32_t bulk_bytes, const void *data,
-                             uint32_t bytes, uint16_t version, const char *sample, uint32_t *sample_bytes)
+JIM_COLD static void prepare(unsigned unit, const jim_module *e, void *state, void *bulk, uint32_t bulk_bytes,
+                             const void *data, uint32_t bytes, uint16_t version, const char *sample,
+                             uint32_t *sample_bytes)
 {
-    const jim_module_config config = { .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk, .bulk_bytes = bulk_bytes,
-                                       .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
-                                       .samples = &library };
+    const jim_module_config config = config_for(unit, e, bulk, bulk_bytes);
     e->init(state, &config);
     int32_t got = -1;
     if (sample && sample[0] && bulk) {
@@ -385,6 +505,20 @@ JIM_COLD static void prepare(const jim_module *e, void *state, void *bulk, uint3
     }
 }
 
+/* A shown value (0..JIM_OS_VALUE_MAX) as sent: a choice's i * Q15_MAX / (n - 1) (ADR 0009), else scaled. */
+JIM_COLD q15 jim_audio_value_q15(const char *const *choices, int value)
+{
+    unsigned n = 0;
+    while (choices && choices[n]) {
+        n++;
+    }
+    if (n >= 2u) {
+        const int i = (value * (int)(n - 1u) + JIM_OS_VALUE_MAX / 2) / JIM_OS_VALUE_MAX;
+        return (q15)(i * Q15_MAX / (int)(n - 1u));
+    }
+    return (q15)(value * Q15_MAX / JIM_OS_VALUE_MAX);
+}
+
 /* A place's values: what the screen shows and the PARAM events, from q15 (JIM_OS_NO_VALUE: the shown value kept). */
 JIM_COLD static void send_values(unsigned unit, unsigned place, const int16_t *values)
 {
@@ -393,10 +527,11 @@ JIM_COLD static void send_values(unsigned unit, unsigned place, const int16_t *v
         if (!e->params[p].name || (e->endless & (1u << p))) {
             continue;
         }
-        q15 v = (q15)(view[unit][place].values[p] * Q15_MAX / JIM_OS_VALUE_MAX);
-        if (values && values[p] != JIM_OS_NO_VALUE) {
-            v = values[p] < 0 ? 0 : values[p];
-            view[unit][place].values[p] = (uint8_t)((v * JIM_OS_VALUE_MAX + Q15_MAX / 2) / Q15_MAX);
+        q15 v = jim_audio_value_q15(e->choices[p], view[unit][place].values[p]);
+        if (values && values[p] != JIM_OS_NO_VALUE) { /* a preset's value exactly, a choice's snapped */
+            const q15 given = values[p] < 0 ? 0 : values[p];
+            view[unit][place].values[p] = (uint8_t)((given * JIM_OS_VALUE_MAX + Q15_MAX / 2) / Q15_MAX);
+            v = e->choices[p] ? jim_audio_value_q15(e->choices[p], view[unit][place].values[p]) : given;
         }
         const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)p, v };
         push(CMD_EVENT, unit, place, &ev, 0, 0);
@@ -452,7 +587,7 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
         return -1;
     }
     uint32_t loaded;
-    prepare(e, state, bulk, bulk ? e->bulk_size : 0u, data, bytes, version, sample, &loaded);
+    prepare(unit, e, state, bulk, bulk ? e->bulk_size : 0u, data, bytes, version, sample, &loaded);
     for (unsigned i = view_lengths[unit]; i >= place; i--) { /* make room in the view */
         view[unit][i + 1u] = view[unit][i];
         records[unit][i + 1u] = records[unit][i];
@@ -578,18 +713,49 @@ JIM_COLD int jim_os_move(jim_unit unit, unsigned place, int delta)
     return 0;
 }
 
-JIM_COLD int jim_os_set_source(jim_unit channel, const jim_module *e, const int16_t *values, const void *data,
+/* The multitrack's tracks for a mixer: chunk-long mono buffers, one per track the multitrack declares (fast memory
+ * first). 1 if there are as many as it declares (none is fine). */
+JIM_COLD static int make_tracks(void)
+{
+    const jim_module *tape = view[JIM_UNIT_TAPE][0].module;
+    const unsigned want = tape && tape->process_tracks ? (tape->tracks < TRACKS_MAX ? tape->tracks : TRACKS_MAX) : 0u;
+    for (unsigned i = track_count; i < want; i++) {
+        tracks[i] = alloc(CHUNK * sizeof(q31), 32u, 1);
+        if (!tracks[i]) {
+            return 0;
+        }
+        track_count = (uint8_t)(i + 1u); /* only ever grows: the audio path may be reading them */
+    }
+    return 1;
+}
+
+JIM_COLD int jim_os_set_source(jim_unit unit, const jim_module *e, const int16_t *values, const void *data,
                                uint32_t bytes, uint16_t version, const char *sample)
 {
+    return put((unsigned)unit, 0, e, values, data, bytes, version, sample);
+}
+
+JIM_COLD int jim_os_put(jim_unit unit, unsigned place, const jim_module *e)
+{
+    return put((unsigned)unit, place, e, 0, 0, 0, 0, 0);
+}
+
+/* A module put at a place (a source, the note place, a modulator's), or the place emptied (e null): the old one's notes
+ * stopped and its memory freed once the audio path has let go. */
+JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, const int16_t *values, const void *data,
+                        uint32_t bytes, uint16_t version, const char *sample)
+{
     collect();
-    const char *why = refusal(e);
-    if (!why && e->kind != JIM_MODULE_SYNTH) {
-        why = "refused: a channel's source is a synth";
+    const uint32_t want = want_kind(unit, place);
+    const char *why = e ? refusal(e) : 0;
+    if (!want || (place > 0 && place <= JIM_CHAIN_MAX)) {
+        why = "refused: no such place";
+    } else if (!why && e && e->kind != want) {
+        why = "refused: not a module of this place's kind";
+    } else if (!e && place == 0 && (unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM || unit == JIM_UNIT_TAPE)) {
+        why = "refused: the channel keeps its source";
     }
-    if (!why && channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) {
-        why = "refused: only the synth and drum channels change their source";
-    }
-    if (!why && (e->state_align > 32u || head - tail + 2u + JIM_PARAM_COUNT > QUEUE)) {
+    if (!why && e && (e->state_align > 32u || head - tail + 4u + JIM_PARAM_COUNT > QUEUE)) {
         why = e->state_align > 32u ? "refused: state alignment over 32" : "refused: busy, try again";
     }
     unsigned slot = PENDING;
@@ -599,40 +765,113 @@ JIM_COLD int jim_os_set_source(jim_unit channel, const jim_module *e, const int1
     if (!why && slot == PENDING) {
         why = "refused: busy, try again"; /* too many changes still in flight */
     }
+    if (!why && e && e->kind == JIM_MODULE_MIXER && !make_tracks()) {
+        why = "refused: no memory for the tracks";
+    }
     void *state = 0, *bulk = 0;
-    if (!why) {
+    if (!why && e) {
         state = alloc(e->state_size, e->state_align, 1);
         why = state ? 0 : "refused: no memory for its state";
     }
-    if (!why && e->bulk_size) {
-        bulk = alloc(e->bulk_size, 32u, 0); /* none: the module runs without, as the ABI allows */
+    uint32_t bulk_bytes = e ? e->bulk_size : 0u;
+    if (!why && e && e->kind == JIM_MODULE_RECORDER) {
+        /* a recorder takes what there is (the ABI allows less than asked), leaving room for samplers and effects */
+        const uint32_t free = jim_arena_largest(&slow_arena);
+        const uint32_t room = free > RESERVE_SLOW ? (free - RESERVE_SLOW) & ~31u : 0u;
+        bulk_bytes = room < bulk_bytes ? room : bulk_bytes;
+    }
+    if (!why && e && bulk_bytes) {
+        bulk = alloc(bulk_bytes, 32u, 0); /* none: the module runs without, as the ABI allows */
     }
     if (why) {
         unalloc(state);
         jim_hal_log(JIM_LOG_ERROR, "module", why);
         return -1;
     }
-    uint32_t loaded;
-    prepare(e, state, bulk, bulk ? e->bulk_size : 0u, data, bytes, version, sample, &loaded);
-    if (view[channel][0].module) { /* the old source: its notes stop now; its memory goes once the audio has let go */
-        const jim_event stop = { 0, JIM_EVENT_STOP, 0, 0, 0, 0 };
-        push(CMD_EVENT, channel, 0, &stop, 0, 0);
-        pending[slot].state = view[channel][0].state; /* the platform's own memory is never freed (unalloc) */
-        pending[slot].bulk = view[channel][0].bulk;
+    bulk_bytes = bulk ? bulk_bytes : 0u;
+    uint32_t loaded = 0;
+    if (e) {
+        prepare(unit, e, state, bulk, bulk_bytes, data, bytes, version, sample, &loaded);
     }
-    push(CMD_SET, channel, 0, 0, e, state);
+    if (view[unit][place].module) { /* the old one: its notes stop now; its memory goes once the audio has let go */
+        const jim_event stop = { 0, JIM_EVENT_STOP, 0, 0, 0, 0 };
+        push(CMD_EVENT, unit, place, &stop, 0, 0);
+        if (place == JIM_NOTE_PLACE) {
+            const jim_event off = { 0, JIM_EVENT_PARAM, 1, 0, 0, 0 };
+            push(CMD_BYPASS, unit, place, &off, 0, 0); /* its last notes to the source */
+        }
+        pending[slot].state = view[unit][place].state; /* the platform's own memory is never freed (unalloc) */
+        pending[slot].bulk = view[unit][place].bulk;
+    }
+    push(CMD_SET, unit, place, 0, e, state);
+    if (place >= JIM_MOD_PLACE) {
+        const jim_event none = { 0, JIM_EVENT_PARAM, 0, 0, 0, 0 };
+        push(CMD_ROUTE, unit, place, &none, 0, 0); /* a new modulator starts without a target */
+    }
     pending[slot].mark = head;
-    view[channel][0].module = e;
-    view[channel][0].state = state;
-    view[channel][0].bulk = bulk;
-    starting_values(channel, 0, e);
-    record(channel, 0, bulk ? e->bulk_size : 0u, sample, loaded);
-    send_values(channel, 0, values);
+    view[unit][place].module = e;
+    view[unit][place].state = state;
+    view[unit][place].bulk = bulk;
+    view[unit][place].bypassed = 0;
+    if (e) {
+        starting_values(unit, place, e);
+        record(unit, place, bulk_bytes, sample, loaded);
+        send_values(unit, place, values);
+    }
+    if (e && e->kind == JIM_MODULE_CLOCK) {
+        jim_clock_follow(&clock_counter, &clock_wanted);
+    }
     char line[48];
-    jim_str_copy(line, sizeof line, "source: ");
-    jim_str_append(line, sizeof line, e->name);
+    jim_str_copy(line, sizeof line, place == 0 ? "source: " : "put: ");
+    jim_str_append(line, sizeof line, e ? e->name : "none");
     jim_hal_log(JIM_LOG_INFO, "module", line);
     return 0;
+}
+
+JIM_COLD static int route_index(unsigned unit)
+{
+    return unit <= JIM_UNIT_INPUT ? (int)unit : unit == JIM_UNIT_MASTER ? 3 : -1;
+}
+
+JIM_COLD int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned place, int param)
+{
+    const int r = route_index((unsigned)unit);
+    if (r < 0 || mod >= JIM_MODS_MAX || queue_full() ||
+        (param >= 0 && ((unsigned)target >= JIM_UNITS || place >= JIM_NOTE_PLACE || param >= (int)JIM_PARAM_COUNT ||
+                        !view[target][place].module))) {
+        return -1;
+    }
+    /* the base: the value the target's screen shows now */
+    const jim_module *t = param >= 0 ? view[target][place].module : 0;
+    const q15 base = t ? jim_audio_value_q15(t->choices[param], view[target][place].values[param]) : 0;
+    const jim_event ev = { 0, JIM_EVENT_PARAM, (uint8_t)target, (uint8_t)place, (uint8_t)(param >= 0 ? param + 1 : 0),
+                           base };
+    return push(CMD_ROUTE, unit, JIM_MOD_PLACE + mod, &ev, 0, 0);
+}
+
+JIM_COLD int jim_os_note_on(jim_unit channel, int on)
+{
+    if (want_kind((unsigned)channel, JIM_NOTE_PLACE) != JIM_MODULE_NOTE || !view[channel][JIM_NOTE_PLACE].module ||
+        head - tail + 2u > QUEUE) {
+        return -1;
+    }
+    if ((!on) == view[channel][JIM_NOTE_PLACE].bypassed) {
+        return 0;
+    }
+    if (!on) {
+        const jim_event stop = { 0, JIM_EVENT_STOP, 0, 0, 0, 0 };
+        push(CMD_EVENT, channel, JIM_NOTE_PLACE, &stop, 0, 0);
+    }
+    const jim_event ev = { 0, JIM_EVENT_PARAM, (uint8_t)(on ? 0 : 1), 0, 0, 0 };
+    push(CMD_BYPASS, channel, JIM_NOTE_PLACE, &ev, 0, 0);
+    view[channel][JIM_NOTE_PLACE].bypassed = (uint8_t)!on;
+    return 0;
+}
+
+JIM_COLD int jim_os_note_is_on(jim_unit channel)
+{
+    return want_kind((unsigned)channel, JIM_NOTE_PLACE) == JIM_MODULE_NOTE &&
+           view[channel][JIM_NOTE_PLACE].module && !view[channel][JIM_NOTE_PLACE].bypassed;
 }
 
 JIM_COLD void jim_os_set_values(jim_unit unit, unsigned place, const int16_t values[JIM_PARAM_COUNT])
@@ -721,6 +960,11 @@ JIM_COLD const void *jim_audio_slot_state(jim_unit unit, unsigned place)
     return (unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module ? view[unit][place].state : 0;
 }
 
+JIM_COLD void *jim_os_slot_state(jim_unit unit, unsigned place)
+{
+    return jim_audio_slot_state_idle(unit, place);
+}
+
 JIM_COLD void *jim_audio_slot_state_idle(jim_unit unit, unsigned place)
 {
     return (unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module ? view[unit][place].state : 0;
@@ -761,6 +1005,88 @@ JIM_COLD uint32_t jim_os_cpu_total(void)
 
 /* ---- the audio path ---- */
 
+/* Targets follow their places in a chain (ADR 0009, as values do: E99): an insert at `place` moves those from it on
+ * (+1); a removal of `place` drops its routes and moves those after it (-1); a swap (0) of `place` and `other`. */
+static void follow_places(unsigned unit, unsigned place, unsigned other, int how)
+{
+    for (unsigned r = 0; r < 4u; r++) {
+        for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+            route_t *rt = &routes[r][k];
+            if (!rt->to || rt->unit != unit || rt->place == 0 || rt->place > JIM_CHAIN_MAX) {
+                continue;
+            }
+            if (how > 0 && rt->place >= place) {
+                rt->place++;
+            } else if (how < 0 && rt->place == place) {
+                rt->to = 0; /* its target is gone */
+            } else if (how < 0 && rt->place > place) {
+                rt->place--;
+            } else if (how == 0 && (rt->place == place || rt->place == other)) {
+                rt->place = rt->place == place ? (uint8_t)other : (uint8_t)place;
+            }
+        }
+    }
+    (void)other;
+}
+
+/* An event a place handled: a parameter's new base for routes to it; a channel's notes to its modulators too
+ * (ADR 0009: retrigger). */
+static void heard(unsigned unit, unsigned place, const jim_event *ev)
+{
+    if (ev->type == JIM_EVENT_PARAM) {
+        for (unsigned r = 0; r < 4u; r++) {
+            for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+                route_t *rt = &routes[r][k];
+                if (rt->to == ev->param + 1u && rt->unit == unit && rt->place == place) {
+                    rt->base = rt->last = ev->value;
+                }
+            }
+        }
+    } else if ((ev->type == JIM_EVENT_NOTE_ON || ev->type == JIM_EVENT_NOTE_OFF) && place == 0 &&
+               unit <= JIM_UNIT_INPUT) {
+        for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+            const place_t *m = &graph[unit][JIM_MOD_PLACE + k];
+            if (m->module) {
+                m->module->handle_event(m->state, ev);
+            }
+        }
+    }
+}
+
+/* Once a chunk: each modulator's offset onto its target's base, sent when it changed; the master's first. */
+static void modulate(uint32_t n)
+{
+    if (!modulators_in) {
+        return;
+    }
+    static const uint8_t order[4] = { 3, 0, 1, 2 };
+    static const uint8_t units[4] = { JIM_UNIT_SYNTH, JIM_UNIT_DRUM, JIM_UNIT_INPUT, JIM_UNIT_MASTER };
+    for (unsigned o = 0; o < 4u; o++) {
+        const unsigned r = order[o], unit = units[r];
+        for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+            const place_t *m = &graph[unit][JIM_MOD_PLACE + k];
+            route_t *rt = &routes[r][k];
+            if (!m->module || !m->module->modulate) {
+                continue;
+            }
+            const uint32_t t0 = jim_hal_cycles();
+            const q15 offset = m->module->modulate(m->state, n);
+            cycles_now[unit][JIM_MOD_PLACE + k] += jim_hal_cycles() - t0;
+            const place_t *t = rt->to ? &graph[rt->unit][rt->place] : 0;
+            if (!t || !t->module) {
+                continue;
+            }
+            int32_t v = (int32_t)rt->base + offset;
+            v = v < 0 ? 0 : v > Q15_MAX ? Q15_MAX : v;
+            if ((q15)v != rt->last) {
+                rt->last = (q15)v;
+                const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)(rt->to - 1u), (q15)v };
+                t->module->handle_event(t->state, &ev);
+            }
+        }
+    }
+}
+
 static void apply(uint32_t t)
 {
     const unsigned i = t & (QUEUE - 1u), unit = queue[i].unit, place = queue[i].place;
@@ -772,10 +1098,27 @@ static void apply(uint32_t t)
         if (graph[unit][place].module) {
             graph[unit][place].module->handle_event(graph[unit][place].state, &queue[i].event);
         }
+        heard(unit, place, &queue[i].event);
         break;
+    case CMD_ROUTE: {
+        const int r = unit <= JIM_UNIT_INPUT ? (int)unit : unit == JIM_UNIT_MASTER ? 3 : -1;
+        if (r >= 0 && place >= JIM_MOD_PLACE) {
+            route_t *rt = &routes[r][place - JIM_MOD_PLACE];
+            rt->unit = queue[i].event.note;
+            rt->place = queue[i].event.velocity;
+            rt->to = queue[i].event.param;
+            rt->base = rt->last = queue[i].event.value;
+        }
+        break;
+    }
     case CMD_SET:
-        graph[unit][0].module = queue[i].module;
-        graph[unit][0].state = queue[i].state;
+        if (place >= JIM_MOD_PLACE) {
+            modulators_in = (uint8_t)(modulators_in - (graph[unit][place].module != 0) + (queue[i].module != 0));
+        }
+        graph[unit][place].module = queue[i].module;
+        graph[unit][place].state = queue[i].state;
+        graph[unit][place].bypassed = 0;
+        flush[unit] = 0;
         break;
     case CMD_INSERT:
         if (lengths[unit] < JIM_CHAIN_MAX && place >= 1u && place <= lengths[unit] + 1u) {
@@ -788,6 +1131,7 @@ static void apply(uint32_t t)
             graph[unit][place].state = queue[i].state;
             graph[unit][place].bypassed = 0;
             cycles_now[unit][place] = 0;
+            follow_places(unit, place, lengths[unit], +1);
         }
         break;
     case CMD_REMOVE:
@@ -798,6 +1142,7 @@ static void apply(uint32_t t)
             }
             graph[unit][lengths[unit]].module = 0;
             cycles_now[unit][lengths[unit]] = 0;
+            follow_places(unit, place, lengths[unit], -1);
             lengths[unit]--;
         }
         break;
@@ -809,10 +1154,14 @@ static void apply(uint32_t t)
             const uint32_t c = cycles_now[unit][place];
             cycles_now[unit][place] = cycles_now[unit][place + 1u];
             cycles_now[unit][place + 1u] = c;
+            follow_places(unit, place, place + 1u, 0);
         }
         break;
     case CMD_BYPASS:
-        if (place >= 1u && place <= lengths[unit]) {
+        if (place == JIM_NOTE_PLACE) { /* the note effect on (0) or off (1): off, its last notes still go out */
+            flush[unit] = graph[unit][place].module && queue[i].event.note && !graph[unit][place].bypassed;
+            graph[unit][place].bypassed = queue[i].event.note;
+        } else if (place >= 1u && place <= lengths[unit]) {
             graph[unit][place].bypassed = queue[i].event.note;
             over_run = 0;
             overloads_at_bypass = overloads;
@@ -831,25 +1180,73 @@ static void run(unsigned unit, unsigned place, const q31 *il, const q31 *ir, q31
     cycles_now[unit][place] += jim_hal_cycles() - t0;
 }
 
-/* A channel into `l`/`r` (n frames, at `done` frames into the block): its source, then its inserts; 0 if silent. */
-static int channel(unsigned unit, q31 *l, q31 *r, uint32_t n, uint32_t done)
+/* A channel's source into `l`/`r` (n frames, `done` into the block), the note effect's notes delivered at their frames
+ * (ADR 0009: the source's process split there). A source with JIM_FLAG_INPUT hears `il`/`ir` (or null). */
+static void source(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, uint32_t n)
 {
-    if (unit == JIM_UNIT_INPUT) {
-        if (!monitor || in_frames < done + n) {
-            return 0;
-        }
-        if (graph[unit][0].module) {
-            run(unit, 0, in_left + done, in_right + done, l, r, n);
-        } else {
-            for (uint32_t i = 0; i < n; i++) { /* no input module: the input as it comes */
-                l[i] = in_left[done + i];
-                r[i] = in_right[done + i];
+    const place_t *src = &graph[unit][0];
+    if (!(src->module->flags & JIM_FLAG_INPUT)) {
+        il = ir = 0;
+    }
+    uint32_t at = 0;
+    place_t *np = unit <= JIM_UNIT_DRUM ? &graph[unit][JIM_NOTE_PLACE] : 0;
+    if (np && np->module && (!np->bypassed || flush[unit])) {
+        jim_event ev[JIM_NOTES_MAX];
+        const uint32_t t0 = jim_hal_cycles();
+        uint32_t k = np->module->notes(np->state, flush[unit] ? 0u : n, ev, JIM_NOTES_MAX);
+        cycles_now[unit][JIM_NOTE_PLACE] += jim_hal_cycles() - t0;
+        k = k < JIM_NOTES_MAX ? k : JIM_NOTES_MAX;
+        flush[unit] = 0;
+        for (uint32_t i = 0; i < k; i++) {
+            uint32_t f = ev[i].frame < n ? ev[i].frame : n;
+            f = f < at ? at : f;
+            if (f > at) {
+                run(unit, 0, il ? il + at : 0, ir ? ir + at : 0, l + at, r + at, f - at);
+                at = f;
             }
+            src->module->handle_event(src->state, &ev[i]);
+            heard(unit, 0, &ev[i]);
+        }
+    }
+    if (at < n) {
+        run(unit, 0, il ? il + at : 0, ir ? ir + at : 0, l + at, r + at, n - at);
+    }
+}
+
+/* Whether a silent channel still runs its inserts: one of them has a tail (JIM_FLAG_TAIL, ADR 0009). */
+static int tails(unsigned unit)
+{
+    for (unsigned p = 1; p <= lengths[unit]; p++) {
+        if (!graph[unit][p].bypassed && (graph[unit][p].module->flags & JIM_FLAG_TAIL)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A channel into `l`/`r` (n frames): its source, then its inserts; 0 if silent. The input channel's sound is `il`/`ir`
+ * (its source's output, or the platform's input), heard while monitored. */
+static int channel(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, uint32_t n)
+{
+    int heard = 1;
+    if (unit == JIM_UNIT_INPUT) {
+        heard = monitor && il;
+        for (uint32_t i = 0; heard && i < n; i++) {
+            l[i] = il[i];
+            r[i] = ir[i];
         }
     } else if (graph[unit][0].module) {
-        run(unit, 0, 0, 0, l, r, n);
+        source(unit, il, ir, l, r, n);
     } else {
-        return 0;
+        heard = 0;
+    }
+    if (!heard) {
+        if (!tails(unit)) {
+            return 0;
+        }
+        for (uint32_t i = 0; i < n; i++) { /* a tail rings on over silence */
+            l[i] = r[i] = 0;
+        }
     }
     for (unsigned p = 1; p <= lengths[unit]; p++) {
         if (!graph[unit][p].bypassed) {
@@ -857,6 +1254,26 @@ static int channel(unsigned unit, q31 *l, q31 *r, uint32_t n, uint32_t done)
         }
     }
     return 1;
+}
+
+/* The multitrack hears the live sum in `l`/`r`; with a mixer, it gives its tracks and the mixer mixes them in. */
+static void multitrack(q31 *l, q31 *r, uint32_t n)
+{
+    const place_t *tape = &graph[JIM_UNIT_TAPE][0], *mixer = &graph[JIM_UNIT_MIXER][0];
+    if (!tape->module) {
+        return;
+    }
+    const uint32_t count = tape->module->tracks < track_count ? tape->module->tracks : track_count;
+    if (mixer->module && tape->module->process_tracks && count) {
+        uint32_t t0 = jim_hal_cycles();
+        tape->module->process_tracks(tape->state, l, r, tracks, count, 0, 0, n);
+        const uint32_t t1 = jim_hal_cycles();
+        cycles_now[JIM_UNIT_TAPE][0] += t1 - t0;
+        mixer->module->process_tracks(mixer->state, l, r, tracks, count, l, r, n);
+        cycles_now[JIM_UNIT_MIXER][0] += jim_hal_cycles() - t1;
+    } else {
+        run(JIM_UNIT_TAPE, 0, l, r, l, r, n); /* the tape hears the channels, in place (ADR 0007) */
+    }
 }
 
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
@@ -867,16 +1284,26 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         __asm__ volatile("" ::: "memory");
         tail = t + 1u;
     }
-    static q31 tmp_left[CHUNK], tmp_right[CHUNK];
+    static q31 tmp_left[CHUNK], tmp_right[CHUNK], input_left[CHUNK], input_right[CHUNK];
     uint32_t done = 0;
     while (done < frames) {
         const uint32_t n = frames - done < CHUNK ? frames - done : CHUNK;
         q31 *l = left + done, *r = right + done;
+        jim_clock_publish(&clock_counter); /* ADR 0009: the tempo modules read during this chunk */
+        modulate(n);
+        /* the input channel's sound: its source's (the library: run whether heard or not, so a sampler hears it), or
+         * the platform's input as it comes */
+        const q31 *il = in_frames >= done + n ? in_left + done : 0, *ir = il ? in_right + done : 0;
+        if (graph[JIM_UNIT_INPUT][0].module) {
+            run(JIM_UNIT_INPUT, 0, il, ir, input_left, input_right, n);
+            il = input_left;
+            ir = input_right;
+        }
         int heard = 0;
         for (unsigned unit = JIM_UNIT_SYNTH; unit <= JIM_UNIT_INPUT; unit++) {
             if (!heard) {
-                heard = channel(unit, l, r, n, done); /* the first channel heard renders in place */
-            } else if (channel(unit, tmp_left, tmp_right, n, done)) {
+                heard = channel(unit, il, ir, l, r, n); /* the first channel heard renders in place */
+            } else if (channel(unit, il, ir, tmp_left, tmp_right, n)) {
                 for (uint32_t i = 0; i < n; i++) { /* the others are added, with saturation */
                     l[i] = q31_add_sat(l[i], tmp_left[i]);
                     r[i] = q31_add_sat(r[i], tmp_right[i]);
@@ -888,14 +1315,23 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
                 l[i] = r[i] = 0;
             }
         }
-        if (graph[JIM_UNIT_TAPE][0].module) { /* the tape hears the channels, in place (ADR 0007) */
-            run(JIM_UNIT_TAPE, 0, l, r, l, r, n);
-        }
+        multitrack(l, r, n);
         for (unsigned p = 1; p <= lengths[JIM_UNIT_MASTER]; p++) {
             if (!graph[JIM_UNIT_MASTER][p].bypassed) {
                 run(JIM_UNIT_MASTER, p, l, r, l, r, n);
             }
         }
+        if (graph[JIM_UNIT_CLOCK][0].module) { /* the click, to every output (the owner, ADR 0009) */
+            run(JIM_UNIT_CLOCK, 0, 0, 0, tmp_left, tmp_right, n);
+            for (uint32_t i = 0; i < n; i++) {
+                l[i] = q31_add_sat(l[i], tmp_left[i]);
+                r[i] = q31_add_sat(r[i], tmp_right[i]);
+            }
+        }
+        if (graph[JIM_UNIT_RECORDER][0].module) { /* the recorder hears the master and adds its playback */
+            run(JIM_UNIT_RECORDER, 0, l, r, l, r, n);
+        }
+        jim_clock_advance(&clock_counter, n);
         done += n;
     }
     /* the guard: this block's share of its real time (cycles a frame: the clock over the sample rate) */

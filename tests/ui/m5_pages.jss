@@ -1,0 +1,82 @@
+# ADR 0009's pages over a mode (the Platform lane's host hooks): T2's voice bank, the sequencer key, the tempo key,
+# COM's album, the mixer key's T1, and shift + mic's sources.
+
+# T2: sub plays the shared voice, so T2 shows its voice bank; shift holds the play mode layer
+press t2
+expect ui bar.crumbs == synth / voice
+expect ui voice.layer == envelope
+expect screen golden/m5-voice.png
+turn enc1 5
+down shift
+expect ui voice.layer == play mode
+turn enc1 1          # play mode: one choice a detent
+up shift
+down help
+expect ui help == synth / voice
+up help
+press t1
+expect ui bar.crumbs == synth / sub
+
+# The sequencer key with none chosen: the list; orange chooses (and plays it); again: off
+press seq
+expect ui bar.crumbs == synth / sequencers
+expect screen golden/m5-sequencers.png
+press enc4
+expect ui bar.mode == sequencer
+expect screen golden/m5-endless.png
+press seq
+expect ui bar.crumbs == synth / sub
+press seq            # on again, straight to its page
+expect ui bar.mode == sequencer
+press synth          # a mode key leaves the page (the sequencer keeps playing)
+expect ui bar.crumbs == synth / sub
+
+# The tempo key: the metronome's page
+press tempo
+expect ui bar.mode == tempo
+expect screen golden/m5-tempo.png
+press tempo          # tap tempo: the module's own (its MODE key)
+press synth
+
+# COM: album, the recorder
+press usb
+expect ui bar.mode == album
+expect screen golden/m5-album.png
+press usb
+expect ui bar.crumbs == synth / sub
+
+# The mixer key: T1 the mixer, T3 the master's effects
+press mixer
+expect ui bar.crumbs == master / mixer
+expect screen golden/m5-mixer.png
+press t3
+expect ui bar.crumbs == master / no effects
+press t1
+expect ui bar.crumbs == master / mixer
+
+# T4: the modulators; with none, the list; orange uses one; white picks its target, orange the target's parameter
+press synth
+press t4
+expect ui bar.crumbs == synth / modulators
+press enc4
+expect ui bar.mode == modulator
+turn enc3 1          # the target: sub, then its first effect (none yet: sub stays)
+turn enc4 1          # its next parameter
+expect screen golden/m5-lfo.png
+down help
+expect ui help == modulator / lfo
+up help
+press t1
+expect ui bar.crumbs == synth / sub
+
+# Shift + mic: mic, line, the library (an input module: its page while the input is on)
+press synth
+press mic
+down shift
+press mic
+press mic
+up shift
+expect ui bar.mode == input
+expect screen golden/m5-library.png
+press mic
+expect ui bar.crumbs == synth / sub

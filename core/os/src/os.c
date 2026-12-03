@@ -9,6 +9,8 @@
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "safe_finder.h"
+#include "jim/store.h"
+#include "voice_page.h"
 
 enum { MODE_SYNTH, MODE_DRUM, MODE_MULTITRACK, MODE_MASTER, MODE_COUNT };
 
@@ -63,10 +65,19 @@ static struct {
     int force_simple;    /* synths get the standard screen even if they draw their own */
     int monitor;         /* the mic key: the external input is heard, and so recorded (tape.md T8) */
     int line_in;         /* shift + mic: the line input rather than the mic */
+    int source;          /* ADR 0009: 0 mic, 1 line, 2... the input modules (shift + mic steps through them) */
     int octave;                /* -2..2: left and right */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
     uint8_t held_slot[24];     /* and the slot it went to (E98) */
     uint8_t drums;             /* E98: the keyboard plays the drum slot (drum mode chosen last, and a drum is loaded) */
+    uint8_t held_note[24];     /* ADR 0009: the key went to the channel's note effect, not its source */
+    int over;                  /* ADR 0009: a page over the mode's (OVER_*): the voice, a sequencer, tempo, input, album */
+    unsigned note_row;         /* the note effects list's highlighted row */
+    uint8_t voice[2][JIM_PARAM_COUNT]; /* the synth's and the drum's voice banks (T2), 0..VALUE_MAX */
+    const void *voice_sent[2];         /* the source state the bank was last sent to */
+    int bend;                          /* shift + left or right held: -1, +1; 0 none */
+    unsigned mod_row;                  /* the modulators list's highlighted row */
+    struct { uint8_t unit, place; int8_t param; } target[JIM_UNITS]; /* each unit's modulator's target (T4) */
     uint32_t last_input; /* ms */
     int asleep;
     uint32_t next_step;  /* ms */
@@ -91,32 +102,56 @@ static struct {
 } os;
 
 enum { PAGE_SOURCE, PAGE_EFFECTS };
+enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
+/* ADR 0009: pages over a mode's: T2's voice bank; the sequencer key's note effect, and shift + it the list of them; the
+ * tempo key's clock; the mic key's input module (the library); the COM key's recorder (album). A mode key leaves. */
+enum { OVER_NONE, OVER_VOICE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_MOD, OVER_MOD_LIST };
+static const char *const over_names[] = { "", "voice", "sequencer", "sequencers", "tempo", "input", "album",
+                                          "modulator", "modulators" };
 
 static int clamp(int v, int lo, int hi)
 {
     return v < lo ? lo : v > hi ? hi : v;
 }
 
-/* The unit a mode shows (ADR 0008): synth, drum, the tape, the master (the mixer key). */
-static jim_unit mode_unit(int mode)
+/* The channel a mode plays (ADR 0008): synth, drum, the tape, the master (the mixer key). */
+static jim_unit mode_channel(int mode)
 {
     return mode == MODE_SYNTH ? JIM_UNIT_SYNTH : mode == MODE_DRUM ? JIM_UNIT_DRUM
            : mode == MODE_MULTITRACK ? JIM_UNIT_TAPE : JIM_UNIT_MASTER;
 }
 
-enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
+/* The unit a mode shows: its channel; a page over it its own unit (ADR 0009); the mixer key's T1 the mixer. */
+static jim_unit mode_unit(int mode)
+{
+    static const uint8_t over_units[] = { 0, 0, 0, 0, JIM_UNIT_CLOCK, JIM_UNIT_INPUT, JIM_UNIT_RECORDER };
+    if (mode == os.mode && os.over >= OVER_TEMPO && os.over <= OVER_ALBUM) {
+        return (jim_unit)over_units[os.over];
+    }
+    if (mode == MODE_MASTER && os.view == VIEW_PAGE && os.page[mode] != PAGE_EFFECTS &&
+        jim_os_slot_module(JIM_UNIT_MIXER, 0)) {
+        return JIM_UNIT_MIXER;
+    }
+    return mode_channel(mode);
+}
+
 
 /* A mode with effects (ADR 0008, E100): synth, drum, and the master (the mixer key). */
 static int has_effects(int mode)
 {
-    return mode == MODE_SYNTH || mode == MODE_DRUM || mode == MODE_MASTER;
+    return !os.over && (mode == MODE_SYNTH || mode == MODE_DRUM || mode == MODE_MASTER);
 }
 
 /* 1 if the mode shows an effect's page now (or "no effects"): synth or drum after T3, the master always. */
 static int on_effects(int mode)
 {
-    return os.view == VIEW_PAGE &&
-           (mode == MODE_MASTER || ((mode == MODE_SYNTH || mode == MODE_DRUM) && os.page[mode] == PAGE_EFFECTS));
+    if (os.over || os.view != VIEW_PAGE) {
+        return 0;
+    }
+    if (mode == MODE_MASTER) { /* the mixer key: T1 the mixer, if there is one (ADR 0009); T3 the master's effects */
+        return os.page[mode] == PAGE_EFFECTS || !jim_os_slot_module(JIM_UNIT_MIXER, 0);
+    }
+    return (mode == MODE_SYNTH || mode == MODE_DRUM) && os.page[mode] == PAGE_EFFECTS;
 }
 
 /* The effect T3 shows: the last shown, or the first; 0 when the chain is empty. */
@@ -129,12 +164,21 @@ static unsigned shown_effect(jim_unit unit)
 /* The place the mode shows: 0 (its source, or the tape), or the effect shown. */
 static unsigned mode_place(int mode)
 {
+    if (mode == os.mode && os.over == OVER_NOTE) {
+        return JIM_NOTE_PLACE;
+    }
+    if (mode == os.mode && os.over == OVER_MOD) {
+        return JIM_MOD_PLACE;
+    }
     return on_effects(mode) ? shown_effect(mode_unit(mode)) : 0u;
 }
 
 /* The module on screen: none on the list views, nor on an effects page with no effects. */
 static const jim_module *mode_module(int mode)
 {
+    if (mode == os.mode && (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || os.over == OVER_MOD_LIST)) {
+        return 0; /* the core's own pages */
+    }
     if (has_effects(mode) && os.view != VIEW_PAGE) {
         return 0;
     }
@@ -183,13 +227,25 @@ static jim_module_key module_key(jim_key key)
 
 /* The mode's module, and the layer of its controls the encoders reach now: 0, or JIM_PARAM_SHIFT while shift is
  * held and the module has any shift parameter (the module ABI's layers). */
-static int layer(const jim_module *module)
+/* ABI 6: the controls of the page a module shows now (its controls()), or its descriptor's. */
+static jim_controls controls_of(const jim_module *m, const void *state)
 {
-    if (!module || !os.shift) {
+    const jim_controls *c = m && m->controls && state ? m->controls(state) : 0;
+    if (c) {
+        return *c;
+    }
+    const jim_controls d = { m ? m->params : 0, m ? m->taps : 0, m ? m->endless : 0u, m ? m->help : 0,
+                             m ? m->key_help : 0 };
+    return d;
+}
+
+static int layer(const jim_controls *k)
+{
+    if (!k->params || !os.shift) {
         return 0;
     }
     for (unsigned e = 0; e < JIM_ENCODERS; e++) {
-        if (module->params[JIM_PARAM_SHIFT + e].name) {
+        if (k->params[JIM_PARAM_SHIFT + e].name) {
             return (int)JIM_PARAM_SHIFT;
         }
     }
@@ -241,23 +297,23 @@ static jim_ui_key ui_key(unsigned mkey)
 /* A module's help (the conventions, docs/plans/ui-kit.md): from what it declares, the encoders left to right, each
  * one's turn (its shift parameter on the same line) then its click (its shift tap alongside); then its keys (ABI 5),
  * then its `help` lines, notes on anything else. At most `max` lines. */
-static int module_hints(const jim_module *m, jim_ui_hint *h, int max)
+static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
 {
     int n = 0;
-    for (unsigned e = 0; m && e < JIM_ENCODERS && n < max; e++) {
+    for (unsigned e = 0; m->params && e < JIM_ENCODERS && n < max; e++) {
         const char *turn = m->params[e].name, *shift_turn = m->params[JIM_PARAM_SHIFT + e].name;
         if ((turn || shift_turn) && n < max) {
             h[n++] = enc_hint((jim_encoder)e, 0, turn, shift_turn);
         }
-        const char *tap = m->taps[e], *shift_tap = m->taps[JIM_PARAM_SHIFT + e];
+        const char *tap = m->taps ? m->taps[e] : 0, *shift_tap = m->taps ? m->taps[JIM_PARAM_SHIFT + e] : 0;
         if ((tap || shift_tap) && n < max) {
             h[n++] = enc_hint((jim_encoder)e, 1, tap, shift_tap);
         }
     }
-    for (const jim_key_help *k = m ? m->key_help : 0; k && (k->text || k->shifted) && n < max; k++) {
+    for (const jim_key_help *k = m->key_help; k && (k->text || k->shifted) && n < max; k++) {
         h[n++] = key_hint(ui_key(k->key), k->text, k->shifted);
     }
-    for (unsigned i = 0; m && i < JIM_HELP_LINES && n < max; i++) {
+    for (unsigned i = 0; m->help && i < JIM_HELP_LINES && n < max; i++) {
         if (m->help[i]) {
             h[n++] = note_hint(m->help[i]);
         }
@@ -270,9 +326,18 @@ static int shell_t_hints(jim_ui_hint *h, int n, int max)
 {
     if (os.mode != MODE_MASTER && n < max) {
         h[n++] = key_hint(JIM_UI_KEY_T1, "sound", 0);
+        const jim_module *src = jim_os_slot_module(mode_channel(os.mode), 0);
+        if (n < max && src && (src->flags & JIM_FLAG_VOICE)) {
+            h[n++] = key_hint(JIM_UI_KEY_T2, "voice", 0);
+        }
+    } else if (jim_os_slot_module(JIM_UNIT_MIXER, 0) && n < max) {
+        h[n++] = key_hint(JIM_UI_KEY_T1, "mixer", 0);
     }
     if (n < max) {
         h[n++] = key_hint(JIM_UI_KEY_T3, "effects", "list");
+    }
+    if (n < max) {
+        h[n++] = key_hint(JIM_UI_KEY_T4, "mods", "list");
     }
     return n;
 }
@@ -283,6 +348,211 @@ static int listed_param(const jim_module *m, unsigned k)
     const unsigned p = m && k < 3u ? m->listed[k] : 0u;
     return p >= 1u && p <= JIM_PARAM_COUNT && m->params[p - 1u].name && !(m->endless & (1u << (p - 1u)))
                ? (int)p - 1 : -1;
+}
+
+/* A value turned `delta` detents: a choice one choice a detent (ADR 0009), else one step of VALUE_MAX. */
+static int step(int v, int delta, const char *const *choices)
+{
+    int n = 0;
+    while (choices && choices[n]) {
+        n++;
+    }
+    if (n < 2) {
+        return clamp(v + delta, 0, VALUE_MAX);
+    }
+    const int i = clamp((v * (n - 1) + VALUE_MAX / 2) / VALUE_MAX + delta, 0, n - 1);
+    return (i * VALUE_MAX + (n - 1) / 2) / (n - 1);
+}
+
+/* The channel the keyboard plays (E98): the drum's after drum mode, if one is loaded. */
+static jim_unit keyboard_channel(void)
+{
+    return os.drums && jim_audio_module(JIM_SLOT_DRUM) ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
+}
+
+/* ADR 0009, the voice bank (T2): a setting sent to the channel's source as JIM_EVENT_VOICE. */
+static void send_voice(jim_unit u, int p)
+{
+    const jim_event ev = { 0, JIM_EVENT_VOICE, 0, 0, (uint8_t)p,
+                           jim_audio_value_q15(jim_voice_bank.choices[p], os.voice[u == JIM_UNIT_DRUM][p]) };
+    to_module(u, 0, &ev);
+}
+
+/* The note effects the catalogue holds (the sequencer key's list). */
+static unsigned note_effects(const jim_module **list)
+{
+    return jim_audio_catalogue_of(JIM_MODULE_NOTE, list, 16u);
+}
+
+static void over_help(const jim_canvas *c, const char *what, const jim_ui_hint *hints, int n);
+
+/* ADR 0009, T4: the places a unit's modulator may move: a channel's own (its source, its effects); the master's, any
+ * channel's and its own effects. Up to `max` (unit, place) pairs; how many. */
+static unsigned mod_targets(jim_unit unit, uint8_t (*out)[2], unsigned max)
+{
+    unsigned n = 0;
+    for (unsigned u = 0; u < JIM_UNITS && n < max; u++) {
+        const int mine = u == (unsigned)unit;
+        if (!mine && (unit != JIM_UNIT_MASTER || u > JIM_UNIT_INPUT)) {
+            continue;
+        }
+        for (unsigned p = u == JIM_UNIT_MASTER ? 1u : 0u; p <= jim_os_chain_length((jim_unit)u) && n < max; p++) {
+            if (jim_os_slot_module((jim_unit)u, p)) {
+                out[n][0] = (uint8_t)u;
+                out[n][1] = (uint8_t)p;
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
+/* Whether a module's parameter can be moved: named, and not endless (ADR 0009). */
+static int movable(const jim_module *m, int p)
+{
+    return m && p >= 0 && p < (int)JIM_PARAM_COUNT && m->params[p].name && !(m->endless & (1u << p));
+}
+
+/* White picks the target's place, orange its parameter (the host's half of a modulator's page); the route follows. */
+static void mod_target_turn(const jim_input *event)
+{
+    const jim_unit u = mode_channel(os.mode);
+    uint8_t list[24][2];
+    const unsigned n = mod_targets(u, list, 24);
+    if (!n) {
+        return;
+    }
+    unsigned at = 0;
+    for (unsigned i = 0; i < n; i++) {
+        at = list[i][0] == os.target[u].unit && list[i][1] == os.target[u].place ? i : at;
+    }
+    const jim_module *m = jim_os_slot_module((jim_unit)os.target[u].unit, os.target[u].place);
+    if (event->id == JIM_ENCODER_3 || os.target[u].param < 0 || !movable(m, os.target[u].param)) {
+        at = event->id == JIM_ENCODER_3 ? (unsigned)clamp((int)at + event->delta, 0, (int)n - 1) : at;
+        os.target[u].unit = list[at][0];
+        os.target[u].place = list[at][1];
+        m = jim_os_slot_module((jim_unit)list[at][0], list[at][1]);
+        os.target[u].param = -1;
+        for (int p = 0; p < (int)JIM_PARAM_COUNT && os.target[u].param < 0; p++) {
+            os.target[u].param = (int8_t)(movable(m, p) ? p : -1);
+        }
+    } else {
+        int p = os.target[u].param;
+        for (int d = event->delta; d != 0; d += d > 0 ? -1 : 1) { /* the next movable one, either way */
+            int q = p + (d > 0 ? 1 : -1);
+            while (q >= 0 && q < (int)JIM_PARAM_COUNT && !movable(m, q)) {
+                q += d > 0 ? 1 : -1;
+            }
+            p = q >= 0 && q < (int)JIM_PARAM_COUNT ? q : p;
+        }
+        os.target[u].param = (int8_t)p;
+    }
+    jim_os_route(u, 0, (jim_unit)os.target[u].unit, os.target[u].place, os.target[u].param);
+}
+
+/* The modulators the catalogue holds (T4's list). */
+static unsigned modulators(const jim_module **list)
+{
+    return jim_audio_catalogue_of(JIM_MODULE_MODULATOR, list, 16u);
+}
+
+/* T4's list (the effects list's way): orange scrolls, an orange click puts the row's modulator (and shows it), shift +
+ * an orange click takes it away, a blue click goes back. */
+static void draw_mod_list(const jim_canvas *c)
+{
+    const jim_module *list[16];
+    const unsigned n = modulators(list);
+    const jim_module *current = jim_os_slot_module(mode_channel(os.mode), JIM_MOD_PLACE);
+    jim_ui_row rows[16];
+    for (unsigned i = 0; i < n; i++) {
+        rows[i] = (jim_ui_row){ list[i]->name, list[i] == current ? "on" : "", { 0, 0, 0 } };
+    }
+    if (n) {
+        jim_ui_list(c, rows, (int)n, (int)os.mod_row);
+    } else {
+        jim_ui_empty(c, "no modulators", 0, 0);
+    }
+    jim_ui_bar(c, mode_names[os.mode], "modulators", os.battery, os.charging, 1, 0);
+    if (os.help) {
+        const jim_ui_hint hints[] = { enc_hint(JIM_ENCODER_1, 1, "back", 0), enc_hint(JIM_ENCODER_4, 0, "scroll list", 0),
+                                      enc_hint(JIM_ENCODER_4, 1, "use it", "take it away"),
+                                      key_hint(JIM_UI_KEY_T4, "modulator", "this list") };
+        over_help(c, "modulators", hints, 4);
+    }
+}
+
+/* Turns on the core's own pages over a mode: the voice bank (shift: its second layer); the sequencers list (orange). */
+static void over_turn(const jim_input *event)
+{
+    if (os.over == OVER_VOICE) {
+        const jim_unit u = mode_channel(os.mode);
+        const int p = (os.shift ? (int)JIM_PARAM_SHIFT : 0) + event->id;
+        uint8_t *v = &os.voice[u == JIM_UNIT_DRUM][p];
+        *v = (uint8_t)step(*v, event->delta, jim_voice_bank.choices[p]);
+        send_voice(u, p);
+    } else if (event->id == JIM_ENCODER_4 && os.over == OVER_MOD_LIST) {
+        const jim_module *list[16];
+        const unsigned n = modulators(list);
+        os.mod_row = (unsigned)clamp((int)os.mod_row + event->delta, 0, n ? (int)n - 1 : 0);
+    } else if (event->id == JIM_ENCODER_4) {
+        const jim_module *list[16];
+        const unsigned n = note_effects(list);
+        os.note_row = (unsigned)clamp((int)os.note_row + event->delta, 0, n ? (int)n - 1 : 0);
+    }
+    os.dirty = 1;
+}
+
+static void over_help(const jim_canvas *c, const char *what, const jim_ui_hint *hints, int n)
+{
+    static char title[JIM_UI_VALUE_MAX];
+    jim_str_copy(title, sizeof title, mode_names[os.mode]);
+    jim_str_append(title, sizeof title, " / ");
+    jim_str_append(title, sizeof title, what);
+    jim_ui_hints(c, title, hints, n, os.help_scroll);
+}
+
+/* T2's page (the Voice lane's drawing, voice_page.c): the channel's voice bank. */
+static void draw_voice(const jim_canvas *c)
+{
+    const int i = os.mode == MODE_DRUM;
+    q15 values[JIM_VOICE_SETTINGS];
+    for (unsigned p = 0; p < JIM_VOICE_SETTINGS; p++) {
+        values[p] = jim_audio_value_q15(jim_voice_bank.choices[p], os.voice[i][p]);
+    }
+    if (!os.help) {
+        jim_voice_page_draw(c, values, os.shift);
+    }
+    jim_ui_bar(c, mode_names[os.mode], "voice", os.battery, os.charging, 0, 0);
+    if (os.help) {
+        jim_ui_hint hints[16];
+        over_help(c, "voice", hints, jim_voice_page_hints(hints, 16));
+    }
+}
+
+/* Shift + the sequencer key: the note effects (ADR 0009, the JimOS way): orange scrolls, an orange click chooses and
+ * turns it on, a blue click goes back. */
+static void draw_note_list(const jim_canvas *c)
+{
+    const jim_module *list[16];
+    const unsigned n = note_effects(list);
+    const jim_module *current = jim_os_slot_module(mode_channel(os.mode), JIM_NOTE_PLACE);
+    const int on = jim_os_note_is_on(mode_channel(os.mode));
+    jim_ui_row rows[16];
+    for (unsigned i = 0; i < n; i++) {
+        rows[i] = (jim_ui_row){ list[i]->name, list[i] == current ? (on ? "on" : "off") : "", { 0, 0, 0 } };
+    }
+    if (n) {
+        jim_ui_list(c, rows, (int)n, (int)os.note_row);
+    } else {
+        jim_ui_empty(c, "no sequencers", 0, 0);
+    }
+    jim_ui_bar(c, mode_names[os.mode], "sequencers", os.battery, os.charging, 1, 0);
+    if (os.help) {
+        const jim_ui_hint hints[] = { enc_hint(JIM_ENCODER_1, 1, "back", 0), enc_hint(JIM_ENCODER_4, 0, "scroll list", 0),
+                                      enc_hint(JIM_ENCODER_4, 1, "play it", 0),
+                                      key_hint(JIM_UI_KEY_SEQ, "on, off", "this list") };
+        over_help(c, "sequencers", hints, 4);
+    }
 }
 
 static void draw_effects_list(const jim_canvas *c, jim_unit unit)
@@ -439,6 +709,18 @@ void jim_os_draw(const jim_canvas *c)
         jim_browser_draw(c, mode_names[os.mode], os.battery, os.charging, os.help, os.help_scroll);
         return;
     }
+    if (os.over == OVER_VOICE) {
+        draw_voice(c);
+        return;
+    }
+    if (os.over == OVER_NOTE_LIST) {
+        draw_note_list(c);
+        return;
+    }
+    if (os.over == OVER_MOD_LIST) {
+        draw_mod_list(c);
+        return;
+    }
     const jim_module *module = mode_module(os.mode);
     const jim_unit unit = mode_unit(os.mode);
     const int listing = has_effects(os.mode) && os.view != VIEW_PAGE;
@@ -485,8 +767,9 @@ void jim_os_draw(const jim_canvas *c)
         }
     }
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
-    jim_ui_bar(c, mode_names[os.mode], place, os.battery, os.charging, 0,
+    jim_ui_bar(c, os.over ? over_names[os.over] : mode_names[os.mode], place, os.battery, os.charging, 0,
                (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice
+               : os.monitor && jim_os_slot_module(JIM_UNIT_INPUT, 0) ? jim_os_slot_module(JIM_UNIT_INPUT, 0)->name
                : os.monitor                                ? (os.line_in ? "line in" : "mic in")
                                                            : 0);
     if (listing) {
@@ -517,11 +800,22 @@ void jim_os_draw(const jim_canvas *c)
     } else if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
         module->draw(mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
+        const jim_controls k = controls_of(module, mode_state(os.mode));
         for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
             if (module) { /* M4.2: the core's standard screen, from the module's parameters (the shift layer's while held) */
-                const int p = layer(module) + e;
+                const int p = layer(&k) + e;
+                if (os.over == OVER_MOD && !layer(&k) && e >= 2) { /* the target: its place, its parameter's value */
+                    const jim_unit u = mode_channel(os.mode);
+                    const jim_module *t = jim_os_slot_module((jim_unit)os.target[u].unit, os.target[u].place);
+                    const uint8_t *tv = jim_audio_values((jim_unit)os.target[u].unit, os.target[u].place);
+                    const int ok = t && movable(t, os.target[u].param);
+                    const char *label = !ok ? "no target" : e == 2 ? t->name : t->params[os.target[u].param].name;
+                    jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height,
+                                     ok && e == 3 && tv ? tv[os.target[u].param] : ok ? VALUE_MAX : 0, VALUE_MAX, label);
+                    continue;
+                }
                 jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, mode_values(os.mode)[p],
-                                 VALUE_MAX, module->params[p].name ? module->params[p].name : "-");
+                                 VALUE_MAX, k.params[p].name ? k.params[p].name : "-");
             } else {
                 jim_ui_encoder_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.blank[e],
                                    VALUE_MAX);
@@ -530,7 +824,13 @@ void jim_os_draw(const jim_canvas *c)
     }
     if (os.help) { /* the help conventions (docs/plans/ui-kit.md): the module's controls, then its notes */
         jim_ui_hint hints[40];
-        int n = module_hints(module, hints, 38);
+        const jim_controls k = controls_of(module, mode_state(os.mode));
+        int n = module_hints(&k, hints, 38);
+        for (int i = 0; os.over == OVER_MOD && i < n; i++) { /* a modulator's white and orange: the host's target */
+            if (hints[i].encoder >= JIM_ENCODER_3 && !hints[i].press && !hints[i].text) {
+                hints[i].text = hints[i].encoder == JIM_ENCODER_3 ? "target" : "its parameter";
+            }
+        }
         if (has_effects(os.mode)) {
             n = shell_t_hints(hints, n, 40);
         } else if (!module) {
@@ -538,7 +838,7 @@ void jim_os_draw(const jim_canvas *c)
             hints[n++] = key_hint(JIM_UI_KEY_DRUM, "drum", 0);
         }
         static char title[JIM_UI_VALUE_MAX];
-        jim_str_copy(title, sizeof title, mode_names[os.mode]);
+        jim_str_copy(title, sizeof title, os.over ? over_names[os.over] : mode_names[os.mode]);
         jim_str_append(title, sizeof title, " / ");
         jim_str_append(title, sizeof title, module ? module->name : "help");
         jim_ui_hints(c, title, hints, n, os.help_scroll);
@@ -609,6 +909,15 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.drums = 0;
     for (int k = 0; k < 24; k++) {
         os.held[k] = 0;
+        os.held_note[k] = 0;
+    }
+    os.over = OVER_NONE;
+    os.bend = 0;
+    for (int i = 0; i < 2; i++) { /* the voice banks at their start (jim/dsp/voice.h), sent when a source takes them */
+        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+            os.voice[i][p] = (uint8_t)((jim_voice_bank.params[p].initial * VALUE_MAX + Q15_MAX / 2) / Q15_MAX);
+        }
+        os.voice_sent[i] = 0;
     }
     for (unsigned u = 0; u < JIM_UNITS; u++) { /* each source (and the tape) starts where its screen does */
         const jim_module *module = jim_os_slot_module((jim_unit)u, 0);
@@ -645,7 +954,8 @@ static void send_param(jim_unit unit, unsigned place, int e)
     if (!values) {
         return;
     }
-    const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)e, (q15)(values[e] * Q15_MAX / VALUE_MAX) };
+    const jim_module *m = jim_os_slot_module(unit, place);
+    const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)e, jim_audio_value_q15(m ? m->choices[e] : 0, values[e]) };
     to_module(unit, place, &ev);
 }
 
@@ -699,26 +1009,34 @@ static void play(jim_key key, int down)
     if (down) {
         /* E98: the keyboard plays the instrument chosen last, as on the OP-1: the drum's 24 keys are notes 36 to 59
          * (its kit; the octave keys don't move them), the synth's follow the octave */
-        const int drums = os.drums && jim_audio_module(JIM_SLOT_DRUM);
+        const int drums = keyboard_channel() == JIM_UNIT_DRUM;
         const int note = drums ? DRUM_NOTE + k : LOWEST_NOTE + k + 12 * os.octave;
         os.held[k] = (uint8_t)note;
         os.held_slot[k] = (uint8_t)(drums ? JIM_SLOT_DRUM : JIM_SLOT_SYNTH);
-        const jim_event ev = { 0, JIM_EVENT_NOTE_ON, (uint8_t)note, 100, 0, 0 };
-        jim_audio_send((jim_slot)os.held_slot[k], &ev);
+        /* ADR 0009: while the channel's note effect is on, the keyboard plays it (shift in `param`: endless records) */
+        os.held_note[k] = (uint8_t)jim_os_note_is_on(keyboard_channel());
+        const jim_event ev = { 0, JIM_EVENT_NOTE_ON, (uint8_t)note, 100, (uint8_t)(os.shift ? JIM_NOTE_SHIFT : 0), 0 };
+        if (os.held_note[k]) {
+            jim_audio_send_to(keyboard_channel(), JIM_NOTE_PLACE, &ev);
+        } else {
+            jim_audio_send((jim_slot)os.held_slot[k], &ev);
+        }
     } else if (os.held[k]) {
-        const jim_event ev = { 0, JIM_EVENT_NOTE_OFF, os.held[k], 0, 0, 0 };
-        jim_audio_send((jim_slot)os.held_slot[k], &ev);
+        const jim_event ev = { 0, JIM_EVENT_NOTE_OFF, os.held[k], 0, (uint8_t)(os.shift ? JIM_NOTE_SHIFT : 0), 0 };
+        if (os.held_note[k]) {
+            jim_audio_send_to(os.held_slot[k] == JIM_SLOT_DRUM ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &ev);
+        } else {
+            jim_audio_send((jim_slot)os.held_slot[k], &ev);
+        }
         os.held[k] = 0;
     }
 }
 
-/* Back to the effect T3 shows (the master has only that page). */
+/* Back to the effect T3 shows. */
 static void show_effects(int mode)
 {
     os.view = VIEW_PAGE;
-    if (mode != MODE_MASTER) {
-        os.page[mode] = PAGE_EFFECTS;
-    }
+    os.page[mode] = PAGE_EFFECTS; /* the master's too: its T1 is the mixer (ADR 0009) */
 }
 
 /* The effects keys (ADR 0008; the owner's design, E100), in synth, drum and master modes; 1 if `key` was one of them.
@@ -762,8 +1080,8 @@ static int effects_key(jim_key key, int down)
             os.row[unit] = shown ? shown : length + 1u;
         } else if (down && key == JIM_KEY_T3) {
             show_effects(mode);
-        } else if (down && mode != MODE_MASTER) {
-            os.view = VIEW_PAGE;
+        } else if (down && (mode != MODE_MASTER || jim_os_slot_module(JIM_UNIT_MIXER, 0))) {
+            os.view = VIEW_PAGE; /* the source; the mixer key's T1, the mixer (ADR 0009) */
             os.page[mode] = PAGE_SOURCE;
         }
         return 1;
@@ -808,6 +1126,117 @@ static int effects_key(jim_key key, int down)
         }
     }
     return 1;
+}
+
+/* ADR 0009's pages over a mode; 1 if `key` was theirs.
+ *   T2 (synth, drum): the voice bank, if the source plays the shared voice (JIM_FLAG_VOICE).
+ *   The sequencer key (synth, drum): the channel's note effect on, and its page; again on its page: off. Shift + it, or
+ *   it with none chosen: the list. On the list: orange click plays the row's, blue click goes back.
+ *   The tempo key: the clock's page; again: leaves it (unless its module takes it: tap tempo).
+ *   The COM key: the recorder's page (album); again: leaves it. Shift + COM is reserved.
+ *   T1 and T3 leave a page for the mode's own. */
+static int pages_key(jim_key key, int down)
+{
+    if (os.settings || os.finder || os.help) {
+        return 0;
+    }
+    const int channel_mode = os.mode == MODE_SYNTH || os.mode == MODE_DRUM;
+    const jim_unit ch = mode_channel(os.mode);
+    if (os.over == OVER_MOD_LIST && key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4) {
+        const jim_unit u = os.mode == MODE_MASTER ? JIM_UNIT_MASTER : ch;
+        if (down && key == JIM_KEY_ENC4 && os.shift) {
+            jim_os_put(u, JIM_MOD_PLACE, 0);
+        } else if (down && key == JIM_KEY_ENC4) {
+            const jim_module *list[16];
+            const unsigned n = modulators(list);
+            if (os.mod_row < n && (jim_os_slot_module(u, JIM_MOD_PLACE) == list[os.mod_row] ||
+                                   jim_os_put(u, JIM_MOD_PLACE, list[os.mod_row]) == 0)) {
+                os.target[u].param = -1; /* a new one: no target until white or orange picks one */
+                os.over = OVER_MOD;
+            }
+        } else if (down && key == JIM_KEY_ENC1) {
+            os.over = OVER_NONE;
+        }
+        return 1;
+    }
+    if (os.over == OVER_NOTE_LIST && key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4) {
+        if (down && key == JIM_KEY_ENC4) {
+            const jim_module *list[16];
+            const unsigned n = note_effects(list);
+            if (os.note_row < n && (jim_os_slot_module(ch, JIM_NOTE_PLACE) == list[os.note_row] ||
+                                    jim_os_put(ch, JIM_NOTE_PLACE, list[os.note_row]) == 0)) {
+                jim_os_note_on(ch, 1);
+                os.over = OVER_NOTE;
+            }
+        } else if (down && key == JIM_KEY_ENC1) {
+            os.over = OVER_NONE;
+        }
+        return 1;
+    }
+    switch (key) {
+    case JIM_KEY_T1:
+    case JIM_KEY_T3:
+        if (down && os.over) {
+            os.over = OVER_NONE; /* and the effects keys go on to show the mode's page */
+        }
+        return 0;
+    case JIM_KEY_T2: {
+        const jim_module *src = channel_mode ? jim_os_slot_module(ch, 0) : 0;
+        if (down && src && (src->flags & JIM_FLAG_VOICE)) {
+            jim_browser_close();
+            os.view = VIEW_PAGE;
+            os.over = OVER_VOICE;
+        }
+        return channel_mode;
+    }
+    case JIM_KEY_T4: /* the modulators (the owner: T4 everywhere), in synth, drum and mixer modes */
+        if (down && (channel_mode || os.mode == MODE_MASTER)) {
+            jim_browser_close();
+            os.view = VIEW_PAGE;
+            if (os.shift || !jim_os_slot_module(ch, JIM_MOD_PLACE)) {
+                os.over = OVER_MOD_LIST;
+                os.mod_row = 0;
+            } else {
+                os.over = OVER_MOD;
+            }
+        }
+        return channel_mode || os.mode == MODE_MASTER;
+    case JIM_KEY_SEQ:
+        if (down && channel_mode) {
+            jim_browser_close();
+            os.view = VIEW_PAGE;
+            if (os.shift || !jim_os_slot_module(ch, JIM_NOTE_PLACE)) {
+                const jim_module *list[16];
+                const unsigned n = note_effects(list);
+                os.note_row = 0;
+                for (unsigned i = 0; i < n; i++) {
+                    os.note_row = list[i] == jim_os_slot_module(ch, JIM_NOTE_PLACE) ? i : os.note_row;
+                }
+                os.over = OVER_NOTE_LIST;
+            } else if (os.over == OVER_NOTE) {
+                jim_os_note_on(ch, 0);
+                os.over = OVER_NONE;
+            } else {
+                jim_os_note_on(ch, 1);
+                os.over = OVER_NOTE;
+            }
+        }
+        return 1;
+    case JIM_KEY_TEMPO:
+        if (down) {
+            jim_browser_close();
+            os.over = os.over == OVER_TEMPO ? OVER_NONE : jim_os_slot_module(JIM_UNIT_CLOCK, 0) ? OVER_TEMPO : os.over;
+        }
+        return 1;
+    case JIM_KEY_USB:
+        if (down && !os.shift) {
+            jim_browser_close();
+            os.over = os.over == OVER_ALBUM ? OVER_NONE : jim_os_slot_module(JIM_UNIT_RECORDER, 0) ? OVER_ALBUM : os.over;
+        }
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 /* Turns on the effects list and the effects to add (E100); 1 if it was one. Orange: the row (shift: moves the effect);
@@ -900,18 +1329,28 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (effects_turn(event)) { /* E100: the effects list's turns */
             return;
         }
+        if (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || os.over == OVER_MOD_LIST) {
+            over_turn(event);
+            return;
+        }
+        if (os.over == OVER_MOD && !os.shift && (event->id == JIM_ENCODER_3 || event->id == JIM_ENCODER_4)) {
+            mod_target_turn(event); /* the host's half of a modulator's page: its target */
+            os.dirty = 1;
+            return;
+        }
         const jim_module *module = mode_module(os.mode);
-        const int p = layer(module) + event->id; /* shift held: the shift layer's parameter */
-        if (module && !module->params[p].name) {
+        const jim_controls k = controls_of(module, mode_state(os.mode));
+        const int p = layer(&k) + event->id; /* shift held: the shift layer's parameter */
+        if (module && !k.params[p].name) {
             return; /* the module doesn't use this control */
         }
-        if (module && (module->endless & (1u << p))) { /* endless: the detents, no value kept (tape.md) */
+        if (module && (k.endless & (1u << p))) { /* endless: the detents, no value kept (tape.md) */
             const jim_event ev = { 0, JIM_EVENT_TURN, 0, 0, (uint8_t)p, (q15)event->delta };
             to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
             return;
         }
         uint8_t *value = &mode_values(os.mode)[p];
-        *value = (uint8_t)clamp((int)*value + event->delta, 0, VALUE_MAX);
+        *value = (uint8_t)step(*value, event->delta, module ? module->choices[p] : 0);
         if (module) {
             send_param(mode_unit(os.mode), mode_place(os.mode), p); /* both layers, the module ABI */
         }
@@ -929,7 +1368,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_append(line, sizeof line, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", line);
     if (down && key >= JIM_KEY_S1 && key <= JIM_KEY_S8 && (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) &&
-        !os.settings && !os.finder) {
+        !os.settings && !os.finder && !os.over) {
         /* Presets hook: Platform to take or redo. Sounds 1-8 (ADR 0009: the shell's in synth and drum modes); shift +
          * a number key: that sound, in the browser (as stock) */
         const jim_unit unit = mode_unit(os.mode);
@@ -944,27 +1383,47 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         return;
     }
     const jim_module *keyed = os.settings || os.finder || os.help || jim_browser_is_open() ? 0 : mode_module(os.mode);
-    /* the mode's own key, pressed again, is the module's MODE key (shift + tape: erase) */
-    const jim_module_key mkey = (int)key == (int)JIM_KEY_SYNTH + os.mode ? JIM_MKEY_MODE : module_key(key);
+    /* the mode's own key, pressed again, is the module's MODE key (shift + tape: erase); on the tempo page, the tempo
+     * key (tap tempo). The keys that open and leave pages, and shift + mic (the source: ADR 0009), stay the core's. */
+    jim_module_key mkey = module_key(key);
+    if (!os.over && (int)key == (int)JIM_KEY_SYNTH + os.mode) {
+        mkey = JIM_MKEY_MODE;
+    } else if (os.over == OVER_TEMPO && key == JIM_KEY_TEMPO) {
+        mkey = JIM_MKEY_MODE;
+    }
+    if ((key == JIM_KEY_MIC && (os.shift || os.over == OVER_INPUT)) || (key == JIM_KEY_SEQ && os.over == OVER_NOTE)) {
+        mkey = JIM_MKEY_COUNT;
+    }
+    if (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || os.over == OVER_MOD_LIST) {
+        keyed = 0;
+    }
     if (keyed && mkey < JIM_MKEY_COUNT && (keyed->keys & JIM_MKEY_BIT(mkey))) {
         /* a key the mode's module asked for (tape.md T1): it gets it, down and up, with the shift state */
         const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)(os.shift ? 1 : 0), (uint8_t)(down ? 1 : 0), (uint8_t)mkey, 0 };
         to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
+    } else if (pages_key(key, down)) {
+        /* ADR 0009's pages over a mode */
     } else if (effects_key(key, down)) {
         /* T1, T3 and the effects list's keys in synth, drum and master modes (ADR 0008, E100) */
     } else if (key >= JIM_KEY_ENC1 && key < JIM_KEY_ENC1 + (int)JIM_ENCODERS && down && !os.finder) {
         /* An encoder pressed: the module's tap (4-7 with shift), if it declares one (the module ABI) */
         const jim_module *module = mode_module(os.mode);
+        const jim_controls k = controls_of(module, mode_state(os.mode));
         const int t = (os.shift ? (int)JIM_PARAM_SHIFT : 0) + (key - JIM_KEY_ENC1);
-        if (module && module->taps[t]) {
+        if (module && k.taps && k.taps[t]) {
             const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
             to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
             jim_str_copy(line, sizeof line, "tap ");
-            jim_str_append(line, sizeof line, module->taps[t]);
+            jim_str_append(line, sizeof line, k.taps[t]);
             jim_hal_log(JIM_LOG_DEBUG, "input", line);
         }
     } else if (key >= JIM_KEY_NOTE_0 && key <= JIM_KEY_NOTE_LAST) {
         play(key, down); /* the keyboard plays in every mode, as on the OP-1 */
+    } else if ((key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT) && ((down && os.shift) || (!down && os.bend))) {
+        /* ADR 0009: shift + an arrow bends the keyboard's channel, springing back on release (the guide, p. 45) */
+        os.bend = down ? (key == JIM_KEY_RIGHT ? 1 : -1) : 0;
+        const jim_event ev = { 0, JIM_EVENT_BEND, 0, 0, 0, (q15)(os.bend * Q15_MAX) };
+        jim_audio_send_to(keyboard_channel(), 0, &ev);
     } else if (down && (key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT)) {
         os.octave = clamp(os.octave + (key == JIM_KEY_RIGHT ? 1 : -1), -2, 2);
     } else if (key == JIM_KEY_SHIFT) {
@@ -979,16 +1438,38 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.help = down;
         os.help_scroll = 0; /* E104: help opens at its top */
     } else if (key == JIM_KEY_MIC && down) {
-        if (os.shift) { /* shift + mic: the other source */
-            os.line_in = !os.line_in;
-            jim_hal_sound_in_select(os.line_in ? JIM_SOUND_IN_LINE : JIM_SOUND_IN_MIC);
+        if (os.shift) { /* shift + mic: the next source: mic, line, then each input module (the library: ADR 0009) */
+            const jim_module *inputs[8];
+            const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 8u);
+            os.source = (os.source + 1) % (2 + (int)n);
+            if (os.source < 2) {
+                if (jim_os_slot_module(JIM_UNIT_INPUT, 0)) {
+                    jim_os_put(JIM_UNIT_INPUT, 0, 0);
+                }
+                os.line_in = os.source == 1;
+                jim_hal_sound_in_select(os.line_in ? JIM_SOUND_IN_LINE : JIM_SOUND_IN_MIC);
+            } else if (jim_os_put(JIM_UNIT_INPUT, 0, inputs[os.source - 2]) != 0) {
+                os.source = 0; /* refused (no memory): back to the mic */
+                os.line_in = 0;
+                jim_hal_sound_in_select(JIM_SOUND_IN_MIC);
+            }
+            const int module = jim_os_slot_module(JIM_UNIT_INPUT, 0) != 0;
+            os.over = os.monitor && module && !os.over ? OVER_INPUT
+                      : os.over == OVER_INPUT && !module ? OVER_NONE : os.over;
         } else { /* mic: the external input on or off (tape.md T8: in tape mode it is what gets recorded) */
             os.monitor = !os.monitor;
             jim_audio_monitor(os.monitor);
+            if (os.monitor && jim_os_slot_module(JIM_UNIT_INPUT, 0)) { /* ADR 0009: its module's page (the library) */
+                jim_browser_close();
+                os.over = OVER_INPUT;
+            } else if (!os.monitor && os.over == OVER_INPUT) {
+                os.over = OVER_NONE;
+            }
             jim_hal_log(JIM_LOG_INFO, "os", os.monitor ? "input on" : "input off");
         }
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         jim_browser_close(); /* Presets hook: Platform to take or redo. A mode key leaves the browser */
+        os.over = OVER_NONE; /* and any page over the mode */
         if (os.settings) { /* the owner: a key on the unit leaves settings, for that mode */
             os.settings = 0;
             jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
@@ -1090,6 +1571,24 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
+    for (int i = 0; i < 2; i++) { /* ADR 0009: a new source playing the shared voice gets the channel's bank */
+        const jim_unit u = i ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
+        const jim_module *m = jim_os_slot_module(u, 0);
+        const void *state = jim_audio_slot_state(u, 0);
+        if (m && (m->flags & JIM_FLAG_VOICE) && state != os.voice_sent[i]) {
+            os.voice_sent[i] = state;
+            for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
+                send_voice(u, p);
+            }
+        }
+    }
+    if (os.over == OVER_VOICE) { /* a source without the voice (a sound changed): its page goes */
+        const jim_module *m = jim_os_slot_module(mode_channel(os.mode), 0);
+        if (!m || !(m->flags & JIM_FLAG_VOICE)) {
+            os.over = OVER_NONE;
+            os.dirty = 1;
+        }
+    }
     const jim_module *bypassed = jim_audio_guard(); /* ADR 0008 stage 1: over budget, the newest effect bypassed */
     if (bypassed) {
         jim_str_copy(os.notice, sizeof os.notice, "over budget: ");
@@ -1183,4 +1682,26 @@ int jim_os_pending(void)
 uint32_t jim_os_frames(void)
 {
     return os.frames;
+}
+
+int jim_os_take_sample(uint32_t index)
+{
+    const jim_unit u = keyboard_channel();
+    const jim_module *m = jim_os_slot_module(u, 0);
+    const uint8_t *shown = jim_audio_values(u, 0);
+    char name[JIM_STORE_NAME_MAX + 1u];
+    if (!m || !m->bulk_used || !shown || jim_samples_name(index, name, sizeof name) != 0) {
+        return -1;
+    }
+    int16_t values[JIM_PARAM_COUNT]; /* it keeps its controls */
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+        values[p] = (int16_t)(shown[p] * Q15_MAX / VALUE_MAX);
+    }
+    if (jim_os_set_source(u, m, values, 0, 0, 0, name) != 0) {
+        return -1;
+    }
+    jim_str_copy(os.notice, sizeof os.notice, name);
+    os.notice_until = os.now_ms + 3000u;
+    os.dirty = 1;
+    return 0;
 }

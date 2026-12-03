@@ -19,8 +19,21 @@
 #include "volume.h"
 #include "gauge.h"
 #include "jim/os.h"
+#include "jim/engines/arp.h"
+#include "jim/engines/delay.h"
 #include "jim/engines/drive.h"
+#include "jim/engines/drumsampler.h"
+#include "jim/engines/drumsynth.h"
+#include "jim/engines/endless.h"
 #include "jim/engines/eq.h"
+#include "jim/engines/lfo.h"
+#include "jim/engines/library.h"
+#include "jim/engines/metronome.h"
+#include "jim/engines/mixer.h"
+#include "jim/engines/recorder.h"
+#include "jim/engines/reverb.h"
+#include "jim/engines/sampler.h"
+#include "jim/engines/sine.h"
 #include "jim/engines/sub.h"
 #include "jim/engines/tape.h"
 #include "jim/platform/op1_audio.h"
@@ -223,19 +236,36 @@ int main(void)
         uint32_t scratch_bytes;
         void *scratch = jim_hal_op1_idle_scratch(&scratch_bytes);
         jim_os_idle_scratch(scratch, scratch_bytes); /* E101: idle()'s FFTs in L1, not SDRAM */
+        static uint64_t audio_scratch[1024 / 8]; /* ADR 0009: process()'s shared scratch (the reverb's bursts), L1 */
+        jim_os_audio_scratch(audio_scratch, sizeof audio_scratch);
         jim_os_catalogue_add(&jim_engine_drive);
         jim_os_catalogue_add(&jim_engine_eq);
+        jim_os_catalogue_add(&jim_engine_delay); /* M5 (ADR 0009): the effects, the sequencers, the library */
+        jim_os_catalogue_add(&jim_engine_reverb);
+        jim_os_catalogue_add(&jim_engine_endless);
+        jim_os_catalogue_add(&jim_engine_arp);
+        jim_os_catalogue_add(&jim_engine_library);
+        jim_os_catalogue_add(&jim_engine_lfo);
         /* ADR 0009: the synth's L1 joins the fast arena; the core places sources there at run time (the browser) */
         jim_os_memory_fast_more(synth_state, sizeof synth_state);
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);
+        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine);
+        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sampler);
+        jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
+        jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     }
-    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0); /* the keyboard plays it (E48) */
+    /* the tape's tracks first (the mixer's, from L1 while there is room), then the sources: the synth's sub, the drum */
     { /* the tape slot (tape.md): its state, and the big memory cleared by memory DMA */
         static uint64_t tape_state[JIM_TAPE_STATE_BYTES / 8u]; /* in L1 (E88 made room) */
         const int cleared = jim_op1_bulk_zero();
         jim_os_set_module(JIM_SLOT_TAPE, &jim_engine_tape, tape_state, sizeof tape_state, cleared == 0 ? jim_op1_bulk : 0,
                           cleared == 0 ? JIM_OP1_BULK_BYTES : 0u);
     }
+    jim_os_put(JIM_UNIT_MIXER, 0, &jim_engine_mixer); /* ADR 0009: the mixer key's T1 */
+    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0); /* the keyboard plays it (E48) */
+    jim_os_set_source(JIM_UNIT_DRUM, &jim_engine_drumsynth, 0, 0, 0, 0, 0); /* E98: drum mode's */
+    jim_os_put(JIM_UNIT_CLOCK, 0, &jim_engine_metronome); /* the tempo key */
+    jim_os_put(JIM_UNIT_RECORDER, 0, &jim_engine_recorder); /* COM: album, last: it takes what slow memory is left */
     /* The safe area (jim/ui.h): on the Samsung panel, measured with the safe-area finder on the test unit (E42):
      * columns 0-316 and rows 0-146 visible; the bezel hides columns 317-319 and rows 147-159. Other panels: all
      * of it, until measured. */
@@ -470,6 +500,12 @@ int main(void)
         }
         c0 = jim_op1_cycles();
         jim_os_tick(now_ms);
+        if (jim_os_slot_module(JIM_UNIT_INPUT, 0) == &jim_engine_library) { /* ADR 0009: its orange click's sample */
+            const int32_t index = jim_library_take_request(jim_os_slot_state(JIM_UNIT_INPUT, 0));
+            if (index >= 0) {
+                jim_os_take_sample((uint32_t)index);
+            }
+        }
         c1 = jim_op1_cycles();
         worst_tick = c1 - c0 > worst_tick ? c1 - c0 : worst_tick;
         static uint32_t next_report = 10000;
