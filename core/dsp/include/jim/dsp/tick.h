@@ -52,4 +52,73 @@ static inline uint32_t jim_tick_frames_to_next(uint32_t tick_fraction, uint32_t 
     return (left + 0xFFFFu) >> 16;
 }
 
+/*
+ * A module's reader of the clock, for a sequencer: the ticks that start in each block, at their frames, each reported
+ * once whatever the block sizes. Without a host clock (config.clock null: no clock slot yet) it keeps its own, at 120
+ * BPM, so a module plays the same before the clock slot exists.
+ */
+#define JIM_TICK_OWN_LENGTH 15052800u /* 120 BPM: 229.6875 frames a tick, Q16 */
+typedef struct jim_tick_reader {
+    uint32_t seen;      /* the last tick reported */
+    uint32_t own_tick;  /* its own clock: the tick and the Q16 frames into it */
+    uint32_t own_phase;
+    uint8_t primed;     /* seen holds a tick */
+} jim_tick_reader;
+
+/* The ticks starting in this block of `frames` frames, given the clock at its first frame (the tick, and the Q16
+ * frames into it: jim_tick_phase), up to `max`: their numbers in `ticks`, their frames (0..frames-1) in `at`, in
+ * order. The first read reports nothing at frame 0 (the module wasn't listening when that tick began). Blocks up to
+ * 15 ticks long (1,378 frames at 300 BPM); the host's are at most 512. */
+static inline uint32_t jim_tick_read_at(jim_tick_reader *r, uint32_t tick, uint32_t phase, uint32_t length,
+                                        uint32_t frames, uint32_t *ticks, uint32_t *at, uint32_t max)
+{
+    uint32_t n = 0;
+    if (!r->primed) {
+        r->primed = 1;
+        r->seen = tick;
+    }
+    if (tick != r->seen && n < max) { /* a tick began between the last block's end and this block's first frame */
+        ticks[n] = tick;
+        at[n++] = 0;
+        r->seen = tick;
+    }
+    for (uint32_t k = 1; n < max && k < 16u; k++) {
+        const uint32_t left = k * length - phase; /* Q16 frames to tick + k: under 2^30 */
+        const uint32_t frame = (left + 0xFFFFu) >> 16;
+        if (frame >= frames) {
+            break;
+        }
+        ticks[n] = tick + k;
+        at[n++] = frame;
+        r->seen = tick + k;
+    }
+    return n;
+}
+
+/* The same from the host's published clock (jim_clock's tick, tick_fraction and frames_per_tick_q16). */
+static inline uint32_t jim_tick_read(jim_tick_reader *r, uint32_t tick, uint32_t tick_fraction,
+                                     uint32_t frames_per_tick_q16, uint32_t frames, uint32_t *ticks, uint32_t *at,
+                                     uint32_t max)
+{
+    return jim_tick_read_at(r, tick, jim_tick_phase(tick_fraction, frames_per_tick_q16), frames_per_tick_q16, frames,
+                            ticks, at, max);
+}
+
+/* The same from its own 120 BPM clock, which it then moves on by `frames`. */
+static inline uint32_t jim_tick_read_own(jim_tick_reader *r, uint32_t frames, uint32_t *ticks, uint32_t *at,
+                                         uint32_t max)
+{
+    const uint32_t n = jim_tick_read_at(r, r->own_tick, r->own_phase, JIM_TICK_OWN_LENGTH, frames, ticks, at, max);
+    for (uint32_t left = frames; left;) {
+        const uint32_t step = left < 4096u ? left : 4096u;
+        left -= step;
+        r->own_phase += step << 16;
+        while (r->own_phase >= JIM_TICK_OWN_LENGTH) {
+            r->own_phase -= JIM_TICK_OWN_LENGTH;
+            r->own_tick++;
+        }
+    }
+    return n;
+}
+
 #endif

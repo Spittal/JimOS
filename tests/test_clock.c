@@ -176,6 +176,50 @@ static void test_block_size_invariance(void)
     }
 }
 
+/* jim_tick_read (a sequencer's reader): the same ticks at the same frames at any block size, with the host's clock
+ * or its own 120 BPM one; at 120 BPM both agree. */
+static uint32_t reader_view(uint16_t bpm, uint32_t frames, uint32_t block, int own)
+{
+    jim_clock_counter c;
+    jim_clock_init(&c, bpm, 4);
+    jim_tick_reader r = { 0 };
+    uint32_t hash = TEST_HASH_START, count = 0;
+    for (uint32_t done = 0; done < frames;) {
+        const uint32_t n = frames - done < block ? frames - done : block;
+        uint32_t ticks[8], at[8], k;
+        if (own) {
+            k = jim_tick_read_own(&r, n, ticks, at, 8);
+        } else {
+            const jim_clock *p = jim_clock_publish(&c);
+            k = jim_tick_read(&r, p->tick, p->tick_fraction, p->frames_per_tick_q16, n, ticks, at, 8);
+        }
+        for (uint32_t i = 0; i < k; i++) {
+            const int32_t frame = (int32_t)(done + at[i]);
+            hash = test_hash_stereo(hash, (const int32_t *)&ticks[i], &frame, 1);
+            count++;
+        }
+        jim_clock_advance(&c, n);
+        done += n;
+    }
+    CHECK(count > frames / 700u);
+    return hash;
+}
+
+static void test_reader(void)
+{
+    const uint32_t frames = 44100u * 4u;
+    static const uint16_t tempos[] = { 4000, 12000, 13333, 30000 };
+    for (unsigned t = 0; t < 4; t++) {
+        const uint32_t h = reader_view(tempos[t], frames, 64, 0);
+        CHECK_EQ_I(reader_view(tempos[t], frames, 1, 0), h);
+        CHECK_EQ_I(reader_view(tempos[t], frames, 7, 0), h);
+        CHECK_EQ_I(reader_view(tempos[t], frames, 512, 0), h);
+    }
+    const uint32_t h = reader_view(12000, frames, 64, 0);
+    CHECK_EQ_I(reader_view(12000, frames, 64, 1), h);
+    CHECK_EQ_I(reader_view(12000, frames, 13, 1), h);
+}
+
 /* A tempo change keeps the tick and the fraction of it; the audio path takes it at its next publish only. */
 static void test_tempo_change(void)
 {
@@ -231,6 +275,7 @@ int main(void)
     RUN(test_fraction_round_trip);
     RUN(test_no_drift);
     RUN(test_block_size_invariance);
+    RUN(test_reader);
     RUN(test_tempo_change);
     RUN(test_follow);
     return test_summary();
