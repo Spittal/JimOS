@@ -5713,3 +5713,5 @@ once and easing down 0.25 dB a frame: the 30 dB shown are the 30 that matter, st
 the unit: a chord fills the graph; 250 Hz cut 12 dB drops the bars under the dip as far as the curve.
 
 ## E107: The delay and the reverb (in progress, effects lane)
+
+## E108: The shared voice: envelope and play mode for every synth (in progress, voice lane)
