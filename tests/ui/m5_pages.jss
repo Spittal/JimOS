@@ -37,6 +37,14 @@ press enc4
 expect ui bar.mode == sequencer
 expect ui bar.crumbs == sequencer / endless
 expect screen golden/m5-endless.png
+expect ui endless.edit == 1                 # the blue bar under the step being edited (the owner)
+down shift           # shift + keys enter notes; the bar moves on
+press c4
+press e4
+press g4
+up shift
+expect ui endless.edit == 4
+expect screen golden/m5-endless-notes.png
 press seq
 expect ui bar.crumbs == sequencer / endless: off
 press synth          # a mode key leaves the page

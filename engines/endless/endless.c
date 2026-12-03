@@ -480,7 +480,8 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     const int top = a.y0 + JIM_UI_MARGIN, strip_h = 40;
     char text[32];
 
-    const uint32_t focus = s->playing ? s->played : s->count ? s->count - 1u : 0u;
+    /* the page holds the step being played, or else the one the next note is written to (the edit position) */
+    const uint32_t focus = s->playing ? s->played : s->count < JIM_ENDLESS_STEPS ? s->count : s->count - 1u;
     const uint32_t first = focus / 32u * 32u, cell = (uint32_t)w / 32u;
     int lo = 127, hi = 0; /* the page's notes span the strip's height (an octave at least) */
     for (uint32_t i = first; i < first + 32u && i < s->count; i++) {
@@ -509,6 +510,12 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         }
         const int y = top + strip_h - 6 - ((int)v - lo) * (strip_h - 10) / span;
         jim_fill(c, joined ? cx - 1 : cx + 1, y, cx + (int)cell - 1, y + 3, colour);
+    }
+    if (!s->playing && s->count < JIM_ENDLESS_STEPS) { /* the owner: a blue bar under the step being edited */
+        const int ex = x0 + (int)((s->count - first) * cell);
+        jim_fill(c, ex, top + strip_h + 1, ex + (int)cell - 1, top + strip_h + 4, jim_ui_encoder_colour(JIM_ENCODER_1));
+        jim_decimal(text, s->count + 1);
+        jim_ui_note("endless.edit", text, ex, top + strip_h + 1, (int)cell, 3);
     }
     jim_decimal(text, s->count);
     jim_str_append(text, sizeof text, "/128");
