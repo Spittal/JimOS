@@ -6041,3 +6041,10 @@ directory, a wrong CRC, chunks out of order or past the end, too big, the store 
 empty store; `jimos restore` of a 65-byte preset and a 100 KB random sample: both accepted, then "saved to the NAND:
 snapshot 1" in the image's log and the tool's "saved to the NAND (snapshot 1)"; `jimos backup` then gave a file
 byte-identical to the one restored.
+
+**The unit** (jimos-os f6463ab from RAM over the installed SOUND14): `jimos backup` read the store loaded from the
+NAND, the owner's preset (`sounds/synth/org.jimos.sub/sub 01.jsnd`, 120 bytes; the backup kept in `local/backups/`,
+never committed). `jimos restore` of that backup: accepted, "saved to the NAND: snapshot 2" 11.7 s after start; a
+second backup is byte-identical to the first. Then a restart into the installed SOUND14 (no "ramrun" line): "store:
+loaded from the NAND", the snapshot the new image wrote. Not yet measured: the rate for a few MB (op1emu restored
+100 KB in 0.1 s; E45's 195 KB/s for RAM runs suggests about 17 s for a full 3.25 MB store).
