@@ -125,7 +125,25 @@ without reflashing the chip off the board.
   TE-BOOT's blocks hashed before and after), approved by the owner, awake, 2026-12-03; and, after it (E115: the write read back
   exact, TE-BOOT's blocks unchanged, TE-BOOT then installing a package), **every jimos-os image through
   `JIM_OS_NAND_SOURCES`, releases included, for the store's snapshots** (the owner's explicit approval, 2026-12-03:
-  "That's fine I approve"). `check_safety.py` checks the build files. Adding a file requires:
+  "That's fine I approve"). `check_safety.py` checks the build files.
+- **The stock storage area** (M7, the owner's approval 2026-12-03: "let's do it", to a proposal of these guards and
+  a first test on the unit; `docs/plans/m7-full-hardware.md`). The same driver also writes TE's YAFFS2, blocks
+  132–4095, under guards it checks by reading the chip before any command:
+  - erase only an unmarked block (spare byte 0 of pages 0 and 1) whose page 0 is erased (free) or a checkpoint's;
+  - program only an erased page, spare bytes 0–3 left 0xFF. Page 0 only in a free block; a later page only where
+    page 0 carries the same sequence number. So it can only extend a block JimOS started, never TE's.
+
+  No block holding TE's or the stock's data can be reached, whatever the caller asks. What is written is TE's own
+  format (`yaffs_write.c`, E121), proved in op1emu against TE's own code:
+  - TE-BOOT opens a file JimOS wrote and honours its removal;
+  - its garbage collection and installer work over JimOS's blocks;
+  - its menu comes up after a power cut at any point of a write.
+
+  The driver's guards passed its emulator suite (E122): refusals, a block JimOS started, a checkpoint erased, then
+  TE-BOOT installing over it with blocks 0–3 unchanged. JimOS writes only under `/jimos/`. The first write on the
+  unit is a test with the owner awake, after a full copy of the area is kept in `local/`.
+
+  Adding a file requires:
   - the driver passing its emulator test suite;
   - a design that cannot reach blocks 0–3 (TE-BOOT) or the bad-block
     markers;
