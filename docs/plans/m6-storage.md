@@ -1,7 +1,8 @@
 # M6: storage that survives a restart (the NAND)
 
-**Status:** started 2026-12-03. Stage 1 done (the owner chose region A); stage 4's read-only driver proved in op1emu
-(E112); the unit's read next.
+**Status:** started 2026-12-03. Stage 1 done (the owner chose region A); stage 4 done: the read-only driver proved in
+op1emu and on the unit (E112: the real chip's ID, block 4 byte for byte, region A erased with no bad blocks). Next:
+the software ECC and the write path, in op1emu only; the unit's first write waits for the owner.
 
 **The owner's grant (2026-12-03, recorded here as SAFETY.md asks):** "I know that one has some safety concerns but I
 grant you the exception to experiment with the aim to never brick TE-boot." This is the owner's approval S3 asks for,

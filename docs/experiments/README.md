@@ -5957,3 +5957,13 @@ block 4's first 16 pages FNV-1a 327DF6EF, **the same as the emulated NAND file r
 with data (the image), 126 erased, none marked. The NAND trace: 478 page reads (00/30), one status, ID and reset, and
 no program or erase. A first classification counted the image's blocks as bad: their spare holds TE-BOOT's ECC
 words, block 5's first byte 00; a mark now counts only on a block whose data is empty.
+
+**On the unit** (`jimos-os-nandread` from RAM over the installed SOUND13; read only):
+- READ ID: **2C AC 90 15 56**: Micron MT29F4G08ABBDA exactly (datasheet READ ID tables); byte 4 bit 7 clear: the
+  internal ECC off. Status E0 (ready; WP# high: not write-protected). The controller's timing NFC_CTL 0x0021, as
+  TE-BOOT left it.
+- Block 4: first bytes 06 50 50 AD, pages 0-15 FNV-1a **6030CE90, the same as SOUND13's image** computed on the host
+  from the package: the driver reads the real chip byte for byte.
+- Blocks 4-131: 3 with data (4, 5, 6: SOUND13's 303,200 bytes), 125 erased, **none marked bad**: region A (blocks
+  80-131) is erased and clean on this unit. The survey took 0.29 s; nothing crashed; nothing was written (the driver
+  can't).
