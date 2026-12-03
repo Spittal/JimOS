@@ -102,6 +102,10 @@ SECTIONS
         *libjim_engine_lfo.a:*(.text .text.*)
         *libjim_dsp.a:sample.c.obj(.text .text.*)
         *os_main.c.obj(.text .text.*)
+        *nand_read.c.obj(.text .text.*) /* M6: the NAND and its store, main loop only */
+        *nand_write.c.obj(.text .text.*)
+        *nand_store.c.obj(.text .text.*)
+        *bch.c.obj(.text .text.*)
         *hal_op1.c.obj(.text .text.*)
         *keys.c.obj(.text .text.*)
         *keys_decode.c.obj(.text .text.*)

@@ -6009,3 +6009,9 @@ erases and 1 program, no block changed in the end):
 - Blocks 0-3 after: D669CB89, unchanged.
 Then the owner held COM: TE-BOOT's menu; upload mode; SOUND13 copied (S5) and installed by TE-BOOT; it booted from the
 installed image (151,360 bytes of code in SDRAM, intact). **Goal B intact after JimOS wrote the NAND.**
+
+## E116: A preset kept across a restart: the store on the unit's NAND (2026-12-03, platform lane; M6 stage 6)
+
+jimos-os with JIM_NAND_STORE (the owner's approval for release images), from RAM: "store: nothing on the NAND yet";
+a preset saved in the browser ("sub 01"); 2 s later "saved to the NAND: snapshot 1". The unit restarted (into the
+installed SOUND13), the same image run again from RAM: "store: loaded from the NAND", and the browser lists **sub 01**.

@@ -706,7 +706,23 @@ int main(void)
         c0 = jim_op1_cycles();
         jim_os_tick(now_ms);
 #ifdef JIM_NAND_STORE
-        jim_op1_nand_store_tick(now_ms); /* M6: a snapshot once the store has changed and gone quiet, a step a pass */
+        { /* M6: a snapshot once the store has changed and gone quiet, a step a pass */
+            static uint32_t logged;
+            static int started;
+            if (!started) { /* the snapshot loaded at start isn't a save */
+                started = 1;
+                logged = jim_op1_nand_store_sequence();
+            }
+            jim_op1_nand_store_tick(now_ms);
+            if (jim_op1_nand_store_sequence() != logged) {
+                logged = jim_op1_nand_store_sequence();
+                char line[40], n[12];
+                jim_str_copy(line, sizeof line, "saved to the NAND: snapshot ");
+                jim_decimal(n, (int32_t)logged);
+                jim_str_append(line, sizeof line, n);
+                jim_hal_log(JIM_LOG_INFO, "store", line);
+            }
+        }
 #endif
         if (jim_os_slot_module(JIM_UNIT_INPUT, 0) == &jim_engine_library) { /* ADR 0009: its orange click's sample */
             const int32_t index = jim_library_take_request(jim_os_slot_state(JIM_UNIT_INPUT, 0));
