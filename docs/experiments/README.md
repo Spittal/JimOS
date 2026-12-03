@@ -6214,3 +6214,34 @@ TE-BOOT's installer then installed SOUND15 over it, blocks 0-3 unchanged.
 (3,000 bytes) through the guarded driver, or, finding it, checks and removes it. In op1emu (E6's boot-ROM path):
 `/jimos` made and the file written in free block 136 (5 pages: two headers, two data, the last header); read back
 the same.
+
+## E123: The first write into the stock storage area, on the unit (2026-12-03, platform lane; M7 storage stage 5)
+
+The owner approved and was present (SAFETY.md S3). Before anything was written:
+- **A full copy:** every written page of blocks 132-4095, 201,064 pages, 41 minutes over USB, kept in `local/nand/`
+  and never committed.
+- **The copy checked:** rebuilt as an op1emu NAND image, JimOS's reader mounted it with the unit's numbers (3,139 used,
+  553 free, 268 retired, 4 checkpoint; 336 objects), and `/OP1_vdk.ldr` from it equals SOUND15.
+- **A rehearsal on that copy:** the same write, then TE-BOOT (COM held, the Samsung path) over it in op1emu. Its menu
+  came up, it wrote its checkpoint into free blocks only, and the file read back intact.
+
+Then on the unit, comparing all spare bytes of blocks 132-4095 at each step:
+1. **Before:** a fresh copy of the spare bytes. Against E119's, one bit differed (block 1129, page 25, byte 28: the
+   tags' ECC). It is a marginal bit read differently, as the 2-5 bits the reader corrects a mount; nothing had written.
+2. **`jimos-os-yaffsfirst` from RAM:**
+   - TE's checkpoint (blocks 766, 790, 791, 798) was erased.
+   - `/jimos` and `/jimos/test.txt` (3,000 bytes) went into block 766 (5 pages, sequence 454,588, one above the
+     highest) and read back the same.
+   - **Changed: those 4 blocks only.**
+3. **TE-BOOT:** the owner held COM; the restart request; TE-BOOT's menu came up (the owner then entered disk mode; no
+   file was copied), then a power cycle into SOUND15 ("store: loaded from the NAND": region A intact).
+   - **Changed: blocks 790, 791, 798 and 800, now TE's new checkpoint (sequence 0x21), all free before.** Nothing
+     else; block 766 untouched.
+   - The read-only mount: `/jimos/` in the root, 3,140 used (3,139 + JimOS's), 552 free.
+   - One copy of the spare bytes was cut short when the unit restarted into SOUND15 during it. There was no crash
+     record and no fault in the log, and it didn't happen again on the second try; the cause is unknown.
+4. **`jimos-os-yaffsfirst` again:** `/jimos/test.txt` found, its 3,000 bytes the same after TE-BOOT, then removed as TE
+   removes (block 790, sequence 454,589). The lookup afterwards finds nothing.
+   - **Changed: TE's new checkpoint erased, block 790 reused.** Nothing else.
+
+`/jimos/` stays (empty). TE-BOOT's own `/OP1_vdk.ldr` read FNV-1a 7C641485 (SOUND15) at every mount.

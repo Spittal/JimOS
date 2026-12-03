@@ -80,4 +80,7 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
    garbage-collects around it, installs over it, and starts after a power cut at any point) for `/yaffs2/jimos/`,
    proven in op1emu: TE-BOOT mounts it, the stock firmware runs over it, a power
    cut mid-write leaves a mountable filesystem, TE-BOOT's installer and format still work.
-5. **The owner's approval**, then the unit; then the store moves there (region A stays as a fallback, or goes).
+5. **The owner's approval**, then the unit (done, E122-E123: the guarded driver; on the unit a file written under
+   `/jimos`, kept by TE-BOOT through a COM-held start, read back and removed; nothing else touched but TE's
+   checkpoint). Next: the store moves there (region A stays as a fallback, or goes), and the slow parts: page
+   reads by the core (3 ms a page) and a 5 s mount at every start.
