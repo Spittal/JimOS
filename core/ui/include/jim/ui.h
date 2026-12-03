@@ -66,7 +66,7 @@ void jim_ui_note(const char *name, const char *value, int x, int y, int w, int h
 /* The JimOS logo (the owner's face, then "JimOS"; tools/gen_logo.py) with its top left at (x, y), in one colour.
  * Not recorded: the caller notes what it means. */
 #define JIM_UI_LOGO_W 137
-#define JIM_UI_LOGO_H 35
+#define JIM_UI_LOGO_H 36
 void jim_ui_logo(const jim_canvas *c, int x, int y, jim_rgb565 colour);
 int jim_ui_count(void);
 const jim_ui_item *jim_ui_item_at(int index);
