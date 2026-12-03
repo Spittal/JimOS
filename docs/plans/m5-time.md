@@ -1,6 +1,7 @@
 # M5, the Time lane: tempo, the metronome, endless and the arpeggiator
 
-**Status:** phase 1, a plan for the owner and the Platform lane (2026-12-02). No code yet.
+**Status:** phase 2 (2026-12-02): built against ABI 6 (ADR 0009) and tested in the simulator; the host's side is
+the Platform lane's ("Host hooks" below). Phase 1's plan follows, with the owner's answers at the end.
 
 The lane owns the metronome, `engines/endless` and `engines/arp` (m5-stock-parity.md). The reference is the
 OP-1 guide v2.2 (`local/datasheets/adi/op-1-manual-v2-2-479248.pdf`); "p. N" below is the PDF's page. The
@@ -196,19 +197,62 @@ are small (a few hundred bytes of code each); the metronome's click is a sine ta
 4. The arpeggiator.
 5. Device check, then the owner plays it.
 
-## Open questions for the owner
+## The owner's answers (ADR 0009) and what was built
 
-1. **The BPM range:** 40-300, the stock range as far as I know (the guide doesn't say)?
-2. **The click's destination.** The codec has one stereo output for the headphones and the speaker, so
-   "headphones only" may not exist on the unit. Proposed: "not recorded" (added after the master and the
-   album recorder, never into the tape) or "recorded" (into the master).
-3. **Quantised starts.** While the tape rolls in beat match, should a sequence started by a key wait for the
-   next step of the clock (so it lands on the tape's bars), or start at once as today's keys do? Proposed:
-   wait, at most one step.
-4. **Endless on drums:** a key starts the sequence untransposed, or does it transpose (which on drums means
-   other sounds)? Proposed: untransposed.
-5. **The sequencer key's behaviour:** proposed above (on and show; again: off). Stock behaviour isn't in the
-   guide excerpt; op1emu running the stock firmware could show it (research only, SAFETY.md S6).
-6. **Clock in the core or a module:** proposed a module in a clock slot (replaceable, signal-flow.md), with
-   the tick scheduling in the core. The roadmap calls tempo a core service: this keeps both.
-7. **Ticks for the arp's note length:** the guide's 1-64 "ticks" is unspecified; proposed 96 a beat.
+- 40-300 BPM; the click to every output (the host adds the metronome's `process` output after the master).
+- Endless and the arpeggiator are the two sequencers. The other defaults stand: the clock is a module in a clock slot
+  with the tick counting in the core; ticks are 96 a beat; the sequencer key as proposed.
+
+**Built** (lane/time):
+
+| Part | Where | Tests |
+|---|---|---|
+| The tick counting | `core/os/src/clock.c`, `clock.h` | `test_clock`: against a 64-bit reference over an hour at 40, 120, 133.33 and 300 BPM; 120 BPM is 88,200 frames a bar exactly |
+| Reading the clock in a module | `core/dsp/include/jim/dsp/tick.h` (`jim_tick_read`, its own 120 BPM without a host clock) | `test_clock`: every tick at the same frame for blocks of 1 to 512, tempo changes included |
+| The metronome | `engines/metronome` (`JIM_MODULE_CLOCK`) | `test_metronome`: tempo, taps, meter, the click's golden audio at blocks of 1-64 |
+| Endless | `engines/endless` | `test_endless`: the golden event list, chunks of 1-64, 40-300 BPM, its own clock |
+| The arpeggiator | `engines/arp` | `test_arp`: each mode's order, dashes, hold, the golden event list |
+| Their pages | each module's `draw` | `test_time_screens` (read back as UI items; PPMs with `JIM_TIME_SCREENS`) |
+| Cost | `bench/bench_time.c` | per 64-frame chunk: clock 167 cycles, endless 247, arp 214, metronome 1,908 clicking (simulator estimate) |
+
+**Different from the plan above, and why:**
+- **Green on the tempo page is the meter** (2/4-7/4), not free / beat match: `jim_clock` has no mode, so beat match
+  (the tape's speed tied to the tempo) needs ABI 7 or a host setting. White is the click's level.
+- **No orange click for hold:** the host keeps the parameters' values, so a tap changing one would leave its bar
+  wrong. Hold is the orange turn, as the guide has it.
+- **Endless on drums:** a module can't tell which channel it's in, so "keys" (shift + green) is a choice:
+  transpose (the default) or start. The host could set it to "start" when it puts endless before the drum.
+- **Starts** wait for the next tick (at most 5 ms at 120 BPM), not the next step; with no beat-match flag the
+  module can't know the tape is rolling in time.
+- **Endless stores one note a step** (the last key pressed), not chords.
+- **Nothing divides on the audio path:** `handle_event` runs there too, so a choice's index and swing are
+  multiplies; the metronome's tap tempo is worked out in `idle` (the main loop).
+
+## Host hooks (for the Platform lane)
+
+The clock (`core/os/src/clock.h`):
+- **Start:** one `jim_clock_counter` in the core; `jim_clock_init(&c, JIM_CLOCK_BPM_START, 4)` before the audio path
+  runs. Every module's `config.clock` is `jim_clock_public(&c)`; the clock slot's module also gets a `jim_clock`
+  of the core's own as `config.clock_out` (zeroed: the counter keeps its tempo until the module writes one).
+- **Main loop, every pass** (`jim_os_tick`): `jim_clock_follow(&c, clock_out)` (null without a clock module). It
+  does the tempo's division and posts it; it never blocks the audio path.
+- **Audio path, each chunk** (audio.c's 64 frames; at most `JIM_CLOCK_CHUNK_MAX`): `jim_clock_publish(&c)` before
+  anything runs, `jim_clock_advance(&c, n)` after. Publish and advance call nothing (checked in the Blackfin
+  objects).
+- **The clock module:** its `process` once a chunk with no input; its output added to the final mix after the
+  master (and the recorder: "every output"). Its `idle` before its page's frames (the tapped tempo).
+
+The note place (each synth and drum channel):
+- **Each chunk, before the source:** `n = notes(state, frames, out, JIM_NOTES_MAX)`; deliver each `out[i]` to the
+  source at chunk frame `out[i].frame`, splitting its `process` there. Events with the same frame come in the order
+  given (an end before the next start).
+- **The keyboard** goes to the note effect while it's on, with `JIM_NOTE_SHIFT` in `param` when shift is held; its
+  page gets left and right (`keys`), the tempo page the tempo key (`JIM_MKEY_MODE`), play and stop.
+- **Off, swapped or removed:** `JIM_EVENT_STOP` to it, then call `notes` once more (its note-offs are queued for the
+  next chunk's frame 0), then release whatever it left on.
+- **Tests' harness:** `tests/support/note_runner.h` runs a note effect the way described here.
+- **Endless's and the arp's `process`** are no-ops (a note effect has no audio); `save`/`load` hold endless's steps
+  (version 1).
+
+**Device check** (when the host side is in): the metronome clicking at 120 BPM with endless playing 1/16 into the
+synth and recorded to tape: the notes on the clicks, a bar 88,200 frames, late 0.
