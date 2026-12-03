@@ -175,6 +175,14 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
 }
 
+/* Factory presets (the Presets lane, docs/plans/m5-presets.md): attack, release, level. */
+static const jim_module_preset factory[] = {
+    { "bell", { 0, 22000, 26000 }, 0, 0 },
+    { "soft keys", { 6000, 12000, 24000 }, 0, 0 },
+    { "organ", { 500, 1500, 22000 }, 0, 0 },
+    { "swell", { 20000, 20000, 24000 }, 0, 0 },
+};
+
 const jim_module jim_engine_sine = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_SYNTH,
@@ -189,6 +197,8 @@ const jim_module jim_engine_sine = {
         { "-", 0 },
     },
     .help = { 0 }, /* notes only: the host shows the controls (ui-kit.md) */
+    .presets = factory,
+    .preset_count = sizeof factory / sizeof factory[0],
     .init = init,
     .handle_event = handle_event,
     .process = process,
