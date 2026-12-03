@@ -62,6 +62,12 @@ void jim_ui_set_recording(int on);
 /* Records an item; widgets call it, and so can a module for something it draws itself. Long names and values
  * are cut; items past JIM_UI_MAX_ITEMS are dropped. */
 void jim_ui_note(const char *name, const char *value, int x, int y, int w, int h);
+
+/* The JimOS logo (the owner's face, then "JimOS"; tools/gen_logo.py) with its top left at (x, y), in one colour.
+ * Not recorded: the caller notes what it means. */
+#define JIM_UI_LOGO_W 137
+#define JIM_UI_LOGO_H 35
+void jim_ui_logo(const jim_canvas *c, int x, int y, jim_rgb565 colour);
 int jim_ui_count(void);
 const jim_ui_item *jim_ui_item_at(int index);
 const jim_ui_item *jim_ui_find(const char *name); /* or 0 */

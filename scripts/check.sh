@@ -25,6 +25,7 @@ python3 -I tools/test_jimos_usb.py
 
 say "generated tables are current"
 python3 -I tools/gen_tables.py --check
+python3 -I tools/gen_logo.py --check
 
 say "host build and tests"
 cmake --preset host >/dev/null

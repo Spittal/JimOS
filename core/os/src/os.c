@@ -35,8 +35,7 @@ static void to_module(jim_unit unit, unsigned place, const jim_event *ev);
  * audio load the screen gets choppier first. Never slower than FRAME_MS_MAX. */
 #define FRAME_SHARE 4u
 #define FRAME_MS_MAX 100u
-#define SAVER_SCALE 4   /* the logo's text scale */
-static const char saver_logo[] = "JimOS";
+static const char saver_logo[] = "JimOS"; /* what the record says it shows: the logo (jim_ui_logo) */
 
 #define SETTINGS 3 /* rows on the settings page */
 #define ROW_FINDER 2 /* the safe-area finder: an orange click on it opens it (the owner, 2026-12-01) */
@@ -53,6 +52,8 @@ static struct {
     int help;   /* the help key is held */
     int help_scroll; /* E104: the first line of help shown (orange scrolls a help that doesn't fit) */
     int animated;    /* E104: the last frame drew icons, which move: keep drawing frames */
+    char notice[JIM_UI_VALUE_MAX]; /* a word in the bottom bar for a few seconds (the guard: "over budget: eq off") */
+    uint32_t notice_until;         /* ms */
     int shift;  /* the shift key is held */
     int finder; /* the safe-area finder is open (E42; from settings, an orange click on its row) */
     int settings;        /* the settings page is open (shift + help; the owner, 2026-12-01) */
@@ -300,7 +301,7 @@ static void draw_effects_list(const jim_canvas *c, jim_unit unit)
         for (unsigned p = 1; p <= length; p++) {
             const jim_module *m = jim_os_slot_module(unit, p);
             const uint8_t *v = jim_audio_values(unit, p);
-            rows[count] = (jim_ui_row){ m->name, "", { 0, 0, 0 } };
+            rows[count] = (jim_ui_row){ m->name, jim_os_bypassed(unit, p) ? "bypassed" : "", { 0, 0, 0 } };
             for (unsigned k = 0; k < 3u; k++) {
                 const int lp = listed_param(m, k);
                 rows[count].bars[k] = lp >= 0 && v ? (uint8_t)(v[lp] + 1u) : 0u;
@@ -386,10 +387,8 @@ void jim_os_draw(const jim_canvas *c)
     }
     if (os.asleep) {
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_text(c, os.logo_x, os.logo_y, SAVER_SCALE, saver_logo,
-                 jim_ui_encoder_colour((jim_encoder)os.colour));
-        jim_ui_note("screensaver", saver_logo, os.logo_x, os.logo_y, jim_text_width(SAVER_SCALE, saver_logo),
-                    JIM_GLYPH_H * SAVER_SCALE);
+        jim_ui_logo(c, os.logo_x, os.logo_y, jim_ui_encoder_colour((jim_encoder)os.colour));
+        jim_ui_note("screensaver", saver_logo, os.logo_x, os.logo_y, JIM_UI_LOGO_W, JIM_UI_LOGO_H);
         return;
     }
     if (os.finder) {
@@ -454,7 +453,9 @@ void jim_os_draw(const jim_canvas *c)
         jim_str_append(place, sizeof place, " ");
         jim_str_append(place, sizeof place, module->name);
         const uint32_t cpu = jim_os_cpu(unit, shown);
-        if (cpu) {
+        if (jim_os_bypassed(unit, shown)) {
+            jim_str_append(place, sizeof place, " bypassed"); /* over budget (the guard) */
+        } else if (cpu) {
             jim_str_append(place, sizeof place, " ");
             jim_decimal(n, (int32_t)(cpu / 10u));
             jim_str_append(place, sizeof place, n);
@@ -468,7 +469,9 @@ void jim_os_draw(const jim_canvas *c)
     }
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
     jim_ui_bar(c, mode_names[os.mode], place, os.battery, os.charging, 0,
-               os.monitor ? (os.line_in ? "line in" : "mic in") : 0);
+               (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice
+               : os.monitor                                ? (os.line_in ? "line in" : "mic in")
+                                                           : 0);
     if (listing) {
         draw_effects_list(c, unit);
         return;
@@ -753,6 +756,10 @@ static int effects_key(jim_key key, int down)
             if (os.browse < count && jim_os_insert(unit, length + 1u, list[os.browse]) == 0) {
                 os.selected[unit] = length + 1u; /* straight to its page */
                 show_effects(mode);
+            } else if (os.browse < count) { /* refused (the log says why: over budget, no memory, a full chain) */
+                jim_str_copy(os.notice, sizeof os.notice, "can't add ");
+                jim_str_append(os.notice, sizeof os.notice, list[os.browse]->name);
+                os.notice_until = os.now_ms + 4000u;
             }
         } else if (key == JIM_KEY_ENC1) {
             os.view = VIEW_LIST; /* blue click: back */
@@ -964,7 +971,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
 static void saver_step(void)
 {
     const jim_rect a = jim_ui_safe();
-    const int w = jim_text_width(SAVER_SCALE, saver_logo), h = JIM_GLYPH_H * SAVER_SCALE;
+    const int w = JIM_UI_LOGO_W, h = JIM_UI_LOGO_H;
     changed((jim_rect){ os.logo_x, os.logo_y, os.logo_x + w, os.logo_y + h }); /* where it was */
     int bounced = 0;
     os.logo_x += os.dx;
@@ -988,7 +995,7 @@ static void saver_step(void)
 static void saver_start(uint32_t now_ms)
 {
     const jim_rect a = jim_ui_safe();
-    const int w = jim_text_width(SAVER_SCALE, saver_logo), h = JIM_GLYPH_H * SAVER_SCALE;
+    const int w = JIM_UI_LOGO_W, h = JIM_UI_LOGO_H;
     /* Where it starts varies with how long the OS has run, so it doesn't always trace the same path. */
     const uint32_t r = now_ms / SAVER_MS;
     os.logo_x = a.x0 + 1 + (int)(r % (uint32_t)(a.x1 - a.x0 - w - 2));
@@ -1038,6 +1045,18 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
+    const jim_module *bypassed = jim_audio_guard(); /* ADR 0008 stage 1: over budget, the newest effect bypassed */
+    if (bypassed) {
+        jim_str_copy(os.notice, sizeof os.notice, "over budget: ");
+        jim_str_append(os.notice, sizeof os.notice, bypassed->name);
+        jim_str_append(os.notice, sizeof os.notice, " off");
+        os.notice_until = now_ms + 4000u;
+        os.dirty |= !os.asleep;
+    }
+    if (os.notice_until && (int32_t)(now_ms - os.notice_until) >= 0) {
+        os.notice_until = 0; /* the notice gone: redraw without it */
+        os.dirty |= !os.asleep;
+    }
     if (os.awaiting && jim_audio_reached(os.await_mark)) { /* E90: the module has its events now */
         os.awaiting = 0;
         os.dirty |= !os.asleep;
