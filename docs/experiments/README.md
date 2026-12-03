@@ -5692,3 +5692,17 @@ within the second ("over budget: bypassed eq"), and the load settled at 782/785 
 throughout**. `test_graph`'s `test_guard`: the newest first, the next on a further overload, adding refused over
 budget, a removal re-enables. Seen on the way: at 843 per mille the screen's presents took 22-34 ms (the audio
 interrupt preempts drawing); the insert limit may want to come down for a smooth UI.
+
+## E106: The SDRAM is 64 MB; the slow arena moves above the loader (2026-12-02, platform lane)
+
+**Question.** system-budget.md says 64 MB (op1-sdk's meminfo); op1.ld mapped 44 MB and the M5 lanes planned for 32.
+**The manual:** EBIU_SDBCTL (HRM p7-61, at 0xFFC00A14) bits 3-1, EBSZ: 010 is a 64 MB bank (table 7-5, p7-26).
+**On the unit:** JimOS now logs it at boot (read only): `sdram: EBIU_SDBCTL 0025, 64 MB`, as TE-BOOT sets it (E-era
+op1emu traces: 0x25). A throwaway image wrote a distinct word every 1 MB from 0x02C10000 to 64 MB, read each back
+and read the address 32 MB below before and after: `bad 0 wrapped 0`. The memory is there and doesn't alias.
+**Change:** op1.ld's `.slow` (NOLOAD) from 0x02C10000 to 64 MB, 19.9 MB, above the RAM-run loader; the slow arena
+(effects', samplers', the recorder's memory) is that instead of 2 MB of `.sdram`. The image's blocks are unchanged
+(no fill for a NOLOAD section). The simulator's arenas match the unit's (4 KB fast, 19.9 MB slow). An EQ placed
+there runs normally.
+**Seen on the way, not explained:** two RAM runs started on top of earlier RAM runs answered USB slowly (a
+screenshot 3.5-12 s against 0.4 s); a RAM run on a freshly booted unit, the same build, didn't. Watch for it.

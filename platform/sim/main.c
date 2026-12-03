@@ -636,8 +636,8 @@ int main(int argc, char **argv)
     }
     /* The slot graph (ADR 0008): memory for effects added at run time (fast, as L1 on the unit, and slow), and the
      * effects the browser offers. */
-    static uint64_t fast_memory[8192 / 8];
-    static uint64_t slow_memory[(1u << 20) / 8];
+    static uint64_t fast_memory[4096 / 8];             /* as the unit's (.l1a_hi) */
+    static uint64_t slow_memory[0x013F0000u / 8];      /* as the unit's .slow (ADR 0009): what it refuses, so does this */
     jim_os_memory(fast_memory, sizeof fast_memory, slow_memory, sizeof slow_memory);
     static uint64_t idle_scratch[16384 / 8]; /* E101: as the unit's strip buffer */
     jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);

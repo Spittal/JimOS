@@ -212,7 +212,9 @@ int main(void)
     jim_hal_op1_init(frame, screen);
     { /* the slot graph (ADR 0008, E99): memory for effects added at run time, and the effects the browser offers */
         static uint64_t fast[4096 / 8] __attribute__((section(".l1a_hi"), aligned(32)));
-        static uint8_t slow[2u << 20] __attribute__((section(".sdram"), aligned(32)));
+        /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
+         * lines; it was 2 MB in .sdram */
+        static uint8_t slow[0x013F0000u] __attribute__((section(".slow"), aligned(32)));
         jim_os_memory(fast, sizeof fast, slow, sizeof slow);
         uint32_t scratch_bytes;
         void *scratch = jim_hal_op1_idle_scratch(&scratch_bytes);
@@ -298,6 +300,14 @@ int main(void)
         jim_str_append(line, sizeof line, n);
         jim_str_append(line, sizeof line, intact > 0 ? ", intact" : intact == 0 ? ", CHANGED since built" : "");
         jim_hal_log(intact == 0 ? JIM_LOG_ERROR : JIM_LOG_INFO, "l1", line);
+        /* ADR 0009: the SDRAM's size as TE-BOOT set the controller up (EBIU_SDBCTL, HRM p7-61: EBSZ bits 3-1, 010
+         * 64 MB, table 7-5 p7-26); read only. The slow arena's second part (op1.ld's .slow) assumes 64 MB. */
+        const uint16_t sdbctl = *(volatile uint16_t *)0xFFC00A14u;
+        jim_str_copy(line, sizeof line, "sdram: EBIU_SDBCTL ");
+        jim_hex(n, sdbctl, 4);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ((sdbctl >> 1) & 7u) == 2u ? ", 64 MB" : ", NOT 64 MB");
+        jim_hal_log(((sdbctl >> 1) & 7u) == 2u ? JIM_LOG_INFO : JIM_LOG_ERROR, "sdram", line);
     }
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
     jim_op1_usb_on_vendor_out(vendor_out); /* images to run from RAM (jimos run, E45), input events (jimos do, E61) */

@@ -29,6 +29,7 @@
  *                                    run from RAM (E45): the frame buffer, the video's DMA
  *                                    descriptor, the hand-off record
  *   (staging)   SDRAM                0x02800000, 1 MB: an image received over USB (ramrun.c)
+ *   .slow       SDRAM                0x02C10000 to 64 MB, ~20 MB, not loaded (ADR 0009): the slow arena
  *   .ramrun_text SDRAM               loaded at 0x02C01000, run at 0x02C08000: the loader that
  *                                    replaces L1 with a received image, so it must not live in L1
  *                                    itself; copied to where it runs first, which no image loads
@@ -56,6 +57,7 @@ MEMORY
     persist    (rw)  : ORIGIN = 0x02400000, LENGTH = 4M
     ramrun_ld  (rx)  : ORIGIN = 0x02C01000, LENGTH = 28K
     ramrun_run (rx)  : ORIGIN = 0x02C08000, LENGTH = 32K
+    slow       (rw)  : ORIGIN = 0x02C10000, LENGTH = 0x013F0000 /* to 64 MB (ADR 0009: EBIU_SDBCTL 0x25) */
 }
 
 SECTIONS
@@ -138,6 +140,9 @@ SECTIONS
     .sdram (NOLOAD) : { *(.sdram .sdram.*) } > sdram
     /* tape.md T1: the big memory modules ask for, not loaded; cleared by memory DMA (bulk.c) */
     .bulk (NOLOAD) : { *(.bulk .bulk.*) } > bulk
+    /* ADR 0009: the slow arena (effects' and samplers' big memory), not loaded, above everything an image or the
+     * RAM-run loader uses, to the 64 MB TE-BOOT sets the SDRAM controller up for */
+    .slow (NOLOAD) : { *(.slow .slow.*) } > slow
     /* Read-only data used rarely, loaded into SDRAM (E59): the panel's start-up script, read once at power-on. */
     .sdram_rodata : {
         *(.sdram_rodata .sdram_rodata.*)
