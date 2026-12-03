@@ -31,7 +31,10 @@ PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC01700, 0x
              (0xFFC00500, 0xFFC005FF))  # and the SPI controller: the Samsung panel's set-up (E25)
 
 # S3: files allowed to touch the NAND controller. Empty until a driver is proven.
-NAND_DRIVER_FILES: tuple[str, ...] = ()
+# The write driver (M6, E113): proved in op1emu, its region checked before every command. Until the owner approves a
+# unit's first write, only the emulator's test image may link it (NAND_WRITE_IMAGES, checked in the build files).
+NAND_DRIVER_FILES: tuple[str, ...] = ("platform/op1/src/nand_write.c",)
+NAND_WRITE_IMAGES = re.compile(r"jim_op1_image\(jimos-emu-[a-z0-9-]+ ")
 # S3 (the owner's approval, 2026-12-03, docs/plans/m6-storage.md): read-only NAND code. It may touch the controller
 # but can't change the chip: none of the NAND's program, erase, feature or OTP command bytes as constants, and never
 # the controller's data-write or page-control registers.
@@ -372,8 +375,19 @@ def check_any_file(path: str, data: bytes) -> list[Finding]:
     return findings
 
 
+def check_build_file(path: str, text: str) -> list[Finding]:
+    """S3: the NAND write driver linked only into an emulator image (jimos-emu-*) until the owner approves a unit."""
+    findings: list[Finding] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if any(Path(f).name in line for f in NAND_DRIVER_FILES) and not NAND_WRITE_IMAGES.search(line):
+            findings.append(Finding("S3", path, number, "the NAND write driver in an image that could reach a unit"))
+    return findings
+
+
 def check_file(path: str, data: bytes) -> list[Finding]:
     findings = check_any_file(path, data)
+    if path.startswith("platform/") and Path(path).name == "CMakeLists.txt":
+        findings += check_build_file(path, data.decode("utf-8", errors="replace"))
     if path.startswith(DEVICE_DIRS) and path.endswith(DEVICE_SUFFIXES):
         text = data.decode("utf-8", errors="replace")
         if path == TWI_ALLOWLIST:
@@ -429,6 +443,7 @@ def self_test() -> int:
         ("S3", "platform/op1/src/nand_read.c", b"command(0x60u);\n"),       # erase
         ("S3", "platform/op1/src/nand_read.c", b"command(0xEF);\n"),        # SET FEATURES (internal ECC, OTP mode)
         ("S3", "platform/op1/src/nand_read.c", b"x = NFC_DATA_WR;\n"),       # the data-write register
+        ("S3", "platform/op1/CMakeLists.txt", b"jim_op1_image(jimos-os SOURCES src/os_main.c src/nand_write.c)\n"),
         ("S4", "platform/op1/codec.c", b"x = TWI_MASTER_CTL;\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"\")\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"DS BF52xC Rev.A p20\")\n"),

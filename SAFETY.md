@@ -116,7 +116,12 @@ without reflashing the chip off the board.
 - Device code must not touch the NAND flash controller
   (`0xFFC03700`–`0xFFC037FF`) except in files listed in `NAND_DRIVER_FILES`
   in `tools/check_safety.py`.
-- That list is empty. Adding a file requires:
+- The list holds `platform/op1/src/nand_write.c` (2026-12-03, E113), which programs and erases only blocks 80-131
+  (JimOS's region in the application area, which TE-BOOT's own installer erases at every install) and refuses a
+  block with a bad-block mark. It passed its emulator suite (`scripts/emu-nand-write.sh`: refusals outside the
+  region, erase, program and read back with its BCH code, nothing outside 80-131 changed, then TE-BOOT's installer
+  installing a package over it with blocks 0-3 unchanged). **Until the owner approves a unit's first write, only an
+  emulator image (`jimos-emu-*`) may link it** (`check_safety.py` checks the build files). Adding a file requires:
   - the driver passing its emulator test suite;
   - a design that cannot reach blocks 0–3 (TE-BOOT) or the bad-block
     markers;
