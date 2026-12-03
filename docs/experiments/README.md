@@ -5712,6 +5712,46 @@ the scale's floor with its top at 0 dBFS). The spectrum's top now follows the lo
 once and easing down 0.25 dB a frame: the 30 dB shown are the 30 that matter, still one scale with the curve. On
 the unit: a chord fills the graph; 250 Hz cut 12 dB drops the bars under the dip as far as the curve.
 
-## E107: The delay and the reverb (in progress, effects lane)
+## E107: The delay and the reverb (2026-12-02, effects lane)
+
+**Why.** M5's effects (docs/plans/m5-effects.md): a delay and a reverb, ABI 6 effects with `JIM_FLAG_TAIL`, their
+lines in bulk (SDRAM on the unit).
+
+**`jim/dsp/ring.h`** (the lane's file in core/dsp): a ring of 32-bit words, read (`jim_ring_get`: a run `back`
+words behind the head) and written (`jim_ring_put`) in bursts, the wrap a compare. Pure copies, so its semantics
+are exact; `tests/test_ring.c` checks the edges (back 1 and = length, count 0 and = length, a one-word ring, both
+wraps) and a sweep of random gets and puts against a model keeping every word written. Its loops carry
+`#pragma GCC unroll 1`: at -O3 GCC otherwise peels a loop it knows runs at most 16 times into a chain of tests.
+
+**The delay** (`engines/delay`, `org.jimos.delay`).
+- Stereo, one ring of words each a frame (left and right as rounded Q15 halves): 2 s, 345 KB of bulk.
+- Each 16-frame sub-block reads the run of words it needs in one burst into fast memory (`audio_scratch`, or the
+  end of bulk without one: the same bits) and writes its 16 words in another (E103: bursts are only slow now).
+- Controls (the stock layout, guide p54): time / sync, feedback / ping-pong, tone / wow, mix (orange; listed on
+  white with time and feedback). Green pressed: hold.
+- The time glides, at most half a frame a frame: turning it bends the pitch like tape (the owner: fine). Its
+  target is a whole frame, so a settled delay reads words without interpolating.
+- Two loops, the same bits: the general one (anything gliding, ping-pong, wow, hold) and the usual settled one, a
+  side at a time as the drive does (both sides at once spilled the Blackfin's registers).
+- Repeats go through `q31_soft_clip` (2/3 of the feedback folded into its coefficient): unity when quiet, loud
+  repeats round off. Feedback tops at 0.98; hold writes the raw read back (bit-exact loops, `test_hold_exact`).
+
+**Tests** (`tests/test_delay.c`, host and Blackfin simulator): an impulse back at exactly 22050 frames (sync 1/4
+at 120 BPM), the second at the feedback's level; hold within 0.1 dB over 10 s with another note playing, and
+bit-exact on a whole-frame loop; at the top feedback with ping-pong and wow, every second quieter; the time from
+2 s to 10 ms with no step over 1/64 of full scale; short bulk a shorter time, none the input exactly; the golden
+(sub chords, events on odd frames, a second of tail), the same at blocks of 1, 7, 16, 32, 512 and with the
+scratch in bulk.
+
+**Cost** (`bench_effect`, simulator: instruction-level, no SDRAM model; the unit's SDRAM costs more, to measure):
+
+| | cycles a stereo frame | ‰ of the audio budget |
+|---|---|---|
+| delay, settled (defaults) | 148.9 | 16 |
+| delay, ping-pong, wow, high feedback | 347.0 | 38 |
+| delay, time gliding | 339.7 | 37 |
+
+L1 code (Blackfin, -O3): the delay's audio path is 3.6 KB (`process` 2.6 KB, `run_side` 0.5 KB, `handle_event`
+0.6 KB); `init` is cold. State 100 bytes (L1, the fast arena).
 
 ## E108: The shared voice: envelope and play mode for every synth (in progress, voice lane)
