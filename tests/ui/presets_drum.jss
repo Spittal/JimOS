@@ -12,10 +12,10 @@ expect ui drumsynth.decay == 450 ms
 down shift
 press t1
 up shift
-expect ui bar.crumbs == drum / sound / drumsynth
+expect ui bar.crumbs == drum / sound 1 / drumsynth
 expect ui left.rows == 1
 expect ui left.selected == drumsynth
-expect ui right.rows == 5                   # init and four kits
+expect ui right.rows == 6                   # init, four kits, save new preset
 expect ui right.1 == standard
 expect ui right.4 == lo-fi
 press enc4

@@ -12,10 +12,10 @@ expect ui columns.active == left
 expect ui left.selected == sub
 expect ui left.rows == 2
 expect ui left.1 == sine
-expect ui right.rows == 8                   # init and sub's seven presets
+expect ui right.rows == 9                   # init, sub's seven presets, save new preset (sub is in play)
 expect ui right.0 == init
 expect no ui right.current                  # nothing came from a preset yet
-expect ui bar.crumbs == synth / sound / sub
+expect ui bar.crumbs == synth / sound 1 / sub
 expect ui bar.back == blue
 expect visible
 expect screen golden/presets-engines.png
@@ -56,6 +56,7 @@ expect ui hint.0 == blue click: engines
 expect ui hint.1 == orange turn: scroll presets
 expect ui hint.2 == orange click: keep it
 expect ui hint.3 == each plays as you scroll
+expect ui hint.4 == built in: can't be deleted
 expect screen golden/presets-help.png
 up help
 
