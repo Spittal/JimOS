@@ -6048,3 +6048,9 @@ never committed). `jimos restore` of that backup: accepted, "saved to the NAND: 
 second backup is byte-identical to the first. Then a restart into the installed SOUND14 (no "ramrun" line): "store:
 loaded from the NAND", the snapshot the new image wrote. Not yet measured: the rate for a few MB (op1emu restored
 100 KB in 0.1 s; E45's 195 KB/s for RAM runs suggests about 17 s for a full 3.25 MB store).
+
+**Release checks for SOUND15** (f6463ab and docs since, 2026-12-03: the backup and restore): `check.sh --device`
+passes; from RAM the hang, NMI, crash and stall tests each came back into the installed SOUND14, which reported them
+("no clean restart: hung, or power"; NMIs counted then the same; "misaligned data access"; "the audio stopped for
+2 s"); the burst test's 20 burst-on lines all `amgctl 01F2 ppi 00080800`. `build/release/SOUND15.OP1` (sha256
+4239cb7b...4e139b), gate passed.
