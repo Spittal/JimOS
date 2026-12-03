@@ -1,5 +1,10 @@
 # The JimOS core: the shell (jim/os.h). Platforms implement jim/hal.h for it.
-add_library(jim_os STATIC src/os.c src/safe_finder.c src/audio.c src/arena.c src/store.c)
+add_library(jim_os STATIC src/os.c src/safe_finder.c src/audio.c src/arena.c src/store.c src/sound.c
+            src/sound_host_stub.c)
+# The Presets lane's stand-in for the core's run-time source change (sound_host_stub.c): memory in the simulator only.
+if(JIM_TARGET STREQUAL "host")
+    target_compile_definitions(jim_os PRIVATE JIM_SOUND_STUB_MEMORY=1)
+endif()
 target_include_directories(jim_os PUBLIC include)
 target_link_libraries(jim_os PUBLIC jim_ui jim_hal jim_gfx jim_engine_api)
 

@@ -1,0 +1,427 @@
+/*
+ * Sounds and the JimOS sound file (sound.h; docs/plans/m5-presets.md). Main loop only: JIM_COLD throughout, so on the
+ * unit it runs from SDRAM through the instruction cache (E95).
+ */
+#include "sound.h"
+
+#include "audio.h"
+#include "jim/hal.h"
+#include "sound_host.h"
+
+static const uint8_t magic[4] = { 'J', 'S', 'N', 'D' };
+#define HEADER 16u
+
+JIM_COLD uint32_t jim_sound_crc32(const uint8_t *p, uint32_t bytes)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < bytes; i++) {
+        crc ^= p[i];
+        for (int b = 0; b < 8; b++) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+        }
+    }
+    return ~crc;
+}
+
+/* ---- writing ---- */
+
+typedef struct {
+    uint8_t *p;
+    uint32_t at, max;
+    int failed;
+} writer;
+
+JIM_COLD static void put8(writer *w, uint32_t v)
+{
+    if (w->at >= w->max) {
+        w->failed = 1;
+        return;
+    }
+    w->p[w->at++] = (uint8_t)v;
+}
+
+JIM_COLD static void put16(writer *w, uint32_t v)
+{
+    put8(w, v);
+    put8(w, v >> 8);
+}
+
+JIM_COLD static void put32(writer *w, uint32_t v)
+{
+    put16(w, v);
+    put16(w, v >> 16);
+}
+
+JIM_COLD static void put_bytes(writer *w, const void *src, uint32_t n)
+{
+    const uint8_t *s = src;
+    for (uint32_t i = 0; i < n; i++) {
+        put8(w, s[i]);
+    }
+}
+
+JIM_COLD static void patch32(writer *w, uint32_t at, uint32_t v)
+{
+    if (at + 4u <= w->max) {
+        w->p[at] = (uint8_t)v;
+        w->p[at + 1u] = (uint8_t)(v >> 8);
+        w->p[at + 2u] = (uint8_t)(v >> 16);
+        w->p[at + 3u] = (uint8_t)(v >> 24);
+    }
+}
+
+/* Starts a chunk: returns where its length goes. */
+JIM_COLD static uint32_t chunk_begin(writer *w, const char *tag)
+{
+    put_bytes(w, tag, 4);
+    const uint32_t at = w->at;
+    put32(w, 0);
+    return at;
+}
+
+JIM_COLD static void chunk_end(writer *w, uint32_t length_at)
+{
+    patch32(w, length_at, w->at - length_at - 4u);
+    while (w->at & 3u) {
+        put8(w, 0);
+    }
+}
+
+JIM_COLD static uint32_t length_of(const char *s, uint32_t max)
+{
+    uint32_t n = 0;
+    while (n < max && s[n]) {
+        n++;
+    }
+    return n;
+}
+
+JIM_COLD static int printable(const char *s, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        if ((uint8_t)s[i] < 0x20u || (uint8_t)s[i] > 0x7Eu) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t max)
+{
+    const uint32_t name = length_of(sound->name, sizeof sound->name);
+    if (!name || name > JIM_NAME_MAX || !printable(sound->name, name) || !sound->count ||
+        sound->count > JIM_SOUND_MODULES || sound->channel > JIM_SOUND_DRUM) {
+        return -1;
+    }
+    writer w = { out, 0, max, 0 };
+    put_bytes(&w, magic, 4);
+    put16(&w, JIM_SOUND_FORMAT);
+    put16(&w, 0);
+    put32(&w, 0); /* the length and the CRC, once known */
+    put32(&w, 0);
+    uint32_t at = chunk_begin(&w, "NAME");
+    put_bytes(&w, sound->name, name);
+    chunk_end(&w, at);
+    at = chunk_begin(&w, "CHAN");
+    put8(&w, sound->channel);
+    chunk_end(&w, at);
+    for (unsigned i = 0; i < sound->count; i++) {
+        const jim_sound_module *m = &sound->modules[i];
+        const uint32_t id = length_of(m->id, sizeof m->id), sample = length_of(m->sample, sizeof m->sample);
+        if (!id || id >= JIM_SOUND_ID_MAX || sample >= JIM_SAMPLE_NAME_MAX || m->state_bytes > JIM_STATE_MAX ||
+            m->place > JIM_CHAIN_MAX || (i == 0) != (m->place == 0)) {
+            return -1;
+        }
+        at = chunk_begin(&w, "MODL");
+        put8(&w, m->place);
+        put8(&w, id);
+        put_bytes(&w, m->id, id);
+        put16(&w, m->state_version);
+        put8(&w, JIM_PARAM_COUNT);
+        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+            put16(&w, (uint16_t)m->values[p]);
+        }
+        put8(&w, sample);
+        put_bytes(&w, m->sample, sample);
+        put32(&w, m->state_bytes);
+        put_bytes(&w, m->state, m->state_bytes);
+        chunk_end(&w, at);
+    }
+    if (w.failed) {
+        return -1;
+    }
+    patch32(&w, 8, w.at - HEADER);
+    patch32(&w, 12, jim_sound_crc32(out + HEADER, w.at - HEADER));
+    return (int32_t)w.at;
+}
+
+/* ---- reading ---- */
+
+typedef struct {
+    const uint8_t *p;
+    uint32_t at, end;
+    int failed;
+} reader;
+
+JIM_COLD static uint32_t get8(reader *r)
+{
+    if (r->at >= r->end) {
+        r->failed = 1;
+        return 0;
+    }
+    return r->p[r->at++];
+}
+
+JIM_COLD static uint32_t get16(reader *r)
+{
+    const uint32_t lo = get8(r);
+    return lo | get8(r) << 8;
+}
+
+JIM_COLD static uint32_t get32(reader *r)
+{
+    const uint32_t lo = get16(r);
+    return lo | get16(r) << 16;
+}
+
+JIM_COLD static void get_bytes(reader *r, void *dst, uint32_t n)
+{
+    uint8_t *d = dst;
+    if (r->at > r->end || n > r->end - r->at) {
+        r->failed = 1;
+        return;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        d[i] = r->p[r->at++];
+    }
+}
+
+JIM_COLD static int read_module(reader *r, jim_sound_module *m)
+{
+    m->place = (uint8_t)get8(r);
+    const uint32_t id = get8(r);
+    if (!id || id >= JIM_SOUND_ID_MAX) {
+        return -1;
+    }
+    get_bytes(r, m->id, id);
+    m->id[id] = 0;
+    m->state_version = (uint16_t)get16(r);
+    const uint32_t values = get8(r);
+    for (uint32_t p = 0; p < values; p++) {
+        const uint32_t v = get16(r);
+        if (p < JIM_PARAM_COUNT) {
+            m->values[p] = (int16_t)v;
+        }
+    }
+    for (uint32_t p = values; p < JIM_PARAM_COUNT; p++) {
+        m->values[p] = JIM_SOUND_NO_VALUE;
+    }
+    const uint32_t sample = get8(r);
+    if (sample >= JIM_SAMPLE_NAME_MAX) {
+        return -1;
+    }
+    get_bytes(r, m->sample, sample);
+    m->sample[sample] = 0;
+    m->state_bytes = get32(r);
+    if (m->state_bytes > JIM_STATE_MAX || m->place > JIM_CHAIN_MAX || !printable(m->id, id) ||
+        !printable(m->sample, sample)) {
+        return -1;
+    }
+    get_bytes(r, m->state, m->state_bytes);
+    return r->failed ? -1 : 0;
+}
+
+JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t bytes)
+{
+    if (bytes < 4u || in[0] != magic[0] || in[1] != magic[1] || in[2] != magic[2] || in[3] != magic[3]) {
+        return JIM_SOUND_NOT_A_SOUND;
+    }
+    if (bytes < HEADER) {
+        return JIM_SOUND_TRUNCATED;
+    }
+    reader h = { in, 4, HEADER, 0 };
+    const uint32_t format = get16(&h);
+    (void)get16(&h); /* flags: none yet */
+    const uint32_t body = get32(&h), crc = get32(&h);
+    if (body > bytes - HEADER) {
+        return JIM_SOUND_TRUNCATED;
+    }
+    if (jim_sound_crc32(in + HEADER, body) != crc) {
+        return JIM_SOUND_CORRUPT;
+    }
+    if (format > JIM_SOUND_FORMAT) {
+        return JIM_SOUND_NEWER;
+    }
+    sound->name[0] = 0;
+    sound->channel = 0xFF;
+    sound->count = 0;
+    uint32_t at = HEADER;
+    const uint32_t end = HEADER + body;
+    while (at < end) {
+        if (end - at < 8u) {
+            return JIM_SOUND_MALFORMED;
+        }
+        reader c = { in, at + 4u, at + 8u, 0 };
+        const uint32_t length = get32(&c);
+        if (length > end - at - 8u) {
+            return JIM_SOUND_MALFORMED;
+        }
+        const uint8_t *tag = in + at;
+        reader r = { in, at + 8u, at + 8u + length, 0 };
+        if (tag[0] == 'N' && tag[1] == 'A' && tag[2] == 'M' && tag[3] == 'E') {
+            if (!length || length > JIM_NAME_MAX) {
+                return JIM_SOUND_MALFORMED;
+            }
+            get_bytes(&r, sound->name, length);
+            sound->name[length] = 0;
+            if (!printable(sound->name, length)) {
+                return JIM_SOUND_MALFORMED;
+            }
+        } else if (tag[0] == 'C' && tag[1] == 'H' && tag[2] == 'A' && tag[3] == 'N') {
+            sound->channel = (uint8_t)get8(&r);
+        } else if (tag[0] == 'M' && tag[1] == 'O' && tag[2] == 'D' && tag[3] == 'L') {
+            if (sound->count >= JIM_SOUND_MODULES || read_module(&r, &sound->modules[sound->count]) != 0) {
+                return JIM_SOUND_MALFORMED;
+            }
+            sound->count++;
+        } /* any other chunk: from a newer JimOS, skipped */
+        if (r.failed) {
+            return JIM_SOUND_MALFORMED;
+        }
+        at += 8u + ((length + 3u) & ~3u);
+    }
+    if (!sound->name[0] || sound->channel > JIM_SOUND_DRUM || !sound->count || sound->modules[0].place != 0) {
+        return JIM_SOUND_MALFORMED;
+    }
+    for (unsigned i = 1; i < sound->count; i++) {
+        if (sound->modules[i].place == 0) {
+            return JIM_SOUND_MALFORMED;
+        }
+    }
+    return JIM_SOUND_OK;
+}
+
+/* ---- sounds and the live channel ---- */
+
+JIM_COLD static void copy_id(char *out, const char *id)
+{
+    jim_str_copy(out, (int)JIM_SOUND_ID_MAX, id ? id : "");
+}
+
+/* The q15 values a preset gives, or the module's initial ones; JIM_SOUND_NO_VALUE where the host keeps none. */
+JIM_COLD static void values_of(const jim_module *m, const q15 *given, int16_t *out)
+{
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+        const int kept = m->params[p].name && !(m->endless & (1u << p));
+        out[p] = kept ? (int16_t)(given ? given[p] : m->params[p].initial) : (int16_t)JIM_SOUND_NO_VALUE;
+    }
+}
+
+JIM_COLD void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim_module *module,
+                                    const jim_module_preset *preset)
+{
+    jim_str_copy(sound->name, (int)sizeof sound->name, preset ? preset->name : "init");
+    sound->channel = channel;
+    sound->count = 1;
+    jim_sound_module *m = &sound->modules[0];
+    m->place = 0;
+    copy_id(m->id, module->id);
+    m->state_version = module->state_version;
+    values_of(module, preset ? preset->values : 0, m->values);
+    m->sample[0] = 0;
+    m->state_bytes = 0;
+    if (preset && preset->state && preset->state_bytes <= JIM_STATE_MAX) {
+        const uint8_t *s = preset->state;
+        for (uint32_t i = 0; i < preset->state_bytes; i++) {
+            m->state[i] = s[i];
+        }
+        m->state_bytes = preset->state_bytes;
+    }
+}
+
+JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
+{
+    const jim_module *source = jim_os_slot_module(channel, 0);
+    if (!source) {
+        return -1;
+    }
+    jim_str_copy(sound->name, (int)sizeof sound->name, source->name);
+    sound->channel = channel == JIM_UNIT_DRUM ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH;
+    sound->count = 0;
+    const unsigned length = jim_os_chain_length(channel);
+    for (unsigned place = 0; place <= length && sound->count < JIM_SOUND_MODULES; place++) {
+        const jim_module *mod = jim_os_slot_module(channel, place);
+        if (!mod) {
+            continue;
+        }
+        jim_sound_module *m = &sound->modules[sound->count++];
+        m->place = (uint8_t)place;
+        copy_id(m->id, mod->id);
+        m->state_version = mod->state_version;
+        const uint8_t *v = jim_audio_values(channel, place);
+        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+            const int kept = v && mod->params[p].name && !(mod->endless & (1u << p));
+            m->values[p] = kept ? (int16_t)((v[p] * Q15_MAX + JIM_OS_VALUE_MAX / 2) / JIM_OS_VALUE_MAX)
+                                : (int16_t)JIM_SOUND_NO_VALUE;
+        }
+        m->sample[0] = 0; /* the sample library writes the recording and names it here (Platform, ADR 0009) */
+        const void *state = jim_audio_slot_state(channel, place);
+        m->state_bytes = mod->save && state ? mod->save(state, m->state, JIM_STATE_MAX) : 0u;
+        m->state_bytes = m->state_bytes > JIM_STATE_MAX ? 0u : m->state_bytes;
+    }
+    return 0;
+}
+
+JIM_COLD static int same_id(const char *a, const char *b)
+{
+    for (unsigned i = 0; i < JIM_SOUND_ID_MAX; i++) {
+        if (a[i] != b[i]) {
+            return 0;
+        }
+        if (!a[i]) {
+            return 1;
+        }
+    }
+    return 1;
+}
+
+JIM_COLD static const jim_module *find(const jim_module *const *list, unsigned n, const char *id)
+{
+    for (unsigned i = 0; i < n; i++) {
+        if (list[i]->id && same_id(list[i]->id, id)) {
+            return list[i];
+        }
+    }
+    return 0;
+}
+
+JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound)
+{
+    const jim_module *const *list;
+    const unsigned n = jim_os_instruments(channel, &list);
+    const jim_sound_module *src = &sound->modules[0];
+    const jim_module *source = sound->count ? find(list, n, src->id) : 0;
+    if (!source) {
+        jim_hal_log(JIM_LOG_WARN, "sound", "its source isn't installed");
+        return -1;
+    }
+    if (jim_os_set_source(channel, source, src->values, src->state, src->state_bytes, src->state_version) != 0) {
+        return -1;
+    }
+    while (jim_os_chain_length(channel)) {
+        jim_os_remove(channel, jim_os_chain_length(channel));
+    }
+    const jim_module *const *effects;
+    const unsigned count = jim_audio_catalogue(&effects);
+    for (unsigned i = 1; i < sound->count; i++) {
+        const jim_sound_module *m = &sound->modules[i];
+        const jim_module *e = find(effects, count, m->id);
+        if (!e) {
+            jim_hal_log(JIM_LOG_WARN, "sound", "an effect isn't installed: left out");
+            continue;
+        }
+        jim_os_insert_loaded(channel, jim_os_chain_length(channel) + 1u, e, m->values, m->state, m->state_bytes,
+                             m->state_version);
+    }
+    return 0;
+}
