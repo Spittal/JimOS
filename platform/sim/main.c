@@ -49,6 +49,7 @@
 #include "jim/engines/drive.h"
 #include "jim/engines/drumsynth.h"
 #include "jim/engines/eq.h"
+#include "jim/engines/sine.h"
 #include "jim/engines/sub.h"
 #include "jim/hal.h"
 #include "jim/os.h"
@@ -672,6 +673,7 @@ int main(int argc, char **argv)
     static uint64_t fast_more[2048 / 8]; /* as the unit's synth L1 (ADR 0009) */
     jim_os_memory_fast_more(fast_more, sizeof fast_more);
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);
+    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine); /* Presets hook: Platform to take or redo (a second engine to browse) */
     jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
     static uint64_t idle_scratch[16384 / 8]; /* E101: as the unit's strip buffer */
     jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);

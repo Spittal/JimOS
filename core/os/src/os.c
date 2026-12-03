@@ -7,6 +7,7 @@
 #include "jim/os.h"
 #include "jim/ui.h"
 #include "audio.h"
+#include "browser.h" /* Presets hook: Platform to take or redo */
 #include "safe_finder.h"
 
 enum { MODE_SYNTH, MODE_DRUM, MODE_MULTITRACK, MODE_MASTER, MODE_COUNT };
@@ -434,6 +435,10 @@ void jim_os_draw(const jim_canvas *c)
         return;
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+    if (jim_browser_is_open()) { /* Presets hook: Platform to take or redo. The sound browser's page */
+        jim_browser_draw(c, mode_names[os.mode], os.battery, os.charging, os.help, os.help_scroll);
+        return;
+    }
     const jim_module *module = mode_module(os.mode);
     const jim_unit unit = mode_unit(os.mode);
     const int listing = has_effects(os.mode) && os.view != VIEW_PAGE;
@@ -466,6 +471,11 @@ void jim_os_draw(const jim_canvas *c)
         }
     } else {
         jim_str_copy(place, sizeof place, module ? module->name : "");
+        const char *preset = jim_browser_current(unit); /* Presets hook: Platform to take or redo. "sub: bass" */
+        if (module && preset) {
+            jim_str_append(place, sizeof place, ": ");
+            jim_str_append(place, sizeof place, preset);
+        }
     }
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
     jim_ui_bar(c, mode_names[os.mode], place, os.battery, os.charging, 0,
@@ -731,7 +741,15 @@ static int effects_key(jim_key key, int down)
         return key != JIM_KEY_SHIFT;
     }
     if (key == JIM_KEY_T1 || key == JIM_KEY_T3) {
-        if (down && key == JIM_KEY_T3 && os.shift) {
+        if (down) {
+            jim_browser_close(); /* Presets hook: Platform to take or redo. T1 and T3 leave the browser */
+        }
+        if (down && key == JIM_KEY_T1 && os.shift && mode != MODE_MASTER) {
+            /* Presets hook: Platform to take or redo. Shift + T1: the sound browser (as shift + T3 the effects list) */
+            os.view = VIEW_PAGE;
+            os.page[mode] = PAGE_SOURCE;
+            jim_browser_open(unit);
+        } else if (down && key == JIM_KEY_T3 && os.shift) {
             os.view = VIEW_LIST;
             const unsigned shown = shown_effect(unit);
             os.row[unit] = shown ? shown : length + 1u;
@@ -859,6 +877,10 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.dirty = 1;
         return;
     }
+    if (jim_browser_is_open() && !os.help && jim_browser_input(event)) { /* Presets hook: Platform to take or redo */
+        os.dirty = 1;
+        return;
+    }
     if (event->kind == JIM_INPUT_TURN) {
         if (event->id >= JIM_ENCODER_COUNT) {
             return;
@@ -899,7 +921,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_copy(line, sizeof line, name);
     jim_str_append(line, sizeof line, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", line);
-    const jim_module *keyed = os.settings || os.finder || os.help ? 0 : mode_module(os.mode);
+    const jim_module *keyed = os.settings || os.finder || os.help || jim_browser_is_open() ? 0 : mode_module(os.mode);
     /* the mode's own key, pressed again, is the module's MODE key (shift + tape: erase) */
     const jim_module_key mkey = (int)key == (int)JIM_KEY_SYNTH + os.mode ? JIM_MKEY_MODE : module_key(key);
     if (keyed && mkey < JIM_MKEY_COUNT && (keyed->keys & JIM_MKEY_BIT(mkey))) {
@@ -944,6 +966,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             jim_hal_log(JIM_LOG_INFO, "os", os.monitor ? "input on" : "input off");
         }
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
+        jim_browser_close(); /* Presets hook: Platform to take or redo. A mode key leaves the browser */
         if (os.settings) { /* the owner: a key on the unit leaves settings, for that mode */
             os.settings = 0;
             jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
