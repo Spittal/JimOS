@@ -1076,10 +1076,8 @@ static void modulate(uint32_t n)
     if (!modulators_in) {
         return;
     }
-    static const uint8_t order[4] = { 3, 0, 1, 2 };
-    static const uint8_t units[4] = { JIM_UNIT_SYNTH, JIM_UNIT_DRUM, JIM_UNIT_INPUT, JIM_UNIT_MASTER };
-    for (unsigned o = 0; o < 4u; o++) {
-        const unsigned r = order[o], unit = units[r];
+    for (unsigned o = 0; o < 4u; o++) { /* no tables: audio.c's read-only data is in SDRAM (op1.ld) */
+        const unsigned r = (o + 3u) & 3u, unit = r < 3u ? r : (unsigned)JIM_UNIT_MASTER; /* 3 (the master), 0, 1, 2 */
         for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
             const place_t *m = &graph[unit][JIM_MOD_PLACE + k];
             route_t *rt = &routes[r][k];
