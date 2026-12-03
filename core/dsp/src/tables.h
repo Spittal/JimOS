@@ -21,4 +21,12 @@ extern const q31 jim_fft_cos_table[JIM_FFT_COS_POINTS];
 #define JIM_LOG2_POINTS 33
 extern const int32_t jim_log2_fraction[JIM_LOG2_POINTS];
 
+/* The shared voice (voice_tables.c). */
+#define JIM_PITCH_FRACTIONS 256
+extern const uint16_t jim_pitch_fraction[JIM_PITCH_FRACTIONS];
+#define JIM_VOICE_POINTS 129
+extern const int32_t jim_voice_attack_table[JIM_VOICE_POINTS];
+extern const int32_t jim_voice_fall_table[JIM_VOICE_POINTS];
+extern const int32_t jim_voice_glide_table[JIM_VOICE_POINTS];
+
 #endif
