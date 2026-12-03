@@ -57,10 +57,10 @@ FACE_LEFT = """
 .........########
 """
 
-# The nose isn't mirrored: a big one, from between the lenses, 2 px thick, down to a round tip.
-NOSE = [(16, y) for y in range(16, 22)] + [(17, y) for y in range(16, 23)] + [
-    (18, 22), (18, 23), (19, 23), (19, 24), (20, 24), (20, 25), (21, 25), (21, 26), (22, 26), (22, 27),
-    (21, 27), (21, 28), (20, 28), (19, 28), (18, 28), (17, 28), (17, 27)]
+# The nose isn't mirrored: the owner's, from his profile. A long straight bridge from between the lenses, a big
+# round tip, and the underside tucking back up to the lip.
+NOSE = [(16, 16), (16, 17), (16, 18), (16, 19), (16, 20), (17, 21), (18, 22), (19, 23), (20, 23), (21, 24),
+        (22, 25), (22, 26), (21, 27), (20, 27), (19, 27), (18, 26), (17, 26)]
 
 
 def face() -> list[list[int]]:
