@@ -6019,3 +6019,7 @@ installed SOUND13), the same image run again from RAM: "store: loaded from the N
 **Release checks for SOUND14** (f89e35b, 2026-12-03: the store on the NAND): `check.sh --device` passes; from RAM the
 hang, NMI, crash and stall tests each came back into the installed SOUND13, which reported them; the burst test's 20
 lines all `amgctl 01F2 ppi 00080800`. `build/release/SOUND14.OP1` (sha256 b7124ed2...5121c1), gate passed.
+
+**SOUND14 flashed** (2026-12-03): copied with S5's procedure (hash identical on the disk), TE-BOOT installed it, the
+unit booted it from the NAND (no "ramrun" line): "store: nothing on the NAND yet" (the installer erased blocks
+4-131, JimOS's region included, as the plan says), display PPI 00090800, the codec clocked (4410 words in 50 ms).
