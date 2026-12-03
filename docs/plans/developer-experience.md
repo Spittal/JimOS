@@ -34,7 +34,7 @@ jimos log    --target ...              # stream the log (JSON lines with --json)
 jimos press  shift+T1                  # keys; jimos turn enc1 +5 for encoders
 jimos screenshot out.png               # the 320x160 screen, exact pixels
 jimos ui     --json                    # the widget tree: what is on screen, as text
-jimos push   build/mods/delay.jmod     # hot-reload a module
+jimos push   build/modules/delay.jmod     # hot-reload a module
 jimos crash                            # the last crash, symbols resolved
 jimos test   tests/ui/*.jss            # scripted sessions with expectations
 ```

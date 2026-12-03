@@ -108,7 +108,7 @@ are governed by S4's allowlist.
 
 ## Not in M3
 
-- **Storage.** A user filesystem on NAND, USB disk mode, the mods folder, the
+- **Storage.** A user filesystem on NAND, USB disk mode, the `modules` folder, the
   unit resuming where it was after a power-off (the guide: saved on the fly),
   and the tape: four tracks of six minutes at 44.1 kHz/16-bit is about 127 MB,
   twice the SDRAM, so a full tape streams to NAND (M4's tape lives in RAM, short),

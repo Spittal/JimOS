@@ -98,7 +98,8 @@ host while M3 runs, since modules are tested there first anyway.
 Taken by the owner, 2026-11-30:
 
 - **License: MIT** (LICENSE).
-- **Modules:** an Opus-style `mods` folder in disk mode for users, and hot
+- **Modules:** a `modules` folder in disk mode for users, a folder in it per
+  slot kind (the name and the folders: the owner, 2026-12-02), and hot
   reload on the device for developers (m4-modules.md).
 - **"Multitrack"** is the tape key's module type. "Recorder" (COM) stays a
   working name.
@@ -115,4 +116,4 @@ Waiting:
   The simulator, the CLI and the toolchain must get there; it's planned for
   later, so meanwhile avoid choices that would block it (POSIX-only tools in
   the developer path, macOS-only libraries).
-- **The storage milestone,** which the `mods` folder and saving depend on.
+- **The storage milestone,** which the `modules` folder and saving depend on.

@@ -47,8 +47,9 @@ service, which every sequencer, tempo-synced LFO and the tape share.
 
 The owner's direction (2026-11-30) has two parts:
 
-- **For users,** an Opus-style `mods` folder: copy module files onto the disk
-  in disk mode, and they load.
+- **For users,** a `modules` folder (the idea is Opus's `mods` folder; the name
+  is ours, the owner, 2026-12-02): copy module files onto the disk in disk
+  mode, and they load.
 - **For developers,** hot reload on the device with no restart.
 
 Both use one file format, the **module file**:
@@ -68,9 +69,33 @@ There are three delivery paths, in the order they become possible:
 |---|---|---|---|
 | `jimos push x.jmod` over USB into RAM | M3.3's channel (the S5 change) | no: gone at power-off | yes |
 | Bundled into the firmware package (`mkpkg` adds module files as data blocks; TE-BOOT installs them with the image) | nothing new: TE-BOOT already writes the package | yes | no: reinstall |
-| The `mods` folder on disk | the storage milestone (NAND filesystem, USB mass storage; S3) | yes | yes: on eject, changed modules reload |
+| The `modules` folder on disk | the storage milestone (NAND filesystem, USB mass storage; S3) | yes | yes: on eject, changed modules reload |
 
 Push is first because it is the developer's loop and needs no NAND.
+
+### The `modules` folder
+
+One folder per slot kind (the owner, 2026-12-02), named after the module kinds in `jim/module.h`, so a user sees
+at once where a file goes:
+
+```
+modules/
+  synth/      synths, drums and samplers (JIM_MODULE_SYNTH)
+  effect/     inserts and master effects: one module works as either (JIM_MODULE_EFFECT)
+  input/      mic, line in, the sample library (JIM_MODULE_INPUT)
+  note/       arpeggiators, sequencers (JIM_MODULE_NOTE)
+  modulator/  LFOs, envelopes (JIM_MODULE_MODULATOR)
+  tape/       multitracks (JIM_MODULE_TAPE)
+  mixer/      (JIM_MODULE_MIXER)
+  recorder/   (JIM_MODULE_RECORDER)
+  clock/      (JIM_MODULE_CLOCK)
+  utility/    settings pages (a module type still to come: "Settings pages" below)
+```
+
+- The manifest's kind decides, the folder must agree: a module in the wrong folder isn't loaded, and the log and
+  the screen say which folder it belongs in (refuse with a reason, never guess).
+- The OS creates the empty folders, so the layout is visible on a fresh disk.
+- Files directly in `modules/` or in an unknown folder are ignored with a log line.
 
 ### Hot reload
 
