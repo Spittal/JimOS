@@ -5930,3 +5930,11 @@ the stall test ("the audio stopped for 2 s") each brought the unit back into the
 them; the burst test showed `amgctl 01F2 ppi 00080800` on every line from 10 s to 30 s (the picture not watched:
 the owner was asleep). `build/release/SOUND12.OP1`, package sha256 42ddcf0f...d82205, gate passed. Not flashed:
 that waits for the owner (COM held, the restart request, then 1).
+
+## E111: The M5 polish on the unit (2026-12-03, platform lane)
+
+From RAM (fe18e0e): the octave shown big in the middle when right is pressed; play from the synth page started the
+tape and the click with it (peak 0x3FFE8002, the audio path 141/151 per mille, late 0); the tape's record meter moves
+with a held note on its page (and stays empty with the mic on in a silent room: below -48 dB). The other items (the
+sequencer key, the sound keys, stacked modulators, the browser's blue and green, endless's edit bar, the library's
+waveform) are the shell's and the modules' drawing, checked in the simulator's sessions.
