@@ -40,3 +40,9 @@ jim_add_sim_executable(bench_os_audio bench_os_audio.c ${PROJECT_SOURCE_DIR}/tes
 target_link_libraries(bench_os_audio PRIVATE jim_os)
 add_test(NAME bench_os_audio COMMAND bench_os_audio)
 set_tests_properties(bench_os_audio PROPERTIES LABELS bench)
+
+# The shared voice (jim/dsp/voice.h): its tick, pitch and note-on alone; see bench_voice.c.
+jim_add_sim_executable(bench_voice bench_voice.c)
+target_link_libraries(bench_voice PRIVATE jim_dsp)
+add_test(NAME bench_voice COMMAND bench_voice)
+set_tests_properties(bench_voice PROPERTIES LABELS bench)

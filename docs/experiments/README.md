@@ -5738,3 +5738,43 @@ redrawing at 30 frames a second.
 one joins); L1 keeps the core's audio path and the default engines (sub, tape). L1 code 28,464 -> 23,320 bytes.
 AGENTS.md rule 6 says so. **To watch:** a session whose modules' audio code together outgrows 16 KB of cache; to be
 measured when the M5 lanes' modules are in.
+**Question.** Can one library give every synth the stock OP-1's T2 (an ADSR, poly/mono/legato/unison, glide, bend;
+guide v2.2 pp. 8-9, 45) inside its own `process`, for at most +3 % on sub with the pitch moving? Plan:
+docs/plans/m5-voice.md; contract: ADR 0009 (`JIM_FLAG_VOICE`, `JIM_EVENT_VOICE`/`BEND`/`STOP`).
+
+**Built.** `jim/dsp/voice.h` (allocation, envelope from generated knob tables, a 16-note stack, unison of four, one
+pole glide, smoothed bend; the tick inline), `jim/dsp/pitch.h` (`jim_pitch_increment`, 1/256 semitone, for the
+Sampler lane too), and sub and sine on it with eight voices. Tests: `test_voice` (every pitch against the 64-bit
+definition and within 0.1 cent of equal temperament; the interpolation against a 64-bit floor; measured envelope
+times against the shown ones; each play mode's rules), engines' goldens and block-size invariance per play mode.
+
+**Cost** (simulator, `bench_engine` and `bench_voice`; cycles a sample a voice, main's in brackets):
+
+| | now | main |
+|---|---|---|
+| sub, 8 held (decaying) | 155.4 | 151.6 |
+| sub, 8 at full sustain | 154.5 | |
+| sub, 8 gliding all the time | 160.3 (+3.2 % over held) | |
+| sub, unison (4 voices) | 158.3 | 153.6 (4 held) |
+| sine, 8 at full sustain | 23.9 | 16.2 |
+
+- A steady voice's tick is 82 cycles, a gliding one's about 200 (`bench_voice`); a note-on in the library 1,070.
+- Sine pays most: it had no control rate before, and the tick is half its cost at sustain.
+- Sub's norms (a 32-bit division each, about 190 cycles) are remade only when an increment has moved 1/64. Without
+  that, glide cost +6.8 %.
+- `jim_blep_norm_for` finds its shift by halving: 296 cycles from 343, bit-identical.
+
+**L1** (jimos-os, against main): code +568 bytes (voice.c at -O2: at -O3 it was +7 KB, loops over the eight voices
+unrolled), read-only data +184 bytes. The knob tables (1.5 KB) went to SDRAM (`.sdram_rodata`): in L1 they
+overflowed bank B by 1,280 bytes. The pitch fraction is two 16-entry tables, not one of 256.
+
+**Sound.** Rendered and read with `audio_stats.py` against main's: sub's chords match for 2 s within about 1 dB,
+then 8 voices instead of 16 (about 3 dB lower). A zero-crossing pitch track of `mono-glide` on sine shows the
+100 ms glide, the return to a held note and the jump with glide off; `bend` reaches +2, -2, then +12 semitones.
+
+**The T2 page** (`core/os/src/voice_page.c`, `test_voice_page`): the envelope's curve in the four encoders'
+colours with its four values ("4.8 ms", "2.4 s", "70%", "1.7 s"), and with shift held the play mode large with
+glide, unison and bend range. It is drawn and tested on its own; the shell's hooks (keeping the bank per sound,
+sending it, T2, shift + left/right for bend) are the Platform lane's. Device check once they are in: `jimos do
+"press t2; turn enc4 -20; down c4; wait 300; up c4"`, then the screenshot shows the release shorter, and the log
+shows no late blocks.

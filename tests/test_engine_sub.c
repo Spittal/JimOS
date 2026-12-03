@@ -12,8 +12,10 @@
 #include "jim/scenarios.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x327f3ea7u
-#define GOLDEN_CHORDS_BLEP4 0xbfc08a9eu /* jim_engine_sub_blep4 (E13) */
+#define GOLDEN_CHORDS 0x9d8b811eu
+#define GOLDEN_CHORDS_BLEP4 0x6aad857bu /* jim_engine_sub_blep4 (E13) */
+/* The shared voice's play modes (jim/dsp/voice.h): mono with glide, legato, unison, bend and stop, in that order. */
+#define GOLDEN_PLAY_MODES 0xe31ef29du
 
 #define MAX_BLOCK 64u
 #define STATE_WORDS 2048u
@@ -81,6 +83,31 @@ static void test_blep4_golden(void)
 #endif
 }
 
+/* Each play mode's scenario: one hash for the four, and each the same at 7 frames a block (the simulator checks the
+ * first, the host all of them). */
+static void test_play_modes(void)
+{
+    static const jim_scenario *const modes[] = { &jim_scenario_mono_glide, &jim_scenario_legato, &jim_scenario_unison,
+                                                 &jim_scenario_bend };
+    uint32_t combined = TEST_HASH_START;
+    for (unsigned i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+        const uint32_t hash = render_hash(&jim_engine_sub, modes[i], 32);
+        combined = test_hash_stereo(combined, (const int32_t *)&hash, (const int32_t *)&hash, 1);
+#ifndef JIM_TEST_HOST
+        if (i > 0) {
+            continue;
+        }
+#endif
+        CHECK(render_hash(&jim_engine_sub, modes[i], 7) == hash);
+    }
+    if (combined != GOLDEN_PLAY_MODES) {
+        test_print("     play modes hash ");
+        test_print_hex(combined);
+        test_print("\n");
+    }
+    CHECK(combined == GOLDEN_PLAY_MODES);
+}
+
 static void test_runner_refusals(void)
 {
     jim_runner runner;
@@ -107,5 +134,6 @@ int main(void)
     RUN(test_runner_refusals);
     RUN(test_golden_and_block_size_invariance);
     RUN(test_blep4_golden);
+    RUN(test_play_modes);
     return test_summary();
 }

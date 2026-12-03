@@ -32,6 +32,21 @@ extern const jim_scenario jim_scenario_held8;
 /* Sixteen held notes from C6 to D#7: the band-limited oscillators' worst case. */
 extern const jim_scenario jim_scenario_high16;
 
+/* The last eight notes of high16: the oscillators' worst case for eight voices. */
+extern const jim_scenario jim_scenario_high8;
+
+/* The shared voice's play modes (jim/dsp/voice.h): mono with glide, legato, unison, pitch bend and stop. */
+extern const jim_scenario jim_scenario_mono_glide;
+extern const jim_scenario jim_scenario_legato;
+extern const jim_scenario jim_scenario_unison;
+extern const jim_scenario jim_scenario_bend;
+
+/* For the benchmark: eight held notes gliding all the time (every pitch moves every tick), and unison on one note. */
+extern const jim_scenario jim_scenario_glide8;
+extern const jim_scenario jim_scenario_unison4;
+/* Eight notes at full sustain: steady envelopes (the voice bank's sustain at 1). */
+extern const jim_scenario jim_scenario_sustain8;
+
 /* Look a scenario up by name; NULL if unknown. */
 const jim_scenario *jim_scenario_find(const char *name);
 

@@ -13,7 +13,7 @@
 #include "jim/scenarios.h"
 #include "support/test.h"
 
-#define GOLDEN_SUB_CHORDS 0x181090f2u
+#define GOLDEN_SUB_CHORDS 0xe9d98134u
 
 #define MAX_BLOCK 64u
 #define STATE_WORDS 2048u

@@ -12,7 +12,7 @@
 #include "jim/scenarios.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x37a03779u
+#define GOLDEN_CHORDS 0x85a389bdu
 
 #define MAX_BLOCK 64u
 #define STATE_WORDS 512u
@@ -53,9 +53,16 @@ static void test_golden(void)
     CHECK(hash == GOLDEN_CHORDS);
 }
 
-/* Events land on exact frames, so the block size must not change one bit. */
+/* Events land on exact frames, so the block size must not change one bit: the chords, and each play mode. */
 static void test_block_size_invariance(void)
 {
+    static const jim_scenario *const modes[] = { &jim_scenario_mono_glide, &jim_scenario_legato, &jim_scenario_unison,
+                                                 &jim_scenario_bend };
+    for (unsigned i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+        const uint32_t hash = render_hash(modes[i], 32);
+        CHECK(render_hash(modes[i], 7) == hash);
+        CHECK(render_hash(modes[i], 64) == hash);
+    }
     uint32_t reference = render_hash(&jim_scenario_chords, 32);
     CHECK(render_hash(&jim_scenario_chords, 7) == reference);
     CHECK(render_hash(&jim_scenario_chords, 64) == reference);

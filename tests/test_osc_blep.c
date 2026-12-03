@@ -189,9 +189,50 @@ static void test_blep4_step_is_smoothed(void)
     }
 }
 
+/* The norm's shift by halving equals its first definition (a loop): every 15-bit mantissa, then every octave of
+ * increments at its edges and at pseudo-random points, and below the clamp. */
+static jim_blep_norm reference_norm(uint32_t increment)
+{
+    if (increment < (1u << 14)) {
+        increment = 1u << 14;
+    }
+    jim_blep_norm n = { 0, 0 };
+    while ((increment >> n.shift) >= (1u << 15)) {
+        n.shift++;
+    }
+    n.recip = (int32_t)((1u << 30) / (increment >> n.shift));
+    return n;
+}
+
+static void test_norm_exact(void)
+{
+    for (uint32_t x = 1u << 14; x < 1u << 15; x++) {
+        if (jim_blep_norm_for(x).recip != reference_norm(x).recip) {
+            CHECK_EQ_I(jim_blep_norm_for(x).recip, reference_norm(x).recip);
+            return;
+        }
+    }
+    uint32_t seed = 7;
+    for (uint32_t shift = 0; shift <= 17; shift++) {
+        const uint32_t low = (1u << 14) << shift;
+        for (int i = 0; i < 2000; i++) {
+            uint32_t increment = i == 0 ? low : i == 1 ? low + (low - 1u) : low | (lcg(&seed) & (low - 1u));
+            jim_blep_norm got = jim_blep_norm_for(increment), want = reference_norm(increment);
+            CHECK_EQ_I(got.shift, want.shift);
+            CHECK_EQ_I(got.recip, want.recip);
+        }
+    }
+    const uint32_t edges[] = { 0u, 1u, (1u << 14) - 1u, 0xFFFFFFFFu, 0x80000000u };
+    for (unsigned i = 0; i < sizeof edges / sizeof edges[0]; i++) {
+        CHECK_EQ_I(jim_blep_norm_for(edges[i]).shift, reference_norm(edges[i]).shift);
+        CHECK_EQ_I(jim_blep_norm_for(edges[i]).recip, reference_norm(edges[i]).recip);
+    }
+}
+
 int main(void)
 {
     test_print("test_osc_blep\n");
+    RUN(test_norm_exact);
     RUN(test_naive_away_from_step);
     RUN(test_step_is_smoothed);
     RUN(test_matches_reference);
