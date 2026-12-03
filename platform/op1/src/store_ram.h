@@ -13,5 +13,12 @@ void jim_op1_store_parts(uint8_t **table, uint32_t *table_bytes, uint8_t **memor
 int jim_op1_store_loaded(uint32_t bytes_used);
 /* A count that changes at every write and removal. */
 uint32_t jim_op1_store_generation(void);
+/* The backup over USB (store_usb.c): table entry `i` (0 to JIM_OP1_STORE_FILES - 1): 0 with its path, bytes and size
+ * if it holds a file, else -1. */
+#define JIM_OP1_STORE_FILES 128u
+int jim_op1_store_entry(unsigned i, const char **path, const uint8_t **bytes, uint32_t *size);
+/* The memory after the files, where a restore puts a file it receives before writing it: jim_hal_store_write of
+ * exactly that memory adopts it in place, without a copy. Any write or removal reuses it. */
+void jim_op1_store_free(uint8_t **at, uint32_t *bytes);
 
 #endif

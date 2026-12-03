@@ -13,5 +13,7 @@ void jim_op1_nand_store_tick(uint32_t now_ms);
 /* 1 while a snapshot is being saved; the sequence number of the newest saved (0: none). */
 int jim_op1_nand_store_saving(void);
 uint32_t jim_op1_nand_store_sequence(void);
+/* 1 if the store's newest version was too big for an area, so not saved (it stays in RAM until restart). */
+int jim_op1_nand_store_too_big(void);
 
 #endif

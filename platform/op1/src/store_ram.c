@@ -12,7 +12,7 @@
 #include "jim/module.h"
 #include "store_ram.h"
 
-#define FILES 128u
+#define FILES JIM_OP1_STORE_FILES
 #if defined(__bfin__)
 #define IN_SDRAM __attribute__((section(".sdram")))
 #else
@@ -160,7 +160,7 @@ JIM_COLD int jim_hal_store_write(const char *path, const void *head, uint32_t he
         return -1;
     }
     const uint8_t *h = head, *b = body;
-    for (uint32_t k = 0; k < head_bytes; k++) {
+    for (uint32_t k = 0; k < head_bytes && h != data + used; k++) { /* a restore's file is already in place */
         data[used + k] = h[k];
     }
     for (uint32_t k = 0; k < body_bytes; k++) {
@@ -213,4 +213,21 @@ JIM_COLD int jim_op1_store_loaded(uint32_t bytes_used)
 JIM_COLD uint32_t jim_op1_store_generation(void)
 {
     return generation;
+}
+
+JIM_COLD int jim_op1_store_entry(unsigned i, const char **path, const uint8_t **bytes, uint32_t *size)
+{
+    if (i >= FILES || !files[i].live) {
+        return -1;
+    }
+    *path = files[i].path;
+    *bytes = data + files[i].at;
+    *size = files[i].size;
+    return 0;
+}
+
+JIM_COLD void jim_op1_store_free(uint8_t **at, uint32_t *bytes)
+{
+    *at = data + used;
+    *bytes = capacity - used;
 }

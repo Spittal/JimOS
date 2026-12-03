@@ -38,6 +38,7 @@ static struct {
     uint32_t saved_gen;  /* the store's generation it holds */
     uint32_t changed_at; /* ms: when the store was seen to change */
     uint32_t seen_gen;
+    int too_big;         /* the newest version of the store didn't fit the area, so it wasn't saved */
     /* a save in progress */
     int saving;
     unsigned target, step;
@@ -222,8 +223,10 @@ void jim_op1_nand_store_tick(uint32_t now_ms)
         st.pages = (st.payload + JIM_NAND_PAGE - 1u) / JIM_NAND_PAGE;
         if (st.good_count == 0 || st.pages + 1u > st.good_count * JIM_NAND_PAGES) {
             st.saved_gen = gen; /* it doesn't fit: not saved (the RAM store keeps it until restart) */
+            st.too_big = 1;
             return;
         }
+        st.too_big = 0;
         st.gen = gen;
         st.step = 0;
         st.done = 0;
@@ -302,4 +305,9 @@ int jim_op1_nand_store_saving(void)
 uint32_t jim_op1_nand_store_sequence(void)
 {
     return st.sequence;
+}
+
+int jim_op1_nand_store_too_big(void)
+{
+    return st.too_big;
 }

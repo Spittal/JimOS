@@ -11,6 +11,7 @@
 #include "accel.h"
 #include "bulk.h"
 #include "store_ram.h"
+#include "store_usb.h"
 #include "leds.h"
 #include "rtc.h"
 #include "crash.h"
@@ -61,6 +62,9 @@ static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *o
     if (request == SCREEN_REQUEST) {
         return jim_hal_op1_screen_reply(value, index, out, max); /* jimos screenshot --target device (E64) */
     }
+    if (request == JIM_STORE_USB_READ) {
+        return jim_op1_store_usb_in((uint32_t)value | (uint32_t)index << 16, out, max); /* jimos backup (M6) */
+    }
     return request == JIM_OP1_USB_LOG_REQUEST ? jim_hal_op1_log_reply(value, index, out, max) : -1;
 }
 
@@ -73,6 +77,10 @@ static volatile uint32_t injected_head, injected_tail;
 
 static int vendor_out(uint8_t request, uint16_t value, uint16_t index, const uint8_t *data, unsigned length)
 {
+    const int store = jim_op1_store_usb_out(request, (uint32_t)value | (uint32_t)index << 16, data, length);
+    if (store != -2) {
+        return store; /* jimos restore (M6) */
+    }
     if (request != INPUT_REQUEST) {
         return jim_op1_ramrun_vendor_out(request, value, index, data, length); /* jimos run (E45) */
     }

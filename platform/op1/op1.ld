@@ -106,6 +106,7 @@ SECTIONS
         *nand_write.c.obj(.text .text.*)
         *nand_store.c.obj(.text .text.*)
         *bch.c.obj(.text .text.*)
+        *store_usb.c.obj(.text .text.*) /* M6: the backup and restore over USB */
         *hal_op1.c.obj(.text .text.*)
         *keys.c.obj(.text .text.*)
         *keys_decode.c.obj(.text .text.*)

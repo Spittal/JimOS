@@ -5,8 +5,9 @@ op1emu and on the unit (E112: the real chip's ID, block 4 byte for byte, region 
 software ECC (test_bch) and the write path (E113: in op1emu, only blocks 80-131 written, TE-BOOT's installer intact
 over it) are done. Stage 3 (the snapshot store) is done in op1emu (E114) and wired into os_main behind JIM_NAND_STORE. Stage 5 done (E115: the
 unit's first write, block 80 only, read back exact; TE-BOOT's blocks unchanged; TE-BOOT then installed SOUND13).
-Stage 6: the store on the unit (E116: a preset kept across a restart);
-SOUND14 next.
+Stage 6: the store on the unit (E116: a preset kept across a restart; SOUND14 installed, a preset kept across a power
+cycle). Stage 7: a backup and restore over USB (`jimos backup`, `jimos restore`; E117), since every firmware update
+erases region A: back up before an update, restore after it.
 
 **The owner's grant (2026-12-03, recorded here as SAFETY.md asks):** "I know that one has some safety concerns but I
 grant you the exception to experiment with the aim to never brick TE-boot." This is the owner's approval S3 asks for,

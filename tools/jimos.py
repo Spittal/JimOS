@@ -38,6 +38,15 @@ usage:
                                            with the ELF of the image that crashed (found by its identity in
                                            build/bfin-sim/platform/op1, or --elf)
 
+  jimos backup OUT.jbk [--target device|emu] [--port N]
+                                           the store of a running jimos-os image (presets, samples,
+                                           settings) into a file (M6, vendor request 9; reads only). Do it
+                                           before a firmware update: TE-BOOT's installer erases the store
+  jimos restore IN.jbk [--target device|emu] [--port N]
+                                           a backup's files back into a running jimos-os image's store
+                                           (requests 10-12; SAFETY.md S5), replacing files of the same name,
+                                           then waits until the store has saved them to the NAND
+
   jimos device [status | claim [--for MINUTES] [--note TEXT] [--wait MINUTES] | release [--force]]
                                            who holds the unit (docs/parallel.md, tools/device_lock.py). Every
                                            --target device command above takes the claim, or renews it, for
@@ -401,6 +410,116 @@ def run(args: list[str]) -> int:
     return 0
 
 
+STORE_REQUEST, STORE_STATUS = 9, 0xFFFFFFFF  # M6: platform/op1/src/store_usb.h
+BEGIN_REQUEST, FILE_CHUNK_REQUEST, COMMIT_REQUEST = 10, 11, 12
+
+
+def store_status(read) -> dict:
+    reply = read(STORE_REQUEST, STORE_STATUS)
+    if len(reply) != 24:
+        sys.exit(f"jimos: odd store status {reply.hex()} (is the image jimos-os with M6's backup, SOUND15 or later?)")
+    keys = ("length", "generation", "sequence", "flags", "used", "free")
+    return dict(zip(keys, (int.from_bytes(reply[i:i + 4], "little") for i in range(0, 24, 4))))
+
+
+def parse_backup(data: bytes) -> list[tuple[str, bytes]]:
+    """A backup stream's files (store_usb.h): "JBK1", the count, then each file's path and bytes."""
+    if data[:4] != b"JBK1" or len(data) < 8:
+        raise ValueError("not a JimOS backup (no JBK1)")
+    count, at, files = int.from_bytes(data[4:8], "little"), 8, []
+    for _ in range(count):
+        if at >= len(data):
+            raise ValueError("cut short")
+        n = data[at]
+        path = data[at + 1:at + 1 + n].decode("ascii")
+        size = int.from_bytes(data[at + 1 + n:at + 5 + n], "little")
+        body = data[at + 5 + n:at + 5 + n + size]
+        if len(path) != n or len(body) != size or "/" not in path:
+            raise ValueError(f"cut short or damaged at byte {at}")
+        files.append((path, body))
+        at += 5 + n + size
+    if at != len(data):
+        raise ValueError(f"{len(data) - at} bytes after the last file")
+    return files
+
+
+def backup(args: list[str]) -> int:
+    paths = positional(args)
+    if len(paths) != 1:
+        sys.exit("jimos: backup OUT.jbk [--target device|emu] [--port N]")
+    out = Path(paths[0])
+    if out.exists():
+        sys.exit(f"jimos: backup: {out} exists; choose a new name (a backup is never overwritten)")
+    read, _ = connect("backup", args)
+    started = time.monotonic()
+    try:
+        for _ in range(3):
+            before, data = store_status(read), bytearray()
+            while len(data) < before["length"]:
+                part = read(STORE_REQUEST, len(data))
+                if not part:
+                    break
+                data += part
+            if store_status(read)["generation"] == before["generation"] and len(data) == before["length"]:
+                break
+        else:
+            sys.exit("jimos: backup: the store kept changing while it was read; try again when the unit is idle")
+    except OSError as e:
+        sys.exit(f"jimos: backup: {e} (is the image jimos-os with M6's backup?)")
+    files = parse_backup(bytes(data))
+    partial = out.with_name(out.name + ".partial")
+    partial.write_bytes(data)
+    partial.rename(out)
+    print(f"jimos: {out}: {len(files)} files, {len(data)} bytes in {time.monotonic() - started:.1f} s")
+    for path, body in files:
+        print(f"  {path} ({len(body)} bytes)")
+    return 0
+
+
+def restore(args: list[str]) -> int:
+    paths = positional(args)
+    if len(paths) != 1:
+        sys.exit("jimos: restore IN.jbk [--target device|emu] [--port N]")
+    try:
+        files = parse_backup(Path(paths[0]).read_bytes())
+    except (OSError, ValueError, UnicodeDecodeError) as e:
+        sys.exit(f"jimos: restore: {paths[0]}: {e}")
+    read, request_out = connect("restore", args)
+
+    def send(request: int, at: int, data: bytes) -> None:
+        status = request_out(request, at & 0xFFFF, at >> 16, data)
+        if status:  # the unit raises OSError when it refuses; op1emu returns the status
+            raise OSError(f"status {status}")
+
+    started = time.monotonic()
+    for path, body in files:
+        whole = body + path.encode("ascii")
+        try:
+            send(BEGIN_REQUEST, 0, len(body).to_bytes(4, "little") + bytes((len(path),)))
+            for at in range(0, len(whole), CHUNK):
+                send(FILE_CHUNK_REQUEST, at, whole[at:at + CHUNK])
+            send(COMMIT_REQUEST, 0, zlib.crc32(whole).to_bytes(4, "little"))
+        except OSError as e:
+            sys.exit(f"jimos: restore: {path} refused ({e}): no room, a name the store refuses, or the store "
+                     "changed meanwhile (run it again)")
+        print(f"  {path} ({len(body)} bytes)")
+    after = store_status(read)
+    print(f"jimos: {len(files)} files restored in {time.monotonic() - started:.1f} s")
+    if not after["flags"] & 4:
+        print("jimos: this image keeps its store in RAM only: gone at restart")
+        return 0
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:  # the store saves once it has been quiet for 2 s
+        now = store_status(read)
+        if now["sequence"] != after["sequence"] and not now["flags"] & 1:
+            print(f"jimos: saved to the NAND (snapshot {now['sequence']})")
+            return 0
+        if now["flags"] & 2 and now["generation"] == after["generation"]:
+            sys.exit(f"jimos: restore: the store ({now['used']} bytes) is too big for the NAND: kept until restart only")
+        time.sleep(0.5)
+    sys.exit("jimos: restore: not saved to the NAND within 2 minutes (is the unit busy changing the store?)")
+
+
 INPUT_REQUEST = 6  # E61: value 0 down, 1 up, 2 turn; index the turn's detents; data the name
 
 
@@ -441,7 +560,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0 if len(argv) >= 2 else 2
     verb, args = argv[1], argv[2:]
-    image_verbs = {"log": log, "run": run, "do": do, "crash": crash}
+    image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore}
     if verb not in ("sim", "ui", "screenshot", "test", "device", *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2

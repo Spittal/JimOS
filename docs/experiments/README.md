@@ -6025,3 +6025,19 @@ unit booted it from the NAND (no "ramrun" line): "store: nothing on the NAND yet
 4-131, JimOS's region included, as the plan says), display PPI 00090800, the codec clocked (4410 words in 50 ms).
 Then, on the installed SOUND14, the owner saved a preset, switched the unit off and on: the preset was still there
 (the owner's report; the unit wasn't on USB to read the log).
+
+## E117: The store's backup and restore over USB (2026-12-03, platform lane; M6 stage 7)
+
+TE-BOOT's installer erases JimOS's region at every firmware update (E116), so the store needs a way out and back.
+`jimos backup OUT.jbk` reads the store as one stream (vendor request 9, 64 bytes a request; `store_usb.h` has the
+format); `jimos restore IN.jbk` sends each file back (requests 10-12). The CRC-32 is checked over all of each file.
+The file is received into the store's free memory and adopted there without a copy, so the main loop never
+stalls. Then the core writes it (`jim/store.h`, names checked) and the store's own snapshot saves it (SAFETY.md
+S5's amendment, the owner's approval). Tests: `test_store` (round trip into an empty store; refusals: a bad name, no
+directory, a wrong CRC, chunks out of order or past the end, too big, the store changed between begin and commit),
+`test_jimos_usb.py` (the requests each verb sends, a damaged backup refused before the unit).
+
+**op1emu** (jimos-os booted from the emulated NAND by the boot ROM and TE-BOOT, `OP1EMU_PANEL=a`, E6's script): an
+empty store; `jimos restore` of a 65-byte preset and a 100 KB random sample: both accepted, then "saved to the NAND:
+snapshot 1" in the image's log and the tool's "saved to the NAND (snapshot 1)"; `jimos backup` then gave a file
+byte-identical to the one restored.
