@@ -58,6 +58,7 @@ void jim_yaffs_writer_init(jim_yaffs_writer *w, jim_yaffs *fs, jim_yaffs_flash f
     w->page = 0;
     w->sequence = 0;
     w->checkpoint_gone = 0;
+    w->collect_next = JIM_YAFFS_FIRST_BLOCK;
 }
 
 JIM_COLD static uint32_t free_blocks(const jim_yaffs *fs)
@@ -290,4 +291,46 @@ JIM_COLD int jim_yaffs_remove(jim_yaffs_writer *w, const char *path)
         return -1;
     }
     return put_header(w, id, o->type, DELETED_DIR, "deleted", 0, 1);
+}
+
+JIM_COLD int jim_yaffs_collect(jim_yaffs_writer *w)
+{
+    jim_yaffs *fs = w->fs;
+    uint32_t b = 0;
+    for (uint32_t tries = 0; tries < JIM_YAFFS_BLOCKS - JIM_YAFFS_FIRST_BLOCK && !b; tries++) {
+        const uint32_t c = w->collect_next, k = c - JIM_YAFFS_FIRST_BLOCK;
+        w->collect_next = c + 1u < JIM_YAFFS_BLOCKS ? c + 1u : JIM_YAFFS_FIRST_BLOCK;
+        if (!(fs->free_map[k >> 3] >> (k & 7u) & 1u) && c != w->block) {
+            b = c; /* used (or retired, or a checkpoint's: the reading below says) */
+        }
+    }
+    if (!b) {
+        return 0;
+    }
+    for (uint32_t p = 0; p < PAGES; p++) {
+        uint8_t *s = w->spares[p];
+        if (fs->read(fs->ctx, b, p, PAGE, s, SPARE)) {
+            return -1;
+        }
+        const int erased = s[4] == 0xFFu && s[5] == 0xFFu && s[6] == 0xFFu && s[7] == 0xFFu && s[8] == 0xFFu;
+        if (s[0] != 0xFFu || (!erased && !(s[1] == JIM_YAFFS_MARK_1 && s[2] == JIM_YAFFS_MARK_2 &&
+                                            s[3] == JIM_YAFFS_MARK_3))) {
+            return 0; /* retired, or a page not JimOS's: TE's block */
+        }
+        if (p == 0 && erased) {
+            return 0;
+        }
+    }
+    if (!jim_yaffs_block_dead(fs, b, (const uint8_t(*)[64])w->spares)) {
+        return 0;
+    }
+    if (w->flash.erase(w->flash.ctx, b)) {
+        return -1;
+    }
+    jim_yaffs_forget_block(fs, b, (const uint8_t(*)[64])w->spares);
+    const uint32_t k = b - JIM_YAFFS_FIRST_BLOCK;
+    fs->free_map[k >> 3] |= (uint8_t)(1u << (k & 7u));
+    fs->blocks_free++;
+    fs->blocks_used--;
+    return 1;
 }

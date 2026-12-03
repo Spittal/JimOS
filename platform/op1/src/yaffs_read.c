@@ -110,12 +110,32 @@ JIM_COLD static int read_page(jim_yaffs *fs, uint32_t block, uint32_t page)
 
 JIM_COLD static jim_yaffs_object *find(const jim_yaffs *fs, uint32_t id)
 {
-    for (uint32_t i = 0; i < fs->object_count; i++) {
-        if (fs->objects[i].id == id) {
-            return &fs->objects[i];
+    for (uint32_t s = (id * 2654435761u) & fs->object_index_mask;; s = (s + 1u) & fs->object_index_mask) {
+        const uint32_t i = fs->object_index[s];
+        if (i == 0) {
+            return 0;
+        }
+        if (fs->objects[i - 1u].id == id) {
+            return &fs->objects[i - 1u];
         }
     }
-    return 0;
+}
+
+/* A new object (no header seen yet), or null if the table is full. */
+JIM_COLD static jim_yaffs_object *add_object(jim_yaffs *fs, uint32_t id)
+{
+    if (fs->object_count >= fs->object_max) {
+        return 0;
+    }
+    jim_yaffs_object *o = &fs->objects[fs->object_count++];
+    *o = (jim_yaffs_object){ 0 };
+    o->id = id;
+    uint32_t s = (id * 2654435761u) & fs->object_index_mask;
+    while (fs->object_index[s]) {
+        s = (s + 1u) & fs->object_index_mask;
+    }
+    fs->object_index[s] = (uint16_t)fs->object_count;
+    return o;
 }
 
 JIM_COLD static uint32_t slot_of(const jim_yaffs *fs, uint32_t obj, uint32_t chunk)
@@ -137,19 +157,21 @@ JIM_COLD static int take(jim_yaffs *fs, uint32_t block, uint32_t page, uint32_t 
     if (chunk == 0 || (chunk & HEADER_FLAG)) {
         const uint32_t id = obj & 0x0FFFFFFFu; /* with extra information, the type is in the top bits */
         jim_yaffs_object *o = find(fs, id);
-        if (!o) {
-            if (fs->object_count >= fs->object_max) {
-                return -1;
-            }
-            o = &fs->objects[fs->object_count++];
-            o->id = id;
+        if (!o && !(o = add_object(fs, id))) {
+            return -1;
         }
         o->header = where;
+        o->pages++;
         return 0;
     }
     if (bytes > PAGE) {
         return 0;
     }
+    jim_yaffs_object *owner = find(fs, obj);
+    if (!owner && !(owner = add_object(fs, obj))) {
+        return -1;
+    }
+    owner->pages++;
     uint32_t s = slot_of(fs, obj, chunk);
     for (uint32_t tries = 0; tries <= fs->slot_mask; tries++, s = (s + 1u) & fs->slot_mask) {
         jim_yaffs_slot *slot = &fs->slots[s];
@@ -258,6 +280,11 @@ JIM_COLD int jim_yaffs_begin(jim_yaffs *fs, jim_yaffs_page_fn read, void *ctx, v
     fs->object_max = left / 16u / sizeof(jim_yaffs_object);
     fs->object_max = fs->object_max > 8192u ? 8192u : fs->object_max;
     fs->objects = carve(&at, &left, fs->object_max * (uint32_t)sizeof(jim_yaffs_object));
+    fs->object_index_mask = 1u;
+    while (fs->object_index_mask + 1u < 2u * fs->object_max) {
+        fs->object_index_mask = fs->object_index_mask * 2u + 1u;
+    }
+    fs->object_index = carve(&at, &left, (fs->object_index_mask + 1u) * 2u);
     fs->names_max = left / 8u > 262144u ? 262144u : left / 8u;
     fs->names = carve(&at, &left, fs->names_max);
     uint32_t slots = 1;
@@ -265,11 +292,14 @@ JIM_COLD int jim_yaffs_begin(jim_yaffs *fs, jim_yaffs_page_fn read, void *ctx, v
         slots *= 2u;
     }
     fs->slots = carve(&at, &left, slots * (uint32_t)sizeof(jim_yaffs_slot));
-    if (!fs->page || !fs->order || !fs->objects || !fs->names || !fs->slots || slots < 64u) {
+    if (!fs->page || !fs->order || !fs->objects || !fs->object_index || !fs->names || !fs->slots || slots < 64u) {
         fs->phase = -1;
         return -1;
     }
     fs->slot_mask = slots - 1u;
+    for (uint32_t i = 0; i <= fs->object_index_mask; i++) {
+        fs->object_index[i] = 0;
+    }
     fs->phase = 1;
     fs->next = JIM_YAFFS_FIRST_BLOCK;
     return 0;
@@ -298,6 +328,9 @@ JIM_COLD static void sort_blocks(jim_yaffs *fs)
 JIM_COLD static int load_header(jim_yaffs *fs, jim_yaffs_object *o)
 {
     o->live = 0;
+    if (o->header == 0) {
+        return 0; /* data seen, no header: not an object anyone can open */
+    }
     if (read_parts(fs, o->header >> 6, o->header & 63u, 2u)) { /* type, parent, name, size: the first 296 bytes */
         return 0; /* unreadable: left out */
     }
@@ -428,9 +461,60 @@ JIM_COLD int jim_yaffs_note_header(jim_yaffs *fs, uint32_t id, uint32_t type, ui
     return 0;
 }
 
+JIM_COLD int jim_yaffs_block_dead(const jim_yaffs *fs, uint32_t block, const uint8_t spares[64][64])
+{
+    for (uint32_t p = 0; p < PAGES; p++) {
+        const uint8_t *t = spares[p];
+        const uint32_t obj = le32(t + 8), chunk = le32(t + 12), where = block << 6 | p;
+        if (obj == NO_OBJECT || obj == SUMMARY_OBJECT) {
+            continue; /* erased, or the block's summary */
+        }
+        if (chunk == 0 || (chunk & HEADER_FLAG)) {
+            const uint32_t id = obj & 0x0FFFFFFFu;
+            const jim_yaffs_object *o = find(fs, id);
+            if (!o || o->header != where) {
+                continue; /* superseded */
+            }
+            if (o->live) {
+                return 0;
+            }
+            uint32_t here = 0; /* a deleted object's newest header: needed while pages of it remain elsewhere */
+            for (uint32_t q = 0; q < PAGES; q++) {
+                here += (le32(spares[q] + 8) & 0x0FFFFFFFu) == id && le32(spares[q] + 8) != NO_OBJECT;
+            }
+            if (o->pages > here) {
+                return 0;
+            }
+            continue;
+        }
+        const jim_yaffs_object *o = find(fs, obj);
+        const jim_yaffs_slot *slot = chunk_at(fs, obj, chunk);
+        if (o && o->live && o->type == JIM_YAFFS_FILE && slot && (slot->where & 0x3FFFFu) == where &&
+            (chunk - 1u) * PAGE < o->size) {
+            return 0; /* a live file's newest copy of this chunk */
+        }
+    }
+    return 1;
+}
+
+JIM_COLD void jim_yaffs_forget_block(jim_yaffs *fs, uint32_t block, const uint8_t spares[64][64])
+{
+    (void)block;
+    for (uint32_t p = 0; p < PAGES; p++) {
+        const uint32_t obj = le32(spares[p] + 8);
+        if (obj == NO_OBJECT || obj == SUMMARY_OBJECT) {
+            continue;
+        }
+        jim_yaffs_object *o = find(fs, obj & 0x0FFFFFFFu);
+        if (o && o->pages) {
+            o->pages--;
+        }
+    }
+}
+
 /* ---- lookups and reads ---- */
 
-static const jim_yaffs_object root = { JIM_YAFFS_ROOT, JIM_YAFFS_ROOT, 0, 0, 0, JIM_YAFFS_DIR, 1 };
+static const jim_yaffs_object root = { .id = JIM_YAFFS_ROOT, .parent = JIM_YAFFS_ROOT, .type = JIM_YAFFS_DIR, .live = 1 };
 
 JIM_COLD const jim_yaffs_object *jim_yaffs_object_of(const jim_yaffs *fs, uint32_t id)
 {

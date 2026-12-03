@@ -37,6 +37,8 @@ typedef struct {
     jim_yaffs *fs;
     jim_yaffs_flash flash;
     uint32_t block, page, sequence; /* the block being written (0: none yet) and its next page */
+    uint32_t collect_next;          /* garbage collection: the next block to look at */
+    uint8_t spares[64][64];
     int checkpoint_gone;
     uint8_t summary[63u * 12u];
     uint8_t data[2048], spare[64], keep[2048]; /* keep: a page's data while the summary goes out */
@@ -50,6 +52,12 @@ uint32_t jim_yaffs_create(jim_yaffs_writer *w, const char *dir, const char *name
 uint32_t jim_yaffs_mkdir(jim_yaffs_writer *w, const char *dir, const char *name);
 /* Removes a file or an empty directory: 0, or -1. */
 int jim_yaffs_remove(jim_yaffs_writer *w, const char *path);
+
+/* JimOS's garbage collection, a block a call (a main-loop step: 64 spares read, perhaps an erase): the next used block
+ * after the last one looked at, if every written page in it is JimOS's (its mark) and nothing in it is live
+ * (jim_yaffs_block_dead), is erased and becomes free. TE's blocks are never touched (and the driver refuses them).
+ * 1 a block erased, 0 none (this one kept, or not JimOS's), -1 a flash error. */
+int jim_yaffs_collect(jim_yaffs_writer *w);
 
 /* The tags ECC TE's code keeps in spare 20-31 (fitted to 5,433 tags read from a unit, E121): over the 16 tag bytes,
  * a column parity byte, then two line parities. */

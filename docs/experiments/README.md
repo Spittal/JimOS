@@ -6285,3 +6285,30 @@ well-formed; all nine checks OK, and the installer returned 1 over the result, b
 
 The two blocks the unit's first write left (E123: 766, `/jimos`'s header; 790, the removal) carry no mark: JimOS will
 never erase them; TE's garbage collection may.
+
+## E125: JimOS's garbage collection in the stock area (2026-12-03, platform lane; M7 storage stage 6)
+
+`jim_yaffs_collect` (yaffs_write.c), a block a call:
+1. The next used block's 64 spares are read. A block with any page not carrying JimOS's mark is left (TE's).
+2. **The liveness rule** (`jim_yaffs_block_dead`, from the reader's index):
+   - live: an object's newest header if the object is live; a deleted object's newest header while other pages of
+     that object remain elsewhere (else the removal could be lost and the file come back); a live file's newest
+     copy of a chunk within its size;
+   - dead: everything else.
+3. The block is erased (the driver re-checks the mark on every page) only if nothing in it is live; its pages are
+   then forgotten.
+
+Each object counts its pages on the chip, every copy, and an object hash makes the counting cheap during a mount.
+
+- **`test_yaffs` (test_collect):**
+  - A 70-chunk file over two blocks, then a session writing another file and removing the first, then that
+    file's removal: collection erases the first file's two blocks; later the third block, once the first file's
+    removal is no longer needed; then the last removal's block.
+  - A remount finds neither file; TE's file and block are untouched.
+  - A block holding a removed file and a live one is kept.
+- **TE's judge** (`scripts/emu-yaffs-write.sh`, A2 now collects after removing `/samsung.dat`): 2 blocks erased (the
+  file's, and the block of its removal); the sample read back the same. Then:
+  - TE-BOOT's menu was the base's;
+  - TE's start erased nothing more (its checkpoint in a free block), and every live file read the same;
+  - its installer worked over the result;
+  - 20 power cuts as before.

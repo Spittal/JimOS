@@ -10,7 +10,8 @@
 #      opens /yaffs2/samsung.dat at every start (E118) and, finding it, drives the panel flipped: its menu must
 #      differ from the base's (TE's own YAFFS2 found and opened a file JimOS wrote). Emulator only: on a unit JimOS
 #      writes only under /jimos;
-#   A2 JimOS removes /samsung.dat again: TE-BOOT's menu must be the base's (TE honours JimOS's removal);
+#   A2 JimOS removes /samsung.dat again and collects its garbage (its dead blocks erased): TE-BOOT's menu must be the
+#      base's (TE honours JimOS's removal, and the erased blocks bring nothing back);
 #   B  over A2's NAND, TE-BOOT may only write its checkpoint into erased pages and erase blocks holding nothing live
 #      (its garbage collection: E121 saw it erase the deleted /OP1_vdk.ldr's and /samsung.dat's blocks); every live
 #      file must read the same after as before, and no block may be retired;
@@ -89,6 +90,8 @@ same_menu m-a/menu.ppm m-base/menu.ppm && fail "A: TE-BOOT didn't find JimOS's s
 echo "A: TE-BOOT found and opened /samsung.dat as JimOS wrote it (its panel flipped)"
 cp a.img a2.img
 "$Y" a2.img rm /samsung.dat || fail "A2: rm"
+"$Y" a2.img gc | sed 's/^/A2: /' || fail "A2: gc"
+"$Y" a2.img cat /jimos/sample.bin | cmp - sample.bin || fail "A2: the sample after gc"
 cp a2.img a2-menu.img
 menu m-a2 a2-menu.img || fail "A2: no menu"
 same_menu m-a2/menu.ppm m-base/menu.ppm || fail "A2: TE-BOOT still sees the removed samsung.dat"

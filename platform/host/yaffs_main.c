@@ -11,6 +11,7 @@
  *   jimos-yaffs IMAGE put DIR NAME FILE   a new file NAME in DIR holding FILE's bytes
  *   jimos-yaffs IMAGE mkdir DIR NAME      a new directory
  *   jimos-yaffs IMAGE rm PATH             removes a file or an empty directory
+ *   jimos-yaffs IMAGE gc                  JimOS's garbage collection: its dead blocks erased
  * JIMOS_YAFFS_CUT=N stops the flash after N erases and programs, as a power cut would (the tool then fails).
  */
 #include <stdio.h>
@@ -134,7 +135,7 @@ int main(int argc, char **argv)
         return 2;
     }
     const char *verb = argv[2];
-    const int writing = !strcmp(verb, "put") || !strcmp(verb, "mkdir") || !strcmp(verb, "rm");
+    const int writing = !strcmp(verb, "put") || !strcmp(verb, "mkdir") || !strcmp(verb, "rm") || !strcmp(verb, "gc");
     image = fopen(argv[1], writing ? "r+b" : "rb");
     if (!image) {
         perror(argv[1]);
@@ -160,6 +161,14 @@ int main(int argc, char **argv)
             ok = jim_yaffs_mkdir(&w, argv[3], argv[4]) != 0;
         } else if (!strcmp(verb, "rm") && argc == 4) {
             ok = jim_yaffs_remove(&w, argv[3]) == 0;
+        } else if (!strcmp(verb, "gc") && argc == 3) {
+            int r = 0, erased = 0;
+            for (uint32_t i = 0; i < JIM_YAFFS_BLOCKS && r >= 0; i++) {
+                r = jim_yaffs_collect(&w);
+                erased += r > 0;
+            }
+            ok = r >= 0;
+            printf("gc: %d blocks erased\n", erased);
         }
         fclose(image);
         if (!ok) {

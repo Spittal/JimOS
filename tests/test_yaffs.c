@@ -397,6 +397,90 @@ static void test_power_cut(void)
     }
 }
 
+static jim_yaffs_writer collect_w;
+
+static void collect_all(jim_yaffs *fs, int *erased)
+{
+    jim_yaffs_writer_init(&collect_w, fs, (jim_yaffs_flash){ flash_erase, flash_program, 0 });
+    for (uint32_t i = 0; i < 2u * (JIM_YAFFS_BLOCKS - JIM_YAFFS_FIRST_BLOCK); i++) {
+        const int r = jim_yaffs_collect(&collect_w);
+        CHECK(r >= 0);
+        *erased += r > 0;
+    }
+}
+
+static int block_erased(uint32_t block)
+{
+    for (uint32_t p = 0; p < PAGES; p++) {
+        for (uint32_t i = 0; i < PAGE + SPARE; i++) {
+            if (nand[block - JIM_YAFFS_FIRST_BLOCK][p][i] != 0xFFu) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/* JimOS's garbage collection: dead blocks of its own erased, in an order that never brings a removed file back;
+ * a block with anything live kept; TE's blocks never touched. */
+static void test_collect(void)
+{
+    erase_all();
+    header(132, 0, 500, 1, JIM_YAFFS_DIR, 1, "", 0);
+    header(132, 1, 500, 300, JIM_YAFFS_FILE, 1, "te.txt", 3);
+    data(132, 2, 500, 300, 1, 3, 0x41);
+    static uint8_t te_block[PAGES][PAGE + SPARE];
+    for (uint32_t p = 0; p < PAGES; p++) {
+        for (uint32_t i = 0; i < PAGE + SPARE; i++) {
+            te_block[p][i] = nand[0][p][i];
+        }
+    }
+    static jim_yaffs fs;
+    CHECK_EQ_I(jim_yaffs_mount(&fs, read_page, 0, memory, sizeof memory), 0);
+    ops_left = -1;
+    static jim_yaffs_writer w;
+    jim_yaffs_writer_init(&w, &fs, (jim_yaffs_flash){ flash_erase, flash_program, 0 });
+    CHECK(jim_yaffs_create(&w, "/", "x", big, 70u * 2048u) != 0); /* session 1: blocks 133, 134 */
+    jim_yaffs_writer_init(&w, &fs, (jim_yaffs_flash){ flash_erase, flash_program, 0 });
+    CHECK(jim_yaffs_create(&w, "/", "y", "yyy", 3) != 0);        /* session 2: block 135, with x's removal */
+    CHECK_EQ_I(jim_yaffs_remove(&w, "/x"), 0);
+    int erased = 0;
+    collect_all(&fs, &erased);
+    CHECK_EQ_I(erased, 2); /* x's two blocks; 135 holds y */
+    CHECK(block_erased(133) && block_erased(134) && !block_erased(135));
+    CHECK(same_file(&fs, "/y", (const uint8_t *)"yyy", 3));
+    jim_yaffs_writer_init(&w, &fs, (jim_yaffs_flash){ flash_erase, flash_program, 0 });
+    CHECK_EQ_I(jim_yaffs_remove(&w, "/y"), 0); /* session 3: y's removal in a new block */
+    const uint32_t removal_block = w.block;
+    erased = 0;
+    collect_all(&fs, &erased);
+    CHECK_EQ_I(erased, 2); /* 135 (y's data, x's removal no longer needed), then the block of y's removal */
+    CHECK(block_erased(135) && block_erased(removal_block));
+    int te_same = 1;
+    for (uint32_t p = 0; p < PAGES; p++) {
+        for (uint32_t i = 0; i < PAGE + SPARE; i++) {
+            te_same &= nand[0][p][i] == te_block[p][i];
+        }
+    }
+    CHECK(te_same);
+    CHECK_EQ_I(jim_yaffs_mount(&fs, read_page, 0, memory, sizeof memory), 0); /* nothing comes back */
+    CHECK_EQ_I(jim_yaffs_lookup(&fs, "/x"), 0);
+    CHECK_EQ_I(jim_yaffs_lookup(&fs, "/y"), 0);
+    CHECK(same_file(&fs, "/te.txt", (const uint8_t *)"\x41\x48\x4f", 3));
+
+    /* a block with a removed file and a live one is kept */
+    jim_yaffs_writer_init(&w, &fs, (jim_yaffs_flash){ flash_erase, flash_program, 0 });
+    CHECK(jim_yaffs_create(&w, "/", "p", "ppp", 3) != 0);
+    CHECK(jim_yaffs_create(&w, "/", "q", "qqqq", 4) != 0);
+    CHECK_EQ_I(jim_yaffs_remove(&w, "/p"), 0);
+    erased = 0;
+    collect_all(&fs, &erased);
+    CHECK_EQ_I(erased, 0);
+    CHECK_EQ_I(jim_yaffs_mount(&fs, read_page, 0, memory, sizeof memory), 0);
+    CHECK(same_file(&fs, "/q", (const uint8_t *)"qqqq", 4));
+    CHECK_EQ_I(jim_yaffs_lookup(&fs, "/p"), 0);
+}
+
 int main(void)
 {
     RUN(test_hamming);
@@ -404,5 +488,6 @@ int main(void)
     RUN(test_tags_ecc);
     RUN(test_write);
     RUN(test_power_cut);
+    RUN(test_collect);
     return test_summary();
 }

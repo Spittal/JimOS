@@ -33,7 +33,8 @@ enum { JIM_YAFFS_FILE = 1, JIM_YAFFS_SYMLINK = 2, JIM_YAFFS_DIR = 3, JIM_YAFFS_H
 typedef int (*jim_yaffs_page_fn)(void *ctx, uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n);
 
 typedef struct {
-    uint32_t id, parent, size, header; /* header: block << 6 | page */
+    uint32_t id, parent, size, header; /* header: block << 6 | page; 0: none seen */
+    uint32_t pages;                    /* its pages on the chip, every copy (for garbage collection) */
     uint32_t name;                     /* offset in the name pool */
     uint8_t type, live;
 } jim_yaffs_object;
@@ -47,6 +48,8 @@ typedef struct {
     void *ctx;
     jim_yaffs_object *objects;
     uint32_t object_count, object_max;
+    uint16_t *object_index; /* a hash of the objects by id: index + 1, 0 empty */
+    uint32_t object_index_mask;
     char *names;
     uint32_t names_used, names_max;
     jim_yaffs_slot *slots;
@@ -88,6 +91,13 @@ int32_t jim_yaffs_read(jim_yaffs *fs, uint32_t id, uint32_t offset, void *buf, u
  * room); then, for a header, the object as that header says (its name copied). */
 int jim_yaffs_note_chunk(jim_yaffs *fs, uint32_t block, uint32_t page, uint32_t obj, uint32_t chunk, uint32_t bytes);
 int jim_yaffs_note_header(jim_yaffs *fs, uint32_t id, uint32_t type, uint32_t parent, const char *name, uint32_t size);
+
+/* For garbage collection (yaffs_write.c): 1 if nothing in `block` is live, given its 64 pages' spares (a header
+ * that is an object's newest and live, or a deleted object's newest while other pages of it remain elsewhere; a data
+ * chunk that is the newest copy of a live file's, within its size: those are live). Then, once it's erased, its
+ * pages forgotten. */
+int jim_yaffs_block_dead(const jim_yaffs *fs, uint32_t block, const uint8_t spares[64][64]);
+void jim_yaffs_forget_block(jim_yaffs *fs, uint32_t block, const uint8_t spares[64][64]);
 
 /* The NFC's Hamming ECC of 256 bytes: ECC0 (P1..P1024) and ECC1 (P1'..P1024'). */
 void jim_yaffs_hamming(const uint8_t *data, uint16_t *ecc0, uint16_t *ecc1);
