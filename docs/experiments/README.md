@@ -6023,3 +6023,5 @@ lines all `amgctl 01F2 ppi 00080800`. `build/release/SOUND14.OP1` (sha256 b7124e
 **SOUND14 flashed** (2026-12-03): copied with S5's procedure (hash identical on the disk), TE-BOOT installed it, the
 unit booted it from the NAND (no "ramrun" line): "store: nothing on the NAND yet" (the installer erased blocks
 4-131, JimOS's region included, as the plan says), display PPI 00090800, the codec clocked (4410 words in 50 ms).
+Then, on the installed SOUND14, the owner saved a preset, switched the unit off and on: the preset was still there
+(the owner's report; the unit wasn't on USB to read the log).
