@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# M6 stage 2 (E113): the NAND write path in op1emu, never on a unit.
+#
+#   scripts/emu-nand-write.sh [image.ldr]   default: build/bfin-sim/platform/op1/jimos-emu-nandwrite.ldr
+#
+# Lays out an emulated NAND as a unit's (TE-BOOT at block 0, the image at block 4, the stock YAFFS2 from block
+# 132), boots it with the boot ROM and TE-BOOT (the panel variant a, so frames come), with the NAND writable
+# (--nand-rw on a copy), then compares the NAND before and after, data and spare: any change outside blocks 80-131
+# (JimOS's region, docs/plans/m6-storage.md) fails. The image draws its own checks (nand_emu_write.c).
+# Results in local/emu-runs/nandw-<timestamp>/.
+set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/emu-lib.sh"
+IMAGE="$(cd "$(dirname "${1:-$ROOT/build/bfin-sim/platform/op1/jimos-emu-nandwrite.ldr}")" && pwd)/$(basename "${1:-jimos-emu-nandwrite.ldr}")"
+emu_need mkyaffs2
+python3 -I "$ROOT/tools/mkldr.py" check "$IMAGE" >/dev/null
+
+RUN="$ROOT/local/emu-runs/nandw-$(date +%Y%m%d-%H%M%S)"
+emu_dir "$RUN"
+mkdir "$RUN/fs-root"
+echo placeholder > "$RUN/fs-root/keep.txt"
+emu_nand "$RUN" nand.img >/dev/null
+python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/nand.img" "$TEBOOT" 0 >/dev/null
+python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/nand.img" "$IMAGE" 4 >/dev/null
+cp "$RUN/nand.img" "$RUN/before.img"
+printf 'wait-frames 1 60000\nwait 3000\nscreenshot result.ppm\nquit\n' > "$RUN/script.txt"
+(cd "$RUN" && OP1EMU_PANEL=a OP1EMU_CODEC_READ= OP1EMU_OTP_FAKE_KEY=1 OP1EMU_NAND_TRACE=nand.trace "$EMU" nand.img \
+  --nand-rw --headless --deterministic --input-script script.txt > run.log 2>&1) || echo "emulator exit status $?"
+command -v sips >/dev/null && [[ -s "$RUN/result.ppm" ]] && sips -s format png "$RUN/result.ppm" --out "$RUN/result.png" >/dev/null
+python3 -I - "$RUN/before.img" "$RUN/nand.img" <<'EOF'
+import sys
+PAGE, SPARE, PAGES, BLOCKS = 2048, 64, 64, 4096
+before, after = open(sys.argv[1], "rb"), open(sys.argv[2], "rb")
+changed = []
+for b in range(BLOCKS):
+    differs = False
+    for area, size in ((0, PAGE), (PAGE * PAGES * BLOCKS, SPARE)):
+        start = area + b * PAGES * size
+        before.seek(start); after.seek(start)
+        differs |= before.read(PAGES * size) != after.read(PAGES * size)
+    if differs:
+        changed.append(b)
+outside = [b for b in changed if not 80 <= b <= 131]
+print("blocks changed:", changed)
+print("outside 80-131:", outside if outside else "none")
+sys.exit(1 if outside else 0)
+EOF
+# Then TE-BOOT's own installer on the NAND JimOS wrote (the owner: never compromise TE-BOOT's ability to flash):
+# it must install a package (default: the latest release) and the gate's NAND check must hold: blocks 0-3 identical,
+# the image from block 4, the rest to 131 erased (JimOS's blocks included).
+PKG="${JIM_NAND_PKG:-$(ls -t "$ROOT"/build/release/SOUND*.OP1 | head -1)}"
+cp "$RUN/nand.img" "$RUN/written.img"
+printf 'wait 8000\nquit\n' > "$RUN/install.txt"
+(cd "$RUN" && OP1EMU_UPLOAD_PACKAGE="$PKG" OP1EMU_UPLOAD_FORCE=0 "$EMU" nand.img "$TEBOOT" --headless --deterministic \
+  --input-script install.txt > install.log 2>&1) || true
+grep -q 'upload hook: installer returned 1' "$RUN/install.log" || { echo "FAILED: TE-BOOT's installer, after JimOS wrote"; exit 1; }
+echo "TE-BOOT's installer after JimOS's writes: returned 1 ($(basename "$PKG"))"
+python3 -I "$ROOT/tools/emu_gate.py" nand "$RUN/written.img" "$RUN/nand.img" "$PKG" || { echo "FAILED: the NAND after the install"; exit 1; }
+rm -f "$RUN/before.img" "$RUN/nand.img" "$RUN/written.img"
+echo "results: ${RUN#"$ROOT"/}"

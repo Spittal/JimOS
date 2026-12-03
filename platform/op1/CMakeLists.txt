@@ -69,6 +69,10 @@ target_compile_definitions(jimos-os-bursttest PRIVATE JIM_TEST_BURST=${JIM_TEST_
 # (scripts/emu-e6.sh --boot-rom), the results on screen. Never installed.
 jim_op1_image(jimos-emu-nandread SOURCES src/nand_emu.c src/nand_read.c)
 
+# jimos-emu-nandwrite (M6 stage 2, E113): the NAND write path in op1emu only (scripts/emu-nand-write.sh). Never run on
+# a unit, never installed: the first write on a unit waits for the owner (docs/plans/m6-storage.md).
+jim_op1_image(jimos-emu-nandwrite SOURCES src/nand_emu_write.c src/nand_read.c src/nand_write.c src/bch.c)
+
 # jimos-os-nandread (M6 stage 4, docs/plans/m6-storage.md): jimos-os that reads the NAND and logs it (the ID, block 4
 # against the installed image, the application area's blocks), read only (SAFETY.md S3). Run from RAM. Never installed.
 jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c

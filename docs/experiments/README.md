@@ -5967,3 +5967,19 @@ words, block 5's first byte 00; a mark now counts only on a block whose data is 
 - Blocks 4-131: 3 with data (4, 5, 6: SOUND13's 303,200 bytes), 125 erased, **none marked bad**: region A (blocks
   80-131) is erased and clean on this unit. The survey took 0.29 s; nothing crashed; nothing was written (the driver
   can't).
+
+## E113: The NAND write path in op1emu, and TE-BOOT installing over it (2026-12-03, platform lane; M6 stage 2)
+
+`platform/op1/src/nand_write.c`: erase (60h/D0h) and program (80h/10h) through the controller's core path, only for
+blocks 80-131, refusing a block with a bad-block mark (spare byte 0 of page 0, byte 63 of pages 0-1) and a spare that
+would write the mark bytes; the status's FAIL bit checked. `scripts/emu-nand-write.sh` boots `jimos-emu-nandwrite`
+from an emulated NAND laid out as a unit's (TE-BOOT, the image at block 4, YAFFS2 from 132), writable:
+- REFUSE, ERASE, PROGRAM (block 80's 64 pages, BCH parity in the spare, read back and every chunk clean), AGAIN,
+  LAST (block 131's last page): all OK on screen.
+- The NAND before and after, data and spare: only block 131 changed (block 80 ends erased, as it began); **nothing
+  outside 80-131**.
+- Then TE-BOOT's own installer installed SOUND13 over that NAND: returned 1; the gate's NAND check holds (blocks 0-3
+  unchanged, the image in 3 blocks from block 4, the rest to 131 erased, JimOS's written block included).
+
+op1emu doesn't model timing, failures, bit errors, the NOP limit or real bad blocks: on a unit the first write waits
+for the owner (SAFETY.md S3: the driver is linked only into emulator images until then).
