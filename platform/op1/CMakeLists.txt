@@ -28,36 +28,36 @@ endfunction()
 jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_sub jim_runtime jim_scenarios)
 
 # jimos-os: the JimOS core (core/os) behind the OP-1's jim/hal.h (src/hal_op1.c): the simulator's shell on the unit.
-jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c
+jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c
               LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 
 # jimos-os-hangtest (E45, E95): jimos-os that hangs after start-up: the watchdog's NMI must restart it into the
 # installed image. A release check. Never installed.
 jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
-              src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
+              src/audio_op1.c src/store_ram.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-hangtest PRIVATE JIM_TEST_HANG=1)
 
 # jimos-os-nmitest (E95): jimos-os that stops feeding the watchdog; its first three NMIs are counted (logged), the fourth
 # restarts the unit through the cache-off path. A release check (docs/experiments E95). Never installed.
 jim_op1_image(jimos-os-nmitest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
-              src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
+              src/audio_op1.c src/store_ram.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-nmitest PRIVATE JIM_TEST_NMI=1)
 
 # jimos-os-crashtest (E69): jimos-os that makes a misaligned read 5 s after start, to test the crash report. Never
 # installed.
 jim_op1_image(jimos-os-crashtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-crashtest PRIVATE JIM_TEST_CRASH=1)
 # jimos-os-stalltest (E69): masks the audio interrupt 5 s after start, to test the "audio stopped" report.
 jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
 
 set(JIM_TEST_BURST_MODE 1 CACHE STRING "jimos-os-bursttest: 1 with E103's bus priority, 2 without (the A/B run)")
 # jimos-os-bursttest (E103): jimos-os whose main loop hammers SDRAM with scattered core accesses: with the bus giving
 # DMA priority, the panel's video must still never underrun. A release check. Never installed.
 jim_op1_image(jimos-os-bursttest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim_engine_eq)
 target_compile_definitions(jimos-os-bursttest PRIVATE JIM_TEST_BURST=${JIM_TEST_BURST_MODE})
 
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.

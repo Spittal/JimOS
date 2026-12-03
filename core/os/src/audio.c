@@ -9,6 +9,7 @@
  * copy follows when it drains the queue.
  */
 #include "audio.h"
+#include "jim/store.h"
 
 #include "arena.h"
 #include "jim/hal.h"
@@ -53,6 +54,8 @@ static uint32_t in_frames;
 static volatile int monitor; /* the mic key: the input channel is heard (and so recorded) */
 
 static jim_arena fast_arena, slow_arena;
+/* ADR 0009: the sample library, for modules' main-loop code (jim/store.h) */
+static const jim_samples library = { jim_samples_count, jim_samples_name, jim_samples_read };
 static void *idle_scratch; /* E101 */
 static uint32_t idle_scratch_bytes;
 static const jim_module *catalogue[CATALOGUE];
@@ -226,7 +229,8 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     bulk_bytes = bulk && bulk_bytes > e->bulk_size ? e->bulk_size : bulk ? bulk_bytes : 0u;
     /* `bulk` comes zeroed from the platform: tens of MB, which on the unit only memory DMA may clear (E40, E63) */
     const jim_module_config config = { .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk, .bulk_bytes = bulk_bytes,
-                                       .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes };
+                                       .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
+                                       .samples = &library };
     e->init(s, &config);
     view[unit][0].module = e;
     view[unit][0].state = s;
@@ -339,7 +343,7 @@ JIM_COLD int jim_os_insert(jim_unit unit, unsigned place, const jim_module *e)
     }
     const jim_module_config config = { .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk,
                                        .bulk_bytes = bulk ? e->bulk_size : 0u, .idle_scratch = idle_scratch,
-                                       .idle_scratch_bytes = idle_scratch_bytes };
+                                       .idle_scratch_bytes = idle_scratch_bytes, .samples = &library };
     e->init(state, &config);
     for (unsigned i = view_lengths[unit]; i >= place; i--) { /* make room in the view */
         view[unit][i + 1u] = view[unit][i];

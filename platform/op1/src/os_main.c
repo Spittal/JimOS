@@ -10,6 +10,7 @@
 
 #include "accel.h"
 #include "bulk.h"
+#include "store_ram.h"
 #include "leds.h"
 #include "rtc.h"
 #include "crash.h"
@@ -214,8 +215,11 @@ int main(void)
         static uint64_t fast[4096 / 8] __attribute__((section(".l1a_hi"), aligned(32)));
         /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
          * lines; it was 2 MB in .sdram */
-        static uint8_t slow[0x013F0000u] __attribute__((section(".slow"), aligned(32)));
+        static uint8_t slow[0x013F0000u - (6u << 20)] __attribute__((section(".slow"), aligned(32)));
         jim_os_memory(fast, sizeof fast, slow, sizeof slow);
+        /* ADR 0009: storage, in SDRAM until NAND's review (gone at restart): the last 6 MB of .slow */
+        static uint8_t files[6u << 20] __attribute__((section(".slow"), aligned(32)));
+        jim_op1_store_init(files, sizeof files);
         uint32_t scratch_bytes;
         void *scratch = jim_hal_op1_idle_scratch(&scratch_bytes);
         jim_os_idle_scratch(scratch, scratch_bytes); /* E101: idle()'s FFTs in L1, not SDRAM */

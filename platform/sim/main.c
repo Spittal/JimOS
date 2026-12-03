@@ -4,7 +4,8 @@
  * jim/hal.h. A session is a script of commands, from a file or stdin, one per
  * line; it runs in milliseconds and gives the same pixels every time.
  *
- * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] [--wav PATH] [--update-goldens]
+ * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] [--wav PATH] [--store DIR]
+ *        [--update-goldens]   (--store: keep the store in DIR; without it each session starts with an empty one)
  *        (no --script: commands from stdin, so a person or an agent can type them)
  *
  * Commands ('#' starts a comment):
@@ -26,6 +27,8 @@
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
  *   switch off|on            the power switch (E74)
  *   draw-cost US             each present claims to take US microseconds, as on a loaded unit (E89: frame pacing)
+ *   store put FILE PATH      a file (relative to the script) into the store at PATH (the rest of the line; ADR 0009)
+ *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
  *   module probe|sub|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
  *                            name, so the host refuses it), the shell restarted
  *
@@ -52,6 +55,7 @@
 #include "jim/ui.h"
 #include "png.h"
 #include "probe.h"
+#include "store_host.h"
 #include "jim/engines/tape.h"
 
 #define FRAME_MS 33u
@@ -524,6 +528,22 @@ static void run_line(char *line)
             crash_lines[count++] = part;
         }
         jim_os_crash(crash_lines, count);
+    } else if (!strcmp(command, "store") && a && !strcmp(a, "put")) { /* ADR 0009: a file into the store */
+        char *from = strtok(NULL, " \t"), *to = strtok(NULL, "");
+        if (!from || !to) {
+            bad_command("store put FILE PATH (FILE relative to the script; PATH in the store, the rest of the line)%s", "");
+        }
+        char host[1024];
+        snprintf(host, sizeof host, "%s%s", script_dir, from);
+        FILE *f = fopen(host, "rb");
+        static uint8_t data[8u << 20];
+        const size_t n = f ? fread(data, 1, sizeof data, f) : 0;
+        if (f) {
+            fclose(f);
+        }
+        if (!f || jim_hal_store_write(to, data, (uint32_t)n, 0, 0)) {
+            bad_command("store put: can't copy '%s' into the store", from);
+        }
     } else if (!strcmp(command, "screenshot") && a) {
         char *mode = strtok(NULL, " \t");
         if (mode && strcmp(mode, "bezel")) {
@@ -540,6 +560,14 @@ static void run_line(char *line)
             char negated[1024];
             snprintf(negated, sizeof negated, "no %s", rest + 3);
             expect_ui(negated);
+        } else if ((!strcmp(a, "store") && rest) || (!strcmp(a, "no") && rest && !strncmp(rest, "store ", 6))) {
+            const int want = !strcmp(a, "store"); /* ADR 0009: a file in the store, or none */
+            const char *path = want ? rest : rest + 6;
+            uint8_t probe;
+            const int there = jim_hal_store_read(path, 0, &probe, 1) >= 0;
+            if (there != want) {
+                fail(want ? "no file '%s' in the store%s" : "a file '%s' in the store%s", path, "");
+            }
         } else if (!strcmp(a, "screen") && rest) {
             expect_screen(rest);
         } else if (!strcmp(a, "visible") && !rest) {
@@ -585,7 +613,7 @@ static void run_line(char *line)
 
 int main(int argc, char **argv)
 {
-    const char *script = NULL;
+    const char *script = NULL, *store_dir = NULL;
     update_goldens = getenv("JIMOS_UPDATE_GOLDENS") && !strcmp(getenv("JIMOS_UPDATE_GOLDENS"), "1");
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--script") && i + 1 < argc) {
@@ -599,6 +627,8 @@ int main(int argc, char **argv)
                 return 2;
             }
             wav_header(wav, 0);
+        } else if (!strcmp(argv[i], "--store") && i + 1 < argc) {
+            store_dir = argv[++i];
         } else if (!strcmp(argv[i], "--update-goldens")) {
             update_goldens = 1;
         } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
@@ -652,6 +682,10 @@ int main(int argc, char **argv)
     /* The drum slot (E98): drum mode's instrument. */
     static uint64_t drum_state[512];
     jim_os_set_module(JIM_SLOT_DRUM, &jim_engine_drumsynth, drum_state, sizeof drum_state, 0, 0);
+    if (jim_sim_store_open(store_dir)) { /* ADR 0009: an empty store each session, unless --store */
+        fprintf(stderr, "jimos-sim: can't open the store\n");
+        return 2;
+    }
     jim_os_start(screen_w, screen_h, safe, now_ms);
     char line[1024];
     while (fgets(line, sizeof line, in)) {

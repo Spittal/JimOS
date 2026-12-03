@@ -64,4 +64,19 @@ uint32_t jim_hal_cycles_hz(void);
  * starve the panel's video (E40, E63). Main loop only; returns when done. */
 void jim_hal_clear(void *p, uint32_t bytes);
 
+/* Storage (ADR 0009): whole files by path, '/'-separated ("samples/sample 01.wav"), checked by the core
+ * (core/os/src/store.c) before they get here. Main loop only; each call may take milliseconds. The simulator keeps
+ * files in a directory each session starts empty; the unit keeps them in SDRAM until its NAND storage is reviewed
+ * (SAFETY.md S3), so they are gone at restart. */
+/* The `index`-th entry of `dir` in name order: its name, its size; 0, or -1 past the end (or no such dir). */
+int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t name_max, uint32_t *bytes);
+/* Up to `max` bytes from `offset` of a file: bytes read, or -1 if there is no such file. */
+int32_t jim_hal_store_read(const char *path, uint32_t offset, void *buf, uint32_t max);
+/* A whole file, `head` then `body` (either may be empty), atomically: afterwards the old one or the new one, never
+ * half; its directories made. 0, or -1. (A WAV: its header, then the samples where they are.) */
+int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes, const void *body,
+                        uint32_t body_bytes);
+/* 0, or -1 if there was none. */
+int jim_hal_store_remove(const char *path);
+
 #endif

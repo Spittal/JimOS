@@ -36,6 +36,10 @@ foreach(spec IN LISTS JIM_TESTS)
     set_tests_properties(${name} PROPERTIES LABELS unit TIMEOUT 300)
 endforeach()
 
+# Tests with their own minimal HAL: no storage (ADR 0009).
+target_sources(test_graph PRIVATE support/hal_store_none.c)
+target_sources(test_os_tiles PRIVATE support/hal_store_none.c)
+
 # The device log's ring (E37): plain C from platform/op1, tested on both targets.
 if(JIM_TARGET STREQUAL "host")
     add_executable(test_log_ring test_log_ring.c ../platform/op1/src/log_ring.c support/test.c support/test_io_host.c)
@@ -47,6 +51,19 @@ endif()
 target_include_directories(test_log_ring PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME test_log_ring COMMAND test_log_ring)
 set_tests_properties(test_log_ring PROPERTIES LABELS unit TIMEOUT 300)
+
+# Storage (ADR 0009): the core's store and sample library over the unit's RAM store, on both targets.
+if(JIM_TARGET STREQUAL "host")
+    add_executable(test_store test_store.c ../platform/op1/src/store_ram.c support/test.c support/test_io_host.c)
+    target_compile_definitions(test_store PRIVATE JIM_TEST_HOST)
+else()
+    jim_add_sim_executable(test_store test_store.c ../platform/op1/src/store_ram.c support/test.c
+                           support/test_io_sim.c)
+endif()
+target_include_directories(test_store PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
+target_link_libraries(test_store PRIVATE jim_os jim_gfx)
+add_test(NAME test_store COMMAND test_store)
+set_tests_properties(test_store PROPERTIES LABELS unit TIMEOUT 300)
 
 # The OP-1's key map and encoder decoding (E38): plain C from platform/op1, tested on both targets.
 if(JIM_TARGET STREQUAL "host")
