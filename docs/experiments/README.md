@@ -5998,3 +5998,14 @@ caught it); a save now erases its area's header block first.
 
 On the unit: wired in os_main.c behind JIM_NAND_STORE (load at start, a step a main-loop pass), defined by no image:
 the first unit write waits for the owner.
+
+## E115: The first write on the unit's NAND, and TE-BOOT flashing after it (2026-12-03, platform lane; M6 stage 5)
+
+With the owner awake and approving. `jimos-os-nandfirst` from RAM over SOUND13 (proved in op1emu first: exactly 2
+erases and 1 program, no block changed in the end):
+- TE-BOOT's blocks 0-3, every page's data and spare: FNV-1a D669CB89 before.
+- Block 80: no marks (spare 0 of page 0 and 63 of pages 0-1 all 0xFF); erased: 0; page 0 programmed with a pattern
+  and BCH parity: 0; read back: **0 bytes differing, 0 bits corrected**; erased again: 0, and reads all 0xFF.
+- Blocks 0-3 after: D669CB89, unchanged.
+Then the owner held COM: TE-BOOT's menu; upload mode; SOUND13 copied (S5) and installed by TE-BOOT; it booted from the
+installed image (151,360 bytes of code in SDRAM, intact). **Goal B intact after JimOS wrote the NAND.**
