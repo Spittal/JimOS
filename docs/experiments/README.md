@@ -6054,3 +6054,8 @@ passes; from RAM the hang, NMI, crash and stall tests each came back into the in
 ("no clean restart: hung, or power"; NMIs counted then the same; "misaligned data access"; "the audio stopped for
 2 s"); the burst test's 20 burst-on lines all `amgctl 01F2 ppi 00080800`. `build/release/SOUND15.OP1` (sha256
 4239cb7b...4e139b), gate passed.
+
+**SOUND15 flashed** (2026-12-03): S5's copy (hash identical on the disk), TE-BOOT installed it, the unit booted it from
+the NAND: "store: nothing on the NAND yet" (the installer erased region A), PPI 00090800, the codec clocked. Then
+`jimos restore` of the backup taken before (the owner's preset, `local/backups/`): "saved to the NAND (snapshot 1)".
+The first firmware update with the user's store carried across it.
