@@ -1,7 +1,35 @@
 # M5, the Mix lane: the mixer and album
 
-**Status:** plan, 2026-12-02 (phase 1 of [m5-stock-parity.md](m5-stock-parity.md)). No code yet. It
-needs the contract additions under "Needs" before building.
+**Status:** plan 2026-12-02 (phase 1 of [m5-stock-parity.md](m5-stock-parity.md)); building against
+ABI 6 ([ADR 0009](../adr/0009-abi-6-the-m5-contract.md)).
+
+**The owner's answers (ADR 0009) override the plan below where they differ:**
+- **No master out.** Mixer mode's T4 is the master's modulators, so the mixer has no T4 page.
+- **The recorder makes one simple recording,** with no sides A and B: `recording.wav` in the simulator.
+- **Pan is constant power,** normalised to the centre: unity at the centre and +3 dB hard over, so the
+  defaults stay bit-exact.
+- **SDRAM is 64 MB.** The recorder's RAM buffer comes from the Platform lane's second slow arena
+  (~20 MB); the tape keeps its 31 MB.
+
+**Built:**
+- `engines/tape`'s `process_tracks` and `tracks` = 8 (test_tape: the tracks' sum equals `process`,
+  frame for frame);
+- `engines/mixer` (test_mixer, bench_mixer);
+- the recorder follows.
+
+**The host's hooks (the Platform lane's), as the mixer uses them:**
+- **Init and track count:** init the mixer with `config.tracks` = the multitrack's `tracks`, and
+  re-init it when the multitrack changes.
+- **Each chunk:** call the multitrack's `process_tracks` with the live sum as `in` and the track
+  buffers (`tracks` of them, chunk-long Q31). Then call the mixer's `process_tracks` with the same
+  live sum, those buffers, and `out` (in place on the live buffers is fine).
+- **With no mixer:** call the multitrack's `process` as today.
+- **Controls:** all 8 are endless. Turns arrive as `JIM_EVENT_TURN`, and the mixer keeps its own
+  values: read labels and help from `controls()`, which changes with the bank.
+- **Keys and drawing:**
+  - deliver T1 (`keys`) to the mixer when T1 is pressed while its page is shown: the next bank;
+  - draw with `draw`, and redraw while `animating` (the meters);
+  - `save`/`load` hold the levels, pans and bank (`state_version` 1).
 
 Scope:
 - **The mixer:** a module in a mixer slot. Each multitrack track's level and pan, the master's EQ and
@@ -131,10 +159,14 @@ Today (audio.c): channels → the tape, which hears them and writes **live + Σ 
 - **The tape's memos** (tape.md, "Not yet": "the mixer's parameters in the memos") cross slots. They
   wait for the contract's state save and load, then snapshot the mixer through it. Not in this lane's
   first build.
-- **CPU, an estimate:** gains computed once per block (level × pan → gain L and R per track). Then
-  2 multiply-accumulates per track and frame: about 8 × 6 cycles × 44,100 ≈ 2.1 M cycles/s, **about
-  5 ‰**. Unmeasured, an instruction-count guess. The bench (`bench_os_audio.c`, a mixer entry) gives
-  the real figure, and the unit's meters (ADR 0008) confirm it.
+- **CPU, measured in the simulator** (`bench_mixer`: eight tracks, 64-frame blocks; simulator
+  cycles, compiled C):
+  - **defaults, 84 cycles a frame, 9 ‰:** the exact sum;
+  - **levels and pans set, 151 cycles a frame, 16 ‰:** a 16x16 multiply a side, Q14 gains;
+  - **gains moving, 187 cycles a frame, 20 ‰:** the ramp.
+
+  Mixing frame by frame cost 60-96 ‰ (and 5 ‰ was the plan's guess), so it mixes track by track
+  over a 64-frame chunk. The unit's meters (ADR 0008) confirm it.
 
 ## Album's memory and storage
 
