@@ -81,12 +81,11 @@ colour, moving as notes are entered and as left and right step. time screens tes
   the sample in idle()); the browser needs the peaks from the core (a small API in store.c: a sample's peaks at a
   given width, read in the main loop and cached).
 
-## Questions for the owner
+## The owner's answers (2026-12-03)
 
-1. **The sequencer key turned on:** show its page (as now), or stay where you are and only light the key?
-2. **Octave keys:** what's missing on the unit: the octave not moving on some page, no sign of the octave on
-   screen, or keys of their own (which)?
-3. **The tape's record gain:** which control on the tape page (a free encoder, or shift + one), and should the
-   meter show the input before or after the gain?
-4. **Waveform previews:** the library and the sound browser, or also somewhere else (the sampler's own page already
-   draws its recording)?
+1. **The sequencer key turned on** goes to its page, as stock; its page shows when it is **off**.
+2. **Octave:** as stock, the octave as a number in the middle of the screen when the arrows change it.
+3. **The record meter** shows the level after the gain.
+4. **Waveform previews** in the modules that use samples (the samplers, the library).
+
+And in general: UI and UX decisions follow the stock firmware and its manual (roadmap.md, Decisions).

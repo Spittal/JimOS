@@ -129,6 +129,9 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 
 ## Working on the UI and the core
 
+- **UI and UX decisions follow the stock firmware and its manual** (the owner, 2026-12-03): what a page shows,
+  which key does what, how a list scrolls. Read the OP-1 guide v2.2 (`local/datasheets/`) first; the JimOS way
+  only where the owner chose it (docs/plans/ui-kit.md).
 - Build and check in the simulator first (ADR 0006): write or extend a
   session in `tests/ui/`, run `./jimos test`, look at the screenshots.
 - New goldens: `./jimos test --update-goldens NAME`, then look at every

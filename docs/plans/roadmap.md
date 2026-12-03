@@ -82,20 +82,25 @@ Global services are part of the core, not modules:
 |---|---|---|---|
 | M1 | One synth engine, measured | [m1-synth-engine.md](m1-synth-engine.md) | done except the polyBLEP default |
 | M2 | Boot and screen on the device | experiments E14–E35 | done: JimOS boots, draws the 320x160 window, serves USB, restarts into TE-BOOT |
-| M3 | Hardware baseline (power, battery, keys, sound) and the developer loop (log, crash report, run over USB, the simulator) | [m3-hardware-baseline.md](m3-hardware-baseline.md) | next |
-| DX | The simulator, the `jimos` CLI and MCP server, op1emu as the exact tier | [developer-experience.md](developer-experience.md) | step 1 done (E36): `jimos-sim`, `./jimos` |
-| UI | The UI kit: widgets, layout, binding, theme, guidelines | [ui-kit.md](ui-kit.md) | started: record, theme, first widgets |
-| M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | sketch |
-| M5 | Pretty much stock parity: sampler, presets, envelope and play mode, tempo and two sequencers, mixer, album, delay, reverb, LFO, storage | [m5-stock-parity.md](m5-stock-parity.md) | built 2026-12-03 (E110); NAND storage next |
-| M6+ | More engines, effects and sequencers; USB MIDI and audio | to be planned | |
+| M3 | Hardware baseline (power, battery, keys, sound) and the developer loop (log, crash report, run over USB, the simulator) | [m3-hardware-baseline.md](m3-hardware-baseline.md) | done (E36–E103): installed releases since AUDIO1; SOUND12 on the unit |
+| DX | The simulator, the `jimos` CLI and MCP server, op1emu as the exact tier | [developer-experience.md](developer-experience.md) | done for daily work: `jimos-sim` and its sessions, `jimos run/log/do/screenshot/crash`; the MCP server not yet |
+| UI | The UI kit: widgets, layout, binding, theme, guidelines | [ui-kit.md](ui-kit.md) | in use: lists, bars, help with icons (E104), empty states, columns |
+| M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | done: the module ABI (6, ADR 0009), the slot graph and stacks (ADR 0008), the guard; loading modules from disk is still to come |
+| M5 | Pretty much stock parity: sampler, presets, envelope and play mode, tempo and two sequencers, mixer, album, delay, reverb, LFO | [m5-stock-parity.md](m5-stock-parity.md) | built 2026-12-03 (E110, SOUND12); now the owner's polish: [m5-polish.md](m5-polish.md) |
+| M6 | Storage that survives a restart: the NAND, its experiment and safety review (SAFETY.md S3), then presets, samples, album and settings kept | to be planned | next after the polish |
+| M7 | Modules from disk: the `modules` folder in disk mode, hot reload for developers | [m4-modules.md](m4-modules.md) | to be planned |
+| M8+ | More engines, effects and sequencers; USB MIDI and audio | to be planned | |
 
-M3 comes before M4 because a module platform with no keys, no sound and no
-battery reading can't be tried on the device. M4's API work can start on the
-host while M3 runs, since modules are tested there first anyway.
+Storage (M6) comes next because without it every preset, sample and album
+recording is lost at restart. Modules from disk (M7) need it too.
 
 ## Decisions
 
 Taken by the owner, 2026-11-30:
+
+- **UI and UX decisions follow the stock firmware and its manual** (the owner,
+  2026-12-03): when in doubt, do what the OP-1 does (the guide v2.2 in
+  `local/datasheets/`), the JimOS way only where the owner has chosen it.
 
 - **License: MIT** (LICENSE).
 - **Modules:** a `modules` folder in disk mode for users, a folder in it per
