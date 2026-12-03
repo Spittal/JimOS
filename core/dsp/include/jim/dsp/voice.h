@@ -143,9 +143,25 @@ static inline uint32_t jim_voice_take(jim_voices *vs, unsigned i)
 
 /* Once a tick, before the voices' ticks: bend. */
 void jim_voices_tick(jim_voices *vs);
+/* Glide one tick, and a new increment if the pitch moved: jim_voice_tick's slow part. */
+void jim_voice_retune(jim_voices *vs, jim_voice *v);
+
 /* Once a tick for each active voice: its envelope, glide and pitch. Returns its level (0..Q31_MAX, half in
- * unison); sets `moved` if its increment changed. A voice whose release has ended is no longer active. */
-q31 jim_voice_tick(jim_voices *vs, unsigned i);
+ * unison); sets `moved` if its increment changed (the engine clears it). A voice whose release has ended is no
+ * longer active. Inline: a steady voice costs the envelope's tick and two compares. */
+static inline q31 jim_voice_tick(jim_voices *vs, unsigned i)
+{
+    jim_voice *v = &vs->voice[i];
+    const q31 level = jim_adsr_tick(&v->amp, &vs->shape);
+    if (v->target != v->pitch || ((v->pitch + v->offset + vs->bend) >> (JIM_VOICE_PITCH_SHIFT - 8)) != v->at) {
+        jim_voice_retune(vs, v);
+    }
+    if (v->amp.stage == JIM_ADSR_IDLE) {
+        v->active = 0;
+        return 0;
+    }
+    return v->unison ? level >> 1 : level;
+}
 
 /* Off the audio path, for the T2 page (core/os/src/voice_page.c): what a value means. Times in microseconds
  * (glide 0: off), sustain in 1/1000, detune in 1/10 cent, bend range in semitones, the mode as jim_voice_mode. */

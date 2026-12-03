@@ -3,8 +3,10 @@
 #include "jim/dsp/pitch.h"
 #include "tables.h"
 
+/* Off the audio path's steady state (JIM_COLD, which this layer can't include): set-up, settings changed, stop. On the
+ * unit such code runs from SDRAM through the instruction cache (E95), keeping L1 for the per-tick and per-note code. */
 #if defined(__GNUC__)
-#define VOICE_COLD __attribute__((cold)) /* off the audio path (JIM_COLD, which this layer can't include) */
+#define VOICE_COLD __attribute__((cold))
 #else
 #define VOICE_COLD
 #endif
@@ -20,7 +22,7 @@ const q15 jim_voice_initial[JIM_VOICE_SETTINGS] = {
 #define NOTE_PITCH(n) ((int32_t)(n) << JIM_VOICE_PITCH_SHIFT)
 #define SNAP (1 << (JIM_VOICE_PITCH_SHIFT - 8)) /* 1/256 semitone */
 
-int32_t jim_voice_interp(const int32_t *table, q15 v)
+VOICE_COLD int32_t jim_voice_interp(const int32_t *table, q15 v)
 {
     const uint32_t u = v < 0 ? 0u : (uint32_t)v;
     const uint32_t i = u >> 8, f = u & 255u;
@@ -104,7 +106,7 @@ static uint32_t news_mask(const jim_voices *vs)
     return mask;
 }
 
-void jim_voices_init(jim_voices *vs)
+VOICE_COLD void jim_voices_init(jim_voices *vs)
 {
     *vs = (jim_voices){ .last_pitch = -1 };
     for (unsigned i = 0; i < JIM_VOICES; i++) {
@@ -115,7 +117,7 @@ void jim_voices_init(jim_voices *vs)
     }
 }
 
-uint32_t jim_voices_stop(jim_voices *vs)
+VOICE_COLD uint32_t jim_voices_stop(jim_voices *vs)
 {
     for (unsigned i = 0; i < JIM_VOICES; i++) {
         gate_off(&vs->voice[i]);
@@ -124,7 +126,7 @@ uint32_t jim_voices_stop(jim_voices *vs)
     return news_mask(vs);
 }
 
-uint32_t jim_voices_set(jim_voices *vs, unsigned setting, q15 value)
+VOICE_COLD uint32_t jim_voices_set(jim_voices *vs, unsigned setting, q15 value)
 {
     const int32_t v = value < 0 ? 0 : value;
     if (setting >= JIM_VOICE_SETTINGS) {
@@ -288,10 +290,8 @@ void jim_voices_tick(jim_voices *vs)
     vs->bend = d > -16 && d < 16 ? vs->bend_target : vs->bend + (d >> 4);
 }
 
-q31 jim_voice_tick(jim_voices *vs, unsigned i)
+void jim_voice_retune(jim_voices *vs, jim_voice *v)
 {
-    jim_voice *v = &vs->voice[i];
-    q31 level = jim_adsr_tick(&v->amp, &vs->shape);
     const int32_t d = v->target - v->pitch;
     if (d) {
         const int32_t distance = d < 0 ? -d : d;
@@ -304,11 +304,6 @@ q31 jim_voice_tick(jim_voices *vs, unsigned i)
         }
     }
     update_increment(vs, v);
-    if (v->amp.stage == JIM_ADSR_IDLE) {
-        v->active = 0;
-        return 0;
-    }
-    return v->unison ? level >> 1 : level;
 }
 
 /* 2^x for x in Q16 (x < 2^20), Q16: a cubic for the fraction (within 0.02 %), for showing values only. */

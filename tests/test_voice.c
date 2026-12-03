@@ -16,7 +16,7 @@ static uint32_t reference_pitch_increment(int32_t p)
     return jim_note_to_increment((uint8_t)(p >> 8));
 }
 
-#define PITCH_HASH 0xef148e5du /* FNV-1a of every pitch's increment: the same on the host and the Blackfin */
+#define PITCH_HASH 0xbf871205u /* FNV-1a of every pitch's increment: the same on the host and the Blackfin */
 
 /* Every pitch: whole notes are the note table, the result never falls as the pitch rises, and the whole sweep
  * hashes the same everywhere (the host checks each value against the 64-bit definition: test_pitch_reference). */
@@ -47,14 +47,17 @@ static void test_pitch_exact(void)
 #ifdef JIM_TEST_HOST
 #include <math.h>
 
-/* The fraction table is round(2^(k/3072) * 2^15); with it the 64-bit product is the definition, and the result is
- * within 0.03 cents of equal temperament from A4 = 440 Hz (above the lowest notes, where the increment is small). */
+/* The fraction tables are round(2^(j/192) * 2^15) and round(2^(j/3072) * 2^15); with them the 64-bit product is the
+ * definition, and the result is within 0.1 cent of equal temperament from A4 = 440 Hz (above the lowest notes,
+ * where the increment is small). */
 static void test_pitch_reference(void)
 {
     double worst = 0.0;
     for (int32_t p = 0; p <= JIM_PITCH_MAX; p++) {
         const uint32_t inc = jim_note_to_increment((uint8_t)(p >> 8));
-        const uint64_t f = (uint64_t)llround(pow(2.0, (p & 255) / 3072.0) * 32768.0);
+        const uint64_t coarse = (uint64_t)llround(pow(2.0, ((p >> 4) & 15) / 192.0) * 32768.0);
+        const uint64_t fine = (uint64_t)llround(pow(2.0, (p & 15) / 3072.0) * 32768.0);
+        const uint64_t f = (coarse * fine + 16384u) >> 15;
         CHECK_EQ_I(jim_pitch_increment(p), (uint32_t)(((uint64_t)inc * f) >> 15));
         if (p >= 24 * 256) {
             const double want = 440.0 * pow(2.0, (p / 256.0 - 69.0) / 12.0) * 4294967296.0 / 44100.0;
@@ -62,7 +65,7 @@ static void test_pitch_reference(void)
             worst = cents > worst ? cents : worst;
         }
     }
-    CHECK(worst < 0.03);
+    CHECK(worst < 0.1);
 }
 #endif
 
