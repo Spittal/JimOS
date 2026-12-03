@@ -51,6 +51,17 @@ int jim_hal_battery_low(void)
     return 0;
 }
 
+/* M7: a settable accelerometer (test_motion) */
+static int16_t fake_motion[3];
+static int fake_motion_on;
+int jim_hal_motion(int16_t mg[3])
+{
+    for (unsigned axis = 0; axis < 3; axis++) {
+        mg[axis] = fake_motion[axis];
+    }
+    return fake_motion_on ? 0 : -1;
+}
+
 int jim_hal_battery_charging(void)
 {
     return -1;
@@ -592,6 +603,68 @@ static void test_modulation(void)
     jim_os_remove(JIM_UNIT_SYNTH, 1);
 }
 
+/* M7: the unit's motion reaches a module that asks for it (JIM_FLAG_MOTION), updated by the host in the main loop;
+ * a module that doesn't ask gets none. */
+static const jim_motion *seen_motion;
+static int motion_inits;
+static void motion_init(void *state, const jim_module_config *config)
+{
+    one_init(state, config);
+    seen_motion = config->motion;
+    motion_inits++;
+}
+static const jim_module tilt_mod = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MODULATOR, .id = "test.tilt", .name = "tilt",
+    .flags = JIM_FLAG_MOTION, .state_size = sizeof(one_state), .state_align = 4, .params = { { "a", 0 }, { "b", 0 } },
+    .init = motion_init, .handle_event = one_event, .process = dc, .modulate = offset_of,
+};
+static const jim_module still_mod = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MODULATOR, .id = "test.still", .name = "still",
+    .state_size = sizeof(one_state), .state_align = 4, .params = { { "a", 0 }, { "b", 0 } },
+    .init = motion_init, .handle_event = one_event, .process = dc, .modulate = offset_of,
+};
+
+static void test_motion(void)
+{
+    fresh();
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
+    motion_inits = 0;
+    seen_motion = 0;
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &still_mod), 0);
+    block();
+    CHECK_EQ_I(motion_inits, 1);
+    CHECK(seen_motion == 0); /* didn't ask */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0), 0);
+    block();
+    jim_audio_collect();
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &tilt_mod), 0);
+    block();
+    CHECK_EQ_I(motion_inits, 2);
+    CHECK(seen_motion != 0);
+    if (!seen_motion) {
+        return;
+    }
+    fake_motion_on = 0;
+    jim_audio_collect();
+    CHECK_EQ_I(seen_motion->readings, 0); /* none yet */
+    fake_motion_on = 1;
+    fake_motion[0] = 120, fake_motion[1] = -40, fake_motion[2] = 990;
+    jim_audio_collect();
+    CHECK_EQ_I(seen_motion->x_mg, 120);
+    CHECK_EQ_I(seen_motion->y_mg, -40);
+    CHECK_EQ_I(seen_motion->z_mg, 990);
+    CHECK_EQ_I(seen_motion->readings, 1);
+    jim_audio_collect();
+    CHECK_EQ_I(seen_motion->readings, 1); /* the same values: no new reading */
+    fake_motion[0] = -500;
+    jim_audio_collect();
+    CHECK_EQ_I(seen_motion->x_mg, -500);
+    CHECK_EQ_I(seen_motion->readings, 2);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0), 0);
+    block();
+    fake_motion_on = 0;
+}
+
 int main(void)
 {
     RUN(test_order);
@@ -605,5 +678,6 @@ int main(void)
     RUN(test_input_and_tails);
     RUN(test_mixer_recorder_clock);
     RUN(test_modulation);
+    RUN(test_motion);
     return test_summary();
 }

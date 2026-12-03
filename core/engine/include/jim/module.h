@@ -65,6 +65,7 @@ typedef enum jim_module_kind {
 #define JIM_FLAG_VOICE 0x1u /* a synth playing the shared voice (jim/dsp/voice.h): the host keeps its voice bank (T2) */
 #define JIM_FLAG_INPUT 0x2u /* a source hearing the platform's input: process() gets it, monitored or not (a sampler) */
 #define JIM_FLAG_TAIL 0x4u  /* runs on silence while its channel's source is off, so a tail isn't cut (a delay) */
+#define JIM_FLAG_MOTION 0x8u /* reads the unit's motion (config.motion; ABI 6 amendment, M7) */
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
  * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest. */
@@ -143,6 +144,15 @@ typedef struct jim_samples {
     int32_t (*read)(uint32_t index, void *into, uint32_t max_bytes); /* 16-bit mono 44.1 kHz: bytes read, or -1 */
 } jim_samples;
 
+/* ABI 6 amendment (M7, ADR 0009): the unit's motion, the accelerometer, read-only, updated by the host in the main
+ * loop (about 10 times a second on the OP-1). Milli-g on each axis: lying flat, z is about +1000. `readings` changes
+ * whenever a new value comes; 0: none yet. Given only to a module with JIM_FLAG_MOTION (null otherwise, and null on a
+ * platform without one). Read it anywhere, process() included: three values, a tear between them harmless. */
+typedef struct jim_motion {
+    int16_t x_mg, y_mg, z_mg;
+    uint16_t readings;
+} jim_motion;
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -160,6 +170,7 @@ typedef struct jim_module_config {
     uint32_t audio_scratch_bytes;
     uint8_t tracks;              /* a JIM_MODULE_MIXER's: the multitrack's mono tracks */
     const jim_samples *samples;  /* the sample library; null until storage exists */
+    const jim_motion *motion;    /* ABI 6 amendment (M7): the unit's motion, for a JIM_FLAG_MOTION module; else null */
 } jim_module_config;
 
 /* ABI 6: a factory preset in a module's descriptor (the Presets lane's browser). */

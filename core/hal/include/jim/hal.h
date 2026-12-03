@@ -45,6 +45,10 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text);
 /* The battery's charge in percent (0-100), or -1 when the platform has no estimate (the simulator). The device's is
  * an estimate (platform/op1/src/gauge.h, E67). Must not block. */
 int jim_hal_battery_percent(void);
+/* M7: the unit's motion, the accelerometer's last reading in milli-g (x, y, z): 0, or -1 when the platform has none
+ * (the simulator until a "tilt" command). Main loop only; asking keeps the readings coming (on the OP-1 every 100 ms
+ * while asked, E79, E92), so the core asks only while a module wants them (JIM_FLAG_MOTION). */
+int jim_hal_motion(int16_t mg[3]);
 /* 1 if the battery is charging now, 0 if not, -1 if the platform can't tell (E70). */
 int jim_hal_battery_charging(void);
 /* 1 if the battery is about to run out (M3.21, E83: on the OP-1 the gauge's VBAT alert, below 3.0 V, twice in a row

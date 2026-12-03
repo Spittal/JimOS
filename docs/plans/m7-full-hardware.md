@@ -29,7 +29,9 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
    tape, the modules folder), and the riskiest.
 2. **USB MIDI, then USB audio**: a composite device that keeps the developer interface. Low risk (no chip writes),
    large protocol work.
-3. **The accelerometer** as a modulator (stock's G-force): nearly free.
+3. **The accelerometer** for modules (done, 2026-12-03: `JIM_FLAG_MOTION` and `config.motion`, ADR 0009's M7
+   amendment; the simulator's `tilt`). The owner: expose it, don't build the module; the stock's G-force LFO can come
+   later.
 4. **Input gain** and the line jack's detection.
 5. **Idle in the main loop** for battery life, measured with the gauge.
 6. **The FM radio**: identify the chip first (emulator, reads), then the owner decides on its writes.

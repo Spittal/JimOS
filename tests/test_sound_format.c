@@ -50,6 +50,13 @@ int jim_hal_battery_low(void)
     return 0;
 }
 
+/* M7: no accelerometer here */
+int jim_hal_motion(int16_t mg[3])
+{
+    (void)mg;
+    return -1;
+}
+
 int jim_hal_battery_charging(void)
 {
     return -1;

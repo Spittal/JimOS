@@ -95,6 +95,7 @@ static volatile int monitor; /* the mic key: the input channel is heard (and so 
 static jim_arena fast_arena MAIN_LOOP_DATA, fast_more MAIN_LOOP_DATA, slow_arena MAIN_LOOP_DATA;
 /* ADR 0009: the sample library, for modules' main-loop code (jim/store.h) */
 static const jim_samples library = { jim_samples_count, jim_samples_name, jim_samples_read };
+static jim_motion motion; /* M7: the unit's motion, for JIM_FLAG_MOTION modules (follow_motion) */
 static void *idle_scratch; /* E101 */
 static uint32_t idle_scratch_bytes;
 static const jim_module *catalogue[CATALOGUE];
@@ -277,6 +278,7 @@ JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e,
         .audio_scratch = audio_scratch, .audio_scratch_bytes = audio_scratch_bytes,
         .tracks = e->kind == JIM_MODULE_MIXER ? track_count : 0u,
         .samples = &library,
+        .motion = e->flags & JIM_FLAG_MOTION ? &motion : 0,
     };
     return config;
 }
@@ -435,9 +437,32 @@ JIM_COLD static void collect(void) /* frees what removed modules held, once the 
     }
 }
 
+/* M7: the unit's motion, asked for only while a module wants it (asking keeps the platform reading). */
+JIM_COLD static void follow_motion(void)
+{
+    int wanted = 0;
+    for (unsigned u = 0; u < JIM_UNITS && !wanted; u++) {
+        for (unsigned p = 0; p < PLACES && !wanted; p++) {
+            wanted = view[u][p].module && (view[u][p].module->flags & JIM_FLAG_MOTION);
+        }
+    }
+    int16_t mg[3];
+    if (!wanted || jim_hal_motion(mg)) {
+        return;
+    }
+    if (!motion.readings || mg[0] != motion.x_mg || mg[1] != motion.y_mg || mg[2] != motion.z_mg) {
+        motion.x_mg = mg[0];
+        motion.y_mg = mg[1];
+        motion.z_mg = mg[2];
+        motion.readings = (uint16_t)(motion.readings + 1u);
+        motion.readings = motion.readings ? motion.readings : 1u; /* 0 means none yet */
+    }
+}
+
 JIM_COLD void jim_audio_collect(void)
 {
     collect();
+    follow_motion();
     /* ADR 0009: the clock follows its module's wishes (the division done here, never on the audio path) */
     jim_clock_follow(&clock_counter, view[JIM_UNIT_CLOCK][0].module ? &clock_wanted : 0);
     for (unsigned u = 0; u < JIM_UNITS; u++) { /* every pass, screen shown or not: a recorder writing to storage */

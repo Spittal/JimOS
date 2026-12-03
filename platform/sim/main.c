@@ -25,6 +25,7 @@
  *   expect audio active      the sound's peak over the last 100 ms is above -60 dBFS ("silent": below it)
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
+ *   tilt X Y Z                  the accelerometer reads X, Y, Z milli-g from now (M7); "tilt none": no accelerometer
  *   switch off|on            the power switch (E74)
  *   draw-cost US             each present claims to take US microseconds, as on a loaded unit (E89: frame pacing)
  *   instrument synth|drum NAME [SAMPLE]  Sampler hook: the channel's source at run time (jim_os_set_source), from
@@ -159,6 +160,17 @@ int jim_hal_battery_low(void)
 int jim_hal_battery_percent(void)
 {
     return battery_percent;
+}
+
+static int16_t tilt[3];
+static int tilted; /* no accelerometer here until a "tilt" command (M7) */
+
+int jim_hal_motion(int16_t mg[3])
+{
+    for (unsigned axis = 0; axis < 3; axis++) {
+        mg[axis] = tilt[axis];
+    }
+    return tilted ? 0 : -1;
 }
 
 /* The slot graph (ADR 0008): no cycle counter here (sessions stay deterministic; the CPU meters read 0), and memory
@@ -632,6 +644,12 @@ static void run_line(char *line)
         jim_os_power(!strcmp(a, "on"), now_ms);
     } else if (!strcmp(command, "draw-cost") && a) {
         draw_cost_us = (uint32_t)atoi(a);
+    } else if (!strcmp(command, "tilt") && a) {
+        tilted = strcmp(a, "none") != 0;
+        const char *y = strtok(NULL, " \t"), *z = y ? strtok(NULL, " \t") : NULL;
+        tilt[0] = (int16_t)atoi(a);
+        tilt[1] = (int16_t)(y ? atoi(y) : 0);
+        tilt[2] = (int16_t)(z ? atoi(z) : 0);
     } else if (!strcmp(command, "battery") && a) {
         char *state = strtok(NULL, " \t");
         if (state && strcmp(state, "charging") && strcmp(state, "low")) {

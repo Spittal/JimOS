@@ -34,6 +34,7 @@
 #include "jim/os.h"
 #include "jim/ui.h"
 #include "jim/platform/op1_display.h"
+#include "accel.h"
 #include "gauge.h"
 #include "log_ring.h"
 
@@ -272,6 +273,18 @@ int jim_hal_battery_low(void)
 int jim_hal_battery_charging(void)
 {
     return jim_gauge_charging(); /* the gauge's count rising (gauge.h, E70) */
+}
+
+int jim_hal_motion(int16_t mg[3])
+{
+    int32_t v[3];
+    if (!jim_accel_last(v, now_ms)) { /* asking keeps it reading every 100 ms (accel.h) */
+        return -1;
+    }
+    for (unsigned axis = 0; axis < 3; axis++) {
+        mg[axis] = (int16_t)(v[axis] > 32767 ? 32767 : v[axis] < -32768 ? -32768 : v[axis]);
+    }
+    return 0;
 }
 
 int jim_hal_battery_percent(void)

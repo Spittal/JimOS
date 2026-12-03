@@ -230,3 +230,19 @@ leave every ABI 6 module working unchanged:
   the live sound it lets through there; a multitrack that ignores them leaves the live sound as it was.
 The tape uses both: on its page it lets the live sound through at its record level, and its meter (the live sound
 after that level) is drawn under the lanes.
+
+### Amendment (2026-12-03): the unit's motion (M7)
+
+The owner: "expose accelerometer as something a module can use" (M7, the whole hardware). Additions that leave
+every ABI 6 module working unchanged:
+- **`JIM_FLAG_MOTION` (0x8):** a module asks for the unit's motion.
+- **`config.motion`** (`const jim_motion *`, the config's last field): the accelerometer's last reading, `x_mg`,
+  `y_mg` and `z_mg` in milli-g (lying flat, z about +1000), and `readings`, which changes with each new value (0:
+  none yet). The host updates it in the main loop, about 10 times a second on the OP-1.
+  - Given only to a module with the flag (null otherwise, and null on a platform without one).
+  - Readable anywhere, `process()` included.
+- **The host asks the platform (`jim_hal_motion`) only while a module with the flag is loaded.** Asking keeps the
+  OP-1 reading its accelerometer every 100 ms, and each read blocks the main loop briefly (E92).
+- **In the simulator**, `tilt X Y Z` sets what the accelerometer reads; `tilt none` removes it.
+
+JimOS ships no module that uses it yet; the stock firmware's G-force LFO is the obvious first.
