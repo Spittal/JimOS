@@ -1,7 +1,10 @@
 # M5 Sampler lane: the sampler and the drum sampler
 
-**Status:** plan, 2026-12-02 (Sampler lane, phase 1: no engine code). Input to the Platform lane's next contract
-version (m5-stock-parity.md, "Order" step 2). Behaviour from the OP-1 guide v2.2
+**Status:** steps 1 and 2 built on `lane/sampler`, 2026-12-02, against ABI 6 (ADR 0009, which took needs 1-6 below
+in its own form): `jim/dsp/sample.h` (the reader, regions, recording), `engines/sampler`, `engines/drumsampler`,
+their tests and `bench/bench_sampler.c`. Simulator only; the host's side (input delivery, choosing a source, the
+library) is the Platform lane's. The `library` input module (step 3) waits for storage. The owner's answers: 12 s and
+24 s, polyphony 8, samples in a library apart from sounds. Behaviour from the OP-1 guide v2.2
 (`local/datasheets/adi/op-1-manual-v2-2-479248.pdf`; page numbers are the PDF's), adapted to JimOS's controls
 (ui-kit.md). None of TE's code, art or sounds (ADR 0005).
 
@@ -174,6 +177,17 @@ targets), velocity (exists).
   waveform; edit start and end; help on both pages; goldens looked at.
 - **Benchmarks:** 1, 4 and 8 voices in the Blackfin simulator; a device check (input, log lines and screen) handed
   to the Platform lane with the experiment entry.
+
+## Built (2026-12-02)
+
+- **Benchmarks** (Blackfin simulator, 32-frame blocks; no SDRAM model): the reader 42 cycles a frame; each sampler
+  idle 1 per mille, recording 10, one voice 9, four 27-29, eight 52-55. On the unit add the SDRAM reads (E87: about
+  17 per mille a stream): a device check for the Platform lane.
+- **L1** (`.text`, bfin-sim -O3): sample.c 1.6 KB, sampler 2.1 KB, drum sampler 2.8 KB; drawing, menus and turns are
+  JIM_COLD.
+- **Differences from this plan:** the loop is a host choice (`choices`), the other controls endless; the drum
+  sampler's play modes are "to end", "gate" and "loop"; a new drum recording keeps each key's pitch, direction, mode
+  and level (open question 5, as proposed).
 
 ## Order
 

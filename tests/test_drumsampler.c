@@ -249,6 +249,10 @@ static void test_save_load_and_no_memory(void)
     CHECK_EQ_I(jim_drumsampler_part_of(state, 7).pitch, -4);
     CHECK_EQ_I(jim_drumsampler_part_of(state, 23).start, 23000);
     CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 9), -1);
+    CHECK_EQ_I(jim_engine_drumsampler.load(state, 0, 4800, 0), 0); /* a bare sample (the library's): cut in 24 */
+    CHECK_EQ_I(jim_drumsampler_length(state), 2400);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 1).start, 100);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 7).pitch, -4); /* the keys keep their settings */
     fresh_with(0);
     record(4000);
     CHECK_EQ_I(jim_drumsampler_length(state), 0);

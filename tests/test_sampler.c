@@ -338,6 +338,22 @@ static void test_save_and_load(void)
     CHECK(crossings(0, LONG / 4u) >= 109 && crossings(0, LONG / 4u) <= 111);
 }
 
+/* A sample on its own (the library's, the host's proposal: load with no state, `bytes` filled): played whole. */
+static void test_load_a_bare_sample(void)
+{
+    fresh();
+    int16_t *data = (int16_t *)bulk;
+    for (uint32_t n = 0; n < 10000u; n++) {
+        data[n] = (int16_t)((jim_sine_at(n * 42852281u) >> 17)); /* 440 Hz, quarter scale */
+    }
+    CHECK_EQ_I(jim_engine_sampler.load(state, 0, 20000, 0), 0);
+    CHECK_EQ_I(jim_sampler_length(state), 10000);
+    CHECK_EQ_I(jim_engine_sampler.bulk_used(state), 20000);
+    send(JIM_EVENT_NOTE_ON, 60, 127, 0, 0);
+    run(8000);
+    CHECK(crossings(0, 8000) >= 78 && crossings(0, 8000) <= 81);
+}
+
 /* STOP silences every voice at once. */
 static void test_stop(void)
 {
@@ -494,6 +510,7 @@ int main(void)
     RUN(test_threshold_and_gain);
     RUN(test_full);
     RUN(test_save_and_load);
+    RUN(test_load_a_bare_sample);
     RUN(test_stop);
     RUN(test_screen);
     RUN(test_golden_and_block_size_invariance);

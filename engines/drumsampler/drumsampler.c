@@ -370,6 +370,16 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t version)
 {
     drumsampler *s = state;
+    if (!in) { /* a sample on its own (the library's): `bytes` of it in bulk, cut in 24; a proposal to the host */
+        s->length = bytes / 2u > s->capacity ? s->capacity : bytes / 2u;
+        cut_evenly(s);
+        if (s->data) {
+            s->data[s->length] = s->length ? s->data[s->length - 1u] : 0;
+        }
+        s->peaks_valid = 0;
+        s->version++;
+        return 0;
+    }
     if (version != 1u || bytes != sizeof(saved)) {
         return -1;
     }
