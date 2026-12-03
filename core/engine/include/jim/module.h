@@ -13,7 +13,9 @@
  *   - The input may be null (the slot has none: a synth's usually). Input and output may be the same buffers (in
  *     place): read each frame before writing it.
  *
- * Kinds: a synth ignores its input; an effect transforms it; an input or a recorder reads it.
+ * Kinds: a synth ignores its input (unless it has JIM_FLAG_INPUT); an effect transforms it; an input or a recorder
+ * reads it; a note effect makes notes; a modulator makes an offset; a mixer mixes the multitrack's tracks; a clock
+ * keeps the tempo (ABI 6, ADR 0009).
  *
  * Versioning: a module built for a different JIM_MODULE_ABI_VERSION is refused at load time, never guessed at.
  */
@@ -34,8 +36,8 @@
 #define JIM_COLD
 #endif
 
-#define JIM_MODULE_ABI_VERSION 5u /* 1 was the engine ABI (jim/engine.h): render(), synths only; 2 had no idle(); 3 no
-                                  * listed[]; 4 no key_help */
+#define JIM_MODULE_ABI_VERSION 6u /* 1 was the engine ABI (jim/engine.h): render(), synths only; 2 had no idle(); 3 no
+                                  * listed[]; 4 no key_help; 5 none of ADR 0009 (M5) */
 #define JIM_SAMPLE_RATE 44100u
 /* The controls (the owner, 2026-12-01: shift layers and taps are part of the contract). Parameters 0-3 are the
  * encoders turned (blue, green, white, orange), 4-7 the same with shift held. Taps 0-3 are the encoders pressed,
@@ -51,8 +53,18 @@ typedef enum jim_module_kind {
     JIM_MODULE_SYNTH = 1,
     JIM_MODULE_EFFECT = 2,
     JIM_MODULE_INPUT = 3,
-    JIM_MODULE_TAPE = 4, /* the tape slot: records what is heard (its input), plays into the mix (tape.md) */
+    JIM_MODULE_TAPE = 4, /* the multitrack slot: records what is heard (its input), plays into the mix (tape.md) */
+    JIM_MODULE_NOTE = 5,      /* ABI 6: takes notes, gives notes (`notes`); no audio (a sequencer, an arpeggiator) */
+    JIM_MODULE_MODULATOR = 6, /* ABI 6: gives an offset the host routes to a parameter (`modulate`; an LFO) */
+    JIM_MODULE_MIXER = 7,     /* ABI 6: mixes the multitrack's tracks and the live sound (`process_tracks`) */
+    JIM_MODULE_RECORDER = 8,  /* ABI 6: records the master after its effects (one recording) */
+    JIM_MODULE_CLOCK = 9,     /* ABI 6: keeps the tempo (`clock_out`) and makes the click */
 } jim_module_kind;
+
+/* ABI 6 (ADR 0009): what a module can do beyond its kind (`flags`). */
+#define JIM_FLAG_VOICE 0x1u /* a synth playing the shared voice (jim/dsp/voice.h): the host keeps its voice bank (T2) */
+#define JIM_FLAG_INPUT 0x2u /* a source hearing the platform's input: process() gets it, monitored or not (a sampler) */
+#define JIM_FLAG_TAIL 0x4u  /* runs on silence while its channel's source is off, so a tail isn't cut (a delay) */
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
  * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest. */
@@ -84,7 +96,13 @@ typedef enum jim_event_type {
                          * (signed); the host keeps no value for it (a scrub: tape.md) */
     JIM_EVENT_KEY = 5, /* a key the module asked for: `param` the jim_module_key, `velocity` 1 down 0 up, `note` 1 if
                         * shift was held */
+    JIM_EVENT_VOICE = 7, /* ABI 6: the voice bank's setting `param` (0-7), `value` Q15 (JIM_FLAG_VOICE): all 8 after
+                          * init, each again when turned */
+    JIM_EVENT_BEND = 8,  /* ABI 6: pitch bend, `value` signed Q15: -1..+1 of the bend range */
+    JIM_EVENT_STOP = 9,  /* ABI 6: all notes off, now (a note effect off, swapped or removed) */
 } jim_event_type;
+/* ABI 6: NOTE_ON and NOTE_OFF carry shift in `param` bit 0 (endless stores a note with shift + a key). */
+#define JIM_NOTE_SHIFT 0x1u
 
 typedef struct jim_event {
     uint32_t frame;      /* position in the host's timeline, in frames */
@@ -101,6 +119,28 @@ typedef struct jim_param_info {
     q15 initial;
 } jim_param_info;
 
+/* ABI 6 (ADR 0009): the host's clock, read-only, updated between blocks (config.clock). 96 ticks a beat. A tick
+ * boundary inside a block is (1 - tick_fraction) x frames_per_tick away: multiplies only, no division. */
+#define JIM_PPQN 96u
+typedef struct jim_clock {
+    uint32_t tick;                /* ticks since the start, at the block's first frame */
+    uint32_t tick_fraction;       /* how far into that tick, 0..2^32-1 */
+    uint32_t frames_per_tick_q16; /* frames a tick, Q16.16 */
+    uint16_t bpm_x100;
+    uint8_t beats_per_bar;
+    uint8_t running;              /* the transport plays */
+} jim_clock;
+
+#define JIM_NOTES_MAX 16u /* events a note effect may give a chunk */
+
+/* ABI 6: the sample library (the owner: samples live apart from sounds, browsed from the mic key). Main-loop code only
+ * (idle, background, load): it reads storage and may take milliseconds. Never from process() or handle_event(). */
+typedef struct jim_samples {
+    uint32_t (*count)(void);
+    int (*name)(uint32_t index, char *out, uint32_t max);           /* 0, or -1 past the end */
+    int32_t (*read)(uint32_t index, void *into, uint32_t max_bytes); /* 16-bit mono 44.1 kHz: bytes read, or -1 */
+} jim_samples;
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -111,7 +151,33 @@ typedef struct jim_module_config {
      * E101). Work there in bursts and the picture shifts; copy in, work here, copy out. */
     void *idle_scratch;
     uint32_t idle_scratch_bytes;
+    /* ABI 6 (ADR 0009) */
+    const jim_clock *clock;      /* the tempo; null until there is a clock slot */
+    jim_clock *clock_out;        /* a JIM_MODULE_CLOCK's only: it sets bpm_x100, beats_per_bar, running */
+    void *audio_scratch;         /* fast memory valid only inside process(): shared, not kept; null if none */
+    uint32_t audio_scratch_bytes;
+    uint8_t tracks;              /* a JIM_MODULE_MIXER's: the multitrack's mono tracks */
+    const jim_samples *samples;  /* the sample library; null until storage exists */
 } jim_module_config;
+
+/* ABI 6: a factory preset in a module's descriptor (the Presets lane's browser). */
+typedef struct jim_module_preset {
+    const char *name;            /* at most JIM_NAME_MAX characters */
+    q15 values[8];               /* JIM_PARAM_COUNT */
+    const void *state;           /* for load(), or null: init's */
+    uint32_t state_bytes;
+} jim_module_preset;
+
+struct jim_key_help;
+
+/* ABI 6: the controls of the page a module shows now (`controls`), for the host's labels and help. */
+typedef struct jim_controls {
+    const jim_param_info *params; /* JIM_PARAM_COUNT */
+    const char *const *taps;      /* JIM_TAP_COUNT */
+    uint32_t endless;
+    const char *const *help;      /* JIM_HELP_LINES */
+    const jim_key_help *key_help;
+} jim_controls;
 
 struct jim_canvas; /* jim/gfx.h: only a module that draws includes it */
 
@@ -139,6 +205,16 @@ typedef struct jim_module {
     /* ABI 5 (E104): what its keys do (those in `keys`), in the order help shows them; ends at an entry with neither
      * text; null: none. */
     const jim_key_help *key_help;
+    /* ABI 6 (ADR 0009) */
+    uint32_t flags;                     /* JIM_FLAG_* */
+    uint8_t tracks;                     /* a multitrack's mono tracks (process_tracks) */
+    uint8_t preset_count;
+    uint16_t state_version;             /* what save() writes; load() is told the version it reads */
+    const jim_module_preset *presets;   /* factory presets */
+    /* A parameter that is a choice (a play mode, a shape): `choices[p]` its names, null-terminated, each at most
+     * JIM_NAME_MAX characters; null: continuous. The host steps one choice a detent, shows its name, and sends
+     * i * Q15_MAX / (n - 1) for the i-th of n. */
+    const char *const *choices[JIM_PARAM_COUNT];
 
     /* state points at state_size zeroed bytes, aligned to state_align. */
     void (*init)(void *state, const jim_module_config *config);
@@ -156,6 +232,29 @@ typedef struct jim_module {
      * is an interrupt), so state shared with process() is handed over the way a ring is: process() writes, idle()
      * reads behind it. Never called from the audio path; may take a while (it is main-loop time), not forever. */
     void (*idle)(void *state);
+
+    /* ABI 6 (ADR 0009), all optional. */
+    /* Presets: what the host's values don't hold (a kit, slice points), 0 for nothing; main loop, reads state as draw
+     * does; 0 while recording. load: 0, or -1 to refuse; only on a state outside the audio graph, after init. */
+    uint32_t (*save)(const void *state, void *out, uint32_t max);
+    int (*load)(void *state, const void *in, uint32_t bytes, uint16_t version);
+    /* How many bytes at bulk's start hold its sample (16-bit mono, 44.1 kHz, little-endian). The host keeps samples in
+     * a library apart from sounds (the owner): it saves a new recording there and fills bulk from it before load. */
+    uint32_t (*bulk_used)(const void *state);
+    /* JIM_MODULE_NOTE: once a chunk, before its channel's source: up to `max` (JIM_NOTES_MAX) events sorted by
+     * `frame`, each an offset into the chunk. Notes played reach it through handle_event. */
+    uint32_t (*notes)(void *state, uint32_t frames, jim_event *out, uint32_t max);
+    /* JIM_MODULE_MODULATOR: advance `frames`, return the offset (-Q15_MAX..Q15_MAX, depth applied). Its params 2 and
+     * 3 belong to the host: the target (slot, parameter), drawn and kept by it. */
+    q15 (*modulate)(void *state, uint32_t frames);
+    /* A multitrack writes `tracks` (count mono tracks; its process() sums them, for a host without a mixer); a mixer
+     * reads them and the live sum `in_*` and writes `out_*`. */
+    void (*process_tracks)(void *state, const q31 *in_left, const q31 *in_right, q31 *const *tracks, uint32_t count,
+                           q31 *out_left, q31 *out_right, uint32_t frames);
+    /* The controls of the page shown now (a sampler's sampling page); null: the descriptor's. Main loop. */
+    const jim_controls *(*controls)(const void *state);
+    /* Every main-loop pass, screen shown or not (a recorder writing to storage); short. */
+    void (*background)(void *state);
 } jim_module;
 
 #endif

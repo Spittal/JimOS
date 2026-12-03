@@ -175,6 +175,9 @@ JIM_COLD static const char *refusal(const jim_module *e)
             return "refused: a tap's name is empty or over 12 characters";
         }
     }
+    if (e->kind == JIM_MODULE_SYNTH && (e->keys & (0xFFu << JIM_MKEY_S1))) {
+        return "refused: the number keys are the shell's sound keys"; /* ADR 0009 */
+    }
     return 0;
 }
 
@@ -222,7 +225,8 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     }
     bulk_bytes = bulk && bulk_bytes > e->bulk_size ? e->bulk_size : bulk ? bulk_bytes : 0u;
     /* `bulk` comes zeroed from the platform: tens of MB, which on the unit only memory DMA may clear (E40, E63) */
-    const jim_module_config config = { JIM_OS_AUDIO_MAX, bulk, bulk_bytes, idle_scratch, idle_scratch_bytes };
+    const jim_module_config config = { .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk, .bulk_bytes = bulk_bytes,
+                                       .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes };
     e->init(s, &config);
     view[unit][0].module = e;
     view[unit][0].state = s;
@@ -333,8 +337,9 @@ JIM_COLD int jim_os_insert(jim_unit unit, unsigned place, const jim_module *e)
         jim_hal_log(JIM_LOG_ERROR, "module", why);
         return -1;
     }
-    const jim_module_config config = { JIM_OS_AUDIO_MAX, bulk, bulk ? e->bulk_size : 0u, idle_scratch,
-                                       idle_scratch_bytes };
+    const jim_module_config config = { .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk,
+                                       .bulk_bytes = bulk ? e->bulk_size : 0u, .idle_scratch = idle_scratch,
+                                       .idle_scratch_bytes = idle_scratch_bytes };
     e->init(state, &config);
     for (unsigned i = view_lengths[unit]; i >= place; i--) { /* make room in the view */
         view[unit][i + 1u] = view[unit][i];

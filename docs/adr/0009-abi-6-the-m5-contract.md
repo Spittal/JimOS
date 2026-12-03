@@ -1,8 +1,26 @@
 # ADR 0009: ABI 6, the M5 contract
 
-**Status:** proposed 2026-12-02 (Platform lane), from the six M5 lanes' plans
-(`docs/plans/m5-*.md` on each `lane/*` branch). Frozen once the owner has seen the
-open questions below; after the freeze, a change means ABI 7.
+**Status:** accepted 2026-12-02 with the owner's answers (below); frozen in
+module.h. From the six M5 lanes' plans (`docs/plans/m5-*.md` on each `lane/*`
+branch). A change after the freeze means ABI 7.
+
+## The owner's answers (2026-12-02)
+
+- The preset browser: a blue click after auditioning keeps the last preset, as
+  stock. Save new and delete, automatic names; renaming later.
+- **Samples live in a library, apart from sounds** (as the OP-XY does): a
+  recording is a file of its own, a sound names the sample it plays.
+- Polyphony 8. Sample lengths 12 s (synth) and 24 s (drum). Tempo 40-300 BPM,
+  the click to every output. Constant-power pan.
+- **Album is one simple recorder:** one recording, no sides.
+- An effect keeps its mix where its own page puts it (orange, as stock); the
+  effects list shows it where `listed` says (white), as the drive and the EQ.
+- **No master out:** T4 is the modulators in every mode, the master's too.
+- **The sample library is browsed from the mic key** (as the OP-XY does): a
+  `library` module in the input slot, beside mic and line in. It plays a chosen
+  sample into the input channel, so the sampler can sample it and the tape
+  record it; an orange click loads it straight into the sampler on screen.
+  The storage under it stays a core service (Sampler lane builds the module).
 
 ## Context
 
@@ -22,7 +40,7 @@ Platform lane, some by the lanes themselves in files they own (below).
 | `NOTE` | yes | takes notes, gives notes; no audio (a sequencer, an arpeggiator) | Time |
 | `MODULATOR` | yes | gives an offset a host routes to a parameter (an LFO) | Effects |
 | `MIXER` | yes | mixes the multitrack's tracks and the live sound | Mix |
-| `RECORDER` | yes | records the master after its effects (album) | Mix |
+| `RECORDER` | yes | records the master after its effects (one recording) | Mix |
 | `CLOCK` | yes | owns the tempo (BPM, the click); one at a time | Time |
 
 ### Flags (`uint32_t flags`)
@@ -36,9 +54,10 @@ Platform lane, some by the lanes themselves in files they own (below).
 
 ### Parameters
 
-- `jim_param_info.steps`: 0 continuous; N, a choice of N (a play mode, a
-  shape). The host turns one choice a detent and shows the module's word
-  (`jim_param_info.choices`, N short names).
+- `choices[p]` in the descriptor: a parameter that is a choice (a play mode,
+  a shape) names its choices, null-terminated; the host turns one choice a
+  detent and shows the name. (Not in `jim_param_info`, so a module's
+  `{ "cutoff", 1000 }` stays as short as it is.)
 
 ### Events
 
@@ -77,6 +96,10 @@ Platform lane, some by the lanes themselves in files they own (below).
   inside `process`, shared, not kept (Effects: the reverb's bursts, 612 B; at
   least 1 KB given).
 - `uint8_t tracks`: for a `MIXER`, how many tracks the multitrack declares.
+- `const jim_samples *samples`: the sample library, for main-loop code only
+  (`idle`, `background`, `load`): `count()`, `name(i)`, `read(i, into, max)`
+  (16-bit mono into the module's memory, bytes read or -1). The `library`
+  input module uses it; a sampler never needs it (the host fills its `bulk`).
 
 ### Optional entries
 
@@ -89,8 +112,11 @@ Platform lane, some by the lanes themselves in files they own (below).
   0, or -1 to refuse; called only on a state outside the audio graph, after
   `init`.
   `uint32_t (*bulk_used)(const void *state);` how many bytes at `bulk`'s start
-  are saved with the sound (16-bit mono 44.1 kHz little-endian: a sample);
-  on load the host fills `bulk` first, then calls `load`.
+  hold its sample (16-bit mono 44.1 kHz little-endian). **The sample library**
+  (the owner): on saving a sound, the host writes a new recording to the
+  library (`samples/sample 01.wav`) and the sound keeps only its name; on
+  loading, the host fills `bulk` from the library first, then calls `load`.
+  Modules never see files.
 - **Factory presets** (Presets): `const jim_module_preset *presets; uint8_t
   preset_count;` with `{ name (12 characters), values[8] q15, state, state_bytes }`.
 - **Note effects** (Time): `uint32_t (*notes)(void *state, uint32_t frames,
@@ -109,7 +135,7 @@ Platform lane, some by the lanes themselves in files they own (below).
 - **Pages** (Sampler): `const jim_controls *(*controls)(const void *state);`
   the controls of the page now shown (params, taps, endless, help,
   key_help), read by the host for labels and help; null: the descriptor's.
-- **Background work** (Mix: album to storage): `void (*background)(void
+- **Background work** (Mix: the recorder to storage): `void (*background)(void
   *state);` every main-loop pass, screen shown or not; short.
 
 ### Rules
@@ -141,11 +167,12 @@ Platform lane, some by the lanes themselves in files they own (below).
 | T1 | sound | sound | tracks | mixer (levels, pans; again: the next bank) |
 | T2 | voice (envelope, play mode) | - | - | the master's first EQ |
 | T3 | effects (shift: list) | effects | - | master effects (shift: list) |
-| T4 | modulators (shift: list) | modulators | - | master out (shift: the master's modulators) |
+| T4 | modulators (shift: list) | modulators | - | the master's modulators, the global pool (shift: list) |
 | 1-8 | sounds (shift: browser) | sounds | tape keys | - |
 
 The tempo key: the clock's page (pressed again: tap). The sequencer key: the
-channel's note effect on and off (shift: the list). COM: album.
+channel's note effect on and off (shift: the list). COM: the recorder (one
+recording of the master).
 
 ## Consequences
 

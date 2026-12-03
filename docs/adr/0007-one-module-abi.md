@@ -149,3 +149,8 @@ anything else.
 `listed` moves one encoder left in the same version (the owner, 2026-12-02: orange scrolls every list, since the hand
 rests there while playing): `[0]` blue, `[1]` green, `[2]` white. A control listed on orange before is on white now
 (the drive's and the EQ's mix, slot 2, unchanged). Version 5; a module built for 4 is refused, as always.
+
+## Amendment: ABI 6 (2026-12-02)
+
+ADR 0009 is ABI 6, the M5 contract, frozen: new kinds, flags, state save and load, factory presets, choices, the
+clock, audio scratch, tracks, the sample library, page controls, background work. Read it with this one.
