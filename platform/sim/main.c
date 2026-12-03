@@ -819,6 +819,7 @@ int main(int argc, char **argv)
     jim_os_catalogue_add(&jim_engine_arp);
     jim_os_catalogue_add(&jim_engine_library); /* shift + mic: an input source */
     jim_os_catalogue_add(&jim_engine_lfo);     /* T4: a modulator */
+    jim_os_catalogue_add(&jim_engine_tape);    /* shift + T1 on the tape's page: the multitracks */
     jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0); /* as the unit (ADR 0009) */
     /* The tape slot (tape.md): its big memory, as much as it asks for (40 MB: eight tracks, about a minute). */
     static uint64_t tape_state[2048];

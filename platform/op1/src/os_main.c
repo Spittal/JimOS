@@ -246,6 +246,7 @@ int main(void)
         jim_os_catalogue_add(&jim_engine_arp);
         jim_os_catalogue_add(&jim_engine_library);
         jim_os_catalogue_add(&jim_engine_lfo);
+        jim_os_catalogue_add(&jim_engine_tape); /* shift + T1 on the tape's page: the multitracks */
         /* ADR 0009: the synth's L1 joins the fast arena; the core places sources there at run time (the browser) */
         jim_os_memory_fast_more(synth_state, sizeof synth_state);
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);

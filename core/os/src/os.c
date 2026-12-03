@@ -73,6 +73,7 @@ static struct {
     uint8_t held_note[24];     /* ADR 0009: the key went to the channel's note effect, not its source */
     int over;                  /* ADR 0009: a page over the mode's (OVER_*): the voice, a sequencer, tempo, input, album */
     unsigned note_row;         /* the note effects list's highlighted row */
+    unsigned tape_row;         /* the multitracks list's highlighted row */
     uint8_t voice[2][JIM_PARAM_COUNT]; /* the synth's and the drum's voice banks (T2), 0..VALUE_MAX */
     const void *voice_sent[2];         /* the source state the bank was last sent to */
     int bend;                          /* shift + left or right held: -1, +1; 0 none */
@@ -111,9 +112,10 @@ enum { PAGE_SOURCE, PAGE_EFFECTS };
 enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
 /* ADR 0009: pages over a mode's: T2's voice bank; the sequencer key's note effect, and shift + it the list of them; the
  * tempo key's clock; the mic key's input module (the library); the COM key's recorder (album). A mode key leaves. */
-enum { OVER_NONE, OVER_VOICE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_MOD, OVER_MOD_LIST };
+enum { OVER_NONE, OVER_VOICE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_MOD, OVER_MOD_LIST,
+       OVER_TAPE_LIST };
 static const char *const over_names[] = { "", "voice", "sequencer", "sequencers", "tempo", "input", "album",
-                                          "modulator", "modulators" };
+                                          "modulator", "modulators", "multitracks" };
 
 static int clamp(int v, int lo, int hi)
 {
@@ -183,6 +185,7 @@ static unsigned mode_place(int mode)
 static const jim_module *mode_module(int mode)
 {
     if (mode == os.mode && (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || os.over == OVER_MOD_LIST ||
+                            os.over == OVER_TAPE_LIST ||
                             (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(mode))))) {
         return 0; /* the core's own pages (the sequencer off: an empty state) */
     }
@@ -622,6 +625,36 @@ static void draw_note_list(const jim_canvas *c)
     }
 }
 
+/* The multitracks the catalogue holds (shift + T1 on the tape's page). */
+static unsigned multitracks(const jim_module **list)
+{
+    return jim_audio_catalogue_of(JIM_MODULE_TAPE, list, 16u);
+}
+
+/* Shift + T1 on the tape's page (the owner, as shift + T1 chooses the engine in synth and drum): the multitracks;
+ * orange scrolls, an orange click puts it in the multitrack slot, a blue click goes back. */
+static void draw_tape_list(const jim_canvas *c)
+{
+    const jim_module *list[16];
+    const unsigned n = multitracks(list);
+    const jim_module *current = jim_os_slot_module(JIM_UNIT_TAPE, 0);
+    jim_ui_row rows[16];
+    for (unsigned i = 0; i < n; i++) {
+        rows[i] = (jim_ui_row){ list[i]->name, list[i] == current ? "in use" : "", { 0, 0, 0 } };
+    }
+    if (n) {
+        jim_ui_list(c, rows, (int)n, (int)os.tape_row);
+    } else {
+        jim_ui_empty(c, "no multitracks", 0, 0);
+    }
+    jim_ui_bar(c, mode_names[os.mode], "multitracks", os.battery, os.charging, 1, 0);
+    if (os.help) {
+        const jim_ui_hint hints[] = { enc_hint(JIM_ENCODER_1, 1, "back", 0), enc_hint(JIM_ENCODER_4, 0, "scroll list", 0),
+                                      enc_hint(JIM_ENCODER_4, 1, "use it", 0) };
+        over_help(c, "multitracks", hints, 3);
+    }
+}
+
 static void draw_effects_list(const jim_canvas *c, jim_unit unit)
 {
     jim_ui_row rows[JIM_CHAIN_MAX + 1u > 16u ? JIM_CHAIN_MAX + 1u : 16u];
@@ -786,6 +819,10 @@ void jim_os_draw(const jim_canvas *c)
     }
     if (os.over == OVER_MOD_LIST) {
         draw_mod_list(c);
+        return;
+    }
+    if (os.over == OVER_TAPE_LIST) {
+        draw_tape_list(c);
         return;
     }
     if (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(os.mode))) { /* the owner: the feature off, as stock */
@@ -1457,6 +1494,15 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (effects_turn(event)) { /* E100: the effects list's turns */
             return;
         }
+        if (os.over == OVER_TAPE_LIST) {
+            const jim_module *list[16];
+            const unsigned n = multitracks(list);
+            if (event->id == JIM_ENCODER_4) {
+                os.tape_row = (unsigned)clamp((int)os.tape_row + event->delta, 0, n ? (int)n - 1 : 0);
+            }
+            os.dirty = 1;
+            return;
+        }
         if (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || os.over == OVER_MOD_LIST) {
             over_turn(event);
             return;
@@ -1529,6 +1575,39 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             }
         }
         if (!(shown && (shown->keys & JIM_MKEY_BIT(module_key(key))))) {
+            os.dirty = 1;
+            return;
+        }
+    }
+    if (os.mode == MODE_MULTITRACK && !os.settings && !os.finder && !os.help &&
+        ((key == JIM_KEY_T1 && os.shift) || os.over == OVER_TAPE_LIST)) {
+        /* shift + T1 on the tape's page: the multitracks (the shell's, though the tape takes the T keys) */
+        if (down && key == JIM_KEY_T1 && os.shift) {
+            const jim_module *list[16];
+            const unsigned n = multitracks(list);
+            os.tape_row = 0;
+            for (unsigned i = 0; i < n; i++) {
+                os.tape_row = list[i] == jim_os_slot_module(JIM_UNIT_TAPE, 0) ? i : os.tape_row;
+            }
+            os.over = OVER_TAPE_LIST;
+            os.dirty = 1;
+            return;
+        }
+        if (os.over == OVER_TAPE_LIST && key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4) {
+            if (down && key == JIM_KEY_ENC4) {
+                const jim_module *list[16];
+                const unsigned n = multitracks(list);
+                if (os.tape_row < n && (list[os.tape_row] == jim_os_slot_module(JIM_UNIT_TAPE, 0) ||
+                                        jim_os_put(JIM_UNIT_TAPE, 0, list[os.tape_row]) == 0)) {
+                    os.over = OVER_NONE;
+                } else if (os.tape_row < n) {
+                    jim_str_copy(os.notice, sizeof os.notice, "can't use ");
+                    jim_str_append(os.notice, sizeof os.notice, list[os.tape_row]->name);
+                    os.notice_until = os.now_ms + 4000u;
+                }
+            } else if (down && key == JIM_KEY_ENC1) {
+                os.over = OVER_NONE;
+            }
             os.dirty = 1;
             return;
         }
