@@ -69,7 +69,8 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
 1. **Emulator, TE-BOOT's mount** (no unit): done for three areas (E118: the menu over all; a checkpoint written at
    each start). Still to read: the end of `0xffa05a22` (does a failed mount halt) and the format's bad-block
    handling.
-2. **Read the unit's area** with the read-only driver (`nand_read.c`, S3's read rules): the spare bytes of every page
+2. **Read the unit's area** (done, E119: the spare layout, the data's Hamming ECC, 268 retired blocks, the checkpoint
+   and block summaries; next, as needed: the object headers, to list the stock's files) with the read-only driver (`nand_read.c`, S3's read rules): the spare bytes of every page
    of blocks 132-4095 and some pages' data, to learn the real layout, ECC, sequence numbers, checkpoints, summaries
    and retired blocks. The data is the owner's (tapes, albums): kept in `local/`, never committed.
 3. **A reader** in JimOS: list and read the stock's files (samples from the stock's tape and album are a first use).

@@ -6082,3 +6082,35 @@ old checkpoint and may treat JimOS's blocks as free. The checkpoint's blocks mov
 writer finds them by their tags (sequence 0x21), never by place. A damaged area did not cost TE-BOOT its menu in the
 emulator; that the mount's error path halts (`0xffa05a22`) is still unread, and the real unit's layout still
 unknown (stage 2).
+
+## E119: The unit's stock storage area, read (2026-12-03, platform lane; M7 storage stage 2)
+
+`jimos-os-nandread` from RAM over the installed SOUND15, `tools/nand_dump.py` (request 13, read only, blocks
+132-4095 only; refused below 132, checked in op1emu, where the dump equalled the emulated NAND byte for byte). The
+spare bytes of all 253,696 pages in 97 s (2,610 pages/s), and six whole pages. Both in `local/nand/`: they hold the
+owner's data, never committed.
+
+**The spare layout, from the unit** (op1emu's assumption, now confirmed):
+
+| Bytes | What |
+|---|---|
+| 0-3 | 0xFF; byte 0 is the bad-block mark (00h on a retired block) |
+| 4-19 | YAFFS2 tags: sequence number, object id, chunk id, bytes in the chunk (little-endian u32 each) |
+| 20-31 | the tags' own ECC: a column parity byte (then 3 bytes 0xFF) and two 32-bit line parities |
+| 32-63 | the NFC's Hamming ECC of the data: for each 256 bytes, ECC0 then ECC1 (22 bits: P1-P1024 and P1'-P1024', HRM 20-10) as two little-endian 16-bit words, 8 chunks |
+
+The ECC rows: computed from the six pages' data with the HRM's parity definitions (bit n = byte * 8 + bit, LSB
+first; Pk over the bits with n & k set, Pk' the others), equal to the stored words on every chunk of every page.
+
+**The blocks (3,964):** 3,137 full, 6 partly written (the allocation heads), 553 erased, **268 retired** (byte 0 00h,
+their tags kept: retired after use, sequence numbers around 0x068C5E). Sequence numbers 416,848 to 454,587. The
+checkpoint (sequence 0x21) in blocks 766, 790, 791 and 798, written at the SOUND15 install (E118: TE-BOOT writes
+one at every start). Each block's page 63 is object 0x10, YAFFS2's block summary.
+
+**What it means:**
+- TE's YAFFS2 protects data with 1-bit Hamming per 256 bytes; the chip asks for 4 bits per 528 (datasheet, Error
+  Management, Table 21). The 268 retired blocks (6.8%; Opus saw 284 on another unit) are likely the result: a few
+  weak bits and the block is retired. A JimOS writer has to produce this same format so TE's code reads it, and the
+  spare has no room for JimOS's BCH: protection beyond Hamming would go inside the file's data.
+- A JimOS writer must keep: the tags and their ECC, the data Hamming, block summaries (page 63), sequence numbers
+  above the highest in use, checkpoint invalidation before the first write, and never touch a retired block.
