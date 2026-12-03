@@ -84,5 +84,19 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
    cut mid-write leaves a mountable filesystem, TE-BOOT's installer and format still work.
 5. **The owner's approval**, then the unit (done, E122-E123: the guarded driver; on the unit a file written under
    `/jimos`, kept by TE-BOOT through a COM-held start, read back and removed; nothing else touched but TE's
-   checkpoint). Next: the store moves there (region A stays as a fallback, or goes), and the slow parts: page
-   reads by the core (3 ms a page) and a 5 s mount at every start.
+   checkpoint). The store moved there (E126, SOUND16: it outlives firmware updates). The mount takes 0.3 s at
+   start, the fast way (E127), and a full mount only after TE-BOOT has written.
+
+### Big files (next: an ADR first)
+
+The store's RAM copy (6 MB) caps what it holds; an album side or a long sample should live only in the stock area.
+That changes the core's storage contract (`jim/hal.h`), so it needs an ADR first:
+- **A big write can't be synchronous:** 20 MB at about 4 ms a page is 40 s of main loop. It has to finish later,
+  the caller's buffer unchanged until then (the recorder's memory), with a way to ask whether it's done.
+- **A big read must come in pieces** (`offset`, `max`), each a few pages, so a sampler loading 5 MB never stalls
+  the audio (E116's stall net restarts after 2 s).
+- **Reads by the core run at about 0.7 MB/s** (E126: a 2 KB page in 3 ms; the cycle counter wasn't the cause).
+  The controller's page-read mode with DMA would be faster, but its DMA channel is the audio's (SPORT0), so a
+  faster core loop or a channel swap is a question of its own.
+
+The platform primitives exist (yaffs_write.c's step-wise create, yaffs_read.c's reads by offset).

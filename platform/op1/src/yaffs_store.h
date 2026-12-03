@@ -8,6 +8,11 @@
  * then removes the older ones, then sweeps JimOS's garbage once. A change to the store during a save abandons it
  * (the partial file removed); the next quiet moment starts again.
  *
+ * The mount is fast (E127): only blocks carrying JimOS's mark are scanned, and a snapshot is trusted only if what it
+ * recorded about TE's blocks (their newest sequence number) still holds; otherwise, or with no snapshot found, the
+ * mount scans everything, and the next save records the state again. JimOS's /jimos directory is moved into a marked
+ * block at the first save after a full mount.
+ *
  * At start, after the mount (steps): the newest /jimos/store whose header and checksums hold is loaded file by file
  * into the RAM store, each file read straight into the store's free memory and adopted there; a file already in the
  * RAM store (saved since start) is kept. No snapshot: what the store holds (region A's, loaded at start) is saved
@@ -34,7 +39,8 @@ int jim_op1_yaffs_store_state(void);
 int jim_op1_yaffs_store_saving(void);
 uint32_t jim_op1_yaffs_store_loaded(void);
 uint32_t jim_op1_yaffs_store_saves(void);
-/* The mount's numbers, for the log. */
+/* The mount's numbers, for the log; 1 if it scanned everything (0: only JimOS's blocks, E127). */
 const jim_yaffs *jim_op1_yaffs_store_fs(void);
+int jim_op1_yaffs_store_full(void);
 
 #endif

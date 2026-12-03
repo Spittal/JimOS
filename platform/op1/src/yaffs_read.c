@@ -309,7 +309,7 @@ JIM_COLD int jim_yaffs_begin(jim_yaffs *fs, jim_yaffs_page_fn read, void *ctx, v
 JIM_COLD static void sort_blocks(jim_yaffs *fs)
 {
     uint32_t *order = fs->order;
-    const uint32_t used = fs->blocks_used;
+    const uint32_t used = fs->order_count;
     for (uint32_t gap = used / 2u; gap; gap /= 2u) {
         for (uint32_t i = gap; i < used; i++) {
             const uint32_t s = order[2u * i], b = order[2u * i + 1u];
@@ -365,8 +365,8 @@ JIM_COLD int jim_yaffs_step(jim_yaffs *fs)
             return 1;
         }
         for (uint32_t n = 0; n < 16u && fs->next < JIM_YAFFS_BLOCKS; n++, fs->next++) {
-            uint8_t spare[SPARE];
-            if (fs->read(fs->ctx, fs->next, 0, PAGE, spare, SPARE)) {
+            uint8_t spare[8]; /* the mark bytes and the sequence: all this phase needs, and an eighth of a spare */
+            if (fs->read(fs->ctx, fs->next, 0, PAGE, spare, sizeof spare)) {
                 return fs->phase = -1;
             }
             const uint32_t sequence = le32(spare + 4);
@@ -382,9 +382,16 @@ JIM_COLD int jim_yaffs_step(jim_yaffs *fs)
                 }
                 fs->blocks_checkpoint++;
             } else {
+                const int jimos = spare[1] == 'J' && spare[2] == 'I' && spare[3] == 'M';
                 fs->max_sequence = sequence > fs->max_sequence ? sequence : fs->max_sequence;
-                fs->order[2u * fs->blocks_used] = sequence;
-                fs->order[2u * fs->blocks_used + 1u] = fs->next;
+                if (!jimos && sequence > fs->te_max_sequence) {
+                    fs->te_max_sequence = sequence;
+                }
+                if (jimos || !fs->jimos_only) {
+                    fs->order[2u * fs->order_count] = sequence;
+                    fs->order[2u * fs->order_count + 1u] = fs->next;
+                    fs->order_count++;
+                }
                 fs->blocks_used++;
             }
         }
@@ -396,7 +403,7 @@ JIM_COLD int jim_yaffs_step(jim_yaffs *fs)
         return 1;
     }
     if (fs->phase == 2) { /* a block a step */
-        if (fs->next < fs->blocks_used) {
+        if (fs->next < fs->order_count) {
             if (scan_block(fs, fs->order[2u * fs->next + 1u], fs->order[2u * fs->next])) {
                 return fs->phase = -1;
             }

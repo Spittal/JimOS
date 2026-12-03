@@ -158,9 +158,10 @@ static void test_store(void)
     CHECK_EQ_I(retires, 1);
     CHECK_EQ_I(snapshots(), 1);
 
-    /* a restart: region A empty now; the snapshot loads */
+    /* a restart: region A empty now; the snapshot loads, by the fast mount (only JimOS's blocks: E127) */
     start(0);
     run(0);
+    CHECK_EQ_I(jim_op1_yaffs_store_full(), 0);
     CHECK_EQ_I(jim_op1_yaffs_store_loaded(), 2);
     CHECK(has("sounds/synth/a.jsnd", "aaaa", 4));
     CHECK(has("samples/b.wav", wav, 3000));
@@ -179,6 +180,30 @@ static void test_store(void)
     CHECK(has("sounds/synth/c.jsnd", "cc", 2));
     CHECK(has("sounds/synth/a.jsnd", "aaaa", 4));
     CHECK(jim_hal_store_read("samples/b.wav", 0, store_memory + 50000, 1) < 0);
+
+    /* TE's code writes a block (a newer sequence, no mark): the next start scans everything, loses nothing, saves
+     * once to record it; the start after is fast again */
+    {
+        uint8_t *spare = nand[HELD - 1u][0] + PAGE;
+        const uint32_t seq = 0x7FFFFFF0u;
+        for (uint32_t i = 0; i < PAGE; i++) {
+            nand[HELD - 1u][0][i] = 0x5A;
+        }
+        spare[4] = (uint8_t)seq, spare[5] = (uint8_t)(seq >> 8), spare[6] = (uint8_t)(seq >> 16),
+        spare[7] = (uint8_t)(seq >> 24);
+        spare[8] = 0x00, spare[9] = 0x03, spare[10] = 0, spare[11] = 0; /* object 0x300 */
+        spare[12] = 1, spare[13] = 0, spare[14] = 0, spare[15] = 0;     /* its chunk 1 */
+    }
+    start(0);
+    run(0);
+    CHECK_EQ_I(jim_op1_yaffs_store_full(), 1);
+    CHECK(has("sounds/synth/c.jsnd", "cc", 2) && has("sounds/synth/a.jsnd", "aaaa", 4));
+    CHECK_EQ_I(jim_op1_yaffs_store_saves(), 1); /* the state recorded */
+    start(0);
+    run(0);
+    CHECK_EQ_I(jim_op1_yaffs_store_full(), 0);
+    CHECK(has("sounds/synth/c.jsnd", "cc", 2));
+    CHECK_EQ_I(jim_op1_yaffs_store_saves(), 0);
 
     /* a write while mounting: kept, and the merged store saved */
     start(0);

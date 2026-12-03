@@ -64,6 +64,11 @@ typedef struct {
     /* for a writer (yaffs_write.c): the newest sequence number and the highest object id anywhere (deleted ones and
      * stray chunks included), the free blocks (erased at page 0: one bit each from block 132), the checkpoint's */
     uint32_t max_sequence, max_object;
+    /* the fast mount (M7, E127): `jimos_only` set before stepping scans only blocks carrying JimOS's mark ("JIM" in
+     * spare bytes 1-3), so it knows only JimOS's files. `te_max_sequence`: the newest sequence among the blocks
+     * without the mark, in either mount: if it differs from what a save recorded, TE's code has written since. */
+    int jimos_only;
+    uint32_t te_max_sequence, order_count;
     uint8_t free_map[(JIM_YAFFS_BLOCKS - JIM_YAFFS_FIRST_BLOCK + 7u) / 8u];
     uint16_t checkpoint[32];
 } jim_yaffs;

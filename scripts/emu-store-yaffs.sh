@@ -7,9 +7,11 @@
 # built (its YAFFS2 written by TE's code), booted by the boot ROM with the NAND writable:
 #   1  `jimos restore` of a backup (a preset and a 300 KB sample) over USB/IP: the log must say it was saved to the
 #      stock area;
-#   2  a second boot: the files loaded from the stock area; `jimos backup` equals the backup restored;
+#   2  a second boot: the files loaded from the stock area by the fast mount (E127); `jimos backup` equals the backup
+#      restored;
 #   3  TE-BOOT's installer installs a package of the same image (a firmware update; it erases blocks 4-131);
-#   4  a third boot: the files still load from the stock area, and the backup still equals.
+#   4  a third boot: TE's installer having written, a full mount; the files still load from the stock area, and the
+#      backup still equals.
 # Results in local/emu-runs/storey-<timestamp>/.
 set -euo pipefail
 
@@ -60,6 +62,7 @@ echo "1: restored over USB, saved to the stock area ($(grep -c 'saved to the sto
 
 boot 2 "$J backup back2.jbk --target emu > backup2.txt 2>&1 || fail 'boot 2: backup'"
 grep -q "files loaded 2" log-2.txt || fail "boot 2: the files didn't load from the stock area"
+grep -q "mounted (fast)" log-2.txt || fail "boot 2: not the fast mount (E127)"
 cmp -s backup.jbk back2.jbk || fail "boot 2: the backup differs"
 echo "2: a new boot loaded both files from the stock area; the backup equals the one restored"
 
@@ -70,6 +73,7 @@ echo "3: TE-BOOT's installer installed a package (blocks 4-131 erased, region A 
 
 boot 4 "$J backup back4.jbk --target emu > backup4.txt 2>&1 || fail 'boot 4: backup'"
 grep -q "files loaded 2" log-4.txt || fail "4: the files didn't load after the install"
+grep -q "mounted (all)" log-4.txt || fail "4: TE's installer wrote, yet the fast mount was trusted (E127)"
 cmp -s backup.jbk back4.jbk || fail "4: the backup differs after the install"
 echo "4: after the firmware install the files still load from the stock area; the backup equals"
 rm -f nand.img

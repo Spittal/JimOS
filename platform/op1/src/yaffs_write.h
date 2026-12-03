@@ -62,6 +62,10 @@ uint32_t jim_yaffs_mkdir(jim_yaffs_writer *w, const char *dir, const char *name)
 int jim_yaffs_remove(jim_yaffs_writer *w, const char *path);
 int jim_yaffs_remove_id(jim_yaffs_writer *w, uint32_t id);
 
+/* An object's header written again as it is, into JimOS's current block (a directory's header moved into a block
+ * carrying JimOS's mark, so the fast mount finds it, E127): 0, or -1. */
+int jim_yaffs_touch(jim_yaffs_writer *w, uint32_t id);
+
 /* JimOS's garbage collection, a block a call (a main-loop step: 64 spares read, perhaps an erase): the next used block
  * after the last one looked at, if every written page in it is JimOS's (its mark) and nothing in it is live
  * (jim_yaffs_block_dead), is erased and becomes free. TE's blocks are never touched (and the driver refuses them).

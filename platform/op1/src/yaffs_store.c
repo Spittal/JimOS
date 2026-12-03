@@ -25,7 +25,10 @@ static struct {
     jim_yaffs fs;
     jim_yaffs_writer w;
     int (*retire)(void);
-    int state, job, retired;
+    jim_yaffs_page_fn page_read;
+    void *memory;
+    uint32_t memory_bytes;
+    int state, job, retired, full; /* full: the mount scans everything (else only JimOS's blocks: E127) */
     /* loading */
     uint32_t candidate, rejected[8], rejected_count, size, read, table_bytes, data_bytes;
     uint32_t data_sum, table_sum, loaded, adopted_at, expect_gen, begin_gen;
@@ -34,6 +37,9 @@ static struct {
     /* saving */
     uint32_t saved_gen, seen_gen, changed_at, gen, id, chunk, total, saves, sweep_left, failures;
     uint8_t header[HEADER];
+    jim_yaffs_flash flash;
+    int touched;
+    int resave; /* the snapshot loaded doesn't record this filesystem's state: save once, for a fast next start */
 } st IN_SDRAM;
 static uint8_t table[TABLE_MAX] IN_SDRAM;
 static uint8_t page[PAGE] IN_SDRAM;
@@ -90,6 +96,21 @@ JIM_COLD static uint32_t newest_store(void)
     return best;
 }
 
+/* A mount from the start: fast (only JimOS's blocks) or full. */
+JIM_COLD static int mount(int full)
+{
+    st.full = full;
+    st.state = JIM_YAFFS_STORE_MOUNTING;
+    st.rejected_count = 0;
+    if (jim_yaffs_begin(&st.fs, st.page_read, 0, st.memory, st.memory_bytes)) {
+        st.state = JIM_YAFFS_STORE_FAILED;
+        return -1;
+    }
+    st.fs.jimos_only = !full;
+    jim_yaffs_writer_init(&st.w, &st.fs, st.flash);
+    return 0;
+}
+
 JIM_COLD int jim_op1_yaffs_store_begin(jim_yaffs_page_fn read, jim_yaffs_flash flash, void *memory, uint32_t bytes,
                                        int (*retire)(void))
 {
@@ -101,18 +122,23 @@ JIM_COLD int jim_op1_yaffs_store_begin(jim_yaffs_page_fn read, jim_yaffs_flash f
     st.loaded = 0;
     st.saves = 0;
     st.saved_gen = st.seen_gen = st.begin_gen = jim_op1_store_generation();
-    if (jim_yaffs_begin(&st.fs, read, 0, memory, bytes)) {
-        st.state = JIM_YAFFS_STORE_FAILED;
-        return -1;
-    }
-    jim_yaffs_writer_init(&st.w, &st.fs, flash);
-    return 0;
+    st.resave = 0;
+    st.touched = 0;
+    st.page_read = read;
+    st.memory = memory;
+    st.memory_bytes = bytes;
+    st.flash = flash;
+    return mount(0);
 }
 
 /* The next snapshot to try, or none: ready (saving what the store holds if there was no snapshot to load). */
 JIM_COLD static void choose(void)
 {
     st.candidate = newest_store();
+    if (!st.candidate && !st.full) {
+        (void)mount(1); /* nothing JimOS's found the fast way (or /jimos isn't in a marked block yet): all of it */
+        return;
+    }
     if (!st.candidate) {
         st.state = JIM_YAFFS_STORE_READY;
         st.saved_gen = jim_op1_store_generation() - 1u; /* save what's there (region A's): the migration */
@@ -128,6 +154,8 @@ JIM_COLD static void reject(void)
     if (st.rejected_count < sizeof st.rejected / sizeof st.rejected[0]) {
         st.rejected[st.rejected_count++] = st.candidate;
         choose();
+    } else if (!st.full) {
+        (void)mount(1);
     } else {
         st.state = JIM_YAFFS_STORE_FAILED;
     }
@@ -154,6 +182,15 @@ JIM_COLD static void load_step(void)
             le32(st.header + 20) != fnv(0x811C9DC5u, st.header, 20)) {
             reject();
             return;
+        }
+        if (le32(st.header + 24) != st.fs.te_max_sequence) { /* TE's code wrote since that save */
+            if (!st.full) {
+                (void)mount(1); /* the fast mount can't be trusted: all of it */
+                return;
+            }
+            st.resave = 1; /* record this filesystem's state, for a fast next start */
+        } else if (!st.full && le32(st.header + 28) > st.fs.max_object) {
+            st.fs.max_object = le32(st.header + 28); /* TE's objects too: new ids above them all */
         }
         st.table_bytes = le32(st.header + 4);
         st.data_bytes = le32(st.header + 8);
@@ -207,7 +244,7 @@ JIM_COLD static void load_step(void)
         st.seen_gen = jim_op1_store_generation();
         /* as saved, unless the store holds more than the snapshot: a file kept, or any write since start not ours */
         st.merged |= st.seen_gen - st.begin_gen != st.loaded;
-        st.saved_gen = st.merged ? st.seen_gen - 1u : st.seen_gen;
+        st.saved_gen = st.merged || st.resave ? st.seen_gen - 1u : st.seen_gen;
         return;
     }
     st.adopted_at = best_at + (best_size ? best_size : 1u);
@@ -253,11 +290,20 @@ JIM_COLD static void save_step(void)
             put32(st.header + 12, fnv(0x811C9DC5u, tbl, table_bytes));
             put32(st.header + 16, fnv(0x811C9DC5u, memory, used));
             put32(st.header + 20, fnv(0x811C9DC5u, st.header, 20));
-            put32(st.header + 24, 0);
-            put32(st.header + 28, 0);
+            put32(st.header + 24, st.fs.te_max_sequence); /* E127: the next start's fast mount checks these */
+            put32(st.header + 28, st.fs.max_object);
             st.total = HEADER + table_bytes + used;
-            st.id = jim_yaffs_lookup(&st.fs, DIR) || jim_yaffs_mkdir(&st.w, "/", "jimos")
-                        ? jim_yaffs_open_new(&st.w, DIR, NAME, 1) : 0;
+            const uint32_t dir = jim_yaffs_lookup(&st.fs, DIR);
+            if (dir && !st.touched) { /* /jimos's header into a block carrying JimOS's mark (E127), once a start */
+                const jim_yaffs_object *o = jim_yaffs_object_of(&st.fs, dir);
+                uint8_t mark[4];
+                if (st.page_read(0, o->header >> 6, 0, PAGE, mark, sizeof mark) == 0 &&
+                    !(mark[1] == 'J' && mark[2] == 'I' && mark[3] == 'M')) {
+                    (void)jim_yaffs_touch(&st.w, dir);
+                }
+                st.touched = 1;
+            }
+            st.id = dir || jim_yaffs_mkdir(&st.w, "/", "jimos") ? jim_yaffs_open_new(&st.w, DIR, NAME, 1) : 0;
             st.chunk = 1;
             if (!st.id) {
                 st.saved_gen = st.gen; /* no room, or a flash error: not saved; tried again at the next change */
@@ -380,4 +426,9 @@ uint32_t jim_op1_yaffs_store_saves(void)
 const jim_yaffs *jim_op1_yaffs_store_fs(void)
 {
     return &st.fs;
+}
+
+int jim_op1_yaffs_store_full(void)
+{
+    return st.full;
 }

@@ -966,8 +966,14 @@ int main(void)
                 state = jim_op1_yaffs_store_state();
                 const jim_yaffs *fs = jim_op1_yaffs_store_fs();
                 char line[64], n[12];
-                if (state == JIM_YAFFS_STORE_LOADING || state == JIM_YAFFS_STORE_READY) {
-                    jim_str_copy(line, sizeof line, "stock area mounted: free blocks ");
+                static int mounted_logged;
+                if (state == JIM_YAFFS_STORE_READY && !mounted_logged) {
+                    mounted_logged = 1; /* once, when ready: a fast mount may turn into a full one while loading */
+                    jim_str_copy(line, sizeof line, jim_op1_yaffs_store_full() ? "stock area mounted (all), ready at ms "
+                                                                              : "stock area mounted (fast), ready at ms ");
+                    jim_decimal(n, (int32_t)now_ms);
+                    jim_str_append(line, sizeof line, n);
+                    jim_str_append(line, sizeof line, ", free blocks ");
                     jim_decimal(n, (int32_t)fs->blocks_free);
                     jim_str_append(line, sizeof line, n);
                     jim_hal_log(JIM_LOG_INFO, "store", line);

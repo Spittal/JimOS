@@ -369,3 +369,18 @@ JIM_COLD int jim_yaffs_collect(jim_yaffs_writer *w)
     fs->blocks_used--;
     return 1;
 }
+
+JIM_COLD int jim_yaffs_touch(jim_yaffs_writer *w, uint32_t id)
+{
+    const jim_yaffs_object *o = jim_yaffs_object_of(w->fs, id);
+    if (!o || id == JIM_YAFFS_ROOT) {
+        return -1;
+    }
+    const char *from = jim_yaffs_name(w->fs, o);
+    unsigned n = 0;
+    for (; from[n] && n < JIM_YAFFS_NAME_MAX; n++) {
+        w->name[n] = from[n];
+    }
+    w->name[n] = 0;
+    return put_header(w, id, o->type, o->parent, w->name, o->size, 0);
+}

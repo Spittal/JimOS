@@ -6380,3 +6380,33 @@ on. It booted from the NAND (no "ramrun" line).
 
 **The first firmware update the user's store came through by itself, with no backup and restore.** (The "mounted" line
 is logged twice, once loading and once ready: cosmetic.)
+
+## E127: The fast mount: only JimOS's blocks, trusted by TE's fingerprint (2026-12-03, platform lane; M7 storage)
+
+The store's mount took 4.7-5.1 s at every start (E126), nearly all of it on TE's 3,000-odd blocks, which the store
+never needs.
+- **Block classification reads 8 spare bytes, not 64:** the bad-block mark, JimOS's mark and the sequence number.
+- **The fast mount** (`jimos_only`) then scans only blocks carrying JimOS's mark.
+- **TE's fingerprint:** each snapshot records the newest sequence number among the unmarked blocks (`te_max_sequence`)
+  and the highest object id. At start the snapshot is trusted only if TE's newest sequence is unchanged. If TE-BOOT
+  wrote meanwhile (an install, its garbage collection, a block retired), it differs, and the store mounts in full.
+  New object ids stay above TE's, so they never collide.
+- **No snapshot found the fast way:** a full mount.
+- **After a full mount:** the store saves once, to record the fingerprint, and `/jimos`'s header is rewritten into a
+  marked block (`jim_yaffs_touch`). On the unit it was still in block 766 from E123.
+
+- **`test_yaffs_store`:**
+  - a restart after the migration mounts fast and loads everything;
+  - a block of TE's written since (unmarked, newer) forces a full mount, nothing lost, one save;
+  - the next start is fast again.
+- **The unit** (from RAM over SOUND16):
+  - first run: a full mount (`/jimos` unmarked, and SOUND16's snapshot records no fingerprint), ready at 5,126 ms,
+    then a save;
+  - second run: **the fast mount, ready at 331 ms**, `sub 01` loaded, nothing saved;
+  - the installed SOUND16 then loaded the new snapshot as before (the format is unchanged: SOUND16 ignores header
+    bytes 24-31).
+- **op1emu** (`scripts/emu-store-yaffs.sh`, now checking the mount's kind): boot 2 mounts fast; after TE-BOOT's
+  installer, boot 4 mounts in full (the fingerprint changed); the files load either way.
+
+The start-up log said "mounted (fast)" for boot 4: it was printed when loading began, before the snapshot's check
+turned the mount into a full one. It is now printed when the store is ready.
