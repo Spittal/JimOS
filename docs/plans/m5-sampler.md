@@ -3,7 +3,7 @@
 **Status:** steps 1 and 2 built on `lane/sampler`, 2026-12-02, against ABI 6 (ADR 0009, which took needs 1-6 below
 in its own form): `jim/dsp/sample.h` (the reader, regions, recording), `engines/sampler`, `engines/drumsampler`,
 their tests and `bench/bench_sampler.c`. Simulator only; the host's side (input delivery, choosing a source, the
-library) is the Platform lane's. The `library` input module (step 3) waits for storage. The owner's answers: 12 s and
+library) is the Platform lane's. Step 3, the `library` input module (`engines/library`), is built against `config->samples` (d7ff233). The owner's answers: 12 s and
 24 s, polyphony 8, samples in a library apart from sounds. Behaviour from the OP-1 guide v2.2
 (`local/datasheets/adi/op-1-manual-v2-2-479248.pdf`; page numbers are the PDF's), adapted to JimOS's controls
 (ui-kit.md). None of TE's code, art or sounds (ADR 0005).
