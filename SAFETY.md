@@ -173,15 +173,23 @@ TE-BOOT in op1emu.
   through its watchdog, so the owner can reach TE-BOOT with COM held while
   USB powers the unit. Nothing is stored.
 - **Developer commands** (the owner's decision, 2026-11-30).
-  `tools/jimos` may send a running JimOS image three kinds of command:
+  `tools/jimos` may send a running JimOS image four kinds of command:
   - an image to run from RAM;
   - a module to load into RAM;
-  - input events.
+  - input events;
+  - the store's files (M6, the owner's approval, 2026-12-03: "yup!" to a
+    backup and restore over USB whose writing back uses the store's blocks
+    80–131): `jimos backup` reads them (request 9); `jimos restore` sends
+    files back (requests 10–12, `platform/op1/src/store_usb.c`).
 
   Limits:
   - The receiver writes only SDRAM and L1, never NAND, OTP or an I²C
     register. Nothing it receives persists: the next power-on runs the
-    installed image, and COM still opens TE-BOOT.
+    installed image, and COM still opens TE-BOOT. The one exception is a
+    restored file. It goes into the store through the core's API
+    (`jim/store.h`, which checks its names), after a CRC-32 over all of it.
+    From there it reaches the NAND only as the store's own snapshots do:
+    S3's driver, blocks 80–131. Nothing received names a block or a page.
   - The loader arms an 8-second watchdog. An image that hangs restarts the
     unit into the installed image (tested, E45).
   - An image run from RAM is built with the same rules compiled in, and
