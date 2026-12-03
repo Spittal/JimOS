@@ -474,11 +474,10 @@ void jim_os_draw(const jim_canvas *c)
         return;
     }
     if (on_effects(os.mode) && !module) { /* E100: an empty chain */
-        /* E104 (the owner): an empty state: "no effect" in the middle, an orange click adds one, and above key 3,
-         * shift + 3 opens the effects list */
-        const jim_ui_hint empty[] = { enc_hint(JIM_ENCODER_4, 1, "add an effect", 0),
-                                      key_hint(JIM_UI_KEY_T3, 0, "effects list") };
-        jim_ui_empty(c, "no effect", empty, 2);
+        /* E104 (the owner): an empty state: "no effect" in the middle and, above key 3, shift + 3 for the effects
+         * list. An orange click still adds one; help says so. */
+        const jim_ui_hint empty[] = { key_hint(JIM_UI_KEY_T3, 0, "effects list") };
+        jim_ui_empty(c, "no effect", empty, 1);
         jim_ui_note("effects", "no effect", 0, 0, 0, 0);
         if (os.help) {
             static char title[JIM_UI_VALUE_MAX];

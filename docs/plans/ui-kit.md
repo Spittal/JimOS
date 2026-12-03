@@ -109,9 +109,9 @@ the bezel, and `screenshot ... bezel` shows what the user would miss.
   and white changes a setting. An orange turn icon at the top right of help
   and a bar down its right edge say it scrolls; help opens at its top.
 - **An empty page is an empty state** (`jim_ui_empty`; the owner, E104):
-  its title large in the middle, what to do centred below it ("add an
-  effect", an orange click), and a T key's hint above that key along the
-  bottom ("effects list", shift + 3), where help's row puts it.
+  its title large in the middle (any other hints centred below it), and a
+  T key's hint above that key along the bottom ("effects list", shift + 3),
+  where help's row puts it.
 - **A mode key opens the mode's main page** (E104), and the mode left
   forgets where it was (the effect T3 showed, the list's row), as the stock
   firmware does.
