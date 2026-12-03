@@ -105,3 +105,24 @@ YAFFS2's layout read (not guessed) from a unit's dump.
    byte (2048) of a bad block's first page, 00h. Features (the internal ECC, OTP mode) survive RESET until power-off
    (p. 49): never set (SAFETY.md S3). READ ID byte 4 bit 7 shows the internal ECC's state without asking.
 3. "Super super sure before doing anything that might compromise TE-BOOT's ability to flash things."
+
+## Stage 3, proposed: the store as snapshots of the RAM store
+
+The simplest design that can't lose data on a power cut. The unit already keeps its files in a RAM store
+(`store_ram.c`, behind `jim_hal_store_*`); M6 keeps that as the working copy and saves **snapshots** of it to the
+NAND:
+- the region (52 blocks, 6.5 MiB) is two areas of 26 blocks (3.25 MiB) each; a snapshot goes to the area not holding
+  the newest one: erase, then the file table and the files, page by page in the main loop's spare time, each 512
+  bytes with its BCH parity, then **last** a header page (magic, sequence number, sizes, CRC). A snapshot without its
+  header is ignored, so a power cut mid-save leaves the previous one;
+- at start, the newest valid snapshot (highest sequence, header and CRC good) loads into the RAM store;
+- a save starts a few seconds after the last change (a preset saved, a sample recorded); a change during a save
+  abandons it (no header) and starts again;
+- wear: each save cycles one area's blocks once; SLC endures far more saves than the store will see.
+
+The cost: the store holds at most 3.25 MiB (presets and samples fit; album's recording would mostly not: it would
+need its own area or B later). **Question for the owner:** this (simple, a 3.25 MiB store), or a log-structured
+store using the whole 6.5 MiB (more work, the same safety)?
+
+Then stage 5, with the owner awake: the first write on the unit (one erase and program of block 80, read back), then
+TE-BOOT's menu checked with COM and a package reinstalled, to show goal B intact; then the store on the unit.
