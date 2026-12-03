@@ -48,6 +48,9 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
   reset" deletes `/yaffs2/user`; "Format drive" erases blocks 132-4095.
 - The stock firmware keeps user data in `/yaffs2/user/` (`op1.db`, `tape.db`, tape audio, album sides, synth and
   drum presets) and factory content in `/yaffs2/content/` (reinstalled by `op1_246.op1`). No keys or serials there.
+- **TE-BOOT writes a YAFFS2 checkpoint at every start with COM held** (E118, op1emu): 32 pages in the first free
+  block, tagged sequence 0x21. Its menu came up over an erased, a valid and a damaged area alike. So a JimOS writer
+  must invalidate the checkpoint before writing, and find it by its tags.
 - The on-NAND format (spare layout, tags, ECC, checkpoints, block summaries) is **not known from a unit**: op1emu
   assumes 28-byte tags at spare offset 4, which the stock firmware accepts in the emulator. TE-BOOT's strings show a
   recent YAFFS2 (checkpoints, block summaries, inband tags) and TE's own flash layer (`te_yflash2.c`).
@@ -63,9 +66,9 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
 
 ### Stages
 
-1. **Emulator, TE-BOOT's mount** (no unit): TE-BOOT with COM held, on the Samsung path, over an erased area, a
-   damaged one and the provisioned one: does it halt, write, retire blocks? Read the end of `0xffa05a22` and the
-   format's bad-block handling. This tells how dangerous a mistake is.
+1. **Emulator, TE-BOOT's mount** (no unit): done for three areas (E118: the menu over all; a checkpoint written at
+   each start). Still to read: the end of `0xffa05a22` (does a failed mount halt) and the format's bad-block
+   handling.
 2. **Read the unit's area** with the read-only driver (`nand_read.c`, S3's read rules): the spare bytes of every page
    of blocks 132-4095 and some pages' data, to learn the real layout, ECC, sequence numbers, checkpoints, summaries
    and retired blocks. The data is the owner's (tapes, albums): kept in `local/`, never committed.

@@ -6059,3 +6059,26 @@ passes; from RAM the hang, NMI, crash and stall tests each came back into the in
 the NAND: "store: nothing on the NAND yet" (the installer erased region A), PPI 00090800, the codec clocked. Then
 `jimos restore` of the backup taken before (the owner's preset, `local/backups/`): "saved to the NAND (snapshot 1)".
 The first firmware update with the user's store carried across it.
+
+## E118: TE-BOOT's start over the stock storage area, in op1emu (2026-12-03, platform lane; M7 storage stage 1)
+
+TE-BOOT mounts the YAFFS2 at every start with COM held (`0xf578` -> `0x1d2e`: mount, open `/yaffs2/samsung.dat`,
+unmount; read in `local/firmware-analysis/disasm_boot_sdram.txt`). What it does there, in op1emu on the Samsung
+panel's path (`OP1EMU_PANEL= OP1EMU_CODEC_READ=97`, `--te-boot`), over three NANDs: erased; a provisioned YAFFS2
+(E6's layout, two files); the same with blocks 132-171 overwritten with random data and spare. Each run then
+repeated with `--nand-rw` on a copy, compared page by page with the original (runs in
+`local/emu-runs/yaffsmount-111556/`).
+
+- **The menu came up over all three**, the damaged area included. No assert, nothing in the emulator's log.
+- **TE-BOOT writes at every start: 32 pages** (`80h`, four `85h`, `10h`, `70h` each) into the first free block:
+  block 133 over the provisioned area, block 172 over the damaged one, also over the erased NAND. Their spare tags
+  carry sequence 0x21, YAFFS2's checkpoint data: **TE-BOOT's YAFFS2 writes a checkpoint at each unmount.**
+- Over the damaged area it left blocks 132-171 as they were: not erased, not marked bad. Nothing changed outside
+  those 32 pages in any run; blocks 0-131 untouched.
+
+**What it means for a JimOS writer (M7, docs/plans/m7-full-hardware.md):** checkpoints are on, so before its first
+write JimOS must invalidate the checkpoint (erase its blocks, as YAFFS2 itself does), or TE's next mount trusts the
+old checkpoint and may treat JimOS's blocks as free. The checkpoint's blocks move (the first free block), so the
+writer finds them by their tags (sequence 0x21), never by place. A damaged area did not cost TE-BOOT its menu in the
+emulator; that the mount's error path halts (`0xffa05a22`) is still unread, and the real unit's layout still
+unknown (stage 2).
