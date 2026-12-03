@@ -112,8 +112,9 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    ADR 0007: kind `JIM_MODULE_SYNTH`, help lines, `process`) and its sources.
 2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp`; add it to the root.
 3. A test in `tests/` (golden hash plus block-size invariance), and a benchmark entry.
-4. Help is built from your declared parameters and taps; `help` lines are notes on anything else, never
-   "blue: cutoff" (docs/plans/ui-kit.md). Name every control well: those names are the help.
+4. Help is built from your declared parameters, taps and `key_help` (what each key you take does, ABI 5); `help`
+   lines are notes on anything else, never "blue: cutoff" or "T3: ..." (docs/plans/ui-kit.md). Name every control
+   well: those names are the help.
 5. Heavy work goes in L1, not in big memory (`bulk`: SDRAM on the unit): L1 is about ten times faster. The panel's
    video has priority on SDRAM (E103), so a burst there can no longer shift the picture, but it does wait behind the
    video and audio DMA. Heavy main-loop work (an FFT) goes in `config->idle_scratch` inside `idle()`: copy in, work

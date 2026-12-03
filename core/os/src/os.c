@@ -51,6 +51,8 @@ static struct {
     unsigned row[JIM_UNITS];        /* the effects list's highlighted row: 1..length, length + 1 "add new effect" */
     unsigned browse;                /* the highlighted row of the effects to add */
     int help;   /* the help key is held */
+    int help_scroll; /* E104: the first line of help shown (blue scrolls a help that doesn't fit) */
+    int animated;    /* E104: the last frame drew icons, which move: keep drawing frames */
     int shift;  /* the shift key is held */
     int finder; /* the safe-area finder is open (E42; from settings, an orange click on its row) */
     int settings;        /* the settings page is open (shift + help; the owner, 2026-12-01) */
@@ -198,23 +200,77 @@ static int layer(const jim_module *module)
 /* A module's help (the conventions, docs/plans/ui-kit.md): from what it declares, the encoders left to right, each
  * one's turn (its shift parameter on the same line) then its click (its shift tap alongside); then its `help` lines,
  * which are notes on what isn't an encoder. At most `max` lines. */
+static jim_ui_hint enc_hint(jim_encoder e, int press, const char *text, const char *shifted)
+{
+    return (jim_ui_hint){ 0, (int8_t)e, (uint8_t)press, JIM_UI_KEY_NONE, text, shifted };
+}
+
+static jim_ui_hint key_hint(jim_ui_key key, const char *text, const char *shifted)
+{
+    return (jim_ui_hint){ 0, -1, 0, (uint8_t)key, text, shifted };
+}
+
+static jim_ui_hint note_hint(const char *text)
+{
+    return (jim_ui_hint){ 0, -1, 0, JIM_UI_KEY_NONE, text, 0 };
+}
+
+/* E104: a module's key, as help draws it: the T keys' numbers, the number keys' marks (in, out, loop, the tape
+ * tricks), the mode key as the mode's own. */
+static jim_ui_key ui_key(unsigned mkey)
+{
+    static const uint8_t keys[JIM_MKEY_COUNT] = {
+        [JIM_MKEY_REC] = JIM_UI_KEY_REC, [JIM_MKEY_PLAY] = JIM_UI_KEY_PLAY, [JIM_MKEY_STOP] = JIM_UI_KEY_STOP,
+        [JIM_MKEY_LEFT] = JIM_UI_KEY_LEFT, [JIM_MKEY_RIGHT] = JIM_UI_KEY_RIGHT,
+        [JIM_MKEY_T1] = JIM_UI_KEY_T1, [JIM_MKEY_T2] = JIM_UI_KEY_T2, [JIM_MKEY_T3] = JIM_UI_KEY_T3,
+        [JIM_MKEY_T4] = JIM_UI_KEY_T4,
+        [JIM_MKEY_LIFT] = JIM_UI_KEY_LIFT, [JIM_MKEY_DROP] = JIM_UI_KEY_DROP, [JIM_MKEY_SPLIT] = JIM_UI_KEY_SPLIT,
+        [JIM_MKEY_S1] = JIM_UI_KEY_IN, [JIM_MKEY_S2] = JIM_UI_KEY_OUT, [JIM_MKEY_S3] = JIM_UI_KEY_LOOP,
+        [JIM_MKEY_S4] = JIM_UI_KEY_TRICK_TAPE, [JIM_MKEY_S5] = JIM_UI_KEY_TRICK_REVERSE,
+        [JIM_MKEY_S6] = JIM_UI_KEY_TRICK_DOTS, [JIM_MKEY_S7] = JIM_UI_KEY_M1, [JIM_MKEY_S8] = JIM_UI_KEY_M2,
+        [JIM_MKEY_MIC] = JIM_UI_KEY_MIC, [JIM_MKEY_SEQ] = JIM_UI_KEY_SEQ,
+    };
+    if (mkey == JIM_MKEY_MODE) {
+        return (jim_ui_key)(JIM_UI_KEY_SYNTH + os.mode);
+    }
+    return mkey < JIM_MKEY_COUNT ? (jim_ui_key)keys[mkey] : JIM_UI_KEY_NONE;
+}
+
+/* A module's help (the conventions, docs/plans/ui-kit.md): from what it declares, the encoders left to right, each
+ * one's turn (its shift parameter on the same line) then its click (its shift tap alongside); then its keys (ABI 5),
+ * then its `help` lines, notes on anything else. At most `max` lines. */
 static int module_hints(const jim_module *m, jim_ui_hint *h, int max)
 {
     int n = 0;
     for (unsigned e = 0; m && e < JIM_ENCODERS && n < max; e++) {
         const char *turn = m->params[e].name, *shift_turn = m->params[JIM_PARAM_SHIFT + e].name;
         if ((turn || shift_turn) && n < max) {
-            h[n++] = (jim_ui_hint){ 0, (int8_t)e, 0, turn, shift_turn };
+            h[n++] = enc_hint((jim_encoder)e, 0, turn, shift_turn);
         }
         const char *tap = m->taps[e], *shift_tap = m->taps[JIM_PARAM_SHIFT + e];
         if ((tap || shift_tap) && n < max) {
-            h[n++] = (jim_ui_hint){ 0, (int8_t)e, 1, tap, shift_tap };
+            h[n++] = enc_hint((jim_encoder)e, 1, tap, shift_tap);
         }
+    }
+    for (const jim_key_help *k = m ? m->key_help : 0; k && (k->text || k->shifted) && n < max; k++) {
+        h[n++] = key_hint(ui_key(k->key), k->text, k->shifted);
     }
     for (unsigned i = 0; m && i < JIM_HELP_LINES && n < max; i++) {
         if (m->help[i]) {
-            h[n++] = (jim_ui_hint){ 0, -1, 0, m->help[i], 0 };
+            h[n++] = note_hint(m->help[i]);
         }
+    }
+    return n;
+}
+
+/* The shell's own T keys in a mode with effects (ADR 0008, E100): 1 the sound, 3 the effects, shift + 3 the list. */
+static int shell_t_hints(jim_ui_hint *h, int n, int max)
+{
+    if (os.mode != MODE_MASTER && n < max) {
+        h[n++] = key_hint(JIM_UI_KEY_T1, "sound", 0);
+    }
+    if (n < max) {
+        h[n++] = key_hint(JIM_UI_KEY_T3, "effects", "list");
     }
     return n;
 }
@@ -268,10 +324,10 @@ static void draw_effects_list(const jim_canvas *c, jim_unit unit)
         jim_str_copy(title, sizeof title, "delete ");
         jim_str_append(title, sizeof title, m ? m->name : "");
         jim_str_append(title, sizeof title, "?");
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 1, "keep it", 0 };
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "delete it", 0 };
-        hints[n++] = (jim_ui_hint){ 0, -1, 0, "any other key: keep it", 0 };
-        jim_ui_hints(c, title, hints, n);
+        hints[n++] = enc_hint(JIM_ENCODER_1, 1, "keep it", 0);
+        hints[n++] = enc_hint(JIM_ENCODER_4, 1, "delete it", 0);
+        hints[n++] = note_hint("any other key: keep it");
+        jim_ui_hints(c, title, hints, n, 0);
         jim_ui_note("confirm", title, 0, 0, 0, 0);
         return;
     }
@@ -286,29 +342,29 @@ static void draw_effects_list(const jim_canvas *c, jim_unit unit)
             jim_str_append(title, sizeof title, " / ");
             jim_str_append(title, sizeof title, list[os.browse]->name);
         }
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 0, "scroll list", 0 };
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 1, "back to the effects", 0 };
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "add it", 0 };
+        hints[n++] = enc_hint(JIM_ENCODER_1, 0, "scroll list", 0);
+        hints[n++] = enc_hint(JIM_ENCODER_1, 1, "back to the effects", 0);
+        hints[n++] = enc_hint(JIM_ENCODER_4, 1, "add it", 0);
     } else if (os.row[unit] > length) {
         jim_str_copy(title, sizeof title, "effects / add new effect");
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 0, "scroll list", 0 };
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 1, "back", 0 };
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "choose an effect", 0 };
+        hints[n++] = enc_hint(JIM_ENCODER_1, 0, "scroll list", 0);
+        hints[n++] = enc_hint(JIM_ENCODER_1, 1, "back", 0);
+        hints[n++] = enc_hint(JIM_ENCODER_4, 1, "choose an effect", 0);
     } else { /* an effect's row: blue, then each listed control, then orange's click */
         const jim_module *m = jim_os_slot_module(unit, os.row[unit]);
         jim_str_copy(title, sizeof title, "effects / ");
         jim_str_append(title, sizeof title, m ? m->name : "");
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 0, "scroll list", "move it" };
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_1, 1, "back", 0 };
+        hints[n++] = enc_hint(JIM_ENCODER_1, 0, "scroll list", "move it");
+        hints[n++] = enc_hint(JIM_ENCODER_1, 1, "back", 0);
         for (unsigned k = 0; k < 3u; k++) { /* green, white, orange: each listed control */
             const int lp = listed_param(m, k);
             if (lp >= 0) {
-                hints[n++] = (jim_ui_hint){ 0, (int8_t)(JIM_ENCODER_2 + k), 0, m->params[lp].name, 0 };
+                hints[n++] = enc_hint((jim_encoder)(JIM_ENCODER_2 + k), 0, m->params[lp].name, 0);
             }
         }
-        hints[n++] = (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "open it", "delete it" };
+        hints[n++] = enc_hint(JIM_ENCODER_4, 1, "open it", "delete it");
     }
-    jim_ui_hints(c, title, hints, n);
+    jim_ui_hints(c, title, hints, n, os.help_scroll);
 }
 
 void jim_os_draw(const jim_canvas *c)
@@ -352,12 +408,12 @@ void jim_os_draw(const jim_canvas *c)
             jim_str_copy(title, sizeof title, "settings / ");
             jim_str_append(title, sizeof title, rows[os.setting].name);
             const jim_ui_hint hints[] = {
-                { 0, JIM_ENCODER_1, 0, "scroll list", 0 },
-                { 0, JIM_ENCODER_1, 1, "back", 0 },
-                os.setting == ROW_FINDER ? (jim_ui_hint){ 0, JIM_ENCODER_4, 1, "open it", 0 }
-                                         : (jim_ui_hint){ 0, JIM_ENCODER_4, 0, "change it", 0 },
+                enc_hint(JIM_ENCODER_1, 0, "scroll list", 0),
+                enc_hint(JIM_ENCODER_1, 1, "back", 0),
+                os.setting == ROW_FINDER ? enc_hint(JIM_ENCODER_4, 1, "open it", 0)
+                                         : enc_hint(JIM_ENCODER_4, 0, "change it", 0),
             };
-            jim_ui_hints(c, title, hints, 3);
+            jim_ui_hints(c, title, hints, 3, 0);
         }
         return;
     }
@@ -421,19 +477,19 @@ void jim_os_draw(const jim_canvas *c)
             static char title[JIM_UI_VALUE_MAX];
             jim_str_copy(title, sizeof title, mode_names[os.mode]);
             jim_str_append(title, sizeof title, " / no effect");
-            const jim_ui_hint hints[] = {
-                { 0, JIM_ENCODER_4, 1, "add an effect", 0 },
-                { 0, -1, 0, "shift + T3: the effects list", 0 },
-                { 0, -1, 0, os.mode == MODE_MASTER ? "" : "T1: the sound", 0 },
-            };
-            jim_ui_hints(c, title, hints, os.mode == MODE_MASTER ? 2 : 3);
+            jim_ui_hint hints[4];
+            hints[0] = enc_hint(JIM_ENCODER_4, 1, "add an effect", 0);
+            jim_ui_hints(c, title, hints, shell_t_hints(hints, 1, 4), os.help_scroll);
         }
         return;
     }
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
     const int height = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - top;
-    if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
+    if (os.help) {
+        /* E104: help covers the page: the module's own screen isn't drawn under it (the EQ's took 5 ms a frame, and
+         * help's icons draw 30 frames a second) */
+    } else if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
         module->draw(mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
         for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
@@ -448,19 +504,19 @@ void jim_os_draw(const jim_canvas *c)
         }
     }
     if (os.help) { /* the help conventions (docs/plans/ui-kit.md): the module's controls, then its notes */
-        jim_ui_hint hints[7];
-        int n = module_hints(module, hints, 7);
-        if (has_effects(os.mode) && n < 7) {
-            hints[n++] = (jim_ui_hint){ 0, -1, 0, os.mode == MODE_MASTER ? "T3: effects, shift + T3: the list"
-                                                                         : "T1 sound, T3 effects, shift+T3 list", 0 };
-        } else if (!module && n < 7) {
-            hints[n++] = (jim_ui_hint){ 0, -1, 0, "synth drum tape mixer: the modes", 0 };
+        jim_ui_hint hints[40];
+        int n = module_hints(module, hints, 38);
+        if (has_effects(os.mode)) {
+            n = shell_t_hints(hints, n, 40);
+        } else if (!module) {
+            hints[n++] = key_hint(JIM_UI_KEY_SYNTH, "synth", 0);
+            hints[n++] = key_hint(JIM_UI_KEY_DRUM, "drum", 0);
         }
         static char title[JIM_UI_VALUE_MAX];
         jim_str_copy(title, sizeof title, mode_names[os.mode]);
         jim_str_append(title, sizeof title, " / ");
         jim_str_append(title, sizeof title, module ? module->name : "help");
-        jim_ui_hints(c, title, hints, n);
+        jim_ui_hints(c, title, hints, n, os.help_scroll);
     }
 }
 
@@ -485,6 +541,7 @@ static void present(void)
 {
     jim_ui_set_time(os.now_ms); /* the icons' clock: one time for every part of the frame */
     paced(jim_hal_present());
+    os.animated = jim_ui_animated(); /* E104: it drew icons: they move, so the next frame comes too */
     os.frames++;
     os.dirty = 0;
     os.partly = 0;
@@ -803,6 +860,11 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (event->id >= JIM_ENCODER_COUNT) {
             return;
         }
+        if (os.help && event->id == JIM_ENCODER_1 && jim_ui_hints_scroll_max() > 0) {
+            os.help_scroll = clamp(os.help_scroll + event->delta, 0, jim_ui_hints_scroll_max()); /* E104 */
+            os.dirty = 1;
+            return;
+        }
         if (effects_turn(event)) { /* E100: the effects list's turns */
             return;
         }
@@ -868,6 +930,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         /* other keys do nothing while the finder is open */
     } else if (key == JIM_KEY_HELP) {
         os.help = down;
+        os.help_scroll = 0; /* E104: help opens at its top */
     } else if (key == JIM_KEY_MIC && down) {
         if (os.shift) { /* shift + mic: the other source */
             os.line_in = !os.line_in;
@@ -878,8 +941,15 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             jim_hal_log(JIM_LOG_INFO, "os", os.monitor ? "input on" : "input off");
         }
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
+        /* E104 (the owner): a mode key opens the mode's main page, and the mode left forgets where it was (its page,
+         * the effect T3 showed, the list's row), as the stock firmware does: a fresh start each time. */
+        const jim_unit left = mode_unit(os.mode);
+        os.page[os.mode] = PAGE_SOURCE;
+        os.selected[left] = 1;
+        os.row[left] = 1;
         os.mode = key - JIM_KEY_SYNTH;
-        os.view = VIEW_PAGE; /* a mode opens on its page (E100) */
+        os.page[os.mode] = PAGE_SOURCE;
+        os.view = VIEW_PAGE;
         if (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) {
             os.drums = os.mode == MODE_DRUM; /* E98: the keyboard's instrument, kept through tape and mixer */
         }
@@ -972,9 +1042,8 @@ void jim_os_tick(uint32_t now_ms)
         os.awaiting = 0;
         os.dirty |= !os.asleep;
     }
-    if (has_effects(os.mode) && !os.asleep && !os.standby && !os.settings && !os.finder && !os.crash_lines &&
-        (os.view == VIEW_CONFIRM || (os.help && os.view != VIEW_PAGE))) {
-        os.dirty = 1; /* E100: help's icons move (a turn's arrows go round, a click bursts): a frame every FRAME_MS */
+    if (os.animated && !os.asleep && !os.standby) {
+        os.dirty = 1; /* E104: icons on screen move (a turn's arrows go round, a click bursts): a frame every FRAME_MS */
     }
     { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown */
         const jim_module *module = mode_module(os.mode);
@@ -989,7 +1058,7 @@ void jim_os_tick(uint32_t now_ms)
     if (os.dirty) {
         const jim_module *module = mode_module(os.mode); /* ABI 3: its main-loop work, once before each frame */
         if (module && module->idle && module->draw && !os.asleep && !os.standby && !os.settings && !os.finder &&
-            !os.crash_lines) {
+            !os.crash_lines && !os.help) { /* E104: nor under help, where its screen isn't drawn */
             void *state = jim_audio_slot_state_idle(mode_unit(os.mode), mode_place(os.mode));
             if (state) {
                 module->idle(state);

@@ -137,3 +137,11 @@ EQ its range, the drumsynth its choke; sub and sine have none. No ABI change.
   storage, touched a little at a time.
 - **No ABI version change:** the config is the host's to fill, and a module
   that ignores the fields is unaffected.
+
+## Amendment: ABI 5, `key_help` (2026-12-02, the owner's help review, E104)
+
+Help shows every button as an icon (the owner: "never T3"). A module that takes keys (`keys`) says what each does in
+`key_help`: a list of `{ key, text, shifted }` (a `jim_module_key`, a word or two, its shift variant), ending at an
+entry with neither text. The host draws each as the key's icon and its words, in the module's order after the
+encoders; the T keys go in a row along the bottom of help, as they sit below the screen. `help` lines stay notes on
+anything else. Version 5; a module built for 4 is refused, as always.

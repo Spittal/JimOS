@@ -133,14 +133,18 @@ uint32_t jim_hal_present_area(jim_rect a)
     return a.x1 > a.x0 && a.y1 > a.y0 ? present_rows(a.x0, a.y0, a.x1, a.y1) : 0;
 }
 
-/* A block's checksum: rotate and add, a 32-bit word (two pixels) at a time. */
+/* A block's checksum: FNV-1a over its 32-bit words (two pixels each). E104: it was rotate-by-5-and-add, whose
+ * rotations repeat every 32 words, two rows of a block: content moved two rows, or changed in ways that cancel
+ * within those classes, summed the same, the block was skipped and the panel kept the old pixels (the help box
+ * part-drawn, the EQ's curve missing; 188 of 11316 changed blocks across 14 simulator screens collided). Multiplying
+ * each word in mixes every bit and position: none of those collide. */
 static uint32_t block_sum(const jim_rgb565 *p, int w, int h)
 {
-    uint32_t sum = 0x9E3779B9u;
+    uint32_t sum = 0x811C9DC5u;
     for (int y = 0; y < h; y++) {
         const uint32_t *row = (const uint32_t *)(p + y * STRIP_W);
         for (int i = 0; i < w / 2; i++) {
-            sum = ((sum << 5) | (sum >> 27)) + row[i];
+            sum = (sum ^ row[i]) * 0x01000193u;
         }
     }
     return sum;

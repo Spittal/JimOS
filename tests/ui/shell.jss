@@ -26,6 +26,9 @@ expect ui encoder.enc1 == 55
 down help
 expect ui help == synth / sub         # its controls, left to right (ui-kit.md help conventions)
 expect ui hint.0 == blue turn: cutoff
+expect ui hint.4 == 1: sound          # E104: the T keys along the bottom, as numbers, shift below
+expect ui hint.5 == 3: effects | shift: list
+expect no ui help.scroll              # it all fits
 expect screen golden/shell-synth-help.png
 up help
 press tape

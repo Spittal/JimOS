@@ -363,6 +363,29 @@ static void test_analyser(void)
     CHECK(text_is(drawn("eq.2k"), "+12.0 dB"));
 }
 
+/* E104 (the owner): the analyser shows what comes out of the EQ, not what goes in. A 2 kHz sine at -24 dBFS through the
+ * 2 kHz band boosted 12 dB shows about 12 dB higher in its column than without the boost. */
+static void test_analyser_after_the_eq(void)
+{
+    eq_init_analyser();
+    sine(2000, 0x08000000); /* -24 dBFS: room for +12 without clipping */
+    run();
+    jim_engine_eq.idle(eq_memory);
+    const int32_t flat = jim_eq_spectrum(eq_memory, 42) > jim_eq_spectrum(eq_memory, 43) ? jim_eq_spectrum(eq_memory, 42)
+                                                                                        : jim_eq_spectrum(eq_memory, 43);
+    eq_init_analyser();
+    eq_param(JIM_EQ_PARAM_2K, BOOST);
+    sine(2000, 0x08000000); /* -24 dBFS: room for +12 without clipping */
+    run();
+    run(); /* the glide settles, and the ring holds only boosted sound */
+    for (int i = 0; i < 40; i++) {
+        jim_engine_eq.idle(eq_memory); /* the display's fall: a frame at a time */
+    }
+    const int32_t boosted = jim_eq_spectrum(eq_memory, 42) > jim_eq_spectrum(eq_memory, 43)
+                                ? jim_eq_spectrum(eq_memory, 42) : jim_eq_spectrum(eq_memory, 43);
+    CHECK(boosted - flat > 10 * 16 && boosted - flat < 14 * 16); /* about 12 dB louder: the spectrum is the output's */
+}
+
 /* Without bulk memory there is no analyser: idle() does nothing, the screen says so, the audio is unchanged. */
 static void test_no_analyser_memory(void)
 {
@@ -399,6 +422,7 @@ int main(void)
     RUN(test_dry);
     RUN(test_analyser);
     RUN(test_analyser_in_scratch);
+    RUN(test_analyser_after_the_eq);
     RUN(test_no_analyser_memory);
     RUN(test_golden_and_block_size_invariance);
     return test_summary();

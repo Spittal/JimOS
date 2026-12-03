@@ -230,9 +230,10 @@ void jim_ui_help(const jim_canvas *c, const char *title, const char *const *line
     const int x0 = a.x0 + 16, y0 = a.y0 + 6, x1 = a.x1 - 16, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
     jim_fill(c, x0, y0, x1, y1, JIM_BLACK);
     jim_frame(c, x0, y0, x1, y1, JIM_UI_TEXT);
-    jim_text(c, x0 + 8, y0 + 8, 2, title, JIM_UI_TEXT);
+    jim_text(c, x0 + 8, y0 + 6, 1, title, JIM_UI_TEXT); /* E104: small, so a long path fits (the owner) */
+    jim_fill(c, x0 + 1, y0 + 17, x1 - 1, y0 + 18, JIM_UI_LINE);
     for (int i = 0; i < lines_count && i < 8; i++) {
-        jim_text(c, x0 + 8, y0 + 32 + i * 12, 1, lines[i], JIM_UI_DIM);
+        jim_text(c, x0 + 8, y0 + 24 + i * 12, 1, lines[i], JIM_UI_DIM);
     }
     jim_ui_note("help", title, x0, y0, x1 - x0, y1 - y0);
 }
@@ -253,15 +254,23 @@ static void disc(const jim_canvas *c, int cx, int cy, jim_rgb565 colour) /* radi
 }
 
 static uint32_t icon_ms; /* the animation's clock (jim_ui_set_time) */
+static int icons_drawn;  /* E104: an icon was drawn since the clock was last set: the frame moves */
 
 void jim_ui_set_time(uint32_t ms)
 {
     icon_ms = ms;
+    icons_drawn = 0;
+}
+
+int jim_ui_animated(void)
+{
+    return icons_drawn;
 }
 
 void jim_ui_icon(const jim_canvas *c, int cx, int cy, jim_encoder encoder, int press)
 {
     const jim_rgb565 colour = jim_ui_encoder_colour(encoder);
+    icons_drawn = 1;
     disc(c, cx, cy, colour);
     if (press) { /* a burst: eight rays fly out from the disc, two pixels long, then a pause; every 512 ms. Within
                   * 6 pixels of the centre, so it stays on its own line of help. Powers of two only: no division here
@@ -305,56 +314,260 @@ void jim_ui_icon_shift(const jim_canvas *c, int cx, int cy)
     jim_fill(c, cx - 1, cy - 1, cx + 2, cy + 6, JIM_UI_TEXT); /* the stem */
 }
 
-void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int hint_count)
+/* ---- the keys' icons (E104) ---- */
+
+/* Each key's mark: 7 rows of 5 pixels (bit 4 the leftmost), drawn inside its cap; or a character of the font. */
+typedef struct {
+    const char *name;
+    char glyph;           /* a character of the font, or 0: the rows */
+    uint8_t rows[7];
+    uint8_t colour;       /* 0 white, 1 green, 2 orange, 3 red */
+} key_mark;
+
+static const key_mark marks[JIM_UI_KEY_COUNT] = {
+    [JIM_UI_KEY_NONE] = { "", ' ', { 0 }, 0 },
+    [JIM_UI_KEY_T1] = { "1", '1', { 0 }, 0 },
+    [JIM_UI_KEY_T2] = { "2", '2', { 0 }, 0 },
+    [JIM_UI_KEY_T3] = { "3", '3', { 0 }, 0 },
+    [JIM_UI_KEY_T4] = { "4", '4', { 0 }, 0 },
+    [JIM_UI_KEY_IN] = { "in", 0, { 0x18, 0x10, 0x14, 0x16, 0x14, 0x10, 0x18 }, 1 },     /* [> */
+    [JIM_UI_KEY_OUT] = { "out", 0, { 0x03, 0x01, 0x09, 0x0D, 0x09, 0x01, 0x03 }, 1 },   /* >] */
+    [JIM_UI_KEY_LOOP] = { "loop", 0, { 0x0D, 0x13, 0x17, 0x10, 0x11, 0x0E, 0x00 }, 1 }, /* a circle and its arrow */
+    [JIM_UI_KEY_TRICK_TAPE] = { "tape trick", 0, { 0x00, 0x0A, 0x15, 0x0A, 0x00, 0x1F, 0x00 }, 2 }, /* two reels */
+    [JIM_UI_KEY_TRICK_REVERSE] = { "reverse", 0, { 0x0F, 0x11, 0x11, 0x0F, 0x05, 0x09, 0x11 }, 2 }, /* a backwards R */
+    [JIM_UI_KEY_TRICK_DOTS] = { "dots", 0, { 0x00, 0x00, 0x15, 0x00, 0x15, 0x00, 0x00 }, 2 },
+    [JIM_UI_KEY_M1] = { "m1", 'M', { 0 }, 0 },
+    [JIM_UI_KEY_M2] = { "m2", 'M', { 0 }, 0 },
+    [JIM_UI_KEY_LIFT] = { "lift", 0, { 0x04, 0x0E, 0x15, 0x04, 0x04, 0x00, 0x1F }, 0 },  /* up, off the line */
+    [JIM_UI_KEY_DROP] = { "drop", 0, { 0x04, 0x04, 0x15, 0x0E, 0x04, 0x00, 0x1F }, 0 },  /* down, onto it */
+    [JIM_UI_KEY_SPLIT] = { "split", 0, { 0x11, 0x0A, 0x04, 0x0A, 0x1B, 0x1B, 0x00 }, 0 }, /* scissors */
+    [JIM_UI_KEY_REC] = { "rec", 0, { 0x00, 0x0E, 0x1F, 0x1F, 0x1F, 0x0E, 0x00 }, 3 },
+    [JIM_UI_KEY_PLAY] = { "play", 0, { 0x10, 0x18, 0x1C, 0x1E, 0x1C, 0x18, 0x10 }, 0 },
+    [JIM_UI_KEY_STOP] = { "stop", 0, { 0x00, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x00 }, 0 },
+    [JIM_UI_KEY_LEFT] = { "left", 0, { 0x00, 0x04, 0x08, 0x1F, 0x08, 0x04, 0x00 }, 0 },
+    [JIM_UI_KEY_RIGHT] = { "right", 0, { 0x00, 0x04, 0x02, 0x1F, 0x02, 0x04, 0x00 }, 0 },
+    [JIM_UI_KEY_MIC] = { "mic", 0, { 0x0E, 0x0E, 0x0E, 0x11, 0x0E, 0x04, 0x0E }, 0 },
+    [JIM_UI_KEY_SEQ] = { "seq", 0, { 0x15, 0x00, 0x15, 0x00, 0x15, 0x00, 0x00 }, 0 },
+    [JIM_UI_KEY_SYNTH] = { "synth", 0, { 0x00, 0x08, 0x14, 0x15, 0x05, 0x02, 0x00 }, 0 }, /* a wave */
+    [JIM_UI_KEY_DRUM] = { "drum", 0, { 0x00, 0x0E, 0x11, 0x1F, 0x11, 0x0E, 0x00 }, 0 },
+    [JIM_UI_KEY_TAPE] = { "tape", 0, { 0x00, 0x0A, 0x15, 0x0A, 0x00, 0x1F, 0x00 }, 0 },
+    [JIM_UI_KEY_MIXER] = { "mixer", 0, { 0x15, 0x15, 0x1D, 0x15, 0x17, 0x15, 0x15 }, 0 }, /* faders */
+    [JIM_UI_KEY_HELP] = { "help", '?', { 0 }, 0 },
+};
+
+const char *jim_ui_key_name(jim_ui_key key)
+{
+    return (unsigned)key < JIM_UI_KEY_COUNT ? marks[key].name : "";
+}
+
+void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key)
+{
+    if ((unsigned)key >= JIM_UI_KEY_COUNT || key == JIM_UI_KEY_NONE) {
+        return;
+    }
+    const key_mark *m = &marks[key];
+    const jim_rgb565 colour = m->colour == 1   ? jim_ui_encoder_colour(JIM_ENCODER_2)
+                              : m->colour == 2 ? jim_ui_encoder_colour(JIM_ENCODER_4)
+                              : m->colour == 3 ? JIM_RGB(235, 60, 50)
+                                               : JIM_UI_TEXT;
+    icons_drawn = 1;
+    jim_frame(c, cx - 4, cy - 5, cx + 5, cy + 6, JIM_UI_DIM); /* the cap */
+    if (m->glyph) {
+        char text[2] = { m->glyph, 0 };
+        jim_text(c, cx - 2, cy - 3, 1, text, colour);
+    } else {
+        for (int r = 0; r < 7; r++) {
+            for (int b = 0; b < 5; b++) {
+                if (m->rows[r] & (0x10u >> b)) {
+                    dot(c, cx - 2 + b, cy - 3 + r, colour);
+                }
+            }
+        }
+    }
+    /* pressed: rays burst off the cap, as an encoder's click (every 512 ms), within its line of help */
+    const int t = (int)((icon_ms >> 7) & 3u);
+    if (t > 1) {
+        return;
+    }
+    for (int side = -1; side <= 1; side += 2) { /* each side: straight out, and up and down at the corners */
+        const int near = cx + side * (6 + t), far = near + side; /* the cap spans cx - 4 .. cx + 4 */
+        dot(c, near, cy, colour);
+        dot(c, far, cy, colour);
+        dot(c, near - side, cy - 5, colour);
+        dot(c, near, cy - 6, colour);
+        dot(c, near - side, cy + 5, colour);
+        dot(c, near, cy + 6, colour);
+    }
+}
+
+/* ---- help (E100, E104) ---- */
+
+static int help_scroll_max;
+
+int jim_ui_hints_scroll_max(void)
+{
+    return help_scroll_max;
+}
+
+static const char *const encoder_names[JIM_ENCODER_COUNT] = { "blue", "green", "white", "orange" };
+
+/* What a line says, for the record: "orange click: open it | shift: delete it", "1: sound", "shift+3: list". */
+static void hint_note(const jim_ui_hint *h, char *note)
+{
+    note[0] = 0;
+    const int encoder = h->encoder >= 0 && h->encoder < (int)JIM_ENCODER_COUNT;
+    const int key = !encoder && h->key != JIM_UI_KEY_NONE && h->key < JIM_UI_KEY_COUNT;
+    if (!encoder && !key) {
+        jim_str_copy(note, JIM_UI_VALUE_MAX, h->text ? h->text : "");
+        return;
+    }
+    char control[24];
+    if (encoder) {
+        jim_str_copy(control, sizeof control, encoder_names[h->encoder]);
+        jim_str_append(control, sizeof control, h->press ? " click" : " turn");
+    } else {
+        jim_str_copy(control, sizeof control, jim_ui_key_name((jim_ui_key)h->key));
+    }
+    if (h->text && h->text[0]) {
+        jim_str_copy(note, JIM_UI_VALUE_MAX, h->shift ? "shift+" : "");
+        jim_str_append(note, JIM_UI_VALUE_MAX, control);
+        jim_str_append(note, JIM_UI_VALUE_MAX, ": ");
+        jim_str_append(note, JIM_UI_VALUE_MAX, h->text);
+    }
+    if (h->shifted && h->shifted[0]) {
+        if (note[0]) {
+            jim_str_append(note, JIM_UI_VALUE_MAX, " | shift: ");
+        } else {
+            jim_str_copy(note, JIM_UI_VALUE_MAX, "shift+");
+            jim_str_append(note, JIM_UI_VALUE_MAX, control);
+            jim_str_append(note, JIM_UI_VALUE_MAX, ": ");
+        }
+        jim_str_append(note, JIM_UI_VALUE_MAX, h->shifted);
+    }
+}
+
+static void control_icon(const jim_canvas *c, int cx, int cy, const jim_ui_hint *h)
+{
+    if (h->encoder >= 0 && h->encoder < (int)JIM_ENCODER_COUNT) {
+        jim_ui_icon(c, cx, cy, (jim_encoder)h->encoder, h->press);
+    } else {
+        jim_ui_key_icon(c, cx, cy, (jim_ui_key)h->key);
+    }
+}
+
+static int is_t_key(const jim_ui_hint *h)
+{
+    return h->encoder < 0 && h->key >= JIM_UI_KEY_T1 && h->key <= JIM_UI_KEY_T4;
+}
+
+static void record_hint(int index, const jim_ui_hint *h, int x0, int y, int w)
+{
+    char note[JIM_UI_VALUE_MAX], name[JIM_UI_NAME_MAX], n[12];
+    hint_note(h, note);
+    jim_str_copy(name, JIM_UI_NAME_MAX, "hint.");
+    jim_decimal(n, index);
+    jim_str_append(name, JIM_UI_NAME_MAX, n);
+    jim_ui_note(name, note, x0, y, w, 12);
+}
+
+#define HELP_LINE 13
+
+void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int hint_count, int scroll)
 {
     const jim_rect a = area_of(c);
     const int x0 = a.x0 + 16, y0 = a.y0 + 6, x1 = a.x1 - 16, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
     jim_fill(c, x0, y0, x1, y1, JIM_BLACK);
     jim_frame(c, x0, y0, x1, y1, JIM_UI_TEXT);
-    jim_text(c, x0 + 8, y0 + 8, 2, title, JIM_UI_TEXT);
-    static const char *const names[JIM_ENCODER_COUNT] = { "blue", "green", "white", "orange" };
+    /* E104: the title small (a path overflowed at twice the size), a rule under it */
+    jim_text(c, x0 + 8, y0 + 6, 1, title, JIM_UI_TEXT);
+    jim_fill(c, x0 + 1, y0 + 17, x1 - 1, y0 + 18, JIM_UI_LINE);
+    /* The T keys along the bottom, a column each, as they sit below the screen; their shift variants a row below. */
+    int t_keys = 0, t_shifted = 0;
+    for (int i = 0; i < hint_count; i++) {
+        if (is_t_key(&hints[i])) {
+            t_keys = 1;
+            t_shifted |= hints[i].shifted && hints[i].shifted[0];
+        }
+    }
+    const int strip_top = t_keys ? y1 - 4 - HELP_LINE * (t_shifted ? 2 : 1) : y1;
+    if (t_keys) {
+        const int column = (x1 - x0 - 8) / 4;
+        jim_fill(c, x0 + 1, strip_top, x1 - 1, strip_top + 1, JIM_UI_LINE);
+        for (int i = 0; i < hint_count; i++) {
+            const jim_ui_hint *h = &hints[i];
+            if (!is_t_key(h)) {
+                continue;
+            }
+            const int x = x0 + 4 + (h->key - JIM_UI_KEY_T1) * column, cy = strip_top + 2 + HELP_LINE / 2 + 1;
+            if (h->text && h->text[0]) {
+                if (h->shift) {
+                    jim_ui_icon_shift(c, x + 4, cy);
+                }
+                jim_ui_key_icon(c, x + (h->shift ? 17 : 8), cy, (jim_ui_key)h->key); /* rays reach 7 either side */
+                jim_text(c, x + (h->shift ? 28 : 19), cy - JIM_GLYPH_H / 2, 1, h->text, JIM_UI_DIM);
+            }
+            if (h->shifted && h->shifted[0]) {
+                const int sy = cy + HELP_LINE;
+                jim_ui_icon_shift(c, x + 4, sy);
+                jim_ui_key_icon(c, x + 17, sy, (jim_ui_key)h->key);
+                jim_text(c, x + 28, sy - JIM_GLYPH_H / 2, 1, h->shifted, JIM_UI_DIM);
+            }
+            record_hint(i, h, x, cy - 6, column);
+        }
+    }
+    /* The other lines, scrolled: as many as fit between the title and the T keys. */
+    int lines = 0;
+    for (int i = 0; i < hint_count; i++) {
+        lines += !is_t_key(&hints[i]);
+    }
+    const int body_top = y0 + 20, fits = (strip_top - 2 - body_top) / HELP_LINE;
+    help_scroll_max = lines > fits ? lines - fits : 0;
+    scroll = scroll < 0 ? 0 : scroll > help_scroll_max ? help_scroll_max : scroll;
+    if (help_scroll_max) { /* it scrolls: blue turned, at the top right, and where the view is down the right edge */
+        jim_ui_icon(c, x1 - 10, y0 + 9, JIM_ENCODER_1, 0);
+        const int track = strip_top - 4 - (body_top + 2), thumb = track * fits / lines;
+        const int at = body_top + 2 + (track - thumb) * scroll / help_scroll_max;
+        jim_fill(c, x1 - 4, body_top + 2, x1 - 3, strip_top - 4, JIM_UI_LINE);
+        jim_fill(c, x1 - 5, at, x1 - 2, at + thumb, jim_ui_encoder_colour(JIM_ENCODER_1));
+        char sn[24], n[12];
+        jim_decimal(sn, scroll);
+        jim_str_append(sn, sizeof sn, "/");
+        jim_decimal(n, help_scroll_max);
+        jim_str_append(sn, sizeof sn, n);
+        jim_ui_note("help.scroll", sn, x1 - 16, y0 + 2, 14, 14);
+    }
     const int half = x0 + (x1 - x0) / 2; /* the shift variant's column */
-    for (int i = 0; i < hint_count && i < 7; i++) {
-        const int cy = y0 + 34 + i * 13;
+    int line = 0;
+    for (int i = 0; i < hint_count; i++) {
         const jim_ui_hint *h = &hints[i];
-        char note[JIM_UI_VALUE_MAX];
-        note[0] = 0;
-        const int control = h->encoder >= 0 && h->encoder < (int)JIM_ENCODER_COUNT;
+        if (is_t_key(h)) {
+            continue;
+        }
+        const int row = line++ - scroll;
+        if (row < 0 || row >= fits) {
+            continue;
+        }
+        const int cy = body_top + HELP_LINE / 2 + 1 + row * HELP_LINE;
+        const int control = (h->encoder >= 0 && h->encoder < (int)JIM_ENCODER_COUNT) ||
+                            (h->key != JIM_UI_KEY_NONE && h->key < JIM_UI_KEY_COUNT);
         if (!control) { /* a line of text */
             jim_text(c, x0 + 8, cy - JIM_GLYPH_H / 2, 1, h->text ? h->text : "", JIM_UI_DIM);
-            jim_str_copy(note, JIM_UI_VALUE_MAX, h->text ? h->text : "");
         } else {
-            /* columns: shift's arrow, the encoder's icon, the text: the same on every line */
+            /* columns: shift's arrow, the control's icon, the text: the same on every line */
             if (h->text && h->text[0]) {
                 if (h->shift) {
                     jim_ui_icon_shift(c, x0 + 14, cy);
-                    jim_str_copy(note, JIM_UI_VALUE_MAX, "shift+");
                 }
-                jim_ui_icon(c, x0 + 26, cy, (jim_encoder)h->encoder, h->press);
+                control_icon(c, x0 + 26, cy, h);
                 jim_text(c, x0 + 42, cy - JIM_GLYPH_H / 2, 1, h->text, JIM_UI_DIM);
-                jim_str_append(note, JIM_UI_VALUE_MAX, names[h->encoder]);
-                jim_str_append(note, JIM_UI_VALUE_MAX, h->press ? " click: " : " turn: ");
-                jim_str_append(note, JIM_UI_VALUE_MAX, h->text);
             }
             if (h->shifted && h->shifted[0]) { /* the same control with shift: after it, on the same line */
                 jim_ui_icon_shift(c, half, cy);
-                jim_ui_icon(c, half + 12, cy, (jim_encoder)h->encoder, h->press);
+                control_icon(c, half + 12, cy, h);
                 jim_text(c, half + 28, cy - JIM_GLYPH_H / 2, 1, h->shifted, JIM_UI_DIM);
-                if (note[0]) {
-                    jim_str_append(note, JIM_UI_VALUE_MAX, " | shift: ");
-                } else {
-                    jim_str_copy(note, JIM_UI_VALUE_MAX, "shift+");
-                    jim_str_append(note, JIM_UI_VALUE_MAX, names[h->encoder]);
-                    jim_str_append(note, JIM_UI_VALUE_MAX, h->press ? " click: " : " turn: ");
-                }
-                jim_str_append(note, JIM_UI_VALUE_MAX, h->shifted);
             }
         }
-        char name[JIM_UI_NAME_MAX], n[12];
-        jim_str_copy(name, JIM_UI_NAME_MAX, "hint.");
-        jim_decimal(n, i);
-        jim_str_append(name, JIM_UI_NAME_MAX, n);
-        jim_ui_note(name, note, x0, cy - 6, x1 - x0, 12);
+        record_hint(i, h, x0, cy - 6, x1 - x0);
     }
     jim_ui_note("help", title, x0, y0, x1 - x0, y1 - y0);
 }

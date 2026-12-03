@@ -92,10 +92,20 @@ the bezel, and `screenshot ... bezel` shows what the user would miss.
   - both move a little while shown.
 - **Help runs left to right:** a line per control, in encoder order (blue,
   green, white, orange), each encoder's turn before its click. A control's
-  shift variant sits on the same line, after shift's arrow. Notes that aren't
-  encoders (the T keys, number keys) come last, as text. The title says
-  where the cursor is ("synth / sub", "effects / drive", "settings / screen
+  shift variant sits on the same line, after shift's arrow. Then the keys,
+  each as its icon (E104): a key cap with its mark (in, out and loop in green,
+  the tape tricks in orange, lift, drop, split...), bursting like a click. The
+  T keys sit in a row along the bottom, as numbers ("1: sound", shift's
+  below), never "T3". Notes come last, as text. The title, small, says where
+  the cursor is ("synth / sub", "effects / drive", "settings / screen
   timeout").
+- **Every icon moves, everywhere** (E104): while any icon is on screen the
+  shell draws frames; a page without icons draws none.
+- **Long help scrolls with blue** (E104): a blue turn icon at the top right
+  and a bar down the right edge say it does; help opens at its top.
+- **A mode key opens the mode's main page** (E104), and the mode left
+  forgets where it was (the effect T3 showed, the list's row), as the stock
+  firmware does.
 - **A module's help is built by the host** from what it declares: its
   parameters (shift layer alongside) and its taps. A module's `help` lines
   are notes on anything else, never a description of its encoders.

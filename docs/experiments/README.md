@@ -5624,3 +5624,38 @@ as a second net, not needed now.
 the unit was already in TE-BOOT's disk mode, so the five safety-net checks ran on the installed SOUND10 right after:
 hangtest, nmitest, crashtest and stalltest each brought the unit back by itself and were reported by the next boot;
 bursttest showed `amgctl 01F2` and `ppi 00080800` on all 20 burst lines.
+
+## E104: Help with every button an icon, the mode keys' fresh start, and blocks the screen skipped (2026-12-02, platform lane)
+
+**The owner's review of SOUND10:** icons that didn't move; help that still said "shift + T3"; titles that
+overflowed; long help (the tape's) cut off; a mode key that came back to the last effect; parts of the help box and
+the EQ's curve sometimes not drawn on the unit; the EQ's analyser seemingly before the EQ.
+
+**Changes.**
+- **Every icon moves.** The UI kit notes when a frame draws an icon (`jim_ui_animated`); the shell keeps drawing
+  frames while one is shown, anywhere (it did only on the effects lists). A page without icons still draws none: 2
+  frames a second idle in the simulator, 33 with an icon.
+- **Every button an icon** (`jim_ui_key_icon`): a key cap with its mark, bursting like a click. The T keys sit in a
+  row along the bottom of help as numbers ("1: sound", shift's below). The number keys show their marks (in, out,
+  loop in green; the tape tricks in orange), and lift, drop, split, the transport, the mode keys theirs.
+- **ABI 5, `key_help`** (ADR 0007 amendment): a module says what each key it takes does; the tape now lists all of
+  them (m1 and m2 left out until they're settled, the owner).
+- **Help's title is small**, under a rule. **Long help scrolls with blue**: a blue turn icon at the top right and a
+  bar down the right edge; help opens at its top; the turn goes to help, not to the module.
+- **A mode key opens the mode's main page**, and the mode left forgets its place (the effect T3 showed, the list's
+  row), as the stock firmware does.
+- **Under help, a module's screen isn't drawn, nor its `idle()` run.** On the unit, help over the EQ cost 8.1 ms a
+  redraw, 30 a second once its icons moved; now 5.8 ms, and the EQ's FFTs (up to 16 ms a frame) wait until help
+  closes.
+- **The unit's block checksum** (`hal_op1.c`): each 32 x 20 block of a strip is copied into the frame only when its
+  checksum changed. It was rotate-by-5-and-add over 32-bit words, whose rotations repeat every 32 words, two rows of
+  a block: content moved by two rows, or changes that cancel within those classes, summed the same. Fourteen
+  simulator screens (help, the EQ, tape, drum), every changed block between every pair checked with the unit's
+  function in Python: **188 of 11,316 changed blocks collided**, and those blocks kept their old pixels on the panel
+  (the help box part-drawn, the EQ's curve missing). FNV-1a over the words: none. Cost on the unit: about 0.5 ms a
+  full redraw (help over the EQ, 8.1 ms with the old sum, 8.4–9.0 with the new, before the change above).
+- **The EQ's analyser is after the EQ**, as it was: `test_analyser_after_the_eq` shows a 12 dB boost as 12 dB more
+  in its column. On a loud signal a +12 dB boost clips at full scale, so the analyser can't show it rising.
+
+Tests: `effects.jss` (the mode keys' fresh start, the T keys' hints), `tape.jss` (the tape's help, scrolled to its
+end, with the tape not moving), `shell.jss`; goldens redrawn and looked at.

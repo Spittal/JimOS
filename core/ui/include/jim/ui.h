@@ -111,20 +111,50 @@ void jim_ui_help(const jim_canvas *c, const char *title, const char *const *line
  * disc in its colour, 13 x 13 pixels centred on (cx, cy): turned, two arrows run round it; pressed (a click), rays come
  * off it, like a sun. Shift is an up arrow. */
 void jim_ui_icon(const jim_canvas *c, int cx, int cy, jim_encoder encoder, int press);
-/* The icons move a little (the owner): a turn's arrows go round, a click's rays burst. The shell sets the time (ms)
- * before each frame, the same for every part of it, and redraws while icons are shown. */
+/* The icons move (the owner): a turn's arrows go round, a click's rays burst. The shell sets the time (ms) before each
+ * frame, the same for every part of it. Every icon drawn marks the frame as moving: jim_ui_animated() says whether the
+ * frames since the last jim_ui_set_time drew any, and the shell keeps drawing frames while they do (E104: every icon
+ * moves, wherever it is). */
 void jim_ui_set_time(uint32_t ms);
+int jim_ui_animated(void);
 void jim_ui_icon_shift(const jim_canvas *c, int cx, int cy);
+
+/* E104: the keys' icons (the owner, 2026-12-02: every button an icon, never "T3"): a key cap, 9 x 11 pixels centred on
+ * (cx, cy), with the key's mark, and rays bursting off it like an encoder's click. The T keys show their number; the
+ * tape's keys their marks (in, out and loop in green; the tape tricks in orange). */
+typedef enum jim_ui_key {
+    JIM_UI_KEY_NONE,
+    JIM_UI_KEY_T1, JIM_UI_KEY_T2, JIM_UI_KEY_T3, JIM_UI_KEY_T4,
+    JIM_UI_KEY_IN, JIM_UI_KEY_OUT, JIM_UI_KEY_LOOP,                     /* number keys 1-3 */
+    JIM_UI_KEY_TRICK_TAPE, JIM_UI_KEY_TRICK_REVERSE, JIM_UI_KEY_TRICK_DOTS, /* 4-6: the tape tricks */
+    JIM_UI_KEY_M1, JIM_UI_KEY_M2,                                       /* 7, 8 */
+    JIM_UI_KEY_LIFT, JIM_UI_KEY_DROP, JIM_UI_KEY_SPLIT,
+    JIM_UI_KEY_REC, JIM_UI_KEY_PLAY, JIM_UI_KEY_STOP, JIM_UI_KEY_LEFT, JIM_UI_KEY_RIGHT,
+    JIM_UI_KEY_MIC, JIM_UI_KEY_SEQ,
+    JIM_UI_KEY_SYNTH, JIM_UI_KEY_DRUM, JIM_UI_KEY_TAPE, JIM_UI_KEY_MIXER,
+    JIM_UI_KEY_HELP,
+    JIM_UI_KEY_COUNT
+} jim_ui_key;
+void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key);
+/* Its name in the record ("1", "in", "lift"...). */
+const char *jim_ui_key_name(jim_ui_key key);
+
 typedef struct jim_ui_hint {
     uint8_t shift;       /* 1: with shift held (its arrow first) */
-    int8_t encoder;      /* a jim_encoder, or -1 for a line of text only */
-    uint8_t press;       /* 1: a click; 0: a turn */
+    int8_t encoder;      /* a jim_encoder, or -1: a key (below), or a line of text */
+    uint8_t press;       /* an encoder's: 1 a click, 0 a turn */
+    uint8_t key;         /* a jim_ui_key when encoder is -1; JIM_UI_KEY_NONE: a line of text */
     const char *text;    /* what it does: a word or two; null or "": nothing without shift */
     const char *shifted; /* what the same control does with shift held, on the same line; null: nothing */
 } jim_ui_hint;
-/* A help pop-up as jim_ui_help (the help conventions: docs/plans/ui-kit.md): a line per control, its icons then its
- * text, and its shift variant after it on the same line. Records "help" (the title) and "hint.N", for example
- * "orange click: open it | shift: delete it" ("turn" for a turn; the text alone for a text-only line). */
-void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int count);
+/* A help pop-up as jim_ui_help (the help conventions: docs/plans/ui-kit.md): the title small at the top, a line per
+ * control, its icon then its text, its shift variant after it on the same line; the T keys in a row along the bottom
+ * (the keys sit below the screen: "1: sound", shift's below). Lines that don't fit scroll: `scroll` is the first shown
+ * (clamped), and a blue turn icon at the top right says so (the shell scrolls with blue). Records "help" (the title),
+ * "help.scroll" ("first/most") when it scrolls, and "hint.N" for each line shown, for example "orange click: open it |
+ * shift: delete it", "1: sound", "lift: lift take | shift: lift all tracks". */
+void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int count, int scroll);
+/* The most `scroll` can be for the help drawn last: 0 if it all fits. */
+int jim_ui_hints_scroll_max(void);
 
 #endif

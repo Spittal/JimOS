@@ -12,6 +12,8 @@ expect screen golden/effects-none.png
 down help
 expect ui help == synth / no effect
 expect ui hint.0 == orange click: add an effect
+expect ui hint.1 == 1: sound                # E104: keys as icons, never "shift + T3"
+expect ui hint.2 == 3: effects | shift: list
 up help
 
 # Shift + T3: the list, only "add new effect" so far
@@ -171,3 +173,22 @@ expect ui bar.crumbs == drum / add effect
 press enc1                                  # blue click: back to the (empty) list
 expect ui bar.crumbs == drum / effects
 expect ui list.selected == add new effect
+
+# E104 (the owner): a mode key opens the mode's main page, and the mode left forgets where it was
+press synth
+down shift
+press t3
+up shift
+turn enc1 1                                 # "add new effect"
+press enc4
+turn enc1 1                                 # the EQ
+press enc4
+expect ui bar.crumbs == synth / 2/2 eq
+press drum
+expect ui bar.crumbs == drum / drumsynth    # the drum's main page
+press synth
+expect ui bar.crumbs == synth / sub         # the synth's main page, not the EQ
+press t3
+expect ui bar.crumbs == synth / 1/2 drive   # T3 starts again at the first effect
+press synth                                 # the mode's own key, pressed again: its main page
+expect ui bar.crumbs == synth / sub

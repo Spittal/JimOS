@@ -34,8 +34,8 @@
 #define JIM_COLD
 #endif
 
-#define JIM_MODULE_ABI_VERSION 4u /* 1 was the engine ABI (jim/engine.h): render(), synths only; 2 had no idle(); 3 no
-                                  * listed[] */
+#define JIM_MODULE_ABI_VERSION 5u /* 1 was the engine ABI (jim/engine.h): render(), synths only; 2 had no idle(); 3 no
+                                  * listed[]; 4 no key_help */
 #define JIM_SAMPLE_RATE 44100u
 /* The controls (the owner, 2026-12-01: shift layers and taps are part of the contract). Parameters 0-3 are the
  * encoders turned (blue, green, white, orange), 4-7 the same with shift held. Taps 0-3 are the encoders pressed,
@@ -66,6 +66,14 @@ typedef enum jim_module_key {
     JIM_MKEY_COUNT
 } jim_module_key;
 #define JIM_MKEY_BIT(k) (1u << (k))
+
+/* ABI 5 (E104): what one of a module's keys does, for help: shown as the key's icon and a word or two, its shift
+ * variant on the same line (the T keys in a row along the bottom, as they sit below the screen). */
+typedef struct jim_key_help {
+    uint8_t key;         /* a jim_module_key */
+    const char *text;    /* what it does; null: nothing without shift */
+    const char *shifted; /* with shift held; null: nothing */
+} jim_key_help;
 
 typedef enum jim_event_type {
     JIM_EVENT_NOTE_ON = 1,
@@ -125,7 +133,11 @@ typedef struct jim_module {
     jim_param_info params[JIM_PARAM_COUNT]; /* 0-3 the encoders, 4-7 shift + the encoders */
     const char *taps[JIM_TAP_COUNT];        /* what pressing an encoder does (4-7: with shift), at most 12 characters;
                                              * null: nothing (no event is sent) */
-    const char *help[JIM_HELP_LINES]; /* what the controls do, shown while help is held; null: unused */
+    const char *help[JIM_HELP_LINES]; /* notes on anything help doesn't show from params, taps and key_help; null:
+                                       * unused */
+    /* ABI 5 (E104): what its keys do (those in `keys`), in the order help shows them; ends at an entry with neither
+     * text; null: none. */
+    const jim_key_help *key_help;
 
     /* state points at state_size zeroed bytes, aligned to state_align. */
     void (*init)(void *state, const jim_module_config *config);

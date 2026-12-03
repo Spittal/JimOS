@@ -1273,6 +1273,29 @@ static JIM_COLD int animating(const void *state)
            s->trick != TRICK_NONE;
 }
 
+static const jim_key_help key_help[] = {
+    { JIM_MKEY_REC, "hold + play: rec", "arm" },
+    { JIM_MKEY_PLAY, "play", "backwards" },
+    { JIM_MKEY_STOP, "stop", 0 },
+    { JIM_MKEY_LEFT, "rewind", "a bar back" },
+    { JIM_MKEY_RIGHT, "fast forward", "a bar on" },
+    { JIM_MKEY_S1, "loop in", 0 },
+    { JIM_MKEY_S2, "loop out", 0 },
+    { JIM_MKEY_S3, "loop on/off", "loop the take" },
+    { JIM_MKEY_S4, "hold: brake", 0 },
+    { JIM_MKEY_S5, "hold: reverse", 0 },
+    { JIM_MKEY_S6, "hold: chop", 0 },
+    { JIM_MKEY_LIFT, "lift take", "lift all tracks" },
+    { JIM_MKEY_DROP, "drop", 0 },
+    { JIM_MKEY_SPLIT, "split take", "join" },
+    { JIM_MKEY_MODE, 0, "then 1-4: erase" },
+    { JIM_MKEY_T1, "track 1", "5" },
+    { JIM_MKEY_T2, "track 2", "6" },
+    { JIM_MKEY_T3, "track 3", "7" },
+    { JIM_MKEY_T4, "track 4", "8" },
+    { 0, 0, 0 },
+};
+
 const jim_module jim_engine_tape = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_TAPE,
@@ -1301,7 +1324,8 @@ const jim_module jim_engine_tape = {
         { "out level", Q15_MAX },
     },
     .taps = { 0, 0, 0, "bounce" },
-    .help = { "keys 1-3 loop, 4 break, 5 reverse", "6 chop" }, /* notes only: the host shows the controls */
+    .help = { 0 }, /* notes only: the host shows the controls and keys (ui-kit.md) */
+    .key_help = key_help, /* ABI 5 (E104): help shows each key's icon; m1 and m2 aren't settled yet (the owner) */
     .init = init,
     .handle_event = handle_event,
     .process = process,
