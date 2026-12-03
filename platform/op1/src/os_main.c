@@ -192,6 +192,11 @@ static void watch_interrupts(void)
 static uint32_t burst_passes; /* E103: the burst's main-loop passes since the last report */
 #endif
 
+#ifdef JIM_NAND_STORE
+#include "bch.h"
+#include "nand_read.h"
+#include "nand_store.h"
+#endif
 #ifdef JIM_TEST_NAND
 #include "nand_read.h"
 /* jimos-os-nandread (M6 stage 4, docs/plans/m6-storage.md): the NAND read and logged, nothing written (the driver
@@ -326,6 +331,16 @@ int main(void)
         /* ADR 0009: storage, in SDRAM until NAND's review (gone at restart): the last 6 MB of .slow */
         static uint8_t files[6u << 20] __attribute__((section(".slow"), aligned(32)));
         jim_op1_store_init(files, sizeof files);
+#ifdef JIM_NAND_STORE
+        { /* M6 (docs/plans/m6-storage.md): the newest snapshot from the NAND. No image defines JIM_NAND_STORE until the
+           * owner approves the unit's first write (SAFETY.md S3: the write driver is linked into emulator images only) */
+            jim_bch_init();
+            const int reset = jim_nand_reset();
+            const int loaded = reset ? -1 : jim_op1_nand_store_load();
+            jim_hal_log(loaded < 0 ? JIM_LOG_WARN : JIM_LOG_INFO, "store",
+                        loaded == 0 ? "loaded from the NAND" : loaded == 1 ? "nothing on the NAND yet" : "NAND unreadable");
+        }
+#endif
         uint32_t scratch_bytes;
         void *scratch = jim_hal_op1_idle_scratch(&scratch_bytes);
         jim_os_idle_scratch(scratch, scratch_bytes); /* E101: idle()'s FFTs in L1, not SDRAM */
@@ -599,6 +614,9 @@ int main(void)
         }
         c0 = jim_op1_cycles();
         jim_os_tick(now_ms);
+#ifdef JIM_NAND_STORE
+        jim_op1_nand_store_tick(now_ms); /* M6: a snapshot once the store has changed and gone quiet, a step a pass */
+#endif
         if (jim_os_slot_module(JIM_UNIT_INPUT, 0) == &jim_engine_library) { /* ADR 0009: its orange click's sample */
             const int32_t index = jim_library_take_request(jim_os_slot_state(JIM_UNIT_INPUT, 0));
             if (index >= 0) {

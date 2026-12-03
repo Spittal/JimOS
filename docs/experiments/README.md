@@ -5983,3 +5983,18 @@ from an emulated NAND laid out as a unit's (TE-BOOT, the image at block 4, YAFFS
 
 op1emu doesn't model timing, failures, bit errors, the NOP limit or real bad blocks: on a unit the first write waits
 for the owner (SAFETY.md S3: the driver is linked only into emulator images until then).
+
+## E114: The store's snapshots on the NAND, in op1emu (2026-12-03, platform lane; M6 stage 3)
+
+`platform/op1/src/nand_store.c` (the owner's choice: snapshots of the RAM store, two areas of 26 blocks, the header
+last; docs/plans/m6-storage.md). `jimos-emu-nandstore` through `scripts/emu-nand-write.sh`: EMPTY (a fresh region
+loads nothing), SAVE (a preset and a 200 KiB sample: snapshot 1), LOAD (the RAM store emptied and loaded: both files
+byte for byte), OTHER (a third file: snapshot 2 in the other area, all three back), CUT (a fourth file's save stopped
+half way: snapshot 2 loads, without the fourth): all OK. The NAND diff: blocks 80, 106, 107 and 131 changed, nothing
+outside 80-131; then TE-BOOT's installer installed SOUND13 over it, blocks 0-3 unchanged.
+
+A first run left the cut save's area with the old header still whole over half-erased blocks (the payload checksum
+caught it); a save now erases its area's header block first.
+
+On the unit: wired in os_main.c behind JIM_NAND_STORE (load at start, a step a main-loop pass), defined by no image:
+the first unit write waits for the owner.

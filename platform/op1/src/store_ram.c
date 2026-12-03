@@ -22,6 +22,7 @@
 
 static uint8_t *data;
 static uint32_t capacity, used;
+static uint32_t generation; /* changes at every write and removal (M6: a snapshot is saved when it moves) */
 static struct {
     char path[PATH_MAX_LEN + 1u];
     uint32_t at, size;
@@ -174,6 +175,7 @@ JIM_COLD int jim_hal_store_write(const char *path, const void *head, uint32_t he
     if (still >= 0) {
         drop(still);
     }
+    generation++;
     return 0;
 }
 
@@ -184,5 +186,31 @@ JIM_COLD int jim_hal_store_remove(const char *path)
         return -1;
     }
     drop(i);
+    generation++;
     return 0;
+}
+
+JIM_COLD void jim_op1_store_parts(uint8_t **table, uint32_t *table_bytes, uint8_t **memory, uint32_t *bytes_used)
+{
+    *table = (uint8_t *)files;
+    *table_bytes = sizeof files;
+    *memory = data;
+    *bytes_used = used;
+}
+
+JIM_COLD int jim_op1_store_loaded(uint32_t bytes_used)
+{
+    for (unsigned i = 0; i < FILES; i++) { /* the table as loaded must describe files inside what was loaded */
+        if (files[i].live > 1u || (files[i].live && (files[i].at > bytes_used || files[i].size > bytes_used - files[i].at))) {
+            jim_op1_store_init(data, capacity);
+            return -1;
+        }
+    }
+    used = bytes_used <= capacity ? bytes_used : 0u;
+    return 0;
+}
+
+JIM_COLD uint32_t jim_op1_store_generation(void)
+{
+    return generation;
 }

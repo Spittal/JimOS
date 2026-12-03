@@ -3,7 +3,8 @@
 **Status:** started 2026-12-03. Stage 1 done (the owner chose region A); stage 4 done: the read-only driver proved in
 op1emu and on the unit (E112: the real chip's ID, block 4 byte for byte, region A erased with no bad blocks). The
 software ECC (test_bch) and the write path (E113: in op1emu, only blocks 80-131 written, TE-BOOT's installer intact
-over it) are done. Next: the store on the driver, in op1emu; then the unit's first write, with the owner.
+over it) are done. Stage 3 (the snapshot store) is done in op1emu (E114) and wired into os_main behind JIM_NAND_STORE. Next: stage 5,
+the unit's first write, with the owner awake.
 
 **The owner's grant (2026-12-03, recorded here as SAFETY.md asks):** "I know that one has some safety concerns but I
 grant you the exception to experiment with the aim to never brick TE-boot." This is the owner's approval S3 asks for,
@@ -121,8 +122,7 @@ NAND:
 - wear: each save cycles one area's blocks once; SLC endures far more saves than the store will see.
 
 The cost: the store holds at most 3.25 MiB (presets and samples fit; album's recording would mostly not: it would
-need its own area or B later). **Question for the owner:** this (simple, a 3.25 MiB store), or a log-structured
-store using the whole 6.5 MiB (more work, the same safety)?
+need its own area or B later). **The owner chose this** (2026-12-03). Built: E114.
 
 Then stage 5, with the owner awake: the first write on the unit (one erase and program of block 80, read back), then
 TE-BOOT's menu checked with COM and a package reinstalled, to show goal B intact; then the store on the unit.

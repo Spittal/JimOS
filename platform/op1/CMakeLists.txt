@@ -73,6 +73,10 @@ jim_op1_image(jimos-emu-nandread SOURCES src/nand_emu.c src/nand_read.c)
 # a unit, never installed: the first write on a unit waits for the owner (docs/plans/m6-storage.md).
 jim_op1_image(jimos-emu-nandwrite SOURCES src/nand_emu_write.c src/nand_read.c src/nand_write.c src/bch.c)
 
+# jimos-emu-nandstore (M6 stage 3, E114): the RAM store's snapshots on the NAND, in op1emu only
+# (scripts/emu-nand-write.sh build/bfin-sim/platform/op1/jimos-emu-nandstore.ldr). Never on a unit.
+jim_op1_image(jimos-emu-nandstore SOURCES src/nand_emu_store.c src/nand_read.c src/nand_write.c src/nand_store.c src/bch.c src/store_ram.c LIBS jim_hal jim_engine_api)
+
 # jimos-os-nandread (M6 stage 4, docs/plans/m6-storage.md): jimos-os that reads the NAND and logs it (the ID, block 4
 # against the installed image, the application area's blocks), read only (SAFETY.md S3). Run from RAM. Never installed.
 jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
