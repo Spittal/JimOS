@@ -1,15 +1,16 @@
 # M5: Presets (the sound browser, save and recall, drum kits)
 
-**Status:** building, 2026-12-02, the Presets lane (m5-stock-parity.md). ABI 6 (ADR 0009) has needs 1, 2 and 11.
-Built on `lane/presets`, in the simulator:
-- the format and its tests;
+**Status:** built in the simulator, 2026-12-02, the Presets lane (m5-stock-parity.md), on the core's host side
+(ADR 0009, eb0a246) and storage (d7ff233). Built:
+- the format;
 - drumsynth's save, load and kits;
-- the factory presets;
+- factory presets;
 - `jim_ui_columns`;
-- the browser and its sessions.
+- the browser, with save new and delete;
+- sounds 1-8.
 
-That build runs against `sound_host.h`, a stand-in for needs 3-6. It also needs marked hooks in os.c, for the
-Platform lane to take or redo. Next: sounds 1-8, then save and delete once storage exists.
+Sessions: `presets`, `presets_drum`, `presets_save`, `sounds`. The os.c hooks are marked "Presets hook", for the
+Platform lane to take or redo.
 
 ## What the stock firmware does (the OP-1 guide v2.2, PDF pages 11-15)
 
