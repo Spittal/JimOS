@@ -4,7 +4,7 @@
  * jim/hal.h. A session is a script of commands, from a file or stdin, one per
  * line; it runs in milliseconds and gives the same pixels every time.
  *
- * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] [--wav PATH] [--store DIR]
+ * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] [--wav PATH] [--store DIR] [--input WAV]
  *        [--update-goldens]   (--store: keep the store in DIR; without it each session starts with an empty one)
  *        (no --script: commands from stdin, so a person or an agent can type them)
  *
@@ -27,6 +27,9 @@
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
  *   switch off|on            the power switch (E74)
  *   draw-cost US             each present claims to take US microseconds, as on a loaded unit (E89: frame pacing)
+ *   instrument synth|drum NAME [SAMPLE]  Sampler hook: the channel's source at run time (jim_os_set_source), from
+ *                            its instruments (sub, sampler; drumsynth, drumsampler), with a library sample if named
+ *   input library            Sampler hook: the input channel's source is the sample library's module (ADR 0009)
  *   store put FILE PATH      a file (relative to the script) into the store at PATH (the rest of the line; ADR 0009)
  *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
  *   module probe|sub|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
@@ -48,6 +51,9 @@
 
 #include "jim/engines/drive.h"
 #include "jim/engines/drumsynth.h"
+#include "jim/engines/drumsampler.h" /* Sampler hook */
+#include "jim/engines/library.h"
+#include "jim/engines/sampler.h"
 #include "jim/engines/eq.h"
 #include "jim/engines/sub.h"
 #include "jim/hal.h"
@@ -227,6 +233,60 @@ static void wav_header(FILE *f, uint32_t frames)
     fseek(f, 0, SEEK_END);
 }
 
+/* Sampler hook: --input WAV, the platform's input (mic or line) for the whole session, from its first frame (16-bit
+ * PCM, mono or stereo, 44.1 kHz); silence after its end. */
+static int16_t *input_frames; /* interleaved stereo */
+static uint32_t input_count;
+
+static int load_input(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    uint8_t h[12];
+    if (!f || fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {
+        if (f) {
+            fclose(f);
+        }
+        return -1;
+    }
+    unsigned channels = 0, bits = 0, rate = 0;
+    uint8_t c[8];
+    while (fread(c, 1, 8, f) == 8) {
+        const uint32_t size = (uint32_t)c[4] | (uint32_t)c[5] << 8 | (uint32_t)c[6] << 16 | (uint32_t)c[7] << 24;
+        if (!memcmp(c, "fmt ", 4)) {
+            uint8_t fmt[16];
+            if (size < 16 || fread(fmt, 1, 16, f) != 16) {
+                break;
+            }
+            channels = fmt[2] | fmt[3] << 8;
+            rate = (unsigned)fmt[4] | (unsigned)fmt[5] << 8 | (unsigned)fmt[6] << 16;
+            bits = fmt[14] | fmt[15] << 8;
+            fseek(f, (long)(size - 16 + (size & 1)), SEEK_CUR);
+        } else if (!memcmp(c, "data", 4)) {
+            if ((channels != 1 && channels != 2) || bits != 16 || rate != 44100) {
+                break;
+            }
+            const uint32_t frames = size / (2u * channels);
+            int16_t *raw = malloc(size ? size : 2);
+            input_frames = malloc((size_t)frames * 4u + 4u);
+            if (!raw || !input_frames || fread(raw, 1, size, f) != size) {
+                break;
+            }
+            for (uint32_t i = 0; i < frames; i++) {
+                input_frames[2 * i] = raw[i * channels];
+                input_frames[2 * i + 1] = raw[i * channels + channels - 1u];
+            }
+            free(raw);
+            input_count = frames;
+            fclose(f);
+            return 0;
+        } else {
+            fseek(f, (long)(size + (size & 1)), SEEK_CUR);
+        }
+    }
+    fclose(f);
+    return -1;
+}
+
 /* Renders the sound up to now_ms: frames due = now * 44.1, exactly. */
 static void render_audio(void)
 {
@@ -234,6 +294,15 @@ static void render_audio(void)
     static q31 left[JIM_OS_AUDIO_MAX], right[JIM_OS_AUDIO_MAX];
     while (audio_frames < due) {
         const uint32_t n = due - audio_frames < JIM_OS_AUDIO_MAX ? (uint32_t)(due - audio_frames) : JIM_OS_AUDIO_MAX;
+        if (input_frames) { /* Sampler hook: --input */
+            static q31 in_left[JIM_OS_AUDIO_MAX], in_right[JIM_OS_AUDIO_MAX];
+            for (uint32_t i = 0; i < n; i++) {
+                const uint64_t at = audio_frames + i;
+                in_left[i] = at < input_count ? (q31)input_frames[2 * at] * 65536 : 0;
+                in_right[i] = at < input_count ? (q31)input_frames[2 * at + 1] * 65536 : 0;
+            }
+            jim_os_audio_in(in_left, in_right, n);
+        }
         jim_os_audio(left, right, n);
         for (uint32_t i = 0; i < n; i++) {
             const int32_t l = left[i] >> 16, r = right[i] >> 16;
@@ -497,6 +566,31 @@ static void run_line(char *line)
             bad_command("module probe|sub, not '%s'", a);
         }
         jim_os_start(screen_w, screen_h, safe, now_ms);
+    } else if (!strcmp(command, "instrument") && a) { /* Sampler hook: a channel's source at run time */
+        char *what = strtok(0, " \t\r\n");
+        char *sample = strtok(0, "\r\n");
+        const jim_unit unit = !strcmp(a, "drum") ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
+        const jim_module *const *list;
+        const unsigned count = jim_os_instruments(unit, &list);
+        const jim_module *chosen = 0;
+        for (unsigned i = 0; i < count && what; i++) {
+            chosen = !strcmp(list[i]->name, what) ? list[i] : chosen;
+        }
+        if ((strcmp(a, "synth") && strcmp(a, "drum")) || !chosen) {
+            bad_command("instrument synth|drum NAME [SAMPLE], not '%s'", a);
+        }
+        if (jim_os_set_source(unit, chosen, 0, 0, 0, 0, sample) != 0) {
+            bad_command("instrument: %s refused", what);
+        }
+    } else if (!strcmp(command, "input") && a) { /* Sampler hook: the input channel's source */
+        static uint64_t library_state[256];
+        static void *library_memory;
+        if (strcmp(a, "library")) {
+            bad_command("input library, not '%s'", a);
+        }
+        library_memory = library_memory ? library_memory : calloc(1, jim_engine_library.bulk_size);
+        jim_os_set_module(JIM_SLOT_INPUT, &jim_engine_library, library_state, sizeof library_state, library_memory,
+                          library_memory ? jim_engine_library.bulk_size : 0u);
     } else if (!strcmp(command, "switch") && a) {
         if (strcmp(a, "off") && strcmp(a, "on")) {
             bad_command("switch off|on, not '%s'", a);
@@ -627,6 +721,11 @@ int main(int argc, char **argv)
                 return 2;
             }
             wav_header(wav, 0);
+        } else if (!strcmp(argv[i], "--input") && i + 1 < argc) { /* Sampler hook */
+            if (load_input(argv[++i]) != 0) {
+                fprintf(stderr, "jimos-sim: --input needs a 16-bit 44.1 kHz WAV: %s\n", argv[i]);
+                return 2;
+            }
         } else if (!strcmp(argv[i], "--store") && i + 1 < argc) {
             store_dir = argv[++i];
         } else if (!strcmp(argv[i], "--update-goldens")) {
@@ -673,6 +772,8 @@ int main(int argc, char **argv)
     jim_os_memory_fast_more(fast_more, sizeof fast_more);
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);
     jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
+    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sampler); /* Sampler hook */
+    jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     static uint64_t idle_scratch[16384 / 8]; /* E101: as the unit's strip buffer */
     jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);
     jim_os_catalogue_add(&jim_engine_drive);
