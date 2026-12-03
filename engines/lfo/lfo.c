@@ -197,6 +197,7 @@ static void process(void *state, const q31 *in_l, const q31 *in_r, q31 *out_l, q
 const jim_module jim_engine_lfo = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_MODULATOR,
+    .listed = { JIM_LFO_PARAM_RATE + 1, JIM_LFO_PARAM_DEPTH + 1, 0 }, /* the modulators list's bars: blue, green */
     .id = "org.jimos.lfo",
     .name = "lfo",
     .state_size = sizeof(lfo_state),

@@ -108,11 +108,14 @@ press t1
 press t2             # T2: straight to it
 expect ui bar.crumbs == master / 1/1 eq
 
-# T4: the modulators; with none, the list; orange uses one; white picks its target, orange the target's parameter
+# T4: the modulators, stacked as effects (the owner); with none, the list; "add new modulator", then orange adds one;
+# on its page white picks its target, orange the target's parameter
 press synth
 press t4
 expect ui bar.crumbs == synth / modulators
-press enc4
+press enc4           # add new modulator
+expect ui bar.crumbs == synth / add modulator
+press enc4           # lfo
 expect ui bar.mode == modulator
 turn enc3 1          # the target: sub, then its first effect (none yet: sub stays)
 turn enc4 1          # its next parameter
@@ -120,6 +123,22 @@ expect screen golden/m5-lfo.png
 down help
 expect ui help == modulator / lfo
 up help
+# a second one, from the list; the list's bars are each LFO's rate (blue) and depth (green)
+down shift
+press t4
+up shift
+turn enc4 1          # add new modulator
+press enc4
+press enc4
+expect ui bar.mode == modulator
+turn enc4 2          # its target: sub's cutoff, then on to env
+down shift
+press t4
+up shift
+expect ui list.rows == 3
+expect ui list.selected == lfo
+turn enc1 5          # blue: the second's rate, from the list
+expect screen golden/m5-modulators.png
 press t1
 expect ui bar.crumbs == synth / sub
 

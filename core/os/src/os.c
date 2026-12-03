@@ -77,8 +77,10 @@ static struct {
     const void *voice_sent[2];         /* the source state the bank was last sent to */
     int bend;                          /* shift + left or right held: -1, +1; 0 none */
     uint32_t octave_until;             /* ms: the octave shown big in the middle until then (the stock's) */
-    unsigned mod_row;                  /* the modulators list's highlighted row */
-    struct { uint8_t unit, place; int8_t param; } target[JIM_UNITS]; /* each unit's modulator's target (T4) */
+    unsigned mod_row;                  /* the modulators list's highlighted row (the add list's, while adding) */
+    int mod_adding;                    /* the list shows the modulators to add */
+    unsigned mod_shown[JIM_UNITS];     /* the modulator T4 shows: 0..JIM_MODS_MAX-1 */
+    struct { uint8_t unit, place; int8_t param; } target[JIM_UNITS][JIM_MODS_MAX]; /* each modulator's target (T4) */
     uint32_t last_input; /* ms */
     int asleep;
     uint32_t next_step;  /* ms */
@@ -169,7 +171,7 @@ static unsigned mode_place(int mode)
         return JIM_NOTE_PLACE;
     }
     if (mode == os.mode && os.over == OVER_MOD) {
-        return JIM_MOD_PLACE;
+        return JIM_MOD_PLACE + os.mod_shown[mode_channel(mode)];
     }
     return on_effects(mode) ? shown_effect(mode_unit(mode)) : 0u;
 }
@@ -421,6 +423,7 @@ static int movable(const jim_module *m, int p)
 static void mod_target_turn(const jim_input *event)
 {
     const jim_unit u = mode_channel(os.mode);
+    const unsigned k = os.mod_shown[u];
     uint8_t list[24][2];
     const unsigned n = mod_targets(u, list, 24);
     if (!n) {
@@ -428,20 +431,20 @@ static void mod_target_turn(const jim_input *event)
     }
     unsigned at = 0;
     for (unsigned i = 0; i < n; i++) {
-        at = list[i][0] == os.target[u].unit && list[i][1] == os.target[u].place ? i : at;
+        at = list[i][0] == os.target[u][k].unit && list[i][1] == os.target[u][k].place ? i : at;
     }
-    const jim_module *m = jim_os_slot_module((jim_unit)os.target[u].unit, os.target[u].place);
-    if (event->id == JIM_ENCODER_3 || os.target[u].param < 0 || !movable(m, os.target[u].param)) {
+    const jim_module *m = jim_os_slot_module((jim_unit)os.target[u][k].unit, os.target[u][k].place);
+    if (event->id == JIM_ENCODER_3 || os.target[u][k].param < 0 || !movable(m, os.target[u][k].param)) {
         at = event->id == JIM_ENCODER_3 ? (unsigned)clamp((int)at + event->delta, 0, (int)n - 1) : at;
-        os.target[u].unit = list[at][0];
-        os.target[u].place = list[at][1];
+        os.target[u][k].unit = list[at][0];
+        os.target[u][k].place = list[at][1];
         m = jim_os_slot_module((jim_unit)list[at][0], list[at][1]);
-        os.target[u].param = -1;
-        for (int p = 0; p < (int)JIM_PARAM_COUNT && os.target[u].param < 0; p++) {
-            os.target[u].param = (int8_t)(movable(m, p) ? p : -1);
+        os.target[u][k].param = -1;
+        for (int p = 0; p < (int)JIM_PARAM_COUNT && os.target[u][k].param < 0; p++) {
+            os.target[u][k].param = (int8_t)(movable(m, p) ? p : -1);
         }
     } else {
-        int p = os.target[u].param;
+        int p = os.target[u][k].param;
         for (int d = event->delta; d != 0; d += d > 0 ? -1 : 1) { /* the next movable one, either way */
             int q = p + (d > 0 ? 1 : -1);
             while (q >= 0 && q < (int)JIM_PARAM_COUNT && !movable(m, q)) {
@@ -449,9 +452,9 @@ static void mod_target_turn(const jim_input *event)
             }
             p = q >= 0 && q < (int)JIM_PARAM_COUNT ? q : p;
         }
-        os.target[u].param = (int8_t)p;
+        os.target[u][k].param = (int8_t)p;
     }
-    jim_os_route(u, 0, (jim_unit)os.target[u].unit, os.target[u].place, os.target[u].param);
+    jim_os_route(u, k, (jim_unit)os.target[u][k].unit, os.target[u][k].place, os.target[u][k].param);
 }
 
 /* The modulators the catalogue holds (T4's list). */
@@ -460,28 +463,70 @@ static unsigned modulators(const jim_module **list)
     return jim_audio_catalogue_of(JIM_MODULE_MODULATOR, list, 16u);
 }
 
-/* T4's list (the effects list's way): orange scrolls, an orange click puts the row's modulator (and shows it), shift +
- * an orange click takes it away, a blue click goes back. */
+/* The modulators a unit holds: their indexes (0..JIM_MODS_MAX-1), in order. */
+static unsigned mods_held(jim_unit u, unsigned *out)
+{
+    unsigned n = 0;
+    for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+        if (jim_os_slot_module(u, JIM_MOD_PLACE + k)) {
+            out[n++] = k;
+        }
+    }
+    return n;
+}
+
+/* T4's list (the owner: modulators stack, as effects do): a row per modulator with its listed controls' bars (ABI 5:
+ * blue, green and white turn them), then "add new modulator"; orange scrolls, an orange click opens the row (or the
+ * modulators to add), shift + an orange click removes it, a blue click goes back. */
 static void draw_mod_list(const jim_canvas *c)
 {
-    const jim_module *list[16];
-    const unsigned n = modulators(list);
-    const jim_module *current = jim_os_slot_module(mode_channel(os.mode), JIM_MOD_PLACE);
+    const jim_unit u = mode_channel(os.mode);
     jim_ui_row rows[16];
-    for (unsigned i = 0; i < n; i++) {
-        rows[i] = (jim_ui_row){ list[i]->name, list[i] == current ? "on" : "", { 0, 0, 0 } };
+    int count = 0;
+    if (os.mod_adding) {
+        const jim_module *list[16];
+        const unsigned n = modulators(list);
+        for (unsigned i = 0; i < n; i++) {
+            rows[count++] = (jim_ui_row){ list[i]->name, "", { 0, 0, 0 } };
+        }
+    } else {
+        unsigned held[JIM_MODS_MAX];
+        const unsigned n = mods_held(u, held);
+        for (unsigned i = 0; i < n; i++) {
+            const jim_module *m = jim_os_slot_module(u, JIM_MOD_PLACE + held[i]);
+            const uint8_t *v = jim_audio_values(u, JIM_MOD_PLACE + held[i]);
+            const jim_module *t = jim_os_slot_module((jim_unit)os.target[u][held[i]].unit,
+                                                     os.target[u][held[i]].place);
+            const int aimed = t && movable(t, os.target[u][held[i]].param);
+            rows[count] = (jim_ui_row){ m->name, aimed ? t->params[os.target[u][held[i]].param].name : "no target",
+                                        { 0, 0, 0 } };
+            for (unsigned k = 0; k < 3u; k++) {
+                const int lp = listed_param(m, k);
+                rows[count].bars[k] = lp >= 0 && v ? (uint8_t)(v[lp] + 1u) : 0u;
+            }
+            count++;
+        }
+        if (n < JIM_MODS_MAX) {
+            rows[count++] = (jim_ui_row){ "add new modulator", "", { 0, 0, 0 } };
+        }
     }
-    if (n) {
-        jim_ui_list(c, rows, (int)n, (int)os.mod_row);
+    if (count) {
+        jim_ui_list(c, rows, count, (int)os.mod_row);
     } else {
         jim_ui_empty(c, "no modulators", 0, 0);
     }
-    jim_ui_bar(c, mode_names[os.mode], "modulators", os.battery, os.charging, 1, 0);
+    jim_ui_bar(c, mode_names[os.mode], os.mod_adding ? "add modulator" : "modulators", os.battery, os.charging, 1, 0);
     if (os.help) {
-        const jim_ui_hint hints[] = { enc_hint(JIM_ENCODER_1, 1, "back", 0), enc_hint(JIM_ENCODER_4, 0, "scroll list", 0),
-                                      enc_hint(JIM_ENCODER_4, 1, "use it", "take it away"),
-                                      key_hint(JIM_UI_KEY_T4, "modulator", "this list") };
-        over_help(c, "modulators", hints, 4);
+        jim_ui_hint hints[6];
+        int n = 0;
+        hints[n++] = enc_hint(JIM_ENCODER_1, 1, "back", 0);
+        if (!os.mod_adding) {
+            hints[n++] = note_hint("blue, green, white: its listed controls");
+        }
+        hints[n++] = enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
+        hints[n++] = enc_hint(JIM_ENCODER_4, 1, os.mod_adding ? "add it" : "open it", os.mod_adding ? 0 : "remove it");
+        hints[n++] = key_hint(JIM_UI_KEY_T4, "modulator", "this list");
+        over_help(c, os.mod_adding ? "add modulator" : "modulators", hints, n);
     }
 }
 
@@ -494,10 +539,24 @@ static void over_turn(const jim_input *event)
         uint8_t *v = &os.voice[u == JIM_UNIT_DRUM][p];
         *v = (uint8_t)step(*v, event->delta, jim_voice_bank.choices[p]);
         send_voice(u, p);
-    } else if (event->id == JIM_ENCODER_4 && os.over == OVER_MOD_LIST) {
+    } else if (os.over == OVER_MOD_LIST) {
+        const jim_unit u = mode_channel(os.mode);
+        unsigned held[JIM_MODS_MAX];
+        const unsigned n = mods_held(u, held);
         const jim_module *list[16];
-        const unsigned n = modulators(list);
-        os.mod_row = (unsigned)clamp((int)os.mod_row + event->delta, 0, n ? (int)n - 1 : 0);
+        const unsigned rows = os.mod_adding ? modulators(list) : n + (n < JIM_MODS_MAX);
+        if (event->id == JIM_ENCODER_4) {
+            os.mod_row = (unsigned)clamp((int)os.mod_row + event->delta, 0, rows ? (int)rows - 1 : 0);
+        } else if (!os.mod_adding && os.mod_row < n && event->id <= JIM_ENCODER_3) { /* the row's listed controls */
+            const unsigned place = JIM_MOD_PLACE + held[os.mod_row];
+            const jim_module *m = jim_os_slot_module(u, place);
+            uint8_t *values = jim_audio_values(u, place);
+            const int lp = listed_param(m, (unsigned)(event->id - JIM_ENCODER_1));
+            if (values && lp >= 0) {
+                values[lp] = (uint8_t)step(values[lp], event->delta, m->choices[lp]);
+                send_param(u, place, lp);
+            }
+        }
     } else if (event->id == JIM_ENCODER_4) {
         const jim_module *list[16];
         const unsigned n = note_effects(list);
@@ -813,12 +872,13 @@ void jim_os_draw(const jim_canvas *c)
                 const int p = layer(&k) + e;
                 if (os.over == OVER_MOD && !layer(&k) && e >= 2) { /* the target: its place, its parameter's value */
                     const jim_unit u = mode_channel(os.mode);
-                    const jim_module *t = jim_os_slot_module((jim_unit)os.target[u].unit, os.target[u].place);
-                    const uint8_t *tv = jim_audio_values((jim_unit)os.target[u].unit, os.target[u].place);
-                    const int ok = t && movable(t, os.target[u].param);
-                    const char *label = !ok ? "no target" : e == 2 ? t->name : t->params[os.target[u].param].name;
+                    const unsigned mk = os.mod_shown[u];
+                    const jim_module *t = jim_os_slot_module((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
+                    const uint8_t *tv = jim_audio_values((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
+                    const int ok = t && movable(t, os.target[u][mk].param);
+                    const char *label = !ok ? "no target" : e == 2 ? t->name : t->params[os.target[u][mk].param].name;
                     jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height,
-                                     ok && e == 3 && tv ? tv[os.target[u].param] : ok ? VALUE_MAX : 0, VALUE_MAX, label);
+                                     ok && e == 3 && tv ? tv[os.target[u][mk].param] : ok ? VALUE_MAX : 0, VALUE_MAX, label);
                     continue;
                 }
                 jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, mode_values(os.mode)[p],
@@ -1155,19 +1215,38 @@ static int pages_key(jim_key key, int down)
     const int channel_mode = os.mode == MODE_SYNTH || os.mode == MODE_DRUM;
     const jim_unit ch = mode_channel(os.mode);
     if (os.over == OVER_MOD_LIST && key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4) {
-        const jim_unit u = os.mode == MODE_MASTER ? JIM_UNIT_MASTER : ch;
-        if (down && key == JIM_KEY_ENC4 && os.shift) {
-            jim_os_put(u, JIM_MOD_PLACE, 0);
-        } else if (down && key == JIM_KEY_ENC4) {
+        const jim_unit u = mode_channel(os.mode);
+        unsigned held[JIM_MODS_MAX];
+        const unsigned n = mods_held(u, held);
+        if (!down) {
+            return 1;
+        }
+        if (key == JIM_KEY_ENC1) { /* back: from adding to the list, from the list to the page */
+            os.over = os.mod_adding ? OVER_MOD_LIST : n ? OVER_MOD : OVER_NONE;
+            os.mod_adding = 0;
+            os.mod_row = 0;
+        } else if (key == JIM_KEY_ENC4 && os.mod_adding) {
             const jim_module *list[16];
-            const unsigned n = modulators(list);
-            if (os.mod_row < n && (jim_os_slot_module(u, JIM_MOD_PLACE) == list[os.mod_row] ||
-                                   jim_os_put(u, JIM_MOD_PLACE, list[os.mod_row]) == 0)) {
-                os.target[u].param = -1; /* a new one: no target until white or orange picks one */
+            const unsigned count = modulators(list);
+            unsigned k = 0;
+            while (k < JIM_MODS_MAX && jim_os_slot_module(u, JIM_MOD_PLACE + k)) {
+                k++;
+            }
+            if (os.mod_row < count && k < JIM_MODS_MAX && jim_os_put(u, JIM_MOD_PLACE + k, list[os.mod_row]) == 0) {
+                os.target[u][k].param = -1; /* no target until white or orange picks one */
+                os.mod_shown[u] = k;
+                os.mod_adding = 0;
                 os.over = OVER_MOD;
             }
-        } else if (down && key == JIM_KEY_ENC1) {
-            os.over = OVER_NONE;
+        } else if (key == JIM_KEY_ENC4 && os.mod_row < n && os.shift) { /* remove it */
+            jim_os_put(u, JIM_MOD_PLACE + held[os.mod_row], 0);
+            os.mod_row = os.mod_row > 0 && os.mod_row >= n - 1u ? os.mod_row - 1u : os.mod_row;
+        } else if (key == JIM_KEY_ENC4 && os.mod_row < n) { /* open it */
+            os.mod_shown[u] = held[os.mod_row];
+            os.over = OVER_MOD;
+        } else if (key == JIM_KEY_ENC4) { /* add new modulator */
+            os.mod_adding = 1;
+            os.mod_row = 0;
         }
         return 1;
     }
@@ -1218,10 +1297,19 @@ static int pages_key(jim_key key, int down)
         if (down && (channel_mode || os.mode == MODE_MASTER)) {
             jim_browser_close();
             os.view = VIEW_PAGE;
-            if (os.shift || !jim_os_slot_module(ch, JIM_MOD_PLACE)) {
+            unsigned held[JIM_MODS_MAX];
+            const unsigned n = mods_held(ch, held);
+            os.mod_adding = 0;
+            if (os.shift || !n) { /* the list; with none, straight to it (as the effects list) */
                 os.over = OVER_MOD_LIST;
                 os.mod_row = 0;
+                for (unsigned i = 0; i < n; i++) {
+                    os.mod_row = held[i] == os.mod_shown[ch] ? i : os.mod_row;
+                }
             } else {
+                if (!jim_os_slot_module(ch, JIM_MOD_PLACE + os.mod_shown[ch])) {
+                    os.mod_shown[ch] = held[0]; /* the one shown last, or the first */
+                }
                 os.over = OVER_MOD;
             }
         }
