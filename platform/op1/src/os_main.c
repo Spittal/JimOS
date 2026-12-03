@@ -990,7 +990,9 @@ int main(void)
                 jim_str_append(line, sizeof line, n);
                 jim_hal_log(JIM_LOG_INFO, "store", line);
             }
-            if (state == JIM_YAFFS_STORE_FAILED) /* region A only then */
+            if (state != JIM_YAFFS_STORE_FAILED) { /* region A only if the stock area is unusable */
+                logged = jim_op1_nand_store_sequence(); /* its retirement isn't a save */
+            } else
 #endif
             jim_op1_nand_store_tick(now_ms);
             if (jim_op1_nand_store_sequence() != logged) {

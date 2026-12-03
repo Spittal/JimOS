@@ -6351,3 +6351,13 @@ The writer gained a step-wise create (first header, chunks, last header) and rem
 
 Script lessons: each emulator run needs its own directory (the installer's `otp.bin`, with no key, kept the next boot
 in TE-BOOT's menu), and each emulator must be stopped before the next one opens the same NAND.
+
+**On the unit** (jimos-os d8ee31e from RAM over the installed SOUND15, 2026-12-03). First a backup of the store
+(`sub 01`, `local/backups/`). Then:
+1. The stock area mounted in 4.7 s (555 free blocks). No snapshot was there, so the store region A had loaded was
+   saved as `/jimos/store` (snapshot 1), and region A was retired.
+2. After a restart, SOUND15 (which knows only region A) found nothing there, as designed. jimos-os from RAM again:
+   "files loaded 1", and a backup equals the one taken before the move.
+
+The log's "saved to the NAND: snapshot 0" after the retirement was region A's logger seeing its sequence reset: it now
+speaks only when region A is in use.
