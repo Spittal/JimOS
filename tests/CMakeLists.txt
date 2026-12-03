@@ -83,6 +83,16 @@ target_link_libraries(test_store PRIVATE jim_os jim_gfx)
 add_test(NAME test_store COMMAND test_store)
 set_tests_properties(test_store PROPERTIES LABELS unit TIMEOUT 300)
 
+# The NAND's BCH code (M6): 4-bit correction a 512-byte chunk, host only (the Blackfin simulator's 300 s would not
+# hold its random trials).
+if(JIM_TARGET STREQUAL "host")
+    add_executable(test_bch test_bch.c ../platform/op1/src/bch.c support/test.c support/test_io_host.c)
+    target_compile_definitions(test_bch PRIVATE JIM_TEST_HOST)
+    target_include_directories(test_bch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
+    add_test(NAME test_bch COMMAND test_bch)
+    set_tests_properties(test_bch PROPERTIES LABELS unit TIMEOUT 300)
+endif()
+
 # The OP-1's key map and encoder decoding (E38): plain C from platform/op1, tested on both targets.
 if(JIM_TARGET STREQUAL "host")
     add_executable(test_keys_decode test_keys_decode.c ../platform/op1/src/keys_decode.c support/test.c
