@@ -6448,3 +6448,18 @@ turned the mount into a full one. It is now printed when the store is ready.
 - The key C4 played through `jimos do` reached CoreMIDI as `90 3c 64` and `80 3c 00` (MIDI 1.0 voice messages in
   CoreMIDI's universal packets, `0x20903c64`).
 - At 4 minutes it restarted into SOUND16, as planned; the MIDI device left the Mac's list.
+
+**Release checks for SOUND17** (2026-12-03: the fast mount E127, USB MIDI E128, motion for modules). `check.sh
+--device` passes. From RAM, each read from the installed SOUND16's boot after it:
+- hang test: "no clean restart: hung, or power";
+- NMI test: its NMIs counted, then the same;
+- crash test: "misaligned data access";
+- stall test: "the audio stopped for 2 s", after a fix to the test.
+
+**The stall test's fix.** It first ran 140 s without stopping anything. Its trigger, `now >= 5 s && heard_at < 5 s`,
+needed a main-loop pass after 5 s with no new audio block since one before 5 s; with this build's busier loop every
+pass saw a new block. It now masks the audio interrupt once at 5 s. The net itself was never at fault: it then fired
+as before.
+
+The burst test: 20 burst-on lines, all `amgctl 01F2 ppi 00080800`. `build/release/SOUND17.OP1` (sha256
+7fc5da06...7411fd), gate passed. Not flashed yet: that waits for the owner (COM).

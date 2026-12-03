@@ -931,7 +931,10 @@ int main(void)
             jim_crash_now(JIM_CRASH_AUDIO); /* E69: the audio interrupt stopped: record it and restart */
         }
 #if JIM_TEST_CRASH == 2
-        if (now_ms >= 5000u && heard_at < 5000u) { /* jimos-os-stalltest (E69): the audio interrupt masked */
+        static int stopped; /* once, at 5 s (E128: `heard_at < 5000` needed a pass with no new block after 5 s, which a
+                             * busier main loop never had) */
+        if (now_ms >= 5000u && !stopped) { /* jimos-os-stalltest (E69): the audio interrupt masked */
+            stopped = 1;
             jim_hal_log(JIM_LOG_WARN, "test", "stopping the audio interrupt on purpose");
             uint32_t mask;
             __asm__ volatile("CLI %0;" : "=d"(mask));
