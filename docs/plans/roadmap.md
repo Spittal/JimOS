@@ -86,8 +86,8 @@ Global services are part of the core, not modules:
 | DX | The simulator, the `jimos` CLI and MCP server, op1emu as the exact tier | [developer-experience.md](developer-experience.md) | done for daily work: `jimos-sim` and its sessions, `jimos run/log/do/screenshot/crash`; the MCP server not yet |
 | UI | The UI kit: widgets, layout, binding, theme, guidelines | [ui-kit.md](ui-kit.md) | in use: lists, bars, help with icons (E104), empty states, columns |
 | M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | done: the module ABI (6, ADR 0009), the slot graph and stacks (ADR 0008), the guard; loading modules from disk is still to come |
-| M5 | Pretty much stock parity: sampler, presets, envelope and play mode, tempo and two sequencers, mixer, album, delay, reverb, LFO | [m5-stock-parity.md](m5-stock-parity.md) | built 2026-12-03 (E110, SOUND12); now the owner's polish: [m5-polish.md](m5-polish.md) |
-| M6 | Storage that survives a restart: the NAND, its experiment and safety review (SAFETY.md S3), then presets, samples, album and settings kept | to be planned | next after the polish |
+| M5 | Pretty much stock parity: sampler, presets, envelope and play mode, tempo and two sequencers, mixer, album, delay, reverb, LFO | [m5-stock-parity.md](m5-stock-parity.md) | built 2026-12-03 (E110, SOUND12); the owner's polish in SOUND13 ([m5-polish.md](m5-polish.md)) |
+| M6 | Storage that survives a restart: the NAND, its experiment and safety review (SAFETY.md S3), then presets, samples, album and settings kept | [m6-storage.md](m6-storage.md) | started 2026-12-03 (the owner's grant to experiment) |
 | M7 | Modules from disk: the `modules` folder in disk mode, hot reload for developers | [m4-modules.md](m4-modules.md) | to be planned |
 | M8+ | More engines, effects and sequencers; USB MIDI and audio | to be planned | |
 
