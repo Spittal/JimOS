@@ -6,7 +6,7 @@ press help
 up shift
 turn enc4 1                      # orange scrolls the list
 turn enc3 1                      # white: force simple synth view on
-press enc1
+press synth                      # a mode key leaves settings
 expect ui label.enc1 == level
 expect ui label.enc2 == two
 down shift                       # the shift layer while held

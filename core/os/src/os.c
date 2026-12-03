@@ -404,14 +404,13 @@ void jim_os_draw(const jim_canvas *c)
         };
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_list(c, rows, SETTINGS, os.setting);
-        jim_ui_bar(c, "settings", "page 1", os.battery, os.charging, 1, 0); /* a blue click goes back */
+        jim_ui_bar(c, "settings", "page 1", os.battery, os.charging, 0, 0); /* the top: nothing to go back to */
         if (os.help) { /* the help conventions: blue, then orange; what orange does depends on the row */
             static char title[JIM_UI_VALUE_MAX];
             jim_str_copy(title, sizeof title, "settings / ");
             jim_str_append(title, sizeof title, rows[os.setting].name);
-            jim_ui_hint hints[3]; /* left to right: blue's click, white's turn or orange's click, orange's turn */
+            jim_ui_hint hints[4]; /* left to right: white's turn, orange's turn, orange's click; then how to leave */
             int n = 0;
-            hints[n++] = enc_hint(JIM_ENCODER_1, 1, "back", 0);
             if (os.setting != ROW_FINDER) {
                 hints[n++] = enc_hint(JIM_ENCODER_3, 0, "change it", 0);
             }
@@ -419,6 +418,7 @@ void jim_os_draw(const jim_canvas *c)
             if (os.setting == ROW_FINDER) {
                 hints[n++] = enc_hint(JIM_ENCODER_4, 1, "open it", 0);
             }
+            hints[n++] = note_hint("a mode key leaves settings"); /* the owner: a key on the unit, not blue */
             jim_ui_hints(c, title, hints, n, 0);
         }
         return;
@@ -630,7 +630,8 @@ static void send_param(jim_unit unit, unsigned place, int e)
 }
 
 /* The settings page's controls; 1 if `event` was one of them. Orange (enc4) turned scrolls (the owner, 2026-12-02:
- * orange scrolls every list), white (enc3) turned edits the selected row; a blue click goes back (closes the page), an orange click goes to the next page (there
+ * orange scrolls every list), white (enc3) turned edits the selected row; a blue click does nothing (the top page; a mode
+ * key leaves settings, the owner), an orange click goes to the next page (there
  * is only one so far). Notes still play. */
 static int settings_input(const jim_input *event)
 {
@@ -647,10 +648,8 @@ static int settings_input(const jim_input *event)
         }
         return 1; /* every encoder belongs to the page while it is open */
     }
-    if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC1) {
-        os.settings = 0; /* blue click: back */
-        jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
-        return 1;
+    if (event->id == JIM_KEY_ENC1) {
+        return 1; /* the owner: settings' top page has nothing to go back to; a mode key leaves it */
     }
     if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC4) {
         if (os.setting == ROW_FINDER) { /* orange click on a row that opens something: open it */
@@ -938,6 +937,10 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             jim_hal_log(JIM_LOG_INFO, "os", os.monitor ? "input on" : "input off");
         }
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
+        if (os.settings) { /* the owner: a key on the unit leaves settings, for that mode */
+            os.settings = 0;
+            jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
+        }
         /* E104 (the owner): a mode key opens the mode's main page, and the mode left forgets where it was (its page,
          * the effect T3 showed, the list's row), as the stock firmware does: a fresh start each time. */
         const jim_unit left = mode_unit(os.mode);

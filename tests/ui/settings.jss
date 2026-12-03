@@ -1,10 +1,10 @@
-# The settings page (the owner, 2026-12-01): shift + help opens it; a list, orange (enc4) scrolls as every list, white (enc3) edits (the owner, 2026-12-02); a blue click goes back, an orange click is the next page (none yet).
+# The settings page (the owner, 2026-12-01): shift + help opens it; a list, orange (enc4) scrolls as every list, white (enc3) edits (the owner, 2026-12-02); a mode key leaves it (the owner, 2026-12-02: no blue back at the top), an orange click is the next page (none yet).
 
 down shift
 press help
 up shift
 expect ui bar.mode == settings
-expect ui bar.back == blue           # a blue click goes back: the blue arrow
+expect no ui bar.back                # the top: nothing to go back to (a mode key leaves)
 expect ui list.rows == 3
 expect ui list.selected == screen timeout
 expect ui list.value == 10 min          # the default (the owner, 2026-12-02)
@@ -12,9 +12,9 @@ expect visible
 expect screen golden/settings.png
 down help                       # help: the row's controls, blue then orange
 expect ui help == settings / screen timeout
-expect ui hint.0 == blue click: back
-expect ui hint.1 == white turn: change it
-expect ui hint.2 == orange turn: scroll list
+expect ui hint.0 == white turn: change it
+expect ui hint.1 == orange turn: scroll list
+expect ui hint.2 == a mode key leaves settings
 up help
 turn enc3 -5                    # 10 min -> 10 s
 expect ui list.value == 10 s
@@ -27,7 +27,9 @@ expect ui list.value == >             # it opens something: the orange arrow
 turn enc4 -1
 press enc4                      # orange click on a setting: the next page; none yet, still here
 expect ui list.rows == 3
-press enc1                      # blue click: back
+press enc1                      # blue click: nothing, at the top
+expect ui list.rows == 3
+press synth                     # a mode key leaves
 expect no ui list.rows
 expect ui bar.mode == synth
 expect no ui bar.back
@@ -45,7 +47,7 @@ press help
 up shift
 turn enc4 1
 turn enc3 1                     # force simple synth view: on
-press enc1
+press synth
 expect no ui probe
 expect ui label.enc1 == level    # the standard screen instead
 

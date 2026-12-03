@@ -35,7 +35,7 @@ expect no ui finder.left
 expect ui bar.mode == settings
 expect log finder closed
 expect visible
-press enc1                  # blue click: back to the shell, in the new safe area
+press synth                 # a mode key: back to the shell, in the new safe area
 expect ui bar.mode == synth
 expect visible
 expect screen golden/finder-applied.png

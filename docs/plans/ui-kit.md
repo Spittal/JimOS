@@ -120,7 +120,8 @@ the bezel, and `screenshot ... bezel` shows what the user would miss.
   are notes on anything else, never a description of its encoders.
 - **Clicks mean the same everywhere:** an orange click enters, opens, adds
   or confirms; a blue click goes back or cancels, wherever there is
-  somewhere to go back to.
+  somewhere to go back to. The top of a page stack (settings) has none: a
+  key on the unit (a mode key) leaves it (the owner, 2026-12-02).
 - Values show units, and the same quantity is formatted the same everywhere.
 - What each key does across modules: shift as the modifier, holding help,
   the T1–T4 pages.

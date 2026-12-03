@@ -7,7 +7,7 @@ press help
 up shift
 turn enc3 -4                # 10 min -> 30 s
 expect ui list.value == 30 s
-press enc1
+press synth                 # a mode key leaves settings
 wait 29s
 expect ui bar.mode == synth
 expect no ui screensaver
