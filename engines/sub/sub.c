@@ -4,7 +4,8 @@
  * Per voice: a band-limited saw, a band-limited pulse (difference of two
  * saws) a few cents above it with its width swept by a slow LFO, a
  * trapezoidal state-variable low-pass, amp and filter ADSRs, velocity, and a
- * fixed stereo position. 16 voices, oldest stolen.
+ * fixed stereo position. Eight voices; the shared voice (jim/dsp/voice.h, JIM_FLAG_VOICE) plays them: the amp
+ * envelope, play mode, glide, unison and bend are the host's voice bank (T2), the same on every engine.
  *
  * Parameters (one per encoder): cutoff, resonance, filter envelope amount,
  * detune.
@@ -14,8 +15,9 @@
  * itself, and gains are interpolated linearly per sample. Because the grid
  * is absolute, output does not depend on how the host splits blocks (the
  * block-size test proves it). Events act at their exact frame: a note-on
- * starts its oscillators there and ramps its gain to the next tick; note-offs
- * and parameter changes take effect at the next tick (at most 0.7 ms later).
+ * starts its oscillators there and ramps its gain to the next tick, a pitch
+ * change (mono, legato) lands there; note-offs and parameter changes take
+ * effect at the next tick (at most 0.7 ms later).
  *
  * Build with JIM_SUB_MONO to render without the stereo spread (both outputs
  * equal; one gain per voice instead of two). The benchmark builds both to
@@ -30,6 +32,7 @@
 #include "jim/dsp/osc_blep.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/svf.h"
+#include "jim/dsp/voice.h"
 
 #ifndef JIM_SUB_MONO
 #define JIM_SUB_MONO 0
@@ -42,24 +45,19 @@
 #define JIM_SUB_DESCRIPTOR jim_engine_sub
 #endif
 
-#define VOICES 16
-#define TICK 32u
+#define VOICES JIM_VOICES
+#define TICK JIM_VOICE_TICK
 #define TICK_SHIFT 5
-#define VOICE_GAIN ((q15)11469) /* 0.35: 16 voices at full level clip only rarely */
+#define VOICE_GAIN ((q15)11469) /* 0.35 a voice */
 
 enum { PARAM_CUTOFF, PARAM_RESONANCE, PARAM_ENV_AMOUNT, PARAM_DETUNE };
 
 /*
- * Envelope constants for TICK = 32 at 44.1 kHz (1378.125 ticks per second),
- * from attack time t: step = (2^31 - 1) / (t * 1378.125); from a decay or
- * release time constant tau: coef = exp(-1 / (tau * 1378.125)) * 2^31.
+ * The filter envelope's constants for TICK = 32 at 44.1 kHz (1378.125 ticks
+ * per second), from attack time t: step = (2^31 - 1) / (t * 1378.125); from a
+ * decay or release time constant tau: coef = exp(-1 / (tau * 1378.125)) * 2^31.
+ * The amp envelope is the voice bank's (jim/dsp/voice.h).
  */
-static const jim_adsr_shape amp_shape = {
-    .attack_step = 311652956,  /* 5 ms */
-    .decay_coef = 2143036075,  /* tau 350 ms */
-    .sustain = 1503238553,     /* 0.7 */
-    .release_coef = 2141259626 /* tau 250 ms */
-};
 static const jim_adsr_shape filter_shape = {
     .attack_step = 519421593,  /* 3 ms */
     .decay_coef = 2142295709,  /* tau 300 ms */
@@ -75,6 +73,7 @@ typedef struct voice {
     jim_phase phase1, phase2;
     uint32_t increment1, increment2;
     jim_blep_norm norm1, norm2;
+    uint32_t normed1, normed2;      /* the increments norm1 and norm2 were made for */
     uint32_t width, width_step;     /* pulse width as a phase offset */
     jim_svf filter;
     jim_svf_coefs coefs;
@@ -83,20 +82,16 @@ typedef struct voice {
     q31 gain_r, step_r, target_r;
 #endif
     /* Control rate. */
-    jim_adsr amp, fenv;
+    jim_adsr fenv;
     uint32_t lfo;
-    q15 velocity;
-    q15 pan_l, pan_r;
-    uint32_t age;
-    uint8_t note;
-    bool held;
-    bool active;
+    q15 pan_l, pan_r;  /* the slot's place in the stereo field (unison places its own) */
+    bool active;       /* rendering: the shared voice sounds, or its gain ramp hasn't landed */
 } voice;
 
 typedef struct sub_state {
     voice voices[VOICES];
+    jim_voices shared;   /* the amp envelope, play mode and pitch of each voice (voice i is shared.voice[i]) */
     uint32_t tick_pos;   /* frames since the last tick, 0..TICK-1 */
-    uint32_t next_age;
     int32_t cutoff;      /* base cutoff pitch, 1/256 semitone */
     q31 damping;
     int32_t env_amount;  /* 1/256 semitone at full envelope */
@@ -119,10 +114,10 @@ static void set_param(sub_state *s, uint8_t index, q15 value)
 static void place_voices(sub_state *s)
 {
     for (uint32_t i = 0; i < VOICES; i++) {
-        /* Positions -7..+8 (of 8) in a scattered order so neighbours differ. */
-        int32_t position = (int32_t)((i * 5u) % VOICES) - 7;
-        /* angle in [0, 1] quarter cycles, Q16: 0.5 + 0.7 * position / 16 */
-        int32_t angle = 32768 + (position * 45875) / 16;
+        /* Positions -3..+4 (of 4) in a scattered order so neighbours differ. */
+        int32_t position = (int32_t)((i * 5u) % VOICES) - 3;
+        /* angle in [0, 1] quarter cycles, Q16: 0.5 + 0.7 * position / 8 */
+        int32_t angle = 32768 + (position * 45875) / 8;
         jim_phase phase = (uint32_t)angle << 14;
         s->voices[i].pan_l = jim_sine_q15_at(phase + 0x40000000u); /* cos */
         s->voices[i].pan_r = jim_sine_q15_at(phase);               /* sin */
@@ -137,6 +132,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
         set_param(s, i, JIM_SUB_DESCRIPTOR.params[i].initial);
     }
     place_voices(s);
+    jim_voices_init(&s->shared);
 }
 
 /* Triangle LFO, -2^29..2^29, from a phase. */
@@ -151,24 +147,57 @@ static int32_t triangle(uint32_t phase)
  * the new targets over `frames` frames (TICK, or what is left of the
  * current tick for a note that starts mid-way).
  */
-static void voice_control(const sub_state *s, voice *v, uint32_t frames)
+/* A polyBLEP norm kept within 1/64 of its increment: while glide or bend move the pitch every tick, it is remade only
+ * when the increment has moved more than that since (a 32-bit division, about 190 cycles; bench_voice). The
+ * correction's shape is then off by at most 1.6 %, against a correction that is itself a few percent of the step. */
+static void renorm(uint32_t increment, uint32_t *normed, jim_blep_norm *norm)
 {
-    q31 amp = jim_adsr_tick(&v->amp, &amp_shape);
+    const uint32_t moved = increment > *normed ? increment - *normed : *normed - increment;
+    if (moved > *normed >> 6) {
+        *norm = jim_blep_norm_for(increment);
+        *normed = increment;
+    }
+}
+
+/* The oscillators' increments from the shared voice's pitch now (glide, bend and unison in it). */
+static void tune(const sub_state *s, voice *v, jim_voice *shared)
+{
+    v->increment1 = shared->increment;
+    v->increment2 = v->increment1 + (v->increment1 >> 15) * (uint32_t)s->detune;
+    renorm(v->increment1, &v->normed1, &v->norm1);
+    renorm(v->increment2, &v->normed2, &v->norm2);
+    shared->moved = 0;
+}
+
+static void voice_control(sub_state *s, voice *v, uint32_t frames)
+{
+    const unsigned slot = (unsigned)(v - s->voices);
+    jim_voice *shared = &s->shared.voice[slot];
+    q31 amp = jim_voice_tick(&s->shared, slot);
     q31 fenv = jim_adsr_tick(&v->fenv, &filter_shape);
+    if (shared->moved) {
+        tune(s, v, shared);
+    }
 
     int32_t pitch = s->cutoff + ((s->env_amount * (fenv >> 16)) >> 15)
-                    + ((int32_t)v->note - 60) * 128; /* half keyboard tracking */
+                    + ((int32_t)shared->note - 60) * 128; /* half keyboard tracking */
     v->coefs = jim_svf_design(pitch, s->damping);
 
     v->lfo += LFO_INCREMENT_PER_TICK;
     uint32_t width_target = 0x80000000u + (uint32_t)((triangle(v->lfo) >> 1) * 5); /* 50% +- 31% */
 
-    q31 level = q31_mul_q15(q31_mul_q15(amp, v->velocity), VOICE_GAIN);
+    q31 level = q31_mul_q15(q31_mul_q15(amp, shared->velocity), VOICE_GAIN);
 #if JIM_SUB_MONO
     v->target_l = level;
 #else
-    v->target_l = q31_mul_q15(level, v->pan_l);
-    v->target_r = q31_mul_q15(level, v->pan_r);
+    q15 pan_l = v->pan_l, pan_r = v->pan_r;
+    if (s->shared.mode != JIM_VOICE_POLY) { /* mono and legato in the centre, unison voices in their spread */
+        const jim_phase phase = (uint32_t)(shared->pan + 32768) << 14;
+        pan_l = jim_sine_q15_at(phase + 0x40000000u);
+        pan_r = jim_sine_q15_at(phase);
+    }
+    v->target_l = q31_mul_q15(level, pan_l);
+    v->target_r = q31_mul_q15(level, pan_r);
 #endif
     if (frames == TICK) {
         v->step_l = (v->target_l - v->gain_l) >> TICK_SHIFT;
@@ -188,6 +217,7 @@ static void voice_control(const sub_state *s, voice *v, uint32_t frames)
 /* At each tick boundary: snap ramps to their targets, then plan the next tick. */
 static void control_tick(sub_state *s)
 {
+    jim_voices_tick(&s->shared);
     for (size_t i = 0; i < VOICES; i++) {
         voice *v = &s->voices[i];
         if (!v->active) {
@@ -197,7 +227,7 @@ static void control_tick(sub_state *s)
 #if !JIM_SUB_MONO
         v->gain_r = v->target_r;
 #endif
-        if (v->amp.stage == JIM_ADSR_IDLE && v->gain_l == 0) {
+        if (!s->shared.voice[i].active && v->gain_l == 0) {
             v->active = false; /* released to silence, and the ramp has landed */
             continue;
         }
@@ -205,49 +235,54 @@ static void control_tick(sub_state *s)
     }
 }
 
-static voice *allocate_voice(sub_state *s)
+/* A new note on voice `slot` (the shared voice chose it): its oscillators and filter start afresh, from phases that
+ * depend only on the slot, so the result doesn't depend on history. */
+static void start(sub_state *s, unsigned slot)
 {
-    voice *oldest = &s->voices[0];
-    for (size_t i = 0; i < VOICES; i++) {
-        voice *v = &s->voices[i];
-        if (!v->active) {
-            return v;
-        }
-        if (v->age < oldest->age) {
-            oldest = v;
-        }
-    }
-    return oldest;
-}
-
-static void note_on(sub_state *s, const jim_event *event)
-{
-    voice *v = allocate_voice(s);
-    uint32_t slot = (uint32_t)(v - s->voices);
-    v->note = event->note;
-    v->velocity = (q15)(event->velocity * 258); /* 127 -> 32766 */
-    v->increment1 = jim_note_to_increment(event->note);
-    v->increment2 = v->increment1 + (v->increment1 >> 15) * (uint32_t)s->detune;
-    v->norm1 = jim_blep_norm_for(v->increment1);
-    v->norm2 = jim_blep_norm_for(v->increment2);
-    /* Deterministic starting phases: the result must not depend on history. */
+    voice *v = &s->voices[slot];
+    v->normed1 = v->normed2 = 0; /* norms made afresh */
+    tune(s, v, &s->shared.voice[slot]);
     v->phase1 = 0;
     v->phase2 = slot << 28;
     v->lfo = slot << 28;
     v->width = 0x80000000u;
     v->filter = (jim_svf){ 0, 0 };
-    v->amp = (jim_adsr){ 0, JIM_ADSR_IDLE };
     v->fenv = (jim_adsr){ 0, JIM_ADSR_IDLE };
-    jim_adsr_gate_on(&v->amp);
-    jim_adsr_gate_on(&v->fenv);
     v->gain_l = 0;
 #if !JIM_SUB_MONO
     v->gain_r = 0;
 #endif
-    v->held = true;
     v->active = true;
-    v->age = s->next_age++;
-    voice_control(s, v, TICK - s->tick_pos);
+}
+
+/* What the shared voice did at an event, applied to the voices it names (`mask`). */
+static void follow(sub_state *s, uint32_t mask)
+{
+    for (unsigned i = 0; mask; i++, mask >>= 1) {
+        if (!(mask & 1u)) {
+            continue;
+        }
+        voice *v = &s->voices[i];
+        const uint32_t news = jim_voice_take(&s->shared, i);
+        if (news & JIM_VOICE_STARTED) {
+            start(s, i);
+        }
+        if (news & JIM_VOICE_TRIGGERED) {
+            jim_adsr_gate_on(&v->fenv);
+        }
+        if (news & JIM_VOICE_RELEASED) {
+            jim_adsr_gate_off(&v->fenv);
+        }
+        if (news & JIM_VOICE_STARTED) {
+            voice_control(s, v, TICK - s->tick_pos); /* ramp in from here to the next tick */
+        }
+    }
+    /* A new pitch at the event's frame (mono, legato, unison), not a tick later. */
+    for (unsigned i = 0; i < VOICES; i++) {
+        if (s->voices[i].active && s->shared.voice[i].moved) {
+            tune(s, &s->voices[i], &s->shared.voice[i]);
+        }
+    }
 }
 
 static void handle_event(void *state, const jim_event *event)
@@ -255,20 +290,22 @@ static void handle_event(void *state, const jim_event *event)
     sub_state *s = state;
     switch (event->type) {
     case JIM_EVENT_NOTE_ON:
-        note_on(s, event);
+        follow(s, jim_voices_note_on(&s->shared, event->note, event->velocity));
         break;
     case JIM_EVENT_NOTE_OFF:
-        for (size_t i = 0; i < VOICES; i++) {
-            voice *v = &s->voices[i];
-            if (v->held && v->note == event->note) {
-                v->held = false;
-                jim_adsr_gate_off(&v->amp);
-                jim_adsr_gate_off(&v->fenv);
-            }
-        }
+        follow(s, jim_voices_note_off(&s->shared, event->note));
         break;
     case JIM_EVENT_PARAM:
         set_param(s, event->param, event->value);
+        break;
+    case JIM_EVENT_VOICE:
+        follow(s, jim_voices_set(&s->shared, event->param, event->value));
+        break;
+    case JIM_EVENT_BEND:
+        jim_voices_bend(&s->shared, event->value);
+        break;
+    case JIM_EVENT_STOP:
+        follow(s, jim_voices_stop(&s->shared));
         break;
     default:
         break;
@@ -397,6 +434,7 @@ const jim_module JIM_SUB_DESCRIPTOR = {
     .name = JIM_SUB_MONO ? "sub (mono)" : JIM_SUB_BLEP4 ? "sub (blep4)" : "sub",
     .state_size = sizeof(sub_state),
     .state_align = _Alignof(sub_state),
+    .flags = JIM_FLAG_VOICE,
     .params = {
         { "cutoff", 14000 },
         { "resonance", 12000 },

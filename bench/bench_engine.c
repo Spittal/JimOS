@@ -57,8 +57,8 @@ typedef struct bench_case {
 
 /*
  * Two phases, measured separately because they take different code paths:
- *   attack   blocks 0-63: every voice's envelope is moving (the sine engine's
- *            default attack lasts 2735 frames, about 85 blocks)
+ *   attack   blocks 0-63: the first 46 ms, the voice bank's 4.8 ms attack
+ *            then its decay: every voice's envelope is moving
  *   sustain  blocks 128-327: every voice is held (the headline figure)
  * One line per case:
  *   engine scenario voices | attack c/s/v | sustain c/s/v | mean worst per-mille
@@ -98,16 +98,21 @@ static int bench(const bench_case *c)
 
 int main(void)
 {
+    /* Eight voices (the owner, ADR 0009): the 16-note scenarios of E9 would steal half of them. */
     static const bench_case cases[] = {
-        { &jim_engine_sine, &jim_scenario_stress16, 16 },
+        { &jim_engine_sine, &jim_scenario_held8, 8 },
+        { &jim_engine_sine, &jim_scenario_sustain8, 8 },
+        { &jim_engine_sine, &jim_scenario_glide8, 8 },
         { &jim_engine_sub, &jim_scenario_held1, 1 },
         { &jim_engine_sub, &jim_scenario_held4, 4 },
+        { &jim_engine_sub, &jim_scenario_unison4, 4 },
         { &jim_engine_sub, &jim_scenario_held8, 8 },
-        { &jim_engine_sub, &jim_scenario_stress16, 16 },
-        { &jim_engine_sub_mono, &jim_scenario_stress16, 16 },
-        { &jim_engine_sub, &jim_scenario_high16, 16 },
-        { &jim_engine_sub_blep4, &jim_scenario_stress16, 16 },
-        { &jim_engine_sub_blep4, &jim_scenario_high16, 16 },
+        { &jim_engine_sub, &jim_scenario_sustain8, 8 },
+        { &jim_engine_sub, &jim_scenario_glide8, 8 },
+        { &jim_engine_sub_mono, &jim_scenario_held8, 8 },
+        { &jim_engine_sub, &jim_scenario_high8, 8 },
+        { &jim_engine_sub_blep4, &jim_scenario_held8, 8 },
+        { &jim_engine_sub_blep4, &jim_scenario_high8, 8 },
     };
     jim_sim_puts("cycles/sample/voice; budget/block ");
     jim_sim_put_u32(BUDGET_PER_BLOCK);
