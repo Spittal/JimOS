@@ -227,6 +227,26 @@ static void test_round_trip(void)
     CHECK(same);
 }
 
+/* ADR 0009: the voice bank (T2) kept with a sound: the VOIC chunk, read back as written; a file without one has none. */
+static void test_voice_bank(void)
+{
+    const int32_t plain = encoded();
+    CHECK(plain > 0);
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)plain), JIM_SOUND_OK);
+    CHECK_EQ_I(b.has_voice, 0);
+    a.has_voice = 1;
+    for (int p = 0; p < 8; p++) {
+        a.voice[p] = (int16_t)(1000 * p + 7);
+    }
+    const int32_t n = encoded();
+    CHECK_EQ_I(n, plain + 8 + 1 + 16 + 3); /* the chunk: tag and length, count, eight values, padding */
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
+    CHECK_EQ_I(b.has_voice, 1);
+    CHECK_EQ_I(b.voice[0], 7);
+    CHECK_EQ_I(b.voice[7], 7007);
+    a.has_voice = 0;
+}
+
 static void test_factory_presets(void)
 {
     const jim_module *const modules[] = { &jim_engine_sub, &jim_engine_sine, &jim_engine_drumsynth };
@@ -316,6 +336,7 @@ int main(void)
     RUN(test_crc32);
     RUN(test_exact_bytes);
     RUN(test_round_trip);
+    RUN(test_voice_bank);
     RUN(test_factory_presets);
     RUN(test_refusals);
     RUN(test_unknown_chunk);

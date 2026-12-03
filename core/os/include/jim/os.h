@@ -144,6 +144,10 @@ int jim_os_take_sample(uint32_t index);
  * modulator's offset is added and sent when it changed. Targets follow their places when a chain changes; a removed
  * target is dropped. 0, or -1. */
 int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned place, int param);
+/* The synth's or the drum's voice bank (T2; ADR 0009): its eight settings as q15, read, or set (and sent to a source
+ * playing the shared voice). Sounds keep it (core/os/src/sound.c). */
+void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_PARAM_COUNT]);
+void jim_os_set_voice_bank(jim_unit channel, const int16_t in[JIM_PARAM_COUNT]);
 /* Fast memory modules may use inside process() (jim_module_config.audio_scratch): shared, not kept. Before any
  * module is set. */
 void jim_os_audio_scratch(void *p, uint32_t bytes);

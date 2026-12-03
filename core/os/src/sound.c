@@ -147,6 +147,14 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
         put_bytes(&w, m->state, m->state_bytes);
         chunk_end(&w, at);
     }
+    if (sound->has_voice) {
+        at = chunk_begin(&w, "VOIC");
+        put8(&w, JIM_PARAM_COUNT);
+        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+            put16(&w, (uint16_t)sound->voice[p]);
+        }
+        chunk_end(&w, at);
+    }
     if (w.failed) {
         return -1;
     }
@@ -255,6 +263,7 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
     sound->name[0] = 0;
     sound->channel = 0xFF;
     sound->count = 0;
+    sound->has_voice = 0;
     uint32_t at = HEADER;
     const uint32_t end = HEADER + body;
     while (at < end) {
@@ -284,6 +293,14 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
                 return JIM_SOUND_MALFORMED;
             }
             sound->count++;
+        } else if (tag[0] == 'V' && tag[1] == 'O' && tag[2] == 'I' && tag[3] == 'C') {
+            if (get8(&r) != JIM_PARAM_COUNT) {
+                return JIM_SOUND_MALFORMED;
+            }
+            for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+                sound->voice[p] = (int16_t)get16(&r);
+            }
+            sound->has_voice = 1;
         } /* any other chunk: from a newer JimOS, skipped */
         if (r.failed) {
             return JIM_SOUND_MALFORMED;
@@ -323,6 +340,7 @@ JIM_COLD void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim
     jim_str_copy(sound->name, (int)sizeof sound->name, preset ? preset->name : "init");
     sound->channel = channel;
     sound->count = 1;
+    sound->has_voice = 0; /* a factory preset leaves the channel's voice bank as it is */
     jim_sound_module *m = &sound->modules[0];
     m->place = 0;
     copy_id(m->id, module->id);
@@ -373,6 +391,10 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
     jim_str_copy(sound->name, (int)sizeof sound->name, source->name);
     sound->channel = channel == JIM_UNIT_DRUM ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH;
     sound->count = 0;
+    sound->has_voice = (uint8_t)((source->flags & JIM_FLAG_VOICE) != 0); /* T2's bank, kept with the sound */
+    if (sound->has_voice) {
+        jim_os_voice_bank(channel, sound->voice);
+    }
     const unsigned length = jim_os_chain_length(channel);
     for (unsigned place = 0; place <= length && sound->count < JIM_SOUND_MODULES; place++) {
         const jim_module *mod = jim_os_slot_module(channel, place);
@@ -433,6 +455,9 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
     if (jim_os_set_source(channel, source, src->values, src->state, src->state_bytes, src->state_version,
                           src->sample) != 0) {
         return -1;
+    }
+    if (sound->has_voice) {
+        jim_os_set_voice_bank(channel, sound->voice); /* sent whole to the new source (os.c) */
     }
     if (sound->count < 2u && !exact) {
         return 0; /* a sound without effects (every factory preset) keeps the channel's (docs/plans/m5-presets.md) */

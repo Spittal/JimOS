@@ -12,6 +12,7 @@
  *           u16 the module's state version, u8 value count (8), the values as q15 (i16; -1: the host keeps none),
  *           u8 sample name length, the sample's name in the library (0: none; the owner: samples live apart from
  *           sounds, a sound only names one), u32 state length, the state (what the module's save() wrote)
+ *     VOIC  the voice bank (T2, ADR 0009; optional): u8 count (8), the settings as q15 (i16)
  *
  * Unknown chunks are skipped, so an older JimOS reads a newer file's known parts; a newer format number is refused.
  * Encoding and decoding are pure functions of buffers: the host tests them byte for byte (tests/test_sound_format.c).
@@ -66,6 +67,8 @@ typedef struct jim_sound {
     char name[JIM_NAME_MAX + 1u];
     uint8_t channel; /* JIM_SOUND_SYNTH or JIM_SOUND_DRUM */
     uint8_t count;   /* modules: the source first */
+    uint8_t has_voice;                /* the voice bank is kept with the sound (a source playing the shared voice) */
+    int16_t voice[JIM_PARAM_COUNT];   /* its settings, q15 (jim/dsp/voice.h's order) */
     jim_sound_module modules[JIM_SOUND_MODULES];
 } jim_sound;
 

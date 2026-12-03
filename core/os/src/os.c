@@ -1368,7 +1368,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_append(line, sizeof line, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", line);
     if (down && key >= JIM_KEY_S1 && key <= JIM_KEY_S8 && (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) &&
-        !os.settings && !os.finder && !os.over) {
+        !os.settings && !os.finder && (os.over == OVER_NONE || os.over == OVER_VOICE)) {
         /* Presets hook: Platform to take or redo. Sounds 1-8 (ADR 0009: the shell's in synth and drum modes); shift +
          * a number key: that sound, in the browser (as stock) */
         const jim_unit unit = mode_unit(os.mode);
@@ -1705,4 +1705,26 @@ int jim_os_take_sample(uint32_t index)
     os.notice_until = os.now_ms + 3000u;
     os.dirty = 1;
     return 0;
+}
+
+void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_PARAM_COUNT])
+{
+    const int i = channel == JIM_UNIT_DRUM;
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+        out[p] = jim_audio_value_q15(jim_voice_bank.choices[p], os.voice[i][p]);
+    }
+}
+
+void jim_os_set_voice_bank(jim_unit channel, const int16_t in[JIM_PARAM_COUNT])
+{
+    if (channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) {
+        return;
+    }
+    const int i = channel == JIM_UNIT_DRUM;
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+        const int v = in[p] < 0 ? 0 : in[p];
+        os.voice[i][p] = (uint8_t)((v * VALUE_MAX + Q15_MAX / 2) / Q15_MAX);
+    }
+    os.voice_sent[i] = 0; /* the next tick sends the whole bank to the channel's source */
+    os.dirty = 1;
 }

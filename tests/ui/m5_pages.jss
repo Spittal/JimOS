@@ -14,6 +14,17 @@ up shift
 down help
 expect ui help == synth / voice
 up help
+# The bank is kept per sound (the sound file's VOIC chunk): sound 2 changes its release, sound 1 keeps its own
+turn enc4 -20
+expect ui voice.release == 379 ms
+press s2             # the number keys still choose sounds on this page
+turn enc4 10
+expect ui voice.release == 812 ms
+press s1
+expect ui voice.release == 379 ms
+press s2
+expect ui voice.release == 812 ms
+press s1
 press t1
 expect ui bar.crumbs == synth / sub
 
