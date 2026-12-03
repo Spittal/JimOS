@@ -71,7 +71,17 @@ typedef enum jim_voice_mode {
 } jim_voice_mode;
 
 /* The bank's starting values, on the host's 0..100 grid (so its first send changes nothing): attack 17 (4.8 ms),
- * decay 81 (2.3 s), sustain 70, release 77 (1.8 s), poly, glide off, unison 30 (15 cents), bend 8 (2 semitones). */
+ * decay 81 (2.4 s), sustain 70, release 77 (1.7 s), poly, glide off, unison 30 (15 cents), bend 8 (2 semitones).
+ * As constants too, for initialisers (the T2 page's controls). */
+#define JIM_VOICE_BAR(n) ((q15)(((n) * 32767 + 50) / 100)) /* the host's 0..100 grid, as it sends it */
+#define JIM_VOICE_INITIAL_ATTACK JIM_VOICE_BAR(17)
+#define JIM_VOICE_INITIAL_DECAY JIM_VOICE_BAR(81)
+#define JIM_VOICE_INITIAL_SUSTAIN JIM_VOICE_BAR(70)
+#define JIM_VOICE_INITIAL_RELEASE JIM_VOICE_BAR(77)
+#define JIM_VOICE_INITIAL_MODE 0
+#define JIM_VOICE_INITIAL_GLIDE 0
+#define JIM_VOICE_INITIAL_DETUNE JIM_VOICE_BAR(30)
+#define JIM_VOICE_INITIAL_BEND_RANGE JIM_VOICE_BAR(8)
 extern const q15 jim_voice_initial[JIM_VOICE_SETTINGS];
 
 /* What jim_voice_take reports about a voice since it was last asked. */

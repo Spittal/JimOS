@@ -5749,3 +5749,10 @@ overflowed bank B by 1,280 bytes. The pitch fraction is two 16-entry tables, not
 **Sound.** Rendered and read with `audio_stats.py` against main's: sub's chords match for 2 s within about 1 dB,
 then 8 voices instead of 16 (about 3 dB lower). A zero-crossing pitch track of `mono-glide` on sine shows the
 100 ms glide, the return to a held note and the jump with glide off; `bend` reaches +2, -2, then +12 semitones.
+
+**The T2 page** (`core/os/src/voice_page.c`, `test_voice_page`): the envelope's curve in the four encoders'
+colours with its four values ("4.8 ms", "2.4 s", "70%", "1.7 s"), and with shift held the play mode large with
+glide, unison and bend range. It is drawn and tested on its own; the shell's hooks (keeping the bank per sound,
+sending it, T2, shift + left/right for bend) are the Platform lane's. Device check once they are in: `jimos do
+"press t2; turn enc4 -20; down c4; wait 300; up c4"`, then the screenshot shows the release shorter, and the log
+shows no late blocks.
