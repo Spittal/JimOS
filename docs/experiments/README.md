@@ -5664,3 +5664,9 @@ end, with the tape not moving), `shell.jss`; goldens redrawn and looked at.
 add; shift + orange moves an effect), because the hand rests on orange while playing. `listed` moves left to blue,
 green, white (ABI 5, ADR 0007), white changes a setting, and the list's cursor, help's scroll icon and its bar are
 orange. Clicks are unchanged: orange enters or confirms, blue goes back.
+
+**The EQ's two scales (the owner: "does it show the post-EQ spectrum?").** It did; on the unit, holding C4 and cutting
+or boosting 250 Hz by 12 dB moved the bars under it about 10 pixels while the curve moved 38: the spectrum spanned
+96 dB and the curve 30 dB over the same height. Now both span 48 dB (the owner's choice): a 12 dB cut moves the bars
+as far as the curve. The cost: only the top 48 dB of the spectrum show, so a quiet patch (this one peaks near -20
+dBFS) shows only its strongest partials.

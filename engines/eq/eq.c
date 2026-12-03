@@ -394,9 +394,15 @@ int32_t jim_eq_response(const void *state, unsigned column)
 
 /* ---- The screen. ---- */
 
-#define CURVE_RANGE DB16(15) /* the curve's scale: +-15 dB over the graph's height */
+/* E104 (the owner): the spectrum and the curve share one scale, 48 dB over the graph's height, so a band cut 12 dB
+ * moves the bars under it as far as the curve (they were 96 dB and 30 dB: the bars moved a third as much, and looked
+ * as if they showed the sound before the EQ). The spectrum's top 48 dB show, 0 dBFS at the top; the curve's 0 dB is
+ * the middle, so it reaches +-24 dB. */
+#define SCALE_RANGE DB16(48)
+#define CURVE_RANGE (SCALE_RANGE / 2)
 #define LABEL_ROW (JIM_GLYPH_H + 3)
 #define SPECTRUM_TOP DB16(0)
+#define SPECTRUM_BOTTOM (SPECTRUM_TOP - SCALE_RANGE)
 
 static JIM_COLD void db_text(char *out, int32_t offset) /* "+3.5 dB" from a position's offset from flat (1/32768 dB) */
 {
@@ -438,11 +444,13 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
 
     if (s->ring != NULL) {
-        /* The spectrum: a bar a column, -96 dB at the bottom to 0 dB at the top. */
+        /* The spectrum: a bar a column, -48 dB at the bottom to 0 dB at the top. */
         for (int col = 0; col < EQ_COLUMNS; col++) {
             const int cx0 = x0 + col * w / EQ_COLUMNS, cx1 = x0 + (col + 1) * w / EQ_COLUMNS - 1;
-            const int32_t level = s->spectrum[col] > SPECTRUM_TOP ? SPECTRUM_TOP : s->spectrum[col];
-            const int top = y1 - (int)((level - SPECTRUM_FLOOR) * h / (SPECTRUM_TOP - SPECTRUM_FLOOR));
+            const int32_t level = s->spectrum[col] > SPECTRUM_TOP      ? SPECTRUM_TOP
+                                  : s->spectrum[col] < SPECTRUM_BOTTOM ? SPECTRUM_BOTTOM
+                                                                       : s->spectrum[col];
+            const int top = y1 - (int)((level - SPECTRUM_BOTTOM) * h / SCALE_RANGE);
             if (top < y1) {
                 jim_fill(c, cx0, top, cx1 > cx0 ? cx1 : cx0 + 1, y1, JIM_RGB(40, 70, 110));
             }
