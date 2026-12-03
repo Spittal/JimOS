@@ -1571,6 +1571,7 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
+    jim_audio_album();
     for (int i = 0; i < 2; i++) { /* ADR 0009: a new source playing the shared voice gets the channel's bank */
         const jim_unit u = i ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
         const jim_module *m = jim_os_slot_module(u, 0);

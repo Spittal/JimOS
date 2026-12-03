@@ -33,6 +33,10 @@ void jim_audio_collect(void);
  * module's screen once its events have reached the module's state (E90). */
 uint32_t jim_audio_mark(void);
 int jim_audio_reached(uint32_t mark);
+/* Album's recording to storage when it ends (main loop; jim_os_tick calls it). */
+#define JIM_ALBUM_DIR "album"
+#define JIM_ALBUM_FILE "recording.wav"
+void jim_audio_album(void);
 /* The input channel heard (the mic key, tape.md T8). */
 void jim_audio_monitor(int on);
 

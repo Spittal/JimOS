@@ -504,6 +504,15 @@ JIM_COLD static void prepare(unsigned unit, const jim_module *e, void *state, vo
         }
     }
     *sample_bytes = got > 0 ? (uint32_t)got : 0u;
+    if (e->kind == JIM_MODULE_RECORDER && e->load && bulk && !bytes) { /* album: its recording back (the Mix lane) */
+        const int32_t wav = jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 44u, bulk, bulk_bytes);
+        if (wav >= 4) {
+            const uint32_t frames = (uint32_t)wav / 4u;
+            const uint8_t length[4] = { (uint8_t)frames, (uint8_t)(frames >> 8), (uint8_t)(frames >> 16),
+                                        (uint8_t)(frames >> 24) };
+            e->load(state, length, 4u, e->state_version);
+        }
+    }
     if (e->load && bytes && e->load(state, data, bytes, version) != 0) {
         jim_hal_log(JIM_LOG_WARN, "module", "it refused its saved state: its values only");
     } else if (e->load && !bytes && got > 0) {
@@ -1363,4 +1372,40 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         window_done = window_frames;
         window_frames = 0;
     }
+}
+
+/* ADR 0009 (the Mix lane's hook): album's recording, written when it ends (bulk_used turns nonzero: it is 0 while
+ * recording) as a stereo 16-bit 44.1 kHz WAV; read back when the recorder is put. Main loop. */
+JIM_COLD void jim_audio_album(void)
+{
+    static int written = 1; /* nothing to write until a recording has been made (bulk_used 0 first) */
+    const jim_module *e = view[JIM_UNIT_RECORDER][0].module;
+    const uint32_t used = e && e->bulk_used && view[JIM_UNIT_RECORDER][0].bulk
+                              ? e->bulk_used(view[JIM_UNIT_RECORDER][0].state) : 0u;
+    if (!used) {
+        written = 0;
+        return;
+    }
+    if (written) {
+        return;
+    }
+    written = 1;
+    uint8_t h[44];
+    const uint32_t fields[] = { 36u + used, 16u, 1u | 2u << 16, JIM_SAMPLE_RATE, JIM_SAMPLE_RATE * 4u, 4u | 16u << 16,
+                                used };
+    const char *tags = "RIFF" "\0\0\0\0" "WAVE" "fmt " "\0\0\0\0" "\0\0\0\0" "\0\0\0\0" "\0\0\0\0" "\0\0\0\0" "data";
+    for (unsigned i = 0; i < 40u; i++) {
+        h[i] = (uint8_t)tags[i];
+    }
+    static const uint8_t at[] = { 4, 16, 20, 24, 28, 32, 40 };
+    for (unsigned f = 0; f < 7u; f++) {
+        for (unsigned k = 0; k < 4u; k++) {
+            h[at[f] + k] = (uint8_t)(fields[f] >> (8u * k));
+        }
+    }
+    char path[JIM_STORE_PATH_MAX + 1u];
+    jim_str_copy(path, sizeof path, JIM_ALBUM_DIR "/" JIM_ALBUM_FILE);
+    const int failed = jim_hal_store_write(path, h, sizeof h, view[JIM_UNIT_RECORDER][0].bulk, used);
+    jim_hal_log(failed ? JIM_LOG_WARN : JIM_LOG_INFO, "album",
+                failed ? "the recording didn't fit in storage" : "recording saved");
 }

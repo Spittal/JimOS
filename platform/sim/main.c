@@ -828,16 +828,17 @@ int main(int argc, char **argv)
     /* The drum slot (E98): drum mode's instrument. */
     static uint64_t drum_state[512];
     jim_os_set_module(JIM_SLOT_DRUM, &jim_engine_drumsynth, drum_state, sizeof drum_state, 0, 0);
+    if (jim_sim_store_open(store_dir)) { /* ADR 0009: an empty store each session, unless --store; before the
+                                            * recorder, which reads its recording back from it */
+        fprintf(stderr, "jimos-sim: can't open the store\n");
+        return 2;
+    }
     /* ADR 0009: the mixer (the mixer key's T1), the recorder (COM: album) and the clock (the tempo key) */
     jim_os_put(JIM_UNIT_MIXER, 0, &jim_engine_mixer);
     jim_os_put(JIM_UNIT_RECORDER, 0, &jim_engine_recorder);
     jim_os_put(JIM_UNIT_CLOCK, 0, &jim_engine_metronome);
     static uint64_t audio_scratch[1024 / 8]; /* as the unit's */
     jim_os_audio_scratch(audio_scratch, sizeof audio_scratch);
-    if (jim_sim_store_open(store_dir)) { /* ADR 0009: an empty store each session, unless --store */
-        fprintf(stderr, "jimos-sim: can't open the store\n");
-        return 2;
-    }
     jim_os_start(screen_w, screen_h, safe, now_ms);
     char line[1024];
     while (fgets(line, sizeof line, in)) {
