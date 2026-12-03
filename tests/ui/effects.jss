@@ -1,18 +1,18 @@
 # The effects list (the owner's design, E100; ADR 0008): in synth, drum and master modes T1 is the source and T3 the
-# effect last shown (or the first, or "no effect"). Shift + T3 is the effects list: the chain in order, then "add new
+# effect last shown (or the first, or "no effects"). Shift + T3 is the effects list: the chain in order, then "add new
 # effect". Orange scrolls, as every list (shift: moves the effect; the owner, 2026-12-02); blue, green and white turn
 # the row's listed controls, shown as bars in their colours (ABI 5); orange click opens the effect or adds one; shift + orange click deletes after a pop-up; help
 # explains the row. Run: jimos test. Goldens: golden/effects-*.png.
 
 # Synth: no effects yet
 press t3
-expect ui bar.crumbs == synth / no effect
-expect ui effects == no effect
-expect ui empty == no effect                # E104: an empty state, centred
+expect ui bar.crumbs == synth / no effects
+expect ui effects == no effects
+expect ui empty == no effects                # E104: an empty state, centred
 expect ui empty.hint.0 == shift+3: effects list   # above key 3
 expect screen golden/effects-none.png
 down help
-expect ui help == synth / no effect
+expect ui help == synth / no effects
 expect ui hint.0 == 1: sound                # E104: keys as icons, never "shift + T3"; nothing added from here
 expect ui hint.1 == 3: effects | shift: list
 up help
@@ -140,10 +140,10 @@ up c4
 # Drum mode has its own chain; the master too (the mixer key)
 press drum
 press t3
-expect ui bar.crumbs == drum / no effect
+expect ui bar.crumbs == drum / no effects
 press mixer
 expect ui bar.mode == master
-expect ui bar.crumbs == master / no effect
+expect ui bar.crumbs == master / no effects
 down shift
 press t3
 up shift
@@ -158,7 +158,7 @@ expect audio active                         # synth through the master's EQ
 up c4
 expect visible
 
-# A blue click leaves the list for the effect shown; on "no effect" an orange click does nothing (the owner: effects
+# A blue click leaves the list for the effect shown; on "no effects" an orange click does nothing (the owner: effects
 # are added only from the list)
 press synth
 down shift
@@ -169,9 +169,9 @@ press enc1
 expect ui bar.crumbs == synth / 1/1 drive
 press drum
 press t3
-expect ui bar.crumbs == drum / no effect
+expect ui bar.crumbs == drum / no effects
 press enc4
-expect ui bar.crumbs == drum / no effect
+expect ui bar.crumbs == drum / no effects
 
 # E104 (the owner): a mode key opens the mode's main page, and the mode left forgets where it was
 press synth

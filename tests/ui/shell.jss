@@ -20,7 +20,7 @@ expect screen golden/shell-turned.png
 
 press mixer
 expect ui bar.mode == master
-expect ui bar.crumbs == master / no effect    # the master's effects page, empty (effects.jss, E100)
+expect ui bar.crumbs == master / no effects    # the master's effects page, empty (effects.jss, E100)
 press synth
 expect ui encoder.enc1 == 55
 down help

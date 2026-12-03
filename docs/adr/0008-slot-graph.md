@@ -96,7 +96,7 @@ keep the memory the platform gave them.
 **The UI (synth, drum and master modes)** (the owner's design, E100; it
 replaces stage 1's first version, which stepped through effects with T3).
 - **T1** shows the source. **T3** shows the effect last shown, or the first.
-  With none, the page is an empty state: "no effect", and shift + 3 "effects
+  With none, the page is an empty state: "no effects", and shift + 3 "effects
   list" above key 3. Nothing is added from there; only from the list (the
   owner, E104).
 - **Shift + T3** opens the **effects list**: a row per effect in the chain's

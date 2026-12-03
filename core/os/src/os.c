@@ -110,7 +110,7 @@ static int has_effects(int mode)
     return mode == MODE_SYNTH || mode == MODE_DRUM || mode == MODE_MASTER;
 }
 
-/* 1 if the mode shows an effect's page now (or "no effect"): synth or drum after T3, the master always. */
+/* 1 if the mode shows an effect's page now (or "no effects"): synth or drum after T3, the master always. */
 static int on_effects(int mode)
 {
     return os.view == VIEW_PAGE &&
@@ -130,7 +130,7 @@ static unsigned mode_place(int mode)
     return on_effects(mode) ? shown_effect(mode_unit(mode)) : 0u;
 }
 
-/* The module on screen: none on the list views, nor on an effects page with no effect. */
+/* The module on screen: none on the list views, nor on an effects page with no effects. */
 static const jim_module *mode_module(int mode)
 {
     if (has_effects(mode) && os.view != VIEW_PAGE) {
@@ -442,7 +442,7 @@ void jim_os_draw(const jim_canvas *c)
     if (listing) {
         jim_str_copy(place, sizeof place, os.view == VIEW_ADD ? "add effect" : "effects");
     } else if (on_effects(os.mode) && !module) {
-        jim_str_copy(place, sizeof place, "no effect");
+        jim_str_copy(place, sizeof place, "no effects");
     } else if (on_effects(os.mode)) { /* ADR 0008: which effect of how many, and its share of the audio time */
         const unsigned shown = shown_effect(unit);
         char n[12];
@@ -474,15 +474,15 @@ void jim_os_draw(const jim_canvas *c)
         return;
     }
     if (on_effects(os.mode) && !module) { /* E100: an empty chain */
-        /* E104 (the owner): an empty state: "no effect" in the middle and, above key 3, shift + 3 for the effects
+        /* E104 (the owner): an empty state: "no effects" in the middle and, above key 3, shift + 3 for the effects
          * list, the only way to add one */
         const jim_ui_hint empty[] = { key_hint(JIM_UI_KEY_T3, 0, "effects list") };
-        jim_ui_empty(c, "no effect", empty, 1);
-        jim_ui_note("effects", "no effect", 0, 0, 0, 0);
+        jim_ui_empty(c, "no effects", empty, 1);
+        jim_ui_note("effects", "no effects", 0, 0, 0, 0);
         if (os.help) {
             static char title[JIM_UI_VALUE_MAX];
             jim_str_copy(title, sizeof title, mode_names[os.mode]);
-            jim_str_append(title, sizeof title, " / no effect");
+            jim_str_append(title, sizeof title, " / no effects");
             jim_ui_hint hints[4]; /* the owner: nothing is added from here, only from the effects list */
             jim_ui_hints(c, title, hints, shell_t_hints(hints, 0, 4), os.help_scroll);
         }
@@ -703,7 +703,7 @@ static void show_effects(int mode)
 }
 
 /* The effects keys (ADR 0008; the owner's design, E100), in synth, drum and master modes; 1 if `key` was one of them.
- *   T1: the source. T3: the effect last shown, or the first ("no effect" when there is none).
+ *   T1: the source. T3: the effect last shown, or the first ("no effects" when there is none).
  *   Shift + T3: the effects list: a row per effect in order, then "add new effect".
  *   On the list: orange click opens the effect, or on "add new effect" the effects to add; shift + orange click asks to
  *   delete the effect. On the effects to add: orange click adds it at the end and opens it, blue click goes back.
