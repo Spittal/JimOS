@@ -5676,3 +5676,9 @@ the graph (+-15 dB for the curve), the spectrum's top 30 dB.
 the audio's peak since the last call and resets it; but only one call in 30 ms (TICK_MS) was used. So the meter saw the
 last pass's sub-millisecond window, and peaks elsewhere in the 30 ms were thrown away. It now keeps the loudest between
 ticks.
+
+**SOUND11.OP1 released (2026-12-02):** main at 282c223 (E104's help, orange scrolling, the empty state, the mode keys,
+the block checksum; the EQ's scale; the LEDs; the 10 min timeout; settings left with a mode key).
+`scripts/check.sh --device` passed; the five safety-net images ran on the unit before the copy: the four restarts
+came back by themselves, each reported by the next boot, and bursttest's 20 lines all read `amgctl 01F2 ppi
+00080800`.
