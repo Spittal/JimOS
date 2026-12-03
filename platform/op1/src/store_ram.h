@@ -17,6 +17,10 @@ uint32_t jim_op1_store_generation(void);
  * if it holds a file, else -1. */
 #define JIM_OP1_STORE_FILES 128u
 int jim_op1_store_entry(unsigned i, const char **path, const uint8_t **bytes, uint32_t *size);
+/* M7 (yaffs_store.c): entry `i` of a snapshot's file table (as jim_op1_store_parts gave it, `table_bytes` long): 0
+ * with its path, its place in the snapshot's memory and its size if it holds a file, else -1. */
+int jim_op1_store_table_entry(const uint8_t *table, uint32_t table_bytes, unsigned i, const char **path, uint32_t *at,
+                              uint32_t *size);
 /* The memory after the files, where a restore puts a file it receives before writing it: jim_hal_store_write of
  * exactly that memory adopts it in place, without a copy. Any write or removal reuses it. */
 void jim_op1_store_free(uint8_t **at, uint32_t *bytes);

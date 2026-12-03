@@ -7,6 +7,9 @@
 #ifdef JIM_NAND_STORE
 #include "nand_store.h"
 #endif
+#ifdef JIM_YAFFS_STORE
+#include "yaffs_store.h"
+#endif
 
 static void put32(uint8_t *p, uint32_t v)
 {
@@ -100,6 +103,12 @@ JIM_COLD int jim_op1_store_usb_in(uint32_t at, uint8_t *out, unsigned max)
 #ifdef JIM_NAND_STORE
     sequence = jim_op1_nand_store_sequence();
     flags = (jim_op1_nand_store_saving() ? 1u : 0u) | (jim_op1_nand_store_too_big() ? 2u : 0u) | 4u;
+#endif
+#ifdef JIM_YAFFS_STORE
+    if (jim_op1_yaffs_store_state() != JIM_YAFFS_STORE_FAILED) { /* M7: the stock area holds it */
+        sequence = 0x10000u + jim_op1_yaffs_store_saves();
+        flags = (jim_op1_yaffs_store_saving() || jim_op1_yaffs_store_state() != JIM_YAFFS_STORE_READY ? 1u : 0u) | 4u;
+    }
 #endif
     put32(out, stream(&whole));
     put32(out + 4, jim_op1_store_generation());

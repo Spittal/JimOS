@@ -1,0 +1,40 @@
+/*
+ * The RAM store kept in the stock storage area (M7 storage stage 7, docs/plans/m7-full-hardware.md): a snapshot of
+ * it as the file /jimos/store in TE's YAFFS2 (yaffs_read.c, yaffs_write.c), which TE-BOOT's installer never erases,
+ * so the store outlives firmware updates. Main loop only, a step a call.
+ *
+ * The snapshot: a 32-byte header (magic "JYS1", the table's and the data's sizes, an FNV-1a of each), the RAM store's
+ * file table, its used memory. A save writes a new /jimos/store (its first header, a page a step, its last header),
+ * then removes the older ones, then sweeps JimOS's garbage once. A change to the store during a save abandons it
+ * (the partial file removed); the next quiet moment starts again.
+ *
+ * At start, after the mount (steps): the newest /jimos/store whose header and checksums hold is loaded file by file
+ * into the RAM store, each file read straight into the store's free memory and adopted there; a file already in the
+ * RAM store (saved since start) is kept. No snapshot: what the store holds (region A's, loaded at start) is saved
+ * there, then region A is retired (`retire`: its snapshots erased, so a stale copy never loads again).
+ */
+#ifndef JIM_OP1_YAFFS_STORE_H
+#define JIM_OP1_YAFFS_STORE_H
+
+#include <stdint.h>
+
+#include "yaffs_read.h"
+#include "yaffs_write.h"
+
+enum { JIM_YAFFS_STORE_MOUNTING, JIM_YAFFS_STORE_LOADING, JIM_YAFFS_STORE_READY, JIM_YAFFS_STORE_FAILED };
+
+/* At start: `memory` for the index (4 MB for a unit's filesystem); the flash; `retire` erases region A (may be null).
+ * 0, or -1 (too little memory: the store stays in RAM and region A). */
+int jim_op1_yaffs_store_begin(jim_yaffs_page_fn read, jim_yaffs_flash flash, void *memory, uint32_t bytes,
+                              int (*retire)(void));
+/* Every main-loop pass. */
+void jim_op1_yaffs_store_tick(uint32_t now_ms);
+/* Where it is (JIM_YAFFS_STORE_*); 1 while saving; the files loaded at start; snapshots saved since start. */
+int jim_op1_yaffs_store_state(void);
+int jim_op1_yaffs_store_saving(void);
+uint32_t jim_op1_yaffs_store_loaded(void);
+uint32_t jim_op1_yaffs_store_saves(void);
+/* The mount's numbers, for the log. */
+const jim_yaffs *jim_op1_yaffs_store_fs(void);
+
+#endif

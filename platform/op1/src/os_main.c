@@ -312,6 +312,31 @@ static void nand_first_write(void)
 #include "nand_read.h"
 #include "nand_store.h"
 #endif
+#ifdef JIM_YAFFS_STORE
+#include "nand_write.h"
+#include "yaffs_store.h"
+/* M7 (docs/plans/m7-full-hardware.md): the store kept in the stock storage area, /jimos/store, through the guarded
+ * driver (SAFETY.md S3); region A only if that can't mount. 4 MB of .slow for the filesystem's index. */
+static uint8_t yaffs_index[4u << 20] __attribute__((section(".slow"), aligned(32)));
+
+static int store_page(void *ctx, uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
+{
+    (void)ctx;
+    return jim_nand_read(block, page, column, out, n);
+}
+
+static int store_erase(void *ctx, uint32_t block)
+{
+    (void)ctx;
+    return jim_nand_erase(block);
+}
+
+static int store_program(void *ctx, uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
+{
+    (void)ctx;
+    return jim_nand_program(block, page, data, spare);
+}
+#endif
 #ifdef JIM_TEST_NAND
 #include "nand_read.h"
 #include "yaffs_read.h"
@@ -618,6 +643,8 @@ int main(void)
          * lines; it was 2 MB in .sdram */
 #ifdef JIM_TEST_NAND
         static uint8_t slow[0x013F0000u - (6u << 20) - (8u << 20)] __attribute__((section(".slow"), aligned(32)));
+#elif defined(JIM_YAFFS_STORE)
+        static uint8_t slow[0x013F0000u - (6u << 20) - (4u << 20)] __attribute__((section(".slow"), aligned(32)));
 #else
         static uint8_t slow[0x013F0000u - (6u << 20)] __attribute__((section(".slow"), aligned(32)));
 #endif
@@ -633,6 +660,12 @@ int main(void)
             const int loaded = reset ? -1 : jim_op1_nand_store_load();
             jim_hal_log(loaded < 0 ? JIM_LOG_WARN : JIM_LOG_INFO, "store",
                         loaded == 0 ? "loaded from the NAND" : loaded == 1 ? "nothing on the NAND yet" : "NAND unreadable");
+        }
+#endif
+#ifdef JIM_YAFFS_STORE
+        if (jim_op1_yaffs_store_begin(store_page, (jim_yaffs_flash){ store_erase, store_program, 0 }, yaffs_index,
+                                      sizeof yaffs_index, jim_op1_nand_store_retire_step)) {
+            jim_hal_log(JIM_LOG_WARN, "store", "stock area: too little memory; region A only");
         }
 #endif
         uint32_t scratch_bytes;
@@ -925,6 +958,40 @@ int main(void)
                 started = 1;
                 logged = jim_op1_nand_store_sequence();
             }
+#ifdef JIM_YAFFS_STORE
+            static int state = -1;
+            static uint32_t saves;
+            jim_op1_yaffs_store_tick(now_ms);
+            if (jim_op1_yaffs_store_state() != state) { /* the stock area's store: what happened, once */
+                state = jim_op1_yaffs_store_state();
+                const jim_yaffs *fs = jim_op1_yaffs_store_fs();
+                char line[64], n[12];
+                if (state == JIM_YAFFS_STORE_LOADING || state == JIM_YAFFS_STORE_READY) {
+                    jim_str_copy(line, sizeof line, "stock area mounted: free blocks ");
+                    jim_decimal(n, (int32_t)fs->blocks_free);
+                    jim_str_append(line, sizeof line, n);
+                    jim_hal_log(JIM_LOG_INFO, "store", line);
+                }
+                if (state == JIM_YAFFS_STORE_READY) {
+                    jim_str_copy(line, sizeof line, "stock area: files loaded ");
+                    jim_decimal(n, (int32_t)jim_op1_yaffs_store_loaded());
+                    jim_str_append(line, sizeof line, n);
+                    jim_hal_log(JIM_LOG_INFO, "store", line);
+                }
+                if (state == JIM_YAFFS_STORE_FAILED) {
+                    jim_hal_log(JIM_LOG_WARN, "store", "stock area unusable: region A only");
+                }
+            }
+            if (jim_op1_yaffs_store_saves() != saves) {
+                saves = jim_op1_yaffs_store_saves();
+                char line[48], n[12];
+                jim_str_copy(line, sizeof line, "saved to the stock area: snapshot ");
+                jim_decimal(n, (int32_t)saves);
+                jim_str_append(line, sizeof line, n);
+                jim_hal_log(JIM_LOG_INFO, "store", line);
+            }
+            if (state == JIM_YAFFS_STORE_FAILED) /* region A only then */
+#endif
             jim_op1_nand_store_tick(now_ms);
             if (jim_op1_nand_store_sequence() != logged) {
                 logged = jim_op1_nand_store_sequence();

@@ -1,0 +1,383 @@
+/* The RAM store kept in the stock storage area (yaffs_store.h). */
+#include "yaffs_store.h"
+
+#include "jim/hal.h"
+#include "jim/module.h"
+#include "store_ram.h"
+
+#define PAGE 2048u
+#define HEADER 32u
+#define MAGIC 0x3153594Au /* "JYS1" */
+#define QUIET_MS 2000u
+#define DIR "/jimos"
+#define NAME "store"
+#define TABLE_MAX 16384u
+
+#if defined(__bfin__)
+#define IN_SDRAM __attribute__((section(".sdram")))
+#else
+#define IN_SDRAM
+#endif
+
+enum { IDLE, SAVE_PAGES, SAVE_REMOVE, SWEEP };
+
+static struct {
+    jim_yaffs fs;
+    jim_yaffs_writer w;
+    int (*retire)(void);
+    int state, job, retired;
+    /* loading */
+    uint32_t candidate, rejected[8], rejected_count, size, read, table_bytes, data_bytes;
+    uint32_t data_sum, table_sum, loaded, adopted_at, expect_gen, begin_gen;
+    int merged; /* a file saved since start was kept: the merged store wants saving */
+    uint8_t *staging; /* the store's free memory, where the snapshot's data is read */
+    /* saving */
+    uint32_t saved_gen, seen_gen, changed_at, gen, id, chunk, total, saves, sweep_left, failures;
+    uint8_t header[HEADER];
+} st IN_SDRAM;
+static uint8_t table[TABLE_MAX] IN_SDRAM;
+static uint8_t page[PAGE] IN_SDRAM;
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t fnv(uint32_t h, const uint8_t *p, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        h = (h ^ p[i]) * 0x01000193u;
+    }
+    return h;
+}
+
+JIM_COLD static int same(const char *a, const char *b)
+{
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+/* The newest /jimos/store not yet rejected, or 0. */
+JIM_COLD static uint32_t newest_store(void)
+{
+    const uint32_t dir = jim_yaffs_lookup(&st.fs, DIR);
+    uint32_t best = 0;
+    for (uint32_t i = 0; dir; i++) {
+        const uint32_t e = jim_yaffs_entry(&st.fs, dir, i);
+        if (!e) {
+            break;
+        }
+        const jim_yaffs_object *o = jim_yaffs_object_of(&st.fs, e);
+        int rejected = 0;
+        for (uint32_t k = 0; k < st.rejected_count; k++) {
+            rejected |= st.rejected[k] == e;
+        }
+        if (o->type == JIM_YAFFS_FILE && same(jim_yaffs_name(&st.fs, o), NAME) && !rejected && e > best) {
+            best = e;
+        }
+    }
+    return best;
+}
+
+JIM_COLD int jim_op1_yaffs_store_begin(jim_yaffs_page_fn read, jim_yaffs_flash flash, void *memory, uint32_t bytes,
+                                       int (*retire)(void))
+{
+    st.retire = retire;
+    st.state = JIM_YAFFS_STORE_MOUNTING;
+    st.job = IDLE;
+    st.retired = 0;
+    st.rejected_count = 0;
+    st.loaded = 0;
+    st.saves = 0;
+    st.saved_gen = st.seen_gen = st.begin_gen = jim_op1_store_generation();
+    if (jim_yaffs_begin(&st.fs, read, 0, memory, bytes)) {
+        st.state = JIM_YAFFS_STORE_FAILED;
+        return -1;
+    }
+    jim_yaffs_writer_init(&st.w, &st.fs, flash);
+    return 0;
+}
+
+/* The next snapshot to try, or none: ready (saving what the store holds if there was no snapshot to load). */
+JIM_COLD static void choose(void)
+{
+    st.candidate = newest_store();
+    if (!st.candidate) {
+        st.state = JIM_YAFFS_STORE_READY;
+        st.saved_gen = jim_op1_store_generation() - 1u; /* save what's there (region A's): the migration */
+        return;
+    }
+    st.state = JIM_YAFFS_STORE_LOADING;
+    st.read = 0;
+    st.size = jim_yaffs_object_of(&st.fs, st.candidate)->size;
+}
+
+JIM_COLD static void reject(void)
+{
+    if (st.rejected_count < sizeof st.rejected / sizeof st.rejected[0]) {
+        st.rejected[st.rejected_count++] = st.candidate;
+        choose();
+    } else {
+        st.state = JIM_YAFFS_STORE_FAILED;
+    }
+}
+
+/* A step of loading: the header and table, then the data into the store's free memory, a page a step; checked; then
+ * the files adopted in the order of their place in the data (most often where they already are: no copy). */
+JIM_COLD static void load_step(void)
+{
+    if (st.read && jim_op1_store_generation() != st.expect_gen) {
+        st.read = 0; /* the store was written meanwhile, over the staging: start again */
+        return;
+    }
+    if (st.read == 0) {
+        uint8_t *table_part;
+        uint32_t used, table_size;
+        uint8_t *memory;
+        jim_op1_store_parts(&table_part, &table_size, &memory, &used);
+        uint32_t free_bytes;
+        jim_op1_store_free(&st.staging, &free_bytes);
+        if (jim_yaffs_read(&st.fs, st.candidate, 0, st.header, HEADER) != (int32_t)HEADER ||
+            le32(st.header) != MAGIC || le32(st.header + 4) != table_size || table_size > TABLE_MAX ||
+            le32(st.header + 8) > free_bytes || st.size != HEADER + le32(st.header + 4) + le32(st.header + 8) ||
+            le32(st.header + 20) != fnv(0x811C9DC5u, st.header, 20)) {
+            reject();
+            return;
+        }
+        st.table_bytes = le32(st.header + 4);
+        st.data_bytes = le32(st.header + 8);
+        st.read = HEADER;
+        st.expect_gen = jim_op1_store_generation();
+        st.merged = 0;
+        st.table_sum = st.data_sum = 0x811C9DC5u;
+        st.adopted_at = 0;
+        return;
+    }
+    if (st.read < st.size) { /* a page: table bytes to `table`, data bytes to the staging */
+        const uint32_t n = st.size - st.read < PAGE ? st.size - st.read : PAGE;
+        if (jim_yaffs_read(&st.fs, st.candidate, st.read, page, n) != (int32_t)n) {
+            reject();
+            return;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t at = st.read + i - HEADER;
+            if (at < st.table_bytes) {
+                table[at] = page[i];
+            } else {
+                st.staging[at - st.table_bytes] = page[i];
+            }
+        }
+        st.read += n;
+        if (st.read == st.size) {
+            st.table_sum = fnv(st.table_sum, table, st.table_bytes);
+            st.data_sum = fnv(st.data_sum, st.staging, st.data_bytes);
+            if (st.table_sum != le32(st.header + 12) || st.data_sum != le32(st.header + 16)) {
+                reject();
+            }
+        }
+        return;
+    }
+    /* adopt: the file at the lowest place not yet adopted */
+    uint32_t best = 0xFFFFFFFFu, best_at = 0xFFFFFFFFu, best_size = 0;
+    const char *best_path = 0;
+    for (unsigned i = 0;; i++) {
+        const char *path;
+        uint32_t at, size;
+        const int r = jim_op1_store_table_entry(table, st.table_bytes, i, &path, &at, &size);
+        if (r < 0 && i >= JIM_OP1_STORE_FILES) {
+            break;
+        }
+        if (r == 0 && at >= st.adopted_at && at < best_at && at + size <= st.data_bytes) {
+            best = i, best_at = at, best_size = size, best_path = path;
+        }
+    }
+    if (best == 0xFFFFFFFFu) {
+        st.state = JIM_YAFFS_STORE_READY;
+        st.seen_gen = jim_op1_store_generation();
+        /* as saved, unless the store holds more than the snapshot: a file kept, or any write since start not ours */
+        st.merged |= st.seen_gen - st.begin_gen != st.loaded;
+        st.saved_gen = st.merged ? st.seen_gen - 1u : st.seen_gen;
+        return;
+    }
+    st.adopted_at = best_at + (best_size ? best_size : 1u);
+    if (jim_hal_store_read(best_path, 0, page, 1) >= 0) {
+        st.merged = 1; /* saved since start: kept */
+        return;
+    }
+    if (jim_hal_store_write(best_path, st.staging + best_at, best_size, 0, 0) == 0) {
+        st.loaded++;
+        st.expect_gen++;
+    }
+}
+
+/* The snapshot's byte `at` (header, table, memory). */
+JIM_COLD static uint8_t snapshot_byte(uint32_t at, const uint8_t *tbl, uint32_t table_bytes, const uint8_t *memory)
+{
+    return at < HEADER ? st.header[at] : at - HEADER < table_bytes ? tbl[at - HEADER] : memory[at - HEADER - table_bytes];
+}
+
+JIM_COLD static void abandon(void)
+{
+    if (st.id) {
+        (void)jim_yaffs_remove_id(&st.w, st.id); /* the partial copy (size 0): gone */
+    }
+    st.id = 0;
+    st.job = IDLE;
+}
+
+JIM_COLD static void save_step(void)
+{
+    uint8_t *tbl, *memory;
+    uint32_t table_bytes, used;
+    jim_op1_store_parts(&tbl, &table_bytes, &memory, &used);
+    if (st.job == SAVE_PAGES) {
+        if (jim_op1_store_generation() != st.gen) {
+            abandon();
+            return;
+        }
+        if (st.chunk == 0) { /* the header, then the file's first header */
+            put32(st.header, MAGIC);
+            put32(st.header + 4, table_bytes);
+            put32(st.header + 8, used);
+            put32(st.header + 12, fnv(0x811C9DC5u, tbl, table_bytes));
+            put32(st.header + 16, fnv(0x811C9DC5u, memory, used));
+            put32(st.header + 20, fnv(0x811C9DC5u, st.header, 20));
+            put32(st.header + 24, 0);
+            put32(st.header + 28, 0);
+            st.total = HEADER + table_bytes + used;
+            st.id = jim_yaffs_lookup(&st.fs, DIR) || jim_yaffs_mkdir(&st.w, "/", "jimos")
+                        ? jim_yaffs_open_new(&st.w, DIR, NAME, 1) : 0;
+            st.chunk = 1;
+            if (!st.id) {
+                st.saved_gen = st.gen; /* no room, or a flash error: not saved; tried again at the next change */
+                st.failures++;
+                st.job = IDLE;
+            }
+            return;
+        }
+        const uint32_t at = (st.chunk - 1u) * PAGE;
+        if (at < st.total) {
+            const uint32_t n = st.total - at < PAGE ? st.total - at : PAGE;
+            for (uint32_t i = 0; i < n; i++) {
+                page[i] = snapshot_byte(at + i, tbl, table_bytes, memory);
+            }
+            if (jim_yaffs_append(&st.w, st.id, st.chunk, page, n)) {
+                abandon();
+                return;
+            }
+            st.chunk++;
+            return;
+        }
+        if (jim_yaffs_close_new(&st.w, st.id, st.total)) {
+            abandon();
+            return;
+        }
+        st.saved_gen = st.gen;
+        st.saves++;
+        st.job = SAVE_REMOVE;
+        return;
+    }
+    if (st.job == SAVE_REMOVE) { /* the older snapshots, one a step; then region A, once */
+        const uint32_t dir = jim_yaffs_lookup(&st.fs, DIR);
+        for (uint32_t i = 0; dir; i++) {
+            const uint32_t e = jim_yaffs_entry(&st.fs, dir, i);
+            if (!e) {
+                break;
+            }
+            const jim_yaffs_object *o = jim_yaffs_object_of(&st.fs, e);
+            if (e != st.id && o->type == JIM_YAFFS_FILE && same(jim_yaffs_name(&st.fs, o), NAME)) {
+                (void)jim_yaffs_remove_id(&st.w, e);
+                return;
+            }
+        }
+        if (!st.retired && st.retire && st.retire()) {
+            return; /* region A, a block a step */
+        }
+        st.retired = 1;
+        st.id = 0;
+        st.job = SWEEP;
+        st.sweep_left = JIM_YAFFS_BLOCKS - JIM_YAFFS_FIRST_BLOCK;
+        return;
+    }
+    if (st.job == SWEEP) { /* JimOS's garbage, a block a step, once round */
+        if (st.sweep_left == 0 || jim_yaffs_collect(&st.w) < 0) {
+            st.job = IDLE;
+            return;
+        }
+        st.sweep_left--;
+    }
+}
+
+JIM_COLD void jim_op1_yaffs_store_tick(uint32_t now_ms)
+{
+    if (st.state == JIM_YAFFS_STORE_MOUNTING) {
+        const int r = jim_yaffs_step(&st.fs);
+        if (r < 0) {
+            st.state = JIM_YAFFS_STORE_FAILED;
+        } else if (r == 0) {
+            choose();
+        }
+        return;
+    }
+    if (st.state == JIM_YAFFS_STORE_LOADING) {
+        load_step();
+        return;
+    }
+    if (st.state != JIM_YAFFS_STORE_READY) {
+        return;
+    }
+    const uint32_t gen = jim_op1_store_generation();
+    if (gen != st.seen_gen) {
+        st.seen_gen = gen;
+        st.changed_at = now_ms;
+    }
+    if (st.job == IDLE || st.job == SWEEP) {
+        if (gen != st.saved_gen && now_ms - st.changed_at >= QUIET_MS) {
+            st.job = SAVE_PAGES; /* a sweep in progress gives way */
+            st.gen = gen;
+            st.chunk = 0;
+            st.id = 0;
+            return;
+        }
+        if (st.job == IDLE) {
+            return;
+        }
+    }
+    save_step();
+}
+
+int jim_op1_yaffs_store_state(void)
+{
+    return st.state;
+}
+
+int jim_op1_yaffs_store_saving(void)
+{
+    return st.job == SAVE_PAGES || st.job == SAVE_REMOVE;
+}
+
+uint32_t jim_op1_yaffs_store_loaded(void)
+{
+    return st.loaded;
+}
+
+uint32_t jim_op1_yaffs_store_saves(void)
+{
+    return st.saves;
+}
+
+const jim_yaffs *jim_op1_yaffs_store_fs(void)
+{
+    return &st.fs;
+}

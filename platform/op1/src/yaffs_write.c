@@ -224,18 +224,18 @@ JIM_COLD static int name_ok(const char *name)
     return n > 0 && !(n == 1 && name[0] == '.') && !(n == 2 && name[0] == '.' && name[1] == '.');
 }
 
-/* The parent for a new entry, or 0 (no such directory, or the name taken or invalid). */
-JIM_COLD static uint32_t parent_for(const jim_yaffs *fs, const char *dir, const char *name)
+/* The parent for a new entry, or 0 (no such directory, the name invalid, or taken unless `duplicate_ok`). */
+JIM_COLD static uint32_t parent_for(const jim_yaffs *fs, const char *dir, const char *name, int duplicate_ok)
 {
     const uint32_t parent = jim_yaffs_lookup(fs, dir);
     const jim_yaffs_object *p = jim_yaffs_object_of(fs, parent);
     if (!p || p->type != JIM_YAFFS_DIR || !name_ok(name)) {
         return 0;
     }
-    for (uint32_t i = 0;; i++) {
+    for (uint32_t i = 0; !duplicate_ok; i++) {
         const uint32_t e = jim_yaffs_entry(fs, parent, i);
         if (!e) {
-            return parent;
+            break;
         }
         const char *other = jim_yaffs_name(fs, jim_yaffs_object_of(fs, e));
         unsigned k = 0;
@@ -246,6 +246,7 @@ JIM_COLD static uint32_t parent_for(const jim_yaffs *fs, const char *dir, const 
             return 0;
         }
     }
+    return parent;
 }
 
 JIM_COLD static uint32_t new_id(jim_yaffs *fs)
@@ -254,37 +255,71 @@ JIM_COLD static uint32_t new_id(jim_yaffs *fs)
     return fs->max_object <= 0x3FFFFu ? fs->max_object : 0; /* the tags hold 18 bits of parent */
 }
 
+JIM_COLD uint32_t jim_yaffs_open_new(jim_yaffs_writer *w, const char *dir, const char *name, int duplicate_ok)
+{
+    const uint32_t parent = parent_for(w->fs, dir, name, duplicate_ok);
+    const uint32_t id = parent ? new_id(w->fs) : 0;
+    return id && !put_header(w, id, JIM_YAFFS_FILE, parent, name, 0, 0) ? id : 0;
+}
+
+JIM_COLD int jim_yaffs_append(jim_yaffs_writer *w, uint32_t id, uint32_t chunk, const void *data, uint32_t bytes)
+{
+    if (!id || chunk == 0 || bytes == 0 || bytes > PAGE) {
+        return -1;
+    }
+    const uint8_t *in = data;
+    for (uint32_t i = 0; i < PAGE; i++) {
+        w->data[i] = i < bytes ? in[i] : 0xFFu;
+    }
+    return put_page(w, id, chunk, bytes);
+}
+
+JIM_COLD int jim_yaffs_close_new(jim_yaffs_writer *w, uint32_t id, uint32_t bytes)
+{
+    const jim_yaffs_object *o = jim_yaffs_object_of(w->fs, id);
+    if (!o || o->type != JIM_YAFFS_FILE) {
+        return -1;
+    }
+    char *name = w->name;
+    const char *from = jim_yaffs_name(w->fs, o);
+    unsigned n = 0;
+    for (; from[n] && n < JIM_YAFFS_NAME_MAX; n++) {
+        name[n] = from[n];
+    }
+    name[n] = 0;
+    return put_header(w, id, JIM_YAFFS_FILE, o->parent, name, bytes, 0);
+}
+
 JIM_COLD uint32_t jim_yaffs_create(jim_yaffs_writer *w, const char *dir, const char *name, const void *data,
                                    uint32_t bytes)
 {
-    const uint32_t parent = parent_for(w->fs, dir, name);
-    const uint32_t id = parent ? new_id(w->fs) : 0;
-    if (!id || put_header(w, id, JIM_YAFFS_FILE, parent, name, 0, 0)) {
+    const uint32_t id = jim_yaffs_open_new(w, dir, name, 0);
+    const uint8_t *in = data;
+    if (!id) {
         return 0;
     }
-    const uint8_t *in = data;
     for (uint32_t at = 0, chunk = 1; at < bytes; at += PAGE, chunk++) {
-        const uint32_t n = bytes - at < PAGE ? bytes - at : PAGE;
-        for (uint32_t i = 0; i < PAGE; i++) {
-            w->data[i] = i < n ? in[at + i] : 0xFFu;
-        }
-        if (put_page(w, id, chunk, n)) {
+        if (jim_yaffs_append(w, id, chunk, in + at, bytes - at < PAGE ? bytes - at : PAGE)) {
             return 0;
         }
     }
-    return put_header(w, id, JIM_YAFFS_FILE, parent, name, bytes, 0) ? 0 : id;
+    return jim_yaffs_close_new(w, id, bytes) ? 0 : id;
 }
 
 JIM_COLD uint32_t jim_yaffs_mkdir(jim_yaffs_writer *w, const char *dir, const char *name)
 {
-    const uint32_t parent = parent_for(w->fs, dir, name);
+    const uint32_t parent = parent_for(w->fs, dir, name, 0);
     const uint32_t id = parent ? new_id(w->fs) : 0;
     return id && !put_header(w, id, JIM_YAFFS_DIR, parent, name, 0, 0) ? id : 0;
 }
 
 JIM_COLD int jim_yaffs_remove(jim_yaffs_writer *w, const char *path)
 {
-    const uint32_t id = jim_yaffs_lookup(w->fs, path);
+    return jim_yaffs_remove_id(w, jim_yaffs_lookup(w->fs, path));
+}
+
+JIM_COLD int jim_yaffs_remove_id(jim_yaffs_writer *w, uint32_t id)
+{
     const jim_yaffs_object *o = jim_yaffs_object_of(w->fs, id);
     if (!o || id == JIM_YAFFS_ROOT || o->id <= SUMMARY_OBJECT ||
         (o->type == JIM_YAFFS_DIR && jim_yaffs_entry(w->fs, id, 0))) {

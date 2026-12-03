@@ -6312,3 +6312,42 @@ Each object counts its pages on the chip, every copy, and an object hash makes t
   - TE's start erased nothing more (its checkpoint in a free block), and every live file read the same;
   - its installer worked over the result;
   - 20 power cuts as before.
+
+## E126: The store kept in the stock storage area (2026-12-03, platform lane; M7 storage stage 7)
+
+`yaffs_store.c` saves the RAM store as one file, `/jimos/store`, in TE's YAFFS2. The file: a 32-byte header (magic
+"JYS1", sizes, FNV-1a of each part), the file table, the used memory.
+- **Saving:** after 2 s of quiet, a page per main-loop pass. A new copy is written whole before the old one is
+  removed (duplicate names allowed; the newest valid one wins), then a sweep of JimOS's garbage. A change during a
+  save abandons it, and the partial copy is removed.
+- **At start:** region A loads as before. The mount then runs in steps (the store meanwhile in RAM), and the newest
+  valid snapshot is loaded file by file: read into the store's free memory and adopted there, in data order (no copy
+  when the store is empty).
+  - A file saved since start is kept, and the merged store is saved.
+  - A write during the load (over the staging) restarts the load.
+  - No snapshot: what region A loaded is saved there (the migration), then region A is retired, a block a step and
+    only if it holds a snapshot.
+- **Fallback:** if the mount fails, region A stays in use as before.
+- **The USB status** (`jimos restore`) reports the stock area's saves.
+- **Memory:** 4 MB of `.slow` for the index.
+
+The writer gained a step-wise create (first header, chunks, last header) and removal by object id.
+
+- **`test_yaffs_store`** (a NAND in memory), all pass:
+  - the migration, region A retired;
+  - a reboot loading both files;
+  - a change and a removal saved, the old snapshot removed and collected;
+  - a write while mounting, and a write while loading: both kept, the merged store saved;
+  - a power cut mid-save: the previous snapshot loads;
+  - a change mid-save: abandoned, the next save whole, one snapshot left.
+- **`scripts/emu-store-yaffs.sh`** (op1emu; TE-BOOT's own installer installing a package of this jimos-os; the boot
+  ROM booting it from a writable NAND):
+  1. `jimos restore` of a preset and a 300 KB sample: saved to the stock area (snapshot 1 the empty migration,
+     snapshot 2 the restore).
+  2. A new boot loaded both files from the stock area; `jimos backup` equals the backup restored.
+  3. TE-BOOT's installer installed the package again (a firmware update: blocks 4-131, region A with them, erased).
+  4. After it: both files still load from the stock area; the backup still equals. **The store outlives a
+     firmware update.**
+
+Script lessons: each emulator run needs its own directory (the installer's `otp.bin`, with no key, kept the next boot
+in TE-BOOT's menu), and each emulator must be stopped before the next one opens the same NAND.

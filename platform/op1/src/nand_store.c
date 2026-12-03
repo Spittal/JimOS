@@ -311,3 +311,22 @@ int jim_op1_nand_store_too_big(void)
 {
     return st.too_big;
 }
+
+int jim_op1_nand_store_retire_step(void)
+{
+    static uint32_t next;
+    if (st.sequence == 0 && next == 0) {
+        return 0; /* nothing there (an install erased it, or retired already) */
+    }
+    if (next == 0) {
+        next = JIM_NAND_REGION_FIRST;
+        st.saving = 0;
+    }
+    (void)jim_nand_erase(next); /* a marked block is refused: left as it is */
+    if (++next > JIM_NAND_REGION_LAST) {
+        next = 0;
+        st.sequence = 0;
+        return 0;
+    }
+    return 1;
+}

@@ -128,3 +128,14 @@ if(JIM_TARGET STREQUAL "host")
     add_test(NAME test_yaffs COMMAND test_yaffs)
     set_tests_properties(test_yaffs PROPERTIES LABELS unit TIMEOUT 300)
 endif()
+
+# The RAM store kept in the stock storage area (M7): host only (a NAND in memory).
+if(JIM_TARGET STREQUAL "host")
+    add_executable(test_yaffs_store test_yaffs_store.c ../platform/op1/src/yaffs_store.c ../platform/op1/src/yaffs_read.c
+                   ../platform/op1/src/yaffs_write.c ../platform/op1/src/store_ram.c support/test.c support/test_io_host.c)
+    target_compile_definitions(test_yaffs_store PRIVATE JIM_TEST_HOST)
+    target_include_directories(test_yaffs_store PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
+    target_link_libraries(test_yaffs_store PRIVATE jim_os jim_gfx)
+    add_test(NAME test_yaffs_store COMMAND test_yaffs_store)
+    set_tests_properties(test_yaffs_store PROPERTIES LABELS unit TIMEOUT 300)
+endif()

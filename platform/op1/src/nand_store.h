@@ -15,5 +15,8 @@ int jim_op1_nand_store_saving(void);
 uint32_t jim_op1_nand_store_sequence(void);
 /* 1 if the store's newest version was too big for an area, so not saved (it stays in RAM until restart). */
 int jim_op1_nand_store_too_big(void);
+/* M7 (yaffs_store.c): the store moved to the stock area, region A's snapshots erased, a block a call: 1 while more,
+ * 0 done (at once if there was no snapshot). */
+int jim_op1_nand_store_retire_step(void);
 
 #endif

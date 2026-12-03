@@ -23,11 +23,12 @@
 static uint8_t *data;
 static uint32_t capacity, used;
 static uint32_t generation; /* changes at every write and removal (M6: a snapshot is saved when it moves) */
-static struct {
+struct entry {
     char path[PATH_MAX_LEN + 1u];
     uint32_t at, size;
     uint8_t live;
-} files[FILES] IN_SDRAM; /* 14 KB, main loop only: not L1 (not loaded; init clears it) */
+};
+static struct entry files[FILES] IN_SDRAM; /* 14 KB, main loop only: not L1 (not loaded; init clears it) */
 
 JIM_COLD void jim_op1_store_init(void *memory, uint32_t bytes)
 {
@@ -230,4 +231,20 @@ JIM_COLD void jim_op1_store_free(uint8_t **at, uint32_t *bytes)
 {
     *at = data + used;
     *bytes = capacity - used;
+}
+
+JIM_COLD int jim_op1_store_table_entry(const uint8_t *table, uint32_t table_bytes, unsigned i, const char **path,
+                                       uint32_t *at, uint32_t *size)
+{
+    if (table_bytes != sizeof files || i >= FILES) {
+        return -1;
+    }
+    const struct entry *e = (const struct entry *)(const void *)table + i;
+    if (e->live != 1u || e->path[PATH_MAX_LEN] != 0) {
+        return -1;
+    }
+    *path = e->path;
+    *at = e->at;
+    *size = e->size;
+    return 0;
 }

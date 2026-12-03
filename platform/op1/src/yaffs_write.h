@@ -42,16 +42,25 @@ typedef struct {
     int checkpoint_gone;
     uint8_t summary[63u * 12u];
     uint8_t data[2048], spare[64], keep[2048]; /* keep: a page's data while the summary goes out */
+    char name[256];
 } jim_yaffs_writer;
 
 void jim_yaffs_writer_init(jim_yaffs_writer *w, jim_yaffs *fs, jim_yaffs_flash flash);
 /* A new file `name` in directory `dir` ("/" or "/a/b") holding `bytes` bytes: its object id, or 0 (no such
  * directory, the name taken or invalid, no room, or a flash error). */
 uint32_t jim_yaffs_create(jim_yaffs_writer *w, const char *dir, const char *name, const void *data, uint32_t bytes);
+/* The same a step at a time (a main-loop step a page): a new file's first header (size 0; `duplicate_ok`: even if the
+ * name is taken, for a file replaced by writing its new copy before removing the old), its object id or 0; then its
+ * chunks (1, 2, ...: at most 2048 bytes each, all but the last full), 0 or -1; then its last header with its size.
+ * Cut anywhere, the file is there with size 0, or whole. */
+uint32_t jim_yaffs_open_new(jim_yaffs_writer *w, const char *dir, const char *name, int duplicate_ok);
+int jim_yaffs_append(jim_yaffs_writer *w, uint32_t id, uint32_t chunk, const void *data, uint32_t bytes);
+int jim_yaffs_close_new(jim_yaffs_writer *w, uint32_t id, uint32_t bytes);
 /* A new directory: its object id, or 0. */
 uint32_t jim_yaffs_mkdir(jim_yaffs_writer *w, const char *dir, const char *name);
-/* Removes a file or an empty directory: 0, or -1. */
+/* Removes a file or an empty directory, by path or by object id: 0, or -1. */
 int jim_yaffs_remove(jim_yaffs_writer *w, const char *path);
+int jim_yaffs_remove_id(jim_yaffs_writer *w, uint32_t id);
 
 /* JimOS's garbage collection, a block a call (a main-loop step: 64 spares read, perhaps an erase): the next used block
  * after the last one looked at, if every written page in it is JimOS's (its mark) and nothing in it is live

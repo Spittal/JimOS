@@ -34,7 +34,8 @@ set(JIM_OS_IMAGE_LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim
 
 # M6 (docs/plans/m6-storage.md, E114-E116): the store kept on the NAND, in every jimos-os image (SAFETY.md S3: the
 # owner approved it, 2026-12-03, after the first write, E115); os_main.c builds it in with JIM_NAND_STORE.
-set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/nand_store.c src/bch.c)
+set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/nand_store.c src/bch.c src/yaffs_read.c src/yaffs_write.c
+    src/yaffs_store.c)
 
 # jimos-os: the JimOS core (core/os) behind the OP-1's jim/hal.h (src/hal_op1.c): the simulator's shell on the unit.
 jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES}
@@ -91,7 +92,7 @@ jim_op1_image(jimos-emu-nandstore SOURCES src/nand_emu_store.c src/nand_read.c s
 # against the installed image, the application area's blocks), read only (SAFETY.md S3). Run from RAM. Never installed.
 jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
               src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES}
-              src/nand_read.c src/yaffs_read.c LIBS ${JIM_OS_IMAGE_LIBS})
+              src/nand_read.c LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
 
 # jimos-os-yaffsfirst (M7 storage stage 5, docs/plans/m7-full-hardware.md; SAFETY.md S3, the owner's approval):
@@ -99,7 +100,7 @@ target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
 # it), through the guarded driver. Run from RAM, with the owner awake. Never installed.
 jim_op1_image(jimos-os-yaffsfirst SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
               src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES}
-              src/yaffs_read.c src/yaffs_write.c LIBS ${JIM_OS_IMAGE_LIBS})
+              LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-yaffsfirst PRIVATE JIM_TEST_NAND=1 JIM_TEST_YAFFS_WRITE=1)
 
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
@@ -131,4 +132,9 @@ set_source_files_properties(
 foreach(image jimos-os jimos-os-hangtest jimos-os-nmitest jimos-os-crashtest jimos-os-stalltest jimos-os-bursttest
               jimos-os-nandread jimos-os-yaffsfirst)
     target_compile_definitions(${image} PRIVATE JIM_NAND_STORE=1)
+endforeach()
+# M7: the store kept in the stock storage area (yaffs_store.c), in every jimos-os image but the survey ones (which
+# mount it themselves)
+foreach(image jimos-os jimos-os-hangtest jimos-os-nmitest jimos-os-crashtest jimos-os-stalltest jimos-os-bursttest)
+    target_compile_definitions(${image} PRIVATE JIM_YAFFS_STORE=1)
 endforeach()
