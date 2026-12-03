@@ -39,12 +39,19 @@ static void show(int n)
 #define FALL_MS 100u
 static uint32_t held_until, next_fall;
 
-void jim_leds_vu(uint32_t now_ms, uint32_t peak)
+void jim_leds_vu(uint32_t now_ms, uint32_t heard)
 {
+    /* E104 (the owner: the LEDs dip out): the main loop calls this every pass, and each call takes the audio's peak
+     * since the last pass and resets it. Only every TICK_MS's call was looked at, so the meter saw the last pass's
+     * fraction of a millisecond, and a peak anywhere else in the 30 ms was lost. The loudest since the last tick: */
+    static uint32_t loudest;
+    loudest = heard > loudest ? heard : loudest;
     if ((int32_t)(now_ms - next_ms) < 0) {
         return;
     }
     next_ms = now_ms + TICK_MS;
+    const uint32_t peak = loudest;
+    loudest = 0;
     int n = 0;
     while (n < 5 && peak >= steps[n]) {
         n++;

@@ -5671,3 +5671,8 @@ or boosting 250 Hz by 12 dB moved the bars under it about 10 pixels while the cu
 as far as the curve. The cost: only the top 48 dB of the spectrum show, so a quiet patch (this one peaks near -20
 dBFS) shows only its strongest partials. Then the owner chose bigger moves: both on the curve's own scale, 30 dB over
 the graph (+-15 dB for the curve), the spectrum's top 30 dB.
+
+**The LEDs dipped out (the owner).** `jim_leds_vu` ran every main-loop pass with `jim_op1_audio_heard()`, which returns
+the audio's peak since the last call and resets it; but only one call in 30 ms (TICK_MS) was used. So the meter saw the
+last pass's sub-millisecond window, and peaks elsewhere in the 30 ms were thrown away. It now keeps the loudest between
+ticks.
