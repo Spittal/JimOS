@@ -96,7 +96,8 @@ the bezel, and `screenshot ... bezel` shows what the user would miss.
   each as its icon (E104): a key cap with its mark (in, out and loop in green,
   the tape tricks in orange, lift, drop, split...), bursting like a click. The
   T keys sit in a row along the bottom, as numbers ("1: sound", shift's
-  below), never "T3". Notes come last, as text. The title, small, says where
+  below), never "T3". Notes (a module's `help` lines: what it is, how to
+  play it) come last, as text, with a gap above them. The title, small, says where
   the cursor is ("synth / sub", "effects / drive", "settings / screen
   timeout").
 - **Every icon moves, everywhere** (E104): while any icon is on screen the

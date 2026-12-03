@@ -471,6 +471,13 @@ static void record_hint(int index, const jim_ui_hint *h, int x0, int y, int w)
 }
 
 #define HELP_LINE 13
+#define NOTE_GAP 6 /* E104: above a module's notes, after its controls */
+
+static int is_control(const jim_ui_hint *h)
+{
+    return (h->encoder >= 0 && h->encoder < (int)JIM_ENCODER_COUNT) ||
+           (h->key != JIM_UI_KEY_NONE && h->key < JIM_UI_KEY_COUNT);
+}
 
 void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int hint_count, int scroll)
 {
@@ -515,17 +522,25 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
             record_hint(i, h, x, cy - 6, column);
         }
     }
-    /* The other lines, scrolled: as many as fit between the title and the T keys. */
-    int lines = 0;
-    for (int i = 0; i < hint_count; i++) {
-        lines += !is_t_key(&hints[i]);
+    /* The other lines, scrolled: as many as fit between the title and the T keys. A module's notes come after its
+     * controls with a gap above them, so they read as apart (the owner, E104). */
+    int body[64], height[64], lines = 0;
+    for (int i = 0; i < hint_count && lines < 64; i++) {
+        if (!is_t_key(&hints[i])) {
+            const int gap = lines && !is_control(&hints[i]) && is_control(&hints[body[lines - 1]]) ? NOTE_GAP : 0;
+            body[lines] = i;
+            height[lines++] = HELP_LINE + gap;
+        }
     }
-    const int body_top = y0 + 20, fits = (strip_top - 2 - body_top) / HELP_LINE;
-    help_scroll_max = lines > fits ? lines - fits : 0;
+    const int body_top = y0 + 20, room = strip_top - 2 - body_top;
+    help_scroll_max = lines; /* the first line from which the rest fits */
+    for (int used = 0; help_scroll_max > 0 && used + height[help_scroll_max - 1] <= room;) {
+        used += height[--help_scroll_max];
+    }
     scroll = scroll < 0 ? 0 : scroll > help_scroll_max ? help_scroll_max : scroll;
-    if (help_scroll_max) { /* it scrolls: blue turned, at the top right, and where the view is down the right edge */
+    if (help_scroll_max) { /* it scrolls: orange turned at the top right, and where the view is down the right edge */
         jim_ui_icon(c, x1 - 10, y0 + 9, JIM_ENCODER_4, 0); /* orange scrolls every list (the owner) */
-        const int track = strip_top - 4 - (body_top + 2), thumb = track * fits / lines;
+        const int track = strip_top - 4 - (body_top + 2), thumb = track * (lines - help_scroll_max) / lines;
         const int at = body_top + 2 + (track - thumb) * scroll / help_scroll_max;
         jim_fill(c, x1 - 4, body_top + 2, x1 - 3, strip_top - 4, JIM_UI_LINE);
         jim_fill(c, x1 - 5, at, x1 - 2, at + thumb, jim_ui_encoder_colour(JIM_ENCODER_4));
@@ -537,20 +552,10 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
         jim_ui_note("help.scroll", sn, x1 - 16, y0 + 2, 14, 14);
     }
     const int half = x0 + (x1 - x0) / 2; /* the shift variant's column */
-    int line = 0;
-    for (int i = 0; i < hint_count; i++) {
-        const jim_ui_hint *h = &hints[i];
-        if (is_t_key(h)) {
-            continue;
-        }
-        const int row = line++ - scroll;
-        if (row < 0 || row >= fits) {
-            continue;
-        }
-        const int cy = body_top + HELP_LINE / 2 + 1 + row * HELP_LINE;
-        const int control = (h->encoder >= 0 && h->encoder < (int)JIM_ENCODER_COUNT) ||
-                            (h->key != JIM_UI_KEY_NONE && h->key < JIM_UI_KEY_COUNT);
-        if (!control) { /* a line of text */
+    for (int k = scroll, top = body_top; k < lines && top + height[k] <= body_top + room; top += height[k++]) {
+        const jim_ui_hint *h = &hints[body[k]];
+        const int cy = top + height[k] - HELP_LINE + HELP_LINE / 2 + 1;
+        if (!is_control(h)) { /* a line of text */
             jim_text(c, x0 + 8, cy - JIM_GLYPH_H / 2, 1, h->text ? h->text : "", JIM_UI_DIM);
         } else {
             /* columns: shift's arrow, the control's icon, the text: the same on every line */
@@ -567,7 +572,7 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
                 jim_text(c, half + 28, cy - JIM_GLYPH_H / 2, 1, h->shifted, JIM_UI_DIM);
             }
         }
-        record_hint(i, h, x0, cy - 6, x1 - x0);
+        record_hint(body[k], h, x0, cy - 6, x1 - x0);
     }
     jim_ui_note("help", title, x0, y0, x1 - x0, y1 - y0);
 }
