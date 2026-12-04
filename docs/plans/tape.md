@@ -36,8 +36,8 @@ TE's code, art or sounds (ADR 0005).
 - **Left and right:** rewind and fast forward.
 - **Shift + left and right:** one bar back or forward when stopped; while looping, they move the loop.
 
-**Tracks: eight** (the owner, 2026-12-01; the original has four), shown four at a time (2026-12-04). T1–T4 select
-the four shown; a track's key again shows the other four, its counterpart selected (as the mixer's T1 again), and the
+**Tracks: eight** (the owner, 2026-12-01; the original has four), all shown, T1–T4 reaching four at a time
+(2026-12-04). T1–T4 select the four in the window; a track's key again moves the window to the other four, its counterpart selected (as the mixer's T1 again), and the
 other four flash big for a moment. Each track is mono. The track count is a single constant.
 
 **Editing.** Takes are the unit: what one recording left.
@@ -81,8 +81,10 @@ other four flash big for a moment. Each track is mono. The track count is a sing
   `jim_clock_cue`) whenever it starts rolling or jumps, so the metronome and sequencers count the same bars.
 - **Zoom:** shift + orange, 1 s to 32 s of tape across the lanes (8 s at start), said big for a moment. The out
   level it replaced is gone (the owner, 2026-12-04).
-- **The display (2026-12-04):** four lanes, each take a rudimentary waveform from the pool's peaks (a byte a 256
-  samples, after the pool in bulk); the tape's two ends bright lines with nothing beyond them; where the last take
+- **The display (2026-12-04):** all eight lanes (the owner chose eight over four on seeing both), each take a
+  rudimentary waveform from the pool's peaks (a byte a 256 samples, after the pool in bulk) in its lane's own colour;
+  the four T1-T4 reach (the window) numbered white, the selected track orange (red recording), the other four grey
+  with their takes dimmed; the take under the head outlined white; the tape's two ends bright lines with nothing beyond them; where the last take
   ends, a dashed line. **Before:** the eight track lanes along the top of the screen and two smaller reels under them (the owner,
   2026-12-01); the lanes with their takes (grey; a track holding material shows orange; the take
   under the head blue), the playhead, and the bar markers. The loop's look isn't described: ours is a green line

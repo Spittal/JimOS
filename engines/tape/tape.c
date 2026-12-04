@@ -1400,10 +1400,11 @@ static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_ri
 /* The screen is off the audio path: in SDRAM on the unit, compiled for size (JIM_COLD, E95). */
 #define COLD JIM_COLD
 
-/* Four lanes at a time (the owner, 2026-12-04: "more width in the lane ... a very rudimentary wave-form"), each a take's
- * waveform from the pool's peaks; above them a ruler, each beat numbered in its bar; the tracks' numbers left of
+/* All eight lanes (the owner, 2026-12-04, after seeing four and eight), each a take's waveform from the pool's peaks in
+ * the lane's own colour; T1-T4 reach four of them (the window: their numbers white, the selected one's orange, the
+ * other four's grey, their takes dimmed); above them a ruler, each beat numbered in its bar; the tracks' numbers left of
  * them. The tape's two ends are bright lines, with nothing beyond them; where the last take ends, a dashed one. */
-#define LANE_H 15
+#define LANE_H 7
 #define LANE_GAP 2
 #define RULER_H (JIM_GLYPH_H + 3) /* the beats' numbers and ticks above the lanes */
 #define LANE_X 11                /* left of the lanes: the tracks' numbers */
@@ -1411,7 +1412,12 @@ static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_ri
 #define HUB_R 5
 #define LOOP_COLOUR JIM_RGB(40, 220, 90) /* green: the loop's encoder */
 #define LOOP_OFF_COLOUR JIM_RGB(24, 110, 48) /* the same green, dimmed: the loop's place while it is off */
-#define TAKE_HEAD_COLOUR JIM_RGB(40, 120, 255) /* blue: the take under the head */
+/* Each lane's colour (the owner, 2026-12-04: "give each lane a unique color"); red is recording's. The take under the
+ * head is outlined white. */
+static const jim_rgb565 lane_colours[TRACKS] = {
+    JIM_RGB(60, 140, 255), JIM_RGB(60, 210, 90), JIM_RGB(240, 210, 60), JIM_RGB(255, 140, 40),
+    JIM_RGB(240, 90, 170), JIM_RGB(160, 110, 255), JIM_RGB(40, 200, 190), JIM_RGB(170, 220, 60),
+};
 #define REEL_COLOUR JIM_RGB(120, 96, 72) /* the tape wound on a reel */
 #define SHIFT_LANE JIM_RGB(48, 26, 0)   /* shift held: the four lanes shift + lift takes, lit */
 
@@ -1568,7 +1574,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     const int32_t per_px = (int32_t)(zoom_seconds[s->zoom < ZOOMS ? s->zoom : ZOOM_START] * RATE) / (x1 - x0);
     const uint32_t head = s->trick != TRICK_NONE ? s->vpos : s->pos;
     const int32_t first = (int32_t)head - (mid - x0) * per_px, last = (int32_t)head + (x1 - mid) * per_px;
-    const int lanes_end = y0 + (int)BANK * (LANE_H + LANE_GAP) - LANE_GAP;
+    const int lanes_end = y0 + (int)TRACKS * (LANE_H + LANE_GAP) - LANE_GAP;
     const unsigned bank = bank_first(s);
     /* the tape itself: from its start to its end, nothing either side */
     const int start_x = x_of(0, head, mid, per_px), end_x = x_of(TAPE_LEN, head, mid, per_px);
@@ -1578,7 +1584,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     /* shift held: the four lanes it acts on lit (the owner, 2026-12-04) */
     if (s->shift && tx1 > tx0) {
         for (unsigned k = 0; k < BANK; k++) {
-            const int y = y0 + (int)k * (LANE_H + LANE_GAP);
+            const int y = y0 + (int)(bank + k) * (LANE_H + LANE_GAP);
             jim_fill(c, tx0, y, tx1, y + LANE_H, SHIFT_LANE);
         }
     }
@@ -1645,13 +1651,12 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         }
     }
     /* the lanes and their takes (only the lanes this canvas crosses: the unit draws a strip at a time, E89) */
-    for (unsigned k = 0; k < BANK; k++) {
-        const unsigned t = bank + k;
-        const int y = y0 + (int)k * (LANE_H + LANE_GAP);
+    for (unsigned t = 0; t < TRACKS; t++) {
+        const int y = y0 + (int)t * (LANE_H + LANE_GAP);
         if (y >= c->y0 + c->height || y + LANE_H <= c->y0) {
             continue;
         }
-        const int lit = t == s->track || s->shift;
+        const int window = t / BANK * BANK == bank; /* the four T1-T4 reach */
         if (tx1 > tx0) {
             jim_fill(c, tx0, y + LANE_H / 2, tx1, y + LANE_H / 2 + 1, JIM_UI_LINE);
         }
@@ -1665,9 +1670,13 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
             int sx0 = x_of(g->start, head, mid, per_px), sx1 = x_of(seg_end(g), head, mid, per_px) + 1;
             sx0 = sx0 < x0 ? x0 : sx0;
             sx1 = sx1 > x1 ? x1 : sx1;
-            const jim_rgb565 colour = !lit ? JIM_GREY : t == s->track && g->take == under ? TAKE_HEAD_COLOUR : JIM_ORANGE;
-            jim_fill(c, sx0, y, sx1, y + LANE_H, dark(colour));
+            const jim_rgb565 colour = window ? lane_colours[t] : dark(lane_colours[t]);
+            jim_fill(c, sx0, y, sx1, y + LANE_H, window ? dark(colour) : JIM_UI_LINE);
             waveform(c, s, g->start, seg_end(g), g->base, g->rev, sx0, sx1, y, head, mid, per_px, colour);
+            if (under && g->take == under && sx1 > sx0) { /* the take under the head: outlined */
+                jim_fill(c, sx0, y, sx1, y + 1, JIM_UI_TEXT);
+                jim_fill(c, sx0, y + LANE_H - 1, sx1, y + LANE_H, JIM_UI_TEXT);
+            }
             if (i + 1u < count && s->segs[t][i + 1u].take == g->take) { /* a joined take: its gap bridged */
                 int gx1 = x_of(s->segs[t][i + 1u].start, head, mid, per_px);
                 gx1 = gx1 > x1 ? x1 : gx1;
@@ -1688,10 +1697,14 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
                 waveform(c, s, ra, rb + 1u, base, s->rec_rev, rx0, rx1, y, head, mid, per_px, JIM_RED);
             }
         }
-        /* the track's number: the selected one orange (red recording), the others dim; shift held, all four lit */
+        /* the track's number: the selected one orange (red recording), the window's white, the others grey; shift held,
+         * the window's orange (shift + lift takes them) */
         jim_decimal(n, (int32_t)t + 1);
         jim_text(c, a.x0 + 2, y + (LANE_H - JIM_GLYPH_H) / 2, 1, n,
-                 t == s->track && recording(s) ? JIM_RED : lit ? JIM_ORANGE : JIM_UI_DIM);
+                 t == s->track && recording(s)       ? JIM_RED
+                 : t == s->track || (window && s->shift) ? JIM_ORANGE
+                 : window                            ? JIM_UI_TEXT
+                                                     : JIM_UI_DIM);
     }
     /* the tape's ends, bright; where the last take ends, dashed */
     if (start_x >= x0 && start_x < x1) {
