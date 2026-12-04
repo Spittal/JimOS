@@ -30,12 +30,12 @@ TWI_MMR = (0xFFC01400, 0xFFC014FF)
 PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC01700, 0xFFC0174F), (0xFFC03200, 0xFFC032FF),
              (0xFFC00500, 0xFFC005FF))  # and the SPI controller: the Samsung panel's set-up (E25)
 
-# S3: files allowed to touch the NAND controller. Empty until a driver is proven.
-# The write driver (M6, E113): proved in op1emu, its region checked before every command. Linked only where the build
-# files name it as NAND_WRITE_IMAGES allows: emulator images, the first write's image, and JIM_OS_NAND_SOURCES (the
-# store in every jimos-os image: the owner's approval after the first write, E115, 2026-12-03).
+# S3: files allowed to touch the NAND controller.
+# The write driver (ADR 0011, E133): the storage area only, its checks before every command, proved in op1emu. Linked
+# only where the build files name it as NAND_WRITE_IMAGES allows: emulator images, and JIM_OS_NAND_SOURCES (the
+# storage in every jimos-os image: the owner's approval after the first write, E115, 2026-12-03; ADR 0011).
 NAND_DRIVER_FILES: tuple[str, ...] = ("platform/op1/src/nand_write.c",)
-NAND_WRITE_IMAGES = re.compile(r"jim_op1_image\((jimos-emu-[a-z0-9-]+|jimos-os-nandfirst) |^set\(JIM_OS_NAND_SOURCES ")
+NAND_WRITE_IMAGES = re.compile(r"jim_op1_image\(jimos-emu-[a-z0-9-]+ |^set\(JIM_OS_NAND_SOURCES ")
 # S3 (the owner's approval, 2026-12-03, docs/plans/m6-storage.md): read-only NAND code. It may touch the controller
 # but can't change the chip: none of the NAND's program, erase, feature or OTP command bytes as constants, and never
 # the controller's data-write or page-control registers.
