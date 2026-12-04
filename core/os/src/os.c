@@ -607,6 +607,25 @@ static void draw_voice(const jim_canvas *c)
     }
 }
 
+/* The core's lists over a mode (the sequencers, the multitracks): the rows (or an empty state), the bar with its back
+ * arrow, and help: a blue click back, orange scrolls, an orange click does `click`, then the list's key. */
+static void draw_over_list(const jim_canvas *c, const char *what, const jim_ui_row *rows, int count, unsigned row,
+                           const char *empty, const char *click, jim_ui_hint key)
+{
+    if (count) {
+        jim_ui_list(c, rows, count, (int)row);
+    } else {
+        jim_ui_empty(c, empty, 0, 0);
+    }
+    jim_ui_bar(c, mode_names[os.mode], what, os.battery, os.charging, 1, 0);
+    if (os.help) {
+        const jim_ui_hint hints[] = { jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0),
+                                      jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0),
+                                      jim_ui_enc_hint(JIM_ENCODER_4, 1, click, 0), key };
+        over_help(c, what, hints, 4);
+    }
+}
+
 /* Shift + the sequencer key: the note effects (ADR 0009, the JimOS way): orange scrolls, an orange click chooses and
  * turns it on, a blue click goes back. */
 static void draw_note_list(const jim_canvas *c)
@@ -619,18 +638,8 @@ static void draw_note_list(const jim_canvas *c)
     for (unsigned i = 0; i < n; i++) {
         rows[i] = (jim_ui_row){ list[i]->name, list[i] == current ? (on ? "on" : "off") : "", { 0, 0, 0 } };
     }
-    if (n) {
-        jim_ui_list(c, rows, (int)n, (int)os.note_row);
-    } else {
-        jim_ui_empty(c, "no sequencers", 0, 0);
-    }
-    jim_ui_bar(c, mode_names[os.mode], "sequencers", os.battery, os.charging, 1, 0);
-    if (os.help) {
-        const jim_ui_hint hints[] = { jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0), jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0),
-                                      jim_ui_enc_hint(JIM_ENCODER_4, 1, "play it", 0),
-                                      jim_ui_key_hint(JIM_UI_KEY_SEQ, "on, off", "this list") };
-        over_help(c, "sequencers", hints, 4);
-    }
+    draw_over_list(c, "sequencers", rows, (int)n, os.note_row, "no sequencers", "play it",
+                   jim_ui_key_hint(JIM_UI_KEY_SEQ, "on, off", "this list"));
 }
 
 /* The multitracks the catalogue holds (shift + the tape key). */
@@ -659,25 +668,14 @@ static void draw_tape_list(const jim_canvas *c)
     for (unsigned i = 0; i < n; i++) {
         rows[i] = (jim_ui_row){ list[i]->name, list[i] == current ? "in use" : "", { 0, 0, 0 } };
     }
-    const int count = (int)n + tape_erase_row();
     rows[n] = (jim_ui_row){ "erase a track", "", { 0, 0, 0 } };
-    if (count) {
-        jim_ui_list(c, rows, count, (int)os.tape_row);
-    } else {
-        jim_ui_empty(c, "no multitracks", 0, 0);
-    }
-    jim_ui_bar(c, mode_names[os.mode], "multitracks", os.battery, os.charging, 1, 0);
-    if (os.help) {
-        const jim_ui_hint hints[] = { jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0), jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0),
-                                      jim_ui_enc_hint(JIM_ENCODER_4, 1, os.tape_row < n ? "use it" : "then 1-4: erase", 0),
-                                      jim_ui_key_hint(JIM_UI_KEY_TAPE, "the tape", "this list") };
-        over_help(c, "multitracks", hints, 4);
-    }
+    draw_over_list(c, "multitracks", rows, (int)n + tape_erase_row(), os.tape_row, "no multitracks",
+                   os.tape_row < n ? "use it" : "then 1-4: erase",
+                   jim_ui_key_hint(JIM_UI_KEY_TAPE, "the tape", "this list"));
 }
 
 /* A stack's row on its list: the name, a value ("off": white's click; "bypassed": the guard's; a modulator's
- * target), and a small bar per
- * listed control in its encoder's colour (ABI 5: blue, green, white). */
+ * target), and a small bar per listed control in its encoder's colour (ABI 5: blue, green, white). */
 static jim_ui_row stack_row(int s, jim_unit unit, unsigned i)
 {
     const unsigned place = stack_place(s, unit, i);
