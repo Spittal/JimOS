@@ -26,6 +26,14 @@
 void jim_sounds_select(jim_unit channel, int n);
 /* The channel's sound in play, 0..7. */
 int jim_sounds_current(jim_unit channel);
+/* The channel's eight sounds as bytes, for the setup kept across restarts (live.c): u8 the sound in play, then for each
+ * of the eight u16 length and its sound file (0: never picked); the one in play captured now (its sample written to
+ * the library if recorded since). The length, or -1 if it doesn't fit. */
+int32_t jim_sounds_export(jim_unit channel, uint8_t *out, uint32_t max);
+/* Those bytes back: the eight sounds kept, the one in play applied. 0, or -1 (malformed: nothing changed). */
+int jim_sounds_import(jim_unit channel, const uint8_t *in, uint32_t bytes);
+/* Changes each time a channel's kept sounds do (a sound picked, or imported): live.c's cue to save. */
+uint32_t jim_sounds_generation(void);
 
 /* Opens the browser for a channel (JIM_UNIT_SYNTH or JIM_UNIT_DRUM), on its current preset (in the presets column),
  * or on its engine (in the engines column) when what it holds came from no preset. */

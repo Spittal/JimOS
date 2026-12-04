@@ -116,6 +116,9 @@ if(JIM_TARGET STREQUAL "host")
         add_test(NAME ui_${name} COMMAND jimos-sim --script ${session})
         set_tests_properties(ui_${name} PROPERTIES LABELS ui TIMEOUT 60)
     endforeach()
+    # The setup kept across restarts (core/os/src/live.c): two sessions on one store
+    add_test(NAME ui_live COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/live/run.sh $<TARGET_FILE:jimos-sim>)
+    set_tests_properties(ui_live PROPERTIES LABELS ui TIMEOUT 120)
 endif()
 
 # The stock storage area's YAFFS2 reader (M7): host only (a 1 MB NAND in memory).

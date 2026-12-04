@@ -8,6 +8,7 @@
 #include "jim/ui.h"
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */
+#include "live.h"
 #include "safe_finder.h"
 #include "jim/store.h"
 #include "voice_page.h"
@@ -1961,6 +1962,13 @@ static int shown_load(int load)
 void jim_os_tick(uint32_t now_ms)
 {
     os.now_ms = now_ms;
+    { /* the setup kept across restarts (live.c): restored once the store is ready, saved when it settles */
+        int held = 0;
+        for (int k = 0; k < 24; k++) {
+            held |= os.held[k] != 0;
+        }
+        jim_live_tick(now_ms, held);
+    }
     if (os.standby) {
         os.last_input = now_ms; /* no screensaver: the screen is black already */
     }
@@ -2099,6 +2107,7 @@ void jim_os_power(int on, uint32_t now_ms)
     }
     os.standby = !on;
     if (os.standby) {
+        jim_live_save(); /* the power switch off: the setup kept now */
         for (int k = 0; k < 24; k++) {
             play((jim_key)(JIM_KEY_NOTE_0 + k), 0); /* every held note released */
         }

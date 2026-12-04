@@ -413,7 +413,7 @@ JIM_COLD static void sample_of(jim_unit channel, unsigned place, const jim_modul
 }
 
 /* A place's module into `m`: its id, values, state, sample and whether the player turned it off. */
-JIM_COLD static void capture_place(jim_unit channel, unsigned place, const jim_module *mod, jim_sound_module *m)
+JIM_COLD void jim_sound_capture_place(jim_unit channel, unsigned place, const jim_module *mod, jim_sound_module *m)
 {
     copy_id(m->id, mod->id);
     m->state_version = mod->state_version;
@@ -452,7 +452,7 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
         }
         jim_sound_module *m = &sound->modules[sound->count++];
         m->place = (uint8_t)place;
-        capture_place(channel, place, mod, m);
+        jim_sound_capture_place(channel, place, mod, m);
     }
     sound->mod_count = 0;
     uint8_t order[JIM_MODS_MAX];
@@ -465,7 +465,7 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
         }
         jim_sound_module *m = &sound->mods[sound->mod_count];
         m->place = sound->mod_count++;
-        capture_place(channel, place, mod, m);
+        jim_sound_capture_place(channel, place, mod, m);
         jim_unit target;
         unsigned at;
         int param;

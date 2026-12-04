@@ -43,6 +43,7 @@ static uint8_t left_marks[ENGINES_MAX] JIM_OS_SLOW, right_marks[ROWS_MAX] JIM_OS
 /* L1: small, zeroed at start. */
 static uint8_t ready[2];
 static uint8_t current_slot[2];
+static uint32_t generation;
 static struct {
     uint8_t open, column, confirm, replaced;
     jim_unit channel;
@@ -392,12 +393,94 @@ JIM_COLD void jim_sounds_select(jim_unit channel, int n)
     } else {
         starting_sound(n);
     }
+    generation++;
     if (loading.count && jim_sound_apply(channel, &loading, 1) == 0) {
         current_slot[c] = (uint8_t)n;
         char number[2] = { (char)('1' + n), 0 };
         say("sound ", number, 0);
     }
     b.channel = keep;
+}
+
+JIM_COLD int32_t jim_sounds_export(jim_unit channel, uint8_t *out, uint32_t max)
+{
+    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || max < 1u) {
+        return -1;
+    }
+    ensure_ready(channel);
+    const int c = index_of(channel), now = current_slot[c];
+    uint32_t at = 0;
+    out[at++] = (uint8_t)now;
+    for (int i = 0; i < JIM_SOUNDS; i++) {
+        const uint8_t *from = slots[c][i];
+        int32_t bytes = slot_bytes[c][i];
+        if (max - at < 2u) {
+            return -1;
+        }
+        if (i == now) { /* the one in play, as it is now */
+            bytes = jim_sound_capture(channel, &loading) == 0 ? jim_sound_encode(&loading, out + at + 2u, max - at - 2u)
+                                                              : 0;
+            if (bytes < 0) {
+                return -1;
+            }
+            from = out + at + 2u;
+        } else if ((uint32_t)bytes > max - at - 2u) {
+            return -1;
+        }
+        out[at] = (uint8_t)bytes;
+        out[at + 1u] = (uint8_t)((uint32_t)bytes >> 8);
+        at += 2u;
+        if (from != out + at) {
+            for (int32_t k = 0; k < bytes; k++) {
+                out[at + (uint32_t)k] = from[k];
+            }
+        }
+        at += (uint32_t)bytes;
+    }
+    return (int32_t)at;
+}
+
+JIM_COLD int jim_sounds_import(jim_unit channel, const uint8_t *in, uint32_t bytes)
+{
+    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || bytes < 1u || in[0] >= JIM_SOUNDS) {
+        return -1;
+    }
+    uint32_t at = 1;
+    for (int i = 0; i < JIM_SOUNDS; i++) { /* checked whole first: all or nothing */
+        if (bytes - at < 2u) {
+            return -1;
+        }
+        const uint32_t n = in[at] | (uint32_t)in[at + 1u] << 8;
+        if (n > JIM_SOUND_MAX || n > bytes - at - 2u) {
+            return -1;
+        }
+        at += 2u + n;
+    }
+    ensure_ready(channel);
+    const int c = index_of(channel), now = in[0];
+    at = 1;
+    for (int i = 0; i < JIM_SOUNDS; i++) {
+        const uint32_t n = in[at] | (uint32_t)in[at + 1u] << 8;
+        at += 2u;
+        for (uint32_t k = 0; k < n; k++) {
+            slots[c][i][k] = in[at + k];
+        }
+        slot_bytes[c][i] = (uint16_t)n;
+        slot_origin[c][i].module = 0; /* where it came from isn't kept: the browser opens on its engine */
+        at += n;
+    }
+    came_from[c].module = 0;
+    current_slot[c] = (uint8_t)now;
+    generation++;
+    if (slot_bytes[c][now] && jim_sound_decode(&loading, slots[c][now], slot_bytes[c][now]) == JIM_SOUND_OK) {
+        jim_sound_apply(channel, &loading, 1);
+    }
+    return 0;
+}
+
+JIM_COLD uint32_t jim_sounds_generation(void)
+{
+    return generation;
 }
 
 JIM_COLD int jim_sounds_current(jim_unit channel)

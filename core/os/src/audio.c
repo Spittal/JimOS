@@ -542,9 +542,21 @@ JIM_COLD static void unalloc(void *p)
 /* A FNV-1a checksum over `bytes` at `p`: whether a place's sample changed since it was loaded. Main loop. */
 JIM_COLD static uint32_t sum_of(const void *p, uint32_t bytes)
 {
+    /* a word at a time (big memory is 32-byte aligned): a 12 s sample is 256 K steps, not 1 M (the setup's saves,
+     * live.c, ask whether a recording changed); only ever compared with itself in this run */
     const uint8_t *b = p;
     uint32_t h = 0x811C9DC5u;
-    for (uint32_t i = 0; b && i < bytes; i++) {
+    if (!b) {
+        return h;
+    }
+    uint32_t i = 0;
+    if (((uintptr_t)b & 3u) == 0u) {
+        const uint32_t *w = (const uint32_t *)p;
+        for (; i + 4u <= bytes; i += 4u) {
+            h = (h ^ w[i / 4u]) * 0x01000193u;
+        }
+    }
+    for (; i < bytes; i++) {
         h = (h ^ b[i]) * 0x01000193u;
     }
     return h;

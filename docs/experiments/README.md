@@ -6583,3 +6583,28 @@ each had passed `check.sh --device` on its own, then together: 33 sessions, the 
     host should send a key's release to whoever got its press);
   - the tape's bars still assume 120 BPM.
 - **Not yet seen on the unit** but for start-up, the store and the album: the CPU bar, the pop-up, white click off.
+
+## E131: SOUND19; rec + a key records the tape; sounds keep modulators; the setup kept across restarts (2026-12-04)
+
+- **SOUND19** (17a9c392…): installed from TE-BOOT's disk (S5), the copy's sha256 checked. Its first boot mounted the
+  store whole (5.5 s, after the installer), then fast again (0.64-0.77 s); files and the 38 s album intact. The safety
+  nets were run against the installed SOUND19 rather than before it (the owner was already at TE-BOOT): hang ("no
+  clean restart: hung"), NMI (2, then the hang restart, as before), crash ("misaligned data access"), stall ("the audio
+  stopped for 2 s"). The burst test needs the power switch on: in standby the panel's video is off (`ppi 00000800`,
+  DMA not running), so its first run proved nothing; with the switch on, 20 of 20 lines `amgctl 01F2 ppi 00080800`.
+- **Rec + a key** (the owner: "if I'm holding rec, then I press a note that should start recording and carry on
+  recording"): the tape records from that note until stop, from any page, without the count-in (9906ace). The
+  samplers' rec + key (E130) was a misreading and is gone.
+- **Sounds keep their modulators** (e0fde10): MODU chunks with their targets, and the player's off for effects and
+  modulators; older files read as before. The shell's modulator targets now follow chain changes (they read the
+  main loop's copy of the routes).
+- **The setup kept across restarts** (`core/os/src/live.c`; the owner: yes, and no presets for sequences): sounds 1-8
+  of both channels and the one in play, each channel's note effect (the pattern) and whether it is on, and the clock,
+  in `live/setup`. Checked every 2 s by a cheap signature; saved once a change has stood 4 s with no key held, and at
+  the power switch off. On the unit, run from RAM twice: endless with two steps and sound 3 with an lfo were saved
+  (`live: setup saved` 6 s after the last input; the store's snapshot on the NAND 2.3 s later), then restored 28 ms
+  after the store mounted on the next start (`live: setup restored`; the lfo on screen). The test: `ui_live`
+  (tests/live/run.sh, two simulator sessions on one store).
+- A sample's change check (`sum_of`) now hashes words: a 12 s sample is a quarter of the steps, as a save may ask.
+- **Not kept yet:** the master's effects and modulators, the mixer, the tape's settings; where a sound came from (the
+  browser opens on its engine after a restart).

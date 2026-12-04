@@ -93,6 +93,8 @@ void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim_module *
  * the sample each holds (bulk_used() > 0) by name: written to the library first if it changed since it was loaded
  * (jim_os_slot_sample_changed). 0, or -1 if the channel has no source. */
 int jim_sound_capture(jim_unit channel, jim_sound *sound);
+/* One place's module into `m` (its id, values, state, sample, off): what capture does for each. */
+void jim_sound_capture_place(jim_unit unit, unsigned place, const jim_module *mod, jim_sound_module *m);
 /* Makes the channel hold `sound`: the source (from the channel's instruments); then, if the sound has effects, they
  * replace the channel's, in order (from the effects catalogue), each loaded and given its values. A sound with none
  * and no modulators
