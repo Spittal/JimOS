@@ -238,6 +238,21 @@ static void test_speed_semitones(void)
     CHECK(note_is("tape.speed", "-12 st"));
 }
 
+/* The record level shown by the meter, in dB (the owner, 2026-12-03). */
+static void test_gain_shown(void)
+{
+    start();
+    CHECK(note_is("tape.gain", "0 db"));
+    send(JIM_EVENT_PARAM, 3, 0, 0, 16384);
+    CHECK(note_is("tape.gain", "-6 db"));
+    send(JIM_EVENT_PARAM, 3, 0, 0, 1024);
+    CHECK(note_is("tape.gain", "-30 db"));
+    send(JIM_EVENT_PARAM, 3, 0, 0, 1);
+    CHECK(note_is("tape.gain", "-90 db"));
+    send(JIM_EVENT_PARAM, 3, 0, 0, 0);
+    CHECK(note_is("tape.gain", "off"));
+}
+
 /* Rec arm: the tape moved by hand, forwards, then back past where it started. */
 static void test_rec_arm_by_hand(void)
 {
@@ -436,6 +451,7 @@ int main(void)
     RUN(test_stopped_is_silent);
     RUN(test_scrub_flywheel);
     RUN(test_speed_semitones);
+    RUN(test_gain_shown);
     RUN(test_tracks_sum_to_process);
     return test_summary();
 }

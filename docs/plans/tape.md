@@ -24,7 +24,8 @@ TE's code, art or sounds (ADR 0005).
   The owner (2026-12-03): "in semitones not multiples": white steps a semitone a detent, -12 to +12, shown as
   semitones; shift + white jumps by the musical intervals (an octave, a fifth, a fourth either way, and 0).
 - **Orange:** the record level, which is also the synth's and drum's level into the tape. **Shift + orange:** the tape
-  output's level, in finer steps.
+  output's level, in finer steps. The record level shows by the meter under the lanes (the owner, 2026-12-03): a
+  mark on the meter's scale where it puts a full-scale input, and its value in dB at the meter's end.
 - **Encoder presses:** the guide gives none.
 
 **Transport.**

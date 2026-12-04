@@ -1176,6 +1176,25 @@ static COLD int meter_width(int32_t peak, int w)
     return sixteenths <= from ? 0 : (sixteenths - from) * w / (to - from);
 }
 
+/* log2(1 + i/16), Q12. */
+static const int16_t log2_16[17] = { 0, 358, 696, 1016, 1319, 1607, 1882, 2145, 2396, 2637, 2869, 3092, 3307, 3514,
+                                     3715, 3908, 4096 };
+
+/* A level (Q15, above 0) in whole dB below full scale, rounded: 20 log10(v / 2^15) = 6.0206 log2(v / 2^15), the
+ * logarithm from its top bit and a table of the rest (within 0.01 dB). */
+static COLD int level_db(q15 v)
+{
+    int b = 14;
+    while (b > 0 && !(v >> b)) {
+        b--;
+    }
+    const int32_t m = ((int32_t)v << (15 - b)) - 32768; /* 0 .. 32767: the mantissa past its 1 */
+    const int i = m >> 11, r = m & 2047;
+    const int32_t l = log2_16[i] + (((log2_16[i + 1] - log2_16[i]) * r) >> 11);
+    const int32_t x = (b - 15) * 4096 + l; /* log2(v / 2^15), Q12: -61440 .. 0 */
+    return (int)((x * 24660 + (1 << 23)) >> 24); /* x 6.0206 (24660 / 4096), Q12 out, rounded */
+}
+
 static COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const tape_state *s = state;
@@ -1257,12 +1276,32 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         }
     }
     jim_fill(c, mid, top, mid + 1, lanes_end, recording(s) ? JIM_RED : JIM_UI_TEXT); /* the head */
-    { /* the record meter (the owner): the live sound after the record level, orange as its encoder; white at the top */
-        const int my = lanes_end + 1, mw = x1 - x0, filled = meter_width(s->meter, mw);
-        jim_fill(c, x0, my, x1, my + 2, JIM_UI_LINE);
-        jim_fill(c, x0, my, x0 + filled, my + 2, s->meter >= 32000 ? JIM_UI_TEXT : jim_ui_encoder_colour(JIM_ENCODER_4));
-        jim_decimal(n, meter_width(s->meter, 100));
-        jim_ui_note("tape.meter", n, x0, my, mw, 2); /* 0..100 of the -48..0 dB scale */
+    { /* the record meter (the owner): the live sound after the record level, orange as its encoder; white at the top.
+       * The record level itself by it (the owner, 2026-12-03: "show gain ... by the vu meter"): a mark on the meter's
+       * scale where the level puts a full-scale input, the meter's ceiling, and the level in dB at its end. */
+        int32_t sp;
+        q15 rec, out;
+        int st;
+        effective(s, &sp, &rec, &out, &st);
+        if (rec > 0) {
+            jim_decimal(n, level_db(rec));
+            jim_str_append(n, sizeof n, " db");
+        } else {
+            jim_str_copy(n, sizeof n, "off");
+        }
+        const int lw = jim_text_width(1, "-48 db"), my = lanes_end + 1, mw = x1 - x0 - lw - 6;
+        const int filled = meter_width(s->meter, mw), mark = meter_width(rec, mw);
+        const jim_rgb565 orange = jim_ui_encoder_colour(JIM_ENCODER_4);
+        jim_fill(c, x0, my, x0 + mw, my + 2, JIM_UI_LINE);
+        jim_fill(c, x0, my, x0 + filled, my + 2, s->meter >= 32000 ? JIM_UI_TEXT : orange);
+        jim_decimal(line, meter_width(s->meter, 100));
+        jim_ui_note("tape.meter", line, x0, my, mw, 2); /* 0..100 of the -48..0 dB scale */
+        if (rec > 0) {
+            jim_fill(c, x0 + mark - 1, my - 2, x0 + mark + 1, my + 4, orange);
+        }
+        const int lx = x1 - jim_text_width(1, n);
+        jim_text(c, lx, my - 3, 1, n, orange);
+        jim_ui_note("tape.gain", n, lx, my - 3, jim_text_width(1, n), JIM_GLYPH_H); /* the record level, dB */
     }
 
     /* the reels, small, under the lanes; between them the readout */
