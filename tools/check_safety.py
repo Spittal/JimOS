@@ -31,7 +31,7 @@ PANEL_MMR = ((0xFFC00700, 0xFFC0074F), (0xFFC01500, 0xFFC0154F), (0xFFC01700, 0x
              (0xFFC00500, 0xFFC005FF))  # and the SPI controller: the Samsung panel's set-up (E25)
 
 # S3: files allowed to touch the NAND controller.
-# The write driver (ADR 0011, E133): the storage area only, its checks before every command, proved in op1emu. Linked
+# The write driver (ADR 0011, E134): the storage area only, its checks before every command, proved in op1emu. Linked
 # only where the build files name it as NAND_WRITE_IMAGES allows: emulator images, and JIM_OS_NAND_SOURCES (the
 # storage in every jimos-os image: the owner's approval after the first write, E115, 2026-12-03; ADR 0011).
 NAND_DRIVER_FILES: tuple[str, ...] = ("platform/op1/src/nand_write.c",)
