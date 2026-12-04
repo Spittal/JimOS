@@ -238,6 +238,37 @@ JIM_COLD int jim_op1_store_entry(unsigned i, const char **path, const uint8_t **
     return 0;
 }
 
+/* The settings' storage page: this store's capacity and use; the stock area's part from yaffs_store.c (without it,
+ * none: the store alone, kept in region A or in RAM). */
+JIM_COLD int jim_hal_storage_info(jim_storage_info *out)
+{
+    if (!data) {
+        return -1;
+    }
+#ifdef JIM_YAFFS_STORE
+    jim_op1_yaffs_store_area(out);
+#else
+    out->area_bytes = out->free_bytes = out->reserve_bytes = out->stock_bytes = out->jimos_bytes = 0;
+    out->bad_bytes = out->streamed_bytes = out->block_bytes = 0;
+    out->stock_items = -1;
+    out->ready = 1;
+#endif
+    out->simulated = 0;
+    out->store_capacity = capacity;
+    out->store_used = used;
+    return 0;
+}
+
+JIM_COLD int jim_hal_storage_item(uint32_t index, char *name, uint32_t name_max, uint32_t *bytes)
+{
+#ifdef JIM_YAFFS_STORE
+    return jim_op1_yaffs_store_item(index, name, name_max, bytes);
+#else
+    (void)index, (void)name, (void)name_max, (void)bytes;
+    return -1;
+#endif
+}
+
 JIM_COLD void jim_op1_store_free(uint8_t **at, uint32_t *bytes)
 {
     *at = data + used;

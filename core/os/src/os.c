@@ -12,6 +12,7 @@
 #include "safe_finder.h"
 #include "jim/store.h"
 #include "voice_page.h"
+#include "storage_page.h"
 
 enum { MODE_SYNTH, MODE_DRUM, MODE_MULTITRACK, MODE_MASTER, MODE_COUNT };
 
@@ -42,8 +43,10 @@ static void switch_mode(int mode);
 #define FRAME_MS_MAX 100u
 static const char saver_logo[] = "JimOS"; /* what the record says it shows: the logo (jim_ui_logo) */
 
-#define SETTINGS 3 /* rows on the settings page */
-#define ROW_FINDER 2 /* the safe-area finder: an orange click on it opens it (the owner, 2026-12-01) */
+#define SETTINGS 4 /* rows on the settings page */
+#define ROW_STORAGE 2 /* the storage page: an orange click on it opens it (the owner, 2026-12-04) */
+#define ROW_FINDER 3 /* the safe-area finder: an orange click on it opens it (the owner, 2026-12-01) */
+#define STORAGE_POLL_MS 250u /* the storage page asks the platform again (the unit's area mounting at start) */
 
 /* The stacks (the owner, 2026-12-03: "mods should work exactly like effects"): T3's effects and T4's modulators,
  * each a page (the one shown, or an empty state), a list (shift + the T key) with "add new" and what can be added
@@ -119,6 +122,24 @@ static struct {
     int load;              /* the audio's load as the bottom bar's meter shows it (per mille; -1 none), a second's */
     uint32_t next_battery; /* ms */
 } os;
+
+/* The settings' storage page (the owner, 2026-12-04). Main loop only, so in SDRAM on the unit (L1 data is full; not
+ * loaded: set at use, `open` at start). */
+#if defined(__bfin__)
+#define MAIN_LOOP_DATA __attribute__((section(".sdram")))
+#else
+#define MAIN_LOOP_DATA
+#endif
+static struct {
+    int open;             /* the page is open, over settings (an orange click on its row) */
+    jim_storage_use use;   /* JimOS's files by kind, walked when the page opens and when the storage is ready */
+    jim_storage_view view; /* what the page shows */
+    jim_storage_view fresh; /* the platform's numbers now, compared with what's shown */
+    jim_storage_item items[JIM_STORAGE_ITEMS_MAX]; /* the stock firmware's, as the platform lists them */
+    int row;               /* the list's selected row */
+    uint32_t next;         /* ms: when to ask the platform again */
+    char line[JIM_UI_VALUE_MAX]; /* a line of its help */
+} storage MAIN_LOOP_DATA;
 
 enum { PAGE_SOURCE, PAGE_EFFECTS, PAGE_MODS };
 enum { POPUP_NONE, POPUP_OCTAVE, POPUP_SOURCE }; /* the arrows' octave; shift + mic's source (the owner, 2026-12-03) */ /* PAGE_EFFECTS + a stack */
@@ -869,10 +890,24 @@ static void draw_scene(const jim_canvas *c)
         jim_safe_finder_draw(c);
         return;
     }
+    if (os.settings && storage.open) { /* the storage page: what uses the storage; orange scrolls, blue goes back */
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_storage_page_draw(c, &storage.view, storage.row);
+        jim_ui_bar(c, "settings", "storage", os.battery, os.charging, 1,
+                   storage.view.simulated ? "simulated" : 0);
+        if (os.help) {
+            char *const line = storage.line;
+            jim_ui_hint hints[8];
+            const int n = jim_storage_page_hints(&storage.view, hints, 8, line, (int)sizeof storage.line);
+            jim_ui_hints(c, "settings / storage", hints, n, 0);
+        }
+        return;
+    }
     if (os.settings) { /* the settings page: a list; orange scrolls, white edits */
         const jim_ui_row rows[] = {
             { "screen timeout", timeout_names[os.timeout], { 0, 0, 0 } },
             { "force simple synth view", os.force_simple ? "on" : "off", { 0, 0, 0 } },
+            { "storage", "", { 0, 0, 0 } },
             { "safe area finder", "", { 0, 0, 0 } },
         };
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
@@ -884,11 +919,12 @@ static void draw_scene(const jim_canvas *c)
             jim_str_append(title, sizeof title, rows[os.setting].name);
             jim_ui_hint hints[4]; /* left to right: white's turn, orange's turn, orange's click; then how to leave */
             int n = 0;
-            if (os.setting != ROW_FINDER) {
+            const int opens = os.setting == ROW_FINDER || os.setting == ROW_STORAGE;
+            if (!opens) {
                 hints[n++] = jim_ui_enc_hint(JIM_ENCODER_3, 0, "change it", 0);
             }
             hints[n++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
-            if (os.setting == ROW_FINDER) {
+            if (opens) {
                 hints[n++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "open it", 0);
             }
             hints[n++] = jim_ui_note_hint("a mode key leaves settings"); /* the owner: a key on the unit, not blue */
@@ -1163,6 +1199,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.shift = 0;
     os.finder = 0;
     os.settings = 0;
+    storage.open = 0;
     os.setting = 0;
     os.timeout = TIMEOUT_START;
     os.force_simple = 0;
@@ -1191,8 +1228,82 @@ static void send_param(jim_unit unit, unsigned place, int e)
  * orange scrolls every list), white (enc3) turned edits the selected row; a blue click does nothing (the top page; a mode
  * key leaves settings, the owner), an orange click goes to the next page (there
  * is only one so far). Notes still play. */
+/* The bytes of the files directly in `dir` (jim_store_list: on the unit a few ms a directory). */
+static uint32_t dir_bytes(const char *dir)
+{
+    char name[JIM_STORE_NAME_MAX + 1u];
+    uint32_t sum = 0, bytes;
+    for (unsigned i = 0; jim_store_list(dir, i, name, &bytes) == 0; i++) {
+        sum += bytes;
+    }
+    return sum;
+}
+
+/* JimOS's files by kind: the samples, the presets (sounds/<synth|drum>/<module id>/, for each instrument), the album,
+ * the setup. Anything else the store holds is the page's "other". */
+static void storage_walk(void)
+{
+    jim_storage_use *u = &storage.use;
+    u->samples = dir_bytes(JIM_SAMPLES_DIR);
+    u->album = dir_bytes(JIM_ALBUM_DIR);
+    u->setup = dir_bytes("live");
+    u->sounds = 0;
+    for (int ch = 0; ch < 2; ch++) {
+        const jim_unit channel = ch ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
+        const jim_module *const *list;
+        const unsigned n = jim_os_instruments(channel, &list);
+        for (unsigned i = 0; i < n; i++) {
+            char dir[JIM_STORE_PATH_MAX + 1u];
+            jim_str_copy(dir, (int)sizeof dir, ch ? "sounds/drum/" : "sounds/synth/");
+            jim_str_append(dir, (int)sizeof dir, list[i]->id);
+            u->sounds += dir_bytes(dir);
+        }
+    }
+}
+
+/* The storage page's numbers from the platform (cheap: asked every STORAGE_POLL_MS while the page is open), the
+ * store walked again when asked and once the storage is ready; redrawn if they changed. */
+static void storage_refresh(int walk)
+{
+    jim_storage_info info;
+    const int have = jim_hal_storage_info(&info) == 0;
+    if (walk || (have && info.ready && storage.view.state != JIM_STORAGE_READY)) {
+        storage_walk();
+    }
+    int count = have && info.ready ? info.stock_items : -1;
+    count = count > (int)JIM_STORAGE_ITEMS_MAX ? (int)JIM_STORAGE_ITEMS_MAX : count;
+    for (int i = 0; i < count; i++) {
+        if (jim_hal_storage_item((uint32_t)i, storage.items[i].name, JIM_STORAGE_ITEM_NAME, &storage.items[i].bytes)) {
+            count = i;
+        }
+    }
+    jim_storage_view *v = &storage.fresh;
+    jim_storage_view_of(have ? &info : 0, &storage.use, storage.items, count, v);
+    const uint8_t *a = (const uint8_t *)v, *b = (const uint8_t *)&storage.view;
+    int same = 1;
+    for (unsigned i = 0; i < sizeof *v; i++) {
+        same &= a[i] == b[i];
+    }
+    if (!same) {
+        storage.view = *v;
+        os.dirty = 1;
+    }
+    storage.next = os.now_ms + STORAGE_POLL_MS;
+}
+
 static int settings_input(const jim_input *event)
 {
+    if (storage.open) { /* the storage page: orange scrolls its list, a blue click goes back to settings' */
+        if (event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_4) {
+            storage.row = jim_ui_scroll(storage.row, event->delta, jim_storage_page_rows(&storage.view));
+        }
+        if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC1) {
+            storage.open = 0;
+            jim_hal_log(JIM_LOG_INFO, "settings", "storage closed");
+        }
+        return event->kind == JIM_INPUT_TURN || event->id == JIM_KEY_ENC1 || event->id == JIM_KEY_ENC4 ||
+               event->id == JIM_KEY_ENC2 || event->id == JIM_KEY_ENC3;
+    }
     if (event->kind == JIM_INPUT_TURN) {
         if (event->id == JIM_ENCODER_4) { /* the owner, 2026-12-02: orange scrolls every list; white changes the row */
             os.setting = jim_ui_scroll(os.setting, event->delta, SETTINGS);
@@ -1214,6 +1325,14 @@ static int settings_input(const jim_input *event)
             os.settings = 0;
             os.finder = 1;
             jim_safe_finder_open(jim_ui_safe(), os.width, os.height);
+            return 1;
+        }
+        if (os.setting == ROW_STORAGE) {
+            storage.open = 1;
+            storage.view.state = -1; /* whatever it shows now is new */
+            storage.row = 0;
+            storage_refresh(1);
+            jim_hal_log(JIM_LOG_INFO, "settings", "storage");
             return 1;
         }
         return 1; /* orange click elsewhere: the next page; there is no page 2 yet */
@@ -1855,6 +1974,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.shift = down;
     } else if (key == JIM_KEY_HELP && down && os.shift && !os.settings && !os.finder) {
         os.settings = 1; /* shift + help: the settings page (the owner, 2026-12-01) */
+        storage.open = 0;
         os.help = 0;
         jim_hal_log(JIM_LOG_INFO, "os", "settings");
     } else if (os.finder) {
@@ -1899,6 +2019,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.over = OVER_NONE; /* and any page over the mode */
         if (os.settings) { /* the owner: a key on the unit leaves settings, for that mode */
             os.settings = 0;
+            storage.open = 0;
             jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
         }
         switch_mode(key - JIM_KEY_SYNTH);
@@ -1984,6 +2105,9 @@ void jim_os_tick(uint32_t now_ms)
             os.next_step = now_ms + SAVER_MS; /* fell behind: don't run to catch up */
         }
         saver_step();
+    }
+    if (os.settings && storage.open && !os.asleep && (int32_t)(now_ms - storage.next) >= 0) {
+        storage_refresh(0); /* "reading storage" until the platform's is ready, then its numbers as they change */
     }
     if ((int32_t)(now_ms - os.next_battery) >= 0) { /* E70: the header follows the battery */
         os.next_battery = now_ms + 1000u;

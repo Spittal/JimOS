@@ -100,4 +100,36 @@ int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes);
 int32_t jim_hal_store_stream(int handle, const void *data, uint32_t bytes);
 int jim_hal_store_stream_end(int handle, const void *head);
 
+/* Where the storage is and what uses it (the settings' storage page, the owner, 2026-12-04). Bytes throughout.
+ *   area_bytes      the stock storage area (on the OP-1 the NAND's blocks 132-4095, TE's YAFFS2: TE-BOOT's blocks and
+ *                   the application area are never part of it); 0: none (the small-file store alone)
+ *   free_bytes      of it, erased and ready to write, `reserve_bytes` included: those JimOS never writes, kept for
+ *                   the stock firmware's own garbage collection
+ *   stock_bytes     used by the stock firmware (TE's files: blocks without JimOS's mark, its checkpoint)
+ *   jimos_bytes     used by JimOS (the blocks carrying its mark: its files, and old copies not yet reclaimed)
+ *   bad_bytes       retired (bad) blocks
+ *   block_bytes     the area's unit of use (128 KB on the OP-1)
+ *   store_capacity, store_used   the small-file store (presets, short samples, the setup; on the unit in SDRAM,
+ *                   saved as one file in the area)
+ *   streamed_bytes  JimOS's big files outside the small-file store (ADR 0010: the album's recording), which
+ *                   jim_hal_store_list doesn't list; 0 where it lists every file
+ *   stock_items     how many items jim_hal_storage_item has; -1: not known (yet)
+ *   ready           0 while the area is still being read (the unit: some hundreds of ms after start)
+ *   simulated       the numbers are made up (the simulator)
+ * Main loop; cheap (what the platform already knows: no storage access). 0, or -1 where there is no storage. */
+typedef struct jim_storage_info {
+    uint32_t area_bytes, free_bytes, reserve_bytes, stock_bytes, jimos_bytes, bad_bytes, block_bytes;
+    uint32_t store_capacity, store_used, streamed_bytes;
+    int stock_items;
+    int ready, simulated;
+} jim_storage_info;
+int jim_hal_storage_info(jim_storage_info *out);
+/* The stock firmware's items (the owner, 2026-12-04): the stock area's top-level files and directories that aren't
+ * JimOS's ("content", "mod", "OP1_vdk.ldr", "cmel_gamma.dat"...), each with its files' bytes (their headers' sizes;
+ * the area's blocks hold more: old copies, the checkpoint). The `index`-th (0 to stock_items - 1): 0 with its name and
+ * bytes; -1 past the end, or not known. Main loop; cheap. */
+#define JIM_STORAGE_ITEMS_MAX 12u
+#define JIM_STORAGE_ITEM_NAME 24u
+int jim_hal_storage_item(uint32_t index, char *name, uint32_t name_max, uint32_t *bytes);
+
 #endif

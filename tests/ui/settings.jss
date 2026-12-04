@@ -5,7 +5,7 @@ press help
 up shift
 expect ui bar.mode == settings
 expect no ui bar.back                # the top: nothing to go back to (a mode key leaves)
-expect ui list.rows == 3
+expect ui list.rows == 4
 expect ui list.selected == screen timeout
 expect ui list.value == 10 min          # the default (the owner, 2026-12-02)
 expect visible
@@ -24,11 +24,11 @@ expect ui list.value == off
 turn enc4 5                     # clamps at the last row
 expect ui list.selected == safe area finder
 expect ui list.value == >             # it opens something: the orange arrow
-turn enc4 -1
+turn enc4 -2                    # past storage, which opens a page too
 press enc4                      # orange click on a setting: the next page; none yet, still here
-expect ui list.rows == 3
+expect ui list.rows == 4
 press enc1                      # blue click: nothing, at the top
-expect ui list.rows == 3
+expect ui list.rows == 4
 press synth                     # a mode key leaves
 expect no ui list.rows
 expect ui bar.mode == synth
