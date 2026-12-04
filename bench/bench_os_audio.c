@@ -154,3 +154,9 @@ int main(void)
     report("two channels heard", mean_block());
     return 0;
 }
+
+/* M7: no input gain here */
+int jim_hal_input_gain(int32_t half_db)
+{
+    return half_db;
+}

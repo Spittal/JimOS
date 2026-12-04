@@ -62,6 +62,7 @@ static volatile uint32_t heard; /* E85: the loudest sample of the mix before the
  * across its half, so a turn of the knob never steps (no zipper). Silent until the knob is first read. */
 static volatile int32_t gain_target;
 static int32_t gain_now;
+static volatile q31 in_trim = 1 << 27; /* M7: the input gain's digital part (jim_op1_audio_input_trim) */
 static volatile uint32_t busy_max, busy_sum, busy_n; /* E61: cycles a render takes (the interrupt's own) */
 
 /* The half the DMA is reading now. At the end of the second row its address points just past the ring, about to
@@ -89,9 +90,15 @@ static void render(uint32_t half)
         }
         const int32_t *in = (const int32_t *)(in_ring + (1u - writing) * HALF_WORDS);
         uint32_t top = in_peak;
+        const q31 trim = in_trim; /* M7: the input gain's digital part, Q27 (1.0 = 2^27), the main loop's */
         for (uint32_t i = 0; i < JIM_OP1_AUDIO_HALF; i++) {
             in_left[i] = in[2u * i];
             in_right[i] = in[2u * i + 1u];
+            if (trim != (q31)(1 << 27)) { /* sample.h's form: clamp(x * g, -2^27, 2^27 - 1) << 4 */
+                const q31 l = q31_mul_q31(in_left[i], trim), r = q31_mul_q31(in_right[i], trim);
+                in_left[i] = (l > (1 << 27) - 1 ? (1 << 27) - 1 : l < -(1 << 27) ? -(1 << 27) : l) * 16;
+                in_right[i] = (r > (1 << 27) - 1 ? (1 << 27) - 1 : r < -(1 << 27) ? -(1 << 27) : r) * 16;
+            }
             const uint32_t ml = in_left[i] < 0 ? (uint32_t)-(in_left[i] + 1) : (uint32_t)in_left[i];
             const uint32_t mr = in_right[i] < 0 ? (uint32_t)-(in_right[i] + 1) : (uint32_t)in_right[i];
             top = ml > top ? ml : top;
@@ -275,4 +282,9 @@ uint32_t jim_hal_cycles(void)
 uint32_t jim_hal_cycles_hz(void)
 {
     return JIM_OP1_CYCLES_PER_MS * 1000u;
+}
+
+void jim_op1_audio_input_trim(int32_t gain_q27)
+{
+    in_trim = gain_q27;
 }

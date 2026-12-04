@@ -131,3 +131,9 @@ int main(void)
     RUN(test_tiles_equal_whole);
     return test_summary();
 }
+
+/* M7: no input gain here */
+int jim_hal_input_gain(int32_t half_db)
+{
+    return half_db;
+}

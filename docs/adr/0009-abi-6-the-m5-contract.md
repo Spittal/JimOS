@@ -253,3 +253,18 @@ The owner: "show the sample size in the browser and let the user make dumb idiot
 `bytes(index)`, the file's size (0 past the end), at the struct's end. A module built before it still works; a host
 before it leaves it null, and the library then shows no size. The library module shows each sample's size in its list
 ("53 kB", "1.4 MB"); loaded and playing stay visible through its waveform and playhead.
+
+### Amendment (2026-12-03): the input's gain (M7)
+
+The owner: "input gain, yes on the sample page for sure". `config.input_gain` (`jim_input_gain *`, the config's last
+field), for a module with `JIM_FLAG_INPUT`:
+- the module writes `half_db` (-48 to +80: -24 to +40 dB);
+- the host applies it in the main loop through `jim_hal_input_gain` and writes back `applied`.
+
+One value for every input module (there is one input). On the OP-1 the codec's analog stage goes as near as it can,
+and the rest is digital, before the core hears the input, so meters show the level after gain:
+- line in: the PGA, both channels, 1.5 dB steps (-34.5 to +33 dB), DS BF52xC Rev.A p17;
+- the mic: its boost, 0, +20 or +40 dB, p18.
+
+The allowlist gains those register values, citing the data sheet. The simulator applies the gain to its input file.
+The samplers' sampling page gets the control next.

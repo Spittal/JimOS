@@ -96,6 +96,7 @@ static jim_arena fast_arena MAIN_LOOP_DATA, fast_more MAIN_LOOP_DATA, slow_arena
 /* ADR 0009: the sample library, for modules' main-loop code (jim/store.h) */
 static const jim_samples library = { jim_samples_count, jim_samples_name, jim_samples_read, jim_samples_bytes };
 static jim_motion motion; /* M7: the unit's motion, for JIM_FLAG_MOTION modules (follow_motion) */
+static jim_input_gain input_gain; /* M7: the input's gain, for JIM_FLAG_INPUT modules (follow_input_gain) */
 /* ADR 0010: the album's recording read back at start, a few pages a pass (a big one lives in the stock area) */
 static struct {
     const jim_module *module;
@@ -286,6 +287,7 @@ JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e,
         .tracks = e->kind == JIM_MODULE_MIXER ? track_count : 0u,
         .samples = &library,
         .motion = e->flags & JIM_FLAG_MOTION ? &motion : 0,
+        .input_gain = e->flags & JIM_FLAG_INPUT ? &input_gain : 0,
     };
     return config;
 }
@@ -466,10 +468,22 @@ JIM_COLD static void follow_motion(void)
     }
 }
 
+/* M7: the input's gain, applied when an input module changes it (and once at start). */
+JIM_COLD static void follow_input_gain(void)
+{
+    static int32_t applied_for = -1000;
+    if (input_gain.half_db != applied_for) {
+        applied_for = input_gain.half_db;
+        const int r = jim_hal_input_gain(applied_for);
+        input_gain.applied = (int16_t)(r < 0 ? 0 : r);
+    }
+}
+
 JIM_COLD void jim_audio_collect(void)
 {
     collect();
     follow_motion();
+    follow_input_gain();
     /* ADR 0009: the clock follows its module's wishes (the division done here, never on the audio path) */
     jim_clock_follow(&clock_counter, view[JIM_UNIT_CLOCK][0].module ? &clock_wanted : 0);
     for (unsigned u = 0; u < JIM_UNITS; u++) { /* every pass, screen shown or not: a recorder writing to storage */

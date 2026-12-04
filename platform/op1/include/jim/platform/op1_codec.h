@@ -35,6 +35,10 @@ int jim_op1_codec_outputs_on(void);
 int jim_op1_codec_mic_in(void);
 /* The line input instead (E81: R0/R1 to 0 dB, then R4 0x010, the stock firmware's values). 0 if acknowledged. */
 int jim_op1_codec_line_in(void);
+/* M7: the input's analog gain, in half-dB steps, for the source in use (kept for the other): line in, the PGA (both
+ * channels, -34.5 to +33 dB in 1.5 dB steps: DS BF52xC Rev.A p17); the mic, its boost (0, 20 or 40 dB: p18). The
+ * nearest the codec has at or below `half_db` (line: the nearest); `applied` gets it. 0, or 2 (a write failed). */
+int jim_op1_codec_input_gain(int32_t half_db, int32_t *applied);
 
 /* The headphone volume, both channels (R2 with LRHPBOTH; E65): 0 muted, or 0x30-0x79 (-73 to 0 dB). 0, 1 (refused:
  * above 0 dB or not a level), or 2 (the write failed). */

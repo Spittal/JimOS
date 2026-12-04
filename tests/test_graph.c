@@ -51,6 +51,15 @@ int jim_hal_battery_low(void)
     return 0;
 }
 
+/* M7: the input gain asked of the platform (test_input_gain) */
+static int32_t hal_gain = -1000, hal_gain_calls;
+int jim_hal_input_gain(int32_t half_db)
+{
+    hal_gain = half_db;
+    hal_gain_calls++;
+    return half_db > 20 ? 20 : half_db; /* a platform that can't go past +10 dB */
+}
+
 /* M7: a settable accelerometer (test_motion) */
 static int16_t fake_motion[3];
 static int fake_motion_on;
@@ -665,6 +674,44 @@ static void test_motion(void)
     fake_motion_on = 0;
 }
 
+/* M7: an input module sets the input's gain through config.input_gain; the host applies it once a change, and the
+ * gain applied comes back. A module that doesn't hear the input gets none. */
+static jim_input_gain *seen_gain;
+static void gain_init(void *state, const jim_module_config *config)
+{
+    one_init(state, config);
+    seen_gain = config->input_gain;
+}
+static const jim_module hearing_gain = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.hears", .name = "hears",
+    .flags = JIM_FLAG_INPUT, .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = gain_init, .handle_event = one_event, .process = dc,
+};
+
+static void test_input_gain(void)
+{
+    fresh();
+    seen_gain = 0;
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &hearing_gain, 0, 0, 0, 0, 0), 0);
+    block();
+    CHECK(seen_gain != 0);
+    if (!seen_gain) {
+        return;
+    }
+    jim_audio_collect();
+    const int32_t calls = hal_gain_calls;
+    seen_gain->half_db = 30; /* +15 dB asked */
+    jim_audio_collect();
+    CHECK_EQ_I(hal_gain, 30);
+    CHECK_EQ_I(seen_gain->applied, 20); /* the platform's +10 dB */
+    jim_audio_collect();
+    CHECK_EQ_I(hal_gain_calls, calls + 1); /* once a change */
+    seen_gain = 0;
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
+    block();
+}
+
 int main(void)
 {
     RUN(test_order);
@@ -679,5 +726,7 @@ int main(void)
     RUN(test_mixer_recorder_clock);
     RUN(test_modulation);
     RUN(test_motion);
+    RUN(test_input_gain);
     return test_summary();
 }
+

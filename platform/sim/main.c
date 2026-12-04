@@ -50,6 +50,7 @@
  * Exit status: 0 all expectations held; 1 an expectation failed (every failure is reported); 2 a bad command.
  */
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -261,6 +262,20 @@ static void wav_header(FILE *f, uint32_t frames)
 /* Sampler hook: --input WAV, the platform's input (mic or line) for the whole session, from its first frame (16-bit
  * PCM, mono or stereo, 44.1 kHz); silence after its end. */
 static int16_t *input_frames; /* interleaved stereo */
+static int32_t input_half_db; /* M7: the input gain (jim_hal_input_gain), applied digitally here */
+
+int jim_hal_input_gain(int32_t half_db)
+{
+    input_half_db = half_db < -48 ? -48 : half_db > 80 ? 80 : half_db;
+    return input_half_db;
+}
+
+/* A 16-bit input sample as Q31, at the input gain, clipped (the host's own: floats are fine here). */
+static q31 input_scaled(int16_t v)
+{
+    const double x = (double)v * 65536.0 * pow(10.0, input_half_db / 40.0);
+    return x > 2147483647.0 ? 2147483647 : x < -2147483648.0 ? (q31)-2147483647 - 1 : (q31)x;
+}
 static uint32_t input_count;
 static uint64_t input_start; /* the frame it starts at (input wav: when the command came) */
 
@@ -324,8 +339,8 @@ static void render_audio(void)
             static q31 in_left[JIM_OS_AUDIO_MAX], in_right[JIM_OS_AUDIO_MAX];
             for (uint32_t i = 0; i < n; i++) {
                 const uint64_t at = audio_frames + i - input_start;
-                in_left[i] = at < input_count ? (q31)input_frames[2 * at] * 65536 : 0;
-                in_right[i] = at < input_count ? (q31)input_frames[2 * at + 1] * 65536 : 0;
+                in_left[i] = at < input_count ? input_scaled(input_frames[2 * at]) : 0;
+                in_right[i] = at < input_count ? input_scaled(input_frames[2 * at + 1]) : 0;
             }
             jim_os_audio_in(in_left, in_right, n);
         }

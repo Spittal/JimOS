@@ -58,6 +58,10 @@ int jim_hal_battery_low(void);
  * it has no such input. The input reaches the core through jim_os_audio_in (jim/os.h). */
 typedef enum { JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE } jim_sound_in;
 int jim_hal_sound_in_select(jim_sound_in source);
+/* M7: the input's gain in half-dB steps (-48 to +80: -24 to +40 dB), for whichever source is in (kept across a source
+ * change), applied before the core hears the input: on the OP-1 the codec's analog stage as near as it goes (the line
+ * PGA, the mic's boost), the rest digitally. The gain applied, or -1 (a write failed). Main loop. */
+int jim_hal_input_gain(int32_t half_db);
 
 /* The slot graph (ADR 0008). A free-running cycle counter, read from the audio path (cheap, never blocking; on the
  * unit in L1), and its rate in counts a second: 0 where the platform has none (the core's CPU meters then read 0). */

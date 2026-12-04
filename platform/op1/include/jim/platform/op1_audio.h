@@ -42,4 +42,8 @@ uint32_t jim_op1_audio_input_phase(void);
  * (E61; the start of M3.8's meters). Resets the counts. */
 void jim_op1_audio_load(uint32_t *max_permille, uint32_t *mean_permille);
 
+/* M7: the input's digital gain, Q27 (1.0 = 2^27, up to 16), applied to every input frame before the core sees it
+ * (the input gain's part the codec can't do). Main loop. */
+void jim_op1_audio_input_trim(int32_t gain_q27);
+
 #endif

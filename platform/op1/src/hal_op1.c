@@ -29,6 +29,7 @@
 #include "keys.h"
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_twi.h"
+#include "jim/platform/op1_audio.h"
 #include "jim/platform/op1_codec.h"
 
 #include "jim/os.h"
@@ -273,6 +274,32 @@ int jim_hal_battery_low(void)
 int jim_hal_battery_charging(void)
 {
     return jim_gauge_charging(); /* the gauge's count rising (gauge.h, E70) */
+}
+
+/* 10^(x/20) as Q27 (1.0 = 2^27) for x = 0, 0.5, ... 5.5 dB, and for -x; 6 dB up and down (10^(+-6/20)). */
+static const int32_t db_up[12] = { 134217728, 142170628, 150594768, 159518069, 168970108, 178982217, 189587580, 200821350, 212720763, 225325261, 238676622, 252819101 };
+static const int32_t db_down[12] = { 134217728, 126709706, 119621676, 112930144, 106612931, 100649097, 95018875, 89703602, 84685661, 79948420, 75476175, 71254104 };
+#define DB6_UP 267799575
+#define DB6_DOWN 67268212
+
+/* `half_db` (clamped to +-24 dB) as a Q27 gain. Main loop: 64-bit products are fine here. */
+static int32_t half_db_q27(int32_t half_db)
+{
+    half_db = half_db > 48 ? 48 : half_db < -48 ? -48 : half_db;
+    const int32_t n = half_db < 0 ? -half_db : half_db;
+    int64_t g = half_db < 0 ? db_down[n % 12] : db_up[n % 12];
+    for (int32_t k = 0; k < n / 12; k++) {
+        g = g * (half_db < 0 ? DB6_DOWN : DB6_UP) >> 27;
+    }
+    return g > 0x7FFFFFFF ? 0x7FFFFFFF : (int32_t)g;
+}
+
+int jim_hal_input_gain(int32_t half_db)
+{
+    int32_t analog = 0;
+    const int failed = jim_op1_codec_input_gain(half_db, &analog);
+    jim_op1_audio_input_trim(half_db_q27(half_db - analog)); /* what the codec can't do, digitally */
+    return failed ? -1 : half_db;
 }
 
 int jim_hal_motion(int16_t mg[3])

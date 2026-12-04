@@ -114,11 +114,25 @@ int jim_op1_codec_outputs_on(void)
     return 0;
 }
 
+/* M7: the input gain's codec settings: line in's PGA (R1's RINVOL, 0x17 = 0 dB), the mic's boost (R4 MICBOOST,
+ * MICBOOST2), and which source is in. */
+static uint8_t line_volume = 0x17u, mic_boost;
+static int line_selected;
+
+static int mic_path(void)
+{
+    /* R4: the mic to the ADC, unmuted, the DAC to the outputs (0x014, E80), with its boost: +20 dB MICBOOST (D0),
+     * +40 dB both, MICBOOST2 being D8 (the register byte's low bit). DS BF52xC Rev.A p18. */
+    const uint8_t reg = mic_boost >= 2u ? 0x09u : 0x08u, value = mic_boost ? 0x15u : 0x14u;
+    return jim_op1_twi_write(0x1A, reg, value) == JIM_TWI_OK ? 0 : 2;
+}
+
 int jim_op1_codec_line_in(void)
 {
-    /* E81: as the stock firmware sets the line input (E52): R0 then R1 (both channels, ending at 0 dB, unmuted), then
-     * R4 0x010, the line input to the ADC. Nothing reaches the outputs (bypass and sidetone off). */
-    if (jim_op1_twi_write(0x1A, 0x01, 0x00) != JIM_TWI_OK || jim_op1_twi_write(0x1A, 0x03, 0x17) != JIM_TWI_OK) {
+    /* E81: as the stock firmware sets the line input (E52): R0 then R1 (both channels, ending at the gain's level,
+     * unmuted: 0 dB unless set), then R4 0x010, the line input to the ADC. Nothing reaches the outputs. */
+    line_selected = 1;
+    if (jim_op1_twi_write(0x1A, 0x01, 0x00) != JIM_TWI_OK || jim_op1_twi_write(0x1A, 0x03, line_volume) != JIM_TWI_OK) {
         return 2;
     }
     return jim_op1_twi_write(0x1A, 0x08, 0x10) == JIM_TWI_OK ? 0 : 2;
@@ -127,8 +141,23 @@ int jim_op1_codec_line_in(void)
 int jim_op1_codec_mic_in(void)
 {
     /* E80: R4 0x014, as the stock firmware while the mic is in use (E52): the mic to the ADC, the DAC to the
-     * outputs, bypass and sidetone off. The ADC and mic are already powered (R6 0x000). */
-    return jim_op1_twi_write(0x1A, 0x08, 0x14) == JIM_TWI_OK ? 0 : 2;
+     * outputs, bypass and sidetone off; with the input gain's boost, if any. The ADC and mic are already powered. */
+    line_selected = 0;
+    return mic_path();
+}
+
+int jim_op1_codec_input_gain(int32_t half_db, int32_t *applied)
+{
+    /* line: the nearest 1.5 dB (3 half-dB) step, -34.5 to +33 dB; mic: the largest boost at or below the gain */
+    int32_t steps = half_db >= 0 ? (half_db + 1) / 3 : -((-half_db + 1) / 3);
+    steps = steps < -0x17 ? -0x17 : steps > 0x2D - 0x17 ? 0x2D - 0x17 : steps;
+    line_volume = (uint8_t)(0x17 + steps);
+    mic_boost = half_db >= 80 ? 2u : half_db >= 40 ? 1u : 0u;
+    *applied = line_selected ? steps * 3 : (int32_t)mic_boost * 40;
+    if (line_selected) {
+        return jim_op1_twi_write(0x1A, 0x03, line_volume) == JIM_TWI_OK ? 0 : 2; /* RLINBOTH: both channels */
+    }
+    return mic_path();
 }
 
 int jim_op1_codec_headphone(uint8_t hpvol)

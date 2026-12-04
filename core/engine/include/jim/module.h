@@ -154,6 +154,15 @@ typedef struct jim_motion {
     uint16_t readings;
 } jim_motion;
 
+/* ABI 6 amendment (M7; the owner: input gain on the sample page): the input's gain, for a JIM_FLAG_INPUT module. It
+ * writes `half_db` (-48 to +80: -24 to +40 dB); the host applies it in the main loop (on the OP-1 the codec's analog
+ * stage as near as it goes, the rest digitally, before the module hears it) and writes back what was applied. One for
+ * every input module (there is one input). Main loop. */
+typedef struct jim_input_gain {
+    int16_t half_db;
+    int16_t applied;
+} jim_input_gain;
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -172,6 +181,7 @@ typedef struct jim_module_config {
     uint8_t tracks;              /* a JIM_MODULE_MIXER's: the multitrack's mono tracks */
     const jim_samples *samples;  /* the sample library; null until storage exists */
     const jim_motion *motion;    /* ABI 6 amendment (M7): the unit's motion, for a JIM_FLAG_MOTION module; else null */
+    jim_input_gain *input_gain;  /* ABI 6 amendment (M7): the input's gain, for a JIM_FLAG_INPUT module; else null */
 } jim_module_config;
 
 /* ABI 6: a factory preset in a module's descriptor (the Presets lane's browser). */

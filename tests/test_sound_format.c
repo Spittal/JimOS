@@ -369,3 +369,9 @@ int jim_hal_store_stream_end(int handle, const void *head, const void *body, uin
     (void)handle, (void)head, (void)body, (void)body_bytes;
     return -1;
 }
+
+/* M7: no input gain here */
+int jim_hal_input_gain(int32_t half_db)
+{
+    return half_db;
+}
