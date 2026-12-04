@@ -6505,3 +6505,13 @@ The owner: option B, "that's what the user would expect". Built:
 - After a restart, the same image from RAM again: the fast mount (ready at 749 ms, 494 free blocks: the recording
   took 53); then "recording read back: frames 1687552" (38 s, 6.75 MB) at 11.7 s, read in the background, the audio
   running throughout.
+
+**Release checks for SOUND18** (2026-12-03: the album saved as it records, the library's sample sizes). `check.sh
+--device` passes. From RAM, each read from the installed SOUND17's boot after it:
+- hang test: "no clean restart: hung, or power";
+- NMI test: the same;
+- crash test: "misaligned data access";
+- stall test: "the audio stopped for 2 s".
+
+The burst test: 20 burst-on lines, all `amgctl 01F2 ppi 00080800`. `build/release/SOUND18.OP1` (sha256
+5919fb7b...1c3a72), gate passed.
