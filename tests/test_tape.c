@@ -306,7 +306,7 @@ static void test_edits(void)
     CHECK(note_is("tape.say", "none"));
     send(JIM_EVENT_SHOWN, 0, 0, 0, 1);
     press(JIM_MKEY_STOP, 1); /* on its page: erase, then T1 */
-    CHECK(note_is("tape.say", "erase track? 1-4"));
+    CHECK(note_is("tape.say", "erase track? 1-8"));
     press(JIM_MKEY_T1, 0);
     CHECK(note_is("tape.takes", "0"));
 }
@@ -364,23 +364,20 @@ static void test_punch_in(void)
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
 }
 
-/* The four tracks shown: a track's key again shows the other four, its counterpart selected (the owner, 2026-12-04, as
- * the mixer's T1 again); erase takes the bank's tracks. */
-static void test_banks(void)
+/* Tracks 1-4 on T1-T4, 5-8 with shift (the owner, 2026-12-04: the latch gone); shift held lights all eight; shift +
+ * orange zooms. */
+static void test_tracks_and_zoom(void)
 {
     start();
-    CHECK(note_is("tape.bank", "1-4"));
     press(JIM_MKEY_T2, 0);
     CHECK(note_is("tape.track", "2"));
-    press(JIM_MKEY_T2, 0); /* again: tracks 5-8, 6 */
+    press(JIM_MKEY_T2, 0); /* again: still 2 */
+    CHECK(note_is("tape.track", "2"));
+    press(JIM_MKEY_T2, 1); /* shift: 6 */
     CHECK(note_is("tape.track", "6"));
-    CHECK(note_is("tape.bank", "5-8"));
-    CHECK(note_is("tape.popup", "5-8")); /* said big for a moment */
-    run(44100, 0);
-    CHECK(note_is("tape.popup", ""));
-    press(JIM_MKEY_T4, 0);
+    press(JIM_MKEY_T4, 1);
     CHECK(note_is("tape.track", "8"));
-    press(JIM_MKEY_T4, 0); /* again: back to 1-4 */
+    press(JIM_MKEY_T4, 0);
     CHECK(note_is("tape.track", "4"));
     send(JIM_EVENT_KEY, JIM_MKEY_SHIFT, 1, 1, 0); /* shift held: all eight lit */
     CHECK(note_is("tape.lit", "8"));
@@ -388,8 +385,27 @@ static void test_banks(void)
     CHECK(note_is("tape.lit", "1"));
     send(JIM_EVENT_TURN, 7, 0, 0, -1); /* shift + orange: zoomed out */
     CHECK(note_is("tape.zoom", "16 s"));
+    CHECK(note_is("tape.popup", "16 s"));
     send(JIM_EVENT_TURN, 7, 0, 0, 9);
     CHECK(note_is("tape.zoom", "1 s"));
+}
+
+/* Bouncing, the meter shows what is recorded: the other tracks too (the owner, 2026-12-04). */
+static void test_bounce_meter(void)
+{
+    start();
+    record(22050); /* track 1: the ramp */
+    press(JIM_MKEY_T2, 0);
+    press(JIM_MKEY_STOP, 0); /* at rest at once */
+    run(88200, 0); /* the meter falls from the recording */
+    to_start();
+    press(JIM_MKEY_PLAY, 0);
+    run(4000, 0); /* track 1 plays, nothing comes in */
+    CHECK(note_is("tape.meter", "0"));
+    send(JIM_EVENT_TAP, 3, 0, 0, 0); /* bounce on */
+    run(4000, 0);
+    CHECK(!jim_str_equal(note("tape.meter"), "0"));
+    press(JIM_MKEY_STOP, 0);
 }
 
 /* The cue (ABI 6 amendment): play from stopped, a loop going round, the count-in's end put the host's clock at the
@@ -416,6 +432,26 @@ static void test_cue(void)
     CHECK_EQ_I(cue.pending, 1); /* round: the clock back with it */
     CHECK(cue.frames < 64u);
     CHECK(note_is("tape.bar", "1.1"));
+    /* at +12 semitones the host runs the clock twice as fast: the cue is the head in its time, half the samples, and
+     * the bars stay where they were on the tape */
+    press(JIM_MKEY_S3, 0); /* loop off */
+    send(JIM_EVENT_PARAM, 2, 0, 0, Q15_MAX); /* white: +12 */
+    run(BLOCK, 0);
+    CHECK_EQ_I(cue.speed_q16, 131072);
+    clock.frames_per_tick_q16 = 15052800u / 2u; /* the host's tempo now: 240 BPM */
+    to_start();
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    send(JIM_EVENT_TURN, 0, 0, 0, 0);
+    cue.pending = 0;
+    press(JIM_MKEY_PLAY, 0);
+    run(44100, 0); /* a second: 88200 tape samples, a bar */
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    CHECK(note_is("tape.bar", "2.1")); /* a 4/4 bar at 120 on the tape */
+    press(JIM_MKEY_PLAY, 0);
+    CHECK_EQ_I(cue.pending, 1);
+    CHECK(cue.frames >= 44090u && cue.frames <= 44110u); /* half the head's samples: the clock's time */
 }
 
 /* Looping, lift takes the region between the loop points; drop puts it back at the head. */
@@ -446,21 +482,19 @@ static void test_lift_all_tracks(void)
     press(JIM_MKEY_T4, 0); /* track 4 */
     record(22050);
     to_start();
-    press(JIM_MKEY_T4, 0); /* again: track 8, of the other four */
+    press(JIM_MKEY_T4, 1); /* shift + T4: track 8 */
     record(22050);
     to_start();
-    press(JIM_MKEY_T4, 0); /* back to track 4 */
+    press(JIM_MKEY_T4, 0);
     press(JIM_MKEY_LIFT, 1); /* shift + lift: all eight tracks (the owner, 2026-12-04) */
     CHECK(note_is("tape.clip", "3"));
     CHECK(note_is("tape.takes", "0"));
-    press(JIM_MKEY_T4, 0); /* track 4 again: track 8 */
-    CHECK(note_is("tape.track", "8"));
+    press(JIM_MKEY_T4, 1);
     CHECK(note_is("tape.takes", "0")); /* track 8's too */
-    press(JIM_MKEY_T1, 0); /* track 5: drop puts each back on its own track */
-    CHECK(note_is("tape.track", "5"));
+    press(JIM_MKEY_T1, 1); /* track 5: drop puts each back on its own track */
     press(JIM_MKEY_DROP, 0);
     CHECK(note_is("tape.takes", "0"));
-    press(JIM_MKEY_T4, 0);
+    press(JIM_MKEY_T4, 1);
     CHECK(note_is("tape.takes", "1"));
     press(JIM_MKEY_T4, 0);
     CHECK(note_is("tape.takes", "1"));
@@ -724,8 +758,7 @@ static void test_tracks_sum_to_process(void)
     record(5000);
     press(JIM_MKEY_T2, 0);
     record(3000);
-    press(JIM_MKEY_T4, 0);
-    press(JIM_MKEY_T4, 0); /* track 8 */
+    press(JIM_MKEY_T4, 1); /* track 8 */
     record(4000);
     {
         play_into(a, 6000, 0, 0);
@@ -752,7 +785,8 @@ int main(void)
     RUN(test_edits);
     RUN(test_loop_recording);
     RUN(test_punch_in);
-    RUN(test_banks);
+    RUN(test_tracks_and_zoom);
+    RUN(test_bounce_meter);
     RUN(test_cue);
     RUN(test_region_lift);
     RUN(test_lift_all_tracks);

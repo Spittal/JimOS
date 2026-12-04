@@ -2,10 +2,10 @@
  * The mixer (docs/plans/m5-mix.md, ADR 0009): the multitrack's tracks, each at its level and pan, plus the live sound,
  * into one stereo signal. Kind JIM_MODULE_MIXER, in the mixer slot between the multitrack and the master.
  *
- * As the OP-1's mixer (guide v2.2, 9.3, p. 30): blue, green, white and orange set four tracks' levels, 0-99; shift +
- * the same encoder their pan. The multitrack declares how many tracks it has (config.tracks), so they come in banks
- * of four: T1 pressed again on the mixer's page moves to the next bank. Every control is endless (the mixer keeps its
- * own values: there are more than eight), and save/load keep them.
+ * One track at a time (the owner, 2026-12-04: "select tracks like tape"): T1-T4 choose tracks 1-4, with shift 5-8; the
+ * number keys 1-8 choose them too, and left and right step through them. Blue is the chosen track's level, 0-99,
+ * green its pan; white and orange are kept for the effects sends to come. The multitrack declares how many tracks it
+ * has (config.tracks). Every control is endless (the mixer keeps its own values), and save/load keep them.
  *
  * The arithmetic. A track arrives as Q31 holding a 16-bit sample shifted up by 16 (the tape: its sample times its own
  * gain, Q12, shifted up by 4). The tracks are summed into an accumulator for each side in units of 2^-12 of a 16-bit
@@ -26,7 +26,6 @@
 #include "jim/ui.h"
 
 #define TRACKS_MAX JIM_MIXER_TRACKS_MAX
-#define BANK 4u                   /* tracks an encoder row reaches */
 #define LEVEL_TOP (MIXER_LEVELS - 1)
 #define UNITY 16384               /* Q14 */
 #define RAMP 32                   /* a gain moves at most this a frame: 0 to unity in 512 frames, 11.6 ms */
@@ -36,7 +35,8 @@
 typedef struct {
     int32_t acc[2][CHUNK];        /* the chunk's sums, left and right, in 2^-12 of a 16-bit sample */
     uint32_t count;               /* the multitrack's tracks (config.tracks) */
-    uint32_t bank;                /* the four tracks the encoders reach: bank * 4 .. bank * 4 + 3 */
+    uint32_t selected;            /* the track blue and green reach */
+    uint32_t level_shown;         /* frames left of the chosen track's level shown by its meter, after it was turned */
     uint8_t level[TRACKS_MAX];    /* 0-99 */
     int8_t pan[TRACKS_MAX];       /* -50..+50 */
     int16_t target[TRACKS_MAX][2]; /* gains, left and right, Q14, where the controls are */
@@ -57,7 +57,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     mixer_state *s = state;
     s->count = config ? config->tracks : 0u;
-    s->bank = 0;
+    s->selected = 0;
     for (unsigned t = 0; t < TRACKS_MAX; t++) {
         s->level[t] = LEVEL_TOP;
         s->pan[t] = 0;
@@ -68,33 +68,45 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     }
 }
 
-static unsigned banks(const mixer_state *s)
+/* A track chosen, if the multitrack has it. */
+static void choose(mixer_state *s, int t)
 {
-    const uint32_t n = s->count < TRACKS_MAX ? s->count : TRACKS_MAX;
-    return n ? (n + BANK - 1u) / BANK : 1u;
+    const int n = (int)(s->count < TRACKS_MAX ? s->count : TRACKS_MAX);
+    if (t >= 0 && t < n) {
+        s->selected = (uint32_t)t;
+    }
 }
 
 static void handle_event(void *state, const jim_event *e)
 {
     mixer_state *s = state;
     if (e->type == JIM_EVENT_KEY) {
-        if (e->param == JIM_MKEY_T1 && e->velocity) { /* T1 again, on the mixer's page: the next four tracks */
-            s->bank = (s->bank + 1u) % banks(s);
+        if (!e->velocity) {
+            return;
+        }
+        const int shift = e->note != 0;
+        if (e->param >= JIM_MKEY_T1 && e->param <= JIM_MKEY_T4) { /* T1-T4 tracks 1-4, shift 5-8 (as the tape's) */
+            choose(s, (int)(e->param - JIM_MKEY_T1) + (shift ? 4 : 0));
+        } else if (e->param >= JIM_MKEY_S1 && e->param <= JIM_MKEY_S8) { /* the number keys: tracks 1-8 */
+            choose(s, (int)(e->param - JIM_MKEY_S1));
+        } else if (e->param == JIM_MKEY_LEFT || e->param == JIM_MKEY_RIGHT) { /* a track back or on */
+            choose(s, (int)s->selected + (e->param == JIM_MKEY_RIGHT ? 1 : -1));
         }
         return;
     }
-    if (e->type != JIM_EVENT_TURN || e->param >= JIM_PARAM_COUNT) {
-        return;
+    if (e->type != JIM_EVENT_TURN || e->param > 1u) {
+        return; /* white and orange: the sends, to come */
     }
-    const unsigned t = s->bank * BANK + (e->param & (JIM_PARAM_SHIFT - 1u));
+    const unsigned t = s->selected;
     if (t >= TRACKS_MAX || t >= s->count) {
         return;
     }
     const int32_t detents = e->value;
-    if (e->param < JIM_PARAM_SHIFT) {
+    if (e->param == 0) { /* blue: the level */
         const int32_t v = (int32_t)s->level[t] + detents;
         s->level[t] = (uint8_t)(v < 0 ? 0 : v > LEVEL_TOP ? LEVEL_TOP : v);
-    } else {
+        s->level_shown = JIM_SAMPLE_RATE; /* its number by its meter, a second */
+    } else { /* green: the pan */
         const int32_t v = (int32_t)s->pan[t] + detents;
         s->pan[t] = (int8_t)(v < -MIXER_PAN_MAX ? -MIXER_PAN_MAX : v > MIXER_PAN_MAX ? MIXER_PAN_MAX : v);
     }
@@ -207,6 +219,7 @@ static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_ri
         }
         s->peak[t] = p;
     }
+    s->level_shown = s->level_shown > frames ? s->level_shown - frames : 0u;
 }
 
 /* Without tracks (no multitrack): the live sound passes. */
@@ -222,33 +235,40 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
 
 /* ---- off the audio path ---- */
 
-/* The controls of each bank, named for its tracks (help, and the host's labels). */
-#define BANK_PARAMS(a, b, c, d) \
-    { { "level " #a, 0 }, { "level " #b, 0 }, { "level " #c, 0 }, { "level " #d, 0 }, \
-      { "pan " #a, 0 }, { "pan " #b, 0 }, { "pan " #c, 0 }, { "pan " #d, 0 } }
-static const jim_param_info bank_params[TRACKS_MAX / BANK][JIM_PARAM_COUNT] = {
-    BANK_PARAMS(1, 2, 3, 4), BANK_PARAMS(5, 6, 7, 8), BANK_PARAMS(9, 10, 11, 12), BANK_PARAMS(13, 14, 15, 16),
+/* The controls, named for the track chosen (help, and the host's labels). */
+#define TRACK_PARAMS(a)                                                                                                \
+    { { "level " #a, 0 }, { "pan " #a, 0 }, { "send (soon)", 0 }, { "send (soon)", 0 }, { 0, 0 }, { 0, 0 },         \
+      { 0, 0 }, { 0, 0 } }
+static const jim_param_info track_params[TRACKS_MAX][JIM_PARAM_COUNT] = {
+    TRACK_PARAMS(1), TRACK_PARAMS(2), TRACK_PARAMS(3), TRACK_PARAMS(4), TRACK_PARAMS(5), TRACK_PARAMS(6),
+    TRACK_PARAMS(7), TRACK_PARAMS(8), TRACK_PARAMS(9), TRACK_PARAMS(10), TRACK_PARAMS(11), TRACK_PARAMS(12),
+    TRACK_PARAMS(13), TRACK_PARAMS(14), TRACK_PARAMS(15), TRACK_PARAMS(16),
 };
 static const char *const no_taps[JIM_TAP_COUNT] = { 0 };
-static const char *const help_lines[JIM_HELP_LINES] = { "levels 0-99, 99 is unity", "pan: constant power", 0, 0 };
+static const char *const help_lines[JIM_HELP_LINES] = { "levels 0-99, 99 is unity", "pan: constant power",
+                                                        "1-8, left, right: a track too", "mixer key again: effects" };
 static const jim_key_help key_help[] = {
-    { JIM_MKEY_T1, "next tracks", 0 },
+    { JIM_MKEY_T1, "track 1", "5" },
+    { JIM_MKEY_T2, "track 2", "6" },
+    { JIM_MKEY_T3, "track 3", "7" },
+    { JIM_MKEY_T4, "track 4", "8" },
     { 0, 0, 0 },
 };
-static const jim_controls bank_controls[TRACKS_MAX / BANK] = {
-    { bank_params[0], no_taps, 0xFFu, help_lines, key_help },
-    { bank_params[1], no_taps, 0xFFu, help_lines, key_help },
-    { bank_params[2], no_taps, 0xFFu, help_lines, key_help },
-    { bank_params[3], no_taps, 0xFFu, help_lines, key_help },
+static const jim_controls track_controls[TRACKS_MAX] = {
+#define TRACK_CONTROLS(t) { track_params[t], no_taps, 0xFFu, help_lines, key_help }
+    TRACK_CONTROLS(0), TRACK_CONTROLS(1), TRACK_CONTROLS(2), TRACK_CONTROLS(3), TRACK_CONTROLS(4), TRACK_CONTROLS(5),
+    TRACK_CONTROLS(6), TRACK_CONTROLS(7), TRACK_CONTROLS(8), TRACK_CONTROLS(9), TRACK_CONTROLS(10), TRACK_CONTROLS(11),
+    TRACK_CONTROLS(12), TRACK_CONTROLS(13), TRACK_CONTROLS(14), TRACK_CONTROLS(15),
+#undef TRACK_CONTROLS
 };
 
 static JIM_COLD const jim_controls *controls(const void *state)
 {
     const mixer_state *s = state;
-    return &bank_controls[s->bank < TRACKS_MAX / BANK ? s->bank : 0u];
+    return &track_controls[s->selected < TRACKS_MAX ? s->selected : 0u];
 }
 
-/* What it keeps: the levels, the pans, the bank. */
+/* What it keeps: the levels, the pans, the track chosen (where the bank was). */
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 {
     const mixer_state *s = state;
@@ -260,7 +280,7 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
         o[t] = s->level[t];
         o[TRACKS_MAX + t] = (uint8_t)s->pan[t];
     }
-    o[2u * TRACKS_MAX] = (uint8_t)s->bank;
+    o[2u * TRACKS_MAX] = (uint8_t)s->selected;
     return 2u * TRACKS_MAX + 1u;
 }
 
@@ -279,7 +299,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
         s->gain[t][0] = s->target[t][0]; /* outside the audio graph: no ramp needed */
         s->gain[t][1] = s->target[t][1];
     }
-    s->bank = b[2u * TRACKS_MAX] < banks(s) ? b[2u * TRACKS_MAX] : 0u;
+    s->selected = b[2u * TRACKS_MAX] < s->count && b[2u * TRACKS_MAX] < TRACKS_MAX ? b[2u * TRACKS_MAX] : 0u;
     return 0;
 }
 
@@ -293,6 +313,10 @@ static JIM_COLD void pan_text(char *out, int max, int pan)
     }
 }
 
+/* A strip a track (the owner, 2026-12-04: "VU meters and volumes similar to the tape's"): its number (the chosen one
+ * orange), a meter in the track's colour (as its lane on the tape) after its level, the level a tick across it (blue,
+ * the encoder's, on the chosen track) and, while turned, its number beside it; under it the pan, a mark on a line
+ * (green on the chosen track). */
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const mixer_state *s = state;
@@ -306,58 +330,63 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_ui_note("mixer.tracks", n, x0, top, 1, 1);
     if (!shown) {
         jim_text(c, x0, top + 20, 2, "no tracks", JIM_UI_DIM);
-        jim_ui_note("mixer.bank", "none", x0, top, 1, 1);
+        jim_ui_note("mixer.selected", "none", x0, top, 1, 1);
         return;
     }
-    const unsigned first = s->bank * BANK, last = first + BANK > shown ? shown : first + BANK;
-    jim_decimal(line, (int32_t)first + 1);
-    jim_str_append(line, sizeof line, "-");
-    jim_decimal(n, (int32_t)last);
-    jim_str_append(line, sizeof line, n);
-    jim_ui_note("mixer.bank", line, x0, top, 1, 1);
+    jim_decimal(line, (int32_t)s->selected + 1);
+    jim_ui_note("mixer.selected", line, x0, top, 1, 1);
 
+    const jim_rgb565 blue = jim_ui_encoder_colour(JIM_ENCODER_1), green = jim_ui_encoder_colour(JIM_ENCODER_2);
     const int w = (x1 - x0) / (int)shown;
-    const int bar_w = w / 3 < 4 ? 4 : w / 3 > 14 ? 14 : w / 3;
-    const int num_y = top, bar_top = top + JIM_GLYPH_H + 4, pan_y = bottom - 4;
-    const int value_y = pan_y - 6 - JIM_GLYPH_H, bar_bottom = value_y - 4;
+    const int meter_w = w / 4 < 4 ? 4 : w / 4 > 8 ? 8 : w / 4;
+    const int bar_top = top + JIM_GLYPH_H + 5, pan_y = bottom - 3, bar_bottom = pan_y - 6;
+    const int mh = bar_bottom - bar_top;
     for (unsigned t = 0; t < shown; t++) {
         const int cx = x0 + (int)t * w + w / 2;
-        const int active = t >= first && t < last;
-        const jim_rgb565 colour = active ? jim_ui_encoder_colour((jim_encoder)(t - first)) : JIM_UI_DIM;
+        const int chosen = t == s->selected;
         jim_decimal(n, (int32_t)t + 1);
-        jim_text(c, cx - jim_text_width(1, n) / 2, num_y, 1, n, active ? JIM_UI_TEXT : JIM_UI_DIM);
-        /* the level: a bar filled to it */
-        const int bx0 = cx - bar_w / 2 - 2, bx1 = bx0 + bar_w;
-        const int filled = (bar_bottom - bar_top) * s->level[t] / LEVEL_TOP;
-        jim_frame(c, bx0, bar_top, bx1, bar_bottom, JIM_UI_LINE);
+        jim_text(c, cx - (jim_text_width(1, n) - 1) / 2, top, 1, n, chosen ? JIM_ORANGE : JIM_UI_TEXT);
+        if (chosen) { /* the chosen strip, faintly lit */
+            jim_fill(c, cx - w / 2 + 1, bar_top - 2, cx + w / 2 - 1, pan_y + 4, JIM_RGB(28, 28, 28));
+        }
+        /* the meter: the track after its level (its peak, half scale, x the level's gain), on the dB scale */
+        const int mx0 = cx - meter_w / 2, mx1 = mx0 + meter_w;
+        const int32_t gain16 = (int32_t)(mixer_level_gain[s->level[t]] >> 16); /* 0..32767 */
+        const int32_t peak16 = (int32_t)((uint32_t)s->peak[t] >> 15);           /* 0..32767 */
+        const int32_t heard = (peak16 * gain16) >> 15;
+        const int filled = jim_ui_meter_db(heard, mh), tick = jim_ui_meter_db(gain16, mh);
+        jim_fill(c, mx0, bar_top, mx1, bar_bottom, JIM_UI_LINE);
         if (filled > 0) {
-            jim_fill(c, bx0, bar_bottom - filled, bx1, bar_bottom, colour);
+            jim_fill(c, mx0, bar_bottom - filled, mx1, bar_bottom, heard >= 32000 ? JIM_UI_TEXT : jim_ui_track_colour(t));
         }
-        /* the meter beside it: the track's peak */
-        const int mh = (int)((uint32_t)s->peak[t] >> 23) * (bar_bottom - bar_top) / 128; /* the peak is half scale */
-        jim_fill(c, bx1 + 2, bar_top, bx1 + 4, bar_bottom, JIM_BLACK);
-        if (mh > 0) {
-            jim_fill(c, bx1 + 2, bar_bottom - mh, bx1 + 4, bar_bottom, (uint32_t)s->peak[t] > 0x3D000000u ? JIM_RED : JIM_GREEN);
+        const int ty = bar_bottom - tick;
+        jim_fill(c, mx0 - 2, ty - 1, mx1 + 2, ty + 1, chosen ? blue : JIM_UI_DIM);
+        if (chosen && s->level_shown) { /* turned: its level by the tick, on black */
+            jim_decimal(n, s->level[t]);
+            const int nw = jim_text_width(1, n), nx = mx1 + 4;
+            int ny = ty - JIM_GLYPH_H / 2;
+            ny = ny < bar_top ? bar_top : ny > bar_bottom - JIM_GLYPH_H ? bar_bottom - JIM_GLYPH_H : ny;
+            jim_fill(c, nx - 1, ny - 1, nx + nw + 1, ny + JIM_GLYPH_H + 1, JIM_BLACK);
+            jim_text(c, nx, ny, 1, n, blue);
         }
-        jim_decimal(n, s->level[t]);
-        jim_text(c, cx - jim_text_width(1, n) / 2, value_y, 1, n, active ? colour : JIM_UI_DIM);
         /* the pan: a line with a mark on it */
         const int px0 = cx - w / 2 + 3, px1 = cx + w / 2 - 3;
         jim_fill(c, px0, pan_y, px1, pan_y + 1, JIM_UI_LINE);
         const int mark = cx + (px1 - px0) / 2 * s->pan[t] / MIXER_PAN_MAX;
-        jim_fill(c, mark - 1, pan_y - 2, mark + 2, pan_y + 3, active ? colour : JIM_UI_DIM);
+        jim_fill(c, mark - 1, pan_y - 2, mark + 2, pan_y + 3, chosen ? green : JIM_UI_DIM);
         /* for the sessions */
         char name[24];
         jim_str_copy(name, sizeof name, "mixer.level.");
         jim_decimal(n, (int32_t)t + 1);
         jim_str_append(name, sizeof name, n);
         jim_decimal(line, s->level[t]);
-        jim_ui_note(name, line, bx0, bar_top, bar_w, bar_bottom - bar_top);
+        jim_ui_note(name, line, mx0, bar_top, meter_w, mh);
         jim_str_copy(name, sizeof name, "mixer.pan.");
         jim_str_append(name, sizeof name, n);
         pan_text(line, sizeof line, s->pan[t]);
         jim_ui_note(name, line, px0, pan_y - 2, px1 - px0, 5);
     }
+    jim_ui_note("mixer.level_shown", s->level_shown ? "yes" : "no", x0, top, 1, 1);
 }
 
 static JIM_COLD int animating(const void *state)
@@ -368,7 +397,7 @@ static JIM_COLD int animating(const void *state)
             return 1;
         }
     }
-    return 0;
+    return s->level_shown != 0;
 }
 
 const jim_module jim_engine_mixer = {
@@ -378,10 +407,15 @@ const jim_module jim_engine_mixer = {
     .name = "mixer",
     .state_size = sizeof(mixer_state),
     .state_align = _Alignof(mixer_state),
-    .keys = JIM_MKEY_BIT(JIM_MKEY_T1),
+    .keys = JIM_MKEY_BIT(JIM_MKEY_T1) | JIM_MKEY_BIT(JIM_MKEY_T2) | JIM_MKEY_BIT(JIM_MKEY_T3) |
+            JIM_MKEY_BIT(JIM_MKEY_T4) | JIM_MKEY_BIT(JIM_MKEY_S1) | JIM_MKEY_BIT(JIM_MKEY_S2) |
+            JIM_MKEY_BIT(JIM_MKEY_S3) | JIM_MKEY_BIT(JIM_MKEY_S4) | JIM_MKEY_BIT(JIM_MKEY_S5) |
+            JIM_MKEY_BIT(JIM_MKEY_S6) | JIM_MKEY_BIT(JIM_MKEY_S7) | JIM_MKEY_BIT(JIM_MKEY_S8) |
+            JIM_MKEY_BIT(JIM_MKEY_LEFT) | JIM_MKEY_BIT(JIM_MKEY_RIGHT),
     .endless = 0xFFu, /* it keeps its own values: more than eight of them */
-    .params = BANK_PARAMS(1, 2, 3, 4),
-    .help = { "levels 0-99, 99 is unity", "pan: constant power", 0, 0 },
+    .params = TRACK_PARAMS(1),
+    .help = { "levels 0-99, 99 is unity", "pan: constant power", "1-8, left, right: a track too",
+              "mixer key again: effects" },
     .key_help = key_help,
     .state_version = JIM_MIXER_STATE_SAVE,
     .init = init,

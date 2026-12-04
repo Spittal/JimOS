@@ -103,7 +103,7 @@ expect ui tape.bounce == on
 down shift
 press stop                        # shift + stop: erase (the owner, 2026-12-04: where shift + tape was)
 up shift
-expect ui tape.say == erase track? 1-4
+expect ui tape.say == erase track? 1-8
 press t1
 expect ui tape.takes == 0
 expect ui tape.say == none

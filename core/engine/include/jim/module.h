@@ -187,6 +187,10 @@ typedef struct jim_album_window {
  * the metronome and the sequencers count the tape's bars. Audio path only: handle_event or process. */
 typedef struct jim_clock_cue {
     uint32_t frames;
+    /* The tape's speed now (Q16; 0 or 65536: as recorded), written every block (the owner, 2026-12-04: "turn the tape
+     * speed and the clock's BPM should match"): the host's tempo is the clock module's times it, so the click and the
+     * sequencers keep to the tape's bars. `frames` is then where the head is in the clock's time at that tempo. */
+    uint32_t speed_q16;
     uint8_t pending;
 } jim_clock_cue;
 

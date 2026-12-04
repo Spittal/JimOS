@@ -31,7 +31,7 @@ turn enc3 3
 expect ui tape.speed == +3 st
 # the master: an eq
 press mixer
-press t3
+press mixer                       # again: the master's effects (the mixer's T keys are its tracks)
 down shift
 press t3
 up shift

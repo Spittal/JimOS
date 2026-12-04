@@ -97,7 +97,14 @@ meaning:
   mix (E96, E97). The master's EQ is that effect, not a new 3-band one, so T2 is just a shortcut to it.
 - The mode opens on the page shown last, T1 the first time.
 
-**The tracks page.**
+**The tracks page, from 2026-12-04** (the owner: "select tracks like tape"): T1–T4 choose tracks 1–4, shift + T1–T4
+5–8; the number keys 1–8 and left and right choose them too. Blue is the chosen track's level, green its pan; white
+and orange are kept for the effects sends. A strip a track: its number (the chosen one orange), a meter in its tape
+lane's colour after its level, the level a tick across it (blue on the chosen track) with its number beside it while
+turned, the pan a mark on a line. The mixer's T keys are its tracks, so the mixer key again opens the master's
+effects (where T1 is the mixer, T2 the first EQ, T3 the effects, T4 the modulators).
+
+**The tracks page, as first built.**
 - **Encoders:** blue, green, white and orange set four tracks' levels. Shift + the same encoder sets
   their pan, as stock.
 - **Banks:** the multitrack declares its track count (8 for our tape), so tracks come in banks of four.
@@ -105,7 +112,7 @@ meaning:
   one or two tracks has a single bank, and its unused encoders do nothing.
 - **The screen** shows every track at once, as the tape shows eight lanes: a level bar and its 0-99
   number, a pan arc, a peak meter (kept in the mixer's state as it runs), the active bank outlined in
-  the encoder colours.
+  the encoder colours. **Superseded 2026-12-04** (below).
 - **Levels:** 0-99. The top is unity, as the tape's out level is today. Owner question below.
 - **Pan:** a balance law. Centre is unity on both sides, and panning only lowers the far side, so a mix
   left at its defaults sounds like today's tape. Constant power is the alternative.

@@ -298,6 +298,23 @@ JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
     return unit <= JIM_UNIT_INPUT || unit == JIM_UNIT_MASTER ? JIM_MODULE_EFFECT : 0u;
 }
 
+/* The clock follows its module's tempo times the tape's speed (jim_clock_cue, the owner 2026-12-04): turn the tape
+ * up an octave and the click and the sequencers run twice as fast, on the tape's bars. Main loop. */
+JIM_COLD static void follow_clock(const jim_clock *wanted)
+{
+    if (!wanted) {
+        jim_clock_follow(&clock_counter, 0);
+        return;
+    }
+    jim_clock w = *wanted;
+    const uint32_t speed = clock_cue.speed_q16;
+    if (speed && speed != 65536u && w.bpm_x100) { /* bpm x speed: under 2^29, no overflow */
+        const uint32_t bpm = ((uint32_t)w.bpm_x100 * (speed >> 4) + 2048u) >> 12;
+        w.bpm_x100 = (uint16_t)(bpm > 65535u ? 65535u : bpm); /* the counter keeps it to 40-300 */
+    }
+    jim_clock_follow(&clock_counter, &w);
+}
+
 /* What a module at `unit` is given at init (ADR 0007, 0009). */
 JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e, void *bulk, uint32_t bulk_bytes)
 {
@@ -379,7 +396,7 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     const jim_module_config config = config_for(unit, e, bulk, bulk_bytes);
     e->init(s, &config);
     if (e->kind == JIM_MODULE_CLOCK) {
-        jim_clock_follow(&clock_counter, &clock_wanted); /* its tempo from the start */
+        follow_clock(&clock_wanted); /* its tempo from the start */
     }
     view[unit][0].module = e;
     view[unit][0].state = s;
@@ -518,7 +535,7 @@ JIM_COLD void jim_audio_collect(void)
     follow_motion();
     follow_input_gain();
     /* ADR 0009: the clock follows its module's wishes (the division done here, never on the audio path) */
-    jim_clock_follow(&clock_counter, view[JIM_UNIT_CLOCK][0].module ? &clock_wanted : 0);
+    follow_clock(view[JIM_UNIT_CLOCK][0].module ? &clock_wanted : 0);
     for (unsigned u = 0; u < JIM_UNITS; u++) { /* every pass, screen shown or not: a recorder writing to storage */
         for (unsigned p = 0; p < PLACES; p++) {
             const jim_module *e = view[u][p].module;
@@ -995,7 +1012,7 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
         send_values(unit, place, values);
     }
     if (e && e->kind == JIM_MODULE_CLOCK) {
-        jim_clock_follow(&clock_counter, &clock_wanted);
+        follow_clock(&clock_wanted);
     }
     char line[64];
     jim_str_copy(line, sizeof line, place == 0 ? "source: " : "put: ");

@@ -6655,9 +6655,9 @@ Simulator only (the unit not run): the owner's list of 2026-12-04, built in one 
 - **L1:** bank B overflowed by 440 bytes (the tape's two banks of key help and new strings): the tape's rodata moved
   to SDRAM with the other modules' (op1.ld; its audio path reads none). Bank A2 by 28: the pop-up's words in SDRAM
   and the shell's new fields packed; 16 bytes free there now.
-- **Cost (simulator cycles, instruction-level, no cache model):** the tape a 64-frame block, 8 tracks: playing 1008 to
-  817 cycles a frame, recording 1317 to 1140, process_tracks 1172 to 1075 (the out level's multiply gone; the peak
-  write per recorded sample is in these). Not measured on the unit.
+- **Cost (simulator cycles, instruction-level, no cache model):** ~~playing 1008 to 817 cycles a frame, recording 1317
+  to 1140~~ **wrong** (found in E134): bench_tape fills tracks 5-8 with shift + T1-T4, which the bank latch of that day
+  ignored, so it measured four takes, not eight. With eight (E134): playing 1009, recording 1341 (was 1006, 1317).
 
 ## E134: JimOS owns the storage: one filesystem, real files, a plain driver (2026-12-04, platform lane; ADR 0011)
 
@@ -6721,3 +6721,25 @@ or a leaner core loop), not a special case.
 core, then tPROG), the queue's rate (about 250 pages/s expected), a sample's synchronous load (2 MB about 3 s at
 the core's rate), and what writing does to the unit's 268 retired blocks' neighbours. Writes still queued when the
 power goes are lost (as the RAM store's unsaved changes were).
+
+## E134: Tape speed moves the tempo; shift + T for 5-8 again; the mixer one track at a time (2026-12-04)
+
+Simulator only (the unit not run yet). The owner's list:
+- **The tempo follows the tape's speed.** The cue (`jim_clock_cue`, ABI 6 amendment) gains `speed_q16`, written by the
+  tape every block (memos included); the host's main loop runs the clock at the clock module's tempo times it
+  (`follow_clock`, audio.c), kept to 40-300 BPM. The tape's grid is in tape samples (the clock's tick times the speed),
+  so its bars stay on the recorded audio; its cue to the clock is the head over the speed (the clock's time). The
+  tempo page shows the tempo heard, and the one set beside it while they differ. Tests: `tape_tempo.jss` (+12 st:
+  240 BPM, -12: 60), `test_cue` at +12 (the cue half the head's samples, a bar on the tape still 88200).
+- **Tracks:** shift + T1-T4 tracks 5-8 again; the latch (a track's key again: the other four) taken out. Lane numbers
+  white, the selected orange; shift held lights all eight (shift + lift takes all eight).
+- **Bouncing, the meter shows what is recorded:** the live input plus the other tracks, at the record level
+  (`test_bounce_meter`). The meter now looks at every 4th frame (as the mixer's).
+- **The mixer, one track at a time:** T1-T4 (shift 5-8), the number keys and the arrows choose a track; blue its level,
+  green its pan, white and orange kept for sends. A strip a track: a meter in the track's tape colour after its level,
+  the level a tick across it, its number beside it while turned, the pan a mark. The mixer key again: the master's
+  effects. test_mixer's golden hash unchanged (the same moves, made by choosing tracks: the mix is bit for bit the
+  same). The UI kit: `jim_ui_track_colour`, `jim_ui_meter_db` (shared by the tape and the mixer).
+- **bench_tape was wrong since E133** (above): a latch ignored its shift + T. Now (simulator cycles, 8 takes): playing
+  1009 a frame, recording 1341, process_tracks 1207; before E133 1006, 1317, 1172. The 2% while recording is the
+  peaks; process_tracks' 3% the bounce-aware meter. Mixer unchanged: 85 / 135 / 171.

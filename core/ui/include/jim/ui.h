@@ -48,6 +48,12 @@ jim_rect jim_ui_safe(void);
 /* 1 if the item lies wholly inside the safe area. */
 int jim_ui_item_visible(const jim_ui_item *item);
 
+/* A track's colour (the multitrack's lanes, the mixer's strips: the owner, 2026-12-04), 0-7, round again past 8. */
+jim_rgb565 jim_ui_track_colour(unsigned track);
+/* A meter's length for a peak (16-bit, 0-32767): -48 dB to 0 dB across `span` pixels, 6 dB a doubling of the peak, linear
+ * within it (the tape's record meter, the mixer's). */
+int jim_ui_meter_db(int32_t peak, int span);
+
 /* Layout: the regions every screen shares, inside the safe area. */
 #define JIM_UI_MARGIN 6
 #define JIM_UI_ABOVE_BAR 10 /* the gap kept clear above the bottom bar (the owner, 2026-12-01) */

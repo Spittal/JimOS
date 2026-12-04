@@ -135,16 +135,32 @@ expect screen golden/m5-album.png
 press usb
 expect ui bar.crumbs == synth / sub
 
-# The mixer key: T1 the mixer, T3 the master's effects
+# The mixer key: the mixer (its T keys, the number keys and the arrows choose a track: the owner, 2026-12-04); the
+# mixer key again the master's effects, where T1 is the mixer, T2 the master's first EQ, T3 the effects
 press mixer
 expect ui bar.crumbs == master / mixer
+press t2                                    # track 2
+expect ui mixer.selected == 2
+down shift
+press t1                                    # shift + T1: track 5
+up shift
+expect ui mixer.selected == 5
+press s3                                    # the number key 3
+expect ui mixer.selected == 3
+press right
+expect ui mixer.selected == 4
+turn enc1 -10                               # blue: its level, shown by its meter for a moment
+turn enc2 8                                 # green: its pan
+expect ui mixer.level.4 == 89
+expect ui mixer.pan.4 == r8
 expect screen golden/m5-mixer.png
-press t3
+press mixer
 expect ui bar.crumbs == master / no effects
 press t1
 expect ui bar.crumbs == master / mixer
+press mixer
 press t2             # the master's first EQ: none yet, so nothing
-expect ui bar.crumbs == master / mixer
+expect ui bar.crumbs == master / no effects
 down shift
 press t3
 up shift
@@ -152,6 +168,7 @@ press enc4           # add new effect
 turn enc4 1          # eq
 press enc4
 press t1
+press mixer
 press t2             # T2: straight to it
 expect ui bar.crumbs == master / 1/1 eq
 
@@ -303,9 +320,9 @@ expect ui list.value == in use
 press enc4
 expect ui bar.mode == album
 
-# The number keys choose a sound of the synth or drum page shown last, from any mode (the owner); the tape's page
-# keeps them
-press mixer
+# The number keys choose a sound of the synth or drum page shown last, from any page (the owner); the tape's and the
+# mixer's pages keep them
+press tempo
 press s3
 press synth
 expect ui bar.crumbs == synth / 3 sub: pluck

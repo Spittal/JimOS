@@ -6,14 +6,12 @@ expect ui tape.transport == stop
 expect ui tape.track == 1
 press t2
 expect ui tape.track == 2
-press t2                          # a track's key again: the other four (the owner, 2026-12-04), its 6
+down shift
+press t2                          # shift + T1-T4: tracks 5-8 (the owner, 2026-12-04, the latch gone)
+up shift
 expect ui tape.track == 6
-expect ui tape.bank == 5-8
 press t1
-expect ui tape.track == 5
-press t1                          # and back
 expect ui tape.track == 1
-expect ui tape.bank == 1-4
 down shift                        # shift held: the lanes shift + lift takes, all eight, lit
 expect ui tape.lit == 8
 up shift
@@ -53,7 +51,7 @@ down help
 wait 100ms
 expect ui help == multitrack / tape
 expect ui help.scroll == 0/19
-expect ui hint.20 == 1: track 1
+expect ui hint.20 == 1: track 1 | shift: 5
 expect ui hint.0 == blue turn: scrub | shift: slide take
 expect ui hint.2 == green click: count in | shift: loop overdub
 expect ui hint.4 == orange turn: rec level | shift: zoom

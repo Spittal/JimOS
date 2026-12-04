@@ -5,6 +5,29 @@ static int count;
 static jim_rect safe = { 0, 0, 1 << 14, 1 << 14 }; /* everything, until set */
 static int safe_set;
 
+jim_rgb565 jim_ui_track_colour(unsigned track)
+{
+    static const jim_rgb565 colours[8] = {
+        JIM_RGB(60, 140, 255), JIM_RGB(60, 210, 90), JIM_RGB(240, 210, 60), JIM_RGB(255, 140, 40),
+        JIM_RGB(240, 90, 170), JIM_RGB(160, 110, 255), JIM_RGB(40, 200, 190), JIM_RGB(170, 220, 60),
+    };
+    return colours[track & 7u];
+}
+
+int jim_ui_meter_db(int32_t peak, int span)
+{
+    if (peak <= 0) {
+        return 0;
+    }
+    int b = 0;
+    while (b < 15 && (peak >> (b + 1))) {
+        b++;
+    }
+    const int sixteenths = b * 16 + (int)(((peak - (1 << b)) * 16) >> b); /* 0 .. 255 */
+    const int from = 7 * 16, to = 15 * 16 + 16;                            /* -48 dB .. 0 dB */
+    return sixteenths <= from ? 0 : (sixteenths - from) * span / (to - from);
+}
+
 void jim_ui_set_safe(jim_rect area)
 {
     safe = area;

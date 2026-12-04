@@ -53,11 +53,23 @@ static void turn(uint8_t param, int detents)
     jim_engine_mixer.handle_event(state, &e);
 }
 
-static void key(jim_module_key k)
+static void key_shift(jim_module_key k, int shift)
 {
-    const jim_event down = { 0, JIM_EVENT_KEY, 0, 1, (uint8_t)k, 0 }, up = { 0, JIM_EVENT_KEY, 0, 0, (uint8_t)k, 0 };
+    const jim_event down = { 0, JIM_EVENT_KEY, (uint8_t)shift, 1, (uint8_t)k, 0 };
+    const jim_event up = { 0, JIM_EVENT_KEY, (uint8_t)shift, 0, (uint8_t)k, 0 };
     jim_engine_mixer.handle_event(state, &down);
     jim_engine_mixer.handle_event(state, &up);
+}
+
+static void key(jim_module_key k)
+{
+    key_shift(k, 0);
+}
+
+/* Track t (0..7) chosen as the owner's way: T1-T4, shift for 5-8. */
+static void choose(unsigned t)
+{
+    key_shift((jim_module_key)(JIM_MKEY_T1 + (t & 3u)), t >= 4u);
 }
 
 static void fill(uint32_t count, uint32_t frames, int with_live)
@@ -208,7 +220,7 @@ static void test_levels_and_pans_against_reference(void)
         for (int pan = -50; pan <= 50; pan += 5) {
             start(1);
             turn(0, level - 99);
-            turn(4, pan);
+            turn(1, pan);
             settle(1);
             for (unsigned k = 0; k < sizeof edges / sizeof edges[0]; k++) {
                 track_data[0][0] = edges[k];
@@ -257,7 +269,7 @@ static void test_constant_power(void)
 static void test_pan_and_saturation(void)
 {
     start(1);
-    turn(4, -50);
+    turn(1, -50);
     settle(1);
     track_data[0][0] = (q31)(16384u << 16);
     live_l[0] = live_r[0] = 0;
@@ -282,14 +294,18 @@ static uint32_t render(uint32_t block)
     start(4);
     uint32_t hash = TEST_HASH_START;
     for (uint32_t done = 0; done < 4096u;) {
-        if (done == 1024u) {
+        if (done == 1024u) { /* track 1's level, track 2's pan */
+            choose(0);
             turn(0, -60);
-            turn(5, 30);
+            choose(1);
+            turn(1, 30);
         }
-        if (done == 2048u) {
+        if (done == 2048u) { /* track 1's level, track 4's pan and level */
+            choose(0);
             turn(0, 40);
-            turn(7, -50);
-            turn(3, -99);
+            choose(3);
+            turn(1, -50);
+            turn(0, -99);
         }
         const uint32_t n = 4096u - done < block ? 4096u - done : block;
         const uint32_t to_event = done < 1024u ? 1024u - done : done < 2048u ? 2048u - done : n;
@@ -332,16 +348,23 @@ static void test_ramp(void)
     CHECK_EQ_I(out_l[BLOCK - 1u], 0);
 }
 
-/* Banks of four for any count: T1 moves on; an encoder past the last track does nothing. */
-static void test_banks(void)
+/* One track at a time (the owner, 2026-12-04): T1-T4 and shift choose it, the number keys and the arrows too; blue
+ * its level, green its pan; white and orange nothing yet; a track past the multitrack's can't be chosen. */
+static void test_choosing(void)
 {
     start(8);
     turn(0, -9); /* track 1 */
-    key(JIM_MKEY_T1);
+    choose(4);
     turn(0, -19); /* track 5 */
-    turn(4, 10);  /* track 5's pan */
-    key(JIM_MKEY_T1); /* back to 1-4 */
-    turn(1, -1);  /* track 2 */
+    turn(1, 10);  /* track 5's pan */
+    turn(2, -50); /* white: nothing yet */
+    turn(3, -50);
+    key(JIM_MKEY_S2); /* the number key 2 */
+    turn(0, -1);
+    key(JIM_MKEY_RIGHT); /* on to 3 */
+    key(JIM_MKEY_LEFT);
+    key(JIM_MKEY_LEFT); /* back to 1 */
+    key(JIM_MKEY_LEFT); /* no further */
     const jim_canvas c = { pixels, 320, 160, 320, 0, 0 };
     jim_ui_set_safe((jim_rect){ 0, 0, 317, 147 });
     jim_ui_begin();
@@ -352,24 +375,24 @@ static void test_banks(void)
     CHECK((it = jim_ui_find("mixer.level.5")) && jim_str_equal(it->value, "80"));
     CHECK((it = jim_ui_find("mixer.pan.5")) && jim_str_equal(it->value, "r10"));
     CHECK((it = jim_ui_find("mixer.pan.1")) && jim_str_equal(it->value, "c"));
-    CHECK((it = jim_ui_find("mixer.bank")) && jim_str_equal(it->value, "1-4"));
+    CHECK((it = jim_ui_find("mixer.selected")) && jim_str_equal(it->value, "1"));
+    CHECK((it = jim_ui_find("mixer.level_shown")) && jim_str_equal(it->value, "yes"));
     CHECK(jim_ui_find("mixer.level.9") == 0);
     CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[0].name, "level 1"));
-    key(JIM_MKEY_T1);
-    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[4].name, "pan 5"));
+    choose(4);
+    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[1].name, "pan 5"));
 
-    start(2); /* two tracks: one bank, white and orange do nothing */
-    key(JIM_MKEY_T1);
-    turn(2, -50);
+    start(2); /* two tracks: 3 can't be chosen */
+    key(JIM_MKEY_T3);
     jim_ui_begin();
     jim_engine_mixer.draw(state, &c);
-    CHECK((it = jim_ui_find("mixer.bank")) && jim_str_equal(it->value, "1-2"));
+    CHECK((it = jim_ui_find("mixer.selected")) && jim_str_equal(it->value, "1"));
     CHECK(jim_ui_find("mixer.level.3") == 0);
 
     start(0); /* no multitrack */
     jim_ui_begin();
     jim_engine_mixer.draw(state, &c);
-    CHECK((it = jim_ui_find("mixer.bank")) && jim_str_equal(it->value, "none"));
+    CHECK((it = jim_ui_find("mixer.selected")) && jim_str_equal(it->value, "none"));
 }
 
 /* In place: the live sound in the output buffers. */
@@ -397,8 +420,9 @@ static void test_save_and_load(void)
     static uint8_t saved[64];
     start(8);
     turn(0, -30);
-    turn(6, -20);
-    key(JIM_MKEY_T1);
+    choose(2);
+    turn(1, -20);
+    choose(5);
     const uint32_t n = jim_engine_mixer.save(state, saved, sizeof saved);
     CHECK(n > 0);
     start(8);
@@ -410,7 +434,7 @@ static void test_save_and_load(void)
     const jim_ui_item *it;
     CHECK((it = jim_ui_find("mixer.level.1")) && jim_str_equal(it->value, "69"));
     CHECK((it = jim_ui_find("mixer.pan.3")) && jim_str_equal(it->value, "l20"));
-    CHECK((it = jim_ui_find("mixer.bank")) && jim_str_equal(it->value, "5-8"));
+    CHECK((it = jim_ui_find("mixer.selected")) && jim_str_equal(it->value, "6"));
 }
 
 int main(void)
@@ -422,7 +446,7 @@ int main(void)
     RUN(test_constant_power);
     RUN(test_pan_and_saturation);
     RUN(test_ramp);
-    RUN(test_banks);
+    RUN(test_choosing);
     RUN(test_in_place);
     RUN(test_save_and_load);
     RUN(test_block_size_invariance_and_golden);

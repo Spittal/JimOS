@@ -267,13 +267,28 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     const int top = a.y0 + JIM_UI_MARGIN;
     char text[24], part[12];
 
-    jim_decimal(text, s->bpm_x100 / 100u);
+    /* the tempo heard: the clock's, which is this one times the tape's speed (the owner, 2026-12-04); when the tape
+     * moves it, the tempo set small beside it */
+    const uint32_t heard = s->clock && s->clock->bpm_x100 ? s->clock->bpm_x100 : s->bpm_x100;
+    jim_decimal(text, heard / 100u);
     jim_str_append(text, sizeof text, ".");
-    jim_decimal(part, (s->bpm_x100 / 10u) % 10u);
+    jim_decimal(part, (heard / 10u) % 10u);
     jim_str_append(text, sizeof text, part);
     jim_text(c, x0, top, 4, text, jim_ui_encoder_colour(JIM_ENCODER_1));
     jim_ui_note("metronome.bpm", text, x0, top, jim_text_width(4, text), 4 * JIM_GLYPH_H);
-    jim_text(c, x0 + jim_text_width(4, text) + 6, top + 3 * JIM_GLYPH_H, 1, "bpm", JIM_UI_DIM);
+    const int lx = x0 + jim_text_width(4, text) + 6;
+    jim_text(c, lx, top + 3 * JIM_GLYPH_H, 1, "bpm", JIM_UI_DIM);
+    if (heard != s->bpm_x100) {
+        jim_str_copy(text, sizeof text, "set ");
+        jim_decimal(part, s->bpm_x100 / 100u);
+        jim_str_append(text, sizeof text, part);
+        jim_str_append(text, sizeof text, ".");
+        jim_decimal(part, (s->bpm_x100 / 10u) % 10u);
+        jim_str_append(text, sizeof text, part);
+        jim_text(c, lx, top + JIM_GLYPH_H - 2, 1, text, JIM_UI_DIM);
+        jim_text(c, lx, top + 2 * JIM_GLYPH_H - 1, 1, "tape speed", JIM_UI_DIM);
+        jim_ui_note("metronome.set", text, lx, top, jim_text_width(1, text), JIM_GLYPH_H);
+    }
 
     const int y = top + 4 * JIM_GLYPH_H + 10;
     jim_text(c, x0, y, 2, meter_names[s->beats_per_bar - 2u], jim_ui_encoder_colour(JIM_ENCODER_2));

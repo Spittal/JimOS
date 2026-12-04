@@ -36,9 +36,15 @@ TE's code, art or sounds (ADR 0005).
 - **Left and right:** rewind and fast forward.
 - **Shift + left and right:** one bar back or forward when stopped; while looping, they move the loop.
 
-**Tracks: eight** (the owner, 2026-12-01; the original has four), all shown, T1–T4 reaching four at a time
-(2026-12-04). T1–T4 select the four in the window; a track's key again moves the window to the other four, its counterpart selected (as the mixer's T1 again), and the
-other four flash big for a moment. Each track is mono. The track count is a single constant.
+**Tracks: eight** (the owner, 2026-12-01; the original has four), all shown. T1–T4 select tracks 1–4, shift + T1–T4
+tracks 5–8 (a latch that flipped between the two fours was tried and taken out, 2026-12-04). Each track is mono. The
+track count is a single constant.
+
+**Speed and tempo** (the owner, 2026-12-04): the tape's speed moves the tempo. It writes its speed in its cue to the
+clock (jim_clock_cue) every block, and the host runs the clock at the metronome's tempo times it: an octave up, the
+click and the sequencers go twice as fast. The tape's bars are in tape time, so they stay on the audio they were
+recorded against; the tempo page shows the tempo heard and, while the tape moves it, the one set. The tempo stays
+within 40-300 BPM, so at the extremes the click stops following.
 
 **Editing.** Takes are the unit: what one recording left.
 - **Lift:** the take under the head goes to memory. It is also delete. **Shift + lift:** all eight tracks, which holding

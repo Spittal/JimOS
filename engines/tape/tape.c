@@ -41,7 +41,6 @@
  * master tempo's, counted from the tape's start, where the host puts the clock's beat 1 (the cue: jim_clock_cue). A
  * beat and a bar from the clock's tick length (beat_len, bar_len); a 16th, a quarter of a beat (step_len), is what
  * green moves a loop point a detent. Without a clock, JIM_TAPE_BPM in 4/4. */
-#define BANK 4u               /* tracks shown at once: a track's key again shows the other four (the owner, 2026-12-04) */
 #define PEAK_SHIFT 8          /* a peak a 256 pool samples: the lanes' waveforms (the owner, 2026-12-04) */
 /* Blue is a weighted flywheel (the owner, 2026-12-02: "more dramatic and weighted"). Each detent kicks it by
  * PUSH_PER_DETENT; it slows by drag (push / 2^DRAG_SHIFT a frame, a time constant of about 1.4 s) plus a constant
@@ -121,9 +120,8 @@ typedef struct tape_state {
     jim_clock_cue *cue;           /* where the host's clock should be (ABI 6 amendment); null: no host clock */
     uint8_t cue_due;              /* the head jumped inside process(): cue it at the block's end */
     uint8_t *peaks;               /* a byte a 256 pool samples: the loudest, >> 7 (after the pool in bulk) */
-    uint32_t flash;               /* frames left of the pop-up: the zoom (flash_what 0) or the tracks shown (1) */
+    uint32_t flash;               /* frames left of the zoom's pop-up */
     uint32_t level_shown;         /* frames left of the record level's number by the meter, after it was turned */
-    uint8_t flash_what;
     /* the count-in: on or off (green's click); while COUNTING, the beats to click before recording, the Q8 frames to
      * the next beat (0 or less: now; -1 after the key: worked out from the clock at the next block) */
     uint8_t count_in, count_left, count_beats, count_pending;
@@ -199,12 +197,34 @@ static uint32_t tick_q8(uint32_t tick, uint32_t length)
     return tick * (length >> 8) + ((tick * (length & 0xFFu)) >> 8);
 }
 
-/* A beat's length in frames (whole: for the loop's steps and the jumps; the lanes draw each beat where tick_q8 puts
- * it): the clock's, else JIM_TAPE_BPM's. */
-static uint32_t beat_len(const tape_state *s)
+static void effective(const tape_state *s, int32_t *speed, q15 *rec, int *semis);
+
+/* The clock's tick in tape samples (Q16): its length times the tape's speed. The host runs the clock at its module's
+ * tempo times the tape's speed (jim_clock_cue), so in tape samples a beat stays where it was: the bars stay on the
+ * audio they were recorded against, whatever the speed. 0: no clock. */
+static uint32_t tick_len(const tape_state *s)
 {
     const jim_clock *c = s->clock;
-    return c && c->frames_per_tick_q16 ? (tick_q8(JIM_PPQN, c->frames_per_tick_q16) + 128u) >> 8 : BAR / 4u;
+    if (!c || !c->frames_per_tick_q16) {
+        return 0;
+    }
+    int32_t speed;
+    q15 rec;
+    int semis;
+    effective(s, &speed, &rec, &semis);
+    if (speed == UNITY || speed <= 0) {
+        return c->frames_per_tick_q16;
+    }
+    /* length x speed / 2^16: length << 6 under 2^32 at 40 BPM, speed << 10 under 2^28 (4x at most) */
+    return jim_tick_mul_hi(c->frames_per_tick_q16 << 6, (uint32_t)speed << 10);
+}
+
+/* A beat's length in tape samples (whole: for the loop's steps and the jumps; the lanes draw each beat where tick_q8
+ * puts it): the clock's, else JIM_TAPE_BPM's. */
+static uint32_t beat_len(const tape_state *s)
+{
+    const uint32_t t = tick_len(s);
+    return t ? (tick_q8(JIM_PPQN, t) + 128u) >> 8 : BAR / 4u;
 }
 
 static uint32_t beats_per_bar(const tape_state *s)
@@ -223,13 +243,24 @@ static uint32_t step_len(const tape_state *s)
     return beat_len(s) / 4u;
 }
 
-/* The head is where it will be at the next block's first frame: the host's clock goes there (beat 1: the tape's start). */
+/* The head is where it will be at the next block's first frame: the host's clock goes there (beat 1: the tape's start),
+ * in the clock's time: tape samples over the speed (the clock runs at its tempo times the speed). */
 static void cue(tape_state *s)
 {
-    if (s->cue) {
-        s->cue->frames = s->pos;
-        s->cue->pending = 1;
+    if (!s->cue) {
+        return;
     }
+    int32_t speed;
+    q15 rec;
+    int semis;
+    effective(s, &speed, &rec, &semis);
+    uint32_t frames = s->pos;
+    if (speed != UNITY && speed > 0) {
+        const uint32_t inverse = 0xFFFFFFFFu / (uint32_t)speed; /* 1 / speed, Q16: once a cue, not a sample */
+        frames = jim_tick_mul_hi(s->pos << 8, inverse << 8);  /* pos < 2^24, inverse < 2^18 */
+    }
+    s->cue->frames = frames;
+    s->cue->pending = 1;
 }
 
 /* ---- the tables ---- */
@@ -580,11 +611,6 @@ static void jump(tape_state *s, uint32_t p)
     }
 }
 
-/* The first of the four tracks shown (the bank the selected track is in). */
-static unsigned bank_first(const tape_state *s)
-{
-    return s->track / BANK * BANK;
-}
 
 /* Lift: the take under the head, or looping the region between the loop points; with shift (`all`) on all eight
  * tracks, which shift held lights (the owner, 2026-12-04); drop puts each back on its own track. */
@@ -833,7 +859,6 @@ static void trick(tape_state *s, unsigned n, int down, int shift)
     }
 }
 
-static void effective(const tape_state *s, int32_t *speed, q15 *rec, int *semis);
 
 static void key(tape_state *s, const jim_event *e)
 {
@@ -845,7 +870,7 @@ static void key(tape_state *s, const jim_event *e)
     if (s->erase_armed && down) { /* shift + stop, then a track key: that track erased; anything else cancels */
         s->erase_armed = 0;
         if (e->param >= JIM_MKEY_T1 && e->param <= JIM_MKEY_T4) {
-            erase(s, bank_first(s) + (unsigned)(e->param - JIM_MKEY_T1));
+            erase(s, (unsigned)(e->param - JIM_MKEY_T1) + (shift ? 4u : 0u));
         }
         return;
     }
@@ -960,15 +985,8 @@ static void key(tape_state *s, const jim_event *e)
     }
     case JIM_MKEY_T1: case JIM_MKEY_T2: case JIM_MKEY_T3: case JIM_MKEY_T4:
         if (down) {
-            /* T1-T4: the four tracks shown; a track's key again shows the other four, that key's track among them
-             * (the owner, 2026-12-04: as the mixer's T1 again; shift + T1-T4 was tracks 5-8) */
-            const unsigned k = (unsigned)(e->param - JIM_MKEY_T1);
-            unsigned t = bank_first(s) + k;
-            if (t == s->track) {
-                t = (t + BANK) % TRACKS;
-                s->flash = RATE; /* the other four, said big for a moment */
-                s->flash_what = 1;
-            }
+            /* T1-T4 tracks 1-4, with shift 5-8 (the owner, 2026-12-01; again 2026-12-04, the latch gone) */
+            const unsigned t = (unsigned)(e->param - JIM_MKEY_T1) + (shift ? 4u : 0u);
             if (t != s->track) {
                 stop_recording(s);
                 s->track = (uint8_t)t;
@@ -1040,7 +1058,6 @@ static void handle_event(void *state, const jim_event *e)
             const int z = (int)s->zoom + e->value;
             s->zoom = (uint8_t)(z < 0 ? 0 : z >= ZOOMS ? ZOOMS - 1 : z);
             s->flash = RATE;
-            s->flash_what = 0;
         } else if (e->param == P_LOOP_END || e->param == P_LOOP_START) {
             const uint32_t step = step_len(s);
             const int32_t d = (int32_t)e->value * (int32_t)step;
@@ -1185,10 +1202,6 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
     meter = meter < 0 ? 0 : meter;
     for (uint32_t i = 0; i < frames; i++) {
         const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
-        { /* the meter: the live sound as it would be recorded */
-            const int32_t x = (int32_t)sat16(((l >> 1) + (r >> 1)) >> 16) * level >> 14, ax = x < 0 ? -x : x;
-            meter = ax > meter ? ax : meter;
-        }
         /* what is heard of the tape: every track, interpolated, at the voice if a trick has it, else the head */
         const int voiced = s->trick != TRICK_NONE;
         const uint32_t hp = voiced ? s->vpos : s->pos, hf = voiced ? s->vfrac : s->frac;
@@ -1203,6 +1216,12 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
             if (tracks && t < count) {
                 tracks[t][i] = (q31)((uint32_t)(v * gain) << 4); /* |v * gain| <= 2^27: fits Q31 shifted by 4 */
             }
+        }
+        if ((i & 3u) == 0) { /* the meter, every 4th frame (as the mixer's): what would be recorded, the live sound and
+                              * with a bounce the other tracks (the owner, 2026-12-04) */
+            const int32_t mono = ((l >> 1) + (r >> 1)) >> 16;
+            const int32_t x = (int32_t)sat16(s->bounce ? mono + sum - own : mono) * level >> 14, ax = x < 0 ? -x : x;
+            meter = ax > meter ? ax : meter;
         }
         /* the live sound let through: on its page at the record level (the preview), else in full */
         const int32_t ll = s->shown ? (l >> 16) * level >> 14 : l >> 16, lr = s->shown ? (r >> 16) * level >> 14 : r >> 16;
@@ -1382,6 +1401,13 @@ JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 
         s->cue_due = 0;
         cue(s);
     }
+    if (s->cue) { /* the speed, for the host's tempo */
+        int32_t speed;
+        q15 rec;
+        int semis;
+        effective(s, &speed, &rec, &semis);
+        s->cue->speed_q16 = speed > 0 ? (uint32_t)speed : 65536u;
+    }
     s->flash = s->flash > frames ? s->flash - frames : 0u;
     s->level_shown = s->level_shown > frames ? s->level_shown - frames : 0u;
 }
@@ -1405,8 +1431,7 @@ static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_ri
 #define COLD JIM_COLD
 
 /* All eight lanes (the owner, 2026-12-04, after seeing four and eight), each a take's waveform from the pool's peaks in
- * the lane's own colour; T1-T4 reach four of them (the window: their numbers white, the selected one's orange, the
- * other four's grey, their takes dimmed); above them a ruler, each beat numbered in its bar; the tracks' numbers left of
+ * the lane's own colour; their numbers white, the selected one's orange; above them a ruler, each beat numbered in its bar; the tracks' numbers left of
  * them. The tape's two ends are bright lines, with nothing beyond them; where the last take ends, a dashed one. */
 #define LANE_H 10
 #define LANE_GAP 2
@@ -1414,12 +1439,8 @@ static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_ri
 #define LANE_X 11                /* left of the lanes: the tracks' numbers */
 #define LOOP_COLOUR JIM_RGB(40, 220, 90) /* green: the loop's encoder */
 #define LOOP_OFF_COLOUR JIM_RGB(24, 110, 48) /* the same green, dimmed: the loop's place while it is off */
-/* Each lane's colour (the owner, 2026-12-04: "give each lane a unique color"); red is recording's. The take under the
- * head is outlined white. */
-static const jim_rgb565 lane_colours[TRACKS] = {
-    JIM_RGB(60, 140, 255), JIM_RGB(60, 210, 90), JIM_RGB(240, 210, 60), JIM_RGB(255, 140, 40),
-    JIM_RGB(240, 90, 170), JIM_RGB(160, 110, 255), JIM_RGB(40, 200, 190), JIM_RGB(170, 220, 60),
-};
+/* Each lane's colour: the UI kit's track colours (the owner, 2026-12-04); red is recording's. The take under the head
+ * is outlined white. */
 #define LOOP_BG JIM_RGB(0, 44, 14)     /* the loop's span behind the lanes, on */
 #define LOOP_OFF_BG JIM_RGB(0, 22, 8)  /* and off */
 #define ICON_OFF JIM_RGB(64, 64, 64) /* the strip's icons, off */
@@ -1484,22 +1505,6 @@ static COLD int x_of(uint32_t p, uint32_t head, int mid, int32_t per_px)
     return mid + ((int32_t)p - (int32_t)head) / per_px;
 }
 
-/* The meter's width for a peak (16-bit): -48 dB to 0 dB across `w`, 6 dB an octave of the peak (its top bit), linear
- * within it. */
-static COLD int meter_width(int32_t peak, int w)
-{
-    if (peak <= 0) {
-        return 0;
-    }
-    int b = 0;
-    while (b < 15 && (peak >> (b + 1))) {
-        b++;
-    }
-    const int sixteenths = b * 16 + (int)(((peak - (1 << b)) * 16) >> b); /* 0 .. 255 */
-    const int from = 7 * 16, to = 15 * 16 + 16;                            /* -48 dB .. 0 dB */
-    return sixteenths <= from ? 0 : (sixteenths - from) * w / (to - from);
-}
-
 /* log2(1 + i/16), Q12. */
 static const int16_t log2_16[17] = { 0, 358, 696, 1016, 1319, 1607, 1882, 2145, 2396, 2637, 2869, 3092, 3307, 3514,
                                      3715, 3908, 4096 };
@@ -1556,7 +1561,7 @@ static COLD void waveform(const jim_canvas *c, const tape_state *s, uint32_t sta
         }
         const uint32_t pa = (uint32_t)(rev ? base - (int32_t)b : base + (int32_t)a);
         const uint32_t pb = (uint32_t)(rev ? base - (int32_t)a : base + (int32_t)b);
-        const int h = meter_width((int32_t)pool_peak(s, pa, pb) << 7, half);
+        const int h = jim_ui_meter_db((int32_t)pool_peak(s, pa, pb) << 7, half);
         jim_fill(c, x, y + half - h, x + 1, y + half + h + 1, colour);
     }
 }
@@ -1579,7 +1584,6 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     const uint32_t head = s->trick != TRICK_NONE ? s->vpos : s->pos;
     const int32_t first = (int32_t)head - (mid - x0) * per_px, last = (int32_t)head + (x1 - mid) * per_px;
     const int lanes_end = y0 + (int)TRACKS * (LANE_H + LANE_GAP) - LANE_GAP;
-    const unsigned bank = bank_first(s);
     /* the tape itself: from its start to its end, nothing either side */
     const int start_x = x_of(0, head, mid, per_px), end_x = x_of(TAPE_LEN, head, mid, per_px);
     const int tx0 = start_x > x0 ? start_x : x0, tx1 = end_x < x1 ? end_x : x1;
@@ -1605,8 +1609,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     /* the ruler: every beat of the clock's tempo from the tape's start, numbered in its bar (1 brighter, a taller tick
      * and a line down the lanes); zoomed out so they crowd, the bars only, numbered */
     {
-        const jim_clock *ck = s->clock;
-        const uint32_t length = ck && ck->frames_per_tick_q16 ? ck->frames_per_tick_q16 : 15052800u; /* 120 BPM */
+        const uint32_t length = tick_len(s) ? tick_len(s) : 15052800u; /* 120 BPM without a clock */
         const uint32_t per_bar = beats_per_bar(s), beat = beat_len(s);
         const int beat_px = (int)(beat / (uint32_t)per_px);
         int every = 1; /* bars numbered: each, or each 2nd, 4th... so the numbers fit */
@@ -1671,7 +1674,6 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         if (y >= c->y0 + c->height || y + LANE_H <= c->y0) {
             continue;
         }
-        const int window = t / BANK * BANK == bank; /* the four T1-T4 reach */
         if (tx1 > tx0) {
             jim_fill(c, tx0, y + LANE_H / 2, tx1, y + LANE_H / 2 + 1, JIM_UI_LINE);
         }
@@ -1685,8 +1687,8 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
             int sx0 = x_of(g->start, head, mid, per_px), sx1 = x_of(seg_end(g), head, mid, per_px) + 1;
             sx0 = sx0 < x0 ? x0 : sx0;
             sx1 = sx1 > x1 ? x1 : sx1;
-            const jim_rgb565 colour = window ? lane_colours[t] : dark(lane_colours[t]);
-            jim_fill(c, sx0, y, sx1, y + LANE_H, window ? dark(colour) : JIM_UI_LINE);
+            const jim_rgb565 colour = jim_ui_track_colour(t);
+            jim_fill(c, sx0, y, sx1, y + LANE_H, dark(colour));
             waveform(c, s, g->start, seg_end(g), g->base, g->rev, sx0, sx1, y, head, mid, per_px, colour);
             if (under && g->take == under && sx1 > sx0) { /* the take under the head: outlined */
                 jim_fill(c, sx0, y, sx1, y + 1, JIM_UI_TEXT);
@@ -1712,14 +1714,13 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
                 waveform(c, s, ra, rb + 1u, base, s->rec_rev, rx0, rx1, y, head, mid, per_px, JIM_RED);
             }
         }
-        /* the track's number: the selected one orange (red recording), the window's white, the others grey; shift held,
-         * the window's orange (shift + lift takes them) */
+        /* the track's number: the selected one orange (red recording), the others white; shift held, all orange (shift +
+         * lift takes them all) */
         jim_decimal(n, (int32_t)t + 1);
         jim_text(c, a.x0 + 2, y + (LANE_H - JIM_GLYPH_H) / 2, 1, n,
                  t == s->track && recording(s)       ? JIM_RED
                  : t == s->track || s->shift         ? JIM_ORANGE
-                 : window                            ? JIM_UI_TEXT
-                                                     : JIM_UI_DIM);
+                                                     : JIM_UI_TEXT);
     }
     /* the tape's ends, bright; where the last take ends, dashed */
     if (start_x >= x0 && start_x < x1) {
@@ -1734,8 +1735,6 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
     jim_ui_note("tape.start", start_x >= x0 ? "shown" : "off", start_x, y0, 2, lanes_end - y0);
     jim_ui_note("tape.lit", s->shift ? "8" : "1", x0, y0, x1 - x0, lanes_end - y0);
-    jim_str_copy(line, sizeof line, bank ? "5-8" : "1-4");
-    jim_ui_note("tape.bank", line, a.x0, y0, LANE_X, lanes_end - y0);
     jim_decimal(n, zoom_seconds[s->zoom < ZOOMS ? s->zoom : ZOOM_START]);
     jim_str_append(n, sizeof n, " s");
     jim_ui_note("tape.zoom", n, x0, y0, x1 - x0, lanes_end - y0);
@@ -1756,7 +1755,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
     {
         const int mx0 = a.x1 - LANE_X + 4, mx1 = mx0 + 4, mh = lanes_end - y0;
-        const int filled = meter_width(s->meter, mh), mark = meter_width(rec, mh);
+        const int filled = jim_ui_meter_db(s->meter, mh), mark = jim_ui_meter_db(rec, mh);
         const jim_rgb565 orange = jim_ui_encoder_colour(JIM_ENCODER_4);
         if (lanes_end > c->y0 && y0 < c->y0 + c->height) {
             jim_fill(c, mx0, y0, mx1, lanes_end, JIM_UI_LINE);
@@ -1775,7 +1774,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         }
         jim_ui_note("tape.gain", gain, gx, gy, gw, JIM_GLYPH_H); /* the record level, dB, shown or not */
         jim_ui_note("tape.gain_shown", s->level_shown ? "yes" : "no", gx, gy, gw, JIM_GLYPH_H);
-        jim_decimal(line, meter_width(s->meter, 100));
+        jim_decimal(line, jim_ui_meter_db(s->meter, 100));
         jim_ui_note("tape.meter", line, mx0, y0, mx1 - mx0, mh); /* 0..100 of the -48..0 dB scale */
     }
 
@@ -1852,7 +1851,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
 
     /* the right: the bar and beat, the time; under them the record level and the speed; or something to say */
     static const char *const warnings[] = { "", "tape full", "too many takes" };
-    const char *say = s->erase_armed ? (bank ? "erase track? 5-8" : "erase track? 1-4") : warnings[s->warn];
+    const char *say = s->erase_armed ? "erase track? 1-8" : warnings[s->warn];
     jim_ui_note("tape.say", say[0] ? say : "none", x1 - 30, row, 30, JIM_GLYPH_H);
     {
         /* on the right, as tall as the icons (the owner, 2026-12-04): the time large; left of it, small, the bar and
@@ -1913,13 +1912,12 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         jim_str_append(line, sizeof line, n);
         jim_ui_note("tape.loop_span", line, x0, y0, 1, 1);
     }
-    /* the zoom or the four tracks shown, big for a moment as they change (the shell's pop-up: the octave's) */
+    /* the zoom, big for a moment as it changes (the shell's pop-up: the octave's) */
     if (s->flash) {
         const jim_ui_popup zoom = { "zoom", n, 0, 0, 0, 0 };
-        const jim_ui_popup tracks = { "tracks", bank ? "5-8" : "1-4", 0, 0, 0, 0 };
         jim_decimal(n, zoom_seconds[s->zoom < ZOOMS ? s->zoom : ZOOM_START]);
         jim_str_append(n, sizeof n, " s");
-        jim_ui_big(c, s->flash_what ? &tracks : &zoom, "tape.popup");
+        jim_ui_big(c, &zoom, "tape.popup");
     }
 }
 
@@ -1932,30 +1930,26 @@ static JIM_COLD int animating(const void *state)
            s->trick != TRICK_NONE || s->meter != 0; /* the meter moving */
 }
 
-static const jim_key_help key_help[2][20] = {
-#define TAPE_KEYS(a, b, c, d) \
-    { JIM_MKEY_REC, "hold + play or a key: rec", "arm" }, \
-    { JIM_MKEY_PLAY, "play", "backwards" }, \
-    { JIM_MKEY_STOP, "stop; twice: at once", "erase a track" }, \
-    { JIM_MKEY_LEFT, "rewind", "a bar back" }, \
-    { JIM_MKEY_RIGHT, "fast forward", "a bar on" }, \
-    { JIM_MKEY_S1, "loop in", 0 }, \
-    { JIM_MKEY_S2, "loop out", 0 }, \
-    { JIM_MKEY_S3, "loop on/off", "loop the take" }, \
-    { JIM_MKEY_S4, "hold: brake", 0 }, \
-    { JIM_MKEY_S5, "hold: reverse", 0 }, \
-    { JIM_MKEY_S6, "hold: chop", 0 }, \
-    { JIM_MKEY_LIFT, "lift take", "lift all tracks" }, \
-    { JIM_MKEY_DROP, "drop", 0 }, \
-    { JIM_MKEY_SPLIT, "split take", "join" }, \
-    { JIM_MKEY_T1, "track " a, 0 }, \
-    { JIM_MKEY_T2, "track " b, 0 }, \
-    { JIM_MKEY_T3, "track " c, 0 }, \
-    { JIM_MKEY_T4, "track " d, 0 }, \
-    { 0, 0, 0 }
-    { TAPE_KEYS("1", "2", "3", "4") },
-    { TAPE_KEYS("5", "6", "7", "8") },
-#undef TAPE_KEYS
+static const jim_key_help key_help[] = {
+    { JIM_MKEY_REC, "hold + play or a key: rec", "arm" },
+    { JIM_MKEY_PLAY, "play", "backwards" },
+    { JIM_MKEY_STOP, "stop; twice: at once", "erase a track" },
+    { JIM_MKEY_LEFT, "rewind", "a bar back" },
+    { JIM_MKEY_RIGHT, "fast forward", "a bar on" },
+    { JIM_MKEY_S1, "loop in", 0 },
+    { JIM_MKEY_S2, "loop out", 0 },
+    { JIM_MKEY_S3, "loop on/off", "loop the take" },
+    { JIM_MKEY_S4, "hold: brake", 0 },
+    { JIM_MKEY_S5, "hold: reverse", 0 },
+    { JIM_MKEY_S6, "hold: chop", 0 },
+    { JIM_MKEY_LIFT, "lift take", "lift all tracks" },
+    { JIM_MKEY_DROP, "drop", 0 },
+    { JIM_MKEY_SPLIT, "split take", "join" },
+    { JIM_MKEY_T1, "track 1", "5" },
+    { JIM_MKEY_T2, "track 2", "6" },
+    { JIM_MKEY_T3, "track 3", "7" },
+    { JIM_MKEY_T4, "track 4", "8" },
+    { 0, 0, 0 },
 };
 
 /* The tape's settings, kept across restarts (the owner, 2026-12-04; the host's live/setup): the speed, record level,
@@ -2023,7 +2017,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
     return 0;
 }
 
-/* The controls: the descriptor's, but the track keys named for the four shown (ABI 6's controls()). */
+/* The descriptor's controls. */
 #define TAPE_ENDLESS ((1u << P_SCRUB) | (1u << P_LOOP_END) | (1u << P_SLIDE) | (1u << P_LOOP_START) | (1u << P_ZOOM))
 #define TAPE_PARAMS                                                                                                    \
     {                                                                                                                  \
@@ -2031,20 +2025,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
             { "loop start", 0 }, { "speed jump", 16384 }, { "zoom", 0 },                                               \
     }
 #define TAPE_TAPS { 0, "count in", 0, "bounce", 0, "loop overdub", 0, 0 }
-#define TAPE_HELP { "playing: hold rec to record", "a track key again: the other 4", "loop's end ends a recording", 0 }
-static const jim_param_info tape_params[JIM_PARAM_COUNT] = TAPE_PARAMS;
-static const char *const tape_taps[JIM_TAP_COUNT] = TAPE_TAPS;
-static const char *const tape_help[JIM_HELP_LINES] = TAPE_HELP;
-static const jim_controls bank_controls[2] = {
-    { tape_params, tape_taps, TAPE_ENDLESS, tape_help, key_help[0] },
-    { tape_params, tape_taps, TAPE_ENDLESS, tape_help, key_help[1] },
-};
-
-static JIM_COLD const jim_controls *controls(const void *state)
-{
-    const tape_state *s = state;
-    return &bank_controls[s->track >= BANK];
-}
+#define TAPE_HELP { "playing: hold rec to record", "loop's end ends a recording", 0, 0 }
 
 const jim_module jim_engine_tape = {
     .abi_version = JIM_MODULE_ABI_VERSION,
@@ -2071,8 +2052,7 @@ const jim_module jim_engine_tape = {
     .taps = TAPE_TAPS,
     .choices = { [P_SPEED] = semitone_names, [P_STEPS] = step_names },
     .help = TAPE_HELP, /* notes only: the host shows the controls and keys (ui-kit.md) */
-    .key_help = key_help[0], /* ABI 5 (E104): help shows each key's icon; m1 and m2 aren't settled yet (the owner) */
-    .controls = controls,
+    .key_help = key_help, /* ABI 5 (E104): help shows each key's icon; m1 and m2 aren't settled yet (the owner) */
     .init = init,
     .handle_event = handle_event,
     .process = process,
