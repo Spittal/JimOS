@@ -117,6 +117,13 @@ void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colou
  * before the battery, brighter ("mic in"), and recorded as "bar.status". */
 void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back,
                 const char *status);
+/* The audio's load for the bottom bar (the owner, 2026-12-03): per mille of the audio time, or -1 (not measured: no
+ * meter). jim_ui_bar draws it as a small bar left of the battery, filled to the load: dim, yellow from
+ * JIM_UI_LOAD_BUSY, red from JIM_UI_LOAD_HIGH (where the core refuses to add an effect). Records "bar.cpu" ("12%"). */
+#define JIM_UI_LOAD_BUSY 600
+#define JIM_UI_LOAD_HIGH 800
+#define JIM_UI_LOAD_W 16
+void jim_ui_set_load(int per_mille);
 
 /* A vertical bar for an encoder's value (0..max) in the encoder's colour, with the value under it, centred in
  * the column x..x+w, from y to y+h. Records "encoder.<name>" (encoder.enc1 ... enc4) with the value. */

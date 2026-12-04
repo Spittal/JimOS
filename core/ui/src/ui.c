@@ -226,6 +226,13 @@ void jim_ui_columns(const jim_canvas *c, const jim_ui_column *left, const jim_ui
     column(c, right, split + 4, x1, y0, y1, active, 0, "right");
 }
 
+static int bar_load = -1; /* jim_ui_set_load */
+
+void jim_ui_set_load(int per_mille)
+{
+    bar_load = per_mille;
+}
+
 void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back,
                 const char *status)
 {
@@ -259,6 +266,19 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
         jim_text(c, right, y, 1, text, JIM_UI_DIM);
         jim_ui_note("bar.battery", text, right, y, w, JIM_GLYPH_H);
         right -= 10;
+    }
+    if (bar_load >= 0) { /* the audio's load: a small bar, red when it's getting too much */
+        const int v = bar_load > 1000 ? 1000 : bar_load, x0 = right - JIM_UI_LOAD_W, y0 = y + 1, y1 = y + JIM_GLYPH_H - 1;
+        const jim_rgb565 colour = v >= JIM_UI_LOAD_HIGH ? JIM_RGB(235, 60, 50) : v >= JIM_UI_LOAD_BUSY ? JIM_UI_ACCENT
+                                                                                                  : JIM_UI_DIM;
+        jim_frame(c, x0, y0, right, y1, JIM_UI_LINE);
+        jim_fill(c, x0 + 1, y0 + 1, x0 + 1 + (JIM_UI_LOAD_W - 2) * v / 1000, y1 - 1, colour);
+        char text[8];
+        const int n = jim_decimal(text, (v + 5) / 10);
+        text[n] = '%';
+        text[n + 1] = 0;
+        jim_ui_note("bar.cpu", text, x0, y0, JIM_UI_LOAD_W, y1 - y0);
+        right = x0 - 8;
     }
     if (status && status[0]) {
         const int w = jim_text_width(1, status);

@@ -116,6 +116,11 @@ the bezel, and `screenshot ... bezel` shows what the user would miss.
   turn the row's controls (blue, green, white: a module's `listed`, ABI 5),
   and white changes a setting. An orange turn icon at the top right of help
   and a bar down its right edge say it scrolls; help opens at its top.
+- **The audio's load is in the bottom bar** (the owner, 2026-12-03): a small
+  bar left of the battery, the share of the audio time over the last second
+  (`jim_os_cpu_total`), dim; yellow from 60%; red from 80%, where the core
+  refuses to add an effect (and the guard bypasses at 90% a block). No meter
+  where nothing measures it (the simulator, but for its `cpu` command).
 - **An empty page is an empty state** (`jim_ui_empty`; the owner, E104):
   its title large in the middle (any other hints centred below it), and a
   T key's hint above that key along the bottom ("effects list", shift + 3),

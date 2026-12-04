@@ -187,6 +187,11 @@ void *jim_os_slot_state(jim_unit unit, unsigned place);
  * all of them together. */
 uint32_t jim_os_cpu(jim_unit unit, unsigned place);
 uint32_t jim_os_cpu_total(void);
+/* Whether the meters measure: 1 where the platform has a cycle counter, or while pretending. */
+int jim_os_cpu_metered(void);
+/* For a platform without a cycle counter (the simulator's "cpu" command): the total reads `per_mille` from now, as
+ * if measured (the shell's meter, the guard's refusals); -1 measures again. */
+void jim_os_cpu_pretend(int32_t per_mille);
 
 /* Frames presented since start. */
 uint32_t jim_os_frames(void);

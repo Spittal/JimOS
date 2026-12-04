@@ -114,6 +114,7 @@ static struct {
     int awaiting;          /* E90: an event for a module is queued: redraw once the audio path has handled it */
     uint32_t await_mark;
     int battery, charging; /* as drawn (E70): redrawn when the platform's change */
+    int load;              /* the audio's load as the bottom bar's meter shows it (per mille; -1 none), a second's */
     uint32_t next_battery; /* ms */
 } os;
 
@@ -804,6 +805,7 @@ static void draw_scene(const jim_canvas *c);
 
 void jim_os_draw(const jim_canvas *c)
 {
+    jim_ui_set_load(os.load); /* the bottom bar's CPU meter (the owner, 2026-12-03) */
     draw_scene(c);
     if (!os.standby && !os.low_since && !os.asleep && !os.finder && !os.settings && !os.crash_lines && !os.help) {
         draw_popup(c);
@@ -1122,6 +1124,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.asleep = 0;
     os.battery = jim_hal_battery_percent();
     os.charging = jim_hal_battery_charging();
+    os.load = jim_os_cpu_metered() ? (int)jim_os_cpu_total() : -1;
     os.next_battery = now_ms + 1000u;
     os.help = 0;
     os.shift = 0;
@@ -1903,6 +1906,13 @@ static void saver_start(uint32_t now_ms)
     os.dirty = 1;
 }
 
+/* What the CPU meter shows of a load: its fill and its colour, as one number (or -1: no meter). */
+static int shown_load(int load)
+{
+    const int v = load > 1000 ? 1000 : load;
+    return load < 0 ? -1 : (JIM_UI_LOAD_W - 2) * v / 1000 * 4 + (v >= JIM_UI_LOAD_HIGH) * 2 + (v >= JIM_UI_LOAD_BUSY);
+}
+
 void jim_os_tick(uint32_t now_ms)
 {
     os.now_ms = now_ms;
@@ -1933,6 +1943,13 @@ void jim_os_tick(uint32_t now_ms)
         } else if (os.low_since && !os.standby && now_ms - os.low_since >= 10000u) {
             jim_os_power(0, now_ms);
         }
+        /* the owner (2026-12-03): the audio's load as a small bar by the battery, red when it's too much; redrawn
+         * when what it shows changes (its fill, its colour) */
+        const int load = jim_os_cpu_metered() ? (int)jim_os_cpu_total() : -1;
+        if (shown_load(load) != shown_load(os.load)) {
+            os.dirty |= !os.asleep;
+        }
+        os.load = load;
         const int percent = jim_hal_battery_percent(), charging = jim_hal_battery_charging();
         if (percent != os.battery || charging != os.charging) {
             os.battery = percent;

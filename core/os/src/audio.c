@@ -1078,8 +1078,23 @@ JIM_COLD uint32_t jim_os_cpu(jim_unit unit, unsigned place)
     return budget >= 1000u ? cycles_last[unit][place] / (budget / 1000u) : 0u;
 }
 
+static int32_t pretend = -1; /* jim_os_cpu_pretend */
+
+JIM_COLD void jim_os_cpu_pretend(int32_t per_mille)
+{
+    pretend = per_mille < 0 ? -1 : per_mille;
+}
+
+JIM_COLD int jim_os_cpu_metered(void)
+{
+    return pretend >= 0 || jim_hal_cycles_hz() != 0;
+}
+
 JIM_COLD uint32_t jim_os_cpu_total(void)
 {
+    if (pretend >= 0) {
+        return (uint32_t)pretend;
+    }
     uint32_t total = 0;
     for (unsigned u = 0; u < JIM_UNITS; u++) {
         for (unsigned p = 0; p < PLACES; p++) {
