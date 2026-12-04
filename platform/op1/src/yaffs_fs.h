@@ -61,6 +61,12 @@ typedef struct {
     int (*program)(void *ctx, uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare); /* 0, -1 */
     int (*mark_bad)(void *ctx, uint32_t block);                                                       /* 0, or -1 */
     void *ctx;
+    /* Optional (0: `read`, the ECC computed here): `count` 256-byte parts of a page's data from part `first` into
+     * `out`, with the Hamming ECC of each as read (ecc[2k], ecc[2k + 1]: ECC0, ECC1; the NFC's own on the unit, E136),
+     * then, when the parts reach the data's end, `spare_n` spare bytes into `spare` in the same read. 1 read by the
+     * controller (DMA: its bytes count for less in a mount step), 0 read by the core, -1 failed */
+    int (*read_parts)(void *ctx, uint32_t block, uint32_t page, uint32_t first, uint32_t count, uint8_t *out,
+                      uint16_t *ecc, uint8_t *spare, uint32_t spare_n);
 } jim_fs_flash;
 
 typedef struct {

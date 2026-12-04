@@ -241,6 +241,41 @@ static int store_read(void *ctx, uint32_t block, uint32_t page, uint32_t column,
     return jim_nand_read(block, page, column, out, n);
 }
 
+/* E136: what the NFC's page mode did: reads by it, reads by the core after it refused or failed. */
+static uint32_t store_dma_reads, store_core_reads;
+
+/* E136: whole 256-byte parts by the NFC's page mode (DMA2) with the ECC it computed (nand_write.c); else by the core,
+ * the ECC computed here (the page mode off, or a buffer out of the DMA's reach: the log says so once). */
+static int store_read_parts(void *ctx, uint32_t block, uint32_t page, uint32_t first, uint32_t count, uint8_t *out,
+                            uint16_t *ecc, uint8_t *spare, uint32_t spare_n)
+{
+    (void)ctx;
+    if (jim_nand_read_parts(block, page, first, count, out, ecc, spare, spare_n) == 0) {
+        store_dma_reads++;
+        return 1;
+    }
+    if (!store_core_reads++) {
+        uint16_t pmap = 0;
+        const int s = jim_nand_dma_state(&pmap);
+        char line[80], n[12];
+        jim_str_copy(line, sizeof line, "nand: a read by the core, page mode state ");
+        jim_decimal(n, s);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ", dma2 map ");
+        jim_hex(n, pmap, 4);
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(s == 1 ? JIM_LOG_INFO : JIM_LOG_WARN, "store", line);
+    }
+    if (jim_nand_read(block, page, 256u * first, out, 256u * count) ||
+        (spare_n && jim_nand_read(block, page, JIM_NAND_PAGE, spare, spare_n))) {
+        return -1;
+    }
+    for (uint32_t k = 0; k < count; k++) {
+        jim_yaffs_hamming(out + 256u * k, &ecc[2u * k], &ecc[2u * k + 1u]);
+    }
+    return 0;
+}
+
 static int store_erase(void *ctx, uint32_t block)
 {
     (void)ctx;
@@ -288,6 +323,7 @@ static void store_service(uint32_t now_ms)
             jim_fs_stats_of(fs, &s);
             store_line("mounted at ms ", now_ms, ", steps ", s.mount_steps);
             store_line("mount: reads ", s.mount_reads, ", bytes ", s.mount_bytes);
+            store_line("nand page mode: reads ", store_dma_reads, ", by the core ", store_core_reads);
             store_line("blocks: used ", s.blocks_used, ", free ", s.blocks_free);
             store_line("blocks: bad ", s.blocks_bad, ", checkpoint ", s.blocks_checkpoint);
             store_line("summaries ", s.summaries, ", without ", s.no_summary);
@@ -399,6 +435,155 @@ static void nand_survey_step(void)
 }
 #endif
 
+#ifdef JIM_TEST_NAND_DMA
+/* jimos-os-nanddma (E136): the NFC's page mode against the core's path, read only. 256 pages of the storage area,
+ * spread over it (every 4th a block's summary page, 63): each read whole by the core (2,112 bytes, the ECC computed in
+ * software, as yaffs_format.c does) and by the page mode (8 parts by DMA2 with the NFC's ECC, then the spare by the
+ * core); the bytes and the ECC compared, and the NFC's ECC against the words stored in the spare; on the summary pages
+ * also the mount's read (768 bytes) both ways, timed. A page a pass. The result in the log ("nanddma:"). */
+static void dma_test_line(const char *a, uint32_t v, const char *b, uint32_t w)
+{
+    char line[96], n[12];
+    jim_str_copy(line, sizeof line, "nanddma: ");
+    jim_str_append(line, sizeof line, a);
+    jim_decimal(n, (int32_t)v);
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, b);
+    jim_decimal(n, (int32_t)w);
+    jim_str_append(line, sizeof line, n);
+    jim_hal_log(JIM_LOG_INFO, "test", line);
+}
+
+static uint32_t dma_test_us(uint32_t since)
+{
+    return (jim_op1_cycles() - since) / (JIM_OP1_CYCLES_PER_MS / 1000u);
+}
+
+static void nand_dma_test_step(void)
+{
+    enum { PAGES_TESTED = 256 };
+    static uint8_t pio[JIM_NAND_PAGE + JIM_NAND_SPARE] __attribute__((section(".sdram"), aligned(4)));
+    static uint8_t dma[JIM_NAND_PAGE + JIM_NAND_SPARE] __attribute__((section(".sdram"), aligned(4)));
+    static int i = -1;
+    static uint32_t data_bad, spare_bad, ecc_bad, stored_same, stored_differ, stored_blank, failed, first_bad;
+    static uint32_t pio_us, dma_us, pio_768_us, dma_768_us, summaries;
+    if (i == -1) {
+        uint16_t pmap = 0;
+        const int s = jim_nand_dma_state(&pmap);
+        dma_test_line("page mode state ", (uint32_t)s, ", dma2 map (decimal) ", pmap);
+        dma_test_line("nfc_ctl (decimal) ", jim_nand_ctl(), ", pages ", PAGES_TESTED);
+        uint8_t on_stack[256]; /* the scratchpad: out of the DMA's reach, refused before any command */
+        uint16_t e[2];
+        const int r = jim_nand_read_parts(132, 0, 0, 1, on_stack, e, 0, 0);
+        dma_test_line("stack buffer refused ", r == -1, ", state after ", (uint32_t)jim_nand_dma_state(0));
+        i = 0;
+        return;
+    }
+    if (i >= PAGES_TESTED) {
+        return;
+    }
+    /* First the blocks in use (sequence number in page 0's spare not erased), 64 a pass; the pages tested are spread
+     * over them (all blocks when none is). */
+    static uint8_t used[JIM_NAND_BLOCKS / 8u] __attribute__((section(".sdram")));
+    static uint32_t scanned = 132u, used_n;
+    if (scanned < JIM_NAND_BLOCKS) {
+        for (uint32_t end = scanned + 64u; scanned < end && scanned < JIM_NAND_BLOCKS; scanned++) {
+            uint8_t s[8];
+            if (!jim_nand_read(scanned, 0, JIM_NAND_PAGE, s, sizeof s) && s[0] == 0xFFu &&
+                (s[4] & s[5] & s[6] & s[7]) != 0xFFu) {
+                used[scanned >> 3] |= (uint8_t)(1u << (scanned & 7u));
+                used_n++;
+            }
+        }
+        if (scanned == JIM_NAND_BLOCKS) {
+            dma_test_line("blocks in use ", used_n, ", of ", JIM_NAND_BLOCKS - 132u);
+        }
+        return;
+    }
+    uint32_t block = 132u + ((uint32_t)i * 997u) % (JIM_NAND_BLOCKS - 132u);
+    if (used_n) {
+        uint32_t want = ((uint32_t)i * 997u) % used_n;
+        for (block = 132u; block < JIM_NAND_BLOCKS; block++) {
+            if ((used[block >> 3] >> (block & 7u) & 1u) && want-- == 0u) {
+                break;
+            }
+        }
+    }
+    const uint32_t page = (i & 3) == 0 ? 63u : ((uint32_t)i * 13u) % 63u;
+    i++;
+    uint16_t sw[16], hw[16];
+    uint32_t t = jim_op1_cycles();
+    const int pio_failed = jim_nand_read(block, page, 0, pio, JIM_NAND_PAGE + JIM_NAND_SPARE);
+    pio_us += dma_test_us(t);
+    for (uint32_t k = 0; k < 8u; k++) {
+        jim_yaffs_hamming(pio + 256u * k, &sw[2u * k], &sw[2u * k + 1u]);
+    }
+    t = jim_op1_cycles();
+    const int dma_failed = jim_nand_read_parts(block, page, 0, 8, dma, hw, dma + JIM_NAND_PAGE, JIM_NAND_SPARE);
+    dma_us += dma_test_us(t);
+    if (pio_failed || dma_failed) {
+        failed++;
+        if (failed == 1u) {
+            dma_test_line("failed at block ", block, ", page ", page);
+            dma_test_line("core failed ", pio_failed != 0, ", page mode failed ", dma_failed != 0);
+        }
+    } else {
+        uint32_t d = 0, s = 0, e = 0;
+        for (uint32_t k = 0; k < JIM_NAND_PAGE; k++) {
+            d += pio[k] != dma[k];
+        }
+        for (uint32_t k = JIM_NAND_PAGE; k < JIM_NAND_PAGE + JIM_NAND_SPARE; k++) {
+            s += pio[k] != dma[k];
+        }
+        for (uint32_t k = 0; k < 16u; k++) {
+            e += sw[k] != hw[k];
+        }
+        for (uint32_t k = 0; k < 8u; k++) {
+            const uint8_t *w = pio + JIM_NAND_PAGE + 32u + 4u * k;
+            const uint16_t s0 = (uint16_t)(w[0] | w[1] << 8), s1 = (uint16_t)(w[2] | w[3] << 8);
+            if (s0 == 0xFFFFu && s1 == 0xFFFFu) {
+                stored_blank++;
+            } else if (s0 == hw[2u * k] && s1 == hw[2u * k + 1u]) {
+                stored_same++;
+            } else {
+                stored_differ++; /* a bit error the ECC would correct, or a page not TE's format */
+            }
+        }
+        data_bad += d != 0;
+        spare_bad += s != 0;
+        ecc_bad += e != 0;
+        if ((d || s || e) && !first_bad) {
+            first_bad = block << 6 | page;
+            dma_test_line("first difference at block ", block, ", page ", page);
+            dma_test_line("bytes differing: data ", d, ", spare ", s);
+            dma_test_line("ecc words differing ", e, ", part 0 nfc ecc0 ", hw[0]);
+        }
+    }
+    if (page == 63u) { /* the mount's read of a summary: 768 bytes */
+        summaries++;
+        t = jim_op1_cycles();
+        (void)jim_nand_read(block, page, 0, pio, 768u);
+        pio_768_us += dma_test_us(t);
+        t = jim_op1_cycles();
+        (void)jim_nand_read_parts(block, page, 0, 3, dma, hw, 0, 0);
+        dma_768_us += dma_test_us(t);
+    }
+    if (i == PAGES_TESTED) {
+        const uint32_t bytes = (uint32_t)PAGES_TESTED * (JIM_NAND_PAGE + JIM_NAND_SPARE);
+        dma_test_line("pages failed ", failed, ", page mode state now ", (uint32_t)jim_nand_dma_state(0));
+        dma_test_line("pages differing: data ", data_bad, ", spare ", spare_bad);
+        dma_test_line("pages whose ecc differs ", ecc_bad, ", of ", PAGES_TESTED);
+        dma_test_line("stored ecc same ", stored_same, ", differing ", stored_differ);
+        dma_test_line("stored ecc blank ", stored_blank, ", parts ", 8u * PAGES_TESTED);
+        dma_test_line("whole page us: core ", pio_us / PAGES_TESTED, ", page mode ", dma_us / PAGES_TESTED);
+        dma_test_line("kB/s: core ", pio_us ? bytes * 1000u / pio_us : 0, ", page mode ",
+                      dma_us ? bytes * 1000u / dma_us : 0); /* 540,672 bytes: x 1000 fits 32 bits */
+        dma_test_line("summary read us: core ", summaries ? pio_768_us / summaries : 0, ", page mode ",
+                      summaries ? dma_768_us / summaries : 0);
+    }
+}
+#endif
+
 int main(void)
 {
     /* E95: the instruction cache first, for the code in SDRAM (op1.ld's .text_sdram, main among it). It is off at
@@ -440,7 +625,7 @@ int main(void)
         jim_os_memory(fast, sizeof fast, slow, sizeof slow);
         /* ADR 0011: the storage mounts in the main loop, a step a pass (store_service) */
         if (jim_nand_reset() || jim_op1_store_begin((jim_fs_flash){ store_read, store_erase, store_program,
-                                                                    store_mark_bad, 0 },
+                                                                    store_mark_bad, 0, store_read_parts },
                                                     store_index, sizeof store_index, store_queue, sizeof store_queue)) {
             jim_hal_log(JIM_LOG_WARN, "store", "no storage: the NAND didn't answer, or too little memory");
         }
@@ -649,6 +834,11 @@ int main(void)
 #ifdef JIM_TEST_NAND
         if (now_ms >= 3000u) {
             nand_survey_step(); /* jimos-os-nandread (M6 stage 4): a step a pass, read only */
+        }
+#endif
+#ifdef JIM_TEST_NAND_DMA
+        if (now_ms >= 3000u) {
+            nand_dma_test_step(); /* jimos-os-nanddma (E136): a page a pass, read only */
         }
 #endif
 #ifdef JIM_TEST_BURST

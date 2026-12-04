@@ -16,6 +16,7 @@
 #define NAMES_BYTES (96u << 10)
 #define STEP_BUDGET 2400u   /* bytes a mount step reads (about a page, ~3.5 ms on the unit, E120) */
 #define READ_COST 32u       /* a read command's own cost, in bytes */
+#define DMA_COST_SHIFT 3u   /* a byte read by the NFC's page mode costs about an eighth of one by the core (E136) */
 #define GC_SPARES 16u       /* spare reads a pass counts as one NAND operation */
 #define FIRST_ID 0x101u
 #define MAX_ID 0x3FFFFu     /* the tags carry 18 bits of parent */
@@ -466,32 +467,83 @@ JIM_COLD static int rd(jim_fs *fs, uint32_t b, uint32_t p, uint32_t column, uint
     return fs->flash.read(fs->flash.ctx, b, p, column, out, n);
 }
 
-/* Page `addr`'s parts lo..hi (256 bytes each) into the cache, checked by their ECC; its tags too. 0, or -1. */
-JIM_COLD static int cache_load(jim_fs *fs, uint32_t addr, uint32_t lo, uint32_t hi)
+/* Parts first..first + count - 1 (256 bytes each) of page `p` of block `b` into `out`, with each part's Hamming ECC as
+ * read into ecc[2k], ecc[2k + 1] (the NFC's own when the flash reads by its page mode, E136; else computed here), then
+ * `spare_n` spare bytes into `spare` (the parts reaching the data's end). 0, or -1. */
+JIM_COLD static int rd_parts(jim_fs *fs, uint32_t b, uint32_t p, uint32_t first, uint32_t count, uint8_t *out,
+                             uint16_t *ecc, uint8_t *spare, uint32_t spare_n)
 {
-    uint8_t *spare = fs->cache + PAGE;
-    if (fs->cache_addr != addr) {
-        fs->cache_addr = 0;
-        if (rd(fs, addr >> 6, addr & 63u, PAGE, spare, SPARE) || jim_yaffs_tags_of(spare, &fs->cache_tags)) {
-            return -1;
-        }
-        fs->cache_addr = addr;
-        fs->cache_parts = 0;
+    const uint32_t n = 256u * count;
+    fs->stats.reads++;
+    if (fs->state == JIM_FS_MOUNTING) {
+        fs->stats.mount_reads++;
+        fs->stats.mount_bytes += n + spare_n;
     }
+    if (fs->flash.read_parts) {
+        const int r = fs->flash.read_parts(fs->flash.ctx, b, p, first, count, out, ecc, spare, spare_n);
+        fs->budget += (r > 0 ? n >> DMA_COST_SHIFT : n) + spare_n + READ_COST;
+        return r < 0 ? -1 : 0;
+    }
+    fs->budget += n + spare_n + READ_COST;
+    if (fs->flash.read(fs->flash.ctx, b, p, 256u * first, out, n) ||
+        (spare_n && fs->flash.read(fs->flash.ctx, b, p, PAGE, spare, spare_n))) {
+        return -1;
+    }
+    for (uint32_t k = 0; k < count; k++) {
+        jim_yaffs_hamming(out + 256u * k, &ecc[2u * k], &ecc[2u * k + 1u]);
+    }
+    return 0;
+}
+
+/* The cache's parts lo..hi, just read with their ECC (ecc[0] for part lo), checked against the spare's: 0, or -1. */
+JIM_COLD static int cache_check(jim_fs *fs, uint32_t lo, uint32_t hi, const uint16_t *ecc)
+{
     for (uint32_t k = lo; k <= hi; k++) {
-        if (fs->cache_parts >> k & 1u) {
-            continue;
-        }
-        if (rd(fs, addr >> 6, addr & 63u, 256u * k, fs->cache + 256u * k, 256u)) {
-            return -1;
-        }
-        const int r = jim_yaffs_correct_part(fs->cache + 256u * k, spare, k);
+        const int r = jim_yaffs_correct_part_ecc(fs->cache + 256u * k, fs->cache + PAGE, k, ecc + 2u * (k - lo));
         if (r < 0) {
             fs->stats.ecc_failed++;
             return -1;
         }
         fs->stats.ecc_fixed += (uint32_t)r;
         fs->cache_parts |= 1u << k;
+    }
+    return 0;
+}
+
+/* Page `addr`'s parts lo..hi (256 bytes each) into the cache, checked by their ECC; its tags too. 0, or -1. One read
+ * for the parts missing in a row; parts up to the data's end come with the spare in one read. */
+JIM_COLD static int cache_load(jim_fs *fs, uint32_t addr, uint32_t lo, uint32_t hi)
+{
+    uint8_t *spare = fs->cache + PAGE;
+    const uint32_t b = addr >> 6, p = addr & 63u;
+    uint16_t ecc[16];
+    if (fs->cache_addr != addr) {
+        fs->cache_addr = 0;
+        const int to_end = hi == PAGE / 256u - 1u;
+        if ((to_end ? rd_parts(fs, b, p, lo, hi - lo + 1u, fs->cache + 256u * lo, ecc, spare, SPARE)
+                    : rd(fs, b, p, PAGE, spare, SPARE)) ||
+            jim_yaffs_tags_of(spare, &fs->cache_tags)) {
+            return -1;
+        }
+        fs->cache_addr = addr;
+        fs->cache_parts = 0;
+        if (to_end) {
+            return cache_check(fs, lo, hi, ecc);
+        }
+    }
+    for (uint32_t k = lo; k <= hi;) {
+        if (fs->cache_parts >> k & 1u) {
+            k++;
+            continue;
+        }
+        uint32_t e = k;
+        while (e < hi && !(fs->cache_parts >> (e + 1u) & 1u)) {
+            e++;
+        }
+        if (rd_parts(fs, b, p, k, e - k + 1u, fs->cache + 256u * k, ecc, 0, 0) || cache_check(fs, k, e, ecc)) {
+            return -1;
+        }
+        k = e + 1u;
     }
     return 0;
 }
@@ -1029,12 +1081,14 @@ JIM_COLD static int gc_step(jim_fs *fs)
     if (fs->gc_phase == G_TAGS) {
         if ((k->state & B_SUMMARY) && fs->gc_page == 0) { /* its summary: one read */
             fs->gc_page = PAGES; /* (if it doesn't hold, the tags page by page below) */
-            if (!rd(fs, b, DATA_PAGES, PAGE, spare, SPARE) && !rd(fs, b, DATA_PAGES, 0, fs->gc_copy, 768u)) {
+            uint16_t ecc[6];
+            if (!rd(fs, b, DATA_PAGES, PAGE, spare, SPARE) &&
+                !rd_parts(fs, b, DATA_PAGES, 0, 3u, fs->gc_copy, ecc, 0, 0)) {
                 jim_yaffs_tags st;
                 int ok = !jim_yaffs_tags_of(spare, &st) && st.sequence == k->sequence &&
                          st.object == JIM_YAFFS_SUMMARY_OBJECT;
                 for (uint32_t part = 0; ok && part < 3u; part++) {
-                    ok = jim_yaffs_correct_part(fs->gc_copy + 256u * part, spare, part) >= 0;
+                    ok = jim_yaffs_correct_part_ecc(fs->gc_copy + 256u * part, spare, part, ecc + 2u * part) >= 0;
                 }
                 if (ok) {
                     for (uint32_t p = 0; p < DATA_PAGES; p++) {
@@ -1124,7 +1178,8 @@ JIM_COLD static int gc_step(jim_fs *fs)
         }
         const uint32_t p = fs->gc_page;
         if (fs->gc_have != p + 1u) {
-            if (rd(fs, b, p, 0, fs->gc_copy, PAGE + SPARE)) {
+            uint16_t ecc[16];
+            if (rd_parts(fs, b, p, 0, PAGE / 256u, fs->gc_copy, ecc, spare, SPARE)) {
                 gc_abandon(fs, 1);
                 return 1;
             }
@@ -1132,7 +1187,7 @@ JIM_COLD static int gc_step(jim_fs *fs)
             int ok = !jim_yaffs_tags_of(spare, &t) && t.object == fs->gc_tags[p].object &&
                      t.chunk == fs->gc_tags[p].chunk;
             for (uint32_t part = 0; ok && part < 8u; part++) {
-                const int c = jim_yaffs_correct_part(fs->gc_copy + 256u * part, spare, part);
+                const int c = jim_yaffs_correct_part_ecc(fs->gc_copy + 256u * part, spare, part, ecc + 2u * part);
                 ok = c >= 0;
                 fs->stats.ecc_fixed += c > 0;
             }
@@ -1499,11 +1554,13 @@ JIM_COLD static int mount_step(jim_fs *fs)
             if (fs->page == SC_START) {
                 fill(fs->gc_valid, 0, PAGES);
                 jim_yaffs_tags st;
+                uint16_t ecc[6];
                 int summary = !rd(fs, b, DATA_PAGES, PAGE, spare, 44u) && !jim_yaffs_tags_of(spare, &st) &&
                               st.sequence == k->sequence && st.object == JIM_YAFFS_SUMMARY_OBJECT &&
-                              st.bytes == JIM_YAFFS_SUMMARY_BYTES && !rd(fs, b, DATA_PAGES, 0, fs->cache, 768u);
+                              st.bytes == JIM_YAFFS_SUMMARY_BYTES &&
+                              !rd_parts(fs, b, DATA_PAGES, 0, 3u, fs->cache, ecc, 0, 0);
                 for (uint32_t part = 0; summary && part < 3u; part++) {
-                    const int c = jim_yaffs_correct_part(fs->cache + 256u * part, spare, part);
+                    const int c = jim_yaffs_correct_part_ecc(fs->cache + 256u * part, spare, part, ecc + 2u * part);
                     summary = c >= 0;
                     fs->stats.ecc_fixed += c > 0;
                 }

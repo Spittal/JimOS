@@ -15,7 +15,12 @@
  * (jim_nand_mark_bad) once its live pages are elsewhere.
  * The commands: program (80h/10h) and erase (60h/D0h), with nand_read.c's reset, read, status. Never SET FEATURES,
  * never OTP, never random data input. The controller as nand_read.c drives it (HRM rev 1.2 ch. 20): commands,
- * addresses and data through the core's write buffer (NFC_DATA_WR), no DMA, NFC_CTL as TE-BOOT left it.
+ * addresses and data through the core's write buffer (NFC_DATA_WR), NFC_CTL's timing as TE-BOOT left it.
+ *
+ * Also here, because it writes the page-control register nand_read.c may not: page reads by the controller's page
+ * mode (E136, jim_nand_read_parts): nand_read.c's read commands, then the data 256 bytes at a time by DMA, each with
+ * the Hamming ECC the controller computed as it went. It sends no command itself, and writes only NFC_RST (the ECC
+ * reset), NFC_PGCTL's page-read start bit and DMA channel 2.
  */
 #include "nand_write.h"
 
@@ -23,13 +28,21 @@
 #include "nand_read.h"
 
 #define MMR16(address) (*(volatile uint16_t *)(address))
+#define MMR32(address) (*(volatile uint32_t *)(address))
+#define NFC_CTL 0xFFC03700u
 #define NFC_STAT 0xFFC03704u
 #define NFC_IRQSTAT 0xFFC03708u
+#define NFC_ECC0 0xFFC03710u
+#define NFC_ECC1 0xFFC03714u
+#define NFC_COUNT 0xFFC03720u
+#define NFC_RST 0xFFC03724u
+#define NFC_PGCTL 0xFFC03728u
 #define NFC_ADDR 0xFFC03740u
 #define NFC_CMD 0xFFC03744u
 #define NFC_DATA_WR 0xFFC03748u
 
 #define WB_FULL (1u << 1)
+#define PG_RD_STAT (1u << 3) /* NFC_STAT: a page read started and not done (p. 20-17) */
 #define WB_EMPTY (1u << 4)
 #define NBUSYIRQ (1u << 0)
 #define STATUS_FAIL (1u << 0) /* READ STATUS: the last program or erase failed */
@@ -43,6 +56,32 @@
 #else
 #define IN_SDRAM
 #endif
+
+#define PG_SIZE (1u << 9)     /* NFC_CTL: 0 256-byte pages, 1 512 (p. 20-17); the ECC is per 256 bytes either way */
+#define ECC_RST (1u << 0)     /* NFC_RST: the ECC registers and the count reset; cleared by the NFC when done */
+#define PG_RD_START (1u << 0) /* NFC_PGCTL (write only) */
+
+/* DMA channel 2 (HRM rev 1.2 Table A-14: 0xFFC00C80; its registers Table A-15, ch. 6). */
+#define DMA2(reg) (0xFFC00C80u + (reg))
+#define DMA_START_ADDR 0x04u
+#define DMA_CONFIG 0x08u
+#define DMA_X_COUNT 0x10u
+#define DMA_X_MODIFY 0x14u
+#define DMA_IRQ_STATUS 0x28u
+#define DMA_PERIPHERAL_MAP 0x2Cu
+#define DMAEN 0x0001u
+#define DMA_WNR 0x0002u       /* the channel writes memory */
+#define DMA_WDSIZE_16 0x0004u /* the NFC's DAB FIFO is 16 bits wide (p. 20-3) */
+#define DMA_DI_EN 0x0080u     /* DMA_DONE set at the end (Figure 6-7); polled, as bulk.c does */
+#define SIC_IMASK0 0xFFC0010Cu
+#define SIC_DMA2 (1u << 30)   /* DMA2's interrupt, IVG11 by default (Table 5-3): must stay masked */
+#define DMA_DONE 0x0001u
+#define DMA_ERR 0x0002u
+#define PMAP_NFC 0x2u /* DMAx_PERIPHERAL_MAP's PMAP (bits 15-12): 2, the MAC's transmit or the NFC (Table 6-7) */
+#define CTYPE 0x0040u /* 1: a memory DMA channel (Figure 6-5) */
+#define PART 256u
+#define PART_US 2000u /* 256 bytes take some 10-40 us; generous */
+#define PENDING_US 2u /* PG_RD_STAT given 160 SCLKs (80 MHz, clocks.c) to clear after the DMA is done (op1emu never clears it) */
 
 static const uint8_t allowed[] = { 0x80, 0x10, 0x60, 0xD0 }; /* program, its confirm, erase, its confirm */
 
@@ -289,4 +328,158 @@ int jim_nand_mark_bad(uint32_t block)
     spare[0] = 0x00; /* the bad-block mark, at the first spare byte */
     const int r0 = send_page(block, 0, ff, spare), r1 = send_page(block, 1, ff, spare);
     return r0 && r1 ? -1 : 0;
+}
+
+/* ---- page reads by the controller's page mode (E136) ----
+ *
+ * HRM rev 1.2 ch. 20, "Page Read" (p. 20-8) and its procedure (p. 20-14): the read command and address and R/B's
+ * rising edge (nand_read.c's jim_nand_read_begin), then per 256 bytes (NFC_CTL's page size as TE-BOOT leaves it,
+ * 0x0021 on the unit, E112: 256): the ECC registers reset (NFC_RST), the DMA channel set up to receive 256 bytes, the
+ * page read started (NFC_PGCTL), the DMA done, the ECC read (NFC_ECC0/1: P1..P1024 and P1'..P1024', Figure 20-7: the
+ * words TE's code stores in the spare, E119). The chip's column moves on with each byte, so the next 256 follow, then
+ * the spare by the core (p. 20-14 step 7).
+ *
+ * The channel: DMA2. The NFC shares a DMA channel with the peripheral on its pins (ch. 6 p. 6-111: "whichever
+ * peripheral is configured in PORTx_MUX to utilize the shared pins ... will get the shared DMA channel"): DMA0's PPI
+ * or NFC (port F) or DMA2's Ethernet MAC transmit or NFC (port H; Table 6-7). On the OP-1 port F is the panel's PPI
+ * (E23) and the NAND is on port H (PORTH_MUX bits 1-0 00: NFC D0-7, Table 9-4; E28), so the NFC is peripheral 2, on
+ * DMA2 by default. Checked before the first use: DMA2's PERIPHERAL_MAP reads PMAP 2 and a peripheral channel, it is
+ * not enabled, and no other channel (1, 3-11) maps peripheral 2. DMA0 (the panel's video), DMA3 and DMA4 (the audio)
+ * are never written. (The stock application reads its NAND by DMA too, 512 bytes at a time, with its own channel
+ * map: its code writes DMA3's PERIPHERAL_MAP 0x2000, the audio on 1 and 2.)
+ *
+ * The data cache is off (DMEM_CONTROL 0x00001001, op1.ld), so memory holds what the DMA wrote. The scratchpad
+ * (0xFFB00000, the stack) is out of the DMA's reach (ch. 6), so a buffer must be in SDRAM or L1 data banks A or B.
+ */
+
+static int dma_state; /* 0 not yet checked, 1 usable, < 0 off (jim_nand_dma_state) */
+static uint16_t dma_pmap;
+
+static int dma_reachable(const uint8_t *p, uint32_t n)
+{
+    const uint32_t a = (uint32_t)(uintptr_t)p, end = a + n;
+    if ((a & 1u) || end < a) {
+        return 0;
+    }
+    return end <= 0x04000000u ||                       /* SDRAM, 64 MB */
+           (a >= 0xFF800000u && end <= 0xFF808000u) || /* L1 data bank A */
+           (a >= 0xFF900000u && end <= 0xFF908000u);   /* L1 data bank B */
+}
+
+static int dma_check(void)
+{
+    if (dma_state) {
+        return dma_state;
+    }
+    dma_pmap = MMR16(DMA2(DMA_PERIPHERAL_MAP));
+    if ((dma_pmap >> 12) != PMAP_NFC || (dma_pmap & CTYPE) || (MMR16(DMA2(DMA_CONFIG)) & DMAEN)) {
+        return dma_state = -1;
+    }
+    for (uint32_t ch = 1; ch < 12u; ch++) { /* reads only; DMA0 not even read */
+        if (ch != 2u && (MMR16(0xFFC00C00u + 0x40u * ch + DMA_PERIPHERAL_MAP) >> 12) == PMAP_NFC) {
+            return dma_state = -1;
+        }
+    }
+    if (MMR32(SIC_IMASK0) & SIC_DMA2) {
+        return dma_state = -1; /* its DMA_DONE would interrupt (IVG11 by default: the audio's level) */
+    }
+    const uint16_t ctl = MMR16(NFC_CTL);
+    if (ctl & PG_SIZE) {
+        MMR16(NFC_CTL) = (uint16_t)(ctl & ~PG_SIZE); /* 256-byte pages; the timing fields as found */
+    }
+    return dma_state = 1;
+}
+
+int jim_nand_dma_state(uint16_t *pmap)
+{
+    const int s = dma_check();
+    if (pmap) {
+        *pmap = dma_pmap;
+    }
+    return s;
+}
+
+static void dma_stop(void)
+{
+    MMR16(DMA2(DMA_CONFIG)) = 0;
+    MMR16(DMA2(DMA_IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+}
+
+/* One 256-byte page read by DMA into `out`, its ECC into ecc[0..1]: 0, or -1. */
+static int dma_part(uint8_t *out, uint16_t *ecc)
+{
+    dma_stop();
+    MMR16(NFC_RST) = ECC_RST; /* p. 20-22: before each page, or the ECC is wrong */
+    uint32_t start = jim_op1_cycles();
+    while (MMR16(NFC_RST) & ECC_RST) {
+        if (expired(start, PART_US)) {
+            return -1;
+        }
+    }
+    MMR32(DMA2(DMA_START_ADDR)) = (uint32_t)(uintptr_t)out;
+    MMR16(DMA2(DMA_X_COUNT)) = (uint16_t)(PART / 2u);
+    MMR16(DMA2(DMA_X_MODIFY)) = 2;
+    MMR16(DMA2(DMA_CONFIG)) = DMA_WNR | DMA_WDSIZE_16 | DMA_DI_EN | DMAEN; /* p. 20-14 step 1 */
+    MMR16(NFC_PGCTL) = PG_RD_START;                                       /* step 6 */
+    start = jim_op1_cycles();
+    for (;;) {
+        const uint16_t s = MMR16(DMA2(DMA_IRQ_STATUS));
+        if (s & DMA_ERR) {
+            return -1;
+        }
+        if (s & DMA_DONE) { /* the last word in memory (ch. 6, DMAx_IRQ_STATUS) */
+            break;
+        }
+        if (expired(start, PART_US)) {
+            return -1;
+        }
+    }
+    /* The page read over before the next starts (p. 20-3: a start while one is pending is ignored, p. 20-23) and the
+     * ECC registers read (p. 20-16). op1emu moves the data as the channel is enabled, before the start bit, and then
+     * leaves PG_RD_STAT set: after a while its count, which shows the 256 bytes went, will do. */
+    const uint32_t done = jim_op1_cycles();
+    while (MMR16(NFC_STAT) & PG_RD_STAT) {
+        if (expired(done, PENDING_US) && (MMR16(NFC_COUNT) & 0x3FFu) >= PART) {
+            break;
+        }
+        if (expired(done, PART_US)) {
+            return -1;
+        }
+    }
+    ecc[0] = MMR16(NFC_ECC0);
+    ecc[1] = MMR16(NFC_ECC1);
+    dma_stop();
+    return 0;
+}
+
+/* After a failure: a page read the controller still holds would block the core's path (p. 20-4: the write buffer
+ * waits for the page access), so it is drained into a scratch buffer, once. The page mode then stays off. */
+static void dma_fail(void)
+{
+    static uint8_t drain[PART] IN_SDRAM;
+    uint16_t ecc[2];
+    if (MMR16(NFC_STAT) & PG_RD_STAT) {
+        (void)dma_part(drain, ecc);
+    }
+    dma_stop();
+    dma_state = (MMR16(NFC_STAT) & PG_RD_STAT) ? -3 : -2;
+}
+
+int jim_nand_read_parts(uint32_t block, uint32_t page, uint32_t first, uint32_t count, uint8_t *out, uint16_t *ecc,
+                        uint8_t *spare, uint32_t spare_n)
+{
+    if (!count || first + count > JIM_NAND_PAGE / PART || (spare_n && first + count != JIM_NAND_PAGE / PART) ||
+        spare_n > JIM_NAND_SPARE || !dma_reachable(out, PART * count) || dma_check() != 1) {
+        return -1; /* the core's path instead */
+    }
+    if (jim_nand_read_begin(block, page, PART * first)) {
+        return -1;
+    }
+    for (uint32_t k = 0; k < count; k++) {
+        if (dma_part(out + PART * k, ecc + 2u * k)) {
+            dma_fail();
+            return -1;
+        }
+    }
+    return spare_n ? jim_nand_read_more(spare, spare_n) : 0;
 }

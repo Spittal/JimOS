@@ -6761,3 +6761,57 @@ Simulator only (the unit not run yet). The owner's list:
 - **bench_tape was wrong since E133** (above): a latch ignored its shift + T. Now (simulator cycles, 8 takes): playing
   1009 a frame, recording 1341, process_tracks 1207; before E133 1006, 1317, 1172. The 2% while recording is the
   peaks; process_tracks' 3% the bounce-aware meter. Mixer unchanged: 85 / 135 / 171.
+
+## E136: NAND page reads by the controller's page mode (DMA2) and its ECC (2026-12-04, storage lane)
+
+Proved in op1emu; **not yet on a unit** (the lead's run below). The core's reads (nand_read.c: a register handshake a
+byte, 1.4-1.8 us each on the unit, E120, E134) made the mount 2.9-5.2 s and loaded samples at ~0.6 MB/s.
+
+**The manual** (ADSP-BF52x HRM rev 1.2): ch. 20, "Page Read" (p. 20-8) and its procedure (p. 20-14); NFC_CTL's page
+size, NFC_RST, NFC_PGCTL, NFC_ECC0-3, NFC_COUNT (p. 20-17 to 20-23); the DMA map, Table 6-7 and the note on p. 6-111
+(the NFC shares DMA0 with the PPI on port F, DMA2 with the MAC's transmit on port H; the pins decide); Table 9-4
+(port H, PORTH_MUX 00: NFC); DMAx_IRQ_STATUS (Figure 6-7); Table 5-3 (DMA2's interrupt, SIC bit 30).
+
+**The channel: DMA2.** The OP-1's panel is on port F's PPI (DMA0) and the NAND on port H (TE-BOOT's PORTH_MUX 0x00CC,
+the stock application's 0x000C: bits 1-0 00, NFC D0-7; E23, E28), so the NFC is peripheral 2 on DMA2, its default
+map. The driver checks before the first use (reads only): DMA2_PERIPHERAL_MAP PMAP 2, a peripheral channel, not
+enabled; no other channel 1, 3-11 mapping peripheral 2; SIC_IMASK0 bit 30 clear. Otherwise the page mode stays off
+(the core's path). DMA0, DMA3 and DMA4 are never written. The stock application reads its NAND by DMA as well, 512
+bytes at a time (static reading: its code writes NFC_PGCTL and reads NFC_ECC0-3, and remaps the channels: DMA3's map
+0x2000, the NFC; the audio on DMA1 and 2).
+
+**The driver** (`platform/op1/src/nand_write.c`, `jim_nand_read_parts`, ~150 lines; in the write driver because
+NFC_PGCTL is refused in the read-only file, SAFETY.md S3; no rule changed): nand_read.c's read commands (00h, address,
+30h, R/B, `jim_nand_read_begin`), then per 256 bytes, NFC_CTL's page size as TE-BOOT leaves it (0x0021 on the unit,
+E112; NFC_CTL is written only if it said 512, and then only that bit): NFC_RST's ECC reset, DMA2 set for 128 16-bit
+words into memory, NFC_PGCTL's read start, DMA_DONE polled, PG_RD_STAT clear, NFC_ECC0/1 read; then the spare by
+the core when the parts reach the page's end, in the same read. The data cache is off (DMEM_CONTROL 0x1001), so no
+flush; a buffer outside SDRAM and L1 data banks A/B (the scratchpad: the stack) is refused before any command. A
+failed or timed-out read drains a page read the controller still holds, turns the page mode off for the session, and
+the caller reads by the core (logged once: `store: nand: a read by the core, page mode state N, dma2 map M`).
+- `yaffs_fs.c`: a flash callback `read_parts` (optional: the host tool and the simulator compute the ECC as before):
+  summaries (768 bytes), headers, file chunks and garbage collection's copies read in whole 256-byte parts in one
+  command, checked with the NFC's ECC against the spare's words (`jim_yaffs_correct_part_ecc`); a chunk read to its
+  end brings its spare in the same read (one command instead of nine). A byte read by the page mode counts an eighth
+  in a mount step's budget (`DMA_COST_SHIFT`, to be tuned by the unit's numbers).
+- `test_yaffs`: the mount and reads with and without `read_parts`, the same; a bit flipped in a chunk and in a
+  summary corrected either way; two bits in a part refused, the other parts of the chunk still read.
+
+**In op1emu** (it models the NFC's DMA page read and ECC, `src/cpu/nand.cpp`; it moves the data when the channel is
+enabled and leaves PG_RD_STAT set, so the driver also accepts NFC_COUNT 256 after 2 us):
+- `scripts/emu-nand-dma.sh` (new): TE-BOOT installs `jimos-os-nanddma`, which reads 256 pages of the storage area
+  both ways (the blocks in use): **0 pages differing in data or spare, 0 whose ECC differs from the software Hamming
+  (2,048 parts), the NFC's ECC equal to the words TE's installer stored on all 1,424 parts with ECC** (624 blank:
+  mkyaffs2's pages), 0 failed, the page mode still on, a stack buffer refused. The mount read by the page mode, none
+  by the core. Emulator times (instruction counts, no bus timing: indicative only): a whole page 91 us by the core,
+  23 by the page mode; a summary 35 and 7.
+- The emulator gate on jimos-os, `scripts/emu-nand-write.sh`, `scripts/emu-yaffs-write.sh`,
+  `scripts/emu-store-yaffs.sh` (SOUND20 the base package): all pass (the 300 KB sample pushed and pulled back the
+  same, the mount by the page mode).
+
+**For the unit** (the lead; from RAM, read only): `./jimos run build/bfin-sim/platform/op1/jimos-os-nanddma.ldr`,
+then `./jimos log --target device --for 60 | grep -E "nanddma|store"`. Expected: `page mode state 1, dma2 map 8192`;
+`pages failed 0`; `pages differing: data 0, spare 0`; `pages whose ecc differs 0`; `stored ecc ... differing` small
+(a weak bit the ECC corrects, E120: 2-5 a mount) against thousands the same; the whole page's time both ways and
+kB/s (by the manual's timing, NFC_CTL 0x0021 at 80 MHz SCLK: about 0.2-0.3 ms a page against ~3 ms, ~7 MB/s). Then
+jimos-os: `store: mounted at ms` against E134's 2.9-5.2 s, and `nand page mode: reads N, by the core 0`.

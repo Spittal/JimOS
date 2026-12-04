@@ -79,6 +79,14 @@ JIM_COLD int jim_yaffs_correct(uint8_t *data, uint16_t ecc0, uint16_t ecc1)
     }
     uint16_t c0, c1;
     jim_yaffs_hamming(data, &c0, &c1);
+    return jim_yaffs_correct_ecc(data, ecc0, ecc1, c0, c1);
+}
+
+JIM_COLD int jim_yaffs_correct_ecc(uint8_t *data, uint16_t ecc0, uint16_t ecc1, uint16_t c0, uint16_t c1)
+{
+    if (ecc0 == 0xFFFFu && ecc1 == 0xFFFFu) {
+        return 0;
+    }
     const unsigned d0 = (c0 ^ ecc0) & 0x7FFu, d1 = (c1 ^ ecc1) & 0x7FFu;
     if (!d0 && !d1) {
         return 0;
@@ -98,6 +106,13 @@ JIM_COLD int jim_yaffs_correct_part(uint8_t *data, const uint8_t *spare, uint32_
 {
     const uint8_t *e = spare + 32u + 4u * part;
     return jim_yaffs_correct(data, (uint16_t)(e[0] | e[1] << 8), (uint16_t)(e[2] | e[3] << 8));
+}
+
+JIM_COLD int jim_yaffs_correct_part_ecc(uint8_t *data, const uint8_t *spare, uint32_t part, const uint16_t ecc[2])
+{
+    const uint8_t *e = spare + 32u + 4u * part;
+    return jim_yaffs_correct_ecc(data, (uint16_t)(e[0] | e[1] << 8), (uint16_t)(e[2] | e[3] << 8),
+                                 (uint16_t)(ecc[0] & 0x7FFu), (uint16_t)(ecc[1] & 0x7FFu));
 }
 
 /* ---- the tags' ECC (E121) ---- */

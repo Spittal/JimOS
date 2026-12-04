@@ -213,7 +213,7 @@ int main(int argc, char **argv)
     }
     cut = writing && getenv("JIMOS_YAFFS_CUT") ? atol(getenv("JIMOS_YAFFS_CUT")) : -1;
     static uint8_t index[1536u << 10], queue[3u << 20];
-    const jim_fs_flash flash = { image_read, image_erase, image_program, image_mark_bad, 0 };
+    const jim_fs_flash flash = { image_read, image_erase, image_program, image_mark_bad, 0, 0 }; /* the ECC computed here */
     if (jim_fs_begin(&fs, flash, index, sizeof index, queue, sizeof queue)) {
         return 1;
     }
