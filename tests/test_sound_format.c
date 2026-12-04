@@ -103,10 +103,18 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text)
 static jim_sound a, b;
 static uint8_t file[JIM_SOUND_MAX], copy[JIM_SOUND_MAX];
 
+static int same_module(const jim_sound_module *p, const jim_sound_module *q);
+
 static int same_sound(const jim_sound *x, const jim_sound *y)
 {
-    if (x->channel != y->channel || x->count != y->count) {
+    if (x->channel != y->channel || x->count != y->count || x->mod_count != y->mod_count) {
         return 0;
+    }
+    for (unsigned m = 0; m < x->mod_count; m++) {
+        if (!same_module(&x->mods[m], &y->mods[m]) || x->mods[m].target_place != y->mods[m].target_place ||
+            x->mods[m].target_param != y->mods[m].target_param) {
+            return 0;
+        }
     }
     for (unsigned i = 0; i <= JIM_NAME_MAX; i++) {
         if (x->name[i] != y->name[i]) {
@@ -117,8 +125,18 @@ static int same_sound(const jim_sound *x, const jim_sound *y)
         }
     }
     for (unsigned m = 0; m < x->count; m++) {
-        const jim_sound_module *p = &x->modules[m], *q = &y->modules[m];
-        if (p->place != q->place || p->state_version != q->state_version || p->state_bytes != q->state_bytes) {
+        if (!same_module(&x->modules[m], &y->modules[m])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int same_module(const jim_sound_module *p, const jim_sound_module *q)
+{
+    {
+        if (p->place != q->place || p->state_version != q->state_version || p->state_bytes != q->state_bytes ||
+            p->off != q->off) {
             return 0;
         }
         for (unsigned i = 0; i < JIM_SOUND_ID_MAX && (p->id[i] || q->id[i]); i++) {
@@ -177,6 +195,7 @@ static void example(jim_sound *s)
     }
     m->sample[0] = 0;
     m->state_bytes = 0;
+    s->mod_count = 0;
 }
 
 static int32_t encoded(void)
@@ -198,7 +217,8 @@ static void test_crc32(void)
 static void test_exact_bytes(void)
 {
     const int32_t n = encoded();
-    /* header 16; NAME 8 + 8; CHAN 8 + 4; MODL 8 + 64 (1+1+13+2+1+16+1+9+4+5 = 53, padded); MODL 8 + 44 (1+1+15+2+1+16+1+4 = 41) */
+    /* header 16; NAME 8 + 8; CHAN 8 + 4; MODL 8 + 56 (1+1+13+2+1+16+1+9+4+5+1 = 54, padded); MODL 8 + 44
+     * (1+1+15+2+1+16+1+4+1 = 42); the last byte of each, off (2026-12-04), fits where padding was */
     CHECK_EQ_I(n, 16 + 16 + 12 + 64 + 52);
     CHECK(file[0] == 'J' && file[1] == 'S' && file[2] == 'N' && file[3] == 'D');
     CHECK_EQ_I(file[4] | file[5] << 8, JIM_SOUND_FORMAT);
@@ -208,14 +228,71 @@ static void test_exact_bytes(void)
     CHECK(file[24] == 'b' && file[29] == '2' && file[30] == 0 && file[31] == 0); /* padded with zeros */
     CHECK(file[32] == 'C' && file[40] == JIM_SOUND_SYNTH);
     CHECK(file[44] == 'M' && file[45] == 'O' && file[46] == 'D' && file[47] == 'L');
-    CHECK_EQ_I(file[48], 53);
+    CHECK_EQ_I(file[48], 54);
     CHECK_EQ_I(file[52], 0);  /* place */
     CHECK_EQ_I(file[53], 13); /* id length */
     CHECK_EQ_I(file[67] | file[68] << 8, 3); /* state version */
     CHECK_EQ_I(file[69], 8);                 /* values */
     CHECK_EQ_I(file[70] | file[71] << 8, 1000);
     CHECK_EQ_I(file[78] | file[79] << 8, 0xFFFF); /* no value */
-    CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0x638865AFu); /* the whole file: changes only with the format */
+    CHECK_EQ_I(file[52 + 53], 0);            /* on */
+    CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0x5A139E39u); /* the whole file: changes only with the format */
+}
+
+/* Files from before modulators and the off byte (2026-12-04) still read: the same bytes with MODL ending at the
+ * state (53 and 41), the CRC 0x638865AF: every module on, no modulators. */
+static void test_older_file(void)
+{
+    const int32_t n = encoded();
+    file[48] = 53;
+    file[44 + 8 + 56 + 4] = 41;
+    const uint32_t crc = jim_sound_crc32(file + 16, (uint32_t)n - 16u);
+    file[12] = (uint8_t)crc, file[13] = (uint8_t)(crc >> 8), file[14] = (uint8_t)(crc >> 16), file[15] = (uint8_t)(crc >> 24);
+    CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0x638865AFu); /* byte for byte the old format's file */
+    b.modules[0].off = b.modules[1].off = 1;
+    b.mod_count = 3;
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
+    CHECK_EQ_I(b.modules[0].off, 0);
+    CHECK_EQ_I(b.modules[1].off, 0);
+    CHECK_EQ_I(b.mod_count, 0);
+    CHECK(same_sound(&a, &b));
+}
+
+/* Modulators (2026-12-04): MODU chunks in the list's order, each with its off and its target in the sound; an effect
+ * turned off keeps its off. Read back as written. */
+static void test_modulators(void)
+{
+    example(&a);
+    a.modules[1].off = 1;
+    a.mod_count = 2;
+    for (unsigned i = 0; i < 2; i++) {
+        jim_sound_module *m = &a.mods[i];
+        m->place = (uint8_t)i;
+        put_id(m->id, i ? "org.jimos.env" : "org.jimos.lfo");
+        m->state_version = (uint16_t)(i + 1);
+        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+            m->values[p] = (int16_t)(100 * p + i);
+        }
+        m->sample[0] = 0;
+        m->state_bytes = 2;
+        m->state[0] = 0x55, m->state[1] = (uint8_t)i;
+        m->off = (uint8_t)i;
+        m->target_place = (int8_t)(i ? -1 : 1);
+        m->target_param = (int8_t)(i ? -1 : 3);
+    }
+    const int32_t n = jim_sound_encode(&a, file, sizeof file);
+    CHECK(n > 0);
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
+    CHECK_EQ_I(b.mod_count, 2);
+    CHECK_EQ_I(b.modules[1].off, 1);
+    CHECK_EQ_I(b.mods[0].target_place, 1);
+    CHECK_EQ_I(b.mods[0].target_param, 3);
+    CHECK_EQ_I(b.mods[1].off, 1);
+    CHECK_EQ_I(b.mods[1].target_place, -1);
+    CHECK(same_sound(&a, &b));
+    a.mods[0].place = JIM_MODS_MAX; /* out of range: refused */
+    CHECK_EQ_I(jim_sound_encode(&a, file, sizeof file), -1);
+    a.mod_count = 0;
 }
 
 static void test_round_trip(void)
@@ -342,6 +419,8 @@ int main(void)
 {
     RUN(test_crc32);
     RUN(test_exact_bytes);
+    RUN(test_older_file);
+    RUN(test_modulators);
     RUN(test_round_trip);
     RUN(test_voice_bank);
     RUN(test_factory_presets);

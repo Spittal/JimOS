@@ -12,6 +12,9 @@
  *           u16 the module's state version, u8 value count (8), the values as q15 (i16; -1: the host keeps none),
  *           u8 sample name length, the sample's name in the library (0: none; the owner: samples live apart from
  *           sounds, a sound only names one), u32 state length, the state (what the module's save() wrote)
+ *           then (2026-12-04; older files end the chunk here: on) u8 1 if the player turned it off (white's click)
+ *     MODU  a modulator (2026-12-04), in the list's order: as MODL (`place` its row, 0..7), then u8 off, i8 its
+ *           target's place in this sound (0 the source, 1..8 an effect; -1 none), i8 the target's parameter (-1 none)
  *     VOIC  the voice bank (T2, ADR 0009; optional): u8 count (8), the settings as q15 (i16)
  *
  * Unknown chunks are skipped, so an older JimOS reads a newer file's known parts; a newer format number is refused.
@@ -60,6 +63,8 @@ typedef struct jim_sound_module {
     int16_t values[JIM_PARAM_COUNT]; /* q15, or JIM_SOUND_NO_VALUE */
     char sample[JIM_SAMPLE_NAME_MAX]; /* "": none */
     uint32_t state_bytes;
+    uint8_t off;                      /* the player turned it off (an effect's or a modulator's white click) */
+    int8_t target_place, target_param; /* a modulator's target in this sound; -1: none */
     uint8_t state[JIM_STATE_MAX];
 } jim_sound_module;
 
@@ -70,6 +75,8 @@ typedef struct jim_sound {
     uint8_t has_voice;                /* the voice bank is kept with the sound (a source playing the shared voice) */
     int16_t voice[JIM_PARAM_COUNT];   /* its settings, q15 (jim/dsp/voice.h's order) */
     jim_sound_module modules[JIM_SOUND_MODULES];
+    uint8_t mod_count;                     /* modulators (2026-12-04), in their list's order */
+    jim_sound_module mods[JIM_MODS_MAX];
 } jim_sound;
 
 /* The file for `sound`: its length, or -1 if it doesn't fit in `max` or a field is out of range. */
@@ -82,13 +89,14 @@ uint32_t jim_sound_crc32(const uint8_t *p, uint32_t bytes);
 /* A sound from a module's factory preset (`preset` null: "init", the module's initial values and no state). */
 void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim_module *module, const jim_module_preset *preset);
 
-/* What a channel holds now (main loop): its source and effects, their values and what each one's save() writes, and
+/* What a channel holds now (main loop): its source and effects, its modulators and their targets, their values and what each one's save() writes, and
  * the sample each holds (bulk_used() > 0) by name: written to the library first if it changed since it was loaded
  * (jim_os_slot_sample_changed). 0, or -1 if the channel has no source. */
 int jim_sound_capture(jim_unit channel, jim_sound *sound);
 /* Makes the channel hold `sound`: the source (from the channel's instruments); then, if the sound has effects, they
  * replace the channel's, in order (from the effects catalogue), each loaded and given its values. A sound with none
- * (every factory preset) leaves the channel's effects alone (docs/plans/m5-presets.md), unless `exact` (sounds 1-8:
+ * and no modulators
+ * (every factory preset) leaves the channel's effects and modulators alone (docs/plans/m5-presets.md), unless `exact` (sounds 1-8:
  * each keeps its own effects, none included). An effect not installed is left out, with a log line.
  * 0, or -1 if the source isn't installed or was refused (the channel is unchanged). */
 int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact);

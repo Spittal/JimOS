@@ -458,6 +458,36 @@ static int movable(const jim_module *m, int p)
     return m && p >= 0 && p < (int)JIM_PARAM_COUNT && m->params[p].name && !(m->endless & (1u << p));
 }
 
+/* A modulator's target as the audio's routes have it now (they follow the chain's changes, and a sound loads them);
+ * none: the place picked stays, its parameter none. */
+static void sync_target(jim_unit u, unsigned k)
+{
+    jim_unit target;
+    unsigned place;
+    int param;
+    if (jim_os_route_of(u, k, &target, &place, &param) == 0) {
+        os.target[u][k].unit = (uint8_t)target;
+        os.target[u][k].place = (uint8_t)place;
+        os.target[u][k].param = (int8_t)param;
+    } else {
+        os.target[u][k].param = -1;
+    }
+}
+
+void jim_os_mod_order(jim_unit unit, uint8_t order[JIM_MODS_MAX], int set)
+{
+    if ((unsigned)unit >= JIM_UNITS) {
+        return;
+    }
+    for (unsigned o = 0; o < JIM_MODS_MAX; o++) {
+        if (set) {
+            os.mod_order[unit][o] = (uint8_t)(order[o] & 7u);
+        } else {
+            order[o] = os.mod_order[unit][o];
+        }
+    }
+}
+
 /* White picks the target's place, orange its parameter (the host's half of a modulator's page); the route follows. */
 static void mod_target_turn(const jim_input *event)
 {
@@ -466,6 +496,7 @@ static void mod_target_turn(const jim_input *event)
         return;
     }
     const unsigned k = stack_place(STACK_MODS, u, stack_shown(STACK_MODS, u)) - JIM_MOD_PLACE;
+    sync_target(u, k);
     uint8_t list[24][2];
     const unsigned n = mod_targets(u, list, 24);
     if (!n) {
@@ -687,6 +718,7 @@ static jim_ui_row stack_row(int s, jim_unit unit, unsigned i)
         value = "off"; /* the player's (white's click) */
     } else if (s == STACK_MODS) {
         const unsigned k = place - JIM_MOD_PLACE;
+        sync_target(unit, k);
         const jim_module *t = jim_os_slot_module((jim_unit)os.target[unit][k].unit, os.target[unit][k].place);
         value = t && movable(t, os.target[unit][k].param) ? t->params[os.target[unit][k].param].name : "no target";
     }
@@ -995,6 +1027,7 @@ static void draw_scene(const jim_canvas *c)
                 if (stack == STACK_MODS && !layer(&k) && e >= 2) { /* the target: its place, its parameter's value */
                     const jim_unit u = mode_channel(os.mode);
                     const unsigned mk = mode_place(os.mode) - JIM_MOD_PLACE;
+                    sync_target(u, mk);
                     const jim_module *t = jim_os_slot_module((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
                     const uint8_t *tv = jim_audio_values((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
                     const int ok = t && movable(t, os.target[u][mk].param);

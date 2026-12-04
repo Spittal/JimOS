@@ -152,6 +152,13 @@ int jim_os_take_sample(uint32_t index);
  * modulator's offset is added and sent when it changed. Targets follow their places when a chain changes; a removed
  * target is dropped. 0, or -1. */
 int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned place, int param);
+/* A modulator's target as the main loop knows it (following the chain's changes): 0, or -1 if it has none. */
+int jim_os_route_of(jim_unit unit, unsigned mod, jim_unit *target, unsigned *place, int *param);
+/* The modulators' order in their list (T4): `order` gets (or, `set`, gives) each list row's modulator 0..7. */
+void jim_os_mod_order(jim_unit unit, uint8_t order[JIM_MODS_MAX], int set);
+/* A module put at a place already loaded (a modulator from a sound), as jim_os_set_source does a source. 0, or -1. */
+int jim_os_put_loaded(jim_unit unit, unsigned place, const jim_module *module, const int16_t *values, const void *data,
+                      uint32_t bytes, uint16_t version);
 /* The synth's or the drum's voice bank (T2; ADR 0009): its eight settings as q15, read, or set (and sent to a source
  * playing the shared voice). Sounds keep it (core/os/src/sound.c). */
 void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_PARAM_COUNT]);

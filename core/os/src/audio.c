@@ -88,6 +88,11 @@ typedef struct {
     q15 base, last;
 } route_t;
 static route_t routes[4][JIM_MODS_MAX];
+/* The main loop's copy of the targets, following places as the audio path's do (follow_places): what a sound saves
+ * (jim_os_route_of). `to` as above. */
+static struct {
+    uint8_t unit, place, to;
+} view_routes[4][JIM_MODS_MAX] MAIN_LOOP_DATA;
 static uint8_t modulators_in; /* how many modulators the graph holds: none, no pass */
 static uint32_t in_frames;
 static volatile int monitor; /* the mic key: the input channel is heard (and so recorded) */
@@ -408,6 +413,11 @@ JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_
             records[u][p].sample[0] = 0;
         }
     }
+    for (unsigned r = 0; r < 4u; r++) {
+        for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+            view_routes[r][k].to = 0;
+        }
+    }
     for (unsigned i = 0; i < PENDING; i++) { /* frees waiting for the old arenas would land in the new ones */
         pending[i].state = pending[i].bulk = 0;
     }
@@ -621,6 +631,28 @@ JIM_COLD static void record(unsigned unit, unsigned place, uint32_t bulk_bytes, 
     records[unit][place].sample_sum = loaded ? sum_of(view[unit][place].bulk, used_now(unit, place)) : 0u;
 }
 
+/* The main loop's targets follow a chain's change as the audio path's do (follow_places, below). */
+JIM_COLD static void view_follow(unsigned unit, unsigned place, unsigned other, int how)
+{
+    for (unsigned r = 0; r < 4u; r++) {
+        for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+            uint8_t *at = &view_routes[r][k].place;
+            if (!view_routes[r][k].to || view_routes[r][k].unit != unit || *at == 0 || *at > JIM_CHAIN_MAX) {
+                continue;
+            }
+            if (how > 0 && *at >= place) {
+                (*at)++;
+            } else if (how < 0 && *at == place) {
+                view_routes[r][k].to = 0;
+            } else if (how < 0 && *at > place) {
+                (*at)--;
+            } else if (how == 0 && (*at == place || *at == other)) {
+                *at = *at == place ? (uint8_t)other : (uint8_t)place;
+            }
+        }
+    }
+}
+
 JIM_COLD int jim_os_insert(jim_unit unit, unsigned place, const jim_module *e)
 {
     return jim_os_insert_loaded(unit, place, e, 0, 0, 0, 0, 0);
@@ -679,6 +711,7 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
     starting_values(unit, place, e);
     record(unit, place, bulk ? e->bulk_size : 0u, sample, loaded);
     push(CMD_INSERT, unit, place, 0, e, state);
+    view_follow(unit, place, 0, +1);
     send_values(unit, place, values); /* it starts where its screen does */
     char line[64];
     jim_str_copy(line, sizeof line, "added ");
@@ -702,6 +735,7 @@ JIM_COLD int jim_os_remove(jim_unit unit, unsigned place)
         return -1; /* too many removals still in flight: try again in a moment */
     }
     push(CMD_REMOVE, unit, place, 0, 0, 0);
+    view_follow(unit, place, 0, -1);
     pending[slot].state = view[unit][place].state;
     pending[slot].bulk = view[unit][place].bulk;
     pending[slot].mark = head;
@@ -809,6 +843,7 @@ JIM_COLD int jim_os_move(jim_unit unit, unsigned place, int delta)
     }
     const unsigned first = place < other ? place : other;
     push(CMD_SWAP, unit, first, 0, 0, 0); /* the audio path swaps `first` and the one after it */
+    view_follow(unit, first, first + 1u, 0);
     const struct jim_view_place t = view[unit][first];
     view[unit][first] = view[unit][first + 1u];
     view[unit][first + 1u] = t;
@@ -916,6 +951,10 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
     if (place >= JIM_MOD_PLACE) {
         const jim_event none = { 0, JIM_EVENT_PARAM, 0, 0, 0, 0 };
         push(CMD_ROUTE, unit, place, &none, 0, 0); /* a new modulator starts without a target */
+        const int r = unit <= JIM_UNIT_INPUT ? (int)unit : unit == JIM_UNIT_MASTER ? 3 : -1;
+        if (r >= 0) {
+            view_routes[r][place - JIM_MOD_PLACE].to = 0;
+        }
     }
     pending[slot].mark = head;
     view[unit][place].module = e;
@@ -957,7 +996,31 @@ JIM_COLD int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned
     const q15 base = t ? jim_audio_value_q15(t->choices[param], view[target][place].values[param]) : 0;
     const jim_event ev = { 0, JIM_EVENT_PARAM, (uint8_t)target, (uint8_t)place, (uint8_t)(param >= 0 ? param + 1 : 0),
                            base };
-    return push(CMD_ROUTE, unit, JIM_MOD_PLACE + mod, &ev, 0, 0);
+    if (push(CMD_ROUTE, unit, JIM_MOD_PLACE + mod, &ev, 0, 0) != 0) {
+        return -1;
+    }
+    view_routes[r][mod].unit = (uint8_t)target;
+    view_routes[r][mod].place = (uint8_t)place;
+    view_routes[r][mod].to = (uint8_t)(param >= 0 ? param + 1 : 0);
+    return 0;
+}
+
+JIM_COLD int jim_os_route_of(jim_unit unit, unsigned mod, jim_unit *target, unsigned *place, int *param)
+{
+    const int r = route_index((unsigned)unit);
+    if (r < 0 || mod >= JIM_MODS_MAX || !view_routes[r][mod].to) {
+        return -1;
+    }
+    *target = (jim_unit)view_routes[r][mod].unit;
+    *place = view_routes[r][mod].place;
+    *param = view_routes[r][mod].to - 1;
+    return 0;
+}
+
+JIM_COLD int jim_os_put_loaded(jim_unit unit, unsigned place, const jim_module *e, const int16_t *values,
+                               const void *data, uint32_t bytes, uint16_t version)
+{
+    return put((unsigned)unit, place, e, values, data, bytes, version, 0);
 }
 
 JIM_COLD int jim_os_note_on(jim_unit channel, int on)

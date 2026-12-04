@@ -125,14 +125,18 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
     at = chunk_begin(&w, "CHAN");
     put8(&w, sound->channel);
     chunk_end(&w, at);
-    for (unsigned i = 0; i < sound->count; i++) {
-        const jim_sound_module *m = &sound->modules[i];
+    if (sound->mod_count > JIM_MODS_MAX) {
+        return -1;
+    }
+    for (unsigned i = 0; i < sound->count + sound->mod_count; i++) {
+        const int is_mod = i >= sound->count;
+        const jim_sound_module *m = is_mod ? &sound->mods[i - sound->count] : &sound->modules[i];
         const uint32_t id = length_of(m->id, sizeof m->id), sample = length_of(m->sample, sizeof m->sample);
         if (!id || id >= JIM_SOUND_ID_MAX || sample >= JIM_SAMPLE_NAME_MAX || m->state_bytes > JIM_STATE_MAX ||
-            m->place > JIM_CHAIN_MAX || (i == 0) != (m->place == 0)) {
+            (is_mod ? m->place >= JIM_MODS_MAX : m->place > JIM_CHAIN_MAX || (i == 0) != (m->place == 0))) {
             return -1;
         }
-        at = chunk_begin(&w, "MODL");
+        at = chunk_begin(&w, is_mod ? "MODU" : "MODL");
         put8(&w, m->place);
         put8(&w, id);
         put_bytes(&w, m->id, id);
@@ -145,6 +149,11 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
         put_bytes(&w, m->sample, sample);
         put32(&w, m->state_bytes);
         put_bytes(&w, m->state, m->state_bytes);
+        put8(&w, m->off ? 1u : 0u);
+        if (is_mod) {
+            put8(&w, (uint8_t)m->target_place);
+            put8(&w, (uint8_t)m->target_param);
+        }
         chunk_end(&w, at);
     }
     if (sound->has_voice) {
@@ -204,7 +213,7 @@ JIM_COLD static void get_bytes(reader *r, void *dst, uint32_t n)
     }
 }
 
-JIM_COLD static int read_module(reader *r, jim_sound_module *m)
+JIM_COLD static int read_module(reader *r, jim_sound_module *m, int is_mod)
 {
     m->place = (uint8_t)get8(r);
     const uint32_t id = get8(r);
@@ -231,11 +240,23 @@ JIM_COLD static int read_module(reader *r, jim_sound_module *m)
     get_bytes(r, m->sample, sample);
     m->sample[sample] = 0;
     m->state_bytes = get32(r);
-    if (m->state_bytes > JIM_STATE_MAX || m->place > JIM_CHAIN_MAX || !printable(m->id, id) ||
-        !printable(m->sample, sample)) {
+    if (m->state_bytes > JIM_STATE_MAX || m->place > (is_mod ? JIM_MODS_MAX - 1u : JIM_CHAIN_MAX) ||
+        !printable(m->id, id) || !printable(m->sample, sample)) {
         return -1;
     }
     get_bytes(r, m->state, m->state_bytes);
+    m->off = 0; /* older files end here */
+    m->target_place = m->target_param = -1;
+    if (r->at < r->end) {
+        m->off = get8(r) ? 1u : 0u;
+    }
+    if (is_mod && r->end - r->at >= 2u) {
+        m->target_place = (int8_t)get8(r);
+        m->target_param = (int8_t)get8(r);
+        if (m->target_place > (int)JIM_CHAIN_MAX || m->target_param >= (int)JIM_PARAM_COUNT) {
+            m->target_place = m->target_param = -1;
+        }
+    }
     return r->failed ? -1 : 0;
 }
 
@@ -264,6 +285,7 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
     sound->channel = 0xFF;
     sound->count = 0;
     sound->has_voice = 0;
+    sound->mod_count = 0;
     uint32_t at = HEADER;
     const uint32_t end = HEADER + body;
     while (at < end) {
@@ -289,10 +311,15 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
         } else if (tag[0] == 'C' && tag[1] == 'H' && tag[2] == 'A' && tag[3] == 'N') {
             sound->channel = (uint8_t)get8(&r);
         } else if (tag[0] == 'M' && tag[1] == 'O' && tag[2] == 'D' && tag[3] == 'L') {
-            if (sound->count >= JIM_SOUND_MODULES || read_module(&r, &sound->modules[sound->count]) != 0) {
+            if (sound->count >= JIM_SOUND_MODULES || read_module(&r, &sound->modules[sound->count], 0) != 0) {
                 return JIM_SOUND_MALFORMED;
             }
             sound->count++;
+        } else if (tag[0] == 'M' && tag[1] == 'O' && tag[2] == 'D' && tag[3] == 'U') {
+            if (sound->mod_count >= JIM_MODS_MAX || read_module(&r, &sound->mods[sound->mod_count], 1) != 0) {
+                return JIM_SOUND_MALFORMED;
+            }
+            sound->mod_count++;
         } else if (tag[0] == 'V' && tag[1] == 'O' && tag[2] == 'I' && tag[3] == 'C') {
             if (get8(&r) != JIM_PARAM_COUNT) {
                 return JIM_SOUND_MALFORMED;
@@ -341,6 +368,7 @@ JIM_COLD void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim
     sound->channel = channel;
     sound->count = 1;
     sound->has_voice = 0; /* a factory preset leaves the channel's voice bank as it is */
+    sound->mod_count = 0;
     jim_sound_module *m = &sound->modules[0];
     m->place = 0;
     copy_id(m->id, module->id);
@@ -348,6 +376,8 @@ JIM_COLD void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim
     values_of(module, preset ? preset->values : 0, m->values);
     m->sample[0] = 0;
     m->state_bytes = 0;
+    m->off = 0;
+    m->target_place = m->target_param = -1;
     if (preset && preset->state && preset->state_bytes <= JIM_STATE_MAX) {
         const uint8_t *s = preset->state;
         for (uint32_t i = 0; i < preset->state_bytes; i++) {
@@ -382,6 +412,25 @@ JIM_COLD static void sample_of(jim_unit channel, unsigned place, const jim_modul
     jim_str_copy(out, (int)JIM_SAMPLE_NAME_MAX, name ? name : "");
 }
 
+/* A place's module into `m`: its id, values, state, sample and whether the player turned it off. */
+JIM_COLD static void capture_place(jim_unit channel, unsigned place, const jim_module *mod, jim_sound_module *m)
+{
+    copy_id(m->id, mod->id);
+    m->state_version = mod->state_version;
+    const uint8_t *v = jim_audio_values(channel, place);
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+        const int kept = v && mod->params[p].name && !(mod->endless & (1u << p));
+        m->values[p] = kept ? (int16_t)((v[p] * Q15_MAX + JIM_OS_VALUE_MAX / 2) / JIM_OS_VALUE_MAX)
+                            : (int16_t)JIM_SOUND_NO_VALUE;
+    }
+    const void *state = jim_audio_slot_state(channel, place);
+    sample_of(channel, place, mod, state, m->sample);
+    m->state_bytes = mod->save && state ? mod->save(state, m->state, JIM_STATE_MAX) : 0u;
+    m->state_bytes = m->state_bytes > JIM_STATE_MAX ? 0u : m->state_bytes;
+    m->off = place > 0 && jim_os_is_off(channel, place) ? 1u : 0u;
+    m->target_place = m->target_param = -1;
+}
+
 JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
 {
     const jim_module *source = jim_os_slot_module(channel, 0);
@@ -403,18 +452,27 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
         }
         jim_sound_module *m = &sound->modules[sound->count++];
         m->place = (uint8_t)place;
-        copy_id(m->id, mod->id);
-        m->state_version = mod->state_version;
-        const uint8_t *v = jim_audio_values(channel, place);
-        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
-            const int kept = v && mod->params[p].name && !(mod->endless & (1u << p));
-            m->values[p] = kept ? (int16_t)((v[p] * Q15_MAX + JIM_OS_VALUE_MAX / 2) / JIM_OS_VALUE_MAX)
-                                : (int16_t)JIM_SOUND_NO_VALUE;
+        capture_place(channel, place, mod, m);
+    }
+    sound->mod_count = 0;
+    uint8_t order[JIM_MODS_MAX];
+    jim_os_mod_order(channel, order, 0);
+    for (unsigned o = 0; o < JIM_MODS_MAX; o++) { /* the modulators, in their list's order */
+        const unsigned k = order[o], place = JIM_MOD_PLACE + k;
+        const jim_module *mod = k < JIM_MODS_MAX ? jim_os_slot_module(channel, place) : 0;
+        if (!mod) {
+            continue;
         }
-        const void *state = jim_audio_slot_state(channel, place);
-        sample_of(channel, place, mod, state, m->sample);
-        m->state_bytes = mod->save && state ? mod->save(state, m->state, JIM_STATE_MAX) : 0u;
-        m->state_bytes = m->state_bytes > JIM_STATE_MAX ? 0u : m->state_bytes;
+        jim_sound_module *m = &sound->mods[sound->mod_count];
+        m->place = sound->mod_count++;
+        capture_place(channel, place, mod, m);
+        jim_unit target;
+        unsigned at;
+        int param;
+        if (jim_os_route_of(channel, k, &target, &at, &param) == 0 && target == channel && at <= length && param >= 0) {
+            m->target_place = (int8_t)at; /* the sound's places are the chain's: captured in order, no gaps */
+            m->target_param = (int8_t)param;
+        }
     }
     return 0;
 }
@@ -459,11 +517,21 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
     if (sound->has_voice) {
         jim_os_set_voice_bank(channel, sound->voice); /* sent whole to the new source (os.c) */
     }
-    if (sound->count < 2u && !exact) {
-        return 0; /* a sound without effects (every factory preset) keeps the channel's (docs/plans/m5-presets.md) */
+    if (sound->count < 2u && !sound->mod_count && !exact) {
+        return 0; /* a sound without effects or modulators (every factory preset) keeps the channel's (m5-presets.md) */
     }
     while (jim_os_chain_length(channel)) {
         jim_os_remove(channel, jim_os_chain_length(channel));
+    }
+    for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+        if (jim_os_slot_module(channel, JIM_MOD_PLACE + k)) {
+            jim_os_put(channel, JIM_MOD_PLACE + k, 0);
+        }
+    }
+    int8_t now_at[JIM_CHAIN_MAX + 1u]; /* each of the sound's places where it is now (an effect left out: -1) */
+    now_at[0] = 0;
+    for (unsigned p = 1; p <= JIM_CHAIN_MAX; p++) {
+        now_at[p] = -1;
     }
     const jim_module *const *effects;
     const unsigned count = jim_audio_catalogue(&effects);
@@ -475,7 +543,41 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
             continue;
         }
         const unsigned place = jim_os_chain_length(channel) + 1u;
-        jim_os_insert_loaded(channel, place, e, m->values, m->state, m->state_bytes, m->state_version, m->sample);
+        if (jim_os_insert_loaded(channel, place, e, m->values, m->state, m->state_bytes, m->state_version, m->sample) ==
+            0) {
+            now_at[m->place] = (int8_t)place;
+            if (m->off) {
+                jim_os_set_off(channel, place, 1);
+            }
+        }
     }
+    const jim_module *mods[16];
+    const unsigned mod_kinds = jim_audio_catalogue_of(JIM_MODULE_MODULATOR, mods, 16u);
+    uint8_t order[JIM_MODS_MAX];
+    unsigned placed = 0;
+    for (unsigned i = 0; i < sound->mod_count && i < JIM_MODS_MAX; i++) {
+        const jim_sound_module *m = &sound->mods[i];
+        const jim_module *e = find(mods, mod_kinds, m->id);
+        if (!e) {
+            jim_hal_log(JIM_LOG_WARN, "sound", "a modulator isn't installed: left out");
+            continue;
+        }
+        const unsigned k = placed, place = JIM_MOD_PLACE + k;
+        if (jim_os_put_loaded(channel, place, e, m->values, m->state, m->state_bytes, m->state_version) != 0) {
+            continue;
+        }
+        order[placed++] = (uint8_t)k;
+        if (m->off) {
+            jim_os_set_off(channel, place, 1);
+        }
+        const int at = m->target_place >= 0 && m->target_place <= (int)JIM_CHAIN_MAX ? now_at[m->target_place] : -1;
+        if (at >= 0 && m->target_param >= 0) {
+            jim_os_route(channel, k, channel, (unsigned)at, m->target_param);
+        }
+    }
+    for (unsigned k = placed; k < JIM_MODS_MAX; k++) { /* the empty ones after, as the list keeps them */
+        order[k] = (uint8_t)k;
+    }
+    jim_os_mod_order(channel, order, 1);
     return 0;
 }
