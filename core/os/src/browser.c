@@ -491,23 +491,13 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
         return 1;
     }
     if (event->kind == JIM_INPUT_TURN) {
-        /* The owner (2026-12-03, as stock): blue scrolls the engines, green the presets (entering them); orange
-         * scrolls the column the cursor is in; white turns nothing */
-        if (event->id == JIM_ENCODER_1) {
-            b.column = 0;
-        } else if (event->id == JIM_ENCODER_2 && b.column == 0) {
-            if (!engine()) {
-                return 1;
-            }
-            enter_presets();
-        } else if (event->id != JIM_ENCODER_2 && event->id != JIM_ENCODER_4) {
-            return 1;
-        }
-        if (b.column == 0) {
+        /* Orange scrolls the column the cursor is in, as every list (the owner, 2026-12-03: blue and green no longer
+         * scroll the columns); the other encoders turn nothing here */
+        if (event->id == JIM_ENCODER_4 && b.column == 0) {
             const jim_module *const *list;
             const unsigned n = engines(&list);
             b.engine = n ? (unsigned)clamp((int)b.engine + event->delta, 0, (int)n - 1) : 0u;
-        } else {
+        } else if (event->id == JIM_ENCODER_4) {
             const unsigned was = b.row, rows = row_count(engine());
             b.row = rows ? (unsigned)clamp((int)b.row + event->delta, 0, (int)rows - 1) : 0u;
             if (b.row != was) {
@@ -605,18 +595,16 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
     if (b.column == 0) {
         jim_str_copy(title, sizeof title, "sound / ");
         jim_str_append(title, sizeof title, m ? m->name : "");
-        hints[count++] = enc(JIM_ENCODER_1, 0, "scroll engines", 0);
         hints[count++] = enc(JIM_ENCODER_1, 1, "back", 0);
-        hints[count++] = enc(JIM_ENCODER_2, 0, "its presets", 0);
+        hints[count++] = enc(JIM_ENCODER_4, 0, "scroll engines", 0);
         hints[count++] = enc(JIM_ENCODER_4, 1, "its presets", 0);
     } else {
         const int kind = m ? row_kind(m, b.row) : ROW_INIT;
         jim_str_copy(title, sizeof title, m ? m->name : "");
         jim_str_append(title, sizeof title, " / ");
         jim_str_append(title, sizeof title, row_name(m, b.row));
-        hints[count++] = enc(JIM_ENCODER_1, 0, "scroll engines", 0);
         hints[count++] = enc(JIM_ENCODER_1, 1, "engines", 0);
-        hints[count++] = enc(JIM_ENCODER_2, 0, "scroll presets", 0);
+        hints[count++] = enc(JIM_ENCODER_4, 0, "scroll presets", 0);
         if (kind == ROW_SAVE) {
             hints[count++] = enc(JIM_ENCODER_4, 1, "save it", 0);
             hints[count++] = note("saves the sound you opened with");
