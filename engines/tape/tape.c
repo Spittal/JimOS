@@ -1097,6 +1097,7 @@ static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_ri
 #define REEL_R 17
 #define HUB_R 5
 #define LOOP_COLOUR JIM_RGB(40, 220, 90) /* green: the loop's encoder */
+#define LOOP_OFF_COLOUR JIM_RGB(24, 110, 48) /* the same green, dimmed: the loop's place while it is off */
 #define TAKE_HEAD_COLOUR JIM_RGB(40, 120, 255) /* blue: the take under the head */
 #define REEL_COLOUR JIM_RGB(120, 96, 72) /* the tape wound on a reel */
 
@@ -1198,20 +1199,20 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
             jim_fill(c, x, bar ? top : top + 3, x + 1, top + BARS_H, bar ? JIM_UI_DIM : JIM_UI_LINE);
         }
     }
-    /* the loop: a green line over the lanes between its points, bright when on */
+    /* the loop: a green line over the lanes between its points and a marker down the lanes at each, bright when on;
+     * off, the same dimmed, so where the loop sits shows before it is switched on (the owner, 2026-12-03) */
     if (s->loop_set) {
         const int lx0 = x_of(s->loop_start, head, mid, per_px), lx1 = x_of(s->loop_end, head, mid, per_px);
         const int cx0 = lx0 < x0 ? x0 : lx0, cx1 = lx1 > x1 ? x1 : lx1;
+        const jim_rgb565 colour = s->loop_on ? LOOP_COLOUR : LOOP_OFF_COLOUR;
         if (cx1 > cx0) {
-            jim_fill(c, cx0, y0 - 2, cx1, y0 - 1, s->loop_on ? LOOP_COLOUR : JIM_UI_LINE);
+            jim_fill(c, cx0, y0 - 2, cx1, y0 - 1, colour);
         }
-        if (s->loop_on) {
-            if (lx0 >= x0 && lx0 < x1) {
-                jim_fill(c, lx0, y0 - 2, lx0 + 1, lanes_end, LOOP_COLOUR);
-            }
-            if (lx1 >= x0 && lx1 < x1) {
-                jim_fill(c, lx1, y0 - 2, lx1 + 1, lanes_end, LOOP_COLOUR);
-            }
+        if (lx0 >= x0 && lx0 < x1) {
+            jim_fill(c, lx0, y0 - 2, lx0 + 1, lanes_end, colour);
+        }
+        if (lx1 >= x0 && lx1 < x1) {
+            jim_fill(c, lx1, y0 - 2, lx1 + 1, lanes_end, colour);
         }
     }
     /* the lanes and their takes (only the lanes this canvas crosses: the unit draws a strip at a time, E89) */

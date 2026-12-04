@@ -64,7 +64,9 @@ shift + T1–T4 tracks 5–8. Each track is mono. The track count is a single co
 - **Bars:** with beat match on (the core's tempo), bar markers show above the tracks, 16 steps a bar.
 - **The display:** the eight track lanes along the top of the screen and two smaller reels under them (the owner,
   2026-12-01); the lanes with their takes (grey; a track holding material shows orange; the take
-  under the head blue), the playhead, and the bar markers. The loop's look isn't described.
+  under the head blue), the playhead, and the bar markers. The loop's look isn't described: ours is a green line
+  over the lanes between its points and a marker down the lanes at each; while looping is off they stay, dimmed, so
+  the loop's place shows before it is switched on (the owner, 2026-12-03).
 - **Length:** 6 minutes, four tracks, 44.1 kHz/16-bit. Speed changes the quality, as on tape.
 - **Not specified:** encoder presses in tape mode, the tape's behaviour at stop and start (spin-down), and a general
   undo.
