@@ -6,8 +6,10 @@ press tape
 down c4                     # the keyboard plays in every mode
 wait 300ms
 expect ui tape.meter == 39
+expect ui tape.gain == 0 db       # the record level by the meter (the owner), with its mark on the meter's scale
 expect screen golden/tape-level.png
 turn enc4 -50               # the record level down: the meter falls with it
 wait 300ms
 expect ui tape.meter == 27
+expect ui tape.gain == -6 db
 up c4

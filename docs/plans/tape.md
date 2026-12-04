@@ -21,8 +21,11 @@ TE's code, art or sounds (ADR 0005).
 - **Shift + blue:** slides the selected take along the tape, stopping where it would touch another take.
 - **Green:** the loop's end. **Shift + green:** the loop's start.
 - **White:** tape speed (varispeed), even while recording. **Shift + white:** speed in fixed steps.
+  The owner (2026-12-03): "in semitones not multiples": white steps a semitone a detent, -12 to +12, shown as
+  semitones; shift + white jumps by the musical intervals (an octave, a fifth, a fourth either way, and 0).
 - **Orange:** the record level, which is also the synth's and drum's level into the tape. **Shift + orange:** the tape
-  output's level, in finer steps.
+  output's level, in finer steps. The record level shows by the meter under the lanes (the owner, 2026-12-03): a
+  mark on the meter's scale where it puts a full-scale input, and its value in dB at the meter's end.
 - **Encoder presses:** the guide gives none.
 
 **Transport.**
@@ -56,16 +59,28 @@ shift + T1–T4 tracks 5–8. Each track is mono. The track count is a single co
 - Overdub is always on: recording over a take mixes into it.
 - Monitoring: in tape mode the mic key turns the external input on and off.
 - The guide has no punch-in or auto-record.
+- **Count-in** (the owner, 2026-12-03: "Tape should have a count in mode"; the guide has none). A green click turns
+  it on and off ("count in" on the tape's second line). With it on, record + play counts a bar: the tape stays
+  still, the screen says "count 1".."count 4", and recording starts on the first frame of the bar after. The beats
+  are the master clock's (its next beat, then its beats a bar), so a take lines up with the sequencers and the
+  metronome; with no clock, 4 beats at `JIM_TAPE_BPM` from the press. The metronome clicks them when it runs (play
+  starts it); when it doesn't, the tape clicks them itself, the metronome's sound (C6, the first an octave up).
+  Stop while counting: nothing is recorded. Turned off while counting: recording at once. No pre-roll: the tape
+  doesn't play the bar before.
 
 **Other.**
 - **Erase:** shift + tape, then T1–T4. It can't be undone.
 - **Bars:** with beat match on (the core's tempo), bar markers show above the tracks, 16 steps a bar.
 - **The display:** the eight track lanes along the top of the screen and two smaller reels under them (the owner,
   2026-12-01); the lanes with their takes (grey; a track holding material shows orange; the take
-  under the head blue), the playhead, and the bar markers. The loop's look isn't described.
+  under the head blue), the playhead, and the bar markers. The loop's look isn't described: ours is a green line
+  over the lanes between its points and a marker down the lanes at each; while looping is off they stay, dimmed, so
+  the loop's place shows before it is switched on (the owner, 2026-12-03).
 - **Length:** 6 minutes, four tracks, 44.1 kHz/16-bit. Speed changes the quality, as on tape.
 - **Not specified:** encoder presses in tape mode, the tape's behaviour at stop and start (spin-down), and a general
-  undo.
+  undo. The owner (2026-12-03): stop runs the reels down "like the weight of a vinyl deck": the speed falls evenly,
+  from normal speed to rest in 0.74 s (0.37 s of tape), the pitch falling with it; stop again while it runs down
+  stops at once (for putting a take under the head, 8.8). Play still starts at once.
 
 ## What it needs from the platform (the limits it finds)
 
@@ -117,7 +132,7 @@ golden hashes for its sound.
   - The mic key (the core's): the external input on or off, shown in the bar; shift + mic: mic or line.
   - Erase: shift + tape, then T1–T4 (with shift, 5–8).
   - Rewind and fast forward: eight times, while held.
-  - Shift + white: speed in seven steps, 1/2 to 2.
+  - Shift + white: speed in seven steps, -12, -7, -5, 0, +5, +7, +12 semitones (were the ratios 1/2 to 2).
 - **Its tracks out (ABI 6, m5-mix.md):** `process_tracks` gives each of the 8 tracks on its own, as
   its 16-bit sample times the tape's gain (Q12), shifted up by 4, so the mixer's sum at unity is
   `process`'s bit for bit. The tape still records the live sound it's given, but in that mode it no

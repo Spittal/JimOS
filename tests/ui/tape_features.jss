@@ -6,18 +6,24 @@ down rec
 press play
 up rec
 wait 2s
-press stop
+press stop                        # the reels run down past the take's end
+press stop                        # again: at rest at once
 up c4
+down stop
+press right                       # stop + right: the end of the last take
+up stop
 expect ui tape.takes == 1
-expect ui tape.take == 0:00.0-0:02.0   # the head stops just after it: still "the take under the head"
+expect ui tape.take == 0:00.0-0:02.0   # the head just after it: still "the take under the head"
 
 # Speed and direction (T3)
-turn enc3 10                      # white: varispeed
-expect ui tape.speed == 1.20
+turn enc3 3                       # white: the speed, a semitone a detent (the owner)
+expect ui tape.speed == +3 st
+turn enc3 -20
+expect ui tape.speed == -12 st    # an octave down at most
 down shift
-turn enc3 -20                     # shift + white: fixed steps
+turn enc3 -1                      # shift + white: fixed steps, as intervals (octave, fifth, fourth)
 up shift
-expect ui tape.speed == 0.75
+expect ui tape.speed == -5 st
 down shift
 press play                        # shift + play: reverse, rolling
 up shift
