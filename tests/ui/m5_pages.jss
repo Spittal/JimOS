@@ -62,6 +62,20 @@ press synth          # the synth's still on
 expect ui bar.crumbs == synth / sub
 press seq            # off from wherever
 press synth
+# From tape or mixer (the owner): the sequencer visited last, its page as it is (on or off), in its mode
+press tape
+press seq
+expect ui bar.crumbs == sequencer / off      # the synth's, visited last, off
+press drum
+press seq            # the drum's on
+press mixer
+press seq
+expect ui bar.crumbs == sequencer / endless  # the drum's, still on
+press c4
+expect ui bar.crumbs == sequencer / endless
+press seq            # on its page: off
+expect ui bar.crumbs == sequencer / off
+press synth
 
 # The arrows: the octave, shown big in the middle for a moment (the stock's)
 press right

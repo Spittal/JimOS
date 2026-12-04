@@ -29,6 +29,7 @@ static const char *const timeout_names[] = { "10 s", "30 s", "1 min", "2 min", "
 #define TIMEOUT_START 5 /* 10 min (the owner, 2026-12-02) */
 static void send_param(jim_unit unit, unsigned place, int e);
 static void to_module(jim_unit unit, unsigned place, const jim_event *ev);
+static void switch_mode(int mode);
 #define SAVER_MS 40u    /* a step: 25 a second */
 /* The frame clock (M3.13, E78): at most one present every FRAME_MS; changes in between wait for it and are drawn
  * together, so a fast encoder turn costs one redraw a frame, not one an event. */
@@ -76,6 +77,7 @@ static struct {
     uint8_t midi_out_head, midi_out_tail;
     int over;                  /* ADR 0009: a page over the mode's (OVER_*): the voice, a sequencer, tempo, input, album */
     unsigned note_row;         /* the note effects list's highlighted row */
+    uint8_t seq_drum;          /* the sequencer visited last is the drum's (the sequencer key from tape or mixer) */
     unsigned tape_row;         /* the multitracks list's highlighted row */
     uint8_t voice[2][JIM_PARAM_COUNT]; /* the synth's and the drum's voice banks (T2), 0..VALUE_MAX */
     const void *voice_sent[2];         /* the source state the bank was last sent to */
@@ -1349,7 +1351,8 @@ static int effects_key(jim_key key, int down)
 /* ADR 0009's pages over a mode; 1 if `key` was theirs.
  *   T2 (synth, drum): the voice bank, if the source plays the shared voice (JIM_FLAG_VOICE).
  *   The sequencer key (synth, drum): the channel's note effect on, and its page; again on its page: off. Shift + it, or
- *   it with none chosen: the list. On the list: orange click plays the row's, blue click goes back.
+ *   it with none chosen: the list. On the list: orange click plays the row's, blue click goes back. From tape or mixer
+ *   mode: the sequencer visited last (synth's or drum's), its page, on or off as it is (the owner, 2026-12-03).
  *   The tempo key: the clock's page; again: leaves it (unless its module takes it: tap tempo).
  *   The COM key: the recorder's page (album); again: leaves it. Shift + COM is reserved.
  *   T1 and T3 leave a page for the mode's own. */
@@ -1461,7 +1464,13 @@ static int pages_key(jim_key key, int down)
         }
         return channel_mode || os.mode == MODE_MASTER;
     case JIM_KEY_SEQ:
-        if (down && channel_mode) {
+        if (down) {
+            /* the owner (2026-12-03): from tape or mixer, the sequencer visited last (synth's or drum's), its page as it
+             * is, on or off; in synth or drum mode, that channel's */
+            if (!channel_mode) {
+                switch_mode(os.seq_drum ? MODE_DRUM : MODE_SYNTH);
+            }
+            const jim_unit c = mode_channel(os.mode);
             jim_browser_close();
             os.view = VIEW_PAGE;
             const jim_module *list[16];
@@ -1469,15 +1478,17 @@ static int pages_key(jim_key key, int down)
             if (os.shift) { /* shift + it: which sequencer (the list) */
                 os.note_row = 0;
                 for (unsigned i = 0; i < n; i++) {
-                    os.note_row = list[i] == jim_os_slot_module(ch, JIM_NOTE_PLACE) ? i : os.note_row;
+                    os.note_row = list[i] == jim_os_slot_module(c, JIM_NOTE_PLACE) ? i : os.note_row;
                 }
                 os.over = OVER_NOTE_LIST;
-            } else if (!jim_os_slot_module(ch, JIM_NOTE_PLACE)) { /* none chosen yet: the first, on */
-                if (n && jim_os_put(ch, JIM_NOTE_PLACE, list[0]) == 0) {
+            } else if (!jim_os_slot_module(c, JIM_NOTE_PLACE)) { /* none chosen yet: the first, on */
+                if (n && jim_os_put(c, JIM_NOTE_PLACE, list[0]) == 0) {
                     os.over = OVER_NOTE;
                 }
+            } else if (!channel_mode) { /* come from elsewhere: just its page */
+                os.over = OVER_NOTE;
             } else { /* the owner (stock): the channel's sequencer on or off, whichever it is; its page either way */
-                jim_os_note_on(ch, !jim_os_note_is_on(ch));
+                jim_os_note_on(c, !jim_os_note_is_on(c));
                 os.over = OVER_NOTE;
             }
         }
@@ -1830,6 +1841,9 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         jim_str_copy(line, sizeof line, "mode ");
         jim_str_append(line, sizeof line, mode_names[os.mode]);
         jim_hal_log(JIM_LOG_INFO, "os", line);
+    }
+    if (os.over == OVER_NOTE || os.over == OVER_NOTE_LIST) {
+        os.seq_drum = os.mode == MODE_DRUM; /* the sequencer visited last: the sequencer key's from tape or mixer */
     }
     os.dirty = 1;
 }
