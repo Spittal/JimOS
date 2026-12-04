@@ -16,3 +16,19 @@ down c4
 wait 100ms
 expect audio active                              # the recording played
 up c4
+
+# Rec held and a key (the owner, as the OP-1 field does): sampling at once from the sound page, the input's level shown
+# while the key is held, the sound page back after.
+input wav two_hits.wav
+down rec
+down e4
+expect ui sampler.page == sampling
+expect ui sampler.status == recording
+wait 200ms
+expect screen golden/sampler-rec-key.png
+wait 300ms
+up e4
+up rec
+wait 300ms
+expect ui sampler.page == sound
+expect ui sampler.length == 0.59 s               # held 0.5 s, and the screen shot taken meanwhile

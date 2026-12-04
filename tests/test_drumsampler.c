@@ -90,7 +90,7 @@ static void test_descriptor(void)
     CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
     CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH);
     CHECK_EQ_I(m->flags, JIM_FLAG_INPUT);
-    CHECK_EQ_I(m->keys, JIM_MKEY_BIT(JIM_MKEY_MIC));
+    CHECK_EQ_I(m->keys, JIM_MKEY_BIT(JIM_MKEY_MIC) | JIM_MKEY_BIT(JIM_MKEY_REC));
     CHECK_EQ_I(m->endless, 0xFF);
     CHECK(m->bulk_size >= JIM_DRUMSAMPLER_CAPACITY * 2u);
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
@@ -122,6 +122,97 @@ static void test_cut_in_24(void)
         CHECK_EQ_I(jim_drumsampler_voices_sounding(state), 0);
     }
     CHECK_EQ_I(jim_drumsampler_current_key(state), 20);
+}
+
+/* Rec held and a key (the owner): sampled into that key alone, after the other keys' parts; the others keep theirs.
+ * The sampling page shows while the key is held; a key replaced again reuses its room; nothing recorded: back. */
+static void rec_key(unsigned key, uint32_t frames)
+{
+    send(JIM_EVENT_KEY, 0, 1, JIM_MKEY_REC, 0);
+    send(JIM_EVENT_NOTE_ON, NOTE(key), 100, 0, 0);
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_SAMPLING);
+    run_at(0, frames, in);
+    send(JIM_EVENT_NOTE_OFF, NOTE(key), 0, 0, 0);
+    send(JIM_EVENT_KEY, 0, 0, JIM_MKEY_REC, 0);
+}
+
+static void test_rec_and_a_key(void)
+{
+    fresh();
+    steps_input();
+    record(24000); /* the kit: 24 parts of 1000 */
+    rec_key(5, 3000);
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_KIT);
+    CHECK_EQ_I(jim_drumsampler_current_key(state), 5);
+    const int32_t start = 24064; /* past 24000 and its guard, at a peak block's start */
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 5).start, start);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 5).end, start + 3000);
+    CHECK_EQ_I(jim_drumsampler_length(state), (uint32_t)start + 3000u);
+    for (unsigned k = 0; k < 24; k++) { /* the others untouched */
+        if (k != 5u) {
+            CHECK_EQ_I(jim_drumsampler_part_of(state, k).start, (int32_t)(1000 * k));
+            CHECK_EQ_I(jim_drumsampler_part_of(state, k).end, (int32_t)(1000 * (k + 1)));
+        }
+    }
+    /* key 5 plays the new recording: three of the input's steps, the first as loud as key 0's */
+    send(JIM_EVENT_NOTE_ON, NOTE(0), 127, 0, 0);
+    run(1000);
+    const int32_t first = peak(100, 900);
+    send(JIM_EVENT_NOTE_ON, NOTE(5), 127, 0, 0);
+    run(4000);
+    CHECK_EQ_I(peak(100, 900), first);
+    CHECK(peak(2100, 2900) > first);
+    CHECK_EQ_I(peak(3100, 4000), 0);
+    /* again: the same room */
+    rec_key(5, 2000);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 5).start, start);
+    CHECK_EQ_I(jim_drumsampler_length(state), (uint32_t)start + 2000u);
+    /* another key: after key 5's */
+    rec_key(6, 1000);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 6).start, start + 2048);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 5).end, start + 2000);
+    /* from empty: the first key's is at 0, the others play nothing */
+    fresh();
+    rec_key(2, 1000);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 2).start, 0);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 2).end, 1000);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 3).end, 0);
+    /* nothing came (no input): back to the kit, nothing changed */
+    send(JIM_EVENT_KEY, 0, 1, JIM_MKEY_REC, 0);
+    send(JIM_EVENT_NOTE_ON, NOTE(4), 100, 0, 0);
+    run(1000);
+    send(JIM_EVENT_NOTE_OFF, NOTE(4), 0, 0, 0);
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_KIT);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 4).end, 0);
+    /* rec let go: a key plays again */
+    send(JIM_EVENT_KEY, 0, 0, JIM_MKEY_REC, 0);
+    send(JIM_EVENT_NOTE_ON, NOTE(2), 100, 0, 0);
+    CHECK_EQ_I(jim_drumsampler_voices_sounding(state), 1);
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_KIT);
+}
+
+/* No room left after the other keys' parts: refused, shown while the key is held, then back to the kit. */
+static void test_rec_and_a_key_full(void)
+{
+    fresh();
+    for (uint32_t n = 0; n < LONG; n++) {
+        in[n] = 1 << 24;
+    }
+    send(JIM_EVENT_KEY, 0, 1, JIM_MKEY_MIC, 0);
+    send(JIM_EVENT_NOTE_ON, NOTE(0), 100, 0, 0);
+    for (uint32_t done = 0; done < JIM_DRUMSAMPLER_CAPACITY + 64u; done += LONG) {
+        run_at(0, LONG, in);
+    }
+    send(JIM_EVENT_NOTE_OFF, NOTE(0), 0, 0, 0);
+    CHECK_EQ_I(jim_drumsampler_length(state), JIM_DRUMSAMPLER_CAPACITY);
+    send(JIM_EVENT_KEY, 0, 1, JIM_MKEY_REC, 0);
+    send(JIM_EVENT_NOTE_ON, NOTE(3), 100, 0, 0);
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_SAMPLING);
+    CHECK_EQ_I(jim_drumsampler_recording(state), JIM_SAMPLE_REC_OFF);
+    send(JIM_EVENT_NOTE_OFF, NOTE(3), 0, 0, 0);
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_KIT);
+    CHECK_EQ_I(jim_drumsampler_length(state), JIM_DRUMSAMPLER_CAPACITY);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 3).start, (int32_t)(JIM_DRUMSAMPLER_CAPACITY / 24u * 3u));
 }
 
 /* The modes: to the end ignores the key's release; gate stops soon after it; loop keeps going while held. */
@@ -377,6 +468,8 @@ int main(void)
 {
     RUN(test_descriptor);
     RUN(test_cut_in_24);
+    RUN(test_rec_and_a_key);
+    RUN(test_rec_and_a_key_full);
     RUN(test_modes);
     RUN(test_controls);
     RUN(test_cut_at_hits);

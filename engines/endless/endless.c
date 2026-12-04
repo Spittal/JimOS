@@ -1,8 +1,9 @@
 /*
  * Endless: the OP-1's quick step sequencer (the guide 7.3-7.4, p. 16-17; docs/plans/m5-time.md), a note effect.
  *
- * Recording: hold shift and play: each key stores a step (it moves on when the key is released). With a key still
- * held, > makes the note a step longer (a tie); shift + > stores a rest; shift + < deletes the last step. 128 steps.
+ * Recording: hold shift and play: each key stores a step, and keys pressed together store a chord on one step (up to
+ * four notes; the owner, 2026-12-03): the step moves on when every key is let go. With a key still held, > makes the
+ * step a step longer (a tie); shift + > stores a rest; shift + < deletes the last step. 128 steps.
  * Playing: a key (no shift) starts it, transposed by the key's distance from C4 (keys mode "start": not transposed, for
  * drums); releasing every key stops it unless hold is on. A new key while it plays changes the transposition at the
  * next step. < and > (no shift, no key recording) move it an octave.
@@ -10,8 +11,8 @@
  * Time: steps fall on the clock's ticks (jim/dsp/tick.h; 96 a beat), so a step starts on its exact frame whatever
  * the host's block size. A sequence starts on the tick after its key: within 5 ms at 120 BPM. Steps go in pairs, and
  * swing moves the second of each pair later: 50% none, 75% the most. A pattern of 16 decides which grid steps play the
- * next note (a dot) and which are silent; rotate turns it. Each note sounds until the next step that plays starts (a
- * tie keeps it on).
+ * next step (a dot) and which are silent; rotate turns it. A step's notes sound together until the next step that
+ * plays starts (a tie keeps them on).
  *
  * The audio path does no division: the settings' arithmetic is done when they change (handle_event).
  */
@@ -25,7 +26,8 @@
 
 #define NO_NOTE 0xFFu
 #define HELD_MAX 8u
-#define PENDING_MAX 6u
+#define CHORD_MAX 4u   /* notes a step holds: the voices of the OP-1's synths */
+#define PENDING_MAX 8u /* a chord's audition, on and off; with a step's 2 x CHORD_MAX, within JIM_NOTES_MAX */
 #define STEP_CHOICES 8u
 #define PATTERNS 9u
 #define DIRECTIONS 3u
@@ -46,7 +48,8 @@ static const char *const direction_names[DIRECTIONS + 1] = { "forward", "reverse
 
 typedef struct endless_state {
     /* the sequence */
-    uint8_t note[JIM_ENDLESS_STEPS]; /* a MIDI note, JIM_ENDLESS_REST or JIM_ENDLESS_TIE */
+    uint8_t note[JIM_ENDLESS_STEPS];  /* a MIDI note (a chord's first), JIM_ENDLESS_REST or JIM_ENDLESS_TIE */
+    uint8_t chord[JIM_ENDLESS_STEPS][CHORD_MAX - 1u]; /* a chord's other notes, NO_NOTE where none */
     uint8_t velocity[JIM_ENDLESS_STEPS];
     uint8_t count;
     /* the settings (handle_event works out what the audio path needs) */
@@ -61,8 +64,9 @@ typedef struct endless_state {
     uint16_t pair;      /* ticks in two steps */
     uint16_t swung;     /* the second step's tick in the pair */
     /* the keys */
-    uint8_t rec_key;    /* the key held while recording (shift), NO_NOTE if none */
-    uint8_t audition;   /* the note sounding for it, NO_NOTE if none */
+    uint8_t rec_keys[CHORD_MAX]; /* the keys held while recording (shift), each heard while held; NO_NOTE: none */
+    uint8_t rec_count;  /* how many: the step is done when it comes back to 0 */
+    uint8_t rec_step;   /* the step they write to */
     uint8_t held[HELD_MAX];
     uint8_t held_count;
     uint8_t root;       /* the key transposing it */
@@ -71,7 +75,7 @@ typedef struct endless_state {
     uint8_t starting;   /* starts at the next tick */
     uint8_t pos;        /* the next step */
     uint8_t played;     /* the step playing (for the screen) */
-    uint8_t sounding;   /* the note it plays now, NO_NOTE if none */
+    uint8_t sounding[CHORD_MAX]; /* the notes it plays now, NO_NOTE where none */
     uint8_t grid;       /* grid steps since the start, 0..15: the pattern's place */
     uint16_t pair_tick; /* ticks into the pair */
     int8_t crank;       /* steps turned by hand, not yet played */
@@ -114,10 +118,36 @@ static void pend(endless_state *s, uint8_t type, uint8_t note, uint8_t velocity)
 
 static void silence(endless_state *s)
 {
-    if (s->sounding != NO_NOTE) {
-        pend(s, JIM_EVENT_NOTE_OFF, s->sounding, 0);
-        s->sounding = NO_NOTE;
+    for (uint32_t i = 0; i < CHORD_MAX; i++) {
+        if (s->sounding[i] != NO_NOTE) {
+            pend(s, JIM_EVENT_NOTE_OFF, s->sounding[i], 0);
+            s->sounding[i] = NO_NOTE;
+        }
     }
+}
+
+/* A step's notes: `out` gets its first and its chord's (up to CHORD_MAX); a rest or a tie: none. */
+static uint32_t step_notes(const endless_state *s, uint32_t i, uint8_t *out)
+{
+    uint32_t n = 0;
+    if (s->note[i] < JIM_ENDLESS_TIE) {
+        out[n++] = s->note[i];
+        for (uint32_t j = 0; j < CHORD_MAX - 1u; j++) {
+            if (s->chord[i][j] < 0x80u) {
+                out[n++] = s->chord[i][j];
+            }
+        }
+    }
+    return n;
+}
+
+static void put_step(endless_state *s, uint8_t note, uint8_t velocity)
+{
+    s->note[s->count] = note;
+    for (uint32_t j = 0; j < CHORD_MAX - 1u; j++) {
+        s->chord[s->count][j] = NO_NOTE;
+    }
+    s->velocity[s->count++] = velocity;
 }
 
 static void stop(endless_state *s)
@@ -141,7 +171,9 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     endless_state *s = state;
     s->step = 4; /* 1/16: a tape bar is 16 steps (the guide, 7.4) */
     s->swing_pct = 50;
-    s->rec_key = s->audition = s->sounding = NO_NOTE;
+    for (uint32_t i = 0; i < CHORD_MAX; i++) {
+        s->rec_keys[i] = s->sounding[i] = NO_NOTE;
+    }
     s->root = JIM_ENDLESS_ROOT;
     s->rng = 0x2545F491u;
     s->clock = config ? config->clock : NULL;
@@ -163,17 +195,37 @@ static void held_remove(endless_state *s, uint8_t note)
 
 static void note_on(endless_state *s, const jim_event *e)
 {
-    if (e->param & JIM_NOTE_SHIFT) { /* record a step, and let it be heard */
-        if (s->count < JIM_ENDLESS_STEPS) {
-            s->note[s->count] = e->note;
-            s->velocity[s->count] = e->velocity ? e->velocity : VELOCITY;
-            s->count++;
+    if (e->param & JIM_NOTE_SHIFT) { /* record: a step, or a note of the chord on it while keys are held */
+        const uint8_t velocity = e->velocity ? e->velocity : VELOCITY;
+        uint32_t free = CHORD_MAX;
+        for (uint32_t i = 0; i < CHORD_MAX; i++) {
+            if (s->rec_keys[i] == e->note) {
+                return; /* held already */
+            }
+            free = s->rec_keys[i] == NO_NOTE && free == CHORD_MAX ? i : free;
         }
-        if (s->audition != NO_NOTE) {
-            pend(s, JIM_EVENT_NOTE_OFF, s->audition, 0);
+        if (free == CHORD_MAX) {
+            return; /* a chord holds four: the fifth key is neither stored nor heard */
         }
-        s->rec_key = s->audition = e->note;
-        pend(s, JIM_EVENT_NOTE_ON, e->note, e->velocity ? e->velocity : VELOCITY);
+        if (s->rec_count && s->rec_step < s->count && s->note[s->rec_step] < JIM_ENDLESS_TIE) {
+            for (uint32_t j = 0; j < CHORD_MAX - 1u && s->note[s->rec_step] != e->note; j++) { /* the same step */
+                if (s->chord[s->rec_step][j] == e->note) {
+                    break; /* let go and pressed again while the others are held: there already */
+                }
+                if (s->chord[s->rec_step][j] == NO_NOTE) {
+                    s->chord[s->rec_step][j] = e->note;
+                    break;
+                }
+            }
+        } else if (s->count < JIM_ENDLESS_STEPS) {
+            s->rec_step = s->count;
+            put_step(s, e->note, velocity);
+        } else {
+            s->rec_step = JIM_ENDLESS_STEPS; /* full: heard, not stored */
+        }
+        s->rec_keys[free] = e->note;
+        s->rec_count++;
+        pend(s, JIM_EVENT_NOTE_ON, e->note, velocity);
         return;
     }
     held_remove(s, e->note);
@@ -189,13 +241,13 @@ static void note_on(endless_state *s, const jim_event *e)
 
 static void note_off(endless_state *s, const jim_event *e)
 {
-    if (e->note == s->rec_key) { /* the recorded key's release: the step is done */
-        s->rec_key = NO_NOTE;
-        if (s->audition != NO_NOTE) {
-            pend(s, JIM_EVENT_NOTE_OFF, s->audition, 0);
-            s->audition = NO_NOTE;
+    for (uint32_t i = 0; i < CHORD_MAX; i++) {
+        if (s->rec_keys[i] == e->note) { /* a recorded key let go: the step is done when they all are */
+            s->rec_keys[i] = NO_NOTE;
+            s->rec_count--;
+            pend(s, JIM_EVENT_NOTE_OFF, e->note, 0);
+            return;
         }
-        return;
     }
     held_remove(s, e->note);
     if (s->held_count) {
@@ -212,12 +264,10 @@ static void key(endless_state *s, const jim_event *e)
     }
     const int shift = e->note != 0;
     if (e->param == JIM_MKEY_RIGHT) {
-        if (s->rec_key != NO_NOTE && s->count && s->count < JIM_ENDLESS_STEPS) {
-            s->note[s->count] = JIM_ENDLESS_TIE; /* a long note: the held key's step lasts one more */
-            s->velocity[s->count++] = 0;
+        if (s->rec_count && s->count && s->count < JIM_ENDLESS_STEPS) {
+            put_step(s, JIM_ENDLESS_TIE, 0); /* a long note: the held keys' step lasts one more */
         } else if (shift && s->count < JIM_ENDLESS_STEPS) {
-            s->note[s->count] = JIM_ENDLESS_REST;
-            s->velocity[s->count++] = 0;
+            put_step(s, JIM_ENDLESS_REST, 0);
         } else if (!shift && s->octave < 2) {
             s->octave++;
         }
@@ -276,10 +326,13 @@ static void handle_event(void *state, const jim_event *e)
         s->crank = 0;
         s->crank_note_ticks = 0;
         stop(s);
-        if (s->audition != NO_NOTE) {
-            pend(s, JIM_EVENT_NOTE_OFF, s->audition, 0);
+        for (uint32_t i = 0; i < CHORD_MAX; i++) {
+            if (s->rec_keys[i] != NO_NOTE) {
+                pend(s, JIM_EVENT_NOTE_OFF, s->rec_keys[i], 0);
+                s->rec_keys[i] = NO_NOTE;
+            }
         }
-        s->audition = s->rec_key = NO_NOTE;
+        s->rec_count = 0;
         break;
     default: break;
     }
@@ -309,6 +362,18 @@ static uint8_t transposed(const endless_state *s, uint8_t note)
     return (uint8_t)(n < 0 ? 0 : n > 127 ? 127 : n);
 }
 
+/* Every note sounding ends at `frame`. */
+static uint32_t release_all(endless_state *s, jim_event *out, uint32_t n, uint32_t max, uint32_t frame)
+{
+    for (uint32_t j = 0; j < CHORD_MAX; j++) {
+        if (s->sounding[j] != NO_NOTE) {
+            n = emit(out, n, max, frame, JIM_EVENT_NOTE_OFF, s->sounding[j], 0);
+            s->sounding[j] = NO_NOTE;
+        }
+    }
+    return n;
+}
+
 /* The next step's index, moving `pos` on; `back` (the crank turned back): the step before the one played last. */
 static uint8_t next_index(endless_state *s, int back)
 {
@@ -336,18 +401,16 @@ static uint32_t play_step(endless_state *s, jim_event *out, uint32_t n, uint32_t
         return n;
     }
     const uint8_t i = next_index(s, back);
-    const uint8_t v = s->note[i];
     s->played = i;
-    if (v == JIM_ENDLESS_TIE) {
+    if (s->note[i] == JIM_ENDLESS_TIE) {
         return n;
     }
-    if (s->sounding != NO_NOTE) {
-        n = emit(out, n, max, frame, JIM_EVENT_NOTE_OFF, s->sounding, 0);
-        s->sounding = NO_NOTE;
-    }
-    if (v != JIM_ENDLESS_REST) {
-        s->sounding = transposed(s, v);
-        n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, s->sounding, s->velocity[i] ? s->velocity[i] : VELOCITY);
+    n = release_all(s, out, n, max, frame);
+    uint8_t notes[CHORD_MAX];
+    const uint32_t k = step_notes(s, i, notes);
+    for (uint32_t j = 0; j < k; j++) {
+        s->sounding[j] = transposed(s, notes[j]);
+        n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, s->sounding[j], s->velocity[i] ? s->velocity[i] : VELOCITY);
     }
     return n;
 }
@@ -360,11 +423,7 @@ static uint32_t grid_step(endless_state *s, jim_event *out, uint32_t n, uint32_t
     if ((pattern_masks[s->pattern] >> bit) & 1u) {
         return play_step(s, out, n, max, frame, 0);
     }
-    if (s->sounding != NO_NOTE) {
-        n = emit(out, n, max, frame, JIM_EVENT_NOTE_OFF, s->sounding, 0);
-        s->sounding = NO_NOTE;
-    }
-    return n;
+    return release_all(s, out, n, max, frame);
 }
 
 static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max)
@@ -390,10 +449,7 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
                          : jim_tick_read_own(&s->reader, frames, ticks, at, 4);
     for (uint32_t t = 0; t < k; t++) {
         if (s->crank_note_ticks && !s->playing && !--s->crank_note_ticks) {
-            if (s->sounding != NO_NOTE) {
-                n = emit(out, n, max, at[t], JIM_EVENT_NOTE_OFF, s->sounding, 0);
-                s->sounding = NO_NOTE;
-            }
+            n = release_all(s, out, n, max, at[t]);
         }
         if (!s->playing) {
             continue;
@@ -420,21 +476,32 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     (void)state, (void)in_left, (void)in_right, (void)out_left, (void)out_right, (void)frames; /* no audio */
 }
 
-/* Presets (ADR 0009): the steps; the settings are the host's values. Version 1: count, then each step's note and
- * velocity. */
+/* Presets (ADR 0009): the steps; the settings are the host's values. Version 2: count, then each step's notes and its
+ * velocity; a chord's notes but the last have their top bit set (0x80 | note), so a step of one note is two bytes, as
+ * in version 1 (count, then each step's note and velocity), which loads alike. */
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 {
     const endless_state *s = state;
     uint8_t *o = out;
-    const uint32_t bytes = 1u + 2u * s->count;
-    if (bytes > max) {
+    uint32_t bytes = 1u;
+    if (max < 1u) {
         return 0;
     }
-    o[0] = s->count;
     for (uint32_t i = 0; i < s->count; i++) {
-        o[1u + 2u * i] = s->note[i];
-        o[2u + 2u * i] = s->velocity[i];
+        uint8_t notes[CHORD_MAX];
+        const uint32_t k = step_notes(s, i, notes);
+        if (bytes + (k ? k : 1u) + 1u > max) {
+            return 0;
+        }
+        if (k == 0u) {
+            o[bytes++] = s->note[i];
+        }
+        for (uint32_t j = 0; j < k; j++) {
+            o[bytes++] = (uint8_t)(j + 1u < k ? 0x80u | notes[j] : notes[j]);
+        }
+        o[bytes++] = s->velocity[i];
     }
+    o[0] = s->count;
     return bytes;
 }
 
@@ -442,13 +509,38 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 {
     endless_state *s = state;
     const uint8_t *b = in;
-    if (version != 1u || bytes < 1u || b[0] > JIM_ENDLESS_STEPS || bytes < 1u + 2u * b[0]) {
+    if ((version != 1u && version != 2u) || bytes < 1u || b[0] > JIM_ENDLESS_STEPS) {
         return -1;
     }
-    s->count = b[0];
-    for (uint32_t i = 0; i < s->count; i++) {
-        s->note[i] = b[1u + 2u * i];
-        s->velocity[i] = b[2u + 2u * i];
+    uint32_t at = 1u;
+    for (uint32_t i = 0; i < b[0]; i++) { /* check it all before anything changes */
+        uint32_t k = 0;
+        while (at < bytes && (b[at] & 0x80u) && b[at] < JIM_ENDLESS_TIE && version == 2u) {
+            at++, k++;
+        }
+        if (k >= CHORD_MAX || at + 2u > bytes) {
+            return -1;
+        }
+        at += 2u;
+    }
+    s->count = 0;
+    at = 1u;
+    for (uint32_t i = 0; i < b[0]; i++) {
+        uint32_t k = 0;
+        uint8_t chord[CHORD_MAX - 1u];
+        while ((b[at] & 0x80u) && b[at] < JIM_ENDLESS_TIE && version == 2u) {
+            chord[k++] = b[at++] & 0x7Fu;
+        }
+        const uint8_t last = b[at++], velocity = b[at++];
+        if (k) { /* the first note is the step's; the others its chord */
+            put_step(s, chord[0], velocity);
+            for (uint32_t j = 1; j < k; j++) {
+                s->chord[i][j - 1u] = chord[j];
+            }
+            s->chord[i][k - 1u] = last;
+        } else {
+            put_step(s, last, velocity);
+        }
     }
     s->pos = 0;
     return 0;
@@ -457,7 +549,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 static JIM_COLD int animating(const void *state)
 {
     const endless_state *s = state;
-    return s->playing || s->sounding != NO_NOTE;
+    return s->playing || s->sounding[0] != NO_NOTE;
 }
 
 static JIM_COLD void note_name(char *out, int max, uint8_t note)
@@ -469,8 +561,8 @@ static JIM_COLD void note_name(char *out, int max, uint8_t note)
     jim_str_append(out, max, octave);
 }
 
-/* The steps as a strip of 32 (the page with the step playing, or the last stored), each a bar at its pitch; a tie
- * joins its cell to the one before; then the settings. */
+/* The steps as a strip of 32 (the page with the step playing, or the last stored), each a bar at its pitch (a chord:
+ * a bar for each note); a tie joins its cell to the one before; then the settings. */
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const endless_state *s = state;
@@ -481,13 +573,18 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     char text[32];
 
     /* the page holds the step being played, or else the one the next note is written to (the edit position) */
-    const uint32_t focus = s->playing ? s->played : s->count < JIM_ENDLESS_STEPS ? s->count : s->count - 1u;
+    const uint32_t focus = s->playing                                ? s->played
+                           : s->rec_count && s->rec_step < s->count ? s->rec_step
+                           : s->count < JIM_ENDLESS_STEPS           ? s->count
+                                                                    : s->count - 1u;
     const uint32_t first = focus / 32u * 32u, cell = (uint32_t)w / 32u;
     int lo = 127, hi = 0; /* the page's notes span the strip's height (an octave at least) */
+    uint8_t notes[CHORD_MAX];
     for (uint32_t i = first; i < first + 32u && i < s->count; i++) {
-        if (s->note[i] < JIM_ENDLESS_TIE) {
-            lo = s->note[i] < lo ? s->note[i] : lo;
-            hi = s->note[i] > hi ? s->note[i] : hi;
+        const uint32_t k = step_notes(s, i, notes);
+        for (uint32_t j = 0; j < k; j++) {
+            lo = notes[j] < lo ? notes[j] : lo;
+            hi = notes[j] > hi ? notes[j] : hi;
         }
     }
     const int span = hi - lo < 12 ? 12 : hi - lo;
@@ -499,22 +596,25 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
             continue;
         }
         const jim_rgb565 colour = s->playing && step == s->played ? JIM_UI_ACCENT : JIM_UI_TEXT;
-        uint8_t v = s->note[step];
+        uint32_t held = step;
         int joined = 0;
-        for (uint32_t back = step; v == JIM_ENDLESS_TIE && back > 0u;) { /* a tie: the pitch of the note it holds */
-            v = s->note[--back];
+        while (s->note[held] == JIM_ENDLESS_TIE && held > 0u) { /* a tie: the pitches of the step it holds */
+            held--;
             joined = 1;
         }
-        if (v == JIM_ENDLESS_REST || v == JIM_ENDLESS_TIE) {
-            continue;
+        const uint32_t k = step_notes(s, held, notes);
+        for (uint32_t j = 0; j < k; j++) {
+            const int y = top + strip_h - 6 - ((int)notes[j] - lo) * (strip_h - 10) / span;
+            jim_fill(c, joined ? cx - 1 : cx + 1, y, cx + (int)cell - 1, y + 3, colour);
         }
-        const int y = top + strip_h - 6 - ((int)v - lo) * (strip_h - 10) / span;
-        jim_fill(c, joined ? cx - 1 : cx + 1, y, cx + (int)cell - 1, y + 3, colour);
     }
-    if (!s->playing && s->count < JIM_ENDLESS_STEPS) { /* the owner: a blue bar under the step being edited */
-        const int ex = x0 + (int)((s->count - first) * cell);
+    /* the owner: a blue bar under the step being edited; while keys are held, the step they write to (it moves on when
+     * they are all let go) */
+    const uint32_t edit = s->rec_count && s->rec_step < s->count ? s->rec_step : s->count;
+    if (!s->playing && edit < JIM_ENDLESS_STEPS && edit >= first && edit < first + 32u) {
+        const int ex = x0 + (int)((edit - first) * cell);
         jim_fill(c, ex, top + strip_h + 1, ex + (int)cell - 1, top + strip_h + 4, jim_ui_encoder_colour(JIM_ENCODER_1));
-        jim_decimal(text, s->count + 1);
+        jim_decimal(text, (int32_t)edit + 1);
         jim_ui_note("endless.edit", text, ex, top + strip_h + 1, (int)cell, 3);
     }
     jim_decimal(text, s->count);
@@ -546,9 +646,17 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
     jim_text(c, x0, y2, 1, text, JIM_UI_DIM);
     jim_ui_note("endless.direction", direction_names[s->direction], x0, y2, w / 2, JIM_GLYPH_H);
-    if (s->rec_key != NO_NOTE) {
-        note_name(text, sizeof text, s->rec_key);
-        jim_str_append(text, sizeof text, " recording");
+    if (s->rec_count) { /* the keys held, as they are stored: a chord's notes */
+        text[0] = 0;
+        for (uint32_t i = 0; i < CHORD_MAX; i++) {
+            if (s->rec_keys[i] != NO_NOTE) {
+                char name[8];
+                note_name(name, sizeof name, s->rec_keys[i]);
+                jim_str_append(text, sizeof text, name);
+                jim_str_append(text, sizeof text, " ");
+            }
+        }
+        jim_str_append(text, sizeof text, "recording");
     } else if (s->playing) {
         note_name(text, sizeof text, s->root);
         jim_str_append(text, sizeof text, " playing");
@@ -591,9 +699,10 @@ const jim_module jim_engine_endless = {
         [JIM_ENDLESS_PARAM_KEYS] = keys_names,
         [JIM_ENDLESS_PARAM_DIRECTION] = direction_names,
     },
-    .help = { "shift + keys: record steps", "a key plays it, from c4", "> with a key held: longer" },
+    .help = { "shift + keys: record steps", "keys together: a chord on a step", "a key plays it, from c4",
+              "> with keys held: longer" },
     .key_help = key_help,
-    .state_version = 1,
+    .state_version = 2, /* chords (version 1 loads too) */
     .init = init,
     .handle_event = handle_event,
     .process = process,
