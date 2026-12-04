@@ -596,6 +596,23 @@ static void test_modulation(void)
     jim_audio_send(JIM_SLOT_SYNTH, &on);
     block();
     CHECK_EQ_I(retriggers, 1); /* a channel's notes reach its modulators */
+    /* The player's off (white's click): a modulator off isn't run and its target goes back to its base; an effect
+     * off passes its sound through; both on again as they were */
+    CHECK_EQ_I(jim_os_set_off(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 1), 0);
+    CHECK_EQ_I(jim_os_is_off(JIM_UNIT_SYNTH, JIM_MOD_PLACE), 1);
+    block();
+    CHECK_EQ_I(block(), P + 300);
+    CHECK_EQ_I(jim_os_set_off(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0), 0);
+    block();
+    CHECK_EQ_I(block(), P + 2000 + 300);
+    CHECK_EQ_I(jim_os_set_off(JIM_UNIT_SYNTH, 2, 1), 0);
+    CHECK_EQ_I(jim_os_bypassed(JIM_UNIT_SYNTH, 2), 0); /* not the guard's */
+    CHECK_EQ_I(block(), 300);
+    CHECK_EQ_I(jim_os_set_off(JIM_UNIT_SYNTH, 2, 0), 0);
+    block();
+    CHECK_EQ_I(block(), P + 2000 + 300);
+    CHECK_EQ_I(jim_os_set_off(JIM_UNIT_SYNTH, 3, 1), -1); /* nothing there */
+    CHECK_EQ_I(jim_os_set_off(JIM_UNIT_SYNTH, 0, 1), -1); /* a source isn't turned off */
     jim_os_remove(JIM_UNIT_SYNTH, 2); /* the target gone: the route with it */
     CHECK_EQ_I(block(), 300);
     CHECK_EQ_I(jim_os_route(JIM_UNIT_TAPE, 0, JIM_UNIT_SYNTH, 0, 0), -1); /* the tape has no modulators */

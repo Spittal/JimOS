@@ -43,7 +43,8 @@ static struct jim_view_place {
     const jim_module *module;
     void *state, *bulk;
     uint8_t values[JIM_PARAM_COUNT];
-    uint8_t bypassed;
+    uint8_t bypassed; /* the guard's */
+    uint8_t off;      /* the player's (jim_os_set_off): the audio path's bypassed is either */
     uint32_t added; /* when it was inserted (a count): the guard bypasses the newest first */
 } view[JIM_UNITS][PLACES] MAIN_LOOP_DATA; /* main loop only: SDRAM (cleared once, at the first jim_os_memory) */
 static int view_ready; /* L1 .bss, zeroed at start: whether `view` has been cleared */
@@ -647,6 +648,7 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
     view[unit][place].state = state;
     view[unit][place].bulk = bulk;
     view[unit][place].bypassed = 0;
+    view[unit][place].off = 0;
     static uint32_t inserts;
     view[unit][place].added = ++inserts;
     starting_values(unit, place, e);
@@ -687,7 +689,7 @@ JIM_COLD int jim_os_remove(jim_unit unit, unsigned place)
     for (unsigned u = 0; u < JIM_UNITS; u++) { /* room again, maybe: the bypassed get another go (the guard) */
         for (unsigned p = 1; p <= view_lengths[u]; p++) {
             if (view[u][p].bypassed && !queue_full()) {
-                const jim_event on = { 0, JIM_EVENT_PARAM, 0, 0, 0, 0 };
+                const jim_event on = { 0, JIM_EVENT_PARAM, view[u][p].off, 0, 0, 0 }; /* the player's off stays off */
                 push(CMD_BYPASS, u, p, &on, 0, 0);
                 view[u][p].bypassed = 0;
             }
@@ -699,6 +701,36 @@ JIM_COLD int jim_os_remove(jim_unit unit, unsigned place)
 JIM_COLD int jim_os_bypassed(jim_unit unit, unsigned place)
 {
     return (unsigned)unit < JIM_UNITS && place >= 1u && place <= view_lengths[unit] && view[unit][place].bypassed;
+}
+
+/* An effect's place (1..length) or a modulator's that holds one: what the player may turn off. */
+JIM_COLD static int switchable(unsigned unit, unsigned place)
+{
+    return unit < JIM_UNITS && ((place >= 1u && place <= view_lengths[unit]) ||
+                                (place >= JIM_MOD_PLACE && place < PLACES && view[unit][place].module));
+}
+
+JIM_COLD int jim_os_set_off(jim_unit unit, unsigned place, int off)
+{
+    if (!switchable((unsigned)unit, place) || queue_full()) {
+        return -1;
+    }
+    off = off != 0;
+    if (view[unit][place].off != off) {
+        view[unit][place].off = (uint8_t)off;
+        const jim_event ev = { 0, JIM_EVENT_PARAM, (uint8_t)(off || view[unit][place].bypassed), 0, 0, 0 };
+        push(CMD_BYPASS, unit, place, &ev, 0, 0);
+        char line[48];
+        jim_str_copy(line, sizeof line, off ? "off: " : "on: ");
+        jim_str_append(line, sizeof line, view[unit][place].module->name);
+        jim_hal_log(JIM_LOG_INFO, "module", line);
+    }
+    return 0;
+}
+
+JIM_COLD int jim_os_is_off(jim_unit unit, unsigned place)
+{
+    return switchable((unsigned)unit, place) && view[unit][place].off;
 }
 
 JIM_COLD const jim_module *jim_audio_guard(void)
@@ -719,7 +751,8 @@ JIM_COLD const jim_module *jim_audio_guard(void)
     unsigned best_u = 0, best_p = 0;
     for (unsigned u = 0; u < JIM_UNITS; u++) {
         for (unsigned p = 1; p <= view_lengths[u]; p++) {
-            if (!view[u][p].bypassed && (!best_p || view[u][p].added > view[best_u][best_p].added)) {
+            if (!view[u][p].bypassed && !view[u][p].off &&
+                (!best_p || view[u][p].added > view[best_u][best_p].added)) {
                 best_u = u;
                 best_p = p;
             }
@@ -864,6 +897,7 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
     view[unit][place].state = state;
     view[unit][place].bulk = bulk;
     view[unit][place].bypassed = 0;
+    view[unit][place].off = 0;
     if (e) {
         starting_values(unit, place, e);
         record(unit, place, bulk_bytes, sample, loaded);
@@ -1119,9 +1153,12 @@ static void modulate(uint32_t n)
             if (!m->module || !m->module->modulate) {
                 continue;
             }
-            const uint32_t t0 = jim_hal_cycles();
-            const q15 offset = m->module->modulate(m->state, n);
-            cycles_now[unit][JIM_MOD_PLACE + k] += jim_hal_cycles() - t0;
+            q15 offset = 0; /* off (the player's): not run, and its target goes back to its base */
+            if (!m->bypassed) {
+                const uint32_t t0 = jim_hal_cycles();
+                offset = m->module->modulate(m->state, n);
+                cycles_now[unit][JIM_MOD_PLACE + k] += jim_hal_cycles() - t0;
+            }
             const place_t *t = rt->to ? &graph[rt->unit][rt->place] : 0;
             if (!t || !t->module) {
                 continue;
@@ -1215,6 +1252,8 @@ static void apply(uint32_t t)
             graph[unit][place].bypassed = queue[i].event.note;
             over_run = 0;
             overloads_at_bypass = overloads;
+        } else if (place >= JIM_MOD_PLACE) { /* a modulator off: not run, its target back to its base */
+            graph[unit][place].bypassed = queue[i].event.note;
         }
         break;
     default:

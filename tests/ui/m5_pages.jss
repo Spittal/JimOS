@@ -215,7 +215,8 @@ down help
 expect ui help == modulators / lfo
 expect ui hint.0 == blue turn: rate
 expect ui hint.1 == blue click: back
-expect ui hint.4 == orange click: open it | shift: delete it
+expect ui hint.3 == white click: on, off
+expect ui hint.5 == orange click: open it | shift: delete it
 up help
 # shift + orange moves it, as an effect
 down shift
@@ -227,6 +228,14 @@ turn enc4 1
 expect ui list.value != cutoff
 # T4 shows the one shown last; a blue click from the list goes back to it
 press enc1
+expect ui bar.crumbs == synth / 1/2 lfo
+press enc3           # white's click: off (the owner), and on again
+expect ui bar.crumbs == synth / 1/2 lfo off
+expect log off: lfo
+down help
+expect ui hint.3 == white click: on, off
+up help
+press enc3
 expect ui bar.crumbs == synth / 1/2 lfo
 # shift + orange click: the pop-up; orange deletes
 down shift

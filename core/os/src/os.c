@@ -334,7 +334,9 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
         if ((turn || shift_turn) && n < max) {
             h[n++] = jim_ui_enc_hint((jim_encoder)e, 0, turn, shift_turn);
         }
-        const char *tap = m->taps ? m->taps[e] : 0, *shift_tap = m->taps ? m->taps[JIM_PARAM_SHIFT + e] : 0;
+        /* white's click on an effect's or a modulator's page: on, off (the shell's; the owner, 2026-12-03) */
+        const char *tap = e == 2 && on_stack(os.mode) >= 0 ? "on, off" : m->taps ? m->taps[e] : 0;
+        const char *shift_tap = m->taps ? m->taps[JIM_PARAM_SHIFT + e] : 0;
         if ((tap || shift_tap) && n < max) {
             h[n++] = jim_ui_enc_hint((jim_encoder)e, 1, tap, shift_tap);
         }
@@ -670,7 +672,8 @@ static void draw_tape_list(const jim_canvas *c)
     }
 }
 
-/* A stack's row on its list: the name, a value ("bypassed": the guard's; a modulator's target), and a small bar per
+/* A stack's row on its list: the name, a value ("off": white's click; "bypassed": the guard's; a modulator's
+ * target), and a small bar per
  * listed control in its encoder's colour (ABI 5: blue, green, white). */
 static jim_ui_row stack_row(int s, jim_unit unit, unsigned i)
 {
@@ -678,7 +681,9 @@ static jim_ui_row stack_row(int s, jim_unit unit, unsigned i)
     const jim_module *m = jim_os_slot_module(unit, place);
     const uint8_t *v = jim_audio_values(unit, place);
     const char *value = jim_os_bypassed(unit, place) ? "bypassed" : "";
-    if (s == STACK_MODS) {
+    if (jim_os_is_off(unit, place)) {
+        value = "off"; /* the player's (white's click) */
+    } else if (s == STACK_MODS) {
         const unsigned k = place - JIM_MOD_PLACE;
         const jim_module *t = jim_os_slot_module((jim_unit)os.target[unit][k].unit, os.target[unit][k].place);
         value = t && movable(t, os.target[unit][k].param) ? t->params[os.target[unit][k].param].name : "no target";
@@ -728,7 +733,7 @@ static void draw_stack_list(const jim_canvas *c, int s, jim_unit unit)
     }
     /* Help, with icons (the owner, E100): the controls left to right, blue first, each encoder's turn before its
      * click; titled with where the cursor is ("effects / drive"). */
-    jim_ui_hint hints[10];
+    jim_ui_hint hints[12];
     int n = 0;
     static char title[JIM_UI_VALUE_MAX];
     if (os.view == VIEW_ADD) {
@@ -759,6 +764,9 @@ static void draw_stack_list(const jim_canvas *c, int s, jim_unit unit)
             }
             if (k == 0) {
                 hints[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0);
+            }
+            if (k == 2) {
+                hints[n++] = jim_ui_enc_hint(JIM_ENCODER_3, 1, "on, off", 0);
             }
         }
         hints[n++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", "move it");
@@ -878,7 +886,9 @@ void jim_os_draw(const jim_canvas *c)
         jim_str_append(place, sizeof place, " ");
         jim_str_append(place, sizeof place, module->name);
         const uint32_t cpu = jim_os_cpu(unit, shown);
-        if (jim_os_bypassed(unit, shown)) {
+        if (jim_os_is_off(unit, shown)) {
+            jim_str_append(place, sizeof place, " off"); /* the player's: white's click */
+        } else if (jim_os_bypassed(unit, shown)) {
             jim_str_append(place, sizeof place, " bypassed"); /* over budget (the guard) */
         } else if (cpu) {
             jim_str_append(place, sizeof place, " ");
@@ -1269,7 +1279,8 @@ static void show_stack(int mode, int s)
  *   Shift + T3, shift + T4: the list: a row each in order, then "add new effect" ("add new modulator").
  *   On the list: orange click opens the row, or on "add new" enters what can be added beside it; shift + orange click
  *   asks to delete the row. There: orange click adds it at the end and opens it, blue click goes back.
- *   On the pop-up: orange click deletes, any other key keeps it. */
+ *   On the pop-up: orange click deletes, any other key keeps it.
+ *   White's click, on a page or a row: that effect or modulator off, or on again. */
 static int stack_key(jim_key key, int down)
 {
     const int mode = os.mode;
@@ -1311,6 +1322,22 @@ static int stack_key(jim_key key, int down)
         } else if (down && (mode != MODE_MASTER || jim_os_slot_module(JIM_UNIT_MIXER, 0))) {
             os.view = VIEW_PAGE; /* the source; the mixer key's T1, the mixer (ADR 0009) */
             os.page[mode] = PAGE_SOURCE;
+        }
+        return 1;
+    }
+    if (key == JIM_KEY_ENC3 && !os.shift && os.view != VIEW_ADD) {
+        /* white's click: the effect or modulator on the page, or the list's row, off or on again (the owner,
+         * 2026-12-03); it takes the white tap of a module on a stack's page */
+        const int s = page_stack(mode);
+        const jim_unit unit = mode_unit(mode);
+        const unsigned count = s >= 0 ? stack_count(s, unit) : 0u;
+        const unsigned i = os.view == VIEW_PAGE ? stack_shown(s, unit) : os.row;
+        if (s < 0 || (os.view == VIEW_PAGE && on_stack(mode) < 0)) {
+            return 0;
+        }
+        if (down && i < count) {
+            const unsigned place = stack_place(s, unit, i);
+            jim_os_set_off(unit, place, !jim_os_is_off(unit, place));
         }
         return 1;
     }

@@ -101,8 +101,9 @@ down help
 expect ui help == effects / drive           # the row: blue, then the bars' encoders, then orange's clicks
 expect ui hint.0 == blue click: back
 expect ui hint.1 == white turn: mix
-expect ui hint.2 == orange turn: scroll list | shift: move it
-expect ui hint.3 == orange click: open it | shift: delete it
+expect ui hint.2 == white click: on, off   # the owner: white's click turns it off or on
+expect ui hint.3 == orange turn: scroll list | shift: move it
+expect ui hint.4 == orange click: open it | shift: delete it
 expect screen golden/effects-row-help.png
 up help
 expect screen golden/effects-list.png
@@ -124,6 +125,33 @@ down shift
 turn enc4 1                                 # not the "add" row: nothing moves
 up shift
 expect ui left.1 == drive
+
+# White's click (the owner, 2026-12-03): the row's effect off, and on again; on its page too
+turn enc4 -1
+expect ui list.selected == drive
+press enc3
+expect log off: drive
+expect ui list.value == off
+expect screen golden/effects-off.png
+press enc3
+expect log on: drive
+expect ui list.value == >
+press enc4                                  # its page
+expect ui bar.crumbs == synth / 2/2 drive
+down help
+expect ui hint.3 == white click: on, off
+up help
+press enc3
+expect ui bar.crumbs == synth / 2/2 drive off
+down c4
+wait 200
+expect audio active                         # off: its sound passes through
+up c4
+press enc3
+expect ui bar.crumbs == synth / 2/2 drive
+down shift
+press t3
+up shift
 
 # Shift + orange click: the pop-up; any other key keeps it, orange click deletes
 turn enc4 -2
