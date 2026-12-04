@@ -35,23 +35,62 @@ set(JIM_TESTS
     test_lfo:jim_engine_lfo
 )
 
+# Shards in the Blackfin simulator: test:K builds K programs, test_s0 .. test_s(K-1), each running every K-th RUN
+# (tests/support/test.h), so `ctest -j` spreads a long test over K cores. Host builds are not sharded (they are fast).
+# K comes from each function's simulator time (one function per shard, 14 at a time, 2026-12-04), chosen so a long
+# function shares its shard with short ones only. One function can't be split, and these set the floor: test_eq's
+# golden_and_block_size_invariance (about 105 s), test_engine_sub's golden (78 s) and play_modes (65 s), the golden or
+# block-size test of engine_sine, delay, reverb and drive (about 74 s each), endless's tempo_and_random (42 s).
+set(JIM_TEST_SHARDS_BFIN
+    test_eq:3
+    test_engine_sub:3
+    test_delay:7
+    test_reverb:7
+    test_engine_sine:2
+    test_drive:2
+    test_clock:4
+    test_tape:3
+    test_endless:2
+    test_drumsynth:2
+)
+
 foreach(spec IN LISTS JIM_TESTS)
     string(REPLACE ":" ";" parts "${spec}")
     list(GET parts 0 name)
     list(GET parts 1 deps)
     string(REPLACE "," ";" deps "${deps}")
 
-    if(JIM_TARGET STREQUAL "host")
-        add_executable(${name} ${name}.c support/test.c support/test_io_host.c)
-        target_compile_definitions(${name} PRIVATE JIM_TEST_HOST)
-        target_link_libraries(${name} PRIVATE m)
-    else()
-        jim_add_sim_executable(${name} ${name}.c support/test.c support/test_io_sim.c)
+    set(shards 1)
+    if(NOT JIM_TARGET STREQUAL "host")
+        foreach(shard_spec IN LISTS JIM_TEST_SHARDS_BFIN)
+            if(shard_spec MATCHES "^${name}:([0-9]+)$")
+                set(shards ${CMAKE_MATCH_1})
+            endif()
+        endforeach()
     endif()
-    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(${name} PRIVATE ${deps})
-    add_test(NAME ${name} COMMAND ${name})
-    set_tests_properties(${name} PROPERTIES LABELS unit TIMEOUT 300)
+
+    foreach(shard RANGE 1 ${shards})
+        math(EXPR shard "${shard} - 1")
+        if(shards EQUAL 1)
+            set(target ${name})
+        else()
+            set(target ${name}_s${shard})
+        endif()
+        if(JIM_TARGET STREQUAL "host")
+            add_executable(${target} ${name}.c support/test.c support/test_io_host.c)
+            target_compile_definitions(${target} PRIVATE JIM_TEST_HOST)
+            target_link_libraries(${target} PRIVATE m)
+        else()
+            jim_add_sim_executable(${target} ${name}.c support/test.c support/test_io_sim.c)
+        endif()
+        if(NOT shards EQUAL 1)
+            target_compile_definitions(${target} PRIVATE JIM_TEST_SHARDS=${shards} JIM_TEST_SHARD=${shard})
+        endif()
+        target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_link_libraries(${target} PRIVATE ${deps})
+        add_test(NAME ${target} COMMAND ${target})
+        set_tests_properties(${target} PROPERTIES LABELS unit TIMEOUT 300)
+    endforeach()
 endforeach()
 
 # Tests with their own minimal HAL: no storage (ADR 0009).

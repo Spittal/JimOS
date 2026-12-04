@@ -1,6 +1,7 @@
 #include "test.h"
 
 int test_failures;
+int test_run_place;
 
 void test_print_int(int64_t value)
 {
