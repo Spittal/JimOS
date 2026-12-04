@@ -157,6 +157,8 @@ typedef enum jim_ui_key {
     JIM_UI_KEY_MIC, JIM_UI_KEY_SEQ,
     JIM_UI_KEY_SYNTH, JIM_UI_KEY_DRUM, JIM_UI_KEY_TAPE, JIM_UI_KEY_MIXER,
     JIM_UI_KEY_HELP,
+    JIM_UI_KEY_LINE,   /* not keys: the input's sources (shift + mic), a jack plug */
+    JIM_UI_KEY_MODULE, /* and an input module (the library): a folder */
     JIM_UI_KEY_COUNT
 } jim_ui_key;
 void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key);
@@ -208,6 +210,12 @@ static inline int jim_ui_scroll(int at, int delta, int count)
     const int to = at + delta;
     return count < 1 || to < 0 ? 0 : to >= count ? count - 1 : to;
 }
+/* A choice shown big in the middle of the page for a moment, as the octave (the owner, 2026-12-03: shift + mic's
+ * input source): `label` small at the top, a row of `count` marks (jim_ui_key's, drawn three times their size, no
+ * cap), the `chosen` one bright in a frame, the others dim; `name` below. Records `record` (the name) and
+ * "<record>.N" (each mark's name). */
+void jim_ui_big_choice(const jim_canvas *c, const char *label, const jim_ui_key *marks, int count, int chosen,
+                       const char *name, const char *record);
 /* A value shown big in the middle of the page for a moment, over whatever is there (the stock firmware's octave when
  * the arrows move it): `value` large in a black box with a frame, `label` small above it. Records `record` (the
  * value). */

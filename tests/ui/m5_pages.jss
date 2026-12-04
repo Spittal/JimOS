@@ -252,14 +252,23 @@ expect ui bar.crumbs == synth / 1/1 lfo
 press t1
 expect ui bar.crumbs == synth / sub
 
-# Shift + mic: mic, line, the library (an input module: its page while the input is on)
+# Shift + mic: mic, line, the library (an input module: its page while the input is on); each change shows the sources
+# big in the middle for a moment, as icons with the chosen one framed (the owner, 2026-12-03: "like octave")
 press synth
 press mic
 down shift
 press mic
+expect ui input == line
+expect ui input.0 == mic
+expect ui input.1 == line
+expect ui input.2 == module
+expect screen golden/m5-input-line.png
 press mic
 up shift
+expect ui input == library
 expect ui bar.mode == input
+wait 1100ms
+expect no ui input
 expect screen golden/m5-library.png
 press mic
 expect ui bar.crumbs == synth / sub

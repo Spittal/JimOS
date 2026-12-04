@@ -87,7 +87,8 @@ static struct {
     uint8_t voice[2][JIM_PARAM_COUNT]; /* the synth's and the drum's voice banks (T2), 0..VALUE_MAX */
     const void *voice_sent[2];         /* the source state the bank was last sent to */
     int bend;                          /* shift + left or right held: -1, +1; 0 none */
-    uint32_t octave_until;             /* ms: the octave shown big in the middle until then (the stock's) */
+    uint8_t popup;                     /* POPUP_*: shown big in the middle until popup_until (the stock's octave) */
+    uint32_t popup_until;              /* ms */
     const jim_module *shown_module;    /* the module whose page is on screen (JIM_EVENT_SHOWN), its unit and place */
     jim_unit shown_unit;
     unsigned shown_place;
@@ -116,7 +117,8 @@ static struct {
     uint32_t next_battery; /* ms */
 } os;
 
-enum { PAGE_SOURCE, PAGE_EFFECTS, PAGE_MODS }; /* PAGE_EFFECTS + a stack */
+enum { PAGE_SOURCE, PAGE_EFFECTS, PAGE_MODS };
+enum { POPUP_NONE, POPUP_OCTAVE, POPUP_SOURCE }; /* the arrows' octave; shift + mic's source (the owner, 2026-12-03) */ /* PAGE_EFFECTS + a stack */
 enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
 /* ADR 0009: pages over a mode's: T2's voice bank; the sequencer key's note effect, and shift + it the list of them; the
  * tempo key's clock; the mic key's input module (the library); the COM key's recorder (album). A mode key leaves. */
@@ -775,7 +777,40 @@ static void draw_stack_list(const jim_canvas *c, int s, jim_unit unit)
     jim_ui_hints(c, title, hints, n, os.help_scroll);
 }
 
+/* Shown big in the middle for a moment, over any page (the stock's octave): the octave, or the input's sources as
+ * icons with the one chosen framed (the owner, 2026-12-03: "with icons like octave"). */
+static void draw_popup(const jim_canvas *c)
+{
+    if (!os.popup || (int32_t)(os.now_ms - os.popup_until) >= 0) {
+        return;
+    }
+    if (os.popup == POPUP_OCTAVE) {
+        char n[4];
+        jim_decimal(n, os.octave);
+        jim_ui_big_value(c, "octave", n, "octave");
+        return;
+    }
+    const jim_module *inputs[8];
+    const int n = (int)jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 8u);
+    jim_ui_key marks[10] = { JIM_UI_KEY_MIC, JIM_UI_KEY_LINE };
+    for (int i = 0; i < n; i++) {
+        marks[2 + i] = JIM_UI_KEY_MODULE;
+    }
+    const char *name = os.source == 0 ? "mic" : os.source == 1 ? "line" : os.source - 2 < n ? inputs[os.source - 2]->name : "";
+    jim_ui_big_choice(c, "input", marks, 2 + n, os.source, name, "input");
+}
+
+static void draw_scene(const jim_canvas *c);
+
 void jim_os_draw(const jim_canvas *c)
+{
+    draw_scene(c);
+    if (!os.standby && !os.low_since && !os.asleep && !os.finder && !os.settings && !os.crash_lines && !os.help) {
+        draw_popup(c);
+    }
+}
+
+static void draw_scene(const jim_canvas *c)
 {
     jim_ui_begin();
     if (os.standby) {
@@ -974,11 +1009,6 @@ void jim_os_draw(const jim_canvas *c)
                                    VALUE_MAX);
             }
         }
-    }
-    if (!os.help && os.octave_until && (int32_t)(os.now_ms - os.octave_until) < 0) { /* the stock's: the octave, big, for a moment */
-        char n[4];
-        jim_decimal(n, os.octave);
-        jim_ui_big_value(c, "octave", n, "octave");
     }
     if (os.help) { /* the help conventions (docs/plans/ui-kit.md): the module's controls, then its notes */
         jim_ui_hint hints[40];
@@ -1770,7 +1800,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         jim_audio_send_to(keyboard_channel(), 0, &ev);
     } else if (down && (key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT)) {
         os.octave = clamp(os.octave + (key == JIM_KEY_RIGHT ? 1 : -1), -OCTAVES, OCTAVES);
-        os.octave_until = os.now_ms + 1000u; /* shown big for a second (the stock's) */
+        os.popup = POPUP_OCTAVE;
+        os.popup_until = os.now_ms + 1000u; /* shown big for a second (the stock's) */
     } else if (key == JIM_KEY_SHIFT) {
         os.shift = down;
     } else if (key == JIM_KEY_HELP && down && os.shift && !os.settings && !os.finder) {
@@ -1798,6 +1829,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
                 os.line_in = 0;
                 jim_hal_sound_in_select(JIM_SOUND_IN_MIC);
             }
+            os.popup = POPUP_SOURCE; /* the sources as icons, the chosen one framed, for a second (the owner) */
+            os.popup_until = os.now_ms + 1000u;
             const int module = jim_os_slot_module(JIM_UNIT_INPUT, 0) != 0;
             os.over = os.monitor && module && !os.over ? OVER_INPUT
                       : os.over == OVER_INPUT && !module ? OVER_NONE : os.over;
@@ -1953,8 +1986,8 @@ void jim_os_tick(uint32_t now_ms)
         os.notice_until = now_ms + 4000u;
         os.dirty |= !os.asleep;
     }
-    if (os.octave_until && (int32_t)(now_ms - os.octave_until) >= 0) {
-        os.octave_until = 0; /* the octave's moment is over: redraw without it */
+    if (os.popup && (int32_t)(now_ms - os.popup_until) >= 0) {
+        os.popup = POPUP_NONE; /* the octave's (or the source's) moment is over: redraw without it */
         os.dirty |= !os.asleep;
     }
     if (os.notice_until && (int32_t)(now_ms - os.notice_until) >= 0) {
