@@ -374,7 +374,7 @@ static uint32_t render_hash(uint32_t block, int with_scratch)
     return hash;
 }
 
-static void test_golden_and_block_size_invariance(void)
+static void test_golden(void)
 {
     uint32_t reference = render_hash(32, 1);
     if (reference != GOLDEN_SUB_CHORDS) {
@@ -383,12 +383,18 @@ static void test_golden_and_block_size_invariance(void)
         test_print("\n");
     }
     CHECK(reference == GOLDEN_SUB_CHORDS);
-    CHECK(render_hash(7, 1) == reference);
+}
+
+/* Events and blocks: any block size gives the golden's bits (a run of its own: each render is long in the
+ * Blackfin simulator, so the golden and this run side by side). */
+static void test_block_size_invariance(void)
+{
+    CHECK(render_hash(7, 1) == GOLDEN_SUB_CHORDS);
 #ifdef JIM_TEST_HOST /* the Blackfin simulator's 300 s allow two renders */
-    CHECK(render_hash(32, 0) == reference); /* the scratch at bulk's end: the same bits */
-    CHECK(render_hash(1, 1) == reference);
-    CHECK(render_hash(16, 1) == reference);
-    CHECK(render_hash(512, 1) == reference);
+    CHECK(render_hash(32, 0) == GOLDEN_SUB_CHORDS); /* the scratch at bulk's end: the same bits */
+    CHECK(render_hash(1, 1) == GOLDEN_SUB_CHORDS);
+    CHECK(render_hash(16, 1) == GOLDEN_SUB_CHORDS);
+    CHECK(render_hash(512, 1) == GOLDEN_SUB_CHORDS);
 #endif
 }
 
@@ -402,6 +408,7 @@ int main(void)
     RUN(test_width);
     RUN(test_silence_after_tail);
     RUN(test_no_bulk);
-    RUN(test_golden_and_block_size_invariance);
+    RUN(test_golden);
+    RUN(test_block_size_invariance);
     return test_summary();
 }

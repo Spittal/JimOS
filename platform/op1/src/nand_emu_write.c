@@ -1,5 +1,5 @@
 /*
- * jimos-emu-nandwrite (E133): the NAND write driver's suite (nand_write.c, SAFETY.md S3), in op1emu only, never on a
+ * jimos-emu-nandwrite (E134): the NAND write driver's suite (nand_write.c, SAFETY.md S3), in op1emu only, never on a
  * unit. Booted from the emulated NAND by the boot ROM and TE-BOOT (scripts/emu-nand-write.sh), it draws a line a
  * check, green when it holds. The script lays out a unit's NAND (TE-BOOT, an image at block 4, a YAFFS2 from block
  * 132) and marks block 4000 bad on page 0 and block 4001 on page 1.

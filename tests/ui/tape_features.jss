@@ -101,12 +101,9 @@ expect no ui bar.status
 press enc4                        # an orange click: bounce (out to in)
 expect ui tape.bounce == on
 down shift
-press tape                        # shift + tape: the multitracks (the owner); its last row arms the erase
+press stop                        # shift + stop: erase (the owner, 2026-12-04: where shift + tape was)
 up shift
-turn enc4 1
-expect ui list.selected == erase a track
-press enc4                        # then which track
-expect ui tape.say == erase: which track? (t1-t4)
+expect ui tape.say == erase which track? 1-4
 press t1
 expect ui tape.takes == 0
 expect ui tape.say == none

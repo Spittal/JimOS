@@ -166,9 +166,15 @@ typedef enum jim_ui_key {
     JIM_UI_KEY_HELP,
     JIM_UI_KEY_LINE,   /* not keys: the input's sources (shift + mic), a jack plug */
     JIM_UI_KEY_MODULE, /* and an input module (the library): a folder */
+    JIM_UI_KEY_COM,    /* the COM key (the recorders): a record */
+    JIM_UI_KEY_BOUNCE, /* the tape's states: a bounce (out to in), an arrow turning back */
+    JIM_UI_KEY_COUNT_IN, /* and the count-in, a metronome */
     JIM_UI_KEY_COUNT
 } jim_ui_key;
 void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key);
+/* A key's mark alone, no cap, `scale` times its 5 x 7 pixels, its top left at (x, y), in `colour` (a status icon: the
+ * tape's transport lit or dim). Not recorded, and it doesn't move. */
+void jim_ui_mark(const jim_canvas *c, int x, int y, jim_ui_key key, int scale, jim_rgb565 colour);
 /* Its name in the record ("1", "in", "lift"...). */
 const char *jim_ui_key_name(jim_ui_key key);
 
@@ -217,15 +223,20 @@ static inline int jim_ui_scroll(int at, int delta, int count)
     const int to = at + delta;
     return count < 1 || to < 0 ? 0 : to >= count ? count - 1 : to;
 }
-/* A choice shown big in the middle of the page for a moment, as the octave (the owner, 2026-12-03: shift + mic's
- * input source): `label` small at the top, a row of `count` marks (jim_ui_key's, drawn three times their size, no
- * cap), the `chosen` one bright in a frame, the others dim; `name` below. Records `record` (the name) and
- * "<record>.N" (each mark's name). */
-void jim_ui_big_choice(const jim_canvas *c, const char *label, const jim_ui_key *marks, int count, int chosen,
-                       const char *name, const char *record);
-/* A value shown big in the middle of the page for a moment, over whatever is there (the stock firmware's octave when
- * the arrows move it): `value` large in a black box with a frame, `label` small above it. Records `record` (the
- * value). */
-void jim_ui_big_value(const jim_canvas *c, const char *label, const char *value, const char *record);
+/* Shown big in the middle of the page for a moment, over whatever is there: one pop-up for every such moment, the
+ * shell's (the octave as the arrows move it, the OP-1's) and a module's (the tape's zoom); the owner, 2026-12-03 and
+ * 2026-12-04. `label` small at the top; then `value` large; or, with no value, a row of `count` marks (jim_ui_key's,
+ * drawn three times their size, no cap), the `chosen` one bright in a frame, the others dim, and `name` below them.
+ * In a black box with a frame. Records `record` (the value, or the name) and, with marks, "<record>.N" (each mark's
+ * name). A caller shows it for about a second (JIM_UI_POPUP_MS) after what it shows changed. */
+#define JIM_UI_POPUP_MS 1000u
+typedef struct jim_ui_popup {
+    const char *label;
+    const char *value;       /* large; null: the marks and `name` */
+    const jim_ui_key *marks;
+    int count, chosen;
+    const char *name;
+} jim_ui_popup;
+void jim_ui_big(const jim_canvas *c, const jim_ui_popup *p, const char *record);
 
 #endif

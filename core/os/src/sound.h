@@ -12,7 +12,7 @@
  *           u16 the module's state version, u8 value count (8), the values as q15 (i16; -1: the host keeps none),
  *           u8 sample name length, the sample's name in the library (0: none; the owner: samples live apart from
  *           sounds, a sound only names one), u32 state length, the state (what the module's save() wrote)
- *           then (2026-12-04; older files end the chunk here: on) u8 1 if the player turned it off (white's click)
+ *           then u8 1 if the player turned it off (white's click)
  *     MODU  a modulator (2026-12-04), in the list's order: as MODL (`place` its row, 0..7), then u8 off, i8 its
  *           target's place in this sound (0 the source, 1..8 an effect; -1 none), i8 the target's parameter (-1 none),
  *           i8 the target's unit (-1: this sound's; a unit: that unit's place, as the master's modulators may)

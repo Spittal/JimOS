@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# E133 (ADR 0011, SAFETY.md S3): TE-BOOT over a drive JimOS's filesystem has written, in op1emu, never on a unit.
+# E134 (ADR 0011, SAFETY.md S3): TE-BOOT over a drive JimOS's filesystem has written, in op1emu, never on a unit.
 #
 #   scripts/emu-yaffs-write.sh [PACKAGE.OP1]     default: the newest build/release/SOUND*.OP1
 #

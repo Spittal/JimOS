@@ -81,6 +81,8 @@ static volatile uint32_t head, tail; /* head: written by the producer only; tail
 static const q31 *in_left, *in_right; /* E80: this block's input, if the platform has one */
 /* ADR 0009: the tempo. The counter is the audio path's; `clock_wanted` the clock module's clock_out. */
 static jim_clock_counter clock_counter;
+/* The tape's cue (jim_clock_cue, the owner 2026-12-04: the click lines up with the tape): taken before each chunk. */
+static jim_clock_cue clock_cue;
 static jim_clock clock_wanted MAIN_LOOP_DATA;
 static void *audio_scratch; /* config.audio_scratch */
 static uint32_t audio_scratch_bytes;
@@ -310,6 +312,7 @@ JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e,
         .motion = e->flags & JIM_FLAG_MOTION ? &motion : 0,
         .input_gain = e->flags & JIM_FLAG_INPUT ? &input_gain : 0,
         .album = e->kind == JIM_MODULE_RECORDER ? &album_window : 0,
+        .cue = e->kind == JIM_MODULE_TAPE ? &clock_cue : 0,
     };
     return config;
 }
@@ -1545,6 +1548,10 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
     while (done < frames) {
         const uint32_t n = frames - done < CHUNK ? frames - done : CHUNK;
         q31 *l = left + done, *r = right + done;
+        if (clock_cue.pending) { /* the tape started or jumped: the clock to its head, beat 1 the tape's start */
+            clock_cue.pending = 0;
+            jim_clock_locate(&clock_counter, clock_cue.frames);
+        }
         jim_clock_publish(&clock_counter); /* ADR 0009: the tempo modules read during this chunk */
         modulate(n);
         /* the input channel's sound: its source's (the library: run whether heard or not, so a sampler hears it), or

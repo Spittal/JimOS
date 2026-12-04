@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# E133: the NAND write driver's suite (platform/op1/src/nand_write.c, SAFETY.md S3) in op1emu, never on a unit.
+# E134: the NAND write driver's suite (platform/op1/src/nand_write.c, SAFETY.md S3) in op1emu, never on a unit.
 #
 #   scripts/emu-nand-write.sh [image.ldr]   default: build/bfin-sim/platform/op1/jimos-emu-nandwrite.ldr
 #

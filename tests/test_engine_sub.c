@@ -52,7 +52,7 @@ static void test_state_fits(void)
  * 100x slower than the host, so there it checks the hardest split (7 frames,
  * never aligned to the 32-frame tick) and leaves 64 to the host.
  */
-static void test_golden_and_block_size_invariance(void)
+static void test_golden(void)
 {
     uint32_t reference = render_hash(&jim_engine_sub, &jim_scenario_chords, 32);
     if (reference != GOLDEN_CHORDS) {
@@ -61,9 +61,15 @@ static void test_golden_and_block_size_invariance(void)
         test_print("\n");
     }
     CHECK(reference == GOLDEN_CHORDS);
-    CHECK(render_hash(&jim_engine_sub, &jim_scenario_chords, 7) == reference);
+}
+
+/* Events and blocks: any block size gives the golden's bits (a run of its own: each render is long in the
+ * Blackfin simulator, so the golden and this run side by side). */
+static void test_block_size_invariance(void)
+{
+    CHECK(render_hash(&jim_engine_sub, &jim_scenario_chords, 7) == GOLDEN_CHORDS);
 #ifdef JIM_TEST_HOST
-    CHECK(render_hash(&jim_engine_sub, &jim_scenario_chords, 64) == reference);
+    CHECK(render_hash(&jim_engine_sub, &jim_scenario_chords, 64) == GOLDEN_CHORDS);
 #endif
 }
 
@@ -132,7 +138,8 @@ int main(void)
     test_print("test_engine_sub\n");
     RUN(test_state_fits);
     RUN(test_runner_refusals);
-    RUN(test_golden_and_block_size_invariance);
+    RUN(test_golden);
+    RUN(test_block_size_invariance);
     RUN(test_blep4_golden);
     RUN(test_play_modes);
     return test_summary();

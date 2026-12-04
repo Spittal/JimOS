@@ -15,7 +15,7 @@
  * The time: the target from the time control (10 ms x 200^v) or, with sync on and a clock, a division of the beat,
  * rounded to a whole frame (once there, no interpolation: the usual case, settled, runs a cheaper loop, run_side).
  * The delay glides to it, 1/2048 of the way a frame but never more than half a frame a frame: turning time bends the
- * pitch, up to half an octave down or up, as a tape's speed would (the stock delay's "speed", guide v2.2 p54). Wow
+ * pitch, up to half an octave down or up, as a tape's speed would (the OP-1 delay's "speed", guide v2.2 p54). Wow
  * adds a 0.6 Hz sine of up to 128 frames (3 ms) to it.
  *
  * Memory: the line is a ring of 32-bit words in bulk (SDRAM on the unit), each a frame: left and right as two Q15

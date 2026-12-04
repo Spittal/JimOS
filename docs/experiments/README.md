@@ -6630,7 +6630,36 @@ each had passed `check.sh --device` on its own, then together: 33 sessions, the 
 - **The emulator gate under load:** two agents building at once (load 19) left TE-BOOT's installer unfinished inside
   the gate's fixed 8 s; the gate now runs the same install again for 45 s when it hasn't finished (the check unchanged).
 
-## E133: JimOS owns the storage: one filesystem, real files, a plain driver (2026-12-04, platform lane; ADR 0011)
+## E133: The owner's tape and inputs list: four lanes with waveforms, the click on the tape's beats, slot lists (2026-12-04)
+
+Simulator only (the unit not run): the owner's list of 2026-12-04, built in one tree.
+- **The click lines up with the tape** (the owner: "beat one is lining up to where I would expect beat two"). The tape's
+  bars were 120 BPM from the tape's start while the clock counted ticks from boot, so the two never shared a phase.
+  Now the tape is the song's timeline: an ABI 6 amendment gives a multitrack a cue (`jim_clock_cue`); it writes the
+  head's frame when it starts rolling, a loop goes round, it jumps, a scrub or wind ends while playing, or the
+  count-in ends, and the host moves the clock there before the next chunk (`jim_clock_locate`: multiplies only, to a
+  256th of a frame; `test_clock` sweeps it against a 64-bit reference at 40-300 BPM). The tape's ruler, loop steps,
+  bar jumps and chop follow the clock's tempo and meter.
+- **The tape's screen:** four lanes (a track's key again: the other four), each take a waveform from peaks the
+  recording keeps (a byte a 256 pool samples, a 513th of its memory); beats numbered in their bar; the tape's ends
+  bright with nothing beyond; the last take's end dashed; bar.beat under the time; shift held lights the four lanes
+  (ABI 6 amendment: `JIM_MKEY_SHIFT`, shift down and up for a module that asks); shift + orange zooms (1-32 s),
+  replacing the out level. Punch-in (rec held while playing), the loop's end ending a recording unless shift +
+  green's click, erase on shift + stop.
+- **One pop-up** (`jim_ui_big`, the octave's): the shell's `flash` and a module's draw use it (the tape's zoom and
+  bank).
+- **Slot lists:** shift + tape (multitracks), shift + mic (inputs: mic, line in, library; the chosen one the input
+  for everything; its name in the bottom bar while heard and on a sampler's page), shift + COM (recorders: the
+  album's, now in the catalogue). The samplers' "no sample" and sampling pages say shift + mic changes the input.
+- **The metronome's volume:** a labelled bar ("49%" alone read as swing).
+- **L1:** bank B overflowed by 440 bytes (the tape's two banks of key help and new strings): the tape's rodata moved
+  to SDRAM with the other modules' (op1.ld; its audio path reads none). Bank A2 by 28: the pop-up's words in SDRAM
+  and the shell's new fields packed; 16 bytes free there now.
+- **Cost (simulator cycles, instruction-level, no cache model):** the tape a 64-frame block, 8 tracks: playing 1008 to
+  817 cycles a frame, recording 1317 to 1140, process_tracks 1172 to 1075 (the out level's multiply gone; the peak
+  write per recorded sample is in these). Not measured on the unit.
+
+## E134: JimOS owns the storage: one filesystem, real files, a plain driver (2026-12-04, platform lane; ADR 0011)
 
 The storage rebuilt as ADR 0011 decided: blocks 132-4095 one YAFFS2 filesystem, every file in it JimOS's; TE-BOOT the
 one constraint (SAFETY.md S3). Not yet on a unit.

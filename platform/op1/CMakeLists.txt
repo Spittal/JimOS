@@ -79,7 +79,7 @@ target_compile_definitions(jimos-os-bursttest PRIVATE JIM_TEST_BURST=${JIM_TEST_
 # (scripts/emu-e6.sh --boot-rom), the results on screen. Never installed.
 jim_op1_image(jimos-emu-nandread SOURCES src/nand_emu.c src/nand_read.c)
 
-# jimos-emu-nandwrite (E133): the NAND driver's suite in op1emu (scripts/emu-nand-write.sh): its refusals, its writes
+# jimos-emu-nandwrite (E134): the NAND driver's suite in op1emu (scripts/emu-nand-write.sh): its refusals, its writes
 # read back. Never run on a unit, never installed.
 jim_op1_image(jimos-emu-nandwrite SOURCES src/nand_emu_write.c src/nand_read.c src/nand_write.c src/yaffs_format.c
               LIBS jim_engine_api)

@@ -252,26 +252,56 @@ expect ui bar.crumbs == synth / 1/1 lfo
 press t1
 expect ui bar.crumbs == synth / sub
 
-# Shift + mic: mic, line, the library (an input module: its page while the input is on); each change shows the sources
-# big in the middle for a moment, as icons with the chosen one framed (the owner, 2026-12-03: "like octave")
+# Shift + mic: the inputs (the owner, 2026-12-04: a list, as shift + tape's): the mic, the line in, then the input
+# modules (the library); the one chosen is the input for everything. An orange click uses the row's; the library's
+# page while the input is on; a blue click goes back
 press synth
 press mic
 down shift
 press mic
-expect ui input == line
-expect ui input.0 == mic
-expect ui input.1 == line
-expect ui input.2 == module
-expect screen golden/m5-input-line.png
+up shift
+expect ui bar.crumbs == synth / inputs
+expect ui list.rows == 3
+expect ui list.selected == mic
+expect ui list.value == in use
+turn enc4 1
+expect ui list.selected == line in
+expect screen golden/m5-inputs.png
+press enc4
+expect ui bar.crumbs == synth / sub
+expect ui bar.status == line in
+down shift
 press mic
 up shift
-expect ui input == library
+expect ui list.selected == line in
+expect ui list.value == in use
+press enc1                                  # back: nothing changed
+expect ui bar.status == line in
+down shift
+press mic
+up shift
+turn enc4 1
+press enc4
 expect ui bar.mode == input
-wait 1100ms
-expect no ui input
 expect screen golden/m5-library.png
 press mic
 expect ui bar.crumbs == synth / sub
+down shift
+press mic
+up shift
+turn enc4 -2
+press enc4                                  # back to the mic
+press mic                                   # the input off
+
+# Shift + COM: the recorders (one so far: the album's); an orange click opens its page
+down shift
+press usb
+up shift
+expect ui bar.crumbs == synth / recorders
+expect ui list.selected == recorder
+expect ui list.value == in use
+press enc4
+expect ui bar.mode == album
 
 # The number keys choose a sound of the synth or drum page shown last, from any mode (the owner); the tape's page
 # keeps them

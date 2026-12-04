@@ -9,10 +9,10 @@
  *            tempo's rate. A note doesn't restart it.
  *   shape    of phase + the start phase: sine, triangle, saw up, saw down, square (each from 0 at phase 0, rising
  *            but the saw down, falling, and the square, high), random (a new value each cycle, held)
- *   offset   shape x depth, depth -1..+1 (the stock tremolo's negative amounts, guide v2.2 p48)
+ *   offset   shape x depth, depth -1..+1 (the OP-1 tremolo's negative amounts, guide v2.2 p48)
  *
  * Retrigger "note": the phase restarts at each NOTE_ON (the host sends a channel's notes to its modulators); "free"
- * (the stock "F", p50) doesn't. Everything here runs once a period, not per sample: tens of cycles a call.
+ * (the OP-1's "F", p50) doesn't. Everything here runs once a period, not per sample: tens of cycles a call.
  */
 #include "jim/engines/lfo.h"
 

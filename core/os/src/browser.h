@@ -9,7 +9,7 @@
  * The browser: two columns, the channel's engines then the highlighted engine's presets (init, the factory presets,
  * the user's own, "save new preset"), navigated the JimOS way. Orange scrolls the engines; an orange click enters their
  * presets; orange scrolls those, loading each as it goes (play the keys to hear it); an orange click keeps it; a blue
- * click goes back (from the engines: out, keeping what was loaded last, as stock). On "save new preset" an orange click
+ * click goes back (from the engines: out, keeping what was loaded last). On "save new preset" an orange click
  * saves the sound as it was when the browser opened, named "<engine> NN"; on a user's preset shift + orange click asks
  * to delete it.
  */

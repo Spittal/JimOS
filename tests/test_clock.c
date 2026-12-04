@@ -245,6 +245,39 @@ static void test_tempo_change(void)
     CHECK_EQ_I(jim_clock_publish(&c)->bpm_x100, JIM_CLOCK_BPM_MAX);
 }
 
+/* Moved to a frame (the tape's cue): the tick it is in and the Q16 frames into it, against the reference, to a 256th of
+ * a frame, at every tempo's extremes and between, frames from 0 to the most; a beat's frame exactly on its tick. */
+static void test_locate(void)
+{
+    static const uint16_t tempos[] = { 4000, 6000, 9731, 12000, 17777, 30000 };
+    for (unsigned t = 0; t < sizeof tempos / sizeof tempos[0]; t++) {
+        jim_clock_counter c;
+        jim_clock_init(&c, tempos[t], 4);
+        const uint64_t length = c.rate.frames_per_tick_q16;
+        for (int i = 0; i < 2000; i++) {
+            const uint32_t frames = i == 0 ? 0u : i == 1 ? JIM_CLOCK_LOCATE_MAX : lcg() % (JIM_CLOCK_LOCATE_MAX + 1u);
+            jim_clock_advance(&c, 777); /* from anywhere */
+            jim_clock_locate(&c, frames);
+            const uint64_t pos = (uint64_t)frames << 16;
+            CHECK_EQ_I(c.tick, (uint32_t)(pos / length));
+            const int64_t err = (int64_t)c.phase - (int64_t)(pos % length);
+            CHECK(err >= 0 && err < 256); /* the Q8 start rounded down: the phase at most a 256th of a frame over */
+            CHECK(c.phase < length);
+        }
+    }
+    jim_clock_counter c;
+    jim_clock_init(&c, 12000, 4);
+    jim_clock_advance(&c, 12345);
+    jim_clock_locate(&c, 88200); /* a 4/4 bar at 120 BPM: the second bar's first frame */
+    CHECK_EQ_I(c.tick, 4 * JIM_PPQN);
+    CHECK_EQ_I(c.phase, 0);
+    jim_clock_locate(&c, 1000); /* 4.3537 ticks: 81.25 frames into tick 4 */
+    CHECK_EQ_I(c.tick, 4);
+    CHECK_EQ_I(c.phase, 5324800);
+    jim_clock_locate(&c, JIM_CLOCK_LOCATE_MAX + 1u); /* past the most: unchanged */
+    CHECK_EQ_I(c.tick, 4);
+}
+
 /* The clock module's wishes (its clock_out), followed by the main loop. */
 static void test_follow(void)
 {
@@ -277,6 +310,7 @@ int main(void)
     RUN(test_block_size_invariance);
     RUN(test_reader);
     RUN(test_tempo_change);
+    RUN(test_locate);
     RUN(test_follow);
     return test_summary();
 }

@@ -58,7 +58,7 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
   assumes 28-byte tags at spare offset 4, which the stock firmware accepts in the emulator. TE-BOOT's strings show a
   recent YAFFS2 (checkpoints, block summaries, inband tags) and TE's own flash layer (`te_yflash2.c`).
 
-### Now (ADR 0011, E133)
+### Now (ADR 0011, E134)
 
 JimOS owns blocks 132-4095 as one YAFFS2 filesystem; every file in it is JimOS's. Stages 1-5 below (E118-E127) were
 built around coexisting with the stock firmware; their code is gone (the page mark, ownership guards, the fast-mount

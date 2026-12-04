@@ -395,7 +395,7 @@ static void test_no_analyser_memory(void)
     CHECK(text_is(drawn("eq.mix"), "wet 100%"));
 }
 
-static void test_golden_and_block_size_invariance(void)
+static void test_golden(void)
 {
     uint32_t reference = render_hash(32);
     if (reference != GOLDEN_SUB_CHORDS) {
@@ -404,10 +404,16 @@ static void test_golden_and_block_size_invariance(void)
         test_print("\n");
     }
     CHECK(reference == GOLDEN_SUB_CHORDS);
-    CHECK(render_hash(7) == reference);
+}
+
+/* Events and blocks: any block size gives the golden's bits (a run of its own: each render is long in the
+ * Blackfin simulator, so the golden and this run side by side). */
+static void test_block_size_invariance(void)
+{
+    CHECK(render_hash(7) == GOLDEN_SUB_CHORDS);
 #ifdef JIM_TEST_HOST
-    CHECK(render_hash(64) == reference);
-    CHECK(render_hash(1) == reference);
+    CHECK(render_hash(64) == GOLDEN_SUB_CHORDS);
+    CHECK(render_hash(1) == GOLDEN_SUB_CHORDS);
 #endif
 }
 
@@ -424,6 +430,7 @@ int main(void)
     RUN(test_analyser_in_scratch);
     RUN(test_analyser_after_the_eq);
     RUN(test_no_analyser_memory);
-    RUN(test_golden_and_block_size_invariance);
+    RUN(test_golden);
+    RUN(test_block_size_invariance);
     return test_summary();
 }

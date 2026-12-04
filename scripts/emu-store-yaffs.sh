@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# E133 (ADR 0011): jimos-os on its own drive, end to end in op1emu, never on a unit.
+# E134 (ADR 0011): jimos-os on its own drive, end to end in op1emu, never on a unit.
 #
 #   scripts/emu-store-yaffs.sh
 #
