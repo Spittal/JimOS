@@ -39,6 +39,13 @@ int jim_op1_yaffs_store_state(void);
 int jim_op1_yaffs_store_saving(void);
 uint32_t jim_op1_yaffs_store_loaded(void);
 uint32_t jim_op1_yaffs_store_saves(void);
+/* M7 (ADR 0010): big files at /jimos/files/<path>, outside the snapshot: jim/hal.h's streaming (one at a time; -1
+ * until the store is ready), a read in pieces (at most a few pages a call; -1: no such file), removal. */
+int jim_op1_yaffs_store_stream_begin(const char *path, uint32_t head_bytes);
+int jim_op1_yaffs_store_stream(int handle, const void *body, uint32_t body_bytes);
+int jim_op1_yaffs_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes);
+int32_t jim_op1_yaffs_store_read(const char *path, uint32_t offset, void *buf, uint32_t max);
+int jim_op1_yaffs_store_remove(const char *path);
 /* The mount's numbers, for the log; 1 if it scanned everything (0: only JimOS's blocks, E127). */
 const jim_yaffs *jim_op1_yaffs_store_fs(void);
 int jim_op1_yaffs_store_full(void);

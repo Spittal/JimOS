@@ -199,6 +199,13 @@ static JIM_COLD uint32_t bulk_used(const void *state)
     return s->mode == RECORDING ? 0u : s->length * 4u;
 }
 
+/* While recording, the bytes recorded so far (the audio path writes the frames, then moves `length` past them). */
+static JIM_COLD uint32_t bulk_recording(const void *state)
+{
+    const recorder_state *s = state;
+    return s->mode == RECORDING ? s->length * 4u : 0u;
+}
+
 /* What it keeps: the recording's length in frames (the audio itself is the host's file). */
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 {
@@ -331,4 +338,5 @@ const jim_module jim_engine_recorder = {
     .save = save,
     .load = load,
     .bulk_used = bulk_used,
+    .bulk_recording = bulk_recording,
 };

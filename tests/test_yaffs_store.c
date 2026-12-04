@@ -257,8 +257,74 @@ static void test_store(void)
     CHECK_EQ_I(snapshots(), 1);
 }
 
+/* ADR 0010: a big file written while it grows (the album), read back in pieces; it outlives a restart; a second one
+ * replaces it; a power cut mid-stream leaves the old one. */
+static uint8_t body[300u * 1024u];
+static uint8_t back_big[300u * 1024u];
+
+static int read_big(const char *path, uint32_t bytes)
+{
+    uint32_t at = 0;
+    while (at < bytes) {
+        const int32_t n = jim_op1_yaffs_store_read(path, at, back_big + at, bytes - at);
+        if (n <= 0) {
+            return 0;
+        }
+        at += (uint32_t)n;
+    }
+    return 1;
+}
+
+static void stream_file(uint8_t seed, uint32_t bytes, int cut_after_ops)
+{
+    for (uint32_t i = 0; i < bytes; i++) {
+        body[i] = (uint8_t)(i * 7u + seed);
+    }
+    const uint8_t head[44] = { 'R', 'I', 'F', 'F', seed };
+    CHECK_EQ_I(jim_op1_yaffs_store_stream_begin("album/recording.wav", 44), 0);
+    if (cut_after_ops >= 0) {
+        ops_left = cut_after_ops;
+    }
+    for (uint32_t have = 0; have < bytes;) { /* it grows 1 KB a pass */
+        have = have + 1024u < bytes ? have + 1024u : bytes;
+        if (jim_op1_yaffs_store_stream(0, body, have)) {
+            break;
+        }
+        jim_op1_yaffs_store_tick(now += 1u);
+    }
+    for (int r = 1, k = 0; r == 1 && k < 10000; k++) {
+        r = jim_op1_yaffs_store_stream_end(0, head, body, bytes);
+    }
+    ops_left = -1;
+}
+
+static void test_big(void)
+{
+    start(0);
+    run(0);
+    stream_file(3, sizeof body, -1);
+    CHECK(read_big("album/recording.wav", 44u + sizeof body));
+    CHECK(back_big[0] == 'R' && back_big[4] == 3); /* the header, written last over its room */
+    int same = 1;
+    for (uint32_t i = 0; i + 44u < sizeof body; i++) {
+        same &= back_big[44u + i] == (uint8_t)(i * 7u + 3u);
+    }
+    CHECK(same);
+    start(0); /* a restart: still there */
+    run(0);
+    CHECK(read_big("album/recording.wav", 44u + 1000u) && back_big[4] == 3 && back_big[44 + 999] == (uint8_t)(999u * 7u + 3u));
+    stream_file(9, 100u * 1024u, -1); /* a second recording replaces it */
+    CHECK(read_big("album/recording.wav", 44u + 100u * 1024u) && back_big[4] == 9);
+    CHECK_EQ_I(jim_op1_yaffs_store_read("album/recording.wav", 44u + 100u * 1024u, back_big, 16), 0); /* its end */
+    stream_file(5, 200u * 1024u, 20); /* the power goes 20 flash operations in */
+    start(0);
+    run(0);
+    CHECK(read_big("album/recording.wav", 44u + 1000u) && back_big[4] == 9); /* the second, whole */
+}
+
 int main(void)
 {
     RUN(test_store);
+    RUN(test_big);
     return test_summary();
 }

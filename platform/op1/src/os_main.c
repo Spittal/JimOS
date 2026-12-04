@@ -316,8 +316,9 @@ static void nand_first_write(void)
 #include "nand_write.h"
 #include "yaffs_store.h"
 /* M7 (docs/plans/m7-full-hardware.md): the store kept in the stock storage area, /jimos/store, through the guarded
- * driver (SAFETY.md S3); region A only if that can't mount. 4 MB of .slow for the filesystem's index. */
-static uint8_t yaffs_index[4u << 20] __attribute__((section(".slow"), aligned(32)));
+ * driver (SAFETY.md S3); region A only if that can't mount. 1.5 MB of .slow for the filesystem's index: JimOS's files'
+ * chunks only (E129; TE's took 4 MB, from the recorder's memory). */
+static uint8_t yaffs_index[1536u << 10] __attribute__((section(".slow"), aligned(32))); /* E129: 4 MB before */
 
 static int store_page(void *ctx, uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
 {
@@ -644,7 +645,7 @@ int main(void)
 #ifdef JIM_TEST_NAND
         static uint8_t slow[0x013F0000u - (6u << 20) - (8u << 20)] __attribute__((section(".slow"), aligned(32)));
 #elif defined(JIM_YAFFS_STORE)
-        static uint8_t slow[0x013F0000u - (6u << 20) - (4u << 20)] __attribute__((section(".slow"), aligned(32)));
+        static uint8_t slow[0x013F0000u - (6u << 20) - (1536u << 10)] __attribute__((section(".slow"), aligned(32)));
 #else
         static uint8_t slow[0x013F0000u - (6u << 20)] __attribute__((section(".slow"), aligned(32)));
 #endif

@@ -6469,3 +6469,32 @@ The burst test: 20 burst-on lines, all `amgctl 01F2 ppi 00080800`. `build/releas
   (5.1 s), loaded `sub 01` and saved once to record the new state. The host configured MIDI 0.23 s after start, and
   macOS listed "JimOS 0.1.0".
 - **The next start** (a restart, no COM): the fast mount, ready at 396 ms, `sub 01` loaded.
+
+## E129: The album saved as it records (2026-12-03, platform lane; M7, ADR 0010)
+
+The owner: option B, "that's what the user would expect". Built:
+- **`jim/hal.h` streaming** (`jim_hal_store_stream_begin`, `_stream`, `_stream_end`): a file written as it grows, its
+  header last; one at a time; each call short.
+  - On the unit it goes to `/jimos/files/<path>` in the stock area (`yaffs_store.c`): full chunks as they fill (two
+    a pass at most); at the end the rest, the first chunk again with the real header (the newer copy wins), the last
+    header with the size, then the older copies removed and any copy in the RAM store dropped.
+  - Garbage collection pauses while a stream is open (its pages look dead until the size is written).
+  - The simulator writes `PATH.writing` and renames it.
+- **Reads:** big files are read in pieces, a few pages a call. A read can answer -2, "storage not ready yet", while
+  the stock area mounts at start. Without it the album's read-back gave up before the mount was done.
+- **The recorder:** `bulk_recording` (ABI 6 amendment), the bytes recorded so far. The album streams them as they
+  grow, ends after stop, and reads the recording back at start 8 KB a pass (an 80 s album read at once would have
+  stalled the audio for 20 s and tripped E116's net). Without streaming it writes the file whole, as before.
+- **The index's memory:** the store's mounts no longer index data chunks in blocks without JimOS's mark
+  (`skip_te_data`; headers still read, for the highest object id); the writer marks the blocks it starts.
+  - The index went from 4 MB to 1.5 MB. The 4 MB had come out of the slow arena the recorder shares: the album held
+    only 23 s.
+  - The survey image keeps indexing everything (it reads TE's files).
+
+- **`test_yaffs_store` (test_big):** a 300 KB file grown 1 KB a pass reads back exact, header included. It outlives a
+  restart, a second one replaces it, and a power cut 20 flash operations into a third leaves the second whole.
+- **`scripts/emu-album.sh`** (op1emu; TE-BOOT's installer installing this jimos-os):
+  - COM, T1, about 45 s, T3: "recording saved";
+  - a new boot: "recording read back: 1687552 frames" (38 s, 6.75 MB: past the RAM store's 6 MB, which the old way
+    couldn't save).
+- **`scripts/emu-store-yaffs.sh`** passes as before.

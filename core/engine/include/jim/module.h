@@ -270,6 +270,10 @@ typedef struct jim_module {
     const jim_controls *(*controls)(const void *state);
     /* Every main-loop pass, screen shown or not (a recorder writing to storage); short. */
     void (*background)(void *state);
+    /* ABI 6 amendment (M7; the owner: the album saved as it records): while recording, how many bytes at bulk's start
+     * hold the recording so far (written before this grows past them; 0 when not recording). The host streams them
+     * to storage as they come. A JIM_MODULE_RECORDER's. Main loop. */
+    uint32_t (*bulk_recording)(const void *state);
 } jim_module;
 
 #endif

@@ -167,6 +167,10 @@ JIM_COLD static int take(jim_yaffs *fs, uint32_t block, uint32_t page, uint32_t 
     if (bytes > PAGE) {
         return 0;
     }
+    const uint32_t k = block - JIM_YAFFS_FIRST_BLOCK;
+    if (fs->skip_te_data && !(fs->marked[k >> 3] >> (k & 7u) & 1u)) {
+        return 0; /* TE's data: not the store's business (E129) */
+    }
     jim_yaffs_object *owner = find(fs, obj);
     if (!owner && !(owner = add_object(fs, obj))) {
         return -1;
@@ -383,6 +387,9 @@ JIM_COLD int jim_yaffs_step(jim_yaffs *fs)
                 fs->blocks_checkpoint++;
             } else {
                 const int jimos = spare[1] == 'J' && spare[2] == 'I' && spare[3] == 'M';
+                if (jimos) {
+                    fs->marked[i >> 3] |= (uint8_t)(1u << (i & 7u));
+                }
                 fs->max_sequence = sequence > fs->max_sequence ? sequence : fs->max_sequence;
                 if (!jimos && sequence > fs->te_max_sequence) {
                     fs->te_max_sequence = sequence;

@@ -11,6 +11,9 @@
 #include "jim/gfx.h"
 #include "jim/module.h"
 #include "store_ram.h"
+#ifdef JIM_YAFFS_STORE
+#include "yaffs_store.h"
+#endif
 
 #define FILES JIM_OP1_STORE_FILES
 #if defined(__bfin__)
@@ -109,7 +112,11 @@ JIM_COLD int32_t jim_hal_store_read(const char *path, uint32_t offset, void *buf
 {
     const int i = find(path);
     if (i < 0) {
+#ifdef JIM_YAFFS_STORE
+        return jim_op1_yaffs_store_read(path, offset, buf, max); /* a big file, in the stock area (ADR 0010) */
+#else
         return -1;
+#endif
     }
     if (offset >= files[i].size) {
         return 0;
@@ -184,7 +191,11 @@ JIM_COLD int jim_hal_store_remove(const char *path)
 {
     const int i = find(path);
     if (i < 0) {
+#ifdef JIM_YAFFS_STORE
+        return jim_op1_yaffs_store_remove(path); /* a big file, in the stock area (ADR 0010) */
+#else
         return -1;
+#endif
     }
     drop(i);
     generation++;
@@ -248,3 +259,49 @@ JIM_COLD int jim_op1_store_table_entry(const uint8_t *table, uint32_t table_byte
     *size = e->size;
     return 0;
 }
+
+/* M7 (ADR 0010): a file written while it grows goes to the stock area (yaffs_store.c), outside this store; once it's
+ * whole, any copy here is removed so reads find the new one. Without the stock area: no streaming. */
+#ifdef JIM_YAFFS_STORE
+static char streamed[PATH_MAX_LEN + 1u] IN_SDRAM;
+
+JIM_COLD int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes)
+{
+    jim_str_copy(streamed, sizeof streamed, path);
+    return jim_op1_yaffs_store_stream_begin(path, head_bytes);
+}
+
+JIM_COLD int jim_hal_store_stream(int handle, const void *body, uint32_t body_bytes)
+{
+    return jim_op1_yaffs_store_stream(handle, body, body_bytes);
+}
+
+JIM_COLD int jim_hal_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes)
+{
+    const int r = jim_op1_yaffs_store_stream_end(handle, head, body, body_bytes);
+    const int i = r == 0 ? find(streamed) : -1;
+    if (i >= 0) { /* the old copy here would hide the new one */
+        drop(i);
+        generation++;
+    }
+    return r;
+}
+#else
+JIM_COLD int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes)
+{
+    (void)path, (void)head_bytes;
+    return -1;
+}
+
+JIM_COLD int jim_hal_store_stream(int handle, const void *body, uint32_t body_bytes)
+{
+    (void)handle, (void)body, (void)body_bytes;
+    return -1;
+}
+
+JIM_COLD int jim_hal_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes)
+{
+    (void)handle, (void)head, (void)body, (void)body_bytes;
+    return -1;
+}
+#endif

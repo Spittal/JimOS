@@ -39,6 +39,11 @@ static struct {
     uint8_t header[HEADER];
     jim_yaffs_flash flash;
     int touched;
+    /* M7 (ADR 0010): a big file written while it grows, at /jimos/files/<path> */
+    int stream_open;
+    uint32_t stream_id, stream_dir, stream_head, stream_chunks; /* chunks written, the first with the header's room */
+    int stream_phase;                                           /* ending: 0 the body, 1 the header, 2 the older ones */
+    char stream_name[64];
     int resave; /* the snapshot loaded doesn't record this filesystem's state: save once, for a fast next start */
 } st IN_SDRAM;
 static uint8_t table[TABLE_MAX] IN_SDRAM;
@@ -107,6 +112,7 @@ JIM_COLD static int mount(int full)
         return -1;
     }
     st.fs.jimos_only = !full;
+    st.fs.skip_te_data = 1; /* E129: the index holds JimOS's files' chunks only */
     jim_yaffs_writer_init(&st.w, &st.fs, st.flash);
     return 0;
 }
@@ -357,6 +363,9 @@ JIM_COLD static void save_step(void)
         return;
     }
     if (st.job == SWEEP) { /* JimOS's garbage, a block a step, once round */
+        if (st.stream_open) {
+            return; /* a file being written has size 0 until its end: its pages would look dead */
+        }
         if (st.sweep_left == 0 || jim_yaffs_collect(&st.w) < 0) {
             st.job = IDLE;
             return;
@@ -431,4 +440,233 @@ const jim_yaffs *jim_op1_yaffs_store_fs(void)
 int jim_op1_yaffs_store_full(void)
 {
     return st.full;
+}
+
+/* ---- M7 (ADR 0010): big files, written while they grow, read in pieces ---- */
+
+#define FILES "/jimos/files"
+
+/* "/jimos/files/a/b" for "a/b/name": the directory (made if `make`), its object id, and the name; 0 if none. */
+JIM_COLD static uint32_t files_dir(const char *path, int make, const char **name)
+{
+    char dir[160] = FILES;
+    if (!jim_yaffs_lookup(&st.fs, "/jimos") && (!make || !jim_yaffs_mkdir(&st.w, "/", "jimos"))) {
+        return 0;
+    }
+    if (!jim_yaffs_lookup(&st.fs, dir) && (!make || !jim_yaffs_mkdir(&st.w, "/jimos", "files"))) {
+        return 0;
+    }
+    const char *at = path;
+    for (;;) {
+        const char *slash = at;
+        while (*slash && *slash != '/') {
+            slash++;
+        }
+        if (!*slash) {
+            *name = at;
+            return jim_yaffs_lookup(&st.fs, dir);
+        }
+        char part[64];
+        unsigned n = 0;
+        for (const char *c = at; c < slash && n + 1u < sizeof part; c++) {
+            part[n++] = *c;
+        }
+        part[n] = 0;
+        char sub[160];
+        unsigned k = 0;
+        for (; dir[k] && k + 1u < sizeof sub; k++) {
+            sub[k] = dir[k];
+        }
+        sub[k++] = '/';
+        for (unsigned i = 0; i < n && k + 1u < sizeof sub; i++) {
+            sub[k++] = part[i];
+        }
+        sub[k] = 0;
+        if (!jim_yaffs_lookup(&st.fs, sub) && (!make || !jim_yaffs_mkdir(&st.w, dir, part))) {
+            return 0;
+        }
+        for (k = 0; sub[k]; k++) {
+            dir[k] = sub[k];
+        }
+        dir[k] = 0;
+        at = slash + 1;
+    }
+}
+
+/* The newest whole copy of `name` in directory `dir` (size above 0), not `except`; 0 if none. */
+JIM_COLD static uint32_t newest_named(uint32_t dir, const char *name, uint32_t except)
+{
+    uint32_t best = 0;
+    for (uint32_t i = 0;; i++) {
+        const uint32_t e = jim_yaffs_entry(&st.fs, dir, i);
+        if (!e) {
+            return best;
+        }
+        const jim_yaffs_object *o = jim_yaffs_object_of(&st.fs, e);
+        if (e != except && o->type == JIM_YAFFS_FILE && o->size && same(jim_yaffs_name(&st.fs, o), name) &&
+            e > best) {
+            best = e;
+        }
+    }
+}
+
+int jim_op1_yaffs_store_stream_begin(const char *path, uint32_t head_bytes)
+{
+    const char *name;
+    if (st.state != JIM_YAFFS_STORE_READY || st.stream_open || head_bytes >= PAGE) {
+        return -1;
+    }
+    const uint32_t dir = files_dir(path, 1, &name);
+    unsigned n = 0;
+    while (name && name[n] && n + 1u < sizeof st.stream_name) {
+        st.stream_name[n] = name[n];
+        n++;
+    }
+    st.stream_name[n] = 0;
+    const jim_yaffs_object *d = dir ? jim_yaffs_object_of(&st.fs, dir) : 0;
+    if (!d) {
+        return -1;
+    }
+    /* open_new wants the directory by path: found by walking up (SDRAM: L1 data is full, the stack small) */
+    static char full[200] IN_SDRAM;
+    {
+        static char parts[8][64] IN_SDRAM;
+        unsigned depth = 0;
+        for (uint32_t at = dir; at != JIM_YAFFS_ROOT && depth < 8u;) {
+            const jim_yaffs_object *o = jim_yaffs_object_of(&st.fs, at);
+            if (!o) {
+                return -1;
+            }
+            const char *nm = jim_yaffs_name(&st.fs, o);
+            unsigned k = 0;
+            for (; nm[k] && k + 1u < 64u; k++) {
+                parts[depth][k] = nm[k];
+            }
+            parts[depth][k] = 0;
+            depth++;
+            at = o->parent;
+        }
+        unsigned k = 0;
+        while (depth--) {
+            full[k++] = '/';
+            for (const char *c = parts[depth]; *c && k + 1u < sizeof full; c++) {
+                full[k++] = *c;
+            }
+        }
+        full[k] = 0;
+    }
+    st.stream_id = jim_yaffs_open_new(&st.w, full, st.stream_name, 1);
+    if (!st.stream_id) {
+        return -1;
+    }
+    st.stream_dir = dir;
+    st.stream_head = head_bytes;
+    st.stream_chunks = 0;
+    st.stream_phase = 0;
+    st.stream_open = 1;
+    return 0;
+}
+
+/* Chunk `k` (1-based) of the file: the header's room (zeros) or `head`, then the body. */
+JIM_COLD static int stream_chunk(uint32_t k, const uint8_t *head, const uint8_t *body, uint32_t body_bytes)
+{
+    const uint32_t from = (k - 1u) * PAGE, total = st.stream_head + body_bytes;
+    const uint32_t n = total - from < PAGE ? total - from : PAGE;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t at = from + i;
+        page[i] = at < st.stream_head ? (head ? head[at] : 0u) : body[at - st.stream_head];
+    }
+    return jim_yaffs_append(&st.w, st.stream_id, k, page, n);
+}
+
+JIM_COLD static void stream_abandon(void)
+{
+    (void)jim_yaffs_remove_id(&st.w, st.stream_id);
+    st.stream_open = 0;
+}
+
+int jim_op1_yaffs_store_stream(int handle, const void *body, uint32_t body_bytes)
+{
+    if (handle != 0 || !st.stream_open) {
+        return -1;
+    }
+    for (unsigned n = 0; n < 2u && st.stream_head + body_bytes >= (st.stream_chunks + 1u) * PAGE; n++) {
+        if (stream_chunk(st.stream_chunks + 1u, 0, body, body_bytes)) { /* full chunks only, two a pass at most */
+            stream_abandon();
+            return -1;
+        }
+        st.stream_chunks++;
+    }
+    return 0;
+}
+
+int jim_op1_yaffs_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes)
+{
+    if (handle != 0 || !st.stream_open) {
+        return -1;
+    }
+    const uint32_t total = st.stream_head + body_bytes, chunks = (total + PAGE - 1u) / PAGE;
+    if (st.stream_phase == 0) { /* the rest of the body, two chunks a pass */
+        for (unsigned n = 0; n < 2u && st.stream_chunks < chunks; n++) {
+            if (stream_chunk(st.stream_chunks + 1u, 0, body, body_bytes)) {
+                stream_abandon();
+                return -1;
+            }
+            st.stream_chunks++;
+        }
+        st.stream_phase = st.stream_chunks == chunks ? 1 : 0;
+        return 1;
+    }
+    if (st.stream_phase == 1) { /* the first chunk again, with the header: the newer copy wins; then the size */
+        if (stream_chunk(1, head, body, body_bytes) || jim_yaffs_close_new(&st.w, st.stream_id, total)) {
+            stream_abandon();
+            return -1;
+        }
+        st.stream_phase = 2;
+        return 1;
+    }
+    const uint32_t older = newest_named(st.stream_dir, st.stream_name, st.stream_id);
+    if (older) { /* the older copies, one a pass */
+        (void)jim_yaffs_remove_id(&st.w, older);
+        return 1;
+    }
+    st.stream_open = 0;
+    st.job = st.job == IDLE ? SWEEP : st.job; /* the old copies' blocks back */
+    st.sweep_left = JIM_YAFFS_BLOCKS - JIM_YAFFS_FIRST_BLOCK;
+    return 0;
+}
+
+int32_t jim_op1_yaffs_store_read(const char *path, uint32_t offset, void *buf, uint32_t max)
+{
+    const char *name;
+    if (st.state == JIM_YAFFS_STORE_MOUNTING || st.state == JIM_YAFFS_STORE_LOADING) {
+        return -2; /* not yet: ask again */
+    }
+    if (st.state != JIM_YAFFS_STORE_READY) {
+        return -1;
+    }
+    const uint32_t dir = files_dir(path, 0, &name);
+    const uint32_t id = dir ? newest_named(dir, name, st.stream_open ? st.stream_id : 0) : 0;
+    if (!id) {
+        return -1;
+    }
+    const uint32_t most = 4u * PAGE; /* a few pages a call: the caller loops (the audio is serviced between) */
+    return jim_yaffs_read(&st.fs, id, offset, buf, max < most ? max : most);
+}
+
+int jim_op1_yaffs_store_remove(const char *path)
+{
+    const char *name;
+    if (st.state != JIM_YAFFS_STORE_READY) {
+        return -1;
+    }
+    const uint32_t dir = files_dir(path, 0, &name);
+    int removed = -1;
+    for (uint32_t id; dir && (id = newest_named(dir, name, st.stream_open ? st.stream_id : 0)) != 0;) {
+        removed = jim_yaffs_remove_id(&st.w, id);
+        if (removed) {
+            break;
+        }
+    }
+    return removed;
 }

@@ -161,6 +161,7 @@ JIM_COLD static int put_page(jim_yaffs_writer *w, uint32_t obj, uint32_t chunk, 
         w->block = b;
         w->page = 0;
         w->sequence = ++fs->max_sequence;
+        fs->marked[k >> 3] |= (uint8_t)(1u << (k & 7u)); /* JimOS's: its pages carry the mark (E129's index) */
         fs->blocks_used++;
         for (uint32_t i = 0; i < sizeof w->summary; i++) {
             w->summary[i] = 0;

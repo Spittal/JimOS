@@ -74,7 +74,8 @@ void jim_hal_clear(void *p, uint32_t bytes);
  * (SAFETY.md S3), so they are gone at restart. */
 /* The `index`-th entry of `dir` in name order: its name, its size; 0, or -1 past the end (or no such dir). */
 int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t name_max, uint32_t *bytes);
-/* Up to `max` bytes from `offset` of a file: bytes read, or -1 if there is no such file. */
+/* Up to `max` bytes from `offset` of a file: bytes read, or -1 if there is no such file, or -2 if the storage isn't
+ * ready yet (M7: the stock area mounting at start; ask again later). A big file gives a few pages a call (ADR 0010). */
 int32_t jim_hal_store_read(const char *path, uint32_t offset, void *buf, uint32_t max);
 /* A whole file, `head` then `body` (either may be empty), atomically: afterwards the old one or the new one, never
  * half; its directories made. 0, or -1. (A WAV: its header, then the samples where they are.) */
@@ -82,5 +83,17 @@ int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes,
                         uint32_t body_bytes);
 /* 0, or -1 if there was none. */
 int jim_hal_store_remove(const char *path);
+
+/* M7 (the owner, 2026-12-03: the album saved as it records, ADR 0010): a file written while it grows, `head_bytes`
+ * of header (written last, when its sizes are known) then its body. One at a time. Main loop only; each call short.
+ *   begin   a handle (0 or more), or -1: no streaming here (or one already open): write the file whole at the end.
+ *   stream  every main-loop pass while it grows: the body so far is the first `body_bytes` at `body`, which stay
+ *           where they are, unchanged, until the end; the platform writes some of what it hasn't yet. 0, or -1
+ *           (failed: the stream is gone; the old file, if any, stays).
+ *   end     every pass until it returns 0 (done) or -1 (failed): the rest of the body, then the header. Until then
+ *           the file read is the old one (or none); after, the new. */
+int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes);
+int jim_hal_store_stream(int handle, const void *body, uint32_t body_bytes);
+int jim_hal_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes);
 
 #endif

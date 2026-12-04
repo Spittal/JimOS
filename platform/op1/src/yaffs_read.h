@@ -69,6 +69,10 @@ typedef struct {
      * without the mark, in either mount: if it differs from what a save recorded, TE's code has written since. */
     int jimos_only;
     uint32_t te_max_sequence, order_count;
+    /* E129: set before stepping, data chunks in blocks without JimOS's mark aren't indexed (headers still are): the
+     * store never reads TE's files, and TE's 171,000 chunks took most of the index's memory. */
+    int skip_te_data;
+    uint8_t marked[(JIM_YAFFS_BLOCKS - JIM_YAFFS_FIRST_BLOCK + 7u) / 8u]; /* blocks carrying JimOS's mark */
     uint8_t free_map[(JIM_YAFFS_BLOCKS - JIM_YAFFS_FIRST_BLOCK + 7u) / 8u];
     uint16_t checkpoint[32];
 } jim_yaffs;

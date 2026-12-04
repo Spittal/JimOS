@@ -167,3 +167,61 @@ int jim_hal_store_remove(const char *path)
     char file[1024];
     return full(file, sizeof file, path) || unlink(file) ? -1 : 0;
 }
+
+/* M7: a file written while it grows (jim/hal.h): into "PATH.writing", the header's room first; at the end the rest,
+ * the header over its room, then renamed into place (the old file until then). */
+static FILE *stream_file;
+static char stream_path[1024];
+static uint32_t stream_head, stream_written;
+
+int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes)
+{
+    char temp[1100];
+    if (stream_file || full(stream_path, sizeof stream_path, path)) {
+        return -1;
+    }
+    make_dirs(stream_path);
+    snprintf(temp, sizeof temp, "%s.writing", stream_path);
+    stream_file = fopen(temp, "wb");
+    if (!stream_file) {
+        return -1;
+    }
+    stream_head = head_bytes;
+    stream_written = 0;
+    for (uint32_t i = 0; i < head_bytes; i++) {
+        fputc(0, stream_file);
+    }
+    return 0;
+}
+
+int jim_hal_store_stream(int handle, const void *body, uint32_t body_bytes)
+{
+    if (handle != 0 || !stream_file) {
+        return -1;
+    }
+    if (body_bytes > stream_written) {
+        const uint32_t n = body_bytes - stream_written;
+        if (fwrite((const uint8_t *)body + stream_written, 1, n, stream_file) != n) {
+            return -1;
+        }
+        stream_written = body_bytes;
+    }
+    return 0;
+}
+
+int jim_hal_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes)
+{
+    char temp[1100];
+    if (jim_hal_store_stream(handle, body, body_bytes)) {
+        return -1;
+    }
+    snprintf(temp, sizeof temp, "%s.writing", stream_path);
+    const int ok = fseek(stream_file, 0, SEEK_SET) == 0 && fwrite(head, 1, stream_head, stream_file) == stream_head;
+    const int closed = fclose(stream_file) == 0;
+    stream_file = 0;
+    if (!ok || !closed || rename(temp, stream_path)) {
+        unlink(temp);
+        return -1;
+    }
+    return 0;
+}

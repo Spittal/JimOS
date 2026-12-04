@@ -37,3 +37,22 @@ int jim_hal_store_remove(const char *path)
     (void)path;
     return -1;
 }
+
+/* M7: no streaming here: files are written whole */
+int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes)
+{
+    (void)path, (void)head_bytes;
+    return -1;
+}
+
+int jim_hal_store_stream(int handle, const void *body, uint32_t body_bytes)
+{
+    (void)handle, (void)body, (void)body_bytes;
+    return -1;
+}
+
+int jim_hal_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes)
+{
+    (void)handle, (void)head, (void)body, (void)body_bytes;
+    return -1;
+}
