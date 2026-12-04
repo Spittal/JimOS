@@ -5,16 +5,17 @@ These rules exist so that no contributor, human or AI, can break an OP-1.
 
 ## The two goals
 
-In the owner's words (2026-11-30, 2026-12-01): *we need to not brick the
-device, and we need to allow for reversal with TE-BOOT*, and *we must not fry
-any chips*. So:
+In the owner's words (2026-11-30, 2026-12-01, 2026-12-04): *we need to not
+brick the device*, *we must not fry any chips*, and *TE-BOOT is never touched*.
+JimOS is a first-party OS: it doesn't plan for going back to anything else, but
+TE-BOOT must always be there to install firmware. So:
 
 - **A. Never damage the hardware.** No setting that could overstress a chip:
   a regulator voltage, a charger setting, a supply switched the wrong way, two
   outputs driving one wire, the speaker or the panel pushed past their
   limits.
 - **B. TE-BOOT always works.** Whatever JimOS does, holding COM at power-on
-  reaches TE-BOOT's menu, and TE-BOOT can install the stock firmware again.
+  reaches TE-BOOT's menu, and TE-BOOT can install firmware.
 
 Every rule below serves one of these, and says which. They are not dogma
 about where knowledge comes from. Evidence is weighed by the risk of what it
@@ -29,7 +30,7 @@ little; a power setting needs a lot.
 
 | Risk | Examples | What it needs |
 |---|---|---|
-| **Irreversible: bricks the unit** | OTP, TE-BOOT, NAND | Never done (S1–S3). Only a change to this file, by the owner, can change that. |
+| **Irreversible: bricks the unit** | OTP, TE-BOOT, the NAND's boot and application blocks | Never done (S1–S3). Only a change to this file, by the owner, can change that. |
 | **Could damage a chip** | power manager, speaker amplifier, the panel's supply and controller, a pin driven as an output | Evidence that TE's firmware does exactly this on these boards, checked against the data sheet, plus the owner's approval when the evidence is inferred rather than seen on the bus (S4, S8). |
 | **Reversible and harmless** | reads, codec settings within limits, key expanders' inputs, RAM state | A cited source and normal engineering care. A power-off undoes it. |
 
@@ -63,7 +64,7 @@ A unit that hangs is always recoverable by power: unplug USB, switch off,
 then hold COM while switching on. A JimOS image may not handle the power
 switch while USB powers the unit (E33).
 
-## Goal B: the way back
+## Goal B: TE-BOOT always works
 
 ### S1. Never write OTP memory
 
@@ -108,65 +109,38 @@ Hence:
     installer in op1emu and shows NAND blocks 0–3 byte-identical before and
     after, spare bytes included.
 
-### S3. No NAND program or erase without a proven driver
+### S3. The NAND: TE-BOOT's blocks never, the storage area by a proven driver
 
-A bad write to the boot blocks or the bad-block table is unrecoverable
-without reflashing the chip off the board.
+A bad write to the boot blocks or the bad-block table is unrecoverable without reflashing the chip off the board.
+The owner, 2026-12-04 (ADR 0011): JimOS owns the storage area and treats every file in it as its own; TE-BOOT is
+never touched.
 
-- Device code must not touch the NAND flash controller
-  (`0xFFC03700`–`0xFFC037FF`) except in files listed in `NAND_DRIVER_FILES`
-  in `tools/check_safety.py`.
-- The list holds `platform/op1/src/nand_write.c` (2026-12-03, E113), which programs and erases only blocks 80-131
-  (JimOS's region in the application area, which TE-BOOT's own installer erases at every install) and refuses a
-  block with a bad-block mark. It passed its emulator suite (`scripts/emu-nand-write.sh`: refusals outside the
-  region, erase, program and read back with its BCH code, nothing outside 80-131 changed, then TE-BOOT's installer
-  installing a package over it with blocks 0-3 unchanged). Only an emulator image (`jimos-emu-*`) may link it, and
-  `jimos-os-nandfirst`, the unit's first write (block 80 erased, one page programmed and read back, erased again,
-  TE-BOOT's blocks hashed before and after), approved by the owner, awake, 2026-12-03; and, after it (E115: the write read back
-  exact, TE-BOOT's blocks unchanged, TE-BOOT then installing a package), **every jimos-os image through
-  `JIM_OS_NAND_SOURCES`, releases included, for the store's snapshots** (the owner's explicit approval, 2026-12-03:
-  "That's fine I approve"). `check_safety.py` checks the build files.
-- **The stock storage area** (M7, the owner's approval 2026-12-03: "let's do it", to a proposal of these guards and
-  a first test on the unit; `docs/plans/m7-full-hardware.md`). The same driver also writes TE's YAFFS2, blocks
-  132–4095, under guards it checks by reading the chip before any command:
-  - erase only an unmarked block (spare byte 0 of pages 0 and 1) whose page 0 is erased (free) or a checkpoint's;
-  - program only an erased page, spare bytes 0–3 left 0xFF. Page 0 only in a free block; a later page only where
-    page 0 carries the same sequence number. So it can only extend a block JimOS started, never TE's.
-
-  - **Ownership.** Every page JimOS programs there carries its mark, "JIM" in spare bytes 1–3; TE's code leaves
-    those bytes 0xFF and ignores them (E124). The owner approved it 2026-12-03 ("yup", to a plan naming it). So a
-    used block may also be erased when every written page in it carries the mark: a block JimOS wrote whole, for
-    its own garbage collection.
-  - **Well-formed pages only** (E124). TE-BOOT's installer hangs over a page whose tags claim object 0, with a
-    wrong tags ECC and data that doesn't match its ECC. So the driver programs a page only with an object id from
-    0x10, a chunk id other than 0, and the tags' ECC and the data's Hamming ECC both right; it recomputes them
-    itself.
-
-  No block holding TE's or the stock's data can be reached, whatever the caller asks. What is written is TE's own
-  format (`yaffs_write.c`, E121), proved in op1emu against TE's own code:
-  - TE-BOOT opens a file JimOS wrote and honours its removal;
-  - its garbage collection and installer work over JimOS's blocks;
-  - its menu comes up after a power cut at any point of a write.
-
-  The driver's guards passed its emulator suite (E122): refusals, a block JimOS started, a checkpoint erased, then
-  TE-BOOT installing over it with blocks 0–3 unchanged. JimOS writes only under `/jimos/`. The first write on the
-  unit is a test with the owner awake, after a full copy of the area is kept in `local/`.
-
-  Adding a file requires:
-  - the driver passing its emulator test suite;
-  - a design that cannot reach blocks 0–3 (TE-BOOT) or the bad-block
-    markers;
-  - the owner's approval.
-- **Enforced by:** `tools/check_safety.py`.
-- **Read-only NAND code** (the owner's approval, 2026-12-03, `docs/plans/m6-storage.md`): files in
-  `NAND_READ_ONLY_FILES` may touch the controller to read (reset, read ID, read a page, read status), and can't
-  change the chip: they contain none of the NAND's program, erase, feature (internal ECC, OTP mode) or OTP command
-  bytes, and never the controller's data-write or page-control registers; the driver also refuses, at run time, any
-  command outside its read list. **No code sends SET FEATURES (EFh):** a feature survives the NAND's RESET and lasts
-  until power-off (Micron MT29F4G08ABBDA, "Feature Operations", p. 49), so a watchdog restart would leave it set while the boot ROM
-  reads TE-BOOT. Program and erase stay as above: a proven driver, the region (docs/plans/m6-storage.md, blocks
-  80-131, which TE-BOOT's own installer erases) checked before every command, and the owner awake for the first
-  write on a unit.
+- Device code must not touch the NAND flash controller (`0xFFC03700`–`0xFFC037FF`) except in the files listed in
+  `NAND_DRIVER_FILES` (program and erase) and `NAND_READ_ONLY_FILES` (read only) in `tools/check_safety.py`.
+- **Blocks 0–131 are never programmed or erased** by JimOS: TE-BOOT's (0–3) and the application area its own
+  installer manages (4–131). The driver checks the block before every program and erase command.
+- **The storage area, blocks 132–4095,** holds one YAFFS2 filesystem that TE-BOOT mounts at every COM start and its
+  installer writes into (E119–E121). JimOS writes it only as TE-BOOT reads it:
+  - **Well-formed pages only** (E124: TE-BOOT's installer hangs over a malformed page): the driver programs a page
+    only with an object id from 0x10, a chunk id other than 0, and the tags' ECC and the data's Hamming ECC right; it
+    computes them itself. Spare byte 0 (the bad-block mark) stays 0xFF.
+  - **Only an erased page is programmed;** a block is erased only when the filesystem's index shows no live chunk in
+    it (free, all dead, or the checkpoint TE-BOOT writes).
+  - **Never a bad block:** a block marked bad (spare byte 0 of pages 0 or 1 not 0xFF) is never erased or
+    programmed. A block whose program or erase fails is marked bad as the data sheet says, and left.
+  - **TE-BOOT's files are never removed or rewritten:** `/OP1_vdk.ldr` (its installer's copy of the firmware) and
+    `/samsung.dat` (opened at every COM start). The driver refuses them.
+  - **A reserve of free blocks** (`JIM_YAFFS_RESERVE`) always stays, so TE-BOOT's installer and its own garbage
+    collection find room.
+- **Proved before it reaches a unit:** the driver's emulator suite (refusals outside the area, on bad blocks and on
+  protected files; writes, removal and garbage collection read back), then TE-BOOT in op1emu mounting the result,
+  opening its files, installing a package, and booting JimOS after it, with blocks 0–131 unchanged but for the
+  installer's own writes. The emulator gate (S5) runs over a drive JimOS has written.
+- **No code sends SET FEATURES (EFh):** a feature survives the NAND's RESET and lasts until power-off (Micron
+  MT29F4G08ABBDA, "Feature Operations", p. 49), so a watchdog restart would leave it set while the boot ROM reads
+  TE-BOOT. No code sends the NAND's OTP commands.
+- A new file in `NAND_DRIVER_FILES` needs its emulator suite passing and the owner's approval.
+- **Enforced by:** `tools/check_safety.py` (the controller's files and commands), the driver's run-time checks.
 
 ### S5. The emulator gate, and what reaches the unit
 
@@ -186,8 +160,7 @@ TE-BOOT in op1emu.
 - **Copying to the unit.** No tool in this repository writes to a device or
   to a `/Volumes/` path. A released package is copied to TE-BOOT's upload
   disk by the owner, or by an agent the owner has asked to in that session.
-  The same goes for an Opus plugin copied to Opus's disk (S9). The
-  procedure:
+  The procedure:
   1. Check that the disk holds nothing but `.fseventsd`, so no stray
      `.KEY` file (S1).
   2. `cp -X`, then `sync`.
@@ -419,28 +392,6 @@ from this project.
   - `.gitignore`;
   - `tools/check_safety.py` (forbidden file types, OTP-sized dumps);
   - review.
-
-### S9. Experiments inside the stock firmware (Opus plugins)
-
-An Opus plugin runs inside TE's stock firmware on the unit (E23, E52). It
-can't touch goal B:
-- TE-BOOT and its upload mode are untouched;
-- holding Stop at power-on starts Opus without plugins;
-- a plugin that crashes is skipped at the next start.
-
-Goal A still applies:
-- A plugin that only **reads** (registers, the stock drivers' state, the I²C
-  traffic through hooks that pass every call on unchanged) may run as any
-  experiment.
-- A plugin that **writes** hardware (a pin, an I²C register) keeps S4's and
-  S8's limits:
-  - only values TE's firmware itself uses on these boards (the stock
-    firmware's, or TE-BOOT's);
-  - each value named in the experiment log;
-  - the owner's approval before it runs.
-- Its files go only in its own folder, within Opus's flash headroom.
-- Plugins are built and kept under `local/` (S6). They reach the unit by
-  S5's copy procedure, on Opus's disk.
 
 ## Changing these rules
 
