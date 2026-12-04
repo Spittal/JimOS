@@ -15,8 +15,8 @@ expect log loaded sub / bass
 turn enc4 7                                 # down to the last row
 expect ui right.selected == save new preset
 down help
-expect ui hint.3 == orange click: save it
-expect ui hint.4 == saves the sound you opened with
+expect ui hint.2 == orange click: save it
+expect ui hint.3 == saves the sound you opened with
 up help
 press enc4
 expect log saved sub 01
@@ -45,7 +45,7 @@ expect ui right.rows == 11                  # init, seven, two of the user's, sa
 turn enc4 -1
 expect ui right.selected == sub 01
 down help
-expect ui hint.3 == orange click: keep it | shift: delete it
+expect ui hint.2 == orange click: keep it | shift: delete it
 up help
 down shift
 press enc4

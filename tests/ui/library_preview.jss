@@ -8,5 +8,9 @@ down shift
 press mic
 press mic
 up shift
+wait 1100ms                                 # the input's pop-up (shift + mic) gone
+turn enc4 1                                 # and back: the highlighted one plays again from its start
+wait 100ms
+turn enc4 -1
 wait 300ms
 expect screen golden/library-preview.png

@@ -173,6 +173,11 @@ int jim_os_slot_sample_changed(jim_unit unit, unsigned place);
 void jim_os_slot_sample_saved(jim_unit unit, unsigned place, const char *name);
 /* 1 if the effect at `place` is bypassed: over budget, its sound passes through (ADR 0008 stage 1). */
 int jim_os_bypassed(jim_unit unit, unsigned place);
+/* The player's on and off for an effect (places 1..length) or a modulator (white's click; the owner, 2026-12-03):
+ * off, its process (a modulator's modulate) isn't called, so it costs nothing; an effect's sound passes through, a
+ * modulator's target goes back to its base. The guard leaves it be; a module put or inserted starts on. 0, or -1. */
+int jim_os_set_off(jim_unit unit, unsigned place, int off);
+int jim_os_is_off(jim_unit unit, unsigned place);
 /* How many effects a channel or the master holds, and the module at a place (0: a channel's source), or null. */
 unsigned jim_os_chain_length(jim_unit unit);
 const jim_module *jim_os_slot_module(jim_unit unit, unsigned place);
@@ -182,6 +187,11 @@ void *jim_os_slot_state(jim_unit unit, unsigned place);
  * all of them together. */
 uint32_t jim_os_cpu(jim_unit unit, unsigned place);
 uint32_t jim_os_cpu_total(void);
+/* Whether the meters measure: 1 where the platform has a cycle counter, or while pretending. */
+int jim_os_cpu_metered(void);
+/* For a platform without a cycle counter (the simulator's "cpu" command): the total reads `per_mille` from now, as
+ * if measured (the shell's meter, the guard's refusals); -1 measures again. */
+void jim_os_cpu_pretend(int32_t per_mille);
 
 /* Frames presented since start. */
 uint32_t jim_os_frames(void);

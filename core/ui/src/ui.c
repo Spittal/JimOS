@@ -214,11 +214,23 @@ void jim_ui_columns(const jim_canvas *c, const jim_ui_column *left, const jim_ui
     const jim_rect a = area_of(c);
     const int y0 = a.y0 + 6, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
     const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN;
-    const int split = x0 + (x1 - x0) * 2 / 5; /* the engines narrow, their presets wide */
+    int split = x0 + (x1 - x0) * 2 / 5; /* the engines narrow, their presets wide */
+    for (int i = 0; i < left->count; i++) { /* wider for a long name ("add new modulator"), up to half */
+        const int need = x0 + 8 + jim_text_width(1, left->names[i] ? left->names[i] : "") + 16 + 3;
+        split = need > split ? need : split;
+    }
+    split = split > x0 + (x1 - x0) / 2 ? x0 + (x1 - x0) / 2 : split;
     jim_ui_note("columns.active", active ? "right" : "left", x0, y0, x1 - x0, y1 - y0);
     column(c, left, x0, split - 3, y0, y1, !active, 1, "left");
     jim_fill(c, split, y0, split + 1, y1, JIM_UI_LINE);
     column(c, right, split + 4, x1, y0, y1, active, 0, "right");
+}
+
+static int bar_load = -1; /* jim_ui_set_load */
+
+void jim_ui_set_load(int per_mille)
+{
+    bar_load = per_mille;
 }
 
 void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back,
@@ -254,6 +266,19 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
         jim_text(c, right, y, 1, text, JIM_UI_DIM);
         jim_ui_note("bar.battery", text, right, y, w, JIM_GLYPH_H);
         right -= 10;
+    }
+    if (bar_load >= 0) { /* the audio's load: a small bar, red when it's getting too much */
+        const int v = bar_load > 1000 ? 1000 : bar_load, x0 = right - JIM_UI_LOAD_W, y0 = y + 1, y1 = y + JIM_GLYPH_H - 1;
+        const jim_rgb565 colour = v >= JIM_UI_LOAD_HIGH ? JIM_RGB(235, 60, 50) : v >= JIM_UI_LOAD_BUSY ? JIM_UI_ACCENT
+                                                                                                  : JIM_UI_DIM;
+        jim_frame(c, x0, y0, right, y1, JIM_UI_LINE);
+        jim_fill(c, x0 + 1, y0 + 1, x0 + 1 + (JIM_UI_LOAD_W - 2) * v / 1000, y1 - 1, colour);
+        char text[8];
+        const int n = jim_decimal(text, (v + 5) / 10);
+        text[n] = '%';
+        text[n + 1] = 0;
+        jim_ui_note("bar.cpu", text, x0, y0, JIM_UI_LOAD_W, y1 - y0);
+        right = x0 - 8;
     }
     if (status && status[0]) {
         const int w = jim_text_width(1, status);
@@ -422,7 +447,26 @@ static const key_mark marks[JIM_UI_KEY_COUNT] = {
     [JIM_UI_KEY_TAPE] = { "tape", 0, { 0x00, 0x0A, 0x15, 0x0A, 0x00, 0x1F, 0x00 }, 0 },
     [JIM_UI_KEY_MIXER] = { "mixer", 0, { 0x15, 0x15, 0x1D, 0x15, 0x17, 0x15, 0x15 }, 0 }, /* faders */
     [JIM_UI_KEY_HELP] = { "help", '?', { 0 }, 0 },
+    [JIM_UI_KEY_LINE] = { "line", 0, { 0x04, 0x04, 0x0E, 0x04, 0x0E, 0x0E, 0x0E }, 0 },    /* a jack plug */
+    [JIM_UI_KEY_MODULE] = { "module", 0, { 0x18, 0x1F, 0x11, 0x11, 0x11, 0x1F, 0x00 }, 0 }, /* a folder */
 };
+
+/* A key's mark, `scale` times its size, its top left at (x, y): 5 x 7 pixels at scale 1. */
+static void mark(const jim_canvas *c, int x, int y, const key_mark *m, int scale, jim_rgb565 colour)
+{
+    if (m->glyph) {
+        const char text[2] = { m->glyph, 0 };
+        jim_text(c, x, y, scale, text, colour);
+        return;
+    }
+    for (int r = 0; r < 7; r++) {
+        for (int b = 0; b < 5; b++) {
+            if (m->rows[r] & (0x10u >> b)) {
+                jim_fill(c, x + b * scale, y + r * scale, x + (b + 1) * scale, y + (r + 1) * scale, colour);
+            }
+        }
+    }
+}
 
 const char *jim_ui_key_name(jim_ui_key key)
 {
@@ -441,18 +485,7 @@ void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key)
                                                : JIM_UI_TEXT;
     icons_drawn = 1;
     jim_frame(c, cx - 4, cy - 5, cx + 5, cy + 6, JIM_UI_DIM); /* the cap */
-    if (m->glyph) {
-        char text[2] = { m->glyph, 0 };
-        jim_text(c, cx - 2, cy - 3, 1, text, colour);
-    } else {
-        for (int r = 0; r < 7; r++) {
-            for (int b = 0; b < 5; b++) {
-                if (m->rows[r] & (0x10u >> b)) {
-                    dot(c, cx - 2 + b, cy - 3 + r, colour);
-                }
-            }
-        }
-    }
+    mark(c, cx - 2, cy - 3, m, 1, colour);
     /* pressed: rays burst off the cap, as an encoder's click (every 512 ms), within its line of help */
     const int t = (int)((icon_ms >> 7) & 3u);
     if (t > 1) {
@@ -714,6 +747,53 @@ void jim_ui_empty(const jim_canvas *c, const char *title, const jim_ui_hint *hin
         jim_str_append(name, JIM_UI_NAME_MAX, n);
         jim_ui_note(name, note, mid - w / 2, cy - 6, w, 12);
     }
+}
+
+void jim_ui_confirm(const jim_canvas *c, const char *name)
+{
+    char title[JIM_UI_VALUE_MAX];
+    jim_str_copy(title, sizeof title, "delete ");
+    jim_str_append(title, sizeof title, name ? name : "");
+    jim_str_append(title, sizeof title, "?");
+    const jim_ui_hint hints[] = { jim_ui_enc_hint(JIM_ENCODER_1, 1, "keep it", 0),
+                                  jim_ui_enc_hint(JIM_ENCODER_4, 1, "delete it", 0),
+                                  jim_ui_note_hint("any other key: keep it") };
+    jim_ui_hints(c, title, hints, 3, 0);
+    jim_ui_note("confirm", title, 0, 0, 0, 0);
+}
+
+void jim_ui_big_choice(const jim_canvas *c, const char *label, const jim_ui_key *keys, int keys_count, int chosen,
+                       const char *name, const char *record)
+{
+    const jim_rect a = area_of(c);
+    enum { SCALE = 3, CELL = 5 * SCALE + 10 }; /* a mark and the room around it */
+    const int shown = keys_count < 0 ? 0 : keys_count > 10 ? 10 : keys_count;
+    const int lw = jim_text_width(1, label), nw = jim_text_width(2, name), row = shown * CELL;
+    int w = row > lw ? row : lw;
+    w = (w > nw ? w : nw) + 24;
+    const int h = 6 + JIM_GLYPH_H + 8 + 7 * SCALE + 10 + 2 * JIM_GLYPH_H + 8;
+    const int mx = (a.x0 + a.x1) / 2, my = (a.y0 + a.y1 - JIM_UI_BAR_H) / 2;
+    const int x0 = mx - w / 2, y0 = my - h / 2, top = y0 + 6 + JIM_GLYPH_H + 8;
+    jim_fill(c, x0, y0, x0 + w, y0 + h, JIM_BLACK);
+    jim_frame(c, x0, y0, x0 + w, y0 + h, JIM_UI_LINE);
+    jim_text(c, mx - lw / 2, y0 + 6, 1, label, JIM_UI_DIM);
+    char item[JIM_UI_NAME_MAX], n[12];
+    for (int i = 0; i < shown; i++) {
+        const int x = mx - row / 2 + i * CELL + 5;
+        const key_mark *m = (unsigned)keys[i] < JIM_UI_KEY_COUNT ? &marks[keys[i]] : &marks[JIM_UI_KEY_NONE];
+        if (i == chosen) {
+            jim_frame(c, x - 4, top - 4, x + 5 * SCALE + 4, top + 7 * SCALE + 4, JIM_UI_TEXT);
+        }
+        mark(c, x, top, m, SCALE, i == chosen ? JIM_UI_TEXT : JIM_UI_DIM);
+        jim_str_copy(item, JIM_UI_NAME_MAX, record);
+        jim_str_append(item, JIM_UI_NAME_MAX, ".");
+        jim_decimal(n, i);
+        jim_str_append(item, JIM_UI_NAME_MAX, n);
+        jim_ui_note(item, m->name, x, top, 5 * SCALE, 7 * SCALE);
+    }
+    const int ny = top + 7 * SCALE + 10;
+    jim_text(c, mx - nw / 2, ny, 2, name, JIM_UI_TEXT);
+    jim_ui_note(record, name, x0, y0, w, h);
 }
 
 void jim_ui_big_value(const jim_canvas *c, const char *label, const char *value, const char *record)

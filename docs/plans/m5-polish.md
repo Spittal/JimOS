@@ -61,6 +61,10 @@ highlighted, as now; an orange click keeps it, a blue click leaves (core/os/src/
 file). The scroll-style setting is then about the other lists only (still the owner's to-do). presets*.jss
 updated.
 
+**Reverted (the owner, 2026-12-03): "remove blue green scrolling on browser lists".** Orange scrolls the column the
+cursor is in, as every list; an orange click enters the presets or keeps one, a blue click goes back. Blue and green
+turn nothing in the browser.
+
 ## 8. Octave keys
 
 See question 2: left and right already move the keyboard an octave in synth and drum mode, except where a module on

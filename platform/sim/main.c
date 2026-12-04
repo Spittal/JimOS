@@ -30,6 +30,8 @@
  *                               "midi out" prints what the keyboard sent since the last "midi out"
  *   switch off|on            the power switch (E74)
  *   draw-cost US             each present claims to take US microseconds, as on a loaded unit (E89: frame pacing)
+ *   cpu PERMILLE|none        the audio's load reads PERMILLE (of its time) from now, as if measured: the bottom bar's
+ *                            meter, the guard's refusals (jim_os_cpu_pretend); "none": not measured, as at start
  *   instrument synth|drum NAME [SAMPLE]  Sampler hook: the channel's source at run time (jim_os_set_source), from
  *                            its instruments (sub, sampler; drumsynth, drumsampler), with a library sample if named
  *   input library            Sampler hook: the input channel's source is the sample library's module (ADR 0009)
@@ -660,6 +662,8 @@ static void run_line(char *line)
             bad_command("switch off|on, not '%s'", a);
         }
         jim_os_power(!strcmp(a, "on"), now_ms);
+    } else if (!strcmp(command, "cpu") && a) {
+        jim_os_cpu_pretend(!strcmp(a, "none") ? -1 : (int32_t)atoi(a));
     } else if (!strcmp(command, "draw-cost") && a) {
         draw_cost_us = (uint32_t)atoi(a);
     } else if (!strcmp(command, "midi") && a && !strcmp(a, "out")) {

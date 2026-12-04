@@ -1,8 +1,11 @@
 # The effects list (the owner's design, E100; ADR 0008): in synth, drum and master modes T1 is the source and T3 the
 # effect last shown (or the first, or "no effects"). Shift + T3 is the effects list: the chain in order, then "add new
 # effect". Orange scrolls, as every list (shift: moves the effect; the owner, 2026-12-02); blue, green and white turn
-# the row's listed controls, shown as bars in their colours (ABI 5); orange click opens the effect or adds one; shift + orange click deletes after a pop-up; help
-# explains the row. Run: jimos test. Goldens: golden/effects-*.png.
+# the row's listed controls, shown as bars in their colours (ABI 5); orange click opens the effect; on "add new effect" the
+# list splits into two columns, the list and the effects that can be added (the owner, 2026-12-03): an orange click
+# enters them, orange scrolls them, an orange click adds one, a blue click goes back to the list; shift + orange click
+# deletes after a pop-up; help explains the row. The modulators (T4) work the same (m5_pages.jss). Run: jimos test.
+# Goldens: golden/effects-*.png.
 
 # Synth: no effects yet
 press t3
@@ -24,18 +27,24 @@ down shift
 press t3
 up shift
 expect ui bar.crumbs == synth / effects
-expect ui list.rows == 1
-expect ui row.0 == add new effect
+expect ui bar.back == blue
+expect ui left.rows == 1                     # on "add new effect": two columns, what can be added beside the list
+expect ui left.0 == add new effect
+expect ui columns.active == left
+expect ui right.0 == drive
+expect screen golden/effects-add-hover.png
 down help
 expect ui help == effects / add new effect # help explains the row, in icons, left to right by encoder
 expect ui hint.0 == blue click: back
 expect ui hint.1 == orange turn: scroll list
 expect ui hint.2 == orange click: choose an effect
 up help
-press enc4                                  # orange click: the effects to add
+press enc4                                  # orange click: into the effects to add
 expect ui bar.crumbs == synth / add effect
-expect ui row.0 == drive
-expect ui row.1 == eq
+expect ui columns.active == right
+expect ui right.0 == drive
+expect ui right.1 == eq
+expect ui right.selected == drive
 press enc4                                  # orange click: add the drive, straight to its page
 expect ui bar.crumbs == synth / 1/1 drive
 expect log added drive
@@ -56,14 +65,15 @@ expect ui list.rows == 2
 expect ui row.0 == drive
 expect ui list.selected == drive            # the list opens on the effect shown
 turn enc4 1
-expect ui list.selected == add new effect
+expect ui left.selected == add new effect
 press enc4
 turn enc4 1
-expect ui list.selected == eq
+expect ui right.selected == eq
 press enc1                                  # blue click: back to the list
 expect ui bar.crumbs == synth / effects
+expect ui columns.active == left
+expect ui right.selected == eq              # where it was
 press enc4
-turn enc4 1
 press enc4
 expect ui bar.crumbs == synth / 2/2 eq
 
@@ -91,8 +101,9 @@ down help
 expect ui help == effects / drive           # the row: blue, then the bars' encoders, then orange's clicks
 expect ui hint.0 == blue click: back
 expect ui hint.1 == white turn: mix
-expect ui hint.2 == orange turn: scroll list | shift: move it
-expect ui hint.3 == orange click: open it | shift: delete it
+expect ui hint.2 == white click: on, off   # the owner: white's click turns it off or on
+expect ui hint.3 == orange turn: scroll list | shift: move it
+expect ui hint.4 == orange click: open it | shift: delete it
 expect screen golden/effects-row-help.png
 up help
 expect screen golden/effects-list.png
@@ -113,7 +124,34 @@ turn enc4 1
 down shift
 turn enc4 1                                 # not the "add" row: nothing moves
 up shift
-expect ui row.1 == drive
+expect ui left.1 == drive
+
+# White's click (the owner, 2026-12-03): the row's effect off, and on again; on its page too
+turn enc4 -1
+expect ui list.selected == drive
+press enc3
+expect log off: drive
+expect ui list.value == off
+expect screen golden/effects-off.png
+press enc3
+expect log on: drive
+expect ui list.value == >
+press enc4                                  # its page
+expect ui bar.crumbs == synth / 2/2 drive
+down help
+expect ui hint.3 == white click: on, off
+up help
+press enc3
+expect ui bar.crumbs == synth / 2/2 drive off
+down c4
+wait 200
+expect audio active                         # off: its sound passes through
+up c4
+press enc3
+expect ui bar.crumbs == synth / 2/2 drive
+down shift
+press t3
+up shift
 
 # Shift + orange click: the pop-up; any other key keeps it, orange click deletes
 turn enc4 -2

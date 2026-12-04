@@ -75,7 +75,7 @@ const jim_ui_item *jim_ui_find(const char *name); /* or 0 */
 /* Widgets. */
 
 /* A list (the settings page; the model for every list view, the owner, 2026-12-01): rows of a name and a value,
- * scrolled so `selected` shows, which is highlighted with a blue marker (blue scrolls) and its value in the orange
+ * scrolled so `selected` shows, which is highlighted with an orange marker (orange scrolls every list) and its value in the orange
  * encoder's colour (orange edits). A row with no value opens something: a small orange arrow pointing right where
  * its value would be (an orange click opens it). Draws inside the safe area above the bottom bar. Records "list.selected"
  * (its name), "list.value" (its value), "list.rows" (the count) and "row.N" (each shown row's name). */
@@ -88,7 +88,8 @@ typedef struct jim_ui_row {
     uint8_t bars[3];
 } jim_ui_row;
 void jim_ui_list(const jim_canvas *c, const jim_ui_row *rows, int row_count, int selected);
-/* Two lists side by side (the preset browser, docs/plans/m5-presets.md; the owner, 2026-12-02): the left one narrow (an
+/* Two lists side by side (the preset browser, docs/plans/m5-presets.md; the owner, 2026-12-02; the effects and modulators
+ * lists on "add new", 2026-12-03): the left one narrow (2/5, wider for a long name, at most half; an
  * engine), the right one wide (its presets). `active` (0 left, 1 right) is the one orange scrolls: its selected row is
  * highlighted with the orange marker; the other's selected row stays highlighted, without it, and its text dim. The left
  * column's selected row has the orange arrow (an orange click enters the right one). Each column scrolls on its own so
@@ -116,6 +117,13 @@ void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colou
  * before the battery, brighter ("mic in"), and recorded as "bar.status". */
 void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int percent, int charging, int back,
                 const char *status);
+/* The audio's load for the bottom bar (the owner, 2026-12-03): per mille of the audio time, or -1 (not measured: no
+ * meter). jim_ui_bar draws it as a small bar left of the battery, filled to the load: dim, yellow from
+ * JIM_UI_LOAD_BUSY, red from JIM_UI_LOAD_HIGH (where the core refuses to add an effect). Records "bar.cpu" ("12%"). */
+#define JIM_UI_LOAD_BUSY 600
+#define JIM_UI_LOAD_HIGH 800
+#define JIM_UI_LOAD_W 16
+void jim_ui_set_load(int per_mille);
 
 /* A vertical bar for an encoder's value (0..max) in the encoder's colour, with the value under it, centred in
  * the column x..x+w, from y to y+h. Records "encoder.<name>" (encoder.enc1 ... enc4) with the value. */
@@ -156,6 +164,8 @@ typedef enum jim_ui_key {
     JIM_UI_KEY_MIC, JIM_UI_KEY_SEQ,
     JIM_UI_KEY_SYNTH, JIM_UI_KEY_DRUM, JIM_UI_KEY_TAPE, JIM_UI_KEY_MIXER,
     JIM_UI_KEY_HELP,
+    JIM_UI_KEY_LINE,   /* not keys: the input's sources (shift + mic), a jack plug */
+    JIM_UI_KEY_MODULE, /* and an input module (the library): a folder */
     JIM_UI_KEY_COUNT
 } jim_ui_key;
 void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key);
@@ -170,6 +180,19 @@ typedef struct jim_ui_hint {
     const char *text;    /* what it does: a word or two; null or "": nothing without shift */
     const char *shifted; /* what the same control does with shift held, on the same line; null: nothing */
 } jim_ui_hint;
+/* A line of help for an encoder's turn (press 0) or click (press 1), a key, or a note (text only). */
+static inline jim_ui_hint jim_ui_enc_hint(jim_encoder encoder, int press, const char *text, const char *shifted)
+{
+    return (jim_ui_hint){ 0, (int8_t)encoder, (uint8_t)press, JIM_UI_KEY_NONE, text, shifted };
+}
+static inline jim_ui_hint jim_ui_key_hint(jim_ui_key key, const char *text, const char *shifted)
+{
+    return (jim_ui_hint){ 0, -1, 0, (uint8_t)key, text, shifted };
+}
+static inline jim_ui_hint jim_ui_note_hint(const char *text)
+{
+    return (jim_ui_hint){ 0, -1, 0, JIM_UI_KEY_NONE, text, 0 };
+}
 /* A help pop-up as jim_ui_help (the help conventions: docs/plans/ui-kit.md): the title small at the top, a line per
  * control, its icon then its text, its shift variant after it on the same line; the T keys in a row along the bottom
  * (the keys sit below the screen: "1: sound", shift's below). Lines that don't fit scroll: `scroll` is the first shown
@@ -184,6 +207,22 @@ int jim_ui_hints_scroll_max(void);
  * it (its icon, then its words in the control's colour), and T-key hints above their keys along the bottom, lined up
  * with help's. Records "empty" (the title) and "empty.hint.N" as jim_ui_hints records "hint.N". */
 void jim_ui_empty(const jim_canvas *c, const char *title, const jim_ui_hint *hints, int count);
+/* Asking before something is deleted (the effects and modulators lists, the browser's presets; the owner, E100): a
+ * pop-up titled "delete <name>?", a blue click keeps it, an orange click deletes it, any other key keeps it. Records
+ * "confirm" (the title) and its hints as jim_ui_hints. The caller answers the keys. */
+void jim_ui_confirm(const jim_canvas *c, const char *name);
+/* A list's cursor moved `delta` rows, kept on one of `count` rows (0 when there are none): every list scrolls so. */
+static inline int jim_ui_scroll(int at, int delta, int count)
+{
+    const int to = at + delta;
+    return count < 1 || to < 0 ? 0 : to >= count ? count - 1 : to;
+}
+/* A choice shown big in the middle of the page for a moment, as the octave (the owner, 2026-12-03: shift + mic's
+ * input source): `label` small at the top, a row of `count` marks (jim_ui_key's, drawn three times their size, no
+ * cap), the `chosen` one bright in a frame, the others dim; `name` below. Records `record` (the name) and
+ * "<record>.N" (each mark's name). */
+void jim_ui_big_choice(const jim_canvas *c, const char *label, const jim_ui_key *marks, int count, int chosen,
+                       const char *name, const char *record);
 /* A value shown big in the middle of the page for a moment, over whatever is there (the stock firmware's octave when
  * the arrows move it): `value` large in a black box with a frame, `label` small above it. Records `record` (the
  * value). */
