@@ -106,7 +106,7 @@ static void test_descriptor(void)
     CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
     CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH);
     CHECK_EQ_I(m->flags, JIM_FLAG_INPUT);
-    CHECK_EQ_I(m->keys, JIM_MKEY_BIT(JIM_MKEY_MIC) | JIM_MKEY_BIT(JIM_MKEY_REC));
+    CHECK_EQ_I(m->keys, JIM_MKEY_BIT(JIM_MKEY_MIC));
     CHECK_EQ_I(m->endless, 0xFF);
     CHECK(m->bulk_size >= JIM_SAMPLER_CAPACITY * 2u);
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
@@ -171,46 +171,6 @@ static void test_record_and_play(void)
     send(JIM_EVENT_NOTE_ON, 53, 127, 0, 0); /* F3: 7 semitones down, 294.3 Hz */
     run(LONG / 4u);
     CHECK(crossings(LONG / 16u, LONG / 4u) >= 54 && crossings(LONG / 16u, LONG / 4u) <= 56); /* 55 in 3/16 s */
-}
-
-/* Rec held and a key (the owner): recording at once from the sound page, the sampling page (the input's level) shown
- * while the key is held, the sound page back after; nothing recorded: back, the old sound kept; rec let go: keys play. */
-static void test_rec_and_a_key(void)
-{
-    fresh();
-    sine_input(441);
-    send(JIM_EVENT_KEY, 0, 1, JIM_MKEY_REC, 0);
-    send(JIM_EVENT_NOTE_ON, 64, 100, 0, 0);
-    CHECK_EQ_I(jim_sampler_page(state), JIM_SAMPLER_PAGE_SAMPLING);
-    CHECK_EQ_I(jim_sampler_recording(state), JIM_SAMPLE_REC_WAITING);
-    send(JIM_EVENT_NOTE_ON, 65, 100, 0, 0); /* another key meanwhile: nothing */
-    run_at(0, 10000, in);
-    CHECK_EQ_I(jim_sampler_recording(state), JIM_SAMPLE_REC_ON);
-    send(JIM_EVENT_NOTE_OFF, 65, 0, 0, 0);
-    CHECK_EQ_I(jim_sampler_recording(state), JIM_SAMPLE_REC_ON);
-    send(JIM_EVENT_NOTE_OFF, 64, 0, 0, 0);
-    CHECK_EQ_I(jim_sampler_length(state), 10000);
-    CHECK_EQ_I(jim_sampler_page(state), JIM_SAMPLER_PAGE_SOUND);
-    /* nothing came (no input): back to the sound page, the recording kept */
-    send(JIM_EVENT_NOTE_ON, 60, 100, 0, 0);
-    CHECK_EQ_I(jim_sampler_page(state), JIM_SAMPLER_PAGE_SAMPLING);
-    run(1000);
-    send(JIM_EVENT_NOTE_OFF, 60, 0, 0, 0);
-    CHECK_EQ_I(jim_sampler_page(state), JIM_SAMPLER_PAGE_SOUND);
-    CHECK_EQ_I(jim_sampler_length(state), 10000);
-    /* rec let go: a key plays it */
-    send(JIM_EVENT_KEY, 0, 0, JIM_MKEY_REC, 0);
-    send(JIM_EVENT_NOTE_ON, 60, 100, 0, 0);
-    CHECK_EQ_I(jim_sampler_voices_sounding(state), 1);
-    CHECK_EQ_I(jim_sampler_page(state), JIM_SAMPLER_PAGE_SOUND);
-    /* from the sampling page (the mic key's), rec + a key records too, and the sound page follows */
-    send(JIM_EVENT_KEY, 0, 1, JIM_MKEY_MIC, 0);
-    send(JIM_EVENT_KEY, 0, 1, JIM_MKEY_REC, 0);
-    send(JIM_EVENT_NOTE_ON, 62, 100, 0, 0);
-    run_at(0, 5000, in);
-    send(JIM_EVENT_NOTE_OFF, 62, 0, 0, 0);
-    CHECK_EQ_I(jim_sampler_length(state), 5000);
-    CHECK_EQ_I(jim_sampler_page(state), JIM_SAMPLER_PAGE_SOUND);
 }
 
 /* Played once, a note ends with the region and fades over its last frames: no step at the end. */
@@ -569,7 +529,6 @@ int main(void)
     RUN(test_descriptor);
     RUN(test_empty_and_no_memory);
     RUN(test_record_and_play);
-    RUN(test_rec_and_a_key);
     RUN(test_once_ends_without_a_click);
     RUN(test_loops);
     RUN(test_reverse);

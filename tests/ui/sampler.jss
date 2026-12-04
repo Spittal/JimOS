@@ -40,10 +40,6 @@ down help
 expect ui help == synth / sampler
 expect ui hint.0 == blue turn: start | shift: start fine
 expect screen golden/sampler-help.png
-wait 100ms
-turn enc4 5                                      # orange scrolls help: the keys
-expect ui hint.6 == rec: held + a key: sample
-expect screen golden/sampler-help-keys.png
 up help
 
 press mic                                        # the sampling page

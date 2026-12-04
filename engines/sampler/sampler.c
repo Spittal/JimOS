@@ -9,9 +9,7 @@
  *   mix      each voice at half scale (velocity 127: 0.5), the sum through the drumsynth's soft knee (unity for one
  *            voice's ordinary levels; several together saturate smoothly)
  *   sampling the mic key or an orange click opens the sampling page; a key held there records the input (JIM_FLAG_INPUT)
- *            from when it crosses the threshold until the key is let go or the memory is full, then the page closes.
- *            Rec held and a key (the owner, 2026-12-03, as the OP-1 field does) records at once from either page: the
- *            sampling page shows the input's level while the key is held, then the sound page comes back
+ *            from when it crosses the threshold until the key is let go or the memory is full, then the page closes
  *
  * Block-size invariance: envelopes and fades step every 16 frames of a voice's age, the gain ramping in between; the
  * recorder works frame by frame.
@@ -57,8 +55,6 @@ typedef struct sampler {
     uint32_t length;   /* frames recorded */
     int32_t start, end, loop_start;
     uint8_t loop_mode, reverse, page, rec_note;
-    uint8_t rec_held; /* the rec key is down */
-    uint8_t rec_back; /* a recording rec + a key started: the page to go back to if nothing came, plus 1; 0: none */
     int8_t semis, cents;
     uint8_t gain_db, threshold;
     jim_sample_recorder rec;
@@ -174,11 +170,8 @@ static void render(const sampler *s, voice *v, q31 *mix, uint32_t frames)
 static void finish(sampler *s)
 {
     const uint32_t length = jim_sample_record_end(&s->rec);
-    const uint8_t back = s->rec_back;
-    s->rec_back = 0;
-    if (length == 0u) { /* it never started: the old recording is untouched; stay on the page (rec + a key: back) */
-        s->page = back ? (uint8_t)(back - 1u) : s->page;
-        return;
+    if (length == 0u) {
+        return; /* it never started: the old recording is untouched; stay on the page */
     }
     s->length = length;
     s->start = 0;
@@ -255,29 +248,18 @@ static void open_page(sampler *s, unsigned page)
     }
 }
 
-/* A key held: record from the threshold until it is let go. */
-static void begin(sampler *s, uint8_t note)
-{
-    stop_all(s);
-    s->rec.frames = 0;
-    s->rec.peak = 0;
-    s->rec.state = JIM_SAMPLE_REC_WAITING;
-    s->rec_note = note;
-}
-
 static void handle_event(void *state, const jim_event *e)
 {
     sampler *s = state;
     switch (e->type) {
     case JIM_EVENT_NOTE_ON:
-        if (s->rec_held && s->rec.state == JIM_SAMPLE_REC_OFF && s->rec.data) { /* rec + a key: sample now */
-            s->rec_back = s->page == JIM_SAMPLER_PAGE_SAMPLING ? 0u : (uint8_t)(s->page + 1u);
-            s->page = JIM_SAMPLER_PAGE_SAMPLING; /* the input's level while it records */
-            share_gain(s);
-            begin(s, e->note);
-        } else if (s->page == JIM_SAMPLER_PAGE_SAMPLING) {
-            if (s->rec.state == JIM_SAMPLE_REC_OFF && s->rec.data) {
-                begin(s, e->note);
+        if (s->page == JIM_SAMPLER_PAGE_SAMPLING) {
+            if (s->rec.state == JIM_SAMPLE_REC_OFF && s->rec.data) { /* a key held: record (from the threshold) */
+                stop_all(s);
+                s->rec.frames = 0;
+                s->rec.peak = 0;
+                s->rec.state = JIM_SAMPLE_REC_WAITING;
+                s->rec_note = e->note;
             }
         } else {
             note_on(s, e->note, e->velocity ? e->velocity : 1u);
@@ -310,8 +292,6 @@ static void handle_event(void *state, const jim_event *e)
     case JIM_EVENT_KEY:
         if (e->param == JIM_MKEY_MIC && e->velocity) { /* the mic key: the sampling page, or back */
             open_page(s, s->page == JIM_SAMPLER_PAGE_SOUND ? JIM_SAMPLER_PAGE_SAMPLING : JIM_SAMPLER_PAGE_SOUND);
-        } else if (e->param == JIM_MKEY_REC) { /* held, a key samples (the tape hears it too: rec + play) */
-            s->rec_held = e->velocity ? 1u : 0u;
         }
         break;
     case JIM_EVENT_STOP:
@@ -649,10 +629,8 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 
 /* ---- the pages' controls ---- */
 
-static const jim_key_help sound_keys[] = { { JIM_MKEY_MIC, "sample", 0 }, { JIM_MKEY_REC, "held + a key: sample", 0 },
-                                           { 0, 0, 0 } };
-static const jim_key_help sampling_keys[] = { { JIM_MKEY_MIC, "back", 0 }, { JIM_MKEY_REC, "held + a key: sample", 0 },
-                                              { 0, 0, 0 } };
+static const jim_key_help sound_keys[] = { { JIM_MKEY_MIC, "sample", 0 }, { 0, 0, 0 } };
+static const jim_key_help sampling_keys[] = { { JIM_MKEY_MIC, "back", 0 }, { 0, 0, 0 } };
 
 static const jim_param_info sound_params[JIM_PARAM_COUNT] = {
     { "start", 0 }, { "end", 0 }, { "loop", 0 }, { "tune", 0 },
@@ -721,7 +699,7 @@ const jim_module jim_engine_sampler = {
     .state_size = sizeof(sampler),
     .state_align = _Alignof(sampler),
     .bulk_size = BULK_BYTES,
-    .keys = JIM_MKEY_BIT(JIM_MKEY_MIC) | JIM_MKEY_BIT(JIM_MKEY_REC),
+    .keys = JIM_MKEY_BIT(JIM_MKEY_MIC),
     .endless = 0xFFu, /* all eight: the module keeps them (the loop too, a step a detent), so both pages agree */
     .params = {
         { "start", 0 }, { "end", 0 }, { "loop", 0 }, { "tune", 0 },

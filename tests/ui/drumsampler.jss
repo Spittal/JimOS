@@ -49,8 +49,4 @@ expect ui drumsampler.out == 0.60 s
 down help
 expect ui help == drum / drumsampler
 expect screen golden/drumsampler-help.png
-wait 100ms
-turn enc4 5                                      # orange scrolls help: the keys
-expect ui hint.6 == rec: held + a key: sample it
-expect screen golden/drumsampler-help-keys.png
 up help

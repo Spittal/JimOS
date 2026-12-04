@@ -13,10 +13,6 @@
  *   mix      each voice at half scale, the sum through the drumsynth's soft knee (as the sampler's)
  *   sampling as the sampler's; a new recording is cut into 24 equal parts, each key keeping its pitch, direction, mode
  *            and level; "cut at hits" (idle(), from the peaks) puts a part at each hit instead
- *   one key  rec held and a key (the owner, 2026-12-03, as the OP-1 field does): sampled into that key alone, from
- *            either of its pages, the sampling page showing the input's level while the key is held. It records after
- *            every other key's part (from the next peak block past the last of their ends, so a part replaced again and again
- *            reuses its room), and that key's part becomes the new recording; the other keys keep theirs
  */
 #include "jim/engines/drumsampler.h"
 
@@ -58,11 +54,6 @@ typedef struct drumsampler {
     uint32_t capacity, length;
     jim_drumsampler_part parts[KEYS];
     uint8_t current, page, rec_note, gain_db, threshold, cut_request;
-    uint8_t rec_held; /* the rec key is down */
-    uint8_t rec_key;  /* the key a recording goes to; KEYS: all of them, cut in 24 */
-    uint8_t rec_back; /* a recording rec + a key started: the page to go back to if nothing came, plus 1; 0: none */
-    uint8_t refused;  /* rec + a key with no room left: shown while the key is held */
-    uint32_t rec_start; /* where the recording goes in the memory */
     jim_sample_recorder rec;
     voice voices[VOICES];
     uint32_t ages[VOICES], hits;
@@ -190,64 +181,15 @@ static void cut_evenly(drumsampler *s)
 
 static void finish(drumsampler *s)
 {
-    const uint32_t got = jim_sample_record_end(&s->rec);
-    const uint8_t back = s->rec_back;
-    s->rec_back = 0;
-    s->rec.data = s->data; /* the whole memory again */
-    s->rec.peaks = s->peaks;
-    s->rec.capacity = s->capacity;
-    if (got == 0u) { /* it never started: nothing changes; stay on the page (rec + a key: back) */
-        s->page = back ? (uint8_t)(back - 1u) : s->page;
+    const uint32_t length = jim_sample_record_end(&s->rec);
+    if (length == 0u) {
         return;
     }
-    if (s->rec_key < KEYS) { /* one key's: it ends the memory used (every other part ends before it) */
-        s->length = s->rec_start + got;
-        s->parts[s->rec_key].start = (int32_t)s->rec_start;
-        s->parts[s->rec_key].end = (int32_t)s->length;
-        s->current = s->rec_key;
-        s->peaks_valid = s->peaks_valid >= s->rec_start ? s->length : s->peaks_valid; /* else idle() catches up */
-    } else {
-        s->length = got;
-        cut_evenly(s);
-        s->peaks_valid = got;
-    }
+    s->length = length;
+    cut_evenly(s);
+    s->peaks_valid = length;
     s->version++;
     s->page = JIM_DRUMSAMPLER_PAGE_KIT;
-}
-
-/* A key held: record from the threshold until it is let go, into `key` alone (rec + a key) or the whole kit (KEYS). */
-static void begin(drumsampler *s, uint8_t note, unsigned key)
-{
-    uint32_t start = 0;
-    if (key < KEYS) {
-        for (unsigned k = 0; k < KEYS; k++) {
-            const uint32_t end = (uint32_t)s->parts[k].end;
-            start = k != key && s->parts[k].end > s->parts[k].start && end + 1u > start ? end + 1u : start;
-        }
-        start = (start + JIM_SAMPLE_PEAK_FRAMES - 1u) & ~(JIM_SAMPLE_PEAK_FRAMES - 1u); /* a peak block's start */
-        if (start + JIM_SAMPLE_PEAK_FRAMES > s->capacity) {
-            s->refused = 1;
-            s->rec_note = note;
-            return;
-        }
-        for (uint32_t f = s->length + 1u; f < start; f++) { /* between the old end (its guard kept) and this: quiet */
-            s->data[f] = 0;
-        }
-        for (uint32_t b = (s->length + JIM_SAMPLE_PEAK_FRAMES - 1u) >> JIM_SAMPLE_PEAK_SHIFT;
-             b < start >> JIM_SAMPLE_PEAK_SHIFT; b++) {
-            s->peaks[b] = 0;
-        }
-    }
-    stop_all(s);
-    s->rec.data = s->data + start;
-    s->rec.peaks = s->peaks + (start >> JIM_SAMPLE_PEAK_SHIFT);
-    s->rec.capacity = s->capacity - start;
-    s->rec.frames = 0;
-    s->rec.peak = 0;
-    s->rec.state = JIM_SAMPLE_REC_WAITING;
-    s->rec_note = note;
-    s->rec_key = (uint8_t)key;
-    s->rec_start = start;
 }
 
 static void open_page(drumsampler *s, unsigned page)
@@ -323,14 +265,13 @@ static void handle_event(void *state, const jim_event *e)
     drumsampler *s = state;
     switch (e->type) {
     case JIM_EVENT_NOTE_ON:
-        if (s->rec_held && s->rec.state == JIM_SAMPLE_REC_OFF && !s->refused && s->rec.data) { /* rec + a key */
-            s->rec_back = s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING ? 0u : (uint8_t)(s->page + 1u);
-            s->page = JIM_DRUMSAMPLER_PAGE_SAMPLING; /* the input's level while it records */
-            share_gain(s);
-            begin(s, e->note, key_of(e->note));
-        } else if (s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING) {
-            if (s->rec.state == JIM_SAMPLE_REC_OFF && !s->refused && s->rec.data) {
-                begin(s, e->note, KEYS);
+        if (s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING) {
+            if (s->rec.state == JIM_SAMPLE_REC_OFF && s->rec.data) {
+                stop_all(s);
+                s->rec.frames = 0;
+                s->rec.peak = 0;
+                s->rec.state = JIM_SAMPLE_REC_WAITING;
+                s->rec_note = e->note;
             }
         } else {
             s->current = (uint8_t)key_of(e->note);
@@ -338,11 +279,7 @@ static void handle_event(void *state, const jim_event *e)
         }
         break;
     case JIM_EVENT_NOTE_OFF:
-        if (s->refused && e->note == s->rec_note) { /* no room: back to where it was */
-            s->refused = 0;
-            s->page = s->rec_back ? (uint8_t)(s->rec_back - 1u) : s->page;
-            s->rec_back = 0;
-        } else if (s->rec.state != JIM_SAMPLE_REC_OFF && e->note == s->rec_note) {
+        if (s->rec.state != JIM_SAMPLE_REC_OFF && e->note == s->rec_note) {
             finish(s);
         } else {
             release(s, key_of(e->note));
@@ -363,8 +300,6 @@ static void handle_event(void *state, const jim_event *e)
     case JIM_EVENT_KEY:
         if (e->param == JIM_MKEY_MIC && e->velocity) {
             open_page(s, s->page == JIM_DRUMSAMPLER_PAGE_KIT ? JIM_DRUMSAMPLER_PAGE_SAMPLING : JIM_DRUMSAMPLER_PAGE_KIT);
-        } else if (e->param == JIM_MKEY_REC) { /* held, a key samples into itself (the tape hears it too: rec + play) */
-            s->rec_held = e->velocity ? 1u : 0u;
         }
         break;
     case JIM_EVENT_STOP:
@@ -620,26 +555,11 @@ static JIM_COLD void draw_sampling(const drumsampler *s, const jim_canvas *c, ji
     const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
     const int bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
     char text[32];
-    const char *status = s->refused                              ? "memory full"
-                         : s->rec.state == JIM_SAMPLE_REC_WAITING ? "waiting for sound"
-                         : s->rec.state == JIM_SAMPLE_REC_OFF     ? "hold a key to sample"
-                                                                  : "recording";
+    const char *status = s->rec.state == JIM_SAMPLE_REC_WAITING ? "waiting for sound"
+                         : s->rec.state == JIM_SAMPLE_REC_OFF  ? "hold a key to sample"
+                                                               : "recording";
     jim_text(c, x0, a.y0 + 6, 2, status, s->rec.state == JIM_SAMPLE_REC_OFF ? JIM_UI_TEXT : JIM_UI_ACCENT);
     jim_ui_note("drumsampler.status", status, x0, a.y0 + 6, jim_text_width(2, status), 2 * JIM_GLYPH_H);
-    /* where it goes: one key (rec + a key), or the whole kit */
-    if (s->rec.state != JIM_SAMPLE_REC_OFF || s->refused) {
-        if (s->rec_key < KEYS && !s->refused) {
-            jim_str_copy(text, sizeof text, "into key ");
-            char n[4];
-            jim_decimal(n, (int32_t)s->rec_key + 1);
-            jim_str_append(text, sizeof text, n);
-        } else {
-            jim_str_copy(text, sizeof text, s->refused ? "mic, then a key: the whole kit" : "the whole kit, in 24");
-        }
-        const int tw = jim_text_width(1, text), tx = x1 - tw, ty = a.y0 + 6 + 2 * JIM_GLYPH_H + 2;
-        jim_text(c, tx, ty, 1, text, JIM_UI_DIM);
-        jim_ui_note("drumsampler.target", text, tx, ty, tw, JIM_GLYPH_H);
-    }
     const int my = a.y0 + 34, mh = 10;
     jim_frame(c, x0, my, x1, my + mh, JIM_UI_LINE);
     const int32_t meter = s->meter > s->rec.meter ? s->meter : s->rec.meter;
@@ -652,14 +572,13 @@ static JIM_COLD void draw_sampling(const drumsampler *s, const jim_canvas *c, ji
     const int ty = my + mh + 8;
     const uint32_t used = s->rec.state == JIM_SAMPLE_REC_OFF || s->rec.state == JIM_SAMPLE_REC_WAITING ? 0 : s->rec.frames;
     jim_fill(c, x0, ty, x1, ty + 3, JIM_UI_LINE);
-    const uint32_t room = s->rec.capacity; /* one key's: what's left after the others' */
-    if (room >= 441u) {
-        jim_fill(c, x0, ty, x0 + (int)((uint32_t)w * (used / 441u) / (room / 441u)), ty + 3, JIM_UI_ACCENT);
+    if (s->capacity) {
+        jim_fill(c, x0, ty, x0 + (int)((uint32_t)w * (used / 441u) / (s->capacity / 441u)), ty + 3, JIM_UI_ACCENT);
     }
     seconds(text, sizeof text, used);
     jim_str_append(text, sizeof text, " / ");
     char most[12];
-    seconds(most, sizeof most, room);
+    seconds(most, sizeof most, s->capacity);
     jim_str_append(text, sizeof text, most);
     jim_text(c, x0, ty + 7, 1, text, JIM_UI_DIM);
     jim_ui_note("drumsampler.time", text, x0, ty + 7, jim_text_width(1, text), JIM_GLYPH_H);
@@ -749,10 +668,8 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 
 /* ---- the pages' controls ---- */
 
-static const jim_key_help kit_keys[] = { { JIM_MKEY_MIC, "sample", 0 }, { JIM_MKEY_REC, "held + a key: sample it", 0 },
-                                         { 0, 0, 0 } };
-static const jim_key_help sampling_keys[] = { { JIM_MKEY_MIC, "back", 0 },
-                                              { JIM_MKEY_REC, "held + a key: sample it", 0 }, { 0, 0, 0 } };
+static const jim_key_help kit_keys[] = { { JIM_MKEY_MIC, "sample", 0 }, { 0, 0, 0 } };
+static const jim_key_help sampling_keys[] = { { JIM_MKEY_MIC, "back", 0 }, { 0, 0, 0 } };
 static const jim_param_info kit_params[JIM_PARAM_COUNT] = {
     { "pitch", 0 }, { "in", 0 }, { "out", 0 }, { "play mode", 0 },
     { "direction", 0 }, { "in fine", 0 }, { "out fine", 0 }, { "level", 0 },
@@ -764,8 +681,8 @@ static const jim_param_info sampling_params[JIM_PARAM_COUNT] = {
     { 0, 0 }, { 0, 0 }, { "threshold", 0 }, { "gain", 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 },
 };
 static const char *const sampling_taps[JIM_TAP_COUNT] = { "back", 0, 0, 0, 0, 0, 0, 0 };
-static const char *const sampling_help[JIM_HELP_LINES] = { "hold a key: record while held", "a key here: the whole kit",
-                                                           "shift + mic: mic or line", 0 };
+static const char *const sampling_help[JIM_HELP_LINES] = { "hold a key: record while held", "shift + mic: mic or line",
+                                                           0, 0 };
 static const jim_controls pages[2] = {
     { kit_params, kit_taps, 0xFFu, kit_help, kit_keys },
     { sampling_params, sampling_taps, 0xFFu, sampling_help, sampling_keys },
@@ -821,7 +738,7 @@ const jim_module jim_engine_drumsampler = {
     .state_size = sizeof(drumsampler),
     .state_align = _Alignof(drumsampler),
     .bulk_size = BULK_BYTES,
-    .keys = JIM_MKEY_BIT(JIM_MKEY_MIC) | JIM_MKEY_BIT(JIM_MKEY_REC),
+    .keys = JIM_MKEY_BIT(JIM_MKEY_MIC),
     .endless = 0xFFu, /* all eight: they edit the key played last */
     .params = {
         { "pitch", 0 }, { "in", 0 }, { "out", 0 }, { "play mode", 0 },

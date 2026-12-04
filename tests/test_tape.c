@@ -449,6 +449,28 @@ static void test_count_in(void)
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
 }
 
+/* Rec held and a keyboard key (the owner, 2026-12-04): the host sends rec with velocity 2; the tape records at once
+ * (the count-in skipped: it would lose the note) and carries on after rec and the key are let go, until stop. A second
+ * key while recording changes nothing. */
+static void test_rec_and_a_key(void)
+{
+    start();
+    send(JIM_EVENT_TAP, 1, 0, 0, 0); /* the count-in on: a key still records at once */
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    CHECK(note_is("tape.transport", "stop"));
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 2, 0, 0);
+    CHECK(note_is("tape.transport", "rec"));
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    run(10000, 1);
+    CHECK(note_is("tape.transport", "rec"));
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 2, 0, 0); /* again: the same take goes on */
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    run(10000, 1);
+    press(JIM_MKEY_STOP, 0);
+    CHECK(note_is("tape.takes", "1"));
+}
+
 /* With the host's clock the count-in's beats are the clock's: its next beat, then a bar of its beats; the metronome
  * clicks them when it runs, else the tape. 120 BPM, 3/4, the clock half a beat in: the first click 11025 frames on,
  * recording from 11025 + 3 x 22050 = 77175. */
@@ -597,6 +619,7 @@ int main(void)
     RUN(test_stop_runs_down);
     RUN(test_count_in);
     RUN(test_count_in_follows_the_clock);
+    RUN(test_rec_and_a_key);
     RUN(test_scrub_flywheel);
     RUN(test_speed_semitones);
     RUN(test_gain_shown);

@@ -96,7 +96,8 @@ typedef enum jim_event_type {
     JIM_EVENT_TURN = 6, /* an endless parameter turned (the module's `endless` mask): `param` which, `value` the detents
                          * (signed); the host keeps no value for it (a scrub: tape.md) */
     JIM_EVENT_KEY = 5, /* a key the module asked for: `param` the jim_module_key, `velocity` 1 down 0 up, `note` 1 if
-                        * shift was held */
+                        * shift was held. ABI 6 amendment (2026-12-04): JIM_MKEY_REC with `velocity` 2: rec is held
+                        * and a keyboard key went down (the tape starts recording); a module may ignore it */
     JIM_EVENT_VOICE = 7, /* ABI 6: the voice bank's setting `param` (0-7), `value` Q15 (JIM_FLAG_VOICE): all 8 after
                           * init, each again when turned */
     JIM_EVENT_BEND = 8,  /* ABI 6: pitch bend, `value` signed Q15: -1..+1 of the bend range */

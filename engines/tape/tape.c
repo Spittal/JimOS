@@ -755,6 +755,16 @@ static void key(tape_state *s, const jim_event *e)
     }
     switch (e->param) {
     case JIM_MKEY_REC:
+        if (e->velocity == 2u) { /* rec held and a keyboard key (the owner, 2026-12-04): record from now, no count-in
+                                  * (it would lose the note), and carry on until stop; already recording: nothing */
+            if (s->transport != RECORDING && s->transport != COUNTING) {
+                stop_recording(s);
+                s->coast = 0;
+                s->transport = RECORDING;
+                s->count_pending = 0;
+            }
+            break;
+        }
         s->rec_down = (uint8_t)down;
         if (down && shift) { /* rec arm: the reels stop; the blue encoder moves the tape by hand, recording */
             stop_recording(s);
@@ -1563,7 +1573,7 @@ static JIM_COLD int animating(const void *state)
 }
 
 static const jim_key_help key_help[] = {
-    { JIM_MKEY_REC, "hold + play: rec", "arm" },
+    { JIM_MKEY_REC, "hold + play or a key: rec", "arm" },
     { JIM_MKEY_PLAY, "play", "backwards" },
     { JIM_MKEY_STOP, "stop; twice: at once", 0 },
     { JIM_MKEY_LEFT, "rewind", "a bar back" },

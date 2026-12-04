@@ -64,6 +64,7 @@ static struct {
     char notice[JIM_UI_VALUE_MAX]; /* a word in the bottom bar for a few seconds (the guard: "over budget: eq off") */
     uint32_t notice_until;         /* ms */
     int shift;  /* the shift key is held */
+    int rec_held; /* the rec key is held: a keyboard key starts the tape recording (the owner, 2026-12-04) */
     int finder; /* the safe-area finder is open (E42; from settings, an orange click on its row) */
     int settings;        /* the settings page is open (shift + help; the owner, 2026-12-01) */
     int setting;         /* the selected row */
@@ -1274,6 +1275,16 @@ static void play(jim_key key, int down)
          * (its kit; the octave keys don't move them), the synth's follow the octave */
         const int drums = keyboard_channel() == JIM_UNIT_DRUM;
         const int note = drums ? DRUM_NOTE + k : LOWEST_NOTE + k + 12 * os.octave;
+        if (os.rec_held && !os.shift) {
+            /* The owner (2026-12-04): rec held, then a key: the tape starts recording with that note and carries on
+             * (until stop), as rec + play does but at once. The tape hears it as rec with `velocity` 2 (ABI 6
+             * amendment: "rec held, a keyboard key went down"); before the note, so the note is on the take. */
+            const jim_event start = { 0, JIM_EVENT_KEY, 0, 2, (uint8_t)JIM_MKEY_REC, 0 };
+            const jim_module *tape = jim_os_slot_module(JIM_UNIT_TAPE, 0);
+            if (tape && (tape->keys & JIM_MKEY_BIT(JIM_MKEY_REC))) {
+                to_module(JIM_UNIT_TAPE, 0, &start);
+            }
+        }
         os.held[k] = (uint8_t)note;
         os.held_slot[k] = (uint8_t)(drums ? JIM_SLOT_DRUM : JIM_SLOT_SYNTH);
         /* ADR 0009: while the channel's note effect is on, the keyboard plays it (shift in `param`: endless records) */
@@ -1702,6 +1713,9 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     if ((key == JIM_KEY_REC || key == JIM_KEY_PLAY || key == JIM_KEY_STOP) && !os.settings && !os.finder) {
         /* The owner (2026-12-03): the tape's transport works from every page; the clock module hears play and stop
          * too, so the click follows the tape. The module on screen still gets them below if it asks. */
+        if (key == JIM_KEY_REC) {
+            os.rec_held = down;
+        }
         const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)(os.shift ? 1 : 0), (uint8_t)(down ? 1 : 0),
                                (uint8_t)module_key(key), 0 };
         const jim_unit units[2] = { JIM_UNIT_TAPE, JIM_UNIT_CLOCK };
