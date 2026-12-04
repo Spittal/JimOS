@@ -18,10 +18,11 @@ press play                        # record + play: recording on track 1
 up rec
 expect ui tape.transport == rec
 wait 2s
-press stop
+press stop                        # the reels run down (the owner: "like the weight of a vinyl deck")
 up c4
 expect ui tape.transport == stop
-expect ui tape.time == 0:02.0
+wait 1s
+expect ui tape.time == 0:02.4     # 0.37 s on from where stop was pressed, at rest
 expect screen golden/tape-recorded.png
 wait 2s
 expect audio silent               # the synth has stopped
@@ -38,6 +39,7 @@ expect audio active               # the tape plays back what was recorded
 # split), the T keys along the bottom; orange scrolls what doesn't fit
 press tape
 press stop
+press stop                        # again while running down: at rest at once
 expect ui tape.time == 0:00.6
 down help
 wait 100ms

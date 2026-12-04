@@ -70,7 +70,9 @@ shift + T1–T4 tracks 5–8. Each track is mono. The track count is a single co
   the loop's place shows before it is switched on (the owner, 2026-12-03).
 - **Length:** 6 minutes, four tracks, 44.1 kHz/16-bit. Speed changes the quality, as on tape.
 - **Not specified:** encoder presses in tape mode, the tape's behaviour at stop and start (spin-down), and a general
-  undo.
+  undo. The owner (2026-12-03): stop runs the reels down "like the weight of a vinyl deck": the speed falls evenly,
+  from normal speed to rest in 0.74 s (0.37 s of tape), the pitch falling with it; stop again while it runs down
+  stops at once (for putting a take under the head, 8.8). Play still starts at once.
 
 ## What it needs from the platform (the limits it finds)
 

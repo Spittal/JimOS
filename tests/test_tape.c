@@ -366,8 +366,45 @@ static void test_stopped_is_silent(void)
     press(JIM_MKEY_PLAY, 0);
     CHECK(run(2000, 0) != 0); /* the ramp plays */
     press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0); /* again: no running down */
     run(BLOCK * 16u, 0);
     CHECK_EQ_I(run(BLOCK, 0), 0);
+}
+
+/* Stop runs the reels down (the owner, 2026-12-03: "like the weight of a vinyl deck"): from normal speed the tape
+ * slows evenly to rest in 0.74 s, 16384 samples on (here 16400: the speed falls a block at a time), still sounding as
+ * it goes, then silent. Stop again while it runs down: at rest at once. */
+static void test_stop_runs_down(void)
+{
+    start();
+    record(44100);
+    to_start();
+    press(JIM_MKEY_PLAY, 0);
+    run(22050, 0);
+    press(JIM_MKEY_STOP, 0);
+    CHECK(note_is("tape.transport", "stop"));
+    CHECK(run(BLOCK, 0) != 0); /* still sounding */
+    run(16384u - BLOCK, 0);    /* halfway in time: three quarters of the way (12296 samples) */
+    CHECK(note_is("tape.time", "0:00.7"));
+    CHECK(run(BLOCK, 0) != 0);
+    run(16384u, 0);
+    CHECK(note_is("tape.time", "0:00.8")); /* 22050 + 16400 */
+    run(BLOCK * 16u, 0);
+    CHECK_EQ_I(run(BLOCK, 0), 0);
+    const char *at = note("tape.time");
+    char rest[16];
+    jim_str_copy(rest, sizeof rest, at);
+    run(44100, 0);
+    CHECK(note_is("tape.time", rest)); /* at rest */
+    /* playing again starts at once; stop twice stops dead */
+    press(JIM_MKEY_PLAY, 0);
+    run(44100 / 5u, 0);
+    CHECK(note_is("tape.time", "0:01.0")); /* 38450 + 8820: full speed from the first frame */
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    jim_str_copy(rest, sizeof rest, note("tape.time"));
+    run(44100, 0);
+    CHECK(note_is("tape.time", rest));
 }
 
 /* ABI 6 (m5-mix.md): process_tracks gives each track on its own; their sum is exactly what process adds. Plays from
@@ -376,6 +413,7 @@ static q31 track_buffers[JIM_TAPE_TRACKS + 2u][BLOCK];
 static void play_into(int16_t *into, uint32_t frames, int by_tracks, uint32_t count)
 {
     press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0); /* again: at rest at once, not running down */
     run(BLOCK * 16u, 0); /* the motion settles at stopped, the same for both */
     to_start();
     press(JIM_MKEY_PLAY, 0);
@@ -449,6 +487,7 @@ int main(void)
     RUN(test_region_lift);
     RUN(test_lift_all_tracks);
     RUN(test_stopped_is_silent);
+    RUN(test_stop_runs_down);
     RUN(test_scrub_flywheel);
     RUN(test_speed_semitones);
     RUN(test_gain_shown);

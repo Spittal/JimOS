@@ -47,7 +47,12 @@
 #define WIND (8 * UNITY)      /* rewind and fast forward: eight times */
 #define FILL_MAX 16           /* whole samples written per frame at most (a fast tape) */
 #define SLIDE_STEP (STEP / 4u) /* shift + blue: a take moves a 64th a detent */
-#define BREAK_SHIFT 13        /* break: the voice's speed falls by e every 8192 samples (about 190 ms) */
+/* Stop runs the reels down (the owner, 2026-12-03: "like the weight of a vinyl deck"): the speed falls by a constant
+ * amount a frame, as a platter's does against its friction, so from normal speed the tape comes to rest in 32768
+ * frames (0.74 s) having moved on 16384 samples (0.37 s), the pitch falling all the way; twice the speed takes twice
+ * as long. The sound fades below a quarter of normal speed as always (`motion`), so nothing clicks. */
+#define COAST_DECEL 2         /* Q16 a frame, a frame */
+#define BREAK_SHIFT 13       /* break: the voice's speed falls by e every 8192 samples (about 190 ms) */
 
 enum { STOPPED, PLAYING, RECORDING, ARMED };
 enum { P_SCRUB, P_LOOP_END, P_SPEED, P_LEVEL, P_SLIDE, P_LOOP_START, P_STEPS, P_OUT };
@@ -81,6 +86,7 @@ typedef struct tape_state {
     int32_t speed;                /* Q16: white's semitones, or shift + white's intervals, the last moved */
     int8_t semis;                 /* that speed in semitones (the owner, 2026-12-03: semitones, not multiples) */
     int32_t push;                 /* Q16, the blue encoder's push, decaying */
+    int32_t coast;                /* Q16, the reels running down after stop (signed), falling to 0 */
     q15 rec_level, out_level;
     /* The owner (2026-12-03, the stock's): on its page the live sound is heard at the record level, as it would be
      * recorded; elsewhere in full. The meter: the live sound after the record level, a decaying peak (16-bit). */
@@ -468,6 +474,7 @@ static void jump(tape_state *s, uint32_t p)
     s->pos = p;
     s->frac = 0;
     s->push = 0;
+    s->coast = 0;
 }
 
 static void lift(tape_state *s, int all)
@@ -708,6 +715,8 @@ static void trick(tape_state *s, unsigned n, int down, int shift)
     }
 }
 
+static void effective(const tape_state *s, int32_t *speed, q15 *rec, q15 *out, int *semis);
+
 static void key(tape_state *s, const jim_event *e)
 {
     const int down = e->velocity != 0, shift = e->note != 0;
@@ -727,12 +736,14 @@ static void key(tape_state *s, const jim_event *e)
         s->rec_down = (uint8_t)down;
         if (down && shift) { /* rec arm: the reels stop; the blue encoder moves the tape by hand, recording */
             stop_recording(s);
+            s->coast = 0;
             s->transport = s->transport == ARMED ? STOPPED : ARMED;
         }
         break;
     case JIM_MKEY_PLAY:
         if (down) {
             stop_recording(s);
+            s->coast = 0; /* play starts at once (the guide is silent; the owner asked only for the stop) */
             if (shift) { /* shift + play: the other direction */
                 s->reverse = !s->reverse;
                 if (s->transport == STOPPED) {
@@ -747,6 +758,17 @@ static void key(tape_state *s, const jim_event *e)
         s->stop_down = (uint8_t)down;
         if (down) {
             stop_recording(s);
+            if (s->transport == PLAYING || s->transport == RECORDING) {
+                /* the owner (2026-12-03): "inertia stop not instant stop, like the weight of a vinyl deck": the reels
+                 * run down from the speed they had, the pitch falling (COAST_DECEL) */
+                int32_t speed;
+                q15 rec, out;
+                int semis;
+                effective(s, &speed, &rec, &out, &semis);
+                s->coast = s->reverse ? -speed : speed;
+            } else {
+                s->coast = 0; /* stop again while they run down: at once (to put a take under the head, 8.8) */
+            }
             s->transport = STOPPED;
         }
         break;
@@ -953,7 +975,7 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
     effective(s, &speed, &rec_level, &out_level, &semis);
     (void)semis;
     const int rolling = s->transport == PLAYING || s->transport == RECORDING;
-    int32_t velocity = (rolling ? (s->reverse ? -speed : speed) : 0) + s->wind * WIND + s->push;
+    int32_t velocity = (rolling ? (s->reverse ? -speed : speed) : s->coast) + s->wind * WIND + s->push;
     if (s->trick != TRICK_NONE) {
         if (s->vvel == 0x7FFFFFFF || s->trick != TRICK_BREAK) {
             s->vvel = s->trick == TRICK_REVERSE ? -velocity : velocity; /* break starts from the tape's speed */
@@ -1069,6 +1091,10 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
         const int32_t a = s->push < 0 ? -s->push : s->push;
         const int32_t slow = (int32_t)(((uint32_t)a * frames) >> DRAG_SHIFT) + FRICTION * (int32_t)frames;
         s->push = a <= slow ? 0 : s->push < 0 ? s->push + slow : s->push - slow;
+    }
+    if (s->coast != 0) { /* the reels running down after stop: a constant deceleration */
+        const int32_t a = s->coast < 0 ? -s->coast : s->coast, slow = COAST_DECEL * (int32_t)frames;
+        s->coast = a <= slow ? 0 : s->coast < 0 ? s->coast + slow : s->coast - slow;
     }
 }
 
@@ -1402,14 +1428,14 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
 static JIM_COLD int animating(const void *state)
 {
     const tape_state *s = state;
-    return s->transport == PLAYING || s->transport == RECORDING || s->push != 0 || s->wind != 0 ||
+    return s->transport == PLAYING || s->transport == RECORDING || s->push != 0 || s->coast != 0 || s->wind != 0 ||
            s->trick != TRICK_NONE || s->meter != 0; /* the meter moving */
 }
 
 static const jim_key_help key_help[] = {
     { JIM_MKEY_REC, "hold + play: rec", "arm" },
     { JIM_MKEY_PLAY, "play", "backwards" },
-    { JIM_MKEY_STOP, "stop", 0 },
+    { JIM_MKEY_STOP, "stop; twice: at once", 0 },
     { JIM_MKEY_LEFT, "rewind", "a bar back" },
     { JIM_MKEY_RIGHT, "fast forward", "a bar on" },
     { JIM_MKEY_S1, "loop in", 0 },

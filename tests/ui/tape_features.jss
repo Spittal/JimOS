@@ -6,10 +6,14 @@ down rec
 press play
 up rec
 wait 2s
-press stop
+press stop                        # the reels run down past the take's end
+press stop                        # again: at rest at once
 up c4
+down stop
+press right                       # stop + right: the end of the last take
+up stop
 expect ui tape.takes == 1
-expect ui tape.take == 0:00.0-0:02.0   # the head stops just after it: still "the take under the head"
+expect ui tape.take == 0:00.0-0:02.0   # the head just after it: still "the take under the head"
 
 # Speed and direction (T3)
 turn enc3 3                       # white: the speed, a semitone a detent (the owner)
