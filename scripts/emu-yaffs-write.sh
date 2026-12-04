@@ -1,33 +1,28 @@
 #!/usr/bin/env bash
-# M7 storage stage 4 (E121): JimOS's YAFFS2 writer judged by TE's own code, in op1emu, never on a unit.
+# E133 (ADR 0011, SAFETY.md S3): TE-BOOT over a drive JimOS's filesystem has written, in op1emu, never on a unit.
 #
-#   scripts/emu-yaffs-write.sh
+#   scripts/emu-yaffs-write.sh [PACKAGE.OP1]     default: the newest build/release/SOUND*.OP1
 #
-# The base: a NAND laid out as a unit's whose YAFFS2 TE-BOOT's own installer has written (SOUND15 installed: TE's
-# summaries and its checkpoint). On copies of it, jimos-yaffs (platform/host/yaffs_main.c, the writer in
-# platform/op1/src/yaffs_write.c) writes, then:
-#   A  JimOS removes TE's /OP1_vdk.ldr and writes another image there, files under /jimos, and /samsung.dat: TE-BOOT
-#      opens /yaffs2/samsung.dat at every start (E118) and, finding it, drives the panel flipped: its menu must
-#      differ from the base's (TE's own YAFFS2 found and opened a file JimOS wrote). Emulator only: on a unit JimOS
-#      writes only under /jimos;
-#   A2 JimOS removes /samsung.dat again and collects its garbage (its dead blocks erased): TE-BOOT's menu must be the
-#      base's (TE honours JimOS's removal, and the erased blocks bring nothing back);
-#   B  over A2's NAND, TE-BOOT may only write its checkpoint into erased pages and erase blocks holding nothing live
-#      (its garbage collection: E121 saw it erase the deleted /OP1_vdk.ldr's and /samsung.dat's blocks); every live
-#      file must read the same after as before, and no block may be retired;
-#   C  TE-BOOT's installer over A2's NAND must install SOUND15 (returning 1); then /OP1_vdk.ldr must equal the
-#      package's image (TE removed JimOS's) and JimOS's /jimos files must be intact;
-#   D  a power cut at points through a write (JIMOS_YAFFS_CUT): TE-BOOT's menu must come up over each, and JimOS's
-#      reader must mount it.
+# The base: a NAND laid out as a unit's whose YAFFS2 TE-BOOT's own installer has written (the package installed: TE's
+# summaries, its checkpoint). On copies of it, jimos-yaffs (platform/host/yaffs_main.c: platform/op1/src/yaffs_fs.c,
+# the unit's code) writes as the unit would, then:
+#   A  JimOS writes: files whole (a 300 KB sample, a small preset, rewritten twice), a 3 MB file streamed, a removal,
+#      then garbage collection; TE-BOOT's files refused (/samsung.dat written, /OP1_vdk.ldr removed: both refused);
+#   B  TE-BOOT with COM held over A's drive: its menu comes up as over the base; it changes only its checkpoint and
+#      blocks holding nothing live (its own garbage collection); every file reads the same after (JimOS's mount);
+#   C  TE-BOOT's installer over A's drive installs the package (returning 1): blocks 0-3 unchanged and the image at
+#      block 4 (the gate's NAND check); /OP1_vdk.ldr is the package's; JimOS's files intact;
+#   D  JimOS mounts after C, writes again (dropping TE-BOOT's new checkpoint) and collects; TE-BOOT's menu as before;
+#   E  power cuts through a rewrite of the preset and a new file: JimOS mounts each (the preset old or new, never
+#      part), TE-BOOT's menu comes up over each, and its installer over one cut in the middle of a page's writing.
 # Results in local/emu-runs/yaffsw-<timestamp>/.
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/emu-lib.sh"
 emu_need mkyaffs2
 Y="$ROOT/build/host/platform/host/jimos-yaffs"
-PKG="$ROOT/build/release/SOUND15.OP1"
-APP="$ROOT/build/bfin-sim/platform/op1/jimos-os.ldr"
-[[ -x "$Y" && -f "$PKG" && -f "$APP" ]] || { echo "needs jimos-yaffs, $PKG and $APP built" >&2; exit 1; }
+PKG="${1:-$(ls -t "$ROOT"/build/release/SOUND*.OP1 | head -1)}"
+[[ -x "$Y" && -f "$PKG" ]] || { echo "needs jimos-yaffs (cmake --build --preset host) and $PKG" >&2; exit 1; }
 RUN="$ROOT/local/emu-runs/yaffsw-$(date +%Y%m%d-%H%M%S)"
 emu_dir "$RUN"
 cd "$RUN"
@@ -37,20 +32,23 @@ import importlib.util, sys
 s = importlib.util.spec_from_file_location('m', '$ROOT/tools/mkpkg.py'); m = importlib.util.module_from_spec(s)
 s.loader.exec_module(m); open('pkg.ldr', 'wb').write(m.check('$PKG')[1])"
 
-# The base: mkyaffs2's filesystem, TE-BOOT at block 0, then TE-BOOT's installer writing SOUND15.
+# The base: mkyaffs2's filesystem, TE-BOOT at block 0, then TE-BOOT's installer writing the package.
 mkdir fs-root
 echo placeholder > fs-root/keep.txt
 emu_nand "$RUN" base.img >/dev/null
 python3 -I "$ROOT/tools/emu_nand_boot.py" install base.img "$TEBOOT" 0 >/dev/null
-printf 'wait 8000\nquit\n' > install.txt
-install() { OP1EMU_UPLOAD_PACKAGE="$PKG" OP1EMU_UPLOAD_FORCE=0 "$EMU" "$1" "$TEBOOT" --headless --deterministic \
-  --input-script install.txt > "$2" 2>&1 || true; grep -q 'upload hook: installer returned 1' "$2"; }
+printf 'wait 45000\nquit\n' > install.txt
+install() { cp "$1" "$1.before"
+  OP1EMU_UPLOAD_PACKAGE="$PKG" OP1EMU_UPLOAD_FORCE=0 "$EMU" "$1" "$TEBOOT" --headless --deterministic \
+    --input-script install.txt > "$2" 2>&1 || true
+  grep -q 'upload hook: installer returned 1' "$2" && python3 -I "$ROOT/tools/emu_gate.py" nand "$1.before" "$1" "$PKG" \
+    > /dev/null; local r=$?; rm -f "$1.before"; return $r; }
 install base.img base-install.log || fail "TE-BOOT's installer on the base"
 "$Y" base.img stat > base-stat.txt
-grep -q " checkpoint" base-stat.txt
+grep -q " 0 checkpoint" base-stat.txt && fail "the base has no checkpoint of TE-BOOT's"
 echo "base: $(head -1 base-stat.txt)"
 
-# TE-BOOT with COM held: its menu, as a screenshot. $1 the NAND (changed: TE writes its checkpoint).
+# TE-BOOT with COM held: its menu, as a screenshot. $1 a directory, $2 the NAND (changed: TE writes its checkpoint).
 printf 'wait-frames 1 300000\nwait 8000\nscreenshot menu.ppm\nquit\n' > menu.txt
 menu() { local dir="$1"; mkdir -p "$dir"; ln -sf ../gui "$dir/gui"
   (cd "$dir" && OP1EMU_PANEL= OP1EMU_CODEC_READ=97 "$EMU" "../$2" "$TEBOOT" --te-boot --nand-rw --headless \
@@ -70,35 +68,52 @@ def rows(path):
 sys.exit(0 if rows(sys.argv[1]) == rows(sys.argv[2]) else 1)
 EOF
 }
+# Every file the same in two images (JimOS's mount of each).
+same_files() { "$Y" "$1" tree > "$1.tree"; "$Y" "$2" tree > "$2.tree"
+  cmp -s "$1.tree" "$2.tree" || return 1
+  while read -r line; do
+    [[ "$line" == */ ]] && continue
+    path="${line%  *}"
+    cmp -s <("$Y" "$1" cat "$path") <("$Y" "$2" cat "$path") || return 1
+  done < "$1.tree"; }
 
-# A: JimOS writes, samsung.dat included.
+# A: JimOS writes.
 cp base.img a.img
-"$Y" a.img rm /OP1_vdk.ldr || fail "A: rm"
-"$Y" a.img put / OP1_vdk.ldr "$APP" || fail "A: put the image"
-"$Y" a.img mkdir / jimos || fail "A: mkdir"
-head -c 300000 /dev/urandom > sample.bin
-"$Y" a.img put /jimos sample.bin sample.bin || fail "A: put a sample"
-"$Y" a.img put /jimos preset.jsnd "$ROOT/README.md" || fail "A: put a small file"
-printf 'abcd' > samsung.dat
-"$Y" a.img put / samsung.dat samsung.dat || fail "A: put samsung.dat"
-"$Y" a.img cat /jimos/sample.bin | cmp - sample.bin || fail "A: read back"
+head -c 300000 /dev/urandom > sample.wav
+head -c 3000000 /dev/urandom > long.wav
+printf 'preset one' > p1; printf 'preset two, longer' > p2; printf 'preset three' > p3
+"$Y" a.img put samples/sample.wav sample.wav || fail "A: put a sample"
+"$Y" a.img put sounds/synth/org.jimos.sub/p.jsnd p1 || fail "A: put a preset"
+"$Y" a.img put sounds/synth/org.jimos.sub/p.jsnd p2 || fail "A: rewrite it"
+"$Y" a.img put sounds/synth/org.jimos.sub/p.jsnd p3 || fail "A: rewrite it again"
+"$Y" a.img put album/recording.wav long.wav || fail "A: stream a big file"
+"$Y" a.img put album/gone.wav p1 && "$Y" a.img rm album/gone.wav || fail "A: a removal"
+"$Y" a.img put samsung.dat p1 2>/dev/null && fail "A: /samsung.dat written"
+"$Y" a.img rm OP1_vdk.ldr 2>/dev/null && fail "A: /OP1_vdk.ldr removed"
+"$Y" a.img gc | sed 's/^/A: /' || fail "A: gc"
+"$Y" a.img cat samples/sample.wav | cmp - sample.wav || fail "A: the sample"
+"$Y" a.img cat album/recording.wav | cmp - long.wav || fail "A: the streamed file"
+"$Y" a.img cat sounds/synth/org.jimos.sub/p.jsnd | cmp - p3 || fail "A: the preset"
+"$Y" a.img cat OP1_vdk.ldr | cmp - pkg.ldr || fail "A: TE-BOOT's /OP1_vdk.ldr changed"
 "$Y" a.img stat > a-stat.txt
-echo "A, written: $(head -1 a-stat.txt)"
-cp a.img a-menu.img
-menu m-a a-menu.img || fail "A: no menu"
-same_menu m-a/menu.ppm m-base/menu.ppm && fail "A: TE-BOOT didn't find JimOS's samsung.dat"
-echo "A: TE-BOOT found and opened /samsung.dat as JimOS wrote it (its panel flipped)"
-cp a.img a2.img
-"$Y" a2.img rm /samsung.dat || fail "A2: rm"
-"$Y" a2.img gc | sed 's/^/A2: /' || fail "A2: gc"
-"$Y" a2.img cat /jimos/sample.bin | cmp - sample.bin || fail "A2: the sample after gc"
-cp a2.img a2-menu.img
-menu m-a2 a2-menu.img || fail "A2: no menu"
-same_menu m-a2/menu.ppm m-base/menu.ppm || fail "A2: TE-BOOT still sees the removed samsung.dat"
-echo "A2: JimOS removed /samsung.dat: TE-BOOT's menu as over the base"
+grep -q " 0 checkpoint" a-stat.txt || fail "A: TE-BOOT's checkpoint not dropped before JimOS wrote"
+python3 -I - base.img a.img <<'EOF' || fail "A: blocks 0-131 changed"
+import sys
+a, b = open(sys.argv[1], "rb"), open(sys.argv[2], "rb")
+PAGE, SPARE, PAGES, BLOCKS = 2048, 64, 64, 4096
+for f in (a, b):
+    f.seek(0)
+same = a.read(132 * PAGES * PAGE) == b.read(132 * PAGES * PAGE)
+a.seek(BLOCKS * PAGES * PAGE); b.seek(BLOCKS * PAGES * PAGE)
+sys.exit(0 if same and a.read(132 * PAGES * SPARE) == b.read(132 * PAGES * SPARE) else 1)
+EOF
+echo "A: JimOS wrote, streamed, removed, collected; TE-BOOT's files refused; blocks 0-131 untouched: $(head -1 a-stat.txt)"
 
-# B: over A2's NAND (a2-menu.img after TE-BOOT ran): only checkpoint pages written, only whole blocks erased...
-python3 -I - a2.img a2-menu.img <<'EOF' || fail "B: TE-BOOT changed more than its checkpoint and its garbage"
+# B: TE-BOOT's start over A's drive.
+cp a.img a-menu.img
+menu m-a a-menu.img || fail "B: no menu"
+same_menu m-a/menu.ppm m-base/menu.ppm || fail "B: TE-BOOT's menu differs from the base's"
+python3 -I - a.img a-menu.img <<'EOF' || fail "B: TE-BOOT changed more than its checkpoint and its garbage"
 import sys
 PAGE, SPARE, PAGES, BLOCKS = 2048, 64, 64, 4096
 a, b = open(sys.argv[1], "rb"), open(sys.argv[2], "rb")
@@ -116,42 +131,47 @@ for blk in range(BLOCKS):
     if all(x == b"\xff" * (PAGE + SPARE) for x in after):
         erased.append(blk)
     elif all(y == b"\xff" * (PAGE + SPARE) or y[PAGE + 4:PAGE + 8] == (0x21).to_bytes(4, "little") for y in after):
-        checkpoint.append(blk) # erased, then its checkpoint written
+        checkpoint.append(blk)
     else:
         print("block", blk, "changed otherwise"); sys.exit(1)
 print("B: TE-BOOT erased", erased, "and wrote its checkpoint in", checkpoint)
 EOF
-# ... and every live file the same.
-"$Y" a2.img tree > b-before.txt
-"$Y" a2-menu.img tree > b-after.txt
-cmp -s b-before.txt b-after.txt || fail "B: the tree changed"
-while read -r line; do
-  path="${line%  *}"
-  [[ "$line" == */ ]] && continue
-  cmp -s <("$Y" a2.img cat "$path") <("$Y" a2-menu.img cat "$path") || fail "B: $path changed"
-done < b-before.txt
-echo "B: every live file reads the same after TE-BOOT's start ($(wc -l < b-before.txt | tr -d ' ') entries)"
+same_files a.img a-menu.img || fail "B: a file reads differently after TE-BOOT's start"
+echo "B: TE-BOOT's menu as over the base; every file the same after its start ($(wc -l < a.img.tree | tr -d ' ') entries)"
 
-# C: TE-BOOT's installer over A2's NAND.
-cp a2.img c.img
-install c.img c-install.log || fail "C: the installer"
-"$Y" c.img cat /OP1_vdk.ldr | cmp - pkg.ldr || fail "C: /OP1_vdk.ldr isn't the package's"
-"$Y" c.img cat /jimos/sample.bin | cmp - sample.bin || fail "C: JimOS's sample lost"
-"$Y" c.img cat /jimos/preset.jsnd | cmp - "$ROOT/README.md" || fail "C: JimOS's preset lost"
-echo "C: TE-BOOT's installer replaced JimOS's /OP1_vdk.ldr; JimOS's files intact"
+# C: TE-BOOT's installer over A's drive (TE-BOOT's start having written its checkpoint: as on a unit).
+cp a-menu.img c.img
+install c.img c-install.log || fail "C: the installer, or the gate's NAND check after it"
+"$Y" c.img cat OP1_vdk.ldr | cmp - pkg.ldr || fail "C: /OP1_vdk.ldr isn't the package's"
+"$Y" c.img cat samples/sample.wav | cmp - sample.wav || fail "C: JimOS's sample lost"
+"$Y" c.img cat album/recording.wav | cmp - long.wav || fail "C: JimOS's streamed file lost"
+"$Y" c.img cat sounds/synth/org.jimos.sub/p.jsnd | cmp - p3 || fail "C: JimOS's preset lost"
+echo "C: TE-BOOT's installer installed $(basename "$PKG") over JimOS's drive: blocks 0-3 unchanged; JimOS's files intact"
 
-# D: power cuts through a 300 KB file's writing (about 150 flash operations).
-for cut in 0 1 2 3 40 75 76 77 148 149 150 151 152 153 154 155 156 157 158 400; do
-  cp base.img d.img
-  JIMOS_YAFFS_CUT=$cut "$Y" d.img put / cut.bin sample.bin 2>/dev/null && done_=1 || done_=0
-  "$Y" d.img stat > /dev/null || fail "D: cut $cut: JimOS can't mount it"
-  size=$("$Y" d.img ls / | sed -n 's/^cut.bin  //p')
-  [[ -z "$size" || "$size" == 0 || ( "$size" == 300000 && $done_ == 1 ) ]] || fail "D: cut $cut: cut.bin has $size bytes"
-  [[ $done_ == 0 ]] || "$Y" d.img cat /cut.bin | cmp -s - sample.bin || fail "D: cut $cut: cut.bin isn't whole"
-  menu "m-d$cut" d.img || fail "D: cut $cut: no menu"
-  same_menu "m-d$cut/menu.ppm" m-base/menu.ppm || fail "D: cut $cut: the menu differs"
-  "$Y" d.img cat /OP1_vdk.ldr | cmp -s - pkg.ldr || fail "D: cut $cut: TE's /OP1_vdk.ldr changed"
-  echo "D: cut after $cut operations: cut.bin ${size:-absent}${size:+ bytes}; TE-BOOT's menu as over the base"
+# D: JimOS after the install: mounts, writes, collects; TE-BOOT's menu again.
+cp c.img d.img
+"$Y" d.img put samples/after.wav p2 || fail "D: a write after the install"
+"$Y" d.img gc > /dev/null || fail "D: gc"
+"$Y" d.img cat samples/sample.wav | cmp - sample.wav || fail "D: the sample"
+cp d.img d-menu.img
+menu m-d d-menu.img || fail "D: no menu"
+same_menu m-d/menu.ppm m-base/menu.ppm || fail "D: TE-BOOT's menu differs"
+echo "D: JimOS wrote and collected after the install; TE-BOOT's menu as over the base"
+
+# E: power cuts through a rewrite and a new file.
+for cut in 0 1 2 3 4 5 6 7 8 9 10 12 15 20 30 40 60 80; do
+  cp a.img e.img
+  JIMOS_YAFFS_CUT=$cut "$Y" e.img put sounds/synth/org.jimos.sub/p.jsnd p1 2>/dev/null &&
+    JIMOS_YAFFS_CUT=$cut "$Y" e.img put samples/cut.wav sample.wav 2>/dev/null && whole=1 || whole=0
+  "$Y" e.img stat > /dev/null || fail "E: cut $cut: JimOS can't mount it"
+  got="$("$Y" e.img cat sounds/synth/org.jimos.sub/p.jsnd)"
+  [[ "$got" == "preset one" || "$got" == "preset three" ]] || fail "E: cut $cut: the preset is '$got'"
+  "$Y" e.img cat samples/cut.wav 2>/dev/null | cmp -s - sample.wav || [[ $whole == 0 ]] || fail "E: cut $cut: cut.wav"
+  "$Y" e.img cat samples/sample.wav | cmp -s - sample.wav || fail "E: cut $cut: the sample"
+  menu "m-e$cut" e.img || fail "E: cut $cut: no menu"
+  same_menu "m-e$cut/menu.ppm" m-base/menu.ppm || fail "E: cut $cut: TE-BOOT's menu differs"
+  if [[ $cut == 4 ]]; then install e.img e-install.log || fail "E: cut $cut: TE-BOOT's installer"; fi
+  echo "E: cut after $cut operations: the preset '$got'; TE-BOOT's menu as over the base"
 done
-rm -f base-menu.img a-menu.img a2-menu.img d.img
+rm -f base-menu.img a-menu.img c.img d.img d-menu.img e.img
 echo "results: ${RUN#"$ROOT"/}"

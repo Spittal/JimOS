@@ -38,14 +38,19 @@ usage:
                                            with the ELF of the image that crashed (found by its identity in
                                            build/bfin-sim/platform/op1, or --elf)
 
-  jimos backup OUT.jbk [--target device|emu] [--port N]
-                                           the store of a running jimos-os image (presets, samples,
-                                           settings) into a file (M6, vendor request 9; reads only). Do it
-                                           before a firmware update: TE-BOOT's installer erases the store
-  jimos restore IN.jbk [--target device|emu] [--port N]
-                                           a backup's files back into a running jimos-os image's store
-                                           (requests 10-12; SAFETY.md S5), replacing files of the same name,
-                                           then waits until the store has saved them to the NAND
+  jimos ls [PATH] | pull PATH OUT | push FILE PATH | rm PATH [--target device|emu] [--port N]
+                                           a running jimos-os image's files (ADR 0011, vendor requests 9-12;
+                                           SAFETY.md S5): a directory's entries; a file into OUT (never
+                                           overwritten); FILE written as PATH, atomically (the old one stays
+                                           unless all of it arrived with its CRC), waiting until it is on the
+                                           NAND; a file or an empty directory removed. Paths from the root
+                                           ("samples/kick.wav"); TE-BOOT's /OP1_vdk.ldr and /samsung.dat refused
+  jimos backup OUT.tar [--all] [--target device|emu] [--port N]
+                                           every file of a running jimos-os image into a tar archive (reads
+                                           only), but /OP1_vdk.ldr (TE-BOOT's copy of the firmware) unless --all
+  jimos restore IN.tar|DIR [--target device|emu] [--port N]
+                                           a backup's files (or a directory tree's) pushed back, each as push
+                                           does; TE-BOOT's files left as they are
 
   jimos device [status | claim [--for MINUTES] [--note TEXT] [--wait MINUTES] | release [--force]]
                                            who holds the unit (docs/parallel.md, tools/device_lock.py). Every
@@ -64,11 +69,13 @@ expectation failed, 2 bad usage or a build failure.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tarfile
 import time
 import zlib
 from pathlib import Path
@@ -410,114 +417,230 @@ def run(args: list[str]) -> int:
     return 0
 
 
-STORE_REQUEST, STORE_STATUS = 9, 0xFFFFFFFF  # M6: platform/op1/src/store_usb.h
-BEGIN_REQUEST, FILE_CHUNK_REQUEST, COMMIT_REQUEST = 10, 11, 12
+STORE_IN, STORE_PATH, STORE_COMMAND, STORE_DATA = 9, 10, 11, 12  # ADR 0011: platform/op1/src/store_usb.h
+STATUS_AT = 0xFFFFFFFF
+LIST, READ, WRITE, END, REMOVE, ABORT = 1, 2, 3, 4, 5, 6
+PROTECTED = ("OP1_vdk.ldr", "samsung.dat")  # TE-BOOT's: the unit never writes or removes them
 
 
-def store_status(read) -> dict:
-    reply = read(STORE_REQUEST, STORE_STATUS)
-    if len(reply) != 24:
-        sys.exit(f"jimos: odd store status {reply.hex()} (is the image jimos-os with M6's backup, SOUND15 or later?)")
-    keys = ("length", "generation", "sequence", "flags", "used", "free")
-    return dict(zip(keys, (int.from_bytes(reply[i:i + 4], "little") for i in range(0, 24, 4))))
+class Store:
+    """A running jimos-os image's files over USB (store_usb.h): paths from the root, '/'-separated."""
+
+    def __init__(self, verb: str, args: list[str]) -> None:
+        self.read, self.request_out = connect(verb, args)
+
+    def send(self, request: int, at: int, data: bytes = b"") -> bool:
+        """A request out: True if taken, False if refused (the unit raises OSError; op1emu returns a status)."""
+        try:
+            return not self.request_out(request, at & 0xFFFF, at >> 16, data)
+        except OSError:
+            return False
+
+    def status(self) -> dict:
+        reply = self.read(STORE_IN, STATUS_AT)
+        if len(reply) != 32:
+            sys.exit(f"jimos: odd storage status {reply.hex()} (is the image jimos-os with ADR 0011's storage?)")
+        words = [int.from_bytes(reply[i:i + 4], "little") for i in range(0, 32, 4)]
+        result = words[0] - (1 << 32) if words[0] >= 1 << 31 else words[0]
+        keys = ("view", "taken", "flags", "total", "free", "bad", "reserve")
+        return {"result": result, **dict(zip(keys, words[1:]))}
+
+    def command(self, path: str, what: int, data: bytes = b"") -> int:
+        """The path, then a command on it: 0, or the refusal (-1 none or refused, -2 not ready, -3 busy)."""
+        raw = path.strip("/").encode()
+        if len(raw) > 255:
+            sys.exit(f"jimos: {path}: a path of at most 255 bytes")
+        for at in range(0, max(len(raw), 1), CHUNK):
+            if not self.send(STORE_PATH, at, raw[at:at + CHUNK]):
+                return -1
+        if self.send(STORE_COMMAND, what, data):
+            return 0
+        return self.status()["result"] or -1
+
+    def view(self, length: int) -> bytes:
+        data = bytearray()
+        while len(data) < length:
+            part = self.read(STORE_IN, len(data))
+            if not part:
+                break
+            data += part
+        return bytes(data)
+
+    def list(self, path: str) -> list[tuple[str, int, bool]]:
+        """A directory's entries: (name, size, is_dir)."""
+        for _ in range(100):
+            r = self.command(path, LIST)
+            if r != -2:
+                break
+            time.sleep(0.2)  # mounting
+        if r:
+            sys.exit(f"jimos: {path or '/'}: refused ({r})")
+        data, entries, at = self.view(self.status()["view"]), [], 0
+        while at + 6 <= len(data):
+            n = data[at + 5]
+            entries.append((data[at + 6:at + 6 + n].decode("utf-8", "replace"),
+                            int.from_bytes(data[at + 1:at + 5], "little"), bool(data[at])))
+            at += 6 + n
+        return entries
+
+    def pull(self, path: str) -> bytes:
+        r = self.command(path, READ)
+        if r:
+            raise OSError(f"{path}: no such file ({r})")
+        size = self.status()["view"]
+        data = self.view(size)
+        if len(data) != size:
+            raise OSError(f"{path}: cut short at {len(data)} of {size} bytes")
+        return data
+
+    def push(self, path: str, body: bytes) -> None:
+        """A file written whole: the old one stays unless all of it arrived with its CRC."""
+        if self.command(path, WRITE, len(body).to_bytes(4, "little") + zlib.crc32(body).to_bytes(4, "little")):
+            raise OSError(f"{path}: refused (a protected file, a bad name, no room, or busy)")
+        at, waits = 0, 0
+        while at < len(body):
+            if self.send(STORE_DATA, at, body[at:at + CHUNK]):
+                at = min(at + CHUNK, len(body))
+                continue
+            now = self.status()  # its queue full: it says what it took; on from there
+            if now["result"] != -3 or not now["flags"] & 4 or waits > 3000:
+                self.send(STORE_COMMAND, ABORT)
+                raise OSError(f"{path}: refused at byte {at} (no room?)")
+            at, waits = now["taken"], waits + 1
+            time.sleep(0.01)
+        if not self.send(STORE_COMMAND, END):
+            raise OSError(f"{path}: refused at its end (a CRC that doesn't match)")
+        deadline = time.monotonic() + 600
+        while time.monotonic() < deadline:
+            now = self.status()
+            if not now["flags"] & 2:
+                if now["result"]:
+                    raise OSError(f"{path}: not written ({now['result']})")
+                return
+            time.sleep(0.05)
+        raise OSError(f"{path}: not written within 10 minutes")
+
+    def walk(self, path: str = "") -> list[tuple[str, int]]:
+        """Every file under `path`: (its path, its size)."""
+        files = []
+        for name, size, is_dir in self.list(path):
+            full = f"{path}/{name}" if path else name
+            files += self.walk(full) if is_dir else [(full, size)]
+        return files
 
 
-def parse_backup(data: bytes) -> list[tuple[str, bytes]]:
-    """A backup stream's files (store_usb.h): "JBK1", the count, then each file's path and bytes."""
-    if data[:4] != b"JBK1" or len(data) < 8:
-        raise ValueError("not a JimOS backup (no JBK1)")
-    count, at, files = int.from_bytes(data[4:8], "little"), 8, []
-    for _ in range(count):
-        if at >= len(data):
-            raise ValueError("cut short")
-        n = data[at]
-        path = data[at + 1:at + 1 + n].decode("ascii")
-        size = int.from_bytes(data[at + 1 + n:at + 5 + n], "little")
-        body = data[at + 5 + n:at + 5 + n + size]
-        if len(path) != n or len(body) != size or "/" not in path:
-            raise ValueError(f"cut short or damaged at byte {at}")
-        files.append((path, body))
-        at += 5 + n + size
-    if at != len(data):
-        raise ValueError(f"{len(data) - at} bytes after the last file")
-    return files
+def ls(args: list[str]) -> int:
+    paths = positional(args)
+    store = Store("ls", args)
+    for name, size, is_dir in store.list(paths[0] if paths else ""):
+        print(f"{name}/" if is_dir else f"{name}  {size}")
+    return 0
+
+
+def pull(args: list[str]) -> int:
+    paths = positional(args)
+    if len(paths) != 2:
+        sys.exit("jimos: pull PATH OUT [--target device|emu] [--port N]")
+    out = Path(paths[1])
+    if out.exists():
+        sys.exit(f"jimos: pull: {out} exists (never overwritten)")
+    try:
+        data = Store("pull", args).pull(paths[0])
+    except OSError as e:
+        sys.exit(f"jimos: pull: {e}")
+    out.write_bytes(data)
+    print(f"jimos: {paths[0]}: {len(data)} bytes")
+    return 0
+
+
+def push(args: list[str]) -> int:
+    paths = positional(args)
+    if len(paths) != 2:
+        sys.exit("jimos: push FILE PATH [--target device|emu] [--port N]")
+    body = Path(paths[0]).read_bytes()
+    started = time.monotonic()
+    try:
+        Store("push", args).push(paths[1], body)
+    except OSError as e:
+        sys.exit(f"jimos: push: {e}")
+    print(f"jimos: {paths[1]}: {len(body)} bytes in {time.monotonic() - started:.1f} s, on the NAND")
+    return 0
+
+
+def rm(args: list[str]) -> int:
+    paths = positional(args)
+    if len(paths) != 1:
+        sys.exit("jimos: rm PATH [--target device|emu] [--port N]")
+    if Store("rm", args).command(paths[0], REMOVE):
+        sys.exit(f"jimos: rm: {paths[0]}: refused (none, protected, or a directory not empty)")
+    return 0
 
 
 def backup(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: backup OUT.jbk [--target device|emu] [--port N]")
+        sys.exit("jimos: backup OUT.tar [--all] [--target device|emu] [--port N]")
     out = Path(paths[0])
     if out.exists():
         sys.exit(f"jimos: backup: {out} exists; choose a new name (a backup is never overwritten)")
-    read, _ = connect("backup", args)
-    started = time.monotonic()
-    try:
-        for _ in range(3):
-            before, data = store_status(read), bytearray()
-            while len(data) < before["length"]:
-                part = read(STORE_REQUEST, len(data))
-                if not part:
-                    break
-                data += part
-            if store_status(read)["generation"] == before["generation"] and len(data) == before["length"]:
-                break
-        else:
-            sys.exit("jimos: backup: the store kept changing while it was read; try again when the unit is idle")
-    except OSError as e:
-        sys.exit(f"jimos: backup: {e} (is the image jimos-os with M6's backup?)")
-    files = parse_backup(bytes(data))
+    store, started = Store("backup", args), time.monotonic()
+    files = [(p, s) for p, s in store.walk() if "--all" in args or p != "OP1_vdk.ldr"]
     partial = out.with_name(out.name + ".partial")
-    partial.write_bytes(data)
+    total = 0
+    try:
+        with tarfile.open(partial, "w") as tar:
+            for path, size in files:
+                data = store.pull(path)
+                info = tarfile.TarInfo(path)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+                total += len(data)
+                print(f"  {path} ({len(data)} bytes)")
+    except OSError as e:
+        partial.unlink(missing_ok=True)
+        sys.exit(f"jimos: backup: {e}")
     partial.rename(out)
-    print(f"jimos: {out}: {len(files)} files, {len(data)} bytes in {time.monotonic() - started:.1f} s")
-    for path, body in files:
-        print(f"  {path} ({len(body)} bytes)")
+    print(f"jimos: {out}: {len(files)} files, {total} bytes in {time.monotonic() - started:.1f} s")
     return 0
+
+
+def backup_files(source: Path) -> list[tuple[str, bytes]]:
+    """A backup's files: a tar archive (jimos backup's) or a directory tree."""
+    if source.is_dir():
+        return [(p.relative_to(source).as_posix(), p.read_bytes()) for p in sorted(source.rglob("*")) if p.is_file()]
+    with tarfile.open(source) as tar:
+        files = []
+        for member in tar.getmembers():
+            if member.isfile():
+                name = member.name.lstrip("/")
+                if ".." in name.split("/"):
+                    raise ValueError(f"{member.name}: a path out of the archive")
+                files.append((name, tar.extractfile(member).read()))
+        return files
 
 
 def restore(args: list[str]) -> int:
     paths = positional(args)
     if len(paths) != 1:
-        sys.exit("jimos: restore IN.jbk [--target device|emu] [--port N]")
+        sys.exit("jimos: restore IN.tar|DIR [--target device|emu] [--port N]")
     try:
-        files = parse_backup(Path(paths[0]).read_bytes())
-    except (OSError, ValueError, UnicodeDecodeError) as e:
+        files = backup_files(Path(paths[0]))
+    except (OSError, ValueError, tarfile.TarError) as e:
         sys.exit(f"jimos: restore: {paths[0]}: {e}")
-    read, request_out = connect("restore", args)
-
-    def send(request: int, at: int, data: bytes) -> None:
-        status = request_out(request, at & 0xFFFF, at >> 16, data)
-        if status:  # the unit raises OSError when it refuses; op1emu returns the status
-            raise OSError(f"status {status}")
-
-    started = time.monotonic()
+    store, started = Store("restore", args), time.monotonic()
+    restored = 0
     for path, body in files:
-        whole = body + path.encode("ascii")
+        if path in PROTECTED:
+            print(f"  {path}: TE-BOOT's, left as it is")
+            continue
         try:
-            send(BEGIN_REQUEST, 0, len(body).to_bytes(4, "little") + bytes((len(path),)))
-            for at in range(0, len(whole), CHUNK):
-                send(FILE_CHUNK_REQUEST, at, whole[at:at + CHUNK])
-            send(COMMIT_REQUEST, 0, zlib.crc32(whole).to_bytes(4, "little"))
+            store.push(path, body)
         except OSError as e:
-            sys.exit(f"jimos: restore: {path} refused ({e}): no room, a name the store refuses, or the store "
-                     "changed meanwhile (run it again)")
+            sys.exit(f"jimos: restore: {e}")
+        restored += 1
         print(f"  {path} ({len(body)} bytes)")
-    after = store_status(read)
-    print(f"jimos: {len(files)} files restored in {time.monotonic() - started:.1f} s")
-    if not after["flags"] & 4:
-        print("jimos: this image keeps its store in RAM only: gone at restart")
-        return 0
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:  # the store saves once it has been quiet for 2 s
-        now = store_status(read)
-        if now["sequence"] != after["sequence"] and not now["flags"] & 1:
-            print(f"jimos: saved to the NAND (snapshot {now['sequence']})")
-            return 0
-        if now["flags"] & 2 and now["generation"] == after["generation"]:
-            sys.exit(f"jimos: restore: the store ({now['used']} bytes) is too big for the NAND: kept until restart only")
-        time.sleep(0.5)
-    sys.exit("jimos: restore: not saved to the NAND within 2 minutes (is the unit busy changing the store?)")
+    print(f"jimos: {restored} files restored in {time.monotonic() - started:.1f} s, on the NAND")
+    return 0
 
 
 INPUT_REQUEST = 6  # E61: value 0 down, 1 up, 2 turn; index the turn's detents; data the name
@@ -560,7 +683,8 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0 if len(argv) >= 2 else 2
     verb, args = argv[1], argv[2:]
-    image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore}
+    image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore, "ls": ls,
+                   "pull": pull, "push": push, "rm": rm}
     if verb not in ("sim", "ui", "screenshot", "test", "device", *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2

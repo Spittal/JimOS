@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests of jimos.py's verbs that reach a running image (log, screenshot, crash, do, run, backup, restore) with the transports
+"""Tests of jimos.py's verbs that reach a running image (log, screenshot, crash, do, run, ls, pull, push, rm, backup,
+restore) with the transports
 faked: which requests each verb sends on --target device and --target emu, and that the unit's claim is checked
 before anything else touches the unit (docs/parallel.md; SAFETY.md S5). No USB, no emulator; run by
 scripts/check.sh."""
@@ -10,6 +11,7 @@ import importlib.util
 import io
 import os
 import sys
+import tarfile
 import tempfile
 import types
 import zlib
@@ -32,10 +34,87 @@ IMAGE = bytes(range(120))                       # three chunks: 56, 56, 8
 LOG_TEXT = b"[   1.234] info  os: hello\n"
 LOG_START = 0x12345                             # the ring's start: past 16 bits, so value and index both matter
 SCREEN = (2, 2, bytes.fromhex("00f8e007 1f00ffff"))  # 2x2 RGB565, column by column: red, green, blue, white
-STORE = [("sounds/synth/a.jsnd", b"aaaa"), ("samples/s.wav", bytes(range(100)))]
-STREAM = b"JBK1" + len(STORE).to_bytes(4, "little") + b"".join(
-    bytes((len(p),)) + p.encode() + len(b).to_bytes(4, "little") + b for p, b in STORE)
-status_reads = [0]                              # the store's status: each read a new snapshot sequence
+
+
+# The files over USB (ADR 0011, store_usb.h): a fake storage that answers as store_usb.c does.
+class FakeStore:
+    def __init__(self) -> None:
+        self.files = {"OP1_vdk.ldr": b"te-boot's copy", "samples/s.wav": bytes(range(100)) * 3,
+                      "sounds/synth/a.jsnd": b"aaaa"}
+        self.path, self.view, self.result, self.write, self.busy_once = "", b"", 0, None, False
+
+    def dirs(self, d: str) -> list[tuple[str, int, bool]]:
+        pre = d + "/" if d else ""
+        seen = {}
+        for p, b in self.files.items():
+            if p.startswith(pre):
+                head, _, rest = p[len(pre):].partition("/")
+                seen[head] = (head, 0, True) if rest else (head, len(b), False)
+        return [seen[k] for k in sorted(seen)]
+
+    def status(self) -> bytes:
+        flags = 1 | (4 if self.write else 0)
+        words = (self.result & 0xFFFFFFFF, len(self.view), self.write[2] if self.write else 0, flags, 500 << 20,
+                 100 << 20, 0, 4 << 20)
+        return b"".join(w.to_bytes(4, "little") for w in words)
+
+    def read(self, at: int) -> bytes:
+        return self.status() if at == 0xFFFFFFFF else self.view[at:at + 64]
+
+    def out(self, request: int, at: int, data: bytes) -> bool:
+        if request == 10:
+            self.path = (self.path if at else "") + data.decode()
+            return True
+        if request == 11:
+            self.result = self.command(at, data)
+            return self.result == 0
+        if request == 12:
+            path, size, taken, crc = self.write
+            if at != taken:
+                return False
+            if self.busy_once and taken >= 56:  # its queue full once: takes half, refuses
+                self.busy_once = False
+                self.write = (path, size, taken + 10, zlib.crc32(data[:10], crc))
+                self.buffer += data[:10]
+                self.result = -3
+                return False
+            self.write = (path, size, taken + len(data), zlib.crc32(data, crc))
+            self.buffer += data
+            return True
+        raise AssertionError(f"request {request}")
+
+    def command(self, what: int, data: bytes) -> int:
+        if what == 1:
+            self.view = b"".join(bytes((d,)) + s.to_bytes(4, "little") + bytes((len(n),)) + n.encode()
+                                 for n, s, d in self.dirs(self.path))
+            return 0
+        if what == 2:
+            if self.path not in self.files:
+                return -1
+            self.view = self.files[self.path]
+            return 0
+        if what == 3:
+            if self.path in ("OP1_vdk.ldr", "samsung.dat"):
+                return -1
+            self.write, self.buffer = (self.path, int.from_bytes(data[:4], "little"), 0, 0), b""
+            self.want = int.from_bytes(data[4:8], "little")
+            return 0
+        if what == 4:
+            path, size, taken, crc = self.write
+            self.write = None
+            if taken != size or crc != self.want:
+                return -1
+            self.files[path] = self.buffer
+            return 0
+        if what == 5:
+            return 0 if self.files.pop(self.path, None) is not None else -1
+        if what == 6:
+            self.write = None
+            return 0
+        return -1
+
+
+store = FakeStore()
 
 
 def check(ok: bool, what: str) -> None:
@@ -55,11 +134,8 @@ def image_in(request: int, value: int, index: int) -> bytes:
         if at == 0xFFFFFFFF:
             return SCREEN[0].to_bytes(2, "little") + SCREEN[1].to_bytes(2, "little")
         return SCREEN[2][at:at + 5]              # short replies: the reader must ask again from where it is
-    if request == 9:                             # the store: its status, or the backup stream from an offset
-        if at == 0xFFFFFFFF:
-            status_reads[0] += 1
-            return b"".join(v.to_bytes(4, "little") for v in (len(STREAM), 7, status_reads[0], 4, 104, 1000))
-        return STREAM[at:at + 64]
+    if request == 9:                             # the storage: its status, or the view from an offset
+        return store.read(at)
     if request == 8:                             # the crash record: 256 bytes, none valid here
         return bytes(256)[at:at + 64]
     raise AssertionError(f"request {request}")
@@ -77,6 +153,8 @@ class Usb:
 
     def vendor_out(self, request: int, value: int, index: int, data: bytes) -> None:
         events.append(("usb.out", request, value, index, bytes(data)))
+        if 10 <= request <= 12 and not store.out(request, value | index << 16, bytes(data)):
+            raise OSError("stalled")
 
 
 class Emu:
@@ -92,6 +170,8 @@ class Emu:
 
     def control_out(self, request: int, value: int, index: int, data: bytes) -> int:
         events.append(("emu.out", request, value, index, bytes(data)))
+        if 10 <= request <= 12 and not store.out(request, value | index << 16, bytes(data)):
+            return -32
         return Emu.status
 
 
@@ -252,37 +332,58 @@ status, out, ev = call(["run", "x.ldr", "--target", "sim"])
 check(status == "jimos: run --target device|emu" and not any(e[0] in ("claim", "usb.open", "emu.attach") for e in ev),
       f"run, no such target: {status!r}")
 
-# backup: request 9, the status, the stream 64 bytes at a time, the status again; a file never overwritten.
+# ls, pull, push, rm, backup, restore: the files over requests 9-12 (ADR 0011).
+status, out, ev = call(["ls"])
+check(status == 0 and out.split("\n")[:3] == ["OP1_vdk.ldr  14", "samples/", "sounds/"], f"ls: {out!r}")
+check(ev[:3] == [("usb.open", "jimos ls"), ("usb.out", 10, 0, 0, b""), ("usb.out", 11, 1, 0, b"")], f"ls, the unit: {ev}")
+status, out, ev = call(["ls", "sounds/synth", "--target", "emu"])
+check(status == 0 and out == "a.jsnd  4\n", f"ls, op1emu: {out!r}")
 with tempfile.TemporaryDirectory() as d:
-    jbk = os.path.join(d, "b.jbk")
-    status, out, ev = call(["backup", jbk])
-    check(status == 0 and "2 files" in out and Path(jbk).read_bytes() == STREAM, f"backup, the unit: {status!r} {out}")
-    check(ev == [("usb.open", "jimos backup"), ("usb.in", 9, 64, 0xFFFF, 0xFFFF), ("usb.in", 9, 64, 0, 0),
-                 ("usb.in", 9, 64, 64, 0), ("usb.in", 9, 64, 128, 0), ("usb.in", 9, 64, 0xFFFF, 0xFFFF)], f"backup, the unit: {ev}")
-    status, out, ev = call(["backup", jbk])
+    got = os.path.join(d, "s.wav")
+    status, out, ev = call(["pull", "samples/s.wav", got])
+    check(status == 0 and Path(got).read_bytes() == bytes(range(100)) * 3, f"pull: {status!r}")
+    check([e[1] for e in ev if e[0] == "usb.in"].count(9) == 1 + 5, f"pull: the status, then 300 bytes: {ev}")
+    status, out, ev = call(["pull", "samples/s.wav", got])
+    check("exists" in str(status) and not ev, f"pull over a file: refused before the unit: {status!r}")
+    status, out, ev = call(["pull", "nothing", os.path.join(d, "n")])
+    check("no such file" in str(status), f"pull, no such file: {status!r}")
+    body = bytes(range(256)) * 2
+    Path(got).write_bytes(body)
+    store.busy_once = True
+    status, out, ev = call(["push", got, "presets/b.jsnd"])
+    check(status == 0 and store.files.get("presets/b.jsnd") == body, f"push, its queue full once: {status!r} {out}")
+    data = [e for e in ev if e[0] == "usb.out" and e[1] == 12]
+    check(data[0][2] == 0 and data[2][2] == 66 and len(data) == 1 + (512 - 66 + 55) // 56 + 1,
+          f"push resends from what it took: {[e[2] for e in data]}")
+    status, out, ev = call(["push", got, "OP1_vdk.ldr"])
+    check("refused" in str(status) and store.files["OP1_vdk.ldr"] == b"te-boot's copy", f"push TE-BOOT's: {status!r}")
+    status, out, ev = call(["rm", "presets/b.jsnd"])
+    check(status == 0 and "presets/b.jsnd" not in store.files, f"rm: {status!r}")
+    status, out, ev = call(["rm", "presets/b.jsnd"])
+    check("refused" in str(status), f"rm, none: {status!r}")
+    # backup: every file but /OP1_vdk.ldr into a tar; never over a file. restore: each file pushed back.
+    tar = os.path.join(d, "b.tar")
+    status, out, ev = call(["backup", tar])
+    check(status == 0 and "2 files" in out, f"backup: {status!r} {out}")
+    files = dict(jimos.backup_files(Path(tar)))
+    check(files == {"samples/s.wav": bytes(range(100)) * 3, "sounds/synth/a.jsnd": b"aaaa"}, f"backup's files: {files}")
+    status, out, ev = call(["backup", tar])
     check("exists" in str(status) and not ev, f"backup over an existing file: refused before the unit: {status!r}")
-    # restore: for each file request 10 (its size and path length), 11 (the file then its path, 56 bytes a request,
-    # the offset in value and index), 12 (the CRC-32); then the status until a new snapshot.
-    sent = []
-    for path, body in STORE:
-        whole = body + path.encode()
-        sent += [(10, 0, 0, len(body).to_bytes(4, "little") + bytes((len(path),)))]
-        sent += [(11, at, 0, whole[at:at + 56]) for at in range(0, len(whole), 56)]
-        sent += [(12, 0, 0, zlib.crc32(whole).to_bytes(4, "little"))]
-    status, out, ev = call(["restore", jbk])
-    check(status == 0 and "2 files restored" in out and "saved to the NAND" in out, f"restore, the unit: {out}")
-    check([e for e in ev if e[0] == "usb.out"] == [("usb.out",) + x for x in sent], f"restore, the unit: {ev}")
-    status, out, ev = call(["restore", jbk, "--target", "emu"])
-    check(status == 0 and [e for e in ev if e[0] == "emu.out"] == [("emu.out",) + x for x in sent],
-          f"restore, op1emu: {ev}")
-    Emu.status = -32
-    status, out, ev = call(["restore", jbk, "--target", "emu"])
-    check("sounds/synth/a.jsnd refused" in str(status) and len([e for e in ev if e[0] == "emu.out"]) == 1,
-          f"restore, a refused request stops it: {status!r}")
-    Emu.status = 0
-    Path(jbk).write_bytes(STREAM[:-3])
-    status, out, ev = call(["restore", jbk])
-    check("cut short" in str(status) and not ev, f"restore, a damaged backup: refused before the unit: {status!r}")
+    del store.files["sounds/synth/a.jsnd"]
+    store.files["samples/s.wav"] = b"changed"
+    status, out, ev = call(["restore", tar, "--target", "emu"])
+    check(status == 0 and "2 files restored" in out and store.files["sounds/synth/a.jsnd"] == b"aaaa" and
+          store.files["samples/s.wav"] == bytes(range(100)) * 3, f"restore, op1emu: {status!r} {out}")
+    with tarfile.open(tar, "a") as t:
+        info = tarfile.TarInfo("OP1_vdk.ldr")
+        info.size = 1
+        t.addfile(info, io.BytesIO(b"x"))
+    status, out, ev = call(["restore", tar])
+    check(status == 0 and "TE-BOOT's, left as it is" in out and store.files["OP1_vdk.ldr"] == b"te-boot's copy",
+          f"restore leaves TE-BOOT's files: {out}")
+    Path(tar).write_bytes(b"not a tar")
+    status, out, ev = call(["restore", tar])
+    check("restore" in str(status) and not ev, f"restore, a damaged backup: refused before the unit: {status!r}")
 
 # The real op1_usb.Device: the claim is checked before libusb is even loaded.
 usb = load("op1_usb")

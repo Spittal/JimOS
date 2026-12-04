@@ -14,7 +14,8 @@
 #
 # 1. tools/mkpkg.py check: every S2 rule.
 # 2. A NAND laid out as a unit's: the stock TE-BOOT at block 0, the stock
-#    application at block 4, a YAFFS2 filesystem from block 132.
+#    application at block 4, a YAFFS2 filesystem from block 132 that JimOS's
+#    filesystem has written (ADR 0011).
 # 3. The stock TE-BOOT, in op1emu, installs the package with its own installer
 #    (patch 0004, E15), as its upload mode would.
 # 4. tools/emu_gate.py nand: TE-BOOT's blocks 0-3 byte-identical, spare bytes
@@ -63,6 +64,19 @@ fail() { echo "GATE FAILED: $1"; echo "run: ${RUN#"$ROOT"/}"; exit 1; }
 emu_nand "$RUN/install" nand.img >/dev/null
 python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/install/nand.img" "$TEBOOT" 0 >/dev/null
 python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/install/nand.img" "$VDK" 4 >/dev/null
+# SAFETY.md S3, ADR 0011: the storage as JimOS leaves it: files written whole and streamed, rewritten, removed,
+# collected (jimos-yaffs runs the unit's filesystem code over the image), so TE-BOOT installs over a drive JimOS wrote.
+Y="$ROOT/build/host/platform/host/jimos-yaffs"
+[[ -x "$Y" ]] || { echo "GATE: jimos-yaffs missing (cmake --build --preset host)" >&2; exit 1; }
+head -c 200000 /dev/urandom > "$RUN/sample.wav"
+head -c 2500000 /dev/urandom > "$RUN/long.wav"
+{ "$Y" "$RUN/install/nand.img" put samples/a.wav "$RUN/sample.wav" &&
+  "$Y" "$RUN/install/nand.img" put samples/a.wav "$RUN/long.wav" &&
+  "$Y" "$RUN/install/nand.img" put album/recording.wav "$RUN/long.wav" &&
+  "$Y" "$RUN/install/nand.img" put sounds/x.jsnd "$RUN/sample.wav" &&
+  "$Y" "$RUN/install/nand.img" rm sounds/x.jsnd &&
+  "$Y" "$RUN/install/nand.img" gc > /dev/null; } || { echo "GATE FAILED: JimOS's writes"; exit 1; }
+rm -f "$RUN/sample.wav" "$RUN/long.wav"
 cp "$RUN/install/nand.img" "$RUN/nand-before.img"
 
 # 3. TE-BOOT's own installer.

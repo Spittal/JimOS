@@ -5,7 +5,7 @@
 #
 # TE-BOOT's own installer installing the jimos-os just built, booted by the boot ROM from a writable NAND:
 #   1  the album (COM), T1 records about 2 minutes (the recorder's memory holds ~38 s: a ring, streamed out as it grows), T3 stops: the log must say the recording was saved (streamed to the
-#      stock area as it grew, its end and header after);
+#      NAND as it grew through the write queue, its first chunk and header last);
 #   2  a new boot: the recording read back at start, a few pages a pass, its length in the log.
 # Results in local/emu-runs/album-<timestamp>/.
 set -euo pipefail
@@ -37,7 +37,7 @@ boot() {
     --deterministic --input-script ../hold.txt > "../boot-$1.log" 2>&1 &)
   for _ in $(seq 1 60); do # read whole, then searched: `| grep -q` under pipefail can fail by SIGPIPE
     log="$($J log --target emu --once 2>/dev/null || true)"
-    [[ "$log" == *"files loaded"* ]] && break
+    [[ "$log" == *"store: mounted"* ]] && break
     sleep 3
   done
   eval "$2"
