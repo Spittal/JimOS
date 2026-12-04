@@ -85,7 +85,7 @@ other four flash big for a moment. Each track is mono. The track count is a sing
   rudimentary waveform from the pool's peaks (a byte a 256 samples, after the pool in bulk) in its lane's own colour;
   the four T1-T4 reach (the window) numbered white, the selected track orange (red recording), the other four grey
   with their takes dimmed; the take under the head outlined white; the record meter upright down the lanes' right,
-  rising (its record level a tick across it); the ruler's bar numbers white on the bar lines, the beats between grey.
+  rising (its record level a tick across it); the loop's span a subtle green behind the lanes (dimmer while off); the ruler's bar numbers white on the bar lines, the beats between grey.
   Under the lanes a strip: on the left rewind, record, play, stop, fast forward, then bounce and count-in, as icons lit
   when on; on the right the time, and under it the record level in dB, the bar and beat, and the speed. The reels went
   (the owner: fun, not functional); the tape's two ends bright lines with nothing beyond them; where the last take

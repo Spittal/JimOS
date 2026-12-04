@@ -1415,6 +1415,8 @@ static const jim_rgb565 lane_colours[TRACKS] = {
     JIM_RGB(60, 140, 255), JIM_RGB(60, 210, 90), JIM_RGB(240, 210, 60), JIM_RGB(255, 140, 40),
     JIM_RGB(240, 90, 170), JIM_RGB(160, 110, 255), JIM_RGB(40, 200, 190), JIM_RGB(170, 220, 60),
 };
+#define LOOP_BG JIM_RGB(0, 44, 14)     /* the loop's span behind the lanes, on */
+#define LOOP_OFF_BG JIM_RGB(0, 22, 8)  /* and off */
 #define ICON_OFF JIM_RGB(64, 64, 64) /* the strip's icons, off */
 #define SHIFT_LANE JIM_RGB(48, 26, 0)   /* shift held: the four lanes shift + lift takes, lit */
 
@@ -1563,6 +1565,16 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         for (unsigned t = 0; t < TRACKS; t++) {
             const int y = y0 + (int)t * (LANE_H + LANE_GAP);
             jim_fill(c, tx0, y, tx1, y + LANE_H, SHIFT_LANE);
+        }
+    }
+    /* the loop's span: a subtle green behind the lanes between its points (the owner, 2026-12-04: "a little more
+     * clear"), dimmer while it is off */
+    if (s->loop_set && lanes_end > c->y0 && y0 < c->y0 + c->height) {
+        int lx0 = x_of(s->loop_start, head, mid, per_px), lx1 = x_of(s->loop_end, head, mid, per_px);
+        lx0 = lx0 < x0 ? x0 : lx0;
+        lx1 = lx1 > x1 ? x1 : lx1;
+        if (lx1 > lx0) {
+            jim_fill(c, lx0, y0, lx1, lanes_end, s->loop_on ? LOOP_BG : LOOP_OFF_BG);
         }
     }
     /* the ruler: every beat of the clock's tempo from the tape's start, numbered in its bar (1 brighter, a taller tick
