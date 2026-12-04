@@ -54,8 +54,8 @@ Several agents may work at once, each in its own worktree (`scripts/worktree.sh 
 ./jimos do "down c4; wait 500; up c4; turn enc1 5"   # input events to the unit over USB (E61; S5)
 ./jimos screenshot out.png --target device   # what the unit shows, as a PNG (E64; reads only; --target emu: op1emu)
 ./jimos crash --target device   # the last crash the unit recorded, decoded with the ELF's symbols (E69; reads only)
-./jimos backup out.jbk          # the unit's store (presets, samples) into a file: before a firmware update (E117)
-./jimos restore out.jbk         # a backup's files back into the store, saved to the NAND (E117; S5)
+./jimos ls samples              # the unit's files (ADR 0011): ls PATH, pull PATH OUT, push FILE PATH, rm PATH (S5)
+./jimos backup out.tar          # every file but /OP1_vdk.ldr into a tar (--all: it too); restore IN.tar puts them back
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
 scripts/worktree.sh NAME        # a worktree ../jimos-NAME on branch lane/NAME, for a parallel agent
 scripts/check.sh            # ~2 s: safety, layering, tables, host build + tests, Blackfin build (before every commit)

@@ -112,7 +112,7 @@ static jim_arena fast_arena MAIN_LOOP_DATA, fast_more MAIN_LOOP_DATA, slow_arena
 static const jim_samples library = { jim_samples_count, jim_samples_name, jim_samples_read, jim_samples_bytes };
 static jim_motion motion; /* M7: the unit's motion, for JIM_FLAG_MOTION modules (follow_motion) */
 static jim_input_gain input_gain; /* M7: the input's gain, for JIM_FLAG_INPUT modules (follow_input_gain) */
-/* ADR 0010, M7: the album. Its recording lives in storage (a big one in the stock area); the recorder's memory is a
+/* ADR 0010, M7: the album. Its recording lives in storage (streamed as it grows); the recorder's memory is a
  * ring over it (config.album): filled behind the head while recording (streamed out), ahead of the playhead
  * otherwise (read in). album_load: a recording to read back at start (its length and overview first). */
 static jim_album_window album_window MAIN_LOOP_DATA; /* the recorder reads it a few times a block */
@@ -1630,7 +1630,7 @@ JIM_COLD static int album_read_state(const jim_module *e, void *state)
     uint8_t h[44];
     const int32_t wav = jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 0, h, sizeof h);
     if (n == -2 || wav == -2) {
-        return 1; /* the stock area still mounting */
+        return 1; /* the storage still mounting */
     }
     if (wav != (int32_t)sizeof h) {
         return 0; /* no recording */

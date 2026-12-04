@@ -53,7 +53,7 @@ static void test_format(void)
     CHECK(shows(52u * 1024u, "0.1 MB"));   /* 0.051 rounds up */
     CHECK(shows(1u << 20, "1.0 MB"));
     CHECK(shows(6u << 20, "6.0 MB"));
-    CHECK(shows(3964u * BLOCK, "495.5 MB")); /* the stock area */
+    CHECK(shows(3964u * BLOCK, "495.5 MB")); /* the storage area */
     CHECK(shows(3139u * BLOCK, "392.4 MB"));
     CHECK(shows(0xFFFFFFFFu, "4096.0 MB")); /* the largest: no overflow */
 }

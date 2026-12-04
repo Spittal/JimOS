@@ -6629,3 +6629,66 @@ each had passed `check.sh --device` on its own, then together: 33 sessions, the 
   step over 8 ms logs `store: slow step: <job> chunk <n>, us <t>`.
 - **The emulator gate under load:** two agents building at once (load 19) left TE-BOOT's installer unfinished inside
   the gate's fixed 8 s; the gate now runs the same install again for 45 s when it hasn't finished (the check unchanged).
+
+## E133: JimOS owns the storage: one filesystem, real files, a plain driver (2026-12-04, platform lane; ADR 0011)
+
+The storage rebuilt as ADR 0011 decided: blocks 132-4095 one YAFFS2 filesystem, every file in it JimOS's; TE-BOOT the
+one constraint (SAFETY.md S3). Not yet on a unit.
+
+**What it is** (`platform/op1/src`):
+- `yaffs_fs.c`: an object table (4,096: id, type, parent, size, newest header, pages on the chip, name) and per file a
+  chunk map, 3 bytes (block << 6 | page) a 2 KB chunk, in one pool; a hash by id, one by parent and name; per block its
+  sequence, pages written and pages live. 1.5 MB in all.
+- **Mount**, a bounded step a main-loop pass: every block's first 8 spare bytes; then the used blocks newest first (as
+  YAFFS2 scans), each its summary (page 63, 768 bytes) or else its pages' tags (tags ECC corrected); the first header
+  seen for an object is its newest, so a live file's map is sized once from its tags, a removed file's data only
+  counted; then the live objects' names (256 bytes a header); then the namespace (leftover temporary files and older
+  duplicates of a cut rename queued for removal).
+- **Writes** through a queue (3 MB): the call copies and returns; a page a pass: the file's header under a temporary
+  name (size 0), its chunks, its header under its name with its size (the rename), then the file it replaced removed
+  as TE removes. Reads see the queue. Streams (the album) go the same way, their first chunk held and written last.
+  Every block JimOS writes gets a summary; each is erased by JimOS before it is used.
+- **Garbage collection** in the background, the used block with the fewest live pages first (any block), its tags read
+  and checked page by page against the index before the erase; blocks without a summary rewritten when there is room.
+  A failed program retires its block (live pages moved out, then marked bad as the datasheet says, p. 107); a failed
+  erase marks it at once. /OP1_vdk.ldr and /samsung.dat are never written or removed, and a block holding a live page
+  of them is never collected.
+- `nand_write.c`: blocks 132-4095 only, never a marked block, a page only well-formed (its own second implementation
+  of the ECCs) and only erased (known for the block it erased itself, its pages in order; read first otherwise).
+- `store_nand.c`: jim/hal.h's frozen interface; `store_usb.c`: list, read, write (streamed, CRC-checked), remove over
+  requests 9-12, and `jimos ls / pull / push / rm / backup / restore`.
+- Gone: region A, the RAM snapshot store and its fast-mount fingerprint, the page mark and ownership guards, the
+  special big-file path, the BCH code, three experiment images: 5,861 lines of C out, 4,522 in (tests included).
+
+**Proofs** (SAFETY.md S3):
+1. `test_yaffs` over a NAND in memory that counts any breach of the chip's or S3's rules (`support/nand_ram.c`): a mount
+   of a filesystem laid out as TE's code leaves one (newest copy, a removal, a checkpoint, a bad block, a summary with
+   a gap, a header without extra information); writes, rewrites, removal, read-your-writes; a power cut at every flash
+   operation of a rewrite and a new file (16 points): old or new, never part, no temporary file after the cleanup;
+   garbage collection over 24 MB written to a 9 MB NAND (the reserve never touched); the reserve refusing writes;
+   a failing program and erase (both blocks marked bad, nothing lost); refusals; streams. 0 breaches. `test_store`:
+   the core's store, the samples and the USB requests over it.
+2. op1emu, `scripts/emu-nand-write.sh`: the driver's refusals (blocks 0, 3, 4, 79, 131; marked blocks; seven malformed
+   pages), 64 pages written and read back, a block marked bad: all green; only blocks 4002-4004 changed; TE-BOOT's
+   installer after it returned 1, blocks 0-3 unchanged.
+3. op1emu, `scripts/emu-yaffs-write.sh` (SOUND20 the package): over a drive TE-BOOT's installer had written, JimOS's
+   code wrote, rewrote, streamed 3 MB, removed and collected (31 blocks used, TE-BOOT's checkpoint dropped, blocks 0-131
+   untouched); TE-BOOT's menu then came up as over the base, its start changed only its checkpoint (block 140), every
+   file read the same after; its installer installed over it (blocks 0-3 unchanged) and JimOS's files stayed; JimOS
+   mounted and wrote after it; 18 power cuts through a rewrite: the preset old or new each time, TE-BOOT's menu over
+   each, its installer over one. `scripts/emu-store-yaffs.sh`: jimos-os installed by TE-BOOT, a 300 KB sample pushed
+   over USB/IP (1.6 s, on the NAND when the tool returned) and pulled back the same, a reboot, a reinstall over
+   JimOS's drive, a mount after it. `scripts/emu-album.sh`: a 6-minute side (63.5 MB) streamed and read back.
+4. The emulator gate now installs over a drive JimOS's code wrote; jimos-os passes it.
+
+**Mount cost** (a generated unit-shaped drive, E119's numbers: 3,139 used blocks with summaries, 1,570 gaps, 268 bad,
+4 checkpoint; 331 files, 169,950 chunks): 12,472 reads, 2.61 MB, in 1,191 steps of at most 2,756 bytes' worth
+(~3.9 ms); the chunk pool 497 KB of 1.19 MB. At the core's read rate (E120: 1.42 us a byte, ~30 us a command) about
+**4.3 s** on the unit, as E127's full mount (4.7-5.1 s); there is no fast mount any more. The bytes are the summaries
+(3,139 x 768): the lever is the read rate (the controller's page mode, which wants DMA, whose channel is the audio's;
+or a leaner core loop), not a special case.
+
+**Not yet seen on a unit**: the mount's time, the main-loop passes while writing (a program is ~2,112 bytes out by the
+core, then tPROG), the queue's rate (about 250 pages/s expected), a sample's synchronous load (2 MB about 3 s at
+the core's rate), and what writing does to the unit's 268 retired blocks' neighbours. Writes still queued when the
+power goes are lost (as the RAM store's unsaved changes were).
