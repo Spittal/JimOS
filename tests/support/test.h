@@ -39,10 +39,21 @@ uint32_t test_hash_stereo(uint32_t hash, const int32_t *left, const int32_t *rig
         if (got_ != want_) test_fail_int(__FILE__, __LINE__, #got " == " #want, got_, want_); \
     } while (0)
 
+/* Shards (tests/CMakeLists.txt): a long test built with JIM_TEST_SHARDS=K and JIM_TEST_SHARD=k runs only the RUNs
+ * whose place in main (0, 1, 2...) modulo K is k, so K programs share its functions between them in the Blackfin
+ * simulator. Unsharded, K is 1: every RUN. A shard with no RUN of its own still passes. */
+#ifndef JIM_TEST_SHARDS
+#define JIM_TEST_SHARDS 1
+#define JIM_TEST_SHARD 0
+#endif
+extern int test_run_place;
+
 #define RUN(fn) \
     do { \
-        test_print("  " #fn "\n"); \
-        fn(); \
+        if (test_run_place++ % JIM_TEST_SHARDS == JIM_TEST_SHARD) { \
+            test_print("  " #fn "\n"); \
+            fn(); \
+        } \
     } while (0)
 
 #endif
