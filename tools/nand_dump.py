@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The stock storage area (NAND blocks 132-4095, the YAFFS2) read from a unit running jimos-os-nandread from RAM
+"""The storage area (NAND blocks 132-4095, the YAFFS2) read from a unit running jimos-os-nandread from RAM
 (M7 storage stage 2, docs/plans/m7-full-hardware.md). Reads only: vendor request 13 (os_main.c), served by the
 read-only NAND driver. The output holds the owner's data (tapes, albums): it goes under local/ and is never committed.
 
@@ -11,7 +11,7 @@ usage:
         whole pages (2048 + 64 bytes each), in the order given
   nand_dump.py full OUT.bin [--blocks A-B] [--target device|emu] [--port N]
         every written page of blocks A-B (default 132-4095): records of block (u32), page (u32), then 2048 + 64
-        bytes; erased pages and retired blocks skipped. Resumes an OUT.bin cut short. A copy of the whole stock area
+        bytes; erased pages and retired blocks skipped. Resumes an OUT.bin cut short. A copy of the whole storage area
         before JimOS first writes there (M7 stage 5)
 """
 from __future__ import annotations

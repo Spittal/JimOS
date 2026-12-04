@@ -32,82 +32,64 @@ set(JIM_OS_IMAGE_LIBS jim_os jim_engine_sub jim_engine_tape jim_engine_drive jim
     jim_engine_drumsynth jim_engine_sampler jim_engine_drumsampler jim_engine_library jim_engine_endless jim_engine_arp
     jim_engine_metronome jim_engine_mixer jim_engine_recorder jim_engine_delay jim_engine_reverb jim_engine_lfo)
 
-# M6 (docs/plans/m6-storage.md, E114-E116): the store kept on the NAND, in every jimos-os image (SAFETY.md S3: the
-# owner approved it, 2026-12-03, after the first write, E115); os_main.c builds it in with JIM_NAND_STORE.
-set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/nand_store.c src/bch.c src/yaffs_read.c src/yaffs_write.c
-    src/yaffs_store.c)
+# ADR 0011: the storage, JimOS's filesystem on the NAND's blocks 132-4095, in every jimos-os image (SAFETY.md S3).
+set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/yaffs_format.c src/yaffs_fs.c src/store_nand.c
+    src/store_usb.c)
 
 # jimos-os: the JimOS core (core/os) behind the OP-1's jim/hal.h (src/hal_op1.c): the simulator's shell on the unit.
-jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES}
+jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
               LIBS ${JIM_OS_IMAGE_LIBS})
 
 # jimos-os-hangtest (E45, E95): jimos-os that hangs after start-up: the watchdog's NMI must restart it into the
 # installed image. A release check. Never installed.
 jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
-              src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+              src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-hangtest PRIVATE JIM_TEST_HANG=1)
 
 # jimos-os-nmitest (E95): jimos-os that stops feeding the watchdog; its first three NMIs are counted (logged), the fourth
 # restarts the unit through the cache-off path. A release check (docs/experiments E95). Never installed.
 jim_op1_image(jimos-os-nmitest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S
-              src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+              src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nmitest PRIVATE JIM_TEST_NMI=1)
 
 # jimos-os-crashtest (E69): jimos-os that makes a misaligned read 5 s after start, to test the crash report. Never
 # installed.
 jim_op1_image(jimos-os-crashtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-crashtest PRIVATE JIM_TEST_CRASH=1)
 # jimos-os-stalltest (E69): masks the audio interrupt 5 s after start, to test the "audio stopped" report.
 jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
 # jimos-os-miditest (M7, E128): jimos-os that restarts into the installed image after 4 minutes, whatever happens:
 # the first USB MIDI run on a unit with no one there to switch it off (if the host's MIDI driver kept the developer
 # commands out, the restart request couldn't reach it). Run from RAM only.
 jim_op1_image(jimos-os-miditest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-miditest PRIVATE JIM_TEST_RESTART_MS=240000)
 
 set(JIM_TEST_BURST_MODE 1 CACHE STRING "jimos-os-bursttest: 1 with E103's bus priority, 2 without (the A/B run)")
 # jimos-os-bursttest (E103): jimos-os whose main loop hammers SDRAM with scattered core accesses: with the bus giving
 # DMA priority, the panel's video must still never underrun. A release check. Never installed.
 jim_op1_image(jimos-os-bursttest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
-              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-bursttest PRIVATE JIM_TEST_BURST=${JIM_TEST_BURST_MODE})
 
 # jimos-emu-nandread (M6 stage 4): the read-only NAND driver in op1emu, before a unit: booted from the emulated NAND
 # (scripts/emu-e6.sh --boot-rom), the results on screen. Never installed.
 jim_op1_image(jimos-emu-nandread SOURCES src/nand_emu.c src/nand_read.c)
 
-# jimos-emu-nandwrite (M6 stage 2, E113): the NAND write path in op1emu only (scripts/emu-nand-write.sh). Never run on
-# a unit, never installed: the first write on a unit waits for the owner (docs/plans/m6-storage.md).
-jim_op1_image(jimos-emu-nandwrite SOURCES src/nand_emu_write.c src/nand_read.c src/nand_write.c src/bch.c src/yaffs_read.c
-              src/yaffs_write.c LIBS jim_engine_api)
+# jimos-emu-nandwrite (E134): the NAND driver's suite in op1emu (scripts/emu-nand-write.sh): its refusals, its writes
+# read back. Never run on a unit, never installed.
+jim_op1_image(jimos-emu-nandwrite SOURCES src/nand_emu_write.c src/nand_read.c src/nand_write.c src/yaffs_format.c
+              LIBS jim_engine_api)
 
-# jimos-os-nandfirst (M6 stage 5, E115): the first write on a unit's NAND, block 80 only, with the owner (SAFETY.md S3).
-# Run from RAM. Never installed.
-jim_op1_image(jimos-os-nandfirst SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c src/nand_read.c src/nand_write.c src/bch.c LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-nandfirst PRIVATE JIM_TEST_NAND_FIRST=1)
-
-# jimos-emu-nandstore (M6 stage 3, E114): the RAM store's snapshots on the NAND, in op1emu only
-# (scripts/emu-nand-write.sh build/bfin-sim/platform/op1/jimos-emu-nandstore.ldr). Never on a unit.
-jim_op1_image(jimos-emu-nandstore SOURCES src/nand_emu_store.c src/nand_read.c src/nand_write.c src/nand_store.c src/bch.c src/store_ram.c LIBS jim_hal jim_engine_api)
-
-# jimos-os-nandread (M6 stage 4, docs/plans/m6-storage.md): jimos-os that reads the NAND and logs it (the ID, block 4
-# against the installed image, the application area's blocks), read only (SAFETY.md S3). Run from RAM. Never installed.
+# jimos-os-nandread (M6 stage 4, E119): jimos-os that also logs the NAND's ID and the application area's blocks, and
+# answers request 13 with raw pages of the storage area (tools/nand_dump.py: a copy before a first run). Run from RAM.
 jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
-              src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES}
-              src/nand_read.c LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
-
-# jimos-os-yaffsfirst (M7 storage stage 5, docs/plans/m7-full-hardware.md; SAFETY.md S3, the owner's approval):
-# jimos-os-nandread that then writes /jimos/test.txt into the stock storage area (or, finding it, checks and removes
-# it), through the guarded driver. Run from RAM, with the owner awake. Never installed.
-jim_op1_image(jimos-os-yaffsfirst SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
-              src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/store_ram.c src/store_usb.c ${JIM_OS_NAND_SOURCES}
+              src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
               LIBS ${JIM_OS_IMAGE_LIBS})
-target_compile_definitions(jimos-os-yaffsfirst PRIVATE JIM_TEST_NAND=1 JIM_TEST_YAFFS_WRITE=1)
+target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
 
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
@@ -134,14 +116,3 @@ set_source_files_properties(
     src/os_main.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c
     src/leds.c src/crash.c src/screen_text.c src/mem.c
     PROPERTIES COMPILE_OPTIONS -Os)
-
-foreach(image jimos-os jimos-os-hangtest jimos-os-nmitest jimos-os-crashtest jimos-os-stalltest jimos-os-bursttest
-              jimos-os-nandread jimos-os-yaffsfirst jimos-os-miditest)
-    target_compile_definitions(${image} PRIVATE JIM_NAND_STORE=1)
-endforeach()
-# M7: the store kept in the stock storage area (yaffs_store.c), in every jimos-os image but the survey ones (which
-# mount it themselves)
-foreach(image jimos-os jimos-os-hangtest jimos-os-nmitest jimos-os-crashtest jimos-os-stalltest jimos-os-bursttest
-              jimos-os-miditest)
-    target_compile_definitions(${image} PRIVATE JIM_YAFFS_STORE=1)
-endforeach()

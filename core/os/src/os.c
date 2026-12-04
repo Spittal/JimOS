@@ -142,7 +142,6 @@ static struct {
     jim_storage_use use;   /* JimOS's files by kind, walked when the page opens and when the storage is ready */
     jim_storage_view view; /* what the page shows */
     jim_storage_view fresh; /* the platform's numbers now, compared with what's shown */
-    jim_storage_item items[JIM_STORAGE_ITEMS_MAX]; /* the stock firmware's, as the platform lists them */
     int row;               /* the list's selected row */
     uint32_t next;         /* ms: when to ask the platform again */
     char line[JIM_UI_VALUE_MAX]; /* a line of its help */
@@ -1370,15 +1369,8 @@ static void storage_refresh(int walk)
     if (walk || (have && info.ready && storage.view.state != JIM_STORAGE_READY)) {
         storage_walk();
     }
-    int count = have && info.ready ? info.stock_items : -1;
-    count = count > (int)JIM_STORAGE_ITEMS_MAX ? (int)JIM_STORAGE_ITEMS_MAX : count;
-    for (int i = 0; i < count; i++) {
-        if (jim_hal_storage_item((uint32_t)i, storage.items[i].name, JIM_STORAGE_ITEM_NAME, &storage.items[i].bytes)) {
-            count = i;
-        }
-    }
     jim_storage_view *v = &storage.fresh;
-    jim_storage_view_of(have ? &info : 0, &storage.use, storage.items, count, v);
+    jim_storage_view_of(have ? &info : 0, &storage.use, v);
     const uint8_t *a = (const uint8_t *)v, *b = (const uint8_t *)&storage.view;
     int same = 1;
     for (unsigned i = 0; i < sizeof *v; i++) {

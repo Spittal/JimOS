@@ -1,8 +1,8 @@
 # ADR 0010: Big files, kept in the stock storage area only
 
-**Status:** proposed 2026-12-03, waiting for the owner. Nothing here is built
-yet but the platform's pieces (`yaffs_write.c`'s step-wise create,
-`yaffs_read.c`'s reads by offset).
+**Status:** superseded by [ADR 0011](0011-jimos-owns-the-storage.md)
+(2026-12-04): every file is a file on the NAND, big or small; the streaming
+calls it introduced stay in `jim/hal.h`.
 
 ## The problem
 

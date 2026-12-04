@@ -1,22 +1,21 @@
 /*
- * The NAND, written (M6 stage 2, docs/plans/m6-storage.md; SAFETY.md S3). Two places, every erase and program checked
- * against them (and the chip read) before any command reaches it:
- *   - JimOS's region, blocks 80-131 of the application area, which TE-BOOT's own installer erases at every install:
- *     a block that carries a bad-block mark (Micron's: spare byte 0 of page 0; the boot ROM's: spare byte 63 of
- *     pages 0 and 1) is refused, and JimOS never writes those spare bytes, so a mark there is never its own;
- *   - the stock storage area, TE's YAFFS2, blocks 132-4095 (M7, E122; the owner's approval 2026-12-03): there byte 63
- *     is the last Hamming word's (TE's format, E119) and a mark is spare byte 0 of page 0 or 1 (Micron's, and how
- *     TE's code retires a block). Only a free block (page 0 erased) or a checkpoint's (sequence 0x21) may be erased;
- *     only an erased page may be programmed, page 0 only in a free block, a later page only in a block whose page 0
- *     has the same sequence number: so nothing holding TE's or the stock's data, nor TE's half-written block, can be
- *     reached, whatever the caller asks. Every page programmed there carries JimOS's mark ("JIM" in spare bytes 1-3,
- *     E124), and a used block may be erased only if every written page in it does: a block JimOS wrote whole.
- * Blocks 0-79 (TE-BOOT, the application) are never reached. Never SET FEATURES, never OTP, never random data input:
- * the commands are reset, read ID, read, status, program (80h/10h) and erase (60h/D0h).
- *
- * Proved in op1emu first (jimos-emu-nandwrite, E113); the first program or erase on a unit waits for the owner.
- * The controller as nand_read.c drives it (HRM rev 1.2 ch. 20): commands, addresses and data through the core's
- * write buffer (NFC_DATA_WR), no DMA, NFC_CTL as TE-BOOT left it.
+ * The NAND, written (SAFETY.md S3, ADR 0011): the storage area only, blocks 132-4095, every erase and program checked
+ * before any command reaches the chip:
+ *   - the block is in the storage area and not marked bad (Micron's mark: spare byte 0 of page 0 or 1 not 0xFF; the
+ *     way TE's code retires a block, E119); blocks 0-131 (TE-BOOT, and the application area its installer manages) are
+ *     never reached;
+ *   - a page is programmed only well-formed (E124: TE-BOOT's installer hangs over a malformed page): spare bytes 0-3
+ *     0xFF, an object id from 0x10, a chunk id other than 0, a sequence neither erased nor a checkpoint's, and the
+ *     tags' ECC and the data's Hamming ECC as this file computes them itself (a second implementation of
+ *     yaffs_format.c's, on purpose);
+ *   - a page is programmed only if erased: this driver remembers the block it last erased and the pages it has
+ *     programmed there since, in order; any other page is read from the chip first (data and spare all 0xFF).
+ * That a block holds nothing live before its erase is the filesystem's rule (yaffs_fs.c checks every page's tags
+ * against its index first). A failed program or erase is left to the filesystem, which marks the block bad
+ * (jim_nand_mark_bad) once its live pages are elsewhere.
+ * The commands: program (80h/10h) and erase (60h/D0h), with nand_read.c's reset, read, status. Never SET FEATURES,
+ * never OTP, never random data input. The controller as nand_read.c drives it (HRM rev 1.2 ch. 20): commands,
+ * addresses and data through the core's write buffer (NFC_DATA_WR), no DMA, NFC_CTL as TE-BOOT left it.
  */
 #include "nand_write.h"
 
@@ -37,30 +36,28 @@
 
 #define PROGRAM_US 2000u /* tPROG: 600 us at most (datasheet, AC characteristics) */
 #define ERASE_US 10000u  /* tBERS: 3 ms at most */
+#define CHECKPOINT_SEQUENCE 0x21u
+
+#if defined(__bfin__)
+#define IN_SDRAM __attribute__((section(".sdram"))) /* main loop only; L1 data is full */
+#else
+#define IN_SDRAM
+#endif
 
 static const uint8_t allowed[] = { 0x80, 0x10, 0x60, 0xD0 }; /* program, its confirm, erase, its confirm */
 
-static int in_region(uint32_t block)
-{
-    return block >= JIM_NAND_REGION_FIRST && block <= JIM_NAND_REGION_LAST;
-}
+/* The block this driver erased last, and its next page: every page from there on is erased, as the erase left it. */
+static uint32_t erased_block, erased_next;
 
-static int in_yaffs(uint32_t block)
+static int in_area(uint32_t block)
 {
-    return block >= JIM_NAND_YAFFS_FIRST && block <= JIM_NAND_YAFFS_LAST;
+    return block >= JIM_NAND_STORAGE_FIRST && block <= JIM_NAND_STORAGE_LAST;
 }
 
 static uint32_t le32(const uint8_t *p)
 {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
-
-#define CHECKPOINT_SEQUENCE 0x21u
-#if defined(__bfin__)
-#define IN_SDRAM __attribute__((section(".sdram"))) /* main loop only; L1 data is full */
-#else
-#define IN_SDRAM
-#endif
 
 static int expired(uint32_t start, uint32_t us)
 {
@@ -122,25 +119,14 @@ static int finish(uint32_t us)
     return status < 0 || (status & STATUS_FAIL) ? -1 : 0;
 }
 
-/* 1 if the block carries a bad-block mark (read before any erase or program). */
+/* 1 if the block carries a bad-block mark (spare byte 0 of page 0 or 1), or can't be read. */
 static int marked(uint32_t block)
 {
-    uint8_t s0[64], s1[64];
-    if (jim_nand_read(block, 0, JIM_NAND_PAGE, s0, sizeof s0) || jim_nand_read(block, 1, JIM_NAND_PAGE, s1, sizeof s1)) {
-        return 1; /* unreadable: treat as marked */
-    }
-    return s0[0] != 0xFFu || s0[63] != 0xFFu || s1[63] != 0xFFu;
-}
-
-/* The YAFFS2 area: 1 if spare byte 0 of page 0 or 1 isn't 0xFF (Micron's mark, TE's retiring), or unreadable. Page
- * 0's spare into `s0`. */
-static int yaffs_marked(uint32_t block, uint8_t s0[64])
-{
-    uint8_t s1[64];
-    if (jim_nand_read(block, 0, JIM_NAND_PAGE, s0, 64) || jim_nand_read(block, 1, JIM_NAND_PAGE, s1, sizeof s1)) {
+    uint8_t s0, s1;
+    if (jim_nand_read(block, 0, JIM_NAND_PAGE, &s0, 1) || jim_nand_read(block, 1, JIM_NAND_PAGE, &s1, 1)) {
         return 1;
     }
-    return s0[0] != 0xFFu || s1[0] != 0xFFu;
+    return s0 != 0xFFu || s1 != 0xFFu;
 }
 
 static int all_ff(const uint8_t *p, uint32_t n)
@@ -152,35 +138,6 @@ static int all_ff(const uint8_t *p, uint32_t n)
     return v == 0xFFu;
 }
 
-static int jimos_page(const uint8_t *spare)
-{
-    return spare[1] == 'J' && spare[2] == 'I' && spare[3] == 'M'; /* JimOS's mark (yaffs_write.h, E124) */
-}
-
-/* Erasable in the YAFFS2 area: unmarked, and page 0 erased (a free block; its data too), a checkpoint's, or every
- * written page JimOS's (its mark in spare bytes 1-3: a block JimOS wrote whole, E124). */
-static int yaffs_erasable(uint32_t block)
-{
-    static uint8_t page0[JIM_NAND_PAGE] IN_SDRAM;
-    uint8_t s0[64];
-    if (yaffs_marked(block, s0)) {
-        return 0;
-    }
-    if (le32(s0 + 4) == CHECKPOINT_SEQUENCE) {
-        return 1;
-    }
-    if (all_ff(s0, sizeof s0)) {
-        return !jim_nand_read(block, 0, 0, page0, sizeof page0) && all_ff(page0, sizeof page0);
-    }
-    for (uint32_t p = 0; p < JIM_NAND_PAGES; p++) {
-        uint8_t s[64];
-        if (jim_nand_read(block, p, JIM_NAND_PAGE, s, sizeof s) || !(jimos_page(s) || all_ff(s, sizeof s))) {
-            return 0; /* unreadable, or a page that isn't JimOS's */
-        }
-    }
-    return 1;
-}
-
 static unsigned parity8(unsigned v)
 {
     v ^= v >> 4;
@@ -189,11 +146,14 @@ static unsigned parity8(unsigned v)
     return v & 1u;
 }
 
-/* The page well-formed in TE's format (E119, E121): spare 20-31 the tags' ECC, spare 32-63 the data's Hamming ECC
- * (HRM 20-10), both recomputed here. E124: TE-BOOT's installer hangs over a page whose tags claim object 0 with a
- * wrong tags ECC and data its ECC doesn't match; nothing JimOS programs can be like that. */
+/* The page well-formed in the format TE-BOOT reads (E119, E121, E124): see the top of this file. */
 static int well_formed(const uint8_t *data, const uint8_t *spare)
 {
+    const uint32_t sequence = le32(spare + 4), object = le32(spare + 8) & 0x0FFFFFFFu, chunk = le32(spare + 12);
+    if (spare[0] != 0xFFu || spare[1] != 0xFFu || spare[2] != 0xFFu || spare[3] != 0xFFu || object < 0x10u ||
+        chunk == 0 || sequence == 0xFFFFFFFFu || sequence == CHECKPOINT_SEQUENCE) {
+        return 0;
+    }
     const uint8_t *tags = spare + 4;
     unsigned columns = 0;
     uint32_t line = 0, line_prime = 0;
@@ -209,7 +169,8 @@ static int well_formed(const uint8_t *data, const uint8_t *spare)
     for (unsigned b = 0; b < 6u; b++) {
         col |= parity8(columns & masks[b]) << b;
     }
-    if (spare[20] != col || le32(spare + 24) != line || le32(spare + 28) != line_prime) {
+    if (spare[20] != col || spare[21] != 0xFFu || spare[22] != 0xFFu || spare[23] != 0xFFu ||
+        le32(spare + 24) != line || le32(spare + 28) != line_prime) {
         return 0;
     }
     for (uint32_t k = 0; k < 8u; k++) {
@@ -241,51 +202,19 @@ static int well_formed(const uint8_t *data, const uint8_t *spare)
     return 1;
 }
 
-/* Programmable in the YAFFS2 area: see nand_write.h. */
-static int yaffs_programmable(uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
+/* The page erased, in a block not marked bad. */
+static int erased(uint32_t block, uint32_t page)
 {
-    const uint32_t object = le32(spare + 8) & 0x0FFFFFFFu, chunk = le32(spare + 12);
-    if (object < 0x10u || chunk == 0 || !well_formed(data, spare)) {
-        return 0; /* not a page TE's code is known to take (E124) */
+    if (block == erased_block && page == erased_next) {
+        return 1; /* this driver erased the block, and has programmed its pages in order since */
     }
     static uint8_t now[JIM_NAND_PAGE + JIM_NAND_SPARE] IN_SDRAM;
-    uint8_t s0[64];
-    const uint32_t sequence = le32(spare + 4);
-    if (page >= JIM_NAND_PAGES || spare[0] != 0xFFu || !jimos_page(spare) || sequence == 0xFFFFFFFFu ||
-        sequence == CHECKPOINT_SEQUENCE ||
-        yaffs_marked(block, s0)) {
-        return 0;
-    }
-    if (jim_nand_read(block, page, 0, now, sizeof now) || !all_ff(now, sizeof now)) {
-        return 0; /* the page isn't erased */
-    }
-    return page == 0 || le32(s0 + 4) == sequence; /* page 0 erased (read just now); or the block JimOS started */
+    return !marked(block) && !jim_nand_read(block, page, 0, now, sizeof now) && all_ff(now, sizeof now);
 }
 
-int jim_nand_erase(uint32_t block)
+/* Sends a page: 0, or -1. */
+static int send_page(uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
 {
-    if (in_yaffs(block) ? !yaffs_erasable(block) : !in_region(block) || marked(block)) {
-        return -1; /* outside both, a bad block, or a block holding data: refused before any command */
-    }
-    const uint32_t row = block * JIM_NAND_PAGES;
-    MMR16(NFC_IRQSTAT) = NBUSYIRQ;
-    if (command(0x60) || address((uint8_t)row) || address((uint8_t)(row >> 8)) || address((uint8_t)(row >> 16)) ||
-        command(0xD0)) {
-        return -1;
-    }
-    return finish(ERASE_US);
-}
-
-int jim_nand_program(uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
-{
-    if (in_yaffs(block)) {
-        if (!yaffs_programmable(block, page, data, spare)) {
-            return -1;
-        }
-    } else if (!in_region(block) || page >= JIM_NAND_PAGES || spare[0] != 0xFFu || spare[63] != 0xFFu ||
-               (page < 2u && marked(block))) {
-        return -1; /* outside the region, a write into the mark bytes, or a bad block: refused */
-    }
     const uint32_t row = block * JIM_NAND_PAGES + page;
     MMR16(NFC_IRQSTAT) = NBUSYIRQ;
     if (command(0x80) || address(0) || address(0) || address((uint8_t)row) || address((uint8_t)(row >> 8)) ||
@@ -306,4 +235,58 @@ int jim_nand_program(uint32_t block, uint32_t page, const uint8_t *data, const u
         return -1;
     }
     return finish(PROGRAM_US);
+}
+
+int jim_nand_erase(uint32_t block)
+{
+    if (!in_area(block) || marked(block)) {
+        return -1; /* outside the storage area, or a bad block: refused before any command */
+    }
+    erased_block = 0;
+    const uint32_t row = block * JIM_NAND_PAGES;
+    MMR16(NFC_IRQSTAT) = NBUSYIRQ;
+    if (command(0x60) || address((uint8_t)row) || address((uint8_t)(row >> 8)) || address((uint8_t)(row >> 16)) ||
+        command(0xD0) || finish(ERASE_US)) {
+        return -1;
+    }
+    erased_block = block;
+    erased_next = 0;
+    return 0;
+}
+
+int jim_nand_program(uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
+{
+    if (!in_area(block) || page >= JIM_NAND_PAGES || !well_formed(data, spare) || !erased(block, page)) {
+        return -1;
+    }
+    const int r = send_page(block, page, data, spare);
+    if (block == erased_block) {
+        if (r == 0 && page >= erased_next) {
+            erased_next = page + 1u;
+        } else if (r) {
+            erased_block = 0; /* a failed program: what it left is unknown */
+        }
+    }
+    return r;
+}
+
+int jim_nand_mark_bad(uint32_t block)
+{
+    if (!in_area(block)) {
+        return -1;
+    }
+    if (block == erased_block) {
+        erased_block = 0;
+    }
+    static uint8_t ff[JIM_NAND_PAGE] IN_SDRAM;
+    uint8_t spare[JIM_NAND_SPARE];
+    for (uint32_t i = 0; i < JIM_NAND_PAGE; i++) {
+        ff[i] = 0xFFu; /* programming 1s changes nothing: only the mark goes in */
+    }
+    for (uint32_t i = 0; i < JIM_NAND_SPARE; i++) {
+        spare[i] = 0xFFu;
+    }
+    spare[0] = 0x00; /* the bad-block mark, at the first spare byte */
+    const int r0 = send_page(block, 0, ff, spare), r1 = send_page(block, 1, ff, spare);
+    return r0 && r1 ? -1 : 0;
 }

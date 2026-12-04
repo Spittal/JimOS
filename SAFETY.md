@@ -177,19 +177,21 @@ TE-BOOT in op1emu.
   - an image to run from RAM;
   - a module to load into RAM;
   - input events;
-  - the store's files (M6, the owner's approval, 2026-12-03: "yup!" to a
-    backup and restore over USB whose writing back uses the store's blocks
-    80–131): `jimos backup` reads them (request 9); `jimos restore` sends
-    files back (requests 10–12, `platform/op1/src/store_usb.c`).
+  - the storage's files (M6, the owner's approval, 2026-12-03: "yup!" to a
+    backup and restore over USB; ADR 0011, 2026-12-04: the storage is files):
+    `jimos ls`, `pull` and `backup` read them (request 9); `jimos push`,
+    `rm` and `restore` write or remove them (requests 10–12,
+    `platform/op1/src/store_usb.c`).
 
   Limits:
   - The receiver writes only SDRAM and L1, never NAND, OTP or an I²C
     register. Nothing it receives persists: the next power-on runs the
     installed image, and COM still opens TE-BOOT. The one exception is a
-    restored file. It goes into the store through the core's API
-    (`jim/store.h`, which checks its names), after a CRC-32 over all of it.
-    From there it reaches the NAND only as the store's own snapshots do:
-    S3's driver, blocks 80–131. Nothing received names a block or a page.
+    file written. It goes through the storage's own calls (`jim/hal.h`),
+    which refuse TE-BOOT's files, and replaces the old file only after a
+    CRC-32 over all of it matches. From there it reaches the NAND only as
+    any file does: S3's driver, blocks 132–4095. Nothing received names a
+    block or a page.
   - The loader arms an 8-second watchdog. An image that hangs restarts the
     unit into the installed image (tested, E45).
   - An image run from RAM is built with the same rules compiled in, and

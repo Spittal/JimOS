@@ -103,14 +103,12 @@ SECTIONS
         *libjim_engine_lfo.a:*(.text .text.*)
         *libjim_dsp.a:sample.c.obj(.text .text.*)
         *os_main.c.obj(.text .text.*)
-        *nand_read.c.obj(.text .text.*) /* M6: the NAND and its store, main loop only */
+        *nand_read.c.obj(.text .text.*) /* ADR 0011: the NAND and the storage, main loop only */
         *nand_write.c.obj(.text .text.*)
-        *nand_store.c.obj(.text .text.*)
-        *bch.c.obj(.text .text.*)
-        *store_usb.c.obj(.text .text.*) /* M6: the backup and restore over USB */
-        *yaffs_read.c.obj(.text .text.*) /* M7: the stock storage area, read */
-        *yaffs_write.c.obj(.text .text.*) /* and written */
-        *yaffs_store.c.obj(.text .text.*) /* the store kept there */
+        *yaffs_format.c.obj(.text .text.*)
+        *yaffs_fs.c.obj(.text .text.*)
+        *store_nand.c.obj(.text .text.*)
+        *store_usb.c.obj(.text .text.*) /* the files over USB */
         *hal_op1.c.obj(.text .text.*)
         *keys.c.obj(.text .text.*)
         *keys_decode.c.obj(.text .text.*)

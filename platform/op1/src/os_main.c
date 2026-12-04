@@ -10,7 +10,9 @@
 
 #include "accel.h"
 #include "bulk.h"
-#include "store_ram.h"
+#include "nand_read.h"
+#include "nand_write.h"
+#include "store_nand.h"
 #include "store_usb.h"
 #include "leds.h"
 #include "rtc.h"
@@ -56,9 +58,9 @@ static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".per
 
 #ifdef JIM_TEST_NAND
 #include "nand_read.h"
-/* jimos-os-nandread (M7 storage stage 2, docs/plans/m7-full-hardware.md): the stock storage area read over USB, read
+/* jimos-os-nandread (M7 storage stage 2, E119): the storage area read raw over USB, read
  * only (SAFETY.md S3's read-only NAND code). Vendor request 13, `at` = (block * 64 + page) << 12 | column: up to 64
- * bytes of that page from that column (0-2111, the spare at 2048). Only blocks 132-4095 (the YAFFS2), never
+ * bytes of that page from that column (0-2111, the spare at 2048). Only blocks 132-4095 (the storage area), never
  * TE-BOOT's or the application's. Main loop (the USB handlers run there), between the store's steps. */
 #define NAND_DUMP_REQUEST 13u
 static int nand_dump_reply(uint32_t at, uint8_t *out, unsigned max)
@@ -87,8 +89,8 @@ static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *o
         return nand_dump_reply((uint32_t)value | (uint32_t)index << 16, out, max); /* tools/nand_dump.py (M7) */
     }
 #endif
-    if (request == JIM_STORE_USB_READ) {
-        return jim_op1_store_usb_in((uint32_t)value | (uint32_t)index << 16, out, max); /* jimos backup (M6) */
+    if (request == JIM_STORE_USB_IN) {
+        return jim_op1_store_usb_in((uint32_t)value | (uint32_t)index << 16, out, max); /* jimos ls, pull, backup */
     }
     return request == JIM_OP1_USB_LOG_REQUEST ? jim_hal_op1_log_reply(value, index, out, max) : -1;
 }
@@ -104,7 +106,7 @@ static int vendor_out(uint8_t request, uint16_t value, uint16_t index, const uin
 {
     const int store = jim_op1_store_usb_out(request, (uint32_t)value | (uint32_t)index << 16, data, length);
     if (store != -2) {
-        return store; /* jimos restore (M6) */
+        return store; /* jimos push, restore, rm (ADR 0011) */
     }
     if (request != INPUT_REQUEST) {
         return jim_op1_ramrun_vendor_out(request, value, index, data, length); /* jimos run (E45) */
@@ -225,102 +227,15 @@ static void watch_interrupts(void)
 static uint32_t burst_passes; /* E103: the burst's main-loop passes since the last report */
 #endif
 
-#ifdef JIM_TEST_NAND_FIRST
-#include "bch.h"
-#include "nand_read.h"
-#include "nand_write.h"
-/* jimos-os-nandfirst (M6 stage 5, E115; the owner awake and approving, 2026-12-03): the first write on a unit's NAND.
- * TE-BOOT's blocks 0-3 hashed (data and spare); block 80's marks checked; block 80 erased, its page 0 programmed with
- * a pattern and BCH parity, read back and checked; block 80 erased again (left as it was); blocks 0-3 hashed again.
- * Every step logged. */
-static uint8_t first_page[JIM_NAND_PAGE + JIM_NAND_SPARE] __attribute__((section(".sdram")));
+/* ADR 0011: the storage, JimOS's filesystem on the NAND (store_nand.c, yaffs_fs.c) through the guarded driver
+ * (SAFETY.md S3). In .slow: the index (1.5 MB: 3,000 objects, 200,000 chunks) and the write queue (3 MB: a 24 s sample,
+ * the longest a sampler holds, written whole, with room to spare). */
+#define STORE_INDEX_BYTES (1536u << 10)
+#define STORE_QUEUE_BYTES (3u << 20)
+static uint8_t store_index[STORE_INDEX_BYTES] __attribute__((section(".slow"), aligned(32)));
+static uint8_t store_queue[STORE_QUEUE_BYTES] __attribute__((section(".slow"), aligned(32)));
 
-static uint32_t boot_blocks_hash(void)
-{
-    uint32_t h = 0x811C9DC5u;
-    for (uint32_t b = 0; b < 4u; b++) {
-        for (uint32_t p = 0; p < JIM_NAND_PAGES; p++) {
-            if (jim_nand_read(b, p, 0, first_page, JIM_NAND_PAGE + JIM_NAND_SPARE)) {
-                return 0;
-            }
-            for (uint32_t i = 0; i < JIM_NAND_PAGE + JIM_NAND_SPARE; i++) {
-                h = (h ^ first_page[i]) * 0x01000193u;
-            }
-        }
-    }
-    return h;
-}
-
-static void first_log(const char *a, uint32_t v)
-{
-    char line[72], n[12];
-    jim_str_copy(line, sizeof line, a);
-    jim_hex(n, v, 8);
-    jim_str_append(line, sizeof line, n);
-    jim_hal_log(JIM_LOG_INFO, "test", line);
-}
-
-static void nand_first_write(void)
-{
-    jim_bch_init();
-    first_log("nand first: reset ", (uint32_t)jim_nand_reset());
-    const uint32_t before = boot_blocks_hash();
-    first_log("nand first: blocks 0-3 hash before ", before);
-    uint8_t s0[JIM_NAND_SPARE], s1[JIM_NAND_SPARE];
-    const int r = jim_nand_read(80, 0, JIM_NAND_PAGE, s0, sizeof s0) | jim_nand_read(80, 1, JIM_NAND_PAGE, s1, sizeof s1);
-    first_log("nand first: block 80 marks (s0[0] s0[63] s1[63]) ",
-              (uint32_t)r << 24 | (uint32_t)s0[0] << 16 | (uint32_t)s0[63] << 8 | s1[63]);
-    first_log("nand first: erase 80 ", (uint32_t)jim_nand_erase(80));
-    static uint8_t data[JIM_NAND_PAGE] __attribute__((section(".sdram")));
-    uint8_t spare[JIM_NAND_SPARE];
-    for (uint32_t i = 0; i < JIM_NAND_PAGE; i++) {
-        data[i] = (uint8_t)(i * 7u + (i >> 8) + 0x5Au);
-    }
-    for (uint32_t i = 0; i < JIM_NAND_SPARE; i++) {
-        spare[i] = 0xFF;
-    }
-    for (uint32_t k = 0; k < 4u; k++) {
-        jim_bch_encode(&data[k * JIM_BCH_DATA], &spare[8u + 8u * k]);
-    }
-    first_log("nand first: program 80/0 ", (uint32_t)jim_nand_program(80, 0, data, spare));
-    const int rd = jim_nand_read(80, 0, 0, first_page, JIM_NAND_PAGE + JIM_NAND_SPARE);
-    uint32_t raw_diff = 0;
-    for (uint32_t i = 0; i < JIM_NAND_PAGE; i++) {
-        raw_diff += first_page[i] != data[i];
-    }
-    int corrected = 0;
-    for (uint32_t k = 0; k < 4u; k++) {
-        const int c = jim_bch_correct(&first_page[k * JIM_BCH_DATA], &first_page[JIM_NAND_PAGE + 8u + 8u * k]);
-        corrected = c < 0 || corrected < 0 ? -1 : corrected + c;
-    }
-    first_log("nand first: read back ", (uint32_t)rd);
-    first_log("nand first: bytes differing before ECC ", raw_diff);
-    first_log("nand first: bits corrected (-1: too many) ", (uint32_t)corrected);
-    first_log("nand first: erase 80 again ", (uint32_t)jim_nand_erase(80));
-    int clean = !jim_nand_read(80, 0, 0, first_page, JIM_NAND_PAGE + JIM_NAND_SPARE);
-    for (uint32_t i = 0; i < JIM_NAND_PAGE + JIM_NAND_SPARE && clean; i++) {
-        clean = first_page[i] == 0xFFu;
-    }
-    first_log("nand first: block 80 erased after ", (uint32_t)clean);
-    const uint32_t after = boot_blocks_hash();
-    first_log("nand first: blocks 0-3 hash after ", after);
-    first_log("nand first: blocks 0-3 unchanged ", (uint32_t)(before == after && before != 0));
-}
-#endif
-#ifdef JIM_NAND_STORE
-#include "bch.h"
-#include "nand_read.h"
-#include "nand_store.h"
-#endif
-#ifdef JIM_YAFFS_STORE
-#include "nand_write.h"
-#include "yaffs_store.h"
-/* M7 (docs/plans/m7-full-hardware.md): the store kept in the stock storage area, /jimos/store, through the guarded
- * driver (SAFETY.md S3); region A only if that can't mount. 1.5 MB of .slow for the filesystem's index: JimOS's files'
- * chunks only (E129; TE's took 4 MB, from the recorder's memory). */
-static uint8_t yaffs_index[1536u << 10] __attribute__((section(".slow"), aligned(32))); /* E129: 4 MB before */
-
-static int store_page(void *ctx, uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
+static int store_read(void *ctx, uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
 {
     (void)ctx;
     return jim_nand_read(block, page, column, out, n);
@@ -337,37 +252,14 @@ static int store_program(void *ctx, uint32_t block, uint32_t page, const uint8_t
     (void)ctx;
     return jim_nand_program(block, page, data, spare);
 }
-#endif
-#ifdef JIM_TEST_NAND
-#include "nand_read.h"
-#include "yaffs_read.h"
-/* jimos-os-nandread (M6 stage 4, docs/plans/m6-storage.md): the NAND read and logged, nothing written (the driver
- * can't: SAFETY.md S3's read-only NAND code). The ID and status; the controller's timing as TE-BOOT left it; block 4's first page and
- * a checksum (FNV-1a) of its first 16 pages, to compare with the installed image; then each block of the application
- * area, 4-131: erased (page 0 all 0xFF, data and spare), holding data, or marked bad (page 0's spare byte 0, or byte
- * 63 of page 0 or 1, not 0xFF: Micron's mark and the boot ROM's). A step a main-loop pass. */
-static void nand_log(const char *a, uint32_t v, int digits)
-{
-    char line[72], n[12];
-    jim_str_copy(line, sizeof line, a);
-    jim_hex(n, v, digits);
-    jim_str_append(line, sizeof line, n);
-    jim_hal_log(JIM_LOG_INFO, "test", line);
-}
 
-/* M7 storage stage 3 (docs/plans/m7-full-hardware.md): the stock storage area's YAFFS2 mounted by JimOS's reader
- * (yaffs_read.c), read only; what it found and how long it took, the root's entries, and /OP1_vdk.ldr's size and
- * FNV-1a (TE-BOOT's copy of the installed image: compare with the package's). Blocks the main loop while it runs
- * (a test image). */
-static uint8_t yaffs_memory[8u << 20] __attribute__((section(".slow"), aligned(32)));
-
-static int yaffs_page(void *ctx, uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
+static int store_mark_bad(void *ctx, uint32_t block)
 {
     (void)ctx;
-    return jim_nand_read(block, page, column, out, n);
+    return jim_nand_mark_bad(block);
 }
 
-static void yaffs_line(const char *a, uint32_t v, const char *b, uint32_t w)
+static void store_line(const char *a, uint32_t v, const char *b, uint32_t w)
 {
     char line[96], n[12];
     jim_str_copy(line, sizeof line, a);
@@ -376,153 +268,52 @@ static void yaffs_line(const char *a, uint32_t v, const char *b, uint32_t w)
     jim_str_append(line, sizeof line, b);
     jim_decimal(n, (int32_t)w);
     jim_str_append(line, sizeof line, n);
+    jim_hal_log(JIM_LOG_INFO, "store", line);
+}
+
+/* Every main-loop pass: a mount step or at most one NAND operation (yaffs_fs.h); what the mount found, once; a step
+ * over 8 ms, logged (the UI's smoothness). */
+static void store_service(uint32_t now_ms)
+{
+    static int logged = -1;
+    const uint32_t t0 = jim_op1_cycles();
+    jim_op1_store_tick();
+    jim_op1_store_usb_tick();
+    const uint32_t us = (jim_op1_cycles() - t0) / (JIM_OP1_CYCLES_PER_MS / 1000u);
+    const jim_fs *fs = jim_op1_store_fs();
+    if (fs->state != logged) {
+        logged = fs->state;
+        if (fs->state == JIM_FS_READY) {
+            jim_fs_stats s;
+            jim_fs_stats_of(fs, &s);
+            store_line("mounted at ms ", now_ms, ", steps ", s.mount_steps);
+            store_line("mount: reads ", s.mount_reads, ", bytes ", s.mount_bytes);
+            store_line("blocks: used ", s.blocks_used, ", free ", s.blocks_free);
+            store_line("blocks: bad ", s.blocks_bad, ", checkpoint ", s.blocks_checkpoint);
+            store_line("summaries ", s.summaries, ", without ", s.no_summary);
+            store_line("objects ", s.objects, ", chunks ", s.chunks);
+            store_line("ecc fixed ", s.ecc_fixed, ", failed ", s.ecc_failed);
+            store_line("cleanups queued ", s.queued_ops, ", summary gaps ", s.summary_gaps);
+        } else if (fs->state == JIM_FS_FAILED) {
+            jim_hal_log(JIM_LOG_WARN, "store", "storage unusable (mount failed: the index's memory?)");
+        }
+    }
+    if (us >= 8000u) {
+        store_line("slow step, us ", us, ", phase ", fs->state == JIM_FS_MOUNTING ? fs->phase : 100u + fs->gc_phase);
+    }
+}
+
+#ifdef JIM_TEST_NAND
+/* jimos-os-nandread (M6 stage 4): the NAND read and logged: the ID and status, the controller's timing as TE-BOOT
+ * left it, block 4's first page and a checksum (FNV-1a) of its first 16 pages (to compare with the installed image),
+ * then each block of the application area, 4-131: erased, holding data, or marked bad. Read only. A step a pass. */
+static void nand_log(const char *a, uint32_t v, int digits)
+{
+    char line[72], n[12];
+    jim_str_copy(line, sizeof line, a);
+    jim_hex(n, v, digits);
+    jim_str_append(line, sizeof line, n);
     jim_hal_log(JIM_LOG_INFO, "test", line);
-}
-
-#ifdef JIM_TEST_YAFFS_WRITE
-#include "nand_write.h"
-#include "yaffs_write.h"
-/* jimos-os-yaffsfirst (M7 storage stage 5, docs/plans/m7-full-hardware.md; SAFETY.md S3, the owner's approval): the
- * unit's first write into the stock storage area, once mounted. No /jimos/test.txt: /jimos made if needed and the
- * file written (3,000 bytes, two chunks), read back. There: its bytes checked, then removed. Only under /jimos. */
-static int yaffs_flash_erase(void *ctx, uint32_t block)
-{
-    (void)ctx;
-    return jim_nand_erase(block);
-}
-
-static int yaffs_flash_program(void *ctx, uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
-{
-    (void)ctx;
-    return jim_nand_program(block, page, data, spare);
-}
-
-static void yaffs_first_write(jim_yaffs *fs)
-{
-    static uint8_t want[3000] __attribute__((section(".sdram")));
-    static uint8_t back[3000] __attribute__((section(".sdram")));
-    static jim_yaffs_writer w __attribute__((section(".sdram")));
-    for (uint32_t i = 0; i < sizeof want; i++) {
-        want[i] = i < 15u ? (uint8_t)"JimOS was here."[i] : (uint8_t)('a' + (i * 7u) % 26u);
-    }
-    jim_yaffs_writer_init(&w, fs, (jim_yaffs_flash){ yaffs_flash_erase, yaffs_flash_program, 0 });
-    const uint32_t existing = jim_yaffs_lookup(fs, "/jimos/test.txt");
-    if (existing) {
-        const int32_t n = jim_yaffs_read(fs, existing, 0, back, sizeof back);
-        int same = n == (int32_t)sizeof want;
-        for (uint32_t i = 0; i < sizeof want && same; i++) {
-            same = back[i] == want[i];
-        }
-        yaffs_line("yaffs write: /jimos/test.txt found, bytes ", (uint32_t)n, " same ", (uint32_t)same);
-        const int removed = jim_yaffs_remove(&w, "/jimos/test.txt");
-        yaffs_line("yaffs write: removed (0 ok) ", (uint32_t)-removed, " in block ", w.block);
-        yaffs_line("yaffs write: lookup after ", jim_yaffs_lookup(fs, "/jimos/test.txt"), " ", 0);
-        return;
-    }
-    uint32_t dir = jim_yaffs_lookup(fs, "/jimos");
-    if (!dir) {
-        dir = jim_yaffs_mkdir(&w, "/", "jimos");
-        yaffs_line("yaffs write: mkdir /jimos id ", dir, " in block ", w.block);
-    }
-    const uint32_t id = dir ? jim_yaffs_create(&w, "/jimos", "test.txt", want, sizeof want) : 0;
-    yaffs_line("yaffs write: created /jimos/test.txt id ", id, " block ", w.block);
-    yaffs_line("yaffs write: sequence ", w.sequence, " pages ", w.page);
-    const int32_t n = id ? jim_yaffs_read(fs, id, 0, back, sizeof back) : -1;
-    int same = n == (int32_t)sizeof want;
-    for (uint32_t i = 0; i < sizeof want && same; i++) {
-        same = back[i] == want[i];
-    }
-    yaffs_line("yaffs write: read back bytes ", (uint32_t)n, " same ", (uint32_t)same);
-    yaffs_line("yaffs write: free blocks ", fs->blocks_free, " checkpoint ", fs->blocks_checkpoint);
-}
-#endif
-
-/* A step a main-loop pass (the audio is serviced there: E116's stall net restarts the unit after 2 s). 1 while
- * there's more. */
-static int yaffs_survey(void)
-{
-    static jim_yaffs fs __attribute__((section(".sdram")));
-    static uint8_t chunk[2048] __attribute__((section(".sdram")));
-    static int stage;
-    static uint32_t start, ldr, h, total, cycles;
-    if (stage == 0) {
-        start = jim_op1_cycles();
-        cycles = 0;
-        stage = jim_yaffs_begin(&fs, yaffs_page, 0, yaffs_memory, sizeof yaffs_memory) ? 3 : 1;
-        if (stage == 3) {
-            jim_hal_log(JIM_LOG_WARN, "test", "yaffs: too little memory");
-        }
-        return stage != 3;
-    }
-    if (stage == 1) {
-        const uint32_t t = jim_op1_cycles();
-        const int r = jim_yaffs_step(&fs);
-        cycles += jim_op1_cycles() - t;
-        if (r > 0) {
-            return 1;
-        }
-        yaffs_line("yaffs: mount ", (uint32_t)-r, " busy ms ", cycles / (jim_hal_cycles_hz() / 1000u));
-        yaffs_line("yaffs: mount took ms ", (jim_op1_cycles() - start) / (jim_hal_cycles_hz() / 1000u), " ", 0);
-        if (r) {
-            stage = 3;
-            return 0;
-        }
-        yaffs_line("yaffs: blocks used ", fs.blocks_used, " free ", fs.blocks_free);
-        yaffs_line("yaffs: blocks retired ", fs.blocks_retired, " checkpoint ", fs.blocks_checkpoint);
-        yaffs_line("yaffs: summaries ", fs.summaries, " objects ", fs.object_count);
-        yaffs_line("yaffs: data chunks ", fs.chunks, " ecc fixed ", fs.ecc_fixed);
-        yaffs_line("yaffs: ecc failed ", fs.ecc_failed, " summary gaps ", fs.summary_gaps);
-        for (uint32_t i = 0;; i++) {
-            const uint32_t id = jim_yaffs_entry(&fs, JIM_YAFFS_ROOT, i);
-            const jim_yaffs_object *o = id ? jim_yaffs_object_of(&fs, id) : 0;
-            if (!o) {
-                break;
-            }
-            char line[96], n[12];
-            jim_str_copy(line, sizeof line, "yaffs: /");
-            jim_str_append(line, sizeof line, jim_yaffs_name(&fs, o));
-            jim_str_append(line, sizeof line, o->type == JIM_YAFFS_DIR ? "/ id " : " id ");
-            jim_decimal(n, (int32_t)o->id);
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " size ");
-            jim_decimal(n, (int32_t)o->size);
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " at ");
-            jim_decimal(n, (int32_t)(o->header >> 6));
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, ":");
-            jim_decimal(n, (int32_t)(o->header & 63u));
-            jim_str_append(line, sizeof line, n);
-            jim_hal_log(JIM_LOG_INFO, "test", line);
-        }
-#ifdef JIM_TEST_YAFFS_WRITE
-        yaffs_first_write(&fs);
-#endif
-        ldr = jim_yaffs_lookup(&fs, "/OP1_vdk.ldr");
-        h = 0x811C9DC5u;
-        total = 0;
-        start = jim_op1_cycles();
-        stage = 2;
-        return 1;
-    }
-    if (stage == 2) { /* /OP1_vdk.ldr, a page a pass */
-        const int32_t n = jim_yaffs_read(&fs, ldr, total, chunk, sizeof chunk);
-        for (int32_t i = 0; i < n; i++) {
-            h = (h ^ chunk[i]) * 0x01000193u;
-        }
-        if (n > 0) {
-            total += (uint32_t)n;
-            return 1;
-        }
-        if (n < 0) {
-            yaffs_line("yaffs: read failed at ", total, " id ", ldr);
-        }
-        yaffs_line("yaffs: /OP1_vdk.ldr bytes ", total, " in ms ",
-                   (jim_op1_cycles() - start) / (jim_hal_cycles_hz() / 1000u));
-        nand_log("yaffs: /OP1_vdk.ldr fnv1a ", h, 8);
-        stage = 3;
-    }
-    return 0;
 }
 
 static void nand_survey_step(void)
@@ -600,9 +391,6 @@ static void nand_survey_step(void)
         }
         return;
     }
-    if (step == 1000 && !yaffs_survey()) { /* M7 storage stage 3: the stock storage area's YAFFS2, read */
-        step = 1001; /* done */
-    }
 }
 #endif
 
@@ -642,33 +430,15 @@ int main(void)
         static uint64_t fast[4096 / 8] __attribute__((section(".l1a_hi"), aligned(32)));
         /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
          * lines; it was 2 MB in .sdram */
-#ifdef JIM_TEST_NAND
-        static uint8_t slow[0x013F0000u - (6u << 20) - (8u << 20)] __attribute__((section(".slow"), aligned(32)));
-#elif defined(JIM_YAFFS_STORE)
-        static uint8_t slow[0x013F0000u - (6u << 20) - (1536u << 10)] __attribute__((section(".slow"), aligned(32)));
-#else
-        static uint8_t slow[0x013F0000u - (6u << 20)] __attribute__((section(".slow"), aligned(32)));
-#endif
+        static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES]
+            __attribute__((section(".slow"), aligned(32)));
         jim_os_memory(fast, sizeof fast, slow, sizeof slow);
-        /* ADR 0009: storage, in SDRAM until NAND's review (gone at restart): the last 6 MB of .slow */
-        static uint8_t files[6u << 20] __attribute__((section(".slow"), aligned(32)));
-        jim_op1_store_init(files, sizeof files);
-#ifdef JIM_NAND_STORE
-        { /* M6 (docs/plans/m6-storage.md): the newest snapshot from the NAND. No image defines JIM_NAND_STORE until the
-           * owner approves the unit's first write (SAFETY.md S3: the write driver is linked into emulator images only) */
-            jim_bch_init();
-            const int reset = jim_nand_reset();
-            const int loaded = reset ? -1 : jim_op1_nand_store_load();
-            jim_hal_log(loaded < 0 ? JIM_LOG_WARN : JIM_LOG_INFO, "store",
-                        loaded == 0 ? "loaded from the NAND" : loaded == 1 ? "nothing on the NAND yet" : "NAND unreadable");
+        /* ADR 0011: the storage mounts in the main loop, a step a pass (store_service) */
+        if (jim_nand_reset() || jim_op1_store_begin((jim_fs_flash){ store_read, store_erase, store_program,
+                                                                    store_mark_bad, 0 },
+                                                    store_index, sizeof store_index, store_queue, sizeof store_queue)) {
+            jim_hal_log(JIM_LOG_WARN, "store", "no storage: the NAND didn't answer, or too little memory");
         }
-#endif
-#ifdef JIM_YAFFS_STORE
-        if (jim_op1_yaffs_store_begin(store_page, (jim_yaffs_flash){ store_erase, store_program, 0 }, yaffs_index,
-                                      sizeof yaffs_index, jim_op1_nand_store_retire_step)) {
-            jim_hal_log(JIM_LOG_WARN, "store", "stock area: too little memory; region A only");
-        }
-#endif
         uint32_t scratch_bytes;
         void *scratch = jim_hal_op1_idle_scratch(&scratch_bytes);
         jim_os_idle_scratch(scratch, scratch_bytes); /* E101: idle()'s FFTs in L1, not SDRAM */
@@ -871,15 +641,6 @@ int main(void)
         jim_hal_op1_set_time(now_ms);
         jim_crash_tick(now_ms);
         watch_interrupts();
-#ifdef JIM_TEST_NAND_FIRST
-        {
-            static int done;
-            if (now_ms >= 3000u && !done) {
-                done = 1;
-                nand_first_write(); /* once, 3 s in (M6 stage 5) */
-            }
-        }
-#endif
 #ifdef JIM_TEST_NAND
         if (now_ms >= 3000u) {
             nand_survey_step(); /* jimos-os-nandread (M6 stage 4): a step a pass, read only */
@@ -996,67 +757,7 @@ int main(void)
         }
         c0 = jim_op1_cycles();
         jim_os_tick(now_ms);
-#ifdef JIM_NAND_STORE
-        { /* M6: a snapshot once the store has changed and gone quiet, a step a pass */
-            static uint32_t logged;
-            static int started;
-            if (!started) { /* the snapshot loaded at start isn't a save */
-                started = 1;
-                logged = jim_op1_nand_store_sequence();
-            }
-#ifdef JIM_YAFFS_STORE
-            static int state = -1;
-            static uint32_t saves;
-            jim_op1_yaffs_store_tick(now_ms);
-            if (jim_op1_yaffs_store_state() != state) { /* the stock area's store: what happened, once */
-                state = jim_op1_yaffs_store_state();
-                const jim_yaffs *fs = jim_op1_yaffs_store_fs();
-                char line[64], n[12];
-                static int mounted_logged;
-                if (state == JIM_YAFFS_STORE_READY && !mounted_logged) {
-                    mounted_logged = 1; /* once, when ready: a fast mount may turn into a full one while loading */
-                    jim_str_copy(line, sizeof line, jim_op1_yaffs_store_full() ? "stock area mounted (all), ready at ms "
-                                                                              : "stock area mounted (fast), ready at ms ");
-                    jim_decimal(n, (int32_t)now_ms);
-                    jim_str_append(line, sizeof line, n);
-                    jim_str_append(line, sizeof line, ", free blocks ");
-                    jim_decimal(n, (int32_t)fs->blocks_free);
-                    jim_str_append(line, sizeof line, n);
-                    jim_hal_log(JIM_LOG_INFO, "store", line);
-                }
-                if (state == JIM_YAFFS_STORE_READY) {
-                    jim_str_copy(line, sizeof line, "stock area: files loaded ");
-                    jim_decimal(n, (int32_t)jim_op1_yaffs_store_loaded());
-                    jim_str_append(line, sizeof line, n);
-                    jim_hal_log(JIM_LOG_INFO, "store", line);
-                }
-                if (state == JIM_YAFFS_STORE_FAILED) {
-                    jim_hal_log(JIM_LOG_WARN, "store", "stock area unusable: region A only");
-                }
-            }
-            if (jim_op1_yaffs_store_saves() != saves) {
-                saves = jim_op1_yaffs_store_saves();
-                char line[48], n[12];
-                jim_str_copy(line, sizeof line, "saved to the stock area: snapshot ");
-                jim_decimal(n, (int32_t)saves);
-                jim_str_append(line, sizeof line, n);
-                jim_hal_log(JIM_LOG_INFO, "store", line);
-            }
-            if (state != JIM_YAFFS_STORE_FAILED) { /* region A only if the stock area is unusable */
-                logged = jim_op1_nand_store_sequence(); /* its retirement isn't a save */
-            } else
-#endif
-            jim_op1_nand_store_tick(now_ms);
-            if (jim_op1_nand_store_sequence() != logged) {
-                logged = jim_op1_nand_store_sequence();
-                char line[40], n[12];
-                jim_str_copy(line, sizeof line, "saved to the NAND: snapshot ");
-                jim_decimal(n, (int32_t)logged);
-                jim_str_append(line, sizeof line, n);
-                jim_hal_log(JIM_LOG_INFO, "store", line);
-            }
-        }
-#endif
+        store_service(now_ms); /* ADR 0011: the storage's step */
         if (jim_os_slot_module(JIM_UNIT_INPUT, 0) == &jim_engine_library) { /* ADR 0009: its orange click's sample */
             const int32_t index = jim_library_take_request(jim_os_slot_state(JIM_UNIT_INPUT, 0));
             if (index >= 0) {

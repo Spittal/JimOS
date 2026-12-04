@@ -37,7 +37,7 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
 5. **Idle in the main loop** for battery life, measured with the gauge.
 6. **The FM radio**: identify the chip first (emulator, reads), then the owner decides on its writes.
 
-## The stock storage area
+## The storage area
 
 ### Facts (2026-12-03)
 
@@ -58,14 +58,22 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
   assumes 28-byte tags at spare offset 4, which the stock firmware accepts in the emulator. TE-BOOT's strings show a
   recent YAFFS2 (checkpoints, block summaries, inband tags) and TE's own flash layer (`te_yflash2.c`).
 
-### What follows
+### Now (ADR 0011, E134)
 
-- **JimOS's own format over that area is out.** TE's YAFFS2 scans all of 132-4095, so part of it can't be taken.
-  Taking all of it risks TE-BOOT's mount at start, which is the one thing that must never break.
-- **So JimOS writes YAFFS2 files that coexist with the stock's** (`/yaffs2/jimos/...`), checked against TE's own
-  code: TE-BOOT's YAFFS2 runs in op1emu (E15's upload hook mounts it), so an emulated NAND JimOS wrote can be mounted
-  by TE-BOOT and by the stock firmware before anything reaches the unit. Upstream YAFFS2 is GPL; JimOS's reader and
-  writer are written from the on-NAND format, never from its code.
+JimOS owns blocks 132-4095 as one YAFFS2 filesystem; every file in it is JimOS's. Stages 1-5 below (E118-E127) were
+built around coexisting with the stock firmware; their code is gone (the page mark, ownership guards, the fast-mount
+fingerprint, the RAM snapshot store, region A). What stays: the format, written from E119-E121, and TE-BOOT as the one
+constraint (SAFETY.md S3).
+- `platform/op1/src/yaffs_fs.c`: the filesystem (an object table, a 3-byte page address per chunk, 1.5 MB); mounts
+  newest block first in main-loop steps; writes through a queue a page a pass (temporary name, then a rename: atomic;
+  read-your-writes); streams; background garbage collection, any block, fewest live pages first.
+- `nand_write.c`: blocks 132-4095 only, never a bad block, well-formed pages only, a page only when erased.
+- Files over USB: `jimos ls / pull / push / rm / backup / restore`.
+- The mount reads 2.6 MB on a unit-shaped drive (about 4.3 s at the core's 1.4 us a byte, E120). The way to a fast
+  mount is a faster page read (the controller's page mode with DMA: its channel is the audio's, see below), not a
+  special case.
+
+Stages 1-5, as they were (history):
 
 ### Stages
 
@@ -88,16 +96,8 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
    checkpoint). The store moved there (E126, SOUND16: it outlives firmware updates). The mount takes 0.3 s at
    start, the fast way (E127), and a full mount only after TE-BOOT has written.
 
-### Big files (next: an ADR first; proposed in ADR 0010, waiting for the owner)
+### Reading speed
 
-The store's RAM copy (6 MB) caps what it holds; an album side or a long sample should live only in the stock area.
-That changes the core's storage contract (`jim/hal.h`), so it needs an ADR first:
-- **A big write can't be synchronous:** 20 MB at about 4 ms a page is 40 s of main loop. It has to finish later,
-  the caller's buffer unchanged until then (the recorder's memory), with a way to ask whether it's done.
-- **A big read must come in pieces** (`offset`, `max`), each a few pages, so a sampler loading 5 MB never stalls
-  the audio (E116's stall net restarts after 2 s).
-- **Reads by the core run at about 0.7 MB/s** (E126: a 2 KB page in 3 ms; the cycle counter wasn't the cause).
-  The controller's page-read mode with DMA would be faster, but its DMA channel is the audio's (SPORT0), so a
-  faster core loop or a channel swap is a question of its own.
-
-The platform primitives exist (yaffs_write.c's step-wise create, yaffs_read.c's reads by offset).
+Reads by the core run at about 0.7 MB/s (E126: a 2 KB page in 3 ms), which is what the mount and a big sample's load
+cost. The controller's page-read mode with DMA would be faster (and computes the Hamming ECC itself, HRM 20-8), but
+its DMA channel is the audio's (SPORT0), so a faster core loop or a channel swap is a question of its own.

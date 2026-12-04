@@ -110,29 +110,19 @@ target_include_directories(test_log_ring PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_test(NAME test_log_ring COMMAND test_log_ring)
 set_tests_properties(test_log_ring PROPERTIES LABELS unit TIMEOUT 300)
 
-# Storage (ADR 0009): the core's store and sample library over the unit's RAM store, on both targets.
+# Storage (ADR 0011): the core's store, the sample library and the files over USB, over the unit's storage on a NAND
+# in memory. Host only (a 6.5 MB NAND).
 if(JIM_TARGET STREQUAL "host")
-    add_executable(test_store test_store.c ../platform/op1/src/store_ram.c ../platform/op1/src/store_usb.c support/test.c
+    add_executable(test_store test_store.c ../platform/op1/src/store_nand.c ../platform/op1/src/store_usb.c
+                   ../platform/op1/src/yaffs_fs.c ../platform/op1/src/yaffs_format.c support/nand_ram.c support/test.c
                    support/test_io_host.c)
     target_compile_definitions(test_store PRIVATE JIM_TEST_HOST)
-else()
-    jim_add_sim_executable(test_store test_store.c ../platform/op1/src/store_ram.c ../platform/op1/src/store_usb.c
-                           support/test.c support/test_io_sim.c)
+    target_include_directories(test_store PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
+    target_link_libraries(test_store PRIVATE jim_os jim_gfx)
+    add_test(NAME test_store COMMAND test_store)
+    set_tests_properties(test_store PROPERTIES LABELS unit TIMEOUT 300)
 endif()
-target_include_directories(test_store PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
-target_link_libraries(test_store PRIVATE jim_os jim_gfx)
-add_test(NAME test_store COMMAND test_store)
-set_tests_properties(test_store PROPERTIES LABELS unit TIMEOUT 300)
 
-# The NAND's BCH code (M6): 4-bit correction a 512-byte chunk, host only (the Blackfin simulator's 300 s would not
-# hold its random trials).
-if(JIM_TARGET STREQUAL "host")
-    add_executable(test_bch test_bch.c ../platform/op1/src/bch.c support/test.c support/test_io_host.c)
-    target_compile_definitions(test_bch PRIVATE JIM_TEST_HOST)
-    target_include_directories(test_bch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
-    add_test(NAME test_bch COMMAND test_bch)
-    set_tests_properties(test_bch PROPERTIES LABELS unit TIMEOUT 300)
-endif()
 
 # The OP-1's key map and encoder decoding (E38): plain C from platform/op1, tested on both targets.
 if(JIM_TARGET STREQUAL "host")
@@ -161,10 +151,10 @@ if(JIM_TARGET STREQUAL "host")
     set_tests_properties(ui_live PROPERTIES LABELS ui TIMEOUT 120)
 endif()
 
-# The stock storage area's YAFFS2 reader (M7): host only (a 1 MB NAND in memory).
+# JimOS's filesystem on the NAND (ADR 0011): host only (a 9.7 MB NAND in memory, support/nand_ram.c).
 if(JIM_TARGET STREQUAL "host")
-    add_executable(test_yaffs test_yaffs.c ../platform/op1/src/yaffs_read.c ../platform/op1/src/yaffs_write.c
-                   support/test.c support/test_io_host.c)
+    add_executable(test_yaffs test_yaffs.c ../platform/op1/src/yaffs_fs.c ../platform/op1/src/yaffs_format.c
+                   support/nand_ram.c support/test.c support/test_io_host.c)
     target_compile_definitions(test_yaffs PRIVATE JIM_TEST_HOST)
     target_include_directories(test_yaffs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
     target_link_libraries(test_yaffs PRIVATE jim_engine_api)
@@ -172,13 +162,3 @@ if(JIM_TARGET STREQUAL "host")
     set_tests_properties(test_yaffs PROPERTIES LABELS unit TIMEOUT 300)
 endif()
 
-# The RAM store kept in the stock storage area (M7): host only (a NAND in memory).
-if(JIM_TARGET STREQUAL "host")
-    add_executable(test_yaffs_store test_yaffs_store.c ../platform/op1/src/yaffs_store.c ../platform/op1/src/yaffs_read.c
-                   ../platform/op1/src/yaffs_write.c ../platform/op1/src/store_ram.c support/test.c support/test_io_host.c)
-    target_compile_definitions(test_yaffs_store PRIVATE JIM_TEST_HOST JIM_YAFFS_STORE=1)
-    target_include_directories(test_yaffs_store PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
-    target_link_libraries(test_yaffs_store PRIVATE jim_os jim_gfx)
-    add_test(NAME test_yaffs_store COMMAND test_yaffs_store)
-    set_tests_properties(test_yaffs_store PROPERTIES LABELS unit TIMEOUT 300)
-endif()

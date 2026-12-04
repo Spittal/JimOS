@@ -77,7 +77,7 @@ static int by_name(const void *a, const void *b)
     return strcmp((const char *)a, (const char *)b);
 }
 
-int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t name_max, uint32_t *bytes)
+int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t name_max, uint32_t *bytes, int *is_dir)
 {
     char path[1024];
     if (full(path, sizeof path, dir)) {
@@ -94,7 +94,8 @@ int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t nam
         char file[1100];
         struct stat st;
         snprintf(file, sizeof file, "%s/%s", path, e->d_name);
-        if (e->d_name[0] != '.' && !stat(file, &st) && S_ISREG(st.st_mode) && strlen(e->d_name) < 64u) {
+        if (e->d_name[0] != '.' && !stat(file, &st) && (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) &&
+            strlen(e->d_name) < 64u) {
             snprintf(names[n++], 64, "%s", e->d_name);
         }
     }
@@ -104,11 +105,15 @@ int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t nam
     }
     qsort(names, n, sizeof names[0], by_name);
     snprintf(name, name_max, "%s", names[index]);
+    char file[1100];
+    struct stat st;
+    snprintf(file, sizeof file, "%s/%s", path, names[index]);
+    const int ok = !stat(file, &st);
     if (bytes) {
-        char file[1100];
-        struct stat st;
-        snprintf(file, sizeof file, "%s/%s", path, names[index]);
-        *bytes = stat(file, &st) ? 0u : (uint32_t)st.st_size;
+        *bytes = ok && S_ISREG(st.st_mode) ? (uint32_t)st.st_size : 0u;
+    }
+    if (is_dir) {
+        *is_dir = ok && S_ISDIR(st.st_mode);
     }
     return 0;
 }
@@ -144,7 +149,7 @@ int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes,
                         uint32_t body_bytes)
 {
     char file[1024], temp[1100];
-    if (full(file, sizeof file, path)) {
+    if (jim_hal_store_protected(path) || full(file, sizeof file, path)) {
         return -1;
     }
     make_dirs(file);
@@ -165,7 +170,20 @@ int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes,
 int jim_hal_store_remove(const char *path)
 {
     char file[1024];
-    return full(file, sizeof file, path) || unlink(file) ? -1 : 0;
+    if (jim_hal_store_protected(path) || full(file, sizeof file, path)) {
+        return -1;
+    }
+    struct stat st;
+    return stat(file, &st) || (S_ISDIR(st.st_mode) ? rmdir(file) : unlink(file)) ? -1 : 0; /* a directory: if empty */
+}
+
+/* TE-BOOT's files, as on the unit (ADR 0011): never written or removed. */
+int jim_hal_store_protected(const char *path)
+{
+    while (*path == '/') {
+        path++;
+    }
+    return !strcmp(path, "OP1_vdk.ldr") || !strcmp(path, "samsung.dat");
 }
 
 /* M7: a file written while it grows (jim/hal.h): into "PATH.writing", the header's room first; at the end the rest,
@@ -223,28 +241,27 @@ int jim_hal_store_stream_end(int handle, const void *head)
     return 0;
 }
 
-/* The bytes of the files under `path` (a file or a directory), the top directory `skip` left out; `blocks` counts
- * each file in whole `block`s. */
-static uint64_t tree_bytes(const char *path, const char *skip, uint32_t block, uint32_t *blocks)
+/* The storage's numbers, plausible and marked made up: the unit's area (E119: blocks 132-4095 of 128 KB, 268 retired),
+ * what this directory holds used, the reserve of 32 blocks. Being read for the first 600 ms, as a unit mounts. */
+static uint64_t tree_bytes(const char *path)
 {
     struct stat st;
     if (stat(path, &st)) {
         return 0;
     }
     if (S_ISREG(st.st_mode)) {
-        *blocks += (uint32_t)(((uint64_t)st.st_size + block - 1u) / block);
         return (uint64_t)st.st_size;
     }
     DIR *d = S_ISDIR(st.st_mode) ? opendir(path) : 0;
     uint64_t n = 0;
     struct dirent *e;
     while (d && (e = readdir(d))) {
-        if (e->d_name[0] == '.' || (skip && !strcmp(e->d_name, skip))) {
+        if (e->d_name[0] == '.') {
             continue;
         }
         char sub[1100];
         snprintf(sub, sizeof sub, "%s/%s", path, e->d_name);
-        n += tree_bytes(sub, 0, block, blocks);
+        n += tree_bytes(sub);
     }
     if (d) {
         closedir(d);
@@ -252,53 +269,18 @@ static uint64_t tree_bytes(const char *path, const char *skip, uint32_t block, u
     return n;
 }
 
-/* The settings' storage page: plausible numbers, marked as made up. The stock area as on a unit (E119: blocks
- * 132-4095 of 128 KB, about 3,140 of them the stock firmware's, 268 retired); JimOS's part from this directory: the
- * small-file store (6 MB, as the unit's) holding everything but the album, which the unit keeps as a big file (but
- * lists here: jim_hal_store_list sees it); the store's snapshot and each big file in whole blocks. Being read for the
- * first 600 ms, as a unit mounts its area. */
 int jim_hal_storage_info(jim_storage_info *out)
 {
     if (!root[0]) {
         return -1;
     }
-    const uint32_t block = 128u * 1024u, area = 4096u - 132u, stock = 3141u, bad = 268u, reserve = 32u;
-    uint32_t ignored = 0, album_blocks = 0;
-    char album[1024];
-    const uint64_t store = tree_bytes(root, "album", block, &ignored);
-    if (!full(album, sizeof album, "album")) {
-        (void)tree_bytes(album, 0, block, &album_blocks);
-    }
-    uint32_t jimos = (uint32_t)((store + block - 1u) / block) + album_blocks;
-    jimos = jimos > area - stock - bad ? area - stock - bad : jimos;
-    out->area_bytes = area * block;
-    out->block_bytes = block;
-    out->stock_bytes = stock * block;
+    const uint32_t block = 128u * 1024u, bad = 268u, total = (4096u - 132u - bad) * block;
+    const uint64_t used = tree_bytes(root) + 350u * 1024u * 1024u; /* as a unit's: its content and old copies */
+    out->total_bytes = total;
+    out->free_bytes = used >= total ? 0u : total - (uint32_t)used;
     out->bad_bytes = bad * block;
-    out->jimos_bytes = jimos * block;
-    out->free_bytes = (area - stock - bad - jimos) * block;
-    out->reserve_bytes = reserve * block;
-    out->store_capacity = 6u << 20;
-    out->store_used = store > out->store_capacity ? out->store_capacity : (uint32_t)store;
-    out->streamed_bytes = 0;
-    out->stock_items = 5;
+    out->reserve_bytes = 32u * block;
     out->ready = jim_sim_now_ms() >= 600u;
     out->simulated = 1;
-    return 0;
-}
-
-/* The stock firmware's items as a unit's root lists them (E119), with made-up sizes. */
-int jim_hal_storage_item(uint32_t index, char *name, uint32_t name_max, uint32_t *bytes)
-{
-    static const struct {
-        const char *name;
-        uint32_t bytes;
-    } items[] = { { "OP1_vdk.ldr", 2202009u }, { "cmel_gamma.dat", 1024u }, { "content", 346240000u },
-                  { "mod", 12582912u },        { "user", 0u } };
-    if (index >= sizeof items / sizeof items[0] || jim_sim_now_ms() < 600u) {
-        return -1;
-    }
-    snprintf(name, name_max, "%s", items[index].name);
-    *bytes = items[index].bytes;
     return 0;
 }

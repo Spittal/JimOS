@@ -1,28 +1,26 @@
-/* The NAND, written, only in JimOS's region (M6; nand_write.c; SAFETY.md S3). */
+/* The NAND, written: the storage area only (nand_write.c; SAFETY.md S3, ADR 0011). */
 #ifndef JIM_OP1_NAND_WRITE_H
 #define JIM_OP1_NAND_WRITE_H
 
 #include <stdint.h>
 
-/* JimOS's region: in the application area (TE-BOOT's installer erases blocks 4-131 at every install), above where an
- * image may reach (8 MiB: blocks 4-67) with room for the installer's retries. docs/plans/m6-storage.md, region A. */
-#define JIM_NAND_REGION_FIRST 80u
-#define JIM_NAND_REGION_LAST 131u
-/* The stock storage area, TE's YAFFS2 (M7, docs/plans/m7-full-hardware.md; the owner's approval 2026-12-03, SAFETY.md
- * S3): written only as the guards in nand_write.c allow, which keep every block holding TE's or the stock's data out
- * of reach. */
-#define JIM_NAND_YAFFS_FIRST 132u
-#define JIM_NAND_YAFFS_LAST 4095u
+/* The storage area: one YAFFS2 filesystem, JimOS's. Blocks 0-131 (TE-BOOT, 0-3, and the application area its
+ * installer manages, 4-131) are never programmed or erased. */
+#define JIM_NAND_STORAGE_FIRST 132u
+#define JIM_NAND_STORAGE_LAST 4095u
 
-/* Erases a block; 0, or -1 (refused, timed out, or the chip's FAIL). Region A: any unmarked block. The YAFFS2 area:
- * only an unmarked block whose page 0 is erased (free), a checkpoint's (sequence 0x21), or one whose every written
- * page carries JimOS's mark ("JIM" in spare bytes 1-3: a block JimOS wrote whole). */
+/* Erases a block of the storage area that isn't marked bad (spare byte 0 of pages 0 and 1 0xFF): 0, or -1 (refused,
+ * timed out, or the chip's FAIL). That the block holds nothing live is the filesystem's to know (yaffs_fs.c). */
 int jim_nand_erase(uint32_t block);
-/* Programs a page: 2048 bytes of data, 64 of spare. 0, or -1. Region A: an unmarked block, spare bytes 0 and 63 (the
- * mark bytes) 0xFF. The YAFFS2 area: an unmarked block, the page reading erased (data and spare), spare byte 0 0xFF
- * and bytes 1-3 JimOS's mark, well-formed (an object id from 0x10, a chunk id not 0, the tags' ECC and the data's
- * Hamming ECC both right: E124), a sequence number that is neither erased nor a checkpoint's; page 0 only in a free block, a later page only
- * where page 0 carries the same sequence number (a block JimOS started, never TE's). */
+/* Programs a page of the storage area: 2048 bytes of data, 64 of spare. 0, or -1. Refused unless well-formed (E124):
+ * spare bytes 0-3 0xFF, an object id from 0x10, a chunk id other than 0, a sequence number neither erased nor a
+ * checkpoint's, the tags' ECC (spare 20-31) and the data's Hamming ECC (spare 32-63) both right; and unless the page
+ * is erased in a block not marked bad: known when this driver erased the block and has programmed its pages in order
+ * since, else read from the chip first. */
 int jim_nand_program(uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare);
+/* Marks a block of the storage area bad as the datasheet says (Micron MT29F4G08ABBDA, "Error Management", p. 107:
+ * 00h at the first spare byte; on pages 0 and 1, as TE's code retires a block, E119): after a failed program or erase.
+ * 0, or -1. */
+int jim_nand_mark_bad(uint32_t block);
 
 #endif
