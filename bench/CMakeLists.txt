@@ -17,6 +17,12 @@ target_link_libraries(bench_mixer PRIVATE jim_engine_mixer)
 add_test(NAME bench_mixer COMMAND bench_mixer)
 set_tests_properties(bench_mixer PROPERTIES LABELS bench)
 
+# The tape (tape.md): eight tracks stopped, playing, recording, counting in, running down; see bench_tape.c.
+jim_add_sim_executable(bench_tape bench_tape.c)
+target_link_libraries(bench_tape PRIVATE jim_engine_tape)
+add_test(NAME bench_tape COMMAND bench_tape)
+set_tests_properties(bench_tape PROPERTIES LABELS bench)
+
 # The recorder (m5-mix.md): a block of the master recorded, and played back over it; see bench_recorder.c.
 jim_add_sim_executable(bench_recorder bench_recorder.c)
 target_link_libraries(bench_recorder PRIVATE jim_engine_recorder)
