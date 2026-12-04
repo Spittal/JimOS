@@ -171,7 +171,7 @@ static void test_save_load(void)
     static uint64_t other[2048];
     note_run_go(&run, &jim_engine_endless, other, sizeof other, &p, F(60), 64, 12000); /* empty: nothing */
     CHECK_EQ_I(run.count, 0);
-    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 2), -1); /* a version it doesn't know */
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 3), -1); /* a version it doesn't know */
     CHECK_EQ_I(jim_engine_endless.load(other, saved, 3, 1), -1);     /* short */
     /* note_run_go clears and inits the state, so load in between by hand: init, load, then play */
     jim_module_config config = { .max_frames = 64 };
@@ -179,7 +179,7 @@ static void test_save_load(void)
         other[i] = 0;
     }
     jim_engine_endless.init(other, &config);
-    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 1), 0);
+    CHECK_EQ_I(jim_engine_endless.load(other, saved, bytes, 1), 0); /* version 1 (single notes) loads as 2 */
     CHECK_EQ_I(jim_engine_endless.save(other, saved + 150, 150), bytes);
     for (uint32_t i = 0; i < bytes; i++) {
         CHECK_EQ_I(saved[150 + i], saved[i]);
@@ -202,6 +202,93 @@ static void test_crank(void)
     CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, F(50)), F(50)); /* back: the step before the last played */
 }
 
+/* Chords (the owner, 2026-12-03): keys pressed together while recording are one step, which moves on only when every
+ * key is let go; each key is heard while held; playing sounds a step's notes together. */
+static const jim_event chord_events[] = {
+    SON(0, 60), SON(1, 64), SON(2, 67), SOFF(3, 64), SOFF(4, 60), SOFF(5, 67), /* C E G */
+    SON(6, 62), SOFF(7, 62),                                                  /* D */
+    SON(8, 65), SON(9, 69), SOFF(10, 65), SON(11, 72), SOFF(12, 69), SOFF(13, 72), /* F A, then C5 while A is held */
+    SON(14, 48), SON(15, 50), SON(16, 52), SON(17, 53), SON(18, 55),          /* five: the fifth isn't stored */
+    SOFF(19, 48), SOFF(19, 50), SOFF(19, 52), SOFF(19, 53), SOFF(19, 55),
+    ON(30, 60), OFF(200, 60),
+};
+
+static void test_chords(void)
+{
+    const note_script script_c = { chord_events, sizeof chord_events / sizeof chord_events[0], 0, 0 };
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &script_c, F(260), 64, 12000);
+    CHECK_EQ_I(run.errors, 0);
+    CHECK_EQ_I(note_run_hanging(&run), 0);
+    /* each key heard while it is held */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0), F(1));
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 64, 0), F(3));
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 67, 0), F(5));
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 55, 0), -1); /* the fifth key: neither stored nor heard */
+    /* four steps: C E G, D, F A C5, and the four of the last chord */
+    uint8_t saved[64];
+    static const uint8_t want[] = { 4, 0x80 | 60, 0x80 | 64, 67, 90, 62, 90, 0x80 | 65, 0x80 | 69, 72, 90,
+                                    0x80 | 48, 0x80 | 50, 0x80 | 52, 53, 90 };
+    CHECK_EQ_I(jim_engine_endless.save(state, saved, sizeof saved), sizeof want);
+    for (unsigned i = 0; i < sizeof want; i++) {
+        CHECK_EQ_I(saved[i], want[i]);
+    }
+    CHECK_EQ_I(jim_engine_endless.save(state, saved, sizeof want - 1u), 0); /* doesn't fit: nothing */
+    /* played: the chord's three notes at the same frame, all ended where D starts */
+    const int32_t chord = note_run_find(&run, JIM_EVENT_NOTE_ON, 60, F(30));
+    CHECK(chord > (int32_t)F(30));
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, F(30)), chord);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 67, F(30)), chord);
+    const int32_t d = note_run_find(&run, JIM_EVENT_NOTE_ON, 62, F(30));
+    CHECK(d > chord);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 60, F(30)), d);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 64, F(30)), d);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 67, F(30)), d);
+    const int32_t f = note_run_find(&run, JIM_EVENT_NOTE_ON, 65, F(30));
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 69, F(30)), f);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 72, F(30)), f);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 53, F(30)), note_run_find(&run, JIM_EVENT_NOTE_ON, 48, F(30)));
+    /* the same at any chunk size */
+    const uint32_t h = run.hash;
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &script_c, F(260), 7, 12000);
+    CHECK_EQ_I(run.hash, h);
+
+    /* saved and loaded: the same steps; a chord too long or cut short is refused */
+    static uint64_t other[2048];
+    jim_module_config config = { .max_frames = 64 };
+    for (unsigned i = 0; i < sizeof other / sizeof other[0]; i++) {
+        other[i] = 0;
+    }
+    jim_engine_endless.init(other, &config);
+    CHECK_EQ_I(jim_engine_endless.load(other, want, sizeof want, 2), 0);
+    CHECK_EQ_I(jim_engine_endless.save(other, saved, sizeof saved), sizeof want);
+    for (unsigned i = 0; i < sizeof want; i++) {
+        CHECK_EQ_I(saved[i], want[i]);
+    }
+    static const uint8_t five[] = { 1, 0x80 | 60, 0x80 | 62, 0x80 | 64, 0x80 | 65, 67, 90 };
+    CHECK_EQ_I(jim_engine_endless.load(other, five, sizeof five, 2), -1);
+    CHECK_EQ_I(jim_engine_endless.load(other, want, sizeof want - 1u, 2), -1);
+    CHECK_EQ_I(jim_engine_endless.save(other, saved, sizeof saved), sizeof want); /* refused: untouched */
+}
+
+/* A tie while a chord is held: the chord lasts a step longer. */
+static void test_chord_tie(void)
+{
+    static const jim_event events[] = {
+        SON(0, 60), SON(1, 64), KEY(2, JIM_MKEY_RIGHT, 1), SOFF(3, 60), SOFF(3, 64),
+        SON(4, 62), SOFF(5, 62),
+        ON(10, 60), OFF(100, 60),
+    };
+    const note_script s = { events, sizeof events / sizeof events[0], 0, 0 };
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &s, F(120), 64, 12000);
+    CHECK_EQ_I(run.errors, 0);
+    CHECK_EQ_I(note_run_hanging(&run), 0);
+    const int32_t on = note_run_find(&run, JIM_EVENT_NOTE_ON, 60, F(10));
+    const int32_t d = note_run_find(&run, JIM_EVENT_NOTE_ON, 62, F(10));
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, F(10)), on);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 64, F(10)), d);
+    CHECK(d - on > 2 * 24 * 229 && d - on < 2 * 24 * 230); /* two 16ths: 48 ticks of 229.6875 frames */
+}
+
 int main(void)
 {
     RUN(test_record_and_play);
@@ -210,5 +297,7 @@ int main(void)
     RUN(test_edges);
     RUN(test_save_load);
     RUN(test_crank);
+    RUN(test_chords);
+    RUN(test_chord_tie);
     return test_summary();
 }
