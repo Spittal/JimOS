@@ -16,6 +16,8 @@ static q31 in_l[BLOCK], in_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
 static jim_rgb565 pixels[320 * 160];
 static int32_t ramp; /* the input: a rising count, so order and direction show in what is recorded */
 
+static const jim_clock *use_clock; /* the host's clock the next start() gives: none, or a test's */
+
 static void start(void)
 {
     for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
@@ -24,7 +26,7 @@ static void start(void)
     for (unsigned i = 0; i < POOL; i++) {
         pool[i] = 0;
     }
-    const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool };
+    const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool, .clock = use_clock };
     jim_engine_tape.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX }; /* record level: all of it */
@@ -374,6 +376,111 @@ static void test_stopped_is_silent(void)
 /* Stop runs the reels down (the owner, 2026-12-03: "like the weight of a vinyl deck"): from normal speed the tape
  * slows evenly to rest in 0.74 s, 16384 samples on (here 16400: the speed falls a block at a time), still sounding as
  * it goes, then silent. Stop again while it runs down: at rest at once. */
+static uint32_t count_start; /* the ramp's value on the frame recording began */
+
+static int32_t from_count(uint32_t frame)
+{
+    return frame < 1000u ? (int32_t)((count_start + frame) & 0x3FFFu) : 0;
+}
+
+/* Runs `frames` with the ramp as input and returns the largest output, the click's. */
+static int32_t loudest(uint32_t frames)
+{
+    int32_t most = 0;
+    while (frames) {
+        const uint32_t n = frames < BLOCK ? frames : BLOCK;
+        for (uint32_t i = 0; i < n; i++) {
+            in_l[i] = in_r[i] = 0;
+        }
+        jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
+        for (uint32_t i = 0; i < n; i++) {
+            const int32_t v = out_l[i] < 0 ? -(out_l[i] >> 16) : out_l[i] >> 16;
+            most = v > most ? v : most;
+        }
+        frames -= n;
+    }
+    return most;
+}
+
+/* The count-in (the owner, 2026-12-03): green's click turns it on; record + play then counts a bar, clicking, the tape
+ * still, and records from the frame the bar after it starts, whatever the block size. No clock: 4 beats at 120 BPM
+ * from the press, 88200 frames. */
+static void test_count_in(void)
+{
+    start();
+    CHECK(note_is("tape.count_in", "off"));
+    send(JIM_EVENT_TAP, 1, 0, 0, 0);
+    CHECK(note_is("tape.count_in", "on"));
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    CHECK(note_is("tape.transport", "count"));
+    CHECK(note_is("tape.count", "0"));
+    CHECK(loudest(BLOCK) > 8000); /* the first beat's click, at once (half scale, the accent) */
+    CHECK(note_is("tape.count", "1"));
+    loudest(2000u - BLOCK);                   /* its 40 ms */
+    CHECK(loudest(22050u - 2000u - 8u) == 0); /* then nothing until the next beat; the tape is still */
+    CHECK(loudest(16) > 2000);                /* the second, smaller */
+    CHECK(note_is("tape.count", "2"));
+    loudest(88199u - 22058u); /* to the last frame of the bar */
+    CHECK(note_is("tape.transport", "count"));
+    CHECK(note_is("tape.time", "0:00.0"));
+    run(1, 1); /* still counting */
+    count_start = (uint32_t)ramp;
+    run(1000, 1); /* recording, from this block's first frame: 88200 */
+    CHECK(note_is("tape.transport", "rec"));
+    press(JIM_MKEY_STOP, 0);
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(note_is("tape.take", "0:00.0-0:00.0"));
+    CHECK(plays_back(1100, from_count));
+    /* stop while counting: nothing recorded */
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    run(30000, 1);
+    press(JIM_MKEY_STOP, 0);
+    CHECK(note_is("tape.transport", "stop"));
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(note_is("tape.time", "0:00.0")); /* the tape never moved */
+    send(JIM_EVENT_TAP, 1, 0, 0, 0); /* off: record + play records at once */
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    CHECK(note_is("tape.transport", "rec"));
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+}
+
+/* With the host's clock the count-in's beats are the clock's: its next beat, then a bar of its beats; the metronome
+ * clicks them when it runs, else the tape. 120 BPM, 3/4, the clock half a beat in: the first click 11025 frames on,
+ * recording from 11025 + 3 x 22050 = 77175. */
+static void test_count_in_follows_the_clock(void)
+{
+    static jim_clock clock;
+    clock = (jim_clock){ 48, 0, 15052800u, 12000, 3, 0 }; /* tick 48 of 96: half a beat in; 229.6875 frames a tick */
+    use_clock = &clock;
+    start();
+    use_clock = 0;
+    send(JIM_EVENT_TAP, 1, 0, 0, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    CHECK(loudest(11025) == 0);
+    CHECK(loudest(BLOCK) > 8000);
+    clock.running = 1; /* the metronome runs now: the tape leaves the clicks to it */
+    loudest(22050u - BLOCK);                 /* the first's tail */
+    CHECK(loudest(22050u) == 0);             /* the second beat: the metronome's */
+    CHECK(note_is("tape.count", "2"));
+    loudest(77174u - 55125u);
+    CHECK(note_is("tape.transport", "count"));
+    CHECK(note_is("tape.count", "3"));
+    loudest(1);
+    CHECK(note_is("tape.transport", "count")); /* every frame of the bar counted */
+    count_start = (uint32_t)ramp;
+    run(1000, 1);
+    CHECK(note_is("tape.transport", "rec"));
+    press(JIM_MKEY_STOP, 0);
+    CHECK(plays_back(1100, from_count));
+}
+
 static void test_stop_runs_down(void)
 {
     start();
@@ -488,6 +595,8 @@ int main(void)
     RUN(test_lift_all_tracks);
     RUN(test_stopped_is_silent);
     RUN(test_stop_runs_down);
+    RUN(test_count_in);
+    RUN(test_count_in_follows_the_clock);
     RUN(test_scrub_flywheel);
     RUN(test_speed_semitones);
     RUN(test_gain_shown);

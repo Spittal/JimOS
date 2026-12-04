@@ -59,6 +59,14 @@ shift + T1–T4 tracks 5–8. Each track is mono. The track count is a single co
 - Overdub is always on: recording over a take mixes into it.
 - Monitoring: in tape mode the mic key turns the external input on and off.
 - The guide has no punch-in or auto-record.
+- **Count-in** (the owner, 2026-12-03: "Tape should have a count in mode"; the guide has none). A green click turns
+  it on and off ("count in" on the tape's second line). With it on, record + play counts a bar: the tape stays
+  still, the screen says "count 1".."count 4", and recording starts on the first frame of the bar after. The beats
+  are the master clock's (its next beat, then its beats a bar), so a take lines up with the sequencers and the
+  metronome; with no clock, 4 beats at `JIM_TAPE_BPM` from the press. The metronome clicks them when it runs (play
+  starts it); when it doesn't, the tape clicks them itself, the metronome's sound (C6, the first an octave up).
+  Stop while counting: nothing is recorded. Turned off while counting: recording at once. No pre-roll: the tape
+  doesn't play the bar before.
 
 **Other.**
 - **Erase:** shift + tape, then T1–T4. It can't be undone.

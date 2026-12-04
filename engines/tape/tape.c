@@ -25,7 +25,9 @@
  */
 #include "jim/engines/tape.h"
 
+#include "jim/dsp/osc_sine.h"
 #include "jim/dsp/sample.h"
+#include "jim/dsp/tick.h"
 #include "jim/ui.h"
 
 #define TRACKS JIM_TAPE_TRACKS
@@ -54,7 +56,16 @@
 #define COAST_DECEL 2         /* Q16 a frame, a frame */
 #define BREAK_SHIFT 13       /* break: the voice's speed falls by e every 8192 samples (about 190 ms) */
 
-enum { STOPPED, PLAYING, RECORDING, ARMED };
+enum { STOPPED, PLAYING, RECORDING, ARMED, COUNTING };
+/* The count-in (the owner, 2026-12-03: "Tape should have a count in mode"; the guide has none): with it on, record +
+ * play counts a bar of the tempo's beats, clicking each, the tape still, and recording starts on the beat after,
+ * exactly. Its beats are the clock's (the master tempo, so what is recorded lines up with the sequencers and the
+ * metronome); with no clock, its own at JIM_TAPE_BPM from the press. The click is the metronome's when it is running
+ * (it starts with play), else the tape's own, the same sound: a sine at C6 decaying in 7.5 ms, the bar's first an
+ * octave up and louder. */
+#define CLICK_FRAMES 1764u    /* 40 ms */
+#define CLICK_DECAY 2141041050 /* 0.997 a frame, Q31 */
+#define CLICK_LEVEL 0x20000000 /* a quarter; the first beat's half: the metronome's at its starting level */
 enum { P_SCRUB, P_LOOP_END, P_SPEED, P_LEVEL, P_SLIDE, P_LOOP_START, P_STEPS, P_OUT };
 enum { TRICK_NONE, TRICK_BREAK, TRICK_REVERSE, TRICK_CHOP };
 enum { WARN_NONE, WARN_FULL, WARN_TAKES };
@@ -93,6 +104,14 @@ typedef struct tape_state {
     uint8_t shown;
     int32_t meter;
     uint8_t transport, track, reverse, rec_down, stop_down, erase_armed, bounce, warn;
+    /* the count-in: on or off (green's click); while COUNTING, the beats to click before recording, the Q8 frames to
+     * the next beat (0 or less: now; -1 after the key: worked out from the clock at the next block) */
+    uint8_t count_in, count_left, count_beats, count_pending;
+    int32_t count_q8, beat_q8;
+    const jim_clock *clock;
+    /* the click sounding */
+    uint32_t click_phase, click_step, click_left, click_inc, click_accent_inc;
+    q31 click_env;
     int8_t wind;                  /* -1 rewind, +1 fast forward, while left or right is held */
     uint8_t loop_on, loop_set;
     uint32_t loop_start, loop_end;
@@ -141,6 +160,9 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->next_take = 1;
     s->loop_start = 0;
     s->loop_end = BAR;
+    s->clock = config->clock;
+    s->click_inc = jim_note_to_increment(84); /* C6 */
+    s->click_accent_inc = jim_note_to_increment(96);
 }
 
 /* ---- the tables ---- */
@@ -750,7 +772,9 @@ static void key(tape_state *s, const jim_event *e)
                     s->transport = PLAYING;
                 }
             } else {
-                s->transport = s->rec_down ? RECORDING : PLAYING; /* record + play: recording on the selected track */
+                /* record + play: recording on the selected track, after a bar's count with the count-in on */
+                s->transport = !s->rec_down ? PLAYING : s->count_in ? COUNTING : RECORDING;
+                s->count_pending = s->transport == COUNTING;
             }
         }
         break;
@@ -879,6 +903,11 @@ static void handle_event(void *state, const jim_event *e)
                 const int32_t start = (int32_t)s->loop_start + d;
                 s->loop_start = start < 0 ? 0u : start >= (int32_t)(s->loop_end - STEP) ? s->loop_end - STEP : (uint32_t)start;
             }
+        }
+    } else if (e->type == JIM_EVENT_TAP && e->param == 1) {
+        s->count_in = !s->count_in; /* a green click: the count-in on or off */
+        if (!s->count_in && s->transport == COUNTING) {
+            s->transport = RECORDING; /* off while counting: recording now */
         }
     } else if (e->type == JIM_EVENT_TAP && e->param == 3) {
         s->bounce = !s->bounce; /* an orange click: out to in, the tape's own sound recorded too (a bounce) */
@@ -1098,17 +1127,103 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
     }
 }
 
+/* The count-in's beats from the clock at this block's first frame: the next beat, in Q8 frames (0: one starts now). */
+static void count_begin(tape_state *s)
+{
+    const jim_clock *c = s->clock;
+    s->count_pending = 0;
+    if (c && c->frames_per_tick_q16) {
+        const uint32_t tick8 = c->frames_per_tick_q16 >> 8; /* Q8 frames a tick: x 96 stays under 2^25 at 40 BPM */
+        const uint32_t into = c->tick - (jim_tick_mul_hi(c->tick, 0xAAAAAAABu) >> 6) * JIM_PPQN; /* tick % 96 */
+        const uint32_t phase8 = jim_tick_phase(c->tick_fraction, c->frames_per_tick_q16) >> 8;
+        s->beat_q8 = (int32_t)(tick8 * JIM_PPQN);
+        s->count_q8 = into == 0 && phase8 == 0 ? 0 : (int32_t)((JIM_PPQN - into) * tick8 - phase8);
+        s->count_beats = c->beats_per_bar >= 1u && c->beats_per_bar <= 16u ? c->beats_per_bar : 4u;
+    } else {
+        s->beat_q8 = (int32_t)(BAR / 4u) << 8;
+        s->count_q8 = 0;
+        s->count_beats = 4;
+    }
+    s->count_left = s->count_beats;
+}
+
+/* A beat of the count-in, now: a click, or after the bar's last, recording. */
+static void count_beat(tape_state *s)
+{
+    if (!s->count_left) {
+        s->transport = RECORDING;
+        return;
+    }
+    if (!(s->clock && s->clock->running)) { /* the metronome isn't clicking: the tape does */
+        const int first = s->count_left == s->count_beats;
+        s->click_phase = 0x40000000u; /* a cosine: full at once */
+        s->click_step = first ? s->click_accent_inc : s->click_inc;
+        s->click_env = first ? 2 * CLICK_LEVEL : CLICK_LEVEL;
+        s->click_left = CLICK_FRAMES;
+    }
+    s->count_left--;
+    s->count_q8 += s->beat_q8;
+}
+
+/* The tape for a block, split where the count-in's beats fall so recording starts on its exact frame; the click added
+ * to what it lets through. Outside a count-in (and its click) one call of run_tape. */
+JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                    q31 *const *tracks, uint32_t count, uint32_t frames)
+{
+    if (s->transport != COUNTING && !s->click_left) {
+        run_tape(s, in_left, in_right, out_left, out_right, tracks, count, frames);
+        return;
+    }
+    if (s->transport == COUNTING && s->count_pending) {
+        count_begin(s);
+    }
+    q31 *part[2u * JIM_TAPE_TRACKS];
+    count = count < 2u * JIM_TAPE_TRACKS ? count : 2u * JIM_TAPE_TRACKS;
+    for (uint32_t done = 0; done < frames;) {
+        uint32_t n = frames - done;
+        if (s->transport == COUNTING) {
+            if (s->count_q8 <= 0) {
+                count_beat(s);
+                continue;
+            }
+            const uint32_t to = ((uint32_t)s->count_q8 + 255u) >> 8; /* the first frame at or past the beat */
+            n = to < n ? to : n;
+        }
+        for (uint32_t t = 0; tracks && t < count; t++) {
+            part[t] = tracks[t] + done;
+        }
+        const int counting = s->transport == COUNTING;
+        run_tape(s, in_left ? in_left + done : 0, in_right ? in_right + done : 0, out_left ? out_left + done : 0,
+                 out_right ? out_right + done : 0, tracks ? part : 0, count, n);
+        if (counting) {
+            s->count_q8 -= (int32_t)(n << 8);
+        }
+        for (uint32_t i = 0; i < n && s->click_left && out_left; i++) { /* the click, into what is heard */
+            const q31 v = q31_mul_q31(jim_sine_at(s->click_phase), s->click_env);
+            s->click_phase += s->click_step;
+            s->click_env = q31_mul_q31(s->click_env, CLICK_DECAY);
+            s->click_left--;
+            out_left[done + i] = q31_add_sat(out_left[done + i], v);
+            out_right[done + i] = q31_add_sat(out_right[done + i], v);
+        }
+        if (!out_left) {
+            s->click_left = 0; /* nowhere to put it */
+        }
+        done += n;
+    }
+}
+
 static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
                         uint32_t frames)
 {
-    run_tape(state, in_left, in_right, out_left, out_right, 0, 0, frames);
+    run(state, in_left, in_right, out_left, out_right, 0, 0, frames);
 }
 
 /* ABI 6: each track on its own for the mixer, which adds the live sound itself (the tape still records it). */
 static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_right, q31 *const *tracks,
                                uint32_t count, q31 *out_left, q31 *out_right, uint32_t frames)
 {
-    run_tape(state, in_left, in_right, out_left, out_right, tracks, count, frames);
+    run(state, in_left, in_right, out_left, out_right, tracks, count, frames);
 }
 
 /* ---- the screen ---- */
@@ -1339,16 +1454,26 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     reel(c, x1 - REEL_R, ry, HUB_R + 3 + (int)(wound * (uint32_t)span / 64u), 16u - angle);
 
     const int tx = x0 + 2 * REEL_R + 10, ty = lanes_end + 8;
-    const char *transport = s->transport == RECORDING ? "rec" : s->transport == ARMED ? "arm" : s->transport == PLAYING ? "play" : "stop";
+    const char *transport = s->transport == RECORDING ? "rec" : s->transport == ARMED ? "arm" : s->transport == PLAYING ? "play"
+                            : s->transport == COUNTING ? "count" : "stop";
     jim_str_copy(line, sizeof line, "t");
     jim_decimal(n, s->track + 1);
     jim_str_append(line, sizeof line, n);
-    jim_str_append(line, sizeof line, "  ");
+    jim_str_append(line, sizeof line, s->transport == COUNTING ? " " : "  "); /* "t1 count 4" fits by the time */
     jim_str_append(line, sizeof line, transport);
+    if (s->transport == COUNTING) { /* the beat counted, 1 to the bar's last; blank before the first */
+        char beat[4] = "";
+        if (!s->count_pending && s->count_left < s->count_beats) {
+            jim_decimal(beat, s->count_beats - s->count_left);
+            jim_str_append(line, sizeof line, " ");
+            jim_str_append(line, sizeof line, beat);
+        }
+        jim_ui_note("tape.count", beat[0] ? beat : "0", tx, ty, 60, 14);
+    }
     if (s->reverse && s->transport != STOPPED) {
         jim_str_append(line, sizeof line, " <");
     }
-    jim_text(c, tx, ty, 2, line, recording(s) ? JIM_RED : JIM_UI_TEXT);
+    jim_text(c, tx, ty, 2, line, recording(s) || s->transport == COUNTING ? JIM_RED : JIM_UI_TEXT);
     jim_ui_note("tape.track", n, tx, ty, 20, 14);
     jim_ui_note("tape.transport", transport, tx, ty, 60, 14);
     jim_ui_note("tape.dir", s->reverse ? "reverse" : "forward", tx, ty, 60, 14);
@@ -1372,6 +1497,9 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     if (s->bounce) {
         jim_str_append(line, sizeof line, "  bounce");
     }
+    if (s->count_in) {
+        jim_str_append(line, sizeof line, "  count in");
+    }
     static const char *const tricks[] = { "", "break", "reverse", "chop" };
     if (s->trick != TRICK_NONE) {
         jim_str_append(line, sizeof line, "  ");
@@ -1383,6 +1511,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_text(c, tx, ty + 20, 1, line, JIM_UI_DIM);
     jim_ui_note("tape.loop", s->loop_on ? "on" : s->loop_set ? "set" : "off", tx, ty + 20, 30, JIM_GLYPH_H);
     jim_ui_note("tape.bounce", s->bounce ? "on" : "off", tx, ty + 20, 30, JIM_GLYPH_H);
+    jim_ui_note("tape.count_in", s->count_in ? "on" : "off", tx, ty + 20, 30, JIM_GLYPH_H);
     jim_ui_note("tape.trick", tricks[s->trick][0] ? tricks[s->trick] : "none", tx, ty + 20, 30, JIM_GLYPH_H);
     static const char *const warnings[] = { "", "tape full", "too many takes" };
     const char *say = s->erase_armed ? "erase: which track? (t1-t4)" : warnings[s->warn];
@@ -1428,7 +1557,8 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
 static JIM_COLD int animating(const void *state)
 {
     const tape_state *s = state;
-    return s->transport == PLAYING || s->transport == RECORDING || s->push != 0 || s->coast != 0 || s->wind != 0 ||
+    return s->transport == PLAYING || s->transport == RECORDING || s->transport == COUNTING || s->push != 0 || s->coast != 0 ||
+           s->wind != 0 ||
            s->trick != TRICK_NONE || s->meter != 0; /* the meter moving */
 }
 
@@ -1482,7 +1612,7 @@ const jim_module jim_engine_tape = {
         { "speed jump", 16384 },
         { "out level", Q15_MAX },
     },
-    .taps = { 0, 0, 0, "bounce" },
+    .taps = { 0, "count in", 0, "bounce" },
     .choices = { [P_SPEED] = semitone_names, [P_STEPS] = step_names },
     .help = { 0 }, /* notes only: the host shows the controls and keys (ui-kit.md) */
     .key_help = key_help, /* ABI 5 (E104): help shows each key's icon; m1 and m2 aren't settled yet (the owner) */

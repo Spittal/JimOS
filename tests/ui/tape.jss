@@ -44,23 +44,24 @@ expect ui tape.time == 0:00.6
 down help
 wait 100ms
 expect ui help == multitrack / tape
-expect ui help.scroll == 0/15
-expect ui hint.20 == 1: track 1 | shift: 5
+expect ui help.scroll == 0/16
+expect ui hint.21 == 1: track 1 | shift: 5
 expect ui hint.0 == blue turn: scrub | shift: slide take
+expect ui hint.2 == green click: count in
 turn enc4 9
 wait 100ms
-expect ui help.scroll == 9/15
-expect ui hint.10 == in: loop in
-expect ui hint.12 == loop: loop on/off | shift: loop the take
-expect ui hint.13 == tape trick: hold: brake
+expect ui help.scroll == 9/16
+expect ui hint.11 == in: loop in
+expect ui hint.13 == loop: loop on/off | shift: loop the take
+expect ui hint.12 == out: loop out
 turn enc4 20
 wait 100ms
-expect ui help.scroll == 15/15
-expect ui hint.16 == lift: lift take | shift: lift all tracks
-expect ui hint.18 == split: split take | shift: join
+expect ui help.scroll == 16/16
+expect ui hint.17 == lift: lift take | shift: lift all tracks
+expect ui hint.19 == split: split take | shift: join
 up help
 expect ui tape.time == 0:00.6               # blue scrolled the help, not the tape
 down help
 wait 100ms
-expect ui help.scroll == 0/15               # help opens at its top
+expect ui help.scroll == 0/16               # help opens at its top
 up help
