@@ -293,9 +293,14 @@ static void store_service(uint32_t now_ms)
             store_line("summaries ", s.summaries, ", without ", s.no_summary);
             store_line("objects ", s.objects, ", chunks ", s.chunks);
             store_line("ecc fixed ", s.ecc_fixed, ", failed ", s.ecc_failed);
+            store_line("odd headers ", s.odd_headers, ", pool used ", s.pool_used);
             store_line("cleanups queued ", s.queued_ops, ", summary gaps ", s.summary_gaps);
         } else if (fs->state == JIM_FS_FAILED) {
-            jim_hal_log(JIM_LOG_WARN, "store", "storage unusable (mount failed: the index's memory?)");
+            jim_fs_stats s;
+            jim_fs_stats_of(fs, &s);
+            store_line("mount failed: reason ", s.fail, ", objects ", s.objects);
+            store_line("mount failed: pool used ", s.pool_used, ", of ", s.pool_max);
+            store_line("mount failed: reads ", s.mount_reads, ", steps ", s.mount_steps);
         }
     }
     if (us >= 8000u) {
