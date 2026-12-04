@@ -6,8 +6,9 @@
  *
  * The controller (ADSP-BF52x HRM rev 1.2, ch. 20): commands and addresses go through its 4-entry write buffer
  * (p. 20-3); a byte is read by writing NFC_DATA_RD, waiting for RD_RDY in NFC_IRQSTAT, then reading NFC_READ
- * (p. 20-9, "Additional Operations"; NFC_READ is at 0xFFC0372C, which Table 20-5 misprints). No DMA: the display's
- * video (DMA0) and the audio (DMA3, DMA4) keep their channels. NFC_CTL's timing is TE-BOOT's, never written here.
+ * (p. 20-9, "Additional Operations"; NFC_READ is at 0xFFC0372C, which Table 20-5 misprints). No DMA here: the
+ * controller's page mode (DMA2, E136) starts with a write to NFC_PGCTL, which this file may not make, so it lives in
+ * nand_write.c (jim_nand_read_parts), after this file's jim_nand_read_begin. NFC_CTL is never written here.
  *
  * The chip (Micron MT29F4G08ABBDA): 2048 + 64 bytes a page, 64 pages a block, 4096 blocks; a page read is 00h, two
  * column and three row address cycles, 30h, then the chip is busy (tR) and the bytes come out in order (datasheet,
@@ -135,23 +136,36 @@ int jim_nand_read_id(uint8_t id[5])
     return 0;
 }
 
-int jim_nand_read(uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
+int jim_nand_read_begin(uint32_t block, uint32_t page, uint32_t column)
 {
-    if (block >= JIM_NAND_BLOCKS || page >= JIM_NAND_PAGES || column + n > JIM_NAND_PAGE + JIM_NAND_SPARE) {
+    if (block >= JIM_NAND_BLOCKS || page >= JIM_NAND_PAGES || column >= JIM_NAND_PAGE + JIM_NAND_SPARE) {
         return -1;
     }
     const uint32_t row = block * JIM_NAND_PAGES + page;
-    MMR16(NFC_IRQSTAT) = NBUSYIRQ | RD_RDY;
+    MMR16(NFC_IRQSTAT) = NBUSYIRQ | RD_RDY; /* p. 20-18: NBUSYIRQ cleared before a new access */
     if (command(0x00) || address((uint8_t)column) || address((uint8_t)(column >> 8)) || address((uint8_t)row) ||
         address((uint8_t)(row >> 8)) || address((uint8_t)(row >> 16)) || command(0x30) || ready()) {
         return -1;
     }
+    return 0;
+}
+
+int jim_nand_read_more(uint8_t *out, uint32_t n)
+{
     for (uint32_t i = 0; i < n; i++) {
         if (byte_in(&out[i])) {
             return -1;
         }
     }
     return 0;
+}
+
+int jim_nand_read(uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
+{
+    if (column + n > JIM_NAND_PAGE + JIM_NAND_SPARE) {
+        return -1;
+    }
+    return jim_nand_read_begin(block, page, column) || jim_nand_read_more(out, n) ? -1 : 0;
 }
 
 int jim_nand_status(void)

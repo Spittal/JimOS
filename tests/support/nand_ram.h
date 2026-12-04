@@ -21,6 +21,8 @@ typedef struct {
     long cut_after;          /* -1: never */
     long fail_program, fail_erase; /* the Nth program / erase fails (1-based); 0 never */
     uint32_t programs, erases, reads, marks, violations;
+    uint32_t part_reads; /* reads of whole 256-byte parts (read_parts, as the unit's page mode, E136) */
+    int core_only;       /* 1: no read_parts (the filesystem computes the ECC itself, as with the core's reads) */
     int cut;
 } nand_ram;
 

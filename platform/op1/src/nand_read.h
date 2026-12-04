@@ -16,6 +16,12 @@ int jim_nand_reset(void);
 int jim_nand_read_id(uint8_t id[5]);
 /* `n` bytes of page `page` of `block` from `column` (0..2111: the spare at 2048), by the core (no DMA). 0, or -1. */
 int jim_nand_read(uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n);
+/* A page read begun (00h, the column and row, 30h) and the chip ready (its R/B risen): the bytes from `column` then
+ * come out in order, by jim_nand_read_more or the controller's page mode (nand_write.c's jim_nand_read_parts). 0, or
+ * -1. */
+int jim_nand_read_begin(uint32_t block, uint32_t page, uint32_t column);
+/* The next `n` bytes of the page read begun, by the core. 0, or -1. */
+int jim_nand_read_more(uint8_t *out, uint32_t n);
 /* READ STATUS (70h). 0..255, or -1. */
 int jim_nand_status(void);
 /* The controller's timing register, as TE-BOOT left it (this code never writes it). */

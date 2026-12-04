@@ -90,6 +90,13 @@ jim_op1_image(jimos-os-nandread SOURCES src/os_main.c src/hal_op1.c src/log_ring
               src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
               LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nandread PRIVATE JIM_TEST_NAND=1)
+# jimos-os-nanddma (E136): jimos-os that also reads 256 pages of the storage area both ways, by the core and by the
+# NFC's page mode (DMA2), and logs whether bytes and ECC agree and the time each took ("nanddma:"). Read only. Run from
+# RAM.
+jim_op1_image(jimos-os-nanddma SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
+              src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
+              LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-nanddma PRIVATE JIM_TEST_NAND_DMA=1)
 
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.

@@ -137,9 +137,31 @@ static int mark_bad(void *ctx, uint32_t block)
     return 0;
 }
 
+/* As the unit's page mode (E136): whole 256-byte parts, the ECC computed as they are read, then the spare. */
+static int read_parts(void *ctx, uint32_t block, uint32_t page, uint32_t first, uint32_t count, uint8_t *out,
+                      uint16_t *ecc, uint8_t *spare, uint32_t spare_n)
+{
+    nand_ram *n = ctx;
+    if (!count || first + count > JIM_YAFFS_PAGE / 256u || (spare_n && first + count != JIM_YAFFS_PAGE / 256u) ||
+        spare_n > JIM_YAFFS_SPARE) {
+        n->violations++; /* the contract (yaffs_fs.h) broken */
+        return -1;
+    }
+    n->part_reads++;
+    if (read(ctx, block, page, 256u * first, out, 256u * count) ||
+        (spare_n && read(ctx, block, page, JIM_YAFFS_PAGE, spare, spare_n))) {
+        return -1;
+    }
+    n->reads -= spare_n ? 1u : 0u; /* one read */
+    for (uint32_t k = 0; k < count; k++) {
+        jim_yaffs_hamming(out + 256u * k, &ecc[2u * k], &ecc[2u * k + 1u]);
+    }
+    return 1;
+}
+
 jim_fs_flash nand_ram_flash(nand_ram *n)
 {
-    return (jim_fs_flash){ read, erase, program, mark_bad, n };
+    return (jim_fs_flash){ read, erase, program, mark_bad, n, n->core_only ? 0 : read_parts };
 }
 
 void nand_ram_put(nand_ram *n, uint32_t block, uint32_t page, uint32_t seq, uint32_t obj, uint32_t chunk,

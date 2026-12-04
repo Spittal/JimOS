@@ -23,4 +23,16 @@ int jim_nand_program(uint32_t block, uint32_t page, const uint8_t *data, const u
  * 0, or -1. */
 int jim_nand_mark_bad(uint32_t block);
 
+/* Page reads by the controller's page mode (E136; HRM rev 1.2 p. 20-8, 20-14): `count` 256-byte parts of page `page`
+ * of `block` from part `first` into `out` by DMA channel 2, and the Hamming ECC the controller computed over each
+ * (ecc[2k] ECC0, P1..P1024; ecc[2k + 1] ECC1, P1'..P1024'; as the spare stores them, E119); then, when the parts reach
+ * the page's end, `spare_n` spare bytes by the core, in the same read. Only read commands reach the chip (nand_read.c's).
+ * `out` in SDRAM or L1 data banks A or B, 2-byte aligned (the DMA can't reach the scratchpad). 0, or -1: not done
+ * (refused, or the page mode off or failed): the caller reads by the core (jim_nand_read). */
+int jim_nand_read_parts(uint32_t block, uint32_t page, uint32_t first, uint32_t count, uint8_t *out, uint16_t *ecc,
+                        uint8_t *spare, uint32_t spare_n);
+/* The page mode: 1 usable; -1 off, DMA2 not the NFC's (its PERIPHERAL_MAP into *pmap); -2 off after a failed read;
+ * -3 off, the controller left holding a page read (the core's path blocked until a restart). */
+int jim_nand_dma_state(uint16_t *pmap);
+
 #endif

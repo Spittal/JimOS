@@ -189,9 +189,10 @@ static void te_filesystem(void)
     nand_ram_put(&nand, 138, 1, 503, 306, 0, 0, h);
 }
 
-static void test_mount(void)
+static void check_mount(int core_only)
 {
     te_filesystem();
+    nand.core_only = core_only;
     CHECK_EQ_I(mount(), 0);
     CHECK_EQ_I(fs.stats.blocks_checkpoint, 1);
     CHECK_EQ_I(fs.stats.summaries, 1);
@@ -227,6 +228,37 @@ static void test_mount(void)
     CHECK(ok);
     CHECK_EQ_I(nand.violations, 0);
     CHECK_EQ_I(nand.programs + nand.erases, 0); /* a mount writes nothing */
+    CHECK(core_only ? nand.part_reads == 0 : nand.part_reads > 0);
+}
+
+/* E136: the same with whole parts read with their ECC (the unit's page mode) and by plain reads, the ECC computed by
+ * the filesystem (the core's path); a bit flipped on the chip corrected either way, two refused. */
+static void test_mount(void)
+{
+    check_mount(0);
+    check_mount(1);
+    for (int core_only = 0; core_only < 2; core_only++) {
+        te_filesystem();
+        nand.core_only = core_only;
+        nand_ram_page(&nand, 137, 5)[700] ^= 0x10u; /* big's chunk 5, its third part */
+        nand_ram_page(&nand, 137, 63)[300] ^= 0x01u; /* the summary's second part */
+        CHECK_EQ_I(mount(), 0);
+        CHECK_EQ_I(fs.stats.summaries, 1);
+        CHECK_EQ_I(jim_fs_read(&fs, "big", 0, back, sizeof back), 60 * 2048 + 100);
+        uint8_t d[2048];
+        pattern(d, sizeof d, 105u);
+        CHECK(memcmp(back + 4u * 2048u, d, sizeof d) == 0);
+        CHECK(fs.stats.ecc_fixed >= 2u);
+        CHECK_EQ_I(fs.stats.ecc_failed, 0);
+        nand_ram_page(&nand, 137, 7)[10] ^= 0x01u;
+        nand_ram_page(&nand, 137, 7)[20] ^= 0x01u; /* two bits in one part: refused, never wrong data */
+        fs.cache_addr = 0;
+        CHECK_EQ_I(jim_fs_read(&fs, "big", 6u * 2048u, back, 2048), -1);
+        CHECK_EQ_I(jim_fs_read(&fs, "big", 6u * 2048u + 512u, back, 1024), 1024); /* parts 2-5: clean */
+        pattern(d, sizeof d, 107u);
+        CHECK(memcmp(back, d + 512, 1024) == 0);
+        CHECK_EQ_I(nand.violations, 0);
+    }
 }
 
 static void test_write(void)

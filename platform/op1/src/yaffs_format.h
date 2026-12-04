@@ -50,8 +50,13 @@ void jim_yaffs_hamming(const uint8_t *data, uint16_t *ecc0, uint16_t *ecc1);
 /* 256 bytes checked against their stored ECC: 0 clean (or no ECC stored: 0xFFFF, as mkyaffs2 writes), 1 one bit
  * corrected (in place, or in the ECC itself), -1 uncorrectable. */
 int jim_yaffs_correct(uint8_t *data, uint16_t ecc0, uint16_t ecc1);
+/* As jim_yaffs_correct, with the data's ECC already computed (c0, c1: by jim_yaffs_hamming, or by the NFC as it read
+ * the data, E136). */
+int jim_yaffs_correct_ecc(uint8_t *data, uint16_t ecc0, uint16_t ecc1, uint16_t c0, uint16_t c1);
 /* The `part`-th 256 bytes of a page checked against its spare's ECC words: as jim_yaffs_correct. */
 int jim_yaffs_correct_part(uint8_t *data, const uint8_t *spare, uint32_t part);
+/* The same with the data's ECC already computed (ecc[0] ECC0, ecc[1] ECC1). */
+int jim_yaffs_correct_part_ecc(uint8_t *data, const uint8_t *spare, uint32_t part, const uint16_t ecc[2]);
 
 /* The tags' ECC (spare 20-31) over the 16 tag bytes (spare 4-19), fitted to 5,433 tags from a unit (E121). */
 void jim_yaffs_tags_ecc(const uint8_t tags[16], uint8_t out[12]);
