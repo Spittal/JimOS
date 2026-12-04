@@ -36,11 +36,13 @@ TE's code, art or sounds (ADR 0005).
 - **Left and right:** rewind and fast forward.
 - **Shift + left and right:** one bar back or forward when stopped; while looping, they move the loop.
 
-**Tracks: eight** (the owner, 2026-12-01; the original has four). T1–T4 select tracks 1–4 to record or edit, and
-shift + T1–T4 tracks 5–8. Each track is mono. The track count is a single constant.
+**Tracks: eight** (the owner, 2026-12-01; the original has four), shown four at a time (2026-12-04). T1–T4 select
+the four shown; a track's key again shows the other four, its counterpart selected (as the mixer's T1 again), and the
+other four flash big for a moment. Each track is mono. The track count is a single constant.
 
 **Editing.** Takes are the unit: what one recording left.
-- **Lift:** the take under the head goes to memory. It is also delete. **Shift + lift:** all four tracks.
+- **Lift:** the take under the head goes to memory. It is also delete. **Shift + lift:** the four tracks shown, which
+  holding shift lights; drop puts them back on the four shown then (another bank's, if the other four are shown).
 - **Drop:** pastes the last lifted take at the head. It repeats, and the tape moves to the end of what was dropped.
 - **Split:** splits the take at the head. **Shift + split:** joins it with the nearest take, repeatable.
 - With loop points set, lift takes the region between them.
@@ -58,7 +60,10 @@ shift + T1–T4 tracks 5–8. Each track is mono. The track count is a single co
   the mic, FM radio, USB audio, or out-to-in, a bounce).
 - Overdub is always on: recording over a take mixes into it.
 - Monitoring: in tape mode the mic key turns the external input on and off.
-- The guide has no punch-in or auto-record.
+- The guide has no punch-in or auto-record. **Punch-in** (the owner, 2026-12-04): while the tape plays, holding rec
+  records at once, until rec is let go; the tape plays on.
+- **The loop's end** (the owner, 2026-12-04): recording round a loop stops at its end, and the tape goes round and
+  plays it. Shift + green's click ("loop overdub") keeps recording on every pass instead, the OP-1's way.
 - **Count-in** (the owner, 2026-12-03: "Tape should have a count in mode"; the guide has none). A green click turns
   it on and off ("count in" on the tape's second line). With it on, record + play counts a bar: the tape stays
   still, the screen says "count 1".."count 4", and recording starts on the first frame of the bar after. The beats
@@ -69,9 +74,16 @@ shift + T1–T4 tracks 5–8. Each track is mono. The track count is a single co
   doesn't play the bar before.
 
 **Other.**
-- **Erase:** shift + tape, then T1–T4. It can't be undone.
-- **Bars:** with beat match on (the core's tempo), bar markers show above the tracks, 16 steps a bar.
-- **The display:** the eight track lanes along the top of the screen and two smaller reels under them (the owner,
+- **Erase:** shift + stop, then T1–T4 (of the four shown), on the tape's page (2026-12-04; shift + tape is the
+  multitracks list). It can't be undone.
+- **Bars:** the master clock's beats from the tape's start, numbered in their bar above the lanes (zoomed out: the bars,
+  numbered); the head's bar and beat ("3.2") under the time. The tape cues the clock (ABI 6 amendment,
+  `jim_clock_cue`) whenever it starts rolling or jumps, so the metronome and sequencers count the same bars.
+- **Zoom:** shift + orange, 1 s to 32 s of tape across the lanes (8 s at start), said big for a moment. The out
+  level it replaced is gone (the owner, 2026-12-04).
+- **The display (2026-12-04):** four lanes, each take a rudimentary waveform from the pool's peaks (a byte a 256
+  samples, after the pool in bulk); the tape's two ends bright lines with nothing beyond them; where the last take
+  ends, a dashed line. **Before:** the eight track lanes along the top of the screen and two smaller reels under them (the owner,
   2026-12-01); the lanes with their takes (grey; a track holding material shows orange; the take
   under the head blue), the playhead, and the bar markers. The loop's look isn't described: ours is a green line
   over the lanes between its points and a marker down the lanes at each; while looping is off they stay, dimmed, so
@@ -129,13 +141,14 @@ golden hashes for its sound.
   - Lift takes the loop's region only while the loop is on; otherwise the take under the head.
   - The take "under the head" includes one the head has just stopped after (or before, recorded backwards).
   - An orange click: bounce (out to in), the tape's own sound recorded too.
-  - The mic key (the core's): the external input on or off, shown in the bar; shift + mic: mic or line.
-  - Erase: shift + tape, then T1–T4 (with shift, 5–8).
+  - The mic key (the core's): the external input on or off, shown in the bar; shift + mic: the inputs list (mic, line
+    in, the library), the one chosen the input for everything.
+  - Erase: shift + stop, then T1–T4 of the four shown.
   - Rewind and fast forward: eight times, while held.
   - Shift + white: speed in seven steps, -12, -7, -5, 0, +5, +7, +12 semitones (were the ratios 1/2 to 2).
 - **Its tracks out (ABI 6, m5-mix.md):** `process_tracks` gives each of the 8 tracks on its own, as
   its 16-bit sample times the tape's gain (Q12), shifted up by 4, so the mixer's sum at unity is
   `process`'s bit for bit. The tape still records the live sound it's given, but in that mode it no
   longer passes it on.
-- **Not yet:** the tempo service (bars at a fixed 120 BPM), the mixer's parameters in the memos (no mixer yet), FM
+- **Not yet:** the mixer's parameters in the memos (no mixer yet), FM
   radio and USB audio as inputs, keeping a tape over a power-off (the storage milestone), the pool's compaction.

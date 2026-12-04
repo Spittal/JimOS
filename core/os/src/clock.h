@@ -61,6 +61,11 @@ jim_clock_rate jim_clock_rate_for(uint16_t bpm_x100);
 /* Audio path. */
 const jim_clock *jim_clock_publish(jim_clock_counter *c);
 void jim_clock_advance(jim_clock_counter *c, uint32_t frames);
+/* The clock moved to `frames` from its start, at the tempo it has: the tick that frame is in and the Q16 frames into
+ * it, to a 256th of a frame (the tape's cue, jim_clock_cue: its head). Before a publish. Multiplies only; `frames` up
+ * to JIM_CLOCK_LOCATE_MAX (the tape's six minutes are 15,876,000), past it nothing changes. */
+#define JIM_CLOCK_LOCATE_MAX 16000000u
+void jim_clock_locate(jim_clock_counter *c, uint32_t frames);
 
 /* What modules read (config.clock): valid for the counter's life. */
 static inline const jim_clock *jim_clock_public(const jim_clock_counter *c)

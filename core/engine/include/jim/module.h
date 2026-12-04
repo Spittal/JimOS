@@ -78,7 +78,9 @@ typedef enum jim_module_key {
     JIM_MKEY_LIFT, JIM_MKEY_DROP, JIM_MKEY_SPLIT,
     JIM_MKEY_S1, JIM_MKEY_S2, JIM_MKEY_S3, JIM_MKEY_S4, JIM_MKEY_S5, JIM_MKEY_S6, JIM_MKEY_S7, JIM_MKEY_S8,
     JIM_MKEY_MIC, JIM_MKEY_SEQ,
-    JIM_MKEY_MODE, /* the key of the mode showing the module, pressed again (the tape: shift + tape, erase) */
+    JIM_MKEY_MODE, /* the key of the mode showing the module, pressed again (the tempo page: tap) */
+    JIM_MKEY_SHIFT, /* ABI 6 amendment (2026-12-04): shift down and up, for a module that shows what shift will do (the
+                     * tape lights the tracks shift + lift acts on); the host keeps shift's meaning for every key */
     JIM_MKEY_COUNT
 } jim_module_key;
 #define JIM_MKEY_BIT(k) (1u << (k))
@@ -178,6 +180,16 @@ typedef struct jim_album_window {
     volatile uint32_t saved, first, end;
 } jim_album_window;
 
+/* ABI 6 amendment (2026-12-04; the owner: the click lines up with the tape): a multitrack's cue to the clock. The tape
+ * is the song's timeline, beat 1 its start: when its head starts rolling or jumps while rolling (play, a loop going
+ * round, a jump, the count-in's end) it writes where the head will be at the next block's first frame, in frames
+ * from the tape's start, and sets `pending`. Before that block the host moves the clock there (its tempo kept), so
+ * the metronome and the sequencers count the tape's bars. Audio path only: handle_event or process. */
+typedef struct jim_clock_cue {
+    uint32_t frames;
+    uint8_t pending;
+} jim_clock_cue;
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -198,6 +210,7 @@ typedef struct jim_module_config {
     const jim_motion *motion;    /* ABI 6 amendment (M7): the unit's motion, for a JIM_FLAG_MOTION module; else null */
     jim_input_gain *input_gain;  /* ABI 6 amendment (M7): the input's gain, for a JIM_FLAG_INPUT module; else null */
     jim_album_window *album;     /* ABI 6 amendment (M7): a JIM_MODULE_RECORDER's ring over a long recording, or null */
+    jim_clock_cue *cue;          /* ABI 6 amendment (2026-12-04): a JIM_MODULE_TAPE's cue to the clock, or null */
 } jim_module_config;
 
 /* ABI 6: a factory preset in a module's descriptor (the Presets lane's browser). */

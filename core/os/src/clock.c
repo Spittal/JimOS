@@ -126,3 +126,35 @@ void jim_clock_advance(jim_clock_counter *c, uint32_t frames)
         c->phase = phase;
     }
 }
+
+/* Where tick `tick` starts, in Q8 frames: tick x the tick's length, in two parts so nothing passes 2^32 (tick x length
+ * is about frames x 2^16, under 2^40 for JIM_CLOCK_LOCATE_MAX; its top part, x 2^-8, under 2^32). */
+static uint32_t start_q8(uint32_t tick, uint32_t length)
+{
+    return tick * (length >> 8) + ((tick * (length & 0xFFu)) >> 8);
+}
+
+void jim_clock_locate(jim_clock_counter *c, uint32_t frames)
+{
+    const uint32_t length = c->rate.frames_per_tick_q16;
+    if (!length || frames > JIM_CLOCK_LOCATE_MAX) {
+        return;
+    }
+    /* frames x 2^16 / length = frames x recip / 2^38 (recip = 2^54 / length): near, then the exact tick by
+     * comparing starts (one step either way at most) */
+    uint32_t tick = jim_tick_mul_hi(frames << 6, c->rate.recip) >> 12;
+    const uint32_t at = frames << 8;
+    for (int k = 0; k < 4; k++) {
+        const uint32_t start = start_q8(tick, length);
+        if (start > at && tick) {
+            tick--;
+        } else if (start_q8(tick + 1u, length) <= at) {
+            tick++;
+        } else {
+            const uint32_t phase = (at - start) << 8;
+            c->tick = tick;
+            c->phase = phase < length ? phase : length - 1u;
+            return;
+        }
+    }
+}

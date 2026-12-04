@@ -449,6 +449,7 @@ static const key_mark marks[JIM_UI_KEY_COUNT] = {
     [JIM_UI_KEY_HELP] = { "help", '?', { 0 }, 0 },
     [JIM_UI_KEY_LINE] = { "line", 0, { 0x04, 0x04, 0x0E, 0x04, 0x0E, 0x0E, 0x0E }, 0 },    /* a jack plug */
     [JIM_UI_KEY_MODULE] = { "module", 0, { 0x18, 0x1F, 0x11, 0x11, 0x11, 0x1F, 0x00 }, 0 }, /* a folder */
+    [JIM_UI_KEY_COM] = { "com", 0, { 0x0E, 0x11, 0x15, 0x1B, 0x15, 0x11, 0x0E }, 0 },        /* a record */
 };
 
 /* A key's mark, `scale` times its size, its top left at (x, y): 5 x 7 pixels at scale 1. */
@@ -762,50 +763,43 @@ void jim_ui_confirm(const jim_canvas *c, const char *name)
     jim_ui_note("confirm", title, 0, 0, 0, 0);
 }
 
-void jim_ui_big_choice(const jim_canvas *c, const char *label, const jim_ui_key *keys, int keys_count, int chosen,
-                       const char *name, const char *record)
+void jim_ui_big(const jim_canvas *c, const jim_ui_popup *p, const char *record)
 {
     const jim_rect a = area_of(c);
-    enum { SCALE = 3, CELL = 5 * SCALE + 10 }; /* a mark and the room around it */
-    const int shown = keys_count < 0 ? 0 : keys_count > 10 ? 10 : keys_count;
-    const int lw = jim_text_width(1, label), nw = jim_text_width(2, name), row = shown * CELL;
-    int w = row > lw ? row : lw;
+    enum { SCALE = 3, CELL = 5 * SCALE + 10, VALUE_SCALE = 5 }; /* a mark and the room around it */
+    const char *label = p->label ? p->label : "", *name = p->name ? p->name : "";
+    const int shown = p->value || !p->marks || p->count < 0 ? 0 : p->count > 10 ? 10 : p->count;
+    const int lw = jim_text_width(1, label);
+    const int body_w = p->value ? jim_text_width(VALUE_SCALE, p->value) : shown * CELL;
+    const int nw = p->value ? 0 : jim_text_width(2, name);
+    int w = body_w > lw ? body_w : lw;
     w = (w > nw ? w : nw) + 24;
-    const int h = 6 + JIM_GLYPH_H + 8 + 7 * SCALE + 10 + 2 * JIM_GLYPH_H + 8;
+    const int body_h = p->value ? VALUE_SCALE * JIM_GLYPH_H : 7 * SCALE + 10 + 2 * JIM_GLYPH_H;
+    const int h = 6 + JIM_GLYPH_H + (p->value ? 6 : 8) + body_h + 8;
     const int mx = (a.x0 + a.x1) / 2, my = (a.y0 + a.y1 - JIM_UI_BAR_H) / 2;
-    const int x0 = mx - w / 2, y0 = my - h / 2, top = y0 + 6 + JIM_GLYPH_H + 8;
+    const int x0 = mx - w / 2, y0 = my - h / 2, top = y0 + 6 + JIM_GLYPH_H + (p->value ? 6 : 8);
     jim_fill(c, x0, y0, x0 + w, y0 + h, JIM_BLACK);
     jim_frame(c, x0, y0, x0 + w, y0 + h, JIM_UI_LINE);
     jim_text(c, mx - lw / 2, y0 + 6, 1, label, JIM_UI_DIM);
+    if (p->value) {
+        jim_text(c, mx - body_w / 2, top, VALUE_SCALE, p->value, JIM_UI_TEXT);
+        jim_ui_note(record, p->value, x0, y0, w, h);
+        return;
+    }
     char item[JIM_UI_NAME_MAX], n[12];
     for (int i = 0; i < shown; i++) {
-        const int x = mx - row / 2 + i * CELL + 5;
-        const key_mark *m = (unsigned)keys[i] < JIM_UI_KEY_COUNT ? &marks[keys[i]] : &marks[JIM_UI_KEY_NONE];
-        if (i == chosen) {
+        const int x = mx - body_w / 2 + i * CELL + 5;
+        const key_mark *m = (unsigned)p->marks[i] < JIM_UI_KEY_COUNT ? &marks[p->marks[i]] : &marks[JIM_UI_KEY_NONE];
+        if (i == p->chosen) {
             jim_frame(c, x - 4, top - 4, x + 5 * SCALE + 4, top + 7 * SCALE + 4, JIM_UI_TEXT);
         }
-        mark(c, x, top, m, SCALE, i == chosen ? JIM_UI_TEXT : JIM_UI_DIM);
+        mark(c, x, top, m, SCALE, i == p->chosen ? JIM_UI_TEXT : JIM_UI_DIM);
         jim_str_copy(item, JIM_UI_NAME_MAX, record);
         jim_str_append(item, JIM_UI_NAME_MAX, ".");
         jim_decimal(n, i);
         jim_str_append(item, JIM_UI_NAME_MAX, n);
         jim_ui_note(item, m->name, x, top, 5 * SCALE, 7 * SCALE);
     }
-    const int ny = top + 7 * SCALE + 10;
-    jim_text(c, mx - nw / 2, ny, 2, name, JIM_UI_TEXT);
+    jim_text(c, mx - nw / 2, top + 7 * SCALE + 10, 2, name, JIM_UI_TEXT);
     jim_ui_note(record, name, x0, y0, w, h);
-}
-
-void jim_ui_big_value(const jim_canvas *c, const char *label, const char *value, const char *record)
-{
-    const jim_rect a = area_of(c);
-    const int vw = jim_text_width(5, value), lw = jim_text_width(1, label);
-    const int w = (vw > lw ? vw : lw) + 24, h = 5 * JIM_GLYPH_H + JIM_GLYPH_H + 20;
-    const int mx = (a.x0 + a.x1) / 2, my = (a.y0 + a.y1 - JIM_UI_BAR_H) / 2;
-    const int x0 = mx - w / 2, y0 = my - h / 2;
-    jim_fill(c, x0, y0, x0 + w, y0 + h, JIM_BLACK);
-    jim_frame(c, x0, y0, x0 + w, y0 + h, JIM_UI_LINE);
-    jim_text(c, mx - lw / 2, y0 + 6, 1, label, JIM_UI_DIM);
-    jim_text(c, mx - vw / 2, y0 + 12 + JIM_GLYPH_H, 5, value, JIM_UI_TEXT);
-    jim_ui_note(record, value, x0, y0, w, h);
 }

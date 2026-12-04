@@ -560,6 +560,11 @@ static JIM_COLD void draw_sampling(const drumsampler *s, const jim_canvas *c, ji
                                                                : "recording";
     jim_text(c, x0, a.y0 + 6, 2, status, s->rec.state == JIM_SAMPLE_REC_OFF ? JIM_UI_TEXT : JIM_UI_ACCENT);
     jim_ui_note("drumsampler.status", status, x0, a.y0 + 6, jim_text_width(2, status), 2 * JIM_GLYPH_H);
+    if (s->rec.state == JIM_SAMPLE_REC_OFF) { /* the owner (2026-12-04): which input it samples is shift + mic's */
+        static const char change[] = "shift + mic: change input";
+        jim_text(c, x0, a.y0 + 6 + 2 * JIM_GLYPH_H + 3, 1, change, JIM_UI_DIM);
+        jim_ui_note("drumsampler.input_hint", change, x0, a.y0 + 6 + 2 * JIM_GLYPH_H + 3, jim_text_width(1, change), JIM_GLYPH_H);
+    }
     const int my = a.y0 + 34, mh = 10;
     jim_frame(c, x0, my, x1, my + mh, JIM_UI_LINE);
     const int32_t meter = s->meter > s->rec.meter ? s->meter : s->rec.meter;
@@ -608,8 +613,9 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         return;
     }
     if (s->length == 0u) {
-        static const jim_ui_hint hints[] = { { 0, -1, 0, JIM_UI_KEY_MIC, "sample", 0 } };
-        jim_ui_empty(c, "no sample", hints, 1);
+        static const jim_ui_hint hints[] = { { 0, -1, 0, JIM_UI_KEY_MIC, "sample", 0 },
+                                             { 1, -1, 0, JIM_UI_KEY_MIC, "change input", 0 } };
+        jim_ui_empty(c, "no sample", hints, 2);
         return;
     }
     const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
@@ -681,7 +687,7 @@ static const jim_param_info sampling_params[JIM_PARAM_COUNT] = {
     { 0, 0 }, { 0, 0 }, { "threshold", 0 }, { "gain", 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 },
 };
 static const char *const sampling_taps[JIM_TAP_COUNT] = { "back", 0, 0, 0, 0, 0, 0, 0 };
-static const char *const sampling_help[JIM_HELP_LINES] = { "hold a key: record while held", "shift + mic: mic or line",
+static const char *const sampling_help[JIM_HELP_LINES] = { "hold a key: record while held", "shift + mic: the input",
                                                            0, 0 };
 static const jim_controls pages[2] = {
     { kit_params, kit_taps, 0xFFu, kit_help, kit_keys },

@@ -75,8 +75,8 @@ static struct {
     int timeout;         /* index into timeouts_ms */
     int force_simple;    /* synths get the standard screen even if they draw their own */
     int monitor;         /* the mic key: the external input is heard, and so recorded (tape.md T8) */
-    int line_in;         /* shift + mic: the line input rather than the mic */
-    int source;          /* ADR 0009: 0 mic, 1 line, 2... the input modules (shift + mic steps through them) */
+    int line_in;         /* the line input rather than the mic (the inputs list's "line in") */
+    int source;          /* ADR 0009: 0 mic, 1 line, 2... the input modules (the inputs list: shift + mic) */
     int octave;                /* -3..3: left and right (the owner, 2026-12-03) */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
     uint8_t held_slot[24];     /* and the slot it went to (E98) */
@@ -88,11 +88,13 @@ static struct {
     int over;                  /* ADR 0009: a page over the mode's (OVER_*): the voice, a sequencer, tempo, input, album */
     unsigned note_row;         /* the note effects list's highlighted row */
     uint8_t seq_drum;          /* the sequencer visited last is the drum's (the sequencer key from tape or mixer) */
-    unsigned tape_row;         /* the multitracks list's highlighted row */
+    uint8_t list_row;          /* the slot lists' highlighted row (multitracks, inputs, recorders) */
+    uint8_t list_from;         /* the page a slot list opened over (OVER_*): where a blue click goes back to */
+    uint8_t popup;             /* the pop-up (flash) shows until popup_until */
     uint8_t voice[2][JIM_PARAM_COUNT]; /* the synth's and the drum's voice banks (T2), 0..VALUE_MAX */
     const void *voice_sent[2];         /* the source state the bank was last sent to */
     int bend;                          /* shift + left or right held: -1, +1; 0 none */
-    uint8_t popup;                     /* POPUP_*: shown big in the middle until popup_until (the OP-1's octave) */
+    /* The pop-up shown big in the middle until popup_until (the OP-1's octave; jim_ui_big): what `flash` put there. */
     uint32_t popup_until;              /* ms */
     const jim_module *shown_module;    /* the module whose page is on screen (JIM_EVENT_SHOWN), its unit and place */
     jim_unit shown_unit;
@@ -130,6 +132,11 @@ static struct {
 #else
 #define MAIN_LOOP_DATA
 #endif
+/* The pop-up's words (flash): main loop only, so in SDRAM on the unit too. */
+static struct {
+    char label[16], value[16];
+} popup_text MAIN_LOOP_DATA;
+
 static struct {
     int open;             /* the page is open, over settings (an orange click on its row) */
     jim_storage_use use;   /* JimOS's files by kind, walked when the page opens and when the storage is ready */
@@ -142,13 +149,17 @@ static struct {
 } storage MAIN_LOOP_DATA;
 
 enum { PAGE_SOURCE, PAGE_EFFECTS, PAGE_MODS };
-enum { POPUP_NONE, POPUP_OCTAVE, POPUP_SOURCE }; /* the arrows' octave; shift + mic's source (the owner, 2026-12-03) */ /* PAGE_EFFECTS + a stack */
+/* PAGE_EFFECTS + a stack */
 enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
 /* ADR 0009: pages over a mode's: T2's voice bank; the sequencer key's note effect, and shift + it the list of them; the
- * tempo key's clock; the mic key's input module (the library); the COM key's recorder (album). A mode key leaves. */
-enum { OVER_NONE, OVER_VOICE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_TAPE_LIST };
+ * tempo key's clock; the mic key's input module (the library); the COM key's recorder (album). The slot lists (the
+ * owner, 2026-12-04: one list for each kind of module a key holds): shift + tape the multitracks, shift + mic the
+ * inputs, shift + COM the recorders. A mode key leaves. */
+enum { OVER_NONE, OVER_VOICE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_TAPE_LIST,
+       OVER_INPUT_LIST, OVER_RECORDER_LIST };
 static const char *const over_names[] = { "", "voice", "sequencer", "sequencers", "tempo", "input", "album",
-                                          "multitracks" };
+                                          "multitracks", "inputs", "recorders" };
+#define IS_SLOT_LIST(o) ((o) == OVER_TAPE_LIST || (o) == OVER_INPUT_LIST || (o) == OVER_RECORDER_LIST)
 
 static int clamp(int v, int lo, int hi)
 {
@@ -251,7 +262,7 @@ static unsigned mode_place(int mode)
 /* The module on screen: none on the list views, nor on a stack's page when it is empty. */
 static const jim_module *mode_module(int mode)
 {
-    if (mode == os.mode && (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || os.over == OVER_TAPE_LIST ||
+    if (mode == os.mode && (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || IS_SLOT_LIST(os.over) ||
                             (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(mode))))) {
         return 0; /* the core's own pages (the sequencer off: an empty state) */
     }
@@ -696,36 +707,131 @@ static void draw_note_list(const jim_canvas *c)
                    jim_ui_key_hint(JIM_UI_KEY_SEQ, "on, off", "this list"));
 }
 
-/* The multitracks the catalogue holds (shift + the tape key). */
-static unsigned multitracks(const jim_module **list)
+/* The slot lists (the owner, 2026-12-04): a list of the modules one slot can hold, the one in use marked; orange
+ * scrolls, an orange click uses the row's, a blue click goes back. The inputs list starts with the platform's own two
+ * (the mic, the line in) before the input modules (the library): which one is used is the input for everything, heard
+ * with the mic key, sampled by a sampler, recorded by the tape. */
+static const struct {
+    const char *title, *empty, *click;
+    uint8_t kind, unit, key, fixed; /* the modules' kind, the slot's unit, the key's mark, the rows before them */
+    const char *key_text;
+} slot_lists[3] = {
+    { "multitracks", "no multitracks", "use it", JIM_MODULE_TAPE, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0, "the tape" },
+    { "inputs", "no inputs", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, 2, "listen" },
+    { "recorders", "no recorders", "use it", JIM_MODULE_RECORDER, JIM_UNIT_RECORDER, JIM_UI_KEY_COM, 0, "its page" },
+};
+static const char *const fixed_inputs[2] = { "mic", "line in" };
+
+static int slot_list_of(int over)
 {
-    return jim_audio_catalogue_of(JIM_MODULE_TAPE, list, 16u);
+    return over == OVER_TAPE_LIST ? 0 : over == OVER_INPUT_LIST ? 1 : 2;
 }
 
-/* The multitracks list's last row: "erase a track", when the tape in use takes its mode key (shift + tape was its erase,
- * the guide 8.13; the list has that key now, so the erase moved here). */
-static int tape_erase_row(void)
+/* The catalogue's modules a slot list offers; how many. */
+static unsigned slot_modules(int l, const jim_module **list)
 {
-    const jim_module *m = jim_os_slot_module(JIM_UNIT_TAPE, 0);
-    return m && (m->keys & JIM_MKEY_BIT(JIM_MKEY_MODE));
+    return jim_audio_catalogue_of(slot_lists[l].kind, list, 16u);
 }
 
-/* Shift + the tape key, from any mode (the owner, 2026-12-03; shift + T1 is the tape's track 5): the multitracks, then
- * "erase a track"; orange scrolls, an orange click puts the multitrack in its slot (or arms the tape's erase: a T key
- * then says which track), a blue click goes back. */
-static void draw_tape_list(const jim_canvas *c)
+/* The row in use: the input's source (the inputs), or the slot's module. */
+static unsigned slot_in_use(int l)
 {
-    const jim_module *list[16];
-    const unsigned n = multitracks(list);
-    const jim_module *current = jim_os_slot_module(JIM_UNIT_TAPE, 0);
-    jim_ui_row rows[17];
-    for (unsigned i = 0; i < n; i++) {
-        rows[i] = (jim_ui_row){ list[i]->name, list[i] == current ? "in use" : "", { 0, 0, 0 } };
+    if (l == 1) {
+        return (unsigned)os.source;
     }
-    rows[n] = (jim_ui_row){ "erase a track", "", { 0, 0, 0 } };
-    draw_over_list(c, "multitracks", rows, (int)n + tape_erase_row(), os.tape_row, "no multitracks",
-                   os.tape_row < n ? "use it" : "then 1-4: erase",
-                   jim_ui_key_hint(JIM_UI_KEY_TAPE, "the tape", "this list"));
+    const jim_module *list[16];
+    const unsigned n = slot_modules(l, list);
+    for (unsigned i = 0; i < n; i++) {
+        if (list[i] == jim_os_slot_module((jim_unit)slot_lists[l].unit, 0)) {
+            return i;
+        }
+    }
+    return 0;
+}
+
+/* The input's name as the bottom bar says it: "mic in", "line in", or the input module's ("library"). */
+static const char *source_name(void)
+{
+    const jim_module *m = jim_os_slot_module(JIM_UNIT_INPUT, 0);
+    return m ? m->name : os.line_in ? "line in" : "mic in";
+}
+
+/* The input for everything (the inputs list's row): 0 the mic, 1 the line in, 2... an input module in its slot. 0, or
+ * -1 if the module was refused (no memory): the mic, then. */
+static int use_source(int source)
+{
+    const jim_module *inputs[8];
+    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 8u);
+    os.source = source >= 0 && source < 2 + (int)n ? source : 0;
+    if (os.source >= 2 && jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[os.source - 2] &&
+        jim_os_put(JIM_UNIT_INPUT, 0, inputs[os.source - 2]) != 0) {
+        os.source = 0;
+    }
+    if (os.source < 2) {
+        if (jim_os_slot_module(JIM_UNIT_INPUT, 0)) {
+            jim_os_put(JIM_UNIT_INPUT, 0, 0);
+        }
+        os.line_in = os.source == 1;
+        jim_hal_sound_in_select(os.line_in ? JIM_SOUND_IN_LINE : JIM_SOUND_IN_MIC);
+    }
+    jim_hal_log(JIM_LOG_INFO, "os", os.source >= 2 ? "input: a module" : os.line_in ? "input: line" : "input: mic");
+    return os.source == source ? 0 : -1;
+}
+
+/* Opens a slot list over the page shown, on the row in use; again from the list: closes it. */
+static void open_slot_list(int over)
+{
+    if (os.over == over) {
+        os.over = os.list_from;
+        return;
+    }
+    jim_browser_close();
+    os.list_from = (uint8_t)(IS_SLOT_LIST(os.over) ? OVER_NONE : os.over);
+    os.over = over;
+    os.list_row = (uint8_t)slot_in_use(slot_list_of(over));
+}
+
+/* An orange click on a slot list's row: that one used; the list closes onto its page (the recorder's, an input
+ * module's while the input is heard), or back where it opened. */
+static void slot_list_choose(void)
+{
+    const int l = slot_list_of(os.over);
+    const jim_module *list[16];
+    const unsigned n = slot_modules(l, list), fixed = slot_lists[l].fixed;
+    if (os.list_row >= fixed + n) {
+        return;
+    }
+    if (l == 1) {
+        use_source((int)os.list_row);
+        const int module = jim_os_slot_module(JIM_UNIT_INPUT, 0) != 0;
+        os.over = os.monitor && module ? OVER_INPUT : os.list_from == OVER_INPUT && !module ? OVER_NONE : os.list_from;
+        return;
+    }
+    const jim_module *m = list[os.list_row];
+    const jim_unit unit = (jim_unit)slot_lists[l].unit;
+    if (m != jim_os_slot_module(unit, 0) && jim_os_put(unit, 0, m) != 0) {
+        jim_str_copy(os.notice, sizeof os.notice, "can't use ");
+        jim_str_append(os.notice, sizeof os.notice, m->name);
+        os.notice_until = os.now_ms + 4000u;
+        return;
+    }
+    os.over = l == 2 ? OVER_ALBUM : OVER_NONE;
+}
+
+/* A slot list: the rows, the one in use marked "in use". */
+static void draw_slot_list(const jim_canvas *c)
+{
+    const int l = slot_list_of(os.over);
+    const jim_module *list[16];
+    const unsigned n = slot_modules(l, list), fixed = slot_lists[l].fixed, in_use = slot_in_use(l);
+    jim_ui_row rows[18];
+    for (unsigned i = 0; i < fixed + n && i < 18u; i++) {
+        rows[i] = (jim_ui_row){ i < fixed ? fixed_inputs[i] : list[i - fixed]->name, i == in_use ? "in use" : "",
+                                { 0, 0, 0 } };
+    }
+    draw_over_list(c, slot_lists[l].title, rows, (int)(fixed + n), os.list_row, slot_lists[l].empty,
+                   slot_lists[l].click, jim_ui_key_hint((jim_ui_key)slot_lists[l].key, slot_lists[l].key_text,
+                                                        "this list"));
 }
 
 /* A stack's row on its list: the name, a value ("off": white's click; "bypassed": the guard's; a modulator's
@@ -831,27 +937,22 @@ static void draw_stack_list(const jim_canvas *c, int s, jim_unit unit)
     jim_ui_hints(c, title, hints, n, os.help_scroll);
 }
 
-/* Shown big in the middle for a moment, over any page (the OP-1's octave): the octave, or the input's sources as
- * icons with the one chosen framed (the owner, 2026-12-03: "with icons like octave"). */
+/* The pop-up (jim_ui_big): `label` small, `value` big, in the middle for a moment over any page (the OP-1's octave). */
+static void flash(const char *label, const char *value)
+{
+    jim_str_copy(popup_text.label, sizeof popup_text.label, label);
+    jim_str_copy(popup_text.value, sizeof popup_text.value, value);
+    os.popup = 1;
+    os.popup_until = os.now_ms + JIM_UI_POPUP_MS;
+}
+
 static void draw_popup(const jim_canvas *c)
 {
     if (!os.popup || (int32_t)(os.now_ms - os.popup_until) >= 0) {
         return;
     }
-    if (os.popup == POPUP_OCTAVE) {
-        char n[4];
-        jim_decimal(n, os.octave);
-        jim_ui_big_value(c, "octave", n, "octave");
-        return;
-    }
-    const jim_module *inputs[8];
-    const int n = (int)jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 8u);
-    jim_ui_key marks[10] = { JIM_UI_KEY_MIC, JIM_UI_KEY_LINE };
-    for (int i = 0; i < n; i++) {
-        marks[2 + i] = JIM_UI_KEY_MODULE;
-    }
-    const char *name = os.source == 0 ? "mic" : os.source == 1 ? "line" : os.source - 2 < n ? inputs[os.source - 2]->name : "";
-    jim_ui_big_choice(c, "input", marks, 2 + n, os.source, name, "input");
+    const jim_ui_popup p = { popup_text.label, popup_text.value, 0, 0, 0, 0 };
+    jim_ui_big(c, &p, popup_text.label);
 }
 
 static void draw_scene(const jim_canvas *c);
@@ -956,8 +1057,8 @@ static void draw_scene(const jim_canvas *c)
         draw_note_list(c);
         return;
     }
-    if (os.over == OVER_TAPE_LIST) {
-        draw_tape_list(c);
+    if (IS_SLOT_LIST(os.over)) {
+        draw_slot_list(c);
         return;
     }
     if (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(os.mode))) { /* the owner: the feature off */
@@ -1024,9 +1125,8 @@ static void draw_scene(const jim_canvas *c)
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
     jim_ui_bar(c, os.over ? over_names[os.over] : mode_names[os.mode], place, os.battery, os.charging, listing,
                (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice
-               : os.monitor && jim_os_slot_module(JIM_UNIT_INPUT, 0) ? jim_os_slot_module(JIM_UNIT_INPUT, 0)->name
-               : os.monitor                                ? (os.line_in ? "line in" : "mic in")
-                                                           : 0);
+               : os.monitor || (module && (module->flags & JIM_FLAG_INPUT)) ? source_name() /* heard, or sampled */
+                                                                              : 0);
     if (listing) {
         draw_stack_list(c, stack, unit);
         return;
@@ -1676,7 +1776,7 @@ static int pages_key(jim_key key, int down)
         }
         return 1;
     case JIM_KEY_USB:
-        if (down && !os.shift) {
+        if (down) {
             jim_browser_close();
             os.over = os.over == OVER_ALBUM ? OVER_NONE : jim_os_slot_module(JIM_UNIT_RECORDER, 0) ? OVER_ALBUM : os.over;
         }
@@ -1794,12 +1894,12 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         if (stack_turn(event)) { /* E100: the stacks' lists' turns */
             return;
         }
-        if (os.over == OVER_TAPE_LIST) {
+        if (IS_SLOT_LIST(os.over)) {
+            const int l = slot_list_of(os.over);
             const jim_module *list[16];
-            const unsigned n = multitracks(list);
+            const unsigned rows = slot_lists[l].fixed + slot_modules(l, list);
             if (event->id == JIM_ENCODER_4) {
-                const int rows = (int)n + tape_erase_row();
-                os.tape_row = (unsigned)jim_ui_scroll((int)os.tape_row, event->delta, rows);
+                os.list_row = (uint8_t)jim_ui_scroll((int)os.list_row, event->delta, (int)rows);
             }
             os.dirty = 1;
             return;
@@ -1883,43 +1983,22 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             return;
         }
     }
-    if (key == JIM_KEY_TAPE && os.shift && down && !os.settings && !os.finder && !os.help) {
-        /* Shift + the tape key, from any mode: the multitracks (the owner, 2026-12-03: shift + T1 is the tape's track
-         * 5). It takes the tape's erase (the OP-1 guide 8.13: shift + tape): the list's "erase a track" arms it. */
-        const jim_module *list[16];
-        const unsigned n = multitracks(list);
-        if (os.mode != MODE_MULTITRACK) {
+    if (os.shift && down && !os.settings && !os.finder && !os.help &&
+        (key == JIM_KEY_TAPE || key == JIM_KEY_MIC || key == JIM_KEY_USB)) {
+        /* The slot lists (the owner, 2026-12-03 and 2026-12-04), from any mode: shift + tape the multitracks (in tape
+         * mode), shift + mic the inputs, shift + COM the recorders, over the page shown. Again: closed. */
+        if (key == JIM_KEY_TAPE && os.mode != MODE_MULTITRACK) {
             switch_mode(MODE_MULTITRACK);
         }
-        jim_browser_close();
-        os.tape_row = 0;
-        for (unsigned i = 0; i < n; i++) {
-            os.tape_row = list[i] == jim_os_slot_module(JIM_UNIT_TAPE, 0) ? i : os.tape_row;
-        }
-        os.over = OVER_TAPE_LIST;
+        open_slot_list(key == JIM_KEY_TAPE ? OVER_TAPE_LIST : key == JIM_KEY_MIC ? OVER_INPUT_LIST : OVER_RECORDER_LIST);
         os.dirty = 1;
         return;
     }
-    if (os.over == OVER_TAPE_LIST && key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4 && !os.help) {
+    if (IS_SLOT_LIST(os.over) && key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4 && !os.help) {
         if (down && key == JIM_KEY_ENC4) {
-            const jim_module *list[16];
-            const unsigned n = multitracks(list);
-            if (os.tape_row < n && (list[os.tape_row] == jim_os_slot_module(JIM_UNIT_TAPE, 0) ||
-                                    jim_os_put(JIM_UNIT_TAPE, 0, list[os.tape_row]) == 0)) {
-                os.over = OVER_NONE;
-            } else if (os.tape_row < n) {
-                jim_str_copy(os.notice, sizeof os.notice, "can't use ");
-                jim_str_append(os.notice, sizeof os.notice, list[os.tape_row]->name);
-                os.notice_until = os.now_ms + 4000u;
-            } else if (tape_erase_row()) { /* the tape's erase, as its shift + mode key armed it: back to its page */
-                const jim_event press = { 0, JIM_EVENT_KEY, 1, 1, (uint8_t)JIM_MKEY_MODE, 0 };
-                const jim_event release = { 0, JIM_EVENT_KEY, 1, 0, (uint8_t)JIM_MKEY_MODE, 0 };
-                to_module(JIM_UNIT_TAPE, 0, &press);
-                to_module(JIM_UNIT_TAPE, 0, &release);
-                os.over = OVER_NONE;
-            }
+            slot_list_choose();
         } else if (down && key == JIM_KEY_ENC1) {
-            os.over = OVER_NONE;
+            os.over = os.list_from;
         }
         os.dirty = 1;
         return;
@@ -1933,10 +2012,10 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     } else if (os.over == OVER_TEMPO && key == JIM_KEY_TEMPO) {
         mkey = JIM_MKEY_MODE;
     }
-    if ((key == JIM_KEY_MIC && (os.shift || os.over == OVER_INPUT)) || (key == JIM_KEY_SEQ && os.over == OVER_NOTE)) {
+    if ((key == JIM_KEY_MIC && os.over == OVER_INPUT) || (key == JIM_KEY_SEQ && os.over == OVER_NOTE)) {
         mkey = JIM_MKEY_COUNT;
     }
-    if (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST) {
+    if (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || IS_SLOT_LIST(os.over)) {
         keyed = 0;
     }
     if (keyed && mkey < JIM_MKEY_COUNT && (keyed->keys & JIM_MKEY_BIT(mkey))) {
@@ -1968,10 +2047,15 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         jim_audio_send_to(keyboard_channel(), 0, &ev);
     } else if (down && (key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT)) {
         os.octave = clamp(os.octave + (key == JIM_KEY_RIGHT ? 1 : -1), -OCTAVES, OCTAVES);
-        os.popup = POPUP_OCTAVE;
-        os.popup_until = os.now_ms + 1000u; /* shown big for a second (the OP-1's) */
+        char n[4];
+        jim_decimal(n, os.octave);
+        flash("octave", n); /* shown big for a second (the OP-1's) */
     } else if (key == JIM_KEY_SHIFT) {
         os.shift = down;
+        if (keyed && (keyed->keys & JIM_MKEY_BIT(JIM_MKEY_SHIFT))) { /* a module showing what shift does (the tape) */
+            const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)down, (uint8_t)down, (uint8_t)JIM_MKEY_SHIFT, 0 };
+            to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
+        }
     } else if (key == JIM_KEY_HELP && down && os.shift && !os.settings && !os.finder) {
         os.settings = 1; /* shift + help: the settings page (the owner, 2026-12-01) */
         storage.open = 0;
@@ -1983,37 +2067,16 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.help = down;
         os.help_scroll = 0; /* E104: help opens at its top */
     } else if (key == JIM_KEY_MIC && down) {
-        if (os.shift) { /* shift + mic: the next source: mic, line, then each input module (the library: ADR 0009) */
-            const jim_module *inputs[8];
-            const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 8u);
-            os.source = (os.source + 1) % (2 + (int)n);
-            if (os.source < 2) {
-                if (jim_os_slot_module(JIM_UNIT_INPUT, 0)) {
-                    jim_os_put(JIM_UNIT_INPUT, 0, 0);
-                }
-                os.line_in = os.source == 1;
-                jim_hal_sound_in_select(os.line_in ? JIM_SOUND_IN_LINE : JIM_SOUND_IN_MIC);
-            } else if (jim_os_put(JIM_UNIT_INPUT, 0, inputs[os.source - 2]) != 0) {
-                os.source = 0; /* refused (no memory): back to the mic */
-                os.line_in = 0;
-                jim_hal_sound_in_select(JIM_SOUND_IN_MIC);
-            }
-            os.popup = POPUP_SOURCE; /* the sources as icons, the chosen one framed, for a second (the owner) */
-            os.popup_until = os.now_ms + 1000u;
-            const int module = jim_os_slot_module(JIM_UNIT_INPUT, 0) != 0;
-            os.over = os.monitor && module && !os.over ? OVER_INPUT
-                      : os.over == OVER_INPUT && !module ? OVER_NONE : os.over;
-        } else { /* mic: the external input on or off (tape.md T8: in tape mode it is what gets recorded) */
-            os.monitor = !os.monitor;
-            jim_audio_monitor(os.monitor);
-            if (os.monitor && jim_os_slot_module(JIM_UNIT_INPUT, 0)) { /* ADR 0009: its module's page (the library) */
-                jim_browser_close();
-                os.over = OVER_INPUT;
-            } else if (!os.monitor && os.over == OVER_INPUT) {
-                os.over = OVER_NONE;
-            }
-            jim_hal_log(JIM_LOG_INFO, "os", os.monitor ? "input on" : "input off");
+        /* mic: the input on or off (tape.md T8: in tape mode it is what gets recorded); which input: shift + mic */
+        os.monitor = !os.monitor;
+        jim_audio_monitor(os.monitor);
+        if (os.monitor && jim_os_slot_module(JIM_UNIT_INPUT, 0)) { /* ADR 0009: its module's page (the library) */
+            jim_browser_close();
+            os.over = OVER_INPUT;
+        } else if (!os.monitor && os.over == OVER_INPUT) {
+            os.over = OVER_NONE;
         }
+        jim_hal_log(JIM_LOG_INFO, "os", os.monitor ? "input on" : "input off");
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         jim_browser_close(); /* Presets hook: Platform to take or redo. A mode key leaves the browser */
         os.over = OVER_NONE; /* and any page over the mode */
@@ -2181,7 +2244,7 @@ void jim_os_tick(uint32_t now_ms)
         os.dirty |= !os.asleep;
     }
     if (os.popup && (int32_t)(now_ms - os.popup_until) >= 0) {
-        os.popup = POPUP_NONE; /* the octave's (or the source's) moment is over: redraw without it */
+        os.popup = 0; /* the pop-up's moment is over: redraw without it */
         os.dirty |= !os.asleep;
     }
     if (os.notice_until && (int32_t)(now_ms - os.notice_until) >= 0) {

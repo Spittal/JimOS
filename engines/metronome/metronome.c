@@ -290,10 +290,18 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
     jim_text(c, x0 + w / 2 + 10, y, 1, text, jim_ui_encoder_colour(JIM_ENCODER_4));
     jim_ui_note("metronome.click", text, x0 + w / 2 + 10, y, w / 2 - 10, JIM_GLYPH_H);
+    /* the click's volume (white): a bar, labelled, its percent at its end (the owner, 2026-12-04: "a little volume bar
+     * for its strength of clicking"; a bare "49%" read as swing) */
+    const int vx = x0 + w / 2 + 10, vy = y + JIM_GLYPH_H + 6, vw = w / 2 - 10;
+    const jim_rgb565 white = jim_ui_encoder_colour(JIM_ENCODER_3);
+    jim_text(c, vx, vy, 1, "volume", JIM_UI_DIM);
     jim_decimal(text, s->level * 100 / Q15_MAX);
     jim_str_append(text, sizeof text, "%");
-    jim_text(c, x0 + w / 2 + 10, y + JIM_GLYPH_H + 4, 1, text, jim_ui_encoder_colour(JIM_ENCODER_3));
-    jim_ui_note("metronome.level", text, x0 + w / 2 + 10, y + JIM_GLYPH_H + 4, w / 2 - 10, JIM_GLYPH_H);
+    const int pw = jim_text_width(1, text), bx = vx, by = vy + JIM_GLYPH_H + 3, bw = vw - pw - 6;
+    jim_frame(c, bx, by, bx + bw, by + 6, JIM_UI_LINE);
+    jim_fill(c, bx + 1, by + 1, bx + 1 + (bw - 2) * s->level / Q15_MAX, by + 5, white);
+    jim_text(c, bx + bw + 6, by, 1, text, white);
+    jim_ui_note("metronome.level", text, bx, by, vw, 6);
 }
 
 static const jim_key_help key_help[] = {
@@ -315,7 +323,7 @@ const jim_module jim_engine_metronome = {
     .params = {
         { "tempo", 0 },
         { "meter", 13106 }, /* 4/4: the 3rd of 6 */
-        { "level", 16384 },
+        { "click volume", 16384 },
         { "click", 22754 }, /* C6: the 26th of 37 */
         { "fine", 0 },
     },
