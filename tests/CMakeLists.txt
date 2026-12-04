@@ -161,10 +161,10 @@ if(JIM_TARGET STREQUAL "host")
     set_tests_properties(ui_live PROPERTIES LABELS ui TIMEOUT 120)
 endif()
 
-# The stock storage area's YAFFS2 reader (M7): host only (a 1 MB NAND in memory).
+# JimOS's filesystem on the NAND (ADR 0011): host only (a 9.7 MB NAND in memory, support/nand_ram.c).
 if(JIM_TARGET STREQUAL "host")
-    add_executable(test_yaffs test_yaffs.c ../platform/op1/src/yaffs_read.c ../platform/op1/src/yaffs_write.c
-                   support/test.c support/test_io_host.c)
+    add_executable(test_yaffs test_yaffs.c ../platform/op1/src/yaffs_fs.c ../platform/op1/src/yaffs_format.c
+                   support/nand_ram.c support/test.c support/test_io_host.c)
     target_compile_definitions(test_yaffs PRIVATE JIM_TEST_HOST)
     target_include_directories(test_yaffs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
     target_link_libraries(test_yaffs PRIVATE jim_engine_api)
