@@ -323,8 +323,15 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
             h[n++] = enc_hint((jim_encoder)e, 1, tap, shift_tap);
         }
     }
+    int tape_key = 0;
     for (const jim_key_help *k = m->key_help; k && (k->text || k->shifted) && n < max; k++) {
-        h[n++] = key_hint(ui_key(k->key), k->text, k->shifted);
+        /* shift + the tape key is the shell's (the multitracks), whatever the tape module says of it */
+        const int shell_shift = os.mode == MODE_MULTITRACK && !os.over && k->key == JIM_MKEY_MODE;
+        tape_key |= shell_shift;
+        h[n++] = key_hint(ui_key(k->key), k->text, shell_shift ? "multitracks" : k->shifted);
+    }
+    if (os.mode == MODE_MULTITRACK && !os.over && !tape_key && n < max) {
+        h[n++] = key_hint(JIM_UI_KEY_TAPE, 0, "multitracks");
     }
     for (unsigned i = 0; m->help && i < JIM_HELP_LINES && n < max; i++) {
         if (m->help[i]) {
@@ -628,33 +635,45 @@ static void draw_note_list(const jim_canvas *c)
     }
 }
 
-/* The multitracks the catalogue holds (shift + T1 on the tape's page). */
+/* The multitracks the catalogue holds (shift + the tape key). */
 static unsigned multitracks(const jim_module **list)
 {
     return jim_audio_catalogue_of(JIM_MODULE_TAPE, list, 16u);
 }
 
-/* Shift + T1 on the tape's page (the owner, as shift + T1 chooses the engine in synth and drum): the multitracks;
- * orange scrolls, an orange click puts it in the multitrack slot, a blue click goes back. */
+/* The multitracks list's last row: "erase a track", when the tape in use takes its mode key (shift + tape was its erase,
+ * the guide 8.13; the list has that key now, so the erase moved here). */
+static int tape_erase_row(void)
+{
+    const jim_module *m = jim_os_slot_module(JIM_UNIT_TAPE, 0);
+    return m && (m->keys & JIM_MKEY_BIT(JIM_MKEY_MODE));
+}
+
+/* Shift + the tape key, from any mode (the owner, 2026-12-03; shift + T1 is the tape's track 5): the multitracks, then
+ * "erase a track"; orange scrolls, an orange click puts the multitrack in its slot (or arms the tape's erase: a T key
+ * then says which track), a blue click goes back. */
 static void draw_tape_list(const jim_canvas *c)
 {
     const jim_module *list[16];
     const unsigned n = multitracks(list);
     const jim_module *current = jim_os_slot_module(JIM_UNIT_TAPE, 0);
-    jim_ui_row rows[16];
+    jim_ui_row rows[17];
     for (unsigned i = 0; i < n; i++) {
         rows[i] = (jim_ui_row){ list[i]->name, list[i] == current ? "in use" : "", { 0, 0, 0 } };
     }
-    if (n) {
-        jim_ui_list(c, rows, (int)n, (int)os.tape_row);
+    const int count = (int)n + tape_erase_row();
+    rows[n] = (jim_ui_row){ "erase a track", "", { 0, 0, 0 } };
+    if (count) {
+        jim_ui_list(c, rows, count, (int)os.tape_row);
     } else {
         jim_ui_empty(c, "no multitracks", 0, 0);
     }
     jim_ui_bar(c, mode_names[os.mode], "multitracks", os.battery, os.charging, 1, 0);
     if (os.help) {
         const jim_ui_hint hints[] = { enc_hint(JIM_ENCODER_1, 1, "back", 0), enc_hint(JIM_ENCODER_4, 0, "scroll list", 0),
-                                      enc_hint(JIM_ENCODER_4, 1, "use it", 0) };
-        over_help(c, "multitracks", hints, 3);
+                                      enc_hint(JIM_ENCODER_4, 1, os.tape_row < n ? "use it" : "then 1-4: erase", 0),
+                                      key_hint(JIM_UI_KEY_TAPE, "the tape", "this list") };
+        over_help(c, "multitracks", hints, 4);
     }
 }
 
@@ -1519,6 +1538,23 @@ static int effects_turn(const jim_input *event)
     return 1;
 }
 
+/* E104 (the owner): a mode key opens the mode's main page, and the mode left forgets where it was (its page, the
+ * effect T3 showed, the list's row), as the stock firmware does: a fresh start each time. */
+static void switch_mode(int mode)
+{
+    os.over = OVER_NONE;
+    const jim_unit left = mode_unit(os.mode);
+    os.page[os.mode] = PAGE_SOURCE;
+    os.selected[left] = 1;
+    os.row[left] = 1;
+    os.mode = mode;
+    os.page[os.mode] = PAGE_SOURCE;
+    os.view = VIEW_PAGE;
+    if (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) {
+        os.drums = os.mode == MODE_DRUM; /* E98: the keyboard's instrument, kept through tape and mixer */
+    }
+}
+
 void jim_os_input(const jim_input *event, uint32_t now_ms)
 {
     if (os.standby) {
@@ -1574,7 +1610,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             const jim_module *list[16];
             const unsigned n = multitracks(list);
             if (event->id == JIM_ENCODER_4) {
-                os.tape_row = (unsigned)clamp((int)os.tape_row + event->delta, 0, n ? (int)n - 1 : 0);
+                const int rows = (int)n + tape_erase_row();
+                os.tape_row = (unsigned)clamp((int)os.tape_row + event->delta, 0, rows ? rows - 1 : 0);
             }
             os.dirty = 1;
             return;
@@ -1655,38 +1692,46 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             return;
         }
     }
-    if (os.mode == MODE_MULTITRACK && !os.settings && !os.finder && !os.help &&
-        ((key == JIM_KEY_T1 && os.shift) || os.over == OVER_TAPE_LIST)) {
-        /* shift + T1 on the tape's page: the multitracks (the shell's, though the tape takes the T keys) */
-        if (down && key == JIM_KEY_T1 && os.shift) {
+    if (key == JIM_KEY_TAPE && os.shift && down && !os.settings && !os.finder && !os.help) {
+        /* Shift + the tape key, from any mode: the multitracks (the owner, 2026-12-03: shift + T1 is the tape's track
+         * 5). It takes the stock's erase (the guide 8.13: shift + tape): the list's "erase a track" arms it. */
+        const jim_module *list[16];
+        const unsigned n = multitracks(list);
+        if (os.mode != MODE_MULTITRACK) {
+            switch_mode(MODE_MULTITRACK);
+        }
+        jim_browser_close();
+        os.tape_row = 0;
+        for (unsigned i = 0; i < n; i++) {
+            os.tape_row = list[i] == jim_os_slot_module(JIM_UNIT_TAPE, 0) ? i : os.tape_row;
+        }
+        os.over = OVER_TAPE_LIST;
+        os.dirty = 1;
+        return;
+    }
+    if (os.over == OVER_TAPE_LIST && key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4 && !os.help) {
+        if (down && key == JIM_KEY_ENC4) {
             const jim_module *list[16];
             const unsigned n = multitracks(list);
-            os.tape_row = 0;
-            for (unsigned i = 0; i < n; i++) {
-                os.tape_row = list[i] == jim_os_slot_module(JIM_UNIT_TAPE, 0) ? i : os.tape_row;
-            }
-            os.over = OVER_TAPE_LIST;
-            os.dirty = 1;
-            return;
-        }
-        if (os.over == OVER_TAPE_LIST && key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4) {
-            if (down && key == JIM_KEY_ENC4) {
-                const jim_module *list[16];
-                const unsigned n = multitracks(list);
-                if (os.tape_row < n && (list[os.tape_row] == jim_os_slot_module(JIM_UNIT_TAPE, 0) ||
-                                        jim_os_put(JIM_UNIT_TAPE, 0, list[os.tape_row]) == 0)) {
-                    os.over = OVER_NONE;
-                } else if (os.tape_row < n) {
-                    jim_str_copy(os.notice, sizeof os.notice, "can't use ");
-                    jim_str_append(os.notice, sizeof os.notice, list[os.tape_row]->name);
-                    os.notice_until = os.now_ms + 4000u;
-                }
-            } else if (down && key == JIM_KEY_ENC1) {
+            if (os.tape_row < n && (list[os.tape_row] == jim_os_slot_module(JIM_UNIT_TAPE, 0) ||
+                                    jim_os_put(JIM_UNIT_TAPE, 0, list[os.tape_row]) == 0)) {
+                os.over = OVER_NONE;
+            } else if (os.tape_row < n) {
+                jim_str_copy(os.notice, sizeof os.notice, "can't use ");
+                jim_str_append(os.notice, sizeof os.notice, list[os.tape_row]->name);
+                os.notice_until = os.now_ms + 4000u;
+            } else if (tape_erase_row()) { /* the tape's erase, as its shift + mode key armed it: back to its page */
+                const jim_event press = { 0, JIM_EVENT_KEY, 1, 1, (uint8_t)JIM_MKEY_MODE, 0 };
+                const jim_event release = { 0, JIM_EVENT_KEY, 1, 0, (uint8_t)JIM_MKEY_MODE, 0 };
+                to_module(JIM_UNIT_TAPE, 0, &press);
+                to_module(JIM_UNIT_TAPE, 0, &release);
                 os.over = OVER_NONE;
             }
-            os.dirty = 1;
-            return;
+        } else if (down && key == JIM_KEY_ENC1) {
+            os.over = OVER_NONE;
         }
+        os.dirty = 1;
+        return;
     }
     const jim_module *keyed = os.settings || os.finder || os.help || jim_browser_is_open() ? 0 : mode_module(os.mode);
     /* the mode's own key, pressed again, is the module's MODE key (shift + tape: erase); on the tempo page, the tempo
@@ -1781,18 +1826,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             os.settings = 0;
             jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
         }
-        /* E104 (the owner): a mode key opens the mode's main page, and the mode left forgets where it was (its page,
-         * the effect T3 showed, the list's row), as the stock firmware does: a fresh start each time. */
-        const jim_unit left = mode_unit(os.mode);
-        os.page[os.mode] = PAGE_SOURCE;
-        os.selected[left] = 1;
-        os.row[left] = 1;
-        os.mode = key - JIM_KEY_SYNTH;
-        os.page[os.mode] = PAGE_SOURCE;
-        os.view = VIEW_PAGE;
-        if (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) {
-            os.drums = os.mode == MODE_DRUM; /* E98: the keyboard's instrument, kept through tape and mixer */
-        }
+        switch_mode(key - JIM_KEY_SYNTH);
         jim_str_copy(line, sizeof line, "mode ");
         jim_str_append(line, sizeof line, mode_names[os.mode]);
         jim_hal_log(JIM_LOG_INFO, "os", line);
