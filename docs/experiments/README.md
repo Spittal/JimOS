@@ -6515,3 +6515,8 @@ The owner: option B, "that's what the user would expect". Built:
 
 The burst test: 20 burst-on lines, all `amgctl 01F2 ppi 00080800`. `build/release/SOUND18.OP1` (sha256
 5919fb7b...1c3a72), gate passed.
+
+**SOUND18 flashed** (2026-12-03): S5's copy (hash identical), TE-BOOT installed it, and it booted from the NAND.
+- After the install, the full mount once (5.4 s), the store's 2 files loaded, and a save to record the new state.
+- MIDI configured by the host at 0.23 s.
+- The album's 38 s recording, made from RAM before, read back at 18.4 s, in the background.
