@@ -92,7 +92,7 @@ static struct {
     uint8_t voice[2][JIM_PARAM_COUNT]; /* the synth's and the drum's voice banks (T2), 0..VALUE_MAX */
     const void *voice_sent[2];         /* the source state the bank was last sent to */
     int bend;                          /* shift + left or right held: -1, +1; 0 none */
-    uint8_t popup;                     /* POPUP_*: shown big in the middle until popup_until (the stock's octave) */
+    uint8_t popup;                     /* POPUP_*: shown big in the middle until popup_until (the OP-1's octave) */
     uint32_t popup_until;              /* ms */
     const jim_module *shown_module;    /* the module whose page is on screen (JIM_EVENT_SHOWN), its unit and place */
     jim_unit shown_unit;
@@ -831,7 +831,7 @@ static void draw_stack_list(const jim_canvas *c, int s, jim_unit unit)
     jim_ui_hints(c, title, hints, n, os.help_scroll);
 }
 
-/* Shown big in the middle for a moment, over any page (the stock's octave): the octave, or the input's sources as
+/* Shown big in the middle for a moment, over any page (the OP-1's octave): the octave, or the input's sources as
  * icons with the one chosen framed (the owner, 2026-12-03: "with icons like octave"). */
 static void draw_popup(const jim_canvas *c)
 {
@@ -960,7 +960,7 @@ static void draw_scene(const jim_canvas *c)
         draw_tape_list(c);
         return;
     }
-    if (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(os.mode))) { /* the owner: the feature off, as stock */
+    if (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(os.mode))) { /* the owner: the feature off */
         jim_ui_bar(c, over_names[os.over], "off", os.battery, os.charging, 0, 0);
         const jim_ui_hint off[] = { jim_ui_key_hint(JIM_UI_KEY_SEQ, "turn it on", "sequencers") };
         jim_ui_empty(c, "sequencer off", off, 1);
@@ -1663,7 +1663,7 @@ static int pages_key(jim_key key, int down)
                 }
             } else if (!channel_mode) { /* come from elsewhere: just its page */
                 os.over = OVER_NOTE;
-            } else { /* the owner (stock): the channel's sequencer on or off, whichever it is; its page either way */
+            } else { /* the owner (the OP-1's way): the channel's sequencer on or off, whichever it is; its page either way */
                 jim_os_note_on(c, !jim_os_note_is_on(c));
                 os.over = OVER_NOTE;
             }
@@ -1727,7 +1727,7 @@ static int stack_turn(const jim_input *event)
 }
 
 /* E104 (the owner): a mode key opens the mode's main page, and the mode left forgets where it was (its page, the
- * effect T3 showed, the list's row), as the stock firmware does: a fresh start each time. */
+ * effect T3 showed, the list's row), as the OP-1 does: a fresh start each time. */
 static void switch_mode(int mode)
 {
     os.over = OVER_NONE;
@@ -1847,7 +1847,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         !(shown && (shown->keys & JIM_MKEY_BIT(module_key(key))))) {
         /* Sounds 1-8 (ADR 0009; the owner, 2026-12-03: from any mode, for the synth or drum page shown last, unless a
          * module on screen takes the number keys, as the tape does); shift + a number key: that sound, in the
-         * browser (as stock) */
+         * browser (the OP-1's way) */
         if (down) {
             const jim_unit unit = os.drums ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
             const int was_open = jim_browser_is_open();
@@ -1885,7 +1885,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     }
     if (key == JIM_KEY_TAPE && os.shift && down && !os.settings && !os.finder && !os.help) {
         /* Shift + the tape key, from any mode: the multitracks (the owner, 2026-12-03: shift + T1 is the tape's track
-         * 5). It takes the stock's erase (the guide 8.13: shift + tape): the list's "erase a track" arms it. */
+         * 5). It takes the tape's erase (the OP-1 guide 8.13: shift + tape): the list's "erase a track" arms it. */
         const jim_module *list[16];
         const unsigned n = multitracks(list);
         if (os.mode != MODE_MULTITRACK) {
@@ -1969,7 +1969,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     } else if (down && (key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT)) {
         os.octave = clamp(os.octave + (key == JIM_KEY_RIGHT ? 1 : -1), -OCTAVES, OCTAVES);
         os.popup = POPUP_OCTAVE;
-        os.popup_until = os.now_ms + 1000u; /* shown big for a second (the stock's) */
+        os.popup_until = os.now_ms + 1000u; /* shown big for a second (the OP-1's) */
     } else if (key == JIM_KEY_SHIFT) {
         os.shift = down;
     } else if (key == JIM_KEY_HELP && down && os.shift && !os.settings && !os.finder) {

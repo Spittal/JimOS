@@ -1,5 +1,5 @@
 /*
- * The setup kept across restarts (the owner, 2026-12-04: "comes back as you left it", as stock does): each channel's
+ * The setup kept across restarts (the owner, 2026-12-04: "comes back as you left it"): each channel's
  * sounds 1-8 and the one in play, each channel's note effect (the sequencer's pattern; not a preset: the owner wants
  * none for sequences) and whether it is on, and the clock (the tempo). One file in the store, live/setup, written a
  * few seconds after a change has settled (never while a key is held: a sampler may be recording) and when the power

@@ -7,8 +7,9 @@ vision and docs/architecture.md for the structure.
 ## Read first, always
 
 **[SAFETY.md](SAFETY.md).** Two goals: never damage the hardware (no chip
-pushed past its limits), and TE-BOOT always works (COM at power-on, then the
-stock firmware can be installed again). Never write code that references OTP
+pushed past its limits), and TE-BOOT always works (COM at power-on reaches it,
+and it can install firmware). JimOS is a first-party OS: it owns the storage
+(ADR 0011) and never plans around another firmware. Never write code that references OTP
 or the NAND controller, or the I²C controller, GPIO ports or pin functions
 outside the files the rules allow. Never create a tool that writes to a device
 or a `/Volumes/` path (the exceptions: the restart request and the developer
@@ -134,7 +135,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 
 ## Working on the UI and the core
 
-- **UI and UX decisions follow the stock firmware and its manual** (the owner, 2026-12-03): what a page shows,
+- **UI and UX decisions follow the OP-1's established conventions** (the owner, 2026-12-03): what a page shows,
   which key does what, how a list scrolls. Read the OP-1 guide v2.2 (`local/datasheets/`) first; the JimOS way
   only where the owner chose it (docs/plans/ui-kit.md).
 - Build and check in the simulator first (ADR 0006): write or extend a

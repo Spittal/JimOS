@@ -99,7 +99,7 @@ typedef struct tape_state {
     int32_t push;                 /* Q16, the blue encoder's push, decaying */
     int32_t coast;                /* Q16, the reels running down after stop (signed), falling to 0 */
     q15 rec_level, out_level;
-    /* The owner (2026-12-03, the stock's): on its page the live sound is heard at the record level, as it would be
+    /* The owner (2026-12-03, the OP-1's way): on its page the live sound is heard at the record level, as it would be
      * recorded; elsewhere in full. The meter: the live sound after the record level, a decaying peak (16-bit). */
     uint8_t shown;
     int32_t meter;

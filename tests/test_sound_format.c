@@ -218,7 +218,7 @@ static void test_exact_bytes(void)
 {
     const int32_t n = encoded();
     /* header 16; NAME 8 + 8; CHAN 8 + 4; MODL 8 + 56 (1+1+13+2+1+16+1+9+4+5+1 = 54, padded); MODL 8 + 44
-     * (1+1+15+2+1+16+1+4+1 = 42); the last byte of each, off (2026-12-04), fits where padding was */
+     * (1+1+15+2+1+16+1+4+1 = 42); the last byte of each: off */
     CHECK_EQ_I(n, 16 + 16 + 12 + 64 + 52);
     CHECK(file[0] == 'J' && file[1] == 'S' && file[2] == 'N' && file[3] == 'D');
     CHECK_EQ_I(file[4] | file[5] << 8, JIM_SOUND_FORMAT);
@@ -237,25 +237,6 @@ static void test_exact_bytes(void)
     CHECK_EQ_I(file[78] | file[79] << 8, 0xFFFF); /* no value */
     CHECK_EQ_I(file[52 + 53], 0);            /* on */
     CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0x5A139E39u); /* the whole file: changes only with the format */
-}
-
-/* Files from before modulators and the off byte (2026-12-04) still read: the same bytes with MODL ending at the
- * state (53 and 41), the CRC 0x638865AF: every module on, no modulators. */
-static void test_older_file(void)
-{
-    const int32_t n = encoded();
-    file[48] = 53;
-    file[44 + 8 + 56 + 4] = 41;
-    const uint32_t crc = jim_sound_crc32(file + 16, (uint32_t)n - 16u);
-    file[12] = (uint8_t)crc, file[13] = (uint8_t)(crc >> 8), file[14] = (uint8_t)(crc >> 16), file[15] = (uint8_t)(crc >> 24);
-    CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0x638865AFu); /* byte for byte the old format's file */
-    b.modules[0].off = b.modules[1].off = 1;
-    b.mod_count = 3;
-    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
-    CHECK_EQ_I(b.modules[0].off, 0);
-    CHECK_EQ_I(b.modules[1].off, 0);
-    CHECK_EQ_I(b.mod_count, 0);
-    CHECK(same_sound(&a, &b));
 }
 
 /* Modulators (2026-12-04): MODU chunks in the list's order, each with its off and its target in the sound; an effect
@@ -424,7 +405,6 @@ int main(void)
 {
     RUN(test_crc32);
     RUN(test_exact_bytes);
-    RUN(test_older_file);
     RUN(test_modulators);
     RUN(test_round_trip);
     RUN(test_voice_bank);

@@ -223,7 +223,7 @@ static inline int jim_ui_scroll(int at, int delta, int count)
  * "<record>.N" (each mark's name). */
 void jim_ui_big_choice(const jim_canvas *c, const char *label, const jim_ui_key *marks, int count, int chosen,
                        const char *name, const char *record);
-/* A value shown big in the middle of the page for a moment, over whatever is there (the stock firmware's octave when
+/* A value shown big in the middle of the page for a moment, over whatever is there (the OP-1's octave when
  * the arrows move it): `value` large in a black box with a frame, `label` small above it. Records `record` (the
  * value). */
 void jim_ui_big_value(const jim_canvas *c, const char *label, const char *value, const char *record);

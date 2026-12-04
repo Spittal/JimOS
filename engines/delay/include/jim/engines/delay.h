@@ -4,7 +4,7 @@
 
 #include "jim/module.h"
 
-/* Its parameters, the encoders' order (docs/plans/m5-effects.md; the stock layout, guide v2.2 p54). */
+/* Its parameters, the encoders' order (docs/plans/m5-effects.md; the OP-1's layout, guide v2.2 p54). */
 enum {
     JIM_DELAY_PARAM_TIME,      /* blue: 10 ms (0) to 2 s (max), exponential; the read head glides there */
     JIM_DELAY_PARAM_FEEDBACK,  /* green: 0 to 0.98 */

@@ -246,20 +246,15 @@ JIM_COLD static int read_module(reader *r, jim_sound_module *m, int is_mod)
         return -1;
     }
     get_bytes(r, m->state, m->state_bytes);
-    m->off = 0; /* older files end here */
+    m->off = get8(r) ? 1u : 0u;
     m->target_place = m->target_param = m->target_unit = -1;
-    if (r->at < r->end) {
-        m->off = get8(r) ? 1u : 0u;
-    }
-    if (is_mod && r->end - r->at >= 2u) {
+    if (is_mod) {
         m->target_place = (int8_t)get8(r);
         m->target_param = (int8_t)get8(r);
-        if (r->at < r->end) {
-            m->target_unit = (int8_t)get8(r);
-        }
+        m->target_unit = (int8_t)get8(r);
         if (m->target_place > (int)JIM_CHAIN_MAX || m->target_param >= (int)JIM_PARAM_COUNT ||
             m->target_unit >= (int)JIM_UNITS) {
-            m->target_place = m->target_param = m->target_unit = -1;
+            return -1;
         }
     }
     return r->failed ? -1 : 0;

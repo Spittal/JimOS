@@ -650,7 +650,7 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
         b.open = 0;
     } else if (b.column == 1) { /* blue: back to the engines */
         b.column = 0;
-    } else { /* blue on the engines: out, keeping what was loaded last (the owner, as stock) */
+    } else { /* blue on the engines: out, keeping what was loaded last (the owner; the OP-1's way) */
         b.open = 0;
     }
     return 1;

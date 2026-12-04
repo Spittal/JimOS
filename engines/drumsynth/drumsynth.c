@@ -424,7 +424,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
 }
 
 /* The factory kits, in the standard layout (the keys' names above: kick, kick 2, snare, snare 2, rim, clap, hat, open
- * hat, toms...), so a sequence still makes sense after a kit change (as stock's factory kits, the OP-1 guide 6.6).
+ * hat, toms...), so a sequence still makes sense after a kit change (as the OP-1's kits, the OP-1 guide 6.6).
  * Each is the default kit changed in physical terms. A kit's state is its table's bytes: both targets are
  * little-endian, as the saved form is. */
 /* shorter decays, less sweep */
