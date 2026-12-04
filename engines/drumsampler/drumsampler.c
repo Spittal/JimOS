@@ -69,7 +69,20 @@ typedef struct drumsampler {
     uint32_t version, drawn_version, peaks_valid;
     int32_t meter;
     uint8_t overview[OVERVIEW];
+    jim_input_gain *input_gain; /* M7: the host's input gain (config.input_gain), or null */
 } drumsampler;
+
+/* M7: the gain where it does most: the host's input gain (the codec's analog stage, the meter after it), recording
+ * at unity; a host without one (before the ABI 6 amendment): applied digitally here, as before. */
+static JIM_COLD void share_gain(drumsampler *s)
+{
+    if (s->input_gain) {
+        s->input_gain->half_db = (int16_t)(s->gain_db * 2);
+        s->rec.gain = jim_sample_gain_db(0);
+    } else {
+        s->rec.gain = jim_sample_gain_db(s->gain_db);
+    }
+}
 
 typedef struct saved {
     uint32_t length;
@@ -246,6 +259,9 @@ static void open_page(drumsampler *s, unsigned page)
         finish(s);
     }
     s->page = (uint8_t)page;
+    if (s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING) {
+        share_gain(s);
+    }
 }
 
 /* Turns come as events, a few a second: off the audio path's L1 (E95), like the screen (not inlined into
@@ -258,7 +274,7 @@ static JIM_COLD __attribute__((noinline)) void turn(drumsampler *s, unsigned par
             s->rec.threshold = thresholds[s->threshold];
         } else if (param == JIM_DRUMSAMPLER_GAIN) {
             s->gain_db = (uint8_t)clamp(s->gain_db + d, 0, 24);
-            s->rec.gain = jim_sample_gain_db(s->gain_db);
+            share_gain(s);
         }
         return;
     }
@@ -310,6 +326,7 @@ static void handle_event(void *state, const jim_event *e)
         if (s->rec_held && s->rec.state == JIM_SAMPLE_REC_OFF && !s->refused && s->rec.data) { /* rec + a key */
             s->rec_back = s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING ? 0u : (uint8_t)(s->page + 1u);
             s->page = JIM_DRUMSAMPLER_PAGE_SAMPLING; /* the input's level while it records */
+            share_gain(s);
             begin(s, e->note, key_of(e->note));
         } else if (s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING) {
             if (s->rec.state == JIM_SAMPLE_REC_OFF && !s->refused && s->rec.data) {
@@ -394,6 +411,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     drumsampler *s = state;
+    s->input_gain = config ? config->input_gain : 0;
     uint32_t capacity = 0;
     if (config->bulk && config->bulk_bytes >= 4096u) {
         capacity = (config->bulk_bytes - 3u) / 2u;
@@ -461,7 +479,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
         s->parts[k] = p;
     }
     s->gain_db = (uint8_t)clamp(i->gain_db, 0, 24);
-    s->rec.gain = jim_sample_gain_db(s->gain_db);
+    share_gain(s);
     s->threshold = (uint8_t)clamp(i->threshold, 0, THRESHOLDS - 1);
     s->rec.threshold = thresholds[s->threshold];
     if (s->data) {

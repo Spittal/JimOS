@@ -68,7 +68,20 @@ typedef struct sampler {
     uint32_t version, drawn_version, peaks_valid;
     int32_t meter;
     uint8_t overview[OVERVIEW];
+    jim_input_gain *input_gain; /* M7: the host's input gain (config.input_gain), or null */
 } sampler;
+
+/* M7: the gain where it does most: the host's input gain (the codec's analog stage, the meter after it), recording
+ * at unity; a host without one (before the ABI 6 amendment): applied digitally here, as before. */
+static JIM_COLD void share_gain(sampler *s)
+{
+    if (s->input_gain) {
+        s->input_gain->half_db = (int16_t)(s->gain_db * 2);
+        s->rec.gain = jim_sample_gain_db(0);
+    } else {
+        s->rec.gain = jim_sample_gain_db(s->gain_db);
+    }
+}
 
 /* What save() writes (state_version 1). */
 typedef struct saved {
@@ -191,7 +204,7 @@ static JIM_COLD __attribute__((noinline)) void turn(sampler *s, unsigned param, 
             s->rec.threshold = thresholds[s->threshold];
         } else if (param == JIM_SAMPLER_GAIN) {
             s->gain_db = (uint8_t)clamp(s->gain_db + detents, 0, 24);
-            s->rec.gain = jim_sample_gain_db(s->gain_db);
+            share_gain(s);
         }
         return;
     }
@@ -237,6 +250,9 @@ static void open_page(sampler *s, unsigned page)
         finish(s);
     }
     s->page = (uint8_t)page;
+    if (s->page == JIM_SAMPLER_PAGE_SAMPLING) {
+        share_gain(s);
+    }
 }
 
 /* A key held: record from the threshold until it is let go. */
@@ -257,6 +273,7 @@ static void handle_event(void *state, const jim_event *e)
         if (s->rec_held && s->rec.state == JIM_SAMPLE_REC_OFF && s->rec.data) { /* rec + a key: sample now */
             s->rec_back = s->page == JIM_SAMPLER_PAGE_SAMPLING ? 0u : (uint8_t)(s->page + 1u);
             s->page = JIM_SAMPLER_PAGE_SAMPLING; /* the input's level while it records */
+            share_gain(s);
             begin(s, e->note);
         } else if (s->page == JIM_SAMPLER_PAGE_SAMPLING) {
             if (s->rec.state == JIM_SAMPLE_REC_OFF && s->rec.data) {
@@ -342,6 +359,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     sampler *s = state;
+    s->input_gain = config ? config->input_gain : 0;
     uint32_t capacity = 0;
     if (config->bulk && config->bulk_bytes >= 4096u) {
         /* frames f fit when (f + 1) x 2 + (f >> 8) + 1 <= bytes */
@@ -411,7 +429,7 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
     s->cents = (int8_t)clamp(i->cents, -50, 50);
     s->reverse = i->reverse ? 1u : 0u;
     s->gain_db = (uint8_t)clamp(i->gain_db, 0, 24);
-    s->rec.gain = jim_sample_gain_db(s->gain_db);
+    share_gain(s);
     s->threshold = (uint8_t)clamp(i->threshold, 0, THRESHOLDS - 1);
     s->rec.threshold = thresholds[s->threshold];
     if (s->data) {
