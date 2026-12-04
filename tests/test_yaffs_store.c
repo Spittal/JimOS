@@ -308,6 +308,12 @@ static void stream_file(uint8_t seed, uint32_t bytes, int cut_after_ops)
 static void test_big(void)
 {
     start(0);
+    {
+        jim_storage_info info;
+        CHECK_EQ_I(jim_hal_storage_info(&info), 0);
+        CHECK_EQ_I(info.ready, 0); /* mounting: "reading storage" */
+        CHECK_EQ_I(info.area_bytes, 0);
+    }
     run(0);
     stream_file(3, sizeof body, -1);
     CHECK(read_big("album/recording.wav", 44u + sizeof body));
@@ -323,6 +329,21 @@ static void test_big(void)
     stream_file(9, 100u * 1024u, -1); /* a second recording replaces it */
     CHECK(read_big("album/recording.wav", 44u + 100u * 1024u) && back_big[4] == 9);
     CHECK_EQ_I(jim_op1_yaffs_store_read("album/recording.wav", 44u + 100u * 1024u, back_big, 16), 0); /* its end */
+    { /* the settings' storage page (jim_hal_storage_info): the area's blocks add up, JimOS's (marked, in use) among
+       * the 16 this NAND holds, the album's size (the older copy gone) */
+        jim_storage_info info;
+        CHECK_EQ_I(jim_hal_storage_info(&info), 0);
+        CHECK_EQ_I(info.ready, 1);
+        CHECK_EQ_I(info.simulated, 0);
+        CHECK_EQ_I(info.block_bytes, PAGES * PAGE);
+        CHECK_EQ_I(info.area_bytes, (JIM_YAFFS_BLOCKS - JIM_YAFFS_FIRST_BLOCK) * PAGES * PAGE);
+        CHECK_EQ_I((int64_t)info.stock_bytes + info.jimos_bytes + info.free_bytes + info.bad_bytes, info.area_bytes);
+        CHECK(info.jimos_bytes >= 2u * PAGES * PAGE && info.jimos_bytes + info.stock_bytes <= HELD * PAGES * PAGE);
+        CHECK(info.stock_bytes <= PAGES * PAGE); /* at most the block TE's code wrote in test_store */
+        CHECK_EQ_I(info.streamed_bytes, 44u + 100u * 1024u);
+        CHECK_EQ_I(info.reserve_bytes, JIM_YAFFS_RESERVE * PAGES * PAGE);
+        CHECK_EQ_I(info.store_capacity, sizeof store_memory);
+    }
     stream_file(5, 200u * 1024u, 20); /* the power goes 20 flash operations in */
     start(0);
     run(0);
@@ -363,10 +384,96 @@ static void test_full(void)
     CHECK(read_big("album/recording.wav", 44u + 1000u) && back_big[4] == 9); /* still the old one, whole */
 }
 
+/* The settings' storage page's stock items: the stock firmware's files (written here with the writer, then their
+ * blocks' JimOS mark taken off: TE's, as far as the store can tell) summed by top-level item, after a full mount;
+ * kept in the store's file, so a fast start knows them; with that file gone, the next start reads everything. */
+static uint32_t item_bytes(const char *want)
+{
+    char name[JIM_STORAGE_ITEM_NAME];
+    uint32_t bytes;
+    for (uint32_t i = 0; jim_hal_storage_item(i, name, sizeof name, &bytes) == 0; i++) {
+        if (jim_str_equal(name, want)) {
+            return bytes;
+        }
+    }
+    return 0xFFFFFFFFu;
+}
+
+static void test_items(void)
+{
+    for (uint32_t b = 0; b < HELD; b++) {
+        for (uint32_t p = 0; p < PAGES; p++) {
+            for (uint32_t i = 0; i < PAGE + SPARE; i++) {
+                nand[b][p][i] = 0xFFu;
+            }
+        }
+    }
+    {
+        static jim_yaffs fs;
+        static jim_yaffs_writer w;
+        static uint8_t data[5000];
+        CHECK_EQ_I(jim_yaffs_mount(&fs, read_page, 0, index_memory, sizeof index_memory), 0);
+        jim_yaffs_writer_init(&w, &fs, (jim_yaffs_flash){ flash_erase, flash_program, 0 });
+        CHECK(jim_yaffs_mkdir(&w, "/", "content") != 0);
+        CHECK(jim_yaffs_mkdir(&w, "/content", "audio") != 0);
+        CHECK(jim_yaffs_mkdir(&w, "/", "user") != 0);
+        CHECK(jim_yaffs_create(&w, "/content/audio", "a.raw", data, 5000) != 0);
+        CHECK(jim_yaffs_create(&w, "/content", "b.raw", data, 1000) != 0);
+        CHECK(jim_yaffs_create(&w, "/", "OP1_vdk.ldr", data, 3000) != 0);
+        for (uint32_t b = 0; b < HELD; b++) { /* TE's now */
+            for (uint32_t p = 0; p < PAGES; p++) {
+                nand[b][p][PAGE + 1] = nand[b][p][PAGE + 2] = nand[b][p][PAGE + 3] = 0xFFu;
+            }
+        }
+    }
+    start(1); /* no snapshot: everything read, the items known and kept */
+    jim_storage_info info;
+    CHECK_EQ_I(jim_hal_storage_info(&info), 0);
+    CHECK_EQ_I(info.stock_items, -1); /* mounting */
+    run(0);
+    CHECK_EQ_I(jim_op1_yaffs_store_full(), 1);
+    CHECK_EQ_I(jim_hal_storage_info(&info), 0);
+    CHECK_EQ_I(info.stock_items, 3);
+    CHECK_EQ_I(item_bytes("content"), 6000);
+    CHECK_EQ_I(item_bytes("OP1_vdk.ldr"), 3000);
+    CHECK_EQ_I(item_bytes("user"), 0); /* empty, but there */
+    CHECK_EQ_I(item_bytes("jimos"), 0xFFFFFFFFu); /* JimOS's own isn't the stock firmware's */
+    CHECK(info.stock_bytes >= PAGES * PAGE && info.jimos_bytes >= PAGES * PAGE);
+
+    start(0); /* fast: the items from the store's file */
+    run(0);
+    CHECK_EQ_I(jim_op1_yaffs_store_full(), 0);
+    CHECK_EQ_I(jim_op1_yaffs_store_saves(), 0);
+    CHECK_EQ_I(jim_hal_storage_info(&info), 0);
+    CHECK_EQ_I(info.stock_items, 3);
+    CHECK_EQ_I(item_bytes("content"), 6000);
+
+    CHECK_EQ_I(jim_hal_store_remove(JIM_OP1_STOCK_ITEMS_PATH), 0); /* as a store saved before this feature */
+    run(0);
+    start(0); /* fast, no file: not known; saved so that the next start reads everything */
+    run(0);
+    CHECK_EQ_I(jim_op1_yaffs_store_full(), 0);
+    CHECK_EQ_I(jim_hal_storage_info(&info), 0);
+    CHECK_EQ_I(info.stock_items, -1);
+    CHECK_EQ_I(jim_op1_yaffs_store_saves(), 1);
+    start(0);
+    run(0);
+    CHECK_EQ_I(jim_op1_yaffs_store_full(), 1);
+    CHECK_EQ_I(jim_hal_storage_info(&info), 0);
+    CHECK_EQ_I(info.stock_items, 3);
+    CHECK_EQ_I(item_bytes("content"), 6000);
+    start(0); /* and fast again after */
+    run(0);
+    CHECK_EQ_I(jim_op1_yaffs_store_full(), 0);
+    CHECK_EQ_I(jim_op1_yaffs_store_saves(), 0);
+    CHECK_EQ_I(item_bytes("OP1_vdk.ldr"), 3000);
+}
+
 int main(void)
 {
     RUN(test_store);
     RUN(test_big);
     RUN(test_full);
+    RUN(test_items);
     return test_summary();
 }

@@ -46,7 +46,14 @@ static struct {
     int stream_phase;                                           /* ending: 0 the last part, 1 the header, 2 the older */
     char stream_name[64];
     int resave; /* the snapshot loaded doesn't record this filesystem's state: save once, for a fast next start */
+    int want_full; /* the stock firmware's items aren't known: saves make the next start read everything */
 } st IN_SDRAM;
+/* The stock firmware's top-level items (jim_op1_yaffs_store_item); count -1: not known */
+static struct {
+    int count;
+    uint32_t id[JIM_STORAGE_ITEMS_MAX], bytes[JIM_STORAGE_ITEMS_MAX];
+    char name[JIM_STORAGE_ITEMS_MAX][JIM_STORAGE_ITEM_NAME];
+} items IN_SDRAM;
 static uint8_t table[TABLE_MAX] IN_SDRAM;
 static uint8_t page[PAGE] IN_SDRAM;
 static uint8_t stream_page[PAGE] IN_SDRAM, stream_first[PAGE] IN_SDRAM; /* the chunk filling; the first, kept */
@@ -108,6 +115,7 @@ JIM_COLD static int mount(int full)
 {
     st.full = full;
     st.state = JIM_YAFFS_STORE_MOUNTING;
+    items.count = -1;
     st.rejected_count = 0;
     if (jim_yaffs_begin(&st.fs, st.page_read, 0, st.memory, st.memory_bytes)) {
         st.state = JIM_YAFFS_STORE_FAILED;
@@ -131,6 +139,7 @@ JIM_COLD int jim_op1_yaffs_store_begin(jim_yaffs_page_fn read, jim_yaffs_flash f
     st.saves = 0;
     st.saved_gen = st.seen_gen = st.begin_gen = jim_op1_store_generation();
     st.resave = 0;
+    st.want_full = 0;
     st.touched = 0;
     st.page_read = read;
     st.memory = memory;
@@ -138,6 +147,8 @@ JIM_COLD int jim_op1_yaffs_store_begin(jim_yaffs_page_fn read, jim_yaffs_flash f
     st.flash = flash;
     return mount(0);
 }
+
+JIM_COLD static void items_ready(void);
 
 /* The next snapshot to try, or none: ready (saving what the store holds if there was no snapshot to load). */
 JIM_COLD static void choose(void)
@@ -150,6 +161,7 @@ JIM_COLD static void choose(void)
     if (!st.candidate) {
         st.state = JIM_YAFFS_STORE_READY;
         st.saved_gen = jim_op1_store_generation() - 1u; /* save what's there (region A's): the migration */
+        items_ready();
         return;
     }
     st.state = JIM_YAFFS_STORE_LOADING;
@@ -253,6 +265,7 @@ JIM_COLD static void load_step(void)
         /* as saved, unless the store holds more than the snapshot: a file kept, or any write since start not ours */
         st.merged |= st.seen_gen - st.begin_gen != st.loaded;
         st.saved_gen = st.merged || st.resave ? st.seen_gen - 1u : st.seen_gen;
+        items_ready();
         return;
     }
     st.adopted_at = best_at + (best_size ? best_size : 1u);
@@ -298,7 +311,9 @@ JIM_COLD static void save_step(void)
             put32(st.header + 12, fnv(0x811C9DC5u, tbl, table_bytes));
             put32(st.header + 16, fnv(0x811C9DC5u, memory, used));
             put32(st.header + 20, fnv(0x811C9DC5u, st.header, 20));
-            put32(st.header + 24, st.fs.te_max_sequence); /* E127: the next start's fast mount checks these */
+            /* E127: the next start's fast mount checks these (not this state while the stock firmware's items
+             * aren't known: that start then reads everything, and records them) */
+            put32(st.header + 24, st.fs.te_max_sequence ^ (st.want_full ? 1u : 0u));
             put32(st.header + 28, st.fs.max_object);
             st.total = HEADER + table_bytes + used;
             const uint32_t dir = jim_yaffs_lookup(&st.fs, DIR);
@@ -442,6 +457,167 @@ const jim_yaffs *jim_op1_yaffs_store_fs(void)
 int jim_op1_yaffs_store_full(void)
 {
     return st.full;
+}
+
+/* The settings' storage page: from the mount's block counts (every block's first spare is read, in a fast mount
+ * too) as the writer keeps them, and the big files' sizes from the index. No NAND access. */
+JIM_COLD void jim_op1_yaffs_store_area(jim_storage_info *out)
+{
+    const jim_yaffs *fs = &st.fs;
+    const uint32_t block = 64u * PAGE;
+    out->block_bytes = block;
+    out->ready = st.state == JIM_YAFFS_STORE_READY || st.state == JIM_YAFFS_STORE_FAILED;
+    if (st.state != JIM_YAFFS_STORE_READY) { /* mounting or loading (a fast mount may start again, full), or none */
+        out->area_bytes = out->free_bytes = out->reserve_bytes = out->stock_bytes = out->jimos_bytes = 0;
+        out->bad_bytes = out->streamed_bytes = 0;
+        out->stock_items = -1;
+        return;
+    }
+    uint32_t jimos = 0; /* blocks with the mark still in use (a collected block keeps its bit; it's free now) */
+    for (uint32_t i = 0; i < sizeof fs->marked; i++) {
+        for (unsigned v = (unsigned)(fs->marked[i] & (uint8_t)~fs->free_map[i]); v; v &= v - 1u) {
+            jimos++;
+        }
+    }
+    const uint32_t used = fs->blocks_used + fs->blocks_checkpoint;
+    out->area_bytes = (JIM_YAFFS_BLOCKS - JIM_YAFFS_FIRST_BLOCK) * block;
+    out->free_bytes = fs->blocks_free * block;
+    out->reserve_bytes = JIM_YAFFS_RESERVE * block;
+    out->jimos_bytes = jimos * block;
+    out->stock_bytes = (used > jimos ? used - jimos : 0u) * block;
+    out->bad_bytes = fs->blocks_retired * block;
+    /* the files under /jimos/files, walked (a few objects: JimOS's) */
+    uint32_t stack[4], at[4], depth = 0, bytes = 0;
+    stack[0] = jim_yaffs_lookup(fs, DIR "/files");
+    at[0] = 0;
+    while (stack[0]) {
+        const uint32_t e = jim_yaffs_entry(fs, stack[depth], at[depth]++);
+        if (!e) {
+            if (!depth) {
+                break;
+            }
+            depth--;
+            continue;
+        }
+        const jim_yaffs_object *o = jim_yaffs_object_of(fs, e);
+        if (o && o->type == JIM_YAFFS_FILE && !(st.stream_open && e == st.stream_id)) {
+            bytes += o->size;
+        } else if (o && o->type == JIM_YAFFS_DIR && depth + 1u < sizeof stack / sizeof stack[0]) {
+            stack[++depth] = e;
+            at[depth] = 0;
+        }
+    }
+    out->streamed_bytes = bytes;
+    out->stock_items = items.count;
+}
+
+/* The stock firmware's items from the index: every live file not under /jimos, its size added to its top-level
+ * ancestor's (a file at the root is its own item); the top-level directories listed even when empty. Only after a
+ * mount that read everything (a fast one indexes JimOS's blocks only). A few hundred objects: one pass, at ready. */
+JIM_COLD static void items_from_index(void)
+{
+    const jim_yaffs *fs = &st.fs;
+    const uint32_t mine = jim_yaffs_lookup(fs, DIR);
+    items.count = 0;
+    for (uint32_t i = 0; i < fs->object_count; i++) {
+        const jim_yaffs_object *o = &fs->objects[i];
+        if (!o->live || o->id == JIM_YAFFS_ROOT || (o->type != JIM_YAFFS_FILE && o->type != JIM_YAFFS_DIR)) {
+            continue;
+        }
+        const jim_yaffs_object *top = o;
+        for (unsigned depth = 0; top && top->parent != JIM_YAFFS_ROOT && depth < 32u; depth++) {
+            top = jim_yaffs_object_of(fs, top->parent);
+        }
+        if (!top || top->parent != JIM_YAFFS_ROOT || !top->live || top->id == mine) {
+            continue; /* JimOS's, or not reachable from the root */
+        }
+        if (o->type == JIM_YAFFS_DIR && o != top) {
+            continue; /* a directory inside one: its files count */
+        }
+        int k = 0;
+        while (k < items.count && items.id[k] != top->id) {
+            k++;
+        }
+        if (k == items.count) {
+            if (items.count == (int)JIM_STORAGE_ITEMS_MAX) {
+                continue; /* more top-level items than kept: rare (a unit's root has five); in the rest */
+            }
+            items.id[k] = top->id;
+            items.bytes[k] = 0;
+            const char *name = jim_yaffs_name(fs, top);
+            unsigned n = 0;
+            for (; name[n] && n + 1u < JIM_STORAGE_ITEM_NAME; n++) {
+                items.name[k][n] = name[n];
+            }
+            items.name[k][n] = 0;
+            items.count++;
+        }
+        if (o->type == JIM_YAFFS_FILE) {
+            items.bytes[k] += o->size;
+        }
+    }
+}
+
+/* The items as the store's file keeps them: a count, then each its name (JIM_STORAGE_ITEM_NAME bytes) and bytes. */
+#define ITEM_BYTES (JIM_STORAGE_ITEM_NAME + 4u)
+#define ITEMS_FILE (4u + JIM_STORAGE_ITEMS_MAX * ITEM_BYTES)
+
+/* At ready: from the index after a full mount (into the store's file if that differs: saved with the store); after a
+ * fast one, from the file; with no file, none (and the next start reads everything, once: `want_full`). */
+JIM_COLD static void items_ready(void)
+{
+    static uint8_t file[ITEMS_FILE] IN_SDRAM, old[ITEMS_FILE] IN_SDRAM;
+    if (st.full) {
+        items_from_index();
+        if (!st.fs.te_max_sequence) {
+            return; /* nothing of TE's on this NAND (tests, an emulator's): nothing to keep */
+        }
+        put32(file, (uint32_t)items.count);
+        for (int k = 0; k < (int)JIM_STORAGE_ITEMS_MAX; k++) {
+            uint8_t *e = file + 4u + (uint32_t)k * ITEM_BYTES;
+            for (unsigned n = 0; n < JIM_STORAGE_ITEM_NAME; n++) {
+                e[n] = k < items.count ? (uint8_t)items.name[k][n] : 0u;
+            }
+            put32(e + JIM_STORAGE_ITEM_NAME, k < items.count ? items.bytes[k] : 0u);
+        }
+        int same = jim_hal_store_read(JIM_OP1_STOCK_ITEMS_PATH, 0, old, ITEMS_FILE) == (int32_t)ITEMS_FILE;
+        for (uint32_t i = 0; same && i < ITEMS_FILE; i++) {
+            same = old[i] == file[i];
+        }
+        if (!same) {
+            (void)jim_hal_store_write(JIM_OP1_STOCK_ITEMS_PATH, file, ITEMS_FILE, 0, 0);
+        }
+        return;
+    }
+    if (jim_hal_store_read(JIM_OP1_STOCK_ITEMS_PATH, 0, file, ITEMS_FILE) == (int32_t)ITEMS_FILE &&
+        le32(file) <= JIM_STORAGE_ITEMS_MAX) {
+        items.count = (int)le32(file);
+        for (int k = 0; k < items.count; k++) {
+            const uint8_t *e = file + 4u + (uint32_t)k * ITEM_BYTES;
+            for (unsigned n = 0; n < JIM_STORAGE_ITEM_NAME; n++) {
+                items.name[k][n] = (char)e[n];
+            }
+            items.name[k][JIM_STORAGE_ITEM_NAME - 1u] = 0;
+            items.bytes[k] = le32(e + JIM_STORAGE_ITEM_NAME);
+        }
+    } else if (st.fs.te_max_sequence) {
+        st.want_full = 1; /* the next save records a state that makes the next start read everything */
+        st.saved_gen = st.seen_gen - 1u;
+    }
+}
+
+JIM_COLD int jim_op1_yaffs_store_item(uint32_t index, char *name, uint32_t name_max, uint32_t *bytes)
+{
+    if (st.state != JIM_YAFFS_STORE_READY || items.count < 0 || index >= (uint32_t)items.count) {
+        return -1;
+    }
+    unsigned n = 0;
+    for (; items.name[index][n] && n + 1u < name_max; n++) {
+        name[n] = items.name[index][n];
+    }
+    name[n] = 0;
+    *bytes = items.bytes[index];
+    return 0;
 }
 
 /* ---- M7 (ADR 0010): big files, written while they grow, read in pieces ---- */

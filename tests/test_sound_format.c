@@ -449,8 +449,21 @@ int jim_hal_store_stream_end(int handle, const void *head)
     return -1;
 }
 
+/* no storage figures here (the settings' storage page) */
+int jim_hal_storage_info(jim_storage_info *out)
+{
+    (void)out;
+    return -1;
+}
+
 /* M7: no input gain here */
 int jim_hal_input_gain(int32_t half_db)
 {
     return half_db;
+}
+
+int jim_hal_storage_item(uint32_t index, char *name, uint32_t name_max, uint32_t *bytes)
+{
+    (void)index, (void)name, (void)name_max, (void)bytes;
+    return -1;
 }

@@ -49,5 +49,15 @@ int jim_op1_yaffs_store_remove(const char *path);
 /* The mount's numbers, for the log; 1 if it scanned everything (0: only JimOS's blocks, E127). */
 const jim_yaffs *jim_op1_yaffs_store_fs(void);
 int jim_op1_yaffs_store_full(void);
+/* jim/hal.h's jim_hal_storage_info, the stock area's part (its fields but the small-file store's): the block counts
+ * as the mount found them and the writer keeps them, the big files' sizes. Cheap; no NAND access. */
+struct jim_storage_info;
+void jim_op1_yaffs_store_area(struct jim_storage_info *out);
+/* jim/hal.h's jim_hal_storage_item: the stock firmware's top-level items. Computed from the index when the mount read
+ * everything (TE's headers too) and kept in the store as STOCK_ITEMS_PATH, so a fast start (which reads only JimOS's
+ * blocks, and is trusted only while TE's code hasn't written since) knows them too. A fast start that finds no such
+ * file has its next start read everything, once. */
+#define JIM_OP1_STOCK_ITEMS_PATH "system/stock-items"
+int jim_op1_yaffs_store_item(uint32_t index, char *name, uint32_t name_max, uint32_t *bytes);
 
 #endif

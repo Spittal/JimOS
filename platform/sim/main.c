@@ -91,6 +91,10 @@ static jim_rect safe = { 0, 0, 317, 147 }; /* the Samsung panel's, measured (E42
 static jim_canvas shown; /* what jim_hal_present last showed */
 static jim_rgb565 shown_pixels[MAX_W * MAX_H];
 static uint32_t now_ms;
+uint32_t jim_sim_now_ms(void)
+{
+    return now_ms;
+}
 static uint64_t audio_frames; /* rendered since start */
 static FILE *wav;
 static uint32_t wav_frames;
