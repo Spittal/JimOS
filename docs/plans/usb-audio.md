@@ -34,9 +34,8 @@ MIDI Setup and a recording at 44.1 kHz in a DAW are the judge. Isochronous trans
 
 ## Syncing: where Ableton Link fits
 
-Link is a network protocol (UDP multicast between peers on a LAN), and the OP-1 has no network. So Link can't be
-spoken by the OP-1 itself. What JimOS can do is make tempo and phase sources pluggable, so a utility module brings in
-any of them:
+Link is a network protocol (UDP multicast between peers on a LAN); the OP-1 has a network only if its USB offers one
+(below). Either way JimOS makes tempo and phase sources pluggable, so a utility module brings in any of them:
 - **The clock already is a module** (`JIM_MODULE_CLOCK`, ADR 0009: `clock_out` sets the tempo, the bar, running).
   A sync source is a clock module that sets `clock_out` from outside instead of from its own knob.
 - **USB MIDI clock** (0xF8 ticks, start, stop, song position) arrives on endpoint 1 already. A "midi clock" clock
@@ -46,9 +45,22 @@ any of them:
   and beat phase. Either as MIDI clock (no new device code at all), or, more precisely, as a vendor message on
   endpoint 0 ("tempo, beat at time t") that a "link" clock module reads and slews to. The phase stays within a few
   milliseconds because both sides timestamp against USB's frames.
-- **A network over USB** (CDC-NCM, so the OP-1 has an IP link to the computer) would let a Link peer run on the OP-1
-  itself. It's possible, but a TCP/IP stack and Link's protocol on a 400 MHz Blackfin is a large project for little
-  over the companion. Not planned.
+- **A network over USB, with Link on the OP-1 itself.** Someone has done this on the stock firmware (2026-12-04,
+  the owner pointed at it): Volker Junginger's SYNC 2.0.2 mod for Opus (github.com/VolkerJunginger/OP-1). Read for
+  design only; it is GPL-3 (its Link port GPL-2.0-or-later, as Ableton's Link is), so none of it comes into MIT
+  JimOS. How it works:
+  - USB CDC-ECM (the computer sees a USB Ethernet adapter, no driver needed on macOS), bulk endpoints, beside MIDI.
+  - lwIP 2.2.1 (a small TCP/IP stack), no OS, one worker; an AutoIP link-local address (169.254.x.x).
+  - A C port of Link's protocol, about 2,500 lines checked byte for byte against Ableton's C++ (Link 4.1.1): UDP
+    multicast discovery on 224.76.78.75:20808, the peers' clock measured by ping (the median of 101 round trips under
+    50 ms, a drift estimate), the session's tempo, beat timeline and start/stop. Up to 8 peers.
+  - Link Audio as well (Live's audio over Link: PCM16 in UDP, a few hundred bytes a packet), both ways.
+  - Its own notes say Live interoperability and the Blackfin's performance were untested in that release.
+  So Link on the unit is possible and no longer a research problem. For JimOS it is a utility module from disk (M8),
+  under its own licence: a "link" clock module that sets `clock_out`, over a small network service the platform
+  offers (ECM framing in `usb.c`; the IP stack inside the module or the platform). Its cost: the stack's memory
+  (tens of KB, SDRAM), and the main loop's work every few ms, never the audio path.
 
 So the steps for sync: (a) MIDI real-time messages into and out of the host, (b) a "midi clock" clock module,
-(c) the Link companion and its clock module, when wanted. None of these needs the audio work first.
+(c) Link: either the companion (no device network) or Link on the unit over CDC-ECM as SYNC does, as a module.
+None of these needs the audio work first.
