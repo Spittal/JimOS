@@ -6498,3 +6498,10 @@ The owner: option B, "that's what the user would expect". Built:
   - a new boot: "recording read back: 1687552 frames" (38 s, 6.75 MB: past the RAM store's 6 MB, which the old way
     couldn't save).
 - **`scripts/emu-store-yaffs.sh`** passes as before.
+
+**The unit** (jimos-os beefec0 from RAM over SOUND17):
+- COM, T1, 45 s, T3 through `jimos do`: "album: recording saved" at 39.6 s. The recorder's memory filled at 38 s, so
+  it stopped itself, and the save ended right after.
+- After a restart, the same image from RAM again: the fast mount (ready at 749 ms, 494 free blocks: the recording
+  took 53); then "recording read back: frames 1687552" (38 s, 6.75 MB) at 11.7 s, read in the background, the audio
+  running throughout.
