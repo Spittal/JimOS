@@ -27,7 +27,7 @@ wait 100ms
 expect ui help == multitrack / tape
 turn enc4 20
 wait 100ms
-expect ui hint.19 == shift+tape: multitracks
+expect ui hint.20 == shift+tape: multitracks
 up help
 
 # From another mode: straight to the list, in tape mode; a blue click goes back to the tape

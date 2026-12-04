@@ -1577,7 +1577,7 @@ static const jim_key_help key_help[] = {
     { JIM_MKEY_LIFT, "lift take", "lift all tracks" },
     { JIM_MKEY_DROP, "drop", 0 },
     { JIM_MKEY_SPLIT, "split take", "join" },
-    { JIM_MKEY_MODE, 0, "then 1-4: erase" },
+    { JIM_MKEY_MODE, 0, "multitracks" }, /* the shell shows its own line; erasing is a row of that list */
     { JIM_MKEY_T1, "track 1", "5" },
     { JIM_MKEY_T2, "track 2", "6" },
     { JIM_MKEY_T3, "track 3", "7" },
