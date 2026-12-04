@@ -66,7 +66,7 @@ static struct {
     int monitor;         /* the mic key: the external input is heard, and so recorded (tape.md T8) */
     int line_in;         /* shift + mic: the line input rather than the mic */
     int source;          /* ADR 0009: 0 mic, 1 line, 2... the input modules (shift + mic steps through them) */
-    int octave;                /* -2..2: left and right */
+    int octave;                /* -3..3: left and right (the owner, 2026-12-03) */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
     uint8_t held_slot[24];     /* and the slot it went to (E98) */
     uint8_t drums;             /* E98: the keyboard plays the drum slot (drum mode chosen last, and a drum is loaded) */
@@ -1072,6 +1072,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 
 /* The keyboard: f3 (the lowest key) is MIDI 53. */
 #define LOWEST_NOTE 53
+#define OCTAVES 3   /* the arrows move the keyboard -3..+3 octaves (the owner, 2026-12-03): f3 + 3 octaves' top is 112 */
 #define DRUM_NOTE 36 /* E98: the drum slot's key 0 (jim/engines/drumsynth.h's JIM_DRUMSYNTH_NOTE_BASE) */
 
 static void send_param(jim_unit unit, unsigned place, int e)
@@ -1730,7 +1731,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         const jim_event ev = { 0, JIM_EVENT_BEND, 0, 0, 0, (q15)(os.bend * Q15_MAX) };
         jim_audio_send_to(keyboard_channel(), 0, &ev);
     } else if (down && (key == JIM_KEY_LEFT || key == JIM_KEY_RIGHT)) {
-        os.octave = clamp(os.octave + (key == JIM_KEY_RIGHT ? 1 : -1), -2, 2);
+        os.octave = clamp(os.octave + (key == JIM_KEY_RIGHT ? 1 : -1), -OCTAVES, OCTAVES);
         os.octave_until = os.now_ms + 1000u; /* shown big for a second (the stock's) */
     } else if (key == JIM_KEY_SHIFT) {
         os.shift = down;

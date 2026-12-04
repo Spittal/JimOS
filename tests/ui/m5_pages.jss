@@ -69,6 +69,23 @@ expect ui octave == 1
 expect screen golden/m5-octave.png
 press left
 expect ui octave == 0
+press right          # -3..+3 (the owner)
+press right
+press right
+press right
+expect ui octave == 3
+press left
+press left
+press left
+press left
+press left
+press left
+press left
+expect ui octave == -3
+press right
+press right
+press right
+expect ui octave == 0
 wait 1100ms
 expect no ui octave
 
