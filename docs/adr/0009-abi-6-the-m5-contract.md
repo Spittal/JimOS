@@ -246,3 +246,10 @@ every ABI 6 module working unchanged:
 - **In the simulator**, `tilt X Y Z` sets what the accelerometer reads; `tilt none` removes it.
 
 JimOS ships no module that uses it yet; the stock firmware's G-force LFO is the obvious first.
+
+### Amendment (2026-12-03): a sample's size (M7)
+
+The owner: "show the sample size in the browser and let the user make dumb idiot mistakes". `jim_samples` gains
+`bytes(index)`, the file's size (0 past the end), at the struct's end. A module built before it still works; a host
+before it leaves it null, and the library then shows no size. The library module shows each sample's size in its list
+("53 kB", "1.4 MB"); loaded and playing stay visible through its waveform and playhead.

@@ -30,6 +30,8 @@ int jim_store_name_ok(const char *name);
 /* How many samples, and the `index`-th's name (without ".wav"); 0, or -1 past the end. */
 uint32_t jim_samples_count(void);
 int jim_samples_name(uint32_t index, char *out, uint32_t max);
+/* The `index`-th sample's file size in bytes (0 past the end): shown in the browser (the owner, 2026-12-03). */
+uint32_t jim_samples_bytes(uint32_t index);
 /* The `index`-th sample's 16-bit frames into `into`, at most `max_bytes`: bytes read, or -1 (no such sample, or not
  * 16-bit mono 44.1 kHz PCM WAV). By name: the same. */
 int32_t jim_samples_read(uint32_t index, void *into, uint32_t max_bytes);

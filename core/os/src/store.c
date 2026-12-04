@@ -109,16 +109,28 @@ JIM_COLD static int is_wav(const char *name, unsigned *stem)
 }
 
 /* The `index`-th .wav file of the library: its file name. 0, or -1. */
-JIM_COLD static int nth_sample(uint32_t index, char file[JIM_STORE_NAME_MAX + 1u])
+JIM_COLD static int nth_sample_bytes(uint32_t index, char file[JIM_STORE_NAME_MAX + 1u], uint32_t *bytes)
 {
     uint32_t seen = 0;
-    for (unsigned i = 0; jim_store_list(JIM_SAMPLES_DIR, i, file, 0) == 0; i++) {
+    for (unsigned i = 0; jim_store_list(JIM_SAMPLES_DIR, i, file, bytes) == 0; i++) {
         unsigned stem;
         if (is_wav(file, &stem) && seen++ == index) {
             return 0;
         }
     }
     return -1;
+}
+
+JIM_COLD static int nth_sample(uint32_t index, char file[JIM_STORE_NAME_MAX + 1u])
+{
+    return nth_sample_bytes(index, file, 0);
+}
+
+JIM_COLD uint32_t jim_samples_bytes(uint32_t index)
+{
+    char file[JIM_STORE_NAME_MAX + 1u];
+    uint32_t bytes = 0;
+    return nth_sample_bytes(index, file, &bytes) ? 0u : bytes;
 }
 
 JIM_COLD uint32_t jim_samples_count(void)

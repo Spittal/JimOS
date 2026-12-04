@@ -94,7 +94,7 @@ static volatile int monitor; /* the mic key: the input channel is heard (and so 
 /* fast_more: the platform's other fast memory (ADR 0009). The arenas' records are main-loop data: SDRAM. */
 static jim_arena fast_arena MAIN_LOOP_DATA, fast_more MAIN_LOOP_DATA, slow_arena MAIN_LOOP_DATA;
 /* ADR 0009: the sample library, for modules' main-loop code (jim/store.h) */
-static const jim_samples library = { jim_samples_count, jim_samples_name, jim_samples_read };
+static const jim_samples library = { jim_samples_count, jim_samples_name, jim_samples_read, jim_samples_bytes };
 static jim_motion motion; /* M7: the unit's motion, for JIM_FLAG_MOTION modules (follow_motion) */
 static void *idle_scratch; /* E101 */
 static uint32_t idle_scratch_bytes;

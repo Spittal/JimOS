@@ -32,6 +32,7 @@ typedef struct library {
     int32_t count, selected, loaded, request;
     int32_t first_row; /* the cached names' first index */
     char names[ROWS][NAME_MAX];
+    char sizes[ROWS][8]; /* each row's file size, "86 kB", "1.4 MB" (the owner, 2026-12-03: shown in the browser) */
     uint8_t named; /* rows cached */
     /* shared: idle() writes length and the head, then sets ready; process() plays only while ready */
     volatile uint8_t ready, restart;
@@ -153,6 +154,29 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->level = 0x7FFF0000;
 }
 
+/* A size for the list: "" if unknown (a host before the ABI 6 amendment), kB below 1 MB, else MB to a tenth. */
+static JIM_COLD void size_text(char out[8], uint32_t bytes)
+{
+    char n[12];
+    out[0] = 0;
+    if (!bytes) {
+        return;
+    }
+    if (bytes < 1000000u) {
+        jim_decimal(n, (int32_t)((bytes + 999u) / 1000u));
+        jim_str_copy(out, 8, n);
+        jim_str_append(out, 8, " kB");
+        return;
+    }
+    const uint32_t tenths = (bytes + 50000u) / 100000u;
+    jim_decimal(n, (int32_t)(tenths / 10u));
+    jim_str_copy(out, 8, n);
+    jim_str_append(out, 8, ".");
+    n[0] = (char)('0' + tenths % 10u), n[1] = 0;
+    jim_str_append(out, 8, n);
+    jim_str_append(out, 8, " MB");
+}
+
 /* The rows around the cursor, and the chosen sample into memory (storage: milliseconds, so here, never in process). */
 static JIM_COLD void idle(void *state)
 {
@@ -173,6 +197,7 @@ static JIM_COLD void idle(void *state)
         if (s->samples->name((uint32_t)(first + r), s->names[r], NAME_MAX) != 0) {
             break;
         }
+        size_text(s->sizes[r], s->samples->bytes ? s->samples->bytes((uint32_t)(first + r)) : 0u);
         s->named++;
     }
     if (s->count > 0 && s->selected != s->loaded && s->data) {
@@ -213,7 +238,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_ui_row rows[ROWS];
     for (int r = 0; r < s->named; r++) {
         rows[r].name = s->names[r];
-        rows[r].value = s->first_row + r == s->loaded ? (s->ready && !s->ended && s->length ? "playing" : "loaded") : "";
+        rows[r].value = s->sizes[r]; /* loaded and playing: the waveform and its playhead below */
         rows[r].bars[0] = rows[r].bars[1] = rows[r].bars[2] = 0;
     }
     jim_ui_list(c, rows, s->named, s->selected - s->first_row);

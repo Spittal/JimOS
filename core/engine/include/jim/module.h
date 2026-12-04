@@ -142,6 +142,7 @@ typedef struct jim_samples {
     uint32_t (*count)(void);
     int (*name)(uint32_t index, char *out, uint32_t max);           /* 0, or -1 past the end */
     int32_t (*read)(uint32_t index, void *into, uint32_t max_bytes); /* 16-bit mono 44.1 kHz: bytes read, or -1 */
+    uint32_t (*bytes)(uint32_t index); /* ABI 6 amendment (M7): its file's size (0 past the end), for a browser */
 } jim_samples;
 
 /* ABI 6 amendment (M7, ADR 0009): the unit's motion, the accelerometer, read-only, updated by the host in the main

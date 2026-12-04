@@ -50,7 +50,12 @@ static int32_t lib_read(uint32_t i, void *into, uint32_t max_bytes)
     return (int32_t)(2u * n);
 }
 
-static const jim_samples fake = { lib_count, lib_name, lib_read };
+static uint32_t lib_bytes(uint32_t i)
+{
+    return i < fake_count ? 44u + 2u * fake_frames[i] : 0u;
+}
+
+static const jim_samples fake = { lib_count, lib_name, lib_read, lib_bytes };
 
 #define LONG 50000u
 static q31 out_l[LONG], out_r[LONG];
@@ -237,7 +242,7 @@ static void test_screen(void)
     fake_count = FAKE;
     CHECK(text_is(drawn("list.selected"), "kick"));
     CHECK(text_is(drawn("list.rows"), "3"));
-    CHECK(text_is(drawn("list.value"), "playing"));
+    CHECK(text_is(drawn("list.value"), "5 kB")); /* 4,044 bytes, rounded up: its size (the owner: shown in the browser) */
     send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, 2);
     CHECK(text_is(drawn("list.selected"), "square"));
 }
