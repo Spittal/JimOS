@@ -20,6 +20,7 @@
 #define FIRST_ID 0x101u
 #define MAX_ID 0x3FFFFu     /* the tags carry 18 bits of parent */
 #define MAX_CHUNK 0x10000u  /* 128 MB a file */
+#define LIVE_STEP 1024u     /* map entries a mount step counts (E135) */
 #define NO_NAME 0xFFFFFFFFu
 #define NO_OBJECT 0xFFFFFFFFu
 #define TEMP_PREFIX ".jimos."
@@ -1258,6 +1259,7 @@ JIM_COLD static int take(jim_fs *fs, uint32_t b, uint32_t p, const jim_yaffs_tag
     }
     jim_fs_object *o = find(fs, id);
     if (!o && !(o = add_object(fs, id))) {
+        fs->stats.fail = 1; /* the object table full */
         return -1;
     }
     o->pages++;
@@ -1279,6 +1281,12 @@ JIM_COLD static int take(jim_fs *fs, uint32_t b, uint32_t p, const jim_yaffs_tag
             parent = 0;
             size = 0;
         }
+        if (type == JIM_YAFFS_FILE && chunks_of(size) > MAX_CHUNK) {
+            fs->stats.odd_headers++; /* a size no file here can have: kept as unreadable, data and all */
+            type = 0;
+            parent = 0;
+            size = 0;
+        }
         o->type = (uint8_t)type;
         o->parent = parent;
         const int live = type <= JIM_YAFFS_SPECIAL && parent != JIM_YAFFS_UNLINKED && parent != JIM_YAFFS_DELETED &&
@@ -1293,7 +1301,8 @@ JIM_COLD static int take(jim_fs *fs, uint32_t b, uint32_t p, const jim_yaffs_tag
                 map_trim(fs, o, n, 0); /* newer data past its size: not the file's */
             }
             o->flags &= (uint8_t)~O_GROW;
-            if (n > MAX_CHUNK || map_grow(fs, o, n)) {
+            if (map_grow(fs, o, n)) {
+                fs->stats.fail = 3; /* the chunk pool full */
                 return -1;
             }
         } else {
@@ -1313,6 +1322,7 @@ JIM_COLD static int take(jim_fs *fs, uint32_t b, uint32_t p, const jim_yaffs_tag
     }
     o->flags |= O_GROW; /* data newer than any header of it: kept until its header says */
     if (map_grow(fs, o, chunk)) {
+        fs->stats.fail = 4; /* the chunk pool full (data before its header) */
         return -1;
     }
     if (!map_get(fs, o, chunk)) {
@@ -1613,28 +1623,35 @@ JIM_COLD static int mount_step(jim_fs *fs)
         }
         fs->phase = M_LIVE;
         fs->at = 0;
+        fs->live_c = 0;
         return 1;
-    default: { /* M_LIVE: the pages each block's live ones */
+    default: { /* M_LIVE: the pages each block's live ones; a bounded number of map entries a step, resuming inside a
+              * file's map (one big file's map in a step was 202 ms on the unit, E135) */
         uint32_t entries = 0;
-        while (fs->at < JIM_FS_OBJECTS && entries < 16384u) {
-            const jim_fs_object *o = &fs->objects[fs->at++];
+        while (fs->at < JIM_FS_OBJECTS && entries < LIVE_STEP) {
+            const jim_fs_object *o = &fs->objects[fs->at];
             if (!o->flags) {
+                fs->at++;
                 continue;
             }
-            if (o->header && ((o->flags & O_LIVE) || o->pages > 1u)) {
-                live_add(fs, o->header, 1);
+            if (fs->live_c == 0) {
+                if (o->header && ((o->flags & O_LIVE) || o->pages > 1u)) {
+                    live_add(fs, o->header, 1);
+                }
+                fs->live_c = 1;
             }
-            for (uint32_t c = 1; c <= o->map_n; c++) {
-                const uint32_t a = map_get(fs, o, c);
+            for (; fs->live_c <= o->map_n && entries < LIVE_STEP; fs->live_c++, entries++) {
+                const uint32_t a = map_get(fs, o, fs->live_c);
                 live_add(fs, a, 1);
                 fs->stats.chunks += a != 0;
             }
-            entries += o->map_n + 1u;
-        }
-        if (fs->at == JIM_FS_OBJECTS) {
-            if (fs->pool_garbage > fs->pool_used / 8u) {
-                compact_maps(fs);
+            if (fs->live_c > o->map_n) {
+                fs->live_c = 0;
+                fs->at++;
             }
+            entries++;
+        }
+        if (fs->at == JIM_FS_OBJECTS) { /* (the maps' pool is compacted when it needs room: map_grow) */
             fs->state = JIM_FS_READY;
             fs->gen++;
         }
@@ -2186,6 +2203,8 @@ JIM_COLD void jim_fs_stream_abort(jim_fs *fs)
 JIM_COLD void jim_fs_stats_of(const jim_fs *fs, jim_fs_stats *out)
 {
     *out = fs->stats;
+    out->pool_used = fs->pool_used;
+    out->pool_max = fs->pool_max;
     out->live_pages = out->dead_pages = 0;
     for (uint32_t b = FIRST; b < BLOCKS; b++) {
         const jim_fs_block *k = &fs->blocks[b];

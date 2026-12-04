@@ -94,6 +94,9 @@ typedef struct {
     uint32_t ecc_fixed, ecc_failed;
     uint32_t queued_bytes, queued_ops, queued_pages;
     uint32_t programs, erases, reads, gc_copies, gc_erases, marked_bad, cleanups;
+    uint32_t fail; /* why a mount failed: 1 objects full, 3/4 the chunk pool full */
+    uint32_t odd_headers; /* headers with an impossible size: kept as unreadable */
+    uint32_t pool_used, pool_max;
 } jim_fs_stats;
 
 typedef struct {
@@ -134,6 +137,7 @@ typedef struct {
     /* mounting */
     uint32_t phase, at, page, budget, tag_count, list_dir, list_gen, list_count;
     jim_fs_stats stats;
+    uint32_t live_c; /* mounting's live count: the next chunk of the object at `at` (0: its header first) */
 } jim_fs;
 
 enum { JIM_FS_MOUNTING, JIM_FS_READY, JIM_FS_FAILED };
