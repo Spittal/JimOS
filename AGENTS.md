@@ -59,7 +59,8 @@ Several agents may work at once, each in its own worktree (`scripts/worktree.sh 
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
 scripts/worktree.sh NAME        # a worktree ../jimos-NAME on branch lane/NAME, for a parallel agent
 scripts/check.sh            # ~2 s: safety, layering, tables, host build + tests, Blackfin build (before every commit)
-scripts/check.sh --device   # also the Blackfin simulator tests (~100 s) and benchmark: core/ or engines/ changed, releases
+scripts/check.sh --device   # also the Blackfin simulator tests and benchmark, only those whose program changed (seconds): core/ or engines/ changed, releases
+scripts/check.sh --device --full   # every Blackfin test (~130 s): milestones
 cmake --preset host && cmake --build --preset host && ctest --preset host
 ./build/host/platform/host/jimos-render chords out.wav sub   # engine: sine (default), sub, sub-blep4
 python3 -I tools/audio_stats.py out.wav                     # levels, clipping, DC, stereo, brightness
