@@ -152,6 +152,10 @@ int jim_os_take_sample(uint32_t index);
  * modulator's offset is added and sent when it changed. Targets follow their places when a chain changes; a removed
  * target is dropped. 0, or -1. */
 int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned place, int param);
+/* A live module's load() given `data` (copied) from the audio path between process() calls: only a module with
+ * JIM_FLAG_LIVE_LOAD (the tape, the mixer: kept across restarts). 0, or -1 (not such a module, too big, or busy). */
+#define JIM_STATE_LIVE_MAX 256u
+int jim_os_load_live(jim_unit unit, unsigned place, const void *data, uint32_t bytes, uint16_t version);
 /* A modulator's target as the main loop knows it (following the chain's changes): 0, or -1 if it has none. */
 int jim_os_route_of(jim_unit unit, unsigned mod, jim_unit *target, unsigned *place, int *param);
 /* The modulators' order in their list (T4): `order` gets (or, `set`, gives) each list row's modulator 0..7. */

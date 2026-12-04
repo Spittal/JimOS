@@ -1,6 +1,7 @@
 /* The RAM store kept in the stock storage area (yaffs_store.h). */
 #include "yaffs_store.h"
 
+#include "jim/gfx.h"
 #include "jim/hal.h"
 #include "jim/module.h"
 #include "store_ram.h"
@@ -36,6 +37,7 @@ static struct {
     uint8_t *staging; /* the store's free memory, where the snapshot's data is read */
     /* saving */
     uint32_t saved_gen, seen_gen, changed_at, gen, id, chunk, total, saves, sweep_left, failures;
+    uint32_t sum_at, sum_table, sum_data; /* the snapshot's sums, SUM_SLICE bytes a pass (E132: 81 KB took 26 ms) */
     uint8_t header[HEADER];
     jim_yaffs_flash flash;
     int touched;
@@ -47,6 +49,7 @@ static struct {
     char stream_name[64];
     int resave; /* the snapshot loaded doesn't record this filesystem's state: save once, for a fast next start */
 } st IN_SDRAM;
+#define SUM_SLICE 8192u /* bytes summed a main-loop pass: about 2.6 ms on the unit (E132) */
 static uint8_t table[TABLE_MAX] IN_SDRAM;
 static uint8_t page[PAGE] IN_SDRAM;
 static uint8_t stream_page[PAGE] IN_SDRAM, stream_first[PAGE] IN_SDRAM; /* the chunk filling; the first, kept */
@@ -215,18 +218,18 @@ JIM_COLD static void load_step(void)
             reject();
             return;
         }
-        for (uint32_t i = 0; i < n; i++) {
+        for (uint32_t i = 0; i < n; i++) { /* summed as it comes, a page a pass (E132: at once, 26 ms) */
             const uint32_t at = st.read + i - HEADER;
             if (at < st.table_bytes) {
                 table[at] = page[i];
+                st.table_sum = (st.table_sum ^ page[i]) * 0x01000193u;
             } else {
                 st.staging[at - st.table_bytes] = page[i];
+                st.data_sum = (st.data_sum ^ page[i]) * 0x01000193u;
             }
         }
         st.read += n;
         if (st.read == st.size) {
-            st.table_sum = fnv(st.table_sum, table, st.table_bytes);
-            st.data_sum = fnv(st.data_sum, st.staging, st.data_bytes);
             if (st.table_sum != le32(st.header + 12) || st.data_sum != le32(st.header + 16)) {
                 reject();
             }
@@ -292,11 +295,33 @@ JIM_COLD static void save_step(void)
             return;
         }
         if (st.chunk == 0) { /* the header, then the file's first header */
+            if (st.sum_at < table_bytes + used) { /* the sums first, a slice a pass */
+                const uint32_t end = st.sum_at + SUM_SLICE < table_bytes + used ? st.sum_at + SUM_SLICE : table_bytes + used;
+                if (st.sum_at < table_bytes) {
+                    const uint32_t to = end < table_bytes ? end : table_bytes;
+                    st.sum_table = fnv(st.sum_table, tbl + st.sum_at, to - st.sum_at);
+                    st.sum_at = to;
+                }
+                if (st.sum_at >= table_bytes && end > st.sum_at) {
+                    st.sum_data = fnv(st.sum_data, memory + (st.sum_at - table_bytes), end - st.sum_at);
+                    st.sum_at = end;
+                }
+                if (st.sum_at < table_bytes + used) {
+                    return;
+                }
+            }
+            const int ready = jim_yaffs_ready_step(&st.w); /* a NAND operation a pass (E132) */
+            if (ready) {
+                if (ready < 0) {
+                    abandon();
+                }
+                return;
+            }
             put32(st.header, MAGIC);
             put32(st.header + 4, table_bytes);
             put32(st.header + 8, used);
-            put32(st.header + 12, fnv(0x811C9DC5u, tbl, table_bytes));
-            put32(st.header + 16, fnv(0x811C9DC5u, memory, used));
+            put32(st.header + 12, st.sum_table);
+            put32(st.header + 16, st.sum_data);
             put32(st.header + 20, fnv(0x811C9DC5u, st.header, 20));
             put32(st.header + 24, st.fs.te_max_sequence); /* E127: the next start's fast mount checks these */
             put32(st.header + 28, st.fs.max_object);
@@ -317,6 +342,13 @@ JIM_COLD static void save_step(void)
                 st.saved_gen = st.gen; /* no room, or a flash error: not saved; tried again at the next change */
                 st.failures++;
                 st.job = IDLE;
+            }
+            return;
+        }
+        const int ready = jim_yaffs_ready_step(&st.w); /* a NAND operation a pass (E132) */
+        if (ready) {
+            if (ready < 0) {
+                abandon();
             }
             return;
         }
@@ -343,6 +375,9 @@ JIM_COLD static void save_step(void)
         return;
     }
     if (st.job == SAVE_REMOVE) { /* the older snapshots, one a step; then region A, once */
+        if (jim_yaffs_ready_step(&st.w) > 0) {
+            return; /* (a failure: the removal below fails too, and is tried again at the next save) */
+        }
         const uint32_t dir = jim_yaffs_lookup(&st.fs, DIR);
         for (uint32_t i = 0; dir; i++) {
             const uint32_t e = jim_yaffs_entry(&st.fs, dir, i);
@@ -404,6 +439,8 @@ JIM_COLD void jim_op1_yaffs_store_tick(uint32_t now_ms)
             st.job = SAVE_PAGES; /* a sweep in progress gives way */
             st.gen = gen;
             st.chunk = 0;
+            st.sum_at = 0;
+            st.sum_table = st.sum_data = 0x811C9DC5u;
             st.id = 0;
             return;
         }
@@ -411,7 +448,22 @@ JIM_COLD void jim_op1_yaffs_store_tick(uint32_t now_ms)
             return;
         }
     }
+    const uint32_t job = st.job, chunk = st.chunk, t0 = jim_hal_cycles();
     save_step();
+    const uint32_t hz = jim_hal_cycles_hz(), us = hz >= 1000000u ? (jim_hal_cycles() - t0) / (hz / 1000000u) : 0u;
+    if (us >= 8000u) { /* a main-loop pass this long shows (the UI's smoothness): which step it was */
+        char line[64], n[12];
+        static const char *const jobs[] = { "idle", "pages", "remove", "sweep" };
+        jim_str_copy(line, sizeof line, "slow step: ");
+        jim_str_append(line, sizeof line, job < 4u ? jobs[job] : "?");
+        jim_str_append(line, sizeof line, " chunk ");
+        jim_decimal(n, (int32_t)chunk);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ", us ");
+        jim_decimal(n, (int32_t)us);
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "store", line);
+    }
 }
 
 int jim_op1_yaffs_store_state(void)
@@ -600,6 +652,10 @@ int32_t jim_op1_yaffs_store_stream(int handle, const void *data, uint32_t bytes)
     uint32_t taken = 0, written = 0;
     if (jim_yaffs_free_blocks(&st.fs) <= JIM_YAFFS_RESERVE + 2u) {
         return -1; /* full: two blocks above the reserve kept, so the end can still write its header and close */
+    }
+    const int ready = jim_yaffs_ready_step(&st.w); /* a block's summary or erase due: that is this pass's (E132) */
+    if (ready) {
+        return ready < 0 ? -1 : 0;
     }
     while (taken < bytes && written < 2u) { /* two chunks a call at most */
         const uint32_t room = PAGE - st.stream_fill, n = bytes - taken < room ? bytes - taken : room;

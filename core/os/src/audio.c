@@ -60,7 +60,16 @@ static struct {
 static const jim_module *instruments[JIM_UNITS][INSTRUMENTS] MAIN_LOOP_DATA;
 static unsigned instrument_count[JIM_UNITS] MAIN_LOOP_DATA;
 
-enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS, CMD_ROUTE };
+enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS, CMD_ROUTE, CMD_LOAD };
+/* Loads into a live state (JIM_FLAG_LIVE_LOAD): the bytes wait here until the audio path has used them. */
+#define LIVE_LOADS 4u
+static struct {
+    uint8_t data[JIM_STATE_LIVE_MAX];
+    uint32_t bytes, mark;
+    uint16_t version;
+    uint8_t busy;
+} live_loads[LIVE_LOADS] MAIN_LOOP_DATA;
+
 static struct {
     uint8_t command, unit, place;
     jim_event event;
@@ -417,6 +426,9 @@ JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_
         for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
             view_routes[r][k].to = 0;
         }
+    }
+    for (unsigned k = 0; k < LIVE_LOADS; k++) {
+        live_loads[k].busy = 0;
     }
     for (unsigned i = 0; i < PENDING; i++) { /* frees waiting for the old arenas would land in the new ones */
         pending[i].state = pending[i].bulk = 0;
@@ -1017,6 +1029,38 @@ JIM_COLD int jim_os_route(jim_unit unit, unsigned mod, jim_unit target, unsigned
     return 0;
 }
 
+JIM_COLD int jim_os_load_live(jim_unit unit, unsigned place, const void *data, uint32_t bytes, uint16_t version)
+{
+    const jim_module *m = (unsigned)unit < JIM_UNITS && place < PLACES ? view[unit][place].module : 0;
+    if (!m || !m->load || !(m->flags & JIM_FLAG_LIVE_LOAD) || bytes > JIM_STATE_LIVE_MAX || queue_full()) {
+        return -1;
+    }
+    unsigned k = LIVE_LOADS;
+    for (unsigned i = 0; i < LIVE_LOADS && k == LIVE_LOADS; i++) {
+        if (live_loads[i].busy && jim_audio_reached(live_loads[i].mark)) {
+            live_loads[i].busy = 0; /* used: free again */
+        }
+        k = !live_loads[i].busy ? i : k;
+    }
+    if (k == LIVE_LOADS) {
+        return -1; /* busy: again later */
+    }
+    const uint8_t *b = data;
+    for (uint32_t i = 0; i < bytes; i++) {
+        live_loads[k].data[i] = b[i];
+    }
+    live_loads[k].bytes = bytes;
+    live_loads[k].version = version;
+    live_loads[k].busy = 1;
+    const jim_event ev = { 0, JIM_EVENT_PARAM, (uint8_t)k, 0, 0, 0 };
+    if (push(CMD_LOAD, unit, place, &ev, 0, 0) != 0) {
+        live_loads[k].busy = 0;
+        return -1;
+    }
+    live_loads[k].mark = jim_audio_mark();
+    return 0;
+}
+
 JIM_COLD int jim_os_route_of(jim_unit unit, unsigned mod, jim_unit *target, unsigned *place, int *param)
 {
     const int r = route_index((unsigned)unit);
@@ -1359,6 +1403,14 @@ static void apply(uint32_t t)
             follow_places(unit, place, place + 1u, 0);
         }
         break;
+    case CMD_LOAD: { /* JIM_FLAG_LIVE_LOAD: between process() calls, so process never sees half of it */
+        const unsigned k = queue[i].event.note;
+        const place_t *g = &graph[unit][place];
+        if (k < LIVE_LOADS && g->module && g->module->load && (g->module->flags & JIM_FLAG_LIVE_LOAD)) {
+            (void)g->module->load(g->state, live_loads[k].data, live_loads[k].bytes, live_loads[k].version);
+        }
+        break;
+    }
     case CMD_BYPASS:
         if (place == JIM_NOTE_PLACE) { /* the note effect on (0) or off (1): off, its last notes still go out */
             flush[unit] = graph[unit][place].module && queue[i].event.note && !graph[unit][place].bypassed;

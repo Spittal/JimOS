@@ -66,6 +66,9 @@ typedef enum jim_module_kind {
 #define JIM_FLAG_INPUT 0x2u /* a source hearing the platform's input: process() gets it, monitored or not (a sampler) */
 #define JIM_FLAG_TAIL 0x4u  /* runs on silence while its channel's source is off, so a tail isn't cut (a delay) */
 #define JIM_FLAG_MOTION 0x8u /* reads the unit's motion (config.motion; ABI 6 amendment, M7) */
+#define JIM_FLAG_LIVE_LOAD 0x10u /* ABI 6 amendment (2026-12-04): its load() may be given its live state, by the host
+                                  * from the audio path between process() calls (the setup kept across restarts, for a
+                                  * module too big to put again: the tape): load must then be short, no allocation */
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
  * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest. */
@@ -272,7 +275,8 @@ typedef struct jim_module {
 
     /* ABI 6 (ADR 0009), all optional. */
     /* Presets: what the host's values don't hold (a kit, slice points), 0 for nothing; main loop, reads state as draw
-     * does; 0 while recording. load: 0, or -1 to refuse; only on a state outside the audio graph, after init. */
+     * does; 0 while recording. load: 0, or -1 to refuse; only on a state outside the audio graph, after init (or, with
+     * JIM_FLAG_LIVE_LOAD, its live state from the audio path). */
     uint32_t (*save)(const void *state, void *out, uint32_t max);
     int (*load)(void *state, const void *in, uint32_t bytes, uint16_t version);
     /* How many bytes at bulk's start hold its sample (16-bit mono, 44.1 kHz, little-endian). The host keeps samples in

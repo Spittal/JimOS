@@ -45,6 +45,11 @@ typedef struct {
     char name[256];
 } jim_yaffs_writer;
 
+/* A step due before the next page can be written (TE's checkpoint dropped, a block's summary, a new block erased),
+ * taken now: 1 if one was taken, 0 if none is due, -1 on a failure. A caller that writes a page a main-loop pass calls
+ * it first and writes only when it returns 0, so no pass holds more than one NAND operation. */
+int jim_yaffs_ready_step(jim_yaffs_writer *w);
+
 void jim_yaffs_writer_init(jim_yaffs_writer *w, jim_yaffs *fs, jim_yaffs_flash flash);
 /* A new file `name` in directory `dir` ("/" or "/a/b") holding `bytes` bytes: its object id, or 0 (no such
  * directory, the name taken or invalid, no room, or a flash error). */

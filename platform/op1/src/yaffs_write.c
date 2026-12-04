@@ -82,16 +82,17 @@ JIM_COLD static int drop_checkpoint(jim_yaffs_writer *w)
     if (fs->blocks_checkpoint > sizeof fs->checkpoint / sizeof fs->checkpoint[0]) {
         return -1; /* more than we kept the places of: leave the filesystem alone */
     }
-    for (uint32_t i = 0; i < fs->blocks_checkpoint; i++) {
-        const uint32_t b = fs->checkpoint[i];
+    if (fs->blocks_checkpoint) { /* a block a call (ready_step: an erase a pass); no write until all are gone */
+        const uint32_t b = fs->checkpoint[fs->blocks_checkpoint - 1u];
         if (b < JIM_YAFFS_FIRST_BLOCK || w->flash.erase(w->flash.ctx, b)) {
             return -1;
         }
         const uint32_t k = b - JIM_YAFFS_FIRST_BLOCK;
         fs->free_map[k >> 3] |= (uint8_t)(1u << (k & 7u));
         fs->blocks_free++;
+        fs->blocks_checkpoint--;
+        return 0;
     }
-    fs->blocks_checkpoint = 0;
     w->checkpoint_gone = 1;
     return 0;
 }
@@ -122,11 +123,19 @@ JIM_COLD static void make_spare(jim_yaffs_writer *w, uint32_t obj, uint32_t chun
 }
 
 /* w->data as the next page, with these tags: a new block when needed (the full one closed with its summary). */
-JIM_COLD static int put_page(jim_yaffs_writer *w, uint32_t obj, uint32_t chunk, uint32_t bytes)
+/* One of the steps before a page can be written, if one is due: TE's checkpoint dropped, the full block's summary
+ * written, or a new block erased. 1 if it did one (a NAND operation: a main-loop pass's worth), 0 if none was due, -1
+ * on a failure. jim_yaffs_ready_step lets a caller take them a pass each (E132: all at once, 14 ms). */
+JIM_COLD static int ready_step(jim_yaffs_writer *w)
 {
     jim_yaffs *fs = w->fs;
-    if (drop_checkpoint(w)) {
-        return -1;
+    if (!w->checkpoint_gone) {
+        if (drop_checkpoint(w)) {
+            return -1;
+        }
+        if (!w->checkpoint_gone) {
+            return 1; /* a block erased */
+        }
     }
     if (w->block && w->page == PAGES - 1u) { /* the block's last page: its summary */
         uint8_t *keep = w->keep;
@@ -143,6 +152,7 @@ JIM_COLD static int put_page(jim_yaffs_writer *w, uint32_t obj, uint32_t chunk, 
             return -1;
         }
         w->block = 0;
+        return 1;
     }
     if (!w->block) {
         if (jim_yaffs_free_blocks(fs) <= JIM_YAFFS_RESERVE) {
@@ -165,6 +175,23 @@ JIM_COLD static int put_page(jim_yaffs_writer *w, uint32_t obj, uint32_t chunk, 
         fs->blocks_used++;
         for (uint32_t i = 0; i < sizeof w->summary; i++) {
             w->summary[i] = 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+JIM_COLD int jim_yaffs_ready_step(jim_yaffs_writer *w)
+{
+    return ready_step(w);
+}
+
+JIM_COLD static int put_page(jim_yaffs_writer *w, uint32_t obj, uint32_t chunk, uint32_t bytes)
+{
+    jim_yaffs *fs = w->fs;
+    for (int r; (r = ready_step(w)) != 0;) { /* whatever is still due, at once */
+        if (r < 0) {
+            return -1;
         }
     }
     make_spare(w, obj, chunk, bytes);

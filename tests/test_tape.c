@@ -471,6 +471,29 @@ static void test_rec_and_a_key(void)
     CHECK(note_is("tape.takes", "1"));
 }
 
+/* The settings kept across restarts (the owner, 2026-12-04): speed, track, count-in and the loop saved, then loaded
+ * into a fresh tape (as the host does, live); another version refused. */
+static void test_settings_saved(void)
+{
+    start();
+    send(JIM_EVENT_PARAM, 2, 0, 0, (q15)(19 * Q15_MAX / 24)); /* white: +7 semitones */
+    send(JIM_EVENT_TAP, 1, 0, 0, 0);  /* the count-in on */
+    press(JIM_MKEY_T3, 0);            /* track 3 */
+    CHECK(note_is("tape.speed", "+7 st"));
+    uint8_t saved[64];
+    const uint32_t n = jim_engine_tape.save(state, saved, sizeof saved);
+    CHECK(n > 0);
+    start();
+    CHECK(note_is("tape.speed", "0 st"));
+    CHECK(note_is("tape.count_in", "off"));
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, (uint16_t)(jim_engine_tape.state_version + 1u)), -1);
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, jim_engine_tape.state_version), 0);
+    CHECK(note_is("tape.speed", "+7 st"));
+    CHECK(note_is("tape.count_in", "on"));
+    CHECK(note_is("tape.track", "3"));
+    CHECK((jim_engine_tape.flags & JIM_FLAG_LIVE_LOAD) != 0);
+}
+
 /* With the host's clock the count-in's beats are the clock's: its next beat, then a bar of its beats; the metronome
  * clicks them when it runs, else the tape. 120 BPM, 3/4, the clock half a beat in: the first click 11025 frames on,
  * recording from 11025 + 3 x 22050 = 77175. */
@@ -620,6 +643,7 @@ int main(void)
     RUN(test_count_in);
     RUN(test_count_in_follows_the_clock);
     RUN(test_rec_and_a_key);
+    RUN(test_settings_saved);
     RUN(test_scrub_flywheel);
     RUN(test_speed_semitones);
     RUN(test_gain_shown);

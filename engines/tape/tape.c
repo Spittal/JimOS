@@ -1595,6 +1595,69 @@ static const jim_key_help key_help[] = {
     { 0, 0, 0 },
 };
 
+/* The tape's settings, kept across restarts (the owner, 2026-12-04; the host's live/setup): the speed, levels, track,
+ * direction, count-in and loop. Not what is on the tape. JIM_FLAG_LIVE_LOAD: load sets plain fields only, so the host
+ * may give it the live state between process() calls. */
+#define SETTINGS_VERSION 1u
+#define SETTINGS_BYTES 24u
+
+static JIM_COLD void put_u32(uint8_t *o, uint32_t v)
+{
+    o[0] = (uint8_t)v, o[1] = (uint8_t)(v >> 8), o[2] = (uint8_t)(v >> 16), o[3] = (uint8_t)(v >> 24);
+}
+
+static JIM_COLD uint32_t get_u32(const uint8_t *b)
+{
+    return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+}
+
+static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
+{
+    const tape_state *s = state;
+    uint8_t *o = out;
+    if (max < SETTINGS_BYTES) {
+        return 0;
+    }
+    put_u32(o, (uint32_t)s->speed);
+    o[4] = (uint8_t)s->semis;
+    o[5] = s->track;
+    o[6] = s->reverse;
+    o[7] = s->count_in;
+    o[8] = (uint8_t)s->rec_level, o[9] = (uint8_t)((uint16_t)s->rec_level >> 8);
+    o[10] = (uint8_t)s->out_level, o[11] = (uint8_t)((uint16_t)s->out_level >> 8);
+    o[12] = s->loop_on;
+    o[13] = s->loop_set;
+    o[14] = o[15] = 0;
+    put_u32(o + 16, s->loop_start);
+    put_u32(o + 20, s->loop_end);
+    return SETTINGS_BYTES;
+}
+
+static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t version)
+{
+    tape_state *s = state;
+    const uint8_t *b = in;
+    if (version != SETTINGS_VERSION || bytes < SETTINGS_BYTES) {
+        return -1;
+    }
+    const int32_t speed = (int32_t)get_u32(b);
+    const uint32_t start = get_u32(b + 16), end = get_u32(b + 20);
+    s->speed = speed < UNITY / 4 ? UNITY / 4 : speed > UNITY * 4 ? UNITY * 4 : speed; /* -24..+24 semitones at most */
+    s->semis = (int8_t)b[4] < -24 ? -24 : (int8_t)b[4] > 24 ? 24 : (int8_t)b[4];
+    s->track = b[5] < TRACKS ? b[5] : 0u;
+    s->reverse = b[6] ? 1u : 0u;
+    s->count_in = b[7] ? 1u : 0u;
+    s->rec_level = (q15)((uint16_t)(b[8] | b[9] << 8) & 0x7FFFu);
+    s->out_level = (q15)((uint16_t)(b[10] | b[11] << 8) & 0x7FFFu);
+    if (start < end && end <= TAPE_LEN) {
+        s->loop_start = start;
+        s->loop_end = end;
+        s->loop_on = b[12] ? 1u : 0u;
+        s->loop_set = b[13] ? 1u : 0u;
+    }
+    return 0;
+}
+
 const jim_module jim_engine_tape = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_TAPE,
@@ -1602,6 +1665,10 @@ const jim_module jim_engine_tape = {
     .name = "tape",
     .state_size = sizeof(tape_state),
     .state_align = _Alignof(tape_state),
+    .state_version = SETTINGS_VERSION,
+    .flags = JIM_FLAG_LIVE_LOAD,
+    .save = save,
+    .load = load,
     .bulk_size = 40u * 1024u * 1024u, /* the pool: about 7.9 minutes of mono audio in all (tape.md) */
     .keys = JIM_MKEY_BIT(JIM_MKEY_REC) | JIM_MKEY_BIT(JIM_MKEY_PLAY) | JIM_MKEY_BIT(JIM_MKEY_STOP) |
             JIM_MKEY_BIT(JIM_MKEY_LEFT) | JIM_MKEY_BIT(JIM_MKEY_RIGHT) |

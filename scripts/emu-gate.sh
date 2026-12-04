@@ -66,10 +66,17 @@ python3 -I "$ROOT/tools/emu_nand_boot.py" install "$RUN/install/nand.img" "$VDK"
 cp "$RUN/install/nand.img" "$RUN/nand-before.img"
 
 # 3. TE-BOOT's own installer.
-printf 'wait 8000\nquit\n' > "$RUN/install/script.txt"
-(cd "$RUN/install" && OP1EMU_UPLOAD_PACKAGE="$PKG" OP1EMU_UPLOAD_FORCE=0 OP1EMU_NAND_TRACE=nand.trace \
-  OP1EMU_OTP_TRACE=otp.trace OP1EMU_TWI_TRACE=twi.trace "$EMU" nand.img "$TEBOOT" --headless --deterministic \
-  --input-script script.txt > run.log 2>&1) || true
+# `wait` is wall time: on a loaded machine (parallel builds) the installer can still be running when it ends. Then
+# the same install again, from the same NAND, given longer (the check itself is unchanged: it must return 1).
+for install_ms in 8000 45000; do
+  cp "$RUN/nand-before.img" "$RUN/install/nand.img"
+  printf 'wait %s\nquit\n' "$install_ms" > "$RUN/install/script.txt"
+  (cd "$RUN/install" && OP1EMU_UPLOAD_PACKAGE="$PKG" OP1EMU_UPLOAD_FORCE=0 OP1EMU_NAND_TRACE=nand.trace \
+    OP1EMU_OTP_TRACE=otp.trace OP1EMU_TWI_TRACE=twi.trace "$EMU" nand.img "$TEBOOT" --headless --deterministic \
+    --input-script script.txt > run.log 2>&1) || true
+  grep -q 'upload hook: installer returned\|upload hook: done' "$RUN/install/run.log" && break
+  echo "install: unfinished after ${install_ms} ms (a loaded machine?): again, longer"
+done
 grep -q 'upload hook: installer returned 1' "$RUN/install/run.log" || fail "TE-BOOT's installer did not succeed"
 cp "$RUN/install/nand.img" "$RUN/nand-after.img"
 echo "install: TE-BOOT's installer returned 1"

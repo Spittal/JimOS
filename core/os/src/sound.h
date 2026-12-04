@@ -14,7 +14,8 @@
  *           sounds, a sound only names one), u32 state length, the state (what the module's save() wrote)
  *           then (2026-12-04; older files end the chunk here: on) u8 1 if the player turned it off (white's click)
  *     MODU  a modulator (2026-12-04), in the list's order: as MODL (`place` its row, 0..7), then u8 off, i8 its
- *           target's place in this sound (0 the source, 1..8 an effect; -1 none), i8 the target's parameter (-1 none)
+ *           target's place in this sound (0 the source, 1..8 an effect; -1 none), i8 the target's parameter (-1 none),
+ *           i8 the target's unit (-1: this sound's; a unit: that unit's place, as the master's modulators may)
  *     VOIC  the voice bank (T2, ADR 0009; optional): u8 count (8), the settings as q15 (i16)
  *
  * Unknown chunks are skipped, so an older JimOS reads a newer file's known parts; a newer format number is refused.
@@ -65,6 +66,7 @@ typedef struct jim_sound_module {
     uint32_t state_bytes;
     uint8_t off;                      /* the player turned it off (an effect's or a modulator's white click) */
     int8_t target_place, target_param; /* a modulator's target in this sound; -1: none */
+    int8_t target_unit;                /* -1: in this sound; else that unit's place (the master's modulators) */
     uint8_t state[JIM_STATE_MAX];
 } jim_sound_module;
 
@@ -93,6 +95,11 @@ void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim_module *
  * the sample each holds (bulk_used() > 0) by name: written to the library first if it changed since it was loaded
  * (jim_os_slot_sample_changed). 0, or -1 if the channel has no source. */
 int jim_sound_capture(jim_unit channel, jim_sound *sound);
+/* A unit's chain alone (its effects, places 1.., and its modulators), appended to `sound` after its `count` modules:
+ * the master's, which has no source (live.c). */
+void jim_sound_capture_chain(jim_unit unit, jim_sound *sound);
+/* The chain of `sound` from its module `first` on, and its modulators, replacing the unit's. */
+void jim_sound_apply_chain(jim_unit unit, const jim_sound *sound, unsigned first);
 /* One place's module into `m` (its id, values, state, sample, off): what capture does for each. */
 void jim_sound_capture_place(jim_unit unit, unsigned place, const jim_module *mod, jim_sound_module *m);
 /* Makes the channel hold `sound`: the source (from the channel's instruments); then, if the sound has effects, they

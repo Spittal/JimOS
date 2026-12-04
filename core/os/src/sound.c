@@ -153,6 +153,7 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
         if (is_mod) {
             put8(&w, (uint8_t)m->target_place);
             put8(&w, (uint8_t)m->target_param);
+            put8(&w, (uint8_t)m->target_unit);
         }
         chunk_end(&w, at);
     }
@@ -246,15 +247,19 @@ JIM_COLD static int read_module(reader *r, jim_sound_module *m, int is_mod)
     }
     get_bytes(r, m->state, m->state_bytes);
     m->off = 0; /* older files end here */
-    m->target_place = m->target_param = -1;
+    m->target_place = m->target_param = m->target_unit = -1;
     if (r->at < r->end) {
         m->off = get8(r) ? 1u : 0u;
     }
     if (is_mod && r->end - r->at >= 2u) {
         m->target_place = (int8_t)get8(r);
         m->target_param = (int8_t)get8(r);
-        if (m->target_place > (int)JIM_CHAIN_MAX || m->target_param >= (int)JIM_PARAM_COUNT) {
-            m->target_place = m->target_param = -1;
+        if (r->at < r->end) {
+            m->target_unit = (int8_t)get8(r);
+        }
+        if (m->target_place > (int)JIM_CHAIN_MAX || m->target_param >= (int)JIM_PARAM_COUNT ||
+            m->target_unit >= (int)JIM_UNITS) {
+            m->target_place = m->target_param = m->target_unit = -1;
         }
     }
     return r->failed ? -1 : 0;
@@ -377,7 +382,7 @@ JIM_COLD void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim
     m->sample[0] = 0;
     m->state_bytes = 0;
     m->off = 0;
-    m->target_place = m->target_param = -1;
+    m->target_place = m->target_param = m->target_unit = -1;
     if (preset && preset->state && preset->state_bytes <= JIM_STATE_MAX) {
         const uint8_t *s = preset->state;
         for (uint32_t i = 0; i < preset->state_bytes; i++) {
@@ -428,7 +433,49 @@ JIM_COLD void jim_sound_capture_place(jim_unit channel, unsigned place, const ji
     m->state_bytes = mod->save && state ? mod->save(state, m->state, JIM_STATE_MAX) : 0u;
     m->state_bytes = m->state_bytes > JIM_STATE_MAX ? 0u : m->state_bytes;
     m->off = place > 0 && jim_os_is_off(channel, place) ? 1u : 0u;
-    m->target_place = m->target_param = -1;
+    m->target_place = m->target_param = m->target_unit = -1;
+}
+
+JIM_COLD void jim_sound_capture_chain(jim_unit unit, jim_sound *sound)
+{
+    const unsigned first = sound->count; /* the sound's place of the chain's place p: p - 1 + first */
+    const unsigned length = jim_os_chain_length(unit);
+    for (unsigned place = 1; place <= length && sound->count < JIM_SOUND_MODULES; place++) {
+        const jim_module *mod = jim_os_slot_module(unit, place);
+        if (!mod) {
+            continue;
+        }
+        jim_sound_module *m = &sound->modules[sound->count++];
+        m->place = (uint8_t)(place - 1u + first);
+        jim_sound_capture_place(unit, place, mod, m);
+    }
+    sound->mod_count = 0;
+    uint8_t order[JIM_MODS_MAX];
+    jim_os_mod_order(unit, order, 0);
+    for (unsigned o = 0; o < JIM_MODS_MAX; o++) { /* the modulators, in their list's order */
+        const unsigned k = order[o], place = JIM_MOD_PLACE + k;
+        const jim_module *mod = k < JIM_MODS_MAX ? jim_os_slot_module(unit, place) : 0;
+        if (!mod) {
+            continue;
+        }
+        jim_sound_module *m = &sound->mods[sound->mod_count];
+        m->place = sound->mod_count++;
+        jim_sound_capture_place(unit, place, mod, m);
+        jim_unit target;
+        unsigned at;
+        int param;
+        if (jim_os_route_of(unit, k, &target, &at, &param) != 0 || param < 0) {
+            continue;
+        }
+        if (target == unit && at <= length && (at > 0 || first == 1u)) {
+            m->target_place = (int8_t)(at == 0 ? 0 : at - 1u + first); /* in this sound */
+            m->target_param = (int8_t)param;
+        } else if (target != unit && at <= JIM_CHAIN_MAX) {
+            m->target_unit = (int8_t)target; /* another unit's place, as it is (the master's modulators) */
+            m->target_place = (int8_t)at;
+            m->target_param = (int8_t)param;
+        }
+    }
 }
 
 JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
@@ -439,41 +486,14 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
     }
     jim_str_copy(sound->name, (int)sizeof sound->name, source->name);
     sound->channel = channel == JIM_UNIT_DRUM ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH;
-    sound->count = 0;
+    sound->count = 1;
     sound->has_voice = (uint8_t)((source->flags & JIM_FLAG_VOICE) != 0); /* T2's bank, kept with the sound */
     if (sound->has_voice) {
         jim_os_voice_bank(channel, sound->voice);
     }
-    const unsigned length = jim_os_chain_length(channel);
-    for (unsigned place = 0; place <= length && sound->count < JIM_SOUND_MODULES; place++) {
-        const jim_module *mod = jim_os_slot_module(channel, place);
-        if (!mod) {
-            continue;
-        }
-        jim_sound_module *m = &sound->modules[sound->count++];
-        m->place = (uint8_t)place;
-        jim_sound_capture_place(channel, place, mod, m);
-    }
-    sound->mod_count = 0;
-    uint8_t order[JIM_MODS_MAX];
-    jim_os_mod_order(channel, order, 0);
-    for (unsigned o = 0; o < JIM_MODS_MAX; o++) { /* the modulators, in their list's order */
-        const unsigned k = order[o], place = JIM_MOD_PLACE + k;
-        const jim_module *mod = k < JIM_MODS_MAX ? jim_os_slot_module(channel, place) : 0;
-        if (!mod) {
-            continue;
-        }
-        jim_sound_module *m = &sound->mods[sound->mod_count];
-        m->place = sound->mod_count++;
-        jim_sound_capture_place(channel, place, mod, m);
-        jim_unit target;
-        unsigned at;
-        int param;
-        if (jim_os_route_of(channel, k, &target, &at, &param) == 0 && target == channel && at <= length && param >= 0) {
-            m->target_place = (int8_t)at; /* the sound's places are the chain's: captured in order, no gaps */
-            m->target_param = (int8_t)param;
-        }
-    }
+    sound->modules[0].place = 0;
+    jim_sound_capture_place(channel, 0, source, &sound->modules[0]);
+    jim_sound_capture_chain(channel, sound);
     return 0;
 }
 
@@ -500,6 +520,74 @@ JIM_COLD static const jim_module *find(const jim_module *const *list, unsigned n
     return 0;
 }
 
+JIM_COLD void jim_sound_apply_chain(jim_unit unit, const jim_sound *sound, unsigned first)
+{
+    while (jim_os_chain_length(unit)) {
+        jim_os_remove(unit, jim_os_chain_length(unit));
+    }
+    for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+        if (jim_os_slot_module(unit, JIM_MOD_PLACE + k)) {
+            jim_os_put(unit, JIM_MOD_PLACE + k, 0);
+        }
+    }
+    int8_t now_at[JIM_SOUND_MODULES]; /* each of the sound's places, where it is now (left out: -1) */
+    for (unsigned p = 0; p < JIM_SOUND_MODULES; p++) {
+        now_at[p] = (int8_t)(p == 0 && first == 1u ? 0 : -1); /* a channel's source stays its place 0 */
+    }
+    const jim_module *const *effects;
+    const unsigned count = jim_audio_catalogue(&effects);
+    for (unsigned i = first; i < sound->count; i++) {
+        const jim_sound_module *m = &sound->modules[i];
+        const jim_module *e = find(effects, count, m->id);
+        if (!e) {
+            jim_hal_log(JIM_LOG_WARN, "sound", "an effect isn't installed: left out");
+            continue;
+        }
+        const unsigned place = jim_os_chain_length(unit) + 1u;
+        if (jim_os_insert_loaded(unit, place, e, m->values, m->state, m->state_bytes, m->state_version, m->sample) ==
+            0) {
+            if (m->place < JIM_SOUND_MODULES) {
+                now_at[m->place] = (int8_t)place;
+            }
+            if (m->off) {
+                jim_os_set_off(unit, place, 1);
+            }
+        }
+    }
+    const jim_module *mods[16];
+    const unsigned mod_kinds = jim_audio_catalogue_of(JIM_MODULE_MODULATOR, mods, 16u);
+    uint8_t order[JIM_MODS_MAX];
+    unsigned placed = 0;
+    for (unsigned i = 0; i < sound->mod_count && i < JIM_MODS_MAX; i++) {
+        const jim_sound_module *m = &sound->mods[i];
+        const jim_module *e = find(mods, mod_kinds, m->id);
+        if (!e) {
+            jim_hal_log(JIM_LOG_WARN, "sound", "a modulator isn't installed: left out");
+            continue;
+        }
+        const unsigned k = placed, place = JIM_MOD_PLACE + k;
+        if (jim_os_put_loaded(unit, place, e, m->values, m->state, m->state_bytes, m->state_version) != 0) {
+            continue;
+        }
+        order[placed++] = (uint8_t)k;
+        if (m->off) {
+            jim_os_set_off(unit, place, 1);
+        }
+        if (m->target_param < 0 || m->target_place < 0) {
+            continue;
+        }
+        if (m->target_unit >= 0) { /* another unit's place, as it was */
+            jim_os_route(unit, k, (jim_unit)m->target_unit, (unsigned)m->target_place, m->target_param);
+        } else if ((unsigned)m->target_place < JIM_SOUND_MODULES && now_at[m->target_place] >= 0) {
+            jim_os_route(unit, k, unit, (unsigned)now_at[m->target_place], m->target_param);
+        }
+    }
+    for (unsigned k = placed; k < JIM_MODS_MAX; k++) { /* the empty ones after, as the list keeps them */
+        order[k] = (uint8_t)k;
+    }
+    jim_os_mod_order(unit, order, 1);
+}
+
 JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact)
 {
     const jim_module *const *list;
@@ -520,64 +608,6 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
     if (sound->count < 2u && !sound->mod_count && !exact) {
         return 0; /* a sound without effects or modulators (every factory preset) keeps the channel's (m5-presets.md) */
     }
-    while (jim_os_chain_length(channel)) {
-        jim_os_remove(channel, jim_os_chain_length(channel));
-    }
-    for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
-        if (jim_os_slot_module(channel, JIM_MOD_PLACE + k)) {
-            jim_os_put(channel, JIM_MOD_PLACE + k, 0);
-        }
-    }
-    int8_t now_at[JIM_CHAIN_MAX + 1u]; /* each of the sound's places where it is now (an effect left out: -1) */
-    now_at[0] = 0;
-    for (unsigned p = 1; p <= JIM_CHAIN_MAX; p++) {
-        now_at[p] = -1;
-    }
-    const jim_module *const *effects;
-    const unsigned count = jim_audio_catalogue(&effects);
-    for (unsigned i = 1; i < sound->count; i++) {
-        const jim_sound_module *m = &sound->modules[i];
-        const jim_module *e = find(effects, count, m->id);
-        if (!e) {
-            jim_hal_log(JIM_LOG_WARN, "sound", "an effect isn't installed: left out");
-            continue;
-        }
-        const unsigned place = jim_os_chain_length(channel) + 1u;
-        if (jim_os_insert_loaded(channel, place, e, m->values, m->state, m->state_bytes, m->state_version, m->sample) ==
-            0) {
-            now_at[m->place] = (int8_t)place;
-            if (m->off) {
-                jim_os_set_off(channel, place, 1);
-            }
-        }
-    }
-    const jim_module *mods[16];
-    const unsigned mod_kinds = jim_audio_catalogue_of(JIM_MODULE_MODULATOR, mods, 16u);
-    uint8_t order[JIM_MODS_MAX];
-    unsigned placed = 0;
-    for (unsigned i = 0; i < sound->mod_count && i < JIM_MODS_MAX; i++) {
-        const jim_sound_module *m = &sound->mods[i];
-        const jim_module *e = find(mods, mod_kinds, m->id);
-        if (!e) {
-            jim_hal_log(JIM_LOG_WARN, "sound", "a modulator isn't installed: left out");
-            continue;
-        }
-        const unsigned k = placed, place = JIM_MOD_PLACE + k;
-        if (jim_os_put_loaded(channel, place, e, m->values, m->state, m->state_bytes, m->state_version) != 0) {
-            continue;
-        }
-        order[placed++] = (uint8_t)k;
-        if (m->off) {
-            jim_os_set_off(channel, place, 1);
-        }
-        const int at = m->target_place >= 0 && m->target_place <= (int)JIM_CHAIN_MAX ? now_at[m->target_place] : -1;
-        if (at >= 0 && m->target_param >= 0) {
-            jim_os_route(channel, k, channel, (unsigned)at, m->target_param);
-        }
-    }
-    for (unsigned k = placed; k < JIM_MODS_MAX; k++) { /* the empty ones after, as the list keeps them */
-        order[k] = (uint8_t)k;
-    }
-    jim_os_mod_order(channel, order, 1);
+    jim_sound_apply_chain(channel, sound, 1u);
     return 0;
 }

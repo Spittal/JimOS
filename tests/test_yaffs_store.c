@@ -18,6 +18,16 @@ static uint8_t store_memory[64u * 1024u];
 static int ops_left = -1, retires;
 static uint32_t now;
 
+uint32_t jim_hal_cycles(void)
+{
+    return 0;
+}
+
+uint32_t jim_hal_cycles_hz(void)
+{
+    return 400000000u;
+}
+
 void jim_hal_log(jim_log_level level, const char *module, const char *text)
 {
     (void)level, (void)module, (void)text;
@@ -287,11 +297,12 @@ static void stream_file(uint8_t seed, uint32_t bytes, int cut_after_ops)
     }
     for (uint32_t sent = 0, have = 0; sent < bytes;) { /* it grows 1 KB a pass; the platform takes what it can */
         have = have + 1024u < bytes ? have + 1024u : bytes;
-        while (sent < have) {
+        for (int again = 0; sent < have && again < 8;) { /* 0: a NAND step this pass, call again (E132) */
             const int32_t n = jim_op1_yaffs_store_stream(0, body + sent, have - sent);
-            if (n <= 0) {
+            if (n < 0) {
                 break;
             }
+            again = n == 0 ? again + 1 : 0;
             sent += (uint32_t)n;
         }
         if (sent < have) {

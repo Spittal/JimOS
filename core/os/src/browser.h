@@ -32,6 +32,10 @@ int jim_sounds_current(jim_unit channel);
 int32_t jim_sounds_export(jim_unit channel, uint8_t *out, uint32_t max);
 /* Those bytes back: the eight sounds kept, the one in play applied. 0, or -1 (malformed: nothing changed). */
 int jim_sounds_import(jim_unit channel, const uint8_t *in, uint32_t bytes);
+/* Where sound `n` of a channel came from (the browser's dot, the breadcrumbs): its engine's id, whether a user's
+ * preset, its name. 0, or -1 if from no preset. Set: the same back (an engine not installed: none). */
+int jim_sounds_origin(jim_unit channel, int n, const char **module_id, int *user, const char **name);
+void jim_sounds_set_origin(jim_unit channel, int n, const char *module_id, int user, const char *name);
 /* Changes each time a channel's kept sounds do (a sound picked, or imported): live.c's cue to save. */
 uint32_t jim_sounds_generation(void);
 

@@ -6608,3 +6608,24 @@ each had passed `check.sh --device` on its own, then together: 33 sessions, the 
 - A sample's change check (`sum_of`) now hashes words: a 12 s sample is a quarter of the steps, as a save may ask.
 - **Not kept yet:** the master's effects and modulators, the mixer, the tape's settings; where a sound came from (the
   browser opens on its engine after a restart).
+
+## E132: The whole setup kept; the store's main-loop passes from 39 ms to 6 ms (2026-12-04)
+
+- **Kept across restarts now as well:** the master's effects and modulators (a modulator's target may be another
+  unit's place: MODU gains the target's unit), the mixer (levels, pans, bank), the tape's settings (speed, levels,
+  track, direction, count-in, loop; not its contents), and where each sound came from (the browser's preset).
+  The tape and the mixer are too big to put again (the tape's 40 MB), so a new ABI 6 amendment, `JIM_FLAG_LIVE_LOAD`:
+  the host gives such a module's `load` its live state from the audio path between `process` calls
+  (`jim_os_load_live`, `CMD_LOAD`). Test: `ui_live` (a preset's name, the tape's speed, mixer level 1, a master eq).
+- **Which part moved** is logged at debug (`live: changed: ...`): on the unit, idle for a minute, nothing; each
+  change saved once. The tape's and mixer's restored settings land a pass after the restore, so the first check after
+  it takes the baseline (no save at every start).
+- **The 36 ms pass** (SOUND20's log) was the store's snapshot, not the setup. Timed on the unit, its first step:
+  summing 81 KB 26.4 ms (about 130 cycles a byte from SDRAM), the header 3.5-6 ms; a later page step 13.7 ms (a
+  block's summary, an erase and a page). Now: the sums 8 KB a pass, and the loading side sums page by page as it reads
+  (same FNV-1a, so snapshots on units read as before); the writer's block work is a step of its own
+  (`jim_yaffs_ready_step`: TE's checkpoint a block at a time, a block's summary, a new block's erase), taken a pass
+  each before a page. On the unit, three saves: the longest pass in their windows 5.6-5.9 ms (was 36-39). A store
+  step over 8 ms logs `store: slow step: <job> chunk <n>, us <t>`.
+- **The emulator gate under load:** two agents building at once (load 19) left TE-BOOT's installer unfinished inside
+  the gate's fixed 8 s; the gate now runs the same install again for 45 s when it hasn't finished (the check unchanged).

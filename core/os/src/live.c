@@ -4,6 +4,10 @@
  * The file, live/setup: "JLIV", u8 version (1), then records, then u32 CRC-32 of everything before it.
  *   'C' u8 channel (0 synth, 1 drum), u32 length, the channel's eight sounds (jim_sounds_export)
  *   'P' u8 unit, u8 place, u8 on (a note effect), u32 length, a one-module sound file of what the place holds (0: empty)
+ *   'M' u32 length, the master's chain as a sound file: a placeholder module "master" first, then its effects and its
+ *       modulators (jim_sound_capture_chain)
+ *   'O' u8 channel, u8 sound, u8 user, u8 id length, the engine's id, u8 name length, the preset's name: where a sound
+ *       came from (the browser's dot)
  * Unknown records end the reading (a newer JimOS's: what came before is used).
  */
 #include "live.h"
@@ -17,7 +21,7 @@
 
 #define LIVE_DIR "live"
 #define LIVE_FILE "setup"
-#define LIVE_MAX (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 4u * (12u + JIM_SOUND_MAX) + 16u)
+#define LIVE_MAX (2u * (1u + JIM_SOUNDS * (2u + JIM_SOUND_MAX)) + 7u * (12u + JIM_SOUND_MAX) + 2048u)
 #define CHECK_MS 2000u  /* how often the setup is looked at */
 #define SETTLE_MS 4000u /* a change saved once it has stayed this long */
 
@@ -27,14 +31,15 @@ static jim_sound one JIM_OS_SLOW;
 
 /* L1: small, zeroed at start. */
 static struct {
-    uint8_t restored;
+    uint8_t restored, baseline; /* baseline: the next check takes the signature as saved (loads land a pass later) */
     uint32_t next_check, saved_sig, seen_sig, seen_at;
 } live;
 
-/* The places kept beside the sounds: each channel's note effect, and the clock. */
+/* The places kept beside the sounds: each channel's note effect, the clock, the mixer and the tape (its settings). */
 static const struct {
     uint8_t unit, place;
-} places[] = { { JIM_UNIT_SYNTH, JIM_NOTE_PLACE }, { JIM_UNIT_DRUM, JIM_NOTE_PLACE }, { JIM_UNIT_CLOCK, 0 } };
+} places[] = { { JIM_UNIT_SYNTH, JIM_NOTE_PLACE }, { JIM_UNIT_DRUM, JIM_NOTE_PLACE }, { JIM_UNIT_CLOCK, 0 },
+               { JIM_UNIT_MIXER, 0 },          { JIM_UNIT_TAPE, 0 } };
 #define PLACE_COUNT (sizeof places / sizeof places[0])
 
 JIM_COLD static uint32_t mix(uint32_t h, const void *p, uint32_t n)
@@ -67,43 +72,92 @@ JIM_COLD static uint32_t mix_place(uint32_t h, jim_unit unit, unsigned place)
     return mix(h, &used, sizeof used);
 }
 
+JIM_COLD static uint32_t length_of(const char *s)
+{
+    uint32_t n = 0;
+    while (s && s[n]) {
+        n++;
+    }
+    return n;
+}
+
+/* A unit's places from `from` to its chain's end, its modulators, their targets and order. */
+JIM_COLD static uint32_t mix_chain(uint32_t h, jim_unit unit, unsigned from)
+{
+    const unsigned length = jim_os_chain_length(unit);
+    for (unsigned p = from; p <= length; p++) {
+        h = mix_place(h, unit, p);
+    }
+    for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
+        h = mix_place(h, unit, JIM_MOD_PLACE + k);
+        jim_unit target = JIM_UNIT_SYNTH;
+        unsigned at = 0;
+        int param = -1;
+        (void)jim_os_route_of(unit, k, &target, &at, &param);
+        const int route[3] = { (int)target, (int)at, param };
+        h = mix(h, route, sizeof route);
+    }
+    uint8_t order[JIM_MODS_MAX];
+    jim_os_mod_order(unit, order, 0);
+    return mix(h, order, sizeof order);
+}
+
 /* What the file would hold, cheaply (no sound files made, no samples summed): when it changes, there is something to
  * save. */
+/* The signature's parts, for the log: which one moved (a setup saved again and again with nothing touched). */
+enum { PART_SOUNDS, PART_SYNTH, PART_DRUM, PART_PLACES, PART_MASTER = PART_PLACES + 5, PART_ORIGINS, PARTS };
+static uint32_t parts[PARTS] JIM_OS_SLOW;
+_Static_assert(PART_MASTER - PART_PLACES == PLACE_COUNT, "a part for each place kept");
+
 JIM_COLD static uint32_t signature(void)
 {
-    uint32_t h = 0x811C9DC5u;
+    uint32_t part[PARTS];
     const uint32_t generation = jim_sounds_generation();
-    h = mix(h, &generation, sizeof generation);
+    part[PART_SOUNDS] = mix(0x811C9DC5u, &generation, sizeof generation);
     for (unsigned c = 0; c < 2u; c++) {
         const jim_unit unit = c ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
         const int now = jim_sounds_current(unit);
-        h = mix(h, &now, sizeof now);
-        const unsigned length = jim_os_chain_length(unit);
-        for (unsigned p = 0; p <= length; p++) {
-            h = mix_place(h, unit, p);
-        }
-        for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
-            h = mix_place(h, unit, JIM_MOD_PLACE + k);
-            jim_unit target = JIM_UNIT_SYNTH;
-            unsigned at = 0;
-            int param = -1;
-            (void)jim_os_route_of(unit, k, &target, &at, &param);
-            const int route[3] = { (int)target, (int)at, param };
-            h = mix(h, route, sizeof route);
-        }
-        uint8_t order[JIM_MODS_MAX];
-        jim_os_mod_order(unit, order, 0);
-        h = mix(h, order, sizeof order);
+        uint32_t h = mix(0x811C9DC5u, &now, sizeof now);
+        h = mix_chain(h, unit, 0u);
         int16_t voice[JIM_PARAM_COUNT];
         jim_os_voice_bank(unit, voice);
-        h = mix(h, voice, sizeof voice);
+        part[PART_SYNTH + c] = mix(h, voice, sizeof voice);
     }
     for (unsigned i = 0; i < PLACE_COUNT; i++) {
-        h = mix_place(h, (jim_unit)places[i].unit, places[i].place);
+        uint32_t h = mix_place(0x811C9DC5u, (jim_unit)places[i].unit, places[i].place);
         const int on = places[i].place == JIM_NOTE_PLACE && jim_os_note_is_on((jim_unit)places[i].unit);
-        h = mix(h, &on, sizeof on);
+        part[PART_PLACES + i] = mix(h, &on, sizeof on);
     }
-    return h;
+    part[PART_MASTER] = mix_chain(0x811C9DC5u, JIM_UNIT_MASTER, 1u);
+    uint32_t h = 0x811C9DC5u;
+    for (unsigned c = 0; c < 2u; c++) { /* where the sound in play came from */
+        const jim_unit unit = c ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
+        const char *id = 0, *name = 0;
+        int user = 0;
+        if (jim_sounds_origin(unit, jim_sounds_current(unit), &id, &user, &name) == 0) {
+            h = mix(h, id, length_of(id));
+            h = mix(h, name, length_of(name));
+            h = mix(h, &user, sizeof user);
+        }
+    }
+    part[PART_ORIGINS] = h;
+    char line[48];
+    jim_str_copy(line, sizeof line, "changed:");
+    int moved = 0;
+    for (unsigned i = 0; i < PARTS; i++) {
+        if (part[i] != parts[i] && live.restored) {
+            char n[4];
+            jim_decimal(n, (int32_t)i);
+            jim_str_append(line, sizeof line, " ");
+            jim_str_append(line, sizeof line, n);
+            moved = 1;
+        }
+        parts[i] = part[i];
+    }
+    if (moved) {
+        jim_hal_log(JIM_LOG_DEBUG, "live", line);
+    }
+    return mix(0x811C9DC5u, part, sizeof part);
 }
 
 JIM_COLD static void put32(uint8_t *p, uint32_t v)
@@ -163,6 +217,59 @@ JIM_COLD static int32_t make(void)
         }
         put32(file + at + 4u, (uint32_t)n);
         at += 8u + (uint32_t)n;
+    }
+    { /* the master's chain */
+        jim_str_copy(one.name, (int)sizeof one.name, "master");
+        one.channel = 0;
+        one.has_voice = 0;
+        one.count = 1;
+        jim_sound_module *m = &one.modules[0]; /* the placeholder its format asks for first */
+        m->place = 0;
+        jim_str_copy(m->id, (int)JIM_SOUND_ID_MAX, "master");
+        m->state_version = 0;
+        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+            m->values[p] = JIM_SOUND_NO_VALUE;
+        }
+        m->sample[0] = 0;
+        m->state_bytes = 0;
+        m->off = 0;
+        m->target_place = m->target_param = m->target_unit = -1;
+        jim_sound_capture_chain(JIM_UNIT_MASTER, &one);
+        if (LIVE_MAX - at < 9u) {
+            return -1;
+        }
+        const int32_t n = jim_sound_encode(&one, file + at + 5u, LIVE_MAX - at - 9u);
+        if (n > 0) {
+            file[at] = 'M';
+            put32(file + at + 1u, (uint32_t)n);
+            at += 5u + (uint32_t)n;
+        }
+    }
+    for (unsigned c = 0; c < 2u; c++) { /* where each sound came from */
+        const jim_unit unit = c ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
+        for (int s = 0; s < JIM_SOUNDS; s++) {
+            const char *id = 0, *name = 0;
+            int user = 0;
+            if (jim_sounds_origin(unit, s, &id, &user, &name) != 0) {
+                continue;
+            }
+            const uint32_t idn = length_of(id), nn = length_of(name);
+            if (idn > 255u || nn > 255u || LIVE_MAX - at < 10u + idn + nn) {
+                return -1;
+            }
+            file[at++] = 'O';
+            file[at++] = (uint8_t)c;
+            file[at++] = (uint8_t)s;
+            file[at++] = (uint8_t)(user != 0);
+            file[at++] = (uint8_t)idn;
+            for (uint32_t i = 0; i < idn; i++) {
+                file[at++] = (uint8_t)id[i];
+            }
+            file[at++] = (uint8_t)nn;
+            for (uint32_t i = 0; i < nn; i++) {
+                file[at++] = (uint8_t)name[i];
+            }
+        }
     }
     put32(file + at, jim_sound_crc32(file, at));
     return (int32_t)(at + 4u);
@@ -252,7 +359,12 @@ JIM_COLD static void restore(uint32_t bytes)
             } else if (jim_sound_decode(&one, file + at + 8u, n) == JIM_SOUND_OK) {
                 const jim_sound_module *m = &one.modules[0];
                 const jim_module *e = module_named(unit, place, m->id);
-                if (!e) {
+                if (e && e == jim_os_slot_module(unit, place) && (e->flags & JIM_FLAG_LIVE_LOAD)) {
+                    jim_os_set_values(unit, place, m->values); /* too big to put again (the tape): loaded live */
+                    if (m->state_bytes && jim_os_load_live(unit, place, m->state, m->state_bytes, m->state_version)) {
+                        jim_hal_log(JIM_LOG_WARN, "live", "a module's settings couldn't be loaded");
+                    }
+                } else if (!e) {
                     jim_hal_log(JIM_LOG_WARN, "live", "a module of the saved setup isn't installed: left out");
                 } else if (jim_os_put_loaded(unit, place, e, m->values, m->state, m->state_bytes, m->state_version) ==
                                0 &&
@@ -261,6 +373,33 @@ JIM_COLD static void restore(uint32_t bytes)
                 }
             }
             at += 8u + n;
+        } else if (file[at] == 'M' && end - at >= 5u) {
+            const uint32_t n = get32(file + at + 1u);
+            if (n > end - at - 5u) {
+                break;
+            }
+            if (jim_sound_decode(&one, file + at + 5u, n) == JIM_SOUND_OK) {
+                jim_sound_apply_chain(JIM_UNIT_MASTER, &one, 1u);
+            }
+            at += 5u + n;
+        } else if (file[at] == 'O' && end - at >= 6u) {
+            const uint32_t idn = file[at + 4u];
+            if (end - at < 6u + idn || end - at < 6u + idn + file[at + 5u + idn]) {
+                break;
+            }
+            const uint32_t nn = file[at + 5u + idn];
+            char id[JIM_SOUND_ID_MAX], name[JIM_NAME_MAX + 1u];
+            uint32_t i = 0;
+            for (; i < idn && i + 1u < sizeof id; i++) {
+                id[i] = (char)file[at + 5u + i];
+            }
+            id[i] = 0;
+            for (i = 0; i < nn && i + 1u < sizeof name; i++) {
+                name[i] = (char)file[at + 6u + idn + i];
+            }
+            name[i] = 0;
+            jim_sounds_set_origin(file[at + 1u] ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, file[at + 2u], id, file[at + 3u], name);
+            at += 6u + idn + nn;
         } else {
             break;
         }
@@ -283,10 +422,17 @@ JIM_COLD void jim_live_tick(uint32_t now_ms, int keys_held)
             restore((uint32_t)n);
         }
         live.restored = 1;
+        live.baseline = n > 0;
+        live.next_check = now_ms + 500u; /* the tape's and mixer's settings reach them through the audio path */
         live.saved_sig = live.seen_sig = signature();
         return;
     }
     const uint32_t sig = signature();
+    if (live.baseline) { /* what was restored, as it now reads: nothing to save */
+        live.baseline = 0;
+        live.saved_sig = live.seen_sig = sig;
+        return;
+    }
     if (sig == live.saved_sig) {
         return;
     }

@@ -478,6 +478,44 @@ JIM_COLD int jim_sounds_import(jim_unit channel, const uint8_t *in, uint32_t byt
     return 0;
 }
 
+JIM_COLD int jim_sounds_origin(jim_unit channel, int n, const char **module_id, int *user, const char **name)
+{
+    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || n < 0 || n >= JIM_SOUNDS) {
+        return -1;
+    }
+    ensure_ready(channel);
+    const int c = index_of(channel);
+    const origin *o = n == current_slot[c] ? &came_from[c] : &slot_origin[c][n];
+    if (!o->module || !o->module->id) {
+        return -1;
+    }
+    *module_id = o->module->id;
+    *user = o->user;
+    *name = o->name;
+    return 0;
+}
+
+JIM_COLD void jim_sounds_set_origin(jim_unit channel, int n, const char *module_id, int user, const char *name)
+{
+    if ((channel != JIM_UNIT_SYNTH && channel != JIM_UNIT_DRUM) || n < 0 || n >= JIM_SOUNDS) {
+        return;
+    }
+    ensure_ready(channel);
+    const int c = index_of(channel);
+    origin *o = n == current_slot[c] ? &came_from[c] : &slot_origin[c][n];
+    o->module = 0;
+    const jim_module *const *list;
+    const unsigned count = jim_os_instruments(channel, &list);
+    for (unsigned i = 0; i < count && module_id; i++) {
+        if (list[i]->id && same(list[i]->id, module_id)) {
+            o->module = list[i];
+        }
+    }
+    o->user = (uint8_t)(user != 0);
+    jim_str_copy(o->name, (int)sizeof o->name, name ? name : "");
+    generation++;
+}
+
 JIM_COLD uint32_t jim_sounds_generation(void)
 {
     return generation;

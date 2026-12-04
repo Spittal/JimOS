@@ -112,7 +112,7 @@ static int same_sound(const jim_sound *x, const jim_sound *y)
     }
     for (unsigned m = 0; m < x->mod_count; m++) {
         if (!same_module(&x->mods[m], &y->mods[m]) || x->mods[m].target_place != y->mods[m].target_place ||
-            x->mods[m].target_param != y->mods[m].target_param) {
+            x->mods[m].target_param != y->mods[m].target_param || x->mods[m].target_unit != y->mods[m].target_unit) {
             return 0;
         }
     }
@@ -279,6 +279,9 @@ static void test_modulators(void)
         m->off = (uint8_t)i;
         m->target_place = (int8_t)(i ? -1 : 1);
         m->target_param = (int8_t)(i ? -1 : 3);
+        m->target_unit = (int8_t)(i ? 4 : -1); /* the second: another unit's place (as the master's may) */
+        m->target_place = (int8_t)(i ? 2 : 1);
+        m->target_param = (int8_t)(i ? 5 : 3);
     }
     const int32_t n = jim_sound_encode(&a, file, sizeof file);
     CHECK(n > 0);
@@ -288,7 +291,9 @@ static void test_modulators(void)
     CHECK_EQ_I(b.mods[0].target_place, 1);
     CHECK_EQ_I(b.mods[0].target_param, 3);
     CHECK_EQ_I(b.mods[1].off, 1);
-    CHECK_EQ_I(b.mods[1].target_place, -1);
+    CHECK_EQ_I(b.mods[1].target_unit, 4);
+    CHECK_EQ_I(b.mods[1].target_place, 2);
+    CHECK_EQ_I(b.mods[0].target_unit, -1);
     CHECK(same_sound(&a, &b));
     a.mods[0].place = JIM_MODS_MAX; /* out of range: refused */
     CHECK_EQ_I(jim_sound_encode(&a, file, sizeof file), -1);
