@@ -2,8 +2,8 @@
  * The mixer (docs/plans/m5-mix.md, ADR 0009): the multitrack's tracks, each at its level and pan, plus the live sound,
  * into one stereo signal. Kind JIM_MODULE_MIXER, in the mixer slot between the multitrack and the master.
  *
- * One track at a time (the owner, 2026-12-04: "select tracks like tape"): T1-T4 choose tracks 1-4, with shift 5-8; the
- * number keys 1-8 choose them too, and left and right step through them. Blue is the chosen track's level, 0-99,
+ * One track at a time (the owner, 2026-12-04): the number keys 1-8 choose it, left and right step through them (T1-T4
+ * stay the mixer key's pages: the mixer, the master's EQ, effects and modulators). Blue is the chosen track's level, 0-99,
  * green its pan; white and orange are kept for the effects sends to come. The multitrack declares how many tracks it
  * has (config.tracks). Every control is endless (the mixer keeps its own values), and save/load keep them.
  *
@@ -84,10 +84,7 @@ static void handle_event(void *state, const jim_event *e)
         if (!e->velocity) {
             return;
         }
-        const int shift = e->note != 0;
-        if (e->param >= JIM_MKEY_T1 && e->param <= JIM_MKEY_T4) { /* T1-T4 tracks 1-4, shift 5-8 (as the tape's) */
-            choose(s, (int)(e->param - JIM_MKEY_T1) + (shift ? 4 : 0));
-        } else if (e->param >= JIM_MKEY_S1 && e->param <= JIM_MKEY_S8) { /* the number keys: tracks 1-8 */
+        if (e->param >= JIM_MKEY_S1 && e->param <= JIM_MKEY_S8) { /* the number keys: tracks 1-8 */
             choose(s, (int)(e->param - JIM_MKEY_S1));
         } else if (e->param == JIM_MKEY_LEFT || e->param == JIM_MKEY_RIGHT) { /* a track back or on */
             choose(s, (int)s->selected + (e->param == JIM_MKEY_RIGHT ? 1 : -1));
@@ -246,12 +243,12 @@ static const jim_param_info track_params[TRACKS_MAX][JIM_PARAM_COUNT] = {
 };
 static const char *const no_taps[JIM_TAP_COUNT] = { 0 };
 static const char *const help_lines[JIM_HELP_LINES] = { "levels 0-99, 99 is unity", "pan: constant power",
-                                                        "1-8, left, right: a track too", "mixer key again: effects" };
+                                                        0, 0 };
 static const jim_key_help key_help[] = {
-    { JIM_MKEY_T1, "track 1", "5" },
-    { JIM_MKEY_T2, "track 2", "6" },
-    { JIM_MKEY_T3, "track 3", "7" },
-    { JIM_MKEY_T4, "track 4", "8" },
+    { JIM_MKEY_S1, "track 1", 0 }, { JIM_MKEY_S2, "track 2", 0 }, { JIM_MKEY_S3, "track 3", 0 },
+    { JIM_MKEY_S4, "track 4", 0 }, { JIM_MKEY_S5, "track 5", 0 }, { JIM_MKEY_S6, "track 6", 0 },
+    { JIM_MKEY_S7, "track 7", 0 }, { JIM_MKEY_S8, "track 8", 0 },
+    { JIM_MKEY_LEFT, "track before", 0 }, { JIM_MKEY_RIGHT, "track after", 0 },
     { 0, 0, 0 },
 };
 static const jim_controls track_controls[TRACKS_MAX] = {
@@ -407,15 +404,13 @@ const jim_module jim_engine_mixer = {
     .name = "mixer",
     .state_size = sizeof(mixer_state),
     .state_align = _Alignof(mixer_state),
-    .keys = JIM_MKEY_BIT(JIM_MKEY_T1) | JIM_MKEY_BIT(JIM_MKEY_T2) | JIM_MKEY_BIT(JIM_MKEY_T3) |
-            JIM_MKEY_BIT(JIM_MKEY_T4) | JIM_MKEY_BIT(JIM_MKEY_S1) | JIM_MKEY_BIT(JIM_MKEY_S2) |
+    .keys = JIM_MKEY_BIT(JIM_MKEY_S1) | JIM_MKEY_BIT(JIM_MKEY_S2) |
             JIM_MKEY_BIT(JIM_MKEY_S3) | JIM_MKEY_BIT(JIM_MKEY_S4) | JIM_MKEY_BIT(JIM_MKEY_S5) |
             JIM_MKEY_BIT(JIM_MKEY_S6) | JIM_MKEY_BIT(JIM_MKEY_S7) | JIM_MKEY_BIT(JIM_MKEY_S8) |
             JIM_MKEY_BIT(JIM_MKEY_LEFT) | JIM_MKEY_BIT(JIM_MKEY_RIGHT),
     .endless = 0xFFu, /* it keeps its own values: more than eight of them */
     .params = TRACK_PARAMS(1),
-    .help = { "levels 0-99, 99 is unity", "pan: constant power", "1-8, left, right: a track too",
-              "mixer key again: effects" },
+    .help = { "levels 0-99, 99 is unity", "pan: constant power", 0, 0 },
     .key_help = key_help,
     .state_version = JIM_MIXER_STATE_SAVE,
     .init = init,

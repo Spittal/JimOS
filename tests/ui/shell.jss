@@ -21,8 +21,8 @@ expect screen golden/shell-turned.png
 press mixer
 expect ui bar.mode == master
 expect ui bar.crumbs == master / mixer    # ADR 0009: the mixer key's main page is the mixer (T1)
-press mixer
-expect ui bar.crumbs == master / no effects    # the mixer key again: the master's effects page, empty (E100)
+press t3
+expect ui bar.crumbs == master / no effects    # T3: the master's effects page, empty (effects.jss, E100)
 press synth
 expect ui encoder.enc1 == 55
 down help

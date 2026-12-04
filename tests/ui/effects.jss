@@ -184,7 +184,7 @@ expect ui bar.crumbs == drum / no effects
 press mixer
 expect ui bar.mode == master
 expect ui bar.crumbs == master / mixer
-press mixer                                 # again: the master's effects (the mixer's T keys are its tracks)
+press t3
 expect ui bar.crumbs == master / no effects
 down shift
 press t3

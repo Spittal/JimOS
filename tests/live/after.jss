@@ -20,5 +20,5 @@ expect ui tape.speed == +3 st
 press mixer
 expect ui bar.crumbs == master / mixer
 expect ui mixer.level.1 == 79
-press mixer                       # again: the master's effects
+press t3
 expect ui bar.crumbs == master / 1/1 eq

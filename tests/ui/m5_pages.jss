@@ -135,17 +135,13 @@ expect screen golden/m5-album.png
 press usb
 expect ui bar.crumbs == synth / sub
 
-# The mixer key: the mixer (its T keys, the number keys and the arrows choose a track: the owner, 2026-12-04); the
-# mixer key again the master's effects, where T1 is the mixer, T2 the master's first EQ, T3 the effects
+# The mixer key: T1 the mixer, T3 the master's effects. On the mixer the number keys 1-8 choose a track, left and
+# right step through them (the owner, 2026-12-04); blue its level, green its pan
 press mixer
 expect ui bar.crumbs == master / mixer
-press t2                                    # track 2
-expect ui mixer.selected == 2
-down shift
-press t1                                    # shift + T1: track 5
-up shift
+press s5                                    # the number key 5: track 5
 expect ui mixer.selected == 5
-press s3                                    # the number key 3
+press s3
 expect ui mixer.selected == 3
 press right
 expect ui mixer.selected == 4
@@ -154,13 +150,12 @@ turn enc2 8                                 # green: its pan
 expect ui mixer.level.4 == 89
 expect ui mixer.pan.4 == r8
 expect screen golden/m5-mixer.png
-press mixer
+press t3
 expect ui bar.crumbs == master / no effects
 press t1
 expect ui bar.crumbs == master / mixer
-press mixer
 press t2             # the master's first EQ: none yet, so nothing
-expect ui bar.crumbs == master / no effects
+expect ui bar.crumbs == master / mixer
 down shift
 press t3
 up shift
@@ -168,7 +163,6 @@ press enc4           # add new effect
 turn enc4 1          # eq
 press enc4
 press t1
-press mixer
 press t2             # T2: straight to it
 expect ui bar.crumbs == master / 1/1 eq
 

@@ -66,10 +66,10 @@ static void key(jim_module_key k)
     key_shift(k, 0);
 }
 
-/* Track t (0..7) chosen as the owner's way: T1-T4, shift for 5-8. */
+/* Track t (0..7) chosen with its number key (the owner, 2026-12-04). */
 static void choose(unsigned t)
 {
-    key_shift((jim_module_key)(JIM_MKEY_T1 + (t & 3u)), t >= 4u);
+    key((jim_module_key)(JIM_MKEY_S1 + t));
 }
 
 static void fill(uint32_t count, uint32_t frames, int with_live)
@@ -348,8 +348,9 @@ static void test_ramp(void)
     CHECK_EQ_I(out_l[BLOCK - 1u], 0);
 }
 
-/* One track at a time (the owner, 2026-12-04): T1-T4 and shift choose it, the number keys and the arrows too; blue
- * its level, green its pan; white and orange nothing yet; a track past the multitrack's can't be chosen. */
+/* One track at a time (the owner, 2026-12-04): the number keys choose it, the arrows step; the T keys are the mixer
+ * key's pages, not tracks; blue its level, green its pan; white and orange nothing yet; a track past the
+ * multitrack's can't be chosen. */
 static void test_choosing(void)
 {
     start(8);
@@ -382,8 +383,12 @@ static void test_choosing(void)
     choose(4);
     CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[1].name, "pan 5"));
 
+    key(JIM_MKEY_T2); /* not the mixer's: nothing */
+    CHECK(jim_str_equal(jim_engine_mixer.controls(state)->params[1].name, "pan 5"));
+    CHECK((jim_engine_mixer.keys & JIM_MKEY_BIT(JIM_MKEY_T1)) == 0);
+
     start(2); /* two tracks: 3 can't be chosen */
-    key(JIM_MKEY_T3);
+    key(JIM_MKEY_S3);
     jim_ui_begin();
     jim_engine_mixer.draw(state, &c);
     CHECK((it = jim_ui_find("mixer.selected")) && jim_str_equal(it->value, "1"));

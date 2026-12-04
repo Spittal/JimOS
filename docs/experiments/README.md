@@ -6735,10 +6735,10 @@ Simulator only (the unit not run yet). The owner's list:
   white, the selected orange; shift held lights all eight (shift + lift takes all eight).
 - **Bouncing, the meter shows what is recorded:** the live input plus the other tracks, at the record level
   (`test_bounce_meter`). The meter now looks at every 4th frame (as the mixer's).
-- **The mixer, one track at a time:** T1-T4 (shift 5-8), the number keys and the arrows choose a track; blue its level,
+- **The mixer, one track at a time:** the number keys 1-8 and the arrows choose a track (T1-T4 were tried and taken
+  out the same day: they are the mixer key's pages, mixer, EQ, effects, modulators); blue its level,
   green its pan, white and orange kept for sends. A strip a track: a meter in the track's tape colour after its level,
-  the level a tick across it, its number beside it while turned, the pan a mark. The mixer key again: the master's
-  effects. test_mixer's golden hash unchanged (the same moves, made by choosing tracks: the mix is bit for bit the
+  the level a tick across it, its number beside it while turned, the pan a mark. test_mixer's golden hash unchanged (the same moves, made by choosing tracks: the mix is bit for bit the
   same). The UI kit: `jim_ui_track_colour`, `jim_ui_meter_db` (shared by the tape and the mixer).
 - **bench_tape was wrong since E133** (above): a latch ignored its shift + T. Now (simulator cycles, 8 takes): playing
   1009 a frame, recording 1341, process_tracks 1207; before E133 1006, 1317, 1172. The 2% while recording is the

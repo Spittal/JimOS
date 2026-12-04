@@ -97,12 +97,12 @@ meaning:
   mix (E96, E97). The master's EQ is that effect, not a new 3-band one, so T2 is just a shortcut to it.
 - The mode opens on the page shown last, T1 the first time.
 
-**The tracks page, from 2026-12-04** (the owner: "select tracks like tape"): T1–T4 choose tracks 1–4, shift + T1–T4
-5–8; the number keys 1–8 and left and right choose them too. Blue is the chosen track's level, green its pan; white
+**The tracks page, from 2026-12-04** (the owner: one track at a time): the number keys 1–8 choose a track, left and
+right step through them (T1–T4 stay the mixer key's pages; choosing tracks with them was tried and taken out the same
+day). Blue is the chosen track's level, green its pan; white
 and orange are kept for the effects sends. A strip a track: its number (the chosen one orange), a meter in its tape
 lane's colour after its level, the level a tick across it (blue on the chosen track) with its number beside it while
-turned, the pan a mark on a line. The mixer's T keys are its tracks, so the mixer key again opens the master's
-effects (where T1 is the mixer, T2 the first EQ, T3 the effects, T4 the modulators).
+turned, the pan a mark on a line.
 
 **The tracks page, as first built.**
 - **Encoders:** blue, green, white and orange set four tracks' levels. Shift + the same encoder sets

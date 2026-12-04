@@ -1189,8 +1189,8 @@ static void draw_scene(const jim_canvas *c)
                 hints[i].text = hints[i].encoder == JIM_ENCODER_3 ? "target" : "its parameter";
             }
         }
-        if (has_effects(os.mode) && !(module && (module->keys & JIM_MKEY_BIT(JIM_MKEY_T1)))) {
-            n = shell_t_hints(hints, n, 40); /* not where the module takes the T keys (the mixer's tracks) */
+        if (has_effects(os.mode)) {
+            n = shell_t_hints(hints, n, 40);
         } else if (!module) {
             hints[n++] = jim_ui_key_hint(JIM_UI_KEY_SYNTH, "synth", 0);
             hints[n++] = jim_ui_key_hint(JIM_UI_KEY_DRUM, "drum", 0);
@@ -2077,12 +2077,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             storage.open = 0;
             jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
         }
-        const int mixer_page = os.mode == MODE_MASTER && key == JIM_KEY_MIXER && !os.settings && os.view == VIEW_PAGE &&
-                               os.page[MODE_MASTER] == PAGE_SOURCE && jim_os_slot_module(JIM_UNIT_MIXER, 0);
         switch_mode(key - JIM_KEY_SYNTH);
-        if (mixer_page) { /* the mixer key again, on the mixer (whose T keys are its tracks): the master's effects */
-            show_stack(MODE_MASTER, STACK_EFFECTS);
-        }
         jim_str_copy(line, sizeof line, "mode ");
         jim_str_append(line, sizeof line, mode_names[os.mode]);
         jim_hal_log(JIM_LOG_INFO, "os", line);
