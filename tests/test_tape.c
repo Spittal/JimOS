@@ -215,6 +215,29 @@ static void test_scrub_flywheel(void)
     CHECK(mid - early < early && rest - mid < mid - early); /* it slows: each stretch moves less than the last */
 }
 
+/* The speed in semitones (the owner, 2026-12-03): white an octave either way a semitone a detent, shift + white the
+ * intervals; the tape moves at 2^(st / 12). */
+static void test_speed_semitones(void)
+{
+    start();
+    CHECK(note_is("tape.speed", "0 st"));
+    send(JIM_EVENT_PARAM, 2, 0, 0, Q15_MAX); /* white at its top: an octave up, twice the speed */
+    CHECK(note_is("tape.speed", "+12 st"));
+    press(JIM_MKEY_PLAY, 0);
+    run(44100, 0);
+    CHECK(note_is("tape.time", "0:02.0"));
+    send(JIM_EVENT_PARAM, 2, 0, 0, (q15)(19 * Q15_MAX / 24)); /* the 20th of 25: +7, a fifth, x1.498 */
+    CHECK(note_is("tape.speed", "+7 st"));
+    run(44100, 0);
+    CHECK(note_is("tape.time", "0:03.4"));
+    send(JIM_EVENT_PARAM, 6, 0, 0, (q15)(1 * Q15_MAX / 6)); /* shift + white: the 2nd interval, a fifth down */
+    CHECK(note_is("tape.speed", "-7 st"));
+    run(44100, 0);
+    CHECK(note_is("tape.time", "0:04.1")); /* x0.667: 4.16 s */
+    send(JIM_EVENT_PARAM, 2, 0, 0, 0);
+    CHECK(note_is("tape.speed", "-12 st"));
+}
+
 /* Rec arm: the tape moved by hand, forwards, then back past where it started. */
 static void test_rec_arm_by_hand(void)
 {
@@ -412,6 +435,7 @@ int main(void)
     RUN(test_lift_all_tracks);
     RUN(test_stopped_is_silent);
     RUN(test_scrub_flywheel);
+    RUN(test_speed_semitones);
     RUN(test_tracks_sum_to_process);
     return test_summary();
 }

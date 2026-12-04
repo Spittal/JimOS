@@ -21,6 +21,8 @@ TE's code, art or sounds (ADR 0005).
 - **Shift + blue:** slides the selected take along the tape, stopping where it would touch another take.
 - **Green:** the loop's end. **Shift + green:** the loop's start.
 - **White:** tape speed (varispeed), even while recording. **Shift + white:** speed in fixed steps.
+  The owner (2026-12-03): "in semitones not multiples": white steps a semitone a detent, -12 to +12, shown as
+  semitones; shift + white jumps by the musical intervals (an octave, a fifth, a fourth either way, and 0).
 - **Orange:** the record level, which is also the synth's and drum's level into the tape. **Shift + orange:** the tape
   output's level, in finer steps.
 - **Encoder presses:** the guide gives none.
@@ -117,7 +119,7 @@ golden hashes for its sound.
   - The mic key (the core's): the external input on or off, shown in the bar; shift + mic: mic or line.
   - Erase: shift + tape, then T1–T4 (with shift, 5–8).
   - Rewind and fast forward: eight times, while held.
-  - Shift + white: speed in seven steps, 1/2 to 2.
+  - Shift + white: speed in seven steps, -12, -7, -5, 0, +5, +7, +12 semitones (were the ratios 1/2 to 2).
 - **Its tracks out (ABI 6, m5-mix.md):** `process_tracks` gives each of the 8 tracks on its own, as
   its 16-bit sample times the tape's gain (Q12), shifted up by 4, so the mixer's sum at unity is
   `process`'s bit for bit. The tape still records the live sound it's given, but in that mode it no

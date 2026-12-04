@@ -25,6 +25,7 @@
  */
 #include "jim/engines/tape.h"
 
+#include "jim/dsp/sample.h"
 #include "jim/ui.h"
 
 #define TRACKS JIM_TAPE_TRACKS
@@ -70,13 +71,15 @@ typedef struct memo {
     int32_t speed;
     q15 rec, out;
     uint8_t set;
+    int8_t semis;
 } memo;
 
 typedef struct tape_state {
     int16_t *pool;
     uint32_t pool_len, pool_used; /* samples */
     uint32_t pos, frac;           /* the true head: a whole sample and a Q16 fraction */
-    int32_t speed;                /* Q16: white, or shift + white's fixed steps, the last moved */
+    int32_t speed;                /* Q16: white's semitones, or shift + white's intervals, the last moved */
+    int8_t semis;                 /* that speed in semitones (the owner, 2026-12-03: semitones, not multiples) */
     int32_t push;                 /* Q16, the blue encoder's push, decaying */
     q15 rec_level, out_level;
     /* The owner (2026-12-03, the stock's): on its page the live sound is heard at the record level, as it would be
@@ -111,7 +114,15 @@ typedef struct tape_state {
 
 _Static_assert(sizeof(tape_state) <= JIM_TAPE_STATE_BYTES, "JIM_TAPE_STATE_BYTES is too small");
 
-static const int32_t steps[7] = { 32768, 43691, 49152, 65536, 87381, 98304, 131072 }; /* 1/2, 2/3, 3/4, 1, 4/3, 3/2, 2 */
+/* The speed in semitones (the owner, 2026-12-03: "in semitones not multiples"): white a semitone a detent, an octave
+ * either way; shift + white the guide's "fixed steps" (8.10), as intervals: octave, fifth and fourth either way. */
+#define SEMIS 12
+static const char *const semitone_names[2 * SEMIS + 2] = {
+    "-12 st", "-11 st", "-10 st", "-9 st", "-8 st", "-7 st", "-6 st", "-5 st", "-4 st", "-3 st", "-2 st", "-1 st", "0 st",
+    "+1 st", "+2 st", "+3 st", "+4 st", "+5 st", "+6 st", "+7 st", "+8 st", "+9 st", "+10 st", "+11 st", "+12 st", 0,
+};
+static const int8_t steps[7] = { -12, -7, -5, 0, 5, 7, 12 };
+static const char *const step_names[8] = { "-12 st", "-7 st", "-5 st", "0 st", "+5 st", "+7 st", "+12 st", 0 };
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
@@ -646,7 +657,7 @@ static void trick(tape_state *s, unsigned n, int down, int shift)
     if (n >= 6) { /* memos 1 and 2: shift stores, holding recalls */
         const unsigned m = n - 6u;
         if (down && shift) {
-            s->memos[m] = (memo){ s->speed, s->rec_level, s->out_level, 1 };
+            s->memos[m] = (memo){ s->speed, s->rec_level, s->out_level, 1, s->semis };
         } else if (down) {
             s->memo_held |= (uint8_t)(1u << m);
         } else {
@@ -804,10 +815,21 @@ static void key(tape_state *s, const jim_event *e)
     }
 }
 
-/* White: 0.5x to 2x, 1x in the middle; piecewise linear in the value. */
-static int32_t speed_of(q15 v)
+/* The i-th of n choices from the value the host sends for it (i * Q15_MAX / (n - 1)): a multiply, no division. */
+static unsigned choice(q15 value, unsigned n)
 {
-    return v < 16384 ? UNITY / 2 + v * 2 : UNITY + (v - 16384) * 4;
+    const uint32_t v = value < 0 ? 0u : (uint32_t)value;
+    const uint32_t i = (v * (n - 1u) + 16384u) >> 15;
+    return i < n ? i : n - 1u;
+}
+
+/* The tape's speed for `semis` semitones: 2^(semis / 12), Q16 (the core's pitch ratio, jim/dsp/sample.h). */
+static void set_semis(tape_state *s, int semis)
+{
+    jim_sample_head h;
+    jim_sample_step(&h, semis * 100);
+    s->semis = (int8_t)semis;
+    s->speed = (int32_t)(((uint32_t)h.step_whole << 16) | (h.step_fraction >> 16));
 }
 
 static void handle_event(void *state, const jim_event *e)
@@ -840,10 +862,9 @@ static void handle_event(void *state, const jim_event *e)
         s->bounce = !s->bounce; /* an orange click: out to in, the tape's own sound recorded too (a bounce) */
     } else if (e->type == JIM_EVENT_PARAM) {
         if (e->param == P_SPEED) {
-            s->speed = speed_of(e->value);
+            set_semis(s, (int)choice(e->value, 2u * SEMIS + 1u) - SEMIS);
         } else if (e->param == P_STEPS) {
-            int i = (int)e->value * 7 / 32768;
-            s->speed = steps[i < 0 ? 0 : i > 6 ? 6 : i];
+            set_semis(s, steps[choice(e->value, 7u)]);
         } else if (e->param == P_LEVEL) {
             s->rec_level = e->value;
         } else if (e->param == P_OUT) {
@@ -860,20 +881,23 @@ static int16_t sat16(int32_t v)
 }
 
 /* The speed and levels in effect: the memos' while held (both: halfway between). */
-static void effective(const tape_state *s, int32_t *speed, q15 *rec, q15 *out)
+static void effective(const tape_state *s, int32_t *speed, q15 *rec, q15 *out, int *semis)
 {
     *speed = s->speed;
+    *semis = s->semis;
     *rec = s->rec_level;
     *out = s->out_level;
     const memo *a = &s->memos[0], *b = &s->memos[1];
     const int ha = (s->memo_held & 1u) && a->set, hb = (s->memo_held & 2u) && b->set;
     if (ha && hb) {
         *speed = (a->speed + b->speed) / 2;
+        *semis = (a->semis + b->semis) / 2; /* shown; the speed itself is halfway */
         *rec = (q15)((a->rec + b->rec) / 2);
         *out = (q15)((a->out + b->out) / 2);
     } else if (ha || hb) {
         const memo *m = ha ? a : b;
         *speed = m->speed;
+        *semis = m->semis;
         *rec = m->rec;
         *out = m->out;
     }
@@ -925,7 +949,9 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
     }
     int32_t speed;
     q15 rec_level, out_level;
-    effective(s, &speed, &rec_level, &out_level);
+    int semis;
+    effective(s, &speed, &rec_level, &out_level, &semis);
+    (void)semis;
     const int rolling = s->transport == PLAYING || s->transport == RECORDING;
     int32_t velocity = (rolling ? (s->reverse ? -speed : speed) : 0) + s->wind * WIND + s->push;
     if (s->trick != TRICK_NONE) {
@@ -1269,18 +1295,11 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     /* the second line: speed, loop, bounce, the trick held, and anything to say */
     int32_t speed;
     q15 rec_level, out_level;
-    effective(s, &speed, &rec_level, &out_level);
-    const uint32_t hundredths = ((uint32_t)speed * 100u + UNITY / 2u) / UNITY;
-    jim_str_copy(line, sizeof line, "x");
-    jim_decimal(n, (int32_t)(hundredths / 100u));
-    jim_str_append(line, sizeof line, n);
-    jim_str_append(line, sizeof line, ".");
-    if (hundredths % 100u < 10u) {
-        jim_str_append(line, sizeof line, "0");
-    }
-    jim_decimal(n, (int32_t)(hundredths % 100u));
-    jim_str_append(line, sizeof line, n);
-    jim_ui_note("tape.speed", line + 1, tx, ty + 20, 30, JIM_GLYPH_H);
+    int semis;
+    effective(s, &speed, &rec_level, &out_level, &semis);
+    (void)speed;
+    jim_str_copy(line, sizeof line, semitone_names[semis + SEMIS]); /* "+3 st": semitones, as white turns them */
+    jim_ui_note("tape.speed", line, tx, ty + 20, 30, JIM_GLYPH_H);
     if (s->loop_on) {
         jim_str_append(line, sizeof line, "  loop");
     }
@@ -1394,10 +1413,11 @@ const jim_module jim_engine_tape = {
         { "rec level", Q15_MAX },
         { "slide take", 0 },
         { "loop start", 0 },
-        { "speed steps", 16384 },
+        { "speed jump", 16384 },
         { "out level", Q15_MAX },
     },
     .taps = { 0, 0, 0, "bounce" },
+    .choices = { [P_SPEED] = semitone_names, [P_STEPS] = step_names },
     .help = { 0 }, /* notes only: the host shows the controls and keys (ui-kit.md) */
     .key_help = key_help, /* ABI 5 (E104): help shows each key's icon; m1 and m2 aren't settled yet (the owner) */
     .init = init,
