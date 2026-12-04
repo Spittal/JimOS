@@ -16,7 +16,7 @@
 #define NAMES_BYTES (96u << 10)
 #define STEP_BUDGET 2400u   /* bytes a mount step reads (about a page, ~3.5 ms on the unit, E120) */
 #define READ_COST 32u       /* a read command's own cost, in bytes */
-#define DMA_COST_SHIFT 3u   /* a byte read by the NFC's page mode costs about an eighth of one by the core (E136) */
+#define DMA_COST_SHIFT 2u   /* a byte read by the NFC's page mode costs about a quarter of one by the core (E136: 7.8 MB/s against 2.2 on the unit) */
 #define GC_SPARES 16u       /* spare reads a pass counts as one NAND operation */
 #define FIRST_ID 0x101u
 #define MAX_ID 0x3FFFFu     /* the tags carry 18 bits of parent */
