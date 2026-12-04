@@ -6541,3 +6541,45 @@ The burst test: 20 burst-on lines, all `amgctl 01F2 ppi 00080800`. `build/releas
   - `test_yaffs_store`: a flash failure mid-stream: the end fails cleanly and the old recording stays.
   - op1emu (`scripts/emu-album.sh`): 2 minutes of wall time were over 6 emulated, so the recording ran to a full side:
     "recording read back: frames 15876000" (360 s, 63.5 MB) after a reboot, through the unit image's ~38 s ring.
+
+**The album's playback feed on the unit.** The first merged build fed the ring 8 KB (4 pages, ~12 ms) a pass until it
+was full around the playhead, even stopped: main-loop passes of 12-30 ms ("tick" in the log), a visible stutter.
+- Now it reads one page a pass (~3 ms), four only when less than 1 s is ahead of the playhead.
+- On the unit (from RAM), the longest pass is 0.63 ms at rest and while playing the album, and no audio block is late.
+- A 30 ms pass remains in the first 10 s after start (the start's loading), to look at.
+
+## E130: The owner's laundry list, built by three parallel lanes (2026-12-03; merged by the platform lane)
+
+The owner asked for parallel agents. Three worktrees, each its own branch, simulator only; merged into main after
+each had passed `check.sh --device` on its own, then together: 33 sessions, the device checks.
+- **Shell lane** (core/os, core/ui):
+  - modulators work like effects (one shared page and list code; an empty state prompting shift + 4);
+  - "add new" splits the list into two columns (the sound browser's widget); the browser's blue and green no longer
+    scroll;
+  - shared kit pieces (`jim_ui_confirm`, `jim_ui_scroll`, the hint constructors);
+  - the input-source pop-up with icons (`jim_ui_big_choice`); octave -3 to +3;
+  - a white click turns an effect or modulator off and on (`jim_os_set_off`, kept apart from the guard's bypass; off
+    costs nothing);
+  - the sequencer key goes to the sequencer visited last from tape or mixer;
+  - a CPU bar by the battery (yellow from 60%, red from 80%);
+  - the multitracks list on shift + tape (erasing a track is a row of it);
+  - help updated throughout.
+- **Tape lane:**
+  - a count-in (a green click, one bar on the clock's beats, clicking);
+  - the loop drawn dimmed when off; the record level in dB by the meter;
+  - stop runs down like a vinyl deck (0.74 s from full speed, pitch falling; stop again halts at once);
+  - speed in semitones (+-12; shift jumps by intervals).
+  - A new `bench_tape`: no measurable change on the audio path (Blackfin simulator).
+- **Sequencer lane:**
+  - endless chords (keys together on one step, the step moving when all are up, up to 4 notes);
+  - rec held + a key samples (the synth sampler: its one recording; the drum sampler: into that key's part alone).
+- **After merging:**
+  - a help index in one session, moved by the tape's new line;
+  - sounds hold up to 1 KB of module state and 4 KB a file (128 steps of 4-note chords need 641 bytes);
+  - the samplers' gain on their sampling page now sets the host's input gain (the codec first).
+- **Left open from their reports:**
+  - an effect's off state and the modulators' order aren't saved in sounds;
+  - rec + key works only on the sampler's own page, and rec can stick when released on another module's page (the
+    host should send a key's release to whoever got its press);
+  - the tape's bars still assume 120 BPM.
+- **Not yet seen on the unit** but for start-up, the store and the album: the CPU bar, the pop-up, white click off.

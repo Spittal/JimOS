@@ -1489,7 +1489,9 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
 /* ADR 0009 (the Mix lane's hook): album's recording, written when it ends (bulk_used turns nonzero: it is 0 while
  * recording) as a stereo 16-bit 44.1 kHz WAV; read back when the recorder is put. Main loop. */
 
-#define ALBUM_PIECE 8192u                   /* bytes moved a pass, either way */
+#define ALBUM_PIECE 8192u                   /* bytes pushed to storage a pass while recording (it takes 2 pages) */
+#define ALBUM_READ 2048u                    /* bytes read a pass for playback: a page, ~3 ms on the unit, so the
+                                             * main loop stays smooth (E129: 8 KB made 12 ms passes); 176 KB/s needed */
 #define ALBUM_STATE "recording.state"        /* the recorder's saved state beside the recording: length, overview */
 
 /* At start: the recording's length and overview, from its state file, or (an older recording) its WAV header. 1 if
@@ -1542,7 +1544,8 @@ JIM_COLD static void album_feed(const jim_module *e, void *state, uint8_t *bulk,
         return; /* all there, or far enough ahead */
     }
     const uint32_t at = end % ring_frames, room = ring_frames - at;
-    uint32_t k = length - end < ALBUM_PIECE / 4u ? length - end : ALBUM_PIECE / 4u;
+    const uint32_t piece = end - want < JIM_SAMPLE_RATE ? 4u * ALBUM_READ : ALBUM_READ; /* under 1 s ahead: catch up */
+    uint32_t k = length - end < piece / 4u ? length - end : piece / 4u;
     k = k < room ? k : room;
     if (end + k > ring_frames && end + k - ring_frames > first) {
         album_window.first = end + k - ring_frames; /* what this overwrites leaves the ring first */
