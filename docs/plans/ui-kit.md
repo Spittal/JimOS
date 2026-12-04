@@ -103,8 +103,16 @@ the bezel, and `screenshot ... bezel` shows what the user would miss.
 - **Every icon moves, everywhere** (E104): while any icon is on screen the
   shell draws frames; a page without icons draws none.
 - **Orange scrolls every list** (the owner, 2026-12-02: that's where the
-  hand is while playing): help that doesn't fit, settings, the effects lists.
-  Shift + orange moves an effect in its list. On a list the other encoders
+  hand is while playing): help that doesn't fit, settings, the effects lists,
+  the sound browser's columns (the owner, 2026-12-03: blue and green don't
+  scroll them). Shift + orange moves an effect in its list.
+- **Effects and modulators are stacks, alike** (the owner, 2026-12-03): T3
+  and T4 each show the one shown last (or an empty state prompting shift + 3,
+  shift + 4); shift + the key opens the list; on its "add new" row the list
+  splits into two columns (`jim_ui_columns`), what can be added beside it: an
+  orange click enters it, orange scrolls it, an orange click adds, a blue
+  click goes back. Shift + an orange click deletes after a pop-up
+  (`jim_ui_confirm`, as the browser's presets). On a list the other encoders
   turn the row's controls (blue, green, white: a module's `listed`, ABI 5),
   and white changes a setting. An orange turn icon at the top right of help
   and a bar down its right edge say it scrolls; help opens at its top.

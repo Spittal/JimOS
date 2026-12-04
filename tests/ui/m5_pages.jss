@@ -155,37 +155,91 @@ press t1
 press t2             # T2: straight to it
 expect ui bar.crumbs == master / 1/1 eq
 
-# T4: the modulators, stacked as effects (the owner); with none, the list; "add new modulator", then orange adds one;
-# on its page white picks its target, orange the target's parameter
+# T4: the modulators, exactly as the effects (the owner, 2026-12-03): with none, an empty state prompting shift + 4;
+# shift + T4 the list, "add new modulator" with the modulators beside it; on its page white picks its target, orange
+# the target's parameter
 press synth
 press t4
+expect ui bar.crumbs == synth / no modulators
+expect ui empty == no modulators
+expect ui empty.hint.0 == shift+4: mods list
+expect ui modulators == no modulators
+expect screen golden/m5-mods-none.png
+down help
+expect ui help == synth / no modulators
+expect ui hint.3 == 4: mods | shift: list
+up help
+press enc4           # nothing is added from here
+expect ui bar.crumbs == synth / no modulators
+down shift
+press t4
+up shift
 expect ui bar.crumbs == synth / modulators
-press enc4           # add new modulator
+expect ui left.0 == add new modulator
+expect ui right.0 == lfo
+expect screen golden/m5-mods-add.png
+down help
+expect ui help == modulators / add new modulator
+expect ui hint.2 == orange click: choose a modulator
+up help
+press enc4           # into the modulators to add
 expect ui bar.crumbs == synth / add modulator
-press enc4           # lfo
-expect ui bar.mode == modulator
+expect ui columns.active == right
+press enc4           # lfo, straight to its page
+expect ui bar.crumbs == synth / 1/1 lfo
 turn enc3 1          # the target: sub, then its first effect (none yet: sub stays)
 turn enc4 1          # its next parameter
 expect screen golden/m5-lfo.png
 down help
-expect ui help == modulator / lfo
+expect ui help == synth / lfo
 up help
 # a second one, from the list; the list's bars are each LFO's rate (blue) and depth (green)
 down shift
 press t4
 up shift
+expect ui list.selected == lfo   # the list opens on the one shown
 turn enc4 1          # add new modulator
 press enc4
 press enc4
-expect ui bar.mode == modulator
-turn enc4 2          # its target: sub's cutoff, then on to env
+expect ui bar.crumbs == synth / 2/2 lfo
+turn enc4 2          # its target: sub's cutoff (the first parameter it can move)
 down shift
 press t4
 up shift
 expect ui list.rows == 3
 expect ui list.selected == lfo
+expect ui list.value == cutoff
 turn enc1 5          # blue: the second's rate, from the list
 expect screen golden/m5-modulators.png
+down help
+expect ui help == modulators / lfo
+expect ui hint.0 == blue turn: rate
+expect ui hint.1 == blue click: back
+expect ui hint.4 == orange click: open it | shift: delete it
+up help
+# shift + orange moves it, as an effect
+down shift
+turn enc4 -1
+up shift
+expect ui list.selected == lfo
+expect ui list.value == cutoff
+turn enc4 1
+expect ui list.value != cutoff
+# T4 shows the one shown last; a blue click from the list goes back to it
+press enc1
+expect ui bar.crumbs == synth / 1/2 lfo
+# shift + orange click: the pop-up; orange deletes
+down shift
+press t4
+up shift
+down shift
+press enc4
+up shift
+expect ui confirm == delete lfo?
+press enc4
+expect ui list.rows == 2
+press enc1
+expect ui bar.crumbs == synth / 1/1 lfo
 press t1
 expect ui bar.crumbs == synth / sub
 

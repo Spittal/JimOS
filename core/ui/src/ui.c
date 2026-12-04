@@ -214,7 +214,12 @@ void jim_ui_columns(const jim_canvas *c, const jim_ui_column *left, const jim_ui
     const jim_rect a = area_of(c);
     const int y0 = a.y0 + 6, y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
     const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN;
-    const int split = x0 + (x1 - x0) * 2 / 5; /* the engines narrow, their presets wide */
+    int split = x0 + (x1 - x0) * 2 / 5; /* the engines narrow, their presets wide */
+    for (int i = 0; i < left->count; i++) { /* wider for a long name ("add new modulator"), up to half */
+        const int need = x0 + 8 + jim_text_width(1, left->names[i] ? left->names[i] : "") + 16 + 3;
+        split = need > split ? need : split;
+    }
+    split = split > x0 + (x1 - x0) / 2 ? x0 + (x1 - x0) / 2 : split;
     jim_ui_note("columns.active", active ? "right" : "left", x0, y0, x1 - x0, y1 - y0);
     column(c, left, x0, split - 3, y0, y1, !active, 1, "left");
     jim_fill(c, split, y0, split + 1, y1, JIM_UI_LINE);
@@ -714,6 +719,19 @@ void jim_ui_empty(const jim_canvas *c, const char *title, const jim_ui_hint *hin
         jim_str_append(name, JIM_UI_NAME_MAX, n);
         jim_ui_note(name, note, mid - w / 2, cy - 6, w, 12);
     }
+}
+
+void jim_ui_confirm(const jim_canvas *c, const char *name)
+{
+    char title[JIM_UI_VALUE_MAX];
+    jim_str_copy(title, sizeof title, "delete ");
+    jim_str_append(title, sizeof title, name ? name : "");
+    jim_str_append(title, sizeof title, "?");
+    const jim_ui_hint hints[] = { jim_ui_enc_hint(JIM_ENCODER_1, 1, "keep it", 0),
+                                  jim_ui_enc_hint(JIM_ENCODER_4, 1, "delete it", 0),
+                                  jim_ui_note_hint("any other key: keep it") };
+    jim_ui_hints(c, title, hints, 3, 0);
+    jim_ui_note("confirm", title, 0, 0, 0, 0);
 }
 
 void jim_ui_big_value(const jim_canvas *c, const char *label, const char *value, const char *record)

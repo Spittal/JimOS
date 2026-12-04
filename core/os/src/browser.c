@@ -496,10 +496,10 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
         if (event->id == JIM_ENCODER_4 && b.column == 0) {
             const jim_module *const *list;
             const unsigned n = engines(&list);
-            b.engine = n ? (unsigned)clamp((int)b.engine + event->delta, 0, (int)n - 1) : 0u;
+            b.engine = (unsigned)jim_ui_scroll((int)b.engine, event->delta, (int)n);
         } else if (event->id == JIM_ENCODER_4) {
             const unsigned was = b.row, rows = row_count(engine());
-            b.row = rows ? (unsigned)clamp((int)b.row + event->delta, 0, (int)rows - 1) : 0u;
+            b.row = (unsigned)jim_ui_scroll((int)b.row, event->delta, (int)rows);
             if (b.row != was) {
                 load(); /* audition: what is highlighted is what plays */
             }
@@ -535,16 +535,6 @@ JIM_COLD int jim_browser_input(const jim_input *event, int shift)
     return 1;
 }
 
-JIM_COLD static jim_ui_hint enc(jim_encoder e, int press, const char *text, const char *shifted)
-{
-    return (jim_ui_hint){ 0, (int8_t)e, (uint8_t)press, JIM_UI_KEY_NONE, text, shifted };
-}
-
-JIM_COLD static jim_ui_hint note(const char *text)
-{
-    return (jim_ui_hint){ 0, -1, 0, JIM_UI_KEY_NONE, text, 0 };
-}
-
 JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int battery, int charging, int help,
                                int help_scroll)
 {
@@ -578,14 +568,7 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
     jim_ui_hint hints[8];
     int count = 0;
     if (b.confirm) { /* as the effects list's (E100): a pop-up */
-        jim_str_copy(title, sizeof title, "delete ");
-        jim_str_append(title, sizeof title, row_name(m, b.row));
-        jim_str_append(title, sizeof title, "?");
-        hints[count++] = enc(JIM_ENCODER_1, 1, "keep it", 0);
-        hints[count++] = enc(JIM_ENCODER_4, 1, "delete it", 0);
-        hints[count++] = note("any other key: keep it");
-        jim_ui_hints(c, title, hints, count, 0);
-        jim_ui_note("confirm", title, 0, 0, 0, 0);
+        jim_ui_confirm(c, row_name(m, b.row));
         return;
     }
     if (!help) {
@@ -595,24 +578,24 @@ JIM_COLD void jim_browser_draw(const jim_canvas *c, const char *mode, int batter
     if (b.column == 0) {
         jim_str_copy(title, sizeof title, "sound / ");
         jim_str_append(title, sizeof title, m ? m->name : "");
-        hints[count++] = enc(JIM_ENCODER_1, 1, "back", 0);
-        hints[count++] = enc(JIM_ENCODER_4, 0, "scroll engines", 0);
-        hints[count++] = enc(JIM_ENCODER_4, 1, "its presets", 0);
+        hints[count++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0);
+        hints[count++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll engines", 0);
+        hints[count++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "its presets", 0);
     } else {
         const int kind = m ? row_kind(m, b.row) : ROW_INIT;
         jim_str_copy(title, sizeof title, m ? m->name : "");
         jim_str_append(title, sizeof title, " / ");
         jim_str_append(title, sizeof title, row_name(m, b.row));
-        hints[count++] = enc(JIM_ENCODER_1, 1, "engines", 0);
-        hints[count++] = enc(JIM_ENCODER_4, 0, "scroll presets", 0);
+        hints[count++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "engines", 0);
+        hints[count++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll presets", 0);
         if (kind == ROW_SAVE) {
-            hints[count++] = enc(JIM_ENCODER_4, 1, "save it", 0);
-            hints[count++] = note("saves the sound you opened with");
+            hints[count++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "save it", 0);
+            hints[count++] = jim_ui_note_hint("saves the sound you opened with");
         } else {
-            hints[count++] = enc(JIM_ENCODER_4, 1, "keep it", kind == ROW_USER ? "delete it" : 0);
-            hints[count++] = note("each plays as you scroll");
+            hints[count++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "keep it", kind == ROW_USER ? "delete it" : 0);
+            hints[count++] = jim_ui_note_hint("each plays as you scroll");
             if (kind == ROW_FACTORY) {
-                hints[count++] = note("built in: can't be deleted");
+                hints[count++] = jim_ui_note_hint("built in: can't be deleted");
             }
         }
     }
