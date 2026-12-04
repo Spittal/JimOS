@@ -358,15 +358,15 @@ int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes)
     return -1;
 }
 
-int jim_hal_store_stream(int handle, const void *body, uint32_t body_bytes)
+int32_t jim_hal_store_stream(int handle, const void *data, uint32_t bytes)
 {
-    (void)handle, (void)body, (void)body_bytes;
+    (void)handle, (void)data, (void)bytes;
     return -1;
 }
 
-int jim_hal_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes)
+int jim_hal_store_stream_end(int handle, const void *head)
 {
-    (void)handle, (void)head, (void)body, (void)body_bytes;
+    (void)handle, (void)head;
     return -1;
 }
 

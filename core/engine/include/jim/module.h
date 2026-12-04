@@ -163,6 +163,17 @@ typedef struct jim_input_gain {
     int16_t applied;
 } jim_input_gain;
 
+/* ABI 6 amendment (M7; the owner: full-length album sides): a recorder's memory as a ring over a recording longer
+ * than it, the host moving the audio between it and storage. Frame f lives at bulk frame f % (bulk_bytes / 4).
+ *   saved        frames the host has taken to storage so far while recording: the recorder never records more than
+ *                a ring past it (it stops instead: nothing unsaved is overwritten)
+ *   first, end   the frames the ring holds now for playback, the host's to move (frames outside: silence, the
+ *                playhead held until they come)
+ * Volatile: the host writes it in the main loop, process() reads it. Null: no ring (the recording is what fits). */
+typedef struct jim_album_window {
+    volatile uint32_t saved, first, end;
+} jim_album_window;
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -182,6 +193,7 @@ typedef struct jim_module_config {
     const jim_samples *samples;  /* the sample library; null until storage exists */
     const jim_motion *motion;    /* ABI 6 amendment (M7): the unit's motion, for a JIM_FLAG_MOTION module; else null */
     jim_input_gain *input_gain;  /* ABI 6 amendment (M7): the input's gain, for a JIM_FLAG_INPUT module; else null */
+    jim_album_window *album;     /* ABI 6 amendment (M7): a JIM_MODULE_RECORDER's ring over a long recording, or null */
 } jim_module_config;
 
 /* ABI 6: a factory preset in a module's descriptor (the Presets lane's browser). */
@@ -284,6 +296,9 @@ typedef struct jim_module {
      * hold the recording so far (written before this grows past them; 0 when not recording). The host streams them
      * to storage as they come. A JIM_MODULE_RECORDER's. Main loop. */
     uint32_t (*bulk_recording)(const void *state);
+    /* ABI 6 amendment (M7): a recorder with a ring (config.album): the frame it will play next (its playhead, playing
+     * or not), for the host to bring that part of the recording into the ring ahead of it. Main loop. */
+    uint32_t (*bulk_wanted)(const void *state);
 } jim_module;
 
 #endif

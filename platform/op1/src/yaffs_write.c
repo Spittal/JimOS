@@ -61,7 +61,7 @@ void jim_yaffs_writer_init(jim_yaffs_writer *w, jim_yaffs *fs, jim_yaffs_flash f
     w->collect_next = JIM_YAFFS_FIRST_BLOCK;
 }
 
-JIM_COLD static uint32_t free_blocks(const jim_yaffs *fs)
+JIM_COLD uint32_t jim_yaffs_free_blocks(const jim_yaffs *fs)
 {
     uint32_t n = 0;
     for (uint32_t i = 0; i < sizeof fs->free_map; i++) {
@@ -145,7 +145,7 @@ JIM_COLD static int put_page(jim_yaffs_writer *w, uint32_t obj, uint32_t chunk, 
         w->block = 0;
     }
     if (!w->block) {
-        if (free_blocks(fs) <= JIM_YAFFS_RESERVE) {
+        if (jim_yaffs_free_blocks(fs) <= JIM_YAFFS_RESERVE) {
             return -1; /* the rest is TE's, for its garbage collection */
         }
         uint32_t k = 0;

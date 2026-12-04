@@ -42,12 +42,14 @@ static struct {
     /* M7 (ADR 0010): a big file written while it grows, at /jimos/files/<path> */
     int stream_open;
     uint32_t stream_id, stream_dir, stream_head, stream_chunks; /* chunks written, the first with the header's room */
-    int stream_phase;                                           /* ending: 0 the body, 1 the header, 2 the older ones */
+    uint32_t stream_fill, stream_total;                         /* bytes in stream_page; bytes taken in all */
+    int stream_phase;                                           /* ending: 0 the last part, 1 the header, 2 the older */
     char stream_name[64];
     int resave; /* the snapshot loaded doesn't record this filesystem's state: save once, for a fast next start */
 } st IN_SDRAM;
 static uint8_t table[TABLE_MAX] IN_SDRAM;
 static uint8_t page[PAGE] IN_SDRAM;
+static uint8_t stream_page[PAGE] IN_SDRAM, stream_first[PAGE] IN_SDRAM; /* the chunk filling; the first, kept */
 
 static uint32_t le32(const uint8_t *p)
 {
@@ -563,20 +565,13 @@ int jim_op1_yaffs_store_stream_begin(const char *path, uint32_t head_bytes)
     st.stream_head = head_bytes;
     st.stream_chunks = 0;
     st.stream_phase = 0;
+    st.stream_total = 0;
+    for (uint32_t i = 0; i < head_bytes; i++) {
+        stream_page[i] = 0; /* the header's room, filled at the end */
+    }
+    st.stream_fill = head_bytes;
     st.stream_open = 1;
     return 0;
-}
-
-/* Chunk `k` (1-based) of the file: the header's room (zeros) or `head`, then the body. */
-JIM_COLD static int stream_chunk(uint32_t k, const uint8_t *head, const uint8_t *body, uint32_t body_bytes)
-{
-    const uint32_t from = (k - 1u) * PAGE, total = st.stream_head + body_bytes;
-    const uint32_t n = total - from < PAGE ? total - from : PAGE;
-    for (uint32_t i = 0; i < n; i++) {
-        const uint32_t at = from + i;
-        page[i] = at < st.stream_head ? (head ? head[at] : 0u) : body[at - st.stream_head];
-    }
-    return jim_yaffs_append(&st.w, st.stream_id, k, page, n);
 }
 
 JIM_COLD static void stream_abandon(void)
@@ -585,40 +580,78 @@ JIM_COLD static void stream_abandon(void)
     st.stream_open = 0;
 }
 
-int jim_op1_yaffs_store_stream(int handle, const void *body, uint32_t body_bytes)
+/* stream_page as chunk `k` (`n` bytes); the first kept, for its header at the end. */
+JIM_COLD static int stream_put(uint32_t k, uint32_t n)
 {
-    if (handle != 0 || !st.stream_open) {
-        return -1;
-    }
-    for (unsigned n = 0; n < 2u && st.stream_head + body_bytes >= (st.stream_chunks + 1u) * PAGE; n++) {
-        if (stream_chunk(st.stream_chunks + 1u, 0, body, body_bytes)) { /* full chunks only, two a pass at most */
-            stream_abandon();
-            return -1;
+    if (k == 1u) {
+        for (uint32_t i = 0; i < n; i++) {
+            stream_first[i] = stream_page[i];
         }
-        st.stream_chunks++;
     }
-    return 0;
+    return jim_yaffs_append(&st.w, st.stream_id, k, stream_page, n);
 }
 
-int jim_op1_yaffs_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes)
+int32_t jim_op1_yaffs_store_stream(int handle, const void *data, uint32_t bytes)
 {
     if (handle != 0 || !st.stream_open) {
         return -1;
     }
-    const uint32_t total = st.stream_head + body_bytes, chunks = (total + PAGE - 1u) / PAGE;
-    if (st.stream_phase == 0) { /* the rest of the body, two chunks a pass */
-        for (unsigned n = 0; n < 2u && st.stream_chunks < chunks; n++) {
-            if (stream_chunk(st.stream_chunks + 1u, 0, body, body_bytes)) {
-                stream_abandon();
+    const uint8_t *in = data;
+    uint32_t taken = 0, written = 0;
+    if (jim_yaffs_free_blocks(&st.fs) <= JIM_YAFFS_RESERVE + 2u) {
+        return -1; /* full: two blocks above the reserve kept, so the end can still write its header and close */
+    }
+    while (taken < bytes && written < 2u) { /* two chunks a call at most */
+        const uint32_t room = PAGE - st.stream_fill, n = bytes - taken < room ? bytes - taken : room;
+        for (uint32_t i = 0; i < n; i++) {
+            stream_page[st.stream_fill + i] = in[taken + i];
+        }
+        st.stream_fill += n;
+        taken += n;
+        if (st.stream_fill == PAGE) {
+            if (stream_put(st.stream_chunks + 1u, PAGE)) { /* no room (or a flash error): kept as far as written, */
+                st.stream_fill -= n;                        /* this piece not taken; the end closes it there */
+                st.stream_total += taken - n;
                 return -1;
             }
             st.stream_chunks++;
+            st.stream_fill = 0;
+            written++;
         }
-        st.stream_phase = st.stream_chunks == chunks ? 1 : 0;
+    }
+    st.stream_total += taken;
+    return (int32_t)taken;
+}
+
+int jim_op1_yaffs_store_stream_end(int handle, const void *head)
+{
+    if (handle != 0 || !st.stream_open) {
+        return -1;
+    }
+    const uint32_t total = st.stream_head + st.stream_total;
+    if (st.stream_phase == 0) { /* the last part */
+        if (st.stream_fill && stream_put(st.stream_chunks + 1u, st.stream_fill)) {
+            stream_abandon();
+            return -1;
+        }
+        st.stream_chunks += st.stream_fill ? 1u : 0u;
+        st.stream_phase = 1;
         return 1;
     }
     if (st.stream_phase == 1) { /* the first chunk again, with the header: the newer copy wins; then the size */
-        if (stream_chunk(1, head, body, body_bytes) || jim_yaffs_close_new(&st.w, st.stream_id, total)) {
+        const uint32_t first = total < PAGE ? total : PAGE;
+        const uint8_t *h = head;
+        for (uint32_t i = 0; i < st.stream_head && i < first; i++) {
+            stream_first[i] = h[i];
+        }
+        for (uint32_t i = 0; i < first; i++) {
+            stream_page[i] = stream_first[i];
+        }
+        if (!st.stream_chunks) { /* nothing written yet (an empty body): the header alone */
+            st.stream_chunks = 1;
+        }
+        if (jim_yaffs_append(&st.w, st.stream_id, 1, stream_page, first) ||
+            jim_yaffs_close_new(&st.w, st.stream_id, total)) {
             stream_abandon();
             return -1;
         }

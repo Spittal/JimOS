@@ -6520,3 +6520,24 @@ The burst test: 20 burst-on lines, all `amgctl 01F2 ppi 00080800`. `build/releas
 - After the install, the full mount once (5.4 s), the store's 2 files loaded, and a save to record the new state.
 - MIDI configured by the host at 0.23 s.
 - The album's 38 s recording, made from RAM before, read back at 18.4 s, in the background.
+
+**Full-length album sides** (the owner: "yes extend"):
+- **The recorder's memory is a ring** (`config.album`, an ABI 6 amendment; `bulk_wanted`), so a recording runs to a
+  side: 6 minutes, `JIM_RECORDER_MAX_FRAMES`.
+  - Recording: the host pushes the audio from the ring to storage as it grows (the streaming calls became "push": the
+    platform takes what it can, copying it, and keeps the first chunk itself for the header). The recorder never
+    records more than a ring past what was saved.
+  - Playback: the host reads the recording into the ring ahead of the playhead. The recorder plays only what the ring
+    holds; otherwise it holds the playhead, silent.
+  - Recording and playback carry on across the ring's end within a block.
+  - The overview spans the side, and is saved beside the recording (`album/recording.state`) and loaded at start;
+    older recordings without it use their WAV header's length.
+  - The album's state lives in SDRAM: in L1 it overflowed bank A2 by 4 bytes.
+- **Storage full:** the stream stops two blocks above the writer's reserve, so the end can still close the file. The
+  recording is kept as far as it was saved, and the recorder is trimmed to it.
+- **Tests:**
+  - `tests/ui/album_long.jss`: 2 minutes through the simulator's 95 s ring, a note at the start, heard on playback:
+    read back from storage.
+  - `test_yaffs_store`: a flash failure mid-stream: the end fails cleanly and the old recording stays.
+  - op1emu (`scripts/emu-album.sh`): 2 minutes of wall time were over 6 emulated, so the recording ran to a full side:
+    "recording read back: frames 15876000" (360 s, 63.5 MB) after a reboot, through the unit image's ~38 s ring.

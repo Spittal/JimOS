@@ -97,13 +97,19 @@ static jim_arena fast_arena MAIN_LOOP_DATA, fast_more MAIN_LOOP_DATA, slow_arena
 static const jim_samples library = { jim_samples_count, jim_samples_name, jim_samples_read, jim_samples_bytes };
 static jim_motion motion; /* M7: the unit's motion, for JIM_FLAG_MOTION modules (follow_motion) */
 static jim_input_gain input_gain; /* M7: the input's gain, for JIM_FLAG_INPUT modules (follow_input_gain) */
-/* ADR 0010: the album's recording read back at start, a few pages a pass (a big one lives in the stock area) */
+/* ADR 0010, M7: the album. Its recording lives in storage (a big one in the stock area); the recorder's memory is a
+ * ring over it (config.album): filled behind the head while recording (streamed out), ahead of the playhead
+ * otherwise (read in). album_load: a recording to read back at start (its length and overview first). */
+static jim_album_window album_window MAIN_LOOP_DATA; /* the recorder reads it a few times a block */
 static struct {
     const jim_module *module;
     void *state;
-    void *bulk;
-    uint32_t bulk_bytes, at;
-} album_load;
+    uint32_t length; /* frames of the recording in storage (0: none) */
+    int pending;     /* its length and overview still to read at start */
+    /* the stream out while recording, and its end */
+    int stream, tried, ending, written, full;
+    uint32_t sent, kept; /* sent: taken by storage; kept: what it holds once full */
+} album_load MAIN_LOOP_DATA; /* not loaded: set when the recorder is put (below), nothing before */
 static void *idle_scratch; /* E101 */
 static uint32_t idle_scratch_bytes;
 static const jim_module *catalogue[CATALOGUE];
@@ -288,6 +294,7 @@ JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e,
         .samples = &library,
         .motion = e->flags & JIM_FLAG_MOTION ? &motion : 0,
         .input_gain = e->flags & JIM_FLAG_INPUT ? &input_gain : 0,
+        .album = e->kind == JIM_MODULE_RECORDER ? &album_window : 0,
     };
     return config;
 }
@@ -555,12 +562,16 @@ JIM_COLD static void prepare(unsigned unit, const jim_module *e, void *state, vo
         }
     }
     *sample_bytes = got > 0 ? (uint32_t)got : 0u;
-    if (e->kind == JIM_MODULE_RECORDER && e->load && bulk && !bytes) { /* album: its recording back (the Mix lane), */
-        album_load.module = e;                                       /* a few pages a pass (ADR 0010): jim_audio_album */
+    if (e->kind == JIM_MODULE_RECORDER && e->load && bulk && !bytes) { /* album: its recording back (the Mix lane): */
+        album_load.module = e;                                       /* jim_audio_album, once storage is ready */
         album_load.state = state;
-        album_load.bulk = bulk;
-        album_load.bulk_bytes = bulk_bytes;
-        album_load.at = 0;
+        album_load.length = 0;
+        album_load.pending = 1;
+        album_load.stream = -1;
+        album_load.tried = album_load.ending = album_load.full = 0;
+        album_load.written = 1;
+        album_load.sent = 0;
+        album_window.saved = album_window.first = album_window.end = 0;
     }
     if (e->load && bytes && e->load(state, data, bytes, version) != 0) {
         jim_hal_log(JIM_LOG_WARN, "module", "it refused its saved state: its values only");
@@ -1423,6 +1434,71 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
 
 /* ADR 0009 (the Mix lane's hook): album's recording, written when it ends (bulk_used turns nonzero: it is 0 while
  * recording) as a stereo 16-bit 44.1 kHz WAV; read back when the recorder is put. Main loop. */
+
+#define ALBUM_PIECE 8192u                   /* bytes moved a pass, either way */
+#define ALBUM_STATE "recording.state"        /* the recorder's saved state beside the recording: length, overview */
+
+/* At start: the recording's length and overview, from its state file, or (an older recording) its WAV header. 1 if
+ * still waiting for storage. */
+JIM_COLD static int album_read_state(const jim_module *e, void *state)
+{
+    uint8_t saved[4u + 256u];
+    const int32_t n = jim_store_read(JIM_ALBUM_DIR, ALBUM_STATE, 0, saved, sizeof saved);
+    uint8_t h[44];
+    const int32_t wav = jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 0, h, sizeof h);
+    if (n == -2 || wav == -2) {
+        return 1; /* the stock area still mounting */
+    }
+    if (wav != (int32_t)sizeof h) {
+        return 0; /* no recording */
+    }
+    const uint32_t data = (uint32_t)h[40] | (uint32_t)h[41] << 8 | (uint32_t)h[42] << 16 | (uint32_t)h[43] << 24;
+    if (n >= 4) {
+        e->load(state, saved, (uint32_t)n, e->state_version);
+    } else {
+        const uint8_t length[4] = { (uint8_t)(data / 4u), (uint8_t)(data / 4u >> 8), (uint8_t)(data / 4u >> 16),
+                                    (uint8_t)(data / 4u >> 24) };
+        e->load(state, length, 4u, e->state_version);
+    }
+    album_load.length = data / 4u;
+    char line[48], num[12];
+    jim_str_copy(line, sizeof line, "recording read back: frames ");
+    jim_decimal(num, (int32_t)(data / 4u));
+    jim_str_append(line, sizeof line, num);
+    jim_hal_log(JIM_LOG_INFO, "album", line);
+    return 0;
+}
+
+/* Not recording: the part of the recording around the playhead into the ring, a piece a pass (the recorder plays
+ * only what the ring holds). */
+JIM_COLD static void album_feed(const jim_module *e, void *state, uint8_t *bulk, uint32_t ring_frames)
+{
+    const uint32_t length = album_load.length;
+    if (!length || !e->bulk_wanted || !ring_frames) {
+        return;
+    }
+    const uint32_t want = e->bulk_wanted(state), margin = ring_frames / 8u;
+    uint32_t first = album_window.first, end = album_window.end;
+    if (want < first || want > end) { /* a jump: start again there */
+        album_window.end = want; /* first last: the recorder never sees a range it doesn't hold */
+        album_window.first = want;
+        first = end = want;
+    }
+    if (end >= length || end >= want + ring_frames - margin) {
+        return; /* all there, or far enough ahead */
+    }
+    const uint32_t at = end % ring_frames, room = ring_frames - at;
+    uint32_t k = length - end < ALBUM_PIECE / 4u ? length - end : ALBUM_PIECE / 4u;
+    k = k < room ? k : room;
+    if (end + k > ring_frames && end + k - ring_frames > first) {
+        album_window.first = end + k - ring_frames; /* what this overwrites leaves the ring first */
+    }
+    const int32_t got = jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 44u + end * 4u, bulk + at * 4u, k * 4u);
+    if (got > 0) {
+        album_window.end = end + (uint32_t)got / 4u;
+    }
+}
+
 /* The WAV header for `used` bytes of interleaved stereo 16-bit frames. */
 JIM_COLD static void album_header(uint8_t h[44], uint32_t used)
 {
@@ -1440,95 +1516,111 @@ JIM_COLD static void album_header(uint8_t h[44], uint32_t used)
     }
 }
 
-/* Every main-loop pass. The recording read back at start, a few pages a pass; while recording, saved as it grows
- * (the owner: ADR 0010; jim/hal.h's streaming); once stopped, its end and header. Without streaming (the simulator
- * has it; a platform may not), written whole once stopped, as before. */
+/* Every main-loop pass: the album. At start the recording's length and overview; while recording, the audio out of the
+ * ring to storage as it comes (the owner: saved as it records, up to a side; ADR 0010), then its end, its header and
+ * the recorder's state beside it; otherwise the ring kept full around the playhead. Without streaming (a platform may
+ * not have it) the recording is what fits the memory, written whole once stopped, as before. */
 JIM_COLD void jim_audio_album(void)
 {
-    static int written = 1; /* nothing to write until a recording has been made (bulk_used 0 first) */
-    static int stream = -1, tried;
     const jim_module *e = view[JIM_UNIT_RECORDER][0].module;
     void *state = view[JIM_UNIT_RECORDER][0].state;
     uint8_t *bulk = view[JIM_UNIT_RECORDER][0].bulk;
-    const uint32_t growing = e && e->bulk_recording && bulk ? e->bulk_recording(state) : 0u;
-    if (album_load.module && (album_load.module != e || growing)) {
-        album_load.module = 0; /* the module changed, or recording began: what was there is gone */
+    const uint32_t ring_frames = records[JIM_UNIT_RECORDER][0].bulk_bytes / 4u, ring_bytes = ring_frames * 4u;
+    if (!e || !bulk || album_load.module != e) {
+        return; /* no recorder, or not put the way that sets the album up (album_load's fields are set then) */
     }
-    if (album_load.module) { /* read back: 8 KB a pass */
-        const uint32_t room = album_load.bulk_bytes - album_load.at, piece = room < 8192u ? room : 8192u;
-        const int32_t got = piece ? jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 44u + album_load.at,
-                                                   (uint8_t *)album_load.bulk + album_load.at, piece)
-                                  : 0;
-        if (got > 0) {
-            album_load.at += (uint32_t)got;
-            return;
+    if (album_load.pending) {
+        if (!album_read_state(e, state)) {
+            album_load.pending = 0;
         }
-        if (got == -2) {
-            return; /* storage not ready yet (the stock area mounting at start): next pass */
-        }
-        if (album_load.at >= 4u) {
-            const uint32_t frames = album_load.at / 4u;
-            const uint8_t length[4] = { (uint8_t)frames, (uint8_t)(frames >> 8), (uint8_t)(frames >> 16),
-                                        (uint8_t)(frames >> 24) };
-            album_load.module->load(album_load.state, length, 4u, album_load.module->state_version);
-            char line[48], n[12];
-            jim_str_copy(line, sizeof line, "recording read back: frames ");
-            jim_decimal(n, (int32_t)frames);
-            jim_str_append(line, sizeof line, n);
-            jim_hal_log(JIM_LOG_INFO, "album", line);
-        }
-        album_load.module = 0;
         return;
     }
-    if (growing) { /* recording: saved as it grows */
-        written = 0;
-        if (stream < 0 && !tried) {
-            tried = 1;
+    const uint32_t growing = e->bulk_recording ? e->bulk_recording(state) : 0u;
+    if (growing) { /* recording: out of the ring as it comes */
+        album_load.written = 0;
+        album_load.length = 0; /* the old recording is being replaced */
+        album_window.first = album_window.end = 0;
+        if (!album_load.tried) {
+            album_load.tried = 1;
+            album_load.full = 0;
+            album_load.sent = album_load.kept = 0;
+            album_window.saved = 0;
             char path[JIM_STORE_PATH_MAX + 1u];
             jim_str_copy(path, sizeof path, JIM_ALBUM_DIR "/" JIM_ALBUM_FILE);
-            stream = jim_hal_store_stream_begin(path, 44u);
+            album_load.stream = jim_hal_store_stream_begin(path, 44u);
         }
-        if (stream >= 0 && jim_hal_store_stream(stream, bulk, growing)) {
-            stream = -1; /* failed: written whole at the end instead */
-            jim_hal_log(JIM_LOG_WARN, "album", "saving while recording failed: saved once stopped");
-        }
-        return;
     }
-    tried = 0;
-    const uint32_t used = e && e->bulk_used && bulk ? e->bulk_used(state) : 0u;
-    if (!used) {
-        written = 0;
-        if (stream >= 0) { /* stopped with nothing recorded: let it go */
-            uint8_t h[44];
-            album_header(h, 0);
-            if (jim_hal_store_stream_end(stream, h, bulk, 0) != 1) {
-                stream = -1;
+    if (album_load.stream >= 0 && album_load.sent < (growing ? growing : (e->bulk_used ? e->bulk_used(state) : 0u))) {
+        const uint32_t have = growing ? growing : e->bulk_used(state);
+        const uint32_t off = album_load.sent % ring_bytes;
+        uint32_t n = have - album_load.sent < ring_bytes - off ? have - album_load.sent : ring_bytes - off;
+        n = n < ALBUM_PIECE ? n : ALBUM_PIECE;
+        const int32_t took = album_load.full ? -1 : jim_hal_store_stream(album_load.stream, bulk + off, n);
+        if (took < 0) { /* storage full: saved this far; the recorder stops once its ring is unsaved, kept this far */
+            if (!album_load.full) {
+                jim_hal_log(JIM_LOG_WARN, "album", "storage full: the recording ends here");
             }
+            album_load.full = 1;
+            if (!growing) {
+                album_load.sent = e->bulk_used(state); /* stopped: on to the end (it closes the file as written) */
+            }
+        } else {
+            album_load.sent += (uint32_t)took;
+            album_load.kept = album_load.sent;
+            album_window.saved = album_load.sent / 4u;
         }
         return;
     }
-    if (written) {
+    if (growing) {
         return;
     }
+    album_load.tried = 0;
+    const uint32_t used = e->bulk_used ? e->bulk_used(state) : 0u;
+    if (!used || album_load.written) {
+        if (!album_load.ending) {
+            album_feed(e, state, bulk, ring_frames);
+        }
+        if (!used) {
+            album_load.written = 0;
+        }
+        return;
+    }
+    const uint32_t stored = album_load.stream >= 0 && album_load.full ? album_load.kept : used;
     uint8_t h[44];
-    album_header(h, used);
-    if (stream >= 0) { /* its end and header, a little a pass */
-        const int r = jim_hal_store_stream_end(stream, h, bulk, used);
+    album_header(h, stored);
+    if (album_load.stream >= 0) { /* everything sent: the header and the file whole, a little a pass */
+        album_load.ending = 1;
+        const int r = jim_hal_store_stream_end(album_load.stream, h);
         if (r == 1) {
             return;
         }
-        stream = -1;
-        written = 1;
-        if (r == 0) {
-            jim_hal_log(JIM_LOG_INFO, "album", "recording saved");
-            return;
-        }
-        jim_hal_log(JIM_LOG_WARN, "album", "saving while recording failed: saved whole instead");
+        album_load.stream = -1;
+        album_load.ending = 0;
+        album_load.written = 1;
+        jim_hal_log(r == 0 ? JIM_LOG_INFO : JIM_LOG_WARN, "album", r == 0 ? "recording saved" : "saving failed");
+    } else {
+        album_load.written = 1;
+        char path[JIM_STORE_PATH_MAX + 1u];
+        jim_str_copy(path, sizeof path, JIM_ALBUM_DIR "/" JIM_ALBUM_FILE);
+        const int failed = used > ring_bytes || jim_hal_store_write(path, h, sizeof h, bulk, used);
+        jim_hal_log(failed ? JIM_LOG_WARN : JIM_LOG_INFO, "album",
+                    failed ? "the recording didn't fit in storage" : "recording saved");
     }
-    written = 1;
-    char path[JIM_STORE_PATH_MAX + 1u];
-    jim_str_copy(path, sizeof path, JIM_ALBUM_DIR "/" JIM_ALBUM_FILE);
-    const int failed = jim_hal_store_write(path, h, sizeof h, bulk, used);
-    jim_hal_log(failed ? JIM_LOG_WARN : JIM_LOG_INFO, "album",
-                failed ? "the recording didn't fit in storage" : "recording saved");
+    uint8_t saved[4u + 256u]; /* the recorder's state beside it: its length and overview */
+    const uint32_t n = e->save ? e->save(state, saved, sizeof saved) : 0u;
+    if (n >= 4u && stored < used) { /* storage filled: the recording is what it holds */
+        for (unsigned k = 0; k < 4u; k++) {
+            saved[k] = (uint8_t)((stored / 4u) >> (8u * k));
+        }
+        e->load(state, saved, n, e->state_version);
+    }
+    if (n) {
+        (void)jim_store_write(JIM_ALBUM_DIR, ALBUM_STATE, saved, n);
+    }
+    album_load.length = stored / 4u;
+    album_window.first = album_window.end = 0; /* a recording that filled storage overran its ring: refilled */
+    if (stored == used) {
+        album_window.first = used / 4u > ring_frames ? used / 4u - ring_frames : 0u; /* the ring holds its end */
+        album_window.end = used / 4u;
+    }
 }

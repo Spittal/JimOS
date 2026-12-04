@@ -4,7 +4,7 @@
 #   scripts/emu-album.sh
 #
 # TE-BOOT's own installer installing the jimos-os just built, booted by the boot ROM from a writable NAND:
-#   1  the album (COM), T1 records about 45 s (past the old 6 MB limit: ~35 s), T3 stops: the log must say the recording was saved (streamed to the
+#   1  the album (COM), T1 records about 2 minutes (the recorder's memory holds ~38 s: a ring, streamed out as it grows), T3 stops: the log must say the recording was saved (streamed to the
 #      stock area as it grew, its end and header after);
 #   2  a new boot: the recording read back at start, a few pages a pass, its length in the log.
 # Results in local/emu-runs/album-<timestamp>/.
@@ -47,8 +47,8 @@ boot() {
 }
 
 
-boot 1 "$J do 'tap usb; tap t1; wait 45000; tap t3' --target emu > do.txt 2>&1 || fail 'boot 1: the keys'; \
-  for _ in \$(seq 1 60); do log=\"\$($J log --target emu --once 2>/dev/null || true)\"; \
+boot 1 "$J do 'tap usb; tap t1; wait 120000; tap t3' --target emu > do.txt 2>&1 || fail 'boot 1: the keys'; \
+  for _ in \$(seq 1 100); do log=\"\$($J log --target emu --once 2>/dev/null || true)\"; \
   [[ \"\$log\" == *'recording saved'* ]] && break; sleep 3; done"
 grep -q "album: recording saved" log-1.txt || fail "1: the recording wasn't saved"
 echo "1: recorded on the album; $(grep 'album:' log-1.txt | tail -1 | cut -c12-)"
@@ -56,7 +56,7 @@ echo "1: recorded on the album; $(grep 'album:' log-1.txt | tail -1 | cut -c12-)
 boot 2 "for _ in \$(seq 1 60); do log=\"\$($J log --target emu --once 2>/dev/null || true)\"; \
   [[ \"\$log\" == *'recording read back'* ]] && break; sleep 3; done"
 frames=$(sed -n 's/.*recording read back: frames \([0-9]*\).*/\1/p' log-2.txt | tail -1)
-[[ -n "$frames" && "$frames" -gt 1572864 ]] || fail "2: not read back past 6 MB (frames: ${frames:-none})"
+[[ -n "$frames" && "$frames" -gt 3528000 ]] || fail "2: not read back past 80 s (frames: ${frames:-none})"
 echo "2: a new boot read the recording back: $frames frames ($((frames / 44100)) s)"
 rm -f nand.img
 echo "results: ${RUN#"$ROOT"/}"

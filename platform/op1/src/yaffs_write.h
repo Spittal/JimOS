@@ -62,6 +62,9 @@ uint32_t jim_yaffs_mkdir(jim_yaffs_writer *w, const char *dir, const char *name)
 int jim_yaffs_remove(jim_yaffs_writer *w, const char *path);
 int jim_yaffs_remove_id(jim_yaffs_writer *w, uint32_t id);
 
+/* Free blocks now (the writer keeps JIM_YAFFS_RESERVE of them for TE's garbage collection). */
+uint32_t jim_yaffs_free_blocks(const jim_yaffs *fs);
+
 /* An object's header written again as it is, into JimOS's current block (a directory's header moved into a block
  * carrying JimOS's mark, so the fast mount finds it, E127): 0, or -1. */
 int jim_yaffs_touch(jim_yaffs_writer *w, uint32_t id);

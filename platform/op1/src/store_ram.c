@@ -271,14 +271,14 @@ JIM_COLD int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes)
     return jim_op1_yaffs_store_stream_begin(path, head_bytes);
 }
 
-JIM_COLD int jim_hal_store_stream(int handle, const void *body, uint32_t body_bytes)
+JIM_COLD int32_t jim_hal_store_stream(int handle, const void *piece, uint32_t bytes)
 {
-    return jim_op1_yaffs_store_stream(handle, body, body_bytes);
+    return jim_op1_yaffs_store_stream(handle, piece, bytes);
 }
 
-JIM_COLD int jim_hal_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes)
+JIM_COLD int jim_hal_store_stream_end(int handle, const void *head)
 {
-    const int r = jim_op1_yaffs_store_stream_end(handle, head, body, body_bytes);
+    const int r = jim_op1_yaffs_store_stream_end(handle, head);
     const int i = r == 0 ? find(streamed) : -1;
     if (i >= 0) { /* the old copy here would hide the new one */
         drop(i);
@@ -293,15 +293,15 @@ JIM_COLD int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes)
     return -1;
 }
 
-JIM_COLD int jim_hal_store_stream(int handle, const void *body, uint32_t body_bytes)
+JIM_COLD int32_t jim_hal_store_stream(int handle, const void *piece, uint32_t bytes)
 {
-    (void)handle, (void)body, (void)body_bytes;
+    (void)handle, (void)piece, (void)bytes;
     return -1;
 }
 
-JIM_COLD int jim_hal_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes)
+JIM_COLD int jim_hal_store_stream_end(int handle, const void *head)
 {
-    (void)handle, (void)head, (void)body, (void)body_bytes;
+    (void)handle, (void)head;
     return -1;
 }
 #endif

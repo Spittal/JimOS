@@ -285,15 +285,22 @@ static void stream_file(uint8_t seed, uint32_t bytes, int cut_after_ops)
     if (cut_after_ops >= 0) {
         ops_left = cut_after_ops;
     }
-    for (uint32_t have = 0; have < bytes;) { /* it grows 1 KB a pass */
+    for (uint32_t sent = 0, have = 0; sent < bytes;) { /* it grows 1 KB a pass; the platform takes what it can */
         have = have + 1024u < bytes ? have + 1024u : bytes;
-        if (jim_op1_yaffs_store_stream(0, body, have)) {
-            break;
+        while (sent < have) {
+            const int32_t n = jim_op1_yaffs_store_stream(0, body + sent, have - sent);
+            if (n <= 0) {
+                break;
+            }
+            sent += (uint32_t)n;
+        }
+        if (sent < have) {
+            break; /* failed */
         }
         jim_op1_yaffs_store_tick(now += 1u);
     }
     for (int r = 1, k = 0; r == 1 && k < 10000; k++) {
-        r = jim_op1_yaffs_store_stream_end(0, head, body, bytes);
+        r = jim_op1_yaffs_store_stream_end(0, head);
     }
     ops_left = -1;
 }
@@ -322,9 +329,44 @@ static void test_big(void)
     CHECK(read_big("album/recording.wav", 44u + 1000u) && back_big[4] == 9); /* the second, whole */
 }
 
+/* ADR 0010: the flash failing mid-stream (here past the NAND in memory's 16 blocks): the stream takes no more, the end
+ * fails cleanly, and the recording before it stays whole. (Storage filling up on a unit stops the stream two blocks
+ * above the writer's reserve instead, so its end can close the file: the reserve can't be reached with 16 blocks.) */
+static uint8_t huge[3u * 1024u * 1024u];
+
+static void test_full(void)
+{
+    start(0);
+    run(0);
+    CHECK(read_big("album/recording.wav", 44u + 1000u) && back_big[4] == 9); /* test_big's second recording */
+    for (uint32_t i = 0; i < sizeof huge; i++) {
+        huge[i] = (uint8_t)(i * 13u + (i >> 12));
+    }
+    CHECK_EQ_I(jim_op1_yaffs_store_stream_begin("album/recording.wav", 44), 0);
+    uint32_t sent = 0;
+    for (int k = 0; k < 100000 && sent < sizeof huge; k++) {
+        const int32_t n = jim_op1_yaffs_store_stream(0, huge + sent, sizeof huge - sent < 8192u ? sizeof huge - sent : 8192u);
+        if (n < 0) {
+            break;
+        }
+        sent += (uint32_t)n;
+    }
+    CHECK(sent < sizeof huge); /* it failed part way */
+    const uint8_t head[44] = { 'R', 'I', 'F', 'F', 77 };
+    int r = 1;
+    for (int k = 0; r == 1 && k < 10000; k++) {
+        r = jim_op1_yaffs_store_stream_end(0, head);
+    }
+    CHECK_EQ_I(r, -1);
+    start(0);
+    run(0);
+    CHECK(read_big("album/recording.wav", 44u + 1000u) && back_big[4] == 9); /* still the old one, whole */
+}
+
 int main(void)
 {
     RUN(test_store);
     RUN(test_big);
+    RUN(test_full);
     return test_summary();
 }

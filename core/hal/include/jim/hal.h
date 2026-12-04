@@ -91,13 +91,13 @@ int jim_hal_store_remove(const char *path);
 /* M7 (the owner, 2026-12-03: the album saved as it records, ADR 0010): a file written while it grows, `head_bytes`
  * of header (written last, when its sizes are known) then its body. One at a time. Main loop only; each call short.
  *   begin   a handle (0 or more), or -1: no streaming here (or one already open): write the file whole at the end.
- *   stream  every main-loop pass while it grows: the body so far is the first `body_bytes` at `body`, which stay
- *           where they are, unchanged, until the end; the platform writes some of what it hasn't yet. 0, or -1
- *           (failed: the stream is gone; the old file, if any, stays).
- *   end     every pass until it returns 0 (done) or -1 (failed): the rest of the body, then the header. Until then
- *           the file read is the old one (or none); after, the new. */
+ *   stream  the body's next bytes, as many as the platform takes now (copied before it returns; a few pages at most):
+ *           the count taken (0: call again later), or -1 (no room, or a fault: take no more; `end` still closes the
+           file as far as it was written, or fails and the old file stays).
+ *   end     every pass until it returns 0 (done) or -1 (failed): the header, then the file whole. Until then the
+ *           file read is the old one (or none); after, the new. */
 int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes);
-int jim_hal_store_stream(int handle, const void *body, uint32_t body_bytes);
-int jim_hal_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes);
+int32_t jim_hal_store_stream(int handle, const void *data, uint32_t bytes);
+int jim_hal_store_stream_end(int handle, const void *head);
 
 #endif

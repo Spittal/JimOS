@@ -40,8 +40,10 @@ typedef struct {
     int32_t trim_now, level_now; /* moving there */
     uint32_t per_column;        /* frames a column of the overview */
     uint32_t column, column_left; /* the column being recorded and the frames left in it */
-    uint8_t overview[COLUMNS];  /* each column's peak, 0-128; while recording only (not kept: load() clears it) */
-    uint32_t loaded;            /* the recording came from load(): no overview */
+    uint8_t overview[COLUMNS];  /* each column's peak, 0-128; kept in the saved state (M7) */
+    uint32_t loaded;            /* the recording came from load() without an overview: none drawn */
+    jim_album_window *window;   /* M7: the ring over a long recording (config.album), or null: what fits */
+    uint32_t most;              /* the longest recording: a ring's JIM_RECORDER_MAX_FRAMES, else the memory */
 } recorder_state;
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
@@ -49,7 +51,9 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     recorder_state *s = state;
     s->buf = config && config->bulk ? config->bulk : 0;
     s->capacity = s->buf ? config->bulk_bytes / 4u : 0u;
-    s->per_column = s->capacity / COLUMNS + 1u;
+    s->window = config ? config->album : 0;
+    s->most = s->window && s->capacity ? JIM_RECORDER_MAX_FRAMES : s->capacity;
+    s->per_column = s->most / COLUMNS + 1u;
     s->trim = s->level = Q15_MAX;
     s->trim_now = s->level_now = Q15_MAX;
     s->mode = STOPPED;
@@ -121,24 +125,37 @@ JIM_INLINE int16_t to16(q31 x)
 #define HOT
 #endif
 
-static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
-                        uint32_t frames)
+/* Records frames [i, frames) into the memory from the head, until the room runs out: before the memory's end (a ring:
+ * its end, then on from its start), the longest recording, and a ring past what the host has saved. The frames
+ * recorded; the gain and the overview's column in registers. */
+static HOT uint32_t record_from(recorder_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left,
+                                q31 *out_right, uint32_t i, uint32_t frames)
 {
-    recorder_state *s = state;
-    uint32_t i = 0;
-    if (s->mode == RECORDING) {
-        /* the frames that fit, with the head, the gain and the overview's column in registers */
-        const uint32_t room = s->capacity - s->pos, n = frames < room ? frames : room;
-        int16_t *restrict w = s->buf + 2u * s->pos;
+    const uint32_t start = i;
+    while (i < frames && s->pos < s->most) {
+        const uint32_t at = s->window ? s->pos % s->capacity : s->pos;
+        uint32_t room = s->capacity - at;
+        if (s->window) {
+            const uint32_t unsaved = s->pos - s->window->saved;
+            const uint32_t free_frames = unsaved < s->capacity ? s->capacity - unsaved : 0u;
+            room = room < free_frames ? room : free_frames;
+        }
+        const uint32_t to_most = s->most - s->pos;
+        room = room < to_most ? room : to_most;
+        const uint32_t n = frames - i < room ? frames - i : room;
+        if (n == 0u) {
+            break;
+        }
+        int16_t *restrict w = s->buf + 2u * at;
         int32_t trim = s->trim_now, peak = s->column < COLUMNS ? s->overview[s->column] : 0;
         uint32_t left = s->column_left;
-        for (; i < n; i++) {
+        for (uint32_t k = 0; k < n; k++, i++) {
             const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
             trim = toward(trim, s->trim);
             const int16_t a = to16(trim == Q15_MAX ? l : q31_mul_q15(l, (q15)trim));
             const int16_t b = to16(trim == Q15_MAX ? r : q31_mul_q15(r, (q15)trim));
-            w[2u * i] = a;
-            w[2u * i + 1u] = b;
+            w[2u * k] = a;
+            w[2u * k + 1u] = b;
             const int32_t pa = a < 0 ? -(int32_t)a : a, pb = b < 0 ? -(int32_t)b : b;
             peak = pa > peak ? pa : peak;
             peak = pb > peak ? pb : peak;
@@ -160,18 +177,39 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
         s->trim_now = trim;
         s->pos += n;
         s->length = s->pos;
-        if (n < frames) { /* the memory's end */
-            s->mode = STOPPED;
-            s->say = SAY_FULL;
+        if (!s->window) {
+            break; /* the memory is the recording: its end is the end */
         }
-    } else if (s->mode == PLAYING) {
-        const uint32_t left = s->length - s->pos, n = frames < left ? frames : left;
-        const int16_t *restrict rd = s->buf + 2u * s->pos;
+    }
+    return i - start;
+}
+
+/* Plays frames [i, frames) from the head while it has them (a ring: those it holds, up to its end, then on from its
+ * start). The frames played. */
+static HOT uint32_t play_from(recorder_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left,
+                              q31 *out_right, uint32_t i, uint32_t frames)
+{
+    const uint32_t start = i;
+    while (i < frames && s->pos < s->length) {
+        const uint32_t at = s->window ? s->pos % s->capacity : s->pos;
+        uint32_t left = s->length - s->pos;
+        if (s->window) {
+            const uint32_t first = s->window->first, end = s->window->end;
+            const uint32_t held = s->pos < first || s->pos >= end ? 0u : end - s->pos;
+            const uint32_t to_ring_end = s->capacity - at;
+            left = left < held ? left : held;
+            left = left < to_ring_end ? left : to_ring_end;
+        }
+        const uint32_t n = frames - i < left ? frames - i : left;
+        if (n == 0u) {
+            break; /* not in the ring yet: held */
+        }
+        const int16_t *restrict rd = s->buf + 2u * at;
         int32_t level = s->level_now;
-        for (; i < n; i++) {
+        for (uint32_t k = 0; k < n; k++, i++) {
             const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
             level = toward(level, s->level);
-            q31 pl = (q31)rd[2u * i] << 16, pr = (q31)rd[2u * i + 1u] << 16;
+            q31 pl = (q31)rd[2u * k] << 16, pr = (q31)rd[2u * k + 1u] << 16;
             if (level != Q15_MAX) {
                 pl = q31_mul_q15(pl, (q15)level);
                 pr = q31_mul_q15(pr, (q15)level);
@@ -181,7 +219,24 @@ static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q3
         }
         s->level_now = level;
         s->pos += n;
-        if (n < frames) { /* its end */
+    }
+    return i - start;
+}
+
+static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                        uint32_t frames)
+{
+    recorder_state *s = state;
+    uint32_t i = 0;
+    if (s->mode == RECORDING) {
+        i = record_from(s, in_left, in_right, out_left, out_right, 0, frames);
+        if (i < frames) { /* the end: memory, length, or saving behind */
+            s->mode = STOPPED;
+            s->say = SAY_FULL;
+        }
+    } else if (s->mode == PLAYING) {
+        i = play_from(s, in_left, in_right, out_left, out_right, 0, frames);
+        if (s->pos >= s->length) { /* its end */
             s->mode = STOPPED;
         }
     }
@@ -206,7 +261,13 @@ static JIM_COLD uint32_t bulk_recording(const void *state)
     return s->mode == RECORDING ? s->length * 4u : 0u;
 }
 
-/* What it keeps: the recording's length in frames (the audio itself is the host's file). */
+/* M7: the frame it plays next, for the host to bring into the ring ahead of it. */
+static JIM_COLD uint32_t bulk_wanted(const void *state)
+{
+    return ((const recorder_state *)state)->pos;
+}
+
+/* What it keeps: the recording's length in frames, then (M7) its overview (the audio itself is the host's file). */
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
 {
     const recorder_state *s = state;
@@ -217,7 +278,13 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
     for (unsigned k = 0; k < 4u; k++) {
         o[k] = (uint8_t)(s->length >> (8u * k));
     }
-    return 4u;
+    if (max < 4u + COLUMNS || s->loaded) {
+        return 4u;
+    }
+    for (unsigned c = 0; c < COLUMNS; c++) {
+        o[4u + c] = s->overview[c];
+    }
+    return 4u + COLUMNS;
 }
 
 static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t version)
@@ -228,10 +295,13 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
         return -1;
     }
     const uint32_t length = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
-    s->length = length > s->capacity ? s->capacity : length;
+    s->length = length > s->most ? s->most : length;
     s->pos = 0;
     s->mode = STOPPED;
-    s->loaded = s->length != 0u;
+    s->loaded = s->length != 0u && bytes < 4u + COLUMNS; /* without its overview (M7: kept with it now) */
+    for (unsigned c = 0; c < COLUMNS; c++) {
+        s->overview[c] = bytes >= 4u + COLUMNS ? b[4u + c] : 0u;
+    }
     return 0;
 }
 
@@ -339,4 +409,5 @@ const jim_module jim_engine_recorder = {
     .load = load,
     .bulk_used = bulk_used,
     .bulk_recording = bulk_recording,
+    .bulk_wanted = bulk_wanted,
 };

@@ -194,25 +194,22 @@ int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes)
     return 0;
 }
 
-int jim_hal_store_stream(int handle, const void *body, uint32_t body_bytes)
+int32_t jim_hal_store_stream(int handle, const void *data, uint32_t bytes)
 {
     if (handle != 0 || !stream_file) {
         return -1;
     }
-    if (body_bytes > stream_written) {
-        const uint32_t n = body_bytes - stream_written;
-        if (fwrite((const uint8_t *)body + stream_written, 1, n, stream_file) != n) {
-            return -1;
-        }
-        stream_written = body_bytes;
+    if (bytes && fwrite(data, 1, bytes, stream_file) != bytes) {
+        return -1;
     }
-    return 0;
+    stream_written += bytes;
+    return (int32_t)bytes;
 }
 
-int jim_hal_store_stream_end(int handle, const void *head, const void *body, uint32_t body_bytes)
+int jim_hal_store_stream_end(int handle, const void *head)
 {
     char temp[1100];
-    if (jim_hal_store_stream(handle, body, body_bytes)) {
+    if (handle != 0 || !stream_file) {
         return -1;
     }
     snprintf(temp, sizeof temp, "%s.writing", stream_path);
