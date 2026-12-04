@@ -122,6 +122,7 @@ typedef struct tape_state {
     uint8_t cue_due;              /* the head jumped inside process(): cue it at the block's end */
     uint8_t *peaks;               /* a byte a 256 pool samples: the loudest, >> 7 (after the pool in bulk) */
     uint32_t flash;               /* frames left of the pop-up: the zoom (flash_what 0) or the tracks shown (1) */
+    uint32_t level_shown;         /* frames left of the record level's number by the meter, after it was turned */
     uint8_t flash_what;
     /* the count-in: on or off (green's click); while COUNTING, the beats to click before recording, the Q8 frames to
      * the next beat (0 or less: now; -1 after the key: worked out from the clock at the next block) */
@@ -1069,6 +1070,9 @@ static void handle_event(void *state, const jim_event *e)
         } else if (e->param == P_STEPS) {
             set_semis(s, steps[choice(e->value, 7u)]);
         } else if (e->param == P_LEVEL) {
+            if (e->value != s->rec_level) { /* turned: its number by the meter, a second (the owner, 2026-12-04) */
+                s->level_shown = RATE;
+            }
             s->rec_level = e->value;
         }
     }
@@ -1379,6 +1383,7 @@ JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 
         cue(s);
     }
     s->flash = s->flash > frames ? s->flash - frames : 0u;
+    s->level_shown = s->level_shown > frames ? s->level_shown - frames : 0u;
 }
 
 static HOT void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
@@ -1403,7 +1408,7 @@ static HOT void process_tracks(void *state, const q31 *in_left, const q31 *in_ri
  * the lane's own colour; T1-T4 reach four of them (the window: their numbers white, the selected one's orange, the
  * other four's grey, their takes dimmed); above them a ruler, each beat numbered in its bar; the tracks' numbers left of
  * them. The tape's two ends are bright lines, with nothing beyond them; where the last take ends, a dashed one. */
-#define LANE_H 8
+#define LANE_H 10
 #define LANE_GAP 2
 #define RULER_H (JIM_GLYPH_H + 3) /* the beats' numbers and ticks above the lanes */
 #define LANE_X 11                /* left of the lanes: the tracks' numbers */
@@ -1438,18 +1443,38 @@ static COLD void time_text(char *out, int max, uint32_t samples)
 }
 
 /* Rewind or fast forward, the traditional way: two triangles pointing the way the tape winds (`dir` -1 or +1), each
- * 7 x 13 pixels, the second overlapping the first by one; (x, y) the top left of the 13 x 13 pair. */
+ * ICON_H / 2 + 1 wide and ICON_H tall, the second overlapping the first by one; (x, y) the pair's top left. */
+#define ICON_H 14 /* the strip's icons, as tall as the time beside them (the owner, 2026-12-04) */
+#define ICON_W 10
+#define WIND_W (2 * (ICON_H / 2 + 1) - 1)
 static COLD void wind_icon(const jim_canvas *c, int x, int y, int dir, jim_rgb565 colour)
 {
-    for (int r = 0; r < 13; r++) {
-        const int w = 1 + (r < 6 ? r : 12 - r); /* 1..7..1: a triangle on its side */
+    const int half = ICON_H / 2;
+    for (int r = 0; r < ICON_H; r++) {
+        const int w = 1 + (r < half ? r : ICON_H - 1 - r); /* 1..half+1..1: a triangle on its side */
         for (int k = 0; k < 2; k++) {
-            const int base = x + k * 6;
+            const int base = x + k * half;
             if (dir > 0) { /* pointing right: flat on the left */
                 jim_fill(c, base, y + r, base + w, y + r + 1, colour);
             } else {       /* pointing left: flat on the right */
-                jim_fill(c, base + 7 - w, y + r, base + 7, y + r + 1, colour);
+                jim_fill(c, base + half + 1 - w, y + r, base + half + 1, y + r + 1, colour);
             }
+        }
+    }
+}
+
+/* Record as tall as play and the winds (the owner, 2026-12-04): a disc ICON_H across. */
+static COLD void rec_icon(const jim_canvas *c, int x, int y, jim_rgb565 colour)
+{
+    const int r2 = ICON_H * ICON_H; /* (2 dy + 1)^2 + (2 dx + 1)^2 <= ICON_H^2, in doubled units */
+    for (int row = 0; row < ICON_H; row++) {
+        const int dy = 2 * row + 1 - ICON_H;
+        int w = 0;
+        while (w * 2 + 2 <= ICON_H && (2 * w + 1) * (2 * w + 1) + dy * dy <= r2) {
+            w++;
+        }
+        if (w) {
+            jim_fill(c, x + ICON_H / 2 - w, y + row, x + ICON_H / 2 + w, y + row + 1, colour);
         }
     }
 }
@@ -1549,7 +1574,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     const jim_canvas *c = canvas;
     const jim_rect a = jim_ui_safe();
     const int x0 = a.x0 + LANE_X, x1 = a.x1 - LANE_X, mid = (x0 + x1) / 2, top = a.y0 + 3;
-    const int y0 = top + RULER_H + 3; /* the loop's line in the row above the lanes */
+    const int y0 = top + RULER_H + 2; /* the loop's line in the row above the lanes */
     const int32_t per_px = (int32_t)(zoom_seconds[s->zoom < ZOOMS ? s->zoom : ZOOM_START] * RATE) / (x1 - x0);
     const uint32_t head = s->trick != TRICK_NONE ? s->vpos : s->pos;
     const int32_t first = (int32_t)head - (mid - x0) * per_px, last = (int32_t)head + (x1 - mid) * per_px;
@@ -1725,8 +1750,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     (void)speed;
     char gain[12];
     if (rec > 0) {
-        jim_decimal(gain, level_db(rec));
-        jim_str_append(gain, sizeof gain, " db");
+        jim_decimal(gain, level_db(rec)); /* dB, the number alone (the owner) */
     } else {
         jim_str_copy(gain, sizeof gain, "off");
     }
@@ -1741,100 +1765,122 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
                 jim_fill(c, mx0 - 2, lanes_end - mark - 1, mx1 + 2, lanes_end - mark + 1, orange);
             }
         }
+        /* while it is turned (a second after), the level's number beside the meter at its mark, on black */
+        const int gw = jim_text_width(1, gain), gx = mx0 - 4 - gw;
+        int gy = lanes_end - mark - JIM_GLYPH_H / 2;
+        gy = gy < y0 ? y0 : gy > lanes_end - JIM_GLYPH_H ? lanes_end - JIM_GLYPH_H : gy;
+        if (s->level_shown) {
+            jim_fill(c, gx - 2, gy - 2, mx0 - 2, gy + JIM_GLYPH_H + 2, JIM_BLACK);
+            jim_text(c, gx, gy, 1, gain, orange);
+        }
+        jim_ui_note("tape.gain", gain, gx, gy, gw, JIM_GLYPH_H); /* the record level, dB, shown or not */
+        jim_ui_note("tape.gain_shown", s->level_shown ? "yes" : "no", gx, gy, gw, JIM_GLYPH_H);
         jim_decimal(line, meter_width(s->meter, 100));
         jim_ui_note("tape.meter", line, mx0, y0, mx1 - mx0, mh); /* 0..100 of the -48..0 dB scale */
     }
 
-    /* The strip under the lanes (the owner, 2026-12-04): on the left the transport as icons, lit when on (rewind and
-     * fast forward while held, play, stop, rec), then the tape's modes (bounce, count-in); on the right the time, and
-     * under it the record level, the bar and beat, and the speed. Under the icons, what else is on (the loop, a
-     * trick, a memo) or anything to say. (The reels went: fun, not functional; the owner.) */
-    const int row = lanes_end + 6, row2 = row + 2 * JIM_GLYPH_H + 3;
+    /* The strip under the lanes (the owner, 2026-12-04), one row of icons: rewind, record, play, stop, fast forward
+     * (lit when on; the winds while held), then the tape's modes, each only while on: the loop (a red dot: overdub
+     * round it), count-in, bounce; the tricks and memos show themselves in the sound (the owner). On the right the time, as tall as the icons,
+     * and left of it, small, the bar and beat over the speed. (The record level: by the meter, while it is turned.) Anything to say (the erase's question, a
+     * warning) in red in the time's place. (The reels went: fun, not functional.) */
+    const int row = lanes_end + 3, text_y = row + (ICON_H - JIM_GLYPH_H) / 2; /* one row, the text centred on the icons */
     const char *transport = s->transport == RECORDING ? "rec" : s->transport == ARMED ? "arm" : s->transport == PLAYING ? "play"
                             : s->transport == COUNTING ? "count" : "stop";
+    static const char *const tricks[] = { "", "break", "reverse", "chop" };
+    const int ix = a.x0 + 4;
     {
         const int rolling_now = rolling(s) || s->transport == COUNTING;
-        /* the owner's order (2026-12-04): rewind, record, play, stop, fast forward; a gap; bounce, count-in */
-        const struct { jim_ui_key key; int on; jim_rgb565 colour; } icons[5] = {
-            { JIM_UI_KEY_REC, recording(s) || s->transport == COUNTING, JIM_RED },
+        const jim_rgb565 green = jim_ui_encoder_colour(JIM_ENCODER_2), orange = jim_ui_encoder_colour(JIM_ENCODER_4);
+        const struct { jim_ui_key key; int on; jim_rgb565 colour; } icons[6] = {
+            { JIM_UI_KEY_NONE, recording(s) || s->transport == COUNTING, JIM_RED },  /* a disc, below */
             { JIM_UI_KEY_PLAY, s->transport == PLAYING || s->transport == RECORDING, JIM_UI_TEXT },
-            { JIM_UI_KEY_STOP, !rolling_now && s->transport != ARMED, JIM_UI_TEXT },
-            { JIM_UI_KEY_BOUNCE, s->bounce, jim_ui_encoder_colour(JIM_ENCODER_4) },
-            { JIM_UI_KEY_COUNT_IN, s->count_in, jim_ui_encoder_colour(JIM_ENCODER_2) },
+            { JIM_UI_KEY_NONE, !rolling_now && s->transport != ARMED, JIM_UI_TEXT }, /* a square, below */
+            { JIM_UI_KEY_LOOP, s->loop_on, green },
+            { JIM_UI_KEY_COUNT_IN, s->count_in, green },
+            { JIM_UI_KEY_BOUNCE, s->bounce, orange },
         };
-        const int ix = a.x0 + 4;
-        static const int icon_x[5] = { 18, 33, 48, 86, 101 }; /* after rewind (13 wide); fast forward at 63 */
+        enum { STEP = ICON_W + 4 };
+        /* rewind, rec (ICON_H wide), play (ICON_W), stop (ICON_H square), fast forward; a gap; the modes, the count-in's
+         * beat fitting between its icon and the loop's */
+        const int rec_x = WIND_W + 4, play_x = rec_x + ICON_H + 4, stop_x = play_x + ICON_W + 2;
+        const int ff = stop_x + ICON_H + 4, modes = ff + WIND_W + 9;
+        const int icon_x[6] = { rec_x, play_x, stop_x, modes, modes + STEP + 3, modes + 2 * STEP + 9 };
         wind_icon(c, ix, row, -1, s->wind < 0 ? JIM_UI_TEXT : ICON_OFF);
-        wind_icon(c, ix + 63, row, 1, s->wind > 0 ? JIM_UI_TEXT : ICON_OFF);
+        wind_icon(c, ix + ff, row, 1, s->wind > 0 ? JIM_UI_TEXT : ICON_OFF);
         jim_ui_note("tape.wind", s->wind < 0 ? "rewind" : s->wind > 0 ? "fast forward" : "none", ix, row, 76, 13);
-        for (int i = 0; i < 5; i++) {
-            jim_ui_mark(c, ix + icon_x[i], row, icons[i].key, 2, icons[i].on ? icons[i].colour : ICON_OFF);
+        for (int i = 0; i < 6; i++) {
+            const jim_rgb565 colour = icons[i].on ? icons[i].colour : ICON_OFF;
+            if (i >= 3 && !icons[i].on) {
+                continue; /* the modes show only while on (the owner, 2026-12-04), each in its own place */
+            }
+            if (i == 0) {
+                rec_icon(c, ix + icon_x[i], row, colour);
+            } else if (i == 2) {
+                jim_fill(c, ix + icon_x[i], row, ix + icon_x[i] + ICON_H, row + ICON_H, colour);
+            } else {
+                jim_ui_mark_sized(c, ix + icon_x[i], row, icons[i].key, ICON_W, ICON_H, colour);
+            }
+        }
+        if (s->loop_dub && s->loop_on) { /* recording goes on round the loop: a red dot on its icon */
+            jim_fill(c, ix + icon_x[3] + ICON_W - 1, row + ICON_H - 3, ix + icon_x[3] + ICON_W + 2, row + ICON_H,
+                     JIM_RED);
         }
         if (s->transport == COUNTING) { /* the beat counted, 1 to the bar's last, by the count-in's icon */
             char beat[4] = "";
             if (!s->count_pending && s->count_left < s->count_beats) {
                 jim_decimal(beat, s->count_beats - s->count_left);
-                jim_text(c, ix + icon_x[4] + 12, row, 1, beat, JIM_RED);
+                jim_text(c, ix + icon_x[4] + ICON_W + 1, row + ICON_H - JIM_GLYPH_H, 1, beat, JIM_RED);
             }
             jim_ui_note("tape.count", beat[0] ? beat : "0", ix + icon_x[4], row, 20, 14);
         }
         if (s->reverse && s->transport != STOPPED) { /* playing backwards: a small arrow by play */
-            jim_text(c, ix + icon_x[1] - 6, row + 4, 1, "<", JIM_UI_TEXT);
+            jim_text(c, ix + icon_x[1] - 6, text_y, 1, "<", JIM_UI_TEXT);
         }
+        jim_ui_note("tape.loop", s->loop_on ? "on" : s->loop_set ? "set" : "off", ix + icon_x[3], row, 10, 14);
+        jim_ui_note("tape.loop_rec", s->loop_dub ? "overdub" : "stops", ix + icon_x[3], row, 10, 14);
+        jim_ui_note("tape.count_in", s->count_in ? "on" : "off", ix + icon_x[4], row, 10, 14);
+        jim_ui_note("tape.bounce", s->bounce ? "on" : "off", ix + icon_x[5], row, 10, 14);
+        jim_ui_note("tape.trick", tricks[s->trick][0] ? tricks[s->trick] : "none", ix, row, 1, 1);
+        jim_ui_note("tape.memo", s->memo_held == 3u ? "1+2" : s->memo_held == 1u ? "1" : s->memo_held ? "2" : "none",
+                    ix, row, 1, 1);
     }
     jim_decimal(n, s->track + 1);
     jim_ui_note("tape.track", n, a.x0, row, 70, 14);
     jim_ui_note("tape.transport", transport, a.x0, row, 70, 14);
     jim_ui_note("tape.dir", s->reverse ? "reverse" : "forward", a.x0, row, 70, 14);
 
-    /* the time */
-    time_text(line, sizeof line, s->pos);
-    const int tw = jim_text_width(2, line), tx = x1 - tw;
-    jim_text(c, tx, row, 2, line, recording(s) ? JIM_RED : JIM_UI_TEXT);
-    jim_ui_note("tape.time", line, tx, row, tw, 14);
-    { /* under it: the bar and beat ("3.2", from 1 as the ruler counts) and the speed ("+3 st", as white turns it) */
-        const uint32_t beat = beat_len(s), b = s->pos / beat;
-        jim_decimal(line, (int32_t)(b / beats_per_bar(s)) + 1);
-        jim_str_append(line, sizeof line, ".");
-        jim_decimal(n, (int32_t)(b % beats_per_bar(s)) + 1);
-        jim_str_append(line, sizeof line, n);
-        const char *sp = semitone_names[semis + SEMIS];
-        const int sw = jim_text_width(1, sp), bw = jim_text_width(1, line);
-        jim_text(c, x1 - sw, row2, 1, sp, semis ? jim_ui_encoder_colour(JIM_ENCODER_3) : JIM_UI_DIM);
-        jim_ui_note("tape.speed", sp, x1 - sw, row2, sw, JIM_GLYPH_H);
-        jim_text(c, x1 - sw - 10 - bw, row2, 1, line, JIM_UI_TEXT);
-        jim_ui_note("tape.bar", line, x1 - sw - 10 - bw, row2, bw, JIM_GLYPH_H);
-        const int gw = jim_text_width(1, gain), gx = x1 - sw - bw - 20 - gw; /* the record level, by orange */
-        jim_text(c, gx, row2, 1, gain, jim_ui_encoder_colour(JIM_ENCODER_4));
-        jim_ui_note("tape.gain", gain, gx, row2, gw, JIM_GLYPH_H);
-    }
-
-    /* under the icons: the loop, a trick, a memo; or anything to say, in red */
-    static const char *const tricks[] = { "", "break", "reverse", "chop" };
+    /* the right: the bar and beat, the time; under them the record level and the speed; or something to say */
     static const char *const warnings[] = { "", "tape full", "too many takes" };
-    const char *say = s->erase_armed ? (bank ? "erase which track? 5-8" : "erase which track? 1-4") : warnings[s->warn];
-    if (say[0]) {
-        jim_text(c, a.x0 + 4, row2, 1, say, JIM_RED);
-    } else {
-        line[0] = 0;
-        if (s->loop_on) {
-            jim_str_append(line, sizeof line, s->loop_dub ? "loop dub " : "loop ");
+    const char *say = s->erase_armed ? (bank ? "erase track? 5-8" : "erase track? 1-4") : warnings[s->warn];
+    jim_ui_note("tape.say", say[0] ? say : "none", x1 - 30, row, 30, JIM_GLYPH_H);
+    {
+        /* on the right, as tall as the icons (the owner, 2026-12-04): the time large; left of it, small, the bar and
+         * beat over the speed (each a pixel past the row, so the two lines don't touch) */
+        time_text(line, sizeof line, s->pos);
+        const int tw = jim_text_width(2, line), tx = x1 - tw;
+        jim_ui_note("tape.time", line, tx, row, tw, 2 * JIM_GLYPH_H);
+        const char *sp = semitone_names[semis + SEMIS];
+        char bar[12];
+        const uint32_t beat = beat_len(s), b = s->pos / beat;
+        jim_decimal(bar, (int32_t)(b / beats_per_bar(s)) + 1);
+        jim_str_append(bar, sizeof bar, ".");
+        jim_decimal(n, (int32_t)(b % beats_per_bar(s)) + 1);
+        jim_str_append(bar, sizeof bar, n);
+        const int spw = jim_text_width(1, sp), bw = jim_text_width(1, bar);
+        const int top_y = row - 1, low_y = row + ICON_H - JIM_GLYPH_H + 1;
+        const int bx = tx - 8 - bw, sx = tx - 8 - spw; /* right-aligned against the time */
+        jim_ui_note("tape.bar", bar, bx, top_y, bw, JIM_GLYPH_H);
+        jim_ui_note("tape.speed", sp, sx, low_y, spw, JIM_GLYPH_H);
+        if (say[0]) { /* in their place and the time's, small */
+            const int sw = jim_text_width(1, say);
+            jim_text(c, x1 - sw, text_y, 1, say, JIM_RED);
+        } else {
+            jim_text(c, tx, row, 2, line, recording(s) ? JIM_RED : JIM_UI_TEXT);
+            jim_text(c, bx, top_y, 1, bar, JIM_UI_TEXT);
+            jim_text(c, sx, low_y, 1, sp, semis ? jim_ui_encoder_colour(JIM_ENCODER_3) : JIM_UI_DIM);
         }
-        if (s->trick != TRICK_NONE) {
-            jim_str_append(line, sizeof line, tricks[s->trick]);
-            jim_str_append(line, sizeof line, " ");
-        }
-        if (s->memo_held) {
-            jim_str_append(line, sizeof line, s->memo_held == 3u ? "memo 1+2" : s->memo_held == 1u ? "memo 1" : "memo 2");
-        }
-        jim_text(c, a.x0 + 4, row2, 1, line, JIM_UI_DIM);
     }
-    jim_ui_note("tape.say", say[0] ? say : "none", a.x0 + 4, row2, 30, JIM_GLYPH_H);
-    jim_ui_note("tape.loop", s->loop_on ? "on" : s->loop_set ? "set" : "off", a.x0 + 4, row2, 30, JIM_GLYPH_H);
-    jim_ui_note("tape.loop_rec", s->loop_dub ? "overdub" : "stops", a.x0 + 4, row2, 30, JIM_GLYPH_H);
-    jim_ui_note("tape.bounce", s->bounce ? "on" : "off", a.x0 + 90, row, 10, 14);
-    jim_ui_note("tape.count_in", s->count_in ? "on" : "off", a.x0 + 105, row, 10, 14);
-    jim_ui_note("tape.trick", tricks[s->trick][0] ? tricks[s->trick] : "none", a.x0 + 4, row2, 30, JIM_GLYPH_H);
 
     /* for the sessions: the selected track's takes, the take under the head, the clipboard, the loop's points */
     {
@@ -1882,7 +1928,7 @@ static JIM_COLD int animating(const void *state)
 {
     const tape_state *s = state;
     return s->transport == PLAYING || s->transport == RECORDING || s->transport == COUNTING || s->push != 0 || s->coast != 0 ||
-           s->wind != 0 || s->flash != 0 ||
+           s->wind != 0 || s->flash != 0 || s->level_shown != 0 ||
            s->trick != TRICK_NONE || s->meter != 0; /* the meter moving */
 }
 

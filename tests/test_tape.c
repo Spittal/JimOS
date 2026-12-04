@@ -244,13 +244,15 @@ static void test_speed_semitones(void)
 static void test_gain_shown(void)
 {
     start();
-    CHECK(note_is("tape.gain", "0 db"));
+    CHECK(note_is("tape.gain", "0"));
+    CHECK(note_is("tape.gain_shown", "no")); /* start() sent it as it was: nothing to show */
     send(JIM_EVENT_PARAM, 3, 0, 0, 16384);
-    CHECK(note_is("tape.gain", "-6 db"));
+    CHECK(note_is("tape.gain_shown", "yes"));
+    CHECK(note_is("tape.gain", "-6"));
     send(JIM_EVENT_PARAM, 3, 0, 0, 1024);
-    CHECK(note_is("tape.gain", "-30 db"));
+    CHECK(note_is("tape.gain", "-30"));
     send(JIM_EVENT_PARAM, 3, 0, 0, 1);
-    CHECK(note_is("tape.gain", "-90 db"));
+    CHECK(note_is("tape.gain", "-90"));
     send(JIM_EVENT_PARAM, 3, 0, 0, 0);
     CHECK(note_is("tape.gain", "off"));
 }
@@ -304,7 +306,7 @@ static void test_edits(void)
     CHECK(note_is("tape.say", "none"));
     send(JIM_EVENT_SHOWN, 0, 0, 0, 1);
     press(JIM_MKEY_STOP, 1); /* on its page: erase, then T1 */
-    CHECK(note_is("tape.say", "erase which track? 1-4"));
+    CHECK(note_is("tape.say", "erase track? 1-4"));
     press(JIM_MKEY_T1, 0);
     CHECK(note_is("tape.takes", "0"));
 }

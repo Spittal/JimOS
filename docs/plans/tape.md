@@ -86,9 +86,13 @@ other four flash big for a moment. Each track is mono. The track count is a sing
   the four T1-T4 reach (the window) numbered white, the selected track orange (red recording), the other four grey
   with their takes dimmed; the take under the head outlined white; the record meter upright down the lanes' right,
   rising (its record level a tick across it); the loop's span a subtle green behind the lanes (dimmer while off); the ruler's bar numbers white on the bar lines, the beats between grey.
-  Under the lanes a strip: on the left rewind, record, play, stop, fast forward, then bounce and count-in, as icons lit
-  when on; on the right the time, and under it the record level in dB, the bar and beat, and the speed. The reels went
-  (the owner: fun, not functional); the tape's two ends bright lines with nothing beyond them; where the last take
+  Under the lanes one row, 14 px: on the left rewind, record, play, stop, fast forward (traditional double
+  triangles, a disc, a square, all 14 px), lit when on; then the modes, each only while on, in its own place: the
+  loop (green; a red dot: overdub round it), count-in (green, the beat counted beside it), bounce (an orange down
+  arrow). The tricks and memos aren't shown (heard). On the right the time (scale 2), and left of it, small, the bar
+  and beat over the speed; the erase's question and warnings in red in their place. The record level: a tick on the
+  meter, its number beside it while turned. The loop key's and chop's marks follow the keys. The reels
+  went (the owner: fun, not functional); the tape's two ends bright lines with nothing beyond them; where the last take
   ends, a dashed line. **Before:** the eight track lanes along the top of the screen and two smaller reels under them (the owner,
   2026-12-01); the lanes with their takes (grey; a track holding material shows orange; the take
   under the head blue), the playhead, and the bar markers. The loop's look isn't described: ours is a green line

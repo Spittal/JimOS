@@ -426,10 +426,10 @@ static const key_mark marks[JIM_UI_KEY_COUNT] = {
     [JIM_UI_KEY_T4] = { "4", '4', { 0 }, 0 },
     [JIM_UI_KEY_IN] = { "in", 0, { 0x18, 0x10, 0x14, 0x16, 0x14, 0x10, 0x18 }, 1 },     /* [> */
     [JIM_UI_KEY_OUT] = { "out", 0, { 0x03, 0x01, 0x09, 0x0D, 0x09, 0x01, 0x03 }, 1 },   /* >] */
-    [JIM_UI_KEY_LOOP] = { "loop", 0, { 0x0D, 0x13, 0x17, 0x10, 0x11, 0x0E, 0x00 }, 1 }, /* a circle and its arrow */
+    [JIM_UI_KEY_LOOP] = { "loop", 0, { 0x04, 0x0F, 0x15, 0x11, 0x11, 0x11, 0x0E }, 1 }, /* the key's: a loop, its arrow left */
     [JIM_UI_KEY_TRICK_TAPE] = { "tape trick", 0, { 0x00, 0x0A, 0x15, 0x0A, 0x00, 0x1F, 0x00 }, 2 }, /* two reels */
     [JIM_UI_KEY_TRICK_REVERSE] = { "reverse", 0, { 0x0F, 0x11, 0x11, 0x0F, 0x05, 0x09, 0x11 }, 2 }, /* a backwards R */
-    [JIM_UI_KEY_TRICK_DOTS] = { "dots", 0, { 0x00, 0x00, 0x15, 0x00, 0x15, 0x00, 0x00 }, 2 },
+    [JIM_UI_KEY_TRICK_DOTS] = { "dots", 0, { 0x00, 0x00, 0x10, 0x15, 0x00, 0x00, 0x00 }, 2 }, /* the key's: a dot, then small ones */
     [JIM_UI_KEY_M1] = { "m1", 'M', { 0 }, 0 },
     [JIM_UI_KEY_M2] = { "m2", 'M', { 0 }, 0 },
     [JIM_UI_KEY_LIFT] = { "lift", 0, { 0x04, 0x0E, 0x15, 0x04, 0x04, 0x00, 0x1F }, 0 },  /* up, off the line */
@@ -450,7 +450,7 @@ static const key_mark marks[JIM_UI_KEY_COUNT] = {
     [JIM_UI_KEY_LINE] = { "line", 0, { 0x04, 0x04, 0x0E, 0x04, 0x0E, 0x0E, 0x0E }, 0 },    /* a jack plug */
     [JIM_UI_KEY_MODULE] = { "module", 0, { 0x18, 0x1F, 0x11, 0x11, 0x11, 0x1F, 0x00 }, 0 }, /* a folder */
     [JIM_UI_KEY_COM] = { "com", 0, { 0x0E, 0x11, 0x15, 0x1B, 0x15, 0x11, 0x0E }, 0 },        /* a record */
-    [JIM_UI_KEY_BOUNCE] = { "bounce", 0, { 0x0E, 0x11, 0x01, 0x01, 0x05, 0x0E, 0x04 }, 0 },  /* an arrow round */
+    [JIM_UI_KEY_BOUNCE] = { "bounce", 0, { 0x04, 0x04, 0x04, 0x04, 0x15, 0x0E, 0x04 }, 0 }, /* down: out to in */
     [JIM_UI_KEY_COUNT_IN] = { "count in", 0, { 0x04, 0x05, 0x0E, 0x0A, 0x12, 0x11, 0x1F }, 0 }, /* a metronome */
 };
 
@@ -475,6 +475,33 @@ void jim_ui_mark(const jim_canvas *c, int x, int y, jim_ui_key key, int scale, j
 {
     if ((unsigned)key < JIM_UI_KEY_COUNT && key != JIM_UI_KEY_NONE) {
         mark(c, x, y, &marks[key], scale, colour);
+    }
+}
+
+void jim_ui_mark_sized(const jim_canvas *c, int x, int y, jim_ui_key key, int w, int h, jim_rgb565 colour)
+{
+    if ((unsigned)key >= JIM_UI_KEY_COUNT || key == JIM_UI_KEY_NONE || w < 1 || h < 1) {
+        return;
+    }
+    const key_mark *m = &marks[key];
+    if (m->glyph) { /* a character: the nearest whole scale */
+        mark(c, x, y, m, h >= 14 ? 2 : 1, colour);
+        return;
+    }
+    for (int oy = 0; oy < h; oy++) {
+        const int r = oy * 7 / h;
+        for (int ox = 0; ox < w;) {
+            if (!(m->rows[r] & (0x10u >> (ox * 5 / w)))) {
+                ox++;
+                continue;
+            }
+            int run = ox + 1; /* a run of lit pixels on the row, one fill */
+            while (run < w && (m->rows[r] & (0x10u >> (run * 5 / w)))) {
+                run++;
+            }
+            jim_fill(c, x + ox, y + oy, x + run, y + oy + 1, colour);
+            ox = run;
+        }
     }
 }
 

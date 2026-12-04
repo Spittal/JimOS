@@ -175,6 +175,8 @@ void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key);
 /* A key's mark alone, no cap, `scale` times its 5 x 7 pixels, its top left at (x, y), in `colour` (a status icon: the
  * tape's transport lit or dim). Not recorded, and it doesn't move. */
 void jim_ui_mark(const jim_canvas *c, int x, int y, jim_ui_key key, int scale, jim_rgb565 colour);
+/* The same stretched to `w` x `h` pixels (nearest pixel of the 5 x 7: an icon between the whole scales). */
+void jim_ui_mark_sized(const jim_canvas *c, int x, int y, jim_ui_key key, int w, int h, jim_rgb565 colour);
 /* Its name in the record ("1", "in", "lift"...). */
 const char *jim_ui_key_name(jim_ui_key key);
 
