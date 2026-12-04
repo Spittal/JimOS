@@ -380,8 +380,8 @@ static void test_banks(void)
     CHECK(note_is("tape.track", "8"));
     press(JIM_MKEY_T4, 0); /* again: back to 1-4 */
     CHECK(note_is("tape.track", "4"));
-    send(JIM_EVENT_KEY, JIM_MKEY_SHIFT, 1, 1, 0); /* shift held: the four lit */
-    CHECK(note_is("tape.lit", "4"));
+    send(JIM_EVENT_KEY, JIM_MKEY_SHIFT, 1, 1, 0); /* shift held: all eight lit */
+    CHECK(note_is("tape.lit", "8"));
     send(JIM_EVENT_KEY, JIM_MKEY_SHIFT, 0, 0, 0);
     CHECK(note_is("tape.lit", "1"));
     send(JIM_EVENT_TURN, 7, 0, 0, -1); /* shift + orange: zoomed out */
@@ -448,19 +448,21 @@ static void test_lift_all_tracks(void)
     record(22050);
     to_start();
     press(JIM_MKEY_T4, 0); /* back to track 4 */
-    press(JIM_MKEY_LIFT, 1); /* shift + lift: the four shown, 1-4 */
-    CHECK(note_is("tape.clip", "2"));
+    press(JIM_MKEY_LIFT, 1); /* shift + lift: all eight tracks (the owner, 2026-12-04) */
+    CHECK(note_is("tape.clip", "3"));
     CHECK(note_is("tape.takes", "0"));
-    press(JIM_MKEY_T1, 0);
-    CHECK(note_is("tape.takes", "0"));
-    press(JIM_MKEY_T4, 0);
-    press(JIM_MKEY_T4, 0);
-    CHECK(note_is("tape.takes", "1")); /* track 8 kept its take */
-    press(JIM_MKEY_T1, 0); /* track 5: drop puts the four on 5-8 now */
+    press(JIM_MKEY_T4, 0); /* track 4 again: track 8 */
+    CHECK(note_is("tape.track", "8"));
+    CHECK(note_is("tape.takes", "0")); /* track 8's too */
+    press(JIM_MKEY_T1, 0); /* track 5: drop puts each back on its own track */
     CHECK(note_is("tape.track", "5"));
     press(JIM_MKEY_DROP, 0);
+    CHECK(note_is("tape.takes", "0"));
+    press(JIM_MKEY_T4, 0);
     CHECK(note_is("tape.takes", "1"));
-    press(JIM_MKEY_T4, 0); /* track 8: the take from 4 over its own */
+    press(JIM_MKEY_T4, 0);
+    CHECK(note_is("tape.takes", "1"));
+    press(JIM_MKEY_T1, 0);
     CHECK(note_is("tape.takes", "1"));
 }
 

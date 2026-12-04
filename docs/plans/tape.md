@@ -41,8 +41,8 @@ TE's code, art or sounds (ADR 0005).
 other four flash big for a moment. Each track is mono. The track count is a single constant.
 
 **Editing.** Takes are the unit: what one recording left.
-- **Lift:** the take under the head goes to memory. It is also delete. **Shift + lift:** the four tracks shown, which
-  holding shift lights; drop puts them back on the four shown then (another bank's, if the other four are shown).
+- **Lift:** the take under the head goes to memory. It is also delete. **Shift + lift:** all eight tracks, which holding
+  shift lights; drop puts each back on its own track.
 - **Drop:** pastes the last lifted take at the head. It repeats, and the tape moves to the end of what was dropped.
 - **Split:** splits the take at the head. **Shift + split:** joins it with the nearest take, repeatable.
 - With loop points set, lift takes the region between them.
@@ -84,7 +84,11 @@ other four flash big for a moment. Each track is mono. The track count is a sing
 - **The display (2026-12-04):** all eight lanes (the owner chose eight over four on seeing both), each take a
   rudimentary waveform from the pool's peaks (a byte a 256 samples, after the pool in bulk) in its lane's own colour;
   the four T1-T4 reach (the window) numbered white, the selected track orange (red recording), the other four grey
-  with their takes dimmed; the take under the head outlined white; the tape's two ends bright lines with nothing beyond them; where the last take
+  with their takes dimmed; the take under the head outlined white; the record meter upright down the lanes' right,
+  rising (its record level a tick across it); the ruler's bar numbers white on the bar lines, the beats between grey.
+  Under the lanes a strip: on the left rewind, record, play, stop, fast forward, then bounce and count-in, as icons lit
+  when on; on the right the time, and under it the record level in dB, the bar and beat, and the speed. The reels went
+  (the owner: fun, not functional); the tape's two ends bright lines with nothing beyond them; where the last take
   ends, a dashed line. **Before:** the eight track lanes along the top of the screen and two smaller reels under them (the owner,
   2026-12-01); the lanes with their takes (grey; a track holding material shows orange; the take
   under the head blue), the playhead, and the bar markers. The loop's look isn't described: ours is a green line
@@ -141,6 +145,7 @@ golden hashes for its sound.
   - Break, reverse and chop play from a second head, which gives the sound back to the tape on release, in time.
   - Green moves a loop point a 16th a detent; shift + arrows while looping move the loop by its length.
   - Lift takes the loop's region only while the loop is on; otherwise the take under the head.
+  - Shift + lift: all eight tracks (the owner, 2026-12-04), which holding shift lights; drop puts each back on its own.
   - The take "under the head" includes one the head has just stopped after (or before, recorded backwards).
   - An orange click: bounce (out to in), the tape's own sound recorded too.
   - The mic key (the core's): the external input on or off, shown in the bar; shift + mic: the inputs list (mic, line

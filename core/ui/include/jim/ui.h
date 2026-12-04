@@ -167,9 +167,14 @@ typedef enum jim_ui_key {
     JIM_UI_KEY_LINE,   /* not keys: the input's sources (shift + mic), a jack plug */
     JIM_UI_KEY_MODULE, /* and an input module (the library): a folder */
     JIM_UI_KEY_COM,    /* the COM key (the recorders): a record */
+    JIM_UI_KEY_BOUNCE, /* the tape's states: a bounce (out to in), an arrow turning back */
+    JIM_UI_KEY_COUNT_IN, /* and the count-in, a metronome */
     JIM_UI_KEY_COUNT
 } jim_ui_key;
 void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key);
+/* A key's mark alone, no cap, `scale` times its 5 x 7 pixels, its top left at (x, y), in `colour` (a status icon: the
+ * tape's transport lit or dim). Not recorded, and it doesn't move. */
+void jim_ui_mark(const jim_canvas *c, int x, int y, jim_ui_key key, int scale, jim_rgb565 colour);
 /* Its name in the record ("1", "in", "lift"...). */
 const char *jim_ui_key_name(jim_ui_key key);
 

@@ -450,6 +450,8 @@ static const key_mark marks[JIM_UI_KEY_COUNT] = {
     [JIM_UI_KEY_LINE] = { "line", 0, { 0x04, 0x04, 0x0E, 0x04, 0x0E, 0x0E, 0x0E }, 0 },    /* a jack plug */
     [JIM_UI_KEY_MODULE] = { "module", 0, { 0x18, 0x1F, 0x11, 0x11, 0x11, 0x1F, 0x00 }, 0 }, /* a folder */
     [JIM_UI_KEY_COM] = { "com", 0, { 0x0E, 0x11, 0x15, 0x1B, 0x15, 0x11, 0x0E }, 0 },        /* a record */
+    [JIM_UI_KEY_BOUNCE] = { "bounce", 0, { 0x0E, 0x11, 0x01, 0x01, 0x05, 0x0E, 0x04 }, 0 },  /* an arrow round */
+    [JIM_UI_KEY_COUNT_IN] = { "count in", 0, { 0x04, 0x05, 0x0E, 0x0A, 0x12, 0x11, 0x1F }, 0 }, /* a metronome */
 };
 
 /* A key's mark, `scale` times its size, its top left at (x, y): 5 x 7 pixels at scale 1. */
@@ -466,6 +468,13 @@ static void mark(const jim_canvas *c, int x, int y, const key_mark *m, int scale
                 jim_fill(c, x + b * scale, y + r * scale, x + (b + 1) * scale, y + (r + 1) * scale, colour);
             }
         }
+    }
+}
+
+void jim_ui_mark(const jim_canvas *c, int x, int y, jim_ui_key key, int scale, jim_rgb565 colour)
+{
+    if ((unsigned)key < JIM_UI_KEY_COUNT && key != JIM_UI_KEY_NONE) {
+        mark(c, x, y, &marks[key], scale, colour);
     }
 }
 

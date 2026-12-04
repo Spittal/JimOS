@@ -14,8 +14,8 @@ expect ui tape.track == 5
 press t1                          # and back
 expect ui tape.track == 1
 expect ui tape.bank == 1-4
-down shift                        # shift held: the four lanes shift + lift takes, lit
-expect ui tape.lit == 4
+down shift                        # shift held: the lanes shift + lift takes, all eight, lit
+expect ui tape.lit == 8
 up shift
 expect ui tape.lit == 1
 
