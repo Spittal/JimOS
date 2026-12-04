@@ -34,8 +34,8 @@
 #endif
 
 #define JIM_SOUND_FORMAT 1u
-#define JIM_SOUND_MAX 2048u    /* a whole sound file, at most */
-#define JIM_STATE_MAX 512u     /* one module's state, at most (a drum kit: 384) */
+#define JIM_SOUND_MAX 4096u    /* a whole sound file, at most (2048 until the endless sequencer's chords, 2026-12-03) */
+#define JIM_STATE_MAX 1024u    /* one module's state, at most (a drum kit: 384; endless with 128 steps of 4-note chords: 641) */
 #define JIM_SOUND_ID_MAX 48u   /* a module's id, with its terminator */
 #define JIM_SAMPLE_NAME_MAX 17u /* a sample's name in the library, with its terminator */
 #define JIM_SOUND_MODULES (1u + JIM_CHAIN_MAX)
