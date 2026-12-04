@@ -6722,7 +6722,25 @@ core, then tPROG), the queue's rate (about 250 pages/s expected), a sample's syn
 the core's rate), and what writing does to the unit's 268 retired blocks' neighbours. Writes still queued when the
 power goes are lost (as the RAM store's unsaved changes were).
 
-## E134: Tape speed moves the tempo; shift + T for 5-8 again; the mixer one track at a time (2026-12-04)
+## E135: The new storage driver on the unit, first runs (2026-12-04, platform lane)
+
+Run from RAM (the owner's go-ahead), over the drive as SOUND20 and the old store left it.
+- **First run:** the mount failed after 68 objects. One header claims a file over 128 MB, and the driver failed the
+  whole mount on it. Now such a header is kept as unreadable (counted as "odd headers": 1 on this drive).
+- **Second run:** mounted in **5.2 s**, 13,327 reads, 2.8 MB (about 1.8 us a byte by PIO); 3,260 used blocks, 436
+  free, 268 bad; 401 objects, 88,278 live chunks (176 MB); 3 bits corrected, none uncorrectable. Two steps far over
+  budget: counting live pages did a whole file's map in a step (202 ms), and compacted every map at the end (314 ms,
+  a third of a second of main loop).
+- **Third run**, those fixed (1,024 map entries a step, resuming inside a file; no compaction at the end): mounted
+  in **2.9 s**, 7,605 reads, 1.3 MB. Between the runs the background collection had reclaimed about 1,750 blocks of
+  dead data (the old store's copies): used 1,506, free 2,190. The longest step 46 ms (a big file's map allocated
+  and zeroed during the scan), the rest under 10 ms.
+- The old setup didn't come back: it lived inside the old store's snapshot, which this driver doesn't read (no
+  readers for old formats, ADR 0011).
+- Next: page reads by the controller's DMA (DMA2: its pins are Port H, the MAC's, HRM Table 9-4 and p. 6-110) with its
+  hardware ECC (E136).
+
+## E137: Tape speed moves the tempo; shift + T for 5-8 again; the mixer one track at a time (2026-12-04; first logged as a second E134)
 
 Simulator only (the unit not run yet). The owner's list:
 - **The tempo follows the tape's speed.** The cue (`jim_clock_cue`, ABI 6 amendment) gains `speed_q16`, written by the
