@@ -89,6 +89,7 @@ Global services are part of the core, not modules:
 | M5 | Pretty much stock parity: sampler, presets, envelope and play mode, tempo and two sequencers, mixer, album, delay, reverb, LFO | [m5-stock-parity.md](m5-stock-parity.md) | built 2026-12-03 (E110, SOUND12); the owner's polish in SOUND13 ([m5-polish.md](m5-polish.md)) |
 | M6 | Storage that survives a restart: the NAND, its experiment and safety review (SAFETY.md S3), then presets, samples, album and settings kept | [m6-storage.md](m6-storage.md) | done for region A (E114-E117, SOUND15): the store kept across restarts, a backup and restore across updates |
 | M7 | The whole hardware: the stock storage area (YAFFS2), USB MIDI and audio, the accelerometer, input gain, idle for battery life, the FM radio (the owner, 2026-12-03: "unlocking the full hardware for JimOS") | [m7-full-hardware.md](m7-full-hardware.md) | started 2026-12-03 |
+| ABI 7 | Core state: one read-only state (transport, input) changed only by actions any module posts, through a reducer; no module kind with a private door into the core (the owner, 2026-12-04) | [core-state.md](core-state.md) | planned: ten tasks, an ADR first |
 | M8 | Modules from disk: the `modules` folder in disk mode, hot reload for developers | [m4-modules.md](m4-modules.md) | to be planned |
 | M9+ | More engines, effects and sequencers | to be planned | |
 
