@@ -65,14 +65,26 @@ JIM_COLD static int join(char path[JIM_STORE_PATH_MAX + 1u], const char *dir, co
 JIM_COLD int jim_store_list(const char *dir, unsigned index, char name[JIM_STORE_NAME_MAX + 1u], uint32_t *bytes)
 {
     char path[JIM_STORE_PATH_MAX + 1u];
-    uint32_t size = 0;
-    if (join(path, dir, 0) || jim_hal_store_list(path, index, name, JIM_STORE_NAME_MAX + 1u, &size)) {
+    if (join(path, dir, 0)) {
         return -1;
     }
-    if (bytes) {
-        *bytes = size;
+    /* the HAL lists directories too, and names the core never writes (cut to fit): the `index`-th of the files */
+    char entry[JIM_STORE_NAME_MAX + 2u];
+    uint32_t size = 0;
+    int is_dir = 0;
+    for (uint32_t i = 0; jim_hal_store_list(path, i, entry, sizeof entry, &size, &is_dir) == 0; i++) {
+        if (is_dir || !jim_store_name_ok(entry)) {
+            continue;
+        }
+        if (index-- == 0) {
+            jim_str_copy(name, JIM_STORE_NAME_MAX + 1u, entry);
+            if (bytes) {
+                *bytes = size;
+            }
+            return 0;
+        }
     }
-    return 0;
+    return -1;
 }
 
 JIM_COLD int32_t jim_store_read(const char *dir, const char *name, uint32_t offset, void *buf, uint32_t max)

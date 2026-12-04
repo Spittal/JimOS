@@ -1,16 +1,26 @@
-/* Storage (ADR 0009): the core's jim/store.h over the unit's RAM store (platform/op1/src/store_ram.c), on the host
- * and in the Blackfin simulator: names checked, listing in name order, whole-file writes replacing atomically,
- * removal, and the sample library's WAV in and out (a file with an extra chunk too); the backup and restore over USB
- * (store_usb.c). */
+/* Storage (ADR 0011): the core's jim/store.h over the unit's storage (platform/op1/src/store_nand.c, yaffs_fs.c) on a
+ * NAND in memory (support/nand_ram.c): names checked, listing in name order (directories left out), whole-file writes
+ * replacing atomically, removal, the sample library's WAV in and out (a file with an extra chunk too); the files over
+ * USB (store_usb.c): list, read, write (streamed, CRC-checked, the queue full taken in part), remove, refusals. Host
+ * only. */
+#include <string.h>
+
+#include "jim/hal.h"
 #include "jim/store.h"
-#include "store_ram.h"
+#include "store_nand.h"
 #include "store_usb.h"
+#include "support/nand_ram.h"
 #include "support/test.h"
 
-static uint8_t memory[64u * 1024u];
+#define HELD 48u
+
+static uint8_t nand_mem[HELD * 64u * NAND_RAM_PAGE];
+static uint8_t index_mem[1536u << 10];
+static uint8_t queue_mem[256u << 10];
+static uint8_t big[400000];
+static nand_ram nand;
 
 /* jim/hal.h's logging, which nothing here calls but the core's objects may reference */
-#include "jim/hal.h"
 void jim_hal_log(jim_log_level level, const char *module, const char *text)
 {
     (void)level;
@@ -18,8 +28,39 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text)
     (void)text;
 }
 
+static void ticks(uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        jim_op1_store_tick();
+        jim_op1_store_usb_tick();
+    }
+}
+
+/* A NAND (new, or as it is) mounted. */
+static void start(int fresh)
+{
+    if (fresh) {
+        nand_ram_init(&nand, nand_mem, HELD);
+    }
+    CHECK_EQ_I(jim_op1_store_begin(nand_ram_flash(&nand), index_mem, sizeof index_mem, queue_mem, sizeof queue_mem), 0);
+    char probe[4];
+    CHECK_EQ_I(jim_hal_store_read("x", 0, probe, 1), -2); /* mounting */
+    for (int i = 0; i < 100000 && jim_op1_store_fs()->state == JIM_FS_MOUNTING; i++) {
+        jim_op1_store_tick();
+    }
+    CHECK_EQ_I(jim_op1_store_fs()->state, JIM_FS_READY);
+}
+
+static void flush(void)
+{
+    for (int i = 0; i < 1000000 && !jim_fs_idle(jim_op1_store_fs()); i++) {
+        ticks(1);
+    }
+}
+
 static void test_names(void)
 {
+    start(1);
     CHECK(jim_store_name_ok("sub 01.jsnd"));
     CHECK(!jim_store_name_ok(""));
     CHECK(!jim_store_name_ok(".hidden"));
@@ -28,41 +69,57 @@ static void test_names(void)
     CHECK(!jim_store_name_ok("0123456789012345678901234")); /* 25 characters */
     CHECK_EQ_I(jim_store_write("sounds/../x", "n", "a", 1), -1);
     CHECK_EQ_I(jim_store_write("sounds", "Bad", "a", 1), -1);
+    CHECK_EQ_I(jim_hal_store_protected("OP1_vdk.ldr"), 1);
+    CHECK_EQ_I(jim_hal_store_write("samsung.dat", "x", 1, 0, 0), -1);
 }
 
 static void test_files(void)
 {
-    jim_op1_store_init(memory, sizeof memory);
+    start(1);
     char name[JIM_STORE_NAME_MAX + 1u];
     uint32_t bytes = 0;
     CHECK_EQ_I(jim_store_list("sounds/synth", 0, name, &bytes), -1); /* nothing yet */
     CHECK_EQ_I(jim_store_write("sounds/synth", "b", "bbb", 3), 0);
     CHECK_EQ_I(jim_store_write("sounds/synth", "a", "aaaa", 4), 0);
-    CHECK_EQ_I(jim_store_write("sounds/drum", "c", "c", 1), 0);
-    CHECK_EQ_I(jim_store_list("sounds/synth", 0, name, &bytes), 0); /* name order, this directory only */
+    CHECK_EQ_I(jim_store_write("sounds/synth/sub", "c", "c", 1), 0); /* a directory among them: not listed */
+    CHECK_EQ_I(jim_store_list("sounds/synth", 0, name, &bytes), 0); /* name order, this directory's files only */
     CHECK(jim_str_equal(name, "a"));
     CHECK_EQ_I(bytes, 4);
     CHECK_EQ_I(jim_store_list("sounds/synth", 1, name, &bytes), 0);
     CHECK(jim_str_equal(name, "b"));
     CHECK_EQ_I(jim_store_list("sounds/synth", 2, name, &bytes), -1);
+    int is_dir = 0;
+    CHECK_EQ_I(jim_hal_store_list("sounds/synth", 2, name, sizeof name, &bytes, &is_dir), 0); /* the HAL lists it */
+    CHECK(jim_str_equal(name, "sub") && is_dir);
     char buf[8] = { 0 };
     CHECK_EQ_I(jim_store_write("sounds/synth", "b", "BBBBB", 5), 0); /* replaced */
     CHECK_EQ_I(jim_store_read("sounds/synth", "b", 1, buf, sizeof buf), 4);
     CHECK(buf[0] == 'B' && buf[3] == 'B');
-    CHECK_EQ_I(jim_store_read("sounds/synth", "a", 0, buf, sizeof buf), 4); /* the others intact after the slide */
+    ticks(3); /* part written: still read whole */
+    CHECK_EQ_I(jim_store_read("sounds/synth", "a", 0, buf, sizeof buf), 4);
     CHECK(buf[0] == 'a' && buf[3] == 'a');
-    CHECK_EQ_I(jim_store_read("sounds/drum", "c", 0, buf, sizeof buf), 1);
     CHECK_EQ_I(jim_store_remove("sounds/synth", "a"), 0);
     CHECK_EQ_I(jim_store_remove("sounds/synth", "a"), -1);
     CHECK_EQ_I(jim_store_read("sounds/synth", "a", 0, buf, sizeof buf), -1);
     CHECK_EQ_I(jim_store_read("sounds/synth", "b", 0, buf, sizeof buf), 5);
-    CHECK_EQ_I(jim_store_write("big", "x", memory, sizeof memory), -1); /* no room: refused, nothing changed */
-    CHECK_EQ_I(jim_store_read("sounds/drum", "c", 0, buf, sizeof buf), 1);
+    CHECK_EQ_I(jim_store_write("big", "x", big, sizeof big), -1); /* more than the queue: refused, nothing changed */
+    flush();
+    start(0); /* after a restart, the same */
+    CHECK_EQ_I(jim_store_read("sounds/synth", "b", 0, buf, sizeof buf), 5);
+    CHECK(buf[0] == 'B');
+    CHECK_EQ_I(jim_store_read("sounds/synth", "a", 0, buf, sizeof buf), -1);
+    CHECK_EQ_I(jim_store_read("sounds/synth/sub", "c", 0, buf, sizeof buf), 1);
+    jim_storage_info info;
+    CHECK_EQ_I(jim_hal_storage_info(&info), 0);
+    CHECK(info.ready && !info.simulated);
+    CHECK_EQ_I(info.total_bytes, HELD * 64u * 2048u);
+    CHECK(info.free_bytes > info.reserve_bytes && info.free_bytes < info.total_bytes);
+    CHECK_EQ_I(nand.violations, 0);
 }
 
 static void test_samples(void)
 {
-    jim_op1_store_init(memory, sizeof memory);
+    start(1);
     CHECK_EQ_I(jim_samples_count(), 0);
     int16_t frames[100];
     for (int i = 0; i < 100; i++) {
@@ -78,11 +135,7 @@ static void test_samples(void)
     CHECK(jim_str_equal(name, "sample 01"));
     int16_t back[100] = { 0 };
     CHECK_EQ_I(jim_samples_read(0, back, sizeof back), (int32_t)sizeof frames);
-    int same = 1;
-    for (int i = 0; i < 100; i++) {
-        same &= back[i] == frames[i];
-    }
-    CHECK(same);
+    CHECK(memcmp(back, frames, sizeof frames) == 0);
     CHECK_EQ_I(jim_samples_read_named("sample 02", back, sizeof back), 20);
     CHECK_EQ_I(jim_samples_read(0, back, 10), 10); /* at most what fits */
     /* A WAV with a LIST chunk before its data, as other programs write them; and one that is stereo: refused. */
@@ -94,20 +147,20 @@ static void test_samples(void)
     CHECK_EQ_I(jim_samples_read_named("other", back, sizeof back), 4);
     CHECK_EQ_I(back[0], 0x0201);
     uint8_t stereo[sizeof listed];
-    for (unsigned i = 0; i < sizeof listed; i++) {
-        stereo[i] = listed[i];
-    }
+    memcpy(stereo, listed, sizeof listed);
     stereo[22] = 2;
     CHECK_EQ_I(jim_store_write(JIM_SAMPLES_DIR, "stereo.wav", stereo, sizeof stereo), 0);
     CHECK_EQ_I(jim_samples_read_named("stereo", back, sizeof back), -1);
     CHECK_EQ_I(jim_store_write(JIM_SAMPLES_DIR, "notes.txt", "x", 1), 0); /* not a .wav: not a sample */
     CHECK_EQ_I(jim_samples_count(), 4);
+    flush();
+    start(0);
+    CHECK_EQ_I(jim_samples_count(), 4);
+    CHECK_EQ_I(jim_samples_read_named("sample 01", back, sizeof back), (int32_t)sizeof frames);
+    CHECK(memcmp(back, frames, sizeof frames) == 0);
 }
 
-/* ---- the backup and restore over USB (store_usb.c) ---- */
-
-static uint8_t stream_buf[8u * 1024u];
-static uint8_t other[64u * 1024u];
+/* ---- the files over USB (store_usb.c), as tools/jimos.py sends them ---- */
 
 static uint32_t crc32(const uint8_t *p, uint32_t n)
 {
@@ -126,127 +179,123 @@ static uint32_t le32(const uint8_t *p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-/* One file sent as tools/jimos.py restore does: begin, 56-byte chunks of the file then its path, commit. */
-static int send_file(const char *path, const uint8_t *bytes, uint32_t size)
+static int path(const char *p)
 {
-    uint8_t whole[1024];
-    uint32_t plen = 0;
-    while (path[plen]) {
-        plen++;
-    }
-    for (uint32_t i = 0; i < size; i++) {
-        whole[i] = bytes[i];
-    }
-    for (uint32_t i = 0; i < plen; i++) {
-        whole[size + i] = (uint8_t)path[i];
-    }
-    const uint8_t begin[5] = { (uint8_t)size, (uint8_t)(size >> 8), (uint8_t)(size >> 16), (uint8_t)(size >> 24),
-                               (uint8_t)plen };
-    if (jim_op1_store_usb_out(JIM_STORE_USB_BEGIN, 0, begin, 5)) {
-        return -1;
-    }
-    for (uint32_t at = 0; at < size + plen; at += 56u) {
-        const uint32_t n = size + plen - at < 56u ? size + plen - at : 56u;
-        if (jim_op1_store_usb_out(JIM_STORE_USB_CHUNK, at, whole + at, n)) {
+    const uint32_t n = (uint32_t)strlen(p);
+    for (uint32_t at = 0; at == 0 || at < n; at += 56u) {
+        if (jim_op1_store_usb_out(JIM_STORE_USB_PATH, at, (const uint8_t *)p + at, n - at < 56u ? n - at : 56u)) {
             return -1;
         }
     }
-    const uint32_t c = crc32(whole, size + plen);
-    const uint8_t crc[4] = { (uint8_t)c, (uint8_t)(c >> 8), (uint8_t)(c >> 16), (uint8_t)(c >> 24) };
-    return jim_op1_store_usb_out(JIM_STORE_USB_COMMIT, 0, crc, 4);
+    return 0;
 }
 
-static void test_backup(void)
+static int cmd(uint32_t what, const uint8_t *data, unsigned n)
 {
-    uint8_t wav[300];
-    for (unsigned i = 0; i < sizeof wav; i++) {
-        wav[i] = (uint8_t)(i * 7u + 3u);
-    }
-    jim_op1_store_init(memory, sizeof memory);
-    CHECK_EQ_I(jim_store_write("sounds/synth", "a.jsnd", "aaaa", 4), 0);
-    CHECK_EQ_I(jim_store_write("samples", "s.wav", wav, sizeof wav), 0);
-    CHECK_EQ_I(jim_store_write("settings", "x", "x", 1), 0);
+    return jim_op1_store_usb_out(JIM_STORE_USB_COMMAND, what, data, n);
+}
 
-    uint8_t status[24];
-    CHECK_EQ_I(jim_op1_store_usb_in(JIM_STORE_USB_STATUS, status, 23), -1); /* too small for it */
-    CHECK_EQ_I(jim_op1_store_usb_in(JIM_STORE_USB_STATUS, status, sizeof status), 24);
-    const uint32_t length = le32(status);
-    CHECK_EQ_I(length, 8u + (1u + 19u + 4u + 4u) + (1u + 13u + 4u + 300u) + (1u + 10u + 4u + 1u));
-    CHECK_EQ_I(le32(status + 4), jim_op1_store_generation());
-    CHECK_EQ_I(le32(status + 12), 0u); /* no NAND store in this test */
-    CHECK_EQ_I(le32(status + 16) + le32(status + 20), sizeof memory);
+static uint32_t status_word(unsigned k)
+{
+    uint8_t s[32];
+    CHECK_EQ_I(jim_op1_store_usb_in(JIM_STORE_USB_STATUS, s, sizeof s), 32);
+    return le32(s + 4u * k);
+}
 
-    uint32_t got = 0; /* read as the tool does: 64 bytes a request until a short reply */
+/* The view, 64 bytes a request. */
+static uint32_t view(uint8_t *out)
+{
+    uint32_t got = 0;
     for (;;) {
-        const int n = jim_op1_store_usb_in(got, stream_buf + got, 64);
-        CHECK(n >= 0);
+        const int n = jim_op1_store_usb_in(got, out + got, 64);
+        if (n <= 0) {
+            return got;
+        }
         got += (uint32_t)n;
-        if (n < 64) {
-            break;
+    }
+}
+
+/* A file pushed as the tool does: path, begin, 56-byte pieces (resending from what was taken when the queue is full),
+ * end, then the status polled until it lands. */
+static int push(const char *p, const uint8_t *bytes, uint32_t size, uint32_t crc_fudge)
+{
+    uint8_t begin[8];
+    const uint32_t c = crc32(bytes, size) ^ crc_fudge;
+    for (int i = 0; i < 4; i++) {
+        begin[i] = (uint8_t)(size >> (8 * i));
+        begin[4 + i] = (uint8_t)(c >> (8 * i));
+    }
+    if (path(p) || cmd(JIM_STORE_USB_WRITE, begin, 8)) {
+        return -1;
+    }
+    uint32_t at = 0, stalls = 0;
+    while (at < size) {
+        const uint32_t n = size - at < 56u ? size - at : 56u;
+        if (jim_op1_store_usb_out(JIM_STORE_USB_DATA, at, bytes + at, n)) {
+            stalls++;
+            at = status_word(2); /* what it took */
+            ticks(4);
+            if (stalls > 100000u) {
+                return -1;
+            }
+            continue;
         }
+        at += n;
     }
-    CHECK_EQ_I(got, length);
-    CHECK_EQ_I(jim_op1_store_usb_in(length, stream_buf, 64), 0);
-    CHECK_EQ_I(jim_op1_store_usb_in(0xFFFFFFF0u, stream_buf + 4000, 64), 0);
-    CHECK(stream_buf[0] == 'J' && stream_buf[1] == 'B' && stream_buf[2] == 'K' && stream_buf[3] == '1');
-    CHECK_EQ_I(le32(stream_buf + 4), 3u);
-
-    /* restored into an empty store: every file back, byte for byte */
-    jim_op1_store_init(other, sizeof other);
-    uint32_t at = 8;
-    for (unsigned f = 0; f < 3u; f++) {
-        char path[JIM_STORE_PATH_MAX + 1u];
-        const uint8_t plen = stream_buf[at];
-        for (unsigned i = 0; i < plen; i++) {
-            path[i] = (char)stream_buf[at + 1u + i];
-        }
-        path[plen] = 0;
-        const uint32_t size = le32(stream_buf + at + 1u + plen);
-        CHECK_EQ_I(send_file(path, stream_buf + at + 5u + plen, size), 0);
-        at += 5u + plen + size;
+    if (cmd(JIM_STORE_USB_END, 0, 0)) {
+        return -1;
     }
-    CHECK_EQ_I(at, length);
-    uint8_t back[512];
-    CHECK_EQ_I(jim_store_read("sounds/synth", "a.jsnd", 0, back, sizeof back), 4);
-    CHECK(back[0] == 'a' && back[3] == 'a');
-    CHECK_EQ_I(jim_store_read("samples", "s.wav", 0, back, sizeof back), (int)sizeof wav);
-    int same = 1;
-    for (unsigned i = 0; i < sizeof wav; i++) {
-        same &= back[i] == wav[i];
+    for (int i = 0; i < 100000 && (status_word(3) & 2u); i++) {
+        ticks(1);
     }
-    CHECK(same);
-    CHECK_EQ_I(jim_store_read("settings", "x", 0, back, sizeof back), 1);
+    return (int32_t)status_word(0) == 0 ? 0 : -1;
+}
 
-    /* a file of the same path replaces it */
-    CHECK_EQ_I(send_file("settings/x", (const uint8_t *)"yy", 2), 0);
-    CHECK_EQ_I(jim_store_read("settings", "x", 0, back, sizeof back), 2);
-    CHECK(back[0] == 'y');
-
-    /* refused: a name the core refuses, no directory, a wrong CRC, chunks out of order, too big, the store changed */
-    CHECK_EQ_I(send_file("sounds/Bad", (const uint8_t *)"b", 1), -1);
-    CHECK_EQ_I(send_file("nodir", (const uint8_t *)"b", 1), -1);
-    CHECK_EQ_I(jim_store_read("sounds", "Bad", 0, back, sizeof back), -1);
-    const uint8_t begin[5] = { 2, 0, 0, 0, 3 };
-    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_BEGIN, 0, begin, 5), 0);
-    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_CHUNK, 1, (const uint8_t *)"z", 1), -1); /* not at 0 */
-    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_CHUNK, 0, (const uint8_t *)"zzs/q", 5), 0);
-    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_CHUNK, 5, (const uint8_t *)"z", 1), -1); /* past its end */
-    const uint8_t wrong[4] = { 1, 2, 3, 4 };
-    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_COMMIT, 0, wrong, 4), -1);
-    CHECK_EQ_I(jim_store_read("s", "q", 0, back, sizeof back), -1);
-    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_COMMIT, 0, wrong, 4), -1); /* nothing open any more */
-    const uint8_t huge[5] = { 0, 0, 0x10, 0, 3 }; /* 1 MB: more than the free memory */
-    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_BEGIN, 0, huge, 5), -1);
-    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_BEGIN, 0, begin, 5), 0);
-    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_CHUNK, 0, (const uint8_t *)"zzs/q", 5), 0);
-    CHECK_EQ_I(jim_store_write("settings", "w", "w", 1), 0); /* the store changes under it */
-    const uint32_t c = crc32((const uint8_t *)"zzs/q", 5);
-    const uint8_t right[4] = { (uint8_t)c, (uint8_t)(c >> 8), (uint8_t)(c >> 16), (uint8_t)(c >> 24) };
-    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_COMMIT, 0, right, 4), -1);
-    CHECK_EQ_I(jim_store_read("s", "q", 0, back, sizeof back), -1);
-    CHECK_EQ_I(send_file("s/q", (const uint8_t *)"zz", 2), 0); /* and the same file, sent again, goes */
-    CHECK_EQ_I(jim_store_read("s", "q", 0, back, sizeof back), 2);
-    CHECK_EQ_I(jim_op1_store_usb_out(3, 0, right, 4), -2); /* not one of its requests */
+static void test_usb(void)
+{
+    static uint8_t out[400000];
+    start(1);
+    for (uint32_t i = 0; i < sizeof big; i++) {
+        big[i] = (uint8_t)(i * 7u + (i >> 9));
+    }
+    CHECK_EQ_I(push("samples/long.wav", big, 300000, 0), 0); /* more than the queue holds at once */
+    CHECK_EQ_I(push("presets/a b.jsnd", (const uint8_t *)"preset", 6, 0), 0);
+    CHECK_EQ_I(path("samples/long.wav") | cmd(JIM_STORE_USB_READ, 0, 0), 0);
+    CHECK_EQ_I(status_word(1), 300000);
+    CHECK_EQ_I(view(out), 300000);
+    CHECK(memcmp(out, big, 300000) == 0);
+    /* the root's listing: is_dir, size, the name's length, the name */
+    CHECK_EQ_I(path("") | cmd(JIM_STORE_USB_LIST, 0, 0), 0);
+    const uint32_t n = view(out);
+    CHECK_EQ_I(n, status_word(1));
+    CHECK_EQ_I(n, 2u * 6u + 7u + 7u);
+    CHECK(out[0] == 1 && out[5] == 7 && memcmp(out + 6, "presets", 7) == 0);
+    /* refused: a wrong CRC (the old file stays), a protected file, a piece out of order, an unknown request */
+    CHECK_EQ_I(push("presets/a b.jsnd", (const uint8_t *)"XXXXXX", 6, 1), -1);
+    flush();
+    CHECK_EQ_I(path("presets/a b.jsnd") | cmd(JIM_STORE_USB_READ, 0, 0), 0);
+    CHECK_EQ_I(view(out), 6);
+    CHECK(memcmp(out, "preset", 6) == 0);
+    CHECK_EQ_I(push("OP1_vdk.ldr", (const uint8_t *)"x", 1, 0), -1);
+    const uint8_t begin[8] = { 2, 0, 0, 0, 0, 0, 0, 0 };
+    CHECK_EQ_I(path("x/y") | cmd(JIM_STORE_USB_WRITE, begin, 8), 0);
+    CHECK_EQ_I(jim_op1_store_usb_out(JIM_STORE_USB_DATA, 1, (const uint8_t *)"z", 1), -1); /* not at 0 */
+    CHECK_EQ_I(cmd(JIM_STORE_USB_ABORT, 0, 0), 0);
+    CHECK_EQ_I(jim_op1_store_usb_out(3, 0, begin, 4), -2); /* not one of its requests */
+    CHECK_EQ_I(path("nothing") | cmd(JIM_STORE_USB_READ, 0, 0), -1);
+    /* removal, then a restart: what was pushed is there */
+    CHECK_EQ_I(path("presets/a b.jsnd") | cmd(JIM_STORE_USB_REMOVE, 0, 0), 0);
+    CHECK_EQ_I(path("presets") | cmd(JIM_STORE_USB_REMOVE, 0, 0), 0);
+    flush();
+    start(0);
+    CHECK_EQ_I(path("samples/long.wav") | cmd(JIM_STORE_USB_READ, 0, 0), 0);
+    CHECK_EQ_I(view(out), 300000);
+    CHECK(memcmp(out, big, 300000) == 0);
+    CHECK_EQ_I(path("presets") | cmd(JIM_STORE_USB_LIST, 0, 0), 0);
+    CHECK_EQ_I(status_word(1), 0);
+    CHECK_EQ_I(path("x") | cmd(JIM_STORE_USB_LIST, 0, 0), 0);
+    CHECK_EQ_I(status_word(1), 0); /* the aborted write left nothing */
+    CHECK_EQ_I(nand.violations, 0);
 }
 
 int main(void)
@@ -254,6 +303,6 @@ int main(void)
     RUN(test_names);
     RUN(test_files);
     RUN(test_samples);
-    RUN(test_backup);
+    RUN(test_usb);
     return test_summary();
 }

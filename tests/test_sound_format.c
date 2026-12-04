@@ -67,10 +67,16 @@ int jim_hal_battery_percent(void)
     return -1;
 }
 
-int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t name_max, uint32_t *bytes)
+int jim_hal_store_list(const char *dir, uint32_t index, char *name, uint32_t name_max, uint32_t *bytes, int *is_dir)
 {
-    (void)dir, (void)index, (void)name, (void)name_max, (void)bytes;
+    (void)dir, (void)index, (void)name, (void)name_max, (void)bytes, (void)is_dir;
     return -1;
+}
+
+int jim_hal_store_protected(const char *path)
+{
+    (void)path;
+    return 0;
 }
 
 int32_t jim_hal_store_read(const char *path, uint32_t offset, void *buf, uint32_t max)
@@ -465,10 +471,4 @@ int jim_hal_storage_info(jim_storage_info *out)
 int jim_hal_input_gain(int32_t half_db)
 {
     return half_db;
-}
-
-int jim_hal_storage_item(uint32_t index, char *name, uint32_t name_max, uint32_t *bytes)
-{
-    (void)index, (void)name, (void)name_max, (void)bytes;
-    return -1;
 }

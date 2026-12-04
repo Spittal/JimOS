@@ -1,36 +1,40 @@
 /*
- * jimos-yaffs: the unit's YAFFS2 reader (platform/op1/src/yaffs_read.c) over an op1emu NAND image, on this computer
- * (M7 storage stage 3). The image: every page's 2048 bytes of data, block after block, then every page's 64 spare
- * bytes (op1emu's layout). Reads only.
+ * jimos-yaffs: JimOS's filesystem (platform/op1/src/yaffs_fs.c, ADR 0011) over an op1emu NAND image, on this computer.
+ * The image: every page's 2048 bytes of data, block after block, then every page's 64 spare bytes (op1emu's layout).
  *
  *   jimos-yaffs IMAGE stat            what the mount found
- *   jimos-yaffs IMAGE ls [PATH]       a directory's entries (default /), with sizes
- *   jimos-yaffs IMAGE tree            every live object's path
+ *   jimos-yaffs IMAGE ls [PATH]       a directory's entries (default the root), with sizes
+ *   jimos-yaffs IMAGE tree            every file's path and size, every directory's path
  *   jimos-yaffs IMAGE cat PATH        a file's bytes to stdout
- * Writing (yaffs_write.c), the image changed in place (work on a copy):
- *   jimos-yaffs IMAGE put DIR NAME FILE   a new file NAME in DIR holding FILE's bytes
- *   jimos-yaffs IMAGE mkdir DIR NAME      a new directory
- *   jimos-yaffs IMAGE rm PATH             removes a file or an empty directory
- *   jimos-yaffs IMAGE gc                  JimOS's garbage collection: its dead blocks erased
- * JIMOS_YAFFS_CUT=N stops the flash after N erases and programs, as a power cut would (the tool then fails).
+ * Writing, the image changed in place (work on a copy), as the unit would: queued, then flushed page by page:
+ *   jimos-yaffs IMAGE put PATH FILE   FILE's bytes as PATH (written whole, or streamed when big)
+ *   jimos-yaffs IMAGE rm PATH         removes a file or an empty directory
+ *   jimos-yaffs IMAGE gc              garbage collection: every block with a dead page collected
+ * The image keeps the NAND's rules: a page programmed only when erased, nothing below block 132, a bad block never
+ * erased or programmed. JIMOS_YAFFS_CUT=N stops the flash after N programs, erases and marks, as a power cut would
+ * (the tool then fails).
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "yaffs_read.h"
-#include "yaffs_write.h"
+#include "yaffs_fs.h"
 
-#define PAGE 2048u
-#define SPARE 64u
-#define PAGES 64u
+#define PAGE JIM_YAFFS_PAGE
+#define SPARE JIM_YAFFS_SPARE
+#define PAGES JIM_YAFFS_PAGES
 
 static FILE *image;
+static long cut = -1;
+static int was_cut, broke;
 
-static int read_page(void *ctx, uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
+static int image_read(void *ctx, uint32_t block, uint32_t page, uint32_t column, uint8_t *out, uint32_t n)
 {
     (void)ctx;
     const uint64_t index = (uint64_t)block * PAGES + page;
+    if (block >= JIM_YAFFS_BLOCKS || page >= PAGES) {
+        return -1;
+    }
     while (n) {
         uint64_t at;
         uint32_t take;
@@ -51,164 +55,224 @@ static int read_page(void *ctx, uint32_t block, uint32_t page, uint32_t column, 
     return 0;
 }
 
-/* The NAND's rules: an erase sets a block to 0xFF; a program only into an erased page; nothing below block 132. */
-static long cut = -1; /* JIMOS_YAFFS_CUT */
+static int write_at(uint64_t at, const uint8_t *p, uint32_t n)
+{
+    return fseeko(image, (off_t)at, SEEK_SET) || fwrite(p, 1, n, image) != n ? -1 : 0;
+}
+
+static int powered(void)
+{
+    if (cut == 0) {
+        was_cut = 1;
+        return 0;
+    }
+    cut -= cut > 0;
+    return 1;
+}
+
+static int bad(uint32_t block)
+{
+    uint8_t s0, s1;
+    return image_read(0, block, 0, PAGE, &s0, 1) || image_read(0, block, 1, PAGE, &s1, 1) || s0 != 0xFF || s1 != 0xFF;
+}
 
 static int image_erase(void *ctx, uint32_t block)
 {
     (void)ctx;
-    if (cut == 0) {
+    if (block < JIM_YAFFS_FIRST_BLOCK || block >= JIM_YAFFS_BLOCKS || bad(block)) {
+        fprintf(stderr, "jimos-yaffs: an erase of block %u refused\n", block);
+        broke = 1;
         return -1;
     }
-    cut -= cut > 0;
+    if (!powered()) {
+        return -1;
+    }
     static uint8_t ff[PAGE * PAGES];
     memset(ff, 0xFF, sizeof ff);
-    if (block < JIM_YAFFS_FIRST_BLOCK || block >= JIM_YAFFS_BLOCKS) {
-        return -1;
-    }
     const uint64_t index = (uint64_t)block * PAGES;
-    if (fseeko(image, (off_t)(index * PAGE), SEEK_SET) || fwrite(ff, 1, PAGE * PAGES, image) != PAGE * PAGES ||
-        fseeko(image, (off_t)((uint64_t)JIM_YAFFS_BLOCKS * PAGES * PAGE + index * SPARE), SEEK_SET) ||
-        fwrite(ff, 1, SPARE * PAGES, image) != SPARE * PAGES) {
-        return -1;
-    }
-    return 0;
+    return write_at(index * PAGE, ff, PAGE * PAGES) ||
+           write_at((uint64_t)JIM_YAFFS_BLOCKS * PAGES * PAGE + index * SPARE, ff, SPARE * PAGES);
 }
 
 static int image_program(void *ctx, uint32_t block, uint32_t page, const uint8_t *data, const uint8_t *spare)
 {
-    if (cut == 0) {
-        return -1;
-    }
-    cut -= cut > 0;
     uint8_t old[PAGE + SPARE];
-    if (block < JIM_YAFFS_FIRST_BLOCK || read_page(ctx, block, page, 0, old, PAGE + SPARE)) {
+    if (block < JIM_YAFFS_FIRST_BLOCK || block >= JIM_YAFFS_BLOCKS || bad(block) ||
+        image_read(ctx, block, page, 0, old, PAGE + SPARE)) {
+        fprintf(stderr, "jimos-yaffs: a program of block %u refused\n", block);
+        broke = 1;
         return -1;
     }
     for (uint32_t i = 0; i < PAGE + SPARE; i++) {
         if (old[i] != 0xFFu) {
             fprintf(stderr, "jimos-yaffs: block %u page %u programmed twice\n", block, page);
+            broke = 1;
             return -1;
         }
     }
-    const uint64_t index = (uint64_t)block * PAGES + page;
-    if (fseeko(image, (off_t)(index * PAGE), SEEK_SET) || fwrite(data, 1, PAGE, image) != PAGE ||
-        fseeko(image, (off_t)((uint64_t)JIM_YAFFS_BLOCKS * PAGES * PAGE + index * SPARE), SEEK_SET) ||
-        fwrite(spare, 1, SPARE, image) != SPARE) {
+    if (!powered()) {
         return -1;
     }
+    const uint64_t index = (uint64_t)block * PAGES + page;
+    return write_at(index * PAGE, data, PAGE) ||
+           write_at((uint64_t)JIM_YAFFS_BLOCKS * PAGES * PAGE + index * SPARE, spare, SPARE);
+}
+
+static int image_mark_bad(void *ctx, uint32_t block)
+{
+    (void)ctx;
+    if (block < JIM_YAFFS_FIRST_BLOCK || block >= JIM_YAFFS_BLOCKS) {
+        broke = 1;
+        return -1;
+    }
+    if (!powered()) {
+        return -1;
+    }
+    const uint8_t zero = 0;
+    for (uint32_t p = 0; p < 2u; p++) {
+        if (write_at((uint64_t)JIM_YAFFS_BLOCKS * PAGES * PAGE + ((uint64_t)block * PAGES + p) * SPARE, &zero, 1)) {
+            return -1;
+        }
+    }
+    fprintf(stderr, "jimos-yaffs: block %u marked bad\n", block);
     return 0;
 }
 
-static void print_path(const jim_yaffs *fs, uint32_t id)
+static jim_fs fs;
+
+static int flush(void)
 {
-    const jim_yaffs_object *o = jim_yaffs_object_of(fs, id);
-    if (!o || id == JIM_YAFFS_ROOT) {
-        return;
+    for (long i = 0; i < 100000000L && !jim_fs_idle(&fs); i++) {
+        if (jim_fs_tick(&fs) < 0 || was_cut) {
+            return -1;
+        }
     }
-    print_path(fs, o->parent);
-    printf("/%s", jim_yaffs_name(fs, o));
+    return was_cut || broke ? -1 : 0;
 }
 
-static void tree(const jim_yaffs *fs, uint32_t dir)
+static void tree(const char *dir)
 {
-    for (uint32_t i = 0;; i++) {
-        const uint32_t id = jim_yaffs_entry(fs, dir, i);
-        if (!id) {
-            return;
-        }
-        const jim_yaffs_object *o = jim_yaffs_object_of(fs, id);
-        print_path(fs, id);
-        if (o->type == JIM_YAFFS_DIR) {
-            printf("/\n");
-            tree(fs, id);
+    char name[256], path[2048];
+    uint32_t bytes;
+    int is_dir;
+    for (uint32_t i = 0; jim_fs_list(&fs, dir, i, name, sizeof name, &bytes, &is_dir) == 0; i++) {
+        snprintf(path, sizeof path, "%s%s%s", dir, dir[0] ? "/" : "", name);
+        if (is_dir) {
+            printf("/%s/\n", path);
+            tree(path);
         } else {
-            printf("  %u\n", o->size);
+            printf("/%s  %u\n", path, bytes);
         }
     }
+}
+
+static int put(const char *path, const char *file)
+{
+    FILE *in = fopen(file, "rb");
+    static uint8_t data[96u << 20];
+    const size_t n = in ? fread(data, 1, sizeof data, in) : 0;
+    if (!in) {
+        perror(file);
+        return -1;
+    }
+    fclose(in);
+    if (n <= (2u << 20)) {
+        return jim_fs_write(&fs, path, data, (uint32_t)n, 0, 0) || flush();
+    }
+    if (jim_fs_stream_begin(&fs, path, 0)) {
+        return -1;
+    }
+    for (size_t at = 0; at < n;) {
+        const int32_t took = jim_fs_stream(&fs, data + at, (uint32_t)(n - at < 65536u ? n - at : 65536u));
+        if (took < 0 || jim_fs_tick(&fs) < 0 || was_cut) {
+            return -1;
+        }
+        at += (size_t)took;
+    }
+    int r;
+    while ((r = jim_fs_stream_end(&fs, 0)) == 1) {
+        if (jim_fs_tick(&fs) < 0 || was_cut) {
+            return -1;
+        }
+    }
+    return r || flush();
 }
 
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        fprintf(stderr, "usage: jimos-yaffs IMAGE stat | ls [PATH] | tree | cat PATH\n");
+        fprintf(stderr, "usage: jimos-yaffs IMAGE stat | ls [PATH] | tree | cat PATH | put PATH FILE | rm PATH | gc\n");
         return 2;
     }
     const char *verb = argv[2];
-    const int writing = !strcmp(verb, "put") || !strcmp(verb, "mkdir") || !strcmp(verb, "rm") || !strcmp(verb, "gc");
+    const int writing = !strcmp(verb, "put") || !strcmp(verb, "rm") || !strcmp(verb, "gc");
     image = fopen(argv[1], writing ? "r+b" : "rb");
     if (!image) {
         perror(argv[1]);
         return 1;
     }
-    static uint8_t memory[8u << 20];
-    static jim_yaffs fs;
-    if (jim_yaffs_mount(&fs, read_page, 0, memory, sizeof memory)) {
+    cut = writing && getenv("JIMOS_YAFFS_CUT") ? atol(getenv("JIMOS_YAFFS_CUT")) : -1;
+    static uint8_t index[1536u << 10], queue[3u << 20];
+    const jim_fs_flash flash = { image_read, image_erase, image_program, image_mark_bad, 0 };
+    if (jim_fs_begin(&fs, flash, index, sizeof index, queue, sizeof queue)) {
+        return 1;
+    }
+    while (fs.state == JIM_FS_MOUNTING) {
+        jim_fs_tick(&fs);
+    }
+    if (fs.state != JIM_FS_READY) {
         fprintf(stderr, "jimos-yaffs: mount failed\n");
         return 1;
     }
     if (writing) {
-        cut = getenv("JIMOS_YAFFS_CUT") ? atol(getenv("JIMOS_YAFFS_CUT")) : -1;
-        static jim_yaffs_writer w;
-        jim_yaffs_writer_init(&w, &fs, (jim_yaffs_flash){ image_erase, image_program, 0 });
-        int ok = 0;
-        if (!strcmp(verb, "put") && argc == 6) {
-            FILE *in = fopen(argv[5], "rb");
-            static uint8_t data[64u << 20];
-            const size_t n = in ? fread(data, 1, sizeof data, in) : 0;
-            ok = in && jim_yaffs_create(&w, argv[3], argv[4], data, (uint32_t)n) != 0;
-        } else if (!strcmp(verb, "mkdir") && argc == 5) {
-            ok = jim_yaffs_mkdir(&w, argv[3], argv[4]) != 0;
+        int ok = flush() == 0; /* the mount's cleanups first */
+        if (!strcmp(verb, "put") && argc == 5) {
+            ok = ok && put(argv[3], argv[4]) == 0;
         } else if (!strcmp(verb, "rm") && argc == 4) {
-            ok = jim_yaffs_remove(&w, argv[3]) == 0;
+            ok = ok && jim_fs_remove(&fs, argv[3]) == 0 && flush() == 0;
         } else if (!strcmp(verb, "gc") && argc == 3) {
-            int r = 0, erased = 0;
-            for (uint32_t i = 0; i < JIM_YAFFS_BLOCKS && r >= 0; i++) {
-                r = jim_yaffs_collect(&w);
-                erased += r > 0;
-            }
-            ok = r >= 0;
-            printf("gc: %d blocks erased\n", erased);
+            printf("gc: %u blocks erased\n", ok ? jim_fs_collect_all(&fs) : 0u);
+            ok = ok && !was_cut && !broke;
+        } else {
+            ok = 0;
         }
         fclose(image);
         if (!ok) {
-            fprintf(stderr, "jimos-yaffs: %s failed\n", verb);
+            fprintf(stderr, "jimos-yaffs: %s failed%s\n", verb, was_cut ? " (the power cut)" : "");
         }
         return ok ? 0 : 1;
     }
     if (!strcmp(verb, "stat")) {
-        printf("blocks: %u used, %u free, %u retired, %u checkpoint; %u summaries (%u gaps)\n", fs.blocks_used, fs.blocks_free,
-               fs.blocks_retired, fs.blocks_checkpoint, fs.summaries, fs.summary_gaps);
-        printf("objects %u, data chunks %u, ECC: %u bits corrected, %u pages uncorrectable\n", fs.object_count,
-               fs.chunks, fs.ecc_fixed, fs.ecc_failed);
+        jim_fs_stats s;
+        jim_fs_stats_of(&fs, &s);
+        printf("blocks: %u used, %u free, %u bad, %u checkpoint; %u summaries, %u without (%u gaps)\n", s.blocks_used,
+               s.blocks_free, s.blocks_bad, s.blocks_checkpoint, s.summaries, s.no_summary, s.summary_gaps);
+        printf("objects %u, data chunks %u, pages live %u dead %u; ECC: %u bits corrected, %u uncorrectable\n",
+               s.objects, s.chunks, s.live_pages, s.dead_pages, s.ecc_fixed, s.ecc_failed);
+        printf("mount: %u steps, %u reads, %u bytes; %u cleanups queued\n", s.mount_steps, s.mount_reads,
+               s.mount_bytes, s.queued_ops);
         return 0;
     }
     if (!strcmp(verb, "tree")) {
-        tree(&fs, JIM_YAFFS_ROOT);
+        tree("");
         return 0;
     }
-    const uint32_t id = jim_yaffs_lookup(&fs, argc > 3 ? argv[3] : "/");
-    const jim_yaffs_object *o = jim_yaffs_object_of(&fs, id);
-    if (!o) {
-        fprintf(stderr, "jimos-yaffs: no such path\n");
-        return 1;
-    }
+    const char *path = argc > 3 ? argv[3] : "";
     if (!strcmp(verb, "ls")) {
-        for (uint32_t i = 0;; i++) {
-            const uint32_t e = jim_yaffs_entry(&fs, id, i);
-            if (!e) {
-                return 0;
-            }
-            const jim_yaffs_object *c = jim_yaffs_object_of(&fs, e);
-            printf("%s%s  %u\n", jim_yaffs_name(&fs, c), c->type == JIM_YAFFS_DIR ? "/" : "", c->size);
+        char name[256];
+        uint32_t bytes;
+        int is_dir;
+        for (uint32_t i = 0; jim_fs_list(&fs, path, i, name, sizeof name, &bytes, &is_dir) == 0; i++) {
+            printf("%s%s  %u\n", name, is_dir ? "/" : "", bytes);
         }
+        return 0;
     }
     if (!strcmp(verb, "cat")) {
         static uint8_t buf[65536];
         for (uint32_t at = 0;;) {
-            const int32_t n = jim_yaffs_read(&fs, id, at, buf, sizeof buf);
+            const int32_t n = jim_fs_read(&fs, path, at, buf, sizeof buf);
             if (n < 0) {
-                fprintf(stderr, "jimos-yaffs: read failed at %u\n", at);
+                fprintf(stderr, "jimos-yaffs: %s: no such file, or unreadable at %u\n", path, at);
                 return 1;
             }
             if (n == 0) {
