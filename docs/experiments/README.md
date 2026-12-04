@@ -6463,3 +6463,9 @@ as before.
 
 The burst test: 20 burst-on lines, all `amgctl 01F2 ppi 00080800`. `build/release/SOUND17.OP1` (sha256
 7fc5da06...7411fd), gate passed. Not flashed yet: that waits for the owner (COM).
+
+**SOUND17 flashed** (2026-12-03): S5's copy (hash identical), TE-BOOT installed it.
+- **The first start**, from the NAND: the installer's writes changed TE's fingerprint, so the store mounted in full
+  (5.1 s), loaded `sub 01` and saved once to record the new state. The host configured MIDI 0.23 s after start, and
+  macOS listed "JimOS 0.1.0".
+- **The next start** (a restart, no COM): the fast mount, ready at 396 ms, `sub 01` loaded.
