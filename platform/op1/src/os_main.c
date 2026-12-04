@@ -313,6 +313,11 @@ static void store_service(uint32_t now_ms)
     static int logged = -1;
     const uint32_t t0 = jim_op1_cycles();
     jim_op1_store_tick();
+    /* While mounting, more steps in this pass while it stays short: the mount was bound by the loop's ~5 ms a pass,
+     * not by its work (E136: 394 steps, 2.0 s). Each step is bounded; stop once 4 ms have gone. */
+    while (jim_op1_store_fs()->state == JIM_FS_MOUNTING && jim_op1_cycles() - t0 < 4u * JIM_OP1_CYCLES_PER_MS) {
+        jim_op1_store_tick();
+    }
     jim_op1_store_usb_tick();
     const uint32_t us = (jim_op1_cycles() - t0) / (JIM_OP1_CYCLES_PER_MS / 1000u);
     const jim_fs *fs = jim_op1_store_fs();
