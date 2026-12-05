@@ -4,7 +4,7 @@
 # Run: jimos test. Goldens: golden/sampler-*.png, looked at before committing.
 
 store put two_hits.wav samples/two hits.wav      # 0.6 s: two decaying tones, 220 and 330 Hz
-instrument synth sampler two hits
+instrument synth sampler samples/two hits.wav
 expect ui bar.crumbs == synth / sampler
 wait 300ms                                       # idle() works out the recording's peaks, a stretch a frame
 expect ui sampler.page == sound

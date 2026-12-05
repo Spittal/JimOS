@@ -5,7 +5,7 @@
 
 store put two_hits.wav samples/two hits.wav      # 0.6 s: two hits, at 0 and 0.3 s
 press drum
-instrument drum drumsampler two hits
+instrument drum drumsampler samples/two hits.wav
 expect ui bar.crumbs == drum / drumsampler
 wait 300ms
 expect ui drumsampler.length == 0.60 s

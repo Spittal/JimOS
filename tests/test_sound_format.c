@@ -174,7 +174,7 @@ static void put_id(char *out, const char *s)
     jim_str_copy(out, (int)JIM_SOUND_ID_MAX, s);
 }
 
-/* A sound with a source and an effect, a state blob and a sample name: every field used. */
+/* A sound with a source and an effect, a state blob and a sample's path: every field used. */
 static void example(jim_sound *s)
 {
     jim_str_copy(s->name, (int)sizeof s->name, "bass 2");
@@ -187,7 +187,7 @@ static void example(jim_sound *s)
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         m->values[p] = p < 4 ? (int16_t)(1000 * (p + 1)) : (int16_t)JIM_SOUND_NO_VALUE;
     }
-    jim_str_copy(m->sample, (int)JIM_SAMPLE_NAME_MAX, "sample 01");
+    jim_str_copy(m->sample, (int)JIM_SAMPLE_NAME_MAX, "content/audio/drum/kick.raw"); /* E139: where it is */
     m->state_bytes = 5;
     for (unsigned i = 0; i < 5; i++) {
         m->state[i] = (uint8_t)(0xA0 + i);
@@ -223,9 +223,9 @@ static void test_crc32(void)
 static void test_exact_bytes(void)
 {
     const int32_t n = encoded();
-    /* header 16; NAME 8 + 8; CHAN 8 + 4; MODL 8 + 56 (1+1+13+2+1+16+1+9+4+5+1 = 54, padded); MODL 8 + 44
+    /* header 16; NAME 8 + 8; CHAN 8 + 4; MODL 8 + 72 (1+1+13+2+1+16+1+27+4+5+1 = 72); MODL 8 + 44
      * (1+1+15+2+1+16+1+4+1 = 42); the last byte of each: off */
-    CHECK_EQ_I(n, 16 + 16 + 12 + 64 + 52);
+    CHECK_EQ_I(n, 16 + 16 + 12 + 80 + 52);
     CHECK(file[0] == 'J' && file[1] == 'S' && file[2] == 'N' && file[3] == 'D');
     CHECK_EQ_I(file[4] | file[5] << 8, JIM_SOUND_FORMAT);
     CHECK_EQ_I(file[8] | file[9] << 8 | file[10] << 16 | (uint32_t)file[11] << 24, n - 16);
@@ -234,15 +234,17 @@ static void test_exact_bytes(void)
     CHECK(file[24] == 'b' && file[29] == '2' && file[30] == 0 && file[31] == 0); /* padded with zeros */
     CHECK(file[32] == 'C' && file[40] == JIM_SOUND_SYNTH);
     CHECK(file[44] == 'M' && file[45] == 'O' && file[46] == 'D' && file[47] == 'L');
-    CHECK_EQ_I(file[48], 54);
+    CHECK_EQ_I(file[48], 72);
     CHECK_EQ_I(file[52], 0);  /* place */
     CHECK_EQ_I(file[53], 13); /* id length */
     CHECK_EQ_I(file[67] | file[68] << 8, 3); /* state version */
     CHECK_EQ_I(file[69], 8);                 /* values */
     CHECK_EQ_I(file[70] | file[71] << 8, 1000);
     CHECK_EQ_I(file[78] | file[79] << 8, 0xFFFF); /* no value */
-    CHECK_EQ_I(file[52 + 53], 0);            /* on */
-    CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0x5A139E39u); /* the whole file: changes only with the format */
+    CHECK_EQ_I(file[86], 27);                /* the sample's path: its length, then it */
+    CHECK(file[87] == 'c' && file[113] == 'w');
+    CHECK_EQ_I(file[52 + 71], 0);            /* on */
+    CHECK_EQ_I(jim_sound_crc32(file, (uint32_t)n), 0xF1145581u); /* the whole file: changes only with the format */
 }
 
 /* Modulators (2026-12-04): MODU chunks in the list's order, each with its off and its target in the sound; an effect
@@ -285,6 +287,31 @@ static void test_modulators(void)
     a.mods[0].place = JIM_MODS_MAX; /* out of range: refused */
     CHECK_EQ_I(jim_sound_encode(&a, file, sizeof file), -1);
     a.mod_count = 0;
+}
+
+/* E139: a sample's path up to 96 characters (jim/module.h's JIM_SAMPLE_PATH_MAX) round-trips; a longer one can't be
+ * written. */
+static void test_long_path(void)
+{
+    example(&a);
+    char *path = a.modules[0].sample;
+    jim_str_copy(path, (int)JIM_SAMPLE_NAME_MAX, "user/audio/synth/");
+    for (unsigned i = 17; i < JIM_SAMPLE_PATH_MAX - 4u; i++) {
+        path[i] = 'x';
+    }
+    path[JIM_SAMPLE_PATH_MAX - 4u] = 0;
+    jim_str_append(path, (int)JIM_SAMPLE_NAME_MAX, ".raw");
+    int len = 0;
+    while (path[len]) {
+        len++;
+    }
+    CHECK_EQ_I(len, (int)JIM_SAMPLE_PATH_MAX);
+    const int32_t n = jim_sound_encode(&a, file, sizeof file);
+    CHECK(n > 0);
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
+    CHECK(same_sound(&a, &b));
+    path[JIM_SAMPLE_PATH_MAX] = 'x'; /* no terminator in the field: too long */
+    CHECK_EQ_I(jim_sound_encode(&a, file, sizeof file), -1);
 }
 
 static void test_round_trip(void)
@@ -413,6 +440,7 @@ int main(void)
     RUN(test_exact_bytes);
     RUN(test_modulators);
     RUN(test_round_trip);
+    RUN(test_long_path);
     RUN(test_voice_bank);
     RUN(test_factory_presets);
     RUN(test_refusals);

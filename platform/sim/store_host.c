@@ -16,6 +16,7 @@
 
 static char root[512];
 static int temporary;
+static uint32_t changes; /* jim_storage_info's: a file written or removed */
 
 static void remove_tree(const char *path)
 {
@@ -164,6 +165,7 @@ int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes,
         unlink(temp);
         return -1;
     }
+    changes++;
     return 0;
 }
 
@@ -174,7 +176,11 @@ int jim_hal_store_remove(const char *path)
         return -1;
     }
     struct stat st;
-    return stat(file, &st) || (S_ISDIR(st.st_mode) ? rmdir(file) : unlink(file)) ? -1 : 0; /* a directory: if empty */
+    if (stat(file, &st) || (S_ISDIR(st.st_mode) ? rmdir(file) : unlink(file))) {
+        return -1;
+    }
+    changes++;
+    return 0; /* a directory: if empty */
 }
 
 /* TE-BOOT's files, as on the unit (ADR 0011): never written or removed. */
@@ -238,6 +244,7 @@ int jim_hal_store_stream_end(int handle, const void *head)
         unlink(temp);
         return -1;
     }
+    changes++;
     return 0;
 }
 
@@ -282,5 +289,6 @@ int jim_hal_storage_info(jim_storage_info *out)
     out->reserve_bytes = 32u * block;
     out->ready = jim_sim_now_ms() >= 600u;
     out->simulated = 1;
+    out->changes = changes;
     return 0;
 }

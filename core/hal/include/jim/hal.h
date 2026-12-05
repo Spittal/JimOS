@@ -106,6 +106,8 @@ typedef struct jim_storage_info {
     uint32_t total_bytes, free_bytes, bad_bytes, reserve_bytes; /* reserve: kept free, part of free */
     int ready;     /* the drive is mounted */
     int simulated; /* the simulator's directory */
+    uint32_t changes; /* E139: counts changes to the files' names (made, removed, replaced): a listing kept by the core
+                       * (the sample library's) stays good while it stays the same */
 } jim_storage_info;
 int jim_hal_storage_info(jim_storage_info *out); /* 0, or -1: no storage */
 

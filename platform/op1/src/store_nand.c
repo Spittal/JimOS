@@ -87,6 +87,7 @@ JIM_COLD int jim_hal_storage_info(jim_storage_info *out)
     }
     out->ready = fs.state == JIM_FS_READY;
     out->simulated = 0;
+    out->changes = fs.gen;
     if (!out->ready) {
         out->total_bytes = out->free_bytes = out->bad_bytes = out->reserve_bytes = 0;
         return 0;
