@@ -1,6 +1,11 @@
 # Core state: one read-only state, changed only by requests (ABI 7)
 
-**Status:** planned (the owner, 2026-12-04). Nothing built yet.
+**Status:** started 2026-12-04 on `lane/core-state` (merged to `main` after the SOUND21 release). The decision:
+[ADR 0012](../adr/0012-core-state-and-actions.md), proposed, for the owner's review.
+
+**The owner's answers (2026-12-04):** `running` is the one truth for "playing" (the tape follows it); the last
+request in a chunk wins; modules post from the audio path and the main loop. Open: how a module hears a request that
+changes nothing (proposed: the state counts requests, props down only; ADR 0012).
 
 ## Why
 
@@ -57,9 +62,9 @@ keys:
 3. **The metronome posts** `SET_TEMPO`, `SET_METER`, `START`, `STOP`; reads `bpm`, `tempo` and `rate` to draw.
    `clock_out` removed.
 4. **The tape posts** `SET_RATE` (its speed), `LOCATE` (play, a loop going round, jumps, the count-in's end),
-   `RECORD`; reads `rate` as its speed and `running` and `recording`. `cue` removed.
-5. **The shell's transport keys post actions** (`START`, `STOP`, `RECORD`) instead of sending keys to the tape and
-   the clock by unit; "rec held + a key" becomes `RECORD` posted with the note. The velocity-2 rec event leaves the
+   `RECORD`; reads `rate` as its speed and `running`, `armed` and `recording`. `cue` removed.
+5. **The shell's transport keys post actions** (`START`, `STOP`, `ARM`, `RECORD`) instead of sending keys to the tape
+   and the clock by unit; "rec held + a key" becomes `RECORD` posted before the note. The velocity-2 rec event leaves the
    ABI.
 6. **The input slice:** source, monitoring and gain move out of `os.c` and the `input_gain` mailbox into the state;
    the inputs list posts `SET_INPUT`, the mic key `SET_MONITOR`, the samplers `SET_INPUT_GAIN`.
@@ -69,3 +74,33 @@ keys:
    folded into ABI 7 as they are.
 10. **ABI 7:** `JIM_MODULE_ABI_VERSION` 7, every in-tree module rebuilt; `docs/plans/m4-modules.md` and the module
     template updated; the Blackfin tests and benchmarks run (`scripts/check.sh --device --full`).
+11. **Documentation for module developers** (the owner, 2026-12-04: the full docs come later; this must not be missed
+    there). Written with ABI 7, in `docs/plans/m4-modules.md` now and carried into the module developers' guide (M8):
+    - **The flow:** state down, actions up (props in, events out); a module never writes shared state and never asks
+      for a pointer into the core. Why: the platform stays stable when no module can corrupt what another reads.
+    - **Reading the state:** what each slice holds and its units; stable inside `process` and `handle_event`;
+      `jim_state_read` (the `serial` check) in the main loop; compare with a last copy to see what changed.
+    - **Posting:** each action, its `value`, what the reducer does with it; from either context; -1 when the chunk's
+      queue is full; it lands before the next chunk, the last request winning; `changed_by` names the sender.
+    - **Requests that change nothing:** the `starts`, `stops` and `records` counts, with the tape's stop twice as the
+      worked example.
+    - **Rate and tempo:** the OP-1 rule, `bpm` = tempo x rate, `LOCATE` in frames at rate 1, a worked example of a
+      multitrack and a sequencer keeping to one grid.
+    - **State or capability:** shared state is read and asked for; a capability (`tracks`, `album`, `samples`,
+      `motion`) is given by flag and owned by the module; module settings are the module's own state.
+    - **Policy stays in the module:** the tape decides when it records from `armed` and its settings; the reducer keeps
+      requests, not tape rules.
+    - The template `jimos new` makes (m4-modules.md, the developer kit) reads the state and posts, so a new module
+      starts right.
+    - A session in `tests/ui/` and a host test that show a module following the state, to point the guide at.
+
+## Order of the work
+
+Each step a commit on `lane/core-state`, the tests and goldens passing at every one:
+
+1. ADR 0012 (this plan's task 1), the owner's review.
+2. The reducer alone, with its tables (task 2).
+3. The state published and `post` in every config; the old doors (`clock_out`, `cue`, `input_gain`) turned into actions
+   inside the core, so nothing moves on screen or in sound. Benchmarks unchanged.
+4. The modules one at a time (tasks 3-6), each removing its door's adapter.
+5. Tasks 7-8, then ABI 7 (tasks 9-10), the developer documentation (task 11), a RAM run on the unit.

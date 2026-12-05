@@ -155,6 +155,10 @@ memory. Whether that's worth its cost is to be measured.
   the import list).
 - **A getting-started guide** that goes from nothing to a module making sound
   on the unit, in under fifteen minutes.
+- **A chapter on the core state** (the owner, 2026-12-04: not to be missed when
+  the full docs are written): state down, actions up; reading it, posting,
+  requests that change nothing, rate and tempo, state against capabilities.
+  What it must cover is listed in [core-state.md](core-state.md), task 11.
 
 ## Settings pages
 
