@@ -43,7 +43,26 @@ keys:
   is recorded by the reducer and finished by the main loop, as tempo changes are today.
 - **Conflicts:** the last action in a chunk wins; the state records who sent it.
 
-## The owner's rule for speed and tempo (2026-12-04, the OP-1's)
+## The words, mapped (Flux, Pinia, Redux)
+
+So the design is read the way the owner means it (2026-12-04, after an agent proposed a counter in the state for "stop
+pressed again": events encoded as state, which none of these do):
+
+| JimOS | Flux / Pinia / Redux | What it means here |
+|---|---|---|
+| the core's state | the one store (Pinia store, Redux store) | read-only to modules; one store, so no Flux-style "every store gets every action" |
+| `jim_state_reduce` | Redux reducer, Flux store callback | a pure function, a state machine's step; no side effects: a division or the hardware's gain is finished by the main loop, as middleware would |
+| an action (`STOP`, `LOCATE`) | an action, "an event, not a setter" (Redux style guide) | what was asked for; the reducer decides. Logic about the core's own state goes in the reducer (`SET_TEMPO` resets `rate`) |
+| a module | a component (Flux view) | reads the state, handles its own input (keys, encoders), posts actions |
+| a module reading the state, then posting | a thunk with `getState`, a Pinia action | the module's own policy: stop with the transport already stopped posts `LOCATE` to the loop's start |
+| a module's state (the tape's loop, its takes) | a component's local state | not in the core: only what others read is shared |
+| `config->state` changing | a store's change event, `$subscribe` | modules compare with their last copy; nothing is pushed down to them but state |
+
+The rule of thumb: **if a decision needs only the core's state, it is the reducer's; if it needs a module's own state,
+the module reads the core's state and posts.** Never encode an event in the state (a counter of presses) to reach a
+module: the module hears its input itself.
+
+ (2026-12-04, the OP-1's)
 
 - Turning the tape's speed is a **rate**: the tempo page shows it (everything reacts at that speed).
 - Setting the **tempo** afterwards resets the rate to 1 (the tape's speed slider snaps back to 0) and gives a new
