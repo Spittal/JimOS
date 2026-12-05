@@ -216,6 +216,9 @@ JIM_COLD int jim_storage_page_hints(const jim_storage_view *view, jim_ui_hint *h
     if (n < max) {
         hints[n++] = jim_ui_note_hint("a mode key leaves settings");
     }
+    if (n < max) {
+        hints[n++] = jim_ui_note_hint("manage files in disk mode (coming)");
+    }
     if (view->state != JIM_STORAGE_READY) {
         return n;
     }

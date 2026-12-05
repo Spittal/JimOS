@@ -57,7 +57,8 @@ expect ui help == settings / storage
 expect ui hint.0 == orange turn: scroll list
 expect ui hint.1 == blue click: back to settings
 expect ui hint.2 == a mode key leaves settings
-expect ui hint.3 == 4.0 MB of free is kept for te-boot
+expect ui hint.3 == manage files in disk mode (coming)
+expect ui hint.4 == 4.0 MB of free is kept for te-boot
 expect screen golden/storage-help.png
 up help
 
