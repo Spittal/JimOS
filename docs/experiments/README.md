@@ -6895,3 +6895,17 @@ M, steps S` within a few seconds of the mount (content/audio/* and user/audio/* 
 `longest: ... tick` staying under ~20 ms while it walks (a directory's first listing is the driver's scan: if a step
 runs long, that is where). Enter content/audio/factory_synth: acidrone at its pitch (C2), "42 kB 0.5 s"; take a long
 drum kit into the drum sampler (orange click): `its sample read: bytes ... in pieces N` and no pass over ~20 ms.
+
+## E140: A swapped module's state lands in slow memory (2026-12-04, platform lane; observed, not fixed)
+
+**Seen on the unit** (main a8b213b and the library merge, RAM runs): at boot `module: source: sub (state fast)` and
+`drumsynth (state fast)`; when the setup is restored 2 s later, `sub (state slow)` and `drumsynth (state slow)`. The
+cpu line goes from synth/sub 1 to 4 per mille idle.
+
+**Why** (core/os/src/audio.c, `put`): the new module's state is allocated before the old one is freed (the swap
+never glitches: the old one is freed once the audio path has let go). The fast arena can't hold two copies of a
+source's state, so the new one falls back to slow memory. The same holds for every sound load at a place whose state
+is fast: every other load runs from SDRAM.
+
+**Next:** a fix in `put` (or a second placement once the old state is freed), with the core-state work (ADR 0012),
+which rewrites the same code. Measure a heavy patch's cost both ways on the unit first.
