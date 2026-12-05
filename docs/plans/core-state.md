@@ -24,6 +24,7 @@ keys:
 | `os.c`, rec held + a key | the shell sends the tape a made-up rec event (`velocity` 2) | a private protocol between the shell and one module |
 | `jim_module_config.input_gain` | a sampler writes the input's gain, the core applies it | a mailbox per capability; the input's other state (source, monitoring) lives in `os.c` (`os.source`, `os.line_in`, `os.monitor`) and the HAL |
 | `os.c`, T2 on the mixer key | finds the master's EQ by its id, `org.jimos.eq` | the core names a module |
+| `platform/op1/src/os_main.c`, `platform/sim/main.c` | each main loop checks whether the input slot holds `jim_engine_library` and calls `jim_library_take_request` on its state, then `jim_os_take_sample` | the platform names a module and reaches into its private state; the library's orange click ("into the sampler on screen") is a request with no action |
 | `jim_module_config.tracks`, `.album` | the mixer's track count, the recorder's ring | services rather than state: fine as capabilities, but given by kind; better by flag, as `motion` is |
 
 ## The shape
@@ -59,6 +60,17 @@ module: the module hears its input itself.
 - In the reducer: `SET_RATE` sets `rate`; `SET_TEMPO` sets `tempo` and `rate = 1`. The tape reads `rate` back as its
   speed rather than keeping its own, so the snap back needs no message to it.
 
+## Looked at and left alone (2026-12-04)
+
+- **The slot graph by unit** (`audio.c`: tape before mixer, the input, the click, the recorder last): the signal's
+  topology, as a DAW's buses are, not shared state.
+- **The shell's keys to slots** (mode → unit, the over pages, the slot lists): navigation, the shell's own job.
+- **Kind checks when a module is put in** (a modulator's parameters, a synth's keys): validation.
+- **The voice bank** (`JIM_FLAG_VOICE`, `JIM_EVENT_VOICE`): a capability by flag, the host keeping it.
+- **Engines' getters** (`jim_sampler_page`, `jim_eq_spectrum`, ...): read only by tests.
+- **Which instrument the keyboard plays** (`keyboard_channel()`, the octave): the shell's for now; a slice if a module
+  ever needs it (a sequencer following the keyboard).
+
 ## Tasks
 
 1. **ADR 0012: core state and actions (ABI 7).** The slices, the actions, the reducer, the conflict rule, what
@@ -76,6 +88,9 @@ module: the module hears its input itself.
 6. **The input slice:** source, monitoring and gain move out of `os.c` and the `input_gain` mailbox into the state;
    the inputs list posts `SET_INPUT`, the mic key `SET_MONITOR`, the samplers `SET_INPUT_GAIN`.
 7. **No module ids in the core:** T2's "the master's first EQ" by a flag or a declared role, not `org.jimos.eq`.
+7b. **The library's "take this sample" as an action:** `TAKE_SAMPLE` (the library's index), posted by the library;
+   the core loads it into the keyboard's sampler as `jim_os_take_sample` does now. The platform loops' check for
+   `jim_engine_library` and `jim_library_take_request` go (found in the owner's sanity check, 2026-12-04).
 8. **Capabilities by flag, not kind:** `tracks` and `album` given by `JIM_FLAG_*`, as `motion` and `input_gain` are.
 9. **Module settings** (built as an ABI 6 amendment, 2026-12-04: `settings`, `setting()`, `JIM_EVENT_SETTING`)
    folded into ABI 7 as they are.
