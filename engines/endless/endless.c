@@ -176,7 +176,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     }
     s->root = JIM_ENDLESS_ROOT;
     s->rng = 0x2545F491u;
-    s->clock = config ? config->clock : NULL;
+    s->clock = config && config->state ? &config->state->transport.clock : NULL;
     timing(s);
 }
 

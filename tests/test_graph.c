@@ -4,6 +4,7 @@
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "../core/os/src/audio.h" /* jim_audio_guard: the core's own, tested here */
+#include "../core/os/src/state.h"
 #include "support/test.h"
 
 /* ---- the HAL, as little as the core needs ---- */
@@ -503,15 +504,13 @@ static void mix_tracks(void *state, const q31 *il, const q31 *ir, q31 *const *t,
     }
 }
 static const jim_clock *seen_clock;
-static jim_clock *seen_clock_out;
 static void clock_init(void *state, const jim_module_config *config)
 {
     one_init(state, config);
-    seen_clock = config->clock;
-    seen_clock_out = config->clock_out;
-    if (config->clock_out) {
-        config->clock_out->bpm_x100 = 6000;
-        config->clock_out->beats_per_bar = 4;
+    seen_clock = config->state ? &config->state->transport.clock : 0;
+    if (config->post) { /* ABI 7: the tempo asked for, from the main loop */
+        const jim_action tempo = { JIM_ACTION_SET_TEMPO, 0, 0, 6000 };
+        config->post(state, &tempo);
     }
 }
 static void click(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
@@ -527,7 +526,7 @@ static void click(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, 
                                     .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },                    \
                                     .init = one_init, .handle_event = one_event, .process = fn, __VA_ARGS__ }
 M5(tape2, JIM_MODULE_TAPE, tape_process, .tracks = 2, .process_tracks = tape_tracks);
-M5(mixer, JIM_MODULE_MIXER, dc, .process_tracks = mix_tracks);
+M5(mixer, JIM_MODULE_MIXER, dc, .process_tracks = mix_tracks, .flags = JIM_FLAG_TRACKS);
 M5(recorder, JIM_MODULE_RECORDER, plus);
 static const jim_module metronome = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_CLOCK,
                                       .id = "test.metronome", .name = "metronome", .state_size = sizeof(one_state),
@@ -550,10 +549,12 @@ static void test_mixer_recorder_clock(void)
     jim_os_set_values(JIM_UNIT_RECORDER, 0, v);
     CHECK_EQ_I(block(), 500 + 50); /* after the master: its playback added */
     CHECK_EQ_I(jim_os_put(JIM_UNIT_CLOCK, 0, &metronome), 0);
-    CHECK(seen_clock != 0 && seen_clock_out != 0);
+    CHECK(seen_clock != 0);
     CHECK_EQ_I(block(), 500 + 3 + 50); /* the click before the recorder: every output */
+    jim_audio_collect(); /* the main loop: the tempo the state was asked for, followed */
+    block();
     const uint32_t fpt = seen_clock->frames_per_tick_q16;
-    CHECK_EQ_I(seen_clock->bpm_x100, 6000); /* the module's tempo, followed */
+    CHECK_EQ_I(seen_clock->bpm_x100, 6000); /* the tempo it asked for, followed */
     CHECK_EQ_I(fpt, (uint32_t)((44100ull * 60u << 16) / (60u * 96u)));
     const uint32_t tick = seen_clock->tick;
     block();
@@ -562,6 +563,9 @@ static void test_mixer_recorder_clock(void)
         block(); /* a second more: one beat */
     }
     CHECK(seen_clock->tick - tick >= 96u && seen_clock->tick - tick <= 97u);
+    jim_audio_post(JIM_ACTION_SET_TEMPO, 12000); /* back, for the tests after */
+    block();
+    jim_audio_collect();
     CHECK_EQ_I(jim_os_put(JIM_UNIT_CLOCK, 0, 0), 0); /* emptied: no click */
     CHECK_EQ_I(jim_os_put(JIM_UNIT_RECORDER, 0, 0), 0);
     CHECK_EQ_I(jim_os_put(JIM_UNIT_MIXER, 0, 0), 0);
@@ -691,13 +695,13 @@ static void test_motion(void)
     fake_motion_on = 0;
 }
 
-/* M7: an input module sets the input's gain through config.input_gain; the host applies it once a change, and the
- * gain applied comes back. A module that doesn't hear the input gets none. */
-static jim_input_gain *seen_gain;
+/* M7, ABI 7: a module asks for the input's gain (SET_INPUT_GAIN); the host applies it once a change, and the gain
+ * applied comes back in the state. */
+static int (*seen_post)(const void *self, const jim_action *action);
 static void gain_init(void *state, const jim_module_config *config)
 {
     one_init(state, config);
-    seen_gain = config->input_gain;
+    seen_post = config->post;
 }
 static const jim_module hearing_gain = {
     .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.hears", .name = "hears",
@@ -709,22 +713,30 @@ static const jim_module hearing_gain = {
 static void test_input_gain(void)
 {
     fresh();
-    seen_gain = 0;
+    seen_post = 0;
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &hearing_gain, 0, 0, 0, 0, 0), 0);
     block();
-    CHECK(seen_gain != 0);
-    if (!seen_gain) {
+    CHECK(seen_post != 0);
+    if (!seen_post) {
         return;
     }
     jim_audio_collect();
     const int32_t calls = hal_gain_calls;
-    seen_gain->half_db = 30; /* +15 dB asked */
+    const jim_action gain = { JIM_ACTION_SET_INPUT_GAIN, 0, 0, 30 }; /* +15 dB asked */
+    CHECK_EQ_I(seen_post(0, &gain), 0);
+    block();
     jim_audio_collect();
     CHECK_EQ_I(hal_gain, 30);
-    CHECK_EQ_I(seen_gain->applied, 20); /* the platform's +10 dB */
+    block();
+    jim_state st;
+    jim_audio_state(&st);
+    CHECK_EQ_I(st.input.gain_half_db, 30);
+    CHECK_EQ_I(st.input.gain_applied, 20); /* the platform's +10 dB */
     jim_audio_collect();
     CHECK_EQ_I(hal_gain_calls, calls + 1); /* once a change */
-    seen_gain = 0;
+    const jim_action refused = { JIM_ACTION_HOST_GAIN_APPLIED, 0, 0, 5 }; /* the host's own: not a module's */
+    CHECK_EQ_I(seen_post(0, &refused), -1);
+    seen_post = 0;
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
     block();
 }

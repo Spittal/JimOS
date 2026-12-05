@@ -18,6 +18,11 @@
  * keeps the tempo (ABI 6, ADR 0009).
  *
  * Versioning: a module built for a different JIM_MODULE_ABI_VERSION is refused at load time, never guessed at.
+ *
+ * Shared state (ABI 7, ADR 0012; docs/architecture.md, principle 6): the core keeps one state every module reads
+ * (config.state: the transport, the input) and nobody writes but the core. A module that wants it changed posts an
+ * action (config.post); the core's reducer applies the actions before each chunk, the last one winning. Props down,
+ * events up: a module decides from the state and its own input (its keys), then asks.
  */
 #ifndef JIM_MODULE_H
 #define JIM_MODULE_H
@@ -36,8 +41,9 @@
 #define JIM_COLD
 #endif
 
-#define JIM_MODULE_ABI_VERSION 6u /* 1 was the engine ABI (jim/engine.h): render(), synths only; 2 had no idle(); 3 no
-                                  * listed[]; 4 no key_help; 5 none of ADR 0009 (M5) */
+#define JIM_MODULE_ABI_VERSION 7u /* 1 was the engine ABI (jim/engine.h): render(), synths only; 2 had no idle(); 3 no
+                                  * listed[]; 4 no key_help; 5 none of ADR 0009 (M5); 6 doors into the core by kind
+                                  * (clock_out, cue, input_gain) where 7 has one state and actions (ADR 0012) */
 #define JIM_SAMPLE_RATE 44100u
 /* The controls (the owner, 2026-12-01: shift layers and taps are part of the contract). Parameters 0-3 are the
  * encoders turned (blue, green, white, orange), 4-7 the same with shift held. Taps 0-3 are the encoders pressed,
@@ -58,7 +64,7 @@ typedef enum jim_module_kind {
     JIM_MODULE_MODULATOR = 6, /* ABI 6: gives an offset the host routes to a parameter (`modulate`; an LFO) */
     JIM_MODULE_MIXER = 7,     /* ABI 6: mixes the multitrack's tracks and the live sound (`process_tracks`) */
     JIM_MODULE_RECORDER = 8,  /* ABI 6: records the master after its effects (one recording) */
-    JIM_MODULE_CLOCK = 9,     /* ABI 6: keeps the tempo (`clock_out`) and makes the click */
+    JIM_MODULE_CLOCK = 9,     /* ABI 6: the tempo page and the click (it posts the tempo: ABI 7) */
 } jim_module_kind;
 
 /* ABI 6 (ADR 0009): what a module can do beyond its kind (`flags`). */
@@ -69,9 +75,16 @@ typedef enum jim_module_kind {
 #define JIM_FLAG_LIVE_LOAD 0x10u /* ABI 6 amendment (2026-12-04): its load() may be given its live state, by the host
                                   * from the audio path between process() calls (the setup kept across restarts, for a
                                   * module too big to put again: the tape): load must then be short, no allocation */
+/* ABI 7 (ADR 0012): capabilities by flag, not by kind */
+#define JIM_FLAG_TRACKS 0x20u /* reads the multitrack's tracks (config.tracks; process_tracks): a mixer */
+#define JIM_FLAG_ALBUM 0x40u  /* records long, over a ring the host streams (config.album): a recorder */
+#define JIM_FLAG_EQ 0x80u     /* an EQ: on the master, the mixer key's T2 shows the first with it (its page) */
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
- * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest. */
+ * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest.
+ * ABI 7: rec, play and stop reach every loaded module that asks for them, on any page; the host also posts the
+ * transport's actions for them (ARM, START, STOP), after the key, so a module hearing the key reads the state as it
+ * was before (stop with the transport stopped: a second stop). */
 typedef enum jim_module_key {
     JIM_MKEY_REC, JIM_MKEY_PLAY, JIM_MKEY_STOP, JIM_MKEY_LEFT, JIM_MKEY_RIGHT,
     JIM_MKEY_T1, JIM_MKEY_T2, JIM_MKEY_T3, JIM_MKEY_T4,
@@ -101,8 +114,7 @@ typedef enum jim_event_type {
     JIM_EVENT_TURN = 6, /* an endless parameter turned (the module's `endless` mask): `param` which, `value` the detents
                          * (signed); the host keeps no value for it (a scrub: tape.md) */
     JIM_EVENT_KEY = 5, /* a key the module asked for: `param` the jim_module_key, `velocity` 1 down 0 up, `note` 1 if
-                        * shift was held. ABI 6 amendment (2026-12-04): JIM_MKEY_REC with `velocity` 2: rec is held
-                        * and a keyboard key went down (the tape starts recording); a module may ignore it */
+                        * shift was held */
     JIM_EVENT_VOICE = 7, /* ABI 6: the voice bank's setting `param` (0-7), `value` Q15 (JIM_FLAG_VOICE): all 8 after
                           * init, each again when turned */
     JIM_EVENT_BEND = 8,  /* ABI 6: pitch bend, `value` signed Q15: -1..+1 of the bend range */
@@ -130,17 +142,84 @@ typedef struct jim_param_info {
     q15 initial;
 } jim_param_info;
 
-/* ABI 6 (ADR 0009): the host's clock, read-only, updated between blocks (config.clock). 96 ticks a beat. A tick
- * boundary inside a block is (1 - tick_fraction) x frames_per_tick away: multiplies only, no division. */
+/* The tick counting, inside the transport (ABI 6's config.clock; ABI 7: state.transport.clock). 96 ticks a beat. A
+ * tick boundary inside a block is (1 - tick_fraction) x frames_per_tick away: multiplies only, no division. */
 #define JIM_PPQN 96u
 typedef struct jim_clock {
     uint32_t tick;                /* ticks since the start, at the block's first frame */
     uint32_t tick_fraction;       /* how far into that tick, 0..2^32-1 */
-    uint32_t frames_per_tick_q16; /* frames a tick, Q16.16 */
-    uint16_t bpm_x100;
+    uint32_t frames_per_tick_q16; /* frames a tick as heard (the tempo times the rate), Q16.16 */
+    uint16_t bpm_x100;            /* heard: the tempo times the rate */
     uint8_t beats_per_bar;
     uint8_t running;              /* the transport plays */
 } jim_clock;
+
+/* ---- ABI 7: the core's state (ADR 0012) ---- */
+
+/* The transport: the tick counting as heard, and what was asked for. The OP-1's rule (the owner, 2026-12-04): a rate
+ * (the tape's speed) moves what is heard, the tempo page shows it; setting the tempo resets the rate to 1, a new grid.
+ * The tape is the song's timeline: LOCATE puts the tick where its head is. */
+typedef struct jim_transport {
+    jim_clock clock;     /* heard: ticks, their length, bpm_x100 = tempo x rate; beats_per_bar, running */
+    uint32_t rate_q16;   /* the playback rate asked for (65536: as recorded; 32768-131072) */
+    uint32_t grid_q16;   /* a tick at the tempo, rate 1: frames as recorded, where the tape's bars are (Q16) */
+    uint16_t tempo_x100; /* the tempo asked for (40-300 BPM, x100) */
+    uint8_t armed;       /* rec is held */
+    uint8_t recording;   /* something records (the tape says so: RECORD) */
+} jim_transport;
+
+/* The input channel's: where it comes from, whether it is heard, its gain. */
+#define JIM_INPUT_MIC 0u
+#define JIM_INPUT_LINE 1u /* 2 and up: the inputs list's modules (the sample library) */
+typedef struct jim_input_state {
+    uint8_t source;       /* JIM_INPUT_* */
+    uint8_t monitor;      /* the mic key: heard (and so recorded) */
+    int16_t gain_half_db; /* asked for: -48 to +80 (-24 to +40 dB) */
+    int16_t gain_applied; /* what the hardware gave, half dB (the main loop fills it in) */
+} jim_input_state;
+
+typedef struct jim_state {
+    volatile uint32_t serial; /* odd while the core writes it (main-loop readers: jim_state_read) */
+    jim_transport transport;
+    jim_input_state input;
+    uint8_t changed_by;       /* who sent the last action: 0 the host, else jim_module_config's `self` (its slot) + 1 */
+} jim_state;
+
+/* What a module may ask (config.post). `value` per type, the reducer's answer in ADR 0012. */
+typedef enum jim_action_type {
+    JIM_ACTION_SET_TEMPO = 1,  /* BPM x100: the tempo; the rate back to 1 */
+    JIM_ACTION_SET_METER = 2,  /* beats a bar, 1-16 */
+    JIM_ACTION_SET_RATE = 3,   /* Q16, 32768-131072: the playback rate */
+    JIM_ACTION_START = 4,      /* running */
+    JIM_ACTION_STOP = 5,       /* not running, not recording */
+    JIM_ACTION_ARM = 6,        /* 0 or 1: rec held */
+    JIM_ACTION_RECORD = 7,     /* 0 or 1: recording (the tape's say; the host's for rec held + a key: record now) */
+    JIM_ACTION_LOCATE = 8,     /* frames at rate 1 from the song's start: the tick there, on the next chunk */
+    JIM_ACTION_SET_INPUT = 9,  /* JIM_INPUT_*: the input's source */
+    JIM_ACTION_SET_MONITOR = 10, /* 0 or 1 */
+    JIM_ACTION_SET_INPUT_GAIN = 11, /* half dB, -48 to +80 */
+    JIM_ACTION_COUNT
+} jim_action_type;
+
+typedef struct jim_action {
+    uint8_t type; /* jim_action_type */
+    uint8_t from; /* the host's: who sent it (jim_state.changed_by) */
+    uint16_t pad;
+    int32_t value;
+} jim_action;
+
+/* The state read from the main loop (draw, idle, background), where the audio path may publish under the reader: a
+ * consistent copy. In process() and handle_event() read config.state directly: it holds still. */
+static inline void jim_state_read(const jim_state *state, jim_state *out)
+{
+    uint32_t before;
+    do {
+        before = state->serial;
+        __asm__ volatile("" ::: "memory");
+        *out = *state;
+        __asm__ volatile("" ::: "memory");
+    } while ((before & 1u) || before != state->serial);
+}
 
 #define JIM_NOTES_MAX 16u /* events a note effect may give a chunk */
 
@@ -178,15 +257,6 @@ typedef struct jim_motion {
     uint16_t readings;
 } jim_motion;
 
-/* ABI 6 amendment (M7; the owner: input gain on the sample page): the input's gain, for a JIM_FLAG_INPUT module. It
- * writes `half_db` (-48 to +80: -24 to +40 dB); the host applies it in the main loop (on the OP-1 the codec's analog
- * stage as near as it goes, the rest digitally, before the module hears it) and writes back what was applied. One for
- * every input module (there is one input). Main loop. */
-typedef struct jim_input_gain {
-    int16_t half_db;
-    int16_t applied;
-} jim_input_gain;
-
 /* ABI 6 amendment (M7; the owner: full-length album sides): a recorder's memory as a ring over a recording longer
  * than it, the host moving the audio between it and storage. Frame f lives at bulk frame f % (bulk_bytes / 4).
  *   saved        frames the host has taken to storage so far while recording: the recorder never records more than
@@ -197,20 +267,6 @@ typedef struct jim_input_gain {
 typedef struct jim_album_window {
     volatile uint32_t saved, first, end;
 } jim_album_window;
-
-/* ABI 6 amendment (2026-12-04; the owner: the click lines up with the tape): a multitrack's cue to the clock. The tape
- * is the song's timeline, beat 1 its start: when its head starts rolling or jumps while rolling (play, a loop going
- * round, a jump, the count-in's end) it writes where the head will be at the next block's first frame, in frames
- * from the tape's start, and sets `pending`. Before that block the host moves the clock there (its tempo kept), so
- * the metronome and the sequencers count the tape's bars. Audio path only: handle_event or process. */
-typedef struct jim_clock_cue {
-    uint32_t frames;
-    /* The tape's speed now (Q16; 0 or 65536: as recorded), written every block (the owner, 2026-12-04: "turn the tape
-     * speed and the clock's BPM should match"): the host's tempo is the clock module's times it, so the click and the
-     * sequencers keep to the tape's bars. `frames` is then where the head is in the clock's time at that tempo. */
-    uint32_t speed_q16;
-    uint8_t pending;
-} jim_clock_cue;
 
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
@@ -223,16 +279,17 @@ typedef struct jim_module_config {
     void *idle_scratch;
     uint32_t idle_scratch_bytes;
     /* ABI 6 (ADR 0009) */
-    const jim_clock *clock;      /* the tempo; null until there is a clock slot */
-    jim_clock *clock_out;        /* a JIM_MODULE_CLOCK's only: it sets bpm_x100, beats_per_bar, running */
     void *audio_scratch;         /* fast memory valid only inside process(): shared, not kept; null if none */
     uint32_t audio_scratch_bytes;
-    uint8_t tracks;              /* a JIM_MODULE_MIXER's: the multitrack's mono tracks */
+    uint8_t tracks;              /* JIM_FLAG_TRACKS: the multitrack's mono tracks */
     const jim_samples *samples;  /* the sample library; null until storage exists */
     const jim_motion *motion;    /* ABI 6 amendment (M7): the unit's motion, for a JIM_FLAG_MOTION module; else null */
-    jim_input_gain *input_gain;  /* ABI 6 amendment (M7): the input's gain, for a JIM_FLAG_INPUT module; else null */
-    jim_album_window *album;     /* ABI 6 amendment (M7): a JIM_MODULE_RECORDER's ring over a long recording, or null */
-    jim_clock_cue *cue;          /* ABI 6 amendment (2026-12-04): a JIM_MODULE_TAPE's cue to the clock, or null */
+    jim_album_window *album;     /* JIM_FLAG_ALBUM: its ring over a long recording, or null */
+    /* ABI 7 (ADR 0012): the core's state, read-only, and the one way to change it. post() from process(),
+     * handle_event() or the main loop: 0, or -1 when this chunk's queue is full (16 a context); the actions land
+     * before the next chunk, in the order posted. `self`: the module's state pointer, so the host knows who asked. */
+    const jim_state *state;
+    int (*post)(const void *self, const jim_action *action);
 } jim_module_config;
 
 /* ABI 6: a factory preset in a module's descriptor (the Presets lane's browser). */

@@ -38,9 +38,14 @@
 #define TAPE_LEN (6u * 60u * RATE) /* six minutes of tape, as the OP-1's; recording is limited by the pool */
 #define BAR (4u * 60u * RATE / JIM_TAPE_BPM) /* a 4/4 bar at JIM_TAPE_BPM: the grid without a clock */
 /* The grid follows the clock (the owner, 2026-12-04: "the clock doesn't line up with the tape"): its beats are the
- * master tempo's, counted from the tape's start, where the host puts the clock's beat 1 (the cue: jim_clock_cue). A
- * beat and a bar from the clock's tick length (beat_len, bar_len); a 16th, a quarter of a beat (step_len), is what
- * green moves a loop point a detent. Without a clock, JIM_TAPE_BPM in 4/4. */
+ * master tempo's, counted from the tape's start, where the tape puts the clock's beat 1 (ABI 7, ADR 0012: a LOCATE
+ * with its head). A beat and a bar from the grid's tick (the state's grid_q16: the tempo's tick at rate 1, in frames
+ * as recorded; beat_len, bar_len); a 16th, a quarter of a beat (step_len). Without a state, JIM_TAPE_BPM in 4/4.
+ *
+ * The core's state (ADR 0012): the tape's speed is the transport's rate (SET_RATE), so the click and the sequencers
+ * follow it; a tempo set elsewhere puts the rate back to 1 and the tape reads that back as its speed (the OP-1's
+ * rule). It posts START, STOP and RECORD as its transport changes, and follows them when others ask (rec held + a
+ * key: RECORD). Its keys still come to it: what a key means for the tape (a punch, stop twice) is its own. */
 #define PEAK_SHIFT 8          /* a peak a 256 pool samples: the lanes' waveforms (the owner, 2026-12-04) */
 /* Blue is a weighted flywheel (the owner, 2026-12-02: "more dramatic and weighted"). Each detent kicks it by
  * PUSH_PER_DETENT; it slows by drag (push / 2^DRAG_SHIFT a frame, a time constant of about 1.4 s) plus a constant
@@ -125,8 +130,12 @@ typedef struct tape_state {
      * shift + lift takes (`shift`); `zoom` indexes zoom_seconds */
     uint8_t punch, loop_dub, shift, zoom;
     uint8_t inertia;              /* a setting: indexes inertia_decel */
-    jim_clock_cue *cue;           /* where the host's clock should be (ABI 6 amendment); null: no host clock */
-    uint8_t cue_due;              /* the head jumped inside process(): cue it at the block's end */
+    const jim_state *shared;      /* the core's state (ADR 0012); null: none (a test, alone) */
+    int (*post)(const void *self, const jim_action *action);
+    uint32_t rate_posted;         /* the rate last asked for (0: none yet): another value in the state was set by others */
+    uint8_t posted_running, posted_recording; /* what was last said of the transport */
+    uint8_t seen_running, seen_recording;     /* the state's, at the last block: a change is someone else's ask */
+    uint8_t cue_due;              /* the head jumped inside process(): LOCATE at the block's end */
     uint8_t *peaks;               /* a byte a 256 pool samples: the loudest, >> 7 (after the pool in bulk) */
     uint32_t flash;               /* frames left of the zoom's pop-up */
     uint32_t level_shown;         /* frames left of the record level's number by the meter, after it was turned */
@@ -179,7 +188,6 @@ static const char *const semitone_names[2 * SEMIS + 2] = {
     "+1 st", "+2 st", "+3 st", "+4 st", "+5 st", "+6 st", "+7 st", "+8 st", "+9 st", "+10 st", "+11 st", "+12 st", 0,
 };
 static const int8_t steps[7] = { -12, -7, -5, 0, 5, 7, 12 };
-static const char *const step_names[8] = { "-12 st", "-7 st", "-5 st", "0 st", "+5 st", "+7 st", "+12 st", 0 };
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
@@ -194,11 +202,12 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->rec_level = Q15_MAX; /* what is heard is what is recorded */
     s->zoom = ZOOM_START;
     s->inertia = INERTIA_START;
-    s->cue = config->cue;
+    s->shared = config->state;
+    s->post = config->post;
     s->next_take = 1;
     s->loop_start = 0;
     s->loop_end = BAR;
-    s->clock = config->clock;
+    s->clock = s->shared ? &s->shared->transport.clock : 0;
     s->click_inc = jim_note_to_increment(84); /* C6 */
     s->click_accent_inc = jim_note_to_increment(96);
 }
@@ -214,24 +223,11 @@ static uint32_t tick_q8(uint32_t tick, uint32_t length)
 
 static void effective(const tape_state *s, int32_t *speed, q15 *rec, int *semis);
 
-/* The clock's tick in tape samples (Q16): its length times the tape's speed. The host runs the clock at its module's
- * tempo times the tape's speed (jim_clock_cue), so in tape samples a beat stays where it was: the bars stay on the
- * audio they were recorded against, whatever the speed. 0: no clock. */
+/* The grid's tick in tape samples (Q16): the tempo's at rate 1, so the bars stay on the audio they were recorded
+ * against whatever the speed (the clock runs at the tempo times the speed: the state's grid_q16). 0: no state. */
 static uint32_t tick_len(const tape_state *s)
 {
-    const jim_clock *c = s->clock;
-    if (!c || !c->frames_per_tick_q16) {
-        return 0;
-    }
-    int32_t speed;
-    q15 rec;
-    int semis;
-    effective(s, &speed, &rec, &semis);
-    if (speed == UNITY || speed <= 0) {
-        return c->frames_per_tick_q16;
-    }
-    /* length x speed / 2^16: length << 6 under 2^32 at 40 BPM, speed << 10 under 2^28 (4x at most) */
-    return jim_tick_mul_hi(c->frames_per_tick_q16 << 6, (uint32_t)speed << 10);
+    return s->shared ? s->shared->transport.grid_q16 : 0u;
 }
 
 /* A beat's length in tape samples (whole: for the loop's steps and the jumps; the lanes draw each beat where tick_q8
@@ -258,24 +254,19 @@ static uint32_t step_len(const tape_state *s)
     return beat_len(s) / 4u;
 }
 
-/* The head is where it will be at the next block's first frame: the host's clock goes there (beat 1: the tape's start),
- * in the clock's time: tape samples over the speed (the clock runs at its tempo times the speed). */
+static void ask(tape_state *s, uint8_t type, int32_t value)
+{
+    if (s->post) {
+        const jim_action a = { type, 0, 0, value };
+        s->post(s, &a);
+    }
+}
+
+/* The head is where it will be at the next block's first frame: the clock goes there (beat 1: the tape's start), in
+ * frames as recorded (a LOCATE counts on the grid, whatever the speed). */
 static void cue(tape_state *s)
 {
-    if (!s->cue) {
-        return;
-    }
-    int32_t speed;
-    q15 rec;
-    int semis;
-    effective(s, &speed, &rec, &semis);
-    uint32_t frames = s->pos;
-    if (speed != UNITY && speed > 0) {
-        const uint32_t inverse = 0xFFFFFFFFu / (uint32_t)speed; /* 1 / speed, Q16: once a cue, not a sample */
-        frames = jim_tick_mul_hi(s->pos << 8, inverse << 8);  /* pos < 2^24, inverse < 2^18 */
-    }
-    s->cue->frames = frames;
-    s->cue->pending = 1;
+    ask(s, JIM_ACTION_LOCATE, (int32_t)s->pos);
 }
 
 /* ---- the tables ---- */
@@ -915,20 +906,6 @@ static void key(tape_state *s, const jim_event *e)
     }
     switch (e->param) {
     case JIM_MKEY_REC:
-        if (e->velocity == 2u) { /* rec held and a keyboard key (the owner, 2026-12-04): record from now, no count-in
-                                  * (it would lose the note), and carry on until stop; already recording: nothing */
-            if (s->transport != RECORDING && s->transport != COUNTING) {
-                const int was_rolling = rolling(s);
-                stop_recording(s);
-                s->coast = 0;
-                s->transport = RECORDING;
-                s->count_pending = 0;
-                if (!was_rolling) {
-                    cue(s);
-                }
-            }
-            break;
-        }
         s->rec_down = (uint8_t)down;
         if (down && shift) { /* rec arm: the reels stop; the blue encoder moves the tape by hand, recording */
             stop_recording(s);
@@ -1068,13 +1045,6 @@ static void key(tape_state *s, const jim_event *e)
     }
 }
 
-/* The i-th of n choices from the value the host sends for it (i * Q15_MAX / (n - 1)): a multiply, no division. */
-static unsigned choice(q15 value, unsigned n)
-{
-    const uint32_t v = value < 0 ? 0u : (uint32_t)value;
-    const uint32_t i = (v * (n - 1u) + 16384u) >> 15;
-    return i < n ? i : n - 1u;
-}
 
 /* The tape's speed for `semis` semitones: 2^(semis / 12), Q16 (the core's pitch ratio, jim/dsp/sample.h). */
 static void set_semis(tape_state *s, int semis)
@@ -1099,6 +1069,28 @@ static void handle_event(void *state, const jim_event *e)
             s->push = s->push > PUSH_MAX ? PUSH_MAX : s->push < -PUSH_MAX ? -PUSH_MAX : s->push;
         } else if (e->param == P_SLIDE) {
             slide(s, e->value);
+        } else if (e->param == P_SPEED) { /* white: a semitone a detent (ABI 7: the tape keeps it, the core's rate) */
+            const int to = (int)s->semis + e->value;
+            set_semis(s, to < -SEMIS ? -SEMIS : to > SEMIS ? SEMIS : to);
+        } else if (e->param == P_STEPS) { /* shift + white: the next interval up or down (octave, fifth, fourth) */
+            int to = s->semis;
+            for (int n = e->value; n > 0; n--) {
+                for (unsigned k = 0; k < 7u; k++) {
+                    if (steps[k] > to) {
+                        to = steps[k];
+                        break;
+                    }
+                }
+            }
+            for (int n = e->value; n < 0; n++) {
+                for (int k = 6; k >= 0; k--) {
+                    if (steps[k] < to) {
+                        to = steps[k];
+                        break;
+                    }
+                }
+            }
+            set_semis(s, to);
         } else if (e->param == P_ZOOM) {
             const int z = (int)s->zoom + e->value;
             s->zoom = (uint8_t)(z < 0 ? 0 : z >= ZOOMS ? ZOOMS - 1 : z);
@@ -1142,11 +1134,7 @@ static void handle_event(void *state, const jim_event *e)
     } else if (e->type == JIM_EVENT_TAP && e->param == JIM_PARAM_SHIFT + 1u) {
         s->loop_dub = !s->loop_dub; /* shift + green's click: recording goes on round the loop, or stops at its end */
     } else if (e->type == JIM_EVENT_PARAM) {
-        if (e->param == P_SPEED) {
-            set_semis(s, (int)choice(e->value, 2u * SEMIS + 1u) - SEMIS);
-        } else if (e->param == P_STEPS) {
-            set_semis(s, steps[choice(e->value, 7u)]);
-        } else if (e->param == P_LEVEL) {
+        if (e->param == P_LEVEL) {
             if (e->value != s->rec_level) { /* turned: its number by the meter, a second (the owner, 2026-12-04) */
                 s->level_shown = RATE;
             }
@@ -1412,6 +1400,81 @@ static void count_beat(tape_state *s)
     s->count_q8 += s->beat_q8;
 }
 
+/* Rec held and a keyboard key (the owner, 2026-12-04; ADR 0012: RECORD asked by the host): record from now, no
+ * count-in (it would lose the note), and carry on until stop; already recording: nothing. */
+static void record_now(tape_state *s)
+{
+    if (s->transport != RECORDING && s->transport != COUNTING) {
+        const int was_rolling = rolling(s);
+        stop_recording(s);
+        s->coast = 0;
+        s->transport = RECORDING;
+        s->count_pending = 0;
+        if (!was_rolling) {
+            cue(s);
+        }
+    }
+}
+
+/* The state, before the block (ADR 0012): what others asked since the last. The tape's own keys came to it already,
+ * so a change it made itself finds it there and does nothing. */
+static void follow(tape_state *s)
+{
+    const jim_transport *t = &s->shared->transport;
+    if (s->rate_posted && t->rate_q16 != s->rate_posted) {
+        /* the rate set by someone else: a tempo set puts it back to 1 (the OP-1's rule), the tape's speed with it */
+        if (t->rate_q16 == 65536u) {
+            set_semis(s, 0);
+        } else {
+            s->speed = (int32_t)t->rate_q16;
+        }
+        s->rate_posted = t->rate_q16;
+    }
+    const uint8_t running_now = t->clock.running, recording_now = t->recording;
+    if (recording_now && !s->seen_recording && !s->posted_recording) { /* not the tape's own RECORD coming back */
+        record_now(s);
+    }
+    if (running_now && !s->seen_running && s->transport == STOPPED) {
+        s->transport = PLAYING; /* started by someone else */
+        s->coast = 0;
+        cue(s);
+    } else if (!running_now && s->seen_running && (rolling(s) || s->transport == COUNTING)) {
+        stop_recording(s); /* stopped by someone else: at once */
+        s->coast = 0;
+        s->punch = 0;
+        s->transport = STOPPED;
+        s->next_set = 0;
+    }
+    s->seen_running = running_now;
+    s->seen_recording = recording_now;
+}
+
+/* After the block: the tape's speed as the rate, its transport as START, STOP and RECORD, when they changed. */
+static void tell(tape_state *s)
+{
+    int32_t speed;
+    q15 rec;
+    int semis;
+    effective(s, &speed, &rec, &semis);
+    const uint32_t rate = speed > 0 ? (uint32_t)speed : 65536u;
+    if (rate != s->rate_posted || !s->rate_posted) {
+        const jim_action a = { JIM_ACTION_SET_RATE, 0, 0, (int32_t)rate };
+        if (s->post && s->post(s, &a) == 0) {
+            s->rate_posted = rate;
+        }
+    }
+    const uint8_t running_now = rolling(s) || s->transport == COUNTING;
+    const uint8_t recording_now = s->transport == RECORDING || s->transport == ARMED;
+    if (running_now != s->posted_running) {
+        ask(s, running_now ? JIM_ACTION_START : JIM_ACTION_STOP, 0);
+        s->posted_running = running_now;
+    }
+    if (recording_now != s->posted_recording) {
+        ask(s, JIM_ACTION_RECORD, recording_now);
+        s->posted_recording = recording_now;
+    }
+}
+
 /* The tape for a block, split where the count-in's beats fall so recording starts on its exact frame; the click added
  * to what it lets through. Outside a count-in (and its click) one call of run_tape. */
 JIM_INLINE void run_parts(tape_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
@@ -1459,6 +1522,9 @@ JIM_INLINE void run_parts(tape_state *s, const q31 *in_left, const q31 *in_right
 JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
                     q31 *const *tracks, uint32_t count, uint32_t frames)
 {
+    if (s->shared) {
+        follow(s);
+    }
     if (s->transport != COUNTING && !s->click_left) {
         run_tape(s, in_left, in_right, out_left, out_right, tracks, count, frames);
     } else {
@@ -1468,12 +1534,8 @@ JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 
         s->cue_due = 0;
         cue(s);
     }
-    if (s->cue) { /* the speed, for the host's tempo */
-        int32_t speed;
-        q15 rec;
-        int semis;
-        effective(s, &speed, &rec, &semis);
-        s->cue->speed_q16 = speed > 0 ? (uint32_t)speed : 65536u;
+    if (s->shared) {
+        tell(s);
     }
     s->flash = s->flash > frames ? s->flash - frames : 0u;
     s->snap_flash = s->snap_flash > frames ? s->snap_flash - frames : 0u;
@@ -2122,7 +2184,8 @@ static JIM_COLD uint32_t setting(const void *state, uint32_t index)
 }
 
 /* The descriptor's controls. */
-#define TAPE_ENDLESS ((1u << P_SCRUB) | (1u << P_LOOP_END) | (1u << P_SLIDE) | (1u << P_LOOP_START) | (1u << P_ZOOM))
+#define TAPE_ENDLESS ((1u << P_SCRUB) | (1u << P_LOOP_END) | (1u << P_SPEED) | (1u << P_SLIDE) | (1u << P_LOOP_START) | \
+                      (1u << P_STEPS) | (1u << P_ZOOM))
 #define TAPE_PARAMS                                                                                                    \
     {                                                                                                                  \
         { "scrub", 0 }, { "loop end", 0 }, { "speed", 16384 }, { "rec level", Q15_MAX }, { "slide take", 0 },          \
@@ -2154,7 +2217,7 @@ const jim_module jim_engine_tape = {
     .endless = TAPE_ENDLESS,
     .params = TAPE_PARAMS,
     .taps = TAPE_TAPS,
-    .choices = { [P_SPEED] = semitone_names, [P_STEPS] = step_names },
+
     .help = TAPE_HELP, /* notes only: the host shows the controls and keys (ui-kit.md) */
     .key_help = key_help, /* ABI 5 (E104): help shows each key's icon; m1 and m2 aren't settled yet (the owner) */
     .settings = tape_settings,

@@ -8,6 +8,7 @@
 #include "jim/engines/metronome.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
+#include "support/state_host.h"
 #include "support/test.h"
 
 #ifdef JIM_TEST_HOST
@@ -17,14 +18,14 @@
 
 static uint64_t state[2048];
 static jim_rgb565 pixels[320 * 160];
-static jim_clock out;
 
 static void start(const jim_module *m)
 {
     for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
         state[i] = 0;
     }
-    const jim_module_config config = { .max_frames = 64, .clock_out = m->kind == JIM_MODULE_CLOCK ? &out : 0 };
+    host_reset(0, 0, 4); /* ABI 7: the core's state, no ticks: the metronome shows the tempo it asked for */
+    const jim_module_config config = { .max_frames = 64, .state = &host_state, .post = host_post };
     m->init(state, &config);
 }
 
@@ -99,12 +100,14 @@ static void test_metronome(void)
     CHECK(shows("metronome.click", "click: play"));
     send(m, JIM_EVENT_TURN, 0, JIM_METRONOME_PARAM_FINE, -15);
     send(m, JIM_EVENT_PARAM, 0, JIM_METRONOME_PARAM_METER, 6553);
-    send(m, JIM_EVENT_KEY, 0, JIM_MKEY_PLAY, 0);
+    const jim_action play = { JIM_ACTION_START, 0, 0, 0 }; /* the shell's, for the play key */
+    host_post(0, &play);
     draw(m, "metronome_playing");
     CHECK(shows("metronome.bpm", "118.5"));
     CHECK(shows("metronome.meter", "3/4"));
     CHECK(shows("metronome.click", "click on"));
-    CHECK_EQ_I(out.bpm_x100, 11850);
+    CHECK_EQ_I(host_state.transport.tempo_x100, 11850);
+    CHECK_EQ_I(host_state.transport.clock.beats_per_bar, 3);
     send(m, JIM_EVENT_PARAM, 0, JIM_METRONOME_PARAM_CLICK, 0);
     draw(m, "metronome_off");
     CHECK(shows("metronome.click", "click off"));

@@ -422,5 +422,5 @@ const jim_module jim_engine_mixer = {
     .controls = controls,
     .save = save,
     .load = load, /* plain fields: given the live state too (the setup kept across restarts) */
-    .flags = JIM_FLAG_LIVE_LOAD,
+    .flags = JIM_FLAG_LIVE_LOAD | JIM_FLAG_TRACKS, /* ABI 7: the tracks by flag */
 };

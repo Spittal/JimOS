@@ -100,7 +100,7 @@ static void set_param(lfo_state *s, uint8_t index, q15 v)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     lfo_state *s = state;
-    s->clock = config->clock;
+    s->clock = config->state ? &config->state->transport.clock : NULL;
     s->seed = 22222u;
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         if (jim_engine_lfo.params[i].name != NULL) {

@@ -21,9 +21,9 @@ expect ui tape.speed == +3 st
 turn enc3 -20
 expect ui tape.speed == -12 st    # an octave down at most
 down shift
-turn enc3 -1                      # shift + white: fixed steps, as intervals (octave, fifth, fourth)
+turn enc3 1                       # shift + white: the next interval from here (octave, fifth, fourth; ABI 7)
 up shift
-expect ui tape.speed == -5 st
+expect ui tape.speed == -7 st
 down shift
 press play                        # shift + play: reverse, rolling
 up shift

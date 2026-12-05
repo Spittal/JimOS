@@ -5,6 +5,7 @@
  */
 #include "jim/engines/tape.h"
 #include "jim/ui.h"
+#include "support/state_host.h"
 #include "support/test.h"
 
 #define POOL (4u * 44100u) /* four seconds of pool */
@@ -16,7 +17,7 @@ static q31 in_l[BLOCK], in_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
 static jim_rgb565 pixels[320 * 160];
 static int32_t ramp; /* the input: a rising count, so order and direction show in what is recorded */
 
-static const jim_clock *use_clock; /* the host's clock the next start() gives: none, or a test's */
+static const jim_clock *use_clock; /* the next start() gives the core's state with this clock (ABI 7), or none */
 /* 480 BPM: a 4/4 bar is 22050 frames (0.5 s), so loops snapped to bars fit the four seconds of pool */
 static const jim_clock fast_clock = { 0, 0, 15052800u / 4u, 48000, 4, 0 };
 
@@ -28,7 +29,13 @@ static void start(void)
     for (unsigned i = 0; i < POOL; i++) {
         pool[i] = 0;
     }
-    const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool, .clock = use_clock };
+    if (use_clock) {
+        host_reset(use_clock->frames_per_tick_q16, use_clock->bpm_x100, use_clock->beats_per_bar);
+        host_state.transport.clock.tick = use_clock->tick;
+        host_state.transport.clock.tick_fraction = use_clock->tick_fraction;
+    }
+    const jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool,
+                                       .state = use_clock ? &host_state : 0, .post = use_clock ? host_post : 0 };
     jim_engine_tape.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
     const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX }; /* record level: all of it */
@@ -225,20 +232,24 @@ static void test_speed_semitones(void)
 {
     start();
     CHECK(note_is("tape.speed", "0 st"));
-    send(JIM_EVENT_PARAM, 2, 0, 0, Q15_MAX); /* white at its top: an octave up, twice the speed */
+    send(JIM_EVENT_TURN, 2, 0, 0, 20); /* white: an octave up at most, twice the speed (ABI 7: the tape keeps it) */
     CHECK(note_is("tape.speed", "+12 st"));
     press(JIM_MKEY_PLAY, 0);
     run(44100, 0);
     CHECK(note_is("tape.time", "0:02.0"));
-    send(JIM_EVENT_PARAM, 2, 0, 0, (q15)(19 * Q15_MAX / 24)); /* the 20th of 25: +7, a fifth, x1.498 */
+    send(JIM_EVENT_TURN, 2, 0, 0, -5); /* +7, a fifth, x1.498 */
     CHECK(note_is("tape.speed", "+7 st"));
     run(44100, 0);
     CHECK(note_is("tape.time", "0:03.4"));
-    send(JIM_EVENT_PARAM, 6, 0, 0, (q15)(1 * Q15_MAX / 6)); /* shift + white: the 2nd interval, a fifth down */
+    send(JIM_EVENT_TURN, 6, 0, 0, -1); /* shift + white: the next interval down, a fourth */
+    CHECK(note_is("tape.speed", "+5 st"));
+    send(JIM_EVENT_TURN, 6, 0, 0, -3); /* 0, then -5, then a fifth down */
     CHECK(note_is("tape.speed", "-7 st"));
     run(44100, 0);
     CHECK(note_is("tape.time", "0:04.1")); /* x0.667: 4.16 s */
-    send(JIM_EVENT_PARAM, 2, 0, 0, 0);
+    send(JIM_EVENT_TURN, 2, 0, 0, -30);
+    CHECK(note_is("tape.speed", "-12 st"));
+    send(JIM_EVENT_TURN, 6, 0, 0, -1); /* none lower */
     CHECK(note_is("tape.speed", "-12 st"));
 }
 
@@ -510,50 +521,52 @@ static void test_bounce_meter(void)
     press(JIM_MKEY_STOP, 0);
 }
 
-/* The cue (ABI 6 amendment): play from stopped, a loop going round, the count-in's end put the host's clock at the
- * head; nothing while it just plays on. */
+/* The tape tells the state (ABI 7, ADR 0012): play from stopped, a loop going round, the count-in's end LOCATE the
+ * clock at the head, nothing while it just plays on; its speed is the rate; a tempo set elsewhere (the rate back to
+ * 1) is its speed back to 0 (the owner's OP-1 rule). */
 static void test_cue(void)
 {
-    static jim_clock clock;
-    static jim_clock_cue cue;
-    clock = (jim_clock){ 0, 0, 15052800u, 12000, 4, 0 };
+    static const jim_clock clock = { 0, 0, 15052800u, 12000, 4, 0 };
     use_clock = &clock;
     start();
     use_clock = 0;
-    jim_module_config config = { .max_frames = BLOCK, .bulk = pool, .bulk_bytes = sizeof pool, .clock = &clock,
-                                 .cue = &cue };
-    jim_engine_tape.init(state, &config);
     press(JIM_MKEY_PLAY, 0);
-    CHECK_EQ_I(cue.pending, 1);
-    CHECK_EQ_I(cue.frames, 0);
-    cue.pending = 0;
+    CHECK_EQ_I(host_locate, 0);
+    host_locate = -1;
     run(10000, 0);
-    CHECK_EQ_I(cue.pending, 0);
+    CHECK_EQ_I(host_locate, -1);
+    CHECK_EQ_I(host_state.transport.clock.running, 1); /* START, from the tape */
     press(JIM_MKEY_S3, 0); /* loop on: the first bar, 0-88200 */
     run(88200u - 10000u + 64u, 0);
-    CHECK_EQ_I(cue.pending, 1); /* round: the clock back with it */
-    CHECK(cue.frames < 64u);
+    CHECK(host_locate >= 0 && host_locate < 64); /* round: the clock back with it */
     CHECK(note_is("tape.bar", "1.1"));
-    /* at +12 semitones the host runs the clock twice as fast: the cue is the head in its time, half the samples, and
-     * the bars stay where they were on the tape */
+    /* +12 semitones: the rate twice; the host's clock runs twice as fast, the grid (and the bars) stay on the tape,
+     * and a LOCATE is in the tape's frames */
     press(JIM_MKEY_S3, 0); /* loop off */
-    send(JIM_EVENT_PARAM, 2, 0, 0, Q15_MAX); /* white: +12 */
+    send(JIM_EVENT_TURN, 2, 0, 0, 12); /* white: +12 */
     run(BLOCK, 0);
-    CHECK_EQ_I(cue.speed_q16, 131072);
-    clock.frames_per_tick_q16 = 15052800u / 2u; /* the host's tempo now: 240 BPM */
+    CHECK_EQ_I(host_state.transport.rate_q16, 131072);
+    host_state.transport.clock.frames_per_tick_q16 = 15052800u / 2u; /* heard: 240 BPM */
     to_start();
     press(JIM_MKEY_STOP, 0);
     press(JIM_MKEY_STOP, 0);
     send(JIM_EVENT_TURN, 0, 0, 0, 0);
-    cue.pending = 0;
+    host_locate = -1;
     press(JIM_MKEY_PLAY, 0);
     run(44100, 0); /* a second: 88200 tape samples, a bar */
     press(JIM_MKEY_STOP, 0);
     press(JIM_MKEY_STOP, 0);
     CHECK(note_is("tape.bar", "2.1")); /* a 4/4 bar at 120 on the tape */
+    host_locate = -1;
     press(JIM_MKEY_PLAY, 0);
-    CHECK_EQ_I(cue.pending, 1);
-    CHECK(cue.frames >= 44090u && cue.frames <= 44110u); /* half the head's samples: the clock's time */
+    CHECK(host_locate >= 88190 && host_locate <= 88210);
+    /* a tempo set (the metronome): the rate back to 1, the tape's speed back to 0 at its next block */
+    const jim_action tempo = { JIM_ACTION_SET_TEMPO, 0, 0, 9000 };
+    host_post(0, &tempo);
+    run(BLOCK, 0);
+    CHECK(note_is("tape.speed", "0 st"));
+    CHECK_EQ_I(host_state.transport.rate_q16, 65536);
+    press(JIM_MKEY_STOP, 0);
 }
 
 /* Looping, lift takes the region between the loop points; drop puts it back at the head. */
@@ -695,26 +708,35 @@ static void test_count_in(void)
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
 }
 
-/* Rec held and a keyboard key (the owner, 2026-12-04): the host sends rec with velocity 2; the tape records at once
- * (the count-in skipped: it would lose the note) and carries on after rec and the key are let go, until stop. A second
- * key while recording changes nothing. */
+/* Rec held and a keyboard key (the owner, 2026-12-04): the host asks the state to record (ABI 7: RECORD); the tape
+ * records at once (the count-in skipped: it would lose the note) and carries on after rec and the key are let go,
+ * until stop. A second key while recording changes nothing. */
 static void test_rec_and_a_key(void)
 {
+    static const jim_clock clock = { 0, 0, 15052800u, 12000, 4, 0 };
+    const jim_action rec = { JIM_ACTION_RECORD, 0, 0, 1 };
+    use_clock = &clock;
     start();
+    use_clock = 0;
     send(JIM_EVENT_TAP, 1, 0, 0, 0); /* the count-in on: a key still records at once */
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
     CHECK(note_is("tape.transport", "stop"));
-    send(JIM_EVENT_KEY, JIM_MKEY_REC, 2, 0, 0);
+    host_post(0, &rec);
+    run(BLOCK, 1);
     CHECK(note_is("tape.transport", "rec"));
+    CHECK_EQ_I(host_state.transport.clock.running, 1); /* the tape says it rolls */
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
     run(10000, 1);
     CHECK(note_is("tape.transport", "rec"));
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
-    send(JIM_EVENT_KEY, JIM_MKEY_REC, 2, 0, 0); /* again: the same take goes on */
+    host_post(0, &rec); /* again: the same take goes on */
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
     run(10000, 1);
     press(JIM_MKEY_STOP, 0);
+    run(BLOCK, 0);
     CHECK(note_is("tape.takes", "1"));
+    CHECK_EQ_I(host_state.transport.recording, 0);
+    CHECK_EQ_I(host_state.transport.clock.running, 0);
 }
 
 /* The settings kept across restarts (the owner, 2026-12-04): speed, track, count-in and the loop saved, then loaded
@@ -722,7 +744,7 @@ static void test_rec_and_a_key(void)
 static void test_settings_saved(void)
 {
     start();
-    send(JIM_EVENT_PARAM, 2, 0, 0, (q15)(19 * Q15_MAX / 24)); /* white: +7 semitones */
+    send(JIM_EVENT_TURN, 2, 0, 0, 7); /* white: +7 semitones */
     send(JIM_EVENT_TAP, 1, 0, 0, 0);  /* the count-in on */
     press(JIM_MKEY_T3, 0);            /* track 3 */
     send(JIM_EVENT_TURN, 7, 0, 0, 1); /* shift + orange: zoomed in, 4 s */
@@ -748,13 +770,12 @@ static void test_settings_saved(void)
     CHECK((jim_engine_tape.flags & JIM_FLAG_LIVE_LOAD) != 0);
 }
 
-/* With the host's clock the count-in's beats are the clock's: its next beat, then a bar of its beats; the metronome
- * clicks them when it runs, else the tape. 120 BPM, 3/4, the clock half a beat in: the first click 11025 frames on,
+/* With the host's clock the count-in's beats are the clock's: its next beat, then a bar of its beats; the transport
+ * runs while counting (the tape says START), so the metronome clicks them; the tape only without a state. 120 BPM, 3/4, the clock half a beat in: the first click 11025 frames on,
  * recording from 11025 + 3 x 22050 = 77175. */
 static void test_count_in_follows_the_clock(void)
 {
-    static jim_clock clock;
-    clock = (jim_clock){ 48, 0, 15052800u, 12000, 3, 0 }; /* tick 48 of 96: half a beat in; 229.6875 frames a tick */
+    static const jim_clock clock = { 48, 0, 15052800u, 12000, 3, 0 }; /* tick 48 of 96: half a beat in */
     use_clock = &clock;
     start();
     use_clock = 0;
@@ -763,10 +784,10 @@ static void test_count_in_follows_the_clock(void)
     press(JIM_MKEY_PLAY, 0);
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
     CHECK(loudest(11025) == 0);
-    CHECK(loudest(BLOCK) > 8000);
-    clock.running = 1; /* the metronome runs now: the tape leaves the clicks to it */
-    loudest(22050u - BLOCK);                 /* the first's tail */
-    CHECK(loudest(22050u) == 0);             /* the second beat: the metronome's */
+    CHECK_EQ_I(host_state.transport.clock.running, 1); /* counting: the transport runs, the metronome clicks */
+    CHECK(loudest(BLOCK) == 0);              /* the first beat: the metronome's, not the tape's */
+    loudest(22050u - BLOCK);
+    CHECK(loudest(22050u) == 0);             /* the second beat */
     CHECK(note_is("tape.count", "2"));
     loudest(77174u - 55125u);
     CHECK(note_is("tape.transport", "count"));

@@ -41,6 +41,9 @@ void jim_audio_album(void);
  * the sample's path; -1 if not. */
 int jim_audio_loading(jim_unit unit, const char **sample);
 /* The input channel heard (the mic key, tape.md T8). */
-void jim_audio_monitor(int on);
+/* ADR 0012: an action from the host (the shell's keys; JIM_ACTION_*, or state.h's host types): 0, or -1 if the queue
+ * is full. And the state as published, a consistent copy. Main loop. */
+int jim_audio_post(uint8_t type, int32_t value);
+void jim_audio_state(jim_state *out);
 
 #endif

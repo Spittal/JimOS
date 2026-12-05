@@ -31,6 +31,7 @@ static const char *const timeout_names[] = { "10 s", "30 s", "1 min", "2 min", "
 #define TIMEOUT_START 5 /* 10 min (the owner, 2026-12-02) */
 static void send_param(jim_unit unit, unsigned place, int e);
 static void to_module(jim_unit unit, unsigned place, const jim_event *ev);
+static jim_input_state input_now(void);
 static void switch_mode(int mode);
 #define SAVER_MS 40u    /* a step: 25 a second */
 /* The frame clock (M3.13, E78): at most one present every FRAME_MS; changes in between wait for it and are drawn
@@ -75,9 +76,6 @@ static struct {
     int setting;         /* the selected row */
     int timeout;         /* index into timeouts_ms */
     int force_simple;    /* synths get the standard screen even if they draw their own */
-    int monitor;         /* the mic key: the external input is heard, and so recorded (tape.md T8) */
-    int line_in;         /* the line input rather than the mic (the inputs list's "line in") */
-    int source;          /* ADR 0009: 0 mic, 1 line, 2... the input modules (the inputs list: shift + mic) */
     int octave;                /* -3..3: left and right (the owner, 2026-12-03) */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
     uint8_t held_slot[24];     /* and the slot it went to (E98) */
@@ -738,7 +736,7 @@ static unsigned slot_modules(int l, const jim_module **list)
 static unsigned slot_in_use(int l)
 {
     if (l == 1) {
-        return (unsigned)os.source;
+        return input_now().source;
     }
     const jim_module *list[16];
     const unsigned n = slot_modules(l, list);
@@ -754,7 +752,7 @@ static unsigned slot_in_use(int l)
 static const char *source_name(void)
 {
     const jim_module *m = jim_os_slot_module(JIM_UNIT_INPUT, 0);
-    return m ? m->name : os.line_in ? "line in" : "mic in";
+    return m ? m->name : input_now().source == JIM_INPUT_LINE ? "line in" : "mic in";
 }
 
 /* The input for everything (the inputs list's row): 0 the mic, 1 the line in, 2... an input module in its slot. 0, or
@@ -763,20 +761,20 @@ static int use_source(int source)
 {
     const jim_module *inputs[8];
     const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 8u);
-    os.source = source >= 0 && source < 2 + (int)n ? source : 0;
-    if (os.source >= 2 && jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[os.source - 2] &&
-        jim_os_put(JIM_UNIT_INPUT, 0, inputs[os.source - 2]) != 0) {
-        os.source = 0;
+    int now = source >= 0 && source < 2 + (int)n ? source : 0;
+    if (now >= 2 && jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[now - 2] &&
+        jim_os_put(JIM_UNIT_INPUT, 0, inputs[now - 2]) != 0) {
+        now = 0;
     }
-    if (os.source < 2) {
+    if (now < 2) {
         if (jim_os_slot_module(JIM_UNIT_INPUT, 0)) {
             jim_os_put(JIM_UNIT_INPUT, 0, 0);
         }
-        os.line_in = os.source == 1;
-        jim_hal_sound_in_select(os.line_in ? JIM_SOUND_IN_LINE : JIM_SOUND_IN_MIC);
+        jim_hal_sound_in_select(now == 1 ? JIM_SOUND_IN_LINE : JIM_SOUND_IN_MIC);
     }
-    jim_hal_log(JIM_LOG_INFO, "os", os.source >= 2 ? "input: a module" : os.line_in ? "input: line" : "input: mic");
-    return os.source == source ? 0 : -1;
+    jim_audio_post(JIM_ACTION_SET_INPUT, now); /* ADR 0012: the shared state says which (the slot and codec set here) */
+    jim_hal_log(JIM_LOG_INFO, "os", now >= 2 ? "input: a module" : now == 1 ? "input: line" : "input: mic");
+    return now == source ? 0 : -1;
 }
 
 /* Opens a slot list over the page shown, on the row in use; again from the list: closes it. */
@@ -805,7 +803,8 @@ static void slot_list_choose(void)
     if (l == 1) {
         use_source((int)os.list_row);
         const int module = jim_os_slot_module(JIM_UNIT_INPUT, 0) != 0;
-        os.over = os.monitor && module ? OVER_INPUT : os.list_from == OVER_INPUT && !module ? OVER_NONE : os.list_from;
+        os.over = input_now().monitor && module ? OVER_INPUT : os.list_from == OVER_INPUT && !module ? OVER_NONE
+                                                                                                     : os.list_from;
         return;
     }
     const jim_module *m = list[os.list_row];
@@ -1210,7 +1209,7 @@ static void draw_scene(const jim_canvas *c)
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
     jim_ui_bar(c, os.over ? over_names[os.over] : mode_names[os.mode], place, os.battery, os.charging, listing,
                (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice
-               : os.monitor || (module && (module->flags & JIM_FLAG_INPUT)) ? source_name() /* heard, or sampled */
+               : input_now().monitor || (module && (module->flags & JIM_FLAG_INPUT)) ? source_name() /* heard, or sampled */
                                                                               : 0);
     if (listing) {
         draw_stack_list(c, stack, unit);
@@ -1557,6 +1556,14 @@ static void to_module(jim_unit unit, unsigned place, const jim_event *ev)
     os.awaiting = 1;
 }
 
+/* ADR 0012: the input as the core's state has it (the source, monitoring): the shell asks, like any module. */
+static jim_input_state input_now(void)
+{
+    jim_state st;
+    jim_audio_state(&st);
+    return st.input;
+}
+
 /* M7: a message for outside (the ring drops the newest when full). */
 static void midi_send(uint8_t status, uint8_t data1, uint8_t data2)
 {
@@ -1636,14 +1643,10 @@ static void play(jim_key key, int down)
         const int drums = keyboard_channel() == JIM_UNIT_DRUM;
         const int note = drums ? DRUM_NOTE + k : LOWEST_NOTE + k + 12 * os.octave;
         if (os.rec_held && !os.shift) {
-            /* The owner (2026-12-04): rec held, then a key: the tape starts recording with that note and carries on
-             * (until stop), as rec + play does but at once. The tape hears it as rec with `velocity` 2 (ABI 6
-             * amendment: "rec held, a keyboard key went down"); before the note, so the note is on the take. */
-            const jim_event start = { 0, JIM_EVENT_KEY, 0, 2, (uint8_t)JIM_MKEY_REC, 0 };
-            const jim_module *tape = jim_os_slot_module(JIM_UNIT_TAPE, 0);
-            if (tape && (tape->keys & JIM_MKEY_BIT(JIM_MKEY_REC))) {
-                to_module(JIM_UNIT_TAPE, 0, &start);
-            }
+            /* The owner (2026-12-04): rec held, then a key: recording starts with that note and carries on (until
+             * stop), as rec + play does but at once. ADR 0012: asked of the state (RECORD), before the note goes, so
+             * the note is on the take; the tape, seeing recording asked, records and rolls. */
+            jim_audio_post(JIM_ACTION_RECORD, 1); /* already recording: nothing changes */
         }
         os.held[k] = (uint8_t)note;
         os.held_slot[k] = (uint8_t)(drums ? JIM_SLOT_DRUM : JIM_SLOT_SYNTH);
@@ -1828,7 +1831,7 @@ static int pages_key(jim_key key, int down)
         if (os.mode == MODE_MASTER) { /* ADR 0009: the mixer key's T2, the master's first EQ (its effects page) */
             for (unsigned p = 1; down && p <= jim_os_chain_length(JIM_UNIT_MASTER); p++) {
                 const jim_module *m = jim_os_slot_module(JIM_UNIT_MASTER, p);
-                if (m && jim_str_equal(m->id, "org.jimos.eq")) {
+                if (m && (m->flags & JIM_FLAG_EQ)) { /* ADR 0012: by what it declares, not its id */
                     os.shown[STACK_EFFECTS][JIM_UNIT_MASTER] = (uint8_t)(p - 1u);
                     os.over = OVER_NONE;
                     os.view = VIEW_PAGE;
@@ -2071,19 +2074,29 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         return;
     }
     if ((key == JIM_KEY_REC || key == JIM_KEY_PLAY || key == JIM_KEY_STOP) && !os.settings && !os.finder) {
-        /* The owner (2026-12-03): the tape's transport works from every page; the clock module hears play and stop
-         * too, so the click follows the tape. The module on screen still gets them below if it asks. */
+        /* The owner (2026-12-03): the transport works from every page. ADR 0012: the key reaches every loaded module
+         * that asks for it (by its `keys`, not by its slot), then the transport's action is posted, so a module hearing
+         * the key reads the state from before it (stop with the transport stopped: a second stop). Shift + stop is
+         * the tape's erase, not a stop; shift + rec still holds rec. The module on screen gets the key below. */
         if (key == JIM_KEY_REC) {
             os.rec_held = down;
         }
         const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)(os.shift ? 1 : 0), (uint8_t)(down ? 1 : 0),
                                (uint8_t)module_key(key), 0 };
-        const jim_unit units[2] = { JIM_UNIT_TAPE, JIM_UNIT_CLOCK };
-        for (int i = 0; i < 2; i++) {
-            const jim_module *m = jim_os_slot_module(units[i], 0);
-            if (m && m != shown && (m->keys & JIM_MKEY_BIT(module_key(key)))) {
-                to_module(units[i], 0, &ev);
+        for (unsigned u = 0; u < JIM_UNITS; u++) {
+            for (unsigned p = 0; p <= jim_os_chain_length((jim_unit)u); p++) {
+                const jim_module *m = jim_os_slot_module((jim_unit)u, p);
+                if (m && m != shown && (m->keys & JIM_MKEY_BIT(module_key(key)))) {
+                    to_module((jim_unit)u, p, &ev);
+                }
             }
+        }
+        if (key == JIM_KEY_REC) {
+            jim_audio_post(JIM_ACTION_ARM, down);
+        } else if (key == JIM_KEY_PLAY && down) {
+            jim_audio_post(JIM_ACTION_START, 0);
+        } else if (key == JIM_KEY_STOP && down && !os.shift) {
+            jim_audio_post(JIM_ACTION_STOP, 0);
         }
         if (!(shown && (shown->keys & JIM_MKEY_BIT(module_key(key))))) {
             os.dirty = 1;
@@ -2175,15 +2188,15 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.help_scroll = 0; /* E104: help opens at its top */
     } else if (key == JIM_KEY_MIC && down) {
         /* mic: the input on or off (tape.md T8: in tape mode it is what gets recorded); which input: shift + mic */
-        os.monitor = !os.monitor;
-        jim_audio_monitor(os.monitor);
-        if (os.monitor && jim_os_slot_module(JIM_UNIT_INPUT, 0)) { /* ADR 0009: its module's page (the library) */
+        const int on = !input_now().monitor;
+        jim_audio_post(JIM_ACTION_SET_MONITOR, on); /* ADR 0012 */
+        if (on && jim_os_slot_module(JIM_UNIT_INPUT, 0)) { /* ADR 0009: its module's page (the library) */
             jim_browser_close();
             os.over = OVER_INPUT;
-        } else if (!os.monitor && os.over == OVER_INPUT) {
+        } else if (!on && os.over == OVER_INPUT) {
             os.over = OVER_NONE;
         }
-        jim_hal_log(JIM_LOG_INFO, "os", os.monitor ? "input on" : "input off");
+        jim_hal_log(JIM_LOG_INFO, "os", on ? "input on" : "input off");
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         jim_browser_close(); /* Presets hook: Platform to take or redo. A mode key leaves the browser */
         os.over = OVER_NONE; /* and any page over the mode */
@@ -2304,6 +2317,22 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
+    { /* ADR 0012: the core's state changed (a tempo, the rate, play): what shows it is drawn again, as a view follows
+       * its store */
+        static uint32_t seen[4];
+        jim_state st;
+        jim_audio_state(&st);
+        const jim_transport *t = &st.transport;
+        const uint32_t now[4] = { t->tempo_x100 | (uint32_t)t->clock.bpm_x100 << 16, t->rate_q16,
+                                  t->clock.running | t->clock.beats_per_bar << 1 | t->armed << 6 | t->recording << 7,
+                                  st.input.source | st.input.monitor << 8 | (uint32_t)(uint16_t)st.input.gain_applied << 16 };
+        if (now[0] != seen[0] || now[1] != seen[1] || now[2] != seen[2] || now[3] != seen[3]) {
+            for (int i = 0; i < 4; i++) {
+                seen[i] = now[i];
+            }
+            os.dirty |= !os.asleep;
+        }
+    }
     { /* JIM_EVENT_SHOWN: a module's page came or went (the tape previews its record level while shown) */
         const jim_module *m = os.asleep || os.standby || os.settings || os.finder ? 0 : mode_module(os.mode);
         const jim_unit u = mode_unit(os.mode);

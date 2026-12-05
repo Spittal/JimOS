@@ -185,7 +185,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->swing_pct = 50;
     s->velocity = VELOCITY;
     s->sounding = NO_NOTE;
-    s->clock = config ? config->clock : NULL;
+    s->clock = config && config->state ? &config->state->transport.clock : NULL;
     timing(s);
 }
 

@@ -18,12 +18,13 @@ set(JIM_TESTS
     test_storage_page:jim_os
     test_sound_format:jim_os,jim_engine_sub,jim_engine_sine,jim_engine_drumsynth
     test_clock:jim_os
+    test_state:jim_os
     test_endless:jim_engine_endless,jim_os
     test_arp:jim_engine_arp,jim_os
     test_metronome:jim_engine_metronome,jim_os
-    test_time_screens:jim_engine_metronome,jim_engine_endless,jim_engine_arp,jim_ui
-    test_tape:jim_engine_tape,jim_ui
-    test_mixer:jim_engine_mixer,jim_engine_tape,jim_ui
+    test_time_screens:jim_engine_metronome,jim_engine_endless,jim_engine_arp,jim_ui,jim_os
+    test_tape:jim_engine_tape,jim_ui,jim_os
+    test_mixer:jim_engine_mixer,jim_engine_tape,jim_ui,jim_os
     test_recorder:jim_engine_recorder,jim_ui
     test_drive:jim_engine_drive,jim_engine_sub,jim_runtime,jim_scenarios
     test_eq:jim_engine_eq,jim_engine_sub,jim_runtime,jim_scenarios,jim_ui

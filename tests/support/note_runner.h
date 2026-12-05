@@ -41,8 +41,11 @@ static inline void note_run_go(note_run *r, const jim_module *m, void *state, ui
         bytes[i] = 0;
     }
     static jim_clock_counter clock;
+    static jim_state shared; /* ABI 7: the core's state, its transport's clock the counter's */
     jim_clock_init(&clock, bpm_x100 ? bpm_x100 : 12000u, 4);
-    jim_module_config config = { .max_frames = 64, .clock = bpm_x100 ? jim_clock_public(&clock) : 0 };
+    shared = (jim_state){ 0 };
+    shared.transport.clock = *jim_clock_public(&clock);
+    jim_module_config config = { .max_frames = 64, .state = bpm_x100 ? &shared : 0 };
     m->init(state, &config);
     r->count = 0;
     r->hash = TEST_HASH_START;
@@ -61,7 +64,7 @@ static inline void note_run_go(note_run *r, const jim_module *m, void *state, ui
             jim_clock_set_tempo(&clock, script->tempo);
         }
         const uint32_t n = frames - done < chunk ? frames - done : chunk;
-        jim_clock_publish(&clock);
+        shared.transport.clock = *jim_clock_publish(&clock);
         jim_event out[JIM_NOTES_MAX + 1];
         const uint32_t k = m->notes(state, n, out, JIM_NOTES_MAX);
         if (k > JIM_NOTES_MAX) {

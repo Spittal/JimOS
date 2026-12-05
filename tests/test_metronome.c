@@ -1,12 +1,14 @@
 /*
- * The metronome (engines/metronome), the clock slot's module, with the core's counter as the host will run it: its
- * clock_out followed by the main loop between blocks (jim_clock_follow), the clock published before each block. The
+ * The metronome (engines/metronome), the clock slot's module, with the core's counter and state as the host runs
+ * them (ABI 7, ADR 0012): its actions reduced, the state's tempo followed by the main loop between blocks
+ * (jim_clock_follow), the clock published into the state before each block; play and stop posted as the shell does. The
  * tempo controls, tap tempo, the meter, and the click: on the beat's exact frame, the bar's first an octave up, the
  * same audio at any block size. GOLDEN_CLICK is the click's audio for the script below: render and listen before
  * changing it on purpose, and say why in the commit message.
  */
 #include "../core/os/src/clock.h"
 #include "jim/engines/metronome.h"
+#include "support/state_host.h"
 #include "support/test.h"
 
 #define GOLDEN_CLICK 0x24f94871u
@@ -18,7 +20,6 @@
 
 static uint64_t state[256];
 static jim_clock_counter counter;
-static jim_clock wanted;
 static q31 out_l[F(400)], out_r[64];
 
 typedef struct script {
@@ -33,18 +34,27 @@ static uint32_t run(const script *s, uint32_t frames, uint32_t block)
         state[i] = 0;
     }
     jim_clock_init(&counter, 12000, 4);
-    wanted = (jim_clock){ 0 };
-    const jim_module_config config = { .max_frames = 64, .clock = jim_clock_public(&counter), .clock_out = &wanted };
+    host_reset(0, 12000, 4);
+    host_state.transport.clock = *jim_clock_public(&counter);
+    const jim_module_config config = { .max_frames = 64, .state = &host_state, .post = host_post };
     jim_engine_metronome.init(state, &config);
     uint32_t hash = TEST_HASH_START, next = 0;
     for (uint32_t done = 0; done < frames;) {
         while (next < s->count && s->events[next].frame <= done) {
-            jim_engine_metronome.handle_event(state, &s->events[next++]);
+            const jim_event *e = &s->events[next++];
+            if (e->type == JIM_EVENT_KEY && (e->param == JIM_MKEY_PLAY || e->param == JIM_MKEY_STOP)) {
+                const jim_action a = { e->param == JIM_MKEY_PLAY ? JIM_ACTION_START : JIM_ACTION_STOP, 0, 0, 0 };
+                host_post(0, &a); /* the shell's: play and stop are the transport's */
+            } else {
+                jim_engine_metronome.handle_event(state, e);
+            }
         }
         jim_engine_metronome.idle(state); /* the main loop: a tapped tempo */
-        jim_clock_follow(&counter, &wanted);
+        jim_clock_follow(&counter, host_state.transport.tempo_x100, host_state.transport.rate_q16);
         const uint32_t n = frames - done < block ? frames - done : block;
-        jim_clock_publish(&counter);
+        counter.beats_per_bar = host_state.transport.clock.beats_per_bar;
+        counter.running = host_state.transport.clock.running;
+        host_state.transport.clock = *jim_clock_publish(&counter);
         jim_engine_metronome.process(state, 0, 0, out_l + done, out_r, n);
         for (uint32_t i = 0; i < n; i++) {
             CHECK(out_r[i] == out_l[done + i]);
@@ -64,22 +74,22 @@ static void test_tempo(void)
     };
     const script s = { events, 2 };
     run(&s, 128, 64);
-    CHECK_EQ_I(wanted.bpm_x100, 12470);
+    CHECK_EQ_I(host_state.transport.tempo_x100, 12470);
     CHECK_EQ_I(jim_clock_public(&counter)->bpm_x100, 12470);
-    CHECK_EQ_I(wanted.beats_per_bar, 4);
-    CHECK_EQ_I(wanted.running, 0);
+    CHECK_EQ_I(host_state.transport.clock.beats_per_bar, 4);
+    CHECK_EQ_I(host_state.transport.clock.running, 0);
     static const jim_event far[] = { TURN(0, JIM_METRONOME_PARAM_TEMPO, 127), TURN(0, JIM_METRONOME_PARAM_TEMPO, 127) };
     const script up = { far, 2 };
     run(&up, 64, 64);
-    CHECK_EQ_I(wanted.bpm_x100, 30000);
+    CHECK_EQ_I(host_state.transport.tempo_x100, 30000);
     static const jim_event low[] = { TURN(0, JIM_METRONOME_PARAM_TEMPO, -127) };
     const script down = { low, 1 };
     run(&down, 64, 64);
-    CHECK_EQ_I(wanted.bpm_x100, 4000);
+    CHECK_EQ_I(host_state.transport.tempo_x100, 4000);
     static const jim_event meter[] = { PARAM(0, JIM_METRONOME_PARAM_METER, 6553) }; /* the 2nd of 6: 3/4 */
     const script m = { meter, 1 };
     run(&m, 64, 64);
-    CHECK_EQ_I(wanted.beats_per_bar, 3);
+    CHECK_EQ_I(host_state.transport.clock.beats_per_bar, 3);
     CHECK_EQ_I(jim_clock_public(&counter)->beats_per_bar, 3);
 }
 
@@ -93,18 +103,18 @@ static void test_tap(void)
     };
     const script s = { taps, 5 };
     run(&s, 106000, 64);
-    CHECK_EQ_I(wanted.bpm_x100, 10000);
+    CHECK_EQ_I(host_state.transport.tempo_x100, 10000);
     const script one = { taps, 1 };
     run(&one, 1000, 64);
-    CHECK_EQ_I(wanted.bpm_x100, 12000);
+    CHECK_EQ_I(host_state.transport.tempo_x100, 12000);
     static const jim_event paused[] = { KEY(0, JIM_MKEY_MODE), KEY(100032, JIM_MKEY_MODE) }; /* over 2 s apart */
     const script p = { paused, 2 };
     run(&p, 100100, 64);
-    CHECK_EQ_I(wanted.bpm_x100, 12000);
+    CHECK_EQ_I(host_state.transport.tempo_x100, 12000);
     static const jim_event fast[] = { KEY(0, JIM_MKEY_MODE), KEY(64, JIM_MKEY_MODE) }; /* 2,067 BPM: the most, 300 */
     const script f = { fast, 2 };
     run(&f, 128, 64);
-    CHECK_EQ_I(wanted.bpm_x100, 30000);
+    CHECK_EQ_I(host_state.transport.tempo_x100, 30000);
 }
 
 /* The click: play starts it, every beat at 120 BPM (22,050 frames), the bar's first (88,200) an octave up and louder;

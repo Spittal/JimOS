@@ -1,0 +1,187 @@
+/*
+ * The reducer (core/os/src/state.c; ADR 0012): tables of a state, an action and the state after.
+ */
+#include "../core/os/src/state.h"
+#include "support/test.h"
+
+static jim_action act(uint8_t type, int32_t value, uint8_t from)
+{
+    const jim_action a = { type, from, 0, value };
+    return a;
+}
+
+/* The starting state: 120 BPM, as recorded, 4/4, stopped, the mic, not heard. */
+static void test_start(void)
+{
+    jim_state_work w;
+    jim_state_init(&w);
+    CHECK_EQ_I(w.state.transport.tempo_x100, 12000);
+    CHECK_EQ_I(w.state.transport.rate_q16, 65536);
+    CHECK_EQ_I(w.state.transport.clock.beats_per_bar, 4);
+    CHECK_EQ_I(w.state.transport.clock.running, 0);
+    CHECK_EQ_I(w.state.transport.recording, 0);
+    CHECK_EQ_I(w.state.input.source, JIM_INPUT_MIC);
+    CHECK_EQ_I(w.state.input.monitor, 0);
+    CHECK_EQ_I(w.locate, 0);
+}
+
+/* The owner's rule (2026-12-04, the OP-1's): the rate moves what is heard; a tempo set afterwards is a new grid and
+ * the rate goes back to 1. */
+static void test_tempo_and_rate(void)
+{
+    static const struct {
+        uint8_t type;
+        int32_t value;
+        uint16_t tempo;
+        uint32_t rate;
+    } steps[] = {
+        { JIM_ACTION_SET_RATE, 98304, 12000, 98304 },   /* the tape a fifth up */
+        { JIM_ACTION_SET_TEMPO, 9000, 9000, 65536 },    /* a tempo: the rate back to 1 */
+        { JIM_ACTION_SET_RATE, 40000, 9000, 40000 },
+        { JIM_ACTION_SET_RATE, 1000, 9000, 32768 },     /* half speed at the least */
+        { JIM_ACTION_SET_RATE, 900000, 9000, 131072 },  /* double at the most */
+        { JIM_ACTION_SET_RATE, 0, 9000, 131072 },       /* none: nothing */
+        { JIM_ACTION_SET_RATE, -65536, 9000, 131072 },  /* backwards isn't a rate: nothing */
+        { JIM_ACTION_SET_TEMPO, 100, 4000, 65536 },     /* 40 BPM at the least */
+        { JIM_ACTION_SET_TEMPO, 99999, 30000, 65536 },  /* 300 at the most */
+    };
+    jim_state_work w;
+    jim_state_init(&w);
+    for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+        const jim_action a = act(steps[i].type, steps[i].value, 3);
+        jim_state_reduce(&w, &a);
+        CHECK_EQ_I(w.state.transport.tempo_x100, steps[i].tempo);
+        CHECK_EQ_I(w.state.transport.rate_q16, steps[i].rate);
+    }
+}
+
+/* Running, armed and recording: the reducer keeps requests, not tape rules (START doesn't record; STOP ends it). */
+static void test_transport(void)
+{
+    static const struct {
+        uint8_t type;
+        int32_t value;
+        uint8_t running, armed, recording;
+    } steps[] = {
+        { JIM_ACTION_ARM, 1, 0, 1, 0 },
+        { JIM_ACTION_START, 0, 1, 1, 0 },   /* armed and started: the tape says when it records */
+        { JIM_ACTION_RECORD, 1, 1, 1, 1 },
+        { JIM_ACTION_ARM, 0, 1, 0, 1 },     /* rec let go: recording carries on until someone says */
+        { JIM_ACTION_START, 0, 1, 0, 1 },   /* again: nothing new */
+        { JIM_ACTION_STOP, 0, 0, 0, 0 },    /* nothing records stopped */
+        { JIM_ACTION_STOP, 0, 0, 0, 0 },    /* a second stop changes nothing: the module's own (the owner) */
+        { JIM_ACTION_RECORD, 1, 0, 0, 1 },  /* rec held + a key: record now (the tape starts rolling: START) */
+        { JIM_ACTION_START, 0, 1, 0, 1 },
+        { JIM_ACTION_RECORD, 0, 1, 0, 0 },  /* a punch out: playing on */
+    };
+    jim_state_work w;
+    jim_state_init(&w);
+    for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+        const jim_action a = act(steps[i].type, steps[i].value, 0);
+        jim_state_reduce(&w, &a);
+        CHECK_EQ_I(w.state.transport.clock.running, steps[i].running);
+        CHECK_EQ_I(w.state.transport.armed, steps[i].armed);
+        CHECK_EQ_I(w.state.transport.recording, steps[i].recording);
+    }
+}
+
+static void test_meter_and_locate(void)
+{
+    jim_state_work w;
+    jim_state_init(&w);
+    jim_action a = act(JIM_ACTION_SET_METER, 7, 0);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.transport.clock.beats_per_bar, 7);
+    a = act(JIM_ACTION_SET_METER, 0, 0);
+    jim_state_reduce(&w, &a);
+    a = act(JIM_ACTION_SET_METER, 17, 0);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.transport.clock.beats_per_bar, 7); /* 1-16 only */
+    a = act(JIM_ACTION_LOCATE, 88200, 0);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.locate, 1);
+    CHECK_EQ_I(w.locate_frames, 88200);
+    a = act(JIM_ACTION_LOCATE, 44100, 0); /* two in a chunk: the last wins */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.locate_frames, 44100);
+    w.locate = 0;
+    a = act(JIM_ACTION_LOCATE, -1, 0);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.locate, 0);
+}
+
+static void test_input(void)
+{
+    static const struct {
+        uint8_t type;
+        int32_t value;
+        uint8_t source, monitor;
+        int16_t gain, applied;
+    } steps[] = {
+        { JIM_ACTION_SET_INPUT, JIM_INPUT_LINE, 1, 0, 0, 0 },
+        { JIM_ACTION_SET_MONITOR, 1, 1, 1, 0, 0 },
+        { JIM_ACTION_SET_INPUT_GAIN, 20, 1, 1, 20, 0 },
+        { JIM_ACTION_HOST_GAIN_APPLIED, 18, 1, 1, 20, 18 },
+        { JIM_ACTION_SET_INPUT_GAIN, -100, 1, 1, -48, 18 },
+        { JIM_ACTION_SET_INPUT_GAIN, 100, 1, 1, 80, 18 },
+        { JIM_ACTION_SET_INPUT, 2, 2, 1, 80, 18 },       /* the inputs list's first module */
+        { JIM_ACTION_SET_INPUT, 300, 2, 1, 80, 18 },     /* not a source: nothing */
+        { JIM_ACTION_SET_MONITOR, 0, 2, 0, 80, 18 },
+    };
+    jim_state_work w;
+    jim_state_init(&w);
+    for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+        const jim_action a = act(steps[i].type, steps[i].value, 0);
+        jim_state_reduce(&w, &a);
+        CHECK_EQ_I(w.state.input.source, steps[i].source);
+        CHECK_EQ_I(w.state.input.monitor, steps[i].monitor);
+        CHECK_EQ_I(w.state.input.gain_half_db, steps[i].gain);
+        CHECK_EQ_I(w.state.input.gain_applied, steps[i].applied);
+    }
+}
+
+/* Who asked last is kept; something that isn't an action changes nothing, its sender included. */
+static void test_changed_by(void)
+{
+    jim_state_work w;
+    jim_state_init(&w);
+    jim_action a = act(JIM_ACTION_SET_RATE, 70000, 9);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.changed_by, 9);
+    a = act(0, 5, 4);
+    jim_state_reduce(&w, &a);
+    a = act(JIM_ACTION_HOST_COUNT, 5, 4);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.changed_by, 9);
+    a = act(JIM_ACTION_SET_METER, 99, 4); /* out of range: not applied, nobody named */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.changed_by, 9);
+    a = act(JIM_ACTION_START, 0, 0);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.changed_by, 0);
+}
+
+/* jim_state_read: a still state copies as it is. */
+static void test_read(void)
+{
+    jim_state_work w;
+    jim_state_init(&w);
+    w.state.serial = 6;
+    w.state.transport.tempo_x100 = 13300;
+    jim_state copy;
+    jim_state_read(&w.state, &copy);
+    CHECK_EQ_I(copy.transport.tempo_x100, 13300);
+    CHECK_EQ_I(copy.serial, 6);
+}
+
+int main(void)
+{
+    RUN(test_start);
+    RUN(test_tempo_and_rate);
+    RUN(test_transport);
+    RUN(test_meter_and_locate);
+    RUN(test_input);
+    RUN(test_changed_by);
+    RUN(test_read);
+    return test_summary();
+}

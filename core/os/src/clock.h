@@ -8,11 +8,15 @@
  * reads the same length, so nothing drifts against anything else.
  *
  * Who calls what:
- *   main loop    jim_clock_init once; jim_clock_follow every pass with the clock module's clock_out (its tempo, meter
- *                and click): a new tempo's division is done here and posted to the audio path.
+ *   main loop    jim_clock_init once; jim_clock_follow every pass with the state's tempo and rate (ADR 0012): a new
+ *                tempo's or rate's divisions are done here and posted to the audio path.
  *   audio path   before each chunk (at most JIM_CLOCK_CHUNK_MAX frames), jim_clock_publish: it takes a posted tempo
- *                and fills the jim_clock every module's config points at (jim_clock_public); after the chunk,
- *                jim_clock_advance by its frames. No division, no 64-bit arithmetic.
+ *                and fills the jim_clock the state's transport carries (meter and running set by the caller from the
+ *                state first); after the chunk, jim_clock_advance by its frames. No division, no 64-bit arithmetic.
+ *
+ * Heard and grid (ADR 0012, the owner's OP-1 rule): ticks run at the tempo times the rate (the tape's speed), so the
+ * click and the sequencers follow the tape; the grid is the tempo's tick at rate 1, in frames as recorded: where the
+ * tape's bars are, and what jim_clock_locate counts in.
  *
  * A tempo change keeps the position inside the tick (as a fraction) and the tick count: the beat never jumps.
  */
@@ -29,9 +33,11 @@
 #define JIM_CLOCK_CHUNK_MAX 64u  /* frames between publishes for the one-tick promise (audio.c's CHUNK) */
 
 typedef struct jim_clock_rate {
-    uint32_t frames_per_tick_q16;
+    uint32_t frames_per_tick_q16; /* heard */
     uint32_t recip; /* 2^54 / frames_per_tick_q16, for the published fraction by a multiply */
-    uint16_t bpm_x100;
+    uint16_t bpm_x100; /* heard */
+    uint32_t grid_q16; /* the tempo's tick at rate 1 */
+    uint32_t grid_recip; /* 2^54 / grid_q16 */
 } jim_clock_rate;
 
 typedef struct jim_clock_counter {
@@ -45,29 +51,32 @@ typedef struct jim_clock_counter {
     volatile uint32_t posted_seq;
     uint32_t applied_seq;
     volatile uint8_t beats_per_bar, running;
-    uint16_t followed_bpm; /* the last tempo the main loop posted */
+    uint16_t followed_tempo; /* the last tempo and rate the main loop posted */
+    uint32_t followed_rate;
 } jim_clock_counter;
 
 /* Main loop. */
 void jim_clock_init(jim_clock_counter *c, uint16_t bpm_x100, uint8_t beats_per_bar);
-/* A new tempo (clamped to 40-300 BPM), taken by the audio path at its next publish. */
+/* A new tempo (clamped to 40-300 BPM) at rate 1, taken by the audio path at its next publish. */
 void jim_clock_set_tempo(jim_clock_counter *c, uint16_t bpm_x100);
-/* The clock module's wishes (its clock_out; null: none): its tempo if it changed, its meter (1-16 beats, else 4) and
- * whether it runs. Every main-loop pass. */
-void jim_clock_follow(jim_clock_counter *c, const jim_clock *wanted);
+/* The state's tempo and rate (Q16, 32768-131072), posted if either changed: heard at tempo x rate. Every main-loop
+ * pass. */
+void jim_clock_follow(jim_clock_counter *c, uint16_t tempo_x100, uint32_t rate_q16);
 /* The rate for a tempo, as jim_clock_set_tempo posts it: the division, done here. */
 jim_clock_rate jim_clock_rate_for(uint16_t bpm_x100);
+/* Heard at tempo x rate, the grid at the tempo. */
+jim_clock_rate jim_clock_rate_at(uint16_t tempo_x100, uint32_t rate_q16);
 
 /* Audio path. */
 const jim_clock *jim_clock_publish(jim_clock_counter *c);
 void jim_clock_advance(jim_clock_counter *c, uint32_t frames);
-/* The clock moved to `frames` from its start, at the tempo it has: the tick that frame is in and the Q16 frames into
- * it, to a 256th of a frame (the tape's cue, jim_clock_cue: its head). Before a publish. Multiplies only; `frames` up
- * to JIM_CLOCK_LOCATE_MAX (the tape's six minutes are 15,876,000), past it nothing changes. */
+/* The clock moved to `frames` (at rate 1: as recorded) from its start, on the grid: the tick that frame is in, and as
+ * far into it, to a 256th of a frame (a LOCATE: the tape's head). Before a publish. Multiplies only; `frames` up to
+ * JIM_CLOCK_LOCATE_MAX (the tape's six minutes are 15,876,000), past it nothing changes. */
 #define JIM_CLOCK_LOCATE_MAX 16000000u
 void jim_clock_locate(jim_clock_counter *c, uint32_t frames);
 
-/* What modules read (config.clock): valid for the counter's life. */
+/* The counter's published clock (copied into the state's transport by the audio path): valid for its life. */
 static inline const jim_clock *jim_clock_public(const jim_clock_counter *c)
 {
     return &c->pub;

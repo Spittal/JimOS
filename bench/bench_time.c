@@ -17,7 +17,12 @@
 
 static uint64_t state[2048];
 static jim_clock_counter counter;
-static jim_clock wanted;
+static jim_state shared; /* ABI 7: the core's state, its transport's clock the counter's */
+static int ignore_post(const void *self, const jim_action *a)
+{
+    (void)self, (void)a;
+    return 0;
+}
 
 static void report(const char *label, uint32_t total, uint32_t worst)
 {
@@ -55,14 +60,14 @@ static void bench_notes(const char *label, const jim_module *m, const jim_event 
         state[i] = 0;
     }
     jim_clock_init(&counter, 30000, 4);
-    const jim_module_config config = { .max_frames = CHUNK, .clock = jim_clock_public(&counter) };
+    const jim_module_config config = { .max_frames = CHUNK, .state = &shared, .post = ignore_post };
     m->init(state, &config);
     for (unsigned i = 0; i < count; i++) {
         m->handle_event(state, &events[i]);
     }
     uint32_t total = 0, worst = 0, made = 0;
     for (unsigned c = 0; c < CHUNKS; c++) {
-        jim_clock_publish(&counter);
+        shared.transport.clock = *jim_clock_publish(&counter);
         jim_event out[JIM_NOTES_MAX];
         const uint32_t start = jim_cycles();
         made += m->notes(state, CHUNK, out, JIM_NOTES_MAX);
@@ -83,14 +88,13 @@ static void bench_metronome(void)
         state[i] = 0;
     }
     jim_clock_init(&counter, 30000, 4);
-    const jim_module_config config = { .max_frames = CHUNK, .clock = jim_clock_public(&counter), .clock_out = &wanted };
+    const jim_module_config config = { .max_frames = CHUNK, .state = &shared, .post = ignore_post };
     jim_engine_metronome.init(state, &config);
-    const jim_event play = { .type = JIM_EVENT_KEY, .param = JIM_MKEY_PLAY, .velocity = 1 };
-    jim_engine_metronome.handle_event(state, &play);
+    counter.running = 1; /* playing: the click sounds */
     q31 left[CHUNK], right[CHUNK];
     uint32_t total = 0, worst = 0;
     for (unsigned c = 0; c < CHUNKS; c++) {
-        jim_clock_publish(&counter);
+        shared.transport.clock = *jim_clock_publish(&counter);
         const uint32_t start = jim_cycles();
         jim_engine_metronome.process(state, 0, 0, left, right, CHUNK);
         const uint32_t spent = jim_cycles() - start;

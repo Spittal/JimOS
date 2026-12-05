@@ -278,27 +278,40 @@ static void test_locate(void)
     CHECK_EQ_I(c.tick, 4);
 }
 
-/* The clock module's wishes (its clock_out), followed by the main loop. */
+/* The state's tempo and rate (ADR 0012), followed by the main loop: heard at tempo x rate, posted once a change. */
 static void test_follow(void)
 {
     jim_clock_counter c;
     jim_clock_init(&c, 12000, 4);
-    jim_clock wanted = { .bpm_x100 = 9000, .beats_per_bar = 3, .running = 1 };
-    jim_clock_follow(&c, &wanted);
+    jim_clock_follow(&c, 9000, 65536);
     const jim_clock *p = jim_clock_publish(&c);
     CHECK_EQ_I(p->bpm_x100, 9000);
-    CHECK_EQ_I(p->beats_per_bar, 3);
-    CHECK_EQ_I(p->running, 1);
     const uint32_t seq = c.posted_seq;
-    jim_clock_follow(&c, &wanted); /* unchanged: nothing posted */
+    jim_clock_follow(&c, 9000, 65536); /* unchanged: nothing posted */
     CHECK_EQ_I(c.posted_seq, seq);
-    wanted.beats_per_bar = 0;
-    wanted.bpm_x100 = 0; /* no wish: kept */
-    jim_clock_follow(&c, &wanted);
+    jim_clock_follow(&c, 0, 65536); /* no tempo: kept */
+    CHECK_EQ_I(c.posted_seq, seq);
+    jim_clock_follow(&c, 12000, 131072); /* the tape an octave up: heard at 240, the grid still 120's */
     p = jim_clock_publish(&c);
-    CHECK_EQ_I(p->beats_per_bar, 4);
-    CHECK_EQ_I(p->bpm_x100, 9000);
-    jim_clock_follow(&c, 0);
+    CHECK_EQ_I(p->bpm_x100, 24000);
+    CHECK_EQ_I(p->frames_per_tick_q16, 15052800u / 2u);
+    CHECK_EQ_I(c.rate.grid_q16, 15052800u);
+}
+
+/* A LOCATE is in frames as recorded, on the grid, whatever the rate: at twice the rate the same tick, as far into its
+ * (half as long) heard tick. */
+static void test_locate_at_a_rate(void)
+{
+    jim_clock_counter c;
+    jim_clock_init(&c, 12000, 4);
+    jim_clock_follow(&c, 12000, 131072);
+    jim_clock_publish(&c);
+    jim_clock_locate(&c, 88200); /* a bar at 120 on the tape */
+    CHECK_EQ_I(c.tick, 4 * JIM_PPQN);
+    CHECK_EQ_I(c.phase, 0);
+    jim_clock_locate(&c, 1000); /* 81.25 frames into tick 4 on the grid: 40.625 heard */
+    CHECK_EQ_I(c.tick, 4);
+    CHECK(c.phase >= 2662400u - 2u && c.phase <= 2662400u + 2u);
 }
 
 int main(void)
@@ -312,5 +325,6 @@ int main(void)
     RUN(test_tempo_change);
     RUN(test_locate);
     RUN(test_follow);
+    RUN(test_locate_at_a_rate);
     return test_summary();
 }

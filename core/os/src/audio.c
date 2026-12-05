@@ -13,6 +13,7 @@
 
 #include "arena.h"
 #include "clock.h"
+#include "state.h"
 #include "jim/hal.h"
 
 #define CHUNK 64u /* frames a pass: the working buffers are this long (ADR 0008: 1 KB of L1) */
@@ -100,11 +101,20 @@ static struct {
 static volatile uint32_t head, tail; /* head: written by the producer only; tail: by the consumer only */
 
 static const q31 *in_left, *in_right; /* E80: this block's input, if the platform has one */
-/* ADR 0009: the tempo. The counter is the audio path's; `clock_wanted` the clock module's clock_out. */
+/* ADR 0009: the tempo. The counter is the audio path's; the state's tempo and rate set it (ADR 0012). */
 static jim_clock_counter clock_counter;
-/* The tape's cue (jim_clock_cue, the owner 2026-12-04: the click lines up with the tape): taken before each chunk. */
-static jim_clock_cue clock_cue;
-static jim_clock clock_wanted MAIN_LOOP_DATA;
+/* ADR 0012: the core's state. `work` is the audio path's, changed only by jim_state_reduce; `shared` what every
+ * module's config points at, published from it before each chunk. The actions posted: the main loop's in a ring (one
+ * writer, one reader: the audio path interrupts it), the audio path's in a list it drains itself. */
+static jim_state_work work;
+static jim_state shared;
+#define ACTIONS 16u
+/* In big memory (SDRAM on the unit): the audio path reads them only when one was posted (L1 has no room: E141) */
+static jim_action main_actions[ACTIONS] MAIN_LOOP_DATA;
+static volatile uint32_t actions_head, actions_tail; /* head: the main loop's; tail: the audio path's */
+static jim_action audio_actions[ACTIONS] MAIN_LOOP_DATA;
+static uint32_t audio_action_count;
+static volatile uint8_t in_audio; /* jim_os_audio running: a post is the audio path's */
 static void *audio_scratch; /* config.audio_scratch */
 static uint32_t audio_scratch_bytes;
 /* The multitrack's tracks for the mixer (ADR 0009): chunk-long mono buffers, allocated with the first mixer. */
@@ -127,12 +137,10 @@ static struct {
 } view_routes[4][JIM_MODS_MAX] MAIN_LOOP_DATA;
 static uint8_t modulators_in; /* how many modulators the graph holds: none, no pass */
 static uint32_t in_frames;
-static volatile int monitor; /* the mic key: the input channel is heard (and so recorded) */
 
 /* fast_more: the platform's other fast memory (ADR 0009). The arenas' records are main-loop data: SDRAM. */
 static jim_arena fast_arena MAIN_LOOP_DATA, fast_more MAIN_LOOP_DATA, slow_arena MAIN_LOOP_DATA;
 static jim_motion motion; /* M7: the unit's motion, for JIM_FLAG_MOTION modules (follow_motion) */
-static jim_input_gain input_gain; /* M7: the input's gain, for JIM_FLAG_INPUT modules (follow_input_gain) */
 /* ADR 0010, M7: the album. Its recording lives in storage (streamed as it grows); the recorder's memory is a
  * ring over it (config.album): filled behind the head while recording (streamed out), ahead of the playhead
  * otherwise (read in). album_load: a recording to read back at start (its length and overview first). */
@@ -188,9 +196,90 @@ JIM_COLD int jim_audio_reached(uint32_t mark)
     return (int32_t)(tail - mark) >= 0;
 }
 
-JIM_COLD void jim_audio_monitor(int on)
+/* Who asked (jim_state.changed_by): a module's slot + 1, by its state; 0 the host. */
+static uint8_t sender(const void *self)
 {
-    monitor = on;
+    for (unsigned u = 0; self && u < JIM_UNITS; u++) {
+        for (unsigned p = 0; p < PLACES; p++) {
+            if (graph[u][p].state == self) {
+                return (uint8_t)(1u + u * PLACES + p);
+            }
+        }
+    }
+    return 0;
+}
+
+static int post_from(const jim_action *a, uint8_t from)
+{
+    jim_action x = *a;
+    x.from = from;
+    if (in_audio) {
+        if (audio_action_count >= ACTIONS) {
+            return -1;
+        }
+        audio_actions[audio_action_count++] = x;
+        return 0;
+    }
+    const uint32_t h = actions_head;
+    if (h - actions_tail >= ACTIONS) {
+        return -1;
+    }
+    main_actions[h & (ACTIONS - 1u)] = x;
+    __asm__ volatile("" ::: "memory"); /* written before the audio path can see it */
+    actions_head = h + 1u;
+    return 0;
+}
+
+/* config.post: a module's action (the host's own types refused). */
+static int post(const void *self, const jim_action *a)
+{
+    if (!a || a->type == 0 || a->type >= JIM_ACTION_COUNT) {
+        return -1;
+    }
+    return post_from(a, sender(self));
+}
+
+JIM_COLD int jim_audio_post(uint8_t type, int32_t value)
+{
+    const jim_action a = { type, 0, 0, value };
+    return type && type < JIM_ACTION_HOST_COUNT ? post_from(&a, 0) : -1;
+}
+
+JIM_COLD void jim_audio_state(jim_state *out)
+{
+    jim_state_read(&shared, out);
+}
+
+/* Before a chunk: the main loop's actions, then the audio path's, in the order posted; a LOCATE moves the clock; then
+ * the state published, the clock's ticks in it. */
+static void reduce_and_publish(void)
+{
+    for (uint32_t t = actions_tail; t != actions_head; t++) {
+        jim_state_reduce(&work, &main_actions[t & (ACTIONS - 1u)]);
+        __asm__ volatile("" ::: "memory");
+        actions_tail = t + 1u;
+    }
+    for (uint32_t i = 0; i < audio_action_count; i++) {
+        jim_state_reduce(&work, &audio_actions[i]);
+    }
+    audio_action_count = 0;
+    if (work.locate) { /* the song moved (the tape's head): the clock there, beat 1 the song's start */
+        work.locate = 0;
+        jim_clock_locate(&clock_counter, work.locate_frames);
+    }
+    clock_counter.beats_per_bar = work.state.transport.clock.beats_per_bar;
+    clock_counter.running = work.state.transport.clock.running;
+    const jim_clock *c = jim_clock_publish(&clock_counter);
+    const uint32_t serial = shared.serial;
+    shared.serial = serial + 1u; /* odd: being written */
+    __asm__ volatile("" ::: "memory");
+    shared.transport = work.state.transport;
+    shared.transport.clock = *c;
+    shared.transport.grid_q16 = clock_counter.rate.grid_q16;
+    shared.input = work.state.input;
+    shared.changed_by = work.state.changed_by;
+    __asm__ volatile("" ::: "memory");
+    shared.serial = serial + 2u;
 }
 
 void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames)
@@ -317,38 +406,28 @@ JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
     return unit <= JIM_UNIT_INPUT || unit == JIM_UNIT_MASTER ? JIM_MODULE_EFFECT : 0u;
 }
 
-/* The clock follows its module's tempo times the tape's speed (jim_clock_cue, the owner 2026-12-04): turn the tape
- * up an octave and the click and the sequencers run twice as fast, on the tape's bars. Main loop. */
-JIM_COLD static void follow_clock(const jim_clock *wanted)
+/* The clock follows the state's tempo and rate (ADR 0012): the divisions here, never on the audio path. Main loop. */
+JIM_COLD static void follow_clock(void)
 {
-    if (!wanted) {
-        jim_clock_follow(&clock_counter, 0);
-        return;
-    }
-    jim_clock w = *wanted;
-    const uint32_t speed = clock_cue.speed_q16;
-    if (speed && speed != 65536u && w.bpm_x100) { /* bpm x speed: under 2^29, no overflow */
-        const uint32_t bpm = ((uint32_t)w.bpm_x100 * (speed >> 4) + 2048u) >> 12;
-        w.bpm_x100 = (uint16_t)(bpm > 65535u ? 65535u : bpm); /* the counter keeps it to 40-300 */
-    }
-    jim_clock_follow(&clock_counter, &w);
+    jim_state now;
+    jim_state_read(&shared, &now);
+    jim_clock_follow(&clock_counter, now.transport.tempo_x100, now.transport.rate_q16);
 }
 
 /* What a module at `unit` is given at init (ADR 0007, 0009). */
 JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e, void *bulk, uint32_t bulk_bytes)
 {
+    (void)unit; /* ABI 7: what a module is given follows its flags, not its slot */
     const jim_module_config config = {
         .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk, .bulk_bytes = bulk_bytes,
         .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
-        .clock = jim_clock_public(&clock_counter),
-        .clock_out = unit == JIM_UNIT_CLOCK && e->kind == JIM_MODULE_CLOCK ? &clock_wanted : 0,
         .audio_scratch = audio_scratch, .audio_scratch_bytes = audio_scratch_bytes,
-        .tracks = e->kind == JIM_MODULE_MIXER ? track_count : 0u,
+        .tracks = e->flags & JIM_FLAG_TRACKS ? track_count : 0u,
         .samples = &jim_samples_library,
         .motion = e->flags & JIM_FLAG_MOTION ? &motion : 0,
-        .input_gain = e->flags & JIM_FLAG_INPUT ? &input_gain : 0,
-        .album = e->kind == JIM_MODULE_RECORDER ? &album_window : 0,
-        .cue = e->kind == JIM_MODULE_TAPE ? &clock_cue : 0,
+        .album = e->flags & JIM_FLAG_ALBUM ? &album_window : 0,
+        .state = &shared,
+        .post = post,
     };
     return config;
 }
@@ -377,8 +456,11 @@ JIM_COLD static void ready(void)
     if (!view_ready) {
         view_ready = 1;
         jim_hal_clear(view, sizeof view);
-        jim_hal_clear(&clock_wanted, sizeof clock_wanted);
         jim_clock_init(&clock_counter, JIM_CLOCK_BPM_START, 4);
+        jim_state_init(&work);
+        in_audio = 1; /* published as the audio path does, nothing else running yet */
+        reduce_and_publish();
+        in_audio = 0;
     }
 }
 
@@ -408,15 +490,12 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
     }
     bulk_bytes = bulk && bulk_bytes > e->bulk_size ? e->bulk_size : bulk ? bulk_bytes : 0u;
     /* `bulk` comes zeroed from the platform: tens of MB, which on the unit only memory DMA may clear (E40, E63) */
-    if (e->kind == JIM_MODULE_MIXER && !make_tracks()) {
+    if ((e->flags & JIM_FLAG_TRACKS) && !make_tracks()) {
         jim_hal_log(JIM_LOG_ERROR, "module", "refused: no memory for the tracks");
         return;
     }
     const jim_module_config config = config_for(unit, e, bulk, bulk_bytes);
     e->init(s, &config);
-    if (e->kind == JIM_MODULE_CLOCK) {
-        follow_clock(&clock_wanted); /* its tempo from the start */
-    }
     view[unit][0].module = e;
     view[unit][0].state = s;
     view[unit][0].bulk = bulk; /* the platform's: unalloc never frees it (ADR 0009: jim_os_slot_bulk reports it) */
@@ -538,14 +617,17 @@ JIM_COLD static void follow_motion(void)
     }
 }
 
-/* M7: the input's gain, applied when an input module changes it (and once at start). */
+/* M7: the input's gain, applied when the state's changes (SET_INPUT_GAIN; and once at start), what the hardware gave
+ * posted back (ADR 0012). */
 JIM_COLD static void follow_input_gain(void)
 {
     static int32_t applied_for = -1000;
-    if (input_gain.half_db != applied_for) {
-        applied_for = input_gain.half_db;
+    jim_state now;
+    jim_state_read(&shared, &now);
+    if (now.input.gain_half_db != applied_for) {
+        applied_for = now.input.gain_half_db;
         const int r = jim_hal_input_gain(applied_for);
-        input_gain.applied = (int16_t)(r < 0 ? 0 : r);
+        jim_audio_post(JIM_ACTION_HOST_GAIN_APPLIED, r < 0 ? 0 : r);
     }
 }
 
@@ -555,8 +637,7 @@ JIM_COLD void jim_audio_collect(void)
     load_step(); /* E139: a library sample into a new source, a piece a pass */
     follow_motion();
     follow_input_gain();
-    /* ADR 0009: the clock follows its module's wishes (the division done here, never on the audio path) */
-    follow_clock(view[JIM_UNIT_CLOCK][0].module ? &clock_wanted : 0);
+    follow_clock(); /* ADR 0012: the tempo and rate asked for (the divisions here, never on the audio path) */
     for (unsigned u = 0; u < JIM_UNITS; u++) { /* every pass, screen shown or not: a recorder writing to storage */
         for (unsigned p = 0; p < PLACES; p++) {
             const jim_module *e = view[u][p].module;
@@ -650,7 +731,7 @@ JIM_COLD static void prepare_init(unsigned unit, const jim_module *e, void *stat
 {
     const jim_module_config config = config_for(unit, e, bulk, bulk_bytes);
     e->init(state, &config);
-    if (e->kind == JIM_MODULE_RECORDER && e->load && bulk && !bytes) { /* album: its recording back (the Mix lane): */
+    if ((e->flags & JIM_FLAG_ALBUM) && e->load && bulk && !bytes) { /* album: its recording back (the Mix lane): */
         album_load.module = e;                                       /* jim_audio_album, once storage is ready */
         album_load.state = state;
         album_load.length = 0;
@@ -1024,7 +1105,7 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
     if (!why && slot == PENDING) {
         why = "refused: busy, try again"; /* too many changes still in flight */
     }
-    if (!why && e && e->kind == JIM_MODULE_MIXER && !make_tracks()) {
+    if (!why && e && (e->flags & JIM_FLAG_TRACKS) && !make_tracks()) {
         why = "refused: no memory for the tracks";
     }
     void *state = 0, *bulk = 0;
@@ -1033,7 +1114,7 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
         why = state ? 0 : "refused: no memory for its state";
     }
     uint32_t bulk_bytes = e ? e->bulk_size : 0u;
-    if (!why && e && e->kind == JIM_MODULE_RECORDER) {
+    if (!why && e && (e->flags & JIM_FLAG_ALBUM)) {
         /* a recorder takes what there is (the ABI allows less than asked), leaving room for samplers and effects */
         const uint32_t free = jim_arena_largest(&slow_arena);
         const uint32_t room = free > RESERVE_SLOW ? (free - RESERVE_SLOW) & ~31u : 0u;
@@ -1188,9 +1269,6 @@ JIM_COLD static int put_finish(unsigned unit, unsigned place, const jim_module *
         starting_values(unit, place, e);
         record(unit, place, bulk_bytes, sample, loaded);
         send_values(unit, place, values);
-    }
-    if (e && e->kind == JIM_MODULE_CLOCK) {
-        follow_clock(&clock_wanted);
     }
     char line[64];
     jim_str_copy(line, sizeof line, place == 0 ? "source: " : "put: ");
@@ -1684,7 +1762,7 @@ static int channel(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
 {
     int heard = 1;
     if (unit == JIM_UNIT_INPUT) {
-        heard = monitor && il;
+        heard = work.state.input.monitor && il;
         for (uint32_t i = 0; heard && i < n; i++) {
             l[i] = il[i];
             r[i] = ir[i];
@@ -1733,6 +1811,7 @@ static void multitrack(q31 *l, q31 *r, uint32_t n)
 void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
 {
     const uint32_t start = jim_hal_cycles();
+    in_audio = 1;
     for (uint32_t t = tail; t != head; t++) {
         apply(t);
         __asm__ volatile("" ::: "memory");
@@ -1743,11 +1822,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
     while (done < frames) {
         const uint32_t n = frames - done < CHUNK ? frames - done : CHUNK;
         q31 *l = left + done, *r = right + done;
-        if (clock_cue.pending) { /* the tape started or jumped: the clock to its head, beat 1 the tape's start */
-            clock_cue.pending = 0;
-            jim_clock_locate(&clock_counter, clock_cue.frames);
-        }
-        jim_clock_publish(&clock_counter); /* ADR 0009: the tempo modules read during this chunk */
+        reduce_and_publish(); /* ADR 0012: the actions posted, then the state modules read during this chunk */
         modulate(n);
         /* the input channel's sound: its source's (the library: run whether heard or not, so a sampler hears it), or
          * the platform's input as it comes */
@@ -1813,6 +1888,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         window_done = window_frames;
         window_frames = 0;
     }
+    in_audio = 0;
 }
 
 /* ADR 0009 (the Mix lane's hook): album's recording, written when it ends (bulk_used turns nonzero: it is 0 while

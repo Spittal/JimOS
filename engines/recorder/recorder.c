@@ -384,6 +384,7 @@ static const jim_key_help key_help[] = {
 const jim_module jim_engine_recorder = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_RECORDER,
+    .flags = JIM_FLAG_ALBUM, /* ABI 7: the ring by flag */
     .id = "org.jimos.recorder",
     .name = "recorder",
     .state_size = sizeof(recorder_state),

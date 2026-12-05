@@ -3,10 +3,11 @@
  *
  * The tempo: blue turns it a BPM a detent, shift + blue a tenth (10.2); the tempo key pressed on its page taps it:
  * the average of the last four intervals, rounded to a whole BPM, a gap of over 2 s starting again. 40-300 BPM (the
- * owner). Green sets the beats a bar. It writes all of that into its clock_out; the core's counter (core/os/src/
- * clock.c) does the arithmetic and every module reads the result.
+ * owner). Green sets the beats a bar. It asks the core for them (ABI 7, ADR 0012: SET_TEMPO, SET_METER); the core's
+ * counter (core/os/src/clock.c) does the arithmetic and every module reads the result in the shared state.
  *
- * The click (10.3): play starts it, stop stops it (`running` in the clock); orange is its pitch, all the way down off;
+ * The click (10.3): it sounds while the transport runs (the state's `running`: play and stop are the host's, on every
+ * page); orange is its pitch, all the way down off;
  * white its level. A short sine with a fast decay (7.5 ms) on every beat, starting on the beat's exact frame, the bar's first
  * beat an octave up and louder. It goes to every output (the owner, ADR 0009): the host adds it after the master.
  *
@@ -33,11 +34,11 @@
 static const char *const meter_names[METERS + 1] = { "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", 0 };
 
 typedef struct metronome_state {
-    jim_clock *out;          /* clock_out: what it asks of the core */
-    const jim_clock *clock;  /* the core's: the ticks */
-    uint16_t bpm_x100;
+    const jim_state *shared; /* the core's state (ADR 0012) */
+    int (*post)(const void *self, const jim_action *action);
+    const jim_clock *clock;  /* the core's: the ticks (in the state's transport) */
+    uint16_t bpm_x100;       /* the tempo asked for, as the state had it at the last block (or as just asked) */
     uint8_t beats_per_bar;
-    uint8_t running;
     q15 level;
     uint8_t pitch;           /* 0: off; else a MIDI note */
     uint32_t increment;      /* the click's phase step, and the accent's */
@@ -61,19 +62,23 @@ typedef struct metronome_state {
     jim_tick_reader reader;
 } metronome_state;
 
-static void publish(metronome_state *s)
+static void ask(metronome_state *s, uint8_t type, int32_t value)
 {
-    if (s->out) {
-        s->out->bpm_x100 = s->bpm_x100;
-        s->out->beats_per_bar = s->beats_per_bar;
-        s->out->running = s->running;
+    if (s->post) {
+        const jim_action a = { type, 0, 0, value };
+        s->post(s, &a);
     }
+}
+
+static int running(const metronome_state *s)
+{
+    return s->clock && s->clock->running;
 }
 
 static void set_bpm(metronome_state *s, int32_t bpm_x100)
 {
     s->bpm_x100 = (uint16_t)(bpm_x100 < (int32_t)BPM_MIN ? BPM_MIN : bpm_x100 > (int32_t)BPM_MAX ? BPM_MAX : (uint32_t)bpm_x100);
-    publish(s);
+    ask(s, JIM_ACTION_SET_TEMPO, s->bpm_x100); /* the OP-1's rule: the tape's speed back to 0, a new grid */
 }
 
 static uint32_t choice(q15 value, uint32_t n)
@@ -88,15 +93,15 @@ static uint32_t choice(q15 value, uint32_t n)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     metronome_state *s = state;
-    s->out = config ? config->clock_out : NULL;
-    s->clock = config ? config->clock : NULL;
-    s->bpm_x100 = 12000;
-    s->beats_per_bar = 4;
+    s->shared = config ? config->state : NULL;
+    s->post = config ? config->post : NULL;
+    s->clock = s->shared ? &s->shared->transport.clock : NULL;
+    s->bpm_x100 = s->shared ? s->shared->transport.tempo_x100 : 12000;
+    s->beats_per_bar = s->shared ? s->shared->transport.clock.beats_per_bar : 4;
     s->level = 16384;
     s->pitch = 84; /* C6 */
     s->increment = jim_note_to_increment(84);
     s->accent_increment = jim_note_to_increment(96);
-    publish(s);
 }
 
 /* A tap (the tempo key on its page): the interval since the last goes in; idle() works out the tempo (a division:
@@ -157,7 +162,7 @@ static void handle_event(void *state, const jim_event *e)
         if (e->param == JIM_METRONOME_PARAM_METER) {
             s->beats_per_bar = (uint8_t)(2u + choice(e->value, METERS));
             s->counted = 0; /* count the bar again from the ticks */
-            publish(s);
+            ask(s, JIM_ACTION_SET_METER, s->beats_per_bar);
         } else if (e->param == JIM_METRONOME_PARAM_LEVEL) {
             s->level = e->value;
         } else if (e->param == JIM_METRONOME_PARAM_CLICK) {
@@ -175,13 +180,6 @@ static void handle_event(void *state, const jim_event *e)
         }
         if (e->param == JIM_MKEY_MODE) {
             tap(s);
-        } else if (e->param == JIM_MKEY_PLAY) {
-            s->running = 1;
-            publish(s);
-        } else if (e->param == JIM_MKEY_STOP) {
-            s->running = 0;
-            s->left = 0;
-            publish(s);
         }
         break;
     default:
@@ -214,6 +212,16 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     metronome_state *s = state;
     uint32_t ticks[4], at[4];
     const jim_clock *c = s->clock;
+    if (s->shared) { /* what the state says now: the tempo asked for (by anyone) and the meter */
+        s->bpm_x100 = s->shared->transport.tempo_x100;
+        if (s->shared->transport.clock.beats_per_bar != s->beats_per_bar) {
+            s->beats_per_bar = s->shared->transport.clock.beats_per_bar;
+            s->counted = 0;
+        }
+    }
+    if (!running(s)) {
+        s->left = 0; /* stopped: the click with it */
+    }
     const uint32_t k = c ? jim_tick_read(&s->reader, c->tick, c->tick_fraction, c->frames_per_tick_q16, frames, ticks,
                                          at, 4)
                          : jim_tick_read_own(&s->reader, frames, ticks, at, 4);
@@ -222,7 +230,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     for (uint32_t t = 0; t < k; t++) {
         if (ticks[t] == (jim_tick_mul_hi(ticks[t], 0xAAAAAAABu) >> 6) * JIM_PPQN) { /* a beat: tick % 96 == 0 */
             const uint8_t place = bar_place(s, ticks[t]);
-            if (s->running && s->pitch && s->level > 0) {
+            if (running(s) && s->pitch && s->level > 0) {
                 start[n] = at[t];
                 accent[n++] = place == 0u;
             }
@@ -253,7 +261,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
 static JIM_COLD int animating(const void *state)
 {
     const metronome_state *s = state;
-    return s->running;
+    return running(s);
 }
 
 /* The BPM big (to a tenth), beats a second under it, the bar's beats as dots (the one now lit while it runs), the
@@ -295,13 +303,13 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_ui_note("metronome.meter", meter_names[s->beats_per_bar - 2u], x0, y, 40, 2 * JIM_GLYPH_H);
     for (uint8_t b = 0; b < s->beats_per_bar; b++) {
         const int dx = x0 + 50 + b * 12;
-        const int lit = s->running && s->counted && b == s->bar_beat;
+        const int lit = running(s) && s->counted && b == s->bar_beat;
         jim_fill(c, dx, y + 2, dx + 7, y + 9, lit ? JIM_UI_ACCENT : b == 0 ? JIM_UI_TEXT : JIM_UI_LINE);
     }
     if (!s->pitch) {
         jim_str_copy(text, sizeof text, "click off");
     } else {
-        jim_str_copy(text, sizeof text, s->running ? "click on" : "click: play");
+        jim_str_copy(text, sizeof text, running(s) ? "click on" : "click: play");
     }
     jim_text(c, x0 + w / 2 + 10, y, 1, text, jim_ui_encoder_colour(JIM_ENCODER_4));
     jim_ui_note("metronome.click", text, x0 + w / 2 + 10, y, w / 2 - 10, JIM_GLYPH_H);
@@ -321,8 +329,6 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 
 static const jim_key_help key_help[] = {
     { JIM_MKEY_MODE, "tap", NULL },
-    { JIM_MKEY_PLAY, "click on", NULL },
-    { JIM_MKEY_STOP, "click off", NULL },
     { 0, NULL, NULL },
 };
 
@@ -333,7 +339,7 @@ const jim_module jim_engine_metronome = {
     .name = "tempo",
     .state_size = sizeof(metronome_state),
     .state_align = _Alignof(metronome_state),
-    .keys = JIM_MKEY_BIT(JIM_MKEY_MODE) | JIM_MKEY_BIT(JIM_MKEY_PLAY) | JIM_MKEY_BIT(JIM_MKEY_STOP),
+    .keys = JIM_MKEY_BIT(JIM_MKEY_MODE),
     .endless = (1u << JIM_METRONOME_PARAM_TEMPO) | (1u << JIM_METRONOME_PARAM_FINE),
     .params = {
         { "tempo", 0 },
@@ -343,7 +349,7 @@ const jim_module jim_engine_metronome = {
         { "fine", 0 },
     },
     .choices = { [JIM_METRONOME_PARAM_METER] = meter_names },
-    .help = { "tempo key, again: tap the tempo", "40 to 300 bpm", "the click: every output" },
+    .help = { "tempo key, again: tap the tempo", "40 to 300 bpm", "the click: every output, while playing" },
     .key_help = key_help,
     .init = init,
     .handle_event = handle_event,

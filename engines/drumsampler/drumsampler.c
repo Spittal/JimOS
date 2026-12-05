@@ -60,15 +60,16 @@ typedef struct drumsampler {
     uint32_t version, drawn_version, peaks_valid;
     int32_t meter;
     uint8_t overview[OVERVIEW];
-    jim_input_gain *input_gain; /* M7: the host's input gain (config.input_gain), or null */
+    int (*post)(const void *self, const jim_action *action); /* ABI 7: the core's actions (the input's gain), or null */
 } drumsampler;
 
-/* M7: the gain where it does most: the host's input gain (the codec's analog stage, the meter after it), recording
- * at unity; a host without one (before the ABI 6 amendment): applied digitally here, as before. */
+/* M7: the gain where it does most: the input's gain in the core's state (ABI 7: SET_INPUT_GAIN; the codec's analog
+ * stage, the meter after it), recording at unity; without a host to ask (a test), applied digitally here. */
 static JIM_COLD void share_gain(drumsampler *s)
 {
-    if (s->input_gain) {
-        s->input_gain->half_db = (int16_t)(s->gain_db * 2);
+    if (s->post) {
+        const jim_action a = { JIM_ACTION_SET_INPUT_GAIN, 0, 0, (int32_t)s->gain_db * 2 };
+        s->post(s, &a);
         s->rec.gain = jim_sample_gain_db(0);
     } else {
         s->rec.gain = jim_sample_gain_db(s->gain_db);
@@ -346,7 +347,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     drumsampler *s = state;
-    s->input_gain = config ? config->input_gain : 0;
+    s->post = config ? config->post : 0;
     uint32_t capacity = 0;
     if (config->bulk && config->bulk_bytes >= 4096u) {
         capacity = (config->bulk_bytes - 3u) / 2u;

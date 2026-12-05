@@ -499,24 +499,31 @@ static void test_golden_and_block_size_invariance(void)
     CHECK_EQ_I(session_hash(128), h64);
 }
 
-/* M7: with the host's input gain (config.input_gain) the gain goes there, the codec's analog stage first (the host's
- * part); what is recorded is the input as it comes, at unity. */
+/* M7, ABI 7: with a host the gain is asked of it (SET_INPUT_GAIN), the codec's analog stage first (the host's part);
+ * what is recorded is the input as it comes, at unity. */
+static int32_t asked_gain = -99;
+static int gain_post(const void *self, const jim_action *a)
+{
+    (void)self;
+    if (a->type == JIM_ACTION_SET_INPUT_GAIN) {
+        asked_gain = a->value;
+    }
+    return 0;
+}
 static void test_host_gain(void)
 {
     for (uint32_t i = 0; i < sizeof state / sizeof state[0]; i++) {
         state[i] = 0;
     }
-    static jim_input_gain gain;
-    gain.half_db = -99;
     jim_module_config config = { .max_frames = 64, .bulk = bulk, .bulk_bytes = jim_engine_sampler.bulk_size,
-                                 .input_gain = &gain };
+                                 .post = gain_post };
     jim_engine_sampler.init(state, &config);
     for (uint32_t n = 0; n < LONG; n++) {
         in[n] = 0x10000000; /* 1/8 full scale */
     }
     send(JIM_EVENT_TAP, 0, 0, 3, 0);
     send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_GAIN, 12);
-    CHECK_EQ_I(gain.half_db, 24); /* +12 dB: the host's to apply */
+    CHECK_EQ_I(asked_gain, 24); /* +12 dB: the host's to apply */
     send(JIM_EVENT_NOTE_ON, 48, 100, 0, 0);
     run_at(0, 4000, in);
     send(JIM_EVENT_NOTE_OFF, 48, 0, 0, 0);

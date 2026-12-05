@@ -25,6 +25,7 @@ static int32_t fast_scratch[256];
 
 /* 120 BPM: 229.6875 frames a tick, exactly; a quarter note (sync "1/4") is 22050 frames. */
 static jim_clock clock120 = { .frames_per_tick_q16 = 15052800u, .bpm_x100 = 12000, .beats_per_bar = 4 };
+static jim_state shared; /* ABI 7: the core's state, its transport's clock the test's */
 
 static q15 choice_value(uint32_t i, uint32_t n)
 {
@@ -48,8 +49,11 @@ static void start(uint32_t bulk_bytes, int with_scratch, const jim_clock *clock)
         .bulk_bytes = bulk_bytes,
         .audio_scratch = with_scratch ? fast_scratch : 0,
         .audio_scratch_bytes = with_scratch ? sizeof fast_scratch : 0u,
-        .clock = clock,
+        .state = clock ? &shared : 0,
     };
+    if (clock) {
+        shared.transport.clock = *clock;
+    }
     jim_engine_delay.init(delay_memory, &config);
 }
 

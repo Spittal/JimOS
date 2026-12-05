@@ -44,14 +44,36 @@ JIM_COLD jim_clock_rate jim_clock_rate_for(uint16_t bpm_x100)
         }
     }
     r.recip = recip;
+    r.grid_q16 = r.frames_per_tick_q16;
+    r.grid_recip = r.recip;
+    return r;
+}
+
+JIM_COLD jim_clock_rate jim_clock_rate_at(uint16_t tempo_x100, uint32_t rate_q16)
+{
+    if (!rate_q16 || rate_q16 == 65536u) {
+        return jim_clock_rate_for(tempo_x100);
+    }
+    rate_q16 = rate_q16 < 32768u ? 32768u : rate_q16 > 131072u ? 131072u : rate_q16;
+    /* tempo x rate: under 2^15 x 2^13, no overflow */
+    const uint32_t heard = ((uint32_t)clamp_bpm(tempo_x100) * (rate_q16 >> 4) + 2048u) >> 12;
+    jim_clock_rate r = jim_clock_rate_for((uint16_t)(heard > 65535u ? 65535u : heard));
+    const jim_clock_rate grid = jim_clock_rate_for(tempo_x100);
+    r.grid_q16 = grid.frames_per_tick_q16;
+    r.grid_recip = grid.recip;
     return r;
 }
 
 /* The fraction of the tick `phase` stands for, 0..2^32-1, such that jim_tick_phase gives `phase` back: the error of
  * the reciprocal and of the shifts is under a fifth of a Q16 step at 40 BPM, the longest tick (tests/test_clock.c). */
+static uint32_t fraction_with(uint32_t phase, uint32_t recip)
+{
+    return jim_tick_mul_hi(phase << 6, recip) << 4;
+}
+
 static uint32_t fraction_of(uint32_t phase, const jim_clock_rate *r)
 {
-    return jim_tick_mul_hi(phase << 6, r->recip) << 4;
+    return fraction_with(phase, r->recip);
 }
 
 JIM_COLD void jim_clock_init(jim_clock_counter *c, uint16_t bpm_x100, uint8_t beats_per_bar)
@@ -64,29 +86,34 @@ JIM_COLD void jim_clock_init(jim_clock_counter *c, uint16_t bpm_x100, uint8_t be
     c->applied_seq = 0;
     c->beats_per_bar = beats_per_bar >= 1u && beats_per_bar <= 16u ? beats_per_bar : 4u;
     c->running = 0;
-    c->followed_bpm = c->rate.bpm_x100;
+    c->followed_tempo = c->rate.bpm_x100;
+    c->followed_rate = 65536u;
     jim_clock_publish(c);
+}
+
+JIM_COLD static void post(jim_clock_counter *c, jim_clock_rate r)
+{
+    const uint32_t seq = c->posted_seq + 1u;
+    c->posted[seq & 1u] = r;
+    __asm__ volatile("" ::: "memory"); /* the slot is written before the audio path can see its number */
+    c->posted_seq = seq;
 }
 
 JIM_COLD void jim_clock_set_tempo(jim_clock_counter *c, uint16_t bpm_x100)
 {
-    const uint32_t seq = c->posted_seq + 1u;
-    c->posted[seq & 1u] = jim_clock_rate_for(bpm_x100);
-    __asm__ volatile("" ::: "memory"); /* the slot is written before the audio path can see its number */
-    c->posted_seq = seq;
-    c->followed_bpm = clamp_bpm(bpm_x100);
+    post(c, jim_clock_rate_for(bpm_x100));
+    c->followed_tempo = clamp_bpm(bpm_x100);
+    c->followed_rate = 65536u;
 }
 
-JIM_COLD void jim_clock_follow(jim_clock_counter *c, const jim_clock *wanted)
+JIM_COLD void jim_clock_follow(jim_clock_counter *c, uint16_t tempo_x100, uint32_t rate_q16)
 {
-    if (!wanted) {
+    if (!tempo_x100 || (clamp_bpm(tempo_x100) == c->followed_tempo && rate_q16 == c->followed_rate)) {
         return;
     }
-    if (wanted->bpm_x100 && clamp_bpm(wanted->bpm_x100) != c->followed_bpm) {
-        jim_clock_set_tempo(c, wanted->bpm_x100);
-    }
-    c->beats_per_bar = wanted->beats_per_bar >= 1u && wanted->beats_per_bar <= 16u ? wanted->beats_per_bar : 4u;
-    c->running = wanted->running ? 1u : 0u;
+    post(c, jim_clock_rate_at(tempo_x100, rate_q16));
+    c->followed_tempo = clamp_bpm(tempo_x100);
+    c->followed_rate = rate_q16;
 }
 
 const jim_clock *jim_clock_publish(jim_clock_counter *c)
@@ -136,13 +163,13 @@ static uint32_t start_q8(uint32_t tick, uint32_t length)
 
 void jim_clock_locate(jim_clock_counter *c, uint32_t frames)
 {
-    const uint32_t length = c->rate.frames_per_tick_q16;
-    if (!length || frames > JIM_CLOCK_LOCATE_MAX) {
+    const uint32_t length = c->rate.grid_q16, heard = c->rate.frames_per_tick_q16;
+    if (!length || !heard || frames > JIM_CLOCK_LOCATE_MAX) {
         return;
     }
     /* frames x 2^16 / length = frames x recip / 2^38 (recip = 2^54 / length): near, then the exact tick by
      * comparing starts (one step either way at most) */
-    uint32_t tick = jim_tick_mul_hi(frames << 6, c->rate.recip) >> 12;
+    uint32_t tick = jim_tick_mul_hi(frames << 6, c->rate.grid_recip) >> 12;
     const uint32_t at = frames << 8;
     for (int k = 0; k < 4; k++) {
         const uint32_t start = start_q8(tick, length);
@@ -151,9 +178,14 @@ void jim_clock_locate(jim_clock_counter *c, uint32_t frames)
         } else if (start_q8(tick + 1u, length) <= at) {
             tick++;
         } else {
-            const uint32_t phase = (at - start) << 8;
+            uint32_t phase = (at - start) << 8;
+            phase = phase < length ? phase : length - 1u;
+            if (length != heard) { /* as far into the heard tick as into the grid's */
+                phase = jim_tick_phase(fraction_with(phase, c->rate.grid_recip), heard);
+                phase = phase < heard ? phase : heard - 1u;
+            }
             c->tick = tick;
-            c->phase = phase < length ? phase : length - 1u;
+            c->phase = phase;
             return;
         }
     }
