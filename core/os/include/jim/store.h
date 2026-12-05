@@ -11,6 +11,8 @@
 
 #include <stdint.h>
 
+#include "jim/module.h"
+
 #define JIM_STORE_NAME_MAX 24u
 #define JIM_STORE_PATH_MAX 96u
 
@@ -24,20 +26,31 @@ int jim_store_remove(const char *dir, const char *name);
 /* 1 if `name` is a valid file name. */
 int jim_store_name_ok(const char *name);
 
-/* The sample library (ADR 0009: samples live apart from sounds; browsed from the mic key). Its files are
- * "samples/NAME.wav": 16-bit mono 44.1 kHz PCM WAV. */
+/* The sample library (ADR 0011, E139): every audio file on the drive, where it is; nothing is imported. A sample is its
+ * path ("content/audio/factory_synth/acidrone.raw"), a folder the directory holding it; the top lists the folders
+ * that hold audio, JimOS's own (samples/) first. Audio: .wav (RIFF, 16-bit PCM, 44.1 kHz, mono or stereo), .aif and
+ * .aiff (AIFF or AIFF-C uncompressed, the same), .raw (headerless 16-bit little-endian mono 44.1 kHz). Files under
+ * 64 bytes are left out (placeholders). Main loop only. The jim_samples (jim/module.h) modules get. */
 #define JIM_SAMPLES_DIR "samples"
-/* How many samples, and the `index`-th's name (without ".wav"); 0, or -1 past the end. */
-uint32_t jim_samples_count(void);
-int jim_samples_name(uint32_t index, char *out, uint32_t max);
-/* The `index`-th sample's file size in bytes (0 past the end): shown in the browser (the owner, 2026-12-03). */
-uint32_t jim_samples_bytes(uint32_t index);
-/* The `index`-th sample's 16-bit frames into `into`, at most `max_bytes`: bytes read, or -1 (no such sample, or not
- * 16-bit mono 44.1 kHz PCM WAV). By name: the same. */
-int32_t jim_samples_read(uint32_t index, void *into, uint32_t max_bytes);
-int32_t jim_samples_read_named(const char *name, void *into, uint32_t max_bytes);
-/* Saves 16-bit mono frames as a new sample named "sample NN" (the first free number, 01-99); its name into `name`.
- * 0, or -1. */
-int jim_samples_add(const void *frames, uint32_t bytes, char *name, uint32_t name_max);
+#define JIM_SAMPLES_FOLDERS_MAX 64u
+#define JIM_SAMPLES_FILES_MAX 768u
+/* Every main-loop pass: the drive walked a step at a time (a directory listing or a few headers: on the unit about
+ * 2 ms), once the storage is ready and again when its files change (polled every half second; kept until then). */
+void jim_samples_step(uint32_t now_ms);
+/* 1 while the drive is being walked (the rows shown are the last complete walk's, or none yet). */
+int jim_samples_indexing(void);
+/* `folder`'s rows ("": the top, the folders): how many, or -1 if there is no such folder. */
+int32_t jim_samples_count(const char *folder);
+/* The `index`-th row of `folder`: 0, or -1 past the end. */
+int jim_samples_entry(const char *folder, uint32_t index, jim_sample_entry *out);
+/* Up to `max_bytes` of the sample's 16-bit mono frames (stereo mixed down) from frame `frame` into `into` (a piece:
+ * call again from where it ended for the rest): bytes read, 0 past its end, -1 not a sample (or no such file), -2 the
+ * storage isn't ready yet. Any path, indexed or not. */
+int32_t jim_samples_read(const char *path, uint32_t frame, void *into, uint32_t max_bytes);
+/* Saves 16-bit mono frames as a new sample "samples/sample NN.wav" (the first free number, 01-99); its path into
+ * `path`. 0, or -1. */
+int jim_samples_add(const void *frames, uint32_t bytes, char *path, uint32_t path_max);
+/* The functions above as modules get them (config->samples). */
+extern const jim_samples jim_samples_library;
 
 #endif

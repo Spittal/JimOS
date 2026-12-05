@@ -144,9 +144,10 @@ int jim_os_midi_out(uint8_t message[3]);
  * and the keyboard plays the source again. 0, or -1 (none there). */
 int jim_os_note_on(jim_unit channel, int on);
 int jim_os_note_is_on(jim_unit channel);
-/* The library's sample `index` (jim_samples_*) into the keyboard's sampler (a source with bulk_used), its controls
- * kept: the library module's orange click (jim_library_take_request, polled by the platform). 0, or -1. */
-int jim_os_take_sample(uint32_t index);
+/* The library's sample at `path` (jim/store.h's jim_samples_*) into the keyboard's sampler (a source with bulk_used),
+ * its controls kept: the library module's orange click (jim_library_take_request, polled by the platform). A long
+ * sample is read a piece a pass, the old sampler playing meanwhile ("loading" in the bar; E139). 0, or -1. */
+int jim_os_take_sample(const char *path);
 /* A modulator's target (ADR 0009): modulator `mod` (0..JIM_MODS_MAX-1) of a channel or the master moves parameter
  * `param` of the module at (target, place) (-1: none). Its base is what that parameter's screen shows; each chunk the
  * modulator's offset is added and sent when it changed. Targets follow their places when a chain changes; a removed
@@ -177,7 +178,7 @@ int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_module *module
 void jim_os_set_values(jim_unit unit, unsigned place, const int16_t values[JIM_PARAM_COUNT]);
 /* A place's big memory and its size, or null. */
 const void *jim_os_slot_bulk(jim_unit unit, unsigned place, uint32_t *bytes);
-/* The library sample loaded into a place ("" none); whether what its module uses of bulk changed since (a recording):
+/* The library sample loaded into a place, its path ("" none); whether what its module uses of bulk changed since (a recording):
  * then saving it writes a new sample (jim_samples_add) and tells the host its name with jim_os_slot_sample_saved. */
 const char *jim_os_slot_sample(jim_unit unit, unsigned place);
 int jim_os_slot_sample_changed(jim_unit unit, unsigned place);

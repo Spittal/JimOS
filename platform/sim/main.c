@@ -33,7 +33,7 @@
  *   cpu PERMILLE|none        the audio's load reads PERMILLE (of its time) from now, as if measured: the bottom bar's
  *                            meter, the guard's refusals (jim_os_cpu_pretend); "none": not measured, as at start
  *   instrument synth|drum NAME [SAMPLE]  Sampler hook: the channel's source at run time (jim_os_set_source), from
- *                            its instruments (sub, sampler; drumsynth, drumsampler), with a library sample if named
+ *                            its instruments (sub, sampler; drumsynth, drumsampler), with a sample if given (its path: samples/x.wav)
  *   input library            Sampler hook: the input channel's source is the sample library's module (ADR 0009)
  *   input wav FILE           the platform's input from now on: FILE (relative to the script), then silence
  *   store put FILE PATH      a file (relative to the script) into the store at PATH (the rest of the line; ADR 0009)
@@ -370,8 +370,9 @@ static void render_audio(void)
 static void library_hook(void)
 {
     if (jim_os_slot_module(JIM_UNIT_INPUT, 0) == &jim_engine_library) {
-        const int32_t index = jim_library_take_request(jim_os_slot_state(JIM_UNIT_INPUT, 0));
-        if (index >= 0 && jim_os_take_sample((uint32_t)index) != 0) {
+        char path[JIM_SAMPLE_PATH_MAX + 1u];
+        if (jim_library_take_request(jim_os_slot_state(JIM_UNIT_INPUT, 0), path, sizeof path) &&
+            jim_os_take_sample(path) != 0) {
             jim_hal_log(JIM_LOG_WARN, "library", "no sampler to take it");
         }
     }

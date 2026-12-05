@@ -66,6 +66,7 @@ static struct {
     int help_scroll; /* E104: the first line of help shown (orange scrolls a help that doesn't fit) */
     int animated;    /* E104: the last frame drew icons, which move: keep drawing frames */
     char notice[JIM_UI_VALUE_MAX]; /* a word in the bottom bar for a few seconds (the guard: "over budget: eq off") */
+    uint8_t loading; /* E139: 1 + the unit whose new source's sample is being read (0: none) */
     uint32_t notice_until;         /* ms */
     int shift;  /* the shift key is held */
     int rec_held; /* the rec key is held: a keyboard key starts the tape recording (the owner, 2026-12-04) */
@@ -2246,6 +2247,8 @@ static int shown_load(int load)
     return load < 0 ? -1 : (JIM_UI_LOAD_W - 2) * v / 1000 * 4 + (v >= JIM_UI_LOAD_HIGH) * 2 + (v >= JIM_UI_LOAD_BUSY);
 }
 
+static void loading_notice(uint32_t now_ms);
+
 void jim_os_tick(uint32_t now_ms)
 {
     os.now_ms = now_ms;
@@ -2320,6 +2323,8 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     jim_audio_album();
+    jim_samples_step(now_ms); /* E139: the sample library walks the drive, a step a pass */
+    loading_notice(now_ms);
     for (int i = 0; i < 2; i++) { /* ADR 0009: a new source playing the shared voice gets the channel's bank */
         const jim_unit u = i ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
         const jim_module *m = jim_os_slot_module(u, 0);
@@ -2441,26 +2446,70 @@ uint32_t jim_os_frames(void)
     return os.frames;
 }
 
-int jim_os_take_sample(uint32_t index)
+/* A sample's name as shown: its file's name without the extension ("content/audio/drum/kick.raw": "kick"). */
+static void sample_title(const char *path, char *out, int max)
+{
+    const char *name = path;
+    for (const char *p = path; *p; p++) {
+        name = *p == '/' ? p + 1 : name;
+    }
+    int n = 0, dot = -1;
+    for (; name[n]; n++) {
+        dot = name[n] == '.' ? n : dot;
+    }
+    const int keep = dot > 0 ? dot : n;
+    jim_str_copy(out, keep + 1 < max ? keep + 1 : max, name);
+}
+
+int jim_os_take_sample(const char *path)
 {
     const jim_unit u = keyboard_channel();
     const jim_module *m = jim_os_slot_module(u, 0);
     const uint8_t *shown = jim_audio_values(u, 0);
-    char name[JIM_STORE_NAME_MAX + 1u];
-    if (!m || !m->bulk_used || !shown || jim_samples_name(index, name, sizeof name) != 0) {
+    if (!m || !m->bulk_used || !shown || !path || !path[0]) {
         return -1;
     }
     int16_t values[JIM_PARAM_COUNT]; /* it keeps its controls */
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         values[p] = (int16_t)(shown[p] * Q15_MAX / VALUE_MAX);
     }
-    if (jim_os_set_source(u, m, values, 0, 0, 0, name) != 0) {
+    if (jim_os_set_source(u, m, values, 0, 0, 0, path) != 0) {
         return -1;
     }
-    jim_str_copy(os.notice, sizeof os.notice, name);
-    os.notice_until = os.now_ms + 3000u;
+    if (jim_audio_loading(u, 0) < 0) { /* read whole already (else "loading" until it is: loading_notice) */
+        sample_title(path, os.notice, sizeof os.notice);
+        os.notice_until = os.now_ms + 3000u;
+    }
     os.dirty = 1;
     return 0;
+}
+
+/* E139: a sample still loading into a new source: "loading 40%" in the bar, then its name for 3 s. */
+static void loading_notice(uint32_t now_ms)
+{
+    int percent = -1;
+    unsigned u = 0;
+    for (; u < JIM_UNITS && percent < 0; u++) {
+        percent = jim_audio_loading((jim_unit)u, 0);
+    }
+    if (percent >= 0) {
+        char text[JIM_UI_VALUE_MAX], n[12];
+        jim_str_copy(text, sizeof text, "loading ");
+        jim_decimal(n, percent);
+        jim_str_append(text, sizeof text, n);
+        jim_str_append(text, sizeof text, "%");
+        os.loading = (uint8_t)u; /* (u is one past it) */
+        if (!jim_str_equal(text, os.notice) || (int32_t)(now_ms - os.notice_until) >= 0) {
+            jim_str_copy(os.notice, sizeof os.notice, text);
+            os.dirty |= !os.asleep;
+        }
+        os.notice_until = now_ms + 1000u;
+    } else if (os.loading) {
+        sample_title(jim_os_slot_sample((jim_unit)(os.loading - 1u), 0), os.notice, sizeof os.notice);
+        os.loading = 0;
+        os.notice_until = now_ms + 3000u;
+        os.dirty |= !os.asleep;
+    }
 }
 
 void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_PARAM_COUNT])
