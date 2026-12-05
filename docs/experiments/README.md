@@ -7026,3 +7026,8 @@ drumsynth and sampler start slow and are moved within 0.2 s (`memory: moved to i
 the same boot, the 10 s cpu line at rest: synth/sampler 2 -> 1 per mille (fast), tape 105 -> 107 (its code from
 SDRAM), all 121 -> 123; 0 late. Both builds show a 151 ms main-loop pass at the restore: the sampler sound's, not this
 change (to look at).
+
+**Clears measured (E144, unit, RAM run):** the core logs a clear over 4 ms. At boot the multitrack's 31 MB share takes
+1.12 s and the album's 6 MB 0.34 s (memory DMA in 8 KB pieces, behind the video: about 28 MB/s); a sampler's 1 MB at
+the restore 42 ms, part of the restore's 152 ms pass (the rest is elsewhere in the restore, to find). Next: clear freed
+big memory a slice a pass in the background, so a new module's comes clean.

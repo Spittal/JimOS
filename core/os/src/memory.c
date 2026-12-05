@@ -1,7 +1,9 @@
 #include "memory.h"
 
 #include "arena.h"
+#include "jim/gfx.h" /* jim_str_copy, jim_decimal */
 #include "jim/hal.h"
+#include "jim/module.h"
 #include "jim/os.h"
 
 #if defined(__bfin__)
@@ -189,7 +191,19 @@ JIM_COLD static void *from_pools(jim_arena *pools, unsigned count, uint32_t byte
 JIM_COLD static void *cleared(void *p, uint32_t bytes)
 {
     if (p) {
+        const uint32_t t0 = jim_hal_cycles(), hz = jim_hal_cycles_hz();
         jim_hal_clear(p, (bytes + 31u) & ~31u); /* the unit: by memory DMA in SDRAM (E40, E63) */
+        const uint32_t us = hz ? (jim_hal_cycles() - t0) / (hz / 1000000u) : 0u;
+        if (us > 4000u) { /* a main-loop pass's share: say so (docs/memory.md) */
+            char line[48], n[12];
+            jim_str_copy(line, sizeof line, "cleared KB ");
+            jim_decimal(n, (int32_t)(bytes >> 10));
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, " in us ");
+            jim_decimal(n, (int32_t)us);
+            jim_str_append(line, sizeof line, n);
+            jim_hal_log(JIM_LOG_INFO, "memory", line);
+        }
     }
     return p;
 }
