@@ -145,12 +145,28 @@ typedef struct jim_clock {
 #define JIM_NOTES_MAX 16u /* events a note effect may give a chunk */
 
 /* ABI 6: the sample library (the owner: samples live apart from sounds, browsed from the mic key). Main-loop code only
- * (idle, background, load): it reads storage and may take milliseconds. Never from process() or handle_event(). */
+ * (idle, background, load): it reads storage and may take milliseconds. Never from process() or handle_event().
+ *
+ * ABI 6 amendment (E139, ADR 0011): every audio file on the drive, where it is, by folder. A sample is its path
+ * ("content/audio/drum/kick.raw"); a folder is the directory holding it. The top ("") lists the folders that hold
+ * audio, "samples" (JimOS's own) first. The drive is walked a step a main-loop pass, so rows may still be coming
+ * (`indexing`). `read` gives a piece: a module loads a long sample over several idle() calls. */
+#define JIM_SAMPLE_PATH_MAX 96u  /* characters in a sample's or a folder's path */
+#define JIM_SAMPLE_SHOWN_MAX 40u /* characters in an entry's name as shown */
+typedef struct jim_sample_entry {
+    char path[JIM_SAMPLE_PATH_MAX + 1u];  /* the folder's or the file's */
+    char name[JIM_SAMPLE_SHOWN_MAX + 1u]; /* a folder: its path; a file: its name without the extension */
+    uint32_t bytes;                       /* a file's size; a folder: its files' sizes summed */
+    uint32_t frames;                      /* a file's length in frames (44.1 kHz); a folder: how many files */
+    uint8_t folder;
+} jim_sample_entry;
 typedef struct jim_samples {
-    uint32_t (*count)(void);
-    int (*name)(uint32_t index, char *out, uint32_t max);           /* 0, or -1 past the end */
-    int32_t (*read)(uint32_t index, void *into, uint32_t max_bytes); /* 16-bit mono 44.1 kHz: bytes read, or -1 */
-    uint32_t (*bytes)(uint32_t index); /* ABI 6 amendment (M7): its file's size (0 past the end), for a browser */
+    int32_t (*count)(const char *folder); /* its rows ("" the top: the folders), or -1: no such folder */
+    int (*entry)(const char *folder, uint32_t index, jim_sample_entry *out); /* 0, or -1 past the end */
+    /* Up to max_bytes of 16-bit mono frames from frame `frame` (stereo mixed down): bytes read (0 past the end), -1 not
+     * a sample, -2 the storage isn't ready (ask again later) */
+    int32_t (*read)(const char *path, uint32_t frame, void *into, uint32_t max_bytes);
+    int (*indexing)(void); /* 1 while the drive is still being walked */
 } jim_samples;
 
 /* ABI 6 amendment (M7, ADR 0009): the unit's motion, the accelerometer, read-only, updated by the host in the main

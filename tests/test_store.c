@@ -117,47 +117,185 @@ static void test_files(void)
     CHECK_EQ_I(nand.violations, 0);
 }
 
+/* The library's walk to its end from time `*now` (a step a main-loop pass, the driver's step between): the steps. */
+static unsigned walk_all(uint32_t *now)
+{
+    *now += 1000u; /* past the poll's half second */
+    jim_samples_step(*now);
+    unsigned steps = 1;
+    while (jim_samples_indexing() && steps < 100000u) {
+        ticks(1);
+        jim_samples_step(*now);
+        steps++;
+    }
+    return steps;
+}
+
+static int entry_is(const char *folder, uint32_t i, const char *path, const char *name, uint32_t bytes, uint32_t frames)
+{
+    jim_sample_entry e;
+    if (jim_samples_entry(folder, i, &e) != 0) {
+        return 0;
+    }
+    const int ok = jim_str_equal(e.path, path) && jim_str_equal(e.name, name) && e.bytes == bytes && e.frames == frames;
+    if (!ok) {
+        test_print("     got ");
+        test_print(e.path);
+        test_print(" / ");
+        test_print(e.name);
+        test_print("\n");
+    }
+    return ok;
+}
+
+/* An AIFF (or AIFF-C, `compression` "NONE" or "sowt") of `n` 16-bit frames of `channels` from `pcm` (already in its
+ * byte order) into `out`: its length. */
+static uint32_t make_aiff(uint8_t *out, int aifc, const char *compression, unsigned channels, const uint8_t *pcm,
+                          uint32_t n)
+{
+    static const uint8_t rate[10] = { 0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0 };
+    uint32_t at = 0;
+    const uint32_t comm = aifc ? 22u + 2u : 18u, data = n * 2u * channels;
+    const uint32_t form = 4u + 8u + comm + 8u + 8u + data;
+#define B4(v) out[at++] = (uint8_t)((v) >> 24), out[at++] = (uint8_t)((v) >> 16), out[at++] = (uint8_t)((v) >> 8), \
+              out[at++] = (uint8_t)(v)
+    memcpy(out + at, "FORM", 4), at += 4;
+    B4(form);
+    memcpy(out + at, aifc ? "AIFC" : "AIFF", 4), at += 4;
+    memcpy(out + at, "COMM", 4), at += 4;
+    B4(comm);
+    out[at++] = 0, out[at++] = (uint8_t)channels;
+    B4(n);
+    out[at++] = 0, out[at++] = 16;
+    memcpy(out + at, rate, 10), at += 10;
+    if (aifc) {
+        memcpy(out + at, compression, 4), at += 4;
+        out[at++] = 0, out[at++] = 0; /* an empty name, padded */
+    }
+    memcpy(out + at, "SSND", 4), at += 4;
+    B4(8u + data);
+    B4(0u);
+    B4(0u);
+    memcpy(out + at, pcm, data), at += data;
+#undef B4
+    return at;
+}
+
+/* The sample library (E139) over the unit's storage: every audio file on the drive where it is, by folder, walked a
+ * step a pass once the storage is ready and again when it changes; .wav (mono, stereo mixed down), .raw, .aif in
+ * their byte orders; pieces from any frame; placeholders and other rates left out; JimOS's own folder first. */
 static void test_samples(void)
 {
-    start(1);
-    CHECK_EQ_I(jim_samples_count(), 0);
+    nand_ram_init(&nand, nand_mem, HELD);
+    CHECK_EQ_I(jim_op1_store_begin(nand_ram_flash(&nand), index_mem, sizeof index_mem, queue_mem, sizeof queue_mem), 0);
+    uint32_t now = 0;
+    jim_samples_step(now); /* mounting: the storage isn't ready, so no walk yet, nothing listed */
+    CHECK_EQ_I(jim_samples_count(""), 0);
+    CHECK(jim_samples_indexing()); /* (the library says the drive is being read) */
+    int16_t back[200] = { 0 };
+    CHECK_EQ_I(jim_samples_read("content/audio/x.raw", 0, back, sizeof back), -2); /* not ready: ask again */
+    for (int i = 0; i < 100000 && jim_op1_store_fs()->state == JIM_FS_MOUNTING; i++) {
+        jim_op1_store_tick();
+    }
     int16_t frames[100];
     for (int i = 0; i < 100; i++) {
         frames[i] = (int16_t)(i * 300 - 15000);
     }
-    char name[32];
-    CHECK_EQ_I(jim_samples_add(frames, sizeof frames, name, sizeof name), 0);
-    CHECK(jim_str_equal(name, "sample 01"));
-    CHECK_EQ_I(jim_samples_add(frames, 20, name, sizeof name), 0);
-    CHECK(jim_str_equal(name, "sample 02"));
-    CHECK_EQ_I(jim_samples_count(), 2);
-    CHECK_EQ_I(jim_samples_name(0, name, sizeof name), 0);
-    CHECK(jim_str_equal(name, "sample 01"));
-    int16_t back[100] = { 0 };
-    CHECK_EQ_I(jim_samples_read(0, back, sizeof back), (int32_t)sizeof frames);
-    CHECK(memcmp(back, frames, sizeof frames) == 0);
-    CHECK_EQ_I(jim_samples_read_named("sample 02", back, sizeof back), 20);
-    CHECK_EQ_I(jim_samples_read(0, back, 10), 10); /* at most what fits */
-    /* A WAV with a LIST chunk before its data, as other programs write them; and one that is stereo: refused. */
+    char path[JIM_SAMPLE_PATH_MAX + 1u];
+    CHECK_EQ_I(jim_samples_add(frames, sizeof frames, path, sizeof path), 0);
+    CHECK(jim_str_equal(path, "samples/sample 01.wav"));
+    CHECK_EQ_I(jim_samples_add(frames, 20, path, sizeof path), 0);
+    CHECK(jim_str_equal(path, "samples/sample 02.wav"));
+    /* A WAV with a LIST chunk before its data, as other programs write them; the same in stereo; at 48 kHz (left out) */
     static const uint8_t listed[] = { 'R', 'I', 'F', 'F', 50, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0,
                                       0, 0, 1, 0, 1, 0, 0x44, 0xAC, 0, 0, 0x88, 0x58, 1, 0, 2, 0, 16, 0, 'L', 'I',
-                                      'S', 'T', 3, 0, 0, 0, 'a', 'b', 'c', 0, 'd', 'a', 't', 'a', 4, 0, 0, 0, 1, 2, 3,
-                                      4 };
+                                      'S', 'T', 3, 0, 0, 0, 'a', 'b', 'c', 0, 'd', 'a', 't', 'a', 8, 0, 0, 0, 1, 2, 3,
+                                      4, 0x10, 0x00, 0x30, 0x00 };
     CHECK_EQ_I(jim_store_write(JIM_SAMPLES_DIR, "other.wav", listed, sizeof listed), 0);
-    CHECK_EQ_I(jim_samples_read_named("other", back, sizeof back), 4);
-    CHECK_EQ_I(back[0], 0x0201);
     uint8_t stereo[sizeof listed];
     memcpy(stereo, listed, sizeof listed);
     stereo[22] = 2;
-    CHECK_EQ_I(jim_store_write(JIM_SAMPLES_DIR, "stereo.wav", stereo, sizeof stereo), 0);
-    CHECK_EQ_I(jim_samples_read_named("stereo", back, sizeof back), -1);
-    CHECK_EQ_I(jim_store_write(JIM_SAMPLES_DIR, "notes.txt", "x", 1), 0); /* not a .wav: not a sample */
-    CHECK_EQ_I(jim_samples_count(), 4);
-    flush();
-    start(0);
-    CHECK_EQ_I(jim_samples_count(), 4);
-    CHECK_EQ_I(jim_samples_read_named("sample 01", back, sizeof back), (int32_t)sizeof frames);
+    CHECK_EQ_I(jim_hal_store_write("content/audio/drum/stereo.wav", stereo, sizeof stereo, 0, 0), 0);
+    uint8_t other_rate[sizeof listed];
+    memcpy(other_rate, listed, sizeof listed);
+    other_rate[24] = 0x80, other_rate[25] = 0xBB; /* 48000 */
+    CHECK_EQ_I(jim_hal_store_write("user/audio/synth/fast.wav", other_rate, sizeof other_rate, 0, 0), 0);
+    /* .raw: headerless 16-bit little-endian mono; one of 1 byte, a placeholder */
+    uint8_t raw[4000];
+    for (unsigned i = 0; i < 2000u; i++) {
+        raw[2u * i] = (uint8_t)(i * 7u), raw[2u * i + 1u] = (uint8_t)(i >> 3);
+    }
+    CHECK_EQ_I(jim_hal_store_write("content/audio/synth/tone.raw", raw, sizeof raw, 0, 0), 0);
+    CHECK_EQ_I(jim_hal_store_write("content/audio/synth/empty.raw", raw, 1, 0, 0), 0);
+    CHECK_EQ_I(jim_hal_store_write("content/audio/synth/notes.txt", raw, 100, 0, 0), 0);
+    /* AIFF: big-endian mono; AIFF-C "sowt": little-endian stereo */
+    static const uint8_t be[12] = { 0x12, 0x34, 0xFF, 0xFE, 0x00, 0x01, 0, 0, 0, 0, 0, 0 };
+    uint8_t aiff[128];
+    uint32_t n = make_aiff(aiff, 0, 0, 1, be, 6);
+    CHECK_EQ_I(jim_hal_store_write("content/audio/drum/kit.aif", aiff, n, 0, 0), 0);
+    static const uint8_t sowt[8] = { 0x10, 0x00, 0x30, 0x00, 0xF0, 0xFF, 0xF0, 0xFF };
+    n = make_aiff(aiff, 1, "sowt", 2, sowt, 2);
+    CHECK_EQ_I(jim_hal_store_write("content/audio/drum/Kit B.AIFF", aiff, n, 0, 0), 0);
+    CHECK_EQ_I(jim_hal_store_write("mod/deep/a/b/c/d/e/f/x.raw", raw, 200, 0, 0), 0); /* deeper than the walk goes */
+    const unsigned steps = walk_all(&now);
+    CHECK(steps > 8u); /* a step a pass: a directory's files, or its directories, a step */
+    /* the folders: JimOS's own first, then the drive's in name order; user/audio/synth's only file is 48 kHz */
+    CHECK_EQ_I(jim_samples_count(""), 3);
+    CHECK(entry_is("", 0, "samples", "samples", 244u + 64u + 64u, 3u));
+    CHECK(entry_is("", 1, "content/audio/drum", "content/audio/drum", 68u + 66u + (uint32_t)sizeof stereo, 3u));
+    CHECK(entry_is("", 2, "content/audio/synth", "content/audio/synth", 4000u, 1u));
+    CHECK_EQ_I(jim_samples_count("user/audio/synth"), -1);
+    CHECK_EQ_I(jim_samples_count("content/audio/synth"), 1);
+    CHECK(entry_is("content/audio/synth", 0, "content/audio/synth/tone.raw", "tone", 4000u, 2000u));
+    CHECK(entry_is("content/audio/drum", 0, "content/audio/drum/Kit B.AIFF", "Kit B", 68u, 2u));
+    CHECK(entry_is("content/audio/drum", 1, "content/audio/drum/kit.aif", "kit", 66u, 6u));
+    CHECK(entry_is("content/audio/drum", 2, "content/audio/drum/stereo.wav", "stereo", (uint32_t)sizeof stereo, 2u));
+    CHECK(entry_is("samples", 0, "samples/other.wav", "other", (uint32_t)sizeof listed, 4u));
+    CHECK(entry_is("samples", 1, "samples/sample 01.wav", "sample 01", 244u, 100u));
+    jim_sample_entry e;
+    CHECK_EQ_I(jim_samples_entry("samples", 3, &e), -1);
+    /* reading: whole, in pieces from any frame, at most what fits, 0 past the end */
+    CHECK_EQ_I(jim_samples_read("samples/sample 01.wav", 0, back, sizeof back), (int32_t)sizeof frames);
     CHECK(memcmp(back, frames, sizeof frames) == 0);
+    CHECK_EQ_I(jim_samples_read("samples/sample 01.wav", 90, back, sizeof back), 20);
+    CHECK_EQ_I(back[0], frames[90]);
+    CHECK_EQ_I(jim_samples_read("samples/sample 01.wav", 0, back, 10), 10);
+    CHECK_EQ_I(jim_samples_read("samples/sample 01.wav", 100, back, sizeof back), 0);
+    CHECK_EQ_I(jim_samples_read("samples/other.wav", 0, back, sizeof back), 8);
+    CHECK(back[0] == 0x0201 && back[2] == 0x10 && back[3] == 0x30);
+    CHECK_EQ_I(jim_samples_read("content/audio/drum/stereo.wav", 0, back, sizeof back), 4); /* (l + r) / 2 */
+    CHECK(back[0] == (0x0201 + 0x0403) / 2 && back[1] == (0x10 + 0x30) / 2);
+    CHECK_EQ_I(jim_samples_read("content/audio/drum/kit.aif", 0, back, sizeof back), 12);
+    CHECK(back[0] == 0x1234 && back[1] == -2 && back[2] == 1);
+    CHECK_EQ_I(jim_samples_read("content/audio/drum/Kit B.AIFF", 0, back, sizeof back), 4);
+    CHECK(back[0] == (0x10 + 0x30) / 2 && back[1] == -16);
+    static int16_t piece[2000];
+    int32_t got = 0;
+    for (uint32_t at = 0; at < 2000u; at += 300u) { /* a piece at a time, as the loaders read */
+        got += jim_samples_read("content/audio/synth/tone.raw", at, piece + at, 600u);
+    }
+    CHECK_EQ_I(got, 4000);
+    CHECK(memcmp(piece, raw, sizeof raw) == 0);
+    CHECK_EQ_I(jim_samples_read("user/audio/synth/fast.wav", 0, back, sizeof back), -1); /* 48 kHz */
+    CHECK_EQ_I(jim_samples_read("content/audio/synth/notes.txt", 0, back, sizeof back), -1);
+    CHECK_EQ_I(jim_samples_read("content/audio/none.raw", 0, back, sizeof back), -1);
+    /* kept until the drive changes: then walked again, the old rows shown until the new walk is whole */
+    CHECK_EQ_I(walk_all(&now), 1u);
+    CHECK_EQ_I(jim_hal_store_write("user/audio/synth/new.raw", raw, 400, 0, 0), 0);
+    now += 1000u;
+    jim_samples_step(now);
+    CHECK(jim_samples_indexing());
+    CHECK_EQ_I(jim_samples_count(""), 3);
+    walk_all(&now);
+    CHECK_EQ_I(jim_samples_count(""), 4);
+    CHECK(entry_is("", 3, "user/audio/synth", "user/audio/synth", 400u, 1u));
+    flush();
+    start(0); /* after a restart, the same */
+    walk_all(&now);
+    CHECK_EQ_I(jim_samples_count(""), 4);
+    CHECK_EQ_I(jim_samples_read("samples/sample 01.wav", 0, back, sizeof back), (int32_t)sizeof frames);
+    CHECK(memcmp(back, frames, sizeof frames) == 0);
+    CHECK_EQ_I(nand.violations, 0);
 }
 
 /* ---- the files over USB (store_usb.c), as tools/jimos.py sends them ---- */

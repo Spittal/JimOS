@@ -37,6 +37,9 @@ int jim_audio_reached(uint32_t mark);
 #define JIM_ALBUM_DIR "album"
 #define JIM_ALBUM_FILE "recording.wav"
 void jim_audio_album(void);
+/* E139: whether `unit`'s new source is still having its sample read (the old one plays meanwhile): how far, 0-99, and
+ * the sample's path; -1 if not. */
+int jim_audio_loading(jim_unit unit, const char **sample);
 /* The input channel heard (the mic key, tape.md T8). */
 void jim_audio_monitor(int on);
 

@@ -10,8 +10,9 @@
  *     CHAN  u8: 0 synth, 1 drum
  *     MODL  one per module, in place order: u8 place (0 the source, 1..8 its effects), u8 id length, the id,
  *           u16 the module's state version, u8 value count (8), the values as q15 (i16; -1: the host keeps none),
- *           u8 sample name length, the sample's name in the library (0: none; the owner: samples live apart from
- *           sounds, a sound only names one), u32 state length, the state (what the module's save() wrote)
+ *           u8 sample path length, the sample's path on the drive (0: none; at most 96: "samples/sample 01.wav",
+ *           "content/audio/drum/kick.raw"; the owner: samples live apart from sounds, a sound only names one;
+ *           E139), u32 state length, the state (what the module's save() wrote)
  *           then u8 1 if the player turned it off (white's click)
  *     MODU  a modulator (2026-12-04), in the list's order: as MODL (`place` its row, 0..7), then u8 off, i8 its
  *           target's place in this sound (0 the source, 1..8 an effect; -1 none), i8 the target's parameter (-1 none),
@@ -41,7 +42,7 @@
 #define JIM_SOUND_MAX 4096u    /* a whole sound file, at most (2048 until the endless sequencer's chords, 2026-12-03) */
 #define JIM_STATE_MAX 1024u    /* one module's state, at most (a drum kit: 384; endless with 128 steps of 4-note chords: 641) */
 #define JIM_SOUND_ID_MAX 48u   /* a module's id, with its terminator */
-#define JIM_SAMPLE_NAME_MAX 17u /* a sample's name in the library, with its terminator */
+#define JIM_SAMPLE_NAME_MAX (JIM_SAMPLE_PATH_MAX + 1u) /* a sample's path on the drive, with its terminator (E139) */
 #define JIM_SOUND_MODULES (1u + JIM_CHAIN_MAX)
 #define JIM_SOUND_NO_VALUE (-1) /* a parameter the host keeps no value for (unnamed, or endless) */
 
@@ -62,7 +63,7 @@ typedef struct jim_sound_module {
     char id[JIM_SOUND_ID_MAX];
     uint16_t state_version;
     int16_t values[JIM_PARAM_COUNT]; /* q15, or JIM_SOUND_NO_VALUE */
-    char sample[JIM_SAMPLE_NAME_MAX]; /* "": none */
+    char sample[JIM_SAMPLE_NAME_MAX]; /* its path, "": none */
     uint32_t state_bytes;
     uint8_t off;                      /* the player turned it off (an effect's or a modulator's white click) */
     int8_t target_place, target_param; /* a modulator's target in this sound; -1: none */

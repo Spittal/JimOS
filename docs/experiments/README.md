@@ -6843,3 +6843,55 @@ docs/plans/core-state.md (ABI 7).
   moved to SDRAM (main loop only, written before read); 248 bytes free there now (was 12). bench_tape unchanged
   (playing 1009 simulator cycles a frame, recording 1341).
 
+
+## E139: The sample library over the whole drive (2026-12-04, library lane; ADR 0011)
+
+Simulator and host tests only (the unit not run). The owner: "if it exists [on the drive] it exists in JimOS": no
+import; the library lists every audio file where it is, by folder.
+
+**The drive's `.raw` files** (two copies from the unit in `local/drive/`, not committed): headerless signed 16-bit
+little-endian mono at 44.1 kHz, with high confidence. Little-endian: read that way, adjacent samples correlate 0.999
+(acidrone) and 0.895 (drum_4); big-endian, 0.03 and 0.09 (noise). Mono, not interleaved stereo: the lag-2
+correlation is below lag-1 (0.9958 against 0.9989; 0.742 against 0.895), as one channel's smooth signal gives, where
+interleaved channels give the reverse; only 21 of 10,293 sample pairs are equal; drum_4 has an odd number of
+samples (253,549). 44.1 kHz: acidrone's autocorrelation peaks at 669 samples, 65.9 Hz, C2 (65.4 Hz) 13 cents sharp at
+44.1 kHz; drum_4 is 5.75 s, a drum kit's length.
+
+**The library** (`core/os/src/store.c`, `jim/store.h`; the module ABI's `jim_samples`, an ABI 6 amendment in
+`jim/module.h`):
+- A sample is its path (`content/audio/factory_synth/acidrone.raw`); sounds keep that path in MODL's sample field
+  (up to 96 characters; the field's layout unchanged, format 1; tests/test_sound_format.c's frozen bytes updated).
+- Audio: `.wav` (16-bit PCM 44.1 kHz, mono or stereo mixed down), `.aif`/`.aiff` (AIFF, AIFF-C `NONE` or `sowt`, the
+  same), `.raw`; any case; files under 64 bytes (placeholders) and other rates are left out. `jim_samples_read(path,
+  frame, into, max)` reads a piece from any frame into 16-bit mono (byte-swapped or mixed down in 2 KB pieces).
+- **The walk** (`jim_samples_step`, every pass from `jim_os_tick`): depth-first from the root, a directory's files
+  then its directories, 8 deep; a step lists at most 24 entries, reads at most 2 WAV/AIFF headers and changes
+  directory at most once (the driver's first listing of a directory scans its object table), then returns. It starts
+  once the storage is ready, waits on -2, and is redone when `jim_storage_info.changes` moves (new in `jim/hal.h`:
+  the filesystem's name changes, `fs.gen` on the unit; polled every 500 ms) or JimOS adds a sample. It builds into a
+  second index, shown when whole (64 folders, 768 files; about 94 KB of SDRAM for both). The top: the folders that
+  hold audio, `samples` first, then the drive's in name order.
+- **The browser** (`engines/library`): folders as rows (an arrow: an orange click enters), a blue click goes back to
+  the folder it came from; in a folder each sample with its size and length ("23 kB 0.3 s"); "reading the drive"
+  until the first walk. Green click plays again (the blue click is "back" now, as everywhere).
+- **Loading in pieces:** a sample is read 64 KB a pass (`JIM_LIBRARY_PIECE`, ~8 ms of NAND by DMA at E136's
+  7.8 MB/s; a 1 MB sample whole would be ~130 ms, a stall). The library module loads into its own memory a piece an
+  `idle()` ("loading" under the list). A sampler taking a sample (`jim_os_take_sample(path)`, a sound's sample at
+  load): the new source is prepared and its first piece read at once, the rest a piece a pass
+  (`audio.c`'s staged put), and only then does it replace the old one, which plays meanwhile; the bar says
+  "loading NN%", then the sample's name. A newer put for the place drops the one loading.
+
+**Tests:** `test_store` (on the unit's driver over a RAM NAND: the walk only once mounted, folders and entries,
+formats and byte orders, pieces from any frame, rewalked on a change with the old rows shown meanwhile, kept across a
+restart), `test_library` (folders, back, pieces with "not ready", the request by path), `test_sound_format` (a path,
+96 characters). Sessions: `tests/ui/library.jss` (new: fixtures from `tools/gen_test_samples.py`, synthetic tones in
+.raw and stereo .wav; golden/library-folders.png, library-folder.png, library-sampler.png: a 2 s tone read in 3
+pieces into the synth's sampler), `library_preview.jss` (through the samples folder), sampler and drum sampler
+sessions (a sample by path).
+
+**For the unit** (the lead): run jimos-os, open the library (shift + mic, library), then
+`./jimos log --target device --for 30 | grep -E "samples:|loop:|its sample"`. Expect `library: folders N, samples
+M, steps S` within a few seconds of the mount (content/audio/* and user/audio/* as folders, samples first), and
+`longest: ... tick` staying under ~20 ms while it walks (a directory's first listing is the driver's scan: if a step
+runs long, that is where). Enter content/audio/factory_synth: acidrone at its pitch (C2), "42 kB 0.5 s"; take a long
+drum kit into the drum sampler (orange click): `its sample read: bytes ... in pieces N` and no pass over ~20 ms.

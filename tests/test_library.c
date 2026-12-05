@@ -8,54 +8,83 @@
 #include "jim/ui.h"
 #include "support/test.h"
 
-static uint64_t state[128];
+static uint64_t state[256];
 static uint64_t bulk[(JIM_LIBRARY_CAPACITY * 2u + 64u) / 8u];
 
-/* The fake library: three samples, a constant, a ramp, and a 441 Hz square; "reads" count how often it was read. */
+/* The fake library: two folders; "drums" holds three samples, a constant, a ramp, and a 441 Hz square (the square
+ * 3 s long, so it is read in pieces); "reads" count the pieces read; "not_ready" answers -2 that many times. */
 #define FAKE 3u
 static const char *const fake_names[FAKE] = { "kick", "ramp", "square" };
-static const uint32_t fake_frames[FAKE] = { 2000, 4000, 44100 };
-static uint32_t reads, fake_count = FAKE;
+static const uint32_t fake_frames[FAKE] = { 2000, 4000, 3u * 44100u };
+static uint32_t reads, fake_count = FAKE, not_ready, walking;
 
 static int16_t fake_value(uint32_t which, uint32_t n)
 {
     return which == 0u ? 8000 : which == 1u ? (int16_t)(n * 8u) : (n / 50u) % 2u ? 10000 : -10000;
 }
 
-static uint32_t lib_count(void)
+static int32_t lib_count(const char *folder)
 {
-    return fake_count;
+    if (!folder[0]) {
+        return fake_count ? 2 : 0;
+    }
+    return jim_str_equal(folder, "drums") ? (int32_t)fake_count : jim_str_equal(folder, "empty") ? 0 : -1;
 }
 
-static int lib_name(uint32_t i, char *out, uint32_t max)
+static int lib_entry(const char *folder, uint32_t i, jim_sample_entry *out)
 {
-    if (i >= fake_count) {
+    if (!folder[0]) {
+        if (i >= 2u || !fake_count) {
+            return -1;
+        }
+        jim_str_copy(out->path, (int)sizeof out->path, i ? "empty" : "drums");
+        jim_str_copy(out->name, (int)sizeof out->name, out->path);
+        out->folder = 1;
+        out->bytes = out->frames = 0;
+        return 0;
+    }
+    if (!jim_str_equal(folder, "drums") || i >= fake_count) {
         return -1;
     }
-    jim_str_copy(out, (int)max, fake_names[i]);
+    jim_str_copy(out->path, (int)sizeof out->path, "drums/");
+    jim_str_append(out->path, (int)sizeof out->path, fake_names[i]);
+    jim_str_append(out->path, (int)sizeof out->path, ".raw");
+    jim_str_copy(out->name, (int)sizeof out->name, fake_names[i]);
+    out->folder = 0;
+    out->bytes = 2u * fake_frames[i];
+    out->frames = fake_frames[i];
     return 0;
 }
 
-static int32_t lib_read(uint32_t i, void *into, uint32_t max_bytes)
+static int32_t lib_read(const char *path, uint32_t frame, void *into, uint32_t max_bytes)
 {
+    uint32_t i = 0;
+    jim_sample_entry e;
+    while (i < FAKE && (lib_entry("drums", i, &e) || !jim_str_equal(e.path, path))) {
+        i++;
+    }
     if (i >= fake_count) {
         return -1;
+    }
+    if (not_ready) {
+        not_ready--;
+        return -2;
     }
     reads++;
     int16_t *d = into;
     uint32_t n = 0;
-    for (; n < fake_frames[i] && 2u * (n + 1u) <= max_bytes; n++) {
-        d[n] = fake_value(i, n);
+    for (; frame + n < fake_frames[i] && 2u * (n + 1u) <= max_bytes; n++) {
+        d[n] = fake_value(i, frame + n);
     }
     return (int32_t)(2u * n);
 }
 
-static uint32_t lib_bytes(uint32_t i)
+static int lib_indexing(void)
 {
-    return i < fake_count ? 44u + 2u * fake_frames[i] : 0u;
+    return walking != 0;
 }
 
-static const jim_samples fake = { lib_count, lib_name, lib_read, lib_bytes };
+static const jim_samples fake = { lib_count, lib_entry, lib_read, lib_indexing };
 
 #define LONG 50000u
 static q31 out_l[LONG], out_r[LONG];
@@ -67,6 +96,7 @@ static void fresh_with(const jim_samples *samples)
     }
     reads = 0;
     fake_count = FAKE;
+    not_ready = walking = 0;
     jim_module_config config = { .max_frames = 64, .bulk = bulk, .bulk_bytes = jim_engine_library.bulk_size,
                                  .samples = samples };
     jim_engine_library.init(state, &config);
@@ -104,6 +134,14 @@ static void test_descriptor(void)
     }
 }
 
+/* Into the drums folder (an orange click), the first sample loading and playing. */
+static void open_drums(void)
+{
+    jim_engine_library.idle(state); /* the folders */
+    send(JIM_EVENT_TAP, 3, 0);
+    jim_engine_library.idle(state); /* in, and the first loaded */
+}
+
 /* Choosing a sample loads it (once) and plays it from the start: up over 64 frames, then the sample at full level,
  * then down over its last 64, then silence. */
 static void test_load_and_play(void)
@@ -112,10 +150,14 @@ static void test_load_and_play(void)
     run(256);
     CHECK_EQ_I(out_l[100], 0); /* nothing loaded until idle() */
     jim_engine_library.idle(state);
+    CHECK(jim_str_equal(jim_library_folder(state), ""));
+    CHECK_EQ_I(reads, 0); /* the folders: nothing to load */
+    open_drums();
+    CHECK(jim_str_equal(jim_library_folder(state), "drums"));
     CHECK_EQ_I(reads, 1);
     jim_engine_library.idle(state);
     CHECK_EQ_I(reads, 1);
-    CHECK_EQ_I(jim_library_loaded(state), 0);
+    CHECK(jim_str_equal(jim_library_loaded(state), "drums/kick.raw"));
     CHECK_EQ_I(jim_library_length(state), 2000);
     run(3000);
     CHECK(out_l[0] == 0 && out_l[30] > 0 && out_l[30] < out_l[70]);
@@ -126,34 +168,74 @@ static void test_load_and_play(void)
     CHECK(out_l[1990] < out_l[1900]); /* the fade */
     CHECK_EQ_I(out_l[2100], 0);
     CHECK(!jim_library_playing(state));
-    send(JIM_EVENT_TAP, 0, 0); /* blue click: again */
+    send(JIM_EVENT_TAP, 1, 0); /* green click: again */
     run(1000);
     CHECK(out_l[500] > full - 8000 * 4);
 }
 
-/* Orange scrolls (clamped to the list); resting on another sample loads and auditions it. */
+/* Orange scrolls (clamped to the list); resting on another sample loads and auditions it; a blue click goes back to
+ * the folders, on the folder it came from. */
 static void test_scroll(void)
 {
     fresh_with(&fake);
-    jim_engine_library.idle(state);
+    open_drums();
     send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, 1);
     CHECK_EQ_I(jim_library_selected(state), 1);
     jim_engine_library.idle(state);
-    CHECK_EQ_I(jim_library_loaded(state), 1);
+    CHECK(jim_str_equal(jim_library_loaded(state), "drums/ramp.raw"));
     CHECK_EQ_I(jim_library_length(state), 4000);
     send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, 10);
     CHECK_EQ_I(jim_library_selected(state), 2);
     send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, -10);
     CHECK_EQ_I(jim_library_selected(state), 0);
+    send(JIM_EVENT_TAP, 0, 0);
+    jim_engine_library.idle(state);
+    CHECK(jim_str_equal(jim_library_folder(state), ""));
+    CHECK_EQ_I(jim_library_selected(state), 0);
+    send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, 1); /* the empty folder: in, nothing listed, back */
+    jim_engine_library.idle(state);
+    send(JIM_EVENT_TAP, 3, 0);
+    jim_engine_library.idle(state);
+    CHECK(jim_str_equal(jim_library_folder(state), "empty"));
+    CHECK_EQ_I(jim_library_selected(state), -1);
+    send(JIM_EVENT_TAP, 0, 0);
+    jim_engine_library.idle(state);
+    CHECK_EQ_I(jim_library_selected(state), 1);
+}
+
+/* A long sample is read a piece an idle() (64 KB, ~8 ms on the unit), silent meanwhile; "not ready" waits. */
+static void test_pieces(void)
+{
+    fresh_with(&fake);
+    open_drums();
+    send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, 2); /* the square, 3 s: 264,600 bytes, 5 pieces */
+    not_ready = 2;
+    reads = 0;
+    unsigned calls = 0;
+    jim_engine_library.idle(state);
+    calls++;
+    CHECK(jim_str_equal(jim_library_loaded(state), "")); /* loading */
+    CHECK(!jim_library_playing(state));
+    while (calls < 100u && jim_library_loaded(state)[0] == 0) {
+        jim_engine_library.idle(state);
+        calls++;
+    }
+    CHECK_EQ_I(reads, 5);
+    CHECK_EQ_I(calls, 7); /* two not ready, then five pieces */
+    CHECK_EQ_I(jim_library_length(state), 3u * 44100u);
+    run(64);
+    CHECK(jim_library_playing(state));
 }
 
 /* Pitch: the square an octave up has twice the crossings; loop: it keeps going past its end. */
 static void test_pitch_and_loop(void)
 {
     fresh_with(&fake);
-    jim_engine_library.idle(state); /* the list's length comes with the first idle() */
+    open_drums();
     send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, 2);
-    jim_engine_library.idle(state);
+    for (int i = 0; i < 10; i++) {
+        jim_engine_library.idle(state);
+    }
     send(JIM_EVENT_TURN, JIM_LIBRARY_PITCH, 12);
     run(22050);
     unsigned rising = 0;
@@ -161,9 +243,10 @@ static void test_pitch_and_loop(void)
         rising += out_l[n - 1] < 0 && out_l[n] >= 0;
     }
     CHECK(rising >= 439 && rising <= 441); /* 441 Hz doubled, for half a second */
-    CHECK_EQ_I(out_l[22049], 0);           /* the second's sample, twice as fast, ended */
     send(JIM_EVENT_TURN, JIM_LIBRARY_PITCH, -12);
     send(JIM_EVENT_PARAM, JIM_LIBRARY_LOOP, Q15_MAX);
+    send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, -1); /* the ramp, looped */
+    jim_engine_library.idle(state);
     run(LONG);
     CHECK(out_l[LONG - 100] != 0);
     CHECK(jim_library_playing(state));
@@ -172,25 +255,27 @@ static void test_pitch_and_loop(void)
     CHECK_EQ_I(out_l[10], 0);
 }
 
-/* The orange click asks the host to load the sample into the sampler on screen, once. */
+/* The orange click in a folder asks the host to load the sample into the sampler on screen, once, by its path. */
 static void test_request(void)
 {
     fresh_with(&fake);
-    send(JIM_EVENT_TAP, 3, 0);
-    CHECK_EQ_I(jim_library_take_request(state), -1); /* nothing loaded yet */
-    jim_engine_library.idle(state);
+    char path[JIM_SAMPLE_PATH_MAX + 1u];
+    open_drums();
+    CHECK_EQ_I(jim_library_take_request(state, path, sizeof path), 0); /* that click opened the folder */
     send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, 1);
     jim_engine_library.idle(state);
     send(JIM_EVENT_TAP, 3, 0);
-    CHECK_EQ_I(jim_library_take_request(state), 1);
-    CHECK_EQ_I(jim_library_take_request(state), -1);
+    jim_engine_library.idle(state);
+    CHECK_EQ_I(jim_library_take_request(state, path, sizeof path), 1);
+    CHECK(jim_str_equal(path, "drums/ramp.raw"));
+    CHECK_EQ_I(jim_library_take_request(state, path, sizeof path), 0);
 }
 
 /* The level halves it; the same output at every block size. */
 static void test_level_and_blocks(void)
 {
     fresh_with(&fake);
-    jim_engine_library.idle(state);
+    open_drums();
     send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, 1);
     jim_engine_library.idle(state);
     send(JIM_EVENT_PARAM, JIM_LIBRARY_LEVEL, Q15_MAX / 2);
@@ -199,7 +284,7 @@ static void test_level_and_blocks(void)
     CHECK(out_l[3000] > 3000 * 8 * 16383 * 2 - 100000 && out_l[3000] < 3000 * 8 * 16383 * 2 + 100000);
     static const uint32_t blocks[] = { 1, 7, 33, 128 };
     for (unsigned b = 0; b < 4; b++) {
-        send(JIM_EVENT_TAP, 0, 0);
+        send(JIM_EVENT_TAP, 1, 0);
         run_block(5000, blocks[b]);
         CHECK_EQ_I(test_hash_stereo(TEST_HASH_START, out_l, out_r, 5000), h64);
     }
@@ -238,13 +323,22 @@ static void test_screen(void)
     CHECK(text_is(drawn("empty"), "no samples"));
     fresh_with(&fake);
     fake_count = 0;
+    walking = 1;
+    CHECK(text_is(drawn("empty"), "reading the drive"));
+    walking = 0;
     CHECK(text_is(drawn("empty"), "no samples"));
     fake_count = FAKE;
+    CHECK(text_is(drawn("list.selected"), "drums"));
+    CHECK(text_is(drawn("list.rows"), "2"));
+    CHECK(text_is(drawn("list.value"), ">")); /* a folder: it opens */
+    send(JIM_EVENT_TAP, 3, 0);
     CHECK(text_is(drawn("list.selected"), "kick"));
-    CHECK(text_is(drawn("list.rows"), "3"));
-    CHECK(text_is(drawn("list.value"), "5 kB")); /* 4,044 bytes, rounded up: its size (the owner: shown in the browser) */
+    CHECK(text_is(drawn("library.folder"), "drums"));
+    CHECK(text_is(drawn("list.value"), "4 kB 0.0 s")); /* 4,000 bytes, 2,000 frames: its size and length */
     send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, 2);
     CHECK(text_is(drawn("list.selected"), "square"));
+    CHECK(text_is(drawn("list.value"), "265 kB 3.0 s"));
+    CHECK(text_is(drawn("library.waveform"), "loading")); /* the first of its five pieces read */
 }
 
 int main(void)
@@ -252,6 +346,7 @@ int main(void)
     RUN(test_descriptor);
     RUN(test_load_and_play);
     RUN(test_scroll);
+    RUN(test_pieces);
     RUN(test_pitch_and_loop);
     RUN(test_request);
     RUN(test_level_and_blocks);
