@@ -333,7 +333,9 @@ typedef struct jim_module {
     uint32_t kind;             /* jim_module_kind */
     const char *id;            /* reverse-DNS, stable forever: "org.jimos.sine" */
     const char *name;          /* shown on screen */
-    uint32_t state_size;       /* bytes the host must provide */
+    uint32_t state_size;       /* bytes the host must provide. ABI 7 amendment (ADR 0013): the host may move the state
+                                * between process() calls (into fast memory), so it holds no pointers into itself;
+                                * one that does stays where it is */
     uint32_t state_align;      /* power of two */
     uint32_t bulk_size;        /* big memory it would like (SDRAM on the unit, slow; 0: none): config.bulk */
     uint32_t keys;             /* the keys it wants (JIM_MKEY_BIT mask) while its mode is on screen */

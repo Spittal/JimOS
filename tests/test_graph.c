@@ -4,6 +4,7 @@
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "../core/os/src/audio.h" /* jim_audio_guard: the core's own, tested here */
+#include "../core/os/src/memory.h" /* the roles' shares, tested here */
 #include "../core/os/src/state.h"
 #include "support/test.h"
 
@@ -528,6 +529,7 @@ static void click(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, 
 M5(tape2, JIM_MODULE_TAPE, tape_process, .tracks = 2, .process_tracks = tape_tracks);
 M5(mixer, JIM_MODULE_MIXER, dc, .process_tracks = mix_tracks, .flags = JIM_FLAG_TRACKS);
 M5(recorder, JIM_MODULE_RECORDER, plus);
+M5(album_rec, JIM_MODULE_RECORDER, plus, .bulk_size = 16u << 20); /* asks more than the album's share */
 static const jim_module metronome = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_CLOCK,
                                       .id = "test.metronome", .name = "metronome", .state_size = sizeof(one_state),
                                       .state_align = 4, .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
@@ -535,7 +537,7 @@ static const jim_module metronome = { .abi_version = JIM_MODULE_ABI_VERSION, .ki
 
 static void test_mixer_recorder_clock(void)
 {
-    static uint64_t big[1024]; /* 8 KB: the tracks' buffers too */
+    static uint64_t big[2048]; /* 16 KB: the roles' fast shares (8.6 KB, memory.c) and the tracks' buffers */
     jim_os_memory(big, sizeof big, 0, 0);
     static uint64_t tape_state[4];
     jim_os_set_engine(&source_7, synth_state, sizeof synth_state);
@@ -780,6 +782,128 @@ static void test_load_aligned(void)
     }
 }
 
+
+/* Memory by role (memory.h, the owner 2026-12-05): a source swapped while its role's fast share is held starts in slow
+ * memory and is moved into the share once the old one is let go, without a change in its sound; swapping again and
+ * again never runs out; a state that points into itself stays where it is. */
+typedef struct {
+    q31 value;
+    uint32_t more[300]; /* 1.2 KB: as a real synth's, within the synth's share */
+} big_state;
+static void big_init(void *state, const jim_module_config *config)
+{
+    (void)config;
+    ((big_state *)state)->value = 0;
+}
+static void big_event(void *state, const jim_event *e)
+{
+    if (e->type == JIM_EVENT_PARAM && e->param == 0) {
+        ((big_state *)state)->value = (q31)e->value;
+    }
+}
+static void big_dc(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    (void)il;
+    (void)ir;
+    for (uint32_t i = 0; i < n; i++) {
+        ol[i] = or_[i] = ((big_state *)state)->value;
+    }
+}
+static const jim_module source_big = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.big", .name = "big",
+    .state_size = sizeof(big_state), .state_align = 4, .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = big_init, .handle_event = big_event, .process = big_dc,
+};
+typedef struct {
+    q31 value;
+    void *self; /* a pointer into its own state: not movable */
+    uint32_t more[150]; /* 0.6 KB: no room beside the one before in the share */
+} selfish_state;
+static void selfish_init(void *state, const jim_module_config *config)
+{
+    (void)config;
+    ((selfish_state *)state)->value = 0;
+    ((selfish_state *)state)->self = state;
+}
+static const jim_module source_selfish = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.self", .name = "self",
+    .state_size = sizeof(selfish_state), .state_align = 8, .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = selfish_init, .handle_event = one_event, .process = dc,
+};
+
+static int in_synth_share(void)
+{
+    return jim_mem_in_share_fast(JIM_MEM_SYNTH, jim_audio_slot_state(JIM_UNIT_SYNTH, 0));
+}
+
+static void test_roles_fast(void)
+{
+    static _Alignas(32) uint64_t roles_fast[2048]; /* 16 KB: the shares and some to share */
+    static _Alignas(32) uint64_t slow[8192];
+    jim_os_memory(roles_fast, sizeof roles_fast, slow, sizeof slow);
+    int16_t v[JIM_PARAM_COUNT] = { 1234, -1, -1, -1, -1, -1, -1, -1 };
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_big, v, 0, 0, 0, 0), 0);
+    const q31 others = block() - 1234; /* the rest of the graph (an earlier test's tape) */
+    CHECK_EQ_I(block() - others, 1234);
+    CHECK(in_synth_share()); /* the share was free: there at once */
+    v[0] = 2345;
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_big, v, 0, 0, 0, 0), 0);
+    CHECK(!jim_mem_is_fast(jim_audio_slot_state(JIM_UNIT_SYNTH, 0))); /* held by the old one: slow for now */
+    CHECK_EQ_I(block() - others, 2345);
+    jim_audio_collect(); /* the old one let go: the move asked */
+    CHECK_EQ_I(block() - others, 2345); /* copied between chunks: the same sound */
+    jim_audio_collect(); /* moved: the copy left freed */
+    CHECK(in_synth_share());
+    CHECK_EQ_I(block() - others, 2345);
+    for (int i = 0; i < 40; i++) { /* swapping again and again: each ends in the share, nothing leaks */
+        v[0] = (int16_t)(100 + i);
+        CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_big, v, 0, 0, 0, 0), 0);
+        CHECK_EQ_I(block() - others, 100 + i);
+        jim_audio_collect();
+        block();
+        jim_audio_collect();
+        CHECK(in_synth_share());
+        CHECK_EQ_I(block() - others, 100 + i);
+    }
+    v[0] = 777;
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_selfish, v, 0, 0, 0, 0), 0);
+    for (int i = 0; i < 4; i++) {
+        CHECK_EQ_I(block() - others, 777);
+        jim_audio_collect();
+    }
+    CHECK(!in_synth_share()); /* a pointer into itself: left where it is */
+    CHECK_EQ_I(block() - others, 777);
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_big, v, 0, 0, 0, 0), 0); /* another: movable again */
+    for (int i = 0; i < 4; i++) {
+        block();
+        jim_audio_collect();
+    }
+    CHECK(in_synth_share());
+    CHECK_EQ_I(block() - others, 777);
+}
+
+/* A role's big share (the album's ring) held by the one before: the old goes first, the new one follows into the share
+ * once the audio path has let go; meanwhile the place is empty. */
+static void test_roles_big(void)
+{
+    static _Alignas(32) uint64_t album_fast[2048];
+    static _Alignas(32) uint8_t slow[8u << 20]; /* 8 MB: the album's 6 MB share and 2 MB shared */
+    jim_os_memory(album_fast, sizeof album_fast, slow, sizeof slow);
+    CHECK(jim_mem_share_big(JIM_MEM_ALBUM) == 6u << 20);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_RECORDER, 0, &album_rec), 0);
+    CHECK(jim_mem_share_busy_big(JIM_MEM_ALBUM)); /* its share: 6 MB of the 16 it asked (a module may get less) */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_RECORDER, 0, &album_rec), 0); /* again: the share is held */
+    CHECK(jim_os_slot_module(JIM_UNIT_RECORDER, 0) == 0);         /* the old one gone first */
+    block();
+    jim_audio_collect(); /* let go, then the new one into the share */
+    CHECK(jim_os_slot_module(JIM_UNIT_RECORDER, 0) == &album_rec);
+    CHECK(jim_mem_share_busy_big(JIM_MEM_ALBUM));
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_RECORDER, 0, 0), 0);
+    block();
+    jim_audio_collect();
+    CHECK(!jim_mem_share_busy_big(JIM_MEM_ALBUM));
+}
+
 int main(void)
 {
     RUN(test_order);
@@ -796,6 +920,8 @@ int main(void)
     RUN(test_motion);
     RUN(test_input_gain);
     RUN(test_load_aligned);
+    RUN(test_roles_fast);
+    RUN(test_roles_big);
     return test_summary();
 }
 

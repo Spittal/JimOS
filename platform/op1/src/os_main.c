@@ -181,8 +181,10 @@ static void measure_codec(char script)
     log_number("SPORT0 STAT ", m.stat, 1);
 }
 
-/* The instrument's state, in L1 data bank B (E48): render reads it every sample. */
-static uint64_t synth_state[2048 / 8] __attribute__((section(".l1b"), aligned(8)));
+/* Fast memory for module states (docs/memory.md): L1 data bank B's and bank A's room, given to the core with bank A2's
+ * (jim_os_memory); the core decides which module uses it (by role), never this file. */
+static uint64_t fast_b[5120 / 8] __attribute__((section(".l1b"), aligned(32))); /* 5 KB: bank B less its floor */
+static uint64_t fast_a[6144 / 8] __attribute__((aligned(32))); /* .bss: bank A */
 
 /* E72: the power switch hunt (M3.12). The system interrupt controller's raw status (SIC_ISR0, SIC_ISR1: a
  * peripheral's interrupt line, masked or not; reads only): each bit that starts to move is logged once, with the
@@ -654,7 +656,9 @@ int main(void)
         jim_os_catalogue_add(&jim_engine_tape); /* shift + tape: the multitracks */
         jim_os_catalogue_add(&jim_engine_recorder); /* shift + COM: the recorders */
         /* ADR 0009: the synth's L1 joins the fast arena; the core places sources there at run time (the browser) */
-        jim_os_memory_fast_more(synth_state, sizeof synth_state);
+        jim_os_memory_fast_more(fast_b, sizeof fast_b);
+        jim_os_memory_fast_more(fast_a, sizeof fast_a);
+        jim_os_memory_big_more(jim_op1_bulk, JIM_OP1_BULK_BYTES); /* 31 MB below the code: cleared as it is given */
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine);
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sampler);
@@ -662,17 +666,14 @@ int main(void)
         jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     }
     /* the tape's tracks first (the mixer's, from L1 while there is room), then the sources: the synth's sub, the drum */
-    { /* the tape slot (tape.md): its state, and the big memory cleared by memory DMA */
-        static uint64_t tape_state[JIM_TAPE_STATE_BYTES / 8u]; /* in L1 (E88 made room) */
-        const int cleared = jim_op1_bulk_zero();
-        jim_os_set_module(JIM_SLOT_TAPE, &jim_engine_tape, tape_state, sizeof tape_state, cleared == 0 ? jim_op1_bulk : 0,
-                          cleared == 0 ? JIM_OP1_BULK_BYTES : 0u);
-    }
+    /* The defaults at each place (the core gives each its memory by role: docs/memory.md); the multitrack first, so the
+     * mixer finds its tracks */
+    jim_os_put(JIM_UNIT_TAPE, 0, &jim_engine_tape);
     jim_os_put(JIM_UNIT_MIXER, 0, &jim_engine_mixer); /* ADR 0009: the mixer key's T1 */
     jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0); /* the keyboard plays it (E48) */
     jim_os_set_source(JIM_UNIT_DRUM, &jim_engine_drumsynth, 0, 0, 0, 0, 0); /* E98: drum mode's */
     jim_os_put(JIM_UNIT_CLOCK, 0, &jim_engine_metronome); /* the tempo key */
-    jim_os_put(JIM_UNIT_RECORDER, 0, &jim_engine_recorder); /* COM: album, last: it takes what slow memory is left */
+    jim_os_put(JIM_UNIT_RECORDER, 0, &jim_engine_recorder); /* COM: album: its ring is the album's share */
     /* The safe area (jim/ui.h): on the Samsung panel, measured with the safe-area finder on the test unit (E42):
      * columns 0-316 and rows 0-146 visible; the bezel hides columns 317-319 and rows 147-159. Other panels: all
      * of it, until measured. */

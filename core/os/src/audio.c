@@ -12,6 +12,7 @@
 #include "jim/store.h"
 
 #include "arena.h"
+#include "memory.h"
 #include "clock.h"
 #include "state.h"
 #include "jim/hal.h"
@@ -21,9 +22,6 @@
 #define PLACES JIM_PLACES
 #define CATALOGUE 32u
 #define PENDING 8u /* removals waiting for the audio path to let go */
-#define RESERVE_SLOW (8u << 20) /* slow memory a recorder leaves for the rest (samplers, the library, delays): 8 MB.
-                                * The owner's flow (2026-12-05): a sampler, a drum sampler and the library together
-                                * take 5.2 MB, and a sample taken leaves a hole a while (ADR 0009 amendment) */
 
 #if defined(__bfin__)
 #define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop only: SDRAM, not L1 (not loaded, so set at use) */
@@ -84,7 +82,7 @@ static uint8_t staged_on;
 static const jim_module *instruments[JIM_UNITS][INSTRUMENTS] MAIN_LOOP_DATA;
 static unsigned instrument_count[JIM_UNITS] MAIN_LOOP_DATA;
 
-enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS, CMD_ROUTE, CMD_LOAD };
+enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS, CMD_ROUTE, CMD_LOAD, CMD_MOVE };
 /* Loads into a live state (JIM_FLAG_LIVE_LOAD): the bytes wait here until the audio path has used them. */
 #define LIVE_LOADS 4u
 static struct {
@@ -143,8 +141,28 @@ static struct {
 static uint8_t modulators_in; /* how many modulators the graph holds: none, no pass */
 static uint32_t in_frames;
 
-/* fast_more: the platform's other fast memory (ADR 0009). The arenas' records are main-loop data: SDRAM. */
-static jim_arena fast_arena MAIN_LOOP_DATA, fast_more MAIN_LOOP_DATA, slow_arena MAIN_LOOP_DATA;
+/* Module memory by role (memory.h, docs/memory.md). A role's source whose state landed outside its fast share (it was
+ * held by the one before, being let go) is moved into it once it is free: the audio path copies it between chunks
+ * (CMD_MOVE), the main loop leaves the module alone meanwhile (no idle, no background) and then frees the old copy. */
+static struct {
+    void *from, *to;
+    const jim_module *e;
+    uint32_t mark;
+    uint8_t on;
+} moving[JIM_MEM_ROLES] MAIN_LOOP_DATA;
+static const jim_module *unmovable[JIM_MEM_ROLES] MAIN_LOOP_DATA; /* a pointer into its own state: stays put */
+/* A module waiting for its role's big share, held by the one before until the audio path lets it go: put then. */
+static struct {
+    unsigned unit, place;
+    const jim_module *e;
+    uint8_t has_values;
+    int16_t values[JIM_PARAM_COUNT];
+    uint32_t bytes;
+    uint16_t version;
+    _Alignas(8) uint8_t data[STAGED_STATE_MAX];
+    char sample[JIM_SAMPLE_PATH_MAX + 1u];
+} held_for MAIN_LOOP_DATA;
+static uint8_t held_for_on;
 static jim_motion motion; /* M7: the unit's motion, for JIM_FLAG_MOTION modules (follow_motion) */
 /* ADR 0010, M7: the album. Its recording lives in storage (streamed as it grows); the recorder's memory is a
  * ring over it (config.album): filled behind the head while recording (streamed out), ahead of the playhead
@@ -161,12 +179,12 @@ static struct {
 } album_load MAIN_LOOP_DATA; /* not loaded: set when the recorder is put (below), nothing before */
 static void *idle_scratch; /* E101 */
 static uint32_t idle_scratch_bytes;
-static const jim_module *catalogue[CATALOGUE];
+static const jim_module *catalogue[CATALOGUE] MAIN_LOOP_DATA; /* main loop only; catalogue_count guards it */
 static unsigned catalogue_count;
 static struct {
     void *state, *bulk;
     uint32_t mark;
-} pending[PENDING];
+} pending[PENDING] MAIN_LOOP_DATA; /* main loop only; cleared by jim_os_memory, which comes first */
 
 /* CPU (ADR 0008): cycles per place, summed over a window of a second of audio, then published for the main loop. */
 #if defined(__bfin__)
@@ -555,14 +573,24 @@ JIM_COLD void jim_os_idle_scratch(void *p, uint32_t bytes)
 
 JIM_COLD void jim_os_memory_fast_more(void *fast, uint32_t bytes)
 {
-    jim_arena_init(&fast_more, fast, bytes);
+    jim_mem_add_fast(fast, bytes);
+}
+
+JIM_COLD void jim_os_memory_big_more(void *big, uint32_t bytes)
+{
+    jim_mem_add_big(big, bytes);
 }
 
 JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_t slow_bytes)
 {
     /* first of all (the platform calls this before anything else): main-loop data in SDRAM isn't zeroed at start */
-    jim_arena_init(&fast_more, 0, 0);
+    jim_mem_reset();
     ready();
+    held_for_on = 0;
+    for (unsigned r = 0; r < JIM_MEM_ROLES; r++) {
+        moving[r].on = 0;
+        unmovable[r] = 0;
+    }
     staged_on = 0; /* E139: a source still loading belonged to the old memory */
     for (unsigned u = 0; u < JIM_UNITS; u++) {
         instrument_count[u] = 0;
@@ -582,8 +610,8 @@ JIM_COLD void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_
     for (unsigned i = 0; i < PENDING; i++) { /* frees waiting for the old arenas would land in the new ones */
         pending[i].state = pending[i].bulk = 0;
     }
-    jim_arena_init(&fast_arena, fast, fast_bytes);
-    jim_arena_init(&slow_arena, slow, slow_bytes);
+    jim_mem_add_fast(fast, fast_bytes);
+    jim_mem_add_big(slow, slow_bytes);
 }
 
 JIM_COLD int jim_os_catalogue_add(const jim_module *module)
@@ -597,7 +625,7 @@ JIM_COLD int jim_os_catalogue_add(const jim_module *module)
 
 JIM_COLD unsigned jim_audio_catalogue(const jim_module *const **list)
 {
-    static const jim_module *effects[CATALOGUE]; /* the effects: the effects list's "add" */
+    static const jim_module *effects[CATALOGUE] MAIN_LOOP_DATA; /* the effects list's "add"; filled before read */
     *list = effects;
     return jim_audio_catalogue_of(JIM_MODULE_EFFECT, effects, CATALOGUE);
 }
@@ -617,9 +645,8 @@ JIM_COLD static void collect(void) /* frees what removed modules held, once the 
 {
     for (unsigned i = 0; i < PENDING; i++) {
         if ((pending[i].state || pending[i].bulk) && jim_audio_reached(pending[i].mark)) {
-            jim_arena_free(&fast_arena, pending[i].state);
-            jim_arena_free(&slow_arena, pending[i].state);
-            jim_arena_free(&slow_arena, pending[i].bulk);
+            jim_mem_free(pending[i].state); /* every pool's, the synth's fast memory too (E140: it leaked) */
+            jim_mem_free(pending[i].bulk);
             pending[i].state = pending[i].bulk = 0;
         }
     }
@@ -661,9 +688,15 @@ JIM_COLD static void follow_input_gain(void)
     }
 }
 
+JIM_COLD static void settle_fast(void);
+JIM_COLD static void settle_waiting(void);
+JIM_COLD static int is_moving(unsigned unit, unsigned place);
+
 JIM_COLD void jim_audio_collect(void)
 {
     collect();
+    settle_waiting();
+    settle_fast();
     load_step(); /* E139: a library sample into a new source, a piece a pass */
     follow_motion();
     follow_input_gain();
@@ -671,40 +704,23 @@ JIM_COLD void jim_audio_collect(void)
     for (unsigned u = 0; u < JIM_UNITS; u++) { /* every pass, screen shown or not: a recorder writing to storage */
         for (unsigned p = 0; p < PLACES; p++) {
             const jim_module *e = view[u][p].module;
-            if (e && e->background) {
+            if (e && e->background && !is_moving(u, p)) {
                 e->background(view[u][p].state);
             }
         }
     }
 }
 
-JIM_COLD int jim_audio_bulk_room(uint32_t bytes)
-{
-    return jim_arena_largest(&slow_arena) >= ((bytes + 31u) & ~31u); /* blocks are 32-aligned, so any that long */
-}
-
-JIM_COLD static void *alloc(uint32_t bytes, uint32_t align, int fast_first)
-{
-    void *p = fast_first ? jim_arena_alloc(&fast_arena, bytes, align) : 0;
-    p = p || !fast_first ? p : jim_arena_alloc(&fast_more, bytes, align);
-    p = p ? p : jim_arena_alloc(&slow_arena, bytes, align);
-    if (p) {
-        jim_hal_clear(p, (bytes + 31u) & ~31u);
-    }
-    return p;
-}
 
 /* Where a state went, for the log: its process reads it every frame, so slow memory costs (E110). */
 JIM_COLD static const char *where(const void *state)
 {
-    return jim_arena_owns(&fast_arena, state) || jim_arena_owns(&fast_more, state) ? " (state fast)" : " (state slow)";
+    return jim_mem_is_fast(state) ? " (state fast)" : " (state slow)";
 }
 
 JIM_COLD static void unalloc(void *p)
 {
-    jim_arena_free(&fast_arena, p); /* each ignores what isn't its own (the platform's memory too) */
-    jim_arena_free(&fast_more, p);
-    jim_arena_free(&slow_arena, p);
+    jim_mem_free(p); /* ignores what isn't its own (the platform's memory too) */
 }
 
 
@@ -925,20 +941,22 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
         why = "refused: over budget"; /* the guard: no room left in the audio time */
     }
     void *state = 0, *bulk = 0;
+    uint32_t bulk_bytes = 0;
+    if (!why && e->bulk_size) {
+        bulk = jim_mem_bulk(-1, e->bulk_size, &bulk_bytes); /* none: the module runs without, as the ABI allows */
+    }
     if (!why) {
-        state = alloc(e->state_size, e->state_align, 1);
+        state = jim_mem_state(-1, e->state_size, e->state_align);
         why = state ? 0 : "refused: no memory for its state";
     }
-    if (!why && e->bulk_size) {
-        bulk = alloc(e->bulk_size, 32u, 0); /* none: the module runs without, as the ABI allows */
-    }
     if (why) {
+        unalloc(bulk);
         unalloc(state);
         jim_hal_log(JIM_LOG_ERROR, "module", why);
         return -1;
     }
     uint32_t loaded;
-    prepare(unit, e, state, bulk, bulk ? e->bulk_size : 0u, data, bytes, version, sample, &loaded);
+    prepare(unit, e, state, bulk, bulk_bytes, data, bytes, version, sample, &loaded);
     for (unsigned i = view_lengths[unit]; i >= place; i--) { /* make room in the view */
         view[unit][i + 1u] = view[unit][i];
         records[unit][i + 1u] = records[unit][i];
@@ -952,7 +970,7 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
     static uint32_t inserts;
     view[unit][place].added = ++inserts;
     starting_values(unit, place, e);
-    record(unit, place, bulk ? e->bulk_size : 0u, sample, loaded);
+    record(unit, place, bulk_bytes, sample, loaded);
     push(CMD_INSERT, unit, place, 0, e, state);
     view_follow(unit, place, 0, +1);
     send_values(unit, place, values); /* it starts where its screen does */
@@ -1107,7 +1125,7 @@ JIM_COLD static int make_tracks(void)
     const jim_module *tape = view[JIM_UNIT_TAPE][0].module;
     const unsigned want = tape && tape->process_tracks ? (tape->tracks < TRACKS_MAX ? tape->tracks : TRACKS_MAX) : 0u;
     for (unsigned i = track_count; i < want; i++) {
-        tracks[i] = alloc(CHUNK * sizeof(q31), 32u, 1);
+        tracks[i] = jim_mem_state(-1, CHUNK * sizeof(q31), 32u); /* the shared fast memory first */
         if (!tracks[i]) {
             return 0;
         }
@@ -1127,6 +1145,115 @@ JIM_COLD int jim_os_put(jim_unit unit, unsigned place, const jim_module *e)
     return put((unsigned)unit, place, e, 0, 0, 0, 0, 0);
 }
 
+/* A module whose role's big share is still held: kept here, the one before let go now, and put once the share is back
+ * (settle_waiting). The place is empty meanwhile: a pass or two. */
+JIM_COLD static int wait_for_share(unsigned unit, unsigned place, const jim_module *e, const int16_t *values,
+                                   const void *data, uint32_t bytes, uint16_t version, const char *sample)
+{
+    if (bytes > sizeof held_for.data) {
+        jim_hal_log(JIM_LOG_ERROR, "module", "refused: its saved state is too big");
+        return -1;
+    }
+    if (view[unit][place].module && put_finish(unit, place, 0, 0, 0, 0, 0, 0, 0) != 0) {
+        jim_hal_log(JIM_LOG_ERROR, "module", "refused: busy, try again");
+        return -1;
+    }
+    held_for.unit = unit;
+    held_for.place = place;
+    held_for.e = e;
+    held_for.has_values = values != 0;
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+        held_for.values[p] = values ? values[p] : 0;
+    }
+    for (uint32_t k = 0; k < bytes; k++) {
+        held_for.data[k] = ((const uint8_t *)data)[k];
+    }
+    held_for.bytes = bytes;
+    held_for.version = version;
+    jim_str_copy(held_for.sample, sizeof held_for.sample, sample ? sample : "");
+    held_for_on = 1;
+    jim_hal_log(JIM_LOG_INFO, "memory", "its role's share is held: the one before goes first");
+    return 0;
+}
+
+JIM_COLD static void settle_waiting(void)
+{
+    if (!held_for_on || jim_mem_share_busy_big(jim_mem_role(held_for.unit, held_for.place))) {
+        return;
+    }
+    held_for_on = 0;
+    (void)put(held_for.unit, held_for.place, held_for.e, held_for.has_values ? held_for.values : 0,
+              held_for.bytes ? held_for.data : 0, held_for.bytes, held_for.version, held_for.sample);
+}
+
+/* Whether a state holds a pointer into itself (it couldn't be copied elsewhere): a word whose value is inside it. */
+JIM_COLD static int points_into_itself(const void *state, uint32_t bytes)
+{
+    const uintptr_t lo = (uintptr_t)state, hi = lo + bytes;
+    const uintptr_t *w = state;
+    for (uint32_t k = 0; k < bytes / sizeof(uintptr_t); k++) {
+        if (w[k] >= lo && w[k] < hi) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A role's module whose state is outside its fast share, once the share is free: copied into it by the audio path
+ * (CMD_MOVE); the copy left freed once the audio path has moved (the next pass). */
+JIM_COLD static void settle_fast(void)
+{
+    for (unsigned u = 0; u < JIM_UNITS; u++) {
+        const int r = jim_mem_role(u, 0);
+        if (r < 0) {
+            continue;
+        }
+        const jim_module *e = view[u][0].module;
+        void *s = view[u][0].state;
+        if (moving[r].on) {
+            if (jim_audio_reached(moving[r].mark)) {
+                moving[r].on = 0;
+                if (s == moving[r].from && e == moving[r].e) {
+                    view[u][0].state = moving[r].to;
+                    char line[64];
+                    jim_str_copy(line, sizeof line, "moved to its fast share: ");
+                    jim_str_append(line, sizeof line, e->name);
+                    jim_hal_log(JIM_LOG_INFO, "memory", line);
+                }
+                unalloc(moving[r].from);
+            }
+            continue;
+        }
+        if (!e || !s || unmovable[r] == e || e->state_size > jim_mem_share_fast(r) || jim_mem_in_share_fast(r, s) ||
+            jim_mem_share_busy_fast(r) || queue_full() || (staged_on && staged.unit == u && staged.place == 0u) ||
+            (held_for_on && held_for.unit == u && held_for.place == 0u)) {
+            continue;
+        }
+        if (points_into_itself(s, e->state_size)) {
+            unmovable[r] = e;
+            char line[64];
+            jim_str_copy(line, sizeof line, "stays in slow memory (a pointer into its state): ");
+            jim_str_append(line, sizeof line, e->name);
+            jim_hal_log(JIM_LOG_WARN, "memory", line);
+            continue;
+        }
+        void *to = jim_mem_state(r, e->state_size, e->state_align);
+        if (!jim_mem_in_share_fast(r, to)) {
+            unalloc(to); /* (not the share after all) */
+            continue;
+        }
+        if (push(CMD_MOVE, u, 0, 0, e, to) != 0) {
+            unalloc(to);
+            continue;
+        }
+        moving[r].from = s;
+        moving[r].to = to;
+        moving[r].e = e;
+        moving[r].mark = head;
+        moving[r].on = 1;
+    }
+}
+
 /* A module put at a place (a source, the note place, a modulator's), or the place emptied (e null): the old one's notes
  * stopped and its memory freed once the audio path has let go. */
 JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, const int16_t *values, const void *data,
@@ -1135,6 +1262,9 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
     collect();
     if (staged_on && staged.unit == unit && staged.place == place) {
         unstage(); /* a newer one for the place: the one still loading goes */
+    }
+    if (held_for_on && held_for.unit == unit && held_for.place == place) {
+        held_for_on = 0; /* a newer one for the place: it waits instead, or goes now */
     }
     const uint32_t want = want_kind(unit, place);
     const char *why = e ? refusal(e) : 0;
@@ -1158,21 +1288,25 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
     if (!why && e && (e->flags & JIM_FLAG_TRACKS) && !make_tracks()) {
         why = "refused: no memory for the tracks";
     }
-    void *state = 0, *bulk = 0;
-    uint32_t bulk_bytes = e ? e->bulk_size : 0u;
-    if (!why && e && (e->flags & JIM_FLAG_ALBUM)) {
-        /* a recorder takes what there is (the ABI allows less than asked), leaving room for samplers and effects */
-        const uint32_t free = jim_arena_largest(&slow_arena);
-        const uint32_t room = free > RESERVE_SLOW ? (free - RESERVE_SLOW) & ~31u : 0u;
-        bulk_bytes = room < bulk_bytes ? room : bulk_bytes;
+    const int role = jim_mem_role(unit, place);
+    if (!why && e && e->bulk_size && jim_mem_share_big(role) && jim_mem_share_busy_big(role)) {
+        /* its role's big share is still held (the one before, here or being let go): that one goes first, and this
+         * one follows once the audio path has let go (jim_audio_collect) */
+        return wait_for_share(unit, place, e, values, data, bytes, version, sample);
     }
-    if (!why && e && bulk_bytes) {
+    void *state = 0, *bulk = 0;
+    uint32_t bulk_bytes = 0;
+    if (!why && e && e->bulk_size) {
         /* the big memory first (first fit: a block freed for it is used by it, not split by a state that would fit
-         * elsewhere); none: the module runs without, as the ABI allows */
-        bulk = alloc(bulk_bytes, 32u, 0);
+         * elsewhere); a role's share, all of it the module asked up to the share; none: the module runs without, as
+         * the ABI allows */
+        bulk = jim_mem_bulk(role, e->bulk_size, &bulk_bytes);
+        if (bulk_bytes < e->bulk_size) {
+            jim_hal_log(JIM_LOG_WARN, "memory", bulk ? "less big memory than it asked" : "no big memory for it");
+        }
     }
     if (!why && e) {
-        state = alloc(e->state_size, e->state_align, 1);
+        state = jim_mem_state(role, e->state_size, e->state_align);
         why = state ? 0 : "refused: no memory for its state";
     }
     if (why) {
@@ -1299,6 +1433,11 @@ JIM_COLD static int put_finish(unsigned unit, unsigned place, const jim_module *
         if (place == JIM_NOTE_PLACE) {
             const jim_event off = { 0, JIM_EVENT_PARAM, 1, 0, 0, 0 };
             push(CMD_BYPASS, unit, place, &off, 0, 0); /* its last notes to the source */
+        }
+        const int r = jim_mem_role(unit, place);
+        if (r >= 0 && moving[r].on && view[unit][place].state == moving[r].from) {
+            view[unit][place].state = moving[r].to; /* the move lands first (the queue's order): the copy goes; the old
+                                                     * one is freed when the move is done (settle_fast) */
         }
         pending[slot].state = view[unit][place].state; /* the platform's own memory is never freed (unalloc) */
         pending[slot].bulk = view[unit][place].bulk;
@@ -1519,9 +1658,18 @@ JIM_COLD const void *jim_audio_slot_state(jim_unit unit, unsigned place)
     return (unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module ? view[unit][place].state : 0;
 }
 
+JIM_COLD static int is_moving(unsigned unit, unsigned place)
+{
+    const int r = jim_mem_role(unit, place);
+    return r >= 0 && moving[r].on;
+}
+
 JIM_COLD void *jim_audio_slot_state_idle(jim_unit unit, unsigned place)
 {
-    return (unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module ? view[unit][place].state : 0;
+    /* a state being moved: its main-loop work waits a pass, so nothing is written to the copy being left */
+    return (unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module && !is_moving(unit, place)
+               ? view[unit][place].state
+               : 0;
 }
 
 JIM_COLD int jim_audio_send(jim_slot slot, const jim_event *event)
@@ -1681,6 +1829,16 @@ static void apply(uint32_t t)
         }
         break;
     }
+    case CMD_MOVE: /* the state copied to fast memory between chunks (memory.h): the module never sees it happen */
+        if (graph[unit][place].module == queue[i].module && graph[unit][place].state && queue[i].state) {
+            const uint32_t *from = graph[unit][place].state;
+            uint32_t *to = queue[i].state;
+            for (uint32_t w = 0, n = (queue[i].module->state_size + 3u) / 4u; w < n; w++) {
+                to[w] = from[w];
+            }
+            graph[unit][place].state = queue[i].state;
+        }
+        break;
     case CMD_SET:
         if (place >= JIM_MOD_PLACE) {
             modulators_in = (uint8_t)(modulators_in - (graph[unit][place].module != 0) + (queue[i].module != 0));

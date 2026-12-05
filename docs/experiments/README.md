@@ -7000,3 +7000,29 @@ fields; the Blackfin faults on a misaligned 32-bit read (the simulator and the h
 `_Alignas(8)`, and a saved state elsewhere (a chunk in a sound file) is copied to an aligned buffer first.
 `test_graph`'s `test_load_aligned` gives a module its state at each of 8 offsets (fails without the fix). On the unit
 (RAM run, same drive): the setup restored, the sampler's 144,896-byte sample read in 3 pieces, no crash, 0 late.
+
+## E144: Module memory by role (2026-12-05, platform lane; ADR 0013)
+
+**Built:** `core/os/src/memory.c`: the platform hands the core regions (fast: L1 A2 4 KB, B 5 KB, A 6 KB; big:
+`.slow` 16.4 MB and the 31 MB below the code); the core carves a share per role (multitrack 5568 + 31 MB, synth
+source 1376, drum source 1120, mixer 768, album 6 MB) and shares the rest. A source put while its share is held starts
+elsewhere and is moved into it once the old one is let go (`CMD_MOVE`: the audio path copies it between chunks; the
+main loop skips its idle and background meanwhile); a state with a pointer into itself stays. A role's big share held:
+the old module goes first, the new follows. The tape and the drum are put like any module (no platform memory by name);
+sub's and the tape's code and sub's, the EQ's and drive's constants go to SDRAM (L1 code 39.5 -> 17.3 KB). The shell's
+take_room/take_waiting and RESERVE_SLOW are gone. `tools/check_l1.py` in `check.sh`: every bank's room, failing under
+256 bytes. Main-loop-only arrays out of A2 (catalogue, effects list, pending frees): A2 72 -> 424 bytes free.
+
+**Also fixed:** `collect()` never freed states in the second fast arena (the "synth's" 2 KB): each swapped-out source
+there leaked until restart (E140's cause on the unit, beside the two-copies problem).
+
+**Tests:** `test_graph`: `test_roles_fast` (a swap starts slow, is moved, sounds the same; 40 swaps end in the share;
+a self-pointing state stays), `test_roles_big` (the album's share held: the old first, the new follows). All 39
+sessions pass (`sampler_input.jss`, E142's flow, included); album-recorded.png and m5-album.png: the room label 1:10.9
+-> 0:35.6 (the 6 MB ring), looked at.
+
+**Unit (RAM runs, the owner's setup: a sampler on the synth):** at boot every role's state is fast; the restore's
+drumsynth and sampler start slow and are moved within 0.2 s (`memory: moved to its fast share`). A/B against main on
+the same boot, the 10 s cpu line at rest: synth/sampler 2 -> 1 per mille (fast), tape 105 -> 107 (its code from
+SDRAM), all 121 -> 123; 0 late. Both builds show a 151 ms main-loop pass at the restore: the sampler sound's, not this
+change (to look at).

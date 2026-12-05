@@ -854,11 +854,16 @@ int main(int argc, char **argv)
     }
     /* The slot graph (ADR 0008): memory for effects added at run time (fast, as L1 on the unit, and slow), and the
      * effects the browser offers. */
-    static uint64_t fast_memory[4096 / 8];             /* as the unit's (.l1a_hi) */
-    static uint64_t slow_memory[0x013F0000u / 8];      /* as the unit's .slow (ADR 0009): what it refuses, so does this */
+    /* The unit's regions (docs/memory.md), so the simulator places modules as it does: fast, L1 banks A2, B and A; big,
+     * .slow less the storage's index and queue, and the 31 MB below the code. */
+    static uint64_t fast_memory[4096 / 8];
+    static uint64_t slow_memory[(0x013F0000u - (1536u << 10) - (3u << 20)) / 8];
     jim_os_memory(fast_memory, sizeof fast_memory, slow_memory, sizeof slow_memory);
-    static uint64_t fast_more[2048 / 8]; /* as the unit's synth L1 (ADR 0009) */
-    jim_os_memory_fast_more(fast_more, sizeof fast_more);
+    static uint64_t fast_b[5120 / 8], fast_a[6144 / 8];
+    jim_os_memory_fast_more(fast_b, sizeof fast_b);
+    jim_os_memory_fast_more(fast_a, sizeof fast_a);
+    static uint64_t below_code[(31u << 20) / 8];
+    jim_os_memory_big_more(below_code, sizeof below_code);
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine); /* Presets hook: Platform to take or redo (a second engine to browse) */
     jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
@@ -877,14 +882,9 @@ int main(int argc, char **argv)
     jim_os_catalogue_add(&jim_engine_tape);    /* shift + tape: the multitracks */
     jim_os_catalogue_add(&jim_engine_recorder); /* shift + COM: the recorders */
     jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0); /* as the unit (ADR 0009) */
-    /* The tape slot (tape.md): its big memory, as much as it asks for (40 MB: eight tracks, about a minute). */
-    static uint64_t tape_state[2048];
-    void *tape_memory = calloc(1, jim_engine_tape.bulk_size);
-    jim_os_set_module(JIM_SLOT_TAPE, &jim_engine_tape, tape_state, sizeof tape_state, tape_memory,
-                      tape_memory ? jim_engine_tape.bulk_size : 0u);
-    /* The drum slot (E98): drum mode's instrument. */
-    static uint64_t drum_state[512];
-    jim_os_set_module(JIM_SLOT_DRUM, &jim_engine_drumsynth, drum_state, sizeof drum_state, 0, 0);
+    /* The multitrack and drum mode's instrument (E98), their memory by role as on the unit */
+    jim_os_put(JIM_UNIT_TAPE, 0, &jim_engine_tape);
+    jim_os_set_source(JIM_UNIT_DRUM, &jim_engine_drumsynth, 0, 0, 0, 0, 0);
     if (jim_sim_store_open(store_dir)) { /* ADR 0009: an empty store each session, unless --store; before the
                                             * recorder, which reads its recording back from it */
         fprintf(stderr, "jimos-sim: can't open the store\n");

@@ -126,9 +126,10 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    video has priority on SDRAM (E103), so a burst there can no longer shift the picture, but it does wait behind the
    video and audio DMA. Heavy main-loop work (an FFT) goes in `config->idle_scratch` inside `idle()`: copy in, work
    there, copy out (E101).
-6. Code off the audio path (drawing, help, menus) is `JIM_COLD`. On the unit a module's code, `process` included, runs
-   from SDRAM through the instruction cache at no measurable cost (E109); L1 is kept for the core's audio path and the
-   default engines. Don't contort a module to fit L1; the Platform lane places code in `op1.ld`.
+6. Code off the audio path (drawing, help, menus) is `JIM_COLD`. On the unit every module's code, `process` included,
+   runs from SDRAM through the instruction cache (E109, E144: the tape 10.7 % against 10.5 % from L1); L1 code is kept
+   for the core's audio path. Memory is given by role, never by module name (ADR 0013, docs/memory.md): your state may
+   be moved between `process()` calls, so it holds no pointers into itself. Don't contort a module to fit L1.
 7. The unit's motion (the accelerometer, ADR 0009's M7 amendment): set `JIM_FLAG_MOTION` and read `config->motion`
    (milli-g x, y, z; `readings` changes with each new value). Test it in the simulator with `tilt X Y Z`.
 8. Use `core/dsp`'s operations; don't write them out again (E102). In `jim/dsp/fixed.h`: `q31_soft_clip` (the cubic

@@ -32,7 +32,6 @@ static const char *const timeout_names[] = { "10 s", "30 s", "1 min", "2 min", "
 static void send_param(jim_unit unit, unsigned place, int e);
 static void to_module(jim_unit unit, unsigned place, const jim_event *ev);
 static void follow_input(void);
-static int take_room(const jim_module *m);
 static jim_input_state input_now(void);
 static void switch_mode(int mode);
 #define SAVER_MS 40u    /* a step: 25 a second */
@@ -71,8 +70,6 @@ static struct {
     char notice[JIM_UI_VALUE_MAX]; /* a word in the bottom bar for a few seconds (the guard: "over budget: eq off") */
     uint8_t loading; /* E139: 1 + the unit whose new source's sample is being read (0: none) */
     uint8_t seen_monitor; /* the state's input.monitor as last followed (follow_input) */
-    uint8_t take_waiting; /* a sample waits for the old instrument's memory (take_path; follow_input) */
-    uint8_t take_tries;   /* passes waited so far */
     uint32_t notice_until;         /* ms */
     int shift;  /* the shift key is held */
     int rec_held; /* the rec key is held: a keyboard key starts the tape recording (the owner, 2026-12-04) */
@@ -137,8 +134,6 @@ static struct {
 #else
 #define MAIN_LOOP_DATA
 #endif
-/* The sample waiting for the old instrument's memory (os.take_waiting): main loop only, SDRAM, set at use. */
-static char take_path[JIM_SAMPLE_PATH_MAX + 1u] MAIN_LOOP_DATA;
 /* The pop-up's words (flash): main loop only, so in SDRAM on the unit too. */
 static struct {
     char label[16], value[16];
@@ -2541,18 +2536,6 @@ int jim_os_take_sample(const char *path)
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         values[p] = (int16_t)(shown[p] * Q15_MAX / VALUE_MAX);
     }
-    if (!os.take_waiting && !take_room(m)) {
-        /* no room for a second copy beside the old (it plays on while the new one loads, E139): the old one goes
-         * first, the instrument empty a moment, and the sample follows once its memory is back (follow_input) */
-        if (jim_os_set_source(u, m, values, 0, 0, 0, 0) != 0) {
-            return -1;
-        }
-        jim_str_copy(take_path, sizeof take_path, path);
-        os.take_waiting = 1;
-        os.take_tries = 0;
-        jim_hal_log(JIM_LOG_INFO, "library", "the old sample freed first");
-        return 0;
-    }
     if (jim_os_set_source(u, m, values, 0, 0, 0, path) != 0) {
         return -1;
     }
@@ -2568,12 +2551,6 @@ int jim_os_take_sample(const char *path)
  * module as the input, whoever asked (the mic key, or a sampler wanting a sample): its page over the mode; not heard:
  * gone. A sample asked for (JIM_ACTION_TAKE_SAMPLE, the library's orange click) goes into the instrument on screen,
  * and from a synth or drum page the input closes: back to the instrument, its sample in it. */
-/* Room for a new copy of instrument `m` with its sample: its big memory in one piece (taken before its state). */
-static int take_room(const jim_module *m)
-{
-    return jim_audio_bulk_room(m->bulk_size);
-}
-
 static void follow_input(void)
 {
     const jim_input_state in = input_now();
@@ -2601,21 +2578,6 @@ static void follow_input(void)
             jim_hal_log(JIM_LOG_WARN, "library", "no sampler to take it");
         } else if (os.over == OVER_INPUT && (os.mode == MODE_SYNTH || os.mode == MODE_DRUM)) {
             jim_audio_post(JIM_ACTION_SET_MONITOR, 0);
-        }
-    }
-    if (os.take_waiting) { /* the old instrument's memory freed once the audio path lets go: then the sample */
-        const jim_module *m = jim_os_slot_module(keyboard_channel(), 0);
-        if (m && take_room(m)) {
-            char path[JIM_SAMPLE_PATH_MAX + 1u];
-            jim_str_copy(path, sizeof path, take_path);
-            os.take_waiting = 0;
-            jim_os_take_sample(path);
-        } else if (!m || ++os.take_tries > 100u) {
-            os.take_waiting = 0;
-            jim_str_copy(os.notice, sizeof os.notice, "no memory for it");
-            os.notice_until = os.now_ms + 4000u;
-            os.dirty = 1;
-            jim_hal_log(JIM_LOG_WARN, "library", "no memory for the sample");
         }
     }
 }

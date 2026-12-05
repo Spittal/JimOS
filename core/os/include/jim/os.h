@@ -100,8 +100,10 @@ typedef enum jim_unit {
 #define JIM_MODS_MAX 8u /* as effects (the owner, 2026-12-03) */
 #define JIM_MOD_PLACE (2u + JIM_CHAIN_MAX)
 #define JIM_PLACES (JIM_MOD_PLACE + JIM_MODS_MAX)
-/* Memory for modules added at run time: `fast` (L1 on the unit) tried first for state, `slow` (SDRAM) for the rest and
- * for big memory. Before jim_os_start. Either may be null. */
+/* Memory for modules (docs/memory.md): `fast` (L1 on the unit) for the states process() reads, `slow` (SDRAM) for big
+ * memory and the rest. The core keeps a share of each kind for a few roles (the multitrack, the channels' sources, the
+ * mixer, the album's recorder: memory.h), carved from the regions given before the first module is put; every other
+ * module shares the rest. Before jim_os_start. Either may be null. Starts the memory again: forgets regions given. */
 void jim_os_memory(void *fast, uint32_t fast_bytes, void *slow, uint32_t slow_bytes); /* first, before any other jim_os_* */
 /* Fast memory modules may use inside idle() (jim_module_config.idle_scratch, E101): on the unit, the screen's strip
  * buffer, which only drawing uses. Before any module is set. */
@@ -117,8 +119,10 @@ int jim_os_remove(jim_unit unit, unsigned place);
 int jim_os_move(jim_unit unit, unsigned place, int delta);
 /* ADR 0009, the host side of M5 (the Presets and Sampler lanes). Main loop only. */
 #define JIM_OS_NO_VALUE (-1) /* in a values array: keep that parameter's shown value */
-/* More fast memory for the arenas (the platform's other L1: the synth's 2 KB on the unit). */
+/* More regions of fast or big memory (the unit's other L1 banks; its 31 MB below the code), after jim_os_memory and
+ * before the first module: no module is named, the core decides who uses them. */
 void jim_os_memory_fast_more(void *fast, uint32_t bytes);
+void jim_os_memory_big_more(void *big, uint32_t bytes);
 /* The instruments a channel (JIM_UNIT_SYNTH, JIM_UNIT_DRUM) may hold; 0, or -1 if full or refused. */
 int jim_os_instrument_add(jim_unit channel, const jim_module *module);
 unsigned jim_os_instruments(jim_unit channel, const jim_module *const **list);
