@@ -31,6 +31,8 @@ static const char *const timeout_names[] = { "10 s", "30 s", "1 min", "2 min", "
 #define TIMEOUT_START 5 /* 10 min (the owner, 2026-12-02) */
 static void send_param(jim_unit unit, unsigned place, int e);
 static void to_module(jim_unit unit, unsigned place, const jim_event *ev);
+static void follow_input(void);
+static int take_room(const jim_module *m);
 static jim_input_state input_now(void);
 static void switch_mode(int mode);
 #define SAVER_MS 40u    /* a step: 25 a second */
@@ -68,6 +70,9 @@ static struct {
     int animated;    /* E104: the last frame drew icons, which move: keep drawing frames */
     char notice[JIM_UI_VALUE_MAX]; /* a word in the bottom bar for a few seconds (the guard: "over budget: eq off") */
     uint8_t loading; /* E139: 1 + the unit whose new source's sample is being read (0: none) */
+    uint8_t seen_monitor; /* the state's input.monitor as last followed (follow_input) */
+    uint8_t take_waiting; /* a sample waits for the old instrument's memory (take_path; follow_input) */
+    uint8_t take_tries;   /* passes waited so far */
     uint32_t notice_until;         /* ms */
     int shift;  /* the shift key is held */
     int rec_held; /* the rec key is held: a keyboard key starts the tape recording (the owner, 2026-12-04) */
@@ -132,6 +137,8 @@ static struct {
 #else
 #define MAIN_LOOP_DATA
 #endif
+/* The sample waiting for the old instrument's memory (os.take_waiting): main loop only, SDRAM, set at use. */
+static char take_path[JIM_SAMPLE_PATH_MAX + 1u] MAIN_LOOP_DATA;
 /* The pop-up's words (flash): main loop only, so in SDRAM on the unit too. */
 static struct {
     char label[16], value[16];
@@ -755,6 +762,15 @@ static const char *source_name(void)
     return m ? m->name : input_now().source == JIM_INPUT_LINE ? "line in" : "mic in";
 }
 
+/* The instrument on screen when it samples the input (JIM_FLAG_INPUT: a sampler, the drum sampler), or null. The
+ * owner (2026-12-05): its input page is the input's own. With the mic or the line in, its sampling page ("hold a key
+ * to sample"); with an input module (the library), that module's page over it, whose sample it then takes. */
+static const jim_module *sampling_instrument(void)
+{
+    const jim_module *m = os.mode == MODE_SYNTH || os.mode == MODE_DRUM ? jim_os_slot_module(mode_channel(os.mode), 0) : 0;
+    return m && (m->flags & JIM_FLAG_INPUT) ? m : 0;
+}
+
 /* The input for everything (the inputs list's row): 0 the mic, 1 the line in, 2... an input module in its slot. 0, or
  * -1 if the module was refused (no memory): the mic, then. */
 static int use_source(int source)
@@ -803,8 +819,23 @@ static void slot_list_choose(void)
     if (l == 1) {
         use_source((int)os.list_row);
         const int module = jim_os_slot_module(JIM_UNIT_INPUT, 0) != 0;
-        os.over = input_now().monitor && module ? OVER_INPUT : os.list_from == OVER_INPUT && !module ? OVER_NONE
-                                                                                                     : os.list_from;
+        const jim_module *sampling = os.list_from == OVER_NONE || os.list_from == OVER_INPUT ? sampling_instrument() : 0;
+        if (sampling && module) { /* a sampler's input is a module now: its page, heard (the library's auditions) */
+            jim_audio_post(JIM_ACTION_SET_MONITOR, 1);
+            os.over = OVER_INPUT;
+        } else if (sampling && os.list_from == OVER_INPUT) {
+            /* from a module's page to the mic or the line in: the sampler's own sampling page, as its mic key */
+            jim_audio_post(JIM_ACTION_SET_MONITOR, 0);
+            os.over = OVER_NONE;
+            if (sampling->keys & JIM_MKEY_BIT(JIM_MKEY_MIC)) {
+                const jim_event ev = { 0, JIM_EVENT_KEY, 0, 1, (uint8_t)JIM_MKEY_MIC, 0 };
+                to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
+            }
+        } else {
+            os.over = input_now().monitor && module ? OVER_INPUT
+                      : os.list_from == OVER_INPUT && !module ? OVER_NONE
+                                                              : os.list_from;
+        }
         return;
     }
     const jim_module *m = list[os.list_row];
@@ -2135,6 +2166,13 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     if ((key == JIM_KEY_MIC && os.over == OVER_INPUT) || (key == JIM_KEY_SEQ && os.over == OVER_NOTE)) {
         mkey = JIM_MKEY_COUNT;
     }
+    /* the owner (2026-12-05): a sampler's mic with an input module as the input opens that module's page (below), not
+     * the sampler's "hold a key to sample", which is for the mic and the line in */
+    const int sampler_module_input = key == JIM_KEY_MIC && !os.over && sampling_instrument() &&
+                                     jim_os_slot_module(JIM_UNIT_INPUT, 0) != 0;
+    if (sampler_module_input) {
+        mkey = JIM_MKEY_COUNT;
+    }
     if (os.over == OVER_VOICE || os.over == OVER_NOTE_LIST || IS_SLOT_LIST(os.over)) {
         keyed = 0;
     }
@@ -2188,7 +2226,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.help_scroll = 0; /* E104: help opens at its top */
     } else if (key == JIM_KEY_MIC && down) {
         /* mic: the input on or off (tape.md T8: in tape mode it is what gets recorded); which input: shift + mic */
-        const int on = !input_now().monitor;
+        const int on = sampler_module_input ? 1 : !input_now().monitor; /* (a sampler's: its page, heard) */
         jim_audio_post(JIM_ACTION_SET_MONITOR, on); /* ADR 0012 */
         if (on && jim_os_slot_module(JIM_UNIT_INPUT, 0)) { /* ADR 0009: its module's page (the library) */
             jim_browser_close();
@@ -2353,6 +2391,7 @@ void jim_os_tick(uint32_t now_ms)
     }
     jim_audio_album();
     jim_samples_step(now_ms); /* E139: the sample library walks the drive, a step a pass */
+    follow_input();
     loading_notice(now_ms);
     for (int i = 0; i < 2; i++) { /* ADR 0009: a new source playing the shared voice gets the channel's bank */
         const jim_unit u = i ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
@@ -2502,6 +2541,18 @@ int jim_os_take_sample(const char *path)
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         values[p] = (int16_t)(shown[p] * Q15_MAX / VALUE_MAX);
     }
+    if (!os.take_waiting && !take_room(m)) {
+        /* no room for a second copy beside the old (it plays on while the new one loads, E139): the old one goes
+         * first, the instrument empty a moment, and the sample follows once its memory is back (follow_input) */
+        if (jim_os_set_source(u, m, values, 0, 0, 0, 0) != 0) {
+            return -1;
+        }
+        jim_str_copy(take_path, sizeof take_path, path);
+        os.take_waiting = 1;
+        os.take_tries = 0;
+        jim_hal_log(JIM_LOG_INFO, "library", "the old sample freed first");
+        return 0;
+    }
     if (jim_os_set_source(u, m, values, 0, 0, 0, path) != 0) {
         return -1;
     }
@@ -2511,6 +2562,62 @@ int jim_os_take_sample(const char *path)
     }
     os.dirty = 1;
     return 0;
+}
+
+/* ADR 0012, the owner (2026-12-05): an input module's page follows the state. The input heard (monitor on) with a
+ * module as the input, whoever asked (the mic key, or a sampler wanting a sample): its page over the mode; not heard:
+ * gone. A sample asked for (JIM_ACTION_TAKE_SAMPLE, the library's orange click) goes into the instrument on screen,
+ * and from a synth or drum page the input closes: back to the instrument, its sample in it. */
+/* Room for a new copy of instrument `m` with its sample: its big memory in one piece (taken before its state). */
+static int take_room(const jim_module *m)
+{
+    return jim_audio_bulk_room(m->bulk_size);
+}
+
+static void follow_input(void)
+{
+    const jim_input_state in = input_now();
+    if (in.monitor != os.seen_monitor) {
+        os.seen_monitor = in.monitor;
+        if (in.monitor && jim_os_slot_module(JIM_UNIT_INPUT, 0) && os.over != OVER_INPUT && !os.settings &&
+            !os.finder && !IS_SLOT_LIST(os.over)) {
+            jim_browser_close();
+            os.over = OVER_INPUT;
+            os.dirty = 1;
+        } else if (!in.monitor && os.over == OVER_INPUT) {
+            os.over = OVER_NONE;
+            os.dirty = 1;
+        }
+    }
+    int32_t id;
+    if (jim_audio_take(&id)) {
+        char path[JIM_SAMPLE_PATH_MAX + 1u];
+        if (jim_samples_path(id, path, sizeof path) != 0) { /* the drive was walked again since: it may be another */
+            jim_str_copy(os.notice, sizeof os.notice, "choose it again");
+            os.notice_until = os.now_ms + 3000u;
+            os.dirty = 1;
+            jim_hal_log(JIM_LOG_WARN, "library", "a sample from an older index: refused");
+        } else if (jim_os_take_sample(path) != 0) {
+            jim_hal_log(JIM_LOG_WARN, "library", "no sampler to take it");
+        } else if (os.over == OVER_INPUT && (os.mode == MODE_SYNTH || os.mode == MODE_DRUM)) {
+            jim_audio_post(JIM_ACTION_SET_MONITOR, 0);
+        }
+    }
+    if (os.take_waiting) { /* the old instrument's memory freed once the audio path lets go: then the sample */
+        const jim_module *m = jim_os_slot_module(keyboard_channel(), 0);
+        if (m && take_room(m)) {
+            char path[JIM_SAMPLE_PATH_MAX + 1u];
+            jim_str_copy(path, sizeof path, take_path);
+            os.take_waiting = 0;
+            jim_os_take_sample(path);
+        } else if (!m || ++os.take_tries > 100u) {
+            os.take_waiting = 0;
+            jim_str_copy(os.notice, sizeof os.notice, "no memory for it");
+            os.notice_until = os.now_ms + 4000u;
+            os.dirty = 1;
+            jim_hal_log(JIM_LOG_WARN, "library", "no memory for the sample");
+        }
+    }
 }
 
 /* E139: a sample still loading into a new source: "loading 40%" in the bar, then its name for 3 s. */

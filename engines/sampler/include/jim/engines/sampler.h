@@ -2,7 +2,8 @@
  * The sampler (M5, docs/plans/m5-sampler.md): one mono recording, up to 12 s, played across the keyboard (C4 as
  * recorded), with start and end points, a loop (off, forwards, ping-pong), reverse and tune. The mic key (or an orange
  * click) opens the sampling page: hold a key to record from the input (JIM_FLAG_INPUT), from when it crosses the
- * threshold until the key is let go or the memory is full.
+ * threshold until the key is let go or the memory is full. With an input module as the input (the library), the host
+ * shows that module's page instead, whose sample it loads here (the owner, 2026-12-05).
  */
 #ifndef JIM_ENGINES_SAMPLER_H
 #define JIM_ENGINES_SAMPLER_H

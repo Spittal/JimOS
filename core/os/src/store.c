@@ -116,6 +116,10 @@ JIM_COLD int jim_store_remove(const char *dir, const char *name)
 #endif
 
 #define FILE_NAME_MAX 40u /* a file's own name, its extension included: longer ones are left out */
+/* A sample's id: the walk's count (21 bits) above its file's place in the index (10 bits: JIM_SAMPLES_FILES_MAX). */
+#define ID_FILE_BITS 10u
+#define ID_WALKS 0x1FFFFFu
+_Static_assert(JIM_SAMPLES_FILES_MAX <= (1u << ID_FILE_BITS), "a file's place fits its id");
 #define DEPTH 8u          /* directories deep */
 #define STEP_ENTRIES 24u  /* listed a step (the listing is in memory on the unit: cheap after a directory's first) */
 #define STEP_HEADERS 2u   /* WAV or AIFF headers read a step: a page each on the unit, about 0.3 ms */
@@ -166,6 +170,7 @@ static struct {
     uint32_t changes;    /* the storage's count of changes when the walk began */
     uint32_t steps;      /* this walk's, for the log */
     uint32_t next_poll;
+    uint32_t walks; /* complete walks shown: a sample's id carries it (jim_samples_path) */
 } walk; /* small, zeroed at start */
 
 JIM_COLD static unsigned length(const char *s)
@@ -399,6 +404,7 @@ JIM_COLD static void walk_done(void)
     }
     walk.shown = (uint8_t)!walk.shown;
     walk.have = 1;
+    walk.walks++;
     walk.walking = 0;
     walk.cached = 0;
     char line[64], n[12];
@@ -568,6 +574,7 @@ JIM_COLD int jim_samples_entry(const char *folder, uint32_t index, jim_sample_en
         out->bytes = f->bytes;
         out->frames = f->count;
         out->folder = 1;
+        out->id = -1;
         return 0;
     }
     const int f = folder_index(x, folder);
@@ -584,7 +591,28 @@ JIM_COLD int jim_samples_entry(const char *folder, uint32_t index, jim_sample_en
     out->bytes = r->bytes;
     out->frames = r->frames;
     out->folder = 0;
+    out->id = (int32_t)(((walk.walks & ID_WALKS) << ID_FILE_BITS) | (x->folder[f].first + index));
     return 0;
+}
+
+JIM_COLD int jim_samples_path(int32_t id, char *path, uint32_t max)
+{
+    const lib_index *x = shown();
+    if (!x || id < 0 || ((uint32_t)id >> ID_FILE_BITS) != (walk.walks & ID_WALKS)) {
+        return -1; /* none, or from another walk: the drive changed */
+    }
+    const uint32_t i = (uint32_t)id & ((1u << ID_FILE_BITS) - 1u);
+    for (unsigned f = 0; f < x->folders; f++) {
+        if (i >= x->folder[f].first && i < x->folder[f].first + x->folder[f].count) {
+            char p[JIM_SAMPLE_PATH_MAX + 1u];
+            if (path_of(p, x->folder[f].path, x->file[i].name) || length(p) + 1u > max) {
+                return -1;
+            }
+            jim_str_copy(path, (int)max, p);
+            return 0;
+        }
+    }
+    return -1;
 }
 
 JIM_COLD int32_t jim_samples_read(const char *path, uint32_t frame, void *into, uint32_t max_bytes)

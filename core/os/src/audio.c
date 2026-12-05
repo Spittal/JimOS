@@ -21,7 +21,9 @@
 #define PLACES JIM_PLACES
 #define CATALOGUE 32u
 #define PENDING 8u /* removals waiting for the audio path to let go */
-#define RESERVE_SLOW (6u << 20) /* slow memory a recorder leaves for the rest (samplers, delays): 6 MB */
+#define RESERVE_SLOW (8u << 20) /* slow memory a recorder leaves for the rest (samplers, the library, delays): 8 MB.
+                                * The owner's flow (2026-12-05): a sampler, a drum sampler and the library together
+                                * take 5.2 MB, and a sample taken leaves a hole a while (ADR 0009 amendment) */
 
 #if defined(__bfin__)
 #define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop only: SDRAM, not L1 (not loaded, so set at use) */
@@ -108,6 +110,9 @@ static jim_clock_counter clock_counter;
  * writer, one reader: the audio path interrupts it), the audio path's in a list it drains itself. */
 static jim_state_work work;
 static jim_state shared;
+/* A TAKE_SAMPLE for the main loop (jim_audio_take): the id, then the count moved on (the audio path's writes). */
+static volatile int32_t take_id;
+static volatile uint32_t take_count;
 #define ACTIONS 16u
 /* In big memory (SDRAM on the unit): the audio path reads them only when one was posted (L1 has no room: E141) */
 static jim_action main_actions[ACTIONS] MAIN_LOOP_DATA;
@@ -250,6 +255,25 @@ JIM_COLD void jim_audio_state(jim_state *out)
     jim_state_read(&shared, out);
 }
 
+JIM_COLD int jim_audio_take(int32_t *id)
+{
+    static uint32_t seen;
+    uint32_t count;
+    int32_t got;
+    do {
+        count = take_count;
+        __asm__ volatile("" ::: "memory");
+        got = take_id;
+        __asm__ volatile("" ::: "memory");
+    } while (count != take_count);
+    if (count == seen) {
+        return 0;
+    }
+    seen = count;
+    *id = got;
+    return 1;
+}
+
 /* Before a chunk: the main loop's actions, then the audio path's, in the order posted; a LOCATE moves the clock; then
  * the state published, the clock's ticks in it. */
 static void reduce_and_publish(void)
@@ -266,6 +290,12 @@ static void reduce_and_publish(void)
     if (work.locate) { /* the song moved (the tape's head): the clock there, beat 1 the song's start */
         work.locate = 0;
         jim_clock_locate(&clock_counter, work.locate_frames);
+    }
+    if (work.take) { /* a sample asked for: the main loop's to read and load */
+        work.take = 0;
+        take_id = work.take_id;
+        __asm__ volatile("" ::: "memory");
+        take_count = take_count + 1u;
     }
     clock_counter.beats_per_bar = work.state.transport.clock.beats_per_bar;
     clock_counter.running = work.state.transport.clock.running;
@@ -646,6 +676,11 @@ JIM_COLD void jim_audio_collect(void)
             }
         }
     }
+}
+
+JIM_COLD int jim_audio_bulk_room(uint32_t bytes)
+{
+    return jim_arena_largest(&slow_arena) >= ((bytes + 31u) & ~31u); /* blocks are 32-aligned, so any that long */
 }
 
 JIM_COLD static void *alloc(uint32_t bytes, uint32_t align, int fast_first)
@@ -1124,10 +1159,6 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
         why = "refused: no memory for the tracks";
     }
     void *state = 0, *bulk = 0;
-    if (!why && e) {
-        state = alloc(e->state_size, e->state_align, 1);
-        why = state ? 0 : "refused: no memory for its state";
-    }
     uint32_t bulk_bytes = e ? e->bulk_size : 0u;
     if (!why && e && (e->flags & JIM_FLAG_ALBUM)) {
         /* a recorder takes what there is (the ABI allows less than asked), leaving room for samplers and effects */
@@ -1136,9 +1167,16 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
         bulk_bytes = room < bulk_bytes ? room : bulk_bytes;
     }
     if (!why && e && bulk_bytes) {
-        bulk = alloc(bulk_bytes, 32u, 0); /* none: the module runs without, as the ABI allows */
+        /* the big memory first (first fit: a block freed for it is used by it, not split by a state that would fit
+         * elsewhere); none: the module runs without, as the ABI allows */
+        bulk = alloc(bulk_bytes, 32u, 0);
+    }
+    if (!why && e) {
+        state = alloc(e->state_size, e->state_align, 1);
+        why = state ? 0 : "refused: no memory for its state";
     }
     if (why) {
+        unalloc(bulk);
         unalloc(state);
         jim_hal_log(JIM_LOG_ERROR, "module", why);
         return -1;
@@ -1479,11 +1517,6 @@ JIM_COLD const jim_module *jim_audio_module(jim_slot slot)
 JIM_COLD const void *jim_audio_slot_state(jim_unit unit, unsigned place)
 {
     return (unsigned)unit < JIM_UNITS && place < PLACES && view[unit][place].module ? view[unit][place].state : 0;
-}
-
-JIM_COLD void *jim_os_slot_state(jim_unit unit, unsigned place)
-{
-    return jim_audio_slot_state_idle(unit, place);
 }
 
 JIM_COLD void *jim_audio_slot_state_idle(jim_unit unit, unsigned place)

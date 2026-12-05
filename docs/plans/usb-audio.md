@@ -14,6 +14,9 @@ considered, not necessarily supported but can be added with a utility module".
 
 ## USB audio: the steps
 
+At high speed, audio moves to endpoint 6 and MIDI to endpoint 5: see [usb-high-speed.md](usb-high-speed.md) (the
+endpoint map, and anomaly 05000483, which applies to MIDI already).
+
 1. **OP-1 to computer** (record the OP-1 in a DAW). A USB Audio Class 1 streaming interface beside MIDI: isochronous
    IN on endpoint 5, 16-bit stereo, 44.1 kHz, asynchronous (the OP-1's clock is the master).
    - Each 1 ms frame carries 44 or 45 frames, as the OP-1's clock has made them. The computer follows; no feedback

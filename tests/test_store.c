@@ -254,6 +254,20 @@ static void test_samples(void)
     CHECK(entry_is("samples", 1, "samples/sample 01.wav", "sample 01", 244u, 100u));
     jim_sample_entry e;
     CHECK_EQ_I(jim_samples_entry("samples", 3, &e), -1);
+    /* ids (JIM_ACTION_TAKE_SAMPLE): a file's names its path; a folder has none */
+    CHECK_EQ_I(jim_samples_entry("", 1, &e), 0);
+    CHECK_EQ_I(e.id, -1);
+    CHECK_EQ_I(jim_samples_entry("content/audio/drum", 2, &e), 0);
+    const int32_t stereo_id = e.id;
+    CHECK(stereo_id >= 0);
+    CHECK_EQ_I(jim_samples_path(stereo_id, path, sizeof path), 0);
+    CHECK(jim_str_equal(path, "content/audio/drum/stereo.wav"));
+    CHECK_EQ_I(jim_samples_entry("samples", 0, &e), 0);
+    CHECK_EQ_I(jim_samples_path(e.id, path, sizeof path), 0);
+    CHECK(jim_str_equal(path, "samples/other.wav"));
+    CHECK_EQ_I(jim_samples_path(e.id, path, 10), -1); /* too long for the room given */
+    CHECK_EQ_I(jim_samples_path(-1, path, sizeof path), -1);
+    CHECK_EQ_I(jim_samples_path(stereo_id + 50, path, sizeof path), -1); /* past the files */
     /* reading: whole, in pieces from any frame, at most what fits, 0 past the end */
     CHECK_EQ_I(jim_samples_read("samples/sample 01.wav", 0, back, sizeof back), (int32_t)sizeof frames);
     CHECK(memcmp(back, frames, sizeof frames) == 0);
@@ -289,6 +303,12 @@ static void test_samples(void)
     walk_all(&now);
     CHECK_EQ_I(jim_samples_count(""), 4);
     CHECK(entry_is("", 3, "user/audio/synth", "user/audio/synth", 400u, 1u));
+    /* an id from before the drive changed is refused (its place may be another file's now); the new one works */
+    CHECK_EQ_I(jim_samples_path(stereo_id, path, sizeof path), -1);
+    CHECK_EQ_I(jim_samples_entry("content/audio/drum", 2, &e), 0);
+    CHECK(e.id != stereo_id);
+    CHECK_EQ_I(jim_samples_path(e.id, path, sizeof path), 0);
+    CHECK(jim_str_equal(path, "content/audio/drum/stereo.wav"));
     flush();
     start(0); /* after a restart, the same */
     walk_all(&now);

@@ -6939,8 +6939,53 @@ the owner's tape).
 **Not done:** the library's take request as an action (core-state.md 7b); E140 (a swapped module's state in slow
 memory) is untouched.
 
+## E142: A sampler's input is the input's own; the library's sample by action (2026-12-05, sample-input lane)
 
-## E142: SOUND22 crashed at every start: a sampler's saved state read misaligned (2026-12-05, platform lane)
+**Question.** The owner (2026-12-05), trying the unit: on a sampler, the mic key should open where the sample comes
+from. With the mic or the line in, "hold a key to sample"; with the library, the library's browser, any sample on the
+drive loaded straight into the sampler. Input modules are self-contained and hand an audio file to an instrument that
+wants one. Before: the sampler always opened its own "hold a key to sample", whatever the input; the library's
+orange click reached the sampler through a hook in both platforms' main loops that knew the library by name and read
+its memory (core-state.md 7b).
+
+**Built.**
+- `JIM_ACTION_TAKE_SAMPLE` (ADR 0012 amendment): the value is a sample's id, `jim_sample_entry.id`, the drive index's
+  walk count (21 bits) above the file's place (10 bits). `jim_samples_path` refuses an id from an older walk (the
+  index rebuilt: the place may be another file). The reducer leaves it for the main loop (`jim_audio_take`, a count
+  and an id); the shell loads it into the instrument on screen (`jim_os_take_sample`). Gone: both platforms' library
+  hook, `jim_library_take_request`, `jim_os_slot_state`.
+- The shell: a sampler (`JIM_FLAG_INPUT`) on screen with an input module as the input: mic opens that module's page,
+  heard (`SET_MONITOR` 1); the inputs list from the sampler lands on the module's page, or (the mic or line chosen
+  from it) the sampler's sampling page. The input module's page follows `monitor` from whoever asks (a view following
+  its store): the sampler's orange click posts `SET_MONITOR` 1 and the page comes. A sample taken from a synth or drum
+  page turns monitoring off, so the page closes back to the instrument.
+- The samplers: the sampling page closes when the input becomes a module (read from the state, `seen_source`).
+- The library refreshes its loaded sample's id each `idle` (the rows are read again anyway): the drive is walked
+  again whenever any file changes, a setup save included, so an id kept from the load would soon be refused.
+
+**Memory, found on the way.** In the simulator, with the album recorder in (it takes all but `RESERVE_SLOW`): sampler
+1035 KB, library 2067 KB, drum sampler 2067 KB, in a 6 MB reserve with the hole a synth sample swap leaves (the new
+copy is read before the old one goes, E139): the slow arena's largest free block 2004 KB, so the drum sampler got no
+memory at all ("no sample", and a take into it loaded nothing). The unit's arena is the same.
+- `RESERVE_SLOW` 6 -> 8 MB (ADR 0009 amendment). The recorder's room in the simulator 1:22.8 -> 1:10.9 (goldens
+  `album-recorded`, `m5-album`: that label and the overview's scale, looked at).
+- `set_source` takes the big memory before the state (first fit: a block freed for the bulk was split by a state that
+  fits anywhere).
+- No room for a second copy: the old instrument goes first (put again without its sample), and the sample follows
+  once its memory is back (`follow_input`, up to 100 passes, then "no memory for it"). Checked with the reserve put
+  back to 6 MB: "the old sample freed first", the tone read in 3 pieces, the drum sampler 2.00 s, back on its page.
+  At 8 MB the session's case doesn't need it.
+
+**Tests.** `tests/ui/sampler_input.jss` (the owner's flow in both samplers; golden `sampler-input-library.png`);
+`test_state` (`TAKE_SAMPLE`), `test_store` (ids; one from before a rewalk refused), `test_library` (the click posts
+the id once). check.sh and check.sh --device pass. L1 data bank A2: 80 bytes free (the take relay; the waiting path
+in SDRAM).
+
+**Not done:** a run on the unit (the owner was using it). The device check: library as the input
+(`jimos do "down shift; press mic; up shift; ..."`), a sampler and a drum sampler, a sample each from the library,
+`jimos log` for "its sample read" and no "no memory".
+
+## E143: SOUND22 crashed at every start: a sampler's saved state read misaligned (2026-12-05, platform lane)
 
 **Seen:** after a RAM run the unit restarted over and over before USB came up; the installed SOUND22 did too. A
 jimos-os-nostore image (new: never mounts the storage) installed from TE-BOOT stayed up; from it a RAM run of

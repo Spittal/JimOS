@@ -198,6 +198,10 @@ typedef enum jim_action_type {
     JIM_ACTION_SET_INPUT = 9,  /* JIM_INPUT_*: the input's source */
     JIM_ACTION_SET_MONITOR = 10, /* 0 or 1 */
     JIM_ACTION_SET_INPUT_GAIN = 11, /* half dB, -48 to +80 */
+    /* ABI 7 amendment (the owner, 2026-12-05): a sample's id (jim_sample_entry.id) for the sample-based instrument on
+     * screen; the host reads it from storage and loads it (main loop). An id from an older walk of the drive is refused:
+     * the drive changed, so it may name another file. */
+    JIM_ACTION_TAKE_SAMPLE = 12,
     JIM_ACTION_COUNT
 } jim_action_type;
 
@@ -238,6 +242,7 @@ typedef struct jim_sample_entry {
     uint32_t bytes;                       /* a file's size; a folder: its files' sizes summed */
     uint32_t frames;                      /* a file's length in frames (44.1 kHz); a folder: how many files */
     uint8_t folder;
+    int32_t id; /* ABI 7 amendment: a file's id for JIM_ACTION_TAKE_SAMPLE, good until the drive is walked again; -1 a folder */
 } jim_sample_entry;
 typedef struct jim_samples {
     int32_t (*count)(const char *folder); /* its rows ("" the top: the folders), or -1: no such folder */

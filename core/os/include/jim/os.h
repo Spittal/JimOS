@@ -145,7 +145,7 @@ int jim_os_midi_out(uint8_t message[3]);
 int jim_os_note_on(jim_unit channel, int on);
 int jim_os_note_is_on(jim_unit channel);
 /* The library's sample at `path` (jim/store.h's jim_samples_*) into the keyboard's sampler (a source with bulk_used),
- * its controls kept: the library module's orange click (jim_library_take_request, polled by the platform). A long
+ * its controls kept: what a JIM_ACTION_TAKE_SAMPLE asks (ADR 0012; the shell does it, from the sample's id). A long
  * sample is read a piece a pass, the old sampler playing meanwhile ("loading" in the bar; E139). 0, or -1. */
 int jim_os_take_sample(const char *path);
 /* A modulator's target (ADR 0009): modulator `mod` (0..JIM_MODS_MAX-1) of a channel or the master moves parameter
@@ -193,8 +193,6 @@ int jim_os_is_off(jim_unit unit, unsigned place);
 /* How many effects a channel or the master holds, and the module at a place (0: a channel's source), or null. */
 unsigned jim_os_chain_length(jim_unit unit);
 const jim_module *jim_os_slot_module(jim_unit unit, unsigned place);
-/* A place's state, for the platform's hooks into a module it knows (the library's take request); main loop. */
-void *jim_os_slot_state(jim_unit unit, unsigned place);
 /* A slot's share of the audio time over the last second, per mille (0 where the platform has no cycle counter), and
  * all of them together. */
 uint32_t jim_os_cpu(jim_unit unit, unsigned place);

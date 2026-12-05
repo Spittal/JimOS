@@ -43,6 +43,9 @@ int jim_samples_indexing(void);
 int32_t jim_samples_count(const char *folder);
 /* The `index`-th row of `folder`: 0, or -1 past the end. */
 int jim_samples_entry(const char *folder, uint32_t index, jim_sample_entry *out);
+/* The path of the sample with `id` (jim_sample_entry.id) into `path`: 0, or -1 if there is none, or the id is from
+ * an earlier walk of the drive (its files may have moved). */
+int jim_samples_path(int32_t id, char *path, uint32_t max);
 /* Up to `max_bytes` of the sample's 16-bit mono frames (stereo mixed down) from frame `frame` into `into` (a piece:
  * call again from where it ended for the rest): bytes read, 0 past its end, -1 not a sample (or no such file), -2 the
  * storage isn't ready yet. Any path, indexed or not. */

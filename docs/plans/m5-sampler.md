@@ -77,6 +77,12 @@ One recording; each of the 24 drum keys (notes 36-59, E98) plays its own part of
 1. The mic key or an orange click opens the **sampling page**: the input's level meter, the threshold as a line
    on it, the gain, the time left, and "hold a key to sample". The source (mic or line) is the core's, switched by
    shift + mic and shown in the status bar, as now.
+   **With an input module as the input** (the library; the owner, 2026-12-05): the mic key or the orange click opens
+   that module's page over the sampler instead, heard, and what it gives is the sample: the library's orange click
+   loads any sample on the drive straight into the sampler (`TAKE_SAMPLE`, ADR 0012), and the page closes back to it.
+   "Hold a key to sample" is only ever the mic's and the line in's. Shift + mic from either page changes the input
+   and lands on the other: the library chosen, its page; the mic or line chosen, the sampling page.
+   (tests/ui/sampler_input.jss, E142.)
 2. On this page: **white** the threshold, **orange** the gain (digital, up to +24 dB; the guide's pair, p.38);
    **blue click** back, as everywhere.
 3. **Hold any key:** recording waits for the input to cross the threshold (0: at once), then writes until the key

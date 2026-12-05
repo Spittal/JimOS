@@ -13,7 +13,13 @@ The plan and its tasks: [docs/plans/core-state.md](../plans/core-state.md).
   runs (the tape says `START`), so the count-in's click is the metronome's; the tape clicks only with no state.
 - The shell redraws when the state changes (a view following its store): a tempo's tick length is finished by the
   main loop a pass after the action lands.
-- Not done: the library's take request as an action (plan task 7b): an action carries a number, the request a path.
+- The library's take request (plan task 7b), amended 2026-12-05 with the owner: `JIM_ACTION_TAKE_SAMPLE`, its value a
+  sample's id. `jim_sample_entry` gains `id` (the drive index's walk count above the file's place in it), good until
+  the drive is walked again: the core looks the path up (`jim_samples_path`) and refuses an id from an older walk,
+  so a rebuilt index never loads the wrong file. The reducer leaves it in the work for the main loop (as `LOCATE` for
+  the audio path); the shell loads it into the instrument on screen. The platforms' check for the library module,
+  `jim_library_take_request` and `jim_os_slot_state` are gone. An amendment, not ABI 8: no module outside the tree
+  was built for ABI 7 (published the night before).
 
 ## The owner's answers (2026-12-04)
 

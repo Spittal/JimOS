@@ -140,6 +140,25 @@ static void test_input(void)
     }
 }
 
+/* TAKE_SAMPLE: a request for the main loop (a sample's id), left in the work as LOCATE is; the state unchanged. */
+static void test_take(void)
+{
+    jim_state_work w;
+    jim_state_init(&w);
+    jim_action a = act(JIM_ACTION_TAKE_SAMPLE, 37, 5);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.take, 1);
+    CHECK_EQ_I(w.take_id, 37);
+    CHECK_EQ_I(w.state.changed_by, 5);
+    a = act(JIM_ACTION_TAKE_SAMPLE, 40, 5); /* two in a chunk: the last wins */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.take_id, 40);
+    w.take = 0;
+    a = act(JIM_ACTION_TAKE_SAMPLE, -1, 5); /* not an id */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.take, 0);
+}
+
 /* Who asked last is kept; something that isn't an action changes nothing, its sender included. */
 static void test_changed_by(void)
 {
@@ -181,6 +200,7 @@ int main(void)
     RUN(test_transport);
     RUN(test_meter_and_locate);
     RUN(test_input);
+    RUN(test_take);
     RUN(test_changed_by);
     RUN(test_read);
     return test_summary();
