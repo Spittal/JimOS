@@ -72,7 +72,7 @@ static struct {
     uint16_t version, pieces;
     uint8_t has_values;
     int16_t values[JIM_PARAM_COUNT];
-    uint8_t data[STAGED_STATE_MAX];
+    _Alignas(8) uint8_t data[STAGED_STATE_MAX]; /* load() reads it as its own struct: aligned (SOUND22's crash) */
     char sample[JIM_SAMPLE_PATH_MAX + 1u];
 } staged MAIN_LOOP_DATA;
 static uint8_t staged_on;
@@ -86,7 +86,7 @@ enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS, CMD_ROU
 /* Loads into a live state (JIM_FLAG_LIVE_LOAD): the bytes wait here until the audio path has used them. */
 #define LIVE_LOADS 4u
 static struct {
-    uint8_t data[JIM_STATE_LIVE_MAX];
+    _Alignas(8) uint8_t data[JIM_STATE_LIVE_MAX]; /* load() reads it as its own struct */
     uint32_t bytes, mark;
     uint16_t version;
     uint8_t busy;
@@ -753,6 +753,21 @@ JIM_COLD static void prepare_load(const jim_module *e, void *state, const void *
         jim_hal_log(JIM_LOG_WARN, "module", "its sample isn't in the library");
     }
     *sample_bytes = got > 0 ? (uint32_t)got : 0u;
+    /* ABI 7 amendment: load() gets its saved state 8-byte aligned, as it may read it as its own struct (the unit faults
+     * on a misaligned 32-bit read: SOUND22 crashed at start restoring a sampler's sound). A sound's state sits in its
+     * file wherever the chunk fell: copied here when it isn't aligned. */
+    static _Alignas(8) uint8_t aligned[STAGED_STATE_MAX] MAIN_LOOP_DATA;
+    if (data && bytes && ((uintptr_t)data & 7u) != 0u) {
+        if (bytes > sizeof aligned) {
+            jim_hal_log(JIM_LOG_WARN, "module", "its saved state is too big: its values only");
+            bytes = 0;
+        } else {
+            for (uint32_t k = 0; k < bytes; k++) {
+                aligned[k] = ((const uint8_t *)data)[k];
+            }
+            data = aligned;
+        }
+    }
     if (e->load && bytes && e->load(state, data, bytes, version) != 0) {
         jim_hal_log(JIM_LOG_WARN, "module", "it refused its saved state: its values only");
     } else if (e->load && !bytes && got > 0) {
@@ -1903,7 +1918,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
  * still waiting for storage. */
 JIM_COLD static int album_read_state(const jim_module *e, void *state)
 {
-    uint8_t saved[4u + 256u];
+    _Alignas(8) uint8_t saved[4u + 256u];
     const int32_t n = jim_store_read(JIM_ALBUM_DIR, ALBUM_STATE, 0, saved, sizeof saved);
     uint8_t h[44];
     const int32_t wav = jim_store_read(JIM_ALBUM_DIR, JIM_ALBUM_FILE, 0, h, sizeof h);
@@ -1917,7 +1932,7 @@ JIM_COLD static int album_read_state(const jim_module *e, void *state)
     if (n >= 4) {
         e->load(state, saved, (uint32_t)n, e->state_version);
     } else {
-        const uint8_t length[4] = { (uint8_t)(data / 4u), (uint8_t)(data / 4u >> 8), (uint8_t)(data / 4u >> 16),
+        _Alignas(8) const uint8_t length[4] = { (uint8_t)(data / 4u), (uint8_t)(data / 4u >> 8), (uint8_t)(data / 4u >> 16),
                                     (uint8_t)(data / 4u >> 24) };
         e->load(state, length, 4u, e->state_version);
     }
@@ -2068,7 +2083,7 @@ JIM_COLD void jim_audio_album(void)
         jim_hal_log(failed ? JIM_LOG_WARN : JIM_LOG_INFO, "album",
                     failed ? "the recording didn't fit in storage" : "recording saved");
     }
-    uint8_t saved[4u + 256u]; /* the recorder's state beside it: its length and overview */
+    _Alignas(8) uint8_t saved[4u + 256u]; /* the recorder's state beside it: its length and overview */
     const uint32_t n = e->save ? e->save(state, saved, sizeof saved) : 0u;
     if (n >= 4u && stored < used) { /* storage filled: the recording is what it holds */
         for (unsigned k = 0; k < 4u; k++) {

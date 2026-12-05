@@ -6939,3 +6939,19 @@ the owner's tape).
 **Not done:** the library's take request as an action (core-state.md 7b); E140 (a swapped module's state in slow
 memory) is untouched.
 
+
+## E142: SOUND22 crashed at every start: a sampler's saved state read misaligned (2026-12-05, platform lane)
+
+**Seen:** after a RAM run the unit restarted over and over before USB came up; the installed SOUND22 did too. A
+jimos-os-nostore image (new: never mounts the storage) installed from TE-BOOT stayed up; from it a RAM run of
+SOUND22's image crashed 2.2 s in and left its record: misaligned data access, PC `load+0x58` (the sampler's), from
+`prepare_load`, from `jim_audio_collect` (E139's piece-a-pass loading), `in` at 0x02002AD2.
+
+**Why:** the setup restore put the synth's saved sampler sound back; with a sample, E139 stages it and keeps its saved
+state in `staged.data`, a byte array at a 2-byte offset. The sampler's `load` reads it as its own struct of 32-bit
+fields; the Blackfin faults on a misaligned 32-bit read (the simulator and the host don't).
+
+**Fix:** the core hands `load()` 8-byte-aligned data always (ABI 7 amendment, module.h): the buffers it keeps are
+`_Alignas(8)`, and a saved state elsewhere (a chunk in a sound file) is copied to an aligned buffer first.
+`test_graph`'s `test_load_aligned` gives a module its state at each of 8 offsets (fails without the fix). On the unit
+(RAM run, same drive): the setup restored, the sampler's 144,896-byte sample read in 3 pieces, no crash, 0 late.

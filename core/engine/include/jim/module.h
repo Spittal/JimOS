@@ -378,7 +378,8 @@ typedef struct jim_module {
     /* ABI 6 (ADR 0009), all optional. */
     /* Presets: what the host's values don't hold (a kit, slice points), 0 for nothing; main loop, reads state as draw
      * does; 0 while recording. load: 0, or -1 to refuse; only on a state outside the audio graph, after init (or, with
-     * JIM_FLAG_LIVE_LOAD, its live state from the audio path). */
+     * JIM_FLAG_LIVE_LOAD, its live state from the audio path). ABI 7 amendment (2026-12-05): `in` is 8-byte aligned, so
+     * load may read it as its own struct. */
     uint32_t (*save)(const void *state, void *out, uint32_t max);
     int (*load)(void *state, const void *in, uint32_t bytes, uint16_t version);
     /* How many bytes at bulk's start hold its sample (16-bit mono, 44.1 kHz, little-endian). The host keeps samples in

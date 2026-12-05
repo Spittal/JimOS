@@ -629,6 +629,10 @@ int main(void)
             __attribute__((section(".slow"), aligned(32)));
         jim_os_memory(fast, sizeof fast, slow, sizeof slow);
         /* ADR 0011: the storage mounts in the main loop, a step a pass (store_service) */
+#if defined(JIM_DIAG_NO_STORE)
+        jim_hal_log(JIM_LOG_WARN, "store", "not mounted: jimos-os-nostore");
+        if (0)
+#endif
         if (jim_nand_reset() || jim_op1_store_begin((jim_fs_flash){ store_read, store_erase, store_program,
                                                                     store_mark_bad, 0, store_read_parts },
                                                     store_index, sizeof store_index, store_queue, sizeof store_queue)) {
@@ -957,7 +961,11 @@ int main(void)
         }
         c0 = jim_op1_cycles();
         jim_os_tick(now_ms);
+#if defined(JIM_DIAG_NO_STORE)
+        (void)store_service; /* jimos-os-nostore: never started, never stepped */
+#else
         store_service(now_ms); /* ADR 0011: the storage's step */
+#endif
         if (jim_os_slot_module(JIM_UNIT_INPUT, 0) == &jim_engine_library) { /* ADR 0009: its orange click's sample */
             char path[JIM_SAMPLE_PATH_MAX + 1u];
             if (jim_library_take_request(jim_os_slot_state(JIM_UNIT_INPUT, 0), path, sizeof path)) {

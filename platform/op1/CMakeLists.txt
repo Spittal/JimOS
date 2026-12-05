@@ -57,6 +57,11 @@ target_compile_definitions(jimos-os-nmitest PRIVATE JIM_TEST_NMI=1)
 jim_op1_image(jimos-os-crashtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-crashtest PRIVATE JIM_TEST_CRASH=1)
+# jimos-os-nostore: jimos-os that never mounts the storage (no setup restored, no library): an installed image to come
+# back to when something on the drive stops start-up, and from which a RAM run's crash record can be read.
+jim_op1_image(jimos-os-nostore SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-nostore PRIVATE JIM_DIAG_NO_STORE=1)
 # jimos-os-stalltest (E69): masks the audio interrupt 5 s after start, to test the "audio stopped" report.
 jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})

@@ -741,6 +741,45 @@ static void test_input_gain(void)
     block();
 }
 
+
+/* ABI 7 amendment (2026-12-05): load() gets its saved state 8-byte aligned, however the host held it (SOUND22 crashed at
+ * start on the unit, which faults on a misaligned 32-bit read: a sampler's sound restored from a misaligned buffer). */
+static uintptr_t loaded_at;
+static uint32_t loaded_bytes, loaded_word;
+static int aligned_load(void *state, const void *in, uint32_t bytes, uint16_t version)
+{
+    (void)state;
+    (void)version;
+    loaded_at = (uintptr_t)in;
+    loaded_bytes = bytes;
+    loaded_word = *(const uint32_t *)in; /* as a module reads its own struct */
+    return 0;
+}
+static const jim_module source_loading = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.load", .name = "load",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = one_init, .handle_event = one_event, .process = dc, .load = aligned_load,
+};
+
+static void test_load_aligned(void)
+{
+    fresh();
+    static _Alignas(8) uint8_t file[16];
+    for (unsigned k = 0; k < sizeof file; k++) {
+        file[k] = (uint8_t)(k + 1u);
+    }
+    for (unsigned off = 0; off < 8u; off++) { /* the saved state wherever its chunk fell in a file */
+        loaded_at = 1;
+        CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_loading, 0, file + off, 8, 1, 0), 0);
+        CHECK_EQ_I((int)(loaded_at & 7u), 0);
+        CHECK_EQ_I((int)loaded_bytes, 8);
+        CHECK_EQ_I((int)(loaded_word & 0xFFu), (int)(off + 1u)); /* its bytes, not another's */
+        block();
+        jim_os_tick(0);
+    }
+}
+
 int main(void)
 {
     RUN(test_order);
@@ -756,6 +795,7 @@ int main(void)
     RUN(test_modulation);
     RUN(test_motion);
     RUN(test_input_gain);
+    RUN(test_load_aligned);
     return test_summary();
 }
 
