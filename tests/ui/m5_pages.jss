@@ -62,15 +62,16 @@ press synth          # the synth's still on
 expect ui bar.crumbs == synth / sub
 press seq            # off from wherever
 press synth
-# From tape or mixer (the owner): the sequencer visited last, its page as it is (on or off), in its mode
+# From tape or mixer (the owner, 2026-12-04): the sequencer of the instrument the keyboard plays, its page as it is
+# (on or off), in its mode
 press tape
 press seq
-expect ui bar.crumbs == sequencer / off      # the synth's, visited last, off
+expect ui bar.crumbs == sequencer / off      # the synth's (the keyboard plays the synth), off
 press drum
 press seq            # the drum's on
 press mixer
 press seq
-expect ui bar.crumbs == sequencer / endless  # the drum's, still on
+expect ui bar.crumbs == sequencer / endless  # the drum's (the keyboard plays the drum), still on
 press c4
 expect ui bar.crumbs == sequencer / endless
 press seq            # on its page: off

@@ -32,9 +32,12 @@ TE's code, art or sounds (ADR 0005).
 - **Record + play:** recording starts on the selected track.
 - **Shift + record:** rec arm. The reels stop and blue moves the tape by hand, so the pitch follows the turning speed.
 - **Play:** play. **Shift + play:** reverse.
-- **Stop:** stop. **Stop + left:** to the start. **Stop + right:** to the end of the last take.
+- **Stop:** stop; again, at rest at once and, while looping, at the loop's start (the owner, 2026-12-04). **Stop +
+  left:** to the start. **Stop + right:** to the end of the last take.
 - **Left and right:** rewind and fast forward.
-- **Shift + left and right:** one bar back or forward when stopped; while looping, they move the loop.
+- **Shift + left and right:** the head a bar back or forward, looping or not. Only while playing round a loop do they
+  move the loop instead, by its length, when the pass under way ends; until then the new place shows faintly, its
+  edges dashed (the owner, 2026-12-04).
 
 **Tracks: eight** (the owner, 2026-12-01; the original has four), all shown. T1–T4 select tracks 1–4, shift + T1–T4
 tracks 5–8 (a latch that flipped between the two fours was tried and taken out, 2026-12-04). Each track is mono. The
@@ -68,6 +71,7 @@ within 40-300 BPM, so at the extremes the click stops following.
 - Monitoring: in tape mode the mic key turns the external input on and off.
 - The guide has no punch-in or auto-record. **Punch-in** (the owner, 2026-12-04): while the tape plays, holding rec
   records at once, until rec is let go; the tape plays on.
+  Rec held while playing round a loop records on round it (overdubbing each pass) until let go (2026-12-04).
 - **The loop's end** (the owner, 2026-12-04): recording round a loop stops at its end, and the tape goes round and
   plays it. Shift + green's click ("loop overdub") keeps recording on every pass instead, the OP-1's way.
 - **Count-in** (the owner, 2026-12-03: "Tape should have a count in mode"; the guide has none). A green click turns
@@ -85,6 +89,8 @@ within 40-300 BPM, so at the extremes the click stops following.
 - **Bars:** the master clock's beats from the tape's start, numbered in their bar above the lanes (zoomed out: the bars,
   numbered); the head's bar and beat ("3.2") under the time. The tape cues the clock (ABI 6 amendment,
   `jim_clock_cue`) whenever it starts rolling or jumps, so the metronome and sequencers count the same bars.
+- **Settings** (settings / tape; the module settings contract, 2026-12-04): stop inertia (off, 0.2 to 1.5 s: how long
+  the reels run down; 0.75 s at start) and the loop's end (stops recording, or overdubs: shift + green's click too).
 - **Zoom:** shift + orange, 1 s to 32 s of tape across the lanes (8 s at start), said big for a moment. The out
   level it replaced is gone (the owner, 2026-12-04).
 - **The display (2026-12-04):** all eight lanes (the owner chose eight over four on seeing both), each take a
@@ -153,7 +159,8 @@ golden hashes for its sound.
   - Tricks on 1–8: 1 loop in, 2 loop out, 3 loop on and off (shift: loop the take under the head), 4 break,
     5 reverse, 6 chop, 7 and 8 memos (shift stores; held recalls; both held, halfway).
   - Break, reverse and chop play from a second head, which gives the sound back to the tape on release, in time.
-  - Green moves a loop point a 16th a detent; shift + arrows while looping move the loop by its length.
+  - Loop points sit on bar lines (the owner, 2026-12-04): loop in and out take the nearest, green moves one a bar a
+    detent, a loop is a bar at least; the bar's number flashes green as a point lands on it.
   - Lift takes the loop's region only while the loop is on; otherwise the take under the head.
   - Shift + lift: all eight tracks (the owner, 2026-12-04), which holding shift lights; drop puts each back on its own.
   - The take "under the head" includes one the head has just stopped after (or before, recorded backwards).

@@ -133,7 +133,12 @@ memory. Whether that's worth its cost is to be measured.
   binding, theme and the guidelines, so every module looks and behaves alike
   and its screen is testable as data.
 - **Services.** Tempo, the metronome, the transport, the battery and volume.
-  Modules read these and never own them.
+  Modules read these and never own them. They are one read-only state the core
+  owns; a module that wants one changed posts a request and the core's reducer
+  decides what it does, the same for every module (architecture.md, principle 6;
+  the owner, 2026-12-04: what we yearn for, not a dogma, and what makes JimOS a
+  stable platform). ABI 7 brings the rest of the services to this shape
+  ([core-state.md](core-state.md)).
 - **Logging and meters.** `jim_log` goes to `jimos log`, and the module's CPU
   share shows in `jimos top` (M3.1, M3.8).
 
@@ -158,6 +163,11 @@ settings page is a module type of its own:
 
 - a name, a draw and an input handler;
 - its values, which the core saves once storage exists.
+
+A module's own settings (the tape's stop inertia) are part of the module
+contract since 2026-12-04 (`settings`, `setting()`, `JIM_EVENT_SETTING`): the
+settings page lists every loaded module that has some, the module keeps the
+values in its state and its save and load keep them.
 
 The safe-area finder (E42) becomes the first page. The menu itself is a UI
 kit list (the same widget as stacks).

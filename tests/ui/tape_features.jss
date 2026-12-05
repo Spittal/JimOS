@@ -43,12 +43,15 @@ expect ui tape.time == 0:00.4
 press s3                          # 3: loop on, the bar the head is in
 expect ui tape.loop == on
 expect ui tape.loop_span == 0:00.0-0:02.0
-turn enc2 -8                      # green: the loop's end, a 16th a detent
-expect ui tape.loop_span == 0:00.0-0:01.0
+turn enc2 2                       # green: the loop's end, a bar a detent, on the bar lines (the owner, 2026-12-04)
+expect ui tape.loop_span == 0:00.0-0:06.0
 down shift
-turn enc2 2                       # shift + green: its start
+turn enc2 1                       # shift + green: its start
 up shift
-expect ui tape.loop_span == 0:00.2-0:01.0
+expect ui tape.loop_span == 0:02.0-0:06.0
+expect ui tape.snap == 2          # the bar it snapped to, its number green for a moment
+turn enc2 -9                      # never shorter than a bar
+expect ui tape.loop_span == 0:02.0-0:04.0
 press s3
 expect ui tape.loop == set
 down shift

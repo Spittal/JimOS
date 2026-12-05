@@ -87,8 +87,9 @@ static struct {
     uint8_t midi_out_head, midi_out_tail;
     int over;                  /* ADR 0009: a page over the mode's (OVER_*): the voice, a sequencer, tempo, input, album */
     unsigned note_row;         /* the note effects list's highlighted row */
-    uint8_t seq_drum;          /* the sequencer visited last is the drum's (the sequencer key from tape or mixer) */
     uint8_t list_row;          /* the slot lists' highlighted row (multitracks, inputs, recorders) */
+    uint8_t setting_col;       /* the settings page on a module's row: 0 the left column, 1 its settings */
+    uint8_t setting_row2;      /* the module's setting highlighted */
     uint8_t list_from;         /* the page a slot list opened over (OVER_*): where a blue click goes back to */
     uint8_t popup;             /* the pop-up (flash) shows until popup_until */
     uint8_t voice[2][JIM_PARAM_COUNT]; /* the synth's and the drum's voice banks (T2), 0..VALUE_MAX */
@@ -646,7 +647,7 @@ static void over_turn(const jim_input *event)
 
 static void over_help(const jim_canvas *c, const char *what, const jim_ui_hint *hints, int n)
 {
-    static char title[JIM_UI_VALUE_MAX];
+    static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
     jim_str_copy(title, sizeof title, mode_names[os.mode]);
     jim_str_append(title, sizeof title, " / ");
     jim_str_append(title, sizeof title, what);
@@ -896,7 +897,7 @@ static void draw_stack_list(const jim_canvas *c, int s, jim_unit unit)
      * click; titled with where the cursor is ("effects / drive"). */
     jim_ui_hint hints[12];
     int n = 0;
-    static char title[JIM_UI_VALUE_MAX];
+    static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
     if (os.view == VIEW_ADD) {
         jim_str_copy(title, sizeof title, stack_names[s].add_title);
         if (os.browse < adds) {
@@ -954,6 +955,38 @@ static void draw_popup(const jim_canvas *c)
     jim_ui_big(c, &p, popup_text.label);
 }
 
+/* The modules with settings (ABI 6 amendment, the owner 2026-12-04: "module settings exposed through the settings
+ * page"): each unit's source slot's module that declares some, after the settings page's own rows. Up to `max`. */
+static unsigned setting_modules(jim_unit *units, unsigned max)
+{
+    unsigned n = 0;
+    for (unsigned u = 0; u < JIM_UNITS && n < max; u++) {
+        const jim_module *m = jim_os_slot_module((jim_unit)u, 0);
+        if (m && m->settings && m->settings[0].name && m->setting) {
+            units[n++] = (jim_unit)u;
+        }
+    }
+    return n;
+}
+
+static unsigned settings_of(const jim_module *m)
+{
+    unsigned n = 0;
+    while (m && m->settings && n < JIM_SETTINGS_MAX && m->settings[n].name) {
+        n++;
+    }
+    return n;
+}
+
+static unsigned choices_of(const char *const *choices)
+{
+    unsigned n = 0;
+    while (choices && choices[n]) {
+        n++;
+    }
+    return n;
+}
+
 static void draw_scene(const jim_canvas *c);
 
 void jim_os_draw(const jim_canvas *c)
@@ -1004,17 +1037,69 @@ static void draw_scene(const jim_canvas *c)
         return;
     }
     if (os.settings) { /* the settings page: a list; orange scrolls, white edits */
-        const jim_ui_row rows[] = {
+        jim_unit units[8];
+        const unsigned modules = setting_modules(units, 8u);
+        jim_ui_row rows[SETTINGS + 8] = {
             { "screen timeout", timeout_names[os.timeout], { 0, 0, 0 } },
             { "force simple synth view", os.force_simple ? "on" : "off", { 0, 0, 0 } },
             { "storage", "", { 0, 0, 0 } },
             { "safe area finder", "", { 0, 0, 0 } },
         };
+        for (unsigned i = 0; i < modules; i++) { /* a module's row opens its settings beside it */
+            rows[SETTINGS + i] = (jim_ui_row){ jim_os_slot_module(units[i], 0)->name, "", { 0, 0, 0 } };
+        }
+        const int count = SETTINGS + (int)modules;
+        os.setting = os.setting < count ? os.setting : count - 1;
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_ui_list(c, rows, SETTINGS, os.setting);
+        if (os.setting >= SETTINGS) {
+            /* a module's row: the rows on the left, its settings beside them, each "name: choice" (the owner,
+             * 2026-12-04: hover over tape and the second column shows its settings) */
+            const jim_unit unit = units[os.setting - SETTINGS];
+            const jim_module *m = jim_os_slot_module(unit, 0);
+            const void *st = jim_audio_slot_state(unit, 0);
+            const unsigned n = settings_of(m);
+            static char lines[JIM_SETTINGS_MAX][JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
+            const char *left[SETTINGS + 8], *right[JIM_SETTINGS_MAX];
+            for (int i = 0; i < count; i++) {
+                left[i] = rows[i].name;
+            }
+            for (unsigned i = 0; i < n; i++) {
+                const uint32_t v = st ? m->setting(st, i) : 0u;
+                const unsigned k = choices_of(m->settings[i].choices);
+                jim_str_copy(lines[i], JIM_UI_VALUE_MAX, m->settings[i].name);
+                jim_str_append(lines[i], JIM_UI_VALUE_MAX, ": ");
+                jim_str_append(lines[i], JIM_UI_VALUE_MAX, v < k ? m->settings[i].choices[v] : "?");
+                right[i] = lines[i];
+            }
+            os.setting_row2 = (uint8_t)(os.setting_row2 < n ? os.setting_row2 : 0u);
+            const jim_ui_column l = { left, 0, count, os.setting };
+            const jim_ui_column r = { right, 0, (int)n, os.setting_row2 };
+            jim_ui_columns(c, &l, &r, os.setting_col);
+            jim_ui_bar(c, "settings", m->name, os.battery, os.charging, os.setting_col, 0);
+            if (os.help) {
+                static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA;
+                jim_str_copy(title, sizeof title, "settings / ");
+                jim_str_append(title, sizeof title, m->name);
+                jim_ui_hint hints[5];
+                int h = 0;
+                if (os.setting_col) {
+                    hints[h++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0);
+                    hints[h++] = jim_ui_enc_hint(JIM_ENCODER_3, 0, "change it", 0);
+                    hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
+                } else {
+                    hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
+                    hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "its settings", 0);
+                }
+                hints[h++] = jim_ui_note_hint("a mode key leaves settings");
+                jim_ui_hints(c, title, hints, h, 0);
+            }
+            return;
+        }
+        os.setting_col = 0;
+        jim_ui_list(c, rows, count, os.setting);
         jim_ui_bar(c, "settings", "page 1", os.battery, os.charging, 0, 0); /* the top: nothing to go back to */
         if (os.help) { /* the help conventions: blue, then orange; what orange does depends on the row */
-            static char title[JIM_UI_VALUE_MAX];
+            static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
             jim_str_copy(title, sizeof title, "settings / ");
             jim_str_append(title, sizeof title, rows[os.setting].name);
             jim_ui_hint hints[4]; /* left to right: white's turn, orange's turn, orange's click; then how to leave */
@@ -1138,7 +1223,7 @@ static void draw_scene(const jim_canvas *c)
         jim_ui_empty(c, stack_names[stack].empty, empty, 1);
         jim_ui_note(stack_names[stack].many, stack_names[stack].empty, 0, 0, 0, 0);
         if (os.help) {
-            static char title[JIM_UI_VALUE_MAX];
+            static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
             jim_str_copy(title, sizeof title, mode_names[os.mode]);
             jim_str_append(title, sizeof title, " / ");
             jim_str_append(title, sizeof title, stack_names[stack].empty);
@@ -1195,7 +1280,7 @@ static void draw_scene(const jim_canvas *c)
             hints[n++] = jim_ui_key_hint(JIM_UI_KEY_SYNTH, "synth", 0);
             hints[n++] = jim_ui_key_hint(JIM_UI_KEY_DRUM, "drum", 0);
         }
-        static char title[JIM_UI_VALUE_MAX];
+        static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
         jim_str_copy(title, sizeof title, os.over ? over_names[os.over] : mode_names[os.mode]);
         jim_str_append(title, sizeof title, " / ");
         jim_str_append(title, sizeof title, module ? module->name : "help");
@@ -1396,9 +1481,33 @@ static int settings_input(const jim_input *event)
         return event->kind == JIM_INPUT_TURN || event->id == JIM_KEY_ENC1 || event->id == JIM_KEY_ENC4 ||
                event->id == JIM_KEY_ENC2 || event->id == JIM_KEY_ENC3;
     }
+    jim_unit units[8];
+    const unsigned modules = setting_modules(units, 8u);
+    const jim_module *m = os.setting >= SETTINGS && (unsigned)(os.setting - SETTINGS) < modules
+                              ? jim_os_slot_module(units[os.setting - SETTINGS], 0) : 0;
+    if (!m) {
+        os.setting_col = 0;
+    }
+    if (m && os.setting_col) { /* in a module's settings: orange scrolls them, white changes one, a blue click back */
+        const jim_unit unit = units[os.setting - SETTINGS];
+        if (event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_4) {
+            os.setting_row2 = (uint8_t)jim_ui_scroll(os.setting_row2, event->delta, (int)settings_of(m));
+        } else if (event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_3 && os.setting_row2 < settings_of(m)) {
+            const void *st = jim_audio_slot_state(unit, 0);
+            const int k = (int)choices_of(m->settings[os.setting_row2].choices);
+            const int v = clamp((int)(st ? m->setting(st, os.setting_row2) : 0u) + event->delta, 0, k - 1);
+            const jim_event ev = { 0, JIM_EVENT_SETTING, 0, 0, os.setting_row2, (q15)v };
+            to_module(unit, 0, &ev);
+            jim_hal_log(JIM_LOG_INFO, "settings", m->settings[os.setting_row2].choices[v]);
+        } else if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC1) {
+            os.setting_col = 0;
+        }
+        return event->kind == JIM_INPUT_TURN || (event->id >= JIM_KEY_ENC1 && event->id <= JIM_KEY_ENC4);
+    }
     if (event->kind == JIM_INPUT_TURN) {
         if (event->id == JIM_ENCODER_4) { /* the owner, 2026-12-02: orange scrolls every list; white changes the row */
-            os.setting = jim_ui_scroll(os.setting, event->delta, SETTINGS);
+            os.setting = jim_ui_scroll(os.setting, event->delta, SETTINGS + (int)modules);
+            os.setting_row2 = 0;
         } else if (event->id == JIM_ENCODER_3 && os.setting == 0) {
             os.timeout = clamp(os.timeout + event->delta, 0, TIMEOUTS - 1);
             jim_hal_log(JIM_LOG_INFO, "settings", timeout_names[os.timeout]);
@@ -1417,6 +1526,11 @@ static int settings_input(const jim_input *event)
             os.settings = 0;
             os.finder = 1;
             jim_safe_finder_open(jim_ui_safe(), os.width, os.height);
+            return 1;
+        }
+        if (m) { /* a module's row: into its settings */
+            os.setting_col = 1;
+            os.setting_row2 = 0;
             return 1;
         }
         if (os.setting == ROW_STORAGE) {
@@ -1676,7 +1790,7 @@ static int stack_key(jim_key key, int down)
  *   T2 (synth, drum): the voice bank, if the source plays the shared voice (JIM_FLAG_VOICE).
  *   The sequencer key (synth, drum): the channel's note effect on, and its page; again on its page: off. Shift + it, or
  *   it with none chosen: the list. On the list: orange click plays the row's, blue click goes back. From tape or mixer
- *   mode: the sequencer visited last (synth's or drum's), its page, on or off as it is (the owner, 2026-12-03).
+ *   mode: the sequencer of the instrument the keyboard plays, its page, on or off as it is (the owner, 2026-12-04).
  *   The tempo key: the clock's page; again: leaves it (unless its module takes it: tap tempo).
  *   The COM key: the recorder's page (album); again: leaves it. Shift + COM is reserved.
  *   T1 and T3 leave a page for the mode's own. */
@@ -1733,10 +1847,10 @@ static int pages_key(jim_key key, int down)
     }
     case JIM_KEY_SEQ:
         if (down) {
-            /* the owner (2026-12-03): from tape or mixer, the sequencer visited last (synth's or drum's), its page as it
-             * is, on or off; in synth or drum mode, that channel's */
+            /* the owner (2026-12-03, 12-04): from tape or mixer, the sequencer of the instrument the keyboard plays (not
+             * the one seen last), its page as it is, on or off; in synth or drum mode, that channel's */
             if (!channel_mode) {
-                switch_mode(os.seq_drum ? MODE_DRUM : MODE_SYNTH);
+                switch_mode(keyboard_channel() == JIM_UNIT_DRUM ? MODE_DRUM : MODE_SYNTH);
             }
             const jim_unit c = mode_channel(os.mode);
             jim_browser_close();
@@ -2081,9 +2195,6 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         jim_str_copy(line, sizeof line, "mode ");
         jim_str_append(line, sizeof line, mode_names[os.mode]);
         jim_hal_log(JIM_LOG_INFO, "os", line);
-    }
-    if (os.over == OVER_NOTE || os.over == OVER_NOTE_LIST) {
-        os.seq_drum = os.mode == MODE_DRUM; /* the sequencer visited last: the sequencer key's from tape or mixer */
     }
     os.dirty = 1;
 }

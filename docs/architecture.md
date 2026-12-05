@@ -12,6 +12,14 @@
    device output is bit-identical. Golden tests prove it on both.
 4. **Measure, then optimise.** Every performance claim has a benchmark behind it.
 5. **Safety is code.** See [SAFETY.md](../SAFETY.md).
+6. **One state, read by all, changed by asking** (the owner, 2026-12-04). What the whole system shares (the tempo
+   and transport, the input) is one state the core owns: every module reads it, none writes it. A module that wants
+   it changed sends a request, and the core decides what the request does to the state, in one place, the same way
+   for every module. No kind of module gets a private door into the core. This takes its cue from Pinia and Flux
+   (read-only state, named actions, a reducer) without being dogmatic about it: it is what makes JimOS a stable
+   platform to build on, because a new module can only ever do what any other module could, and every change to
+   shared state can be tested as state in, request, state out. Where the code doesn't yet work this way it is a
+   debt to pay down ([plans/core-state.md](plans/core-state.md)), not a pattern to copy.
 
 ## Layers
 
@@ -66,6 +74,10 @@ it was the engine ABI, `jim/engine.h`, until M4.1). Its key properties:
   supplies `draw`.
 - **Four parameters**, one per encoder, Q15 from 0 to `Q15_MAX`.
 - **Versioned.** A mismatched `abi_version` is refused, never guessed at.
+- **Shared state is read, not written** (principle 6). A module reads the core's services (the clock today) and asks
+  for changes; it never holds a pointer it writes into the core through. ABI 6 still has such doors (`clock_out`,
+  the multitrack's `cue`, `input_gain`); ABI 7 replaces them with posted actions
+  ([plans/core-state.md](plans/core-state.md)). Don't add another.
 
 ## Test tiers
 

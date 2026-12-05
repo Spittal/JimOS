@@ -109,6 +109,8 @@ typedef enum jim_event_type {
     JIM_EVENT_STOP = 9,  /* ABI 6: all notes off, now (a note effect off, swapped or removed) */
     JIM_EVENT_SHOWN = 10, /* ABI 6 amendment (2026-12-03): the module's page came on screen (`value` 1) or went (0); a
                            * module that doesn't care ignores it, as it must every event type it doesn't know */
+    JIM_EVENT_SETTING = 11, /* ABI 6 amendment (2026-12-04): one of its `settings` changed on the settings page:
+                             * `param` which, `value` the choice (0..n-1) */
 } jim_event_type;
 /* ABI 6: NOTE_ON and NOTE_OFF carry shift in `param` bit 0 (endless stores a note with shift + a key). */
 #define JIM_NOTE_SHIFT 0x1u
@@ -236,6 +238,16 @@ typedef struct jim_controls {
     const jim_key_help *key_help;
 } jim_controls;
 
+/* ABI 6 amendment (2026-12-04; the owner: "module settings exposed through the settings page ... part of the module
+ * contract"): a setting, one of a few named choices, that isn't played (how long the tape's reels run down). The
+ * module keeps its value in its state (so its save and load keep it); the settings page lists each loaded module with
+ * settings, shows each one's choice (`setting`) and sends a change as JIM_EVENT_SETTING. */
+#define JIM_SETTINGS_MAX 8u
+typedef struct jim_setting_info {
+    const char *name;            /* at most JIM_NAME_MAX characters; null ends the list */
+    const char *const *choices;  /* the choices' names, null-terminated, at most JIM_NAME_MAX characters each */
+} jim_setting_info;
+
 struct jim_canvas; /* jim/gfx.h: only a module that draws includes it */
 
 typedef struct jim_module {
@@ -321,6 +333,10 @@ typedef struct jim_module {
     /* ABI 6 amendment (M7): a recorder with a ring (config.album): the frame it will play next (its playhead, playing
      * or not), for the host to bring that part of the recording into the ring ahead of it. Main loop. */
     uint32_t (*bulk_wanted)(const void *state);
+    /* ABI 6 amendment (2026-12-04): its settings (up to JIM_SETTINGS_MAX, ending at a null name), or null; and the
+     * choice each has now (main loop, reads state as draw does). */
+    const jim_setting_info *settings;
+    uint32_t (*setting)(const void *state, uint32_t index);
 } jim_module;
 
 #endif

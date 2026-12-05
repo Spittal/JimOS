@@ -634,6 +634,46 @@ static void record_hint(int index, const jim_ui_hint *h, int x0, int y, int w)
 
 #define HELP_LINE 13
 #define NOTE_GAP 6 /* E104: above a module's notes, after its controls */
+#define WRAP_ROW (JIM_GLYPH_H + 2) /* a wrapped line's further rows */
+
+/* Text wrapped to `width` pixels at its spaces (a word longer than a row is cut), its rows WRAP_ROW apart from y (the
+ * owner, 2026-12-04: help's text overflowed its column). With no canvas nothing is drawn. Its rows: 1 at least. */
+static int wrapped(const jim_canvas *c, int x, int y, int width, const char *text, jim_rgb565 colour)
+{
+    const int per_row = width / JIM_GLYPH_ADVANCE < 1 ? 1 : width / JIM_GLYPH_ADVANCE;
+    int rows = 0;
+    while (text && *text) {
+        int len = 0;
+        while (text[len]) {
+            len++;
+        }
+        int take = len;
+        if (len > per_row) {
+            take = per_row;
+            for (int k = per_row; k > 0; k--) {
+                if (text[k] == ' ') {
+                    take = k;
+                    break;
+                }
+            }
+        }
+        if (c) {
+            char row[JIM_UI_VALUE_MAX];
+            const int n = take < JIM_UI_VALUE_MAX - 1 ? take : JIM_UI_VALUE_MAX - 1;
+            for (int k = 0; k < n; k++) {
+                row[k] = text[k];
+            }
+            row[n] = 0;
+            jim_text(c, x, y + rows * WRAP_ROW, 1, row, colour);
+        }
+        rows++;
+        text += take;
+        while (*text == ' ') {
+            text++;
+        }
+    }
+    return rows ? rows : 1;
+}
 
 static int is_control(const jim_ui_hint *h)
 {
@@ -709,12 +749,26 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
     }
     /* The other lines, scrolled: as many as fit between the title and the T keys. A module's notes come after its
      * controls with a gap above them, so they read as apart (the owner, E104). */
+    /* A line whose text is wider than its column wraps onto further rows (the owner, 2026-12-04). The columns: a
+     * note's the whole width; a control's from its icon to the shift variant's column, or to the edge without one. */
+    const int half = x0 + (x1 - x0) / 2, right = x1 - 10; /* the shift variant's column; clear of the scroll bar */
     int body[64], height[64], lines = 0;
     for (int i = 0; i < hint_count && lines < 64; i++) {
-        if (!is_t_key(&hints[i])) {
-            const int gap = lines && !is_control(&hints[i]) && is_control(&hints[body[lines - 1]]) ? NOTE_GAP : 0;
+        const jim_ui_hint *h = &hints[i];
+        if (!is_t_key(h)) {
+            const int gap = lines && !is_control(h) && is_control(&hints[body[lines - 1]]) ? NOTE_GAP : 0;
+            const int has_shift = h->shifted && h->shifted[0];
+            int rows = 1;
+            if (!is_control(h)) {
+                rows = wrapped(0, 0, 0, right - (x0 + 8), h->text, 0);
+            } else {
+                const int plain = h->text && h->text[0]
+                                      ? wrapped(0, 0, 0, (has_shift ? half - 4 : right) - (x0 + 42), h->text, 0) : 1;
+                const int shifted = has_shift ? wrapped(0, 0, 0, right - (half + 28), h->shifted, 0) : 1;
+                rows = plain > shifted ? plain : shifted;
+            }
             body[lines] = i;
-            height[lines++] = HELP_LINE + gap;
+            height[lines++] = HELP_LINE + gap + (rows - 1) * WRAP_ROW;
         }
     }
     const int body_top = y0 + 20, room = strip_top - 2 - body_top;
@@ -736,12 +790,13 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
         jim_str_append(sn, sizeof sn, n);
         jim_ui_note("help.scroll", sn, x1 - 16, y0 + 2, 14, 14);
     }
-    const int half = x0 + (x1 - x0) / 2; /* the shift variant's column */
     for (int k = scroll, top = body_top; k < lines && top + height[k] <= body_top + room; top += height[k++]) {
         const jim_ui_hint *h = &hints[body[k]];
-        const int cy = top + height[k] - HELP_LINE + HELP_LINE / 2 + 1;
+        const int gap = k && !is_control(h) && is_control(&hints[body[k - 1]]) ? NOTE_GAP : 0;
+        const int cy = top + gap + HELP_LINE / 2 + 1; /* the first row's middle: the icons sit on it */
+        const int has_shift = h->shifted && h->shifted[0];
         if (!is_control(h)) { /* a line of text */
-            jim_text(c, x0 + 8, cy - JIM_GLYPH_H / 2, 1, h->text ? h->text : "", JIM_UI_DIM);
+            wrapped(c, x0 + 8, cy - JIM_GLYPH_H / 2, right - (x0 + 8), h->text ? h->text : "", JIM_UI_DIM);
         } else {
             /* columns: shift's arrow, the control's icon, the text: the same on every line */
             if (h->text && h->text[0]) {
@@ -749,12 +804,12 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
                     jim_ui_icon_shift(c, x0 + 14, cy);
                 }
                 control_icon(c, x0 + 26, cy, h);
-                jim_text(c, x0 + 42, cy - JIM_GLYPH_H / 2, 1, h->text, JIM_UI_DIM);
+                wrapped(c, x0 + 42, cy - JIM_GLYPH_H / 2, (has_shift ? half - 4 : right) - (x0 + 42), h->text, JIM_UI_DIM);
             }
-            if (h->shifted && h->shifted[0]) { /* the same control with shift: after it, on the same line */
+            if (has_shift) { /* the same control with shift: after it, on the same line */
                 jim_ui_icon_shift(c, half, cy);
                 control_icon(c, half + 12, cy, h);
-                jim_text(c, half + 28, cy - JIM_GLYPH_H / 2, 1, h->shifted, JIM_UI_DIM);
+                wrapped(c, half + 28, cy - JIM_GLYPH_H / 2, right - (half + 28), h->shifted, JIM_UI_DIM);
             }
         }
         record_hint(body[k], h, x0, cy - 6, x1 - x0);

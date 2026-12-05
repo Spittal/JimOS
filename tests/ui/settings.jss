@@ -5,7 +5,7 @@ press help
 up shift
 expect ui bar.mode == settings
 expect no ui bar.back                # the top: nothing to go back to (a mode key leaves)
-expect ui list.rows == 4
+expect ui list.rows == 5                # its own four, then the loaded modules with settings (the tape)
 expect ui list.selected == screen timeout
 expect ui list.value == 10 min          # the default (the owner, 2026-12-02)
 expect visible
@@ -21,14 +21,34 @@ expect ui list.value == 10 s
 turn enc4 1
 expect ui list.selected == force simple synth view
 expect ui list.value == off
-turn enc4 5                     # clamps at the last row
+turn enc4 2
 expect ui list.selected == safe area finder
 expect ui list.value == >             # it opens something: the orange arrow
-turn enc4 -2                    # past storage, which opens a page too
+turn enc4 1                     # a module's row: its settings in a column beside the rows (the owner, 2026-12-04)
+expect ui left.selected == tape
+expect ui columns.active == left
+expect ui right.0 == stop inertia: 0.75 s
+expect ui right.1 == loop's end: stops rec
+expect screen golden/settings-tape.png
+press enc4                      # an orange click: into its settings
+expect ui columns.active == right
+turn enc3 1                     # white changes the one highlighted
+expect ui right.0 == stop inertia: 1.5 s
+turn enc4 1
+turn enc3 1
+expect ui right.1 == loop's end: overdubs
+press enc1                      # a blue click: back to the rows
+expect ui columns.active == left
+press tape
+expect ui tape.loop_rec == overdub   # the tape has it
+down shift
+press help
+up shift
+turn enc4 -3                    # back past storage, which opens a page too (settings reopens on the row left)
 press enc4                      # orange click on a setting: the next page; none yet, still here
-expect ui list.rows == 4
+expect ui list.rows == 5
 press enc1                      # blue click: nothing, at the top
-expect ui list.rows == 4
+expect ui list.rows == 5
 press synth                     # a mode key leaves
 expect no ui list.rows
 expect ui bar.mode == synth

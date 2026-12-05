@@ -6815,3 +6815,31 @@ then `./jimos log --target device --for 60 | grep -E "nanddma|store"`. Expected:
 (a weak bit the ECC corrects, E120: 2-5 a mount) against thousands the same; the whole page's time both ways and
 kB/s (by the manual's timing, NFC_CTL 0x0021 at 80 MHz SCLK: about 0.2-0.3 ms a page against ~3 ms, ~7 MB/s). Then
 jimos-os: `store: mounted at ms` against E134's 2.9-5.2 s, and `nand page mode: reads N, by the core 0`.
+
+## E135: The owner's fixes: help wraps, loops on bars, the loop moved at its end, module settings (2026-12-04)
+
+Simulator only (the unit not run). The owner's list, and principle 6 (architecture.md: one state, read by all,
+changed by asking) written into the architecture, the module plan and AGENTS.md, with the work it implies planned in
+docs/plans/core-state.md (ABI 7).
+- **Help wraps** a line's text at its column (a note across the page, a control's text to the shift column, the shift
+  variant to the edge), the line taller by its extra rows; the tape's "hold + play or a key: rec" ran into its shift
+  column before.
+- **The tape's loops sit on bars:** loop in and out take the nearest bar line, green moves a point a bar a detent, a
+  loop is a bar at least; the bar's number flashes green a second (`tape.snap`). The loop icon a little wider.
+- **Shift + an arrow** moves the head a bar, looping or not; playing round a loop it moves the loop by its length
+  when the pass ends, the next place shown faintly with dashed edges (`tape.next_loop`). **Stop twice**, looping:
+  the loop's start. **Rec held** while playing round a loop records on round it (a punch overdubs every pass).
+- **The sequencer key** from tape or mixer opens the sequencer of the instrument the keyboard plays, not the one seen
+  last.
+- **Module settings** (ABI 6 amendment): `settings` (names and choices), `setting()` (the choice now, main loop) and
+  `JIM_EVENT_SETTING`. The module keeps the values in its state (its save and load keep them). The settings page lists
+  each loaded module with settings after its own rows; on one, its settings in a column beside; an orange click
+  enters it, white changes one, a blue click goes back. The tape's: stop inertia (off, 0.2, 0.4, 0.5, 0.75, 1.5 s)
+  and the loop's end (stops rec, overdubs), saved in the byte the out level had (old saves: as at start).
+- Tests: test_tape (snapping, shift + arrows and stop twice, a punch round the loop, the settings saved), the
+  sessions settings (settings-tape.png), storage, tape_features, m5_pages. The tape's loop tests use a 480 BPM clock
+  (a bar 0.5 s) to fit their four seconds of pool.
+- **L1 bank A2** overflowed by 424 bytes (the settings column's line buffers): those and the shell's five help titles
+  moved to SDRAM (main loop only, written before read); 248 bytes free there now (was 12). bench_tape unchanged
+  (playing 1009 simulator cycles a frame, recording 1341).
+

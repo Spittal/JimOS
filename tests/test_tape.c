@@ -17,6 +17,8 @@ static jim_rgb565 pixels[320 * 160];
 static int32_t ramp; /* the input: a rising count, so order and direction show in what is recorded */
 
 static const jim_clock *use_clock; /* the host's clock the next start() gives: none, or a test's */
+/* 480 BPM: a 4/4 bar is 22050 frames (0.5 s), so loops snapped to bars fit the four seconds of pool */
+static const jim_clock fast_clock = { 0, 0, 15052800u / 4u, 48000, 4, 0 };
 
 static void start(void)
 {
@@ -316,11 +318,11 @@ static void test_edits(void)
 static void test_loop_recording(void)
 {
     for (int dub = 0; dub < 2; dub++) {
+        use_clock = &fast_clock;
         start();
-        press(JIM_MKEY_S3, 0); /* loop on: the bar the head is in, 0:00.0-0:02.0 */
+        use_clock = 0;
+        press(JIM_MKEY_S3, 0); /* loop on: the bar the head is in, 0:00.0-0:00.5 */
         CHECK(note_is("tape.loop", "on"));
-        CHECK(note_is("tape.loop_span", "0:00.0-0:02.0"));
-        send(JIM_EVENT_TURN, 1, 0, 0, -12); /* green: the loop's end 12 16ths earlier, 0:00.5 */
         CHECK(note_is("tape.loop_span", "0:00.0-0:00.5"));
         CHECK(note_is("tape.loop_rec", "stops"));
         if (dub) {
@@ -340,6 +342,106 @@ static void test_loop_recording(void)
         CHECK(note_is("tape.takes", "1"));
         CHECK(note_is("tape.take", "0:00.0-0:00.5"));
     }
+}
+
+/* Loop points snap to bars (the owner, 2026-12-04): loop in and out on the nearest bar line, green a bar a detent,
+ * the bar's number flashing green a second. */
+static void test_loop_snaps_to_bars(void)
+{
+    use_clock = &fast_clock; /* a bar: 0.5 s */
+    start();
+    use_clock = 0;
+    press(JIM_MKEY_PLAY, 0);
+    run(30000, 0); /* the head at 0:00.68: the nearest bar line 0:00.5 */
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_S1, 0); /* loop in */
+    CHECK(note_is("tape.loop_span", "0:00.5-0:01.0"));
+    CHECK(note_is("tape.snap", "2")); /* bar 2's number, green */
+    send(JIM_EVENT_TURN, 1, 0, 0, 2); /* green: the end two bars on */
+    CHECK(note_is("tape.loop_span", "0:00.5-0:02.0"));
+    CHECK(note_is("tape.snap", "5"));
+    send(JIM_EVENT_TURN, 1, 0, 0, -9); /* never shorter than a bar */
+    CHECK(note_is("tape.loop_span", "0:00.5-0:01.0"));
+    send(JIM_EVENT_TURN, 5, 0, 0, -1); /* shift + green: the start a bar earlier */
+    CHECK(note_is("tape.loop_span", "0:00.0-0:01.0"));
+    run(44100, 0);
+    CHECK(note_is("tape.snap", "")); /* the flash over */
+}
+
+/* Shift + an arrow: a bar back or on, looping or not; playing round a loop, the loop moves by its length when the pass
+ * ends, shown until then (the owner, 2026-12-04). Stop twice: the loop's start. */
+static void test_shift_arrows_and_stop_twice(void)
+{
+    use_clock = &fast_clock;
+    start();
+    use_clock = 0;
+    press(JIM_MKEY_S3, 0); /* loop on: 0:00.0-0:00.5 */
+    press(JIM_MKEY_RIGHT, 1); /* stopped: the head a bar on, the loop where it was */
+    CHECK(note_is("tape.time", "0:00.5"));
+    CHECK(note_is("tape.loop_span", "0:00.0-0:00.5"));
+    press(JIM_MKEY_LEFT, 1);
+    CHECK(note_is("tape.time", "0:00.0"));
+    press(JIM_MKEY_PLAY, 0);
+    run(4410, 0);
+    press(JIM_MKEY_RIGHT, 1); /* playing round the loop: the next loop, not yet */
+    CHECK(note_is("tape.next_loop", "set"));
+    CHECK(note_is("tape.loop_span", "0:00.0-0:00.5"));
+    run(22050, 0); /* round: now the next */
+    CHECK(note_is("tape.next_loop", "none"));
+    CHECK(note_is("tape.loop_span", "0:00.5-0:01.0"));
+    CHECK(note_is("tape.time", "0:00.6"));
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0); /* twice: the loop's start */
+    CHECK(note_is("tape.time", "0:00.5"));
+}
+
+/* Rec held while the tape plays round a loop records on round it, overdubbing, until let go (the owner, 2026-12-04). */
+static void test_punch_round_the_loop(void)
+{
+    use_clock = &fast_clock;
+    start();
+    use_clock = 0;
+    press(JIM_MKEY_S3, 0); /* loop on: 0:00.0-0:00.5 */
+    press(JIM_MKEY_PLAY, 0);
+    run(1000, 1);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0); /* rec held */
+    run(30000, 1); /* past the loop's end */
+    CHECK(note_is("tape.transport", "rec"));
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    CHECK(note_is("tape.transport", "play"));
+    press(JIM_MKEY_STOP, 0);
+}
+
+/* The settings (the settings page, ABI 6 amendment): stop inertia off stops at once; the loop's end; both kept. */
+static void test_settings(void)
+{
+    start();
+    CHECK(jim_engine_tape.settings && jim_str_equal(jim_engine_tape.settings[0].name, "stop inertia"));
+    CHECK_EQ_I(jim_engine_tape.setting(state, 0), 4); /* 0.75 s */
+    CHECK_EQ_I(jim_engine_tape.setting(state, 1), 0); /* stops recording */
+    send(JIM_EVENT_SETTING, 0, 0, 0, 0); /* inertia off */
+    send(JIM_EVENT_SETTING, 1, 0, 0, 1); /* the loop's end overdubs */
+    CHECK_EQ_I(jim_engine_tape.setting(state, 0), 0);
+    CHECK(note_is("tape.loop_rec", "overdub"));
+    record(4000);
+    press(JIM_MKEY_PLAY, 0);
+    run(4000, 0);
+    press(JIM_MKEY_STOP, 0); /* once: at rest at once, no running down */
+    const char *at = note("tape.time");
+    char was[16];
+    jim_str_copy(was, sizeof was, at);
+    run(BLOCK * 8u, 0);
+    CHECK(note_is("tape.time", was));
+    uint8_t saved[64];
+    const uint32_t n = jim_engine_tape.save(state, saved, sizeof saved);
+    start();
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, jim_engine_tape.state_version), 0);
+    CHECK_EQ_I(jim_engine_tape.setting(state, 0), 0);
+    CHECK_EQ_I(jim_engine_tape.setting(state, 1), 1);
+    saved[10] = 0xFF; /* what was saved before (the out level's byte): as at start */
+    CHECK_EQ_I(jim_engine_tape.load(state, saved, n, jim_engine_tape.state_version), 0);
+    CHECK_EQ_I(jim_engine_tape.setting(state, 0), 4);
 }
 
 /* Rec held while the tape plays records at once, until let go; the tape plays on (the owner, 2026-12-04). */
@@ -457,11 +559,12 @@ static void test_cue(void)
 /* Looping, lift takes the region between the loop points; drop puts it back at the head. */
 static void test_region_lift(void)
 {
+    use_clock = &fast_clock;
     start();
+    use_clock = 0;
     record(44100);
     to_start();
-    press(JIM_MKEY_S3, 0); /* loop on: 0:00.0-0:02.0 */
-    send(JIM_EVENT_TURN, 1, 0, 0, -12); /* its end at 0:00.5 */
+    press(JIM_MKEY_S3, 0); /* loop on: the first bar, 0:00.0-0:00.5 */
     press(JIM_MKEY_LIFT, 0);
     CHECK(note_is("tape.clip", "1"));
     CHECK(note_is("tape.takes", "1"));
@@ -785,6 +888,10 @@ int main(void)
     RUN(test_edits);
     RUN(test_loop_recording);
     RUN(test_punch_in);
+    RUN(test_loop_snaps_to_bars);
+    RUN(test_shift_arrows_and_stop_twice);
+    RUN(test_punch_round_the_loop);
+    RUN(test_settings);
     RUN(test_tracks_and_zoom);
     RUN(test_bounce_meter);
     RUN(test_cue);
