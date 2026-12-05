@@ -67,7 +67,8 @@ settings menu: one list of settings pages, each its own small module. The
 safe-area finder (E42) is the first. Others to come include display
 brightness and dimming, MIDI, USB mode, the metronome's sound, and
 developer options. Any module can add a page through the same API, and
-settings persist once storage exists. Until then they last until restart.
+settings are kept across restarts, with the whole setup (E131, E132). Modules
+with settings list them on the settings page (E138).
 
 Global services are part of the core, not modules:
 
@@ -82,20 +83,20 @@ Global services are part of the core, not modules:
 |---|---|---|---|
 | M1 | One synth engine, measured | [m1-synth-engine.md](m1-synth-engine.md) | done except the polyBLEP default |
 | M2 | Boot and screen on the device | experiments E14–E35 | done: JimOS boots, draws the 320x160 window, serves USB, restarts into TE-BOOT |
-| M3 | Hardware baseline (power, battery, keys, sound) and the developer loop (log, crash report, run over USB, the simulator) | [m3-hardware-baseline.md](m3-hardware-baseline.md) | done (E36–E103): installed releases since AUDIO1; SOUND12 on the unit |
+| M3 | Hardware baseline (power, battery, keys, sound) and the developer loop (log, crash report, run over USB, the simulator) | [m3-hardware-baseline.md](m3-hardware-baseline.md) | done (E36–E103): installed releases since AUDIO1, up to SOUND22 (it crashed at start, fixed on main, E143) |
 | DX | The simulator, the `jimos` CLI and MCP server, op1emu as the exact tier | [developer-experience.md](developer-experience.md) | done for daily work: `jimos-sim` and its sessions, `jimos run/log/do/screenshot/crash`; the MCP server not yet |
 | UI | The UI kit: widgets, layout, binding, theme, guidelines | [ui-kit.md](ui-kit.md) | in use: lists, bars, help with icons (E104), empty states, columns |
-| M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | done: the module ABI (6, ADR 0009), the slot graph and stacks (ADR 0008), the guard; loading modules from disk is still to come |
-| M5 | Pretty much stock parity: sampler, presets, envelope and play mode, tempo and two sequencers, mixer, album, delay, reverb, LFO | [m5-stock-parity.md](m5-stock-parity.md) | built 2026-12-03 (E110, SOUND12); the owner's polish in SOUND13 ([m5-polish.md](m5-polish.md)) |
-| M6 | Storage that survives a restart: the NAND, its experiment and safety review (SAFETY.md S3), then presets, samples, album and settings kept | [m6-storage.md](m6-storage.md) | done for region A (E114-E117, SOUND15): the store kept across restarts, a backup and restore across updates |
-| M7 | The whole hardware: the storage (one filesystem JimOS owns, ADR 0011) and **disk mode** (the drive's files on a computer over USB, where files are managed; the storage page points there), USB MIDI and audio, the accelerometer, input gain, idle for battery life, the FM radio (the owner, 2026-12-03: "unlocking the full hardware for JimOS") | [m7-full-hardware.md](m7-full-hardware.md) | started 2026-12-03 |
-| ABI 7 | Core state: one read-only state (transport, input) changed only by actions any module posts, through a reducer; no module kind with a private door into the core (the owner, 2026-12-04) | [core-state.md](core-state.md), [ADR 0012](../adr/0012-core-state-and-actions.md) | built 2026-12-04 (E141); open: the library's take request as an action, the module developers' guide |
+| M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | done: the module ABI (6, ADR 0009; now 7, ADR 0012), the slot graph and stacks (ADR 0008), the guard; loading modules from disk is still to come |
+| M5 | Pretty much stock parity: sampler, presets, envelope and play mode, tempo and two sequencers, mixer, album, delay, reverb, LFO | [m5-stock-parity.md](m5-stock-parity.md) | built 2026-12-03 (E110, SOUND12); the owner's polish in SOUND13 ([m5-polish.md](m5-polish.md)), and since in the tape, mixer and help (E133, E137, E138) |
+| M6 | Storage that survives a restart: the NAND, its experiment and safety review (SAFETY.md S3), then presets, samples, album and settings kept | [m6-storage.md](m6-storage.md) | done (E114-E117, SOUND15): the store kept across restarts, a backup and restore across updates. Its region-A store is history: M7 gave JimOS the whole storage area (ADR 0011) |
+| M7 | The whole hardware: the storage (one filesystem JimOS owns, ADR 0011) and **disk mode** (the drive's files on a computer over USB, where files are managed; the storage page points there), USB MIDI and audio, the accelerometer, input gain, idle for battery life, the FM radio (the owner, 2026-12-03: "unlocking the full hardware for JimOS") | [m7-full-hardware.md](m7-full-hardware.md) | under way. Done: the storage as one filesystem JimOS owns, real files (ADR 0011, E134-E136; released in SOUND22), the sample library over the whole drive (E139), the album saved as it records (E129), USB MIDI (E128), the accelerometer for modules, input gain. Open: disk mode, USB audio, the line jack's detection, idle, the FM radio |
+| ABI 7 | Core state: one read-only state (transport, input) changed only by actions any module posts, through a reducer; no module kind with a private door into the core (the owner, 2026-12-04) | [core-state.md](core-state.md), [ADR 0012](../adr/0012-core-state-and-actions.md) | built 2026-12-04 (E141); open: the library's take request as an action, the module developers' guide, a swapped module's state landing in slow memory (E140) |
 | USB HS | USB high speed (480 Mbit/s): first the evidence that the unit negotiates it, then the driver (endpoints 5–7, anomaly 05000483), a live screen stream, USB audio on it, and `jimos record` (a video of a session: screen, sound, keys; in the simulator first) (the owner, 2026-12-05) | [usb-high-speed.md](usb-high-speed.md) | planned 2026-12-05 |
 | M8 | Modules from disk: the `modules` folder in disk mode, hot reload for developers; the module developers' guide (it must teach the core state: core-state.md, task 11) | [m4-modules.md](m4-modules.md) | to be planned |
 | M9+ | More engines, effects and sequencers | to be planned | |
 
 Storage (M6) came first because without it every preset, sample and album
-recording was lost at restart. The whole hardware (M7) comes next, the owner's
+recording was lost at restart. The whole hardware (M7) is under way now, the owner's
 choice: JimOS should reach everything the OP-1 has. Modules from disk (M8) need
 its larger storage too.
 
@@ -126,4 +127,3 @@ Waiting:
   The simulator, the CLI and the toolchain must get there; it's planned for
   later, so meanwhile avoid choices that would block it (POSIX-only tools in
   the developer path, macOS-only libraries).
-- **The storage milestone,** which the `modules` folder and saving depend on.

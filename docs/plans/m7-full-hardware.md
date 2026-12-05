@@ -1,31 +1,32 @@
 # M7: the whole hardware
 
-**Status:** started 2026-12-03. The owner: "philosophically we want to make sure we're unlocking the full hardware for
+**Status:** started 2026-12-03; under way (2026-12-05): the storage (ADR 0011, E134-E136), USB MIDI, the accelerometer
+for modules and input gain done; disk mode, USB audio, the line jack, idle and the FM radio open. The owner: "philosophically we want to make sure we're unlocking the full hardware for
 JimOS here, that's the next milestone", and "we do want to move into stock's larger storage area".
 
 SAFETY.md holds throughout: TE-BOOT must keep working (install, disk mode, format), the unit must always go back to
 stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven driver and the owner's approval (S3).
 
-## What JimOS uses today (survey, 2026-12-03)
+## What JimOS uses today (survey, 2026-12-03; updated 2026-12-05)
 
 | Part | JimOS | Stock | To unlock the rest |
 |---|---|---|---|
-| NAND | blocks 80-131: the store (E114-E117) | YAFFS2 at blocks 132-4095: user data, content, tape, album | **the hardest**: below |
+| NAND | blocks 132-4095: one YAFFS2 filesystem JimOS owns, real files (ADR 0011, E134-E136) | YAFFS2 at blocks 132-4095: user data, content, tape, album | done; disk mode (the files on a computer over USB) open |
 | SDRAM 64 MB, L1 | all mapped (`op1.ld`) | the same; tape streamed to the NAND | nothing; a long tape needs the NAND |
 | CPU | 400/80 MHz as stock; the main loop polls, never idles | unknown | IDLE between interrupts: processor only, measure battery drain first |
 | Codec out | 44.1 kHz, headphones, speaker, volume | the same | done |
-| Codec in | mic and line (E80, E81, E85), gain fixed at 0 dB | gains, threshold, "what you hear" | input gain and boost (codec registers: data sheet, S4); line-jack detect (pin unknown) |
+| Codec in | mic and line (E80, E81, E85); input gain from the samplers' sampling page (E130) | gains, threshold, "what you hear" | input gain and boost (codec registers: data sheet, S4); line-jack detect (pin unknown) |
 | FM radio | unused; chip not identified | a source, 64-108 MHz | find the chip from TE-BOOT's function test in op1emu (reads); then a new chip's writes: the owner's approval |
-| Accelerometer (0x53) | set up as stock and read (E79), unused | the G-force LFO, tombola | a HAL call and a modulator: no new hardware access |
+| Accelerometer (0x53) | set up as stock and read (E79); modules read it (`JIM_FLAG_MOTION`) | the G-force LFO, tombola | a HAL call and a modulator: no new hardware access |
 | LEDs | VU meter (E84) | VU, battery, standby | polish |
 | Display | the full 320x160 window | the same; brightness | brightness is panel SPI (S8): no evidence; not planned |
-| USB | endpoint 0, a vendor interface (developer commands) | composite: MIDI, audio in/out, mass storage | MIDI then audio: the processor's own controller only |
+| USB | endpoint 0, a vendor interface (developer commands); MIDI on endpoint 1 (E128) | composite: MIDI, audio in/out, mass storage | MIDI then audio: the processor's own controller only |
 | Power, gauge, RTC | read; the power manager as stock | the same, plus a learned battery max, a date | RTC setting: processor only, needs a UI |
 | Keys, encoders, knob, switch, amp | all used | the same | done |
 
 ## Order (value against risk)
 
-1. **The stock storage area** (YAFFS2), below: the biggest change for users (room for samples, the album, a long
+1. **The stock storage area** (YAFFS2), below (done: ADR 0011, E134-E136; disk mode open): the biggest change for users (room for samples, the album, a long
    tape, the modules folder), and the riskiest.
 2. **USB MIDI, then USB audio**: a composite device that keeps the developer interface. Low risk (no chip writes).
    MIDI done (E128: both ways, on the unit). USB audio and sync (Ableton Link through a utility module): planned in
@@ -33,7 +34,7 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
 3. **The accelerometer** for modules (done, 2026-12-03: `JIM_FLAG_MOTION` and `config.motion`, ADR 0009's M7
    amendment; the simulator's `tilt`). The owner: expose it, don't build the module; the stock's G-force LFO can come
    later.
-4. **Input gain** and the line jack's detection.
+4. **Input gain** (done: the samplers' sampling page sets it, E130) and the line jack's detection (open).
 5. **Idle in the main loop** for battery life, measured with the gauge.
 6. **The FM radio**: identify the chip first (emulator, reads), then the owner decides on its writes.
 
@@ -69,9 +70,8 @@ constraint (SAFETY.md S3).
   read-your-writes); streams; background garbage collection, any block, fewest live pages first.
 - `nand_write.c`: blocks 132-4095 only, never a bad block, well-formed pages only, a page only when erased.
 - Files over USB: `jimos ls / pull / push / rm / backup / restore`.
-- The mount reads 2.6 MB on a unit-shaped drive (about 4.3 s at the core's 1.4 us a byte, E120). The way to a fast
-  mount is a faster page read (the controller's page mode with DMA: its channel is the audio's, see below), not a
-  special case.
+- The mount read 1.3-2.8 MB on the unit by the core (2.9-5.2 s, E135). Pages are now read by the controller's page
+  mode through DMA2 with its hardware ECC (E136): 7.8 MB/s on the unit against the core's 2.2, every page the same.
 
 Stages 1-5, as they were (history):
 
@@ -100,4 +100,5 @@ Stages 1-5, as they were (history):
 
 Reads by the core run at about 0.7 MB/s (E126: a 2 KB page in 3 ms), which is what the mount and a big sample's load
 cost. The controller's page-read mode with DMA would be faster (and computes the Hamming ECC itself, HRM 20-8), but
-its DMA channel is the audio's (SPORT0), so a faster core loop or a channel swap is a question of its own.
+its DMA channel is the audio's (SPORT0), so a faster core loop or a channel swap is a question of its own. (Answered
+in E136: the page mode through DMA2, 7.8 MB/s on the unit.)

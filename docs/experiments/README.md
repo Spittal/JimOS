@@ -6816,7 +6816,7 @@ then `./jimos log --target device --for 60 | grep -E "nanddma|store"`. Expected:
 kB/s (by the manual's timing, NFC_CTL 0x0021 at 80 MHz SCLK: about 0.2-0.3 ms a page against ~3 ms, ~7 MB/s). Then
 jimos-os: `store: mounted at ms` against E134's 2.9-5.2 s, and `nand page mode: reads N, by the core 0`.
 
-## E135: The owner's fixes: help wraps, loops on bars, the loop moved at its end, module settings (2026-12-04)
+## E138: The owner's fixes: help wraps, loops on bars, the loop moved at its end, module settings (2026-12-04; first logged as a second E135)
 
 Simulator only (the unit not run). The owner's list, and principle 6 (architecture.md: one state, read by all,
 changed by asking) written into the architecture, the module plan and AGENTS.md, with the work it implies planned in
