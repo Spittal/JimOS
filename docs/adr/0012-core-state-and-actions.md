@@ -51,7 +51,6 @@ One struct, published by the core between chunks of at most 64 frames. Every mod
   - `tempo_x100`: the tempo asked for. `rate_q16`: the playback rate (the tape's speed; 65536 is as recorded).
     `bpm_x100`: heard, tempo times rate, what the click and the sequencers keep to.
   - `beats_per_bar`, `running`, `armed` (rec held), `recording`.
-  - `position`: the song's position in frames at rate 1 (the multitrack's head), set by `LOCATE`.
   - `changed_by`: the slot of the module that sent the last action, for the UI ("tempo moved by tape").
 - **input**
   - `source`: the input slot's module in use (mic, line in, the sample library, ...).
@@ -77,11 +76,11 @@ int (*post)(const jim_action *a); /* in jim_module_config: 0, or -1 if this chun
 | `SET_TEMPO` | BPM x100 (40-300) | `tempo` set, **`rate` back to 1** (the owner's OP-1 rule, below) |
 | `SET_RATE` | Q16 (0.5-2.0) | `rate` set; `bpm` = tempo x rate |
 | `SET_METER` | beats a bar (1-16) | set |
-| `START` | 0 | `running` = 1; if `armed`, `recording` = 1 |
+| `START` | 0 | `running` = 1 |
 | `STOP` | 0 | `running` = 0, `recording` = 0 |
 | `ARM` | 0 or 1 | `armed` set (the rec key held) |
 | `RECORD` | 0 or 1 | `recording` set |
-| `LOCATE` | frames at rate 1 | `position` and the tick moved there, on this chunk's first frame |
+| `LOCATE` | frames at rate 1 | the tick moved there, on this chunk's first frame |
 | `SET_INPUT` | the input slot | `source` set |
 | `SET_MONITOR` | 0 or 1 | `monitor` set |
 | `SET_INPUT_GAIN` | half dB (-48 to +80) | `gain_half_db` set; `gain_applied` filled by the main loop |
@@ -90,12 +89,14 @@ int (*post)(const jim_action *a); /* in jim_module_config: 0, or -1 if this chun
 setting the tempo afterwards resets the rate to 1 and gives a new grid, takes recorded before staying where they are,
 off it. The tape reads `rate` back as its speed rather than keeping its own, so the snap back needs no message.
 
-**What the tape decides, not the reducer:** when it records. The reducer only keeps the requests (`armed`, `RECORD`,
-`START`); the tape reads them with its own settings (a punch, the loop's end, "rec held + a key") and posts `RECORD` to
-say what it does, so the state's `recording` is the truth for everyone else. Tape policy stays in the tape.
+**What the tape decides, not the reducer:** when it records. The reducer keeps only `armed` and `running` and sets
+`recording` when asked (`STOP` clears it: nothing records stopped); the tape reads them with its own settings (rec +
+play, a punch, the loop's end, "rec held + a key") and posts `RECORD` to say what it does, so the state's `recording`
+is the truth for everyone else. Tape policy stays in the tape.
 
-**`LOCATE` in frames at rate 1:** the tick it gives is the position over the tempo's tick length, not the heard one,
-so a locate needs no knowledge of the rate (today's `cue` converts with the speed; this drops it).
+**`LOCATE` in frames at rate 1:** the tick it gives is the frames over the tempo's tick length, not the heard one, so
+a locate needs no knowledge of the rate (today's `cue` converts with the speed; this drops it). The state keeps no
+position in frames: the tick says where the song is, and the tape's head is the tape's.
 
 ### Keys and requests
 

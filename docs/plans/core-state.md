@@ -28,20 +28,8 @@ keys:
 
 ## The shape
 
-- **State, read-only.** One struct per slice, published by the core between blocks, a pointer in every module's
-  config (`config->state`). Slices to start with:
-  - **transport:** tick and fraction, the tick's length, `tempo` (asked for), `rate` (a playback rate: the tape's
-    speed), `bpm` (heard: tempo x rate), beats a bar, `running`, `recording`, `position` (the song's, in frames:
-    the multitrack's head), and who changed it last (for the UI: "tempo moved by tape").
-  - **input:** the source (mic, line, an input module), monitoring on or off, the gain asked for and applied.
-- **Actions.** One host function in every module's config, `config->post(&action)`, with a small closed set:
-  `SET_TEMPO`, `SET_METER`, `SET_RATE`, `LOCATE`, `START`, `STOP`, `RECORD`, `SET_INPUT`, `SET_MONITOR`,
-  `SET_INPUT_GAIN`. Any module may post any of them; the shell posts the same actions for the keys it owns.
-- **The reducer.** `jim_state_reduce(state, action) -> state`, a pure function in the core, tested alone with tables
-  of state + action -> state. Posted actions are drained before each 64-frame chunk, in the order posted (a `LOCATE`
-  lands on a chunk boundary, as the cue's does today). Whatever needs a division (a tempo's or rate's tick length)
-  is recorded by the reducer and finished by the main loop, as tempo changes are today.
-- **Conflicts:** the last action in a chunk wins; the state records who sent it.
+Described once, in [ADR 0012](../adr/0012-core-state-and-actions.md): the state's slices (transport, input), the
+actions, the reducer, posting from both contexts, keys and requests, what leaves the ABI and what stays a capability.
 
 ## The words, mapped (Flux, Pinia, Redux)
 
