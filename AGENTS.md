@@ -108,7 +108,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 - **Generated files** (`core/dsp/src/tables.c`): edit `tools/gen_tables.py`, rerun it.
 - **Shared state is read, not written** (docs/architecture.md, principle 6): a module reads the core's state and asks
   for changes; the core decides. Never give one kind of module a private pointer into the core
-  (docs/plans/core-state.md lists the ones still there).
+  (ABI 7, ADR 0012; docs/plans/core-state.md, "For module developers").
 - Names: `jim_` prefix, `snake_case`, one module per directory, public headers under
   `include/jim/...`, private headers next to the sources.
 

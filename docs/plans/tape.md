@@ -43,11 +43,13 @@ TE's code, art or sounds (ADR 0005).
 tracks 5–8 (a latch that flipped between the two fours was tried and taken out, 2026-12-04). Each track is mono. The
 track count is a single constant.
 
-**Speed and tempo** (the owner, 2026-12-04): the tape's speed moves the tempo. It writes its speed in its cue to the
-clock (jim_clock_cue) every block, and the host runs the clock at the metronome's tempo times it: an octave up, the
+**Speed and tempo** (the owner, 2026-12-04; ABI 7, ADR 0012): the tape's speed moves the tempo. Its speed is the
+transport's rate (it posts `SET_RATE`), and the core runs the clock at the tempo times it: an octave up, the
 click and the sequencers go twice as fast. The tape's bars are in tape time, so they stay on the audio they were
 recorded against; the tempo page shows the tempo heard and, while the tape moves it, the one set. The tempo stays
-within 40-300 BPM, so at the extremes the click stops following.
+within 40-300 BPM, so at the extremes the click stops following. The OP-1's rule: a tempo set afterwards resets the
+rate to 1, and the tape reads that back as its speed (0 st): a new grid, the takes recorded before staying where they
+are. The speed encoders are endless (the tape keeps its speed; shift + white steps to the next interval).
 
 **Editing.** Takes are the unit: what one recording left.
 - **Lift:** the take under the head goes to memory. It is also delete. **Shift + lift:** all eight tracks, which holding
@@ -87,8 +89,8 @@ within 40-300 BPM, so at the extremes the click stops following.
 - **Erase:** shift + stop, then T1–T4 (of the four shown), on the tape's page (2026-12-04; shift + tape is the
   multitracks list). It can't be undone.
 - **Bars:** the master clock's beats from the tape's start, numbered in their bar above the lanes (zoomed out: the bars,
-  numbered); the head's bar and beat ("3.2") under the time. The tape cues the clock (ABI 6 amendment,
-  `jim_clock_cue`) whenever it starts rolling or jumps, so the metronome and sequencers count the same bars.
+  numbered); the head's bar and beat ("3.2") under the time. The tape posts `LOCATE` with its head (ABI 7, ADR 0012)
+  whenever it starts rolling or jumps, so the metronome and sequencers count the same bars.
 - **Settings** (settings / tape; the module settings contract, 2026-12-04): stop inertia (off, 0.2 to 1.5 s: how long
   the reels run down; 0.75 s at start) and the loop's end (stops recording, or overdubs: shift + green's click too).
 - **Zoom:** shift + orange, 1 s to 32 s of tape across the lanes (8 s at start), said big for a moment. The out

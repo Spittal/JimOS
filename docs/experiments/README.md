@@ -6909,3 +6909,33 @@ is fast: every other load runs from SDRAM.
 
 **Next:** a fix in `put` (or a second placement once the old state is freed), with the core-state work (ADR 0012),
 which rewrites the same code. Measure a heavy patch's cost both ways on the unit first.
+
+## E141: ABI 7, the core's state and its actions (2026-12-04, core-state lane; ADR 0012)
+
+**Question.** The owner's principle 6 built (ADR 0012): one state every module reads, changed only by actions any
+module posts, through a reducer before each 64-frame chunk. Does it behave on the unit, and what does it cost?
+
+**Built** (`lane/core-state`, d457b0c): `jim_state` (transport, input) in `jim/module.h`, `config->state` and
+`config->post`; `core/os/src/state.c` (the reducer) with `tests/test_state.c`; the clock follows the state's tempo
+and rate (heard = tempo x rate; `grid_q16` the tempo's tick at rate 1); `LOCATE` in frames as recorded. The
+metronome, the tape, the samplers, the shell's transport keys and the input moved over; `clock_out`, `cue`,
+`input_gain`, `config.clock` and the velocity-2 rec event are gone; tracks, album and the master's EQ by flag.
+
+**Simulator** (Blackfin simulator cycles, compiled code): `bench_os_audio` one channel heard 14.8 -> 16.6 cycles a
+frame, two channels 27.3 -> 30.9 (main's build from 16:15 against the lane's: mostly the reducer's drain and the
+publish each chunk; about 0.02% of the CPU). `bench_tape` unchanged: playing 1009.4, recording 1341.6.
+`bench_time`: the clock's publish and advance 169 cycles a chunk.
+
+**Memory.** L1 data bank A2 overflowed by 152 bytes with the two action queues (256 bytes) in it; they are read only
+when an action was posted, so they went to SDRAM (`MAIN_LOOP_DATA`): 104 bytes of A2 free.
+
+**On the unit** (RAM run at 23:06, boot 21; `jimos do` and screenshots): the tape at +9 st with the tempo page showing
+201.8 BPM heard, "set 120.0 / tape speed"; the click on while playing, off at stop (the metronome no longer takes the
+keys); the tempo turned to 121: the tape's speed went to 0 st and its bar numbers moved (a new grid), still playing.
+cpu 142/157 permille, late 0, no crash (the crash record on the unit, "already shown", is from an earlier boot). The
+owner's setup put back (120 BPM, the tape at +2 st). Recording was not tried on the unit (it would have written to
+the owner's tape).
+
+**Not done:** the library's take request as an action (core-state.md 7b); E140 (a swapped module's state in slow
+memory) is untouched.
+

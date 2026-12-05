@@ -1,7 +1,7 @@
 # Core state: one read-only state, changed only by requests (ABI 7)
 
-**Status:** started 2026-12-04 on `lane/core-state` (merged to `main` after the SOUND21 release). The decision:
-[ADR 0012](../adr/0012-core-state-and-actions.md), proposed, for the owner's review.
+**Status:** built 2026-12-04 (ABI 7, [ADR 0012](../adr/0012-core-state-and-actions.md), accepted; E141): tasks 1-10
+done, 7b and 11 open (below).
 
 **The owner's answers (2026-12-04):** `running` is the one truth for "playing" (the tape follows it); the last
 request in a chunk wins; modules post from the audio path and the main loop. A request that changes nothing
@@ -115,6 +115,37 @@ module: the module hears its input itself.
     - The template `jimos new` makes (m4-modules.md, the developer kit) reads the state and posts, so a new module
       starts right.
     - A session in `tests/ui/` and a host test that show a module following the state, to point the guide at.
+
+## Where the tasks stand (2026-12-04)
+
+- **Done:** 1 (the ADR), 2 (the reducer, `core/os/src/state.c`, `tests/test_state.c`), 3 (the metronome), 4 (the tape),
+  5 (the shell's transport keys; the velocity-2 rec event gone), 6 (the input slice), 7 (T2 by `JIM_FLAG_EQ`), 8
+  (`JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`), 9 (module settings as they were), 10 (ABI 7; check.sh --device; a RAM run).
+- **Open, 7b:** the library's "take this sample" still reaches the platform loops by the library's identity. An action
+  carries a number and the request is a path (the library is path-based since E139): it needs either an action with a
+  sample's id, or a request slot in the state. To decide with the owner.
+- **Open, 11:** the module developers' guide (below, "For module developers", is its first draft).
+
+## For module developers (task 11's first draft)
+
+- **Read** `config->state` (`jim/module.h`, `jim_state`): `transport.clock` (ticks, heard tempo, meter, running: what
+  ABI 6 called `config->clock`), `transport.tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`; `input.source`,
+  `monitor`, `gain_half_db`, `gain_applied`. In `process` and `handle_event` it holds still. From the main loop (draw,
+  idle) copy it with `jim_state_read`.
+- **Ask** with `config->post(self, &action)` (`self`: your state pointer): `SET_TEMPO`, `SET_METER`, `SET_RATE`,
+  `START`, `STOP`, `ARM`, `RECORD`, `LOCATE`, `SET_INPUT`, `SET_MONITOR`, `SET_INPUT_GAIN`. From any context; -1 when the
+  queue is full (16 a chunk). It lands before the next chunk; the last request wins. Never keep a pointer you write
+  through.
+- **React** by comparing with what you saw last (the tape's `seen_running`): the state changing is the only thing that
+  comes down. Your own keys come to you as events; what a key means for you is yours (the tape's stop twice reads the
+  transport, then posts `LOCATE`).
+- **Echoes:** what you post comes back in the state a chunk later; keep what you posted (the tape's `rate_posted`) so
+  your own change isn't taken for someone else's.
+- **Rate and tempo:** heard = tempo x rate; a tempo set resets the rate to 1; count your bars on `grid_q16` (frames as
+  recorded), `LOCATE` in the same frames.
+- **State or capability:** the state is what everyone shares; a capability is given by flag and yours alone
+  (`JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`, `JIM_FLAG_MOTION`, the sample library); your settings are your own state.
+- **Testing:** `tests/support/state_host.h` is a host in a few lines: the real reducer, a log of what you posted.
 
 ## Order of the work
 

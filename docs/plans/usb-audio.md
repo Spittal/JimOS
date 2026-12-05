@@ -36,8 +36,9 @@ MIDI Setup and a recording at 44.1 kHz in a DAW are the judge. Isochronous trans
 
 Link is a network protocol (UDP multicast between peers on a LAN); the OP-1 has a network only if its USB offers one
 (below). Either way JimOS makes tempo and phase sources pluggable, so a utility module brings in any of them:
-- **The clock already is a module** (`JIM_MODULE_CLOCK`, ADR 0009: `clock_out` sets the tempo, the bar, running).
-  A sync source is a clock module that sets `clock_out` from outside instead of from its own knob.
+- **The clock already is a module** (`JIM_MODULE_CLOCK`, ADR 0009). Since ABI 7 (ADR 0012) any module may post the
+  transport's actions (`SET_TEMPO`, `SET_METER`, `START`, `STOP`, `LOCATE`): a sync source is a module that posts them
+  from outside instead of from its own knob.
 - **USB MIDI clock** (0xF8 ticks, start, stop, song position) arrives on endpoint 1 already. A "midi clock" clock
   module needs the host to pass it MIDI's real-time messages, a small host change: today `jim_os_midi` takes the
   3-byte kinds only. Sending clock out is the mirror.
@@ -57,7 +58,7 @@ Link is a network protocol (UDP multicast between peers on a LAN); the OP-1 has 
   - Link Audio as well (Live's audio over Link: PCM16 in UDP, a few hundred bytes a packet), both ways.
   - Its own notes say Live interoperability and the Blackfin's performance were untested in that release.
   So Link on the unit is possible and no longer a research problem. For JimOS it is a utility module from disk (M8),
-  under its own licence: a "link" clock module that sets `clock_out`, over a small network service the platform
+  under its own licence: a "link" module that posts the tempo and the transport's actions, over a small network service the platform
   offers (ECM framing in `usb.c`; the IP stack inside the module or the platform). Its cost: the stack's memory
   (tens of KB, SDRAM), and the main loop's work every few ms, never the audio path.
 

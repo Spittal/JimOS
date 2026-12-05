@@ -1,7 +1,19 @@
 # ADR 0012: core state and actions (ABI 7)
 
-**Status:** proposed 2026-12-04, for the owner's review. Nothing built yet. The plan and its tasks:
-[docs/plans/core-state.md](../plans/core-state.md).
+**Status:** accepted 2026-12-04 by the owner, and built the same night (`lane/core-state`, E141): ABI 7 in module.h.
+The plan and its tasks: [docs/plans/core-state.md](../plans/core-state.md).
+
+**As built** (where it differs from or adds to the text below):
+- `jim_transport` also carries `grid_q16`: a tick at the tempo, rate 1, in frames as recorded (the tape's bars, and
+  what a `LOCATE` counts on).
+- `post` takes the module's own state pointer first (`post(self, &action)`), so the host knows who asked.
+- The tape's speed encoders are endless: the tape keeps its speed, so the rate set back to 1 is its speed 0 at once,
+  with no host-kept value to fall out of step.
+- The metronome no longer takes play and stop: its click follows `running`. While the tape counts in, the transport
+  runs (the tape says `START`), so the count-in's click is the metronome's; the tape clicks only with no state.
+- The shell redraws when the state changes (a view following its store): a tempo's tick length is finished by the
+  main loop a pass after the action lands.
+- Not done: the library's take request as an action (plan task 7b): an action carries a number, the request a path.
 
 ## The owner's answers (2026-12-04)
 

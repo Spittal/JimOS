@@ -230,6 +230,10 @@ are small (a few hundred bytes of code each); the metronome's click is a sine ta
 
 ## Host hooks (for the Platform lane)
 
+*Superseded in part by ABI 7 (ADR 0012, 2026-12-04): there is no `config.clock` or `clock_out`; the clock is
+`config->state->transport.clock`, the tempo and meter are asked for with `SET_TEMPO` and `SET_METER`, and the main
+loop follows the state's tempo and rate (`jim_clock_follow(&c, tempo, rate)`). The counter below is unchanged.*
+
 The clock (`core/os/src/clock.h`):
 - **Start:** one `jim_clock_counter` in the core; `jim_clock_init(&c, JIM_CLOCK_BPM_START, 4)` before the audio path
   runs. Every module's `config.clock` is `jim_clock_public(&c)`; the clock slot's module also gets a `jim_clock`

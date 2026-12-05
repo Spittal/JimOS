@@ -74,10 +74,10 @@ it was the engine ABI, `jim/engine.h`, until M4.1). Its key properties:
   supplies `draw`.
 - **Four parameters**, one per encoder, Q15 from 0 to `Q15_MAX`.
 - **Versioned.** A mismatched `abi_version` is refused, never guessed at.
-- **Shared state is read, not written** (principle 6). A module reads the core's services (the clock today) and asks
-  for changes; it never holds a pointer it writes into the core through. ABI 6 still has such doors (`clock_out`,
-  the multitrack's `cue`, `input_gain`); ABI 7 replaces them with posted actions
-  ([plans/core-state.md](plans/core-state.md)). Don't add another.
+- **Shared state is read, not written** (principle 6; ABI 7, ADR 0012). A module reads the core's state
+  (`config->state`: the transport, the input) and asks for changes by posting actions (`config->post`); the core's
+  reducer applies them. It never holds a pointer it writes into the core through. ABI 6's doors (`clock_out`, the
+  multitrack's `cue`, `input_gain`) are gone ([plans/core-state.md](plans/core-state.md)). Don't add another.
 
 ## Test tiers
 
