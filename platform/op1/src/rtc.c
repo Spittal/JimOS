@@ -53,7 +53,7 @@ void jim_rtc_poll(uint32_t now_ms)
     int32_t y;
     uint32_t m, d;
     date_of(stat >> 17, &y, &m, &d);
-    jim_str_append(line, sizeof line, " (the stock firmware's date: ");
+    jim_str_append(line, sizeof line, " (as a date: ");
     jim_decimal(n, y);
     jim_str_append(line, sizeof line, n);
     jim_str_append(line, sizeof line, "-");

@@ -40,12 +40,35 @@ The fast regions (15 KB) are module memory, given to the core by the platform:
 | `.slow` | 16.4 MB | the album's share (6 MB); shared: samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs |
 | `.slow`'s top | 4.5 MB | the storage's index and write queue (ADR 0011) |
 
-## Rules for modules
+## The contract for modules (ABI 7, ADR 0013)
 
-- Ask for what you need (`state_size`, `bulk_size`); you may get less big memory than you ask.
-- No pointers into your own state: the core may move it between `process()` calls (ADR 0013).
-- Your `load()` gets its saved state 8-byte aligned (E143).
-- Heavy main-loop work goes in `config->idle_scratch` (E101).
+What a module may assume about its memory, and what it must not. `jim/module.h` says the same at each field;
+`tests/test_relocate.c` checks every in-tree module against it.
+
+**What you ask for**
+- `state_size` and `state_align` (at most 32): your state, everything `process()` reads every sample. Keep it small:
+  the role shares are sized for the in-tree modules (synth source 1376 bytes, drum source 1120, mixer 768, multitrack
+  5568); past your role's share, your state runs from SDRAM (the log says so) and costs more on the audio path.
+- `bulk_size`: your big memory (samples, delay lines, tracks). You may get less than you ask, or none
+  (`config->bulk_bytes`, `config->bulk` null): run with what you get (a shorter tape, a shorter delay).
+- Never allocate. There is no heap; what you asked for is all you have.
+
+**What you get**
+- Your state cleared to zero before `init()`; your bulk cleared to zero too.
+- Where it lives is the core's: by your role (the multitrack, a channel's source, the mixer, the album's recorder) or
+  shared with every other module, first come, first served. No module is placed by name.
+- `config->audio_scratch` (fast, inside `process()` only, not kept) and `config->idle_scratch` (fast, inside `idle()`
+  only, not kept): borrow them for heavy work (an FFT: E101).
+
+**What you must keep to**
+- **No pointers into your own state.** The core may move it between `process()` calls, into fast memory once there is
+  room (a sound loaded: your state starts in slow memory and is moved within a pass or two). Keep indices or offsets
+  instead. Pointers to your bulk, to `config->state` and to your scratch are fine. A state that points into itself is
+  left where it is, logged, and runs slower.
+- **Don't hand your state's address to anyone** but `config->post(self, ...)`, which takes it as who is asking.
+- **`load()` gets its saved state 8-byte aligned** (E143): read it as your own struct.
+- **Your bulk never moves** while you hold it; a module that replaces you at a role with a big share (the multitrack,
+  the album) waits for yours to be let go, so your memory is never shared by two of you.
 
 ## Moving something out of L1
 

@@ -35,6 +35,7 @@ set(JIM_TESTS
     test_delay:jim_engine_delay,jim_engine_sub,jim_runtime,jim_scenarios
     test_reverb:jim_engine_reverb,jim_engine_sub,jim_runtime,jim_scenarios
     test_lfo:jim_engine_lfo
+    test_relocate:jim_engine_sub,jim_engine_sine,jim_engine_sampler,jim_engine_drumsynth,jim_engine_drumsampler,jim_engine_library,jim_engine_endless,jim_engine_arp,jim_engine_metronome,jim_engine_mixer,jim_engine_recorder,jim_engine_delay,jim_engine_reverb,jim_engine_lfo,jim_engine_tape,jim_engine_drive,jim_engine_eq,jim_ui,jim_os
 )
 
 # Shards in the Blackfin simulator: test:K builds K programs, test_s0 .. test_s(K-1), each running every K-th RUN
