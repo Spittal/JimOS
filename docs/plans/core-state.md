@@ -4,8 +4,8 @@
 [ADR 0012](../adr/0012-core-state-and-actions.md), proposed, for the owner's review.
 
 **The owner's answers (2026-12-04):** `running` is the one truth for "playing" (the tape follows it); the last
-request in a chunk wins; modules post from the audio path and the main loop. Open: how a module hears a request that
-changes nothing (proposed: the state counts requests, props down only; ADR 0012).
+request in a chunk wins; modules post from the audio path and the main loop. A request that changes nothing
+(stop while stopped) is the module's own: it hears the key and posts (no counters in the state).
 
 ## Why
 
@@ -82,8 +82,8 @@ keys:
       `jim_state_read` (the `serial` check) in the main loop; compare with a last copy to see what changed.
     - **Posting:** each action, its `value`, what the reducer does with it; from either context; -1 when the chunk's
       queue is full; it lands before the next chunk, the last request winning; `changed_by` names the sender.
-    - **Requests that change nothing:** the `starts`, `stops` and `records` counts, with the tape's stop twice as the
-      worked example.
+    - **Keys and requests:** a key is input to every module that declares it; the shell posts the transport's requests;
+      a module's own answer to a key reads the state first (the tape's stop twice as the worked example).
     - **Rate and tempo:** the OP-1 rule, `bpm` = tempo x rate, `LOCATE` in frames at rate 1, a worked example of a
       multitrack and a sequencer keeping to one grid.
     - **State or capability:** shared state is read and asked for; a capability (`tracks`, `album`, `samples`,

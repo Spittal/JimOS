@@ -7,10 +7,10 @@
 
 1. **One truth for "playing":** the transport's `running`. The tape follows it; its reels running down after a stop are
    its own sound, not a second state.
-2. **Hearing a request that changes nothing** (a second stop while stopped). *Proposed, open:* props down, events up,
-   and nothing else. The state counts the transport's requests; a module that cares about a request, not only about
-   what changed, compares the count with the one it saw last. No second channel down to the modules ("Requests that
-   change nothing", below).
+2. **A request that changes nothing** (a second stop while stopped) is the module's own behaviour: the tape hears the
+   stop key, sees the transport already stopped and posts `LOCATE` to its loop's start. No counters in the state
+   ("over-engineering", the owner). Keys are input, delivered to every module that declares the key, by declaration,
+   not by unit ("Keys and requests", below).
 3. **Two requests in one chunk:** the last one wins. The state records who sent it.
 4. **Modules post from both contexts**, the audio path (`process`, `handle_event`) and the main loop (`idle`, drawing).
 
@@ -52,7 +52,6 @@ One struct, published by the core between chunks of at most 64 frames. Every mod
     `bpm_x100`: heard, tempo times rate, what the click and the sequencers keep to.
   - `beats_per_bar`, `running`, `armed` (rec held), `recording`.
   - `position`: the song's position in frames at rate 1 (the multitrack's head), set by `LOCATE`.
-  - `starts`, `stops`, `records`: counts of each request, wrapping at 256 (see below).
   - `changed_by`: the slot of the module that sent the last action, for the UI ("tempo moved by tape").
 - **input**
   - `source`: the input slot's module in use (mic, line in, the sample library, ...).
@@ -78,10 +77,10 @@ int (*post)(const jim_action *a); /* in jim_module_config: 0, or -1 if this chun
 | `SET_TEMPO` | BPM x100 (40-300) | `tempo` set, **`rate` back to 1** (the owner's OP-1 rule, below) |
 | `SET_RATE` | Q16 (0.5-2.0) | `rate` set; `bpm` = tempo x rate |
 | `SET_METER` | beats a bar (1-16) | set |
-| `START` | 0 | `running` = 1; `starts`++; if `armed`, `recording` = 1 |
-| `STOP` | 0 | `running` = 0, `recording` = 0; `stops`++ |
+| `START` | 0 | `running` = 1; if `armed`, `recording` = 1 |
+| `STOP` | 0 | `running` = 0, `recording` = 0 |
 | `ARM` | 0 or 1 | `armed` set (the rec key held) |
-| `RECORD` | 0 or 1 | `recording` set; `records`++ |
+| `RECORD` | 0 or 1 | `recording` set |
 | `LOCATE` | frames at rate 1 | `position` and the tick moved there, on this chunk's first frame |
 | `SET_INPUT` | the input slot | `source` set |
 | `SET_MONITOR` | 0 or 1 | `monitor` set |
@@ -98,15 +97,18 @@ say what it does, so the state's `recording` is the truth for everyone else. Tap
 **`LOCATE` in frames at rate 1:** the tick it gives is the position over the tempo's tick length, not the heard one,
 so a locate needs no knowledge of the rate (today's `cue` converts with the speed; this drops it).
 
-### Requests that change nothing
+### Keys and requests
 
-A second stop while stopped changes no state, but the tape answers it (back to the loop's start, the owner). The
-state counts `starts`, `stops` and `records`; a module keeps the count it saw last and acts when it moves. Everything
-stays props down: a module learns only from the state, and there is no second channel of actions sent down to it.
+The shell owns the transport keys: rec, play and stop post `ARM`, `START` and `STOP`. The key itself is input, and it
+still reaches every loaded module that declares it in `keys` (today it goes to the tape and the clock by unit name).
+A module that does something of its own on a key reads the state as it was before the key's request lands: the tape,
+hearing stop with the transport already stopped (the second press), posts `LOCATE` to its loop's start. No action is
+sent down to modules and the state keeps no request counts.
 
-*The alternative not taken:* the host broadcasts each action to every module as an event (Flux's dispatcher handing
-every action to every store). It is closer to Flux, but it is a second way in, events arrive in two contexts, and a
-module's behaviour would then depend on actions it saw as well as on state. To be revisited if the counts multiply.
+*Precedent:* an audio plugin host owns the transport and hands each plugin a read-only copy every block (VST3's
+`ProcessContext`, CLAP's transport event); a plugin asks for changes (CLAP's transport-control extension:
+`request_start`, `request_stop`, `request_jump`) and the host decides. Embedded event frameworks (QP's active objects,
+Zephyr's zbus) share no state and talk by queued events. The reducer is a state machine's transition function.
 
 ### Posting and publishing
 
