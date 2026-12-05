@@ -128,6 +128,12 @@ module: the module hears its input itself.
 
 ## For module developers (task 11's first draft)
 
+- **Your own state is yours, and most of a module is local state.** Keep whatever you need in your own struct and
+  change it as you like: a synth's voices and filters, the tape's loop points, takes, head and speed setting, a
+  sequencer's steps, your settings, what's on your screen. The core never sees it and nobody else can touch it. Only
+  what other modules have to read goes in the core's state: the tempo, playing or not, the input. Ask yourself, "does
+  anyone else need to read this?" If not, it stays local. If so, it's shared: read it from the state and change it by
+  posting.
 - **Read** `config->state` (`jim/module.h`, `jim_state`): `transport.clock` (ticks, heard tempo, meter, running: what
   ABI 6 called `config->clock`), `transport.tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`; `input.source`,
   `monitor`, `gain_half_db`, `gain_applied`. In `process` and `handle_event` it holds still. From the main loop (draw,
