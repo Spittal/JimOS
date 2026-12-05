@@ -45,5 +45,9 @@ int jim_audio_loading(jim_unit unit, const char **sample);
  * is full. And the state as published, a consistent copy. Main loop. */
 int jim_audio_post(uint8_t type, int32_t value);
 void jim_audio_state(jim_state *out);
+/* A TAKE_SAMPLE landed since the last call (main loop): 1 and the sample's id (the last one), or 0. */
+int jim_audio_take(int32_t *id);
+/* 1 if `bytes` of big memory (a module's bulk) can be had now in one piece. */
+int jim_audio_bulk_room(uint32_t bytes);
 
 #endif

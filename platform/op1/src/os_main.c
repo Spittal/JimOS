@@ -958,12 +958,6 @@ int main(void)
         c0 = jim_op1_cycles();
         jim_os_tick(now_ms);
         store_service(now_ms); /* ADR 0011: the storage's step */
-        if (jim_os_slot_module(JIM_UNIT_INPUT, 0) == &jim_engine_library) { /* ADR 0009: its orange click's sample */
-            char path[JIM_SAMPLE_PATH_MAX + 1u];
-            if (jim_library_take_request(jim_os_slot_state(JIM_UNIT_INPUT, 0), path, sizeof path)) {
-                jim_os_take_sample(path);
-            }
-        }
         c1 = jim_op1_cycles();
         worst_tick = c1 - c0 > worst_tick ? c1 - c0 : worst_tick;
         static uint32_t next_report = 10000;

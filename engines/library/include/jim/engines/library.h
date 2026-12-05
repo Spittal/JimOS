@@ -4,8 +4,8 @@
  * the folders that hold audio; an orange click enters one, a blue click goes back. In a folder orange scrolls its
  * samples (as every list); resting on one loads it (idle(), through config->samples, a piece a call) and plays it
  * into the input channel, so a sampler can sample it and the tape record it. A green click plays it again from the
- * start; an orange click asks the host to load it straight into the sampler on screen (jim_library_take_request: the
- * host's to do, since a module never reaches another).
+ * start; an orange click asks the host to load it into the sampler on screen (JIM_ACTION_TAKE_SAMPLE with the
+ * sample's id, ADR 0012: the host's to do, since a module never reaches another).
  */
 #ifndef JIM_ENGINES_LIBRARY_H
 #define JIM_ENGINES_LIBRARY_H
@@ -28,10 +28,6 @@ extern const jim_module jim_engine_library;
 
 /* The longest piece idle() reads a call: 64 KB, about 8 ms of the unit's NAND by DMA (E136). */
 #define JIM_LIBRARY_PIECE 65536u
-
-/* For the host (main loop): the sample an orange click asked to load into the sampler on screen, once: its path into
- * `path` (at most `max` with its terminator), 1; or 0 for none. Taking it clears it. */
-int jim_library_take_request(void *state, char *path, uint32_t max);
 
 /* For tests and tools (main loop). */
 int32_t jim_library_selected(const void *state);  /* the row orange is on, -1: an empty list */

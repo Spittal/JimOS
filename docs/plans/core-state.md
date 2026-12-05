@@ -1,7 +1,7 @@
 # Core state: one read-only state, changed only by requests (ABI 7)
 
 **Status:** built 2026-12-04 (ABI 7, [ADR 0012](../adr/0012-core-state-and-actions.md), accepted; E141): tasks 1-10
-done, 7b and 11 open (below).
+done; 7b done 2026-12-05 (E142); 11 open (below).
 
 **The owner's answers (2026-12-04):** `running` is the one truth for "playing" (the tape follows it); the last
 request in a chunk wins; modules post from the audio path and the main loop. A request that changes nothing
@@ -121,9 +121,8 @@ module: the module hears its input itself.
 - **Done:** 1 (the ADR), 2 (the reducer, `core/os/src/state.c`, `tests/test_state.c`), 3 (the metronome), 4 (the tape),
   5 (the shell's transport keys; the velocity-2 rec event gone), 6 (the input slice), 7 (T2 by `JIM_FLAG_EQ`), 8
   (`JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`), 9 (module settings as they were), 10 (ABI 7; check.sh --device; a RAM run).
-- **Open, 7b:** the library's "take this sample" still reaches the platform loops by the library's identity. An action
-  carries a number and the request is a path (the library is path-based since E139): it needs either an action with a
-  sample's id, or a request slot in the state. To decide with the owner.
+- **Done, 7b (2026-12-05, the owner: "give each sample a number"):** `TAKE_SAMPLE` with a sample's id from the drive
+  index (an id from an older walk refused); the platforms no longer know the library (ADR 0012's amendment, E142).
 - **Open, 11:** the module developers' guide (below, "For module developers", is its first draft).
 
 ## For module developers (task 11's first draft)
@@ -139,7 +138,8 @@ module: the module hears its input itself.
   `monitor`, `gain_half_db`, `gain_applied`. In `process` and `handle_event` it holds still. From the main loop (draw,
   idle) copy it with `jim_state_read`.
 - **Ask** with `config->post(self, &action)` (`self`: your state pointer): `SET_TEMPO`, `SET_METER`, `SET_RATE`,
-  `START`, `STOP`, `ARM`, `RECORD`, `LOCATE`, `SET_INPUT`, `SET_MONITOR`, `SET_INPUT_GAIN`. From any context; -1 when the
+  `START`, `STOP`, `ARM`, `RECORD`, `LOCATE`, `SET_INPUT`, `SET_MONITOR`, `SET_INPUT_GAIN`, `TAKE_SAMPLE` (a sample's
+  `jim_sample_entry.id`, into the instrument on screen: the host reads it from storage). From any context; -1 when the
   queue is full (16 a chunk). It lands before the next chunk; the last request wins. Never keep a pointer you write
   through.
 - **React** by comparing with what you saw last (the tape's `seen_running`): the state changing is the only thing that

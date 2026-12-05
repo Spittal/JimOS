@@ -209,9 +209,14 @@ All of the host's half above is in `core/os` (audio.c, os.c) and both platforms;
   note-offs) reaches the source at the next chunk's start.
 - **The recorder takes what slow memory there is**, leaving 6 MB for samplers and effects (the ABI allows less
   than asked): about 45 s on the unit, whose slow arena also holds the 6 MB file store.
+  *Amended 2026-12-05 (E142):* **8 MB** left. A sampler (1 MB), a drum sampler (2 MB) and the library (2 MB) together
+  are 5.2 MB, and a sample taken leaves its old copy's hole a while (the new one is read before the old one goes):
+  in 6 MB the drum sampler got no memory at all once the library was in. The recorder's ring is 2 MB shorter (its
+  "room" in the simulator 1:22.8 to 1:10.9); the album still streams to storage past it.
 - **The library is an input source,** not a fixed slot: with it in the input slot the live input isn't heard, so
   shift + mic steps mic, line, then each input module in the catalogue. Its orange click's request reaches the
-  core through the platform (`jim_os_take_sample`), which alone knows the library module.
+  core through the platform (`jim_os_take_sample`), which alone knows the library module. *Superseded 2026-12-05:*
+  an action, `TAKE_SAMPLE` with the sample's id (ADR 0012's amendment); the platform knows no module.
 - **Pages over a mode** (os.c's `over`): T2 the voice bank; the sequencer key's note effect, shift + it the
   list; the tempo key; COM; T4 and shift + T4. A mode key leaves any of them; T1 and T3 too. The mixer key's main
   page is the mixer (T1), its effects T3.

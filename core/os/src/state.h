@@ -4,7 +4,8 @@
  * jim_state_reduce is the one place the shared state changes: a pure function of the state and an action, run by the
  * audio path before each chunk over the actions posted since. What needs a division (a tempo's tick length) or the
  * hardware (the input's gain) is finished by the main loop from what the reducer recorded, which then posts back
- * (JIM_ACTION_HOST_*). A LOCATE is recorded here for the audio path to move the clock.
+ * (JIM_ACTION_HOST_*). A LOCATE is recorded here for the audio path to move the clock; a TAKE_SAMPLE for the main
+ * loop to load (storage: never on the audio path).
  */
 #ifndef JIM_OS_STATE_H
 #define JIM_OS_STATE_H
@@ -31,6 +32,8 @@ typedef struct jim_state_work {
     jim_state state;        /* its `serial` and transport.clock are the publisher's */
     uint8_t locate;         /* a LOCATE came: move the clock to `locate_frames` (frames at rate 1) */
     uint32_t locate_frames;
+    uint8_t take;           /* a TAKE_SAMPLE came: `take_id` for the main loop to load (the last one a chunk) */
+    int32_t take_id;
 } jim_state_work;
 
 void jim_state_init(jim_state_work *w);

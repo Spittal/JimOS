@@ -17,6 +17,7 @@ static uint64_t bulk[(JIM_LIBRARY_CAPACITY * 2u + 64u) / 8u];
 static const char *const fake_names[FAKE] = { "kick", "ramp", "square" };
 static const uint32_t fake_frames[FAKE] = { 2000, 4000, 3u * 44100u };
 static uint32_t reads, fake_count = FAKE, not_ready, walking;
+static int32_t fake_walk; /* added to the ids: the drive walked again */
 
 static int16_t fake_value(uint32_t which, uint32_t n)
 {
@@ -40,6 +41,7 @@ static int lib_entry(const char *folder, uint32_t i, jim_sample_entry *out)
         jim_str_copy(out->path, (int)sizeof out->path, i ? "empty" : "drums");
         jim_str_copy(out->name, (int)sizeof out->name, out->path);
         out->folder = 1;
+        out->id = -1;
         out->bytes = out->frames = 0;
         return 0;
     }
@@ -51,6 +53,7 @@ static int lib_entry(const char *folder, uint32_t i, jim_sample_entry *out)
     jim_str_append(out->path, (int)sizeof out->path, ".raw");
     jim_str_copy(out->name, (int)sizeof out->name, fake_names[i]);
     out->folder = 0;
+    out->id = 100 + (int32_t)i + fake_walk; /* the store's ids are its own: any number does */
     out->bytes = 2u * fake_frames[i];
     out->frames = fake_frames[i];
     return 0;
@@ -89,8 +92,23 @@ static const jim_samples fake = { lib_count, lib_entry, lib_read, lib_indexing }
 #define LONG 50000u
 static q31 out_l[LONG], out_r[LONG];
 
+/* What the library posted (ADR 0012): the host's queue, as a log. */
+static jim_action posted[8];
+static unsigned posts;
+
+static int fake_post(const void *self, const jim_action *a)
+{
+    CHECK(self == state);
+    if (posts < 8u) {
+        posted[posts++] = *a;
+    }
+    return 0;
+}
+
 static void fresh_with(const jim_samples *samples)
 {
+    posts = 0;
+    fake_walk = 0;
     for (uint32_t i = 0; i < sizeof state / sizeof state[0]; i++) {
         state[i] = 0;
     }
@@ -98,7 +116,7 @@ static void fresh_with(const jim_samples *samples)
     fake_count = FAKE;
     not_ready = walking = 0;
     jim_module_config config = { .max_frames = 64, .bulk = bulk, .bulk_bytes = jim_engine_library.bulk_size,
-                                 .samples = samples };
+                                 .samples = samples, .post = fake_post };
     jim_engine_library.init(state, &config);
 }
 
@@ -255,20 +273,35 @@ static void test_pitch_and_loop(void)
     CHECK_EQ_I(out_l[10], 0);
 }
 
-/* The orange click in a folder asks the host to load the sample into the sampler on screen, once, by its path. */
+/* The orange click in a folder asks the host to load the sample into the sampler on screen, once, by its id
+ * (JIM_ACTION_TAKE_SAMPLE, ADR 0012: an action, as every request). */
 static void test_request(void)
 {
     fresh_with(&fake);
-    char path[JIM_SAMPLE_PATH_MAX + 1u];
     open_drums();
-    CHECK_EQ_I(jim_library_take_request(state, path, sizeof path), 0); /* that click opened the folder */
+    CHECK_EQ_I(posts, 0); /* that click opened the folder */
     send(JIM_EVENT_TURN, JIM_LIBRARY_PICK, 1);
     jim_engine_library.idle(state);
     send(JIM_EVENT_TAP, 3, 0);
     jim_engine_library.idle(state);
-    CHECK_EQ_I(jim_library_take_request(state, path, sizeof path), 1);
-    CHECK(jim_str_equal(path, "drums/ramp.raw"));
-    CHECK_EQ_I(jim_library_take_request(state, path, sizeof path), 0);
+    CHECK_EQ_I(posts, 1);
+    CHECK_EQ_I(posted[0].type, JIM_ACTION_TAKE_SAMPLE);
+    CHECK_EQ_I(posted[0].value, 101); /* the ramp's id */
+    jim_engine_library.idle(state);
+    CHECK_EQ_I(posts, 1); /* once */
+    const uint32_t read_before = reads;
+    fake_walk = 1000; /* the drive walked again (a file saved anywhere): the same sample, a new id */
+    jim_engine_library.idle(state);
+    send(JIM_EVENT_TAP, 3, 0);
+    jim_engine_library.idle(state);
+    CHECK_EQ_I(posts, 2);
+    CHECK_EQ_I(posted[1].value, 1101);
+    CHECK_EQ_I(reads, read_before); /* not read again for it */
+    send(JIM_EVENT_TAP, 0, 0);
+    jim_engine_library.idle(state);
+    send(JIM_EVENT_TAP, 3, 0); /* at the top: it opens a folder, asks for nothing */
+    jim_engine_library.idle(state);
+    CHECK_EQ_I(posts, 2);
 }
 
 /* The level halves it; the same output at every block size. */

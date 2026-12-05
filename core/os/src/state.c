@@ -19,6 +19,8 @@ void jim_state_init(jim_state_work *w)
     s->changed_by = 0;
     w->locate = 0;
     w->locate_frames = 0;
+    w->take = 0;
+    w->take_id = 0;
 }
 
 static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
@@ -67,6 +69,13 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
         }
         w->locate = 1;
         w->locate_frames = (uint32_t)v;
+        break;
+    case JIM_ACTION_TAKE_SAMPLE:
+        if (v < 0) {
+            return;
+        }
+        w->take = 1;
+        w->take_id = v;
         break;
     case JIM_ACTION_SET_INPUT:
         if (v < 0 || v > 255) {

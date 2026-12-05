@@ -29,6 +29,7 @@
 
 typedef struct library {
     const jim_samples *samples;
+    int (*post)(const void *self, const jim_action *action);
     int16_t *data;
     uint32_t capacity;
     /* the main loop's */
@@ -42,9 +43,9 @@ typedef struct library {
     uint8_t indexing;             /* the drive still being walked, nothing listed yet */
     char loading[PATH];           /* the sample being read into bulk, a piece an idle() ("": none) */
     uint32_t load_at;             /* its bytes read so far */
+    int32_t loading_id, loaded_id; /* their ids in the drive's index (JIM_ACTION_TAKE_SAMPLE) */
     char loaded[PATH];            /* the sample in bulk ("": none) */
     char loaded_name[NAME_MAX];
-    char request[PATH];           /* for the host: the sample to put in the sampler on screen ("": none) */
     /* set by handle_event (the audio path), acted on by idle() */
     volatile uint8_t go_in, go_back, want_request;
     /* shared: idle() writes length and the head, then sets ready; process() plays only while ready */
@@ -160,6 +161,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     library *s = state;
     s->samples = config->samples;
+    s->post = config->post;
     uint32_t capacity = config->bulk && config->bulk_bytes >= 4u ? config->bulk_bytes / 2u - 1u : 0u;
     s->capacity = capacity > JIM_LIBRARY_CAPACITY ? JIM_LIBRARY_CAPACITY : capacity;
     s->data = s->capacity ? (int16_t *)config->bulk : 0;
@@ -216,6 +218,7 @@ static JIM_COLD void loaded(library *s, int32_t got)
         s->overview[col] = (uint8_t)(most >> 7 > 255 ? 255 : most >> 7);
     }
     jim_str_copy(s->loaded, PATH, s->loading); /* (unreadable: length 0, not tried again until chosen again) */
+    s->loaded_id = s->loading_id;
     s->loading[0] = 0;
     s->restart = 1;
     s->ready = 1; /* auditioned from the start */
@@ -263,10 +266,11 @@ static JIM_COLD void idle(void *state)
             s->want_request = 0; /* the click opened it */
         }
     }
-    if (s->want_request) {
+    if (s->want_request) { /* ADR 0012: asked for, by its id; the host loads it into the instrument on screen */
         s->want_request = 0;
-        if (s->folder[0] && s->loaded[0] && s->length) {
-            jim_str_copy(s->request, PATH, s->loaded);
+        if (s->folder[0] && s->loaded[0] && s->length && s->post) {
+            const jim_action a = { JIM_ACTION_TAKE_SAMPLE, 0, 0, s->loaded_id };
+            s->post(s, &a);
         }
     }
     s->count = s->samples->count(s->folder);
@@ -287,6 +291,7 @@ static JIM_COLD void idle(void *state)
     s->named = 0;
     const char *want = 0;
     char want_path[PATH];
+    int32_t want_id = -1;
     for (int32_t r = 0; r < ROWS && first + r < s->count; r++) {
         if (s->samples->entry(s->folder, (uint32_t)(first + r), &e) != 0) {
             break;
@@ -300,6 +305,12 @@ static JIM_COLD void idle(void *state)
         if (!e.folder && first + r == s->selected) {
             jim_str_copy(want_path, PATH, e.path);
             want = want_path;
+            want_id = e.id;
+            if (jim_str_equal(want, s->loaded)) {
+                s->loaded_id = e.id; /* the drive walked again since it loaded: its id now */
+            } else if (jim_str_equal(want, s->loading)) {
+                s->loading_id = e.id;
+            }
             if (!jim_str_equal(want, s->loaded) && !jim_str_equal(want, s->loading)) {
                 jim_str_copy(s->loaded_name, NAME_MAX, e.name);
             }
@@ -310,6 +321,7 @@ static JIM_COLD void idle(void *state)
         s->ready = 0; /* process() stops reading bulk before it is written */
         s->loaded[0] = 0;
         jim_str_copy(s->loading, PATH, want);
+        s->loading_id = want_id;
         s->load_at = 0;
     }
     if (s->loading[0] && s->data) {
@@ -377,17 +389,6 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 }
 
 /* ---- for the host, tests and tools ---- */
-
-JIM_COLD int jim_library_take_request(void *state, char *path, uint32_t max)
-{
-    library *s = state;
-    if (!s->request[0]) {
-        return 0;
-    }
-    jim_str_copy(path, (int)max, s->request);
-    s->request[0] = 0;
-    return 1;
-}
 
 JIM_COLD int32_t jim_library_selected(const void *state)
 {

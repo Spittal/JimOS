@@ -3,7 +3,8 @@
  * recording, up to 24 s, and each of the 24 drum keys plays its own part of it, with its own pitch, direction, play
  * mode and level. A new recording is cut into 24 equal parts; "cut at hits" (shift + orange click) cuts it where the
  * hits are. The encoders edit the key played last. Sampling as the sampler's: the mic key or an orange click opens the
- * sampling page, a key held records.
+ * sampling page, a key held records; with an input module as the input (the library), the host shows its page and
+ * the sample it gives is loaded here whole, cut into 24 (the owner, 2026-12-05).
  */
 #ifndef JIM_ENGINES_DRUMSAMPLER_H
 #define JIM_ENGINES_DRUMSAMPLER_H

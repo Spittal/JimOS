@@ -61,6 +61,8 @@ typedef struct drumsampler {
     int32_t meter;
     uint8_t overview[OVERVIEW];
     int (*post)(const void *self, const jim_action *action); /* ABI 7: the core's actions (the input's gain), or null */
+    const jim_state *state;      /* ABI 7: the core's state (which input), or null */
+    uint8_t seen_source;         /* the input as last seen (process) */
 } drumsampler;
 
 /* M7: the gain where it does most: the input's gain in the core's state (ABI 7: SET_INPUT_GAIN; the codec's analog
@@ -261,6 +263,24 @@ static unsigned key_of(uint8_t note)
                : note % KEYS;
 }
 
+/* The owner (2026-12-05): the sampling page samples the mic or the line in. With an input module as the input (the
+ * library), the module's page is where a sample comes from: the input heard is asked for, and the host shows its page
+ * (ADR 0012: the shell follows `monitor`); what it gives comes back as this instrument's sample. */
+static int module_input(const drumsampler *s)
+{
+    return s->state && s->state->input.source > JIM_INPUT_LINE;
+}
+
+static void want_input(drumsampler *s)
+{
+    if (!module_input(s)) {
+        open_page(s, JIM_DRUMSAMPLER_PAGE_SAMPLING);
+    } else if (s->post) {
+        const jim_action a = { JIM_ACTION_SET_MONITOR, 0, 0, 1 };
+        s->post(s, &a);
+    }
+}
+
 static void handle_event(void *state, const jim_event *e)
 {
     drumsampler *s = state;
@@ -291,7 +311,7 @@ static void handle_event(void *state, const jim_event *e)
         break;
     case JIM_EVENT_TAP:
         if (e->param == 3u && s->page == JIM_DRUMSAMPLER_PAGE_KIT) {
-            open_page(s, JIM_DRUMSAMPLER_PAGE_SAMPLING);
+            want_input(s);
         } else if (e->param == 7u && s->page == JIM_DRUMSAMPLER_PAGE_KIT) {
             s->cut_request = 1; /* idle() does it, from the peaks */
         } else if (e->param == 0u && s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING) {
@@ -314,6 +334,12 @@ static void handle_event(void *state, const jim_event *e)
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
 {
     drumsampler *s = state;
+    if (s->state && s->state->input.source != s->seen_source) { /* the input changed: an input module isn't sampled */
+        s->seen_source = s->state->input.source;
+        if (module_input(s) && s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING && s->rec.state == JIM_SAMPLE_REC_OFF) {
+            open_page(s, JIM_DRUMSAMPLER_PAGE_KIT);
+        }
+    }
     if (s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING || s->rec.state != JIM_SAMPLE_REC_OFF) {
         jim_sample_record(&s->rec, in_left, in_right, frames);
         if (s->rec.state == JIM_SAMPLE_REC_FULL) {
@@ -348,6 +374,8 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     drumsampler *s = state;
     s->post = config ? config->post : 0;
+    s->state = config ? config->state : 0;
+    s->seen_source = s->state ? s->state->input.source : 0;
     uint32_t capacity = 0;
     if (config->bulk && config->bulk_bytes >= 4096u) {
         capacity = (config->bulk_bytes - 3u) / 2u;

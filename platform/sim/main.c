@@ -365,19 +365,6 @@ static void render_audio(void)
     }
 }
 
-/* ADR 0009: the library's orange click asks for its sample in the keyboard's sampler (a module never reaches another, so
- * the platform, which knows the library, passes it on). */
-static void library_hook(void)
-{
-    if (jim_os_slot_module(JIM_UNIT_INPUT, 0) == &jim_engine_library) {
-        char path[JIM_SAMPLE_PATH_MAX + 1u];
-        if (jim_library_take_request(jim_os_slot_state(JIM_UNIT_INPUT, 0), path, sizeof path) &&
-            jim_os_take_sample(path) != 0) {
-            jim_hal_log(JIM_LOG_WARN, "library", "no sampler to take it");
-        }
-    }
-}
-
 static void advance(uint32_t ms)
 {
     const uint32_t end = now_ms + ms;
@@ -386,7 +373,6 @@ static void advance(uint32_t ms)
         now_ms += step;
         render_audio();
         jim_os_tick(now_ms);
-        library_hook();
     }
 }
 
