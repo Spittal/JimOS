@@ -133,6 +133,9 @@ module: the module hears its input itself.
   what other modules have to read goes in the core's state: the tempo, playing or not, the input. Ask yourself, "does
   anyone else need to read this?" If not, it stays local. If so, it's shared: read it from the state and change it by
   posting.
+- **Where your state lives is the core's** ([docs/memory.md](../memory.md), ADR 0013): memory is given by role, and
+  your state may be moved between `process()` calls, so keep no pointers into your own state (pointers to your bulk
+  and to `config->state` are fine). `load()` gets 8-byte-aligned data.
 - **Read** `config->state` (`jim/module.h`, `jim_state`): `transport.clock` (ticks, heard tempo, meter, running: what
   ABI 6 called `config->clock`), `transport.tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`; `input.source`,
   `monitor`, `gain_half_db`, `gain_applied`. In `process` and `handle_event` it holds still. From the main loop (draw,
