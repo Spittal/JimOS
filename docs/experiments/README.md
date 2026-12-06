@@ -7443,3 +7443,5 @@ by their icons' animation phase (the prelude takes time), nothing else.
 
 **Left:** the unit's figure (the Platform lane: the draw and idle pass marks on Gears' page with notes held; the
 simulator figure is flat memory, and the art is in SDRAM).
+
+## E158: SVG for JimOS's graphics: on the unit, at build time, or as today (in progress, svg lane)
