@@ -1399,20 +1399,37 @@ JIM_COLD static int take(jim_fs *fs, uint32_t b, uint32_t p, const jim_yaffs_tag
     return 0;
 }
 
-JIM_COLD static void sort_blocks(jim_fs *fs, uint32_t n)
+/* Newest first, a shell sort resumed where the last step stopped (fs->sort_gap, fs->sort_i; gap 0: begin): about
+ * SORT_BUDGET moves a step. In one step 1510 blocks took 47 ms on the unit (every read from SDRAM, E150). 1: done. */
+#define SORT_BUDGET 1500u
+JIM_COLD static int sort_blocks(jim_fs *fs, uint32_t n)
 {
-    uint16_t *a = fs->order; /* newest first */
-    for (uint32_t gap = n / 2u; gap; gap /= 2u) {
-        for (uint32_t i = gap; i < n; i++) {
+    uint16_t *a = fs->order;
+    if (!fs->sort_gap) {
+        fs->sort_gap = n / 2u;
+        fs->sort_i = fs->sort_gap;
+    }
+    uint32_t spent = 0;
+    for (uint32_t gap = fs->sort_gap; gap; gap /= 2u, fs->sort_i = gap) {
+        for (uint32_t i = fs->sort_i; i < n; i++) {
+            if (spent >= SORT_BUDGET) {
+                fs->sort_gap = gap;
+                fs->sort_i = i;
+                return 0;
+            }
             const uint16_t v = a[i];
             const uint32_t s = fs->blocks[v].sequence;
             uint32_t j = i;
             for (; j >= gap && fs->blocks[a[j - gap]].sequence < s; j -= gap) {
                 a[j] = a[j - gap];
+                spent++;
             }
             a[j] = v;
+            spent++;
         }
-    }
+    } /* (each next gap starts at its i = gap) */
+    fs->sort_gap = 0;
+    return 1;
 }
 
 /* 1 if header page a is newer than b */
@@ -1550,10 +1567,13 @@ JIM_COLD static int mount_step(jim_fs *fs)
         }
         if (fs->at == BLOCKS) {
             fs->phase = M_SORT;
+            fs->sort_gap = 0; /* a sort begins */
         }
         return 1;
     case M_SORT:
-        sort_blocks(fs, fs->list_count);
+        if (!sort_blocks(fs, fs->list_count)) {
+            return 1; /* more to sort: next step */
+        }
         fs->phase = M_SCAN;
         fs->at = 0;
         fs->page = SC_START;

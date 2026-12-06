@@ -7124,3 +7124,22 @@ reads, not 32 (measured: no change in time, the call count wasn't the cost, kept
 **Result (the unit, same steps):** `idle` 51 -> 15 ms a 64 KB piece, passes 72 -> 37 ms. Every file read gains: the
 library, sampler and drum sampler loads, the setup, sounds. Left: `draw` 19-22 ms a frame on the library's and the
 keyboard's screens (the waveform and playhead), and the mount's 48 ms step (phase 3).
+
+## E150: The unit with a sampler, a drum sampler and a take, measured after E146-E149 (2026-12-05, platform lane)
+
+RAM runs of main on the owner's unit, the long-pass log (E146). The owner's setup backed up (`jimos pull live/setup`)
+and put back after (`jimos push`, a restart, compared byte for byte).
+
+| | before | now |
+|---|---|---|
+| a restore with a sampler (530 KB): the longest pass | 152 ms (E144) | 61 ms: the restore 19, the sample's last piece and put 27, a frame's draw 20 |
+| a sample taken into the sampler: the longest pass | about 95 ms | 57 ms (the last piece and put 28, draw 22); no clear (swept ahead) |
+| a library piece (64 KB) | 51 ms (E149) | 15 ms |
+| the drum sampler, a 736 KB kit taken from the library | not checked on the unit | 12 pieces, moved to its fast share, the keys play slices (peak 0x702C, 0 late, 12 per mille); the put's pass 40 ms |
+| the setup saved | | one pass of 30-40 ms (`live`) |
+| the mount's block sort (1510 blocks) | one 22 ms step | resumed a step at a time (`yaffs_fs.c`); the mount reads the same (objects 320, chunks 88389), 409 steps |
+
+**Left, by size:** every frame of a screen that moves (the library's and the sampler's waveforms, the keyboard's
+screen with keys held) draws for 19-22 ms, against a 33 ms frame: the largest cost in the main loop now. A source's
+put after its sample is read (27-40 ms), the setup's save (30-40 ms) and one 48 ms mount step (the scan's first, at
+0.25 s, behind the boot screen). Boot clears the multitrack's 31 MB in 1.12 s (0.47 s in a RAM run: to understand).

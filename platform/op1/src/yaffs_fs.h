@@ -142,6 +142,7 @@ typedef struct {
     uint8_t *stream_page, *stream_first;
     /* mounting */
     uint32_t phase, at, page, budget, tag_count, list_dir, list_gen, list_count;
+    uint32_t sort_gap, sort_i; /* E150: the mount's sort of the blocks, resumed a step at a time */
     jim_fs_stats stats;
     uint32_t live_c; /* mounting's live count: the next chunk of the object at `at` (0: its header first) */
 } jim_fs;
