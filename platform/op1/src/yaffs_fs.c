@@ -51,11 +51,24 @@ static const char *const protected_names[2] = { "OP1_vdk.ldr", "samsung.dat" };
 
 /* ---- small helpers ---- */
 
+/* E149: by words whenever both sides share an alignment (the head by bytes first): in SDRAM with the data cache off
+ * every read stalls the core, so a byte at a time cost a 64 KB read 41 ms on the unit. */
 JIM_COLD static void copy(void *to, const void *from, uint32_t n)
 {
     uint8_t *t = to;
     const uint8_t *f = from;
-    if ((((uintptr_t)t | (uintptr_t)f) & 3u) == 0) {
+    if ((((uintptr_t)t ^ (uintptr_t)f) & 3u) == 0) {
+        for (; n && ((uintptr_t)t & 3u); n--) {
+            *t++ = *f++;
+        }
+        for (; n >= 16u; n -= 16u, t += 16, f += 16) {
+            const uint32_t a = ((const uint32_t *)(const void *)f)[0], b = ((const uint32_t *)(const void *)f)[1],
+                           c = ((const uint32_t *)(const void *)f)[2], d = ((const uint32_t *)(const void *)f)[3];
+            ((uint32_t *)(void *)t)[0] = a;
+            ((uint32_t *)(void *)t)[1] = b;
+            ((uint32_t *)(void *)t)[2] = c;
+            ((uint32_t *)(void *)t)[3] = d;
+        }
         for (; n >= 4u; n -= 4u, t += 4, f += 4) {
             *(uint32_t *)(void *)t = *(const uint32_t *)(const void *)f;
         }
@@ -2103,9 +2116,10 @@ JIM_COLD int32_t jim_fs_read(jim_fs *fs, const char *path, uint32_t offset, void
                 fs->cache_addr = 0;
                 return -1; /* unreadable, or not the chunk the index says: never the wrong data */
             }
-            for (uint32_t i = 0; i < take; i++) {
-                out[i] = within + i < fs->cache_tags.bytes ? fs->cache[within + i] : 0u;
-            }
+            const uint32_t bytes = fs->cache_tags.bytes, valid = within >= bytes ? 0u
+                                                          : bytes - within < take ? bytes - within : take;
+            copy(out, fs->cache + within, valid); /* E149: not a byte at a time */
+            fill(out + valid, 0, take - valid);
         }
         out += take;
         at += take;

@@ -7107,3 +7107,20 @@ the synth, drive and delay on the drum, EQ, drive and reverb on the master, two 
 spread over every module (the tape gained in B with its code unmoved: less contention). Only those three fit L1 with
 the core (72 KB of module code against 31 KB free). Decision: module code stays in SDRAM (ADR 0013, item 7); the worst
 case leaves 21 % free. Long passes there: `draw` 17-26 ms with eight keys held (the keyboard's screen), to look at.
+
+## E149: A file read cost 41 ms of copying for 9 ms of NAND (2026-12-05, platform lane)
+
+**Seen (E146's long-pass log, the unit, RAM run):** the library on a 530 KB factory sample: `idle 51 ms` a frame while
+it loads, passes of 72 ms (14 frames a second). A probe around `jim_hal_store_read` (not kept): each 64 KB read 50.6 ms,
+of which the NAND (its page mode, DMA) 9.1 ms, as E136 measured. The other 41.5 ms: `jim_fs_read` copying each byte from
+its page cache, the bound reread from SDRAM every byte (a byte pointer: the compiler can't hoist it). With the data
+cache off, every SDRAM read stalls the core.
+
+**Fixed:** the valid part copied by `copy()`, which now goes by words (16 bytes a turn) whenever both sides share an
+alignment, the head by bytes first; the rest zero-filled. Also `jim_samples_read` converts AIFF and stereo in place
+(the raw bytes read straight into the output, narrowed forward) instead of through a 2 KB buffer: a piece is one to six
+reads, not 32 (measured: no change in time, the call count wasn't the cost, kept for fewer page reloads).
+
+**Result (the unit, same steps):** `idle` 51 -> 15 ms a 64 KB piece, passes 72 -> 37 ms. Every file read gains: the
+library, sampler and drum sampler loads, the setup, sounds. Left: `draw` 19-22 ms a frame on the library's and the
+keyboard's screens (the waveform and playhead), and the mount's 48 ms step (phase 3).

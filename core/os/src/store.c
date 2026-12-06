@@ -125,7 +125,7 @@ _Static_assert(JIM_SAMPLES_FILES_MAX <= (1u << ID_FILE_BITS), "a file's place fi
 #define STEP_HEADERS 2u   /* WAV or AIFF headers read a step: a page each on the unit, about 0.3 ms */
 #define POLL_MS 500u      /* how often the storage is asked whether its files changed */
 #define MIN_BYTES 64u     /* smaller files are placeholders */
-#define PIECE 2048u       /* bytes converted a time (stereo, big-endian) */
+#define PIECE 8192u       /* a converted read's tail, through scratch (stereo or big-endian; E149) */
 
 enum { KIND_NONE, KIND_RAW, KIND_WAV, KIND_AIFF };
 
@@ -641,18 +641,28 @@ JIM_COLD int32_t jim_samples_read(const char *path, uint32_t frame, void *into, 
         const int32_t got = jim_hal_store_read(path, info->data_at + frame * 2u, into, n * 2u);
         return got < 0 ? got : got & ~1;
     }
+    /* E149: converted in place: the frames' raw bytes read straight into what is left of `into`, then narrowed
+     * forward (frame i's output, at byte 2i, never passes frame i's input, at byte width * i), so a piece is a few
+     * large reads (one for mono) instead of one per 2 KB (32 for a library piece, each crossing NAND pages: 51 ms on
+     * the unit for 64 KB). Only the last frames, whose raw bytes don't fit what is left, go through `scratch`. */
     int16_t *out = into;
     uint32_t done = 0;
     while (done < n) {
-        uint32_t k = PIECE / width;
+        const uint32_t room = (n - done) * 2u; /* output bytes left, where the raw bytes go */
+        uint32_t k = room / width;
+        uint8_t *raw = (uint8_t *)(out + done);
+        if (k * width < PIECE) { /* small: through scratch */
+            k = PIECE / width;
+            raw = scratch;
+        }
         k = k < n - done ? k : n - done;
-        const int32_t got = jim_hal_store_read(path, info->data_at + (frame + done) * width, scratch, k * width);
+        const int32_t got = jim_hal_store_read(path, info->data_at + (frame + done) * width, raw, k * width);
         if (got < 0) {
             return done ? (int32_t)(done * 2u) : got;
         }
         const uint32_t whole = (uint32_t)got / width;
         for (uint32_t i = 0; i < whole; i++) {
-            const uint8_t *b = scratch + i * width;
+            const uint8_t *b = raw + i * width;
             int32_t v = (int16_t)(info->swap ? be16(b) : le16(b));
             if (info->channels == 2u) {
                 v = (v + (int16_t)(info->swap ? be16(b + 2) : le16(b + 2))) >> 1;
