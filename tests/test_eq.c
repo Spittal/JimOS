@@ -168,6 +168,30 @@ static void test_flat_is_exact(void)
     }
 }
 
+/* E145: the core sends what the screen shows (0..100), so a flat band comes back a step off JIM_EQ_FLAT (16383); it
+ * must still be exactly flat, and cost nothing (every filter skipped). */
+static void test_flat_through_the_screen(void)
+{
+    sine(440, Q31_MAX);
+    for (uint32_t n = 0; n < LONG; n++) {
+        in_r[n] = (q31)(n * 2654435761u);
+    }
+    eq_init();
+    const uint8_t bands[] = { JIM_EQ_PARAM_LOW, JIM_EQ_PARAM_250, JIM_EQ_PARAM_700,
+                              JIM_EQ_PARAM_2K,  JIM_EQ_PARAM_5K,  JIM_EQ_PARAM_HIGH };
+    for (unsigned b = 0; b < sizeof bands; b++) {
+        eq_param(bands[b], (q15)(50 * Q15_MAX / 100)); /* 50 of 100, as the core sends it (audio.c) */
+    }
+    run();
+    for (uint32_t n = 0; n < LONG; n++) {
+        if (out_l[n] != in_l[n] || out_r[n] != in_r[n]) {
+            CHECK_EQ_I(out_l[n], in_l[n]);
+            CHECK_EQ_I(out_r[n], in_r[n]);
+            return;
+        }
+    }
+}
+
 /* Within 0.3 dB of the analog value (thousandths): x0.966..1.035. */
 static int near_analog(uint32_t got, uint32_t want)
 {
@@ -422,6 +446,7 @@ int main(void)
     test_print("test_eq\n");
     RUN(test_descriptor);
     RUN(test_flat_is_exact);
+    RUN(test_flat_through_the_screen);
     RUN(test_no_input_is_silence);
     RUN(test_band_gains);
     RUN(test_band_is_local);

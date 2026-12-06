@@ -50,6 +50,7 @@ _Static_assert(EQ_BANDS == JIM_EQ_BANDS && EQ_COLUMNS == JIM_EQ_COLUMNS, "coefs.
 
 /* A band's position: dB above -12, in 1/32768 dB (0..24 << 15); flat is 12 << 15. */
 #define POSITION_FLAT (12 << 15)
+#define FLAT_SNAP 164 /* half a screen step (Q15_MAX / 200) */
 
 /* The analyser. */
 #define RING (1u << EQ_SPECTRUM_BITS)
@@ -119,7 +120,10 @@ static void set_param(eq_state *s, uint8_t param, q15 value)
     }
     for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
         if (band_param[b] == param) {
-            s->bands[b].target = (int32_t)value * 24; /* POSITION_FLAT at JIM_EQ_FLAT */
+            /* POSITION_FLAT at JIM_EQ_FLAT, and within half a screen step of it (0.12 dB): the core's values go
+             * through the screen's 0..100, so a flat band comes back as 16383; it must still cost nothing (E145) */
+            const int32_t off = (int32_t)value - JIM_EQ_FLAT;
+            s->bands[b].target = off > -FLAT_SNAP && off < FLAT_SNAP ? POSITION_FLAT : (int32_t)value * 24;
         }
     }
 }

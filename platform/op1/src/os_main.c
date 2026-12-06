@@ -591,6 +591,48 @@ static void nand_dma_test_step(void)
 }
 #endif
 
+#if defined(JIM_DIAG_LOAD)
+/* jimos-os-load: the heaviest setup there is, the audio's worst case (docs/memory.md), put a module a main-loop pass
+ * once the graph has taken the one before (a put waits for the audio path). */
+static void diag_load_step(void)
+{
+    static unsigned step;
+    static const struct {
+        jim_unit unit;
+        unsigned place;
+        const jim_module *m;
+        int insert;
+    } setup[] = {
+        { JIM_UNIT_SYNTH, 1u, &jim_engine_drive, 1 },  { JIM_UNIT_SYNTH, 2u, &jim_engine_eq, 1 },
+        { JIM_UNIT_SYNTH, 3u, &jim_engine_delay, 1 },  { JIM_UNIT_SYNTH, 4u, &jim_engine_reverb, 1 },
+        { JIM_UNIT_DRUM, 1u, &jim_engine_drive, 1 },   { JIM_UNIT_DRUM, 2u, &jim_engine_delay, 1 },
+        { JIM_UNIT_MASTER, 1u, &jim_engine_eq, 1 },    { JIM_UNIT_MASTER, 2u, &jim_engine_drive, 1 },
+        { JIM_UNIT_MASTER, 3u, &jim_engine_reverb, 1 }, { JIM_UNIT_SYNTH, JIM_MOD_PLACE, &jim_engine_lfo, 0 },
+        { JIM_UNIT_SYNTH, JIM_MOD_PLACE + 1u, &jim_engine_lfo, 0 }, { JIM_UNIT_DRUM, JIM_NOTE_PLACE, &jim_engine_arp, 0 },
+    };
+    const unsigned n = sizeof setup / sizeof setup[0];
+    if (step > n || jim_os_pending()) {
+        return;
+    }
+    if (step == n) {
+        int16_t arp[JIM_PARAM_COUNT];
+        for (unsigned i = 0; i < JIM_PARAM_COUNT; i++) {
+            arp[i] = JIM_OS_NO_VALUE;
+        }
+        arp[JIM_ARP_PARAM_STEP] = 32767;   /* the shortest step */
+        arp[JIM_ARP_PARAM_HOLD] = 32767;   /* on: the notes stay */
+        arp[JIM_ARP_PARAM_LENGTH] = 32767; /* the longest notes: voices overlap */
+        jim_os_set_values(JIM_UNIT_DRUM, JIM_NOTE_PLACE, arp);
+        jim_hal_log(JIM_LOG_WARN, "load", "the heaviest setup put: jimos-os-load");
+    } else if (setup[step].insert) {
+        jim_os_insert(setup[step].unit, setup[step].place, setup[step].m);
+    } else {
+        jim_os_put(setup[step].unit, setup[step].place, setup[step].m);
+    }
+    step++;
+}
+#endif
+
 int main(void)
 {
     /* E95: the instruction cache first, for the code in SDRAM (op1.ld's .text_sdram, main among it). It is off at
@@ -962,6 +1004,9 @@ int main(void)
         }
         c0 = jim_op1_cycles();
         jim_os_tick(now_ms);
+#if defined(JIM_DIAG_LOAD)
+        diag_load_step();
+#endif
 #if defined(JIM_DIAG_NO_STORE)
         (void)store_service; /* jimos-os-nostore: never started, never stepped */
 #else
@@ -974,7 +1019,7 @@ int main(void)
             { /* E99: each module's share of the audio time over the last second (ADR 0008), the busy ones */
                 static const char *const units[JIM_UNITS] = { "synth", "drum",  "input",    "tape",
                                                               "master", "mixer", "recorder", "clock" };
-                char line[160], n[12];
+                char line[320], n[12];
                 jim_str_copy(line, sizeof line, "per mille:");
                 for (unsigned u = 0; u < JIM_UNITS; u++) {
                     for (unsigned p = 0; p < JIM_PLACES; p++) { /* the note effect and modulators too */

@@ -62,6 +62,11 @@ target_compile_definitions(jimos-os-crashtest PRIVATE JIM_TEST_CRASH=1)
 jim_op1_image(jimos-os-nostore SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nostore PRIVATE JIM_DIAG_NO_STORE=1)
+# jimos-os-load: jimos-os-nostore with the heaviest setup put at start (effects on every channel and the master, LFOs,
+# the drum's arpeggiator holding): the audio's worst case, measured from RAM with notes from `jimos do` (docs/memory.md).
+jim_op1_image(jimos-os-load SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-load PRIVATE JIM_DIAG_NO_STORE=1 JIM_DIAG_LOAD=1)
 # jimos-os-stalltest (E69): masks the audio interrupt 5 s after start, to test the "audio stopped" report.
 jim_op1_image(jimos-os-stalltest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})

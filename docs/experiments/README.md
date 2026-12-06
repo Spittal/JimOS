@@ -7031,3 +7031,23 @@ change (to look at).
 1.12 s and the album's 6 MB 0.34 s (memory DMA in 8 KB pieces, behind the video: about 28 MB/s); a sampler's 1 MB at
 the restore 42 ms, part of the restore's 152 ms pass (the rest is elsewhere in the restore, to find). Next: clear freed
 big memory a slice a pass in the background, so a new module's comes clean.
+
+## E145: The worst case on the unit; a flat EQ cost 15 % (2026-12-05, platform lane)
+
+**Why:** every module's code runs from SDRAM through the 16 KB instruction cache (E144). Measured with one module
+busy; the worst case (everything at once) not. `jimos-os-load` (`platform/op1/CMakeLists.txt`): jimos-os-nostore with
+the heaviest setup put at start, a module a pass (drive, EQ, delay and reverb on the synth; drive and delay on the drum;
+EQ, drive and reverb on the master; two LFOs on the synth; the drum's arpeggiator holding at its shortest step and
+longest notes), notes from `jimos do`. Never installed; the setup is never saved (no storage).
+
+**First run, at rest (no notes; part of the setup refused, put in one pass):** all 481 per mille mean, 681 worst, 0
+late. Per module: synth/eq 152, synth/reverb 103, the tape 109, drive 26, delay 25. Against the simulator's benchmark
+(`bench_effect`, one 32-frame block): drive 25 (the same), reverb 48 (its delay lines in SDRAM on the unit: twice),
+**the EQ flat 4, all six bands moved 130**.
+
+**Found:** the core keeps values as the screen shows them (0..100) and sends `value * Q15_MAX / 100`: the EQ's flat
+16384 comes back as 16383, 0.003 dB off, so every band counted as moved and ran its filter. Every EQ put from the menu
+cost about 15 % doing nothing audible. Fixed in the EQ: a band within half a screen step (164, 0.12 dB) of flat is flat
+(`test_eq`'s `test_flat_through_the_screen`, failing before).
+
+**Open:** the run with notes and the A/B against module code in L1 (the unit went off USB mid-session).
