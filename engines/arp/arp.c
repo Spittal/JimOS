@@ -23,6 +23,7 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/groove.h"
 #include "jim/dsp/tick.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
@@ -73,6 +74,9 @@ typedef struct arp_state {
     uint8_t pending_count;
     jim_tick_reader reader;
     const jim_clock *clock;
+    const jim_groove *groove; /* the song's (jim_state.groove, ADR 0014); null without a host */
+    jim_groove_queue queued;  /* steps the groove holds back */
+    jim_groove_hit hit;       /* the groove of the step playing: its velocity */
 } arp_state;
 
 static uint32_t choice(q15 value, uint32_t n)
@@ -172,6 +176,7 @@ static void pend_off(arp_state *s)
 
 static void stop(arp_state *s)
 {
+    jim_groove_clear(&s->queued);
     s->playing = 0;
     s->starting = 0;
     pend_off(s);
@@ -186,6 +191,8 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->velocity = VELOCITY;
     s->sounding = NO_NOTE;
     s->clock = config && config->state ? &config->state->transport.clock : NULL;
+    s->groove = config && config->state ? &config->state->groove : NULL;
+    s->hit.scale = JIM_GROOVE_UNITY;
     timing(s);
 }
 
@@ -226,6 +233,7 @@ static void note_on(arp_state *s, const jim_event *e)
     s->velocity = e->velocity ? e->velocity : VELOCITY;
     rebuild(s);
     if (!s->playing) {
+        jim_groove_clear(&s->queued);
         s->playing = 1;
         s->starting = 1;
         s->pos = 0;
@@ -335,7 +343,7 @@ static uint32_t step_now(arp_state *s, jim_event *out, uint32_t n, uint32_t max,
     }
     s->sounding = s->seq[s->pos < s->seq_len ? s->pos : 0u];
     s->ticks_on = 0;
-    n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, s->sounding, s->velocity);
+    n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, s->sounding, jim_groove_velocity(s->velocity, s->hit));
     s->pos = s->pos + 1u < s->seq_len ? (uint8_t)(s->pos + 1u) : 0u;
     return n;
 }
@@ -374,7 +382,11 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
             }
             step = s->pair_tick == 0 || s->pair_tick == s->swung;
         }
-        if (step) {
+        /* a step due now plays when the song's groove says (ADR 0014): at once with none */
+        if (step && !jim_groove_push(&s->queued, s->groove, ticks[t], c ? c->beats_per_bar : 4u, &s->hit)) {
+            n = step_now(s, out, n, max, at[t]);
+        }
+        while (jim_groove_take(&s->queued, ticks[t], &s->hit)) {
             n = step_now(s, out, n, max, at[t]);
         }
     }

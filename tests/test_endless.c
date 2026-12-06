@@ -289,6 +289,31 @@ static void test_chord_tie(void)
     CHECK(d - on > 2 * 24 * 229 && d - on < 2 * 24 * 230); /* two 16ths: 48 ticks of 229.6875 frames */
 }
 
+/* The song's groove (ADR 0014): it changes what endless plays, the same at any chunk size; at amount 0, nothing. */
+static void test_groove(void)
+{
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), 64, 12000);
+    const uint32_t straight = run.hash;
+    static jim_groove g;
+    for (uint8_t type = 0; type < JIM_GROOVE_TYPES; type++) {
+        jim_groove_resolve(&g, type, type & 1u ? -70 : 100);
+        note_run_groove = &g;
+        note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), 64, 12000);
+        CHECK_EQ_I(run.errors, 0);
+        CHECK_EQ_I(note_run_hanging(&run), 0);
+        const uint32_t h = run.hash;
+        CHECK(h != straight);
+        note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), 7, 12000);
+        CHECK_EQ_I(run.hash, h);
+        note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), 1, 12000);
+        CHECK_EQ_I(run.hash, h);
+    }
+    jim_groove_resolve(&g, JIM_GROOVE_HUMAN, 0);
+    note_run_go(&run, &jim_engine_endless, state, sizeof state, &script, F(800), 64, 12000);
+    CHECK_EQ_I(run.hash, straight);
+    note_run_groove = 0;
+}
+
 int main(void)
 {
     RUN(test_record_and_play);
@@ -299,5 +324,6 @@ int main(void)
     RUN(test_crank);
     RUN(test_chords);
     RUN(test_chord_tie);
+    RUN(test_groove);
     return test_summary();
 }

@@ -33,6 +33,9 @@ typedef struct note_script {
     uint16_t tempo;
 } note_script;
 
+/* The song's groove in the shared state for the runs that follow (ADR 0014); null: none. */
+static const jim_groove *note_run_groove;
+
 static inline void note_run_go(note_run *r, const jim_module *m, void *state, uint32_t state_bytes,
                                const note_script *script, uint32_t frames, uint32_t chunk, uint16_t bpm_x100)
 {
@@ -45,6 +48,9 @@ static inline void note_run_go(note_run *r, const jim_module *m, void *state, ui
     jim_clock_init(&clock, bpm_x100 ? bpm_x100 : 12000u, 4);
     shared = (jim_state){ 0 };
     shared.transport.clock = *jim_clock_public(&clock);
+    if (note_run_groove) {
+        shared.groove = *note_run_groove;
+    }
     jim_module_config config = { .max_frames = 64, .state = bpm_x100 ? &shared : 0 };
     m->init(state, &config);
     r->count = 0;

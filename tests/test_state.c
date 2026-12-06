@@ -193,9 +193,36 @@ static void test_read(void)
     CHECK_EQ_I(copy.serial, 6);
 }
 
+/* SET_GROOVE (ADR 0014): resolved into the state; an unknown type or stray bits change nothing. */
+static void test_groove(void)
+{
+    jim_state_work w;
+    jim_state_init(&w);
+    CHECK_EQ_I(w.state.groove.amount, 0);
+    CHECK_EQ_I(w.state.groove.scale[1], JIM_GROOVE_UNITY);
+    jim_action a = act(JIM_ACTION_SET_GROOVE, JIM_GROOVE_ACTION(JIM_GROOVE_SWING16, 100), 3);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.groove.type, JIM_GROOVE_SWING16);
+    CHECK_EQ_I(w.state.groove.amount, 100);
+    CHECK_EQ_I(w.state.groove.delay[1], 8);
+    CHECK_EQ_I(w.state.changed_by, 3);
+    a = act(JIM_ACTION_SET_GROOVE, JIM_GROOVE_ACTION(JIM_GROOVE_ACCENT, -40), 0);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.groove.type, JIM_GROOVE_ACCENT);
+    CHECK_EQ_I(w.state.groove.amount, -40);
+    a = act(JIM_ACTION_SET_GROOVE, JIM_GROOVE_ACTION(JIM_GROOVE_TYPES, 50), 5); /* unknown: nothing */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.groove.type, JIM_GROOVE_ACCENT);
+    CHECK_EQ_I(w.state.changed_by, 0);
+    a = act(JIM_ACTION_SET_GROOVE, 0x10000 | JIM_GROOVE_ACTION(0, 50), 5);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.groove.amount, -40);
+}
+
 int main(void)
 {
     RUN(test_start);
+    RUN(test_groove);
     RUN(test_tempo_and_rate);
     RUN(test_transport);
     RUN(test_meter_and_locate);

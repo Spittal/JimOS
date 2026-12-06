@@ -326,6 +326,7 @@ static void reduce_and_publish(void)
     shared.transport.grid_q16 = clock_counter.rate.grid_q16;
     shared.input = work.state.input;
     shared.changed_by = work.state.changed_by;
+    shared.groove = work.state.groove; /* 20 bytes, once a chunk (ADR 0014) */
     __asm__ volatile("" ::: "memory");
     shared.serial = serial + 2u;
 }

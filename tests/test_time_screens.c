@@ -108,7 +108,7 @@ static void test_metronome(void)
     CHECK(shows("metronome.click", "click on"));
     CHECK_EQ_I(host_state.transport.tempo_x100, 11850);
     CHECK_EQ_I(host_state.transport.clock.beats_per_bar, 3);
-    send(m, JIM_EVENT_PARAM, 0, JIM_METRONOME_PARAM_CLICK, 0);
+    send(m, JIM_EVENT_PARAM, 0, JIM_METRONOME_PARAM_LEVEL, 0);
     draw(m, "metronome_off");
     CHECK(shows("metronome.click", "click off"));
 }

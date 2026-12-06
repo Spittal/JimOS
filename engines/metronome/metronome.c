@@ -7,18 +7,23 @@
  * counter (core/os/src/clock.c) does the arithmetic and every module reads the result in the shared state.
  *
  * The click (10.3): it sounds while the transport runs (the state's `running`: play and stop are the host's, on every
- * page); orange is its pitch, all the way down off;
- * white its level. A short sine with a fast decay (7.5 ms) on every beat, starting on the beat's exact frame, the bar's first
+ * page); white is its level, all the way down off (the owner, 2026-12-05: orange went to groove, the pitch stays C6).
+ * A short sine with a fast decay (7.5 ms) on every beat, starting on the beat's exact frame, the bar's first
  * beat an octave up and louder. It goes to every output (the owner, ADR 0009): the host adds it after the master.
  *
  * Tap timing: the module counts the frames it has been asked for, and a tap arrives between blocks, so a tap is timed
  * to the block (2.9 ms on the unit); four averaged. The tempo's division is idle()'s, in the main loop, before the
  * page's next frame (taps come from its page): nothing on the audio path divides.
+ *
+ * Groove (the owner, 2026-12-05; ADR 0014): orange turns the song's groove amount (the middle none), shift + orange
+ * picks the groove. The page asks the core (SET_GROOVE); the core keeps the groove in its state and every sequencer
+ * reads it there (jim/dsp/groove.h). The page draws the core's table, so it shows what the sequencers will play.
  */
 #include "jim/engines/metronome.h"
 
 #include <stddef.h>
 
+#include "jim/dsp/groove.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/tick.h"
 #include "jim/gfx.h"
@@ -30,6 +35,7 @@
 #define CLICK_FRAMES 1764u              /* 40 ms */
 #define DECAY 2141041050                /* 0.997 a frame, Q31: 7.5 ms; 40 ms on it is down 46 dB */
 #define METERS 6u
+#define CLICK_NOTE 84u                  /* C6; the bar's first an octave up */
 
 static const char *const meter_names[METERS + 1] = { "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", 0 };
 
@@ -39,8 +45,9 @@ typedef struct metronome_state {
     const jim_clock *clock;  /* the core's: the ticks (in the state's transport) */
     uint16_t bpm_x100;       /* the tempo asked for, as the state had it at the last block (or as just asked) */
     uint8_t beats_per_bar;
+    uint8_t groove_type;     /* the groove asked for, as the state had it at the last block (or as just asked) */
+    int8_t groove_amount;
     q15 level;
-    uint8_t pitch;           /* 0: off; else a MIDI note */
     uint32_t increment;      /* the click's phase step, and the accent's */
     uint32_t accent_increment;
     /* the click sounding */
@@ -68,6 +75,15 @@ static void ask(metronome_state *s, uint8_t type, int32_t value)
         const jim_action a = { type, 0, 0, value };
         s->post(s, &a);
     }
+}
+
+/* The song's groove (the core's, ADR 0014): this page asks for it, the sequencers play it. What was asked is kept, as
+ * the tempo is, so a type and an amount asked in one block both land. */
+static void set_groove(metronome_state *s, uint32_t type, int32_t amount)
+{
+    s->groove_type = (uint8_t)type;
+    s->groove_amount = (int8_t)amount;
+    ask(s, JIM_ACTION_SET_GROOVE, JIM_GROOVE_ACTION(type, amount));
 }
 
 static int running(const metronome_state *s)
@@ -99,9 +115,8 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->bpm_x100 = s->shared ? s->shared->transport.tempo_x100 : 12000;
     s->beats_per_bar = s->shared ? s->shared->transport.clock.beats_per_bar : 4;
     s->level = 16384;
-    s->pitch = 84; /* C6 */
-    s->increment = jim_note_to_increment(84);
-    s->accent_increment = jim_note_to_increment(96);
+    s->increment = jim_note_to_increment(CLICK_NOTE);
+    s->accent_increment = jim_note_to_increment(CLICK_NOTE + 12u);
 }
 
 /* A tap (the tempo key on its page): the interval since the last goes in; idle() works out the tempo (a division:
@@ -165,13 +180,11 @@ static void handle_event(void *state, const jim_event *e)
             ask(s, JIM_ACTION_SET_METER, s->beats_per_bar);
         } else if (e->param == JIM_METRONOME_PARAM_LEVEL) {
             s->level = e->value;
-        } else if (e->param == JIM_METRONOME_PARAM_CLICK) {
-            const uint32_t i = choice(e->value, 37u); /* off, then C4 to C7 by semitones */
-            s->pitch = i ? (uint8_t)(59u + i) : 0u;
-            if (s->pitch) {
-                s->increment = jim_note_to_increment(s->pitch);
-                s->accent_increment = jim_note_to_increment((uint8_t)(s->pitch + 12u));
-            }
+        } else if (e->param == JIM_METRONOME_PARAM_GROOVE) { /* the middle none, -100 to 100: a shift, no division */
+            const int32_t amount = ((int32_t)e->value - 16384) * 100 + 8192;
+            set_groove(s, s->groove_type, amount >> 14);
+        } else if (e->param == JIM_METRONOME_PARAM_GROOVE_TYPE) {
+            set_groove(s, choice(e->value, JIM_GROOVE_TYPES), s->groove_amount);
         }
         break;
     case JIM_EVENT_KEY:
@@ -214,6 +227,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     const jim_clock *c = s->clock;
     if (s->shared) { /* what the state says now: the tempo asked for (by anyone) and the meter */
         s->bpm_x100 = s->shared->transport.tempo_x100;
+        s->groove_type = s->shared->groove.type;
+        s->groove_amount = s->shared->groove.amount;
         if (s->shared->transport.clock.beats_per_bar != s->beats_per_bar) {
             s->beats_per_bar = s->shared->transport.clock.beats_per_bar;
             s->counted = 0;
@@ -230,7 +245,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     for (uint32_t t = 0; t < k; t++) {
         if (ticks[t] == (jim_tick_mul_hi(ticks[t], 0xAAAAAAABu) >> 6) * JIM_PPQN) { /* a beat: tick % 96 == 0 */
             const uint8_t place = bar_place(s, ticks[t]);
-            if (running(s) && s->pitch && s->level > 0) {
+            if (running(s) && s->level > 0) {
                 start[n] = at[t];
                 accent[n++] = place == 0u;
             }
@@ -264,67 +279,167 @@ static JIM_COLD int animating(const void *state)
     return running(s);
 }
 
-/* The BPM big (to a tenth), beats a second under it, the bar's beats as dots (the one now lit while it runs), the
- * click's state. */
+/* The page (the owner, 2026-12-05, after the OP-XY's tempo page): the BPM huge, flashing on the bar's first beat; the
+ * bar as a tile a beat, the beat playing lit and fading over its length; under it the song's groove, a mark a
+ * sixteenth moved by its timing and as tall as its velocity, the playhead sweeping over it; four cards along the
+ * bottom, one an encoder, in its colour and order. */
+static jim_rgb565 blend(jim_rgb565 a, jim_rgb565 b, int t) /* t 0..256: a to b */
+{
+    const int r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8;
+    const int g = (((a >> 5) & 63) * (256 - t) + ((b >> 5) & 63) * t) >> 8;
+    const int bl = ((a & 31) * (256 - t) + (b & 31) * t) >> 8;
+    return (jim_rgb565)((r << 11) | (g << 5) | bl);
+}
+
+static void tenth(char *text, int max, uint32_t x100)
+{
+    char part[12];
+    jim_decimal(text, (int32_t)(x100 / 100u));
+    jim_str_append(text, max, ".");
+    jim_decimal(part, (int32_t)((x100 / 10u) % 10u));
+    jim_str_append(text, max, part);
+}
+
+static void card(const jim_canvas *c, int x, int y, int w, int h, jim_encoder e, const char *label, const char *value,
+                 const char *name)
+{
+    const jim_rgb565 col = jim_ui_encoder_colour(e);
+    jim_fill(c, x, y, x + w, y + h, blend(JIM_BLACK, col, 22));
+    jim_fill(c, x, y, x + w, y + 2, col);
+    jim_text(c, x + 5, y + 7, 1, label, JIM_UI_DIM);
+    jim_text(c, x + 5, y + 18, 2, value, col);
+    jim_ui_note(name, value, x, y, w, h);
+}
+
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
     const metronome_state *s = state;
     const jim_canvas *c = canvas;
     const jim_rect a = jim_ui_safe();
-    const int x0 = a.x0 + JIM_UI_MARGIN, w = a.x1 - JIM_UI_MARGIN - x0;
+    const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN;
     const int top = a.y0 + JIM_UI_MARGIN;
-    char text[24], part[12];
+    char text[24];
+    const jim_rgb565 blue = jim_ui_encoder_colour(JIM_ENCODER_1), green = jim_ui_encoder_colour(JIM_ENCODER_2);
+    const jim_rgb565 white = jim_ui_encoder_colour(JIM_ENCODER_3), orange = jim_ui_encoder_colour(JIM_ENCODER_4);
+    const int run = running(s);
+    const uint32_t tick = s->clock ? s->clock->tick : 0u;
+    const uint32_t beats = s->beats_per_bar;
+    const uint32_t bar_ticks = beats * JIM_PPQN;
+    const uint32_t beat_now = run ? (tick / JIM_PPQN) % beats : 0u;
+    const int fade = run ? (int)((tick % JIM_PPQN) * 256u / JIM_PPQN) : 256; /* 0 on the beat, 256 at its end */
 
-    /* the tempo heard: the clock's, which is this one times the tape's speed (the owner, 2026-12-04); when the tape
-     * moves it, the tempo set small beside it */
+    /* the tempo heard (the tempo times the tape's speed, the owner, 2026-12-04), huge, its tenth smaller */
     const uint32_t heard = s->clock && s->clock->bpm_x100 ? s->clock->bpm_x100 : s->bpm_x100;
-    jim_decimal(text, heard / 100u);
-    jim_str_append(text, sizeof text, ".");
-    jim_decimal(part, (heard / 10u) % 10u);
-    jim_str_append(text, sizeof text, part);
-    jim_text(c, x0, top, 4, text, jim_ui_encoder_colour(JIM_ENCODER_1));
-    jim_ui_note("metronome.bpm", text, x0, top, jim_text_width(4, text), 4 * JIM_GLYPH_H);
-    const int lx = x0 + jim_text_width(4, text) + 6;
-    jim_text(c, lx, top + 3 * JIM_GLYPH_H, 1, "bpm", JIM_UI_DIM);
-    if (heard != s->bpm_x100) {
+    jim_decimal(text, (int32_t)(heard / 100u));
+    jim_text(c, x0, top + 2, 6, text, run && beat_now == 0u ? blend(JIM_WHITE, blue, fade < 128 ? fade * 2 : 256) : blue);
+    const int bw = jim_text_width(6, text);
+    const char dec[3] = { '.', (char)('0' + (heard / 10u) % 10u), 0 };
+    jim_text(c, x0 + bw + 8, top + 23, 3, dec, blend(JIM_BLACK, blue, 170));
+    jim_text(c, x0 + bw + 10, top + 4, 1, "bpm", JIM_UI_DIM);
+    tenth(text, sizeof text, heard);
+    jim_ui_note("metronome.bpm", text, x0, top, bw, 6 * JIM_GLYPH_H);
+    if (heard != s->bpm_x100) { /* the tape's speed moves it: the tempo set, small */
+        char set[16];
         jim_str_copy(text, sizeof text, "set ");
-        jim_decimal(part, s->bpm_x100 / 100u);
-        jim_str_append(text, sizeof text, part);
-        jim_str_append(text, sizeof text, ".");
-        jim_decimal(part, (s->bpm_x100 / 10u) % 10u);
-        jim_str_append(text, sizeof text, part);
-        jim_text(c, lx, top + JIM_GLYPH_H - 2, 1, text, JIM_UI_DIM);
-        jim_text(c, lx, top + 2 * JIM_GLYPH_H - 1, 1, "tape speed", JIM_UI_DIM);
-        jim_ui_note("metronome.set", text, lx, top, jim_text_width(1, text), JIM_GLYPH_H);
+        tenth(set, sizeof set, s->bpm_x100);
+        jim_str_append(text, sizeof text, set);
+        jim_ui_note("metronome.set", text, x0, top + 50, jim_text_width(1, text), JIM_GLYPH_H);
+        jim_str_append(text, sizeof text, " / tape speed");
+        jim_text(c, x0, top + 50, 1, text, JIM_UI_DIM);
+    } else if (s->tapped && s->now - s->last_tap <= JIM_METRONOME_TAP_GAP) { /* tapping: a dot a tap counted */
+        for (uint32_t i = 0; i < JIM_METRONOME_TAPS; i++) {
+            const int dx = x0 + (int)i * 8;
+            jim_fill(c, dx, top + 52, dx + 4, top + 56, i <= s->interval_count ? JIM_UI_ACCENT : JIM_UI_LINE);
+        }
+        jim_text(c, x0 + 36, top + 51, 1, "tap", JIM_UI_DIM);
     }
 
-    const int y = top + 4 * JIM_GLYPH_H + 10;
-    jim_text(c, x0, y, 2, meter_names[s->beats_per_bar - 2u], jim_ui_encoder_colour(JIM_ENCODER_2));
-    jim_ui_note("metronome.meter", meter_names[s->beats_per_bar - 2u], x0, y, 40, 2 * JIM_GLYPH_H);
-    for (uint8_t b = 0; b < s->beats_per_bar; b++) {
-        const int dx = x0 + 50 + b * 12;
-        const int lit = running(s) && s->counted && b == s->bar_beat;
-        jim_fill(c, dx, y + 2, dx + 7, y + 9, lit ? JIM_UI_ACCENT : b == 0 ? JIM_UI_TEXT : JIM_UI_LINE);
+    /* the bar: a tile a beat, the first marked */
+    const int px = 182, pw = x1 - px, gap = 4, ty = top + 2, th = 20;
+    const int tw = (pw - gap * (int)(beats - 1u)) / (int)beats;
+    for (uint32_t b = 0; b < beats; b++) {
+        const int tx = px + (int)b * (tw + gap);
+        const int lit = run && b == beat_now;
+        jim_fill(c, tx, ty, tx + tw, ty + th,
+                 lit ? blend(b == 0u ? JIM_UI_ACCENT : white, JIM_UI_LINE, fade) : JIM_UI_LINE);
+        if (b == 0u) {
+            jim_fill(c, tx, ty - 4, tx + tw, ty - 2, JIM_UI_ACCENT);
+        }
+        const char n[2] = { (char)('1' + b), 0 };
+        jim_text(c, tx + (tw - JIM_GLYPH_W) / 2, ty + th / 2 - 3, 1, n, lit && fade < 160 ? JIM_BLACK : JIM_UI_DIM);
     }
-    if (!s->pitch) {
-        jim_str_copy(text, sizeof text, "click off");
+    const char playing[2] = { run ? (char)('1' + beat_now) : 0, 0 };
+    jim_ui_note("metronome.beat", playing, px, ty, pw, th); /* the beat lit, "" stopped */
+
+    /* the groove over this bar, as the sequencers will play it (the core's table, jim_groove_at) */
+    const jim_groove *g = s->shared ? &s->shared->groove : NULL;
+    const int ly = ty + th + 6, lh = 16, sy = ly + lh + 2;
+    const uint32_t steps = beats * 4u, bar_start = tick - tick % bar_ticks;
+    const int span = pw - 3;
+    jim_fill(c, px, sy, x1, sy + 1, JIM_UI_LINE);
+    for (uint32_t q = 0; q < steps; q++) {
+        const jim_groove_hit h = jim_groove_at(g, bar_start + q * 24u, beats);
+        const int qx = px + (int)(q * (uint32_t)span / steps) + (int)h.delay * span / (int)(steps * 24u);
+        const int v = jim_groove_velocity(127, h);
+        const int hgt = 2 + v * (lh - 2) / 127;
+        jim_fill(c, qx, ly + lh - hgt, qx + 3, ly + lh, q % 4u ? blend(JIM_BLACK, orange, 150) : orange);
+    }
+    if (run) {
+        const int hx = px + (int)((tick % bar_ticks) * (uint32_t)(pw - 1) / bar_ticks);
+        jim_fill(c, px, sy, hx, sy + 1, green);
+        jim_fill(c, hx, ly - 2, hx + 1, sy + 2, JIM_UI_TEXT);
+    }
+
+    /* the click: on while the transport runs (10.3), off with white all the way down */
+    const int st = sy + 6;
+    jim_str_copy(text, sizeof text, s->level <= 0 ? "click off" : run ? "click on" : "click: play");
+    jim_fill(c, px, st + 1, px + 4, st + 5, run && s->level > 0 ? JIM_GREEN : JIM_UI_LINE);
+    jim_text(c, px + 9, st, 1, text, run ? JIM_UI_TEXT : JIM_UI_DIM);
+    jim_ui_note("metronome.click", text, px, st, pw, JIM_GLYPH_H);
+
+    /* four cards, an encoder each */
+    const int cy = top + 66, ch = 50, cw = (x1 - x0 - 3 * 4) / 4;
+    tenth(text, sizeof text, s->bpm_x100);
+    card(c, x0, cy, cw, ch, JIM_ENCODER_1, "tempo", text, "metronome.tempo");
+    {
+        const int gx = x0 + 5, gy = cy + ch - 8, gw = cw - 10;
+        jim_fill(c, gx, gy, gx + gw, gy + 1, JIM_UI_LINE);
+        const int at = gx + (int)((s->bpm_x100 - BPM_MIN) * (uint32_t)gw / (BPM_MAX - BPM_MIN));
+        jim_fill(c, at - 1, gy - 2, at + 1, gy + 3, blue);
+    }
+    const int c2 = x0 + cw + 4;
+    card(c, c2, cy, cw, ch, JIM_ENCODER_2, "meter", meter_names[beats - 2u], "metronome.meter");
+    for (uint32_t b = 0; b < METERS + 1u; b++) {
+        const int dx = c2 + 5 + (int)b * 9;
+        jim_fill(c, dx, cy + ch - 9, dx + 5, cy + ch - 5, b < beats ? green : JIM_UI_LINE);
+    }
+    const int c3 = c2 + cw + 4;
+    if (s->level > 0) {
+        jim_decimal(text, s->level * 100 / Q15_MAX);
+        jim_str_append(text, sizeof text, "%");
     } else {
-        jim_str_copy(text, sizeof text, running(s) ? "click on" : "click: play");
+        jim_str_copy(text, sizeof text, "off");
     }
-    jim_text(c, x0 + w / 2 + 10, y, 1, text, jim_ui_encoder_colour(JIM_ENCODER_4));
-    jim_ui_note("metronome.click", text, x0 + w / 2 + 10, y, w / 2 - 10, JIM_GLYPH_H);
-    /* the click's volume (white): a bar, labelled, its percent at its end (the owner, 2026-12-04: "a little volume bar
-     * for its strength of clicking"; a bare "49%" read as swing) */
-    const int vx = x0 + w / 2 + 10, vy = y + JIM_GLYPH_H + 6, vw = w / 2 - 10;
-    const jim_rgb565 white = jim_ui_encoder_colour(JIM_ENCODER_3);
-    jim_text(c, vx, vy, 1, "volume", JIM_UI_DIM);
-    jim_decimal(text, s->level * 100 / Q15_MAX);
-    jim_str_append(text, sizeof text, "%");
-    const int pw = jim_text_width(1, text), bx = vx, by = vy + JIM_GLYPH_H + 3, bw = vw - pw - 6;
-    jim_frame(c, bx, by, bx + bw, by + 6, JIM_UI_LINE);
-    jim_fill(c, bx + 1, by + 1, bx + 1 + (bw - 2) * s->level / Q15_MAX, by + 5, white);
-    jim_text(c, bx + bw + 6, by, 1, text, white);
-    jim_ui_note("metronome.level", text, bx, by, vw, 6);
+    card(c, c3, cy, cw, ch, JIM_ENCODER_3, "click", text, "metronome.level");
+    {
+        const int gx = c3 + 5, gy = cy + ch - 9, gw = cw - 10;
+        for (int i = 0; i < 10; i++) { /* a rising staircase of ten steps */
+            const int sx = gx + i * gw / 10, ex = gx + (i + 1) * gw / 10 - 2;
+            jim_fill(c, sx, gy + 4 - i * 2 / 3, ex, gy + 6, s->level * 10 > i * Q15_MAX ? white : JIM_UI_LINE);
+        }
+    }
+    const int c4 = c3 + cw + 4;
+    const int amount = g ? g->amount : 0;
+    if (amount) {
+        text[0] = amount > 0 ? '+' : '-';
+        jim_decimal(text + 1, amount > 0 ? amount : -amount);
+    } else {
+        jim_str_copy(text, sizeof text, "none");
+    }
+    card(c, c4, cy, cw, ch, JIM_ENCODER_4, "groove", text, "metronome.groove");
+    const char *type = jim_groove_names[g ? g->type : 0u];
+    jim_text(c, c4 + 5, cy + ch - 10, 1, type, amount ? orange : JIM_UI_DIM);
+    jim_ui_note("metronome.groove_type", type, c4, cy + ch - 10, cw, JIM_GLYPH_H);
 }
 
 static const jim_key_help key_help[] = {
@@ -345,11 +460,15 @@ const jim_module jim_engine_metronome = {
         { "tempo", 0 },
         { "meter", 13106 }, /* 4/4: the 3rd of 6 */
         { "click volume", 16384 },
-        { "click", 22754 }, /* C6: the 26th of 37 */
+        { "groove", 16384 }, /* the middle: none */
         { "fine", 0 },
+        { 0, 0 },
+        { 0, 0 },
+        { "groove type", 0 },
     },
-    .choices = { [JIM_METRONOME_PARAM_METER] = meter_names },
-    .help = { "tempo key, again: tap the tempo", "40 to 300 bpm", "the click: every output, while playing" },
+    .choices = { [JIM_METRONOME_PARAM_METER] = meter_names, [JIM_METRONOME_PARAM_GROOVE_TYPE] = jim_groove_names },
+    .help = { "tempo key, again: tap the tempo", "40 to 300 bpm", "the click: every output, while playing",
+              "groove: the song's feel, for every sequencer" },
     .key_help = key_help,
     .init = init,
     .handle_event = handle_event,

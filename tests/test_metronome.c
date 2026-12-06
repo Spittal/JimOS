@@ -11,7 +11,7 @@
 #include "support/state_host.h"
 #include "support/test.h"
 
-#define GOLDEN_CLICK 0x24f94871u
+#define GOLDEN_CLICK 0x9e33bed5u
 
 #define F(n) ((n) * 448u)
 #define TURN(f, p, v) { .frame = (f), .type = JIM_EVENT_TURN, .param = (p), .value = (v) }
@@ -118,11 +118,11 @@ static void test_tap(void)
 }
 
 /* The click: play starts it, every beat at 120 BPM (22,050 frames), the bar's first (88,200) an octave up and louder;
- * stop and the orange all the way down silence it. */
+ * stop and white (the click's level) all the way down silence it. */
 static const jim_event click_events[] = {
     KEY(F(10), JIM_MKEY_PLAY),
-    PARAM(F(300), JIM_METRONOME_PARAM_CLICK, 0),
-    PARAM(F(320), JIM_METRONOME_PARAM_CLICK, 32767),
+    PARAM(F(300), JIM_METRONOME_PARAM_LEVEL, 0),
+    PARAM(F(320), JIM_METRONOME_PARAM_LEVEL, 32767),
     KEY(F(380), JIM_MKEY_STOP),
 };
 static const script clicks = { click_events, 4 };
@@ -155,7 +155,7 @@ static void test_click(void)
     CHECK_EQ_I(first_sound(44100 + 2000, frames), 66150);
     CHECK_EQ_I(first_sound(66150 + 2000, frames), 88200);
     CHECK(peak(88200, 1764) > peak(66150, 1764) * 3 / 2); /* the bar's first: louder */
-    CHECK_EQ_I(first_sound(F(300), F(320)), -1);          /* orange down: off */
+    CHECK_EQ_I(first_sound(F(300), F(320)), -1);          /* white down: off */
     CHECK(first_sound(F(320), F(380)) > 0);
     CHECK_EQ_I(first_sound(F(380) + 1800, frames), -1);   /* stopped */
     CHECK_EQ_I(h, GOLDEN_CLICK);
@@ -164,10 +164,40 @@ static void test_click(void)
     CHECK_EQ_I(run(&clicks, frames, 32), h);
 }
 
+/* Orange and shift + orange ask the core for the song's groove (ADR 0014): the middle none, the ends -100 and 100. */
+static void test_groove(void)
+{
+    static const jim_event events[] = {
+        PARAM(0, JIM_METRONOME_PARAM_GROOVE_TYPE, 16383), /* the 3rd of 5: laid back */
+        PARAM(64, JIM_METRONOME_PARAM_GROOVE, 32767),
+    };
+    const script s = { events, 2 };
+    run(&s, 256, 64);
+    CHECK_EQ_I(host_state.groove.type, JIM_GROOVE_LAID_BACK);
+    CHECK_EQ_I(host_state.groove.amount, 100);
+    static const jim_event down[] = { PARAM(0, JIM_METRONOME_PARAM_GROOVE, 0) };
+    const script d = { down, 1 };
+    run(&d, 128, 64);
+    CHECK_EQ_I(host_state.groove.amount, -100);
+    static const jim_event middle[] = { PARAM(0, JIM_METRONOME_PARAM_GROOVE, 16384) };
+    const script m = { middle, 1 };
+    run(&m, 128, 64);
+    CHECK_EQ_I(host_state.groove.amount, 0);
+    static const jim_event both[] = { /* one block: the amount's ask keeps the type just asked */
+        PARAM(0, JIM_METRONOME_PARAM_GROOVE_TYPE, 24575), /* the 4th of 5: accent */
+        PARAM(0, JIM_METRONOME_PARAM_GROOVE, 0),
+    };
+    const script b = { both, 2 };
+    run(&b, 128, 64);
+    CHECK_EQ_I(host_state.groove.type, JIM_GROOVE_ACCENT);
+    CHECK_EQ_I(host_state.groove.amount, -100);
+}
+
 int main(void)
 {
     RUN(test_tempo);
     RUN(test_tap);
     RUN(test_click);
+    RUN(test_groove);
     return test_summary();
 }

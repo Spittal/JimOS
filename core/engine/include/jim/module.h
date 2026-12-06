@@ -30,6 +30,7 @@
 #include <stdint.h>
 
 #include "jim/dsp/fixed.h"
+#include "jim/dsp/groove.h"
 
 /* Code off the audio path: drawing, help, menus, set-up (E95). On the unit it lives in SDRAM and runs through the
  * instruction cache, keeping L1's fast memory for audio; elsewhere it changes nothing that matters. Never on
@@ -183,6 +184,10 @@ typedef struct jim_state {
     jim_transport transport;
     jim_input_state input;
     uint8_t changed_by;       /* who sent the last action: 0 the host, else jim_module_config's `self` (its slot) + 1 */
+    /* ABI 7 amendment (the owner, 2026-12-05; ADR 0014): the song's groove, resolved: a sequencer asks
+     * jim_groove_at(&state->groove, tick, beats_per_bar) how late a step sounds and how its velocity is scaled, and
+     * holds its steps back with a jim_groove_queue. Set with JIM_ACTION_SET_GROOVE. */
+    jim_groove groove;
 } jim_state;
 
 /* What a module may ask (config.post). `value` per type, the reducer's answer in ADR 0012. */
@@ -202,8 +207,13 @@ typedef enum jim_action_type {
      * screen; the host reads it from storage and loads it (main loop). An id from an older walk of the drive is refused:
      * the drive changed, so it may name another file. */
     JIM_ACTION_TAKE_SAMPLE = 12,
+    /* ABI 7 amendment (ADR 0014): the song's groove: JIM_GROOVE_ACTION(type, amount), the type a JIM_GROOVE_*, the
+     * amount -100..100 (0 none). An unknown type changes nothing. */
+    JIM_ACTION_SET_GROOVE = 13,
     JIM_ACTION_COUNT
 } jim_action_type;
+
+#define JIM_GROOVE_ACTION(type, amount) ((int32_t)(((uint32_t)(type) << 8) | (uint8_t)(int8_t)(amount)))
 
 typedef struct jim_action {
     uint8_t type; /* jim_action_type */

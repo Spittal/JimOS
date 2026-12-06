@@ -1,5 +1,8 @@
 # M5, the Time lane: tempo, the metronome, endless and the arpeggiator
 
+**Since 2026-12-05:** the tempo page is redrawn and orange is the song's groove, kept by the core and played by
+endless and the arp (ADR 0014, [groove.md](groove.md)); the click's pitch is fixed at C6, white down turns it off.
+
 **Status:** phase 2 (2026-12-02): built against ABI 6 (ADR 0009) and tested in the simulator; the host's side is
 the Platform lane's ("Host hooks" below). Phase 1's plan follows, with the owner's answers at the end.
 
