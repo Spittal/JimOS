@@ -4,6 +4,14 @@
 # highlighted), and its click enters the presets or keeps one; a blue click goes back, and from the engines out,
 # keeping what was loaded last. Shift + T1 opens it. Run: jimos test. Goldens: golden/presets-*.png, looked at before committing.
 
+# Gears draws its own screen (E157); this session reads the synth page's encoder bars: the simple view (settings)
+down shift
+press help
+up shift
+turn enc4 1                                 # force simple synth view
+turn enc3 1                                 # on
+press synth
+
 # Shift + T1: the browser, on the engines (the sound came from no preset yet)
 down shift
 press t1

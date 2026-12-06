@@ -42,11 +42,16 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/svf.h"
 #include "jim/dsp/voice.h"
+#include "jim/gfx.h"
+#include "jim/ui.h"
+#include "screen.h"
 
 #define VOICES JIM_VOICES
 #define TICK JIM_VOICE_TICK
 #define TICK_SHIFT 5
 #define VOICE_GAIN ((q15)11469) /* 0.35 a voice */
+#define NOT_TURNED 0xFFu
+#define TURNING_FRAMES 24       /* the others stay dim about 0.8 s after a turn (the frame clock: 30 a second) */
 
 enum { PARAM_SHAPE, PARAM_CUTOFF, PARAM_DETUNE, PARAM_GRIND, PARAM_SUB, PARAM_RESONANCE, PARAM_ENV_AMOUNT, PARAM_AFTER };
 
@@ -126,6 +131,17 @@ typedef struct gears_state {
     q15 drive;
     q31 gap;
     q15 out;            /* the make-up gain times 1 / drive, Q15: at most 1 */
+    /* The screen (screen.c): written here and in idle(), read by draw(). */
+    q15 resonance;          /* as set (the damping doesn't map back to it) */
+    uint16_t frame;         /* frames drawn: the sparks' flicker, the art's pace */
+    uint8_t turning;        /* GEARS_PART_* of the parameter last set: the other parts dim */
+    uint8_t turning_frames; /* frames until they don't */
+    uint8_t turned;         /* that parameter: its name on screen, if it has one (NOT_TURNED: a load) */
+    bool fresh;             /* a parameter was set since the last frame (idle() clears it) */
+    int32_t spin;           /* the driver's turn (1/65536 turn): process() turns it as loud as the voices are */
+    uint16_t *art;          /* the art, drawn by idle() (GEARS_ART_BYTES of big memory; null: none, draw() draws) */
+    uint32_t art_key;       /* the picture it holds, but for its motion (gears_picture_key); 0: none yet */
+    int32_t art_spin;       /* and the spin it was drawn at */
 } gears_state;
 
 /* Grind's settings from its value v, 0..Q15_MAX: gain 1 + 3v into the clip, a gap of v^2 / 2 of full scale (gentle
@@ -176,7 +192,10 @@ static void set_param(gears_state *s, uint8_t index, q15 value)
         break;
     case PARAM_GRIND: set_grind(s, v); break;
     case PARAM_SUB: s->sub_level = (q15)v; break;
-    case PARAM_RESONANCE: s->damping = jim_svf_damping((q15)v); break;
+    case PARAM_RESONANCE:
+        s->damping = jim_svf_damping((q15)v);
+        s->resonance = (q15)v;
+        break;
     case PARAM_ENV_AMOUNT: s->env_amount = (v * 18432) >> 15; break; /* 0..72 semitones */
     case PARAM_AFTER: s->after = v >= 16384; break;
     default: break;
@@ -199,8 +218,8 @@ static void place_voices(gears_state *s)
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
-    (void)config;
     gears_state *s = state;
+    s->art = config->bulk && config->bulk_bytes >= GEARS_ART_BYTES ? config->bulk : 0;
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         set_param(s, i, jim_engine_gears.params[i].initial);
     }
@@ -339,6 +358,18 @@ static void handle_event(void *state, const jim_event *event)
         break;
     case JIM_EVENT_PARAM:
         set_param(s, event->param, event->value);
+        if (s->fresh && s->turned != event->param) {
+            /* Another parameter in the same frame: a sound or preset loading, not a hand. Nothing dims (one frame
+             * still runs, so idle() sees this frame end). */
+            s->turned = NOT_TURNED;
+            s->turning = GEARS_PART_NONE;
+            s->turning_frames = 1;
+        } else if (s->turned != NOT_TURNED || !s->fresh) {
+            s->turned = event->param;
+            s->turning = (uint8_t)(GEARS_PART_BLUE + (event->param & 3u)); /* shift's four: the encoders' colours */
+            s->turning_frames = TURNING_FRAMES;
+        }
+        s->fresh = true;
         break;
     case JIM_EVENT_VOICE:
         follow(s, jim_voices_set(&s->shared, event->param, event->value));
@@ -554,6 +585,113 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
             control_tick(s);
         }
     }
+    /* The screen's driver turns as loud as the voices are: their levels summed, at most 1.5 (half a turn a
+     * second); silent, it stands still. */
+    int32_t loud = 0;
+    for (size_t i = 0; i < VOICES; i++) {
+        if (s->voices[i].active) {
+            loud += s->voices[i].level >> 16;
+        }
+    }
+    loud = loud > 49152 ? 49152 : loud;
+    s->spin += (int32_t)(((uint32_t)loud * frames) >> 16);
+    if (s->spin >= GEARS_SPIN_PERIOD) {
+        s->spin -= GEARS_SPIN_PERIOD;
+    }
+}
+
+/* ---- The screen (screen.c draws it). ---- */
+
+static JIM_COLD const char *word_of(const gears_state *s)
+{
+    static const char *const waves[] = { "sine", "saw", "square" };
+    switch (s->turned) {
+    case PARAM_SHAPE: /* a whole wave has a name; between two, none */
+        return s->span == SPAN_SQUARE_PULSE && s->morph ? "pulse" : s->morph ? 0 : waves[s->span];
+    case PARAM_AFTER: return s->after ? "grind after filter" : "grind before filter";
+    default: return 0;
+    }
+}
+
+static JIM_COLD q15 clamped(int32_t v)
+{
+    return (q15)(v < 0 ? 0 : v > Q15_MAX ? Q15_MAX : v);
+}
+
+static JIM_COLD gears_picture picture_of(const gears_state *s)
+{
+    return (gears_picture){
+        .span = s->span,
+        .morph = s->morph,
+        .width = s->width,
+        .cutoff = clamped(((s->cutoff - (24 << 8)) * 32768) / 25600),
+        .detune = clamped((s->detune * 32768) / DETUNE_PER_STEP),
+        .grind = s->grind ? clamped(((s->drive - 8192) * 4) / 3) : 0,
+        .sub = s->sub_level,
+        .resonance = s->resonance,
+        .spin = s->spin,
+        .frame = s->frame,
+        .turning = s->turning,
+        .word = word_of(s),
+    };
+}
+
+/* The art drawn by idle() this frame, copied a strip at a time; with no big memory, drawn here, every strip. Noted
+ * for `expect ui` (ui-kit.md: a module's own screen is recorded too): the teeth's wave, how many gears, the part
+ * being turned. */
+static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+{
+    const gears_state *s = state;
+    const gears_picture p = picture_of(s);
+    if (s->art && s->art_key) {
+        gears_copy_art(s->art, canvas);
+    } else {
+        gears_draw_picture(&p, canvas);
+    }
+    static const char *const waves[] = { "sine", "saw", "square" };
+    static const char *const parts[] = { "none", "blue", "green", "white", "orange" };
+    const char count[2] = { (char)('0' + gears_picture_count(&p)), 0 };
+    const jim_rect a = jim_ui_safe(); /* the art, where it can be seen */
+    const int w = a.x1 - a.x0, h = (a.y1 < GEARS_ART_ROWS ? a.y1 : GEARS_ART_ROWS) - a.y0;
+    jim_ui_note("gears.teeth", s->span == SPAN_SQUARE_PULSE && s->morph ? "pulse" : s->morph ? "between" : waves[s->span],
+                a.x0, a.y0, w, h);
+    jim_ui_note("gears.gears", count, a.x0, a.y0, w, h);
+    jim_ui_note("gears.turning", parts[s->turning], a.x0, a.y0, w, h);
+}
+
+/* Redrawn while it sounds (the gears turn) and while a part is being turned (the others dim). */
+static JIM_COLD int animating(const void *state)
+{
+    const gears_state *s = state;
+    for (size_t i = 0; i < VOICES; i++) {
+        if (s->voices[i].active) {
+            return 1;
+        }
+    }
+    return s->turning_frames > 0;
+}
+
+static JIM_COLD void idle(void *state)
+{
+    gears_state *s = state;
+    s->frame++;
+    s->fresh = false;
+    if (s->turning_frames && --s->turning_frames == 0) {
+        s->turning = 0;
+    }
+    if (s->art) { /* the frame's art, once, if it changed: at once for a setting, every other frame for motion */
+        const gears_picture p = picture_of(s);
+        uint32_t key = gears_picture_key(&p);
+        key += !key; /* 0 means none */
+        const bool moved = p.spin != s->art_spin || p.grind > GEARS_SPARKS; /* sparks flicker */
+        if (key != s->art_key || (moved && !(s->frame & 1u))) {
+            const jim_canvas art = { s->art, GEARS_ART_W, GEARS_ART_ROWS, GEARS_ART_W, 0, 0 };
+            jim_fill(&art, 0, 0, GEARS_ART_W, GEARS_ART_ROWS, JIM_BLACK);
+            gears_draw_picture(&p, &art);
+            s->art_key = key;
+            s->art_spin = p.spin;
+        }
+    }
 }
 
 /* The shape's values where each wave is whole: sine 0, saw a third, square two thirds, the narrowest pulse at the
@@ -589,6 +727,7 @@ const jim_module jim_engine_gears = {
     .name = "gears",
     .state_size = sizeof(gears_state),
     .state_align = _Alignof(gears_state),
+    .bulk_size = GEARS_ART_BYTES, /* the screen's art, drawn once a frame */
     .flags = JIM_FLAG_VOICE,
     .params = {
         { "shape", SAW },
@@ -606,4 +745,7 @@ const jim_module jim_engine_gears = {
     .init = init,
     .handle_event = handle_event,
     .process = process,
+    .draw = draw,
+    .animating = animating,
+    .idle = idle,
 };

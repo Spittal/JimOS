@@ -2,6 +2,14 @@
 #   build/host/platform/sim/jimos-sim --script tests/ui/shell.jss
 # Goldens: golden/*.png, made with --update-goldens and looked at before committing.
 
+# Gears draws its own screen (E157); this session reads the synth page's encoder bars: the simple view (settings)
+down shift
+press help
+up shift
+turn enc4 1                                 # force simple synth view
+turn enc3 1                                 # on
+press synth
+
 expect log JimOS
 expect ui bar.mode == synth
 expect ui bar.crumbs == synth / gears   # breadcrumbs in the bottom bar (the owner, 2026-12-01: no top bar)

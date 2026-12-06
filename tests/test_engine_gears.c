@@ -7,6 +7,7 @@
  * update the hash and say why in the commit message.
  */
 #include "jim/engines/gears.h"
+#include "jim/gfx.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
 #include "support/test.h"
@@ -15,6 +16,9 @@
 /* The shared voice's play modes (jim/dsp/voice.h): mono with glide, legato, unison, bend and stop, in that order. */
 #define GOLDEN_PLAY_MODES 0xf61b8839u
 #define GOLDEN_GRIND 0xebd40d3eu
+/* The screen (screen.c): its pixels, everything on, eight notes sounding. Look at it before changing this:
+ * ./jimos screenshot out.png --do "press synth; ..." (tests/ui/gears.jss draws the same). */
+#define GOLDEN_SCREEN 0xf90edbb9u
 
 #define MAX_BLOCK 64u
 #define STATE_WORDS 2048u
@@ -150,6 +154,117 @@ static void test_grind_level(void)
     CHECK(ground < clean * 2);     /* not much louder: the output is brought back by 1 / drive */
 }
 
+/* ---- The screen. ---- */
+
+#define SCREEN_W 320
+#define SCREEN_H 160
+static jim_rgb565 screen_a[SCREEN_W * SCREEN_H], screen_b[SCREEN_W * SCREEN_H];
+static uint64_t art[(320 * 136 * 2) / 8];
+static uint64_t other_state[STATE_WORDS];
+
+/* A state as the host leaves it: set up (with big memory for its art, or none), every parameter turned one a frame,
+ * a second's frames, eight notes sounding a while; then two frames' idle(). */
+static void screen_state(void *state, int big, const q15 *values)
+{
+    const jim_module *m = &jim_engine_gears;
+    for (unsigned i = 0; i < STATE_WORDS; i++) {
+        ((uint64_t *)state)[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = MAX_BLOCK, .bulk = big ? art : 0, .bulk_bytes = big ? sizeof art : 0 };
+    m->init(state, &config);
+    for (uint8_t p = 0; p < JIM_PARAM_COUNT; p++) {
+        const jim_event e = { .type = JIM_EVENT_PARAM, .param = p, .value = values[p] };
+        m->handle_event(state, &e);
+        m->idle(state);
+    }
+    for (int f = 0; f < 30; f++) { /* a second: the last one turned stops dimming the rest */
+        m->idle(state);
+    }
+    for (int k = 0; k < 8; k++) {
+        const jim_event e = { .type = JIM_EVENT_NOTE_ON, .note = (uint8_t)(55 + 2 * k), .velocity = 100 };
+        m->handle_event(state, &e);
+    }
+    static q31 left[MAX_BLOCK], right[MAX_BLOCK];
+    for (int i = 0; i < 300; i++) {
+        m->process(state, 0, 0, left, right, MAX_BLOCK);
+    }
+    m->idle(state); /* two frames: motion alone is drawn every other one */
+    m->idle(state);
+}
+
+static void draw_into(const void *state, jim_rgb565 *pixels, int strip)
+{
+    const jim_canvas whole = { pixels, SCREEN_W, SCREEN_H, SCREEN_W, 0, 0 };
+    jim_fill(&whole, 0, 0, SCREEN_W, SCREEN_H, JIM_BLACK);
+    for (int y = 0; y < SCREEN_H; y += strip) {
+        const jim_canvas c = { pixels + y * SCREEN_W, SCREEN_W, strip, SCREEN_W, 0, y };
+        jim_engine_gears.draw(state, &c);
+    }
+}
+
+static int same_screens(void)
+{
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+        if (screen_a[i] != screen_b[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static const q15 everything[JIM_PARAM_COUNT] = { 27000, 32767, 20000, 26000, 30000, 28000, 16000, 0 };
+
+/* The art drawn once by idle() and copied a strip at a time is the picture drawn straight into each strip; drawn
+ * whole, the same again; and nothing below the art (the bottom bar's rows) is touched. Golden: the same bits on the
+ * host and the Blackfin. */
+static void test_screen(void)
+{
+    screen_state(state_memory, 1, everything);
+    screen_state(other_state, 0, everything);
+    draw_into(state_memory, screen_a, 20);
+    draw_into(other_state, screen_b, 20);
+    CHECK(same_screens());
+    draw_into(other_state, screen_b, SCREEN_H);
+    CHECK(same_screens());
+    int below = 0, lit = 0;
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+        below |= i >= 136 * SCREEN_W && screen_a[i] != JIM_BLACK;
+        lit += screen_a[i] != JIM_BLACK;
+    }
+    CHECK(!below);
+    CHECK(lit > 3000);
+    uint32_t hash = TEST_HASH_START;
+    for (int i = 0; i < SCREEN_W * SCREEN_H; i += 2) {
+        const int32_t pair = (int32_t)(screen_a[i] | (uint32_t)screen_a[i + 1] << 16);
+        hash = test_hash_stereo(hash, &pair, &pair, 1);
+    }
+    check_hash("screen", hash, GOLDEN_SCREEN);
+}
+
+/* Sounding, the driver turns, and the screen asks to be redrawn; silent and still, it doesn't. */
+static void test_screen_moves(void)
+{
+    static const q15 quiet[JIM_PARAM_COUNT] = { 10923, 14000, 9000, 0, 0, 12000, 16000, 0 };
+    screen_state(state_memory, 1, quiet);
+    CHECK(jim_engine_gears.animating(state_memory));
+    draw_into(state_memory, screen_a, 20);
+    static q31 left[MAX_BLOCK], right[MAX_BLOCK];
+    for (int i = 0; i < 200; i++) {
+        jim_engine_gears.process(state_memory, 0, 0, left, right, MAX_BLOCK);
+    }
+    jim_engine_gears.idle(state_memory);
+    jim_engine_gears.idle(state_memory); /* motion is drawn every other frame */
+    draw_into(state_memory, screen_b, 20);
+    CHECK(!same_screens());
+    const jim_event stop = { .type = JIM_EVENT_STOP };
+    jim_engine_gears.handle_event(state_memory, &stop);
+    for (int i = 0; i < 4000 && jim_engine_gears.animating(state_memory); i++) {
+        jim_engine_gears.process(state_memory, 0, 0, left, right, MAX_BLOCK);
+        jim_engine_gears.idle(state_memory);
+    }
+    CHECK(!jim_engine_gears.animating(state_memory));
+}
+
 static void test_runner_refusals(void)
 {
     jim_runner runner;
@@ -173,5 +288,7 @@ int main(void)
     RUN(test_play_modes);
     RUN(test_grind);
     RUN(test_grind_level);
+    RUN(test_screen);
+    RUN(test_screen_moves);
     return test_summary();
 }

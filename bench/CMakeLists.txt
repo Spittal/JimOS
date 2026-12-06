@@ -58,6 +58,12 @@ target_link_libraries(bench_os_audio PRIVATE jim_os)
 add_test(NAME bench_os_audio COMMAND bench_os_audio)
 set_tests_properties(bench_os_audio PROPERTIES LABELS bench)
 
+# Lines and polygons, and Gears' screen built from them, in strips as on the unit; see bench_shapes.c.
+jim_add_sim_executable(bench_shapes bench_shapes.c)
+target_link_libraries(bench_shapes PRIVATE jim_engine_gears jim_gfx)
+add_test(NAME bench_shapes COMMAND bench_shapes)
+set_tests_properties(bench_shapes PROPERTIES LABELS bench)
+
 # The shell's frame drawn in strips as on the unit (E151); see bench_os_draw.c.
 jim_add_sim_executable(bench_os_draw bench_os_draw.c ${PROJECT_SOURCE_DIR}/tests/support/hal_store_none.c)
 target_link_libraries(bench_os_draw PRIVATE jim_os jim_engine_gears gcc) # libgcc last: the shell divides

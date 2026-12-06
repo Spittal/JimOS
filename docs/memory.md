@@ -28,7 +28,7 @@ module memory, given to the core by the platform:
 | Share | Bytes | For |
 |---|---|---|
 | multitrack | 5568 | no region fits it now: the tape's state is in cached SDRAM (it costs what it did in L1, E156) |
-| synth's source | 1536 | Gears (1508), the sampler (800), sine (636) |
+| synth's source | 1536 | Gears (1532), the sampler (800), sine (636) |
 | drum's source | 1120 | drumsynth (1096), drumsampler (1076) |
 | mixer | 768 | mixer (748) |
 | shared | about 3.5 KB | the tape's tracks for the mixer, effects, sequencers, modulators, the clock, the recorder |
@@ -41,7 +41,7 @@ while it is used. L1 is still faster when the cache is busy (a sampler streaming
 | Region | Size | Holds |
 |---|---|---|
 | below the code | 31 MB | the multitrack's share (the tape asks 40 MB, gets 31: about 45 s of eight tracks) |
-| `.slow` | 16.4 MB | the album's share (6 MB); shared: samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs |
+| `.slow` | 16.4 MB | the album's share (6 MB); shared: samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs, Gears' screen (85 KB, E157) |
 | `.slow`'s top | 4.5 MB | the storage's index and write queue (ADR 0011) |
 
 ## The contract for modules (ABI 7, ADR 0013)

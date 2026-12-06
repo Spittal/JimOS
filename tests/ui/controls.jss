@@ -30,6 +30,13 @@ wait 200ms
 expect audio silent
 expect log tap off
 module gears
+# Gears draws its own screen (E157); the rest reads the synth page's encoder bars: the simple view (settings)
+down shift
+press help
+up shift
+turn enc4 1                                 # force simple synth view
+turn enc3 1                                 # on
+press synth
 expect ui label.enc1 == shape
 down shift                       # gears' shift layer: the sub on blue (E154; the probe's layer is above)
 expect ui label.enc1 == sub

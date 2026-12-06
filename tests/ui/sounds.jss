@@ -4,6 +4,14 @@
 # sound, in the browser (as stock). The breadcrumb shows the sound's number when it isn't 1. Run: jimos test.
 # Goldens: golden/sounds-*.png, looked at before committing.
 
+# Gears draws its own screen (E157); this session reads the synth page's encoder bars: the simple view (settings)
+down shift
+press help
+up shift
+turn enc4 1                                 # force simple synth view
+turn enc3 1                                 # on
+press synth
+
 expect ui bar.crumbs == synth / gears
 expect ui encoder.enc2 == 43                # green: gears' cutoff, 14000
 press s2                                    # sound 2: never picked, so gears' first preset
@@ -54,7 +62,11 @@ press enc1
 press enc1
 expect ui bar.crumbs == synth / 2 gears: bass
 
-# Drum mode has its own eight: kits
+# Drum mode has its own eight: kits (the simple view off again: the drum synth draws its own screen)
+down shift
+press help
+up shift
+turn enc3 -1                                # the settings page kept its row: force simple synth view, off
 press drum
 expect ui bar.crumbs == drum / drumsynth
 press s2

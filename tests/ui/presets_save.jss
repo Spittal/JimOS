@@ -4,6 +4,14 @@
 # (sounds/synth/<module id>/<name>.jsnd), and it plays again. A user's preset is marked; shift + orange click asks to
 # delete it (a pop-up, as the effects list's). Run: jimos test. Goldens: golden/presets-save-*.png, looked at.
 
+# Gears draws its own screen (E157); this session reads the synth page's encoder bars: the simple view (settings)
+down shift
+press help
+up shift
+turn enc4 1                                 # force simple synth view
+turn enc3 1                                 # on
+press synth
+
 turn enc2 10                                # the sound edited: cutoff 43 -> 53 (green)
 expect ui encoder.enc2 == 53
 down shift

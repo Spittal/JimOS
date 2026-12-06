@@ -7363,4 +7363,83 @@ late), keys and encoders during redraws (E63's case: `ppi 0800`, 0 late), the st
 minute soak of the image itself (the tape playing, five notes held: 30 windows, 0 late, `dmiss 16` throughout, no
 error), the emulator gate. The owner's setup restored afterwards, byte for byte.
 
-## E157: Gears' screen: lines and polygons in core/gfx, the movement drawn once a frame (in progress, gears lane)
+## E157: Gears' screen: lines and polygons in core/gfx, the movement drawn once a frame (2026-12-06, gears lane)
+
+**Asked (the owner):** "Start the gear screen FOR SURE": the screen chosen in `tools/mockups/engines.html` ("gears is
+perfect"), drawn by Gears on the unit. core/gfx drew only rectangles and text, so the lines and fills came first
+(docs/plans/engine-series.md, "What the unit needs to draw these"). core/gfx is the UI kit lane's; no UI kit agent
+was running, and the owner asked for the screen, so this lane added them, in a file of their own (`shapes.c`).
+
+**core/gfx: lines and polygons** (`jim/gfx.h`, `core/gfx/src/shapes.c`), coordinates in 1/16 pixel (`JIM_SUB`,
+`jim_point`), 32-bit fixed point, no division per pixel:
+- `jim_line`, `jim_polyline`: anti-aliased, any width. Along the major axis each column whose centre lies in
+  [start, end) gets a box of the line's width (measured square to the line: width x sqrt(1 + slope^2), the root as
+  1 + 0.414 slope^2, within 1.8 %); each pixel gets the part of the box inside it, so the coverages sum to the width.
+  Half-open, so a polyline's joints aren't drawn twice (tested: a joint at half alpha matches its neighbours).
+- `jim_polygon`: any polygon, even-odd, every pixel whose centre is inside; rows in bands of 8, each edge walked once
+  a band into its rows' buckets (an add a crossing, not a division), up to 32 crossings a row.
+- `jim_blend`: one colour over a pixel at alpha 0..256, all three channels in one 32-bit word.
+- `tests/test_gfx_shapes.c`: coverage (a row's centre, a row's edge, 45 degrees covers sqrt 2 a column), joints,
+  rectangles exact, a ring's hole, a scene drawn in strips of 7 rows equal to it drawn whole, coordinates far off
+  drawing nothing. Host and Blackfin.
+
+**Gears' screen** (`engines/gears/screen.c`), the mockup ported, in fixed point: the plane and screen in 1/16 pixel,
+turns as 32-bit phases (the sine table, read without interpolating: 1/512 of a turn is a quarter pixel here).
+- **The train:** the driver (14 teeth) and one follower per step of the cutoff (1-6: 10 teeth, then 7), each 0.74
+  the last's size; the detune pulls each off the line (asin as a series, |s| <= 0.85). Teeth are the oscillator's
+  wave (`tooth()`: the shape's span and morph as the engine plays them; the pulse its width), six points a tooth.
+- **Meshing:** at the contact, a follower's phase through its tooth is minus its driver's, so a tip meets a root on
+  every wave. Angles chain as -(theta + a) t_a / t_b - theta - 1/2. The driver's spin wraps at 5 turns, where every
+  gear is back where it started (5 x 14 / 10 and 5 x 14 / 7 are whole), so it never jumps.
+- **Drawing:** back to front; each gear's walls swept down from its top's facing edges a column at a time (exact,
+  each pixel once; filling the outline at 2-pixel steps up the extrusion left stripes), the walls' edges (the bottom
+  as polyline runs, a vertical where a tooth turns), the top filled black and its rim, the hub, six spokes, the axle.
+  Then the sub's ring (shift blue), resonance's rings (shift green), the ghost (white), the grind's ring and sparks
+  (orange), and while blue turns a whole wave's name ("saw"; between two, none; shift orange says before or after
+  the filter).
+- **Turning dims the rest:** a parameter event marks its encoder's part for 24 frames. Several parameters in one
+  frame are a sound or preset loading, not a hand: nothing dims. An LFO on a parameter sends events too: while it
+  runs, its part stays lit and the rest dim. The host doesn't say which events are a hand's (the module ABI would).
+- **It turns with the sound:** `process()` adds the voices' levels (at most 1.5, half a turn a second) to the
+  driver's spin once a block (8 adds; `bench_engine` held8 141 per mille, as before). `animating()`: a voice sounding
+  or a part dimmed.
+
+**Drawn once a frame, in big memory.** The shell draws in strips of 20 rows (E89), and a gear crosses about three:
+drawn in `draw()`, each was placed and outlined again for each. Gears now asks 85 KB of big memory (the art, rows
+0-135), draws it in `idle()` (once before each frame) only when the picture changed, and `draw()` copies the strip's
+rows. Without big memory it draws in each strip, as before. Motion alone (the spin, the sparks) redraws every other
+frame (15 a second); a setting redraws at once. The state grew 24 bytes: 1532 on the unit, inside the synth's 1536.
+
+| Simulator cycles (`bench_shapes`, `bench_os_draw`) | Cycles |
+|---|---|
+| a line, per pixel of its length, 1.4 px wide, across / at 45 degrees | 217 / 281 |
+| a 2-pixel segment (a rim's), a call / one off the strip | 958 / 114 |
+| Gears, eight notes, defaults (3 followers): drawn every strip, first version | 4,205,000 a frame |
+| the same, after the changes below, every strip | 1,410,000 |
+| the same, art in big memory: a frame's mean (idle 540,000, strips 51,500) | 591,000 |
+| everything on (6 gears, sub, grind, resonance): every strip / art, mean | 2,361,000 / 955,000 |
+| the shell's frame on Gears' page (`bench_os_draw`: the strips, the art copied) | 184,000 (the bars' page: 427,000, E151) |
+
+The first version cost 4.2 M a frame; found by switching parts off one at a time (the profiler wrote no file):
+lines 1.04 M, walls 0.42 M (every column of every wall, each strip), the outlines 0.5 M, polygons 0.19 M. Then:
+segments rejected before any division (a strip at a time most miss), polylines without a call a segment, walls
+swept only in rows the strip holds, the trig a table read, six points a tooth not ten, the art once a frame, motion
+at 15 a second. The simulator charges this code 2-3 cycles an instruction (load-use and DAG-register stalls, the
+library's division); a column of line costs about 100 cycles before blending, a blended pixel about 45.
+
+**Tests:** `test_engine_gears`'s screen: the art drawn by `idle()` and copied equals the picture drawn in each strip
+and drawn whole; nothing below row 136; a golden hash of the screen, everything on (the same bits on the host and the
+Blackfin: `0xf90edbb9`); sounding it turns and asks for frames, stopped it settles and stops asking. `bench_shapes`:
+the primitives and the screen. `tests/ui/gears.jss`: the screen at the start, the sine named, between two waves (no
+name), the square, the filter opened with the sub, grind and resonance, playing; goldens looked at. The screen notes
+what it shows for `expect ui` (ui-kit.md): `gears.teeth` (the wave, or "between"), `gears.gears` (how many),
+`gears.turning` (the part).
+
+**Other sessions:** shell, sounds, presets, presets_save and controls read the synth page's encoder bars (`expect ui
+encoder.enc2`); Gears' page no longer has them, so each turns on settings' "force simple synth view" first (sounds
+turns it off again for the drum synth, which draws its own). battery, cpu, m5_pages (the octave pop-up) and
+safe_finder show the synth page: their goldens now show the gears, looked at. presets-help and shell-synth-help moved
+by their icons' animation phase (the prelude takes time), nothing else.
+
+**Left:** the unit's figure (the Platform lane: the draw and idle pass marks on Gears' page with notes held; the
+simulator figure is flat memory, and the art is in SDRAM).

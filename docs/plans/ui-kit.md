@@ -42,7 +42,7 @@ own. So:
   same small interface as the kit's: draw, its bounds, optionally its encoder
   binding and help. It's recorded the same way (`jim_ui_note`), so custom
   visuals stay testable and keep help working.
-- **Graphics beyond rectangles.** Anti-aliased lines and circles, bitmaps and
+- **Graphics beyond rectangles.** Anti-aliased lines and circles (lines, polylines and polygons: E157), bitmaps and
   sprite sheets with alpha (coverage masks), palette and colour tricks,
   offscreen layers, and blitting with clipping. A module can ship its own
   art as data.
