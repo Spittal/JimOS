@@ -649,19 +649,26 @@ static __attribute__((unused)) void dcache_selftest(void)
     }
     (void)sum;
     jim_op1_mdma_zero(probe, sizeof probe);
+    /* and the miss handler (crash_entry.S): the RAM run's staging page is in no descriptor at start, so a read of it
+     * goes through the handler and comes back (dmiss 1 at start) */
+    const uint32_t misses = jim_op1_dcache_misses();
+    (void)*(volatile const uint32_t *)0x02800000u;
+    const int handled = jim_op1_dcache_misses() == misses + 1u;
     unsigned stale = 0;
     for (unsigned i = 0; i < 512u; i++) {
         stale += p[i] != 0u;
     }
     char line[64], n[12];
-    jim_str_copy(line, sizeof line, stale ? "DMA coherence FAILED, stale words " : "on, DMA coherence ok, dmem ");
+    jim_str_copy(line, sizeof line, stale ? "DMA coherence FAILED, stale words "
+                                     : handled ? "on, DMA coherence ok, a miss handled, dmem "
+                                               : "on, DMA coherence ok, the miss NOT counted, dmem ");
     if (stale) {
         jim_decimal(n, (int32_t)stale);
     } else {
         jim_hex(n, jim_op1_cache_dmem(), 8);
     }
     jim_str_append(line, sizeof line, n);
-    jim_hal_log(stale ? JIM_LOG_ERROR : JIM_LOG_INFO, "dcache", line);
+    jim_hal_log(stale || !handled ? JIM_LOG_ERROR : JIM_LOG_INFO, "dcache", line);
 }
 
 int main(void)

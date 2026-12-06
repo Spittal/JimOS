@@ -7319,6 +7319,9 @@ ends with more), 05000416 (speculative reads of async FIFOs: none here). The sto
 - A self-test at every start (`os_main.c`): 2 KB of SDRAM written and read through the cache, cleared by memory
   DMA, read again. Logged `dcache: on, DMA coherence ok, dmem 0000101B`. Its negative control (the invalidate after
   memory DMA removed, a RAM run): `DMA coherence FAILED, stale words 512` (that run wrote nothing to the storage).
+- The self-test also reads a word of the staging page, in no descriptor: the miss handler loads it and the read
+  returns (`a miss handled`). The cascade it starts (each page it displaces misses back in, displacing the next)
+  ends once the staging page is displaced: 16 misses, then none (`dmiss 16` at 20, 30, 40 s).
 - `jimos-os-nodcache`, `jimos-os-load-nodcache`: the same layout with the cache off, for comparison.
 
 **Measured (the unit, RAM runs):**
