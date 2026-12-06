@@ -25,7 +25,10 @@ static struct {
     uint32_t main_pc;   /* the last PC the audio interrupt preempted */
     uint32_t uptime_ms;
     uint32_t identity;
+    uint32_t off_ms;    /* E155: when the power switch went off (0: it didn't) */
 } alive __attribute__((section(".persist.4crash"), aligned(4)));
+/* E155: on battery the switch cuts the power: a run that stopped within this of the switch going off ended there. */
+#define OFF_GRACE_MS 2000u
 
 /* crash_entry.S's save area (its stack is its own). */
 uint32_t jim_crash_regs[23];
@@ -36,6 +39,7 @@ void jim_crash_entry_hwerror(void);
 static uint32_t now_ms;
 static uint16_t swrst; /* at start (E69) */
 static int hang_found;
+static uint32_t switched_off_ms; /* E155: the last run ended at the power switch, this far in (0: it didn't) */
 static jim_crash_record hang; /* the last run's `alive`, as a record */
 
 static uint32_t sum(const jim_crash_record *r)
@@ -133,6 +137,12 @@ void jim_crash_init(void)
      * and SDRAM kept `alive` through a quick power cycle. So it takes SWRST's watchdog flag too, which a watchdog
      * reset sets (E69: 0xC000 after watchdog restarts; reading clears it, and nothing before this image reads it). */
     if (alive.magic == JIM_ALIVE_MAGIC && alive.running && (swrst & 0x4000u) &&
+        !(valid(&record) && !record.shown && record.identity == alive.identity) && alive.off_ms &&
+        alive.uptime_ms - alive.off_ms < OFF_GRACE_MS) {
+        /* E155: switched off on battery and quickly on again: the rails sagged without a power-on reset, the core
+         * stopped (no tick since the switch), the watchdog restarted it. The power switch, not a hang. */
+        switched_off_ms = alive.off_ms;
+    } else if (alive.magic == JIM_ALIVE_MAGIC && alive.running && (swrst & 0x4000u) &&
         !(valid(&record) && !record.shown && record.identity == alive.identity)) {
         hang_found = 1;
         for (unsigned i = 0; i < sizeof hang / 4u; i++) {
@@ -150,6 +160,7 @@ void jim_crash_init(void)
     alive.running = 1;
     alive.main_pc = 0;
     alive.uptime_ms = 0;
+    alive.off_ms = 0;
     alive.identity = (uint32_t)jim_crash_handle;
 
     EVT3 = (uint32_t)jim_crash_entry_exception;
@@ -247,6 +258,16 @@ void jim_crash_tick(uint32_t ms)
 void jim_crash_note_pc(uint32_t pc)
 {
     alive.main_pc = pc;
+}
+
+void jim_crash_power_off(uint32_t ms)
+{
+    alive.off_ms = ms ? ms : 1u;
+}
+
+uint32_t jim_crash_switched_off(void)
+{
+    return switched_off_ms;
 }
 
 void jim_crash_clean(void)

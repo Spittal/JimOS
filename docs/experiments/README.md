@@ -7214,3 +7214,25 @@ second, 0 late), a dry run from RAM, the emulator gate. Installed by TE-BOOT; it
 s (E152), mounted at 2.1 s, the setup restored and not saved again (E147), 0 late, 13.5 % at rest.
 
 ## E154: Gears: a subtractive voice with a backlash distortion, in place of Sub (in progress, gears lane)
+
+## E155: The "hang" after switching off was the power switch on battery (2026-12-06, platform lane)
+
+**Seen (SOUND24, the owner's session):** at the next start `crash: no clean restart: hung, or power`, `main loop at
+send_page+0x23c, 50 s in`. The run's last lines: `power switch off: standby`, `live: setup saved` (the switch's save),
+a pass where the keys took 20 ms (I2C timeouts), nothing after; `SWRST C000` (a watchdog reset) at the next start, the
+run's `alive` record intact.
+
+**Tests (the unit):**
+- Switched off on battery 20 s, then on: `SWRST 0000`, the log ring new (memory gone): a power-on reset, nothing
+  reported. Switching off on battery cuts the power.
+- `jimos-os-standbytest` (the switch read off from 10 s, USB in, RAM run): standby's main loop alive every second for
+  35 s, then restarted cleanly. Standby doesn't hang.
+
+**Reading:** switched off on battery and on again within moments: the peripherals' power went first (the I2C timeouts;
+the codec's, so the audio interrupt that samples `main_pc` stopped: hence `send_page`, the save under way), the core's
+sagged without falling to a power-on reset, the core stopped; the watchdog, still counting, restarted it 8 s later
+(C000, the memory intact). The watchdog did its job; the drive mounted with ECC failed 0, the setup restored.
+
+**Fixed (`crash.c`):** the switch going off is recorded (`jim_crash_power_off`); a run that stopped within 2 s of it is
+logged `crash: the last run ended at the power switch, s N` and not reported as a crash. A hang later in standby (the
+main loop's tick goes on, USB in) is still one.

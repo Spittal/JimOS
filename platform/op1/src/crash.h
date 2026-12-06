@@ -65,6 +65,10 @@ void jim_crash_tick(uint32_t now_ms);
 void jim_crash_note_pc(uint32_t pc);
 /* A clean restart or hand-over to another image is coming: not a hang. */
 void jim_crash_clean(void);
+/* E155: the power switch went off now (on battery the power goes within moments); and at start, the ms into the last
+ * run at which it did, if that run stopped there (not a hang: no crash reported), else 0. */
+void jim_crash_power_off(uint32_t now_ms);
+uint32_t jim_crash_switched_off(void);
 /* A crash found by software (JIM_CRASH_AUDIO): records it and restarts. */
 void jim_crash_now(uint32_t kind) __attribute__((noreturn));
 

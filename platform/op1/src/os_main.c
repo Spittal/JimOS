@@ -729,6 +729,13 @@ int main(void)
         jim_str_append(line, sizeof line, n);
         jim_hal_log(JIM_LOG_INFO, "crash", line);
     }
+    if (jim_crash_switched_off()) { /* E155 */
+        char line[64], n[12];
+        jim_str_copy(line, sizeof line, "the last run ended at the power switch, s ");
+        jim_decimal(n, (int32_t)(jim_crash_switched_off() / 1000u));
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "crash", line);
+    }
     static jim_crash_record crashed;
     if (jim_crash_take(&crashed)) { /* E69: the last run crashed: say so in the log and on screen */
         static char lines[JIM_OS_CRASH_LINES][48];
@@ -987,9 +994,29 @@ int main(void)
         uint32_t c1 = jim_op1_cycles();
         worst_keys = c1 - c0 > worst_keys ? c1 - c0 : worst_keys;
         static int switch_was = 1;
+#if defined(JIM_TEST_STANDBY)
+        /* jimos-os-standbytest: the switch read off from 10 s, as if switched off with USB in; the main loop says it is
+         * alive every second (a hang in standby: the watchdog restarts the unit into the installed image). */
+        const int power_switch = now_ms >= 10000u ? 0 : jim_keys_power_switch();
+        {
+            static uint32_t said;
+            if (now_ms >= 10000u && now_ms - said >= 1000u) {
+                said = now_ms;
+                char sl[40], sn[12];
+                jim_str_copy(sl, sizeof sl, "standby alive, ms ");
+                jim_decimal(sn, (int32_t)now_ms);
+                jim_str_append(sl, sizeof sl, sn);
+                jim_hal_log(JIM_LOG_INFO, "test", sl);
+            }
+        }
+#else
         const int power_switch = jim_keys_power_switch();
+#endif
         if (power_switch >= 0 && power_switch != switch_was) { /* E74: off with USB in: standby */
             switch_was = power_switch;
+            if (!power_switch) {
+                jim_crash_power_off(now_ms); /* E155: on battery the power goes within moments: not a hang */
+            }
             jim_os_power(power_switch, now_ms);
             if (power_switch) {
                 /* E76: on again: restart, as the stock application does; TE-BOOT powers the panel up again */
