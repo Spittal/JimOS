@@ -7212,3 +7212,5 @@ the gauge, the codec; no failed read. The recovery path itself waits for a stuck
 crash, stall: each reported at the next start), the bursttest (20 s, `ppi 00080800` every second, 138 passes a
 second, 0 late), a dry run from RAM, the emulator gate. Installed by TE-BOOT; its first start: the 31 MB clear 0.278
 s (E152), mounted at 2.1 s, the setup restored and not saved again (E147), 0 late, 13.5 % at rest.
+
+## E154: Gears: a subtractive voice with a backlash distortion, in place of Sub (in progress, gears lane)
