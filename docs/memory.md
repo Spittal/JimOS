@@ -70,6 +70,20 @@ What a module may assume about its memory, and what it must not. `jim/module.h` 
 - **Your bulk never moves** while you hold it; a module that replaces you at a role with a big share (the multitrack,
   the album) waits for yours to be let go, so your memory is never shared by two of you.
 
+## Where your code lands
+
+- **A module's code and constants never land in L1.** `op1.ld` sends every `libjim_engine_*` library's code and
+  read-only data to SDRAM by wildcard, modules to come included; a module from disk (M8) is loaded into SDRAM. A
+  module's only L1 is its state, given by the core (the contract above).
+- **The core's and the platform's files land in L1 by default** (their code in L1 code, their constants in bank B)
+  unless `op1.ld` lists them for SDRAM (`.text_sdram`, `.sdram_rodata`). So a new core file takes L1 without asking.
+  The test: is it read on every sample, or by the audio interrupt every block? Then L1. Once a note, an event, a
+  frame or a key: SDRAM, listed in `op1.ld` in the commit that adds it.
+- **`check.sh` says what grew**: `L1 grew: B (constants, buffers): +182 bytes since the last check here:
+  jim_groove_over +68, ...` (`tools/check_l1.py`, against this worktree's last check). The example is real: the
+  groove's tables and its 1.3 KB of code (read once a note) landed in L1 at their merge and left bank B 392 bytes;
+  two lines in `op1.ld` moved them (2026-12-05).
+
 ## Moving something out of L1
 
 The bank's free bytes are the budget. Before adding to a bank under 1 KB free, move something out: main-loop-only data
