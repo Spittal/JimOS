@@ -7353,3 +7353,12 @@ ends with more), 05000416 (speculative reads of async FIFOs: none here). The sto
   guard turning effects off: this layout needs the cache.
 - The storage: a 1.5 MB random file pushed and pulled with the cache on, identical; pulled again by the no-cache
   build, identical; mounts with ECC failed 0.
+
+**Built, not installed (2026-12-06, overnight):** `SOUND25.OP1` (package sha256 76e0ad9b…, main at bd2f330): SOUND24
+plus E155 (the switch, not a hang), E156 (the data cache), Gears in place of Sub (E154, with its near-saw fix: 8
+notes 242 -> 151 per mille on the unit). Checked: `check.sh --device --full` (77), 41 sessions, the four nets from
+RAM with the cache on (each reported at the next start; the restart from a cache-on image back into SOUND24 clean),
+the bursttest with the cache on (20 s, `ppi 00080800` every second, 199 passes a second against 138 without, 0
+late), keys and encoders during redraws (E63's case: `ppi 0800`, 0 late), the storage (E156's random file), a 5
+minute soak of the image itself (the tape playing, five notes held: 30 windows, 0 late, `dmiss 16` throughout, no
+error), the emulator gate. The owner's setup restored afterwards, byte for byte.
