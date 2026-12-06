@@ -279,7 +279,7 @@ static JIM_COLD int animating(const void *state)
     return running(s);
 }
 
-/* The page (the owner, 2026-12-05, after the OP-XY's tempo page): the BPM huge, flashing on the bar's first beat; the
+/* The page (the owner, 2026-12-05; docs/plans/groove.md): the BPM huge, flashing on the bar's first beat; the
  * bar as a tile a beat, the beat playing lit and fading over its length; under it the song's groove, a mark a
  * sixteenth moved by its timing and as tall as its velocity, the playhead sweeping over it; four cards along the
  * bottom, one an encoder, in its colour and order. */
