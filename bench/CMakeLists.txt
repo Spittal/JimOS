@@ -59,6 +59,12 @@ target_link_libraries(bench_os_audio PRIVATE jim_os)
 add_test(NAME bench_os_audio COMMAND bench_os_audio)
 set_tests_properties(bench_os_audio PROPERTIES LABELS bench)
 
+# The shell's frame drawn in strips as on the unit (E151); see bench_os_draw.c.
+jim_add_sim_executable(bench_os_draw bench_os_draw.c ${PROJECT_SOURCE_DIR}/tests/support/hal_store_none.c)
+target_link_libraries(bench_os_draw PRIVATE jim_os jim_engine_sub gcc) # libgcc last: the shell divides
+add_test(NAME bench_os_draw COMMAND bench_os_draw)
+set_tests_properties(bench_os_draw PROPERTIES LABELS bench)
+
 # The shared voice (jim/dsp/voice.h): its tick, pitch and note-on alone; see bench_voice.c.
 jim_add_sim_executable(bench_voice bench_voice.c)
 target_link_libraries(bench_voice PRIVATE jim_dsp)

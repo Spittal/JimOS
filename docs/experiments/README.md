@@ -7143,3 +7143,23 @@ and put back after (`jimos push`, a restart, compared byte for byte).
 screen with keys held) draws for 19-22 ms, against a 33 ms frame: the largest cost in the main loop now. A source's
 put after its sample is read (27-40 ms), the setup's save (30-40 ms) and one 48 ms mount step (the scan's first, at
 0.25 s, behind the boot screen). Boot clears the multitrack's 31 MB in 1.12 s (0.47 s in a RAM run: to understand).
+
+## E151: The 20 ms frames were failed key reads, retried on every strip (2026-12-05, platform lane)
+
+**Seen (E148, E150, the unit):** in some RAM runs every pass showed `keys ~2035 us`, and every frame of a moving screen
+`draw` 19-22 ms. In others the same screens drew in 4-7 ms (`draw` the window's longest present 4.6-6.4 ms: the
+library previewing, the sampler's page with its waveform, eight keys held on the synth).
+
+**Cause:** 2035 us is the I2C driver's phase timeout (`twi.c`, PHASE_TIMEOUT 2 ms): the encoder expander (0x22) wasn't
+answering (`keys: read failed: 0x22` at those runs' starts; the log says the first 8 only). The shell samples the
+encoders between the strips of a frame (E91), and `jim_keys_sample` didn't count a failed read as a read: each of the
+8 strips tried again, 2 ms each. The encoders were dead meanwhile.
+
+**Fixed (`keys.c`):** a failed read waits the interval like any read; after 3 in a row, reads come 100 ms apart (a
+dead chip costs 2 % of the main loop, not 16 ms a frame); and every 10 s the count of failed reads is logged
+(`keys: reads failed in 10 s: N`). Why the chip stops answering (after a RAM run's start; a power cycle clears it)
+isn't known: a bus recovery would be new writes to the I2C controller (SAFETY.md S4: evidence first).
+
+**Also:** `bench/bench_os_draw.c`, the shell's frame drawn in 20-row strips as the unit does, in the simulator: the
+synth page about 427,000 cycles a frame (1.1 ms at 400 MHz; flat memory: the unit's 4-6 ms is the instruction cache
+and SDRAM). With `--profile-pc` it gives the functions.

@@ -27,7 +27,12 @@ static uint32_t read_at, moved_at, stats_at; /* CYCLES */
 static uint32_t gap_max, fast_steps, moved_any;
 static int sampled, encoder_fresh;
 
-static uint32_t failures;
+static uint32_t failures, failed_window, failing_in_row; /* E151: failed reads, ever, in the stats window, in a row */
+/* E151: a read that fails waits out the I2C driver's 2 ms phase timeout. Retried at once (each strip of a frame
+ * samples the encoders, E91), a chip that stopped answering cost 2 ms a strip: frames of 20 ms. A failure now counts
+ * as a read (the next waits the interval), and after FAILING_IN_ROW of them reads come FAILING_MS apart. */
+#define FAILING_IN_ROW 3u
+#define FAILING_US 100000u
 /* E71: pins no key or encoder uses, watched for the power switch (M3.12): 0x22's other pins and the panel power
  * expander 0x20's (but its A6/B6 and A7/B7, which move on their own, docs/hardware/keys.md). */
 #define PANEL_EXPANDER 0x20u
@@ -81,7 +86,8 @@ static int read_pair(uint8_t device, uint16_t *out)
     uint8_t bytes[2];
     const jim_twi_status status = jim_op1_twi_read(device, GPIO_PAIR, bytes, 2);
     if (status != JIM_TWI_OK) {
-        if (failures++ < 8) { /* say it, but not thousands of times */
+        failed_window++;
+        if (failures++ < 8) { /* say it, but not thousands of times (and a count every 10 s: jim_keys_poll) */
             char line[40], hex[4];
             jim_str_copy(line, sizeof line, "read failed: 0x");
             jim_hex(hex, device, 2);
@@ -170,14 +176,19 @@ void jim_keys_sample(void)
         moved_at = now - MOVING_US * JIM_OP1_CYCLES_PER_US; /* not moving yet */
         stats_at = now;
     }
-    const uint32_t interval = now - moved_at < MOVING_US * JIM_OP1_CYCLES_PER_US ? ENCODER_MOVING_US : ENCODER_IDLE_US;
-    if (sampled && now - read_at < interval * JIM_OP1_CYCLES_PER_US) {
+    const uint32_t interval = failing_in_row >= FAILING_IN_ROW ? FAILING_US
+                              : now - moved_at < MOVING_US * JIM_OP1_CYCLES_PER_US ? ENCODER_MOVING_US
+                                                                                    : ENCODER_IDLE_US;
+    if ((sampled || failing_in_row) && now - read_at < interval * JIM_OP1_CYCLES_PER_US) {
         return;
     }
     uint16_t enc;
     if (!read_encoders(&enc)) {
+        read_at = now; /* E151: a failure waits too */
+        failing_in_row++;
         return;
     }
+    failing_in_row = 0;
     if (sampled && now - moved_at < MOVING_US * JIM_OP1_CYCLES_PER_US && now - read_at > gap_max) {
         gap_max = now - read_at; /* only while turning: the gaps that matter */
     }
@@ -228,6 +239,14 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
             jim_decimal(number, (int32_t)fast_steps);
             jim_str_append(line, sizeof line, number);
             jim_hal_log(JIM_LOG_INFO, "keys", line);
+        }
+        if (failed_window) { /* E151: a chip not answering, seen however long it lasts */
+            char line[48], number[12];
+            jim_str_copy(line, sizeof line, "reads failed in 10 s: ");
+            jim_decimal(number, (int32_t)failed_window);
+            jim_str_append(line, sizeof line, number);
+            jim_hal_log(JIM_LOG_WARN, "keys", line);
+            failed_window = 0;
         }
         gap_max = 0;
         fast_steps = 0;
