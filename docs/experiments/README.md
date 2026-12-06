@@ -7284,6 +7284,10 @@ blend spills). Simulator, per mille, eight voices: the default 151 -> 141, a ble
 sessions' four screenshots move by a pixel (their shape sits in the new band). `bench_engine` keeps a blend case
 (blend8). A blend still costs about 1.45 times a whole wave: two waveforms is the price of the morph.
 
+**Confirmed on the unit (the Platform lane, bd2f330, the data cache on):** the owner's setup, eight notes held:
+synth/gears 151 per mille (was 242), 0 late, the whole unit 28 %. The near-saw window was the cause. Open, for the
+owner: a synth modulator's default target is the first parameter, now Gears' shape, the one that costs to move.
+
 ## E155: The "hang" after switching off was the power switch on battery (2026-12-06, platform lane)
 
 **Seen (SOUND24, the owner's session):** at the next start `crash: no clean restart: hung, or power`, `main loop at
