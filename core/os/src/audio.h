@@ -40,6 +40,9 @@ void jim_audio_album(void);
 /* E139: whether `unit`'s new source is still having its sample read (the old one plays meanwhile): how far, 0-99, and
  * the sample's path; -1 if not. */
 int jim_audio_loading(jim_unit unit, const char **sample);
+/* 1 while a put is still on its way into the graph (a sample read a piece a pass, a module waiting for its role's big
+ * share): what the setup reads now is not yet what was asked for (live.c's baseline, E147). */
+int jim_audio_settling(void);
 /* The input channel heard (the mic key, tape.md T8). */
 /* ADR 0012: an action from the host (the shell's keys; JIM_ACTION_*, or state.h's host types): 0, or -1 if the queue
  * is full. And the state as published, a consistent copy. Main loop. */

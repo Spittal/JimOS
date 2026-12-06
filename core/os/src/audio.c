@@ -1411,6 +1411,11 @@ JIM_COLD static void load_step(void)
     }
 }
 
+JIM_COLD int jim_audio_settling(void)
+{
+    return staged_on || held_for_on;
+}
+
 JIM_COLD int jim_audio_loading(jim_unit unit, const char **sample)
 {
     if (!staged_on || staged.unit != (unsigned)unit) {

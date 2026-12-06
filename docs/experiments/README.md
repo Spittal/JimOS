@@ -7068,3 +7068,16 @@ at start), so the boot's shares are still cleared when taken (the multitrack's 3
 each stage over 1 ms (`loop: long pass: us N, keys .., os .., collect .., sweep .., load .., album .., library ..,
 shell .., idle .., draw .., store ..`). The unit's next run says what the restore's other 110 ms and a sample take's
 95 ms are.
+
+## E147: A restored setup saved again with nothing touched (2026-12-05, platform lane)
+
+**Seen (E144's runs):** `live: setup saved` about 8.5 s after every start, no key touched: a NAND write each start.
+
+**Cause:** the setup's baseline (what was restored, as it reads) was taken 500 ms after the restore. A restored
+sampler's or drum sampler's sample loads a piece a pass (E139) and on the unit is still loading then; once whole, the
+setup read differently from the baseline, and was saved once it had settled (4 s). Reproduced in the simulator with a
+2 MB drum sample (33 pieces, 1 s): saved at 6.6 s.
+
+**Fixed:** `jim_audio_settling()` (a sample still loading, a put waiting for its role's big share): the baseline waits
+for it, then 500 ms. The restore no longer logs every part as changed. `tests/ui/restore_quiet.jss` (a new
+`expect no log` in the simulator; `data/long.raw`, 2 MB of silence, and `data/drumsampler.setup`): fails before.

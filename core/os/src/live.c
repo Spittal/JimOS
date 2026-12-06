@@ -421,10 +421,14 @@ JIM_COLD void jim_live_tick(uint32_t now_ms, int keys_held)
         if (n > 0) {
             restore((uint32_t)n);
         }
+        live.saved_sig = live.seen_sig = signature(); /* before `restored`: the restore itself isn't logged a change */
         live.restored = 1;
         live.baseline = n > 0;
         live.next_check = now_ms + 500u; /* the tape's and mixer's settings reach them through the audio path */
-        live.saved_sig = live.seen_sig = signature();
+        return;
+    }
+    if (live.baseline && jim_audio_settling()) { /* E147: a restored sample still loading: the setup isn't whole yet */
+        live.next_check = now_ms + 500u; /* and once it is: its settings reach it through the audio path */
         return;
     }
     const uint32_t sig = signature();

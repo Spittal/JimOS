@@ -20,7 +20,7 @@
  *   expect screen PATH       the screen equals a golden PNG (relative to the script); with --update-goldens
  *                            (or JIMOS_UPDATE_GOLDENS=1) the golden is written instead. On a mismatch the screen
  *                            goes to PATH with .actual.png, and the differing pixels are counted.
- *   expect log TEXT          some log line so far contains TEXT
+ *   expect log TEXT          some log line so far contains TEXT ("expect no log TEXT": none does)
  *   expect visible           every widget on screen lies inside the safe area (none under the bezel)
  *   expect audio active      the sound's peak over the last 100 ms is above -60 dBFS ("silent": below it)
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
@@ -776,13 +776,15 @@ static void run_line(char *line)
                 snprintf(got, sizeof got, "%02x %02x %02x", m[0], m[1], m[2]);
                 fail("midi out was %s, wanted %s", got, rest + 4);
             }
-        } else if (!strcmp(a, "log") && rest) {
+        } else if ((!strcmp(a, "log") && rest) || (!strcmp(a, "no") && rest && !strncmp(rest, "log ", 4))) {
+            const int want = !strcmp(a, "log");
+            const char *text = want ? rest : rest + 4;
             int found = 0;
             for (int i = 0; i < log_count && !found; i++) {
-                found = strstr(log_lines[i], rest) != NULL;
+                found = strstr(log_lines[i], text) != NULL;
             }
-            if (!found) {
-                fail("no log line contains '%s'%s", rest, "");
+            if (found != want) {
+                fail(want ? "no log line contains '%s'%s" : "a log line contains '%s'%s", text, "");
             }
         } else {
             bad_command("expect ui|screen|log|visible ..., not 'expect %s'", a);
