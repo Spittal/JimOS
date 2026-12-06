@@ -7444,4 +7444,18 @@ by their icons' animation phase (the prelude takes time), nothing else.
 **Left:** the unit's figure (the Platform lane: the draw and idle pass marks on Gears' page with notes held; the
 simulator figure is flat memory, and the art is in SDRAM).
 
+**The encoders reassigned (the owner, 2026-12-06):** blue cutoff, green resonance, white shape, orange sub; with
+shift, blue grind, green grind after, white the filter envelope, orange detune (they were shape, cutoff, detune,
+grind; sub, resonance, env, grind after). The screen follows the colours: the driver (the wave) white, the followers
+(the cutoff) blue, the rings green, the sub's ring and the detune's ghost orange, the grind's ring and sparks blue.
+Presets and `tests/ui/data/gears-warm.jsnd` were reordered with the parameters, so they sound as before; a new LFO's
+first target is now the cutoff, not the shape (the open question in E154). Sounds saved with Gears before this load
+with their values in the old places. Goldens:
+- `test_engine_gears`' grind and play modes: unchanged (their events renumbered: the same sound).
+- The chords (`GOLDEN_CHORDS` 0x1bd2fa35, the effects' `GOLDEN_GEARS_CHORDS`, `hello.c`): the shared scenario sets
+  parameters 1 and 2 by number at 1.5 s and 2.5 s, which were cutoff and detune and are now resonance and shape. The
+  render matches the old to 1.5 s, then is a little darker (centroid about 1.1 kHz against 1.4 kHz), no clipping, no
+  DC (`audio_stats.py`).
+- The screen's hash (0x1a2f9d2d) and the UI goldens: the new colours and the bars' new order, looked at.
+
 ## E158: SVG for JimOS's graphics: on the unit, at build time, or as today (in progress, svg lane)

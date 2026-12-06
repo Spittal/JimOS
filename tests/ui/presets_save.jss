@@ -12,8 +12,8 @@ turn enc4 1                                 # force simple synth view
 turn enc3 1                                 # on
 press synth
 
-turn enc2 10                                # the sound edited: cutoff 43 -> 53 (green)
-expect ui encoder.enc2 == 53
+turn enc1 10                                # the sound edited: cutoff 43 -> 53 (blue)
+expect ui encoder.enc1 == 53
 down shift
 press t1
 up shift
@@ -35,7 +35,7 @@ expect ui right.current == gears 01
 expect screen golden/presets-save-saved.png
 press enc4                                  # keep it: the edit is back
 expect ui bar.crumbs == synth / gears: gears 01
-expect ui encoder.enc2 == 53
+expect ui encoder.enc1 == 53
 
 # Saving again: the next free number
 down shift
@@ -91,5 +91,5 @@ turn enc4 1
 expect log loaded gears / warm
 press enc4
 expect ui bar.crumbs == synth / gears: warm
-expect ui encoder.enc2 == 53                # the file's: cutoff 53, detune 27
-expect ui encoder.enc3 == 27
+expect ui encoder.enc1 == 53                # the file's: cutoff 53, resonance 37
+expect ui encoder.enc2 == 37

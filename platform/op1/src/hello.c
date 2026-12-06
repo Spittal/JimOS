@@ -86,7 +86,7 @@ int main(void)
     }
     char line[12];
     jim_hex(line, hash, 8);
-    jim_op1_text(&c, 20, row2, 3, line, hash == 0x5F887CD0u ? JIM_GREEN : JIM_RED); /* green: test_engine_gears.c's golden */
+    jim_op1_text(&c, 20, row2, 3, line, hash == 0x1BD2FA35u ? JIM_GREEN : JIM_RED); /* green: test_engine_gears.c's golden */
     jim_decimal(line, spent / blocks);
     jim_op1_text(&c, 20, row3, 3, line, JIM_CYAN);
     jim_op1_display_show(frame, c.screen);

@@ -110,8 +110,8 @@ static void picture(const char *what, const q15 *values, int notes, int big)
 int main(void)
 {
     lines();
-    static const q15 defaults[JIM_PARAM_COUNT] = { 10923, 14000, 9000, 0, 0, 12000, 16000, 0 };
-    static const q15 everything[JIM_PARAM_COUNT] = { 27000, 32767, 32767, 32767, 32767, 32767, 16000, 0 };
+    static const q15 defaults[JIM_PARAM_COUNT] = { 14000, 12000, 10923, 0, 0, 0, 16000, 9000 };
+    static const q15 everything[JIM_PARAM_COUNT] = { 32767, 32767, 27000, 32767, 32767, 0, 16000, 32767 };
     for (int big = 1; big >= 0; big--) {
         picture("gears, defaults, 8 notes", defaults, 8, big);
         picture("gears, everything on (6 gears, sub, grind, resonance), 8 notes", everything, 8, big);

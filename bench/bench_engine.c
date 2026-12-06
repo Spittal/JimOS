@@ -52,10 +52,10 @@ static void put_tenths(uint32_t cycles_per_block, uint32_t voices)
 /* Gears with everything on (E154): the narrow pulse (two saws an oscillator), the second oscillator, the sub, grind
  * at its top: its worst case. Eight notes, as held8; and eight high ones, as high8. */
 #define WORST_PARAMS                                                                                                  \
-    { .frame = 0, .type = JIM_EVENT_PARAM, .param = 0, .value = 32767 },                                            \
-        { .frame = 0, .type = JIM_EVENT_PARAM, .param = 2, .value = 20000 },                                        \
-        { .frame = 0, .type = JIM_EVENT_PARAM, .param = 3, .value = 32767 },                                        \
-        { .frame = 0, .type = JIM_EVENT_PARAM, .param = 4, .value = 32767 }
+    { .frame = 0, .type = JIM_EVENT_PARAM, .param = 2, .value = 32767 },                                            \
+        { .frame = 0, .type = JIM_EVENT_PARAM, .param = 7, .value = 20000 },                                        \
+        { .frame = 0, .type = JIM_EVENT_PARAM, .param = 4, .value = 32767 },                                        \
+        { .frame = 0, .type = JIM_EVENT_PARAM, .param = 3, .value = 32767 }
 #define NOTE(n) { .frame = 0, .type = JIM_EVENT_NOTE_ON, .note = (n), .velocity = 100 }
 static const jim_event gears_worst_events[] = { WORST_PARAMS, NOTE(40), NOTE(43), NOTE(47), NOTE(50),
                                                 NOTE(52), NOTE(55), NOTE(59), NOTE(62) };
@@ -63,7 +63,7 @@ static const jim_event gears_worst_high_events[] = { WORST_PARAMS, NOTE(92), NOT
                                                      NOTE(96), NOTE(97), NOTE(98), NOTE(99) };
 /* Gears with its shape between whole waves (a blend: two waveforms an oscillator), the case the unit's setup played
  * (E154): eight notes, c4 to c5, the shape between saw and square. */
-static const jim_event gears_blend_events[] = { { .frame = 0, .type = JIM_EVENT_PARAM, .param = 0, .value = 14000 },
+static const jim_event gears_blend_events[] = { { .frame = 0, .type = JIM_EVENT_PARAM, .param = 2, .value = 14000 },
                                                 NOTE(60), NOTE(62), NOTE(64), NOTE(66), NOTE(67), NOTE(69), NOTE(71),
                                                 NOTE(72) };
 static const jim_scenario gears_blend8 = { "blend8", gears_blend_events, 9, 44100 };

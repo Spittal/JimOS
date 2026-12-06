@@ -13,20 +13,20 @@ turn enc3 1                                 # on
 press synth
 
 expect ui bar.crumbs == synth / gears
-expect ui encoder.enc2 == 43                # green: gears' cutoff, 14000
+expect ui encoder.enc1 == 43                # blue: gears' cutoff, 14000
 press s2                                    # sound 2: never picked, so gears' first preset
 expect log sound 2
 expect ui bar.crumbs == synth / 2 gears: bass
-expect ui encoder.enc2 == 24                # bass: cutoff 8000
-turn enc2 5                                 # edited
-expect ui encoder.enc2 == 29
+expect ui encoder.enc1 == 24                # bass: cutoff 8000
+turn enc1 5                                 # edited
+expect ui encoder.enc1 == 29
 expect screen golden/sounds-2.png
 press s1                                    # back to sound 1, as it was
 expect ui bar.crumbs == synth / gears
-expect ui encoder.enc2 == 43
+expect ui encoder.enc1 == 43
 press s2                                    # sound 2 kept its edit
 expect ui bar.crumbs == synth / 2 gears: bass
-expect ui encoder.enc2 == 29
+expect ui encoder.enc1 == 29
 press s5                                    # sound 5: the fourth preset
 expect ui bar.crumbs == synth / 5 gears: lead
 

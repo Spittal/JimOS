@@ -75,9 +75,9 @@ up help
 press enc4
 expect no ui columns.active
 expect ui bar.crumbs == synth / gears: pad
-expect ui label.enc2 == cutoff
-expect ui encoder.enc2 == 55                # pad: cutoff 18000 of 32767
-expect ui encoder.enc3 == 49                # detune 16000
+expect ui label.enc1 == cutoff
+expect ui encoder.enc1 == 55                # pad: cutoff 18000 of 32767
+expect ui encoder.enc2 == 18                # resonance 6000
 expect screen golden/presets-kept.png
 
 # Opening again: straight to where it came from

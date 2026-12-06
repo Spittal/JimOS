@@ -63,7 +63,7 @@ scripts/check.sh            # ~2 s: safety, layering, tables, host build + tests
 scripts/check.sh --device   # also the Blackfin simulator tests and benchmark, only those whose program changed (seconds): core/ or engines/ changed, releases
 scripts/check.sh --device --full   # every Blackfin test (~130 s): milestones
 cmake --preset host && cmake --build --preset host && ctest --preset host
-./build/host/platform/host/jimos-render chords out.wav gears 3=20000   # engine: sine (default), gears; INDEX=VALUE sets a parameter
+./build/host/platform/host/jimos-render chords out.wav gears 4=20000   # engine: sine (default), gears; INDEX=VALUE sets a parameter (gears' 4: grind)
 python3 -I tools/audio_stats.py out.wav                     # levels, clipping, DC, stereo, brightness
 ./build/host/platform/host/jimos-osc-probe 84 /tmp/saw      # bare oscillators, then audio_stats.py --tone
 scripts/emu-teboot.sh       # TE-BOOT in op1emu with I2C trace (needs local/stock)

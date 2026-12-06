@@ -23,8 +23,8 @@
  * the signal hardly leaves the slack and the sound chops and sputters. So it changes as a note dies away and as the
  * filter envelope moves, not a fixed fuzz.
  *
- * Parameters: shape, cutoff, detune, grind; with shift: sub, resonance, the filter envelope's amount, and whether
- * the grind comes after the filter.
+ * Parameters: cutoff, resonance, shape, sub; with shift: grind, whether the grind comes after the filter, the filter
+ * envelope's amount, detune (the owner, 2026-12-06).
  *
  * Control rate. Envelopes, filter coefficients, gains and the grind's settings are computed once per TICK frames on
  * an absolute grid the engine tracks itself, and gains are interpolated linearly per sample. Because the grid is
@@ -53,7 +53,9 @@
 #define NOT_TURNED 0xFFu
 #define TURNING_FRAMES 24       /* the others stay dim about 0.8 s after a turn (the frame clock: 30 a second) */
 
-enum { PARAM_SHAPE, PARAM_CUTOFF, PARAM_DETUNE, PARAM_GRIND, PARAM_SUB, PARAM_RESONANCE, PARAM_ENV_AMOUNT, PARAM_AFTER };
+/* The owner, 2026-12-06: the filter first. Blue cutoff, green resonance, white shape, orange sub; with shift, blue grind,
+ * green grind after, white the filter envelope, orange detune. */
+enum { PARAM_CUTOFF, PARAM_RESONANCE, PARAM_SHAPE, PARAM_SUB, PARAM_GRIND, PARAM_AFTER, PARAM_ENV_AMOUNT, PARAM_DETUNE };
 
 /*
  * The filter envelope's constants for TICK = 32 at 44.1 kHz (1378.125 ticks per second), from attack time t:
@@ -700,19 +702,19 @@ static JIM_COLD void idle(void *state)
 #define SAW 10923
 #define SQUARE 21845
 
-/* Factory presets (docs/plans/m5-presets.md): shape, cutoff, detune, grind; sub, resonance, env, grind after. The
+/* Factory presets (docs/plans/m5-presets.md): cutoff, resonance, shape, sub; grind, grind after, env, detune. The
  * first seven are Sub's (cutoff, resonance, env and detune where they now sit), on the saw; the rest show the grind. */
 static const jim_module_preset factory[] = {
-    { "bass", { SAW, 8000, 4000, 0, 12000, 9000, 14000, 0 }, 0, 0 },
-    { "pluck", { SAW, 6000, 6000, 0, 0, 14000, 26000, 0 }, 0, 0 },
-    { "pad", { SAW, 18000, 16000, 0, 0, 6000, 6000, 0 }, 0, 0 },
-    { "lead", { SQUARE, 22000, 10000, 0, 0, 16000, 12000, 0 }, 0, 0 },
-    { "brass", { SAW, 12000, 12000, 0, 0, 8000, 22000, 0 }, 0, 0 },
-    { "sweep", { SAW, 4000, 8000, 0, 0, 24000, 30000, 0 }, 0, 0 },
-    { "bright", { SAW, 28000, 14000, 0, 0, 10000, 8000, 0 }, 0, 0 },
-    { "chewed", { SQUARE, 14000, 6000, 20000, 16000, 12000, 18000, 0 }, 0, 0 },
-    { "rattle", { 27000, 20000, 9000, 26000, 0, 14000, 16000, 32767 }, 0, 0 },
-    { "worn sine", { SINE, 30000, 3000, 14000, 20000, 4000, 4000, 32767 }, 0, 0 },
+    { "bass", { 8000, 9000, SAW, 12000, 0, 0, 14000, 4000 }, 0, 0 },
+    { "pluck", { 6000, 14000, SAW, 0, 0, 0, 26000, 6000 }, 0, 0 },
+    { "pad", { 18000, 6000, SAW, 0, 0, 0, 6000, 16000 }, 0, 0 },
+    { "lead", { 22000, 16000, SQUARE, 0, 0, 0, 12000, 10000 }, 0, 0 },
+    { "brass", { 12000, 8000, SAW, 0, 0, 0, 22000, 12000 }, 0, 0 },
+    { "sweep", { 4000, 24000, SAW, 0, 0, 0, 30000, 8000 }, 0, 0 },
+    { "bright", { 28000, 10000, SAW, 0, 0, 0, 8000, 14000 }, 0, 0 },
+    { "chewed", { 14000, 12000, SQUARE, 16000, 20000, 0, 18000, 6000 }, 0, 0 },
+    { "rattle", { 20000, 14000, 27000, 0, 26000, 32767, 16000, 9000 }, 0, 0 },
+    { "worn sine", { 30000, 4000, SINE, 20000, 14000, 32767, 4000, 3000 }, 0, 0 },
 };
 
 static const char *const notes[JIM_HELP_LINES] = {
@@ -730,14 +732,14 @@ const jim_module jim_engine_gears = {
     .bulk_size = GEARS_ART_BYTES, /* the screen's art, drawn once a frame */
     .flags = JIM_FLAG_VOICE,
     .params = {
-        { "shape", SAW },
         { "cutoff", 14000 },
-        { "detune", 9000 },
-        { "grind", 0 },
-        { "sub", 0 },
         { "resonance", 12000 },
-        { "env", 16000 },
+        { "shape", SAW },
+        { "sub", 0 },
+        { "grind", 0 },
         { "grind after", 0 },
+        { "env", 16000 },
+        { "detune", 9000 },
     },
     .help = { notes[0], notes[1] },
     .presets = factory,

@@ -214,13 +214,13 @@ turn enc4 1          # add new modulator
 press enc4
 press enc4
 expect ui bar.crumbs == synth / 2/2 lfo
-turn enc4 2          # its target: gears' shape (the first parameter it can move)
+turn enc4 2          # its target: gears' cutoff (the first parameter it can move)
 down shift
 press t4
 up shift
 expect ui list.rows == 3
 expect ui list.selected == lfo
-expect ui list.value == shape
+expect ui list.value == cutoff
 turn enc1 5          # blue: the second's rate, from the list
 expect screen golden/m5-modulators.png
 down help
@@ -235,9 +235,9 @@ down shift
 turn enc4 -1
 up shift
 expect ui list.selected == lfo
-expect ui list.value == shape
+expect ui list.value == cutoff
 turn enc4 1
-expect ui list.value != shape
+expect ui list.value != cutoff
 # T4 shows the one shown last; a blue click from the list goes back to it
 press enc1
 expect ui bar.crumbs == synth / 1/2 lfo

@@ -13,7 +13,7 @@
 #include "jim/scenarios.h"
 #include "support/test.h"
 
-#define GOLDEN_GEARS_CHORDS 0x4c1db7afu
+#define GOLDEN_GEARS_CHORDS 0xd56a7b5fu
 
 #define MAX_BLOCK 512u
 #define RATE 44100u

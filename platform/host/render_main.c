@@ -51,7 +51,7 @@ int main(int argc, char **argv)
     }
 
     /* INDEX=VALUE after the engine: a parameter set at the first frame, before the scenario's events
-     * (jimos-render chords out.wav gears 3=30000: gears' grind at 30000). */
+     * (jimos-render chords out.wav gears 4=30000: gears' grind at 30000). */
     static jim_event events[1024];
     size_t count = 0;
     for (int a = 4; a < argc && count < 16; a++) {

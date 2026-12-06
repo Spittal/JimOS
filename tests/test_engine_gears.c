@@ -12,13 +12,13 @@
 #include "jim/scenarios.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0x5f887cd0u
+#define GOLDEN_CHORDS 0x1bd2fa35u
 /* The shared voice's play modes (jim/dsp/voice.h): mono with glide, legato, unison, bend and stop, in that order. */
 #define GOLDEN_PLAY_MODES 0xf61b8839u
 #define GOLDEN_GRIND 0xebd40d3eu
 /* The screen (screen.c): its pixels, everything on, eight notes sounding. Look at it before changing this:
  * ./jimos screenshot out.png --do "press synth; ..." (tests/ui/gears.jss draws the same). */
-#define GOLDEN_SCREEN 0xf90edbb9u
+#define GOLDEN_SCREEN 0x1a2f9d2du
 
 #define MAX_BLOCK 64u
 #define STATE_WORDS 2048u
@@ -33,13 +33,13 @@ static uint64_t state_memory[STATE_WORDS];
 /* Grind before the filter, then after it; the sub in; the shape through its three spans (sine to saw, saw to square,
  * square to the narrowest pulse) while a chord sounds and dies away, so the backlash hears loud and quiet. */
 static const jim_event grind_events[] = {
-    PARAM(0, 3, 22000), PARAM(0, 4, 16000), PARAM(0, 0, 0),
+    PARAM(0, 4, 22000), PARAM(0, 3, 16000), PARAM(0, 2, 0),
     ON(0, 43), ON(0, 50), ON(0, 55),
-    PARAM(300, 0, 8000), PARAM(600, 0, 16000), PARAM(900, 0, 26000), PARAM(1200, 0, 32767),
+    PARAM(300, 2, 8000), PARAM(600, 2, 16000), PARAM(900, 2, 26000), PARAM(1200, 2, 32767),
     OFF(1400, 43), OFF(1400, 50), OFF(1400, 55),
-    PARAM(2000, 7, 32767), PARAM(2000, 0, 10923), PARAM(2000, 5, 24000),
+    PARAM(2000, 5, 32767), PARAM(2000, 2, 10923), PARAM(2000, 1, 24000),
     ON(2000, 36), ON(2000, 48),
-    PARAM(2400, 3, 32767), PARAM(2700, 2, 20000),
+    PARAM(2400, 4, 32767), PARAM(2700, 7, 20000),
     OFF(2900, 36), OFF(2900, 48),
 };
 static const jim_scenario grind_scenario = { "grind", grind_events, sizeof grind_events / sizeof grind_events[0],
@@ -128,7 +128,7 @@ static void test_grind(void)
  * knee allows: the peak of one held note, clean against ground hard. */
 static q31 peak_of(q15 grind)
 {
-    const jim_event events[] = { PARAM(0, 3, grind), ON(0, 48) };
+    const jim_event events[] = { PARAM(0, 4, grind), ON(0, 48) };
     const jim_scenario held = { "held", events, 2, MS(400) };
     jim_runner runner;
     CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_gears, state_memory, sizeof state_memory, 32, held.events,
@@ -212,7 +212,7 @@ static int same_screens(void)
     return 1;
 }
 
-static const q15 everything[JIM_PARAM_COUNT] = { 27000, 32767, 20000, 26000, 30000, 28000, 16000, 0 };
+static const q15 everything[JIM_PARAM_COUNT] = { 32767, 28000, 27000, 30000, 26000, 0, 16000, 20000 };
 
 /* The art drawn once by idle() and copied a strip at a time is the picture drawn straight into each strip; drawn
  * whole, the same again; and nothing below the art (the bottom bar's rows) is touched. Golden: the same bits on the
@@ -244,7 +244,7 @@ static void test_screen(void)
 /* Sounding, the driver turns, and the screen asks to be redrawn; silent and still, it doesn't. */
 static void test_screen_moves(void)
 {
-    static const q15 quiet[JIM_PARAM_COUNT] = { 10923, 14000, 9000, 0, 0, 12000, 16000, 0 };
+    static const q15 quiet[JIM_PARAM_COUNT] = { 14000, 12000, 10923, 0, 0, 0, 16000, 9000 };
     screen_state(state_memory, 1, quiet);
     CHECK(jim_engine_gears.animating(state_memory));
     draw_into(state_memory, screen_a, 20);

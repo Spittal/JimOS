@@ -134,14 +134,17 @@ oscillator's wave. The gears turn with the sound, as loud as the voices are.
 
 | Encoder | Sound | Picture |
 |---|---|---|
-| blue | **shape**: sine, saw, square, narrow pulse | the teeth's profile, on every gear; a whole wave named top left |
-| green | **cutoff** | how many gears the driver turns (1-6) |
-| white | **detune** | the train pulled out of line; a white ghost of the driver, slipped round and lifted |
-| orange | **grind**: backlash, the slack between teeth | a ring round the driver's hub; sparks where teeth meet |
-| shift blue | sub oscillator | a big ring under the movement |
-| shift green | resonance | rings round the last gear |
+| blue | **cutoff** | how many gears the driver turns (1-6) |
+| green | **resonance** | rings round the last gear |
+| white | **shape**: sine, saw, square, narrow pulse | the driver; every gear's teeth the wave's profile; a whole wave named top left |
+| orange | **sub** oscillator | a big ring under the movement |
+| shift blue | **grind**: backlash, the slack between teeth | a ring round the driver's hub; sparks where teeth meet |
+| shift green | grind after the filter | named top left ("grind after filter") |
 | shift white | filter envelope | |
-| shift orange | grind after the filter | named top left ("grind after filter") |
+| shift orange | detune | the train pulled out of line; a ghost of the driver, slipped round and lifted |
+
+The encoders as the owner set them (2026-12-06): the filter first. The first table (shape, cutoff, detune, grind)
+was the build's until then.
 
 **DSP:** E154. **Drawing:** E157: the art drawn once a frame into 85 KB of big memory in `idle()`, copied into each
 strip by `draw()`; motion at 15 frames a second.

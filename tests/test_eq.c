@@ -13,7 +13,7 @@
 #include "jim/ui.h"
 #include "support/test.h"
 
-#define GOLDEN_GEARS_CHORDS 0x94a04ee3u
+#define GOLDEN_GEARS_CHORDS 0x495a98f4u
 
 #define MAX_BLOCK 64u
 #define BOOST Q15_MAX /* +12 dB (11.999) */
