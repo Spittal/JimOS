@@ -795,6 +795,24 @@ int main(void)
         jim_str_append(line, sizeof line, n);
         jim_str_append(line, sizeof line, ((sdbctl >> 1) & 7u) == 2u ? ", 64 MB" : ", NOT 64 MB");
         jim_hal_log(((sdbctl >> 1) & 7u) == 2u ? JIM_LOG_INFO : JIM_LOG_ERROR, "sdram", line);
+        /* E152: what sets memory DMA's speed, read only, so a start from NAND and a RAM run can be compared (a 31 MB
+         * clear took 1.12 s from one, 0.47 s from the other): EBIU_SDGCTL (HRM p7-66), EBIU_SDRRC (p7-59),
+         * EBIU_AMGCTL (p7-20), DMA_TC_PER (p6-94), PLL_CTL and PLL_DIV (p18-27). */
+        static const struct {
+            const char *name;
+            uint32_t at;
+            uint8_t wide;
+        } regs[] = { { " SDGCTL ", 0xFFC00A10u, 1 }, { " SDRRC ", 0xFFC00A18u, 0 }, { " AMGCTL ", 0xFFC00A00u, 0 },
+                     { " TC_PER ", 0xFFC00B0Cu, 0 }, { " PLL_CTL ", 0xFFC00000u, 0 }, { " PLL_DIV ", 0xFFC00004u, 0 } };
+        char timing[112];
+        jim_str_copy(timing, sizeof timing, "timing:");
+        for (unsigned i = 0; i < sizeof regs / sizeof regs[0]; i++) {
+            const uint32_t v = regs[i].wide ? *(volatile uint32_t *)regs[i].at : *(volatile uint16_t *)regs[i].at;
+            jim_str_append(timing, sizeof timing, regs[i].name);
+            jim_hex(n, v, regs[i].wide ? 8 : 4);
+            jim_str_append(timing, sizeof timing, n);
+        }
+        jim_hal_log(JIM_LOG_INFO, "sdram", timing);
     }
     jim_op1_usb_on_vendor_in(vendor_in); /* the log: jimos log (E37) */
     jim_op1_usb_on_vendor_out(vendor_out); /* images to run from RAM (jimos run, E45), input events (jimos do, E61) */

@@ -37,7 +37,9 @@ uint8_t jim_op1_bulk[JIM_OP1_BULK_BYTES] __attribute__((section(".bulk"), aligne
  * done, nonzero on an error or after 3 s. The source is one zero word, read again and again. */
 int jim_op1_mdma_zero(void *p, uint32_t bytes)
 {
-    static const uint32_t zero = 0;
+    /* E152: in L1 (.bss, bank A: zeroed at start), not .rodata, which op1.ld puts in SDRAM for this file: there every
+     * word written was a word read from SDRAM too, the bus turning round between them (a 31 MB clear 1.12 s). */
+    static uint32_t zero;
     uint32_t words = bytes / 4u, row = words, rows = 1u;
     if (words > 0xFFFFu) { /* 2D: rows of ROW words; what's left over is done as a second, 1D pass */
         row = ROW;

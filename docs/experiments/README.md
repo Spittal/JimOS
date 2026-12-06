@@ -7163,3 +7163,18 @@ isn't known: a bus recovery would be new writes to the I2C controller (SAFETY.md
 **Also:** `bench/bench_os_draw.c`, the shell's frame drawn in 20-row strips as the unit does, in the simulator: the
 synth page about 427,000 cycles a frame (1.1 ms at 400 MHz; flat memory: the unit's 4-6 ms is the instruction cache
 and SDRAM). With `--profile-pc` it gives the functions.
+
+## E152: Memory DMA's clears 4x faster: their zero was read from SDRAM (2026-12-05, platform lane)
+
+**Seen:** a 31 MB clear (the multitrack's share, at every start) took 1.12 s, about 28 MB/s, in every start but one
+RAM run (0.47 s, the panel's video probably stopped by a standby before it). Logged now at each start, read only
+(`sdram: timing`): SDGCTL C41111C9, SDRRC 026B, AMGCTL 01F2 (E103's CDPRIO), DMA_TC_PER 0000, PLL_CTL 2000, PLL_DIV
+0005: the same from NAND and from RAM.
+
+**Cause:** `jim_op1_mdma_zero`'s source, one zero word read again and again, was a `static const`: in `.rodata`,
+which op1.ld sends to SDRAM for bulk.c (E99's list). Every word written to SDRAM was a word read from SDRAM, the bus
+turning round between them, behind the video.
+
+**Fixed:** the word in `.bss` (L1 bank A, zeroed at start; 4 bytes). **Measured (the unit, RAM run, the panel
+streaming):** 31 MB 1.12 s -> 0.278 s (114 MB/s), the album's 6 MB 0.336 -> 0.091 s. The start's clears 1.45 -> 0.37 s;
+every clear (a module's bulk, E146's sweep) gains the same.
