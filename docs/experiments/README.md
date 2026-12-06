@@ -7574,4 +7574,36 @@ NMI, crash, stall: each restarted by itself and was reported at the next boot); 
 `ppi 00080800` each, 195 passes a second while the log wasn't read over USB, 0 late); a dry run from RAM (mounted in
 0.94 s, the setup restored, the cache's self-test ok, 0 late); the emulator gate.
 
-## E160: The screen drawn whole, not in strips: what the strips cost, and a plan (in progress, svg lane)
+## E160: The screen drawn whole, not in strips: what the strips cost, and a plan (2026-12-06, svg lane)
+
+**Asked (the owner):** whether drawing in 20-row strips and copying only changed blocks still fits the graphics JimOS
+wants (Gears, Belt, Toad, SVG art), given that Gears already works round it and the tape and sampler "have always
+been a little bit choppy". The plan is [docs/plans/display.md](../plans/display.md); the owner approved its direction
+and the module ABI's change.
+
+**Read:** `hal_op1.c` (`present_rows`), `op1_display.c`, `os.c`'s frame clock and regions, `module.h`, every module's
+`draw()`, E40, E41, E87, E89, E103, E151, E156. The strips answered E40 (the core's SDRAM traffic shifting the
+picture) and E87 (tiles walking the scene 50 times). E103 and E156 have since fixed the first at its root.
+
+**Measured** (`bench/bench_os_frame.c`, simulator cycles a frame; no cache or SDRAM model, so the walks' cost only):
+
+| Page | 8 strips | Whole | |
+|---|---|---|---|
+| Gears (its art copied) | 202 K | 126 K | 1.6x |
+| the tape with a take, stopped or rolling | 1,077 K | 323 K | 3.3x |
+| the mixer | 523 K | 193 K | 2.7x |
+| the drum synth, two keys held | 726 K | 378 K | 1.9x |
+
+**Found in the code:** over a dozen hand-written row tests in six modules (Gears, the tape, the sampler, the drum
+sampler, the recorder, the library); Gears' 85 KB art buffer and its copy; one panel frame, read by the panel while
+blocks are copied into it; `draw()` reading the module's state 8 times a frame while the audio interrupt writes it;
+`module.h` silent on all of it; the simulator drawing whole, so its goldens never show the unit's way.
+
+**Not found:** the Gears display bugs the owner sees when turning encoders. Each encoder turned in the simulator drew
+clean pictures.
+
+**Device check for the Platform lane (display.md, stage 0):** on the shell's synth page, Gears with 8 notes, the tape
+rolling with takes, the sampler with a sample and notes held, and the mixer: a present's time, its drawing share,
+blocks copied, and the gap between frames (shortest, mean, longest over 10 s); then the same from a diagnostic image
+that draws once into a canvas in cached SDRAM. The gate: no slower on the shell's page at rest, faster on the tape,
+the mixer and Gears, 0 late, no PPI underrun.

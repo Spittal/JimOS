@@ -182,7 +182,8 @@ are about 0.4-0.5 M (1-1.3 ms, 3-4 % at 30 fps).
 2. **Option B for art:** a host converter for the subset above. It bakes transforms, `use` and dashes, decodes
    Illustrator's ids, and rejects what it can't draw, with a message. It writes a scene for the module and a header
    of part names. No SVG parser on the unit.
-3. **A retained scene with a cached static layer:** load the scene into big memory and draw its still parts once
+3. **A retained scene with a cached static layer** (on the kept screen of [display.md](display.md), once that is
+   built: no module then keeps its own copy of the screen)**:** load the scene into big memory and draw its still parts once
    into a layer in `idle()` (as Gears does with its art). Each frame, restore the dirty rectangles from the layer and
    draw the moving parts, found once by id: their transform, visibility, colour, alpha, or a path swapped between
    prepared shapes (a mouth's vowels).
