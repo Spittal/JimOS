@@ -18,7 +18,7 @@ press t1
 up shift
 expect ui columns.active == left
 expect ui left.selected == gears
-expect ui left.rows == 4                   # gears, sine, sampler, belt
+expect ui left.rows == 5                   # gears, sine, sampler, belt, toad
 expect ui left.1 == sine
 expect ui right.rows == 2                   # init, save new preset (gears is in play; no presets while prototyped)
 expect ui right.0 == init

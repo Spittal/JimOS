@@ -28,7 +28,7 @@ endfunction()
 jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_gears jim_runtime jim_scenarios)
 
 # The modules every jimos-os image registers (os_main.c): M5's too (ADR 0009); off L1 by op1.ld (E109).
-set(JIM_OS_IMAGE_LIBS jim_os jim_engine_gears jim_engine_belt jim_engine_tape jim_engine_drive jim_engine_eq jim_engine_sine
+set(JIM_OS_IMAGE_LIBS jim_os jim_engine_gears jim_engine_belt jim_engine_toad jim_engine_tape jim_engine_drive jim_engine_eq jim_engine_sine
     jim_engine_drumsynth jim_engine_sampler jim_engine_drumsampler jim_engine_library jim_engine_endless jim_engine_arp
     jim_engine_metronome jim_engine_mixer jim_engine_recorder jim_engine_delay jim_engine_reverb jim_engine_lfo)
 
