@@ -17,6 +17,7 @@ void jim_state_init(jim_state_work *w)
     s->input.gain_half_db = 0;
     s->input.gain_applied = 0;
     s->changed_by = 0;
+    jim_groove_resolve(&s->groove, JIM_GROOVE_SWING16, 0);
     w->locate = 0;
     w->locate_frames = 0;
     w->take = 0;
@@ -77,6 +78,14 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
         w->take = 1;
         w->take_id = v;
         break;
+    case JIM_ACTION_SET_GROOVE: { /* JIM_GROOVE_ACTION(type, amount): resolved here, multiplies only (groove.h) */
+        const uint32_t type = ((uint32_t)v >> 8) & 0xFFu;
+        if (type >= JIM_GROOVE_TYPES || ((uint32_t)v >> 16)) {
+            return;
+        }
+        jim_groove_resolve(&w->state.groove, (uint8_t)type, (int8_t)(uint8_t)v);
+        break;
+    }
     case JIM_ACTION_SET_INPUT:
         if (v < 0 || v > 255) {
             return;

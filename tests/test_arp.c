@@ -211,6 +211,43 @@ static void test_edges(void)
     CHECK(note_run_find(&run, JIM_EVENT_NOTE_ON, 120, F(220)) > 0);
 }
 
+/* The song's groove (ADR 0014): swing 16 at 100 holds the "e" and "a" 8 ticks back and plays them softer; at any chunk
+ * size the same. The arp starts on tick 20: its steps at 20, 44, 68 and 92 fall in sixteenths 0, 1, 2 and 3. */
+static int velocity_of(uint8_t note)
+{
+    for (uint32_t i = 0; i < run.count; i++) {
+        if (run.log[i].type == JIM_EVENT_NOTE_ON && run.log[i].note == note) {
+            return run.log[i].velocity;
+        }
+    }
+    return -1;
+}
+
+static void test_groove(void)
+{
+    jim_groove g;
+    jim_groove_resolve(&g, JIM_GROOVE_SWING16, 100);
+    note_run_groove = &g;
+    play(chord_events, 6, F(120), 12000);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, 0), 4594);  /* tick 20: on time */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0), 11944); /* tick 44 + 8: 11943.75 */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 67, 0), 15619); /* tick 68: on time */
+    CHECK_EQ_I(velocity_of(60), 100);
+    CHECK_EQ_I(velocity_of(64), 88); /* 100 x 112 / 128 */
+    CHECK_EQ_I(velocity_of(67), 97); /* 100 x 124 / 128 = 96.9 */
+    const uint32_t h = run.hash;
+    const note_script s = { chord_events, 6, 0, 0 };
+    note_run_go(&run, &jim_engine_arp, state, sizeof state, &s, F(120), 7, 12000);
+    CHECK_EQ_I(run.hash, h);
+    note_run_go(&run, &jim_engine_arp, state, sizeof state, &s, F(120), 1, 12000);
+    CHECK_EQ_I(run.hash, h);
+    jim_groove_resolve(&g, JIM_GROOVE_ACCENT, 0); /* none: as without */
+    play(chord_events, 6, F(120), 12000);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0), 10107);
+    CHECK_EQ_I(velocity_of(64), 100);
+    note_run_groove = 0;
+}
+
 int main(void)
 {
     RUN(test_chord);
@@ -219,5 +256,6 @@ int main(void)
     RUN(test_hold);
     RUN(test_script);
     RUN(test_edges);
+    RUN(test_groove);
     return test_summary();
 }

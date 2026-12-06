@@ -26,6 +26,7 @@ static inline void host_sync(void)
     host_state.transport.clock.beats_per_bar = w->transport.clock.beats_per_bar;
     host_state.input = w->input;
     host_state.changed_by = w->changed_by;
+    host_state.groove = w->groove;
 }
 
 /* The starting state, with a clock: `frames_per_tick_q16` heard and on the grid (0: none), at bpm_x100, in `beats`. */

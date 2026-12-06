@@ -1,6 +1,7 @@
 /* The metronome (docs/plans/m5-time.md; the OP-1 guide 10, p. 32-33): the clock slot's module (JIM_MODULE_CLOCK). It
  * sets the tempo every module reads (its clock_out: BPM, beats a bar, running) and makes the click. The tempo key shows
- * its page; pressed again there, it taps the tempo. */
+ * its page; pressed again there, it taps the tempo. It sets the song's groove too (ADR 0014): the core keeps it, the
+ * sequencers play it. */
 #ifndef JIM_ENGINES_METRONOME_H
 #define JIM_ENGINES_METRONOME_H
 
@@ -9,9 +10,10 @@
 enum {
     JIM_METRONOME_PARAM_TEMPO, /* blue: endless, a BPM a detent (40-300) */
     JIM_METRONOME_PARAM_METER, /* green: beats a bar, 2 to 7 (choices; 4 to start) */
-    JIM_METRONOME_PARAM_LEVEL, /* white: the click's level */
-    JIM_METRONOME_PARAM_CLICK, /* orange: the click's pitch; all the way down, off (the guide, 10.3) */
+    JIM_METRONOME_PARAM_LEVEL, /* white: the click's level; all the way down, off */
+    JIM_METRONOME_PARAM_GROOVE, /* orange: the song's groove amount, the middle none (ADR 0014) */
     JIM_METRONOME_PARAM_FINE,  /* shift + blue: endless, 0.1 BPM a detent (the guide, 10.2) */
+    JIM_METRONOME_PARAM_GROOVE_TYPE = 7, /* shift + orange: which groove (jim_groove_names) */
 };
 
 #define JIM_METRONOME_TAPS 4u            /* intervals averaged */

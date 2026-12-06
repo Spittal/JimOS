@@ -20,6 +20,7 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/groove.h"
 #include "jim/dsp/tick.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
@@ -86,6 +87,9 @@ typedef struct endless_state {
     uint8_t pending_count;
     jim_tick_reader reader;
     const jim_clock *clock;
+    const jim_groove *groove;  /* the song's (jim_state.groove, ADR 0014); null without a host */
+    jim_groove_queue queued;   /* grid steps the groove holds back */
+    jim_groove_hit hit;        /* the groove of the step playing: its velocity */
 } endless_state;
 
 static uint32_t choice(q15 value, uint32_t n)
@@ -152,6 +156,7 @@ static void put_step(endless_state *s, uint8_t note, uint8_t velocity)
 
 static void stop(endless_state *s)
 {
+    jim_groove_clear(&s->queued);
     s->playing = 0;
     s->starting = 0;
     silence(s);
@@ -159,6 +164,7 @@ static void stop(endless_state *s)
 
 static void start(endless_state *s)
 {
+    jim_groove_clear(&s->queued);
     s->playing = 1;
     s->starting = 1;
     s->pos = s->direction == REVERSE && s->count ? (uint8_t)(s->count - 1u) : 0u;
@@ -177,6 +183,8 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->root = JIM_ENDLESS_ROOT;
     s->rng = 0x2545F491u;
     s->clock = config && config->state ? &config->state->transport.clock : NULL;
+    s->groove = config && config->state ? &config->state->groove : NULL;
+    s->hit.scale = JIM_GROOVE_UNITY;
     timing(s);
 }
 
@@ -410,7 +418,8 @@ static uint32_t play_step(endless_state *s, jim_event *out, uint32_t n, uint32_t
     const uint32_t k = step_notes(s, i, notes);
     for (uint32_t j = 0; j < k; j++) {
         s->sounding[j] = transposed(s, notes[j]);
-        n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, s->sounding[j], s->velocity[i] ? s->velocity[i] : VELOCITY);
+        n = emit(out, n, max, frame, JIM_EVENT_NOTE_ON, s->sounding[j],
+                 jim_groove_velocity(s->velocity[i] ? s->velocity[i] : VELOCITY, s->hit));
     }
     return n;
 }
@@ -439,6 +448,7 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
     if (s->crank) { /* by hand: one step a chunk, sounding a step's length unless the keys play it */
         const int back = s->crank < 0;
         s->crank = (int8_t)(back ? s->crank + 1 : s->crank - 1);
+        s->hit = (jim_groove_hit){ 0, JIM_GROOVE_UNITY, 0 }; /* by hand: as played */
         n = play_step(s, out, n, max, 0, back);
         s->crank_note_ticks = step_ticks[s->step];
     }
@@ -454,16 +464,22 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
         if (!s->playing) {
             continue;
         }
+        int due;
         if (s->starting) {
             s->starting = 0;
             s->pair_tick = 0;
+            due = 1;
+        } else {
+            if (++s->pair_tick >= s->pair) {
+                s->pair_tick = 0;
+            }
+            due = s->pair_tick == 0 || s->pair_tick == s->swung;
+        }
+        /* a grid step due now plays when the song's groove says (ADR 0014): at once with none */
+        if (due && !jim_groove_push(&s->queued, s->groove, ticks[t], c ? c->beats_per_bar : 4u, &s->hit)) {
             n = grid_step(s, out, n, max, at[t]);
-            continue;
         }
-        if (++s->pair_tick >= s->pair) {
-            s->pair_tick = 0;
-        }
-        if (s->pair_tick == 0 || s->pair_tick == s->swung) {
+        while (jim_groove_take(&s->queued, ticks[t], &s->hit)) {
             n = grid_step(s, out, n, max, at[t]);
         }
     }
