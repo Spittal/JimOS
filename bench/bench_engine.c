@@ -61,6 +61,12 @@ static const jim_event gears_worst_events[] = { WORST_PARAMS, NOTE(40), NOTE(43)
                                                 NOTE(52), NOTE(55), NOTE(59), NOTE(62) };
 static const jim_event gears_worst_high_events[] = { WORST_PARAMS, NOTE(92), NOTE(93), NOTE(94), NOTE(95),
                                                      NOTE(96), NOTE(97), NOTE(98), NOTE(99) };
+/* Gears with its shape between whole waves (a blend: two waveforms an oscillator), the case the unit's setup played
+ * (E154): eight notes, c4 to c5, the shape between saw and square. */
+static const jim_event gears_blend_events[] = { { .frame = 0, .type = JIM_EVENT_PARAM, .param = 0, .value = 14000 },
+                                                NOTE(60), NOTE(62), NOTE(64), NOTE(66), NOTE(67), NOTE(69), NOTE(71),
+                                                NOTE(72) };
+static const jim_scenario gears_blend8 = { "blend8", gears_blend_events, 9, 44100 };
 static const jim_scenario gears_worst8 = { "worst8", gears_worst_events, 12, 44100 };
 static const jim_scenario gears_worst_high8 = { "worst-high8", gears_worst_high_events, 12, 44100 };
 
@@ -125,6 +131,7 @@ int main(void)
         { &jim_engine_gears, &jim_scenario_sustain8, 8 },
         { &jim_engine_gears, &jim_scenario_glide8, 8 },
         { &jim_engine_gears, &jim_scenario_high8, 8 },
+        { &jim_engine_gears, &gears_blend8, 8 },
         { &jim_engine_gears, &gears_worst8, 8 },
         { &jim_engine_gears, &gears_worst_high8, 8 },
     };

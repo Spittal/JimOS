@@ -7269,6 +7269,21 @@ falls back).
 `jimos do "turn enc4 20; down c4; wait 1500; up c4"` should sound gritty, and quiet notes sputter. The log's CPU line
 with eight notes held should sit near Sub's plus 2 %.
 
+**On the unit (the Platform lane, 2026-12-06).** The page as above, Gears' state in fast memory, 0 late; but
+synth/gears read 242 per mille with eight notes held and grind off, against this bench's 151. Not code fetch: with the
+data cache on, the same; with Gears' code put in L1 (a diagnostic build, not kept), 236. The bench at the unit's notes
+(c4 to c5) and at 16- or 64-frame blocks still said 151-159, so the unit was playing a different sound: a shape near
+the saw but not on it. A blend runs two waveforms an oscillator: between saw and square 209, sine and saw 216,
+square and pulse 191 (per mille, eight voices). The load-test image's two synth LFOs, whose default target is the
+first parameter (Sub's cutoff, now Gears' shape), measure the same 244-246.
+
+**Changed.** A shape within 300 of a whole wave (2.7 % of a span: the bars' 33 is 10650-10977) now plays that wave on
+its own path (before: within 11); the two oscillators of a whole wave run in one loop, a blend's apart (in one loop a
+blend spills). Simulator, per mille, eight voices: the default 151 -> 141, a blend 209 -> 207, the narrow pulse 191 ->
+178, everything on 289 -> 276. The output is the same bits wherever the shape is exact (every golden); the tape
+sessions' four screenshots move by a pixel (their shape sits in the new band). `bench_engine` keeps a blend case
+(blend8). A blend still costs about 1.45 times a whole wave: two waveforms is the price of the morph.
+
 ## E155: The "hang" after switching off was the power switch on battery (2026-12-06, platform lane)
 
 **Seen (SOUND24, the owner's session):** at the next start `crash: no clean restart: hung, or power`, `main loop at

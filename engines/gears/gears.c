@@ -63,7 +63,9 @@ static const jim_adsr_shape filter_shape = {
 };
 
 #define DETUNE_PER_STEP 573  /* 30 cents at Q15_MAX: 2^(30/1200) - 1 in Q15 */
-#define SNAP 33              /* 0.1% of a span, Q15 */
+#define SNAP 900             /* 2.7% of a span, Q15 (300 of the dial's 32767): a shape the bars show at a whole
+                                      * wave's percent (33 is 10650-10977, the saw 10923) plays that wave, on its own
+                                      * cheaper path; a 2.7% blend is not heard */
 #define HALF_CYCLE 0x80000000u
 #define NARROWEST 0x1999999au /* the narrowest pulse: a tenth of a cycle */
 /* The second oscillator's level reaches full at an eighth of the detune's range (about 4 cents). */
@@ -155,8 +157,8 @@ static void set_param(gears_state *s, uint8_t index, q15 value)
         if (along >= 3 * 32768 - 3) {
             s->morph = Q15_MAX;
         }
-        /* Within 0.1% of a whole wave, the whole wave: a pure sine or saw has a path of its own (one oscillator, not
-         * two crossfaded), and the presets sit on them. */
+        /* Near a whole wave, the whole wave: a pure sine or saw has a path of its own (one waveform an oscillator,
+         * not two crossfaded), and the presets sit on them. */
         if (s->morph < SNAP) {
             s->morph = 0;
         } else if (s->morph > Q15_MAX - SNAP && s->span < SPAN_SQUARE_PULSE) {
@@ -404,84 +406,72 @@ static void render_voice(const gears_state *s, voice *v, q31 *restrict left, q31
 {
     q31 buffer[TICK];
 
-    /* Pass 1: the first oscillator, then the second and the sub added in when they sound, each at half its +-0.5
-     * (the three together +-0.75 at most, nominally), leaving the filter headroom for its resonance. The narrow
-     * pulse's peak is higher, so the sums saturate. */
+    /* Pass 1: the oscillators, both in one loop when the second sounds (the buffer written once), then the sub added in
+     * when it sounds (a whole wave's two oscillators in one loop; a blend's apart, below). Each at half its +-0.5 (the
+     * three together +-0.75 at most, nominally), leaving the filter headroom for its resonance; the narrow pulse's
+     * peak is higher, so the sums saturate. The span is the same for the whole tick, so the branch is outside. */
     {
-        jim_phase p = v->phase1;
-        const uint32_t inc = v->increment1;
-        const jim_blep_norm n = v->norm1;
-        const q15 morph = s->morph;
+        jim_phase p1 = v->phase1, p2 = v->phase2;
+        const uint32_t inc1 = v->increment1, inc2 = v->increment2, width = s->width;
+        const jim_blep_norm n1 = v->norm1, n2 = v->norm2;
+        const q15 morph = s->morph, level2 = s->osc2_level;
+#define OSC_PASS(ONE)                                                                                                 \
+    if (level2 > 0) {                                                                                                 \
+        for (uint32_t i = 0; i < frames; i++, p1 += inc1, p2 += inc2) {                                              \
+            buffer[i] = q31_add_sat(ONE(p1, inc1, n1) >> 1, q31_mul_q15(ONE(p2, inc2, n2) >> 1, level2));          \
+        }                                                                                                             \
+    } else {                                                                                                          \
+        for (uint32_t i = 0; i < frames; i++, p1 += inc1) {                                                          \
+            buffer[i] = ONE(p1, inc1, n1) >> 1;                                                                       \
+        }                                                                                                             \
+        p2 += inc2 * frames; /* silent, but in step: no jump when it fades in */                                     \
+    }
+/* A blend (two waveforms an oscillator) has too many live values for one loop of both: each its own loop (the
+ * simulator, a voice-sample: the saw-square span 207 against 211 in one loop, the pulse 178 against 196). */
+#define OSC_PASS_SPLIT(ONE)                                                                                           \
+    for (uint32_t i = 0; i < frames; i++, p1 += inc1) {                                                              \
+        buffer[i] = ONE(p1, inc1, n1) >> 1;                                                                           \
+    }                                                                                                                 \
+    if (level2 > 0) {                                                                                                 \
+        for (uint32_t i = 0; i < frames; i++, p2 += inc2) {                                                          \
+            buffer[i] = q31_add_sat(buffer[i], q31_mul_q15(ONE(p2, inc2, n2) >> 1, level2));                        \
+        }                                                                                                             \
+    } else {                                                                                                          \
+        p2 += inc2 * frames;                                                                                          \
+    }
+#define SINE_(p, inc, n) (jim_sine_at(p) >> 1)
+#define SAW_(p, inc, n) (jim_blep_saw(p, inc, n) >> 1)
+#define SINE_SAW_(p, inc, n) osc_sine_saw(p, inc, n, morph)
+#define SAW_SQUARE_(p, inc, n) osc_saw_square(p, inc, n, morph)
+#define PULSE_(p, inc, n) osc_pulse(p, inc, n, width)
         switch (s->span) {
         case SPAN_SINE_SAW:
             if (morph == 0) {
-                for (uint32_t i = 0; i < frames; i++, p += inc) {
-                    buffer[i] = jim_sine_at(p) >> 2;
-                }
+                OSC_PASS(SINE_)
             } else {
-                for (uint32_t i = 0; i < frames; i++, p += inc) {
-                    buffer[i] = osc_sine_saw(p, inc, n, morph) >> 1;
-                }
+                OSC_PASS_SPLIT(SINE_SAW_)
             }
             break;
         case SPAN_SAW_SQUARE:
             if (morph == 0) {
-                for (uint32_t i = 0; i < frames; i++, p += inc) {
-                    buffer[i] = jim_blep_saw(p, inc, n) >> 2;
-                }
+                OSC_PASS(SAW_)
             } else {
-                for (uint32_t i = 0; i < frames; i++, p += inc) {
-                    buffer[i] = osc_saw_square(p, inc, n, morph) >> 1;
-                }
+                OSC_PASS_SPLIT(SAW_SQUARE_)
             }
             break;
         default:
-            for (uint32_t i = 0; i < frames; i++, p += inc) {
-                buffer[i] = osc_pulse(p, inc, n, s->width) >> 1;
-            }
+            OSC_PASS_SPLIT(PULSE_)
             break;
         }
-        v->phase1 = p;
-    }
-    {
-        jim_phase p = v->phase2;
-        const uint32_t inc = v->increment2;
-        if (s->osc2_level > 0) {
-            const jim_blep_norm n = v->norm2;
-            const q15 morph = s->morph, level = s->osc2_level;
-            switch (s->span) {
-            case SPAN_SINE_SAW:
-                if (morph == 0) {
-                    for (uint32_t i = 0; i < frames; i++, p += inc) {
-                        buffer[i] = q31_add_sat(buffer[i], q31_mul_q15(jim_sine_at(p) >> 2, level));
-                    }
-                } else {
-                    for (uint32_t i = 0; i < frames; i++, p += inc) {
-                        buffer[i] = q31_add_sat(buffer[i], q31_mul_q15(osc_sine_saw(p, inc, n, morph) >> 1, level));
-                    }
-                }
-                break;
-            case SPAN_SAW_SQUARE:
-                if (morph == 0) {
-                    for (uint32_t i = 0; i < frames; i++, p += inc) {
-                        buffer[i] = q31_add_sat(buffer[i], q31_mul_q15(jim_blep_saw(p, inc, n) >> 2, level));
-                    }
-                } else {
-                    for (uint32_t i = 0; i < frames; i++, p += inc) {
-                        buffer[i] = q31_add_sat(buffer[i], q31_mul_q15(osc_saw_square(p, inc, n, morph) >> 1, level));
-                    }
-                }
-                break;
-            default:
-                for (uint32_t i = 0; i < frames; i++, p += inc) {
-                    buffer[i] = q31_add_sat(buffer[i], q31_mul_q15(osc_pulse(p, inc, n, s->width) >> 1, level));
-                }
-                break;
-            }
-        } else {
-            p += inc * frames; /* silent, but in step: no jump when it fades in */
-        }
-        v->phase2 = p;
+#undef OSC_PASS
+#undef OSC_PASS_SPLIT
+#undef SINE_
+#undef SAW_
+#undef SINE_SAW_
+#undef SAW_SQUARE_
+#undef PULSE_
+        v->phase1 = p1;
+        v->phase2 = p2;
     }
     {
         jim_phase p = v->phase_sub;
