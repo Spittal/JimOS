@@ -170,6 +170,12 @@ int32_t jim_fs_read(jim_fs *fs, const char *path, uint32_t offset, void *buf, ui
  * NAND, a protected file, a bad name, a directory there, or not mounted). */
 int jim_fs_write(jim_fs *fs, const char *path, const void *head, uint32_t head_bytes, const void *body,
                  uint32_t body_bytes);
+/* A directory (and its parents) made; 0 also if it is there, -1 (a file there, a bad name, no room). */
+int jim_fs_mkdir(jim_fs *fs, const char *path);
+/* A file or a directory renamed or moved to `to` (its directories made), one header written; a file at `to` is
+ * replaced (only a file, and removed after the header: a power cut between keeps the newer, as a write's rename does).
+ * 0, or -1 (none, protected, a write of either still queued, a directory at `to`, a directory into itself, no room). */
+int jim_fs_rename(jim_fs *fs, const char *from, const char *to);
 /* A file, or an empty directory, queued for removal: 0, or -1 (none, protected, not empty). */
 int jim_fs_remove(jim_fs *fs, const char *path);
 /* 1 if `path` is one of TE-BOOT's files (/OP1_vdk.ldr, /samsung.dat): never written or removed. */

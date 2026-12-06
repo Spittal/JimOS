@@ -41,7 +41,7 @@ enum { B_FREE = 1, B_ERASED, B_USED, B_CKPT, B_BAD, B_RETIRE };
 #define O_KNOWN 0x40u     /* its newest header has been read (mounting) */
 #define O_GROW 0x80u      /* its map grows as chunks come (a stream; data seen before its header) */
 
-enum { OP_WRITE = 1, OP_REMOVE, OP_MKDIR, OP_SOPEN, OP_SPAGE, OP_SCLOSE };
+enum { OP_WRITE = 1, OP_REMOVE, OP_MKDIR, OP_SOPEN, OP_SPAGE, OP_SCLOSE, OP_RENAME };
 enum { OPS_QUEUED, OPS_STARTED, OPS_DONE, OPS_CANCELLED };
 enum { M_CLEAR, M_CLASSIFY, M_SORT, M_SCAN, M_NAMES, M_RESOLVE, M_LIVE };
 enum { SC_START, SC_GAPS, SC_TAGS, SC_TAKE };
@@ -925,6 +925,22 @@ JIM_COLD static int op_do(jim_fs *fs, jim_fs_op *op)
             drop_object(fs, o);
         }
         return r == 2 ? 1 : 0;
+    case OP_RENAME: /* its header under its new name and directory, then the file it replaces removed (a cut
+                     * between the two: the mount keeps the newer header, resolve()) */
+        if (op->step == 0) {
+            r = put_header(fs, o, 0, o->type == JIM_YAFFS_FILE ? o->size : 0u);
+        } else {
+            jim_fs_object *x = replaced(fs, o);
+            if (x) {
+                r = put_removal(fs, x);
+                return r == 2 ? 1 : r;
+            }
+            o->flags &= (uint8_t)~O_PENDING;
+            o->op = 0;
+            op_finish(fs, op, OPS_DONE);
+            return 0;
+        }
+        break;
     case OP_SOPEN:
         r = put_header(fs, o, 1, 0);
         if (r == 2) {
@@ -2050,6 +2066,76 @@ JIM_COLD int jim_fs_remove(jim_fs *fs, const char *path)
     }
     hide(fs, o);
     jim_fs_op *op = push(fs, OP_REMOVE, o, 0, 0, 1);
+    o->flags |= O_PENDING;
+    o->op = (uint16_t)((op - fs->ops) + 1);
+    return 0;
+}
+
+JIM_COLD int jim_fs_mkdir(jim_fs *fs, const char *path)
+{
+    const jim_fs_object *had = fs->state == JIM_FS_READY ? lookup(fs, path) : 0;
+    if (had) {
+        return had->type == JIM_YAFFS_DIR ? 0 : -1;
+    }
+    const char *name;
+    uint32_t n;
+    if (fs->state != JIM_FS_READY || jim_fs_protected(path) || fs->op_count + 4u > JIM_FS_OPS || room_pages(fs) < 4u) {
+        return -1;
+    }
+    jim_fs_object *dir = parent_of(fs, path, 1, &name, &n);
+    if (!dir) {
+        return -1;
+    }
+    jim_fs_object *o = create(fs, JIM_YAFFS_DIR, dir->id, name, n);
+    if (!o) {
+        return -1;
+    }
+    jim_fs_op *op = push(fs, OP_MKDIR, o, 0, 0, 1);
+    o->op = (uint16_t)((op - fs->ops) + 1);
+    show(fs, o);
+    return 0;
+}
+
+JIM_COLD int jim_fs_rename(jim_fs *fs, const char *from, const char *to)
+{
+    if (fs->state != JIM_FS_READY || jim_fs_protected(from) || jim_fs_protected(to) || fs->op_count + 4u > JIM_FS_OPS ||
+        room_pages(fs) < 4u) {
+        return -1;
+    }
+    jim_fs_object *o = lookup(fs, from);
+    if (!o || o->id == JIM_YAFFS_ROOT || (o->flags & (O_PROTECTED | O_PENDING | O_GROW)) || !(o->flags & O_LIVE) ||
+        (o->type != JIM_YAFFS_FILE && o->type != JIM_YAFFS_DIR)) {
+        return -1; /* (a write of it still queued: the caller waits for the queue first) */
+    }
+    const char *name;
+    uint32_t n;
+    jim_fs_object *dir = parent_of(fs, to, 1, &name, &n);
+    if (!dir) {
+        return -1;
+    }
+    for (const jim_fs_object *a = dir; a; a = a->id == JIM_YAFFS_ROOT ? 0 : find(fs, a->parent)) {
+        if (a == o) {
+            return -1; /* a directory into itself */
+        }
+    }
+    jim_fs_object *x = lookup_in(fs, dir->id, name, n);
+    if (x == o) {
+        return 0;
+    }
+    if (x && (x->type != JIM_YAFFS_FILE || o->type != JIM_YAFFS_FILE || (x->flags & (O_PENDING | O_PROTECTED | O_GROW)))) {
+        return -1; /* only a file replaces a file, and one with nothing queued */
+    }
+    hide(fs, o);
+    if (set_name(fs, o, name, n)) {
+        show(fs, o); /* the names are full: left as it was */
+        return -1;
+    }
+    o->parent = dir->id;
+    if (x) {
+        hide(fs, x);
+    }
+    show(fs, o);
+    jim_fs_op *op = push(fs, OP_RENAME, o, 0, 0, x ? 2u : 1u);
     o->flags |= O_PENDING;
     o->op = (uint16_t)((op - fs->ops) + 1);
     return 0;

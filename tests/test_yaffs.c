@@ -388,6 +388,95 @@ static void test_power_cut(void)
     test_print("\n");
 }
 
+/* Renames and moves (disk mode's commit, docs/plans/disk-mode.md): a file, a directory with what is in it, a file over
+ * another; refusals; all of it after a remount; then power cuts at every flash operation of a rename over a file: the
+ * old pair or the new, never neither, nothing left over. And a directory made empty. */
+static void test_rename(void)
+{
+    te_filesystem();
+    CHECK_EQ_I(mount(), 0);
+    pattern(big, 9000, 6);
+    CHECK_EQ_I(jim_fs_write(&fs, "d/a.bin", big, 9000, 0, 0), 0);
+    CHECK_EQ_I(jim_fs_write(&fs, "d/sub/b.bin", "bee", 3, 0, 0), 0);
+    CHECK_EQ_I(jim_fs_write(&fs, "d/c.bin", "sea", 3, 0, 0), 0);
+    CHECK_EQ_I(jim_fs_rename(&fs, "d/a.bin", "e/a2.bin"), -1); /* its write still queued */
+    flush();
+    CHECK_EQ_I(jim_fs_rename(&fs, "d/a.bin", "e/a2.bin"), 0); /* a move, its directory made */
+    CHECK(same_file("e/a2.bin", big, 9000));
+    CHECK_EQ_I(jim_fs_read(&fs, "d/a.bin", 0, back, 1), -1);
+    CHECK_EQ_I(jim_fs_rename(&fs, "d/sub", "d/sub2"), 0); /* a directory, its files with it */
+    CHECK(same_file("d/sub2/b.bin", (const uint8_t *)"bee", 3));
+    CHECK_EQ_I(jim_fs_rename(&fs, "d", "d/sub2/x"), -1);     /* into itself */
+    CHECK_EQ_I(jim_fs_rename(&fs, "d/c.bin", "d/sub2"), -1);  /* onto a directory */
+    CHECK_EQ_I(jim_fs_rename(&fs, "OP1_vdk.ldr", "x.ldr"), -1);
+    CHECK_EQ_I(jim_fs_rename(&fs, "d/c.bin", "samsung.dat"), -1);
+    CHECK_EQ_I(jim_fs_rename(&fs, "nothing", "x"), -1);
+    CHECK_EQ_I(jim_fs_mkdir(&fs, "empty/inner"), 0);
+    CHECK_EQ_I(jim_fs_mkdir(&fs, "empty/inner"), 0);
+    CHECK_EQ_I(jim_fs_mkdir(&fs, "d/c.bin"), -1);
+    flush();
+    CHECK_EQ_I(jim_fs_rename(&fs, "d/c.bin", "d/sub2/b.bin"), 0); /* over a file */
+    CHECK(same_file("d/sub2/b.bin", (const uint8_t *)"sea", 3));
+    CHECK_EQ_I(jim_fs_read(&fs, "d/c.bin", 0, back, 1), -1);
+    flush();
+    CHECK_EQ_I(mount(), 0);
+    CHECK(same_file("e/a2.bin", big, 9000));
+    CHECK(same_file("d/sub2/b.bin", (const uint8_t *)"sea", 3));
+    CHECK_EQ_I(jim_fs_read(&fs, "d/a.bin", 0, back, 1), -1);
+    CHECK_EQ_I(jim_fs_read(&fs, "d/c.bin", 0, back, 1), -1);
+    char name[32];
+    int dir = 0;
+    CHECK_EQ_I(jim_fs_list(&fs, "empty", 0, name, sizeof name, 0, &dir), 0);
+    CHECK(strcmp(name, "inner") == 0 && dir);
+    CHECK_EQ_I(jim_fs_list(&fs, "d", 1, name, sizeof name, 0, &dir), -1); /* d holds sub2 only */
+    CHECK_EQ_I(fs.op_count, 0);
+    CHECK_EQ_I(nand.violations, 0);
+
+    static uint8_t base[HELD * 64u * NAND_RAM_PAGE];
+    CHECK_EQ_I(jim_fs_write(&fs, "r/one.bin", big, 5000, 0, 0), 0);
+    CHECK_EQ_I(jim_fs_write(&fs, "r/two.bin", big + 100, 6000, 0, 0), 0);
+    flush();
+    memcpy(base, nand_mem, sizeof base);
+    uint32_t cuts = 0, olds = 0, news = 0;
+    for (long cut = 0;; cut++) {
+        memcpy(nand_mem, base, sizeof base);
+        nand.cut = 0;
+        nand.cut_after = -1;
+        CHECK_EQ_I(mount(), 0);
+        nand.cut_after = cut;
+        CHECK_EQ_I(jim_fs_rename(&fs, "r/one.bin", "r/two.bin"), 0);
+        CHECK_EQ_I(jim_fs_rename(&fs, "d/sub2", "moved"), 0);
+        flush();
+        const int whole = !nand.cut;
+        nand.cut = 0;
+        nand.cut_after = -1;
+        CHECK_EQ_I(mount(), 0);
+        flush(); /* the cleanup */
+        CHECK_EQ_I(mount(), 0);
+        if (same_file("r/one.bin", big, 5000)) {
+            CHECK(same_file("r/two.bin", big + 100, 6000));
+            olds++;
+        } else {
+            CHECK(same_file("r/two.bin", big, 5000));
+            CHECK_EQ_I(jim_fs_list(&fs, "r", 1, name, sizeof name, 0, 0), -1); /* one file left */
+            news++;
+        }
+        const int at_old = same_file("d/sub2/b.bin", (const uint8_t *)"sea", 3);
+        const int at_new = same_file("moved/b.bin", (const uint8_t *)"sea", 3);
+        CHECK(at_old != at_new);
+        CHECK_EQ_I(fs.op_count, 0);
+        CHECK_EQ_I(nand.violations, 0);
+        cuts++;
+        if (whole) {
+            break;
+        }
+    }
+    CHECK(olds > 0u && news > 0u);
+    test_print("    cuts: ");
+    test_print_int(cuts);
+    test_print("\n");
+}
+
 static void test_collect(void)
 {
     nand_ram_init(&nand, nand_mem, HELD);
@@ -528,6 +617,7 @@ int main(void)
     RUN(test_write);
     RUN(test_refusals);
     RUN(test_power_cut);
+    RUN(test_rename);
     RUN(test_collect);
     RUN(test_reserve);
     RUN(test_worn);
