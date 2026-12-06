@@ -664,6 +664,7 @@ int main(void)
     if (screen.width == 0) {
         return 2;
     }
+    jim_op1_twi_bus_clear(); /* E153: as TE-BOOT at every start; a RAM run's start doesn't pass through TE-BOOT */
     jim_hal_op1_init(frame, screen);
     { /* the slot graph (ADR 0008, E99): memory for effects added at run time, and the effects the browser offers */
         static uint64_t fast[4096 / 8] __attribute__((section(".l1a_hi"), aligned(32)));

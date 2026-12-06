@@ -7178,3 +7178,31 @@ turning round between them, behind the video.
 **Fixed:** the word in `.bss` (L1 bank A, zeroed at start; 4 bytes). **Measured (the unit, RAM run, the panel
 streaming):** 31 MB 1.12 s -> 0.278 s (114 MB/s), the album's 6 MB 0.336 -> 0.091 s. The start's clears 1.45 -> 0.37 s;
 every clear (a module's bulk, E146's sweep) gains the same.
+
+## E153: TE-BOOT's I2C bus clear, at every JimOS start and when the keys stop answering (2026-12-05, platform lane)
+
+**The owner's approval (2026-12-05):** "do the encoder i2c research, I approve" (E151's question: why the encoder
+expander stops answering, and its recovery, which writes to the I2C controller).
+
+**Evidence:** op1emu's trace of TE-BOOT v2.30 at every start (`local/emu-runs/gate-20261205-232356/boot-default/
+mmr.trace`, the first writes to 0xFFC014xx): TWI_CONTROL 0, TWI_MASTER_STAT 0x3E, TWI_INT_STAT 0xFF, TWI_FIFO_CTL 3,
+TWI_CONTROL 0x80; then TWI_MASTER_CTL 0x8000 (SCLOVR: SCL driven low, HRM p23-31) and 0 in turn, 33 times 0x8000;
+then 0x4000 (SDAOVR: SCL released, SDA low), 0, 0 (SDA released with SCL high: a stop); then its usual set-up (CONTROL
+0x88, CLKDIV 0x4243). The standard I2C bus clear: a device a reset left in the middle of a byte (the expanders have
+their own supply; the processor's reset doesn't reach them) holds SDA low, and every transfer times out (E151's
+2035 us) until clocks let it finish. No device is addressed; nothing is written to one.
+
+**Why only some runs:** every restart and power-on passes through TE-BOOT, which clears the bus; a RAM run (E45)
+hands over without it, so a device stuck by the earlier run stayed stuck until a power cycle (E148's false standby,
+E151's 20 ms frames, dead encoders).
+
+**Built (`twi.c`, the one file that may touch the controller):** `jim_op1_twi_bus_clear`, TE-BOOT's sequence with
+the same registers, values and order, its pulses at 100 kHz (5 us half periods; slower than TE-BOOT's, standard
+mode for every device on the bus). Called at every JimOS start before the first transfer (`os_main.c`), and by the
+keys after 3 failed reads in a row (then every 50 more, 5 s), logged with the controller's state:
+`keys: bus cleared: reads failing, master stat XXXX timeout|nack`. `TWI_MASTER_STAT` as the last failed transfer
+left it (BUSBUSY, SCLSEN, SDASEN, ANAK, DNAK, read before it is cleared) is also in the 10 s failure count, so the
+next time says what the bus looked like.
+
+**The unit (RAM run):** the start's clear, then every device answering: the key expanders (`keys: ready` as before),
+the gauge, the codec; no failed read. The recovery path itself waits for a stuck device to be seen.

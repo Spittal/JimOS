@@ -43,6 +43,14 @@
 #define XMTSERV 0x0040u
 
 #define PHASE_TIMEOUT (2u * JIM_OP1_CYCLES_PER_MS)
+#define TWI_ENA 0x0080u        /* TWI_CONTROL: enabled, prescale 0: TE-BOOT's value for its bus clear (E153) */
+#define SCLOVR 0x8000u         /* TWI_MASTER_CTL: SCL driven low (HRM p23-31) */
+#define SDAOVR 0x4000u         /* TWI_MASTER_CTL: SDA driven low */
+#define CLEAR_PULSES 33u       /* TE-BOOT's count */
+#define CLEAR_HALF_US 5u       /* a half period: 100 kHz, standard mode, slower than TE-BOOT's */
+
+static uint16_t failed_stat;
+static jim_twi_status failed_status;
 
 typedef struct allowed_write {
     uint8_t device, reg, value;
@@ -93,6 +101,7 @@ static uint16_t wait_for(uint16_t bits)
 
 static void stop(void)
 {
+    failed_stat = TWI_MASTER_STAT; /* E153: what the bus looked like, before it is cleared (a read) */
     TWI_MASTER_CTL = 0;
     TWI_FIFO_CTL = FIFO_FLUSH;
     TWI_MASTER_STAT = MASTER_STAT_CLEAR;
@@ -128,6 +137,7 @@ jim_twi_status jim_op1_twi_write(uint8_t device, uint8_t reg, uint8_t value)
     }
     jim_twi_status result = got == 0 ? JIM_TWI_TIMEOUT : got & MERR ? JIM_TWI_NACK : JIM_TWI_OK;
     if (result != JIM_TWI_OK) {
+        failed_status = result;
         stop();
     } else {
         TWI_INT_STAT = MCOMP | XMTSERV;
@@ -187,6 +197,7 @@ jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsig
         }
     }
     if (result != JIM_TWI_OK) {
+        failed_status = result;
         stop();
         return result;
     }
@@ -211,4 +222,53 @@ jim_twi_status jim_op1_twi_read_codec(uint16_t *value)
 uint32_t jim_op1_twi_refused(void)
 {
     return refused;
+}
+
+uint16_t jim_op1_twi_failed_stat(jim_twi_status *status)
+{
+    if (status) {
+        *status = failed_status;
+    }
+    return failed_stat;
+}
+
+static void half_period(void)
+{
+    const uint32_t start = jim_op1_cycles();
+    while (jim_op1_cycles() - start < CLEAR_HALF_US * JIM_OP1_CYCLES_PER_US) {
+    }
+}
+
+/* E153: TE-BOOT v2.30's own sequence (op1emu, local/emu-runs/gate-RUN/boot-default/mmr.trace, the writes to
+ * 0xFFC01404-0xFFC01428 at the start): CONTROL 0, MASTER_STAT 0x3E, INT_STAT 0xFF, FIFO_CTL 3, CONTROL 0x80; then
+ * MASTER_CTL 0x8000 and 0 in turn, 33 times 0x8000; then 0x4000, 0, 0; then its usual set-up (here: each transfer's). */
+void jim_op1_twi_bus_clear(void)
+{
+    TWI_CONTROL = 0;
+    TWI_MASTER_STAT = MASTER_STAT_CLEAR;
+    TWI_INT_STAT = 0xFFu;
+    TWI_FIFO_CTL = FIFO_FLUSH;
+    TWI_CONTROL = TWI_ENA;
+    __asm__ volatile("SSYNC;");
+    for (unsigned i = 0; i < CLEAR_PULSES; i++) {
+        if (i) {
+            TWI_MASTER_CTL = 0; /* SCL released: high */
+            __asm__ volatile("SSYNC;");
+            half_period();
+        }
+        TWI_MASTER_CTL = SCLOVR; /* SCL low */
+        __asm__ volatile("SSYNC;");
+        half_period();
+    }
+    TWI_MASTER_CTL = SDAOVR; /* SCL released, SDA held low */
+    __asm__ volatile("SSYNC;");
+    half_period();
+    TWI_MASTER_CTL = 0; /* SDA released with SCL high: a stop */
+    __asm__ volatile("SSYNC;");
+    half_period();
+    TWI_MASTER_CTL = 0;
+    TWI_FIFO_CTL = 0;
+    TWI_MASTER_STAT = MASTER_STAT_CLEAR;
+    TWI_INT_STAT = 0xFFu;
+    __asm__ volatile("SSYNC;");
 }

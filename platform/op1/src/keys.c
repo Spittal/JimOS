@@ -33,6 +33,7 @@ static uint32_t failures, failed_window, failing_in_row; /* E151: failed reads, 
  * as a read (the next waits the interval), and after FAILING_IN_ROW of them reads come FAILING_MS apart. */
 #define FAILING_IN_ROW 3u
 #define FAILING_US 100000u
+#define CLEAR_EVERY 50u /* E153: failing still after a bus clear: another every 50 reads (5 s) */
 /* E71: pins no key or encoder uses, watched for the power switch (M3.12): 0x22's other pins and the panel power
  * expander 0x20's (but its A6/B6 and A7/B7, which move on their own, docs/hardware/keys.md). */
 #define PANEL_EXPANDER 0x20u
@@ -186,6 +187,17 @@ void jim_keys_sample(void)
     if (!read_encoders(&enc)) {
         read_at = now; /* E151: a failure waits too */
         failing_in_row++;
+        if (failing_in_row % CLEAR_EVERY == FAILING_IN_ROW) { /* E153: a device stuck mid-byte: TE-BOOT's bus clear */
+            jim_twi_status status;
+            const uint16_t stat = jim_op1_twi_failed_stat(&status);
+            jim_op1_twi_bus_clear();
+            char line[64], hex[6];
+            jim_str_copy(line, sizeof line, "bus cleared: reads failing, master stat ");
+            jim_hex(hex, stat, 4);
+            jim_str_append(line, sizeof line, hex);
+            jim_str_append(line, sizeof line, status == JIM_TWI_TIMEOUT ? " timeout" : " nack");
+            jim_hal_log(JIM_LOG_WARN, "keys", line);
+        }
         return;
     }
     failing_in_row = 0;
@@ -244,6 +256,9 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
             char line[48], number[12];
             jim_str_copy(line, sizeof line, "reads failed in 10 s: ");
             jim_decimal(number, (int32_t)failed_window);
+            jim_str_append(line, sizeof line, number);
+            jim_str_append(line, sizeof line, ", stat ");
+            jim_hex(number, jim_op1_twi_failed_stat(0), 4);
             jim_str_append(line, sizeof line, number);
             jim_hal_log(JIM_LOG_WARN, "keys", line);
             failed_window = 0;

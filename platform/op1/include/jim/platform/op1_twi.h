@@ -26,6 +26,16 @@ jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsig
 /* Writes and reads refused since start (each one a bug to fix, never to allow away). */
 uint32_t jim_op1_twi_refused(void);
 
+/* E153: TE-BOOT's bus clear, as it does at every start (op1emu's trace): the controller enabled, 33 clock pulses by
+ * SCLOVR, then a stop made by hand (SDAOVR, released with the clock high). A device left in the middle of a byte by a
+ * reset (it has its own supply: the processor's reset doesn't reach it) holds SDA low and every transfer times out;
+ * the pulses let it finish and the stop ends its transfer. No device is addressed and nothing is written to one. */
+void jim_op1_twi_bus_clear(void);
+/* E153: TWI_MASTER_STAT as the last failed transfer left it (before it was cleared): BUSBUSY 0x0100, SCLSEN 0x0080,
+ * SDASEN 0x0040, BUFWRERR 0x0020, BUFRDERR 0x0010, DNAK 0x0008, ANAK 0x0004, LOSTARB 0x0002, MPROG 0x0001 (HRM p23-35);
+ * and that transfer's status. */
+uint16_t jim_op1_twi_failed_stat(jim_twi_status *status);
+
 /*
  * The board check TE-BOOT and INIT make (E24, E25): the embedded codec's
  * register 0 (device 0x1A), read as they read it. A BF524C's answers its reset
