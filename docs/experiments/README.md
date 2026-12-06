@@ -7362,3 +7362,5 @@ the bursttest with the cache on (20 s, `ppi 00080800` every second, 199 passes a
 late), keys and encoders during redraws (E63's case: `ppi 0800`, 0 late), the storage (E156's random file), a 5
 minute soak of the image itself (the tape playing, five notes held: 30 windows, 0 late, `dmiss 16` throughout, no
 error), the emulator gate. The owner's setup restored afterwards, byte for byte.
+
+## E157: Gears' screen: lines and polygons in core/gfx, the movement drawn once a frame (in progress, gears lane)
