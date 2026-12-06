@@ -94,8 +94,8 @@ typedef struct voice {
     jim_svf_coefs coefs;
     grind_state grind;
     q31 level, level_step, level_target; /* the amp envelope times the velocity, Q31, ramped per sample */
-    q31 gain_l, step_l, target_l;        /* the place in the stereo field times VOICE_GAIN, ramped */
-    q31 gain_r, step_r, target_r;
+    q31 gain_l, gain_r;                  /* the place in the stereo field times VOICE_GAIN: set each tick, not ramped
+                                          * (the level's ramp fades every note in; only unison moves a voice) */
     /* Control rate. */
     jim_adsr fenv;
     q15 pan_l, pan_r; /* the slot's place in the stereo field (unison places its own) */
@@ -251,16 +251,12 @@ static void voice_control(gears_state *s, voice *v, uint32_t frames)
         pan_l = jim_sine_q15_at(phase + 0x40000000u);
         pan_r = jim_sine_q15_at(phase);
     }
-    v->target_l = q31_mul_q15((q31)pan_l << 16, VOICE_GAIN);
-    v->target_r = q31_mul_q15((q31)pan_r << 16, VOICE_GAIN);
+    v->gain_l = q31_mul_q15((q31)pan_l << 16, VOICE_GAIN);
+    v->gain_r = q31_mul_q15((q31)pan_r << 16, VOICE_GAIN);
     if (frames == TICK) {
         v->level_step = (v->level_target - v->level) >> TICK_SHIFT;
-        v->step_l = (v->target_l - v->gain_l) >> TICK_SHIFT;
-        v->step_r = (v->target_r - v->gain_r) >> TICK_SHIFT;
     } else {
         v->level_step = (v->level_target - v->level) / (int32_t)frames;
-        v->step_l = (v->target_l - v->gain_l) / (int32_t)frames;
-        v->step_r = (v->target_r - v->gain_r) / (int32_t)frames;
     }
 }
 
@@ -274,8 +270,6 @@ static void control_tick(gears_state *s)
             continue;
         }
         v->level = v->level_target;
-        v->gain_l = v->target_l;
-        v->gain_r = v->target_r;
         if (!s->shared.voice[i].active && v->level == 0 && v->grind.y1 < DC_SETTLED && v->grind.y1 > -DC_SETTLED) {
             v->active = false; /* released to silence, and the ramp has landed */
             continue;
@@ -298,8 +292,6 @@ static void start(gears_state *s, unsigned slot)
     v->grind = (grind_state){ 0, 0, 0 };
     v->fenv = (jim_adsr){ 0, JIM_ADSR_IDLE };
     v->level = 0;
-    v->gain_l = v->target_l = 0;
-    v->gain_r = v->target_r = 0;
     v->active = true;
 }
 
@@ -534,18 +526,13 @@ static void render_voice(const gears_state *s, voice *v, q31 *restrict left, q31
         v->level = level;
     }
 
-    /* Pass 3: the place in the stereo field, ramped, accumulated into the outputs. */
+    /* Pass 3: the place in the stereo field, accumulated into the outputs. */
     {
-        q31 gain_l = v->gain_l, gain_r = v->gain_r;
-        const q31 step_l = v->step_l, step_r = v->step_r;
+        const q31 gain_l = v->gain_l, gain_r = v->gain_r;
         for (uint32_t i = 0; i < frames; i++) {
             left[i] = q31_add_sat(left[i], q31_mul_q31(buffer[i], gain_l));
             right[i] = q31_add_sat(right[i], q31_mul_q31(buffer[i], gain_r));
-            gain_l += step_l;
-            gain_r += step_r;
         }
-        v->gain_l = gain_l;
-        v->gain_r = gain_r;
     }
 }
 

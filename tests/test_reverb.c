@@ -3,17 +3,17 @@
  * shuts the input out, width, silence after the tail, no bulk, the scratch's two places, a golden hash and block-size
  * invariance.
  *
- * The golden's input is the sub engine playing the chords scenario. The hash is the same on the Mac and in the
- * Blackfin simulator. If you change the sound on purpose, render it and listen first, then update GOLDEN_SUB_CHORDS
+ * The golden's input is the gears engine playing the chords scenario. The hash is the same on the Mac and in the
+ * Blackfin simulator. If you change the sound on purpose, render it and listen first, then update GOLDEN_GEARS_CHORDS
  * and say why in the commit message.
  */
 #include "jim/engines/reverb.h"
-#include "jim/engines/sub.h"
+#include "jim/engines/gears.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
 #include "support/test.h"
 
-#define GOLDEN_SUB_CHORDS 0x370ffd8du
+#define GOLDEN_GEARS_CHORDS 0x4c1db7afu
 
 #define MAX_BLOCK 512u
 #define RATE 44100u
@@ -334,13 +334,13 @@ static const jim_event reverb_events[] = {
 
 static q31 block_l[MAX_BLOCK], block_r[MAX_BLOCK];
 
-/* The sub's chords through the reverb, in place, in host blocks of `block` frames, events on their exact frames, and
+/* Gears' chords through the reverb, in place, in host blocks of `block` frames, events on their exact frames, and
  * a second of tail after the scenario. */
 static uint32_t render_hash(uint32_t block, int with_scratch)
 {
     const jim_scenario *scenario = &jim_scenario_chords;
     jim_runner runner;
-    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_sub, synth_memory, sizeof synth_memory, block,
+    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_gears, synth_memory, sizeof synth_memory, block,
                                scenario->events, scenario->event_count),
                JIM_RUNNER_OK);
     start(sizeof bulk, with_scratch);
@@ -377,24 +377,24 @@ static uint32_t render_hash(uint32_t block, int with_scratch)
 static void test_golden(void)
 {
     uint32_t reference = render_hash(32, 1);
-    if (reference != GOLDEN_SUB_CHORDS) {
-        test_print("     sub chords through the reverb: hash ");
+    if (reference != GOLDEN_GEARS_CHORDS) {
+        test_print("     gears chords through the reverb: hash ");
         test_print_hex(reference);
         test_print("\n");
     }
-    CHECK(reference == GOLDEN_SUB_CHORDS);
+    CHECK(reference == GOLDEN_GEARS_CHORDS);
 }
 
 /* Events and blocks: any block size gives the golden's bits (a run of its own: each render is long in the
  * Blackfin simulator, so the golden and this run side by side). */
 static void test_block_size_invariance(void)
 {
-    CHECK(render_hash(7, 1) == GOLDEN_SUB_CHORDS);
+    CHECK(render_hash(7, 1) == GOLDEN_GEARS_CHORDS);
 #ifdef JIM_TEST_HOST /* the Blackfin simulator's 300 s allow two renders */
-    CHECK(render_hash(32, 0) == GOLDEN_SUB_CHORDS); /* the scratch at bulk's end: the same bits */
-    CHECK(render_hash(1, 1) == GOLDEN_SUB_CHORDS);
-    CHECK(render_hash(16, 1) == GOLDEN_SUB_CHORDS);
-    CHECK(render_hash(512, 1) == GOLDEN_SUB_CHORDS);
+    CHECK(render_hash(32, 0) == GOLDEN_GEARS_CHORDS); /* the scratch at bulk's end: the same bits */
+    CHECK(render_hash(1, 1) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(16, 1) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(512, 1) == GOLDEN_GEARS_CHORDS);
 #endif
 }
 

@@ -29,7 +29,6 @@ add_subdirectory(core/engine)     # the module ABI (header only, ADR 0007)
 add_subdirectory(core/runtime)    # drives engines through event timelines
 add_subdirectory(scenarios)       # shared test and benchmark inputs
 add_subdirectory(engines/sine)    # instruments
-add_subdirectory(engines/sub)
 add_subdirectory(engines/gears)   # the subtractive synth with backlash (E154)
 add_subdirectory(engines/tape)  # the tape (M4.7, tape.md)
 add_subdirectory(engines/drive)   # effects: the drive (M4.3)

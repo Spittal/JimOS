@@ -48,7 +48,7 @@ int jim_browser_is_open(void);
  * or clicked; the others turned do nothing; every key while the delete pop-up is up). Everything else is the shell's:
  * the keyboard plays, a mode key or T1/T3 leaves (the shell calls jim_browser_close). */
 int jim_browser_input(const jim_input *event, int shift);
-/* The whole page: the two columns, the bottom bar ("synth / sound 3 / sub", the back arrow), the delete pop-up and,
+/* The whole page: the two columns, the bottom bar ("synth / sound 3 / gears", the back arrow), the delete pop-up and,
  * while help is held, its help. */
 void jim_browser_draw(const jim_canvas *c, const char *mode, int battery, int charging, int help, int help_scroll);
 /* The preset the channel's sound came from ("bass", "init"), or null: for the breadcrumbs. Kept while its parameters

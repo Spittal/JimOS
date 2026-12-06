@@ -79,7 +79,7 @@ expect ui bar.crumbs == synth / 2/2 eq
 
 # T3 shows the effect last shown; T1 the sound
 press t1
-expect ui bar.crumbs == synth / sub
+expect ui bar.crumbs == synth / gears
 press t3
 expect ui bar.crumbs == synth / 2/2 eq
 
@@ -228,8 +228,8 @@ expect ui bar.crumbs == synth / 2/2 eq
 press drum
 expect ui bar.crumbs == drum / drumsynth    # the drum's main page
 press synth
-expect ui bar.crumbs == synth / sub         # the synth's main page, not the EQ
+expect ui bar.crumbs == synth / gears         # the synth's main page, not the EQ
 press t3
 expect ui bar.crumbs == synth / 1/2 drive   # T3 starts again at the first effect
 press synth                                 # the mode's own key, pressed again: its main page
-expect ui bar.crumbs == synth / sub
+expect ui bar.crumbs == synth / gears

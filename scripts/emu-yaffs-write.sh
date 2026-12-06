@@ -83,9 +83,9 @@ head -c 300000 /dev/urandom > sample.wav
 head -c 3000000 /dev/urandom > long.wav
 printf 'preset one' > p1; printf 'preset two, longer' > p2; printf 'preset three' > p3
 "$Y" a.img put samples/sample.wav sample.wav || fail "A: put a sample"
-"$Y" a.img put sounds/synth/org.jimos.sub/p.jsnd p1 || fail "A: put a preset"
-"$Y" a.img put sounds/synth/org.jimos.sub/p.jsnd p2 || fail "A: rewrite it"
-"$Y" a.img put sounds/synth/org.jimos.sub/p.jsnd p3 || fail "A: rewrite it again"
+"$Y" a.img put sounds/synth/org.jimos.gears/p.jsnd p1 || fail "A: put a preset"
+"$Y" a.img put sounds/synth/org.jimos.gears/p.jsnd p2 || fail "A: rewrite it"
+"$Y" a.img put sounds/synth/org.jimos.gears/p.jsnd p3 || fail "A: rewrite it again"
 "$Y" a.img put album/recording.wav long.wav || fail "A: stream a big file"
 "$Y" a.img put album/gone.wav p1 && "$Y" a.img rm album/gone.wav || fail "A: a removal"
 "$Y" a.img put samsung.dat p1 2>/dev/null && fail "A: /samsung.dat written"
@@ -93,7 +93,7 @@ printf 'preset one' > p1; printf 'preset two, longer' > p2; printf 'preset three
 "$Y" a.img gc | sed 's/^/A: /' || fail "A: gc"
 "$Y" a.img cat samples/sample.wav | cmp - sample.wav || fail "A: the sample"
 "$Y" a.img cat album/recording.wav | cmp - long.wav || fail "A: the streamed file"
-"$Y" a.img cat sounds/synth/org.jimos.sub/p.jsnd | cmp - p3 || fail "A: the preset"
+"$Y" a.img cat sounds/synth/org.jimos.gears/p.jsnd | cmp - p3 || fail "A: the preset"
 "$Y" a.img cat OP1_vdk.ldr | cmp - pkg.ldr || fail "A: TE-BOOT's /OP1_vdk.ldr changed"
 "$Y" a.img stat > a-stat.txt
 grep -q " 0 checkpoint" a-stat.txt || fail "A: TE-BOOT's checkpoint not dropped before JimOS wrote"
@@ -145,7 +145,7 @@ install c.img c-install.log || fail "C: the installer, or the gate's NAND check 
 "$Y" c.img cat OP1_vdk.ldr | cmp - pkg.ldr || fail "C: /OP1_vdk.ldr isn't the package's"
 "$Y" c.img cat samples/sample.wav | cmp - sample.wav || fail "C: JimOS's sample lost"
 "$Y" c.img cat album/recording.wav | cmp - long.wav || fail "C: JimOS's streamed file lost"
-"$Y" c.img cat sounds/synth/org.jimos.sub/p.jsnd | cmp - p3 || fail "C: JimOS's preset lost"
+"$Y" c.img cat sounds/synth/org.jimos.gears/p.jsnd | cmp - p3 || fail "C: JimOS's preset lost"
 echo "C: TE-BOOT's installer installed $(basename "$PKG") over JimOS's drive: blocks 0-3 unchanged; JimOS's files intact"
 
 # D: JimOS after the install: mounts, writes, collects; TE-BOOT's menu again.
@@ -161,10 +161,10 @@ echo "D: JimOS wrote and collected after the install; TE-BOOT's menu as over the
 # E: power cuts through a rewrite and a new file.
 for cut in 0 1 2 3 4 5 6 7 8 9 10 12 15 20 30 40 60 80; do
   cp a.img e.img
-  JIMOS_YAFFS_CUT=$cut "$Y" e.img put sounds/synth/org.jimos.sub/p.jsnd p1 2>/dev/null &&
+  JIMOS_YAFFS_CUT=$cut "$Y" e.img put sounds/synth/org.jimos.gears/p.jsnd p1 2>/dev/null &&
     JIMOS_YAFFS_CUT=$cut "$Y" e.img put samples/cut.wav sample.wav 2>/dev/null && whole=1 || whole=0
   "$Y" e.img stat > /dev/null || fail "E: cut $cut: JimOS can't mount it"
-  got="$("$Y" e.img cat sounds/synth/org.jimos.sub/p.jsnd)"
+  got="$("$Y" e.img cat sounds/synth/org.jimos.gears/p.jsnd)"
   [[ "$got" == "preset one" || "$got" == "preset three" ]] || fail "E: cut $cut: the preset is '$got'"
   "$Y" e.img cat samples/cut.wav 2>/dev/null | cmp -s - sample.wav || [[ $whole == 0 ]] || fail "E: cut $cut: cut.wav"
   "$Y" e.img cat samples/sample.wav | cmp -s - sample.wav || fail "E: cut $cut: the sample"

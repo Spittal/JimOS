@@ -5,8 +5,8 @@
  * Powers up and initialises the panel as TE-BOOT does (op1_panel.h, M2.1);
  * if the panel script stopped, sends no frame and stops. Otherwise draws
  * colour bars and "JIMOS" at the panel's size, shows them, then renders the
- * sub engine's chords scenario through the runner and shows the output hash
- * (it must equal tests/test_engine_sub.c's GOLDEN_CHORDS) and the cycles it
+ * gears engine's chords scenario through the runner and shows the output hash
+ * (it must equal tests/test_engine_gears.c's GOLDEN_CHORDS) and the cycles it
  * took per 32-frame block.
  *
  * The screen's edges are drawn one pixel wide, each its own colour (left
@@ -18,7 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "jim/engines/sub.h"
+#include "jim/engines/gears.h"
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_clocks.h"
 #include "jim/platform/op1_display.h"
@@ -58,10 +58,10 @@ int main(void)
     jim_op1_text(&c, W - 20 - 6 * 3, 16, 3, played, JIM_CYAN); /* the panel script played: D, A or S */
     jim_op1_display_show(frame, c.screen);
 
-    /* The sub engine, the same render as tests/test_engine_sub.c's golden. */
+    /* The gears engine, the same render as tests/test_engine_gears.c's golden. */
     jim_runner runner;
     const jim_scenario *scenario = &jim_scenario_chords;
-    if (jim_runner_init(&runner, &jim_engine_sub, state, sizeof state, BLOCK, scenario->events,
+    if (jim_runner_init(&runner, &jim_engine_gears, state, sizeof state, BLOCK, scenario->events,
                         scenario->event_count) != JIM_RUNNER_OK) {
         jim_op1_text(&c, 20, row2, 3, "E", JIM_RED);
         jim_op1_display_show(frame, c.screen);
@@ -86,7 +86,7 @@ int main(void)
     }
     char line[12];
     jim_hex(line, hash, 8);
-    jim_op1_text(&c, 20, row2, 3, line, hash == 0x327F3EA7u ? JIM_GREEN : JIM_RED); /* green: the golden hash */
+    jim_op1_text(&c, 20, row2, 3, line, hash == 0x5F887CD0u ? JIM_GREEN : JIM_RED); /* green: test_engine_gears.c's golden */
     jim_decimal(line, spent / blocks);
     jim_op1_text(&c, 20, row3, 3, line, JIM_CYAN);
     jim_op1_display_show(frame, c.screen);

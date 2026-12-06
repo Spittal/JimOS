@@ -11,7 +11,7 @@ store put data/blip.raw content/audio/drum/blip.raw
 store put data/chord.wav content/audio/drum/chord.wav
 store put data/placeholder.raw content/audio/drum/empty.raw
 store put data/blip.raw user/audio/drum/blip 2.raw
-store put data/sub-warm.jsnd content/notes/warm.jsnd             # not audio: no folder for it
+store put data/gears-warm.jsnd content/notes/warm.jsnd             # not audio: no folder for it
 press mic
 down shift
 press mic

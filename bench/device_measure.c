@@ -3,7 +3,7 @@
 
 #include "jim/dsp/osc_sine.h"
 #include "jim/engines/sine.h"
-#include "jim/engines/sub.h"
+#include "jim/engines/gears.h"
 #include "jim/scenarios.h"
 
 typedef struct measure_case {
@@ -15,10 +15,10 @@ typedef struct measure_case {
 /* Lightest first: if a heavy case misbehaves on the device, the light ones are already in. */
 static const measure_case cases[JIM_MEASURE_CASES] = {
     { &jim_engine_sine, &jim_scenario_stress16, 16 },
-    { &jim_engine_sub, &jim_scenario_held1, 1 },
-    { &jim_engine_sub, &jim_scenario_held4, 4 },
-    { &jim_engine_sub, &jim_scenario_held8, 8 },
-    { &jim_engine_sub, &jim_scenario_stress16, 16 },
+    { &jim_engine_gears, &jim_scenario_held1, 1 },
+    { &jim_engine_gears, &jim_scenario_held4, 4 },
+    { &jim_engine_gears, &jim_scenario_held8, 8 },
+    { &jim_engine_gears, &jim_scenario_stress16, 16 },
 };
 
 /* E12c: k1 and the library's schedule with the loop at 0 or 24 bytes past a 32-byte boundary. */

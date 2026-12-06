@@ -1,19 +1,19 @@
 /*
  * The EQ effect: golden output, block-size invariance, and each band's measured gain.
  *
- * The golden input is the sub engine playing the chords scenario, as for the drive (test_drive.c). The hash is the
+ * The golden input is the gears engine playing the chords scenario, as for the drive (test_drive.c). The hash is the
  * same on the Mac and in the Blackfin simulator. If you change the sound on purpose, render it and listen first,
- * then update GOLDEN_SUB_CHORDS and say why in the commit message.
+ * then update GOLDEN_GEARS_CHORDS and say why in the commit message.
  */
 #include "jim/engines/eq.h"
-#include "jim/engines/sub.h"
+#include "jim/engines/gears.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
 #include "jim/ui.h"
 #include "support/test.h"
 
-#define GOLDEN_SUB_CHORDS 0x8532bcfeu
+#define GOLDEN_GEARS_CHORDS 0x94a04ee3u
 
 #define MAX_BLOCK 64u
 #define BOOST Q15_MAX /* +12 dB (11.999) */
@@ -50,12 +50,12 @@ static void eq_param(uint8_t param, q15 value)
     jim_engine_eq.handle_event(eq_memory, &e);
 }
 
-/* The sub chords through the EQ in place, in blocks of `block`, each EQ event on its exact frame. */
+/* Gears' chords through the EQ in place, in blocks of `block`, each EQ event on its exact frame. */
 static uint32_t render_hash(uint32_t block)
 {
     const jim_scenario *scenario = &jim_scenario_chords;
     jim_runner runner;
-    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_sub, synth_memory, sizeof synth_memory, block,
+    CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_gears, synth_memory, sizeof synth_memory, block,
                                scenario->events, scenario->event_count),
                JIM_RUNNER_OK);
     eq_init();
@@ -422,22 +422,22 @@ static void test_no_analyser_memory(void)
 static void test_golden(void)
 {
     uint32_t reference = render_hash(32);
-    if (reference != GOLDEN_SUB_CHORDS) {
-        test_print("     sub chords through the eq: hash ");
+    if (reference != GOLDEN_GEARS_CHORDS) {
+        test_print("     gears chords through the eq: hash ");
         test_print_hex(reference);
         test_print("\n");
     }
-    CHECK(reference == GOLDEN_SUB_CHORDS);
+    CHECK(reference == GOLDEN_GEARS_CHORDS);
 }
 
 /* Events and blocks: any block size gives the golden's bits (a run of its own: each render is long in the
  * Blackfin simulator, so the golden and this run side by side). */
 static void test_block_size_invariance(void)
 {
-    CHECK(render_hash(7) == GOLDEN_SUB_CHORDS);
+    CHECK(render_hash(7) == GOLDEN_GEARS_CHORDS);
 #ifdef JIM_TEST_HOST
-    CHECK(render_hash(64) == GOLDEN_SUB_CHORDS);
-    CHECK(render_hash(1) == GOLDEN_SUB_CHORDS);
+    CHECK(render_hash(64) == GOLDEN_GEARS_CHORDS);
+    CHECK(render_hash(1) == GOLDEN_GEARS_CHORDS);
 #endif
 }
 

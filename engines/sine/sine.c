@@ -7,7 +7,7 @@
  * the envelope, play mode, glide, unison and bend are the host's voice bank
  * (T2). Its one parameter is the level.
  *
- * Control rate, as sub: every JIM_VOICE_TICK frames on an absolute grid the
+ * Control rate, as gears: every JIM_VOICE_TICK frames on an absolute grid the
  * voices' levels and pitches are updated, and each gain ramps linearly to its
  * next value; a sustaining voice has a flat gain and takes the fast kernel.
  */

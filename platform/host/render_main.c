@@ -1,7 +1,8 @@
 /*
  * jimos-render: render an engine through a scenario to a WAV file.
  *
- *   jimos-render [scenario] [out.wav] [engine]   defaults: chords, jimos.wav, sine
+ *   jimos-render [scenario] [out.wav] [engine] [INDEX=VALUE...]   defaults: chords, jimos.wav, sine; each INDEX=VALUE
+ *   sets a parameter at the first frame
  *
  * The audio is bit-identical to what the Blackfin build computes.
  */
@@ -11,7 +12,6 @@
 #include <string.h>
 
 #include "jim/engines/sine.h"
-#include "jim/engines/sub.h"
 #include "jim/engines/gears.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
@@ -32,7 +32,7 @@ int main(int argc, char **argv)
     }
 
     static const struct { const char *name; const jim_module *engine; } engines[] = {
-        { "sine", &jim_engine_sine }, { "sub", &jim_engine_sub }, { "gears", &jim_engine_gears }, { "sub-blep4", &jim_engine_sub_blep4 },
+        { "sine", &jim_engine_sine }, { "gears", &jim_engine_gears },
     };
     const jim_module *engine = NULL;
     for (size_t i = 0; i < sizeof engines / sizeof engines[0]; i++) {
@@ -41,7 +41,7 @@ int main(int argc, char **argv)
         }
     }
     if (!engine) {
-        fprintf(stderr, "unknown engine '%s' (try: sine, sub, gears, sub-blep4)\n", engine_name);
+        fprintf(stderr, "unknown engine '%s' (try: sine, gears)\n", engine_name);
         return 2;
     }
     void *state = aligned_alloc(engine->state_align < sizeof(void *) ? sizeof(void *) : engine->state_align,

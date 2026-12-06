@@ -7213,7 +7213,7 @@ crash, stall: each reported at the next start), the bursttest (20 s, `ppi 000808
 second, 0 late), a dry run from RAM, the emulator gate. Installed by TE-BOOT; its first start: the 31 MB clear 0.278
 s (E152), mounted at 2.1 s, the setup restored and not saved again (E147), 0 late, 13.5 % at rest.
 
-## E154: Gears: a subtractive voice with a backlash distortion, in place of Sub (in progress, gears lane)
+## E154: Gears: a subtractive voice with a backlash distortion, in place of Sub (2026-12-06, gears lane)
 
 **Question.** Can a subtractive voice carry a distortion of its own, backlash (the slack between gears' teeth), and
 replace Sub at about Sub's cost? (The owner, 2026-12-06: "classic subtractive synth with a unique distortion";
@@ -7240,17 +7240,34 @@ E11 found within 1 % of the unit):
 | | cycles | CPU, 8 voices |
 |---|---|---|
 | Sub, held8 | 155.4 | 13.6 % |
-| Gears, held8 (saw, detuned: the default) | 174.9 | 15.4 % |
-| Gears, high8 | 180.7 | 15.9 % |
-| Gears, everything on (narrow pulse, detune, sub, grind at its top) | 333.1 | 29.3 % |
-| the same, high notes | 350.7 | 30.9 % |
+| Gears, held8 (saw, detuned: the default) | 171.7 | 15.1 % |
+| Gears, high8 | 177.6 | 15.6 % |
+| Gears, everything on (narrow pulse, detune, sub, grind at its top) | 328.5 | 28.9 % |
+| the same, high notes | 346.1 | 30.5 % |
 
 The first build cost 228.6 at its default: a saw sat just past the saw-to-square span's start and computed two saws to
 make one. A shape within 0.1 % of a whole wave now runs that wave's own path; one clip instead of two (the slack keeps
-the signal within 1 - gap, so the make-up can't overflow); the level folded into the filter's pass.
+the signal within 1 - gap, so the make-up can't overflow); the level folded into the filter's pass; the stereo
+place no longer ramped (the level's ramp fades every note in; only unison moves a voice), which also took the state
+from 1636 bytes to 1508.
 
-**Decision.** Gears replaces Sub (the owner). Its worst case, about 30 % with every feature on in eight voices, is
-within the audio's 50 % (system-budget.md) but is most of it: a candidate for the voice budget to cap.
+**Decision.** Gears replaces Sub (the owner: "straight up remove sub"). Its worst case, about 30 % with every feature
+on in eight voices, is within the audio's 50 % (system-budget.md) but is most of it: a candidate for the voice budget
+to cap.
+
+**Sub removed.** Every user of Sub plays Gears: the OS image, the simulator (`module gears`), the emulator's hello
+image (its golden 0x5F887CD0, test_engine_gears.c's), the benchmarks and `jimos-render`. The synth's fast share grows
+from 1376 to 1536 bytes (core/os/src/memory.c; the shared pool gives 160). The delay, drive, EQ and reverb tests take
+Gears' chords as their input: their hashes are new, their behaviour unchanged (every block size still gives the same
+bits). The sessions follow Gears' controls (shape first, so the LFO's first target is the shape; a shift layer, so
+help scrolls; ten presets), and their 22 screenshots were looked at one by one. The sound format's frozen example
+keeps "org.jimos.sub" as an example id; `restore_quiet`'s saved setup names Sub and still restores (a removed engine
+falls back).
+
+**Device check** (for the Platform lane): build the image, `jimos run`; then `jimos do "down c4; wait 800; up c4"` and
+`jimos screenshot` on the synth page: the bars read SHAPE 33, CUTOFF 43, DETUNE 27, GRIND 0, crumbs "synth / gears";
+`jimos do "turn enc4 20; down c4; wait 1500; up c4"` should sound gritty, and quiet notes sputter. The log's CPU line
+with eight notes held should sit near Sub's plus 2 %.
 
 ## E155: The "hang" after switching off was the power switch on battery (2026-12-06, platform lane)
 

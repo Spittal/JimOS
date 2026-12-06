@@ -5,7 +5,7 @@
 
 store put two_hits.wav samples/two hits.wav                 # 52,964 bytes each
 store put two_hits.wav samples/another.wav
-store put data/sub-warm.jsnd sounds/synth/org.jimos.sub/warm.jsnd
+store put data/gears-warm.jsnd sounds/synth/org.jimos.gears/warm.jsnd
 store put two_hits.wav album/recording.wav
 
 down shift

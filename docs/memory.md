@@ -27,7 +27,7 @@ The fast regions (15 KB) are module memory, given to the core by the platform:
 | Share | Bytes | For |
 |---|---|---|
 | multitrack | 5568 | the tape (5556) |
-| synth's source | 1376 | sub (1352), sampler (800), sine (636) |
+| synth's source | 1536 | gears (1508, E154), sampler (800), sine (636) |
 | drum's source | 1120 | drumsynth (1096), drumsampler (1076) |
 | mixer | 768 | mixer (748) |
 | shared | about 6.4 KB | the tape's tracks for the mixer (2 KB), then effects, sequencers, modulators, the clock, the recorder |
@@ -47,7 +47,7 @@ What a module may assume about its memory, and what it must not. `jim/module.h` 
 
 **What you ask for**
 - `state_size` and `state_align` (at most 32): your state, everything `process()` reads every sample. Keep it small:
-  the role shares are sized for the in-tree modules (synth source 1376 bytes, drum source 1120, mixer 768, multitrack
+  the role shares are sized for the in-tree modules (synth source 1536 bytes, drum source 1120, mixer 768, multitrack
   5568); past your role's share, your state runs from SDRAM (the log says so) and costs more on the audio path.
 - `bulk_size`: your big memory (samples, delay lines, tracks). You may get less than you ask, or none
   (`config->bulk_bytes`, `config->bulk` null): run with what you get (a shorter tape, a shorter delay).

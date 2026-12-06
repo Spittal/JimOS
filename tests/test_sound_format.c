@@ -2,7 +2,7 @@
  * preset, and every way a file is refused. */
 #include "jim/engines/drumsynth.h"
 #include "jim/engines/sine.h"
-#include "jim/engines/sub.h"
+#include "jim/engines/gears.h"
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "../core/os/src/sound.h"
@@ -182,7 +182,7 @@ static void example(jim_sound *s)
     s->count = 2;
     jim_sound_module *m = &s->modules[0];
     m->place = 0;
-    put_id(m->id, "org.jimos.sub");
+    put_id(m->id, "org.jimos.sub"); /* an example id: the format's bytes are frozen (the engine it named is gone, E154) */
     m->state_version = 3;
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         m->values[p] = p < 4 ? (int16_t)(1000 * (p + 1)) : (int16_t)JIM_SOUND_NO_VALUE;
@@ -352,7 +352,7 @@ static void test_voice_bank(void)
 
 static void test_factory_presets(void)
 {
-    const jim_module *const modules[] = { &jim_engine_sub, &jim_engine_sine, &jim_engine_drumsynth };
+    const jim_module *const modules[] = { &jim_engine_gears, &jim_engine_sine, &jim_engine_drumsynth };
     unsigned presets = 0;
     for (unsigned i = 0; i < 3; i++) {
         const jim_module *m = modules[i];

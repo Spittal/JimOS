@@ -20,7 +20,7 @@
 #include "jim/engines/reverb.h"
 #include "jim/engines/sampler.h"
 #include "jim/engines/sine.h"
-#include "jim/engines/sub.h"
+#include "jim/engines/gears.h"
 #include "jim/engines/tape.h"
 #include "support/state_host.h"
 #include "support/test.h"
@@ -161,7 +161,7 @@ static void check_module(const jim_module *e)
 static void test_every_module(void)
 {
     static const jim_module *const modules[] = {
-        &jim_engine_sub,      &jim_engine_sine,  &jim_engine_sampler, &jim_engine_drumsynth, &jim_engine_drumsampler,
+        &jim_engine_gears,      &jim_engine_sine,  &jim_engine_sampler, &jim_engine_drumsynth, &jim_engine_drumsampler,
         &jim_engine_library,  &jim_engine_endless, &jim_engine_arp,   &jim_engine_metronome, &jim_engine_mixer,
         &jim_engine_recorder, &jim_engine_delay, &jim_engine_reverb,  &jim_engine_lfo,       &jim_engine_tape,
         &jim_engine_drive,    &jim_engine_eq,

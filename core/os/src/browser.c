@@ -106,7 +106,7 @@ JIM_COLD static unsigned factory_count(const jim_module *m)
     return m->preset_count < FACTORY_MAX ? m->preset_count : FACTORY_MAX;
 }
 
-/* sounds/synth/org.jimos.sub */
+/* sounds/synth/org.jimos.gears */
 JIM_COLD static void dir_of(const jim_module *m, char *out)
 {
     jim_str_copy(out, (int)JIM_STORE_PATH_MAX, b.channel == JIM_UNIT_DRUM ? "sounds/drum/" : "sounds/synth/");

@@ -1,7 +1,7 @@
 # Sounds keep their modulators (the owner, 2026-12-04): each sound 1-8 has its own, with their targets and the
 # player's off; a synth preset saved with them loads them back. Effects keep their off too.
 
-# Sound 1: an lfo on sub's cutoff, turned off
+# Sound 1: an lfo on gears' shape, turned off
 press synth
 down shift
 press t4
@@ -9,7 +9,7 @@ up shift
 press enc4
 press enc4
 expect ui bar.crumbs == synth / 1/1 lfo
-turn enc4 2          # its target: sub's cutoff
+turn enc4 2          # its target: gears' shape
 press enc3           # white's click: off
 expect ui bar.crumbs == synth / 1/1 lfo off
 down shift
@@ -39,6 +39,6 @@ press enc3           # on again: its target shows
 down shift
 press t4
 up shift
-expect ui list.value == cutoff
+expect ui list.value == shape
 press t3
 expect ui bar.crumbs == synth / 1/1 drive off

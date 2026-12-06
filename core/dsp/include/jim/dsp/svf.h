@@ -29,7 +29,7 @@
  * Both are exactly specified sequences of fixed.h operations;
  * tests/test_svf.c checks them against 64-bit references. Keep the filter
  * and its coefficients in locals around a loop (copy in, run, copy back, as
- * engines/sub does): through a pointer every store to the output might
+ * engines/gears does): through a pointer every store to the output might
  * change them, and they would be reloaded each sample. Both are JIM_INLINE:
  * inlined early they compile to the code of the recurrence written out in
  * the loop; left to the compiler's later inlining, the drum's voice loops

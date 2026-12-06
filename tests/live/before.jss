@@ -15,7 +15,7 @@ up shift
 press enc4
 press enc4
 expect ui bar.crumbs == synth / 1/1 lfo
-# sound 2 from a preset: sub's bass (the browser keeps where it came from)
+# sound 2 from a preset: gears' bass (the browser keeps where it came from)
 press s2
 down shift
 press t1
@@ -23,7 +23,7 @@ up shift
 press enc4
 turn enc4 1
 press enc4
-expect ui bar.crumbs == synth / 2 sub: bass
+expect ui bar.crumbs == synth / 2 gears: bass
 press s3
 # the tape: three semitones up
 press tape

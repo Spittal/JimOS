@@ -7,7 +7,6 @@
  * (docs/architecture.md, "What simulator cycle counts mean").
  */
 #include "jim/engines/sine.h"
-#include "jim/engines/sub.h"
 #include "jim/engines/gears.h"
 #include "jim/platform/sim.h"
 #include "jim/runtime/runner.h"
@@ -119,18 +118,12 @@ int main(void)
         { &jim_engine_sine, &jim_scenario_held8, 8 },
         { &jim_engine_sine, &jim_scenario_sustain8, 8 },
         { &jim_engine_sine, &jim_scenario_glide8, 8 },
-        { &jim_engine_sub, &jim_scenario_held1, 1 },
-        { &jim_engine_sub, &jim_scenario_held4, 4 },
-        { &jim_engine_sub, &jim_scenario_unison4, 4 },
-        { &jim_engine_sub, &jim_scenario_held8, 8 },
-        { &jim_engine_sub, &jim_scenario_sustain8, 8 },
-        { &jim_engine_sub, &jim_scenario_glide8, 8 },
-        { &jim_engine_sub_mono, &jim_scenario_held8, 8 },
-        { &jim_engine_sub, &jim_scenario_high8, 8 },
-        { &jim_engine_sub_blep4, &jim_scenario_held8, 8 },
-        { &jim_engine_sub_blep4, &jim_scenario_high8, 8 },
         { &jim_engine_gears, &jim_scenario_held1, 1 },
+        { &jim_engine_gears, &jim_scenario_held4, 4 },
+        { &jim_engine_gears, &jim_scenario_unison4, 4 },
         { &jim_engine_gears, &jim_scenario_held8, 8 },
+        { &jim_engine_gears, &jim_scenario_sustain8, 8 },
+        { &jim_engine_gears, &jim_scenario_glide8, 8 },
         { &jim_engine_gears, &jim_scenario_high8, 8 },
         { &jim_engine_gears, &gears_worst8, 8 },
         { &jim_engine_gears, &gears_worst_high8, 8 },

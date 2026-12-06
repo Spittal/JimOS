@@ -1219,7 +1219,7 @@ static void draw_scene(const jim_canvas *c)
         jim_str_copy(place, sizeof place, "off");
     } else {
         jim_str_copy(place, sizeof place, module ? module->name : "");
-        /* Presets hook: Platform to take or redo. "sub: bass", "3 sub: bass" (the sound's number when it isn't 1) */
+        /* Presets hook: Platform to take or redo. "gears: bass", "3 gears: bass" (the sound's number when it isn't 1) */
         const char *preset = jim_browser_current(unit);
         const int sound = (os.mode == MODE_SYNTH || os.mode == MODE_DRUM) ? jim_sounds_current(unit) : 0;
         if (module && sound) {

@@ -11,9 +11,9 @@
 #include "jim/scenarios.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0xad7e2e50u
+#define GOLDEN_CHORDS 0x5f887cd0u
 /* The shared voice's play modes (jim/dsp/voice.h): mono with glide, legato, unison, bend and stop, in that order. */
-#define GOLDEN_PLAY_MODES 0xe8815d1du
+#define GOLDEN_PLAY_MODES 0xf61b8839u
 #define GOLDEN_GRIND 0xebd40d3eu
 
 #define MAX_BLOCK 64u

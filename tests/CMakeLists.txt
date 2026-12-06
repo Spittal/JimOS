@@ -11,14 +11,13 @@ set(JIM_TESTS
     test_ring:jim_dsp
     test_groove:jim_dsp
     test_engine_sine:jim_engine_sine,jim_runtime,jim_scenarios
-    test_engine_sub:jim_engine_sub,jim_engine_sub_blep4,jim_runtime,jim_scenarios
     test_engine_gears:jim_engine_gears,jim_runtime,jim_scenarios
     test_ui:jim_ui
     test_os_tiles:jim_os
     test_graph:jim_os
     test_voice_page:jim_os
     test_storage_page:jim_os
-    test_sound_format:jim_os,jim_engine_sub,jim_engine_sine,jim_engine_drumsynth
+    test_sound_format:jim_os,jim_engine_gears,jim_engine_sine,jim_engine_drumsynth
     test_clock:jim_os
     test_state:jim_os
     test_endless:jim_engine_endless,jim_os
@@ -28,27 +27,27 @@ set(JIM_TESTS
     test_tape:jim_engine_tape,jim_ui,jim_os
     test_mixer:jim_engine_mixer,jim_engine_tape,jim_ui,jim_os
     test_recorder:jim_engine_recorder,jim_ui
-    test_drive:jim_engine_drive,jim_engine_sub,jim_runtime,jim_scenarios
-    test_eq:jim_engine_eq,jim_engine_sub,jim_runtime,jim_scenarios,jim_ui
+    test_drive:jim_engine_drive,jim_engine_gears,jim_runtime,jim_scenarios
+    test_eq:jim_engine_eq,jim_engine_gears,jim_runtime,jim_scenarios,jim_ui
     test_drumsynth:jim_engine_drumsynth,jim_runtime,jim_ui
     test_sampler:jim_engine_sampler,jim_ui
     test_drumsampler:jim_engine_drumsampler,jim_ui
     test_library:jim_engine_library,jim_ui
-    test_delay:jim_engine_delay,jim_engine_sub,jim_runtime,jim_scenarios
-    test_reverb:jim_engine_reverb,jim_engine_sub,jim_runtime,jim_scenarios
+    test_delay:jim_engine_delay,jim_engine_gears,jim_runtime,jim_scenarios
+    test_reverb:jim_engine_reverb,jim_engine_gears,jim_runtime,jim_scenarios
     test_lfo:jim_engine_lfo
-    test_relocate:jim_engine_sub,jim_engine_sine,jim_engine_sampler,jim_engine_drumsynth,jim_engine_drumsampler,jim_engine_library,jim_engine_endless,jim_engine_arp,jim_engine_metronome,jim_engine_mixer,jim_engine_recorder,jim_engine_delay,jim_engine_reverb,jim_engine_lfo,jim_engine_tape,jim_engine_drive,jim_engine_eq,jim_ui,jim_os
+    test_relocate:jim_engine_gears,jim_engine_sine,jim_engine_sampler,jim_engine_drumsynth,jim_engine_drumsampler,jim_engine_library,jim_engine_endless,jim_engine_arp,jim_engine_metronome,jim_engine_mixer,jim_engine_recorder,jim_engine_delay,jim_engine_reverb,jim_engine_lfo,jim_engine_tape,jim_engine_drive,jim_engine_eq,jim_ui,jim_os
 )
 
 # Shards in the Blackfin simulator: test:K builds K programs, test_s0 .. test_s(K-1), each running every K-th RUN
 # (tests/support/test.h), so `ctest -j` spreads a long test over K cores. Host builds are not sharded (they are fast).
 # K comes from each function's simulator time (one function per shard, 14 at a time, 2026-12-04), chosen so a long
 # function shares its shard with short ones only. One function can't be split, and these set the floor: test_eq's
-# golden_and_block_size_invariance (about 105 s), test_engine_sub's golden (78 s) and play_modes (65 s), the golden or
+# golden_and_block_size_invariance (about 105 s), test_engine_gears' golden and play modes (about a minute each, as Sub's were), the golden or
 # block-size test of engine_sine, delay, reverb and drive (about 74 s each), endless's tempo_and_random (42 s).
 set(JIM_TEST_SHARDS_BFIN
     test_eq:3
-    test_engine_sub:3
+    test_engine_gears:3
     test_delay:7
     test_reverb:7
     test_engine_sine:2

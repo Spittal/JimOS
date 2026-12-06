@@ -1,7 +1,7 @@
 # Rec held, then a key (the owner, 2026-12-04): the tape starts recording with that note, from any page, and carries
 # on after both are let go, until stop.
 
-expect ui bar.crumbs == synth / sub
+expect ui bar.crumbs == synth / gears
 down rec
 down c4                             # the synth plays it; the tape records from here
 up rec

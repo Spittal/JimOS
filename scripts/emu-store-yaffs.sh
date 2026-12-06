@@ -57,7 +57,7 @@ head -c 300000 /dev/urandom > big.wav
 printf 'preset ' > preset.jsnd
 printf 'to remove' > gone.txt
 boot 1 "$J push big.wav 'samples/emu big.wav' --target emu > push.txt 2>&1 || fail 'boot 1: push the sample'; \
-  $J push preset.jsnd 'sounds/synth/org.jimos.sub/emu 01.jsnd' --target emu >> push.txt 2>&1 || fail 'boot 1: push'; \
+  $J push preset.jsnd 'sounds/synth/org.jimos.gears/emu 01.jsnd' --target emu >> push.txt 2>&1 || fail 'boot 1: push'; \
   $J push gone.txt misc/gone.txt --target emu >> push.txt 2>&1 || fail 'boot 1: push'; \
   $J rm misc/gone.txt --target emu || fail 'boot 1: rm'; \
   $J push gone.txt OP1_vdk.ldr --target emu > refused.txt 2>&1 && fail 'boot 1: /OP1_vdk.ldr written'; \
@@ -75,7 +75,7 @@ import sys, tarfile
 t = tarfile.open(sys.argv[1])
 files = {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
 want = {"samples/emu big.wav": open(sys.argv[2], "rb").read(),
-        "sounds/synth/org.jimos.sub/emu 01.jsnd": open(sys.argv[3], "rb").read()}
+        "sounds/synth/org.jimos.gears/emu 01.jsnd": open(sys.argv[3], "rb").read()}
 for k, v in want.items():
     assert files.get(k) == v, k
 assert "misc/gone.txt" not in files and "OP1_vdk.ldr" not in files

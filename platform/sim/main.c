@@ -33,16 +33,16 @@
  *   cpu PERMILLE|none        the audio's load reads PERMILLE (of its time) from now, as if measured: the bottom bar's
  *                            meter, the guard's refusals (jim_os_cpu_pretend); "none": not measured, as at start
  *   instrument synth|drum NAME [SAMPLE]  Sampler hook: the channel's source at run time (jim_os_set_source), from
- *                            its instruments (sub, sampler; drumsynth, drumsampler), with a sample if given (its path: samples/x.wav)
+ *                            its instruments (gears, sampler; drumsynth, drumsampler), with a sample if given (its path: samples/x.wav)
  *   input library            Sampler hook: the input channel's source is the sample library's module (ADR 0009)
  *   input wav FILE           the platform's input from now on: FILE (relative to the script), then silence
  *   store put FILE PATH      a file (relative to the script) into the store at PATH (the rest of the line; ADR 0009)
  *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
  *   expect midi out S D1 D2  the next MIDI message the keyboard sent for outside (hexadecimal; M7)
- *   module probe|sub|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
+ *   module probe|gears|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
  *                            name, so the host refuses it), the shell restarted
  *
- * Sound (E48): the core plays the sub engine (and in drum mode the drumsynth, E98), rendered on the virtual clock (44.1
+ * Sound (E48): the core plays the gears engine (and in drum mode the drumsynth, E98), rendered on the virtual clock (44.1
  * frames a ms); --wav writes the whole session as a 16-bit stereo WAV.
  *
  * The safe area (jim/ui.h) is the Samsung panel's by default: 320 x 160 minus the right 3 columns and the bottom
@@ -72,7 +72,7 @@
 #include "jim/engines/recorder.h"
 #include "jim/engines/reverb.h"
 #include "jim/engines/sine.h"
-#include "jim/engines/sub.h"
+#include "jim/engines/gears.h"
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "jim/ui.h"
@@ -101,7 +101,7 @@ static uint32_t wav_frames;
 #define PEAK_WINDOW 4410u
 static int32_t recent[PEAK_WINDOW]; /* |sample| peaks of the last 100 ms, a ring */
 static uint32_t recent_at;
-static uint64_t sub_state[4096 / 8];
+static uint64_t gears_state[4096 / 8];
 static int json;
 static char *log_lines[LOG_KEEP];
 static int log_count;
@@ -607,10 +607,10 @@ static void run_line(char *line)
             jim_os_set_engine(&jim_module_probe, probe_state, sizeof probe_state);
         } else if (!strcmp(a, "unnamed")) {
             jim_os_set_engine(&jim_module_unnamed, probe_state, sizeof probe_state);
-        } else if (!strcmp(a, "sub")) {
-            jim_os_set_engine(&jim_engine_sub, sub_state, sizeof sub_state);
+        } else if (!strcmp(a, "gears")) {
+            jim_os_set_engine(&jim_engine_gears, gears_state, sizeof gears_state);
         } else {
-            bad_command("module probe|sub, not '%s'", a);
+            bad_command("module probe|gears, not '%s'", a);
         }
         jim_os_start(screen_w, screen_h, safe, now_ms);
     } else if (!strcmp(command, "instrument") && a) { /* Sampler hook: a channel's source at run time */
@@ -866,7 +866,7 @@ int main(int argc, char **argv)
     jim_os_memory_fast_more(fast_a, sizeof fast_a);
     static uint64_t below_code[(31u << 20) / 8];
     jim_os_memory_big_more(below_code, sizeof below_code);
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);
+    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_gears);
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine); /* Presets hook: Platform to take or redo (a second engine to browse) */
     jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sampler); /* Sampler hook */
@@ -883,7 +883,7 @@ int main(int argc, char **argv)
     jim_os_catalogue_add(&jim_engine_lfo);     /* T4: a modulator */
     jim_os_catalogue_add(&jim_engine_tape);    /* shift + tape: the multitracks */
     jim_os_catalogue_add(&jim_engine_recorder); /* shift + COM: the recorders */
-    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0); /* as the unit (ADR 0009) */
+    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_gears, 0, 0, 0, 0, 0); /* as the unit (ADR 0009) */
     /* The multitrack and drum mode's instrument (E98), their memory by role as on the unit */
     jim_os_put(JIM_UNIT_TAPE, 0, &jim_engine_tape);
     jim_os_set_source(JIM_UNIT_DRUM, &jim_engine_drumsynth, 0, 0, 0, 0, 0);

@@ -29,7 +29,7 @@ up shift
 wait 200ms
 expect audio silent
 expect log tap off
-module sub
-expect ui label.enc1 == cutoff
-down shift                       # sub has no shift layer: the encoders keep the plain one
-expect ui label.enc1 == cutoff
+module gears
+expect ui label.enc1 == shape
+down shift                       # gears' shift layer: the sub on blue (E154; the probe's layer is above)
+expect ui label.enc1 == sub

@@ -6,7 +6,7 @@
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md).
  */
-#include "jim/engines/sub.h"
+#include "jim/engines/gears.h"
 #include "jim/gfx.h"
 #include "jim/hal.h"
 #include "jim/input.h"
@@ -148,8 +148,8 @@ int main(void)
 {
     static uint64_t fast[16384 / 8], slow[(4u << 20) / 8];
     jim_os_memory(fast, sizeof fast, slow, sizeof slow);
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);
-    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0);
+    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_gears);
+    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_gears, 0, 0, 0, 0, 0);
     jim_os_start(W, H, (jim_rect){ 0, 0, 317, 147 }, 0);
     uint32_t now = 0;
     static q31 l[128], r[128];

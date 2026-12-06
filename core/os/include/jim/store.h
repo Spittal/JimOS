@@ -4,7 +4,7 @@
  * storage through the host (presets, the sample library), never directly.
  *
  * Names: 1 to JIM_STORE_NAME_MAX characters of [a-z0-9 ._-], not starting with '.'. Directories: names joined by
- * '/', at most JIM_STORE_PATH_MAX characters in all ("sounds/synth/org.jimos.sub"). Anything else is refused (-1).
+ * '/', at most JIM_STORE_PATH_MAX characters in all ("sounds/synth/org.jimos.gears"). Anything else is refused (-1).
  */
 #ifndef JIM_STORE_H
 #define JIM_STORE_H

@@ -116,7 +116,7 @@ void jim_ui_columns(const jim_canvas *c, const jim_ui_column *left, const jim_ui
  * goes back), in `colour`. */
 void jim_ui_arrow(const jim_canvas *c, int x, int y, int right, jim_rgb565 colour);
 
-/* The bottom bar, along the bottom of the safe area, small and dim: breadcrumbs on the left ("synth / sub") and the
+/* The bottom bar, along the bottom of the safe area, small and dim: breadcrumbs on the left ("synth / gears") and the
  * battery's percent on the right ("94%", "+" while charging; nothing when `percent` is negative). With `back`, a small
  * blue arrow pointing left before the crumbs: a blue click goes back (the owner, 2026-12-01). Records "bar.mode" (the
  * first crumb), "bar.crumbs" (all of them), "bar.back" and "bar.battery". `status`, if not null or empty, is shown

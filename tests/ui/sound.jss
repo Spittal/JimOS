@@ -1,4 +1,4 @@
-# The core's sound (E48): the keyboard plays the sub engine; silence when nothing is held.
+# The core's sound (E48): the keyboard plays the gears engine; silence when nothing is held.
 
 wait 200ms
 expect audio silent

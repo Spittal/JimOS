@@ -9,18 +9,18 @@ down shift
 press t1
 up shift
 expect ui columns.active == left
-expect ui left.selected == sub
+expect ui left.selected == gears
 expect ui left.rows == 3
 expect ui left.1 == sine
-expect ui right.rows == 9                   # init, sub's seven presets, save new preset (sub is in play)
+expect ui right.rows == 12                  # init, gears' ten presets, save new preset (gears is in play)
 expect ui right.0 == init
 expect no ui right.current                  # nothing came from a preset yet
-expect ui bar.crumbs == synth / sound 1 / sub
+expect ui bar.crumbs == synth / sound 1 / gears
 expect ui bar.back == blue
 expect visible
 expect screen golden/presets-engines.png
 down help
-expect ui help == sound / sub
+expect ui help == sound / gears
 expect ui hint.0 == blue click: back
 expect ui hint.1 == orange turn: scroll engines
 expect ui hint.2 == orange click: its presets
@@ -36,25 +36,25 @@ turn enc2 1
 expect ui columns.active == left
 expect ui left.selected == sine
 turn enc4 -1
-expect ui left.selected == sub
+expect ui left.selected == gears
 
-# An orange click: into sub's presets; orange scrolls them, each one plays
+# An orange click: into gears' presets; orange scrolls them, each one plays
 press enc4
 expect ui columns.active == right
 turn enc4 1
-expect log loaded sub / bass
+expect log loaded gears / bass
 expect ui right.selected == bass
 expect ui right.current == bass
 expect ui right.user == no
 turn enc4 2
-expect log loaded sub / pad
+expect log loaded gears / pad
 expect ui right.current == pad
 press c4
 expect audio active
 up c4
-expect screen golden/presets-sub-pad.png
+expect screen golden/presets-gears-pad.png
 down help
-expect ui help == sub / pad
+expect ui help == gears / pad
 expect ui hint.0 == blue click: engines
 expect ui hint.1 == orange turn: scroll presets
 expect ui hint.2 == orange click: keep it
@@ -66,10 +66,10 @@ up help
 # An orange click keeps it: back to the sound's page, its values the preset's
 press enc4
 expect no ui columns.active
-expect ui bar.crumbs == synth / sub: pad
-expect ui label.enc1 == cutoff
-expect ui encoder.enc1 == 55                # pad: cutoff 18000 of 32767
-expect ui encoder.enc4 == 49                # detune 16000
+expect ui bar.crumbs == synth / gears: pad
+expect ui label.enc2 == cutoff
+expect ui encoder.enc2 == 55                # pad: cutoff 18000 of 32767
+expect ui encoder.enc3 == 49                # detune 16000
 expect screen golden/presets-kept.png
 
 # Opening again: straight to where it came from

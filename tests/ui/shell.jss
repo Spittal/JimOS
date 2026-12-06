@@ -4,17 +4,17 @@
 
 expect log JimOS
 expect ui bar.mode == synth
-expect ui bar.crumbs == synth / sub   # breadcrumbs in the bottom bar (the owner, 2026-12-01: no top bar)
-expect ui encoder.enc1 == 43         # the synth slot's module (sub): its cutoff starts at 14000 of 32767 (M4.2)
-expect ui label.enc1 == cutoff       # its parameters named on the bars
-expect ui label.enc2 == resonance
-expect ui label.enc4 == detune
+expect ui bar.crumbs == synth / gears   # breadcrumbs in the bottom bar (the owner, 2026-12-01: no top bar)
+expect ui encoder.enc1 == 33         # the synth slot's module (gears, E154): its shape starts at the saw, 10923 of 32767 (M4.2)
+expect ui label.enc1 == shape        # its parameters named on the bars
+expect ui label.enc2 == cutoff
+expect ui label.enc4 == grind
 expect screen golden/shell-start.png
 expect visible                         # nothing under the bezel (the safe area)
 
 turn enc1 12
 turn enc4 -50
-expect ui encoder.enc1 == 55
+expect ui encoder.enc1 == 45
 expect ui encoder.enc4 == 0
 expect screen golden/shell-turned.png
 
@@ -24,15 +24,16 @@ expect ui bar.crumbs == master / mixer    # ADR 0009: the mixer key's main page 
 press t3
 expect ui bar.crumbs == master / no effects    # T3: the master's effects page, empty (effects.jss, E100)
 press synth
-expect ui encoder.enc1 == 55
+expect ui encoder.enc1 == 45
 down help
-expect ui help == synth / sub         # its controls, left to right (ui-kit.md help conventions)
-expect ui hint.0 == blue turn: cutoff
-expect ui hint.4 == 1: sound          # E104: the T keys along the bottom, as numbers, shift below
-expect ui hint.5 == 2: voice          # ADR 0009: sub plays the shared voice
-expect ui hint.6 == 3: effects | shift: list
-expect ui hint.7 == 4: mods | shift: list
-expect no ui help.scroll              # it all fits
+expect ui help == synth / gears         # its controls, left to right (ui-kit.md help conventions)
+expect ui hint.0 == blue turn: shape | shift: sub   # a control's shift variant on its line
+expect ui hint.3 == orange turn: grind | shift: grind after
+expect ui hint.6 == 1: sound          # E104: the T keys along the bottom, as numbers, shift below
+expect ui hint.7 == 2: voice          # ADR 0009: gears plays the shared voice
+expect ui hint.8 == 3: effects | shift: list
+expect ui hint.9 == 4: mods | shift: list
+expect ui help.scroll == 0/2          # gears' notes follow: help scrolls (orange), opening at its top
 expect screen golden/shell-synth-help.png
 up help
 press tape
@@ -41,7 +42,7 @@ expect log mode multitrack
 expect ui bar.crumbs == multitrack / tape   # the tape slot's module (tape.md)
 press synth                           # the shell's help, over the synth: help shows the module's lines
 down help
-expect ui help == synth / sub
+expect ui help == synth / gears
 expect visible
 up help
 expect no ui help

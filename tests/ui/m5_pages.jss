@@ -1,7 +1,7 @@
 # ADR 0009's pages over a mode (the Platform lane's host hooks): T2's voice bank, the sequencer key, the tempo key,
 # COM's album, the mixer key's T1, and shift + mic's sources.
 
-# T2: sub plays the shared voice, so T2 shows its voice bank; shift holds the play mode layer
+# T2: gears plays the shared voice, so T2 shows its voice bank; shift holds the play mode layer
 press t2
 expect ui bar.crumbs == synth / voice
 expect ui voice.layer == envelope
@@ -26,7 +26,7 @@ press s2
 expect ui voice.release == 812 ms
 press s1
 press t1
-expect ui bar.crumbs == synth / sub
+expect ui bar.crumbs == synth / gears
 
 # The sequencer key (the owner, as stock): the channel's sequencer on or off, whichever is chosen, its page either way;
 # off, the page is an empty state. With none chosen yet, the first (endless) comes on. Shift + it: the list.
@@ -59,7 +59,7 @@ press seq
 expect ui bar.crumbs == sequencer / endless
 press seq
 press synth          # the synth's still on
-expect ui bar.crumbs == synth / sub
+expect ui bar.crumbs == synth / gears
 press seq            # off from wherever
 press synth
 # From tape or mixer (the owner, 2026-12-04): the sequencer of the instrument the keyboard plays, its page as it is
@@ -134,7 +134,7 @@ press usb
 expect ui bar.mode == album
 expect screen golden/m5-album.png
 press usb
-expect ui bar.crumbs == synth / sub
+expect ui bar.crumbs == synth / gears
 
 # The mixer key: T1 the mixer, T3 the master's effects. On the mixer the number keys 1-8 choose a track, left and
 # right step through them (the owner, 2026-12-04); blue its level, green its pan
@@ -199,7 +199,7 @@ expect ui bar.crumbs == synth / add modulator
 expect ui columns.active == right
 press enc4           # lfo, straight to its page
 expect ui bar.crumbs == synth / 1/1 lfo
-turn enc3 1          # the target: sub, then its first effect (none yet: sub stays)
+turn enc3 1          # the target: gears, then its first effect (none yet: gears stays)
 turn enc4 1          # its next parameter
 expect screen golden/m5-lfo.png
 down help
@@ -214,13 +214,13 @@ turn enc4 1          # add new modulator
 press enc4
 press enc4
 expect ui bar.crumbs == synth / 2/2 lfo
-turn enc4 2          # its target: sub's cutoff (the first parameter it can move)
+turn enc4 2          # its target: gears' shape (the first parameter it can move)
 down shift
 press t4
 up shift
 expect ui list.rows == 3
 expect ui list.selected == lfo
-expect ui list.value == cutoff
+expect ui list.value == shape
 turn enc1 5          # blue: the second's rate, from the list
 expect screen golden/m5-modulators.png
 down help
@@ -235,9 +235,9 @@ down shift
 turn enc4 -1
 up shift
 expect ui list.selected == lfo
-expect ui list.value == cutoff
+expect ui list.value == shape
 turn enc4 1
-expect ui list.value != cutoff
+expect ui list.value != shape
 # T4 shows the one shown last; a blue click from the list goes back to it
 press enc1
 expect ui bar.crumbs == synth / 1/2 lfo
@@ -262,7 +262,7 @@ expect ui list.rows == 2
 press enc1
 expect ui bar.crumbs == synth / 1/1 lfo
 press t1
-expect ui bar.crumbs == synth / sub
+expect ui bar.crumbs == synth / gears
 
 # Shift + mic: the inputs (the owner, 2026-12-04: a list, as shift + tape's): the mic, the line in, then the input
 # modules (the library); the one chosen is the input for everything. An orange click uses the row's; the library's
@@ -280,7 +280,7 @@ turn enc4 1
 expect ui list.selected == line in
 expect screen golden/m5-inputs.png
 press enc4
-expect ui bar.crumbs == synth / sub
+expect ui bar.crumbs == synth / gears
 expect ui bar.status == line in
 down shift
 press mic
@@ -297,7 +297,7 @@ press enc4
 expect ui bar.mode == input
 expect screen golden/m5-library.png
 press mic
-expect ui bar.crumbs == synth / sub
+expect ui bar.crumbs == synth / gears
 down shift
 press mic
 up shift
@@ -320,5 +320,5 @@ expect ui bar.mode == album
 press tempo
 press s3
 press synth
-expect ui bar.crumbs == synth / 3 sub: pluck
+expect ui bar.crumbs == synth / 3 gears: pluck
 press s1

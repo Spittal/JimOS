@@ -4,23 +4,23 @@
 # sound, in the browser (as stock). The breadcrumb shows the sound's number when it isn't 1. Run: jimos test.
 # Goldens: golden/sounds-*.png, looked at before committing.
 
-expect ui bar.crumbs == synth / sub
-expect ui encoder.enc1 == 43
-press s2                                    # sound 2: never picked, so sub's first preset
+expect ui bar.crumbs == synth / gears
+expect ui encoder.enc2 == 43                # green: gears' cutoff, 14000
+press s2                                    # sound 2: never picked, so gears' first preset
 expect log sound 2
-expect ui bar.crumbs == synth / 2 sub: bass
-expect ui encoder.enc1 == 24                # bass: cutoff 8000
-turn enc1 5                                 # edited
-expect ui encoder.enc1 == 29
+expect ui bar.crumbs == synth / 2 gears: bass
+expect ui encoder.enc2 == 24                # bass: cutoff 8000
+turn enc2 5                                 # edited
+expect ui encoder.enc2 == 29
 expect screen golden/sounds-2.png
 press s1                                    # back to sound 1, as it was
-expect ui bar.crumbs == synth / sub
-expect ui encoder.enc1 == 43
+expect ui bar.crumbs == synth / gears
+expect ui encoder.enc2 == 43
 press s2                                    # sound 2 kept its edit
-expect ui bar.crumbs == synth / 2 sub: bass
-expect ui encoder.enc1 == 29
+expect ui bar.crumbs == synth / 2 gears: bass
+expect ui encoder.enc2 == 29
 press s5                                    # sound 5: the fourth preset
-expect ui bar.crumbs == synth / 5 sub: lead
+expect ui bar.crumbs == synth / 5 gears: lead
 
 # Each sound keeps its own effects
 press s2
@@ -44,15 +44,15 @@ press t1
 down shift
 press s5
 up shift
-expect ui bar.crumbs == synth / sound 5 / sub
+expect ui bar.crumbs == synth / sound 5 / gears
 expect ui right.current == lead
 expect screen golden/sounds-browser.png
 press s2                                    # a number key while browsing: the browser follows
-expect ui bar.crumbs == synth / sound 2 / sub
+expect ui bar.crumbs == synth / sound 2 / gears
 expect ui right.current == bass
 press enc1
 press enc1
-expect ui bar.crumbs == synth / 2 sub: bass
+expect ui bar.crumbs == synth / 2 gears: bass
 
 # Drum mode has its own eight: kits
 press drum
@@ -64,4 +64,4 @@ expect ui bar.crumbs == drum / 4 drumsynth: boomy
 press f3
 expect ui drumsynth.pitch == 42 hz
 press synth                                 # the synth's sound is where it was
-expect ui bar.crumbs == synth / 2 sub: bass
+expect ui bar.crumbs == synth / 2 gears: bass

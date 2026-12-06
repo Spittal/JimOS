@@ -37,7 +37,7 @@
 #include "jim/engines/reverb.h"
 #include "jim/engines/sampler.h"
 #include "jim/engines/sine.h"
-#include "jim/engines/sub.h"
+#include "jim/engines/gears.h"
 #include "jim/engines/tape.h"
 #include "jim/platform/op1_audio.h"
 #include "jim/platform/op1_cache.h"
@@ -702,18 +702,18 @@ int main(void)
         jim_os_memory_fast_more(fast_b, sizeof fast_b);
         jim_os_memory_fast_more(fast_a, sizeof fast_a);
         jim_os_memory_big_more(jim_op1_bulk, JIM_OP1_BULK_BYTES); /* 31 MB below the code: cleared as it is given */
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sub);
+        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_gears);
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine);
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sampler);
         jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
         jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     }
-    /* the tape's tracks first (the mixer's, from L1 while there is room), then the sources: the synth's sub, the drum */
+    /* the tape's tracks first (the mixer's, from L1 while there is room), then the sources: the synth's gears, the drum */
     /* The defaults at each place (the core gives each its memory by role: docs/memory.md); the multitrack first, so the
      * mixer finds its tracks */
     jim_os_put(JIM_UNIT_TAPE, 0, &jim_engine_tape);
     jim_os_put(JIM_UNIT_MIXER, 0, &jim_engine_mixer); /* ADR 0009: the mixer key's T1 */
-    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_sub, 0, 0, 0, 0, 0); /* the keyboard plays it (E48) */
+    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_gears, 0, 0, 0, 0, 0); /* the keyboard plays it (E48) */
     jim_os_set_source(JIM_UNIT_DRUM, &jim_engine_drumsynth, 0, 0, 0, 0, 0); /* E98: drum mode's */
     jim_os_put(JIM_UNIT_CLOCK, 0, &jim_engine_metronome); /* the tempo key */
     jim_os_put(JIM_UNIT_RECORDER, 0, &jim_engine_recorder); /* COM: album: its ring is the album's share */
