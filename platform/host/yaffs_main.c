@@ -201,11 +201,12 @@ static int put(const char *path, const char *file)
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        fprintf(stderr, "usage: jimos-yaffs IMAGE stat | ls [PATH] | tree | cat PATH | put PATH FILE | rm PATH | gc\n");
+        fprintf(stderr, "usage: jimos-yaffs IMAGE stat | ls [PATH] | tree | cat PATH | put PATH FILE | rm PATH | mv FROM TO | mkdir PATH | gc\n");
         return 2;
     }
     const char *verb = argv[2];
-    const int writing = !strcmp(verb, "put") || !strcmp(verb, "rm") || !strcmp(verb, "gc");
+    const int writing = !strcmp(verb, "put") || !strcmp(verb, "rm") || !strcmp(verb, "gc") || !strcmp(verb, "mv") ||
+                        !strcmp(verb, "mkdir");
     image = fopen(argv[1], writing ? "r+b" : "rb");
     if (!image) {
         perror(argv[1]);
@@ -230,6 +231,10 @@ int main(int argc, char **argv)
             ok = ok && put(argv[3], argv[4]) == 0;
         } else if (!strcmp(verb, "rm") && argc == 4) {
             ok = ok && jim_fs_remove(&fs, argv[3]) == 0 && flush() == 0;
+        } else if (!strcmp(verb, "mv") && argc == 5) { /* disk mode's rename (docs/plans/disk-mode.md) */
+            ok = ok && jim_fs_rename(&fs, argv[3], argv[4]) == 0 && flush() == 0;
+        } else if (!strcmp(verb, "mkdir") && argc == 4) {
+            ok = ok && jim_fs_mkdir(&fs, argv[3]) == 0 && flush() == 0;
         } else if (!strcmp(verb, "gc") && argc == 3) {
             printf("gc: %u blocks erased\n", ok ? jim_fs_collect_all(&fs) : 0u);
             ok = ok && !was_cut && !broke;

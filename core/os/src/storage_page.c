@@ -216,8 +216,8 @@ JIM_COLD int jim_storage_page_hints(const jim_storage_view *view, jim_ui_hint *h
     if (n < max) {
         hints[n++] = jim_ui_note_hint("a mode key leaves settings");
     }
-    if (n < max) {
-        hints[n++] = jim_ui_note_hint("manage files in disk mode (coming)");
+    if (n < max && view->state == JIM_STORAGE_READY) {
+        hints[n++] = jim_ui_key_hint(JIM_UI_KEY_T3, "disk mode", 0);
     }
     if (view->state != JIM_STORAGE_READY) {
         return n;
@@ -226,6 +226,103 @@ JIM_COLD int jim_storage_page_hints(const jim_storage_view *view, jim_ui_hint *h
         jim_storage_format_mb(view->reserve, line, line_max);
         jim_str_append(line, line_max, " of free is kept for te-boot");
         hints[n++] = jim_ui_note_hint(line);
+    }
+    return n;
+}
+
+/* ---- disk mode's page ---- */
+
+#if defined(__bfin__)
+#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop only: SDRAM, not L1 (set at use) */
+#else
+#define MAIN_LOOP_DATA
+#endif
+
+JIM_COLD static void kb_line(char *out, int max, const char *a, uint32_t kb, const char *b, uint32_t kb2)
+{
+    char n[16];
+    jim_str_copy(out, max, a);
+    jim_storage_format_mb(kb < (4u << 20) ? kb << 10 : 0xFFFFFFFFu, n, (int)sizeof n);
+    jim_str_append(out, max, n);
+    if (b) {
+        jim_str_append(out, max, b);
+        jim_storage_format_mb(kb2 < (4u << 20) ? kb2 << 10 : 0xFFFFFFFFu, n, (int)sizeof n);
+        jim_str_append(out, max, n);
+    }
+}
+
+JIM_COLD void jim_disk_page_draw(const jim_canvas *c, const jim_disk_info *info, int asked)
+{
+    static char lines[3][JIM_UI_VALUE_MAX] MAIN_LOOP_DATA;
+    jim_ui_hint h[5];
+    int n = 0;
+    const char *title = "disk mode";
+    switch (info->state) {
+    case JIM_DISK_MODE_STARTING:
+        title = "starting";
+        h[n++] = jim_ui_note_hint("disk mode");
+        break;
+    case JIM_DISK_MODE_ON:
+        if (asked) {
+            title = "not ejected";
+            h[n++] = jim_ui_note_hint("eject the disk on the computer first");
+            h[n++] = jim_ui_note_hint("or press again to leave anyway");
+            break;
+        }
+        if (!info->connected) {
+            h[n++] = jim_ui_note_hint("connect usb to a computer");
+            h[n++] = jim_ui_note_hint("the files show up as the disk jimos");
+            kb_line(lines[0], JIM_UI_VALUE_MAX, "room for ", info->room_kb, 0, 0);
+            h[n++] = jim_ui_note_hint(lines[0]);
+            break;
+        }
+        title = "on the computer";
+        kb_line(lines[0], JIM_UI_VALUE_MAX, "read ", info->read_kb, ", written ", info->written_kb);
+        h[n++] = jim_ui_note_hint(lines[0]);
+        kb_line(lines[1], JIM_UI_VALUE_MAX, "room for ", info->room_kb, 0, 0);
+        h[n++] = jim_ui_note_hint(lines[1]);
+        h[n++] = jim_ui_note_hint("eject it there, then press a mode key");
+        break;
+    case JIM_DISK_MODE_SAVING: {
+        title = "saving";
+        h[n++] = jim_ui_note_hint("the computer's changes");
+        char a[12], b[12];
+        jim_decimal(a, (int32_t)(info->done < info->todo ? info->done + 1u : info->done));
+        jim_decimal(b, (int32_t)info->todo);
+        jim_str_copy(lines[0], JIM_UI_VALUE_MAX, "file ");
+        jim_str_append(lines[0], JIM_UI_VALUE_MAX, a);
+        jim_str_append(lines[0], JIM_UI_VALUE_MAX, " of ");
+        jim_str_append(lines[0], JIM_UI_VALUE_MAX, b);
+        if (info->todo) {
+            h[n++] = jim_ui_note_hint(lines[0]);
+        }
+        break;
+    }
+    case JIM_DISK_MODE_FAILED:
+        title = "can't start";
+        h[n++] = jim_ui_note_hint("too many files for disk mode");
+        h[n++] = jim_ui_note_hint("a mode key goes back");
+        break;
+    default:
+        break;
+    }
+    jim_ui_empty(c, title, h, n);
+}
+
+JIM_COLD int jim_disk_page_hints(const jim_disk_info *info, jim_ui_hint *hints, int max)
+{
+    int n = 0;
+    if (n < max) {
+        hints[n++] = jim_ui_note_hint("the files are on the computer as a disk");
+    }
+    if (n < max) {
+        hints[n++] = jim_ui_note_hint("changes are saved when it is ejected");
+    }
+    if (n < max && info->state == JIM_DISK_MODE_ON) {
+        hints[n++] = jim_ui_note_hint("a mode key leaves (eject first)");
+    }
+    if (n < max) {
+        hints[n++] = jim_ui_note_hint("the keys play nothing meanwhile");
     }
     return n;
 }

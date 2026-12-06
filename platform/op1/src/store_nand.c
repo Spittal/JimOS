@@ -12,7 +12,12 @@
 #endif
 
 static jim_fs fs IN_SDRAM;
-static int started;
+static int started, frozen;
+
+JIM_COLD void jim_op1_store_freeze(int on)
+{
+    frozen = on;
+}
 
 JIM_COLD int jim_op1_store_begin(jim_fs_flash flash, void *index, uint32_t index_bytes, void *queue,
                                  uint32_t queue_bytes)
@@ -45,12 +50,12 @@ JIM_COLD int32_t jim_hal_store_read(const char *path, uint32_t offset, void *buf
 JIM_COLD int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes, const void *body,
                                  uint32_t body_bytes)
 {
-    return started ? jim_fs_write(&fs, path, head, head_bytes, body, body_bytes) : -1;
+    return started && !frozen ? jim_fs_write(&fs, path, head, head_bytes, body, body_bytes) : -1;
 }
 
 JIM_COLD int jim_hal_store_remove(const char *path)
 {
-    return started ? jim_fs_remove(&fs, path) : -1;
+    return started && !frozen ? jim_fs_remove(&fs, path) : -1;
 }
 
 JIM_COLD int jim_hal_store_protected(const char *path)
@@ -60,7 +65,7 @@ JIM_COLD int jim_hal_store_protected(const char *path)
 
 JIM_COLD int jim_hal_store_stream_begin(const char *path, uint32_t head_bytes)
 {
-    return started ? jim_fs_stream_begin(&fs, path, head_bytes) : -1;
+    return started && !frozen ? jim_fs_stream_begin(&fs, path, head_bytes) : -1;
 }
 
 JIM_COLD int32_t jim_hal_store_stream(int handle, const void *data, uint32_t bytes)

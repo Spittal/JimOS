@@ -471,6 +471,19 @@ int jim_hal_storage_info(jim_storage_info *out)
     return -1;
 }
 
+/* no disk mode here */
+int jim_hal_disk_mode(int on)
+{
+    (void)on;
+    return -1;
+}
+
+void jim_hal_disk_info(jim_disk_info *out)
+{
+    jim_disk_info none = { 0 };
+    *out = none;
+}
+
 /* M7: no input gain here */
 int jim_hal_input_gain(int32_t half_db)
 {

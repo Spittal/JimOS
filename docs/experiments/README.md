@@ -7459,3 +7459,59 @@ with their values in the old places. Goldens:
 - The screen's hash (0x1a2f9d2d) and the UI goldens: the new colours and the bars' new order, looked at.
 
 ## E158: SVG for JimOS's graphics: on the unit, at build time, or as today (in progress, svg lane)
+
+## E159: Disk mode: the storage's files on a computer, as a FAT disk (2026-12-06, platform lane; the owner: "disk mode it is! plan and execute")
+
+**The manual:** the OP-1 guide v2.2 §13.5 (p. 40): COM's T3, DISK: "your OP-1 will turn into a storage device. it
+will show up on your computer's desktop". The ADSP-BF52x HRM ch. 26: endpoint FIFO sizes (Table 26-1, p. 26-7:
+endpoints 1-4 have 128 bytes each way, so 64-byte packets are double-buffered), the peripheral TXCSR/RXCSR bits
+(pp. 26-116 to 26-124: SENDSTALL, CLEAR_DATATOGGLE, FLUSHFIFO), endpoint 2's registers (p. 26-137), USB_GLOBAL_CTL's
+EP2 enables (p. 26-96). USB Mass Storage Class Bulk-Only Transport 1.0 (the CBW/CSW, the class requests), SPC-2 and
+SBC-2 (the commands), Microsoft's FAT specification 1.03 (FAT16, long names, short names and their checksum).
+
+**Built** ([docs/plans/disk-mode.md](../plans/disk-mode.md)):
+- The filesystem's rename and mkdir (`yaffs_fs.c`): a header rewritten, a file replaced removed after (a cut between
+  keeps the newer header, as a write's rename does); `test_yaffs` cuts the power at every flash operation of a rename
+  over a file and of a folder move: the old pair or the new, never neither.
+- `disk.c`: the filesystem as a FAT16 volume, made up when disk mode starts (a snapshot of every file and folder);
+  reads of a file's clusters read the file; the boot sector, FATs and root in memory; directories generated when read.
+  The computer's writes go to a spool (1 MB segments written as hidden files) and a cluster map. At the eject, the
+  commit: the volume parsed, each file matched to the snapshot by its clusters (untouched: kept, or renamed: one
+  header), the rest written into a staging folder, then moved files set aside, what is gone removed, folders made,
+  everything renamed into place, the spool and staging removed. The computer's metadata is never kept; TE-BOOT's files
+  are never shown. Room offered: the free space less the reserve and 2 MB, halved (the spool, then the copy); the
+  clusters past it marked bad. A volume `/.metadata_never_index` and `/.fseventsd/no_log`, shown only: see below.
+- `disk_scsi.c`: the SCSI commands; `usb.c`: a second configuration (the vendor interface kept, mass storage on
+  endpoint 2), the bulk-only transport (no endpoint stalled: what a command lacks is padded, the residue says so),
+  GET MAX LUN, the reset, CLEAR_FEATURE's toggle; switching reconnects without blocking (200 ms off, then on).
+  `disk_mode.c`: started by the core, the storage's writes held, USB served 10 ms of each pass, saved at the eject.
+  Its 2.1 MB of memory: `.disk`, 3 MB at 0x02900000 (unused till now, past the RAM run's 1 MB staging).
+- The core: T3 on the storage page (the guide's DISK key); the disk page takes every key (nothing plays, nothing
+  records); a mode key leaves, asking first if the computer hasn't ejected; the setup saved before.
+- L1: all of it in SDRAM (op1.ld); `usb.c`'s state moved to SDRAM too: bank A 1380 bytes free (was 352).
+
+**Tests:** `test_disk` (a FAT16 writer of the test's own: new files and folders, a rename, a move, a swap, an edit in
+place, a delete, a folder renamed, metadata; the sectors back in four orders; the filesystem then holds exactly the
+volume's files, after a remount too; the SCSI commands). `tools/disk_mac_test.sh`: macOS's own FAT driver over the
+volume (`hdiutil`, a mount point in a temporary folder): `fsck_msdos` clean before, after a session (copies, a rename,
+a move, a swap, an edit in place, an append, a delete, a folder renamed) and on the next session's volume; the
+filesystem holds exactly what macOS showed. On the way: macOS's FAT driver can't find a non-ASCII name by its composed
+spelling after a walk opened it by its listed (decomposed) one, on a volume it made itself too.
+`scripts/emu-yaffs-write.sh`: TE-BOOT in op1emu over a drive with disk mode's renames, a folder moved and one made.
+
+**On the unit (from RAM; the owner's files backed up first, `jimos backup`, 208 files, 46 MB):**
+- Started in 1.0 s (the snapshot: 255 files and folders); the Mac mounted JIMOS (462 MB, 138 MB free offered).
+- Every file read back through the disk and compared with the backup by SHA-256: identical (0.7 MB/s, full speed).
+- A folder made, a 3 MB file and a small one copied in, one renamed; ejected: `saved: written 2, renamed 0, removed 0,
+  folders made 1, errors 0`; both pulled back (`jimos pull`): their SHA-256 the originals'.
+- **Spotlight:** the first session's mount had macOS index the volume: 20 MB of `.Spotlight-V100` into the spool in a
+  minute, and its indexer held the eject up (`diskutil eject`: dissented by mds_stores). Fixed: the volume shows
+  `/.metadata_never_index` and `/.fseventsd/no_log` (never on the NAND). The second session: 0 KB written at mount.
+- The second session: the two files deleted from the Mac; the whole disk compared with the backup again: identical
+  (the test folder aside); ejected: `removed 2, errors 0, saving took ms 109`. The empty test folder removed after
+  (`jimos rm`); the drive is as it was.
+- Audio through both sessions: 0 late, the CPU as before (145/153 per mille); the data cache's misses 17 (one more
+  than at rest: the disk's page loaded once), so no thrashing.
+
+**Open:** a release (the owner's use first); faster transfers (USB DMA, high speed); folders deleted from the Mac's
+top level by a person (the safety check here stops an agent's `rm -rf` there, rightly).

@@ -29,6 +29,7 @@
  *                                    run from RAM (E45): the frame buffer, the video's DMA
  *                                    descriptor, the hand-off record
  *   (staging)   SDRAM                0x02800000, 1 MB: an image received over USB (ramrun.c)
+ *   .disk       SDRAM                0x02900000, 3 MB, not loaded: disk mode's memory (disk_mode.c)
  *   .slow       SDRAM                0x02C10000 to 64 MB, ~20 MB, not loaded (ADR 0009): the slow arena
  *   .ramrun_text SDRAM               loaded at 0x02C01000, run at 0x02C08000: the loader that
  *                                    replaces L1 with a received image, so it must not live in L1
@@ -57,6 +58,7 @@ MEMORY
     persist    (rw)  : ORIGIN = 0x02400000, LENGTH = 4M
     ramrun_ld  (rx)  : ORIGIN = 0x02C01000, LENGTH = 28K
     ramrun_run (rx)  : ORIGIN = 0x02C08000, LENGTH = 32K
+    disk       (rw)  : ORIGIN = 0x02900000, LENGTH = 3M /* disk mode's memory (disk_mode.c): after the staging's 1 MB */
     slow       (rw)  : ORIGIN = 0x02C10000, LENGTH = 0x013F0000 /* to 64 MB (ADR 0009: EBIU_SDBCTL 0x25) */
 }
 
@@ -98,6 +100,9 @@ SECTIONS
         *yaffs_fs.c.obj(.text .text.*)
         *store_nand.c.obj(.text .text.*)
         *store_usb.c.obj(.text .text.*) /* the files over USB */
+        *disk.c.obj(.text .text.*) /* disk mode (docs/plans/disk-mode.md): main loop only */
+        *disk_scsi.c.obj(.text .text.*)
+        *disk_mode.c.obj(.text .text.*)
         *hal_op1.c.obj(.text .text.*)
         *keys.c.obj(.text .text.*)
         *keys_decode.c.obj(.text .text.*)
@@ -127,8 +132,8 @@ SECTIONS
      * EQ's coefficients). Not the FFT's twiddles: an FFT reads them
      * in bursts, and in SDRAM that shifted the picture (E101). Not the font (libjim_gfx): drawing reads it all the time. */
     .rodata : {
-        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:safe_finder.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj ) .rodata
-          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:safe_finder.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj ) .rodata.*)
+        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:safe_finder.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .rodata
+          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:safe_finder.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .rodata.*)
     } > l1_data_b
     /* L1 data bank B's free space, not loaded or zeroed: buffers their owners fill (the audio ring, E48). */
     .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b
@@ -140,9 +145,9 @@ SECTIONS
     .data : { *(.data .data.*) } > l1_data_a
     .bss (NOLOAD) : {
         __bss_start = .;
-        *(EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) .bss
-          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) .bss.*
-          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) COMMON)
+        *(EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) .bss
+          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) .bss.*
+          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) COMMON)
         *(.l1a_bss) /* the core's audio-path arrays that don't fit bank A2 (E99's .sdram_bss): zeroed with the rest */
         *libjim_os.a:audio.c.obj(.bss .bss.* COMMON) /* E156: the audio path's state (the graph, the queue, its
                                                        * buffers) in L1; the rest of the core's in cached SDRAM */
@@ -156,6 +161,10 @@ SECTIONS
         *libjim_hal.a:*(.bss .bss.* COMMON)
         *libjim_ui.a:*(.bss .bss.* COMMON)
         *libjim_os.a:*(.bss .bss.* COMMON)
+        *usb.c.obj(.bss .bss.* COMMON) /* polled from the main loop */
+        *disk.c.obj(.bss .bss.* COMMON) /* disk mode: main loop only */
+        *disk_scsi.c.obj(.bss .bss.* COMMON)
+        *disk_mode.c.obj(.bss .bss.* COMMON)
         . = ALIGN(4);
         __sdram_bss_end = .;
     } > sdram /* zeroed by crt0. E156: in SDRAM, cached (write-through), since bank A's second half became the data cache.
@@ -167,6 +176,7 @@ SECTIONS
     /* ADR 0009: the slow arena (effects' and samplers' big memory), not loaded, above everything an image or the
      * RAM-run loader uses, to the 64 MB TE-BOOT sets the SDRAM controller up for */
     .slow (NOLOAD) : { *(.slow .slow.*) } > slow
+    .disk (NOLOAD) : { *(.disk .disk.*) } > disk
     /* Read-only data used rarely, loaded into SDRAM (E59): the panel's start-up script, read once at power-on. */
     .sdram_rodata : {
         *(.sdram_rodata .sdram_rodata.*)
@@ -203,6 +213,9 @@ SECTIONS
         *screen_text.c.obj(.rodata .rodata.*)
         *coefs.c.obj(.rodata .rodata.*)
         *libjim_dsp.a:groove.c.obj(.rodata .rodata.*) /* ADR 0014: the grooves' tables */
+        *disk.c.obj(.rodata .rodata.*) /* disk mode: main loop only */
+        *disk_scsi.c.obj(.rodata .rodata.*)
+        *disk_mode.c.obj(.rodata .rodata.*)
     } > sdram
     /* In a fixed order, so every image finds each at the same address (E45): the hand-off record, then the
      * frame buffer (a fixed size), then the video's DMA descriptor. */

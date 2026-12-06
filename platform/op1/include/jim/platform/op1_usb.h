@@ -74,6 +74,22 @@ int jim_op1_usb_midi_send(const uint8_t message[3]);
 int jim_op1_usb_midi_ready(void);
 uint32_t jim_op1_usb_midi_count(int to_host);
 
+/* Disk mode (docs/plans/disk-mode.md): a mass storage interface (SCSI over bulk-only transport, endpoint 2) beside
+ * the vendor interface, in place of MIDI. `ops` answers the commands (disk_scsi.h's calls, in this order); null: back
+ * to the usual configuration. Either way the device disconnects and, 200 ms later in jim_op1_usb_poll, connects again,
+ * so the host reads the new configuration. */
+enum { JIM_OP1_USB_DISK_NONE, JIM_OP1_USB_DISK_IN, JIM_OP1_USB_DISK_OUT };
+typedef struct {
+    int (*command)(void *ctx, const uint8_t *cdb, uint32_t cdb_len, uint32_t host_bytes); /* JIM_OP1_USB_DISK_* */
+    int32_t (*in)(void *ctx, uint8_t *out, uint32_t max);       /* bytes, 0 no more, -1 failed */
+    int (*out)(void *ctx, const uint8_t *in, uint32_t n);       /* 512 bytes: 1 taken, 0 busy, -1 failed */
+    int (*status)(void *ctx);                                   /* 0 good, 1 check condition */
+    void *ctx;
+} jim_op1_usb_disk_ops;
+void jim_op1_usb_disk(const jim_op1_usb_disk_ops *ops);
+/* 1 once the host has configured the mass storage interface; the commands it has sent. */
+int jim_op1_usb_disk_ready(void);
+uint32_t jim_op1_usb_disk_count(void);
 /* jim_op1_usb_poll, and when the restart request has come, a few more polls (50 ms: the host sees
  * the status stage), then jim_op1_restart(). The loop body of an image that serves USB. */
 void jim_op1_usb_service(void);

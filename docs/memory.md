@@ -43,6 +43,7 @@ while it is used. L1 is still faster when the cache is busy (a sampler streaming
 | below the code | 31 MB | the multitrack's share (the tape asks 40 MB, gets 31: about 45 s of eight tracks) |
 | `.slow` | 16.4 MB | the album's share (6 MB); shared: samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs, Gears' screen (85 KB, E157) |
 | `.slow`'s top | 4.5 MB | the storage's index and write queue (ADR 0011) |
+| `.disk` | 3 MB | disk mode's (E159): the volume's FATs and root, the cluster map, the snapshot, the spool's open segment |
 
 ## The contract for modules (ABI 7, ADR 0013)
 

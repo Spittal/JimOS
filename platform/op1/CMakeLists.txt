@@ -34,7 +34,7 @@ set(JIM_OS_IMAGE_LIBS jim_os jim_engine_gears jim_engine_tape jim_engine_drive j
 
 # ADR 0011: the storage, JimOS's filesystem on the NAND's blocks 132-4095, in every jimos-os image (SAFETY.md S3).
 set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/yaffs_format.c src/yaffs_fs.c src/store_nand.c
-    src/store_usb.c)
+    src/store_usb.c src/disk.c src/disk_scsi.c src/disk_mode.c)
 
 # jimos-os: the JimOS core (core/os) behind the OP-1's jim/hal.h (src/hal_op1.c): the simulator's shell on the unit.
 jim_op1_image(jimos-os SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}

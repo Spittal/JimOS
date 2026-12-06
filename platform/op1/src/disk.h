@@ -44,6 +44,7 @@ typedef struct {
     uint32_t slots;           /* a directory: its 32-byte entries; any other: its own (long name's and short) */
     uint8_t dir, longs;       /* longs: its long name's entries */
     uint8_t kept;             /* the commit: the volume still has it */
+    uint8_t virt;             /* shown only (the computer's metadata files that keep it from indexing): not a file */
     char sfn[11];
 } jim_disk_object;
 

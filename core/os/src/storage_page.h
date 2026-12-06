@@ -75,4 +75,9 @@ void jim_storage_page_draw(const jim_canvas *c, const jim_storage_view *view, in
  * one of them (the reserve's size). Returns the number of hints written, at most `max`. */
 int jim_storage_page_hints(const jim_storage_view *view, jim_ui_hint *hints, int max, char *line, int line_max);
 
+/* Disk mode's page (docs/plans/disk-mode.md): what the computer has done, and how to leave. `asked`: a mode key was
+ * pressed before the computer ejected (press again to leave anyway). */
+void jim_disk_page_draw(const jim_canvas *c, const jim_disk_info *info, int asked);
+int jim_disk_page_hints(const jim_disk_info *info, jim_ui_hint *hints, int max);
+
 #endif

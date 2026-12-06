@@ -130,7 +130,7 @@ endif()
 
 # Disk mode's disk (docs/plans/disk-mode.md): the FAT16 volume over the filesystem, a computer's changes, the commit.
 if(JIM_TARGET STREQUAL "host")
-    add_executable(test_disk test_disk.c ../platform/op1/src/disk.c ../platform/op1/src/yaffs_fs.c
+    add_executable(test_disk test_disk.c ../platform/op1/src/disk.c ../platform/op1/src/disk_scsi.c ../platform/op1/src/yaffs_fs.c
                    ../platform/op1/src/yaffs_format.c support/nand_ram.c support/test.c support/test_io_host.c)
     target_compile_definitions(test_disk PRIVATE JIM_TEST_HOST)
     target_include_directories(test_disk PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)

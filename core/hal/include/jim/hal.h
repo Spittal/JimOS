@@ -111,4 +111,21 @@ typedef struct jim_storage_info {
 } jim_storage_info;
 int jim_hal_storage_info(jim_storage_info *out); /* 0, or -1: no storage */
 
+/* Disk mode (docs/plans/disk-mode.md): the storage's files on a computer over USB, as a disk (FAT); the computer's
+ * changes are applied when it ejects the disk, or when disk mode is left. While it is anything but off, the storage's
+ * writes are refused (the computer has the files); reads go on. Main loop only. */
+enum { JIM_DISK_MODE_OFF, JIM_DISK_MODE_STARTING, JIM_DISK_MODE_ON, JIM_DISK_MODE_SAVING, JIM_DISK_MODE_FAILED };
+typedef struct jim_disk_info {
+    int state;      /* JIM_DISK_MODE_*: FAILED: it couldn't start (off again at jim_hal_disk_mode(0)) */
+    int connected;  /* the computer has configured the disk */
+    int ejected;    /* the computer ejected it */
+    uint32_t read_kb, written_kb, room_kb; /* room: what the computer may add */
+    uint32_t done, todo;                   /* saving: files written of those to write */
+    uint32_t errors;                       /* changes that couldn't be applied (after saving: the last session's) */
+} jim_disk_info;
+/* 1: start (0, or -1: no disk mode here, or the storage not ready, or a file being recorded). 0: leave (ON: the
+ * computer is disconnected, then its changes saved: SAVING until OFF). */
+int jim_hal_disk_mode(int on);
+void jim_hal_disk_info(jim_disk_info *out);
+
 #endif

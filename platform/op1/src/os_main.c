@@ -14,6 +14,7 @@
 #include "nand_write.h"
 #include "store_nand.h"
 #include "store_usb.h"
+#include "disk_mode.h"
 #include "leds.h"
 #include "rtc.h"
 #include "crash.h"
@@ -1102,6 +1103,7 @@ int main(void)
         (void)store_service; /* jimos-os-nostore: never started, never stepped */
 #else
         store_service(now_ms); /* ADR 0011: the storage's step */
+        jim_op1_disk_service(now_ms); /* disk mode: the computer served, or its changes saved */
 #endif
         jim_os_pass_mark("store");
         jim_os_pass_end();

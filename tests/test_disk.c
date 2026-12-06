@@ -12,6 +12,7 @@
 #include <strings.h>
 
 #include "disk.h"
+#include "disk_scsi.h"
 #include "support/nand_ram.h"
 #include "support/test.h"
 #include "yaffs_fs.h"
@@ -801,6 +802,76 @@ static void test_untouched(void)
     CHECK_EQ_I(disk.stats.written + disk.stats.renamed + disk.stats.removed + disk.stats.made, 0);
 }
 
+/* The SCSI commands a computer's driver sends (disk_scsi.c), over the same disk. */
+static void test_scsi(void)
+{
+    start();
+    static jim_scsi s;
+    jim_scsi_init(&s, &disk);
+    uint8_t out[4096];
+    const uint8_t inquiry[6] = { 0x12, 0, 0, 0, 36, 0 };
+    CHECK_EQ_I(jim_scsi_command(&s, inquiry, 6, 36), JIM_SCSI_IN);
+    CHECK_EQ_I(jim_scsi_in(&s, out, sizeof out), 36);
+    CHECK_EQ_I(out[1], 0x80); /* removable */
+    CHECK(!memcmp(out + 8, "JimOS", 5));
+    CHECK_EQ_I(jim_scsi_status(&s), 0);
+    const uint8_t tur[6] = { 0 };
+    CHECK_EQ_I(jim_scsi_command(&s, tur, 6, 0), JIM_SCSI_NONE);
+    CHECK_EQ_I(jim_scsi_status(&s), 0);
+    const uint8_t capacity[10] = { 0x25 };
+    CHECK_EQ_I(jim_scsi_command(&s, capacity, 10, 8), JIM_SCSI_IN);
+    CHECK_EQ_I(jim_scsi_in(&s, out, sizeof out), 8);
+    CHECK_EQ_I((uint32_t)out[0] << 24 | (uint32_t)out[1] << 16 | (uint32_t)out[2] << 8 | out[3],
+               jim_disk_sectors(&disk) - 1u);
+    CHECK_EQ_I(out[6] << 8 | out[7], 512);
+    const uint8_t read[10] = { 0x28, 0, 0, 0, 0, 0, 0, 0, 8, 0 }; /* sectors 0-7 */
+    CHECK_EQ_I(jim_scsi_command(&s, read, 10, 4096), JIM_SCSI_IN);
+    CHECK_EQ_I(jim_scsi_in(&s, out, sizeof out), 4096);
+    CHECK_EQ_I(jim_scsi_in(&s, out + 4096 - 512, 512), 0); /* no more */
+    CHECK(!memcmp(out, orig, 512 * 7)); /* (the last sector overwritten by the check above: not compared) */
+    /* a write to a free cluster, read back */
+    fat f;
+    fat_open(&f, orig);
+    const uint32_t lba = f.data_start + (f.clusters - 1u) * f.spc; /* (the last cluster: marked bad, still writable) */
+    const uint8_t write[10] = { 0x2A, 0, (uint8_t)(lba >> 24), (uint8_t)(lba >> 16), (uint8_t)(lba >> 8), (uint8_t)lba,
+                                0, 0, 1, 0 };
+    uint8_t sector[512];
+    pattern(sector, sizeof sector, 11);
+    CHECK_EQ_I(jim_scsi_command(&s, write, 10, 512), JIM_SCSI_OUT);
+    CHECK_EQ_I(jim_scsi_out(&s, sector, 512), 1);
+    CHECK_EQ_I(jim_scsi_status(&s), 0);
+    const uint8_t read1[10] = { 0x28, 0, (uint8_t)(lba >> 24), (uint8_t)(lba >> 16), (uint8_t)(lba >> 8), (uint8_t)lba,
+                                0, 0, 1, 0 };
+    CHECK_EQ_I(jim_scsi_command(&s, read1, 10, 512), JIM_SCSI_IN);
+    CHECK_EQ_I(jim_scsi_in(&s, out, 512), 512);
+    CHECK(!memcmp(out, sector, 512));
+    /* past the end: check condition, the sense says why, once */
+    const uint8_t past[10] = { 0x28, 0, 0x7F, 0xFF, 0xFF, 0, 0, 0, 1, 0 };
+    CHECK_EQ_I(jim_scsi_command(&s, past, 10, 512), JIM_SCSI_IN);
+    CHECK_EQ_I(jim_scsi_status(&s), 1);
+    const uint8_t request[6] = { 0x03, 0, 0, 0, 18, 0 };
+    CHECK_EQ_I(jim_scsi_command(&s, request, 6, 18), JIM_SCSI_IN);
+    CHECK_EQ_I(jim_scsi_in(&s, out, sizeof out), 18);
+    CHECK_EQ_I(out[2], 0x05);
+    CHECK_EQ_I(out[12], 0x21);
+    CHECK_EQ_I(jim_scsi_command(&s, request, 6, 18), JIM_SCSI_IN);
+    CHECK_EQ_I(jim_scsi_in(&s, out, sizeof out), 18);
+    CHECK_EQ_I(out[2], 0);
+    const uint8_t unknown[6] = { 0xC5, 0, 0, 0, 0, 0 };
+    CHECK_EQ_I(jim_scsi_command(&s, unknown, 6, 0), JIM_SCSI_NONE);
+    CHECK_EQ_I(jim_scsi_status(&s), 1);
+    /* an eject: the medium is gone */
+    const uint8_t eject[6] = { 0x1B, 0, 0, 0, 0x02, 0 };
+    CHECK_EQ_I(jim_scsi_command(&s, eject, 6, 0), JIM_SCSI_NONE);
+    CHECK_EQ_I(s.ejected, 1);
+    CHECK_EQ_I(jim_scsi_command(&s, tur, 6, 0), JIM_SCSI_NONE);
+    CHECK_EQ_I(jim_scsi_status(&s), 1);
+    CHECK_EQ_I(jim_scsi_command(&s, request, 6, 18), JIM_SCSI_IN);
+    CHECK_EQ_I(jim_scsi_in(&s, out, sizeof out), 18);
+    CHECK_EQ_I(out[2], 0x02);
+    CHECK_EQ_I(out[12], 0x3A);
+}
+
 int main(void)
 {
     disk_mem = malloc(jim_disk_memory(HELD * 128u * 1024u));
@@ -809,5 +880,6 @@ int main(void)
     RUN(test_volume);
     RUN(test_untouched);
     RUN(test_changes);
+    RUN(test_scsi);
     return test_summary();
 }

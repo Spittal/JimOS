@@ -292,3 +292,20 @@ int jim_hal_storage_info(jim_storage_info *out)
     out->changes = changes;
     return 0;
 }
+
+/* Disk mode (jim/hal.h): no USB here. Started, it waits for a computer that never comes; left, there is nothing to
+ * save. Writes go on (the simulator's directory isn't shown to anyone). */
+static int disk_state = JIM_DISK_MODE_OFF;
+
+int jim_hal_disk_mode(int on)
+{
+    disk_state = on ? JIM_DISK_MODE_ON : JIM_DISK_MODE_OFF;
+    return 0;
+}
+
+void jim_hal_disk_info(jim_disk_info *out)
+{
+    memset(out, 0, sizeof *out);
+    out->state = disk_state;
+    out->room_kb = 100u * 1024u;
+}

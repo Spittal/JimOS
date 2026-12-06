@@ -1,7 +1,7 @@
 # M7: the whole hardware
 
 **Status:** started 2026-12-03; under way (2026-12-05): the storage (ADR 0011, E134-E136), USB MIDI, the accelerometer
-for modules and input gain done; disk mode, USB audio, the line jack, idle and the FM radio open. The owner: "philosophically we want to make sure we're unlocking the full hardware for
+for modules and input gain done; disk mode built (E159, [disk-mode.md](disk-mode.md)); USB audio, the line jack, idle and the FM radio open. The owner: "philosophically we want to make sure we're unlocking the full hardware for
 JimOS here, that's the next milestone", and "we do want to move into stock's larger storage area".
 
 SAFETY.md holds throughout: TE-BOOT must keep working (install, disk mode, format), the unit must always go back to

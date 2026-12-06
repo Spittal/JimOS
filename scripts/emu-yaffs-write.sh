@@ -7,7 +7,7 @@
 # summaries, its checkpoint). On copies of it, jimos-yaffs (platform/host/yaffs_main.c: platform/op1/src/yaffs_fs.c,
 # the unit's code) writes as the unit would, then:
 #   A  JimOS writes: files whole (a 300 KB sample, a small preset, rewritten twice), a 3 MB file streamed, a removal,
-#      then garbage collection; TE-BOOT's files refused (/samsung.dat written, /OP1_vdk.ldr removed: both refused);
+#      disk mode's renames (a file, a file over another, a folder moved) and a folder made, then garbage collection; TE-BOOT's files refused (/samsung.dat written, /OP1_vdk.ldr removed: both refused);
 #   B  TE-BOOT with COM held over A's drive: its menu comes up as over the base; it changes only its checkpoint and
 #      blocks holding nothing live (its own garbage collection); every file reads the same after (JimOS's mount);
 #   C  TE-BOOT's installer over A's drive installs the package (returning 1): blocks 0-3 unchanged and the image at
@@ -88,12 +88,20 @@ printf 'preset one' > p1; printf 'preset two, longer' > p2; printf 'preset three
 "$Y" a.img put sounds/synth/org.jimos.gears/p.jsnd p3 || fail "A: rewrite it again"
 "$Y" a.img put album/recording.wav long.wav || fail "A: stream a big file"
 "$Y" a.img put album/gone.wav p1 && "$Y" a.img rm album/gone.wav || fail "A: a removal"
+"$Y" a.img put user/a.bin p1 && "$Y" a.img put user/b.bin p2 || fail "A: two files to rename"
+"$Y" a.img mv user/a.bin user/renamed.bin || fail "A: a rename (disk mode's)"
+"$Y" a.img mv user/renamed.bin user/b.bin || fail "A: a rename over a file"
+"$Y" a.img mv user moved/user || fail "A: a folder moved"
+"$Y" a.img mkdir empty/folder || fail "A: a folder made"
+"$Y" a.img mv OP1_vdk.ldr x.ldr 2>/dev/null && fail "A: /OP1_vdk.ldr renamed"
 "$Y" a.img put samsung.dat p1 2>/dev/null && fail "A: /samsung.dat written"
 "$Y" a.img rm OP1_vdk.ldr 2>/dev/null && fail "A: /OP1_vdk.ldr removed"
 "$Y" a.img gc | sed 's/^/A: /' || fail "A: gc"
 "$Y" a.img cat samples/sample.wav | cmp - sample.wav || fail "A: the sample"
 "$Y" a.img cat album/recording.wav | cmp - long.wav || fail "A: the streamed file"
 "$Y" a.img cat sounds/synth/org.jimos.gears/p.jsnd | cmp - p3 || fail "A: the preset"
+"$Y" a.img cat moved/user/b.bin | cmp - p1 || fail "A: the renamed file"
+"$Y" a.img cat user/b.bin >/dev/null 2>&1 && fail "A: the moved folder's old place"
 "$Y" a.img cat OP1_vdk.ldr | cmp - pkg.ldr || fail "A: TE-BOOT's /OP1_vdk.ldr changed"
 "$Y" a.img stat > a-stat.txt
 grep -q " 0 checkpoint" a-stat.txt || fail "A: TE-BOOT's checkpoint not dropped before JimOS wrote"

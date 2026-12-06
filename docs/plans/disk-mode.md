@@ -1,6 +1,6 @@
 # Disk mode: the drive's files on a computer
 
-**Status:** planned and under way, 2026-12-06 (the owner: "disk mode it is! plan and execute"). M7's
+**Status:** built and tested on the unit from RAM, 2026-12-06 (E159); in the next release (the owner: "disk mode it is! plan and execute"). M7's
 ([m7-full-hardware.md](m7-full-hardware.md)); the storage is JimOS's own YAFFS2 filesystem (ADR 0011).
 
 ## What the user sees
@@ -74,11 +74,13 @@ else: CHECK CONDITION, illegal request.
    session's volume checks clean. Done 2026-12-06 (the disk; SCSI with stage 3). Found on the way: after a walk that
    opened files by their listed (decomposed) names, macOS's FAT driver can't find a non-ASCII name by its composed
    spelling, on a volume it made itself too; Finder passes listed names.
-3. **USB mass storage** (`usb.c`: endpoint 2, the class requests, stalls and their clearing) and the disk loop in
-   `os_main.c` (USB serviced in a tight loop most of each pass); the core's disk page and the storage page's T3; the
-   core's own writes held while in disk mode.
-4. **On the unit**, from RAM: the Mac mounts JIMOS, files copied both ways and checked by SHA-256, a rename, a delete,
-   an eject; the commit; a restart reads it all back; TE-BOOT in op1emu mounts a filesystem disk mode wrote (S3).
+3. **USB mass storage** (`usb.c`: endpoint 2, the class requests, the bulk-only transport; `disk_scsi.c`) and
+   `disk_mode.c` (USB served 10 ms of each pass; its memory `.disk`, 3 MB at 0x02900000); the core's disk page and
+   the storage page's T3; the storage's own writes held while in disk mode. Done 2026-12-06.
+4. **On the unit**, from RAM (E159): the Mac mounts JIMOS; every file read back identical to a backup; files copied
+   in, renamed, deleted; ejected, saved with no errors, pulled back identical; TE-BOOT in op1emu over a drive with
+   the renames (`scripts/emu-yaffs-write.sh`). Found: Spotlight indexed the volume (20 MB into the spool); the volume
+   now shows `/.metadata_never_index` and `/.fseventsd/no_log`. Done 2026-12-06.
 5. **A release** (S5) once the owner has used it.
 
 ## Later

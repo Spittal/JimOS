@@ -149,6 +149,14 @@ static struct {
     char line[JIM_UI_VALUE_MAX]; /* a line of its help */
 } storage MAIN_LOOP_DATA;
 
+static struct {
+    int on;             /* the disk page is up: every key is its (docs/plans/disk-mode.md) */
+    int asked;          /* a mode key before the computer ejected: again leaves anyway */
+    jim_disk_info info; /* the platform's, as shown */
+    uint32_t next;      /* ms: when to ask the platform again */
+    char note[JIM_UI_VALUE_MAX]; /* "stop the album first", shown on the storage page */
+} disk MAIN_LOOP_DATA;
+
 enum { PAGE_SOURCE, PAGE_EFFECTS, PAGE_MODS };
 /* PAGE_EFFECTS + a stack */
 enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
@@ -1049,6 +1057,17 @@ static void draw_scene(const jim_canvas *c)
         jim_safe_finder_draw(c);
         return;
     }
+    if (disk.on) { /* disk mode's page: nothing else until it's left */
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_disk_page_draw(c, &disk.info, disk.asked);
+        jim_ui_bar(c, "settings", "disk mode", os.battery, os.charging, 0, 0);
+        if (os.help) {
+            jim_ui_hint hints[6];
+            const int n = jim_disk_page_hints(&disk.info, hints, 6);
+            jim_ui_hints(c, "disk mode", hints, n, 0);
+        }
+        return;
+    }
     if (os.settings && storage.open) { /* the storage page: what uses the storage; orange scrolls, blue goes back */
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_storage_page_draw(c, &storage.view, storage.row);
@@ -1410,6 +1429,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.finder = 0;
     os.settings = 0;
     storage.open = 0;
+    disk.on = 0;
     os.setting = 0;
     os.timeout = TIMEOUT_START;
     os.force_simple = 0;
@@ -1496,6 +1516,19 @@ static void storage_refresh(int walk)
 
 static int settings_input(const jim_input *event)
 {
+    if (storage.open && event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_T3) { /* disk mode (guide p. 40) */
+        jim_live_save(); /* the setup as it is, before the computer has the files */
+        if (jim_hal_disk_mode(1) == 0) {
+            disk.on = 1;
+            disk.asked = 0;
+            jim_hal_disk_info(&disk.info);
+            disk.next = os.now_ms;
+            jim_hal_log(JIM_LOG_INFO, "settings", "disk mode");
+        } else {
+            jim_hal_log(JIM_LOG_WARN, "settings", "disk mode can't start now (the album recording, or the storage)");
+        }
+        return 1;
+    }
     if (storage.open) { /* the storage page: orange scrolls its list, a blue click goes back to settings' */
         if (event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_4) {
             storage.row = jim_ui_scroll(storage.row, event->delta, jim_storage_page_rows(&storage.view));
@@ -2010,6 +2043,22 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.dirty = 1;
         return;
     }
+    if (disk.on) { /* disk mode: a mode key leaves (asked again if the computer hasn't ejected); help shows its notes */
+        if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_HELP) {
+            os.help = !os.help;
+        } else if (event->kind == JIM_INPUT_KEY_DOWN && event->id >= JIM_KEY_SYNTH && event->id <= JIM_KEY_MIXER) {
+            if (disk.info.state == JIM_DISK_MODE_FAILED || disk.info.state == JIM_DISK_MODE_STARTING ||
+                (disk.info.state == JIM_DISK_MODE_ON && (!disk.info.connected || disk.info.ejected || disk.asked))) {
+                (void)jim_hal_disk_mode(0);
+                jim_hal_log(JIM_LOG_INFO, "settings", "disk mode left");
+            } else if (disk.info.state == JIM_DISK_MODE_ON) {
+                disk.asked = 1;
+            }
+            disk.next = os.now_ms;
+        }
+        os.dirty = 1;
+        return;
+    }
     if (os.settings && settings_input(event)) {
         os.dirty = 1;
         return;
@@ -2321,6 +2370,22 @@ void jim_os_tick(uint32_t now_ms)
             os.next_step = now_ms + SAVER_MS; /* fell behind: don't run to catch up */
         }
         saver_step();
+    }
+    if (disk.on && (int32_t)(now_ms - disk.next) >= 0) { /* disk mode: the platform's numbers, a few times a second */
+        disk.next = now_ms + 250u;
+        jim_disk_info was = disk.info;
+        jim_hal_disk_info(&disk.info);
+        if (disk.info.state == JIM_DISK_MODE_OFF) {
+            disk.on = 0; /* saved (or left): back to the storage page, its numbers fresh */
+            os.help = 0;
+            storage.view.state = -1;
+            storage_refresh(1);
+        }
+        const uint8_t *a = (const uint8_t *)&was, *b = (const uint8_t *)&disk.info;
+        for (unsigned i = 0; i < sizeof was; i++) {
+            os.dirty |= a[i] != b[i];
+        }
+        os.last_input = now_ms; /* no screensaver over it */
     }
     if (os.settings && storage.open && !os.asleep && (int32_t)(now_ms - storage.next) >= 0) {
         storage_refresh(0); /* "reading storage" until the platform's is ready, then its numbers as they change */

@@ -405,6 +405,27 @@ JIM_COLD static int show_name(jim_disk *d, uint32_t i, const char *name)
     return 0;
 }
 
+/* One object more under q: 0, or -1 (no room). */
+JIM_COLD static int add_object(jim_disk *d, uint32_t q, const char *name, int is_dir, uint32_t bytes, int virtual_)
+{
+    if (d->count >= JIM_DISK_OBJECTS) {
+        return -1;
+    }
+    jim_disk_object *o = &d->objects[d->count];
+    fill(o, 0, sizeof *o);
+    o->parent = q;
+    o->dir = (uint8_t)is_dir;
+    o->size = is_dir ? 0u : bytes;
+    o->virt = (uint8_t)virtual_;
+    o->name = pool_add(d, name);
+    if (o->name == 0xFFFFFFFFu || show_name(d, d->count, name)) {
+        return -1;
+    }
+    d->count++;
+    d->objects[q].children++;
+    return 0;
+}
+
 JIM_COLD static int snapshot(jim_disk *d)
 {
     d->count = 1;
@@ -424,24 +445,21 @@ JIM_COLD static int snapshot(jim_disk *d)
         d->objects[q].child = d->count;
         uint32_t bytes;
         int is_dir;
+        if (d->objects[q].virt) { /* the computer's metadata folder: only what macOS reads in it */
+            if (add_object(d, q, "no_log", 0, 0, 1)) { /* .fseventsd/no_log: no file-system event log */
+                return -1;
+            }
+            continue;
+        }
         for (uint32_t k = 0; jim_fs_list(d->fs, d->path, k, name, sizeof name, &bytes, &is_dir) == 0; k++) {
-            if (hidden(name, q == 0)) {
-                continue;
-            }
-            if (d->count >= JIM_DISK_OBJECTS) {
+            if (!hidden(name, q == 0) && add_object(d, q, name, is_dir, bytes, 0)) {
                 return -1;
             }
-            jim_disk_object *o = &d->objects[d->count];
-            fill(o, 0, sizeof *o);
-            o->parent = q;
-            o->dir = (uint8_t)is_dir;
-            o->size = is_dir ? 0u : bytes;
-            o->name = pool_add(d, name);
-            if (o->name == 0xFFFFFFFFu || show_name(d, d->count, name)) {
-                return -1;
-            }
-            d->count++;
-            d->objects[q].children++;
+        }
+        /* At the top, what keeps macOS from filling the disk with its own: no Spotlight index (E159: 20 MB of it in
+         * the spool in a minute, and its indexer held the eject up), no event log. Never on the NAND: shown only. */
+        if (q == 0 && (add_object(d, 0, ".metadata_never_index", 0, 0, 1) || add_object(d, 0, ".fseventsd", 1, 0, 1))) {
+            return -1;
         }
     }
     return 0;
@@ -1307,7 +1325,7 @@ JIM_COLD int jim_disk_commit_step(jim_disk *d)
     case P_REMOVE: /* the snapshot's files not kept, but where a new file takes their place (it replaces them) */
         for (; d->at < d->count; d->at++) {
             const jim_disk_object *o = &d->objects[d->at];
-            if (o->dir || !d->at) {
+            if (o->dir || !d->at || o->virt) {
                 continue;
             }
             if (o->kept || object_path(d, d->at, d->path) || in_tree(d, d->path, 0)) {
@@ -1325,7 +1343,7 @@ JIM_COLD int jim_disk_commit_step(jim_disk *d)
     case P_RMDIR: /* the snapshot's directories gone, the deepest first (the snapshot is breadth first) */
         for (; d->at > 1u; d->at--) {
             const uint32_t i = d->at - 1u;
-            if (!d->objects[i].dir || object_path(d, i, d->path) || in_tree(d, d->path, 1)) {
+            if (!d->objects[i].dir || d->objects[i].virt || object_path(d, i, d->path) || in_tree(d, d->path, 1)) {
                 continue;
             }
             const int r = jim_fs_remove(fs, d->path); /* (not empty: something hidden in it; left) */

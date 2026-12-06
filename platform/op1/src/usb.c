@@ -105,6 +105,31 @@ _Static_assert(sizeof midi_config_descriptor == 110u, "the MIDI configuration's 
 #define RXCSR_FLUSH 0x0010u
 #define RXCSR_CLEAR_TOGGLE 0x0080u
 
+/* Disk mode (docs/plans/disk-mode.md): the vendor interface and a mass storage interface (class 8, SCSI transparent
+ * 6, bulk-only transport 0x50; the USB Mass Storage Class Bulk-Only Transport 1.0) on endpoint 2, bulk OUT and IN,
+ * 64-byte packets: double-buffered in its 128-byte FIFO (ADSP-BF52x HRM Table 26-1, p. 26-7). */
+#define DISK_CONFIG_BYTES (9u + 9u + 9u + 7u + 7u)
+static const uint8_t disk_config_descriptor[DISK_CONFIG_BYTES] = {
+    9, 2, DISK_CONFIG_BYTES, 0, 2, 1, JIM_OP1_USB_CONFIGURATION, 0x80, 50,
+    9, 4, 0, 0, 0, 0xFF, 0, 0, JIM_OP1_USB_INTERFACE, /* the vendor interface (the developer commands) */
+    9, 4, 1, 0, 2, 0x08, 0x06, 0x50, 0,               /* mass storage, SCSI, bulk-only */
+    7, 5, 0x82, 2, 64, 0, 0,                          /* bulk IN endpoint 2 */
+    7, 5, 0x02, 2, 64, 0, 0,                          /* bulk OUT endpoint 2 */
+};
+
+/* Endpoint 2's registers (HRM 26: non-indexed, from 0xFFC03A80; p. 26-137's map) and its FIFO (0xFFC03890). */
+#define USB_EP2_TXMAXP REG(0x280)
+#define USB_EP2_TXCSR REG(0x284)
+#define USB_EP2_RXMAXP REG(0x288)
+#define USB_EP2_RXCSR REG(0x28C)
+#define USB_EP2_RXCOUNT REG(0x290)
+#define USB_EP2_TXCOUNT REG(0x2A8)
+#define USB_EP2_FIFO REG(0x090)
+
+static const jim_op1_usb_disk_ops *disk_ops;
+static int disk_configured;
+static uint32_t reconnect_at; /* a disconnect in progress: connect again at this cycle count (0: none) */
+
 static jim_op1_usb_midi_in midi_in;
 static int midi_configured;
 static uint8_t midi_out[64][4]; /* USB-MIDI event packets waiting for the host */
@@ -248,6 +273,8 @@ static void stall(void)
 static uint8_t early[JIM_OP1_USB_VENDOR_MAX];
 static unsigned early_length;
 
+static void disk_reset(void);
+
 static void setup(const uint8_t *p)
 {
     const uint8_t type = p[0], request = p[1];
@@ -305,6 +332,15 @@ static void setup(const uint8_t *p)
         USB_CSR0 = (uint16_t)(CSR0_SERVICED_RXPKTRDY | (ok ? CSR0_DATAEND : CSR0_SENDSTALL));
         return;
     }
+    if (disk_ops && type == 0xA1 && request == 0xFE) { /* GET MAX LUN: one, LUN 0 */
+        reply(zero, 1, length);
+        return;
+    }
+    if (disk_ops && type == 0x21 && request == 0xFF) { /* Bulk-Only Mass Storage Reset: the next CBW */
+        disk_reset();
+        no_data();
+        return;
+    }
     if ((type & 0x60) != 0) { /* any other class or vendor request: none */
         stall();
         return;
@@ -319,7 +355,9 @@ static void setup(const uint8_t *p)
             reply(device_descriptor, sizeof device_descriptor, length);
             return;
         case 2:
-            if (midi_in) {
+            if (disk_ops) {
+                reply(disk_config_descriptor, sizeof disk_config_descriptor, length);
+            } else if (midi_in) {
                 reply(midi_config_descriptor, sizeof midi_config_descriptor, length);
             } else {
                 reply(config_descriptor, sizeof config_descriptor, length);
@@ -349,6 +387,18 @@ static void setup(const uint8_t *p)
         if (type == 0x00 && value <= 1) {
             configuration = (uint8_t)value;
             midi_configured = 0;
+            disk_configured = 0;
+            if (disk_ops && value == 1) { /* endpoint 2 both ways (HRM 26-96: EP2_TX_ENA bit 2, EP2_RX_ENA bit 9) */
+                USB_GLOBAL_CTL = (uint16_t)(USB_GLOBAL_CTL | 0x0004u | 0x0200u);
+                USB_EP2_RXMAXP = 64;
+                USB_EP2_RXCSR = RXCSR_CLEAR_TOGGLE | RXCSR_FLUSH;
+                USB_EP2_TXMAXP = 64;
+                USB_EP2_TXCSR = TXCSR_CLEAR_TOGGLE | TXCSR_FLUSH;
+                disk_reset();
+                disk_configured = 1;
+                no_data();
+                return;
+            }
             if (midi_in && value == 1) { /* endpoint 1, both ways: 64-byte packets (double-buffered in 128) */
                 /* activated first: until then its CSR and FIFO writes aren't committed (HRM 26-96, USB_GLOBAL_CTL:
                  * EP1_TX_ENA bit 1, EP1_RX_ENA bit 8) */
@@ -384,6 +434,16 @@ static void setup(const uint8_t *p)
         break;
     case 1: /* CLEAR_FEATURE */
     case 3: /* SET_FEATURE */
+        if (request == 1 && type == 0x02 && value == 0 && disk_configured && (index & 0x7Fu) == 2u) {
+            /* ENDPOINT_HALT cleared on endpoint 2: its data toggle back to DATA0 (USB 2.0, 9.4.5) */
+            if (index & 0x80u) {
+                USB_EP2_TXCSR = TXCSR_CLEAR_TOGGLE;
+            } else {
+                USB_EP2_RXCSR = RXCSR_CLEAR_TOGGLE;
+            }
+            no_data();
+            return;
+        }
         if ((type & 0x80) == 0) {
             no_data();
             return;
@@ -459,6 +519,190 @@ static void midi_poll(void)
     }
 }
 
+/* ---- disk mode: bulk-only transport ---- */
+
+enum { BOT_CBW, BOT_IN, BOT_OUT, BOT_CSW };
+static int bot_state, bot_kind, bot_fail, bot_done;
+static uint32_t bot_tag, bot_expect, bot_moved, bot_relevant, bot_have, bot_at;
+static uint8_t bot_buf[4096] __attribute__((section(".sdram"))); /* main loop only; L1 data is full */
+static uint32_t disk_commands;
+
+static void disk_reset(void)
+{
+    bot_state = BOT_CBW;
+    bot_have = bot_at = 0;
+}
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static unsigned ep2_read(uint8_t *to, unsigned max)
+{
+    const unsigned count = USB_EP2_RXCOUNT;
+    for (unsigned i = 0; i < count; i += 2) {
+        const uint16_t word = USB_EP2_FIFO;
+        if (i < max) {
+            to[i] = (uint8_t)word;
+        }
+        if (i + 1 < max) {
+            to[i + 1] = (uint8_t)(word >> 8);
+        }
+    }
+    USB_EP2_RXCSR = 0; /* RXPKTRDY cleared: the FIFO may take the next packet */
+    return count;
+}
+
+static void ep2_send(const uint8_t *from, unsigned n)
+{
+    USB_EP2_TXCOUNT = (uint16_t)n;
+    for (unsigned i = 0; i < n; i += 2) {
+        USB_EP2_FIFO = (uint16_t)(from[i] | (i + 1 < n ? from[i + 1] : 0) << 8);
+    }
+    USB_EP2_TXCSR = TXCSR_TXPKTRDY;
+}
+
+/* A few packets of the transport a call: a CBW, its data (from or to the disk), its CSW (BOT 1.0, 5 and 6). The data
+ * the host expects and the command didn't have is sent as zeros (the residue says so), and what it sends that the
+ * command can't take is dropped; no endpoint is stalled. */
+static void disk_poll(void)
+{
+    if (!disk_configured || !disk_ops) {
+        return;
+    }
+    const uint16_t tx = USB_EP2_TXCSR;
+    if (tx & TXCSR_UNDERRUN) {
+        USB_EP2_TXCSR = tx & (uint16_t)~TXCSR_UNDERRUN;
+    }
+    for (int k = 0; k < 16; k++) {
+        if (bot_state == BOT_CBW) {
+            if (!(USB_EP2_RXCSR & RXCSR_RXPKTRDY)) {
+                return;
+            }
+            uint8_t cbw[64];
+            const unsigned count = ep2_read(cbw, sizeof cbw);
+            if (count != 31u || le32(cbw) != 0x43425355u) {
+                continue; /* not a CBW: dropped */
+            }
+            bot_tag = le32(cbw + 4);
+            bot_expect = le32(cbw + 8);
+            const int host_in = (cbw[12] & 0x80u) != 0;
+            bot_kind = disk_ops->command(disk_ops->ctx, cbw + 15, cbw[14] & 0x1Fu, bot_expect);
+            disk_commands++;
+            bot_moved = bot_relevant = bot_have = bot_at = 0;
+            bot_fail = bot_done = 0;
+            if (bot_kind != JIM_OP1_USB_DISK_NONE && (bot_kind == JIM_OP1_USB_DISK_IN) != host_in) {
+                bot_fail = bot_done = 1; /* the host and the command disagree on the direction */
+            }
+            bot_state = bot_expect == 0 ? BOT_CSW : host_in ? BOT_IN : BOT_OUT;
+            continue;
+        }
+        if (bot_state == BOT_IN) {
+            if (USB_EP2_TXCSR & TXCSR_TXPKTRDY) {
+                return; /* both of the FIFO's packets full */
+            }
+            if (bot_at == bot_have && !bot_done && bot_kind == JIM_OP1_USB_DISK_IN) {
+                uint32_t room = bot_expect - bot_moved;
+                room = room < sizeof bot_buf ? room : sizeof bot_buf;
+                const int32_t r = disk_ops->in(disk_ops->ctx, bot_buf, room);
+                if (r <= 0) {
+                    bot_done = 1;
+                    bot_fail |= r < 0;
+                } else {
+                    bot_have = (uint32_t)r;
+                    bot_at = 0;
+                    bot_relevant += (uint32_t)r;
+                }
+            }
+            uint8_t packet[64];
+            const uint32_t n = bot_expect - bot_moved < 64u ? bot_expect - bot_moved : 64u;
+            for (uint32_t i = 0; i < n; i++) {
+                packet[i] = bot_at < bot_have ? bot_buf[bot_at++] : 0;
+            }
+            ep2_send(packet, n);
+            bot_moved += n;
+            if (bot_moved == bot_expect) {
+                bot_state = BOT_CSW;
+            }
+            continue;
+        }
+        if (bot_state == BOT_OUT) {
+            if (bot_have == 512u) { /* a sector for the disk */
+                const int r = disk_ops->out(disk_ops->ctx, bot_buf, 512u);
+                if (r == 0) {
+                    return; /* busy: the FIFO waits (the host is NAKed) */
+                }
+                if (r < 0) {
+                    bot_done = 1;
+                } else {
+                    bot_relevant += 512u;
+                }
+                bot_have = 0;
+                if (bot_moved == bot_expect) {
+                    bot_state = BOT_CSW;
+                }
+                continue;
+            }
+            if (!(USB_EP2_RXCSR & RXCSR_RXPKTRDY)) {
+                return;
+            }
+            const int take = bot_kind == JIM_OP1_USB_DISK_OUT && !bot_done;
+            uint8_t drop[64];
+            const unsigned count = ep2_read(take ? bot_buf + bot_have : drop, take ? 512u - bot_have : sizeof drop);
+            bot_moved += count;
+            if (take) {
+                bot_have += count < 512u - bot_have ? count : 512u - bot_have;
+            }
+            if (bot_moved >= bot_expect && bot_have < 512u) {
+                bot_fail |= take && bot_have != 0; /* a part of a sector at the end */
+                bot_have = 0;
+                bot_state = BOT_CSW;
+            }
+            continue;
+        }
+        /* BOT_CSW */
+        if (USB_EP2_TXCSR & TXCSR_TXPKTRDY) {
+            return;
+        }
+        const uint32_t residue = bot_expect > bot_relevant ? bot_expect - bot_relevant : 0u;
+        const int failed = bot_fail || disk_ops->status(disk_ops->ctx);
+        uint8_t csw[13] = { 0x55, 0x53, 0x42, 0x53 };
+        for (int i = 0; i < 4; i++) {
+            csw[4 + i] = (uint8_t)(bot_tag >> (8 * i));
+            csw[8 + i] = (uint8_t)((failed ? bot_expect : residue) >> (8 * i));
+        }
+        csw[12] = failed ? 1u : 0u;
+        ep2_send(csw, sizeof csw);
+        bot_state = BOT_CBW;
+        return;
+    }
+}
+
+void jim_op1_usb_disk(const jim_op1_usb_disk_ops *ops)
+{
+    disk_ops = ops;
+    disk_configured = 0;
+    midi_configured = 0;
+    disk_reset();
+    USB_POWER = 0; /* the host sees the device leave, then come back with the other configuration */
+    __asm__ volatile("SSYNC;");
+    reconnect_at = jim_op1_cycles() + 200u * JIM_OP1_CYCLES_PER_MS;
+    if (!reconnect_at) {
+        reconnect_at = 1;
+    }
+}
+
+int jim_op1_usb_disk_ready(void)
+{
+    return disk_configured;
+}
+
+uint32_t jim_op1_usb_disk_count(void)
+{
+    return disk_commands;
+}
+
 int jim_op1_usb_midi_ready(void)
 {
     return midi_configured;
@@ -471,6 +715,17 @@ uint32_t jim_op1_usb_midi_count(int to_host)
 
 void jim_op1_usb_poll(void)
 {
+    if (reconnect_at) {
+        if ((int32_t)(jim_op1_cycles() - reconnect_at) < 0) {
+            return;
+        }
+        reconnect_at = 0;
+        pending_address = 0;
+        address = 0;
+        USB_FADDR = 0;
+        USB_POWER = POWER_SOFT_CONN;
+        __asm__ volatile("SSYNC;");
+    }
     const uint16_t usb = USB_INTRUSB;
     if (usb) {
         USB_INTRUSB = usb;
@@ -478,6 +733,7 @@ void jim_op1_usb_poll(void)
             pending_address = 0;
             address = 0;
             midi_configured = 0;
+            disk_configured = 0;
         }
     }
     const uint16_t tx = USB_INTRTX;
@@ -491,6 +747,7 @@ void jim_op1_usb_poll(void)
         }
     }
     midi_poll();
+    disk_poll();
     USB_INDEX = 0;
     const uint16_t csr = USB_CSR0;
     if (csr & CSR0_SENTSTALL) {

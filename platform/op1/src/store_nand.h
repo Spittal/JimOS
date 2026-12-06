@@ -17,5 +17,8 @@ int jim_op1_store_begin(jim_fs_flash flash, void *index, uint32_t index_bytes, v
 int jim_op1_store_tick(void);
 /* The filesystem, for the log and the USB requests. */
 jim_fs *jim_op1_store_fs(void);
+/* Disk mode (disk_mode.c): 1 holds every write through jim/hal.h (the computer has the files: they must not change
+ * under it); reads go on. 0 lets them through again. */
+void jim_op1_store_freeze(int on);
 
 #endif

@@ -58,3 +58,15 @@ int jim_hal_storage_info(jim_storage_info *out)
     (void)out;
     return -1;
 }
+
+int jim_hal_disk_mode(int on)
+{
+    (void)on;
+    return -1; /* no disk mode */
+}
+
+void jim_hal_disk_info(jim_disk_info *out)
+{
+    jim_disk_info none = { 0 };
+    *out = none;
+}
