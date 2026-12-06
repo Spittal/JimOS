@@ -132,6 +132,11 @@ never touched.
     `/samsung.dat` (opened at every COM start). The driver refuses them.
   - **A reserve of free blocks** (`JIM_YAFFS_RESERVE`) always stays, so TE-BOOT's installer and its own garbage
     collection find room.
+  - **Disk mode** (docs/plans/disk-mode.md, E159): a computer's writes over USB mass storage reach the NAND only as
+    files, through the filesystem's own calls (write, stream, rename, mkdir, remove), never as sectors: nothing the
+    computer sends names a block or a page. TE-BOOT's files aren't on the disk it sees, and the filesystem refuses
+    them anyway. The room it is offered keeps the reserve. The disk is named JIMOS, never OP-1, the name of TE-BOOT's
+    upload disk that S5's copy procedure looks for.
 - **Proved before it reaches a unit:** the driver's emulator suite (refusals outside the area, on bad blocks and on
   protected files; writes, removal and garbage collection read back), then TE-BOOT in op1emu mounting the result,
   opening its files, installing a package, and booting JimOS after it, with blocks 0–131 unchanged but for the
