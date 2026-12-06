@@ -7206,3 +7206,9 @@ next time says what the bus looked like.
 
 **The unit (RAM run):** the start's clear, then every device answering: the key expanders (`keys: ready` as before),
 the gauge, the codec; no failed read. The recovery path itself waits for a stuck device to be seen.
+
+**Released (2026-12-06):** `SOUND24.OP1` (package sha256 c1f6fd3b…, main at 6d9ae9c): E143-E153 and the groove (ADR
+0014). Before it: `check.sh --device --full` (77 Blackfin tests), 41 sessions, the four nets from RAM (hang, NMI,
+crash, stall: each reported at the next start), the bursttest (20 s, `ppi 00080800` every second, 138 passes a
+second, 0 late), a dry run from RAM, the emulator gate. Installed by TE-BOOT; its first start: the 31 MB clear 0.278
+s (E152), mounted at 2.1 s, the setup restored and not saved again (E147), 0 late, 13.5 % at rest.

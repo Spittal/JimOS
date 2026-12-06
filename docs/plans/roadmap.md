@@ -83,7 +83,7 @@ Global services are part of the core, not modules:
 |---|---|---|---|
 | M1 | One synth engine, measured | [m1-synth-engine.md](m1-synth-engine.md) | done except the polyBLEP default |
 | M2 | Boot and screen on the device | experiments E14–E35 | done: JimOS boots, draws the 320x160 window, serves USB, restarts into TE-BOOT |
-| M3 | Hardware baseline (power, battery, keys, sound) and the developer loop (log, crash report, run over USB, the simulator) | [m3-hardware-baseline.md](m3-hardware-baseline.md) | done (E36–E103): installed releases since AUDIO1, up to SOUND22 (it crashed at start, fixed on main, E143) |
+| M3 | Hardware baseline (power, battery, keys, sound) and the developer loop (log, crash report, run over USB, the simulator) | [m3-hardware-baseline.md](m3-hardware-baseline.md) | done (E36–E103): installed releases since AUDIO1, up to SOUND24 (2026-12-06: memory by role, E145-E153, the groove) |
 | DX | The simulator, the `jimos` CLI and MCP server, op1emu as the exact tier | [developer-experience.md](developer-experience.md) | done for daily work: `jimos-sim` and its sessions, `jimos run/log/do/screenshot/crash`; the MCP server not yet |
 | UI | The UI kit: widgets, layout, binding, theme, guidelines | [ui-kit.md](ui-kit.md) | in use: lists, bars, help with icons (E104), empty states, columns |
 | M4 | The module platform: one very simple module per type, and the shared primitives | [m4-modules.md](m4-modules.md) | done: the module ABI (6, ADR 0009; now 7, ADR 0012), the slot graph and stacks (ADR 0008), the guard; loading modules from disk is still to come |
