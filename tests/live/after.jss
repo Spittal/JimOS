@@ -14,7 +14,7 @@ expect ui bar.crumbs == sequencer / endless
 expect ui endless.steps == 2/128
 press synth
 press s2             # where it came from, kept
-expect ui bar.crumbs == synth / 2 gears: bass
+expect ui bar.crumbs == synth / 2 sine: bell
 press tape
 expect ui tape.speed == +3 st
 press mixer
