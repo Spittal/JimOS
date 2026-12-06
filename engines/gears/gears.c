@@ -696,26 +696,9 @@ static JIM_COLD void idle(void *state)
     }
 }
 
-/* The shape's values where each wave is whole: sine 0, saw a third, square two thirds, the narrowest pulse at the
- * top. */
-#define SINE 0
+/* The shape's value where the saw is whole: a third (sine 0, square two thirds, the narrowest pulse at the top). No
+ * factory presets while the engine is prototyped (the owner, 2026-12-06). */
 #define SAW 10923
-#define SQUARE 21845
-
-/* Factory presets (docs/plans/m5-presets.md): cutoff, resonance, shape, sub; grind, grind after, env, detune. The
- * first seven are Sub's (cutoff, resonance, env and detune where they now sit), on the saw; the rest show the grind. */
-static const jim_module_preset factory[] = {
-    { "bass", { 8000, 9000, SAW, 12000, 0, 0, 14000, 4000 }, 0, 0 },
-    { "pluck", { 6000, 14000, SAW, 0, 0, 0, 26000, 6000 }, 0, 0 },
-    { "pad", { 18000, 6000, SAW, 0, 0, 0, 6000, 16000 }, 0, 0 },
-    { "lead", { 22000, 16000, SQUARE, 0, 0, 0, 12000, 10000 }, 0, 0 },
-    { "brass", { 12000, 8000, SAW, 0, 0, 0, 22000, 12000 }, 0, 0 },
-    { "sweep", { 4000, 24000, SAW, 0, 0, 0, 30000, 8000 }, 0, 0 },
-    { "bright", { 28000, 10000, SAW, 0, 0, 0, 8000, 14000 }, 0, 0 },
-    { "chewed", { 14000, 12000, SQUARE, 16000, 20000, 0, 18000, 6000 }, 0, 0 },
-    { "rattle", { 20000, 14000, 27000, 0, 26000, 32767, 16000, 9000 }, 0, 0 },
-    { "worn sine", { 30000, 4000, SINE, 20000, 14000, 32767, 4000, 3000 }, 0, 0 },
-};
 
 static const char *const notes[JIM_HELP_LINES] = {
     "grind: the slack between gears' teeth",
@@ -742,8 +725,6 @@ const jim_module jim_engine_gears = {
         { "detune", 9000 },
     },
     .help = { notes[0], notes[1] },
-    .presets = factory,
-    .preset_count = sizeof factory / sizeof factory[0],
     .init = init,
     .handle_event = handle_event,
     .process = process,

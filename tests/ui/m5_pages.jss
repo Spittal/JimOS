@@ -320,5 +320,5 @@ expect ui bar.mode == album
 press tempo
 press s3
 press synth
-expect ui bar.crumbs == synth / 3 gears: pluck
+expect ui bar.crumbs == synth / 3 sine: soft keys
 press s1

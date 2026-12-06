@@ -18,9 +18,7 @@ down shift
 press t1
 up shift
 press enc4                                  # gears' presets: init highlighted, nothing loads (gears is in play)
-turn enc4 1                                 # bass plays: the edit is gone from the channel for now
-expect log loaded gears / bass
-turn enc4 10                                # down to the last row
+turn enc4 10                                # down to the last row (gears has no presets while prototyped)
 expect ui right.selected == save new preset
 down help
 expect ui hint.2 == orange click: save it
@@ -47,7 +45,7 @@ expect ui right.selected == save new preset
 press enc4
 expect log saved gears 02
 expect store sounds/synth/org.jimos.gears/gears 02.jsnd
-expect ui right.rows == 14                  # init, ten, two of the user's, save
+expect ui right.rows == 4                   # init, two of the user's, save
 
 # Delete: shift + orange click, a pop-up; any other key keeps it
 turn enc4 -1
@@ -69,11 +67,11 @@ up shift
 press enc4                                  # orange click: deleted
 expect log deleted gears 01
 expect no store sounds/synth/org.jimos.gears/gears 01.jsnd
-expect ui right.rows == 13
+expect ui right.rows == 3
 expect ui right.selected == gears 02
 
 # A factory preset can't be deleted: shift + orange click does nothing
-turn enc4 -2                                # rattle
+turn enc4 -2                                # init
 down shift
 press enc4
 up shift
