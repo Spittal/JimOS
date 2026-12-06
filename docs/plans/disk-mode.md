@@ -65,10 +65,15 @@ else: CHECK CONDITION, illegal request.
 1. **The filesystem's rename and mkdir** (`yaffs_fs.c`): a header rewritten, a file replaced removed after, power
    cuts tested at every flash operation. Done 2026-12-06 (`test_yaffs`, `test_rename`).
 2. **The disk** (`platform/op1/src/disk.c`, portable, host-tested like the filesystem): the FAT16 volume, the spool,
-   the commit; SCSI on top (`disk_scsi.c`). Tests: unit tests with writes in any order; then **macOS's own FAT
-   driver**: `tools/disk_mac_test.sh` attaches the synthesized volume as a raw disk image (`hdiutil`), checks it with
-   `fsck_msdos`, copies, renames, moves, deletes and edits files, detaches, and feeds the changed sectors back in a
-   shuffled order; the commit must leave the filesystem holding exactly what the Mac showed.
+   the commit; SCSI on top (`disk_scsi.c`). Tests: `test_disk` (a FAT16 writer of the test's own: new files and
+   folders, a rename, a move, a swap, an edit in place, a delete, a folder renamed, the computer's metadata; the
+   sectors back in four orders; the filesystem then holds exactly the volume's files, also after a remount); then
+   **macOS's own FAT driver**: `tools/disk_mac_test.sh` attaches the volume as a raw disk image (`hdiutil`, at a
+   mount point in a temporary folder), `fsck_msdos` checks it, a user's session on it, detached and checked again, the
+   changed sectors back shuffled; the commit leaves the filesystem holding exactly what macOS showed, and the next
+   session's volume checks clean. Done 2026-12-06 (the disk; SCSI with stage 3). Found on the way: after a walk that
+   opened files by their listed (decomposed) names, macOS's FAT driver can't find a non-ASCII name by its composed
+   spelling, on a volume it made itself too; Finder passes listed names.
 3. **USB mass storage** (`usb.c`: endpoint 2, the class requests, stalls and their clearing) and the disk loop in
    `os_main.c` (USB serviced in a tight loop most of each pass); the core's disk page and the storage page's T3; the
    core's own writes held while in disk mode.

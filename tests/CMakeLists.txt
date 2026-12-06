@@ -128,6 +128,22 @@ if(JIM_TARGET STREQUAL "host")
 endif()
 
 
+# Disk mode's disk (docs/plans/disk-mode.md): the FAT16 volume over the filesystem, a computer's changes, the commit.
+if(JIM_TARGET STREQUAL "host")
+    add_executable(test_disk test_disk.c ../platform/op1/src/disk.c ../platform/op1/src/yaffs_fs.c
+                   ../platform/op1/src/yaffs_format.c support/nand_ram.c support/test.c support/test_io_host.c)
+    target_compile_definitions(test_disk PRIVATE JIM_TEST_HOST)
+    target_include_directories(test_disk PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
+    target_link_libraries(test_disk PRIVATE jim_engine_api)
+    add_test(NAME test_disk COMMAND test_disk)
+    set_tests_properties(test_disk PROPERTIES LABELS unit TIMEOUT 600)
+    # the same against macOS's FAT driver: tools/disk_mac_test.sh (not a ctest: it needs hdiutil)
+    add_executable(disk_mac disk_mac.c ../platform/op1/src/disk.c ../platform/op1/src/yaffs_fs.c
+                   ../platform/op1/src/yaffs_format.c support/nand_ram.c)
+    target_include_directories(disk_mac PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
+    target_link_libraries(disk_mac PRIVATE jim_engine_api)
+endif()
+
 # The OP-1's key map and encoder decoding (E38): plain C from platform/op1, tested on both targets.
 if(JIM_TARGET STREQUAL "host")
     add_executable(test_keys_decode test_keys_decode.c ../platform/op1/src/keys_decode.c support/test.c
