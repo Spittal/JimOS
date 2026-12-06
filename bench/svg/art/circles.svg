@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- JimOS test art (bench/svg/make_art.py), MIT -->
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" width="320px" height="160px" viewBox="0 0 320 160">
+<circle id="c0" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="183.29" cy="63.94" r="4"/>
+<circle id="c1" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="119.6" cy="95.36" r="5.89"/>
+<circle id="c2" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="278.27" cy="48.22" r="7.79"/>
+<circle id="c3" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="274.63" cy="117.61" r="9.68"/>
+<circle id="c4" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="98.48" cy="66.64" r="11.58"/>
+<circle id="c5" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="122.13" cy="101.92" r="13.47"/>
+<circle id="c6" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="257.02" cy="103.17" r="15.37"/>
+<circle id="c7" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="45.49" cy="40.79" r="17.26"/>
+<circle id="c8" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="143.9" cy="97.75" r="19.16"/>
+<circle id="c9" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="180.26" cy="58.21" r="21.05"/>
+<circle id="c10" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="41.85" cy="85.09" r="22.95"/>
+<circle id="c11" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="77.2" cy="112.41" r="24.84"/>
+<circle id="c12" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="172.29" cy="75.7" r="26.74"/>
+<circle id="c13" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="271.74" cy="84.61" r="28.63"/>
+<circle id="c14" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="233.91" cy="76.89" r="30.53"/>
+<circle id="c15" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="142.34" cy="71.52" r="32.42"/>
+<circle id="c16" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="236.42" cy="50.96" r="34.32"/>
+<circle id="c17" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="240.31" cy="98.76" r="36.21"/>
+<circle id="c18" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="192.02" cy="48.38" r="38.11"/>
+<circle id="c19" fill="none" stroke="#1FE39A" stroke-width="1.5" cx="113.42" cy="113.02" r="40"/>
+</svg>

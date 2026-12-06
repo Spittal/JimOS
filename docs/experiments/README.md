@@ -7458,7 +7458,58 @@ with their values in the old places. Goldens:
   DC (`audio_stats.py`).
 - The screen's hash (0x1a2f9d2d) and the UI goldens: the new colours and the bars' new order, looked at.
 
-## E158: SVG for JimOS's graphics: on the unit, at build time, or as today (in progress, svg lane)
+## E158: SVG for JimOS's graphics: on the unit, at build time, or as today (2026-12-06, svg lane)
+
+**Asked (the owner):** smooth curves, "stunning visuals", and SVG because it's well known; compare parsing SVG on the
+unit (A), converting it at build time (B) and today's procedural drawing (C), with measurements and a recommendation.
+The write-up is [docs/plans/svg.md](../plans/svg.md). Research and a prototype only: core/gfx, the ABI and the engines
+unchanged.
+
+**The stock subset** (`tools/research/firmware/svg_features.py`, counts only): 61 screens, 9618 shapes, 87 % stroke
+only, 1.5 px strokes 85 % of widths, square caps most; path commands M L H V C S Z only (no Q, T or arcs); no
+gradients, text, CSS or images; matrix transforms 6, dashes 20, clip paths in one file.
+
+**The prototype** (`bench/svg/`): a signed-area accumulation filler in integers (Q8 coordinates, Q16 coverage,
+nonzero, cells for a band of the shape's box in `idle_scratch`'s 12.8 KB), a stroker that emits outlines (miter,
+round, bevel joins; butt, round, square caps), cubics flattened to 0.1 px by halving, a scene of shapes named by id
+(int16 path words in 1/16 px), and a parser for the subset that builds it. `bench/svg/host.c` renders, compares with
+a supersampled reference, emits the scene as a header (option B) and fuzzes the parser.
+
+**Measured** (`bench_svg`, simulator cycles; the unit has run drawing 4-5x these, E151):
+
+| | Cycles |
+|---|---|
+| a division (C's `/`, a library call) / a multiply | 211 / 7 |
+| parsing (option A): the portrait, 26.5 KB of SVG / a byte | 3.45 M / 130 |
+| the portrait (106 shapes, 2261 points), new filler / today's lines, whole screen | 6.96 M / 1.87 M |
+| the gear / the 20 circles, new / today | 1.87 M / 338 K; 5.98 M / 1.27 M |
+| the portrait in 8 strips of 20 rows, new / today | 9.81 M / 2.70 M |
+| option B's scene from constants | 6.96 M, the hash of the parsed one |
+| the mouth and pupils alone (a Toad frame's moving part), new / today | 103 K / 38 K |
+
+The filler took four rounds, each found with the simulator's instruction trace (`--trace-insn`, PCs to symbols):
+21.9 M, then 11.5 M (outlines, not quads and triangles), 8.9 M (a 16-step division with its remainder: GCC had turned
+`n - q * d` back into a `%` call, 48 library divisions for one 2-px segment), 7.0 M (gentle vertices meet at the miter
+point; the sweep skips untouched groups of 8 cells).
+
+**Quality** (coverage against a 16 x 16 supersampled reference): mean error 0.011-0.037 against today's 0.026-0.113,
+worst pixel 0.03-0.19 against 0.15-1.00; today's ink 2-14 % light. Same bits on the host (Clang, arm64) and the
+Blackfin: `0x45f1acb8`, `0x708881ca`, `0xd54bddcb`.
+
+**Robustness:** 20,000 mutated portraits parsed and drawn, each part moved and turned at random, under ASan and
+UBSan: no fault, no hang. The fuzzer found one real hang first: an edge split at the band's left side ended on it and
+was split again for ever (fixed: a split needs both ends strictly across).
+
+**Recommendation** (the owner decides): B. A host converter for the subset, the exact filler and stroker in core/gfx
+for art and code alike, a retained scene with a cached static layer, moving parts redrawn by id. Toad's contour
+portrait is the first user; Gears stays procedural. Not A: the parser, its pools and its exposure to every byte would
+live on the unit, and each load would cost milliseconds.
+
+**Notes for other lanes:** `core/gfx/src/shapes.c` left-shifts negative values (line 253 and others), undefined in
+C17 (6.5.7) though right on GCC and Clang; UBSan stops on it (UI kit, Gears).
+
+**Device check for the Platform lane:** run `bench_svg`'s portrait (whole screen, new filler) on the unit and compare
+it with 6.96 M; the art in SDRAM, the cells in `idle_scratch`. Expected 28-35 M by E151's ratio.
 
 ## E159: Disk mode: the storage's files on a computer, as a FAT disk (2026-12-06, platform lane; the owner: "disk mode it is! plan and execute")
 

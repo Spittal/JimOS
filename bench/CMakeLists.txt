@@ -88,3 +88,11 @@ jim_add_sim_executable(bench_time bench_time.c)
 target_link_libraries(bench_time PRIVATE jim_os jim_engine_endless jim_engine_arp jim_engine_metronome gcc) # libgcc last: the main loop divides
 add_test(NAME bench_time COMMAND bench_time)
 set_tests_properties(bench_time PROPERTIES LABELS bench)
+
+# SVG prototype (E158, docs/plans/svg.md): parsing, the exact-area filler and stroker, against today's lines; see
+# bench_svg.c. A throwaway for measuring: nothing outside bench/ uses bench/svg/.
+jim_add_sim_executable(bench_svg bench_svg.c svg/raster.c svg/parse.c)
+target_include_directories(bench_svg PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(bench_svg PRIVATE jim_gfx)
+add_test(NAME bench_svg COMMAND bench_svg)
+set_tests_properties(bench_svg PROPERTIES LABELS bench)
