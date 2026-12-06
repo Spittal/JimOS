@@ -692,9 +692,9 @@ JIM_COLD static void settle_fast(void);
 JIM_COLD static void settle_waiting(void);
 JIM_COLD static int is_moving(unsigned unit, unsigned place);
 
-/* E146: freed big memory cleared a pass at a time: 32 KB is about 1.2 ms of memory DMA on the unit (E144: 28 MB/s,
- * yielding to the video), so a freed 1 MB is clean within a second of passes. */
-#define SWEEP_BYTES (32u << 10)
+/* E146: freed big memory cleared a pass at a time: 128 KB is about 1.1 ms of memory DMA on the unit (E152: 114 MB/s,
+ * yielding to the video), so a freed 1 MB is clean within 8 passes. */
+#define SWEEP_BYTES (128u << 10)
 
 JIM_COLD void jim_audio_collect(void)
 {
