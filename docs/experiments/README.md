@@ -7051,3 +7051,20 @@ cost about 15 % doing nothing audible. Fixed in the EQ: a band within half a scr
 (`test_eq`'s `test_flat_through_the_screen`, failing before).
 
 **Open:** the run with notes and the A/B against module code in L1 (the unit went off USB mid-session).
+
+## E146: Freed memory cleared in the background; long passes logged by stage (2026-12-05, platform lane)
+
+**Why:** a module's memory is cleared when it is taken (the contract: state and bulk zeroed), by memory DMA at about
+28 MB/s behind the video (E144): a sampler's 1 MB held the main loop 42 ms at a restore, part of a 152 ms pass.
+
+**Built:** each free block in an arena knows how many bytes from its start are zero (`arena.c`: `clean`; a freed block
+is dirty, a split or merge keeps what is known). `jim_mem_sweep` clears up to 32 KB of dirty free memory a main-loop
+pass (about 1.2 ms on the unit), and a block taken is cleared only past its clean start: a sampler's 1 MB put a second
+or more after the last one was let go comes clean at once. Memory as the platform gave it is dirty (SDRAM isn't zeroed
+at start), so the boot's shares are still cleared when taken (the multitrack's 31 MB, 1.12 s). `test_graph`'s
+`test_sweep`.
+
+**The long-pass log:** `jim_os_pass_begin/mark/end` (`core/os/src/pass.c`): a main-loop pass over 20 ms is logged with
+each stage over 1 ms (`loop: long pass: us N, keys .., os .., collect .., sweep .., load .., album .., library ..,
+shell .., idle .., draw .., store ..`). The unit's next run says what the restore's other 110 ms and a sample take's
+95 ms are.

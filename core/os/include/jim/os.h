@@ -212,5 +212,10 @@ uint32_t jim_os_frames(void);
 /* 1 if a change waits for the next frame (the frame clock, E78), or a module has yet to handle an event (E90): the
  * screen doesn't show it yet. */
 int jim_os_pending(void);
+/* E146: a main-loop pass timed by stage: begun, each stage marked as it ends (its name kept, a string literal), and
+ * ended: a pass over 20 ms is logged with its stages over 1 ms ("loop: long pass: ..."). Main loop. */
+void jim_os_pass_begin(void);
+void jim_os_pass_mark(const char *stage);
+void jim_os_pass_end(void);
 
 #endif

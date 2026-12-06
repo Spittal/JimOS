@@ -962,6 +962,7 @@ int main(void)
         }
 #endif
         static uint32_t worst_keys, worst_sensors, worst_tick; /* E92: what holds up the main loop, worst a 10 s */
+        jim_os_pass_begin(); /* E146: a long pass logged by stage */
         uint32_t c0 = jim_op1_cycles();
         jim_keys_poll(now_ms, jim_os_input);
         uint32_t c1 = jim_op1_cycles();
@@ -989,6 +990,7 @@ int main(void)
                 jim_op1_restart();
             }
         }
+        jim_os_pass_mark("keys");
         c0 = jim_op1_cycles();
         if (codec_clocked) {
             jim_volume_poll(now_ms); /* the volume knob (E65) */
@@ -1002,6 +1004,7 @@ int main(void)
             jim_os_input(&injected[injected_tail & 31u], now_ms);
             injected_tail = injected_tail + 1u;
         }
+        jim_os_pass_mark("sensors");
         c0 = jim_op1_cycles();
         jim_os_tick(now_ms);
 #if defined(JIM_DIAG_LOAD)
@@ -1012,6 +1015,8 @@ int main(void)
 #else
         store_service(now_ms); /* ADR 0011: the storage's step */
 #endif
+        jim_os_pass_mark("store");
+        jim_os_pass_end();
         c1 = jim_op1_cycles();
         worst_tick = c1 - c0 > worst_tick ? c1 - c0 : worst_tick;
         static uint32_t next_report = 10000;

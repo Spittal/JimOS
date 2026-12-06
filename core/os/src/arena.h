@@ -13,6 +13,7 @@ typedef struct jim_arena {
     uint32_t count;
     struct {
         uint32_t offset, length;
+        uint32_t clean; /* bytes from its start known to be zero (a free block's; a used one's when it was taken) */
         uint8_t used;
     } blocks[JIM_ARENA_BLOCKS];
 } jim_arena;
@@ -25,6 +26,11 @@ void *jim_arena_alloc(jim_arena *a, uint32_t bytes, uint32_t align);
 void jim_arena_free(jim_arena *a, void *p);
 /* Whether `p` is inside the arena. */
 int jim_arena_owns(const jim_arena *a, const void *p);
+/* How many bytes from the start of `p` (a block from jim_arena_alloc) were zero when it was taken. */
+uint32_t jim_arena_clean(const jim_arena *a, const void *p);
+/* Some free memory not known to be zero: its address and bytes (at most `most`), now counted as clean (the caller
+ * clears it before anything is taken: main loop only). 0 bytes: every free byte is clean. */
+uint32_t jim_arena_dirty(jim_arena *a, uint32_t most, void **p);
 /* The largest free block's bytes. */
 uint32_t jim_arena_largest(const jim_arena *a);
 

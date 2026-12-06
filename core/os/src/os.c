@@ -2305,6 +2305,7 @@ void jim_os_tick(uint32_t now_ms)
         }
         jim_live_tick(now_ms, held);
     }
+    jim_os_pass_mark("live");
     if (os.standby) {
         os.last_input = now_ms; /* no screensaver: the screen is black already */
     }
@@ -2349,6 +2350,7 @@ void jim_os_tick(uint32_t now_ms)
             os.dirty |= !os.asleep;
         }
     }
+    jim_os_pass_mark("os");
     jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
     { /* ADR 0012: the core's state changed (a tempo, the rate, play): what shows it is drawn again, as a view follows
        * its store */
@@ -2384,8 +2386,11 @@ void jim_os_tick(uint32_t now_ms)
             os.shown_place = p;
         }
     }
+    jim_os_pass_mark("state");
     jim_audio_album();
+    jim_os_pass_mark("album");
     jim_samples_step(now_ms); /* E139: the sample library walks the drive, a step a pass */
+    jim_os_pass_mark("library");
     follow_input();
     loading_notice(now_ms);
     for (int i = 0; i < 2; i++) { /* ADR 0009: a new source playing the shared voice gets the channel's bank */
@@ -2439,6 +2444,7 @@ void jim_os_tick(uint32_t now_ms)
     if ((os.dirty || os.partly) && now_ms - os.last_present < (os.frame_ms ? os.frame_ms : FRAME_MS)) {
         return; /* the frame clock: drawn at the next frame */
     }
+    jim_os_pass_mark("shell");
     if (os.dirty) {
         const jim_module *module = mode_module(os.mode); /* ABI 3: its main-loop work, once before each frame */
         if (module && module->idle && module->draw && !os.asleep && !os.standby && !os.settings && !os.finder &&
@@ -2448,7 +2454,9 @@ void jim_os_tick(uint32_t now_ms)
                 module->idle(state);
             }
         }
+        jim_os_pass_mark("idle");
         present();
+        jim_os_pass_mark("draw");
         os.last_present = now_ms;
     } else if (os.partly) {
         paced(jim_hal_present_area(os.changed));

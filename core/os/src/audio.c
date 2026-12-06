@@ -692,12 +692,20 @@ JIM_COLD static void settle_fast(void);
 JIM_COLD static void settle_waiting(void);
 JIM_COLD static int is_moving(unsigned unit, unsigned place);
 
+/* E146: freed big memory cleared a pass at a time: 32 KB is about 1.2 ms of memory DMA on the unit (E144: 28 MB/s,
+ * yielding to the video), so a freed 1 MB is clean within a second of passes. */
+#define SWEEP_BYTES (32u << 10)
+
 JIM_COLD void jim_audio_collect(void)
 {
     collect();
     settle_waiting();
     settle_fast();
+    jim_os_pass_mark("collect");
+    jim_mem_sweep(SWEEP_BYTES); /* E146: freed memory cleared ahead, a slice a pass */
+    jim_os_pass_mark("sweep");
     load_step(); /* E139: a library sample into a new source, a piece a pass */
+    jim_os_pass_mark("load");
     follow_motion();
     follow_input_gain();
     follow_clock(); /* ADR 0012: the tempo and rate asked for (the divisions here, never on the audio path) */

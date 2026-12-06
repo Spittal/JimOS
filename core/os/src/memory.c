@@ -188,16 +188,45 @@ JIM_COLD static void *from_pools(jim_arena *pools, unsigned count, uint32_t byte
     return 0;
 }
 
+/* The arena `p` was taken from (null: none). */
+JIM_COLD static const jim_arena *owner(const void *p)
+{
+    for (unsigned r = 0; r < JIM_MEM_ROLES; r++) {
+        if (jim_arena_owns(&mem.share_fast[r], p)) {
+            return &mem.share_fast[r];
+        }
+        if (jim_arena_owns(&mem.share_big[r], p)) {
+            return &mem.share_big[r];
+        }
+    }
+    for (unsigned i = 0; i < REGIONS; i++) {
+        if (jim_arena_owns(&mem.fast_pool[i], p)) {
+            return &mem.fast_pool[i];
+        }
+        if (jim_arena_owns(&mem.big_pool[i], p)) {
+            return &mem.big_pool[i];
+        }
+    }
+    return 0;
+}
+
+/* `p` zeroed: what wasn't already (jim_mem_sweep clears freed memory in the background, E146). */
 JIM_COLD static void *cleared(void *p, uint32_t bytes)
 {
     if (p) {
+        bytes = (bytes + 31u) & ~31u;
+        const jim_arena *a = owner(p);
+        const uint32_t clean = a ? jim_arena_clean(a, p) : 0u;
+        if (clean >= bytes) {
+            return p;
+        }
         const uint32_t t0 = jim_hal_cycles(), hz = jim_hal_cycles_hz();
-        jim_hal_clear(p, (bytes + 31u) & ~31u); /* the unit: by memory DMA in SDRAM (E40, E63) */
+        jim_hal_clear((uint8_t *)p + clean, bytes - clean); /* the unit: by memory DMA in SDRAM (E40, E63) */
         const uint32_t us = hz ? (jim_hal_cycles() - t0) / (hz / 1000000u) : 0u;
         if (us > 4000u) { /* a main-loop pass's share: say so (docs/memory.md) */
             char line[48], n[12];
             jim_str_copy(line, sizeof line, "cleared KB ");
-            jim_decimal(n, (int32_t)(bytes >> 10));
+            jim_decimal(n, (int32_t)((bytes - clean) >> 10));
             jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, " in us ");
             jim_decimal(n, (int32_t)us);
@@ -206,6 +235,33 @@ JIM_COLD static void *cleared(void *p, uint32_t bytes)
         }
     }
     return p;
+}
+
+JIM_COLD uint32_t jim_mem_sweep(uint32_t most)
+{
+    if (!mem_ready || !mem.carved) {
+        return 0;
+    }
+    jim_arena *all[2u * JIM_MEM_ROLES + 2u * REGIONS];
+    unsigned n = 0;
+    for (unsigned r = 0; r < JIM_MEM_ROLES; r++) {
+        all[n++] = &mem.share_fast[r];
+        all[n++] = &mem.share_big[r];
+    }
+    for (unsigned i = 0; i < REGIONS; i++) {
+        all[n++] = &mem.fast_pool[i];
+        all[n++] = &mem.big_pool[i];
+    }
+    uint32_t done = 0;
+    for (unsigned k = 0; k < n && done < most; k++) {
+        void *p;
+        uint32_t bytes;
+        while (done < most && (bytes = jim_arena_dirty(all[k], most - done, &p)) != 0u) {
+            jim_hal_clear(p, bytes);
+            done += bytes;
+        }
+    }
+    return done;
 }
 
 JIM_COLD void *jim_mem_state(int role, uint32_t bytes, uint32_t align)

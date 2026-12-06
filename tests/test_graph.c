@@ -4,6 +4,7 @@
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "../core/os/src/audio.h" /* jim_audio_guard: the core's own, tested here */
+#include "../core/os/src/arena.h"
 #include "../core/os/src/memory.h" /* the roles' shares, tested here */
 #include "../core/os/src/state.h"
 #include "support/test.h"
@@ -884,6 +885,65 @@ static void test_roles_fast(void)
 
 /* A role's big share (the album's ring) held by the one before: the old goes first, the new one follows into the share
  * once the audio path has let go; meanwhile the place is empty. */
+/* E146: freed memory is cleared in the background, a slice a pass, so what is taken next comes zeroed at once; what
+ * isn't swept yet is cleared when taken, as before. Every block taken reads zero either way. */
+static void test_sweep(void)
+{
+    static _Alignas(32) uint8_t region[64u << 10];
+    for (uint32_t i = 0; i < sizeof region; i++) {
+        region[i] = 0xEEu;
+    }
+    jim_arena a;
+    jim_arena_init(&a, region, sizeof region);
+    uint8_t *p = jim_arena_alloc(&a, 4096u, 32u);
+    CHECK(p != 0 && jim_arena_clean(&a, p) == 0u); /* as the platform gave it: not known */
+    uint32_t swept = 0, n;
+    void *at;
+    while ((n = jim_arena_dirty(&a, 1000u, &at)) != 0u) { /* the rest, in slices */
+        CHECK(n <= 1000u);
+        uint8_t *b = at;
+        for (uint32_t i = 0; i < n; i++) {
+            b[i] = 0;
+        }
+        swept += n;
+    }
+    CHECK(swept == sizeof region - 4096u);
+    uint8_t *q = jim_arena_alloc(&a, 8192u, 32u);
+    CHECK(q == p + 4096 && jim_arena_clean(&a, q) == 8192u);
+    jim_arena_free(&a, p); /* written: not clean */
+    uint8_t *r = jim_arena_alloc(&a, 4096u, 32u);
+    CHECK(r == p && jim_arena_clean(&a, r) == 0u);
+
+    /* Through the core's memory: taken, written, let go; then taken again, swept or not, it reads zero. */
+    static _Alignas(32) uint8_t big[256u << 10];
+    for (uint32_t i = 0; i < sizeof big; i++) {
+        big[i] = 0xEEu;
+    }
+    jim_mem_reset();
+    jim_mem_add_big(big, sizeof big);
+    for (int round = 0; round < 2; round++) {
+        uint32_t got;
+        uint8_t *bulk = jim_mem_bulk(-1, 64u << 10, &got);
+        CHECK(bulk != 0 && got == (64u << 10));
+        int zero = 1;
+        for (uint32_t i = 0; bulk && i < got; i++) {
+            zero &= bulk[i] == 0;
+            bulk[i] = 0xFFu;
+        }
+        CHECK(zero);
+        jim_mem_free(bulk);
+        if (round == 0) {
+            uint32_t total = 0;
+            while ((n = jim_mem_sweep(16u << 10)) != 0u) {
+                CHECK(n <= (16u << 10));
+                total += n;
+            }
+            CHECK(total == sizeof big); /* everything free, all of it dirty: swept */
+        }
+    }
+    jim_mem_reset();
+}
+
 static void test_roles_big(void)
 {
     static _Alignas(32) uint64_t album_fast[2048];
@@ -922,6 +982,7 @@ int main(void)
     RUN(test_load_aligned);
     RUN(test_roles_fast);
     RUN(test_roles_big);
+    RUN(test_sweep);
     return test_summary();
 }
 

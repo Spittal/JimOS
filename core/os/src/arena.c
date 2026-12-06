@@ -13,6 +13,7 @@ JIM_COLD void jim_arena_init(jim_arena *a, void *base, uint32_t size)
     if (a->count) {
         a->blocks[0].offset = 0;
         a->blocks[0].length = a->size;
+        a->blocks[0].clean = 0; /* not known: memory as the platform gave it */
         a->blocks[0].used = 0;
     }
 }
@@ -37,8 +38,10 @@ JIM_COLD void *jim_arena_alloc(jim_arena *a, uint32_t bytes, uint32_t align)
             a->count++;
             a->blocks[i + 1u].offset = a->blocks[i].offset + bytes;
             a->blocks[i + 1u].length = a->blocks[i].length - bytes;
+            a->blocks[i + 1u].clean = a->blocks[i].clean > bytes ? a->blocks[i].clean - bytes : 0u;
             a->blocks[i + 1u].used = 0;
             a->blocks[i].length = bytes;
+            a->blocks[i].clean = a->blocks[i].clean < bytes ? a->blocks[i].clean : bytes;
         }
         a->blocks[i].used = 1;
         return a->base + a->blocks[i].offset;
@@ -48,6 +51,9 @@ JIM_COLD void *jim_arena_alloc(jim_arena *a, uint32_t bytes, uint32_t align)
 
 JIM_COLD static void merge(jim_arena *a, uint32_t i) /* block i with the one after it, both free */
 {
+    if (a->blocks[i].clean == a->blocks[i].length) { /* clean to its end: the next one's clean start joins it */
+        a->blocks[i].clean += a->blocks[i + 1u].clean;
+    }
     a->blocks[i].length += a->blocks[i + 1u].length;
     for (uint32_t j = i + 1u; j + 1u < a->count; j++) {
         a->blocks[j] = a->blocks[j + 1u];
@@ -66,6 +72,7 @@ JIM_COLD void jim_arena_free(jim_arena *a, void *p)
             continue;
         }
         a->blocks[i].used = 0;
+        a->blocks[i].clean = 0; /* its module wrote in it */
         if (i + 1u < a->count && !a->blocks[i + 1u].used) {
             merge(a, i);
         }
@@ -88,4 +95,33 @@ JIM_COLD uint32_t jim_arena_largest(const jim_arena *a)
 JIM_COLD int jim_arena_owns(const jim_arena *a, const void *p)
 {
     return a->base && (const uint8_t *)p >= a->base && (const uint8_t *)p < a->base + a->size;
+}
+
+JIM_COLD uint32_t jim_arena_clean(const jim_arena *a, const void *p)
+{
+    if (!a->base || (const uint8_t *)p < a->base) {
+        return 0;
+    }
+    const uint32_t offset = (uint32_t)((const uint8_t *)p - a->base);
+    for (uint32_t i = 0; i < a->count; i++) {
+        if (a->blocks[i].offset == offset && a->blocks[i].used) {
+            return a->blocks[i].clean;
+        }
+    }
+    return 0;
+}
+
+JIM_COLD uint32_t jim_arena_dirty(jim_arena *a, uint32_t most, void **p)
+{
+    for (uint32_t i = 0; most && i < a->count; i++) {
+        const uint32_t left = a->blocks[i].length - a->blocks[i].clean;
+        if (a->blocks[i].used || !left) {
+            continue;
+        }
+        const uint32_t n = left < most ? left : most;
+        *p = a->base + a->blocks[i].offset + a->blocks[i].clean;
+        a->blocks[i].clean += n;
+        return n;
+    }
+    return 0;
 }

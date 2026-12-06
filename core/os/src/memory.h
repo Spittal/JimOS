@@ -41,6 +41,10 @@ int jim_mem_in_share_fast(int role, const void *p);
 int jim_mem_is_fast(const void *p);
 /* Gives back anything from jim_mem_state or jim_mem_bulk; anything else (null, the platform's) is ignored. */
 void jim_mem_free(void *p);
+/* Clears up to `most` bytes of free memory not yet known to be zero, so what is taken next comes clean at once (a
+ * freed sampler's 1 MB took 42 ms at its successor's put: E144, E146). The bytes cleared; 0: all free memory is clean.
+ * Main loop, a slice a pass. */
+uint32_t jim_mem_sweep(uint32_t most);
 /* The shared big memory's largest free block; the shared fast memory's free bytes and size. */
 uint32_t jim_mem_big_largest(void);
 void jim_mem_fast_free(uint32_t *free_bytes, uint32_t *size);
