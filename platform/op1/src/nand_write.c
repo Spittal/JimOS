@@ -24,6 +24,7 @@
  */
 #include "nand_write.h"
 
+#include "jim/platform/op1_cache.h"
 #include "jim/platform/op1_cycles.h"
 #include "nand_read.h"
 
@@ -477,9 +478,11 @@ int jim_nand_read_parts(uint32_t block, uint32_t page, uint32_t first, uint32_t 
     }
     for (uint32_t k = 0; k < count; k++) {
         if (dma_part(out + PART * k, ecc + 2u * k)) {
+            jim_op1_dcache_invalidate(out, PART * count); /* E156: whatever the DMA wrote, not the cache's copies */
             dma_fail();
             return -1;
         }
     }
+    jim_op1_dcache_invalidate(out, PART * count); /* E156: the core reads what the DMA wrote (write-through: no flush) */
     return spare_n ? jim_nand_read_more(spare, spare_n) : 0;
 }

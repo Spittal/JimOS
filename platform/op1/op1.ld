@@ -134,8 +134,9 @@ SECTIONS
     .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b
     /* E88: bank B's second half, not loaded or zeroed: more buffers their owners fill. */
     .l1b_hi (NOLOAD) : { *(.l1b_hi .l1b_hi.*) } > l1_data_b2
-    /* E99: the fast half of the slot graph's arena (ADR 0008), after the core's state in bank A's second half. */
+    /* E156: bank A's second half is the data cache (cache.c): nothing may be placed there. */
     .l1a_hi (NOLOAD) : { *(.l1a_hi .l1a_hi.*) } > l1_data_a2
+    ASSERT(SIZEOF(.l1a_hi) == 0, "E156: L1 bank A's second half is the data cache: nothing goes in .l1a_hi")
     .data : { *(.data .data.*) } > l1_data_a
     .bss (NOLOAD) : {
         __bss_start = .;
@@ -143,6 +144,8 @@ SECTIONS
           EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) .bss.*
           EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:*) COMMON)
         *(.l1a_bss) /* the core's audio-path arrays that don't fit bank A2 (E99's .sdram_bss): zeroed with the rest */
+        *libjim_os.a:audio.c.obj(.bss .bss.* COMMON) /* E156: the audio path's state (the graph, the queue, its
+                                                       * buffers) in L1; the rest of the core's in cached SDRAM */
         . = ALIGN(4);
         __bss_end = .;
     } > l1_data_a
@@ -155,9 +158,9 @@ SECTIONS
         *libjim_os.a:*(.bss .bss.* COMMON)
         . = ALIGN(4);
         __sdram_bss_end = .;
-    } > l1_data_a2 /* E88: in bank A's second half, zeroed by crt0. E63: in L1 after all. In SDRAM the core's uncached traffic to it (the UI kit's 5.6 KB record of
-                   * what is drawn, rewritten at every tile of every redraw) starved the video while keys were
-                   * played: PPI underruns, the picture shifted (E40's cause again) */
+    } > sdram /* zeroed by crt0. E156: in SDRAM, cached (write-through), since bank A's second half became the data cache.
+               * E63 put it in L1: uncached, the UI kit's 5.6 KB record of what is drawn, rewritten at every tile, starved
+               * the video (E40's cause again); E103's DMA-first order and the cache answer that now (the bursttest) */
     .sdram (NOLOAD) : { *(.sdram .sdram.*) } > sdram
     /* tape.md T1: the big memory modules ask for, not loaded; cleared by memory DMA (bulk.c) */
     .bulk (NOLOAD) : { *(.bulk .bulk.*) } > bulk

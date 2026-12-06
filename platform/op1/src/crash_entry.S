@@ -11,10 +11,110 @@
     .space 1024
 _jim_crash_stack_top:
 
+    /* E156: the data CPLB miss handler's save area (L1 bank A's .bss: never itself a miss). */
+    .section .bss
+    .balign 4
+.Lmiss_save:
+    .space 24
+
     .section .text, "ax"
     .global _jim_crash_entry_exception
     .type _jim_crash_entry_exception, STT_FUNC
 _jim_crash_entry_exception:
+    /* E156: a data CPLB miss (EXCAUSE 0x26, PRM p4-43) in SDRAM loads the 4 MB page's descriptor (cache.c's flags;
+     * .persist's page uncached) into the next entry of 1-15 in turn, and returns to the access. Anything else goes
+     * on to the crash report as before, every register as it was. No stack: P0 waits in USP, the rest in L1. */
+    USP = P0;
+    P0.H = .Lmiss_save;
+    P0.L = .Lmiss_save;
+    [P0 + 0] = R0;
+    [P0 + 4] = R1;
+    R0 = ASTAT;
+    [P0 + 8] = R0;
+    R0 = SEQSTAT;
+    R1 = 0x3F;
+    R0 = R0 & R1;
+    R1 = 0x26;
+    CC = R0 == R1;
+    IF !CC JUMP .Lnot_miss;
+    [P0 + 12] = R2;
+    [P0 + 16] = R3;
+    [P0 + 20] = P1;
+    P1.H = 0xFFE0;          /* DCPLB_FAULT_ADDR */
+    P1.L = 0x000C;
+    R0 = [P1];
+    R1.H = 0x0400;          /* SDRAM's end, 64 MB */
+    R1.L = 0x0000;
+    CC = R0 < R1 (IU);
+    IF !CC JUMP .Lmiss_other;
+    R1.H = 0xFFC0;          /* the 4 MB page */
+    R1.L = 0x0000;
+    R0 = R0 & R1;
+    P1.H = _jim_op1_dcplb_cached;
+    P1.L = _jim_op1_dcplb_cached;
+    R2 = [P1];
+    R1.H = 0x0240;          /* .persist's page: uncached */
+    R1.L = 0x0000;
+    CC = R0 == R1;
+    IF !CC JUMP .Lmiss_flags;
+    P1.H = _jim_op1_dcplb_uncached;
+    P1.L = _jim_op1_dcplb_uncached;
+    R2 = [P1];
+.Lmiss_flags:
+    P1.H = _jim_op1_dcplb_victim;
+    P1.L = _jim_op1_dcplb_victim;
+    R1 = [P1];              /* this entry, 1-15 */
+    R3 = R1;
+    R3 += 1;
+    BITCLR (R3, 4);         /* 16 -> 0 */
+    CC = R3 == 0;
+    IF !CC JUMP .Lmiss_next;
+    R3 = 1;
+.Lmiss_next:
+    [P1] = R3;
+    R1 <<= 2;
+    R3.H = 0xFFE0;          /* DCPLB_DATAn: invalid while its address changes */
+    R3.L = 0x0200;
+    R3 = R3 + R1;
+    P1 = R3;
+    R3 = 0;
+    [P1] = R3;
+    R3.H = 0xFFE0;          /* DCPLB_ADDRn */
+    R3.L = 0x0100;
+    R3 = R3 + R1;
+    P1 = R3;
+    [P1] = R0;
+    R3.H = 0xFFE0;          /* DCPLB_DATAn */
+    R3.L = 0x0200;
+    R3 = R3 + R1;
+    P1 = R3;
+    [P1] = R2;
+    SSYNC;
+    CSYNC;
+    P1.H = _jim_op1_dcplb_misses;
+    P1.L = _jim_op1_dcplb_misses;
+    R3 = [P1];
+    R3 += 1;
+    [P1] = R3;
+    P1 = [P0 + 20];
+    R3 = [P0 + 16];
+    R2 = [P0 + 12];
+    R0 = [P0 + 8];
+    ASTAT = R0;
+    R1 = [P0 + 4];
+    R0 = [P0 + 0];
+    P0 = USP;
+    RTX;
+.Lmiss_other:               /* outside SDRAM: a real fault */
+    P1 = [P0 + 20];
+    R3 = [P0 + 16];
+    R2 = [P0 + 12];
+.Lnot_miss:
+    R0 = [P0 + 8];
+    ASTAT = R0;
+    R1 = [P0 + 4];
+    R0 = [P0 + 0];
+    P0 = USP;
     USP = P0;
     P0.H = _jim_crash_regs;
     P0.L = _jim_crash_regs;

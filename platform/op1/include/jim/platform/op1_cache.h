@@ -19,6 +19,20 @@ void jim_op1_cache_on(void);
 void jim_op1_cache_off(void);
 /* IMEM_CONTROL now. */
 uint32_t jim_op1_cache_imem(void);
+
+/* E156: the data cache: L1 data bank A's upper 16 KB (0xFF804000, op1.ld's l1_data_a2, which holds nothing now) as a
+ * cache for SDRAM, write-through (memory is always current: DMA that reads SDRAM never sees a stale copy), as the
+ * stock application runs it (DMEM_CONTROL 0x101b, E11). Data CPLBs: L1 data, and SDRAM in 4 MB pages, cacheable but
+ * for .persist's (the frame buffer the panel's DMA reads, the log, the crash record); a page not in the table (the RAM
+ * run's staging) is loaded by crash_entry.S's miss handler. Call once, early, after .bss is cleared, from L1. Turned
+ * off by jim_op1_cache_off with the instruction cache. */
+void jim_op1_dcache_on(void);
+/* DMEM_CONTROL now; the data CPLB misses handled since start. */
+uint32_t jim_op1_cache_dmem(void);
+uint32_t jim_op1_dcache_misses(void);
+/* After DMA wrote SDRAM: the cache's copies of [p, p + bytes) invalidated (a line at a time, or the whole cache when
+ * that's quicker), so the core reads what the DMA wrote. No-op with the cache off. */
+void jim_op1_dcache_invalidate(const void *p, uint32_t bytes);
 /* The code in SDRAM as it is now, checked against the checksum tools/mkldr.py wrote into the image: 1 intact, 0
  * changed since it was built (by whatever loaded it, or since), -1 an image built without one. *sum gets the
  * checksum now, *bytes the code's size. */

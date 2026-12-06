@@ -3,6 +3,7 @@
  * every other area the images use (op1.ld), cleared by memory DMA. The core may not clear it itself: tens of MB of
  * its own uncached SDRAM writes would starve the panel's video (E40, E63); memory DMA yields to the video (E41).
  */
+#include "jim/platform/op1_cache.h"
 #include "bulk.h"
 
 #include "jim/platform/op1_cycles.h"
@@ -80,6 +81,7 @@ int jim_op1_mdma_zero(void *p, uint32_t bytes)
     MMR16(MDMA_D0(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
     MMR16(MDMA_S0(CONFIG)) = 0;
     MMR16(MDMA_D0(CONFIG)) = 0;
+    jim_op1_dcache_invalidate(p, row * rows * 4u); /* E156: the core reads the zeros the DMA wrote, not its copies */
     const uint32_t done = row * rows * 4u;
     return status ? status : done < bytes ? jim_op1_mdma_zero((uint8_t *)p + done, bytes - done) : 0;
 }

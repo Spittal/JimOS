@@ -67,6 +67,13 @@ target_compile_definitions(jimos-os-nostore PRIVATE JIM_DIAG_NO_STORE=1)
 jim_op1_image(jimos-os-standbytest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-standbytest PRIVATE JIM_TEST_STANDBY=1)
+# jimos-os-nodcache: jimos-os with the data cache off (E156's comparison; the layout the same). Never installed.
+jim_op1_image(jimos-os-nodcache SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-nodcache PRIVATE JIM_DIAG_NO_DCACHE=1)
+jim_op1_image(jimos-os-load-nodcache SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-load-nodcache PRIVATE JIM_DIAG_NO_STORE=1 JIM_DIAG_LOAD=1 JIM_DIAG_NO_DCACHE=1)
 # jimos-os-load: jimos-os-nostore with the heaviest setup put at start (effects on every channel and the master, LFOs,
 # the drum's arpeggiator holding): the audio's worst case, measured from RAM with notes from `jimos do` (docs/memory.md).
 jim_op1_image(jimos-os-load SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c

@@ -7290,3 +7290,44 @@ sagged without falling to a power-on reset, the core stopped; the watchdog, stil
 **Fixed (`crash.c`):** the switch going off is recorded (`jim_crash_power_off`); a run that stopped within 2 s of it is
 logged `crash: the last run ended at the power switch, s N` and not reported as a crash. A hang later in standby (the
 main loop's tick goes on, USB in) is still one.
+
+## E156: The data cache on (2026-12-06, platform lane; the owner: "we should do it")
+
+**The manual (PRM rev 2.2 ch. 6; HRM rev 1.2 p3-x, the L1 map; the BF52x anomaly list):** a data cache can only be L1
+data bank A's upper 16 KB (0xFF804000, DMC 10) or both banks' (DMC 11). With it on, every data address needs a valid
+data CPLB (p6-59) but the scratchpad and the MMRs, which have default descriptors (p6-53); L1 data itself needs one.
+Pages on this core: 1 KB, 4 KB, 1 MB, 4 MB (PAGE_SIZE[1:0]). Clearing DMC and setting it again invalidates every
+line (p6-43); FLUSHINV invalidates a line. Anomalies: 05000310 (keep 76 bytes free before reserved memory: every bank
+ends with more), 05000416 (speculative reads of async FIFOs: none here). The stock application runs DMEM_CONTROL
+0x101b (E11) with VisualDSP's CPLB manager loading a table at run time (its disassembly; the table isn't in the image).
+
+**Built:**
+- `cache.c`: DMEM_CONTROL 0x101b (the stock value). Data CPLBs: L1 data (4 MB at 0xFF800000, locked, uncached);
+  SDRAM's 4 MB pages write-through and cacheable (memory always current: DMA that reads SDRAM can't see a stale copy;
+  writes cost what they did), but .persist's (0x02400000: the frame buffer the panel's DMA reads and memory DMA
+  writes, the log, the crash record), uncached. 17 descriptors are wanted (16 SDRAM pages and L1), 16 exist: the
+  RAM run's staging page (0x02800000, touched only during `jimos run`) is left out, and a miss handler
+  (`crash_entry.S`, EXCAUSE 0x26, no stack) loads any SDRAM page into entries 1-15 in turn; anything else goes to the
+  crash report as before. Off with the instruction cache at every restart and hand-over.
+- DMA that writes SDRAM invalidates the lines after: memory DMA's clears (`bulk.c`; the whole cache past 16 KB) and
+  the NAND's page-mode reads (`nand_write.c`). The screen's DMA writes the uncached .persist page.
+- Bank A's upper 16 KB held the core's state: the audio path's (`audio.c`'s .bss: the graph, the queue, its buffers,
+  4.9 KB) moves to bank A, paid for by its module region (6 KB -> 1.75 KB); the rest (the UI kit's record, the
+  shell's state, 6.9 KB) to SDRAM, cached; the 4 KB module region in A2 is gone. Module fast memory 15 KB -> 6.9 KB:
+  the multitrack's share no longer fits (the tape's state is in cached SDRAM); the synth's (1536), the drum's and
+  the mixer's do. `check_l1.py`: A2 is the cache, nothing may be placed there (op1.ld asserts it).
+- A self-test at every start (`os_main.c`): 2 KB of SDRAM written and read through the cache, cleared by memory
+  DMA, read again. Logged `dcache: on, DMA coherence ok, dmem 0000101B`. Its negative control (the invalidate after
+  memory DMA removed, a RAM run): `DMA coherence FAILED, stale words 512` (that run wrote nothing to the storage).
+- `jimos-os-nodcache`, `jimos-os-load-nodcache`: the same layout with the cache off, for comparison.
+
+**Measured (the unit, RAM runs):**
+- At rest, the owner's setup: 0 data CPLB misses (`dmiss` in the 10 s line), 0 late, all 13 %; the screen's longest
+  present 4.4 -> 2.6 ms (its scene 1.6 -> 1.1 ms); the storage mounted in 0.9 s (2.1 s).
+- The worst case (E148's setup, Gears as the synth source now, 8 notes, the drum's arpeggiator, the tape playing,
+  nine effects, two LFOs): 777 per mille mean, 826 worst, 0 late, every effect running. Against E148 (no cache): the
+  reverbs 103/100 -> 73/70, the tape 113 -> 115 with its state in cached SDRAM instead of L1, drumsynth 107 -> 98;
+  Gears 246 (Sub was 144: E154's lane is on its mid-shape cost). The same layout with the cache off: 5 late, the
+  guard turning effects off: this layout needs the cache.
+- The storage: a 1.5 MB random file pushed and pulled with the cache on, identical; pulled again by the no-cache
+  build, identical; mounts with ECC failed 0.

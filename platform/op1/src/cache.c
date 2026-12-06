@@ -2,6 +2,9 @@
 #include "jim/platform/op1_cache.h"
 
 #define IMEM_CONTROL (*(volatile uint32_t *)0xFFE01004u)
+#define DMEM_CONTROL (*(volatile uint32_t *)0xFFE00004u) /* PRM rev 2.2 p6-29 */
+#define DCPLB_ADDR(n) (*(volatile uint32_t *)(0xFFE00100u + 4u * (n)))
+#define DCPLB_DATA(n) (*(volatile uint32_t *)(0xFFE00200u + 4u * (n)))
 #define ICPLB_ADDR(n) (*(volatile uint32_t *)(0xFFE01100u + 4u * (n)))
 #define ICPLB_DATA(n) (*(volatile uint32_t *)(0xFFE01200u + 4u * (n)))
 #define ICPLBS 16u
@@ -17,6 +20,16 @@
 #define CPLB_L1_CHBL 0x00001000u /* cacheable */
 #define PAGE_1MB 0x00020000u
 #define PAGE_4MB 0x00030000u
+/* E156: data CPLB bits (PRM rev 2.2 p6-63, Figure 6-24) */
+#define CPLB_USER_WR 0x00000008u
+#define CPLB_SUPV_WR 0x00000010u
+#define CPLB_DIRTY 0x00000080u /* set: a store to the page is never a protection exception */
+#define CPLB_WT 0x00004000u    /* write-through */
+#define DMEM_RESET 0x00001001u /* as every boot finds it ("l1: dmem 00001001") */
+#define DMEM_CACHE 0x0000101Bu /* the stock application's (E11): ENDCPLB, DMC 10 (bank A's upper 16 KB a cache) */
+#define DMC_MASK 0x0000000Cu
+#define LINE 32u
+#define CACHE_BYTES 16384u
 
 /* The code in SDRAM (op1.ld): one 4 MB page from 0, cacheable. */
 extern const char __text_sdram_start[], __text_sdram_end[];
@@ -63,6 +76,77 @@ void jim_op1_cache_off(void)
 {
     IMEM_CONTROL = IMEM_RESET;
     __asm__ volatile("SSYNC; CSYNC;");
+    DMEM_CONTROL = DMEM_RESET; /* E156: write-through, so nothing to flush; DMC 00 invalidates every line */
+    __asm__ volatile("SSYNC; CSYNC;");
+}
+
+/* E156: the data CPLBs. Entry 0, L1 data (banks A and B; the scratchpad and the MMRs have default descriptors, PRM
+ * p6-53), never replaced; entries 1-15, SDRAM's 4 MB pages but 0x02800000 (the RAM run's staging: crash_entry.S
+ * loads it when touched, replacing one). Shared with crash_entry.S's miss handler. */
+#define DATA_SDRAM (PAGE_4MB | CPLB_L1_CHBL | CPLB_WT | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_VALID)
+#define DATA_UNCACHED (PAGE_4MB | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_VALID)
+#define PERSIST_PAGE 0x02400000u /* .persist (op1.ld): the frame buffer, the log, the crash record */
+const uint32_t jim_op1_dcplb_cached = DATA_SDRAM, jim_op1_dcplb_uncached = DATA_UNCACHED;
+uint32_t jim_op1_dcplb_victim = 1u;  /* crash_entry.S: the next entry it replaces, 1-15 */
+uint32_t jim_op1_dcplb_misses;      /* crash_entry.S counts them */
+
+void jim_op1_dcache_on(void)
+{
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    DMEM_CONTROL = DMEM_RESET; /* off (and DMC 00: every line invalid) while the map changes */
+    __asm__ volatile("SSYNC; CSYNC;");
+    for (uint32_t n = 0; n < 16u; n++) {
+        DCPLB_DATA(n) = 0;
+    }
+    DCPLB_ADDR(0) = 0xFF800000u;
+    DCPLB_DATA(0) = PAGE_4MB | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_LOCK | CPLB_VALID;
+    uint32_t n = 1;
+    for (uint32_t page = 0; page < 0x04000000u; page += 0x00400000u) {
+        if (page == 0x02800000u) {
+            continue;
+        }
+        DCPLB_ADDR(n) = page;
+        DCPLB_DATA(n) = page == PERSIST_PAGE ? DATA_UNCACHED : DATA_SDRAM;
+        n++;
+    }
+    __asm__ volatile("SSYNC; CSYNC;");
+    DMEM_CONTROL = DMEM_CACHE;
+    __asm__ volatile("SSYNC; CSYNC; STI %0;" : : "d"(mask));
+}
+
+uint32_t jim_op1_cache_dmem(void)
+{
+    return DMEM_CONTROL;
+}
+
+uint32_t jim_op1_dcache_misses(void)
+{
+    return jim_op1_dcplb_misses;
+}
+
+void jim_op1_dcache_invalidate(const void *p, uint32_t bytes)
+{
+    if ((DMEM_CONTROL & DMC_MASK) == 0 || !bytes) {
+        return;
+    }
+    if (bytes >= CACHE_BYTES) { /* PRM p6-43: DMC cleared and set again invalidates every line */
+        uint32_t mask;
+        __asm__ volatile("CLI %0; SSYNC;" : "=d"(mask));
+        const uint32_t was = DMEM_CONTROL;
+        DMEM_CONTROL = was & ~DMC_MASK;
+        __asm__ volatile("CSYNC;");
+        DMEM_CONTROL = was;
+        __asm__ volatile("CSYNC; STI %0;" : : "d"(mask));
+        return;
+    }
+    uintptr_t a = (uintptr_t)p & ~(uintptr_t)(LINE - 1u);
+    const uintptr_t end = (uintptr_t)p + bytes;
+    __asm__ volatile("SSYNC;");
+    for (; a < end; a += LINE) {
+        __asm__ volatile("FLUSHINV [%0];" : : "a"(a) : "memory");
+    }
+    __asm__ volatile("SSYNC;");
 }
 
 uint32_t jim_op1_cache_imem(void)

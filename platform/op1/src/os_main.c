@@ -184,7 +184,7 @@ static void measure_codec(char script)
 /* Fast memory for module states (docs/memory.md): L1 data bank B's and bank A's room, given to the core with bank A2's
  * (jim_os_memory); the core decides which module uses it (by role), never this file. */
 static uint64_t fast_b[5120 / 8] __attribute__((section(".l1b"), aligned(32))); /* 5 KB: bank B less its floor */
-static uint64_t fast_a[6144 / 8] __attribute__((aligned(32))); /* .bss: bank A */
+static uint64_t fast_a[1792 / 8] __attribute__((aligned(32))); /* .bss: bank A (E156: less the audio path's state) */
 
 /* E72: the power switch hunt (M3.12). The system interrupt controller's raw status (SIC_ISR0, SIC_ISR1: a
  * peripheral's interrupt line, masked or not; reads only): each bit that starts to move is logged once, with the
@@ -633,6 +633,37 @@ static void diag_load_step(void)
 }
 #endif
 
+/* E156: the data cache's DMA coherence at every start: an SDRAM buffer filled and read through the cache (so its
+ * lines are cached), cleared by memory DMA (bulk.c invalidates), read again: zeros, or the cache served stale copies.
+ * 2 KB, well under a millisecond. */
+static __attribute__((unused)) void dcache_selftest(void)
+{
+    static uint32_t probe[512] __attribute__((section(".sdram"), aligned(32)));
+    volatile uint32_t *p = probe;
+    uint32_t sum = 0;
+    for (unsigned i = 0; i < 512u; i++) {
+        p[i] = 0xA5A50000u + i;
+    }
+    for (unsigned i = 0; i < 512u; i++) {
+        sum += p[i]; /* the lines into the cache */
+    }
+    (void)sum;
+    jim_op1_mdma_zero(probe, sizeof probe);
+    unsigned stale = 0;
+    for (unsigned i = 0; i < 512u; i++) {
+        stale += p[i] != 0u;
+    }
+    char line[64], n[12];
+    jim_str_copy(line, sizeof line, stale ? "DMA coherence FAILED, stale words " : "on, DMA coherence ok, dmem ");
+    if (stale) {
+        jim_decimal(n, (int32_t)stale);
+    } else {
+        jim_hex(n, jim_op1_cache_dmem(), 8);
+    }
+    jim_str_append(line, sizeof line, n);
+    jim_hal_log(stale ? JIM_LOG_ERROR : JIM_LOG_INFO, "dcache", line);
+}
+
 int main(void)
 {
     /* E95: the instruction cache first, for the code in SDRAM (op1.ld's .text_sdram, main among it). It is off at
@@ -640,6 +671,9 @@ int main(void)
     const uint32_t imem_at_start = jim_op1_cache_imem();
     jim_op1_watchdog_nmi(); /* first: a hang's reset must find the cache off (op1_restart.h) */
     jim_op1_cache_on();
+#if !defined(JIM_DIAG_NO_DCACHE)
+    jim_op1_dcache_on(); /* E156: after crt0 cleared .bss and .sdram_bss (in SDRAM now), before anything is cached */
+#endif
 #if JIM_TEST_BURST == 2
     jim_op1_sdram_core_first(); /* jimos-os-bursttest's comparison run: the reset value's order, core first */
 #else
@@ -664,15 +698,17 @@ int main(void)
     if (screen.width == 0) {
         return 2;
     }
+#if !defined(JIM_DIAG_NO_DCACHE)
+    dcache_selftest(); /* E156 */
+#endif
     jim_op1_twi_bus_clear(); /* E153: as TE-BOOT at every start; a RAM run's start doesn't pass through TE-BOOT */
     jim_hal_op1_init(frame, screen);
     { /* the slot graph (ADR 0008, E99): memory for effects added at run time, and the effects the browser offers */
-        static uint64_t fast[4096 / 8] __attribute__((section(".l1a_hi"), aligned(32)));
         /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
          * lines; it was 2 MB in .sdram */
         static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES]
             __attribute__((section(".slow"), aligned(32)));
-        jim_os_memory(fast, sizeof fast, slow, sizeof slow);
+        jim_os_memory(fast_a, sizeof fast_a, slow, sizeof slow); /* E156: bank A2 is the data cache now */
         /* ADR 0011: the storage mounts in the main loop, a step a pass (store_service) */
 #if defined(JIM_DIAG_NO_STORE)
         jim_hal_log(JIM_LOG_WARN, "store", "not mounted: jimos-os-nostore");
@@ -700,7 +736,6 @@ int main(void)
         jim_os_catalogue_add(&jim_engine_recorder); /* shift + COM: the recorders */
         /* ADR 0009: the synth's L1 joins the fast arena; the core places sources there at run time (the browser) */
         jim_os_memory_fast_more(fast_b, sizeof fast_b);
-        jim_os_memory_fast_more(fast_a, sizeof fast_a);
         jim_os_memory_big_more(jim_op1_bulk, JIM_OP1_BULK_BYTES); /* 31 MB below the code: cleared as it is given */
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_gears);
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine);
@@ -1149,6 +1184,9 @@ int main(void)
             jim_decimal(n, (int32_t)worst);
             jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, " permille");
+            jim_str_append(line, sizeof line, " dmiss ");
+            jim_decimal(n, (int32_t)jim_op1_dcache_misses()); /* E156: data CPLB misses since start */
+            jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, " stat ");
             jim_hex(n, *(volatile uint16_t *)0xFFC00830u, 4);
             jim_str_append(line, sizeof line, n);

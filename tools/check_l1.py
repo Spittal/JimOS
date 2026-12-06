@@ -19,7 +19,7 @@ NM = Path(".cache/toolchain/bfin/bin/bfin-elf-nm")
 RANGES = {
     "code (L1 instruction)": (0xFFA00000, 0xFFA0C000),
     "A (data, bss)": (0xFF800000, 0xFF804000),
-    "A2 (core state, module memory)": (0xFF804000, 0xFF808000),
+    "A2 (the data cache, E156)": (0xFF804000, 0xFF808000),
     "B (constants, buffers)": (0xFF900000, 0xFF904000),
     "B2 (screen strip)": (0xFF904000, 0xFF908000),
 }
@@ -28,7 +28,7 @@ RANGES = {
 BANKS = {
     "code (L1 instruction)": (48 * 1024, [".text"]),
     "A (data, bss)": (16 * 1024, [".data", ".bss"]),
-    "A2 (core state, module memory)": (16 * 1024, [".l1a_hi", ".sdram_bss"]),
+    "A2 (the data cache, E156)": (16 * 1024, [".l1a_hi"]),
     "B (constants, buffers)": (16 * 1024, [".rodata", ".l1b"]),
     "B2 (screen strip)": (16 * 1024, [".l1b_hi"]),
 }
