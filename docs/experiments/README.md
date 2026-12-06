@@ -7573,3 +7573,5 @@ presets while prototyped). Checks: `check.sh --device --full` and the 43 UI sess
 NMI, crash, stall: each restarted by itself and was reported at the next boot); the bursttest (20 lines,
 `ppi 00080800` each, 195 passes a second while the log wasn't read over USB, 0 late); a dry run from RAM (mounted in
 0.94 s, the setup restored, the cache's self-test ok, 0 late); the emulator gate.
+
+## E160: The screen drawn whole, not in strips: what the strips cost, and a plan (in progress, svg lane)
