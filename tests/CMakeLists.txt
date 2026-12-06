@@ -12,6 +12,7 @@ set(JIM_TESTS
     test_groove:jim_dsp
     test_engine_sine:jim_engine_sine,jim_runtime,jim_scenarios
     test_engine_gears:jim_engine_gears,jim_gfx,jim_runtime,jim_scenarios
+    test_engine_belt:jim_engine_belt
     test_ui:jim_ui
     test_gfx_shapes:jim_gfx
     test_os_tiles:jim_os

@@ -38,6 +38,7 @@
 #include "jim/engines/reverb.h"
 #include "jim/engines/sampler.h"
 #include "jim/engines/sine.h"
+#include "jim/engines/belt.h"
 #include "jim/engines/gears.h"
 #include "jim/engines/tape.h"
 #include "jim/platform/op1_audio.h"
@@ -748,6 +749,7 @@ int main(void)
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_gears);
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine);
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sampler);
+        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_belt); /* the granular synth (prototype) */
         jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
         jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     }

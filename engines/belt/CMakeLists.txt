@@ -1,0 +1,3 @@
+add_library(jim_engine_belt STATIC belt.c)
+target_include_directories(jim_engine_belt PUBLIC include)
+target_link_libraries(jim_engine_belt PUBLIC jim_engine_api jim_dsp)

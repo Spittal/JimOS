@@ -30,6 +30,7 @@ add_subdirectory(core/runtime)    # drives engines through event timelines
 add_subdirectory(scenarios)       # shared test and benchmark inputs
 add_subdirectory(engines/sine)    # instruments
 add_subdirectory(engines/gears)   # the subtractive synth with backlash (E154)
+add_subdirectory(engines/belt)    # the granular synth (prototype)
 add_subdirectory(engines/tape)  # the tape (M4.7, tape.md)
 add_subdirectory(engines/drive)   # effects: the drive (M4.3)
 add_subdirectory(engines/eq)

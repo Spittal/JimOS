@@ -72,6 +72,7 @@
 #include "jim/engines/recorder.h"
 #include "jim/engines/reverb.h"
 #include "jim/engines/sine.h"
+#include "jim/engines/belt.h"
 #include "jim/engines/gears.h"
 #include "jim/hal.h"
 #include "jim/os.h"
@@ -870,6 +871,7 @@ int main(int argc, char **argv)
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine); /* Presets hook: Platform to take or redo (a second engine to browse) */
     jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sampler); /* Sampler hook */
+    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_belt); /* the granular synth (prototype) */
     jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     static uint64_t idle_scratch[16384 / 8]; /* E101: as the unit's strip buffer */
     jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);
