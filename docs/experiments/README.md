@@ -7081,3 +7081,29 @@ setup read differently from the baseline, and was saved once it had settled (4 s
 **Fixed:** `jim_audio_settling()` (a sample still loading, a put waiting for its role's big share): the baseline waits
 for it, then 500 ms. The restore no longer logs every part as changed. `tests/ui/restore_quiet.jss` (a new
 `expect no log` in the simulator; `data/long.raw`, 2 MB of silence, and `data/drumsampler.setup`): fails before.
+
+## E148: The worst case measured; a RAM run's false "switch off" at start (2026-12-05, platform lane)
+
+**A RAM run sent itself to standby:** `jimos-os-load` runs vanished from USB twice. Its log (kept across the restart):
+`os: power switch off: standby` in the first pass, `keys: read failed: 0x22` beside it, then `power switch on:
+restarting` at 0.3 s, into the installed image. The switch's first reading was taken at once; every later change needs
+three agreeing reads (E73). Now the first does too (`keys.c`): the switch is unknown, and nothing is done, for its first
+300 ms. With it, the runs below stayed up.
+
+**The worst case (E145's `jimos-os-load`, RAM runs, notes by `jimos do`):** eight sub voices held, the drum's
+arpeggiator latched on six keys at its shortest step and longest notes, the tape playing, drive, EQ, delay and reverb on
+the synth, drive and delay on the drum, EQ, drive and reverb on the master, two LFOs. 10 s windows, per mille:
+
+| | A: every module's code from SDRAM (as released) | B: sub's, drumsynth's and reverb's in L1 |
+|---|---|---|
+| sub | 144 | 136 |
+| drumsynth | 107 | 96 |
+| reverb, synth / master | 103 / 100 | 99 / 99 |
+| tape (from SDRAM in both) | 113 | 107 |
+| EQ, synth / master (E145's fix) | 7 / 5 | 6 / 5 |
+| all, mean / worst | 747 / 785 | 714 / 743 |
+
+0 late blocks in both. The instruction cache costs about 3.5 points at the worst case (5 % of the audio's time),
+spread over every module (the tape gained in B with its code unmoved: less contention). Only those three fit L1 with
+the core (72 KB of module code against 31 KB free). Decision: module code stays in SDRAM (ADR 0013, item 7); the worst
+case leaves 21 % free. Long passes there: `draw` 17-26 ms with eight keys held (the keyboard's screen), to look at.

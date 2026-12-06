@@ -34,7 +34,8 @@ static uint32_t failures;
 #define PANEL_NOISY 0xC0C0u
 static uint16_t encoder_used, panel_last;
 /* E73: the power switch is 0x20's A6 (and B6): 1 on, 0 off. A new position counts once three reads in a row (100 ms
- * apart) agree: it bounces when switched on. */
+ * apart) agree: it bounces when switched on. The first too (E148): a RAM run's first read once read "off" with the
+ * switch on (0x22's read failed beside it), and the run went to standby, then restarted into the installed image. */
 #define SWITCH_PIN 6u
 static int power_switch = -1, switch_seen = -1, switch_reads;
 
@@ -43,7 +44,7 @@ static void switch_read(uint16_t panel)
     const int now = (int)((panel >> SWITCH_PIN) & 1u);
     switch_reads = now == switch_seen ? switch_reads + 1 : 1;
     switch_seen = now;
-    if (switch_reads >= 3 || power_switch < 0) {
+    if (switch_reads >= 3) { /* -1 until then: unknown, nothing done (os_main.c) */
         power_switch = now;
     }
 }
