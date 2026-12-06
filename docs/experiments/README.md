@@ -7566,3 +7566,10 @@ spelling after a walk opened it by its listed (decomposed) one, on a volume it m
 
 **Open:** a release (the owner's use first); faster transfers (USB DMA, high speed); folders deleted from the Mac's
 top level by a person (the safety check here stops an agent's `rm -rf` there, rightly).
+
+**Released, not installed (2026-12-06):** `SOUND26.OP1` (package sha256 4722322b…, main at c039741): SOUND25, disk
+mode (E159) and the gears lane's latest (Gears' encoders filter first, its screen turning 2.5x faster, no factory
+presets while prototyped). Checks: `check.sh --device --full` and the 43 UI sessions; the four nets from RAM (hang,
+NMI, crash, stall: each restarted by itself and was reported at the next boot); the bursttest (20 lines,
+`ppi 00080800` each, 195 passes a second while the log wasn't read over USB, 0 late); a dry run from RAM (mounted in
+0.94 s, the setup restored, the cache's self-test ok, 0 late); the emulator gate.
