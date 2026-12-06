@@ -1,5 +1,5 @@
 jim_add_sim_executable(bench_engine bench_engine.c)
-target_link_libraries(bench_engine PRIVATE jim_engine_sine jim_engine_sub jim_engine_sub_mono
+target_link_libraries(bench_engine PRIVATE jim_engine_sine jim_engine_sub jim_engine_gears jim_engine_sub_mono
                       jim_engine_sub_blep4
                       jim_runtime jim_scenarios)
 add_test(NAME bench_engine COMMAND bench_engine)

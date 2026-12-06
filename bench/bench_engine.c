@@ -8,6 +8,7 @@
  */
 #include "jim/engines/sine.h"
 #include "jim/engines/sub.h"
+#include "jim/engines/gears.h"
 #include "jim/platform/sim.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
@@ -48,6 +49,21 @@ static void put_tenths(uint32_t cycles_per_block, uint32_t voices)
     jim_sim_puts(".");
     jim_sim_put_u32(tenths % 10u);
 }
+
+/* Gears with everything on (E154): the narrow pulse (two saws an oscillator), the second oscillator, the sub, grind
+ * at its top: its worst case. Eight notes, as held8; and eight high ones, as high8. */
+#define WORST_PARAMS                                                                                                  \
+    { .frame = 0, .type = JIM_EVENT_PARAM, .param = 0, .value = 32767 },                                            \
+        { .frame = 0, .type = JIM_EVENT_PARAM, .param = 2, .value = 20000 },                                        \
+        { .frame = 0, .type = JIM_EVENT_PARAM, .param = 3, .value = 32767 },                                        \
+        { .frame = 0, .type = JIM_EVENT_PARAM, .param = 4, .value = 32767 }
+#define NOTE(n) { .frame = 0, .type = JIM_EVENT_NOTE_ON, .note = (n), .velocity = 100 }
+static const jim_event gears_worst_events[] = { WORST_PARAMS, NOTE(40), NOTE(43), NOTE(47), NOTE(50),
+                                                NOTE(52), NOTE(55), NOTE(59), NOTE(62) };
+static const jim_event gears_worst_high_events[] = { WORST_PARAMS, NOTE(92), NOTE(93), NOTE(94), NOTE(95),
+                                                     NOTE(96), NOTE(97), NOTE(98), NOTE(99) };
+static const jim_scenario gears_worst8 = { "worst8", gears_worst_events, 12, 44100 };
+static const jim_scenario gears_worst_high8 = { "worst-high8", gears_worst_high_events, 12, 44100 };
 
 typedef struct bench_case {
     const jim_module *engine;
@@ -113,6 +129,11 @@ int main(void)
         { &jim_engine_sub, &jim_scenario_high8, 8 },
         { &jim_engine_sub_blep4, &jim_scenario_held8, 8 },
         { &jim_engine_sub_blep4, &jim_scenario_high8, 8 },
+        { &jim_engine_gears, &jim_scenario_held1, 1 },
+        { &jim_engine_gears, &jim_scenario_held8, 8 },
+        { &jim_engine_gears, &jim_scenario_high8, 8 },
+        { &jim_engine_gears, &gears_worst8, 8 },
+        { &jim_engine_gears, &gears_worst_high8, 8 },
     };
     jim_sim_puts("cycles/sample/voice; budget/block ");
     jim_sim_put_u32(BUDGET_PER_BLOCK);

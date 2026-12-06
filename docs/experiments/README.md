@@ -7215,6 +7215,43 @@ s (E152), mounted at 2.1 s, the setup restored and not saved again (E147), 0 lat
 
 ## E154: Gears: a subtractive voice with a backlash distortion, in place of Sub (in progress, gears lane)
 
+**Question.** Can a subtractive voice carry a distortion of its own, backlash (the slack between gears' teeth), and
+replace Sub at about Sub's cost? (The owner, 2026-12-06: "classic subtractive synth with a unique distortion";
+docs/plans/engine-series.md.)
+
+**The voice.** `engines/gears`: Sub's voice (polyBLEP saws, the trapezoidal SVF and its ADSR, the shared voice bank)
+with a shape that morphs sine, saw, square, narrow pulse; a second oscillator faded in with the detune; a square sub
+an octave down; the level applied before the grind; grind before or after the filter. Grind is a drive (1 to 4) into
+the soft clip, then backlash: the output follows the input only once it is more than the gap away (gap v²/2 of full
+scale), then a gain of 1 / (1 - gap) / drive, then a one-pole high-pass at about 27 Hz.
+
+**What we saw** (`jimos-render held1 ... gears 0=0 1=32767 5=0 6=0 2=0 3=G`, harmonics of E2 by a single-bin DFT):
+- On a sine it adds odd harmonics only, rising with the grind: the 3rd at -20 dB (G 16000) and -12.6 dB (G 32767),
+  the 5th at -29.8 and -23.6 dB; the even ones stay below -80 dB (the slack is the same both ways).
+- Backlash leaves an offset. Held in the slack the output stays put; on a saw it trails a gap below the long rise and
+  a gap above the drop, so its mean sits about a gap low: DC at -18 to -27 dB on the chords. A spring pulling the gear
+  back fixed the sine but not the saw; the high-pass fixes both (DC -43 to -57 dB) and keeps the backlash pure. A
+  voice stops only once the high-pass has settled, so a held offset can't click off.
+- Level: the clean chords at -24.0 dB RMS, ground hard -21.9: the 1 / drive keeps grind from getting much louder.
+
+**Cost** (`bench_engine`, Blackfin simulator, cycles per sample per voice, sustain, 8 voices; compiled code, which
+E11 found within 1 % of the unit):
+
+| | cycles | CPU, 8 voices |
+|---|---|---|
+| Sub, held8 | 155.4 | 13.6 % |
+| Gears, held8 (saw, detuned: the default) | 174.9 | 15.4 % |
+| Gears, high8 | 180.7 | 15.9 % |
+| Gears, everything on (narrow pulse, detune, sub, grind at its top) | 333.1 | 29.3 % |
+| the same, high notes | 350.7 | 30.9 % |
+
+The first build cost 228.6 at its default: a saw sat just past the saw-to-square span's start and computed two saws to
+make one. A shape within 0.1 % of a whole wave now runs that wave's own path; one clip instead of two (the slack keeps
+the signal within 1 - gap, so the make-up can't overflow); the level folded into the filter's pass.
+
+**Decision.** Gears replaces Sub (the owner). Its worst case, about 30 % with every feature on in eight voices, is
+within the audio's 50 % (system-budget.md) but is most of it: a candidate for the voice budget to cap.
+
 ## E155: The "hang" after switching off was the power switch on battery (2026-12-06, platform lane)
 
 **Seen (SOUND24, the owner's session):** at the next start `crash: no clean restart: hung, or power`, `main loop at
