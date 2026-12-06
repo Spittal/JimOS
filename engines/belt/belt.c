@@ -63,13 +63,12 @@ typedef struct grain {
 
 typedef struct voice {
     grain grains[GRAINS];
-    uint32_t until; /* frames to the next grain */
     uint32_t rng;
     jim_svf filter;
     jim_svf_coefs coefs;
     q31 level, level_step, level_target; /* the amp envelope times the velocity, ramped per sample */
     q31 gain_l, gain_r;
-    q15 pan_l, pan_r;
+    uint16_t until; /* frames to the next grain (at most half of 1 s) */
     bool active;
 } voice;
 
@@ -148,15 +147,12 @@ static void set_param(belt_state *s, uint8_t index, q15 value)
     }
 }
 
-static void place_voices(belt_state *s) /* as Gears: constant power, spread 70 %, scattered */
+/* A slot's place in the stereo field, as Gears': constant power, spread 70 %, scattered (worked out each tick, not
+ * kept: the state fits the synth's fast share). */
+static jim_phase place_of(unsigned slot)
 {
-    for (uint32_t i = 0; i < VOICES; i++) {
-        const int32_t position = (int32_t)((i * 5u) % VOICES) - 3;
-        const int32_t angle = 32768 + (position * 45875) / 8;
-        const jim_phase phase = (uint32_t)angle << 14;
-        s->voices[i].pan_l = jim_sine_q15_at(phase + 0x40000000u);
-        s->voices[i].pan_r = jim_sine_q15_at(phase);
-    }
+    const int32_t position = (int32_t)((slot * 5u) % VOICES) - 3;
+    return (uint32_t)(32768 + (position * 45875) / 8) << 14;
 }
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
@@ -171,7 +167,6 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         set_param(s, i, jim_engine_belt.params[i].initial);
     }
-    place_voices(s);
     jim_voices_init(&s->shared);
 }
 
@@ -248,12 +243,8 @@ static void voice_control(belt_state *s, voice *v, uint32_t frames)
     shared->moved = 0;
     v->coefs = jim_svf_design(s->cutoff, s->damping);
     v->level_target = q31_mul_q15(q31_mul_q15(amp, shared->velocity), s->volume);
-    q15 pan_l = v->pan_l, pan_r = v->pan_r;
-    if (s->shared.mode != JIM_VOICE_POLY) {
-        const jim_phase phase = (uint32_t)(shared->pan + 32768) << 14;
-        pan_l = jim_sine_q15_at(phase + 0x40000000u);
-        pan_r = jim_sine_q15_at(phase);
-    }
+    const jim_phase phase = s->shared.mode != JIM_VOICE_POLY ? (uint32_t)(shared->pan + 32768) << 14 : place_of(slot);
+    const q15 pan_l = jim_sine_q15_at(phase + 0x40000000u), pan_r = jim_sine_q15_at(phase);
     v->gain_l = q31_mul_q15((q31)pan_l << 16, VOICE_GAIN);
     v->gain_r = q31_mul_q15((q31)pan_r << 16, VOICE_GAIN);
     v->level_step = frames == TICK ? (v->level_target - v->level) >> TICK_SHIFT
@@ -332,7 +323,7 @@ static void render_voice(belt_state *s, voice *v, q31 *restrict left, q31 *restr
     while (done < frames) {
         if (v->until == 0) {
             spawn(s, v, rate);
-            v->until = s->size >> 1;
+            v->until = (uint16_t)(s->size >> 1);
             v->until += !v->until;
         }
         uint32_t run = frames - done < v->until ? frames - done : v->until;
@@ -366,7 +357,7 @@ static void render_voice(belt_state *s, voice *v, q31 *restrict left, q31 *restr
             g->phase = phase;
         }
         done += run;
-        v->until -= run;
+        v->until = (uint16_t)(v->until - run);
     }
     q31 level = v->level;
     const q31 lstep = v->level_step, gl = v->gain_l, gr = v->gain_r;
