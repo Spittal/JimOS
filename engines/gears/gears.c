@@ -587,8 +587,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
             control_tick(s);
         }
     }
-    /* The screen's driver turns as loud as the voices are: their levels summed, at most 1.5 (half a turn a
-     * second); silent, it stands still. */
+    /* The screen's driver turns as loud as the voices are: their levels summed, at most 1.5 (1.25 turns a second;
+     * one note about half a turn); silent, it stands still. */
     int32_t loud = 0;
     for (size_t i = 0; i < VOICES; i++) {
         if (s->voices[i].active) {
@@ -596,7 +596,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
         }
     }
     loud = loud > 49152 ? 49152 : loud;
-    s->spin += (int32_t)(((uint32_t)loud * frames) >> 16);
+    s->spin += (int32_t)(((uint32_t)loud * frames * 5u) >> 17);
     if (s->spin >= GEARS_SPIN_PERIOD) {
         s->spin -= GEARS_SPIN_PERIOD;
     }
@@ -681,12 +681,12 @@ static JIM_COLD void idle(void *state)
     if (s->turning_frames && --s->turning_frames == 0) {
         s->turning = 0;
     }
-    if (s->art) { /* the frame's art, once, if it changed: at once for a setting, every other frame for motion */
+    if (s->art) { /* the frame's art, once, if it changed (every frame while it turns: slower strobes the teeth) */
         const gears_picture p = picture_of(s);
         uint32_t key = gears_picture_key(&p);
         key += !key; /* 0 means none */
         const bool moved = p.spin != s->art_spin || p.grind > GEARS_SPARKS; /* sparks flicker */
-        if (key != s->art_key || (moved && !(s->frame & 1u))) {
+        if (key != s->art_key || moved) {
             const jim_canvas art = { s->art, GEARS_ART_W, GEARS_ART_ROWS, GEARS_ART_W, 0, 0 };
             jim_fill(&art, 0, 0, GEARS_ART_W, GEARS_ART_ROWS, JIM_BLACK);
             gears_draw_picture(&p, &art);
