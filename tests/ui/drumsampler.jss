@@ -1,5 +1,6 @@
 # The drum sampler (M5, docs/plans/m5-sampler.md) in drum mode: chosen at run time with a sample from the library,
-# cut into 24 parts, a key played and edited (the guide's layout, p.14), cut at the hits. Recording waits for the
+# cut into 24 parts, a key played and edited (the guide's layout, p.14), cut at the hits on the cut page (E162:
+# orange the sensitivity, an orange click applies, a blue click leaves as it was). Recording waits for the
 # host's input delivery (JIM_FLAG_INPUT): tests/test_drumsampler.c covers it. Run: jimos test.
 # Goldens: golden/drumsampler-*.png, looked at before committing.
 
@@ -32,12 +33,27 @@ turn enc1 1                                      # shift + blue: backwards
 up shift
 expect ui drumsampler.level == 80%
 expect ui drumsampler.direction == <- back
+wait 1s                                          # the zoom (out turned) eased back: another control ended it
+expect ui drumsampler.zoom == off
+expect ui drumsampler.view == 0.60 s
 expect screen golden/drumsampler-edited.png
 
 down shift
-press enc4                                       # shift + orange click: cut at the hits
+press enc4                                       # shift + orange click: the cut page
 up shift
 wait 100ms
+expect ui drumsampler.page == cut
+expect ui drumsampler.sensitivity == 5
+expect ui drumsampler.rise == +6 db
+expect ui drumsampler.floor == -18 db
+expect ui drumsampler.hits == 2
+expect ui drumsampler.apply == orange click
+expect ui drumsampler.cancel == blue click
+expect screen golden/drumsampler-cut.png
+expect visible
+press enc4                                       # orange click: apply
+wait 100ms
+expect ui drumsampler.page == kit
 press f3
 expect ui drumsampler.in == 0.00 s
 expect ui drumsampler.out == 0.29 s              # the first hit, up to the second
@@ -45,6 +61,29 @@ press c4                                         # key 8: two hits, so the keys 
 expect ui drumsampler.key == 8
 expect ui drumsampler.in == 0.29 s
 expect ui drumsampler.out == 0.60 s
+
+down shift                                       # the cut page again, more sensitive, then left: nothing changes
+press enc4
+up shift
+turn enc4 4
+expect ui drumsampler.sensitivity == 9
+press c4                                         # a key plays the slice it would get
+expect ui drumsampler.page == cut
+press enc1                                       # blue click: cancel
+wait 100ms
+expect ui drumsampler.page == kit
+expect ui drumsampler.key == 8
+expect ui drumsampler.in == 0.29 s
+expect ui drumsampler.out == 0.60 s
+press mic                                        # the mic key leaves it too
+expect ui drumsampler.page == sampling
+press mic
+down shift
+press enc4
+up shift
+expect ui drumsampler.sensitivity == 9           # kept
+press mic
+expect ui drumsampler.page == kit
 
 down help
 expect ui help == drum / drumsampler

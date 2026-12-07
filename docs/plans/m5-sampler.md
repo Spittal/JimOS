@@ -63,12 +63,36 @@ One recording; each of the 24 drum keys (notes 36-59, E98) plays its own part of
 | white | out point | out point, fine |
 | orange | play mode: to the end, gate (stops on release), loop while held | level |
 
-- **Taps:** orange click "sample"; shift + orange click "cut at hits".
+- **Taps:** orange click "sample"; shift + orange click "cut at hits", which opens the cut page (below).
+- **Cut at hits, a page of its own** (E162; the owner, 2026-12-06): the whole recording with a line where each slice
+  would start, the hits found, and orange alone turning the **sensitivity**, 1-9, updating as it turns (`idle()`, from
+  the peak bytes; never the audio path). A hit is a peak block that rises over the louder of the two before it (under
+  12 ms) and reaches a floor under the loudest block; each step down the rise and the floor (shown in dB):
+
+  | sensitivity | 1 | 2 | 3 | 4 | **5** | 6 | 7 | 8 | 9 |
+  |---|---|---|---|---|---|---|---|---|---|
+  | rise | +12 | +10 | +9 | +7 | **+6** | +5 | +4 | +3 | +2 dB |
+  | floor | -6 | -9 | -12 | -15 | **-18** | -21 | -24 | -27 | -30 dB |
+
+  5, the default, is exactly the old fixed rule (x2, 1/8 in integer arithmetic). An **orange click applies** the slices
+  to the 24 keys (the keys past the last hit take the hits again); a **blue click cancels** (the confirm pop-up's pair,
+  `jim_ui_confirm`), as do shift + orange click again and the mic key; cancelled, the kit is as it was. A key played
+  on the page plays the slice it would get (that key's in and out points take it; cancel puts them back). No hits: apply
+  leaves the kit. The sensitivity is saved with the sound (state version 2; a version 1 save loads at 5).
+- **Zoom while editing** (E162; the owner, 2026-12-06; the sampler's the same numbers): turning green or white shows
+  the key's part filling 70% of the width (its middle at the middle, kept inside the recording); shift's fine turn
+  max(part / 16, 441 frames = 10 ms) around the point moved. 1.5 s (66150 frames) without such a turn, another control,
+  another key (the same key again keeps it: trim and listen) or the cut page, and it eases back to the whole. The view
+  halves its way to the target every 33 ms of audio time (the first half at once), snapping within width / 160 frames.
+  The clock is the audio's frames, counted in process() (the module has no other; the tape counts its pop-up so). A
+  thin line at the top shows where the view is in the whole. Columns of 256 frames or more come from the peak bytes;
+  narrower ones from the samples, their highest and lowest (so a short recording's overview, too, is drawn from them);
+  `idle()` works the columns out once a frame, a column a pixel, and draw() only reads them.
 - **Keys:** `JIM_MKEY_MIC` "sample". Lift and drop to copy a part (p.14): an open question (ADR 0008 keeps lift
   for nothing in these modes, and 5.8 uses it to dump a sound to tape).
 - **A key played again** takes its own voice back (a drum machine's habit, as the drumsynth); a short declick
   (64 frames) at every start and stop.
-- **Screen:** the whole recording, the key's part highlighted with its in and out markers; a strip of the 24
+- **Screen:** the whole recording (zoomed while an in or out point is turned), the key's part highlighted with its in and out markers; a strip of the 24
   keys below, each key's part under it; pitch, the direction arrow, and the play mode's arrow or, with shift, the
   level as a number (p.46).
 

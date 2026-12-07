@@ -12,7 +12,15 @@
  *            over while held, then 10 ms down); a part played to its end fades over its last 64 output frames
  *   mix      each voice at half scale, the sum through the drumsynth's soft knee (as the sampler's)
  *   sampling as the sampler's; a new recording is cut into 24 equal parts, each key keeping its pitch, direction, mode
- *            and level; "cut at hits" (idle(), from the peaks) puts a part at each hit instead
+ *            and level
+ *   cut      "cut at hits" (shift + orange click) is a page of its own (E162): orange sets the sensitivity (1-9, 5 the
+ *            old fixed rule), the whole recording shows the slices it would make (idle(), from the peaks), keys play
+ *            those slices; an orange click applies them to the 24 keys, a blue click, shift + orange click again or the
+ *            mic key leaves the kit as it was
+ *   zoom     the kit's waveform zooms while an in or out point is turned (E162): coarse, the part fills 70% of the
+ *            width; fine (shift), max(part / 16, 10 ms) around the point; 1.5 s without such a turn, another control
+ *            or another key, and it eases back to the whole. The time is the audio's frames, counted in process().
+ *            Columns of 256 frames or more are drawn from the peaks, narrower ones from the samples (idle())
  */
 #include "jim/engines/drumsampler.h"
 
@@ -26,11 +34,16 @@
 #define TICK 16u
 #define MIN_PART 32 /* frames between in and out at least */
 #define FADE_TICKS 4
-#define OVERVIEW 160u
 #define PEAK_BYTES ((JIM_DRUMSAMPLER_CAPACITY >> JIM_SAMPLE_PEAK_SHIFT) + 1u)
 #define BULK_BYTES ((((JIM_DRUMSAMPLER_CAPACITY + 1u) * 2u + PEAK_BYTES) + 31u) & ~31u)
 #define THRESHOLDS 22
 #define PEAKS_PER_IDLE 8192u
+#define COLUMNS 320u                    /* the waveform's columns at most: one a pixel */
+#define ZOOM_IDLE (JIM_SAMPLE_RATE * 3u / 2u) /* 1.5 s without a turn of in or out: back to the whole */
+#define ZOOM_HALF 1470u                 /* the view halves its way to where it goes every 33 ms */
+#define ZOOM_FINE_MIN 441               /* a fine zoom shows 10 ms at least */
+#define SENSITIVITIES 9u
+#define SENSITIVITY_DEFAULT 5u          /* the old fixed rule: +6 dB in under 12 ms, above -18 dB of the loudest */
 
 /* The envelope: up in 2 ticks (0.7 ms: a drum's attack kept), held, down 80 dB in 10 ms when a gate or loop ends. */
 static const jim_adsr_shape envelope = { Q31_MAX / 2, 0, Q31_MAX, 1537464685 };
@@ -38,6 +51,16 @@ static const jim_adsr_shape envelope = { Q31_MAX / 2, 0, Q31_MAX, 1537464685 };
 static const int16_t thresholds[THRESHOLDS] = {
     0, 33, 46, 65, 92, 130, 184, 260, 368, 519, 734, 1036, 1464, 2067, 2920, 4125, 5827, 8231, 11626, 16422, 23197, 32767,
 };
+
+/* Cut at hits' sensitivity, 1-9: a hit rises by rise16 / 16 over the louder of the two blocks before it and reaches
+ * floor256 / 256 of the loudest block. Higher finds more: a smaller rise, a lower floor. 5 is the rule it had before E162
+ * (x2: +6 dB; 1/8: -18 dB). In dB, as shown: */
+static const uint8_t rise16[SENSITIVITIES] = { 64, 51, 45, 36, 32, 28, 25, 23, 20 };
+static const uint8_t floor256[SENSITIVITIES] = { 128, 91, 64, 45, 32, 23, 16, 11, 8 };
+static const int8_t rise_db[SENSITIVITIES] = { 12, 10, 9, 7, 6, 5, 4, 3, 2 };
+static const int8_t floor_db[SENSITIVITIES] = { -6, -9, -12, -15, -18, -21, -24, -27, -30 };
+
+enum { ZOOM_OFF, ZOOM_COARSE, ZOOM_FINE };
 
 typedef struct voice {
     jim_sample_play play;
@@ -53,13 +76,26 @@ typedef struct drumsampler {
     uint8_t *peaks;
     uint32_t capacity, length;
     jim_drumsampler_part parts[KEYS];
-    uint8_t current, page, rec_note, gain_db, threshold, cut_request;
+    uint8_t current, page, rec_note, gain_db, threshold;
     jim_sample_recorder rec;
     voice voices[VOICES];
     uint32_t ages[VOICES], hits;
-    uint32_t version, drawn_version, peaks_valid;
+    uint32_t version, peaks_valid;
     int32_t meter;
-    uint8_t overview[OVERVIEW];
+    /* time: the audio's frames (process()), for the zoom's pause */
+    uint32_t now;
+    /* the zoom: what is edited (handle_event), the view eased toward it (idle) */
+    uint32_t edited_at, eased_at, view_length;
+    uint8_t zoom, zoom_out, easing; /* ZOOM_*; the out point (else the in point); the view on its way */
+    int32_t view_start, view_end;
+    /* the waveform's columns for the view (idle): the highest and lowest sample, 0-255 each side of the middle */
+    int32_t wave_start, wave_end;
+    uint32_t wave_version, wave_columns;
+    uint8_t wave_hi[COLUMNS], wave_lo[COLUMNS];
+    /* cut at hits (E162): the sensitivity, the slices it makes (idle), the kit's points as they were */
+    uint8_t sensitivity, cut_dirty, cut_apply, cut_count;
+    int32_t cut_starts[KEYS];
+    int32_t kept[KEYS][2];
     int (*post)(const void *self, const jim_action *action); /* ABI 7: the core's actions (the input's gain), or null */
     const jim_state *state;      /* ABI 7: the core's state (which input), or null */
     uint8_t seen_source;         /* the input as last seen (process) */
@@ -78,10 +114,11 @@ static JIM_COLD void share_gain(drumsampler *s)
     }
 }
 
+/* Version 2 (E162): the sensitivity in what was a spare byte (version 1: 0 there; loaded as the default). */
 typedef struct saved {
     uint32_t length;
     jim_drumsampler_part parts[KEYS];
-    uint8_t gain_db, threshold, unused[2];
+    uint8_t gain_db, threshold, sensitivity, unused;
 } saved;
 
 static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
@@ -223,6 +260,19 @@ static JIM_COLD __attribute__((noinline)) void turn(drumsampler *s, unsigned par
         }
         return;
     }
+    if (s->page == JIM_DRUMSAMPLER_PAGE_CUT) { /* only orange: the sensitivity; idle() works out its slices */
+        if (param == JIM_DRUMSAMPLER_SENSITIVITY) {
+            s->sensitivity = (uint8_t)clamp(s->sensitivity + d, 1, SENSITIVITIES);
+            s->cut_dirty = 1;
+        }
+        return;
+    }
+    /* the zoom follows an in or out point turned; any other control ends it */
+    const int point = param == JIM_DRUMSAMPLER_IN || param == JIM_DRUMSAMPLER_IN_FINE || param == JIM_DRUMSAMPLER_OUT ||
+                      param == JIM_DRUMSAMPLER_OUT_FINE;
+    s->zoom = !point ? ZOOM_OFF : param == JIM_DRUMSAMPLER_IN || param == JIM_DRUMSAMPLER_OUT ? ZOOM_COARSE : ZOOM_FINE;
+    s->zoom_out = param == JIM_DRUMSAMPLER_OUT || param == JIM_DRUMSAMPLER_OUT_FINE;
+    s->edited_at = s->now;
     jim_drumsampler_part *p = &s->parts[s->current];
     const int32_t length = (int32_t)s->length;
     const int32_t coarse = length >> 8 > 1 ? length >> 8 : 1, fine = length >> 13 > 1 ? length >> 13 : 1;
@@ -281,6 +331,52 @@ static void want_input(drumsampler *s)
     }
 }
 
+/* Cut at hits, the page (E162): entered with the kit's points kept, left applying the slices (idle() writes them, from
+ * the peaks) or with the points put back. Events, a few a second: cold. */
+static JIM_COLD __attribute__((noinline)) void cut_page(drumsampler *s, int action)
+{
+    if (action == 0) { /* enter */
+        if (s->length < (uint32_t)MIN_PART || s->cut_apply) {
+            return;
+        }
+        for (unsigned k = 0; k < KEYS; k++) {
+            s->kept[k][0] = s->parts[k].start;
+            s->kept[k][1] = s->parts[k].end;
+        }
+        s->cut_dirty = 1;
+        s->cut_count = 0;
+        s->zoom = ZOOM_OFF;
+        s->page = JIM_DRUMSAMPLER_PAGE_CUT;
+    } else if (action == 1) { /* apply */
+        s->cut_apply = 1;
+        s->page = JIM_DRUMSAMPLER_PAGE_KIT;
+    } else { /* cancel: the kit as it was (a key played here took its slice) */
+        for (unsigned k = 0; k < KEYS; k++) {
+            s->parts[k].start = s->kept[k][0];
+            s->parts[k].end = s->kept[k][1];
+        }
+        s->cut_dirty = 0;
+        s->page = JIM_DRUMSAMPLER_PAGE_KIT;
+    }
+}
+
+/* A key played on the cut page plays the slice it would get: the slices again in order past the last (as applied). */
+static JIM_COLD __attribute__((noinline)) void cut_preview(drumsampler *s, unsigned key)
+{
+    const unsigned count = s->cut_count;
+    if (count == 0u || count > KEYS) {
+        s->parts[key].start = s->kept[key][0];
+        s->parts[key].end = s->kept[key][1];
+        return;
+    }
+    unsigned h = key;
+    while (h >= count) { /* key mod count (no division helper for a remainder on the unit's build) */
+        h -= count;
+    }
+    s->parts[key].start = s->cut_starts[h];
+    s->parts[key].end = h + 1u < count ? s->cut_starts[h + 1u] : (int32_t)s->length;
+}
+
 static void handle_event(void *state, const jim_event *e)
 {
     drumsampler *s = state;
@@ -295,7 +391,14 @@ static void handle_event(void *state, const jim_event *e)
                 s->rec_note = e->note;
             }
         } else {
-            s->current = (uint8_t)key_of(e->note);
+            const unsigned key = key_of(e->note);
+            if (key != s->current) {
+                s->zoom = ZOOM_OFF; /* another key: the zoom ends (the same key again keeps it: trim and listen) */
+            }
+            if (s->page == JIM_DRUMSAMPLER_PAGE_CUT) {
+                cut_preview(s, key);
+            }
+            s->current = (uint8_t)key;
             hit(s, s->current, e->velocity ? e->velocity : 1u);
         }
         break;
@@ -310,17 +413,30 @@ static void handle_event(void *state, const jim_event *e)
         turn(s, e->param, e->value);
         break;
     case JIM_EVENT_TAP:
-        if (e->param == 3u && s->page == JIM_DRUMSAMPLER_PAGE_KIT) {
+        s->zoom = ZOOM_OFF;
+        if (s->page == JIM_DRUMSAMPLER_PAGE_CUT) { /* orange click applies; blue click or shift + orange click leaves */
+            if (e->param == 3u) {
+                cut_page(s, 1);
+            } else if (e->param == 0u || e->param == 7u) {
+                cut_page(s, 2);
+            }
+        } else if (e->param == 3u && s->page == JIM_DRUMSAMPLER_PAGE_KIT) {
             want_input(s);
         } else if (e->param == 7u && s->page == JIM_DRUMSAMPLER_PAGE_KIT) {
-            s->cut_request = 1; /* idle() does it, from the peaks */
+            cut_page(s, 0);
         } else if (e->param == 0u && s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING) {
             open_page(s, JIM_DRUMSAMPLER_PAGE_KIT);
         }
         break;
     case JIM_EVENT_KEY:
         if (e->param == JIM_MKEY_MIC && e->velocity) {
-            open_page(s, s->page == JIM_DRUMSAMPLER_PAGE_KIT ? JIM_DRUMSAMPLER_PAGE_SAMPLING : JIM_DRUMSAMPLER_PAGE_KIT);
+            s->zoom = ZOOM_OFF;
+            if (s->page == JIM_DRUMSAMPLER_PAGE_CUT) {
+                cut_page(s, 2); /* the mic key leaves the cut page as it leaves the sampling page */
+            } else {
+                open_page(s, s->page == JIM_DRUMSAMPLER_PAGE_KIT ? JIM_DRUMSAMPLER_PAGE_SAMPLING
+                                                                 : JIM_DRUMSAMPLER_PAGE_KIT);
+            }
         }
         break;
     case JIM_EVENT_STOP:
@@ -334,6 +450,7 @@ static void handle_event(void *state, const jim_event *e)
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
 {
     drumsampler *s = state;
+    s->now += frames; /* the module's clock: the zoom's pause (E162) */
     if (s->state && s->state->input.source != s->seen_source) { /* the input changed: an input module isn't sampled */
         s->seen_source = s->state->input.source;
         if (module_input(s) && s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING && s->rec.state == JIM_SAMPLE_REC_OFF) {
@@ -391,6 +508,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->rec.peaks = s->peaks;
     s->rec.capacity = capacity;
     s->rec.gain = jim_sample_gain_db(0);
+    s->sensitivity = SENSITIVITY_DEFAULT;
     for (unsigned k = 0; k < KEYS; k++) {
         s->parts[k] = (jim_drumsampler_part){ 0, 0, 0, 0, JIM_DRUMSAMPLER_TO_END, 100 };
     }
@@ -406,10 +524,15 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
     o->length = s->length;
     for (unsigned k = 0; k < KEYS; k++) {
         o->parts[k] = s->parts[k];
+        if (s->page == JIM_DRUMSAMPLER_PAGE_CUT) { /* the kit as it is, not the slices being tried */
+            o->parts[k].start = s->kept[k][0];
+            o->parts[k].end = s->kept[k][1];
+        }
     }
     o->gain_db = s->gain_db;
     o->threshold = s->threshold;
-    o->unused[0] = o->unused[1] = 0;
+    o->sensitivity = s->sensitivity;
+    o->unused = 0;
     return sizeof(saved);
 }
 
@@ -424,9 +547,11 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
         }
         s->peaks_valid = 0;
         s->version++;
+        s->page = s->page == JIM_DRUMSAMPLER_PAGE_CUT ? JIM_DRUMSAMPLER_PAGE_KIT : s->page; /* a new sample: a new kit */
+        s->cut_apply = 0;
         return 0;
     }
-    if (version != 1u || bytes != sizeof(saved)) {
+    if ((version != 1u && version != 2u) || bytes != sizeof(saved)) {
         return -1;
     }
     const saved *i = in;
@@ -446,11 +571,14 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
     share_gain(s);
     s->threshold = (uint8_t)clamp(i->threshold, 0, THRESHOLDS - 1);
     s->rec.threshold = thresholds[s->threshold];
+    s->sensitivity = version >= 2u ? (uint8_t)clamp(i->sensitivity, 1, SENSITIVITIES) : SENSITIVITY_DEFAULT;
     if (s->data) {
         s->data[s->length] = s->length ? s->data[s->length - 1u] : 0;
     }
     s->peaks_valid = 0;
     s->version++;
+    s->page = s->page == JIM_DRUMSAMPLER_PAGE_CUT ? JIM_DRUMSAMPLER_PAGE_KIT : s->page;
+    s->cut_apply = 0;
     return 0;
 }
 
@@ -459,37 +587,150 @@ static JIM_COLD uint32_t bulk_used(const void *state)
     return ((const drumsampler *)state)->length * 2u;
 }
 
-/* ---- the main loop: peaks, hits, the overview ---- */
+/* ---- the main loop: peaks, hits, the zoom, the waveform ---- */
 
 /*
- * Cut at hits: a hit is a peak block at least twice the louder of the two before it (+6 dB in under 12 ms), and above
- * an eighth of the loudest block (-18 dB). Each hit starts a part (a block early, for its attack) that ends where the
- * next begins; with fewer than 24 hits, the keys after them take the hits again in order.
+ * Cut at hits: a hit is a peak block that rises by the sensitivity's step over the louder of the two before it (in under
+ * 12 ms; 5: +6 dB) and reaches its floor under the loudest block (5: -18 dB). Each hit starts a slice (a block early,
+ * for its attack) that ends where the next begins; with fewer than 24 hits, the keys after them take the hits again in
+ * order. The slices go to cut_starts (cut_count; 0: none found).
  */
-static JIM_COLD void cut_at_hits(drumsampler *s)
+static JIM_COLD void find_hits(drumsampler *s)
 {
     const uint32_t blocks = (s->length + JIM_SAMPLE_PEAK_FRAMES - 1u) >> JIM_SAMPLE_PEAK_SHIFT;
-    uint8_t loudest = 0;
+    const unsigned level = (s->sensitivity >= 1u && s->sensitivity <= SENSITIVITIES ? s->sensitivity
+                                                                                     : SENSITIVITY_DEFAULT) - 1u;
+    const uint32_t rise = rise16[level];
+    uint32_t loudest = 0;
     for (uint32_t b = 0; b < blocks; b++) {
         loudest = s->peaks[b] > loudest ? s->peaks[b] : loudest;
     }
-    int32_t starts[KEYS];
+    const uint32_t floor = loudest * floor256[level] / 256u;
     unsigned count = 0;
-    for (uint32_t b = 0; b < blocks && count < KEYS; b++) {
-        const uint8_t before = b == 0u ? 0 : b == 1u ? s->peaks[0] : s->peaks[b - 1u] > s->peaks[b - 2u]
-                                                                          ? s->peaks[b - 1u]
-                                                                          : s->peaks[b - 2u];
-        if (s->peaks[b] >= 2u * before + 1u && s->peaks[b] >= loudest / 8u && loudest) {
-            starts[count++] = (int32_t)((b ? b - 1u : 0u) << JIM_SAMPLE_PEAK_SHIFT);
+    for (uint32_t b = 0; b < blocks && count < KEYS && loudest; b++) {
+        const uint32_t before = b == 0u ? 0u : b == 1u ? s->peaks[0] : s->peaks[b - 1u] > s->peaks[b - 2u]
+                                                                           ? s->peaks[b - 1u]
+                                                                           : s->peaks[b - 2u];
+        if (16u * s->peaks[b] > rise * before && s->peaks[b] >= floor) {
+            s->cut_starts[count++] = (int32_t)((b ? b - 1u : 0u) << JIM_SAMPLE_PEAK_SHIFT);
         }
     }
-    if (count == 0u) {
+    s->cut_count = (uint8_t)count;
+}
+
+/* The applied cut: the slices to the 24 keys (none found: the kit as it was). */
+static JIM_COLD void apply_hits(drumsampler *s)
+{
+    const unsigned count = s->cut_count;
+    for (unsigned k = 0, h = 0; k < KEYS; k++, h = h + 1u < count ? h + 1u : 0u) {
+        s->parts[k].start = count ? s->cut_starts[h] : s->kept[k][0];
+        s->parts[k].end = !count ? s->kept[k][1] : h + 1u < count ? s->cut_starts[h + 1u] : (int32_t)s->length;
+    }
+}
+
+/* Where the view goes: the whole recording, or while an in or out point is being turned (and for 1.5 s after), the
+ * key's part filling 70% of the width (coarse) or max(part / 16, 10 ms) around the point (fine); clamped to it. */
+static JIM_COLD void zoom_target(const drumsampler *s, int32_t *start, int32_t *end)
+{
+    const int32_t length = (int32_t)s->length;
+    *start = 0;
+    *end = length;
+    if (s->zoom == ZOOM_OFF || s->page != JIM_DRUMSAMPLER_PAGE_KIT || s->now - s->edited_at >= ZOOM_IDLE ||
+        length < MIN_PART) {
         return;
     }
-    for (unsigned k = 0, h = 0; k < KEYS; k++, h = h + 1u < count ? h + 1u : 0u) { /* the hits again, in order */
-        s->parts[k].start = starts[h];
-        s->parts[k].end = h + 1u < count ? starts[h + 1u] : (int32_t)s->length;
+    const jim_drumsampler_part p = s->parts[s->current];
+    const int32_t part = p.end - p.start > 0 ? p.end - p.start : 0;
+    int32_t width, centre;
+    if (s->zoom == ZOOM_COARSE) {
+        width = part / 7 * 10 + part % 7 * 10 / 7;
+        centre = p.start + part / 2;
+    } else {
+        width = part / 16 > ZOOM_FINE_MIN ? part / 16 : ZOOM_FINE_MIN;
+        centre = s->zoom_out ? p.end : p.start;
     }
+    width = width < MIN_PART ? MIN_PART : width;
+    if (width >= length) {
+        return;
+    }
+    *start = clamp(centre - width / 2, 0, length - width);
+    *end = *start + width;
+}
+
+/* The view eases toward its target: half the way every 33 ms of the audio's time, the rest carried to the next call,
+ * the first half at once when it starts from rest (idle() isn't called while nothing moves, so the time before means
+ * nothing); there once both edges are within width / 160 frames (the sampler's feel, the same numbers). */
+static JIM_COLD void ease_view(drumsampler *s)
+{
+    int32_t to_start, to_end;
+    zoom_target(s, &to_start, &to_end);
+    if (s->view_length != s->length) { /* a new recording: the whole of it at once */
+        s->view_length = s->length;
+        s->view_start = to_start;
+        s->view_end = to_end;
+        s->eased_at = s->now;
+        s->easing = 0;
+        return;
+    }
+    if (s->view_start == to_start && s->view_end == to_end) {
+        s->easing = 0;
+        return;
+    }
+    if (!s->easing) {
+        s->easing = 1;
+        s->eased_at = s->now - ZOOM_HALF;
+    }
+    uint32_t elapsed = s->now - s->eased_at;
+    if (elapsed >= 32u * ZOOM_HALF) { /* away a long while (another page): there */
+        s->view_start = to_start;
+        s->view_end = to_end;
+        elapsed = 0;
+    }
+    for (; elapsed >= ZOOM_HALF; elapsed -= ZOOM_HALF) {
+        s->view_start += (to_start - s->view_start) / 2;
+        s->view_end += (to_end - s->view_end) / 2;
+    }
+    s->eased_at = s->now - elapsed;
+    const int32_t near = (to_end - to_start) / 160 > 1 ? (to_end - to_start) / 160 : 1;
+    const int32_t ds = s->view_start - to_start, de = s->view_end - to_end;
+    if (ds <= near && ds >= -near && de <= near && de >= -near) {
+        s->view_start = to_start;
+        s->view_end = to_end;
+    }
+}
+
+/* The waveform's columns for the view: a column of 256 frames or more from the peaks (both sides alike), a narrower one
+ * from the samples, its highest and lowest (a zoomed view, a short recording). */
+static JIM_COLD void columns_for_view(drumsampler *s, uint32_t columns)
+{
+    const uint32_t start = (uint32_t)s->view_start, span = (uint32_t)(s->view_end - s->view_start);
+    const uint32_t blocks = (s->length + JIM_SAMPLE_PEAK_FRAMES - 1u) >> JIM_SAMPLE_PEAK_SHIFT;
+    for (uint32_t c = 0; c < columns; c++) {
+        uint32_t f0 = start + span * c / columns, f1 = start + span * (c + 1u) / columns;
+        f1 = f1 > f0 ? f1 : f0 + 1u;
+        f1 = f1 < s->length ? f1 : s->length;
+        uint32_t hi = 0, lo = 0;
+        if (f1 - f0 >= JIM_SAMPLE_PEAK_FRAMES || !s->data) {
+            for (uint32_t b = f0 >> JIM_SAMPLE_PEAK_SHIFT; b << JIM_SAMPLE_PEAK_SHIFT < f1 && b < blocks; b++) {
+                hi = s->peaks[b] > hi ? s->peaks[b] : hi;
+            }
+            lo = hi;
+        } else {
+            int32_t most = 0, least = 0;
+            for (uint32_t f = f0; f < f1; f++) {
+                most = s->data[f] > most ? s->data[f] : most;
+                least = s->data[f] < least ? s->data[f] : least;
+            }
+            hi = (uint32_t)most >> 7;
+            lo = (uint32_t)(-least) >> 7;
+        }
+        s->wave_hi[c] = (uint8_t)(hi > 255u ? 255u : hi);
+        s->wave_lo[c] = (uint8_t)(lo > 255u ? 255u : lo);
+    }
+    s->wave_start = s->view_start;
+    s->wave_end = s->view_end;
+    s->wave_columns = columns;
+    s->wave_version = s->version;
 }
 
 static JIM_COLD void idle(void *state)
@@ -511,34 +752,41 @@ static JIM_COLD void idle(void *state)
             s->peaks[b] = (uint8_t)((most >> 7) > 255 ? 255 : most >> 7);
         }
         s->peaks_valid = to;
-        s->drawn_version = s->version - 1u;
+        s->wave_version = s->version - 1u; /* the columns again, with these peaks */
     }
-    if (s->cut_request && !recording && s->peaks_valid >= s->length) {
-        s->cut_request = 0;
-        cut_at_hits(s);
+    if (recording || s->rec.state != JIM_SAMPLE_REC_OFF) {
+        return; /* the sampling page: no waveform */
     }
-    if (!recording && s->drawn_version == s->version) {
-        return;
-    }
-    const uint32_t length = recording ? s->rec.frames : s->length;
-    const uint32_t blocks = (length + JIM_SAMPLE_PEAK_FRAMES - 1u) >> JIM_SAMPLE_PEAK_SHIFT;
-    for (uint32_t c = 0; c < OVERVIEW; c++) {
-        uint32_t b0 = c * blocks / OVERVIEW, b1 = (c + 1u) * blocks / OVERVIEW;
-        b1 = b1 > b0 ? b1 : b0 + 1u;
-        uint8_t most = 0;
-        for (uint32_t b = b0; b < b1 && b < blocks; b++) {
-            most = s->peaks[b] > most ? s->peaks[b] : most;
+    const int peaks_ready = s->peaks_valid >= s->length;
+    if (peaks_ready && (s->cut_apply || (s->cut_dirty && s->page == JIM_DRUMSAMPLER_PAGE_CUT))) {
+        if (s->cut_dirty) {
+            find_hits(s);
+            s->cut_dirty = 0;
         }
-        s->overview[c] = most;
+        if (s->cut_apply) {
+            apply_hits(s);
+            s->cut_apply = 0;
+        }
     }
-    s->drawn_version = s->version;
+    const jim_rect a = jim_ui_safe(); /* one column a pixel of the width draw() will use */
+    const int w = a.x1 - a.x0 - 2 * JIM_UI_MARGIN;
+    const uint32_t columns = w > 0 && w < (int)COLUMNS ? (uint32_t)w : COLUMNS - 2u * JIM_UI_MARGIN;
+    ease_view(s);
+    if (s->wave_version != s->version || s->wave_start != s->view_start || s->wave_end != s->view_end ||
+        s->wave_columns != columns) {
+        columns_for_view(s, columns);
+    }
 }
 
 static JIM_COLD int animating(const void *state)
 {
     const drumsampler *s = state;
-    /* while a loaded recording's peaks are still being worked out (idle(), a stretch a frame), frames keep coming */
-    return s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING || s->peaks_valid < s->length || jim_drumsampler_voices_sounding(state) != 0u;
+    /* while a loaded recording's peaks are still being worked out (idle(), a stretch a frame), frames keep coming; and
+     * while zoomed (for its pause to end) or easing */
+    const int zoomed = s->zoom != ZOOM_OFF && s->page == JIM_DRUMSAMPLER_PAGE_KIT && s->now - s->edited_at < ZOOM_IDLE;
+    return s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING || s->peaks_valid < s->length || zoomed || s->cut_dirty ||
+           s->cut_apply || s->view_start != 0 || s->view_end != (int32_t)s->length ||
+           jim_drumsampler_voices_sounding(state) != 0u;
 }
 
 /* ---- the screen ---- */
@@ -574,9 +822,101 @@ static JIM_COLD void cell(const jim_canvas *c, int x, int y, jim_encoder enc, in
     jim_ui_note(record, value, x, y, w, 2 * JIM_GLYPH_H + 2);
 }
 
-static JIM_COLD int frame_x(int32_t frame, uint32_t length, int x0, int w)
+/* A frame's x in the waveform drawn (the view: the whole recording, or zoomed); off either side, a pixel past it. */
+static JIM_COLD int frame_x(const drumsampler *s, int32_t frame, int x0, int w)
 {
-    return length ? x0 + (int)((uint32_t)frame / ((length + (uint32_t)w - 1u) / (uint32_t)w)) : x0;
+    const int32_t span = s->wave_end - s->wave_start;
+    if (span <= 0 || frame < s->wave_start) {
+        return span <= 0 ? x0 : x0 - 1;
+    }
+    if (frame > s->wave_end) {
+        return x0 + w + 1;
+    }
+    return x0 + (int)((uint32_t)(frame - s->wave_start) * (uint32_t)w / (uint32_t)span);
+}
+
+/* The waveform as idle() worked it out, a column a pixel; `bright` between two x (the key's part), the rest dim. */
+static JIM_COLD void waveform(const drumsampler *s, const jim_canvas *c, int x0, int w, int top, int height, int bright0,
+                              int bright1)
+{
+    const int mid = top + height / 2;
+    const uint32_t columns = s->wave_columns;
+    for (int x = x0; x < x0 + w && columns && jim_canvas_rows(c, top, top + height + 1); x++) { /* only in its strip */
+        const unsigned col = (unsigned)(x - x0) * columns / (unsigned)w;
+        const int hi = s->wave_hi[col] * (height / 2) / 255, lo = s->wave_lo[col] * (height / 2) / 255;
+        jim_fill(c, x, mid - hi, x + 1, mid + lo + 1, x >= bright0 && x < bright1 ? JIM_UI_TEXT : JIM_UI_LINE);
+    }
+}
+
+/* Zoomed: where the view is in the whole recording, a thin line over the waveform. */
+static JIM_COLD void view_bar(const drumsampler *s, const jim_canvas *c, int x0, int w, int y)
+{
+    if (s->length == 0u || (s->wave_start == 0 && s->wave_end == (int32_t)s->length)) {
+        return;
+    }
+    const uint32_t step = (s->length + (uint32_t)w - 1u) / (uint32_t)w;
+    const int a = x0 + (int)((uint32_t)s->wave_start / step), b = x0 + (int)((uint32_t)s->wave_end / step);
+    jim_fill(c, x0, y, x0 + w, y + 1, JIM_UI_LINE);
+    jim_fill(c, a, y - 1, b > a ? b : a + 1, y + 2, JIM_UI_DIM);
+}
+
+/* The cut page (E162): the whole recording, a line where each slice would start, how many, the sensitivity and what it
+ * means, and how to leave. */
+static JIM_COLD void draw_cut(const drumsampler *s, const jim_canvas *c, jim_rect a)
+{
+    const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
+    const int bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
+    const int top = a.y0 + 6, height = 44;
+    char text[32], n[12];
+    waveform(s, c, x0, w, top, height, x0, x1);
+    const unsigned count = s->cut_dirty ? 0u : s->cut_count;
+    for (unsigned h = 0; h < count && h < KEYS; h++) {
+        const int x = frame_x(s, s->cut_starts[h], x0, w);
+        jim_fill(c, x, top - 3, x + 1, top + height + 3, jim_ui_encoder_colour(JIM_ENCODER_4));
+    }
+    seconds(text, sizeof text, s->length);
+    jim_ui_note("drumsampler.length", text, x0, top, w, height);
+
+    /* the 24 keys: each lit that a slice of its own would go to */
+    const int kw = w / 12, ky = top + height + 7, kh = 7;
+    for (unsigned k = 0; k < KEYS; k++) {
+        const int kx = x0 + (int)(k % 12u) * kw, y = ky + (int)(k / 12u) * (kh + 2);
+        jim_fill(c, kx + 1, y, kx + kw - 1, y + kh, k < count ? JIM_UI_TEXT : JIM_UI_LINE);
+    }
+
+    const int row = bottom - 4 * JIM_GLYPH_H - 6, row2 = row + 2 * JIM_GLYPH_H + 5, quarter = w / 4;
+    if (s->cut_dirty) {
+        jim_str_copy(text, sizeof text, "...");
+    } else if (count) {
+        jim_decimal(text, (int32_t)count);
+    } else {
+        jim_str_copy(text, sizeof text, "none");
+    }
+    jim_text(c, x0, row, 1, "hits", JIM_UI_DIM);
+    jim_text(c, x0, row + JIM_GLYPH_H + 2, 1, text, JIM_UI_TEXT);
+    jim_ui_note("drumsampler.hits", text, x0, row, quarter - 4, 2 * JIM_GLYPH_H + 2);
+    const unsigned level = (s->sensitivity >= 1u && s->sensitivity <= SENSITIVITIES ? s->sensitivity
+                                                                                     : SENSITIVITY_DEFAULT) - 1u;
+    signed_text(text, sizeof text, rise_db[level], " db");
+    jim_text(c, x0 + quarter, row, 1, "rise", JIM_UI_DIM);
+    jim_text(c, x0 + quarter, row + JIM_GLYPH_H + 2, 1, text, JIM_UI_TEXT);
+    jim_ui_note("drumsampler.rise", text, x0 + quarter, row, quarter - 4, 2 * JIM_GLYPH_H + 2);
+    signed_text(text, sizeof text, floor_db[level], " db");
+    jim_text(c, x0 + 2 * quarter, row, 1, "over", JIM_UI_DIM);
+    jim_text(c, x0 + 2 * quarter, row + JIM_GLYPH_H + 2, 1, text, JIM_UI_TEXT);
+    jim_ui_note("drumsampler.floor", text, x0 + 2 * quarter, row, quarter - 4, 2 * JIM_GLYPH_H + 2);
+    jim_decimal(n, (int32_t)level + 1);
+    cell(c, x0 + 3 * quarter, row, JIM_ENCODER_4, 0, "sensitivity", n, "drumsampler.sensitivity");
+
+    /* how it ends: an orange click applies, a blue click leaves (the confirm pop-up's pair, jim_ui_confirm) */
+    const int iy = row2 + JIM_GLYPH_H / 2 + 1;
+    jim_ui_icon(c, x0 + 6, iy, JIM_ENCODER_4, 1);
+    jim_text(c, x0 + 16, row2 + 1, 1, "apply", jim_ui_encoder_colour(JIM_ENCODER_4));
+    jim_ui_note("drumsampler.apply", "orange click", x0, row2, 16 + jim_text_width(1, "apply"), 13);
+    const int bx = x0 + 2 * quarter;
+    jim_ui_icon(c, bx + 6, iy, JIM_ENCODER_1, 1);
+    jim_text(c, bx + 16, row2 + 1, 1, "cancel", jim_ui_encoder_colour(JIM_ENCODER_1));
+    jim_ui_note("drumsampler.cancel", "blue click", bx, row2, 16 + jim_text_width(1, "cancel"), 13);
 }
 
 static JIM_COLD void draw_sampling(const drumsampler *s, const jim_canvas *c, jim_rect a)
@@ -636,9 +976,16 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     const drumsampler *s = state;
     const jim_canvas *c = canvas;
     const jim_rect a = jim_ui_safe();
-    jim_ui_note("drumsampler.page", s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING ? "sampling" : "kit", a.x0, a.y0, 1, 1);
+    jim_ui_note("drumsampler.page", s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING ? "sampling"
+                                    : s->page == JIM_DRUMSAMPLER_PAGE_CUT    ? "cut"
+                                                                             : "kit",
+                a.x0, a.y0, 1, 1);
     if (s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING) {
         draw_sampling(s, c, a);
+        return;
+    }
+    if (s->page == JIM_DRUMSAMPLER_PAGE_CUT) {
+        draw_cut(s, c, a);
         return;
     }
     if (s->length == 0u) {
@@ -649,27 +996,35 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
     const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
     const int bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
-    const int top = a.y0 + 6, height = 44, mid = top + height / 2;
+    const int top = a.y0 + 6, height = 44;
     const jim_drumsampler_part *p = &s->parts[s->current];
     char text[32];
 
-    /* the recording, the key's part bright, its in point green and out point white */
-    const int sx = frame_x(p->start, s->length, x0, w), ex = frame_x(p->end, s->length, x0, w);
-    for (int x = x0; x < x1 && jim_canvas_rows(c, top, top + height + 1); x++) { /* only where this strip shows */
-        const unsigned col = (unsigned)(x - x0) * OVERVIEW / (unsigned)w;
-        const int h = s->overview[col] * (height / 2) / 255;
-        jim_fill(c, x, mid - h, x + 1, mid + h + 1, x >= sx && x < ex ? JIM_UI_TEXT : JIM_UI_LINE);
+    /* the recording (or, while an in or out point is turned, the part of it around that: E162), the key's part bright,
+     * its in point green and out point white */
+    const int sx = frame_x(s, p->start, x0, w), ex = frame_x(s, p->end, x0, w);
+    waveform(s, c, x0, w, top, height, sx, ex);
+    if (sx >= x0 && sx < x1) {
+        jim_fill(c, sx, top - 3, sx + 1, top + height + 3, jim_ui_encoder_colour(JIM_ENCODER_2));
     }
-    jim_fill(c, sx, top - 3, sx + 1, top + height + 3, jim_ui_encoder_colour(JIM_ENCODER_2));
-    jim_fill(c, ex - 1, top - 3, ex, top + height + 3, jim_ui_encoder_colour(JIM_ENCODER_3));
+    if (ex > x0 && ex <= x1) {
+        jim_fill(c, ex - 1, top - 3, ex, top + height + 3, jim_ui_encoder_colour(JIM_ENCODER_3));
+    }
     for (unsigned v = 0; v < VOICES; v++) {
         if (s->voices[v].active) {
-            const int px = frame_x(s->voices[v].play.head.index, s->length, x0, w);
-            jim_fill(c, px, top, px + 1, top + height, JIM_UI_ACCENT);
+            const int px = frame_x(s, s->voices[v].play.head.index, x0, w);
+            if (px >= x0 && px < x1) {
+                jim_fill(c, px, top, px + 1, top + height, JIM_UI_ACCENT);
+            }
         }
     }
+    view_bar(s, c, x0, w, top - 5);
     seconds(text, sizeof text, s->length);
     jim_ui_note("drumsampler.length", text, x0, top, w, height);
+    seconds(text, sizeof text, (uint32_t)(s->wave_end - s->wave_start));
+    jim_ui_note("drumsampler.view", text, x0, top, w, height);
+    const int zooming = s->zoom != ZOOM_OFF && s->now - s->edited_at < ZOOM_IDLE;
+    jim_ui_note("drumsampler.zoom", !zooming ? "off" : s->zoom == ZOOM_COARSE ? "coarse" : "fine", x0, top, w, height);
 
     /* the 24 keys: each a tick under its part's place in the recording, the edited key's yellow, sounding keys lit */
     unsigned sounding = 0;
@@ -718,14 +1073,26 @@ static const jim_param_info sampling_params[JIM_PARAM_COUNT] = {
 static const char *const sampling_taps[JIM_TAP_COUNT] = { "back", 0, 0, 0, 0, 0, 0, 0 };
 static const char *const sampling_help[JIM_HELP_LINES] = { "hold a key: record while held", "shift + mic: the input",
                                                            0, 0 };
-static const jim_controls pages[2] = {
+/* The cut page (E162): orange alone turns; an orange click applies, a blue click (or shift + orange click, which came
+ * in, or the mic key) leaves as it was: the confirm pop-up's pair (jim_ui_confirm). */
+static const jim_key_help cut_keys[] = { { JIM_MKEY_MIC, "cancel", 0 }, { 0, 0, 0 } };
+static const jim_param_info cut_params[JIM_PARAM_COUNT] = {
+    { 0, 0 }, { 0, 0 }, { 0, 0 }, { "sensitivity", 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 },
+};
+static const char *const cut_taps[JIM_TAP_COUNT] = { "cancel", 0, 0, "apply", 0, 0, 0, "cancel" };
+static const char *const cut_help[JIM_HELP_LINES] = { "lines: where each key's slice starts",
+                                                      "a key plays the slice it would get", "more sensitive: more hits",
+                                                      0 };
+static const jim_controls pages[3] = {
     { kit_params, kit_taps, 0xFFu, kit_help, kit_keys },
     { sampling_params, sampling_taps, 0xFFu, sampling_help, sampling_keys },
+    { cut_params, cut_taps, 0xFFu, cut_help, cut_keys },
 };
 
 static JIM_COLD const jim_controls *controls(const void *state)
 {
-    return &pages[((const drumsampler *)state)->page ? 1 : 0];
+    const unsigned page = ((const drumsampler *)state)->page;
+    return &pages[page < 3u ? page : 0u];
 }
 
 /* ---- for tests and tools ---- */
@@ -760,6 +1127,24 @@ JIM_COLD unsigned jim_drumsampler_voices_sounding(const void *state)
     return n;
 }
 
+JIM_COLD unsigned jim_drumsampler_sensitivity(const void *state)
+{
+    return ((const drumsampler *)state)->sensitivity;
+}
+
+JIM_COLD unsigned jim_drumsampler_hits(const void *state)
+{
+    const drumsampler *s = state;
+    return s->cut_dirty ? 0u : s->cut_count;
+}
+
+JIM_COLD void jim_drumsampler_view(const void *state, int32_t *start, int32_t *end)
+{
+    const drumsampler *s = state;
+    *start = s->view_start;
+    *end = s->view_end;
+}
+
 JIM_COLD jim_drumsampler_part jim_drumsampler_part_of(const void *state, unsigned key)
 {
     return ((const drumsampler *)state)->parts[key % KEYS];
@@ -783,7 +1168,7 @@ const jim_module jim_engine_drumsampler = {
     .help = { "a key plays its part, knobs edit it", "a new sample is cut in 24" },
     .key_help = kit_keys,
     .flags = JIM_FLAG_INPUT,
-    .state_version = 1,
+    .state_version = 2, /* E162: the cut's sensitivity; 1 still loads */
     .init = init,
     .handle_event = handle_event,
     .process = process,
