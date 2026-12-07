@@ -44,11 +44,27 @@ can't hold as two values. The module draws its own bars.
 - **Taps:** orange click "sample" (opens the sampling page, as the mic key does); shift + orange click "reverse"
   (plays the whole sample backwards, a flag, not a rewrite).
 - **Keys:** `JIM_MKEY_MIC` (key_help: "sample"). Shift + mic stays the core's source switch (below, need 2).
-- **The envelope until the Voice lane's lands:** `jim_adsr` (core/dsp, it exists) with a fixed 2 ms attack, full
-  sustain and a 60 ms release, so notes never click. Without loop, a voice ends at the end point; with loop it
-  loops while held and releases from there. A help note says so.
-- **Screen** (`draw`, JIM_COLD): the sample's waveform across the screen, start and end markers (blue, green),
-  the loop region (white), a playhead per sounding voice (`animating` while any sounds), the tune below.
+- **The envelope is T2's** (the owner, 2026-12-06; E161): the sampler plays the shared voice (`jim/dsp/voice.h`,
+  `JIM_FLAG_VOICE`), as gears, belt, toad and sine do: the host's voice bank on T2 sets its attack, decay, sustain,
+  release, play mode (poly, mono, legato, unison), glide, unison detune and bend range. What stays the sampler's:
+  the region (start to end, or reversed), the loop, and a ONCE region's fade over its last 64 frames, so its end
+  never clicks whatever the envelope. A gate that opens (a new note, mono's retrigger, a voice taken back) plays the
+  region from its start again; legato only changes the pitch. A voice still audible when that happens fades to 0
+  over one 16-frame step first, so the jump never clicks (at most 32 frames, 0.7 ms, late). Unison is mono (the
+  sampler's output is), its four voices detuned. STOP releases (the shared voice's), as on every synth.
+- **Control rate:** the shared voice's tick, 32 frames on an absolute grid, and two 16-frame gain steps in each (the
+  envelope's level interpolated between ticks, the ONCE fade and the restart fade a step at a time).
+- **Auto-zoom** (the owner, 2026-12-06; the drum sampler's the same, E162): turning start or end zooms the waveform:
+  a coarse turn shows the region at 70 % of the width, a fine turn (shift) a window of max(region / 16, 441 frames)
+  centred on the point moved, clamped to the sample. 1.5 s (66 150 frames heard) with no turn of those, or any
+  other turn, tap or key, and the view goes back to the whole sample. The view eases both ways: half the distance
+  per 1470 frames (33 ms) heard, landing within a frame a column. The clock is the frames process() has heard (a
+  module has no other); `animating()` keeps frames coming while zoomed or easing. Columns spanning 256 frames or
+  more come from the peak bytes; narrower ones from the samples themselves (min and max, in `idle()`).
+- **Screen** (`draw`, JIM_COLD): the sample's waveform across the screen (each column's highest and lowest sample),
+  start and end markers (blue, green), the loop region (white), a playhead per sounding voice (`animating` while
+  any sounds), the tune below. `expect ui` sees `sampler.view` ("whole", or the seconds shown) and `sampler.zoom`
+  (off, coarse, fine).
 
 ## The drum sampler (`engines/drumsampler`, `org.jimos.drumsampler`, kind SYNTH, the drum slot)
 
@@ -97,7 +113,7 @@ One recording; each of the 24 drum keys (notes 36-59, E98) plays its own part of
 | sample | 12 s (stock 6): 1 058 400 B, 16-bit mono 44.1 kHz | 24 s (stock 12): 2 116 800 B |
 | peaks | 1 byte per 256 frames at bulk's end: 2 KB | 4 KB |
 | `bulk_size` | 1.03 MB | 2.07 MB |
-| state (L1 when it fits) | about 0.5 KB: 8 voices of 32 B, controls, a 160-column overview | about 1 KB: 24 parts of 16 B, 8 voices, the overview |
+| state (L1 when it fits) | 1344 B on the unit (E161; 808 before): 8 voices of 56 B, the shared voice (436 B), controls, a 160-column overview (high and low), the zoom; the synth source's share is 1536 | about 1 KB: 24 parts of 16 B, 8 voices, the overview |
 
 - Positions are 32 bits: 20 bits of frame (12 s is 529 200 frames; 24 s needs 21 bits, so the drum sampler's
   position has 11 fractional bits) and the rest fraction. Linear interpolation, 16-bit difference times the

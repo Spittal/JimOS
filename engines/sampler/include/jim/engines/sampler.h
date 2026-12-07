@@ -3,7 +3,9 @@
  * recorded), with start and end points, a loop (off, forwards, ping-pong), reverse and tune. The mic key (or an orange
  * click) opens the sampling page: hold a key to record from the input (JIM_FLAG_INPUT), from when it crosses the
  * threshold until the key is let go or the memory is full. With an input module as the input (the library), the host
- * shows that module's page instead, whose sample it loads here (the owner, 2026-12-05).
+ * shows that module's page instead, whose sample it loads here (the owner, 2026-12-05). It plays the shared voice
+ * (JIM_FLAG_VOICE): the envelope and play mode are T2's (the owner, 2026-12-06; E161). Turning start or end zooms the
+ * waveform on it.
  */
 #ifndef JIM_ENGINES_SAMPLER_H
 #define JIM_ENGINES_SAMPLER_H
@@ -40,5 +42,6 @@ unsigned jim_sampler_page(const void *state);            /* JIM_SAMPLER_PAGE_* *
 unsigned jim_sampler_recording(const void *state);       /* a jim_sample_recorder state (jim/dsp/sample.h) */
 unsigned jim_sampler_voices_sounding(const void *state);
 void jim_sampler_region(const void *state, int32_t *start, int32_t *end, int32_t *loop_start);
+void jim_sampler_view(const void *state, int32_t *lo, int32_t *hi); /* the frames the screen shows (the auto-zoom) */
 
 #endif
