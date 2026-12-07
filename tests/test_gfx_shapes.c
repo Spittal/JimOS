@@ -6,7 +6,7 @@
 #define H 40
 static jim_rgb565 pixels[W * H];
 static jim_rgb565 whole[W * H];
-static const jim_canvas canvas = { pixels, W, H, W, 0, 0 };
+static const jim_canvas canvas = { pixels, W, H, W, 0, 0, 0 };
 
 #define PX(v) ((v) * JIM_SUB)
 
@@ -145,7 +145,7 @@ static void test_strips(void)
     }
     clear();
     for (int y = 0; y < H; y += 7) {
-        const jim_canvas strip = { pixels + y * W, W, H - y < 7 ? H - y : 7, W, 0, y };
+        const jim_canvas strip = { pixels + y * W, W, H - y < 7 ? H - y : 7, W, 0, y, 0 };
         scene(&strip);
     }
     int same = 1;

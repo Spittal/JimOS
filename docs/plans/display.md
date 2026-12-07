@@ -1,9 +1,22 @@
 # The screen drawn whole: one draw a frame, only the changes sent
 
-**Status:** stopped at stage 0 (2026-12-06, platform lane; E160): the trial on the unit failed its gate. Drawing the
-whole screen into SDRAM is slower than the strips on every page, in all three variants tried (the table in E160). The
-plan below is kept as written (E160, svg lane; the owner approved its direction and ABI 8), with what the unit said
-first.
+**Status:** a new direction, measured (2026-12-06, platform lane; E164). Stage 0 (E160) showed a whole canvas in
+SDRAM is slower than the strips. A **list** isn't: a screen is drawn in one call into a list of its drawing calls
+(`jim_list`, core/gfx), and the list is played into each strip in L1. Same pixels, and on the unit the tape's present
+fell from 7.9 to 5.1 ms, Gears' from 6.4 to 4.8. The owner: "one draw per frame makes SO MUCH more sense, then the
+core basically handles the 'how'".
+
+## The direction (2026-12-06)
+
+The module says **what** is on the screen, once a frame; the core decides **how** it reaches the panel.
+
+1. **One `draw()` a frame, written down** (E164, measured). The core plays the list into its strips; a module never
+   sees them, so the hand-written row tests can go, and the state is read once. The number and size of strips become
+   the core's choice. The simulator plays the list too, so its goldens are the unit's frames.
+2. **A drawing API for line art**, in the manner of norns' (move, line, curve, arc, then stroke or fill; width, caps,
+   joins), on svg.md's anti-aliased filler. Compiled SVG art becomes the same calls in the list.
+3. **Two panel frames, swapped on the refresh** (stage 3 below), locked at 60, 30 or 20 a second: no half-drawn frame.
+4. **Kept pictures from the core** (a cached layer for still art), replacing Gears' own 85 KB buffer.
 
 ## What the unit said (stage 0)
 

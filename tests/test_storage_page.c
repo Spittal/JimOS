@@ -6,7 +6,7 @@
 #define BLOCK (128u * 1024u)
 
 static jim_rgb565 pixels[320 * 160];
-static const jim_canvas screen = { pixels, 320, 160, 320, 0, 0 };
+static const jim_canvas screen = { pixels, 320, 160, 320, 0, 0, 0 };
 
 static int shows(uint32_t bytes, const char *want)
 {

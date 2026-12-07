@@ -7723,3 +7723,55 @@ screens would call; each lane has its own copy for now.
 ## E162: The drum sampler: regions zoom while edited, and cut at hits as a mode with its sensitivity (in progress, drumsampler-ui lane)
 
 ## E163: The drum channel's dynamic envelope on T2 (in progress, drum-envelope lane)
+
+## E164: One draw a frame, written down and played into the strips (2026-12-06, platform lane)
+
+**Asked (the owner):** after a look at how others draw (below), "one draw per frame makes SO MUCH more sense, then
+the core basically handles the 'how' right?" The screen should be "effecient, simple, and support beautiful line
+drawing images" (display.md).
+
+**What others do** (read 2026-12-06): an immediate-mode draw callback is the norm (Pebble OS's `GContext` in a layer's
+update proc, Flipper Zero's canvas, monome norns' cairo paths, u8g2); a whole framebuffer where RAM allows (Flipper,
+Pebble, norns, u8g2's `F` buffers). Drawing a frame in pieces is done as a RAM saver: u8g2's page loop calls the
+picture once a page ("all graphics commands have to appear within the loop body"), LVGL's partial mode renders a
+screen in chunks but clips inside the library, so an app never sees them. None of them makes the app's draw code know
+about the pieces, as JimOS's strips did (`jim_canvas_rows`, E87, E110). Vector art compiled ahead of time to a list of
+commands: Pebble's draw commands (PDC), as svg.md plans. Anti-aliased strokes from sub-pixel points (Pebble: 1/8 px).
+Sources: lvgl.io/docs (display setup, refreshing), github.com/olikraus/u8g2/wiki, github.com/google/pebble
+(`src/fw/applib/graphics`), monome.org/docs/norns/api/modules/screen.html, github.com/flipperdevices/flipperzero-firmware
+(`applications/services/gui`), github.com/laamaa/m8c (`src/command.c`).
+
+**Built:** `jim_list` in core/gfx (`list.c`). A canvas may carry a list: then the drawing calls (`jim_fill`,
+`jim_text`, `jim_line`, `jim_polyline`, `jim_polygon`, the new `jim_image`) write themselves down as words, with the
+rows each can touch, instead of drawing; `jim_list_play` draws them into any canvas, skipping a call whose rows aren't
+in it with two comparisons. Gears' two places that wrote pixels themselves now go through `jim_image` and `jim_fill`
+when the canvas is a list. Nothing else in a module changed.
+
+**Simulator** (`bench_os_frame`, cycles a frame, a full redraw; the list played whole matches the scene drawn whole,
+0 pixels differing, every page):
+
+| Page | 8 strips (today) | Whole | List: written once, played 8 times | List / strips | Calls, bytes |
+|---|---|---|---|---|---|
+| Gears (art copied) | 201 K | 125 K | 149 K (writing 9-19 K) | 74 % | 8, 136 |
+| the tape, a take, rolling | 1,079 K | 326 K | 508 K (writing 286 K) | 47 % | 329, 4.7 KB |
+| the mixer | 524 K | 195 K | 243 K (writing 50 K) | 46 % | 48, 722 |
+| the drum synth, two keys | 733 K | 389 K | 463 K (writing 103 K) | 63 % | 56, 948 |
+
+**On the unit** (`jimos-os-list`, from RAM, the owner's setup, `/tmp/e160/measure.sh`; the list in cached SDRAM,
+16 KB; the strips in L1 as today). Milliseconds a frame, the whole present / its drawing, mean over 10 s:
+
+| Page | Strips (E160) | List |
+|---|---|---|
+| the tape rolling, a take | 7.9 / 5.5 | 5.1 / 2.8 |
+| Gears, 8 notes | 6.4 / 3.1 | 4.8 / 2.4 |
+
+- **The list is faster on the unit too:** the tape's drawing halves, its present is 35 % shorter. Audio 0 late,
+  `ppi 0800`, gaps 30/33/34 ms.
+- The list is small (4.7 KB at most) and read through the data cache; the pixels stay in L1. That is why this works
+  where E160's whole canvas in SDRAM didn't.
+- After the run the unit restarted into its installed SOUND26; its saved setup differed from the morning's copy in
+  four of Gears' values (set to full and zero: encoder turns; the script turns none). Left as found.
+
+**Next (display.md):** the core draws through the list on the unit (one `draw()` a frame, state read once, the row
+tests in modules no longer needed); the simulator plays the list too, so goldens are the unit's frames.
+

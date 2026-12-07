@@ -25,7 +25,7 @@ static uint32_t draw_frame(void)
 {
     const uint32_t f0 = jim_cycles();
     for (int s = 0; s < H / STRIP; s++) {
-        const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP };
+        const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
         const uint32_t t0 = jim_cycles();
         jim_os_draw(&c);
         strip_cycles[s] += jim_cycles() - t0;

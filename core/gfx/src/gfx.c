@@ -1,5 +1,7 @@
 #include "jim/gfx.h"
 
+#include "list.h"
+
 #include <stddef.h>
 
 static const struct {
@@ -42,6 +44,10 @@ void jim_fill(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 co
     if (y0 < c->y0) y0 = c->y0;
     if (x1 > c->x0 + c->width) x1 = c->x0 + c->width;
     if (y1 > c->y0 + c->height) y1 = c->y0 + c->height;
+    if (c->list) {
+        jim_list_fill(c, x0, y0, x1, y1, colour);
+        return;
+    }
     for (int y = y0; y < y1; y++) {
         jim_rgb565 *row = c->pixels + (y - c->y0) * c->stride - c->x0;
         for (int x = x0; x < x1; x++) {
@@ -76,6 +82,9 @@ int jim_text(const jim_canvas *c, int x, int y, int scale, const char *s, jim_rg
     /* E87: on the unit the scene is drawn once per 32 x 32 tile, so most text lies outside the canvas: skip what
      * can't touch it, a line or a character at a time, before testing pixels. */
     const int outside_rows = y >= c->y0 + c->height || y + JIM_GLYPH_H * scale <= c->y0;
+    if (c->list) {
+        return jim_list_text(c, x, y, scale, s, colour, outside_rows);
+    }
     for (; *s; s++, x += JIM_GLYPH_ADVANCE * scale) {
         if (outside_rows || x >= c->x0 + c->width || x + JIM_GLYPH_W * scale <= c->x0) {
             continue;

@@ -687,7 +687,7 @@ static JIM_COLD void idle(void *state)
         key += !key; /* 0 means none */
         const bool moved = p.spin != s->art_spin || p.grind > GEARS_SPARKS; /* sparks flicker */
         if (key != s->art_key || moved) {
-            const jim_canvas art = { s->art, GEARS_ART_W, GEARS_ART_ROWS, GEARS_ART_W, 0, 0 };
+            const jim_canvas art = { s->art, GEARS_ART_W, GEARS_ART_ROWS, GEARS_ART_W, 0, 0, 0 };
             jim_fill(&art, 0, 0, GEARS_ART_W, GEARS_ART_ROWS, JIM_BLACK);
             gears_draw_picture(&p, &art);
             s->art_key = key;

@@ -2,7 +2,9 @@
  * A frame drawn the unit's way, in 8 strips of 20 rows (hal_op1.c: jim_os_draw once a strip), against the same frame
  * drawn once into a whole-screen canvas (docs/plans/display.md, E160): what the strips' repeated walks of the scene
  * cost, a page at a time. The pages: Gears (its art already drawn once in idle()), the drum synth's, the mixer's, the
- * tape with a take, stopped and rolling. bench_os_draw.c is the strips alone, with the profile.
+ * tape with a take, stopped and rolling. bench_os_draw.c is the strips alone, with the profile. Third (E164): the
+ * scene drawn once into a list of its drawing calls (jim_list, jim/gfx.h), the list played into the 8 strips; the
+ * list played whole is checked against the scene drawn whole, pixel for pixel.
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md): the
  * whole-screen canvas would be in cached SDRAM on the unit, the strip is in L1.
@@ -24,18 +26,43 @@
 
 static jim_rgb565 strip[W * STRIP] __attribute__((aligned(4)));
 static jim_rgb565 screen[W * H] __attribute__((aligned(4)));
-static uint32_t frame_cycles, frames_drawn;
-static int whole; /* 1: one canvas, the whole screen */
+static jim_rgb565 played[W * H] __attribute__((aligned(4)));
+static uint16_t words[32768];
+static jim_list list;
+static uint32_t frame_cycles, frames_drawn, write_cycles, words_max, calls_max, differ;
+static int whole; /* 1: one canvas, the whole screen; 2: written down once, the list played into 8 strips */
 
 static uint32_t draw_frame(void)
 {
     const uint32_t f0 = jim_cycles();
-    if (whole) {
-        const jim_canvas c = { screen, W, H, W, 0, 0 };
+    if (whole == 1) {
+        const jim_canvas c = { screen, W, H, W, 0, 0, 0 };
         jim_os_draw(&c);
+    } else if (whole == 2) {
+        const jim_canvas rec = jim_list_canvas(&list, words, sizeof words / sizeof words[0], W, H);
+        jim_os_draw(&rec);
+        write_cycles += jim_cycles() - f0;
+        for (int s = 0; s < H / STRIP; s++) {
+            const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
+            jim_list_play(&list, &c);
+        }
+        const uint32_t f1 = jim_cycles();
+        /* not timed: the list played whole is the frame drawn whole, pixel for pixel */
+        const jim_canvas a = { played, W, H, W, 0, 0, 0 }, b = { screen, W, H, W, 0, 0, 0 };
+        jim_list_play(&list, &a);
+        jim_os_draw(&b);
+        for (int i = 0; i < W * H; i++) {
+            differ += played[i] != screen[i];
+        }
+        differ += (uint32_t)list.overflow;
+        words_max = list.used > words_max ? list.used : words_max;
+        calls_max = list.calls > calls_max ? list.calls : calls_max;
+        frame_cycles += f1 - f0;
+        frames_drawn++;
+        return 0;
     } else {
         for (int s = 0; s < H / STRIP; s++) {
-            const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP };
+            const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
             jim_os_draw(&c);
         }
     }
@@ -151,9 +178,10 @@ static void run(uint32_t *now, unsigned steps)
 /* FRAMES frames of what is on screen, each a full redraw, time moving between: in strips, then whole. */
 static void page(const char *label, uint32_t *now)
 {
-    uint32_t cycles[2];
-    for (whole = 0; whole < 2; whole++) {
-        frame_cycles = frames_drawn = 0;
+    uint32_t cycles[3];
+    words_max = calls_max = differ = 0;
+    for (whole = 0; whole < 3; whole++) {
+        frame_cycles = frames_drawn = write_cycles = 0;
         for (uint32_t f = 0; f < FRAMES; f++) {
             run(now, 1);
             jim_hal_present(); /* drawn, whether or not the shell thought it changed */
@@ -167,8 +195,18 @@ static void page(const char *label, uint32_t *now)
     jim_sim_put_u32(cycles[0]);
     jim_sim_puts(" | whole ");
     jim_sim_put_u32(cycles[1]);
-    jim_sim_puts(" | strips over whole, per cent ");
-    jim_sim_put_u32(cycles[1] ? cycles[0] / (cycles[1] / 100u) : 0u);
+    jim_sim_puts(" | list ");
+    jim_sim_put_u32(cycles[2]);
+    jim_sim_puts(" (written ");
+    jim_sim_put_u32(write_cycles / frames_drawn);
+    jim_sim_puts(", calls ");
+    jim_sim_put_u32(calls_max);
+    jim_sim_puts(", bytes ");
+    jim_sim_put_u32(words_max * 2u);
+    jim_sim_puts(", pixels differing ");
+    jim_sim_put_u32(differ);
+    jim_sim_puts(") | list over strips, per cent ");
+    jim_sim_put_u32(cycles[0] ? cycles[2] / (cycles[0] / 100u) : 0u);
     jim_sim_puts("\n");
 }
 

@@ -74,7 +74,7 @@ static q31 run(uint32_t frames, int input)
 
 static const char *note(const char *name)
 {
-    const jim_canvas c = { pixels, 320, 160, 320, 0, 0 };
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_ui_begin();
     jim_engine_tape.draw(state, &c);
     const jim_ui_item *item = jim_ui_find(name);

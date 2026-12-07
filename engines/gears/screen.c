@@ -207,6 +207,10 @@ static void wall(const jim_canvas *c, jim_point a, jim_point b, int h, jim_rgb56
         int r0 = (edge - JIM_SUB / 2 + JIM_SUB - 1) >> 4, r1 = (edge + h - JIM_SUB / 2 + JIM_SUB - 1) >> 4;
         r0 = r0 < r_lo ? r_lo : r0;
         r1 = r1 > r_hi ? r_hi : r1;
+        if (c->list) { /* written down, not drawn (jim/gfx.h, jim_list) */
+            jim_fill(c, x, r0, x + 1, r1, colour);
+            continue;
+        }
         jim_rgb565 *pixel = c->pixels + (r0 - c->y0) * c->stride + (x - c->x0);
         for (int r = r0; r < r1; r++, pixel += c->stride) {
             *pixel = colour;
@@ -434,24 +438,5 @@ uint32_t gears_picture_key(const gears_picture *p)
 
 void gears_copy_art(const uint16_t *art, const struct jim_canvas *canvas)
 {
-    const jim_canvas *c = canvas;
-    const int y0 = c->y0 < 0 ? 0 : c->y0, y1 = c->y0 + c->height < GEARS_ART_ROWS ? c->y0 + c->height : GEARS_ART_ROWS;
-    const int x0 = c->x0 < 0 ? 0 : c->x0, x1 = c->x0 + c->width < GEARS_ART_W ? c->x0 + c->width : GEARS_ART_W;
-    for (int y = y0; y < y1; y++) {
-        const uint16_t *from = art + y * GEARS_ART_W + x0;
-        jim_rgb565 *to = c->pixels + (y - c->y0) * c->stride + (x0 - c->x0);
-        int n = x1 - x0;
-        if (!(((uintptr_t)from | (uintptr_t)to) & 3u)) { /* both on a word: two pixels a copy */
-            const uint32_t *f = (const uint32_t *)from;
-            uint32_t *t = (uint32_t *)to;
-            for (; n >= 2; n -= 2) {
-                *t++ = *f++;
-            }
-            from = (const uint16_t *)f;
-            to = (jim_rgb565 *)t;
-        }
-        while (n-- > 0) {
-            *to++ = *from++;
-        }
-    }
+    jim_image(canvas, art, GEARS_ART_W, 0, 0, GEARS_ART_W, GEARS_ART_ROWS);
 }

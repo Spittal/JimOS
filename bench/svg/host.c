@@ -24,7 +24,7 @@
 static jim_rgb565 screen[W * H];
 static int32_t acc[CELLS];
 static const svgp_raster raster = { acc, CELLS };
-static const jim_canvas canvas = { screen, W, H, W, 0, 0 };
+static const jim_canvas canvas = { screen, W, H, W, 0, 0, 0 };
 
 static svgp_shape shapes[512];
 static int16_t words[16384];
