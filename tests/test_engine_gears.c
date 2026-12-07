@@ -18,7 +18,7 @@
 #define GOLDEN_GRIND 0xebd40d3eu
 /* The screen (screen.c): its pixels, everything on, eight notes sounding. Look at it before changing this:
  * ./jimos screenshot out.png --do "press synth; ..." (tests/ui/gears.jss draws the same). */
-#define GOLDEN_SCREEN 0x857d7b35u
+#define GOLDEN_SCREEN 0x3f22bd81u
 
 #define MAX_BLOCK 64u
 #define STATE_WORDS 2048u

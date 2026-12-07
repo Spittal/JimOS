@@ -51,7 +51,7 @@
 #define TICK_SHIFT 5
 #define VOICE_GAIN ((q15)11469) /* 0.35 a voice */
 #define NOT_TURNED 0xFFu
-#define TURNING_FRAMES 24       /* the others stay dim about 0.8 s after a turn (the frame clock: 30 a second) */
+#define TURNING_FRAMES 24       /* a turned shape's name stays about 0.8 s (the frame clock: 30 a second) */
 
 /* The owner, 2026-12-06: the filter first. Blue cutoff, green resonance, white shape, orange sub; with shift, blue grind,
  * green grind after, white the filter envelope, orange detune. */
@@ -138,7 +138,7 @@ typedef struct gears_state {
     /* The screen (screen.c): written here and in idle(), read by draw(). */
     q15 resonance;          /* as set (the damping doesn't map back to it) */
     uint16_t frame;         /* frames drawn: the sparks' flicker, the art's pace */
-    uint8_t turning;        /* GEARS_PART_* of the parameter last set: the other parts dim */
+    uint8_t turning;        /* GEARS_PART_* of the parameter last set: its name shows (E177: nothing dims) */
     uint8_t turning_frames; /* frames until they don't */
     uint8_t turned;         /* that parameter: its name on screen, if it has one (NOT_TURNED: a load) */
     bool fresh;             /* a parameter was set since the last frame (idle() clears it) */
@@ -360,7 +360,7 @@ static void handle_event(void *state, const jim_event *event)
     case JIM_EVENT_PARAM:
         set_param(s, event->param, event->value);
         if (s->fresh && s->turned != event->param) {
-            /* Another parameter in the same frame: a sound or preset loading, not a hand. Nothing dims (one frame
+            /* Another parameter in the same frame: a sound or preset loading, not a hand. No name shows (one frame
              * still runs, so idle() sees this frame end). */
             s->turned = NOT_TURNED;
             s->turning = GEARS_PART_NONE;
@@ -657,7 +657,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_ui_note("gears.grind", s->after ? "after" : "before", a.x0, a.y0, w, h); /* where the grind sits */
 }
 
-/* Redrawn while it sounds (the gears turn) and while a part is being turned (the others dim). */
+/* Redrawn while it sounds (the gears turn) and while a part is being turned (its name shows). */
 static JIM_COLD int animating(const void *state)
 {
     const gears_state *s = state;

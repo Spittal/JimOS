@@ -8336,3 +8336,17 @@ its values onto the new controls (no compatibility, the owner).
 **Measured:** simulator, Gears' frame 3.16 M -> 2.90 M cycles (the list 1.18 M -> 0.98 M, 12.1 K words); on the
 unit, from RAM: four notes 15.0 ms a present (17.6 before), one note 13.2 ms: both under a 60-a-second frame (16.7
 ms). 0 late; stack least free 484 bytes. The frame clock still caps at 30.
+
+## E177: Gears' teeth fixed to the gear; nothing dims (2026-12-07, platform lane; the owner: "the teeth on the gears keep flashing in and out", "don't lower the opacity of the other parts")
+
+**The flashing:** each gear's outline was sampled at fixed angles on the screen (6 a tooth) while the teeth's wave
+slid through them as the gear turned. A square tooth's edges, and a pulse narrower than a sixth of a tooth (the pulse
+span narrows to a tenth), fell between samples in some frames and on them in others: teeth came and went. Now the
+points are fixed to the gear and turn with it (`outline()`), each tooth sampled at the same phases every frame; for
+the square and pulse span the points sit at the edges (either side, 1/64 of a tooth), so a narrow tooth always shows,
+with square sides. Four consecutive frames of a narrow pulse turning (the simulator): every tooth in each.
+
+**No dimming:** turning an encoder changes its parameter and its part responds; the other parts keep their brightness
+(`dim_for` and DIM gone). A turned shape's name still shows top left for 0.8 s.
+
+Goldens and Gears' screen hash changed on purpose (looked at: gears-sine, gears-square).
