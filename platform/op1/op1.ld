@@ -24,7 +24,7 @@
  *                                    the video underrun
  *   .bulk       SDRAM                0x00100000, 31 MB, not loaded: the big memory modules ask for (the
  *                                    tape's tracks, tape.md), cleared by memory DMA (bulk.c)
- *   .sdram      SDRAM                after it, not loaded (buffers)
+ *   .sdram      SDRAM                with .sdram_bss, zeroed by crt0 (buffers; E188)
  *   .persist    SDRAM                0x02400000, not loaded, never zeroed: what outlives an image
  *                                    run from RAM (E45): the frame buffer, the video's DMA
  *                                    descriptor, the hand-off record
@@ -155,25 +155,6 @@ SECTIONS
         . = ALIGN(4);
         __bss_end = .;
     } > l1_data_a
-    .sdram_bss (NOLOAD) : {
-        . = ALIGN(4);
-        __sdram_bss_start = .;
-        *libjim_gfx.a:*(.bss .bss.* COMMON)
-        *libjim_hal.a:*(.bss .bss.* COMMON)
-        *libjim_ui.a:*(.bss .bss.* COMMON)
-        *libjim_os.a:*(.bss .bss.* COMMON)
-        *libjim_engine_*.a:*(.bss .bss.* COMMON) /* E170: a module's own statics (drawing's, main loop): its state is
-                                                   * the core's to place (ADR 0013), so none is on the audio path */
-        *usb.c.obj(.bss .bss.* COMMON) /* polled from the main loop */
-        *disk.c.obj(.bss .bss.* COMMON) /* disk mode: main loop only */
-        *disk_scsi.c.obj(.bss .bss.* COMMON)
-        *disk_mode.c.obj(.bss .bss.* COMMON)
-        . = ALIGN(4);
-        __sdram_bss_end = .;
-    } > sdram /* zeroed by crt0. E156: in SDRAM, cached (write-through), since bank A's second half became the data cache.
-               * E63 put it in L1: uncached, the UI kit's 5.6 KB record of what is drawn, rewritten at every tile, starved
-               * the video (E40's cause again); E103's DMA-first order and the cache answer that now (the bursttest) */
-    .sdram (NOLOAD) : { *(.sdram .sdram.*) } > sdram
     /* tape.md T1: the big memory modules ask for, not loaded; cleared by memory DMA (bulk.c) */
     .bulk (NOLOAD) : { *(.bulk .bulk.*) } > bulk
     /* ADR 0009: the slow arena (effects' and samplers' big memory), not loaded, above everything an image or the
@@ -219,6 +200,32 @@ SECTIONS
         *disk.c.obj(.rodata .rodata.*) /* disk mode: main loop only */
         *disk_scsi.c.obj(.rodata .rodata.*)
         *disk_mode.c.obj(.rodata .rodata.*)
+    } > sdram
+    /* E188: the zeroed and unloaded sections after the loaded read-only data, so they end the segment and its zeros
+     * aren't in the image (before, .sdram_rodata after them put .sdram_bss's zeros in the file: 100 KB of a screen
+     * buffer took the image past the 1 MB a RAM run accepts) */
+    .sdram_bss (NOLOAD) : {
+        . = ALIGN(4);
+        __sdram_bss_start = .;
+        *libjim_gfx.a:*(.bss .bss.* COMMON)
+        *libjim_hal.a:*(.bss .bss.* COMMON)
+        *libjim_ui.a:*(.bss .bss.* COMMON)
+        *libjim_os.a:*(.bss .bss.* COMMON)
+        *libjim_engine_*.a:*(.bss .bss.* COMMON) /* E170: a module's own statics (drawing's, main loop): its state is
+                                                   * the core's to place (ADR 0013), so none is on the audio path */
+        *usb.c.obj(.bss .bss.* COMMON) /* polled from the main loop */
+        *disk.c.obj(.bss .bss.* COMMON) /* disk mode: main loop only */
+        *disk_scsi.c.obj(.bss .bss.* COMMON)
+        *disk_mode.c.obj(.bss .bss.* COMMON)
+        /* E188: .sdram's buffers zeroed with them: they were in the image as zeros until E188 put these sections after
+         * .sdram_rodata, and some expect zeros (the display's `copied`, disk mode's and the store's state) */
+        *(.sdram .sdram.*)
+        . = ALIGN(4);
+        __sdram_bss_end = .;
+    } > sdram /* zeroed by crt0. E156: in SDRAM, cached (write-through), since bank A's second half became the data cache.
+               * E63 put it in L1: uncached, the UI kit's 5.6 KB record of what is drawn, rewritten at every tile, starved
+               * the video (E40's cause again); E103's DMA-first order and the cache answer that now (the bursttest) */
+    .sdram_end (NOLOAD) : {
         . = ALIGN(32);
         ___sdram_used_end = .; /* E171: the write-back page's used part ends here (cache.c flushes it) */
     } > sdram

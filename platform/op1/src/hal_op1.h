@@ -19,6 +19,9 @@ void jim_hal_op1_set_time(uint32_t ms);
 int jim_hal_op1_log_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max);
 /* Vendor request 7, the screen (hal_op1.c's comment, E64): the reply into `out`, or -1. */
 int jim_hal_op1_screen_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max);
+/* E188: the screen stream's next frame, when the computer wants one (usb.c). Main loop. */
+void jim_hal_op1_screen_stream(void);
+uint32_t jim_hal_op1_screen_stream_cycles(void);
 
 /* Standby (E76): the video stopped and the panel's supply off, until a restart; presenting stops. */
 void jim_hal_op1_panel_off(void);

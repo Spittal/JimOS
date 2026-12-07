@@ -93,12 +93,13 @@ static const uint8_t config_descriptor[18] = {
  * carries what it made, 44 or 45 frames). The audio control interface's collection holds both streaming interfaces;
  * its two terminals are the OP-1 (an input terminal) and the stream to the computer. */
 #define AUDIO_MAX_PACKET 192u /* 48 frames: 45 and a correction, with room */
-#define MIDI_CONFIG_BYTES (9u + 9u + 9u + 11u + 12u + 9u + 12u + 9u + 9u + 7u + 6u + 6u + 9u + 9u + 9u + 5u + 9u + 5u + \
+#define MIDI_CONFIG_BYTES (9u + 9u + 7u + 9u + 11u + 12u + 9u + 12u + 9u + 9u + 7u + 6u + 6u + 9u + 9u + 9u + 5u + 9u + 5u + \
                            9u + 9u + 7u + 11u + 9u + 7u + 9u + 9u + 7u + 11u + 9u + 7u + 9u)
 #define AC_BYTES (11u + 12u + 9u + 12u + 9u)
 static const uint8_t midi_config_descriptor[MIDI_CONFIG_BYTES] = {
     9, 2, MIDI_CONFIG_BYTES & 0xFF, MIDI_CONFIG_BYTES >> 8, 5, 1, JIM_OP1_USB_CONFIGURATION, 0x80, 50,
-    9, 4, 0, 0, 0, 0xFF, 0, 0, JIM_OP1_USB_INTERFACE, /* the vendor interface (the developer commands) */
+    9, 4, 0, 0, 1, 0xFF, 0, 0, JIM_OP1_USB_INTERFACE, /* the vendor interface (the developer commands) */
+    7, 5, 0x87, 2, 64, 0, 0,                          /* E188: its bulk IN endpoint 7, the screen; 512 at high speed */
     9, 4, 1, 0, 0, 1, 1, 0, 0,                        /* audio control */
     11, 0x24, 1, 0x00, 0x01, AC_BYTES, 0, 3, 2, 3, 4, /* its header: ADC 1.0, streaming interfaces 2 (MIDI), 3, 4 */
     12, 0x24, 2, 1, 0x00, 0x06, 0, 2, 0x03, 0x00, 0, 0, /* input terminal 1: external (the OP-1), 2 channels, L R */
@@ -129,21 +130,23 @@ static const uint8_t midi_config_descriptor[MIDI_CONFIG_BYTES] = {
     7, 0x25, 1, 0x00, 0, 0, 0,                        /* its general: no controls */
     9, 5, 0x83, 0x11, 3, 0, 1, 2, 0,                  /* isochronous IN endpoint 3: feedback, 3 bytes (10.14) */
 };
-_Static_assert(sizeof midi_config_descriptor == 267u, "the MIDI and audio configuration's length");
+_Static_assert(sizeof midi_config_descriptor == 274u, "the MIDI and audio configuration's length");
 /* The bytes that differ by speed (step 5, E185): MIDI's two bulk endpoints' wMaxPacketSize (64 at full speed, 512 at
  * high speed: USB 2.0 5.8.3) and the audio endpoint's bInterval (1 frame at full speed; 4, every 8 microframes, at
  * high speed: 9.6.6). */
-#define MIDI_OUT_MAXP 130u
-#define MIDI_IN_MAXP 144u
-#define AUDIO_INTERVAL 196u
-#define AUDIO_OUT_INTERVAL 248u
-#define FEEDBACK_MAXP 262u
-#define FEEDBACK_INTERVAL 264u
+#define SCREEN_MAXP 22u
+#define MIDI_OUT_MAXP 137u
+#define MIDI_IN_MAXP 151u
+#define AUDIO_INTERVAL 203u
+#define AUDIO_OUT_INTERVAL 255u
+#define FEEDBACK_MAXP 269u
+#define FEEDBACK_INTERVAL 271u
 static uint8_t speed_config[MIDI_CONFIG_BYTES];
 
 /* The MIDI and audio configuration for a speed (1 high), as GET_DESCRIPTOR(configuration) or, typed 7, as the
  * other-speed configuration (9.6.4). */
-_Static_assert(MIDI_OUT_MAXP == 9u + 9u + 9u + 11u + 12u + 9u + 12u + 9u + 9u + 7u + 6u + 6u + 9u + 9u + 4u, "MIDI OUT");
+_Static_assert(SCREEN_MAXP == 9u + 9u + 4u, "the screen endpoint's size");
+_Static_assert(MIDI_OUT_MAXP == 9u + 9u + 7u + 9u + 11u + 12u + 9u + 12u + 9u + 9u + 7u + 6u + 6u + 9u + 9u + 4u, "MIDI OUT");
 _Static_assert(MIDI_IN_MAXP == MIDI_OUT_MAXP + 9u + 5u, "MIDI IN's size");
 _Static_assert(AUDIO_INTERVAL == MIDI_IN_MAXP + 5u + 5u + 9u + 9u + 7u + 11u + 6u, "the audio endpoint's interval");
 _Static_assert(AUDIO_OUT_INTERVAL == AUDIO_INTERVAL + 3u + 7u + 9u + 9u + 7u + 11u + 6u, "the OUT endpoint's interval");
@@ -155,8 +158,8 @@ static const uint8_t *config_for(int high, uint8_t type)
         speed_config[i] = midi_config_descriptor[i];
     }
     speed_config[1] = type;
-    speed_config[MIDI_OUT_MAXP] = speed_config[MIDI_IN_MAXP] = high ? 0x00 : 64;
-    speed_config[MIDI_OUT_MAXP + 1] = speed_config[MIDI_IN_MAXP + 1] = high ? 0x02 : 0x00;
+    speed_config[MIDI_OUT_MAXP] = speed_config[MIDI_IN_MAXP] = speed_config[SCREEN_MAXP] = high ? 0x00 : 64;
+    speed_config[MIDI_OUT_MAXP + 1] = speed_config[MIDI_IN_MAXP + 1] = speed_config[SCREEN_MAXP + 1] = high ? 0x02 : 0;
     speed_config[AUDIO_INTERVAL] = speed_config[AUDIO_OUT_INTERVAL] = speed_config[FEEDBACK_INTERVAL] = high ? 4 : 1;
     /* the feedback is 10.14 frames a millisecond in 3 bytes at either speed: the Mac's USB Audio 1.0 driver reads it so
      * at high speed too (E186: sent as USB 2.0 5.12.4.2's 16.16 a microframe, it was ignored and the ring drained) */
@@ -211,6 +214,11 @@ static const uint8_t disk_config_descriptor[DISK_CONFIG_BYTES] = {
 #define USB_EP6_RXCSR REG(0x38C)
 #define USB_EP6_RXCOUNT REG(0x390)
 #define RXCSR_ISO 0x4000u /* ISO_R, p26-12x */
+/* E188: the screen stream, endpoint 7 (from 0xFFC03BC0; FIFO 0xFFC038B8, 1024 bytes: two 512-byte packets) */
+#define USB_EP7_TXMAXP REG(0x3C0)
+#define USB_EP7_TXCSR REG(0x3C4)
+#define USB_EP7_TXCOUNT REG(0x3E8)
+#define USB_EP7_FIFO REG(0x0B8)
 /* E186: the feedback, endpoint 3 (from 0xFFC03AC0; FIFO 0xFFC03898, 128 bytes) */
 #define USB_EP3_TXMAXP REG(0x2C0)
 #define USB_EP3_TXCSR REG(0x2C4)
@@ -220,10 +228,10 @@ static const uint8_t disk_config_descriptor[DISK_CONFIG_BYTES] = {
 #define TXCSR_ISO 0x4000u /* p26-119 */
 
 /* Step 2: the master, 16-bit stereo, from the render (IVG11) to the start of frame (IVG10). Neither nests in the
- * other (E183), so the two indices need no more than volatile. In SDRAM: L1 data is full. */
+ * other (E183), so the two indices need no more than volatile. In SDRAM (usb.c's .bss, op1.ld): L1 data is full. */
 #define AUDIO_RING 1024u                       /* frames, a power of 2: 23 ms */
 #define AUDIO_LEAD 256u                        /* frames the start of frame aims to leave: two renders */
-static uint32_t audio_ring[AUDIO_RING] __attribute__((section(".sdram")));
+static uint32_t audio_ring[AUDIO_RING]; /* usb.c's .bss: SDRAM, zeroed at start, never loaded (op1.ld) */
 static volatile uint32_t audio_write, audio_read; /* frames, free-running */
 static volatile int audio_streaming;            /* the host chose alternate 1 */
 static uint32_t audio_acc;                      /* tenths of a frame: 44.1 a millisecond */
@@ -231,7 +239,7 @@ static volatile uint32_t audio_packets, audio_short, audio_long, audio_empty, au
 
 /* E186: the computer's sound, from the start of frame (IVG10) to the render (IVG11), as the other way. */
 #define IN_LEAD 320u /* frames the feedback steers the ring to: a render's 128 and two packets' more */
-static uint32_t in_ring[AUDIO_RING] __attribute__((section(".sdram")));
+static uint32_t in_ring[AUDIO_RING];
 static volatile uint32_t in_write, in_read;
 static volatile int in_streaming;
 static volatile uint32_t in_packets, in_dropped, in_short, in_feedback;
@@ -239,6 +247,17 @@ static volatile int in_primed;  /* the render takes from the ring only once IN_L
 static int32_t in_integral;     /* the feedback's integral of the ring's error: frames x packets */
 static volatile uint32_t in_level; /* frames waiting at the last feedback */
 #define FEEDBACK_SPAN 16384 /* E186: the feedback moves at most a frame a millisecond either way */
+
+/* E188: the screen stream. The computer asks for it (JIM_OP1_USB_STREAM_REQUEST); the main loop puts a whole frame
+ * in `screen` (jim_op1_usb_screen_buffer, then _send) when the last has gone; the start of frame loads it into endpoint
+ * 7's FIFO, as many packets as there is room for, and the computer reads them in bulk. A frame ends with a short
+ * packet: its length is never a multiple of 512 or 64. */
+#define SCREEN_BYTES (JIM_OP1_USB_SCREEN_HEADER + 320u * 160u * 2u)
+static uint8_t screen[SCREEN_BYTES] __attribute__((aligned(32))); /* .sdram_bss: cached, not in the image */
+static volatile uint32_t screen_length, screen_sent; /* 0: none waiting */
+static volatile int screen_on;
+static volatile uint32_t screen_frames, screen_cycles; /* frames sent; the start of frame's cycles loading them */
+_Static_assert(SCREEN_BYTES % 512u != 0u && SCREEN_BYTES % 64u != 0u, "a frame ends with a short packet");
 
 static const jim_op1_usb_disk_ops *disk_ops;
 static int disk_configured;
@@ -447,6 +466,60 @@ static void audio_in_select(int on)
     __asm__ volatile("STI %0;" : : "d"(mask));
 }
 
+static void screen_load(void);
+
+/* E188: endpoint 7's FIFO given the frame waiting's next packet if it has room (one a start of frame), each the
+ * endpoint's size but the last. */
+static void screen_send(void)
+{
+    const uint32_t t0 = jim_op1_cycles();
+    screen_load();
+    screen_cycles = screen_cycles + (jim_op1_cycles() - t0);
+}
+
+static void screen_load(void)
+{
+    const uint32_t packet = high_speed() ? 512u : 64u;
+    if (USB_EP7_TXCSR & TXCSR_TXPKTRDY) {
+        return; /* the FIFO full: both packets queued */
+    }
+    const uint32_t n = screen_length - screen_sent < packet ? screen_length - screen_sent : packet;
+    const uint16_t *from = (const uint16_t *)(screen + screen_sent);
+    for (uint32_t i = 0; i < n / 2u; i++) {
+        USB_EP7_FIFO = from[i];
+    }
+    USB_EP7_TXCSR = TXCSR_TXPKTRDY;
+    screen_sent += n;
+    if (screen_sent == screen_length) {
+        screen_length = 0;
+        screen_frames = screen_frames + 1u;
+    }
+}
+
+int jim_op1_usb_screen_wanted(void)
+{
+    return screen_on && !screen_length;
+}
+
+uint8_t *jim_op1_usb_screen_buffer(void)
+{
+    return screen;
+}
+
+void jim_op1_usb_screen_send(void)
+{
+    screen_sent = 0;
+    screen_length = SCREEN_BYTES;
+}
+
+uint32_t jim_op1_usb_screen_frames(uint32_t *cycles)
+{
+    if (cycles) {
+        *cycles = screen_cycles;
+    }
+    return screen_frames;
+}
+
 void jim_op1_usb_audio_put(const int32_t *left, const int32_t *right, uint32_t frames)
 {
     if (!audio_streaming) {
@@ -504,6 +577,9 @@ static void __attribute__((noinline)) usb_common(void)
         }
         if (in_streaming) {
             audio_receive();
+        }
+        if (screen_length) {
+            screen_send();
         }
     }
     common_events = (uint16_t)(common_events | (got & (uint16_t)~INTRUSB_SOF));
@@ -728,6 +804,17 @@ static void setup(const uint8_t *p)
         }
         return;
     }
+    if (type == 0x40 && request == JIM_OP1_USB_STREAM_REQUEST && length == 0 && midi_configured) {
+        uint32_t mask; /* E188: the screen stream on (value 1) or off; a frame half sent is dropped */
+        __asm__ volatile("CLI %0;" : "=d"(mask));
+        screen_on = value == 1u && interrupt_on;
+        screen_length = 0;
+        USB_EP7_TXCSR = TXCSR_FLUSH;
+        USB_EP7_TXCSR = TXCSR_FLUSH;
+        __asm__ volatile("STI %0;" : : "d"(mask));
+        no_data();
+        return;
+    }
     if (type == 0x40 && request == JIM_OP1_USB_RESTART_REQUEST && value == JIM_OP1_USB_RESTART_VALUE &&
         length == 0) {
         restart_asked = 1; /* acknowledged now; the image restarts after the status stage (SAFETY.md S5) */
@@ -865,6 +952,12 @@ static void setup(const uint8_t *p)
                 USB_EP3_TXMAXP = 4;
                 audio_in_alternate = 0;
                 audio_in_select(0);
+                /* E188: the screen's endpoint 7 TX (EP7_TX_ENA bit 7), bulk */
+                USB_GLOBAL_CTL = (uint16_t)(USB_GLOBAL_CTL | 0x0080u);
+                USB_EP7_TXMAXP = high_speed() ? 512u : 64u;
+                USB_EP7_TXCSR = TXCSR_CLEAR_TOGGLE | TXCSR_FLUSH;
+                screen_on = 0;
+                screen_length = 0;
             }
             no_data();
             return;
@@ -1200,6 +1293,8 @@ void jim_op1_usb_poll(void)
             disk_configured = 0;
             audio_alternate = audio_in_alternate = 0;
             audio_streaming = in_streaming = 0;
+            screen_on = 0;
+            screen_length = 0;
         }
     }
     const uint16_t tx = USB_INTRTX;

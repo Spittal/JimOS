@@ -56,6 +56,7 @@ beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its b
 ./jimos log --target device --for 20   # follow the unit's log for 20 s (--once: what's there now)
 ./jimos do "down c4; wait 500; up c4; turn enc1 5"   # input events to the unit over USB (E61; S5)
 ./jimos screenshot out.png --target device   # what the unit shows, as a PNG (E64; reads only; --target emu: op1emu)
+python3 -I tools/screen_stream.py 10 --png last.png   # the unit's screen streamed over USB, whole frames (E188)
 ./jimos crash --target device   # the last crash the unit recorded, decoded with the ELF's symbols (E69; reads only)
 ./jimos ls samples              # the unit's files (ADR 0011): ls PATH, pull PATH OUT, push FILE PATH, rm PATH (S5)
 ./jimos backup out.tar          # every file but /OP1_vdk.ldr into a tar (--all: it too); restore IN.tar puts them back

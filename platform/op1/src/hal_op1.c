@@ -30,6 +30,7 @@
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_twi.h"
 #include "jim/platform/op1_audio.h"
+#include "jim/platform/op1_usb.h"
 #include "jim/platform/op1_codec.h"
 
 #include "jim/os.h"
@@ -48,6 +49,8 @@ static jim_op1_screen panel_screen;
  * told to stream. `panel_frames[1]` null: one frame, drawn while shown (the other panels). */
 static jim_rgb565 *panel_frames[2];
 static int queued;
+static uint32_t queued_serial, streamed_serial; /* E188: frames queued; the last one streamed */
+static uint32_t stream_cycles; /* E188: the main loop's cycles copying frames for the stream, since start */
 /* E179: the panel's refresh, measured at start from the video's position: cycles a refresh, the last frame start seen,
  * and the refreshes counted since. 0 cycles: not measured (one frame, or the other panels). */
 static uint32_t refresh_cycles, refresh_start, refresh_count;
@@ -187,6 +190,7 @@ static frame_stats frames;
 static uint16_t list_words[32768] __attribute__((section(".sdram"), aligned(32))); /* E170: Gears' runs, 13 K */
 static jim_list list __attribute__((section(".sdram")));
 static uint32_t present_rows(int x0, int y0, int x1, int y1);
+static void capture_finish(int frame);
 
 /* E169: the frame to draw into. With two frames, the one not shown: the one queued last must be streaming first (the
  * video takes it at its next refresh), so this waits for that refresh at most, a pass that presents faster than the
@@ -209,6 +213,7 @@ static uint32_t back_frame(int *back)
         frames.swap_late++;
     }
     *back = queued ^ 1;
+    capture_finish(*back); /* E188: the stream's copy of it done before it is drawn into */
     return jim_op1_cycles() - t0;
 }
 
@@ -344,6 +349,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     if (panel_frames[1] && back >= 0) { /* E169: shown whole from the panel's next refresh */
         stream(panel_frames[back], 2u);
         queued = back;
+        queued_serial++; /* E188: a new whole frame for the screen stream */
     } else {
         jim_op1_display_show(panel_frame, panel_screen);
     }
@@ -610,6 +616,107 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text)
     log_put(": ");
     log_put(text);
     log_put("\n");
+}
+
+/* E188: the screen stream (usb.c): when the computer wants a frame and the last has gone, the frame queued last, whole,
+ * copied as the screen request reads it, column by column; once per frame queued (a still screen sends one, then
+ * nothing), the first at once. By memory DMA (the frame is uncached and the video comes first on SDRAM: the core's
+ * reads took 23 ms a frame), in chunks of CAPTURE_COLUMNS columns, one a main-loop pass: a whole frame at once (100 KB,
+ * 8 ms) held the bus so long the audio's render, waiting on SDRAM behind it, was late 400 times in 20 s, and chunks
+ * of 5 KB still held the audio's interrupt off near its input's deadline. A present about to draw into the frame
+ * being copied drops the copy (capture_finish): no frame is ever torn. */
+#define CAPTURE_COLUMNS 8 /* 2.5 KB, about 0.2 ms of memory DMA */
+static int capture_frame = -1, capture_next; /* the frame being copied (-1: none), its next column */
+static uint32_t capture_dropped;              /* copies a present overtook */
+
+/* Columns [x, x + n) of the frame being copied: column x is line first - x, so lines go down through memory, past
+ * the frame's wrap to its last line. */
+static int capture_columns(int x, int n)
+{
+    const int w = panel_screen.width, h = panel_screen.height, stride = panel_screen.stride;
+    uint8_t *to = jim_op1_usb_screen_buffer() + JIM_OP1_USB_SCREEN_HEADER;
+    const int16_t modify = (int16_t)(-stride * 2 - (h / 2 - 1) * 4);
+    while (n > 0 && x < w) {
+        int line = panel_screen.first - x;
+        if (line < 0) {
+            line += panel_screen.lines;
+        }
+        const int run = line + 1 < n ? line + 1 : n; /* down to line 0 at most: then the wrap */
+        if (jim_op1_mdma_gather(to + x * h * 2, panel_frames[capture_frame] + line * stride, (uint16_t)(h / 2),
+                                (uint16_t)run, modify)) {
+            return -1;
+        }
+        x += run;
+        n -= run;
+    }
+    return 0;
+}
+
+static void capture_step(int columns)
+{
+    if (capture_frame < 0) {
+        return;
+    }
+    const int w = panel_screen.width;
+    const int n = w - capture_next < columns ? w - capture_next : columns;
+    const uint32_t t0 = jim_op1_cycles();
+    const int failed = capture_columns(capture_next, n);
+    stream_cycles += jim_op1_cycles() - t0;
+    capture_next += n;
+    if (failed) {
+        capture_frame = -1; /* dropped; the next frame queued is tried */
+    } else if (capture_next >= w) {
+        capture_frame = -1;
+        jim_op1_usb_screen_send();
+    }
+}
+
+/* Before a present draws into `frame`: a copy of it under way is dropped (finishing it at once is a burst on SDRAM that
+ * holds the audio's interrupt off); the next frame queued is copied instead. */
+static void capture_finish(int frame)
+{
+    if (capture_frame == frame) {
+        capture_frame = -1;
+        capture_dropped++;
+    }
+}
+
+void jim_hal_op1_screen_stream(void)
+{
+    static int first = 1;
+    if (capture_frame >= 0) {
+        capture_step(CAPTURE_COLUMNS);
+        return;
+    }
+    if (!jim_op1_usb_screen_wanted()) {
+        first = 1;
+        return;
+    }
+    const int w = panel_screen.width, h = panel_screen.height;
+    if (!panel_frames[1] || w <= 0 || h <= 0 || w > 320 || h > 160 || (h & 1) || (panel_screen.stride & 1) ||
+        ((uint32_t)panel_frames[queued] & 3u) || (!first && streamed_serial == queued_serial)) {
+        return;
+    }
+    first = 0;
+    streamed_serial = queued_serial;
+    uint8_t *out = jim_op1_usb_screen_buffer();
+    const uint32_t us = jim_op1_cycles() / JIM_OP1_CYCLES_PER_US;
+    const uint8_t header[JIM_OP1_USB_SCREEN_HEADER] = {
+        'J', 'S', 'C', 'R', (uint8_t)queued_serial, (uint8_t)(queued_serial >> 8), (uint8_t)(queued_serial >> 16),
+        (uint8_t)(queued_serial >> 24), (uint8_t)us, (uint8_t)(us >> 8), (uint8_t)(us >> 16), (uint8_t)(us >> 24),
+        (uint8_t)w, (uint8_t)(w >> 8), (uint8_t)h, (uint8_t)(h >> 8),
+    };
+    for (unsigned i = 0; i < sizeof header; i++) {
+        out[i] = header[i];
+    }
+    capture_frame = queued;
+    capture_next = 0;
+    capture_step(CAPTURE_COLUMNS);
+}
+
+uint32_t jim_hal_op1_screen_stream_cycles(void)
+{
+    return stream_cycles;
 }
 
 int jim_hal_op1_screen_reply(uint16_t value, uint16_t index, uint8_t *out, unsigned max)

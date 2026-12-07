@@ -937,6 +937,7 @@ int main(void)
     uint32_t last = jim_op1_cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
+        jim_hal_op1_screen_stream(); /* E188: the screen to a computer that asks for it */
 #ifdef JIM_TEST_RESTART_MS
         if (now_ms >= JIM_TEST_RESTART_MS) { /* jimos-os-miditest: back to the installed image, whatever happens */
             jim_hal_log(JIM_LOG_WARN, "test", "restarting into the installed image, as planned");
@@ -1007,6 +1008,31 @@ int main(void)
                 }
                 sof_logged_at = now_ms;
                 sof_was = sof;
+            }
+            { /* E188: the screen stream's frames and costs, every 10 s while it sends */
+                static uint32_t at, frames_was, isr_was, copy_was;
+                if (now_ms - at >= 10000u) {
+                    uint32_t isr;
+                    const uint32_t frames = jim_op1_usb_screen_frames(&isr), copy = jim_hal_op1_screen_stream_cycles();
+                    if (at && frames != frames_was) {
+                        const uint32_t n = frames - frames_was;
+                        char line[96], d[12];
+                        jim_str_copy(line, sizeof line, "screen stream: frames ");
+                        jim_decimal(d, (int32_t)n);
+                        jim_str_append(line, sizeof line, d);
+                        jim_str_append(line, sizeof line, ", copy us a frame ");
+                        jim_decimal(d, (int32_t)((copy - copy_was) / n / JIM_OP1_CYCLES_PER_US));
+                        jim_str_append(line, sizeof line, d);
+                        jim_str_append(line, sizeof line, ", sending us a frame ");
+                        jim_decimal(d, (int32_t)((isr - isr_was) / n / JIM_OP1_CYCLES_PER_US));
+                        jim_str_append(line, sizeof line, d);
+                        jim_hal_log(JIM_LOG_INFO, "usb", line);
+                    }
+                    at = now_ms;
+                    frames_was = frames;
+                    isr_was = isr;
+                    copy_was = copy;
+                }
             }
             static int ready_logged;
             if (jim_op1_usb_midi_ready() != ready_logged) {

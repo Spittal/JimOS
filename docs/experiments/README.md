@@ -8694,3 +8694,38 @@ ms); the emulator gate (the panel's 106 steps and the display's 27 values as TE-
 SOUND27, the Mac sent 46 commands, read no sector and ejected the volume 1.8 s after disk mode started (the unit's log:
 "ejected: saving", nothing written). E159 had mounted it on 2026-12-06. Not explained yet: the Mac's own log isn't
 readable from the tools here; a removable-storage policy, or a change since E159, are the leads.
+
+## E188: The screen streamed over USB (the USB plan's step 6); the image half its size (2026-12-07, platform lane)
+
+**The manual:** bulk IN at high speed is 512-byte packets on endpoints 5-7 (Table 26-1's 1024-byte FIFOs, double
+buffering p26-14); a transfer ends at a short packet. The memory DMA's 2D mode with a signed Y_MODIFY walks rows down
+through memory (HRM p6-80).
+
+**The device:** the developer interface gains bulk IN endpoint 7 (512 bytes at high speed, 64 at full). Vendor request
+14 (value 1 on, 0 off) starts the stream. When the computer wants a frame and the last has gone, the frame queued last
+is copied into a buffer in `usb.c` with a 16-byte header ("JSCR", its number, its time in microseconds, width,
+height) and the pixels column by column (RGB565), as the screenshot request sends them; a still screen sends one frame,
+then nothing. The start-of-frame handler (IVG10, 8000 a second at high speed) loads one 512-byte packet when endpoint
+7 has room. `tools/screen_stream.py SECONDS [--png LAST.png] [--frames DIR]` reads it (libusb).
+
+**What the copy costs, measured on the unit with the tape rolling (the display at 42 a second without the stream):**
+
+| The copy | Stream a second | Display a second | Audio late | Main loop a frame |
+|---|---|---|---|---|
+| The core, pixel by pixel (the frame is uncached; the video comes first on SDRAM) | 22.4 | 22 | 0 | 23 ms |
+| Memory DMA, the whole frame at once (100 KB) | 42.2 | 42 | **397 in 10 s** (the render waiting on SDRAM) | 8 ms |
+| Memory DMA in 16-column chunks, a chunk a pass | 33.8 | 42 | 0 | 8.5 ms in chunks |
+| ... 2-column chunks, a frame a present overtakes dropped | 11.1 | 42 | 0 | |
+| **... 8-column chunks, dropped when overtaken (kept)** | **21.1** | **42** | **0** | 8.7 ms in chunks |
+
+The handler's loading costs about 3.5 ms a frame. Loading in 128-byte pieces made no difference to what's below, so
+whole packets stay. **Open:** while the screen streams, the audio's render reads the codec's input within 4 words of
+its DMA crossing halves more often (`audio: ... in xxxx/664` in 30 s; 0 without the stream, and 0 with USB audio
+alone at the same interrupt rate): near-misses, not glitches heard, but a recording of the input made while the
+screen streams could catch one. Not explained yet.
+
+**The image half its size.** The copy's buffer first went in `.sdram_bss` and the image grew by its 100 KB, past the
+1 MB a RAM run accepts (the installed SOUND27 refused the chunks): `.sdram_rodata` came after the zeroed sections in the
+same ELF segment, so their zeros were in the file, as they had always been. op1.ld now puts `.sdram_bss` (and `.sdram`,
+zeroed by crt0 with it, as the file's zeros had made it) after `.sdram_rodata`: jimos-os is 457 KB, was 981 KB; a RAM run
+takes 1.1 s, was 5-6 s.

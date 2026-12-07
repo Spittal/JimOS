@@ -49,6 +49,13 @@ void jim_op1_usb_audio_stats(uint32_t out[6]);
 /* jimos-os-usbtest: the stream carries a frame count (left the low 16 bits, right the high), so a recording shows
  * every frame lost or repeated between the render and the computer. */
 void jim_op1_usb_audio_test(int on);
+/* E188: 1 if the computer streams the screen and the last frame has gone: the main loop may fill the buffer
+ * (JIM_OP1_USB_SCREEN_HEADER + 320 x 160 x 2 bytes) and send it. */
+int jim_op1_usb_screen_wanted(void);
+uint8_t *jim_op1_usb_screen_buffer(void);
+void jim_op1_usb_screen_send(void);
+/* frames sent, and (cycles) the start of frame's cycles spent loading them, since start */
+uint32_t jim_op1_usb_screen_frames(uint32_t *cycles);
 /* E186: the computer's sound (the OP-1 as its output), for the audio render: `frames` of it in Q31, 0; or silence and
  * -1 (not streaming, or not enough yet). */
 int jim_op1_usb_audio_take(int32_t *left, int32_t *right, uint32_t frames);
@@ -82,6 +89,11 @@ void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler);
  * (tools/op1_usb.py --reboot). Acknowledged; then jim_op1_usb_restart_asked() is 1 and the image
  * should, after a few more polls (the host sees the status stage), call jim_op1_restart(). */
 #define JIM_OP1_USB_RESTART_REQUEST 2u
+/* E188: the screen stream, vendor OUT with no data: value 1 on, 0 off (bulk IN endpoint 7). Each frame: a 16-byte
+ * header ("JSCR", the frame's number, its time in microseconds, width and height, 16 bits each), then the pixels as
+ * the screen request sends them (RGB565 little-endian, column by column: x 0 to width-1, each column top to bottom). */
+#define JIM_OP1_USB_STREAM_REQUEST 14u
+#define JIM_OP1_USB_SCREEN_HEADER 16u
 #define JIM_OP1_USB_RESTART_VALUE 0x7E57u
 int jim_op1_usb_restart_asked(void);
 

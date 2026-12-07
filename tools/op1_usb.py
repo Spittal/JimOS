@@ -81,6 +81,26 @@ class Device:
         if n < 0:
             raise OSError(f"vendor request {request} (out): libusb error {n}")
 
+    def claim(self, interface: int) -> None:
+        """E188: an interface's endpoints for this process (the vendor interface, 0, for the screen stream)."""
+        self.lib.libusb_claim_interface.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        n = self.lib.libusb_claim_interface(self.handle, interface)
+        if n < 0:
+            raise OSError(f"claim interface {interface}: libusb error {n}")
+
+    def bulk_in(self, endpoint: int, length: int, timeout_ms: int = 1000) -> bytes:
+        """E188: a bulk IN transfer of up to `length` bytes; ends at a short packet. b"" on a timeout."""
+        self.lib.libusb_bulk_transfer.argtypes = [ctypes.c_void_p, ctypes.c_uint8, ctypes.c_char_p, ctypes.c_int,
+                                                  ctypes.POINTER(ctypes.c_int), ctypes.c_uint]
+        buf = ctypes.create_string_buffer(length)
+        got = ctypes.c_int(0)
+        n = self.lib.libusb_bulk_transfer(self.handle, endpoint, buf, length, ctypes.byref(got), timeout_ms)
+        if n == -7:  # LIBUSB_ERROR_TIMEOUT
+            return buf.raw[:got.value]
+        if n < 0:
+            raise OSError(f"bulk in 0x{endpoint:02x}: libusb error {n}")
+        return buf.raw[:got.value]
+
     def restart(self) -> None:
         n = self.lib.libusb_control_transfer(self.handle, 0x40, 2, 0x7E57, 0, None, 0, 1000)
         if n < 0:

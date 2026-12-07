@@ -100,7 +100,8 @@ depends on the speed, and both need the same new piece, USB served from an inter
    configuration; packet sizes by the negotiated speed; MIDI to endpoint 5 (bulk 512), disk mode's bulk to endpoint 5
    in its own configuration; audio unchanged on 6 (one packet every 8 microframes, bInterval 4). Full speed stays the
    fallback when HS_MODE is 0, and on a USB 1.1 port.
-6. **The screen stream** (endpoint 7, bulk IN, high speed only): the display's changed 32-wide blocks as they are
+6. **The screen stream** (endpoint 7, bulk IN, high speed only): *Done (E188): 21 whole frames a second with the
+   display at 42 and audio never late, `tools/screen_stream.py`; the input's near-misses while it streams open.* the display's changed 32-wide blocks as they are
    copied (E89), with the frame's time; a frame the stream can't take is dropped, never waited for.
 7. **`jimos record OUT.mp4`:** *The simulator's version done (2026-12-07): `jimos record OUT.mp4 --do "CMDS"`, the
    simulator's `record` command writing 30 frames a second on its virtual clock (the screen at 2x in a plain drawing of
