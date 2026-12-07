@@ -39,6 +39,9 @@
  *   store put FILE PATH      a file (relative to the script) into the store at PATH (the rest of the line; ADR 0009)
  *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
  *   expect midi out S D1 D2  the next MIDI message the keyboard sent for outside (hexadecimal; M7)
+ *   record PATH | record stop   the session as video frames from now (the USB plan's step 7, `jimos record`): 30 a
+ *                            second on the virtual clock, raw RGB, 960 x 600 each: the screen at twice its size in a
+ *                            plain drawing of the unit, the keys lit while held, an encoder lit as it turns
  *   splash                   the start screen up from now, as the unit starts (the logo animating in,
  *                            until the setup is back: put live/setup in the store first to see a restore)
  *   module probe|gears|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
@@ -380,6 +383,100 @@ static void render_audio(void)
     }
 }
 
+/* The video's frame: an original plain drawing (never TE's artwork), the screen at 2x with sharp pixels where it sits,
+ * the four encoders by colour to its right, the other keys as labelled boxes in two rows, the 24 keyboard keys below
+ * (sharps darker); a held key lit, an encoder lit for 150 ms after a turn or while pressed. */
+/* `record` (the USB plan's step 7): what is held and turned, for the frames' drawing. */
+static uint8_t held[JIM_KEY_COUNT];
+static uint32_t turned_at[JIM_ENCODER_COUNT] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
+
+#define REC_W 960
+#define REC_H 600
+#define REC_FPS 30u
+static FILE *record_out;
+static uint32_t record_next; /* the next frame's number: its time is number / 30 s */
+static jim_rgb565 record_pixels[REC_W * REC_H];
+
+static void disc(const jim_canvas *c, int cx, int cy, int r, jim_rgb565 colour)
+{
+    for (int y = -r; y <= r; y++) {
+        int w = 0;
+        while ((w + 1) * (w + 1) + y * y <= r * r) {
+            w++;
+        }
+        jim_fill(c, cx - w, cy + y, cx + w + 1, cy + y + 1, colour);
+    }
+}
+
+static void key_box(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_key key, jim_rgb565 face, int label)
+{
+    const jim_rgb565 lit = JIM_RGB(255, 214, 64);
+    jim_fill(c, x0, y0, x1, y1, JIM_RGB(70, 72, 74));
+    jim_fill(c, x0 + 2, y0 + 2, x1 - 2, y1 - 2, held[key] ? lit : face);
+    if (label) {
+        const char *name = jim_key_name(key);
+        const int w = jim_text_width(1, name);
+        jim_text(c, (x0 + x1 - w) / 2, (y0 + y1) / 2 - 3, 1, name, JIM_RGB(30, 30, 30));
+    }
+}
+
+static void record_frame(void)
+{
+    const jim_canvas c = { record_pixels, REC_W, REC_H, REC_W, 0, 0, 0 };
+    jim_fill(&c, 0, 0, REC_W, REC_H, JIM_RGB(24, 24, 26));
+    jim_fill(&c, 20, 20, REC_W - 20, REC_H - 20, JIM_RGB(200, 202, 198)); /* the body */
+    jim_fill(&c, 40, 40, 700, 380, JIM_RGB(0, 0, 0));                     /* the screen's window */
+    for (int y = 0; y < 320 && y / 2 < shown.height; y++) {
+        for (int x = 0; x < 640 && x / 2 < shown.width; x++) {
+            record_pixels[(50 + y) * REC_W + 50 + x] = shown.pixels[(y / 2) * shown.stride + x / 2];
+        }
+    }
+    static const jim_rgb565 encoder[4] = { JIM_RGB(60, 128, 224), JIM_RGB(60, 200, 100), JIM_RGB(240, 240, 240),
+                                           JIM_RGB(240, 140, 40) };
+    for (int e = 0; e < 4; e++) {
+        const int cx = 745 + 55 * e, cy = 120;
+        const int on = held[JIM_KEY_ENC1 + e] || now_ms - turned_at[e] < 150u;
+        disc(&c, cx, cy, 25, on ? JIM_RGB(255, 214, 64) : JIM_RGB(70, 72, 74));
+        disc(&c, cx, cy, 21, encoder[e]);
+        jim_text(&c, cx - 10, cy + 32, 1, jim_key_name((jim_key)(JIM_KEY_ENC1 + e)), JIM_RGB(30, 30, 30));
+    }
+    const jim_rgb565 face = JIM_RGB(236, 236, 232);
+    for (int k = JIM_KEY_HELP; k <= JIM_KEY_SPLIT; k++) { /* help to split: the first row */
+        const int i = k - JIM_KEY_HELP, x = 40 + i * 68;
+        key_box(&c, x, 400, x + 64, 436, (jim_key)k, face, 1);
+    }
+    for (int k = JIM_KEY_S1; k <= JIM_KEY_USB; k++) { /* s1 to com: the second */
+        const int i = k - JIM_KEY_S1, x = 40 + i * 51;
+        key_box(&c, x, 444, x + 48, 480, (jim_key)k, face, 1);
+    }
+    for (int n = 0; n < 24; n++) { /* the keyboard, f3 to e5 */
+        static const uint8_t sharp[12] = { 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0 }; /* from F */
+        const int x = 40 + n * 36;
+        key_box(&c, x, 492, x + 34, 572, (jim_key)(JIM_KEY_NOTE_0 + n),
+                sharp[n % 12] ? JIM_RGB(90, 92, 94) : face, 0);
+    }
+    static uint8_t rgb[REC_W * REC_H * 3];
+    for (int i = 0; i < REC_W * REC_H; i++) {
+        const jim_rgb565 v = record_pixels[i];
+        const int r = v >> 11, g = (v >> 5) & 63, b = v & 31;
+        rgb[i * 3] = (uint8_t)(r << 3 | r >> 2);
+        rgb[i * 3 + 1] = (uint8_t)(g << 2 | g >> 4);
+        rgb[i * 3 + 2] = (uint8_t)(b << 3 | b >> 2);
+    }
+    if (fwrite(rgb, 1, sizeof rgb, record_out) != sizeof rgb) {
+        fail("can't write the video's frames: %s%s", strerror(errno), "");
+    }
+}
+
+/* Every frame whose time has come: the video is in step with the sound (--wav) from the session's start. */
+static void record_due(void)
+{
+    while (record_out && (uint64_t)record_next * 1000u <= (uint64_t)now_ms * REC_FPS) {
+        record_frame();
+        record_next++;
+    }
+}
+
 static void advance(uint32_t ms)
 {
     const uint32_t end = now_ms + ms;
@@ -388,6 +485,7 @@ static void advance(uint32_t ms)
         now_ms += step;
         render_audio();
         jim_os_tick(now_ms);
+        record_due();
     }
 }
 
@@ -419,6 +517,11 @@ static jim_key key_named(const char *name)
 
 static void send(jim_input_kind kind, int id, int delta)
 {
+    if (kind == JIM_INPUT_TURN && id >= 0 && id < JIM_ENCODER_COUNT) {
+        turned_at[id] = now_ms;
+    } else if (id >= 0 && id < JIM_KEY_COUNT) {
+        held[id] = kind == JIM_INPUT_KEY_DOWN;
+    }
     const jim_input event = { kind, (uint8_t)id, (int8_t)delta };
     jim_os_input(&event, now_ms);
 }
@@ -732,6 +835,18 @@ static void run_line(char *line)
         if (!f || jim_hal_store_write(to, data, (uint32_t)n, 0, 0)) {
             bad_command("store put: can't copy '%s' into the store", from);
         }
+    } else if (!strcmp(command, "record") && a) {
+        if (record_out) {
+            fclose(record_out);
+            record_out = 0;
+        }
+        if (strcmp(a, "stop")) {
+            record_out = fopen(a, "wb");
+            if (!record_out) {
+                fail("can't write %s: %s", a, strerror(errno));
+            }
+            record_due(); /* the frames up to now: the video starts with the session, as the sound does */
+        }
     } else if (!strcmp(command, "screenshot") && a) {
         char *mode = strtok(NULL, " \t");
         if (mode && strcmp(mode, "bezel")) {
@@ -926,6 +1041,9 @@ int main(int argc, char **argv)
     }
     if (in != stdin) {
         fclose(in);
+    }
+    if (record_out) {
+        fclose(record_out);
     }
     if (wav) {
         wav_header(wav, wav_frames);

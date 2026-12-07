@@ -8,6 +8,9 @@ usage:
   jimos sim [jimos-sim options]            the simulator, reading commands from stdin (or --script FILE)
   jimos ui [--do "CMDS"]                   what is on screen as JSON, after the commands
   jimos screenshot OUT.png [--bezel] [--do "CMDS"]
+  jimos record OUT.mp4 --do "CMDS"         a video of the session: the screen in a plain drawing of the unit, the
+                                           keys lit as pressed, the sound; the simulator's virtual clock, so picture
+                                           and sound are in step (needs ffmpeg; the USB plan's step 7)
                                            the screen as a PNG, after the commands; --bezel dims what the
                                            unit's bezel hides (outside the safe area)
   jimos screenshot OUT.png --target device|emu [--port N]
@@ -678,6 +681,37 @@ def do(args: list[str]) -> int:
     return 0
 
 
+RECORD_SIZE = (960, 600)  # jimos-sim's `record` frames (platform/sim/main.c)
+
+
+def record(commands: str, rest: list[str]) -> int:
+    """jimos record OUT.mp4 --do CMDS: the simulator's frames (30 a second) and sound, muxed by ffmpeg."""
+    import shutil
+    import tempfile
+    if len(rest) != 1 or not commands:
+        sys.exit('jimos: record OUT.mp4 --do "CMDS" (for example --do "press drum; down c4; wait 1s; up c4")')
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        sys.exit("jimos: record needs ffmpeg")
+    out = Path(rest[0]).resolve()
+    with tempfile.TemporaryDirectory(prefix="jimos-record-") as tmp:
+        frames, sound = Path(tmp) / "frames.rgb", Path(tmp) / "sound.wav"
+        script = "\n".join([f"record {frames}"] + [c.strip() for c in commands.split(";")] +
+                           ["wait 500ms", "record stop"]) + "\n"
+        done = subprocess.run([str(SIM), "--wav", str(sound)], input=script, text=True, cwd=os.getcwd())
+        if done.returncode != 0:
+            return done.returncode
+        w, h = RECORD_SIZE
+        count = frames.stat().st_size // (w * h * 3)
+        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+               "-s", f"{w}x{h}", "-r", "30", "-i", str(frames), "-i", str(sound), "-c:v", "libx264", "-pix_fmt",
+               "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)]
+        if subprocess.run(cmd).returncode != 0:
+            sys.exit("jimos: ffmpeg failed")
+    print(f"jimos: {out}: {count} frames, {count / 30:.1f} s")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
         print(__doc__)
@@ -685,7 +719,7 @@ def main(argv: list[str]) -> int:
     verb, args = argv[1], argv[2:]
     image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore, "ls": ls,
                    "pull": pull, "push": push, "rm": rm}
-    if verb not in ("sim", "ui", "screenshot", "test", "device", *image_verbs):
+    if verb not in ("sim", "ui", "screenshot", "record", "test", "device", *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
     if verb == "device":
@@ -703,6 +737,8 @@ def main(argv: list[str]) -> int:
     if verb == "test":
         return test(args)
     commands, rest = take_do(args)
+    if verb == "record":
+        return record(commands, rest)
     if verb == "ui":
         return sim_with(commands, ["ui"])
     bezel = " bezel" if "--bezel" in rest else ""
