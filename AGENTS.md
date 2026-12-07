@@ -139,6 +139,10 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 
 ## Working on the UI and the core
 
+- **Priorities: audio first, the screen a close second** (docs/architecture.md, principle 7). Audio must never be
+  late; after that the screen gets whatever it needs to run at a steady 60 (L1, the main loop, the cache). Don't
+  deprioritise drawing on principle: measure, and only give audio the win when the two really compete.
+
 - **UI and UX decisions follow the OP-1's established conventions** (the owner, 2026-12-03): what a page shows,
   which key does what, how a list scrolls. Read the OP-1 guide v2.2 (`local/datasheets/`) first; the JimOS way
   only where the owner chose it (docs/plans/ui-kit.md).
