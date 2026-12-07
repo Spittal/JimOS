@@ -1,8 +1,12 @@
 /*
  * The drum sampler (M5, docs/plans/m5-sampler.md; the OP-1 guide v2.2's drum sampler, pp. 13-14 and 46): one mono
  * recording, up to 24 s, and each of the 24 drum keys plays its own part of it, with its own pitch, direction, play
- * mode and level. A new recording is cut into 24 equal parts; "cut at hits" (shift + orange click) cuts it where the
- * hits are. The encoders edit the key played last. Sampling as the sampler's: the mic key or an orange click opens the
+ * mode and level. A new recording is cut into 24 equal parts. "Cut at hits" (shift + orange click) opens the cut page
+ * (E162): orange sets the sensitivity (1-9; 5, the default, is +6 dB in under 12 ms over -18 dB of the loudest), the
+ * whole recording shows where the slices would start, a key plays the slice it would get; an orange click applies
+ * them to the 24 keys, a blue click (or shift + orange click, or the mic key) leaves the kit as it was. The encoders
+ * edit the key played last; while an in or out point is turned the waveform zooms on it (the part filling 70% of the
+ * width; shift's fine turn: max(part / 16, 10 ms) around the point), easing back to the whole 1.5 s after. Sampling as the sampler's: the mic key or an orange click opens the
  * sampling page, a key held records; with an input module as the input (the library), the host shows its page and
  * the sample it gives is loaded here whole, cut into 24 (the owner, 2026-12-05).
  */
@@ -32,9 +36,10 @@ enum {
 };
 #define JIM_DRUMSAMPLER_THRESHOLD JIM_DRUMSAMPLER_OUT
 #define JIM_DRUMSAMPLER_GAIN JIM_DRUMSAMPLER_MODE
+#define JIM_DRUMSAMPLER_SENSITIVITY JIM_DRUMSAMPLER_MODE /* the cut page's orange: 1-9 */
 
 enum { JIM_DRUMSAMPLER_TO_END, JIM_DRUMSAMPLER_GATE, JIM_DRUMSAMPLER_LOOP };
-enum { JIM_DRUMSAMPLER_PAGE_KIT, JIM_DRUMSAMPLER_PAGE_SAMPLING };
+enum { JIM_DRUMSAMPLER_PAGE_KIT, JIM_DRUMSAMPLER_PAGE_SAMPLING, JIM_DRUMSAMPLER_PAGE_CUT };
 
 typedef struct jim_drumsampler_part {
     int32_t start, end; /* frames of the recording */
@@ -51,5 +56,8 @@ unsigned jim_drumsampler_recording(const void *state);
 unsigned jim_drumsampler_current_key(const void *state);
 unsigned jim_drumsampler_voices_sounding(const void *state);
 jim_drumsampler_part jim_drumsampler_part_of(const void *state, unsigned key);
+unsigned jim_drumsampler_sensitivity(const void *state);
+unsigned jim_drumsampler_hits(const void *state); /* the cut page's slices (idle()), 0 while working them out */
+void jim_drumsampler_view(const void *state, int32_t *start, int32_t *end); /* the waveform's view, frames (idle()) */
 
 #endif

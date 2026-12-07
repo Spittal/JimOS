@@ -1,6 +1,7 @@
 /*
  * The drum sampler (M5, docs/plans/m5-sampler.md): a recording cut into 24 parts, each key its own; the per-key
- * controls (pitch, in and out, direction, play mode, level); cut at hits; save and load; the screen; and a golden hash
+ * controls (pitch, in and out, direction, play mode, level); cut at hits and its page (E162); the zoom (E162); save and
+ * load; the screen; and a golden hash
  * of a session (recording included) the same at every block size.
  *
  * The golden hash is the same on the Mac and in the Blackfin simulator. If you change the sound on purpose, render
@@ -17,6 +18,7 @@
 #define NOTE(k) ((uint8_t)(JIM_DRUMSAMPLER_NOTE_BASE + (k)))
 
 static uint64_t state[256];
+#define BUDGET 1120u /* the drum source's fast share (docs/memory.md; core/os/src/memory.c, JIM_MEM_DRUM) */
 static uint64_t bulk[(JIM_DRUMSAMPLER_CAPACITY * 2u + 8192u) / 8u];
 
 #define LONG 48000u
@@ -35,6 +37,7 @@ static void fresh(void)
 {
     CHECK(jim_engine_drumsampler.bulk_size <= sizeof bulk);
     CHECK(jim_engine_drumsampler.state_size <= sizeof state);
+    CHECK(jim_engine_drumsampler.state_size <= BUDGET);
     fresh_with(jim_engine_drumsampler.bulk_size);
 }
 
@@ -210,25 +213,173 @@ static void test_controls(void)
     CHECK_EQ_I(jim_drumsampler_part_of(state, 5).end, 3000);
 }
 
-/* Cut at hits: six clicks a beat apart become six parts, and the keys after them take the hits again. */
-static void test_cut_at_hits(void)
+/* Six clicks a beat apart, from 3000 every 7000 frames, 600 frames each halving every 100; click k at -6 dB x k * fall
+ * (fall 0: all alike). */
+static void clicks_input(unsigned fall)
 {
-    fresh();
-    for (uint32_t n = 0; n < LONG; n++) { /* from 3000, every 7000 frames: 600 frames halving every 100 */
-        const uint32_t after = n >= 3000u ? (n - 3000u) % 7000u : 7000u;
-        in[n] = after < 600u ? (q31)(0x30000000 >> (after / 100u)) : 0;
+    for (uint32_t n = 0; n < LONG; n++) {
+        const uint32_t after = n >= 3000u ? (n - 3000u) % 7000u : 7000u, k = n >= 3000u ? (n - 3000u) / 7000u : 0u;
+        in[n] = after < 600u ? (q31)(0x30000000 >> (after / 100u + k * fall)) : 0;
     }
-    record(45000);
-    send(JIM_EVENT_TAP, 0, 0, 7, 0); /* shift + orange click */
+}
+
+static void idles(void)
+{
     for (int i = 0; i < 8; i++) {
         jim_engine_drumsampler.idle(state);
     }
+}
+
+/* Cut at hits at the default sensitivity (the rule before E162): six clicks become six parts, and the keys after them
+ * take the hits again. */
+static void test_cut_at_hits(void)
+{
+    fresh();
+    clicks_input(0);
+    record(45000);
+    CHECK_EQ_I(jim_drumsampler_sensitivity(state), 5);
+    send(JIM_EVENT_TAP, 0, 0, 7, 0); /* shift + orange click: the cut page */
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_CUT);
+    idles();
+    CHECK_EQ_I(jim_drumsampler_hits(state), 6);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 1).start, 45000 / 24); /* nothing applied yet */
+    send(JIM_EVENT_TAP, 0, 0, 3, 0); /* orange click: apply */
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_KIT);
+    idles();
     for (unsigned k = 0; k < 24; k++) {
         const jim_drumsampler_part p = jim_drumsampler_part_of(state, k);
         const int32_t hit = 3000 + 7000 * (int32_t)(k % 6u);
         CHECK(p.start <= hit && p.start >= hit - 512);
         CHECK_EQ_I(p.end, k % 6u == 5u ? 45000 : jim_drumsampler_part_of(state, k + 1u).start);
     }
+}
+
+/* The sensitivity: clicks 6 dB apart, one more found every two steps (the floor 6 dB lower); a key on the cut page
+ * plays the slice it would get; cancelling leaves the kit as it was; the sensitivity is kept, and saved. */
+static void test_cut_sensitivity(void)
+{
+    fresh();
+    clicks_input(1);
+    record(45000);
+    send(JIM_EVENT_TAP, 0, 0, 7, 0);
+    static const struct { int8_t turn; uint8_t sensitivity, hits; } steps[] = {
+        { 0, 5, 4 }, { -4, 1, 2 }, { 2, 3, 3 }, { 4, 7, 5 }, { 20, 9, 6 }, { -1, 8, 5 }, { -30, 1, 2 },
+    };
+    for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+        send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_SENSITIVITY, steps[i].turn);
+        CHECK_EQ_I(jim_drumsampler_sensitivity(state), steps[i].sensitivity);
+        idles();
+        CHECK_EQ_I(jim_drumsampler_hits(state), steps[i].hits);
+    }
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_IN, 5); /* other encoders do nothing here */
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_PITCH, 5);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 0).start, 0);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 0).pitch, 0);
+    /* sensitivity 1: two slices; key 3 (the second slice again: 3 % 2) plays the second click */
+    send(JIM_EVENT_NOTE_ON, NOTE(3), 127, 0, 0);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 3).end, 45000);
+    CHECK(jim_drumsampler_part_of(state, 3).start <= 10000 && jim_drumsampler_part_of(state, 3).start >= 10000 - 512);
+    run(1000);
+    CHECK(peak(0, 300) > 0);
+    send(JIM_EVENT_TAP, 0, 0, 0, 0); /* blue click: cancel */
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_KIT);
+    idles();
+    for (unsigned k = 0; k < 24; k++) {
+        CHECK_EQ_I(jim_drumsampler_part_of(state, k).start, (int32_t)(45000 / 24 * k));
+    }
+    send(JIM_EVENT_TAP, 0, 0, 7, 0); /* shift + orange click and the mic key leave too */
+    send(JIM_EVENT_TAP, 0, 0, 7, 0);
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_KIT);
+    send(JIM_EVENT_TAP, 0, 0, 7, 0);
+    send(JIM_EVENT_KEY, 0, 1, JIM_MKEY_MIC, 0);
+    CHECK_EQ_I(jim_drumsampler_page(state), JIM_DRUMSAMPLER_PAGE_KIT);
+    idles();
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 1).start, 45000 / 24);
+    /* the sensitivity kept: 7 finds five; applied, the keys cycle through five */
+    send(JIM_EVENT_TAP, 0, 0, 7, 0);
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_SENSITIVITY, 6);
+    CHECK_EQ_I(jim_drumsampler_sensitivity(state), 7);
+    send(JIM_EVENT_TAP, 0, 0, 3, 0); /* applied before idle() worked them out: idle() does both */
+    idles();
+    for (unsigned k = 0; k < 24; k++) {
+        const int32_t hit = 3000 + 7000 * (int32_t)(k % 5u);
+        CHECK(jim_drumsampler_part_of(state, k).start <= hit && jim_drumsampler_part_of(state, k).start >= hit - 512);
+    }
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 4).end, 45000);
+    /* saved with the sound (version 2); a version 1 save loads at the default */
+    uint8_t blob[512];
+    const uint32_t bytes = jim_engine_drumsampler.save(state, blob, sizeof blob);
+    CHECK_EQ_I(jim_engine_drumsampler.state_version, 2);
+    fresh();
+    CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 2), 0);
+    CHECK_EQ_I(jim_drumsampler_sensitivity(state), 7);
+    CHECK_EQ_I(jim_engine_drumsampler.load(state, blob, bytes, 1), 0);
+    CHECK_EQ_I(jim_drumsampler_sensitivity(state), 5);
+    CHECK_EQ_I(jim_drumsampler_part_of(state, 4).end, 45000);
+}
+
+/* The view eases on: idle() after each 33 ms of audio. */
+static void settle(unsigned frames_33ms)
+{
+    for (unsigned i = 0; i < frames_33ms; i++) {
+        run(1470);
+        jim_engine_drumsampler.idle(state);
+    }
+}
+
+/* The zoom (E162): a coarse turn of in shows the part filling 70% of the width; a fine one 10 ms around the in point;
+ * 1.5 s without such a turn, or another control, and the whole again. */
+static void test_zoom(void)
+{
+    fresh();
+    steps_input();
+    record(24000);
+    int32_t a, b;
+    settle(2);
+    jim_drumsampler_view(state, &a, &b);
+    CHECK_EQ_I(a, 0);
+    CHECK_EQ_I(b, 24000);
+    send(JIM_EVENT_NOTE_ON, NOTE(1), 1, 0, 0);
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_IN, 1); /* the part: 1093-2000 */
+    settle(20);
+    jim_drumsampler_view(state, &a, &b);
+    CHECK(b - a >= 907 * 10 / 7 - 2 && b - a <= 907 * 10 / 7 + 2);
+    CHECK(a < 1093 && b > 2000 && (1093 - a) - (b - 2000) <= 2 && (1093 - a) - (b - 2000) >= -2);
+    CHECK(jim_engine_drumsampler.animating(state));
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_IN_FINE, 1); /* fine: 441 frames around 1095 */
+    settle(25);
+    jim_drumsampler_view(state, &a, &b);
+    CHECK_EQ_I(b - a, 441);
+    CHECK_EQ_I(a, 1095 - 220);
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_OUT_FINE, -1); /* out, fine: around 1998 */
+    settle(25);
+    jim_drumsampler_view(state, &a, &b);
+    CHECK_EQ_I(a, 1998 - 220);
+    settle(45); /* 1.5 s after the last turn: easing back */
+    settle(25);
+    jim_drumsampler_view(state, &a, &b);
+    CHECK_EQ_I(a, 0);
+    CHECK_EQ_I(b, 24000);
+    CHECK(!jim_engine_drumsampler.animating(state));
+    /* another control: the whole at once (eased) */
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_OUT, 1);
+    settle(20);
+    jim_drumsampler_view(state, &a, &b);
+    CHECK(b - a < 24000);
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_PITCH, 1);
+    settle(20);
+    jim_drumsampler_view(state, &a, &b);
+    CHECK_EQ_I(b - a, 24000);
+    /* another key ends it; the same key again keeps it */
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_IN, 1);
+    send(JIM_EVENT_NOTE_ON, NOTE(1), 1, 0, 0);
+    settle(20);
+    jim_drumsampler_view(state, &a, &b);
+    CHECK(b - a < 24000);
+    send(JIM_EVENT_NOTE_ON, NOTE(2), 1, 0, 0);
+    settle(20);
+    jim_drumsampler_view(state, &a, &b);
+    CHECK_EQ_I(b - a, 24000);
 }
 
 /* Save and load, with the host filling bulk first; no bulk: nothing recorded, nothing played. */
@@ -309,6 +460,21 @@ static void test_screen(void)
     CHECK(text_is(drawn("drumsampler.mode"), "to end"));
     CHECK(text_is(drawn("drumsampler.level"), "100%"));
     CHECK(text_is(drawn("drumsampler.direction"), "-> fwd"));
+    CHECK(text_is(drawn("drumsampler.zoom"), "off"));
+    CHECK(text_is(drawn("drumsampler.view"), "whole"));
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_OUT_FINE, 1);
+    CHECK(text_is(drawn("drumsampler.zoom"), "fine"));
+    /* the cut page */
+    send(JIM_EVENT_TAP, 0, 0, 7, 0);
+    CHECK(text_is(drawn("drumsampler.page"), "cut"));
+    CHECK(text_is(drawn("drumsampler.sensitivity"), "5"));
+    CHECK(text_is(drawn("drumsampler.rise"), "+6 db"));
+    CHECK(text_is(drawn("drumsampler.floor"), "-18 db"));
+    CHECK(text_is(drawn("drumsampler.hits"), "none")); /* steps, no sudden rise: nothing to cut */
+    CHECK(jim_str_equal(jim_engine_drumsampler.controls(state)->taps[3], "apply"));
+    send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_SENSITIVITY, -4);
+    CHECK(text_is(drawn("drumsampler.rise"), "+12 db"));
+    CHECK(text_is(drawn("drumsampler.floor"), "-6 db"));
 }
 
 /* ---- golden ---- */
@@ -380,6 +546,8 @@ int main(void)
     RUN(test_modes);
     RUN(test_controls);
     RUN(test_cut_at_hits);
+    RUN(test_cut_sensitivity);
+    RUN(test_zoom);
     RUN(test_save_load_and_no_memory);
     RUN(test_screen);
     RUN(test_golden_and_block_size_invariance);

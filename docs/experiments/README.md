@@ -7720,6 +7720,53 @@ screens would call; each lane has its own copy for now.
    reads are SDRAM), 0 late; and the main loop's pass time while zoomed where a column is just under 256 frames
    (a coarse zoom on a region of about 0.65 s: up to 41 000 sample reads a frame in idle()).
 
-## E162: The drum sampler: regions zoom while edited, and cut at hits as a mode with its sensitivity (in progress, drumsampler-ui lane)
+## E162: The drum sampler: regions zoom while edited, and cut at hits as a mode with its sensitivity
+
+**Asked (the owner, 2026-12-06):** the kit page's waveform zooms on the part while its in or out point is turned, finer
+with shift, and eases back when editing stops; "cut at hits" becomes a page with a sensitivity, showing the slices it
+would make before they are applied. Simulator and host only (drumsampler-ui lane); the unit's check is the Platform
+lane's.
+
+**What was built** (engines/drumsampler; docs/plans/m5-sampler.md, the drum sampler):
+- **The zoom.** A coarse turn of green or white: the part filling 70% of the width; shift's fine turn: max(part / 16,
+  10 ms) around the point moved; both kept inside the recording. 1.5 s without such a turn, another control, another
+  key or the cut page: back to the whole. The view halves its way every 33 ms of audio time, starting at once, and snaps
+  within width / 160 frames: the numbers agreed with the sampler-voice lane (E161), so both samplers feel the same. The
+  module's clock is its audio frames (`now += frames` in process(), as the tape counts its pop-up); `animating()` holds
+  frames coming while zoomed or easing. A thin line at the top shows where the view lies in the whole.
+- **The waveform drawn from the samples where it must be.** `idle()` works out a column a pixel for the view: from the
+  peak bytes where a column spans 256 frames or more, else the highest and lowest sample of the column. The strips'
+  draw() reads only those (no SDRAM reads per strip). A short recording's overview now comes from the samples too (a
+  0.6 s one is 87 frames a column), so its goldens show the real waveform, not peaks.
+- **The cut page.** Shift + orange click opens it; orange alone turns (1-9); the lines and the count follow as it turns
+  (`idle()`, from the peaks); a key plays the slice it would get; an orange click applies, a blue click, shift + orange
+  click or mic cancels (the confirm pop-up's pair: orange does, blue keeps). Sensitivity 5 is the old rule exactly
+  (`16 x peak > 32 x before` is `peak >= 2 x before + 1`; `loudest x 32 / 256` is `loudest / 8`), so the old test's six
+  clicks still come out the same. Each step changes the rise (+12 to +2 dB) and the floor (-6 to -30 dB). Saved with
+  the sound: state version 2, in what was a spare byte (version 1 loads at 5).
+
+**Results (simulator, host):**
+- tests/test_drumsampler.c: the old cut at the default (six clicks, six parts); clicks 6 dB apart found as 2, 3, 4, 5, 6, 5
+  and 2 at sensitivities 1, 3, 5, 7, 9, 8 and 1; other encoders inert on the page; a key previews its slice; cancel, shift
+  + orange click and mic leave the kit unchanged; apply cycles the keys through five; saved and loaded (versions 2 and
+  1). The zoom: the coarse width 10/7 of the part centred on it, the fine 441 frames centred on the in point, then
+  the out point; back to the whole 1.5 s after; at once (eased) on another control or key; the same key keeps it.
+- Sessions: tests/ui/drumsampler_zoom.jss (coarse, fine, a fine move, back, another key),
+  tests/ui/drumsampler_cut.jss (four_hits.wav, four bursts at 0, -9, -21 and -27 dB: 1, 2, 3 and 4 hits at sensitivities
+  1, 5, 7 and 9; preview, help, cancel, apply), drumsampler.jss (the cut page, apply, cancel, mic). 45 of 45 sessions pass.
+- The audio golden hash is unchanged (0x682d0fa9): process() only counts frames.
+- Goldens: drumsampler-kit, -edited and -recorded changed (the overview from the samples; -edited now taken after the
+  zoom has eased back); drumsampler-help changed only in the icons' animation phase (the session's timing). New:
+  drumsampler-cut, -cut-9, -cut-help, -zoom-coarse, -zoom-fine, -zoom-fine-moved, -zoom-back.
+- State (Blackfin): 1084 before E162, 972 after it, inside the drum source's fast share of 1120 (docs/memory.md) with
+  148 bytes to spare. The first version kept the columns, the cut's slices and the kept points in the state, 1896
+  bytes, which would have run the voices from SDRAM. They are only touched by idle(), draw() and the cut page's
+  events, so they live in bulk after the peaks (about 870 bytes more of it). A test checks that the state fits 1120.
+- `drumsampler.view` records "whole" or "a s - b s", as the sampler's `sampler.view` does.
+
+**For the unit (Platform lane):** the zoom's feel at 30 frames a second, and draw/idle time while zoomed or easing. At
+the worst a column is 255 frames, so idle() reads about 78 K samples from SDRAM a frame while the view moves (once
+per view; nothing while still). Check that the frames line (E160) stays within budget and that the picture stays
+steady. Also check the cut page on a real drum loop: is 5 still a good default?
 
 ## E163: The drum channel's dynamic envelope on T2 (in progress, drum-envelope lane)
