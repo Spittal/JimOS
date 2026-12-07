@@ -905,6 +905,7 @@ int main(void)
     jim_op1_usb_high_speed(1); /* jimos-os-hs: the USB plan's step 0, does the unit negotiate high speed? */
 #endif
     jim_op1_usb_start();
+    jim_op1_usb_interrupt_start(); /* the USB plan's step 1: start of frame and reset by interrupt (IVG10) */
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     jim_keys_init(); /* the keys and encoders (E39) */
     jim_accel_start(); /* the accelerometer, set up as the stock firmware does (E79) */
@@ -959,6 +960,19 @@ int main(void)
                 }
             }
 #endif
+            static uint32_t sof_logged_at, sof_was;
+            if (now_ms - sof_logged_at >= 10000u) { /* step 1: starts of frame a second (1000 at full speed) */
+                const uint32_t sof = jim_op1_usb_sof_count(0);
+                if (sof_logged_at) {
+                    char line[48], n[12];
+                    jim_str_copy(line, sizeof line, "starts of frame a second ");
+                    jim_decimal(n, (int32_t)((sof - sof_was) * 1000u / (now_ms - sof_logged_at)));
+                    jim_str_append(line, sizeof line, n);
+                    jim_hal_log(JIM_LOG_INFO, "usb", line);
+                }
+                sof_logged_at = now_ms;
+                sof_was = sof;
+            }
             static int ready_logged;
             if (jim_op1_usb_midi_ready() != ready_logged) {
                 ready_logged = jim_op1_usb_midi_ready();

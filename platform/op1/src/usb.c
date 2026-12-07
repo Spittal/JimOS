@@ -41,6 +41,21 @@
 #define POWER_HS_ENABLE 0x0020u /* HRM p26-98: negotiate high speed at the bus reset (TE-BOOT's 0x20, then 0x60: E30) */
 #define POWER_HS_MODE 0x0010u   /* read-only: high speed negotiated, valid after the reset interrupt */
 #define INTRUSB_RESET 0x0004u
+#define INTRUSB_SOF 0x0008u /* HRM p26-107: start of frame */
+
+/* The USB plan's step 1 (docs/plans/usb-audio.md, E183): the controller's common interrupts (SOF, reset, suspend)
+ * through USB_INT0, peripheral 52 (HRM Table 5-3: SIC_IMASK1 bit 20, SIC_IAR6 bits 19-16), at IVG10, its default:
+ * taken before the audio's render when both are waiting, but never inside it (E183: letting the render nest crashed
+ * the unit), so a start of frame can wait up to a render (about 1.3 ms); the isochronous packets keep two queued for
+ * that. USB_GLOBINTR routes only the common interrupts there (p26-102); the endpoints stay polled. */
+#define MMR32(address) (*(volatile uint32_t *)(address))
+#define SIC_IMASK1 MMR32(0xFFC0014Cu)
+#define SIC_IAR6 MMR32(0xFFC00158u)
+#define EVT10 MMR32(0xFFE02028u)
+#define USB_INT0_BIT 20u                   /* peripheral 52: SIC_IMASK1's bit 52 - 32 */
+#define USB_INT0_IAR_SHIFT ((52u - 48u) * 4u) /* SIC_IAR6 holds peripherals 48-55, 4 bits each */
+#define USB_IVG 10u
+#define GLOBINTR_USB_INT0 0x0001u
 
 #define CSR0_RXPKTRDY 0x0001u
 #define CSR0_TXPKTRDY 0x0002u
@@ -171,6 +186,79 @@ static jim_op1_usb_vendor_out vendor_out;
 static uint8_t vendor_reply[JIM_OP1_USB_VENDOR_MAX];
 
 static int restart_asked;
+
+/* Step 1: with the interrupt on, it alone reads USB_INTRUSB (so a reset is never cleared under the main loop, nor a
+ * start of frame under it); what the main loop needs is passed on here. */
+static int interrupt_on;
+static volatile uint16_t common_events;
+static volatile uint32_t sof_count, sof_cycles;
+
+/* The handler's work, out of line: GCC 14's Blackfin back end fails (an internal error in leaf_function_p) on an
+ * interrupt handler that calls nothing (2026-12-07). */
+static void __attribute__((noinline)) usb_common(void)
+{
+    const uint16_t got = USB_INTRUSB;
+    USB_INTRUSB = got; /* write 1 to clear (p26-107) */
+    if (got & INTRUSB_SOF) {
+        sof_count = sof_count + 1u;
+        sof_cycles = jim_op1_cycles();
+    }
+    common_events = (uint16_t)(common_events | (got & (uint16_t)~INTRUSB_SOF));
+    __asm__ volatile("SSYNC;"); /* the source cleared before the return */
+}
+
+static void __attribute__((interrupt_handler)) usb_interrupt(void)
+{
+    usb_common();
+}
+
+void jim_op1_usb_interrupt_start(void)
+{
+    if (interrupt_on) {
+        return;
+    }
+    interrupt_on = 1;
+    EVT10 = (uint32_t)usb_interrupt;
+    SIC_IAR6 = (SIC_IAR6 & ~(0xFu << USB_INT0_IAR_SHIFT)) | (USB_IVG - 7u) << USB_INT0_IAR_SHIFT;
+    USB_GLOBINTR = GLOBINTR_USB_INT0;
+    USB_INTRUSBE = (uint16_t)(USB_INTRUSBE | INTRUSB_SOF);
+    __asm__ volatile("SSYNC;");
+    SIC_IMASK1 = SIC_IMASK1 | 1u << USB_INT0_BIT;
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    mask |= 1u << USB_IVG;
+    __asm__ volatile("SSYNC; STI %0;" : : "d"(mask));
+}
+
+uint32_t jim_op1_usb_sof_count(uint32_t *at_cycles)
+{
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    const uint32_t n = sof_count, at = sof_cycles;
+    __asm__ volatile("STI %0;" : : "d"(mask));
+    if (at_cycles) {
+        *at_cycles = at;
+    }
+    return n;
+}
+
+/* USB_INTRUSB's news for the main loop: read and cleared here, or taken from the interrupt. */
+static uint16_t common_take(void)
+{
+    if (!interrupt_on) {
+        const uint16_t usb = USB_INTRUSB;
+        if (usb) {
+            USB_INTRUSB = usb;
+        }
+        return usb;
+    }
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    const uint16_t usb = common_events;
+    common_events = 0;
+    __asm__ volatile("STI %0;" : : "d"(mask));
+    return usb;
+}
 
 static uint8_t pending_address;
 static uint8_t address;
@@ -763,9 +851,8 @@ void jim_op1_usb_poll(void)
         USB_POWER = (uint16_t)(POWER_SOFT_CONN | power_speed);
         __asm__ volatile("SSYNC;");
     }
-    const uint16_t usb = USB_INTRUSB;
+    const uint16_t usb = common_take();
     if (usb) {
-        USB_INTRUSB = usb;
         if (usb & INTRUSB_RESET) { /* the controller is back at address 0 */
             pending_address = 0;
             address = 0;

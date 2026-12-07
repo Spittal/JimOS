@@ -37,6 +37,11 @@ void jim_op1_usb_start(void);
 void jim_op1_usb_high_speed(int on);
 /* 1 if the last bus reset negotiated high speed (HS_MODE, HRM p26-98). */
 int jim_op1_usb_speed_high(void);
+/* The USB plan's step 1: the controller's common interrupts (start of frame, reset, suspend) served at IVG10, above
+ * the audio's render; after jim_op1_usb_start. */
+void jim_op1_usb_interrupt_start(void);
+/* Starts of frame counted by the interrupt (one a millisecond at full speed), and the cycle count at the last. */
+uint32_t jim_op1_usb_sof_count(uint32_t *at_cycles);
 
 /* Disconnects and connects again, so the host enumerates the device afresh (new strings). */
 void jim_op1_usb_reconnect(void);

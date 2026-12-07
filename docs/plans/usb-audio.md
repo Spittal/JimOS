@@ -55,11 +55,12 @@ depends on the speed, and both need the same new piece, USB served from an inter
   another's is corrupted. Once an ISR touches a FIFO, every main-loop FIFO read (endpoint 0's setup and data, MIDI's
   endpoint 1, disk mode's endpoint 2) runs with interrupts off, and none sits in a branch's shadow (three NOPs), or
   goes through the USB DMA.
-- **Priority.** The audio render (IVG11) takes up to about 1.3 ms of its 2.9 ms; an SOF ISR waiting behind it misses
-  frames even with two packets queued. So the USB ISR sits **above** the render (IVG10, its default), and is short (a
-  packet is 90 half-word moves, a few microseconds): the render is never late for it. The render's handler then has
-  to allow nesting (RETI pushed), and the stack (least free 480 bytes, E181) takes the USB ISR's frame on top: measured,
-  and the stack moved to more room if it gets close.
+- **Priority.** The audio render (IVG11) takes up to about 1.3 ms of its 2.9 ms. The USB ISR is at IVG10 (its
+  default), served first when both wait, but **not nested inside the render**: E183 tried that (the render's handler
+  with RETI pushed) and the unit crashed at once, the stack pointer below the scratchpad. So a start of frame may wait
+  up to a render, and each isochronous endpoint keeps **two packets queued** (the FIFO double-buffered, HRM p26-33):
+  the one going out and the next, 2 ms of lead against a 1.3 ms wait. Timing comes from USB_FRAME (the frame number,
+  p26-109), not from counting interrupts, which a late one would merge.
 
 ### The steps
 
@@ -70,7 +71,8 @@ depends on the speed, and both need the same new piece, USB served from an inter
    there). The log says HS_MODE; the Mac's `system_profiler SPUSBDataType` says the speed; the developer commands must
    all still work. Processor-only, no chip written. Either answer decides the map: high speed (the table in
    usb-high-speed.md) or full speed (audio on 5 and 6, MIDI stays on 1).
-1. **USB from an interrupt.** USB_INT0 unmasked at IVG10 for SOF and the audio endpoints only; endpoint 0, MIDI and
+1. **USB from an interrupt.** *Done (E183): starts of frame and resets at IVG10, 999 a second at full speed; MIDI and
+   the developer commands unchanged; not nested in the render.* USB_INT0 unmasked at IVG10 for SOF and the audio endpoints only; endpoint 0, MIDI and
    disk mode stay polled in the main loop, their FIFO reads with interrupts off (05000483). The SOF ISR counts frames,
    timestamps them against the codec's frame count (both clocks seen at once), and does nothing else yet. Proved:
    MIDI, disk mode and every developer command unchanged; audio late 0; the stack's least free logged.

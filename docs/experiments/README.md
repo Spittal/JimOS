@@ -8545,3 +8545,29 @@ s at full speed). That image, jimos-os at full speed, came back as before (`Devi
 
 **So** the high-speed endpoint map holds (usb-high-speed.md): MIDI to endpoint 5, audio on 6, the screen stream on 7,
 the feedback endpoint on 3 or 4; full speed stays the fallback.
+
+## E183: USB's start of frame by interrupt (the USB plan's step 1) (2026-12-07, platform lane)
+
+**The manual:** the controller's three interrupt lines (USB_INT0-2, peripheral IDs 52-54, HRM Table 5-3: SIC_IMASK1
+bits 20-22, SIC_IAR6), USB_GLOBINTR routing each of the TX, RX and common sources to them (p26-102, reset 0x0111),
+USB_INTRUSB's bits with SOF at bit 3, write 1 to clear (p26-107). The isochronous procedures serve each packet on SOF
+(p26-33 to 26-37).
+
+**The change** (`usb.c`, `jim_op1_usb_interrupt_start`, called by jimos-os after `jim_op1_usb_start`; the other
+images still poll): USB_GLOBINTR routes only the common interrupts to USB_INT0, SOF is enabled beside TE-BOOT's 0x27,
+and USB_INT0 is taken at IVG10. The handler alone reads and clears USB_INTRUSB once it runs, counts starts of frame,
+and passes the rest (a reset, a suspend) to the main loop's poll, so neither can clear the other's news. GCC 14's
+Blackfin back end fails with an internal error on an interrupt handler that calls nothing (leaf_function_p): the
+handler calls its body out of line, saving every register (about 130 bytes of stack).
+
+**On the unit:** `usb: starts of frame a second 999`; MIDI configured by the host as before; `jimos log`, `do`,
+`screenshot`, `crash` and `run` work; audio late 0; `stack: least free bytes` 1348 idle with the belt engine (1708
+without the handler). Disk mode wasn't entered (a computer mounting the drive writes to it); its configuration takes
+the same reset path as MIDI's.
+
+**Nesting the render, tried and dropped.** The plan had the USB handler preempt the audio render (the render's handler
+with RETI pushed, GCC's `nesting`), so a start of frame would never wait behind it. On the unit that image crashed
+1.8 s after start, twice, the same way: a misaligned access in the render's `channel`, the stack pointer 120 bytes
+below the scratchpad. Nesting alone (the USB interrupt off) ran; the USB interrupt alone (no nesting) runs. The cause
+wasn't found. Without nesting a start of frame waits at most a render (about 1.3 ms at the heaviest), so the
+isochronous endpoints keep two packets queued (2 ms of lead) and time from USB_FRAME rather than counting interrupts.
