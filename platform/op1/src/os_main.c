@@ -1207,6 +1207,11 @@ int main(void)
             jim_hex(n, *(volatile uint16_t *)0xFFC00D30u, 4);
             jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, " draw ");
+            {
+                char fl[120];
+                jim_hal_op1_frames_line(fl, (int)sizeof fl);
+                jim_hal_log(JIM_LOG_INFO, "display", fl); /* E160 */
+            }
             const uint32_t scene = jim_hal_op1_draw_at_max_us();
             jim_decimal(n, (int32_t)jim_hal_op1_present_max_us());
             jim_str_append(line, sizeof line, n);

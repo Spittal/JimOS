@@ -21,6 +21,9 @@ int jim_hal_op1_screen_reply(uint16_t value, uint16_t index, uint8_t *out, unsig
 void jim_hal_op1_panel_off(void);
 /* The slowest jim_hal_present since the last call, in microseconds (E68); resets it. */
 uint32_t jim_hal_op1_present_max_us(void);
+/* E160: the presents since the last call, as a log line: their count, mean and drawing time, blocks copied, and the
+ * gaps between them (shortest, mean, longest, ms); then the counts start again. */
+void jim_hal_op1_frames_line(char *line, int max);
 /* Of that slowest present, the time spent drawing the scene (E87); the rest is the tiles' copies. Call before
  * jim_hal_op1_present_max_us. */
 uint32_t jim_hal_op1_draw_at_max_us(void);

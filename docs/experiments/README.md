@@ -7607,3 +7607,33 @@ rolling with takes, the sampler with a sample and notes held, and the mixer: a p
 blocks copied, and the gap between frames (shortest, mean, longest over 10 s); then the same from a diagnostic image
 that draws once into a canvas in cached SDRAM. The gate: no slower on the shell's page at rest, faster on the tape,
 the mixer and Gears, 0 late, no PPI underrun.
+
+**Stage 0 on the unit (2026-12-06, platform lane): the gate failed; whole-screen drawing in SDRAM is slower than the
+strips on every page.** From RAM, the owner's setup; each page held 20 s; a new 10 s line (`display: frames N,
+present mean, draw mean, blocks mean, gap min/mean/max`) counts every present. Milliseconds a frame, the whole
+present / its drawing:
+
+| Page | Strips (today) | Whole, blocks from SDRAM | Whole, strips through L1 | Whole, write-back page |
+|---|---|---|---|---|
+| Gears, 8 notes (the CPU at 50 %) | 6.4 / 3.1 | 21.5 / 9.1 | 16.5 / 9.1 | 24.1 / 16.9 |
+| the tape rolling, a take | 7.9 / 5.5 | 16.1 / 4.1 | 8.5 / 4.2 | 15.8 / 10.9 |
+| the synth page, a full redraw (drawing only) | 4.5 | 5.1 | 5.4 | 10.8 |
+| the mixer, a full redraw (drawing only) | 1.2 | 2.9 | 3.3 | 8.6 |
+| the drum sampler, a full redraw (drawing only) | 5.8 | 5.9 | 6.7 | 9.6 |
+
+- **The walks' saving is real but small on the unit:** the tape's drawing 5.5 ms -> 4.1 ms, where the simulator's
+  cycles said 3.3x. Pixels written to SDRAM cost what the seven walks saved; pages that are mostly fills (the mixer,
+  the shell) get slower.
+- **Reading the picture back costs more than the saving:** checksums and memory DMA's copies from an SDRAM canvas, 12
+  ms a frame against 2.4 ms from L1 (DMA from SDRAM to SDRAM, E152's slow kind). Each strip pulled through L1 first
+  (a read through the 16 KB cache, 102 KB a frame): 4.3 ms, still 1.9 ms more than today.
+- **Write-back is worse, not better** (the staging page's descriptor without CPLB_WT; PRM rev 2.2 ch. 6, "Cache Write
+  Method"): a write miss fetches the line, then the victim is written: two bursts a line where write-through makes
+  plain writes. Removed again (the miss handler is as it was).
+- **Gears** is slower everywhere because `draw()` copies its 85 KB of art from SDRAM into an SDRAM canvas; drawing
+  straight into the canvas wasn't tried (it can't beat the tape's result).
+- Audio 0 late and `ppi 0800` in every run; nothing shifted.
+- **The frame gaps are already even with the strips:** 31/33/37 ms (shortest/mean/longest) with the tape rolling,
+  30/33/36 with Gears turning. So the tape's choppiness isn't uneven or slow frames (display.md's hypothesis 2): what
+  is left is whole-pixel steps (1.2 pixels a frame) and half-drawn frames (hypotheses 3 and 4).
+- Kept: the frames line in every image; `jimos-os-whole` (the through-L1 variant) to measure against.

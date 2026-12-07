@@ -1,9 +1,30 @@
 # The screen drawn whole: one draw a frame, only the changes sent
 
-**Status:** a plan (E160, 2026-12-06, svg lane). The owner approved the direction and the module ABI's change
-(2026-12-06: "It makes much more sense to do the full screen per draw, but internally it's only changing what's
-changed... I approve the ABI's change"). Nothing is built yet; stage 0 is a trial on the unit, and its numbers decide
-the rest. The work is the Platform, Core and UI kit lanes'.
+**Status:** stopped at stage 0 (2026-12-06, platform lane; E160): the trial on the unit failed its gate. Drawing the
+whole screen into SDRAM is slower than the strips on every page, in all three variants tried (the table in E160). The
+plan below is kept as written (E160, svg lane; the owner approved its direction and ABI 8), with what the unit said
+first.
+
+## What the unit said (stage 0)
+
+- **Strips win on this hardware.** The tape rolling: 7.9 ms a frame in strips; 8.5 ms drawn whole at best (each strip
+  then read through L1), 16 ms with the blocks copied straight from SDRAM, 15.8 ms in a write-back page. Gears with 8
+  notes: 6.4 ms against 16.5 ms. Still pages redraw slower too (the mixer 1.2 ms -> 3.3 ms).
+- **Why:** a pixel written to SDRAM costs more than the walks save (the tape's drawing fell only from 5.5 ms to
+  4.1 ms), and the finished picture has to be read back out of SDRAM for its checksums and copies (1.9 ms a frame
+  through the cache at best). A whole screen (102 KB) can't be in L1 (the strip buffer has 16 KB).
+- **The frame gaps are even already** (31/33/37 ms with the tape rolling): the tape's and sampler's choppiness isn't
+  uneven or slow frames. What is left of the hypotheses below: whole-pixel steps (3) and half-drawn frames (4).
+
+**What still stands, and what it would take:**
+- *One call a frame for a module* (the contract, the row tests, state read once) needs the walks made cheap another
+  way: the core calling `draw()` once into a list of what to draw (spans or commands), played into each L1 strip.
+  Unmeasured; the benchmark to write first is a recorded tape page replayed 8 times.
+- *Sub-pixel edges for the tape* (hypothesis 3) needs none of this: the tape's own, with the anti-aliased filler.
+- *Whole frames on the panel* (stage 3: two frames swapped at the panel's refresh; hypothesis 4) doesn't depend on
+  whole-screen drawing either: the strips' copies can go to the frame not shown. The manual and TE's traces first
+  (SAFETY.md S4).
+- *Regions* (the bar ticking without the module's redraw) are the core's and work with strips.
 
 **Asked (the owner):** "we optimize the display to redraw only what's changed, and now draw on 20 pixels doesn't
 actually fit the paradigm that we want for things like gears or the eventual belt... the sampler and the tape has

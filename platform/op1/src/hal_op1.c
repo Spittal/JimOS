@@ -93,6 +93,19 @@ static uint8_t copied[STRIPS][BLOCKS]; /* 1: the frame holds that block as `sums
 static uint32_t present_max; /* E68: the slowest present since the last report, in cycles */
 static uint32_t draw_cycles, draw_at_max; /* E87: drawing's share of a present (the rest: the tiles' copies) */
 static uint32_t blocks_copied, blocks_at_max; /* E89: blocks copied by a present, of BLOCKS a strip */
+/* E160: every present since the last report: how many, their time, drawing's share, blocks, and the gaps between
+ * them (from one present's start to the next's) */
+typedef struct {
+    uint32_t n, present, draw, blocks, last, gap_min, gap_max, gap_sum, gaps;
+} frame_stats;
+static frame_stats frames;
+#if defined(JIM_DIAG_WHOLE)
+/* jimos-os-whole (E160, stage 0 of docs/plans/display.md): the scene drawn once a frame into a whole-screen canvas in
+ * cached SDRAM (write-through, E156), then its blocks checksummed and copied as the strips' are (JIM_DIAG_WHOLE 2:
+ * each strip of it through L1 first, the better of the two). The trial failed its gate: slower than the strips on
+ * every page (E160). Kept to measure against. Never installed. */
+static jim_rgb565 whole[STRIP_W * STRIP_ROWS_MAX] __attribute__((section(".sdram"), aligned(32)));
+#endif
 
 static uint32_t present_rows(int x0, int y0, int x1, int y1);
 
@@ -163,8 +176,43 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     blocks_copied = 0;
     uint32_t keys_cycles = 0;
     t0 = jim_op1_cycles();
+    if (frames.last) { /* E160: the gap since the last present began */
+        const uint32_t gap = t0 - frames.last;
+        frames.gap_min = !frames.gaps || gap < frames.gap_min ? gap : frames.gap_min;
+        frames.gap_max = gap > frames.gap_max ? gap : frames.gap_max;
+        frames.gap_sum += gap / 400u;
+        frames.gaps++;
+    }
+    frames.last = t0;
+#if defined(JIM_DIAG_WHOLE)
+    { /* the scene once, the whole of the area; then its blocks as the strips' */
+        const jim_canvas c = { whole + y0 * STRIP_W + x0, x1 - x0, y1 - y0, STRIP_W, x0, y0 };
+        jim_keys_sample();
+        const uint32_t d0 = jim_op1_cycles();
+        jim_os_draw(&c);
+        const uint32_t d1 = jim_op1_cycles();
+        draw_cycles += d1 - d0;
+        jim_keys_sample(); /* (stage 1 samples them during the draw, through a hook in the core: E91) */
+        keys_cycles += jim_op1_cycles() - d1;
+    }
+#endif
     for (int sy = y0; sy < y1; sy += STRIP) {
         const int th = y1 - sy < STRIP ? y1 - sy : STRIP;
+#if JIM_DIAG_WHOLE == 2
+        /* the second variant: the strip's rows through L1 first (a read through the data cache), so the checksums
+         * and memory DMA's copies read L1 as today's do (E152: DMA from SDRAM to SDRAM is the slow kind) */
+        jim_rgb565 *const src = strip;
+        for (int y = 0; y < th; y++) {
+            const uint32_t *from = (const uint32_t *)(whole + (sy + y) * STRIP_W + x0);
+            uint32_t *to = (uint32_t *)(strip + y * STRIP_W + x0);
+            for (int i = 0; i < (x1 - x0) / 2; i++) {
+                to[i] = from[i];
+            }
+        }
+#elif defined(JIM_DIAG_WHOLE)
+        jim_rgb565 *const src = whole + sy * STRIP_W;
+#else
+        jim_rgb565 *const src = strip;
         const jim_canvas c = { strip + x0, x1 - x0, th, STRIP_W, x0, sy };
         uint32_t d0, d1;
         d0 = jim_op1_cycles();
@@ -174,14 +222,15 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         jim_keys_sample(); /* a fast flick isn't lost while the screen is drawn (E91); not counted as drawing */
         d0 = jim_op1_cycles();
         keys_cycles += d0 - d1;
+#endif
         for (int bx = x0; bx < x1; bx += BLOCK) {
             const int bw = x1 - bx < BLOCK ? x1 - bx : BLOCK;
             const int s = sy / STRIP, b = bx / BLOCK;
-            const uint32_t sum = block_sum(strip + bx, bw, th);
+            const uint32_t sum = block_sum(src + bx, bw, th);
             if (copied[s][b] && sums[s][b] == sum) {
                 continue; /* the frame shows these pixels already */
             }
-            if (jim_op1_display_copy(panel_frame, panel_screen, strip + bx, STRIP_W, bx, sy, bw, th)) {
+            if (jim_op1_display_copy(panel_frame, panel_screen, src + bx, STRIP_W, bx, sy, bw, th)) {
                 copied[s][b] = 0;
                 if (!copy_failed) {
                     copy_failed = 1;
@@ -197,6 +246,10 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     jim_op1_display_show(panel_frame, panel_screen);
     t1 = jim_op1_cycles();
     t1 -= keys_cycles;
+    frames.n++;
+    frames.present += (t1 - t0) / 400u;
+    frames.draw += draw_cycles / 400u;
+    frames.blocks += blocks_copied;
     if (t1 - t0 > present_max) {
         draw_at_max = draw_cycles;
         blocks_at_max = blocks_copied;
@@ -221,6 +274,38 @@ uint32_t jim_hal_op1_present_max_us(void)
     const uint32_t m = present_max;
     present_max = 0;
     return m / 400u; /* 400 cycles a microsecond */
+}
+
+/* E160: "frames N, present mean/max us, draw mean us, blocks mean, gap min/mean/max ms" since the last call; then
+ * the counts start again. */
+void jim_hal_op1_frames_line(char *line, int max)
+{
+    char n[12];
+    const uint32_t f = frames.n ? frames.n : 1u, g = frames.gaps ? frames.gaps : 1u;
+    jim_str_copy(line, max, "frames ");
+    jim_decimal(n, (int32_t)frames.n);
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, ", present mean us ");
+    jim_decimal(n, (int32_t)(frames.present / f));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, ", draw mean us ");
+    jim_decimal(n, (int32_t)(frames.draw / f));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, ", blocks mean ");
+    jim_decimal(n, (int32_t)(frames.blocks / f));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, ", gap ms ");
+    jim_decimal(n, (int32_t)(frames.gap_min / 400000u));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, "/");
+    jim_decimal(n, (int32_t)(frames.gap_sum / g / 1000u));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, "/");
+    jim_decimal(n, (int32_t)(frames.gap_max / 400000u));
+    jim_str_append(line, max, n);
+    const uint32_t last = frames.last;
+    frames = (frame_stats){ 0 };
+    frames.last = last;
 }
 
 uint32_t jim_hal_op1_draw_at_max_us(void)
