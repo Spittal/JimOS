@@ -595,7 +595,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
     /* E178 (the owner): the screen's driver turns with what is heard, not with the keys: as loud and as high as the
      * output is. Its mean level, and its zero crossings (about twice its pitch, higher for brighter sound), smoothed
-     * over about eight blocks; at a level of 0.3 and 262 Hz about 0.4 turns a second, at most 1.3. */
+     * over about eight blocks; at a level of 0.3 and 262 Hz about 1.3 turns a second (the owner: three times E178's),
+     * at most 1.5: faster, the teeth pass more than half a tooth a frame at the panel's 42 and seem to run back. */
     if (frames) {
         uint32_t sum = 0, crossings = 0;
         int32_t was = s->last_sign;
@@ -610,8 +611,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
         const int32_t level = (int32_t)(sum / frames), pitch = (int32_t)(crossings * (JIM_SAMPLE_RATE / 2u) / frames);
         s->heard = (q15)(s->heard + ((level - s->heard) >> 3));
         s->pitch += (pitch - s->pitch) >> 3;
-        int32_t rate = (s->heard * (s->pitch > 4000 ? 4000 : s->pitch)) >> 12; /* 640 at 0.3 and 262 Hz */
-        rate = rate > 2000 ? 2000 : rate;
+        int32_t rate = (s->heard * (s->pitch > 4000 ? 4000 : s->pitch) * 3) >> 12; /* 1920 at 0.3 and 262 Hz */
+        rate = rate > 2280 ? 2280 : rate;
         s->spin += (rate * (int32_t)frames) >> 10;
         while (s->spin >= GEARS_SPIN_PERIOD) {
             s->spin -= GEARS_SPIN_PERIOD;

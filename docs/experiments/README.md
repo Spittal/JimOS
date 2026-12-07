@@ -8400,3 +8400,9 @@ help reproduced it (128). Help is drawn in the present, on the 4 KB stack the au
 (with and without shift), the tape, the mixer and the drum: 692 bytes least free; every mode's four T-key pages with
 help on each: 640. **Four notes on Gears:** a frame's whole time is about 24.4 ms against a 23.67 ms refresh, so it
 locks at 21 a second (two notes: 42).
+
+**Gears three times faster (2026-12-07; the owner: "about 3 times faster"):** the driver's rate from the heard
+output is tripled (about 1.3 turns a second at a level of 0.3 and 262 Hz), capped at 1.5 turns a second: meshed gears
+pass teeth at the same rate, and above about 21 teeth a second (half a tooth a frame at the panel's 42) the eye loses
+them and they seem to stutter or run back. Audio unchanged; the playing goldens and Gears' screen hash changed (the
+gears caught at another angle).
