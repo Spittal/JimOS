@@ -5,6 +5,10 @@ and behave alike, and developers shouldn't redraw a dial from scratch. Every
 module's screen is built from one public library, `core/ui` (`jim/ui.h`),
 drawn with `core/gfx` (`jim/gfx.h`).
 
+**How pictures should look, and what makes them fast on the unit: [docs/drawing.md](../drawing.md)** (the owner,
+2026-12-07). Where this plan's older notes disagree with it (dirty tiles, 30 or 60 frames a second, lines without
+paths), drawing.md is current.
+
 ## Why a kit, not just drawing primitives
 
 - **Consistency.** The OP-1's charm is that every screen speaks the same

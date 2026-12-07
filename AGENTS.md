@@ -130,6 +130,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    runs from SDRAM through the instruction cache (E109, E144: the tape 10.7 % against 10.5 % from L1); L1 code is kept
    for the core's audio path. Memory is given by role, never by module name (ADR 0013, docs/memory.md): your state may
    be moved between `process()` calls, so it holds no pointers into itself. Don't contort a module to fit L1.
+   A module with its own screen (`draw()`) follows [docs/drawing.md](docs/drawing.md): its style and its budget.
 7. The unit's motion (the accelerometer, ADR 0009's M7 amendment): set `JIM_FLAG_MOTION` and read `config->motion`
    (milli-g x, y, z; `readings` changes with each new value). Test it in the simulator with `tilt X Y Z`.
 8. Use `core/dsp`'s operations; don't write them out again (E102). In `jim/dsp/fixed.h`: `q31_soft_clip` (the cubic
@@ -139,9 +140,13 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 
 ## Working on the UI and the core
 
+- **Drawing anything? Read [docs/drawing.md](docs/drawing.md) first** (the owner, 2026-12-07): the style the owner
+  chose (line widths, colours, depth, motion) and what makes a screen fast on the unit (the 42 Hz panel's budget,
+  segments, fills, the stack), with a checklist for a new screen.
 - **Priorities: audio first, the screen a close second** (docs/architecture.md, principle 7). Audio must never be
-  late; after that the screen gets whatever it needs to run at a steady 60 (L1, the main loop, the cache). Don't
-  deprioritise drawing on principle: measure, and only give audio the win when the two really compete.
+  late; after that the screen gets whatever it needs to run steadily at the panel's full rate, 42 a second (L1, the
+  main loop, the cache). Don't deprioritise drawing on principle: measure, and only give audio the win when the two
+  really compete.
 
 - **UI and UX decisions follow the OP-1's established conventions** (the owner, 2026-12-03): what a page shows,
   which key does what, how a list scrolls. Read the OP-1 guide v2.2 (`local/datasheets/`) first; the JimOS way

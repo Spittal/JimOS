@@ -388,6 +388,7 @@ typedef struct jim_module {
                     uint32_t frames);
     /* Optional (null: the core draws its standard screen from params): the module's own screen, drawn with the UI
      * kit into `canvas` (a struct jim_canvas). Called from the main loop, never the audio path; reads state only.
+     * The style and the budget: docs/drawing.md (line widths, colours, motion; under about 15 ms a frame).
      * Called once a frame with the whole screen (docs/plans/display.md, E164): draw everything you show, in screen
      * coordinates; the core decides how it reaches the panel. Draw only through the drawing calls (jim/gfx.h, the UI
      * kit): the canvas may hold no pixels (the core writes the calls down and plays them later), so never write
