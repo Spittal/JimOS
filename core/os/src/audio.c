@@ -572,6 +572,12 @@ JIM_COLD void jim_os_idle_scratch(void *p, uint32_t bytes)
     idle_scratch_bytes = p ? bytes : 0u;
 }
 
+JIM_COLD void *jim_audio_idle_scratch(uint32_t *bytes)
+{
+    *bytes = idle_scratch_bytes;
+    return idle_scratch;
+}
+
 JIM_COLD void jim_os_memory_fast_more(void *fast, uint32_t bytes)
 {
     jim_mem_add_fast(fast, bytes);

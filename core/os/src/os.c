@@ -6,6 +6,7 @@
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "jim/ui.h"
+#include "jim/path.h"
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
@@ -1077,7 +1078,7 @@ static void draw_scene(const jim_canvas *c);
 /* A module's still picture, kept (module.h: still, draw_still; display.md, E166): the area above the bottom bar,
  * in the core's own memory (JIM_OS_STILL_BYTES; taken from the shared big memory at draw time it crashed the unit,
  * E166); redrawn when the module, its state or its `still` changes. */
-#define KEPT_MAX (JIM_OS_STILL_BYTES / 2u) /* pixels: the widest screen (op1emu's default panel) */
+#define KEPT_MAX (400u * 200u) /* pixels: the widest screen (op1emu's default panel); JIM_OS_STILL_BYTES has 2 KB more */
 #if defined(__bfin__)
 #define STILL_DATA __attribute__((section(".slow"), aligned(32))) /* not loaded, not zeroed: cleared before use */
 #else
@@ -1088,7 +1089,7 @@ static struct {
     int width, rows, failed;
     const jim_module *module;
     const void *state;
-    uint32_t key;
+    uint32_t key, draws, cycles;
 } kept;
 
 /* Before a frame, outside the present (E166): the picture redrawn if it changed. Drawing it inside the present put
@@ -1098,7 +1099,9 @@ static void still_update(const jim_module *m, const void *state)
 {
     const int rows = jim_ui_safe().y1 - JIM_UI_BAR_H;
     if (!kept.pixels && !kept.failed) { /* room for the whole screen: the safe area may grow */
-        static jim_rgb565 still_pixels[KEPT_MAX] STILL_DATA;
+        /* 2 KB to spare after it (E168): it sits at the top of SDRAM, and a row pointer stepped past its last row there
+         * is reserved memory, which a speculative load touches (anomaly 05000245): a false hardware error */
+        static jim_rgb565 still_pixels[JIM_OS_STILL_BYTES / 2u] STILL_DATA;
         kept.failed = (uint32_t)os.width * (uint32_t)os.height > (uint32_t)KEPT_MAX;
         kept.pixels = kept.failed ? 0 : still_pixels;
         kept.width = os.width;
@@ -1111,7 +1114,23 @@ static void still_update(const jim_module *m, const void *state)
     if (kept.module != m || kept.state != state || kept.key != key || kept.rows != rows) {
         const jim_canvas picture = { kept.pixels, kept.width, rows, kept.width, 0, 0, 0 };
         jim_fill(&picture, 0, 0, kept.width, rows, JIM_BLACK);
+        uint32_t scratch_bytes;
+        void *scratch = jim_audio_idle_scratch(&scratch_bytes); /* E168: the path filler's cells in fast memory */
+        jim_path_scratch(scratch, scratch_bytes);
+        const uint32_t t0 = jim_hal_cycles();
         m->draw_still(state, &picture);
+        kept.cycles += jim_hal_cycles() - t0;
+        jim_path_scratch(0, 0);
+        if (++kept.draws == 300u) { /* E168: what a still picture costs, every 300 */
+            char line[48], n[12];
+            const uint32_t per_us = jim_hal_cycles_hz() / 1000000u;
+            jim_str_copy(line, sizeof line, "still picture: mean us ");
+            jim_decimal(n, (int32_t)(kept.cycles / 300u / (per_us ? per_us : 1u)));
+            jim_str_append(line, sizeof line, n);
+            jim_hal_log(JIM_LOG_INFO, "os", line);
+            kept.draws = 0;
+            kept.cycles = 0;
+        }
         kept.module = m;
         kept.state = state;
         kept.key = key;

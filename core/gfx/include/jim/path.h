@@ -35,6 +35,7 @@ typedef struct jim_path {
 #define JIM_TURN 65536
 #define JIM_DEG(d) ((int)((d) * JIM_TURN / 360))
 
+/* `words` null: the library's own (1024 words, about 330 points), shared: build and draw one such path at a time. */
 void jim_path_begin(jim_path *p, int16_t *words, int max_words);
 void jim_move(jim_path *p, int x, int y);
 void jim_line_to(jim_path *p, int x, int y);
@@ -58,6 +59,11 @@ typedef struct jim_style {
 
 /* The house style: 1.5 px, butt caps, miter joins, opaque. Change a field after: s.cap = JIM_CAP_ROUND. */
 #define JIM_STYLE(colour) ((jim_style){ 24, JIM_CAP_BUTT, JIM_JOIN_MITER, (colour), 256 })
+
+/* Lend the filler faster memory for its cells (E168): `bytes` of it, cleared here, used until the next call; null:
+ * its own again (16 KB, SDRAM on the unit). The core lends the screen's strip buffer (L1) while it draws a still
+ * picture outside the present. */
+void jim_path_scratch(void *cells, uint32_t bytes);
 
 /* The path's outline at the style's width: open subpaths get caps, closed ones joins all round. */
 void jim_stroke(const jim_canvas *c, const jim_path *p, const jim_style *s);

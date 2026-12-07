@@ -8075,3 +8075,21 @@ free): no table was added.
 present (Gears' still picture in `idle()`), the filler could use the strip buffer in L1 instead: a
 `jim_path_scratch(void *, size_t)` that points the band's cells there (and clears them) for the call's duration. The
 simulator can't show it; measure it on the unit with the kernels.
+
+**The unit's crashes were a silicon anomaly, not the stack (2026-12-07, platform lane).** Main at 2af9a27 crashed at
+its first frame on every boot (hardware error 0x03, "an access was attempted to reserved or uninitialized memory",
+PRM rev 2.2 HWERRCAUSE table), always the same registers: in the block checksum, a row pointer stepped past the
+strip's last row to 0xFF908000, one past L1 data bank B, and the load after the loop's predicted-not-taken exit
+branch read it speculatively. **Anomaly 05000245** (NR003768H p. 5, "False Hardware Error from an Access in the Shadow
+of a Conditional Branch"): such a load raises the error though it is cancelled. GCC's `-mspecld-anomaly` emits the
+same code on or off. Clearing `.sdram` at start (a diagnostic) didn't help; the anomaly explains every crash since
+E166, the "stack overflow" of E166's write-up included (the still picture then ended exactly at 0x04000000).
+**Fixed:** the strip's rows are the screen's width apart (640 bytes on the unit, not 800: the last step stays inside
+the strip); the still picture keeps 2 KB after it (`JIM_OS_STILL_BYTES`); fast scratch lent to `idle()` and the path
+filler is 2 KB short of the strip's end. **The rule:** no buffer ends flush against reserved memory (L1 banks' ends,
+the scratchpad's bottom, SDRAM's top at 64 MB).
+
+**Paths on the unit, Gears with 8 notes** (from RAM; the filler's cells lent the strip buffer in L1, `jim_path_scratch`;
+a library-owned path buffer when `jim_path_begin` is given none): the still picture **6.1 ms with today's lines, 21 ms
+with paths** (3.4x; mean over 300 pictures, logged as `still picture: mean us`); frames 30 a second either way, 0 late;
+the stack's least free **552 bytes with lines, 204 with paths**. The port stays out until both come down.

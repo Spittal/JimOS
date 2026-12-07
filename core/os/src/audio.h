@@ -51,4 +51,7 @@ void jim_audio_state(jim_state *out);
 /* A TAKE_SAMPLE landed since the last call (main loop): 1 and the sample's id (the last one), or 0. */
 int jim_audio_take(int32_t *id);
 
+/* The platform's fast memory for main-loop work outside the present (jim_os_idle_scratch), or null. */
+void *jim_audio_idle_scratch(uint32_t *bytes);
+
 #endif

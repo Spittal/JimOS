@@ -80,8 +80,15 @@ static void put(jim_path *p, int op, const int *xy, int n)
     }
 }
 
+#define OWN_WORDS 1024
+static int16_t own_words[OWN_WORDS]; /* a path built with no words of its own (main loop: one at a time) */
+
 void jim_path_begin(jim_path *p, int16_t *words, int max_words)
 {
+    if (!words) {
+        words = own_words;
+        max_words = OWN_WORDS;
+    }
     *p = (jim_path){ .words = words, .max = max_words, .box = { INT16_MAX, INT16_MAX, INT16_MIN, INT16_MIN } };
 }
 
@@ -276,7 +283,8 @@ typedef struct span {
 } span;
 
 typedef struct band {
-    int32_t acc[JIM_PATH_CELLS];
+    int32_t *acc;  /* the cells, zero between shapes (each sweep clears what it read) */
+    uint32_t cap;  /* how many */
     int stride;
     int32_t ox, oy, w, h; /* Q8, the band's origin and size */
     int rows, ready;
@@ -285,6 +293,21 @@ typedef struct band {
 } band;
 
 static band cells; /* main loop only; on the unit in cached SDRAM with the rest of core/gfx's state (op1.ld) */
+static int32_t own_cells[JIM_PATH_CELLS]; /* the cells unless jim_path_scratch lent others */
+
+void jim_path_scratch(void *p, uint32_t bytes)
+{
+    if (p && bytes >= 1024u) {
+        cells.acc = p;
+        cells.cap = bytes / 4u;
+        for (uint32_t i = 0; i < cells.cap; i++) {
+            cells.acc[i] = 0;
+        }
+    } else {
+        cells.acc = own_cells;
+        cells.cap = JIM_PATH_CELLS;
+    }
+}
 
 /* A 16-bit multiply (both factors within int16): one cycle, a 32-bit one three (the simulator, as the PRM's). */
 HOT int32_t mul16(int32_t a, int32_t b)
@@ -881,9 +904,12 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
         return;
     }
     band *b = &cells;
+    if (!b->acc) {
+        jim_path_scratch(0, 0);
+    }
     const int bw = x1 - x0;
     b->stride = bw + 2;
-    int rows = (int)udiv16(JIM_PATH_CELLS, (uint32_t)b->stride);
+    int rows = (int)udiv16(b->cap, (uint32_t)b->stride);
     rows = rows > MAX_ROWS ? MAX_ROWS : rows;
     b->inside = x0 == ux0 && x1 == ux1 && y0 == uy0 && y1 == uy1 && y1 - y0 <= rows && bw <= LONG / Q8_ONE &&
                 y1 - y0 <= LONG / Q8_ONE; /* no edge can be long */

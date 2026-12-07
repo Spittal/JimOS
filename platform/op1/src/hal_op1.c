@@ -85,7 +85,9 @@ static jim_rgb565 strip[STRIP_W * STRIP] __attribute__((section(".l1b_hi"), alig
 
 void *jim_hal_op1_idle_scratch(uint32_t *bytes)
 {
-    *bytes = sizeof strip; /* E101: only present() draws into it; modules' idle() runs before, never during */
+    /* E101: only present() draws into it; modules' idle() runs before, never during. E168: 2 KB less than it holds,
+     * so a loop's pointer stepped one row past what it was given stays inside L1 bank B (anomaly 05000245) */
+    *bytes = sizeof strip - 2048u;
     return strip;
 }
 static uint32_t sums[STRIPS][BLOCKS]; /* each block's checksum as last copied */
@@ -136,11 +138,11 @@ uint32_t jim_hal_present(void)
  * within those classes, summed the same, the block was skipped and the panel kept the old pixels (the help box
  * part-drawn, the EQ's curve missing; 188 of 11316 changed blocks across 14 simulator screens collided). Multiplying
  * each word in mixes every bit and position: none of those collide. */
-static uint32_t block_sum(const jim_rgb565 *p, int w, int h)
+static uint32_t block_sum(const jim_rgb565 *p, int stride, int w, int h)
 {
     uint32_t sum = 0x811C9DC5u;
     for (int y = 0; y < h; y++) {
-        const uint32_t *row = (const uint32_t *)(p + y * STRIP_W);
+        const uint32_t *row = (const uint32_t *)(p + y * stride);
         for (int i = 0; i < w / 2; i++) {
             sum = (sum ^ row[i]) * 0x01000193u;
         }
@@ -151,6 +153,11 @@ static uint32_t block_sum(const jim_rgb565 *p, int w, int h)
 /* Columns x0..x1 (multiples of BLOCK) of the strips from row y0 (a multiple of STRIP) to row y1. */
 static uint32_t present_rows(int x0, int y0, int x1, int y1)
 {
+    /* Rows the screen's width apart, not STRIP_W (E168): the strip ends 384 bytes before L1 bank B's end, and a row
+     * pointer stepped past the last row there is reserved memory, which a load in a predicted-not-taken branch's
+     * shadow touches anyway: a false hardware error (anomaly 05000245, NR003768H p. 5). At 320 wide the last step
+     * stays inside the strip. */
+    const int stride = panel_screen.width;
     /* E40, E41: the core's own SDRAM traffic (a canvas drawn and copied in SDRAM, uncached, the core first in the
      * SDRAM controller's arbitration) made the Samsung panel's continuous video DMA underrun (PPI_STATUS UNDR),
      * and the picture came back shifted. The scene is drawn in L1 and copied by memory DMA. */
@@ -179,7 +186,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     for (int sy = y0; sy < y1; sy += STRIP) {
         const int th = y1 - sy < STRIP ? y1 - sy : STRIP;
         jim_rgb565 *const src = strip;
-        const jim_canvas c = { strip + x0, x1 - x0, th, STRIP_W, x0, sy, 0 };
+        const jim_canvas c = { strip + x0, x1 - x0, th, stride, x0, sy, 0 };
         uint32_t d0, d1;
         d0 = jim_op1_cycles();
         if (!list.overflow) {
@@ -195,11 +202,11 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         for (int bx = x0; bx < x1; bx += BLOCK) {
             const int bw = x1 - bx < BLOCK ? x1 - bx : BLOCK;
             const int s = sy / STRIP, b = bx / BLOCK;
-            const uint32_t sum = block_sum(src + bx, bw, th);
+            const uint32_t sum = block_sum(src + bx, stride, bw, th);
             if (copied[s][b] && sums[s][b] == sum) {
                 continue; /* the frame shows these pixels already */
             }
-            if (jim_op1_display_copy(panel_frame, panel_screen, src + bx, STRIP_W, bx, sy, bw, th)) {
+            if (jim_op1_display_copy(panel_frame, panel_screen, src + bx, stride, bx, sy, bw, th)) {
                 copied[s][b] = 0;
                 if (!copy_failed) {
                     copy_failed = 1;
