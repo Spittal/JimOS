@@ -16,6 +16,12 @@ first.
 - **The frame gaps are even already** (31/33/37 ms with the tape rolling): the tape's and sampler's choppiness isn't
   uneven or slow frames. What is left of the hypotheses below: whole-pixel steps (3) and half-drawn frames (4).
 
+**The goal (the owner, 2026-12-06): 60 frames a second, locked to the panel's refresh** (60 Hz: its tearing-effect
+signal, docs/hardware/display.md). A screen updates every refresh, or every second or third (60, 30, 20), never in
+between; it steps down when its presents don't fit with headroom or the audio load is high, and back up only after
+staying under for a while. The audio always comes first (it is an interrupt; the screen gives way). This is stage
+3's work: two frames, swapped on the refresh.
+
 **What still stands, and what it would take:**
 - *One call a frame for a module* (the contract, the row tests, state read once) needs the walks made cheap another
   way: the core calling `draw()` once into a list of what to draw (spans or commands), played into each L1 strip.
