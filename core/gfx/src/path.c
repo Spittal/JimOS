@@ -616,7 +616,8 @@ enum { C_STRAIGHT, C_MITER, C_ARC, C_PIVOT, C_HALF };
 COLD void chain(stroker *s, int32_t px, int32_t py, int32_t v0x, int32_t v0y, int32_t v1x, int32_t v1y, int kind,
                   int32_t mx, int32_t my, int sgn, int max_steps, int back)
 {
-    int32_t pts[2 * 20];
+    static int32_t pts[2 * 20]; /* not on the stack (E168: the unit's is 4 KB, shared with the audio interrupt); main loop
+                                 * only, and chain() never runs inside itself */
     int n = 0;
     pts[n++] = v0x;
     pts[n++] = v0y;
@@ -933,7 +934,8 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
         b->rows = y + rows <= y1 ? rows : y1 - y;
         b->oy = (int32_t)y * Q8_ONE;
         b->h = (int32_t)b->rows * Q8_ONE;
-        sink k = { .stroke = s != 0, .b = b };
+        static sink k; /* not on the stack (E168); main loop only, one shape at a time */
+        k = (sink){ .stroke = s != 0, .b = b };
         if (s) {
             k.st = (stroker){ .b = b, .hw = hw, .sh = sh, .cap = s->cap, .join = s->join,
                               .rc = fine == 2 ? 32138 : fine ? 30274 : 23170,
