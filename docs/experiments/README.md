@@ -8297,3 +8297,16 @@ The owner judges it on the unit.
 notes: play 14.9 -> 13.2 ms, the list 8.8 -> 8.9 ms (writing in place gained nothing there), present 25.7 -> 24.0 ms,
 frames every 29-42 ms; 0 late; stack least free 524 bytes. Since E169's 26.8 ms (kept picture plus present) and 15-17
 frames a second, Gears is at 24 ms and a steady 28-30; 60 needs about 16 ms with this audio load.
+
+## E175: Gears simplified for 60 a second (2026-12-07, platform lane; the owner: "the 'grind' doesn't need to be as dramatic and we don't need as much detail", then "the simplified look kinda looks better")
+
+**Changed** (`engines/gears/screen.c`): three spokes (six), the hub and axle circles in 16 and 8 segments (28, 12),
+no edge up the wall where a tooth turns (the walls plain grey, their bottom edge kept), the grind's ring thin and
+quieter (1 px at 0.8x, was 1.6 px at 1.4x) and at most 3 shorter sparks (7), the resonance's rings 2 in 28 segments
+(3 in 40), the sub's ring 32 segments (48). Tried and dropped: 4 points a tooth (6): the teeth turned to zigzags.
+
+**Measured:** simulator, Gears' frame 4.10 M -> 3.16 M cycles (-23 %; the list 1.69 M -> 1.18 M, 14.4 K words). On the
+unit, from RAM: one note 14.9 ms a present (audio 20 %), four notes 17.6 ms (audio 32 %; was 24.0). A 60-a-second frame
+is 16.7 ms: one note fits, a four-note chord is just over. The frame clock still caps at 30 (FRAME_MS 33) until it
+locks to the refresh. 0 late; stack least free 500 bytes. Goldens updated, looked at (gears-open, gears-sine,
+gears-playing beside today's).
