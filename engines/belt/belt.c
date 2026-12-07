@@ -21,7 +21,7 @@
  * unison and bend. Each voice: up to GRAINS grains, summed, through its low-pass, its level, its place in the stereo
  * field. Control rate as Gears: every TICK frames on an absolute grid, so the output doesn't depend on how the host
  * splits blocks. A voice's random numbers start from its slot at each note, so a render is the same every time.
- * Prototype (the owner: rapid): no presets, no recording of its own, the standard screen.
+ * Prototype (the owner: rapid): no presets, no recording of its own. Its screen: screen.c.
  */
 #include "jim/engines/belt.h"
 
@@ -32,6 +32,9 @@
 #include "jim/dsp/pitch.h"
 #include "jim/dsp/svf.h"
 #include "jim/dsp/voice.h"
+#include "jim/gfx.h"
+#include "jim/ui.h"
+#include "screen.h"
 
 #define VOICES JIM_VOICES
 #define TICK JIM_VOICE_TICK
@@ -90,7 +93,15 @@ typedef struct belt_state {
     q15 volume;
     int32_t cutoff;      /* 1/256 semitone */
     q31 damping;
+    q15 resonance;       /* as set: the screen's (the damping doesn't map back) */
 } belt_state;
+
+/* The screen's view (screen.h), in big memory after the sample and its guard frame; null without big memory. */
+static belt_view *view_of(const belt_state *s)
+{
+    return s->data ? (belt_view *)(void *)((uint8_t *)(uintptr_t)s->data + (((s->capacity + 1u) * 2u + 7u) & ~7u))
+                   : 0;
+}
 
 static uint32_t mul_q16(uint32_t a, uint32_t b) /* a x b, Q16, b < 2^17: 32-bit products */
 {
@@ -123,7 +134,10 @@ static void set_param(belt_state *s, uint8_t index, q15 value)
         break;
     }
     case PARAM_CUTOFF: s->cutoff = (24 << 8) + ((v * 25600) >> 15); break;
-    case PARAM_RESONANCE: s->damping = jim_svf_damping((q15)v); break;
+    case PARAM_RESONANCE:
+        s->damping = jim_svf_damping((q15)v);
+        s->resonance = (q15)v;
+        break;
     case PARAM_SHAPE:
         if (v < 16384) { /* a burst over a tenth .. all of the grain */
             s->active_q15 = 3277u + (uint32_t)((v * 29491) >> 14);
@@ -158,10 +172,15 @@ static jim_phase place_of(unsigned slot)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     belt_state *s = state;
-    if (config && config->bulk && config->bulk_bytes >= 4096u) {
-        uint32_t frames = config->bulk_bytes / 2u - 1u; /* a guard frame after */
+    if (config && config->bulk && config->bulk_bytes >= 4096u + BELT_VIEW_BYTES + 8u) {
+        /* the sample, a guard frame, then the screen's view */
+        uint32_t frames = (config->bulk_bytes - BELT_VIEW_BYTES - 8u) / 2u - 1u;
         s->capacity = frames > CAPACITY ? CAPACITY : frames;
         s->data = config->bulk;
+        uint8_t *view = (uint8_t *)view_of(s);
+        for (uint32_t i = 0; i < BELT_VIEW_BYTES; i++) {
+            view[i] = 0;
+        }
     }
     s->root = jim_pitch_increment(60 << 8) >> 12;
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
@@ -183,6 +202,10 @@ static JIM_COLD int load(void *state, const void *in, uint32_t bytes, uint16_t v
     if (s->data && s->length) {
         ((int16_t *)s->data)[s->length] = s->data[0]; /* the guard: grains wrap round to the start */
     }
+    belt_view *view = view_of(s);
+    if (view) {
+        view->overview_for = 0; /* idle() looks at the new sample */
+    }
     return 0;
 }
 
@@ -190,6 +213,8 @@ static JIM_COLD uint32_t bulk_used(const void *state)
 {
     return ((const belt_state *)state)->length * 2u;
 }
+
+#define DROP_GAP (JIM_SAMPLE_RATE * 3u / 50u) /* 60 ms: the screen's packages, at most about 16 a second */
 
 /* A new grain on voice v, at its pitch now. */
 static void spawn(belt_state *s, voice *v, uint32_t rate_q16)
@@ -212,8 +237,10 @@ static void spawn(belt_state *s, voice *v, uint32_t rate_q16)
     int32_t start = (int32_t)(((s->length >> 4) * (uint32_t)s->position) >> 11);
     int32_t length = (int32_t)s->size;
     q15 gain = s->shape_gain;
+    int32_t scatter = 0; /* the screen's: the push variation gave it */
     if (var) {
-        start += (((random_signed(&v->rng) * var) >> 15) * SPREAD_FRAMES) >> 15;
+        scatter = (random_signed(&v->rng) * var) >> 15;
+        start += (scatter * SPREAD_FRAMES) >> 15;
         length += (((random_signed(&v->rng) * var) >> 15) * (length >> 1)) >> 15;
         rate_q16 = mul_q16(rate_q16, (uint32_t)(65536 + ((((random_signed(&v->rng) * var) >> 15) * 3932) >> 15)));
         gain = (q15)((gain * (32767 - (((int32_t)(random_next(&v->rng) >> 17) * var) >> 15))) >> 15);
@@ -226,6 +253,16 @@ static void spawn(belt_state *s, voice *v, uint32_t rate_q16)
     if (frames < SILENT_RUN) {
         g->on = false;
         return;
+    }
+    belt_view *view = view_of(s);
+    if (view && (!view->made || view->clock - view->drops[(view->made - 1u) % BELT_DROPS].born >= DROP_GAP)) {
+        /* a package drops on the screen: at most one each DROP_GAP, so a flood still leaves the belt full */
+        belt_drop *d = &view->drops[view->made % BELT_DROPS];
+        d->born = view->clock;
+        d->travel = view->travel;
+        d->frames = (uint16_t)(length > 65535 ? 65535 : length < 0 ? 0 : length);
+        d->scatter = (int8_t)(scatter >> 8);
+        view->made++;
     }
     g->pos = (uint32_t)start << 12;
     g->step = rate_q16 >> 4;
@@ -371,6 +408,67 @@ static void render_voice(belt_state *s, voice *v, q31 *restrict left, q31 *restr
     v->level = level;
 }
 
+/* log2 of x in Q8 (x >= 1); 2^(x / 256) in Q8 for x 0..768 (Gears' two, E178). */
+static uint32_t log2_q8(uint32_t x)
+{
+    if (x < 2u) {
+        return 0;
+    }
+    uint32_t e = 0;
+    while (x >> (e + 1u)) {
+        e++;
+    }
+    const uint32_t frac = e >= 8u ? (x >> (e - 8u)) & 255u : (x << (8u - e)) & 255u;
+    return (e << 8) + frac;
+}
+
+static int32_t exp2_q8(int32_t x)
+{
+    const int32_t e = x >> 8, f = x & 255;
+    return (256 + ((f * (168 + ((f * 88) >> 8))) >> 8)) << e;
+}
+
+#define BELT_TOP (180 * 256) /* the belt's fastest, 1/256 px a second: its treads (10 px apart) 18 a second, under
+                             * the 21 that strobe at 42 frames a second (docs/drawing.md, speed 9) */
+#define LOUD_FLOOR 1541      /* log2 Q8 of 65 (Q15): -54 dB; five octaves on, -24 dB */
+#define PITCH_FLOOR 1480     /* log2 Q8 of 55 Hz; five octaves on, 1760 Hz */
+
+/* The belt moves with what is heard (docs/drawing.md, style 8; Gears' E178): the output's level and the sounding
+ * pitch (the voices' notes with the transpose, weighted by their levels), smoothed over about 0.2 s, its speed
+ * growing exponentially along decibels and octaves. The view's clock counts the frames. */
+static void follow_sound(const belt_state *s, belt_view *view, const q31 *left, const q31 *right, uint32_t frames)
+{
+    uint32_t sum = 0;
+    for (uint32_t n = 0; n < frames; n++) {
+        const int32_t mono = (left[n] >> 1) + (right[n] >> 1);
+        sum += (uint32_t)((mono < 0 ? -mono : mono) >> 16);
+    }
+    uint32_t weight = 0, weighted = 0;
+    for (size_t i = 0; i < VOICES; i++) {
+        if (s->voices[i].active) {
+            const uint32_t w = (uint32_t)(s->voices[i].level >> 20);
+            uint32_t hz = mul_q16(((s->shared.voice[i].increment >> 16) * JIM_SAMPLE_RATE) >> 16, s->transpose);
+            hz = hz > 20000u ? 20000u : hz;
+            weight += w;
+            weighted += w * hz;
+        }
+    }
+    const int32_t level = (int32_t)(sum / frames);
+    const int32_t pitch = weight ? (int32_t)(weighted / weight) : view->pitch_x >> 8;
+    const int32_t k = (int32_t)frames * 7; /* Q16: frames / 0.2 s of them */
+    view->heard_x += ((((level << 8) - view->heard_x) >> 4) * k) >> 12;
+    view->pitch_x += ((((pitch << 8) - view->pitch_x) >> 4) * k) >> 12;
+    int32_t loud = (((int32_t)log2_q8((uint32_t)(view->heard_x >> 8)) - LOUD_FLOOR) * 51) >> 8;
+    int32_t high = (((int32_t)log2_q8((uint32_t)(view->pitch_x >> 8)) - PITCH_FLOOR) * 51) >> 8;
+    loud = loud < 0 ? 0 : loud > 256 ? 256 : loud;
+    high = high < 0 ? 0 : high > 256 ? 256 : high;
+    const int32_t up_loud = ((exp2_q8(3 * loud) - 256) * 37) >> 8; /* (2^(3x) - 1) / 7, 0..256 */
+    const int32_t up_high = ((exp2_q8(2 * high) - 256) * 85) >> 8; /* (2^(2x) - 1) / 3, 0..256 */
+    const int32_t speed = (((BELT_TOP >> 8) * up_loud * (90 + ((up_high * 166) >> 8))) >> 8); /* 1/256 px a s */
+    view->travel += (int32_t)(((uint32_t)speed * frames) / JIM_SAMPLE_RATE);
+    view->clock += frames;
+}
+
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
 {
     (void)in_left;
@@ -396,6 +494,81 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
             control_tick(s);
         }
     }
+    belt_view *view = view_of(s);
+    if (view && frames) {
+        follow_sound(s, view, left, right, frames);
+    }
+}
+
+/* ---- The screen (screen.c draws it). ---- */
+
+static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+{
+    const belt_state *s = state;
+    const int32_t cutoff = ((s->cutoff - (24 << 8)) * 32768) / 25600;
+    const belt_picture p = {
+        .view = view_of(s),
+        .length = s->length,
+        .position = s->position,
+        .size = s->size,
+        .reach_q15 = s->active_q15 < 32768u ? s->active_q15 : s->long_q15,
+        .variation = s->variation,
+        .cutoff = (q15)(cutoff < 0 ? 0 : cutoff > Q15_MAX ? Q15_MAX : cutoff),
+        .resonance = s->resonance,
+    };
+    belt_draw_picture(&p, canvas);
+    const jim_rect a = jim_ui_safe();
+    jim_ui_note("belt.sample", s->length ? "loaded" : "none", a.x0, a.y0, a.x1 - a.x0, 136 - a.y0);
+}
+
+#define RECENT (JIM_SAMPLE_RATE * 3u / 2u) /* a package dropped within 1.5 s may still be falling or ringing */
+
+/* Redrawn while it sounds, while packages fall, while the belt moves, while the overview is being worked out. */
+static JIM_COLD int animating(const void *state)
+{
+    const belt_state *s = state;
+    for (size_t i = 0; i < VOICES; i++) {
+        if (s->voices[i].active) {
+            return 1;
+        }
+    }
+    const belt_view *view = view_of(s);
+    if (!view) {
+        return 0;
+    }
+    const int recent = view->made && view->clock - view->drops[(view->made - 1u) % BELT_DROPS].born < RECENT;
+    return recent || (view->heard_x >> 8) > 64 || (s->length && view->overview_for != s->length) ||
+           (s->length && view->overview_done < s->length);
+}
+
+#define OVERVIEW_STEP 16384u /* frames of the sample looked at each frame drawn */
+
+/* The sample's overview, a stretch each frame: each column's peak. */
+static JIM_COLD void idle(void *state)
+{
+    belt_state *s = state;
+    belt_view *view = view_of(s);
+    if (!view || !s->length) {
+        return;
+    }
+    if (view->overview_for != s->length) {
+        for (unsigned c = 0; c < BELT_COLUMNS; c++) {
+            view->overview[c] = 0;
+        }
+        view->overview_for = s->length;
+        view->overview_done = 0;
+    }
+    uint32_t f = view->overview_done;
+    const uint32_t end = f + OVERVIEW_STEP < s->length ? f + OVERVIEW_STEP : s->length;
+    for (; f < end; f++) {
+        const uint32_t c = (f * BELT_COLUMNS) / s->length;
+        const int32_t x = s->data[f];
+        const uint32_t peak = (uint32_t)(x < 0 ? -x : x) >> 8;
+        if (peak > view->overview[c]) {
+            view->overview[c] = (uint8_t)(peak > 128u ? 128u : peak);
+        }
+    }
+    view->overview_done = end;
 }
 
 static const char *const notes[JIM_HELP_LINES] = {
@@ -410,7 +583,7 @@ const jim_module jim_engine_belt = {
     .name = "belt",
     .state_size = sizeof(belt_state),
     .state_align = _Alignof(belt_state),
-    .bulk_size = (CAPACITY + 1u) * 2u,
+    .bulk_size = (CAPACITY + 1u) * 2u + 8u + BELT_VIEW_BYTES, /* the sample, its guard, the screen's view */
     .flags = JIM_FLAG_VOICE,
     .params = {
         { "position", 0 },
@@ -428,4 +601,7 @@ const jim_module jim_engine_belt = {
     .process = process,
     .load = load,
     .bulk_used = bulk_used,
+    .draw = draw,
+    .animating = animating,
+    .idle = idle,
 };
