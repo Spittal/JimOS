@@ -89,6 +89,12 @@ target_link_libraries(bench_time PRIVATE jim_os jim_engine_endless jim_engine_ar
 add_test(NAME bench_time COMMAND bench_time)
 set_tests_properties(bench_time PROPERTIES LABELS bench)
 
+# Paths (jim/path.h, E165): strokes, circles, discs and a gear, whole and in 8 strips through a list; see bench_path.c.
+jim_add_sim_executable(bench_path bench_path.c)
+target_link_libraries(bench_path PRIVATE jim_gfx)
+add_test(NAME bench_path COMMAND bench_path)
+set_tests_properties(bench_path PROPERTIES LABELS bench)
+
 # SVG prototype (E158, docs/plans/svg.md): parsing, the exact-area filler and stroker, against today's lines; see
 # bench_svg.c. A throwaway for measuring: nothing outside bench/ uses bench/svg/.
 jim_add_sim_executable(bench_svg bench_svg.c svg/raster.c svg/parse.c)

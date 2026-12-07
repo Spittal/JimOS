@@ -7886,7 +7886,69 @@ screenshot (the curve from the bottom left up to the plateau and down to the bot
 33-67%), and by ear: the kick's click softened and its tail cut. `turn enc1 100; turn enc3 100`: the kick as before.
 The log: no "late", and the drum source "(state fast)" after a restart.
 
-## E165: Line art: a path API on the exact-area filler (reserved, path-api helper of the platform lane)
+## E165: Line art: a path API on the exact-area filler (2026-12-06, path-api helper of the platform lane)
+
+**Asked (the owner):** "simple, fast, efficient display code that makes it possible for developers to easily create
+beautiful and interactive visuals in the style of TE OP-1": thin anti-aliased line art. svg.md's stage 1.
+
+**Built:** `jim/path.h` and `core/gfx/src/path.c`, monome norns' screen calls in JimOS's units: a path built in the
+caller's words (`jim_move`, `jim_line_to`, `jim_curve_to`, `jim_arc`, `jim_close`, `jim_circle`, `jim_rect_path`
+with a corner radius), then `jim_stroke` (a `jim_style`: width, cap, join, colour, alpha; `JIM_STYLE(colour)` is the
+house style, 1.5 px, butt, miter) or `jim_fill_path` (nonzero). The filler, stroker and flattening are E158's
+prototype (`bench/svg/raster.c`, left in place for `bench_svg`) with three changes:
+- **Strips equal whole.** The prototype clipped an edge at a band's top with a division, so the x where it crossed
+  each later row depended on where the band began. Now each row boundary's x is `x0 + floor((Y - y0) dx / dy)` of the
+  edge itself, stepped with a remainder from the first boundary in the band: a row's piece is the same in any band
+  or strip. The slope used for a piece's split across columns is the whole edge's, for the same reason.
+- **Its own cells:** one static buffer (`JIM_PATH_CELLS`, 4096 cells, 16 KB, and 768 bytes of row state) in core/gfx's
+  `.bss`, which `op1.ld` puts in cached SDRAM (`.sdram_bss`, at 0x02000000 in the image). No caller scratch. Main
+  loop only. No switch in path.c (a jump table is read-only data, which goes to L1 bank B for core/gfx).
+- **Widths to 16 px** (the prototype stopped at 8): round parts in steps of 45, 22.5 or 11.25 degrees by width, and
+  the gentle-vertex division's operands scaled so its divisor stays under 2^16.
+- Arcs become cubics of at most a quarter turn (control at 4/3 tan(angle/4) of the radius), from a Q15 sine (a Taylor
+  polynomial to x^9, no table: no read-only data). A point beyond 1024 px or a path out of words spoils it
+  (`p.bad`): nothing is drawn.
+- **Lists:** a path on a list canvas is one `L_PATH` call (style, box, the words), its rows from its box widened by the
+  stroke (twice the width with miter joins). `jim_list_play` strokes or fills it into the strip's canvas.
+
+**Tests** (`tests/test_gfx_path.c`, host and Blackfin): a square on pixel edges lights exactly its pixels, half a
+pixel over its edges are half; rectangles', a triangle's and a ring's ink is their area within 1-2 %; a 1-px stroke
+on a row's centre lights that row only; caps reach where they should; miter, round and bevel joins (the bevel cuts
+the corner, round between); a 1.5-px line at 45 degrees and a circle r 12 have ink = length x width within 2 %;
+degenerate input (lone points, zero-length segments, repeated closes, r 0, too far, out of words) draws nothing;
+random paths (500 on the host, 20 in the simulator: far points, widths to 18 px, arcs past a turn) don't crash and
+leave the cells clean. An OP-1-style screen (two knobs, a 14-tooth gear with a hole, an envelope in a rounded frame,
+a filled wave, a zig-zag) is drawn directly, through a list played whole, played into strips of 20 and of 7 rows,
+and drawn directly into those strips: the same pixels each way, hash 0xcfc5630a on the host and the Blackfin.
+`JIM_PATH_PPM=out.ppm build/host/tests/test_gfx_path` writes it to look at; looked at, 5-8x: smooth arcs, round caps,
+the hole, joins clean.
+
+**Simulator** (`bench/bench_path.c`, cycles a call; instruction-level, no cache or SDRAM model; drawing has run 4-5x
+these on the unit, E151). Whole: drawn directly into a 320x160 canvas. Strips: written into a list and played into
+8 strips of 20 rows, the writing included.
+
+| | Whole | 8 strips via a list |
+|---|---|---|
+| `jim_line` 100 px, 1.5 px (today's) | 20.0 K | 42.5 K |
+| stroke 100 px, 1.5 px | 44.0 K | 52.9 K |
+| circle r 12, 1.5 px | 140 K | 232 K |
+| disc r 12, filled | 67.3 K | 92.6 K |
+| dot r 2, filled | 18.7 K | 20.3 K |
+| gear, 14 teeth, r 64, 1.5 px, round joins | 1.48 M | 1.94 M |
+| the same gear, filled | 760 K | 832 K |
+
+The cells' size (the gear outlined, whole / strips): 1024 cells 3.76 M / 4.07 M; 2048 2.24 M / 2.86 M; **4096
+1.48 M / 1.94 M**; 6656 (a full-width strip in one band) 1.17 M / 1.95 M; 12800 the same. A band too short re-walks
+the path (flattening and the stroker's square root and divisions a segment) once a band; 4096 cells hold any shape up
+to 202 px wide in one band of a 20-row strip, which is what the unit draws.
+
+**What it means:** quality is E158's (a third to a fifth of today's coverage error) at E158's cost: 2.2x `jim_line`
+on a plain line, more where a stroke has many short segments (a circle r 12, 1.5 px: 140 K, twice the disc it outlines). The
+strips cost each shape a walk per strip it touches. The known steps toward 2x (svg.md: a reciprocal square root, a
+one-cell fast path, DIVQ) are not taken.
+
+**Not measured on the unit.** For the Platform lane: the gear and the screen from `test_gfx_path` drawn on the unit
+in strips through the list, with the cells in cached SDRAM (write-through: each cell is read, added to and written).
 
 ## E166: Still pictures the core keeps for a module (2026-12-06, platform lane)
 

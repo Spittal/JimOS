@@ -1,8 +1,8 @@
 # SVG for JimOS's graphics
 
-**Status:** research and measurements (E158, 2026-12-06, svg lane). Nothing here changes core/gfx, the module ABI or
-an engine; the prototype is a benchmark in `bench/svg/`. The recommendation needs the owner's word before any of it
-is built.
+**Status:** research and measurements (E158, 2026-12-06, svg lane). Stage 1, the filler and stroker in core/gfx as a
+path API (`jim/path.h`), is built (E165, below: "Drawing with paths"); the converter, the art runtime and the rest of
+the staged plan are not.
 
 **Asked (the owner):** smooth curves and "stunning visuals", the OP-1's hallmark, and SVG because it's a well-known
 format: "Stunning line drawings is such a hallmark of the original OP-1 and SVGs make it easy for mod developers to do
@@ -196,11 +196,12 @@ are about 0.4-0.5 M (1-1.3 ms, 3-4 % at 30 fps).
 
 Each stage is its lane's, and the first two change files the owner asked to approve.
 
-1. **The filler in core/gfx** (UI kit lane; **asks the owner**: a new core/gfx API, `jim/path.h`): path words, fill
+1. **Done (E165): the filler in core/gfx** (UI kit lane; **asks the owner**: a new core/gfx API, `jim/path.h`): path words, fill
    (nonzero), stroke (width, caps, joins, miter limit), from the prototype with its tests: coverage against a
    reference, joints, clipping, strips equal to whole, fuzzed geometry, goldens bit-exact on the host and the
    Blackfin. Then the three optimizations above, the DIVQ one measured on the unit. `bench_svg` becomes its
-   benchmark.
+   benchmark. *Built: the API, its tests and `bench_path`; not yet: the optimizations, and `bench_svg` still runs
+   the prototype's copy.*
 2. **The converter** (Tooling lane): `tools/svg2art.py` and the scene format (versioned, checked at load: offsets
    inside the blob, op codes known, counts bounded). Errors and warnings for the artist. `jimos dev` rebuilds art on
    save. The module file format (M8) gets an art section (**asks the owner** if it touches the module ABI).
@@ -216,6 +217,35 @@ Each stage is its lane's, and the first two change files the owner asked to appr
 
 **Device checks for the Platform lane** (from E158): `bench_svg`'s portrait drawn whole on the unit, against the
 simulator's 6.96 M (the art in SDRAM, the cells in `idle_scratch`); the 16-step division against DIVQ, once written.
+
+## Drawing with paths
+
+Stage 1 (E165): `jim/path.h`, monome norns' screen calls in JimOS's units. A path is built in the caller's words, then
+stroked or filled; coordinates are JIM_SUB (1/16 px), angles 1/65536 of a turn clockwise from +x (`JIM_DEG(d)`).
+
+```c
+int16_t words[128];
+jim_path p;
+jim_path_begin(&p, words, 128);                      /* words: 1 an op + 2 a point; 7 a curve */
+jim_move(&p, x, y); jim_line_to(&p, x, y);           /* jim_curve_to: a cubic; jim_close */
+jim_arc(&p, cx, cy, r, JIM_DEG(135), JIM_DEG(405));  /* clockwise; a1 < a0 anticlockwise (a hole in a fill) */
+jim_circle(&p, cx, cy, r); jim_rect_path(&p, x, y, w, h, radius);
+jim_style s = JIM_STYLE(JIM_WHITE);                  /* 1.5 px, butt caps, miter joins, opaque */
+s.cap = JIM_CAP_ROUND; s.width = 3 * JIM_SUB;        /* caps: butt, round, square; joins: miter, round, bevel */
+jim_stroke(c, &p, &s);
+jim_fill_path(c, &p, JIM_ORANGE, 96);                /* nonzero; alpha 0..256 */
+```
+
+- Every pixel gets its exact share: a 1-px line on a pixel row runs along `y * JIM_SUB + 8`, a fill's edge on a
+  pixel boundary is sharp. Widths 1/16 to 16 px. A point further than 1024 px out, or a path out of words, draws
+  nothing (`p.bad`).
+- Works on a list canvas like every other call (one `L_PATH` call: the style, the box, the words), and gives the same
+  pixels whole, in strips and played from a list (`tests/test_gfx_path.c`, which also draws an OP-1-style screen to
+  copy from: knobs, a gear, an envelope, a wave).
+- Cost (`bench/bench_path.c`, simulator cycles): about 2.2x `jim_line` on a 100-px line; a disc r 12 67 K; a 14-tooth
+  gear r 64 outlined 1.2 M whole. Use `jim_line` for long plain lines redrawn every frame, paths for anything round,
+  filled, joined or capped.
+- The cells are one static 16 KB buffer (SDRAM on the unit, `.sdram_bss`): call from the main loop only.
 
 ## Notes
 

@@ -8,7 +8,7 @@
 
 #include <stddef.h>
 
-enum { L_CLIP = 1, L_FILL, L_TEXT, L_LINES, L_POLYGON, L_IMAGE };
+enum { L_CLIP = 1, L_FILL, L_TEXT, L_LINES, L_POLYGON, L_IMAGE, L_PATH };
 enum { W_KIND, W_WORDS, W_Y0, W_Y1, W_HEAD };
 #define PTR_WORDS ((sizeof(void *) + 1u) / 2u)
 
@@ -122,6 +122,30 @@ void jim_list_points(const jim_canvas *c, const jim_point *points, int count, in
     }
 }
 
+/* A path: its style (width 0: a fill), its box, then its words. */
+void jim_list_path(const jim_canvas *c, const jim_path *p, const jim_style *s, jim_rgb565 colour, int alpha, int y0,
+                   int y1)
+{
+    if (p->used > 60000) {
+        return;
+    }
+    clip(c);
+    uint16_t *w = take(c->list, L_PATH, W_HEAD + 9u + (uint32_t)p->used, y0, y1);
+    if (w) {
+        w[0] = (uint16_t)(s ? s->width : 0);
+        w[1] = (uint16_t)(s ? s->cap : 0);
+        w[2] = (uint16_t)(s ? s->join : 0);
+        w[3] = colour;
+        w[4] = (uint16_t)alpha;
+        for (int i = 0; i < 4; i++) {
+            w[5 + i] = (uint16_t)p->box[i];
+        }
+        for (int i = 0; i < p->used; i++) {
+            w[9 + i] = (uint16_t)p->words[i];
+        }
+    }
+}
+
 void jim_image(const jim_canvas *c, const jim_rgb565 *pixels, int stride, int x, int y, int w, int h)
 {
     int x0 = x < c->x0 ? c->x0 : x, y0 = y < c->y0 ? c->y0 : y;
@@ -225,6 +249,20 @@ void jim_list_play(const jim_list *list, const jim_canvas *c)
             const int x = (int16_t)a[3], y = (int16_t)a[4];
             jim_image(c, pixels + (y0 - y) * (int)a[2] + ((int16_t)a[0] - x), a[2], (int16_t)a[0], y0,
                       (int16_t)a[1] - (int16_t)a[0], y1 - y0);
+            break;
+        }
+        case L_PATH: {
+            jim_path p = { .words = (int16_t *)(uintptr_t)(a + 9), .used = (int)w[W_WORDS] - W_HEAD - 9 };
+            p.max = p.used;
+            for (int i = 0; i < 4; i++) {
+                p.box[i] = (int16_t)a[5 + i];
+            }
+            if (a[0]) {
+                const jim_style s = { (int16_t)a[0], a[1], a[2], a[3], (int16_t)a[4] };
+                jim_stroke(&now, &p, &s);
+            } else {
+                jim_fill_path(&now, &p, a[3], (int16_t)a[4]);
+            }
             break;
         }
         default:

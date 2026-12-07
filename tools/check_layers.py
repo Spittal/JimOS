@@ -38,7 +38,7 @@ def module_of_include(header: str) -> str | None:
         return "engine"
     if header.startswith("jim/runtime/"):
         return "runtime"
-    if header == "jim/gfx.h":
+    if header in ("jim/gfx.h", "jim/path.h"):
         return "gfx"
     if header in ("jim/hal.h", "jim/input.h"):
         return "hal"

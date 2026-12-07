@@ -16,6 +16,7 @@ set(JIM_TESTS
     test_engine_toad:jim_engine_toad,jim_runtime,jim_scenarios
     test_ui:jim_ui
     test_gfx_shapes:jim_gfx
+    test_gfx_path:jim_gfx
     test_os_tiles:jim_os
     test_graph:jim_os
     test_voice_page:jim_os
