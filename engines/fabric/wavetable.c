@@ -85,11 +85,15 @@ void fabric_build(int16_t *tables, int32_t *work)
                 const int32_t v = top[i] < 0 ? -top[i] : top[i];
                 peak = v > peak ? v : peak;
             }
+            /* 90 % of full scale over the full frame's peak, Q15; a sum is at most about 1.5 peaks (a level with fewer
+             * harmonics can ring past the full one's), so a sum times it stays in 32 bits */
+            peak = peak < 64 ? 64 : peak;
+            const int32_t scale = (int32_t)((29491u << 15) / (uint32_t)peak);
             for (int l = 0; l < FABRIC_LEVELS; l++) {
                 const int32_t *sums = work + l * FABRIC_LENGTH;
                 int16_t *out = tables + (((t * FABRIC_FRAMES + f) * FABRIC_LEVELS + l) * FABRIC_LENGTH);
                 for (int i = 0; i < FABRIC_LENGTH; i++) {
-                    int64_t v = ((int64_t)sums[i] * 29491) / peak; /* cold: a 64-bit product is fine here */
+                    int32_t v = (sums[i] * scale) >> 15;
                     v = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
                     out[i] = (int16_t)v;
                 }
