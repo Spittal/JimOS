@@ -8093,3 +8093,11 @@ the scratchpad's bottom, SDRAM's top at 64 MB).
 a library-owned path buffer when `jim_path_begin` is given none): the still picture **6.1 ms with today's lines, 21 ms
 with paths** (3.4x; mean over 300 pictures, logged as `still picture: mean us`); frames 30 a second either way, 0 late;
 the stack's least free **552 bytes with lines, 204 with paths**. The port stays out until both come down.
+
+**Assembly kernels: faster in the simulator, slower on the unit (2026-12-07).** The sweep's row and the edge walk in
+Blackfin assembly (hardware loops, DIVQ inline, the anomaly-05000245 rules kept) took Gears' ported picture from
+5.37 M to 4.64 M simulator cycles. On the unit, from RAM, Gears with 8 notes: **28.4 ms a picture against 21 ms
+with the C filler**, frames 27 a second instead of 30; stack least free 588 bytes (fine). Likely: the kernels' arguments
+and working state are static structs in SDRAM (write-through) where the C keeps them in registers; the simulator has
+no memory model. Not merged (the branch is kept). The simulator's ranking can't be trusted for memory-bound code:
+measure on the unit first. What's left for Gears: 21 ms with paths against 6.1 ms with today's lines.
