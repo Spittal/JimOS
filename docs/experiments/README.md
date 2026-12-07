@@ -8412,3 +8412,9 @@ gears caught at another angle).
 octaves, 55 Hz (0.6 of the speed) to 1760 Hz (all of it); log2 in Q8 by a loop once a block. A note turns the driver
 about 0.8 turns a second, a chord about 1.0, loud high playing reaches the 1.5 cap. Silence measures zero (no voice,
 no output): the gears never creep. Screens with Gears caught turning changed angle (goldens, Gears' screen hash).
+
+**Exponential, not logarithmic (2026-12-07; the owner: the log curve was "REALLY fast at low volumes and pitches"):**
+the log mapping put a single note at 70 % of the level's range and any pitch at 60 % or more of the speed. Now the
+speed grows exponentially along both scales: (2^(3x) - 1) / 7 along the level (-54 to -24 dB), 0.35 + 0.65 (2^(2x) - 1)
+/ 3 along the pitch (55 to 1760 Hz); 2^x in Q8 by a quadratic. Turns a second: -40 dB 0.17, a note (-33 dB, 262 Hz)
+0.35, a chord (-27 dB) 0.59, a high chord (880 Hz) 0.86, loud and high 1.43; the cap stays 1.5.

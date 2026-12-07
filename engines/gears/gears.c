@@ -580,6 +580,14 @@ static uint32_t log2_q8(uint32_t x)
     return (e << 8) + frac;
 }
 
+/* 2^(x / 256) in Q8 for x 0..768 (within 0.3 %: a quadratic for the fraction). */
+static int32_t exp2_q8(int32_t x)
+{
+    const int32_t e = x >> 8, f = x & 255;
+    const int32_t frac = 256 + ((f * (168 + ((f * 88) >> 8))) >> 8); /* 1 + f (0.656 + 0.344 f) */
+    return frac << e;
+}
+
 #define SPIN_TOP 2280    /* 1.5 turns a second: spin a sample = rate / 1024 */
 #define LOUD_FLOOR 1541  /* log2 Q8 of 65 (Q15): -54 dB; five octaves on, -24 dB (loud playing) */
 #define PITCH_FLOOR 1480 /* log2 Q8 of 55 Hz; five octaves on, 1760 Hz */
@@ -614,10 +622,12 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
     /* E178 (the owner): the screen's driver turns with what is heard, not with the keys: as loud and as high as the
      * output is. Its mean level, and its zero crossings (about twice its pitch, higher for brighter sound), smoothed
-     * over about eight blocks, each on a log scale (the owner: faster at medium levels of both): the level from -54
-     * dB (still) to -24 dB (full; a four-note chord is about -27, a note about -33), the pitch by octaves from 55 Hz (0.6 of the speed) to 1760 Hz (all of it). At most
-     * 1.5 turns a second: faster, the teeth pass more than half a tooth a frame at the panel's 42 and seem to run
-     * back; a note about 0.8, a chord about 1.0. */
+     * over about eight blocks. Each is placed on its scale, the level in decibels from -54 (still) to -24 (full; a
+     * four-note chord is about -27, a note about -33), the pitch by octaves from 55 Hz to 1760 Hz, and the speed grows
+     * exponentially along both (the owner): slow for quiet, low sound, faster and faster as it gets louder and higher.
+     * Along the level, 2^(3x) - 1 over 7; along the pitch, 0.35 to all of it, 2^(2x) - 1 over 3. At most 1.5 turns a
+     * second: faster, the teeth pass more than half a tooth a frame at the panel's 42 and seem to run back; a note
+     * about 0.4, a chord about 0.6, a high chord about 0.9. */
     if (frames) {
         uint32_t sum = 0, crossings = 0;
         int32_t was = s->last_sign;
@@ -636,7 +646,9 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
         int32_t high = ((log2_q8((uint32_t)s->pitch) - PITCH_FLOOR) * 51) >> 8;
         loud = loud < 0 ? 0 : loud > 256 ? 256 : loud;
         high = high < 0 ? 0 : high > 256 ? 256 : high;
-        const int32_t rate = (SPIN_TOP * loud * (154 + ((high * 102) >> 8))) >> 16; /* 0.6 + 0.4 x the pitch's */
+        const int32_t up_loud = ((exp2_q8(3 * loud) - 256) * 37) >> 8;  /* (2^(3x) - 1) / 7, 0..256 */
+        const int32_t up_high = ((exp2_q8(2 * high) - 256) * 85) >> 8;  /* (2^(2x) - 1) / 3, 0..256 */
+        const int32_t rate = (SPIN_TOP * up_loud * (90 + ((up_high * 166) >> 8))) >> 16; /* 0.35 + 0.65 x it */
         s->spin += (rate * (int32_t)frames) >> 10;
         while (s->spin >= GEARS_SPIN_PERIOD) {
             s->spin -= GEARS_SPIN_PERIOD;
