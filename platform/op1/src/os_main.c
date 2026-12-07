@@ -56,6 +56,8 @@
 
 /* In .persist (op1.ld, E45): the same address in every image, so the panel keeps streaming it across a RAM run. */
 static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".persist.1frame"), aligned(32)));
+/* E169: the second frame: one is shown whole while the other is drawn, swapped at the panel's refresh */
+static jim_rgb565 frame2[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".persist.6frame"), aligned(32)));
 
 #define SCREEN_REQUEST 7u
 
@@ -737,7 +739,7 @@ int main(void)
     dcache_selftest(); /* E156 */
 #endif
     jim_op1_twi_bus_clear(); /* E153: as TE-BOOT at every start; a RAM run's start doesn't pass through TE-BOOT */
-    jim_hal_op1_init(frame, screen);
+    jim_hal_op1_init(frame, frame2, screen);
     { /* the slot graph (ADR 0008, E99): memory for effects added at run time, and the effects the browser offers */
         /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
          * lines; it was 2 MB in .sdram */
@@ -1234,7 +1236,7 @@ int main(void)
             jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, " draw ");
             {
-                char fl[120];
+                char fl[136];
                 jim_hal_op1_frames_line(fl, (int)sizeof fl);
                 jim_hal_log(JIM_LOG_INFO, "display", fl); /* E160 */
                 char sn[12];

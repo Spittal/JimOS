@@ -12,6 +12,7 @@
 #include "jim/platform/op1_usb.h"
 
 void jim_crash_clean(void) __attribute__((weak)); /* E69 (crash.c), in images that have it */
+void jim_hal_op1_display_home(void) __attribute__((weak)); /* E169 (hal_op1.c): the video back on the first frame */
 #define MMR16(address) (*(volatile uint16_t *)(address))
 #define MMR32(address) (*(volatile uint32_t *)(address))
 
@@ -230,6 +231,9 @@ void jim_op1_ramrun_service(void)
     }
     if (jim_crash_clean) {
         jim_crash_clean(); /* E69: a hand-over, not a hang */
+    }
+    if (jim_hal_op1_display_home) {
+        jim_hal_op1_display_home(); /* E169: the next image draws into the first frame */
     }
     /* E95: the cache off before the loader runs: it loads the next image's L1 code, perhaps to 0xFFA10000 as SRAM, and
      * its code in SDRAM where this image's cached lines would otherwise still be served. */

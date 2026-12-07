@@ -8,7 +8,10 @@
 #include "jim/platform/op1_display.h"
 
 /* The panel frame and screen that jim_hal_present draws into; starts the log (a "boot N" line). */
-void jim_hal_op1_init(jim_rgb565 *frame, jim_op1_screen screen);
+/* `second`: a second frame of the same size (E169: two frames on the Samsung path), or null. */
+void jim_hal_op1_init(jim_rgb565 *frame, jim_rgb565 *second, jim_op1_screen screen);
+/* Before a hand-over to an image run from RAM: the first frame streamed again (E169). */
+void jim_hal_op1_display_home(void);
 /* The time the log stamps lines with, in ms since start. */
 void jim_hal_op1_set_time(uint32_t ms);
 /* Vendor request 3, the log (hal_op1.c's comment): the reply into `out`, or -1. */

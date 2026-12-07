@@ -189,8 +189,8 @@ strips on request, so `test_os_tiles`'s promise (any tiling equals whole) stays 
 `JIM_FLAG_KEEPS_SCREEN`, the repaint flag and the frame's time in `draw()`, `module.h`'s text. `jim_hal_present_area`
 goes. Every in-tree module is rebuilt and its session goldens must not change.
 
-**3. Whole frames on the panel** (Platform; the manual and TE's evidence first). Two frames, the swap, the frame clock
-from the panel. Then the tape's and sampler's frame gaps measured again.
+**3. Whole frames on the panel** (Platform; the manual and TE's evidence first). Two frames and the swap: done (E169).
+The frame clock from the panel: next. Then the tape's and sampler's frame gaps measured again.
 
 **4. Clean-up, module by module** (each module's lane; none is urgent, all are deletions):
 

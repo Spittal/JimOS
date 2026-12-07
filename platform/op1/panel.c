@@ -72,6 +72,10 @@
 #define DMA0_Y_MODIFY MMR16(0xFFC00C1Cu)
 #define DMA0_IRQ_STATUS MMR16(0xFFC00C28u)
 #define DMA0_PERIPHERAL_MAP MMR16(0xFFC00C2Cu)
+/* Read only (ADSP-BF52x HRM rev 1.2, Table 6-4): the address the video reads now (p. 6-79), its lines left in the
+ * frame (p. 6-84). */
+#define DMA0_CURR_ADDR MMR32(0xFFC00C24u)
+#define DMA0_CURR_Y_COUNT MMR16(0xFFC00C38u)
 #define PORTF_FER MMR16(0xFFC03200u)
 #define PORTG_FER MMR16(0xFFC03204u)
 #define PORTF_MUX MMR16(0xFFC03210u)
@@ -464,6 +468,34 @@ static void rgb_start(const uint16_t *frame)
     TIMER_ENABLE = 0x0003u;
     PPI_CONTROL = 0x381Fu;
     sync_wait(0);
+}
+
+/* Which frame the video streams from its next frame on (E169): the descriptor's start address, RAM the DMA reads at
+ * the end of each frame (large descriptor list, NDSIZE 4: the next descriptor's address, then the start address;
+ * HRM rev 1.2 pp. 6-15 to 6-17, Table 6-1). Written only while the video is mid-frame, interrupts off, so a fetch
+ * never reads half of it: no register is written. The stock application keeps two frames too (E23). */
+int jim_op1_panel_stream(const uint16_t *frame)
+{
+    if (rgb_descriptor.next != (uint32_t)&rgb_descriptor) {
+        return -1; /* not streaming (not the Samsung path) */
+    }
+    if (rgb_descriptor.start == (uint32_t)frame) {
+        return 0;
+    }
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    const int mid = DMA0_CURR_Y_COUNT > 8u; /* 8 lines from the frame's end: about 0.4 ms */
+    if (mid) {
+        rgb_descriptor.start = (uint32_t)frame;
+        __asm__ volatile("SSYNC;");
+    }
+    __asm__ volatile("STI %0;" : : "d"(mask));
+    return mid ? 0 : 1;
+}
+
+uint32_t jim_op1_panel_reading(void)
+{
+    return DMA0_CURR_ADDR;
 }
 
 /*

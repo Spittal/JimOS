@@ -8120,3 +8120,32 @@ boot); the bursttest (`ppi 00080800`, 0 late); a dry run from RAM (mounted in 1.
 stack least free 556 bytes, no crash); the emulator gate (the panel 106 steps and the display's 27 values as TE-BOOT).
 Installed the same day (the owner held COM; S5's copy, sha256 compared): it booted from the NAND, storage mounted in
 1.01 s, the setup restored, 0 late, stack least free 568 bytes.
+
+## E169: Two frames on the panel, swapped at its refresh (2026-12-07, platform lane; the owner: "let's do the two frame swap")
+
+**Why:** the changed blocks were copied into the frame the panel was streaming, strip by strip over the 3-6 ms a
+present takes, so a moving screen could show new rows above old ones (display.md, "A frame is never shown whole").
+The stock application keeps two frames (E23). Stage 3 of display.md, its first half; the frame clock is the second.
+
+**Manual first.** The video is a large descriptor list looping to itself (CONFIG 0x74B5, NDSIZE 4): at each frame's
+end the DMA fetches the next descriptor's address, then the start address, from the descriptor in RAM (ADSP-BF52x
+HRM rev 1.2, pp. 6-15 to 6-17, Table 6-1); CURR_ADDR (p. 6-79) and CURR_Y_COUNT (p. 6-84) are read-only. So a swap
+is a RAM write of the descriptor's start address, made mid-frame (more than 8 lines left) with interrupts off so a
+fetch never reads half of it: **no register is written** (S4).
+
+**What changed** (`platform/op1` only): a second frame in `.persist.6frame` (after everything older images put in
+`.persist`, so a RAM run to or from an older image is unaffected), a copy of the first at start (the unshown ends of
+lines are never drawn). A present draws its list as before; before its first copy it waits until the video streams
+the frame queued last (it takes it at its next refresh), then copies the changed blocks into the other one, each frame
+with its own checksums (`sums[2]`, `copied[2]`, in cached SDRAM: L1 bank A has 2 KB left), and queues it. The wait
+isn't counted as drawing's cost. The screen request (`jimos screenshot`) reads the frame queued. Before a hand-over to
+an image run from RAM, the first frame is streamed again (`jim_hal_op1_display_home`, from `ramrun.c`). The frames log
+line gains "swap wait us" (mean) and "late" (swaps the video hadn't taken after 25 ms). The paused stash of
+2026-12-06 (with E167's number) was its draft; the crash it was paused for was anomaly 05000245 (E168), fixed since.
+
+**On the unit, from RAM** (main at d924ba1 plus this): two frames on; swap wait mean 1 us, late 0 throughout. Gears
+with a chord held: gaps 49/60 ms (as E168's 49-59), present mean 3.8 ms; the tape playing: 30 frames a second, gaps
+31/33/34 ms, present mean 5.0 ms (as before); a still page under 1 ms of the loop. 0 late audio, stack least free 536
+bytes, no crash. Run from RAM again over itself: the hand-over put the video back on the first frame and the new
+image started on it, the picture right. The screenshots read memory, not the glass: whether the tape now looks
+smoother is the owner's eye.

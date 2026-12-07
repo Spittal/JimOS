@@ -114,4 +114,11 @@ void jim_op1_panel_frame_start(void);
  */
 int jim_op1_panel_frame_gpio(const uint16_t *pixels, uint32_t count);
 
+/*
+ * The Samsung path's video (E169: two frames). Stream `frame` from the video's next frame on: 0 done, 1 not now (the
+ * video is at a frame's end: try again shortly), -1 not streaming. The address the video reads now: reads only.
+ */
+int jim_op1_panel_stream(const uint16_t *frame);
+uint32_t jim_op1_panel_reading(void);
+
 #endif

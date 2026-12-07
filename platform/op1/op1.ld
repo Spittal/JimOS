@@ -231,6 +231,8 @@ SECTIONS
         . += 32;
         KEEP(*(.persist.4crash))
         KEEP(*(.persist.5stack))
+        . = ALIGN(32);
+        KEEP(*(.persist.6frame)) /* E169: the second frame, after everything older images placed here */
         *(.persist .persist.*)
     } > persist
     /* Loaded at 0x02C01000, run from 0x02C08000 once copied there (ramrun.c, E63): the running loader's own

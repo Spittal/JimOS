@@ -35,12 +35,18 @@
 #include "jim/os.h"
 #include "jim/ui.h"
 #include "jim/platform/op1_display.h"
+#include "jim/platform/op1_panel.h"
 #include "accel.h"
 #include "gauge.h"
 #include "log_ring.h"
 
 static jim_rgb565 *panel_frame;
 static jim_op1_screen panel_screen;
+/* E169: two frames on the Samsung path. The changed blocks go into the frame the panel isn't showing, which is then
+ * streamed from the panel's next refresh on: no frame is ever shown half drawn. `queued`: the frame the video was last
+ * told to stream. `panel_frames[1]` null: one frame, drawn while shown (the other panels). */
+static jim_rgb565 *panel_frames[2];
+static int queued;
 static uint32_t now_ms;
 static uint32_t last_status;
 static int copy_failed;
@@ -53,11 +59,38 @@ static void log_put(const char *s)
     jim_log_ring_put(&ring, s);
 }
 
-void jim_hal_op1_init(jim_rgb565 *frame, jim_op1_screen screen)
+static void clear_sums(void);
+
+/* `frame` streamed from the video's next frame on, waited for at most `ms` while the video is at a frame's end. */
+static void stream(const jim_rgb565 *frame, uint32_t ms)
+{
+    const uint32_t t0 = jim_op1_cycles();
+    while (jim_op1_panel_stream(frame) == 1 && jim_op1_cycles() - t0 < ms * JIM_OP1_CYCLES_PER_MS) {
+    }
+}
+
+void jim_hal_op1_init(jim_rgb565 *frame, jim_rgb565 *second, jim_op1_screen screen)
 {
     jim_ui_set_recording(0); /* E87: nothing on the unit reads the record of what is drawn */
     panel_frame = frame;
     panel_screen = screen;
+    panel_frames[0] = frame;
+    panel_frames[1] = 0;
+    queued = 0;
+    clear_sums();
+    if (screen.script == 'S' && second) {
+        /* E169: the first frame streamed (an image run from RAM may have left the video on its second), and the second
+         * made a copy of it: what lies outside the screen's blocks (the lines' unshown ends) is never drawn again */
+        stream(frame, 50u);
+        if (jim_op1_panel_stream(frame) == 0) {
+            const uint32_t *from = (const uint32_t *)frame;
+            uint32_t *to = (uint32_t *)second;
+            for (uint32_t i = 0; i < JIM_OP1_DISPLAY_MAX_PIXELS / 2u; i++) {
+                to[i] = from[i];
+            }
+            panel_frames[1] = second;
+        }
+    }
     char number[12];
     jim_decimal(number, (int32_t)jim_log_ring_boot(&ring));
     log_put("--- boot ");
@@ -90,15 +123,29 @@ void *jim_hal_op1_idle_scratch(uint32_t *bytes)
     *bytes = sizeof strip - 2048u;
     return strip;
 }
-static uint32_t sums[STRIPS][BLOCKS]; /* each block's checksum as last copied */
-static uint8_t copied[STRIPS][BLOCKS]; /* 1: the frame holds that block as `sums` says */
+/* Each frame's blocks' checksums as last copied, and 1 where the frame holds the block as `sums` says (E169: two
+ * frames, each a frame behind the other). In SDRAM, cached (L1 bank A has 1.3 KB left); not zeroed there: cleared by
+ * jim_hal_op1_init. */
+static uint32_t sums[2][STRIPS][BLOCKS] __attribute__((section(".sdram")));
+static uint8_t copied[2][STRIPS][BLOCKS] __attribute__((section(".sdram")));
+
+static void clear_sums(void)
+{
+    for (int f = 0; f < 2; f++) {
+        for (int y = 0; y < STRIPS; y++) {
+            for (int x = 0; x < BLOCKS; x++) {
+                copied[f][y][x] = 0;
+            }
+        }
+    }
+}
 static uint32_t present_max; /* E68: the slowest present since the last report, in cycles */
 static uint32_t draw_cycles, draw_at_max; /* E87: drawing's share of a present (the rest: the tiles' copies) */
 static uint32_t blocks_copied, blocks_at_max; /* E89: blocks copied by a present, of BLOCKS a strip */
 /* E160: every present since the last report: how many, their time, drawing's share, blocks, and the gaps between
  * them (from one present's start to the next's) */
 typedef struct {
-    uint32_t n, present, draw, blocks, last, gap_min, gap_max, gap_sum, gaps;
+    uint32_t n, present, draw, blocks, last, gap_min, gap_max, gap_sum, gaps, swap_wait, swap_late;
 } frame_stats;
 static frame_stats frames;
 
@@ -108,6 +155,30 @@ static frame_stats frames;
 static uint16_t list_words[16384] __attribute__((section(".sdram"), aligned(32)));
 static jim_list list __attribute__((section(".sdram")));
 static uint32_t present_rows(int x0, int y0, int x1, int y1);
+
+/* E169: the frame to draw into. With two frames, the one not shown: the one queued last must be streaming first (the
+ * video takes it at its next refresh), so this waits for that refresh at most, a pass that presents faster than the
+ * panel refreshes. Returns the cycles waited. */
+static uint32_t back_frame(int *back)
+{
+    if (!panel_frames[1]) {
+        *back = 0;
+        return 0;
+    }
+    const uint32_t t0 = jim_op1_cycles(), bytes = JIM_OP1_DISPLAY_MAX_PIXELS * sizeof(jim_rgb565);
+    const uint32_t q = (uint32_t)panel_frames[queued];
+    uint32_t at = jim_op1_panel_reading();
+    while ((at < q || at >= q + bytes) && jim_op1_cycles() - t0 < 25u * JIM_OP1_CYCLES_PER_MS) {
+        at = jim_op1_panel_reading();
+    }
+    if (at < q || at >= q + bytes) { /* not streaming the queued frame after a refresh and more: follow what it does */
+        const uint32_t o = (uint32_t)panel_frames[queued ^ 1];
+        queued = at >= o && at < o + bytes ? queued ^ 1 : queued;
+        frames.swap_late++;
+    }
+    *back = queued ^ 1;
+    return jim_op1_cycles() - t0;
+}
 
 static int display_off; /* E76: the panel's supply is off: nothing more to show */
 
@@ -164,7 +235,8 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     uint32_t t0, t1;
     draw_cycles = 0;
     blocks_copied = 0;
-    uint32_t keys_cycles = 0;
+    uint32_t keys_cycles = 0, wait_cycles = 0;
+    int back = -1; /* E169: chosen before the first copy, so the list is drawn while the panel finishes its frame */
     t0 = jim_op1_cycles();
     if (frames.last) { /* E160: the gap since the last present began */
         const uint32_t gap = t0 - frames.last;
@@ -203,25 +275,34 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
             const int bw = x1 - bx < BLOCK ? x1 - bx : BLOCK;
             const int s = sy / STRIP, b = bx / BLOCK;
             const uint32_t sum = block_sum(src + bx, stride, bw, th);
-            if (copied[s][b] && sums[s][b] == sum) {
-                continue; /* the frame shows these pixels already */
+            if (back < 0) {
+                wait_cycles = back_frame(&back);
             }
-            if (jim_op1_display_copy(panel_frame, panel_screen, src + bx, stride, bx, sy, bw, th)) {
-                copied[s][b] = 0;
+            if (copied[back][s][b] && sums[back][s][b] == sum) {
+                continue; /* the frame holds these pixels already */
+            }
+            if (jim_op1_display_copy(panel_frames[back], panel_screen, src + bx, stride, bx, sy, bw, th)) {
+                copied[back][s][b] = 0;
                 if (!copy_failed) {
                     copy_failed = 1;
                     jim_hal_log(JIM_LOG_WARN, "display", "memory DMA copy failed");
                 }
                 continue;
             }
-            sums[s][b] = sum;
-            copied[s][b] = 1;
+            sums[back][s][b] = sum;
+            copied[back][s][b] = 1;
             blocks_copied++;
         }
     }
-    jim_op1_display_show(panel_frame, panel_screen);
+    if (panel_frames[1] && back >= 0) { /* E169: shown whole from the panel's next refresh */
+        stream(panel_frames[back], 2u);
+        queued = back;
+    } else {
+        jim_op1_display_show(panel_frame, panel_screen);
+    }
     t1 = jim_op1_cycles();
-    t1 -= keys_cycles;
+    t1 -= keys_cycles + wait_cycles; /* the wait isn't drawing's cost: the frame clock paces by that */
+    frames.swap_wait += wait_cycles / 400u;
     frames.n++;
     frames.present += (t1 - t0) / 400u;
     frames.draw += draw_cycles / 400u;
@@ -252,8 +333,9 @@ uint32_t jim_hal_op1_present_max_us(void)
     return m / 400u; /* 400 cycles a microsecond */
 }
 
-/* E160: "frames N, present mean/max us, draw mean us, blocks mean, gap min/mean/max ms" since the last call; then
- * the counts start again. */
+/* E160: "frames N, present mean/max us, draw mean us, blocks mean, gap min/mean/max ms" since the last call (E169,
+ * with two frames: "swap wait us" mean, "late": swaps the video didn't take within 25 ms); then the counts start
+ * again. */
 void jim_hal_op1_frames_line(char *line, int max)
 {
     char n[12];
@@ -279,9 +361,26 @@ void jim_hal_op1_frames_line(char *line, int max)
     jim_str_append(line, max, "/");
     jim_decimal(n, (int32_t)(frames.gap_max / 400000u));
     jim_str_append(line, max, n);
+    if (panel_frames[1]) { /* E169 */
+        jim_str_append(line, max, ", swap wait us ");
+        jim_decimal(n, (int32_t)(frames.swap_wait / f));
+        jim_str_append(line, max, n);
+        jim_str_append(line, max, ", late ");
+        jim_decimal(n, (int32_t)frames.swap_late);
+        jim_str_append(line, max, n);
+    }
     const uint32_t last = frames.last;
     frames = (frame_stats){ 0 };
     frames.last = last;
+}
+
+/* E169: before a hand-over to an image run from RAM: the first frame streamed again, the one every image draws into
+ * (an image before E169 knows no other). Called by ramrun.c (weak). */
+void jim_hal_op1_display_home(void)
+{
+    if (panel_frames[1]) {
+        stream(panel_frames[0], 50u);
+    }
 }
 
 uint32_t jim_hal_op1_draw_at_max_us(void)
@@ -439,7 +538,7 @@ int jim_hal_op1_screen_reply(uint16_t value, uint16_t index, uint8_t *out, unsig
         line += panel_screen.lines;
     }
     const volatile uint32_t *from =
-        (const volatile uint32_t *)(panel_frame + line * panel_screen.stride + (int)(in_column / 2u));
+        (const volatile uint32_t *)(panel_frames[queued] + line * panel_screen.stride + (int)(in_column / 2u)); /* shown */
     if ((uint32_t)from % 4u != 0u) {
         return -1; /* every stored line starts 4-byte aligned (an even stride); a frame that broke it says so */
     }
