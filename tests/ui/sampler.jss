@@ -15,17 +15,43 @@ expect ui sampler.loop == off
 expect screen golden/sampler-sound.png
 expect visible
 
+press t2                                         # T2: the sampler plays the shared voice, its envelope and play mode
+expect ui bar.crumbs == synth / voice
+expect ui voice.layer == envelope
+expect ui voice.release == 1.7 s
+expect screen golden/sampler-voice.png
+turn enc4 -100                                   # orange: the release, down to its shortest
+expect ui voice.release == 5.0 ms
+press t1
+expect ui bar.crumbs == synth / sampler
+
 down c4                                          # c4 plays it as recorded
 wait 100ms
 expect audio active
 up c4
 wait 400ms
-expect audio silent                              # released: 60 ms down
+expect audio silent                              # released: T2's release, 5 ms
 
 turn enc1 10                                     # blue: the start, 1/128 of it a detent
 turn enc2 -40                                    # green: the end
 expect ui sampler.start == 0.04 s
 expect ui sampler.end == 0.41 s
+expect ui sampler.zoom == coarse                 # the auto-zoom: the region at 70 % of the width
+wait 500ms                                       # eased in
+expect ui sampler.view == 0.00 s - 0.52 s
+expect screen golden/sampler-zoom.png
+down shift
+turn enc2 -3                                     # shift + green: the end, fine
+up shift
+expect ui sampler.zoom == fine                   # a window of max(region / 16, 10 ms) centred on the end
+wait 800ms
+expect ui sampler.view == 0.40 s - 0.42 s
+expect screen golden/sampler-zoom-fine.png
+expect visible
+wait 1s                                          # 1.5 s after the last turn: back to the whole recording
+expect ui sampler.zoom == off
+wait 700ms
+expect ui sampler.view == whole
 turn enc3 1                                      # white: loop (a choice the host keeps)
 expect ui sampler.loop == loop
 turn enc4 -5                                     # orange: tune

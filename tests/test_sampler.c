@@ -9,13 +9,15 @@
 #include "jim/engines/sampler.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/sample.h"
+#include "jim/dsp/voice.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
 #include "support/test.h"
 
-#define GOLDEN 0x5d9a9111u
+#define GOLDEN 0xc87c031du
 
 static uint64_t state[256];
+#define BUDGET 1536u /* the synth source's fast share (docs/memory.md) */
 static uint64_t bulk[(JIM_SAMPLER_CAPACITY * 2u + 8192u) / 8u];
 
 #define LONG 44100u
@@ -37,6 +39,7 @@ static void fresh(void)
 {
     CHECK(jim_engine_sampler.bulk_size <= sizeof bulk);
     CHECK(jim_engine_sampler.state_size <= sizeof state);
+    CHECK(jim_engine_sampler.state_size <= BUDGET);
     fresh_with(jim_engine_sampler.bulk_size);
 }
 
@@ -44,6 +47,21 @@ static void send(uint8_t type, uint8_t note, uint8_t velocity, uint8_t param, q1
 {
     jim_event e = { .type = type, .note = note, .velocity = velocity, .param = param, .value = value };
     jim_engine_sampler.handle_event(state, &e);
+}
+
+/* The voice bank (T2), as the host sends it: setting `which` to `value`. */
+static void bank(unsigned which, q15 value)
+{
+    send(JIM_EVENT_VOICE, 0, 0, (uint8_t)which, value);
+}
+
+/* T2 set like an organ: 1 ms up, full sustain, 5 ms down (the shortest the bank has): what the tests below that are
+ * about the region rather than the envelope play with. */
+static void organ(void)
+{
+    bank(JIM_VOICE_ATTACK, 0);
+    bank(JIM_VOICE_SUSTAIN, Q15_MAX);
+    bank(JIM_VOICE_RELEASE, 0);
 }
 
 /* `frames` frames from `from` in the output (and from `input`, if any), in blocks of 64. */
@@ -105,7 +123,7 @@ static void test_descriptor(void)
     const jim_module *m = &jim_engine_sampler;
     CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
     CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH);
-    CHECK_EQ_I(m->flags, JIM_FLAG_INPUT);
+    CHECK_EQ_I(m->flags, JIM_FLAG_INPUT | JIM_FLAG_VOICE); /* the shared voice: T2 */
     CHECK_EQ_I(m->keys, JIM_MKEY_BIT(JIM_MKEY_MIC));
     CHECK_EQ_I(m->endless, 0xFF);
     CHECK(m->bulk_size >= JIM_SAMPLER_CAPACITY * 2u);
@@ -154,6 +172,7 @@ static void test_record_and_play(void)
     CHECK_EQ_I(start, 0);
     CHECK_EQ_I(end, (int32_t)(LONG / 2u));
 
+    organ();
     send(JIM_EVENT_NOTE_ON, 60, 127, 0, 0);
     run(LONG / 4u);
     CHECK(crossings(0, LONG / 4u) >= 109 && crossings(0, LONG / 4u) <= 111); /* 441 Hz: 110 in 1/4 s */
@@ -161,7 +180,7 @@ static void test_record_and_play(void)
     CHECK(peak(LONG / 8u, LONG / 4u) > 0x3C000000 && peak(LONG / 8u, LONG / 4u) < 0x41000000);
     send(JIM_EVENT_NOTE_OFF, 60, 0, 0, 0);
     run(LONG / 8u);
-    CHECK_EQ_I(jim_sampler_voices_sounding(state), 0); /* 60 ms of release */
+    CHECK_EQ_I(jim_sampler_voices_sounding(state), 0); /* 5 ms of release */
     CHECK_EQ_I(peak(LONG / 16u, LONG / 8u), 0);
 
     send(JIM_EVENT_NOTE_ON, 72, 127, 0, 0);
@@ -197,6 +216,7 @@ static void test_loops(void)
     fresh();
     sine_input(441);
     record(4410);
+    organ();
     send(JIM_EVENT_PARAM, 0, 0, JIM_SAMPLER_LOOP, Q15_MAX / 2); /* loop */
     send(JIM_EVENT_NOTE_ON, 60, 100, 0, 0);
     run(LONG);
@@ -353,19 +373,21 @@ static void test_load_a_bare_sample(void)
     CHECK(crossings(0, 8000) >= 78 && crossings(0, 8000) <= 81);
 }
 
-/* STOP silences every voice at once. */
+/* STOP releases every voice (the shared voice's STOP: with T2's release), the held notes forgotten. */
 static void test_stop(void)
 {
     fresh();
     sine_input(441);
     record(20000);
+    organ();
     send(JIM_EVENT_NOTE_ON, 60, 127, 0, 0);
     send(JIM_EVENT_NOTE_ON, 64, 127, 0, 0);
     run(1000);
     CHECK_EQ_I(jim_sampler_voices_sounding(state), 2);
     send(JIM_EVENT_STOP, 0, 0, 0, 0);
-    run(64);
-    CHECK_EQ_I(peak(0, 64), 0);
+    run(1024);
+    CHECK_EQ_I(peak(512, 1024), 0);
+    CHECK_EQ_I(jim_sampler_voices_sounding(state), 0);
 }
 
 /* ---- the screen ---- */
@@ -432,6 +454,194 @@ static void test_screen(void)
     CHECK(jim_engine_sampler.animating(state) != 0);
 }
 
+
+/* ---- the shared voice (T2) ---- */
+
+/* The bank as the host starts it (jim_voice_initial): 4.8 ms up, 2.4 s down to 70 %, 1.7 s release. A held note
+ * decays; let go, it rings on for the release, then ends. */
+static void test_voice_envelope(void)
+{
+    fresh();
+    sine_input(441);
+    record(4410);
+    send(JIM_EVENT_PARAM, 0, 0, JIM_SAMPLER_LOOP, Q15_MAX / 2); /* loop: the region outlasts the envelope */
+    send(JIM_EVENT_NOTE_ON, 60, 127, 0, 0);
+    run(LONG);
+    const int32_t early = peak(0, 4410), late = peak(LONG - 4410, LONG);
+    CHECK(early > 0x38000000);
+    CHECK(late < early - early / 8 && late > early / 2); /* on its way to 70 % */
+    send(JIM_EVENT_NOTE_OFF, 60, 0, 0, 0);
+    run(LONG / 2u);
+    CHECK_EQ_I(jim_sampler_voices_sounding(state), 1); /* 0.5 s into a 1.7 s release */
+    CHECK(peak(LONG / 2u - 4410, LONG / 2u) < late / 2);
+    run(LONG);
+    run(LONG);
+    CHECK_EQ_I(jim_sampler_voices_sounding(state), 0);
+    /* a slow attack: the first 10 ms quiet */
+    bank(JIM_VOICE_ATTACK, Q15_MAX / 2);
+    send(JIM_EVENT_NOTE_ON, 60, 127, 0, 0);
+    run(4410);
+    CHECK(peak(0, 441) < 0x0C000000 && peak(4000, 4410) > 0x0C000000);
+}
+
+/* A recording loud and positive for its first 2000 frames, then negative: where the region restarts shows. */
+static void two_halves(void)
+{
+    for (uint32_t n = 0; n < LONG; n++) {
+        in[n] = n < 2000 ? 0x30000000 : -0x30000000;
+    }
+    record(8000);
+    organ();
+}
+
+static int32_t biggest_step(uint32_t from, uint32_t to)
+{
+    int32_t most = 0;
+    for (uint32_t n = from + 1u; n < to; n++) {
+        const int32_t d = out_l[n] - out_l[n - 1u], a = d < 0 ? -d : d;
+        most = a > most ? a : most;
+    }
+    return most;
+}
+
+/* Mono: a new note retriggers, and the region plays again from its start, after a 16-frame fade so the jump never
+ * clicks. Legato: a note while another is held only changes the pitch; the region plays on. */
+static void test_voice_modes(void)
+{
+    fresh();
+    two_halves();
+    bank(JIM_VOICE_MODE, Q15_MAX / 3); /* mono */
+    send(JIM_EVENT_NOTE_ON, 60, 127, 0, 0);
+    run(4000);
+    CHECK(out_l[3999] < -0x10000000); /* the second half */
+    send(JIM_EVENT_NOTE_ON, 62, 127, 0, 0);
+    run_at(4000, 400, 0);
+    CHECK(out_l[4300] > 0x10000000); /* the start again */
+    CHECK(biggest_step(3990, 4400) < 0x05000000); /* no click: a jump would be 0x60000000 */
+    CHECK_EQ_I(jim_sampler_voices_sounding(state), 1);
+
+    fresh();
+    two_halves();
+    bank(JIM_VOICE_MODE, Q15_MAX * 2 / 3); /* legato */
+    send(JIM_EVENT_NOTE_ON, 60, 127, 0, 0);
+    run(3000);
+    send(JIM_EVENT_NOTE_ON, 62, 127, 0, 0);
+    run_at(3000, 400, 0);
+    CHECK(out_l[3300] < -0x10000000); /* still the second half */
+
+    fresh();
+    sine_input(441);
+    record(4410);
+    organ();
+    bank(JIM_VOICE_MODE, Q15_MAX); /* unison: four voices on one note */
+    send(JIM_EVENT_PARAM, 0, 0, JIM_SAMPLER_LOOP, Q15_MAX / 2);
+    send(JIM_EVENT_NOTE_ON, 60, 127, 0, 0);
+    run(4410);
+    CHECK_EQ_I(jim_sampler_voices_sounding(state), 4);
+}
+
+/* Poly: a ninth note takes the oldest voice, fading it out first (no click). */
+static void test_voice_steal(void)
+{
+    fresh();
+    for (uint32_t n = 0; n < LONG; n++) {
+        in[n] = 0x08000000; /* a constant: a cut voice would be a step */
+    }
+    record(8000);
+    organ();
+    send(JIM_EVENT_PARAM, 0, 0, JIM_SAMPLER_LOOP, Q15_MAX / 2);
+    for (uint8_t k = 0; k < 8u; k++) {
+        send(JIM_EVENT_NOTE_ON, (uint8_t)(60 + k), 127, 0, 0);
+    }
+    run(2000);
+    CHECK_EQ_I(jim_sampler_voices_sounding(state), 8);
+    send(JIM_EVENT_NOTE_ON, 72, 127, 0, 0);
+    run_at(2000, 2000, 0);
+    CHECK(biggest_step(1990, 4000) < 0x01000000);
+    CHECK_EQ_I(jim_sampler_voices_sounding(state), 8);
+}
+
+/* Bend: the bank's range (12 semitones here) at full bend plays an octave up; glide and pitch reach the reader. */
+static void test_voice_bend(void)
+{
+    fresh();
+    sine_input(441);
+    record(4410);
+    organ();
+    bank(JIM_VOICE_BEND_RANGE, Q15_MAX / 2); /* 12 semitones */
+    send(JIM_EVENT_PARAM, 0, 0, JIM_SAMPLER_LOOP, Q15_MAX / 2);
+    send(JIM_EVENT_NOTE_ON, 60, 127, 0, 0);
+    send(JIM_EVENT_BEND, 0, 0, 0, Q15_MAX);
+    run(LONG / 2u);
+    CHECK(crossings(LONG / 4u, LONG / 2u) >= 219 && crossings(LONG / 4u, LONG / 2u) <= 222); /* 882 Hz */
+}
+
+/* ---- the auto-zoom ---- */
+
+static void view(int32_t *lo, int32_t *hi)
+{
+    (void)drawn("sampler.view");
+    jim_sampler_view(state, lo, hi);
+}
+
+/* Turning start or end zooms in: coarse, the region at 70 % of the width; fine, a 10 ms window on the point. It eases
+ * there (half the way every 33 ms), stays while turns come, and 1.5 s after the last, or at once on another control,
+ * eases back to the whole recording. */
+static void test_zoom(void)
+{
+    fresh();
+    sine_input(441);
+    record(LONG / 2u); /* 22050 frames */
+    int32_t lo, hi;
+    view(&lo, &hi);
+    CHECK(lo == 0 && hi == 22050);
+    CHECK(text_is(drawn("sampler.zoom"), "off"));
+    CHECK(text_is(drawn("sampler.view"), "whole"));
+    send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_END, -80);  /* end 22050 - 80 x 172 = 8290 */
+    send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_START, 10); /* start 1720: the region 6570 */
+    CHECK(text_is(drawn("sampler.zoom"), "coarse"));
+    CHECK(jim_engine_sampler.animating(state) != 0);
+    jim_sampler_view(state, &lo, &hi);
+    CHECK(lo > 0 && hi < 22050 && hi > 9698); /* a step on the way */
+    for (int i = 0; i < 20; i++) {
+        run(1470);
+        view(&lo, &hi);
+    }
+    CHECK_EQ_I(lo, 5005 - 4692); /* 9385 wide (6570 / 0.7) about the region's middle */
+    CHECK_EQ_I(hi, 5005 - 4692 + 9385);
+    send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_START_FINE, 1); /* start 1725 */
+    for (int i = 0; i < 20; i++) {
+        run(1470);
+        view(&lo, &hi);
+    }
+    CHECK(text_is(drawn("sampler.zoom"), "fine"));
+    CHECK_EQ_I(lo, 1725 - 220); /* 441 frames about the start */
+    CHECK_EQ_I(hi, 1725 - 220 + 441);
+    run(66150 - 20 * 1470 - 64); /* not yet 1.5 s since the turn */
+    CHECK(text_is(drawn("sampler.zoom"), "fine"));
+    run(128);
+    CHECK(text_is(drawn("sampler.zoom"), "off"));
+    CHECK(jim_engine_sampler.animating(state) != 0); /* easing back */
+    for (int i = 0; i < 24; i++) {
+        run(1470);
+        view(&lo, &hi);
+    }
+    CHECK(lo == 0 && hi == 22050);
+    CHECK(jim_engine_sampler.animating(state) == 0);
+    /* another control ends it at once */
+    send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_END_FINE, -1);
+    CHECK(text_is(drawn("sampler.zoom"), "fine"));
+    send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_TUNE, 1);
+    CHECK(text_is(drawn("sampler.zoom"), "off"));
+    /* at the fine zoom the columns come from the samples: the sine's shape, not a block of peaks */
+    send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_START_FINE, 1);
+    for (int i = 0; i < 20; i++) {
+        run(1470);
+        view(&lo, &hi);
+    }
+    CHECK(hi - lo == 441);
+}
+
 /* ---- golden ---- */
 
 /* A session: recorded at one block size, played with turns between: the same output at every block size, as the host
@@ -451,7 +661,15 @@ static const jim_event session[] = {
     { .frame = 12500, .type = JIM_EVENT_NOTE_ON, .note = 79, .velocity = 110 },
     { .frame = 16000, .type = JIM_EVENT_NOTE_OFF, .note = 55 },
     { .frame = 16000, .type = JIM_EVENT_PARAM, .param = JIM_SAMPLER_LOOP, .value = Q15_MAX },
+    { .frame = 16000, .type = JIM_EVENT_VOICE, .param = JIM_VOICE_RELEASE, .value = Q15_MAX / 4 },
     { .frame = 16001, .type = JIM_EVENT_NOTE_ON, .note = 36, .velocity = 127 },
+    { .frame = 17000, .type = JIM_EVENT_VOICE, .param = JIM_VOICE_MODE, .value = Q15_MAX / 3 }, /* mono */
+    { .frame = 17000, .type = JIM_EVENT_VOICE, .param = JIM_VOICE_GLIDE, .value = Q15_MAX / 3 },
+    { .frame = 17010, .type = JIM_EVENT_NOTE_ON, .note = 48, .velocity = 100 },
+    { .frame = 18333, .type = JIM_EVENT_NOTE_ON, .note = 55, .velocity = 120 }, /* a retrigger, gliding */
+    { .frame = 19005, .type = JIM_EVENT_BEND, .value = -Q15_MAX / 2 },
+    { .frame = 20000, .type = JIM_EVENT_NOTE_OFF, .note = 55 },
+    { .frame = 20500, .type = JIM_EVENT_NOTE_OFF, .note = 48 },
     { .frame = 21000, .type = JIM_EVENT_NOTE_OFF, .note = 36 },
     { .frame = 21000, .type = JIM_EVENT_NOTE_OFF, .note = 67 },
     { .frame = 21000, .type = JIM_EVENT_NOTE_OFF, .note = 79 },
@@ -547,6 +765,11 @@ int main(void)
     RUN(test_load_a_bare_sample);
     RUN(test_stop);
     RUN(test_screen);
+    RUN(test_voice_envelope);
+    RUN(test_voice_modes);
+    RUN(test_voice_steal);
+    RUN(test_voice_bend);
+    RUN(test_zoom);
     RUN(test_golden_and_block_size_invariance);
     return test_summary();
 }

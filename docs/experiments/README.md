@@ -7638,7 +7638,87 @@ present / its drawing:
   is left is whole-pixel steps (1.2 pixels a frame) and half-drawn frames (hypotheses 3 and 4).
 - Kept: the frames line in every image; `jimos-os-whole` (the through-L1 variant) to measure against.
 
-## E161: The sampler plays the shared voice: T2's envelope and play mode (in progress, sampler-voice lane)
+## E161: The sampler plays the shared voice: T2's envelope and play mode; its regions zoom while edited (2026-12-06, sampler-voice lane)
+
+**Asked (the owner, 2026-12-06):** every synth has an envelope in T2, the sampler too; and while a region's start or
+end is turned, the waveform zooms in on it (coarse: the region; shift: much closer, on the point), easing back when
+editing stops. The drum sampler gets the same zoom from the same spec (E162); the two lanes agreed the numbers.
+
+**Which synths had T2:** every `JIM_MODULE_SYNTH` on the synth channel (gears, belt, toad, sine) set `JIM_FLAG_VOICE`
+already; the sampler (`org.jimos.sampler`) was the one without, playing a fixed 2 ms up, 60 ms down envelope. The
+drum channel's (drumsynth, drumsampler) are E163's. The core needed no change: T2, its hint, the bank's events and
+its place in a sound all follow the flag (`os.c`, `sound.c`).
+
+**Built (`engines/sampler` only):**
+- `JIM_FLAG_VOICE`, a `jim_voices` in the state, NOTE_ON/OFF, VOICE, BEND and STOP through it, as sine and gears.
+  The shared voice ticks every 32 frames on an absolute grid; the reader's gain ramps in two 16-frame steps a tick
+  (the envelope's level interpolated, the ONCE region's 64-frame end fade and the restart fade a step at a time).
+  The reader's speed comes from the shared voice's pitch (`at`, 1/256 semitone, glide, bend and unison detune in
+  it) as cents, plus the sampler's tune; the direction is kept, so ping-pong and reverse survive a retune.
+- A gate that opens (`JIM_VOICE_TRIGGERED`: a new note, mono's retrigger, a voice taken back or stolen) plays the
+  region from its start again; legato only retunes. A voice still audible then fades to 0 over one 16-frame step
+  first (`restart`), so the jump never clicks: at most 32 frames (0.7 ms) late. Without it a mono retrigger's step
+  was 0x60000000; with it under 0x05000000 (`test_voice_modes`, `test_voice_steal` fail with the fade taken out).
+- STOP now releases (the shared voice's meaning, as every synth); recording's start still cuts every voice.
+- An `awake` mask: the voices to tick and render. With none, process() only moves the grid and the bend.
+- The auto-zoom: `process()` counts the frames it hears (a module has no other clock); a turn of start or end
+  notes which and when, any other turn, tap or key ends it. `idle()` eases the view (half the distance per 1470
+  frames heard, landing within a frame a column) towards: coarse, the region at 70 % of the width; fine, max(region /
+  16, 441 frames) centred on the point; or, 66 150 frames (1.5 s) after the last turn, the whole sample. It works
+  each column's highest and lowest sample out (from the peak bytes where a column spans 256 frames or more, from the
+  samples below that), now signed, so a zoomed-in sine shows its shape. `animating()` holds while zoomed or easing.
+  `expect ui` sees `sampler.view` and `sampler.zoom`.
+- The frame-to-x mapping is linear over the view (the old one divided by a rounded-up frames-a-pixel, so a whole
+  recording stopped short of the end marker; now it reaches it).
+
+**Tests:** `tests/test_sampler.c`: the descriptor's flag; the state within the synth source's 1536-byte share; the
+default bank (a held note decays towards 70 %, rings through a 1.7 s release, then ends; a slow attack); mono
+restarts the region without a click, legato doesn't restart it, unison sounds four voices; a ninth note steals
+without a click; full bend at a 12-semitone range plays an octave up; the zoom (coarse and fine targets exactly,
+held until 1.5 s, eased back, ended at once by another control). The region tests set an organ-like bank (1 ms,
+full sustain, 5 ms). `tests/ui/sampler.jss`: T2 on the sampler (the bank's page, its release turned to 5 ms), the
+coarse and fine zoom and the return.
+
+**Golden hash** `0x5d9a9111` -> `0xc87c031d`: the sound is the shared voice's now (the bank's starting envelope, and
+the session adds release, mono, glide, a retrigger and a bend). Rendered and checked (`audio_stats.py`): no clipping,
+DC -63 dB; the largest sample steps are the recorded input's own clicks (every 1000 frames, transposed), none at the
+events. Block sizes 1, 7, 32, 64 and 128 give the same hash.
+
+**Goldens (looked at):** `sampler-sound`, `sampler-recorded`, `library-sampler`: the waveform now reaches the end
+marker (the linear mapping), heights a pixel different (signed high and low). `sampler-edited`: no playhead (T2's
+5 ms release had ended it when drawn; the old 60 ms hadn't). `sampler-help`: "2 voice" in the T keys. New:
+`sampler-voice` (T2 on the sampler), `sampler-zoom` (the region at 70 %), `sampler-zoom-fine` (1009 frames, a sixteenth of the region,
+about the end: the samples' shape).
+
+**State:** 1344 bytes on the Blackfin (808 before; the shared voice is 436): within the synth source's 1536.
+docs/memory.md's table (and `memory.c`'s comment) still say 800: the platform lane's to update.
+
+**CPU** (`bench/bench_sampler.c`, simulator cycles a 32-frame block, an instruction-level estimate: no cache, SDRAM
+or stall model; the reads are SDRAM on the unit):
+
+| | before | after | ‰ after |
+|---|---|---|---|
+| idle (a sample, no notes) | 354 | 280 | 0 |
+| recording | 3031 | 2963 | 10 |
+| one voice | 2727 | 3526 | 12 |
+| four voices | 8046 | 10023 | 34 |
+| eight voices | 15141 | 18677 | 64 |
+
+About 25 cycles a voice a frame more than before (the envelope's decay, the pitch, the 32-frame tick's
+interpolation): the shared voice's price, as in sine and gears.
+
+**For later (not done, both lanes agreed):** a min/max-over-frames routine in `jim/dsp/sample.h` that both samplers'
+screens would call; each lane has its own copy for now.
+
+**Device check for the Platform lane:** the sampler with a sample (the library's), on the synth channel.
+1. T2: the voice page shows; turn its release to 5.0 ms and back; play c4: the envelope follows; shift + T2 page's
+   play mode mono, hold c4 and tap d4 repeatedly: the sample restarts from its start each time with no click.
+2. The zoom: turn blue a few detents: the view closes in on the region within about 0.3 s; hold shift and turn green
+   one detent: the view closes on the end point (10 ms or a sixteenth of the region); stop: about 1.5 s later it
+   eases back to the whole sample. The picture should stay clean (no tearing between strips while easing).
+3. The cost: the log's per-module CPU with eight notes held (about 64 ‰ in the simulator, more on the unit: the
+   reads are SDRAM), 0 late; and the main loop's pass time while zoomed where a column is just under 256 frames
+   (a coarse zoom on a region of about 0.65 s: up to 41 000 sample reads a frame in idle()).
 
 ## E162: The drum sampler: regions zoom while edited, and cut at hits as a mode with its sensitivity (in progress, drumsampler-ui lane)
 

@@ -2,50 +2,59 @@
  * The sampler (M5, docs/plans/m5-sampler.md; the OP-1 guide v2.2's synth sampler, pp. 13-14, and sampling, pp. 37-38).
  *
  *   memory   bulk: the recording, 16-bit mono (12 s and a guard sample), then a peak byte per 256 frames (drawing)
- *   voices   eight; a note plays the region from start to end (from end to start, reversed) at 2^((note - 60 + tune)
- *            / 12), through the shared reader (jim/dsp/sample.h); a free voice, else the oldest
- *   envelope until the Voice lane's lands: 2 ms up, held, 60 ms down from the key's release (no clicks); a region
- *            played once also fades over its last 64 output frames, so its end never clicks
+ *   voices   the shared voice (jim/dsp/voice.h, JIM_FLAG_VOICE; E161): T2's envelope, play mode, glide, unison and
+ *            bend, eight voices. A gate opening plays the region from start to end (from end to start, reversed)
+ *            through the shared reader (jim/dsp/sample.h) at 2^((pitch - 60 + tune) / 12), the pitch the shared
+ *            voice's (glide, bend and unison detune in it); legato only retunes. A voice still audible when its gate
+ *            opens again (mono's retrigger, a voice taken) fades to 0 over a step first, so the jump never clicks.
+ *   fades    a region played once also fades over its last 64 output frames, so its end never clicks
  *   mix      each voice at half scale (velocity 127: 0.5), the sum through the drumsynth's soft knee (unity for one
- *            voice's ordinary levels; several together saturate smoothly)
+ *            voice's ordinary levels; several together saturate smoothly); unison's voices are not panned (mono)
  *   sampling the mic key or an orange click opens the sampling page; a key held there records the input (JIM_FLAG_INPUT)
  *            from when it crosses the threshold until the key is let go or the memory is full, then the page closes
+ *   screen   the waveform zooms while start or end is turned (coarse: the region at 70 %; fine: max(region / 16,
+ *            10 ms) about the point), easing back 1.5 s after (the drum sampler's the same); idle() works out each
+ *            column's highest and lowest sample, from the peaks or, zoomed in, from the samples
  *
- * Block-size invariance: envelopes and fades step every 16 frames of a voice's age, the gain ramping in between; the
- * recorder works frame by frame.
+ * Block-size invariance: the shared voice ticks every 32 frames on an absolute grid; the gains ramp in 16-frame steps
+ * between (the envelope interpolated, the fades a step at a time); the recorder works frame by frame.
  */
 #include "jim/engines/sampler.h"
 
-#include "jim/dsp/env.h"
 #include "jim/dsp/sample.h"
+#include "jim/dsp/voice.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
 
-#define VOICES 8u
-#define TICK 16u
-#define MIN_REGION 64      /* frames between start and end at least */
-#define FADE_TICKS 4       /* a ONCE region's last 64 frames fade */
-#define OVERVIEW 160u      /* columns the screen draws */
+#define VOICES JIM_VOICES
+#define TICK JIM_VOICE_TICK /* 32 frames: the shared voice's control tick, on an absolute grid */
+#define STEP 16u            /* frames a gain step: the envelope and the fades ramp between steps, two a tick */
+#define MIN_REGION 64       /* frames between start and end at least */
+#define FADE_STEPS 4        /* a ONCE region's last 64 frames fade */
+#define OVERVIEW 160u       /* columns the screen draws */
 #define PEAK_BYTES ((JIM_SAMPLER_CAPACITY >> JIM_SAMPLE_PEAK_SHIFT) + 1u)
 #define BULK_BYTES ((((JIM_SAMPLER_CAPACITY + 1u) * 2u + PEAK_BYTES) + 31u) & ~31u)
 #define THRESHOLDS 22
 #define PEAKS_PER_IDLE 8192u /* frames of a loaded sample whose peaks idle() works out each call */
 
-/* The envelope: up in 6 ticks (2.2 ms), held, down 80 dB in 60 ms. */
-static const jim_adsr_shape envelope = { Q31_MAX / 6, 0, Q31_MAX, 2031151944 };
+/* The auto-zoom (the owner, 2026-12-06; the same feel as the drum sampler's): */
+#define ZOOM_HOLD 66150u   /* 1.5 s of frames with no turn of start or end: back to the whole recording */
+#define ZOOM_EASE 1470u    /* frames (33 ms) for each halving of the view's distance to where it is going */
+#define ZOOM_FINE_MIN 441  /* a fine turn's window: at least 10 ms of frames */
 
 /* The threshold's steps: off, then -60 dB to 0 dB in 3 dB steps, as 16-bit levels. */
 static const int16_t thresholds[THRESHOLDS] = {
     0, 33, 46, 65, 92, 130, 184, 260, 368, 519, 734, 1036, 1464, 2067, 2920, 4125, 5827, 8231, 11626, 16422, 23197, 32767,
 };
 
+/* A voice: the region's reader, under the shared voice i (s->shared.voice[i]: the envelope, pitch and velocity). */
 typedef struct voice {
     jim_sample_play play;
-    jim_adsr env;
-    q31 level; /* the velocity, half scale */
-    q31 fade;  /* 1 until a ONCE region's last frames */
-    uint32_t age;
-    uint8_t active, note;
+    q31 env;        /* the shared envelope's level at the last step boundary (0..Q31_MAX) */
+    q31 env_target; /* its level at the next tick */
+    q31 fade;       /* 1 until a ONCE region's last frames */
+    uint8_t active; /* the region plays (it hasn't ended, or the envelope hasn't) */
+    uint8_t restart; /* the gate opened on an audible voice: 2, 1 steps to go, fading to 0, then the region again */
 } voice;
 
 typedef struct sampler {
@@ -59,11 +68,20 @@ typedef struct sampler {
     uint8_t gain_db, threshold;
     jim_sample_recorder rec;
     voice voices[VOICES];
-    uint32_t ages[VOICES], notes;
+    jim_voices shared; /* voice i is shared.voice[i]: the host's voice bank (T2) */
+    uint32_t tick_pos; /* frames since the last tick, 0..TICK-1 */
+    uint32_t due;      /* a step boundary passed: the next span (in this block or the next) starts with the voices' steps */
+    uint32_t awake;    /* voices to tick and render (bit i): a gate opened, until the shared voice and the region end */
     /* the screen: process bumps `version` when the recording changes; idle() works the peaks and overview out */
     uint32_t version, drawn_version, peaks_valid;
     int32_t meter;
-    uint8_t overview[OVERVIEW];
+    int8_t over_hi[OVERVIEW], over_lo[OVERVIEW]; /* each column's highest and lowest sample, >> 8 */
+    /* the auto-zoom: process counts frames (`clock`), a turn of start or end notes which and when; idle() eases the
+     * view (frames view_lo..view_hi) towards where it should be */
+    uint32_t clock, zoom_at, eased_at, ease_carry;
+    int32_t view_lo, view_hi, drawn_lo, drawn_hi;
+    uint8_t zoom_param; /* JIM_SAMPLER_START.._END_FINE + 1 while editing, 0 not */
+    uint8_t view_version;
     int (*post)(const void *self, const jim_action *action); /* ABI 7: the core's actions (the input's gain), or null */
     const jim_state *state;      /* ABI 7: the core's state (which input), or null */
     uint8_t seen_source;         /* the input as last seen (process) */
@@ -92,80 +110,146 @@ typedef struct saved {
 
 /* ---- the sound ---- */
 
-static void stop_all(sampler *s)
+/* The shared voice's pitch (1/256 semitones, bend and unison in it) as the reader's cents: C4 plays as recorded. */
+static int32_t voice_cents(const sampler *s, unsigned i)
 {
-    for (unsigned v = 0; v < VOICES; v++) {
-        s->voices[v].active = 0;
+    const int32_t at = s->shared.voice[i].at;
+    return (((at - (int32_t)JIM_SAMPLER_ROOT * 256) * 25) >> 6) + s->semis * 100 + s->cents;
+}
+
+/* The reader's speed for the voice's pitch now, keeping its direction (ping-pong may be going back). */
+static void retune(sampler *s, unsigned i)
+{
+    jim_sample_head *h = &s->voices[i].play.head;
+    const int backwards = h->step_whole < 0;
+    jim_sample_step(h, voice_cents(s, i));
+    if (backwards) {
+        jim_sample_backwards(h);
     }
 }
 
-static void note_on(sampler *s, uint8_t note, uint8_t velocity)
+/* The region from its beginning, silent, at the voice's pitch now. */
+static void begin(sampler *s, unsigned i)
 {
-    if (s->length < (uint32_t)MIN_REGION) {
-        return;
-    }
-    unsigned pick = VOICES;
-    for (unsigned v = 0; v < VOICES && pick == VOICES; v++) {
-        pick = s->voices[v].active ? VOICES : v;
-    }
-    if (pick == VOICES) { /* the oldest */
-        pick = 0;
-        for (unsigned v = 1; v < VOICES; v++) {
-            pick = s->ages[v] < s->ages[pick] ? v : pick;
-        }
-    }
-    voice *v = &s->voices[pick];
-    s->ages[pick] = ++s->notes;
-    const int32_t cents = ((int32_t)note - (int32_t)JIM_SAMPLER_ROOT + s->semis) * 100 + s->cents;
+    voice *v = &s->voices[i];
     const uint8_t mode = s->loop_mode == 0 ? JIM_SAMPLE_ONCE : s->loop_mode == 1 ? JIM_SAMPLE_LOOP : JIM_SAMPLE_PINGPONG;
-    jim_sample_play_start(&v->play, s->start, s->end, s->loop_start, mode, s->reverse, cents);
-    v->env.level = 0;
-    v->env.stage = JIM_ADSR_IDLE;
-    jim_adsr_gate_on(&v->env);
-    v->level = (q31)((uint32_t)velocity << 23);
+    jim_sample_play_start(&v->play, s->start, s->end, s->loop_start, mode, s->reverse, voice_cents(s, i));
+    s->shared.voice[i].moved = 0;
     v->fade = Q31_MAX;
-    v->age = 0;
-    v->note = note;
+    v->restart = 0;
     v->active = 1;
 }
 
-static void note_off(sampler *s, uint8_t note)
+/* A step's gain ramp: `r` frames to the next step boundary, `to_tick` to the next tick. The envelope's level moves
+ * linearly from tick to tick; a ONCE region fades over its last FADE_STEPS steps; a restart fades to 0 first. */
+static void step(sampler *s, unsigned i, uint32_t r, uint32_t to_tick)
 {
-    for (unsigned v = 0; v < VOICES; v++) {
-        if (s->voices[v].active && s->voices[v].note == note) {
-            jim_adsr_gate_off(&s->voices[v].env);
+    voice *v = &s->voices[i];
+    jim_sample_head *h = &v->play.head;
+    if (v->restart == 1u) { /* faded out over the last step: the region again */
+        begin(s, i);
+    } else if (v->restart) {
+        v->restart--;
+    }
+    const q31 d = v->env_target - v->env; /* a tick's first step goes halfway; a step cut by an event, its share */
+    v->env += r == to_tick ? d : r == STEP && to_tick == TICK ? d >> 1 : d / (int32_t)to_tick * (int32_t)r;
+    if (v->play.mode == JIM_SAMPLE_ONCE && !v->restart) {
+        const int32_t w = h->step_whole, speed = w >= 0 ? w + 1 : -w;
+        if (v->fade < Q31_MAX || jim_sample_play_left(&v->play) <= FADE_STEPS * (int32_t)STEP * speed) {
+            v->fade = v->fade > Q31_MAX / FADE_STEPS ? v->fade - Q31_MAX / FADE_STEPS : 0;
+        }
+    }
+    /* half scale at full velocity, as before the shared voice */
+    const q31 target = v->restart ? 0 : q31_mul_q31(q31_mul_q15(v->env, s->shared.voice[i].velocity) >> 1, v->fade);
+    h->gain_step = r == STEP ? (target >> 4) - (h->gain >> 4) : (target - h->gain) / (int32_t)r;
+}
+
+/* Every tick: bend, then each awake voice's envelope and pitch. */
+static void control_tick(sampler *s)
+{
+    jim_voices_tick(&s->shared);
+    for (unsigned i = 0; i < VOICES; i++) {
+        if (!(s->awake & (1u << i))) {
+            continue;
+        }
+        jim_voice *sv = &s->shared.voice[i];
+        voice *v = &s->voices[i];
+        const q31 level = sv->active ? jim_voice_tick(&s->shared, i) : 0;
+        v->env = v->env_target;
+        v->env_target = level;
+        if (sv->moved) {
+            sv->moved = 0;
+            if (v->active) {
+                retune(s, i);
+            }
+        }
+        if (v->active && !sv->active && v->env == 0) {
+            v->active = 0; /* released and silent */
+        }
+        if (!v->active && !v->restart && !sv->active && v->env_target == 0) {
+            s->awake &= ~(1u << i);
         }
     }
 }
 
-/* One voice through `frames` frames, added into `mix`. */
+/* What the shared voice did at an event, for the voices in `mask`: a gate opened plays the region from its beginning
+ * (at once if the voice is silent, else after a step's fade, so a retrigger or a stolen voice never clicks). */
+static void follow(sampler *s, uint32_t mask)
+{
+    const uint32_t r = STEP - (s->tick_pos & (STEP - 1u)), to_tick = TICK - s->tick_pos;
+    s->awake |= mask;
+    for (unsigned i = 0; mask; i++, mask >>= 1) {
+        if (!(mask & 1u)) {
+            continue;
+        }
+        const uint32_t news = jim_voice_take(&s->shared, i);
+        voice *v = &s->voices[i];
+        if (news & JIM_VOICE_STARTED) { /* a fresh envelope, ticked once now (as every engine on the shared voice) */
+            v->env = 0;
+            v->env_target = jim_voice_tick(&s->shared, i);
+        }
+        if (news & JIM_VOICE_TRIGGERED) {
+            if (s->length < (uint32_t)MIN_REGION) {
+                continue;
+            }
+            if (!v->active || (v->play.head.gain >> 16) == 0) { /* silent: the gain's top 16 bits scale */
+                begin(s, i);
+                v->play.head.gain = 0;
+            } else {
+                v->restart = 2;
+                continue; /* the current step runs on; the next fades to 0 */
+            }
+            if (!s->due) { /* at a boundary the next span steps it with the rest */
+                step(s, i, r, to_tick);
+            }
+        }
+    }
+    for (unsigned i = 0; i < VOICES; i++) { /* a new pitch (legato, glide off) lands at the event's frame */
+        if (s->shared.voice[i].moved) {
+            s->shared.voice[i].moved = 0;
+            if (s->voices[i].active) {
+                retune(s, i);
+            }
+        }
+    }
+}
+
+/* Recording starts: every voice silent at once (the recording overwrites what they read), the held notes forgotten. */
+static void cut_all(sampler *s)
+{
+    (void)jim_voices_stop(&s->shared);
+    for (unsigned i = 0; i < VOICES; i++) {
+        (void)jim_voice_take(&s->shared, i);
+        s->voices[i].active = 0;
+        s->voices[i].restart = 0;
+    }
+}
+
+/* One voice through `frames` frames (within a step), added into `mix`. */
 static void render(const sampler *s, voice *v, q31 *mix, uint32_t frames)
 {
-    uint32_t n = 0;
-    while (n < frames) {
-        if ((v->age & (TICK - 1u)) == 0u) {
-            const q31 e = jim_adsr_tick(&v->env, &envelope);
-            if (v->env.stage == JIM_ADSR_IDLE) {
-                v->active = 0;
-                return;
-            }
-            if (v->play.mode == JIM_SAMPLE_ONCE) {
-                const int32_t w = v->play.head.step_whole, speed = w >= 0 ? w + 1 : -w;
-                if (v->fade < Q31_MAX || jim_sample_play_left(&v->play) <= FADE_TICKS * (int32_t)TICK * speed) {
-                    v->fade = v->fade > Q31_MAX / FADE_TICKS ? v->fade - Q31_MAX / FADE_TICKS : 0;
-                }
-            }
-            const q31 target = q31_mul_q31(q31_mul_q31(e, v->level), v->fade);
-            v->play.head.gain_step = (target >> 4) - (v->play.head.gain >> 4);
-        }
-        uint32_t run = TICK - (v->age & (TICK - 1u));
-        run = run < frames - n ? run : frames - n;
-        if (!jim_sample_play_run(&v->play, s->data, mix + n, run)) {
-            v->active = 0;
-            return;
-        }
-        v->age += run;
-        n += run;
+    if (!jim_sample_play_run(&v->play, s->data, mix, frames)) {
+        v->active = 0; /* a ONCE region ended (faded out on the way); a restart pending still comes */
     }
 }
 
@@ -194,6 +278,10 @@ static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
  * handle_event, which would bring it back). */
 static JIM_COLD __attribute__((noinline)) void turn(sampler *s, unsigned param, int32_t detents)
 {
+    const int edit = s->page == JIM_SAMPLER_PAGE_SOUND && (param == JIM_SAMPLER_START || param == JIM_SAMPLER_END ||
+                                                         param == JIM_SAMPLER_START_FINE || param == JIM_SAMPLER_END_FINE);
+    s->zoom_param = edit ? (uint8_t)(param + 1u) : 0u; /* the auto-zoom: on start or end, off for any other control */
+    s->zoom_at = s->clock;
     if (s->page == JIM_SAMPLER_PAGE_SAMPLING) {
         if (param == JIM_SAMPLER_THRESHOLD) {
             s->threshold = (uint8_t)clamp(s->threshold + detents, 0, THRESHOLDS - 1);
@@ -276,22 +364,28 @@ static void handle_event(void *state, const jim_event *e)
     case JIM_EVENT_NOTE_ON:
         if (s->page == JIM_SAMPLER_PAGE_SAMPLING) {
             if (s->rec.state == JIM_SAMPLE_REC_OFF && s->rec.data) { /* a key held: record (from the threshold) */
-                stop_all(s);
+                cut_all(s);
                 s->rec.frames = 0;
                 s->rec.peak = 0;
                 s->rec.state = JIM_SAMPLE_REC_WAITING;
                 s->rec_note = e->note;
             }
         } else {
-            note_on(s, e->note, e->velocity ? e->velocity : 1u);
+            follow(s, jim_voices_note_on(&s->shared, e->note, e->velocity ? e->velocity : 1u));
         }
         break;
     case JIM_EVENT_NOTE_OFF:
         if (s->rec.state != JIM_SAMPLE_REC_OFF && e->note == s->rec_note) {
             finish(s);
         } else {
-            note_off(s, e->note);
+            follow(s, jim_voices_note_off(&s->shared, e->note));
         }
+        break;
+    case JIM_EVENT_VOICE:
+        follow(s, jim_voices_set(&s->shared, e->param, e->value));
+        break;
+    case JIM_EVENT_BEND:
+        jim_voices_bend(&s->shared, e->value);
         break;
     case JIM_EVENT_TURN:
         turn(s, e->param, e->value);
@@ -302,6 +396,7 @@ static void handle_event(void *state, const jim_event *e)
         }
         break;
     case JIM_EVENT_TAP:
+        s->zoom_param = 0; /* another control: the auto-zoom eases back */
         if (e->param == 3u && s->page == JIM_SAMPLER_PAGE_SOUND) {
             want_input(s);
         } else if (e->param == 7u && s->page == JIM_SAMPLER_PAGE_SOUND) {
@@ -311,12 +406,13 @@ static void handle_event(void *state, const jim_event *e)
         }
         break;
     case JIM_EVENT_KEY:
+        s->zoom_param = 0;
         if (e->param == JIM_MKEY_MIC && e->velocity) { /* the mic key: the sampling page, or back */
             open_page(s, s->page == JIM_SAMPLER_PAGE_SOUND ? JIM_SAMPLER_PAGE_SAMPLING : JIM_SAMPLER_PAGE_SOUND);
         }
         break;
-    case JIM_EVENT_STOP:
-        stop_all(s);
+    case JIM_EVENT_STOP: /* every voice released (the shared voice's STOP), the held notes forgotten */
+        follow(s, jim_voices_stop(&s->shared));
         break;
     default:
         break;
@@ -338,19 +434,53 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
             finish(s);
         }
     }
+    s->clock += frames; /* the screen's clock (the auto-zoom): frames heard */
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;
     }
-    unsigned sounding = 0;
-    for (unsigned v = 0; v < VOICES; v++) {
-        if (s->voices[v].active) {
-            render(s, &s->voices[v], left, frames);
-            sounding++;
+    if (s->awake == 0u) { /* nothing playing: the grid and the bend move on */
+        s->tick_pos += frames;
+        while (s->tick_pos >= TICK) {
+            s->tick_pos -= TICK;
+            jim_voices_tick(&s->shared);
         }
+        s->due = (s->tick_pos & (STEP - 1u)) == 0u;
+        for (uint32_t n = 0; n < frames; n++) {
+            right[n] = 0;
+        }
+        return;
+    }
+    unsigned sounding = 0;
+    uint32_t done = 0;
+    while (done < frames) {
+        uint32_t span = STEP - (s->tick_pos & (STEP - 1u));
+        span = span < frames - done ? span : frames - done;
+        const uint32_t due = s->due, awake = s->awake;
+        s->due = 0;
+        for (unsigned i = 0; i < VOICES; i++) {
+            voice *v = &s->voices[i];
+            if (!(awake & (1u << i))) {
+                continue;
+            }
+            if (due && (v->active || v->restart)) { /* a step boundary (a tick's first or middle): its ramp */
+                step(s, i, STEP, TICK - s->tick_pos);
+            }
+            if (v->active) {
+                render(s, v, left + done, span);
+                sounding++;
+            }
+        }
+        done += span;
+        s->tick_pos += span;
+        if (s->tick_pos == TICK) {
+            s->tick_pos = 0;
+            control_tick(s);
+        }
+        s->due = (s->tick_pos & (STEP - 1u)) == 0u; /* the next span starts a step */
     }
     if (sounding == 0u) {
         for (uint32_t n = 0; n < frames; n++) {
-            left[n] = right[n] = 0;
+            right[n] = 0;
         }
         return;
     }
@@ -389,6 +519,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->threshold = 0;
     s->rec.threshold = 0;
     s->end = MIN_REGION;
+    jim_voices_init(&s->shared);
 }
 
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
@@ -456,6 +587,112 @@ static JIM_COLD uint32_t bulk_used(const void *state)
 
 /* ---- the screen ---- */
 
+/* The auto-zoom (the owner, 2026-12-06): while start or end is being turned, the view closes in on it. A coarse turn
+ * shows the region at 70% of the width; a fine one (shift) a window of max(region / 16, 10 ms) centred on the point
+ * moved. 1.5 s without such a turn, or another control used, and it goes back to the whole recording. */
+static JIM_COLD int zooming(const sampler *s)
+{
+    return s->zoom_param != 0u && s->clock - s->zoom_at < ZOOM_HOLD && s->length >= (uint32_t)MIN_REGION;
+}
+
+static JIM_COLD void zoom_target(const sampler *s, int32_t *lo, int32_t *hi)
+{
+    const int32_t length = (int32_t)s->length;
+    *lo = 0;
+    *hi = length;
+    if (!zooming(s)) {
+        return;
+    }
+    const unsigned param = s->zoom_param - 1u;
+    const int32_t region = s->end - s->start;
+    int32_t width, centre;
+    if (param == JIM_SAMPLER_START || param == JIM_SAMPLER_END) {
+        width = region * 10 / 7;
+        centre = s->start + region / 2;
+    } else {
+        width = region / 16 > ZOOM_FINE_MIN ? region / 16 : ZOOM_FINE_MIN;
+        centre = param == JIM_SAMPLER_START_FINE ? s->start : s->end;
+    }
+    if (width >= length) {
+        return;
+    }
+    int32_t l = centre - width / 2;
+    l = l < 0 ? 0 : l + width > length ? length - width : l;
+    *lo = l;
+    *hi = l + width;
+}
+
+static JIM_COLD int32_t distance(int32_t a, int32_t b)
+{
+    return a > b ? a - b : b - a;
+}
+
+/* The view eases towards its target: half the distance every ZOOM_EASE frames heard, landing within a frame a
+ * column. A new recording shows whole at once. */
+static JIM_COLD void ease(sampler *s, int recording)
+{
+    int32_t lo, hi;
+    zoom_target(s, &lo, &hi);
+    uint32_t elapsed = s->clock - s->eased_at;
+    s->eased_at = s->clock;
+    if (recording || (uint8_t)s->version != s->view_version || s->view_hi <= s->view_lo) {
+        s->view_version = (uint8_t)s->version;
+        s->view_lo = lo;
+        s->view_hi = hi;
+        s->ease_carry = 0;
+        return;
+    }
+    if (s->view_lo == lo && s->view_hi == hi) {
+        s->ease_carry = 0;
+        return;
+    }
+    if (s->ease_carry == 0u) { /* it was still (and idle() isn't called while nothing moves): the first step now */
+        elapsed = ZOOM_EASE;
+    }
+    s->ease_carry += elapsed;
+    uint32_t steps = s->ease_carry / ZOOM_EASE;
+    s->ease_carry = s->ease_carry % ZOOM_EASE + 1u; /* + 1: moving (0 means still) */
+    steps = steps > 32u ? 32u : steps;
+    for (uint32_t k = 0; k < steps; k++) {
+        s->view_lo += (lo - s->view_lo) / 2;
+        s->view_hi += (hi - s->view_hi) / 2;
+    }
+    const int32_t near = (hi - lo) / (int32_t)OVERVIEW > 1 ? (hi - lo) / (int32_t)OVERVIEW : 1;
+    if (distance(s->view_lo, lo) <= near && distance(s->view_hi, hi) <= near) {
+        s->view_lo = lo;
+        s->view_hi = hi;
+        s->ease_carry = 0;
+    }
+}
+
+/* Each column's highest and lowest sample over frames lo..hi of `length`: from the peak bytes where a column spans a
+ * peak's 256 frames or more, from the samples themselves where it is narrower (zoomed in). */
+static JIM_COLD void overview(sampler *s, int32_t lo, int32_t hi, uint32_t length)
+{
+    const uint32_t span = hi > lo ? (uint32_t)(hi - lo) : 0u;
+    for (uint32_t c = 0; c < OVERVIEW; c++) {
+        uint32_t f0 = (uint32_t)lo + c * span / OVERVIEW, f1 = (uint32_t)lo + (c + 1u) * span / OVERVIEW;
+        f1 = f1 > f0 ? f1 : f0 + 1u;
+        f1 = f1 > length ? length : f1;
+        int32_t most = 0, least = 0;
+        if (f1 - f0 >= JIM_SAMPLE_PEAK_FRAMES || !s->data) {
+            for (uint32_t b = f0 >> JIM_SAMPLE_PEAK_SHIFT; s->peaks && f1 > f0 && b <= (f1 - 1u) >> JIM_SAMPLE_PEAK_SHIFT; b++) {
+                most = s->peaks[b] > most ? s->peaks[b] : most;
+            }
+            most >>= 1; /* |s| >> 7 as s >> 8 */
+            least = -most;
+        } else {
+            for (uint32_t f = f0; f < f1; f++) {
+                const int32_t v = s->data[f] >> 8;
+                most = v > most ? v : most;
+                least = v < least ? v : least;
+            }
+        }
+        s->over_hi[c] = (int8_t)(most > 127 ? 127 : most);
+        s->over_lo[c] = (int8_t)(least < -128 ? -128 : least);
+    }
+}
+
 /* Main loop: the peaks of a loaded recording (a stretch a call), and the overview the screen draws. */
 static JIM_COLD void idle(void *state)
 {
@@ -478,28 +715,26 @@ static JIM_COLD void idle(void *state)
         s->peaks_valid = to;
         s->drawn_version = s->version - 1u; /* draw again */
     }
-    if (!recording && s->drawn_version == s->version) {
+    ease(s, recording);
+    if (!recording && s->drawn_version == s->version && s->drawn_lo == s->view_lo && s->drawn_hi == s->view_hi) {
         return;
     }
-    const uint32_t length = recording ? s->rec.frames : s->length;
-    const uint32_t blocks = (length + JIM_SAMPLE_PEAK_FRAMES - 1u) >> JIM_SAMPLE_PEAK_SHIFT;
-    for (uint32_t c = 0; c < OVERVIEW; c++) {
-        uint32_t b0 = c * blocks / OVERVIEW, b1 = (c + 1u) * blocks / OVERVIEW;
-        b1 = b1 > b0 ? b1 : b0 + 1u;
-        uint8_t most = 0;
-        for (uint32_t b = b0; b < b1 && b < blocks; b++) {
-            most = s->peaks[b] > most ? s->peaks[b] : most;
-        }
-        s->overview[c] = most;
-    }
+    overview(s, recording ? 0 : s->view_lo, recording ? (int32_t)s->rec.frames : s->view_hi,
+             recording ? s->rec.frames : s->length);
     s->drawn_version = s->version;
+    s->drawn_lo = s->view_lo;
+    s->drawn_hi = s->view_hi;
 }
 
 static JIM_COLD int animating(const void *state)
 {
     const sampler *s = state;
-    /* while a loaded recording's peaks are still being worked out (idle(), a stretch a frame), frames keep coming */
-    return s->page == JIM_SAMPLER_PAGE_SAMPLING || s->peaks_valid < s->length || jim_sampler_voices_sounding(state) != 0u;
+    /* while a loaded recording's peaks are still being worked out (idle(), a stretch a frame), frames keep coming; and
+     * while the view is zoomed or easing (the auto-zoom's time runs out unseen otherwise) */
+    int32_t lo, hi;
+    zoom_target(s, &lo, &hi);
+    return s->page == JIM_SAMPLER_PAGE_SAMPLING || s->peaks_valid < s->length || jim_sampler_voices_sounding(state) != 0u ||
+           zooming(s) || s->view_lo != lo || s->view_hi != hi;
 }
 
 /* "1.23 s" from frames. */
@@ -535,9 +770,10 @@ static JIM_COLD void cell(const jim_canvas *c, int x, int y, jim_encoder enc, co
                 2 * JIM_GLYPH_H + 3);
 }
 
-static JIM_COLD int frame_x(int32_t frame, uint32_t length, int x0, int w)
+/* Where a frame falls across the view lo..hi drawn w wide (outside the view: left of x0 or right of x0 + w). */
+static JIM_COLD int frame_x(int32_t frame, int32_t lo, int32_t hi, int x0, int w)
 {
-    return length ? x0 + (int)((uint32_t)frame / ((length + (uint32_t)w - 1u) / (uint32_t)w)) : x0;
+    return hi > lo ? x0 + (int)((frame - lo) * w / (hi - lo)) : x0;
 }
 
 static JIM_COLD void draw_sampling(const sampler *s, const jim_canvas *c, jim_rect a)
@@ -620,25 +856,50 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     const int top = a.y0 + 8, height = 64, mid = top + height / 2;
     char text[32];
 
-    /* the recording: the region bright, the rest dim; its ends blue and green, the loop's start white */
-    const int sx = frame_x(s->start, s->length, x0, w), ex = frame_x(s->end, s->length, x0, w);
+    /* the recording, or the part the auto-zoom shows: the region bright, the rest dim; its ends blue and green, the
+     * loop's start white; each column the highest and lowest sample in it */
+    const int32_t lo = s->view_hi > s->view_lo ? s->view_lo : 0, hi = s->view_hi > s->view_lo ? s->view_hi : (int32_t)s->length;
+    const int sx = frame_x(s->start, lo, hi, x0, w), ex = frame_x(s->end, lo, hi, x0, w);
     for (int x = x0; x < x1 && jim_canvas_rows(c, top, top + height + 1); x++) { /* only where this strip shows */
         const unsigned col = (unsigned)(x - x0) * OVERVIEW / (unsigned)w;
-        const int h = s->overview[col] * (height / 2) / 255;
-        jim_fill(c, x, mid - h, x + 1, mid + h + 1, x >= sx && x < ex ? JIM_UI_TEXT : JIM_UI_LINE);
+        const int yh = mid - s->over_hi[col] * (height / 2) / 128, yl = mid - s->over_lo[col] * (height / 2) / 128;
+        jim_fill(c, x, yh, x + 1, yl + 1, x >= sx && x < ex ? JIM_UI_TEXT : JIM_UI_LINE);
     }
-    jim_fill(c, sx, top - 4, sx + 1, top + height + 4, jim_ui_encoder_colour(JIM_ENCODER_1));
-    jim_fill(c, ex - 1, top - 4, ex, top + height + 4, jim_ui_encoder_colour(JIM_ENCODER_2));
+    if (sx >= x0 && sx < x1) {
+        jim_fill(c, sx, top - 4, sx + 1, top + height + 4, jim_ui_encoder_colour(JIM_ENCODER_1));
+    }
+    if (ex > x0 && ex <= x1) {
+        jim_fill(c, ex - 1, top - 4, ex, top + height + 4, jim_ui_encoder_colour(JIM_ENCODER_2));
+    }
     if (s->loop_mode) {
-        const int lx = frame_x(s->loop_start, s->length, x0, w);
-        jim_fill(c, lx, top + height + 2, ex, top + height + 4, jim_ui_encoder_colour(JIM_ENCODER_3));
+        const int lx = frame_x(s->loop_start, lo, hi, x0, w);
+        const int l0 = lx < x0 ? x0 : lx, l1 = ex > x1 ? x1 : ex;
+        if (l1 > l0) {
+            jim_fill(c, l0, top + height + 2, l1, top + height + 4, jim_ui_encoder_colour(JIM_ENCODER_3));
+        }
     }
     for (unsigned v = 0; v < VOICES; v++) { /* the playheads */
         if (s->voices[v].active) {
-            const int px = frame_x(s->voices[v].play.head.index, s->length, x0, w);
-            jim_fill(c, px, top, px + 1, top + height, JIM_UI_ACCENT);
+            const int px = frame_x(s->voices[v].play.head.index, lo, hi, x0, w);
+            if (px >= x0 && px < x1) {
+                jim_fill(c, px, top, px + 1, top + height, JIM_UI_ACCENT);
+            }
         }
     }
+    /* what the view shows, for `expect ui`: the whole recording, or the stretch zoomed in on */
+    if (lo == 0 && hi == (int32_t)s->length) {
+        jim_str_copy(text, sizeof text, "whole");
+    } else {
+        char t[12];
+        seconds(text, sizeof text, (uint32_t)lo);
+        seconds(t, sizeof t, (uint32_t)hi);
+        jim_str_append(text, sizeof text, " - ");
+        jim_str_append(text, sizeof text, t);
+    }
+    jim_ui_note("sampler.view", text, x0, top, w, height);
+    const unsigned zoom = zooming(s) ? s->zoom_param - 1u : 99u;
+    jim_ui_note("sampler.zoom", zoom == 99u ? "off" : zoom == JIM_SAMPLER_START || zoom == JIM_SAMPLER_END ? "coarse" : "fine",
+                x0, top, 1, 1);
     seconds(text, sizeof text, s->length);
     jim_ui_note("sampler.length", text, x0, top, w, height);
 
@@ -726,6 +987,13 @@ JIM_COLD void jim_sampler_region(const void *state, int32_t *start, int32_t *end
     *loop_start = s->loop_start;
 }
 
+JIM_COLD void jim_sampler_view(const void *state, int32_t *lo, int32_t *hi)
+{
+    const sampler *s = state;
+    *lo = s->view_lo;
+    *hi = s->view_hi;
+}
+
 const jim_module jim_engine_sampler = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_SYNTH,
@@ -743,7 +1011,7 @@ const jim_module jim_engine_sampler = {
     .taps = { 0, 0, 0, "sample", 0, 0, 0, "reverse" },
     .help = { "a key plays the sample", "c4 plays it as recorded" }, /* notes only (ui-kit.md) */
     .key_help = sound_keys,
-    .flags = JIM_FLAG_INPUT,
+    .flags = JIM_FLAG_INPUT | JIM_FLAG_VOICE, /* the shared voice: the envelope and play mode on T2 */
     .state_version = 1,
     .init = init,
     .handle_event = handle_event,
