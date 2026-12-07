@@ -87,34 +87,74 @@ static const uint8_t config_descriptor[18] = {
 };
 
 /* M7: the same with a MIDI function (USB MIDI 1.0, its appendix B layout): interface 1 audio control, interface 2
- * MIDI streaming with an embedded and an external jack each way, bulk endpoint 1 OUT and IN. */
-#define MIDI_CONFIG_BYTES (9u + 9u + 9u + 9u + 9u + 7u + 6u + 6u + 9u + 9u + 9u + 5u + 9u + 5u)
+ * MIDI streaming with an embedded and an external jack each way, bulk endpoint 1 OUT and IN. The USB plan's step 2
+ * (docs/plans/usb-audio.md, E184): interface 3, audio streaming (USB Audio 1.0): the OP-1's master to the computer,
+ * 16-bit stereo at 44.1 kHz, isochronous IN on endpoint 6, asynchronous (the codec's crystal is the clock: each packet
+ * carries what it made, 44 or 45 frames). The audio control interface's collection holds both streaming interfaces;
+ * its two terminals are the OP-1 (an input terminal) and the stream to the computer. */
+#define AUDIO_MAX_PACKET 192u /* 48 frames: 45 and a correction, with room */
+#define MIDI_CONFIG_BYTES (9u + 9u + 9u + 10u + 12u + 9u + 9u + 7u + 6u + 6u + 9u + 9u + 9u + 5u + 9u + 5u + \
+                           9u + 9u + 7u + 11u + 9u + 7u)
+#define AC_BYTES (10u + 12u + 9u)
 static const uint8_t midi_config_descriptor[MIDI_CONFIG_BYTES] = {
-    9, 2, MIDI_CONFIG_BYTES, 0, 3, 1, JIM_OP1_USB_CONFIGURATION, 0x80, 50,
+    9, 2, MIDI_CONFIG_BYTES, 0, 4, 1, JIM_OP1_USB_CONFIGURATION, 0x80, 50,
     9, 4, 0, 0, 0, 0xFF, 0, 0, JIM_OP1_USB_INTERFACE, /* the vendor interface (the developer commands) */
     9, 4, 1, 0, 0, 1, 1, 0, 0,                        /* audio control */
-    9, 0x24, 1, 0x00, 0x01, 9, 0, 1, 2,               /* its header: ADC 1.0, its MIDI streaming interface 2 */
+    10, 0x24, 1, 0x00, 0x01, AC_BYTES, 0, 2, 2, 3,    /* its header: ADC 1.0, streaming interfaces 2 (MIDI) and 3 */
+    12, 0x24, 2, 1, 0x00, 0x06, 0, 2, 0x03, 0x00, 0, 0, /* input terminal 1: external (the OP-1), 2 channels, L R */
+    9, 0x24, 3, 2, 0x01, 0x01, 0, 1, 0,               /* output terminal 2: USB streaming, from terminal 1 */
     9, 4, 2, 0, 2, 1, 3, 0, 0,                        /* MIDI streaming, 2 endpoints */
     7, 0x24, 1, 0x00, 0x01, 65, 0,                    /* its header: MS 1.0, 65 bytes of class descriptors */
     6, 0x24, 2, 1, 1, 0,                              /* MIDI IN jack, embedded, id 1 */
     6, 0x24, 2, 2, 2, 0,                              /* MIDI IN jack, external, id 2 */
     9, 0x24, 3, 1, 3, 1, 2, 1, 0,                     /* MIDI OUT jack, embedded, id 3, from jack 2 */
     9, 0x24, 3, 2, 4, 1, 1, 1, 0,                     /* MIDI OUT jack, external, id 4, from jack 1 */
-    9, 5, 0x01, 2, 64, 0, 0, 0, 0,                    /* bulk OUT endpoint 1 (host to OP-1) */
+    9, 5, 0x05, 2, 64, 0, 0, 0, 0,                    /* bulk OUT endpoint 5 (host to OP-1); 512 at high speed */
     5, 0x25, 1, 1, 1,                                 /* into embedded IN jack 1 */
-    9, 5, 0x81, 2, 64, 0, 0, 0, 0,                    /* bulk IN endpoint 1 (OP-1 to host) */
+    9, 5, 0x85, 2, 64, 0, 0, 0, 0,                    /* bulk IN endpoint 5 (OP-1 to host); 512 at high speed */
     5, 0x25, 1, 1, 3,                                 /* from embedded OUT jack 3 */
+    9, 4, 3, 0, 0, 1, 2, 0, 0,                        /* audio streaming, alternate 0: no bandwidth */
+    9, 4, 3, 1, 1, 1, 2, 0, 0,                        /* alternate 1: streaming */
+    7, 0x24, 1, 2, 1, 0x01, 0x00,                     /* general: to terminal 2, 1 frame of delay, PCM */
+    11, 0x24, 2, 1, 2, 2, 16, 1, 0x44, 0xAC, 0x00,    /* type I: 2 channels, 2 bytes, 16 bits, 44100 Hz */
+    9, 5, 0x86, 0x05, AUDIO_MAX_PACKET, 0, 1, 0, 0,   /* isochronous IN endpoint 6, asynchronous, every frame */
+    7, 0x25, 1, 0x00, 0, 0, 0,                        /* its general: no controls */
 };
-_Static_assert(sizeof midi_config_descriptor == 110u, "the MIDI configuration's length");
+_Static_assert(sizeof midi_config_descriptor == 184u, "the MIDI and audio configuration's length");
+/* The bytes that differ by speed (step 5, E185): MIDI's two bulk endpoints' wMaxPacketSize (64 at full speed, 512 at
+ * high speed: USB 2.0 5.8.3) and the audio endpoint's bInterval (1 frame at full speed; 4, every 8 microframes, at
+ * high speed: 9.6.6). */
+#define MIDI_OUT_MAXP 108u
+#define MIDI_IN_MAXP 122u
+#define AUDIO_INTERVAL 174u
+static uint8_t speed_config[MIDI_CONFIG_BYTES];
 
-/* Endpoint 1's registers (HRM 26: non-indexed, from 0xFFC03A40) and its FIFO (0xFFC03888). */
-#define USB_EP1_TXMAXP REG(0x240)
-#define USB_EP1_TXCSR REG(0x244)
-#define USB_EP1_RXMAXP REG(0x248)
-#define USB_EP1_RXCSR REG(0x24C)
-#define USB_EP1_RXCOUNT REG(0x250)
-#define USB_EP1_TXCOUNT REG(0x268)
-#define USB_EP1_FIFO REG(0x088)
+/* The MIDI and audio configuration for a speed (1 high), as GET_DESCRIPTOR(configuration) or, typed 7, as the
+ * other-speed configuration (9.6.4). */
+_Static_assert(MIDI_OUT_MAXP == 9u + 9u + 9u + 10u + 12u + 9u + 9u + 7u + 6u + 6u + 9u + 9u + 4u, "MIDI OUT's size");
+_Static_assert(MIDI_IN_MAXP == MIDI_OUT_MAXP + 9u + 5u, "MIDI IN's size");
+_Static_assert(AUDIO_INTERVAL == MIDI_CONFIG_BYTES - 7u - 9u + 6u, "the audio endpoint's interval");
+static const uint8_t *config_for(int high, uint8_t type)
+{
+    for (unsigned i = 0; i < MIDI_CONFIG_BYTES; i++) {
+        speed_config[i] = midi_config_descriptor[i];
+    }
+    speed_config[1] = type;
+    speed_config[MIDI_OUT_MAXP] = speed_config[MIDI_IN_MAXP] = high ? 0x00 : 64;
+    speed_config[MIDI_OUT_MAXP + 1] = speed_config[MIDI_IN_MAXP + 1] = high ? 0x02 : 0x00;
+    speed_config[AUDIO_INTERVAL] = high ? 4 : 1;
+    return speed_config;
+}
+
+/* MIDI's endpoint 5 (step 5, E185; endpoint 1 before it): its registers (HRM 26: non-indexed, from 0xFFC03B40, 0x40 an
+ * endpoint) and its FIFO (0xFFC038A8), 1024 bytes each way (Table 26-1): a 512-byte high-speed packet double-buffered. */
+#define USB_MIDI_TXMAXP REG(0x340)
+#define USB_MIDI_TXCSR REG(0x344)
+#define USB_MIDI_RXMAXP REG(0x348)
+#define USB_MIDI_RXCSR REG(0x34C)
+#define USB_MIDI_RXCOUNT REG(0x350)
+#define USB_MIDI_TXCOUNT REG(0x368)
+#define USB_MIDI_FIFO REG(0x0A8)
 #define TXCSR_TXPKTRDY 0x0001u
 #define TXCSR_UNDERRUN 0x0004u
 #define TXCSR_FLUSH 0x0008u
@@ -144,6 +184,25 @@ static const uint8_t disk_config_descriptor[DISK_CONFIG_BYTES] = {
 #define USB_EP2_TXCOUNT REG(0x2A8)
 #define USB_EP2_FIFO REG(0x090)
 
+/* Endpoint 6's registers (HRM 26: non-indexed, from 0xFFC03B80, 0x40 an endpoint) and its FIFO (0xFFC038B0); its
+ * FIFO 1024 bytes each way (Table 26-1), so two packets of AUDIO_MAX_PACKET are double-buffered (p26-14). */
+#define USB_EP6_TXMAXP REG(0x380)
+#define USB_EP6_TXCSR REG(0x384)
+#define USB_EP6_TXCOUNT REG(0x3A8)
+#define USB_EP6_FIFO REG(0x0B0)
+#define TXCSR_FIFO_NOT_EMPTY 0x0002u
+#define TXCSR_ISO 0x4000u /* p26-119 */
+
+/* Step 2: the master, 16-bit stereo, from the render (IVG11) to the start of frame (IVG10). Neither nests in the
+ * other (E183), so the two indices need no more than volatile. In SDRAM: L1 data is full. */
+#define AUDIO_RING 1024u                       /* frames, a power of 2: 23 ms */
+#define AUDIO_LEAD 256u                        /* frames the start of frame aims to leave: two renders */
+static uint32_t audio_ring[AUDIO_RING] __attribute__((section(".sdram")));
+static volatile uint32_t audio_write, audio_read; /* frames, free-running */
+static volatile int audio_streaming;            /* the host chose alternate 1 */
+static uint32_t audio_acc;                      /* tenths of a frame: 44.1 a millisecond */
+static volatile uint32_t audio_packets, audio_short, audio_long, audio_empty, audio_underruns;
+
 static const jim_op1_usb_disk_ops *disk_ops;
 static int disk_configured;
 static uint32_t reconnect_at; /* a disconnect in progress: connect again at this cycle count (0: none) */
@@ -154,9 +213,10 @@ static uint8_t midi_out[64][4]; /* USB-MIDI event packets waiting for the host *
 static uint8_t midi_head, midi_tail;
 static uint32_t midi_sent, midi_received;
 
-/* The USB plan's step 0 (docs/plans/usb-audio.md): high speed asked for. Only the vendor interface is offered at
- * high speed (MIDI's and disk mode's 64-byte bulk endpoints aren't legal there: USB 2.0 5.8.3). */
+/* The USB plan's step 0 (E182) and step 5 (E185): high speed asked for. MIDI's bulk endpoint 5 takes 512-byte packets
+ * there; disk mode reconnects at full speed. */
 static uint16_t power_speed; /* POWER_HS_ENABLE or 0, kept in every USB_POWER write */
+static uint16_t power_asked; /* what jim_op1_usb_high_speed asked; disk mode runs at full speed whatever it is */
 static const uint8_t qualifier_descriptor[10] = {
     10, 6, 0x00, 0x02, 0, 0, 0, EP0_PACKET, 1, 0, /* USB 2.0; at the other speed: one configuration */
 };
@@ -168,7 +228,7 @@ static int high_speed(void)
 
 void jim_op1_usb_high_speed(int on)
 {
-    power_speed = on ? POWER_HS_ENABLE : 0u;
+    power_asked = power_speed = on ? POWER_HS_ENABLE : 0u;
 }
 
 int jim_op1_usb_speed_high(void)
@@ -193,6 +253,99 @@ static int interrupt_on;
 static volatile uint16_t common_events;
 static volatile uint32_t sof_count, sof_cycles;
 
+/* One or two packets into endpoint 6's FIFO, as many as it has room for (p26-14: FIFO_NOT_EMPTY says whether one
+ * is still queued), each the frames the codec made since the last (44.1 a millisecond), one more or fewer when the
+ * ring drifts from AUDIO_LEAD (the two clocks' few parts per million); the computer follows the lengths. */
+static void audio_send(void)
+{
+    uint16_t csr = USB_EP6_TXCSR;
+    if (csr & TXCSR_UNDERRUN) { /* an IN token found nothing ready: a zero-length packet went */
+        audio_underruns = audio_underruns + 1u;
+        USB_EP6_TXCSR = (uint16_t)(TXCSR_ISO | (csr & (uint16_t)~(TXCSR_UNDERRUN | TXCSR_TXPKTRDY)));
+        csr = USB_EP6_TXCSR;
+    }
+    unsigned room = csr & TXCSR_TXPKTRDY ? 0u : csr & TXCSR_FIFO_NOT_EMPTY ? 1u : 2u;
+    while (room--) {
+        audio_acc += 441u;
+        uint32_t n = audio_acc / 10u;
+        audio_acc -= n * 10u;
+        const uint32_t have = audio_write - audio_read;
+        if (have > AUDIO_LEAD + 160u) { /* past a render's 128 frames above the lead: the codec runs fast */
+            n++;
+            audio_long = audio_long + 1u;
+        } else if (have < AUDIO_LEAD - 160u && have >= n) {
+            n--;
+            audio_short = audio_short + 1u;
+        }
+        if (have < n) { /* the render hasn't caught up (just started): silence, not old frames */
+            audio_empty = audio_empty + 1u;
+        }
+        USB_EP6_TXCOUNT = (uint16_t)(n * 4u);
+        uint32_t at = audio_read;
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t frame = have >= n ? audio_ring[at++ & (AUDIO_RING - 1u)] : 0u;
+            USB_EP6_FIFO = (uint16_t)frame;         /* left */
+            USB_EP6_FIFO = (uint16_t)(frame >> 16); /* right */
+        }
+        if (have >= n) {
+            audio_read = at;
+        }
+        USB_EP6_TXCSR = TXCSR_ISO | TXCSR_TXPKTRDY;
+        audio_packets = audio_packets + 1u;
+    }
+}
+
+static int audio_counting;    /* jim_op1_usb_audio_test: a frame count, not the master */
+static uint32_t audio_counted;
+
+void jim_op1_usb_audio_test(int on)
+{
+    audio_counting = on;
+}
+
+void jim_op1_usb_audio_put(const int32_t *left, const int32_t *right, uint32_t frames)
+{
+    if (!audio_streaming) {
+        return;
+    }
+    uint32_t at = audio_write;
+    if (at - audio_read + frames > AUDIO_RING) { /* the computer stopped taking: drop the oldest */
+        audio_read = at + frames - AUDIO_RING;
+    }
+    for (uint32_t i = 0; i < frames; i++) {
+        uint32_t frame = (uint32_t)(uint16_t)(left[i] >> 16) | (uint32_t)(right[i] >> 16) << 16;
+        if (audio_counting) { /* every frame numbered: left the low 16 bits, right the high */
+            frame = audio_counted++;
+        }
+        audio_ring[at++ & (AUDIO_RING - 1u)] = frame;
+    }
+    audio_write = at;
+}
+
+void jim_op1_usb_audio_stats(uint32_t out[6])
+{
+    out[0] = audio_streaming;
+    out[1] = audio_packets;
+    out[2] = audio_short;
+    out[3] = audio_long;
+    out[4] = audio_empty;
+    out[5] = audio_underruns;
+}
+
+/* Streaming on (alternate 1) or off; interrupts off, as the start of frame reads these. */
+static void audio_select(int on)
+{
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    audio_streaming = 0;
+    USB_EP6_TXCSR = TXCSR_ISO | TXCSR_FLUSH;
+    USB_EP6_TXCSR = TXCSR_ISO | TXCSR_FLUSH; /* double-buffered: twice (p26-117) */
+    audio_read = audio_write - (on ? AUDIO_LEAD : 0u);
+    audio_acc = 0;
+    audio_streaming = on && interrupt_on;
+    __asm__ volatile("STI %0;" : : "d"(mask));
+}
+
 /* The handler's work, out of line: GCC 14's Blackfin back end fails (an internal error in leaf_function_p) on an
  * interrupt handler that calls nothing (2026-12-07). */
 static void __attribute__((noinline)) usb_common(void)
@@ -202,6 +355,9 @@ static void __attribute__((noinline)) usb_common(void)
     if (got & INTRUSB_SOF) {
         sof_count = sof_count + 1u;
         sof_cycles = jim_op1_cycles();
+        if (audio_streaming) {
+            audio_send();
+        }
     }
     common_events = (uint16_t)(common_events | (got & (uint16_t)~INTRUSB_SOF));
     __asm__ volatile("SSYNC;"); /* the source cleared before the return */
@@ -261,6 +417,26 @@ static uint16_t common_take(void)
 }
 
 static uint8_t pending_address;
+static uint8_t audio_alternate;
+
+/* Anomaly 05000483 (silicon 0.2): a core read of one endpoint's FIFO interrupted by code touching another's is
+ * corrupted. The start of frame writes endpoint 6's (step 2), so the main loop reads every FIFO with interrupts off:
+ * `count` bytes, 16 bits at a time, the first `max` kept. */
+static void fifo_read(volatile uint16_t *fifo, uint8_t *to, unsigned count, unsigned max)
+{
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    for (unsigned i = 0; i < count; i += 2) {
+        const uint16_t word = *fifo;
+        if (i < max) {
+            to[i] = (uint8_t)word;
+        }
+        if (i + 1 < max) {
+            to[i + 1] = (uint8_t)(word >> 8);
+        }
+    }
+    __asm__ volatile("STI %0;" : : "d"(mask));
+}
 static uint8_t address;
 
 void jim_op1_usb_set_string(int index, const char *text)
@@ -434,13 +610,8 @@ static void setup(const uint8_t *p)
             }
         }
         const uint16_t count = USB_COUNT0;
-        for (unsigned i = 0; i < count && i < JIM_OP1_USB_VENDOR_MAX; i += 2) {
-            const uint16_t word = USB_EP0_FIFO;
-            vendor_reply[i] = (uint8_t)word;
-            if (i + 1 < JIM_OP1_USB_VENDOR_MAX) {
-                vendor_reply[i + 1] = (uint8_t)(word >> 8);
-            }
-        }
+        fifo_read(&USB_EP0_FIFO, vendor_reply, count < JIM_OP1_USB_VENDOR_MAX ? count : JIM_OP1_USB_VENDOR_MAX,
+                  JIM_OP1_USB_VENDOR_MAX);
         const int ok = count == length && vendor_out(request, value, index, vendor_reply, count) == 0;
         USB_CSR0 = (uint16_t)(CSR0_SERVICED_RXPKTRDY | (ok ? CSR0_DATAEND : CSR0_SENDSTALL));
         return;
@@ -473,13 +644,17 @@ static void setup(const uint8_t *p)
                 return;
             }
             break;
+        case 7: /* the other-speed configuration (USB 2.0 9.6.4) */
+            if (power_speed && midi_in && !disk_ops) {
+                reply(config_for(!high_speed(), 7), MIDI_CONFIG_BYTES, length);
+                return;
+            }
+            break;
         case 2:
-            if (high_speed()) {
-                reply(config_descriptor, sizeof config_descriptor, length);
-            } else if (disk_ops) {
+            if (disk_ops) {
                 reply(disk_config_descriptor, sizeof disk_config_descriptor, length);
             } else if (midi_in) {
-                reply(midi_config_descriptor, sizeof midi_config_descriptor, length);
+                reply(config_for(high_speed(), 2), MIDI_CONFIG_BYTES, length);
             } else {
                 reply(config_descriptor, sizeof config_descriptor, length);
             }
@@ -509,10 +684,7 @@ static void setup(const uint8_t *p)
             configuration = (uint8_t)value;
             midi_configured = 0;
             disk_configured = 0;
-            if (high_speed() && value == 1) { /* the vendor interface only (step 0) */
-                no_data();
-                return;
-            }
+            audio_streaming = 0;
             if (disk_ops && value == 1) { /* endpoint 2 both ways (HRM 26-96: EP2_TX_ENA bit 2, EP2_RX_ENA bit 9) */
                 USB_GLOBAL_CTL = (uint16_t)(USB_GLOBAL_CTL | 0x0004u | 0x0200u);
                 USB_EP2_RXMAXP = 64;
@@ -524,16 +696,22 @@ static void setup(const uint8_t *p)
                 no_data();
                 return;
             }
-            if (midi_in && value == 1) { /* endpoint 1, both ways: 64-byte packets (double-buffered in 128) */
+            if (midi_in && value == 1) { /* endpoint 5, both ways: 64-byte packets, 512 at high speed */
                 /* activated first: until then its CSR and FIFO writes aren't committed (HRM 26-96, USB_GLOBAL_CTL:
-                 * EP1_TX_ENA bit 1, EP1_RX_ENA bit 8) */
-                USB_GLOBAL_CTL = (uint16_t)(USB_GLOBAL_CTL | 0x0002u | 0x0100u);
-                USB_EP1_RXMAXP = 64;
-                USB_EP1_RXCSR = RXCSR_CLEAR_TOGGLE | RXCSR_FLUSH;
-                USB_EP1_TXMAXP = 64;
-                USB_EP1_TXCSR = TXCSR_CLEAR_TOGGLE | TXCSR_FLUSH;
+                 * EP5_TX_ENA bit 5, EP5_RX_ENA bit 12) */
+                USB_GLOBAL_CTL = (uint16_t)(USB_GLOBAL_CTL | 0x0020u | 0x1000u);
+                const uint16_t maxp = high_speed() ? 512u : 64u;
+                USB_MIDI_RXMAXP = maxp;
+                USB_MIDI_RXCSR = RXCSR_CLEAR_TOGGLE | RXCSR_FLUSH;
+                USB_MIDI_TXMAXP = maxp;
+                USB_MIDI_TXCSR = TXCSR_CLEAR_TOGGLE | TXCSR_FLUSH;
                 midi_head = midi_tail = 0;
                 midi_configured = 1;
+                /* step 2: endpoint 6 TX, isochronous (EP6_TX_ENA bit 6, p26-96) */
+                USB_GLOBAL_CTL = (uint16_t)(USB_GLOBAL_CTL | 0x0040u);
+                USB_EP6_TXMAXP = AUDIO_MAX_PACKET;
+                audio_alternate = 0;
+                audio_select(0);
             }
             no_data();
             return;
@@ -551,9 +729,22 @@ static void setup(const uint8_t *p)
             return;
         }
         break;
-    case 11: /* SET_INTERFACE: alternate setting 0 only */
+    case 11: /* SET_INTERFACE: alternate 0, and for the audio stream (interface 3) 1 */
+        if (type == 0x01 && midi_configured && index == 3u && value <= 1u) {
+            audio_alternate = (uint8_t)value;
+            audio_select(value == 1u);
+            no_data();
+            return;
+        }
         if (type == 0x01 && value == 0) {
             no_data();
+            return;
+        }
+        break;
+    case 10: /* GET_INTERFACE */
+        if (type == 0x81) {
+            const uint8_t alternate = midi_configured && index == 3u ? audio_alternate : 0u;
+            reply(&alternate, 1, length);
             return;
         }
         break;
@@ -603,17 +794,11 @@ static void midi_poll(void)
     if (!midi_configured) {
         return;
     }
-    if (USB_EP1_RXCSR & RXCSR_RXPKTRDY) {
-        const uint16_t count = USB_EP1_RXCOUNT;
-        uint8_t packet[64];
-        for (unsigned i = 0; i < count && i < sizeof packet; i += 2) {
-            const uint16_t word = USB_EP1_FIFO;
-            packet[i] = (uint8_t)word;
-            if (i + 1 < sizeof packet) {
-                packet[i + 1] = (uint8_t)(word >> 8);
-            }
-        }
-        USB_EP1_RXCSR = 0; /* RXPKTRDY cleared: the FIFO may take the next packet */
+    if (USB_MIDI_RXCSR & RXCSR_RXPKTRDY) {
+        const uint16_t count = USB_MIDI_RXCOUNT;
+        uint8_t packet[512]; /* a high-speed packet */
+        fifo_read(&USB_MIDI_FIFO, packet, count, sizeof packet);
+        USB_MIDI_RXCSR = 0; /* RXPKTRDY cleared: the FIFO may take the next packet */
         for (unsigned i = 0; i + 3u < count && i + 3u < sizeof packet; i += 4u) {
             const unsigned cin = packet[i] & 0x0Fu;
             if (cin >= 0x8u && cin <= 0xEu && cin != 0xCu && cin != 0xDu) { /* the 3-byte channel messages */
@@ -622,9 +807,9 @@ static void midi_poll(void)
             }
         }
     }
-    const uint16_t tx = USB_EP1_TXCSR;
+    const uint16_t tx = USB_MIDI_TXCSR;
     if (tx & TXCSR_UNDERRUN) {
-        USB_EP1_TXCSR = tx & (uint16_t)~TXCSR_UNDERRUN;
+        USB_MIDI_TXCSR = tx & (uint16_t)~TXCSR_UNDERRUN;
     }
     if (!(tx & TXCSR_TXPKTRDY) && midi_head != midi_tail) { /* a packet free: up to 16 events */
         unsigned n = 0;
@@ -635,11 +820,11 @@ static void midi_poll(void)
             n += 4u;
             midi_tail++;
         }
-        USB_EP1_TXCOUNT = (uint16_t)n;
+        USB_MIDI_TXCOUNT = (uint16_t)n;
         for (unsigned i = 0; i < n; i += 2) {
-            USB_EP1_FIFO = (uint16_t)(packet[i] | packet[i + 1] << 8);
+            USB_MIDI_FIFO = (uint16_t)(packet[i] | packet[i + 1] << 8);
         }
-        USB_EP1_TXCSR = TXCSR_TXPKTRDY;
+        USB_MIDI_TXCSR = TXCSR_TXPKTRDY;
         midi_sent += n / 4u;
     }
 }
@@ -666,15 +851,7 @@ static uint32_t le32(const uint8_t *p)
 static unsigned ep2_read(uint8_t *to, unsigned max)
 {
     const unsigned count = USB_EP2_RXCOUNT;
-    for (unsigned i = 0; i < count; i += 2) {
-        const uint16_t word = USB_EP2_FIFO;
-        if (i < max) {
-            to[i] = (uint8_t)word;
-        }
-        if (i + 1 < max) {
-            to[i + 1] = (uint8_t)(word >> 8);
-        }
-    }
+    fifo_read(&USB_EP2_FIFO, to, count, max);
     USB_EP2_RXCSR = 0; /* RXPKTRDY cleared: the FIFO may take the next packet */
     return count;
 }
@@ -810,6 +987,9 @@ void jim_op1_usb_disk(const jim_op1_usb_disk_ops *ops)
     disk_configured = 0;
     midi_configured = 0;
     disk_reset();
+    /* step 5 (E185): disk mode at full speed (its 64-byte bulk endpoint isn't legal at high speed), back to the asked
+     * speed when it ends */
+    power_speed = ops ? 0u : power_asked;
     USB_POWER = power_speed; /* the host sees the device leave, then come back with the other configuration */
     __asm__ volatile("SSYNC;");
     reconnect_at = jim_op1_cycles() + 200u * JIM_OP1_CYCLES_PER_MS;
@@ -858,6 +1038,8 @@ void jim_op1_usb_poll(void)
             address = 0;
             midi_configured = 0;
             disk_configured = 0;
+            audio_alternate = 0;
+            audio_streaming = 0;
         }
     }
     const uint16_t tx = USB_INTRTX;
@@ -885,13 +1067,7 @@ void jim_op1_usb_poll(void)
     }
     uint8_t packet[8 + JIM_OP1_USB_VENDOR_MAX]; /* only the bytes read below are used */
     const uint16_t count = USB_COUNT0;
-    for (unsigned i = 0; i < count && i < sizeof packet; i += 2) {
-        const uint16_t word = USB_EP0_FIFO;
-        packet[i] = (uint8_t)word;
-        if (i + 1 < sizeof packet) {
-            packet[i + 1] = (uint8_t)(word >> 8);
-        }
-    }
+    fifo_read(&USB_EP0_FIFO, packet, count < sizeof packet ? count : sizeof packet, sizeof packet);
     if (count < 8 || count > sizeof packet) {
         stall();
         return;

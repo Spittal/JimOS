@@ -42,6 +42,13 @@ int jim_op1_usb_speed_high(void);
 void jim_op1_usb_interrupt_start(void);
 /* Starts of frame counted by the interrupt (one a millisecond at full speed), and the cycle count at the last. */
 uint32_t jim_op1_usb_sof_count(uint32_t *at_cycles);
+/* Step 2: the master, from the audio render (its interrupt), to the computer while it streams (alternate 1); Q31. */
+void jim_op1_usb_audio_put(const int32_t *left, const int32_t *right, uint32_t frames);
+/* streaming, packets, shortened, lengthened, empty (silence sent), underruns (nothing ready for an IN token). */
+void jim_op1_usb_audio_stats(uint32_t out[6]);
+/* jimos-os-usbtest: the stream carries a frame count (left the low 16 bits, right the high), so a recording shows
+ * every frame lost or repeated between the render and the computer. */
+void jim_op1_usb_audio_test(int on);
 
 /* Disconnects and connects again, so the host enumerates the device afresh (new strings). */
 void jim_op1_usb_reconnect(void);

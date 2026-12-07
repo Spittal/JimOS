@@ -901,11 +901,12 @@ int main(void)
     jim_op1_usb_on_vendor_out(vendor_out); /* images to run from RAM (jimos run, E45), input events (jimos do, E61) */
     jim_op1_ramrun_set_script(panel.script);
     jim_op1_usb_midi(jim_os_midi); /* M7: USB MIDI, the host's notes to the OS */
-#if defined(JIM_USB_HIGH_SPEED)
-    jim_op1_usb_high_speed(1); /* jimos-os-hs: the USB plan's step 0, does the unit negotiate high speed? */
-#endif
+    jim_op1_usb_high_speed(1); /* the USB plan's step 5 (E182, E185): high speed, full speed the fallback */
     jim_op1_usb_start();
     jim_op1_usb_interrupt_start(); /* the USB plan's step 1: start of frame and reset by interrupt (IVG10) */
+#if defined(JIM_USB_AUDIO_TEST)
+    jim_op1_usb_audio_test(1); /* jimos-os-usbtest: a frame count instead of the master */
+#endif
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     jim_keys_init(); /* the keys and encoders (E39) */
     jim_accel_start(); /* the accelerometer, set up as the stock firmware does (E79) */
@@ -948,7 +949,6 @@ int main(void)
                     queued++;
                 }
             }
-#if defined(JIM_USB_HIGH_SPEED)
             static int speed_logged = -1;
             static uint32_t speed_at;
             if (now_ms - speed_at >= 1000u) { /* the speed the last bus reset negotiated, when it changes */
@@ -959,7 +959,6 @@ int main(void)
                     jim_hal_log(JIM_LOG_INFO, "usb", high ? "speed: high (HS_MODE 1)" : "speed: full (HS_MODE 0)");
                 }
             }
-#endif
             static uint32_t sof_logged_at, sof_was;
             if (now_ms - sof_logged_at >= 10000u) { /* step 1: starts of frame a second (1000 at full speed) */
                 const uint32_t sof = jim_op1_usb_sof_count(0);
@@ -969,6 +968,22 @@ int main(void)
                     jim_decimal(n, (int32_t)((sof - sof_was) * 1000u / (now_ms - sof_logged_at)));
                     jim_str_append(line, sizeof line, n);
                     jim_hal_log(JIM_LOG_INFO, "usb", line);
+                }
+                uint32_t a[6];
+                jim_op1_usb_audio_stats(a);
+                static uint32_t packets_was;
+                if (a[0] || a[1] != packets_was) { /* step 2: the stream to the computer, while it runs */
+                    static const char *const names[6] = { "audio out: streaming ", ", packets ", ", shortened ",
+                                                          ", lengthened ", ", empty ", ", underruns " };
+                    char line[128], n[12];
+                    line[0] = 0;
+                    for (int i = 0; i < 6; i++) {
+                        jim_str_append(line, sizeof line, names[i]);
+                        jim_decimal(n, (int32_t)a[i]);
+                        jim_str_append(line, sizeof line, n);
+                    }
+                    jim_hal_log(JIM_LOG_INFO, "usb", line);
+                    packets_was = a[1];
                 }
                 sof_logged_at = now_ms;
                 sof_was = sof;

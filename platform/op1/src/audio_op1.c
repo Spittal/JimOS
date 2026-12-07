@@ -1,4 +1,5 @@
 #include "jim/platform/op1_audio.h"
+#include "jim/platform/op1_usb.h"
 
 #include "jim/dsp/fixed.h"
 #include "jim/hal.h"
@@ -108,6 +109,7 @@ static void render(uint32_t half)
         jim_os_audio_in(in_left, in_right, JIM_OP1_AUDIO_HALF);
     }
     jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
+    jim_op1_usb_audio_put(left, right, JIM_OP1_AUDIO_HALF); /* the USB plan's step 2: the master to a computer */
     uint32_t *out = ring + half * HALF_WORDS;
     uint32_t loudest = peak, loud = heard;
     const int32_t target = gain_target;

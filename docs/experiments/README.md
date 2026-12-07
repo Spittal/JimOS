@@ -8571,3 +8571,59 @@ with RETI pushed, GCC's `nesting`), so a start of frame would never wait behind 
 below the scratchpad. Nesting alone (the USB interrupt off) ran; the USB interrupt alone (no nesting) runs. The cause
 wasn't found. Without nesting a start of frame waits at most a render (about 1.3 ms at the heaviest), so the
 isochronous endpoints keep two packets queued (2 ms of lead) and time from USB_FRAME rather than counting interrupts.
+
+## E184: The OP-1's master to a computer over USB audio (the USB plan's step 2) (2026-12-07, platform lane)
+
+**The manual:** the isochronous IN procedure (HRM p26-33/26-34: ISO_T, packets loaded on SOF, double buffering for
+packets of half the FIFO or less), TXCSR's bits (p26-115 to 26-119: TXPKTRDY 0, FIFO_NOT_EMPTY 1, UNDERRUN 2, FLUSH 3
+(twice when double-buffered), ISO_T 14), endpoint 6's 1024-byte FIFO (Table 26-1), and anomaly 05000483.
+
+**The device** (`usb.c`): the MIDI configuration gains a USB Audio 1.0 function. The audio control interface's header
+lists both streaming interfaces (MIDI's, 2, and the new 3); an input terminal (the OP-1, stereo) feeds an output
+terminal (USB streaming); interface 3 has alternate 0 (no bandwidth) and 1 (PCM, 2 channels, 16 bits, 44,100 Hz),
+isochronous IN on endpoint 6, asynchronous, every frame, at most 192 bytes. SET_INTERFACE and GET_INTERFACE for it.
+The render (IVG11) appends the master as the album records it (before the volume knob) to a 1024-frame ring in SDRAM;
+on each start of frame (IVG10, E183) the handler loads as many packets as endpoint 6's FIFO has room for (two queued,
+FIFO_NOT_EMPTY says which), 44.1 frames a millisecond by a tenths accumulator, one frame more or fewer when the ring
+drifts more than 160 frames from 256 (a render adds 128 at once). The handler and the render never nest, so the ring's
+two indices need nothing more. Since a handler now writes a FIFO, the main loop's FIFO reads (endpoint 0's setup and
+data, MIDI's, disk mode's) run with interrupts off (05000483's workaround 2).
+
+**The Mac:** System Information lists "JimOS 0.1.0" as an input, 2 channels, 44,100 Hz. Drum hits played on the unit
+recorded at -18 dBFS peaks.
+
+**Judging it: a frame count, and a recorder that keeps every buffer.** `jimos-os-usbtest` streams each frame's
+number instead of the master (left the low 16 bits, right the high); `tools/usb_audio_check.py` lists every frame lost
+or repeated. ffmpeg's AVFoundation input couldn't judge it: 10 s came back as 9.2 s, with 512-frame blocks (Core
+Audio's buffers) dropped and swapped, though the first and last counts spanned exactly 441,000 frames; a larger
+thread queue didn't help. `tools/macos/usb_record.swift` (AVAudioEngine's input tap on the named device, every buffer
+in order, Core Audio's sample times checked for jumps) recorded 10 s as exactly 441,000 frames, and 60 s as 2,646,000
+with the count unbroken from 0.755 s on: 2,612,720 consecutive frames, none lost or repeated. The first 0.7 s of each
+recording had blocks about 11,000 frames apart swapped, with Core Audio's timeline unbroken: further apart than the
+unit's 1024-frame ring could produce, so the recorder's start (`--from 1` skips it). **Ten minutes:** 26,460,000
+frames, Core Audio's time unbroken, the count unbroken from 0.998 s on: 26,415,968 consecutive frames.
+
+**On the unit:** 1000 starts of frame and 1000 packets a second, none empty, no underruns; audio late 0; the render's
+cost 175 to 179 per mille; `stack: least free bytes` 1560. The codec's crystal runs fast of the Mac's clock: the
+stream lengthened a packet 7.7 times a second (about 175 ppm), which is what asynchronous mode is for.
+
+## E185: USB at high speed with MIDI and audio (the USB plan's step 5) (2026-12-07, platform lane)
+
+**The rules:** a high-speed bulk endpoint's packets are 512 bytes (USB 2.0 5.8.3), so MIDI's bulk pair can't stay on
+endpoint 1 (a 128-byte FIFO, HRM Table 26-1); an isochronous endpoint's bInterval counts microframes at high speed
+(2^(n-1): 4 is every 8, a millisecond; 9.6.6); a high-speed-capable device answers the device qualifier and the
+other-speed configuration (9.6.2, 9.6.4).
+
+**The change** (`usb.c`): jimos-os asks for high speed (E182's HS_ENABLE) at every start. MIDI moves to endpoint 5
+(1024-byte FIFO: 512 double-buffered), its packets 512 at high speed and 64 at full speed; its receive buffer takes a
+whole high-speed packet. The configuration is built for the negotiated speed (the two MIDI endpoints' sizes and the
+audio endpoint's interval patched in, their offsets checked at compile time), and the other speed's is the
+other-speed configuration. Disk mode reconnects at full speed (its 64-byte bulk endpoint 2 isn't legal at high speed)
+and back at the asked speed when it ends. The step-0 test image (jimos-os-hs) is gone: jimos-os is it.
+
+**On the unit:** `usb: speed: high (HS_MODE 1)`, IOKit's `Device Speed = 2`, MIDI configured. The audio stream
+(jimos-os-usbtest, 60 s with `tools/macos/usb_record.swift`): unbroken from 1 s on, 2,601,900 frames; 1000 packets a
+second, none empty, no underruns; audio late 0. Starts of frame now come every microframe, 6875 of the 8000 a second
+counted (some merge while a render holds the handler off); the audio's cost 179 to 183 per mille. MIDI both ways
+(`tools/macos/usb_midi.swift`, CoreMIDI): the unit received 4 note-ons and 4 note-offs from the Mac, and the Mac received
+the unit's keys. The developer commands as in E182. Disk mode wasn't entered (a computer mounting the drive writes to it).

@@ -76,7 +76,8 @@ depends on the speed, and both need the same new piece, USB served from an inter
    disk mode stay polled in the main loop, their FIFO reads with interrupts off (05000483). The SOF ISR counts frames,
    timestamps them against the codec's frame count (both clocks seen at once), and does nothing else yet. Proved:
    MIDI, disk mode and every developer command unchanged; audio late 0; the stack's least free logged.
-2. **OP-1 to computer** (UAC1, isochronous IN, asynchronous). The render (IVG11) appends the master after its effects
+2. **OP-1 to computer** (UAC1, isochronous IN, asynchronous). *Done (E184): 10 minutes of a frame count recorded on
+   the Mac with no frame lost or repeated; `tools/usb_audio_check.py`, `tools/macos/usb_record.swift`.* The render (IVG11) appends the master after its effects
    (what the album records) to a ring in L1; the SOF ISR sends 44 or 45 frames a packet, one more or less when the
    ring drifts from half full (the codec's crystal is the master; the computer follows the packet lengths). The
    descriptors: audio control with its header listing the streaming interfaces and MIDI's, an input terminal "OP-1",
@@ -84,19 +85,24 @@ depends on the speed, and both need the same new piece, USB served from an inter
    stereo, 44.1 kHz, async), the endpoint's maximum 180 bytes (FS) or the high-speed equivalent. Judged by: macOS's
    Audio MIDI Setup lists "OP-1" as an input; a DAW records a 1 kHz tone from the OP-1 without clicks for 10
    minutes (the recording checked with `tools/audio_stats.py`: no gaps, no repeats); audio late 0 on the unit.
-3. **Computer to OP-1** (isochronous OUT, asynchronous with a feedback endpoint). The SOF ISR takes each packet into a
+3. **Computer to OP-1** (isochronous OUT, asynchronous with a feedback endpoint). *Waiting on the owner: how the
+   computer's sound appears among the inputs (a third fixed input changes module.h's JIM_INPUT_* numbering, ABI 7; an
+   input module in the inputs list doesn't).* The SOF ISR takes each packet into a
    second ring; the render reads it as the input source "usb" beside mic and line. The feedback endpoint (endpoint 3
    or 4, isochronous IN, 3 bytes 10.14 at full speed, 4 bytes 16.16 at high speed) reports the codec's real rate,
    measured against SOF over a second. Judged by: the Mac plays into the OP-1 (output device "OP-1") for 10 minutes
    with the ring neither emptying nor filling; a tone in, recorded on the tape, checked for gaps.
 4. **Both at once,** and the setting for what goes out (the master, the tape, the input), in the settings page.
-5. **High speed in the driver** (if step 0 says yes): HS_ENABLE; the device qualifier and the other-speed
+5. **High speed in the driver** (if step 0 says yes): *Done (E185): jimos-os at high speed, MIDI on endpoint 5 both
+   ways, the audio stream unbroken; disk mode reconnects at full speed for now.* HS_ENABLE; the device qualifier and the other-speed
    configuration; packet sizes by the negotiated speed; MIDI to endpoint 5 (bulk 512), disk mode's bulk to endpoint 5
    in its own configuration; audio unchanged on 6 (one packet every 8 microframes, bInterval 4). Full speed stays the
    fallback when HS_MODE is 0, and on a USB 1.1 port.
 6. **The screen stream** (endpoint 7, bulk IN, high speed only): the display's changed 32-wide blocks as they are
    copied (E89), with the frame's time; a frame the stream can't take is dropped, never waited for.
-7. **`jimos record OUT.mp4`:** the simulator's version first (no hardware: `jimos-sim`'s virtual clock, frames and
+7. **`jimos record OUT.mp4`:** *The simulator's version done (2026-12-07): `jimos record OUT.mp4 --do "CMDS"`, the
+   simulator's `record` command writing 30 frames a second on its virtual clock (the screen at 2x in a plain drawing of
+   the unit, keys lit while held, an encoder lit as it turns), muxed with its `--wav` by ffmpeg.* the simulator's version first (no hardware: `jimos-sim`'s virtual clock, frames and
    audio exactly in step), then from the unit, live: the screen stream, the USB audio and the input events,
    timestamped against USB frames.
 
