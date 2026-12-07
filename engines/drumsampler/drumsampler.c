@@ -874,7 +874,7 @@ static JIM_COLD void waveform(const drumsampler *s, const jim_canvas *c, int x0,
 {
     const int mid = top + height / 2;
     const uint32_t columns = s->cold ? s->wave_columns : 0u;
-    for (int x = x0; x < x0 + w && columns && jim_canvas_rows(c, top, top + height + 1); x++) { /* only in its strip */
+    for (int x = x0; x < x0 + w && columns; x++) {
         const unsigned col = (unsigned)(x - x0) * columns / (unsigned)w;
         const int hi = s->cold->wave_hi[col] * (height / 2) / 255, lo = s->cold->wave_lo[col] * (height / 2) / 255;
         jim_fill(c, x, mid - hi, x + 1, mid + lo + 1, x >= bright0 && x < bright1 ? JIM_UI_TEXT : JIM_UI_LINE);

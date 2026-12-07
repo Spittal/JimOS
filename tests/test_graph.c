@@ -18,12 +18,6 @@ uint32_t jim_hal_present(void)
     return 0;
 }
 
-uint32_t jim_hal_present_area(jim_rect area)
-{
-    (void)area;
-    return 0;
-}
-
 uint32_t jim_hal_cycles(void)
 {
     fake_cycles += cycles_step; /* each read a step on: a process() between two reads "costs" one step */

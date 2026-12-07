@@ -364,7 +364,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
     const int top = a.y0 + 6 + ROWS * 15 + 4, bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - 2;
     const int mid = (top + bottom) / 2, half = (bottom - top) / 2;
-    if (!s->folder[0] || bottom - top < 8 || !jim_canvas_rows(c, top, bottom + 1)) {
+    if (!s->folder[0] || bottom - top < 8) {
         return;
     }
     if (s->loading[0]) {

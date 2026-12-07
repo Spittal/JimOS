@@ -33,10 +33,6 @@ typedef enum jim_log_level {
  * Returns how long it took in microseconds, or 0 if the platform doesn't measure it: the core paces its frames by
  * it (E89). */
 uint32_t jim_hal_present(void);
-/* Only part of the scene changed, inside `area` (screen coordinates): the platform may redraw just that much
- * (E68: the device redraws the tiles it touches, the simulator the rectangle). Everything outside it must look
- * as it did at the last present. Returns its time, as jim_hal_present. */
-uint32_t jim_hal_present_area(jim_rect area);
 
 /* One log line, without a newline. `module` names the part of JimOS that wrote it ("os", "ui", a module id).
  * Platforms keep or send it (simulator: stdout; device: a ring buffer read over USB). Must not block. */

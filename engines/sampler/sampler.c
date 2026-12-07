@@ -860,7 +860,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
      * loop's start white; each column the highest and lowest sample in it */
     const int32_t lo = s->view_hi > s->view_lo ? s->view_lo : 0, hi = s->view_hi > s->view_lo ? s->view_hi : (int32_t)s->length;
     const int sx = frame_x(s->start, lo, hi, x0, w), ex = frame_x(s->end, lo, hi, x0, w);
-    for (int x = x0; x < x1 && jim_canvas_rows(c, top, top + height + 1); x++) { /* only where this strip shows */
+    for (int x = x0; x < x1; x++) {
         const unsigned col = (unsigned)(x - x0) * OVERVIEW / (unsigned)w;
         const int yh = mid - s->over_hi[col] * (height / 2) / 128, yl = mid - s->over_lo[col] * (height / 2) / 128;
         jim_fill(c, x, yh, x + 1, yl + 1, x >= sx && x < ex ? JIM_UI_TEXT : JIM_UI_LINE);

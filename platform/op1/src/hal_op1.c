@@ -131,21 +131,6 @@ uint32_t jim_hal_present(void)
     return present_rows(0, 0, panel_screen.width, panel_screen.height);
 }
 
-/* E68: only the blocks the area touches. */
-uint32_t jim_hal_present_area(jim_rect a)
-{
-    if (display_off || panel_screen.width > STRIP_W || panel_screen.height > STRIP_ROWS_MAX) {
-        return 0;
-    }
-    a.x0 = a.x0 < 0 ? 0 : a.x0 / BLOCK * BLOCK;
-    a.y0 = a.y0 < 0 ? 0 : a.y0 / STRIP * STRIP;
-    a.x1 = (a.x1 + BLOCK - 1) / BLOCK * BLOCK;
-    a.y1 = (a.y1 + STRIP - 1) / STRIP * STRIP;
-    a.x1 = a.x1 > panel_screen.width ? panel_screen.width : a.x1;
-    a.y1 = a.y1 > panel_screen.height ? panel_screen.height : a.y1;
-    return a.x1 > a.x0 && a.y1 > a.y0 ? present_rows(a.x0, a.y0, a.x1, a.y1) : 0;
-}
-
 /* A block's checksum: FNV-1a over its 32-bit words (two pixels each). E104: it was rotate-by-5-and-add, whose
  * rotations repeat every 32 words, two rows of a block: content moved two rows, or changed in ways that cancel
  * within those classes, summed the same, the block was skipped and the panel kept the old pixels (the help box

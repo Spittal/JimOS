@@ -1728,7 +1728,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
     /* the loop's span: a subtle green behind the lanes between its points (the owner, 2026-12-04: "a little more
      * clear"), dimmer while it is off */
-    if (s->loop_set && lanes_end > c->y0 && y0 < c->y0 + c->height) {
+    if (s->loop_set) {
         int lx0 = x_of(s->loop_start, head, mid, per_px), lx1 = x_of(s->loop_end, head, mid, per_px);
         lx0 = lx0 < x0 ? x0 : lx0;
         lx1 = lx1 > x1 ? x1 : lx1;
@@ -1737,7 +1737,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         }
     }
     /* where the loop moves when this pass ends (shift + an arrow while playing): its span faintly, its edges dashed */
-    if (s->next_set && lanes_end > c->y0 && y0 < c->y0 + c->height) {
+    if (s->next_set) {
         const int nx0 = x_of(s->next_start, head, mid, per_px), nx1 = x_of(s->next_end, head, mid, per_px);
         const int cx0 = nx0 < x0 ? x0 : nx0, cx1 = nx1 > x1 ? x1 : nx1;
         if (cx1 > cx0) {
@@ -1774,12 +1774,10 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
             const uint32_t in_bar = b % per_bar, bar = b / per_bar;
             if (in_bar == 0) {
                 jim_fill(c, x, top + JIM_GLYPH_H, x + 1, y0 - 2, JIM_UI_TEXT);
-                if (y0 < c->y0 + c->height && lanes_end > c->y0) {
-                    jim_fill(c, x, y0, x + 1, lanes_end, JIM_UI_LINE);
-                }
+                jim_fill(c, x, y0, x + 1, lanes_end, JIM_UI_LINE);
             } else if (beat_px >= 4) {
                 jim_fill(c, x, top + JIM_GLYPH_H + 2, x + 1, y0 - 2, JIM_UI_DIM);
-                if (beat_px >= 10 && y0 < c->y0 + c->height && lanes_end > c->y0) {
+                if (beat_px >= 10) {
                     dashes(c, x, y0, lanes_end, JIM_UI_LINE);
                 }
             }
@@ -1821,9 +1819,6 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     /* the lanes and their takes (only the lanes this canvas crosses: the unit draws a strip at a time, E89) */
     for (unsigned t = 0; t < TRACKS; t++) {
         const int y = y0 + (int)t * (LANE_H + LANE_GAP);
-        if (y >= c->y0 + c->height || y + LANE_H <= c->y0) {
-            continue;
-        }
         if (tx1 > tx0) {
             jim_fill(c, tx0, y + LANE_H / 2, tx1, y + LANE_H / 2 + 1, JIM_UI_LINE);
         }
@@ -1907,7 +1902,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
         const int mx0 = a.x1 - LANE_X + 4, mx1 = mx0 + 4, mh = lanes_end - y0;
         const int filled = jim_ui_meter_db(s->meter, mh), mark = jim_ui_meter_db(rec, mh);
         const jim_rgb565 orange = jim_ui_encoder_colour(JIM_ENCODER_4);
-        if (lanes_end > c->y0 && y0 < c->y0 + c->height) {
+        {
             jim_fill(c, mx0, y0, mx1, lanes_end, JIM_UI_LINE);
             jim_fill(c, mx0, lanes_end - filled, mx1, lanes_end, s->meter >= 32000 ? JIM_UI_TEXT : orange);
             if (rec > 0) {

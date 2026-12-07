@@ -15,12 +15,6 @@ uint32_t jim_hal_present(void)
     return 0;
 }
 
-uint32_t jim_hal_present_area(jim_rect area)
-{
-    (void)area;
-    return 0;
-}
-
 uint32_t jim_hal_cycles(void)
 {
     return 0;

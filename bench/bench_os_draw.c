@@ -42,12 +42,6 @@ uint32_t jim_hal_present(void)
     return draw_frame();
 }
 
-uint32_t jim_hal_present_area(jim_rect area)
-{
-    (void)area;
-    return draw_frame();
-}
-
 uint32_t jim_hal_cycles(void)
 {
     return jim_cycles(); /* as the unit: the CPU meters read the core's counter */

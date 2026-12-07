@@ -168,22 +168,6 @@ uint32_t jim_hal_present(void)
     return draw_cost_us;
 }
 
-uint32_t jim_hal_present_area(jim_rect a)
-{
-    /* Only the rectangle, so that a scene that leaves something stale outside it shows the stale pixels, as the
-     * device would, and the goldens catch it. */
-    a.x0 = a.x0 < 0 ? 0 : a.x0;
-    a.y0 = a.y0 < 0 ? 0 : a.y0;
-    a.x1 = a.x1 > screen_w ? screen_w : a.x1;
-    a.y1 = a.y1 > screen_h ? screen_h : a.y1;
-    if (a.x1 <= a.x0 || a.y1 <= a.y0) {
-        return 0;
-    }
-    present(a.x0, a.y0, a.x1, a.y1);
-    shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0, 0 };
-    return draw_cost_us;
-}
-
 static int battery_percent = -1, battery_charging = -1; /* no battery here, until a "battery" command (E70) */
 static int battery_low; /* "battery PERCENT low" (E83) */
 

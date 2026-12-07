@@ -121,8 +121,6 @@ static struct {
     int standby;         /* the power switch is off (E74), or the battery ran low (E83) */
     uint32_t low_since;  /* E83: when the battery-low page went up; 0: not shown */
     int dirty;           /* the whole scene changed */
-    int partly;          /* only `changed` did (E68: the screensaver's logo) */
-    jim_rect changed;
     uint32_t frames;
     uint32_t last_present; /* ms */
     uint32_t now_ms;       /* the time jim_os_tick was last given */
@@ -1481,21 +1479,6 @@ static void present(void)
     os.animated = jim_ui_animated(); /* E104: it drew icons: they move, so the next frame comes too */
     os.frames++;
     os.dirty = 0;
-    os.partly = 0;
-}
-
-/* Part of the scene changed: grow the area to redraw. */
-static void changed(jim_rect r)
-{
-    if (!os.partly) {
-        os.changed = r;
-        os.partly = 1;
-        return;
-    }
-    os.changed.x0 = r.x0 < os.changed.x0 ? r.x0 : os.changed.x0;
-    os.changed.y0 = r.y0 < os.changed.y0 ? r.y0 : os.changed.y0;
-    os.changed.x1 = r.x1 > os.changed.x1 ? r.x1 : os.changed.x1;
-    os.changed.y1 = r.y1 > os.changed.y1 ? r.y1 : os.changed.y1;
 }
 
 void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
@@ -2437,7 +2420,6 @@ static void saver_step(void)
 {
     const jim_rect a = jim_ui_safe();
     const int w = JIM_UI_LOGO_W, h = JIM_UI_LOGO_H;
-    changed((jim_rect){ os.logo_x, os.logo_y, os.logo_x + w, os.logo_y + h }); /* where it was */
     int bounced = 0;
     os.logo_x += os.dx;
     os.logo_y += os.dy;
@@ -2454,7 +2436,7 @@ static void saver_step(void)
     if (bounced) {
         os.colour = (os.colour + 1) % JIM_ENCODER_COUNT;
     }
-    changed((jim_rect){ os.logo_x, os.logo_y, os.logo_x + w, os.logo_y + h }); /* where it is */
+    os.dirty = 1; /* the whole frame: the list and the block checksums send only where the logo was and is */
 }
 
 static void saver_start(uint32_t now_ms)
@@ -2702,7 +2684,7 @@ void jim_os_tick(uint32_t now_ms)
             os.dirty = 1;
         }
     }
-    if ((os.dirty || os.partly) && now_ms - os.last_present < (os.frame_ms ? os.frame_ms : FRAME_MS)) {
+    if (os.dirty && now_ms - os.last_present < (os.frame_ms ? os.frame_ms : FRAME_MS)) {
         return; /* the frame clock: drawn at the next frame */
     }
     jim_os_pass_mark("shell");
@@ -2722,11 +2704,6 @@ void jim_os_tick(uint32_t now_ms)
         jim_os_pass_mark("idle");
         present();
         jim_os_pass_mark("draw");
-        os.last_present = now_ms;
-    } else if (os.partly) {
-        paced(jim_hal_present_area(os.changed));
-        os.frames++;
-        os.partly = 0;
         os.last_present = now_ms;
     }
 }
@@ -2774,7 +2751,7 @@ int jim_os_standby(void)
 
 int jim_os_pending(void)
 {
-    return os.dirty || os.partly || os.awaiting; /* E90: or a module has events still to handle */
+    return os.dirty || os.awaiting; /* E90: or a module has events still to handle */
 }
 
 uint32_t jim_os_frames(void)
