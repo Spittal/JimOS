@@ -8,7 +8,8 @@
  * connect. Endpoint 0 as TE-BOOT answers it: acknowledge the setup packet
  * (CSR0 0x41), the reply's length in EP0's TX count, the reply into the FIFO
  * 16 bits at a time, then TXPKTRDY with DATAEND (0x0A). Unlike TE-BOOT, full
- * speed only (high speed off), so no host asks for a device qualifier.
+ * speed only (high speed off), so no host asks for a device qualifier; but for
+ * the high-speed run (jim_op1_usb_high_speed, the USB plan's step 0).
  */
 #include "jim/platform/op1_usb.h"
 
@@ -37,6 +38,8 @@
 #define USB_EP0_TXCOUNT REG(0x228)
 
 #define POWER_SOFT_CONN 0x0040u
+#define POWER_HS_ENABLE 0x0020u /* HRM p26-98: negotiate high speed at the bus reset (TE-BOOT's 0x20, then 0x60: E30) */
+#define POWER_HS_MODE 0x0010u   /* read-only: high speed negotiated, valid after the reset interrupt */
 #define INTRUSB_RESET 0x0004u
 
 #define CSR0_RXPKTRDY 0x0001u
@@ -136,6 +139,28 @@ static uint8_t midi_out[64][4]; /* USB-MIDI event packets waiting for the host *
 static uint8_t midi_head, midi_tail;
 static uint32_t midi_sent, midi_received;
 
+/* The USB plan's step 0 (docs/plans/usb-audio.md): high speed asked for. Only the vendor interface is offered at
+ * high speed (MIDI's and disk mode's 64-byte bulk endpoints aren't legal there: USB 2.0 5.8.3). */
+static uint16_t power_speed; /* POWER_HS_ENABLE or 0, kept in every USB_POWER write */
+static const uint8_t qualifier_descriptor[10] = {
+    10, 6, 0x00, 0x02, 0, 0, 0, EP0_PACKET, 1, 0, /* USB 2.0; at the other speed: one configuration */
+};
+
+static int high_speed(void)
+{
+    return (USB_POWER & POWER_HS_MODE) != 0;
+}
+
+void jim_op1_usb_high_speed(int on)
+{
+    power_speed = on ? POWER_HS_ENABLE : 0u;
+}
+
+int jim_op1_usb_speed_high(void)
+{
+    return high_speed();
+}
+
 static const uint8_t languages[4] = { 4, 3, 0x09, 0x04 }; /* English (US) */
 
 /* String descriptors, built in place: length, type 3, then UTF-16LE. */
@@ -190,7 +215,7 @@ void jim_op1_usb_start(void)
     }
     USB_GLOBINTR = 0x0007u;  /* as TE-BOOT: every interrupt to INT0 (none is enabled in the SIC) */
     USB_GLOBAL_CTL = 0x0001u; /* GLOBAL_ENA */
-    USB_POWER = 0x0000u;     /* full speed only */
+    USB_POWER = power_speed; /* full speed only, unless the high-speed run asked */
     USB_INTRUSBE = 0x0027u;  /* as TE-BOOT */
     USB_INTRTXE = 0x0001u;
     USB_INTRRXE = 0x0000u;
@@ -200,19 +225,19 @@ void jim_op1_usb_start(void)
     USB_EP0_RXMAXP = EP0_PACKET;
     USB_EP0_TXMAXP = EP0_PACKET;
     __asm__ volatile("SSYNC;");
-    USB_POWER = POWER_SOFT_CONN;
+    USB_POWER = (uint16_t)(POWER_SOFT_CONN | power_speed);
     __asm__ volatile("SSYNC;");
 }
 
 void jim_op1_usb_reconnect(void)
 {
-    USB_POWER = 0;
+    USB_POWER = power_speed;
     __asm__ volatile("SSYNC;");
     jim_op1_wait_cycles(200u * JIM_OP1_CYCLES_PER_MS); /* the host sees the device leave */
     pending_address = 0;
     address = 0;
     USB_FADDR = 0;
-    USB_POWER = POWER_SOFT_CONN;
+    USB_POWER = (uint16_t)(POWER_SOFT_CONN | power_speed);
     __asm__ volatile("SSYNC;");
 }
 
@@ -354,8 +379,16 @@ static void setup(const uint8_t *p)
         case 1:
             reply(device_descriptor, sizeof device_descriptor, length);
             return;
+        case 6: /* the device qualifier: asked only of a high-speed-capable device */
+            if (power_speed) {
+                reply(qualifier_descriptor, sizeof qualifier_descriptor, length);
+                return;
+            }
+            break;
         case 2:
-            if (disk_ops) {
+            if (high_speed()) {
+                reply(config_descriptor, sizeof config_descriptor, length);
+            } else if (disk_ops) {
                 reply(disk_config_descriptor, sizeof disk_config_descriptor, length);
             } else if (midi_in) {
                 reply(midi_config_descriptor, sizeof midi_config_descriptor, length);
@@ -388,6 +421,10 @@ static void setup(const uint8_t *p)
             configuration = (uint8_t)value;
             midi_configured = 0;
             disk_configured = 0;
+            if (high_speed() && value == 1) { /* the vendor interface only (step 0) */
+                no_data();
+                return;
+            }
             if (disk_ops && value == 1) { /* endpoint 2 both ways (HRM 26-96: EP2_TX_ENA bit 2, EP2_RX_ENA bit 9) */
                 USB_GLOBAL_CTL = (uint16_t)(USB_GLOBAL_CTL | 0x0004u | 0x0200u);
                 USB_EP2_RXMAXP = 64;
@@ -685,7 +722,7 @@ void jim_op1_usb_disk(const jim_op1_usb_disk_ops *ops)
     disk_configured = 0;
     midi_configured = 0;
     disk_reset();
-    USB_POWER = 0; /* the host sees the device leave, then come back with the other configuration */
+    USB_POWER = power_speed; /* the host sees the device leave, then come back with the other configuration */
     __asm__ volatile("SSYNC;");
     reconnect_at = jim_op1_cycles() + 200u * JIM_OP1_CYCLES_PER_MS;
     if (!reconnect_at) {
@@ -723,7 +760,7 @@ void jim_op1_usb_poll(void)
         pending_address = 0;
         address = 0;
         USB_FADDR = 0;
-        USB_POWER = POWER_SOFT_CONN;
+        USB_POWER = (uint16_t)(POWER_SOFT_CONN | power_speed);
         __asm__ volatile("SSYNC;");
     }
     const uint16_t usb = USB_INTRUSB;

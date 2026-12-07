@@ -89,6 +89,12 @@ target_compile_definitions(jimos-os-stalltest PRIVATE JIM_TEST_CRASH=2)
 jim_op1_image(jimos-os-miditest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-miditest PRIVATE JIM_TEST_RESTART_MS=240000)
+# jimos-os-hs (the USB plan's step 0, docs/plans/usb-audio.md): jimos-os asking for high speed at the bus reset,
+# logging what was negotiated, offering only the vendor interface at high speed; back to the installed image after 4
+# minutes, whatever happens (if the link failed, nothing could reach it). Run from RAM only.
+jim_op1_image(jimos-os-hs SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-hs PRIVATE JIM_TEST_RESTART_MS=240000 JIM_USB_HIGH_SPEED=1)
 
 set(JIM_TEST_BURST_MODE 1 CACHE STRING "jimos-os-bursttest: 1 with E103's bus priority, 2 without (the A/B run)")
 # jimos-os-bursttest (E103): jimos-os whose main loop hammers SDRAM with scattered core accesses: with the bus giving

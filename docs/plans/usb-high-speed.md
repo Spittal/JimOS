@@ -20,8 +20,8 @@ planned USB audio ([usb-audio.md](usb-audio.md)) has to share about 1 MB/s with 
 - **TE-BOOT asks for it:** E30's trace in op1emu shows `USB_POWER` 0x20 then 0x60: HS_ENABLE, then SOFT_CONN.
 - **The connector is no limit:** Mini-B is a USB 2.0 connector; high speed depends on the PHY and the board's
   routing, not the plug.
-- **Not yet seen on the unit.** op1emu doesn't model the link, and no one has seen this OP-1 come up at high speed.
-  High speed is more sensitive to the board than full speed. Step 1 settles it before anything depends on it.
+- **Seen on the unit (E182):** HS_MODE 1 after the bus reset, IOKit's `Device Speed = 2`, the developer commands
+  all working; a RAM run's image in 3.1 s against 5.3-7.5 s at full speed.
 
 ## Constraints from the manuals
 

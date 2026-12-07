@@ -901,6 +901,9 @@ int main(void)
     jim_op1_usb_on_vendor_out(vendor_out); /* images to run from RAM (jimos run, E45), input events (jimos do, E61) */
     jim_op1_ramrun_set_script(panel.script);
     jim_op1_usb_midi(jim_os_midi); /* M7: USB MIDI, the host's notes to the OS */
+#if defined(JIM_USB_HIGH_SPEED)
+    jim_op1_usb_high_speed(1); /* jimos-os-hs: the USB plan's step 0, does the unit negotiate high speed? */
+#endif
     jim_op1_usb_start();
     jim_hal_log(JIM_LOG_INFO, "usb", "started: JimOS 1209:0001");
     jim_keys_init(); /* the keys and encoders (E39) */
@@ -944,6 +947,18 @@ int main(void)
                     queued++;
                 }
             }
+#if defined(JIM_USB_HIGH_SPEED)
+            static int speed_logged = -1;
+            static uint32_t speed_at;
+            if (now_ms - speed_at >= 1000u) { /* the speed the last bus reset negotiated, when it changes */
+                speed_at = now_ms;
+                const int high = jim_op1_usb_speed_high();
+                if (high != speed_logged) {
+                    speed_logged = high;
+                    jim_hal_log(JIM_LOG_INFO, "usb", high ? "speed: high (HS_MODE 1)" : "speed: full (HS_MODE 0)");
+                }
+            }
+#endif
             static int ready_logged;
             if (jim_op1_usb_midi_ready() != ready_logged) {
                 ready_logged = jim_op1_usb_midi_ready();

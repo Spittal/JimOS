@@ -63,7 +63,8 @@ depends on the speed, and both need the same new piece, USB served from an inter
 
 ### The steps
 
-0. **Does the unit negotiate high speed?** One RAM run (the self-restarting test image's pattern, E128, built as
+0. **Does the unit negotiate high speed?** *Yes (E182): HS_MODE 1, the Mac sees high speed, every developer command
+   works; the high-speed map holds.* One RAM run (the self-restarting test image's pattern, E128, built as
    `jimos-os-hs`): USB_POWER with HS_ENABLE as TE-BOOT sets it (0x20, then SOFT_CONN: 0x60, E30), the device
    qualifier answered, and at high speed only the vendor interface offered (MIDI's 64-byte bulk endpoint isn't legal
    there). The log says HS_MODE; the Mac's `system_profiler SPUSBDataType` says the speed; the developer commands must

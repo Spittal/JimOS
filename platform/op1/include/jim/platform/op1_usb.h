@@ -32,6 +32,11 @@ void jim_op1_usb_set_string(int index, const char *text);
 
 /* Enables the controller and connects to the bus (TE-BOOT's set-up). */
 void jim_op1_usb_start(void);
+/* The USB plan's step 0 (docs/plans/usb-audio.md): ask for high speed at the bus reset (before jim_op1_usb_start).
+ * At high speed only the vendor interface is offered. */
+void jim_op1_usb_high_speed(int on);
+/* 1 if the last bus reset negotiated high speed (HS_MODE, HRM p26-98). */
+int jim_op1_usb_speed_high(void);
 
 /* Disconnects and connects again, so the host enumerates the device afresh (new strings). */
 void jim_op1_usb_reconnect(void);

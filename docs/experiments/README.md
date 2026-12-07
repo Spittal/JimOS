@@ -8526,3 +8526,22 @@ tape's goldens unchanged; `test_still`: silent, the input through, the bounce me
 sum left out). `bench_tape`, simulator cycles a frame: stopped 1008 to 94, the count-in (the tape still) 936 to 104,
 playing and recording unchanged (972-1009, 1302-1342). On the unit `tape/tape` at rest 117 to 30 per mille, playing 118;
 all modules at rest 247 to 158.
+
+## E182: The unit negotiates USB high speed (the USB plan's step 0) (2026-12-07, platform lane; the owner: "plan one and five and then implement")
+
+**The manual:** USB_POWER's HS_ENABLE (bit 5, 1 at reset) makes the controller negotiate high speed at the bus reset;
+HS_MODE (bit 4, read-only) says it did, valid once the reset interrupt has come (HRM p26-97 to 26-99). TE-BOOT writes
+0x20 then 0x60 (E30). JimOS had written 0 (full speed only) since E30, so no host would ask for a device qualifier.
+
+**The run:** `jimos-os-hs` (built beside `jimos-os-miditest`, back to the installed image after 4 minutes whatever
+happens): `jim_op1_usb_high_speed(1)` keeps HS_ENABLE in every USB_POWER write, the device qualifier is answered (USB
+2.0, 64-byte endpoint 0, one configuration), and at high speed only the vendor interface is offered (MIDI's and disk
+mode's 64-byte bulk endpoints aren't legal there). Processor only; nothing written to a chip.
+
+**Result:** `usb: speed: high (HS_MODE 1)` a second after start; the Mac's IOKit `Device Speed = 2` (high). Every
+developer command worked over it: the log, `jimos do`, `jimos crash`, the screenshot (0.3 s, 0.6 s at full speed:
+endpoint 0's 64-byte packets are still the limit), and `jimos run` of the next image (905,856 bytes in 3.1 s, 5.3-7.5
+s at full speed). That image, jimos-os at full speed, came back as before (`Device Speed = 1`, MIDI configured).
+
+**So** the high-speed endpoint map holds (usb-high-speed.md): MIDI to endpoint 5, audio on 6, the screen stream on 7,
+the feedback endpoint on 3 or 4; full speed stays the fallback.
