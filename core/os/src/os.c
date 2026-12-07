@@ -11,6 +11,7 @@
 #include "live.h"
 #include "safe_finder.h"
 #include "jim/store.h"
+#include "drum_env_page.h"
 #include "voice_page.h"
 #include "storage_page.h"
 
@@ -95,6 +96,8 @@ static struct {
     uint8_t popup;             /* the pop-up (flash) shows until popup_until */
     uint8_t voice[2][JIM_PARAM_COUNT]; /* the synth's and the drum's voice banks (T2), 0..VALUE_MAX */
     const void *voice_sent[2];         /* the source state the bank was last sent to */
+    uint8_t drum_env[JIM_DRUM_ENV_SETTINGS]; /* E163: the drum channel's dynamic envelope (T2), 0..VALUE_MAX */
+    const void *drum_env_sent;               /* the drum source it was last sent to */
     int bend;                          /* shift + left or right held: -1, +1; 0 none */
     /* The pop-up shown big in the middle until popup_until (the OP-1's octave; jim_ui_big): what `flash` put there. */
     uint32_t popup_until;              /* ms */
@@ -405,14 +408,26 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
     return n;
 }
 
+/* What T2 shows for a channel's source: its voice bank (JIM_FLAG_VOICE), the drum channel's dynamic envelope
+ * (JIM_FLAG_DRUM_ENV, E163; the voice first if a module had both), or nothing. */
+enum { T2_NONE, T2_VOICE, T2_DRUM_ENV };
+static int t2_bank(jim_unit u)
+{
+    const jim_module *src = jim_os_slot_module(u, 0);
+    return !src ? T2_NONE
+           : src->flags & JIM_FLAG_VOICE ? T2_VOICE
+           : u == JIM_UNIT_DRUM && (src->flags & JIM_FLAG_DRUM_ENV) ? T2_DRUM_ENV
+                                                                     : T2_NONE;
+}
+
 /* The shell's own T keys in a mode with effects (ADR 0008, E100): 1 the sound, 3 the effects, shift + 3 the list. */
 static int shell_t_hints(jim_ui_hint *h, int n, int max)
 {
     if (os.mode != MODE_MASTER && n < max) {
         h[n++] = jim_ui_key_hint(JIM_UI_KEY_T1, "sound", 0);
-        const jim_module *src = jim_os_slot_module(mode_channel(os.mode), 0);
-        if (n < max && src && (src->flags & JIM_FLAG_VOICE)) {
-            h[n++] = jim_ui_key_hint(JIM_UI_KEY_T2, "voice", 0);
+        const int bank = t2_bank(mode_channel(os.mode));
+        if (n < max && bank != T2_NONE) {
+            h[n++] = jim_ui_key_hint(JIM_UI_KEY_T2, bank == T2_VOICE ? "voice" : "envelope", 0);
         }
     } else if (jim_os_slot_module(JIM_UNIT_MIXER, 0) && n < max) {
         h[n++] = jim_ui_key_hint(JIM_UI_KEY_T1, "mixer", 0);
@@ -455,6 +470,13 @@ static int step(int v, int delta, const char *const *choices)
 static jim_unit keyboard_channel(void)
 {
     return os.drums && jim_audio_module(JIM_SLOT_DRUM) ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
+}
+
+/* E163: a dynamic envelope setting sent to the drum source as JIM_EVENT_VOICE (params 0-3). */
+static void send_drum_env(int p)
+{
+    const jim_event ev = { 0, JIM_EVENT_VOICE, 0, 0, (uint8_t)p, jim_audio_value_q15(0, os.drum_env[p]) };
+    to_module(JIM_UNIT_DRUM, 0, &ev);
 }
 
 /* ADR 0009, the voice bank (T2): a setting sent to the channel's source as JIM_EVENT_VOICE. */
@@ -640,7 +662,13 @@ static const struct {
 /* Turns on the core's own pages over a mode: the voice bank (shift: its second layer); the sequencers list (orange). */
 static void over_turn(const jim_input *event)
 {
-    if (os.over == OVER_VOICE) {
+    if (os.over == OVER_VOICE && t2_bank(mode_channel(os.mode)) == T2_DRUM_ENV) { /* E163: four, no shift layer */
+        if (!os.shift && event->id < JIM_DRUM_ENV_SETTINGS) {
+            uint8_t *v = &os.drum_env[event->id];
+            *v = (uint8_t)step(*v, event->delta, 0);
+            send_drum_env(event->id);
+        }
+    } else if (os.over == OVER_VOICE) {
         const jim_unit u = mode_channel(os.mode);
         const int p = (os.shift ? (int)JIM_PARAM_SHIFT : 0) + event->id;
         uint8_t *v = &os.voice[u == JIM_UNIT_DRUM][p];
@@ -663,9 +691,30 @@ static void over_help(const jim_canvas *c, const char *what, const jim_ui_hint *
     jim_ui_hints(c, title, hints, n, os.help_scroll);
 }
 
+/* T2 in drum mode for a JIM_FLAG_DRUM_ENV source (E163, drum_env_page.c): the dynamic envelope. */
+static void draw_drum_env(const jim_canvas *c)
+{
+    q15 values[JIM_DRUM_ENV_SETTINGS];
+    for (unsigned p = 0; p < JIM_DRUM_ENV_SETTINGS; p++) {
+        values[p] = jim_audio_value_q15(0, os.drum_env[p]);
+    }
+    if (!os.help) {
+        jim_drum_env_page_draw(c, values);
+    }
+    jim_ui_bar(c, mode_names[os.mode], "envelope", os.battery, os.charging, 0, 0);
+    if (os.help) {
+        jim_ui_hint hints[8];
+        over_help(c, "envelope", hints, jim_drum_env_page_hints(hints, 8));
+    }
+}
+
 /* T2's page (the Voice lane's drawing, voice_page.c): the channel's voice bank. */
 static void draw_voice(const jim_canvas *c)
 {
+    if (t2_bank(mode_channel(os.mode)) == T2_DRUM_ENV) {
+        draw_drum_env(c);
+        return;
+    }
     const int i = os.mode == MODE_DRUM;
     q15 values[JIM_VOICE_SETTINGS];
     for (unsigned p = 0; p < JIM_VOICE_SETTINGS; p++) {
@@ -1410,6 +1459,10 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
         }
         os.voice_sent[i] = 0;
     }
+    for (unsigned p = 0; p < JIM_DRUM_ENV_SETTINGS; p++) { /* E163: the dynamic envelope at its start (flat) */
+        os.drum_env[p] = (uint8_t)((jim_drum_env_bank[p].initial * VALUE_MAX + Q15_MAX / 2) / Q15_MAX);
+    }
+    os.drum_env_sent = 0;
     for (unsigned u = 0; u < JIM_UNITS; u++) { /* each source (and the tape) starts where its screen does */
         const jim_module *module = jim_os_slot_module((jim_unit)u, 0);
         for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
@@ -1850,7 +1903,8 @@ static int stack_key(jim_key key, int down)
 }
 
 /* ADR 0009's pages over a mode; 1 if `key` was theirs.
- *   T2 (synth, drum): the voice bank, if the source plays the shared voice (JIM_FLAG_VOICE).
+ *   T2 (synth, drum): the voice bank, if the source plays the shared voice (JIM_FLAG_VOICE); in drum mode the dynamic
+ *   envelope, if the source takes it (JIM_FLAG_DRUM_ENV, E163).
  *   The sequencer key (synth, drum): the channel's note effect on, and its page; again on its page: off. Shift + it, or
  *   it with none chosen: the list. On the list: orange click plays the row's, blue click goes back. From tape or mixer
  *   mode: the sequencer of the instrument the keyboard plays, its page, on or off as it is (the owner, 2026-12-04).
@@ -1900,8 +1954,7 @@ static int pages_key(jim_key key, int down)
             }
             return 1;
         }
-        const jim_module *src = channel_mode ? jim_os_slot_module(ch, 0) : 0;
-        if (down && src && (src->flags & JIM_FLAG_VOICE)) {
+        if (down && channel_mode && t2_bank(ch) != T2_NONE) {
             jim_browser_close();
             os.view = VIEW_PAGE;
             os.over = OVER_VOICE;
@@ -2469,9 +2522,17 @@ void jim_os_tick(uint32_t now_ms)
             }
         }
     }
-    if (os.over == OVER_VOICE) { /* a source without the voice (a sound changed): its page goes */
-        const jim_module *m = jim_os_slot_module(mode_channel(os.mode), 0);
-        if (!m || !(m->flags & JIM_FLAG_VOICE)) {
+    { /* E163: a new drum source taking the dynamic envelope gets the channel's */
+        const void *state = jim_audio_slot_state(JIM_UNIT_DRUM, 0);
+        if (t2_bank(JIM_UNIT_DRUM) == T2_DRUM_ENV && state != os.drum_env_sent) {
+            os.drum_env_sent = state;
+            for (int p = 0; p < (int)JIM_DRUM_ENV_SETTINGS; p++) {
+                send_drum_env(p);
+            }
+        }
+    }
+    if (os.over == OVER_VOICE) { /* a source without a T2 bank (a sound changed): its page goes */
+        if (t2_bank(mode_channel(os.mode)) == T2_NONE) {
             os.over = OVER_NONE;
             os.dirty = 1;
         }
@@ -2689,6 +2750,23 @@ void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_PARAM_COUNT])
     for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         out[p] = jim_audio_value_q15(jim_voice_bank.choices[p], os.voice[i][p]);
     }
+}
+
+void jim_os_drum_env(int16_t out[JIM_DRUM_ENV_SETTINGS])
+{
+    for (unsigned p = 0; p < JIM_DRUM_ENV_SETTINGS; p++) {
+        out[p] = jim_audio_value_q15(0, os.drum_env[p]);
+    }
+}
+
+void jim_os_set_drum_env(const int16_t in[JIM_DRUM_ENV_SETTINGS])
+{
+    for (unsigned p = 0; p < JIM_DRUM_ENV_SETTINGS; p++) {
+        const int v = in[p] < 0 ? 0 : in[p];
+        os.drum_env[p] = (uint8_t)((v * VALUE_MAX + Q15_MAX / 2) / Q15_MAX);
+    }
+    os.drum_env_sent = 0; /* the next tick sends the whole envelope to the drum source */
+    os.dirty = 1;
 }
 
 void jim_os_set_voice_bank(jim_unit channel, const int16_t in[JIM_PARAM_COUNT])

@@ -18,6 +18,7 @@
 static uint64_t state[256];
 static uint64_t bulk[(JIM_DRUMSAMPLER_CAPACITY * 2u + 8192u) / 8u];
 static q31 input[BLOCK], left[BLOCK], right[BLOCK];
+static int shaped; /* E163: T2's dynamic envelope shaped (not flat), for the drum sampler */
 
 static void report(const char *module, const char *label, unsigned voices, uint32_t total, uint32_t worst)
 {
@@ -75,6 +76,10 @@ static void bench_engine(const jim_module *m, const char *name, const char *labe
     }
     jim_module_config config = { .max_frames = BLOCK, .bulk = bulk, .bulk_bytes = m->bulk_size };
     m->init(state, &config);
+    for (uint8_t p = 0; shaped && p < 4u; p++) { /* attack 20 %, middle 75 %, release 10 %, region 30 */
+        static const q15 shape[4] = { 6553, 24575, 3276, 9830 };
+        event(m, JIM_EVENT_VOICE, 0, p, shape[p]);
+    }
     event(m, JIM_EVENT_TAP, 0, 3, 0); /* the sampling page */
     event(m, JIM_EVENT_NOTE_ON, 40, 0, 0);
     jim_phase phase = 0;
@@ -130,5 +135,7 @@ int main(void)
     bench_engine(&jim_engine_drumsampler, "drumsampler", "one voice", kit, 1, 1, -1);
     bench_engine(&jim_engine_drumsampler, "drumsampler", "four voices", kit, 4, 0, -1);
     bench_engine(&jim_engine_drumsampler, "drumsampler", "eight voices", kit, 8, 0, -1);
+    shaped = 1;
+    bench_engine(&jim_engine_drumsampler, "drumsampler", "eight voices, T2 shaped", kit, 8, 0, -1);
     return 0;
 }

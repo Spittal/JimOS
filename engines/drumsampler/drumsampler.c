@@ -11,11 +11,14 @@
  *   modes    to the end (a hit rings out whatever the key does), gate (10 ms down when let go), loop (the part over and
  *            over while held, then 10 ms down); a part played to its end fades over its last 64 output frames
  *   mix      each voice at half scale, the sum through the drumsynth's soft knee (as the sampler's)
+ *   T2       the dynamic envelope (jim/dsp/drum_env.h, JIM_FLAG_DRUM_ENV) over each hit: one pass of its part at its
+ *            pitch, applied to the voice's gain at each tick
  *   sampling as the sampler's; a new recording is cut into 24 equal parts, each key keeping its pitch, direction, mode
  *            and level; "cut at hits" (idle(), from the peaks) puts a part at each hit instead
  */
 #include "jim/engines/drumsampler.h"
 
+#include "jim/dsp/drum_env.h"
 #include "jim/dsp/env.h"
 #include "jim/dsp/sample.h"
 #include "jim/gfx.h"
@@ -42,6 +45,7 @@ static const int16_t thresholds[THRESHOLDS] = {
 typedef struct voice {
     jim_sample_play play;
     jim_adsr env;
+    jim_drum_env shape_env; /* T2's envelope over the hit */
     q31 level;
     q31 fade;
     uint32_t age;
@@ -56,6 +60,7 @@ typedef struct drumsampler {
     uint8_t current, page, rec_note, gain_db, threshold, cut_request;
     jim_sample_recorder rec;
     voice voices[VOICES];
+    jim_drum_env_shape shape; /* T2's dynamic envelope (the host's drum bank) */
     uint32_t ages[VOICES], hits;
     uint32_t version, drawn_version, peaks_valid;
     int32_t meter;
@@ -126,6 +131,13 @@ static void hit(drumsampler *s, unsigned key, uint8_t velocity)
     v->env.stage = JIM_ADSR_IDLE;
     jim_adsr_gate_on(&v->env);
     v->level = q31_mul_q31((q31)((uint32_t)velocity << 23), (q31)(p.level * 21474836u)); /* level / 100 */
+    { /* T2: over one pass of the part at its speed (the head's step, its sign dropped) */
+        const int32_t w = v->play.head.step_whole;
+        const uint32_t f = v->play.head.step_fraction;
+        const uint32_t speed = w >= 0 ? ((uint32_t)w << 16) + (f >> 16)
+                                      : ((uint32_t)(-w - (f ? 1 : 0)) << 16) + ((0u - f) >> 16);
+        jim_drum_env_start(&v->shape_env, jim_drum_env_length((uint32_t)(p.end - p.start), speed), TICK);
+    }
     v->fade = Q31_MAX;
     v->age = 0;
     v->key = (uint8_t)key;
@@ -159,7 +171,8 @@ static void render(const drumsampler *s, voice *v, q31 *mix, uint32_t frames)
                     v->fade = v->fade > Q31_MAX / FADE_TICKS ? v->fade - Q31_MAX / FADE_TICKS : 0;
                 }
             }
-            const q31 target = q31_mul_q31(q31_mul_q31(e, v->level), v->fade);
+            const q31 target = jim_drum_env_apply(&v->shape_env, &s->shape,
+                                                  q31_mul_q31(q31_mul_q31(e, v->level), v->fade)); /* T2 */
             v->play.head.gain_step = (target >> 4) - (v->play.head.gain >> 4);
         }
         uint32_t run = TICK - (v->age & (TICK - 1u));
@@ -326,6 +339,9 @@ static void handle_event(void *state, const jim_event *e)
     case JIM_EVENT_STOP:
         stop_all(s);
         break;
+    case JIM_EVENT_VOICE: /* T2: the dynamic envelope's settings (JIM_FLAG_DRUM_ENV) */
+        jim_drum_env_set(&s->shape, e->param, e->value);
+        break;
     default:
         break;
     }
@@ -391,6 +407,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->rec.peaks = s->peaks;
     s->rec.capacity = capacity;
     s->rec.gain = jim_sample_gain_db(0);
+    jim_drum_env_init(&s->shape);
     for (unsigned k = 0; k < KEYS; k++) {
         s->parts[k] = (jim_drumsampler_part){ 0, 0, 0, 0, JIM_DRUMSAMPLER_TO_END, 100 };
     }
@@ -782,7 +799,7 @@ const jim_module jim_engine_drumsampler = {
     .taps = { 0, 0, 0, "sample", 0, 0, 0, "cut at hits" },
     .help = { "a key plays its part, knobs edit it", "a new sample is cut in 24" },
     .key_help = kit_keys,
-    .flags = JIM_FLAG_INPUT,
+    .flags = JIM_FLAG_INPUT | JIM_FLAG_DRUM_ENV,
     .state_version = 1,
     .init = init,
     .handle_event = handle_event,

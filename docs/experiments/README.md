@@ -7642,4 +7642,63 @@ present / its drawing:
 
 ## E162: The drum sampler: regions zoom while edited, and cut at hits as a mode with its sensitivity (in progress, drumsampler-ui lane)
 
-## E163: The drum channel's dynamic envelope on T2 (in progress, drum-envelope lane)
+## E163: The drum channel's dynamic envelope on T2 (2026-12-06, drum-envelope lane; the owner: "create a drum envelope like the original firmware does")
+
+**Asked:** drum mode's T2 as the OP-1 guide v2.2 has it (6.1 and 6.4, PDF pp. 13-14): "set the attack level with blue
+encoder, mid part level with green encoder, release level with [white] encoder and use the orange encoder to adjust
+the region", drawn as a rise to a plateau between two lines and a fall to the end. The plan:
+[docs/plans/drum-envelope.md](../plans/drum-envelope.md). Simulator and host only; no unit.
+
+**Built, as the synth's T2 was (m5-voice.md):** the host keeps the drum channel's four settings and the engine applies
+them in its own per-voice gain.
+- **ABI 7 amendment:** `JIM_FLAG_DRUM_ENV` (0x100) in `jim/module.h`: a drum source taking the envelope. The settings go
+  to it as `JIM_EVENT_VOICE`, params 0-3 (all four when it is put, each again when turned). Never with `JIM_FLAG_VOICE`
+  (the host takes that first). The drumsynth and the drum sampler set it.
+- **The semantics** (`jim/dsp/drum_env.h`, `core/dsp/src/drum_env.c`): over a hit, attack level at the start, a
+  (1 - u)^2 curve to the middle level, held over a plateau a third of the hit long, a (1 - u)^2 curve to the release
+  level at the end, held after it. **Region** moves the plateau: it starts at region x 2/3 of the hit (50: the middle
+  third, as drawn). Q16 positions, Q32 phase stepped per control tick (16 frames in both engines), one 32-bit multiply
+  and three 16x16 a tick; the engine ramps its gain to `target x level` over the tick as it already did. The hit's
+  length: the drum sampler's part at its playback rate (one pass); the drumsynth's decay time (T60).
+- **Transparent by default:** levels at 100 % make the shape flat and the engines skip the multiply: the golden hashes
+  (drumsynth `0x1b32c955`, drum sampler `0x682d0fa9`) are unchanged, and `test_drum_env` checks the initial settings
+  sent give the same bits as none.
+- **The host:** `os.drum_env[4]` beside the voice banks; T2 in drum mode opens the page for a flagged source; help's
+  T-key row says "2: envelope" (the drumsynth's and drum sampler's help goldens changed for that alone); the bank is
+  kept with the sound (a `DENV` chunk: u8 count 4, four q15; older readers skip it) and in the live setup's signature;
+  an engine change keeps it.
+- **The page** (`core/os/src/drum_env_page.c`, our own drawing): the curve as the engine computes it, rise in blue,
+  plateau in green between orange region lines, fall in white; values "100%", region as the plateau's span "33-67%".
+  Shift does nothing on it.
+
+**Tests:** `test_drum_env` (host and Blackfin simulator): the level against a 64-bit reference for every region with
+random levels and phases (31,616 values, bit-exact), within 2.5 Q15 steps of the exact curve; the ends; monotone
+segments; the step against its 64-bit definition (2,000 lengths and ticks) and where a hit ends; both engines:
+unchanged by the initial settings, block-size invariant (1, 7, 32, 64) with a shape, and shapes measured (an attack of
+0 starts at under 1/16 of the flat level, a release of 0 ends under 1/8 and silent after the hit). `test_sound_format`:
+the `DENV` round trip and a bad count refused. `tests/ui/drum_env.jss`: the page, the four encoders, help, the
+envelope kept across a change to the drum sampler; goldens `drum-env-flat`, `-shaped`, `-help` looked at.
+
+**Rendered** (the simulator's `--wav`, the kick, `tools/audio_stats.py`): flat peaks -6.3 / -21.3 / -54.2 dB in the
+0, 0.25, 0.5 s windows; attack 0 and release 0: -8.0 / -14.9 / -66.8 (the click softened, the body held, the tail
+gone); middle 20 % with the region early: -9.7 / -27.6 / -48.0 (the windows a few tens of ms later: the turns came
+first). No clipping, no DC.
+
+**Cost** (`bench_drumsynth`, `bench_sampler`; simulator cycles, 32-frame blocks, eight voices; an estimate, compiled
+code):
+
+| | before | flat (initial) | shaped |
+|---|---|---|---|
+| drumsynth, eight voices | 37,183 | 37,671 (+1.3 %) | 38,729 (+4.2 %, 0.5 % of the budget) |
+| drum sampler, eight voices | 15,985 | 16,345 (+2.3 %) | 17,450 (+9.2 %, 0.5 % of the budget) |
+
+A hit adds two divisions (three in the drum sampler), about 600 cycles at note-on; a turn two. State: 8 bytes a voice
+and 20 for the shape: the drum role's fast share 1120 -> 1216 bytes (memory.c, docs/memory.md).
+
+**Uncertain:** the guide gives no curves or ranges and doesn't say what "region" does; region moving a fixed-width
+plateau, the (1 - u)^2 curves, linear levels and the drumsynth's hit length (T60) are our choices.
+
+**Device check (Platform lane):** `jimos do "press drum; press t2; turn enc1 -100; turn enc3 -100; press f3"`, a
+screenshot (the curve from the bottom left up to the plateau and down to the bottom right; values 0%, 100%, 0%,
+33-67%), and by ear: the kick's click softened and its tail cut. `turn enc1 100; turn enc3 100`: the kick as before.
+The log: no "late", and the drum source "(state fast)" after a restart.

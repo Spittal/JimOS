@@ -18,6 +18,8 @@
  *           target's place in this sound (0 the source, 1..8 an effect; -1 none), i8 the target's parameter (-1 none),
  *           i8 the target's unit (-1: this sound's; a unit: that unit's place, as the master's modulators may)
  *     VOIC  the voice bank (T2, ADR 0009; optional): u8 count (8), the settings as q15 (i16)
+ *     DENV  the dynamic envelope (drum mode's T2, E163; optional): u8 count (4), the settings as q15 (i16), in
+ *           jim/dsp/drum_env.h's order (attack, middle, release, region)
  *
  * Unknown chunks are skipped, so an older JimOS reads a newer file's known parts; a newer format number is refused.
  * Encoding and decoding are pure functions of buffers: the host tests them byte for byte (tests/test_sound_format.c).
@@ -77,6 +79,8 @@ typedef struct jim_sound {
     uint8_t count;   /* modules: the source first */
     uint8_t has_voice;                /* the voice bank is kept with the sound (a source playing the shared voice) */
     int16_t voice[JIM_PARAM_COUNT];   /* its settings, q15 (jim/dsp/voice.h's order) */
+    uint8_t has_drum_env;             /* E163: the dynamic envelope is kept with the sound (a JIM_FLAG_DRUM_ENV source) */
+    int16_t drum_env[4];              /* its settings, q15 (jim/dsp/drum_env.h's order) */
     jim_sound_module modules[JIM_SOUND_MODULES];
     uint8_t mod_count;                     /* modulators (2026-12-04), in their list's order */
     jim_sound_module mods[JIM_MODS_MAX];

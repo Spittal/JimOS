@@ -121,7 +121,13 @@ JIM_COLD static uint32_t signature(void)
         h = mix_chain(h, unit, 0u);
         int16_t voice[JIM_PARAM_COUNT];
         jim_os_voice_bank(unit, voice);
-        part[PART_SYNTH + c] = mix(h, voice, sizeof voice);
+        h = mix(h, voice, sizeof voice);
+        if (unit == JIM_UNIT_DRUM) { /* E163: drum mode's T2 */
+            int16_t drum_env[4];
+            jim_os_drum_env(drum_env);
+            h = mix(h, drum_env, sizeof drum_env);
+        }
+        part[PART_SYNTH + c] = h;
     }
     for (unsigned i = 0; i < PLACE_COUNT; i++) {
         uint32_t h = mix_place(0x811C9DC5u, (jim_unit)places[i].unit, places[i].place);
@@ -209,6 +215,7 @@ JIM_COLD static int32_t make(void)
             one.channel = 0;
             one.count = 1;
             one.has_voice = 0;
+            one.has_drum_env = 0;
             one.mod_count = 0;
             one.modules[0].place = 0;
             jim_sound_capture_place(unit, place, m, &one.modules[0]);
@@ -222,6 +229,7 @@ JIM_COLD static int32_t make(void)
         jim_str_copy(one.name, (int)sizeof one.name, "master");
         one.channel = 0;
         one.has_voice = 0;
+        one.has_drum_env = 0;
         one.count = 1;
         jim_sound_module *m = &one.modules[0]; /* the placeholder its format asks for first */
         m->place = 0;

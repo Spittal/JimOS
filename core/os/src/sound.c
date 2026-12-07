@@ -165,6 +165,14 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
         }
         chunk_end(&w, at);
     }
+    if (sound->has_drum_env) {
+        at = chunk_begin(&w, "DENV");
+        put8(&w, 4u);
+        for (unsigned p = 0; p < 4u; p++) {
+            put16(&w, (uint16_t)sound->drum_env[p]);
+        }
+        chunk_end(&w, at);
+    }
     if (w.failed) {
         return -1;
     }
@@ -285,6 +293,7 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
     sound->channel = 0xFF;
     sound->count = 0;
     sound->has_voice = 0;
+    sound->has_drum_env = 0;
     sound->mod_count = 0;
     uint32_t at = HEADER;
     const uint32_t end = HEADER + body;
@@ -328,6 +337,14 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
                 sound->voice[p] = (int16_t)get16(&r);
             }
             sound->has_voice = 1;
+        } else if (tag[0] == 'D' && tag[1] == 'E' && tag[2] == 'N' && tag[3] == 'V') {
+            if (get8(&r) != 4u) {
+                return JIM_SOUND_MALFORMED;
+            }
+            for (unsigned p = 0; p < 4u; p++) {
+                sound->drum_env[p] = (int16_t)get16(&r);
+            }
+            sound->has_drum_env = 1;
         } /* any other chunk: from a newer JimOS, skipped */
         if (r.failed) {
             return JIM_SOUND_MALFORMED;
@@ -368,6 +385,7 @@ JIM_COLD void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim
     sound->channel = channel;
     sound->count = 1;
     sound->has_voice = 0; /* a factory preset leaves the channel's voice bank as it is */
+    sound->has_drum_env = 0; /* and its dynamic envelope */
     sound->mod_count = 0;
     jim_sound_module *m = &sound->modules[0];
     m->place = 0;
@@ -486,6 +504,12 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
     if (sound->has_voice) {
         jim_os_voice_bank(channel, sound->voice);
     }
+    /* E163: drum mode's T2, kept with the sound */
+    sound->has_drum_env = (uint8_t)(channel == JIM_UNIT_DRUM && !sound->has_voice &&
+                                    (source->flags & JIM_FLAG_DRUM_ENV) != 0);
+    if (sound->has_drum_env) {
+        jim_os_drum_env(sound->drum_env);
+    }
     sound->modules[0].place = 0;
     jim_sound_capture_place(channel, 0, source, &sound->modules[0]);
     jim_sound_capture_chain(channel, sound);
@@ -599,6 +623,9 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
     }
     if (sound->has_voice) {
         jim_os_set_voice_bank(channel, sound->voice); /* sent whole to the new source (os.c) */
+    }
+    if (sound->has_drum_env && channel == JIM_UNIT_DRUM) {
+        jim_os_set_drum_env(sound->drum_env); /* E163: likewise */
     }
     if (sound->count < 2u && !sound->mod_count && !exact) {
         return 0; /* a sound without effects or modulators (every factory preset) keeps the channel's (m5-presets.md) */
