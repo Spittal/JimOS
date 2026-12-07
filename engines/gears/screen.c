@@ -1,17 +1,17 @@
 /*
- * Gears' screen: a clock movement floating on black, seen isometric, its gears extruded with dark grey walls
- * (docs/plans/engine-series.md, the owner's chosen mockup in tools/mockups/engines.html). Each encoder owns a part in
- * its colour, and while one turns the others dim:
- *   blue    cutoff: how many gears the driver turns (1-6); shift: grind, a quiet ring round the driver's hub and a
- *           few sparks where teeth meet
- *   green   resonance: rings round the last gear; shift: grind after the filter (named)
- *   white   shape: the driver, every gear's teeth the oscillator's wave (sine, saw, square, pulse); shift: the
- *           filter envelope
- *   orange  sub: a big ring under the movement; shift: detune, the train pulled out of line, and a ghost of the
- *           driver slipped round and lifted off it
+ * Gears' screen: a clock movement floating on black, seen isometric, its gears extruded, their walls a faded tint of
+ * their colour (docs/plans/engine-series.md, the owner's chosen mockup in tools/mockups/engines.html). Each encoder
+ * owns a part in its colour, and while one turns the others dim (E176, the owner, 2026-12-07, as the mockup):
+ *   blue    shape: the driver, every gear's teeth the oscillator's wave (sine, saw, square, pulse); shift: sub, a big
+ *           ring under the movement
+ *   green   cutoff: how many gears the driver turns (1-6); shift: resonance, rings round the last gear
+ *   white   detune: the train pulled out of line, and a ghost of the driver slipped round and lifted off it; shift:
+ *           the filter envelope
+ *   orange  grind: a quiet ring round the driver's hub and a few sparks where teeth meet; shift: grind after the
+ *           filter (a choice, named)
  * The gears turn with the sound: process() turns the driver as loud as the voices are, the rest follow. Kept simple
- * (E175, the owner: "the simplified look kinda looks better"): three spokes, plain walls, two rings, a few sparks, so
- * the picture draws in one refresh, 60 a second.
+ * (E175, E176, the owner: "the simplified look kinda looks better"): thick lines, three spokes, plain tinted walls,
+ * two rings, a few sparks, so the picture draws in one refresh, 60 a second.
  *
  * Fixed point throughout: the plane and the screen in JIM_SUB units (1/16 pixel), turns of a circle as 32-bit
  * phases (2^32 a turn, the sine table's), the train's angles in 1/65536 of a turn. Called once per strip of the
@@ -39,24 +39,25 @@
 #define GREEN JIM_RGB(0x1f, 0xe3, 0x9a)
 #define WHITE JIM_RGB(0xee, 0xee, 0xee)
 #define ORANGE JIM_RGB(0xff, 0xa6, 0x00)
-#define FACE JIM_RGB(0x2c, 0x2c, 0x2c)
 
 /* Which encoder owns each part (the owner, 2026-12-06): blue the cutoff (the followers) and, with shift, the grind
  * (the hub's ring, the sparks); green the resonance (the rings); white the shape (the driver, whose teeth lead);
  * orange the sub (the ring underneath) and, with shift, the detune (the train out of line, the ghost). */
-#define PART_TRAIN GEARS_PART_BLUE
-#define PART_GRIND GEARS_PART_BLUE
+#define PART_DRIVER GEARS_PART_BLUE
+#define PART_SUB GEARS_PART_BLUE
+#define PART_TRAIN GEARS_PART_GREEN
 #define PART_RINGS GEARS_PART_GREEN
-#define PART_DRIVER GEARS_PART_WHITE
-#define PART_SUB GEARS_PART_ORANGE
-#define PART_DETUNE GEARS_PART_ORANGE
+#define PART_DETUNE GEARS_PART_WHITE
+#define PART_GRIND GEARS_PART_ORANGE
 
 /* Widths, JIM_SUB units. */
-#define THIN 13  /* 0.8 px */
-#define EDGE 14  /* 0.9 px */
-#define ONE 16
-#define AXLE 18  /* 1.1 px */
-#define RIM 22   /* 1.4 px */
+/* E176 (the owner): thicker across the board, about 1.4x */
+#define THIN 18  /* 1.1 px */
+#define EDGE 20  /* 1.25 px */
+#define ONE 22   /* 1.4 px */
+#define AXLE 26  /* 1.6 px */
+#define RIM 30   /* 1.9 px */
+#define WALL 96  /* the walls: the gear's colour at 0.375 (E176: the depth seen on the OP-1's screen) */
 
 typedef struct gear {
     int x, y;          /* the axle on the plane */
@@ -126,13 +127,6 @@ static int outline(const gears_picture *p, const gear *g, int32_t angle, int z, 
         ring[k] = project(g->x + ((r * cos_of(a)) >> 15), g->y + ((r * sin_of(a)) >> 15), z);
     }
     return n;
-}
-
-static void shift(jim_point *ring, int n, int dy)
-{
-    for (int k = 0; k < n; k++) {
-        ring[k].y = (int16_t)(ring[k].y + dy);
-    }
 }
 
 /* Points as a path (jim/path.h): stroked at `width` (JIM_SUB units), or filled when width is 0. Main loop only: one
@@ -250,40 +244,17 @@ static void draw_gear(const jim_canvas *c, const gears_picture *p, const gear *g
     const int dim = dim_for(p, g->part), h = g->height;
     const jim_rgb565 col = colour_of(g->part);
     const int n = outline(p, g, g->angle, h, ring);
-    /* The walls, in the walls' grey: a wall faces us where the outline runs left on screen. The top's black face,
-     * drawn after, hides the rest. */
-    const jim_rgb565 face = dimmed(FACE, dim);
+    /* The walls, a faded tint of the gear's colour: a wall faces us where the outline runs left on screen. The top's
+     * black face, drawn after, hides the rest. No edge lines on them (E175, E176). */
+    const jim_rgb565 face = dimmed(col, (WALL * dim) >> 8);
     for (int k = 0; k < n; k++) {
         const int kn = k + 1 == n ? 0 : k + 1;
         if (ring[kn].x < ring[k].x) {
             wall(c, ring[k], ring[kn], h, face);
         }
     }
-    shift(ring, n, h);
-    /* The walls' bottom edge (E175, the owner: simpler; no edge up the wall where a tooth turns). */
     const uint32_t turn = (uint32_t)g->angle << 16;
-    const int edge_alpha = scaled(205, dim);
-    int run = -1; /* the facing run of the bottom edge being followed: where it starts */
-
-    for (int k = 0; k < n; k++) {
-        const int kn = k + 1 == n ? 0 : k + 1;
-        const int facing = ring[kn].x < ring[k].x;
-        if (facing && run < 0) {
-            run = k;
-        }
-        if (run >= 0 && (!facing || kn == 0)) { /* the run ends: its points run..k, and k+1 if it faces */
-            const int last = facing ? kn : k;
-            if (last == 0) { /* through the ring's end: the wrap's segment on its own */
-                trace(c, ring + run, n - run, 0, ONE, col, edge_alpha);
-                segment(c, ring[n - 1], ring[0], ONE, col, edge_alpha);
-            } else {
-                trace(c, ring + run, last - run + 1, 0, ONE, col, edge_alpha);
-            }
-            run = -1;
-        }
-    }
     /* The top: black, its rim in the part's colour. */
-    shift(ring, n, -h);
     trace(c, ring, n, 1, 0, JIM_BLACK, 256);
     trace(c, ring, n, 1, RIM, col, dim);
     /* The face: a hub ring, three spokes, the axle. */

@@ -37,6 +37,6 @@ up shift
 turn enc4 1                                 # force simple synth view
 turn enc3 1                                 # on
 press synth
-expect ui label.enc1 == cutoff
-down shift                       # gears' shift layer: the grind on blue (the probe's layer is above)
-expect ui label.enc1 == grind
+expect ui label.enc1 == shape
+down shift                       # gears' shift layer: the sub on blue (the probe's layer is above)
+expect ui label.enc1 == sub

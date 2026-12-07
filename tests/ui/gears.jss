@@ -1,8 +1,9 @@
 # Gears' own screen (E157; docs/plans/engine-series.md): a clock movement, isometric, each encoder a part in its
-# colour (the owner, 2026-12-06). Blue how many gears turn (the cutoff), green the rings round the last (the
-# resonance), white the driver whose teeth are the wave (the shape), orange the ring underneath (the sub); with shift,
-# blue the hub's ring and sparks (the grind), orange the train out of line and the driver's ghost (the detune). While
-# one turns the other parts dim, and a whole wave is named top left. The gears turn with the sound. Run: jimos test.
+# colour (the owner, 2026-12-07, as the mockup, E176). Blue the shape (the driver, whose teeth are the wave), green
+# the cutoff (how many gears turn), white the detune (the train out of line, the driver's ghost), orange the grind (the
+# hub's ring, sparks); with shift, blue the sub (the ring underneath), green the resonance (rings round the last),
+# white the envelope, orange grind after the filter (a choice: one detent flips it). While one turns the other parts
+# dim, and a whole wave is named top left. The gears turn with the sound. Run: jimos test.
 # Goldens: golden/gears-*.png, looked at before committing.
 
 expect ui bar.crumbs == synth / gears
@@ -11,33 +12,46 @@ expect ui gears.gears == 4                  # the driver and three followers (cu
 expect ui gears.turning == none             # the sound's load dims nothing
 expect screen golden/gears-start.png        # the saw's teeth, the ghost (detune)
 
-# White: the teeth follow the shape; the rest dims and the wave is named
-turn enc3 -40                               # to the sine
+# Blue: the teeth follow the shape; the rest dims and the wave is named
+turn enc1 -40                               # to the sine
 expect ui gears.teeth == sine
-expect ui gears.turning == white
+expect ui gears.turning == blue
 expect screen golden/gears-sine.png
 wait 1500ms                                 # the dimming passes
-turn enc3 20                                # between the sine and the saw: no name
+turn enc1 20                                # between the sine and the saw: no name
 expect ui gears.teeth == between
 expect screen golden/gears-between.png
-turn enc3 13                                # 33: the saw, named (a shape near a whole wave plays it, E154)
-turn enc3 34                                # 67: the square
+turn enc1 13                                # 33: the saw, named (a shape near a whole wave plays it, E154)
+turn enc1 34                                # 67: the square
 expect ui gears.teeth == square
 expect screen golden/gears-square.png
 wait 1500ms
 expect ui gears.turning == none
 
-# Blue opens the filter: more gears; green rings the last; orange the sub's ring; shift blue grinds: the hub's
+# Green opens the filter: more gears; shift green rings the last; shift blue the sub's ring; orange grinds: the hub's
 # ring, sparks where teeth meet
-turn enc1 60                                # to the top
-turn enc2 25
-turn enc4 25
+turn enc2 60                                # to the top
 down shift
+turn enc2 25
 turn enc1 25
 up shift
+turn enc4 25
 wait 1500ms
 expect ui gears.gears == 7                  # the filter open: six followers
 expect screen golden/gears-open.png
+
+# Shift orange: grind after the filter, one detent each way
+expect ui gears.grind == before
+down shift
+turn enc4 1
+up shift
+expect ui gears.grind == after
+expect ui gears.turning == orange
+down shift
+turn enc4 -1
+up shift
+expect ui gears.grind == before
+wait 1500ms
 
 # Played: the gears turn with the sound, and stop when it stops
 down c4

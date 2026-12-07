@@ -39,6 +39,6 @@ press enc3           # on again: its target shows
 down shift
 press t4
 up shift
-expect ui list.value == cutoff
+expect ui list.value == shape
 press t3
 expect ui bar.crumbs == synth / 1/1 drive off

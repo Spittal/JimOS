@@ -13,7 +13,7 @@ turn enc3 1                                 # on
 press synth
 
 expect ui bar.crumbs == synth / gears
-expect ui encoder.enc1 == 43                # blue: gears' cutoff, 14000
+expect ui encoder.enc1 == 33                # blue: gears' shape, the saw
 press s2                                    # sound 2: never picked, so the channel's first factory preset (gears has none: sine's)
 expect log sound 2
 expect ui bar.crumbs == synth / 2 sine: bell
@@ -23,7 +23,7 @@ expect ui encoder.enc1 == 84
 expect screen golden/sounds-2.png
 press s1                                    # back to sound 1, as it was
 expect ui bar.crumbs == synth / gears
-expect ui encoder.enc1 == 43
+expect ui encoder.enc1 == 33
 press s2                                    # sound 2 kept its edit
 expect ui bar.crumbs == synth / 2 sine: bell
 expect ui encoder.enc1 == 84

@@ -8310,3 +8310,29 @@ unit, from RAM: one note 14.9 ms a present (audio 20 %), four notes 17.6 ms (aud
 is 16.7 ms: one note fits, a four-note chord is just over. The frame clock still caps at 30 (FRAME_MS 33) until it
 locks to the refresh. 0 late; stack least free 500 bytes. Goldens updated, looked at (gears-open, gears-sine,
 gears-playing beside today's).
+
+## E176: Gears' encoders as the mockup, thicker lines, tinted walls (2026-12-07, platform lane; the owner)
+
+**The owner:** thicker lines across the board, a little simpler, the depth the mockup shows easier to see on the
+OP-1's screen; and the encoders: blue shape, green cutoff, white detune, orange grind; shift blue sub, green
+resonance, white env, orange grind after (fewer turns to toggle).
+
+**Changed:** `gears.c`'s parameters in that order (`PARAM_*`; `.params`), grind after a choice (`before`, `after`:
+one detent flips it, module.h `choices`), a `gears.grind` note for sessions. The screen's parts follow the encoders'
+colours as the mockup has them: the driver blue (shape), the sub's ring blue, the train and the resonance's rings
+green, the detune's ghost white, the grind's ring and sparks orange. Line widths about 1.4x (0.8-1.4 px -> 1.1-1.9
+px). The walls are the gear's own colour at 0.375 (were a dark grey, hard to see on the panel), and their bottom edge
+line is gone.
+
+**Goldens, on purpose:** Gears' sound tests that set parameters by meaning (play modes, grind, grind level) were
+remapped and kept their hashes exactly: the reorder is right. The shared chords scenario sets parameters 1 and 2 by
+number, which on Gears are now the cutoff and the detune (were the resonance and the shape): Gears' chords hash and
+the four tests that play it through an effect (drive, EQ, delay, reverb) changed. Rendered and compared with
+`audio_stats.py`: identical to 1.5 s, then brighter (the cutoff opens), no clipping, DC under -68 dB. Sessions that
+read Gears' encoders by position (controls, shell, sounds, presets_save, sound_mods, m5_pages) follow the new layout;
+the screens changed (looked at: shell-start, shell-synth-help, gears-sine, gears-playing). A saved Gears sound loads
+its values onto the new controls (no compatibility, the owner).
+
+**Measured:** simulator, Gears' frame 3.16 M -> 2.90 M cycles (the list 1.18 M -> 0.98 M, 12.1 K words); on the
+unit, from RAM: four notes 15.0 ms a present (17.6 before), one note 13.2 ms: both under a 60-a-second frame (16.7
+ms). 0 late; stack least free 484 bytes. The frame clock still caps at 30.

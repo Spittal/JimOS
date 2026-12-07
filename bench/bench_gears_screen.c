@@ -25,7 +25,7 @@ int main(void)
     const jim_module *m = &jim_engine_gears;
     const jim_module_config config = { .max_frames = 64 };
     m->init(state, &config);
-    static const q15 everything[JIM_PARAM_COUNT] = { 32767, 28000, 27000, 30000, 26000, 20000, 16000, 20000 };
+    static const q15 everything[JIM_PARAM_COUNT] = { 27000, 32767, 20000, 26000, 30000, 28000, 16000, 20000 };
     for (uint8_t p = 0; p < JIM_PARAM_COUNT; p++) {
         const jim_event e = { .type = JIM_EVENT_PARAM, .param = p, .value = everything[p] };
         m->handle_event(state, &e);

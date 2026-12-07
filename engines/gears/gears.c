@@ -55,7 +55,9 @@
 
 /* The owner, 2026-12-06: the filter first. Blue cutoff, green resonance, white shape, orange sub; with shift, blue grind,
  * green grind after, white the filter envelope, orange detune. */
-enum { PARAM_CUTOFF, PARAM_RESONANCE, PARAM_SHAPE, PARAM_SUB, PARAM_GRIND, PARAM_AFTER, PARAM_ENV_AMOUNT, PARAM_DETUNE };
+/* The encoders (the owner, 2026-12-07, as the mockup): blue the shape, green the cutoff, white the detune, orange the
+ * grind; with shift, blue the sub, green the resonance, white the envelope, orange grind after the filter (a choice). */
+enum { PARAM_SHAPE, PARAM_CUTOFF, PARAM_DETUNE, PARAM_GRIND, PARAM_SUB, PARAM_RESONANCE, PARAM_ENV_AMOUNT, PARAM_AFTER };
 
 /*
  * The filter envelope's constants for TICK = 32 at 44.1 kHz (1378.125 ticks per second), from attack time t:
@@ -652,6 +654,7 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
                 a.x0, a.y0, w, h);
     jim_ui_note("gears.gears", count, a.x0, a.y0, w, h);
     jim_ui_note("gears.turning", parts[s->turning], a.x0, a.y0, w, h);
+    jim_ui_note("gears.grind", s->after ? "after" : "before", a.x0, a.y0, w, h); /* where the grind sits */
 }
 
 /* Redrawn while it sounds (the gears turn) and while a part is being turned (the others dim). */
@@ -680,6 +683,8 @@ static JIM_COLD void idle(void *state)
  * factory presets while the engine is prototyped (the owner, 2026-12-06). */
 #define SAW 10923
 
+static const char *const after_choices[] = { "before", "after", 0 };
+
 static const char *const notes[JIM_HELP_LINES] = {
     "grind: the slack between gears' teeth",
     "loud it bites, quiet it sputters",
@@ -694,15 +699,16 @@ const jim_module jim_engine_gears = {
     .state_align = _Alignof(gears_state),
     .flags = JIM_FLAG_VOICE,
     .params = {
-        { "cutoff", 14000 },
-        { "resonance", 12000 },
         { "shape", SAW },
-        { "sub", 0 },
-        { "grind", 0 },
-        { "grind after", 0 },
-        { "env", 16000 },
+        { "cutoff", 14000 },
         { "detune", 9000 },
+        { "grind", 0 },
+        { "sub", 0 },
+        { "resonance", 12000 },
+        { "env", 16000 },
+        { "grind after", 0 },
     },
+    .choices = { [PARAM_AFTER] = after_choices }, /* one detent flips it (the owner) */
     .help = { notes[0], notes[1] },
     .init = init,
     .handle_event = handle_event,
