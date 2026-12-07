@@ -15,7 +15,7 @@ tools warn and go ahead.
 | Shared | What goes wrong | Protection |
 |---|---|---|
 | **The unit** (one OP-1, one USB cable) | one agent's RAM run replaces another's image; two agents' `jimos do` input and `jimos log` lines mix | **the unit's claim** (below): one holder at a time, enforced by the tools |
-| **The code** | two agents edit the same file, or one builds on an API another is changing | a worktree and branch per agent; **lanes** that own files; the module ABI frozen before modules fan out |
+| **The code** | two agents edit the same file, or one builds on an API another is changing | one checkout on `main`; a worktree and branch only for an agent working beside another; **lanes** that own files; the module ABI frozen before modules fan out |
 | **Budgets** (L1 code and data, audio CPU, main-loop time) | each change fits alone, together they don't | the Platform lane keeps the allowances (below); L1 also fails the link |
 | **The experiment log** (sequential E numbers) | two agents both write "E93" | reserve a number on `main` first (below) |
 | **Safety approvals and releases** | — | the owner only, as before (SAFETY.md) |
@@ -91,7 +91,14 @@ purpose:
 
 If JimOS ever has a lab of several units, or CI on hardware, labgrid is the tool to adopt.
 
-## Worktrees
+## The main checkout and worktrees
+
+**Working in the main checkout (`jimos`), commit to `main`** (the owner, 2026-12-07). No lane branch, no worktree:
+run the checks AGENTS.md asks for, commit, push. That is the default, and the only way when one agent works.
+
+A worktree is for a second agent working at the same time, so the two don't edit one checkout. When its work is
+merged, remove it and delete its branch: the repository goes back to one checkout and one branch (2026-12-07: the
+lanes' worktrees and branches were folded into `main` and removed).
 
 ```sh
 scripts/worktree.sh drums             # ../jimos-drums on a new branch lane/drums from main

@@ -34,7 +34,8 @@ read.
 
 ## Working in parallel
 
-Several agents may work at once, each in its own worktree (`scripts/worktree.sh NAME`). Read
+Working in the main checkout, commit to `main`: no branch, no worktree (the owner, 2026-12-07). Only an agent working
+beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its branch once merged. Read
 [docs/parallel.md](docs/parallel.md) first:
 - **Lanes** own files.
 - **The module ABI** is frozen before modules fan out.
