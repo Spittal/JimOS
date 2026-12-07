@@ -48,6 +48,12 @@ jim_op1_image(jimos-os-whole SOURCES src/os_main.c src/hal_op1.c src/log_ring.c 
               LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-whole PRIVATE JIM_DIAG_WHOLE=2)
 
+# jimos-os-list (E164, docs/plans/display.md): jimos-os whose screens are drawn in one call a frame into a list of
+# drawing calls, the list then played into each of the 8 strips in L1. A measurement. Never installed.
+jim_op1_image(jimos-os-list SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
+              LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-list PRIVATE JIM_DIAG_LIST=1)
+
 # jimos-os-hangtest (E45, E95): jimos-os that hangs after start-up: the watchdog's NMI must restart it into the
 # installed image. A release check. Never installed.
 jim_op1_image(jimos-os-hangtest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S

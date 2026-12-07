@@ -39,6 +39,7 @@ typedef struct jim_canvas {
     jim_rgb565 *pixels;
     int width, height, stride;
     int x0, y0;
+    struct jim_list *list; /* or 0. Set: nothing is drawn, the calls are written down (jim_list below); no pixels */
 } jim_canvas;
 
 /* Whether the canvas holds any of rows y0..y1-1: a drawing of many small fills (a waveform, column by column) skips
@@ -73,6 +74,28 @@ void jim_polyline(const jim_canvas *c, const jim_point *points, int count, int c
 /* A polygon (any shape, even-odd) filled solid: every pixel whose centre is inside. Not anti-aliased: outline it
  * with jim_polyline for a smooth edge. Up to 32 crossings a row. */
 void jim_polygon(const jim_canvas *c, const jim_point *points, int count, jim_rgb565 colour);
+
+/* `w` x `h` pixels from `pixels` (rows `stride` apart) to (x, y), clipped: a picture a screen keeps. With a list
+ * the pixels are read when the list is played, so they stay as they are until the frame is presented. */
+void jim_image(const jim_canvas *c, const jim_rgb565 *pixels, int stride, int x, int y, int w, int h);
+
+/*
+ * A frame written down once and played into any number of canvases (docs/plans/display.md, E164): a screen is drawn
+ * in one call into jim_list_canvas()'s canvas, which holds no pixels; the unit then plays the list into each of its
+ * strips (a small canvas in fast memory), where a call costs its pixels in that strip and little else. Played into a
+ * canvas, a list leaves the pixels the calls themselves would have. When the words run out `overflow` is set and the
+ * list isn't a frame: draw the scene into each canvas instead.
+ */
+typedef struct jim_list {
+    uint16_t *words;
+    uint32_t max, used; /* in words */
+    int overflow;
+    uint32_t calls;
+    jim_rect clip; /* the canvas of the last call written */
+} jim_list;
+
+jim_canvas jim_list_canvas(jim_list *list, uint16_t *words, uint32_t max_words, int width, int height);
+void jim_list_play(const jim_list *list, const jim_canvas *c);
 
 #define JIM_GLYPH_W 5
 #define JIM_GLYPH_H 7

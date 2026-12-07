@@ -117,7 +117,7 @@ static void draw_today(const jim_canvas *c, const svgp_scene *s)
 
 static uint32_t whole_big(const svgp_scene *s)
 {
-    const jim_canvas c = { screen, W, H, W, 0, 0 };
+    const jim_canvas c = { screen, W, H, W, 0, 0, 0 };
     clear();
     const uint32_t t0 = jim_cycles();
     svgp_draw(&big_raster, &c, s);
@@ -126,7 +126,7 @@ static uint32_t whole_big(const svgp_scene *s)
 
 static uint32_t whole(const svgp_scene *s, int today)
 {
-    const jim_canvas c = { screen, W, H, W, 0, 0 };
+    const jim_canvas c = { screen, W, H, W, 0, 0, 0 };
     clear();
     const uint32_t t0 = jim_cycles();
     if (today) {
@@ -142,7 +142,7 @@ static uint32_t strips(const svgp_scene *s, int today)
     clear();
     uint32_t total = 0;
     for (int y = 0; y < H; y += STRIP) {
-        const jim_canvas c = { screen + y * W, W, STRIP, W, 0, y };
+        const jim_canvas c = { screen + y * W, W, STRIP, W, 0, y, 0 };
         const uint32_t t0 = jim_cycles();
         if (today) {
             draw_today(&c, s);
@@ -208,7 +208,7 @@ static void parts(void)
 {
     svgp_scene s;
     parse(&s, art_portrait);
-    const jim_canvas c = { screen, W, H, W, 0, 0 };
+    const jim_canvas c = { screen, W, H, W, 0, 0, 0 };
     /* the hair swayed: a turn of the group about the crown, its boxes recomputed, it alone redrawn */
     const int16_t cs[4] = { 32702, 2057, 160 * JIM_SUB, 60 * JIM_SUB }; /* about 3.6 degrees */
     uint32_t t0 = jim_cycles();
@@ -293,7 +293,7 @@ static void divisions(void)
 static void primitives(void)
 {
     divisions();
-    const jim_canvas c = { screen, W, H, W, 0, 0 };
+    const jim_canvas c = { screen, W, H, W, 0, 0, 0 };
     clear();
     uint32_t t0 = jim_cycles();
     for (int i = 0; i < 16; i++) {

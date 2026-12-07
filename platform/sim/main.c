@@ -139,7 +139,7 @@ static uint32_t draw_cost_us; /* "draw-cost US" (E89): what a present claims to 
 
 uint32_t jim_hal_present(void)
 {
-    shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0 }; /* the whole screen in one pass */
+    shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0, 0 }; /* the whole screen in one pass */
     jim_os_draw(&shown);
     return draw_cost_us;
 }
@@ -155,9 +155,9 @@ uint32_t jim_hal_present_area(jim_rect a)
     if (a.x1 <= a.x0 || a.y1 <= a.y0) {
         return 0;
     }
-    const jim_canvas c = { shown_pixels + a.y0 * screen_w + a.x0, a.x1 - a.x0, a.y1 - a.y0, screen_w, a.x0, a.y0 };
+    const jim_canvas c = { shown_pixels + a.y0 * screen_w + a.x0, a.x1 - a.x0, a.y1 - a.y0, screen_w, a.x0, a.y0, 0 };
     jim_os_draw(&c);
-    shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0 };
+    shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0, 0 };
     return draw_cost_us;
 }
 
@@ -860,13 +860,14 @@ int main(int argc, char **argv)
      * effects the browser offers. */
     /* The unit's regions (docs/memory.md), so the simulator places modules as it does: fast, L1 banks A2, B and A; big,
      * .slow less the storage's index and queue, and the 31 MB below the code. */
-    static uint64_t fast_memory[4096 / 8];
-    static uint64_t slow_memory[(0x013F0000u - (1536u << 10) - (3u << 20)) / 8];
+    /* On 32 bytes, as the unit's are: a region is trimmed to that, and the tape's share is all of `below_code`. */
+    static _Alignas(32) uint64_t fast_memory[4096 / 8];
+    static _Alignas(32) uint64_t slow_memory[(0x013F0000u - (1536u << 10) - (3u << 20)) / 8];
     jim_os_memory(fast_memory, sizeof fast_memory, slow_memory, sizeof slow_memory);
-    static uint64_t fast_b[5120 / 8], fast_a[6144 / 8];
+    static _Alignas(32) uint64_t fast_b[5120 / 8], fast_a[6144 / 8];
     jim_os_memory_fast_more(fast_b, sizeof fast_b);
     jim_os_memory_fast_more(fast_a, sizeof fast_a);
-    static uint64_t below_code[(31u << 20) / 8];
+    static _Alignas(32) uint64_t below_code[(31u << 20) / 8];
     jim_os_memory_big_more(below_code, sizeof below_code);
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_gears);
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine); /* Presets hook: Platform to take or redo (a second engine to browse) */

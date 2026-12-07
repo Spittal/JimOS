@@ -366,7 +366,7 @@ static void test_choosing(void)
     key(JIM_MKEY_LEFT);
     key(JIM_MKEY_LEFT); /* back to 1 */
     key(JIM_MKEY_LEFT); /* no further */
-    const jim_canvas c = { pixels, 320, 160, 320, 0, 0 };
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_ui_set_safe((jim_rect){ 0, 0, 317, 147 });
     jim_ui_begin();
     jim_engine_mixer.draw(state, &c);
@@ -433,7 +433,7 @@ static void test_save_and_load(void)
     start(8);
     CHECK_EQ_I(jim_engine_mixer.load(state, saved, n, JIM_MIXER_STATE_SAVE), 0);
     CHECK_EQ_I(jim_engine_mixer.load(state, saved, n, JIM_MIXER_STATE_SAVE + 1u), -1);
-    const jim_canvas c = { pixels, 320, 160, 320, 0, 0 };
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_ui_begin();
     jim_engine_mixer.draw(state, &c);
     const jim_ui_item *it;

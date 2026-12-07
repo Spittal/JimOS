@@ -10,6 +10,8 @@
  */
 #include "jim/gfx.h"
 
+#include "list.h"
+
 #define LIMIT (1024 * JIM_SUB) /* a coordinate further off than 1024 pixels isn't drawn (keeps products in 32 bits) */
 
 static int within(int v)
@@ -180,6 +182,13 @@ void jim_line(const jim_canvas *c, int x0, int y0, int x1, int y1, int width, ji
     if (alpha <= 0 || width <= 0) {
         return;
     }
+    if (c->list) {
+        const jim_point two[2] = { { (int16_t)x0, (int16_t)y0 }, { (int16_t)x1, (int16_t)y1 } };
+        if (within(x0) && within(y0) && within(x1) && within(y1)) {
+            jim_list_points(c, two, 2, 0, width, colour, alpha);
+        }
+        return;
+    }
     pen p;
     pen_set(&p, c, width, colour, alpha);
     if (!misses(&p, x0, y0, x1, y1)) {
@@ -191,6 +200,10 @@ void jim_polyline(const jim_canvas *c, const jim_point *points, int count, int c
                   jim_rgb565 colour, int alpha)
 {
     if (alpha <= 0 || width <= 0 || count < 2) {
+        return;
+    }
+    if (c->list) {
+        jim_list_points(c, points, count, closed, width, colour, alpha);
         return;
     }
     pen p;
@@ -212,6 +225,10 @@ void jim_polyline(const jim_canvas *c, const jim_point *points, int count, int c
 void jim_polygon(const jim_canvas *c, const jim_point *points, int count, jim_rgb565 colour)
 {
     if (count < 3) {
+        return;
+    }
+    if (c->list) {
+        jim_list_points(c, points, count, 1, 0, colour, 256);
         return;
     }
     int top = points[0].y, bottom = points[0].y;

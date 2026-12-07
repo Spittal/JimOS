@@ -329,7 +329,7 @@ static jim_rgb565 pixels[320 * 160];
 
 static const char *drawn(const char *what)
 {
-    const jim_canvas c = { pixels, 320, 160, 320, 0, 0 };
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_engine_library.idle(state);
     jim_ui_begin();
     jim_engine_library.draw(state, &c);

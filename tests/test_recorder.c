@@ -89,7 +89,7 @@ static int32_t recorded(uint32_t f, int right)
 
 static const char *note(const char *name)
 {
-    const jim_canvas c = { pixels, 320, 160, 320, 0, 0 };
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_ui_set_safe((jim_rect){ 0, 0, 317, 147 });
     jim_ui_begin();
     jim_engine_recorder.draw(state, &c);

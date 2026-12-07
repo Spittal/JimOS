@@ -194,10 +194,10 @@ static void screen_state(void *state, int big, const q15 *values)
 
 static void draw_into(const void *state, jim_rgb565 *pixels, int strip)
 {
-    const jim_canvas whole = { pixels, SCREEN_W, SCREEN_H, SCREEN_W, 0, 0 };
+    const jim_canvas whole = { pixels, SCREEN_W, SCREEN_H, SCREEN_W, 0, 0, 0 };
     jim_fill(&whole, 0, 0, SCREEN_W, SCREEN_H, JIM_BLACK);
     for (int y = 0; y < SCREEN_H; y += strip) {
-        const jim_canvas c = { pixels + y * SCREEN_W, SCREEN_W, strip, SCREEN_W, 0, y };
+        const jim_canvas c = { pixels + y * SCREEN_W, SCREEN_W, strip, SCREEN_W, 0, y, 0 };
         jim_engine_gears.draw(state, &c);
     }
 }

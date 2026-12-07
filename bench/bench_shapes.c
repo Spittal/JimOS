@@ -31,7 +31,7 @@ static void report(const char *what, uint32_t cycles, uint32_t count, const char
 
 static void lines(void)
 {
-    const jim_canvas c = { strip, W, STRIP, W, 0, 0 };
+    const jim_canvas c = { strip, W, STRIP, W, 0, 0, 0 };
     uint32_t t0 = jim_cycles();
     for (int i = 0; i < 16; i++) {
         jim_line(&c, 4 * JIM_SUB, 10 * JIM_SUB + i, 104 * JIM_SUB, 10 * JIM_SUB + i, 22, JIM_WHITE, 200);
@@ -89,7 +89,7 @@ static void picture(const char *what, const q15 *values, int notes, int big)
         idle += jim_cycles() - t0;
         t0 = jim_cycles();
         for (int s = 0; s < ROWS / STRIP; s++) {
-            const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP };
+            const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
             m->draw(state, &c);
         }
         strips += jim_cycles() - t0;

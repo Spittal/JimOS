@@ -67,7 +67,7 @@ static void draw(const jim_module *m, const char *name)
     for (int i = 0; i < 320 * 160; i++) {
         pixels[i] = 0;
     }
-    const jim_canvas c = { pixels, 320, 160, 320, 0, 0 };
+    const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_ui_begin();
     m->draw(state, &c);
     save(name);

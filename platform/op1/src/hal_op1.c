@@ -107,6 +107,12 @@ static frame_stats frames;
 static jim_rgb565 whole[STRIP_W * STRIP_ROWS_MAX] __attribute__((section(".sdram"), aligned(32)));
 #endif
 
+#if defined(JIM_DIAG_LIST)
+/* E164: the scene written down once a present (a list of its drawing calls, in SDRAM through the data cache), then
+ * played into each strip in L1. The tape's page: 329 calls, 4.7 KB. */
+static uint16_t list_words[8192] __attribute__((section(".sdram"), aligned(32)));
+static jim_list list;
+#endif
 static uint32_t present_rows(int x0, int y0, int x1, int y1);
 
 static int display_off; /* E76: the panel's supply is off: nothing more to show */
@@ -186,7 +192,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     frames.last = t0;
 #if defined(JIM_DIAG_WHOLE)
     { /* the scene once, the whole of the area; then its blocks as the strips' */
-        const jim_canvas c = { whole + y0 * STRIP_W + x0, x1 - x0, y1 - y0, STRIP_W, x0, y0 };
+        const jim_canvas c = { whole + y0 * STRIP_W + x0, x1 - x0, y1 - y0, STRIP_W, x0, y0, 0 };
         jim_keys_sample();
         const uint32_t d0 = jim_op1_cycles();
         jim_os_draw(&c);
@@ -194,6 +200,17 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         draw_cycles += d1 - d0;
         jim_keys_sample(); /* (stage 1 samples them during the draw, through a hook in the core: E91) */
         keys_cycles += jim_op1_cycles() - d1;
+    }
+#endif
+#if defined(JIM_DIAG_LIST)
+    {
+        jim_canvas c = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], x1 - x0, y1 - y0);
+        c.x0 = x0;
+        c.y0 = y0;
+        list.clip = (jim_rect){ x0, y0, x1, y1 };
+        const uint32_t d0 = jim_op1_cycles();
+        jim_os_draw(&c);
+        draw_cycles += jim_op1_cycles() - d0;
     }
 #endif
     for (int sy = y0; sy < y1; sy += STRIP) {
@@ -213,9 +230,14 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         jim_rgb565 *const src = whole + sy * STRIP_W;
 #else
         jim_rgb565 *const src = strip;
-        const jim_canvas c = { strip + x0, x1 - x0, th, STRIP_W, x0, sy };
+        const jim_canvas c = { strip + x0, x1 - x0, th, STRIP_W, x0, sy, 0 };
         uint32_t d0, d1;
         d0 = jim_op1_cycles();
+#if defined(JIM_DIAG_LIST)
+        if (!list.overflow) {
+            jim_list_play(&list, &c);
+        } else /* too long a list: the scene itself, as before */
+#endif
         jim_os_draw(&c);
         d1 = jim_op1_cycles();
         draw_cycles += d1 - d0; /* E87: the scene drawn, against the copies */

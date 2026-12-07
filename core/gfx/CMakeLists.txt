@@ -1,2 +1,2 @@
-add_library(jim_gfx STATIC src/gfx.c src/shapes.c)
+add_library(jim_gfx STATIC src/gfx.c src/shapes.c src/list.c)
 target_include_directories(jim_gfx PUBLIC include)

@@ -81,7 +81,7 @@ static void draw_tiled(int tw, int th)
     for (int y0 = 0; y0 < H; y0 += th) {
         for (int x0 = 0; x0 < W; x0 += tw) {
             const int w = W - x0 < tw ? W - x0 : tw, h = H - y0 < th ? H - y0 : th;
-            const jim_canvas c = { tile, w, h, tw, x0, y0 };
+            const jim_canvas c = { tile, w, h, tw, x0, y0, 0 };
             jim_os_draw(&c);
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
@@ -94,7 +94,7 @@ static void draw_tiled(int tw, int th)
 
 static int differing(void)
 {
-    const jim_canvas c = { whole, W, H, W, 0, 0 };
+    const jim_canvas c = { whole, W, H, W, 0, 0, 0 };
     jim_os_draw(&c);
     int n = 0;
     for (int i = 0; i < W * H; i++) {
