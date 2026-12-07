@@ -1236,7 +1236,7 @@ int main(void)
             jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, " draw ");
             {
-                char fl[152];
+                char fl[224];
                 jim_hal_op1_frames_line(fl, (int)sizeof fl);
                 jim_hal_log(JIM_LOG_INFO, "display", fl); /* E160 */
                 char sn[12];

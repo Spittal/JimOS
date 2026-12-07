@@ -146,7 +146,7 @@ static uint32_t blocks_copied, blocks_at_max; /* E89: blocks copied by a present
 /* E160: every present since the last report: how many, their time, drawing's share, blocks, and the gaps between
  * them (from one present's start to the next's) */
 typedef struct {
-    uint32_t n, present, draw, record, blocks, last, gap_min, gap_max, gap_sum, gaps, swap_wait, swap_late;
+    uint32_t n, present, draw, record, play, sums, copies, words, blocks, last, gap_min, gap_max, gap_sum, gaps, swap_wait, swap_late;
 } frame_stats;
 static frame_stats frames;
 
@@ -250,7 +250,10 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     { /* E170: thin strokes' coverage in L1, the strip's rows unused at this width; 512 bytes kept clear of bank B's end
        * (anomaly 05000245, E168). Lent again each present: idle() may have used the strip. */
         const uint32_t used = (uint32_t)stride * STRIP * sizeof(jim_rgb565), spare = sizeof strip - used;
-        jim_path_stroke_scratch(spare > 1536u + 512u ? (uint8_t *)strip + used : 0, spare - 512u);
+        void *const lent = spare > 1536u + 512u ? (uint8_t *)strip + used : 0;
+        jim_path_stroke_scratch(lent, spare - 512u);
+        jim_path_scratch(lent, spare - 512u); /* E173: fills' cells too, the same memory (path.h): 16 KB in SDRAM, as
+                                               * big as the data cache, they cost 3.6x the simulator's figure */
     }
     {
         jim_canvas c = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], x1 - x0, y1 - y0);
@@ -275,20 +278,26 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         }
         d1 = jim_op1_cycles();
         draw_cycles += d1 - d0; /* E87: the scene drawn, against the copies */
+        frames.play += (d1 - d0) / 40u; /* E173: tenths of a microsecond */
         jim_keys_sample(); /* a fast flick isn't lost while the screen is drawn (E91); not counted as drawing */
         d0 = jim_op1_cycles();
         keys_cycles += d0 - d1;
         for (int bx = x0; bx < x1; bx += BLOCK) {
             const int bw = x1 - bx < BLOCK ? x1 - bx : BLOCK;
             const int s = sy / STRIP, b = bx / BLOCK;
+            const uint32_t s0 = jim_op1_cycles();
             const uint32_t sum = block_sum(src + bx, stride, bw, th);
+            frames.sums += jim_op1_cycles() - s0;
             if (back < 0) {
                 wait_cycles = back_frame(&back);
             }
             if (copied[back][s][b] && sums[back][s][b] == sum) {
                 continue; /* the frame holds these pixels already */
             }
-            if (jim_op1_display_copy(panel_frames[back], panel_screen, src + bx, stride, bx, sy, bw, th)) {
+            const uint32_t c0 = jim_op1_cycles();
+            const int failed = jim_op1_display_copy(panel_frames[back], panel_screen, src + bx, stride, bx, sy, bw, th);
+            frames.copies += jim_op1_cycles() - c0;
+            if (failed) {
                 copied[back][s][b] = 0;
                 if (!copy_failed) {
                     copy_failed = 1;
@@ -301,7 +310,9 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
             blocks_copied++;
         }
     }
+    frames.words += list.used;
     jim_path_stroke_scratch(0, 0); /* E170: the strip's spare rows are idle()'s again */
+    jim_path_scratch(0, 0);
     if (panel_frames[1] && back >= 0) { /* E169: shown whole from the panel's next refresh */
         stream(panel_frames[back], 2u);
         queued = back;
@@ -341,7 +352,8 @@ uint32_t jim_hal_op1_present_max_us(void)
     return m / 400u; /* 400 cycles a microsecond */
 }
 
-/* E160: "frames N, present mean/max us, draw mean us, blocks mean, gap min/mean/max ms" since the last call (E169,
+/* E160: "frames N, present mean/max us, draw mean us (E173: of it the list written, played into the strips; the
+ * blocks' checksums and copies; the list's words), blocks mean, gap min/mean/max ms" since the last call (E169,
  * with two frames: "swap wait us" mean, "late": swaps the video didn't take within 25 ms); then the counts start
  * again. */
 void jim_hal_op1_frames_line(char *line, int max)
@@ -359,6 +371,18 @@ void jim_hal_op1_frames_line(char *line, int max)
     jim_str_append(line, max, n);
     jim_str_append(line, max, " (list ");
     jim_decimal(n, (int32_t)(frames.record / f));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, ", play ");
+    jim_decimal(n, (int32_t)(frames.play / f / 10u));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, ", sums ");
+    jim_decimal(n, (int32_t)(frames.sums / f / 400u));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, ", copies ");
+    jim_decimal(n, (int32_t)(frames.copies / f / 400u));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, ", words ");
+    jim_decimal(n, (int32_t)(frames.words / f));
     jim_str_append(line, max, n);
     jim_str_append(line, max, "), blocks mean ");
     jim_decimal(n, (int32_t)(frames.blocks / f));

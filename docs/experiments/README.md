@@ -8260,3 +8260,21 @@ Gears with four notes: present 26.4 ms (26.6 before), list 8.8 ms; with one note
 22.5 ms, list 7.4 ms, 30 frames a second. **Not the gain hoped for:** Gears' strokes already skipped most strips at
 the stroke level, and the empty space the sweep skips was little. Drawing Gears is about 18 ms of processor time on
 the unit either way (wall time less audio's share), about 1.5x the simulator's 12 ms. 60 a second needs it at 11-13 ms.
+
+## E173: Where a Gears frame's time goes on the unit (2026-12-07, platform lane; the owner: "yes")
+
+**Measured** (the frames log line now splits a present: the list written, played into the strips, the blocks'
+checksums and copies; wall time, audio's interrupts included; Gears with four notes, audio 32 %): list 8.8 ms, play
+15.5 ms, checksums 0.84 ms, copies 1.13 ms. A diagnostic walk of the list with nothing drawn (every call's header
+read, as each strip does): 0.13 ms, so reading the 36 KB list eight times a frame costs about 1 ms, not the play's 15.5
+(the suspicion of E172 dropped).
+
+**Fills' cells lent L1 too:** the path filler's 16 KB of cells were in SDRAM; a fill and a thin stroke never run at
+once and each leaves its cells zero, so both are lent the same 2.7 KB of the strip buffer during the present (path.h
+says so; `jim_path_scratch` no longer clears its own 16 KB at each call back). Play 15.5 -> 14.9 ms, present 26.5 ->
+25.7 ms; pixels identical; stack least free 508 bytes.
+
+**What it says:** the unit runs both the list (8.8 ms wall, about 6.0 ms of processor time) and the play (14.9, about
+10.1) about 1.33x the simulator's figures (4.5 and 7.6 ms), evenly, with drawing's data now on chip or in the
+write-back cache. No one stage is a memory trap left; Gears' frame is about 16 ms of processor time, and 60 a second
+with four notes leaves about 11. What's left is fewer instructions.

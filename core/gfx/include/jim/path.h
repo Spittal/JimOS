@@ -65,6 +65,8 @@ typedef struct jim_style {
  * its own again (16 KB, SDRAM on the unit). The core lends the screen's strip buffer (L1) while it draws a still
  * picture outside the present. */
 void jim_path_scratch(void *cells, uint32_t bytes);
+/* Both scratch areas may be the same memory (E173: the core lends one L1 area to both): a fill and a thin stroke are
+ * never drawn at once, and each leaves its cells all zero. */
 /* The same for thin strokes' coverage (E170: up to 2.5 px wide, a byte a pixel), kept until the next call: at least
  * 1.3 KB, 4-byte aligned; null: its own (8 KB). The stroker forms no address more than a band's width (the canvas's,
  * at most 512 bytes) past it. Cleared here: call it again if anything else wrote there. */

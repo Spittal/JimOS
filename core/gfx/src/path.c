@@ -304,6 +304,7 @@ static int32_t own_cells[JIM_PATH_CELLS]; /* the cells unless jim_path_scratch l
 
 void jim_path_scratch(void *p, uint32_t bytes)
 {
+    static int own_clear; /* every sweep clears what it read: once cleared, its own cells stay so (E173) */
     if (p && bytes >= 1024u) {
         cells.acc = p;
         cells.cap = bytes / 4u;
@@ -313,6 +314,12 @@ void jim_path_scratch(void *p, uint32_t bytes)
     } else {
         cells.acc = own_cells;
         cells.cap = JIM_PATH_CELLS;
+        if (!own_clear) {
+            for (uint32_t i = 0; i < cells.cap; i++) {
+                cells.acc[i] = 0;
+            }
+            own_clear = 1;
+        }
     }
 }
 
