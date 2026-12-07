@@ -752,7 +752,9 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
     /* A line whose text is wider than its column wraps onto further rows (the owner, 2026-12-04). The columns: a
      * note's the whole width; a control's from its icon to the shift variant's column, or to the edge without one. */
     const int half = x0 + (x1 - x0) / 2, right = x1 - 10; /* the shift variant's column; clear of the scroll bar */
-    int body[64], height[64], lines = 0;
+    static int body[64], height[64]; /* not on the stack (E179): help is drawn in the present, on the unit's 4 KB stack
+                                      * the audio interrupt shares; it went to 128 bytes free. Main loop only. */
+    int lines = 0;
     for (int i = 0; i < hint_count && lines < 64; i++) {
         const jim_ui_hint *h = &hints[i];
         if (!is_t_key(h)) {

@@ -8393,3 +8393,10 @@ average but ragged, the judder the lock is for. Fixed by the frame's whole wall 
 **On the unit, from RAM, Gears with two notes:** `frames a second: 42, drawing took us 19478` (after a first frame of
 24 ms set 21 for a second); gaps 22/23/25 ms, present 15.9 ms, swap wait 8 us, 0 late, stack least free 512 bytes.
 Every frame shown for exactly one refresh: the panel's full rate, steady.
+
+**The help pages' stack (2026-12-07):** an image the owner used for 75 minutes logged `stack: least free bytes 152`;
+help reproduced it (128). Help is drawn in the present, on the 4 KB stack the audio interrupt shares, and
+`jim_ui_hints` kept two 64-entry tables (512 bytes) there: now static (main loop only). On the unit: help on the synth
+(with and without shift), the tape, the mixer and the drum: 692 bytes least free; every mode's four T-key pages with
+help on each: 640. **Four notes on Gears:** a frame's whole time is about 24.4 ms against a 23.67 ms refresh, so it
+locks at 21 a second (two notes: 42).
