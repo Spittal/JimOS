@@ -8013,3 +8013,11 @@ simulator artefact (the unit starts the shell once, and restores 2 s later); `sp
 **For the unit (not yet run: the unit was held by another session):** from RAM, expect the animation, then
 `live: setup restored` and `start screen down at` about 2.1-2.5 s, the mode last used, no sound change after it shows,
 0 late. Watch the mount's time against E153's 2.1 s (the start screen draws while it mounts).
+
+## E168: The path filler made fast enough for Gears (in progress, platform lane; the owner: "yes speed work")
+
+**Why:** Gears ported to the path API (E165) draws its still picture in 8.48 M simulator cycles against 1.76 M with
+today's lines (`bench_gears_screen`, every part showing): 4.8x, about 35-40 ms on the unit, while the gears turn every
+frame. Each part costs 4-5x (rims 2.0 M, black tops 0.7 M, bottom edges 1.0 M, circles most of the rest); batching
+Gears' small strokes into one path saved 2 %. The owner wants one drawing system, so the filler has to get fast.
+

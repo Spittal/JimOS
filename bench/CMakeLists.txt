@@ -95,6 +95,12 @@ target_link_libraries(bench_path PRIVATE jim_gfx)
 add_test(NAME bench_path COMMAND bench_path)
 set_tests_properties(bench_path PROPERTIES LABELS bench)
 
+# Gears' still picture, every part showing (E168); see bench_gears_screen.c.
+jim_add_sim_executable(bench_gears_screen bench_gears_screen.c)
+target_link_libraries(bench_gears_screen PRIVATE jim_engine_gears jim_gfx gcc)
+add_test(NAME bench_gears_screen COMMAND bench_gears_screen)
+set_tests_properties(bench_gears_screen PROPERTIES LABELS bench)
+
 # SVG prototype (E158, docs/plans/svg.md): parsing, the exact-area filler and stroker, against today's lines; see
 # bench_svg.c. A throwaway for measuring: nothing outside bench/ uses bench/svg/.
 jim_add_sim_executable(bench_svg bench_svg.c svg/raster.c svg/parse.c)
