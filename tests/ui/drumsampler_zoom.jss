@@ -9,13 +9,13 @@ instrument drum drumsampler samples/two hits.wav
 wait 300ms
 press f4                                         # key 13: 0.30-0.32 s, the second hit's start
 expect ui drumsampler.zoom == off
-expect ui drumsampler.view == 0.60 s
+expect ui drumsampler.view == whole
 
 turn enc2 -4                                     # green: in, earlier
 expect ui drumsampler.zoom == coarse
 wait 500ms
 expect ui drumsampler.in == 0.29 s
-expect ui drumsampler.view == 0.04 s
+expect ui drumsampler.view == 0.28 s - 0.33 s
 expect screen golden/drumsampler-zoom-coarse.png
 expect visible
 
@@ -24,7 +24,7 @@ turn enc3 3                                      # shift + white: out, fine
 up shift
 expect ui drumsampler.zoom == fine
 wait 700ms
-expect ui drumsampler.view == 0.01 s
+expect ui drumsampler.view == 0.32 s - 0.33 s
 expect screen golden/drumsampler-zoom-fine.png
 down shift
 turn enc3 -6                                     # six fine steps back: the out point moves, the view following it
@@ -34,7 +34,7 @@ expect screen golden/drumsampler-zoom-fine-moved.png
 
 wait 2s                                          # 1.5 s without a turn: the whole again
 expect ui drumsampler.zoom == off
-expect ui drumsampler.view == 0.60 s
+expect ui drumsampler.view == whole
 expect screen golden/drumsampler-zoom-back.png
 
 turn enc3 5                                      # white: out, coarse
@@ -44,4 +44,4 @@ expect ui drumsampler.zoom == coarse
 press d4                                         # another key: the zoom ends
 wait 1s
 expect ui drumsampler.zoom == off
-expect ui drumsampler.view == 0.60 s
+expect ui drumsampler.view == whole

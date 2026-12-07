@@ -35,7 +35,7 @@ expect ui drumsampler.level == 80%
 expect ui drumsampler.direction == <- back
 wait 1s                                          # the zoom (out turned) eased back: another control ended it
 expect ui drumsampler.zoom == off
-expect ui drumsampler.view == 0.60 s
+expect ui drumsampler.view == whole
 expect screen golden/drumsampler-edited.png
 
 down shift

@@ -7678,7 +7678,11 @@ lane's.
 - Goldens: drumsampler-kit, -edited and -recorded changed (the overview from the samples; -edited now taken after the
   zoom has eased back); drumsampler-help changed only in the icons' animation phase (the session's timing). New:
   drumsampler-cut, -cut-9, -cut-help, -zoom-coarse, -zoom-fine, -zoom-fine-moved, -zoom-back.
-- State 1120 -> 1928 bytes (the 2 x 308 columns, the kept points, the slices).
+- State (Blackfin): 1084 before E162, 972 after it, inside the drum source's fast share of 1120 (docs/memory.md) with
+  148 bytes to spare. The first version kept the columns, the cut's slices and the kept points in the state, 1896
+  bytes, which would have run the voices from SDRAM. They are only touched by idle(), draw() and the cut page's
+  events, so they live in bulk after the peaks (about 870 bytes more of it). A test checks that the state fits 1120.
+- `drumsampler.view` records "whole" or "a s - b s", as the sampler's `sampler.view` does.
 
 **For the unit (Platform lane):** the zoom's feel at 30 frames a second, and draw/idle time while zoomed or easing. At
 the worst a column is 255 frames, so idle() reads about 78 K samples from SDRAM a frame while the view moves (once

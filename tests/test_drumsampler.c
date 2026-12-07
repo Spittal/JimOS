@@ -18,6 +18,7 @@
 #define NOTE(k) ((uint8_t)(JIM_DRUMSAMPLER_NOTE_BASE + (k)))
 
 static uint64_t state[256];
+#define BUDGET 1120u /* the drum source's fast share (docs/memory.md; core/os/src/memory.c, JIM_MEM_DRUM) */
 static uint64_t bulk[(JIM_DRUMSAMPLER_CAPACITY * 2u + 8192u) / 8u];
 
 #define LONG 48000u
@@ -36,6 +37,7 @@ static void fresh(void)
 {
     CHECK(jim_engine_drumsampler.bulk_size <= sizeof bulk);
     CHECK(jim_engine_drumsampler.state_size <= sizeof state);
+    CHECK(jim_engine_drumsampler.state_size <= BUDGET);
     fresh_with(jim_engine_drumsampler.bulk_size);
 }
 
@@ -459,7 +461,7 @@ static void test_screen(void)
     CHECK(text_is(drawn("drumsampler.level"), "100%"));
     CHECK(text_is(drawn("drumsampler.direction"), "-> fwd"));
     CHECK(text_is(drawn("drumsampler.zoom"), "off"));
-    CHECK(text_is(drawn("drumsampler.view"), "0.54 s"));
+    CHECK(text_is(drawn("drumsampler.view"), "whole"));
     send(JIM_EVENT_TURN, 0, 0, JIM_DRUMSAMPLER_OUT_FINE, 1);
     CHECK(text_is(drawn("drumsampler.zoom"), "fine"));
     /* the cut page */

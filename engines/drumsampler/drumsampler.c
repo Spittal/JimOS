@@ -35,7 +35,9 @@
 #define MIN_PART 32 /* frames between in and out at least */
 #define FADE_TICKS 4
 #define PEAK_BYTES ((JIM_DRUMSAMPLER_CAPACITY >> JIM_SAMPLE_PEAK_SHIFT) + 1u)
-#define BULK_BYTES ((((JIM_DRUMSAMPLER_CAPACITY + 1u) * 2u + PEAK_BYTES) + 31u) & ~31u)
+/* bulk: the recording and its guard sample, the peaks, then (4-byte aligned) what only idle() and draw() use */
+#define COLD_AT(capacity) ((((capacity) + 1u) * 2u + ((capacity) >> JIM_SAMPLE_PEAK_SHIFT) + 1u + 3u) & ~3u)
+#define BULK_BYTES ((COLD_AT(JIM_DRUMSAMPLER_CAPACITY) + sizeof(cold_data) + 31u) & ~31u)
 #define THRESHOLDS 22
 #define PEAKS_PER_IDLE 8192u
 #define COLUMNS 320u                    /* the waveform's columns at most: one a pixel */
@@ -71,9 +73,18 @@ typedef struct voice {
     uint8_t active, key, mode;
 } voice;
 
+/* What only the main loop and the cut page's events touch, in bulk (SDRAM on the unit), so the state stays inside the
+ * drum source's fast share (docs/memory.md): the waveform's columns, the cut's slices, the kit's points kept. */
+typedef struct cold_data {
+    uint8_t wave_hi[COLUMNS], wave_lo[COLUMNS]; /* the highest and lowest sample a column, 0-255 each side */
+    int32_t cut_starts[KEYS];                   /* the slices the sensitivity makes (idle) */
+    int32_t kept[KEYS][2];                      /* the kit's in and out points as they were */
+} cold_data;
+
 typedef struct drumsampler {
     int16_t *data;
     uint8_t *peaks;
+    cold_data *cold; /* in bulk, after the peaks; null without bulk */
     uint32_t capacity, length;
     jim_drumsampler_part parts[KEYS];
     uint8_t current, page, rec_note, gain_db, threshold;
@@ -88,14 +99,11 @@ typedef struct drumsampler {
     uint32_t edited_at, eased_at, view_length;
     uint8_t zoom, zoom_out, easing; /* ZOOM_*; the out point (else the in point); the view on its way */
     int32_t view_start, view_end;
-    /* the waveform's columns for the view (idle): the highest and lowest sample, 0-255 each side of the middle */
+    /* the waveform's columns (cold->wave_*) are for this view (idle) */
     int32_t wave_start, wave_end;
     uint32_t wave_version, wave_columns;
-    uint8_t wave_hi[COLUMNS], wave_lo[COLUMNS];
-    /* cut at hits (E162): the sensitivity, the slices it makes (idle), the kit's points as they were */
+    /* cut at hits (E162): the sensitivity, how many slices it makes (cold->cut_starts) */
     uint8_t sensitivity, cut_dirty, cut_apply, cut_count;
-    int32_t cut_starts[KEYS];
-    int32_t kept[KEYS][2];
     int (*post)(const void *self, const jim_action *action); /* ABI 7: the core's actions (the input's gain), or null */
     const jim_state *state;      /* ABI 7: the core's state (which input), or null */
     uint8_t seen_source;         /* the input as last seen (process) */
@@ -336,12 +344,12 @@ static void want_input(drumsampler *s)
 static JIM_COLD __attribute__((noinline)) void cut_page(drumsampler *s, int action)
 {
     if (action == 0) { /* enter */
-        if (s->length < (uint32_t)MIN_PART || s->cut_apply) {
+        if (s->length < (uint32_t)MIN_PART || s->cut_apply || !s->cold) {
             return;
         }
         for (unsigned k = 0; k < KEYS; k++) {
-            s->kept[k][0] = s->parts[k].start;
-            s->kept[k][1] = s->parts[k].end;
+            s->cold->kept[k][0] = s->parts[k].start;
+            s->cold->kept[k][1] = s->parts[k].end;
         }
         s->cut_dirty = 1;
         s->cut_count = 0;
@@ -352,8 +360,8 @@ static JIM_COLD __attribute__((noinline)) void cut_page(drumsampler *s, int acti
         s->page = JIM_DRUMSAMPLER_PAGE_KIT;
     } else { /* cancel: the kit as it was (a key played here took its slice) */
         for (unsigned k = 0; k < KEYS; k++) {
-            s->parts[k].start = s->kept[k][0];
-            s->parts[k].end = s->kept[k][1];
+            s->parts[k].start = s->cold->kept[k][0];
+            s->parts[k].end = s->cold->kept[k][1];
         }
         s->cut_dirty = 0;
         s->page = JIM_DRUMSAMPLER_PAGE_KIT;
@@ -364,17 +372,20 @@ static JIM_COLD __attribute__((noinline)) void cut_page(drumsampler *s, int acti
 static JIM_COLD __attribute__((noinline)) void cut_preview(drumsampler *s, unsigned key)
 {
     const unsigned count = s->cut_count;
+    if (!s->cold) {
+        return;
+    }
     if (count == 0u || count > KEYS) {
-        s->parts[key].start = s->kept[key][0];
-        s->parts[key].end = s->kept[key][1];
+        s->parts[key].start = s->cold->kept[key][0];
+        s->parts[key].end = s->cold->kept[key][1];
         return;
     }
     unsigned h = key;
     while (h >= count) { /* key mod count (no division helper for a remainder on the unit's build) */
         h -= count;
     }
-    s->parts[key].start = s->cut_starts[h];
-    s->parts[key].end = h + 1u < count ? s->cut_starts[h + 1u] : (int32_t)s->length;
+    s->parts[key].start = s->cold->cut_starts[h];
+    s->parts[key].end = h + 1u < count ? s->cold->cut_starts[h + 1u] : (int32_t)s->length;
 }
 
 static void handle_event(void *state, const jim_event *e)
@@ -497,13 +508,14 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     if (config->bulk && config->bulk_bytes >= 4096u) {
         capacity = (config->bulk_bytes - 3u) / 2u;
         capacity = capacity > JIM_DRUMSAMPLER_CAPACITY ? JIM_DRUMSAMPLER_CAPACITY : capacity;
-        while (capacity && (capacity + 1u) * 2u + (capacity >> JIM_SAMPLE_PEAK_SHIFT) + 1u > config->bulk_bytes) {
+        while (capacity && COLD_AT(capacity) + sizeof(cold_data) > config->bulk_bytes) {
             capacity -= 256u < capacity ? 256u : capacity;
         }
     }
     s->capacity = capacity;
     s->data = capacity ? (int16_t *)config->bulk : 0;
     s->peaks = capacity ? (uint8_t *)config->bulk + (capacity + 1u) * 2u : 0;
+    s->cold = capacity ? (cold_data *)(void *)((uint8_t *)config->bulk + COLD_AT(capacity)) : 0;
     s->rec.data = s->data;
     s->rec.peaks = s->peaks;
     s->rec.capacity = capacity;
@@ -524,9 +536,9 @@ static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
     o->length = s->length;
     for (unsigned k = 0; k < KEYS; k++) {
         o->parts[k] = s->parts[k];
-        if (s->page == JIM_DRUMSAMPLER_PAGE_CUT) { /* the kit as it is, not the slices being tried */
-            o->parts[k].start = s->kept[k][0];
-            o->parts[k].end = s->kept[k][1];
+        if (s->page == JIM_DRUMSAMPLER_PAGE_CUT && s->cold) { /* the kit as it is, not the slices being tried */
+            o->parts[k].start = s->cold->kept[k][0];
+            o->parts[k].end = s->cold->kept[k][1];
         }
     }
     o->gain_db = s->gain_db;
@@ -612,7 +624,7 @@ static JIM_COLD void find_hits(drumsampler *s)
                                                                            ? s->peaks[b - 1u]
                                                                            : s->peaks[b - 2u];
         if (16u * s->peaks[b] > rise * before && s->peaks[b] >= floor) {
-            s->cut_starts[count++] = (int32_t)((b ? b - 1u : 0u) << JIM_SAMPLE_PEAK_SHIFT);
+            s->cold->cut_starts[count++] = (int32_t)((b ? b - 1u : 0u) << JIM_SAMPLE_PEAK_SHIFT);
         }
     }
     s->cut_count = (uint8_t)count;
@@ -623,8 +635,8 @@ static JIM_COLD void apply_hits(drumsampler *s)
 {
     const unsigned count = s->cut_count;
     for (unsigned k = 0, h = 0; k < KEYS; k++, h = h + 1u < count ? h + 1u : 0u) {
-        s->parts[k].start = count ? s->cut_starts[h] : s->kept[k][0];
-        s->parts[k].end = !count ? s->kept[k][1] : h + 1u < count ? s->cut_starts[h + 1u] : (int32_t)s->length;
+        s->parts[k].start = count ? s->cold->cut_starts[h] : s->cold->kept[k][0];
+        s->parts[k].end = !count ? s->cold->kept[k][1] : h + 1u < count ? s->cold->cut_starts[h + 1u] : (int32_t)s->length;
     }
 }
 
@@ -703,6 +715,10 @@ static JIM_COLD void ease_view(drumsampler *s)
  * from the samples, its highest and lowest (a zoomed view, a short recording). */
 static JIM_COLD void columns_for_view(drumsampler *s, uint32_t columns)
 {
+    if (!s->cold) {
+        s->wave_columns = 0; /* no bulk: no recording, nothing drawn */
+        return;
+    }
     const uint32_t start = (uint32_t)s->view_start, span = (uint32_t)(s->view_end - s->view_start);
     const uint32_t blocks = (s->length + JIM_SAMPLE_PEAK_FRAMES - 1u) >> JIM_SAMPLE_PEAK_SHIFT;
     for (uint32_t c = 0; c < columns; c++) {
@@ -724,8 +740,8 @@ static JIM_COLD void columns_for_view(drumsampler *s, uint32_t columns)
             hi = (uint32_t)most >> 7;
             lo = (uint32_t)(-least) >> 7;
         }
-        s->wave_hi[c] = (uint8_t)(hi > 255u ? 255u : hi);
-        s->wave_lo[c] = (uint8_t)(lo > 255u ? 255u : lo);
+        s->cold->wave_hi[c] = (uint8_t)(hi > 255u ? 255u : hi);
+        s->cold->wave_lo[c] = (uint8_t)(lo > 255u ? 255u : lo);
     }
     s->wave_start = s->view_start;
     s->wave_end = s->view_end;
@@ -758,7 +774,7 @@ static JIM_COLD void idle(void *state)
         return; /* the sampling page: no waveform */
     }
     const int peaks_ready = s->peaks_valid >= s->length;
-    if (peaks_ready && (s->cut_apply || (s->cut_dirty && s->page == JIM_DRUMSAMPLER_PAGE_CUT))) {
+    if (peaks_ready && s->cold && (s->cut_apply || (s->cut_dirty && s->page == JIM_DRUMSAMPLER_PAGE_CUT))) {
         if (s->cut_dirty) {
             find_hits(s);
             s->cut_dirty = 0;
@@ -840,10 +856,10 @@ static JIM_COLD void waveform(const drumsampler *s, const jim_canvas *c, int x0,
                               int bright1)
 {
     const int mid = top + height / 2;
-    const uint32_t columns = s->wave_columns;
+    const uint32_t columns = s->cold ? s->wave_columns : 0u;
     for (int x = x0; x < x0 + w && columns && jim_canvas_rows(c, top, top + height + 1); x++) { /* only in its strip */
         const unsigned col = (unsigned)(x - x0) * columns / (unsigned)w;
-        const int hi = s->wave_hi[col] * (height / 2) / 255, lo = s->wave_lo[col] * (height / 2) / 255;
+        const int hi = s->cold->wave_hi[col] * (height / 2) / 255, lo = s->cold->wave_lo[col] * (height / 2) / 255;
         jim_fill(c, x, mid - hi, x + 1, mid + lo + 1, x >= bright0 && x < bright1 ? JIM_UI_TEXT : JIM_UI_LINE);
     }
 }
@@ -869,9 +885,9 @@ static JIM_COLD void draw_cut(const drumsampler *s, const jim_canvas *c, jim_rec
     const int top = a.y0 + 6, height = 44;
     char text[32], n[12];
     waveform(s, c, x0, w, top, height, x0, x1);
-    const unsigned count = s->cut_dirty ? 0u : s->cut_count;
+    const unsigned count = s->cut_dirty || !s->cold ? 0u : s->cut_count;
     for (unsigned h = 0; h < count && h < KEYS; h++) {
-        const int x = frame_x(s, s->cut_starts[h], x0, w);
+        const int x = frame_x(s, s->cold->cut_starts[h], x0, w);
         jim_fill(c, x, top - 3, x + 1, top + height + 3, jim_ui_encoder_colour(JIM_ENCODER_4));
     }
     seconds(text, sizeof text, s->length);
@@ -1021,7 +1037,15 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     view_bar(s, c, x0, w, top - 5);
     seconds(text, sizeof text, s->length);
     jim_ui_note("drumsampler.length", text, x0, top, w, height);
-    seconds(text, sizeof text, (uint32_t)(s->wave_end - s->wave_start));
+    if (s->wave_start == 0 && s->wave_end == (int32_t)s->length) { /* as the sampler's sampler.view */
+        jim_str_copy(text, sizeof text, "whole");
+    } else {
+        char t[12];
+        seconds(text, sizeof text, (uint32_t)s->wave_start);
+        seconds(t, sizeof t, (uint32_t)s->wave_end);
+        jim_str_append(text, sizeof text, " - ");
+        jim_str_append(text, sizeof text, t);
+    }
     jim_ui_note("drumsampler.view", text, x0, top, w, height);
     const int zooming = s->zoom != ZOOM_OFF && s->now - s->edited_at < ZOOM_IDLE;
     jim_ui_note("drumsampler.zoom", !zooming ? "off" : s->zoom == ZOOM_COARSE ? "coarse" : "fine", x0, top, w, height);

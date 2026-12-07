@@ -87,7 +87,9 @@ One recording; each of the 24 drum keys (notes 36-59, E98) plays its own part of
   The clock is the audio's frames, counted in process() (the module has no other; the tape counts its pop-up so). A
   thin line at the top shows where the view is in the whole. Columns of 256 frames or more come from the peak bytes;
   narrower ones from the samples, their highest and lowest (so a short recording's overview, too, is drawn from them);
-  `idle()` works the columns out once a frame, a column a pixel, and draw() only reads them.
+  `idle()` works the columns out once a frame, a column a pixel, and draw() only reads them. The columns, the cut's
+  slices and the kept points live in bulk after the peaks (only the main loop and the cut page's events touch them),
+  so the state stays within the drum source's 1120-byte fast share (972 bytes on the Blackfin).
 - **Keys:** `JIM_MKEY_MIC` "sample". Lift and drop to copy a part (p.14): an open question (ADR 0008 keeps lift
   for nothing in these modes, and 5.8 uses it to dump a sound to tape).
 - **A key played again** takes its own voice back (a drum machine's habit, as the drumsynth); a short declick
