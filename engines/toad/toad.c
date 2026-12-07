@@ -27,6 +27,9 @@
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/svf.h"
 #include "jim/dsp/voice.h"
+#include "jim/gfx.h"
+#include "jim/ui.h"
+#include "screen.h"
 
 #define VOICES JIM_VOICES
 #define TICK JIM_VOICE_TICK
@@ -85,6 +88,7 @@ typedef struct toad_state {
     q15 source;
     q15 vibrato;
     uint32_t vibrato_phase;
+    toad_view *view;     /* the screen's, in big memory (screen.h); null: none */
 } toad_state;
 
 #define VIBRATO_STEP 5495811u /* 5.5 Hz a tick: 2^32 * 5.5 / 1378.125 */
@@ -146,8 +150,10 @@ static jim_phase place_of(unsigned slot)
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
-    (void)config;
     toad_state *s = state;
+    if (config && config->bulk && config->bulk_bytes >= sizeof(toad_view)) {
+        s->view = config->bulk;
+    }
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         set_param(s, i, jim_engine_toad.params[i].initial);
     }
@@ -322,6 +328,50 @@ static void render_voice(const toad_state *s, voice *v, q31 *restrict left, q31 
     v->level = level;
 }
 
+/* log2 of x in Q8 (Gears' E178). */
+static uint32_t log2_q8(uint32_t x)
+{
+    if (x < 2u) {
+        return 0;
+    }
+    uint32_t e = 0;
+    while (x >> (e + 1u)) {
+        e++;
+    }
+    const uint32_t frac = e >= 8u ? (x >> (e - 8u)) & 255u : (x << (8u - e)) & 255u;
+    return (e << 8) + frac;
+}
+
+/* What is heard, for the screen (docs/drawing.md, style 8): the output's level, and the vowel the loudest voice sings,
+ * smoothed over about 0.2 s; the flies' clock runs 0.6 .. 2.2 times as fast as it gets louder. */
+static void follow_sound(toad_state *s, const q31 *left, const q31 *right, uint32_t frames)
+{
+    toad_view *view = s->view;
+    uint32_t sum = 0;
+    for (uint32_t n = 0; n < frames; n++) {
+        const int32_t mono = (left[n] >> 1) + (right[n] >> 1);
+        sum += (uint32_t)((mono < 0 ? -mono : mono) >> 16);
+    }
+    int32_t vowel = view->vowel_x >> 8;
+    q31 loudest = 0;
+    for (size_t i = 0; i < VOICES; i++) {
+        if (s->voices[i].active && s->voices[i].level > loudest) {
+            loudest = s->voices[i].level;
+            vowel = s->voices[i].vowel;
+        }
+    }
+    if (!loudest) {
+        vowel = target_vowel(s); /* silent: the mouth takes the knob's vowel */
+    }
+    const int32_t level = (int32_t)(sum / frames), k = (int32_t)frames * 7;
+    view->heard_x += ((((level << 8) - view->heard_x) >> 4) * k) >> 12;
+    view->vowel_x += ((((vowel << 8) - view->vowel_x) >> 6) * k) >> 10; /* Q16 vowels, 8 bits more (up to 2^26) */
+    int32_t loud = (((int32_t)log2_q8((uint32_t)(view->heard_x >> 8)) - 1541) * 51) >> 8;
+    loud = loud < 0 ? 0 : loud > 256 ? 256 : loud;
+    view->flies += frames * (154u + (uint32_t)((loud * 410) >> 8)); /* Q8: 0.6 .. 2.2 */
+    view->clock += frames;
+}
+
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
 {
     (void)in_left;
@@ -347,6 +397,43 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
             control_tick(s);
         }
     }
+    if (s->view && frames) {
+        follow_sound(s, left, right, frames);
+    }
+}
+
+/* ---- The screen (screen.c draws it). ---- */
+
+static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+{
+    const toad_state *s = state;
+    const toad_view *view = s->view;
+    int32_t loud = view ? (((int32_t)log2_q8((uint32_t)(view->heard_x >> 8)) - 1541) * 51) >> 8 : 0;
+    loud = loud < 0 ? 0 : loud > 256 ? 256 : loud;
+    const toad_picture p = {
+        .vowel = view ? view->vowel_x >> 8 : s->vowel,
+        .murk = s->murk,
+        .buzz = s->buzz,
+        .size = (q15)((s->size * 16384) / 3072 + 16384 > Q15_MAX ? Q15_MAX : (s->size * 16384) / 3072 + 16384),
+        .loud = loud,
+        .clock = view ? view->clock : 0,
+        .flies = view ? view->flies : 0,
+    };
+    toad_draw_picture(&p, canvas);
+    const jim_rect a = jim_ui_safe();
+    jim_ui_note("toad.singing", loud > 0 ? "yes" : "no", a.x0, a.y0, a.x1 - a.x0, 136 - a.y0);
+}
+
+/* Redrawn while it sounds, and while the sound dies away (the mouth closes, the throat settles). */
+static JIM_COLD int animating(const void *state)
+{
+    const toad_state *s = state;
+    for (size_t i = 0; i < VOICES; i++) {
+        if (s->voices[i].active) {
+            return 1;
+        }
+    }
+    return s->view && (s->view->heard_x >> 8) > 32;
 }
 
 static const char *const notes[JIM_HELP_LINES] = {
@@ -361,6 +448,7 @@ const jim_module jim_engine_toad = {
     .name = "toad",
     .state_size = sizeof(toad_state),
     .state_align = _Alignof(toad_state),
+    .bulk_size = sizeof(toad_view), /* the screen's view: the state is at the synth's share */
     .flags = JIM_FLAG_VOICE,
     .params = {
         { "vowel", 16384 },
@@ -376,4 +464,6 @@ const jim_module jim_engine_toad = {
     .init = init,
     .handle_event = handle_event,
     .process = process,
+    .draw = draw,
+    .animating = animating,
 };
