@@ -8239,3 +8239,24 @@ NAND's DMA reads into the page); handed over to and from images run from RAM. Ge
 this frame at 4.99 M cycles, 12.5 ms), with audio's interrupts taking about a third of the processor beside it.
 Kept: correct, verified, and the stores the screen makes no longer compete with the video and audio on SDRAM. The four
 nets (restart paths) to be run before the next release.
+
+## E172: The drawing engine's fixes from a profile (2026-12-07, platform lane; the owner: "let's fix the engine!")
+
+**The profile** (`bench_gears_screen` under `bfin-elf-run --trace-insn`, instructions by function, a frame's share
+of drawing; audio's process() in the bench excluded): the thin-stroke drawer 40 % (`run_draw` 24 %, `thin_sweep`
+16 %), working the runs out of paths about 18 % (`run_make`, `liner_to`, `unit`, `walk`, `jim_line_to`), Gears'
+black tops (path fill) about 8 %, the strips' clears and Gears' 1-px tooth walls (`jim_fill`, about 1,000 calls a
+frame) about 5 %. Division: almost all of the library's calls (`__divsi3`, 2,568 in four frames) are audio's
+(`jim_svf_design`); Gears' picture makes about 200 a frame, under 1 % of drawing: not changed.
+
+**Changed** (pixels identical: test_gfx_path, Gears' screen hash, every session's golden): a run carries the rows it
+touches (10 words, was 8), so a band skips it with two comparisons; the thin strokes' band marks the groups of 16 cells
+touched in each row (a bit each, `marks`), and the sweep visits only those, eight empty groups at a look; `jim_fill`
+stores two pixels at a time. A bug on the way: a fill clipped to nothing (x1 < x0, a tile beside it) wrote one pixel
+(test_os_tiles caught it).
+
+**Results:** simulator, a Gears frame 4.99 M -> 4.84 M cycles (-3 %; the list 1.79 M, 19.2 K words). On the unit,
+Gears with four notes: present 26.4 ms (26.6 before), list 8.8 ms; with one note (audio 20 % instead of 32 %): present
+22.5 ms, list 7.4 ms, 30 frames a second. **Not the gain hoped for:** Gears' strokes already skipped most strips at
+the stroke level, and the empty space the sweep skips was little. Drawing Gears is about 18 ms of processor time on
+the unit either way (wall time less audio's share), about 1.5x the simulator's 12 ms. 60 a second needs it at 11-13 ms.

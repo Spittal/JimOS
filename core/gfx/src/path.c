@@ -800,20 +800,21 @@ static void stroke_end(stroker *s, int closed)
  * once: segments that share an end column split it by their share of it, so a curve's joints don't show, and at a
  * sharp vertex both segments run on past it by the miter's length and the overlap clamps.
  *
- * A run is 8 words, worked out once (a frame's list keeps the runs, not the path): the columns k0..k1, the first and
+ * A run is 10 words, worked out once (a frame's list keeps the runs, not the path): the columns k0..k1, the first and
  * last one's share, the half thickness (bit 15: rows, not columns), the line's height at k0's middle and its slope
- * (Q16). Its height at a column is c0 + (k - k0) x m, whatever band or strip asks: strips equal the whole.
+ * (Q16), and the rows it touches (E171: a strip skips a run outside it with two comparisons). Its height at a column is
+ * c0 + (k - k0) x m, whatever band or strip asks: strips equal the whole.
  */
 #define THIN_HW 320 /* Q8: up to 2.5 px wide */
 #define THIN_ROWS 64
-#define THIN_HEAD (THIN_ROWS * 2u * sizeof(int16_t))
+#define THIN_HEAD (THIN_ROWS * sizeof(uint32_t))
 #define THIN_OWN 8192u
-enum { R_K0, R_K1, R_ENDS, R_V, R_C0, R_C0_HI, R_M, R_M_HI };
+enum { R_K0, R_K1, R_ENDS, R_V, R_C0, R_C0_HI, R_M, R_M_HI, R_Y0, R_Y1 }; /* R_Y0..R_Y1: the rows it touches */
 typedef uint32_t __attribute__((may_alias)) word4;
 
 typedef struct thin {
     uint8_t *cov;     /* a byte a pixel, zero between shapes */
-    int16_t *lo, *hi; /* each row's cells touched */
+    uint32_t *marks; /* each row's groups of 16 cells touched, a bit each (E171: the sweep skips the rest) */
     uint32_t bytes;
     int stride, x0, y0, w, rows; /* the band, in pixels */
 } thin;
@@ -830,8 +831,7 @@ void jim_path_stroke_scratch(void *p, uint32_t bytes)
         p = thin_own;
         bytes = sizeof thin_own;
     }
-    b->lo = p;
-    b->hi = b->lo + THIN_ROWS;
+    b->marks = p;
     b->cov = (uint8_t *)p + THIN_HEAD;
     b->bytes = (bytes - THIN_HEAD) & ~3u;
     if (own && own_clean) {
@@ -839,8 +839,7 @@ void jim_path_stroke_scratch(void *p, uint32_t bytes)
     }
     own_clean |= own;
     for (int i = 0; i < THIN_ROWS; i++) {
-        b->lo[i] = INT16_MAX;
-        b->hi[i] = -1;
+        b->marks[i] = 0;
     }
     for (uint32_t i = 0; i < b->bytes; i += 4u) {
         *(word4 *)(b->cov + i) = 0;
@@ -858,7 +857,14 @@ static inline int32_t word32(const uint16_t *w)
     return (int32_t)((uint32_t)w[0] | (uint32_t)w[1] << 16);
 }
 
-/* A run into the band's coverage. */
+/* Groups ga..gb (0..31) as bits. */
+static inline uint32_t group_bits(int ga, int gb)
+{
+    return (2u << gb) - (1u << ga); /* gb 31: 2 << 31 is 0, and the subtraction wraps to the right bits */
+}
+
+/* A run into the band's coverage. The groups it can touch are marked over the rows it can touch (a box: a run is a
+ * few pixels to a few tens long). */
 static void run_draw(const thin *b, const uint16_t *r)
 {
     const int k0 = (int16_t)r[R_K0], k1 = (int16_t)r[R_K1];
@@ -878,16 +884,20 @@ static void run_draw(const thin *b, const uint16_t *r)
     if (cmax <= lim0 || cmin >= lim1) {
         return;
     }
+    cmin = cmin < lim0 ? lim0 : cmin;
+    cmax = cmax > lim1 ? lim1 : cmax;
     const int stride = b->stride;
-    if (!tall) {
-        cmin = cmin < lim0 ? lim0 : cmin;
-        cmax = cmax > lim1 ? lim1 : cmax;
-        const int lo = ka - b->x0, hi = kb - b->x0;
-        for (int row = (int)(cmin >> 8) - b->y0; row <= (int)((cmax - 1) >> 8) - b->y0; row++) {
-            b->lo[row] = (int16_t)(lo < b->lo[row] ? lo : b->lo[row]);
-            b->hi[row] = (int16_t)(hi > b->hi[row] ? hi : b->hi[row]);
+    { /* the marks: rows and columns of the box, band-relative */
+        const int across0 = (int)(cmin >> 8) - i0, across1 = (int)((cmax - 1) >> 8) - i0;
+        const int r0 = tall ? ka - b->y0 : across0, r1 = tall ? kb - b->y0 : across1;
+        const int x0 = tall ? across0 : ka - b->x0, x1 = tall ? across1 : kb - b->x0;
+        const uint32_t bits = group_bits(x0 >> 4, x1 >> 4);
+        for (int row = r0; row <= r1; row++) {
+            b->marks[row] |= bits;
         }
-        uint8_t *col = b->cov + lo;
+    }
+    if (!tall) {
+        uint8_t *col = b->cov + (ka - b->x0);
         for (int k = ka; k <= kb; k++, c += m, col++) {
             int32_t top = (c >> 8) - v, bot = (c >> 8) + v;
             top = top < lim0 ? lim0 : top;
@@ -912,8 +922,7 @@ static void run_draw(const thin *b, const uint16_t *r)
         return;
     }
     uint8_t *row = b->cov + mul16(ka - b->y0, stride);
-    int16_t *lo = b->lo + (ka - b->y0), *hi = b->hi + (ka - b->y0);
-    for (int k = ka; k <= kb; k++, c += m, row += stride, lo++, hi++) {
+    for (int k = ka; k <= kb; k++, c += m, row += stride) {
         int32_t left = (c >> 8) - v, right = (c >> 8) + v;
         left = left < lim0 ? lim0 : left;
         right = right > lim1 ? lim1 : right;
@@ -923,8 +932,6 @@ static void run_draw(const thin *b, const uint16_t *r)
         const int w = k == k0 ? wa : k == k1 ? wb : Q8_ONE;
         int c0 = (int)(left >> 8);
         const int c1 = (int)((right - 1) >> 8);
-        *lo = (int16_t)(c0 - b->x0 < *lo ? c0 - b->x0 : *lo);
-        *hi = (int16_t)(c1 - b->x0 > *hi ? c1 - b->x0 : *hi);
         uint8_t *p = row + (c0 - b->x0);
         if (c0 == c1) {
             cover(p, mul16((int)(right - left), w) >> 8);
@@ -938,32 +945,43 @@ static void run_draw(const thin *b, const uint16_t *r)
     }
 }
 
-/* The band's coverage blended in `colour` onto the canvas, and cleared: four cells a look where none was touched. */
+/* The band's coverage blended in `colour` onto the canvas, and cleared: only the groups of 16 cells marked, four
+ * cells a look within them. */
 static void thin_sweep(thin *b, const jim_canvas *c, jim_rgb565 colour, int alpha)
 {
     const uint32_t fg = ((uint32_t)colour | ((uint32_t)colour << 16)) & 0x07E0F81Fu;
     const int a = alpha * 32; /* a byte of coverage to 0..32 */
     for (int row = 0; row < b->rows; row++) {
-        const int lo = b->lo[row], hi = b->hi[row];
-        if (lo > hi) {
+        uint32_t marks = b->marks[row];
+        if (!marks) {
             continue;
         }
-        b->lo[row] = INT16_MAX;
-        b->hi[row] = -1;
-        uint8_t *p = b->cov + mul16(row, b->stride);
-        jim_rgb565 *px = c->pixels + (b->y0 + row - c->y0) * c->stride + (b->x0 - c->x0);
-        for (int k = lo & ~3; k <= hi; k += 4) {
-            word4 *cells4 = (word4 *)(p + k);
-            if (!*cells4) {
+        b->marks[row] = 0;
+        uint8_t *const p = b->cov + mul16(row, b->stride);
+        jim_rgb565 *const px = c->pixels + (b->y0 + row - c->y0) * c->stride + (b->x0 - c->x0);
+        for (int g = 0; marks; g += 16, marks >>= 1) {
+            if (!(marks & 0xFFu)) { /* eight groups untouched: on */
+                g += 7 * 16;
+                marks >>= 7;
                 continue;
             }
-            for (int i = 0; i < 4; i++) {
-                const int cv = p[k + i];
-                if (cv) {
-                    blend(&px[k + i], fg, ((uint32_t)mul16(cv, a) + 32768u) >> 16);
-                }
+            if (!(marks & 1u)) {
+                continue;
             }
-            *cells4 = 0;
+            const int end = g + 16 < b->stride ? g + 16 : b->stride;
+            for (int k = g; k < end; k += 4) {
+                word4 *cells4 = (word4 *)(p + k);
+                if (!*cells4) {
+                    continue;
+                }
+                for (int i = 0; i < 4; i++) {
+                    const int cv = p[k + i];
+                    if (cv) {
+                        blend(&px[k + i], fg, ((uint32_t)mul16(cv, a) + 32768u) >> 16);
+                    }
+                }
+                *cells4 = 0;
+            }
         }
     }
 }
@@ -1001,8 +1019,8 @@ void jim_path_runs(const jim_canvas *c, jim_rgb565 colour, int alpha, int x0, in
         rows = thin_band(b, x0, x1, y, y1);
         const int top = y, bottom = y + b->rows;
         for (const uint16_t *r = runs, *const end = runs + count * JIM_RUN_WORDS; r < end; r += JIM_RUN_WORDS) {
-            if (r[R_V] >> 15 && ((int16_t)r[R_K1] < top || (int16_t)r[R_K0] >= bottom)) {
-                continue; /* a steep run above or below the band */
+            if ((int16_t)r[R_Y1] < top || (int16_t)r[R_Y0] >= bottom) {
+                continue; /* E171: the run touches none of the band's rows: two comparisons */
             }
             run_draw(b, r);
         }
@@ -1053,9 +1071,15 @@ static void run_make(liner *l, int32_t ax, int32_t ay, int32_t bx, int32_t by, i
     const int32_t c0 = q0 * 256 + (((k0 * Q8_ONE + Q8_ONE / 2 - p0) * m) >> 8);
     int32_t v = (int32_t)udiv16((uint32_t)l->hw2, (uint32_t)(along > 0 ? along : 1));
     v = v > 0x7FFF ? 0x7FFF : v;
+    int y0 = k0, y1 = k1; /* the rows it touches: a steep run's own; a flat one's from its height at both ends */
+    if (!tall) {
+        const int32_t ce = c0 + (k1 - k0) * m, lo = ((c0 < ce ? c0 : ce) >> 8) - v, hi = ((c0 < ce ? ce : c0) >> 8) + v;
+        y0 = (int)(lo >> 8);
+        y1 = (int)((hi - 1) >> 8);
+    }
     const uint16_t r[JIM_RUN_WORDS] = { (uint16_t)k0, (uint16_t)k1, (uint16_t)((wa - 1) | (wb - 1) << 8),
                                         (uint16_t)(v | tall << 15), (uint16_t)c0, (uint16_t)((uint32_t)c0 >> 16),
-                                        (uint16_t)m, (uint16_t)((uint32_t)m >> 16) };
+                                        (uint16_t)m, (uint16_t)((uint32_t)m >> 16), (uint16_t)y0, (uint16_t)y1 };
     if (l->list) {
         jim_list_run(l->list, r);
     } else {

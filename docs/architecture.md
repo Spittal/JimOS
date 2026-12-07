@@ -19,8 +19,7 @@
    (read-only state, named actions, a reducer) without being dogmatic about it: it is what makes JimOS a stable
    platform to build on, because a new module can only ever do what any other module could, and every change to
    shared state can be tested as state in, request, state out. Where the code doesn't yet work this way it is a
-   debt to pay down ([plans/core-state.md](plans/core-state.md)), not a pattern to copy.
-7. **Audio first, the screen a close second** (the owner, 2026-12-07). Audio is never late: its interrupt preempts
+   debt to pay down ([plans/core-state.md](plans v12-07). Audio is never late: its interrupt preempts
    everything, and nothing may delay it. The screen comes right after, nearly as important: the goal is 60 frames a
    second, steady, for every animation, through one drawing system (docs/plans/display.md). So the screen takes every
    resource audio doesn't need: the whole main loop between audio's interrupts (`FRAME_SHARE` 1, E170), L1 for

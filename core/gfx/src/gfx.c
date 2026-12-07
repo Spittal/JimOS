@@ -69,10 +69,23 @@ void jim_fill(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 co
         jim_list_fill(c, x0, y0, x1, y1, colour);
         return;
     }
+    if (x0 >= x1 || y0 >= y1) {
+        return; /* outside the canvas */
+    }
+    const uint32_t two = (uint32_t)colour | (uint32_t)colour << 16;
     for (int y = y0; y < y1; y++) {
-        jim_rgb565 *row = c->pixels + (y - c->y0) * c->stride - c->x0;
-        for (int x = x0; x < x1; x++) {
-            row[x] = colour;
+        jim_rgb565 *p = c->pixels + (y - c->y0) * c->stride + (x0 - c->x0);
+        int n = x1 - x0;
+        if (n > 0 && ((uintptr_t)p & 2u)) { /* to a word boundary */
+            *p++ = colour;
+            n--;
+        }
+        uint32_t *w = (uint32_t *)(void *)p; /* E171: two pixels a store (the strips' clears, a frame's most) */
+        for (; n >= 2; n -= 2) {
+            *w++ = two;
+        }
+        if (n) {
+            *(jim_rgb565 *)(void *)w = colour;
         }
     }
 }
