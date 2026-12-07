@@ -11,6 +11,9 @@
  *   voice   body and noise blended by `noise`, times one exponential decay (to -60 dB in `decay`) and the velocity,
  *           then saturated by `drive`
  *
+ * T2, the dynamic envelope (jim/dsp/drum_env.h, JIM_FLAG_DRUM_ENV), shapes each hit over its decay time (T60): its
+ * level scales the envelope's target at each tick. A voice still ends where its decay does.
+ *
  * Eight voices, one-shot (note-offs are ignored), summed through a soft knee so coinciding hits saturate smoothly.
  * Voices are mixed at quarter scale for headroom. A key played again takes its own voice back (a drum machine's
  * habit: a hi-hat roll doesn't pile up); otherwise a free voice, or the oldest. A hit in a choke group cuts the other
@@ -27,6 +30,7 @@
 
 #include <stddef.h>
 
+#include "jim/dsp/drum_env.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/svf.h"
 #include "jim/gfx.h"
@@ -60,6 +64,7 @@ typedef struct voice {
     q31 level;              /* the envelope at the next tick, velocity included */
     q31 env, env_step;      /* now, and per sample until the next tick */
     q31 env_factor;         /* per tick */
+    jim_drum_env shape_env; /* T2's envelope over the hit */
     q31 noise_mix, shape_gain, drive_gain; /* Q31, Q28, Q28 */
     jim_svf_coefs colour;
     jim_svf filter;         /* the noise filter */
@@ -69,6 +74,7 @@ typedef struct voice {
 typedef struct drum_state {
     int16_t kit[JIM_DRUMSYNTH_KEYS][CONTROLS];
     voice voices[VOICES];
+    jim_drum_env_shape shape; /* T2's dynamic envelope (the host's drum bank) */
     uint8_t current;        /* the key the encoders edit */
     uint32_t hits;          /* for the oldest voice, and noise seeds */
     uint32_t ages[VOICES];  /* hit order */
@@ -211,6 +217,8 @@ static void hit(drum_state *s, unsigned key, uint8_t velocity)
     n->env = 0;
     n->level = (q31)((uint32_t)velocity << 24); /* 127: almost full scale */
     n->env_factor = decay_factor(k[JIM_DRUMSYNTH_DECAY], 0);
+    /* T2 over the decay time: T60 = 10 ms x 200^v in samples, 2^log2_t60 */
+    jim_drum_env_start(&n->shape_env, exp2_u32(LOG2_T60_MIN + ((k[JIM_DRUMSYNTH_DECAY] * T60_PER_STEP) >> 11)), TICK);
     n->noise_mix = q15_to_q31(k[JIM_DRUMSYNTH_NOISE]);
     n->has_noise = k[JIM_DRUMSYNTH_NOISE] > 0;
     n->shape_gain = ONE_Q28 + k[JIM_DRUMSYNTH_SHAPE] * 57344; /* 1 + 7 v */
@@ -224,7 +232,7 @@ static void hit(drum_state *s, unsigned key, uint8_t velocity)
 }
 
 /* On a voice's tick: the pitch and the envelope step on. Returns 0 once the voice has finished. */
-static int voice_tick(voice *v)
+static int voice_tick(voice *v, const jim_drum_env_shape *shape)
 {
     if (v->age != 0u) {
         v->sweep = q31_mul_q31(v->sweep, v->sweep_factor);
@@ -236,7 +244,8 @@ static int voice_tick(voice *v)
         v->active = 0;
         return 0;
     }
-    v->env_step = (v->level - v->env) >> 4; /* to the level over the tick's 16 samples */
+    const q31 target = jim_drum_env_apply(&v->shape_env, shape, v->level); /* T2's level */
+    v->env_step = (target - v->env) >> 4; /* to the level over the tick's 16 samples */
     return 1;
 }
 
@@ -286,12 +295,12 @@ JIM_INLINE void run_voice(voice *v, q31 *restrict mix, uint32_t run, int feature
 }
 
 /* One voice through `frames` samples, added into the mix. */
-static void render_voice(voice *v, q31 *mix, uint32_t frames)
+static void render_voice(voice *v, const jim_drum_env_shape *shape, q31 *mix, uint32_t frames)
 {
     const int features = (v->has_noise ? HAS_NOISE : 0) | (v->has_shape ? HAS_SHAPE : 0) | (v->has_drive ? HAS_DRIVE : 0);
     uint32_t n = 0;
     while (n < frames) {
-        if ((v->age % TICK) == 0u && !voice_tick(v)) {
+        if ((v->age % TICK) == 0u && !voice_tick(v, shape)) {
             return;
         }
         uint32_t run = TICK - v->age % TICK;
@@ -322,6 +331,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
             s->kit[k][c] = default_kit[k][c];
         }
     }
+    jim_drum_env_init(&s->shape);
 }
 
 static void handle_event(void *state, const jim_event *event)
@@ -346,6 +356,9 @@ static void handle_event(void *state, const jim_event *event)
             s->kit[s->current][event->param] = (int16_t)(v < 0 ? 0 : v > Q15_MAX ? Q15_MAX : v);
         }
         break;
+    case JIM_EVENT_VOICE: /* T2: the dynamic envelope's settings (JIM_FLAG_DRUM_ENV) */
+        jim_drum_env_set(&s->shape, event->param, event->value);
+        break;
     default: /* note-offs: one-shot hits ring out */
         break;
     }
@@ -362,7 +375,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     unsigned sounding = 0;
     for (unsigned v = 0; v < VOICES; v++) {
         if (s->voices[v].active) {
-            render_voice(&s->voices[v], left, frames);
+            render_voice(&s->voices[v], &s->shape, left, frames);
             sounding++;
         }
     }
@@ -670,6 +683,7 @@ const jim_module jim_engine_drumsynth = {
         { "colour", 0 }, { "shape", 0 }, { "choke", 0 }, { "drive", 0 },
     },
     .help = { "a key plays it, knobs edit it", "choke: a hit cuts its group" }, /* notes only (ui-kit.md) */
+    .flags = JIM_FLAG_DRUM_ENV,
     .init = init,
     .handle_event = handle_event,
     .process = process,

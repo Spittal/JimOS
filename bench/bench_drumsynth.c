@@ -10,6 +10,7 @@
 #define BUDGET_PER_BLOCK 290249u /* 400 MHz x 32 / 44100 */
 
 static uint64_t state[512];
+static int shaped; /* E163: T2's dynamic envelope shaped (not flat) */
 
 static void bench(const char *label, const uint8_t *keys, unsigned count)
 {
@@ -18,6 +19,11 @@ static void bench(const char *label, const uint8_t *keys, unsigned count)
     }
     jim_module_config config = { .max_frames = BLOCK };
     jim_engine_drumsynth.init(state, &config);
+    for (uint8_t p = 0; shaped && p < 4u; p++) { /* attack 20 %, middle 75 %, release 10 %, region 30 */
+        static const q15 shape[4] = { 6553, 24575, 3276, 9830 };
+        jim_event e = { .type = JIM_EVENT_VOICE, .param = p, .value = shape[p] };
+        jim_engine_drumsynth.handle_event(state, &e);
+    }
     for (unsigned k = 0; k < count; k++) {
         jim_event e = { .type = JIM_EVENT_NOTE_ON, .note = (uint8_t)(JIM_DRUMSYNTH_NOTE_BASE + keys[k]), .velocity = 100 };
         jim_engine_drumsynth.handle_event(state, &e);
@@ -58,5 +64,7 @@ int main(void)
     bench("open hat", hat, 1);
     bench("four", four, 4);
     bench("eight", eight, 8);
+    shaped = 1;
+    bench("eight, T2 shaped", eight, 8);
     return 0;
 }

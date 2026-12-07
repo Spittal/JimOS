@@ -35,6 +35,7 @@ set(JIM_TESTS
     test_drumsynth:jim_engine_drumsynth,jim_runtime,jim_ui
     test_sampler:jim_engine_sampler,jim_ui
     test_drumsampler:jim_engine_drumsampler,jim_ui
+    test_drum_env:jim_engine_drumsampler,jim_engine_drumsynth,jim_ui
     test_library:jim_engine_library,jim_ui
     test_delay:jim_engine_delay,jim_engine_gears,jim_runtime,jim_scenarios
     test_reverb:jim_engine_reverb,jim_engine_gears,jim_runtime,jim_scenarios

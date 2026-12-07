@@ -172,6 +172,10 @@ int jim_os_put_loaded(jim_unit unit, unsigned place, const jim_module *module, c
  * playing the shared voice). Sounds keep it (core/os/src/sound.c). */
 void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_PARAM_COUNT]);
 void jim_os_set_voice_bank(jim_unit channel, const int16_t in[JIM_PARAM_COUNT]);
+/* E163: the drum channel's dynamic envelope (T2 in drum mode, jim/dsp/drum_env.h): its four settings as q15, read, or
+ * set (and sent to a drum source taking it, JIM_FLAG_DRUM_ENV). Sounds keep it (core/os/src/sound.c). */
+void jim_os_drum_env(int16_t out[4]);
+void jim_os_set_drum_env(const int16_t in[4]);
 /* Fast memory modules may use inside process() (jim_module_config.audio_scratch): shared, not kept. Before any
  * module is set. */
 void jim_os_audio_scratch(void *p, uint32_t bytes);

@@ -92,7 +92,7 @@ static void test_descriptor(void)
     const jim_module *m = &jim_engine_drumsampler;
     CHECK_EQ_I(m->abi_version, JIM_MODULE_ABI_VERSION);
     CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH);
-    CHECK_EQ_I(m->flags, JIM_FLAG_INPUT);
+    CHECK_EQ_I(m->flags, JIM_FLAG_INPUT | JIM_FLAG_DRUM_ENV); /* T2: the dynamic envelope (E163) */
     CHECK_EQ_I(m->keys, JIM_MKEY_BIT(JIM_MKEY_MIC));
     CHECK_EQ_I(m->endless, 0xFF);
     CHECK(m->bulk_size >= JIM_DRUMSAMPLER_CAPACITY * 2u);

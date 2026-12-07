@@ -350,6 +350,38 @@ static void test_voice_bank(void)
     a.has_voice = 0;
 }
 
+/* E163: drum mode's dynamic envelope kept with a sound: the DENV chunk, read back as written; a file without one has
+ * none; a wrong count is refused. */
+static void test_drum_env(void)
+{
+    const int32_t plain = encoded();
+    CHECK(plain > 0);
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)plain), JIM_SOUND_OK);
+    CHECK_EQ_I(b.has_drum_env, 0);
+    a.has_drum_env = 1;
+    for (int p = 0; p < 4; p++) {
+        a.drum_env[p] = (int16_t)(8000 * p + 11);
+    }
+    const int32_t n = encoded();
+    CHECK_EQ_I(n, plain + 8 + 1 + 8 + 3); /* the chunk: tag and length, count, four values, padding */
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
+    CHECK_EQ_I(b.has_drum_env, 1);
+    CHECK_EQ_I(b.has_voice, 0);
+    CHECK_EQ_I(b.drum_env[0], 11);
+    CHECK_EQ_I(b.drum_env[3], 24011);
+    for (int32_t i = 8; i + 4 < n; i++) { /* the count byte made wrong: refused (the CRC fixed up to reach it) */
+        if (file[i] == 'D' && file[i + 1] == 'E' && file[i + 2] == 'N' && file[i + 3] == 'V') {
+            file[i + 8] = 5;
+            const uint32_t crc = jim_sound_crc32(file + 16, (uint32_t)n - 16u);
+            file[12] = (uint8_t)crc, file[13] = (uint8_t)(crc >> 8), file[14] = (uint8_t)(crc >> 16);
+            file[15] = (uint8_t)(crc >> 24);
+            CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_MALFORMED);
+            break;
+        }
+    }
+    a.has_drum_env = 0;
+}
+
 static void test_factory_presets(void)
 {
     const jim_module *const modules[] = { &jim_engine_gears, &jim_engine_sine, &jim_engine_drumsynth };
@@ -438,6 +470,7 @@ int main(void)
     RUN(test_round_trip);
     RUN(test_long_path);
     RUN(test_voice_bank);
+    RUN(test_drum_env);
     RUN(test_factory_presets);
     RUN(test_refusals);
     RUN(test_unknown_chunk);

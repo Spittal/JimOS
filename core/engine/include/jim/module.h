@@ -80,6 +80,11 @@ typedef enum jim_module_kind {
 #define JIM_FLAG_TRACKS 0x20u /* reads the multitrack's tracks (config.tracks; process_tracks): a mixer */
 #define JIM_FLAG_ALBUM 0x40u  /* records long, over a ring the host streams (config.album): a recorder */
 #define JIM_FLAG_EQ 0x80u     /* an EQ: on the master, the mixer key's T2 shows the first with it (its page) */
+/* ABI 7 amendment (the owner, 2026-12-06; docs/plans/drum-envelope.md): a drum source taking the dynamic envelope
+ * (jim/dsp/drum_env.h; the OP-1 guide's drum mode T2): the host keeps the drum channel's envelope bank, shows its page
+ * on T2 and sends its four settings as JIM_EVENT_VOICE, params 0-3. Never with JIM_FLAG_VOICE (the host takes that
+ * first). */
+#define JIM_FLAG_DRUM_ENV 0x100u
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
  * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest.
@@ -117,7 +122,8 @@ typedef enum jim_event_type {
     JIM_EVENT_KEY = 5, /* a key the module asked for: `param` the jim_module_key, `velocity` 1 down 0 up, `note` 1 if
                         * shift was held */
     JIM_EVENT_VOICE = 7, /* ABI 6: the voice bank's setting `param` (0-7), `value` Q15 (JIM_FLAG_VOICE): all 8 after
-                          * init, each again when turned */
+                          * init, each again when turned. ABI 7 amendment: to a JIM_FLAG_DRUM_ENV source, the dynamic
+                          * envelope's setting `param` (0-3, jim/dsp/drum_env.h), the same way */
     JIM_EVENT_BEND = 8,  /* ABI 6: pitch bend, `value` signed Q15: -1..+1 of the bend range */
     JIM_EVENT_STOP = 9,  /* ABI 6: all notes off, now (a note effect off, swapped or removed) */
     JIM_EVENT_SHOWN = 10, /* ABI 6 amendment (2026-12-03): the module's page came on screen (`value` 1) or went (0); a
