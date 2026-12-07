@@ -565,6 +565,25 @@ static void render_voice(const gears_state *s, voice *v, q31 *restrict left, q31
     }
 }
 
+/* log2 of x in Q8 (the fraction linear between powers of two, within 0.09); 0 for x < 2. A loop, not a library
+ * call: once a block. */
+static uint32_t log2_q8(uint32_t x)
+{
+    if (x < 2u) {
+        return 0;
+    }
+    uint32_t e = 0;
+    while (x >> (e + 1u)) {
+        e++;
+    }
+    const uint32_t frac = e >= 8u ? (x >> (e - 8u)) & 255u : (x << (8u - e)) & 255u;
+    return (e << 8) + frac;
+}
+
+#define SPIN_TOP 2280    /* 1.5 turns a second: spin a sample = rate / 1024 */
+#define LOUD_FLOOR 1541  /* log2 Q8 of 65 (Q15): -54 dB; five octaves on, -24 dB (loud playing) */
+#define PITCH_FLOOR 1480 /* log2 Q8 of 55 Hz; five octaves on, 1760 Hz */
+
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right,
                     uint32_t frames)
 {
@@ -595,8 +614,10 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     }
     /* E178 (the owner): the screen's driver turns with what is heard, not with the keys: as loud and as high as the
      * output is. Its mean level, and its zero crossings (about twice its pitch, higher for brighter sound), smoothed
-     * over about eight blocks; at a level of 0.3 and 262 Hz about 1.3 turns a second (the owner: three times E178's),
-     * at most 1.5: faster, the teeth pass more than half a tooth a frame at the panel's 42 and seem to run back. */
+     * over about eight blocks, each on a log scale (the owner: faster at medium levels of both): the level from -54
+     * dB (still) to -24 dB (full; a four-note chord is about -27, a note about -33), the pitch by octaves from 55 Hz (0.6 of the speed) to 1760 Hz (all of it). At most
+     * 1.5 turns a second: faster, the teeth pass more than half a tooth a frame at the panel's 42 and seem to run
+     * back; a note about 0.8, a chord about 1.0. */
     if (frames) {
         uint32_t sum = 0, crossings = 0;
         int32_t was = s->last_sign;
@@ -611,8 +632,11 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
         const int32_t level = (int32_t)(sum / frames), pitch = (int32_t)(crossings * (JIM_SAMPLE_RATE / 2u) / frames);
         s->heard = (q15)(s->heard + ((level - s->heard) >> 3));
         s->pitch += (pitch - s->pitch) >> 3;
-        int32_t rate = (s->heard * (s->pitch > 4000 ? 4000 : s->pitch) * 3) >> 12; /* 1920 at 0.3 and 262 Hz */
-        rate = rate > 2280 ? 2280 : rate;
+        int32_t loud = ((log2_q8((uint32_t)s->heard) - LOUD_FLOOR) * 51) >> 8; /* 0..256 over five octaves */
+        int32_t high = ((log2_q8((uint32_t)s->pitch) - PITCH_FLOOR) * 51) >> 8;
+        loud = loud < 0 ? 0 : loud > 256 ? 256 : loud;
+        high = high < 0 ? 0 : high > 256 ? 256 : high;
+        const int32_t rate = (SPIN_TOP * loud * (154 + ((high * 102) >> 8))) >> 16; /* 0.6 + 0.4 x the pitch's */
         s->spin += (rate * (int32_t)frames) >> 10;
         while (s->spin >= GEARS_SPIN_PERIOD) {
             s->spin -= GEARS_SPIN_PERIOD;

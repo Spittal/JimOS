@@ -8406,3 +8406,9 @@ output is tripled (about 1.3 turns a second at a level of 0.3 and 262 Hz), cappe
 pass teeth at the same rate, and above about 21 teeth a second (half a tooth a frame at the panel's 42) the eye loses
 them and they seem to stutter or run back. Audio unchanged; the playing goldens and Gears' screen hash changed (the
 gears caught at another angle).
+
+**Speed on a log scale (2026-12-07; the owner: "faster at medium levels of both"):** the heard level maps in decibels,
+-54 dB still to -24 dB full (Gears' output: a four-note chord about -27 dB, a note about -33), and the pitch by
+octaves, 55 Hz (0.6 of the speed) to 1760 Hz (all of it); log2 in Q8 by a loop once a block. A note turns the driver
+about 0.8 turns a second, a chord about 1.0, loud high playing reaches the 1.5 cap. Silence measures zero (no voice,
+no output): the gears never creep. Screens with Gears caught turning changed angle (goldens, Gears' screen hash).
