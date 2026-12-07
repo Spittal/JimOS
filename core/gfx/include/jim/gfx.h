@@ -32,8 +32,8 @@ typedef struct jim_rect {
 /*
  * A canvas: `width` x `height` pixels of the screen starting at screen position (x0, y0); row y (in screen
  * coordinates) starts at pixels + (y - y0) * stride. Drawing always takes screen coordinates and is clipped to
- * the canvas, so one scene can be drawn whole (x0 = y0 = 0, the screen's size) or tile by tile (a small canvas
- * in fast memory per tile, the device's way: E41).
+ * the canvas. A module's draw() gets the whole screen once a frame; the core may hand it a canvas that writes the
+ * calls down (`list`, below) and play them into strips in fast memory (E164): so draw through these calls only.
  */
 typedef struct jim_canvas {
     jim_rgb565 *pixels;
@@ -42,9 +42,8 @@ typedef struct jim_canvas {
     struct jim_list *list; /* or 0. Set: nothing is drawn, the calls are written down (jim_list below); no pixels */
 } jim_canvas;
 
-/* Whether the canvas holds any of rows y0..y1-1: a drawing of many small fills (a waveform, column by column) skips
- * them on a canvas that can't show them. The shell draws the screen in strips, each a canvas (E110: the sampler's
- * waveform, 300 fills on every strip, made its page the slowest to draw). */
+/* Whether the canvas holds any of rows y0..y1-1. No longer needed by a module's draw() (it gets the whole screen,
+ * E164); kept for code that draws into a canvas of its own. */
 static inline int jim_canvas_rows(const jim_canvas *c, int y0, int y1)
 {
     return y1 > c->y0 && y0 < c->y0 + c->height;

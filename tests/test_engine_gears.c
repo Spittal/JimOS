@@ -159,10 +159,9 @@ static void test_grind_level(void)
 #define SCREEN_W 320
 #define SCREEN_H 160
 static jim_rgb565 screen_a[SCREEN_W * SCREEN_H], screen_b[SCREEN_W * SCREEN_H];
-static uint64_t art[(320 * 136 * 2) / 8];
 static uint64_t other_state[STATE_WORDS];
 
-/* A state as the host leaves it: set up (with big memory for its art, or none), every parameter turned one a frame,
+/* A state as the host leaves it: set up (`big`: no longer used; the core keeps the art), every parameter turned one a frame,
  * a second's frames, eight notes sounding a while; then two frames' idle(). */
 static void screen_state(void *state, int big, const q15 *values)
 {
@@ -170,7 +169,8 @@ static void screen_state(void *state, int big, const q15 *values)
     for (unsigned i = 0; i < STATE_WORDS; i++) {
         ((uint64_t *)state)[i] = 0;
     }
-    const jim_module_config config = { .max_frames = MAX_BLOCK, .bulk = big ? art : 0, .bulk_bytes = big ? sizeof art : 0 };
+    (void)big;
+    const jim_module_config config = { .max_frames = MAX_BLOCK };
     m->init(state, &config);
     for (uint8_t p = 0; p < JIM_PARAM_COUNT; p++) {
         const jim_event e = { .type = JIM_EVENT_PARAM, .param = p, .value = values[p] };
@@ -192,13 +192,25 @@ static void screen_state(void *state, int big, const q15 *values)
     m->idle(state);
 }
 
+/* As the core: the still picture drawn into a kept picture (cleared to black, the rows above the bar), put on the
+ * screen, then draw() over it; `strip`: the frame written down as a list and played in strips of that many rows. */
 static void draw_into(const void *state, jim_rgb565 *pixels, int strip)
 {
-    const jim_canvas whole = { pixels, SCREEN_W, SCREEN_H, SCREEN_W, 0, 0, 0 };
-    jim_fill(&whole, 0, 0, SCREEN_W, SCREEN_H, JIM_BLACK);
+    static jim_rgb565 kept[SCREEN_W * 136];
+    static uint16_t words[4096];
+    jim_list list;
+    const jim_canvas picture = { kept, SCREEN_W, 136, SCREEN_W, 0, 0, 0 };
+    jim_fill(&picture, 0, 0, SCREEN_W, 136, JIM_BLACK);
+    CHECK(jim_engine_gears.still && jim_engine_gears.draw_still);
+    jim_engine_gears.draw_still(state, &picture);
+    const jim_canvas rec = jim_list_canvas(&list, words, sizeof words / sizeof words[0], SCREEN_W, SCREEN_H);
+    jim_fill(&rec, 0, 0, SCREEN_W, SCREEN_H, JIM_BLACK);
+    jim_image(&rec, kept, SCREEN_W, 0, 0, SCREEN_W, 136);
+    jim_engine_gears.draw(state, &rec);
+    CHECK(!list.overflow);
     for (int y = 0; y < SCREEN_H; y += strip) {
         const jim_canvas c = { pixels + y * SCREEN_W, SCREEN_W, strip, SCREEN_W, 0, y, 0 };
-        jim_engine_gears.draw(state, &c);
+        jim_list_play(&list, &c);
     }
 }
 
@@ -214,8 +226,8 @@ static int same_screens(void)
 
 static const q15 everything[JIM_PARAM_COUNT] = { 32767, 28000, 27000, 30000, 26000, 0, 16000, 20000 };
 
-/* The art drawn once by idle() and copied a strip at a time is the picture drawn straight into each strip; drawn
- * whole, the same again; and nothing below the art (the bottom bar's rows) is touched. Golden: the same bits on the
+/* The art the core keeps, played in strips, is the same picture whatever the strips; and nothing below the art (the
+ * bottom bar's rows) is touched. Golden: the same bits on the
  * host and the Blackfin. */
 static void test_screen(void)
 {

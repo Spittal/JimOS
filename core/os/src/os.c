@@ -9,6 +9,7 @@
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
+#include "memory.h"
 #include "safe_finder.h"
 #include "jim/store.h"
 #include "drum_env_page.h"
@@ -1072,6 +1073,49 @@ static unsigned choices_of(const char *const *choices)
 
 static void draw_scene(const jim_canvas *c);
 
+/* A module's still picture, kept (module.h: still, draw_still; display.md, E166): the area above the bottom bar,
+ * in big memory, taken the first time a module asks; redrawn when the module, its state or its `still` changes. */
+static struct {
+    jim_rgb565 *pixels;
+    int width, rows, failed;
+    const jim_module *module;
+    const void *state;
+    uint32_t key;
+} kept;
+
+static void draw_still(const jim_module *m, const void *state, const jim_canvas *c)
+{
+    const int rows = jim_ui_safe().y1 - JIM_UI_BAR_H;
+    if (!kept.pixels && !kept.failed) { /* room for the whole screen: the safe area may grow */
+        uint32_t got = 0;
+        const uint32_t bytes = (uint32_t)os.width * (uint32_t)os.height * 2u;
+        kept.pixels = jim_mem_bulk(-1, bytes, &got);
+        kept.failed = !kept.pixels || got < bytes;
+        kept.width = os.width;
+        kept.module = 0;
+    }
+    if (kept.failed || kept.width != os.width || rows <= 0 || rows > os.height) { /* drawn here, each frame */
+        jim_canvas area = *c;
+        if (area.y0 + area.height > rows) {
+            area.height = rows > area.y0 ? rows - area.y0 : 0;
+        }
+        jim_fill(&area, 0, 0, os.width, rows, JIM_BLACK);
+        m->draw_still(state, &area);
+        return;
+    }
+    const uint32_t key = m->still(state);
+    if (kept.module != m || kept.state != state || kept.key != key || kept.rows != rows) {
+        const jim_canvas picture = { kept.pixels, kept.width, rows, kept.width, 0, 0, 0 };
+        jim_fill(&picture, 0, 0, kept.width, rows, JIM_BLACK);
+        m->draw_still(state, &picture);
+        kept.module = m;
+        kept.state = state;
+        kept.key = key;
+        kept.rows = rows;
+    }
+    jim_image(c, kept.pixels, kept.width, 0, 0, kept.width, rows);
+}
+
 void jim_os_draw(const jim_canvas *c)
 {
     jim_ui_set_load(os.load); /* the bottom bar's CPU meter (the owner, 2026-12-03) */
@@ -1333,6 +1377,9 @@ static void draw_scene(const jim_canvas *c)
         /* E104: help covers the page: the module's own screen isn't drawn under it (the EQ's took 5 ms a frame, and
          * help's icons draw 30 frames a second) */
     } else if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
+        if (module->still && module->draw_still) {
+            draw_still(module, mode_state(os.mode), c);
+        }
         module->draw(mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
         const jim_controls k = controls_of(module, mode_state(os.mode));
@@ -1426,6 +1473,9 @@ static void changed(jim_rect r)
 void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 {
     (void)now_ms;
+    kept.pixels = 0; /* the memory was set up again before this (jim_os_memory) */
+    kept.failed = 0;
+    kept.module = 0;
     os.width = width;
     os.height = height;
     jim_ui_set_safe(safe);

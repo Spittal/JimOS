@@ -435,8 +435,3 @@ uint32_t gears_picture_key(const gears_picture *p)
     }
     return key;
 }
-
-void gears_copy_art(const uint16_t *art, const struct jim_canvas *canvas)
-{
-    jim_image(canvas, art, GEARS_ART_W, 0, 0, GEARS_ART_W, GEARS_ART_ROWS);
-}

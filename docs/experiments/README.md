@@ -7820,6 +7820,11 @@ when the canvas is a list. Nothing else in a module changed.
 **Next (display.md):** the core draws through the list on the unit (one `draw()` a frame, state read once, the row
 tests in modules no longer needed); the simulator plays the list too, so goldens are the unit's frames.
 
+**In use (2026-12-06, the same day):** the list is how every frame is drawn, on the unit and in the simulator (which
+now plays it into 20-row strips as the unit does): every simulator session and golden passed unchanged. A list that
+overflows its 32 KB falls back to drawing the scene into each strip. `jimos-os-list` and E160's `jimos-os-whole` are
+gone. `module.h` says it at `draw`: called once a frame with the whole screen; draw through the drawing calls only.
+
 ## E163: The drum channel's dynamic envelope on T2 (2026-12-06, drum-envelope lane; the owner: "create a drum envelope like the original firmware does")
 
 **Asked:** drum mode's T2 as the OP-1 guide v2.2 has it (6.1 and 6.4, PDF pp. 13-14): "set the attack level with blue
@@ -7880,3 +7885,20 @@ plateau, the (1 - u)^2 curves, linear levels and the drumsynth's hit length (T60
 screenshot (the curve from the bottom left up to the plateau and down to the bottom right; values 0%, 100%, 0%,
 33-67%), and by ear: the kick's click softened and its tail cut. `turn enc1 100; turn enc3 100`: the kick as before.
 The log: no "late", and the drum source "(state fast)" after a restart.
+
+## E165: Line art: a path API on the exact-area filler (reserved, path-api helper of the platform lane)
+
+## E166: Still pictures the core keeps for a module (2026-12-06, platform lane)
+
+**Asked (the owner):** "do all 4!" (display.md's direction, item 4: kept pictures from the core).
+
+**Built:** two optional calls in the module ABI (an ABI 7 amendment, `module.h`): `still(state)` says what the
+still part of the screen shows as a number; `draw_still(state, canvas)` draws it. The core keeps one picture (the
+screen's width by the rows above the bottom bar, from big memory the first time a module asks), redraws it only when
+the module, its state, its number or the safe area changes, and puts it on the screen (`jim_image`, one list call)
+before `draw()`. Without the memory, `draw_still` is called every frame into the screen itself.
+
+**Gears moved onto it:** its own 85 KB art buffer, the art drawn in `idle()` and copied in `draw()` are gone; `still`
+is its picture's key with the spin (and the frame, while sparks flicker). `test_engine_gears`' golden hash is
+unchanged. One golden changed on purpose: `finder-applied.png`, after the safe area shrinks: Gears' art had covered
+the bottom bar's rows (it always copied 136 rows); the core's picture stops above the bar, and the bar shows.

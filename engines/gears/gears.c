@@ -141,9 +141,6 @@ typedef struct gears_state {
     uint8_t turned;         /* that parameter: its name on screen, if it has one (NOT_TURNED: a load) */
     bool fresh;             /* a parameter was set since the last frame (idle() clears it) */
     int32_t spin;           /* the driver's turn (1/65536 turn): process() turns it as loud as the voices are */
-    uint16_t *art;          /* the art, drawn by idle() (GEARS_ART_BYTES of big memory; null: none, draw() draws) */
-    uint32_t art_key;       /* the picture it holds, but for its motion (gears_picture_key); 0: none yet */
-    int32_t art_spin;       /* and the spin it was drawn at */
 } gears_state;
 
 /* Grind's settings from its value v, 0..Q15_MAX: gain 1 + 3v into the clip, a gap of v^2 / 2 of full scale (gentle
@@ -221,7 +218,7 @@ static void place_voices(gears_state *s)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     gears_state *s = state;
-    s->art = config->bulk && config->bulk_bytes >= GEARS_ART_BYTES ? config->bulk : 0;
+    (void)config;
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         set_param(s, i, jim_engine_gears.params[i].initial);
     }
@@ -638,18 +635,29 @@ static JIM_COLD gears_picture picture_of(const gears_state *s)
     };
 }
 
-/* The art drawn by idle() this frame, copied a strip at a time; with no big memory, drawn here, every strip. Noted
- * for `expect ui` (ui-kit.md: a module's own screen is recorded too): the teeth's wave, how many gears, the part
- * being turned. */
-static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+/* The art: a still picture the core keeps (module.h, still), redrawn when the picture changes: every frame while it
+ * turns (slower strobes the teeth), and while sparks flicker. */
+static JIM_COLD uint32_t still(const void *state)
 {
     const gears_state *s = state;
     const gears_picture p = picture_of(s);
-    if (s->art && s->art_key) {
-        gears_copy_art(s->art, canvas);
-    } else {
-        gears_draw_picture(&p, canvas);
-    }
+    uint32_t key = (gears_picture_key(&p) ^ (uint32_t)p.spin) * 16777619u;
+    return p.grind > GEARS_SPARKS ? key ^ s->frame : key; /* sparks flicker */
+}
+
+static JIM_COLD void draw_still(const void *state, const struct jim_canvas *canvas)
+{
+    const gears_picture p = picture_of(state);
+    gears_draw_picture(&p, canvas);
+}
+
+/* What's drawn over the art each frame: notes for `expect ui` (ui-kit.md: a module's own screen is recorded too):
+ * the teeth's wave, how many gears, the part being turned. */
+static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+{
+    (void)canvas;
+    const gears_state *s = state;
+    const gears_picture p = picture_of(s);
     static const char *const waves[] = { "sine", "saw", "square" };
     static const char *const parts[] = { "none", "blue", "green", "white", "orange" };
     const char count[2] = { (char)('0' + gears_picture_count(&p)), 0 };
@@ -681,19 +689,6 @@ static JIM_COLD void idle(void *state)
     if (s->turning_frames && --s->turning_frames == 0) {
         s->turning = 0;
     }
-    if (s->art) { /* the frame's art, once, if it changed (every frame while it turns: slower strobes the teeth) */
-        const gears_picture p = picture_of(s);
-        uint32_t key = gears_picture_key(&p);
-        key += !key; /* 0 means none */
-        const bool moved = p.spin != s->art_spin || p.grind > GEARS_SPARKS; /* sparks flicker */
-        if (key != s->art_key || moved) {
-            const jim_canvas art = { s->art, GEARS_ART_W, GEARS_ART_ROWS, GEARS_ART_W, 0, 0, 0 };
-            jim_fill(&art, 0, 0, GEARS_ART_W, GEARS_ART_ROWS, JIM_BLACK);
-            gears_draw_picture(&p, &art);
-            s->art_key = key;
-            s->art_spin = p.spin;
-        }
-    }
 }
 
 /* The shape's value where the saw is whole: a third (sine 0, square two thirds, the narrowest pulse at the top). No
@@ -712,7 +707,6 @@ const jim_module jim_engine_gears = {
     .name = "gears",
     .state_size = sizeof(gears_state),
     .state_align = _Alignof(gears_state),
-    .bulk_size = GEARS_ART_BYTES, /* the screen's art, drawn once a frame */
     .flags = JIM_FLAG_VOICE,
     .params = {
         { "cutoff", 14000 },
@@ -729,6 +723,8 @@ const jim_module jim_engine_gears = {
     .handle_event = handle_event,
     .process = process,
     .draw = draw,
+    .still = still,
+    .draw_still = draw_still,
     .animating = animating,
     .idle = idle,
 };

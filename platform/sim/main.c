@@ -137,10 +137,32 @@ static void json_string(FILE *f, const char *s)
 
 static uint32_t draw_cost_us; /* "draw-cost US" (E89): what a present claims to have taken, as on a slow unit */
 
+/* As the unit (hal_op1.c, E164): the scene drawn once into a list of its calls, the list played into strips of 20
+ * rows, so a golden is the frame the unit shows. A list that overflows: the scene drawn into each strip. */
+static uint16_t frame_words[16384];
+static jim_list frame_list;
+
+static void present(int x0, int y0, int x1, int y1)
+{
+    jim_canvas rec = jim_list_canvas(&frame_list, frame_words, sizeof frame_words / sizeof frame_words[0], x1 - x0, y1 - y0);
+    rec.x0 = x0;
+    rec.y0 = y0;
+    frame_list.clip = (jim_rect){ x0, y0, x1, y1 };
+    jim_os_draw(&rec);
+    for (int y = y0; y < y1; y += 20) {
+        const jim_canvas c = { shown_pixels + y * screen_w + x0, x1 - x0, y1 - y < 20 ? y1 - y : 20, screen_w, x0, y, 0 };
+        if (frame_list.overflow) {
+            jim_os_draw(&c);
+        } else {
+            jim_list_play(&frame_list, &c);
+        }
+    }
+}
+
 uint32_t jim_hal_present(void)
 {
-    shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0, 0 }; /* the whole screen in one pass */
-    jim_os_draw(&shown);
+    present(0, 0, screen_w, screen_h);
+    shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0, 0 };
     return draw_cost_us;
 }
 
@@ -155,8 +177,7 @@ uint32_t jim_hal_present_area(jim_rect a)
     if (a.x1 <= a.x0 || a.y1 <= a.y0) {
         return 0;
     }
-    const jim_canvas c = { shown_pixels + a.y0 * screen_w + a.x0, a.x1 - a.x0, a.y1 - a.y0, screen_w, a.x0, a.y0, 0 };
-    jim_os_draw(&c);
+    present(a.x0, a.y0, a.x1, a.y1);
     shown = (jim_canvas){ shown_pixels, screen_w, screen_h, screen_w, 0, 0, 0 };
     return draw_cost_us;
 }

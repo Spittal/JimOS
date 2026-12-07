@@ -34,12 +34,10 @@ typedef struct gears_picture {
 /* Grind above this throws sparks (a tenth). */
 #define GEARS_SPARKS 3277
 
-/* The art: rows 0-135 of the 320-wide screen (the bottom bar is below), drawn once a frame into big memory by idle()
- * and copied into each strip by draw(): a strip at a time, the gears would be placed and outlined again for every
- * strip they cross (about three each). */
+/* The art: rows 0-135 of the 320-wide screen (the bottom bar is below), a still picture the core keeps (module.h,
+ * still) and redraws when it changes. */
 #define GEARS_ART_W 320
 #define GEARS_ART_ROWS 136
-#define GEARS_ART_BYTES (GEARS_ART_W * GEARS_ART_ROWS * 2)
 
 /* The picture, drawn into any canvas (clipped to rows 0-135). */
 void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas);
@@ -47,7 +45,5 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
 int gears_picture_count(const gears_picture *p);
 /* What the picture looks like but for its motion (the spin, the sparks' flicker), as a number. */
 uint32_t gears_picture_key(const gears_picture *p);
-/* The art's rows the canvas holds, copied into it. */
-void gears_copy_art(const uint16_t *art, const struct jim_canvas *canvas);
 
 #endif

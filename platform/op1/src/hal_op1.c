@@ -99,20 +99,12 @@ typedef struct {
     uint32_t n, present, draw, blocks, last, gap_min, gap_max, gap_sum, gaps;
 } frame_stats;
 static frame_stats frames;
-#if defined(JIM_DIAG_WHOLE)
-/* jimos-os-whole (E160, stage 0 of docs/plans/display.md): the scene drawn once a frame into a whole-screen canvas in
- * cached SDRAM (write-through, E156), then its blocks checksummed and copied as the strips' are (JIM_DIAG_WHOLE 2:
- * each strip of it through L1 first, the better of the two). The trial failed its gate: slower than the strips on
- * every page (E160). Kept to measure against. Never installed. */
-static jim_rgb565 whole[STRIP_W * STRIP_ROWS_MAX] __attribute__((section(".sdram"), aligned(32)));
-#endif
 
-#if defined(JIM_DIAG_LIST)
-/* E164: the scene written down once a present (a list of its drawing calls, in SDRAM through the data cache), then
- * played into each strip in L1. The tape's page: 329 calls, 4.7 KB. */
-static uint16_t list_words[8192] __attribute__((section(".sdram"), aligned(32)));
-static jim_list list;
-#endif
+/* E164: the scene drawn once a present, written down as a list of its drawing calls (in SDRAM, read through the data
+ * cache), then played into each strip in L1: a module's draw() is called once a frame and never sees the strips. The
+ * tape's page: 329 calls, 4.7 KB. A list that overflows: the scene drawn into each strip, as before. */
+static uint16_t list_words[16384] __attribute__((section(".sdram"), aligned(32)));
+static jim_list list __attribute__((section(".sdram")));
 static uint32_t present_rows(int x0, int y0, int x1, int y1);
 
 static int display_off; /* E76: the panel's supply is off: nothing more to show */
@@ -190,19 +182,6 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         frames.gaps++;
     }
     frames.last = t0;
-#if defined(JIM_DIAG_WHOLE)
-    { /* the scene once, the whole of the area; then its blocks as the strips' */
-        const jim_canvas c = { whole + y0 * STRIP_W + x0, x1 - x0, y1 - y0, STRIP_W, x0, y0, 0 };
-        jim_keys_sample();
-        const uint32_t d0 = jim_op1_cycles();
-        jim_os_draw(&c);
-        const uint32_t d1 = jim_op1_cycles();
-        draw_cycles += d1 - d0;
-        jim_keys_sample(); /* (stage 1 samples them during the draw, through a hook in the core: E91) */
-        keys_cycles += jim_op1_cycles() - d1;
-    }
-#endif
-#if defined(JIM_DIAG_LIST)
     {
         jim_canvas c = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], x1 - x0, y1 - y0);
         c.x0 = x0;
@@ -212,39 +191,22 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         jim_os_draw(&c);
         draw_cycles += jim_op1_cycles() - d0;
     }
-#endif
     for (int sy = y0; sy < y1; sy += STRIP) {
         const int th = y1 - sy < STRIP ? y1 - sy : STRIP;
-#if JIM_DIAG_WHOLE == 2
-        /* the second variant: the strip's rows through L1 first (a read through the data cache), so the checksums
-         * and memory DMA's copies read L1 as today's do (E152: DMA from SDRAM to SDRAM is the slow kind) */
-        jim_rgb565 *const src = strip;
-        for (int y = 0; y < th; y++) {
-            const uint32_t *from = (const uint32_t *)(whole + (sy + y) * STRIP_W + x0);
-            uint32_t *to = (uint32_t *)(strip + y * STRIP_W + x0);
-            for (int i = 0; i < (x1 - x0) / 2; i++) {
-                to[i] = from[i];
-            }
-        }
-#elif defined(JIM_DIAG_WHOLE)
-        jim_rgb565 *const src = whole + sy * STRIP_W;
-#else
         jim_rgb565 *const src = strip;
         const jim_canvas c = { strip + x0, x1 - x0, th, STRIP_W, x0, sy, 0 };
         uint32_t d0, d1;
         d0 = jim_op1_cycles();
-#if defined(JIM_DIAG_LIST)
         if (!list.overflow) {
             jim_list_play(&list, &c);
-        } else /* too long a list: the scene itself, as before */
-#endif
-        jim_os_draw(&c);
+        } else { /* too long a list: the scene itself, as before */
+            jim_os_draw(&c);
+        }
         d1 = jim_op1_cycles();
         draw_cycles += d1 - d0; /* E87: the scene drawn, against the copies */
         jim_keys_sample(); /* a fast flick isn't lost while the screen is drawn (E91); not counted as drawing */
         d0 = jim_op1_cycles();
         keys_cycles += d0 - d1;
-#endif
         for (int bx = x0; bx < x1; bx += BLOCK) {
             const int bw = x1 - bx < BLOCK ? x1 - bx : BLOCK;
             const int s = sy / STRIP, b = bx / BLOCK;
