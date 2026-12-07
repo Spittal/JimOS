@@ -8021,3 +8021,57 @@ today's lines (`bench_gears_screen`, every part showing): 4.8x, about 35-40 ms o
 frame. Each part costs 4-5x (rims 2.0 M, black tops 0.7 M, bottom edges 1.0 M, circles most of the rest); batching
 Gears' small strokes into one path saved 2 %. The owner wants one drawing system, so the filler has to get fast.
 
+
+**What the simulator charges** (measured with a loop of each, `bfin-elf-run`, as the PRM 4-21 says): an
+instruction 1 cycle, a 32-bit multiply 3, a 16-bit multiply, DIVQ and SIGNBITS 1, a branch not taken 0 extra, taken
+and predicted 4, mispredicted 8; no load-use or address stalls. `__builtin_clz` is a library call (about 50). An
+estimate built from the instruction trace with these costs came within 3 % of the measured cycles, so it was the
+profiler (per source line, from `--trace-insn` and `addr2line`).
+
+**Steps** (`bench_gears_screen` with the port applied; simulator cycles a picture; Gears' own work, its geometry and
+building the paths, is 0.44 M of each):
+
+| Step | Cycles |
+|---|---|
+| the port on E165's filler | 8.32 M (8.48 M when E165 was logged) |
+| div16 by DIVS + 16 DIVQ (PRM 15-19..15-24) on the Blackfin; the C steps for the host and divisors over 0x7FFF | 7.03 M |
+| sweep: branch-free blend, the right-edge test out of the cell loop (zero coverage still skips the blend) | 6.66 M |
+| the walk: one-cell pieces inline, 16-bit products, signs by mask, no per-piece pointer multiply | 6.32 M |
+| touched groups as bytes, the row's span as ints, alpha by a 16-bit multiply, groups cleared as read | 6.12 M |
+| unit(): the slope off the nearer axis and a polynomial for 1/sqrt(1+t^2) (within 1.3e-4), no square root | 5.71 M |
+| a shape inside its band walks its edges with no clipping tests | 5.58 M |
+| the C division steps out of line (they made the hot code long enough for far branches, 4 cycles each) | 5.43 M |
+| one piece call a row; the slope's division only in the multi-column case | 5.39 M |
+| inside means under 128 px too, so no length test an edge; two group marks and a loop that seldom runs | 5.19 M |
+| a steep edge's true slope (quality, below); the miter join's and the band's divisions by DIVQ | 5.10 M |
+| chain() out of line again (it had been inlined into join, 188 bytes of stack) | 5.14 M |
+
+Tried and dropped: the C division without branches (masks: 8.73 M; conditional moves: 8.91 M, GCC branches anyway),
+always blending (6.75 M against 6.66 M), the multi-column piece out of line (+40 K), skipping four empty groups at
+once (+150 K), two-row edges special-cased (no change), `-O2` (5.40 M) and `-Os` (7.09 M).
+
+`bench_path` (whole canvas, before -> after): 100-px stroke 44.0 K -> 31.2 K (jim_line 20.0 K), circle r 12 140 K ->
+77 K, disc r 12 67 K -> 50 K, dot r 2 18.7 K -> 13.1 K, gear stroked 1.48 M -> 1.06 M, gear filled 760 K -> 584 K.
+
+**Result: 5.14 M against 1.76 M, 2.9x; the target was 2x (3.5 M).** The Gears port is not committed. Where it goes
+now (estimated, a picture): walking edges into cells about 2.4 M (3900 edges, 9800 row pieces, 4200 of them across
+columns), the sweep 1.2 M (23 K cells read, 12 K blended, 22 K groups of 8 visited), the stroker 0.6 M (1600
+segments). The C is near what GCC makes of it: the hot loops spill to the stack and branch round each other; a piece
+costs 40-50 cycles where its arithmetic is about 20. What is left is two kernels in assembly, the sweep's cell loop
+(about 0.3-0.4 M estimated) and the edge walk (about 1 M), which would bring it to about 3.5-3.8 M: to be measured on
+the unit (AGENTS.md), as must DIVQ (the simulator only).
+
+**Quality:** the slope of an edge was capped at one pixel a column, so a steep edge's piece across a column got too
+little height in its first column and too much in the next (up to a third of a pixel's coverage moved one pixel
+over); it is now the edge's own. Normals are rounded the same either way round. test_gfx_path's screen: 514 of 51200
+pixels differ, at most 32/255 a channel, along steep lines and round edges; side by side at 3x and 8x, the same
+picture. Strips equal whole and list equals direct still hold.
+
+**Stack:** the deepest jim_stroke chain is draw 220 + stroke_to 40 + join 24 + chain 164 + walk_rows 68 bytes (+4 a
+clipping split), against 232 + 24 + 24 + 160 + 56 a level before (`-fstack-usage`). L1 unchanged (bank B 316 bytes
+free): no table was added.
+
+**For the unit:** the cells (16 KB) are cached SDRAM written through; every cell write goes out. Drawn outside the
+present (Gears' still picture in `idle()`), the filler could use the strip buffer in L1 instead: a
+`jim_path_scratch(void *, size_t)` that points the band's cells there (and clears them) for the call's duration. The
+simulator can't show it; measure it on the unit with the kernels.
