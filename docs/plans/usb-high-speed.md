@@ -1,6 +1,7 @@
 # USB high speed, the screen stream, and recording video
 
-**Status:** planned 2026-12-05. The owner: support USB high speed, so the unit can stream its screen and its audio
+**Status:** planned 2026-12-05; the order of the work, with USB audio, is in
+[usb-audio.md](usb-audio.md#the-implementation-plan-2026-12-07-with-high-speed) (2026-12-07). The owner: support USB high speed, so the unit can stream its screen and its audio
 live; the first use is `jimos record`, a video of a session (the screen where the OP-1's screen sits, the sound, the
 keys being pressed).
 

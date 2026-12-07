@@ -1,6 +1,7 @@
 # USB audio, and syncing to other gear (M7)
 
-**Status:** planned 2026-12-03. The owner: "USB audio... keep in mind things like Ableton Link and stuff should be
+**Status:** planned 2026-12-03; the implementation plan below, with high speed (2026-12-07, the owner: "plan one and
+five and then implement"). The owner: "USB audio... keep in mind things like Ableton Link and stuff should be
 considered, not necessarily supported but can be added with a utility module".
 
 ## What the OP-1 has
@@ -34,6 +35,70 @@ Each step is proved first in op1emu where its USB/IP allows (endpoints there com
 E128), then on the unit from RAM with the self-restarting test image (`jimos-os-miditest`'s pattern). macOS's Audio
 MIDI Setup and a recording at 44.1 kHz in a DAW are the judge. Isochronous transfers are new to the driver, so
 `usb.c` gains them carefully, endpoint 0 and the developer commands untouched.
+
+## The implementation plan (2026-12-07), with high speed
+
+USB audio and high speed ([usb-high-speed.md](usb-high-speed.md)) are planned as one sequence: the endpoint map
+depends on the speed, and both need the same new piece, USB served from an interrupt.
+
+### What the manuals settle
+
+- **Isochronous endpoints are served on the start-of-frame interrupt** (HRM p26-33 to 26-37, "Peripheral Mode, ISO
+  IN/OUT"): ISO_T or ISO_R in the endpoint's CSR, the first two packets preloaded (double-buffered), then an ISR on
+  SOF (USB_INTRUSBE's SOF bit) loads each next packet and sets TXPKTRDY, or takes each received one.
+- **An audio packet is "large":** 44.1 kHz, 16-bit stereo is 44 or 45 frames a millisecond, 176-180 bytes, over the
+  128-byte FIFOs of endpoints 1-4. Audio goes on endpoints 5-7 (1024-byte FIFOs, Table 26-1) at either speed.
+- **The USB controller's interrupts** are USB_INT0-2 (peripheral IDs 52-54: SIC_IMASK1 bits 20-22, SIC_IAR6),
+  IVG10 by default; USB_GLOBINTR picks which line each source drives (p26-102). The driver today routes them all to
+  INT0, unmasked nowhere, and polls.
+- **Anomaly 05000483** (silicon 0.2, the unit's): a core read of one endpoint's FIFO interrupted by a read of
+  another's is corrupted. Once an ISR touches a FIFO, every main-loop FIFO read (endpoint 0's setup and data, MIDI's
+  endpoint 1, disk mode's endpoint 2) runs with interrupts off, and none sits in a branch's shadow (three NOPs), or
+  goes through the USB DMA.
+- **Priority.** The audio render (IVG11) takes up to about 1.3 ms of its 2.9 ms; an SOF ISR waiting behind it misses
+  frames even with two packets queued. So the USB ISR sits **above** the render (IVG10, its default), and is short (a
+  packet is 90 half-word moves, a few microseconds): the render is never late for it. The render's handler then has
+  to allow nesting (RETI pushed), and the stack (least free 480 bytes, E181) takes the USB ISR's frame on top: measured,
+  and the stack moved to more room if it gets close.
+
+### The steps
+
+0. **Does the unit negotiate high speed?** One RAM run (the self-restarting test image's pattern, E128, built as
+   `jimos-os-hs`): USB_POWER with HS_ENABLE as TE-BOOT sets it (0x20, then SOFT_CONN: 0x60, E30), the device
+   qualifier answered, and at high speed only the vendor interface offered (MIDI's 64-byte bulk endpoint isn't legal
+   there). The log says HS_MODE; the Mac's `system_profiler SPUSBDataType` says the speed; the developer commands must
+   all still work. Processor-only, no chip written. Either answer decides the map: high speed (the table in
+   usb-high-speed.md) or full speed (audio on 5 and 6, MIDI stays on 1).
+1. **USB from an interrupt.** USB_INT0 unmasked at IVG10 for SOF and the audio endpoints only; endpoint 0, MIDI and
+   disk mode stay polled in the main loop, their FIFO reads with interrupts off (05000483). The SOF ISR counts frames,
+   timestamps them against the codec's frame count (both clocks seen at once), and does nothing else yet. Proved:
+   MIDI, disk mode and every developer command unchanged; audio late 0; the stack's least free logged.
+2. **OP-1 to computer** (UAC1, isochronous IN, asynchronous). The render (IVG11) appends the master after its effects
+   (what the album records) to a ring in L1; the SOF ISR sends 44 or 45 frames a packet, one more or less when the
+   ring drifts from half full (the codec's crystal is the master; the computer follows the packet lengths). The
+   descriptors: audio control with its header listing the streaming interfaces and MIDI's, an input terminal "OP-1",
+   an output terminal "USB streaming", the streaming interface with alternate setting 0 (no bandwidth) and 1 (16-bit
+   stereo, 44.1 kHz, async), the endpoint's maximum 180 bytes (FS) or the high-speed equivalent. Judged by: macOS's
+   Audio MIDI Setup lists "OP-1" as an input; a DAW records a 1 kHz tone from the OP-1 without clicks for 10
+   minutes (the recording checked with `tools/audio_stats.py`: no gaps, no repeats); audio late 0 on the unit.
+3. **Computer to OP-1** (isochronous OUT, asynchronous with a feedback endpoint). The SOF ISR takes each packet into a
+   second ring; the render reads it as the input source "usb" beside mic and line. The feedback endpoint (endpoint 3
+   or 4, isochronous IN, 3 bytes 10.14 at full speed, 4 bytes 16.16 at high speed) reports the codec's real rate,
+   measured against SOF over a second. Judged by: the Mac plays into the OP-1 (output device "OP-1") for 10 minutes
+   with the ring neither emptying nor filling; a tone in, recorded on the tape, checked for gaps.
+4. **Both at once,** and the setting for what goes out (the master, the tape, the input), in the settings page.
+5. **High speed in the driver** (if step 0 says yes): HS_ENABLE; the device qualifier and the other-speed
+   configuration; packet sizes by the negotiated speed; MIDI to endpoint 5 (bulk 512), disk mode's bulk to endpoint 5
+   in its own configuration; audio unchanged on 6 (one packet every 8 microframes, bInterval 4). Full speed stays the
+   fallback when HS_MODE is 0, and on a USB 1.1 port.
+6. **The screen stream** (endpoint 7, bulk IN, high speed only): the display's changed 32-wide blocks as they are
+   copied (E89), with the frame's time; a frame the stream can't take is dropped, never waited for.
+7. **`jimos record OUT.mp4`:** the simulator's version first (no hardware: `jimos-sim`'s virtual clock, frames and
+   audio exactly in step), then from the unit, live: the screen stream, the USB audio and the input events,
+   timestamped against USB frames.
+
+Steps 0 and 7's simulator version need nothing else; 1 comes before 2-6. Each step is its own experiment entry, run
+on the unit from RAM, the developer commands checked every time.
 
 ## Syncing: where Ableton Link fits
 
