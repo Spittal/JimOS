@@ -8110,3 +8110,11 @@ screen hash (0x14706a79) changed on purpose: smoother edges, the same picture (l
 The frame clock now counts a still picture drawn for the frame, and drawing may take half the main loop (it was a
 quarter, E89): **on the unit, Gears with 8 notes at about 19 frames a second** (gaps 49-59 ms; the picture 23 ms,
 the present 3.7 ms), back to 30 when it stops; the tape at 30; 0 late; stack least free 516 bytes; no crash.
+
+**Released, not installed (2026-12-07):** `SOUND27.OP1` (package sha256 adad47a5…, main at 319a4ed): one draw a
+frame played into the strips (E164), still pictures kept by the core (E166), the anomaly-05000245 fix (E168), the
+path API and its faster filler (E165, E168), Gears drawn with paths, the old lines deleted, the partial redraw and the
+modules' strip checks gone. Checks: `check.sh --device --full` (85 Blackfin, 96 host with the UI sessions); the four
+nets from RAM (hang, NMI, crash, stall: each restarted into the installed image by itself and was reported at the next
+boot); the bursttest (`ppi 00080800`, 0 late); a dry run from RAM (mounted in 1.01 s, the setup restored, 0 late,
+stack least free 556 bytes, no crash); the emulator gate (the panel 106 steps and the display's 27 values as TE-BOOT).
