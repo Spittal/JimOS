@@ -13,6 +13,7 @@
 #include "safe_finder.h"
 #include "jim/store.h"
 #include "drum_env_page.h"
+#include "splash.h"
 #include "voice_page.h"
 #include "storage_page.h"
 
@@ -109,6 +110,9 @@ static struct {
     struct { uint8_t unit, place; int8_t param; } target[JIM_UNITS][JIM_MODS_MAX]; /* each modulator's target (T4) */
     uint32_t last_input; /* ms */
     int asleep;
+    int splash_wanted;   /* the platform shows the start screen (jim_os_splash): the unit does, the simulator if asked */
+    int splash;          /* the start screen is up: until the setup is back (live.c), at least the animation */
+    uint32_t splash_from, splash_drawn; /* ms: when it went up; the time its last frame showed */
     uint32_t next_step;  /* ms */
     int logo_x, logo_y;  /* the logo's top left */
     int dx, dy;          /* +1 or -1 a step */
@@ -1120,7 +1124,8 @@ void jim_os_draw(const jim_canvas *c)
 {
     jim_ui_set_load(os.load); /* the bottom bar's CPU meter (the owner, 2026-12-03) */
     draw_scene(c);
-    if (!os.standby && !os.low_since && !os.asleep && !os.finder && !os.settings && !os.crash_lines && !os.help) {
+    if (!os.standby && !os.low_since && !os.splash && !os.asleep && !os.finder && !os.settings && !os.crash_lines &&
+        !os.help) {
         draw_popup(c);
     }
 }
@@ -1138,6 +1143,12 @@ static void draw_scene(const jim_canvas *c)
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_help(c, "battery low", lines, 2);
         jim_ui_bar(c, "battery", "", os.battery, os.charging, 0, 0);
+        return;
+    }
+    if (os.splash) {
+        const uint32_t ms = os.now_ms - os.splash_from;
+        os.splash_drawn = ms;
+        jim_splash_draw(c, ms, ms >= JIM_SPLASH_ANIMATION_MS);
         return;
     }
     if (os.asleep) {
@@ -1523,6 +1534,9 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     }
     os.last_input = now_ms;
     os.asleep = 0;
+    os.splash = os.splash_wanted;
+    os.splash_from = now_ms;
+    os.splash_drawn = 0;
     os.battery = jim_hal_battery_percent();
     os.charging = jim_hal_battery_charging();
     os.load = jim_os_cpu_metered() ? (int)jim_os_cpu_total() : -1;
@@ -1768,8 +1782,8 @@ static void midi_note_off(uint8_t note)
 void jim_os_midi(uint8_t status, uint8_t data1, uint8_t data2)
 {
     const uint8_t kind = status & 0xF0u, note = data1 & 0x7Fu;
-    if (os.standby) {
-        return;
+    if (os.standby || os.splash) {
+        return; /* the start screen: as the keyboard, nothing plays yet */
     }
     if (kind == 0x80u || (kind == 0x90u && data2 == 0)) {
         midi_note_off(note);
@@ -2120,6 +2134,9 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     if (os.standby) {
         return; /* the switch is off: nothing plays */
     }
+    if (os.splash) {
+        return; /* the start screen: nothing plays until the setup is back, so nothing changes under the player */
+    }
     os.last_input = now_ms;
     if (os.asleep) {
         os.asleep = 0; /* the first input only wakes the screen */
@@ -2447,6 +2464,56 @@ static int shown_load(int load)
 
 static void loading_notice(uint32_t now_ms);
 
+/* The start screen (splash.h): its frames while it animates, then a frame each time its dots move; down once the setup
+ * is back (live.c) and any sample it named has loaded (E147's settling), or at SPLASH_CAP_MS whatever happened (a
+ * store that doesn't mount: the defaults, as before). The player's last mode was put back by the restore. */
+#define SPLASH_CAP_MS 8000u
+static void splash_tick(uint32_t now_ms)
+{
+    if (!os.splash) {
+        return;
+    }
+    const uint32_t ms = now_ms - os.splash_from;
+    const int ready = jim_live_restored() && !jim_audio_settling();
+    if ((ready && ms >= JIM_SPLASH_ANIMATION_MS) || ms >= SPLASH_CAP_MS) {
+        os.splash = 0;
+        os.last_input = now_ms; /* the screensaver counts from here */
+        os.dirty = 1;
+        char line[48] = "start screen down at ";
+        char n[12];
+        jim_decimal(n, (int32_t)ms);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ready ? " ms: the setup is back" : " ms: gave up waiting for the setup");
+        jim_hal_log(ready ? JIM_LOG_INFO : JIM_LOG_WARN, "os", line);
+        return;
+    }
+    if (ms < JIM_SPLASH_ANIMATION_MS || ms / 150u != os.splash_drawn / 150u) {
+        os.dirty = 1; /* a frame every FRAME_MS while it animates; after, as the dots move */
+    }
+}
+
+void jim_os_splash(int on)
+{
+    os.splash_wanted = on != 0;
+    os.splash = os.splash_wanted; /* up from now (jim_os_start puts it up again at the start) */
+    os.splash_from = os.now_ms;
+    os.splash_drawn = 0;
+    os.dirty = 1;
+}
+
+int jim_os_mode_now(void)
+{
+    return os.mode;
+}
+
+void jim_os_restore_mode(int mode)
+{
+    if (mode >= 0 && mode < MODE_COUNT && mode != os.mode) {
+        switch_mode(mode);
+        os.dirty = 1;
+    }
+}
+
 void jim_os_tick(uint32_t now_ms)
 {
     os.now_ms = now_ms;
@@ -2458,6 +2525,7 @@ void jim_os_tick(uint32_t now_ms)
         jim_live_tick(now_ms, held);
     }
     jim_os_pass_mark("live");
+    splash_tick(now_ms);
     if (os.standby) {
         os.last_input = now_ms; /* no screensaver: the screen is black already */
     }

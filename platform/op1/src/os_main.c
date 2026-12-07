@@ -768,6 +768,7 @@ int main(void)
      * columns 0-316 and rows 0-146 visible; the bezel hides columns 317-319 and rows 147-159. Other panels: all
      * of it, until measured. */
     const jim_rect safe = { 0, 0, panel.script == 'S' ? 317 : screen.width, panel.script == 'S' ? 147 : screen.height };
+    jim_os_splash(1); /* the start screen until the setup is back from the store (the owner, 2026-12-06) */
     jim_os_start(screen.width, screen.height, safe, 0);
     {
         char line[32], n[8];

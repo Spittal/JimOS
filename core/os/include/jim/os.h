@@ -44,6 +44,15 @@ void jim_os_power(int on, uint32_t now_ms);
 /* 1 while in standby (E74, E83: the switch off, or the battery ran low): the platform may power the panel down. */
 int jim_os_standby(void);
 void jim_os_crash(const char *const *lines, int count);
+/* The start screen (the owner, 2026-12-06): with `on`, jim_os_start puts up the JimOS logo animating in, and keeps it
+ * until the setup kept across restarts is back and its samples have loaded (at least the animation's 1.8 s, at most
+ * 8 s); input and MIDI are ignored meanwhile. The unit shows it; the simulator only when a session asks ("splash").
+ * Before jim_os_start (the simulator's "splash": after it, up from then). */
+void jim_os_splash(int on);
+/* For the setup kept across restarts (live.c): the mode on screen (synth, drum, tape, mixer: os.c's order), and the
+ * mode put back as it was saved (an unknown one ignored). */
+int jim_os_mode_now(void);
+void jim_os_restore_mode(int mode);
 
 /*
  * Sound (E48). The platform chooses the instrument and gives its state memory (state_size bytes, aligned as

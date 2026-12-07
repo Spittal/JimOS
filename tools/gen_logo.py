@@ -127,8 +127,26 @@ def logo() -> list[list[int]]:
     return out
 
 
+def pieces(bits: list[list[int]]) -> list[tuple[int, int, int, int]]:
+    """The face and each letter: the box around its lit pixels (x0, y0, x1, y1; ends exclusive), left to right."""
+    width = len(bits[0])
+    lit = [any(row[x] for row in bits) for x in range(width)]
+    out, start = [], None
+    for x, v in enumerate(lit + [False]):
+        if v and start is None:
+            start = x
+        elif not v and start is not None:
+            ys = [y for y, row in enumerate(bits) if any(row[start:x])]
+            out.append((start, ys[0], x, ys[-1] + 1))
+            start = None
+    return out
+
+
 def render() -> str:
     bits = logo()
+    boxes = pieces(bits)
+    assert len(boxes) == 1 + len(LETTERS), "the face, then one box a letter"
+    piece_lines = "\n".join(f"    {{ {a}, {b}, {c}, {d} }}," for a, b, c, d in boxes)
     height, width = len(bits), len(bits[0])
     stride = (width + 7) // 8
     lines = []
@@ -144,21 +162,32 @@ def render() -> str:
 #include "jim/ui.h"
 
 _Static_assert(JIM_UI_LOGO_W == {width} && JIM_UI_LOGO_H == {height}, "jim/ui.h's logo size is the generated one");
+_Static_assert(JIM_UI_LOGO_PIECES == {len(boxes)}, "jim/ui.h's piece count is the generated one");
 
 /* The JimOS logo: {width} x {height}, a row every {stride} bytes, the leftmost pixel in a byte's top bit. */
 static const uint8_t logo_bits[JIM_UI_LOGO_H][{stride}] = {{
 {body}
 }};
 
-void jim_ui_logo(const jim_canvas *c, int x, int y, jim_rgb565 colour)
+/* The face, then each letter of "JimOS": the box around its pixels, in the logo's own coordinates. */
+const jim_rect jim_ui_logo_pieces[JIM_UI_LOGO_PIECES] = {{
+{piece_lines}
+}};
+
+void jim_ui_logo_part(const jim_canvas *c, int x, int y, jim_rect part, jim_rgb565 colour)
 {{
-    if (x >= c->x0 + c->width || x + JIM_UI_LOGO_W <= c->x0 || y >= c->y0 + c->height || y + JIM_UI_LOGO_H <= c->y0) {{
+    part.x0 = part.x0 < 0 ? 0 : part.x0;
+    part.y0 = part.y0 < 0 ? 0 : part.y0;
+    part.x1 = part.x1 > JIM_UI_LOGO_W ? JIM_UI_LOGO_W : part.x1;
+    part.y1 = part.y1 > JIM_UI_LOGO_H ? JIM_UI_LOGO_H : part.y1;
+    if (x + part.x0 >= c->x0 + c->width || x + part.x1 <= c->x0 || y + part.y0 >= c->y0 + c->height ||
+        y + part.y1 <= c->y0) {{
         return; /* E87: most tiles miss it */
     }}
-    for (int row = 0; row < JIM_UI_LOGO_H; row++) {{
+    for (int row = part.y0; row < part.y1; row++) {{
         int run = -1; /* where the lit run on this row began */
-        for (int col = 0; col <= JIM_UI_LOGO_W; col++) {{
-            const int lit = col < JIM_UI_LOGO_W && (logo_bits[row][col >> 3] & (0x80u >> (col & 7)));
+        for (int col = part.x0; col <= part.x1; col++) {{
+            const int lit = col < part.x1 && (logo_bits[row][col >> 3] & (0x80u >> (col & 7)));
             if (lit && run < 0) {{
                 run = col;
             }} else if (!lit && run >= 0) {{
@@ -167,6 +196,11 @@ void jim_ui_logo(const jim_canvas *c, int x, int y, jim_rgb565 colour)
             }}
         }}
     }}
+}}
+
+void jim_ui_logo(const jim_canvas *c, int x, int y, jim_rgb565 colour)
+{{
+    jim_ui_logo_part(c, x, y, (jim_rect){{ 0, 0, JIM_UI_LOGO_W, JIM_UI_LOGO_H }}, colour);
 }}
 """, width, height
 

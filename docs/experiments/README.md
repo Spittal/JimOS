@@ -7902,3 +7902,36 @@ before `draw()`. Without the memory, `draw_still` is called every frame into the
 is its picture's key with the spin (and the frame, while sparks flicker). `test_engine_gears`' golden hash is
 unchanged. One golden changed on purpose: `finder-applied.png`, after the safe area shrinks: Gears' art had covered
 the bottom bar's rows (it always copied 136 rows); the core's picture stops above the bar, and the bar shows.
+
+## E167: The start screen: the logo animating in until the setup is back, then the mode left (2026-12-06, the owner)
+
+**Why.** At a start the unit showed synth mode with the default sound, then about 2 s later (the store's mount, E153:
+2.1 s) the setup kept across restarts arrived and the sound changed under the player. The owner chose a start screen
+over always starting in tape: "startup screen is fine, a fun animation of JimOS logo animating in".
+
+**What.** `core/os/src/splash.c` (drawing only) and os.c (when): from `jim_os_start` the JimOS logo animates in. The
+face opens from its middle row (0-450 ms). J, i, m, O, S drop one by one in the encoders' colours with two bounces
+(250-1140 ms). A sweep turns them white (1250-1650 ms). The screen stays at least 1.8 s, then until `jim_live_restored()`
+and no sample is still settling (E147); past 1.8 s four dots take turns under the logo. Cap: 8 s, then the shell as
+before with a warning (a store that never mounts). Keys, encoders and MIDI are ignored while it's up, so nothing plays
+or changes. Frames at the shell's frame clock while it animates, then one each 150 ms as the dots move, so the mount's
+steps between passes keep their time. Log: `os: start screen down at N ms: the setup is back`.
+
+**The mode left.** The setup (live.c) gains a last record, `'W'` u8 mode (synth, drum, tape, mixer), put back by the
+restore behind the start screen. Older JimOS stop reading at it, having read everything else. A mode change alone
+isn't saved (that would be a store write at each mode key): it goes with the next save, and always with the power
+switch's (`jim_live_save` compares the mode too).
+
+**The logo.** `tools/gen_logo.py` now also emits `jim_ui_logo_part` (the bitmap's pixels inside a box) and
+`jim_ui_logo_pieces` (the face's and each letter's box), so the animation moves pieces without hard-coded pixels.
+
+**Simulator.** Off by default, so the other sessions keep their timing; the `splash` command raises it.
+`tests/ui/splash.jss`: a setup saved in drum mode (`data/drum_mode.setup`, made by the simulator: `press drum`, then
+`switch off`), the start screen at 300, 700 and 1400 ms (goldens splash-face, -drop, -sweep), drum and f3 pressed
+meanwhile and silent, down at 1816 ms, then drum mode with the restored kit (splash-drum). A first version restarted
+the shell for `splash`, and the restore in the same instant overflowed the audio's event queue ("refused: busy"): a
+simulator artefact (the unit starts the shell once, and restores 2 s later); `splash` no longer restarts.
+
+**For the unit (not yet run: the unit was held by another session):** from RAM, expect the animation, then
+`live: setup restored` and `start screen down at` about 2.1-2.5 s, the mode last used, no sound change after it shows,
+0 late. Watch the mount's time against E153's 2.1 s (the start screen draws while it mounts).

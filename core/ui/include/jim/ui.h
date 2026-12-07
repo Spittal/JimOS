@@ -74,6 +74,12 @@ void jim_ui_note(const char *name, const char *value, int x, int y, int w, int h
 #define JIM_UI_LOGO_W 137
 #define JIM_UI_LOGO_H 36
 void jim_ui_logo(const jim_canvas *c, int x, int y, jim_rgb565 colour);
+/* The logo's pieces (the start screen animates them): the face, then each letter of "JimOS", as the box around its
+ * pixels in the logo's coordinates. jim_ui_logo_part draws the logo's pixels inside `part` (logo coordinates), each
+ * where jim_ui_logo would put it with its top left at (x, y). */
+#define JIM_UI_LOGO_PIECES 6
+extern const jim_rect jim_ui_logo_pieces[JIM_UI_LOGO_PIECES];
+void jim_ui_logo_part(const jim_canvas *c, int x, int y, jim_rect part, jim_rgb565 colour);
 int jim_ui_count(void);
 const jim_ui_item *jim_ui_item_at(int index);
 const jim_ui_item *jim_ui_find(const char *name); /* or 0 */

@@ -39,6 +39,8 @@
  *   store put FILE PATH      a file (relative to the script) into the store at PATH (the rest of the line; ADR 0009)
  *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
  *   expect midi out S D1 D2  the next MIDI message the keyboard sent for outside (hexadecimal; M7)
+ *   splash                   the start screen up from now, as the unit starts (the logo animating in,
+ *                            until the setup is back: put live/setup in the store first to see a restore)
  *   module probe|gears|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
  *                            name, so the host refuses it), the shell restarted
  *
@@ -624,6 +626,8 @@ static void run_line(char *line)
         }
     } else if (!strcmp(command, "wait") && a) {
         advance(duration(a));
+    } else if (!strcmp(command, "splash")) {
+        jim_os_splash(1);
     } else if (!strcmp(command, "module") && a) {
         static uint64_t probe_state[64];
         if (!strcmp(a, "probe")) {

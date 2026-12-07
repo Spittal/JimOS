@@ -13,7 +13,9 @@
 /* Every main-loop pass: restores once the store is ready, then saves when the setup has changed and settled.
  * `keys_held`: a keyboard key is down (no saving then). */
 void jim_live_tick(uint32_t now_ms, int keys_held);
-/* Saves now if anything changed since the last save (the power switch off). */
+/* Saves now if anything changed since the last save, the mode on screen included (the power switch off). */
 void jim_live_save(void);
+/* Whether the setup has been read back (or found missing) since the start: the start screen waits for it. */
+int jim_live_restored(void);
 
 #endif

@@ -8,6 +8,9 @@
  *       modulators (jim_sound_capture_chain)
  *   'O' u8 channel, u8 sound, u8 user, u8 id length, the engine's id, u8 name length, the preset's name: where a sound
  *       came from (the browser's dot)
+ *   'W' u8 mode: the mode on screen (jim_os_mode_now), put back at the start (the start screen, splash.h). Last, so an
+ *       older JimOS, which stops at it, has read everything else. A mode change alone isn't saved (a write at each
+ *       press of a mode key); it goes with the next save, and the power switch's.
  * Unknown records end the reading (a newer JimOS's: what came before is used).
  */
 #include "live.h"
@@ -31,7 +34,8 @@ static jim_sound one JIM_OS_SLOW;
 
 /* L1: small, zeroed at start. */
 static struct {
-    uint8_t restored, baseline; /* baseline: the next check takes the signature as saved (loads land a pass later) */
+    uint8_t restored, baseline, saved_mode; /* saved_mode: the mode in the file (the 'W' record) */
+    uint8_t unused_; /* baseline: the next check takes the signature as saved (loads land a pass later) */
     uint32_t next_check, saved_sig, seen_sig, seen_at;
 } live;
 
@@ -279,6 +283,11 @@ JIM_COLD static int32_t make(void)
             }
         }
     }
+    if (LIVE_MAX - at < 6u) {
+        return -1;
+    }
+    file[at++] = 'W'; /* the mode on screen: last (the format above) */
+    file[at++] = (uint8_t)jim_os_mode_now();
     put32(file + at, jim_sound_crc32(file, at));
     return (int32_t)(at + 4u);
 }
@@ -289,7 +298,8 @@ JIM_COLD void jim_live_save(void)
         return; /* what's on storage hasn't been read yet: never overwrite it with the defaults */
     }
     const uint32_t sig = signature();
-    if (sig == live.saved_sig) {
+    const uint8_t mode = (uint8_t)jim_os_mode_now();
+    if (sig == live.saved_sig && mode == live.saved_mode) {
         return;
     }
     const int32_t n = make();
@@ -299,6 +309,7 @@ JIM_COLD void jim_live_save(void)
         return;
     }
     live.saved_sig = signature(); /* after: a sample written while saving counts as saved */
+    live.saved_mode = mode;
     live.seen_sig = live.saved_sig;
     jim_hal_log(JIM_LOG_INFO, "live", "setup saved");
 }
@@ -337,7 +348,11 @@ JIM_COLD static void restore(uint32_t bytes)
     const uint32_t end = bytes - 4u;
     uint32_t at = 5;
     while (at < end) {
-        if (file[at] == 'C' && end - at >= 6u) {
+        if (file[at] == 'W' && end - at >= 2u) {
+            live.saved_mode = file[at + 1u];
+            jim_os_restore_mode(file[at + 1u]);
+            at += 2u;
+        } else if (file[at] == 'C' && end - at >= 6u) {
             const uint32_t n = get32(file + at + 2u);
             if (n > end - at - 6u) {
                 break;
@@ -413,6 +428,11 @@ JIM_COLD static void restore(uint32_t bytes)
         }
     }
     jim_hal_log(JIM_LOG_INFO, "live", "setup restored");
+}
+
+JIM_COLD int jim_live_restored(void)
+{
+    return live.restored;
 }
 
 JIM_COLD void jim_live_tick(uint32_t now_ms, int keys_held)
