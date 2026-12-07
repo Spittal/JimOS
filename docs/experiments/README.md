@@ -8101,3 +8101,12 @@ with the C filler**, frames 27 a second instead of 30; stack least free 588 byte
 and working state are static structs in SDRAM (write-through) where the C keeps them in registers; the simulator has
 no memory model. Not merged (the branch is kept). The simulator's ranking can't be trusted for memory-bound code:
 measure on the unit first. What's left for Gears: 21 ms with paths against 6.1 ms with today's lines.
+
+**One drawing system (2026-12-07; the owner: "yes" to switching Gears, "I do like the nice smooth aliasing").** Gears
+draws with paths; `jim_line`, `jim_polyline`, `jim_polygon` and core/gfx/src/shapes.c are deleted, with their test
+(`test_gfx_shapes`: its colour-mix test is now `test_gfx_blend`), `bench_shapes`, and the svg prototype
+(`bench/svg`, `bench_svg`; in git history). Lines, curves and shapes are `jim/path.h` only. Gears' goldens and its
+screen hash (0x14706a79) changed on purpose: smoother edges, the same picture (looked at: start, square, octave).
+The frame clock now counts a still picture drawn for the frame, and drawing may take half the main loop (it was a
+quarter, E89): **on the unit, Gears with 8 notes at about 19 frames a second** (gaps 49-59 ms; the picture 23 ms,
+the present 3.7 ms), back to 30 when it stops; the tape at 30; 0 late; stack least free 516 bytes; no crash.

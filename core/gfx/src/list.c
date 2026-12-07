@@ -8,7 +8,7 @@
 
 #include <stddef.h>
 
-enum { L_CLIP = 1, L_FILL, L_TEXT, L_LINES, L_POLYGON, L_IMAGE, L_PATH };
+enum { L_CLIP = 1, L_FILL, L_TEXT, L_IMAGE, L_PATH };
 enum { W_KIND, W_WORDS, W_Y0, W_Y1, W_HEAD };
 #define PTR_WORDS ((sizeof(void *) + 1u) / 2u)
 
@@ -93,33 +93,6 @@ int jim_list_text(const jim_canvas *c, int x, int y, int scale, const char *s, j
         }
     }
     return end;
-}
-
-void jim_list_points(const jim_canvas *c, const jim_point *points, int count, int closed, int width,
-                     jim_rgb565 colour, int alpha)
-{
-    int top = points[0].y, bottom = points[0].y;
-    for (int i = 1; i < count; i++) {
-        top = points[i].y < top ? points[i].y : top;
-        bottom = points[i].y > bottom ? points[i].y : bottom;
-    }
-    const int y0 = (top - width) / JIM_SUB - 1, y1 = (bottom + width) / JIM_SUB + 2;
-    if (y1 <= c->y0 || y0 >= c->y0 + c->height || count > 4000) {
-        return;
-    }
-    clip(c);
-    uint16_t *w = take(c->list, width ? L_LINES : L_POLYGON, W_HEAD + 5u + 2u * (uint32_t)count, y0, y1);
-    if (w) {
-        w[0] = (uint16_t)count;
-        w[1] = (uint16_t)closed;
-        w[2] = (uint16_t)width;
-        w[3] = colour;
-        w[4] = (uint16_t)alpha;
-        jim_point *to = (jim_point *)(w + 5);
-        for (int i = 0; i < count; i++) {
-            to[i] = points[i];
-        }
-    }
 }
 
 /* A path: its style (width 0: a fill), its box, then its words. */
@@ -228,18 +201,6 @@ void jim_list_play(const jim_list *list, const jim_canvas *c)
             break;
         case L_TEXT:
             (void)jim_text(&now, (int16_t)a[0], (int16_t)a[1], a[2], (const char *)(a + 4), a[3]);
-            break;
-        case L_LINES: {
-            const jim_point *p = (const jim_point *)(a + 5);
-            if (a[0] == 2 && !a[1]) {
-                jim_line(&now, p[0].x, p[0].y, p[1].x, p[1].y, a[2], a[3], a[4]);
-            } else {
-                jim_polyline(&now, p, a[0], a[1], a[2], a[3], a[4]);
-            }
-            break;
-        }
-        case L_POLYGON:
-            jim_polygon(&now, (const jim_point *)(a + 5), a[0], a[3]);
             break;
         case L_IMAGE: {
             const jim_rgb565 *pixels;

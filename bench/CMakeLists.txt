@@ -58,12 +58,6 @@ target_link_libraries(bench_os_audio PRIVATE jim_os)
 add_test(NAME bench_os_audio COMMAND bench_os_audio)
 set_tests_properties(bench_os_audio PROPERTIES LABELS bench)
 
-# Lines and polygons, and Gears' screen built from them, in strips as on the unit; see bench_shapes.c.
-jim_add_sim_executable(bench_shapes bench_shapes.c)
-target_link_libraries(bench_shapes PRIVATE jim_engine_gears jim_gfx)
-add_test(NAME bench_shapes COMMAND bench_shapes)
-set_tests_properties(bench_shapes PROPERTIES LABELS bench)
-
 # The shell's frame drawn in strips as on the unit (E151); see bench_os_draw.c.
 jim_add_sim_executable(bench_os_draw bench_os_draw.c ${PROJECT_SOURCE_DIR}/tests/support/hal_store_none.c)
 target_link_libraries(bench_os_draw PRIVATE jim_os jim_engine_gears gcc) # libgcc last: the shell divides
@@ -100,14 +94,6 @@ jim_add_sim_executable(bench_gears_screen bench_gears_screen.c)
 target_link_libraries(bench_gears_screen PRIVATE jim_engine_gears jim_gfx gcc)
 add_test(NAME bench_gears_screen COMMAND bench_gears_screen)
 set_tests_properties(bench_gears_screen PROPERTIES LABELS bench)
-
-# SVG prototype (E158, docs/plans/svg.md): parsing, the exact-area filler and stroker, against today's lines; see
-# bench_svg.c. A throwaway for measuring: nothing outside bench/ uses bench/svg/.
-jim_add_sim_executable(bench_svg bench_svg.c svg/raster.c svg/parse.c)
-target_include_directories(bench_svg PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(bench_svg PRIVATE jim_gfx)
-add_test(NAME bench_svg COMMAND bench_svg)
-set_tests_properties(bench_svg PROPERTIES LABELS bench)
 
 # A frame in the unit's 8 strips against the same frame drawn whole (docs/plans/display.md, E160); see
 # bench_os_frame.c.

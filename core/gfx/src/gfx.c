@@ -38,6 +38,27 @@ static const struct {
 };
 static const uint8_t unknown[JIM_GLYPH_H] = { 0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F };
 
+/* RGB565 split so one 32-bit multiply blends all three channels: green high, red and blue low. */
+static uint32_t spread(jim_rgb565 c)
+{
+    return ((uint32_t)c | ((uint32_t)c << 16)) & 0x07E0F81Fu;
+}
+
+void jim_blend(jim_rgb565 *pixel, jim_rgb565 colour, int alpha)
+{
+    if (alpha <= 0) {
+        return;
+    }
+    if (alpha >= 256) {
+        *pixel = colour;
+        return;
+    }
+    /* 0..32: each channel times it stays in its lane (green, 6 bits at bit 21, reaches bit 31) */
+    const uint32_t a = (uint32_t)alpha >> 3;
+    const uint32_t mixed = ((spread(colour) * a + spread(*pixel) * (32u - a)) >> 5) & 0x07E0F81Fu;
+    *pixel = (jim_rgb565)(mixed | (mixed >> 16));
+}
+
 void jim_fill(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 colour)
 {
     if (x0 < c->x0) x0 = c->x0;

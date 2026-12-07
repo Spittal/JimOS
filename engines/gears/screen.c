@@ -20,6 +20,7 @@
 
 #include "jim/dsp/osc_sine.h"
 #include "jim/gfx.h"
+#include "jim/path.h"
 
 #define PX(v) ((v) * JIM_SUB)
 #define ART_ROWS 136   /* the bottom bar's rule is row 136 */
@@ -133,6 +134,30 @@ static void shift(jim_point *ring, int n, int dy)
     }
 }
 
+/* Points as a path (jim/path.h): stroked at `width` (JIM_SUB units), or filled when width is 0. Main loop only: one
+ * buffer of words for every path the picture draws. */
+static void trace(const jim_canvas *c, const jim_point *pts, int n, int closed, int width, jim_rgb565 colour, int alpha)
+{
+    jim_path path;
+    jim_path_begin(&path, 0, 0); /* the library's words: one path at a time */
+    jim_move(&path, pts[0].x, pts[0].y);
+    for (int k = 1; k < n; k++) {
+        jim_line_to(&path, pts[k].x, pts[k].y);
+    }
+    if (closed) {
+        jim_close(&path);
+    }
+    if (!width) {
+        jim_fill_path(c, &path, colour, alpha);
+        return;
+    }
+    jim_style style = JIM_STYLE(colour);
+    style.width = width;
+    style.alpha = alpha;
+    style.join = JIM_JOIN_MITER;
+    jim_stroke(c, &path, &style);
+}
+
 #define CIRCLE_MAX 48
 
 /* A circle on the plane at height z, as `n` segments (at most CIRCLE_MAX); nothing if it misses the canvas's rows. */
@@ -149,7 +174,7 @@ static void circle(const jim_canvas *c, int x, int y, int r, int z, int n, int w
         const uint32_t a = (uint32_t)k * step;
         points[k] = project(x + ((r * cos_of(a)) >> 15), y + ((r * sin_of(a)) >> 15), z);
     }
-    jim_polyline(c, points, n, 1, width, colour, alpha);
+    trace(c, points, n, 1, width, colour, alpha);
 }
 
 /* A segment, if it can touch the canvas's rows (a cheaper test than a call). */
@@ -159,7 +184,8 @@ static void segment(const jim_canvas *c, jim_point a, jim_point b, int width, ji
     if ((a.y < top && b.y < top) || (a.y >= bottom && b.y >= bottom)) {
         return;
     }
-    jim_line(c, a.x, a.y, b.x, b.y, width, colour, alpha);
+    const jim_point two[2] = { a, b };
+    trace(c, two, 2, 0, width, colour, alpha);
 }
 
 /* Whether a gear (its teeth, its height, `margin` round it) can touch the canvas's rows. */
@@ -239,6 +265,7 @@ static void draw_gear(const jim_canvas *c, const gears_picture *p, const gear *g
     int before = tooth(p, ((uint32_t)(n - 1) * step + turn) * (uint32_t)g->teeth);
     int here = tooth(p, turn * (uint32_t)g->teeth);
     int run = -1; /* the facing run of the bottom edge being followed: where it starts */
+
     for (int k = 0; k < n; k++) {
         const int kn = k + 1 == n ? 0 : k + 1, kp = k == 0 ? n - 1 : k - 1;
         const int next = tooth(p, ((uint32_t)kn * step + turn) * (uint32_t)g->teeth);
@@ -254,10 +281,10 @@ static void draw_gear(const jim_canvas *c, const gears_picture *p, const gear *g
         if (run >= 0 && (!facing || kn == 0)) { /* the run ends: its points run..k, and k+1 if it faces */
             const int last = facing ? kn : k;
             if (last == 0) { /* through the ring's end: the wrap's segment on its own */
-                jim_polyline(c, ring + run, n - run, 0, ONE, col, edge_alpha);
+                trace(c, ring + run, n - run, 0, ONE, col, edge_alpha);
                 segment(c, ring[n - 1], ring[0], ONE, col, edge_alpha);
             } else {
-                jim_polyline(c, ring + run, last - run + 1, 0, ONE, col, edge_alpha);
+                trace(c, ring + run, last - run + 1, 0, ONE, col, edge_alpha);
             }
             run = -1;
         }
@@ -266,16 +293,17 @@ static void draw_gear(const jim_canvas *c, const gears_picture *p, const gear *g
     }
     /* The top: black, its rim in the part's colour. */
     shift(ring, n, -h);
-    jim_polygon(c, ring, n, JIM_BLACK);
-    jim_polyline(c, ring, n, 1, RIM, col, dim);
+    trace(c, ring, n, 1, 0, JIM_BLACK, 256);
+    trace(c, ring, n, 1, RIM, col, dim);
     /* The face: a hub ring, six spokes, the axle. */
     const int hub = (g->radius * 19005) >> 15, axle = (g->radius * 5243) >> 15; /* 0.58, 0.16 */
     circle(c, g->x, g->y, hub, h, 28, ONE, col, scaled(230, dim));
+
     for (int s = 0; s < 6; s++) {
         const uint32_t a = (uint32_t)s * step_of(6) - turn;
         const jim_point in = project(g->x + ((axle * cos_of(a)) >> 15), g->y + ((axle * sin_of(a)) >> 15), h);
         const jim_point out = project(g->x + ((hub * cos_of(a)) >> 15), g->y + ((hub * sin_of(a)) >> 15), h);
-        jim_line(c, in.x, in.y, out.x, out.y, EDGE, col, scaled(205, dim));
+        segment(c, in, out, EDGE, col, scaled(205, dim));
     }
     circle(c, g->x, g->y, axle, h, 12, AXLE, col, dim);
     /* Grind: an orange ring round the driver's hub. */
@@ -394,7 +422,7 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
         ghost.height = lift;
         if (in_rows(c, &ghost, 0)) {
             const int n = outline(p, &ghost, ghost.angle + ((p->detune * 10430) >> 15), lift, ring);
-            jim_polyline(c, ring, n, 1, EDGE, colour_of(PART_DETUNE), scaled(218, dim_for(p, PART_DETUNE)));
+            trace(c, ring, n, 1, EDGE, colour_of(PART_DETUNE), scaled(218, dim_for(p, PART_DETUNE)));
         }
     }
     /* Grind: sparks where teeth meet, upward. */
@@ -412,8 +440,9 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
                 const uint32_t direction = 0xC0000000u + ((r & 0xFFFFu) - 32768u) * 25035u; /* up, +-0.19 turn */
                 const int length = PX(3) + (int)(((r >> 16) * (uint32_t)((PX(8) * p->grind) >> 15)) >> 16);
                 const int dx = cos_of(direction), dy = sin_of(direction);
-                jim_line(c, m.x + ((dx * PX(2)) >> 15), m.y + ((dy * PX(2)) >> 15), m.x + ((dx * length) >> 15),
-                         m.y + ((dy * length) >> 15), EDGE, colour_of(PART_GRIND), dim);
+                const jim_point from = { (int16_t)(m.x + ((dx * PX(2)) >> 15)), (int16_t)(m.y + ((dy * PX(2)) >> 15)) };
+                const jim_point to = { (int16_t)(m.x + ((dx * length) >> 15)), (int16_t)(m.y + ((dy * length) >> 15)) };
+                segment(c, from, to, EDGE, colour_of(PART_GRIND), dim);
             }
         }
     }

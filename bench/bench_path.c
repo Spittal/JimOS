@@ -1,7 +1,6 @@
 /*
  * Paths (jim/path.h, E165) in the Blackfin simulator: a few primitives drawn directly into a whole 320x160 canvas, and
- * written into a list once and played into the unit's 8 strips of 20 rows (the list's writing included); jim_line
- * beside them for the plain line. Cycles a call.
+ * written into a list once and played into the unit's 8 strips of 20 rows (the list's writing included). Cycles a call.
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md); on
  * the unit, drawing has run 4-5x these figures (E151), and the path's cells are in cached SDRAM.
@@ -28,11 +27,6 @@ static void line_path(const jim_canvas *c, int i) /* 100 px at 11 degrees, 1.5 p
     jim_move(&p, 20 * JIM_SUB + i, 60 * JIM_SUB);
     jim_line_to(&p, 118 * JIM_SUB + i, 79 * JIM_SUB + 7);
     jim_stroke(c, &p, &JIM_STYLE(JIM_WHITE));
-}
-
-static void line_today(const jim_canvas *c, int i)
-{
-    jim_line(c, 20 * JIM_SUB + i, 60 * JIM_SUB, 118 * JIM_SUB + i, 79 * JIM_SUB + 7, 24, JIM_WHITE, 256);
 }
 
 static void circle(const jim_canvas *c, int i) /* r 12, 1.5 px */
@@ -125,7 +119,6 @@ static void report(const char *what, scene s)
 
 int main(void)
 {
-    report("jim_line 100 px, 1.5 px (today's)", line_today);
     report("stroke 100 px, 1.5 px", line_path);
     report("circle r 12, 1.5 px", circle);
     report("disc r 12, filled", disc);

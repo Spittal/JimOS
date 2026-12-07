@@ -54,25 +54,15 @@ void jim_fill(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 co
 /* A one-pixel outline of the same rectangle. */
 void jim_frame(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 colour);
 
-/*
- * Lines and polygons (docs/plans/engine-series.md): coordinates in JIM_SUB units, 1/16 pixel, where pixel (x, y)
- * covers x..x+1 and its centre is x + 1/2. A shape with a point further than 1024 pixels out isn't drawn.
- */
+/* Points in JIM_SUB units, 1/16 pixel, where pixel (x, y) covers x..x+1 and its centre is x + 1/2. Lines, curves and
+ * shapes are paths: jim/path.h (stroke and fill, anti-aliased by exact area). */
 #define JIM_SUB 16
 typedef struct jim_point {
     int16_t x, y; /* JIM_SUB units */
 } jim_point;
 
-/* `colour` over the pixel at alpha 0..256 (256 replaces it). */
+/* `colour` over the pixel at alpha 0..256 (256 replaces it): a colour mix. */
 void jim_blend(jim_rgb565 *pixel, jim_rgb565 colour, int alpha);
-/* An anti-aliased line `width` thick (JIM_SUB units: 16 is one pixel), blended at alpha 0..256. It covers the pixel
- * columns (or rows, for a steep line) whose centre lies in [start, end): a polyline's joints aren't drawn twice. */
-void jim_line(const jim_canvas *c, int x0, int y0, int x1, int y1, int width, jim_rgb565 colour, int alpha);
-void jim_polyline(const jim_canvas *c, const jim_point *points, int count, int closed, int width,
-                  jim_rgb565 colour, int alpha);
-/* A polygon (any shape, even-odd) filled solid: every pixel whose centre is inside. Not anti-aliased: outline it
- * with jim_polyline for a smooth edge. Up to 32 crossings a row. */
-void jim_polygon(const jim_canvas *c, const jim_point *points, int count, jim_rgb565 colour);
 
 /* `w` x `h` pixels from `pixels` (rows `stride` apart) to (x, y), clipped: a picture a screen keeps. With a list
  * the pixels are read when the list is played, so they stay as they are until the frame is presented. */

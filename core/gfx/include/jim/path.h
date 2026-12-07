@@ -10,11 +10,12 @@
  *   jim_arc(&p, 40 * JIM_SUB, 30 * JIM_SUB, 10 * JIM_SUB, -JIM_DEG(90), JIM_DEG(90));
  *   jim_stroke(c, &p, &JIM_STYLE(JIM_WHITE));
  *
- * Coordinates are JIM_SUB units (1/16 pixel) as for jim_line: pixel (x, y) covers x..x+1, so a 1-px line on a pixel
+ * Coordinates are JIM_SUB units (1/16 pixel, jim/gfx.h): pixel (x, y) covers x..x+1, so a 1-px line on a pixel
  * row runs along y + 8. Every pixel gets the exact share of it the shape covers (fills nonzero). A path with a point
  * further than 1024 pixels out, or more words than it was given, draws nothing.
  *
- * Cost: a 100-px stroke about twice jim_line (bench_path.c, E165); jim_line stays for plain lines drawn every frame.
+ * The only way JimOS draws lines, curves and shapes (E168). Cost: bench_path.c; on the unit Gears' whole picture, a few
+ * thousand edges, takes about 21 ms: a screen that moves every frame draws only what moved where it can.
  * Drawing uses one static buffer of cells (16 KB, SDRAM on the unit): main loop only, never the audio path.
  */
 #ifndef JIM_PATH_H

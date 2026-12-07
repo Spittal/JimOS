@@ -44,7 +44,7 @@ static void switch_mode(int mode);
 /* E89: frames slow down when drawing gets expensive, so it never takes more than a quarter of the main loop (which
  * also reads the keys) and audio, whose interrupt preempts drawing, makes a present take longer: under a heavy
  * audio load the screen gets choppier first. Never slower than FRAME_MS_MAX. */
-#define FRAME_SHARE 4u
+#define FRAME_SHARE 2u /* E168: half (it was a quarter): Gears' smooth picture, 21 ms, at 20 frames a second, not 10 */
 #define FRAME_MS_MAX 100u
 static const char saver_logo[] = "JimOS"; /* what the record says it shows: the logo (jim_ui_logo) */
 
@@ -1090,6 +1090,7 @@ static struct {
     const jim_module *module;
     const void *state;
     uint32_t key, draws, cycles;
+    uint32_t last_us; /* the still picture drawn for the coming frame, or 0: the frame clock counts it (E168) */
 } kept;
 
 /* Before a frame, outside the present (E166): the picture redrawn if it changed. Drawing it inside the present put
@@ -1119,7 +1120,9 @@ static void still_update(const jim_module *m, const void *state)
         jim_path_scratch(scratch, scratch_bytes);
         const uint32_t t0 = jim_hal_cycles();
         m->draw_still(state, &picture);
-        kept.cycles += jim_hal_cycles() - t0;
+        const uint32_t took = jim_hal_cycles() - t0, per_us_now = jim_hal_cycles_hz() / 1000000u;
+        kept.cycles += took;
+        kept.last_us = took / (per_us_now ? per_us_now : 1u); /* E168: the frame's cost includes it */
         jim_path_scratch(0, 0);
         if (++kept.draws == 300u) { /* E168: what a still picture costs, every 300 */
             char line[48], n[12];
@@ -1494,7 +1497,8 @@ static void paced(uint32_t us)
 static void present(void)
 {
     jim_ui_set_time(os.now_ms); /* the icons' clock: one time for every part of the frame */
-    paced(jim_hal_present());
+    paced(jim_hal_present() + kept.last_us); /* E168: a redrawn still picture is part of the frame's cost */
+    kept.last_us = 0;
     os.animated = jim_ui_animated(); /* E104: it drew icons: they move, so the next frame comes too */
     os.frames++;
     os.dirty = 0;

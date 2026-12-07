@@ -8,6 +8,11 @@ the staged plan are not.
 format: "Stunning line drawings is such a hallmark of the original OP-1 and SVGs make it easy for mod developers to do
 similar things, so beautiful, fast visuals is important to me."
 
+
+**2026-12-07:** the prototype (`bench/svg/`, `bench_svg`: the parser, the filler it was measured with, the fuzz
+harness) is removed; the filler lives on in core/gfx (`jim/path.h`, E165, E168), and the old lines it was compared
+with are gone (Gears draws with paths). The prototype is in git history at 762bac4.
+
 ## Summary
 
 - **Recommendation: B, convert SVG at build time, with a new anti-aliased path filler and stroker in core/gfx,
