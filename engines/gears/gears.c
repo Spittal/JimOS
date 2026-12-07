@@ -142,7 +142,11 @@ typedef struct gears_state {
     uint8_t turning_frames; /* frames until they don't */
     uint8_t turned;         /* that parameter: its name on screen, if it has one (NOT_TURNED: a load) */
     bool fresh;             /* a parameter was set since the last frame (idle() clears it) */
-    int32_t spin;           /* the driver's turn (1/65536 turn): process() turns it as loud as the voices are */
+    int32_t spin;           /* the driver's turn (1/65536 turn): process() turns it with the sound (E178) */
+    int32_t last_sign;      /* the output's sign at the last block's end */
+    q15 heard;              /* the output's level, smoothed (E178): the sparks fly while it sounds */
+    int32_t pitch;          /* the output's zero crossings a second, halved: about its pitch in Hz, smoothed */
+    q15 env_param;          /* the envelope's amount as set: the train's zig-zag */
 } gears_state;
 
 /* Grind's settings from its value v, 0..Q15_MAX: gain 1 + 3v into the clip, a gap of v^2 / 2 of full scale (gentle
@@ -197,7 +201,10 @@ static void set_param(gears_state *s, uint8_t index, q15 value)
         s->damping = jim_svf_damping((q15)v);
         s->resonance = (q15)v;
         break;
-    case PARAM_ENV_AMOUNT: s->env_amount = (v * 18432) >> 15; break; /* 0..72 semitones */
+    case PARAM_ENV_AMOUNT:
+        s->env_amount = (v * 18432) >> 15; /* 0..72 semitones */
+        s->env_param = (q15)v;
+        break;
     case PARAM_AFTER: s->after = v >= 16384; break;
     default: break;
     }
@@ -586,18 +593,29 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
             control_tick(s);
         }
     }
-    /* The screen's driver turns as loud as the voices are: their levels summed, at most 1.5 (1.25 turns a second;
-     * one note about half a turn); silent, it stands still. */
-    int32_t loud = 0;
-    for (size_t i = 0; i < VOICES; i++) {
-        if (s->voices[i].active) {
-            loud += s->voices[i].level >> 16;
+    /* E178 (the owner): the screen's driver turns with what is heard, not with the keys: as loud and as high as the
+     * output is. Its mean level, and its zero crossings (about twice its pitch, higher for brighter sound), smoothed
+     * over about eight blocks; at a level of 0.3 and 262 Hz about 0.4 turns a second, at most 1.3. */
+    if (frames) {
+        uint32_t sum = 0, crossings = 0;
+        int32_t was = s->last_sign;
+        for (uint32_t n = 0; n < frames; n++) {
+            const int32_t mono = (left[n] >> 1) + (right[n] >> 1);
+            sum += (uint32_t)((mono < 0 ? -mono : mono) >> 16);
+            const int32_t sign = mono < 0;
+            crossings += (uint32_t)(sign ^ was);
+            was = sign;
         }
-    }
-    loud = loud > 49152 ? 49152 : loud;
-    s->spin += (int32_t)(((uint32_t)loud * frames * 5u) >> 17);
-    if (s->spin >= GEARS_SPIN_PERIOD) {
-        s->spin -= GEARS_SPIN_PERIOD;
+        s->last_sign = was;
+        const int32_t level = (int32_t)(sum / frames), pitch = (int32_t)(crossings * (JIM_SAMPLE_RATE / 2u) / frames);
+        s->heard = (q15)(s->heard + ((level - s->heard) >> 3));
+        s->pitch += (pitch - s->pitch) >> 3;
+        int32_t rate = (s->heard * (s->pitch > 4000 ? 4000 : s->pitch)) >> 12; /* 640 at 0.3 and 262 Hz */
+        rate = rate > 2000 ? 2000 : rate;
+        s->spin += (rate * (int32_t)frames) >> 10;
+        while (s->spin >= GEARS_SPIN_PERIOD) {
+            s->spin -= GEARS_SPIN_PERIOD;
+        }
     }
 }
 
@@ -605,10 +623,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 
 static JIM_COLD const char *word_of(const gears_state *s)
 {
-    static const char *const waves[] = { "sine", "saw", "square" };
     switch (s->turned) {
-    case PARAM_SHAPE: /* a whole wave has a name; between two, none */
-        return s->span == SPAN_SQUARE_PULSE && s->morph ? "pulse" : s->morph ? 0 : waves[s->span];
+    case PARAM_SHAPE: return 0; /* E178 (the owner): the wave isn't named on the screen */
     case PARAM_AFTER: return s->after ? "grind after filter" : "grind before filter";
     default: return 0;
     }
@@ -627,6 +643,8 @@ static JIM_COLD gears_picture picture_of(const gears_state *s)
         .width = s->width,
         .cutoff = clamped(((s->cutoff - (24 << 8)) * 32768) / 25600),
         .detune = clamped((s->detune * 32768) / DETUNE_PER_STEP),
+        .env = s->env_param,
+        .heard = s->heard,
         .grind = s->grind ? clamped(((s->drive - 8192) * 4) / 3) : 0,
         .sub = s->sub_level,
         .resonance = s->resonance,

@@ -17,14 +17,16 @@ typedef struct gears_picture {
     q15 morph;       /* how far along it */
     uint32_t width;  /* the pulse's high part, of 2^32 */
     q15 cutoff;      /* 0..Q15_MAX: how many gears carry the motion on */
-    q15 detune;      /* the train pulled out of line, the driver's ghost */
+    q15 detune;      /* the driver's ghost, a white gear lifted off it */
+    q15 env;         /* the envelope's amount: the train zig-zags */
+    q15 heard;       /* the output's level: the grind's sparks fly while it sounds */
     q15 grind;       /* the hub's ring, sparks where teeth meet */
     q15 sub;         /* a big ring under the movement */
     q15 resonance;   /* the last gear rings */
     int32_t spin;    /* the driver's turn, 1/65536 of a turn, 0..GEARS_SPIN_PERIOD-1 */
     uint32_t frame;  /* frames drawn: the sparks' flicker */
-    uint8_t turning; /* GEARS_PART_*: the part being turned (the others dim) */
-    const char *word; /* named while turning (a whole wave: "saw"), top left in the part's colour; null: none */
+    uint8_t turning; /* GEARS_PART_*: the part being turned (its name, if it has one, shows) */
+    const char *word; /* named while turning ("grind after filter"), top left in the part's colour; null: none */
 } gears_picture;
 
 /* Every gear in the train is back where it started after this many of the driver's turns (its teeth, 14, against

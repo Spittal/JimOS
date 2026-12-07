@@ -8350,3 +8350,22 @@ with square sides. Four consecutive frames of a narrow pulse turning (the simula
 (`dim_for` and DIM gone). A turned shape's name still shows top left for 0.8 s.
 
 Goldens and Gears' screen hash changed on purpose (looked at: gears-sine, gears-square).
+
+## E178: Gears' screen follows the sound (2026-12-07, platform lane; the owner)
+
+**The owner:** the rightmost gear fades 0 to 100 % as the cutoff rises, then the next begins (and back); no wave
+name on the screen; the grind's sparks only while it plays (its ring stays); detune only the white gear on top of the
+driver; the envelope's amount zig-zags the train; the gears turn with the synth's sound, faster for higher and louder,
+never with the keys themselves.
+
+**Changed:** `place()` takes the cutoff as 1 to 6 followers in Q15: the last one shown has the fraction as its
+opacity (walls, black top, rim, hub, spokes, axle, its resonance rings, its sparks); `gears.gears` still counts a
+gear once it is half shown, so sessions read as before. The alternating pull off the line is the envelope's amount
+(was the detune); the detune is only the white gear, fading in over its first quarter. `process()` turns the driver
+from its own output: the block's mean level and its zero crossings (about twice the pitch, more for brighter sound),
+each smoothed over about eight blocks; about 0.4 turns a second at a level of 0.3 and 262 Hz, at most 1.3. A key
+held while the envelope is silent turns nothing. The sparks need that level above 160 (about -46 dB). The shape's name
+is gone from the screen (grind after's stays).
+
+Audio unchanged (every Gears and effect golden as E176); the screen hash and the Gears pages' goldens changed on
+purpose (looked at: the fade in four steps, the zig-zag and the white gear, gears-playing).
