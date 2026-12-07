@@ -29,7 +29,7 @@ module memory, given to the core by the platform:
 |---|---|---|
 | multitrack | 5568 | no region fits it now: the tape's state is in cached SDRAM (it costs what it did in L1, E156) |
 | synth's source | 1536 | Gears (1532), the sampler (1344, E161), sine (636) |
-| drum's source | 1120 | drumsynth (1096), drumsampler (1076) |
+| drum's source | 1120 | drumsynth (1096), drumsampler (972, E162) |
 | mixer | 768 | mixer (748) |
 | shared | about 3.5 KB | the tape's tracks for the mixer, effects, sequencers, modulators, the clock, the recorder |
 

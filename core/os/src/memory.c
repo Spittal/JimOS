@@ -21,7 +21,7 @@ static const struct {
 } roles[JIM_MEM_ROLES] = {
     [JIM_MEM_MULTITRACK] = { JIM_UNIT_TAPE, 5568u, 31u << 20 }, /* the tape: state 5556, tracks 40 MB asked */
     [JIM_MEM_SYNTH] = { JIM_UNIT_SYNTH, 1536u, 0u },            /* gears 1532 (E157), sampler 1344 (E161), sine 636 */
-    [JIM_MEM_DRUM] = { JIM_UNIT_DRUM, 1120u, 0u },              /* drumsynth 1096, drumsampler 1076 */
+    [JIM_MEM_DRUM] = { JIM_UNIT_DRUM, 1120u, 0u },              /* drumsynth 1096, drumsampler 972 (E162) */
     [JIM_MEM_MIXER] = { JIM_UNIT_MIXER, 768u, 0u },             /* mixer 748 */
     [JIM_MEM_ALBUM] = { JIM_UNIT_RECORDER, 0u, 6u << 20 },      /* the album's ring: 35 s; sides stream past it */
 };
