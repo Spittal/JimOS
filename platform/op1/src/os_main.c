@@ -674,8 +674,33 @@ static __attribute__((unused)) void dcache_selftest(void)
     jim_hal_log(stale || !handled ? JIM_LOG_ERROR : JIM_LOG_INFO, "dcache", line);
 }
 
+/* The stack (scratchpad, 4 KB, op1.ld): what was never used is still this pattern (E166: the audio interrupt runs on
+ * the same stack as the main loop's drawing; an overflow ran past the scratchpad's bottom). */
+#define STACK_BOTTOM 0xFFB00000u
+#define STACK_PAINT 0x5AA5C33Cu
+
+static void stack_paint(void)
+{
+    uint32_t sp;
+    __asm__ volatile("%0 = SP;" : "=d"(sp));
+    for (volatile uint32_t *w = (volatile uint32_t *)STACK_BOTTOM; (uint32_t)w < sp - 128u; w++) {
+        *w = STACK_PAINT;
+    }
+}
+
+/* Bytes of the stack never used since start. */
+static uint32_t stack_free(void)
+{
+    const volatile uint32_t *w = (const volatile uint32_t *)STACK_BOTTOM;
+    while ((uint32_t)w < STACK_BOTTOM + 4096u && *w == STACK_PAINT) {
+        w++;
+    }
+    return (uint32_t)w - STACK_BOTTOM;
+}
+
 int main(void)
 {
+    stack_paint();
     /* E95: the instruction cache first, for the code in SDRAM (op1.ld's .text_sdram, main among it). It is off at
      * every reset, and turned off before every restart and hand-over (restart.c, ramrun.c). */
     const uint32_t imem_at_start = jim_op1_cache_imem();
@@ -716,7 +741,7 @@ int main(void)
     { /* the slot graph (ADR 0008, E99): memory for effects added at run time, and the effects the browser offers */
         /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
          * lines; it was 2 MB in .sdram */
-        static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES]
+        static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES - ((JIM_OS_STILL_BYTES + 31u) & ~31u)]
             __attribute__((section(".slow"), aligned(32)));
         jim_os_memory(fast_a, sizeof fast_a, slow, sizeof slow); /* E156: bank A2 is the data cache now */
         /* ADR 0011: the storage mounts in the main loop, a step a pass (store_service) */
@@ -1212,6 +1237,11 @@ int main(void)
                 char fl[120];
                 jim_hal_op1_frames_line(fl, (int)sizeof fl);
                 jim_hal_log(JIM_LOG_INFO, "display", fl); /* E160 */
+                char sn[12];
+                jim_str_copy(fl, (int)sizeof fl, "least free bytes ");
+                jim_decimal(sn, (int32_t)stack_free());
+                jim_str_append(fl, (int)sizeof fl, sn);
+                jim_hal_log(JIM_LOG_INFO, "stack", fl); /* E166 */
             }
             const uint32_t scene = jim_hal_op1_draw_at_max_us();
             jim_decimal(n, (int32_t)jim_hal_op1_present_max_us());

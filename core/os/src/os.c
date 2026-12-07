@@ -9,7 +9,6 @@
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
-#include "memory.h"
 #include "safe_finder.h"
 #include "jim/store.h"
 #include "drum_env_page.h"
@@ -1078,7 +1077,14 @@ static unsigned choices_of(const char *const *choices)
 static void draw_scene(const jim_canvas *c);
 
 /* A module's still picture, kept (module.h: still, draw_still; display.md, E166): the area above the bottom bar,
- * in big memory, taken the first time a module asks; redrawn when the module, its state or its `still` changes. */
+ * in the core's own memory (JIM_OS_STILL_BYTES; taken from the shared big memory at draw time it crashed the unit,
+ * E166); redrawn when the module, its state or its `still` changes. */
+#define KEPT_MAX (JIM_OS_STILL_BYTES / 2u) /* pixels: the widest screen (op1emu's default panel) */
+#if defined(__bfin__)
+#define STILL_DATA __attribute__((section(".slow"), aligned(32))) /* not loaded, not zeroed: cleared before use */
+#else
+#define STILL_DATA
+#endif
 static struct {
     jim_rgb565 *pixels;
     int width, rows, failed;
@@ -1087,24 +1093,20 @@ static struct {
     uint32_t key;
 } kept;
 
-static void draw_still(const jim_module *m, const void *state, const jim_canvas *c)
+/* Before a frame, outside the present (E166): the picture redrawn if it changed. Drawing it inside the present put
+ * the gears' outlines on top of the present's stack, and the audio interrupt on top of that overflowed the unit's
+ * 4 KB stack. */
+static void still_update(const jim_module *m, const void *state)
 {
     const int rows = jim_ui_safe().y1 - JIM_UI_BAR_H;
     if (!kept.pixels && !kept.failed) { /* room for the whole screen: the safe area may grow */
-        uint32_t got = 0;
-        const uint32_t bytes = (uint32_t)os.width * (uint32_t)os.height * 2u;
-        kept.pixels = jim_mem_bulk(-1, bytes, &got);
-        kept.failed = !kept.pixels || got < bytes;
+        static jim_rgb565 still_pixels[KEPT_MAX] STILL_DATA;
+        kept.failed = (uint32_t)os.width * (uint32_t)os.height > (uint32_t)KEPT_MAX;
+        kept.pixels = kept.failed ? 0 : still_pixels;
         kept.width = os.width;
         kept.module = 0;
     }
-    if (kept.failed || kept.width != os.width || rows <= 0 || rows > os.height) { /* drawn here, each frame */
-        jim_canvas area = *c;
-        if (area.y0 + area.height > rows) {
-            area.height = rows > area.y0 ? rows - area.y0 : 0;
-        }
-        jim_fill(&area, 0, 0, os.width, rows, JIM_BLACK);
-        m->draw_still(state, &area);
+    if (kept.failed || kept.width != os.width || rows <= 0 || rows > os.height) {
         return;
     }
     const uint32_t key = m->still(state);
@@ -1117,7 +1119,22 @@ static void draw_still(const jim_module *m, const void *state, const jim_canvas 
         kept.key = key;
         kept.rows = rows;
     }
-    jim_image(c, kept.pixels, kept.width, 0, 0, kept.width, rows);
+}
+
+/* In the frame: the kept picture put on the screen; not kept (no memory, or not drawn yet): drawn here. */
+static void still_show(const jim_module *m, const void *state, const jim_canvas *c)
+{
+    const int rows = jim_ui_safe().y1 - JIM_UI_BAR_H;
+    if (kept.pixels && !kept.failed && kept.module == m && kept.state == state && kept.rows == rows) {
+        jim_image(c, kept.pixels, kept.width, 0, 0, kept.width, rows);
+        return;
+    }
+    jim_canvas area = *c;
+    if (area.y0 + area.height > rows) {
+        area.height = rows > area.y0 ? rows - area.y0 : 0;
+    }
+    jim_fill(&area, 0, 0, os.width, rows, JIM_BLACK);
+    m->draw_still(state, &area);
 }
 
 void jim_os_draw(const jim_canvas *c)
@@ -1389,7 +1406,7 @@ static void draw_scene(const jim_canvas *c)
          * help's icons draw 30 frames a second) */
     } else if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
         if (module->still && module->draw_still) {
-            draw_still(module, mode_state(os.mode), c);
+            still_show(module, mode_state(os.mode), c);
         }
         module->draw(mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
@@ -2697,6 +2714,10 @@ void jim_os_tick(uint32_t now_ms)
             if (state) {
                 module->idle(state);
             }
+        }
+        if (module && module->still && module->draw_still && module->draw && !os.asleep && !os.standby &&
+            !os.settings && !os.finder && !os.crash_lines && !os.help) {
+            still_update(module, mode_state(os.mode)); /* E166: before the present, not in it */
         }
         jim_os_pass_mark("idle");
         present();

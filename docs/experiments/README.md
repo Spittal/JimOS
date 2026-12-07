@@ -7903,6 +7903,22 @@ is its picture's key with the spin (and the frame, while sparks flicker). `test_
 unchanged. One golden changed on purpose: `finder-applied.png`, after the safe area shrinks: Gears' art had covered
 the bottom bar's rows (it always copied 136 rows); the core's picture stops above the bar, and the bar shows.
 
+**On the unit it crashed (2026-12-06, found while trying E167's frames).** About one boot in two, 1-2 s in, a hardware
+error (HWERRCAUSE 0x03, external memory addressing), always while Gears drew its still picture; each time at another
+instruction. Bisected: main before this change ran clean; the change with the still picture switched off ran clean.
+Probes ruled out the memory: the core reads and writes above 48 MB fine. **The cause: the stack.** The core drew the
+still picture inside the present, so the gears' outlines (their local arrays) sat on top of the present's frames, and
+the audio interrupt, which runs on the same 4 KB scratchpad stack, on top of that: past the scratchpad's bottom.
+**Fixed:** the core draws the picture before the present, where it calls `idle()`; the frame only puts it on screen.
+The picture is now the core's own memory (`JIM_OS_STILL_BYTES`, in `.slow`, not loaded), not big memory taken at draw
+time. A stack high-water mark now prints every 10 s (`stack: least free bytes`): **596 of 4096** after the five pages
+(gears with 8 notes, the drum sampler, the mixer, the tape rolling), no crash, 0 late; presents as E164's (tape 5.5 ms,
+gears 4.7 ms, gaps 30/33/34 ms). 596 bytes is thin: anything drawn deeper (the path filler, E165) is to be measured
+by this line on the unit.
+
+**Also found:** the image carries the 0x02000000 segment's bss as file bytes (about 480 KB of zeros; a 160 KB static
+there added 160 KB to the image). Not changed here.
+
 ## E167: The start screen: the logo animating in until the setup is back, then the mode left (2026-12-06, the owner)
 
 **Why.** At a start the unit showed synth mode with the default sound, then about 2 s later (the store's mount, E153:
