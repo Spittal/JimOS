@@ -136,11 +136,10 @@ void jim_hal_op1_set_time(uint32_t ms)
     now_ms = ms;
 }
 
-/* E89: the core draws a strip at a time, the screen's width and STRIP rows, into L1 data (E41: drawing never
- * touches SDRAM; memory DMA, which yields to the panel's video DMA, moves the pixels into the frame). The scene is
- * walked once a strip, 8 times a frame on the unit (E87's 32 x 32 tiles walked it 50 times, and the walk, not the pixels, was
- * most of drawing's cost). Each BLOCK-wide part of a strip is copied only when its pixels changed since the copy
- * before: a checksum a block. */
+/* E89, E164: the frame is drawn once into a list (draw() runs once), and the list is played into a strip at a time,
+ * the screen's width and STRIP rows, in L1 data (E41: drawing never touches SDRAM; memory DMA, which yields to the
+ * panel's video DMA, moves the pixels into the frame). Each BLOCK-wide part of a strip is copied only when its pixels
+ * changed since the copy before: a checksum a block. */
 #define STRIP 20
 #define BLOCK 32
 #define STRIP_W 400 /* the widest screen: 'D' (op1emu's default panel) 400 x 200; the unit's is 320 x 160 */
@@ -178,7 +177,7 @@ static uint32_t blocks_copied, blocks_at_max; /* E89: blocks copied by a present
 /* E160: every present since the last report: how many, their time, drawing's share, blocks, and the gaps between
  * them (from one present's start to the next's) */
 typedef struct {
-    uint32_t n, present, draw, record, play, sums, copies, words, blocks, last, gap_min, gap_max, gap_sum, gaps, swap_wait, swap_late;
+    uint32_t n, present, draw, record, play, sums, copies, words, blocks, last, gap_min, gap_max, gap_sum, gaps, swap_wait, swap_late, keys;
 } frame_stats;
 static frame_stats frames;
 
@@ -351,6 +350,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     t1 = jim_op1_cycles();
     t1 -= keys_cycles + wait_cycles; /* the wait isn't drawing's cost: the frame clock paces by that */
     frames.swap_wait += wait_cycles / 400u;
+    frames.keys += keys_cycles / 400u;
     frames.n++;
     frames.present += (t1 - t0) / 400u;
     frames.draw += draw_cycles / 400u;
@@ -409,6 +409,9 @@ void jim_hal_op1_frames_line(char *line, int max)
     jim_str_append(line, max, n);
     jim_str_append(line, max, ", copies ");
     jim_decimal(n, (int32_t)(frames.copies / f / 400u));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, ", keys ");
+    jim_decimal(n, (int32_t)(frames.keys / f));
     jim_str_append(line, max, n);
     jim_str_append(line, max, ", words ");
     jim_decimal(n, (int32_t)(frames.words / f));

@@ -245,13 +245,22 @@ static void wall(const jim_canvas *c, jim_point a, jim_point b, int h, jim_rgb56
     const int32_t slope = ((int32_t)(a.y - b.y) << 12) / (a.x - b.x); /* the top edge's y a unit of x, Q12 */
     int32_t y = ((int32_t)b.y << 12) + slope * (x0 * JIM_SUB + JIM_SUB / 2 - b.x);
     const int r_lo = c->y0, r_hi = c->y0 + c->height;
+    int run = x0, run_r0 = 0, run_r1 = 0; /* columns covering the same rows: one fill (E180) */
     for (int x = x0; x < x1; x++, y += slope * JIM_SUB) {
         const int edge = (int)(y >> 12);
         int r0 = (edge - JIM_SUB / 2 + JIM_SUB - 1) >> 4, r1 = (edge + h - JIM_SUB / 2 + JIM_SUB - 1) >> 4;
         r0 = r0 < r_lo ? r_lo : r0;
         r1 = r1 > r_hi ? r_hi : r1;
         if (c->list) { /* written down, not drawn (jim/gfx.h, jim_list) */
-            jim_fill(c, x, r0, x + 1, r1, colour);
+            if (x > run && (r0 != run_r0 || r1 != run_r1)) {
+                jim_fill(c, run, run_r0, x, run_r1, colour);
+                run = x;
+            }
+            run_r0 = r0;
+            run_r1 = r1;
+            if (x + 1 == x1) {
+                jim_fill(c, run, run_r0, x1, run_r1, colour);
+            }
             continue;
         }
         jim_rgb565 *pixel = c->pixels + (r0 - c->y0) * c->stride + (x - c->x0);
@@ -276,8 +285,20 @@ static void draw_gear(const jim_canvas *c, const gears_picture *p, const gear *g
         }
     }
     const uint32_t turn = (uint32_t)g->angle << 16;
-    /* The top: black, its rim in the part's colour. */
-    trace(c, ring, n, 1, 0, JIM_BLACK, a);
+    /* The top: black, its rim in the part's colour. Opaque, the rim covers the top's edge: a solid fill, without the
+     * edge's shading (E180: a quarter of the frame's time went on the tops' edges, unseen under the rims). */
+    if (a >= 256) {
+        jim_path top;
+        jim_path_begin(&top, 0, 0);
+        jim_move(&top, ring[0].x, ring[0].y);
+        for (int k = 1; k < n; k++) {
+            jim_line_to(&top, ring[k].x, ring[k].y);
+        }
+        jim_close(&top);
+        jim_fill_path_solid(c, &top, JIM_BLACK);
+    } else {
+        trace(c, ring, n, 1, 0, JIM_BLACK, a);
+    }
     trace(c, ring, n, 1, RIM, col, a);
     /* The face: a hub ring, three spokes, the axle. */
     const int hub = (g->radius * 19005) >> 15, axle = (g->radius * 5243) >> 15; /* 0.58, 0.16 */

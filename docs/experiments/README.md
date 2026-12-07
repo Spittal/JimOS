@@ -8429,3 +8429,51 @@ kept, so small steps aren't lost). (3) The output's zero crossings read a C3 as 
 sounding voices' frequencies, each weighted by its level now (a key held over a silent envelope weighs nothing).
 After: a note starts still and eases up over about 0.2 s; held, C3 about 0.2-0.3 turns a second, C5 about 0.35-0.4,
 steady; after it, the gears ease to a stop.
+
+## E180: Every page under the frame lock; Gears' heaviest picture back to 42 (2026-12-07, platform lane; the owner: "do all four bullet points")
+
+**The pages on the unit** (from RAM; `display: frames` lines, 10 s each, the drawing figures in microseconds):
+
+| Page | Frames a second | Present mean | Notes |
+|---|---|---|---|
+| The synth page, silent; the drum page | none while still | (5.2 ms when it changes) | redrawn only when something changes |
+| The tape rolling | 42 (gap 22/23/26 ms) | 5.9 ms | |
+| The mixer, the tape rolling | 42 while its meters move | 5.8 ms | none when still |
+| Help over Gears | 42 | 3.7 ms | its animated icon |
+| Gears, every part showing (six gears, detune, grind, sub, resonance), a note | 21, now **42** | 18.0, now 14.7 ms | frame wall mean 17.9 ms, max 21.7 |
+| The same, a four-note chord | 21 | 21.2, now 17.4 ms | frame wall mean 20.7 ms, max 24.7 |
+
+The sampler wasn't measured (it needs a sample loaded on the unit). Only Gears' heaviest picture was under 42.
+
+**Where Gears' frame went** (`bench_gears_screen`, every part showing, simulator cycles 3.04 M; each part left out in
+turn): the rims 830 k, the black tops 760 k, the walls 430 k, hub and axle 230 k, spokes 90 k; detune, grind, sub,
+resonance and the envelope 3-7 % each; six gears against four 18 %. Three changes, the picture the same:
+
+1. **A solid fill** (`jim_fill_path_solid`, jim/path.h): the pixels whose centres are inside, nonzero, opaque, no edge
+   shading, written as one plain fill a row's span. Each edge drops its crossings at the rows' centres into the row
+   (a reciprocal table, not a division, for edges under 16 px tall); each row's few crossings are sorted and wound. A
+   row with more than 24 crossings, or a shape over 200 rows, falls back to the exact-area filler. Gears' opaque tops
+   use it: the rim, 1.9 px wide, covers the edge the filler shaded. 760 k to about 300 k. The goldens: 30-54 pixels a
+   Gears screen, all on rim edges, one or two RGB565 steps (the brightest, a rim pixel 7 % lighter where the top's
+   shaded edge no longer shows through). `test_gfx_path`'s `test_solid`: 16 random stars, every pixel of the box against an
+   exact winding reference (bar centres within 2/16 px of an edge), written as a list and played in strips the same,
+   a pixel-aligned rectangle exactly, a 30-tooth comb drawn by the fallback; a broken rounding fails it.
+2. **Walls' equal columns in one rectangle:** a wall wrote a 1-px fill a column; columns covering the same rows are
+   now one fill. 134 k less, 1,500 fewer list words.
+3. Together: 3.04 M to 2.55 M cycles (-16 %); on the unit the chord's present 21.2 to 17.4 ms.
+
+**What's left is the keys, not the drawing.** Two new log figures: `keys` in the display line (the encoder reads
+between strips, E91) and `os: frame wall us mean/max` every 10 s (what the lock goes by, E179). The encoder reads cost
+**2.4 ms a frame**: a read of the encoder expander waits about 0.47 ms on the I2C bus, every 4 ms of the present. With
+the chord, the frame's wall time is 20.7 ms mean, 24.7 max: the lock needs a second under 21.3 ms to step up, and one
+frame over 23.7 steps it down. The fix is to stop waiting: the encoder read started at one strip and collected at a
+later one, or interrupt-driven I2C (M3.7). The main loop's own key scan (2.2 ms) and sensors (2.6 ms) wait the same
+way between frames.
+
+**No frame counting in Gears** (docs/drawing.md, speed 7): the turned part's name stayed 24 drawn frames (0.8 s at
+30 a second, 0.57 s at 42, 1.7 s at 14). Now 0.8 s of audio frames, counted down in `process()`, and a last frame
+drawn when the name goes. Audio unchanged; `gears-playing.png` (sparks seeded by the frame number: one frame more) and
+the screen test's setup (a second of audio, not 30 idles) changed.
+
+**The strips' last traces:** the module row tests were deleted on 2026-12-06 (2af9a27); Gears' remaining row tests
+clip against the whole screen and stay. Two comments that still said the core draws a strip at a time are corrected.

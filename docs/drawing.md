@@ -49,8 +49,10 @@ covers how pictures should look and what makes them fast. The two go together.
    tooth (at 4 the teeth turned to zigzags). Look at it at 3x and on the unit, then stop adding.
 5. **Strokes up to 2.5 px wide take the fast path** (each segment blended straight onto the pixels as runs, E170,
    E174). Filled paths cost several times more per area: use a fill only to hide what is behind something (Gears' black
-   gear tops, about 4 of its 26 ms before the simplification). Wider strokes go through the filler too. Plain
-   rectangles (`jim_fill`) are cheap: backgrounds, bars, blocks.
+   gear tops, about 4 of its 26 ms before the simplification). Where a stroke covers the fill's edge (a top under its
+   rim), fill it with `jim_fill_path_solid`: opaque, the pixels whose centres are inside, no edge shading, and about a
+   third of the cost (E180). Wider strokes go through the filler too. Plain rectangles (`jim_fill`) are cheap:
+   backgrounds, bars, blocks; one rectangle for many equal columns beats a column each (Gears' walls, E180).
 6. **Don't draw what doesn't show:** a part hidden behind another, off the screen, or below an opacity of a few
    percent. (Which strip a shape falls in is the core's business: it skips them there.)
 7. **Never time anything by counting frames.** The frame rate is 42, 21 or 14 and changes with the load: use time
@@ -63,8 +65,9 @@ covers how pictures should look and what makes them fast. The two go together.
    and they seem to stutter or run backwards.
 10. **Measure on the unit.** `jimos log --target device` prints a `display: frames` line every 10 s: frames, the
     present's mean time, and drawing split into the list written (your `draw()`), played into the strips, the blocks'
-    checksums and copies; `frames a second: N` when the lock changes rate; `stack: least free bytes` (keep it over
-    about 400). The simulator's cycle counts (`bench/`) rank changes, but the unit runs drawing about 1.3-1.5x their
+    checksums and copies, and the key reads between strips; `os: frame wall us mean/max` every 10 s, what the lock goes
+    by (42 a second needs the mean under about 21 ms and no frame over 23.7); `frames a second: N` when the lock
+    changes rate; `stack: least free bytes` (keep it over about 400). The simulator's cycle counts (`bench/`) rank changes, but the unit runs drawing about 1.3-1.5x their
     figure, and memory-placement tweaks that looked good there gained little; doing less work gained the most.
 
 ## A checklist for a new screen

@@ -1402,13 +1402,32 @@ static void draw_scene(const jim_canvas *c)
 #define LOCK_MAX 6u /* 10 a second: FRAME_MS_MAX */
 static struct {
     uint32_t every, under, last;
-} lock = { 1u, 0u, 0u };
+    uint32_t wall_sum, walls, wall_max, wall_span; /* E180: the frames' wall times, logged every 10 s */
+} lock = { 1u, 0u, 0u, 0u, 0u, 0u, 0u };
 
 static void lock_paced(uint32_t us, uint32_t period_us)
 {
     uint32_t want = (us + period_us - 1u) / period_us;
     want = want < 1u ? 1u : want > LOCK_MAX ? LOCK_MAX : want;
     const uint32_t was = lock.every;
+    lock.wall_sum += us;
+    lock.walls++;
+    lock.wall_max = us > lock.wall_max ? us : lock.wall_max;
+    lock.wall_span += lock.every * period_us;
+    if (lock.wall_span >= 10000000u) { /* E180: what the lock decides by: the frame's whole time, a millisecond in */
+        char line[80], n[12];
+        jim_str_copy(line, sizeof line, "frame wall us mean ");
+        jim_decimal(n, (int32_t)(lock.wall_sum / lock.walls));
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " max ");
+        jim_decimal(n, (int32_t)lock.wall_max);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ", frames a second ");
+        jim_decimal(n, (int32_t)((1000000u / period_us + lock.every / 2u) / lock.every));
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "os", line);
+        lock.wall_sum = lock.walls = lock.wall_max = lock.wall_span = 0;
+    }
     if (want > lock.every) {
         lock.every = want;
         lock.under = 0;

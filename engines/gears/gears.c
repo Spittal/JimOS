@@ -51,7 +51,8 @@
 #define TICK_SHIFT 5
 #define VOICE_GAIN ((q15)11469) /* 0.35 a voice */
 #define NOT_TURNED 0xFFu
-#define TURNING_FRAMES 24       /* a turned shape's name stays about 0.8 s (the frame clock: 30 a second) */
+#define TURNING_TIME (JIM_SAMPLE_RATE * 4u / 5u) /* a turned part's name stays 0.8 s, in audio frames: time, not drawn
+                                                * frames (docs/drawing.md, speed 7) */
 
 /* The owner, 2026-12-06: the filter first. Blue cutoff, green resonance, white shape, orange sub; with shift, blue grind,
  * green grind after, white the filter envelope, orange detune. */
@@ -139,7 +140,8 @@ typedef struct gears_state {
     q15 resonance;          /* as set (the damping doesn't map back to it) */
     uint16_t frame;         /* frames drawn: the sparks' flicker, the art's pace */
     uint8_t turning;        /* GEARS_PART_* of the parameter last set: its name shows (E177: nothing dims) */
-    uint8_t turning_frames; /* frames until they don't */
+    uint32_t turning_left;  /* audio frames until they don't */
+    uint8_t shown;          /* the part whose name the last frame drew: one frame more redraws it away */
     uint8_t turned;         /* that parameter: its name on screen, if it has one (NOT_TURNED: a load) */
     bool fresh;             /* a parameter was set since the last frame (idle() clears it) */
     int32_t spin;           /* the driver's turn (1/65536 turn): process() turns it with the sound (E178) */
@@ -371,11 +373,11 @@ static void handle_event(void *state, const jim_event *event)
              * still runs, so idle() sees this frame end). */
             s->turned = NOT_TURNED;
             s->turning = GEARS_PART_NONE;
-            s->turning_frames = 1;
+            s->turning_left = 0;
         } else if (s->turned != NOT_TURNED || !s->fresh) {
             s->turned = event->param;
             s->turning = (uint8_t)(GEARS_PART_BLUE + (event->param & 3u)); /* shift's four: the encoders' colours */
-            s->turning_frames = TURNING_FRAMES;
+            s->turning_left = TURNING_TIME;
         }
         s->fresh = true;
         break;
@@ -598,6 +600,12 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left; /* a synth: no input (ADR 0007) */
     (void)in_right;
     gears_state *s = state;
+    if (s->turning_left) {
+        s->turning_left = s->turning_left > frames ? s->turning_left - frames : 0;
+        if (!s->turning_left) {
+            s->turning = GEARS_PART_NONE;
+        }
+    }
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;
         right[n] = 0;
@@ -733,7 +741,7 @@ static JIM_COLD int animating(const void *state)
             return 1;
         }
     }
-    return s->turning_frames > 0;
+    return s->turning != GEARS_PART_NONE || s->shown != GEARS_PART_NONE;
 }
 
 static JIM_COLD void idle(void *state)
@@ -741,9 +749,7 @@ static JIM_COLD void idle(void *state)
     gears_state *s = state;
     s->frame++;
     s->fresh = false;
-    if (s->turning_frames && --s->turning_frames == 0) {
-        s->turning = 0;
-    }
+    s->shown = s->turning;
 }
 
 /* The shape's value where the saw is whole: a third (sine 0, square two thirds, the narrowest pulse at the top). No

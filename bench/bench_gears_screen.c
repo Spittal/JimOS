@@ -30,8 +30,11 @@ int main(void)
         const jim_event e = { .type = JIM_EVENT_PARAM, .param = p, .value = everything[p] };
         m->handle_event(state, &e);
     }
+    for (uint32_t n = 0; n < JIM_SAMPLE_RATE; n += 64) { /* a second: the last one turned stops showing its name */
+        m->process(state, 0, 0, left, right, 64);
+    }
     for (int f = 0; f < 40; f++) {
-        m->idle(state); /* the last one turned stops dimming the rest */
+        m->idle(state);
     }
     for (int k = 0; k < 8; k++) {
         const jim_event e = { .type = JIM_EVENT_NOTE_ON, .note = (uint8_t)(55 + 2 * k), .velocity = 100 };

@@ -1117,8 +1117,66 @@ static void liner_end(liner *l, int closed)
 
 /* ---------------------------------------------------------------- walking a path */
 
+/* ---------------------------------------------------------------- a solid fill (E180) */
+
+/* A fill whose edge a stroke covers (Gears' black tops under their rims): the pixels whose centres are inside,
+ * nonzero, and no edge shading, written as one plain fill a span. Each edge adds where it crosses the rows' centres
+ * to its row; then each row's crossings, sorted, give the spans. A row with more crossings than it holds, or more
+ * rows than SOLID_ROWS, and the fill is drawn the usual way instead. */
+#define SOLID_ROWS 200 /* the tallest screen ('D', op1emu's 400 x 200) */
+#define SOLID_CROSS 24
+static struct {
+    int16_t at[SOLID_ROWS][SOLID_CROSS]; /* x (JIM_SUB, clamped to the canvas) times 2, plus 1 where the edge goes down */
+    uint8_t n[SOLID_ROWS];
+    int r0, r1, x_lo, x_hi; /* the rows held (screen rows), and x's clamp */
+    int full;               /* a row overflowed */
+} solid;
+
+/* 65536 / dy for an edge's height in JIM_SUB below SOLID_RECIP: a multiply for most edges instead of a division
+ * (Blackfin has no divider). Filled at the first solid fill. */
+#define SOLID_RECIP 256
+static uint16_t solid_recip[SOLID_RECIP];
+
+/* An edge, Q8, into the rows whose centres it crosses: y0 <= centre < y1, x where it crosses. */
+static void solid_edge(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    x0 >>= 4; /* Q8 to JIM_SUB: within a sixteenth of a pixel is plenty for which pixel centre is in */
+    y0 >>= 4;
+    x1 >>= 4;
+    y1 >>= 4;
+    int down = 1;
+    if (y1 < y0) {
+        int32_t t = x0;
+        x0 = x1;
+        x1 = t;
+        t = y0;
+        y0 = y1;
+        y1 = t;
+        down = 0;
+    }
+    int r = (int)((y0 + JIM_SUB / 2 - 1) >> 4), end = (int)((y1 + JIM_SUB / 2 - 1) >> 4); /* centres in [y0, y1) */
+    r = r < solid.r0 ? solid.r0 : r;
+    end = end > solid.r1 ? solid.r1 : end;
+    if (r >= end) {
+        return;
+    }
+    const int32_t dx = x1 - x0, dy = y1 - y0;
+    const int32_t inv = dy < SOLID_RECIP ? solid_recip[dy] : 0;
+    for (; r < end; r++) {
+        const int32_t along = r * JIM_SUB + JIM_SUB / 2 - y0; /* 0 <= along < dy */
+        int32_t x = inv ? x0 + (((((along * inv) >> 4) * dx) + 2048) >> 12) : x0 + (along * dx) / dy;
+        x = x < solid.x_lo ? solid.x_lo : x > solid.x_hi ? solid.x_hi : x;
+        const int i = r - solid.r0;
+        if (solid.n[i] >= SOLID_CROSS) {
+            solid.full = 1;
+            return;
+        }
+        solid.at[i][solid.n[i]++] = (int16_t)(x * 2 + down);
+    }
+}
+
 typedef struct sink {
-    int stroke; /* 1: outlined (the stroker); 2: thin (the liner) */
+    int stroke; /* 1: outlined (the stroker); 2: thin (the liner); 3: a solid fill's edges */
     band *b;
     stroker st;
     liner ln;
@@ -1127,7 +1185,11 @@ typedef struct sink {
 
 static void to(sink *k, int32_t x, int32_t y)
 {
-    if (k->stroke == 2) {
+    if (k->stroke == 3) {
+        solid_edge(k->cx, k->cy, x, y);
+        k->cx = x;
+        k->cy = y;
+    } else if (k->stroke == 2) {
         liner_to(&k->ln, x, y);
     } else if (k->stroke) {
         stroke_to(&k->st, x, y);
@@ -1140,7 +1202,11 @@ static void to(sink *k, int32_t x, int32_t y)
 
 static void finish(sink *k, int closed)
 {
-    if (k->stroke == 2) {
+    if (k->stroke == 3) {
+        solid_edge(k->cx, k->cy, k->sx, k->sy);
+        k->cx = k->sx;
+        k->cy = k->sy;
+    } else if (k->stroke == 2) {
         liner_end(&k->ln, closed);
     } else if (k->stroke) {
         stroke_end(&k->st, closed);
@@ -1186,7 +1252,7 @@ static void walk(sink *k, const jim_path *p)
             x = k->sx = k->cx = w[0] * 16;
             y = k->sy = k->cy = w[1] * 16;
             w += 2;
-            if (k->stroke) {
+            if (k->stroke && k->stroke != 3) {
                 to(k, x, y);
             }
             open = 1;
@@ -1312,4 +1378,65 @@ void jim_stroke(const jim_canvas *c, const jim_path *p, const jim_style *s)
 void jim_fill_path(const jim_canvas *c, const jim_path *p, jim_rgb565 colour, int alpha)
 {
     draw(c, p, 0, colour, alpha);
+}
+
+void jim_fill_path_solid(const jim_canvas *c, const jim_path *p, jim_rgb565 colour)
+{
+    if (p->bad || !p->used) {
+        return;
+    }
+    int r0 = (p->box[1] + JIM_SUB / 2 - 1) >> 4, r1 = (p->box[3] + JIM_SUB / 2 - 1) >> 4;
+    r0 = r0 < c->y0 ? c->y0 : r0;
+    r1 = r1 > c->y0 + c->height ? c->y0 + c->height : r1;
+    if (r0 >= r1 || (p->box[2] >> 4) < c->x0 || (p->box[0] >> 4) >= c->x0 + c->width) {
+        return;
+    }
+    if (r1 - r0 > SOLID_ROWS) {
+        draw(c, p, 0, colour, 256);
+        return;
+    }
+    solid.r0 = r0;
+    solid.r1 = r1;
+    solid.x_lo = (c->x0 - 1) * JIM_SUB;
+    solid.x_hi = (c->x0 + c->width + 1) * JIM_SUB;
+    solid.full = 0;
+    if (!solid_recip[1]) {
+        for (int32_t d = 2; d < SOLID_RECIP; d++) {
+            solid_recip[d] = (uint16_t)((65536 + d / 2) / d);
+        }
+        solid_recip[1] = 1; /* not used (a 1/16-pixel-tall edge crosses at most one centre, at along 0); marks it filled */
+    }
+    for (int i = 0; i < r1 - r0; i++) {
+        solid.n[i] = 0;
+    }
+    static sink k; /* not on the stack (E168) */
+    k = (sink){ .stroke = 3 };
+    walk(&k, p);
+    if (solid.full) {
+        draw(c, p, 0, colour, 256);
+        return;
+    }
+    for (int i = 0; i < r1 - r0; i++) {
+        int16_t *at = solid.at[i];
+        const int n = solid.n[i];
+        for (int a = 1; a < n; a++) { /* a few crossings: an insertion sort, by x (the direction bit is below it) */
+            const int16_t v = at[a];
+            int b = a - 1;
+            while (b >= 0 && at[b] > v) {
+                at[b + 1] = at[b];
+                b--;
+            }
+            at[b + 1] = v;
+        }
+        int wind = 0, from = 0;
+        for (int a = 0; a < n; a++) {
+            const int x = at[a] >> 1, before = wind;
+            wind += (at[a] & 1) ? 1 : -1;
+            if (!before) {
+                from = x;
+            } else if (!wind) { /* pixels whose centres are in [from, x) */
+                jim_fill(c, (from + JIM_SUB / 2 - 1) >> 4, r0 + i, (x + JIM_SUB / 2 - 1) >> 4, r0 + i + 1, colour);
+            }
+        }
+    }
 }

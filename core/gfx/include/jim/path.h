@@ -70,5 +70,9 @@ void jim_path_scratch(void *cells, uint32_t bytes);
 void jim_stroke(const jim_canvas *c, const jim_path *p, const jim_style *s);
 /* The path's inside (nonzero winding; open subpaths are closed with a straight line). */
 void jim_fill_path(const jim_canvas *c, const jim_path *p, jim_rgb565 colour, int alpha);
+/* The inside by pixel centres, opaque, with no edge shading: for a fill whose edge a stroke at least a pixel wide
+ * covers (Gears' black tops under their rims; docs/drawing.md, speed 5). Written as a plain fill a row's span, several
+ * times cheaper than jim_fill_path (E180). */
+void jim_fill_path_solid(const jim_canvas *c, const jim_path *p, jim_rgb565 colour);
 
 #endif

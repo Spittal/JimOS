@@ -18,7 +18,7 @@
 #define GOLDEN_GRIND 0xebd40d3eu
 /* The screen (screen.c): its pixels, everything on, eight notes sounding. Look at it before changing this:
  * ./jimos screenshot out.png --do "press synth; ..." (tests/ui/gears.jss draws the same). */
-#define GOLDEN_SCREEN 0x37bdb22du
+#define GOLDEN_SCREEN 0xd029aeadu
 
 #define MAX_BLOCK 64u
 #define STATE_WORDS 2048u
@@ -177,14 +177,17 @@ static void screen_state(void *state, int big, const q15 *values)
         m->handle_event(state, &e);
         m->idle(state);
     }
-    for (int f = 0; f < 30; f++) { /* a second: the last one turned stops dimming the rest */
+    static q31 left[MAX_BLOCK], right[MAX_BLOCK];
+    for (uint32_t n = 0; n < JIM_SAMPLE_RATE; n += MAX_BLOCK) { /* a second: the last one turned stops showing its name */
+        m->process(state, 0, 0, left, right, MAX_BLOCK);
+    }
+    for (int f = 0; f < 30; f++) {
         m->idle(state);
     }
     for (int k = 0; k < 8; k++) {
         const jim_event e = { .type = JIM_EVENT_NOTE_ON, .note = (uint8_t)(55 + 2 * k), .velocity = 100 };
         m->handle_event(state, &e);
     }
-    static q31 left[MAX_BLOCK], right[MAX_BLOCK];
     for (int i = 0; i < 300; i++) {
         m->process(state, 0, 0, left, right, MAX_BLOCK);
     }

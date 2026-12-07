@@ -1816,7 +1816,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
             jim_fill(c, lx1, y0 - 2, lx1 + 1, lanes_end, colour);
         }
     }
-    /* the lanes and their takes (only the lanes this canvas crosses: the unit draws a strip at a time, E89) */
+    /* the lanes and their takes */
     for (unsigned t = 0; t < TRACKS; t++) {
         const int y = y0 + (int)t * (LANE_H + LANE_GAP);
         if (tx1 > tx0) {

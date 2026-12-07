@@ -195,7 +195,7 @@ strips on request, so `test_os_tiles`'s promise (any tiling equals whole) stays 
 goes. Every in-tree module is rebuilt and its session goldens must not change.
 
 **3. Whole frames on the panel** (Platform; the manual and TE's evidence first). Two frames and the swap: done (E169).
-The frame clock from the panel: next. Then the tape's and sampler's frame gaps measured again.
+The frame clock from the panel: done (E179). Every page measured again under it (E180): the tape, the mixer and help at 42; the shell's pages and the drum page redraw only when something changes; Gears at 42 with every part showing and a note, 21 with a four-note chord (the encoder reads between strips, 2.4 ms a frame of waiting on I2C, are what's left: M3.7).
 
 **4. Clean-up, module by module** (each module's lane; none is urgent, all are deletions):
 

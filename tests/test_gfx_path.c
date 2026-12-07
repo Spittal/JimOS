@@ -423,6 +423,135 @@ static void test_screen(void)
     CHECK(same);
 }
 
+/* E180: a solid fill lights exactly the pixels whose centres are inside (nonzero), up to an edge passing within 2/16
+ * of a centre; the same written down as a list and played in strips; a comb with more crossings than a row holds is
+ * drawn the usual way. */
+static int solid_shape(jim_path *p, uint32_t *seed, int cx, int cy)
+{
+    /* a star round (cx, cy): 16 directions, each at a random reach (a gear's kind of outline), and every third shape
+     * a second, overlapping star as another subpath */
+    static const int8_t dir[16][2] = { { 64, 0 },   { 59, 24 },   { 45, 45 },   { 24, 59 },  { 0, 64 },   { -24, 59 },
+                                       { -45, 45 }, { -59, 24 },  { -64, 0 },   { -59, -24 }, { -45, -45 }, { -24, -59 },
+                                       { 0, -64 },  { 24, -59 },  { 45, -45 },  { 59, -24 } };
+    jim_path_begin(p, words, 1024);
+    const int stars = (int)(next_random(seed) % 3u) == 0 ? 2 : 1;
+    for (int s = 0; s < stars; s++) {
+        const int ox = cx + s * PX(9), oy = cy + s * PX(5);
+        for (int k = 0; k < 16; k++) {
+            const int r = PX(6) + (int)(next_random(seed) % (uint32_t)PX(16));
+            const int x = ox + dir[k][0] * r / 64 + (int)(next_random(seed) % 16u);
+            const int y = oy + dir[k][1] * r / 64 + (int)(next_random(seed) % 16u);
+            if (k == 0) {
+                jim_move(p, x, y);
+            } else {
+                jim_line_to(p, x, y);
+            }
+        }
+        jim_close(p);
+    }
+    return stars;
+}
+
+static void test_solid(void)
+{
+    uint32_t seed = 7;
+    jim_path p;
+    int checked = 0;
+    for (int shape = 0; shape < 16; shape++) { /* the Blackfin simulator runs this too: kept under its time limit */
+        solid_shape(&p, &seed, PX(40 + (shape % 6) * 50), PX(40 + (shape % 3) * 40));
+        clear();
+        jim_fill_path_solid(&canvas, &p, JIM_WHITE);
+        /* the reference: the path's points again, each pixel centre's winding */
+        int16_t pts[2 * 64];
+        int8_t first[64]; /* where each point's subpath begins */
+        int n = 0, start = 0;
+        for (int i = 0; i < p.used;) {
+            const int op = p.words[i++];
+            if (op == 1 || op == 2) {
+                start = op == 1 ? n : start;
+                first[n] = (int8_t)start;
+                pts[2 * n] = p.words[i];
+                pts[2 * n + 1] = p.words[i + 1];
+                n++;
+                i += 2;
+            }
+        }
+        int bad = 0, inside_box = 0;
+        const int bx0 = p.box[0] / JIM_SUB - 1, by0 = p.box[1] / JIM_SUB - 1;
+        const int bx1 = p.box[2] / JIM_SUB + 2, by1 = p.box[3] / JIM_SUB + 2;
+        for (int y = by0 < 0 ? 0 : by0; y < (by1 > H ? H : by1); y++) {
+            for (int x = bx0 < 0 ? 0 : bx0; x < (bx1 > W ? W : bx1); x++) {
+                const int64_t px = x * JIM_SUB + JIM_SUB / 2, py = y * JIM_SUB + JIM_SUB / 2;
+                int wind = 0, near = 0;
+                for (int k = 0; k < n; k++) {
+                    const int64_t x0 = pts[2 * k], y0 = pts[2 * k + 1];
+                    const int next = k + 1 < n && first[k + 1] == first[k] ? k + 1 : first[k];
+                    const int64_t x1 = pts[2 * next], y1 = pts[2 * next + 1];
+                    const int down = y1 > y0;
+                    const int64_t ya = down ? y0 : y1, yb = down ? y1 : y0, xa = down ? x0 : x1, xb = down ? x1 : x0;
+                    if (py < ya || py >= yb) {
+                        continue;
+                    }
+                    const int64_t side = (px - xa) * (yb - ya) - (py - ya) * (xb - xa); /* > 0: the centre is right of it */
+                    near |= side < 2 * (yb - ya) && side > -2 * (yb - ya);
+                    if (side > 0) {
+                        wind += down ? 1 : -1;
+                    }
+                }
+                const int lit = pixels[y * W + x] != JIM_BLACK;
+                bad += !near && lit != (wind != 0);
+                inside_box += lit;
+                checked++;
+            }
+        }
+        CHECK_EQ_I(bad, 0);
+        CHECK_EQ_I(lit_count(), inside_box); /* nothing outside the path's box */
+        for (int i = 0; i < W * H; i++) {
+            whole[i] = pixels[i];
+        }
+        jim_list list;
+        const jim_canvas rec = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], W, H);
+        jim_fill_path_solid(&rec, &p, JIM_WHITE);
+        clear();
+        for (int y = 0; y < H; y += 20) {
+            const jim_canvas strip = { pixels + y * W, W, 20, W, 0, y, 0 };
+            jim_list_play(&list, &strip);
+        }
+        int same = 1;
+        for (int i = 0; i < W * H; i++) {
+            same &= pixels[i] == whole[i];
+        }
+        CHECK(same);
+    }
+    CHECK(checked > 0);
+    /* on pixel edges: the same as a plain fill */
+    clear();
+    jim_path_begin(&p, words, 1024);
+    jim_rect_path(&p, PX(10), PX(20), PX(30), PX(15), 0);
+    jim_fill_path_solid(&canvas, &p, JIM_WHITE);
+    CHECK_EQ_I(lit_count(), 30 * 15);
+    CHECK(pixels[20 * W + 10] == JIM_WHITE && pixels[34 * W + 39] == JIM_WHITE && pixels[19 * W + 10] == JIM_BLACK);
+    /* a comb: 30 teeth across one row, more than a row holds: still drawn */
+    clear();
+    jim_path_begin(&p, words, 1024);
+    jim_move(&p, PX(10), PX(50));
+    for (int t = 0; t < 30; t++) {
+        jim_line_to(&p, PX(10 + 8 * t), PX(10));
+        jim_line_to(&p, PX(14 + 8 * t), PX(10));
+        jim_line_to(&p, PX(14 + 8 * t), PX(50));
+    }
+    jim_close(&p);
+    jim_fill_path_solid(&canvas, &p, JIM_WHITE);
+    CHECK(lit_count() > 30 * 4 * 38);
+    /* off the canvas, empty, spoiled: nothing */
+    clear();
+    jim_path_begin(&p, words, 1024);
+    jim_fill_path_solid(&canvas, &p, JIM_WHITE);
+    jim_rect_path(&p, PX(-50), PX(-50), PX(20), PX(20), 0);
+    jim_fill_path_solid(&canvas, &p, JIM_WHITE);
+    CHECK_EQ_I(lit_count(), 0);
+}
+
 int main(void)
 {
     test_print("test_gfx_path\n");
@@ -431,6 +560,7 @@ int main(void)
     RUN(test_line);
     RUN(test_joins);
     RUN(test_degenerate);
+    RUN(test_solid);
     RUN(test_screen);
     return test_summary();
 }
