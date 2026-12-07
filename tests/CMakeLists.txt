@@ -14,6 +14,7 @@ set(JIM_TESTS
     test_engine_gears:jim_engine_gears,jim_gfx,jim_runtime,jim_scenarios
     test_engine_belt:jim_engine_belt
     test_engine_toad:jim_engine_toad,jim_runtime,jim_scenarios
+    test_engine_fabric:jim_engine_fabric
     test_ui:jim_ui
     test_gfx_blend:jim_gfx
     test_gfx_path:jim_gfx
