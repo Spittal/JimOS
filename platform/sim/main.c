@@ -220,8 +220,9 @@ void jim_hal_clear(void *p, uint32_t bytes)
 
 int jim_hal_sound_in_select(jim_sound_in source)
 {
-    (void)source;
-    return -1; /* no input here */
+    /* the input is the script's (input wav): a computer's sound over USB taken as that one too (E186); the mic and
+     * the line in as before, no switch here */
+    return source == JIM_SOUND_IN_USB ? 0 : -1;
 }
 
 int jim_hal_battery_charging(void)

@@ -779,10 +779,10 @@ static const struct {
     const char *key_text;
 } slot_lists[3] = {
     { "multitracks", "no multitracks", "use it", JIM_MODULE_TAPE, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0, "the tape" },
-    { "inputs", "no inputs", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, 2, "listen" },
+    { "inputs", "no inputs", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, JIM_INPUT_MODULES, "listen" },
     { "recorders", "no recorders", "use it", JIM_MODULE_RECORDER, JIM_UNIT_RECORDER, JIM_UI_KEY_COM, 0, "its page" },
 };
-static const char *const fixed_inputs[2] = { "mic", "line in" };
+static const char *const fixed_inputs[JIM_INPUT_MODULES] = { "mic", "line in", "usb in" }; /* E186: a computer's */
 
 static int slot_list_of(int over)
 {
@@ -815,7 +815,8 @@ static unsigned slot_in_use(int l)
 static const char *source_name(void)
 {
     const jim_module *m = jim_os_slot_module(JIM_UNIT_INPUT, 0);
-    return m ? m->name : input_now().source == JIM_INPUT_LINE ? "line in" : "mic in";
+    const unsigned source = input_now().source;
+    return m ? m->name : source == JIM_INPUT_LINE ? "line in" : source == JIM_INPUT_USB ? "usb in" : "mic in";
 }
 
 /* The instrument on screen when it samples the input (JIM_FLAG_INPUT: a sampler, the drum sampler), or null. The
@@ -827,25 +828,34 @@ static const jim_module *sampling_instrument(void)
     return m && (m->flags & JIM_FLAG_INPUT) ? m : 0;
 }
 
-/* The input for everything (the inputs list's row): 0 the mic, 1 the line in, 2... an input module in its slot. 0, or
- * -1 if the module was refused (no memory): the mic, then. */
+/* The input for everything (the inputs list's row): 0 the mic, 1 the line in, 2 a computer's sound over USB (E186),
+ * 3... an input module in its slot. 0, or -1 if the module was refused (no memory) or the platform has no such input:
+ * the mic, then. */
 static int use_source(int source)
 {
     const jim_module *inputs[8];
     const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 8u);
-    int now = source >= 0 && source < 2 + (int)n ? source : 0;
-    if (now >= 2 && jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[now - 2] &&
-        jim_os_put(JIM_UNIT_INPUT, 0, inputs[now - 2]) != 0) {
+    const int first = (int)JIM_INPUT_MODULES;
+    int now = source >= 0 && source < first + (int)n ? source : 0;
+    if (now >= first && jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[now - first] &&
+        jim_os_put(JIM_UNIT_INPUT, 0, inputs[now - first]) != 0) {
         now = 0;
     }
-    if (now < 2) {
+    if (now < first) {
         if (jim_os_slot_module(JIM_UNIT_INPUT, 0)) {
             jim_os_put(JIM_UNIT_INPUT, 0, 0);
         }
-        jim_hal_sound_in_select(now == 1 ? JIM_SOUND_IN_LINE : JIM_SOUND_IN_MIC);
+        static const jim_sound_in sound_in[3] = { JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE, JIM_SOUND_IN_USB };
+        if (jim_hal_sound_in_select(sound_in[now]) != 0 && now == (int)JIM_INPUT_USB) {
+            now = 0; /* no USB audio here: the mic */
+            jim_hal_sound_in_select(JIM_SOUND_IN_MIC);
+        }
     }
     jim_audio_post(JIM_ACTION_SET_INPUT, now); /* ADR 0012: the shared state says which (the slot and codec set here) */
-    jim_hal_log(JIM_LOG_INFO, "os", now >= 2 ? "input: a module" : now == 1 ? "input: line" : "input: mic");
+    jim_hal_log(JIM_LOG_INFO, "os", now >= first                 ? "input: a module"
+                                    : now == (int)JIM_INPUT_USB  ? "input: usb"
+                                    : now == (int)JIM_INPUT_LINE ? "input: line"
+                                                                 : "input: mic");
     return now == source ? 0 : -1;
 }
 

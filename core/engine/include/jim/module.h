@@ -177,7 +177,9 @@ typedef struct jim_transport {
 
 /* The input channel's: where it comes from, whether it is heard, its gain. */
 #define JIM_INPUT_MIC 0u
-#define JIM_INPUT_LINE 1u /* 2 and up: the inputs list's modules (the sample library) */
+#define JIM_INPUT_LINE 1u
+#define JIM_INPUT_USB 2u     /* ABI 7 amendment (the owner, 2026-12-07; E186): a computer's sound over USB audio */
+#define JIM_INPUT_MODULES 3u /* this and up: the inputs list's modules (the sample library); 2 and up before E186 */
 typedef struct jim_input_state {
     uint8_t source;       /* JIM_INPUT_* */
     uint8_t monitor;      /* the mic key: heard (and so recorded) */

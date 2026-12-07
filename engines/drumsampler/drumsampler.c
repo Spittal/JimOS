@@ -339,7 +339,7 @@ static unsigned key_of(uint8_t note)
  * (ADR 0012: the shell follows `monitor`); what it gives comes back as this instrument's sample. */
 static int module_input(const drumsampler *s)
 {
-    return s->state && s->state->input.source > JIM_INPUT_LINE;
+    return s->state && s->state->input.source >= JIM_INPUT_MODULES;
 }
 
 static void want_input(drumsampler *s)

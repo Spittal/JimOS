@@ -49,6 +49,12 @@ void jim_op1_usb_audio_stats(uint32_t out[6]);
 /* jimos-os-usbtest: the stream carries a frame count (left the low 16 bits, right the high), so a recording shows
  * every frame lost or repeated between the render and the computer. */
 void jim_op1_usb_audio_test(int on);
+/* E186: the computer's sound (the OP-1 as its output), for the audio render: `frames` of it in Q31, 0; or silence and
+ * -1 (not streaming, or not enough yet). */
+int jim_op1_usb_audio_take(int32_t *left, int32_t *right, uint32_t frames);
+/* streaming, packets, dropped (the ring full), short (the render found too few), the last feedback (Q14 frames/ms),
+ * the frames waiting then. */
+void jim_op1_usb_audio_in_stats(uint32_t out[6]);
 
 /* Disconnects and connects again, so the host enumerates the device afresh (new strings). */
 void jim_op1_usb_reconnect(void);

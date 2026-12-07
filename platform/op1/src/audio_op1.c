@@ -63,6 +63,7 @@ static volatile uint32_t heard; /* E85: the loudest sample of the mix before the
  * across its half, so a turn of the knob never steps (no zipper). Silent until the knob is first read. */
 static volatile int32_t gain_target;
 static int32_t gain_now;
+static volatile int usb_input; /* E186: the input is the computer's sound over USB, not the codec's */
 static volatile q31 in_trim = 1 << 27; /* M7: the input gain's digital part (jim_op1_audio_input_trim) */
 static volatile uint32_t busy_max, busy_sum, busy_n; /* E61: cycles a render takes (the interrupt's own) */
 
@@ -77,7 +78,18 @@ static uint32_t playing(void)
 /* Renders one half, the one not playing. */
 static void render(uint32_t half)
 {
-    if (in_running) {
+    if (usb_input) { /* E186: the computer's sound as the input, the codec's left aside; no gain (it is digital) */
+        jim_op1_usb_audio_take(in_left, in_right, JIM_OP1_AUDIO_HALF);
+        uint32_t top = in_peak;
+        for (uint32_t i = 0; i < JIM_OP1_AUDIO_HALF; i++) {
+            const uint32_t ml = in_left[i] < 0 ? (uint32_t)-(in_left[i] + 1) : (uint32_t)in_left[i];
+            const uint32_t mr = in_right[i] < 0 ? (uint32_t)-(in_right[i] + 1) : (uint32_t)in_right[i];
+            top = ml > top ? ml : top;
+            top = mr > top ? mr : top;
+        }
+        in_peak = top;
+        jim_os_audio_in(in_left, in_right, JIM_OP1_AUDIO_HALF);
+    } else if (in_running) {
         /* E80: the input half the receive DMA isn't writing: the one it last filled. (Receive turned out to run
          * behind transmit, 3448 blocks of 3448 on the unit, so the same-numbered half is the one still being
          * written.) How far into its half receive is, is noted: on the unit 247 of 256 words, steady, so it crosses into
@@ -289,4 +301,9 @@ uint32_t jim_hal_cycles_hz(void)
 void jim_op1_audio_input_trim(int32_t gain_q27)
 {
     in_trim = gain_q27;
+}
+
+void jim_op1_audio_input_usb(int on)
+{
+    usb_input = on;
 }

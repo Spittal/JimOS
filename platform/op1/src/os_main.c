@@ -985,6 +985,22 @@ int main(void)
                     jim_hal_log(JIM_LOG_INFO, "usb", line);
                     packets_was = a[1];
                 }
+                uint32_t b[6];
+                jim_op1_usb_audio_in_stats(b);
+                static uint32_t in_was;
+                if (b[0] || b[1] != in_was) { /* E186: the stream from the computer, while it runs */
+                    static const char *const names[6] = { "audio in: streaming ", ", packets ", ", dropped ",
+                                                          ", short ", ", feedback q14 ", ", waiting " };
+                    char line[128], n[12];
+                    line[0] = 0;
+                    for (int i = 0; i < 6; i++) {
+                        jim_str_append(line, sizeof line, names[i]);
+                        jim_decimal(n, (int32_t)b[i]);
+                        jim_str_append(line, sizeof line, n);
+                    }
+                    jim_hal_log(JIM_LOG_INFO, "usb", line);
+                    in_was = b[1];
+                }
                 sof_logged_at = now_ms;
                 sof_was = sof;
             }

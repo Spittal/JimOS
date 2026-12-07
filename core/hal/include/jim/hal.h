@@ -54,9 +54,10 @@ int jim_hal_battery_charging(void);
 /* 1 if the battery is about to run out (M3.21, E83: on the OP-1 the gauge's VBAT alert, below 3.0 V, twice in a row
  * while not charging), else 0. */
 int jim_hal_battery_low(void);
-/* Sound in's source (M3.19, E81): the built-in mic or the line input jack. 0 if the platform switched to it, -1 if
- * it has no such input. The input reaches the core through jim_os_audio_in (jim/os.h). */
-typedef enum { JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE } jim_sound_in;
+/* Sound in's source (M3.19, E81): the built-in mic, the line input jack, or (M7, E186) a computer's sound over USB
+ * audio. 0 if the platform switched to it, -1 if it has no such input. The input reaches the core through
+ * jim_os_audio_in (jim/os.h). */
+typedef enum { JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE, JIM_SOUND_IN_USB } jim_sound_in;
 int jim_hal_sound_in_select(jim_sound_in source);
 /* M7: the input's gain in half-dB steps (-48 to +80: -24 to +40 dB), for whichever source is in (kept across a source
  * change), applied before the core hears the input: on the OP-1 the codec's analog stage as near as it goes (the line

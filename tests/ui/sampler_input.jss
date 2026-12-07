@@ -23,7 +23,7 @@ down shift
 press mic
 up shift
 expect ui list.selected == mic
-turn enc4 2
+turn enc4 3
 expect ui list.selected == library
 press enc4
 wait 50ms
@@ -64,7 +64,7 @@ expect ui bar.mode == input
 down shift
 press mic
 up shift
-turn enc4 -2
+turn enc4 -3
 expect ui list.selected == mic
 press enc4
 wait 50ms
@@ -84,7 +84,7 @@ expect ui drumsampler.status == hold a key to sample
 down shift
 press mic
 up shift
-turn enc4 2
+turn enc4 3
 press enc4
 wait 50ms
 expect ui bar.mode == input

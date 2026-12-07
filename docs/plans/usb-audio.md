@@ -85,9 +85,9 @@ depends on the speed, and both need the same new piece, USB served from an inter
    stereo, 44.1 kHz, async), the endpoint's maximum 180 bytes (FS) or the high-speed equivalent. Judged by: macOS's
    Audio MIDI Setup lists "OP-1" as an input; a DAW records a 1 kHz tone from the OP-1 without clicks for 10
    minutes (the recording checked with `tools/audio_stats.py`: no gaps, no repeats); audio late 0 on the unit.
-3. **Computer to OP-1** (isochronous OUT, asynchronous with a feedback endpoint). *Waiting on the owner: how the
-   computer's sound appears among the inputs (a third fixed input changes module.h's JIM_INPUT_* numbering, ABI 7; an
-   input module in the inputs list doesn't).* The SOF ISR takes each packet into a
+3. **Computer to OP-1** (isochronous OUT, asynchronous with a feedback endpoint). *Done (E186): "usb in", a third
+   fixed input (the owner, 2026-12-07; ADR 0012's amendment); three minutes of a frame count looped through the unit
+   with none lost; the feedback 10.14 a millisecond at both speeds (the Mac ignored USB 2.0's 16.16 at high speed).* The SOF ISR takes each packet into a
    second ring; the render reads it as the input source "usb" beside mic and line. The feedback endpoint (endpoint 3
    or 4, isochronous IN, 3 bytes 10.14 at full speed, 4 bytes 16.16 at high speed) reports the codec's real rate,
    measured against SOF over a second. Judged by: the Mac plays into the OP-1 (output device "OP-1") for 10 minutes

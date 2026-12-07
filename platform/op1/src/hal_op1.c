@@ -511,6 +511,11 @@ void jim_hal_clear(void *p, uint32_t bytes)
 
 int jim_hal_sound_in_select(jim_sound_in source)
 {
+    jim_op1_audio_input_usb(source == JIM_SOUND_IN_USB); /* E186: the render takes the computer's sound */
+    if (source == JIM_SOUND_IN_USB) {
+        jim_hal_log(JIM_LOG_INFO, "audio", "input: usb");
+        return 0;
+    }
     const int status = source == JIM_SOUND_IN_LINE ? jim_op1_codec_line_in() : jim_op1_codec_mic_in();
     jim_hal_log(status ? JIM_LOG_WARN : JIM_LOG_INFO, "audio",
                 source == JIM_SOUND_IN_LINE ? (status ? "line in: write failed" : "input: line")

@@ -344,7 +344,7 @@ static void open_page(sampler *s, unsigned page)
  * (ADR 0012: the shell follows `monitor`); what it gives comes back as this instrument's sample. */
 static int module_input(const sampler *s)
 {
-    return s->state && s->state->input.source > JIM_INPUT_LINE;
+    return s->state && s->state->input.source >= JIM_INPUT_MODULES;
 }
 
 static void want_input(sampler *s)

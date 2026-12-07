@@ -20,6 +20,11 @@ The plan and its tasks: [docs/plans/core-state.md](../plans/core-state.md).
   the audio path); the shell loads it into the instrument on screen. The platforms' check for the library module,
   `jim_library_take_request` and `jim_os_slot_state` are gone. An amendment, not ABI 8: no module outside the tree
   was built for ABI 7 (published the night before).
+- The input's sources, amended 2026-12-07 with the owner (E186): `JIM_INPUT_USB` (2) is a computer's sound over USB
+  audio, a third fixed input beside the mic and the line in, and the inputs list's modules start at
+  `JIM_INPUT_MODULES` (3; they were 2 and up). A module asking whether the input is a module compares with
+  `JIM_INPUT_MODULES` (the samplers did `> JIM_INPUT_LINE`). The source isn't saved, so no setup changes meaning. An
+  amendment, not ABI 8: the two modules that read it are in the tree and changed with it.
 
 ## The owner's answers (2026-12-04)
 

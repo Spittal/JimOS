@@ -273,7 +273,8 @@ down shift
 press mic
 up shift
 expect ui bar.crumbs == synth / inputs
-expect ui list.rows == 3
+expect ui list.rows == 4                    # mic, line in, usb in (E186: a computer's sound), the library
+expect ui row.2 == usb in
 expect ui list.selected == mic
 expect ui list.value == in use
 turn enc4 1
@@ -292,7 +293,7 @@ expect ui bar.status == line in
 down shift
 press mic
 up shift
-turn enc4 1
+turn enc4 2
 press enc4
 expect ui bar.mode == input
 expect screen golden/m5-library.png
@@ -301,7 +302,7 @@ expect ui bar.crumbs == synth / gears
 down shift
 press mic
 up shift
-turn enc4 -2
+turn enc4 -3
 press enc4                                  # back to the mic
 press mic                                   # the input off
 

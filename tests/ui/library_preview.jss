@@ -8,7 +8,7 @@ press mic
 down shift
 press mic                                   # the inputs: mic, line in, library
 up shift
-turn enc4 2
+turn enc4 3
 press enc4                                  # the library: its page, the input on
 wait 700ms                                  # the drive read (the simulator's: ready at 600 ms), then walked
 expect ui list.selected == samples

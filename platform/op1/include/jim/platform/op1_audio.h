@@ -46,4 +46,7 @@ void jim_op1_audio_load(uint32_t *max_permille, uint32_t *mean_permille);
  * (the input gain's part the codec can't do). Main loop. */
 void jim_op1_audio_input_trim(int32_t gain_q27);
 
+/* E186: the input from now on is the computer's sound over USB audio (1), or the codec's again (0). */
+void jim_op1_audio_input_usb(int on);
+
 #endif

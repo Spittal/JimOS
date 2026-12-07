@@ -16,7 +16,7 @@ press mic
 down shift
 press mic
 up shift
-turn enc4 2
+turn enc4 3
 press enc4                                  # the library
 expect ui empty == reading the drive        # mounting (the simulator's 600 ms), then walked a step a pass
 wait 700ms

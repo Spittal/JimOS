@@ -8627,3 +8627,39 @@ second, none empty, no underruns; audio late 0. Starts of frame now come every m
 counted (some merge while a render holds the handler off); the audio's cost 179 to 183 per mille. MIDI both ways
 (`tools/macos/usb_midi.swift`, CoreMIDI): the unit received 4 note-ons and 4 note-offs from the Mac, and the Mac received
 the unit's keys. The developer commands as in E182. Disk mode wasn't entered (a computer mounting the drive writes to it).
+
+## E186: The computer's sound into the OP-1 over USB audio: "usb in" (the USB plan's step 3) (2026-12-07, platform lane; the owner: a third fixed input)
+
+**The manual:** the isochronous OUT procedure (HRM p26-36/26-37: ISO_R, bit 14 of RXCSR; on each SOF the waiting
+packets taken, RXCOUNT bytes each, RXPKTRDY cleared; double-buffered), endpoint 6's receive side and endpoint 3's
+128-byte FIFO (Table 26-1). USB 2.0 5.12.4.2: an asynchronous sink tells the host its rate on a feedback endpoint,
+10.14 frames a millisecond at full speed, 16.16 frames a microframe at high speed.
+
+**The core** (ABI 7 amendment, ADR 0012, the owner): `JIM_INPUT_USB` (2) beside the mic and the line in, the inputs
+list's modules from `JIM_INPUT_MODULES` (3); `JIM_SOUND_IN_USB` in the HAL; the inputs list shows "usb in"; the samplers
+test `>= JIM_INPUT_MODULES` for an input module; a platform without USB audio refuses it and the mic is used. The
+simulator takes "usb in" as its scripted input. Five UI sessions chose the library by its row (2, now 3); `m5-inputs.png`
+gains the row (looked at).
+
+**The device** (`usb.c`): the configuration (267 bytes now, its length two bytes) gains an input terminal (USB
+streaming) and an output terminal (the OP-1's input) in the audio control's collection, and interface 4: alternate 1
+with isochronous OUT on endpoint 6 (asynchronous, its feedback on endpoint 3) and the feedback endpoint (3 bytes).
+On each start of frame the handler takes every waiting packet into a 1024-frame ring and, when endpoint 3's FIFO is
+empty, loads the feedback: 44.1 frames a millisecond plus a proportional and an integral term on the ring's distance
+from 320 frames, at most a frame either way. The render (`audio_op1.c`), with "usb in" chosen, takes a half from the
+ring as the input (no gain: it is digital), and only once 320 frames are there, again after any shortfall.
+
+**Judging it: the frame count, looped back.** `jimos-os-usbtest` sends back, in place of its count, the frames the
+render took from the computer; `tools/macos/usb_play.swift` plays a count into the unit while `usb_record` records what
+returns. Every frame lost or repeated, in either direction or by the ring running dry, is a break.
+- **The feedback as USB 2.0 says, 16.16 a microframe at high speed:** the Mac read it (endpoint 3's FIFO kept
+  emptying) but didn't follow it. With it held to 0.05 frames a millisecond the ring drained, 330 frames to 121 in 100
+  s, then short; free, the integral wound up to 0.7 and more and the ring still drained, about 2 frames a second, short
+  every two minutes or so.
+- **10.14 a millisecond in 3 bytes at high speed too:** followed. The ring held between 262 and 377 frames, the
+  feedback near 44.12 frames a millisecond; three minutes looped with no frame lost or repeated (7,982,100 frames),
+  no shortfall. So the Mac's USB Audio 1.0 driver reads 10.14 at both speeds; the endpoint says 3 bytes at both.
+
+**In the real image:** a 440 Hz tone from the Mac (ffmpeg to the "JimOS 0.1.0" output, -48 dBFS) came in as the
+input (`in 005B`, -51 dBFS with the stereo split) and, with the mic key's monitor on, in the master; audio late 0; the
+render's cost 194 per mille with both streams running.
