@@ -65,7 +65,7 @@ covers how pictures should look and what makes them fast. The two go together.
    and they seem to stutter or run backwards.
 10. **Measure on the unit.** `jimos log --target device` prints a `display: frames` line every 10 s: frames, the
     present's mean time, and drawing split into the list written (your `draw()`), played into the strips, the blocks'
-    checksums and copies, and the key reads between strips; `os: frame wall us mean/max` every 10 s, what the lock goes
+    checksums and copies, and the key reads between strips (about 0.1 ms a frame since E181: they no longer wait on the bus); `os: frame wall us mean/max` every 10 s, what the lock goes
     by (42 a second needs the mean under about 21 ms and no frame over 23.7); `frames a second: N` when the lock
     changes rate; `stack: least free bytes` (keep it over about 400). The simulator's cycle counts (`bench/`) rank changes, but the unit runs drawing about 1.3-1.5x their
     figure, and memory-placement tweaks that looked good there gained little; doing less work gained the most.

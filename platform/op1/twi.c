@@ -11,6 +11,10 @@
  * FIFO asks, then wait for completion. Two differences, both conservative:
  * one clock for every device, CLKDIV 0x4243 (about 75 kHz, TE-BOOT's slowest),
  * never the fast mode TE-BOOT uses for some; and every wait has a timeout.
+ *
+ * M3.7 (E181): a read may also run split-phase (jim_op1_twi_read_start): the same register sequence, but its second
+ * transfer is started, and its bytes taken, by the TWI's interrupt (HRM 23-13 to 23-15, 23-24 Figure 23-13: MCOMP
+ * and MERR unmasked in TWI_INT_MASK, p23-42), so the main loop does not wait out the bus.
  */
 #include "jim/platform/op1_twi.h"
 
@@ -25,6 +29,7 @@
 #define TWI_MASTER_STAT MMR16(0xFFC01418u)
 #define TWI_MASTER_ADDR MMR16(0xFFC0141Cu)
 #define TWI_INT_STAT MMR16(0xFFC01420u)
+#define TWI_INT_MASK MMR16(0xFFC01424u) /* HRM p23-42, address p A-19 */
 #define TWI_FIFO_CTL MMR16(0xFFC01428u)
 #define TWI_XMT_DATA8 MMR16(0xFFC01480u)
 #define TWI_RCV_DATA8 MMR16(0xFFC01488u)
@@ -48,6 +53,15 @@
 #define SDAOVR 0x4000u         /* TWI_MASTER_CTL: SDA driven low */
 #define CLEAR_PULSES 33u       /* TE-BOOT's count */
 #define CLEAR_HALF_US 5u       /* a half period: 100 kHz, standard mode, slower than TE-BOOT's */
+
+/* M3.7 (E181): the TWI is peripheral interrupt 20 (HRM Table 5-3, p5-19: SIC_IMASK0 bit 20, SIC_IAR2 bits 19-16),
+ * IVG10 by default: above the audio (IVG11, audio_op1.c). Routed to IVG13, below it: audio is never late for a key. */
+#define MMR32(address) (*(volatile uint32_t *)(address))
+#define SIC_IMASK0 MMR32(0xFFC0010Cu)
+#define SIC_IAR2 MMR32(0xFFC00118u)
+#define EVT13 MMR32(0xFFE02034u)
+#define TWI_IRQ 20u
+#define TWI_IVG 13u
 
 static uint16_t failed_stat;
 static jim_twi_status failed_status;
@@ -110,12 +124,15 @@ static void stop(void)
     __asm__ volatile("SSYNC;");
 }
 
+static void settle(void);
+
 jim_twi_status jim_op1_twi_write(uint8_t device, uint8_t reg, uint8_t value)
 {
     if (!allowed(device, reg, value)) {
         refused++;
         return JIM_TWI_REFUSED;
     }
+    settle();
     TWI_CONTROL = TWI_ENA_PRESCALE_8;
     TWI_FIFO_CTL = FIFO_FLUSH;
     TWI_MASTER_STAT = MASTER_STAT_CLEAR;
@@ -146,8 +163,9 @@ jim_twi_status jim_op1_twi_write(uint8_t device, uint8_t reg, uint8_t value)
     return result;
 }
 
-/* One master transfer of up to two bytes, set up as jim_op1_twi_write's; waits for completion. */
-static jim_twi_status transfer(uint8_t device, uint16_t control, int first_byte)
+/* A master transfer of up to two bytes set up as jim_op1_twi_write's, started; `interrupts` unmasks MCOMP and MERR
+ * (a split-phase read's, HRM p23-14 step 3), else none. */
+static void begin(uint8_t device, uint16_t control, int first_byte, uint16_t interrupts)
 {
     TWI_CONTROL = TWI_ENA_PRESCALE_8;
     TWI_FIFO_CTL = FIFO_FLUSH;
@@ -159,23 +177,172 @@ static jim_twi_status transfer(uint8_t device, uint16_t control, int first_byte)
         TWI_XMT_DATA8 = (uint16_t)first_byte;
     }
     TWI_CLKDIV = TWI_CLKDIV_75KHZ;
+    TWI_INT_MASK = interrupts;
     __asm__ volatile("SSYNC;");
     TWI_MASTER_CTL = control;
     __asm__ volatile("SSYNC;");
+}
+
+/* One master transfer of up to two bytes; waits for completion. */
+static jim_twi_status transfer(uint8_t device, uint16_t control, int first_byte)
+{
+    begin(device, control, first_byte, 0);
     const uint16_t got = wait_for(MCOMP);
     return got == 0 ? JIM_TWI_TIMEOUT : got & MERR ? JIM_TWI_NACK : JIM_TWI_OK;
 }
 
-jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsigned bytes)
+static int listed_read(uint8_t device, uint8_t reg, unsigned bytes)
 {
     int listed = 0;
     for (uint32_t i = 0; i < sizeof reads / sizeof reads[0]; i++) {
         listed |= reads[i].device == device && reads[i].reg == reg && reads[i].bytes == bytes;
     }
-    if (!listed) {
+    return listed;
+}
+
+/* M3.7 (E181): the split-phase read. RUNNING_* while the bus is in use; DONE until the result is taken. Changed by
+ * the interrupt while running, by the main loop otherwise (and, interrupts off, when it gives up on one). */
+enum { SPLIT_IDLE, SPLIT_ADDRESS, SPLIT_DATA, SPLIT_DONE };
+static volatile uint8_t split_phase;
+static volatile jim_twi_status split_status;
+static volatile uint8_t split_data[2];
+static uint8_t split_device, split_bytes, split_ready;
+static uint32_t split_started; /* cycles */
+#define SPLIT_TIMEOUT (2u * PHASE_TIMEOUT) /* the blocking read's two phases' */
+
+static void split_end(jim_twi_status status)
+{
+    TWI_INT_MASK = 0;
+    if (status != JIM_TWI_OK) {
+        failed_status = status;
+        stop();
+    } else {
+        TWI_INT_STAT = 0xFFu;
+    }
+    split_status = status;
+    split_phase = SPLIT_DONE;
+    __asm__ volatile("SSYNC;"); /* the source cleared before the return from the interrupt (HRM p23-24) */
+}
+
+/* IVG13: the address phase done, the receive is started as jim_op1_twi_read starts its second transfer; the
+ * receive done, its bytes are kept. MERR ends either (Figure 23-13). */
+static void __attribute__((interrupt_handler)) twi_interrupt(void)
+{
+    const uint16_t got = TWI_INT_STAT;
+    const uint8_t phase = split_phase;
+    if (phase != SPLIT_ADDRESS && phase != SPLIT_DATA) {
+        TWI_INT_MASK = 0; /* nothing of ours running: not again */
+        __asm__ volatile("SSYNC;");
+        return;
+    }
+    if (got & MERR) {
+        split_end(JIM_TWI_NACK);
+    } else if (got & MCOMP) {
+        if (phase == SPLIT_ADDRESS) {
+            split_phase = SPLIT_DATA;
+            begin(split_device, (uint16_t)((split_bytes << 6) | MDIR | MEN), -1, MCOMP | MERR);
+        } else {
+            for (unsigned i = 0; i < split_bytes; i++) {
+                split_data[i] = (uint8_t)(TWI_RCV_DATA8 & 0xFFu);
+            }
+            split_end(JIM_TWI_OK);
+        }
+    } else {
+        TWI_INT_STAT = got; /* a FIFO service bit: not unmasked, but cleared all the same */
+        __asm__ volatile("SSYNC;");
+    }
+}
+
+static void split_interrupt_start(void)
+{
+    if (split_ready) {
+        return;
+    }
+    split_ready = 1;
+    TWI_INT_MASK = 0;
+    EVT13 = (uint32_t)twi_interrupt;
+    SIC_IAR2 = (SIC_IAR2 & ~(0xFu << ((TWI_IRQ - 16u) * 4u))) | (TWI_IVG - 7u) << ((TWI_IRQ - 16u) * 4u);
+    SIC_IMASK0 = SIC_IMASK0 | 1u << TWI_IRQ;
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    mask |= 1u << TWI_IVG;
+    __asm__ volatile("SSYNC; STI %0;" : : "d"(mask));
+}
+
+static int split_running(void)
+{
+    const uint8_t phase = split_phase;
+    return phase == SPLIT_ADDRESS || phase == SPLIT_DATA;
+}
+
+/* A read running too long (a device holding the clock): ended as the blocking driver ends one, interrupts off so
+ * the interrupt can't end it at the same time. */
+static void split_give_up(void)
+{
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    if (split_running()) {
+        split_end(JIM_TWI_TIMEOUT);
+    }
+    __asm__ volatile("STI %0;" : : "d"(mask));
+}
+
+/* Before any blocking transfer: a split-phase read running is let finish (or given up on): one transfer at a time. */
+static void settle(void)
+{
+    while (split_running()) {
+        if (jim_op1_cycles() - split_started >= SPLIT_TIMEOUT) {
+            split_give_up();
+        }
+    }
+}
+
+jim_twi_status jim_op1_twi_read_start(uint8_t device, uint8_t reg, unsigned bytes)
+{
+    if (!listed_read(device, reg, bytes) || device == 0x64u) { /* the gauge's repeated start: blocking only */
         refused++;
         return JIM_TWI_REFUSED;
     }
+    if (split_phase != SPLIT_IDLE) {
+        return JIM_TWI_BUSY;
+    }
+    split_interrupt_start();
+    split_device = device;
+    split_bytes = (uint8_t)bytes;
+    split_started = jim_op1_cycles();
+    split_phase = SPLIT_ADDRESS;
+    begin(device, DCNT_1 | MEN, reg, MCOMP | MERR);
+    return JIM_TWI_OK;
+}
+
+jim_twi_status jim_op1_twi_read_result(uint8_t *out)
+{
+    if (split_running()) {
+        if (jim_op1_cycles() - split_started < SPLIT_TIMEOUT) {
+            return JIM_TWI_BUSY;
+        }
+        split_give_up();
+    }
+    if (split_phase != SPLIT_DONE) {
+        return JIM_TWI_IDLE;
+    }
+    const jim_twi_status status = split_status;
+    if (status == JIM_TWI_OK) {
+        for (unsigned i = 0; i < split_bytes; i++) {
+            out[i] = split_data[i];
+        }
+    }
+    split_phase = SPLIT_IDLE;
+    return status;
+}
+
+jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsigned bytes)
+{
+    if (!listed_read(device, reg, bytes)) {
+        refused++;
+        return JIM_TWI_REFUSED;
+    }
+    settle();
     jim_twi_status result;
     if (device == 0x64u) {
         /* E66: the battery gauge (LTC2941) starts again from register 0 after a stop, so its register address and
@@ -244,6 +411,7 @@ static void half_period(void)
  * MASTER_CTL 0x8000 and 0 in turn, 33 times 0x8000; then 0x4000, 0, 0; then its usual set-up (here: each transfer's). */
 void jim_op1_twi_bus_clear(void)
 {
+    settle();
     TWI_CONTROL = 0;
     TWI_MASTER_STAT = MASTER_STAT_CLEAR;
     TWI_INT_STAT = 0xFFu;

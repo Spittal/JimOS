@@ -8,8 +8,10 @@
  * and between the strips of a screen being drawn (jim_keys_sample, E91). A
  * key expander is read when its interrupt line is low, and each of them (and
  * the power switch's expander) once every 100 ms, one read at a time (E92).
- * Each read is 0.6-0.75 ms of blocking I2C at 75 kHz, on the main loop only
- * (audio is in its interrupt); M3.7 moves it to interrupts (PG0).
+ * Each read is 0.6-0.75 ms of I2C at 75 kHz. 0x22's is split-phase (M3.7,
+ * E181): started here, run by the TWI's interrupt, taken at the next call, so
+ * neither the main loop nor drawing waits for it. The key expanders' reads
+ * still block, on the main loop only (audio is in its interrupt).
  */
 #ifndef JIM_KEYS_H
 #define JIM_KEYS_H
@@ -22,8 +24,8 @@ typedef void (*jim_keys_sink)(const jim_input *event, uint32_t now_ms);
 
 /* Reads every expander once: the levels now are the rest state (no events). Logs what it found. */
 void jim_keys_init(void);
-/* Reads the encoders if a read is due, keeping what turned for the next jim_keys_poll; sends nothing, so it may be
- * called from inside drawing (hal_op1.c, between strips). */
+/* Takes the encoders' read if it has finished, keeping what turned for the next jim_keys_poll, and starts the next if
+ * one is due; never waits, sends nothing, so it may be called from inside drawing (hal_op1.c, between strips). */
 void jim_keys_sample(void);
 /* Call every millisecond or so; sends each key and encoder event to `sink`, in order. */
 void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink);

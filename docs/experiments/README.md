@@ -8477,3 +8477,52 @@ the screen test's setup (a second of audio, not 30 idles) changed.
 
 **The strips' last traces:** the module row tests were deleted on 2026-12-06 (2af9a27); Gears' remaining row tests
 clip against the whole screen and stay. Two comments that still said the core draws a strip at a time are corrected.
+
+## E181: The encoder read off the bus's clock (M3.7); the sampler page measured; the tape at rest (2026-12-07, platform lane; the owner: "start entirely with M3.7")
+
+**The manual first** (ADSP-BF52x HRM rev 1.2): the TWI's master transmit and receive steps (p23-13 to 23-15), its
+master programming model with MCOMP and MERR as the interrupt's sources (Figure 23-13, p23-24), TWI_INT_MASK at
+0xFFC01424 (p23-42, p A-19), and the TWI as peripheral interrupt 20 (Table 5-3, p5-19: SIC_IMASK0 bit 20, SIC_IAR2
+bits 19-16), IVG10 by default: above the audio's IVG11.
+
+**The change** (`platform/op1/twi.c`, still the only file that touches the controller, SAFETY.md S4):
+`jim_op1_twi_read_start` sets up the register-address transfer exactly as the blocking read does, with MCOMP and MERR
+unmasked, and returns. The TWI's interrupt, routed to **IVG13, below the audio**, starts the receive when the address
+phase completes (the same set-up as the blocking read's second transfer) and keeps the bytes when it completes; MERR
+ends it as the blocking driver does (`stop()`). `jim_op1_twi_read_result` takes the result once, or gives up after the
+blocking read's two phase timeouts. Every blocking call first lets a running split read finish: one transfer at a time,
+as before. On the bus nothing changes: the same devices, registers, order and clock (the gate's panel traces equal
+TE-BOOT's as before). The battery gauge's repeated start stays blocking. `keys.c` starts the encoder expander's read when
+one is due (between strips, and at the end of the main loop's key poll so the blocking key scans don't wait for it) and
+takes it at the next call; the quadrature decoder gets the pins as at the read's start.
+
+**Stack:** the interrupt saves about 200 bytes and does not re-enable nesting, so audio waits for its few microseconds
+rather than stacking on it; the worst case stays the audio render's. `stack: least free bytes 480`, as seen before.
+
+**On the unit** (from RAM; Gears with every part showing, E180's procedure):
+
+| | Before (E180) | Now |
+|---|---|---|
+| Key reads between strips | 2.4 ms a frame | 0.08-0.1 ms a frame |
+| Four-note chord: frames a second | 21 | **42** |
+| Four-note chord: frame wall mean / max | 20.7 / 24.7 ms | 18.5 / 19.6 ms |
+| One note: frame wall mean / max | 17.9 / 21.7 ms | 16.1 / 17.0 ms |
+
+Audio late 0 throughout (41 % of the audio CPU with the chord); no read failed. The main loop's own key scan (2.0-2.2
+ms worst) and sensors (2.6-2.8 ms idle; 4-5 ms while the chord's audio takes 41 % and stretches its waits) still block:
+they run between frames, and nothing measured needs them moved yet. The next step, if one does: the key expanders'
+reads split the same way.
+
+**The sampler page** (not measured in E180: it needs a sample; `sample 03.wav` from the unit's `samples/`, through the
+library): drawn only when something changes; when it does, 2.8-3.1 ms a frame, at 42 (gap 22/23/24 ms) while its start
+moves, 33-72 frames over the 10 s after a note (the playhead) and then none. `sample 01` and `02` on the unit are
+digital silence: their flat line is right.
+
+**The tape at rest** (the owner: why does it use CPU idling): stopped, it still read and interpolated all eight tracks a
+frame, then multiplied them by the head's gain, 0 at rest. `run_tape` now skips that when the tape is still (not
+rolling, no wind, scrub, coast or trick, and the head's sound faded out): the live sound passes, the tracks are zero,
+the meter runs, and with a bounce the other tracks at the head are one sum for the block. Bit for bit the same (the
+tape's goldens unchanged; `test_still`: silent, the input through, the bounce meter at rest; it fails with the bounce
+sum left out). `bench_tape`, simulator cycles a frame: stopped 1008 to 94, the count-in (the tape still) 936 to 104,
+playing and recording unchanged (972-1009, 1302-1342). On the unit `tape/tape` at rest 117 to 30 per mille, playing 118;
+all modules at rest 247 to 158.

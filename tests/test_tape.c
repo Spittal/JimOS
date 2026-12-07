@@ -632,6 +632,33 @@ static void test_stopped_is_silent(void)
     CHECK_EQ_I(run(BLOCK, 0), 0);
 }
 
+/* E181: at rest the tape skips its tracks (stopped cost what playing did); what it gives is the same: the live sound
+ * through in full, the tracks silent, and with a bounce the meter shows the other tracks where the head rests. */
+static void test_still(void)
+{
+    start();
+    record(22050); /* track 1: the ramp */
+    to_start();
+    press(JIM_MKEY_PLAY, 0);
+    run(3000, 0);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0); /* at rest at once, the head on the ramp at about 3000 */
+    run(BLOCK * 16u, 0);
+    CHECK_EQ_I(run(BLOCK, 0), 0); /* silent */
+    ramp = 100;
+    CHECK_EQ_I(run(1, 1) >> 16, 100); /* the live sound through, in full (off the tape's page) */
+    press(JIM_MKEY_T2, 0); /* track 2 */
+    run(88200, 0); /* the meter falls from the playing */
+    CHECK(note_is("tape.meter", "0"));
+    send(JIM_EVENT_TAP, 3, 0, 0, 0); /* bounce on: track 1 at the head is what would be recorded */
+    run(4000, 0);
+    CHECK(!jim_str_equal(note("tape.meter"), "0"));
+    CHECK_EQ_I(run(BLOCK, 0), 0); /* and still silent */
+    send(JIM_EVENT_TAP, 3, 0, 0, 0); /* bounce off */
+    run(88200, 0);
+    CHECK(note_is("tape.meter", "0"));
+}
+
 /* Stop runs the reels down (the owner, 2026-12-03: "like the weight of a vinyl deck"): from normal speed the tape
  * slows evenly to rest in 0.74 s, 16384 samples on (here 16400: the speed falls a block at a time), still sounding as
  * it goes, then silent. Stop again while it runs down: at rest at once. */
@@ -919,6 +946,7 @@ int main(void)
     RUN(test_region_lift);
     RUN(test_lift_all_tracks);
     RUN(test_stopped_is_silent);
+    RUN(test_still);
     RUN(test_stop_runs_down);
     RUN(test_count_in);
     RUN(test_count_in_follows_the_clock);

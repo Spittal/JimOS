@@ -23,12 +23,12 @@ static jim_quad quads[JIM_ENCODER_COUNT];
 static uint32_t next_full, scan_turn;
 static uint16_t encoder_now;    /* 0x22 as last read */
 static int16_t pending[JIM_ENCODER_COUNT]; /* detents read, not yet sent */
-static uint32_t read_at, moved_at, stats_at; /* CYCLES */
+static uint32_t read_at, sampled_at, moved_at, stats_at; /* cycles: the last read started, the last one read */
 static uint32_t gap_max, fast_steps, moved_any;
-static int sampled, encoder_fresh;
+static int sampled, encoder_fresh, started, in_flight;
 
 static uint32_t failures, failed_window, failing_in_row; /* E151: failed reads, ever, in the stats window, in a row */
-/* E151: a read that fails waits out the I2C driver's 2 ms phase timeout. Retried at once (each strip of a frame
+/* E151: a read that fails waited out the I2C driver's 2 ms phase timeout. Retried at once (each strip of a frame
  * samples the encoders, E91), a chip that stopped answering cost 2 ms a strip: frames of 20 ms. A failure now counts
  * as a read (the next waits the interval), and after FAILING_IN_ROW of them reads come FAILING_MS apart. */
 #define FAILING_IN_ROW 3u
@@ -82,19 +82,24 @@ static void log_unmapped(uint8_t device, uint16_t was, uint16_t now, uint16_t wa
     jim_hal_log(JIM_LOG_INFO, "keys", line);
 }
 
+static void read_failed(uint8_t device)
+{
+    failed_window++;
+    if (failures++ < 8) { /* say it, but not thousands of times (and a count every 10 s: jim_keys_poll) */
+        char line[40], hex[4];
+        jim_str_copy(line, sizeof line, "read failed: 0x");
+        jim_hex(hex, device, 2);
+        jim_str_append(line, sizeof line, hex);
+        jim_hal_log(JIM_LOG_WARN, "keys", line);
+    }
+}
+
 static int read_pair(uint8_t device, uint16_t *out)
 {
     uint8_t bytes[2];
     const jim_twi_status status = jim_op1_twi_read(device, GPIO_PAIR, bytes, 2);
     if (status != JIM_TWI_OK) {
-        failed_window++;
-        if (failures++ < 8) { /* say it, but not thousands of times (and a count every 10 s: jim_keys_poll) */
-            char line[40], hex[4];
-            jim_str_copy(line, sizeof line, "read failed: 0x");
-            jim_hex(hex, device, 2);
-            jim_str_append(line, sizeof line, hex);
-            jim_hal_log(JIM_LOG_WARN, "keys", line);
-        }
+        read_failed(device);
         return 0;
     }
     *out = (uint16_t)(bytes[0] | bytes[1] << 8);
@@ -165,53 +170,40 @@ static void scan_expander(unsigned x, uint32_t now_ms, jim_keys_sink sink)
     keys_last[x] = now;
 }
 
-static int read_encoders(uint16_t *enc)
+/* E151: a failure counts as a read (the next waits the interval); after FAILING_IN_ROW of them, reads come FAILING_MS
+ * apart, and E153's bus clear. */
+static void encoders_failed(void)
 {
-    return read_pair(ENCODER_EXPANDER, enc);
+    read_failed(ENCODER_EXPANDER);
+    failing_in_row++;
+    if (failing_in_row % CLEAR_EVERY == FAILING_IN_ROW) { /* E153: a device stuck mid-byte: TE-BOOT's bus clear */
+        jim_twi_status status;
+        const uint16_t stat = jim_op1_twi_failed_stat(&status);
+        jim_op1_twi_bus_clear();
+        char line[64], hex[6];
+        jim_str_copy(line, sizeof line, "bus cleared: reads failing, master stat ");
+        jim_hex(hex, stat, 4);
+        jim_str_append(line, sizeof line, hex);
+        jim_str_append(line, sizeof line, status == JIM_TWI_TIMEOUT ? " timeout" : " nack");
+        jim_hal_log(JIM_LOG_WARN, "keys", line);
+    }
 }
 
-void jim_keys_sample(void)
+/* 0x22 as read at `at` (cycles): what turned is kept for jim_keys_poll. */
+static void encoders_read(uint16_t enc, uint32_t at)
 {
-    const uint32_t now = jim_op1_cycles();
-    if (!sampled) {
-        moved_at = now - MOVING_US * JIM_OP1_CYCLES_PER_US; /* not moving yet */
-        stats_at = now;
-    }
-    const uint32_t interval = failing_in_row >= FAILING_IN_ROW ? FAILING_US
-                              : now - moved_at < MOVING_US * JIM_OP1_CYCLES_PER_US ? ENCODER_MOVING_US
-                                                                                    : ENCODER_IDLE_US;
-    if ((sampled || failing_in_row) && now - read_at < interval * JIM_OP1_CYCLES_PER_US) {
-        return;
-    }
-    uint16_t enc;
-    if (!read_encoders(&enc)) {
-        read_at = now; /* E151: a failure waits too */
-        failing_in_row++;
-        if (failing_in_row % CLEAR_EVERY == FAILING_IN_ROW) { /* E153: a device stuck mid-byte: TE-BOOT's bus clear */
-            jim_twi_status status;
-            const uint16_t stat = jim_op1_twi_failed_stat(&status);
-            jim_op1_twi_bus_clear();
-            char line[64], hex[6];
-            jim_str_copy(line, sizeof line, "bus cleared: reads failing, master stat ");
-            jim_hex(hex, stat, 4);
-            jim_str_append(line, sizeof line, hex);
-            jim_str_append(line, sizeof line, status == JIM_TWI_TIMEOUT ? " timeout" : " nack");
-            jim_hal_log(JIM_LOG_WARN, "keys", line);
-        }
-        return;
-    }
     failing_in_row = 0;
-    if (sampled && now - moved_at < MOVING_US * JIM_OP1_CYCLES_PER_US && now - read_at > gap_max) {
-        gap_max = now - read_at; /* only while turning: the gaps that matter */
+    if (sampled && at - moved_at < MOVING_US * JIM_OP1_CYCLES_PER_US && at - sampled_at > gap_max) {
+        gap_max = at - sampled_at; /* only while turning: the gaps that matter */
     }
     sampled = 1;
-    read_at = now;
+    sampled_at = at;
     for (unsigned e = 0; e < JIM_ENCODER_COUNT; e++) {
         const jim_encoder_pins *p = &jim_keys_encoder_pins[e];
         const uint8_t was = quads[e].phase;
         pending[e] = (int16_t)(pending[e] + jim_quad_update(&quads[e], bit(enc, p->first), bit(enc, p->second)));
         if (quads[e].phase != was) {
-            moved_at = now;
+            moved_at = at;
             moved_any = 1;
             fast_steps += quads[e].fast;
         }
@@ -220,10 +212,69 @@ void jim_keys_sample(void)
     encoder_fresh = 1;
 }
 
+/* M3.7 (E181): the read started last, if it has finished. The pins are as they were when it started (the address
+ * phase is about 0.25 ms of the 0.6). */
+static void encoders_collect(void)
+{
+    if (!in_flight) {
+        return;
+    }
+    uint8_t bytes[2];
+    const jim_twi_status status = jim_op1_twi_read_result(bytes);
+    if (status == JIM_TWI_BUSY) {
+        return;
+    }
+    in_flight = 0;
+    if (status == JIM_TWI_OK) {
+        encoders_read((uint16_t)(bytes[0] | bytes[1] << 8), read_at);
+    } else {
+        encoders_failed();
+    }
+}
+
+/* M3.7 (E181): a read of 0x22 started if one is due; the TWI's interrupt runs it while drawing goes on (E180: the
+ * blocking reads between strips were 2.4 ms of a frame). */
+static void encoders_start(void)
+{
+    const uint32_t now = jim_op1_cycles();
+    if (!started) {
+        started = 1;
+        moved_at = now - MOVING_US * JIM_OP1_CYCLES_PER_US; /* not moving yet */
+        stats_at = now;
+        read_at = now - FAILING_US * JIM_OP1_CYCLES_PER_US; /* due at once */
+    }
+    if (in_flight) {
+        return;
+    }
+    const uint32_t interval = failing_in_row >= FAILING_IN_ROW ? FAILING_US
+                              : now - moved_at < MOVING_US * JIM_OP1_CYCLES_PER_US ? ENCODER_MOVING_US
+                                                                                    : ENCODER_IDLE_US;
+    if (now - read_at < interval * JIM_OP1_CYCLES_PER_US) {
+        return;
+    }
+    const jim_twi_status status = jim_op1_twi_read_start(ENCODER_EXPANDER, GPIO_PAIR, 2);
+    if (status == JIM_TWI_BUSY) {
+        return; /* not ours: never left so (keys.c is the only user), but then the next call */
+    }
+    read_at = now; /* E151: a failure waits too */
+    if (status == JIM_TWI_OK) {
+        in_flight = 1;
+    } else {
+        encoders_failed();
+    }
+}
+
+void jim_keys_sample(void)
+{
+    encoders_collect();
+    encoders_start();
+}
+
 void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
 {
-    jim_keys_sample();
+    encoders_collect();
     if (!sampled) {
+        encoders_start();
         return;
     }
     const uint16_t enc = encoder_now;
@@ -293,4 +344,5 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
             scan_expander(x, now_ms, sink);
         }
     }
+    encoders_start(); /* after the blocking reads above, so they don't wait for it */
 }

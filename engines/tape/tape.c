@@ -1248,7 +1248,42 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
     const int32_t level = ((int32_t)rec_level + 1) >> 1; /* Q14: what recording multiplies by */
     int32_t meter = s->meter - (int32_t)(((uint32_t)s->meter * frames) >> 12); /* falls about 10 times a second */
     meter = meter < 0 ? 0 : meter;
-    for (uint32_t i = 0; i < frames; i++) {
+    /* E181: the tape still and its sound faded out (nothing moves it, gain 0): what the loop below would give, without
+     * reading eight tracks a frame to multiply them by nothing (stopped cost as much as playing, 11 % on the unit).
+     * The head doesn't move, so with a bounce the other tracks at it are one sum for the block. Bit for bit the same. */
+    const int still = !rolling && s->coast == 0 && s->wind == 0 && s->push == 0 && s->trick == TRICK_NONE && gain == 0;
+    if (still) {
+        int32_t others = 0;
+        if (s->bounce) {
+            for (unsigned t = 0; t < TRACKS; t++) {
+                const int32_t a = sample(s, t, s->pos), b = sample(s, t, s->pos + 1u);
+                others += t == rt ? 0 : a + (((b - a) * (int32_t)(s->frac >> 1)) >> 15);
+            }
+        }
+        for (uint32_t i = 0; i < frames; i++) {
+            const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
+            if ((i & 3u) == 0) {
+                const int32_t mono = ((l >> 1) + (r >> 1)) >> 16;
+                const int32_t x = (int32_t)sat16(s->bounce ? mono + others : mono) * level >> 14, ax = x < 0 ? -x : x;
+                meter = ax > meter ? ax : meter;
+            }
+            const int32_t ll = s->shown ? (l >> 16) * level >> 14 : l >> 16;
+            const int32_t lr = s->shown ? (r >> 16) * level >> 14 : r >> 16;
+            if (tracks) {
+                for (uint32_t t = 0; t < count; t++) {
+                    tracks[t][i] = 0;
+                }
+                if (out_left) {
+                    out_left[i] = s->shown ? (q31)sat16(ll) << 16 : l;
+                    out_right[i] = s->shown ? (q31)sat16(lr) << 16 : r;
+                }
+            } else {
+                out_left[i] = (q31)sat16(ll) << 16;
+                out_right[i] = (q31)sat16(lr) << 16;
+            }
+        }
+    }
+    for (uint32_t i = 0; !still && i < frames; i++) {
         const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
         /* what is heard of the tape: every track, interpolated, at the voice if a trick has it, else the head */
         const int voiced = s->trick != TRICK_NONE;
