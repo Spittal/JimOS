@@ -389,7 +389,7 @@ static void test_screen(void)
     test_print("  screen hash ");
     test_print_hex(direct);
     test_print("\n");
-    CHECK_EQ_I(direct, 0x20bfb4a6u);
+    CHECK_EQ_I(direct, 0x6fd5d8c9u);
     for (int i = 0; i < W * H; i++) {
         whole[i] = pixels[i];
     }

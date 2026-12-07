@@ -33,6 +33,13 @@
 #endif
 #define MAX_ROWS 64
 
+/* E170: the stroker's working state, written all the time, in L1 on the unit: SDRAM is cached write-through there
+ * (E156), so each store to it goes out to SDRAM. */
+#if defined(__bfin__)
+#define FAST_DATA __attribute__((section(".l1a_bss")))
+#else
+#define FAST_DATA
+#endif
 #if defined(__GNUC__)
 #define HOT static inline __attribute__((always_inline))
 #define COLD static __attribute__((noinline)) /* out of the hot code: it stays short, its branches near */
@@ -616,7 +623,7 @@ enum { C_STRAIGHT, C_MITER, C_ARC, C_PIVOT, C_HALF };
 COLD void chain(stroker *s, int32_t px, int32_t py, int32_t v0x, int32_t v0y, int32_t v1x, int32_t v1y, int kind,
                   int32_t mx, int32_t my, int sgn, int max_steps, int back)
 {
-    static int32_t pts[2 * 20]; /* not on the stack (E168: the unit's is 4 KB, shared with the audio interrupt); main loop
+    static int32_t pts[2 * 20] FAST_DATA; /* not on the stack (E168: the unit's is 4 KB, shared with the audio interrupt); main loop
                                  * only, and chain() never runs inside itself */
     int n = 0;
     pts[n++] = v0x;
@@ -782,18 +789,379 @@ static void stroke_end(stroker *s, int closed)
     s->segments = 0;
 }
 
+/* ---------------------------------------------------------------- thin strokes */
+
+/*
+ * A stroke up to 2.5 px wide isn't outlined and filled (E170): each segment is a run of columns (rows, if it is
+ * steeper than 45 degrees), and in each the stroke is a slab about the line's height there, as thick as the stroke
+ * is across that way (hw x sqrt(1 + slope^2)), shared out over the pixels it lies on. A slab's area is the stroke's
+ * area in that column exactly; what is approximate is its split between two pixels where an edge crosses a row
+ * inside the column (at most slope / 8 of a pixel). Coverage is summed, a byte a pixel, clamped at one, then blended
+ * once: segments that share an end column split it by their share of it, so a curve's joints don't show, and at a
+ * sharp vertex both segments run on past it by the miter's length and the overlap clamps.
+ *
+ * A run is 8 words, worked out once (a frame's list keeps the runs, not the path): the columns k0..k1, the first and
+ * last one's share, the half thickness (bit 15: rows, not columns), the line's height at k0's middle and its slope
+ * (Q16). Its height at a column is c0 + (k - k0) x m, whatever band or strip asks: strips equal the whole.
+ */
+#define THIN_HW 320 /* Q8: up to 2.5 px wide */
+#define THIN_ROWS 64
+#define THIN_HEAD (THIN_ROWS * 2u * sizeof(int16_t))
+#define THIN_OWN 8192u
+enum { R_K0, R_K1, R_ENDS, R_V, R_C0, R_C0_HI, R_M, R_M_HI };
+typedef uint32_t __attribute__((may_alias)) word4;
+
+typedef struct thin {
+    uint8_t *cov;     /* a byte a pixel, zero between shapes */
+    int16_t *lo, *hi; /* each row's cells touched */
+    uint32_t bytes;
+    int stride, x0, y0, w, rows; /* the band, in pixels */
+} thin;
+
+static uint32_t thin_own[(THIN_HEAD + THIN_OWN) / 4u];
+static thin thin_cells FAST_DATA;
+static int own_clean; /* every sweep clears what it drew: once cleared, its own cells stay so */
+
+void jim_path_stroke_scratch(void *p, uint32_t bytes)
+{
+    thin *b = &thin_cells;
+    const int own = !p || bytes < THIN_HEAD + 1024u || ((uintptr_t)p & 3u);
+    if (own) {
+        p = thin_own;
+        bytes = sizeof thin_own;
+    }
+    b->lo = p;
+    b->hi = b->lo + THIN_ROWS;
+    b->cov = (uint8_t *)p + THIN_HEAD;
+    b->bytes = (bytes - THIN_HEAD) & ~3u;
+    if (own && own_clean) {
+        return; /* every sweep left what it drew cleared */
+    }
+    own_clean |= own;
+    for (int i = 0; i < THIN_ROWS; i++) {
+        b->lo[i] = INT16_MAX;
+        b->hi[i] = -1;
+    }
+    for (uint32_t i = 0; i < b->bytes; i += 4u) {
+        *(word4 *)(b->cov + i) = 0;
+    }
+}
+
+HOT void cover(uint8_t *p, int h)
+{
+    const int sum = *p + h;
+    *p = (uint8_t)(sum > 255 ? 255 : sum);
+}
+
+static inline int32_t word32(const uint16_t *w)
+{
+    return (int32_t)((uint32_t)w[0] | (uint32_t)w[1] << 16);
+}
+
+/* A run into the band's coverage. */
+static void run_draw(const thin *b, const uint16_t *r)
+{
+    const int k0 = (int16_t)r[R_K0], k1 = (int16_t)r[R_K1];
+    const int wa = (r[R_ENDS] & 0xFF) + 1, wb = (r[R_ENDS] >> 8) + 1;
+    const int v = r[R_V] & 0x7FFF, tall = r[R_V] >> 15;
+    const int32_t m = word32(r + R_M);
+    const int a0 = tall ? b->y0 : b->x0, an = tall ? b->rows : b->w; /* the band along the run */
+    const int i0 = tall ? b->x0 : b->y0, in = tall ? b->w : b->rows; /* and across it */
+    const int ka = k0 < a0 ? a0 : k0, kb = k1 > a0 + an - 1 ? a0 + an - 1 : k1;
+    if (ka > kb) {
+        return;
+    }
+    int32_t c = word32(r + R_C0) + (ka - k0) * m;
+    const int32_t ce = c + (kb - ka) * m;
+    const int32_t lim0 = (int32_t)i0 * Q8_ONE, lim1 = (int32_t)(i0 + in) * Q8_ONE;
+    int32_t cmin = ((c < ce ? c : ce) >> 8) - v, cmax = ((c < ce ? ce : c) >> 8) + v;
+    if (cmax <= lim0 || cmin >= lim1) {
+        return;
+    }
+    const int stride = b->stride;
+    if (!tall) {
+        cmin = cmin < lim0 ? lim0 : cmin;
+        cmax = cmax > lim1 ? lim1 : cmax;
+        const int lo = ka - b->x0, hi = kb - b->x0;
+        for (int row = (int)(cmin >> 8) - b->y0; row <= (int)((cmax - 1) >> 8) - b->y0; row++) {
+            b->lo[row] = (int16_t)(lo < b->lo[row] ? lo : b->lo[row]);
+            b->hi[row] = (int16_t)(hi > b->hi[row] ? hi : b->hi[row]);
+        }
+        uint8_t *col = b->cov + lo;
+        for (int k = ka; k <= kb; k++, c += m, col++) {
+            int32_t top = (c >> 8) - v, bot = (c >> 8) + v;
+            top = top < lim0 ? lim0 : top;
+            bot = bot > lim1 ? lim1 : bot;
+            if (top >= bot) {
+                continue;
+            }
+            const int w = k == k0 ? wa : k == k1 ? wb : Q8_ONE;
+            int r0 = (int)(top >> 8);
+            const int r1 = (int)((bot - 1) >> 8);
+            uint8_t *p = col + mul16(r0 - b->y0, stride);
+            if (r0 == r1) {
+                cover(p, mul16((int)(bot - top), w) >> 8);
+                continue;
+            }
+            cover(p, mul16((r0 + 1) * Q8_ONE - (int)top, w) >> 8);
+            for (r0++, p += stride; r0 < r1; r0++, p += stride) {
+                cover(p, w);
+            }
+            cover(p, mul16((int)bot - r1 * Q8_ONE, w) >> 8);
+        }
+        return;
+    }
+    uint8_t *row = b->cov + mul16(ka - b->y0, stride);
+    int16_t *lo = b->lo + (ka - b->y0), *hi = b->hi + (ka - b->y0);
+    for (int k = ka; k <= kb; k++, c += m, row += stride, lo++, hi++) {
+        int32_t left = (c >> 8) - v, right = (c >> 8) + v;
+        left = left < lim0 ? lim0 : left;
+        right = right > lim1 ? lim1 : right;
+        if (left >= right) {
+            continue;
+        }
+        const int w = k == k0 ? wa : k == k1 ? wb : Q8_ONE;
+        int c0 = (int)(left >> 8);
+        const int c1 = (int)((right - 1) >> 8);
+        *lo = (int16_t)(c0 - b->x0 < *lo ? c0 - b->x0 : *lo);
+        *hi = (int16_t)(c1 - b->x0 > *hi ? c1 - b->x0 : *hi);
+        uint8_t *p = row + (c0 - b->x0);
+        if (c0 == c1) {
+            cover(p, mul16((int)(right - left), w) >> 8);
+            continue;
+        }
+        cover(p++, mul16((c0 + 1) * Q8_ONE - (int)left, w) >> 8);
+        for (c0++; c0 < c1; c0++) {
+            cover(p++, w);
+        }
+        cover(p, mul16((int)right - c1 * Q8_ONE, w) >> 8);
+    }
+}
+
+/* The band's coverage blended in `colour` onto the canvas, and cleared: four cells a look where none was touched. */
+static void thin_sweep(thin *b, const jim_canvas *c, jim_rgb565 colour, int alpha)
+{
+    const uint32_t fg = ((uint32_t)colour | ((uint32_t)colour << 16)) & 0x07E0F81Fu;
+    const int a = alpha * 32; /* a byte of coverage to 0..32 */
+    for (int row = 0; row < b->rows; row++) {
+        const int lo = b->lo[row], hi = b->hi[row];
+        if (lo > hi) {
+            continue;
+        }
+        b->lo[row] = INT16_MAX;
+        b->hi[row] = -1;
+        uint8_t *p = b->cov + mul16(row, b->stride);
+        jim_rgb565 *px = c->pixels + (b->y0 + row - c->y0) * c->stride + (b->x0 - c->x0);
+        for (int k = lo & ~3; k <= hi; k += 4) {
+            word4 *cells4 = (word4 *)(p + k);
+            if (!*cells4) {
+                continue;
+            }
+            for (int i = 0; i < 4; i++) {
+                const int cv = p[k + i];
+                if (cv) {
+                    blend(&px[k + i], fg, ((uint32_t)mul16(cv, a) + 32768u) >> 16);
+                }
+            }
+            *cells4 = 0;
+        }
+    }
+}
+
+/* The band for rows y.. of columns x0..x1-1: how many rows of it the cells hold. */
+static int thin_band(thin *b, int x0, int x1, int y, int y1)
+{
+    b->stride = (x1 - x0 + 3) & ~3;
+    int rows = (int)udiv16(b->bytes, (uint32_t)b->stride);
+    rows = rows > THIN_ROWS ? THIN_ROWS : rows;
+    b->x0 = x0;
+    b->w = x1 - x0;
+    b->y0 = y;
+    b->rows = y + rows <= y1 ? rows : y1 - y;
+    return rows;
+}
+
+/* Runs (a frame's list plays them, list.c) in the box x0..x1-1, y0..y1-1, clipped to the canvas. */
+void jim_path_runs(const jim_canvas *c, jim_rgb565 colour, int alpha, int x0, int y0, int x1, int y1,
+                   const uint16_t *runs, int count)
+{
+    thin *b = &thin_cells;
+    if (!b->cov) {
+        jim_path_stroke_scratch(0, 0);
+    }
+    x0 = x0 < c->x0 ? c->x0 : x0;
+    y0 = y0 < c->y0 ? c->y0 : y0;
+    x1 = x1 > c->x0 + c->width ? c->x0 + c->width : x1;
+    y1 = y1 > c->y0 + c->height ? c->y0 + c->height : y1;
+    x1 = x1 > x0 + MAX_W ? x0 + MAX_W : x1;
+    if (x0 >= x1 || y0 >= y1) {
+        return;
+    }
+    for (int y = y0, rows; y < y1; y += rows) {
+        rows = thin_band(b, x0, x1, y, y1);
+        const int top = y, bottom = y + b->rows;
+        for (const uint16_t *r = runs, *const end = runs + count * JIM_RUN_WORDS; r < end; r += JIM_RUN_WORDS) {
+            if (r[R_V] >> 15 && ((int16_t)r[R_K1] < top || (int16_t)r[R_K0] >= bottom)) {
+                continue; /* a steep run above or below the band */
+            }
+            run_draw(b, r);
+        }
+        thin_sweep(b, c, colour, alpha);
+    }
+}
+
+/* A stroke's segments as runs. */
+typedef struct liner {
+    const jim_canvas *list; /* written into its list, or drawn into the band */
+    thin *b;
+    int32_t hw, hw2;
+    int cap, join;
+    int points, segments;
+    int32_t fx, fy, px, py;     /* the subpath's first point, the last point */
+    int32_t ftx, fty, ltx, lty; /* the first and the last segment's direction, hw long */
+    int32_t sx, sy;             /* where the pending segment starts (its start's extension made) */
+    int32_t fex, fey;           /* where the first segment ends: it is drawn last, when its start is known */
+} liner;
+
+/* A segment from a to b (Q8), `along` the larger part of its direction hw long, `tall`: steeper than 45 degrees. */
+static void run_make(liner *l, int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t along, int tall)
+{
+    if (iabs(bx - ax) > 0x7000 || iabs(by - ay) > 0x7000) { /* the slope's division: under 128 px */
+        const int32_t mx = ax + (bx - ax) / 2, my = ay + (by - ay) / 2;
+        run_make(l, ax, ay, mx, my, along, tall);
+        run_make(l, mx, my, bx, by, along, tall);
+        return;
+    }
+    int32_t p0 = tall ? ay : ax, q0 = tall ? ax : ay, p1 = tall ? by : bx, q1 = tall ? bx : by;
+    if (p0 > p1) {
+        int32_t t = p0;
+        p0 = p1;
+        p1 = t;
+        t = q0;
+        q0 = q1;
+        q1 = t;
+    }
+    const int32_t dp = p1 - p0, dq = q1 - q0;
+    if (dp <= 0) {
+        return;
+    }
+    const int k0 = (int)(p0 >> 8), k1 = (int)((p1 - 1) >> 8);
+    const int one = k0 == k1; /* inside one column: its share of it */
+    const int wa = one ? (int)dp : (k0 + 1) * Q8_ONE - (int)p0, wb = one ? (int)dp : (int)p1 - k1 * Q8_ONE;
+    int32_t m = iabs(dq) >= dp ? 65535 : (int32_t)udiv16((uint32_t)iabs(dq) << 16, (uint32_t)dp);
+    m = dq < 0 ? -m : m;
+    const int32_t c0 = q0 * 256 + (((k0 * Q8_ONE + Q8_ONE / 2 - p0) * m) >> 8);
+    int32_t v = (int32_t)udiv16((uint32_t)l->hw2, (uint32_t)(along > 0 ? along : 1));
+    v = v > 0x7FFF ? 0x7FFF : v;
+    const uint16_t r[JIM_RUN_WORDS] = { (uint16_t)k0, (uint16_t)k1, (uint16_t)((wa - 1) | (wb - 1) << 8),
+                                        (uint16_t)(v | tall << 15), (uint16_t)c0, (uint16_t)((uint32_t)c0 >> 16),
+                                        (uint16_t)m, (uint16_t)((uint32_t)m >> 16) };
+    if (l->list) {
+        jim_list_run(l->list, r);
+    } else {
+        run_draw(l->b, r);
+    }
+}
+
+/* How far past a vertex both its segments run (Q8, of hw): the miter's length, hw x tan(turn / 2), to a square
+ * corner's at most; nothing where a curve's segments just follow on (a turn under 29 degrees, both the same way
+ * up: they split the column between them), a little where they change from columns to rows. */
+static int32_t join_past(const liner *l, int32_t ax, int32_t ay, int32_t bx, int32_t by)
+{
+    const int32_t dot = ax * bx + ay * by, cross = iabs(ax * by - ay * bx), den = l->hw2 + dot;
+    if (dot * 8 >= l->hw2 * 7) {
+        return (iabs(ay) > iabs(ax)) == (iabs(by) > iabs(bx)) ? 0 : 154;
+    }
+    if (den * 8 < l->hw2 || l->join == JIM_JOIN_BEVEL) { /* past the miter limit: cut off */
+        return 0;
+    }
+    const int32_t k = cross >= den ? Q8_ONE : (int32_t)udiv16((uint32_t)cross << 8, (uint32_t)den);
+    const int32_t most = l->join == JIM_JOIN_ROUND ? 160 : Q8_ONE;
+    return k > most ? most : k;
+}
+
+static void liner_run(liner *l, int32_t ax, int32_t ay, int32_t bx, int32_t by, int32_t tx, int32_t ty)
+{
+    const int32_t x = iabs(tx), y = iabs(ty);
+    run_make(l, ax, ay, bx, by, x > y ? x : y, y > x);
+}
+
+static void liner_to(liner *l, int32_t x, int32_t y)
+{
+    if (l->points == 0) {
+        l->fx = l->px = x;
+        l->fy = l->py = y;
+        l->points = 1;
+        return;
+    }
+    int32_t dx = x - l->px, dy = y - l->py;
+    if (dx == 0 && dy == 0) {
+        return;
+    }
+    while (iabs(dx) > 0x7FFF || iabs(dy) > 0x7FFF) {
+        dx /= 2;
+        dy /= 2;
+    }
+    int32_t tx, ty;
+    unit(dx, dy, l->hw, &tx, &ty);
+    if (l->segments == 0) {
+        l->ftx = tx;
+        l->fty = ty;
+    } else {
+        const int32_t k = join_past(l, l->ltx, l->lty, tx, ty);
+        const int32_t ex = l->px + ((l->ltx * k) >> 8), ey = l->py + ((l->lty * k) >> 8);
+        if (l->segments == 1) {
+            l->fex = ex;
+            l->fey = ey;
+        } else {
+            liner_run(l, l->sx, l->sy, ex, ey, l->ltx, l->lty);
+        }
+        l->sx = l->px - ((tx * k) >> 8);
+        l->sy = l->py - ((ty * k) >> 8);
+    }
+    l->ltx = tx;
+    l->lty = ty;
+    l->px = x;
+    l->py = y;
+    l->segments++;
+}
+
+static void liner_end(liner *l, int closed)
+{
+    if (l->segments > 0) {
+        if (closed && (l->px != l->fx || l->py != l->fy)) {
+            liner_to(l, l->fx, l->fy);
+        }
+        const int32_t k = closed ? join_past(l, l->ltx, l->lty, l->ftx, l->fty)
+                                 : l->cap == JIM_CAP_SQUARE ? Q8_ONE : l->cap == JIM_CAP_ROUND ? 160 : 0;
+        const int32_t ex = l->px + ((l->ltx * k) >> 8), ey = l->py + ((l->lty * k) >> 8);
+        const int32_t bx = l->fx - ((l->ftx * k) >> 8), by = l->fy - ((l->fty * k) >> 8);
+        if (l->segments == 1) {
+            liner_run(l, bx, by, ex, ey, l->ftx, l->fty);
+        } else {
+            liner_run(l, l->sx, l->sy, ex, ey, l->ltx, l->lty);
+            liner_run(l, bx, by, l->fex, l->fey, l->ftx, l->fty);
+        }
+    }
+    l->points = 0;
+    l->segments = 0;
+}
+
 /* ---------------------------------------------------------------- walking a path */
 
 typedef struct sink {
-    int stroke;
+    int stroke; /* 1: outlined (the stroker); 2: thin (the liner) */
     band *b;
     stroker st;
+    liner ln;
     int32_t sx, sy, cx, cy; /* a fill's subpath start and pen */
 } sink;
 
 static void to(sink *k, int32_t x, int32_t y)
 {
-    if (k->stroke) {
+    if (k->stroke == 2) {
+        liner_to(&k->ln, x, y);
+    } else if (k->stroke) {
         stroke_to(&k->st, x, y);
     } else {
         line(k->b, k->cx, k->cy, x, y);
@@ -804,7 +1172,9 @@ static void to(sink *k, int32_t x, int32_t y)
 
 static void finish(sink *k, int closed)
 {
-    if (k->stroke) {
+    if (k->stroke == 2) {
+        liner_end(&k->ln, closed);
+    } else if (k->stroke) {
         stroke_end(&k->st, closed);
     } else {
         line(k->b, k->cx, k->cy, k->sx, k->sy);
@@ -849,7 +1219,7 @@ static void walk(sink *k, const jim_path *p)
             y = k->sy = k->cy = w[1] * 16;
             w += 2;
             if (k->stroke) {
-                stroke_to(&k->st, x, y);
+                to(k, x, y);
             }
             open = 1;
         } else if (op == P_LINE) {
@@ -885,6 +1255,39 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
         return;
     }
     const int pad = pad_of(s);
+    static sink k FAST_DATA; /* not on the stack (E168); main loop only, one shape at a time */
+    if (s && s->width * 8 <= THIN_HW) { /* E170: a thin stroke, as runs */
+        const int32_t thw = s->width * 8 < 8 ? 8 : s->width * 8;
+        const int ux0 = (p->box[0] - pad) / JIM_SUB - 1, uy0 = (p->box[1] - pad) / JIM_SUB - 1;
+        const int ux1 = (p->box[2] + pad) / JIM_SUB + 2, uy1 = (p->box[3] + pad) / JIM_SUB + 2;
+        k = (sink){ .stroke = 2 };
+        k.ln = (liner){ .hw = thw, .hw2 = thw * thw, .cap = s->cap, .join = s->join };
+        if (c->list) {
+            if (uy1 > c->y0 && uy0 < c->y0 + c->height && jim_list_runs_begin(c, colour, alpha, ux0, uy0, ux1, uy1)) {
+                k.ln.list = c;
+                walk(&k, p);
+            }
+            return;
+        }
+        int x0 = ux0 < c->x0 ? c->x0 : ux0, y0 = uy0 < c->y0 ? c->y0 : uy0;
+        int x1 = ux1 > c->x0 + c->width ? c->x0 + c->width : ux1;
+        const int y1 = uy1 > c->y0 + c->height ? c->y0 + c->height : uy1;
+        x1 = x1 > x0 + MAX_W ? x0 + MAX_W : x1;
+        if (x0 >= x1 || y0 >= y1) {
+            return;
+        }
+        thin *tb = &thin_cells;
+        if (!tb->cov) {
+            jim_path_stroke_scratch(0, 0);
+        }
+        k.ln.b = tb;
+        for (int y = y0, rows; y < y1; y += rows) {
+            rows = thin_band(tb, x0, x1, y, y1);
+            walk(&k, p);
+            thin_sweep(tb, c, colour, alpha);
+        }
+        return;
+    }
     if (c->list) {
         const int y0 = (p->box[1] - pad) / JIM_SUB - 1, y1 = (p->box[3] + pad) / JIM_SUB + 2;
         if (y1 > c->y0 && y0 < c->y0 + c->height) {
@@ -934,7 +1337,6 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
         b->rows = y + rows <= y1 ? rows : y1 - y;
         b->oy = (int32_t)y * Q8_ONE;
         b->h = (int32_t)b->rows * Q8_ONE;
-        static sink k; /* not on the stack (E168); main loop only, one shape at a time */
         k = (sink){ .stroke = s != 0, .b = b };
         if (s) {
             k.st = (stroker){ .b = b, .hw = hw, .sh = sh, .cap = s->cap, .join = s->join,

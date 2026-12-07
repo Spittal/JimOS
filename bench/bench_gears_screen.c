@@ -1,7 +1,7 @@
 /*
- * Gears' still picture (draw_still, module.h; E168: the yardstick for the path filler's speed) in the Blackfin simulator: every part showing (eight notes, the
- * sub, resonance's rings, detune's ghost, grind's sparks), drawn into the core's 320 x 136 picture. Cycles a picture,
- * the mean of a few frames as the gears turn.
+ * Gears' screen (E168, E170: the yardstick for drawing's speed) in the Blackfin simulator: every part showing (eight
+ * notes, the sub, resonance's rings, detune's ghost, grind's sparks), drawn as the unit does: draw() written down as a
+ * list, then played into 20-row strips of the 320 x 160 screen. Cycles a frame, the mean of a few as the gears turn.
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md); on
  * the unit, drawing has run 4-5x these figures (E151).
@@ -11,10 +11,12 @@
 #include "jim/platform/sim.h"
 
 #define W 320
-#define ROWS 136
+#define H 160
+#define STRIP 20
 #define FRAMES 4u
 
-static jim_rgb565 picture[W * ROWS] __attribute__((aligned(4)));
+static jim_rgb565 strip[W * STRIP] __attribute__((aligned(4)));
+static uint16_t words[32768];
 static uint64_t state[4096 / 8];
 static q31 left[64], right[64];
 
@@ -35,20 +37,32 @@ int main(void)
         const jim_event e = { .type = JIM_EVENT_NOTE_ON, .note = (uint8_t)(55 + 2 * k), .velocity = 100 };
         m->handle_event(state, &e);
     }
-    const jim_canvas c = { picture, W, ROWS, W, 0, 0, 0 };
-    uint32_t total = 0;
+    uint32_t total = 0, record = 0, used = 0;
     for (uint32_t f = 0; f < FRAMES; f++) {
         for (int i = 0; i < 40; i++) {
             m->process(state, 0, 0, left, right, 64);
         }
         m->idle(state);
-        jim_fill(&c, 0, 0, W, ROWS, JIM_BLACK);
         const uint32_t t0 = jim_cycles();
-        m->draw_still(state, &c);
+        jim_list list;
+        const jim_canvas rec = jim_list_canvas(&list, words, sizeof words / sizeof words[0], W, H);
+        jim_fill(&rec, 0, 0, W, H, JIM_BLACK);
+        m->draw(state, &rec);
+        const uint32_t t1 = jim_cycles();
+        for (int y = 0; y < H; y += STRIP) {
+            const jim_canvas c = { strip, W, STRIP, W, 0, y, 0 };
+            jim_list_play(&list, &c);
+        }
         total += jim_cycles() - t0;
+        record += t1 - t0;
+        used = list.overflow ? 0xFFFFFFFFu : list.used;
     }
-    jim_sim_puts("gears screen | the still picture, every part showing | cycles ");
+    jim_sim_puts("gears screen | a frame, every part showing, list and 8 strips | cycles ");
     jim_sim_put_u32(total / FRAMES);
+    jim_sim_puts(" | of it the list written ");
+    jim_sim_put_u32(record / FRAMES);
+    jim_sim_puts(" | list words ");
+    jim_sim_put_u32(used);
     jim_sim_puts("\n");
     return 0;
 }

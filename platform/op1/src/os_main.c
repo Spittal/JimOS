@@ -743,7 +743,7 @@ int main(void)
     { /* the slot graph (ADR 0008, E99): memory for effects added at run time, and the effects the browser offers */
         /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
          * lines; it was 2 MB in .sdram */
-        static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES - ((JIM_OS_STILL_BYTES + 31u) & ~31u)]
+        static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES]
             __attribute__((section(".slow"), aligned(32)));
         jim_os_memory(fast_a, sizeof fast_a, slow, sizeof slow); /* E156: bank A2 is the data cache now */
         /* ADR 0011: the storage mounts in the main loop, a step a pass (store_service) */
@@ -1236,7 +1236,7 @@ int main(void)
             jim_str_append(line, sizeof line, n);
             jim_str_append(line, sizeof line, " draw ");
             {
-                char fl[136];
+                char fl[152];
                 jim_hal_op1_frames_line(fl, (int)sizeof fl);
                 jim_hal_log(JIM_LOG_INFO, "display", fl); /* E160 */
                 char sn[12];

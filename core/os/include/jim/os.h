@@ -231,8 +231,5 @@ void jim_os_pass_begin(void);
 void jim_os_pass_mark(const char *stage);
 void jim_os_pass_end(void);
 
-/* The still picture the core keeps for a module (module.h, still; E166): room for the widest screen, 400 x 200. On
- * the unit it is in the slow arena's section (.slow, not loaded), which the platform's own arena leaves room for. */
-#define JIM_OS_STILL_BYTES (400u * 200u * 2u + 2048u) /* and 2 KB after it: never flush with the end of memory (E168) */
 
 #endif

@@ -33,6 +33,7 @@
 #include "jim/platform/op1_codec.h"
 
 #include "jim/os.h"
+#include "jim/path.h"
 #include "jim/ui.h"
 #include "jim/platform/op1_display.h"
 #include "jim/platform/op1_panel.h"
@@ -145,14 +146,14 @@ static uint32_t blocks_copied, blocks_at_max; /* E89: blocks copied by a present
 /* E160: every present since the last report: how many, their time, drawing's share, blocks, and the gaps between
  * them (from one present's start to the next's) */
 typedef struct {
-    uint32_t n, present, draw, blocks, last, gap_min, gap_max, gap_sum, gaps, swap_wait, swap_late;
+    uint32_t n, present, draw, record, blocks, last, gap_min, gap_max, gap_sum, gaps, swap_wait, swap_late;
 } frame_stats;
 static frame_stats frames;
 
 /* E164: the scene drawn once a present, written down as a list of its drawing calls (in SDRAM, read through the data
  * cache), then played into each strip in L1: a module's draw() is called once a frame and never sees the strips. The
  * tape's page: 329 calls, 4.7 KB. A list that overflows: the scene drawn into each strip, as before. */
-static uint16_t list_words[16384] __attribute__((section(".sdram"), aligned(32)));
+static uint16_t list_words[32768] __attribute__((section(".sdram"), aligned(32))); /* E170: Gears' runs, 13 K */
 static jim_list list __attribute__((section(".sdram")));
 static uint32_t present_rows(int x0, int y0, int x1, int y1);
 
@@ -246,6 +247,11 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         frames.gaps++;
     }
     frames.last = t0;
+    { /* E170: thin strokes' coverage in L1, the strip's rows unused at this width; 512 bytes kept clear of bank B's end
+       * (anomaly 05000245, E168). Lent again each present: idle() may have used the strip. */
+        const uint32_t used = (uint32_t)stride * STRIP * sizeof(jim_rgb565), spare = sizeof strip - used;
+        jim_path_stroke_scratch(spare > 1536u + 512u ? (uint8_t *)strip + used : 0, spare - 512u);
+    }
     {
         jim_canvas c = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], x1 - x0, y1 - y0);
         c.x0 = x0;
@@ -254,6 +260,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         const uint32_t d0 = jim_op1_cycles();
         jim_os_draw(&c);
         draw_cycles += jim_op1_cycles() - d0;
+        frames.record += (jim_op1_cycles() - d0) / 400u; /* E170: of drawing, the list written (draw() itself) */
     }
     for (int sy = y0; sy < y1; sy += STRIP) {
         const int th = y1 - sy < STRIP ? y1 - sy : STRIP;
@@ -294,6 +301,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
             blocks_copied++;
         }
     }
+    jim_path_stroke_scratch(0, 0); /* E170: the strip's spare rows are idle()'s again */
     if (panel_frames[1] && back >= 0) { /* E169: shown whole from the panel's next refresh */
         stream(panel_frames[back], 2u);
         queued = back;
@@ -349,7 +357,10 @@ void jim_hal_op1_frames_line(char *line, int max)
     jim_str_append(line, max, ", draw mean us ");
     jim_decimal(n, (int32_t)(frames.draw / f));
     jim_str_append(line, max, n);
-    jim_str_append(line, max, ", blocks mean ");
+    jim_str_append(line, max, " (list ");
+    jim_decimal(n, (int32_t)(frames.record / f));
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, "), blocks mean ");
     jim_decimal(n, (int32_t)(frames.blocks / f));
     jim_str_append(line, max, n);
     jim_str_append(line, max, ", gap ms ");

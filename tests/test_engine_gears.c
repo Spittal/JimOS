@@ -18,7 +18,7 @@
 #define GOLDEN_GRIND 0xebd40d3eu
 /* The screen (screen.c): its pixels, everything on, eight notes sounding. Look at it before changing this:
  * ./jimos screenshot out.png --do "press synth; ..." (tests/ui/gears.jss draws the same). */
-#define GOLDEN_SCREEN 0x14706a79u
+#define GOLDEN_SCREEN 0xa85e47fdu
 
 #define MAX_BLOCK 64u
 #define STATE_WORDS 2048u
@@ -192,20 +192,13 @@ static void screen_state(void *state, int big, const q15 *values)
     m->idle(state);
 }
 
-/* As the core: the still picture drawn into a kept picture (cleared to black, the rows above the bar), put on the
- * screen, then draw() over it; `strip`: the frame written down as a list and played in strips of that many rows. */
+/* As the core (E170): the screen cleared, draw() written down as a list, played in strips of `strip` rows. */
 static void draw_into(const void *state, jim_rgb565 *pixels, int strip)
 {
-    static jim_rgb565 kept[SCREEN_W * 136];
-    static uint16_t words[4096];
+    static uint16_t words[32768];
     jim_list list;
-    const jim_canvas picture = { kept, SCREEN_W, 136, SCREEN_W, 0, 0, 0 };
-    jim_fill(&picture, 0, 0, SCREEN_W, 136, JIM_BLACK);
-    CHECK(jim_engine_gears.still && jim_engine_gears.draw_still);
-    jim_engine_gears.draw_still(state, &picture);
     const jim_canvas rec = jim_list_canvas(&list, words, sizeof words / sizeof words[0], SCREEN_W, SCREEN_H);
     jim_fill(&rec, 0, 0, SCREEN_W, SCREEN_H, JIM_BLACK);
-    jim_image(&rec, kept, SCREEN_W, 0, 0, SCREEN_W, 136);
     jim_engine_gears.draw(state, &rec);
     CHECK(!list.overflow);
     for (int y = 0; y < SCREEN_H; y += strip) {

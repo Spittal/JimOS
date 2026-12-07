@@ -81,6 +81,7 @@ typedef struct jim_list {
     int overflow;
     uint32_t calls;
     jim_rect clip; /* the canvas of the last call written */
+    uint32_t open; /* a call still growing (a thin stroke's runs), in words from the start */
 } jim_list;
 
 jim_canvas jim_list_canvas(jim_list *list, uint16_t *words, uint32_t max_words, int width, int height);

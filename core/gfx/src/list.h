@@ -13,4 +13,12 @@ int jim_list_text(const jim_canvas *c, int x, int y, int scale, const char *s, j
 void jim_list_path(const jim_canvas *c, const jim_path *p, const jim_style *s, jim_rgb565 colour, int alpha, int y0,
                    int y1);
 
+/* A thin stroke as runs (path.c, E170): JIM_RUN_WORDS words each, in the box x0..x1-1, y0..y1-1. Begin (0: no room),
+ * then each run. jim_path_runs draws them. */
+#define JIM_RUN_WORDS 8
+int jim_list_runs_begin(const jim_canvas *c, jim_rgb565 colour, int alpha, int x0, int y0, int x1, int y1);
+void jim_list_run(const jim_canvas *c, const uint16_t *run);
+void jim_path_runs(const jim_canvas *c, jim_rgb565 colour, int alpha, int x0, int y0, int x1, int y1,
+                   const uint16_t *runs, int count);
+
 #endif

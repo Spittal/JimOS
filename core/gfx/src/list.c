@@ -8,7 +8,7 @@
 
 #include <stddef.h>
 
-enum { L_CLIP = 1, L_FILL, L_TEXT, L_IMAGE, L_PATH };
+enum { L_CLIP = 1, L_FILL, L_TEXT, L_IMAGE, L_PATH, L_RUNS };
 enum { W_KIND, W_WORDS, W_Y0, W_Y1, W_HEAD };
 #define PTR_WORDS ((sizeof(void *) + 1u) / 2u)
 
@@ -119,6 +119,40 @@ void jim_list_path(const jim_canvas *c, const jim_path *p, const jim_style *s, j
     }
 }
 
+/* A thin stroke: its colour, alpha and columns, then its runs as they come: the call grows with each. */
+int jim_list_runs_begin(const jim_canvas *c, jim_rgb565 colour, int alpha, int x0, int y0, int x1, int y1)
+{
+    clip(c);
+    jim_list *l = c->list;
+    const uint32_t at = l->used;
+    uint16_t *w = take(l, L_RUNS, W_HEAD + 4u, y0, y1);
+    if (!w) {
+        return 0;
+    }
+    w[0] = colour;
+    w[1] = (uint16_t)alpha;
+    w[2] = (uint16_t)x0;
+    w[3] = (uint16_t)x1;
+    l->open = at;
+    return 1;
+}
+
+void jim_list_run(const jim_canvas *c, const uint16_t *run)
+{
+    jim_list *l = c->list;
+    uint16_t *head = l->words + l->open;
+    if (l->overflow || l->used + JIM_RUN_WORDS > l->max || head[W_WORDS] > 65535u - JIM_RUN_WORDS) {
+        l->overflow = 1;
+        return;
+    }
+    uint16_t *w = l->words + l->used;
+    for (int i = 0; i < JIM_RUN_WORDS; i++) {
+        w[i] = run[i];
+    }
+    l->used += JIM_RUN_WORDS;
+    head[W_WORDS] = (uint16_t)(head[W_WORDS] + JIM_RUN_WORDS);
+}
+
 void jim_image(const jim_canvas *c, const jim_rgb565 *pixels, int stride, int x, int y, int w, int h)
 {
     int x0 = x < c->x0 ? c->x0 : x, y0 = y < c->y0 ? c->y0 : y;
@@ -226,6 +260,10 @@ void jim_list_play(const jim_list *list, const jim_canvas *c)
             }
             break;
         }
+        case L_RUNS:
+            jim_path_runs(&now, a[0], (int16_t)a[1], (int16_t)a[2], y0, (int16_t)a[3], y1, a + 4,
+                          ((int)w[W_WORDS] - W_HEAD - 4) / JIM_RUN_WORDS);
+            break;
         default:
             return;
         }

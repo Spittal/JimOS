@@ -168,7 +168,7 @@ static void circle(const jim_canvas *c, int x, int y, int r, int z, int n, int w
     if (!jim_canvas_rows(c, (centre.y - reach) >> 4, ((centre.y + reach) >> 4) + 1)) {
         return;
     }
-    jim_point points[CIRCLE_MAX];
+    static jim_point points[CIRCLE_MAX]; /* not on the stack (E170, as ring) */
     const uint32_t step = step_of(n);
     for (int k = 0; k < n; k++) {
         const uint32_t a = (uint32_t)k * step;
@@ -380,9 +380,10 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
         art.height = ART_ROWS - art.y0;
     }
     const jim_canvas *c = &art;
-    gear train[TRAIN];
+    static gear train[TRAIN]; /* not on the stack (E170, as ring) */
     const int count = place(p, train);
-    jim_point ring[RING];
+    static jim_point ring[RING]; /* not on the stack: draw() runs in the present, on the unit's 4 KB stack shared with
+                                  * the audio interrupt (E170); main loop only, one picture at a time */
 
     /* The sub: a big ring under the movement. */
     if (p->sub > 1638) {
@@ -390,7 +391,7 @@ void gears_draw_picture(const gears_picture *p, const struct jim_canvas *canvas)
                scaled(64 + ((p->sub * 102) >> 15), dim_for(p, PART_SUB)));
     }
     /* The gears, back to front. */
-    int order[TRAIN];
+    static int order[TRAIN];
     for (int i = 0; i < count; i++) {
         int k = i;
         while (k > 0 && train[order[k - 1]].x + train[order[k - 1]].y > train[i].x + train[i].y) {

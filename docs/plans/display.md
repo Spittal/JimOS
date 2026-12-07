@@ -16,7 +16,9 @@ The module says **what** is on the screen, once a frame; the core decides **how*
 2. **A drawing API for line art**, in the manner of norns' (move, line, curve, arc, then stroke or fill; width, caps,
    joins), on svg.md's anti-aliased filler. Compiled SVG art becomes the same calls in the list.
 3. **Two panel frames, swapped on the refresh** (stage 3 below), locked at 60, 30 or 20 a second: no half-drawn frame.
-4. **Kept pictures from the core** (a cached layer for still art), replacing Gears' own 85 KB buffer.
+4. **Kept pictures from the core** (a cached layer for still art), replacing Gears' own 85 KB buffer. Built (E166),
+   then deleted (E170): art that moves is redrawn every frame anyway, and drawing it into a kept picture in SDRAM was
+   slower than drawing it into the strips in L1. One way to draw: `draw()`, once a frame.
 
 ## What the unit said (stage 0)
 

@@ -438,13 +438,6 @@ typedef struct jim_module {
      * choice each has now (main loop, reads state as draw does). */
     const jim_setting_info *settings;
     uint32_t (*setting)(const void *state, uint32_t index);
-    /* ABI 7 amendment (docs/plans/display.md, E166): a still picture the core keeps for the module's screen (the
-     * area above the bottom bar). `still` says what the still part shows now, as any number (the same number: the
-     * same picture); when it changes the core calls draw_still() once, into a picture it keeps cleared to black, and
-     * before each draw() puts that picture on the screen. So draw() draws only what moves. Without the memory for
-     * it, draw_still() is called before each draw() into the screen itself. Main loop; both read state only. */
-    uint32_t (*still)(const void *state);
-    void (*draw_still)(const void *state, const struct jim_canvas *canvas);
 } jim_module;
 
 #endif

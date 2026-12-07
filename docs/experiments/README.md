@@ -8149,3 +8149,64 @@ with a chord held: gaps 49/60 ms (as E168's 49-59), present mean 3.8 ms; the tap
 bytes, no crash. Run from RAM again over itself: the hand-over put the video back on the first frame and the new
 image started on it, the picture right. The screenshots read memory, not the glass: whether the tape now looks
 smoother is the owner's eye.
+
+## E170: Gears' screen toward 60 a second, by one drawing system (2026-12-07, platform lane; the owner: "do one, two, three all at the same time", "the fill drawing api is not going to be used that much")
+
+**Why:** Gears with notes held ran at 15-17 frames a second on the unit (E169's log: gaps 49/60 ms; its picture 23
+ms, drawn into a kept picture in SDRAM, then the present 3.8 ms). The owner wants every animation smooth through one
+system, the screen the priority after audio, and Gears at 60. A 60 a second frame is 16.7 ms, and audio's interrupt
+takes about a third of the processor with a chord held (`cpu 319 permille`).
+
+**What changed:**
+1. **Drawing gets the main loop.** `FRAME_SHARE` 2 -> 1: the next frame is due once the last one's drawing time has
+   passed, not twice it. `FRAME_MS` stays 33 (30 a second at most) until the frame clock is settled with the owner:
+   the simulator's sessions catch animations at other moments at 16 ms (23 sessions, timing only).
+2. **Thin strokes drawn directly** (`core/gfx/src/path.c`, the "liner"): a stroke up to 2.5 px wide is no longer
+   outlined and filled. Each segment is a run of columns (rows if steeper than 45 degrees); in each the stroke is a
+   slab about the line, as thick as the stroke is across that way (hw x sqrt(1 + slope^2), from the unit normal
+   E168 already finds without a square root), its area shared exactly over the pixels it lies on, a byte of coverage a
+   pixel, clamped at one and blended once. Segments sharing a column split it by their share of it, so a curve's
+   joints don't show; at a sharp vertex both run on past it by the miter's length (hw x tan(turn / 2), at most a
+   square corner's) and the overlap clamps. A frame's list keeps the runs (8 words each, `L_RUNS`), worked out once,
+   not the path: playing them into a strip is only the slabs. Approximate where an edge crosses a row inside a column
+   (at most slope / 8 of a pixel moved over) and at sharp corners past 90 degrees (the miter's tip is cut square);
+   strips equal whole and list equals direct still hold exactly (test_gfx_path). Side by side at 3x and 8x with
+   E168's: the same picture, a touch lighter at the joints (test_gfx_path's screen, Gears' goldens; looked at).
+3. **Fast memory.** Thin strokes' coverage is lent the strip buffer's rows unused at the unit's width (2.7 KB of L1
+   bank B2, 512 bytes clear of the bank's end) during the present (`jim_path_stroke_scratch`); the stroker's working
+   state (`sink`, the coverage's band, the join's points) is in L1 bank A (`.l1a_bss`, 404 bytes): SDRAM is
+   write-through (E156), so every store there goes out. `path.c` and `list.c`'s code runs from L1 (+9.3 KB; L1 code
+   11.6 KB free).
+4. **Kept pictures deleted** (ABI: `still`, `draw_still`; `JIM_OS_STILL_BYTES`, 162 KB of SDRAM back to the slow
+   arena). Gears draws its art in `draw()`, once a frame, into the list and the strips in L1. Its arrays moved off the
+   stack (`ring`, `points`, `train`, `order`: 784 bytes; the core's help hints, 480), since a module's draw() runs in
+   the present, on the 4 KB stack the audio interrupt shares; modules' statics go to SDRAM with their code (op1.ld).
+   The first try overflowed the stack (a misaligned access in the audio path, SP 0xFFAFFF88, below the scratchpad):
+   E166's cause again.
+
+**Simulator** (`bench_gears_screen`, now a whole frame as the unit draws it: draw() into a list, played into 8
+strips): Gears' still picture 5.37 M -> 3.95 M cycles with thin strokes; the whole frame 4.99 M, of it the list
+1.75 M (16.7 K words). `bench_path`: a stroked gear 1.06 M -> 0.56 M whole, 1.42 M -> 0.45 M in strips; a circle
+77 K -> 61 K; a 100-px line 31 K -> 40 K (slower: one long run); fills unchanged.
+
+**On the unit, from RAM, Gears with four notes held** (present = list written + played + blocks copied; wall time,
+audio's interrupts included):
+
+| Step | Present, ms | List, ms | Frames a second |
+|---|---|---|---|
+| before (E169: kept picture 23 ms + present 3.8 ms) | 26.8 | - | 15-17 (gaps 49/60 ms) |
+| thin strokes, drawn in draw(), all of core/gfx's code in L1 | 29.6 | 11.9 | 27-28 (gaps 34/36 ms) |
+| the stroker's state in L1 bank A | 26.2 | 9.1 | 28-30 (gaps 31/35/41 ms) |
+| only path.c and list.c in L1 (kept) | 26.4 | 9.3 | 28-30 (gaps 32/35/39 ms) |
+
+Tried and measured: Gears' screen code in L1 too (no change, 11.8 against 11.9 ms: the instruction cache serves
+it); all of core/gfx's code in SDRAM (27.2 ms: L1 saves 1.2 ms); Gears' fills skipped (a diagnostic: 22.6 ms, so its
+filled shapes cost about 4 ms). The tape: 4.8 ms a present (5.0 before). 0 late throughout; stack least free 528
+bytes; no crash in 3 minutes of runs.
+
+**Where Gears' 26 ms goes now:** the list (Gears' geometry, the paths built, the runs worked out) 9.3 ms; thin
+strokes played about 10.6 ms; fills about 4 ms; the blocks' checksums and copies about 2.4 ms. 60 a second needs
+about 15 ms with audio as loud as this. Not reached: the next candidates are the fill filler's state and cells in L1
+(it still uses SDRAM), fewer runs a frame (Gears' rings and arcs at fewer segments), and the data cache's write
+policy for drawing's page (write-back would keep these stores on chip; a new cache setting, SAFETY.md S4 evidence
+first).

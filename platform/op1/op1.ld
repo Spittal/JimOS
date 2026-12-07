@@ -81,7 +81,8 @@ SECTIONS
         *libjim_os.a:browser.c.obj(.text .text.*)
         *libjim_os.a:store.c.obj(.text .text.*)
         *libjim_ui.a:*(.text .text.*)
-        *libjim_gfx.a:*(.text .text.*)
+        *libjim_gfx.a:gfx.c.obj(.text .text.*) /* E170: not path.c and list.c: drawing's hot code runs from L1, the
+                                                 * screen being the priority after audio (the owner); 1.2 ms of Gears' 27 */
         *libjim_hal.a:*(.text .text.*)
         *libjim_scenarios.a:*(.text .text.*)
         *libjim_dsp.a:fft.c.obj(.text .text.*)
@@ -145,9 +146,9 @@ SECTIONS
     .data : { *(.data .data.*) } > l1_data_a
     .bss (NOLOAD) : {
         __bss_start = .;
-        *(EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) .bss
-          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) .bss.*
-          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) COMMON)
+        *(EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *libjim_engine_*.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) .bss
+          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *libjim_engine_*.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) .bss.*
+          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *libjim_engine_*.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) COMMON)
         *(.l1a_bss) /* the core's audio-path arrays that don't fit bank A2 (E99's .sdram_bss): zeroed with the rest */
         *libjim_os.a:audio.c.obj(.bss .bss.* COMMON) /* E156: the audio path's state (the graph, the queue, its
                                                        * buffers) in L1; the rest of the core's in cached SDRAM */
@@ -161,6 +162,8 @@ SECTIONS
         *libjim_hal.a:*(.bss .bss.* COMMON)
         *libjim_ui.a:*(.bss .bss.* COMMON)
         *libjim_os.a:*(.bss .bss.* COMMON)
+        *libjim_engine_*.a:*(.bss .bss.* COMMON) /* E170: a module's own statics (drawing's, main loop): its state is
+                                                   * the core's to place (ADR 0013), so none is on the audio path */
         *usb.c.obj(.bss .bss.* COMMON) /* polled from the main loop */
         *disk.c.obj(.bss .bss.* COMMON) /* disk mode: main loop only */
         *disk_scsi.c.obj(.bss .bss.* COMMON)

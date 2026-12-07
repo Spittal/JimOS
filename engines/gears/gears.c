@@ -635,29 +635,14 @@ static JIM_COLD gears_picture picture_of(const gears_state *s)
     };
 }
 
-/* The art: a still picture the core keeps (module.h, still), redrawn when the picture changes: every frame while it
- * turns (slower strobes the teeth), and while sparks flicker. */
-static JIM_COLD uint32_t still(const void *state)
-{
-    const gears_state *s = state;
-    const gears_picture p = picture_of(s);
-    uint32_t key = (gears_picture_key(&p) ^ (uint32_t)p.spin) * 16777619u;
-    return p.grind > GEARS_SPARKS ? key ^ s->frame : key; /* sparks flicker */
-}
-
-static JIM_COLD void draw_still(const void *state, const struct jim_canvas *canvas)
-{
-    const gears_picture p = picture_of(state);
-    gears_draw_picture(&p, canvas);
-}
-
-/* What's drawn over the art each frame: notes for `expect ui` (ui-kit.md: a module's own screen is recorded too):
- * the teeth's wave, how many gears, the part being turned. */
+/* The art, above the bottom bar, redrawn every frame while it turns (E170: in the frame itself, no kept picture),
+ * and notes for `expect ui` (ui-kit.md: a module's own screen is recorded too): the teeth's wave, how many gears, the
+ * part being turned. */
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
 {
-    (void)canvas;
     const gears_state *s = state;
     const gears_picture p = picture_of(s);
+    gears_draw_picture(&p, canvas); /* the art's rows only (screen.c) */
     static const char *const waves[] = { "sine", "saw", "square" };
     static const char *const parts[] = { "none", "blue", "green", "white", "orange" };
     const char count[2] = { (char)('0' + gears_picture_count(&p)), 0 };
@@ -723,8 +708,6 @@ const jim_module jim_engine_gears = {
     .handle_event = handle_event,
     .process = process,
     .draw = draw,
-    .still = still,
-    .draw_still = draw_still,
     .animating = animating,
     .idle = idle,
 };

@@ -141,7 +141,7 @@ static uint32_t draw_cost_us; /* "draw-cost US" (E89): what a present claims to 
 
 /* As the unit (hal_op1.c, E164): the scene drawn once into a list of its calls, the list played into strips of 20
  * rows, so a golden is the frame the unit shows. A list that overflows: the scene drawn into each strip. */
-static uint16_t frame_words[16384];
+static uint16_t frame_words[32768]; /* as the unit (E170) */
 static jim_list frame_list;
 
 static void present(int x0, int y0, int x1, int y1)

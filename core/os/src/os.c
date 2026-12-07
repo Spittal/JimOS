@@ -41,10 +41,11 @@ static void switch_mode(int mode);
 /* The frame clock (M3.13, E78): at most one present every FRAME_MS; changes in between wait for it and are drawn
  * together, so a fast encoder turn costs one redraw a frame, not one an event. */
 #define FRAME_MS 33u
-/* E89: frames slow down when drawing gets expensive, so it never takes more than a quarter of the main loop (which
- * also reads the keys) and audio, whose interrupt preempts drawing, makes a present take longer: under a heavy
- * audio load the screen gets choppier first. Never slower than FRAME_MS_MAX. */
-#define FRAME_SHARE 2u /* E168: half (it was a quarter): Gears' smooth picture, 21 ms, at 20 frames a second, not 10 */
+/* E89: frames slow down when drawing gets expensive: the next frame is due once the last one's drawing time has
+ * passed again, so drawing never takes more than half of the main loop's time... E170 (the owner: the screen is the
+ * priority after audio): all of it. Audio's interrupt preempts drawing, so under a heavy audio load the screen gets
+ * choppier first; storage and the rest run between frames. Never slower than FRAME_MS_MAX. */
+#define FRAME_SHARE 1u
 #define FRAME_MS_MAX 100u
 static const char saver_logo[] = "JimOS"; /* what the record says it shows: the logo (jim_ui_logo) */
 
@@ -1075,88 +1076,6 @@ static unsigned choices_of(const char *const *choices)
 
 static void draw_scene(const jim_canvas *c);
 
-/* A module's still picture, kept (module.h: still, draw_still; display.md, E166): the area above the bottom bar,
- * in the core's own memory (JIM_OS_STILL_BYTES; taken from the shared big memory at draw time it crashed the unit,
- * E166); redrawn when the module, its state or its `still` changes. */
-#define KEPT_MAX (400u * 200u) /* pixels: the widest screen (op1emu's default panel); JIM_OS_STILL_BYTES has 2 KB more */
-#if defined(__bfin__)
-#define STILL_DATA __attribute__((section(".slow"), aligned(32))) /* not loaded, not zeroed: cleared before use */
-#else
-#define STILL_DATA
-#endif
-static struct {
-    jim_rgb565 *pixels;
-    int width, rows, failed;
-    const jim_module *module;
-    const void *state;
-    uint32_t key, draws, cycles;
-    uint32_t last_us; /* the still picture drawn for the coming frame, or 0: the frame clock counts it (E168) */
-} kept;
-
-/* Before a frame, outside the present (E166): the picture redrawn if it changed. Drawing it inside the present put
- * the gears' outlines on top of the present's stack, and the audio interrupt on top of that overflowed the unit's
- * 4 KB stack. */
-static void still_update(const jim_module *m, const void *state)
-{
-    const int rows = jim_ui_safe().y1 - JIM_UI_BAR_H;
-    if (!kept.pixels && !kept.failed) { /* room for the whole screen: the safe area may grow */
-        /* 2 KB to spare after it (E168): it sits at the top of SDRAM, and a row pointer stepped past its last row there
-         * is reserved memory, which a speculative load touches (anomaly 05000245): a false hardware error */
-        static jim_rgb565 still_pixels[JIM_OS_STILL_BYTES / 2u] STILL_DATA;
-        kept.failed = (uint32_t)os.width * (uint32_t)os.height > (uint32_t)KEPT_MAX;
-        kept.pixels = kept.failed ? 0 : still_pixels;
-        kept.width = os.width;
-        kept.module = 0;
-    }
-    if (kept.failed || kept.width != os.width || rows <= 0 || rows > os.height) {
-        return;
-    }
-    const uint32_t key = m->still(state);
-    if (kept.module != m || kept.state != state || kept.key != key || kept.rows != rows) {
-        const jim_canvas picture = { kept.pixels, kept.width, rows, kept.width, 0, 0, 0 };
-        jim_fill(&picture, 0, 0, kept.width, rows, JIM_BLACK);
-        uint32_t scratch_bytes;
-        void *scratch = jim_audio_idle_scratch(&scratch_bytes); /* E168: the path filler's cells in fast memory */
-        jim_path_scratch(scratch, scratch_bytes);
-        const uint32_t t0 = jim_hal_cycles();
-        m->draw_still(state, &picture);
-        const uint32_t took = jim_hal_cycles() - t0, per_us_now = jim_hal_cycles_hz() / 1000000u;
-        kept.cycles += took;
-        kept.last_us = took / (per_us_now ? per_us_now : 1u); /* E168: the frame's cost includes it */
-        jim_path_scratch(0, 0);
-        if (++kept.draws == 300u) { /* E168: what a still picture costs, every 300 */
-            char line[48], n[12];
-            const uint32_t per_us = jim_hal_cycles_hz() / 1000000u;
-            jim_str_copy(line, sizeof line, "still picture: mean us ");
-            jim_decimal(n, (int32_t)(kept.cycles / 300u / (per_us ? per_us : 1u)));
-            jim_str_append(line, sizeof line, n);
-            jim_hal_log(JIM_LOG_INFO, "os", line);
-            kept.draws = 0;
-            kept.cycles = 0;
-        }
-        kept.module = m;
-        kept.state = state;
-        kept.key = key;
-        kept.rows = rows;
-    }
-}
-
-/* In the frame: the kept picture put on the screen; not kept (no memory, or not drawn yet): drawn here. */
-static void still_show(const jim_module *m, const void *state, const jim_canvas *c)
-{
-    const int rows = jim_ui_safe().y1 - JIM_UI_BAR_H;
-    if (kept.pixels && !kept.failed && kept.module == m && kept.state == state && kept.rows == rows) {
-        jim_image(c, kept.pixels, kept.width, 0, 0, kept.width, rows);
-        return;
-    }
-    jim_canvas area = *c;
-    if (area.y0 + area.height > rows) {
-        area.height = rows > area.y0 ? rows - area.y0 : 0;
-    }
-    jim_fill(&area, 0, 0, os.width, rows, JIM_BLACK);
-    m->draw_still(state, &area);
-}
-
 void jim_os_draw(const jim_canvas *c)
 {
     jim_ui_set_load(os.load); /* the bottom bar's CPU meter (the owner, 2026-12-03) */
@@ -1425,9 +1344,6 @@ static void draw_scene(const jim_canvas *c)
         /* E104: help covers the page: the module's own screen isn't drawn under it (the EQ's took 5 ms a frame, and
          * help's icons draw 30 frames a second) */
     } else if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
-        if (module->still && module->draw_still) {
-            still_show(module, mode_state(os.mode), c);
-        }
         module->draw(mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
         const jim_controls k = controls_of(module, mode_state(os.mode));
@@ -1455,7 +1371,8 @@ static void draw_scene(const jim_canvas *c)
         }
     }
     if (os.help) { /* the help conventions (docs/plans/ui-kit.md): the module's controls, then its notes */
-        jim_ui_hint hints[40];
+        static jim_ui_hint hints[40] MAIN_LOOP_DATA; /* not on the stack: a module's draw() runs in this function's
+                                                      * frame too (E170), on the unit's 4 KB stack */
         const jim_controls k = controls_of(module, mode_state(os.mode));
         int n = module_hints(&k, hints, 38);
         for (int i = 0; stack == STACK_MODS && i < n; i++) { /* a modulator's white and orange: the host's target */
@@ -1497,8 +1414,7 @@ static void paced(uint32_t us)
 static void present(void)
 {
     jim_ui_set_time(os.now_ms); /* the icons' clock: one time for every part of the frame */
-    paced(jim_hal_present() + kept.last_us); /* E168: a redrawn still picture is part of the frame's cost */
-    kept.last_us = 0;
+    paced(jim_hal_present());
     os.animated = jim_ui_animated(); /* E104: it drew icons: they move, so the next frame comes too */
     os.frames++;
     os.dirty = 0;
@@ -1507,9 +1423,6 @@ static void present(void)
 void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 {
     (void)now_ms;
-    kept.pixels = 0; /* the memory was set up again before this (jim_os_memory) */
-    kept.failed = 0;
-    kept.module = 0;
     os.width = width;
     os.height = height;
     jim_ui_set_safe(safe);
@@ -2719,10 +2632,6 @@ void jim_os_tick(uint32_t now_ms)
             if (state) {
                 module->idle(state);
             }
-        }
-        if (module && module->still && module->draw_still && module->draw && !os.asleep && !os.standby &&
-            !os.settings && !os.finder && !os.crash_lines && !os.help) {
-            still_update(module, mode_state(os.mode)); /* E166: before the present, not in it */
         }
         jim_os_pass_mark("idle");
         present();
