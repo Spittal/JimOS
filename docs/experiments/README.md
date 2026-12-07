@@ -8418,3 +8418,14 @@ the log mapping put a single note at 70 % of the level's range and any pitch at 
 speed grows exponentially along both scales: (2^(3x) - 1) / 7 along the level (-54 to -24 dB), 0.35 + 0.65 (2^(2x) - 1)
 / 3 along the pitch (55 to 1760 Hz); 2^x in Q8 by a quadratic. Turns a second: -40 dB 0.17, a note (-33 dB, 262 Hz)
 0.35, a chord (-27 dB) 0.59, a high chord (880 Hz) 0.86, loud and high 1.43; the cap stays 1.5.
+
+**The wild speeds on the unit (2026-12-07; the owner: "weird, wacky, and wild"):** a probe (Gears in the host build,
+printing its level, pitch and speed every 10-100 ms) found three faults. (1) **A bug:** `log2_q8` returns unsigned,
+so a level or pitch below its scale's floor wrapped to a huge value and was clamped to the top: quiet sound and low
+notes turned the gears at full speed (also behind "REALLY fast at low volumes", blamed then on the log curve). Signed
+now. (2) The level was smoothed over 6 ms, and two detuned oscillators beat: it swung 10 dB several times a second
+and the gears lurched with it (0.23 to 0.62 turns a second on one held note). Smoothed over 0.2 s now (8 more bits
+kept, so small steps aren't lost). (3) The output's zero crossings read a C3 as 98 to 315 Hz: the pitch is now the
+sounding voices' frequencies, each weighted by its level now (a key held over a silent envelope weighs nothing).
+After: a note starts still and eases up over about 0.2 s; held, C3 about 0.2-0.3 turns a second, C5 about 0.35-0.4,
+steady; after it, the gears ease to a stop.

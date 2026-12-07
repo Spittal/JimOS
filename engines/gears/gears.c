@@ -143,9 +143,9 @@ typedef struct gears_state {
     uint8_t turned;         /* that parameter: its name on screen, if it has one (NOT_TURNED: a load) */
     bool fresh;             /* a parameter was set since the last frame (idle() clears it) */
     int32_t spin;           /* the driver's turn (1/65536 turn): process() turns it with the sound (E178) */
-    int32_t last_sign;      /* the output's sign at the last block's end */
     q15 heard;              /* the output's level, smoothed (E178): the sparks fly while it sounds */
-    int32_t pitch;          /* the output's zero crossings a second, halved: about its pitch in Hz, smoothed */
+    int32_t pitch;          /* the sounding voices' pitch in Hz, weighted by their levels, smoothed */
+    int32_t heard_x, pitch_x; /* the two, smoothed, with 8 bits more */
     q15 env_param;          /* the envelope's amount as set: the train's zig-zag */
 } gears_state;
 
@@ -621,29 +621,41 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
         }
     }
     /* E178 (the owner): the screen's driver turns with what is heard, not with the keys: as loud and as high as the
-     * output is. Its mean level, and its zero crossings (about twice its pitch, higher for brighter sound), smoothed
-     * over about eight blocks. Each is placed on its scale, the level in decibels from -54 (still) to -24 (full; a
-     * four-note chord is about -27, a note about -33), the pitch by octaves from 55 Hz to 1760 Hz, and the speed grows
-     * exponentially along both (the owner): slow for quiet, low sound, faster and faster as it gets louder and higher.
-     * Along the level, 2^(3x) - 1 over 7; along the pitch, 0.35 to all of it, 2^(2x) - 1 over 3. At most 1.5 turns a
-     * second: faster, the teeth pass more than half a tooth a frame at the panel's 42 and seem to run back; a note
-     * about 0.4, a chord about 0.6, a high chord about 0.9. */
+     * sound is. The level is the output's own (its mean, this block); the pitch is the sounding voices' frequencies,
+     * each weighted by its level now (a key held over a silent envelope weighs nothing). Both are smoothed over about
+     * 0.2 s: two detuned oscillators beat, and the level swings 10 dB several times a second (the output's zero
+     * crossings, tried first, read a C3 as anything from 98 to 315 Hz; and following each beat, the gears lurched).
+     * Each is placed on its scale, the level in decibels from -54 (still) to -24 (full; a four-note chord is about
+     * -27, a note about -33), the pitch by octaves from 55 Hz to 1760 Hz, and the speed grows exponentially along both
+     * (the owner): slow for quiet, low sound, faster and faster as it gets louder and higher. Along the level,
+     * 2^(3x) - 1 over 7; along the pitch, 0.35 to all of it, 2^(2x) - 1 over 3. At most 1.5 turns a second: faster,
+     * the teeth pass more than half a tooth a frame at the panel's 42 and seem to run back; a note about 0.35, a chord
+     * about 0.6, a high chord about 0.9. */
     if (frames) {
-        uint32_t sum = 0, crossings = 0;
-        int32_t was = s->last_sign;
+        uint32_t sum = 0;
         for (uint32_t n = 0; n < frames; n++) {
             const int32_t mono = (left[n] >> 1) + (right[n] >> 1);
             sum += (uint32_t)((mono < 0 ? -mono : mono) >> 16);
-            const int32_t sign = mono < 0;
-            crossings += (uint32_t)(sign ^ was);
-            was = sign;
         }
-        s->last_sign = was;
-        const int32_t level = (int32_t)(sum / frames), pitch = (int32_t)(crossings * (JIM_SAMPLE_RATE / 2u) / frames);
-        s->heard = (q15)(s->heard + ((level - s->heard) >> 3));
-        s->pitch += (pitch - s->pitch) >> 3;
-        int32_t loud = ((log2_q8((uint32_t)s->heard) - LOUD_FLOOR) * 51) >> 8; /* 0..256 over five octaves */
-        int32_t high = ((log2_q8((uint32_t)s->pitch) - PITCH_FLOOR) * 51) >> 8;
+        uint32_t weight = 0, weighted = 0;
+        for (size_t i = 0; i < VOICES; i++) {
+            if (s->voices[i].active) {
+                const uint32_t w = (uint32_t)(s->voices[i].level >> 20); /* 0..2047 */
+                const uint32_t hz = ((s->voices[i].increment1 >> 16) * JIM_SAMPLE_RATE) >> 16;
+                weight += w;
+                weighted += w * (hz > 20000u ? 20000u : hz);
+            }
+        }
+        const int32_t level = (int32_t)(sum / frames), pitch = weight ? (int32_t)(weighted / weight) : s->pitch;
+        const int32_t k = (int32_t)frames * 7; /* Q16: frames / 0.2 s of them */
+        s->heard_x += ((((level << 8) - s->heard_x) >> 4) * k) >> 12; /* Q8 more, so small steps aren't lost */
+        s->pitch_x += ((((pitch << 8) - s->pitch_x) >> 4) * k) >> 12;
+        s->heard = (q15)(s->heard_x >> 8);
+        s->pitch = s->pitch_x >> 8;
+        /* signed: below the floor is below zero (unsigned, it wrapped to a huge value and quiet, low sound turned the
+         * gears at full speed) */
+        int32_t loud = (((int32_t)log2_q8((uint32_t)s->heard) - LOUD_FLOOR) * 51) >> 8; /* 0..256, five octaves */
+        int32_t high = (((int32_t)log2_q8((uint32_t)s->pitch) - PITCH_FLOOR) * 51) >> 8;
         loud = loud < 0 ? 0 : loud > 256 ? 256 : loud;
         high = high < 0 ? 0 : high > 256 ? 256 : high;
         const int32_t up_loud = ((exp2_q8(3 * loud) - 256) * 37) >> 8;  /* (2^(3x) - 1) / 7, 0..256 */
