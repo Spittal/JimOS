@@ -14,6 +14,10 @@
  *
  * Units: the path's JIM_SUB (1/16 px); inside, Q8 (1/256 px); coverage Q16 (65536: a whole pixel). 32-bit products
  * only (an edge longer than 128 px is split), no floats, and no switch (its table would be read-only data, in L1).
+ *
+ * Speed (E168): the simulator charges a taken or mispredicted branch 4-8 cycles (PRM 4-21) and a 32-bit multiply 3, so
+ * the hot code divides with the DIVQ primitive, finds a direction without a square root, keeps 16-bit products and
+ * few branches, and walks a shape that fits its band without clipping.
  */
 #include "jim/path.h"
 
@@ -28,6 +32,16 @@
 #define JIM_PATH_CELLS 4096 /* 16 KB (E165): a shape up to 202 px wide in a 20-row strip in one band */
 #endif
 #define MAX_ROWS 64
+
+#if defined(__GNUC__)
+#define HOT static inline __attribute__((always_inline))
+#define COLD static __attribute__((noinline)) /* out of the hot code: it stays short, its branches near */
+#define UNLIKELY(c) __builtin_expect(!!(c), 0)
+#else
+#define HOT static inline
+#define COLD static
+#define UNLIKELY(c) (c)
+#endif
 
 enum { P_MOVE = 1, P_LINE, P_CUBIC, P_CLOSE };
 
@@ -204,12 +218,15 @@ static inline int32_t iabs(int32_t v)
     return v < 0 ? -v : v;
 }
 
-/* Floor division whose quotient fits 16 bits (|n| < d x 2^16, 0 < d < 2^16), with its remainder (0..d-1): sixteen
- * steps of shift and subtract. The library's division takes 32 steps a call (about 200 cycles in the simulator),
- * and GCC calls it again for a remainder written as n - q x d (E158). */
-static inline int32_t div16(int32_t n, int32_t d, int32_t *rem)
+/* Floor division whose quotient fits 16 bits (|n| < d x 2^16, 0 < d < 2^16), with its remainder (0..d-1). The
+ * library's division takes 32 steps a call (about 200 cycles in the simulator), and GCC calls it again for a
+ * remainder written as n - q x d (E158). On the Blackfin, the divide primitive (PRM 15-19..15-24): DIVS on a positive
+ * dividend and divisor shifts it left one and clears AQ, then 16 DIVQ leave the unsigned quotient in its low half, a
+ * cycle each with no branch (a divisor up to 0x7FFF; |n| < d x 2^16 keeps the dividend under 2^31). Elsewhere, and
+ * for a larger divisor, sixteen steps of shift and subtract: the same quotient. */
+COLD uint32_t udiv16_steps(uint32_t un, uint32_t d)
 {
-    uint32_t un = n < 0 ? (uint32_t)-n : (uint32_t)n, ud = (uint32_t)d << 15, q = 0;
+    uint32_t ud = d << 15, q = 0;
     for (int i = 0; i < 16; i++) {
         q <<= 1;
         if (un >= ud) {
@@ -218,56 +235,76 @@ static inline int32_t div16(int32_t n, int32_t d, int32_t *rem)
         }
         ud >>= 1;
     }
-    if (n >= 0) {
-        *rem = (int32_t)un;
-        return (int32_t)q;
-    }
-    *rem = un ? d - (int32_t)un : 0;
-    return un ? -(int32_t)q - 1 : -(int32_t)q;
+    return q;
 }
 
-static uint32_t isqrt(uint32_t v)
+HOT uint32_t udiv16(uint32_t un, uint32_t d)
 {
-    uint32_t r = 0, bit = 1u << 30;
-    while (bit > v) {
-        bit >>= 2;
+#if defined(__bfin__)
+    if (__builtin_expect(d <= 0x7FFFu, 1)) {
+        uint32_t r = un;
+        __asm__("DIVS (%0, %1);\n\t"
+                "DIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\t"
+                "DIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\t"
+                "DIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\t"
+                "DIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\tDIVQ (%0, %1);\n\tDIVQ (%0, %1);"
+                : "+d"(r)
+                : "d"(d));
+        return r & 0xFFFFu;
     }
-    while (bit) {
-        if (v >= r + bit) {
-            v -= r + bit;
-            r = (r >> 1) + bit;
-        } else {
-            r >>= 1;
-        }
-        bit >>= 2;
+#endif
+    return udiv16_steps(un, d);
+}
+
+static inline int32_t div16(int32_t n, int32_t d, int32_t *rem)
+{
+    const uint32_t un = n < 0 ? (uint32_t)-n : (uint32_t)n, q = udiv16(un, (uint32_t)d);
+    const uint32_t r = un - (uint32_t)(uint16_t)q * (uint32_t)(uint16_t)d; /* a 16-bit multiply */
+    if (n >= 0) {
+        *rem = (int32_t)r;
+        return (int32_t)q;
     }
-    return r;
+    *rem = r ? d - (int32_t)r : 0;
+    return r ? -(int32_t)q - 1 : -(int32_t)q;
 }
 
 /* ---------------------------------------------------------------- the accumulation */
+
+typedef struct span {
+    int32_t lo, hi;    /* the cells touched */
+    uint8_t group[64]; /* each 8 cells touched: the sweep skips the rest (a ring's inside) */
+} span;
 
 typedef struct band {
     int32_t acc[JIM_PATH_CELLS];
     int stride;
     int32_t ox, oy, w, h; /* Q8, the band's origin and size */
-    int rows;
-    int16_t lo[MAX_ROWS], hi[MAX_ROWS];
-    uint32_t groups[MAX_ROWS][2]; /* a bit for each 8 cells touched: the sweep skips the rest (a ring's inside) */
+    int rows, ready;
+    int inside; /* the shape is inside the band: no clipping */
+    span spans[MAX_ROWS];
 } band;
 
 static band cells; /* main loop only; on the unit in cached SDRAM with the rest of core/gfx's state (op1.ld) */
 
-static inline void touch(band *b, int row, int lo, int hi)
+/* A 16-bit multiply (both factors within int16): one cycle, a 32-bit one three (the simulator, as the PRM's). */
+HOT int32_t mul16(int32_t a, int32_t b)
 {
-    for (int g = lo >> 3; g <= hi >> 3; g++) {
-        b->groups[row][g >> 5] |= 1u << (g & 31);
-    }
-    b->lo[row] = lo < b->lo[row] ? (int16_t)lo : b->lo[row];
-    b->hi[row] = hi > b->hi[row] ? (int16_t)hi : b->hi[row];
+    return (int32_t)(int16_t)a * (int32_t)(int16_t)b;
 }
 
-/* An edge's slope |dy/dx| (Q8, at most 256: a whole pixel a column), worked out only if a piece of it crosses a
- * column: a division costs about 200 cycles in the simulator, a multiply 7. */
+HOT void touch(span *r, int lo, int hi)
+{
+    r->group[lo >> 3] = r->group[hi >> 3] = 1;
+    for (int g = (lo >> 3) + 1; g < hi >> 3; g++) { /* most often none */
+        r->group[g] = 1;
+    }
+    r->lo = lo < r->lo ? lo : r->lo;
+    r->hi = hi > r->hi ? hi : r->hi;
+}
+
+/* An edge's slope |dy/dx| (Q8, under 2^16: a steeper edge's part in a column is all of its piece's height),
+ * worked out only if a piece of it crosses a column. Until E168 it was capped at 256, which gave a steep edge's
+ * piece across a column too little height in the first column and too much in the second. */
 typedef struct slope {
     uint32_t g;
     int32_t adx, dy;
@@ -276,56 +313,125 @@ typedef struct slope {
 static uint32_t slope_of(slope *s)
 {
     if (s->g == UINT32_MAX) {
-        int32_t r;
-        s->g = s->dy >= s->adx ? 256u : (uint32_t)div16(s->dy * 256, s->adx, &r);
+        s->g = s->dy >= s->adx << 8 ? 0xFFFFu : udiv16((uint32_t)s->dy << 8, (uint32_t)s->adx);
     }
     return s->g;
 }
 
-/* A piece of an edge inside one row: from x a to x b (Q8, inside [0, w]), signed height d (Q8). */
-static void piece(band *b, int row, int32_t xa, int32_t xb, int d, slope *sl)
+/* A piece across cells ca..cb (ca < cb) of a row, from x a to x b, height |d| (m: 0 or -1, d's sign): split at each
+ * column, each part's height from the slope; the last takes what is left, so the heights sum to |d| exactly and the
+ * row's sum returns to zero. */
+static void across(span *r, int32_t *a, int32_t xa, int32_t xb, int ad, int32_t m, slope *sl)
 {
-    int32_t *a = b->acc + row * b->stride;
-    if (xa > xb) {
-        const int32_t t = xa;
-        xa = xb;
-        xb = t;
-    }
-    const int ca = (int)(xa >> 8), cb = (int)((xb - 1) >> 8);
-    if (cb <= ca) { /* one cell: its share right of the piece's middle */
-        const int fx = (int)(((xa + xb) >> 1) - ca * Q8_ONE);
-        a[ca] += d * (Q8_ONE - fx);
-        a[ca + 1] += d * fx;
-        touch(b, row, ca, ca + 1);
-        return;
-    }
-    /* Across cells ca..cb: split at each column, each part's height from the slope; the last takes what is left, so
-     * the heights sum to d exactly and the row's sum returns to zero. */
     const uint32_t g = slope_of(sl);
-    const int ad = d < 0 ? -d : d, sgn = d < 0 ? -1 : 1;
+    const int ca = (int)(xa >> 8), cb = (int)((xb - 1) >> 8);
     const int u0 = (int)((ca + 1) * Q8_ONE - xa); /* 1..256 */
     int dy = (int)((g * (uint32_t)u0) >> 8);
     dy = dy > ad ? ad : dy;
-    int t = (dy * u0) >> 1;
-    a[ca] += sgn * t;
-    a[ca + 1] += sgn * (dy * Q8_ONE - t);
+    int t = mul16(dy, u0) >> 1;
+    a[ca] += (t ^ m) - m;
+    a[ca + 1] += ((dy * Q8_ONE - t) ^ m) - m;
     int used = dy;
     const int full = (int)g;
     for (int k = ca + 1; k < cb; k++) {
         const int f = used + full > ad ? ad - used : full;
+        const int32_t h = ((f * (Q8_ONE / 2)) ^ m) - m;
         used += f;
-        a[k] += sgn * f * (Q8_ONE / 2);
-        a[k + 1] += sgn * f * (Q8_ONE / 2);
+        a[k] += h;
+        a[k + 1] += h;
     }
     dy = ad - used;
     const int v1 = (int)(xb - cb * Q8_ONE); /* 1..256 */
-    t = (dy * v1) >> 1;
-    a[cb] += sgn * (dy * Q8_ONE - t);
-    a[cb + 1] += sgn * t;
-    touch(b, row, ca, cb + 1);
+    t = mul16(dy, v1) >> 1;
+    a[cb] += ((dy * Q8_ONE - t) ^ m) - m;
+    a[cb + 1] += (t ^ m) - m;
+    touch(r, ca, cb + 1);
 }
 
-/* An edge, band-relative Q8, in its direction (down adds coverage, up takes it). */
+/* A piece of an edge inside one row (its cells a, its span r): from x a to x b (Q8, inside [0, w]), height h (Q8,
+ * 0..256) of sign m. Most pieces of a thin line are inside one cell: that is inline and has no branch. */
+HOT void piece(int32_t *a, span *r, int32_t xa, int32_t xb, int h, int32_t m, slope *sl)
+{
+    const int32_t lo = xa < xb ? xa : xb, hi = xa < xb ? xb : xa;
+    const int ca = (int)(lo >> 8), cb = (int)((hi - 1) >> 8);
+    if (UNLIKELY(cb > ca)) {
+        across(r, a, lo, hi, h, m, sl);
+        return;
+    }
+    /* one cell: its share right of the piece's middle */
+    const int fx = (int)(((lo + hi) >> 1) - ca * Q8_ONE), d = (h ^ m) - m;
+    a[ca] += mul16(d, Q8_ONE - fx);
+    a[ca + 1] += mul16(d, fx);
+    r->group[ca >> 3] = 1;
+    r->group[(ca + 1) >> 3] = 1;
+    r->lo = ca < r->lo ? ca : r->lo;
+    r->hi = ca + 1 > r->hi ? ca + 1 : r->hi;
+}
+
+/* An edge inside the band's columns (0 <= x <= w) and no longer than LONG either way, band-relative Q8, in its
+ * direction (down adds coverage, up takes it), walked down its rows. */
+static void walk_rows(band *b, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+{
+    int32_t dy = y1 - y0;
+    if (dy == 0) {
+        return;
+    }
+    const int32_t m = dy < 0 ? -1 : 0; /* up: the heights' sign */
+    if (m) {
+        int32_t t = x0;
+        x0 = x1;
+        x1 = t;
+        t = y0;
+        y0 = y1;
+        y1 = t;
+        dy = -dy;
+    }
+    const int32_t dx = x1 - x0;
+    slope sl = { UINT32_MAX, iabs(dx), dy };
+    const int first = (int)(y0 >> 8), last = (int)((y1 - 1) >> 8); /* rows, floor */
+    int row = first, end = last;
+    int32_t xa = x0, xb = x1, yt = y0, rem = 0, sr = 0, sq = 0;
+    if (first != last) {
+        /* x where the edge crosses row boundary Y is x0 + floor((Y - y0) dx / dy): stepped from boundary to boundary
+         * exactly with a remainder. Above the band the walk starts at the band's top boundary, computed by the same
+         * formula, so a row's piece is the same whichever band or strip draws it. */
+        if (last - first >= 2) { /* a whole row between: dy > 256, so |256 dx / dy| < 2^15 */
+            sq = div16(dx * 256, dy, &sr);
+        }
+        end = last < b->rows - 1 ? last : b->rows - 1;
+        if (UNLIKELY(first < 0)) {
+            row = 0;
+            xa = x0 + div16(-y0 * dx, dy, &rem); /* |q| <= |dx| < 2^15 */
+            yt = 0;
+            rem += sr;
+            const int32_t carry = rem >= dy;
+            xb = xa + sq + carry;
+            rem -= dy & -carry;
+        } else {
+            xb = x0 + div16(((int32_t)(first + 1) * Q8_ONE - y0) * dx, dy, &rem);
+        }
+    }
+    int32_t *a = b->acc + row * b->stride;
+    span *r = &b->spans[row];
+    for (int32_t bottom = (int32_t)(row + 1) * Q8_ONE;; bottom += Q8_ONE) {
+        const int at_last = row == last;
+        piece(a, r, xa, at_last ? x1 : xb, (int)((at_last ? y1 : bottom) - yt), m, &sl);
+        if (row == end) {
+            return;
+        }
+        row++;
+        a += b->stride;
+        r++;
+        yt = bottom;
+        xa = xb;
+        rem += sr;
+        const int32_t carry = rem >= dy; /* no branch */
+        xb += sq + carry;
+        rem -= dy & -carry;
+    }
+}
+
+/* An edge, band-relative Q8, anywhere: what of it can show in the band, clipped to its columns, then walked. */
 static void edge(band *b, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
     if (y0 == y1) {
@@ -358,127 +464,77 @@ static void edge(band *b, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
     if (x0 <= 0 && x1 <= 0) {
         x0 = x1 = 0;
     }
-    int dir = 1;
-    if (y0 > y1) {
-        int32_t t = x0;
-        x0 = x1;
-        x1 = t;
-        t = y0;
-        y0 = y1;
-        y1 = t;
-        dir = -1;
-    }
-    dx = x1 - x0;
-    dy = y1 - y0;
-    slope sl = { UINT32_MAX, iabs(dx), dy };
-    const int first = (int)(y0 >> 8), last = (int)((y1 - 1) >> 8); /* rows, floor */
-    if (first == last) { /* within a row: no division unless it crosses a column */
-        piece(b, first, x0, x1, dir * (int)dy, &sl);
-        return;
-    }
-    /* x where the edge crosses row boundary Y is x0 + floor((Y - y0) dx / dy): stepped from boundary to boundary
-     * exactly with a remainder. Above the band the walk starts at the band's top boundary, computed by the same
-     * formula, so a row's piece is the same whichever band or strip draws it. */
-    int32_t rem, sr = 0, sq = 0;
-    if (last - first >= 2) { /* a whole row between: dy > 256, so |256 dx / dy| < 2^15 */
-        sq = div16(dx * 256, dy, &sr);
-    }
-    int row = first < 0 ? 0 : first;
-    const int end = last < b->rows - 1 ? last : b->rows - 1;
-    const int32_t top = (int32_t)row * Q8_ONE;
-    int32_t xa = x0, xb, yt = y0;
-    if (first < 0) {
-        xa = x0 + div16((top - y0) * dx, dy, &rem); /* |q| <= |dx| < 2^15 */
-        yt = top;
-        xb = xa + sq;
-        rem += sr;
-        if (rem >= dy) {
-            xb++;
-            rem -= dy;
-        }
-    } else {
-        xb = x0 + div16((top + Q8_ONE - y0) * dx, dy, &rem);
-    }
-    for (;;) {
-        const int32_t bottom = (int32_t)(row + 1) * Q8_ONE;
-        if (row == last) {
-            piece(b, row, xa, x1, dir * (int)(y1 - yt), &sl);
-            return;
-        }
-        piece(b, row, xa, xb, dir * (int)(bottom - yt), &sl);
-        if (row == end) {
-            return;
-        }
-        row++;
-        yt = bottom;
-        xa = xb;
-        xb += sq;
-        rem += sr;
-        if (rem >= dy) {
-            xb++;
-            rem -= dy;
-        }
-    }
+    walk_rows(b, x0, y0, x1, y1);
 }
 
+/* A shape whose box (and pad) is inside the band, and less than LONG across, needs no clipping or splitting: its
+ * edges are walked directly. */
 static inline void line(band *b, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
-    edge(b, x0 - b->ox, y0 - b->oy, x1 - b->ox, y1 - b->oy);
+    if (b->inside) {
+        walk_rows(b, x0 - b->ox, y0 - b->oy, x1 - b->ox, y1 - b->oy);
+    } else {
+        edge(b, x0 - b->ox, y0 - b->oy, x1 - b->ox, y1 - b->oy);
+    }
 }
 
-/* `al` (0..32) of the colour over a pixel. */
-static inline void blend(jim_rgb565 *px, jim_rgb565 colour, uint32_t fg, uint32_t al)
+/* `al` (0..32) of the colour over a pixel, without a branch (a mispredicted one costs 8 cycles, PRM 4-21): 32 gives
+ * the colour itself. */
+static inline void blend(jim_rgb565 *px, uint32_t fg, uint32_t al)
 {
-    if (al >= 32) {
-        *px = colour;
-    } else if (al) {
-        const uint32_t bg = ((uint32_t)*px | ((uint32_t)*px << 16)) & 0x07E0F81Fu;
-        const uint32_t m = ((fg * al + bg * (32u - al)) >> 5) & 0x07E0F81Fu;
-        *px = (jim_rgb565)(m | (m >> 16));
-    }
+    const uint32_t bg = ((uint32_t)*px | ((uint32_t)*px << 16)) & 0x07E0F81Fu;
+    const uint32_t m = ((fg * al + bg * (32u - al)) >> 5) & 0x07E0F81Fu;
+    *px = (jim_rgb565)(m | (m >> 16));
 }
 
 static inline uint32_t alpha_of(int32_t s, int alpha)
 {
     int32_t cover = s < 0 ? -s : s;
     cover = cover > 65536 ? 65536 : cover;
-    return ((uint32_t)(cover >> 8) * (uint32_t)alpha + 1024u) >> 11; /* 0..32 */
+    return ((uint32_t)mul16(cover >> 8, alpha) + 1024u) >> 11; /* 0..32 */
 }
 
 /* The band's coverage, row by row, blended in `colour` over the canvas at (x, y). Groups of 8 cells no edge touched
- * are skipped when the running sum is zero, and blended at one coverage when it isn't (a fill's inside). */
+ * are skipped when the running sum is zero, and blended at one coverage when it isn't (a fill's inside). The two
+ * cells past the right edge are only cleared. */
 static void sweep(band *b, const jim_canvas *c, int x, int y, int bw, jim_rgb565 colour, int alpha)
 {
     const uint32_t fg = ((uint32_t)colour | ((uint32_t)colour << 16)) & 0x07E0F81Fu;
     for (int row = 0; row < b->rows; row++) {
-        if (b->lo[row] > b->hi[row]) {
-            continue;
-        }
+        span *r = &b->spans[row];
+        const int lo = r->lo, hi = r->hi < bw - 1 ? r->hi : bw - 1;
         int32_t *a = b->acc + row * b->stride;
-        jim_rgb565 *px = c->pixels + (y + row - c->y0) * c->stride + (x - c->x0);
-        int32_t s = 0;
-        const int lo = b->lo[row], hi = b->hi[row];
-        for (int g = lo >> 3; g <= hi >> 3; g++) {
-            const int k0 = g << 3, k1 = (k0 + 8 < bw ? k0 + 8 : bw);
-            if (b->groups[row][g >> 5] & (1u << (g & 31))) {
-                const int e = k0 + 8 < hi + 1 ? k0 + 8 : hi + 1;
-                for (int k = k0 < lo ? lo : k0; k < e; k++) {
-                    s += a[k];
-                    a[k] = 0;
-                    if (k < bw) {
-                        blend(&px[k], colour, fg, alpha_of(s, alpha));
+        if (lo <= hi) {
+            jim_rgb565 *px = c->pixels + (y + row - c->y0) * c->stride + (x - c->x0);
+            int32_t s = 0;
+            for (int g = lo >> 3; g <= hi >> 3; g++) {
+                const int k0 = g << 3;
+                if (r->group[g]) {
+                    r->group[g] = 0;
+                    const int e = k0 + 8 < hi + 1 ? k0 + 8 : hi + 1;
+                    for (int k = k0 < lo ? lo : k0; k < e; k++) {
+                        s += a[k];
+                        a[k] = 0;
+                        const uint32_t al = alpha_of(s, alpha);
+                        if (al) { /* zero: often, right of a thin stroke */
+                            blend(&px[k], fg, al);
+                        }
                     }
-                }
-            } else if (s) {
-                const uint32_t al = alpha_of(s, alpha);
-                for (int k = k0; k < k1; k++) {
-                    blend(&px[k], colour, fg, al);
+                } else if (s) {
+                    const uint32_t al = alpha_of(s, alpha);
+                    const int e = k0 + 8 < bw ? k0 + 8 : bw;
+                    for (int k = k0; k < e; k++) {
+                        blend(&px[k], fg, al);
+                    }
                 }
             }
         }
-        b->groups[row][0] = b->groups[row][1] = 0;
-        b->lo[row] = INT16_MAX;
-        b->hi[row] = -1;
+        if (r->hi >= 0) { /* the cells past the right edge (the rest were cleared as read) */
+            a[bw] = a[bw + 1] = 0;
+            r->group[r->lo >> 3] = r->group[r->hi >> 3] = 0;
+        }
+        r->lo = INT32_MAX;
+        r->hi = -1;
     }
 }
 
@@ -493,6 +549,7 @@ static void sweep(band *b, const jim_canvas *c, int x, int y, int bw, jim_rgb565
 typedef struct stroker {
     band *b;
     int32_t hw;      /* half the width, Q8 */
+    int sh;          /* hw^2 >> sh is under 2^14: the miter's division */
     int cap, join;
     int32_t rc, rs;  /* the arcs' step: a rotation, Q15 */
     int steps;       /* steps in half a turn */
@@ -504,19 +561,22 @@ typedef struct stroker {
     int points, segments;
 } stroker;
 
-/* (dx, dy) scaled to hw long: one square root, one division. */
+/* (dx, dy) (each under 2^15, not both 0) scaled to hw long, rounded alike either way round: one division, the slope
+ * t off the nearer axis (Q15), and a polynomial in t^2 for 1 / sqrt(1 + t^2) (within 1.3e-4; a least-squares fit at
+ * Chebyshev nodes). The other side is t times the first. No square root: they are branchy loops (E168). */
 static void unit(int32_t dx, int32_t dy, int32_t hw, int32_t *tx, int32_t *ty)
 {
-    const uint32_t len = isqrt((uint32_t)(dx * dx) + (uint32_t)(dy * dy)); /* each under 2^30 */
-    if (!len) {
-        *tx = *ty = 0;
-        return;
-    }
-    int32_t r;
-    const int32_t inv = len >= (uint32_t)hw ? div16(hw << 15, (int32_t)len, &r) /* |d| <= len: d x inv <= hw 2^15 */
-                                            : (int32_t)(((uint32_t)hw << 15) / len);
-    *tx = (dx * inv) >> 15;
-    *ty = (dy * inv) >> 15;
+    const int32_t ax = iabs(dx), ay = iabs(dy), big = ax > ay ? ax : ay, small = ax > ay ? ay : ax;
+    const int32_t t = (int32_t)udiv16((uint32_t)small << 15, (uint32_t)big), u = (t * t) >> 15; /* Q15 */
+    int32_t c = 1669;
+    c = -6116 + ((c * u) >> 15);
+    c = 11108 + ((c * u) >> 15);
+    c = -16254 + ((c * u) >> 15);
+    c = 32766 + ((c * u) >> 15); /* Q15 */
+    const int32_t along = (hw * c + 16384) >> 15, across = (hw * ((c * t) >> 15) + 16384) >> 15;
+    const int32_t x = ax > ay ? along : across, y = ax > ay ? across : along;
+    *tx = dx < 0 ? -x : x;
+    *ty = dy < 0 ? -y : y;
 }
 
 static inline void rotate(const stroker *s, int sgn, int32_t *x, int32_t *y)
@@ -530,7 +590,7 @@ enum { C_STRAIGHT, C_MITER, C_ARC, C_PIVOT, C_HALF };
 
 /* The chain of points about P from v0 to v1 (relative, hw long), drawn as edges from v0 to v1 or, `back`, from v1 to
  * v0. `kind`: straight; the miter point m between; an arc turning sgn; through P itself; an arc of max_steps points. */
-static void chain(stroker *s, int32_t px, int32_t py, int32_t v0x, int32_t v0y, int32_t v1x, int32_t v1y, int kind,
+COLD void chain(stroker *s, int32_t px, int32_t py, int32_t v0x, int32_t v0y, int32_t v1x, int32_t v1y, int kind,
                   int32_t mx, int32_t my, int sgn, int max_steps, int back)
 {
     int32_t pts[2 * 20];
@@ -579,8 +639,8 @@ static void join(stroker *s, int32_t px, int32_t py, int32_t ax, int32_t ay, int
         if (s->join == JIM_JOIN_ROUND) {
             kind = C_ARC;
         } else if (s->join == JIM_JOIN_MITER && (hw2 + dot) * 8 >= hw2) { /* the miter limit, 4 */
-            const int32_t d4 = (hw2 + dot) >> 2;
-            const int32_t k = (hw2 << 6) / (d4 ? d4 : 1); /* hw^2 / (hw^2 + dot), Q8 */
+            const int sh = s->sh; /* as a gentle vertex's: the quotient (at most 2048) fits 16 bits */
+            const int32_t k = (int32_t)udiv16((uint32_t)(hw2 >> sh) << 8, (uint32_t)((hw2 + dot) >> sh)); /* Q8 */
             mx = ((ax + bx) * k) >> 8;
             my = ((ay + by) * k) >> 8;
             kind = C_MITER;
@@ -653,9 +713,8 @@ static void stroke_to(stroker *s, int32_t x, int32_t y)
     } else {
         const int32_t ax = s->lnx, ay = s->lny, hw2 = s->hw * s->hw, dot = ax * nx + ay * ny;
         if (2 * dot >= hw2) { /* gentle: the miter point, hw^2 / (hw^2 + dot) along a + b */
-            const int sh = hw2 >= (1 << 21) ? 8 : hw2 >= 32768 ? 6 : 0, num = hw2 >> sh; /* keeps d under 2^16 */
-            int32_t r;
-            const int32_t k = div16(num << 8, (hw2 + dot) >> sh, &r); /* Q8, at most 171 */
+            const int sh = s->sh; /* d under 2^15 */
+            const int32_t k = (int32_t)udiv16((uint32_t)(hw2 >> sh) << 8, (uint32_t)((hw2 + dot) >> sh)); /* Q8, <= 171 */
             const int32_t mx = ((ax + nx) * k) >> 8, my = ((ay + ny) * k) >> 8;
             sides(s, s->px, s->py, mx, my, -mx, -my);
             s->lx = s->px + mx;
@@ -810,8 +869,9 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
         return;
     }
     /* The box's pixels, on the canvas. */
-    int x0 = (p->box[0] - pad) / JIM_SUB - 1, y0 = (p->box[1] - pad) / JIM_SUB - 1;
-    int x1 = (p->box[2] + pad) / JIM_SUB + 2, y1 = (p->box[3] + pad) / JIM_SUB + 2;
+    const int ux0 = (p->box[0] - pad) / JIM_SUB - 1, uy0 = (p->box[1] - pad) / JIM_SUB - 1;
+    const int ux1 = (p->box[2] + pad) / JIM_SUB + 2, uy1 = (p->box[3] + pad) / JIM_SUB + 2;
+    int x0 = ux0, y0 = uy0, x1 = ux1, y1 = uy1;
     x0 = x0 < c->x0 ? c->x0 : x0;
     y0 = y0 < c->y0 ? c->y0 : y0;
     x1 = x1 > c->x0 + c->width ? c->x0 + c->width : x1;
@@ -823,25 +883,33 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
     band *b = &cells;
     const int bw = x1 - x0;
     b->stride = bw + 2;
-    int rows = JIM_PATH_CELLS / b->stride;
+    int rows = (int)udiv16(JIM_PATH_CELLS, (uint32_t)b->stride);
     rows = rows > MAX_ROWS ? MAX_ROWS : rows;
+    b->inside = x0 == ux0 && x1 == ux1 && y0 == uy0 && y1 == uy1 && y1 - y0 <= rows && bw <= LONG / Q8_ONE &&
+                y1 - y0 <= LONG / Q8_ONE; /* no edge can be long */
     b->ox = (int32_t)x0 * Q8_ONE;
     b->w = (int32_t)bw * Q8_ONE;
-    for (int i = 0; i < rows; i++) { /* each sweep leaves its rows like this again */
-        b->lo[i] = INT16_MAX;
-        b->hi[i] = -1;
-        b->groups[i][0] = b->groups[i][1] = 0;
+    if (!b->ready) { /* each sweep leaves its rows like this again */
+        for (int i = 0; i < MAX_ROWS; i++) {
+            b->spans[i].lo = INT32_MAX;
+            b->spans[i].hi = -1;
+        }
+        b->ready = 1;
     }
     int32_t hw = s ? (int32_t)s->width * 8 : 0; /* JIM_SUB width to Q8 half width */
     hw = hw > 2048 ? 2048 : hw < 8 ? 8 : hw;
     const int fine = hw > 1024 ? 2 : hw > 512 ? 1 : 0; /* round parts in steps of 45, 22.5 or 11.25 degrees */
+    int sh = 0;
+    while ((hw * hw) >> sh >= 16384) {
+        sh++;
+    }
     for (int y = y0; y < y1; y += rows) {
         b->rows = y + rows <= y1 ? rows : y1 - y;
         b->oy = (int32_t)y * Q8_ONE;
         b->h = (int32_t)b->rows * Q8_ONE;
         sink k = { .stroke = s != 0, .b = b };
         if (s) {
-            k.st = (stroker){ .b = b, .hw = hw, .cap = s->cap, .join = s->join,
+            k.st = (stroker){ .b = b, .hw = hw, .sh = sh, .cap = s->cap, .join = s->join,
                               .rc = fine == 2 ? 32138 : fine ? 30274 : 23170,
                               .rs = fine == 2 ? 6393 : fine ? 12540 : 23170,
                               .steps = fine == 2 ? 16 : fine ? 8 : 4 };
