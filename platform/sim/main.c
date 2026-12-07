@@ -79,6 +79,7 @@
 #include "jim/engines/sine.h"
 #include "jim/engines/belt.h"
 #include "jim/engines/toad.h"
+#include "jim/engines/collage.h"
 #include "jim/engines/gears.h"
 #include "jim/hal.h"
 #include "jim/os.h"
@@ -1005,6 +1006,7 @@ int main(int argc, char **argv)
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sampler); /* Sampler hook */
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_belt); /* the granular synth (prototype) */
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_toad); /* the formant synth (prototype) */
+    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_collage); /* the oscillator cluster (prototype) */
     jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     static uint64_t idle_scratch[16384 / 8]; /* E101: as the unit's strip buffer */
     jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);
