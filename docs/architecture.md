@@ -80,8 +80,9 @@ it was the engine ABI, `jim/engine.h`, until M4.1). Its key properties:
   eight taps (the encoders pressed, 4-7 with shift), each named (12 characters at most);
   unnamed means unused.
 - **Help and screens.** Up to four help lines; the core draws a standard screen
-  from the parameters (the shift layer's while shift is held) unless the module
-  supplies `draw`.
+  from the parameters unless the module supplies `draw`: the UI kit's blocks, a
+  row for the encoders and one for the shift layer, or the module's `visual`
+  above the encoders' row (docs/plans/ui-kit.md, "Blocks").
 - **Four parameters**, one per encoder, Q15 from 0 to `Q15_MAX`.
 - **Versioned.** A mismatched `abi_version` is refused, never guessed at.
 - **Shared state is read, not written** (principle 6; ABI 7, ADR 0012). A module reads the core's state

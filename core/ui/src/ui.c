@@ -310,35 +310,147 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
     }
 }
 
-void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max)
+/* ---- blocks: the default look (the owner, 2026-12-07) ---- */
+
+static jim_rgb565 mix(jim_rgb565 a, jim_rgb565 b, int t) /* t 0..256: a to b */
 {
-    const jim_rgb565 colour = jim_ui_encoder_colour(encoder);
-    const int label_h = 2 * JIM_GLYPH_H + 6;
-    const int bar_w = w / 3, x0 = x + (w - bar_w) / 2, x1 = x0 + bar_w;
-    const int top = y, bottom = y + h - label_h;
-    if (value < 0) value = 0;
-    if (value > max) value = max;
-    jim_frame(c, x0 - 2, top - 2, x1 + 2, bottom + 2, JIM_UI_LINE);
-    jim_fill(c, x0, bottom - (bottom - top) * value / (max ? max : 1), x1, bottom, colour);
-    char text[12];
-    jim_decimal(text, value);
-    jim_text(c, x + (w - jim_text_width(2, text)) / 2, bottom + 6, 2, text, colour);
-    char name[JIM_UI_NAME_MAX];
-    jim_str_copy(name, JIM_UI_NAME_MAX, "encoder.");
-    jim_str_append(name, JIM_UI_NAME_MAX, jim_encoder_name(encoder));
-    jim_ui_note(name, text, x0, top, bar_w, h);
+    const int r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8;
+    const int g = (((a >> 5) & 63) * (256 - t) + ((b >> 5) & 63) * t) >> 8;
+    const int bl = ((a & 31) * (256 - t) + (b & 31) * t) >> 8;
+    return (jim_rgb565)((r << 11) | (g << 5) | bl);
 }
 
-void jim_ui_param_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max,
-                      const char *label)
+static int clamp_to(int v, int lo, int hi)
 {
-    const int label_h = JIM_GLYPH_H + 6;
-    jim_text(c, x + (w - jim_text_width(1, label)) / 2, y, 1, label, JIM_UI_DIM);
-    char name[JIM_UI_NAME_MAX];
-    jim_str_copy(name, JIM_UI_NAME_MAX, "label.");
-    jim_str_append(name, JIM_UI_NAME_MAX, jim_encoder_name(encoder));
-    jim_ui_note(name, label, x + (w - jim_text_width(1, label)) / 2, y, jim_text_width(1, label), JIM_GLYPH_H);
-    jim_ui_encoder_bar(c, encoder, x, y + label_h, w, h - label_h, value, max);
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* The gauge along a block's bottom: x..x+w, its baseline at y. */
+static void gauge(const jim_canvas *c, int x, int y, int w, const jim_ui_block *b, jim_rgb565 on, jim_rgb565 off)
+{
+    const int of = b->of > 0 ? b->of : 1, at = clamp_to(b->at, 0, of);
+    int kind = b->gauge;
+    if (kind == JIM_UI_GAUGE_PICK && of * 9 - 4 > w) {
+        kind = JIM_UI_GAUGE_SLIDER; /* too many to show as dots */
+    }
+    switch (kind) {
+    case JIM_UI_GAUGE_BAR:
+        jim_fill(c, x, y - 2, x + w, y + 1, off);
+        jim_fill(c, x, y - 2, x + at * w / of, y + 1, on);
+        break;
+    case JIM_UI_GAUGE_CENTRE: {
+        const int m = x + w / 2, to = x + at * w / of;
+        jim_fill(c, x, y - 2, x + w, y + 1, off);
+        jim_fill(c, to < m ? to : m, y - 2, to < m ? m : to, y + 1, on);
+        jim_fill(c, m, y - 4, m + 1, y + 3, on); /* the middle: none */
+        break;
+    }
+    case JIM_UI_GAUGE_SLIDER: {
+        jim_fill(c, x, y, x + w, y + 1, off);
+        const int to = x + at * (w - 1) / of;
+        jim_fill(c, to - 1, y - 2, to + 1, y + 3, on);
+        break;
+    }
+    case JIM_UI_GAUGE_DOTS:
+    case JIM_UI_GAUGE_PICK:
+        for (int i = 0; i < of && i * 9 + 5 <= w; i++) {
+            const int lit = kind == JIM_UI_GAUGE_DOTS ? i < at : i == at;
+            jim_fill(c, x + i * 9, y - 2, x + i * 9 + 5, y + 2, lit ? on : off);
+        }
+        break;
+    case JIM_UI_GAUGE_STAIRS:
+        for (int i = 0; i < 10; i++) { /* a rising staircase of ten steps */
+            const int sx = x + i * w / 10, ex = x + (i + 1) * w / 10 - 2;
+            jim_fill(c, sx, y - 1 - i * 2 / 3, ex, y + 2, at * 10 > i * of ? on : off);
+        }
+        break;
+    case JIM_UI_GAUGE_TEXT:
+        if (b->note) {
+            jim_text(c, x, y - JIM_GLYPH_H + 2, 1, b->note, on);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+void jim_ui_block_draw(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_encoder encoder, const jim_ui_block *b,
+                       int dim)
+{
+    const jim_rgb565 col = jim_ui_encoder_colour(encoder);
+    const int w = x1 - x0, h = y1 - y0;
+    if (!b || !b->label) { /* empty: the encoder does nothing here */
+        jim_fill(c, x0, y0, x1, y1, mix(JIM_BLACK, col, 8));
+        jim_fill(c, x0, y0, x1, y0 + 2, mix(JIM_BLACK, col, 40));
+        return;
+    }
+    jim_fill(c, x0, y0, x1, y1, mix(JIM_BLACK, col, dim ? 10 : 22));
+    jim_fill(c, x0, y0, x1, y0 + 2, dim ? mix(JIM_BLACK, col, 80) : col);
+    const jim_rgb565 ink = dim ? mix(JIM_BLACK, col, 96) : col;
+    jim_text(c, x0 + 5, y0 + 7, 1, b->label, dim ? mix(JIM_BLACK, JIM_UI_DIM, 140) : JIM_UI_DIM);
+    const char *value = b->value ? b->value : "";
+    const int room = w - 8;
+    const int scale = jim_text_width(2, value) <= room ? 2 : 1;
+    const int vy = y0 + 7 + JIM_GLYPH_H + (h >= 56 ? 7 : 4) + (scale == 1 ? JIM_GLYPH_H / 2 : 0);
+    if (scale == 2 || jim_text_width(1, value) <= room) {
+        jim_text(c, x0 + 5, vy, scale, value, ink);
+    } else { /* too long even small: cut to fit */
+        char cut[JIM_UI_VALUE_MAX];
+        jim_str_copy(cut, sizeof cut, value);
+        int n = 0;
+        while (cut[n]) {
+            n++;
+        }
+        while (n > 0 && jim_text_width(1, cut) > room) {
+            cut[--n] = 0;
+        }
+        jim_text(c, x0 + 5, vy, 1, cut, ink);
+    }
+    gauge(c, x0 + 5, y1 - (h >= 56 ? 9 : 7), w - 10, b, ink, dim ? mix(JIM_BLACK, JIM_UI_LINE, 160) : JIM_UI_LINE);
+    if (b->record) {
+        char name[JIM_UI_NAME_MAX];
+        jim_ui_note(b->record, value, x0, y0, w, h);
+        jim_str_copy(name, sizeof name, b->record);
+        jim_str_append(name, sizeof name, ".label");
+        jim_ui_note(name, b->label, x0, y0, w, h);
+    }
+}
+
+jim_rect jim_ui_page_area(void)
+{
+    const jim_rect a = safe;
+    const jim_rect r = { a.x0 + JIM_UI_MARGIN, a.y0 + JIM_UI_MARGIN, a.x1 - JIM_UI_MARGIN,
+                         a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR };
+    return r;
+}
+
+/* Four blocks across x0..x1, y0..y1. */
+static void block_row(const jim_canvas *c, const jim_rect *r, int y0, int y1, const jim_ui_block *blocks, int dim)
+{
+    const int w = (r->x1 - r->x0 - 3 * JIM_UI_BLOCK_GAP) / 4;
+    for (int e = 0; e < 4; e++) {
+        const int x = r->x0 + e * (w + JIM_UI_BLOCK_GAP);
+        jim_ui_block_draw(c, x, y0, e == 3 ? r->x1 : x + w, y1, (jim_encoder)e, blocks ? &blocks[e] : 0, dim);
+    }
+}
+
+jim_rect jim_ui_blocks(const jim_canvas *c, const jim_ui_block primary[4], const jim_ui_block *shifted, int shift,
+                       int visual)
+{
+    const jim_rect r = jim_ui_page_area();
+    const int half = (r.y1 - r.y0 - JIM_UI_BLOCK_GAP) / 2;
+    const int mid = r.y0 + half, low = mid + JIM_UI_BLOCK_GAP;
+    jim_rect picture = { r.x0, r.y0, r.x1, r.y0 };
+    shift = shift && shifted;
+    if (visual) {
+        picture.y1 = mid;
+        block_row(c, &r, low, r.y1, shift ? shifted : primary, 0);
+    } else {
+        block_row(c, &r, r.y0, mid, primary, shift);
+        block_row(c, &r, low, r.y1, shifted, !shift);
+    }
+    jim_ui_note("blocks", shift ? "shift" : "main", r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    return picture;
 }
 
 void jim_ui_help(const jim_canvas *c, const char *title, const char *const *lines, int lines_count)

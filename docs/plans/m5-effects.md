@@ -114,19 +114,27 @@ writes: 3.5-8k. Together **about 10-16k cycles, 3.5-5.5%**, the costliest module
 
 **Behaviour** (the stock *value* LFO, p48, with *tremolo*'s shapes):
 - a phase accumulator, evaluated once per modulation period (N2);
-- shapes: sine (`jim_sine_q15_at`), triangle, saw up, saw down, square, random (a new held value each cycle,
-  from a seeded LCG); the stock's exp and blip are Q6;
+- shapes: sine (`jim_sine_q15_at`), triangle, saw up, saw down, square, random (a held value each cycle, a hash
+  of the cycle's number, so its page can draw the cycles before and after); the stock's exp and blip are Q6;
 - output = shape × depth, depth bipolar as tremolo's (p48);
 - retrigger: "note" restarts the phase on each note-on (N4); "free" is the stock "F" (p50), the master's default.
 
-| Encoder | Turned | With shift |
-|---|---|---|
-| blue | **rate**: 0.05 - 20 Hz, exponential (synced: 4 bars - 1/32) | **sync**: off / on (N5) |
-| green | **depth**: -100% … +100%, centred | **shape**, stepped |
-| white | *the target's slot*: the host's (N3) | **retrigger**: free / note |
-| orange | *the target's parameter*: the host's (N3) | **phase**: 0 - 360° at the start |
+The owner's layout (2026-12-07, replacing the stock's 15.2/15.5 order: "shape, speed, target, value; green's click
+tempo sync, shift + blue phase"):
 
-The layout is the stock's (15.2, 15.5; p47-48). Its page draws the waveform, a dot at the phase, and the target.
+| Encoder | Turned | Clicked | With shift |
+|---|---|---|---|
+| blue | **shape**, stepped | | **phase**: 0 - 360° at the start |
+| green | **speed**, endless: 0.05 - 20 Hz, exponential; synced, 4 bars - 1/32, a detent each | **tempo sync** on / off | **depth**: -100% … +100%, centred |
+| white | *the target's slot*: the host's (N3) | on / off (the host's) | **retrigger**: free / note |
+| orange | *the target's parameter*: the host's (N3), its value as the gauge | | |
+
+Speed is endless because one encoder steps two things, a rate and a division: the module keeps both, and its sync,
+in its saved state (`save`, `load`), and shows them with `show`. Its page is the UI kit's blocks under a picture
+(`visual`, docs/plans/ui-kit.md, "Blocks"): the wave scrolling right to left past a red line, where it is now, a dot
+where they cross; the shape faded at full depth behind the wave as heard; synced, the beats (dim) and bars (green)
+scroll past with it. Two cycles show, more when fast (at most ten), so it never scrolls faster than about half a
+cycle a frame (docs/drawing.md, style 9).
 
 **Cost.** About 40 cycles a period. The target's `handle_event` then runs once a period: about 50 cycles for the
 drive, an EQ band's redesign while it moves (E96: about 155 cycles a stereo frame). The LFO itself is under 0.1%;

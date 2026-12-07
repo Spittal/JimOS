@@ -71,6 +71,33 @@ out inside it (`jim_ui_safe`). Custom drawing may still use the whole canvas.
 In the simulator, `expect visible` fails a screen that puts a widget under
 the bezel, and `screenshot ... bezel` shows what the user would miss.
 
+## Blocks: the default look
+
+The owner (2026-12-07): the metronome's cards became the default look for simple synths, effects and everything else
+on the core's standard page. `jim_ui_block_draw`, `jim_ui_blocks` (`jim/ui.h`).
+
+- **A block is one encoder's control:** a strip of the encoder's colour along its top, the label small and dim, the
+  value large in the encoder's colour (small when it doesn't fit), and a gauge along the bottom that suits the value:
+  a bar, a bar from the middle (a depth), a slider (a tempo), dots (a count), a dot picked (a choice), a staircase (a
+  level), or a line of text (a groove's name). An encoder that does nothing there gets an empty block, faint.
+- **Four make a row,** blue to orange, and a page is two rows, each half the space above the bottom bar.
+- **With a picture** (a module's `visual`, ABI 7 amendment), the picture is the top row and the encoders' blocks the
+  bottom one; holding shift puts the shift layer's blocks in their place.
+- **Without one,** the encoders' blocks move up and the shift layer's sit below them, dim. Holding shift swaps them
+  over: the shift row lit, the top one dim.
+- **The core builds the page** from a module's parameters: a choice shows its name, a value 0-100, unless the module
+  says it better with `show` ("0.9 hz", "1/4"; how an endless parameter shows a value at all). A modulator's white and
+  orange are the host's: its target and the target's parameter, with that parameter's value as the gauge.
+- **A module that draws its own screen** uses the same blocks (`jim_ui_blocks` with its own descriptions, its picture
+  above): the metronome does, with shift tracked through `JIM_MKEY_SHIFT`.
+- The record: `blocks` ("main" or "shift": the row the encoders reach), `block.encN` and `block.shift.encN` (each
+  block's value) with `.label`; the core's page also keeps `encoder.encN` (0-100) and `label.encN` for the row the
+  encoders reach, as the old bars did.
+
+The LFO is the example of a picture (tests/ui/lfo.jss): the wave scrolls right to left past a red line, where it is
+now, the faded shape behind at full depth; synced to the tempo (green's click), the beats and bars scroll past with
+it.
+
 ## Layers
 
 | Layer | What | Where |

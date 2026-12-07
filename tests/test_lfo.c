@@ -33,6 +33,16 @@ static q15 choice_value(uint32_t i, uint32_t n)
     return (q15)((i * (uint32_t)Q15_MAX) / (n - 1u));
 }
 
+/* Green's click (tempo sync), then green turned to division `d` (from 1 bar, where it starts). */
+static void sync_to(uint32_t d)
+{
+    jim_event tap = { .type = JIM_EVENT_TAP, .param = JIM_LFO_TAP_SYNC };
+    jim_engine_lfo.handle_event(lfo_memory, &tap);
+    jim_event turn = { .type = JIM_EVENT_TURN, .param = JIM_LFO_PARAM_SPEED,
+                       .value = (q15)((int32_t)d - (int32_t)JIM_LFO_DIVISION_START) };
+    jim_engine_lfo.handle_event(lfo_memory, &turn);
+}
+
 static q15 modulate(uint32_t frames)
 {
     return jim_engine_lfo.modulate(lfo_memory, frames);
@@ -203,7 +213,7 @@ static void test_split_invariance(void)
 static void test_sync(void)
 {
     start(&clock120);
-    param(JIM_LFO_PARAM_SYNC, choice_value(5, 9)); /* 1/4: 96 ticks */
+    sync_to(4u); /* 1/4: 96 ticks */
     param(JIM_LFO_PARAM_SHAPE, choice_value(JIM_LFO_SAW_UP, 6));
     param(JIM_LFO_PARAM_DEPTH, Q15_MAX);
     uint64_t position = 0; /* the clock in ticks, Q32: frames x 65536 / frames_per_tick_q16 */
@@ -225,6 +235,33 @@ static void test_sync(void)
     }
 }
 
+/* Speed: endless, a hundredth of the range a detent, free; synced, a division a detent; save and load keep both. */
+static void test_speed_kept(void)
+{
+    start(&clock120);
+    char text[16];
+    CHECK_EQ_I(jim_engine_lfo.show(lfo_memory, JIM_LFO_PARAM_SPEED, text, sizeof text) >= 0, 1);
+    CHECK(text[0] == '0' && text[1] == '.'); /* about 0.9 Hz */
+    jim_event turn = { .type = JIM_EVENT_TURN, .param = JIM_LFO_PARAM_SPEED, .value = 100 };
+    jim_engine_lfo.handle_event(lfo_memory, &turn);
+    CHECK_EQ_I(jim_engine_lfo.show(lfo_memory, JIM_LFO_PARAM_SPEED, text, sizeof text), 1000);
+    CHECK(text[0] == '2' && text[1] == '0' && text[2] == 'h'); /* 20 Hz, the most */
+    sync_to(7u);
+    CHECK_EQ_I(jim_engine_lfo.show(lfo_memory, JIM_LFO_PARAM_SPEED, text, sizeof text), 1000);
+    CHECK(text[0] == '1' && text[1] == '/' && text[2] == '3'); /* 1/32 */
+    uint8_t saved[16];
+    const uint32_t n = jim_engine_lfo.save(lfo_memory, saved, sizeof saved);
+    CHECK(n > 0);
+    start(&clock120);
+    CHECK_EQ_I(jim_engine_lfo.load(lfo_memory, saved, n, jim_engine_lfo.state_version), 0);
+    jim_engine_lfo.show(lfo_memory, JIM_LFO_PARAM_SPEED, text, sizeof text);
+    CHECK(text[0] == '1' && text[1] == '/' && text[2] == '3');
+    jim_event tap = { .type = JIM_EVENT_TAP, .param = JIM_LFO_TAP_SYNC }; /* free again: the rate kept */
+    jim_engine_lfo.handle_event(lfo_memory, &tap);
+    jim_engine_lfo.show(lfo_memory, JIM_LFO_PARAM_SPEED, text, sizeof text);
+    CHECK(text[0] == '2' && text[1] == '0');
+}
+
 int main(void)
 {
     test_print("test_lfo\n");
@@ -235,5 +272,6 @@ int main(void)
     RUN(test_retrigger);
     RUN(test_split_invariance);
     RUN(test_sync);
+    RUN(test_speed_kept);
     return test_summary();
 }

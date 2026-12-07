@@ -137,14 +137,46 @@ void jim_ui_bar(const jim_canvas *c, const char *mode, const char *place, int pe
 #define JIM_UI_LOAD_W 16
 void jim_ui_set_load(int per_mille);
 
-/* A vertical bar for an encoder's value (0..max) in the encoder's colour, with the value under it, centred in
- * the column x..x+w, from y to y+h. Records "encoder.<name>" (encoder.enc1 ... enc4) with the value. */
-void jim_ui_encoder_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max);
-/* The same with what the encoder controls named above the bar (M4.2: a module's parameter name, at most 12
- * characters), dim, scale 1; the bar starts below it. Also records "label.<enc>" with the name. */
-void jim_ui_param_bar(const jim_canvas *c, jim_encoder encoder, int x, int y, int w, int h, int value, int max,
-                      const char *label);
-
+/*
+ * Blocks: the default look (the owner, 2026-12-07; docs/plans/ui-kit.md, "Blocks"). One block is one encoder's
+ * control, drawn as the metronome's cards were: a strip of the encoder's colour along its top, its label small and
+ * dim, its value large in the encoder's colour, and a gauge along its bottom (a bar, a slider, dots...). Four make a
+ * row, blue to orange. A page is two rows, each half the space above the bottom bar:
+ *   - with a picture (a module's visual): the picture on top, the encoders' blocks below, the shift layer's in their
+ *     place while shift is held;
+ *   - without one: the encoders' blocks on top and the shift layer's below, dim until shift is held, when the two
+ *     swap: the shift row lit, the top one dim.
+ */
+typedef enum jim_ui_gauge {
+    JIM_UI_GAUGE_NONE,
+    JIM_UI_GAUGE_BAR,    /* a bar filled to `at` of `of` */
+    JIM_UI_GAUGE_CENTRE, /* a bar filled from its middle to `at` of `of` (the middle none: a depth, a groove) */
+    JIM_UI_GAUGE_SLIDER, /* a line with a mark at `at` of `of` (a tempo) */
+    JIM_UI_GAUGE_DOTS,   /* `of` dots, the first `at` lit (a count: the beats in a bar) */
+    JIM_UI_GAUGE_PICK,   /* `of` dots, the `at`-th (from 0) lit (a choice); a slider when they don't fit */
+    JIM_UI_GAUGE_STAIRS, /* ten rising steps, lit to `at` of `of` (a level) */
+    JIM_UI_GAUGE_TEXT,   /* `note`, a line of small text (the groove's name) */
+} jim_ui_gauge;
+typedef struct jim_ui_block {
+    const char *label;  /* null: an empty block (the encoder does nothing here): its colour, faint, and nothing else */
+    const char *value;  /* as shown; large, or small when it doesn't fit large */
+    uint8_t gauge;      /* jim_ui_gauge */
+    int16_t at, of;
+    const char *note;   /* JIM_UI_GAUGE_TEXT's line */
+    const char *record; /* the record's name for the value (the label goes in "<record>.label"); null: none */
+} jim_ui_block;
+/* A block in x0..x1, y0..y1, in `encoder`'s colour; `dim`: the layer the encoders don't reach now. */
+void jim_ui_block_draw(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_encoder encoder, const jim_ui_block *b,
+                       int dim);
+/* The space a page's blocks and picture share: the safe area inside the margins, above the bottom bar. */
+jim_rect jim_ui_page_area(void);
+#define JIM_UI_BLOCK_GAP 4
+/* A page of blocks (above). `primary` the encoders' four, `shifted` the shift layer's (null: none, every block of
+ * that row empty); `shift` whether shift is held; `visual` whether the page has a picture. Returns where the picture
+ * goes (empty, y1 == y0, without one). Records "blocks" ("main" or "shift": the row the encoders reach) and each
+ * block's `record`. */
+jim_rect jim_ui_blocks(const jim_canvas *c, const jim_ui_block primary[4], const jim_ui_block *shifted, int shift,
+                       int visual);
 
 /* The help overlay: a title and up to 8 lines, over the body (between the header and the status line). Records
  * "help" with the title. */

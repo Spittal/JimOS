@@ -66,6 +66,7 @@ typedef struct metronome_state {
     uint32_t intervals[JIM_METRONOME_TAPS];
     uint8_t interval_count;
     volatile uint8_t tap_pending; /* a tap for idle() to turn into a tempo */
+    uint8_t shift;           /* shift held: the blocks show the shift layer (the UI kit's page) */
     jim_tick_reader reader;
 } metronome_state;
 
@@ -188,6 +189,10 @@ static void handle_event(void *state, const jim_event *e)
         }
         break;
     case JIM_EVENT_KEY:
+        if (e->param == JIM_MKEY_SHIFT) {
+            s->shift = e->velocity != 0u;
+            break;
+        }
         if (!e->velocity) {
             break;
         }
@@ -281,8 +286,9 @@ static JIM_COLD int animating(const void *state)
 
 /* The page (the owner, 2026-12-05; docs/plans/groove.md): the BPM huge, flashing on the bar's first beat; the
  * bar as a tile a beat, the beat playing lit and fading over its length; under it the song's groove, a mark a
- * sixteenth moved by its timing and as tall as its velocity, the playhead sweeping over it; four cards along the
- * bottom, one an encoder, in its colour and order. */
+ * sixteenth moved by its timing and as tall as its velocity, the playhead sweeping over it; below, the UI kit's
+ * blocks (the default look, the owner 2026-12-07: these cards were its model), one an encoder, the shift layer's while
+ * shift is held. */
 static jim_rgb565 blend(jim_rgb565 a, jim_rgb565 b, int t) /* t 0..256: a to b */
 {
     const int r = ((a >> 11) * (256 - t) + (b >> 11) * t) >> 8;
@@ -298,17 +304,6 @@ static void tenth(char *text, int max, uint32_t x100)
     jim_str_append(text, max, ".");
     jim_decimal(part, (int32_t)((x100 / 10u) % 10u));
     jim_str_append(text, max, part);
-}
-
-static void card(const jim_canvas *c, int x, int y, int w, int h, jim_encoder e, const char *label, const char *value,
-                 const char *name)
-{
-    const jim_rgb565 col = jim_ui_encoder_colour(e);
-    jim_fill(c, x, y, x + w, y + h, blend(JIM_BLACK, col, 22));
-    jim_fill(c, x, y, x + w, y + 2, col);
-    jim_text(c, x + 5, y + 7, 1, label, JIM_UI_DIM);
-    jim_text(c, x + 5, y + 18, 2, value, col);
-    jim_ui_note(name, value, x, y, w, h);
 }
 
 static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
@@ -397,49 +392,42 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_text(c, px + 9, st, 1, text, run ? JIM_UI_TEXT : JIM_UI_DIM);
     jim_ui_note("metronome.click", text, px, st, pw, JIM_GLYPH_H);
 
-    /* four cards, an encoder each */
-    const int cy = top + 66, ch = 50, cw = (x1 - x0 - 3 * 4) / 4;
-    tenth(text, sizeof text, s->bpm_x100);
-    card(c, x0, cy, cw, ch, JIM_ENCODER_1, "tempo", text, "metronome.tempo");
-    {
-        const int gx = x0 + 5, gy = cy + ch - 8, gw = cw - 10;
-        jim_fill(c, gx, gy, gx + gw, gy + 1, JIM_UI_LINE);
-        const int at = gx + (int)((s->bpm_x100 - BPM_MIN) * (uint32_t)gw / (BPM_MAX - BPM_MIN));
-        jim_fill(c, at - 1, gy - 2, at + 1, gy + 3, blue);
-    }
-    const int c2 = x0 + cw + 4;
-    card(c, c2, cy, cw, ch, JIM_ENCODER_2, "meter", meter_names[beats - 2u], "metronome.meter");
-    for (uint32_t b = 0; b < METERS + 1u; b++) {
-        const int dx = c2 + 5 + (int)b * 9;
-        jim_fill(c, dx, cy + ch - 9, dx + 5, cy + ch - 5, b < beats ? green : JIM_UI_LINE);
-    }
-    const int c3 = c2 + cw + 4;
+    /* the blocks, an encoder each (the UI kit's page: the picture above, the shift layer's in their place while
+     * shift is held) */
+    static char tempo[12], level[12], groove[12];
+    tenth(tempo, sizeof tempo, s->bpm_x100);
     if (s->level > 0) {
-        jim_decimal(text, s->level * 100 / Q15_MAX);
-        jim_str_append(text, sizeof text, "%");
+        jim_decimal(level, s->level * 100 / Q15_MAX);
+        jim_str_append(level, sizeof level, "%");
     } else {
-        jim_str_copy(text, sizeof text, "off");
+        jim_str_copy(level, sizeof level, "off");
     }
-    card(c, c3, cy, cw, ch, JIM_ENCODER_3, "click", text, "metronome.level");
-    {
-        const int gx = c3 + 5, gy = cy + ch - 9, gw = cw - 10;
-        for (int i = 0; i < 10; i++) { /* a rising staircase of ten steps */
-            const int sx = gx + i * gw / 10, ex = gx + (i + 1) * gw / 10 - 2;
-            jim_fill(c, sx, gy + 4 - i * 2 / 3, ex, gy + 6, s->level * 10 > i * Q15_MAX ? white : JIM_UI_LINE);
-        }
-    }
-    const int c4 = c3 + cw + 4;
     const int amount = g ? g->amount : 0;
     if (amount) {
-        text[0] = amount > 0 ? '+' : '-';
-        jim_decimal(text + 1, amount > 0 ? amount : -amount);
+        groove[0] = amount > 0 ? '+' : '-';
+        jim_decimal(groove + 1, amount > 0 ? amount : -amount);
     } else {
-        jim_str_copy(text, sizeof text, "none");
+        jim_str_copy(groove, sizeof groove, "none");
     }
-    card(c, c4, cy, cw, ch, JIM_ENCODER_4, "groove", text, "metronome.groove");
-    const char *type = jim_groove_names[g ? g->type : 0u];
-    jim_text(c, c4 + 5, cy + ch - 10, 1, type, amount ? orange : JIM_UI_DIM);
-    jim_ui_note("metronome.groove_type", type, c4, cy + ch - 10, cw, JIM_GLYPH_H);
+    const uint32_t type = g ? g->type : 0u;
+    const int16_t tempo_at = (int16_t)(s->bpm_x100 - BPM_MIN), tempo_of = (int16_t)(BPM_MAX - BPM_MIN);
+    const jim_ui_block blocks[4] = {
+        { "tempo", tempo, JIM_UI_GAUGE_SLIDER, tempo_at, tempo_of, 0, "metronome.tempo" },
+        { "meter", meter_names[beats - 2u], JIM_UI_GAUGE_DOTS, (int16_t)beats, METERS + 1, 0, "metronome.meter" },
+        { "click", level, JIM_UI_GAUGE_STAIRS, s->level, Q15_MAX, 0, "metronome.level" },
+        { "groove", groove, JIM_UI_GAUGE_TEXT, 0, 0, jim_groove_names[type], "metronome.groove" },
+    };
+    const jim_ui_block shifted[4] = {
+        { "fine", tempo, JIM_UI_GAUGE_SLIDER, tempo_at, tempo_of, 0, "metronome.fine" },
+        { 0, 0, 0, 0, 0, 0, 0 },
+        { 0, 0, 0, 0, 0, 0, 0 },
+        { "groove type", jim_groove_names[type], JIM_UI_GAUGE_PICK, (int16_t)type, JIM_GROOVE_TYPES, 0,
+          "metronome.groove_type" },
+    };
+    jim_ui_blocks(c, blocks, shifted, s->shift, 1);
+    if (!s->shift) {
+        jim_ui_note("metronome.groove_type", jim_groove_names[type], 0, 0, 0, 0);
+    }
 }
 
 static const jim_key_help key_help[] = {
@@ -454,7 +442,7 @@ const jim_module jim_engine_metronome = {
     .name = "tempo",
     .state_size = sizeof(metronome_state),
     .state_align = _Alignof(metronome_state),
-    .keys = JIM_MKEY_BIT(JIM_MKEY_MODE),
+    .keys = JIM_MKEY_BIT(JIM_MKEY_MODE) | JIM_MKEY_BIT(JIM_MKEY_SHIFT),
     .endless = (1u << JIM_METRONOME_PARAM_TEMPO) | (1u << JIM_METRONOME_PARAM_FINE),
     .params = {
         { "tempo", 0 },

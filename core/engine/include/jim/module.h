@@ -439,6 +439,17 @@ typedef struct jim_module {
      * choice each has now (main loop, reads state as draw does). */
     const jim_setting_info *settings;
     uint32_t (*setting)(const void *state, uint32_t index);
+    /* ABI 7 amendment (the owner asked for it and approved it, 2026-12-07; docs/plans/ui-kit.md, "Blocks"): the
+     * core's standard page, for a module without draw(), is the UI kit's blocks, one an encoder. Both optional; main
+     * loop only, reading state as draw() does, in its style and budget (docs/drawing.md). */
+    /* A picture in the page's top half, x0..x1, y0..y1 (screen coordinates): the encoders' blocks go below it (the
+     * shift layer's while shift is held). Null: no picture; the encoders' blocks on top, the shift layer's below.
+     * With `animating`, redrawn every frame while it says so. */
+    void (*visual)(const void *state, const struct jim_canvas *canvas, int x0, int y0, int x1, int y1);
+    /* A parameter as its block shows it: its value in words into `text` (at most `max` bytes with the 0: "0.9 hz",
+     * "1/4"), returning where its gauge stands, 0-1000, or -1 for none; -2 (or null): the host's way (the value 0-100,
+     * or the choice's name). An endless parameter keeps no value in the host: this is how its block shows one. */
+    int (*show)(const void *state, uint32_t param, char *text, uint32_t max);
 } jim_module;
 
 #endif

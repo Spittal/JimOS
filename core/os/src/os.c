@@ -1074,6 +1074,92 @@ static unsigned choices_of(const char *const *choices)
     return n;
 }
 
+/* The core's standard page (the owner, 2026-12-07; docs/plans/ui-kit.md, "Blocks"): a block an encoder, from the
+ * module's parameters, its shift layer's beside them, and its picture (`visual`) if it has one. A block's value is
+ * the module's own words (`show`), a choice's name, or 0-100. */
+static char block_text[2 * JIM_ENCODERS][16] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
+
+static void param_block(jim_ui_block *b, char *text, const jim_module *m, const jim_controls *k, int p)
+{
+    static const char *const records[2 * JIM_ENCODERS] = { "block.enc1", "block.enc2", "block.enc3", "block.enc4",
+                                                            "block.shift.enc1", "block.shift.enc2",
+                                                            "block.shift.enc3", "block.shift.enc4" };
+    *b = (jim_ui_block){ 0, 0, JIM_UI_GAUGE_NONE, 0, 0, 0, records[p] };
+    if (!m) { /* no module: blank blocks */
+        b->record = 0;
+        return;
+    }
+    b->label = k->params[p].name;
+    if (!b->label || jim_str_equal(b->label, "-")) { /* unused ("-": a placeholder, the sine's) */
+        b->label = 0;
+        return;
+    }
+    const int v = mode_values(os.mode)[p];
+    const int shown = m->show ? m->show(mode_state(os.mode), (uint32_t)p, text, 16u) : -2;
+    if (shown != -2) {
+        b->gauge = shown >= 0 ? JIM_UI_GAUGE_BAR : JIM_UI_GAUGE_NONE;
+        b->at = (int16_t)shown;
+        b->of = 1000;
+    } else if (k->endless & (1u << p)) {
+        jim_str_copy(text, 16, "turn");
+    } else if (choices_of(m->choices[p]) >= 2u) {
+        const int n = (int)choices_of(m->choices[p]);
+        const int i = (v * (n - 1) + VALUE_MAX / 2) / VALUE_MAX;
+        jim_str_copy(text, 16, m->choices[p][i]);
+        *b = (jim_ui_block){ b->label, 0, JIM_UI_GAUGE_PICK, (int16_t)i, (int16_t)n, 0, b->record };
+    } else {
+        jim_decimal(text, v);
+        b->gauge = JIM_UI_GAUGE_BAR;
+        b->at = (int16_t)v;
+        b->of = VALUE_MAX;
+    }
+    b->value = text;
+}
+
+static void draw_blocks(const jim_canvas *c, const jim_module *module, int stack)
+{
+    jim_ui_block blocks[2 * JIM_ENCODERS];
+    const jim_controls k = controls_of(module, mode_state(os.mode));
+    int shifted = 0;
+    for (int p = 0; p < (int)(2 * JIM_ENCODERS); p++) {
+        param_block(&blocks[p], block_text[p], module, &k, p);
+        shifted |= p >= (int)JIM_PARAM_SHIFT && blocks[p].label != 0;
+    }
+    if (module && stack == STACK_MODS) { /* white and orange: the host's, the target and its parameter (ADR 0009) */
+        const jim_unit u = mode_channel(os.mode);
+        const unsigned mk = mode_place(os.mode) - JIM_MOD_PLACE;
+        sync_target(u, mk);
+        const jim_module *t = jim_os_slot_module((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
+        const uint8_t *tv = jim_audio_values((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
+        const int ok = t && movable(t, os.target[u][mk].param);
+        const int tp = ok ? os.target[u][mk].param : 0;
+        blocks[2] = (jim_ui_block){ "target", ok ? t->name : "none", JIM_UI_GAUGE_NONE, 0, 0, 0, "block.enc3" };
+        blocks[3] = (jim_ui_block){ "param", ok ? t->params[tp].name : "none", ok && tv ? JIM_UI_GAUGE_BAR
+                                                                                      : JIM_UI_GAUGE_NONE,
+                                    (int16_t)(ok && tv ? tv[tp] : 0), VALUE_MAX, 0, "block.enc4" };
+    }
+    const int lay = layer(&k);
+    for (int e = 0; module && e < (int)JIM_ENCODERS; e++) { /* what the encoders reach now, as the bars recorded it */
+        const jim_ui_block *b = &blocks[lay + e];
+        static const char *const values[JIM_ENCODERS] = { "encoder.enc1", "encoder.enc2", "encoder.enc3",
+                                                          "encoder.enc4" };
+        static const char *const labels[JIM_ENCODERS] = { "label.enc1", "label.enc2", "label.enc3", "label.enc4" };
+        char n[12];
+        const int p = lay + e;
+        const int has = k.params[p].name && !(k.endless & (1u << p));
+        jim_decimal(n, has ? mode_values(os.mode)[p] : 0);
+        if (b->label) {
+            jim_ui_note(labels[e], b->label, 0, 0, 0, 0);
+            jim_ui_note(values[e], has ? n : b->value, 0, 0, 0, 0);
+        }
+    }
+    const int visual = module && module->visual;
+    const jim_rect r = jim_ui_blocks(c, blocks, shifted ? &blocks[JIM_PARAM_SHIFT] : 0, lay != 0, visual);
+    if (visual) {
+        module->visual(mode_state(os.mode), c, r.x0, r.y0, r.x1, r.y1);
+    }
+}
+
 static void draw_scene(const jim_canvas *c);
 
 void jim_os_draw(const jim_canvas *c)
@@ -1337,38 +1423,13 @@ static void draw_scene(const jim_canvas *c)
         }
         return;
     }
-    const jim_rect a = jim_ui_safe();
-    const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
-    const int height = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - top;
     if (os.help) {
         /* E104: help covers the page: the module's own screen isn't drawn under it (the EQ's took 5 ms a frame, and
          * help's icons draw 30 frames a second) */
     } else if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
         module->draw(mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
-        const jim_controls k = controls_of(module, mode_state(os.mode));
-        for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
-            if (module) { /* M4.2: the core's standard screen, from the module's parameters (the shift layer's while held) */
-                const int p = layer(&k) + e;
-                if (stack == STACK_MODS && !layer(&k) && e >= 2) { /* the target: its place, its parameter's value */
-                    const jim_unit u = mode_channel(os.mode);
-                    const unsigned mk = mode_place(os.mode) - JIM_MOD_PLACE;
-                    sync_target(u, mk);
-                    const jim_module *t = jim_os_slot_module((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
-                    const uint8_t *tv = jim_audio_values((jim_unit)os.target[u][mk].unit, os.target[u][mk].place);
-                    const int ok = t && movable(t, os.target[u][mk].param);
-                    const char *label = !ok ? "no target" : e == 2 ? t->name : t->params[os.target[u][mk].param].name;
-                    jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height,
-                                     ok && e == 3 && tv ? tv[os.target[u][mk].param] : ok ? VALUE_MAX : 0, VALUE_MAX, label);
-                    continue;
-                }
-                jim_ui_param_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, mode_values(os.mode)[p],
-                                 VALUE_MAX, k.params[p].name ? k.params[p].name : "-");
-            } else {
-                jim_ui_encoder_bar(c, (jim_encoder)e, a.x0 + e * cell, top, cell, height, os.blank[e],
-                                   VALUE_MAX);
-            }
-        }
+        draw_blocks(c, module, stack);
     }
     if (os.help) { /* the help conventions (docs/plans/ui-kit.md): the module's controls, then its notes */
         static jim_ui_hint hints[40] MAIN_LOOP_DATA; /* not on the stack: a module's draw() runs in this function's
@@ -2677,7 +2738,7 @@ void jim_os_tick(uint32_t now_ms)
     }
     { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown */
         const jim_module *module = mode_module(os.mode);
-        if (module && module->animating && module->draw && !os.asleep && !os.standby && !os.settings &&
+        if (module && module->animating && (module->draw || module->visual) && !os.asleep && !os.standby && !os.settings &&
             !os.finder && !os.crash_lines && module->animating(mode_state(os.mode))) {
             os.dirty = 1;
         }

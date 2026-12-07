@@ -205,7 +205,7 @@ expect screen golden/m5-lfo.png
 down help
 expect ui help == synth / lfo
 up help
-# a second one, from the list; the list's bars are each LFO's rate (blue) and depth (green)
+# a second one, from the list; the list's bars are each LFO's shape (blue) and depth (green)
 down shift
 press t4
 up shift
@@ -221,11 +221,11 @@ up shift
 expect ui list.rows == 3
 expect ui list.selected == lfo
 expect ui list.value == shape
-turn enc1 5          # blue: the second's rate, from the list
+turn enc1 2          # blue: the second's shape, from the list
 expect screen golden/m5-modulators.png
 down help
 expect ui help == modulators / lfo
-expect ui hint.0 == blue turn: rate
+expect ui hint.0 == blue turn: shape
 expect ui hint.1 == blue click: back
 expect ui hint.3 == white click: on, off
 expect ui hint.5 == orange click: open it | shift: delete it
@@ -245,7 +245,7 @@ press enc3           # white's click: off (the owner), and on again
 expect ui bar.crumbs == synth / 1/2 lfo off
 expect log off: lfo
 down help
-expect ui hint.3 == white click: on, off
+expect ui hint.4 == white click: on, off
 up help
 press enc3
 expect ui bar.crumbs == synth / 1/2 lfo

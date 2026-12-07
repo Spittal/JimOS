@@ -65,11 +65,14 @@ static void test_names(void)
 static void test_record(void)
 {
     jim_ui_begin();
-    jim_ui_encoder_bar(&canvas, JIM_ENCODER_2, 0, 0, 30, 30, 7, 10);
+    const jim_ui_block block = { "cutoff", "7", JIM_UI_GAUGE_BAR, 7, 10, 0, "block.enc2" };
+    jim_ui_block_draw(&canvas, 0, 0, 60, 40, JIM_ENCODER_2, &block, 0);
     jim_ui_note("custom", "a value longer than the record keeps, which is forty-seven characters", 1, 2, 3, 4);
-    CHECK_EQ_I(jim_ui_count(), 2);
-    const jim_ui_item *bar = jim_ui_find("encoder.enc2");
+    CHECK_EQ_I(jim_ui_count(), 3);
+    const jim_ui_item *bar = jim_ui_find("block.enc2");
     CHECK(bar != 0 && jim_str_equal(bar->value, "7"));
+    const jim_ui_item *label = jim_ui_find("block.enc2.label");
+    CHECK(label != 0 && jim_str_equal(label->value, "cutoff"));
     const jim_ui_item *custom = jim_ui_find("custom");
     CHECK(custom != 0 && custom->value[JIM_UI_VALUE_MAX - 1] == 0 && custom->h == 4);
     CHECK(jim_ui_find("nothing") == 0);
