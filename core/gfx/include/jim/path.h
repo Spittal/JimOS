@@ -62,15 +62,9 @@ typedef struct jim_style {
 #define JIM_STYLE(colour) ((jim_style){ 24, JIM_CAP_BUTT, JIM_JOIN_MITER, (colour), 256 })
 
 /* Lend the filler faster memory for its cells (E168): `bytes` of it, cleared here, used until the next call; null:
- * its own again (16 KB, SDRAM on the unit). The core lends the screen's strip buffer (L1) while it draws a still
- * picture outside the present. */
+ * its own again (16 KB, SDRAM on the unit). The unit's core lends the strip buffer's spare L1 during a present
+ * (E173). Fills and strokes wider than 2.5 px use it; thin strokes blend straight onto the canvas (E174). */
 void jim_path_scratch(void *cells, uint32_t bytes);
-/* Both scratch areas may be the same memory (E173: the core lends one L1 area to both): a fill and a thin stroke are
- * never drawn at once, and each leaves its cells all zero. */
-/* The same for thin strokes' coverage (E170: up to 2.5 px wide, a byte a pixel), kept until the next call: at least
- * 1.3 KB, 4-byte aligned; null: its own (8 KB). The stroker forms no address more than a band's width (the canvas's,
- * at most 512 bytes) past it. Cleared here: call it again if anything else wrote there. */
-void jim_path_stroke_scratch(void *cells, uint32_t bytes);
 
 /* The path's outline at the style's width: open subpaths get caps, closed ones joins all round. */
 void jim_stroke(const jim_canvas *c, const jim_path *p, const jim_style *s);

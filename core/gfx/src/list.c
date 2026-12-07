@@ -137,20 +137,18 @@ int jim_list_runs_begin(const jim_canvas *c, jim_rgb565 colour, int alpha, int x
     return 1;
 }
 
-void jim_list_run(const jim_canvas *c, const uint16_t *run)
+uint16_t *jim_list_run(const jim_canvas *c)
 {
     jim_list *l = c->list;
     uint16_t *head = l->words + l->open;
     if (l->overflow || l->used + JIM_RUN_WORDS > l->max || head[W_WORDS] > 65535u - JIM_RUN_WORDS) {
         l->overflow = 1;
-        return;
+        return 0;
     }
     uint16_t *w = l->words + l->used;
-    for (int i = 0; i < JIM_RUN_WORDS; i++) {
-        w[i] = run[i];
-    }
     l->used += JIM_RUN_WORDS;
     head[W_WORDS] = (uint16_t)(head[W_WORDS] + JIM_RUN_WORDS);
+    return w;
 }
 
 void jim_image(const jim_canvas *c, const jim_rgb565 *pixels, int stride, int x, int y, int w, int h)

@@ -17,7 +17,7 @@ void jim_list_path(const jim_canvas *c, const jim_path *p, const jim_style *s, j
  * then each run. jim_path_runs draws them. */
 #define JIM_RUN_WORDS 10
 int jim_list_runs_begin(const jim_canvas *c, jim_rgb565 colour, int alpha, int x0, int y0, int x1, int y1);
-void jim_list_run(const jim_canvas *c, const uint16_t *run);
+uint16_t *jim_list_run(const jim_canvas *c); /* the next run's words, to write in place; 0: the list is full */
 void jim_path_runs(const jim_canvas *c, jim_rgb565 colour, int alpha, int x0, int y0, int x1, int y1,
                    const uint16_t *runs, int count);
 

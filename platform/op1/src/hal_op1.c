@@ -247,13 +247,11 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         frames.gaps++;
     }
     frames.last = t0;
-    { /* E170: thin strokes' coverage in L1, the strip's rows unused at this width; 512 bytes kept clear of bank B's end
-       * (anomaly 05000245, E168). Lent again each present: idle() may have used the strip. */
+    { /* E173: the path filler's cells in L1, the strip's rows unused at this width; 512 bytes kept clear of bank B's
+       * end (anomaly 05000245, E168). Lent again each present: idle() may have used the strip. In SDRAM (16 KB, as big
+       * as the data cache) fills cost 3.6x the simulator's figure. */
         const uint32_t used = (uint32_t)stride * STRIP * sizeof(jim_rgb565), spare = sizeof strip - used;
-        void *const lent = spare > 1536u + 512u ? (uint8_t *)strip + used : 0;
-        jim_path_stroke_scratch(lent, spare - 512u);
-        jim_path_scratch(lent, spare - 512u); /* E173: fills' cells too, the same memory (path.h): 16 KB in SDRAM, as
-                                               * big as the data cache, they cost 3.6x the simulator's figure */
+        jim_path_scratch(spare > 1536u + 512u ? (uint8_t *)strip + used : 0, spare - 512u);
     }
     {
         jim_canvas c = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], x1 - x0, y1 - y0);
@@ -311,8 +309,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         }
     }
     frames.words += list.used;
-    jim_path_stroke_scratch(0, 0); /* E170: the strip's spare rows are idle()'s again */
-    jim_path_scratch(0, 0);
+    jim_path_scratch(0, 0); /* the strip's spare rows are idle()'s again */
     if (panel_frames[1] && back >= 0) { /* E169: shown whole from the panel's next refresh */
         stream(panel_frames[back], 2u);
         queued = back;

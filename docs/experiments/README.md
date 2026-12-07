@@ -8278,3 +8278,22 @@ says so; `jim_path_scratch` no longer clears its own 16 KB at each call back). P
 10.1) about 1.33x the simulator's figures (4.5 and 7.6 ms), evenly, with drawing's data now on chip or in the
 write-back cache. No one stage is a memory trap left; Gears' frame is about 16 ms of processor time, and 60 a second
 with four notes leaves about 11. What's left is fewer instructions.
+
+## E174: Thin strokes blended straight onto the pixels; runs from each segment's direction (2026-12-07, platform lane; the owner: "1 and 2 ... do the work and I'll let you know if it looks bad")
+
+**Changed** (`core/gfx/src/path.c`, `list.c`): a thin stroke's pieces are blended onto the canvas as they are worked
+out, with no coverage buffer and no second pass (`thin_sweep`, the group marks of E172 and `jim_path_stroke_scratch`
+are gone; the fills' cells keep E173's L1 loan). A segment's slope and slab thickness come from its direction
+(`direction()`: the slope off the nearer axis that `unit()` already divides for, and sqrt(1 + t^2) as a polynomial,
+within 1.2e-4), not two divisions a run; a run is written in place in the list. Strips equal whole and list equals
+direct still hold (test_gfx_path).
+
+**The trade:** where two segments share a pixel (a curve's joints), it gets a + b - ab of the colour rather than
+a + b. A stroked circle of radius 12 carries 94 % of its area's light (it was within 2 %); test_gfx_path's bound is
+now 92-102 %. Side by side at 3x, 4x and 8x (test_gfx_path's gear and envelope, Gears playing): no difference seen.
+The owner judges it on the unit.
+
+**Results:** simulator, Gears' frame 4.84 M -> 4.10 M cycles (-15 %; the list 1.79 M -> 1.69 M). On the unit, four
+notes: play 14.9 -> 13.2 ms, the list 8.8 -> 8.9 ms (writing in place gained nothing there), present 25.7 -> 24.0 ms,
+frames every 29-42 ms; 0 late; stack least free 524 bytes. Since E169's 26.8 ms (kept picture plus present) and 15-17
+frames a second, Gears is at 24 ms and a steady 28-30; 60 needs about 16 ms with this audio load.
