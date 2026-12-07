@@ -7637,3 +7637,9 @@ present / its drawing:
   30/33/36 with Gears turning. So the tape's choppiness isn't uneven or slow frames (display.md's hypothesis 2): what
   is left is whole-pixel steps (1.2 pixels a frame) and half-drawn frames (hypotheses 3 and 4).
 - Kept: the frames line in every image; `jimos-os-whole` (the through-L1 variant) to measure against.
+
+## E161: The sampler plays the shared voice: T2's envelope and play mode (in progress, sampler-voice lane)
+
+## E162: The drum sampler: regions zoom while edited, and cut at hits as a mode with its sensitivity (in progress, drumsampler-ui lane)
+
+## E163: The drum channel's dynamic envelope on T2 (in progress, drum-envelope lane)
