@@ -11,8 +11,8 @@ store put two_hits.wav album/recording.wav
 down shift
 press help
 up shift
-expect ui list.rows == 5
-turn enc4 2
+expect ui list.rows == 6
+turn enc4 3
 expect ui list.selected == storage
 expect ui list.value == >                 # it opens something: the orange arrow
 down help
@@ -79,4 +79,4 @@ expect ui bar.mode == synth
 down shift
 press help
 up shift
-expect ui list.rows == 5                  # settings again: the list, not the storage page
+expect ui list.rows == 6                  # settings again: the list, not the storage page

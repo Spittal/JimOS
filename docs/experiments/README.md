@@ -8663,3 +8663,16 @@ returns. Every frame lost or repeated, in either direction or by the ring runnin
 **In the real image:** a 440 Hz tone from the Mac (ffmpeg to the "JimOS 0.1.0" output, -48 dBFS) came in as the
 input (`in 005B`, -51 dBFS with the stereo split) and, with the mic key's monitor on, in the master; audio late 0; the
 render's cost 194 per mille with both streams running.
+
+## E187: What the computer hears: settings' "usb out" (the USB plan's step 4) (2026-12-07, platform lane)
+
+**The change:** a settings row, "usb out", master or input (white changes it, as the other rows; not saved, master at
+start). The HAL's `jim_hal_usb_out` (JIM_USB_OUT_MASTER or _INPUT; -1 where there is no USB audio: the simulator
+logs it, the benches and tests stub it); on the unit the render streams the input as the core heard it (the codec's,
+or the computer's own with "usb in") in place of the master. Four UI sessions reach storage and the finder a row lower;
+`settings.jss` turns the new row both ways; `settings.png` and `settings-tape.png` gain it (looked at).
+
+**On the unit,** nothing playing and the mic not monitored, so the master silent: with "input" the Mac recorded the
+mic's room noise (-63 dBFS peaks, -76 dBFS RMS); with "master", digital silence. Both directions at once: E186's
+loopback ran them together. The tape alone as a third choice needs a tap after the tape in the core's audio graph:
+still to do.

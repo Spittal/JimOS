@@ -49,9 +49,10 @@ static void switch_mode(int mode);
 #define FRAME_MS_MAX 100u
 static const char saver_logo[] = "JimOS"; /* what the record says it shows: the logo (jim_ui_logo) */
 
-#define SETTINGS 4 /* rows on the settings page */
-#define ROW_STORAGE 2 /* the storage page: an orange click on it opens it (the owner, 2026-12-04) */
-#define ROW_FINDER 3 /* the safe-area finder: an orange click on it opens it (the owner, 2026-12-01) */
+#define SETTINGS 5 /* rows on the settings page */
+#define ROW_USB_OUT 2 /* what a computer hears over USB audio: the master or the input (M7, E187) */
+#define ROW_STORAGE 3 /* the storage page: an orange click on it opens it (the owner, 2026-12-04) */
+#define ROW_FINDER 4 /* the safe-area finder: an orange click on it opens it (the owner, 2026-12-01) */
 #define STORAGE_POLL_MS 250u /* the storage page asks the platform again (the unit's area mounting at start) */
 
 /* The stacks (the owner, 2026-12-03: "mods should work exactly like effects"): T3's effects and T4's modulators,
@@ -82,6 +83,7 @@ static struct {
     int setting;         /* the selected row */
     int timeout;         /* index into timeouts_ms */
     int force_simple;    /* synths get the standard screen even if they draw their own */
+    int usb_out_input;   /* E187: a computer hears the input over USB audio, not the master */
     int octave;                /* -3..3: left and right (the owner, 2026-12-03) */
     uint8_t held[24];          /* the MIDI note each keyboard key started, 0 if up */
     uint8_t held_slot[24];     /* and the slot it went to (E98) */
@@ -1243,6 +1245,7 @@ static void draw_scene(const jim_canvas *c)
         jim_ui_row rows[SETTINGS + 8] = {
             { "screen timeout", timeout_names[os.timeout], { 0, 0, 0 } },
             { "force simple synth view", os.force_simple ? "on" : "off", { 0, 0, 0 } },
+            { "usb out", os.usb_out_input ? "input" : "master", { 0, 0, 0 } },
             { "storage", "", { 0, 0, 0 } },
             { "safe area finder", "", { 0, 0, 0 } },
         };
@@ -1619,6 +1622,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.setting = 0;
     os.timeout = TIMEOUT_START;
     os.force_simple = 0;
+    os.usb_out_input = 0;
     os.frames = 0;
     jim_hal_log(JIM_LOG_INFO, "os", "JimOS " JIM_OS_VERSION " started");
     present();
@@ -1760,6 +1764,10 @@ static int settings_input(const jim_input *event)
             os.force_simple = event->delta > 0;
             jim_hal_log(JIM_LOG_INFO, "settings", os.force_simple ? "force simple synth view: on"
                                                                     : "force simple synth view: off");
+        } else if (event->id == JIM_ENCODER_3 && os.setting == ROW_USB_OUT) {
+            os.usb_out_input = event->delta > 0;
+            jim_hal_usb_out(os.usb_out_input ? JIM_USB_OUT_INPUT : JIM_USB_OUT_MASTER);
+            jim_hal_log(JIM_LOG_INFO, "settings", os.usb_out_input ? "usb out: input" : "usb out: master");
         }
         return 1; /* every encoder belongs to the page while it is open */
     }

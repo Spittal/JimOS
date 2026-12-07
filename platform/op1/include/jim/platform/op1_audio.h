@@ -48,5 +48,7 @@ void jim_op1_audio_input_trim(int32_t gain_q27);
 
 /* E186: the input from now on is the computer's sound over USB audio (1), or the codec's again (0). */
 void jim_op1_audio_input_usb(int on);
+/* E187: the computer hears the input (1) or the master (0) over USB audio. */
+void jim_op1_audio_usb_out_input(int on);
 
 #endif

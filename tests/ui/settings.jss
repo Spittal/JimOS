@@ -5,7 +5,7 @@ press help
 up shift
 expect ui bar.mode == settings
 expect no ui bar.back                # the top: nothing to go back to (a mode key leaves)
-expect ui list.rows == 5                # its own four, then the loaded modules with settings (the tape)
+expect ui list.rows == 6                # its own five, then the loaded modules with settings (the tape)
 expect ui list.selected == screen timeout
 expect ui list.value == 10 min          # the default (the owner, 2026-12-02)
 expect visible
@@ -21,6 +21,14 @@ expect ui list.value == 10 s
 turn enc4 1
 expect ui list.selected == force simple synth view
 expect ui list.value == off
+turn enc4 1                     # E187: what a computer hears over USB audio
+expect ui list.selected == usb out
+expect ui list.value == master
+turn enc3 1
+expect ui list.value == input
+expect log usb out: input
+turn enc3 -1
+expect ui list.value == master
 turn enc4 2
 expect ui list.selected == safe area finder
 expect ui list.value == >             # it opens something: the orange arrow
@@ -46,9 +54,9 @@ press help
 up shift
 turn enc4 -3                    # back past storage, which opens a page too (settings reopens on the row left)
 press enc4                      # orange click on a setting: the next page; none yet, still here
-expect ui list.rows == 5
+expect ui list.rows == 6
 press enc1                      # blue click: nothing, at the top
-expect ui list.rows == 5
+expect ui list.rows == 6
 press synth                     # a mode key leaves
 expect no ui list.rows
 expect ui bar.mode == synth

@@ -8,7 +8,7 @@ store put two_hits.wav samples/two hits.wav
 down shift
 press help
 up shift
-turn enc4 2
+turn enc4 3
 press enc4                                # the storage page
 wait 1s
 press t3                                  # disk mode

@@ -225,6 +225,14 @@ int jim_hal_sound_in_select(jim_sound_in source)
     return source == JIM_SOUND_IN_USB ? 0 : -1;
 }
 
+static int usb_out; /* "settings: usb out" (E187): logged, nothing streams here */
+
+int jim_hal_usb_out(jim_usb_out what)
+{
+    usb_out = (int)what;
+    return 0;
+}
+
 int jim_hal_battery_charging(void)
 {
     return battery_charging;

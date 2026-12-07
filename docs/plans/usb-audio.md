@@ -93,6 +93,8 @@ depends on the speed, and both need the same new piece, USB served from an inter
    measured against SOF over a second. Judged by: the Mac plays into the OP-1 (output device "OP-1") for 10 minutes
    with the ring neither emptying nor filling; a tone in, recorded on the tape, checked for gaps.
 4. **Both at once,** and the setting for what goes out (the master, the tape, the input), in the settings page.
+   *Done for the master and the input (E187): settings' "usb out"; both ways at once since E186's loopback. The tape
+   alone is still to do: it needs a tap after the tape in the core's audio graph.*
 5. **High speed in the driver** (if step 0 says yes): *Done (E185): jimos-os at high speed, MIDI on endpoint 5 both
    ways, the audio stream unbroken; disk mode reconnects at full speed for now.* HS_ENABLE; the device qualifier and the other-speed
    configuration; packet sizes by the negotiated speed; MIDI to endpoint 5 (bulk 512), disk mode's bulk to endpoint 5

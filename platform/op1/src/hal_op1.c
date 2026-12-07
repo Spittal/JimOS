@@ -523,6 +523,12 @@ int jim_hal_sound_in_select(jim_sound_in source)
     return status ? -1 : 0;
 }
 
+int jim_hal_usb_out(jim_usb_out what)
+{
+    jim_op1_audio_usb_out_input(what == JIM_USB_OUT_INPUT); /* E187: the render streams the input, or the master */
+    return 0;
+}
+
 int jim_hal_battery_low(void)
 {
     return jim_gauge_low(); /* the gauge's VBAT alert (gauge.h, E83) */

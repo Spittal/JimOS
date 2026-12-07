@@ -64,6 +64,7 @@ static volatile uint32_t heard; /* E85: the loudest sample of the mix before the
 static volatile int32_t gain_target;
 static int32_t gain_now;
 static volatile int usb_input; /* E186: the input is the computer's sound over USB, not the codec's */
+static volatile int usb_out_input; /* E187: the computer hears the input, not the master */
 static volatile q31 in_trim = 1 << 27; /* M7: the input gain's digital part (jim_op1_audio_input_trim) */
 static volatile uint32_t busy_max, busy_sum, busy_n; /* E61: cycles a render takes (the interrupt's own) */
 
@@ -121,7 +122,11 @@ static void render(uint32_t half)
         jim_os_audio_in(in_left, in_right, JIM_OP1_AUDIO_HALF);
     }
     jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
-    jim_op1_usb_audio_put(left, right, JIM_OP1_AUDIO_HALF); /* the USB plan's step 2: the master to a computer */
+    if (usb_out_input) { /* E187: the input as the core heard it (silence if none came) */
+        jim_op1_usb_audio_put(in_left, in_right, JIM_OP1_AUDIO_HALF);
+    } else {
+        jim_op1_usb_audio_put(left, right, JIM_OP1_AUDIO_HALF); /* the USB plan's step 2: the master to a computer */
+    }
     uint32_t *out = ring + half * HALF_WORDS;
     uint32_t loudest = peak, loud = heard;
     const int32_t target = gain_target;
@@ -306,4 +311,9 @@ void jim_op1_audio_input_trim(int32_t gain_q27)
 void jim_op1_audio_input_usb(int on)
 {
     usb_input = on;
+}
+
+void jim_op1_audio_usb_out_input(int on)
+{
+    usb_out_input = on;
 }

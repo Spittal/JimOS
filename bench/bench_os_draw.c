@@ -72,6 +72,12 @@ int jim_hal_sound_in_select(jim_sound_in source)
     return -1;
 }
 
+int jim_hal_usb_out(jim_usb_out what)
+{
+    (void)what;
+    return -1;
+}
+
 int jim_hal_battery_low(void)
 {
     return 0;
