@@ -8210,3 +8210,32 @@ about 15 ms with audio as loud as this. Not reached: the next candidates are the
 (it still uses SDRAM), fewer runs a frame (Gears' rings and arcs at fewer segments), and the data cache's write
 policy for drawing's page (write-back would keep these stores on chip; a new cache setting, SAFETY.md S4 evidence
 first).
+
+## E171: The core's SDRAM page write-back (2026-12-07, platform lane; the owner: "changing to the data cache, I absolutely approve")
+
+**Why:** E170 found drawing's stores to SDRAM costly (the stroker's state moved to L1: the list 11.9 -> 9.1 ms); the
+data cache is write-through (E156), so every store to the core's SDRAM goes out. The owner: the screen at 60 nearly as
+important as audio.
+
+**The manual (Blackfin PRM rev 2.2):** p6-40, three cache modes, chosen per page by its data CPLB; write-back
+allocates on reads and writes and writes a line to memory only when it is replaced. p6-62 (DCPLB_DATA): CPLB_WT 0 is
+write-back; CPLB_DIRTY must be set or a store to a clean page is a protection exception. pp. 17-5, 17-7: FLUSH writes
+a dirty line back, FLUSHINV also invalidates it. The BF52x anomaly list has nothing on write-back. The stock
+application's table is loaded at run time (E156), so its choice isn't known: the owner approved this one.
+
+**What changed** (`cache.c`, `crash_entry.S`, `bulk.c`, `nand_write.c`, `op1.ld`): the 4 MB page at 0x02000000
+(.sdram_bss, .sdram, .sdram_rodata: the core's, the UI kit's and core/gfx's state, the display list, the block
+checksums, 0.5 MB used, op1.ld asserts it fits) is write-back, locked in data CPLB entry 1; the miss handler now
+replaces entries 2-15. No DMA reads that page (the panel reads .persist, uncached; memory DMA's copies read the strip
+in L1). DMA that writes it is preceded by `jim_op1_dcache_before_dma` (FLUSHINV over the range's part in the page):
+the NAND's page reads, memory DMA's clears. The whole-cache invalidate (DMC off and on, for ranges over 16 KB) and
+turning the cache off (every restart and hand-over) first FLUSH the page's used part.
+
+**On the unit, from RAM:** `dcache: on, DMA coherence ok` (the start-up self-test's buffer is in this page: written,
+cleared by memory DMA, read back: the flush before DMA works); storage mounted in 0.99 s with the setup restored (the
+NAND's DMA reads into the page); handed over to and from images run from RAM. Gears with four notes: present
+26.6 ms (26.4 before), the list 8.6 ms (9.3); frames every 31-42 ms (mean 35); 0 late; stack least free 528 bytes.
+**A small gain: drawing's time is now mostly its own computation** (the simulator, which has no memory costs, puts
+this frame at 4.99 M cycles, 12.5 ms), with audio's interrupts taking about a third of the processor beside it.
+Kept: correct, verified, and the stores the screen makes no longer compete with the video and audio on SDRAM. The four
+nets (restart paths) to be run before the next release.

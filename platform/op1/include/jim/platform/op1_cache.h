@@ -33,6 +33,9 @@ uint32_t jim_op1_dcache_misses(void);
 /* After DMA wrote SDRAM: the cache's copies of [p, p + bytes) invalidated (a line at a time, or the whole cache when
  * that's quicker), so the core reads what the DMA wrote. No-op with the cache off. */
 void jim_op1_dcache_invalidate(const void *p, uint32_t bytes);
+/* E171: before DMA writes [p, p + bytes): the write-back page's lines there written to SDRAM and invalidated, so none
+ * is written back over what the DMA writes. No-op outside that page (write-through) or with the cache off. */
+void jim_op1_dcache_before_dma(const void *p, uint32_t bytes);
 /* The code in SDRAM as it is now, checked against the checksum tools/mkldr.py wrote into the image: 1 intact, 0
  * changed since it was built (by whatever loaded it, or since), -1 an image built without one. *sum gets the
  * checksum now, *bytes the code's size. */

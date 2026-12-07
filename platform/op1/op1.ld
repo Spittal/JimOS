@@ -219,7 +219,10 @@ SECTIONS
         *disk.c.obj(.rodata .rodata.*) /* disk mode: main loop only */
         *disk_scsi.c.obj(.rodata .rodata.*)
         *disk_mode.c.obj(.rodata .rodata.*)
+        . = ALIGN(32);
+        ___sdram_used_end = .; /* E171: the write-back page's used part ends here (cache.c flushes it) */
     } > sdram
+    ASSERT(___sdram_used_end <= 0x02400000, "E171: .sdram_bss, .sdram and .sdram_rodata must share the write-back page")
     /* In a fixed order, so every image finds each at the same address (E45): the hand-off record, then the
      * frame buffer (a fixed size), then the video's DMA descriptor. */
     .persist (NOLOAD) : {

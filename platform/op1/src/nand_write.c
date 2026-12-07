@@ -409,6 +409,7 @@ static void dma_stop(void)
 /* One 256-byte page read by DMA into `out`, its ECC into ecc[0..1]: 0, or -1. */
 static int dma_part(uint8_t *out, uint16_t *ecc)
 {
+    jim_op1_dcache_before_dma(out, PART); /* E171: no write-back line lands over the page read */
     dma_stop();
     MMR16(NFC_RST) = ECC_RST; /* p. 20-22: before each page, or the ECC is wrong */
     uint32_t start = jim_op1_cycles();
@@ -483,6 +484,6 @@ int jim_nand_read_parts(uint32_t block, uint32_t page, uint32_t first, uint32_t 
             return -1;
         }
     }
-    jim_op1_dcache_invalidate(out, PART * count); /* E156: the core reads what the DMA wrote (write-through: no flush) */
+    jim_op1_dcache_invalidate(out, PART * count); /* E156: the core reads what the DMA wrote (E171: flushed before) */
     return spare_n ? jim_nand_read_more(spare, spare_n) : 0;
 }

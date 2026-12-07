@@ -63,13 +63,13 @@ _jim_crash_entry_exception:
 .Lmiss_flags:
     P1.H = _jim_op1_dcplb_victim;
     P1.L = _jim_op1_dcplb_victim;
-    R1 = [P1];              /* this entry, 1-15 */
+    R1 = [P1];              /* this entry, 2-15 (E171: 1 is the write-back page, locked) */
     R3 = R1;
     R3 += 1;
     BITCLR (R3, 4);         /* 16 -> 0 */
     CC = R3 == 0;
     IF !CC JUMP .Lmiss_next;
-    R3 = 1;
+    R3 = 2;
 .Lmiss_next:
     [P1] = R3;
     R1 <<= 2;

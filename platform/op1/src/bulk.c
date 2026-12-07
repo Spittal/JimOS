@@ -49,6 +49,7 @@ int jim_op1_mdma_zero(void *p, uint32_t bytes)
     if (!words) {
         return 0;
     }
+    jim_op1_dcache_before_dma(p, bytes); /* E171: no write-back line lands over the zeros */
     MMR16(MDMA_S0(CONFIG)) = 0;
     MMR16(MDMA_D0(CONFIG)) = 0;
     MMR16(MDMA_D0(IRQ_STATUS)) = DMA_DONE | DMA_ERR;

@@ -30,6 +30,8 @@
 #define DMC_MASK 0x0000000Cu
 #define LINE 32u
 #define CACHE_BYTES 16384u
+#define WB_PAGE 0x02000000u                /* E171: the core's SDRAM page, write-back (jim_op1_dcache_on) */
+extern const char __sdram_used_end[]; /* op1.ld: its used part's end */
 
 /* The code in SDRAM (op1.ld): one 4 MB page from 0, cacheable. */
 extern const char __text_sdram_start[], __text_sdram_end[];
@@ -72,11 +74,41 @@ void jim_op1_cache_on(void)
     __asm__ volatile("SSYNC; CSYNC; STI %0;" : : "d"(mask));
 }
 
+/* E171: the write-back page's lines written to SDRAM, `inv`: and invalidated (FLUSH, FLUSHINV: PRM rev 2.2 pp. 17-5, 17-7), over its
+ * used part only (about 0.5 MB: 16 K lines, tens of microseconds). */
+static void wb_lines(uintptr_t a, uintptr_t end, int inv)
+{
+    a &= ~(uintptr_t)(LINE - 1u);
+    __asm__ volatile("SSYNC;");
+    if (inv) {
+        for (; a < end; a += LINE) {
+            __asm__ volatile("FLUSHINV [%0];" : : "a"(a) : "memory");
+        }
+    } else {
+        for (; a < end; a += LINE) {
+            __asm__ volatile("FLUSH [%0];" : : "a"(a) : "memory");
+        }
+    }
+    __asm__ volatile("SSYNC;");
+}
+
+void jim_op1_dcache_before_dma(const void *p, uint32_t bytes)
+{
+    const uintptr_t lo = (uintptr_t)p, hi = lo + bytes, end = (uintptr_t)__sdram_used_end;
+    if ((DMEM_CONTROL & DMC_MASK) == 0 || !bytes || hi <= WB_PAGE || lo >= end) {
+        return; /* write-through memory: always current, nothing to write back */
+    }
+    wb_lines(lo < WB_PAGE ? WB_PAGE : lo, hi > end ? end : hi, 1);
+}
+
 void jim_op1_cache_off(void)
 {
+    if (DMEM_CONTROL & DMC_MASK) {
+        wb_lines(WB_PAGE, (uintptr_t)__sdram_used_end, 0); /* E171: nothing the core wrote is lost with the cache */
+    }
     IMEM_CONTROL = IMEM_RESET;
     __asm__ volatile("SSYNC; CSYNC;");
-    DMEM_CONTROL = DMEM_RESET; /* E156: write-through, so nothing to flush; DMC 00 invalidates every line */
+    DMEM_CONTROL = DMEM_RESET; /* DMC 00 invalidates every line (the write-back page's written back just now) */
     __asm__ volatile("SSYNC; CSYNC;");
 }
 
@@ -85,9 +117,17 @@ void jim_op1_cache_off(void)
  * loads it when touched, replacing one). Shared with crash_entry.S's miss handler. */
 #define DATA_SDRAM (PAGE_4MB | CPLB_L1_CHBL | CPLB_WT | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_VALID)
 #define DATA_UNCACHED (PAGE_4MB | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_VALID)
+/* E171 (the owner: the screen nearly as important as audio): the core's page, write-back (PRM rev 2.2 p6-40: a line is
+ * written to SDRAM only when it is replaced; p6-62: CPLB_WT 0, CPLB_DIRTY set so a store is never a protection
+ * exception). .sdram_bss, .sdram and .sdram_rodata: the core's and the UI kit's state, the drawing library's, the
+ * display list, the block checksums. Written all the time while drawing; write-through, each store went out to SDRAM.
+ * No DMA reads this page; DMA that writes it (the NAND's page reads, memory DMA's clears) is preceded by
+ * jim_op1_dcache_before_dma. Locked in entry 1: the miss handler never replaces it (crash_entry.S). */
+#define DATA_SDRAM_WB (PAGE_4MB | CPLB_L1_CHBL | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_LOCK | CPLB_VALID)
+
 #define PERSIST_PAGE 0x02400000u /* .persist (op1.ld): the frame buffer, the log, the crash record */
 const uint32_t jim_op1_dcplb_cached = DATA_SDRAM, jim_op1_dcplb_uncached = DATA_UNCACHED;
-uint32_t jim_op1_dcplb_victim = 1u;  /* crash_entry.S: the next entry it replaces, 1-15 */
+uint32_t jim_op1_dcplb_victim = 2u;  /* crash_entry.S: the next entry it replaces, 2-15 (E171: 1 is the write-back page) */
 uint32_t jim_op1_dcplb_misses;      /* crash_entry.S counts them */
 
 void jim_op1_dcache_on(void)
@@ -101,9 +141,11 @@ void jim_op1_dcache_on(void)
     }
     DCPLB_ADDR(0) = 0xFF800000u;
     DCPLB_DATA(0) = PAGE_4MB | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_LOCK | CPLB_VALID;
-    uint32_t n = 1;
+    DCPLB_ADDR(1) = WB_PAGE;
+    DCPLB_DATA(1) = DATA_SDRAM_WB;
+    uint32_t n = 2;
     for (uint32_t page = 0; page < 0x04000000u; page += 0x00400000u) {
-        if (page == 0x02800000u) {
+        if (page == 0x02800000u || page == WB_PAGE) {
             continue;
         }
         DCPLB_ADDR(n) = page;
@@ -133,6 +175,7 @@ void jim_op1_dcache_invalidate(const void *p, uint32_t bytes)
     if (bytes >= CACHE_BYTES) { /* PRM p6-43: DMC cleared and set again invalidates every line */
         uint32_t mask;
         __asm__ volatile("CLI %0; SSYNC;" : "=d"(mask));
+        wb_lines(WB_PAGE, (uintptr_t)__sdram_used_end, 0); /* E171: the write-back page's lines kept, then all dropped */
         const uint32_t was = DMEM_CONTROL;
         DMEM_CONTROL = was & ~DMC_MASK;
         __asm__ volatile("CSYNC;");
