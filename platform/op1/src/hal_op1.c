@@ -48,6 +48,9 @@ static jim_op1_screen panel_screen;
  * told to stream. `panel_frames[1]` null: one frame, drawn while shown (the other panels). */
 static jim_rgb565 *panel_frames[2];
 static int queued;
+/* E179: the panel's refresh, measured at start from the video's position: cycles a refresh, the last frame start seen,
+ * and the refreshes counted since. 0 cycles: not measured (one frame, or the other panels). */
+static uint32_t refresh_cycles, refresh_start, refresh_count;
 static uint32_t now_ms;
 static uint32_t last_status;
 static int copy_failed;
@@ -70,6 +73,21 @@ static void stream(const jim_rgb565 *frame, uint32_t ms)
     }
 }
 
+/* The video's next frame start, waited for (at most 50 ms): the cycle count then, or 0. Reads only. */
+static uint32_t next_frame_start(void)
+{
+    const uint32_t t0 = jim_op1_cycles();
+    uint32_t last = jim_op1_panel_lines_left();
+    while (jim_op1_cycles() - t0 < 50u * JIM_OP1_CYCLES_PER_MS) {
+        const uint32_t now = jim_op1_panel_lines_left();
+        if (now > last + 100u) { /* the count went back up: a new frame */
+            return jim_op1_cycles();
+        }
+        last = now;
+    }
+    return 0;
+}
+
 void jim_hal_op1_init(jim_rgb565 *frame, jim_rgb565 *second, jim_op1_screen screen)
 {
     jim_ui_set_recording(0); /* E87: nothing on the unit reads the record of what is drawn */
@@ -90,6 +108,13 @@ void jim_hal_op1_init(jim_rgb565 *frame, jim_rgb565 *second, jim_op1_screen scre
                 to[i] = from[i];
             }
             panel_frames[1] = second;
+            /* E179: a refresh measured, frame start to frame start, for the frame clock to lock to */
+            const uint32_t a = next_frame_start(), b = a ? next_frame_start() : 0;
+            if (b && b - a > 5u * JIM_OP1_CYCLES_PER_MS && b - a < 50u * JIM_OP1_CYCLES_PER_MS) {
+                refresh_cycles = b - a;
+                refresh_start = b;
+                refresh_count = 0;
+            }
         }
     }
     char number[12];
@@ -97,6 +122,13 @@ void jim_hal_op1_init(jim_rgb565 *frame, jim_rgb565 *second, jim_op1_screen scre
     log_put("--- boot ");
     log_put(number);
     log_put(" ---\n");
+    if (refresh_cycles) { /* E179 */
+        char line[40];
+        jim_str_copy(line, sizeof line, "refresh us ");
+        jim_decimal(number, (int32_t)(refresh_cycles / 400u));
+        jim_str_append(line, sizeof line, number);
+        jim_hal_log(JIM_LOG_INFO, "display", line);
+    }
 }
 
 void jim_hal_op1_set_time(uint32_t ms)
@@ -404,6 +436,31 @@ void jim_hal_op1_frames_line(char *line, int max)
     const uint32_t last = frames.last;
     frames = (frame_stats){ 0 };
     frames.last = last;
+}
+
+/* E179: the panel's refreshes since start, from where the video is in its frame now (a pass may miss several: the
+ * time since the last frame start seen counts them), and its period. None measured: 0 and 0. */
+uint32_t jim_hal_refreshes(uint32_t *period_us)
+{
+    if (!refresh_cycles || !panel_frames[1]) {
+        *period_us = 0;
+        return 0;
+    }
+    *period_us = refresh_cycles / 400u;
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    const uint32_t now = jim_op1_cycles(), left = jim_op1_panel_lines_left();
+    __asm__ volatile("STI %0;" : : "d"(mask));
+    /* this frame's start: now less the lines sent (the blanking counts as the last line) */
+    const uint32_t lines = (uint32_t)panel_screen.lines;
+    const uint32_t sent = left >= 1u && left <= lines ? lines - left : 0u;
+    const uint32_t start = now - refresh_cycles / lines * sent;
+    const uint32_t n = (start - refresh_start + refresh_cycles / 2u) / refresh_cycles;
+    if (n) {
+        refresh_count += n;
+        refresh_start = start; /* the frame start just seen: a period measured a little off can't build up */
+    }
+    return refresh_count;
 }
 
 /* E169: before a hand-over to an image run from RAM: the first frame streamed again, the one every image draws into

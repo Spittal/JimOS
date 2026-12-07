@@ -78,6 +78,12 @@ uint32_t jim_hal_present(void)
     return draw_frame();
 }
 
+uint32_t jim_hal_refreshes(uint32_t *period_us)
+{
+    *period_us = 0; /* no refresh to lock to (E179): the core's own frame clock */
+    return 0;
+}
+
 uint32_t jim_hal_cycles(void)
 {
     return jim_cycles(); /* as the unit: the CPU meters read the core's counter */

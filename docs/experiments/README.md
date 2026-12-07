@@ -8369,3 +8369,27 @@ is gone from the screen (grind after's stays).
 
 Audio unchanged (every Gears and effect golden as E176); the screen hash and the Gears pages' goldens changed on
 purpose (looked at: the fade in four steps, the zig-zag and the white gear, gears-playing).
+
+## E179: The frame clock locked to the panel's refresh; the panel refreshes at 42.3 Hz (2026-12-07, platform lane; the owner: "let's get back to frame locking")
+
+**Built** (`hal.h` `jim_hal_refreshes`, `hal_op1.c`, `panel.c`, `os.c`): the unit measures the panel's refresh at
+start from the video's lines left (DMA0_CURR_Y_COUNT, read only, HRM rev 1.2 p. 6-84: two frame starts, cycle
+counted) and counts refreshes from where the video is in its frame. The core draws a frame every `every` refreshes:
+up a step as soon as a frame's whole wall time (the module's idle(), drawing, the keys read between strips, the wait
+for the panel to take the last frame, and 1 ms for the start's lag) didn't fit, down a step only after a second of
+frames that would fit one refresh fewer with a tenth to spare. A frame's refreshes count from its start. The
+simulator has no refresh (`jim_hal_refreshes` period 0): it keeps the 33 ms clock, so its goldens stand. The "long
+pass" log line now starts at 40 ms (was 20: drawing fills the loop now, and those lines buried the log).
+
+**The panel refreshes at 42.3 Hz, not 60:** `display: refresh us 23672` at start, as E23's register snapshot of the
+stock application said (timer 1's frame sync every 90,180 PPI clocks at 80 MHz / 21: 23.67 ms, "about 42 Hz
+frames"); display.md's 60 Hz was assumed, never measured. The rates are 42, 21, 14. Changing the panel's timing is a
+new write to it (SAFETY.md S8): not done.
+
+**First try, wrong:** the lock used the present's own cost (15.6 ms for Gears with two notes) and chose every
+refresh, while the main loop's whole frame took 21-24 ms: frames fell one and two refreshes apart, 42 a second on
+average but ragged, the judder the lock is for. Fixed by the frame's whole wall time (above).
+
+**On the unit, from RAM, Gears with two notes:** `frames a second: 42, drawing took us 19478` (after a first frame of
+24 ms set 21 for a second); gaps 22/23/25 ms, present 15.9 ms, swap wait 8 us, 0 late, stack least free 512 bytes.
+Every frame shown for exactly one refresh: the panel's full rate, steady.

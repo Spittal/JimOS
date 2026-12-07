@@ -11,7 +11,7 @@
 #endif
 
 #define STAGES 16u
-#define LONG_US 20000u /* a pass past this is logged: over a frame and a bit (the owner: "buttery smooth") */
+#define LONG_US 40000u /* a pass past this is logged: E179, drawing may fill two refreshes (33 ms) on its own */
 #define SHOWN_US 1000u /* a stage under this is left out of the line */
 
 static struct {

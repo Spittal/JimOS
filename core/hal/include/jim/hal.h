@@ -33,6 +33,10 @@ typedef enum jim_log_level {
  * Returns how long it took in microseconds, or 0 if the platform doesn't measure it: the core paces its frames by
  * it (E89). */
 uint32_t jim_hal_present(void);
+/* The screen's refreshes (docs/plans/display.md, E179): how many since start, and `period_us` the time of one. A frame
+ * presented now is shown from the next refresh on, whole. Period 0: the platform has no refresh to lock to (the core
+ * then paces by its own clock). */
+uint32_t jim_hal_refreshes(uint32_t *period_us);
 
 /* One log line, without a newline. `module` names the part of JimOS that wrote it ("os", "ui", a module id).
  * Platforms keep or send it (simulator: stdout; device: a ring buffer read over USB). Must not block. */

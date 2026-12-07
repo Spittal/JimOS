@@ -498,6 +498,11 @@ uint32_t jim_op1_panel_reading(void)
     return DMA0_CURR_ADDR;
 }
 
+uint32_t jim_op1_panel_lines_left(void)
+{
+    return DMA0_CURR_Y_COUNT;
+}
+
 /*
  * The variant a probe's answer names, or 0: TE-BOOT's own tests (E17), on the
  * low byte of each read. 'B' (SSD1963, 376x188): reads 2 and 3 after 0x00A1

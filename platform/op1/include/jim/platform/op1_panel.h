@@ -120,5 +120,7 @@ int jim_op1_panel_frame_gpio(const uint16_t *pixels, uint32_t count);
  */
 int jim_op1_panel_stream(const uint16_t *frame);
 uint32_t jim_op1_panel_reading(void);
+/* The video's lines left in its frame (E179: 334 at its start, 1 at its end and through the blanking): reads only. */
+uint32_t jim_op1_panel_lines_left(void);
 
 #endif

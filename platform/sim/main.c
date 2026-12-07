@@ -168,6 +168,12 @@ uint32_t jim_hal_present(void)
     return draw_cost_us;
 }
 
+uint32_t jim_hal_refreshes(uint32_t *period_us)
+{
+    *period_us = 0; /* no refresh to lock to (E179): the core's own frame clock */
+    return 0;
+}
+
 static int battery_percent = -1, battery_charging = -1; /* no battery here, until a "battery" command (E70) */
 static int battery_low; /* "battery PERCENT low" (E83) */
 

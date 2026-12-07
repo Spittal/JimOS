@@ -1394,9 +1394,52 @@ static void draw_scene(const jim_canvas *c)
     }
 }
 
+/* E179: locked to the screen's refresh where the platform has one (docs/architecture.md, principle 7): a frame every
+ * `lock.every` refreshes (1: 60 a second, 2: 30, 3: 20...), so each frame is shown for the same whole number of
+ * refreshes, frame after frame: even motion, never a ragged rate. Up a step at once when drawing took more than its
+ * refreshes; down a step only after a second of frames that would fit in one refresh fewer with a tenth to spare, so
+ * the rate doesn't flicker between two. The rest of the main loop (storage, USB) runs between frames. */
+#define LOCK_MAX 6u /* 10 a second: FRAME_MS_MAX */
+static struct {
+    uint32_t every, under, last;
+} lock = { 1u, 0u, 0u };
+
+static void lock_paced(uint32_t us, uint32_t period_us)
+{
+    uint32_t want = (us + period_us - 1u) / period_us;
+    want = want < 1u ? 1u : want > LOCK_MAX ? LOCK_MAX : want;
+    const uint32_t was = lock.every;
+    if (want > lock.every) {
+        lock.every = want;
+        lock.under = 0;
+    } else if (lock.every > 1u && us * 10u < (lock.every - 1u) * period_us * 9u) {
+        if (++lock.under * lock.every * period_us >= 1000000u) { /* a second of frames under: a step down */
+            lock.every--;
+            lock.under = 0;
+        }
+    } else {
+        lock.under = 0;
+    }
+    if (lock.every != was) {
+        char line[64], n[12];
+        jim_str_copy(line, sizeof line, "frames a second: ");
+        jim_decimal(n, (int32_t)((1000000u / period_us + lock.every / 2u) / lock.every));
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ", drawing took us ");
+        jim_decimal(n, (int32_t)us);
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "os", line);
+    }
+}
+
 /* E89: the frame clock follows what a present cost (microseconds; 0 where the platform doesn't say). */
 static void paced(uint32_t us)
 {
+    uint32_t period_us;
+    (void)jim_hal_refreshes(&period_us);
+    if (period_us) {
+        return; /* E179: locked to the refresh, by the frame's whole time (jim_os_tick) */
+    }
     uint32_t ms = us * FRAME_SHARE / 1000u;
     ms = ms < FRAME_MS ? FRAME_MS : ms > FRAME_MS_MAX ? FRAME_MS_MAX : ms;
     const int slow = ms > FRAME_MS, was = os.frame_ms > FRAME_MS;
@@ -2620,11 +2663,18 @@ void jim_os_tick(uint32_t now_ms)
             os.dirty = 1;
         }
     }
-    if (os.dirty && now_ms - os.last_present < (os.frame_ms ? os.frame_ms : FRAME_MS)) {
-        return; /* the frame clock: drawn at the next frame */
+    if (os.dirty) {
+        uint32_t period_us;
+        const uint32_t refreshes = jim_hal_refreshes(&period_us);
+        if (period_us ? refreshes - lock.last < lock.every
+                      : now_ms - os.last_present < (os.frame_ms ? os.frame_ms : FRAME_MS)) {
+            return; /* the frame clock: drawn at the next frame (E179: at the refresh it is locked to) */
+        }
+        lock.last = refreshes; /* E179: the next frame counts its refreshes from this one's start */
     }
     jim_os_pass_mark("shell");
     if (os.dirty) {
+        const uint32_t frame_start = jim_hal_cycles(); /* E179: the frame's whole time, for the lock */
         const jim_module *module = mode_module(os.mode); /* ABI 3: its main-loop work, once before each frame */
         if (module && module->idle && module->draw && !os.asleep && !os.standby && !os.settings && !os.finder &&
             !os.crash_lines && !os.help) { /* E104: nor under help, where its screen isn't drawn */
@@ -2637,6 +2687,16 @@ void jim_os_tick(uint32_t now_ms)
         present();
         jim_os_pass_mark("draw");
         os.last_present = now_ms;
+        uint32_t period_us;
+        (void)jim_hal_refreshes(&period_us);
+        const uint32_t per_us = jim_hal_cycles_hz() / 1000000u;
+        if (period_us && per_us) {
+            /* E179: the lock follows the frame's whole wall time, start to shown (the module's idle(), drawing, the
+             * keys read between strips, the wait for the panel to take the last frame), and a millisecond for the
+             * start's lag after the refresh: the present's own cost left those out, and 60 was chosen where it
+             * didn't fit (the unit, Gears: 15.6 ms of drawing, 21-24 ms a frame, frames 1 and 2 refreshes apart) */
+            lock_paced((jim_hal_cycles() - frame_start) / per_us + 1000u, period_us);
+        }
     }
 }
 

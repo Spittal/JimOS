@@ -15,7 +15,8 @@ The module says **what** is on the screen, once a frame; the core decides **how*
    the core's choice. The simulator plays the list too, so its goldens are the unit's frames.
 2. **A drawing API for line art**, in the manner of norns' (move, line, curve, arc, then stroke or fill; width, caps,
    joins), on svg.md's anti-aliased filler. Compiled SVG art becomes the same calls in the list.
-3. **Two panel frames, swapped on the refresh** (stage 3 below), locked at 60, 30 or 20 a second: no half-drawn frame.
+3. **Two panel frames, swapped on the refresh** (stage 3 below), locked at the panel's 42, or 21, or 14 a second (E179;
+   60 was assumed, the panel refreshes at 42.3): no half-drawn frame. Done (E169, E179).
 4. **Kept pictures from the core** (a cached layer for still art), replacing Gears' own 85 KB buffer. Built (E166),
    then deleted (E170): art that moves is redrawn every frame anyway, and drawing it into a kept picture in SDRAM was
    slower than drawing it into the strips in L1. One way to draw: `draw()`, once a frame.
@@ -31,8 +32,10 @@ The module says **what** is on the screen, once a frame; the core decides **how*
 - **The frame gaps are even already** (31/33/37 ms with the tape rolling): the tape's and sampler's choppiness isn't
   uneven or slow frames. What is left of the hypotheses below: whole-pixel steps (3) and half-drawn frames (4).
 
-**The goal (the owner, 2026-12-06): 60 frames a second, locked to the panel's refresh** (60 Hz: its tearing-effect
-signal, docs/hardware/display.md). A screen updates every refresh, or every second or third (60, 30, 20), never in
+**The goal (the owner, 2026-12-06): 60 frames a second, locked to the panel's refresh.** E179: the panel refreshes at
+42.3 Hz (23.67 ms: the stock application's frame sync, timer 1 at 90,180 PPI clocks of 80 MHz / 21, E23; the unit
+measures 23,672 us), so the panel's own rate, 42, is the ceiling; changing its timing would be a new panel write
+(SAFETY.md S8). A screen updates every refresh, or every second or third (42, 21, 14), never in
 between; it steps down when its presents don't fit with headroom or the audio load is high, and back up only after
 staying under for a while. The audio always comes first (it is an interrupt; the screen gives way). This is stage
 3's work: two frames, swapped on the refresh.
