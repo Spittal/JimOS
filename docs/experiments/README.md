@@ -9515,7 +9515,10 @@ application's `fm_radio.cpp:102 ((freq>=6400) && (freq<=10800))`: 64-108 MHz in 
 **Open:**
 - the chip's presence on the unit: a status read (address, read, no command byte), which the driver's reads don't do
   (they write a register first: to an Si47xx that is a command byte);
-- POWER_UP's arguments (its routine at 0x18BA) and the bytes exactly, from an emulator trace of TE-BOOT's test;
+- the bytes exactly as sent, from an emulator trace of TE-BOOT's test. Read statically meanwhile: POWER_UP (0x18BA,
+  its three bytes at 0xFF804910) is **01 50 05**: ARG1 0x50, the crystal oscillator on, GPO2 an output, function 0
+  (FM receive); ARG2 0x05, **analog audio out** (LOUT, ROUT). GET_REV is the one byte 0x10. Before POWER_UP, GP5 is
+  driven low and, after a delay, high (0x3BEC with 0, then 1): the reset;
 - where its audio goes: the test checks it apart from the line in and the mic ("crosshearing radio -> line in",
   "micradiogain" in the stock): an analog path into the codec, or the Si4705's digital output.
 
