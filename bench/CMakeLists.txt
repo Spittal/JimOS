@@ -120,3 +120,8 @@ jim_add_sim_executable(bench_sink_hottub_screen bench_sink_hottub_screen.c)
 target_link_libraries(bench_sink_hottub_screen PRIVATE jim_engine_sink jim_engine_hottub jim_gfx gcc)
 add_test(NAME bench_sink_hottub_screen COMMAND bench_sink_hottub_screen)
 set_tests_properties(bench_sink_hottub_screen PROPERTIES LABELS bench)
+# Bricks (FM): every stacking with 4 and 8 voices beside Gears' held4 and held8, and its screen; see bench_bricks.c.
+jim_add_sim_executable(bench_bricks bench_bricks.c)
+target_link_libraries(bench_bricks PRIVATE jim_engine_bricks jim_engine_gears jim_runtime jim_scenarios jim_gfx gcc)
+add_test(NAME bench_bricks COMMAND bench_bricks)
+set_tests_properties(bench_bricks PROPERTIES LABELS bench)

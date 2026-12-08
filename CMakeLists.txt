@@ -36,6 +36,7 @@ add_subdirectory(engines/collage) # the oscillator cluster (prototype)
 add_subdirectory(engines/fabric)  # the wavetable synth (prototype)
 add_subdirectory(engines/sink)    # the hard-sync synth
 add_subdirectory(engines/hottub)  # the analogue-model synth with lo-fi
+add_subdirectory(engines/bricks)  # the FM synth: four operators as bricks
 add_subdirectory(engines/tape)  # the tape (M4.7, tape.md)
 add_subdirectory(engines/drive)   # effects: the drive (M4.3)
 add_subdirectory(engines/eq)

@@ -8945,3 +8945,36 @@ centred voices (all but unison's) summed once into both sides took it to 205.4 (
 The screens (bench_sink_hottub_screen, eight notes, every part showing, list and strips): Sink 1.49 M cycles (3.7 ms in
 the simulator), Hot Tub 1.67 M (4.2 ms); about 5.6 and 6.3 ms on the unit at docs/drawing.md's 1.3-1.5x, under the 15
 ms for 42 a second. Not yet measured on the unit.
+
+## E19x-fm: Bricks, an FM synth (2026-12-07, fm lane; the owner: a proper FM synth, a hand building with toy bricks, side on)
+
+**What:** `engines/bricks`, four sine operators (phase modulation, the sine table interpolated) in six stackings:
+stack (4 on 3 on 2 on 1), branch (2 and 3 on 1, 4 on 3), 3 into 1, 2 + 2, 1 into 3, parallel; operator 4 feeds back
+on itself (the mean of its last two outputs). Blue the algorithm (a choice), green the depth (the index, squared on the
+knob, up to two cycles of phase at a modulator's full level), white the modulators' ratio (0.5, 1-12, a choice),
+orange the feedback; with shift, detune (up to 30 cents, the operators spread), mod decay and mod sustain (the
+modulators' envelope, 20 ms to 4 s), top ratio (operator 4's, harmonic or not: 1.41, 2.5, 3.5, 14). The index falls
+from C4 up and grows with the velocity. The shared voice (T2) plays the carriers' amp envelope. A one-pole high-pass
+(14 Hz) on the output takes out the DC a ratio of 1 leaves. Six presets (tower, e.piano, bell, bass, organ, brass).
+
+**The screen** (`draw()`, docs/drawing.md): the operators are toy bricks seen side on, 1 blue, 2 green, 3 white,
+4 orange; a brick resting on another modulates it, bricks side by side on the plate (blue: the algorithm's) are heard.
+A modulator's studs are its ratio (a half stud between harmonics), its height the depth (at rest, the sustain); the
+carriers light with their level and the modulators swell as a note strikes and settle as the index decays; a loop
+round the top brick is the feedback; detune pushes the bricks out of line. A hand (a warm tan, no encoder's) holds the
+top brick above its place and presses it home as the sound gets louder. Mod decay, which the picture doesn't show, is
+named in words top left while it turns. Goldens: `tests/ui/golden/bricks-*.png`.
+
+**Numbers** (`bench_bricks`, simulator cycles, a 32-frame block past the attack, everything up: full depth, feedback,
+detune): 8 voices 44 800-48 700 a block (15.4-16.7 % of the budget, 175-190 a sample a voice) against Gears' held8
+41 170 (14.1 %, 161); 4 voices 23 400-25 300 (8.0-8.7 %) against Gears' 21 389 (7.3 %); silent 1 888. Compiled code,
+in L1 on the unit E11's rule says within about 1 %; not measured on the unit. Getting there: one loop an operator over
+the span (in registers), the carriers adding straight into one mono sum shifted 3 bits down (no per-voice output
+pass; unison's voices alone spread into a side difference), 16 x 16 multiplies through `q15_mul_q31`, the operators'
+buffers in the host's audio scratch (384 bytes off the stack the audio interrupt shares with drawing). The screen with
+eight notes: 987 k cycles a frame (list and 8 strips), about 2.5 ms; the unit runs drawing 1.3-1.5x that. State 1408
+bytes (the host's), inside the synth's 1536-byte fast share.
+
+**Audio** (`jimos-render chords`, `audio_stats.py`): every stacking -22 to -20 dB rms, peaks -13 to -7 dB, no
+clipping, DC under -40 dB in any quarter second (before the high-pass a ratio of 1 put up to -13 dB of DC in the
+3 into 1); unison's voices spread (correlation 0.35-0.9). Not listened to: the owner's ears are the test.

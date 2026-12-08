@@ -23,6 +23,7 @@
 #include "jim/engines/sampler.h"
 #include "jim/engines/sine.h"
 #include "jim/engines/gears.h"
+#include "jim/engines/bricks.h"
 #include "jim/engines/tape.h"
 #include "jim/engines/sink.h"
 #include "jim/engines/hottub.h"
@@ -171,6 +172,7 @@ static void test_every_module(void)
         &jim_engine_drive,    &jim_engine_eq,
         &jim_engine_opto,     &jim_engine_filter,
         &jim_engine_sink,     &jim_engine_hottub,
+        &jim_engine_bricks,
     };
     for (unsigned i = 0; i < sizeof modules / sizeof modules[0]; i++) {
         check_module(modules[i]);

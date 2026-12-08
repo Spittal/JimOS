@@ -88,6 +88,7 @@
 #include "jim/engines/fabric.h"
 #include "jim/engines/sink.h"
 #include "jim/engines/hottub.h"
+#include "jim/engines/bricks.h"
 #include "jim/engines/gears.h"
 #include "jim/hal.h"
 #include "jim/os.h"
@@ -1124,6 +1125,7 @@ int main(int argc, char **argv)
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_fabric); /* the wavetable synth (prototype) */
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sink);   /* the hard-sync synth */
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_hottub); /* the analogue-model synth with lo-fi */
+    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_bricks); /* the FM synth */
     jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     static uint64_t idle_scratch[16384 / 8]; /* E101: as the unit's strip buffer */
     jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);

@@ -18,6 +18,7 @@ set(JIM_TESTS
     test_engine_fabric:jim_engine_fabric
     test_engine_sink:jim_engine_sink,jim_runtime,jim_scenarios
     test_engine_hottub:jim_engine_hottub,jim_runtime,jim_scenarios
+    test_bricks:jim_engine_bricks,jim_runtime,jim_scenarios
     test_ui:jim_ui
     test_gfx_blend:jim_gfx
     test_gfx_path:jim_gfx
@@ -59,6 +60,7 @@ set(JIM_TESTS
 set(JIM_TEST_SHARDS_BFIN
     test_eq:3
     test_engine_gears:3
+    test_bricks:4
     test_delay:7
     test_reverb:7
     test_engine_sine:2
@@ -69,6 +71,8 @@ set(JIM_TEST_SHARDS_BFIN
     test_drumsynth:2
     test_engine_sink:2
     test_engine_hottub:2
+    test_engine_toad:2
+    test_engine_collage:3
 )
 
 foreach(spec IN LISTS JIM_TESTS)
@@ -111,6 +115,7 @@ foreach(spec IN LISTS JIM_TESTS)
 endforeach()
 
 target_link_libraries(test_relocate PRIVATE jim_engine_opto jim_engine_filter) # E19x-optofilter
+target_link_libraries(test_relocate PRIVATE jim_engine_bricks) # the FM synth
 
 # Tests with their own minimal HAL: no storage (ADR 0009).
 target_sources(test_graph PRIVATE support/hal_store_none.c)
