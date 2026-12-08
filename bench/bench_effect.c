@@ -11,6 +11,8 @@
 #include "jim/engines/delay.h"
 #include "jim/engines/reverb.h"
 #include "jim/engines/lfo.h"
+#include "jim/engines/opto.h"
+#include "jim/engines/filter.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/platform/sim.h"
 
@@ -176,6 +178,22 @@ int main(void)
         { .type = JIM_EVENT_PARAM, .param = JIM_LFO_PARAM_SHAPE, .value = Q15_MAX },
         { .type = JIM_EVENT_PARAM, .param = JIM_LFO_PARAM_RATE, .value = Q15_MAX },
     };
+    /* Opto and the filter (E19x-optofilter): a control step every 16 frames, the rest per frame. */
+    static const jim_event squeezing[] = {
+        { .type = JIM_EVENT_PARAM, .param = JIM_OPTO_PARAM_REDUCTION, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_OPTO_PARAM_MODE, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_OPTO_PARAM_MIX, .value = 16000 },
+    };
+    failed |= bench(&jim_engine_opto, "defaults", 0, 0);
+    failed |= bench(&jim_engine_opto, "limiting hard, half wet", squeezing, 3);
+    static const jim_event sweeping[] = {
+        { .type = JIM_EVENT_PARAM, .param = JIM_FILTER_PARAM_RESONANCE, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_FILTER_PARAM_MODE, .value = 20000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_FILTER_PARAM_ENVELOPE, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_FILTER_PARAM_DRIVE, .value = Q15_MAX },
+    };
+    failed |= bench(&jim_engine_filter, "defaults", 0, 0);
+    failed |= bench(&jim_engine_filter, "resonant, envelope, driven", sweeping, 4);
     bench_modulator(&jim_engine_lfo, "sine", 0, 0);
     bench_modulator(&jim_engine_lfo, "random, 20 Hz", random_shape, 2);
     return failed;
