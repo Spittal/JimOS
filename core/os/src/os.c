@@ -2240,7 +2240,8 @@ static int stack_key(jim_key key, int down)
 /* ADR 0009's pages over a mode; 1 if `key` was theirs.
  *   T2 (synth, drum): the voice bank, if the source plays the shared voice (JIM_FLAG_VOICE); in drum mode the dynamic
  *   envelope, if the source takes it (JIM_FLAG_DRUM_ENV, E163).
- *   The sequencer key (synth, drum): the channel's note effect on, and its page; again on its page: off. Shift + it, or
+ *   The sequencer key (synth, drum): the channel's note effect on, and its page; on, from another page: its page; on
+ *   its page: off (the owner, 2026-12-07). Shift + it, or
  *   it with none chosen: the list. On the list: orange click plays the row's, blue click goes back. From tape or mixer
  *   mode: the sequencer of the instrument the keyboard plays, its page, on or off as it is (the owner, 2026-12-04).
  *   The tempo key: the clock's page; again: leaves it (unless its module takes it: tap tempo).
@@ -2320,8 +2321,10 @@ static int pages_key(jim_key key, int down)
                 }
             } else if (!channel_mode) { /* come from elsewhere: just its page */
                 os.over = OVER_NOTE;
-            } else { /* the owner (the OP-1's way): the channel's sequencer on or off, whichever it is; its page either way */
-                jim_os_note_on(c, !jim_os_note_is_on(c));
+            } else { /* the owner (2026-12-07): on, from another page, it opens its page; on its page, off; off, on */
+                if (os.over == OVER_NOTE || !jim_os_note_is_on(c)) {
+                    jim_os_note_on(c, !jim_os_note_is_on(c));
+                }
                 os.over = OVER_NOTE;
             }
         }

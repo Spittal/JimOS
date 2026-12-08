@@ -7,7 +7,9 @@ expect ui bar.crumbs == synth / 1/1 lfo
 press s1             # sound 1 has none
 press t4
 expect ui bar.crumbs == synth / no modulators
-press seq            # in synth mode the key turns the sequencer, restored on, off (as stock)
+press seq            # restored on: from another page the key opens its page
+expect ui bar.crumbs == sequencer / endless
+press seq            # on its page: off
 expect ui bar.crumbs == sequencer / off
 press seq            # and on again: its pattern as it was left
 expect ui bar.crumbs == sequencer / endless

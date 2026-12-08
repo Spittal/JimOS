@@ -28,8 +28,8 @@ press s1
 press t1
 expect ui bar.crumbs == synth / gears
 
-# The sequencer key (the owner, as stock): the channel's sequencer on or off, whichever is chosen, its page either way;
-# off, the page is an empty state. With none chosen yet, the first (endless) comes on. Shift + it: the list.
+# The sequencer key (the owner, as stock): off, it comes on with its page; on, from another page, it opens its page;
+# on its page, it goes off (the owner, 2026-12-07); off, the page is an empty state. With none chosen yet, the first (endless) comes on. Shift + it: the list.
 press seq
 expect ui bar.crumbs == sequencer / endless
 expect screen golden/m5-endless.png
@@ -60,7 +60,10 @@ expect ui bar.crumbs == sequencer / endless
 press seq
 press synth          # the synth's still on
 expect ui bar.crumbs == synth / gears
-press seq            # off from wherever
+press seq            # on, from another page: its page, still on
+expect ui bar.crumbs == sequencer / endless
+press seq            # on its page: off
+expect ui bar.crumbs == sequencer / off
 press synth
 # From tape or mixer (the owner, 2026-12-04): the sequencer of the instrument the keyboard plays, its page as it is
 # (on or off), in its mode
