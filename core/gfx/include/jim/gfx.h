@@ -86,6 +86,11 @@ typedef struct jim_list {
 
 jim_canvas jim_list_canvas(jim_list *list, uint16_t *words, uint32_t max_words, int width, int height);
 void jim_list_play(const jim_list *list, const jim_canvas *c);
+/* 1 when `a` and `b` are the same frame: both whole (neither overflowed), their words equal, and nothing in them read
+ * from outside the list when played (an image's pixels may have changed behind its pointer), so either played gives
+ * the other's pixels. E199: a screen redrawn with nothing changed (a module animating while still) is then not played
+ * again. Stops at the first word that differs. */
+int jim_list_same(const jim_list *a, const jim_list *b);
 
 #define JIM_GLYPH_W 5
 #define JIM_GLYPH_H 7

@@ -552,6 +552,51 @@ static void test_solid(void)
     CHECK_EQ_I(lit_count(), 0);
 }
 
+/* E199: two lists of the same scene are the same, whatever their buffers held before (a text's spare byte too); a
+ * changed colour, a list that overflowed or one with an image (its pixels read through a pointer) are not. */
+static uint16_t other_words[8192];
+
+static void scene_with_text(const jim_canvas *c, jim_rgb565 fill)
+{
+    screen(c);
+    jim_fill(c, 4, 4, 40, 12, fill);
+    (void)jim_text(c, 50, 4, 1, "ab", JIM_WHITE);  /* even: a spare byte in its last word */
+    (void)jim_text(c, 50, 14, 2, "abc", JIM_WHITE); /* odd */
+}
+
+static void test_same(void)
+{
+    for (uint32_t i = 0; i < (uint32_t)(sizeof list_words / sizeof list_words[0]); i++) {
+        list_words[i] = 0xAAAAu; /* what an earlier frame left */
+        other_words[i] = 0x5555u;
+    }
+    jim_list a, b;
+    jim_canvas ra = jim_list_canvas(&a, list_words, sizeof list_words / sizeof list_words[0], W, H);
+    jim_canvas rb = jim_list_canvas(&b, other_words, sizeof other_words / sizeof other_words[0], W, H);
+    scene_with_text(&ra, JIM_WHITE);
+    scene_with_text(&rb, JIM_WHITE);
+    CHECK(!a.overflow && !b.overflow);
+    CHECK(jim_list_same(&a, &b));
+    CHECK(jim_list_same(&b, &a));
+    rb = jim_list_canvas(&b, other_words, sizeof other_words / sizeof other_words[0], W, H);
+    scene_with_text(&rb, JIM_BLACK); /* one fill's colour */
+    CHECK(!jim_list_same(&a, &b));
+    rb = jim_list_canvas(&b, other_words, sizeof other_words / sizeof other_words[0], W, H);
+    screen(&rb); /* shorter */
+    CHECK(!jim_list_same(&a, &b));
+    rb = jim_list_canvas(&b, other_words, 64u, W, H); /* too small: it overflows */
+    scene_with_text(&rb, JIM_WHITE);
+    CHECK(b.overflow);
+    CHECK(!jim_list_same(&b, &b));
+    static const jim_rgb565 picture[4] = { JIM_WHITE, JIM_BLACK, JIM_BLACK, JIM_WHITE };
+    ra = jim_list_canvas(&a, list_words, sizeof list_words / sizeof list_words[0], W, H);
+    jim_image(&ra, picture, 2, 10, 10, 2, 2);
+    CHECK(!jim_list_same(&a, &a)); /* the same list, but its pixels may have changed behind the pointer */
+    ra = jim_list_canvas(&a, list_words, sizeof list_words / sizeof list_words[0], W, H);
+    rb = jim_list_canvas(&b, other_words, sizeof other_words / sizeof other_words[0], W, H);
+    CHECK(jim_list_same(&a, &b)); /* empty, both */
+}
+
 int main(void)
 {
     test_print("test_gfx_path\n");
@@ -562,5 +607,6 @@ int main(void)
     RUN(test_degenerate);
     RUN(test_solid);
     RUN(test_screen);
+    RUN(test_same);
     return test_summary();
 }

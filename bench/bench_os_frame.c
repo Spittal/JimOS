@@ -30,11 +30,35 @@ static jim_rgb565 played[W * H] __attribute__((aligned(4)));
 static uint16_t words[32768];
 static jim_list list;
 static uint32_t frame_cycles, frames_drawn, write_cycles, words_max, calls_max, differ;
-static int whole; /* 1: one canvas, the whole screen; 2: written down once, the list played into 8 strips */
+/* 1: one canvas, the whole screen; 2: written down once, the list played into 8 strips; 3: as 2, the unit's way since
+ * E199: two lists, and a list word for word the last one played isn't played again */
+static int whole;
+static uint16_t pair_words[2][32768];
+static jim_list pair[2];
+static int pair_at, pair_shown;
+static uint32_t frames_same;
 
 static uint32_t draw_frame(void)
 {
     const uint32_t f0 = jim_cycles();
+    if (whole == 3) {
+        const jim_canvas rec = jim_list_canvas(&pair[pair_at], pair_words[pair_at], 32768u, W, H);
+        jim_os_draw(&rec);
+        const int same = pair_shown && jim_list_same(&pair[pair_at], &pair[pair_at ^ 1]);
+        write_cycles += jim_cycles() - f0;
+        frames_same += (uint32_t)same;
+        if (!same) {
+            for (int s = 0; s < H / STRIP; s++) {
+                const jim_canvas c = { strip, W, STRIP, W, 0, s * STRIP, 0 };
+                jim_list_play(&pair[pair_at], &c);
+            }
+            pair_shown = !pair[pair_at].overflow;
+            pair_at ^= 1;
+        }
+        frame_cycles += jim_cycles() - f0;
+        frames_drawn++;
+        return 0;
+    }
     if (whole == 1) {
         const jim_canvas c = { screen, W, H, W, 0, 0, 0 };
         jim_os_draw(&c);
@@ -195,9 +219,13 @@ static void run(uint32_t *now, unsigned steps)
 /* FRAMES frames of what is on screen, each a full redraw, time moving between: in strips, then whole. */
 static void page(const char *label, uint32_t *now)
 {
-    uint32_t cycles[3];
-    words_max = calls_max = differ = 0;
-    for (whole = 0; whole < 3; whole++) {
+    uint32_t cycles[4], list_written = 0;
+    words_max = calls_max = differ = frames_same = 0;
+    pair_shown = 0;
+    for (whole = 0; whole < 4; whole++) {
+        if (whole == 3) { /* the list's figures, before the two lists' */
+            list_written = write_cycles / frames_drawn;
+        }
         frame_cycles = frames_drawn = write_cycles = 0;
         for (uint32_t f = 0; f < FRAMES; f++) {
             run(now, 1);
@@ -215,7 +243,7 @@ static void page(const char *label, uint32_t *now)
     jim_sim_puts(" | list ");
     jim_sim_put_u32(cycles[2]);
     jim_sim_puts(" (written ");
-    jim_sim_put_u32(write_cycles / frames_drawn);
+    jim_sim_put_u32(list_written);
     jim_sim_puts(", calls ");
     jim_sim_put_u32(calls_max);
     jim_sim_puts(", bytes ");
@@ -224,7 +252,15 @@ static void page(const char *label, uint32_t *now)
     jim_sim_put_u32(differ);
     jim_sim_puts(") | list over strips, per cent ");
     jim_sim_put_u32(cycles[0] ? cycles[2] / (cycles[0] / 100u) : 0u);
-    jim_sim_puts("\n");
+    jim_sim_puts(" | E199 two lists ");
+    jim_sim_put_u32(cycles[3]);
+    jim_sim_puts(" (written and compared ");
+    jim_sim_put_u32(write_cycles / frames_drawn);
+    jim_sim_puts(", not played ");
+    jim_sim_put_u32(frames_same);
+    jim_sim_puts(" of ");
+    jim_sim_put_u32(frames_drawn);
+    jim_sim_puts(")\n");
 }
 
 int main(void)

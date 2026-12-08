@@ -9125,6 +9125,49 @@ open the list looked stale (its cursor stayed on the line in): the owner asked f
 rather than a page's patch, hence ADR 0017. `tests/ui/jacks.jss` (the simulator's `jack [in] [out]`),
 `tests/test_signal.c`.
 
+
+## E199: A still screen isn't played again: the frame's list compared with the shown one's (2026-12-08, screen lane)
+
+**Why.** 0.1.1 on the unit with the owner's setup (Gears; the drum sampler with drive and FWFFT; the tape; master drive,
+opto and reverb; audio's interrupt 45-53 % of the processor) switched between 42 and 21 frames a second:
+`display: frames 214, present mean us 23039, draw mean us 21501 (list 8096, play 13404, sums 1285, copies 75, keys
+143, words 14304), blocks mean 0`. Reading the line: `list` is the list written (the page's draw(), wall us), `play`
+the list played into the 8 strips, `sums` the blocks' checksums, `copies` the changed blocks' memory DMA, `keys` the
+encoder reads between strips; **`words` is not a time** but the list's length in 16-bit words (28 KB, Gears' size).
+**`blocks mean 0` is the clue: nothing on the screen changed**, yet 21.5 ms of drawing went into it 42 times a second.
+A page whose module says it is animating while its picture stands still: in the simulator (a probe of each present's
+pixels, not kept) Gears drew 109 of 171 frames of its session identical to the one before, at 8-12 K words (its voices
+still on after the sound has gone, a turned part's pause); the drum sampler 22 of 60, the tape 76 of 193.
+
+**Changed** (general, the display path): `jim_list_same(a, b)` (jim/gfx.h, core/gfx/src/list.c): two lists are the
+same frame when neither overflowed, their words are equal and neither holds an image (its pixels are read through a
+pointer when played, and may have changed); it stops at the first word that differs. A text's last word had a spare
+byte left as the buffer held it: now zeroed, or the same text could compare different. The unit (`hal_op1.c`) keeps
+two lists, this present's and the shown frame's: a list word for word the shown one's (played, every block copied, no
+copy failed) is not played, checked, copied or swapped; the panel keeps showing its frame. The `display: frames`
+line now says how many: `frames N (same M), ...`. Pixels are unchanged by construction (every golden, 63 sessions).
+Tests: `test_gfx_path`'s `test_same` (garbage in both buffers, a changed colour, a shorter list, an overflow, an
+image, empty; without the spare byte zeroed it fails).
+
+**Simulator** (`bench_os_frame`, new column "E199 two lists"; cycles a frame; a page's frames include the shell's own
+presents, so even a moving page shows some not played):
+
+| Page | List played (before) | Written and compared, not played | Compare's cost |
+|---|---|---|---|
+| Gears, at rest (16.5 KB list) | 1,734,030 | 835,301 | about 39 k (0.1 ms) |
+| The tape, stopped | 469,353 | 163,067 | |
+| The mixer | 226,072 | 52,959 | |
+
+A still Gears frame: 1.73 M -> 0.84 M cycles (-52 %). A frame that changed pays the comparison only up to its first
+differing word. L1 unchanged (the lists are in SDRAM: 64 KB more there, in the write-back
+page).
+
+**On the unit (to measure):** the same still page's present should drop from 23 ms to about the list's 8-9 ms, and the
+lock hold 42 (`frames a second: 42` and no step to 21; `(same N)` close to the frame count; `blocks mean 0`). A page
+that really moves (Gears turning with a chord) is untouched by this: at this audio load its frame was 18.5 ms wall at
+41 % audio (E181), so about 23 ms at 53 %: borderline. Still to do if that one drops to 21: fewer instructions in
+Gears' moving frame, or Gears' `animating()` false while its picture is still (saves the list's 8 ms too).
+
 ## E200: The stack's worst case, checked, and brought under the margin (2026-12-08)
 
 **Why.** On the unit, the owner's setup (gears; the drum sampler with drive and FWFFT; tape; master drive, opto and
