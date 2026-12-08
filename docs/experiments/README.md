@@ -8844,3 +8844,42 @@ the key icons, the sequencer key, Fabric at the top), E190 (the screen stream at
 the setup restored, high speed, no warning, 0 late; recorded twice from it, the stream 0 dropped, turns logged; the
 stack's least free 404 bytes while streaming, 760 before); the emulator gate. The nets skipped (the owner: big
 milestones only). Not installed: the owner's copy.
+
+## E19x-tapepop: No pop at a take's edges: the tape's recording fades in and out (2026-12-07, tapepop lane)
+
+**The problem (the owner):** "pops at the start of audio when recording into the tape."
+
+**The cause:** recording wrote old audio plus the input from its first sample to its last (`rec_moved`, `rec_write`),
+so a sound already playing when recording started (a held note, a steady drone, the line in) began the take with a
+step the size of the input at that instant, and ended it with another where recording stopped: on playback, a pop
+at each edge of every take. Over silence the take jumps from 0; punched in over a take, from the old audio to old +
+input. Not stale memory: the take isn't in the table until committed, so playback reads the old audio until then, and
+the pool is written before it is read. Overdub keeps the old audio whole, so only the added input has an edge.
+
+**The test (`test_tape`, `test_no_pop_at_the_takes_edges`):** a 441 Hz sine at 12000 (its steepest step between
+samples 754) runs into the tape throughout; recorded from a stopped tape at 1000 for 0.1 s, then punched in over that
+take while playing (rec held from 2000 to 4000) at another phase. Playback's largest step between samples, from frame
+500 (after play's own motion fade-in): before the fix **8746** both times; after, **753** (the sine's own) and
+**1138** with the punch (the two sines' sum allows 1508).
+
+**The fix (engines/tape/tape.c):** a linear fade, 128 samples (2.9 ms), fixed point, at each end of a recording:
+- **In:** the input (after the record level) times n / 128 over the recording's first 128 frames (`rec_fade`, in the
+  state's padding: the size is unchanged).
+- **Out:** at the commit that ends a recording (stop, a punch let go, the loop's end stopping it, a jump, the pool
+  full), its last 128 samples become old + (written - old) x k / 128, k from 0 at the last sample, the old audio read
+  where the take lies (the table doesn't hold it yet): the take meets the old audio exactly. Linear is right here:
+  overdub adds, so only the input fades and the old audio never dips.
+- **Not faded:** a commit where the input goes on (the tape turning round, each pass of a loop overdub or a punch
+  round a loop): no dip at the loop's seam.
+
+**Goldens:** no audio golden holds a recording (53 sessions pass unchanged). `test_tape`'s exact expectations of what
+plays back (the ramp forwards, reversed, overdubbed, the region lift, both count-ins) now include the fade (`faded()`),
+and pass bit for bit.
+
+**Cost (simulator, compiled code):** `bench_tape` recording 1369.0 to 1384.2 cycles a frame (+1.1 %; the per-call
+fade branch is 6 instructions, the rest is code generation); playing, stopped and the others unchanged (1038.9,
+97.0). Each end of a take reads 128 old samples once.
+
+**Still to hear on the unit:** the coordinator's device check (a held note recorded, punched in and out, played back).
+Not changed: play from a stopped tape fades the tape's sound in by its motion, a step of an eighth a block (8
+blocks); a softer, separate edge, heard on any play, not only recording.

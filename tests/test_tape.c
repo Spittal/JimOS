@@ -3,6 +3,7 @@
  * reversed; overdub adds; the takes' edits (lift, drop, split, join, slide, erase) and the loop. The state is read
  * through what the tape's screen records (jim/ui.h), as the simulator's sessions do.
  */
+#include "jim/dsp/osc_sine.h"
 #include "jim/engines/tape.h"
 #include "jim/ui.h"
 #include "support/state_host.h"
@@ -144,14 +145,27 @@ static int plays_back(uint32_t frames, int32_t (*expect)(uint32_t))
     return bad == 0;
 }
 
+/* E19x-tapepop: input x, the i-th of a recording `len` samples long, over silence: faded in over the first 128 samples
+ * written and out over the last 128, as the tape does (x k / 128, k counted from either end). */
+static int32_t faded(int32_t x, uint32_t i, uint32_t len)
+{
+    if (i < 128u) {
+        x = (x * (int32_t)i) >> 7;
+    }
+    if (len - 1u - i < 128u) {
+        x = (x * (int32_t)(len - 1u - i)) >> 7;
+    }
+    return x;
+}
+
 static int32_t forwards(uint32_t frame)
 {
-    return frame < 1000u ? (int32_t)(frame + 1u) : 0;
+    return frame < 1000u ? faded((int32_t)(frame + 1u), frame, 1000u) : 0;
 }
 
 static int32_t forwards_long(uint32_t frame)
 {
-    return frame < 44100u ? (int32_t)((frame + 1u) & 0x3FFFu) : 0;
+    return frame < 44100u ? faded((int32_t)((frame + 1u) & 0x3FFFu), frame, 44100u) : 0;
 }
 
 static void test_records_and_plays_back(void)
@@ -165,7 +179,7 @@ static void test_records_and_plays_back(void)
 static int32_t backwards(uint32_t frame)
 {
     /* recorded with the tape running backwards from 1000 down to 1: the first sample written (1) is at 1000 */
-    return frame >= 1u && frame <= 1000u ? (int32_t)(1001u - frame) : 0;
+    return frame >= 1u && frame <= 1000u ? faded((int32_t)(1001u - frame), 1000u - frame, 1000u) : 0;
 }
 
 static void test_reverse_recording_plays_reversed(void)
@@ -189,7 +203,7 @@ static int32_t doubled(uint32_t frame)
     if (frame >= 1000u) {
         return 0;
     }
-    return (int32_t)(frame + 1u) + (int32_t)(frame + 1001u);
+    return faded((int32_t)(frame + 1u), frame, 1000u) + faded((int32_t)(frame + 1001u), frame, 1000u);
 }
 
 static void test_overdub_adds(void)
@@ -666,7 +680,7 @@ static uint32_t count_start; /* the ramp's value on the frame recording began */
 
 static int32_t from_count(uint32_t frame)
 {
-    return frame < 1000u ? (int32_t)((count_start + frame) & 0x3FFFu) : 0;
+    return frame < 1000u ? faded((int32_t)((count_start + frame) & 0x3FFFu), frame, 1000u) : 0;
 }
 
 /* Runs `frames` with the ramp as input and returns the largest output, the click's. */
@@ -961,6 +975,96 @@ static void test_tracks_sum_to_process(void)
     CHECK_EQ_I(track_buffers[JIM_TAPE_TRACKS][0] | track_buffers[JIM_TAPE_TRACKS + 1u][BLOCK - 1u], 0);
 }
 
+/* E19x-tapepop (the owner: "pops at the start of audio when recording into the tape"): a sound already playing when
+ * recording starts or stops (a held note, a steady sine) must not start or end the take with a step. A sine runs into
+ * the tape throughout; what is recorded is played back and no sample may jump further from the last than the sine's
+ * own steepest step allows. */
+static jim_phase sine_phase;
+#define SINE_STEP 42949673u /* 441 Hz: a period of 100 samples */
+#define SINE_AMP 12000      /* its steepest step: 2 pi 12000 / 100, 754 */
+
+static void run_sine(uint32_t frames, jim_phase step, int32_t amp)
+{
+    while (frames) {
+        const uint32_t n = frames < BLOCK ? frames : BLOCK;
+        for (uint32_t i = 0; i < n; i++) {
+            in_l[i] = in_r[i] = (q31)((jim_sine_at(sine_phase) >> 16) * amp / 32768) << 16;
+            sine_phase += step;
+        }
+        jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
+        frames -= n;
+    }
+}
+
+/* Plays `frames` from the start, silence in, and returns the largest step between two samples from frame `from` on
+ * (the motion's fade-in at play, over its first blocks, is left out: what is tested is the take's edges). */
+static int32_t largest_step(uint32_t from, uint32_t frames)
+{
+    to_start();
+    press(JIM_MKEY_PLAY, 0);
+    int32_t last = 0, most = 0;
+    for (uint32_t done = 0; done < frames;) {
+        const uint32_t n = frames - done < BLOCK ? frames - done : BLOCK;
+        for (uint32_t i = 0; i < n; i++) {
+            in_l[i] = in_r[i] = 0;
+        }
+        jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
+        for (uint32_t i = 0; i < n; i++) {
+            const int32_t v = out_l[i] >> 16, d = v > last ? v - last : last - v;
+            if (done + i > from && d > most) {
+                most = d;
+            }
+            last = v;
+        }
+        done += n;
+    }
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    return most;
+}
+
+static void test_no_pop_at_the_takes_edges(void)
+{
+    start();
+    sine_phase = 0x40000000u; /* at its peak: the worst place to start */
+    /* the head to 1000, the sine already sounding (a held note before recording) */
+    press(JIM_MKEY_PLAY, 0);
+    run_sine(1000, SINE_STEP, SINE_AMP);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    run_sine(BLOCK * 16u, SINE_STEP, SINE_AMP); /* at rest */
+    /* record + play: from 1000 for 4410 frames (0.1 s), then stop, the sine still sounding */
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    run_sine(4410, SINE_STEP, SINE_AMP);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    run_sine(BLOCK, SINE_STEP, SINE_AMP);
+    CHECK(note_is("tape.takes", "1"));
+    const int32_t recorded = largest_step(500, 6000);
+    test_print("    recorded take, largest step ");
+    test_print_int(recorded);
+    test_print("\n");
+    CHECK(recorded > 600 && recorded <= 800); /* the sine's own (754), no more */
+    /* a punch-in over it while playing, another phase of the sine: the sum's steps, at most twice the sine's */
+    to_start();
+    press(JIM_MKEY_PLAY, 0);
+    sine_phase = 0x20000000u;
+    run_sine(2000, SINE_STEP, SINE_AMP);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0); /* rec held: punched in at 2000 */
+    run_sine(2000, SINE_STEP, SINE_AMP);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0); /* let go at 4000 */
+    run_sine(1000, SINE_STEP, SINE_AMP);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    const int32_t punched = largest_step(500, 6000);
+    test_print("    punched in and out, largest step ");
+    test_print_int(punched);
+    test_print("\n");
+    CHECK(punched <= 1520);
+}
+
 int main(void)
 {
     test_print("test_tape\n");
@@ -992,5 +1096,6 @@ int main(void)
     RUN(test_speed_semitones);
     RUN(test_gain_shown);
     RUN(test_tracks_sum_to_process);
+    RUN(test_no_pop_at_the_takes_edges);
     return test_summary();
 }
