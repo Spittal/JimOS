@@ -182,13 +182,19 @@ int main(void)
      * forward one and the bins' work). */
     static const jim_event wild[] = {
         { .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_SHIFT, .value = 24000 },
-        { .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_GATE, .value = 20000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_GATE, .value = 26384 }, /* peaks */
         { .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_PHASE, .value = 28000 },
         { .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_SCRAMBLE, .value = 20000 },
-        { .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_CRUSH, .value = 10000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_BLUR_CRUSH, .value = 21384 }, /* crush */
+    };
+    static const jim_event ninefly[] = { /* the nineFly ideas: held bins, band gates, blur */
+        { .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_HOLD, .value = 20000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_GATE, .value = 8000 },  /* bands */
+        { .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_BLUR_CRUSH, .value = 4000 }, /* blur */
     };
     failed |= bench_with(&jim_engine_fwfft, "defaults", 0, 0, 1);
     failed |= bench_with(&jim_engine_fwfft, "shift, gate, whisper, scramble, crush", wild, 5, 1);
+    failed |= bench_with(&jim_engine_fwfft, "hold, bands, blur", ninefly, 3, 1);
     /* Moon: a tape in bulk, three heads read in bursts. */
     static const jim_event three_heads[] = {
         { .type = JIM_EVENT_PARAM, .param = JIM_MOON_PARAM_HEADS, .value = Q15_MAX },

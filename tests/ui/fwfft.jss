@@ -1,7 +1,7 @@
 # FWFFT, the spectral effect: added to the synth from the effects list, its page the UI kit's blocks under a picture
 # of stacked spectrum lines (the wet spectrum, newest at the front, each line hiding those behind it). Blue turns the
 # smear, a click freezes the spectrum (it sounds on after the keys are up, the lines held); green shifts every bin;
-# white gates; shift holds phase, scramble and crush. Run: jimos test. Goldens: golden/fwfft-*.png.
+# white gates (left: bands on 16ths, right: peaks); shift holds phase, scramble, blur/crush and hold. Run: jimos test. Goldens: golden/fwfft-*.png.
 
 down shift
 press t3
@@ -14,6 +14,7 @@ expect ui block.enc1.label == smear
 expect ui block.enc2.label == shift
 expect ui block.enc2 == 0hz                 # no shift: the middle
 expect ui block.enc3.label == gate
+expect ui block.enc3 == off                 # two-sided: off in the middle
 expect ui block.enc4.label == mix
 expect ui fwfft.state == live
 expect screen golden/fwfft-quiet.png        # no sound yet: flat lines
@@ -30,8 +31,14 @@ expect ui block.enc2 == +1033hz
 wait 600ms
 expect screen golden/fwfft-shifted.png
 turn enc2 -6
+turn enc3 -15                               # left: bands muted on 16ths
+expect ui block.enc3 == bands 30%
+turn enc3 30                                # right: all but the peaks
+expect ui block.enc3 == peaks 29%
+turn enc3 -15
+expect ui block.enc3 == off
 
-# Shift: phase, scramble, crush
+# Shift: phase, scramble, blur/crush, hold
 down shift
 expect ui blocks == shift
 expect ui block.shift.enc1.label == phase
@@ -40,13 +47,22 @@ turn enc1 50                                # the middle: every bin lined up, a 
 expect ui block.shift.enc1 == robot
 turn enc2 40
 expect ui block.shift.enc2 == 13 bins
-turn enc3 30
+expect ui block.shift.enc3.label == blur/crush
+expect ui block.shift.enc3 == off
+turn enc3 -15                               # left: blurred
+expect ui block.shift.enc3 == blur 30%
+turn enc3 30                                # right: crushed
 expect ui block.shift.enc3 == 8 bins
+expect ui block.shift.enc4.label == hold
+expect ui block.shift.enc4 == off
+turn enc4 30
+expect ui block.shift.enc4 == 89ms           # on average
 wait 500ms
 expect screen golden/fwfft-shift.png
 turn enc1 -50
 turn enc2 -40
-turn enc3 -30
+turn enc3 -15
+turn enc4 -30
 up shift
 
 # Freeze: the spectrum held, sounding on after the keys are up; again: let go

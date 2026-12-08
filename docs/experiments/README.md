@@ -9407,3 +9407,51 @@ holds is playing. The bigger setup has to be put back by hand to see it restore 
 **Also:** `tools/check_stack.py` compares real paths (a checkout under /tmp is /private/tmp's: the compiler's titles
 and the checker's root disagreed, and every listed call through a pointer looked unlisted).
 
+
+## E205: FWFFT's hold, band gates and blur, after Autechre's nineFly (2026-12-08)
+
+**Question.** The owner pointed at the first minute of nineFly (*NTS Session 3*) as "FFT magic". What does its
+spectrum show, and can FWFFT do it?
+
+**What its spectrum shows** (the owner's 96 kHz FLAC, ffmpeg's `showspectrumpic`; not listened to). 0-2 kHz at about
+2.5 Hz a row: thin, dead-steady sines at unrelated frequencies (about 590, 760, 1020, 1140, 1310 Hz), each 0.2-1 s,
+starting and stopping hard: peaks held and let go, each in its own time. Beside them, soft round blobs, 150-200 ms,
+stacked in columns: a spectrum blurred in frequency and time. Above 14 kHz, blocks with straight edges at 14.4 and
+18 kHz, gated with the beat. The fans near 18 kHz recur at 36 kHz: a ringing tone and its harmonic, not processing.
+
+**Built** (the owner chose to fold the new controls into the like ones). **Hold** (shift + orange, the free slot):
+each bin, when its count runs out, takes the level and turn it has now and keeps them for a random 1-2H frames (H 23
+ms to 2.1 s on average); its angle turns on as it last did, so a held peak is a steady sine at its true pitch even at
+172 Hz a bin. **Gate** two-sided, off in the middle: right as before; left, 8 bands muted on 16ths in a one-bar
+pattern each (the transport's 16ths while it plays, else its tempo). **Crush** became **blur/crush**, off in the
+middle: right as before; left, the levels blurred across the bins (a one-pole up and one down). Each right half is
+the old control over its whole travel: the golden's events moved there (20000 to 26384, 9000 to 20884) and its hash
+is unchanged.
+
+**The blur needed noise.** Blurring the levels alone spread nothing: a vocoder's bins near a tone all turn at its
+rate, so they all play the tone (3 bins away: -173.6 dB sharp, -180.6 blurred). The level a bin gains from the blur
+now goes out at a random angle each frame: -48.6 dB there, 125 dB up (`test_blur_spreads`).
+
+**Seen** (the simulator, a chord through FWFFT, `jimos record`, its spectrogram). Hold with the gate's peaks: steady
+lines starting and stopping each in its own time; bands: sharp dark gaps on the 16ths, different per band; blur:
+peaks filled out into noisy patches. Held bins of one partial can beat against each other (a fine ripple on a line)
+when the sound moves: they took their angles at different times.
+
+**Cycles** (simulator estimate, `bench_effect`, a frame):
+
+| FWFFT | before | after |
+|---|---|---|
+| defaults | 1,126.2 | 1,130.3 |
+| shift, gate, whisper, scramble, crush | 1,218.2 | 1,207.8 |
+| hold, bands, blur | | 1,257.1 |
+
+The first try cost the defaults 1,188.8 (+5.6 %) with every new control off: a branch for the hold in the levels'
+loop (22 cycles a frame), and the output loop's two copies inlined side by side (13: the compiler did less for both).
+The hold is now a pass of its own, the bands too, and the output loop's copy with the hold's and the blur's work is
+out of line. Bulk 10.8 to 12.6 KB (the holds, the levels before the blur).
+
+**Saved setups:** a parameter's value is kept as it is, so an FWFFT saved before this with gate or crush at 0 (off
+then) comes back with nearly every band muted or the widest blur: turn them to the middle. Values aren't versioned
+in the module ABI; a migration would need a hook there.
+
+**Not done:** on the unit (FWFFT's per mille there; E202 measured 157 at defaults).

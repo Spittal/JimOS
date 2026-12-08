@@ -9,9 +9,21 @@
  *   bins    each bin as a level and an angle (CORDIC, 12 steps: within 0.03 degrees), then, in order:
  *           smear   the level follows the bin's with a one-pole, live (0) to over about 3 s: 2^(-10 v) of the way a
  *                   frame; frozen (blue's click), it holds, and the angle keeps turning as it last did
- *           gate    a level under the threshold t (a share of the loudest bin's) is gone, between t and 2t it rises
- *                   from 0 to 2t (no division, no step); t is 0.7 x 2^(-10 (1 - v)): -63 to -3 dB, off at 0
- *           crush   runs of g bins (1 to 24) all take their first one's level: a coarse, stepped spectrum
+ *           hold    (not while frozen) each bin, when its count runs out, takes the level and the turn it has now and
+ *                   keeps them for a random 1 to 2H frames (H 8 to 724: 23 ms to 2.1 s on average), its angle turning
+ *                   on as it last did: steady tones that start and stop each in its own time (the owner, after
+ *                   Autechre's nineFly, 2026-12-08: thin held sines, with the gate only the peaks)
+ *           gate    two-sided, off in the middle (a detent). Right: a level under the threshold t (a share of the
+ *                   loudest bin's) is gone, between t and 2t it rises from 0 to 2t (no division, no step); t is
+ *                   0.7 x 2^(-10 (1 - v)), v the right half as 0..1: -63 to -3 dB. Left: the bins in 8 bands (an
+ *                   octave each below 4 kHz, then 4-6.9, 6.9-11, 11-16.5, 16.5-22 kHz) muted on 16ths, each band in
+ *                   a one-bar pattern of its own (a hash of the band and the step), up to 7/8 of them at the end: the
+ *                   transport's 16ths while it plays, else 16ths at its tempo (120 BPM without one)
+ *           blur/crush  two-sided, off in the middle. Right: runs of g bins (2 to 24) all take their first one's
+ *                   level: a coarse, stepped spectrum. Left: the levels blurred across the bins, a one-pole up the
+ *                   bins and another down them (no phase: the blur is symmetric), its pole a = 2^(-4 u), u the left
+ *                   half as 0..1: from none to about 16 bins (2.7 kHz) wide. After the gate: peaks blurred into
+ *                   soft round blobs, with the smear blurred in time too
  *           shift   bin k takes bin k - s's level (s -48..48 bins, +-8 kHz): the partials all move by the same
  *                   number of hertz, so harmonics stop being harmonic (metallic, bell-like)
  *           scramble  and bin k + r (r a hash of k and the time, -d..d, rolled again every 8 frames: 23 ms):
@@ -33,7 +45,7 @@
  * mix glides per frame (1/128 of the way, as the drive's); the bins' controls change a frame at a time, and the
  * windows' overlap crossfades each change over 2.9 ms.
  *
- * Memory: the rings, the bins' arrays and two tables (the window, the twiddles) in bulk (11 KB: SDRAM on the unit),
+ * Memory: the rings, the bins' arrays and two tables (the window, the twiddles) in bulk (12.6 KB: SDRAM on the unit),
  * read and written in runs (a 16-frame sub-block's words in one burst, the bins' arrays in order); the transform in
  * the host's audio scratch (exactly 1 KB), or the end of bulk if there is none. No bulk: the input passes through.
  *
@@ -70,6 +82,12 @@
 #define SCRAMBLE_MOST 32u
 #define CRUSH_MOST 24u
 #define SCRAMBLE_HOPS_SHIFT 3      /* the scramble rolled again every 8 frames */
+#define DETENT 330                 /* either side of a two-sided control's middle: the middle itself */
+#define HOLD_MOST 724u             /* frames a hold on average at the end: 2.1 s */
+#define BAND_COUNT 8u
+#define BAND_MOST 57344u           /* 7/8 of the bands muted at the end, of 65536 */
+#define TICKS_A_STEP (JIM_PPQN / 4u)
+#define FREE_STEP_Q16 361267200u   /* a 16th at 120 BPM: 5512.5 frames, Q16 */
 
 /* The picture's history */
 #define POINTS 28u
@@ -95,7 +113,11 @@ _Static_assert(EASE + 1u == 4u, "the picture's ends ease in quarters (visual: a 
 #define HISTORY_AT (PEAK_AT + 32u)   /* LINES x POINTS bytes */
 #define WINDOW_AT (HISTORY_AT + LINES * POINTS / 4u) /* the sine window, N words (init) */
 #define TWIDDLE_AT (WINDOW_AT + N)  /* W^k, k = 1..64, as complex: the inverse's unpacking (init) */
-#define SCRATCH_AT (TWIDDLE_AT + N / 2u + 2u)
+#define HOLD_LEVEL_AT (TWIDDLE_AT + N / 2u + 2u) /* each bin's held level */
+#define HOLD_DEV_AT (HOLD_LEVEL_AT + BINS)       /* and its held turn's deviation */
+#define HOLD_LEFT_AT (HOLD_DEV_AT + BINS)        /* and the frames it holds them yet, 16 bits each */
+#define SHARP_AT (HOLD_LEFT_AT + BINS / 2u)    /* each bin's level before the blur */
+#define SCRATCH_AT (SHARP_AT + BINS)
 #define BULK_WORDS (SCRATCH_AT + N)
 
 static const q31 silence[SUB];
@@ -115,6 +137,9 @@ static const q31 exp2_down_table[17] = {
 static const uint8_t band_first[POINTS + 1u] = { 1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
                                                  16, 17, 19, 23, 27, 32, 38, 45, 54, 64, 76, 91, 108, 128 };
 
+/* The band gates' bands: band b is bins band_edge[b] .. band_edge[b + 1] - 1 (172 Hz a bin). */
+static const uint8_t band_edge[BAND_COUNT + 1u] = { 1, 3, 6, 12, 24, 40, 64, 96, 128 };
+
 typedef struct glider {
     q31 value, target;
 } glider;
@@ -130,7 +155,14 @@ typedef struct fwfft_state {
     glider mix;
     q31 smear;          /* of the way a frame: Q31_MAX live */
     q31 gate;           /* the threshold's share of the loudest bin; 0 off */
-    q15 shift_v, phase_v, smear_v, scramble_v, crush_v;
+    q31 blur;           /* the blur's pole: of the way a bin; 0 off */
+    const jim_clock *clock; /* the transport's (the core's state, read only), or null */
+    uint32_t step;      /* 16ths counted here when the transport doesn't play */
+    uint32_t step_q16;  /* frames into the 16th, Q16 */
+    uint32_t live[BINS / 32u]; /* bit k: bin k this frame is the sound as it is now (not frozen or held) */
+    uint16_t hold;      /* frames a hold on average; 0 off */
+    uint16_t bands;     /* the share of bands muted, of 65536; 0 off */
+    q15 shift_v, phase_v, smear_v, scramble_v, gate_v, blur_crush_v, hold_v;
     int8_t shift;       /* bins */
     uint8_t scramble;   /* bins either way */
     uint8_t crush;      /* bins a run */
@@ -184,6 +216,19 @@ JIM_INLINE uint32_t next_random(uint32_t seed)
 
 /* ---- the controls ---- */
 
+/* A two-sided control's value as its side's amount, 0..Q15_MAX: right of the middle positive, left negative, the
+ * middle and a detent either side of it 0. Each half is twice as fine as the whole: the right half is exactly what
+ * the one-sided control it grew from was over its whole travel. */
+static int32_t sided(q15 v)
+{
+    int32_t d = (int32_t)v - 16384;
+    if (d > -DETENT && d < DETENT) {
+        return 0;
+    }
+    d *= 2;
+    return d > Q15_MAX ? Q15_MAX : d < -Q15_MAX ? -Q15_MAX : d;
+}
+
 static void set_param(fwfft_state *s, uint8_t index, q15 v)
 {
     v = v < 0 ? 0 : v;
@@ -196,9 +241,13 @@ static void set_param(fwfft_state *s, uint8_t index, q15 v)
         s->shift_v = v;
         s->shift = (int8_t)((((int32_t)v * (2 * SHIFT_MOST + 1)) >> 15) - SHIFT_MOST);
         break;
-    case JIM_FWFFT_PARAM_GATE:
-        s->gate = v == 0 ? 0 : q31_mul_q31(exp2_down((int32_t)(Q15_MAX - v) * 20), GATE_TOP);
+    case JIM_FWFFT_PARAM_GATE: {
+        const int32_t g = sided(v);
+        s->gate_v = v;
+        s->gate = g <= 0 ? 0 : q31_mul_q31(exp2_down((Q15_MAX - g) * 20), GATE_TOP);
+        s->bands = (uint16_t)(g >= 0 ? 0u : ((uint32_t)-g * (BAND_MOST >> 8)) >> 7); /* of 65536 */
         break;
+    }
     case JIM_FWFFT_PARAM_MIX: s->mix.target = q15_to_q31(v); break;
     case JIM_FWFFT_PARAM_PHASE: /* a detent either side of the middle is the robot itself */
         s->phase_v = v > 16384 - 330 && v < 16384 + 330 ? 16384 : v;
@@ -207,9 +256,23 @@ static void set_param(fwfft_state *s, uint8_t index, q15 v)
         s->scramble_v = v;
         s->scramble = (uint8_t)(((uint32_t)v * (SCRAMBLE_MOST + 1u)) >> 15);
         break;
-    case JIM_FWFFT_PARAM_CRUSH:
-        s->crush_v = v;
-        s->crush = (uint8_t)(1u + (((uint32_t)v * CRUSH_MOST) >> 15));
+    case JIM_FWFFT_PARAM_BLUR_CRUSH: {
+        const int32_t g = sided(v);
+        s->blur_crush_v = v;
+        s->crush = (uint8_t)(1u + (g > 0 ? ((uint32_t)g * CRUSH_MOST) >> 15 : 0u));
+        s->blur = g >= 0 ? 0 : exp2_down(-g * 8); /* 2^(-4 u) */
+        break;
+    }
+    case JIM_FWFFT_PARAM_HOLD:
+        if (v != 0 && s->hold == 0u && s->bulk != NULL) { /* on: every bin takes the sound as it is now */
+            uint16_t *left = (uint16_t *)(s->bulk + HOLD_LEFT_AT);
+            for (uint32_t k = 0; k < BINS; k++) {
+                left[k] = 0;
+            }
+        }
+        s->hold_v = v;
+        s->hold = (uint16_t)(v == 0 ? 0 : q31_mul_q31(exp2_down((Q15_MAX - v) * 13), (q31)HOLD_MOST)); /* 2^(6.5 v) */
+        s->hold = s->hold == 0u && v != 0 ? 1u : s->hold;
         break;
     default: break;
     }
@@ -233,6 +296,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
                          : s->bulk + SCRATCH_AT;
     }
     s->seed = 1u;
+    s->clock = config->state != NULL ? &config->state->transport.clock : NULL; /* read, never written (ABI 7) */
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         if (jim_engine_fwfft.params[i].name != NULL) {
             set_param(s, i, jim_engine_fwfft.params[i].initial);
@@ -298,6 +362,86 @@ static void push_line(fwfft_state *s)
 
 /* ---- the two halves of a frame's work ---- */
 
+/* Each bin out: its source (shift, scramble), its angle (the phase vocoder's, the phase control), rectangular; with
+ * `fancy` (a constant: a copy each), also the hold's live bins and the blur's noise. The randomness's seed back. */
+JIM_INLINE uint32_t bins_out(fwfft_state *s, const jim_complex *bin, uint32_t seed, const int fancy)
+{
+    int32_t *bulk = s->bulk;
+    jim_complex *spec = (jim_complex *)(bulk + SPEC_AT);
+    uint32_t *out_angle = (uint32_t *)(bulk + ANGLE_AT);
+    q31 *peak = bulk + PEAK_AT;
+    const int32_t shift = s->shift;
+    const uint32_t spread = s->scramble, epoch = s->hops >> SCRAMBLE_HOPS_SHIFT;
+    const q15 phase = s->phase_v;
+    const q31 towards = phase < 16384 ? (q31)((uint32_t)phase << 17) : Q31_MAX;          /* 0..1 to the robot */
+    const q31 scatter = phase > 16384 ? (q31)((uint32_t)(phase - 16384) << 17) : 0;      /* 0..1 at random */
+    const int frozen = s->frozen;
+    const q31 blur = s->blur;
+    const q31 *sharp = bulk + SHARP_AT;
+    const uint32_t *heard = (const uint32_t *)(bulk + HEARD_AT);
+    uint32_t band = 0;
+    uint32_t live[BINS / 32u]; /* a copy the stores below can't alias */
+    for (uint32_t i = 0; i < BINS / 32u; i++) {
+        live[i] = s->live[i];
+    }
+    /* DC and the top bin pass as they are (a frame's mean is part of it), but for a freeze, which holds none */
+    spec[0] = frozen ? (jim_complex){ 0, 0 } : bin[0];
+#pragma GCC unroll 1
+    for (uint32_t k = 1; k < BINS; k++) {
+        int32_t from_bin = (int32_t)k - shift;
+        if (spread != 0u) {
+            uint32_t h = (k * 0x9E3779B1u) ^ (epoch * 0x85EBCA77u);
+            h ^= h >> 15;
+            h *= 0x2C1B3C6Du;
+            h ^= h >> 12;
+            from_bin += (int32_t)(((h >> 16) * (2u * spread + 1u)) >> 16) - (int32_t)spread;
+        }
+        q31 m = 0;
+        int32_t d = 0;
+        q31 extra = 0; /* the level the blur brought: at a random angle, as noise */
+        if (from_bin >= 1 && from_bin < (int32_t)BINS) {
+            m = bin[from_bin].re;
+            d = bin[from_bin].im;
+            if (fancy && blur != 0 && m > sharp[from_bin]) {
+                extra = m - sharp[from_bin];
+                m = sharp[from_bin];
+            }
+        }
+        const int as_heard = from_bin == (int32_t)k && (fancy ? (live[k >> 5] >> (k & 31u)) & 1u : !frozen);
+        uint32_t a = as_heard ? heard[k] : out_angle[k] + k * HALF_TURN + (uint32_t)d;
+        out_angle[k] = a;
+        if (phase != 0) {
+            uint32_t robot = k * HALF_TURN - 0x40000000u; /* every bin lined up on the frame's middle, odd about it */
+            a += (uint32_t)q31_mul_q31((int32_t)(robot - a), towards);
+            if (scatter != 0) {
+                seed = next_random(seed);
+                a += (uint32_t)q31_mul_q31((int32_t)seed, scatter);
+            }
+        }
+        q31 half = q31_mul_q31(m, INV_CORDIC_GAIN); /* |X| / 2 */
+        q31 re = q31_mul_q31(half, jim_sine_at(a + 0x40000000u));
+        q31 im = q31_mul_q31(half, jim_sine_at(a));
+        if (fancy && extra != 0) {
+            const q31 more = q31_mul_q31(extra, INV_CORDIC_GAIN);
+            seed = next_random(seed);
+            re = q31_add_sat(re, q31_mul_q31(more, jim_sine_at(seed + 0x40000000u)));
+            im = q31_add_sat(im, q31_mul_q31(more, jim_sine_at(seed)));
+            half = q31_add_sat(half, more);
+        }
+        spec[k] = (jim_complex){ q31_add_sat(re, re), q31_add_sat(im, im) };
+        band += k >= band_first[band + 1u] ? 1u : 0u;
+        peak[band] = half > peak[band] ? half : peak[band];
+    }
+    return seed;
+}
+
+/* The copy with the hold's and the blur's work, out of line: inlined beside the plain one, it cost the plain one 13
+ * cycles a frame (simulator: the compiler did less for both). */
+static __attribute__((noinline)) uint32_t bins_out_fancy(fwfft_state *s, const jim_complex *bin, uint32_t seed)
+{
+    return bins_out(s, bin, seed, 1);
+}
+
 /* On the frame's boundary: the last N inputs windowed and transformed, the bins played with, the spectrum to bulk. */
 static void analyse(fwfft_state *s)
 {
@@ -318,7 +462,15 @@ static void analyse(fwfft_state *s)
     int32_t *dev = bulk + DEV_AT;
     const q31 smear = s->smear;
     const int frozen = s->frozen;
+    const uint32_t hold = s->hold;
+    q31 *hold_level = bulk + HOLD_LEVEL_AT;
+    int32_t *hold_dev = bulk + HOLD_DEV_AT;
+    uint16_t *hold_left = (uint16_t *)(bulk + HOLD_LEFT_AT);
+    uint32_t seed = s->seed;
     q31 loudest = 0;
+    for (uint32_t i = 0; i < BINS / 32u; i++) {
+        s->live[i] = frozen ? 0u : ~0u;
+    }
 #pragma GCC unroll 1
     for (uint32_t k = 1; k < BINS; k++) {
         uint32_t angle;
@@ -337,7 +489,58 @@ static void analyse(fwfft_state *s)
         loudest = m > loudest ? m : loudest;
     }
 
-    /* The gate and the crush, in place on the levels. */
+    /* The hold, a pass of its own (none at all when off: the loop above is as cheap as it was). */
+    if (hold != 0u && !frozen) {
+        loudest = 0;
+#pragma GCC unroll 1
+        for (uint32_t k = 1; k < BINS; k++) {
+            uint32_t left = hold_left[k];
+            left = left >= 2u * hold ? 2u * hold - 1u : left; /* turned down: no hold longer than the longest now */
+            if (left == 0u) { /* taken as it is now, and held from the next frame on */
+                seed = next_random(seed);
+                left = ((seed >> 16) * (2u * hold)) >> 16; /* 0..2H-1 frames more */
+                hold_level[k] = bin[k].re;
+                hold_dev[k] = bin[k].im;
+            } else {
+                left--;
+                bin[k] = (jim_complex){ hold_level[k], hold_dev[k] };
+                s->live[k >> 5] &= ~(1u << (k & 31u));
+            }
+            hold_left[k] = (uint16_t)left;
+            loudest = bin[k].re > loudest ? bin[k].re : loudest;
+        }
+    }
+
+    /* The band gates' 16th: the transport's while it plays, else counted here at its tempo (120 BPM without one). */
+    const jim_clock *clock = s->clock;
+    const uint32_t step_frames = clock != NULL && clock->frames_per_tick_q16 != 0u
+                                     ? clock->frames_per_tick_q16 * TICKS_A_STEP
+                                     : FREE_STEP_Q16;
+    s->step_q16 += HOP << 16;
+    while (s->step_q16 >= step_frames) {
+        s->step_q16 -= step_frames;
+        s->step++;
+    }
+    const uint32_t step = clock != NULL && clock->running ? clock->tick / TICKS_A_STEP : s->step;
+    uint32_t muted = 0; /* bit b: band b silent this 16th */
+    if (s->bands != 0u) {
+        for (uint32_t b = 0; b < BAND_COUNT; b++) {
+            uint32_t h = (b * 0x9E3779B1u) ^ ((step & 15u) * 0x85EBCA77u) ^ 0x27D4EB2Fu;
+            h ^= h >> 15;
+            h *= 0x2C1B3C6Du;
+            h ^= h >> 12;
+            muted |= ((h >> 16) < s->bands ? 1u : 0u) << b;
+        }
+    }
+
+    /* The bands muted, then the gate and the crush, in place on the levels. */
+    for (uint32_t b = 0; muted != 0u && b < BAND_COUNT; b++) {
+        if ((muted >> b) & 1u) {
+            for (uint32_t k = band_edge[b]; k < band_edge[b + 1u]; k++) {
+                bin[k].re = 0;
+            }
+        }
+    }
     const q31 threshold = q31_mul_q31(loudest, s->gate);
     const q31 twice = threshold << 1;
     const uint32_t run = s->crush;
@@ -357,52 +560,29 @@ static void analyse(fwfft_state *s)
         bin[k].re = held;
     }
 
-    /* Each bin out: its source (shift, scramble), its angle (the phase vocoder's, the phase control), rectangular. */
-    jim_complex *spec = (jim_complex *)(bulk + SPEC_AT);
-    uint32_t *out_angle = (uint32_t *)(bulk + ANGLE_AT);
-    q31 *peak = bulk + PEAK_AT;
-    const int32_t shift = s->shift;
-    const uint32_t spread = s->scramble, epoch = s->hops >> SCRAMBLE_HOPS_SHIFT;
-    const q15 phase = s->phase_v;
-    const q31 towards = phase < 16384 ? (q31)((uint32_t)phase << 17) : Q31_MAX;          /* 0..1 to the robot */
-    const q31 scatter = phase > 16384 ? (q31)((uint32_t)(phase - 16384) << 17) : 0;      /* 0..1 at random */
-    uint32_t seed = s->seed;
-    uint32_t band = 0;
-    /* DC and the top bin pass as they are (a frame's mean is part of it), but for a freeze, which holds none */
-    spec[0] = frozen ? (jim_complex){ 0, 0 } : bin[0];
+    /* The blur: a one-pole up the bins, then one down them (the levels are >= 0: no overflow). */
+    const q31 blur = s->blur;
+    q31 *sharp = bulk + SHARP_AT;
+    if (blur != 0) {
 #pragma GCC unroll 1
-    for (uint32_t k = 1; k < BINS; k++) {
-        int32_t from_bin = (int32_t)k - shift;
-        if (spread != 0u) {
-            uint32_t h = (k * 0x9E3779B1u) ^ (epoch * 0x85EBCA77u);
-            h ^= h >> 15;
-            h *= 0x2C1B3C6Du;
-            h ^= h >> 12;
-            from_bin += (int32_t)(((h >> 16) * (2u * spread + 1u)) >> 16) - (int32_t)spread;
+        for (uint32_t k = 1; k < BINS; k++) {
+            sharp[k] = bin[k].re;
         }
-        q31 m = 0;
-        int32_t d = 0;
-        if (from_bin >= 1 && from_bin < (int32_t)BINS) {
-            m = bin[from_bin].re;
-            d = bin[from_bin].im;
+        q31 y = bin[1].re;
+#pragma GCC unroll 1
+        for (uint32_t k = 1; k < BINS; k++) {
+            y += q31_mul_q31(bin[k].re - y, blur);
+            bin[k].re = y;
         }
-        uint32_t a = (from_bin == (int32_t)k && !frozen) ? heard[k] : out_angle[k] + k * HALF_TURN + (uint32_t)d;
-        out_angle[k] = a;
-        if (phase != 0) {
-            uint32_t robot = k * HALF_TURN - 0x40000000u; /* every bin lined up on the frame's middle, odd about it */
-            a += (uint32_t)q31_mul_q31((int32_t)(robot - a), towards);
-            if (scatter != 0) {
-                seed = next_random(seed);
-                a += (uint32_t)q31_mul_q31((int32_t)seed, scatter);
-            }
+#pragma GCC unroll 1
+        for (uint32_t k = BINS - 1u; k >= 1u; k--) {
+            y += q31_mul_q31(bin[k].re - y, blur);
+            bin[k].re = y;
         }
-        q31 half = q31_mul_q31(m, INV_CORDIC_GAIN); /* |X| / 2 */
-        q31 re = q31_mul_q31(half, jim_sine_at(a + 0x40000000u));
-        q31 im = q31_mul_q31(half, jim_sine_at(a));
-        spec[k] = (jim_complex){ q31_add_sat(re, re), q31_add_sat(im, im) };
-        band += k >= band_first[band + 1u] ? 1u : 0u;
-        peak[band] = half > peak[band] ? half : peak[band];
     }
+
+    /* Each bin out: as it always was, or with the hold's and the blur's work (a copy of the loop each). */
+    seed = s->hold != 0u || blur != 0 ? bins_out_fancy(s, bin, seed) : bins_out(s, bin, seed, 0);
     s->seed = seed;
     s->hops++;
     if (s->hops % PUSH_HOPS == 0u) {
@@ -529,6 +709,21 @@ static void process(void *state, const q31 *in_l, const q31 *in_r, q31 *out_l, q
 
 #define WHITE JIM_RGB(0xee, 0xee, 0xee)
 
+/* A two-sided control's words: "off" in the middle, else the side's name and its share, "bands 40%". */
+static JIM_COLD void two_sided(char *text, uint32_t max, q15 v, const char *left, const char *right)
+{
+    const int32_t g = sided(v);
+    char n[12];
+    if (g == 0) {
+        jim_str_copy(text, (int)max, "off");
+        return;
+    }
+    jim_str_copy(text, (int)max, g < 0 ? left : right);
+    jim_decimal(n, (g < 0 ? -g : g) * 100 / Q15_MAX);
+    jim_str_append(text, (int)max, n);
+    jim_str_append(text, (int)max, "%");
+}
+
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {
     const fwfft_state *s = state;
@@ -567,10 +762,33 @@ static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t
         jim_decimal(text, s->scramble);
         jim_str_append(text, (int)max, " bins");
         return s->scramble_v * 1000 / Q15_MAX;
-    case JIM_FWFFT_PARAM_CRUSH:
-        jim_decimal(text, s->crush);
-        jim_str_append(text, (int)max, s->crush == 1u ? " bin" : " bins");
-        return s->crush_v * 1000 / Q15_MAX;
+    case JIM_FWFFT_PARAM_BLUR_CRUSH:
+        if (s->crush > 1u) {
+            jim_decimal(text, s->crush);
+            jim_str_append(text, (int)max, " bins");
+        } else {
+            two_sided(text, max, s->blur_crush_v, "blur ", "crush ");
+        }
+        return s->blur_crush_v * 1000 / Q15_MAX;
+    case JIM_FWFFT_PARAM_GATE:
+        two_sided(text, max, s->gate_v, "bands ", "peaks ");
+        return s->gate_v * 1000 / Q15_MAX;
+    case JIM_FWFFT_PARAM_HOLD: {
+        const uint32_t ms = (uint32_t)s->hold * HOP * 1000u / 44100u; /* on average */
+        if (ms == 0u) {
+            jim_str_copy(text, (int)max, "off");
+        } else if (ms < 1000u) {
+            jim_decimal(text, (int32_t)ms);
+            jim_str_append(text, (int)max, "ms");
+        } else {
+            jim_decimal(text, (int32_t)(ms / 1000u));
+            jim_str_append(text, (int)max, ".");
+            jim_decimal(n, (int32_t)(ms / 100u % 10u));
+            jim_str_append(text, (int)max, n);
+            jim_str_append(text, (int)max, "s");
+        }
+        return s->hold_v * 1000 / Q15_MAX;
+    }
     default: return -2;
     }
 }
@@ -686,24 +904,25 @@ const jim_module jim_engine_fwfft = {
     .kind = JIM_MODULE_EFFECT,
     .id = "org.jimos.fwfft",
     .name = "FWFFT",
-    .flags = JIM_FLAG_TAIL, /* a frozen or smeared spectrum sounds on after the input stops */
+    .flags = JIM_FLAG_TAIL, /* a frozen, held or smeared spectrum sounds on after the input stops */
     .state_size = sizeof(fwfft_state),
     .state_align = _Alignof(fwfft_state),
-    .bulk_size = BULK_WORDS * sizeof(int32_t), /* 11 KB */
+    .bulk_size = BULK_WORDS * sizeof(int32_t), /* 12.6 KB */
     /* the effects list: smear on blue, shift on green, the mix on white */
     .listed = { JIM_FWFFT_PARAM_SMEAR + 1u, JIM_FWFFT_PARAM_SHIFT + 1u, JIM_FWFFT_PARAM_MIX + 1u },
     .params = {
         [JIM_FWFFT_PARAM_SMEAR] = { "smear", 14000 },
         [JIM_FWFFT_PARAM_SHIFT] = { "shift", 16384 },  /* none */
-        [JIM_FWFFT_PARAM_GATE] = { "gate", 0 },
+        [JIM_FWFFT_PARAM_GATE] = { "gate", 16384 },   /* off */
         [JIM_FWFFT_PARAM_MIX] = { "mix", 22000 },
         [JIM_FWFFT_PARAM_PHASE] = { "phase", 0 },
         [JIM_FWFFT_PARAM_SCRAMBLE] = { "scramble", 0 },
-        [JIM_FWFFT_PARAM_CRUSH] = { "crush", 0 },
+        [JIM_FWFFT_PARAM_BLUR_CRUSH] = { "blur/crush", 16384 }, /* off */
+        [JIM_FWFFT_PARAM_HOLD] = { "hold", 0 },
     },
     .taps = { [JIM_FWFFT_TAP_FREEZE] = "freeze" },
     .help = { "the sound as its spectrum, 172 hz a bin", "phase: as heard, a robot, a whisper",
-              "freeze holds the spectrum; play over it" },
+              "gate: bands on 16ths left, peaks right", "freeze holds the spectrum; play over it" },
     .init = init,
     .handle_event = handle_event,
     .process = process,

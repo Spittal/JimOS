@@ -23,7 +23,7 @@
 
 static uint64_t synth_memory[2048];
 static uint64_t fx_memory[32];
-static uint64_t bulk[12000u / 8u];
+static uint64_t bulk[13000u / 8u];
 static int32_t fast_scratch[256];
 
 static void start(uint32_t bulk_bytes, int with_scratch)
@@ -58,16 +58,18 @@ static void tap(uint8_t t)
     jim_engine_fwfft.handle_event(fx_memory, &e);
 }
 
-/* Every control at rest: live, no shift, no gate, phases as heard, no scramble, no crush; the mix given. */
+/* Every control at rest: live, no shift, no gate, phases as heard, no scramble, no blur or crush, no hold; the mix
+ * given. */
 static void at_rest(q15 mix)
 {
     param(JIM_FWFFT_PARAM_SMEAR, 0);
     param(JIM_FWFFT_PARAM_SHIFT, 16384);
-    param(JIM_FWFFT_PARAM_GATE, 0);
+    param(JIM_FWFFT_PARAM_GATE, 16384);
     param(JIM_FWFFT_PARAM_MIX, mix);
     param(JIM_FWFFT_PARAM_PHASE, 0);
     param(JIM_FWFFT_PARAM_SCRAMBLE, 0);
-    param(JIM_FWFFT_PARAM_CRUSH, 0);
+    param(JIM_FWFFT_PARAM_BLUR_CRUSH, 16384);
+    param(JIM_FWFFT_PARAM_HOLD, 0);
 }
 
 static void run(const q31 *in_l, const q31 *in_r, q31 *out_l, q31 *out_r, uint32_t frames)
@@ -232,6 +234,81 @@ static void test_shift_moves_a_tone(void)
     CHECK(moved > left + 30 * 256); /* the tone moved: 30 dB more where it went than where it was */
 }
 
+/* Held at the longest (2.1 s on average), a tone's bins sound on after it stops, as most haven't run out yet; with
+ * hold off the same stop is silence. */
+static void test_hold_holds(void)
+{
+    for (int on = 0; on < 2; on++) {
+        start(sizeof bulk, 1);
+        at_rest(Q15_MAX);
+        sine(20u << 24, 16000);
+        run(in_l, in_r, out_l, out_r, LONG);
+        param(JIM_FWFFT_PARAM_HOLD, on ? Q15_MAX : 0); /* on: every bin takes the tone as it is, and holds it */
+        run(in_l, in_r, out_l, out_r, LONG);
+        uint32_t before = rms(out_l, LONG - 8192u, LONG);
+        run(0, 0, out_l, out_r, LONG / 2u); /* a quarter of a second of nothing */
+        uint32_t after = rms(out_l, LONG / 2u - 4096u, LONG / 2u);
+        test_print(on ? "     held, rms before, after: " : "     not held, rms before, after: ");
+        test_print_int(before);
+        test_print(", ");
+        test_print_int(after);
+        test_print("\n");
+        CHECK(on ? after > before / 4u : after == 0u); /* held: within 12 dB */
+    }
+}
+
+/* The band gates halfway left (44% of the bands muted, no transport: 16ths at 120 BPM, 5512.5 frames): a tone at
+ * 3445 Hz (band 3) is gone on some 16ths of the bar and sounds on others, each 16th one or the other. Gone is about
+ * -40 dB: the sine window leaks a tone into bins well outside its band, and those bands still sound. */
+static void test_bands_mute(void)
+{
+    start(sizeof bulk, 1);
+    at_rest(Q15_MAX);
+    param(JIM_FWFFT_PARAM_GATE, 16384 - 8192);
+    sine(20u << 24, 16000);
+    uint32_t silent = 0, sounding = 0;
+    for (uint32_t step = 0; step < 16u; step++) {
+        /* the 16th's middle, clear of the 2.9 ms crossfades and the 7.3 ms latency at its ends */
+        const uint32_t begin = step * 11025u / 2u, from = begin + 1024u, to = begin + 5000u;
+        static q31 l[5512], r[5512];
+        run(in_l, in_r, l, r, from - (step * 11025u / 2u) + 0u); /* up to the middle */
+        run(in_l, in_r, l, r, to - from);
+        uint32_t level = rms(l, 0, to - from);
+        run(in_l, in_r, l, r, (step + 1u) * 11025u / 2u - to); /* the rest of the 16th */
+        silent += level < 600u ? 1u : 0u;      /* -31 dB: the sine window's leakage from the bands beside */
+        sounding += level > 20000u ? 1u : 0u;
+    }
+    test_print("     16ths silent, sounding: ");
+    test_print_int((int32_t)silent);
+    test_print(", ");
+    test_print_int((int32_t)sounding);
+    test_print("\n");
+    CHECK(silent > 0u && sounding > 0u);
+    CHECK_EQ_I(silent + sounding, 16);
+}
+
+/* Blur at its widest spreads a tone at bin 20's centre into the bins around it, as noise (a vocoder's bins near a
+ * tone all turn at its rate: the level they gain needs angles of its own): 3 bins up (517 Hz away) is at least 20 dB
+ * louder than without. */
+static void test_blur_spreads(void)
+{
+    int32_t near[2];
+    for (int on = 0; on < 2; on++) {
+        start(sizeof bulk, 1);
+        at_rest(Q15_MAX);
+        param(JIM_FWFFT_PARAM_BLUR_CRUSH, on ? 0 : 16384);
+        sine(20u << 24, 16000);
+        run(in_l, in_r, out_l, out_r, LONG);
+        near[on] = level_at(3445u + 517u);
+    }
+    test_print("     3 bins away, sharp and blurred (dB/256): ");
+    test_print_int(near[0]);
+    test_print(", ");
+    test_print_int(near[1]);
+    test_print("\n");
+    CHECK(near[1] > near[0] + 20 * 256);
+}
+
 /* Every control at its wildest on full-scale noise: it runs, sounds and never wraps (the arithmetic saturates). */
 static void test_wild_settings(void)
 {
@@ -277,8 +354,8 @@ static const jim_event fx_events[] = {
     { .frame = 20011, .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_SHIFT, .value = 21000 },
     { .frame = 35003, .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_PHASE, .value = 16384 },
     { .frame = 45007, .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_SCRAMBLE, .value = 12000 },
-    { .frame = 52001, .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_GATE, .value = 20000 },
-    { .frame = 60013, .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_CRUSH, .value = 9000 },
+    { .frame = 52001, .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_GATE, .value = 26384 }, /* peaks */
+    { .frame = 60013, .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_BLUR_CRUSH, .value = 20884 }, /* crush */
     { .frame = 66017, .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_PHASE, .value = 30000 },
     { .frame = 72019, .type = JIM_EVENT_TAP, .param = JIM_FWFFT_TAP_FREEZE },
     { .frame = 80021, .type = JIM_EVENT_PARAM, .param = JIM_FWFFT_PARAM_SMEAR, .value = 30000 },
@@ -360,6 +437,9 @@ int main(void)
     RUN(test_dry_is_exact);
     RUN(test_freeze_holds);
     RUN(test_shift_moves_a_tone);
+    RUN(test_hold_holds);
+    RUN(test_bands_mute);
+    RUN(test_blur_spreads);
     RUN(test_wild_settings);
     RUN(test_no_bulk);
     RUN(test_golden);
