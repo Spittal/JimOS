@@ -8845,7 +8845,7 @@ the setup restored, high speed, no warning, 0 late; recorded twice from it, the 
 stack's least free 404 bytes while streaming, 760 before); the emulator gate. The nets skipped (the owner: big
 milestones only). Not installed: the owner's copy.
 
-## E19x-tapepop: No pop at a take's edges: the tape's recording fades in and out (2026-12-07, tapepop lane)
+## E191: No pop at a take's edges: the tape's recording fades in and out (2026-12-07, tapepop lane)
 
 **The problem (the owner):** "pops at the start of audio when recording into the tape."
 
@@ -8884,7 +8884,7 @@ fade branch is 6 instructions, the rest is code generation); playing, stopped an
 Not changed: play from a stopped tape fades the tape's sound in by its motion, a step of an eighth a block (8
 blocks); a softer, separate edge, heard on any play, not only recording.
 
-## E19x-optofilter: Opto, a leveling compressor, and Filter, a multimode filter (2026-12-07, optofilter lane; the owner: "great for bus compression", "utilitarian but fun")
+## E192: Opto, a leveling compressor, and Filter, a multimode filter (2026-12-07, optofilter lane; the owner: "great for bus compression", "utilitarian but fun")
 
 Two effects (`engines/opto`, `engines/filter`), simulator only, no unit. Both have their page as the UI kit's blocks
 under a picture (`visual`), a control step every 16 frames counted in the state (block-size invariant: goldens equal
@@ -8917,7 +8917,7 @@ before and the make-down after. Measured with the colours in 32 bits and both si
 
 Open: the unit's drawing time for both pictures (docs/drawing.md's `display: frames` line) and the cycles on the unit.
 
-## E19x-synths: Sink and Hot Tub, two new synths (2026-12-07, synths lane)
+## E193: Sink and Hot Tub, two new synths (2026-12-07, synths lane)
 
 **Sink** (engines/sink): hard sync, a master restarting a slave (sync 0-36 semitones, a sweep envelope up to 36 more),
 the slave saw to triangle, the master mixable under it, a state-variable low-pass. Both of the slave's steps (its own
@@ -8946,7 +8946,7 @@ The screens (bench_sink_hottub_screen, eight notes, every part showing, list and
 the simulator), Hot Tub 1.67 M (4.2 ms); about 5.6 and 6.3 ms on the unit at docs/drawing.md's 1.3-1.5x, under the 15
 ms for 42 a second. Not yet measured on the unit.
 
-## E19x-fm: Bricks, an FM synth (2026-12-07, fm lane; the owner: a proper FM synth, a hand building with toy bricks, side on)
+## E194: Bricks, an FM synth (2026-12-07, fm lane; the owner: a proper FM synth, a hand building with toy bricks, side on)
 
 **What:** `engines/bricks`, four sine operators (phase modulation, the sine table interpolated) in six stackings:
 stack (4 on 3 on 2 on 1), branch (2 and 3 on 1, 4 on 3), 3 into 1, 2 + 2, 1 into 3, parallel; operator 4 feeds back
@@ -8979,7 +8979,7 @@ bytes (the host's), inside the synth's 1536-byte fast share.
 clipping, DC under -40 dB in any quarter second (before the high-pass a ratio of 1 put up to -13 dB of DC in the
 3 into 1); unison's voices spread (correlation 0.35-0.9). Not listened to: the owner's ears are the test.
 
-## E19x-fftmoon: FWFFT, a spectral effect, and Moon, a tape echo (2026-12-07, the fftmoon lane; the owner's two asks)
+## E195: FWFFT, a spectral effect, and Moon, a tape echo (2026-12-07, the fftmoon lane; the owner's two asks)
 
 **The asks.** "FWFFT": an effect doing "crazy digital FFT things", its picture stacked spectrum lines. "Moon": a
 simple tape echo, its picture a full moon rising from the bottom edge with small astronauts, one per echo, running
@@ -9042,7 +9042,7 @@ list's and the stack's goldens changed with the catalogue (two more effects; the
 higher than the simulator's; its draw cost (12 lines of 34 points, 11 solid fills) is unmeasured. The inverse real
 transform belongs in core/dsp (a second module needing it should move it there, with tests).
 
-## E19x-chefverb: Chef (a four-band saturator) and Halo (a lush reverb with a shimmer) (2026-12-07, chefverb lane)
+## E196: Chef (a four-band saturator) and Halo (a lush reverb with a shimmer) (2026-12-07, chefverb lane)
 
 Two new effects (the owner's asks), simulator only, no unit.
 

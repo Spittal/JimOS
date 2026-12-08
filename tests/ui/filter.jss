@@ -1,4 +1,4 @@
-# Filter, the multimode filter (E19x-optofilter): added from the synth's effects list, its page is the UI kit's blocks
+# Filter, the multimode filter (E192): added from the synth's effects list, its page is the UI kit's blocks
 # under the filter's response, drawn live: the curve in the cutoff's blue, a green ring at the resonance's peak, and when
 # the envelope opens it, the response at the control's cutoff faded behind and an orange line to where the sound took it.
 # Run: jimos test. Goldens: golden/filter-*.png.

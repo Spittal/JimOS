@@ -1,5 +1,5 @@
 /*
- * Filter: a utilitarian multimode filter (E19x-optofilter). Per frame, for each side (x the input, silence if the slot
+ * Filter: a utilitarian multimode filter (E192). Per frame, for each side (x the input, silence if the slot
  * has none):
  *
  *   u      clip(x drive / 3)                              q31_soft_clip: drive/2 when quiet, so the filter works at

@@ -70,7 +70,7 @@
 static const uint8_t inertia_decel[INERTIAS] = { 0, 8, 4, 3, 2, 1 };
 static const char *const inertia_names[INERTIAS + 1] = { "off", "0.2 s", "0.4 s", "0.5 s", "0.75 s", "1.5 s", 0 };
 static const char *const loop_end_names[3] = { "stops rec", "overdubs", 0 };
-/* E19x-tapepop: a recording fades in over its first FADE samples and out over its last (linear, 2.9 ms), so its edges
+/* E191: a recording fades in over its first FADE samples and out over its last (linear, 2.9 ms), so its edges
  * meet the old audio without a step: a sound already playing when recording starts or stops doesn't pop. */
 #define FADE_SHIFT 7
 #define FADE (1u << FADE_SHIFT)
@@ -162,7 +162,7 @@ typedef struct tape_state {
     uint32_t loop_start, loop_end;
     /* the recording in progress: its samples are in the pool from rec_pool, not yet in the table */
     uint8_t rec_open, rec_rev;
-    uint16_t rec_fade;            /* samples written since the recording began, up to FADE: its fade-in (E19x-tapepop) */
+    uint16_t rec_fade;            /* samples written since the recording began, up to FADE: its fade-in (E191) */
     uint32_t rec_start, rec_last, rec_pool;
     /* the voice (break, reverse, chop) */
     uint8_t trick;
@@ -514,7 +514,7 @@ JIM_INLINE int32_t sample(tape_state *s, unsigned t, uint32_t p)
 
 /* ---- recording ---- */
 
-/* E19x-tapepop: the open recording's segment into the track's table. `ending`: the recording ends here (stop, a punch
+/* E191: the open recording's segment into the track's table. `ending`: the recording ends here (stop, a punch
  * let go, the loop's end, a jump, the pool full), so what it added fades out over its last FADE samples, as it faded
  * in over its first (rec_moved): the take's edges join the old audio exactly, with no step to click. Not ending (the
  * tape turned round, a pass of a loop overdub): the input goes on into the next segment, unfaded. The old audio is
@@ -593,7 +593,7 @@ static void rec_moved(tape_state *s, int32_t from, int32_t to, int rev, int32_t 
         s->rec_last = (uint32_t)from;
         s->rec_pool = s->pool_used;
     }
-    /* E19x-tapepop: the input fades in over the recording's first FADE frames, so a sound already playing (a held
+    /* E191: the input fades in over the recording's first FADE frames, so a sound already playing (a held
      * note, the line in) doesn't start the take with a step: the pop the owner heard */
     if (s->rec_fade < FADE) {
         x = (x * (int32_t)s->rec_fade) >> FADE_SHIFT;

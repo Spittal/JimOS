@@ -1,5 +1,5 @@
 /*
- * Filter, the multimode filter (E19x-optofilter): golden output, block-size invariance and what each control does:
+ * Filter, the multimode filter (E192): golden output, block-size invariance and what each control does:
  * each mode's pass and stop bands, the resonance's peak and its bound, the envelope, the drive, the mix.
  *
  * The golden is Gears' chords through it. If you change the sound on purpose, render it and listen first, then update

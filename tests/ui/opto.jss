@@ -1,4 +1,4 @@
-# Opto, the optical leveller (E19x-optofilter): added from the synth's effects list, its page is the UI kit's blocks
+# Opto, the optical leveller (E192): added from the synth's effects list, its page is the UI kit's blocks
 # under the amplifier's front panel: the reduction's knob (blue), the VU meter showing the gain reduction, the gain's knob
 # (green), the compress / limit switch (orange). The needle follows the sound and settles back when it stops.
 # Run: jimos test. Goldens: golden/opto-*.png.

@@ -1,5 +1,5 @@
 /*
- * Opto: a leveling compressor after the vintage optical kind (E19x-optofilter). Meant for buses: slow, smooth and
+ * Opto: a leveling compressor after the vintage optical kind (E192). Meant for buses: slow, smooth and
  * program-dependent, a gentle ratio, a little tube colour, and a mix for parallel compression.
  *
  * Per frame (stereo, the detection linked):

@@ -1,5 +1,5 @@
 /*
- * Opto, the optical leveller (E19x-optofilter): golden output, block-size invariance and what each control does: the
+ * Opto, the optical leveller (E192): golden output, block-size invariance and what each control does: the
  * ratio of each mode, the make-up gain, the two-stage release, the mix.
  *
  * The golden is Gears' chords through it (a synth's effect slot; the master rack is the same code). If you change the

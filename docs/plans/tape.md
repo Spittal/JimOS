@@ -157,7 +157,7 @@ golden hashes for its sound.
   safe in the audio path, and a dropped copy doesn't change when the original is recorded over.
 - **Overdub** writes the old audio plus the input into new pool space, put over the old segments. The pool is never
   reclaimed (no compaction yet): when it is full, recording stops and the screen says "tape full".
-- **A take's edges** (E19x-tapepop): the input fades in over a recording's first 2.9 ms and out over its last, so a
+- **A take's edges** (E191): the input fades in over a recording's first 2.9 ms and out over its last, so a
   sound already playing when recording starts or stops doesn't pop; not at a loop pass or a turn, where it goes on.
 - **Our choices where the guide is silent:**
   - Tricks on 1–8: 1 loop in, 2 loop out, 3 loop on and off (shift: loop the take under the head), 4 break,

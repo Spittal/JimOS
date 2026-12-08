@@ -231,7 +231,7 @@ int main(void)
         { .type = JIM_EVENT_PARAM, .param = JIM_LFO_PARAM_SHAPE, .value = Q15_MAX },
         { .type = JIM_EVENT_PARAM, .param = JIM_LFO_PARAM_RATE, .value = Q15_MAX },
     };
-    /* Opto and the filter (E19x-optofilter): a control step every 16 frames, the rest per frame. */
+    /* Opto and the filter (E192): a control step every 16 frames, the rest per frame. */
     static const jim_event squeezing[] = {
         { .type = JIM_EVENT_PARAM, .param = JIM_OPTO_PARAM_REDUCTION, .value = Q15_MAX },
         { .type = JIM_EVENT_PARAM, .param = JIM_OPTO_PARAM_MODE, .value = Q15_MAX },

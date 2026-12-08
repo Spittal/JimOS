@@ -122,7 +122,7 @@ foreach(spec IN LISTS JIM_TESTS)
     endforeach()
 endforeach()
 
-target_link_libraries(test_relocate PRIVATE jim_engine_opto jim_engine_filter) # E19x-optofilter
+target_link_libraries(test_relocate PRIVATE jim_engine_opto jim_engine_filter) # E192
 target_link_libraries(test_relocate PRIVATE jim_engine_bricks) # the FM synth
 target_link_libraries(test_relocate PRIVATE jim_engine_fwfft jim_engine_moon) # the spectral effect, the tape echo
 

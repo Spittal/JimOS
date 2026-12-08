@@ -145,7 +145,7 @@ static int plays_back(uint32_t frames, int32_t (*expect)(uint32_t))
     return bad == 0;
 }
 
-/* E19x-tapepop: input x, the i-th of a recording `len` samples long, over silence: faded in over the first 128 samples
+/* E191: input x, the i-th of a recording `len` samples long, over silence: faded in over the first 128 samples
  * written and out over the last 128, as the tape does (x k / 128, k counted from either end). */
 static int32_t faded(int32_t x, uint32_t i, uint32_t len)
 {
@@ -975,7 +975,7 @@ static void test_tracks_sum_to_process(void)
     CHECK_EQ_I(track_buffers[JIM_TAPE_TRACKS][0] | track_buffers[JIM_TAPE_TRACKS + 1u][BLOCK - 1u], 0);
 }
 
-/* E19x-tapepop (the owner: "pops at the start of audio when recording into the tape"): a sound already playing when
+/* E191 (the owner: "pops at the start of audio when recording into the tape"): a sound already playing when
  * recording starts or stops (a held note, a steady sine) must not start or end the take with a step. A sine runs into
  * the tape throughout; what is recorded is played back and no sample may jump further from the last than the sine's
  * own steepest step allows. */

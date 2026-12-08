@@ -778,7 +778,7 @@ int main(void)
         jim_os_catalogue_add(&jim_engine_eq);
         jim_os_catalogue_add(&jim_engine_delay); /* M5 (ADR 0009): the effects, the sequencers, the library */
         jim_os_catalogue_add(&jim_engine_reverb);
-        jim_os_catalogue_add(&jim_engine_opto); /* E19x-optofilter */
+        jim_os_catalogue_add(&jim_engine_opto); /* E192 */
         jim_os_catalogue_add(&jim_engine_filter);
         jim_os_catalogue_add(&jim_engine_fwfft); /* the spectral effect */
         jim_os_catalogue_add(&jim_engine_moon);  /* the tape echo */
