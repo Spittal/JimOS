@@ -9384,3 +9384,26 @@ the same check, are unchanged. Restarting it is a write (the stock firmware's 0x
 **Not done:** the current saved. The gauge can't measure it while shut down; a USB power meter on a charger (no
 host: the normal image idles) against `jimos-os` on a computer's port would. Keys and encoders on battery, by hand.
 
+## E204: A setup restored at start lost modules, "refused: busy, try again", and saved itself without them (2026-12-08)
+
+**Seen.** On the unit at every start, with the owner's setup of the afternoon (gears with FWFFT, opto, moon and drive,
+two LFOs; the drum sampler with drive and FWFFT; tape; master drive, opto and reverb): `module: refused: busy, try
+again` seven times, then `live: setup restored`. The same on b1986cc (before E201 and E203): not from them.
+
+**Why.** The setup is restored in one main-loop pass (live.c), each module put with its parameters through the queue
+to the audio path (64 events; a put needs 4 + JIM_PARAM_COUNT free). The audio path drains it a block at a time, so
+within one pass the queue filled and every module after it was refused. A few seconds later the setup settled and
+was saved as it then was: **the refused modules dropped out of the saved setup too.** The owner's drum sampler, its
+drive and FWFFT, and the master's drive, opto and reverb are gone from it; nothing keeps an older copy.
+
+**Change** (`core/os/src/audio.c`, `room_for`). Where a put, an insert or a move would be refused for the queue, the
+main loop waits for the audio path to drain it: bounded by spins (about 25 ms on the unit), not time, since in the
+simulator the audio isn't rendered beside the main loop and the queue can't drain while it waits (it gives up there as
+before). A burst of puts (a setup at start, a sound loaded) now waits a block or two instead of losing modules.
+
+**Result (unit, RAM run, the saved setup as it now is).** No refusal; `live: setup restored`; everything the file
+holds is playing. The bigger setup has to be put back by hand to see it restore whole.
+
+**Also:** `tools/check_stack.py` compares real paths (a checkout under /tmp is /private/tmp's: the compiler's titles
+and the checker's root disagreed, and every listed call through a pointer looked unlisted).
+

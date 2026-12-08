@@ -731,6 +731,23 @@ JIM_COLD unsigned jim_audio_catalogue_of(uint32_t kind, const jim_module **out, 
     return n;
 }
 
+/* E204: room for `n` more events in the queue. The audio path drains it a block at a time (2.9 ms on the unit), so a
+ * burst of puts (a setup restored at start, a sound loaded) waits for it here rather than being refused: the owner's
+ * setup of 2026-12-08 lost seven modules at every start, "refused: busy, try again", the queue (64) full within the
+ * restore's one pass. Main loop only. Bounded by spins, not time (about 25 ms on the unit): where the audio isn't
+ * rendered beside the main loop (the simulator renders between passes) the queue can't drain while it waits, and it
+ * gives up as before. */
+#define ROOM_SPINS 2000000u
+JIM_COLD static int room_for(uint32_t n)
+{
+    for (uint32_t spins = 0; head - tail + n > QUEUE; spins++) {
+        if (spins >= ROOM_SPINS) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 JIM_COLD static void collect(void) /* frees what removed modules held, once the audio path has let go */
 {
     for (unsigned i = 0; i < PENDING; i++) {
@@ -1032,7 +1049,7 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
     if (!why && (place < 1u || place > view_lengths[unit] + 1u)) {
         why = "refused: no such place in the chain";
     }
-    if (!why && head - tail + 1u + JIM_PARAM_COUNT > QUEUE) {
+    if (!why && !room_for(1u + JIM_PARAM_COUNT)) {
         why = "refused: busy, try again";
     }
     if (!why && jim_os_cpu_total() > INSERT_LIMIT) {
@@ -1373,7 +1390,7 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
     } else if (!e && place == 0 && (unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM || unit == JIM_UNIT_TAPE)) {
         why = "refused: the channel keeps its source";
     }
-    if (!why && e && (e->state_align > 32u || head - tail + 4u + JIM_PARAM_COUNT > QUEUE)) {
+    if (!why && e && (e->state_align > 32u || !room_for(4u + JIM_PARAM_COUNT))) {
         why = e->state_align > 32u ? "refused: state alignment over 32" : "refused: busy, try again";
     }
     unsigned slot = PENDING;
@@ -1527,7 +1544,7 @@ JIM_COLD static int put_finish(unsigned unit, unsigned place, const jim_module *
     for (unsigned i = 0; i < PENDING && slot == PENDING; i++) {
         slot = !pending[i].state && !pending[i].bulk ? i : PENDING;
     }
-    if (slot == PENDING || head - tail + 4u + JIM_PARAM_COUNT > QUEUE) {
+    if (slot == PENDING || !room_for(4u + JIM_PARAM_COUNT)) {
         return -1;
     }
     if (view[unit][place].module) { /* the old one: its notes stop now; its memory goes once the audio has let go */

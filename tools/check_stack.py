@@ -36,8 +36,8 @@ EDGE = re.compile(r'^edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)" label:
 SIZE = re.compile(r'\\n(\d+) bytes \(([a-z,]+)\)')
 CALLED = re.compile(r'([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\(')
 INDIRECT = "__indirect_call"
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+HERE = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.dirname(HERE)  # real paths, as the compiler records them (a checkout under /tmp is /private/tmp's)
 
 
 def ninja_objects(build, target):
@@ -67,21 +67,38 @@ class Graph:
             m = NODE.match(line)
             if m:
                 title, label = m.groups()
+                title = canon(title)
                 s = SIZE.search(label)
                 if s:
                     self.frames[title] = int(s.group(1))
                     self.kinds[title] = s.group(2)
                     parts = label.split("\\n")
-                    self.where[title] = parts[1] if len(parts) > 1 else ""
+                    self.where[title] = canon_at(parts[1]) if len(parts) > 1 else ""
                 continue
             m = EDGE.match(line)
             if m:
                 src, dst, at = m.groups()
-                self.calls.setdefault(src, []).append((dst, at))
+                self.calls.setdefault(canon(src), []).append((canon(dst), canon_at(at)))
+
+
+def canon(title):
+    """FILE:NAME with FILE as a real path (the compiler writes the path it was given: /tmp is /private/tmp)."""
+    if title.startswith("/") and ":" in title:
+        f, fn = title.rsplit(":", 1)
+        return os.path.realpath(f) + ":" + fn
+    return title
+
+
+def canon_at(at):
+    """FILE:LINE:COL with FILE as a real path."""
+    if at.startswith("/") and at.count(":") >= 2:
+        f, line, col = at.rsplit(":", 2)
+        return os.path.realpath(f) + ":" + line + ":" + col
+    return at
 
 
 def rel(path):
-    return os.path.relpath(path, ROOT) if os.path.isabs(path) else path
+    return os.path.relpath(os.path.realpath(path), ROOT) if os.path.isabs(path) else path
 
 
 def title_for(name, g):
@@ -136,7 +153,7 @@ class Image:
             if len(f) < 8:
                 continue
             if f[3] == "FILE":
-                current = f[7]
+                current = os.path.realpath(f[7]) if f[7].startswith("/") else f[7]
             elif f[3] == "FUNC" and f[7].startswith("_"):
                 name, addr = f[7][1:], int(f[1], 16)
                 self.at[(current + ":" + name) if f[4] == "LOCAL" else name] = addr
