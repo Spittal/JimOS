@@ -1,0 +1,265 @@
+<!doctype html>
+<!--
+  "Stack": a utility page showing what JimOS is made of, as a page to open in a browser. A sketch, not JimOS code.
+  The canvas is the unit's 320 x 160, with the real bottom bar (core/ui jim_ui_bar: rule at row 136, crumbs at 139,
+  the 5 x 7 font). Left: the stack in perspective, a JimOS foundation with a block for each installed module
+  falling onto it, a layer for each kind. Right: what the stack holds, scrolling with it. The blue encoder adds or
+  removes one module a detent and turns the stack with it.
+  Controls: the blue slider, the mouse wheel over the screen, or the left and right arrow keys.
+  ?step=N&still: draw step N settled (no motion), for a screenshot.
+-->
+<html><head><meta charset="utf-8"><title>JimOS stack (mockup)</title>
+<style>
+  body{margin:0;background:#0b0b0b;color:#bbb;font:13px/1.45 ui-monospace,Menlo,monospace}
+  header{padding:18px 28px;border-bottom:1px solid #222} h1{font-size:16px;color:#eee;margin:0 0 4px}
+  main{padding:22px 28px;display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+  canvas{display:block;background:#000;border-radius:6px}
+  .ctl{min-width:260px} .ctl input[type=range]{width:300px;accent-color:#5b8dff;display:block;margin:4px 0 14px}
+  .mods label{display:block;cursor:pointer} .mods .k{color:#777;margin-top:6px} button{margin-right:8px}
+</style></head><body>
+<header><h1>Stack: JimOS and what is installed on it (mockup)</h1>
+  <div>Turn blue (the slider, the wheel over the screen, or the arrow keys). Each detent drops the next module onto
+  the stack and turns it. Untick a module to "uninstall" it: the stack and the list are built from what is installed.</div>
+</header>
+<main>
+  <canvas id="cv"></canvas>
+  <div class="ctl">
+    <div style="color:#5b8dff">blue: build the stack</div>
+    <input type="range" id="blue" min="0" max="1" value="0">
+    <button id="play">play it through</button><button id="reset">back to the floor</button>
+    <div class="mods" id="mods"></div>
+  </div>
+</main>
+<script>
+'use strict';
+const W = 320, H = 160, SCALE = 3;
+const C = { blue: '#5b8dff', green: '#1fe39a', white: '#eeeeee', orange: '#ffa600', dim: '#848284', line: '#212021' };
+
+// The kinds, in the order they stack. Colours: the four encoder tints first, then four more for the rest (a kind is
+// not an encoder here: see the notes at the end of the page).
+const KINDS = [
+  { k: 'synth',  name: 'synths',     col: C.blue },
+  { k: 'drum',   name: 'drums',      col: C.orange },
+  { k: 'tape',   name: 'multitrack', col: C.green },
+  { k: 'mixer',  name: 'mixer',      col: '#ff6fa8' },
+  { k: 'rec',    name: 'recorder',   col: '#ff5a4a' },
+  { k: 'note',   name: 'sequencers', col: '#ffe14b' },
+  { k: 'effect', name: 'effects',    col: '#b48cff' },
+  { k: 'mod',    name: 'modulators', col: '#4fe0ff' },
+  { k: 'input',  name: 'inputs',     col: '#f0b860' },
+  { k: 'clock',  name: 'clock',      col: '#a6e35a' },
+];
+const KIND = Object.fromEntries(KINDS.map((k, i) => [k.k, { ...k, rank: i }]));
+// What is built today (engines/*, by jim_module_kind; the drum synths split from the synths). Each a short line.
+const MODULES = [
+  ['sine', 'synth', 'a pure tone'], ['gears', 'synth', 'turning teeth'], ['fabric', 'synth', 'wavetables'],
+  ['toad', 'synth', 'a singing toad'], ['belt', 'synth', 'samples on a belt'], ['collage', 'synth', 'oscillator swarm'],
+  ['sampler', 'synth', 'one sample, keyed'], ['drumsynth', 'drum', 'a synthesised kit'],
+  ['drumsampler', 'drum', 'a sampled kit'], ['tape', 'tape', 'four tracks'], ['mixer', 'mixer', 'tracks to master'],
+  ['recorder', 'rec', 'the master to disk'], ['arp', 'note', 'arpeggiator'], ['endless', 'note', 'endless sequencer'],
+  ['delay', 'effect', 'echoes'], ['drive', 'effect', 'saturation'], ['eq', 'effect', 'tone shaping'],
+  ['reverb', 'effect', 'space'], ['lfo', 'mod', 'moves a parameter'], ['library', 'input', 'samples on disk'],
+  ['tempo', 'clock', 'bpm and the click'],
+].map(([name, kind, what]) => ({ name, kind, what, on: true }));
+const CORE = ['audio and voices', 'keys and encoders', 'screen and ui kit', 'disk and usb', 'the module abi'];
+
+// ---- drawing primitives (as in engines.html) ----------------------------------------------------------------
+let ctx;
+const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function hexA(col, a) { const n = parseInt(col.slice(1), 16); return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${a})`; }
+function poly(pts, stroke, w, fillCol, a = 1) {
+  ctx.globalAlpha = a; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath();
+  if (fillCol) { ctx.fillStyle = fillCol; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = w; ctx.lineJoin = 'round'; ctx.stroke(); }
+  ctx.globalAlpha = 1; }
+const FONT = { '0':[14,17,19,21,25,17,14],'1':[4,12,4,4,4,4,14],'2':[14,17,1,2,4,8,31],'3':[31,2,4,2,1,17,14],
+ '4':[2,6,10,18,31,2,2],'5':[31,16,30,1,1,17,14],'6':[6,8,16,30,17,17,14],'7':[31,1,2,4,8,8,8],
+ '8':[14,17,17,14,17,17,14],'9':[14,17,17,15,1,2,12],'A':[14,17,17,31,17,17,17],'B':[30,17,17,30,17,17,30],
+ 'C':[14,17,16,16,16,17,14],'D':[28,18,17,17,17,18,28],'E':[31,16,16,30,16,16,31],'F':[31,16,16,30,16,16,16],
+ 'G':[14,17,16,23,17,17,15],'H':[17,17,17,31,17,17,17],'I':[14,4,4,4,4,4,14],'J':[7,2,2,2,2,18,12],
+ 'K':[17,18,20,24,20,18,17],'L':[16,16,16,16,16,16,31],'M':[17,27,21,21,17,17,17],'N':[17,17,25,21,19,17,17],
+ 'O':[14,17,17,17,17,17,14],'P':[30,17,17,30,16,16,16],'Q':[14,17,17,17,21,18,13],'R':[30,17,17,30,20,18,17],
+ 'S':[15,16,16,14,1,1,30],'T':[31,4,4,4,4,4,4],'U':[17,17,17,17,17,17,14],'V':[17,17,17,17,17,10,4],
+ 'W':[17,17,17,21,21,21,10],'X':[17,17,10,4,10,17,17],'Y':[17,17,10,4,4,4,4],'Z':[31,1,2,4,8,16,31],
+ ' ':[0,0,0,0,0,0,0],'-':[0,0,0,31,0,0,0],'/':[1,1,2,4,8,16,16],'%':[24,25,2,4,8,19,3],',':[0,0,0,0,12,4,8],
+ '.':[0,0,0,0,0,12,12],':':[0,12,12,0,12,12,0],'>':[8,4,2,1,2,4,8],'*':[0,0,4,14,4,0,0] };
+function text(x, y, s, col, a = 1) { ctx.globalAlpha = a; ctx.fillStyle = col;
+  for (const ch of s.toUpperCase()) { const g = FONT[ch] || [31,17,17,17,17,17,31];
+    for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++) if (g[r] & (16 >> c)) ctx.fillRect(x + c, y + r, 1, 1);
+    x += 6; } ctx.globalAlpha = 1; }
+function bar(crumbs, load = 0.22) { // jim_ui_bar
+  ctx.fillStyle = C.line; ctx.fillRect(0, 136, W, 1); text(6, 139, crumbs, C.dim);
+  let right = 314 - 17; text(right, 139, '94%', C.dim); right -= 10;
+  ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.strokeRect(right - 15.5, 140.5, 15, 5);
+  ctx.fillStyle = C.dim; ctx.fillRect(right - 15, 141, Math.round(14 * load), 4); }
+
+// ---- the stack -----------------------------------------------------------------------------------------------
+const FOUND = { half: 60, h: 12 };            // the foundation: 120 x 120 world units, 12 tall
+const LAYER_H = 11, INSET = 5, GAP = 3;       // each layer 11 tall and 5 in from the one below on every side
+const FALL = 0.42, LIFT = 0.25, DROP_FROM = 90; // seconds to fall and to lift off; world units it falls from
+const ELEV = 0.52;                            // the camera's elevation, radians (about 30 degrees)
+const ART_CX = 112, ART_BOTTOM = 128, ART_TOP = 8;
+
+function plan() { // from what is installed: the order blocks arrive in, each one's layer and tile
+  const mods = MODULES.filter(m => m.on).sort((a, b) => KIND[a.kind].rank - KIND[b.kind].rank);
+  const kinds = [...new Set(mods.map(m => m.kind))], layers = kinds.map((k, li) => {
+    const n = mods.filter(m => m.kind === k).length, cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+    return { kind: KIND[k], n, cols, rows, li, half: FOUND.half - INSET * (li + 1), z: FOUND.h + LAYER_H * li };
+  });
+  const seen = {};
+  for (const m of mods) {
+    const L = layers[kinds.indexOf(m.kind)], i = seen[m.kind] = (seen[m.kind] ?? -1) + 1;
+    const cw = (2 * L.half - GAP * (L.cols + 1)) / L.cols, rh = (2 * L.half - GAP * (L.rows + 1)) / L.rows;
+    const c = i % L.cols, r = Math.floor(i / L.cols);
+    m.L = L; m.box = { x0: -L.half + GAP + c * (cw + GAP), y0: -L.half + GAP + r * (rh + GAP), w: cw, d: rh };
+  }
+  return { mods, layers };
+}
+
+// a world point to the screen: turn by yaw about the vertical, then a perspective camera tilted down by ELEV
+function projector(yaw, zoom, zc) {
+  const cs = Math.cos(yaw), sn = Math.sin(yaw), ce = Math.cos(ELEV), se = Math.sin(ELEV), D = 420;
+  return (x, y, z) => { const xr = x * cs - y * sn, yr = x * sn + y * cs, zz = z - zc;
+    const v = zz * ce + yr * se, depth = D + yr * ce - zz * se, f = zoom * D / depth;
+    return [ART_CX + xr * f, (ART_TOP + ART_BOTTOM) / 2 - v * f, depth]; };
+}
+function box(P, x0, y0, z0, w, d, h, col, a, topTint) {
+  const c = [[x0, y0, z0], [x0 + w, y0, z0], [x0 + w, y0 + d, z0], [x0, y0 + d, z0]].map(([x, y, z]) => P(x, y, z));
+  const t = [[x0, y0, z0 + h], [x0 + w, y0, z0 + h], [x0 + w, y0 + d, z0 + h], [x0, y0 + d, z0 + h]].map(([x, y, z]) => P(x, y, z));
+  const faces = [[t[0], t[1], t[2], t[3]], [c[0], c[1], t[1], t[0]], [c[1], c[2], t[2], t[1]],
+                 [c[2], c[3], t[3], t[2]], [c[3], c[0], t[0], t[3]]];
+  faces.forEach((f, i) => { // a face shows when it winds one way on the screen
+    const s = (f[1][0] - f[0][0]) * (f[2][1] - f[0][1]) - (f[1][1] - f[0][1]) * (f[2][0] - f[0][0]);
+    if (s > 0) return;
+    poly(f, '#000', 0, '#000', a);                                   // hide what is behind
+    if (i === 0) poly(f, null, 0, hexA(col, topTint), a);            // the top: a faded tint of its colour
+    poly(f, col, 1.4, null, a);
+  });
+  return t;
+}
+
+// ---- state: the encoder, motion --------------------------------------------------------------------------------
+let step = 0, shownYaw = 0, shownZoom = 1, shownZc = 6, shownScroll = 0, last = performance.now() / 1000;
+const added = new Map(), removed = new Map(); // module name -> time it was added / taken away
+const YAW0 = 0.62, YAW_STEP = 0.26;            // the stack turns about 15 degrees a detent
+
+function setStep(n, now) {
+  const { mods } = plan(); n = clamp(n, 0, mods.length);
+  for (let i = step; i < n; i++) { added.set(mods[i].name, now); removed.delete(mods[i].name); }
+  for (let i = n; i < step; i++) if (mods[i]) { removed.set(mods[i].name, now); added.delete(mods[i].name); }
+  step = n; blue.value = n;
+}
+
+function frame(now, still) {
+  const dt = Math.min(0.1, now - last); last = now;
+  const { mods, layers } = plan(), k = still ? 1 : 1 - Math.exp(-dt / 0.12); // smoothed over about 0.12 s
+  const yaw = YAW0 + step * YAW_STEP;
+  // fit: the stack's height so far, and the camera eases out as it grows
+  const top = step ? mods[step - 1].L.z + LAYER_H : FOUND.h, zoom = clamp(1.08 - top * 0.0036, 0.64, 1);
+  shownYaw = lerp(shownYaw, yaw, k); shownZoom = lerp(shownZoom, zoom, k); shownZc = lerp(shownZc, top * 0.42, k);
+  const P = projector(shownYaw, shownZoom, shownZc);
+
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  // the floor's shadow ring and the foundation
+  box(P, -FOUND.half, -FOUND.half, 0, FOUND.half * 2, FOUND.half * 2, FOUND.h, C.white, 1, 0.10);
+  // blocks: bottom layer first, far blocks before near ones; a falling block last of all
+  const live = [];
+  mods.forEach((m, i) => {
+    let a = 1, dz = 0;
+    if (i < step) { const t = still ? 1 : clamp((now - (added.get(m.name) ?? -9)) / FALL, 0, 1);
+      dz = DROP_FROM * (1 - t * t); a = clamp(t * 3, 0, 1);
+    } else { const r = removed.get(m.name); if (still || r === undefined) return;
+      const t = (now - r) / LIFT; if (t >= 1) return; dz = DROP_FROM * 0.5 * t * t; a = 1 - t; }
+    const b = m.box, cx = b.x0 + b.w / 2, cy = b.y0 + b.d / 2;
+    live.push({ m, i, a, dz, depth: P(cx, cy, m.L.z)[2], falling: dz > 0.5 });
+  });
+  live.sort((p, q) => (p.falling - q.falling) || (p.m.L.li - q.m.L.li) || (q.depth - p.depth));
+  for (const p of live) { const b = p.m.box, col = p.m.L.kind.col;
+    const t = box(P, b.x0, b.y0, p.m.L.z + p.dz, b.w, b.d, LAYER_H, col, p.a, p.i === step - 1 ? 0.30 : 0.14);
+    p.top = t; }
+
+  // labels: each layer's kind at the left, a short leader to the layer's nearest left corner
+  ctx.fillStyle = '#000'; const labelled = [];
+  for (const L of layers) {
+    const shown = live.filter(p => p.m.L === L && !p.falling);
+    if (!shown.length) continue;
+    const pts = shown.flatMap(p => p.top), lx = Math.min(...pts.map(q => q[0]));
+    const ly = pts.reduce((s, q) => s + q[1], 0) / pts.length;
+    let y = Math.round(ly + 2); for (const u of labelled) if (Math.abs(u - y) < 9) y = u - 9; labelled.push(y);
+    const a = Math.min(...shown.map(p => p.a));
+    ctx.globalAlpha = 0.45 * a; ctx.strokeStyle = L.kind.col; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(L.kind.name.length * 6 + 7, y + 3.5); ctx.lineTo(lx - 3, ly); ctx.stroke();
+    text(4, y, L.kind.name, L.kind.col, a);
+  }
+  ctx.globalAlpha = 1;
+  if (!step) text(4, 98, 'jimos', C.white);
+  // the newest block's name, floating above it while it lands
+  if (step) { const p = live.find(q => q.i === step - 1);
+    if (p && p.top) { const age = still ? 0.5 : now - added.get(p.m.name), a = clamp(1.6 - age, 0, 1) * clamp(age * 4, 0, 1);
+      const cx = p.top.reduce((s, q) => s + q[0], 0) / 4, cy = Math.min(...p.top.map(q => q[1]));
+      const s = p.m.name, x = Math.round(cx - s.length * 3), y = Math.round(cy - 12);
+      ctx.globalAlpha = a; ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, s.length * 6 + 3, 11); text(x, y, s, C.white, a); } }
+
+  drawList(mods, layers, now, k);
+  bar('utility > stack');
+}
+
+// ---- the list: what the stack holds, newest at the bottom, scrolling with it -----------------------------------
+const LIST_X = 194, LIST_TOP = 6, LIST_BOTTOM = 130, ROW = 9;
+function drawList(mods, layers, now, k) {
+  const rows = [{ t: 'jimos', col: C.white, head: true }];
+  for (const s of CORE) rows.push({ t: s, col: C.white, dim: true });
+  let focus = rows.length - 1;
+  for (const L of layers) {
+    const have = mods.filter((m, i) => m.L === L && i < step); if (!have.length) continue;
+    rows.push({ t: `${L.kind.name} ${have.length}`, col: L.kind.col, head: true });
+    for (const m of have) { const newest = m === mods[step - 1];
+      rows.push({ t: m.name, col: L.kind.col, bullet: true, newest });
+      if (newest) { rows.push({ t: m.what, col: C.dim, sub: true }); focus = rows.length - 1; } }
+  }
+  const visible = Math.floor((LIST_BOTTOM - LIST_TOP) / ROW);
+  const want = clamp(focus - visible + 2, 0, Math.max(0, rows.length - visible));
+  shownScroll = lerp(shownScroll, want, k);
+  ctx.save(); ctx.beginPath(); ctx.rect(LIST_X - 2, LIST_TOP - 2, W - LIST_X, LIST_BOTTOM - LIST_TOP + 2); ctx.clip();
+  rows.forEach((r, i) => { const y = Math.round(LIST_TOP + (i - shownScroll) * ROW);
+    if (y < LIST_TOP - ROW || y > LIST_BOTTOM) return;
+    if (r.head) { text(LIST_X, y, r.t, r.col); ctx.fillStyle = hexA(r.col, 0.375); ctx.fillRect(LIST_X, y + 8, W - LIST_X - 6, 1); }
+    else if (r.bullet) { ctx.fillStyle = r.col; ctx.fillRect(LIST_X + 2, y + 2, 3, 3);
+      text(LIST_X + 9, y, r.t, r.newest ? C.white : r.col, r.newest ? 1 : 0.8); }
+    else if (r.sub) text(LIST_X + 9, y, r.t, C.dim);
+    else { ctx.fillStyle = C.dim; ctx.fillRect(LIST_X + 2, y + 3, 3, 1); text(LIST_X + 9, y, r.t, C.dim); } });
+  ctx.restore();
+  // a thin scroll mark at the right edge when there is more than fits
+  if (rows.length > visible) { const h = (LIST_BOTTOM - LIST_TOP) * visible / rows.length;
+    const y = LIST_TOP + (LIST_BOTTOM - LIST_TOP - h) * shownScroll / (rows.length - visible);
+    ctx.fillStyle = C.line; ctx.fillRect(W - 3, LIST_TOP, 1, LIST_BOTTOM - LIST_TOP);
+    ctx.fillStyle = C.dim; ctx.fillRect(W - 3, y, 1, h); }
+}
+
+// ---- the page -------------------------------------------------------------------------------------------------
+const cv = document.getElementById('cv'), blue = document.getElementById('blue');
+cv.width = W * SCALE; cv.height = H * SCALE; cv.style.width = W * SCALE + 'px';
+ctx = cv.getContext('2d'); ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+const t = () => performance.now() / 1000;
+function sync() { blue.max = plan().mods.length; }
+blue.oninput = () => setStep(+blue.value, t());
+cv.addEventListener('wheel', e => { e.preventDefault(); setStep(step + (e.deltaY > 0 ? 1 : -1), t()); }, { passive: false });
+addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowUp') setStep(step + 1, t());
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') setStep(step - 1, t()); });
+let playing = null;
+document.getElementById('play').onclick = () => { clearInterval(playing); setStep(0, t());
+  playing = setInterval(() => { if (step >= plan().mods.length) clearInterval(playing); else setStep(step + 1, t()); }, 650); };
+document.getElementById('reset').onclick = () => { clearInterval(playing); setStep(0, t()); };
+const modsDiv = document.getElementById('mods');
+for (const kd of KINDS) { const ms = MODULES.filter(m => m.kind === kd.k); if (!ms.length) continue;
+  modsDiv.insertAdjacentHTML('beforeend', `<div class="k" style="color:${kd.col}">${kd.name}</div>`);
+  for (const m of ms) { const l = document.createElement('label'); l.innerHTML = `<input type="checkbox" checked> ${m.name}`;
+    l.firstChild.onchange = e => { m.on = e.target.checked; added.clear(); removed.clear();
+      const n = Math.min(step, plan().mods.length); step = 0; sync(); setStep(n, t() - 9); }; modsDiv.appendChild(l); } }
+sync();
+const q = new URLSearchParams(location.search);
+if (q.has('step')) setStep(+q.get('step'), t() - 9);
+if (q.has('still')) { shownYaw = YAW0 + step * YAW_STEP; frame(t(), true); }
+else (function loop() { frame(t(), false); requestAnimationFrame(loop); })();
+</script></body></html>
