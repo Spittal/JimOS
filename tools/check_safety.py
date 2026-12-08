@@ -94,6 +94,8 @@ TRACE_SOURCE = re.compile(r"^E\d+$")
 DATASHEET_SOURCE = re.compile(r"^DS \S.*$")
 # S4 reads: any register of any device, 1 or 2 bytes, with a source. A read changes no setting.
 READ_ENTRY = re.compile(r'^JIM_TWI_READ\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*([0-9]+)\s*,\s*"([^"]*)"\s*\)$')
+# S4 (the owner's approval, 2026-12-08): a status read, the device's address and the bytes read, no register byte.
+STATUS_READ_ENTRY = re.compile(r'^JIM_TWI_STATUS_READ\(\s*0x([0-9A-Fa-f]{2})\s*,\s*([0-9]+)\s*,\s*"([^"]*)"\s*\)$')
 READ_SOURCE = re.compile(r"^(E\d+( pair)?|DS \S.*)$")
 ALLOW_ENTRY = re.compile(
     r"^JIM_TWI_ALLOW\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
@@ -211,10 +213,26 @@ def check_allowlist(path: str, text: str) -> list[Finding]:
 
 def check_reads(path: str, text: str) -> list[Finding]:
     findings: list[Finding] = []
-    seen: set[tuple[int, int, int]] = set()
+    seen: set[tuple] = set()
+    status_devices: set[int] = set()
+    register_devices: dict[int, int] = {}
     for number, line in enumerate(strip_comments(text).splitlines(), 1):
         line = line.strip()
         if not line:
+            continue
+        status = STATUS_READ_ENTRY.match(line)
+        if status:
+            device, count, source = int(status[1], 16), int(status[2]), status[3]
+            if not READ_SOURCE.match(source):
+                findings.append(Finding("S4", path, number, "status read has no source (E<n>, E<n> pair or DS ...)"))
+            if count not in (1, 2):
+                findings.append(Finding("S4", path, number, "a status read is 1 or 2 bytes"))
+            if device > 0x77 or device < 0x08:
+                findings.append(Finding("S4", path, number, "device is not a valid 7-bit address"))
+            if ("status", device, count) in seen:
+                findings.append(Finding("S4", path, number, "duplicate entry"))
+            seen.add(("status", device, count))
+            status_devices.add(device)
             continue
         match = READ_ENTRY.match(line)
         if not match:
@@ -230,6 +248,10 @@ def check_reads(path: str, text: str) -> list[Finding]:
         if (device, register, count) in seen:
             findings.append(Finding("S4", path, number, "duplicate entry"))
         seen.add((device, register, count))
+        register_devices.setdefault(device, number)
+    for device in status_devices & set(register_devices):
+        findings.append(Finding("S4", path, register_devices[device],
+                                f"0x{device:02X} has a status read: a register byte to it would be a command"))
     return findings
 
 
@@ -436,6 +458,9 @@ def self_test() -> int:
         ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2, \"guess\")\n"),      # no trace provenance
         ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2)\n"),                  # malformed
         ("S4", TWI_READS, b"JIM_TWI_READ(0x05, 0x00, 1, \"E3\")\n"),         # not a 7-bit device address
+        ("S4", TWI_READS, b"JIM_TWI_STATUS_READ(0x11, 3, \"E208\")\n"),     # a status read of three bytes
+        ("S4", TWI_READS, b"JIM_TWI_STATUS_READ(0x11, 1, \"guess\")\n"),    # no source
+        ("S4", TWI_READS, b"JIM_TWI_STATUS_READ(0x11, 1, \"E208\")\nJIM_TWI_READ(0x11, 0x00, 1, \"E208\")\n"),  # both
         ("S1", "core/x.c", b"#define OTP_CTL 0xFFC03600\n"),
         ("S1", "platform/op1/a.S", b"P0.H = 0xFFC0;\nP0.L = 0x3604;\n"),
         ("S1", "engines/e/e.c", b"void (*f)(void) = (void *)0xEF00001C;\n"),

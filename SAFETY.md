@@ -290,6 +290,13 @@ A wrong value can damage hardware.
   [`platform/op1/twi_reads.def`](platform/op1/twi_reads.def):
   - 1 or 2 bytes from a register, each with a source (`E<n>`, `E<n> pair`
     or `DS ...`);
+  - or, for a device that answers this way, a **status read**: its address
+    and 1 or 2 bytes read, no register byte sent (`JIM_TWI_STATUS_READ`),
+    with a source. Only where the device's documentation says a bare read
+    returns status and changes nothing (the owner's approval, 2026-12-08:
+    the FM receiver at 0x11, an Si47xx, AN332's 2-wire section, E208). To
+    such a device a register byte would be a command, so its register reads
+    stay unlisted;
   - a read changes no setting. Reading an expander's GPIO or INTCAP clears
     its pending interrupt, as TE's own drivers do;
   - the power manager is write-only. A read gets no answer.
