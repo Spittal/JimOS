@@ -59,6 +59,12 @@ python3 -I tools/mkpkg.py release build/pkg/JIMOS.OP1
 `release` refuses without a passing gate record for the package's exact
 SHA-256. Only `build/release/JIMOS.OP1` goes to the OP-1.
 
+**Versions** (the owner, 2026-12-07): each firmware image is a 0.1.x version, from 0.1.0 (SOUND32). Bump
+`JIM_OS_VERSION` (`core/os/include/jim/os.h`; the unit shows it and logs it at start, and USB names the device with
+it) for every image made for the owner, and name its package `JIMOS-0.1.x.OP1` (TE-BOOT matches `.OP1` in the 8.3
+short name, so any name works that has no `RBT` or `FRC` in it). Only the ones the owner picks become GitHub
+releases (tag `v0.1.x`, the package attached).
+
 **Before a release, from the release commit (E95):**
 - `scripts/check.sh --device` passes, and the image runs from RAM (a dry run: mounted, the setup restored, 0 late,
   no warning; what changed, tried on the unit).
