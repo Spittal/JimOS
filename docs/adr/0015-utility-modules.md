@@ -65,5 +65,9 @@ utilities, and utilities are modules.
     (0.92 M); every top an opaque tint again (+0.16 M): 2.57 M;
   - the field drawn about 10 % smaller: **2.46 M every tower still, 2.43 M one falling**.
   The seams (a line between each two blocks) are 0.5 M of it; the list on the right 0.3 M. It draws only while
-  something moves (a fall, a turn: under a second each); at rest `animating()` is 0 and no frame is drawn. Not yet
-  measured on the unit: the `display: frames` line while it moves is the check.
+  something moves (a fall, a turn: under a second each); at rest `animating()` is 0 and no frame is drawn.
+- **On the unit** (SOUND30's dry run, the Platform lane, 2026-12-07; blue turning for 10 s): 422 frames, 42 a second;
+  drawing 6.6 ms a frame (the list 2.1, played 4.5), the frame's wall time 10.4 ms mean, 12.1 ms at most, none late,
+  audio never late. The stack's least free fell to 324 bytes with the stack open, under the 400 to keep (docs/drawing.md,
+  speed 8): `box()` kept its corners and hull on the stack, 344 bytes of frame (`-fstack-usage`). They are static now,
+  its frame 48 bytes: about 620 left, to confirm on the unit.

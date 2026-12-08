@@ -327,14 +327,19 @@ static int16_t words[1024]; /* off the stack (docs/drawing.md, speed 8): one pat
 static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int32_t z0, int32_t w, int32_t d,
                 int32_t h, jim_rgb565 colour, int alpha, int tint, int seams, pt *label)
 {
-    pt b[4], t[4];
-    const int32_t xs[4] = { x0, x0 + w, x0 + w, x0 }, ys[4] = { y0, y0, y0 + d, y0 + d };
+    /* static, not on the stack: draw() runs on the unit's 4 KB stack, which the audio interrupt shares (docs/drawing.md,
+     * speed 8; SOUND30's dry run: 324 bytes left with these local, under the 400 to keep). One box at a time. */
+    static pt b[4], t[4], all[8], hull[9];
+    static int32_t xs[4], ys[4];
+    static int shows[5];
+    static jim_path path, top;
+    xs[0] = xs[3] = x0, xs[1] = xs[2] = x0 + w;
+    ys[0] = ys[1] = y0, ys[2] = ys[3] = y0 + d;
     for (int i = 0; i < 4; i++) {
         b[i] = project(v, xs[i], ys[i], z0, 0);
         t[i] = project(v, xs[i], ys[i], z0 + h, 0);
     }
     /* which faces show: the top (t0..t3), each side (b[i], b[i+1], t[i+1], t[i]) */
-    int shows[5];
     {
         const pt *a = &t[0], *p = &t[1], *q = &t[2];
         shows[0] = (p->x - a->x) * (q->y - a->y) - (p->y - a->y) * (q->x - a->x) <= 0;
@@ -345,7 +350,6 @@ static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int3
     }
     /* Its silhouette, the convex hull of its corners, stroked as one closed line (good joins all round). Not filled:
      * hiding what is behind cost 0.92 M cycles a frame (bench_stack_screen), the sides' fills before it 1.8 M. */
-    pt all[8], hull[9];
     for (int i = 0; i < 4; i++) {
         all[i] = b[i], all[4 + i] = t[i];
     }
@@ -374,7 +378,6 @@ static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int3
         hull[k++] = all[n];
     }
     k--; /* the last point is the first again */
-    jim_path path;
     jim_path_begin(&path, words, (int)(sizeof words / sizeof words[0]));
     jim_move(&path, hull[0].x, hull[0].y);
     for (int i = 1; i < k; i++) {
@@ -382,7 +385,6 @@ static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int3
     }
     jim_close(&path);
     if (shows[0] && tint) { /* the top: opaque and solid, its edges under the outlines (docs/drawing.md, speed 5) */
-        jim_path top;
         static int16_t top_words[32];
         jim_path_begin(&top, top_words, 32);
         jim_move(&top, t[0].x, t[0].y);
@@ -427,12 +429,12 @@ static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int3
     st.alpha = alpha;
     jim_stroke(c, &path, &st);
     if (label) {
-        int32_t top = t[0].y, mx = 0;
+        int32_t high = t[0].y, mx = 0;
         for (int q = 0; q < 4; q++) {
-            top = t[q].y < top ? t[q].y : top;
+            high = t[q].y < high ? t[q].y : high;
             mx += t[q].x;
         }
-        *label = (pt){ mx / 4, top };
+        *label = (pt){ mx / 4, high };
     }
 }
 
