@@ -70,4 +70,5 @@ utilities, and utilities are modules.
   drawing 6.6 ms a frame (the list 2.1, played 4.5), the frame's wall time 10.4 ms mean, 12.1 ms at most, none late,
   audio never late. The stack's least free fell to 324 bytes with the stack open, under the 400 to keep (docs/drawing.md,
   speed 8): `box()` kept its corners and hull on the stack, 344 bytes of frame (`-fstack-usage`). They are static now,
-  its frame 48 bytes: about 620 left, to confirm on the unit.
+  its frame 48 bytes. Confirmed on the unit (b8428f3 from RAM): 584 bytes least free before and after opening it, 556
+  after 10 s of turning blue; still 42 a second (423 frames in 10 s, drawing 7.9 ms mean, none late).
