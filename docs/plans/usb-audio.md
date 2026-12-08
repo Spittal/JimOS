@@ -105,7 +105,9 @@ depends on the speed, and both need the same new piece, USB served from an inter
    copied (E89), with the frame's time; a frame the stream can't take is dropped, never waited for.
 7. **`jimos record OUT.mp4`:** *The simulator's version done (2026-12-07): `jimos record OUT.mp4 --do "CMDS"`, the
    simulator's `record` command writing 30 frames a second on its virtual clock (the screen at 2x in a plain drawing of
-   the unit, keys lit while held, an encoder lit as it turns), muxed with its `--wav` by ffmpeg.* the simulator's version first (no hardware: `jimos-sim`'s virtual clock, frames and
+   the unit, keys lit while held, an encoder lit as it turns), muxed with its `--wav` by ffmpeg. From the unit done too (E189): `jimos record OUT.mp4 --target device --for SECONDS
+   [--do "CMDS"]`, the screen stream, the USB sound and the keys from the log, in the same drawing; turns not shown (the
+   unit doesn't log them).* the simulator's version first (no hardware: `jimos-sim`'s virtual clock, frames and
    audio exactly in step), then from the unit, live: the screen stream, the USB audio and the input events,
    timestamped against USB frames.
 

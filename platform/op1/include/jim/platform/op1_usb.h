@@ -90,8 +90,9 @@ void jim_op1_usb_on_vendor_out(jim_op1_usb_vendor_out handler);
  * should, after a few more polls (the host sees the status stage), call jim_op1_restart(). */
 #define JIM_OP1_USB_RESTART_REQUEST 2u
 /* E188: the screen stream, vendor OUT with no data: value 1 on, 0 off (bulk IN endpoint 7). Each frame: a 16-byte
- * header ("JSCR", the frame's number, its time in microseconds, width and height, 16 bits each), then the pixels as
- * the screen request sends them (RGB565 little-endian, column by column: x 0 to width-1, each column top to bottom). */
+ * header ("JSCR", the frame's number, its time in microseconds since boot by the log's millisecond clock, width and
+ * height, 16 bits each), then the pixels as the screen request sends them (RGB565 little-endian, column by column:
+ * x 0 to width-1, each column top to bottom). */
 #define JIM_OP1_USB_STREAM_REQUEST 14u
 #define JIM_OP1_USB_SCREEN_HEADER 16u
 #define JIM_OP1_USB_RESTART_VALUE 0x7E57u

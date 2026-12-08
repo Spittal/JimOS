@@ -8729,3 +8729,27 @@ screen streams could catch one. Not explained yet.
 same ELF segment, so their zeros were in the file, as they had always been. op1.ld now puts `.sdram_bss` (and `.sdram`,
 zeroed by crt0 with it, as the file's zeros had made it) after `.sdram_rodata`: jimos-os is 457 KB, was 981 KB; a RAM run
 takes 1.1 s, was 5-6 s.
+
+## E189: Disk mode's eject on this Mac explained; `jimos record` from the unit (2026-12-07, platform lane)
+
+**Disk mode's eject (SOUND29's open problem): the Mac's lock screen, not JimOS.** The Mac's own log is readable after
+all: zsh's built-in `log` had hidden `/usr/bin/log`. At 16:03-16:06, the three failed sessions: the disk created
+(`diskarbitrationd: created disk`), fsck clean, then `loginwindow: CopySLMountApprovalCallback | DiskArb - Allow = NO
+... calling DADiskEject`; the screen had locked at 15:47 (`startScreenLock: kLWLockFromDisplayDim`). macOS mounts no
+removable volume while locked and ejects it: the START STOP UNIT the unit saw, with only the boot sector, FATs and root
+read (the "read KB 0", which counts file clusters only). Unlocked, from the installed SOUND29, three sessions: mounted
+(FAT16, `/Volumes/JIMOS`, 262 files and folders), listed, ejected, "saved: errors 0". Nothing to change on the unit;
+disk-mode.md says to unlock first. Seen on the way: macOS logs `MODE_SENSE_06 failed` (task complete, status good,
+our 4-byte header-only reply) and mounts anyway.
+
+**`jimos record OUT.mp4 --target device --for SECONDS [--do "CMDS"]`** (the USB plan's step 7, `tools/device_record.py`):
+`build/usb_record` records the USB sound and now prints its first sample's time on the computer's clock
+(`AVAudioTime.seconds(forHostTime:)`, the same as `CLOCK_UPTIME_RAW`); one libusb handle streams the screen (E188) and
+polls the log for its `input:` lines; `--do` sends events from a thread on the same handle. The frames' header time is
+now the log's millisecond clock (`hal_op1.c`; it was the cycle counter, which wraps every 10.7 s), so the frames and the
+keys share the unit's clock, mapped to the computer's by the least delay any frame arrived with. The first second of
+sound is dropped (E184). The drawing is the simulator's (its frame with no key held, and with every key held, for the
+lit boxes), the screen at 2x; ffmpeg muxes 30 frames a second. From RAM (main + this): 6 s with a script (synth, a
+chord, drum, three hits): 152 screens, 16 key events; the chord's sound starts 0.8 s in and the drums 3.0 s, where the
+script put them; the keys lit in the frames as held. Turns aren't drawn: the unit doesn't log them.
+

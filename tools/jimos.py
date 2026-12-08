@@ -11,6 +11,9 @@ usage:
   jimos record OUT.mp4 --do "CMDS"         a video of the session: the screen in a plain drawing of the unit, the
                                            keys lit as pressed, the sound; the simulator's virtual clock, so picture
                                            and sound are in step (needs ffmpeg; the USB plan's step 7)
+  jimos record OUT.mp4 --target device --for SECONDS [--do "CMDS"]
+                                           the same from the unit as it plays (macOS): its screen streamed (E188),
+                                           its USB sound, the keys pressed (its log); --do: input events meanwhile
                                            the screen as a PNG, after the commands; --bezel dims what the
                                            unit's bezel hides (outside the safe area)
   jimos screenshot OUT.png --target device|emu [--port N]
@@ -737,6 +740,13 @@ def main(argv: list[str]) -> int:
     if verb == "test":
         return test(args)
     commands, rest = take_do(args)
+    if verb == "record" and option(rest, "--target", "sim") == "device":
+        paths = positional(rest)
+        if len(paths) != 2 or "--for" not in rest:
+            sys.exit('jimos: record OUT.mp4 --target device --for SECONDS [--do "CMDS"]')
+        seconds = float(option(rest, "--for", "0"))
+        out = [p for p in paths if p != option(rest, "--for", "")]
+        return tool("device_record").record(Path(out[0]).resolve(), seconds, commands, SIM)
     if verb == "record":
         return record(commands, rest)
     if verb == "ui":

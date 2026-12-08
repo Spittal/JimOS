@@ -700,7 +700,7 @@ void jim_hal_op1_screen_stream(void)
     first = 0;
     streamed_serial = queued_serial;
     uint8_t *out = jim_op1_usb_screen_buffer();
-    const uint32_t us = jim_op1_cycles() / JIM_OP1_CYCLES_PER_US;
+    const uint32_t us = now_ms * 1000u; /* the log's clock (ms since boot): a recording lines frames up with keys */
     const uint8_t header[JIM_OP1_USB_SCREEN_HEADER] = {
         'J', 'S', 'C', 'R', (uint8_t)queued_serial, (uint8_t)(queued_serial >> 8), (uint8_t)(queued_serial >> 16),
         (uint8_t)(queued_serial >> 24), (uint8_t)us, (uint8_t)(us >> 8), (uint8_t)(us >> 16), (uint8_t)(us >> 24),

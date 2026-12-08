@@ -16,6 +16,8 @@ shift + COM is the recorders list, the owner's 2026-12-04 choice).
   the computer, then press any mode key".
 - **Eject** on the computer: JimOS applies the changes (a progress line), then leaves disk mode by itself and the
   sounds that changed reload. A mode key without an eject asks again first, then applies what it has.
+- **A locked Mac ejects it at once** (E189): macOS mounts no removable disk while its screen is locked; unlock it
+  first. The unit sees an eject with nothing read and leaves disk mode.
 - While in disk mode the keys play nothing, nothing records, nothing is saved (the setup is saved first). The
   sound keeps playing what plays.
 

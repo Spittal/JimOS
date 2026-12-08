@@ -4,6 +4,9 @@
 //
 //   xcrun swiftc -O tools/macos/usb_record.swift -o build/usb_record
 //   build/usb_record "JimOS" 10 out.wav        # device name (a part of it), seconds, output
+//
+// Its last line: "first sample at host seconds S", the host clock (mach_absolute_time in seconds, Python's
+// time.clock_gettime(time.CLOCK_UPTIME_RAW)) of the first sample, for lining the sound up with something else.
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -55,9 +58,11 @@ var samples = [Int16]()
 samples.reserveCapacity(wanted * channels)
 var discontinuities = 0
 var lastEnd: AVAudioFramePosition = -1
+var firstHost = -1.0
 let done = DispatchSemaphore(value: 0)
 input.installTap(onBus: 0, bufferSize: 512, format: format) { buffer, time in
     let n = Int(buffer.frameLength)
+    if firstHost < 0 && time.isHostTimeValid { firstHost = AVAudioTime.seconds(forHostTime: time.hostTime) }
     if lastEnd >= 0 && time.sampleTime != lastEnd { discontinuities += 1 }
     lastEnd = time.sampleTime + AVAudioFramePosition(n)
     guard let data = buffer.floatChannelData, samples.count < wanted * channels else { return }
@@ -88,3 +93,4 @@ samples.withUnsafeBufferPointer { wav.append(Data(buffer: $0)) }
 try! wav.write(to: URL(fileURLWithPath: args[3]))
 print("\(name(device)): \(samples.count / channels) frames at \(Int(rate)) Hz, \(channels) channels; " +
       "Core Audio's time jumped \(discontinuities) times")
+print(String(format: "first sample at host seconds %.6f", firstHost))
