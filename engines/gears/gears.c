@@ -144,6 +144,7 @@ typedef struct gears_state {
     uint8_t turned;         /* that parameter: its name on screen, if it has one (NOT_TURNED: a load) */
     bool fresh;             /* a parameter was set since the last frame (idle() clears it) */
     int32_t spin;           /* the driver's turn (1/65536 turn): process() turns it with the sound (E178) */
+    int32_t drawn_spin;     /* E201: spin as the last frame drew it (idle() sets it): unmoved, the picture is still */
     q15 heard;              /* the output's level, smoothed (E178): the sparks fly while it sounds */
     int32_t pitch;          /* the sounding voices' pitch in Hz, weighted by their levels, smoothed */
     int32_t heard_x, pitch_x; /* the two, smoothed, with 8 bits more */
@@ -714,16 +715,22 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_ui_note("gears.grind", s->after ? "after" : "before", a.x0, a.y0, w, h); /* where the grind sits */
 }
 
-/* Redrawn while it sounds (the gears turn) and while a part is being turned (its name shows). */
+/* Redrawn while the picture moves (E201): the driver turned since the last frame, sparks flying (they flicker each
+ * frame), or a part's name showing or just gone. Voices on but silent (a held key over a finished envelope, a
+ * release's tail under -54 dB) turn nothing: the picture is still and not redrawn. */
 static JIM_COLD int animating(const void *state)
 {
     const gears_state *s = state;
+    if (s->turning != GEARS_PART_NONE || s->shown != GEARS_PART_NONE || s->spin != s->drawn_spin) {
+        return 1;
+    }
     for (size_t i = 0; i < VOICES; i++) {
         if (s->voices[i].active) {
-            return 1;
+            const gears_picture p = picture_of(s);
+            return p.grind > GEARS_SPARKS && p.heard > 160; /* the sparks (screen.c) */
         }
     }
-    return s->turning != GEARS_PART_NONE || s->shown != GEARS_PART_NONE;
+    return 0;
 }
 
 static JIM_COLD void idle(void *state)
@@ -732,6 +739,7 @@ static JIM_COLD void idle(void *state)
     s->frame++;
     s->fresh = false;
     s->shown = s->turning;
+    s->drawn_spin = s->spin; /* the frame about to be drawn shows this turn */
 }
 
 /* The shape's value where the saw is whole: a third (sine 0, square two thirds, the narrowest pulse at the top). No

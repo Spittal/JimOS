@@ -36,7 +36,7 @@ static void clip(const jim_canvas *c)
     if (r.x0 == l->clip.x0 && r.y0 == l->clip.y0 && r.x1 == l->clip.x1 && r.y1 == l->clip.y1) {
         return;
     }
-    uint16_t *w = take(l, L_CLIP, W_HEAD + 4u, r.y0, r.y1);
+    uint16_t *w = take(l, L_CLIP, W_HEAD + 4u, -32768, 32767); /* every strip reads it (E201: rows first, below) */
     if (w) {
         w[0] = (uint16_t)r.x0;
         w[1] = (uint16_t)r.y0;
@@ -240,14 +240,18 @@ void jim_list_play(const jim_list *list, const jim_canvas *c)
     const int top = c->y0, bottom = c->y0 + c->height;
     const uint16_t *w = list->words, *const end = w + list->used;
     for (; w < end; w += w[W_WORDS]) {
+        /* E201: the rows first, the one test most calls end at (a clip's rows are all of them) */
+        const int y0 = (int16_t)w[W_Y0], y1 = (int16_t)w[W_Y1];
+        if (y1 <= top || y0 >= bottom) {
+            continue;
+        }
         const uint16_t *a = w + W_HEAD;
         if (w[W_KIND] == L_CLIP) {
             now = narrowed(c, (jim_rect){ (int16_t)a[0], (int16_t)a[1], (int16_t)a[2], (int16_t)a[3] });
             now.list = 0;
             continue;
         }
-        const int y0 = (int16_t)w[W_Y0], y1 = (int16_t)w[W_Y1];
-        if (y1 <= top || y0 >= bottom || now.height <= 0 || now.width <= 0) {
+        if (now.height <= 0 || now.width <= 0) {
             continue;
         }
         switch (w[W_KIND]) {

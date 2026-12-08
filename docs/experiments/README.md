@@ -9237,3 +9237,27 @@ chord):
 once a frame, stepped by quotient and remainder; a height as `v x (A / 255) + v x (A % 255) / 255`, the last below
 65,535 where `(n + (n >> 8) + 1) >> 8` is `n / 255` exactly; the ends' quarters a shift. The same values: every golden
 unchanged. FWFFT's frame 1,825,867 -> 1,627,534 cycles (-11 %; the list 767,808 -> 569,476).
+
+**2. The thin strokes' blend and level runs; small fills; the list's walk** (`core/gfx`, every page; pixels identical:
+`test_gfx_path`, `test_gfx_blend`, every session's golden):
+- `blend()` as `bg + (fg - bg) x al / 32`: one 32-bit multiply, not two (3 cycles each, PRM 4-21). The lanes' borrows
+  cancel: checked against the old form for every colour, a seventh of the backgrounds and every alpha (20 G cases, none
+  differ). A run's whole-pixel share blends at one alpha worked out once; a run whose whole share rounds to 0 is skipped.
+- A level run (slope 0; FWFFT's lines' 80-px flat ends) is blended a row at a time, every middle column at one alpha
+  (`run_level`), not a column at a time with each pixel's share worked out again.
+- `jim_fill` of one column (Gears' walls under a slanted edge, the blocks' sides): a pixel a row, no row set up.
+- `jim_list_play` tests a call's rows first (most calls miss the strip); a clip call's rows are now all of them.
+
+**3. Gears' `animating()` honest** (`engines/gears/gears.c`): true while the driver turned since the last frame
+(`idle()` keeps the turn it drew), sparks fly, or a part's name shows or just went; voices on but silent turn nothing,
+and the page is no longer written 42 times a second for E199 to find it the same (the list's 8 ms a frame on the unit).
+`test_engine_gears`: no audio since the frame, not animating; a block of sound, animating.
+
+**Simulator, after 1-3** (`bench_os_frame`, the list column, cycles a moving frame):
+
+| Page | Before | After | |
+|---|---|---|---|
+| FWFFT, a chord | 1,825,867 | 1,281,471 | -30 % |
+| Gears, eight keys | 1,748,640 | 1,653,168 | -5.5 % |
+| Gears' screen, every part (`bench_gears_screen`) | 2,577,826 | 2,419,131 | -6 % |
+| The tape, the mixer, the drum synth | 469,444 / 226,163 / 411,400 | 420,770 / 220,214 / 380,642 | |
