@@ -2,7 +2,7 @@
 
 ![JimOS](tests/ui/golden/splash-sweep.png)
 
-JimOS is not ready for the primetime but you can flash it now. It is safe, promise.
+JimOS is not ready for the primetime but you can flash the latest release now. It is safe, promise. If you don't know how, you probably should use JimOS yet.
 
 ## Documentation
 
@@ -15,6 +15,8 @@ All of this is AI written 👇, which means it's inscrutable. Take a look if you
 - [UI kit](docs/plans/ui-kit.md)
 - [Experiment log](docs/experiments/README.md)
 - [Contributing](CONTRIBUTING.md)
+
+I use MacOS so all the tooling is pretty MacOS specific right now, but it's designed to eventually work with Windows and Linux.
 
 ## Credits
 
