@@ -10,6 +10,7 @@ computer's time (usb_record's last line); its first second is dropped (AVAudioEn
 """
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -232,13 +233,22 @@ def record(out: Path, seconds: float | None, commands: str, sim: Path) -> int:
             sys.exit("jimos: record: no frame came from the unit (an image before E188?)")
         t0 = float(first[1]) + SKIP  # the video's start on the computer's clock
         count = int(seconds * FPS)
+        # Saving: a terminal's next Ctrl-C would kill this and ffmpeg with it, so both ignore it (ffmpeg in its own
+        # session, out of the terminal's process group).
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        print(f"jimos: stopped; making the video of {seconds:.1f} s (Ctrl-C is ignored until it's saved)", flush=True)
         video = subprocess.Popen([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt",
                                   "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-ss", f"{SKIP}", "-i",
-                                  str(wav), "-t", f"{seconds}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf",
-                                  "18", "-c:a", "aac", "-b:a", "192k", str(out)], stdin=subprocess.PIPE)
+                                  str(wav), "-t", f"{seconds}", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt",
+                                  "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k", str(out)],
+                                 stdin=subprocess.PIPE, start_new_session=True)
         fi = ei = 0
         frame, held, last_key, last = None, set(), None, None
+        said_at = now()
         for i in range(count):
+            if now() - said_at >= 2.0:
+                said_at = now()
+                print(f"\rjimos: {i / FPS:.0f} of {seconds:.0f} s", end="", flush=True)
             t = t0 + i / FPS
             while fi < len(frames) and frames[fi][0] + offset <= t:
                 width, height, at = frames[fi][1]
@@ -251,11 +261,12 @@ def record(out: Path, seconds: float | None, commands: str, sim: Path) -> int:
                 _, key, down = events[ei]
                 (held.add if down else held.discard)(key)
                 ei += 1
-            key = (id(frame), frozenset(held))
+            key = (fi, frozenset(held))
             if key != last_key:
                 last, last_key = compose(base, lit, frame, held, box), key
             video.stdin.write(last)
         video.stdin.close()
+        print("\r", end="")
         if video.wait() != 0:
             sys.exit("jimos: ffmpeg failed")
     print(f"jimos: {out}: {count} frames, {seconds:.1f} s; from the unit {len(frames)} screens, "
