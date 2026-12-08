@@ -270,6 +270,39 @@ void jim_keys_sample(void)
     encoders_start();
 }
 
+/* E190: the turns in the log, for `jimos record`'s drawing of the unit (as os.c logs keys), summed: a line an encoder at
+ * most every TURN_LOG_MS, so turning fast doesn't fill the log. */
+#define TURN_LOG_MS 100u
+static int16_t turn_logged[JIM_ENCODER_COUNT];
+static uint32_t turn_logged_at;
+
+static void log_turns(uint32_t now_ms)
+{
+    if (now_ms - turn_logged_at < TURN_LOG_MS) {
+        return;
+    }
+    for (unsigned e = 0; e < JIM_ENCODER_COUNT; e++) {
+        if (!turn_logged[e]) {
+            continue;
+        }
+        char line[32], number[12];
+        jim_str_copy(line, sizeof line, jim_key_name((jim_key)(JIM_KEY_ENC1 + e)));
+        jim_str_append(line, sizeof line, turn_logged[e] > 0 ? " turned +" : " turned ");
+        jim_decimal(number, turn_logged[e]);
+        jim_str_append(line, sizeof line, number);
+        jim_hal_log(JIM_LOG_DEBUG, "input", line);
+        turn_logged[e] = 0;
+        turn_logged_at = now_ms;
+    }
+}
+
+void jim_keys_note_turn(unsigned encoder, int detents)
+{
+    if (encoder < JIM_ENCODER_COUNT) {
+        turn_logged[encoder] = (int16_t)(turn_logged[encoder] + detents);
+    }
+}
+
 void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
 {
     encoders_collect();
@@ -285,11 +318,13 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
             const jim_input event = { JIM_INPUT_TURN, (uint8_t)e, (int8_t)d };
             sink(&event, now_ms);
             pending[e] = (int16_t)(pending[e] - d);
+            turn_logged[e] = (int16_t)(turn_logged[e] + d);
         }
         if (bit(enc ^ encoder_last, p->press)) {
             key_event((jim_key)(JIM_KEY_ENC1 + e), !bit(enc, p->press), now_ms, sink);
         }
     }
+    log_turns(now_ms);
     const uint32_t now = jim_op1_cycles();
     if (now - stats_at >= STATS_US * JIM_OP1_CYCLES_PER_US) {
         stats_at = now;

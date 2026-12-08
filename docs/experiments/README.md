@@ -8826,3 +8826,11 @@ frame a frame (8 ms), sending 107 (13 ms), overlapped; 0 late throughout; a stil
 longer than the 2 ms limit (the render and the start of frame, slower under the stream's DMA) made a finished
 transfer a timeout: a key read lost (the "keys: read failed" lines, also seen under Collage's load). Now the status is
 read once more when the time is up. Reads only; nothing written changes (SAFETY.md S4 untouched).
+
+**The recording, sharper, frameless, with turns** (the owner, the same day): the screen was drawn at 1.5x (columns
+alternately one and two pixels wide) and x264's 4:2:0 colour, at half resolution, smeared it. Now the drawing's cells
+are 164 pixels (the video 2948 x 1064) and the screen is at 2x at even coordinates, so each pixel is a 2 x 2 block the
+half-resolution colour lines up with; `--frameless` (either target): the screen alone at 4x (1280 x 640). The unit now
+logs turns (`keys.c`: "input: enc1 turned +3", summed, a line an encoder at most every 100 ms; those sent over USB too),
+and the drawing turns each encoder's pointer 15 degrees a detent and lights it for 150 ms. On the unit (main at
+a42e14b plus this, from RAM): blue +4, green -3, orange +6 drawn at 60, -45 and 90 degrees; frameless sharp.

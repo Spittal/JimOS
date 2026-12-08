@@ -33,4 +33,7 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink);
 /* The power switch (E73: expander 0x20's A6): 1 on, 0 off, -1 not read yet. Debounced; read every 100 ms. */
 int jim_keys_power_switch(void);
 
+/* E190: a turn from elsewhere (os_main.c: one sent over USB, E61) in the log's turn lines, as the encoders' own. */
+void jim_keys_note_turn(unsigned encoder, int detents);
+
 #endif

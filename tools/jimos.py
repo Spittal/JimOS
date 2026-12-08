@@ -11,10 +11,11 @@ usage:
   jimos record OUT.mp4 --do "CMDS"         a video of the session: the screen in a plain drawing of the unit, the
                                            keys lit as pressed, the sound; the simulator's virtual clock, so picture
                                            and sound are in step (needs ffmpeg; the USB plan's step 7)
-  jimos record OUT.mp4 --target device [--for SECONDS] [--do "CMDS"]
+  jimos record OUT.mp4 --target device [--for SECONDS] [--frameless] [--do "CMDS"]
                                            the same from the unit as it plays (macOS): its screen streamed (E188),
-                                           its USB sound, the keys pressed (its log); until Ctrl-C without --for;
-                                           --do: input events meanwhile
+                                           its USB sound, the keys pressed and the encoders turned (its log); until
+                                           Ctrl-C without --for; --do: input events meanwhile. --frameless (either
+                                           target): the screen alone at 4x
                                            the screen as a PNG, after the commands; --bezel dims what the
                                            unit's bezel hides (outside the safe area)
   jimos screenshot OUT.png --target device|emu [--port N]
@@ -685,13 +686,17 @@ def do(args: list[str]) -> int:
     return 0
 
 
-RECORD_SIZE = (2336, 848)  # jimos-sim's `record` frames (platform/sim/main.c)
+RECORD_SIZE = (2948, 1064)  # jimos-sim's `record` frames (platform/sim/main.c)
+FRAMELESS_SIZE = (1280, 640)  # `record PATH screen`: the screen alone at 4x (--frameless)
 
 
 def record(commands: str, rest: list[str]) -> int:
-    """jimos record OUT.mp4 --do CMDS: the simulator's frames (30 a second) and sound, muxed by ffmpeg."""
+    """jimos record OUT.mp4 --do CMDS [--frameless]: the simulator's frames (30 a second) and sound, muxed by
+    ffmpeg."""
     import shutil
     import tempfile
+    frameless = "--frameless" in rest
+    rest = [r for r in rest if r != "--frameless"]
     if len(rest) != 1 or not commands:
         sys.exit('jimos: record OUT.mp4 --do "CMDS" (for example --do "press drum; down c4; wait 1s; up c4")')
     ffmpeg = shutil.which("ffmpeg")
@@ -700,16 +705,16 @@ def record(commands: str, rest: list[str]) -> int:
     out = Path(rest[0]).resolve()
     with tempfile.TemporaryDirectory(prefix="jimos-record-") as tmp:
         frames, sound = Path(tmp) / "frames.rgb", Path(tmp) / "sound.wav"
-        script = "\n".join([f"record {frames}"] + [c.strip() for c in commands.split(";")] +
-                           ["wait 500ms", "record stop"]) + "\n"
+        first = f"record {frames}" + (" screen" if frameless else "")
+        script = "\n".join([first] + [c.strip() for c in commands.split(";")] + ["wait 500ms", "record stop"]) + "\n"
         done = subprocess.run([str(SIM), "--wav", str(sound)], input=script, text=True, cwd=os.getcwd())
         if done.returncode != 0:
             return done.returncode
-        w, h = RECORD_SIZE
+        w, h = FRAMELESS_SIZE if frameless else RECORD_SIZE
         count = frames.stat().st_size // (w * h * 3)
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
-               "-s", f"{w}x{h}", "-r", "30", "-i", str(frames), "-i", str(sound), "-c:v", "libx264", "-pix_fmt",
-               "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)]
+               "-s", f"{w}x{h}", "-r", "30", "-i", str(frames), "-i", str(sound), "-c:v", "libx264",
+               "-tune", "animation", "-pix_fmt", "yuv420p", "-crf", "16", "-c:a", "aac", "-b:a", "192k", "-shortest", str(out)]
         if subprocess.run(cmd).returncode != 0:
             sys.exit("jimos: ffmpeg failed")
     print(f"jimos: {out}: {count} frames, {count / 30:.1f} s")
@@ -745,8 +750,10 @@ def main(argv: list[str]) -> int:
         seconds = float(option(rest, "--for", "0")) or None  # none: until Ctrl-C
         out = [p for p in positional(rest) if p != option(rest, "--for", "")]
         if len(out) != 1:
-            sys.exit('jimos: record OUT.mp4 --target device [--for SECONDS] [--do "CMDS"] (no --for: until Ctrl-C)')
-        return tool("device_record").record(Path(out[0]).resolve(), seconds, commands, SIM)
+            sys.exit('jimos: record OUT.mp4 --target device [--for SECONDS] [--frameless] [--do "CMDS"] (no --for: '
+                     'until Ctrl-C)')
+        return tool("device_record").record(Path(out[0]).resolve(), seconds, commands, SIM,
+                                            frameless="--frameless" in rest)
     if verb == "record":
         return record(commands, rest)
     if verb == "ui":

@@ -1228,7 +1228,11 @@ int main(void)
         c1 = jim_op1_cycles();
         worst_sensors = c1 - c0 > worst_sensors ? c1 - c0 : worst_sensors;
         while (injected_tail != injected_head) { /* E61: events sent over USB, as real ones */
-            jim_os_input(&injected[injected_tail & 31u], now_ms);
+            const jim_input *event = &injected[injected_tail & 31u];
+            if (event->kind == JIM_INPUT_TURN) {
+                jim_keys_note_turn(event->id, event->delta); /* E190: logged as the encoders' own turns */
+            }
+            jim_os_input(event, now_ms);
             injected_tail = injected_tail + 1u;
         }
         jim_os_pass_mark("sensors");

@@ -39,9 +39,10 @@
  *   store put FILE PATH      a file (relative to the script) into the store at PATH (the rest of the line; ADR 0009)
  *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
  *   expect midi out S D1 D2  the next MIDI message the keyboard sent for outside (hexadecimal; M7)
- *   record PATH | record stop   the session as video frames from now (the USB plan's step 7, `jimos record`): 30 a
- *                            second on the virtual clock, raw RGB, 960 x 600 each: the screen at twice its size in a
- *                            plain drawing of the unit, the keys lit while held, an encoder lit as it turns
+ *   record PATH [screen] | record stop   the session as video frames from now (the USB plan's step 7, `jimos
+ *                            record`): 30 a second on the virtual clock, raw RGB, 2948 x 1064 each: the screen at 2x
+ *                            in a plain drawing of the unit laid out as the OP-1, the keys lit while held, an encoder
+ *                            lit and its pointer turned as it turns; `screen`: the screen alone at 4x (1280 x 640)
  *   splash                   the start screen up from now, as the unit starts (the logo animating in,
  *                            until the setup is back: put live/setup in the store first to see a restore)
  *   module probe|gears|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
@@ -398,20 +399,27 @@ static void render_audio(void)
 
 /* The video's frame: an original plain drawing (never TE's artwork) laid out as the OP-1 is (the OP-1 guide v2.2, §2,
  * "layout", and the figure in §4): a grid of 17 key cells by 6. Top left the speaker, the volume knob, help and tempo;
- * the display over four cells by two (the screen at 1.5x, sharp pixels); the four encoders, two cells each; mic and COM
+ * the display over four cells by two (the screen at 2x, at even coordinates: a pixel is a 2 x 2 block, so the video's
+ * half-resolution colour (4:2:0) lines up with it and stays sharp); the four encoders, two cells each, their pointers
+ * turned 15 degrees a detent; mic and COM
  * at the right. The third row: the mode keys, T1-T4, the sound keys 1-8 and seq. Below at the left: lift, drop, split;
  * rec, play, stop; left, right, shift; to their right the keyboard, the naturals two cells tall, the sharps as round
  * keys above them. A held key lit, an encoder lit for 150 ms after a turn or while pressed. tools/device_record.py
- * draws the unit's recordings with this drawing and the same cells (keep the two in step). */
+ * draws the unit's recordings with this drawing and the same cells (keep the two in step). `record PATH screen`:
+ * the screen alone at 4x (1280 x 640). */
 /* `record` (the USB plan's step 7): what is held and turned, for the frames' drawing. */
 static uint8_t held[JIM_KEY_COUNT];
 static uint32_t turned_at[JIM_ENCODER_COUNT] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
+static int turned[JIM_ENCODER_COUNT]; /* detents since start: the pointers' angles */
 
-#define REC_CELL 128
+#define REC_CELL 164 /* the display's four cells by two hold the screen at 2x (640 x 320) and a bezel */
 #define REC_X0 40
 #define REC_Y0 40
-#define REC_W (REC_X0 + 17 * REC_CELL + 80 + REC_X0) /* 2336: the cells, the LEDs' strip, the margins */
-#define REC_H (REC_Y0 + 6 * REC_CELL + REC_Y0)      /* 848 */
+#define REC_S(v) ((v) * REC_CELL / 128) /* sizes drawn for 128-pixel cells */
+#define REC_W (REC_X0 + 17 * REC_CELL + 80 + REC_X0) /* 2948: the cells, the LEDs' strip, the margins */
+#define REC_H (REC_Y0 + 6 * REC_CELL + REC_Y0)      /* 1064 */
+#define REC_SCREEN_SCALE 4 /* `record PATH screen` */
+static int record_screen_only;
 #define REC_FPS 30u
 static FILE *record_out;
 static uint32_t record_next; /* the next frame's number: its time is number / 30 s */
@@ -450,34 +458,59 @@ static void square_key(const jim_canvas *c, int col, int row, jim_key key)
     jim_fill(c, x + 6, y + 6, x + REC_CELL - 6, y + REC_CELL - 6, REC_EDGE);
     const jim_rgb565 face = held[key] ? REC_LIT : REC_FACE;
     jim_fill(c, x + 9, y + 9, x + REC_CELL - 9, y + REC_CELL - 9, face);
-    disc(c, x + m, y + m, 44, REC_EDGE);
-    disc(c, x + m, y + m, 41, face);
+    disc(c, x + m, y + m, REC_S(44), REC_EDGE);
+    disc(c, x + m, y + m, REC_S(41), face);
     const char *name = jim_key_name(key);
     jim_text(c, x + m - jim_text_width(2, name) / 2, y + m - 7, 2, name, REC_INK);
 }
 
+/* `record PATH screen`: the screen alone at REC_SCREEN_SCALE, sharp. */
+static void record_screen_frame(void)
+{
+    enum { SW = 320 * REC_SCREEN_SCALE, SH = 160 * REC_SCREEN_SCALE };
+    static uint8_t rgb[SW * SH * 3];
+    for (int y = 0; y < SH; y++) {
+        for (int x = 0; x < SW; x++) {
+            const int px = x / REC_SCREEN_SCALE, py = y / REC_SCREEN_SCALE;
+            const jim_rgb565 v = px < shown.width && py < shown.height ? shown.pixels[py * shown.stride + px] : 0;
+            const int r = v >> 11, g = (v >> 5) & 63, b = v & 31;
+            uint8_t *o = rgb + (y * SW + x) * 3;
+            o[0] = (uint8_t)(r << 3 | r >> 2);
+            o[1] = (uint8_t)(g << 2 | g >> 4);
+            o[2] = (uint8_t)(b << 3 | b >> 2);
+        }
+    }
+    if (fwrite(rgb, 1, sizeof rgb, record_out) != sizeof rgb) {
+        fail("can't write the video's frames: %s%s", strerror(errno), "");
+    }
+}
+
 static void record_frame(void)
 {
+    if (record_screen_only) {
+        record_screen_frame();
+        return;
+    }
     const jim_canvas c = { record_pixels, REC_W, REC_H, REC_W, 0, 0, 0 };
     jim_fill(&c, 0, 0, REC_W, REC_H, JIM_RGB(24, 24, 26));
     jim_fill(&c, 16, 16, REC_W - 16, REC_H - 16, JIM_RGB(205, 207, 203)); /* the body */
     /* the speaker: a grille of holes over two cells by two */
     jim_fill(&c, cell_x(0) + 6, cell_y(0) + 6, cell_x(2) - 6, cell_y(2) - 6, REC_FACE);
-    for (int y = cell_y(0) + 26; y < cell_y(2) - 20; y += 14) {
-        for (int x = cell_x(0) + 26; x < cell_x(2) - 20; x += 14) {
+    for (int y = cell_y(0) + 26; y < cell_y(2) - 20; y += 16) {
+        for (int x = cell_x(0) + 26; x < cell_x(2) - 20; x += 16) {
             disc(&c, x, y, 3, JIM_RGB(170, 172, 170));
         }
     }
-    disc(&c, cell_x(2) + REC_CELL / 2, cell_y(0) + REC_CELL / 2, 46, REC_EDGE); /* the volume knob */
-    disc(&c, cell_x(2) + REC_CELL / 2, cell_y(0) + REC_CELL / 2, 42, JIM_RGB(245, 245, 242));
+    disc(&c, cell_x(2) + REC_CELL / 2, cell_y(0) + REC_CELL / 2, REC_S(46), REC_EDGE); /* the volume knob */
+    disc(&c, cell_x(2) + REC_CELL / 2, cell_y(0) + REC_CELL / 2, REC_S(42), JIM_RGB(245, 245, 242));
     square_key(&c, 2, 1, JIM_KEY_HELP);
     square_key(&c, 3, 1, JIM_KEY_TEMPO);
-    /* the display: four cells by two, the screen at 1.5x (480 x 240) in its middle */
-    jim_fill(&c, cell_x(4) + 4, cell_y(0) + 4, cell_x(8) - 4, cell_y(2) - 4, JIM_RGB(0, 0, 0));
-    const int sx = cell_x(4) + 16, sy = cell_y(0) + 8;
-    for (int y = 0; y < 240 && (y * 2) / 3 < shown.height; y++) {
-        for (int x = 0; x < 480 && (x * 2) / 3 < shown.width; x++) {
-            record_pixels[(sy + y) * REC_W + sx + x] = shown.pixels[((y * 2) / 3) * shown.stride + (x * 2) / 3];
+    /* the display: four cells by two, the screen at 2x (640 x 320) in its middle, at even coordinates */
+    jim_fill(&c, cell_x(4) + 2, cell_y(0) + 2, cell_x(8) - 2, cell_y(2) - 2, JIM_RGB(0, 0, 0));
+    const int sx = cell_x(4) + 8, sy = cell_y(0) + 4;
+    for (int y = 0; y < 320 && y / 2 < shown.height; y++) {
+        for (int x = 0; x < 640 && x / 2 < shown.width; x++) {
+            record_pixels[(sy + y) * REC_W + sx + x] = shown.pixels[(y / 2) * shown.stride + x / 2];
         }
     }
     static const jim_rgb565 encoder[4] = { JIM_RGB(60, 128, 224), JIM_RGB(60, 200, 100), JIM_RGB(240, 240, 240),
@@ -487,9 +520,13 @@ static void record_frame(void)
         const int on = held[JIM_KEY_ENC1 + e] || now_ms - turned_at[e] < 150u;
         jim_fill(&c, x + 6, y + 6, x + 2 * m - 6, y + 2 * m - 6, REC_EDGE);
         jim_fill(&c, x + 9, y + 9, x + 2 * m - 9, y + 2 * m - 9, REC_FACE);
-        disc(&c, x + m, y + m, 92, on ? REC_LIT : REC_EDGE);
-        disc(&c, x + m, y + m, 84, encoder[e]);
-        jim_fill(&c, x + m - 6, y + m - 60, x + m + 6, y + m + 60, JIM_RGB(250, 250, 248)); /* its mark */
+        disc(&c, x + m, y + m, REC_S(92), on ? REC_LIT : REC_EDGE);
+        disc(&c, x + m, y + m, REC_S(84), encoder[e]);
+        const double a = turned[e] * (3.14159265358979 / 12.0); /* its pointer: 15 degrees a detent */
+        for (int r = 0; r <= REC_S(70); r += 2) {
+            disc(&c, x + m + (int)lround(r * sin(a)), y + m - (int)lround(r * cos(a)), REC_S(7),
+                 JIM_RGB(250, 250, 248));
+        }
     }
     square_key(&c, 16, 0, JIM_KEY_MIC);
     square_key(&c, 16, 1, JIM_KEY_USB);
@@ -511,8 +548,8 @@ static void record_frame(void)
         const jim_key key = (jim_key)(JIM_KEY_NOTE_0 + n);
         if (sharp[n % 12]) {
             const int cx = cell_x(3 + white), cy = cell_y(3) + REC_CELL / 2;
-            disc(&c, cx, cy, 46, REC_EDGE);
-            disc(&c, cx, cy, 42, held[key] ? REC_LIT : JIM_RGB(96, 98, 100));
+            disc(&c, cx, cy, REC_S(46), REC_EDGE);
+            disc(&c, cx, cy, REC_S(42), held[key] ? REC_LIT : JIM_RGB(96, 98, 100));
             continue;
         }
         const int x = cell_x(3 + white), y = cell_y(4);
@@ -521,7 +558,7 @@ static void record_frame(void)
         white++;
     }
     for (int i = 0; i < 5; i++) { /* the VU and battery LEDs, at the right edge */
-        disc(&c, cell_x(17) + 40, cell_y(2) + 40 + i * 36, 6, JIM_RGB(170, 172, 170));
+        disc(&c, cell_x(17) + 40, cell_y(2) + REC_S(40) + i * REC_S(36), 6, JIM_RGB(170, 172, 170));
     }
     static uint8_t rgb[REC_W * REC_H * 3];
     for (int i = 0; i < REC_W * REC_H; i++) {
@@ -587,6 +624,7 @@ static void send(jim_input_kind kind, int id, int delta)
 {
     if (kind == JIM_INPUT_TURN && id >= 0 && id < JIM_ENCODER_COUNT) {
         turned_at[id] = now_ms;
+        turned[id] += delta;
     } else if (id >= 0 && id < JIM_KEY_COUNT) {
         held[id] = kind == JIM_INPUT_KEY_DOWN;
     }
@@ -909,6 +947,11 @@ static void run_line(char *line)
             record_out = 0;
         }
         if (strcmp(a, "stop")) {
+            char *mode = strtok(NULL, " \t");
+            if (mode && strcmp(mode, "screen")) {
+                bad_command("record PATH [screen] | record stop, not '%s'", mode);
+            }
+            record_screen_only = mode != 0;
             record_out = fopen(a, "wb");
             if (!record_out) {
                 fail("can't write %s: %s", a, strerror(errno));

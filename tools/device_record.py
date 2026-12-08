@@ -8,6 +8,7 @@ mach_absolute_time) is the unit's plus the least delay any frame arrived with. T
 computer's time (usb_record's last line); its first second is dropped (AVAudioEngine's start garbles it, E184).
 --do sends input events meanwhile, as `jimos do` (SAFETY.md S5's developer commands).
 """
+import math
 import re
 import shutil
 import signal
@@ -23,12 +24,19 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import op1_usb  # noqa: E402
 
-CELL, X0, Y0 = 128, 40, 40  # platform/sim/main.c's record frames: the OP-1's grid of 17 cells by 6
+CELL, X0, Y0 = 164, 40, 40  # platform/sim/main.c's record frames: the OP-1's grid of 17 cells by 6
+
+
+def S(v: int) -> int:  # main.c's REC_S: sizes drawn for 128-pixel cells
+    return v * CELL // 128
+
+
 W, H, FPS = X0 + 17 * CELL + 80 + X0, Y0 + 6 * CELL + Y0, 30
-SCREEN_X, SCREEN_Y = X0 + 4 * CELL + 16, Y0 + 8  # the screen at 1.5x, 480 x 240
+SCREEN_X, SCREEN_Y = X0 + 4 * CELL + 8, Y0 + 4  # the screen at 2x (640 x 320), at even coordinates
+SW, SH = 1280, 640  # --frameless: the screen alone at 4x
 SKIP = 1.0                # seconds of sound dropped at the start
 LOG_REQUEST, INPUT_REQUEST, STREAM_REQUEST, HEADER = 3, 6, 14, 16  # tools/jimos.py's, E37, E61, E188
-LINE = re.compile(r"\[\s*(\d+)\.(\d{3})\] \w+\s+input: (\S+) (down|up)$")
+LINE = re.compile(r"\[\s*(\d+)\.(\d{3})\] \w+\s+input: (\S+) (down|up|turned [+-]\d+)$")
 
 KEYS = ["help", "tempo", "synth", "drum", "tape", "mixer", "t1", "t2", "t3", "t4", "lift", "drop", "split",
         "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "seq", "rec", "play", "stop", "left", "right", "shift",
@@ -58,7 +66,7 @@ def boxes() -> dict[str, tuple[int, int, int, int]]:
     for k in NOTES:
         if k.endswith("#"):
             cx, cy = X0 + (3 + white) * CELL, Y0 + 3 * CELL + CELL // 2
-            out[k] = (cx - 47, cy - 47, cx + 48, cy + 48)
+            out[k] = (cx - S(46) - 1, cy - S(46) - 1, cx + S(46) + 2, cy + S(46) + 2)
         else:
             out[k] = cell(3 + white, 4, 1, 2)
             white += 1
@@ -91,7 +99,48 @@ def channels(pixels: bytes, width: int, height: int) -> tuple[bytes, bytes, byte
     return (high.translate(r5).translate(to8_5), g6.translate(to8_6), low.translate(b5).translate(to8_5))
 
 
-def compose(base: bytes, lit: bytes, frame, held: set, box: dict) -> bytes:
+def fill_disc(canvas: bytearray, width: int, cx: int, cy: int, r: int, colour: bytes) -> None:
+    """main.c's disc(): each row's run, |x| at most the integer square root of r^2 - y^2."""
+    for y in range(-r, r + 1):
+        w = math.isqrt(r * r - y * y)
+        a = ((cy + y) * width + cx - w) * 3
+        canvas[a:a + (2 * w + 1) * 3] = colour * (2 * w + 1)
+
+
+def knob(canvas: bytearray, base: bytes, e: int, angle: int) -> None:
+    """Encoder `e`'s knob over the drawing, its pointer turned `angle` detents (main.c: 15 degrees each)."""
+    cx, cy = X0 + (8 + 2 * e) * CELL + CELL, Y0 + CELL
+    at = lambda x, y: base[(y * W + x) * 3:(y * W + x) * 3 + 3]  # noqa: E731
+    colour, pointer = at(cx + S(60), cy), at(cx, cy - S(40))  # the knob, and its pointer drawn upright
+    fill_disc(canvas, W, cx, cy, S(84), colour)
+    a = angle * math.pi / 12
+    for r in range(0, S(70) + 1, 2):
+        fill_disc(canvas, W, cx + round(r * math.sin(a)), cy - round(r * math.cos(a)), S(7), pointer)
+
+
+def screen_rows(frame, scale: int) -> list[bytearray]:
+    """The screen's 160 rows, each `scale` times as wide (RGB)."""
+    width, height, (r, g, b) = frame
+    rows = []
+    for y in range(160):
+        row = bytearray(320 * scale * 3)
+        for plane, at in ((r, 0), (g, 1), (b, 2)):
+            line = plane[y::height]
+            for k in range(scale):
+                row[at + 3 * k::3 * scale] = line
+        rows.append(row)
+    return rows
+
+
+def compose(base: bytes, lit: bytes, frame, held: set, angles: list, box: dict, frameless: bool) -> bytes:
+    if frameless:
+        canvas = bytearray(SW * SH * 3)
+        if frame and frame[0] == 320 and frame[1] == 160:
+            for y, row in enumerate(screen_rows(frame, 4)):
+                for k in range(4):
+                    a = (4 * y + k) * SW * 3
+                    canvas[a:a + len(row)] = row
+        return bytes(canvas)
     canvas = bytearray(base)
     for k in held:
         if k in box:
@@ -99,19 +148,13 @@ def compose(base: bytes, lit: bytes, frame, held: set, box: dict) -> bytes:
             for y in range(y0, y1):
                 a, b = (y * W + x0) * 3, (y * W + x1) * 3
                 canvas[a:b] = lit[a:b]
-    if frame:
-        width, height, (r, g, b) = frame
-        if width == 320 and height == 160:
-            rows = []
-            for y in range(160):  # 1.5x: output 3k and 3k+1 from input 2k, 3k+2 from 2k+1 (as main.c's (x * 2) / 3)
-                row = bytearray(480 * 3)
-                for plane, at in ((r, 0), (g, 1), (b, 2)):
-                    line = plane[y::height]
-                    row[at::9], row[at + 3::9], row[at + 6::9] = line[0::2], line[0::2], line[1::2]
-                rows.append(row)
-            for oy in range(240):
-                a = ((SCREEN_Y + oy) * W + SCREEN_X) * 3
-                canvas[a:a + 480 * 3] = rows[(oy * 2) // 3]
+    for e in range(4):
+        knob(canvas, base, e, angles[e])
+    if frame and frame[0] == 320 and frame[1] == 160:
+        for y, row in enumerate(screen_rows(frame, 2)):  # 2x at even coordinates: sharp after 4:2:0
+            for k in range(2):
+                a = ((SCREEN_Y + 2 * y + k) * W + SCREEN_X) * 3
+                canvas[a:a + len(row)] = row
     return bytes(canvas)
 
 
@@ -162,13 +205,13 @@ def stream(dev, started: float, until: float, store, pos: int, frames: list, eve
                 for line in lines:
                     m = LINE.match(line.strip())
                     if m:
-                        events.append((int(m[1]) + int(m[2]) / 1000, m[3], m[4] == "down"))
+                        events.append((int(m[1]) + int(m[2]) / 1000, m[3], m[4]))
                 if len(reply) <= 4:
                     break
 
 
-def record(out: Path, seconds: float | None, commands: str, sim: Path) -> int:
-    """SECONDS of the unit, or (None) until Ctrl-C."""
+def record(out: Path, seconds: float | None, commands: str, sim: Path, frameless: bool = False) -> int:
+    """SECONDS of the unit, or (None) until Ctrl-C; `frameless`: the screen alone at 4x."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         sys.exit("jimos: record needs ffmpeg")
@@ -186,7 +229,7 @@ def record(out: Path, seconds: float | None, commands: str, sim: Path) -> int:
                                  stdout=subprocess.PIPE, text=True)
         store = (tmp / "screens.bin").open("w+b")  # the screens as planes, on disk: minutes of them won't fit memory
         dev = op1_usb.Device("jimos record")
-        frames, events = [], []  # (unit seconds, (width, height, where in store)) and (unit seconds, key, down)
+        frames, events = [], []  # (unit seconds, (width, height, where in store)); (unit seconds, key, what)
         clock = {"offset": None}
         stop = threading.Event()
         worker = None
@@ -238,12 +281,13 @@ def record(out: Path, seconds: float | None, commands: str, sim: Path) -> int:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         print(f"jimos: stopped; making the video of {seconds:.1f} s (Ctrl-C is ignored until it's saved)", flush=True)
         video = subprocess.Popen([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt",
-                                  "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-ss", f"{SKIP}", "-i",
-                                  str(wav), "-t", f"{seconds}", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt",
-                                  "yuv420p", "-crf", "18", "-c:a", "aac", "-b:a", "192k", str(out)],
+                                  "rgb24", "-s", f"{SW}x{SH}" if frameless else f"{W}x{H}", "-r", str(FPS), "-i", "-", "-ss", f"{SKIP}", "-i",
+                                  str(wav), "-t", f"{seconds}", "-c:v", "libx264", "-preset", "veryfast", "-tune",
+                                  "animation", "-pix_fmt", "yuv420p", "-crf", "16", "-c:a", "aac", "-b:a", "192k", str(out)],
                                  stdin=subprocess.PIPE, start_new_session=True)
         fi = ei = 0
         frame, held, last_key, last = None, set(), None, None
+        angles, turned_at = [0, 0, 0, 0], [-1.0] * 4  # the pointers (detents), and when each last turned
         said_at = now()
         for i in range(count):
             if now() - said_at >= 2.0:
@@ -258,17 +302,23 @@ def record(out: Path, seconds: float | None, commands: str, sim: Path) -> int:
                 frame = (width, height, (plane[:n], plane[n:2 * n], plane[2 * n:]))
                 fi += 1
             while ei < len(events) and events[ei][0] + offset <= t:
-                _, key, down = events[ei]
-                (held.add if down else held.discard)(key)
+                _, key, what = events[ei]
+                if what.startswith("turned") and key in ENCODERS:
+                    e = ENCODERS.index(key)
+                    angles[e] += int(what.split()[1])
+                    turned_at[e] = t
+                else:
+                    (held.add if what == "down" else held.discard)(key)
                 ei += 1
-            key = (fi, frozenset(held))
+            lit_now = held | {ENCODERS[e] for e in range(4) if turned_at[e] >= 0 and t - turned_at[e] < 0.15}
+            key = (fi, frozenset(lit_now), tuple(angles))
             if key != last_key:
-                last, last_key = compose(base, lit, frame, held, box), key
+                last, last_key = compose(base, lit, frame, lit_now, angles, box, frameless), key
             video.stdin.write(last)
         video.stdin.close()
         print("\r", end="")
         if video.wait() != 0:
             sys.exit("jimos: ffmpeg failed")
     print(f"jimos: {out}: {count} frames, {seconds:.1f} s; from the unit {len(frames)} screens, "
-          f"{len(events)} key events")
+          f"{len(events)} key events and turns")
     return 0
