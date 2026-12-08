@@ -26,6 +26,8 @@
 #include "jim/engines/arp.h"
 #include "jim/engines/delay.h"
 #include "jim/engines/drive.h"
+#include "jim/engines/filter.h"
+#include "jim/engines/opto.h"
 #include "jim/engines/drumsampler.h"
 #include "jim/engines/drumsynth.h"
 #include "jim/engines/endless.h"
@@ -769,6 +771,8 @@ int main(void)
         jim_os_catalogue_add(&jim_engine_eq);
         jim_os_catalogue_add(&jim_engine_delay); /* M5 (ADR 0009): the effects, the sequencers, the library */
         jim_os_catalogue_add(&jim_engine_reverb);
+        jim_os_catalogue_add(&jim_engine_opto); /* E19x-optofilter */
+        jim_os_catalogue_add(&jim_engine_filter);
         jim_os_catalogue_add(&jim_engine_endless);
         jim_os_catalogue_add(&jim_engine_arp);
         jim_os_catalogue_add(&jim_engine_library);

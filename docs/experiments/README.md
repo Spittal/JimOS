@@ -8844,3 +8844,36 @@ the key icons, the sequencer key, Fabric at the top), E190 (the screen stream at
 the setup restored, high speed, no warning, 0 late; recorded twice from it, the stream 0 dropped, turns logged; the
 stack's least free 404 bytes while streaming, 760 before); the emulator gate. The nets skipped (the owner: big
 milestones only). Not installed: the owner's copy.
+
+## E19x-optofilter: Opto, a leveling compressor, and Filter, a multimode filter (2026-12-07, optofilter lane; the owner: "great for bus compression", "utilitarian but fun")
+
+Two effects (`engines/opto`, `engines/filter`), simulator only, no unit. Both have their page as the UI kit's blocks
+under a picture (`visual`), a control step every 16 frames counted in the state (block-size invariant: goldens equal
+at blocks of 1, 7, 32 and 64), and the stereo work split a side at a time inside each step, as the drive's channels.
+
+**Opto** (blue reduction, green gain, white mix, orange compress / limit; shift + green tube). Feed-forward on the
+louder side's power (5.8 ms); in dB at the control rate a soft-kneed curve (compress 3:1 over a 10 dB knee, limit 12:1
+over 4 dB; the threshold +4 dBFS down to -46 dBFS); then the optical cell: an attack of about 6 ms, faster for bigger
+jumps, and a two-stage release, 60 ms down to a memory that charges to half the reduction in 400 ms and fades over
+2 s. tests/test_opto.c: 20 dB more in gives 2.16x out compressing (6.7 dB), 1.21x limiting (1.7 dB); 300 ms after a
+1.5 s burst a probe tone is still held down more than 2 dB, after a 50 ms burst under 2 dB. The tube: an even term
+(tube/5 y^2, then a 6.9 Hz DC blocker) and a blend towards q31_soft_clip, both in 16 bits. Rendered through the
+simulator (Gears' chords, `jimos-sim --wav`, tools/audio_stats.py): at reduction 83 the quarter-second RMS stays
+within -25.1..-27.2 dB where the dry runs -24.2..-34.6; no clipped samples. Picture: the reduction's knob, a VU meter
+whose needle shows the reduction (smoothed 80 ms, pivot below the window), the gain's knob, the switch.
+
+**Filter** (blue cutoff 20 Hz - 13 kHz, green resonance Q 0.5 - 25 exponential, white mode low -> band -> high, orange
+envelope 0 - 5 octaves; shift + blue drive 0 - 24 dB, shift + white mix). jim_svf_step at half scale; the band output
+scaled by 1 + k/2 so the morph holds its loudness; q31_soft_clip in and out, so a ringing peak rounds off at full
+scale (tests/test_filter.c: a full-scale sine at the cutoff at Q 25 crosses zero as often as the input). Picture: the
+response, from the analogue prototype in fixed point (log frequency, +24 to -36 dB), in blue, extra points about the
+cutoff for a sharp peak; a green ring at the peak, faded in with the resonance; with the envelope, the response at the
+control's cutoff faded behind and an orange line to the cutoff heard; the line thickens a little with the level.
+
+**Cost** (bench/bench_effect.c, simulator cycles a stereo frame, a 32-frame block; the drive 227): opto 227 wholly wet,
+259 half wet; filter 352 at its defaults (no drive, wholly wet), 420 resonant, driven and following. Wholly wet and
+undriven are decided a control step at a time (the mix and the drive settled) and skip the crossfade, the clipper
+before and the make-down after. Measured with the colours in 32 bits and both sides in one loop, they were 328 and
+505: the loop spilled.
+
+Open: the unit's drawing time for both pictures (docs/drawing.md's `display: frames` line) and the cycles on the unit.
