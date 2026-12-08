@@ -561,51 +561,61 @@ void jim_ui_icon_shift(const jim_canvas *c, int cx, int cy)
 
 /* ---- the keys' icons (E104) ---- */
 
-/* Each key's mark: 7 rows of 5 pixels (bit 4 the leftmost), drawn inside its cap; or a character of the font. */
+/* Each key's mark: 7 rows of `width` pixels (5 if 0; the top bit the leftmost), drawn inside its cap, which grows with
+ * it; or a character of the font. */
 typedef struct {
     const char *name;
     char glyph;           /* a character of the font, or 0: the rows */
-    uint8_t rows[7];
-    uint8_t colour;       /* 0 white, 1 green, 2 orange, 3 red */
+    uint16_t rows[7];
+    uint8_t colour;       /* 0 white, 1 green, 2 orange, 3 red, 4 blue */
+    uint8_t width;        /* the rows' pixels, up to 11; 0: 5 */
 } key_mark;
 
+static int mark_width(const key_mark *m)
+{
+    return m->width ? m->width : 5;
+}
+
 static const key_mark marks[JIM_UI_KEY_COUNT] = {
-    [JIM_UI_KEY_NONE] = { "", ' ', { 0 }, 0 },
-    [JIM_UI_KEY_T1] = { "1", '1', { 0 }, 0 },
-    [JIM_UI_KEY_T2] = { "2", '2', { 0 }, 0 },
-    [JIM_UI_KEY_T3] = { "3", '3', { 0 }, 0 },
-    [JIM_UI_KEY_T4] = { "4", '4', { 0 }, 0 },
-    [JIM_UI_KEY_IN] = { "in", 0, { 0x18, 0x10, 0x14, 0x16, 0x14, 0x10, 0x18 }, 1 },     /* [> */
-    [JIM_UI_KEY_OUT] = { "out", 0, { 0x03, 0x01, 0x09, 0x0D, 0x09, 0x01, 0x03 }, 1 },   /* >] */
-    [JIM_UI_KEY_LOOP] = { "loop", 0, { 0x04, 0x0F, 0x15, 0x11, 0x11, 0x11, 0x0E }, 1 }, /* the key's: a loop, its arrow left */
-    [JIM_UI_KEY_TRICK_TAPE] = { "tape trick", 0, { 0x00, 0x0A, 0x15, 0x0A, 0x00, 0x1F, 0x00 }, 2 }, /* two reels */
-    [JIM_UI_KEY_TRICK_REVERSE] = { "reverse", 0, { 0x0F, 0x11, 0x11, 0x0F, 0x05, 0x09, 0x11 }, 2 }, /* a backwards R */
-    [JIM_UI_KEY_TRICK_DOTS] = { "dots", 0, { 0x00, 0x00, 0x10, 0x15, 0x00, 0x00, 0x00 }, 2 }, /* the key's: a dot, then small ones */
-    [JIM_UI_KEY_M1] = { "m1", 'M', { 0 }, 0 },
-    [JIM_UI_KEY_M2] = { "m2", 'M', { 0 }, 0 },
-    [JIM_UI_KEY_LIFT] = { "lift", 0, { 0x04, 0x0E, 0x15, 0x04, 0x04, 0x00, 0x1F }, 0 },  /* up, off the line */
-    [JIM_UI_KEY_DROP] = { "drop", 0, { 0x04, 0x04, 0x15, 0x0E, 0x04, 0x00, 0x1F }, 0 },  /* down, onto it */
-    [JIM_UI_KEY_SPLIT] = { "split", 0, { 0x11, 0x0A, 0x04, 0x0A, 0x1B, 0x1B, 0x00 }, 0 }, /* scissors */
-    [JIM_UI_KEY_REC] = { "rec", 0, { 0x00, 0x0E, 0x1F, 0x1F, 0x1F, 0x0E, 0x00 }, 3 },
-    [JIM_UI_KEY_PLAY] = { "play", 0, { 0x10, 0x18, 0x1C, 0x1E, 0x1C, 0x18, 0x10 }, 0 },
-    [JIM_UI_KEY_STOP] = { "stop", 0, { 0x00, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x00 }, 0 },
-    [JIM_UI_KEY_LEFT] = { "left", 0, { 0x00, 0x04, 0x08, 0x1F, 0x08, 0x04, 0x00 }, 0 },
-    [JIM_UI_KEY_RIGHT] = { "right", 0, { 0x00, 0x04, 0x02, 0x1F, 0x02, 0x04, 0x00 }, 0 },
-    [JIM_UI_KEY_MIC] = { "mic", 0, { 0x0E, 0x0E, 0x0E, 0x11, 0x0E, 0x04, 0x0E }, 0 },
-    [JIM_UI_KEY_SEQ] = { "seq", 0, { 0x15, 0x00, 0x15, 0x00, 0x15, 0x00, 0x00 }, 0 },
-    [JIM_UI_KEY_SYNTH] = { "synth", 0, { 0x00, 0x08, 0x14, 0x15, 0x05, 0x02, 0x00 }, 0 }, /* a wave */
-    [JIM_UI_KEY_DRUM] = { "drum", 0, { 0x00, 0x0E, 0x11, 0x1F, 0x11, 0x0E, 0x00 }, 0 },
-    [JIM_UI_KEY_TAPE] = { "tape", 0, { 0x00, 0x0A, 0x15, 0x0A, 0x00, 0x1F, 0x00 }, 0 },
-    [JIM_UI_KEY_MIXER] = { "mixer", 0, { 0x15, 0x15, 0x1D, 0x15, 0x17, 0x15, 0x15 }, 0 }, /* faders */
-    [JIM_UI_KEY_HELP] = { "help", '?', { 0 }, 0 },
-    [JIM_UI_KEY_LINE] = { "line", 0, { 0x04, 0x04, 0x0E, 0x04, 0x0E, 0x0E, 0x0E }, 0 },    /* a jack plug */
-    [JIM_UI_KEY_MODULE] = { "module", 0, { 0x18, 0x1F, 0x11, 0x11, 0x11, 0x1F, 0x00 }, 0 }, /* a folder */
-    [JIM_UI_KEY_COM] = { "com", 0, { 0x0E, 0x11, 0x15, 0x1B, 0x15, 0x11, 0x0E }, 0 },        /* a record */
-    [JIM_UI_KEY_BOUNCE] = { "bounce", 0, { 0x04, 0x04, 0x04, 0x04, 0x15, 0x0E, 0x04 }, 0 }, /* down: out to in */
-    [JIM_UI_KEY_COUNT_IN] = { "count in", 0, { 0x04, 0x05, 0x0E, 0x0A, 0x12, 0x11, 0x1F }, 0 }, /* a metronome */
+    [JIM_UI_KEY_NONE] = { "", ' ', { 0 }, 0, 0 },
+    [JIM_UI_KEY_T1] = { "1", '1', { 0 }, 0, 0 },
+    [JIM_UI_KEY_T2] = { "2", '2', { 0 }, 0, 0 },
+    [JIM_UI_KEY_T3] = { "3", '3', { 0 }, 0, 0 },
+    [JIM_UI_KEY_T4] = { "4", '4', { 0 }, 0, 0 },
+    /* in and out: the words, as the keys show them (the owner, 2026-12-07), in a 3 x 5 letter (N 4 wide) */
+    [JIM_UI_KEY_IN] = { "in", 0, { 0x00, 0x29, 0x2D, 0x2B, 0x29, 0x29, 0x00 }, 1, 6 },
+    [JIM_UI_KEY_OUT] = { "out", 0, { 0x00, 0x757, 0x552, 0x552, 0x552, 0x772, 0x00 }, 1, 11 },
+    [JIM_UI_KEY_LOOP] = { "loop", 0, { 0x04, 0x0F, 0x15, 0x11, 0x11, 0x11, 0x0E }, 1, 0 }, /* the key's: a loop, its arrow left */
+    [JIM_UI_KEY_TRICK_TAPE] = { "tape trick", 0, { 0x00, 0x0A, 0x15, 0x0A, 0x00, 0x1F, 0x00 }, 2, 0 }, /* two reels */
+    [JIM_UI_KEY_TRICK_REVERSE] = { "reverse", 0, { 0x0F, 0x11, 0x11, 0x0F, 0x05, 0x09, 0x11 }, 2, 0 }, /* a backwards R */
+    /* the key's: three dots in a line, the first bolder (the owner, 2026-12-07) */
+    [JIM_UI_KEY_TRICK_DOTS] = { "dots", 0, { 0x00, 0x00, 0x20, 0x75, 0x20, 0x00, 0x00 }, 2, 7 },
+    [JIM_UI_KEY_M1] = { "m1", 'M', { 0 }, 0, 0 },
+    [JIM_UI_KEY_M2] = { "m2", 'M', { 0 }, 0, 0 },
+    [JIM_UI_KEY_LIFT] = { "lift", 0, { 0x04, 0x0E, 0x15, 0x04, 0x04, 0x00, 0x1F }, 0, 0 },  /* up, off the line */
+    [JIM_UI_KEY_DROP] = { "drop", 0, { 0x04, 0x04, 0x15, 0x0E, 0x04, 0x00, 0x1F }, 0, 0 },  /* down, onto it */
+    [JIM_UI_KEY_SPLIT] = { "split", 0, { 0x11, 0x0A, 0x04, 0x0A, 0x1B, 0x1B, 0x00 }, 0, 0 }, /* scissors */
+    [JIM_UI_KEY_REC] = { "rec", 0, { 0x00, 0x0E, 0x1F, 0x1F, 0x1F, 0x0E, 0x00 }, 3, 0 },
+    [JIM_UI_KEY_PLAY] = { "play", 0, { 0x10, 0x18, 0x1C, 0x1E, 0x1C, 0x18, 0x10 }, 0, 0 },
+    [JIM_UI_KEY_STOP] = { "stop", 0, { 0x00, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x00 }, 0, 0 },
+    [JIM_UI_KEY_LEFT] = { "left", 0, { 0x00, 0x04, 0x08, 0x1F, 0x08, 0x04, 0x00 }, 0, 0 },
+    [JIM_UI_KEY_RIGHT] = { "right", 0, { 0x00, 0x04, 0x02, 0x1F, 0x02, 0x04, 0x00 }, 0, 0 },
+    [JIM_UI_KEY_MIC] = { "mic", 0, { 0x0E, 0x0E, 0x0E, 0x11, 0x0E, 0x04, 0x0E }, 0, 0 },
+    /* the key's: four dots in a line, the second raised (the owner, 2026-12-07) */
+    [JIM_UI_KEY_SEQ] = { "seq", 0, { 0x00, 0x00, 0x10, 0x00, 0x45, 0x00, 0x00 }, 4, 7 },
+    [JIM_UI_KEY_SYNTH] = { "synth", 0, { 0x00, 0x08, 0x14, 0x15, 0x05, 0x02, 0x00 }, 0, 0 }, /* a wave */
+    [JIM_UI_KEY_DRUM] = { "drum", 0, { 0x00, 0x0E, 0x11, 0x1F, 0x11, 0x0E, 0x00 }, 0, 0 },
+    [JIM_UI_KEY_TAPE] = { "tape", 0, { 0x00, 0x0A, 0x15, 0x0A, 0x00, 0x1F, 0x00 }, 0, 0 },
+    [JIM_UI_KEY_MIXER] = { "mixer", 0, { 0x15, 0x15, 0x1D, 0x15, 0x17, 0x15, 0x15 }, 0, 0 }, /* faders */
+    [JIM_UI_KEY_HELP] = { "help", '?', { 0 }, 0, 0 },
+    [JIM_UI_KEY_LINE] = { "line", 0, { 0x04, 0x04, 0x0E, 0x04, 0x0E, 0x0E, 0x0E }, 0, 0 },    /* a jack plug */
+    [JIM_UI_KEY_MODULE] = { "module", 0, { 0x18, 0x1F, 0x11, 0x11, 0x11, 0x1F, 0x00 }, 0, 0 }, /* a folder */
+    [JIM_UI_KEY_COM] = { "com", 0, { 0x0E, 0x11, 0x15, 0x1B, 0x15, 0x11, 0x0E }, 0, 0 },        /* a record */
+    [JIM_UI_KEY_BOUNCE] = { "bounce", 0, { 0x04, 0x04, 0x04, 0x04, 0x15, 0x0E, 0x04 }, 0, 0 }, /* down: out to in */
+    [JIM_UI_KEY_COUNT_IN] = { "count in", 0, { 0x04, 0x05, 0x0E, 0x0A, 0x12, 0x11, 0x1F }, 0, 0 }, /* a metronome */
 };
 
-/* A key's mark, `scale` times its size, its top left at (x, y): 5 x 7 pixels at scale 1. */
+/* A key's mark, `scale` times its size, its top left at (x, y): its width x 7 pixels at scale 1. */
 static void mark(const jim_canvas *c, int x, int y, const key_mark *m, int scale, jim_rgb565 colour)
 {
     if (m->glyph) {
@@ -613,9 +623,10 @@ static void mark(const jim_canvas *c, int x, int y, const key_mark *m, int scale
         jim_text(c, x, y, scale, text, colour);
         return;
     }
+    const int w = mark_width(m);
     for (int r = 0; r < 7; r++) {
-        for (int b = 0; b < 5; b++) {
-            if (m->rows[r] & (0x10u >> b)) {
+        for (int b = 0; b < w; b++) {
+            if (m->rows[r] & (1u << (w - 1 - b))) {
                 jim_fill(c, x + b * scale, y + r * scale, x + (b + 1) * scale, y + (r + 1) * scale, colour);
             }
         }
@@ -639,15 +650,17 @@ void jim_ui_mark_sized(const jim_canvas *c, int x, int y, jim_ui_key key, int w,
         mark(c, x, y, m, h >= 14 ? 2 : 1, colour);
         return;
     }
+    const int mw = mark_width(m);
+    const unsigned top = 1u << (mw - 1);
     for (int oy = 0; oy < h; oy++) {
         const int r = oy * 7 / h;
         for (int ox = 0; ox < w;) {
-            if (!(m->rows[r] & (0x10u >> (ox * 5 / w)))) {
+            if (!(m->rows[r] & (top >> (ox * mw / w)))) {
                 ox++;
                 continue;
             }
             int run = ox + 1; /* a run of lit pixels on the row, one fill */
-            while (run < w && (m->rows[r] & (0x10u >> (run * 5 / w)))) {
+            while (run < w && (m->rows[r] & (top >> (run * mw / w)))) {
                 run++;
             }
             jim_fill(c, x + ox, y + oy, x + run, y + oy + 1, colour);
@@ -670,17 +683,19 @@ void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key)
     const jim_rgb565 colour = m->colour == 1   ? jim_ui_encoder_colour(JIM_ENCODER_2)
                               : m->colour == 2 ? jim_ui_encoder_colour(JIM_ENCODER_4)
                               : m->colour == 3 ? JIM_RGB(235, 60, 50)
+                              : m->colour == 4 ? jim_ui_encoder_colour(JIM_ENCODER_1)
                                                : JIM_UI_TEXT;
     icons_drawn = 1;
-    jim_frame(c, cx - 4, cy - 5, cx + 5, cy + 6, JIM_UI_DIM); /* the cap */
-    mark(c, cx - 2, cy - 3, m, 1, colour);
+    const int mx = cx - mark_width(m) / 2, x0 = mx - 2, x1 = mx + mark_width(m) + 2; /* 5 wide: cx - 4 .. cx + 4 */
+    jim_frame(c, x0, cy - 5, x1, cy + 6, JIM_UI_DIM); /* the cap */
+    mark(c, mx, cy - 3, m, 1, colour);
     /* pressed: rays burst off the cap, as an encoder's click (every 512 ms), within its line of help */
     const int t = (int)((icon_ms >> 7) & 3u);
     if (t > 1) {
         return;
     }
     for (int side = -1; side <= 1; side += 2) { /* each side: straight out, and up and down at the corners */
-        const int near = cx + side * (6 + t), far = near + side; /* the cap spans cx - 4 .. cx + 4 */
+        const int near = side < 0 ? x0 - 2 - t : x1 + 1 + t, far = near + side; /* the cap spans x0 .. x1 - 1 */
         dot(c, near, cy, colour);
         dot(c, far, cy, colour);
         dot(c, near - side, cy - 5, colour);
