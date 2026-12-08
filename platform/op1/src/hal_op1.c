@@ -166,10 +166,16 @@ static uint32_t sums[2][STRIPS][BLOCKS] __attribute__((section(".sdram")));
 static uint8_t copied[2][STRIPS][BLOCKS] __attribute__((section(".sdram")));
 
 static int list_at, list_shown; /* E199: below */
+/* E201: 1 where the shown frame's strip was its list's the same as the frame before it's (jim_list_band_same): the
+ * frame drawn into now (the one before the shown one, with two) holds that strip's pixels already */
+static uint8_t strip_kept[STRIPS];
 
 static void clear_sums(void)
 {
     list_shown = 0; /* the frames' pixels no longer known to be a list's */
+    for (int s = 0; s < STRIPS; s++) {
+        strip_kept[s] = 0;
+    }
     for (int f = 0; f < 2; f++) {
         for (int y = 0; y < STRIPS; y++) {
             for (int x = 0; x < BLOCKS; x++) {
@@ -186,6 +192,7 @@ static uint32_t blocks_copied, blocks_at_max; /* E89: blocks copied by a present
 typedef struct {
     uint32_t n, present, draw, record, play, sums, copies, words, blocks, last, gap_min, gap_max, gap_sum, gaps, swap_wait, swap_late, keys;
     uint32_t same; /* E199: presents whose list was the shown frame's: not played */
+    uint32_t kept; /* E201: strips whose calls were the last two frames' (jim_list_band_same): not played */
 } frame_stats;
 static frame_stats frames;
 
@@ -198,6 +205,8 @@ static uint16_t list_words[2][32768] __attribute__((section(".sdram"), aligned(3
  * unit a module animating while still (Gears with its voices on but silent, its sparks or a turned part's name gone)
  * was played into the strips 42 times a second for nothing: 13 of its 21 ms. */
 static jim_list lists[2] __attribute__((section(".sdram")));
+/* E201: each list's calls by the strips they touch (jim_list_bands_make), 16 KB each, in the write-back SDRAM */
+static jim_list_bands list_bands[2] __attribute__((section(".sdram")));
 static uint32_t present_rows(int x0, int y0, int x1, int y1);
 static void capture_finish(int frame);
 
@@ -309,12 +318,30 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         const uint32_t d0 = jim_op1_cycles();
         jim_os_draw(&c);
         same = list_shown && jim_list_same(list, &lists[list_at ^ 1]); /* E199: the frame shown already */
+        if (!same) { /* E201: its calls by strip, to compare each strip with the shown frame's */
+            jim_list_bands_make(list, &list_bands[list_at], STRIP, STRIPS);
+        }
         draw_cycles += jim_op1_cycles() - d0;
         frames.record += (jim_op1_cycles() - d0) / 400u; /* E170: of drawing, the list written (draw() itself) */
     }
     frames.same += (uint32_t)same;
+    /* E201: a strip whose calls are the shown frame's (this list's against it), where the shown frame's were the frame
+     * before it's (strip_kept): the frame drawn into holds its pixels already (with two frames it is that frame before,
+     * with one the shown one), and its checksums and copies stand: not played, summed or copied. A moving page's still
+     * part (the blocks under FWFFT's picture, Gears' bar) costs nothing. */
+    uint8_t kept_now[STRIPS] = { 0 };
+    int played = 0;
     for (int sy = y0; sy < y1 && !same; sy += STRIP) {
         const int th = y1 - sy < STRIP ? y1 - sy : STRIP;
+        const int si = sy / STRIP;
+        kept_now[si] = (uint8_t)(list_shown && y0 == 0 &&
+                                 jim_list_band_same(list, &list_bands[list_at], &lists[list_at ^ 1],
+                                                    &list_bands[list_at ^ 1], si));
+        if (kept_now[si] && strip_kept[si]) {
+            frames.kept++;
+            continue;
+        }
+        played++;
         jim_rgb565 *const src = strip;
         const jim_canvas c = { strip + x0, x1 - x0, th, stride, x0, sy, 0 };
         uint32_t d0, d1;
@@ -361,9 +388,15 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
     }
     frames.words += list->used;
     jim_path_scratch(0, 0); /* the strip's spare rows are idle()'s again */
+    if (!same && !played) {
+        same = 1; /* E201: every strip kept (the lists differ only where nothing shows): as E199, the panel keeps its frame */
+    }
     if (!same) { /* E199: this list is now the shown frame's, if every block of it went into the frame */
         list_shown = !list->overflow && !fails;
         list_at ^= 1;
+        for (int s = 0; s < STRIPS; s++) { /* E201: the frame now shown, strip by strip, the same as the one before */
+            strip_kept[s] = (uint8_t)(list_shown && kept_now[s]);
+        }
     }
     if (same) {
         /* E199: nothing new: the panel keeps the frame it shows */
@@ -409,7 +442,7 @@ uint32_t jim_hal_op1_present_max_us(void)
     return m / 400u; /* 400 cycles a microsecond */
 }
 
-/* E160: "frames N (E199: same N, not played), present mean/max us, draw mean us (E173: of it the list written, played into the strips; the
+/* E160: "frames N (E199: same N, not played; E201: strips kept N, not played), present mean/max us, draw mean us (E173: of it the list written, played into the strips; the
  * blocks' checksums and copies; the list's words), blocks mean, gap min/mean/max ms" since the last call (E169,
  * with two frames: "swap wait us" mean, "late": swaps the video didn't take within 25 ms); then the counts start
  * again. */
@@ -422,6 +455,9 @@ void jim_hal_op1_frames_line(char *line, int max)
     jim_str_append(line, max, n);
     jim_str_append(line, max, " (same "); /* E199: of them, the shown frame's list again: not played */
     jim_decimal(n, (int32_t)frames.same);
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, ", strips kept "); /* E201: strips not played, 8 a frame on the unit */
+    jim_decimal(n, (int32_t)frames.kept);
     jim_str_append(line, max, n);
     jim_str_append(line, max, "), present mean us ");
     jim_decimal(n, (int32_t)(frames.present / f));

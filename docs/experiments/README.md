@@ -9261,3 +9261,48 @@ and the page is no longer written 42 times a second for E199 to find it the same
 | Gears, eight keys | 1,748,640 | 1,653,168 | -5.5 % |
 | Gears' screen, every part (`bench_gears_screen`) | 2,577,826 | 2,419,131 | -6 % |
 | The tape, the mixer, the drum synth | 469,444 / 226,163 / 411,400 | 420,770 / 220,214 / 380,642 | |
+
+**4. A still strip of a moving screen isn't played, summed or copied** (general, the display path; `hal_op1.c`,
+`jim/gfx.h`): FWFFT's picture moves in strips 0-3 while the blocks under it (strips 3-7) stand still; Gears' turn in
+strips 1-4, strip 0 and the bar's strips don't change. E199 only skipped a whole frame. Now each list's calls are
+indexed by the 20-row strips they touch (`jim_list_bands_make`, one walk of the list), and a strip is compared with
+the shown frame's, call by call in its clip (`jim_list_band_same`; `jim_list_same_rows` is the plain reference; a
+band over 400 calls or a list with an image in the strip is never the same). A strip is kept when its calls equal the
+shown frame's and the shown frame's equalled the frame before it's (`strip_kept`): with two panel frames the one
+drawn into is that frame before, so it holds the strip's pixels already, and its checksums and copied flags stand. A
+failed copy, an overflow or the panel's restart clear it. A frame whose every strip is kept is E199's same frame. The
+`display: frames` line now says `(same N, strips kept N)`. On the unit the checksums cost about 1.3 ms a frame
+(E199's line, 8 strips): a kept strip saves its eighth of that and its play.
+
+`bench_os_frame`'s new column models it with the panel's two frames, each frame shown checked against the scene drawn
+whole (**panel pixels differing 0** on every page), and the index's cost. Tests: `test_gfx_path`'s `test_same_rows`
+(a stroke moved, its colour, a clip's columns, two changes apart: never "same" where the strip's pixels differ, always
+"same" away from the change, the index agreeing with the reference; an image; an overfull band; an overflow).
+
+| Page, a frame played | E199 | E201, strips kept | of it the index and compares | strips kept a frame |
+|---|---|---|---|---|
+| FWFFT, a chord | 1,271,460 | 1,124,086 | 45,145 | 4 of 8 |
+| Gears, eight keys | 1,655,627 | 1,624,441 | 50,468 | 3 of 8 |
+| The drum synth, two keys (nothing kept) | 380,726 | 397,451 | 15,394 | 0 |
+
+The simulator has no checksums; on the unit each kept strip also saves about 0.16 ms of them. Where nothing is kept
+the index costs 2-5 % of a frame (the index's walk is in L1: 1 KB).
+
+**Results, the simulator** (cycles, a moving frame; `bench_os_frame`):
+
+| Page | Before E201 | After | |
+|---|---|---|---|
+| FWFFT, a chord | 1,825,867 | 1,124,086 | -38 % |
+| Gears, eight keys held | 1,748,640 | 1,624,441 | -7 % |
+
+**On the unit (to measure):** the owner's setup, FWFFT's page with a chord, then Gears with a chord:
+`jimos log --target device --for 30` and read `display: frames` (`list`, `play`, `sums`, `strips kept`), `os: frame
+wall us mean/max`, `frames a second`, and `stack: least free bytes` (over 400; the static check says 444). Expected:
+FWFFT's play about 40 % lower and its sums about 60 % lower, about 4 strips kept a frame; Gears' sums about 35 %
+lower, `list` unchanged on a moving frame but no frames at all while its voices are on and silent. The panel must
+show no stale strip: watch the blocks under FWFFT while turning its encoders (a turned value redraws its strip), and
+Gears' gears for a missing or frozen band.
+
+**Not done:** Gears' list (810 K cycles a moving frame) is spread thin: the thin strokes' liner about 45 %, its walls
+and fills about 20 %, its own geometry 10 %; no one change left that is worth its risk. The thin strokes' per-pixel
+blend is now one multiply; what remains in the play is per pixel.

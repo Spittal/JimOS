@@ -597,6 +597,104 @@ static void test_same(void)
     CHECK(jim_list_same(&a, &b)); /* empty, both */
 }
 
+/* E201: two frames that differ in some rows: the same in a strip exactly when the strip's pixels are, judged by the
+ * calls the strip plays. */
+static void moved_scene(const jim_canvas *c, int at, jim_rgb565 colour, int clip_x)
+{
+    scene_with_text(c, JIM_WHITE);
+    jim_path p;
+    jim_path_begin(&p, 0, 0);
+    jim_move(&p, 20 * JIM_SUB, (at + 4) * JIM_SUB);
+    jim_line_to(&p, 200 * JIM_SUB + at, (at + 9) * JIM_SUB);
+    jim_style s = JIM_STYLE(colour);
+    jim_stroke(c, &p, &s);
+    jim_canvas narrow = *c; /* a module's clip: the bottom rows */
+    narrow.x0 = clip_x;
+    narrow.width = W - clip_x;
+    narrow.y0 = 140;
+    narrow.height = 20;
+    jim_fill(&narrow, 0, 140, W, 160, JIM_RGB(0x20, 0x40, 0x60));
+    (void)jim_text(&narrow, 100, 150, 1, "zz", JIM_WHITE);
+}
+
+static void test_same_rows(void)
+{
+    static jim_rgb565 strip_a[W * 20], strip_b[W * 20];
+    static const struct {
+        int at_a, at_b;
+        jim_rgb565 ca, cb;
+        int clip_a, clip_b;
+    } cases[] = {
+        { 60, 60, JIM_WHITE, JIM_WHITE, 0, 0 },  /* the same */
+        { 60, 64, JIM_WHITE, JIM_WHITE, 0, 0 },  /* the stroke moved: rows 60-80 differ */
+        { 60, 60, JIM_WHITE, JIM_BLACK, 0, 0 },  /* its colour */
+        { 60, 60, JIM_WHITE, JIM_WHITE, 0, 30 }, /* a clip's columns: the bottom strip */
+        { 22, 95, JIM_WHITE, JIM_WHITE, 0, 0 },  /* far apart */
+    };
+    for (unsigned k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        jim_list a, b;
+        const jim_canvas ra = jim_list_canvas(&a, list_words, sizeof list_words / sizeof list_words[0], W, H);
+        const jim_canvas rb = jim_list_canvas(&b, other_words, sizeof other_words / sizeof other_words[0], W, H);
+        moved_scene(&ra, cases[k].at_a, cases[k].ca, cases[k].clip_a);
+        moved_scene(&rb, cases[k].at_b, cases[k].cb, cases[k].clip_b);
+        CHECK(!a.overflow && !b.overflow);
+        static jim_list_bands ia, ib;
+        jim_list_bands_make(&a, &ia, 20, H / 20);
+        jim_list_bands_make(&b, &ib, 20, H / 20);
+        int strips_same = 0;
+        for (int y = 0; y < H; y += 20) {
+            const jim_canvas sa = { strip_a, W, 20, W, 0, y, 0 }, sb = { strip_b, W, 20, W, 0, y, 0 };
+            jim_fill(&sa, 0, y, W, y + 20, JIM_BLACK);
+            jim_fill(&sb, 0, y, W, y + 20, JIM_BLACK);
+            jim_list_play(&a, &sa);
+            jim_list_play(&b, &sb);
+            int equal = 1;
+            for (int i = 0; i < W * 20; i++) {
+                equal &= strip_a[i] == strip_b[i];
+            }
+            const int same = jim_list_same_rows(&a, &b, y, y + 20);
+            CHECK(!same || equal); /* never says same where the pixels differ */
+            /* and finds the same strips away from the change (next to it, a stroke's rows reach a pixel past its
+             * pixels: a strip it doesn't light is played anyway) */
+            const int changed = k == 0 ? 0 : k == 3 ? y == 140 : k == 4 ? (y == 20 || y == 80 || y == 100)
+                                                                         : (y == 40 || y == 60);
+            CHECK(changed || same);
+            CHECK_EQ_I(jim_list_same_rows(&b, &a, y, y + 20), same);
+            CHECK_EQ_I(jim_list_band_same(&a, &ia, &b, &ib, y / 20), same); /* the index: the same answer */
+            CHECK_EQ_I(jim_list_band_same(&b, &ib, &a, &ia, y / 20), same);
+            strips_same += same;
+        }
+        CHECK(k == 0 ? strips_same == H / 20 : strips_same > 0 && strips_same < H / 20);
+        CHECK_EQ_I(jim_list_same(&a, &b), k == 0);
+    }
+    /* an image in the rows: never the same; outside them: no matter */
+    static const jim_rgb565 picture[4] = { JIM_WHITE, JIM_BLACK, JIM_BLACK, JIM_WHITE };
+    jim_list a;
+    const jim_canvas ra = jim_list_canvas(&a, list_words, sizeof list_words / sizeof list_words[0], W, H);
+    jim_fill(&ra, 0, 0, 10, 10, JIM_WHITE);
+    jim_image(&ra, picture, 2, 10, 50, 2, 2);
+    CHECK(!jim_list_same_rows(&a, &a, 40, 60));
+    CHECK(jim_list_same_rows(&a, &a, 0, 20));
+    static jim_list_bands ia;
+    jim_list_bands_make(&a, &ia, 20, H / 20);
+    CHECK(!jim_list_band_same(&a, &ia, &a, &ia, 2));
+    CHECK(jim_list_band_same(&a, &ia, &a, &ia, 0));
+    /* more calls in a band than the index holds: never the same; an overflowed list: never */
+    jim_list c;
+    const jim_canvas rc = jim_list_canvas(&c, other_words, sizeof other_words / sizeof other_words[0], W, H);
+    for (int i = 0; i < JIM_LIST_BAND_CALLS + 5; i++) {
+        jim_fill(&rc, i % W, 25, i % W + 1, 26, JIM_WHITE);
+    }
+    CHECK(!c.overflow);
+    static jim_list_bands ic;
+    jim_list_bands_make(&c, &ic, 20, H / 20);
+    CHECK(!jim_list_band_same(&c, &ic, &c, &ic, 1));
+    CHECK(jim_list_band_same(&c, &ic, &c, &ic, 0));
+    c.overflow = 1;
+    jim_list_bands_make(&c, &ic, 20, H / 20);
+    CHECK(!jim_list_band_same(&c, &ic, &c, &ic, 0));
+}
+
 int main(void)
 {
     test_print("test_gfx_path\n");
@@ -608,5 +706,6 @@ int main(void)
     RUN(test_solid);
     RUN(test_screen);
     RUN(test_same);
+    RUN(test_same_rows);
     return test_summary();
 }
