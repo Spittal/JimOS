@@ -165,8 +165,11 @@ void *jim_hal_op1_idle_scratch(uint32_t *bytes)
 static uint32_t sums[2][STRIPS][BLOCKS] __attribute__((section(".sdram")));
 static uint8_t copied[2][STRIPS][BLOCKS] __attribute__((section(".sdram")));
 
+static int list_at, list_shown; /* E199: below */
+
 static void clear_sums(void)
 {
+    list_shown = 0; /* the frames' pixels no longer known to be a list's */
     for (int f = 0; f < 2; f++) {
         for (int y = 0; y < STRIPS; y++) {
             for (int x = 0; x < BLOCKS; x++) {
@@ -182,14 +185,19 @@ static uint32_t blocks_copied, blocks_at_max; /* E89: blocks copied by a present
  * them (from one present's start to the next's) */
 typedef struct {
     uint32_t n, present, draw, record, play, sums, copies, words, blocks, last, gap_min, gap_max, gap_sum, gaps, swap_wait, swap_late, keys;
+    uint32_t same; /* E199: presents whose list was the shown frame's: not played */
 } frame_stats;
 static frame_stats frames;
 
 /* E164: the scene drawn once a present, written down as a list of its drawing calls (in SDRAM, read through the data
  * cache), then played into each strip in L1: a module's draw() is called once a frame and never sees the strips. The
  * tape's page: 329 calls, 4.7 KB. A list that overflows: the scene drawn into each strip, as before. */
-static uint16_t list_words[32768] __attribute__((section(".sdram"), aligned(32))); /* E170: Gears' runs, 13 K */
-static jim_list list __attribute__((section(".sdram")));
+static uint16_t list_words[2][32768] __attribute__((section(".sdram"), aligned(32))); /* E170: Gears' runs, 13 K */
+/* E199: two lists, this present's and the shown frame's. A present whose list is word for word the one the panel
+ * shows (list_shown: played, every block copied) has nothing new to show: it isn't played, checked or swapped. On the
+ * unit a module animating while still (Gears with its voices on but silent, its sparks or a turned part's name gone)
+ * was played into the strips 42 times a second for nothing: 13 of its 21 ms. */
+static jim_list lists[2] __attribute__((section(".sdram")));
 static uint32_t present_rows(int x0, int y0, int x1, int y1);
 static void capture_finish(int frame);
 
@@ -290,24 +298,29 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         const uint32_t used = (uint32_t)stride * STRIP * sizeof(jim_rgb565), spare = sizeof strip - used;
         jim_path_scratch(spare > 1536u + 512u ? (uint8_t *)strip + used : 0, spare - 512u);
     }
+    jim_list *const list = &lists[list_at];
+    int same, fails = 0;
     {
-        jim_canvas c = jim_list_canvas(&list, list_words, sizeof list_words / sizeof list_words[0], x1 - x0, y1 - y0);
+        jim_canvas c = jim_list_canvas(list, list_words[list_at], sizeof list_words[0] / sizeof list_words[0][0],
+                                       x1 - x0, y1 - y0);
         c.x0 = x0;
         c.y0 = y0;
-        list.clip = (jim_rect){ x0, y0, x1, y1 };
+        list->clip = (jim_rect){ x0, y0, x1, y1 };
         const uint32_t d0 = jim_op1_cycles();
         jim_os_draw(&c);
+        same = list_shown && jim_list_same(list, &lists[list_at ^ 1]); /* E199: the frame shown already */
         draw_cycles += jim_op1_cycles() - d0;
         frames.record += (jim_op1_cycles() - d0) / 400u; /* E170: of drawing, the list written (draw() itself) */
     }
-    for (int sy = y0; sy < y1; sy += STRIP) {
+    frames.same += (uint32_t)same;
+    for (int sy = y0; sy < y1 && !same; sy += STRIP) {
         const int th = y1 - sy < STRIP ? y1 - sy : STRIP;
         jim_rgb565 *const src = strip;
         const jim_canvas c = { strip + x0, x1 - x0, th, stride, x0, sy, 0 };
         uint32_t d0, d1;
         d0 = jim_op1_cycles();
-        if (!list.overflow) {
-            jim_list_play(&list, &c);
+        if (!list->overflow) {
+            jim_list_play(list, &c);
         } else { /* too long a list: the scene itself, as before */
             jim_os_draw(&c);
         }
@@ -333,6 +346,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
             const int failed = jim_op1_display_copy(panel_frames[back], panel_screen, src + bx, stride, bx, sy, bw, th);
             frames.copies += jim_op1_cycles() - c0;
             if (failed) {
+                fails = 1;
                 copied[back][s][b] = 0;
                 if (!copy_failed) {
                     copy_failed = 1;
@@ -345,9 +359,15 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
             blocks_copied++;
         }
     }
-    frames.words += list.used;
+    frames.words += list->used;
     jim_path_scratch(0, 0); /* the strip's spare rows are idle()'s again */
-    if (panel_frames[1] && back >= 0) { /* E169: shown whole from the panel's next refresh */
+    if (!same) { /* E199: this list is now the shown frame's, if every block of it went into the frame */
+        list_shown = !list->overflow && !fails;
+        list_at ^= 1;
+    }
+    if (same) {
+        /* E199: nothing new: the panel keeps the frame it shows */
+    } else if (panel_frames[1] && back >= 0) { /* E169: shown whole from the panel's next refresh */
         stream(panel_frames[back], 2u);
         queued = back;
         queued_serial++; /* E188: a new whole frame for the screen stream */
@@ -389,7 +409,7 @@ uint32_t jim_hal_op1_present_max_us(void)
     return m / 400u; /* 400 cycles a microsecond */
 }
 
-/* E160: "frames N, present mean/max us, draw mean us (E173: of it the list written, played into the strips; the
+/* E160: "frames N (E199: same N, not played), present mean/max us, draw mean us (E173: of it the list written, played into the strips; the
  * blocks' checksums and copies; the list's words), blocks mean, gap min/mean/max ms" since the last call (E169,
  * with two frames: "swap wait us" mean, "late": swaps the video didn't take within 25 ms); then the counts start
  * again. */
@@ -400,7 +420,10 @@ void jim_hal_op1_frames_line(char *line, int max)
     jim_str_copy(line, max, "frames ");
     jim_decimal(n, (int32_t)frames.n);
     jim_str_append(line, max, n);
-    jim_str_append(line, max, ", present mean us ");
+    jim_str_append(line, max, " (same "); /* E199: of them, the shown frame's list again: not played */
+    jim_decimal(n, (int32_t)frames.same);
+    jim_str_append(line, max, n);
+    jim_str_append(line, max, "), present mean us ");
     jim_decimal(n, (int32_t)(frames.present / f));
     jim_str_append(line, max, n);
     jim_str_append(line, max, ", draw mean us ");

@@ -91,6 +91,7 @@ int jim_list_text(const jim_canvas *c, int x, int y, int scale, const char *s, j
         for (uint32_t i = 0; i <= n; i++) {
             to[i] = s[i];
         }
+        to[n + 1u - (n & 1u)] = 0; /* the last word's spare byte (n even) too: the same text, the same words (E199) */
     }
     return end;
 }
@@ -190,6 +191,28 @@ void jim_image(const jim_canvas *c, const jim_rgb565 *pixels, int stride, int x,
             *to++ = *from++;
         }
     }
+}
+
+int jim_list_same(const jim_list *a, const jim_list *b)
+{
+    if (a->overflow || b->overflow || a->used != b->used) {
+        return 0;
+    }
+    const uint16_t *p = a->words, *q = b->words, *const end = p + a->used;
+    while (p < end) {
+        const uint32_t n = p[W_WORDS];
+        if (p[W_KIND] == L_IMAGE || n < W_HEAD || n > (uint32_t)(end - p)) {
+            return 0; /* an image's pixels are read through a pointer when played: they may have changed */
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            if (p[i] != q[i]) {
+                return 0;
+            }
+        }
+        p += n;
+        q += n;
+    }
+    return 1;
 }
 
 /* `c` narrowed to `r` (r is within the screen; c is a part of the screen). */
