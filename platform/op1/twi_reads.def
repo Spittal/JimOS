@@ -144,3 +144,8 @@ JIM_TWI_READ(0x64, 0x02, 2, "E52 pair") /* C, D: the charge count, big-endian */
 JIM_TWI_READ(0x53, 0x32, 2, "E52")
 JIM_TWI_READ(0x53, 0x34, 2, "E52")
 JIM_TWI_READ(0x53, 0x36, 2, "E52")
+
+/* 0x11: the FM receiver, an Si47xx (E208). Every byte written to it is a command, so no register read: its status
+ * byte (bit 7 CTS, ready for a command) comes from a bare read (AN332, the 2-wire section; TE-BOOT's radio code polls
+ * it so, E208). SAFETY.md S4's status read. */
+JIM_TWI_STATUS_READ(0x11, 1, "E208")

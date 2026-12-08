@@ -9522,3 +9522,18 @@ application's `fm_radio.cpp:102 ((freq>=6400) && (freq<=10800))`: 64-108 MHz in 
 - where its audio goes: the test checks it apart from the line in and the mic ("crosshearing radio -> line in",
   "micradiogain" in the stock): an analog path into the codec, or the Si4705's digital output.
 
+## E209: The FM receiver answers: status 0x80 (2026-12-08)
+
+**Change** (reads only; SAFETY.md S4's status read, the owner's approval, e6844c5). `jim_op1_twi_status_read`
+(twi.c): the device's address with the read bit and 1 or 2 bytes, no register byte; only devices listed with
+`JIM_TWI_STATUS_READ` (twi_reads.def: 0x11, 1 byte, E208). The bytes checked in the FIFO as every read (E203). At
+start, after the codec's outputs and the amplifier (so after the power manager's register 1 and 0x27's GP5, E54, E44),
+`jimos-os` reads the receiver's status once and logs it.
+
+**Result (unit, run from RAM).** `radio: status 0080`: the Si47xx acknowledged its address and returned CTS (bit 7),
+the state AN332 gives after reset and before POWER_UP: on the bus, powered, out of reset, in 2-wire mode, ready for a
+command. The gate passed (op1emu's dummy at 0x11 answers 0x80 too). Nothing was written to it.
+
+**Next** (writes: the owner's approval asked): TE-BOOT's sequence as E208 read it (POWER_UP 01 50 05, GET_REV, its
+properties, a tune), and where its analog output reaches the codec.
+

@@ -83,7 +83,18 @@ typedef struct allowed_read {
 
 static const allowed_read reads[] = {
 #define JIM_TWI_READ(device, reg, bytes, source) { device, reg, bytes },
+#define JIM_TWI_STATUS_READ(device, bytes, source)
 #include "twi_reads.def"
+#undef JIM_TWI_STATUS_READ
+#undef JIM_TWI_READ
+};
+
+/* SAFETY.md S4's status reads: the address and the bytes, no register byte (reg unused). */
+static const allowed_read status_reads[] = {
+#define JIM_TWI_READ(device, reg, bytes, source)
+#define JIM_TWI_STATUS_READ(device, bytes, source) { device, 0, bytes },
+#include "twi_reads.def"
+#undef JIM_TWI_STATUS_READ
 #undef JIM_TWI_READ
 };
 
@@ -338,6 +349,37 @@ jim_twi_status jim_op1_twi_read_result(uint8_t *out)
     }
     split_phase = SPLIT_IDLE;
     return status;
+}
+
+/* SAFETY.md S4's status read (E208): the device's address with the read bit, then `bytes` read; no register byte is
+ * sent, so nothing is written to the device. Only devices listed with JIM_TWI_STATUS_READ. */
+jim_twi_status jim_op1_twi_status_read(uint8_t device, uint8_t *out, unsigned bytes)
+{
+    int listed = 0;
+    for (uint32_t i = 0; i < sizeof status_reads / sizeof status_reads[0]; i++) {
+        listed |= status_reads[i].device == device && status_reads[i].bytes == bytes;
+    }
+    if (!listed) {
+        refused++;
+        return JIM_TWI_REFUSED;
+    }
+    settle();
+    jim_twi_status result = transfer(device, (uint16_t)((bytes << 6) | MDIR | MEN), -1);
+    if (result == JIM_TWI_OK) {
+        const unsigned have = (TWI_FIFO_STAT >> 2) & 3u; /* E203: the bytes must be there */
+        if ((have == 1u ? 1u : have == 3u ? 2u : 0u) < bytes) {
+            result = JIM_TWI_TIMEOUT;
+        }
+    }
+    if (result != JIM_TWI_OK) {
+        failed_status = result;
+        stop();
+        return result;
+    }
+    for (unsigned i = 0; i < bytes; i++) {
+        out[i] = (uint8_t)(TWI_RCV_DATA8 & 0xFFu);
+    }
+    return JIM_TWI_OK;
 }
 
 jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsigned bytes)

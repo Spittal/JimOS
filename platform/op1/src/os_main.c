@@ -1040,6 +1040,13 @@ static int __attribute__((noinline)) start(void)
         log_number("outputs on: ", (uint32_t)jim_op1_codec_outputs_on(), 0);
         log_number("amplifier 0x23: ", (uint32_t)jim_op1_twi_write(0x58, 0x01, 0x23), 0);
         log_number("amplifier 0x43: ", (uint32_t)jim_op1_twi_write(0x58, 0x01, 0x43), 0);
+        { /* E209: the FM receiver (an Si47xx at 0x11, E208), powered (0x09 register 1, E54) and out of reset (0x27 GP5,
+           * E44): its status byte by a bare read, nothing written. 0x80 is CTS: ready for a command. */
+            uint8_t radio = 0;
+            const jim_twi_status got = jim_op1_twi_status_read(0x11, &radio, 1);
+            log_number(got == JIM_TWI_OK ? "radio: status " : "radio: no answer, I2C status ",
+                       got == JIM_TWI_OK ? radio : (uint32_t)got, got == JIM_TWI_OK);
+        }
         log_number("mic in: ", (uint32_t)jim_op1_codec_mic_in(), 0); /* E80: the mic to the ADC */
         jim_op1_wait_cycles(50u * JIM_OP1_CYCLES_PER_MS);
     }
