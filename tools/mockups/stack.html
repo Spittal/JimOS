@@ -55,7 +55,7 @@ const KINDS = [
 ];
 const KIND = Object.fromEntries(KINDS.map((k, i) => [k.k, { ...k, rank: i }]));
 // text + data, bytes: bfin-elf-size -t of each engine's library in build/bfin-sim (2026-12-07)
-const BYTES = {sine:2312, gears:19360, fabric:9976, toad:17744, belt:10032, collage:12344, sampler:11768, drumsynth:11364, drumsampler:13480, tape:31916, mixer:6596, recorder:3624, arp:10072, endless:12432, delay:5128, drive:1420, eq:11484, reverb:7192, lfo:4552, library:3676, tempo:7628,stack:6000};
+const BYTES = {sine:2312, gears:19360, fabric:9976, toad:17744, belt:10032, collage:12344, sampler:11768, drumsynth:11364, drumsampler:13480, tape:31916, mixer:6596, recorder:3624, arp:10072, endless:12432, delay:5128, drive:1420, eq:11484, reverb:7192, lfo:4552, library:3676, tempo:7628,stack:6000,'safe area':1328};
 // What is built today (engines/*, by jim_module_kind; the drum synths split from the synths). Each a short line.
 const MODULES = [
   ['sine', 'synth', 'a pure tone'], ['gears', 'synth', 'turning teeth'], ['fabric', 'synth', 'wavetables'],
@@ -66,6 +66,7 @@ const MODULES = [
   ['delay', 'effect', 'echoes'], ['drive', 'effect', 'saturation'], ['eq', 'effect', 'tone shaping'],
   ['reverb', 'effect', 'space'], ['lfo', 'mod', 'moves a control'], ['library', 'input', 'samples on disk'],
   ['tempo', 'clock', 'tempo and click'],
+  ['safe area', 'util', 'the visible edges'], // the safe-area finder: in the core today (core/os/src/safe_finder.c)
   ['stack', 'util', 'what is installed'], // this page; not built: its size a guess
 ].map(([name, kind, what]) => ({ name, kind, what, on: true, bytes: BYTES[name] }));
 const CORE = ['audio and voices', 'keys, encoders', 'screen, ui kit', 'disk and usb', 'the module abi'];
