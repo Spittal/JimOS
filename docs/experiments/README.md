@@ -9211,3 +9211,48 @@ deepest path now is a module's knobs drawn through `draw_blocks` with Sink's voi
 below what the check allows); `jim_os_tick` (256), `draw_blocks` (316), `channel` (304) and `jim_hal_present` (208)
 are the next frames to look at; modules from disk need the reserve the plan describes (ADR 0016).
 
+## E202: The FFT's stages as Blackfin kernels: FWFFT 190-203 to 157 per mille on the unit (2026-12-08)
+
+**Why.** Under the owner's setup the audio took 53-75% of the CPU and the screen, drawn in what is left, fell to 21
+and 14 frames a second (E199's moving frames). FWFFT was nearly half the audio: 200 of 434 per mille, and its two
+transforms 105k of the 180k cycles a hop (E195).
+
+**What the compiler made.** `jim_fft`'s butterfly was about 99 cycles (complex 1024: 507,045): four `q31_mul_q31`
+(eight instructions each) with eight values live, more than the eight data registers, so each was moved through
+P, I and B registers between the multiplies.
+
+**The kernels** (`core/dsp/src/bfin/fft_pass.S`): `jim_fft_stage_half_bfin` and `jim_fft_stage_full_bfin`, one stage
+of the forward and of the inverse transform a call, defined by `jim_fft_stage_half_portable` and
+`jim_fft_stage_full_portable` (the loops `jim_fft` and `jim_ifft` had, by stage). The same arithmetic in the same
+order, so every result is the bits it was: `q31_mul_q31` as fixed.h's (hh and hl in one dual-MAC instruction, lh on
+MAC1, the two shifts, the sums), the twiddle read from `jim_fft_cos_table` as `jim_fft_twiddle` reads it (a stage's
+angles are under half a turn: two quadrants), the four outputs from two saturating add-and-subtract instructions,
+b.im and a.re read in parallel slots, the pointers moved on as soon as read (the stores through I0 and I1: no stall).
+Pushes 28 bytes; L registers untouched; both loops run out. A first version, a kernel a twiddle, gained 23%: in the
+late stages a call and a twiddle (about 55 cycles) for one butterfly.
+
+**Bit for bit.** `tests/test_fft.c`'s `test_pass_kernels` (Blackfin simulator): every stage of every size 2..1024,
+both kernels against their references, on random values at every scale and Q31_MIN, Q31_MAX, 0: none differ. The
+transforms' tests against the 64-bit reference and FWFFT's golden (0x2253e539) pass unchanged.
+
+**Cycles** (simulator estimate; the kernels in L1 code, +684 bytes):
+
+| | before | after |
+|---|---|---|
+| complex fft 1024 | 507,045 | 316,901 |
+| complex ifft 1024 | 481,445 | 302,564 |
+| real fft 512 | 125,069 | 85,581 |
+| FWFFT, defaults, a frame (per mille) | 1,396 (153) | 1,126 (124) |
+| FWFFT, everything on | 1,488 (164) | 1,218 (134) |
+
+**On the unit** (run from RAM, the owner's setup, FWFFT on the drum's chain, no notes): `drum/FWFFT 157` per mille
+(190 in E197, 200-203 this morning), all 473, 0 late, stack least free 1428. The unit's figure over the simulator's
+is 1.27, as it was before the kernels (190 / 153 = 1.24): hand-written, in L1, they ran as the simulator says here.
+
+**Seen again, not from this:** a RAM run whose image took 31 s to send (4-6 s as a rule) never came back on USB, as
+one did in E198 (56 s); no crash recorded, the watchdog didn't restart it; power cycled by the owner. The same image
+sent in 4.4 s started. Open: what a slow send leaves the hand-over in.
+
+**Not done:** FWFFT's own 75k cycles a hop (the CORDIC, the windows, the bins); the real transform's unpacking is
+still C.
+

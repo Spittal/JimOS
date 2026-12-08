@@ -46,6 +46,16 @@ void jim_ifft(jim_complex *x, unsigned bits);
  */
 void jim_fft_real(jim_complex *x, unsigned bits);
 
+/* One stage of the forward (half: each product and sum halved) and of the inverse (full: unscaled, saturated)
+ * transform, 2^stage points a group over n points, and their Blackfin kernels (src/bfin/fft_pass.S; E202): here for
+ * tests/test_fft.c's bit-for-bit comparison. */
+void jim_fft_stage_half_portable(jim_complex *x, uint32_t n, uint32_t stage);
+void jim_fft_stage_full_portable(jim_complex *x, uint32_t n, uint32_t stage);
+#if JIM_DSP_BFIN_FAST_PATHS
+void jim_fft_stage_half_bfin(jim_complex *x, uint32_t n, uint32_t stage);
+void jim_fft_stage_full_bfin(jim_complex *x, uint32_t n, uint32_t stage);
+#endif
+
 /* Multiply 2^bits real samples by a Hann window, in place (0 at the ends, 1 in the middle; coherent gain 1/2). */
 void jim_fft_hann(q31 *samples, unsigned bits);
 

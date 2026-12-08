@@ -255,6 +255,64 @@ static void test_levels(void)
     CHECK(jim_fft_db((jim_complex){ Q31_MIN, Q31_MIN }) > 0); /* the largest possible bin: about +9 dB */
 }
 
+
+/* E202: src/bfin/fft_pass.S's stages against jim_fft_stage_half_portable and jim_fft_stage_full_portable, bit for bit,
+ * on random values at every scale and the extremes (Q31_MIN, Q31_MAX, 0), every stage of every size. On the
+ * Mac there is no kernel: nothing to compare. */
+#if JIM_DSP_BFIN_FAST_PATHS
+static uint32_t raw(void)
+{
+    seed ^= seed << 13;
+    seed ^= seed >> 17;
+    seed ^= seed << 5;
+    return seed;
+}
+
+static q31 wild(void)
+{
+    const uint32_t r = raw();
+    switch (r & 7u) {
+    case 0: return Q31_MIN;
+    case 1: return Q31_MAX;
+    case 2: return 0;
+    case 3: return (q31)(raw() >> (r >> 27)); /* small */
+    default: return (q31)raw();
+    }
+}
+
+#endif
+
+static void test_pass_kernels(void)
+{
+#if JIM_DSP_BFIN_FAST_PATHS
+    static jim_complex fast[1024], slow[1024];
+    unsigned differed = 0;
+    for (unsigned bits = 1; bits <= JIM_FFT_COMPLEX_MAX_BITS; bits++) {
+        const uint32_t n = 1u << bits;
+        for (uint32_t stage = 1; stage <= bits; stage++) {
+            for (int full = 0; full < 2; full++) {
+                for (uint32_t i = 0; i < n; i++) {
+                    fast[i] = slow[i] = (jim_complex){ wild(), wild() };
+                }
+                if (full) {
+                    jim_fft_stage_full_bfin(fast, n, stage);
+                    jim_fft_stage_full_portable(slow, n, stage);
+                } else {
+                    jim_fft_stage_half_bfin(fast, n, stage);
+                    jim_fft_stage_half_portable(slow, n, stage);
+                }
+                for (uint32_t i = 0; i < n; i++) {
+                    differed += fast[i].re != slow[i].re || fast[i].im != slow[i].im;
+                }
+            }
+        }
+    }
+    CHECK_EQ_I(differed, 0);
+#else
+    CHECK(1);
+#endif
+}
+
 int main(void)
 {
     test_print("test_fft\n");
@@ -265,5 +323,6 @@ int main(void)
     RUN(test_round_trip);
     RUN(test_real_matches_complex);
     RUN(test_levels);
+    RUN(test_pass_kernels);
     return test_summary();
 }
