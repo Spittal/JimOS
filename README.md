@@ -6,6 +6,8 @@ JimOS is not ready for the primetime but you can flash it now. It is safe, promi
 
 ## Documentation
 
+All of this is AI written 👇, which means it's inscrutable. Take a look if you want but I plan to write every doc by hand, because I'm a sadist but I also think it's important.
+
 - [Architecture](docs/architecture.md) and [decisions](docs/adr/)
 - [Hardware notes](docs/hardware/)
 - [Roadmap](docs/plans/roadmap.md):
