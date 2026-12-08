@@ -573,6 +573,11 @@ int jim_hal_input_gain(int32_t half_db)
     return failed ? -1 : half_db;
 }
 
+int jim_hal_jacks(void)
+{
+    return jim_keys_jacks(); /* E198: expander 0x27's GP6 and GP7, read in the keys' background scan */
+}
+
 int jim_hal_motion(int16_t mg[3])
 {
     int32_t v[3];

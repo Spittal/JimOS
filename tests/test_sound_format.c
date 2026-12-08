@@ -63,6 +63,17 @@ int jim_hal_motion(int16_t mg[3])
     return -1;
 }
 
+int jim_hal_jacks(void)
+{
+    return -1;
+}
+
+int jim_hal_speaker(int on)
+{
+    (void)on;
+    return -1;
+}
+
 int jim_hal_battery_charging(void)
 {
     return -1;

@@ -59,6 +59,14 @@ int jim_hal_battery_low(void);
  * jim_os_audio_in (jim/os.h). */
 typedef enum { JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE, JIM_SOUND_IN_USB } jim_sound_in;
 int jim_hal_sound_in_select(jim_sound_in source);
+/* M7 (E198): the audio jacks holding a cable now, JIM_JACK_IN | JIM_JACK_OUT, or -1 when the platform can't tell (the
+ * simulator until a "jack" command). Main loop only; must not block. */
+#define JIM_JACK_IN 1
+#define JIM_JACK_OUT 2
+int jim_hal_jacks(void);
+/* M7 (E198, ADR 0017): the built-in speaker on (1) or off (0), as the core decides (off while a cable is in the
+ * output jack). 0, or -1 if the platform has no speaker to switch. Main loop only. */
+int jim_hal_speaker(int on);
 /* M7 (E187): what a computer hears from the unit over USB audio: the master (as the album records it, before the
  * volume knob) or the input (as the core hears it). 0, or -1 if the platform has no USB audio. Main loop. */
 typedef enum { JIM_USB_OUT_MASTER, JIM_USB_OUT_INPUT } jim_usb_out;

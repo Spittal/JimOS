@@ -20,6 +20,10 @@
    platform to build on, because a new module can only ever do what any other module could, and every change to
    shared state can be tested as state in, request, state out. Where the code doesn't yet work this way it is a
    debt to pay down ([plans/core-state.md](plans/core-state.md)), not a pattern to copy.
+   What the OS shows and acts on follows the same way (ADR 0017, the owner 2026-12-08): facts are the core's
+   *signals*, fed by whoever knows them (the state, the platform's jacks and battery); views read them as they draw
+   and the screen is drawn again when any changed; what a change does beyond the screen is an *effect* registered
+   against the signal. No sender knows which page is showing.
 7. **Audio first, the screen a close second** (the owner, 2026-12-07). Audio is never late: its interrupt preempts
    everything, and nothing may delay it. The screen comes right after, nearly as important: every animation steady at
    the panel's full rate, 42 a second (it refreshes at 42.3 Hz, E179), through one drawing system

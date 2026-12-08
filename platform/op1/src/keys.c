@@ -418,3 +418,11 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
     }
     encoders_start(); /* after the blocking reads above, so they don't wait for it */
 }
+
+int jim_keys_jacks(void)
+{
+    if (!jacks_last) {
+        return -1; /* not read yet */
+    }
+    return ((jacks_last & JACK_IN) ? JIM_JACK_IN : 0) | ((jacks_last & JACK_OUT) ? JIM_JACK_OUT : 0);
+}

@@ -713,6 +713,20 @@ static uint32_t stack_free(void)
     return (uint32_t)w - STACK_BOTTOM;
 }
 
+/* E198, ADR 0017: the speaker as the core decides (off while a cable is in the output jack). The amplifier's register
+ * 1 (TPA2028D1 data sheet SLOS660C, Table 6, p. 27): 0x43 EN on (as started, E52), 0x03 EN off with SWS 0, "disables
+ * the amplifier, but leaves all other circuits operating" (section 9.4.2, p. 25); both values TE-BOOT's (E3). Not
+ * before the codec clocks: the amplifier is set up only then. */
+int jim_hal_speaker(int on)
+{
+    if (!codec_clocked) {
+        return -1;
+    }
+    const jim_twi_status status = jim_op1_twi_write(0x58, 0x01, on ? 0x43 : 0x03);
+    log_number(on ? "speaker on, amp 0x43: " : "speaker off, amp 0x03: ", (uint32_t)status, 0);
+    return status == JIM_TWI_OK ? 0 : -1;
+}
+
 int main(void)
 {
     stack_paint();

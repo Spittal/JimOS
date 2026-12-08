@@ -9115,3 +9115,13 @@ was fine.
 plugged, which the hardware may already do); a HAL call for the core. One RAM run logged "store: no storage" at start
 (seen once, not followed up).
 
+**Acting on it (2026-12-08), as the core's signals (ADR 0017).** `jim_hal_jacks()` reports the jacks;
+`jim_hal_speaker(on)` switches the amplifier (register 1: 0x43 on, 0x03 EN off, TPA2028D1 data sheet SLOS660C,
+Table 6, p. 27, and section 9.4.2, p. 25; both TE-BOOT's values, E3). The core feeds the jacks signal once the setup
+is restored; its effects make a cable in the input jack the line in (from the mic), out again the mic (from the line
+in), and turn the speaker off while the output jack holds a cable. The owner tried the first version on the unit (run
+from RAM): the speaker went quiet with headphones and came back, the input followed the cable. With the inputs list
+open the list looked stale (its cursor stayed on the line in): the owner asked for one reactive mechanism in the core
+rather than a page's patch, hence ADR 0017. `tests/ui/jacks.jss` (the simulator's `jack [in] [out]`),
+`tests/test_signal.c`.
+

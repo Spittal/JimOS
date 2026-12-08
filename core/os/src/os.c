@@ -10,6 +10,7 @@
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
+#include "signal.h"
 #include "jim/store.h"
 #include "drum_env_page.h"
 #include "splash.h"
@@ -35,6 +36,7 @@ static void send_param(jim_unit unit, unsigned place, int e);
 static void to_module(jim_unit unit, unsigned place, const jim_event *ev);
 static void follow_input(void);
 static jim_input_state input_now(void);
+static int shown_load(int load);
 static void switch_mode(int mode);
 #define SAVER_MS 40u    /* a step: 25 a second */
 /* The frame clock (M3.13, E78): at most one present every FRAME_MS; changes in between wait for it and are drawn
@@ -134,9 +136,9 @@ static struct {
     uint32_t frame_ms;     /* E89: the frame clock's period now */
     int awaiting;          /* E90: an event for a module is queued: redraw once the audio path has handled it */
     uint32_t await_mark;
-    int battery, charging; /* as drawn (E70): redrawn when the platform's change */
     int load;              /* the audio's load as the bottom bar's meter shows it (per mille; -1 none), a second's */
     uint32_t next_battery; /* ms */
+    uint32_t signals_seen; /* ADR 0017: the signals' revision as last drawn */
 } os;
 
 /* The settings' storage page (the owner, 2026-12-04). Main loop only, so in SDRAM on the unit (L1 data is full; not
@@ -710,7 +712,7 @@ static void draw_drum_env(const jim_canvas *c)
     if (!os.help) {
         jim_drum_env_page_draw(c, values);
     }
-    jim_ui_bar(c, mode_names[os.mode], "envelope", os.battery, os.charging, 0, 0);
+    jim_ui_bar(c, mode_names[os.mode], "envelope", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
     if (os.help) {
         jim_ui_hint hints[8];
         over_help(c, "envelope", hints, jim_drum_env_page_hints(hints, 8));
@@ -732,7 +734,7 @@ static void draw_voice(const jim_canvas *c)
     if (!os.help) {
         jim_voice_page_draw(c, values, os.shift);
     }
-    jim_ui_bar(c, mode_names[os.mode], "voice", os.battery, os.charging, 0, 0);
+    jim_ui_bar(c, mode_names[os.mode], "voice", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
     if (os.help) {
         jim_ui_hint hints[16];
         over_help(c, "voice", hints, jim_voice_page_hints(hints, 16));
@@ -749,7 +751,7 @@ static void draw_over_list(const jim_canvas *c, const char *what, const jim_ui_r
     } else {
         jim_ui_empty(c, empty, 0, 0);
     }
-    jim_ui_bar(c, mode_names[os.mode], what, os.battery, os.charging, 1, 0);
+    jim_ui_bar(c, mode_names[os.mode], what, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1, 0);
     if (os.help) {
         const jim_ui_hint hints[] = { jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0),
                                       jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0),
@@ -862,6 +864,39 @@ static int use_source(int source)
                                     : now == (int)JIM_INPUT_LINE ? "input: line"
                                                                  : "input: mic");
     return now == source ? 0 : -1;
+}
+
+/* ---- The jacks' effects (E198, ADR 0017): what a cable in or out does, whatever page is showing. ---- */
+
+/* The input jack: a cable in makes the line in the input, if the mic was; out again, back to the mic, if the line in
+ * still was. A computer's sound or an input module stays. (The jacks are fed once the setup is restored, so a cable
+ * in at start wins over the mic the setup kept.) */
+static void input_jack_effect(int32_t now, int32_t was)
+{
+    const int in = (now & JIM_JACK_IN) != 0, was_in = (was & JIM_JACK_IN) != 0;
+    const int32_t source = jim_signal_get(JIM_SIGNAL_INPUT_SOURCE);
+    if (in && !was_in && source == (int32_t)JIM_INPUT_MIC) {
+        jim_hal_log(JIM_LOG_INFO, "os", "a cable in the input jack: the line in");
+        use_source((int)JIM_INPUT_LINE);
+    } else if (!in && was_in && source == (int32_t)JIM_INPUT_LINE) {
+        jim_hal_log(JIM_LOG_INFO, "os", "the input jack empty: the mic");
+        use_source((int)JIM_INPUT_MIC);
+    }
+}
+
+/* The output jack: the speaker off while a cable is in it. */
+static void output_jack_effect(int32_t now, int32_t was)
+{
+    (void)was;
+    jim_signal_set(JIM_SIGNAL_SPEAKER, (now & JIM_JACK_OUT) ? 0 : 1);
+}
+
+/* The speaker as decided: the platform switches it. */
+static void speaker_effect(int32_t now, int32_t was)
+{
+    (void)was;
+    jim_hal_log(JIM_LOG_INFO, "os", now ? "speaker on" : "speaker off (a cable in the output jack)");
+    jim_hal_speaker((int)now);
 }
 
 /* Opens a slot list over the page shown, on the row in use; again from the list: closes it. */
@@ -1200,7 +1235,7 @@ static void draw_scene(const jim_canvas *c)
         static const char *const lines[] = { "below 3.0 v: charge me", "standing by in 10 s" };
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_ui_help(c, "battery low", lines, 2);
-        jim_ui_bar(c, "battery", "", os.battery, os.charging, 0, 0);
+        jim_ui_bar(c, "battery", "", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
         return;
     }
     if (os.splash) {
@@ -1218,7 +1253,7 @@ static void draw_scene(const jim_canvas *c)
     if (disk.on) { /* disk mode's page: nothing else until it's left */
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_disk_page_draw(c, &disk.info, disk.asked);
-        jim_ui_bar(c, "settings", "disk mode", os.battery, os.charging, 0, 0);
+        jim_ui_bar(c, "settings", "disk mode", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
         if (os.help) {
             jim_ui_hint hints[6];
             const int n = jim_disk_page_hints(&disk.info, hints, 6);
@@ -1244,7 +1279,7 @@ static void draw_scene(const jim_canvas *c)
         } else {
             jim_ui_help(c, "no utilities installed", 0, 0);
         }
-        jim_ui_bar(c, "settings", "utilities", os.battery, os.charging, 1, 0);
+        jim_ui_bar(c, "settings", "utilities", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1, 0);
         if (os.help) {
             jim_ui_hint hints[4];
             int h = 0;
@@ -1259,7 +1294,7 @@ static void draw_scene(const jim_canvas *c)
     if (os.settings && storage.open) { /* the storage page: what uses the storage; orange scrolls, blue goes back */
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_storage_page_draw(c, &storage.view, storage.row);
-        jim_ui_bar(c, "settings", "storage", os.battery, os.charging, 1,
+        jim_ui_bar(c, "settings", "storage", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1,
                    storage.view.simulated ? "simulated" : 0);
         if (os.help) {
             char *const line = storage.line;
@@ -1309,7 +1344,7 @@ static void draw_scene(const jim_canvas *c)
             const jim_ui_column l = { left, 0, count, os.setting };
             const jim_ui_column r = { right, 0, (int)n, os.setting_row2 };
             jim_ui_columns(c, &l, &r, os.setting_col);
-            jim_ui_bar(c, "settings", m->name, os.battery, os.charging, os.setting_col, 0);
+            jim_ui_bar(c, "settings", m->name, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.setting_col, 0);
             if (os.help) {
                 static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA;
                 jim_str_copy(title, sizeof title, "settings / ");
@@ -1331,7 +1366,7 @@ static void draw_scene(const jim_canvas *c)
         }
         os.setting_col = 0;
         jim_ui_list(c, rows, count, os.setting);
-        jim_ui_bar(c, "settings", "page 1", os.battery, os.charging, 0, 0); /* the top: nothing to go back to */
+        jim_ui_bar(c, "settings", "page 1", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0); /* the top: nothing to go back to */
         if (os.help) { /* the help conventions: blue, then orange; what orange does depends on the row */
             static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
             jim_str_copy(title, sizeof title, "settings / ");
@@ -1364,7 +1399,7 @@ static void draw_scene(const jim_canvas *c)
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     if (jim_browser_is_open()) { /* Presets hook: Platform to take or redo. The sound browser's page */
-        jim_browser_draw(c, mode_names[os.mode], os.battery, os.charging, os.help, os.help_scroll);
+        jim_browser_draw(c, mode_names[os.mode], (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help, os.help_scroll);
         return;
     }
     if (os.over == OVER_VOICE) {
@@ -1380,7 +1415,7 @@ static void draw_scene(const jim_canvas *c)
         return;
     }
     if (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(os.mode))) { /* the owner: the feature off */
-        jim_ui_bar(c, over_names[os.over], "off", os.battery, os.charging, 0, 0);
+        jim_ui_bar(c, over_names[os.over], "off", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
         const jim_ui_hint off[] = { jim_ui_key_hint(JIM_UI_KEY_SEQ, "turn it on", "sequencers") };
         jim_ui_empty(c, "sequencer off", off, 1);
         if (os.help) {
@@ -1441,7 +1476,7 @@ static void draw_scene(const jim_canvas *c)
         }
     }
     /* The owner (2026-12-01): no top bar; breadcrumbs (and the battery) in a small bar at the bottom. */
-    jim_ui_bar(c, os.over ? over_names[os.over] : mode_names[os.mode], place, os.battery, os.charging, listing,
+    jim_ui_bar(c, os.over ? over_names[os.over] : mode_names[os.mode], place, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), listing,
                (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice
                : input_now().monitor || (module && (module->flags & JIM_FLAG_INPUT)) ? source_name() /* heard, or sampled */
                                                                               : 0);
@@ -1640,9 +1675,15 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.splash = os.splash_wanted;
     os.splash_from = now_ms;
     os.splash_drawn = 0;
-    os.battery = jim_hal_battery_percent();
-    os.charging = jim_hal_battery_charging();
+    jim_signals_init(); /* ADR 0017: what the OS shows and acts on, and what a change does */
+    jim_signal_effect(JIM_SIGNAL_JACKS, input_jack_effect);
+    jim_signal_effect(JIM_SIGNAL_JACKS, output_jack_effect);
+    jim_signal_effect(JIM_SIGNAL_SPEAKER, speaker_effect);
+    jim_signal_set(JIM_SIGNAL_BATTERY, jim_hal_battery_percent());
+    jim_signal_set(JIM_SIGNAL_CHARGING, jim_hal_battery_charging());
     os.load = jim_os_cpu_metered() ? (int)jim_os_cpu_total() : -1;
+    jim_signal_set(JIM_SIGNAL_LOAD_SHOWN, shown_load(os.load));
+    os.signals_seen = jim_signals_revision();
     os.next_battery = now_ms + 1000u;
     os.help = 0;
     os.shift = 0;
@@ -1836,7 +1877,7 @@ static void draw_utility(const jim_canvas *c)
         m->draw(utility_state, c);
     }
     if (!(m->flags & JIM_FLAG_WHOLE_SCREEN) || os.help) {
-        jim_ui_bar(c, "utilities", m->name, os.battery, os.charging, 1, 0);
+        jim_ui_bar(c, "utilities", m->name, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1, 0);
     }
     if (os.help) {
         static jim_ui_hint hints[16] MAIN_LOOP_DATA; /* not on the stack (E170) */
@@ -2831,35 +2872,33 @@ void jim_os_tick(uint32_t now_ms)
         } else if (os.low_since && !os.standby && now_ms - os.low_since >= 10000u) {
             jim_os_power(0, now_ms);
         }
-        /* the owner (2026-12-03): the audio's load as a small bar by the battery, red when it's too much; redrawn
+        /* the owner (2026-12-03): the audio's load as a small bar by the battery, red when it's too much; drawn again
          * when what it shows changes (its fill, its colour) */
-        const int load = jim_os_cpu_metered() ? (int)jim_os_cpu_total() : -1;
-        if (shown_load(load) != shown_load(os.load)) {
-            os.dirty |= !os.asleep;
-        }
-        os.load = load;
-        const int percent = jim_hal_battery_percent(), charging = jim_hal_battery_charging();
-        if (percent != os.battery || charging != os.charging) {
-            os.battery = percent;
-            os.charging = charging;
-            os.dirty |= !os.asleep;
-        }
+        os.load = jim_os_cpu_metered() ? (int)jim_os_cpu_total() : -1;
+        jim_signal_set(JIM_SIGNAL_LOAD_SHOWN, shown_load(os.load));
+        jim_signal_set(JIM_SIGNAL_BATTERY, jim_hal_battery_percent()); /* E70: the header follows the battery */
+        jim_signal_set(JIM_SIGNAL_CHARGING, jim_hal_battery_charging());
     }
     jim_os_pass_mark("os");
     jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
-    { /* ADR 0012: the core's state changed (a tempo, the rate, play): what shows it is drawn again, as a view follows
-       * its store */
-        static uint32_t seen[4];
+    { /* ADR 0017: the signals fed (the shared state, ADR 0012, and the platform's jacks), their effects run, and the
+       * screen drawn again if any changed: a view follows what it reads, whoever changed it */
         jim_state st;
         jim_audio_state(&st);
         const jim_transport *t = &st.transport;
-        const uint32_t now[4] = { t->tempo_x100 | (uint32_t)t->clock.bpm_x100 << 16, t->rate_q16,
-                                  t->clock.running | t->clock.beats_per_bar << 1 | t->armed << 6 | t->recording << 7,
-                                  st.input.source | st.input.monitor << 8 | (uint32_t)(uint16_t)st.input.gain_applied << 16 };
-        if (now[0] != seen[0] || now[1] != seen[1] || now[2] != seen[2] || now[3] != seen[3]) {
-            for (int i = 0; i < 4; i++) {
-                seen[i] = now[i];
-            }
+        jim_signal_set(JIM_SIGNAL_TEMPO, (int32_t)(t->tempo_x100 | (uint32_t)t->clock.bpm_x100 << 16));
+        jim_signal_set(JIM_SIGNAL_RATE, (int32_t)t->rate_q16);
+        jim_signal_set(JIM_SIGNAL_TRANSPORT, (int32_t)(t->clock.running | t->clock.beats_per_bar << 1 | t->armed << 6 |
+                                                       t->recording << 7));
+        jim_signal_set(JIM_SIGNAL_INPUT_SOURCE, st.input.source);
+        jim_signal_set(JIM_SIGNAL_INPUT_MONITOR, st.input.monitor);
+        jim_signal_set(JIM_SIGNAL_INPUT_GAIN, st.input.gain_applied);
+        const int jacks = jim_hal_jacks();
+        if (jacks >= 0 && jim_live_restored()) { /* after the restore: a cable in at start wins over the setup's mic */
+            jim_signal_set(JIM_SIGNAL_JACKS, jacks);
+        }
+        if (jim_signals_revision() != os.signals_seen) {
+            os.signals_seen = jim_signals_revision();
             os.dirty |= !os.asleep;
         }
     }

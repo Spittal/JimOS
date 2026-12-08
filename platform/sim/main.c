@@ -26,6 +26,7 @@
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
  *   tilt X Y Z                  the accelerometer reads X, Y, Z milli-g from now (M7); "tilt none": no accelerometer
+ *   jack [in] [out]             the jacks holding a cable from now (E198): "jack" alone none; "jack none": can't tell
  *   midi S D1 D2                a MIDI message from outside, hexadecimal bytes ("midi 90 3c 64": middle C on) (M7);
  *                               "midi out" prints what the keyboard sent since the last "midi out"
  *   switch off|on            the power switch (E74)
@@ -202,6 +203,19 @@ int jim_hal_battery_low(void)
 int jim_hal_battery_percent(void)
 {
     return battery_percent;
+}
+
+static int jacks = -1; /* E198: the platform can't tell until a "jack" command */
+
+int jim_hal_jacks(void)
+{
+    return jacks;
+}
+
+int jim_hal_speaker(int on)
+{
+    (void)on; /* no speaker here: the OS's log line says what it asked (ADR 0017) */
+    return 0;
 }
 
 static int16_t tilt[3];
@@ -904,6 +918,17 @@ static void run_line(char *line)
             bad_command("midi STATUS DATA1 DATA2 (hexadecimal), or midi out, not '%s'", a);
         }
         jim_os_midi((uint8_t)strtoul(a, 0, 16), (uint8_t)strtoul(d1, 0, 16), (uint8_t)strtoul(d2, 0, 16));
+    } else if (!strcmp(command, "jack")) {
+        jacks = 0;
+        for (const char *j = a; j; j = strtok(NULL, " \t")) {
+            if (!strcmp(j, "none")) {
+                jacks = -1;
+            } else if (!strcmp(j, "in") || !strcmp(j, "out")) {
+                jacks |= !strcmp(j, "in") ? JIM_JACK_IN : JIM_JACK_OUT;
+            } else {
+                bad_command("jack [in] [out], or jack none, not '%s'", j);
+            }
+        }
     } else if (!strcmp(command, "tilt") && a) {
         tilted = strcmp(a, "none") != 0;
         const char *y = strtok(NULL, " \t"), *z = y ? strtok(NULL, " \t") : NULL;

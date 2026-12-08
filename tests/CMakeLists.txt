@@ -29,6 +29,7 @@ set(JIM_TESTS
     test_sound_format:jim_os,jim_engine_gears,jim_engine_sine,jim_engine_drumsynth
     test_clock:jim_os
     test_state:jim_os
+    test_signal:jim_os
     test_endless:jim_engine_endless,jim_os
     test_arp:jim_engine_arp,jim_os
     test_metronome:jim_engine_metronome,jim_os
