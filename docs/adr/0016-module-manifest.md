@@ -1,7 +1,8 @@
 # ADR 0016: The module manifest, versions and a package manager
 
-**Status:** proposed 2026-12-08 (the owner: a JSON manifest, as package managers have, and "some package manager
-features like versioning"; "a very rudimentary package manager as part of the CLI"). Not yet accepted.
+**Status:** accepted 2026-12-08 (the owner: a JSON manifest, as package managers have, and "some package manager
+features like versioning"; "a very rudimentary package manager as part of the CLI"; accepted: "You can change ADR 16
+to accepted").
 
 ## Context
 
