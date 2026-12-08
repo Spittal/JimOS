@@ -35,7 +35,8 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
    amendment; the simulator's `tilt`). The owner: expose it, don't build the module; the stock's G-force LFO can come
    later.
 4. **Input gain** (done: the samplers' sampling page sets it, E130) and the jacks' detection (E198: read and logged; nothing acts on it yet).
-5. **Idle in the main loop** for battery life, measured with the gauge.
+5. **Idle in the main loop** for battery life (E203: the core idles between interrupts on battery, 30% of the time
+   over USB in the test image; the current saved not yet measured: the gauge is shut down on this unit).
 6. **The FM radio**: identify the chip first (emulator, reads), then the owner decides on its writes.
 
 ## The storage area

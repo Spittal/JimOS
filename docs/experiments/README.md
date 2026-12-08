@@ -9256,3 +9256,35 @@ sent in 4.4 s started. Open: what a slow send leaves the hand-over in.
 **Not done:** FWFFT's own 75k cycles a hop (the CORDIC, the windows, the bins); the real transform's unpacking is
 still C.
 
+## E203: The core idles between interrupts on battery; the gauge found shut down (2026-12-08)
+
+**Idle** (M7 step 5). The main loop polled without stopping. Now, at the end of each pass, the core runs `IDLE`
+(PGR rev 2.2 p16-2) until the next interrupt (`idle_pass`, os_main.c):
+- **only with the audio interrupt running** (a block every 2.9 ms: nothing is sure to wake the core otherwise) and
+  **no USB host** (no start of frame for 20 ms): on USB the unit is powered, and USB's transfers are served by the
+  main loop. `jimos-os-idletest` idles with a host too, to be measured over USB.
+- **No clock or voltage change:** sleep and deep sleep need PLL_CTL and VR_CTL, not touched.
+- **SIC_IWR as SIC_IMASK.** The first build idled 6,000 times a second for under 1 us each: by default every
+  peripheral line wakes the core (HRM rev 1.2 p5-6), and the panel's video keeps lines up that nothing serves (the
+  data sheet's interrupt table: PPI error 6, DMA0 15, timers 0 and 1 at 32 and 33, the NFC's status 48, seen in
+  SIC_ISR at every wake). Only the interrupts JimOS serves may wake it now, written with interrupts off as the manual
+  asks (clocks.c writes SIC_IWR for the PLL's IDLE the same way).
+- The report's loop line gains "idle per mille", and a line with the IDLEs, their mean and the lines up at waking.
+
+**Result (unit, run from RAM, the owner's setup, the screen still):** `jimos-os-idletest` over USB: idle 296-337 per
+mille, 23,000-26,000 IDLEs in 10 s of 128 us each (USB's start of frame, 125 us at high speed, wakes it), audio 0 late,
+3,445 blocks every 10 s as before: **the cycle counter runs on in IDLE** (had it stopped, the OS's clock, which is
+counted in cycles, would have run slow against the audio's). `jimos-os` with a host: 0 per mille, as designed (18
+IDLEs of 1.77 ms at start, before the host's first start of frame: the audio waking it). A RAM run sent to an idling
+image: 4.5 s, as usual.
+
+**The battery gauge** reads `status 80 control FF count FFFF` on this unit (E66-E67: control E0, count D63C). Control
+bit 0 is the LTC2941's shutdown (data sheet Rev. C, register B): the gauge doesn't count, and the header's "100%" is
+the frozen count's. JimOS writes nothing to it (no write entry for 0x64). To rule out the driver, `twi.c`'s reads now
+check the receive FIFO holds the bytes (TWI_FIFO_STAT's RCVSTAT, HRM rev 1.2 p23-40; a transfer reported complete with
+none would have read 0xFF from the empty FIFO): the bytes were there. So the chip holds 0xFF. The key reads, through
+the same check, are unchanged. Restarting it is a write (the stock firmware's 0xE0, E52): the owner's call.
+
+**Not done:** the current saved. The gauge can't measure it while shut down; a USB power meter on a charger (no
+host: the normal image idles) against `jimos-os` on a computer's port would. Keys and encoders on battery, by hand.
+

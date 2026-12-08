@@ -31,6 +31,7 @@
 #define TWI_INT_STAT MMR16(0xFFC01420u)
 #define TWI_INT_MASK MMR16(0xFFC01424u) /* HRM p23-42, address p A-19 */
 #define TWI_FIFO_CTL MMR16(0xFFC01428u)
+#define TWI_FIFO_STAT MMR16(0xFFC0142Cu) /* read-only (HRM rev 1.2 p23-40): RCVSTAT [3:2], bytes received */
 #define TWI_XMT_DATA8 MMR16(0xFFC01480u)
 #define TWI_RCV_DATA8 MMR16(0xFFC01488u)
 
@@ -364,6 +365,15 @@ jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsig
         result = transfer(device, DCNT_1 | MEN, reg);
         if (result == JIM_TWI_OK) {
             result = transfer(device, (uint16_t)((bytes << 6) | MDIR | MEN), -1);
+        }
+    }
+    if (result == JIM_TWI_OK) {
+        /* E203: the bytes must be in the receive FIFO (RCVSTAT 01: one, 11: two). A transfer reported complete with
+         * none (a stale MCOMP, or one seen at the timeout's last look, E190) read back 0xFF from the empty FIFO and
+         * passed it on as data: the gauge read "control FF count FFFF". */
+        const unsigned have = (TWI_FIFO_STAT >> 2) & 3u;
+        if ((have == 1u ? 1u : have == 3u ? 2u : 0u) < bytes) {
+            result = JIM_TWI_TIMEOUT;
         }
     }
     if (result != JIM_TWI_OK) {

@@ -72,6 +72,11 @@ target_compile_definitions(jimos-os-nostore PRIVATE JIM_DIAG_NO_STORE=1)
 jim_op1_image(jimos-os-standbytest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-standbytest PRIVATE JIM_TEST_STANDBY=1)
+# jimos-os-idletest: jimos-os that idles between interrupts with a USB host there too (E203: measured over USB). Never
+# installed.
+jim_op1_image(jimos-os-idletest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-idletest PRIVATE JIM_TEST_IDLE_ALWAYS=1)
 # jimos-os-nodcache: jimos-os with the data cache off (E156's comparison; the layout the same). Never installed.
 jim_op1_image(jimos-os-nodcache SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})

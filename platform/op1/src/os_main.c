@@ -209,6 +209,10 @@ static uint64_t fast_a[1792 / 8] __attribute__((aligned(32))); /* .bss: bank A (
  * time. The busy ones (audio DMA, USB, I2C) show up in the first seconds; a later one came from something else. */
 #define SIC_ISR0 (*(volatile uint32_t *)0xFFC00120u)
 #define SIC_ISR1 (*(volatile uint32_t *)0xFFC00160u)
+#define SIC_IMASK0 (*(volatile uint32_t *)0xFFC0010Cu) /* E203: which interrupts JimOS serves (read) */
+#define SIC_IMASK1 (*(volatile uint32_t *)0xFFC0014Cu)
+#define SIC_IWR0 (*(volatile uint32_t *)0xFFC00124u) /* E203: which may wake the core from IDLE */
+#define SIC_IWR1 (*(volatile uint32_t *)0xFFC00164u)
 
 static void watch_interrupts(void)
 {
@@ -728,6 +732,9 @@ int jim_hal_speaker(int on)
 }
 
 static uint32_t worst_keys, worst_sensors, worst_tick; /* E92: what holds up the main loop, worst a 10 s */
+static uint32_t idle_cycles __attribute__((section(".sdram"))); /* E203: this 10 s's: cycles idled, IDLEs, the lines up */
+static uint32_t idles __attribute__((section(".sdram")));
+static uint32_t idle_woke[2] __attribute__((section(".sdram")));
 
 /* The report every 10 s (E59, E92, E99, E160, E166). Its own function, never inlined: its line buffers are on the
  * stack only while it logs, not under the main loop's drawing (tools/check_stack.py, E200). */
@@ -791,9 +798,25 @@ static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_rep
         jim_str_append(line, sizeof line, " us, tick ");
         jim_decimal(n, (int32_t)(worst_tick / 400u));
         jim_str_append(line, sizeof line, n);
-        jim_str_append(line, sizeof line, " us");
+        jim_str_append(line, sizeof line, " us, idle per mille ");
+        jim_decimal(n, (int32_t)(idle_cycles / 4000000u)); /* of 10 s at 400 MHz (E203) */
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "loop", line);
+        jim_str_copy(line, sizeof line, "idles ");
+        jim_decimal(n, (int32_t)idles);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ", mean us ");
+        jim_decimal(n, idles ? (int32_t)(idle_cycles / idles / 400u) : 0);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, ", lines up at waking ");
+        jim_hex(n, idle_woke[0], 8);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " ");
+        jim_hex(n, idle_woke[1], 8);
+        jim_str_append(line, sizeof line, n);
         jim_hal_log(JIM_LOG_INFO, "loop", line);
         worst_keys = worst_sensors = worst_tick = 0;
+        idle_cycles = idles = idle_woke[0] = idle_woke[1] = 0;
     } /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
     *next_report = now_ms + 10000;
     char line[160], n[12];
@@ -1247,6 +1270,57 @@ static void __attribute__((noinline)) usb_pass(uint32_t now_ms)
     }
 }
 
+/* E203: the core idles at the end of a main-loop pass until the next interrupt (IDLE: PGR rev 2.2 p16-2; any
+ * interrupt wakes it, SIC_IWR's default: HRM rev 1.2 p5-6), instead of polling again at once. Only when the audio
+ * interrupt is running (it wakes the core every 0.73 ms: nothing waits longer than that) and no USB host is there (no
+ * start of frame for 20 ms): on USB the unit is powered, and its transfers are served by the main loop. No clock or
+ * voltage changes (those need PLL_CTL and VR_CTL: not touched). jimos-os-idletest idles with a host too. */
+static void idle_pass(uint32_t now_ms)
+{
+    static uint32_t seen[4] __attribute__((section(".sdram"))); /* the start of frame, its ms, the audio's, its ms */
+    uint32_t sof_seen = seen[0], sof_at = seen[1], audio_seen = seen[2], audio_at = seen[3];
+    const uint32_t sof = jim_op1_usb_sof_count(0), rendered = jim_op1_audio_rendered();
+    if (sof != sof_seen) {
+        sof_seen = sof;
+        sof_at = now_ms;
+    }
+    if (rendered != audio_seen) {
+        audio_seen = rendered;
+        audio_at = now_ms;
+    }
+    seen[0] = sof_seen, seen[1] = sof_at, seen[2] = audio_seen, seen[3] = audio_at;
+#if !defined(JIM_TEST_IDLE_ALWAYS)
+    if (now_ms - sof_at < 20u) {
+        return; /* a host on USB */
+    }
+#else
+    (void)sof_at;
+#endif
+    if (now_ms - audio_at > 6u) {
+        return; /* the audio interrupt (a block every 2.9 ms) isn't running: nothing sure to wake the core */
+    }
+    /* Only the interrupts JimOS serves may wake it: SIC_IWR as SIC_IMASK, set again when the mask changes. By default
+     * every line wakes the core (HRM rev 1.2 p5-6), and the panel's video keeps lines up that nothing serves (PPI
+     * error 6, DMA0 15, timers 0 and 1 at 32 and 33, the NFC's status 48: the data sheet's interrupt table), so IDLE
+     * returned at once (E203: 6,000 a second, under 1 us each). Written with interrupts off, as the manual asks. */
+    static uint32_t iwr_for[2] __attribute__((section(".sdram"))); /* zeroed: set at the first IDLE */
+    if (SIC_IMASK0 != iwr_for[0] || SIC_IMASK1 != iwr_for[1]) {
+        uint32_t mask;
+        __asm__ volatile("CLI %0;" : "=d"(mask));
+        iwr_for[0] = SIC_IMASK0;
+        iwr_for[1] = SIC_IMASK1;
+        SIC_IWR0 = iwr_for[0];
+        SIC_IWR1 = iwr_for[1];
+        __asm__ volatile("SSYNC; STI %0;" : : "d"(mask));
+    }
+    const uint32_t c0 = jim_op1_cycles();
+    __asm__ volatile("SSYNC; IDLE;");
+    idle_cycles += jim_op1_cycles() - c0;
+    idles++;
+    idle_woke[0] |= SIC_ISR0; /* reads only: which peripheral lines were up when it woke */
+    idle_woke[1] |= SIC_ISR1;
+}
+
 /* The main loop, for ever. */
 static void __attribute__((noinline, noreturn)) run(void)
 {
@@ -1441,6 +1515,7 @@ static void __attribute__((noinline, noreturn)) run(void)
         if (now_ms >= next_report) {
             report(now_ms, &next_report);
         }
+        idle_pass(now_ms);
     }
 }
 
