@@ -21,7 +21,8 @@
 </style></head><body>
 <header><h1>Stack: JimOS and what is installed on it (mockup)</h1>
   <div>Turn blue (the slider, the wheel over the screen, or the arrow keys). The first detent scrolls the principles away;
-  each one after drops the next module onto the field as a tower and turns it. Untick a module to "uninstall" it: the stack and the list are built from what is installed.</div>
+  each one after drops the next module onto the field as a tower and turns it. Past the end, keep turning (wheel or
+  keys) and the field spins on for as long as you like; turn back and the last tower comes off at once. Untick a module to "uninstall" it: the stack and the list are built from what is installed.</div>
 </header>
 <main>
   <canvas id="cv"></canvas>
@@ -50,10 +51,11 @@ const KINDS = [
   { k: 'mod',    name: 'modulators', col: '#4fe0ff' },
   { k: 'input',  name: 'inputs',     col: '#f0b860' },
   { k: 'clock',  name: 'clock',      col: '#a6e35a' },
+  { k: 'util',   name: 'utilities',  col: '#d0d0d0' }, // pages about the unit itself, not the sound (not an ABI kind yet)
 ];
 const KIND = Object.fromEntries(KINDS.map((k, i) => [k.k, { ...k, rank: i }]));
 // text + data, bytes: bfin-elf-size -t of each engine's library in build/bfin-sim (2026-12-07)
-const BYTES = {sine:2312, gears:19360, fabric:9976, toad:17744, belt:10032, collage:12344, sampler:11768, drumsynth:11364, drumsampler:13480, tape:31916, mixer:6596, recorder:3624, arp:10072, endless:12432, delay:5128, drive:1420, eq:11484, reverb:7192, lfo:4552, library:3676, tempo:7628};
+const BYTES = {sine:2312, gears:19360, fabric:9976, toad:17744, belt:10032, collage:12344, sampler:11768, drumsynth:11364, drumsampler:13480, tape:31916, mixer:6596, recorder:3624, arp:10072, endless:12432, delay:5128, drive:1420, eq:11484, reverb:7192, lfo:4552, library:3676, tempo:7628,stack:6000};
 // What is built today (engines/*, by jim_module_kind; the drum synths split from the synths). Each a short line.
 const MODULES = [
   ['sine', 'synth', 'a pure tone'], ['gears', 'synth', 'turning teeth'], ['fabric', 'synth', 'wavetables'],
@@ -64,6 +66,7 @@ const MODULES = [
   ['delay', 'effect', 'echoes'], ['drive', 'effect', 'saturation'], ['eq', 'effect', 'tone shaping'],
   ['reverb', 'effect', 'space'], ['lfo', 'mod', 'moves a control'], ['library', 'input', 'samples on disk'],
   ['tempo', 'clock', 'tempo and click'],
+  ['stack', 'util', 'what is installed'], // this page; not built: its size a guess
 ].map(([name, kind, what]) => ({ name, kind, what, on: true, bytes: BYTES[name] }));
 const CORE = ['audio and voices', 'keys, encoders', 'screen, ui kit', 'disk and usb', 'the module abi'];
 // the project's principles (the owner, 2026-12-07): what the page opens on
@@ -152,6 +155,14 @@ const q = new URLSearchParams(location.search), INTRO = q.has('intro') ? +q.get(
 let step = 0, shownYaw = 0, shownZoom = 1, shownZc = 0, shownScroll = 0, shownIntro = 0, last = performance.now() / 1000;
 const added = new Map(), removed = new Map(); // module name -> time it was added / taken away
 const YAW0 = 0.62, YAW_STEP = 0.26;            // the field turns about 15 degrees a detent
+let overspin = 0;                              // detents turned past the end: they only spin the field, and are
+                                               // kept, so turning back removes a tower at once from where it is
+// blue turned by d detents: past the end it only spins; back from there, the first detent takes the last tower off
+function turn(d, now) {
+  const end = plan().mods.length + 1;
+  if (d > 0 && step + d > end) { overspin += step + d - end; d = end - step; }
+  setStep(step + d, now);
+}
 const placed = () => Math.max(0, step - 1);
 
 function setStep(n, now) {
@@ -171,7 +182,7 @@ function frame(now, still) {
   // fit: the plate, and the tallest tower so far; the camera eases out as the field grows
   const tallest = Math.max(0, ...mods.slice(0, n).map(m => m.cubes * (CUBE + CUBE_GAP)));
   const zoom = clamp(1.0 - tallest * 0.0021, 0.8, 1) * 66 / half;
-  shownYaw = lerp(shownYaw, YAW0 + step * YAW_STEP, k); shownZoom = lerp(shownZoom, zoom, k);
+  shownYaw = lerp(shownYaw, YAW0 + (step + overspin) * YAW_STEP, k); shownZoom = lerp(shownZoom, zoom, k);
   shownZc = lerp(shownZc, PLATE + tallest * 0.3, k);
   const P = projector(shownYaw, shownZoom, shownZc);
 
@@ -277,10 +288,10 @@ cv.width = W * SCALE; cv.height = H * SCALE; cv.style.width = W * SCALE + 'px';
 ctx = cv.getContext('2d'); ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
 const t = () => performance.now() / 1000;
 function sync() { blue.max = plan().mods.length + 1; }
-blue.oninput = () => setStep(+blue.value, t());
-cv.addEventListener('wheel', e => { e.preventDefault(); setStep(step + (e.deltaY > 0 ? 1 : -1), t()); }, { passive: false });
-addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowUp') setStep(step + 1, t());
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') setStep(step - 1, t()); });
+blue.oninput = () => turn(+blue.value - step, t());
+cv.addEventListener('wheel', e => { e.preventDefault(); turn(e.deltaY > 0 ? 1 : -1, t()); }, { passive: false });
+addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowUp') turn(1, t());
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') turn(-1, t()); });
 let playing = null;
 document.getElementById('play').onclick = () => { clearInterval(playing); setStep(0, t());
   playing = setInterval(() => { if (step > plan().mods.length) clearInterval(playing); else setStep(step + 1, t()); }, 750); };
@@ -295,6 +306,6 @@ for (const kd of KINDS) { const ms = MODULES.filter(m => m.kind === kd.k); if (!
 sync();
 
 if (q.has('step')) setStep(+q.get('step'), t() - 9);
-if (q.has('still')) { shownYaw = YAW0 + step * YAW_STEP; frame(t(), true); }
+if (q.has('still')) { shownYaw = YAW0 + (step + overspin) * YAW_STEP; frame(t(), true); }
 else (function loop() { frame(t(), false); requestAnimationFrame(loop); })();
 </script></body></html>
