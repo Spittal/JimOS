@@ -122,6 +122,9 @@ JIM_TWI_READ(0x26, 0x12, 2, "E3 pair") /* GPIOA/B */
 
 /* 0x27: MCP23017 expander. */
 JIM_TWI_READ(0x27, 0x0C, 1, "E3") /* GPPUA */
+/* 0x27 is an MCP23008 (E84): its GPIO register, which the stock code reads (E84, seen on the bus in E52's capture).
+ * GP6 and GP7 are its pulled-up inputs (GPPU 0xC0): the input and output jacks' switches (E198). */
+JIM_TWI_READ(0x27, 0x09, 1, "E84") /* GPIO */
 
 /* 0x4A: an I2C device the stock application configures as its audio codec on some boards (E44: registers
  * 0x02-0x17, a Cirrus-style layout, unidentified). One read, of register 0x01 (a chip ID on such codecs), to see

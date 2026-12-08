@@ -9092,3 +9092,26 @@ bins in SDRAM, as E195 expected), all modules 471, 0 late, stack least free 564 
 (the stacked lines, flat with no input). Then deleted from the chain (the pop-up, orange click): the setup as before,
 all 277-284. The two "less big memory than it asked" warnings at start are the tape's and the recorder's, before any
 new module. Not yet on the unit: the synths' and the other effects' sound and frame times, by ear and with notes.
+
+## E198: The jacks detected (2026-12-08)
+
+**Where.** The stock firmware knows both jacks ("Cable in audio in jack detected!", "jackin", "jackout" in its strings).
+Not on a key expander: with 0.1.1 installed, which logs every change of their unused pins, a cable in and out of each
+jack changed none. Not a GPIO: the stock's only GPIO input is PG0, the key interrupt (E33). Expander 0x27 (an
+MCP23008, E84) has two pulled-up inputs no LED uses, GP6 and GP7 (the stock set-up: IODIR bits 7-6, GPPU 0xC0), and
+the stock code reads its GPIO register (E84; on the bus in E52's capture).
+
+**Change (a read only).** `twi_reads.def`: 0x27 register 0x09 (GPIO), one byte, source E84 (S4: the stock's own read).
+`keys.c` reads it in the background scan (a sixth turn: every 100 ms) and logs each change of GP6 and GP7; its state in
+SDRAM.
+
+**Result (unit, run from RAM, twice).** At start both 0 (GPIO 0x3F). The owner plugged a cable into the output jack,
+pulled it, then the input jack: GP7 1 (0xBF) for 3.4 s then 0, then GP6 1 (0x7F) for 4.1 s then 0; the second run the
+same (2.6 s, 2.0 s). **GP6 is the input jack, GP7 the output jack, 1 with a cable in.** The first RAM run never came
+back on USB (its send took 56 s, the second 4.4 s; no crash recorded); the owner restarted the unit and the second run
+was fine.
+
+**Not done:** acting on it (the input switching to line when a cable goes in; the speaker muted with the output
+plugged, which the hardware may already do); a HAL call for the core. One RAM run logged "store: no storage" at start
+(seen once, not followed up).
+

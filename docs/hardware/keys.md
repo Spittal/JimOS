@@ -60,6 +60,13 @@ The keyboard runs from F3 to E5: 24 keys, 14 white and 10 black.
 Each encoder rests at both 00 and 11, so one detent is half a quadrature
 cycle. Clockwise, the first pin changes first: 00 → 10 → 11 → 01 → 00.
 
+## The jacks (E198)
+
+Expander **0x27** (the MCP23008 that lights the LEDs, E84) holds the audio jacks' switches on its two pulled-up
+inputs: **GP6 the input jack, GP7 the output jack, each 1 with a cable in**, 0 without. Measured twice on the unit
+(output, then input). The stock firmware sets them up (IODIR bits 7-6 inputs, GPPU 0xC0) and reads 0x27's GPIO
+register; JimOS reads it in the keys' background scan (every 100 ms) and logs each change ("jacks: ...").
+
 ## Not on the expanders
 
 - **The volume knob** changes no expander pin. op1emu models it as an I²C

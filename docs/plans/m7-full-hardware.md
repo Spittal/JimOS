@@ -1,7 +1,7 @@
 # M7: the whole hardware
 
 **Status:** started 2026-12-03; under way (2026-12-05): the storage (ADR 0011, E134-E136), USB MIDI, the accelerometer
-for modules and input gain done; disk mode built (E159, [disk-mode.md](disk-mode.md)); USB audio, the line jack, idle and the FM radio open. The owner: "philosophically we want to make sure we're unlocking the full hardware for
+for modules and input gain done; disk mode built (E159, [disk-mode.md](disk-mode.md)); USB audio, idle and the FM radio open; the jacks detected (E198). The owner: "philosophically we want to make sure we're unlocking the full hardware for
 JimOS here, that's the next milestone", and "we do want to move into stock's larger storage area".
 
 SAFETY.md holds throughout: TE-BOOT must keep working (install, disk mode, format), the unit must always go back to
@@ -15,7 +15,7 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
 | SDRAM 64 MB, L1 | all mapped (`op1.ld`) | the same; tape streamed to the NAND | nothing; a long tape needs the NAND |
 | CPU | 400/80 MHz as stock; the main loop polls, never idles | unknown | IDLE between interrupts: processor only, measure battery drain first |
 | Codec out | 44.1 kHz, headphones, speaker, volume | the same | done |
-| Codec in | mic and line (E80, E81, E85); input gain from the samplers' sampling page (E130) | gains, threshold, "what you hear" | input gain and boost (codec registers: data sheet, S4); line-jack detect (pin unknown) |
+| Codec in | mic and line (E80, E81, E85); input gain from the samplers' sampling page (E130) | gains, threshold, "what you hear" | input gain and boost (codec registers: data sheet, S4); the jacks detected (E198: expander 0x27 GP6 in, GP7 out), not yet acted on |
 | FM radio | unused; chip not identified | a source, 64-108 MHz | find the chip from TE-BOOT's function test in op1emu (reads); then a new chip's writes: the owner's approval |
 | Accelerometer (0x53) | set up as stock and read (E79); modules read it (`JIM_FLAG_MOTION`) | the G-force LFO, tombola | a HAL call and a modulator: no new hardware access |
 | LEDs | VU meter (E84) | VU, battery, standby | polish |
@@ -34,7 +34,7 @@ stock, and a write to a chip needs evidence (S4, S8) or, for the NAND, a proven 
 3. **The accelerometer** for modules (done, 2026-12-03: `JIM_FLAG_MOTION` and `config.motion`, ADR 0009's M7
    amendment; the simulator's `tilt`). The owner: expose it, don't build the module; the stock's G-force LFO can come
    later.
-4. **Input gain** (done: the samplers' sampling page sets it, E130) and the line jack's detection (open).
+4. **Input gain** (done: the samplers' sampling page sets it, E130) and the jacks' detection (E198: read and logged; nothing acts on it yet).
 5. **Idle in the main loop** for battery life, measured with the gauge.
 6. **The FM radio**: identify the chip first (emulator, reads), then the owner decides on its writes.
 

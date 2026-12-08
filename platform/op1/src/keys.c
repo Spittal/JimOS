@@ -45,6 +45,40 @@ static uint16_t encoder_used, panel_last;
 #define SWITCH_PIN 6u
 static int power_switch = -1, switch_seen = -1, switch_reads;
 
+/* E198: the jacks' switches are expander 0x27's (an MCP23008, E84) two pulled-up inputs (the stock set-up: IODIR bits
+ * 7-6, GPPU 0xC0; the stock code reads its GPIO register): GP6 the input jack, GP7 the output jack, each 1 with a
+ * cable in (measured twice on the unit). Read in the background scan; each change logged. */
+#define JACK_EXPANDER 0x27u
+#define JACK_GPIO 0x09u
+#define JACK_IN 0x40u
+#define JACK_OUT 0x80u
+#define JACK_PINS (JACK_IN | JACK_OUT)
+#define JACKS_SEEN 0x100u
+static unsigned jacks_last __attribute__((section(".sdram"))); /* JACKS_SEEN | the pins; 0 before the first read */
+
+static void jacks_read(void)
+{
+    uint8_t now;
+    if (jim_op1_twi_read(JACK_EXPANDER, JACK_GPIO, &now, 1) != JIM_TWI_OK) {
+        return;
+    }
+    const unsigned pins = JACKS_SEEN | (now & JACK_PINS);
+    if (pins == jacks_last) {
+        return;
+    }
+    jacks_last = pins;
+    char line[64], hex[4];
+    jim_str_copy(line, sizeof line, "input ");
+    jim_str_append(line, sizeof line, (pins & JACK_IN) ? "plugged" : "empty");
+    jim_str_append(line, sizeof line, ", output ");
+    jim_str_append(line, sizeof line, (pins & JACK_OUT) ? "plugged" : "empty");
+    jim_str_append(line, sizeof line, " (0x27 GPIO ");
+    jim_hex(hex, now, 2);
+    jim_str_append(line, sizeof line, hex);
+    jim_str_append(line, sizeof line, ")");
+    jim_hal_log(JIM_LOG_INFO, "jacks", line);
+}
+
 static void switch_read(uint16_t panel)
 {
     const int now = (int)((panel >> SWITCH_PIN) & 1u);
@@ -360,11 +394,14 @@ void jim_keys_poll(uint32_t now_ms, jim_keys_sink sink)
     /* The safety net (a missed interrupt line) and the power switch: the panel expander and each key expander once
      * every FULL_SCAN_MS, one of them at a time, so a poll never stalls the main loop with a burst of reads (E92:
      * all five at once were 4.5 ms). */
-    int background = -1; /* 0: the panel expander, 1-4: key expander 0-3 */
+    int background = -1; /* 0: the panel expander, 1-4: key expander 0-3, 5: the jacks (E198) */
     if ((int32_t)(now_ms - next_full) >= 0) {
         background = (int)scan_turn;
-        scan_turn = (scan_turn + 1u) % (JIM_KEYS_EXPANDERS + 1u);
-        next_full = now_ms + FULL_SCAN_MS / (JIM_KEYS_EXPANDERS + 1u);
+        scan_turn = (scan_turn + 1u) % (JIM_KEYS_EXPANDERS + 2u);
+        next_full = now_ms + FULL_SCAN_MS / (JIM_KEYS_EXPANDERS + 2u);
+    }
+    if (background == JIM_KEYS_EXPANDERS + 1) {
+        jacks_read();
     }
     if (background == 0) {
         uint16_t panel;
