@@ -24,6 +24,7 @@
 #include "gauge.h"
 #include "jim/os.h"
 #include "jim/engines/arp.h"
+#include "jim/engines/chef.h"
 #include "jim/engines/delay.h"
 #include "jim/engines/drive.h"
 #include "jim/engines/filter.h"
@@ -52,6 +53,7 @@
 #include "jim/engines/fabric.h"
 #include "jim/engines/bricks.h"
 #include "jim/engines/gears.h"
+#include "jim/engines/halo.h"
 #include "jim/engines/tape.h"
 #include "jim/platform/op1_audio.h"
 #include "jim/platform/op1_cache.h"
@@ -780,6 +782,8 @@ int main(void)
         jim_os_catalogue_add(&jim_engine_filter);
         jim_os_catalogue_add(&jim_engine_fwfft); /* the spectral effect */
         jim_os_catalogue_add(&jim_engine_moon);  /* the tape echo */
+        jim_os_catalogue_add(&jim_engine_chef);
+        jim_os_catalogue_add(&jim_engine_halo);
         jim_os_catalogue_add(&jim_engine_endless);
         jim_os_catalogue_add(&jim_engine_arp);
         jim_os_catalogue_add(&jim_engine_library);

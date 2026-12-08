@@ -6,6 +6,7 @@
  * keep running in slow memory on the unit (the core checks for pointers before moving), and fail here first.
  */
 #include "jim/engines/arp.h"
+#include "jim/engines/chef.h"
 #include "jim/engines/delay.h"
 #include "jim/engines/drive.h"
 #include "jim/engines/filter.h"
@@ -26,6 +27,7 @@
 #include "jim/engines/sine.h"
 #include "jim/engines/gears.h"
 #include "jim/engines/bricks.h"
+#include "jim/engines/halo.h"
 #include "jim/engines/tape.h"
 #include "jim/engines/sink.h"
 #include "jim/engines/hottub.h"
@@ -176,6 +178,7 @@ static void test_every_module(void)
         &jim_engine_sink,     &jim_engine_hottub,
         &jim_engine_bricks,
         &jim_engine_fwfft,    &jim_engine_moon,
+        &jim_engine_chef,     &jim_engine_halo,
     };
     for (unsigned i = 0; i < sizeof modules / sizeof modules[0]; i++) {
         check_module(modules[i]);

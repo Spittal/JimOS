@@ -35,6 +35,7 @@ list(APPEND JIM_OS_IMAGE_LIBS jim_engine_opto jim_engine_filter) # E19x-optofilt
 list(APPEND JIM_OS_IMAGE_LIBS jim_engine_sink jim_engine_hottub) # the hard-sync and analogue-model synths
 list(APPEND JIM_OS_IMAGE_LIBS jim_engine_bricks) # the FM synth
 list(APPEND JIM_OS_IMAGE_LIBS jim_engine_fwfft jim_engine_moon) # the spectral effect and the tape echo
+list(APPEND JIM_OS_IMAGE_LIBS jim_engine_chef jim_engine_halo) # the band drive and the long reverb
 
 # ADR 0011: the storage, JimOS's filesystem on the NAND's blocks 132-4095, in every jimos-os image (SAFETY.md S3).
 set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/yaffs_format.c src/yaffs_fs.c src/store_nand.c

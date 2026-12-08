@@ -46,6 +46,8 @@ add_subdirectory(engines/opto)     # the optical leveller and the multimode filt
 add_subdirectory(engines/filter)
 add_subdirectory(engines/fwfft)   # the spectral effect (FWFFT)
 add_subdirectory(engines/moon)    # the tape echo (Moon)
+add_subdirectory(engines/chef)    # the four-band saturator
+add_subdirectory(engines/halo)    # the lush reverb with a shimmer
 add_subdirectory(engines/lfo)     # M5: the LFO, a modulator
 add_subdirectory(engines/drumsynth)
 add_subdirectory(engines/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)

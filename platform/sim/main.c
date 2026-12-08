@@ -64,6 +64,7 @@
 #include <string.h>
 
 #include "jim/engines/arp.h"
+#include "jim/engines/chef.h"
 #include "jim/engines/delay.h"
 #include "jim/engines/drive.h"
 #include "jim/engines/filter.h"
@@ -92,6 +93,7 @@
 #include "jim/engines/hottub.h"
 #include "jim/engines/bricks.h"
 #include "jim/engines/gears.h"
+#include "jim/engines/halo.h"
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "jim/ui.h"
@@ -1139,6 +1141,8 @@ int main(int argc, char **argv)
     jim_os_catalogue_add(&jim_engine_filter);
     jim_os_catalogue_add(&jim_engine_fwfft); /* the spectral effect */
     jim_os_catalogue_add(&jim_engine_moon);  /* the tape echo */
+    jim_os_catalogue_add(&jim_engine_chef);
+    jim_os_catalogue_add(&jim_engine_halo);
     jim_os_catalogue_add(&jim_engine_endless); /* the sequencer key's list */
     jim_os_catalogue_add(&jim_engine_arp);
     jim_os_catalogue_add(&jim_engine_library); /* shift + mic: an input source */
