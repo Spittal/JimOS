@@ -9,9 +9,11 @@
  * next step. < and > (no shift, no key recording) move it an octave.
  *
  * Time: steps fall on the clock's ticks (jim/dsp/tick.h; 96 a beat), so a step starts on its exact frame whatever
- * the host's block size. A sequence starts on the tick after its key: within 5 ms at 120 BPM. Steps go in pairs, and
- * swing moves the second of each pair later: 50% none, 75% the most. A pattern of 16 decides which grid steps play the
- * next step (a dot) and which are silent; rotate turns it. A step's notes sound together until the next step that
+ * the host's block size. Steps are locked to the clock (the guide 7.4: "related to the bars in tape mode"; the owner,
+ * 2026-12-07): a key starts the sequence on the clock's next grid step, not on the key, so it plays in time with the
+ * tape, the metronome and the other sequencers. Steps go in pairs, from the bar's start, and swing moves the second of
+ * each pair later: 50% none, 75% the most. A pattern of 16 decides which grid steps play the next step (a dot) and
+ * which are silent, counted from the bar's start; rotate turns it. A step's notes sound together until the next step that
  * plays starts (a tie keeps them on).
  *
  * The audio path does no division: the settings' arithmetic is done when they change (handle_event).
@@ -73,11 +75,11 @@ typedef struct endless_state {
     uint8_t root;       /* the key transposing it */
     /* playing */
     uint8_t playing;
-    uint8_t starting;   /* starts at the next tick */
+    uint8_t starting;   /* finds its place on the clock's grid at the next tick, plays at the next grid step */
     uint8_t pos;        /* the next step */
     uint8_t played;     /* the step playing (for the screen) */
     uint8_t sounding[CHORD_MAX]; /* the notes it plays now, NO_NOTE where none */
-    uint8_t grid;       /* grid steps since the start, 0..15: the pattern's place */
+    uint8_t grid;       /* grid steps since the bar's start, 0..15: the pattern's place */
     uint16_t pair_tick; /* ticks into the pair */
     int8_t crank;       /* steps turned by hand, not yet played */
     uint8_t crank_note_ticks; /* a cranked note's ticks left */
@@ -311,6 +313,7 @@ static void set_param(endless_state *s, uint8_t p, q15 v)
     if (s->pair_tick >= s->pair) {
         s->pair_tick = 0;
     }
+    s->starting |= s->playing; /* a new step or swing: its place on the clock's grid again at the next tick */
 }
 
 static void handle_event(void *state, const jim_event *e)
@@ -465,10 +468,12 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
             continue;
         }
         int due;
-        if (s->starting) {
+        if (s->starting) { /* the first tick since the key: the clock's grid says when the first step plays */
             s->starting = 0;
-            s->pair_tick = 0;
-            due = 1;
+            uint32_t pt;
+            s->grid = (uint8_t)(jim_tick_grid_place(ticks[t], s->pair, s->swung, &pt) & 15u);
+            s->pair_tick = (uint16_t)pt;
+            due = s->pair_tick == 0 || s->pair_tick == s->swung;
         } else {
             if (++s->pair_tick >= s->pair) {
                 s->pair_tick = 0;

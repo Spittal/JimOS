@@ -121,4 +121,22 @@ static inline uint32_t jim_tick_read_own(jim_tick_reader *r, uint32_t frames, ui
     return n;
 }
 
+/* Where `tick` is on a sequencer's grid of swing pairs, so a sequence starting there is locked to the clock (the guide
+ * 7.4: steps "related to the bars in tape mode"): `*pair_tick` the ticks into its pair (0 .. pair - 1), counted from
+ * the bar's start, and the result the grid steps from the bar's start to the next step due at or after `tick` (a pair
+ * is two steps: the first at its tick 0, the second at `swung`, 0 < swung < pair). `pair` divides 384, a 4/4 bar at 96
+ * ticks a beat (every step length the sequencers have does: 2 x 96, 64, 48, 32, 24, 16, 12, 8): tick % 384 by a
+ * multiply, then at most 24 subtractions; no division. */
+static inline uint32_t jim_tick_grid_place(uint32_t tick, uint32_t pair, uint32_t swung, uint32_t *pair_tick)
+{
+    uint32_t pt = tick - (jim_tick_mul_hi(tick, 0xAAAAAAABu) >> 8) * 384u; /* tick / 3 / 128 */
+    uint32_t steps = 0;
+    while (pt >= pair) {
+        pt -= pair;
+        steps += 2u;
+    }
+    *pair_tick = pt;
+    return steps + (pt == 0u ? 0u : pt <= swung ? 1u : 2u);
+}
+
 #endif

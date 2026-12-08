@@ -927,6 +927,10 @@ static void key(tape_state *s, const jim_event *e)
     case JIM_MKEY_PLAY:
         if (down) {
             const int was_rolling = rolling(s);
+            if (!shift && s->rec_down && s->transport == RECORDING) {
+                s->punch = 0; /* rec held, recording (punched in): play keeps the take going until stop */
+                break;
+            }
             stop_recording(s);
             s->coast = 0; /* play starts at once (the guide is silent; the owner asked only for the stop) */
             s->punch = 0;
@@ -936,8 +940,9 @@ static void key(tape_state *s, const jim_event *e)
                     s->transport = PLAYING;
                 }
             } else {
-                /* record + play: recording on the selected track, after a bar's count with the count-in on */
-                s->transport = !s->rec_down ? PLAYING : s->count_in ? COUNTING : RECORDING;
+                /* record + play: recording on the selected track, after a bar's count with the count-in on; the
+                 * tape already playing records at once (the owner, 2026-12-07: no count-in while playing) */
+                s->transport = !s->rec_down ? PLAYING : s->count_in && !was_rolling ? COUNTING : RECORDING;
                 s->count_pending = s->transport == COUNTING;
             }
             if (rolling(s) && !was_rolling) {
@@ -1516,7 +1521,18 @@ JIM_INLINE void run_parts(tape_state *s, const q31 *in_left, const q31 *in_right
                           q31 *const *tracks, uint32_t count, uint32_t frames)
 {
     if (s->transport == COUNTING && s->count_pending) {
-        count_begin(s);
+        const jim_clock *c = s->clock;
+        if (s->count_pending == 1u && s->post && c && c->frames_per_tick_q16) {
+            /* the clock runs on unheard while stopped, its bars anywhere: the count's bar starts at its beat 1 (the
+             * owner, 2026-12-07: the count clicked its 1 on the fourth). The tape was stopped (a count-in starts only
+             * from there), so nothing else plays to the clock: beat 1 there at the next chunk, the count begins then,
+             * the metronome's accent its first click. */
+            ask(s, JIM_ACTION_LOCATE, 0);
+            s->count_pending = 2;
+            s->count_q8 = INT32_MAX;
+        } else {
+            count_begin(s);
+        }
     }
     q31 *part[2u * JIM_TAPE_TRACKS];
     count = count < 2u * JIM_TAPE_TRACKS ? count : 2u * JIM_TAPE_TRACKS;

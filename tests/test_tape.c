@@ -797,9 +797,11 @@ static void test_settings_saved(void)
     CHECK((jim_engine_tape.flags & JIM_FLAG_LIVE_LOAD) != 0);
 }
 
-/* With the host's clock the count-in's beats are the clock's: its next beat, then a bar of its beats; the transport
- * runs while counting (the tape says START), so the metronome clicks them; the tape only without a state. 120 BPM, 3/4, the clock half a beat in: the first click 11025 frames on,
- * recording from 11025 + 3 x 22050 = 77175. */
+/* With the host's clock the count-in's beats are the clock's; the transport runs while counting (the tape says START),
+ * so the metronome clicks them; the tape only without a state. The clock runs on unheard while stopped, its bars
+ * anywhere, so the count first puts it at beat 1 (LOCATE 0, the owner, 2026-12-07: the count's 1 clicked on its 4th):
+ * the count begins the block after the press, on the clock's beat 1. 120 BPM, 3/4, the clock half a beat in: the
+ * first click BLOCK frames on, recording from BLOCK + 3 x 22050. */
 static void test_count_in_follows_the_clock(void)
 {
     static const jim_clock clock = { 48, 0, 15052800u, 12000, 3, 0 }; /* tick 48 of 96: half a beat in */
@@ -810,13 +812,17 @@ static void test_count_in_follows_the_clock(void)
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
     press(JIM_MKEY_PLAY, 0);
     send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
-    CHECK(loudest(11025) == 0);
+    CHECK(loudest(BLOCK) == 0);
+    CHECK_EQ_I(host_locate, 0);              /* the clock to beat 1 */
     CHECK_EQ_I(host_state.transport.clock.running, 1); /* counting: the transport runs, the metronome clicks */
+    host_state.transport.clock.tick = 0;     /* as the core does before the next chunk */
+    host_state.transport.clock.tick_fraction = 0;
+    const uint32_t rec_at = BLOCK + 3u * 22050u;
     CHECK(loudest(BLOCK) == 0);              /* the first beat: the metronome's, not the tape's */
-    loudest(22050u - BLOCK);
+    CHECK(note_is("tape.count", "1"));
     CHECK(loudest(22050u) == 0);             /* the second beat */
     CHECK(note_is("tape.count", "2"));
-    loudest(77174u - 55125u);
+    loudest(rec_at - 1u - 2u * BLOCK - 22050u);
     CHECK(note_is("tape.transport", "count"));
     CHECK(note_is("tape.count", "3"));
     loudest(1);
@@ -826,6 +832,35 @@ static void test_count_in_follows_the_clock(void)
     CHECK(note_is("tape.transport", "rec"));
     press(JIM_MKEY_STOP, 0);
     CHECK(plays_back(1100, from_count));
+}
+
+/* Already playing, record + play records at once: no count-in (the owner, 2026-12-07); rec held, punched in, then play
+ * keeps the same take going after rec is let go. */
+static void test_no_count_in_while_playing(void)
+{
+    start();
+    send(JIM_EVENT_TAP, 1, 0, 0, 0); /* the count-in on */
+    press(JIM_MKEY_PLAY, 0);
+    run(4410, 1);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    run(BLOCK, 1);
+    CHECK(note_is("tape.transport", "rec"));
+    press(JIM_MKEY_STOP, 0);
+    run(BLOCK, 1);
+    press(JIM_MKEY_PLAY, 0);
+    run(4410, 1);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0); /* punched in */
+    run(4410, 1);
+    CHECK(note_is("tape.transport", "rec"));
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    run(4410, 1);
+    CHECK(note_is("tape.transport", "rec")); /* still recording, rec let go */
+    press(JIM_MKEY_STOP, 0);
+    run(BLOCK, 1);
+    CHECK(note_is("tape.takes", "2"));       /* the punch and what play kept going: one take */
 }
 
 static void test_stop_runs_down(void)
@@ -950,6 +985,7 @@ int main(void)
     RUN(test_stop_runs_down);
     RUN(test_count_in);
     RUN(test_count_in_follows_the_clock);
+    RUN(test_no_count_in_while_playing);
     RUN(test_rec_and_a_key);
     RUN(test_settings_saved);
     RUN(test_scrub_flywheel);

@@ -8,13 +8,15 @@
 #include "support/note_runner.h"
 #include "support/test.h"
 
-#define GOLDEN_SCRIPT 0x40bfd34cu
+#define GOLDEN_SCRIPT 0x4ebfefc3u
 
 #define F(n) ((n) * 448u)
 #define ON(f, n) { .frame = F(f), .type = JIM_EVENT_NOTE_ON, .note = (n), .velocity = 100 }
 #define OFF(f, n) { .frame = F(f), .type = JIM_EVENT_NOTE_OFF, .note = (n) }
 #define PARAM(f, p, v) { .frame = F(f), .type = JIM_EVENT_PARAM, .param = (p), .value = (v) }
 #define STOP(f) { .frame = F(f), .type = JIM_EVENT_STOP }
+/* F(196) = 87808 is inside tick 382, just before the second bar (tick 384 = 88200): keys there start on the bar */
+#define BAR2 196u
 #define CHOICE(i, n) ((q15)((i) * Q15_MAX / ((n) - 1))) /* what the host sends for the i-th of n choices */
 
 static uint64_t state[512];
@@ -48,12 +50,13 @@ static void play(const jim_event *events, unsigned count, uint32_t frames, uint1
 static void test_chord(void)
 {
     play(chord_events, 6, F(120), 12000);
-    /* low to high, a 16th apart (24 ticks), from the first tick after F(10) = 4480: tick 20, frame 4594 (rounded up) */
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, 0), 4594);
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0), 10107); /* tick 44 */
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 67, 0), 15619); /* tick 68 */
+    /* low to high, a 16th apart (24 ticks), locked to the clock: F(10) = 4480 is inside tick 19, so from the grid's next
+     * 16th, tick 24, frame 5513 (5512.5 rounded up) */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, 0), 5513);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0), 11025); /* tick 48 */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 67, 0), 16538); /* tick 72 */
     /* each lasts 12 ticks */
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 60, 0), 7350); /* tick 32: 7350.0 */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 60, 0), 8269); /* tick 36: 8268.75 */
     uint8_t got[8];
     CHECK_EQ_I(ons(got, 8, 0, 25000), 4);
     CHECK_EQ_I(got[3], 60); /* round again */
@@ -67,12 +70,12 @@ static void mode_round(unsigned mode, unsigned type, const uint8_t *want, unsign
     jim_event events[8] = {
         PARAM(0, JIM_ARP_PARAM_MODE, CHOICE(mode, 5)),
         PARAM(0, JIM_ARP_PARAM_TYPE, CHOICE(type, 4)),
-        ON(10, 64), ON(10, 60), ON(10, 67),
-        OFF(300, 64), OFF(300, 60), OFF(300, 67),
+        ON(BAR2, 64), ON(BAR2, 60), ON(BAR2, 67), /* the round from the bar's first step */
+        OFF(BAR2 + 300, 64), OFF(BAR2 + 300, 60), OFF(BAR2 + 300, 67),
     };
-    play(events, 8, F(310), 12000);
+    play(events, 8, F(BAR2 + 310), 12000);
     uint8_t got[32];
-    const unsigned n = ons(got, count, 0, F(300));
+    const unsigned n = ons(got, count, 0, F(BAR2 + 300));
     CHECK_EQ_I(n, count);
     for (unsigned i = 0; i < n; i++) {
         if (got[i] != want[i]) {
@@ -110,11 +113,12 @@ static void test_dashes(void)
 {
     const jim_event skip[] = {
         PARAM(0, JIM_ARP_PARAM_PATTERN, CHOICE(6, 9)), /* x--- */
-        ON(10, 60), ON(10, 64), ON(10, 67), OFF(300, 60), OFF(300, 64), OFF(300, 67),
+        ON(BAR2, 60), ON(BAR2, 64), ON(BAR2, 67), /* from the bar's first step */
+        OFF(BAR2 + 300, 60), OFF(BAR2 + 300, 64), OFF(BAR2 + 300, 67),
     };
-    play(skip, 7, F(310), 12000);
+    play(skip, 7, F(BAR2 + 310), 12000);
     uint8_t got[8];
-    CHECK_EQ_I(ons(got, 3, 0, F(300)), 3);
+    CHECK_EQ_I(ons(got, 3, 0, F(BAR2 + 300)), 3);
     CHECK_EQ_I(got[0], 60);
     CHECK_EQ_I(got[1], 64);
     CHECK_EQ_I(got[2], 67);
@@ -122,10 +126,11 @@ static void test_dashes(void)
     CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0) - note_run_find(&run, JIM_EVENT_NOTE_ON, 60, 0), 22050);
     const jim_event pause[] = {
         PARAM(0, JIM_ARP_PARAM_PATTERN, CHOICE(1, 9)), PARAM(0, JIM_ARP_PARAM_DASH, Q15_MAX), /* x-x- */
-        ON(10, 60), ON(10, 64), ON(10, 67), OFF(300, 60), OFF(300, 64), OFF(300, 67),
+        ON(BAR2, 60), ON(BAR2, 64), ON(BAR2, 67), /* from the bar's first step */
+        OFF(BAR2 + 300, 60), OFF(BAR2 + 300, 64), OFF(BAR2 + 300, 67),
     };
-    play(pause, 8, F(310), 12000);
-    CHECK_EQ_I(ons(got, 3, 0, F(300)), 3);
+    play(pause, 8, F(BAR2 + 310), 12000);
+    CHECK_EQ_I(ons(got, 3, 0, F(BAR2 + 300)), 3);
     CHECK_EQ_I(got[0], 60);
     CHECK_EQ_I(got[1], 67); /* E4 fell on a dash: left out */
     CHECK_EQ_I(got[2], 64); /* then C4 on a dash, so E4 */
@@ -212,7 +217,8 @@ static void test_edges(void)
 }
 
 /* The song's groove (ADR 0014): swing 16 at 100 holds the "e" and "a" 8 ticks back and plays them softer; at any chunk
- * size the same. The arp starts on tick 20: its steps at 20, 44, 68 and 92 fall in sixteenths 0, 1, 2 and 3. */
+ * size the same. The arp, locked to the clock, starts on tick 24: its steps at 24, 48 and 72 fall in sixteenths 1, 2
+ * and 3. */
 static int velocity_of(uint8_t note)
 {
     for (uint32_t i = 0; i < run.count; i++) {
@@ -229,12 +235,12 @@ static void test_groove(void)
     jim_groove_resolve(&g, JIM_GROOVE_SWING16, 100);
     note_run_groove = &g;
     play(chord_events, 6, F(120), 12000);
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, 0), 4594);  /* tick 20: on time */
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0), 11944); /* tick 44 + 8: 11943.75 */
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 67, 0), 15619); /* tick 68: on time */
-    CHECK_EQ_I(velocity_of(60), 100);
-    CHECK_EQ_I(velocity_of(64), 88); /* 100 x 112 / 128 */
-    CHECK_EQ_I(velocity_of(67), 97); /* 100 x 124 / 128 = 96.9 */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 60, 0), 7350);  /* tick 24 + 8: 7350.0 */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0), 11025); /* tick 48: on time */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 67, 0), 18375); /* tick 72 + 8: 18375.0 */
+    CHECK_EQ_I(velocity_of(60), 88); /* 100 x 112 / 128 */
+    CHECK_EQ_I(velocity_of(64), 97); /* 100 x 124 / 128 = 96.9 */
+    CHECK_EQ_I(velocity_of(67), 88);
     const uint32_t h = run.hash;
     const note_script s = { chord_events, 6, 0, 0 };
     note_run_go(&run, &jim_engine_arp, state, sizeof state, &s, F(120), 7, 12000);
@@ -243,7 +249,7 @@ static void test_groove(void)
     CHECK_EQ_I(run.hash, h);
     jim_groove_resolve(&g, JIM_GROOVE_ACCENT, 0); /* none: as without */
     play(chord_events, 6, F(120), 12000);
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0), 10107);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 64, 0), 11025);
     CHECK_EQ_I(velocity_of(64), 100);
     note_run_groove = 0;
 }

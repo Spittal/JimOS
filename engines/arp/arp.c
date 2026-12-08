@@ -15,7 +15,8 @@
  * A trigger pattern of 16 steps: on an x a note plays; on a dash the step is silent and, as the dash setting says, the
  * arpeggio either waits (skip: no note is lost) or moves on (pause: that note is left out). Each note lasts its
  * length in ticks (1-64), or until the next note if that comes first. Steps go in pairs and swing moves the second
- * of each pair later. It starts on the tick after the first key, within 5 ms at 120 BPM.
+ * of each pair later. Steps are locked to the clock (the owner, 2026-12-07): the first key starts it on the clock's next
+ * grid step, the pairs and the pattern counted from the bar's start, so trig's first note falls on the beat.
  *
  * Hold latches the chord: released keys keep playing; the next key pressed with none down starts a new chord.
  */
@@ -66,7 +67,7 @@ typedef struct arp_state {
     /* playing */
     uint8_t playing, starting;
     uint8_t pos;      /* the next note in seq */
-    uint8_t grid;     /* steps since the start, 0..15 */
+    uint8_t grid;     /* steps since the bar's start, 0..15 */
     uint16_t pair_tick;
     uint8_t sounding; /* NO_NOTE if none */
     uint8_t ticks_on;
@@ -289,6 +290,7 @@ static void set_param(arp_state *s, uint8_t p, q15 v)
     }
     rebuild(s);
     timing(s);
+    s->starting |= s->playing; /* a new step or swing: its place on the clock's grid again at the next tick */
 }
 
 static void handle_event(void *state, const jim_event *e)
@@ -372,10 +374,12 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
             continue;
         }
         int step;
-        if (s->starting) {
+        if (s->starting) { /* the first tick since the key: the clock's grid says when the first step plays */
+            uint32_t pt;
             s->starting = 0;
-            s->pair_tick = 0;
-            step = 1;
+            s->grid = (uint8_t)(jim_tick_grid_place(ticks[t], s->pair, s->swung, &pt) & 15u);
+            s->pair_tick = (uint16_t)pt;
+            step = s->pair_tick == 0 || s->pair_tick == s->swung;
         } else {
             if (++s->pair_tick >= s->pair) {
                 s->pair_tick = 0;

@@ -7,7 +7,7 @@
 #include "support/note_runner.h"
 #include "support/test.h"
 
-#define GOLDEN_SCRIPT 0x99eff3e9u
+#define GOLDEN_SCRIPT 0xf4f0ae8bu
 
 #define F(n) ((n) * 448u) /* script frames: multiples of 448, delivered alike at every chunk size */
 #define ON(f, n) { .frame = F(f), .type = JIM_EVENT_NOTE_ON, .note = (n), .velocity = 100 }
@@ -61,14 +61,15 @@ static void test_record_and_play(void)
     CHECK_EQ_I(saved[7], JIM_ENDLESS_TIE);
     CHECK_EQ_I(saved[9], JIM_ENDLESS_REST);
     CHECK_EQ_I(saved[11], 72);
-    /* D4 at F(20) = 8960: the first tick after is tick 40 (229.6875 frames each), at frame 9188; it plays C4 a tone
-     * up, then E4 up a tone 24 ticks (a 16th) later, at tick 64: frame 14700 exactly */
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 62, F(20)), 9188);
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 66, F(20)), 14700);
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 62, F(20)), 14700);
-    /* G4 holds through the tie: its end is two steps on, where the rest starts (tick 88 + 48 = 136) */
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 69, F(20)), 20213);
-    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 69, F(20)), 31238);
+    /* D4 at F(20) = 8960, inside tick 39 (229.6875 frames each); locked to the clock, it starts on the next 16th of
+     * the grid, tick 48, at frame 11025: C4 a tone up, then E4 up a tone 24 ticks (a 16th) later, at tick 72: frame
+     * 16538 (16537.5, the first frame at or after) */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 62, F(20)), 11025);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 66, F(20)), 16538);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 62, F(20)), 16538);
+    /* G4 holds through the tie: its end is two steps on, where the rest starts (tick 96 + 48 = 144) */
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_ON, 69, F(20)), 22050);
+    CHECK_EQ_I(note_run_find(&run, JIM_EVENT_NOTE_OFF, 69, F(20)), 33075);
     /* hold: C4 released at F(410), still playing at F(450) */
     const int32_t after = note_run_find(&run, JIM_EVENT_NOTE_ON, 60, F(411));
     CHECK(after > (int32_t)F(411) && after < (int32_t)F(600));

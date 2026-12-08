@@ -220,6 +220,27 @@ static void test_reader(void)
     CHECK_EQ_I(reader_view(12000, frames, 13, 1), h);
 }
 
+/* A sequencer's place on the grid (jim_tick_grid_place) against the plain arithmetic with division, for every step
+ * length, swing at its ends and between, and ticks from 0, across bars, at the top of the range and at random. */
+static void test_grid_place(void)
+{
+    static const uint32_t steps[] = { 96, 64, 48, 32, 24, 16, 12, 8 };
+    static const uint32_t swings[] = { 50, 61, 75 };
+    for (unsigned i = 0; i < 8; i++) {
+        for (unsigned w = 0; w < 3; w++) {
+            const uint32_t pair = 2u * steps[i], swung = (pair * swings[w] * 41944u) >> 22;
+            for (uint32_t n = 0; n < 4000u; n++) {
+                const uint32_t tick = n < 1000u ? n : n < 2000u ? 0xFFFFFFFFu - (n - 1000u) : lcg();
+                const uint32_t pt_ref = (tick % 384u) % pair;
+                const uint32_t ref = (tick % 384u) / pair * 2u + (pt_ref == 0u ? 0u : pt_ref <= swung ? 1u : 2u);
+                uint32_t pt = 0xDEADu;
+                CHECK_EQ_I(jim_tick_grid_place(tick, pair, swung, &pt), ref);
+                CHECK_EQ_I(pt, pt_ref);
+            }
+        }
+    }
+}
+
 /* A tempo change keeps the tick and the fraction of it; the audio path takes it at its next publish only. */
 static void test_tempo_change(void)
 {
@@ -326,5 +347,6 @@ int main(void)
     RUN(test_locate);
     RUN(test_follow);
     RUN(test_locate_at_a_rate);
+    RUN(test_grid_place);
     return test_summary();
 }
