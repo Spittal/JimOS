@@ -9082,3 +9082,13 @@ per-line damping (about 180). Not measured on the unit.
 
 **Not done:** listening (renders checked by numbers only); the unit's cost (SDRAM bursts: Halo moves 13 rings of 16
 words a sub-block, the reverb 9); oversampling (Chef's top bands alias when driven hard, as the drive does).
+
+## E197: 0.1.1, the overnight modules, run from RAM on the unit (2026-12-08)
+
+`JIM011.OP1` (package sha256 988de392…, gate passed) run from RAM over the owner's setup: "JimOS 0.1.1 started", the
+store mounted, "live: setup restored", 0 late. FWFFT, the heaviest new effect, added to the synth's chain with no notes
+played (an FFT every hop runs regardless): **190 per mille on the unit** against 156 in the simulator (its rings and
+bins in SDRAM, as E195 expected), all modules 471, 0 late, stack least free 564 bytes (864 before it). Its page drew
+(the stacked lines, flat with no input). Then deleted from the chain (the pop-up, orange click): the setup as before,
+all 277-284. The two "less big memory than it asked" warnings at start are the tape's and the recorder's, before any
+new module. Not yet on the unit: the synths' and the other effects' sound and frame times, by ear and with notes.
