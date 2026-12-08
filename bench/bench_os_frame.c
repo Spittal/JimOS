@@ -10,6 +10,7 @@
  * whole-screen canvas would be in cached SDRAM on the unit, the strip is in L1.
  */
 #include "jim/engines/drumsynth.h"
+#include "jim/engines/fwfft.h"
 #include "jim/engines/gears.h"
 #include "jim/engines/mixer.h"
 #include "jim/engines/tape.h"
@@ -270,6 +271,7 @@ int main(void)
     jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_gears);
     jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
     jim_os_catalogue_add(&jim_engine_tape);
+    jim_os_catalogue_add(&jim_engine_fwfft); /* the only effect: the effects list's first */
     jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_gears, 0, 0, 0, 0, 0);
     jim_os_put(JIM_UNIT_TAPE, 0, &jim_engine_tape);
     jim_os_put(JIM_UNIT_MIXER, 0, &jim_engine_mixer);
@@ -310,5 +312,19 @@ int main(void)
     key("e4", 1);
     run(&now, 1);
     page("drum synth, two keys held", &now);
+    key("c4", 0);
+    key("e4", 0);
+    /* FWFFT on the synth, its page (tests/ui/fwfft.jss): a chord's spectrum moving back */
+    press("synth", &now);
+    key("shift", 1);
+    press("t3", &now);
+    key("shift", 0);
+    press("enc4", &now); /* into the effects to add */
+    press("enc4", &now); /* FWFFT */
+    key("c4", 1);
+    key("e4", 1);
+    key("g4", 1);
+    run(&now, 30);
+    page("fwfft, a chord (moving)", &now);
     return 0;
 }

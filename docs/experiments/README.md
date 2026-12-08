@@ -9211,3 +9211,29 @@ deepest path now is a module's knobs drawn through `draw_blocks` with Sink's voi
 below what the check allows); `jim_os_tick` (256), `draw_blocks` (316), `channel` (304) and `jim_hal_present` (208)
 are the next frames to look at; modules from disk need the reserve the plan describes (ADR 0016).
 
+
+## E201: Cheaper moving frames on FWFFT's and Gears' pages (2026-12-08, framerate lane)
+
+**Why.** The owner's setup (Gears; the drum sampler with drive and FWFFT; tape; master drive, opto and reverb; audio
+53-75 %) runs FWFFT's page and Gears' moving at 21 frames a second, 14 at the heaviest load: present about 20 ms,
+list about 8 ms and play 11-13 ms wall. E199 made still frames free; this is the moving ones.
+
+**Where the cycles went** (a profile: the page's frame under `bfin-elf-run --trace-insn`, instructions by function,
+the list written and the list played apart; simulator cycles from `bench_os_frame`, which now has FWFFT's page with a
+chord):
+
+| Page, a moving frame | Cycles (list column) | List written | Played |
+|---|---|---|---|
+| FWFFT, a chord | 1,825,867 | 767,808 | 1,058,059 |
+| Gears, eight keys | 1,748,640 | 811,116 | 937,524 |
+
+- FWFFT's list: **35 % of its instructions in `__udivsi3`**: `visual()` made about 1,000 divisions a frame (each point's
+  x twice, each height `v x amplitude / 255`, the ends' easing), about 200 instructions each.
+- Both pages' play: the thin strokes' `run_draw` 61-66 % (of it the blend about half), `jim_fill` 15-19 % (about
+  1,500 small fills a frame: the solid fills' rows, Gears' walls, the blocks), the list's walk 7-11 %.
+- Gears' list: the liner (`liner_to`, `run_make`, `jim_line_to`) about 45 %, its own geometry 8 %.
+
+**1. FWFFT without division a point** (`engines/fwfft/fwfft.c`, `visual()` only; its audio untouched): the points' x
+once a frame, stepped by quotient and remainder; a height as `v x (A / 255) + v x (A % 255) / 255`, the last below
+65,535 where `(n + (n >> 8) + 1) >> 8` is `n / 255` exactly; the ends' quarters a shift. The same values: every golden
+unchanged. FWFFT's frame 1,825,867 -> 1,627,534 cycles (-11 %; the list 767,808 -> 569,476).
