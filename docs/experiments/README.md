@@ -9455,3 +9455,18 @@ then) comes back with nearly every band muted or the widest blur: turn them to t
 in the module ABI; a migration would need a hook there.
 
 **Not done:** on the unit (FWFFT's per mille there; E202 measured 157 at defaults).
+
+## E206: 0.1.2, run from RAM on the unit (2026-12-08)
+
+`JIM012.OP1` (handed over as `JIMOS-0.1.2.OP1`; package sha256 0869edc8…, 329,668 bytes; gate passed), from 9208f89
+plus the version: E198-E205 since 0.1.1 (the jacks and the speaker through the core's signals, ADR 0017; the stack's
+worst case checked and 440 bytes under the margin; a still screen and still strips not drawn again; cheaper moving
+frames; the FFT's stages as kernels; idle on battery; the restore waiting for the queue instead of losing modules;
+FWFFT's hold, band gates and blur). `check.sh --device` and 63 sessions passed.
+
+**Run from RAM** over the owner's saved setup (as E204 left it): "JimOS 0.1.2 started", the store mounted (884 ms),
+"live: setup restored" with no refusal, 0 late, stack least free 1440. The two "less big memory than it asked"
+warnings are the tape's and the recorder's, as since E197. The safety nets and `--full` were not run: nothing in
+crt0, op1.ld, the crash and watchdog code or the cache set-up changed (main split into start and run in os_main.c;
+the IDLE leaves the clocks alone).
+
