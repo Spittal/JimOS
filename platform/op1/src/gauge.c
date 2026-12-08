@@ -52,6 +52,12 @@ void jim_gauge_read(jim_gauge_reading *out)
 }
 
 static uint32_t next_poll, last_count, failures;
+static int restarted; /* E207: control written back to the stock firmware's 0xE0 once, if it read otherwise */
+
+uint32_t jim_gauge_last_count(void)
+{
+    return last_count;
+}
 static int have_last;
 
 void jim_gauge_poll(uint32_t now_ms)
@@ -67,6 +73,21 @@ void jim_gauge_poll(uint32_t now_ms)
         if (failures++ < 4) {
             jim_hal_log(JIM_LOG_WARN, "battery", "gauge read failed");
         }
+        return;
+    }
+    if (!restarted && r.control != 0xE0u) {
+        /* E207: the stock firmware's control (E52), so the gauge counts: this unit's read 0xFF, its analog part shut
+         * down (bit 0) and the count frozen. Once a start; the next read shows what it took. */
+        restarted = 1;
+        char said[64], h[4];
+        jim_str_copy(said, sizeof said, "control ");
+        jim_hex(h, r.control, 2);
+        jim_str_append(said, sizeof said, h);
+        jim_str_append(said, sizeof said, jim_op1_twi_write(GAUGE, 0x01, 0xE0) == JIM_TWI_OK
+                                              ? ": 0xE0 written (the stock's), counting"
+                                              : ": the 0xE0 write failed");
+        jim_hal_log(JIM_LOG_INFO, "battery", said);
+        have_last = 0; /* the count's change from here on, not across the restart */
         return;
     }
     char line[80], n[12];

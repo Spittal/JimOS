@@ -77,6 +77,11 @@ target_compile_definitions(jimos-os-standbytest PRIVATE JIM_TEST_STANDBY=1)
 jim_op1_image(jimos-os-idletest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-idletest PRIVATE JIM_TEST_IDLE_ALWAYS=1)
+# jimos-os-idleab: jimos-os idling in even 2-minute windows only (on battery, as jimos-os), the gauge's count logged
+# at each window: the current with and without idle in one stretch on battery (E207). Never installed.
+jim_op1_image(jimos-os-idleab SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-idleab PRIVATE JIM_TEST_IDLE_AB=1)
 # jimos-os-nodcache: jimos-os with the data cache off (E156's comparison; the layout the same). Never installed.
 jim_op1_image(jimos-os-nodcache SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})

@@ -9470,3 +9470,26 @@ warnings are the tape's and the recorder's, as since E197. The safety nets and `
 crt0, op1.ld, the crash and watchdog code or the cache set-up changed (main split into start and run in os_main.c;
 the IDLE leaves the clocks alone).
 
+## E207: The gauge restarted; idle saves about 5 mA of 78 (2026-12-08)
+
+**The gauge.** The owner approved the stock firmware's control write (E52: 0xE0 at every start): one allowlist entry,
+`0x64 0x01 0xE0`, and `gauge.c` writes it once a start when control reads otherwise. On the unit: "control FF: 0xE0
+written", then `control E0`, the count falling on battery and rising on USB. The percentage counts from 0xFFFF as
+full, so it is right from the next full charge.
+
+**The measurement.** `jimos-os-idleab` (run from RAM): idle in even 2-minute windows only, the count read fresh at
+each window's start. The owner's rebuilt setup, a still page, 12 minutes on battery, USB out. A count is 0.010625 mAh
+(prescaler 16, the sense resistor taken as 50 mOhm, E83: the ratio below doesn't depend on it).
+
+| Window | Idle | Idle per mille | Counts in 120 s | Current |
+|---|---|---|---|---|
+| 4 | on | 776-781 | 228 | 72.7 mA |
+| 5 | off | 0 | 247 | 78.7 mA |
+| 6 | on | 700-703 | 233 | 74.3 mA |
+| 7 | off | 0 | 246 | 78.4 mA |
+
+**Idle saves 5.0 mA, 6.4%** (73.5 against 78.6), with the core idle 70-78% of the time (IDLEs of 1.2-1.3 ms, the
+audio waking it). At 1,800 mAh: about 22.9 h without, 24.5 h with. Small for that much idle time: plain IDLE stops
+the core's execution, not its clock, and the rest of the unit (the panel, the codec, SDRAM) draws the same. More
+needs the clock or the voltage lowered while idle (PLL_CTL, VR_CTL: not touched; evidence and the owner's approval).
+

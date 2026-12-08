@@ -48,6 +48,12 @@ JIM_TWI_ALLOW(0x58, 0x05, 0x10, "E3")
 JIM_TWI_ALLOW(0x58, 0x06, 0x74, "E3")
 JIM_TWI_ALLOW(0x58, 0x07, 0x03, "E3")
 
+/* 0x64: the battery gauge (LTC2941), a coulomb counter: it measures only (the charger is the power manager's).
+ * Control 0xE0, as the stock firmware writes it at every start (E52's capture; E66): the VBAT alert at 3.0 V, the
+ * prescaler 16, the AL/CC pin off, running. Written once at start when it reads otherwise (E207: this unit's read 0xFF,
+ * shut down; the owner's approval, 2026-12-08). */
+JIM_TWI_ALLOW(0x64, 0x01, 0xE0, "E52")
+
 /* 0x20-0x27: MCP23017 I/O expanders (keys, encoders, LEDs; some outputs
  * may switch power enables, which is why they are listed value by value). */
 JIM_TWI_ALLOW(0x20, 0x00, 0xEF, "E3")

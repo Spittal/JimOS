@@ -1299,6 +1299,29 @@ static void idle_pass(uint32_t now_ms)
     if (now_ms - audio_at > 6u) {
         return; /* the audio interrupt (a block every 2.9 ms) isn't running: nothing sure to wake the core */
     }
+#if defined(JIM_TEST_IDLE_AB)
+    { /* E207: jimos-os-idleab: idle in even 2-minute windows only, the gauge's count read fresh at each window's start,
+       * so one stretch on battery measures the current with and without it, the screen and battery the same */
+        static uint32_t window = 0xFFFFFFFFu;
+        const uint32_t w = now_ms / 120000u;
+        if (w != window) {
+            window = w;
+            jim_gauge_reading r;
+            jim_gauge_read(&r);
+            char line[64], n[12];
+            jim_str_copy(line, sizeof line, "idle test: window ");
+            jim_decimal(n, (int32_t)w);
+            jim_str_append(line, sizeof line, n);
+            jim_str_append(line, sizeof line, (w & 1u) ? ", idle off, count " : ", idle on, count ");
+            jim_hex(n, r.ok ? r.count : 0xFFFFFFFFu, 4);
+            jim_str_append(line, sizeof line, n);
+            jim_hal_log(JIM_LOG_INFO, "battery", line);
+        }
+        if (w & 1u) {
+            return;
+        }
+    }
+#endif
     /* Only the interrupts JimOS serves may wake it: SIC_IWR as SIC_IMASK, set again when the mask changes. By default
      * every line wakes the core (HRM rev 1.2 p5-6), and the panel's video keeps lines up that nothing serves (PPI
      * error 6, DMA0 15, timers 0 and 1 at 32 and 33, the NFC's status 48: the data sheet's interrupt table), so IDLE

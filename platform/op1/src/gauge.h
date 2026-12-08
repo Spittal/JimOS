@@ -36,5 +36,7 @@ int jim_gauge_charging(void);
 int jim_gauge_low(void);
 /* Call from the main loop: reads every 8 s and logs the count and its change. */
 void jim_gauge_poll(uint32_t now_ms);
+/* E207: the last count read (0 before the first). */
+uint32_t jim_gauge_last_count(void);
 
 #endif
