@@ -16,6 +16,7 @@ set(JIM_TESTS
     test_engine_toad:jim_engine_toad,jim_runtime,jim_scenarios
     test_engine_collage:jim_engine_collage,jim_runtime,jim_scenarios
     test_engine_fabric:jim_engine_fabric
+    test_bricks:jim_engine_bricks,jim_runtime,jim_scenarios
     test_ui:jim_ui
     test_gfx_blend:jim_gfx
     test_gfx_path:jim_gfx
@@ -55,6 +56,7 @@ set(JIM_TESTS
 set(JIM_TEST_SHARDS_BFIN
     test_eq:3
     test_engine_gears:3
+    test_bricks:4
     test_delay:7
     test_reverb:7
     test_engine_sine:2
@@ -103,6 +105,8 @@ foreach(spec IN LISTS JIM_TESTS)
         set_tests_properties(${target} PROPERTIES LABELS unit TIMEOUT 300)
     endforeach()
 endforeach()
+
+target_link_libraries(test_relocate PRIVATE jim_engine_bricks) # the FM synth
 
 # Tests with their own minimal HAL: no storage (ADR 0009).
 target_sources(test_graph PRIVATE support/hal_store_none.c)

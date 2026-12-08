@@ -34,6 +34,7 @@ add_subdirectory(engines/belt)    # the granular synth (prototype)
 add_subdirectory(engines/toad)    # the formant synth (prototype)
 add_subdirectory(engines/collage) # the oscillator cluster (prototype)
 add_subdirectory(engines/fabric)  # the wavetable synth (prototype)
+add_subdirectory(engines/bricks)  # the FM synth: four operators as bricks
 add_subdirectory(engines/tape)  # the tape (M4.7, tape.md)
 add_subdirectory(engines/drive)   # effects: the drive (M4.3)
 add_subdirectory(engines/eq)

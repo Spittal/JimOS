@@ -33,16 +33,16 @@ wait 2s
 expect ui stack.towers == 4
 expect screen golden/stack-synths.png
 
-turn enc1 30                     # every one (23 installed), then 11 detents of spin past the end
+turn enc1 30                     # every one (24 installed), then 10 detents of spin past the end
 wait 3s
-expect ui stack.towers == 23
+expect ui stack.towers == 24
 expect ui stack.newest == stack
-expect ui stack.spin == 11
+expect ui stack.spin == 10
 expect screen golden/stack-all.png
 turn enc1 -1                     # back: the last tower comes off at once, however far it spun
-expect ui stack.towers == 22
+expect ui stack.towers == 23
 expect ui stack.newest == safe area
-expect ui stack.spin == 11
+expect ui stack.spin == 10
 
 down help                        # help: blue's click back, its turn, its notes
 expect ui help == utilities / stack

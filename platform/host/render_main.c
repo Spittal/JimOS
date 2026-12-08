@@ -14,6 +14,7 @@
 #include "jim/engines/sine.h"
 #include "jim/engines/gears.h"
 #include "jim/engines/toad.h"
+#include "jim/engines/bricks.h"
 #include "jim/engines/collage.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
@@ -35,6 +36,7 @@ int main(int argc, char **argv)
 
     static const struct { const char *name; const jim_module *engine; } engines[] = {
         { "sine", &jim_engine_sine }, { "gears", &jim_engine_gears }, { "toad", &jim_engine_toad }, { "collage", &jim_engine_collage },
+        { "bricks", &jim_engine_bricks },
     };
     const jim_module *engine = NULL;
     for (size_t i = 0; i < sizeof engines / sizeof engines[0]; i++) {
