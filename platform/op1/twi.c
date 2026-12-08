@@ -74,7 +74,9 @@ typedef struct allowed_write {
 static const allowed_write allowlist[] = {
 #define JIM_TWI_ALLOW(device, reg, value, source) { device, reg, value },
 #define JIM_TWI_COMMAND(device, length, source, ...)
+#define JIM_TWI_COMMAND_RANGE(device, length, source, at, low, high, ...)
 #include "twi_allowlist.def"
+#undef JIM_TWI_COMMAND_RANGE
 #undef JIM_TWI_COMMAND
 #undef JIM_TWI_ALLOW
 };
@@ -395,13 +397,18 @@ jim_twi_status jim_op1_twi_status_read(uint8_t device, uint8_t *out, unsigned by
  * (JIM_TWI_COMMAND). The FIFO is fed as it empties (XMTSTAT: 00 empty, 01 one byte, 11 full; HRM p23-40). */
 typedef struct allowed_command {
     uint8_t device, length;
+    uint8_t at;              /* E213: a ranged 16-bit big-endian field's first byte, 0 for none */
+    uint16_t low, high;
     uint8_t data[8];
 } allowed_command;
 
 static const allowed_command commands[] = {
 #define JIM_TWI_ALLOW(device, reg, value, source)
-#define JIM_TWI_COMMAND(device, length, source, ...) { device, length, { __VA_ARGS__ } },
+#define JIM_TWI_COMMAND(device, length, source, ...) { device, length, 0, 0, 0, { __VA_ARGS__ } },
+#define JIM_TWI_COMMAND_RANGE(device, length, source, at, low, high, ...) \
+    { device, length, at, low, high, { __VA_ARGS__ } },
 #include "twi_allowlist.def"
+#undef JIM_TWI_COMMAND_RANGE
 #undef JIM_TWI_COMMAND
 #undef JIM_TWI_ALLOW
 };
@@ -413,9 +420,14 @@ jim_twi_status jim_op1_twi_command(uint8_t device, const uint8_t *data, unsigned
         if (commands[i].device != device || commands[i].length != length) {
             continue;
         }
+        const unsigned at = commands[i].at;
         int same = 1;
         for (unsigned k = 0; k < length; k++) {
-            same &= commands[i].data[k] == data[k];
+            same &= (at && (k == at || k == at + 1u)) || commands[i].data[k] == data[k];
+        }
+        if (same && at) { /* SAFETY.md S4: the ranged field within its range */
+            const unsigned field = (unsigned)data[at] << 8 | data[at + 1u];
+            same = field >= commands[i].low && field <= commands[i].high;
         }
         listed = same;
     }

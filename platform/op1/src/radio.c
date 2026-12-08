@@ -1,12 +1,13 @@
 /*
- * The FM receiver: an Si47xx at 0x11 (radio.h; E208-E210). A step a main-loop pass, never waiting in place: it is
- * powered up, its revision read, TE-BOOT's properties set, tuned as TE-BOOT's test tunes it, then the band scanned by
- * seeking down to its bottom and up to its top, each station logged; then back to the strongest.
+ * The FM receiver: an Si4704 at 0x11 (radio.h; E208-E210, E213). A service the main loop steps, never waiting in
+ * place: powered up when asked (POWER_UP, the crystal's 500 ms, GET_REV, TE-BOOT's properties but its 50 us
+ * de-emphasis: the chip's default, 75 us, is North America's), then a tune or a seek at a time, its signal read
+ * every half second while tuned; powered down when asked.
  *
- * Every byte sent is one of SAFETY.md S4's listed commands (twi_allowlist.def), every read a listed status read
- * (twi_reads.def); the driver refuses anything else. AN332's protocol: a command is sent once the status byte's CTS
- * (bit 7) is set; a tune or seek ends when GET_INT_STATUS's STCINT (bit 0) is; FM_TUNE_STATUS with INTACK then gives
- * the frequency (10 kHz), the RSSI (dBuV), the SNR (dB) and BLTF (bit 7 of its first byte: a seek met the band's end).
+ * Every byte sent is one of SAFETY.md S4's listed commands (twi_allowlist.def; the tune's frequency within its listed
+ * range), every read a listed status read (twi_reads.def): the driver refuses anything else. AN332's protocol: a
+ * command once the status byte's CTS (bit 7) is set; a tune or seek ends when GET_INT_STATUS's STCINT (bit 0) is;
+ * FM_TUNE_STATUS with INTACK then gives the frequency (10 kHz), the RSSI (dBuV), the SNR (dB) and BLTF.
  */
 #include "radio.h"
 
@@ -20,39 +21,45 @@
 #define STCINT 0x01u
 #define CTS_MS 300u      /* POWER_UP's 110 ms (AN332 Table 31) with room */
 #define CRYSTAL_MS 600u  /* at least 500 ms from POWER_UP to the first tune with the crystal (AN332, POWER_UP) */
-#define STC_MS 15000u    /* a seek across the band with nothing in it */
-#define STATIONS 48u
+#define STC_MS 15000u    /* a seek across a band with nothing in it */
+#define SIGNAL_MS 500u   /* the signal read while tuned */
+#define FREQ_LOW 6400u
+#define FREQ_HIGH 10800u
+#define FREQ_START 8810u /* 88.10 MHz, TE-BOOT's own test frequency, until one is asked for */
 
 static const uint8_t power_up[] = { 0x01, 0x50, 0x05 };
+static const uint8_t power_down[] = { 0x11 };
 static const uint8_t get_rev[] = { 0x10 };
 static const uint8_t debug_off[] = { 0x12, 0x00, 0xFF, 0x00, 0x00, 0x00 };
-static const uint8_t properties[][6] = { /* TE-BOOT's, in its order (E208) */
-    { 0x12, 0x00, 0x00, 0x01, 0x00, 0x01 }, { 0x12, 0x00, 0x11, 0x00, 0x00, 0x01 },
-    { 0x12, 0x00, 0x13, 0x03, 0x00, 0x00 }, { 0x12, 0x00, 0x33, 0x02, 0x00, 0x00 },
-    { 0x12, 0x00, 0x14, 0x03, 0x00, 0x06 }, { 0x12, 0x00, 0x14, 0x04, 0x00, 0x14 },
-    { 0x12, 0x00, 0x13, 0x03, 0x00, 0x00 }, { 0x12, 0x00, 0x40, 0x00, 0x00, 0x3F },
-    { 0x12, 0x00, 0x11, 0x07, 0x00, 0x00 },
+static const uint8_t properties[][6] = { /* TE-BOOT's (E208), in its order, but its de-emphasis (0x1100 = 50 us) */
+    { 0x12, 0x00, 0x00, 0x01, 0x00, 0x01 }, { 0x12, 0x00, 0x13, 0x03, 0x00, 0x00 },
+    { 0x12, 0x00, 0x33, 0x02, 0x00, 0x00 }, { 0x12, 0x00, 0x14, 0x03, 0x00, 0x06 },
+    { 0x12, 0x00, 0x14, 0x04, 0x00, 0x14 }, { 0x12, 0x00, 0x13, 0x03, 0x00, 0x00 },
+    { 0x12, 0x00, 0x40, 0x00, 0x00, 0x3F }, { 0x12, 0x00, 0x11, 0x07, 0x00, 0x00 },
 };
-static const uint8_t tune_924[] = { 0x20, 0x00, 0x24, 0x18, 0x00 };
 static const uint8_t int_status[] = { 0x14 };
 static const uint8_t seek_up[] = { 0x21, 0x08 };
 static const uint8_t seek_down[] = { 0x21, 0x00 };
 static const uint8_t tune_status[] = { 0x22, 0x01 };
+static const uint8_t rsq_status[] = { 0x23, 0x00 };
 
-enum {
-    IDLE, POWER, CRYSTAL, REV, PROPS, TUNE, TO_BOTTOM, SCAN, BACK, DONE, FAILED,
-};
+enum { OFF, POWERING, CRYSTAL, REV, PROPS, READY, MOVING, FAILED };
+enum { NONE, TUNE, SEEK_UP, SEEK_DOWN };
 
 static struct {
     int state;
-    int waiting;        /* 0: send the step's command; 1: wait for CTS; 2: wait for STC */
-    uint32_t since;     /* ms: the wait's start */
-    unsigned prop, back; /* back: the strongest's frequency (10 kHz) */
+    int waiting;          /* the command sent, its CTS not yet seen (2: its STC) */
+    uint32_t since;       /* ms */
+    uint32_t signal_at;   /* ms: the signal's next read */
+    unsigned prop;
     uint8_t firmware[2];
-    unsigned found;
-    uint16_t freq[STATIONS];
-    uint8_t rssi[STATIONS], snr[STATIONS];
-} r __attribute__((section(".sdram"))); /* main loop only: SDRAM */
+    int want;             /* the request not yet sent: NONE, TUNE, SEEK_UP, SEEK_DOWN */
+    uint16_t want_freq;
+    uint16_t freq;        /* 10 kHz, as the chip last said */
+    uint8_t rssi, snr;
+    int moving;           /* a tune or seek running */
+    int on;               /* asked to be on */
+} r __attribute__((section(".sdram"))); /* main loop only */
 
 static void say(const char *text)
 {
@@ -76,8 +83,8 @@ static int send(const uint8_t *data, unsigned length, uint32_t now_ms)
     return 1;
 }
 
-/* 1 when the status says CTS (after a command: it has been taken), 0 while waiting, -1 on a failure. */
-static int cts(uint32_t now_ms, uint32_t limit_ms)
+/* 1 when the status has CTS (the command taken), 0 while waiting, -1 on a failure. */
+static int cts(uint32_t now_ms)
 {
     uint8_t status = 0;
     if (jim_op1_twi_status_read(RADIO, &status, 1) != JIM_TWI_OK) {
@@ -90,93 +97,111 @@ static int cts(uint32_t now_ms, uint32_t limit_ms)
         }
         return 1;
     }
-    if (now_ms - r.since >= limit_ms) {
+    if (now_ms - r.since >= CTS_MS) {
         fail("no CTS in time");
         return -1;
     }
     return 0;
 }
 
-/* After a tune or seek: GET_INT_STATUS until STCINT, then FM_TUNE_STATUS's 8 bytes into `out`. 1 done, 0 waiting. */
-static int tuned(uint32_t now_ms, uint8_t out[8])
+/* A command with a response: sent, CTS awaited in place (microseconds for these: AN332 Table 31), `n` bytes read. */
+static int ask(const uint8_t *cmd, unsigned length, uint8_t *out, unsigned n)
 {
-    if (r.waiting == 1) { /* the tune or seek taken: now its completion */
-        const int c = cts(now_ms, CTS_MS);
-        if (c <= 0) {
-            return 0;
-        }
-        r.waiting = 2;
-        r.since = now_ms;
+    if (jim_op1_twi_command(RADIO, cmd, length) != JIM_TWI_OK) {
         return 0;
     }
-    uint8_t status = 0;
-    if (jim_op1_twi_command(RADIO, int_status, 1) != JIM_TWI_OK ||
-        jim_op1_twi_status_read(RADIO, &status, 1) != JIM_TWI_OK) {
-        fail("no interrupt status (I2C)");
-        return 0;
-    }
-    if (!(status & STCINT)) {
-        if (now_ms - r.since >= STC_MS) {
-            fail("a tune or seek didn't complete (no STC)");
-        }
-        return 0;
-    }
-    if (jim_op1_twi_command(RADIO, tune_status, 2) != JIM_TWI_OK) {
-        fail("no tune status (I2C)");
-        return 0;
-    }
-    for (int tries = 0; tries < 1000; tries++) { /* CTS within microseconds */
-        if (jim_op1_twi_status_read(RADIO, out, 8) != JIM_TWI_OK) {
-            fail("no tune status read (I2C)");
+    for (int tries = 0; tries < 1000; tries++) {
+        if (jim_op1_twi_status_read(RADIO, out, n) != JIM_TWI_OK) {
             return 0;
         }
         if (out[0] & CTS) {
-            r.waiting = 0;
             return 1;
         }
     }
-    fail("no CTS for the tune status");
     return 0;
 }
 
-static void say_station(const char *what, const uint8_t s[8])
+static void say_tuned(const char *what)
 {
-    char line[96], n[12];
-    const unsigned f = (unsigned)s[2] << 8 | s[3];
+    char line[80], n[12];
     jim_str_copy(line, sizeof line, what);
-    jim_decimal(n, (int32_t)(f / 100u));
+    jim_decimal(n, (int32_t)(r.freq / 100u));
     jim_str_append(line, sizeof line, n);
     jim_str_append(line, sizeof line, ".");
-    jim_decimal(n, (int32_t)(f % 100u / 10u));
+    jim_decimal(n, (int32_t)(r.freq % 100u / 10u));
     jim_str_append(line, sizeof line, n);
     jim_str_append(line, sizeof line, " MHz, RSSI ");
-    jim_decimal(n, s[4]);
+    jim_decimal(n, r.rssi);
     jim_str_append(line, sizeof line, n);
     jim_str_append(line, sizeof line, " dBuV, SNR ");
-    jim_decimal(n, s[5]);
+    jim_decimal(n, r.snr);
     jim_str_append(line, sizeof line, n);
     jim_str_append(line, sizeof line, " dB");
-    jim_str_append(line, sizeof line, (s[1] & 0x01u) ? ", valid" : "");
-    jim_str_append(line, sizeof line, (s[1] & 0x80u) ? ", the band's end" : "");
     say(line);
 }
 
-void jim_radio_start(void)
+void jim_op1_radio_power(int on)
 {
-    r.state = POWER;
-    r.waiting = 0;
-    r.found = 0;
+    if (on == r.on) {
+        return;
+    }
+    r.on = on;
+    if (on) {
+        if (r.state == OFF || r.state == FAILED) {
+            r.state = POWERING;
+            r.waiting = 0;
+            if (!r.want) { /* the last frequency again, or TE-BOOT's test's at the first start */
+                r.want = TUNE;
+                r.want_freq = r.freq ? r.freq : FREQ_START;
+            }
+        }
+        return;
+    }
+    if (r.state != OFF && r.state != FAILED) {
+        (void)jim_op1_twi_command(RADIO, power_down, sizeof power_down); /* AN332: from any powered state */
+        say("powered down");
+    }
+    r.state = OFF;
+    r.moving = 0;
 }
 
-void jim_radio_poll(uint32_t now_ms)
+int jim_op1_radio_tune(uint16_t freq)
+{
+    if (freq < FREQ_LOW || freq > FREQ_HIGH) {
+        return -1;
+    }
+    r.want = TUNE;
+    r.want_freq = freq;
+    return 0;
+}
+
+int jim_op1_radio_seek(int up)
+{
+    r.want = up ? SEEK_UP : SEEK_DOWN;
+    return 0;
+}
+
+int jim_op1_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
+{
+    if (r.state == FAILED) {
+        return -1;
+    }
+    *freq = r.freq ? r.freq : r.want_freq;
+    *rssi = r.state == READY || r.state == MOVING ? r.rssi : 0;
+    *snr = r.state == READY || r.state == MOVING ? r.snr : 0;
+    *busy = (uint8_t)(r.state != READY || r.moving || r.want != NONE);
+    return 0;
+}
+
+void jim_op1_radio_poll(uint32_t now_ms)
 {
     uint8_t s[9];
     switch (r.state) {
-    case POWER:
+    case POWERING:
         if (!r.waiting) {
             say("power up: FM receive, the crystal, analog out");
             send(power_up, sizeof power_up, now_ms);
-        } else if (cts(now_ms, CTS_MS) > 0) {
+        } else if (cts(now_ms) > 0) {
             r.waiting = 0;
             r.since = now_ms;
             r.state = CRYSTAL;
@@ -188,107 +213,84 @@ void jim_radio_poll(uint32_t now_ms)
         }
         break;
     case REV:
-        if (!r.waiting) {
-            send(get_rev, sizeof get_rev, now_ms);
-        } else if (cts(now_ms, CTS_MS) > 0) {
-            if (jim_op1_twi_status_read(RADIO, s, 9) != JIM_TWI_OK) {
-                fail("no revision (I2C)");
-                break;
-            }
-            char line[80], n[12];
-            jim_str_copy(line, sizeof line, "Si47");
-            jim_hex(n, s[1], 2);
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, ", firmware ");
-            const char fw[] = { (char)s[2], '.', (char)s[3], 0 };
-            jim_str_append(line, sizeof line, fw);
-            jim_str_append(line, sizeof line, ", component ");
-            const char cmp[] = { (char)s[6], '.', (char)s[7], 0 };
-            jim_str_append(line, sizeof line, cmp);
-            jim_str_append(line, sizeof line, ", revision ");
-            const char rev[] = { (char)s[8], 0 };
-            jim_str_append(line, sizeof line, rev);
-            say(line);
-            r.firmware[0] = s[2];
-            r.firmware[1] = s[3];
-            r.waiting = 0;
-            r.prop = 0;
-            r.state = PROPS;
+        if (!ask(get_rev, sizeof get_rev, s, 9)) {
+            fail("no revision (I2C)");
+            break;
         }
+        r.firmware[0] = s[2];
+        r.firmware[1] = s[3];
+        r.prop = 0;
+        r.state = PROPS;
         break;
     case PROPS: /* 0xFF00 first, for firmware 6.0 only (TE-BOOT's), then its properties */
         if (!r.waiting) {
             if (r.prop == 0 && !(r.firmware[0] == '6' && r.firmware[1] == '0')) {
                 r.prop = 1;
             }
-            if (r.prop == 0) {
-                send(debug_off, sizeof debug_off, now_ms);
-            } else {
-                send(properties[r.prop - 1], 6, now_ms);
-            }
-        } else if (cts(now_ms, CTS_MS) > 0) {
+            send(r.prop == 0 ? debug_off : properties[r.prop - 1], 6, now_ms);
+        } else if (cts(now_ms) > 0) {
             r.waiting = 0;
             if (++r.prop > sizeof properties / sizeof properties[0]) {
-                say("properties set (TE-BOOT's)");
-                r.state = TUNE;
+                r.state = READY;
             }
         }
         break;
-    case TUNE:
-        if (!r.waiting) {
-            send(tune_924, sizeof tune_924, now_ms);
-        } else if (tuned(now_ms, s)) {
-            say_station("tuned as TE-BOOT's test: ", s);
-            r.state = TO_BOTTOM;
+    case READY:
+        if (r.want != NONE) {
+            int ok;
+            if (r.want == TUNE) {
+                const uint8_t tune[] = { 0x20, 0x00, (uint8_t)(r.want_freq >> 8), (uint8_t)r.want_freq, 0x00 };
+                ok = send(tune, sizeof tune, now_ms); /* FM_TUNE_FREQ: its frequency within the listed range */
+            } else {
+                ok = send(r.want == SEEK_UP ? seek_up : seek_down, 2, now_ms);
+            }
+            r.want = NONE;
+            if (ok) {
+                r.moving = 1;
+                r.state = MOVING;
+            }
+        } else if ((int32_t)(now_ms - r.signal_at) >= 0) { /* the signal now, while tuned */
+            r.signal_at = now_ms + SIGNAL_MS;
+            if (ask(rsq_status, sizeof rsq_status, s, 8)) {
+                r.rssi = s[4];
+                r.snr = s[5];
+            }
         }
         break;
-    case TO_BOTTOM: /* seek down until the band's bottom */
-        if (!r.waiting) {
-            send(seek_down, sizeof seek_down, now_ms);
-        } else if (tuned(now_ms, s) && (s[1] & 0x80u)) {
-            say("at the band's bottom: scanning up");
-            r.state = SCAN;
+    case MOVING:
+        if (r.waiting == 1) {
+            if (cts(now_ms) > 0) {
+                r.waiting = 2;
+                r.since = now_ms;
+            }
+            break;
         }
-        break;
-    case SCAN:
-        if (!r.waiting) {
-            send(seek_up, sizeof seek_up, now_ms);
-        } else if (tuned(now_ms, s)) {
-            if (s[1] & 0x80u) {
-                char line[48], n[12];
-                jim_str_copy(line, sizeof line, "the scan is done: stations ");
-                jim_decimal(n, (int32_t)r.found);
-                jim_str_append(line, sizeof line, n);
-                say(line);
-                unsigned best = 0;
-                for (unsigned i = 1; i < r.found; i++) {
-                    best = r.rssi[i] > r.rssi[best] ? i : best;
-                }
-                r.back = r.found ? r.freq[best] : 0; /* seek down until there: seeks aren't repeatable enough to count */
-                r.state = r.found ? BACK : DONE;
+        {
+            uint8_t status = 0;
+            if (jim_op1_twi_command(RADIO, int_status, 1) != JIM_TWI_OK ||
+                jim_op1_twi_status_read(RADIO, &status, 1) != JIM_TWI_OK) {
+                fail("no interrupt status (I2C)");
                 break;
             }
-            say_station("station: ", s);
-            if (r.found < STATIONS) {
-                r.freq[r.found] = (uint16_t)(s[2] << 8 | s[3]);
-                r.rssi[r.found] = s[4];
-                r.snr[r.found] = s[5];
-                r.found++;
+            if (!(status & STCINT)) {
+                if (now_ms - r.since >= STC_MS) {
+                    fail("a tune or seek didn't complete (no STC)");
+                }
+                break;
             }
         }
-        break;
-    case BACK:
-        if (!r.waiting) {
-            send(seek_down, sizeof seek_down, now_ms);
-        } else if (tuned(now_ms, s)) {
-            if (((unsigned)s[2] << 8 | s[3]) == r.back) {
-                say_station("on the strongest: ", s);
-                r.state = DONE;
-            } else if (s[1] & 0x80u) {
-                say_station("the strongest wasn't found again; at ", s);
-                r.state = DONE;
-            }
+        if (!ask(tune_status, sizeof tune_status, s, 8)) {
+            fail("no tune status (I2C)");
+            break;
         }
+        r.freq = (uint16_t)(s[2] << 8 | s[3]);
+        r.rssi = s[4];
+        r.snr = s[5];
+        r.moving = 0;
+        r.waiting = 0;
+        r.signal_at = now_ms + SIGNAL_MS;
+        r.state = READY;
+        say_tuned((s[1] & 0x80u) ? "at the band's end: " : "tuned: ");
         break;
     default:
         break;

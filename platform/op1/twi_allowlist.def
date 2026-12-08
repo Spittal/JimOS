@@ -71,6 +71,10 @@ JIM_TWI_ALLOW(0x20, 0x15, 0x00, "E3")
 JIM_TWI_ALLOW(0x20, 0x15, 0x08, "E3")
 JIM_TWI_ALLOW(0x20, 0x15, 0x20, "E3")
 JIM_TWI_ALLOW(0x20, 0x15, 0x28, "E3")
+/* E211, E213: OLATB with B0 high, the panel's supply bits (3, 5) as they run: the codec's line input from the line-in
+ * jack, not the FM receiver (TE-BOOT's input selector); written only when OLATB reads 0x28 or 0x29. The owner's
+ * approval (SAFETY.md, approved inferred writes, 2026-12-08). */
+JIM_TWI_ALLOW(0x20, 0x15, 0x29, "E211")
 /* The Samsung panel path (E25). */
 JIM_TWI_ALLOW(0x20, 0x00, 0xCF, "E25") /* IODIRA: port A bits 4 and 5 outputs (bit 5: the Samsung panel's SPI chip select) */
 JIM_TWI_ALLOW(0x20, 0x00, 0xDF, "E25") /* IODIRA: bit 5 back to an input after the panel's set-up */
@@ -247,6 +251,11 @@ JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x14, 0x04, 0x00, 0x14) /* FM_SEEK_
 JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x40, 0x00, 0x00, 0x3F) /* RX_VOLUME = 63 */
 JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x11, 0x07, 0x00, 0x00) /* FM_ANTENNA_INPUT = 0 */
 JIM_TWI_COMMAND(0x11, 5, "E208", 0x20, 0x00, 0x24, 0x18, 0x00)       /* FM_TUNE_FREQ 92.40 MHz, as TE-BOOT's test */
+/* E213: FM_TUNE_FREQ at any frequency of the band, 64.00-108.00 MHz in 10 kHz units (bytes 2-3, big-endian), the
+ * antenna capacitor automatic (0); SAFETY.md S4's ranged command, the owner's approval (full tuning, 2026-12-08). */
+JIM_TWI_COMMAND_RANGE(0x11, 5, "DS AN332 207003A p20", 2, 6400, 10800, 0x20, 0x00, 0x00, 0x00, 0x00)
+JIM_TWI_COMMAND(0x11, 1, "DS AN332 207003A p17", 0x11)               /* POWER_DOWN: off when another input is chosen */
+JIM_TWI_COMMAND(0x11, 2, "DS AN332 207003A p24", 0x23, 0x00)         /* FM_RSQ_STATUS: the signal while tuned */
 JIM_TWI_COMMAND(0x11, 1, "DS AN332 207003A p20", 0x14)               /* GET_INT_STATUS: STCINT */
 JIM_TWI_COMMAND(0x11, 2, "DS AN332 207003A p22", 0x21, 0x08)         /* FM_SEEK_START: up, halt at the band's end */
 JIM_TWI_COMMAND(0x11, 2, "DS AN332 207003A p22", 0x21, 0x00)         /* FM_SEEK_START: down, halt */

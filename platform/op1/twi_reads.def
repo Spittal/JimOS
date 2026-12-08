@@ -36,6 +36,7 @@ JIM_TWI_READ(0x20, 0x0E, 1, "E3") /* INTFA */
 JIM_TWI_READ(0x20, 0x10, 1, "E3") /* INTCAPA */
 JIM_TWI_READ(0x20, 0x12, 1, "E3") /* GPIOA */
 JIM_TWI_READ(0x20, 0x14, 1, "E3") /* OLATA */
+JIM_TWI_READ(0x20, 0x14, 2, "E3 pair") /* OLATA/B: B0 checked before the line source is switched (E213) */
 JIM_TWI_READ(0x20, 0x0E, 2, "E3 pair") /* INTFA/B */
 JIM_TWI_READ(0x20, 0x10, 2, "E3 pair") /* INTCAPA/B */
 JIM_TWI_READ(0x20, 0x12, 2, "E3 pair") /* GPIOA/B */

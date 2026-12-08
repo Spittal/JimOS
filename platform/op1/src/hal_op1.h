@@ -40,4 +40,7 @@ uint32_t jim_hal_op1_blocks_at_max(void); /* E89: the blocks of 32 x 20 that pre
 /* E101: the strip buffer, lent to modules' idle() as fast scratch (jim_os_idle_scratch). */
 void *jim_hal_op1_idle_scratch(uint32_t *bytes);
 
+/* E213: the codec's line input from the jack (1) or the FM receiver (0): 0x20 OLATB B0. 0, or -1 if not switched. */
+int jim_op1_line_source(int jack);
+
 #endif

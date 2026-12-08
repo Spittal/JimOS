@@ -576,6 +576,29 @@ void jim_hal_clear(void *p, uint32_t bytes)
     }
 }
 
+/* E211, E213: the codec's line input from the line-in jack (1) or the FM receiver (0): expander 0x20's OLATB B0, as
+ * TE-BOOT's input selector sets it. Its other bits are the panel's supply (3, 5): written only from 0x28 or 0x29, the
+ * panel on, to 0x29 or 0x28 (SAFETY.md, approved inferred writes). 0, or -1 if not written (the read failed, or OLATB
+ * held anything else: standby's 0x00, say). */
+int jim_op1_line_source(int jack)
+{
+    uint8_t olat[2];
+    if (jim_op1_twi_read(0x20, 0x14, olat, 2) != JIM_TWI_OK || (olat[1] != 0x28u && olat[1] != 0x29u)) {
+        jim_hal_log(JIM_LOG_WARN, "input", "the line's source not switched: 0x20 OLATB not as it runs");
+        return -1;
+    }
+    const uint8_t want = jack ? 0x29u : 0x28u;
+    if (olat[1] == want) {
+        return 0;
+    }
+    const jim_twi_status status = jim_op1_twi_write(0x20, 0x15, want);
+    jim_hal_log(status == JIM_TWI_OK ? JIM_LOG_INFO : JIM_LOG_WARN, "input",
+                status != JIM_TWI_OK ? "the line's source: the write failed"
+                : jack               ? "the line's source: the jack"
+                                     : "the line's source: the radio");
+    return status == JIM_TWI_OK ? 0 : -1;
+}
+
 int jim_hal_sound_in_select(jim_sound_in source)
 {
     jim_op1_audio_input_usb(source == JIM_SOUND_IN_USB); /* E186: the render takes the computer's sound */
