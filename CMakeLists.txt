@@ -34,6 +34,8 @@ add_subdirectory(engines/belt)    # the granular synth (prototype)
 add_subdirectory(engines/toad)    # the formant synth (prototype)
 add_subdirectory(engines/collage) # the oscillator cluster (prototype)
 add_subdirectory(engines/fabric)  # the wavetable synth (prototype)
+add_subdirectory(engines/sink)    # the hard-sync synth
+add_subdirectory(engines/hottub)  # the analogue-model synth with lo-fi
 add_subdirectory(engines/tape)  # the tape (M4.7, tape.md)
 add_subdirectory(engines/drive)   # effects: the drive (M4.3)
 add_subdirectory(engines/eq)

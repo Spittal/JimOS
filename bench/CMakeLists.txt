@@ -108,3 +108,15 @@ target_link_libraries(bench_os_frame PRIVATE jim_os jim_engine_gears jim_engine_
                       jim_engine_mixer gcc) # libgcc last: the shell divides
 add_test(NAME bench_os_frame COMMAND bench_os_frame)
 set_tests_properties(bench_os_frame PROPERTIES LABELS bench)
+
+# Sink and Hot Tub, with Gears beside them for comparison; see bench_sink_hottub.c.
+jim_add_sim_executable(bench_sink_hottub bench_sink_hottub.c)
+target_link_libraries(bench_sink_hottub PRIVATE jim_engine_sink jim_engine_hottub jim_engine_gears jim_runtime jim_scenarios)
+add_test(NAME bench_sink_hottub COMMAND bench_sink_hottub)
+set_tests_properties(bench_sink_hottub PROPERTIES LABELS bench)
+
+# Sink's and Hot Tub's screens, every part showing; see bench_sink_hottub_screen.c.
+jim_add_sim_executable(bench_sink_hottub_screen bench_sink_hottub_screen.c)
+target_link_libraries(bench_sink_hottub_screen PRIVATE jim_engine_sink jim_engine_hottub jim_gfx gcc)
+add_test(NAME bench_sink_hottub_screen COMMAND bench_sink_hottub_screen)
+set_tests_properties(bench_sink_hottub_screen PROPERTIES LABELS bench)

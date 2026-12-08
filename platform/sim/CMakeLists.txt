@@ -5,3 +5,4 @@ target_link_libraries(jimos-sim PRIVATE jim_os jim_engine_gears jim_engine_safea
                       jim_engine_delay jim_engine_reverb jim_engine_endless jim_engine_arp jim_engine_metronome
                       jim_engine_mixer jim_engine_recorder jim_engine_lfo)
 target_link_libraries(jimos-sim PRIVATE jim_engine_opto jim_engine_filter) # E19x-optofilter
+target_link_libraries(jimos-sim PRIVATE jim_engine_sink jim_engine_hottub) # the hard-sync and analogue-model synths

@@ -24,6 +24,8 @@
 #include "jim/engines/sine.h"
 #include "jim/engines/gears.h"
 #include "jim/engines/tape.h"
+#include "jim/engines/sink.h"
+#include "jim/engines/hottub.h"
 #include "support/state_host.h"
 #include "support/test.h"
 
@@ -168,6 +170,7 @@ static void test_every_module(void)
         &jim_engine_recorder, &jim_engine_delay, &jim_engine_reverb,  &jim_engine_lfo,       &jim_engine_tape,
         &jim_engine_drive,    &jim_engine_eq,
         &jim_engine_opto,     &jim_engine_filter,
+        &jim_engine_sink,     &jim_engine_hottub,
     };
     for (unsigned i = 0; i < sizeof modules / sizeof modules[0]; i++) {
         check_module(modules[i]);
