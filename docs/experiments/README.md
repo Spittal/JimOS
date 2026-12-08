@@ -9563,3 +9563,24 @@ one way and not the other).
 **Not done:** hearing it: its analog output reaches the codec by a path not yet known; de-emphasis is TE-BOOT's
 50 us (Europe's), North America's is 75 us; nothing in jimos-os uses the radio yet.
 
+## E211: Where the radio's sound goes: the codec's line input, through a switch on expander 0x20's B0 (static) (2026-12-08)
+
+TE-BOOT's crosstalk tests ("Test %d. No crosshearing radio -> line in" and the rest, L1 code around 0xFFA08338) call
+an input selector (0xFFA062A0, its two jump tables at 0xFF803434 and 0xFF803448) with 0 (the mic), 1 and 2, and tune
+the radio to 88.10 MHz ("Set frequency 88.1 MHz") with 2 selected. Read statically, nothing copied:
+
+| Selector | 0x20 OLATB B1 | 0x20 OLATB B0 | Codec R4 INSEL (bit 2; its copy at 0xFF906046 + 2 x 4) | Source |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 1: the mic | the built-in mic |
+| 1 | 0 | **1** | 0: the line input | **the line-in jack** |
+| 2 | 0 | **0** | 0: the line input | **the radio** |
+
+(0x3826 sets a bit of an expander's register, 0x3874 clears it: expander 0 is 0x20, register 0x15 its OLATB; E208's
+reset reads the same way. 0xFFA06192 sets the mask in the codec register's copy and writes it, 0xFFA061C2 clears it.)
+
+**So** the radio and the jack share the codec's line input through an analog switch on 0x20's B0: 0 the radio, 1 the
+jack. TE-BOOT leaves B0 at 0 and JimOS never sets it: **JimOS's "line in" (R4 0x010, E81) has always listened to the
+radio's output**, silent until the radio was powered up (E210); E81 never tested sound through the jack. Hearing the
+jack needs B0 at 1: a write to 0x20, a power device (its port B also switches the panel's supply, i2c-bus.md), with
+this static reading as its evidence: the owner's approval.
+
