@@ -8844,3 +8844,44 @@ the key icons, the sequencer key, Fabric at the top), E190 (the screen stream at
 the setup restored, high speed, no warning, 0 late; recorded twice from it, the stream 0 dropped, turns logged; the
 stack's least free 404 bytes while streaming, 760 before); the emulator gate. The nets skipped (the owner: big
 milestones only). Not installed: the owner's copy.
+
+## E19x-chefverb: Chef (a four-band saturator) and Halo (a lush reverb with a shimmer) (2026-12-07, chefverb lane)
+
+Two new effects (the owner's asks), simulator only, no unit.
+
+**Chef** (`engines/chef`, `org.jimos.chef`): the sound split at 200 Hz, 1 kHz and 4 kHz by three complementary SVF
+lowpasses (each band is what the split before left minus its lowpass, so the four sum back to the input exactly: with
+every band off the output is the input but for the DC blocker). Each band: a gain (-12 to +30 dB, "heat"), the cubic
+soft clip made lopsided by a bias (warmth: even harmonics, as a triode), the bias's DC taken out, and a level match
+comp = sqrt(1 + (0.1 G)^2) / G: unity small-signal gain under the knee, a fixed level once it clips. Measured (host,
+`tools/audio_stats.py`): gears' chords -24.1 dB rms in, -24.0 at the defaults, -23.9 with every band at half heat,
+-21.3 at full (brighter: centroid 1.4 kHz to 2.4 kHz); a sine at -18 dBFS within 3 dB at full heat in any band; a
+full-scale sine squashed by up to 15 dB at full heat. A first try compensated by gain^-0.85 alone: loud bands came out
+20 dB down; a second glided the gain and its match separately and swelled 10 dB in between (now the control glides and
+both are looked up from it). The high band's output passes a lowpass that closes with its heat (open to about 11 kHz).
+Controls: blue low, green mid, white hi-mid, orange high heat; shift warmth, tone, mix, level. Picture: four pans in the
+encoders' colours (skillet, wok, small pan, griddle), flames as tall as the heat, and sizzle (bubbles, steam, the
+griddle's sparks) from each band's level times its gain, smoothed over 0.2 s, in octaves against the knee.
+
+**Halo** (`engines/halo`, `org.jimos.halo`): pre-delay (to 200 ms), four allpass diffusers, an eight-line FDN (prime
+lengths 1399-4457 frames times 0.35-1) mixed by the 8x8 Hadamard matrix (adds only; the 1/sqrt 8 folded into the gains),
+a one-pole damping per line, gains for an exact RT60 (1.2 s to 18 s, "space" with the size), half the lines drifting
+(0.13-0.43 Hz, up to 20 frames: motion) against metallic ringing, the two sides two more rows of the matrix (free).
+Shimmer: the tank's left side band-passed (150 Hz-5 kHz) into a ring read by two heads at double speed, triangle
+windows half a window (46 ms) apart, fed back into the diffusers. Without the 150 Hz highpass the shimmer loop held DC
+(an octave up, DC is DC) and ran away to full scale after 6 s at the longest space; with it, every setting decays
+(tested 10 s at the extremes). Measured: RT60 within 15% of the set 1.2 s and 4.65 s (Schroeder T30, motion off); the
+sides' correlation under 0.5; frozen within 1 dB for 30 s; the octave -21 dB under a held sine at full shimmer.
+A first damping range (one-pole a = 0.16-0.86) cut 5 kHz by 9 dB a second even at its brightest: now a = 0.45 to open.
+Picture: rings in perspective born at the middle, travelling out with the tail's level, fading sooner when dark,
+reaching as far as the space; white sparks on them with the shimmer; still when frozen.
+
+**Cycles** (`bench/bench_effect.c`, Blackfin simulator, 32-frame stereo blocks, no SDRAM model; the budget is 9070 a
+frame): reverb 438 (defaults), chef 981 (defaults), 1084 (full heat), 622 (all off); halo 994 (defaults), 818 (motion
+off: the lines read whole), 1244 (shimmer on, space gliding). After two passes: halo was 1305 (all eight lines drifting,
+the sides summed per line, the shimmer's heads always read); chef 1067 (the finish's tone, mix and level always run).
+Both are about 2x the reverb: the next places to look are Chef's three SVF splits (about 300 a frame) and Halo's
+per-line damping (about 180). Not measured on the unit.
+
+**Not done:** listening (renders checked by numbers only); the unit's cost (SDRAM bursts: Halo moves 13 rings of 16
+words a sub-block, the reverb 9); oversampling (Chef's top bands alias when driven hard, as the drive does).

@@ -11,6 +11,8 @@
 #include "jim/engines/delay.h"
 #include "jim/engines/reverb.h"
 #include "jim/engines/lfo.h"
+#include "jim/engines/chef.h"
+#include "jim/engines/halo.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/platform/sim.h"
 
@@ -21,7 +23,8 @@
 #define BLOCKS 200u
 
 static uint64_t state_memory[256];
-static uint64_t bulk_memory[360000u / 8u]; /* the delay's and the reverb's lines: SDRAM on the unit, not modelled here */
+static uint64_t bulk_memory[360000u / 8u]; /* the delay's, the reverb's and Halo's lines: SDRAM on the unit, not
+                                              * modelled here */
 static uint64_t audio_scratch[1024u / 8u];  /* the host's fast scratch (ADR 0009: at least 1 KB) */
 
 /* with_bulk: give the module its bulk and the audio scratch (the drive's and the EQ's figures are without: the EQ's
@@ -171,6 +174,35 @@ int main(void)
     };
     failed |= bench_with(&jim_engine_reverb, "defaults", 0, 0, 1);
     failed |= bench_with(&jim_engine_reverb, "size gliding", resizing, 1, 1);
+    /* Chef: three splits and four clippers a channel; a band off is passed clean (its clipper skipped). */
+    static const jim_event all_heat[] = {
+        { .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_LOW, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_MID, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_HI_MID, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_HIGH, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_TONE, .value = 10000 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_MIX, .value = 20000 },
+    };
+    static const jim_event all_off[] = {
+        { .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_LOW, .value = 0 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_MID, .value = 0 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_HI_MID, .value = 0 },
+        { .type = JIM_EVENT_PARAM, .param = JIM_CHEF_PARAM_HIGH, .value = 0 },
+    };
+    failed |= bench(&jim_engine_chef, "defaults", 0, 0);
+    failed |= bench(&jim_engine_chef, "all four at full heat", all_heat, 6);
+    failed |= bench(&jim_engine_chef, "all four off", all_off, 4);
+    /* Halo: thirteen rings in bulk, read and written in bursts; eight drifting lines, interpolated. */
+    static const jim_event still[] = { /* no drift: the lines read whole, uninterpolated */
+        { .type = JIM_EVENT_PARAM, .param = JIM_HALO_PARAM_MOTION, .value = 0 },
+    };
+    static const jim_event shimmering[] = { /* the shimmer, and the space gliding all the way */
+        { .type = JIM_EVENT_PARAM, .param = JIM_HALO_PARAM_SHIMMER, .value = Q15_MAX },
+        { .type = JIM_EVENT_PARAM, .param = JIM_HALO_PARAM_SPACE, .value = 0 },
+    };
+    failed |= bench_with(&jim_engine_halo, "defaults", 0, 0, 1);
+    failed |= bench_with(&jim_engine_halo, "still", still, 1, 1);
+    failed |= bench_with(&jim_engine_halo, "shimmer, space gliding", shimmering, 2, 1);
     /* The LFO: once a period, not per frame. */
     static const jim_event random_shape[] = {
         { .type = JIM_EVENT_PARAM, .param = JIM_LFO_PARAM_SHAPE, .value = Q15_MAX },

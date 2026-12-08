@@ -39,6 +39,8 @@ add_subdirectory(engines/drive)   # effects: the drive (M4.3)
 add_subdirectory(engines/eq)
 add_subdirectory(engines/delay)   # M5: the delay and the reverb (docs/plans/m5-effects.md)
 add_subdirectory(engines/reverb)
+add_subdirectory(engines/chef)    # the four-band saturator
+add_subdirectory(engines/halo)    # the lush reverb with a shimmer
 add_subdirectory(engines/lfo)     # M5: the LFO, a modulator
 add_subdirectory(engines/drumsynth)
 add_subdirectory(engines/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)

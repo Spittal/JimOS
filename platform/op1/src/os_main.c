@@ -24,6 +24,7 @@
 #include "gauge.h"
 #include "jim/os.h"
 #include "jim/engines/arp.h"
+#include "jim/engines/chef.h"
 #include "jim/engines/delay.h"
 #include "jim/engines/drive.h"
 #include "jim/engines/drumsampler.h"
@@ -45,6 +46,7 @@
 #include "jim/engines/collage.h"
 #include "jim/engines/fabric.h"
 #include "jim/engines/gears.h"
+#include "jim/engines/halo.h"
 #include "jim/engines/tape.h"
 #include "jim/platform/op1_audio.h"
 #include "jim/platform/op1_cache.h"
@@ -769,6 +771,8 @@ int main(void)
         jim_os_catalogue_add(&jim_engine_eq);
         jim_os_catalogue_add(&jim_engine_delay); /* M5 (ADR 0009): the effects, the sequencers, the library */
         jim_os_catalogue_add(&jim_engine_reverb);
+        jim_os_catalogue_add(&jim_engine_chef);
+        jim_os_catalogue_add(&jim_engine_halo);
         jim_os_catalogue_add(&jim_engine_endless);
         jim_os_catalogue_add(&jim_engine_arp);
         jim_os_catalogue_add(&jim_engine_library);

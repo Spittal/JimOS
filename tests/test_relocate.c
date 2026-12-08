@@ -6,6 +6,7 @@
  * keep running in slow memory on the unit (the core checks for pointers before moving), and fail here first.
  */
 #include "jim/engines/arp.h"
+#include "jim/engines/chef.h"
 #include "jim/engines/delay.h"
 #include "jim/engines/drive.h"
 #include "jim/engines/drumsampler.h"
@@ -21,6 +22,7 @@
 #include "jim/engines/sampler.h"
 #include "jim/engines/sine.h"
 #include "jim/engines/gears.h"
+#include "jim/engines/halo.h"
 #include "jim/engines/tape.h"
 #include "support/state_host.h"
 #include "support/test.h"
@@ -165,6 +167,7 @@ static void test_every_module(void)
         &jim_engine_library,  &jim_engine_endless, &jim_engine_arp,   &jim_engine_metronome, &jim_engine_mixer,
         &jim_engine_recorder, &jim_engine_delay, &jim_engine_reverb,  &jim_engine_lfo,       &jim_engine_tape,
         &jim_engine_drive,    &jim_engine_eq,
+        &jim_engine_chef,     &jim_engine_halo,
     };
     for (unsigned i = 0; i < sizeof modules / sizeof modules[0]; i++) {
         check_module(modules[i]);
