@@ -22,7 +22,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import op1_usb  # noqa: E402
 
-W, H, FPS = 960, 600, 30  # platform/sim/main.c's record frames
+CELL, X0, Y0 = 128, 40, 40  # platform/sim/main.c's record frames: the OP-1's grid of 17 cells by 6
+W, H, FPS = X0 + 17 * CELL + 80 + X0, Y0 + 6 * CELL + Y0, 30
+SCREEN_X, SCREEN_Y = X0 + 4 * CELL + 16, Y0 + 8  # the screen at 1.5x, 480 x 240
 SKIP = 1.0                # seconds of sound dropped at the start
 LOG_REQUEST, INPUT_REQUEST, STREAM_REQUEST, HEADER = 3, 6, 14, 16  # tools/jimos.py's, E37, E61, E188
 LINE = re.compile(r"\[\s*(\d+)\.(\d{3})\] \w+\s+input: (\S+) (down|up)$")
@@ -40,16 +42,25 @@ def now() -> float:
 
 
 def boxes() -> dict[str, tuple[int, int, int, int]]:
-    """Each key's rectangle in the drawing (x0, y0, x1, y1), as platform/sim/main.c's record_frame() lays them."""
-    out = {}
-    for i, k in enumerate(KEYS):
-        out[k] = (40 + i * 68, 400, 40 + i * 68 + 64, 436) if i < 13 else \
-            (40 + (i - 13) * 51, 444, 40 + (i - 13) * 51 + 48, 480)
+    """Each key's rectangle in the drawing (x0, y0, x1, y1), on platform/sim/main.c's record_frame() grid."""
+    def cell(col: int, row: int, cols: int = 1, rows: int = 1) -> tuple[int, int, int, int]:
+        return (X0 + col * CELL, Y0 + row * CELL, X0 + (col + cols) * CELL, Y0 + (row + rows) * CELL)
+    out = {"help": cell(2, 1), "tempo": cell(3, 1), "mic": cell(16, 0), "usb": cell(16, 1), "seq": cell(16, 2)}
+    for i, k in enumerate(["synth", "drum", "tape", "mixer", "t1", "t2", "t3", "t4"] + [f"s{n}" for n in range(1, 9)]):
+        out[k] = cell(i, 2)
+    for r, row in enumerate([["lift", "drop", "split"], ["rec", "play", "stop"], ["left", "right", "shift"]]):
+        for i, k in enumerate(row):
+            out[k] = cell(i, 3 + r)
     for e, k in enumerate(ENCODERS):
-        cx, cy = 745 + 55 * e, 120
-        out[k] = (cx - 26, cy - 26, cx + 27, cy + 27)
-    for n, k in enumerate(NOTES):
-        out[k] = (40 + n * 36, 492, 40 + n * 36 + 34, 572)
+        out[k] = cell(8 + 2 * e, 0, 2, 2)
+    white = 0
+    for k in NOTES:
+        if k.endswith("#"):
+            cx, cy = X0 + (3 + white) * CELL, Y0 + 3 * CELL + CELL // 2
+            out[k] = (cx - 47, cy - 47, cx + 48, cy + 48)
+        else:
+            out[k] = cell(3 + white, 4, 1, 2)
+            white += 1
     return out
 
 
@@ -89,15 +100,17 @@ def compose(base: bytes, lit: bytes, frame, held: set, box: dict) -> bytes:
                 canvas[a:b] = lit[a:b]
     if frame:
         width, height, (r, g, b) = frame
-        for y in range(min(height, 160)):
-            row = bytearray(min(width, 320) * 6)
-            for plane, at in ((r, 0), (g, 1), (b, 2)):
-                line = plane[y::height][:320]
-                row[at::6] = line
-                row[at + 3::6] = line
-            for dy in (0, 1):
-                a = ((50 + 2 * y + dy) * W + 50) * 3
-                canvas[a:a + len(row)] = row
+        if width == 320 and height == 160:
+            rows = []
+            for y in range(160):  # 1.5x: output 3k and 3k+1 from input 2k, 3k+2 from 2k+1 (as main.c's (x * 2) / 3)
+                row = bytearray(480 * 3)
+                for plane, at in ((r, 0), (g, 1), (b, 2)):
+                    line = plane[y::height]
+                    row[at::9], row[at + 3::9], row[at + 6::9] = line[0::2], line[0::2], line[1::2]
+                rows.append(row)
+            for oy in range(240):
+                a = ((SCREEN_Y + oy) * W + SCREEN_X) * 3
+                canvas[a:a + 480 * 3] = rows[(oy * 2) // 3]
     return bytes(canvas)
 
 

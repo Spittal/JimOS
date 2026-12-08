@@ -396,15 +396,22 @@ static void render_audio(void)
     }
 }
 
-/* The video's frame: an original plain drawing (never TE's artwork), the screen at 2x with sharp pixels where it sits,
- * the four encoders by colour to its right, the other keys as labelled boxes in two rows, the 24 keyboard keys below
- * (sharps darker); a held key lit, an encoder lit for 150 ms after a turn or while pressed. */
+/* The video's frame: an original plain drawing (never TE's artwork) laid out as the OP-1 is (the OP-1 guide v2.2, §2,
+ * "layout", and the figure in §4): a grid of 17 key cells by 6. Top left the speaker, the volume knob, help and tempo;
+ * the display over four cells by two (the screen at 1.5x, sharp pixels); the four encoders, two cells each; mic and COM
+ * at the right. The third row: the mode keys, T1-T4, the sound keys 1-8 and seq. Below at the left: lift, drop, split;
+ * rec, play, stop; left, right, shift; to their right the keyboard, the naturals two cells tall, the sharps as round
+ * keys above them. A held key lit, an encoder lit for 150 ms after a turn or while pressed. tools/device_record.py
+ * draws the unit's recordings with this drawing and the same cells (keep the two in step). */
 /* `record` (the USB plan's step 7): what is held and turned, for the frames' drawing. */
 static uint8_t held[JIM_KEY_COUNT];
 static uint32_t turned_at[JIM_ENCODER_COUNT] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
 
-#define REC_W 960
-#define REC_H 600
+#define REC_CELL 128
+#define REC_X0 40
+#define REC_Y0 40
+#define REC_W (REC_X0 + 17 * REC_CELL + 80 + REC_X0) /* 2336: the cells, the LEDs' strip, the margins */
+#define REC_H (REC_Y0 + 6 * REC_CELL + REC_Y0)      /* 848 */
 #define REC_FPS 30u
 static FILE *record_out;
 static uint32_t record_next; /* the next frame's number: its time is number / 30 s */
@@ -421,52 +428,100 @@ static void disc(const jim_canvas *c, int cx, int cy, int r, jim_rgb565 colour)
     }
 }
 
-static void key_box(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_key key, jim_rgb565 face, int label)
+#define REC_LIT JIM_RGB(255, 214, 64)
+#define REC_EDGE JIM_RGB(150, 152, 150)
+#define REC_FACE JIM_RGB(232, 232, 228)
+#define REC_INK JIM_RGB(40, 40, 42)
+
+static int cell_x(int col)
 {
-    const jim_rgb565 lit = JIM_RGB(255, 214, 64);
-    jim_fill(c, x0, y0, x1, y1, JIM_RGB(70, 72, 74));
-    jim_fill(c, x0 + 2, y0 + 2, x1 - 2, y1 - 2, held[key] ? lit : face);
-    if (label) {
-        const char *name = jim_key_name(key);
-        const int w = jim_text_width(1, name);
-        jim_text(c, (x0 + x1 - w) / 2, (y0 + y1) / 2 - 3, 1, name, JIM_RGB(30, 30, 30));
-    }
+    return REC_X0 + col * REC_CELL;
+}
+
+static int cell_y(int row)
+{
+    return REC_Y0 + row * REC_CELL;
+}
+
+/* A square key in one cell: its face, a ring engraved on it, its name. */
+static void square_key(const jim_canvas *c, int col, int row, jim_key key)
+{
+    const int x = cell_x(col), y = cell_y(row), m = REC_CELL / 2;
+    jim_fill(c, x + 6, y + 6, x + REC_CELL - 6, y + REC_CELL - 6, REC_EDGE);
+    const jim_rgb565 face = held[key] ? REC_LIT : REC_FACE;
+    jim_fill(c, x + 9, y + 9, x + REC_CELL - 9, y + REC_CELL - 9, face);
+    disc(c, x + m, y + m, 44, REC_EDGE);
+    disc(c, x + m, y + m, 41, face);
+    const char *name = jim_key_name(key);
+    jim_text(c, x + m - jim_text_width(2, name) / 2, y + m - 7, 2, name, REC_INK);
 }
 
 static void record_frame(void)
 {
     const jim_canvas c = { record_pixels, REC_W, REC_H, REC_W, 0, 0, 0 };
     jim_fill(&c, 0, 0, REC_W, REC_H, JIM_RGB(24, 24, 26));
-    jim_fill(&c, 20, 20, REC_W - 20, REC_H - 20, JIM_RGB(200, 202, 198)); /* the body */
-    jim_fill(&c, 40, 40, 700, 380, JIM_RGB(0, 0, 0));                     /* the screen's window */
-    for (int y = 0; y < 320 && y / 2 < shown.height; y++) {
-        for (int x = 0; x < 640 && x / 2 < shown.width; x++) {
-            record_pixels[(50 + y) * REC_W + 50 + x] = shown.pixels[(y / 2) * shown.stride + x / 2];
+    jim_fill(&c, 16, 16, REC_W - 16, REC_H - 16, JIM_RGB(205, 207, 203)); /* the body */
+    /* the speaker: a grille of holes over two cells by two */
+    jim_fill(&c, cell_x(0) + 6, cell_y(0) + 6, cell_x(2) - 6, cell_y(2) - 6, REC_FACE);
+    for (int y = cell_y(0) + 26; y < cell_y(2) - 20; y += 14) {
+        for (int x = cell_x(0) + 26; x < cell_x(2) - 20; x += 14) {
+            disc(&c, x, y, 3, JIM_RGB(170, 172, 170));
+        }
+    }
+    disc(&c, cell_x(2) + REC_CELL / 2, cell_y(0) + REC_CELL / 2, 46, REC_EDGE); /* the volume knob */
+    disc(&c, cell_x(2) + REC_CELL / 2, cell_y(0) + REC_CELL / 2, 42, JIM_RGB(245, 245, 242));
+    square_key(&c, 2, 1, JIM_KEY_HELP);
+    square_key(&c, 3, 1, JIM_KEY_TEMPO);
+    /* the display: four cells by two, the screen at 1.5x (480 x 240) in its middle */
+    jim_fill(&c, cell_x(4) + 4, cell_y(0) + 4, cell_x(8) - 4, cell_y(2) - 4, JIM_RGB(0, 0, 0));
+    const int sx = cell_x(4) + 16, sy = cell_y(0) + 8;
+    for (int y = 0; y < 240 && (y * 2) / 3 < shown.height; y++) {
+        for (int x = 0; x < 480 && (x * 2) / 3 < shown.width; x++) {
+            record_pixels[(sy + y) * REC_W + sx + x] = shown.pixels[((y * 2) / 3) * shown.stride + (x * 2) / 3];
         }
     }
     static const jim_rgb565 encoder[4] = { JIM_RGB(60, 128, 224), JIM_RGB(60, 200, 100), JIM_RGB(240, 240, 240),
                                            JIM_RGB(240, 140, 40) };
-    for (int e = 0; e < 4; e++) {
-        const int cx = 745 + 55 * e, cy = 120;
+    for (int e = 0; e < 4; e++) { /* the encoders: two cells by two each */
+        const int x = cell_x(8 + 2 * e), y = cell_y(0), m = REC_CELL;
         const int on = held[JIM_KEY_ENC1 + e] || now_ms - turned_at[e] < 150u;
-        disc(&c, cx, cy, 25, on ? JIM_RGB(255, 214, 64) : JIM_RGB(70, 72, 74));
-        disc(&c, cx, cy, 21, encoder[e]);
-        jim_text(&c, cx - 10, cy + 32, 1, jim_key_name((jim_key)(JIM_KEY_ENC1 + e)), JIM_RGB(30, 30, 30));
+        jim_fill(&c, x + 6, y + 6, x + 2 * m - 6, y + 2 * m - 6, REC_EDGE);
+        jim_fill(&c, x + 9, y + 9, x + 2 * m - 9, y + 2 * m - 9, REC_FACE);
+        disc(&c, x + m, y + m, 92, on ? REC_LIT : REC_EDGE);
+        disc(&c, x + m, y + m, 84, encoder[e]);
+        jim_fill(&c, x + m - 6, y + m - 60, x + m + 6, y + m + 60, JIM_RGB(250, 250, 248)); /* its mark */
     }
-    const jim_rgb565 face = JIM_RGB(236, 236, 232);
-    for (int k = JIM_KEY_HELP; k <= JIM_KEY_SPLIT; k++) { /* help to split: the first row */
-        const int i = k - JIM_KEY_HELP, x = 40 + i * 68;
-        key_box(&c, x, 400, x + 64, 436, (jim_key)k, face, 1);
+    square_key(&c, 16, 0, JIM_KEY_MIC);
+    square_key(&c, 16, 1, JIM_KEY_USB);
+    for (int k = 0; k < 17; k++) { /* the third row: synth to mixer, T1-T4, sounds 1-8, seq */
+        square_key(&c, k, 2, k < 4 ? (jim_key)(JIM_KEY_SYNTH + k) : k < 8 ? (jim_key)(JIM_KEY_T1 + k - 4)
+                             : k < 16 ? (jim_key)(JIM_KEY_S1 + k - 8) : JIM_KEY_SEQ);
     }
-    for (int k = JIM_KEY_S1; k <= JIM_KEY_USB; k++) { /* s1 to com: the second */
-        const int i = k - JIM_KEY_S1, x = 40 + i * 51;
-        key_box(&c, x, 444, x + 48, 480, (jim_key)k, face, 1);
+    static const jim_key left[3][3] = { { JIM_KEY_LIFT, JIM_KEY_DROP, JIM_KEY_SPLIT },
+                                        { JIM_KEY_REC, JIM_KEY_PLAY, JIM_KEY_STOP },
+                                        { JIM_KEY_LEFT, JIM_KEY_RIGHT, JIM_KEY_SHIFT } };
+    for (int r = 0; r < 3; r++) {
+        for (int k = 0; k < 3; k++) {
+            square_key(&c, k, 3 + r, left[r][k]);
+        }
     }
-    for (int n = 0; n < 24; n++) { /* the keyboard, f3 to e5 */
-        static const uint8_t sharp[12] = { 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0 }; /* from F */
-        const int x = 40 + n * 36;
-        key_box(&c, x, 492, x + 34, 572, (jim_key)(JIM_KEY_NOTE_0 + n),
-                sharp[n % 12] ? JIM_RGB(90, 92, 94) : face, 0);
+    /* the keyboard, F3 to E5: 14 naturals from the fourth column, two cells tall; the sharps above, round */
+    static const uint8_t sharp[12] = { 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0 }; /* from F */
+    for (int n = 0, white = 0; n < 24; n++) {
+        const jim_key key = (jim_key)(JIM_KEY_NOTE_0 + n);
+        if (sharp[n % 12]) {
+            const int cx = cell_x(3 + white), cy = cell_y(3) + REC_CELL / 2;
+            disc(&c, cx, cy, 46, REC_EDGE);
+            disc(&c, cx, cy, 42, held[key] ? REC_LIT : JIM_RGB(96, 98, 100));
+            continue;
+        }
+        const int x = cell_x(3 + white), y = cell_y(4);
+        jim_fill(&c, x + 6, y + 6, x + REC_CELL - 6, y + 2 * REC_CELL - 6, REC_EDGE);
+        jim_fill(&c, x + 9, y + 9, x + REC_CELL - 9, y + 2 * REC_CELL - 9, held[key] ? REC_LIT : REC_FACE);
+        white++;
+    }
+    for (int i = 0; i < 5; i++) { /* the VU and battery LEDs, at the right edge */
+        disc(&c, cell_x(17) + 40, cell_y(2) + 40 + i * 36, 6, JIM_RGB(170, 172, 170));
     }
     static uint8_t rgb[REC_W * REC_H * 3];
     for (int i = 0; i < REC_W * REC_H; i++) {

@@ -685,7 +685,7 @@ def do(args: list[str]) -> int:
     return 0
 
 
-RECORD_SIZE = (960, 600)  # jimos-sim's `record` frames (platform/sim/main.c)
+RECORD_SIZE = (2336, 848)  # jimos-sim's `record` frames (platform/sim/main.c)
 
 
 def record(commands: str, rest: list[str]) -> int:

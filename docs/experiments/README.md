@@ -8759,6 +8759,13 @@ keeping what it has, and the video's length is the stream's end less the sound's
 SIGINT to the tool alone, 6.4 s (159 screens, the four key events); to the whole process group, as a terminal's Ctrl-C,
 5.7 s; no recorder left running either time.
 
+**The OP-1's layout** (the owner, the same day): the recording's drawing (`platform/sim/main.c`, shared by
+`device_record.py`) is now the unit's grid from the OP-1 guide v2.2 (§2 and the figure in §4), drawn plainly: 17 key
+cells by 6 (128 px each; the video 2336 x 848): the speaker, the volume knob, help and tempo; the display over four
+cells by two with the screen at 1.5x; the four encoders, two cells each; mic and COM; the mode keys, T1-T4, the
+sounds and seq; lift/drop/split, rec/play/stop, left/right/shift; the keyboard's naturals two cells tall, the sharps
+round above them. Checked in the simulator and from the unit (SOUND31).
+
 
 ## SOUND30: the release checks (2026-12-07, platform lane; the owner: the utility stack in, then an image)
 
