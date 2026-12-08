@@ -118,7 +118,7 @@ static void test_tap(void)
 }
 
 /* The click: play starts it, every beat at 120 BPM (22,050 frames), the bar's first (88,200) an octave up and louder;
- * stop and white (the click's level) all the way down silence it. */
+ * stop and orange (the click's level) all the way down silence it. */
 static const jim_event click_events[] = {
     KEY(F(10), JIM_MKEY_PLAY),
     PARAM(F(300), JIM_METRONOME_PARAM_LEVEL, 0),
@@ -155,7 +155,7 @@ static void test_click(void)
     CHECK_EQ_I(first_sound(44100 + 2000, frames), 66150);
     CHECK_EQ_I(first_sound(66150 + 2000, frames), 88200);
     CHECK(peak(88200, 1764) > peak(66150, 1764) * 3 / 2); /* the bar's first: louder */
-    CHECK_EQ_I(first_sound(F(300), F(320)), -1);          /* white down: off */
+    CHECK_EQ_I(first_sound(F(300), F(320)), -1);          /* orange down: off */
     CHECK(first_sound(F(320), F(380)) > 0);
     CHECK_EQ_I(first_sound(F(380) + 1800, frames), -1);   /* stopped */
     CHECK_EQ_I(h, GOLDEN_CLICK);
@@ -193,11 +193,27 @@ static void test_groove(void)
     CHECK_EQ_I(host_state.groove.amount, -100);
 }
 
+/* Orange pressed turns the click off and, pressed again, on at the level it had (the owner, 2026-12-07). */
+#define TAP(f, t) { .frame = (f), .type = JIM_EVENT_TAP, .param = (t) }
+static void test_click_toggle(void)
+{
+    static const jim_event events[] = {
+        KEY(0, JIM_MKEY_PLAY), TAP(30000, JIM_METRONOME_TAP_CLICK), TAP(70000, JIM_METRONOME_TAP_CLICK),
+    };
+    const script s = { events, 3 };
+    run(&s, F(400), 64);
+    CHECK_EQ_I(first_sound(0, F(400)), 22050);         /* on */
+    CHECK_EQ_I(first_sound(30000, 70000), -1);         /* pressed: off (beats at 44100 and 66150 silent) */
+    CHECK_EQ_I(first_sound(70000, F(400)), 88200);     /* pressed again: on */
+    CHECK(peak(88200, 1764) > peak(22050, 1764) * 3 / 2); /* the bar's first, at the level kept */
+}
+
 int main(void)
 {
     RUN(test_tempo);
     RUN(test_tap);
     RUN(test_click);
+    RUN(test_click_toggle);
     RUN(test_groove);
     return test_summary();
 }

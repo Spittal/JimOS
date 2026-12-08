@@ -10,11 +10,14 @@
 enum {
     JIM_METRONOME_PARAM_TEMPO, /* blue: endless, a BPM a detent (40-300) */
     JIM_METRONOME_PARAM_METER, /* green: beats a bar, 2 to 7 (choices; 4 to start) */
-    JIM_METRONOME_PARAM_LEVEL, /* white: the click's level; all the way down, off */
-    JIM_METRONOME_PARAM_GROOVE, /* orange: the song's groove amount, the middle none (ADR 0014) */
+    JIM_METRONOME_PARAM_GROOVE, /* white: the song's groove amount, the middle none (ADR 0014) */
+    JIM_METRONOME_PARAM_LEVEL, /* orange: the click's level; all the way down, off */
     JIM_METRONOME_PARAM_FINE,  /* shift + blue: endless, 0.1 BPM a detent (the guide, 10.2) */
-    JIM_METRONOME_PARAM_GROOVE_TYPE = 7, /* shift + orange: which groove (jim_groove_names) */
+    JIM_METRONOME_PARAM_GROOVE_TYPE = 6, /* shift + white: which groove (jim_groove_names) */
 };
+
+/* Taps (an encoder pressed): orange turns the click off and on again, its level kept (the owner, 2026-12-07). */
+enum { JIM_METRONOME_TAP_CLICK = 3 };
 
 #define JIM_METRONOME_TAPS 4u            /* intervals averaged */
 #define JIM_METRONOME_TAP_GAP 88200u     /* frames: a longer gap between taps starts again (2 s) */

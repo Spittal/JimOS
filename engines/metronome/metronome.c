@@ -7,7 +7,8 @@
  * counter (core/os/src/clock.c) does the arithmetic and every module reads the result in the shared state.
  *
  * The click (10.3): it sounds while the transport runs (the state's `running`: play and stop are the host's, on every
- * page); white is its level, all the way down off (the owner, 2026-12-05: orange went to groove, the pitch stays C6).
+ * page); orange is its level, all the way down off, and pressing orange turns it off and on again, the level kept (the
+ * owner, 2026-12-07: white groove, orange click; the pitch stays C6).
  * A short sine with a fast decay (7.5 ms) on every beat, starting on the beat's exact frame, the bar's first
  * beat an octave up and louder. It goes to every output (the owner, ADR 0009): the host adds it after the master.
  *
@@ -15,7 +16,7 @@
  * to the block (2.9 ms on the unit); four averaged. The tempo's division is idle()'s, in the main loop, before the
  * page's next frame (taps come from its page): nothing on the audio path divides.
  *
- * Groove (the owner, 2026-12-05; ADR 0014): orange turns the song's groove amount (the middle none), shift + orange
+ * Groove (the owner, 2026-12-05; ADR 0014): white turns the song's groove amount (the middle none), shift + white
  * picks the groove. The page asks the core (SET_GROOVE); the core keeps the groove in its state and every sequencer
  * reads it there (jim/dsp/groove.h). The page draws the core's table, so it shows what the sequencers will play.
  */
@@ -48,6 +49,7 @@ typedef struct metronome_state {
     uint8_t groove_type;     /* the groove asked for, as the state had it at the last block (or as just asked) */
     int8_t groove_amount;
     q15 level;
+    uint8_t muted;           /* orange pressed: the click off, its level kept */
     uint32_t increment;      /* the click's phase step, and the accent's */
     uint32_t accent_increment;
     /* the click sounding */
@@ -188,6 +190,11 @@ static void handle_event(void *state, const jim_event *e)
             set_groove(s, choice(e->value, JIM_GROOVE_TYPES), s->groove_amount);
         }
         break;
+    case JIM_EVENT_TAP:
+        if (e->param == JIM_METRONOME_TAP_CLICK) {
+            s->muted = !s->muted;
+        }
+        break;
     case JIM_EVENT_KEY:
         if (e->param == JIM_MKEY_SHIFT) {
             s->shift = e->velocity != 0u;
@@ -250,7 +257,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     for (uint32_t t = 0; t < k; t++) {
         if (ticks[t] == (jim_tick_mul_hi(ticks[t], 0xAAAAAAABu) >> 6) * JIM_PPQN) { /* a beat: tick % 96 == 0 */
             const uint8_t place = bar_place(s, ticks[t]);
-            if (running(s) && s->level > 0) {
+            if (running(s) && s->level > 0 && !s->muted) {
                 start[n] = at[t];
                 accent[n++] = place == 0u;
             }
@@ -385,10 +392,10 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         jim_fill(c, hx, ly - 2, hx + 1, sy + 2, JIM_UI_TEXT);
     }
 
-    /* the click: on while the transport runs (10.3), off with white all the way down */
-    const int st = sy + 6;
-    jim_str_copy(text, sizeof text, s->level <= 0 ? "click off" : run ? "click on" : "click: play");
-    jim_fill(c, px, st + 1, px + 4, st + 5, run && s->level > 0 ? JIM_GREEN : JIM_UI_LINE);
+    /* the click: on while the transport runs (10.3), off with orange pressed or all the way down */
+    const int st = sy + 6, on = s->level > 0 && !s->muted;
+    jim_str_copy(text, sizeof text, !on ? "click off" : run ? "click on" : "click: play");
+    jim_fill(c, px, st + 1, px + 4, st + 5, run && on ? JIM_GREEN : JIM_UI_LINE);
     jim_text(c, px + 9, st, 1, text, run ? JIM_UI_TEXT : JIM_UI_DIM);
     jim_ui_note("metronome.click", text, px, st, pw, JIM_GLYPH_H);
 
@@ -396,7 +403,9 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
      * shift is held) */
     static char tempo[12], level[12], groove[12];
     tenth(tempo, sizeof tempo, s->bpm_x100);
-    if (s->level > 0) {
+    if (s->muted) {
+        jim_str_copy(level, sizeof level, "off");
+    } else if (s->level > 0) {
         jim_decimal(level, s->level * 100 / Q15_MAX);
         jim_str_append(level, sizeof level, "%");
     } else {
@@ -414,15 +423,15 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     const jim_ui_block blocks[4] = {
         { "tempo", tempo, JIM_UI_GAUGE_SLIDER, tempo_at, tempo_of, 0, "metronome.tempo" },
         { "meter", meter_names[beats - 2u], JIM_UI_GAUGE_DOTS, (int16_t)beats, METERS + 1, 0, "metronome.meter" },
-        { "click", level, JIM_UI_GAUGE_STAIRS, s->level, Q15_MAX, 0, "metronome.level" },
         { "groove", groove, JIM_UI_GAUGE_TEXT, 0, 0, jim_groove_names[type], "metronome.groove" },
+        { "click", level, JIM_UI_GAUGE_STAIRS, s->muted ? 0 : s->level, Q15_MAX, 0, "metronome.level" },
     };
     const jim_ui_block shifted[4] = {
         { "fine", tempo, JIM_UI_GAUGE_SLIDER, tempo_at, tempo_of, 0, "metronome.fine" },
         { 0, 0, 0, 0, 0, 0, 0 },
-        { 0, 0, 0, 0, 0, 0, 0 },
         { "groove type", jim_groove_names[type], JIM_UI_GAUGE_PICK, (int16_t)type, JIM_GROOVE_TYPES, 0,
           "metronome.groove_type" },
+        { 0, 0, 0, 0, 0, 0, 0 },
     };
     jim_ui_blocks(c, blocks, shifted, s->shift, 1);
     if (!s->shift) {
@@ -447,13 +456,14 @@ const jim_module jim_engine_metronome = {
     .params = {
         { "tempo", 0 },
         { "meter", 13106 }, /* 4/4: the 3rd of 6 */
-        { "click volume", 16384 },
         { "groove", 16384 }, /* the middle: none */
+        { "click volume", 16384 },
         { "fine", 0 },
         { 0, 0 },
-        { 0, 0 },
         { "groove type", 0 },
+        { 0, 0 },
     },
+    .taps = { [JIM_METRONOME_TAP_CLICK] = "click on/off" },
     .choices = { [JIM_METRONOME_PARAM_METER] = meter_names, [JIM_METRONOME_PARAM_GROOVE_TYPE] = jim_groove_names },
     .help = { "tempo key, again: tap the tempo", "40 to 300 bpm", "the click: every output, while playing",
               "groove: the song's feel, for every sequencer" },
