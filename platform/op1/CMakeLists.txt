@@ -31,6 +31,7 @@ jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_gears jim_runt
 set(JIM_OS_IMAGE_LIBS jim_os jim_engine_gears jim_engine_safearea jim_engine_stack jim_engine_belt jim_engine_toad jim_engine_collage jim_engine_fabric jim_engine_tape jim_engine_drive jim_engine_eq jim_engine_sine
     jim_engine_drumsynth jim_engine_sampler jim_engine_drumsampler jim_engine_library jim_engine_endless jim_engine_arp
     jim_engine_metronome jim_engine_mixer jim_engine_recorder jim_engine_delay jim_engine_reverb jim_engine_lfo)
+list(APPEND JIM_OS_IMAGE_LIBS jim_engine_fwfft jim_engine_moon) # the spectral effect and the tape echo
 
 # ADR 0011: the storage, JimOS's filesystem on the NAND's blocks 132-4095, in every jimos-os image (SAFETY.md S3).
 set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/yaffs_format.c src/yaffs_fs.c src/store_nand.c

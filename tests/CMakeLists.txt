@@ -42,6 +42,8 @@ set(JIM_TESTS
     test_library:jim_engine_library,jim_ui
     test_delay:jim_engine_delay,jim_engine_gears,jim_runtime,jim_scenarios
     test_reverb:jim_engine_reverb,jim_engine_gears,jim_runtime,jim_scenarios
+    test_fwfft:jim_engine_fwfft,jim_engine_gears,jim_runtime,jim_scenarios
+    test_moon:jim_engine_moon,jim_engine_gears,jim_runtime,jim_scenarios
     test_lfo:jim_engine_lfo
     test_relocate:jim_engine_gears,jim_engine_sine,jim_engine_sampler,jim_engine_drumsynth,jim_engine_drumsampler,jim_engine_library,jim_engine_endless,jim_engine_arp,jim_engine_metronome,jim_engine_mixer,jim_engine_recorder,jim_engine_delay,jim_engine_reverb,jim_engine_lfo,jim_engine_tape,jim_engine_drive,jim_engine_eq,jim_ui,jim_os
 )
@@ -57,6 +59,8 @@ set(JIM_TEST_SHARDS_BFIN
     test_engine_gears:3
     test_delay:7
     test_reverb:7
+    test_fwfft:9
+    test_moon:6
     test_engine_sine:2
     test_drive:2
     test_clock:4
@@ -103,6 +107,8 @@ foreach(spec IN LISTS JIM_TESTS)
         set_tests_properties(${target} PROPERTIES LABELS unit TIMEOUT 300)
     endforeach()
 endforeach()
+
+target_link_libraries(test_relocate PRIVATE jim_engine_fwfft jim_engine_moon) # the spectral effect, the tape echo
 
 # Tests with their own minimal HAL: no storage (ADR 0009).
 target_sources(test_graph PRIVATE support/hal_store_none.c)
