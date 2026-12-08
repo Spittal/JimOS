@@ -89,6 +89,7 @@ typedef struct sink_state {
     /* The screen's (screen.h). */
     q15 param[JIM_PARAM_COUNT]; /* as set, for the picture */
     sink_view *view;        /* in big memory: the state stays in the synth's fast share; null: none */
+    q31 centre[TICK]; /* E200: process()'s mono sum, here and not on the stack (the audio interrupt's, 4 KB) */
 } sink_state;
 
 /* table[0..8] at v = 0..Q15_MAX, a line between neighbours. */
@@ -399,7 +400,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     while (done < frames) {
         uint32_t span = TICK - s->tick_pos;
         span = span > frames - done ? frames - done : span;
-        q31 centre[TICK];
+        q31 *const centre = s->centre;
         for (uint32_t n = 0; n < span; n++) {
             centre[n] = 0;
         }

@@ -40,6 +40,8 @@ if [[ -x .cache/toolchain/bfin/bin/bfin-elf-gcc ]]; then
   cmake --build --preset bfin-sim
   say "L1 budget (docs/memory.md)"
   python3 -I tools/check_l1.py build/bfin-sim/platform/op1/jimos-os.elf
+  say "The stack's worst case (docs/plans/audio-stack.md)"
+  python3 -I tools/check_stack.py build/bfin-sim
 else
   echo "no Blackfin toolchain (scripts/bootstrap-toolchain.sh): skipped"
 fi

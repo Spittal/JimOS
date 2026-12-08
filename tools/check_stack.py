@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""The stack's worst case, from the compiler's call graph (docs/plans/audio-stack.md).
+
+The Blackfin build is compiled with -fcallgraph-info=su (cmake/toolchain-bfin-elf.cmake): each unit writes a .ci file,
+every function's calls. This reads the ones linked into an image, joins them, and finds each root's deepest path. A
+function's frame is read from its prologue in the image's disassembly (the registers it pushes, LINK's frame plus the
+8 bytes LINK itself pushes, any SP += -n): the compiler's own figure leaves out the saved registers, RETS and FP and
+the outgoing argument area on the Blackfin (60-80 bytes a function, 2026-12-08), and the unit used more than its sum.
+The roots:
+
+- the main loop (`main`, at IVG15; crt0.S pushes RETI, so interrupts nest on it);
+- each interrupt handler (`interrupt_handler`), on top of the main loop. A handler that doesn't push RETI runs with
+  interrupts globally disabled (Blackfin Processor Programming Reference rev 2.2, "Non-nested Interrupts", p. 4-60),
+  so only one handler is on the stack at a time: the worst case is the main loop + the deepest handler. A handler
+  that pushes RETI fails the check until this model covers it;
+- a handler's saved registers, counted from its prologue in the disassembly (the compiler's frame leaves them out).
+
+A call through a pointer counts as the deepest of what it can call: for a jim_module field (process, draw...), every
+module's function in that field, from the descriptors; anything else from tools/stack_calls.json. An unlisted one, a
+recursion or a dynamic frame fails, named. Assembly routines (no .ci) count by tools/stack_calls.json's "assembly".
+
+  check_stack.py BUILD_DIR [IMAGE] [--margin BYTES] [--why] [--top N]
+
+IMAGE is the target's path in the build (default platform/op1/jimos-os.elf). Exit 1 if the worst case leaves less than
+the margin of the 4 KB stack (default 400 bytes, docs/drawing.md), or something can't be counted.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+
+STACK_BYTES = 4096 - 16  # op1.ld: __stack_top = the scratchpad's end - 16
+NODE = re.compile(r'^node: \{ title: "([^"]+)" label: "([^"]*)"')
+EDGE = re.compile(r'^edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)" label: "([^"]*)"')
+SIZE = re.compile(r'\\n(\d+) bytes \(([a-z,]+)\)')
+CALLED = re.compile(r'([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\(')
+INDIRECT = "__indirect_call"
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+
+def ninja_objects(build, target):
+    """The object files a target links, its libraries' included."""
+    out = subprocess.run(["ninja", "-C", build, "-t", "commands", target], capture_output=True, text=True, check=True)
+    link = out.stdout.strip().splitlines()[-1].split()
+    objs, libs = [], []
+    for w in link:
+        if w.endswith(".obj"):
+            objs.append(w)
+        elif w.endswith(".a") and not w.startswith("-"):
+            libs.append(w)
+    for lib in libs:
+        out = subprocess.run(["ninja", "-C", build, "-t", "commands", lib], capture_output=True, text=True)
+        if out.returncode == 0 and out.stdout.strip():
+            objs += [w for w in out.stdout.strip().splitlines()[-1].split() if w.endswith(".obj")]
+    return [os.path.join(build, o) for o in dict.fromkeys(objs)]
+
+
+class Graph:
+    def __init__(self):
+        self.frames, self.kinds, self.calls, self.where = {}, {}, {}, {}
+        self.handlers = []
+
+    def read(self, ci):
+        for line in open(ci, encoding="utf-8", errors="replace"):
+            m = NODE.match(line)
+            if m:
+                title, label = m.groups()
+                s = SIZE.search(label)
+                if s:
+                    self.frames[title] = int(s.group(1))
+                    self.kinds[title] = s.group(2)
+                    parts = label.split("\\n")
+                    self.where[title] = parts[1] if len(parts) > 1 else ""
+                continue
+            m = EDGE.match(line)
+            if m:
+                src, dst, at = m.groups()
+                self.calls.setdefault(src, []).append((dst, at))
+
+
+def rel(path):
+    return os.path.relpath(path, ROOT) if os.path.isabs(path) else path
+
+
+def title_for(name, g):
+    """FILE:NAME (a static function, FILE relative to the repo) or NAME, as the graph titles it."""
+    if ":" in name:
+        f, fn = name.rsplit(":", 1)
+        t = os.path.join(ROOT, f) + ":" + fn
+        return t if t in g.frames else (fn if fn in g.frames else t)
+    return name
+
+
+def module_fields():
+    text = open(os.path.join(ROOT, "core/engine/include/jim/module.h")).read()
+    body = text[text.index("typedef struct jim_module {"):text.index("} jim_module;")]
+    return set(re.findall(r"\(\*([a-z_]+)\)", body))
+
+
+def descriptors(g, fields):
+    """field -> the graph's titles of every module's function in it, from `const jim_module NAME = {...}`."""
+    by_field = {f: set() for f in fields}
+    for title, where in g.where.items():
+        pass
+    files = {w.rsplit(":", 2)[0] for w in g.where.values() if w}
+    for path in files:
+        if not path.endswith(".c") or not os.path.exists(path):
+            continue
+        src = open(path, encoding="utf-8", errors="replace").read()
+        for m in re.finditer(r"const jim_module \w+ = \{(.*?)\n\};", src, re.S):
+            for field, fn in re.findall(r"\.([a-z_]+)\s*=\s*([A-Za-z_]\w*)", m.group(1)):
+                if field in by_field:
+                    t = path + ":" + fn
+                    by_field[field].add(t if t in g.frames else fn)
+    return by_field
+
+
+PUSH_MULTI = re.compile(r"\[--SP\] = \((?:R7:(\d))?(?:, )?(?:P5:(\d))?\)")
+SP_DOWN = re.compile(r"SP \+= -(0x[0-9a-f]+|\d+);")
+LINK = re.compile(r"LINK (0x[0-9a-f]+);")
+
+
+class Image:
+    """The image's functions: where each is (a static one under its file), and its prologue's stack."""
+
+    def __init__(self, elf):
+        tools = os.path.join(ROOT, ".cache/toolchain/bfin/bin/bfin-elf-")
+        syms = subprocess.run([tools + "readelf", "-s", "--wide", elf], capture_output=True, text=True,
+                              check=True).stdout
+        self.at = {}  # FILE:NAME (static) or NAME (global) -> address
+        current = None
+        for line in syms.splitlines():
+            f = line.split()
+            if len(f) < 8:
+                continue
+            if f[3] == "FILE":
+                current = f[7]
+            elif f[3] == "FUNC" and f[7].startswith("_"):
+                name, addr = f[7][1:], int(f[1], 16)
+                self.at[(current + ":" + name) if f[4] == "LOCAL" else name] = addr
+        dis = subprocess.run([tools + "objdump", "-d", "--no-show-raw-insn", elf], capture_output=True, text=True,
+                             check=True).stdout
+        self.body = {}  # address -> its first instructions
+        addr, lines = None, []
+        for line in dis.splitlines():
+            m = re.match(r"^([0-9a-f]+) <[^>]+>:$", line)
+            if m:
+                if addr is not None:
+                    self.body[addr] = lines
+                addr, lines = int(m.group(1), 16), []
+            elif addr is not None and len(lines) < 40 and "\t" in line:
+                lines.append(line.split("\t", 1)[1])
+        if addr is not None:
+            self.body[addr] = lines
+
+    def prologue(self, title):
+        """(bytes pushed before the body runs, whether RETI is pushed), or (None, None) if not in the image."""
+        addr = self.at.get(title)
+        if addr is None:
+            return None, None
+        pushed, reti = 0, False
+        for ins in self.body.get(addr, []):
+            if ins.startswith(("RTS", "RTI", "RTN", "JUMP", "CALL", "IF ")):
+                break
+            if "[--SP] = RETI" in ins:
+                reti = True
+            m = PUSH_MULTI.search(ins)
+            if m and (m.group(1) or m.group(2)):
+                pushed += 4 * ((8 - int(m.group(1)) if m.group(1) else 0) + (6 - int(m.group(2)) if m.group(2) else 0))
+                continue
+            if "[--SP] =" in ins:
+                pushed += 4
+                continue
+            m = LINK.search(ins)
+            if m:
+                pushed += int(m.group(1), 16) + 8
+                continue
+            m = SP_DOWN.search(ins)
+            if m:
+                pushed += int(m.group(1), 0)
+        return pushed, reti
+
+
+class Walk:
+    def __init__(self, g, by_field, listed, assembly, image, recursion):
+        self.g, self.by_field, self.listed, self.assembly = g, by_field, listed, assembly
+        self.image, self.recursion = image, recursion
+        self.recursion = {title_for(k, g): v for k, v in recursion.items()}
+        self.bounded = list(self.recursion)
+        self.memo, self.problems = {}, []
+        self.line_cache = {}
+
+    def source_line(self, at):
+        f, line, _ = at.rsplit(":", 2)
+        if f not in self.line_cache:
+            self.line_cache[f] = open(f, encoding="utf-8", errors="replace").read().splitlines()
+        lines = self.line_cache[f]
+        n = int(line)
+        return f, lines[n - 1] if 0 < n <= len(lines) else ""
+
+    def pointer_targets(self, at):
+        f, text = self.source_line(at)
+        targets, named = [], False
+        for name in CALLED.findall(text):
+            key = rel(f) + " " + name
+            if key in self.listed:
+                targets += [title_for(t, self.g) for t in self.listed[key]]
+                named = True
+            elif name in self.by_field and re.search(r"(->|\.)\s*" + name + r"\s*(?:\[[^\]]*\])?\s*\(", text):
+                targets += sorted(self.by_field[name])
+                named = True
+        if not named:
+            self.problems.append(f"a call through a pointer not in tools/stack_calls.json: {rel(f)}:"
+                                 f"{at.rsplit(':', 2)[1]}: {text.strip()}")
+        return targets
+
+    def deepest(self, fn, path=()):
+        bound = self.recursion.get(fn)
+        # a function's deepest depends only on how far each listed recursion has gone already on the path
+        key = (fn, tuple(path.count(r) for r in self.bounded))
+        if key in self.memo:
+            return self.memo[key]
+        if fn in path:
+            if bound is None:
+                self.problems.append("recursion: " + " -> ".join(short(p) for p in path[path.index(fn):] + (fn,)))
+                return (0, [])
+            if path.count(fn) >= bound:  # a listed recursion, at its listed depth: no deeper
+                return (0, [])
+        own = self.frame(fn)
+        if own is None:
+            own = self.assembly.get(fn)
+            if own is None:
+                self.problems.append(f"no frame known for {fn} (assembly? list it in stack_calls.json's \"assembly\")")
+                own = 0
+        elif "dynamic" in self.g.kinds.get(fn, ""):
+            self.problems.append(f"a dynamic frame (alloca or a variable-length array): {short(fn)}")
+        best = (0, [])
+        for dst, at in self.g.calls.get(fn, []):
+            for t in (self.pointer_targets(at) if dst == INDIRECT else [dst]):
+                if t in self.unreached:
+                    continue
+                d = self.deepest(t, path + (fn,))
+                if d[0] > best[0]:
+                    best = d
+        r = (own + best[0], [fn] + best[1])
+        self.memo[key] = r
+        return r
+
+    def frame(self, fn):
+        """The prologue's bytes; the compiler's figure if it's larger (never less than it says); None unknown."""
+        real, _ = self.image.prologue(fn)
+        said = self.g.frames.get(fn)
+        if real is None:
+            return said
+        return max(real, said or 0)
+
+
+def short(fn):
+    if ":" in fn:
+        f, name = fn.rsplit(":", 1)
+        return f"{name} ({os.path.basename(f)})"
+    return fn
+
+
+def show(walk, total, path, prefix):
+    print(f"{prefix}{total} bytes")
+    for fn in path:
+        f = walk.frame(fn)
+        print(f"    {f if f is not None else walk.assembly.get(fn, 0):5d}  {short(fn)}")
+
+
+def main(argv):
+    args = [a for a in argv[1:] if not a.startswith("--")]
+    if not args:
+        print(__doc__)
+        return 2
+    build = args[0]
+    image = args[1] if len(args) > 1 else "platform/op1/jimos-os.elf"
+    margin = int(argv[argv.index("--margin") + 1]) if "--margin" in argv else 400
+    why = "--why" in argv
+    listed_file = json.load(open(os.path.join(HERE, "stack_calls.json")))
+    listed, assembly = listed_file.get("calls", {}), listed_file.get("assembly", {})
+    recursion = listed_file.get("recursion", {})
+    g = Graph()
+    missing = []
+    for obj in ninja_objects(build, image):
+        ci = obj[:-4] + ".ci"
+        if os.path.exists(ci):
+            g.read(ci)
+        elif obj.endswith(".c.obj"):
+            missing.append(rel(obj))
+    if missing:
+        print(f"check_stack: no call graph for {len(missing)} units (built without -fcallgraph-info=su?): "
+              f"{missing[0]}...")
+        return 1
+    elf = os.path.join(build, image)
+    walk = Walk(g, descriptors(g, module_fields()), listed, assembly, Image(elf), recursion)
+    walk.unreached = {title_for(k, g) for k in listed_file.get("unreached", {})}
+    handlers = []
+    for path in {w.rsplit(":", 2)[0] for w in g.where.values() if w}:
+        if os.path.exists(path):
+            for name in re.findall(r"__attribute__\(\((?:interrupt|nmi)_handler\)\)\s+(\w+)\s*\(",
+                                   open(path, encoding="utf-8", errors="replace").read()):
+                handlers.append(path + ":" + name)
+    main_total, main_path = walk.deepest("main")
+    worst_handler, results = 0, []
+    nmi = 0
+    for h in sorted(handlers):
+        name = h.rsplit(":", 1)[1]
+        pushed, reti = walk.image.prologue(h)
+        if pushed is None:
+            continue  # not linked into this image
+        if reti:
+            walk.problems.append(f"{name} pushes RETI (nests): not modelled; see docs/plans/audio-stack.md")
+        total, path = walk.deepest(h)
+        results.append((name, total, pushed, path))
+        if "nmi" in open(h.rsplit(":", 1)[0]).read().split(name)[0][-40:]:
+            nmi = max(nmi, total)
+        else:
+            worst_handler = max(worst_handler, total)
+    worst = main_total + worst_handler
+    free = STACK_BYTES - worst
+    print(f"check_stack: the worst case {worst} of {STACK_BYTES} bytes (main loop {main_total} + the deepest "
+          f"interrupt {worst_handler}), {free} free; the margin {margin}" + (f"; an NMI on top: {nmi}" if nmi else ""))
+    if why or free < margin:
+        show(walk, main_total, main_path, "  main loop: ")
+        for name, total, pushed, path in results:
+            show(walk, total, path, f"  {name}: ")
+    if "--top" in argv:
+        n = int(argv[argv.index("--top") + 1])
+        for t, b in sorted(g.frames.items(), key=lambda kv: -kv[1])[:n]:
+            print(f"    {b:5d}  {short(t)}")
+    for p in dict.fromkeys(walk.problems):
+        print("check_stack: " + p)
+    return 1 if walk.problems or free < margin else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

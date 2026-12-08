@@ -468,40 +468,67 @@ static void walk_rows(band *b, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
     }
 }
 
+/* E200: the pieces an edge, a run or a curve is split into wait in these, not in recursive calls: on the unit the main
+ * loop's drawing and the audio interrupt share one 4 KB stack, and a curve split eight times deep, each piece's edge
+ * split again, cost over a kilobyte of frames (tools/check_stack.py). Drawing runs in the main loop only and none of
+ * the three calls itself any more, so one of each is enough. The order of the pieces is the recursion's: the first
+ * half, all of it, then the second. Each is as deep as its recursion was at most: a point beyond LIMIT isn't drawn,
+ * so a span is under 2^19 in Q8. */
+#define PENDING 24
+static int32_t edge_pending[PENDING][4];
+
 /* An edge, band-relative Q8, anywhere: what of it can show in the band, clipped to its columns, then walked. */
 static void edge(band *b, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
-    if (y0 == y1) {
-        return;
+    unsigned n = 0;
+    for (;;) {
+        int split = 0;
+        int32_t sx = 0, sy = 0; /* where it splits: the first part drawn now, the second waits */
+        if (y0 != y1) {
+            const int32_t dx = x1 - x0, dy = y1 - y0;
+            if (dx > LONG || dx < -LONG || dy > LONG || dy < -LONG) {
+                sx = x0 + dx / 2;
+                sy = y0 + dy / 2;
+                split = 1;
+            } else if ((y0 <= 0 && y1 <= 0) || (y0 >= b->h && y1 >= b->h) || (x0 >= b->w && x1 >= b->w)) {
+                /* nothing to the right of a cell past the band's width is drawn */
+            } else if ((x0 < 0 && x1 > 0) || (x0 > 0 && x1 < 0)) {
+                /* Left of the band: a vertical at x = 0 (it still covers what is right of it). Crossing a side:
+                 * split there, strictly across (a piece ending on the side isn't split again). The band's sides are
+                 * the same for every strip. */
+                sx = 0;
+                sy = y0 + (-x0 * dy) / dx;
+                split = 1;
+            } else if ((x0 < b->w && x1 > b->w) || (x0 > b->w && x1 < b->w)) {
+                sx = b->w;
+                sy = y0 + ((b->w - x0) * dy) / dx;
+                split = 1;
+            } else {
+                if (x0 <= 0 && x1 <= 0) {
+                    x0 = x1 = 0;
+                }
+                walk_rows(b, x0, y0, x1, y1);
+            }
+        }
+        if (split && n < PENDING) {
+            edge_pending[n][0] = sx;
+            edge_pending[n][1] = sy;
+            edge_pending[n][2] = x1;
+            edge_pending[n][3] = y1;
+            n++;
+            x1 = sx;
+            y1 = sy;
+            continue;
+        }
+        if (n == 0) {
+            return;
+        }
+        n--;
+        x0 = edge_pending[n][0];
+        y0 = edge_pending[n][1];
+        x1 = edge_pending[n][2];
+        y1 = edge_pending[n][3];
     }
-    int32_t dx = x1 - x0, dy = y1 - y0;
-    if (dx > LONG || dx < -LONG || dy > LONG || dy < -LONG) {
-        const int32_t mx = x0 + dx / 2, my = y0 + dy / 2;
-        edge(b, x0, y0, mx, my);
-        edge(b, mx, my, x1, y1);
-        return;
-    }
-    if ((y0 <= 0 && y1 <= 0) || (y0 >= b->h && y1 >= b->h) || (x0 >= b->w && x1 >= b->w)) {
-        return; /* nothing to the right of a cell past the band's width is drawn */
-    }
-    /* Left of the band: a vertical at x = 0 (it still covers what is right of it). Crossing a side: split there,
-     * strictly across (a piece ending on the side isn't split again). The band's sides are the same for every strip. */
-    if ((x0 < 0 && x1 > 0) || (x0 > 0 && x1 < 0)) {
-        const int32_t yc = y0 + (-x0 * dy) / dx;
-        edge(b, x0, y0, 0, yc);
-        edge(b, 0, yc, x1, y1);
-        return;
-    }
-    if ((x0 < b->w && x1 > b->w) || (x0 > b->w && x1 < b->w)) {
-        const int32_t yc = y0 + ((b->w - x0) * dy) / dx;
-        edge(b, x0, y0, b->w, yc);
-        edge(b, b->w, yc, x1, y1);
-        return;
-    }
-    if (x0 <= 0 && x1 <= 0) {
-        x0 = x1 = 0;
-    }
-    walk_rows(b, x0, y0, x1, y1);
 }
 
 /* A shape whose box (and pad) is inside the band, and less than LONG across, needs no clipping or splitting: its
@@ -986,15 +1013,9 @@ typedef struct liner {
     int32_t fex, fey;       /* where the first segment ends: it is drawn last, when its start is known */
 } liner;
 
-/* A segment from a to b (Q8) of direction d. */
-static void run_make(const liner *l, int32_t ax, int32_t ay, int32_t bx, int32_t by, const dir *d)
+/* A segment from a to b (Q8) of direction d, short enough for 32-bit products. */
+static void run_piece(const liner *l, int32_t ax, int32_t ay, int32_t bx, int32_t by, const dir *d)
 {
-    if (iabs(bx - ax) > 0x7000 || iabs(by - ay) > 0x7000) { /* products stay in 32 bits: under 128 px */
-        const int32_t mx = ax + (bx - ax) / 2, my = ay + (by - ay) / 2;
-        run_make(l, ax, ay, mx, my, d);
-        run_make(l, mx, my, bx, by, d);
-        return;
-    }
     const int tall = d->tall;
     int32_t p0 = tall ? ay : ax, q0 = tall ? ax : ay, p1 = tall ? by : bx;
     if (p0 > p1) {
@@ -1035,6 +1056,37 @@ static void run_make(const liner *l, int32_t ax, int32_t ay, int32_t bx, int32_t
     r[R_Y1] = (uint16_t)y1;
     if (!l->list) {
         run_draw(l->b, r);
+    }
+}
+
+static int32_t run_pending[PENDING][4]; /* E200: the halves waiting, as edge's */
+
+/* A segment from a to b (Q8) of direction d: halved until each part is under 128 px (products stay in 32 bits), the
+ * parts in order. */
+static void run_make(const liner *l, int32_t ax, int32_t ay, int32_t bx, int32_t by, const dir *d)
+{
+    unsigned n = 0;
+    for (;;) {
+        if ((iabs(bx - ax) > 0x7000 || iabs(by - ay) > 0x7000) && n < PENDING) {
+            const int32_t mx = ax + (bx - ax) / 2, my = ay + (by - ay) / 2;
+            run_pending[n][0] = mx;
+            run_pending[n][1] = my;
+            run_pending[n][2] = bx;
+            run_pending[n][3] = by;
+            n++;
+            bx = mx;
+            by = my;
+            continue;
+        }
+        run_piece(l, ax, ay, bx, by, d);
+        if (n == 0) {
+            return;
+        }
+        n--;
+        ax = run_pending[n][0];
+        ay = run_pending[n][1];
+        bx = run_pending[n][2];
+        by = run_pending[n][3];
     }
 }
 
@@ -1218,23 +1270,37 @@ static void finish(sink *k, int closed)
 }
 
 /* A cubic, flattened by halving until each part is within TOL of its chord (3/4 of the control polygon's second
- * difference bounds the distance). Endpoints only: the first is the pen. */
+ * difference bounds the distance). Endpoints only: the first is the pen. E200: the second halves wait in
+ * cubic_pending, not in recursive calls (as edge's), so the parts come out in the same order. */
+static int32_t cubic_pending[9][9]; /* at most 8 halvings deep: 8 waiting */
+
 static void cubic(sink *k, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t x3, int32_t y3,
                   int depth)
 {
-    const int32_t a = iabs(x0 - 2 * x1 + x2) + iabs(y0 - 2 * y1 + y2);
-    const int32_t b = iabs(x1 - 2 * x2 + x3) + iabs(y1 - 2 * y2 + y3);
-    const int32_t dd = a > b ? a : b;
-    if (depth >= 8 || 3 * dd <= 4 * TOL) {
-        to(k, x3, y3);
-        return;
+    unsigned n = 0;
+    for (;;) {
+        const int32_t a = iabs(x0 - 2 * x1 + x2) + iabs(y0 - 2 * y1 + y2);
+        const int32_t b = iabs(x1 - 2 * x2 + x3) + iabs(y1 - 2 * y2 + y3);
+        const int32_t dd = a > b ? a : b;
+        if (depth >= 8 || 3 * dd <= 4 * TOL || n >= 9u) {
+            to(k, x3, y3);
+            if (n == 0) {
+                return;
+            }
+            n--;
+            const int32_t *w = cubic_pending[n];
+            x0 = w[0], y0 = w[1], x1 = w[2], y1 = w[3], x2 = w[4], y2 = w[5], x3 = w[6], y3 = w[7], depth = (int)w[8];
+            continue;
+        }
+        const int32_t ax = (x0 + x1) >> 1, ay = (y0 + y1) >> 1, mx = (x1 + x2) >> 1, my = (y1 + y2) >> 1;
+        const int32_t cx = (x2 + x3) >> 1, cy = (y2 + y3) >> 1;
+        const int32_t bx = (ax + mx) >> 1, by = (ay + my) >> 1, dx = (mx + cx) >> 1, dy = (my + cy) >> 1;
+        const int32_t ex = (bx + dx) >> 1, ey = (by + dy) >> 1;
+        int32_t *w = cubic_pending[n++]; /* the second half, for later */
+        w[0] = ex, w[1] = ey, w[2] = dx, w[3] = dy, w[4] = cx, w[5] = cy, w[6] = x3, w[7] = y3, w[8] = depth + 1;
+        x1 = ax, y1 = ay, x2 = bx, y2 = by, x3 = ex, y3 = ey; /* the first half, now (x0, y0 stay) */
+        depth++;
     }
-    const int32_t ax = (x0 + x1) >> 1, ay = (y0 + y1) >> 1, mx = (x1 + x2) >> 1, my = (y1 + y2) >> 1;
-    const int32_t cx = (x2 + x3) >> 1, cy = (y2 + y3) >> 1;
-    const int32_t bx = (ax + mx) >> 1, by = (ay + my) >> 1, dx = (mx + cx) >> 1, dy = (my + cy) >> 1;
-    const int32_t ex = (bx + dx) >> 1, ey = (by + dy) >> 1;
-    cubic(k, x0, y0, ax, ay, bx, by, ex, ey, depth + 1);
-    cubic(k, ex, ey, dx, dy, cx, cy, x3, y3, depth + 1);
 }
 
 /* The path's words (JIM_SUB) into the sink (Q8). */

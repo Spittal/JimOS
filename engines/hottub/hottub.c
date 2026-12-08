@@ -110,6 +110,7 @@ typedef struct hottub_state {
     /* The screen's. */
     q15 param[JIM_PARAM_COUNT];
     hottub_view *view;      /* in big memory: the state stays in the synth's fast share; null: none */
+    q31 centre[TICK]; /* E200: process()'s mono sum, here and not on the stack (the audio interrupt's, 4 KB) */
 } hottub_state;
 
 static int32_t lerp9(const int32_t *table, int32_t v)
@@ -460,7 +461,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     while (done < frames) {
         uint32_t span = TICK - s->tick_pos;
         span = span > frames - done ? frames - done : span;
-        q31 centre[TICK];
+        q31 *const centre = s->centre;
         for (uint32_t n = 0; n < span; n++) {
             centre[n] = 0;
         }

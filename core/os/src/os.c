@@ -703,7 +703,7 @@ static void over_help(const jim_canvas *c, const char *what, const jim_ui_hint *
 }
 
 /* T2 in drum mode for a JIM_FLAG_DRUM_ENV source (E163, drum_env_page.c): the dynamic envelope. */
-static void draw_drum_env(const jim_canvas *c)
+static void __attribute__((noinline)) draw_drum_env(const jim_canvas *c)
 {
     q15 values[JIM_DRUM_ENV_SETTINGS];
     for (unsigned p = 0; p < JIM_DRUM_ENV_SETTINGS; p++) {
@@ -720,7 +720,7 @@ static void draw_drum_env(const jim_canvas *c)
 }
 
 /* T2's page (the Voice lane's drawing, voice_page.c): the channel's voice bank. */
-static void draw_voice(const jim_canvas *c)
+static void __attribute__((noinline)) draw_voice(const jim_canvas *c)
 {
     if (t2_bank(mode_channel(os.mode)) == T2_DRUM_ENV) {
         draw_drum_env(c);
@@ -762,7 +762,7 @@ static void draw_over_list(const jim_canvas *c, const char *what, const jim_ui_r
 
 /* Shift + the sequencer key: the note effects (ADR 0009, the JimOS way): orange scrolls, an orange click chooses and
  * turns it on, a blue click goes back. */
-static void draw_note_list(const jim_canvas *c)
+static void __attribute__((noinline)) draw_note_list(const jim_canvas *c)
 {
     const jim_module *list[16];
     const unsigned n = note_effects(list);
@@ -956,7 +956,7 @@ static void slot_list_choose(void)
 }
 
 /* A slot list: the rows, the one in use marked "in use". */
-static void draw_slot_list(const jim_canvas *c)
+static void __attribute__((noinline)) draw_slot_list(const jim_canvas *c)
 {
     const int l = slot_list_of(os.over);
     const jim_module *list[16];
@@ -999,7 +999,7 @@ static jim_ui_row stack_row(int s, jim_unit unit, unsigned i)
  * on "add new", two columns: the list, and beside it what can be added (an orange click enters it, orange scrolls it,
  * an orange click adds, a blue click goes back to the list); and the delete pop-up. Help explains the row the cursor
  * is on, left to right. */
-static void draw_stack_list(const jim_canvas *c, int s, jim_unit unit)
+static void __attribute__((noinline)) draw_stack_list(const jim_canvas *c, int s, jim_unit unit)
 {
     const unsigned count = stack_count(s, unit);
     const jim_module *add[16];
@@ -1083,7 +1083,7 @@ static void flash(const char *label, const char *value)
     os.popup_until = os.now_ms + JIM_UI_POPUP_MS;
 }
 
-static void draw_popup(const jim_canvas *c)
+static void __attribute__((noinline)) draw_popup(const jim_canvas *c)
 {
     if (!os.popup || (int32_t)(os.now_ms - os.popup_until) >= 0) {
         return;
@@ -1166,7 +1166,7 @@ static void param_block(jim_ui_block *b, char *text, const jim_module *m, const 
     b->value = text;
 }
 
-static void draw_blocks(const jim_canvas *c, const jim_module *module, int stack)
+static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim_module *module, int stack)
 {
     jim_ui_block blocks[2 * JIM_ENCODERS];
     const jim_controls k = controls_of(module, mode_state(os.mode));
@@ -1223,48 +1223,11 @@ void jim_os_draw(const jim_canvas *c)
     }
 }
 
-static void draw_scene(const jim_canvas *c)
+/* The settings' pages and the crash report (E200): their own function, never inlined, so their lists and hints
+ * are on the stack only while one of them shows, not under a module's draw() (tools/check_stack.py). 1 if one was
+ * drawn. */
+static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
 {
-    jim_ui_begin();
-    if (os.standby) {
-        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_ui_note("standby", os.low_since ? "battery low" : "power switch off", 0, 0, 0, 0);
-        return;
-    }
-    if (os.low_since) {
-        static const char *const lines[] = { "below 3.0 v: charge me", "standing by in 10 s" };
-        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_ui_help(c, "battery low", lines, 2);
-        jim_ui_bar(c, "battery", "", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
-        return;
-    }
-    if (os.splash) {
-        const uint32_t ms = os.now_ms - os.splash_from;
-        os.splash_drawn = ms;
-        jim_splash_draw(c, ms, ms >= JIM_SPLASH_ANIMATION_MS);
-        return;
-    }
-    if (os.asleep) {
-        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_ui_logo(c, os.logo_x, os.logo_y, jim_ui_encoder_colour((jim_encoder)os.colour));
-        jim_ui_note("screensaver", saver_logo, os.logo_x, os.logo_y, JIM_UI_LOGO_W, JIM_UI_LOGO_H);
-        return;
-    }
-    if (disk.on) { /* disk mode's page: nothing else until it's left */
-        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_disk_page_draw(c, &disk.info, disk.asked);
-        jim_ui_bar(c, "settings", "disk mode", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
-        if (os.help) {
-            jim_ui_hint hints[6];
-            const int n = jim_disk_page_hints(&disk.info, hints, 6);
-            jim_ui_hints(c, "disk mode", hints, n, 0);
-        }
-        return;
-    }
-    if (os.settings && os.utility) { /* a utility's page (ABI 7 amendment) */
-        draw_utility(c);
-        return;
-    }
     if (os.settings && os.utilities) { /* the utilities: a list; orange scrolls, an orange click opens one */
         const jim_module *list[UTILITIES];
         const int n = (int)jim_audio_catalogue_of(JIM_MODULE_UTILITY, list, UTILITIES);
@@ -1289,7 +1252,7 @@ static void draw_scene(const jim_canvas *c)
             hints[h++] = jim_ui_note_hint("a mode key leaves settings");
             jim_ui_hints(c, "settings / utilities", hints, h, 0);
         }
-        return;
+        return 1;
     }
     if (os.settings && storage.open) { /* the storage page: what uses the storage; orange scrolls, blue goes back */
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
@@ -1302,7 +1265,7 @@ static void draw_scene(const jim_canvas *c)
             const int n = jim_storage_page_hints(&storage.view, hints, 8, line, (int)sizeof storage.line);
             jim_ui_hints(c, "settings / storage", hints, n, 0);
         }
-        return;
+        return 1;
     }
     if (os.settings) { /* the settings page: a list; orange scrolls, white edits */
         jim_unit units[8];
@@ -1362,7 +1325,7 @@ static void draw_scene(const jim_canvas *c)
                 hints[h++] = jim_ui_note_hint("a mode key leaves settings");
                 jim_ui_hints(c, title, hints, h, 0);
             }
-            return;
+            return 1;
         }
         os.setting_col = 0;
         jim_ui_list(c, rows, count, os.setting);
@@ -1384,7 +1347,7 @@ static void draw_scene(const jim_canvas *c)
             hints[n++] = jim_ui_note_hint("a mode key leaves settings"); /* the owner: a key on the unit, not blue */
             jim_ui_hints(c, title, hints, n, 0);
         }
-        return;
+        return 1;
     }
     if (os.crash_lines) {
         const char *lines[JIM_OS_CRASH_LINES];
@@ -1395,6 +1358,54 @@ static void draw_scene(const jim_canvas *c)
         jim_ui_help(c, "last run crashed", lines, os.crash_lines);
         jim_ui_bar(c, "crashed", "any key: carry on", -1, -1, 0, 0);
         jim_ui_note("crash", os.crash[0], 0, 0, 0, 0);
+        return 1;
+    }
+    return 0;
+}
+
+static void draw_scene(const jim_canvas *c)
+{
+    jim_ui_begin();
+    if (os.standby) {
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_ui_note("standby", os.low_since ? "battery low" : "power switch off", 0, 0, 0, 0);
+        return;
+    }
+    if (os.low_since) {
+        static const char *const lines[] = { "below 3.0 v: charge me", "standing by in 10 s" };
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_ui_help(c, "battery low", lines, 2);
+        jim_ui_bar(c, "battery", "", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+        return;
+    }
+    if (os.splash) {
+        const uint32_t ms = os.now_ms - os.splash_from;
+        os.splash_drawn = ms;
+        jim_splash_draw(c, ms, ms >= JIM_SPLASH_ANIMATION_MS);
+        return;
+    }
+    if (os.asleep) {
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_ui_logo(c, os.logo_x, os.logo_y, jim_ui_encoder_colour((jim_encoder)os.colour));
+        jim_ui_note("screensaver", saver_logo, os.logo_x, os.logo_y, JIM_UI_LOGO_W, JIM_UI_LOGO_H);
+        return;
+    }
+    if (disk.on) { /* disk mode's page: nothing else until it's left */
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        jim_disk_page_draw(c, &disk.info, disk.asked);
+        jim_ui_bar(c, "settings", "disk mode", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+        if (os.help) {
+            jim_ui_hint hints[6];
+            const int n = jim_disk_page_hints(&disk.info, hints, 6);
+            jim_ui_hints(c, "disk mode", hints, n, 0);
+        }
+        return;
+    }
+    if (os.settings && os.utility) { /* a utility's page (ABI 7 amendment) */
+        draw_utility(c);
+        return;
+    }
+    if (draw_system_page(c)) {
         return;
     }
     jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);

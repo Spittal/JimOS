@@ -9125,3 +9125,46 @@ open the list looked stale (its cursor stayed on the line in): the owner asked f
 rather than a page's patch, hence ADR 0017. `tests/ui/jacks.jss` (the simulator's `jack [in] [out]`),
 `tests/test_signal.c`.
 
+## E200: The stack's worst case, checked, and brought under the margin (2026-12-08)
+
+**Why.** On the unit, the owner's setup (gears; the drum sampler with drive and FWFFT; tape; master drive, opto and
+reverb) left the 4 KB stack 92 bytes free (`stack: least free bytes`, E166); the 0.1.1 dry run, 564; 0.1.0, 864. An
+overflow inside the audio interrupt writes over L1 below the stack.
+
+**The check** (`tools/check_stack.py`, `tools/stack_calls.json`; the plan docs/plans/audio-stack.md, built). The
+Blackfin build now compiles with `-fcallgraph-info=su` (root CMakeLists.txt; `jimos-os.ldr` byte-identical with and
+without it, GCC 14.2). The checker reads the `.ci` files of the image's own objects (`ninja -t commands`), joins the
+call graph, and finds the deepest path of the main loop and of each interrupt handler.
+- **Frames from the prologues, not the compiler's figure.** `-fcallgraph-info=su` on the Blackfin leaves out the saved
+  registers, RETS and FP and the outgoing argument area: `main` 584 said, 660 pushed (28 saved + `LINK 624` + 8);
+  `draw_scene` 572 / 648; `jim_os_audio` 52 / 120. 60-80 bytes a function, about 700 over a deep path: the compiler's
+  sum (3328) was below what the unit used (4004). The checker reads each function's prologue in the disassembly
+  (the symbol table puts each static function under its file).
+- **Nesting.** A handler that doesn't push RETI runs with interrupts globally disabled (Blackfin Processor Programming
+  Reference rev 2.2, "Non-nested Interrupts", p. 4-60); only crt0.S pushes it, for the main loop at IVG15. So the worst
+  case is the main loop + the deepest handler (audio, USB, TWI), with an NMI's on top only while failing. A handler
+  that pushes RETI fails the check.
+- **Calls through pointers**: a `jim_module` field counts as every module's function in it (from the descriptors);
+  the rest are listed by file and name (the `post` callback, the keys' sink, disk mode's and the flash's ops, the
+  signals' effects); an unlisted one fails. Recursion fails unless listed with a bound and its reason (the three in
+  path.c, the signals' effects). Bricks' stack fallback is listed unreached (the unit always gives audio_scratch).
+- `scripts/check.sh` runs it after the Blackfin build (under a second); the margin 400 bytes (docs/drawing.md).
+
+**What it found, and the changes** (worst case: main loop + audio interrupt):
+
+| | main loop | interrupt | free of 4080 |
+|---|---|---|---|
+| as found (the frames as pushed) | 3892 | 1152 | -964 |
+| path.c's `cubic` (9 deep, 88 bytes), `edge` (8, 60) and `run_make` loops over a static list | 2680 | 1152 | 248 |
+| Sink's and Hot Tub's `centre[32]` in their state | 2680 | 1024 | 376 |
+| `main` in three (start-up, the loop, main), its report and USB logging their own functions | 2588 | 1024 | 468 |
+
+Earlier steps on the way: the settings' pages and the crash report out of `draw_scene` and eight page drawers kept from
+being inlined into it (648 to 236 bytes: a module's `draw()` ran under every page's arrays). The path.c loops keep the
+recursion's order (the first half, all of it, then the second), so all 63 sessions pass with unchanged goldens; the
+deepest path now is a module's knobs drawn through `draw_blocks` with Sink's voices in the interrupt.
+
+**Not done:** the measurement on the unit against the static figure (the plan: the unit's least free must never be
+below what the check allows); `jim_os_tick` (256), `draw_blocks` (316), `channel` (304) and `jim_hal_present` (208)
+are the next frames to look at; modules from disk need the reserve the plan describes (ADR 0016).
+

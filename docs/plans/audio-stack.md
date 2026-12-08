@@ -1,7 +1,9 @@
 # The stack limit: no overflow on the audio path
 
-**Status:** a plan, proposed 2026-12-08 (the owner chose it from Open-XY's ideas; ADR 0016 uses its numbers). Not
-started.
+**Status:** a plan, proposed 2026-12-08 (the owner chose it from Open-XY's ideas; ADR 0016 uses its numbers). Built
+the same day for the image (E200): `tools/check_stack.py` in `scripts/check.sh`; the module part (a `.jmod`'s depth,
+the reserve) waits for M8. Answered: no handler pushes RETI, so handlers don't nest (the check fails if one does);
+frames are read from the prologues, since the compiler's figure leaves out 60-80 bytes a function on the Blackfin.
 
 ## Why
 

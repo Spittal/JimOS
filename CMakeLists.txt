@@ -19,6 +19,12 @@ add_compile_options(-Wall -Wextra -Wshadow -Wstrict-prototypes -Wmissing-prototy
 if(JIM_WERROR)
     add_compile_options(-Werror)
 endif()
+if(JIM_TARGET STREQUAL "bfin-sim")
+    # E200: each unit's call graph (a .ci beside its object) for tools/check_stack.py, the stack's worst case. It
+    # changes no code: jimos-os.ldr built with and without it was byte-identical (2026-12-08, GCC 14.2); check again
+    # when the compiler changes.
+    add_compile_options($<$<COMPILE_LANGUAGE:C>:-fcallgraph-info=su>)
+endif()
 
 enable_testing()
 

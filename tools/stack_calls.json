@@ -1,0 +1,107 @@
+{
+  "about": "Calls through pointers that aren't a jim_module field (tools/check_stack.py, docs/plans/audio-stack.md): for each file, the called pointer's name and what it can be. A target is FILE:FUNCTION for a static function, or FUNCTION for an extern one. A module field (process, draw, ...) needs no entry: it counts as every module's function in that field.",
+  "calls": {
+    "core/os/src/signal.c effect": [
+      "core/os/src/os.c:input_jack_effect",
+      "core/os/src/os.c:output_jack_effect",
+      "core/os/src/os.c:speaker_effect"
+    ],
+    "engines/drumsampler/drumsampler.c post": [
+      "core/os/src/audio.c:post"
+    ],
+    "engines/library/library.c post": [
+      "core/os/src/audio.c:post"
+    ],
+    "engines/metronome/metronome.c post": [
+      "core/os/src/audio.c:post"
+    ],
+    "engines/safearea/safearea.c post": [
+      "core/os/src/audio.c:post"
+    ],
+    "engines/sampler/sampler.c post": [
+      "core/os/src/audio.c:post"
+    ],
+    "engines/tape/tape.c post": [
+      "core/os/src/audio.c:post"
+    ],
+    "engines/library/library.c read": [
+      "jim_samples_read"
+    ],
+    "engines/library/library.c entry": [
+      "jim_samples_entry"
+    ],
+    "engines/library/library.c count": [
+      "jim_samples_count"
+    ],
+    "engines/library/library.c indexing": [
+      "jim_samples_indexing"
+    ],
+    "platform/op1/src/keys.c sink": [
+      "jim_os_input"
+    ],
+    "platform/op1/src/ramrun.c load": [
+      "platform/op1/src/ramrun.c:ramrun_load"
+    ],
+    "platform/op1/src/usb.c midi_in": [
+      "jim_os_midi"
+    ],
+    "platform/op1/src/usb.c screen_tick": [
+      "platform/op1/src/hal_op1.c:screen_tick"
+    ],
+    "platform/op1/src/usb.c vendor_in": [
+      "platform/op1/src/os_main.c:vendor_in"
+    ],
+    "platform/op1/src/usb.c vendor_out": [
+      "platform/op1/src/os_main.c:vendor_out"
+    ],
+    "platform/op1/src/usb.c command": [
+      "platform/op1/src/disk_mode.c:op_command"
+    ],
+    "platform/op1/src/usb.c in": [
+      "platform/op1/src/disk_mode.c:op_in"
+    ],
+    "platform/op1/src/usb.c out": [
+      "platform/op1/src/disk_mode.c:op_out"
+    ],
+    "platform/op1/src/usb.c status": [
+      "platform/op1/src/disk_mode.c:op_status"
+    ],
+    "platform/op1/src/yaffs_fs.c read": [
+      "platform/op1/src/os_main.c:store_read"
+    ],
+    "platform/op1/src/yaffs_fs.c erase": [
+      "platform/op1/src/os_main.c:store_erase"
+    ],
+    "platform/op1/src/yaffs_fs.c program": [
+      "platform/op1/src/os_main.c:store_program"
+    ],
+    "platform/op1/src/yaffs_fs.c mark_bad": [
+      "platform/op1/src/os_main.c:store_mark_bad"
+    ],
+    "platform/op1/src/yaffs_fs.c read_parts": [
+      "platform/op1/src/os_main.c:store_read_parts"
+    ],
+    "platform/op1/src/yaffs_fs.c key": [
+      "platform/op1/src/yaffs_fs.c:name_key",
+      "platform/op1/src/yaffs_fs.c:map_key"
+    ]
+  },
+  "unreached": {
+    "engines/bricks/bricks.c:render_on_stack": "only without config->audio_scratch; the unit always gives it (platform/op1/src/os_main.c, jim_os_audio_scratch)"
+  },
+  "recursion": {
+    "core/gfx/src/path.c:cubic": 9,
+    "core/gfx/src/path.c:edge": 8,
+    "core/gfx/src/path.c:run_make": 7,
+    "core/os/src/signal.c:jim_signal_set": 2,
+    "core/os/src/os.c:input_jack_effect": 2,
+    "core/os/src/os.c:output_jack_effect": 2,
+    "core/os/src/os.c:speaker_effect": 2
+  },
+  "recursion_why": {
+    "core/gfx/src/path.c:cubic": "depth 0-8: it stops at depth >= 8 (path.c, cubic)",
+    "core/gfx/src/path.c:edge": "a point beyond LIMIT (1024 px) isn't drawn: a span is at most 2^19 in Q8; halved to LONG (2^15) at most 4 times, then split at the band's two sides: 7, one spare",
+    "core/gfx/src/path.c:run_make": "the same span, halved to 0x7000 at most 5 times: 6, one spare",
+    "core/os/src/signal.c:jim_signal_set": "an effect feeding another signal (ADR 0017): the jacks' effect sets the speaker, whose effect sets none; so a set, an effect, a set, an effect at most (the effects registered at start, os.c). The effects are listed with it"
+  }
+}

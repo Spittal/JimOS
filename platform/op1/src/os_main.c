@@ -727,7 +727,148 @@ int jim_hal_speaker(int on)
     return status == JIM_TWI_OK ? 0 : -1;
 }
 
-int main(void)
+static uint32_t worst_keys, worst_sensors, worst_tick; /* E92: what holds up the main loop, worst a 10 s */
+
+/* The report every 10 s (E59, E92, E99, E160, E166). Its own function, never inlined: its line buffers are on the
+ * stack only while it logs, not under the main loop's drawing (tools/check_stack.py, E200). */
+static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_report)
+{
+    { /* E99: each module's share of the audio time over the last second (ADR 0008), the busy ones */
+        static const char *const units[JIM_UNITS] = { "synth", "drum",  "input",    "tape",
+                                                      "master", "mixer", "recorder", "clock" };
+        char line[320], n[12];
+        jim_str_copy(line, sizeof line, "per mille:");
+        for (unsigned u = 0; u < JIM_UNITS; u++) {
+            for (unsigned p = 0; p < JIM_PLACES; p++) { /* the note effect and modulators too */
+                const jim_module *m = jim_os_slot_module((jim_unit)u, p);
+                if (!m) {
+                    continue;
+                }
+                jim_str_append(line, sizeof line, " ");
+                jim_str_append(line, sizeof line, units[u]);
+                jim_str_append(line, sizeof line, "/");
+                jim_str_append(line, sizeof line, m->name);
+                jim_str_append(line, sizeof line, " ");
+                jim_decimal(n, (int32_t)jim_os_cpu((jim_unit)u, p));
+                jim_str_append(line, sizeof line, n);
+            }
+        }
+        jim_str_append(line, sizeof line, ", all ");
+        jim_decimal(n, (int32_t)jim_os_cpu_total());
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "cpu", line);
+    }
+#ifdef JIM_TEST_BURST
+    {
+        char bl[60], bn[12];
+        jim_str_copy(bl, sizeof bl, "burst passes ");
+        jim_decimal(bn, (int32_t)burst_passes);
+        jim_str_append(bl, sizeof bl, bn);
+        jim_str_append(bl, sizeof bl, ", amgctl ");
+        jim_hex(bn, jim_op1_sdram_amgctl(), 4);
+        jim_str_append(bl, sizeof bl, bn);
+        jim_hal_log(JIM_LOG_INFO, "test", bl);
+        burst_passes = 0;
+    }
+#endif
+#ifdef JIM_TEST_NMI
+    {
+        char nl[40], nn[12];
+        jim_str_copy(nl, sizeof nl, "watchdog NMIs: ");
+        jim_decimal(nn, (int32_t)jim_op1_watchdog_nmis());
+        jim_str_append(nl, sizeof nl, nn);
+        jim_hal_log(JIM_LOG_INFO, "test", nl);
+    }
+#endif
+    { /* E92 */
+        char line[80], n[12];
+        jim_str_copy(line, sizeof line, "longest: keys ");
+        jim_decimal(n, (int32_t)(worst_keys / 400u));
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " us, sensors ");
+        jim_decimal(n, (int32_t)(worst_sensors / 400u));
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " us, tick ");
+        jim_decimal(n, (int32_t)(worst_tick / 400u));
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " us");
+        jim_hal_log(JIM_LOG_INFO, "loop", line);
+        worst_keys = worst_sensors = worst_tick = 0;
+    } /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
+    *next_report = now_ms + 10000;
+    char line[160], n[12];
+    jim_str_copy(line, sizeof line, "rendered ");
+    jim_decimal(n, (int32_t)jim_op1_audio_rendered());
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, " late ");
+    jim_decimal(n, (int32_t)jim_op1_audio_late());
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, " peak ");
+    jim_hex(n, jim_op1_audio_peak(), 8);
+    jim_str_append(line, sizeof line, n);
+    uint32_t worst, mean;
+    jim_op1_audio_load(&worst, &mean);
+    jim_str_append(line, sizeof line, " cpu ");
+    jim_decimal(n, (int32_t)mean);
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, "/");
+    jim_decimal(n, (int32_t)worst);
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, " permille");
+    jim_str_append(line, sizeof line, " dmiss ");
+    jim_decimal(n, (int32_t)jim_op1_dcache_misses()); /* E156: data CPLB misses since start */
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, " stat ");
+    jim_hex(n, *(volatile uint16_t *)0xFFC00830u, 4);
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, " dma ");
+    jim_hex(n, *(volatile uint16_t *)0xFFC00D30u, 4);
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, " draw ");
+    {
+        char fl[224];
+        jim_hal_op1_frames_line(fl, (int)sizeof fl);
+        jim_hal_log(JIM_LOG_INFO, "display", fl); /* E160 */
+        char sn[12];
+        jim_str_copy(fl, (int)sizeof fl, "least free bytes ");
+        jim_decimal(sn, (int32_t)stack_free());
+        jim_str_append(fl, (int)sizeof fl, sn);
+        jim_hal_log(JIM_LOG_INFO, "stack", fl); /* E166 */
+    }
+    const uint32_t scene = jim_hal_op1_draw_at_max_us();
+    jim_decimal(n, (int32_t)jim_hal_op1_present_max_us());
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, " (scene ");
+    jim_decimal(n, (int32_t)scene);
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, " us, ");
+    jim_decimal(n, (int32_t)jim_hal_op1_blocks_at_max()); /* E89: blocks copied by that present */
+    jim_str_append(line, sizeof line, n);
+    jim_str_append(line, sizeof line, " blocks)");
+    { /* E80: the input's loudest sample since the last report (Q15), and blocks read while being written */
+        const int in = jim_op1_audio_input_peak();
+        jim_str_append(line, sizeof line, " in ");
+        jim_hex(n, in < 0 ? 0u : (uint32_t)in, 4);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, "/");
+        jim_decimal(n, (int32_t)jim_op1_audio_input_late());
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " @");
+        jim_decimal(n, (int32_t)jim_op1_audio_input_phase());
+        jim_str_append(line, sizeof line, n);
+    }
+    jim_str_append(line, sizeof line, " ppi ");
+    jim_hex(n, jim_op1_display_status() & 0xFFFFu, 4);
+    jim_str_append(line, sizeof line, n);
+    jim_hal_log(JIM_LOG_INFO, "audio", line);
+}
+
+/* The panel as set up at start (the loop's standby turns it off and on). */
+static jim_op1_panel_result panel;
+
+/* E200: main is three parts so that only what is running holds the stack: the start-up's log buffers are gone before
+ * the loop draws its first frame (tools/check_stack.py). */
+static int __attribute__((noinline)) start(void)
 {
     stack_paint();
     /* E95: the instruction cache first, for the code in SDRAM (op1.ld's .text_sdram, main among it). It is off at
@@ -748,7 +889,6 @@ int main(void)
     jim_crash_init(); /* E69: how the last run ended, and the exception vectors */
     static jim_op1_ramrun_handoff handoff;
     const int warm = jim_op1_ramrun_handoff_take(&handoff);
-    static jim_op1_panel_result panel;
     if (warm) {
         panel.script = handoff.script;
     } else {
@@ -970,6 +1110,142 @@ int main(void)
     while (hung) {
     }
 #endif
+    return 0;
+}
+
+/* USB each pass: the keyboard's notes out as MIDI, and every 10 s the stream and MIDI counts (E128, E184-E188). Its
+ * own function, never inlined: its line buffers are on the stack only while it runs (tools/check_stack.py, E200). */
+static void __attribute__((noinline)) usb_pass(uint32_t now_ms)
+{
+    uint8_t m[3];
+    static uint32_t queued, dropped;
+    while (jim_os_midi_out(m)) {
+        if (jim_op1_usb_midi_send(m)) {
+            dropped++; /* no host configured, or not reading */
+        } else {
+            queued++;
+        }
+    }
+    static int speed_logged = -1;
+    static uint32_t speed_at;
+    if (now_ms - speed_at >= 1000u) { /* the speed the last bus reset negotiated, when it changes */
+        speed_at = now_ms;
+        const int high = jim_op1_usb_speed_high();
+        if (high != speed_logged) {
+            speed_logged = high;
+            jim_hal_log(JIM_LOG_INFO, "usb", high ? "speed: high (HS_MODE 1)" : "speed: full (HS_MODE 0)");
+        }
+    }
+    static uint32_t sof_logged_at, sof_was;
+    if (now_ms - sof_logged_at >= 10000u) { /* step 1: starts of frame a second (1000 at full speed) */
+        const uint32_t sof = jim_op1_usb_sof_count(0);
+        if (sof_logged_at) {
+            char line[48], n[12];
+            jim_str_copy(line, sizeof line, "starts of frame a second ");
+            jim_decimal(n, (int32_t)((sof - sof_was) * 1000u / (now_ms - sof_logged_at)));
+            jim_str_append(line, sizeof line, n);
+            jim_hal_log(JIM_LOG_INFO, "usb", line);
+        }
+        uint32_t a[6];
+        jim_op1_usb_audio_stats(a);
+        static uint32_t packets_was;
+        if (a[0] || a[1] != packets_was) { /* step 2: the stream to the computer, while it runs */
+            static const char *const names[6] = { "audio out: streaming ", ", packets ", ", shortened ",
+                                                  ", lengthened ", ", empty ", ", underruns " };
+            char line[128], n[12];
+            line[0] = 0;
+            for (int i = 0; i < 6; i++) {
+                jim_str_append(line, sizeof line, names[i]);
+                jim_decimal(n, (int32_t)a[i]);
+                jim_str_append(line, sizeof line, n);
+            }
+            jim_hal_log(JIM_LOG_INFO, "usb", line);
+            packets_was = a[1];
+        }
+        uint32_t b[6];
+        jim_op1_usb_audio_in_stats(b);
+        static uint32_t in_was;
+        if (b[0] || b[1] != in_was) { /* E186: the stream from the computer, while it runs */
+            static const char *const names[6] = { "audio in: streaming ", ", packets ", ", dropped ",
+                                                  ", short ", ", feedback q14 ", ", waiting " };
+            char line[128], n[12];
+            line[0] = 0;
+            for (int i = 0; i < 6; i++) {
+                jim_str_append(line, sizeof line, names[i]);
+                jim_decimal(n, (int32_t)b[i]);
+                jim_str_append(line, sizeof line, n);
+            }
+            jim_hal_log(JIM_LOG_INFO, "usb", line);
+            in_was = b[1];
+        }
+        sof_logged_at = now_ms;
+        sof_was = sof;
+    }
+    { /* E188: the screen stream's frames and costs, every 10 s while it sends */
+        static uint32_t at, frames_was, isr_was, copy_was, dropped_was, copy_ticks_was, send_ticks_was;
+        if (now_ms - at >= 10000u) {
+            uint32_t isr;
+            const uint32_t frames = jim_op1_usb_screen_frames(&isr), copy = jim_hal_op1_screen_stream_cycles();
+            if (at && frames != frames_was) {
+                const uint32_t n = frames - frames_was;
+                char line[160], d[12];
+                jim_str_copy(line, sizeof line, "screen stream: frames ");
+                jim_decimal(d, (int32_t)n);
+                jim_str_append(line, sizeof line, d);
+                jim_str_append(line, sizeof line, ", dropped ");
+                jim_decimal(d, (int32_t)(jim_hal_op1_screen_stream_dropped() - dropped_was));
+                jim_str_append(line, sizeof line, d);
+                jim_str_append(line, sizeof line, ", copy/send ticks a frame ");
+                jim_decimal(d, (int32_t)((jim_hal_op1_screen_stream_ticks() - copy_ticks_was) / n));
+                jim_str_append(line, sizeof line, d);
+                jim_str_append(line, sizeof line, "/");
+                jim_decimal(d, (int32_t)((jim_op1_usb_screen_send_ticks() - send_ticks_was) / n));
+                jim_str_append(line, sizeof line, d);
+                jim_str_append(line, sizeof line, ", start us a frame ");
+                jim_decimal(d, (int32_t)((copy - copy_was) / n / JIM_OP1_CYCLES_PER_US));
+                jim_str_append(line, sizeof line, d);
+                jim_str_append(line, sizeof line, ", sending us a frame ");
+                jim_decimal(d, (int32_t)((isr - isr_was) / n / JIM_OP1_CYCLES_PER_US));
+                jim_str_append(line, sizeof line, d);
+                jim_hal_log(JIM_LOG_INFO, "usb", line);
+            }
+            at = now_ms;
+            frames_was = frames;
+            isr_was = isr;
+            copy_was = copy;
+            dropped_was = jim_hal_op1_screen_stream_dropped();
+            copy_ticks_was = jim_hal_op1_screen_stream_ticks();
+            send_ticks_was = jim_op1_usb_screen_send_ticks();
+        }
+    }
+    static int ready_logged;
+    if (jim_op1_usb_midi_ready() != ready_logged) {
+        ready_logged = jim_op1_usb_midi_ready();
+        jim_hal_log(JIM_LOG_INFO, "usb", ready_logged ? "MIDI configured by the host" : "MIDI unconfigured");
+    }
+    static uint32_t logged_at;
+    if (now_ms - logged_at >= 10000u && (queued || dropped || jim_op1_usb_midi_count(0))) {
+        logged_at = now_ms;
+        char line[80], n[12];
+        jim_str_copy(line, sizeof line, "MIDI: queued ");
+        jim_decimal(n, (int32_t)queued);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " sent ");
+        jim_decimal(n, (int32_t)jim_op1_usb_midi_count(1));
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " dropped ");
+        jim_decimal(n, (int32_t)dropped);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, " received ");
+        jim_decimal(n, (int32_t)jim_op1_usb_midi_count(0));
+        jim_str_append(line, sizeof line, n);
+        jim_hal_log(JIM_LOG_INFO, "usb", line);
+    }
+}
+
+/* The main loop, for ever. */
+static void __attribute__((noinline, noreturn)) run(void)
+{
     uint32_t last = jim_op1_cycles(), now_ms = 0, spare = 0;
     for (;;) {
         jim_op1_usb_service(); /* and the restart request (E34) */
@@ -980,132 +1256,7 @@ int main(void)
             jim_op1_restart();
         }
 #endif
-        { /* M7: the keyboard's notes to the host, as USB MIDI */
-            uint8_t m[3];
-            static uint32_t queued, dropped;
-            while (jim_os_midi_out(m)) {
-                if (jim_op1_usb_midi_send(m)) {
-                    dropped++; /* no host configured, or not reading */
-                } else {
-                    queued++;
-                }
-            }
-            static int speed_logged = -1;
-            static uint32_t speed_at;
-            if (now_ms - speed_at >= 1000u) { /* the speed the last bus reset negotiated, when it changes */
-                speed_at = now_ms;
-                const int high = jim_op1_usb_speed_high();
-                if (high != speed_logged) {
-                    speed_logged = high;
-                    jim_hal_log(JIM_LOG_INFO, "usb", high ? "speed: high (HS_MODE 1)" : "speed: full (HS_MODE 0)");
-                }
-            }
-            static uint32_t sof_logged_at, sof_was;
-            if (now_ms - sof_logged_at >= 10000u) { /* step 1: starts of frame a second (1000 at full speed) */
-                const uint32_t sof = jim_op1_usb_sof_count(0);
-                if (sof_logged_at) {
-                    char line[48], n[12];
-                    jim_str_copy(line, sizeof line, "starts of frame a second ");
-                    jim_decimal(n, (int32_t)((sof - sof_was) * 1000u / (now_ms - sof_logged_at)));
-                    jim_str_append(line, sizeof line, n);
-                    jim_hal_log(JIM_LOG_INFO, "usb", line);
-                }
-                uint32_t a[6];
-                jim_op1_usb_audio_stats(a);
-                static uint32_t packets_was;
-                if (a[0] || a[1] != packets_was) { /* step 2: the stream to the computer, while it runs */
-                    static const char *const names[6] = { "audio out: streaming ", ", packets ", ", shortened ",
-                                                          ", lengthened ", ", empty ", ", underruns " };
-                    char line[128], n[12];
-                    line[0] = 0;
-                    for (int i = 0; i < 6; i++) {
-                        jim_str_append(line, sizeof line, names[i]);
-                        jim_decimal(n, (int32_t)a[i]);
-                        jim_str_append(line, sizeof line, n);
-                    }
-                    jim_hal_log(JIM_LOG_INFO, "usb", line);
-                    packets_was = a[1];
-                }
-                uint32_t b[6];
-                jim_op1_usb_audio_in_stats(b);
-                static uint32_t in_was;
-                if (b[0] || b[1] != in_was) { /* E186: the stream from the computer, while it runs */
-                    static const char *const names[6] = { "audio in: streaming ", ", packets ", ", dropped ",
-                                                          ", short ", ", feedback q14 ", ", waiting " };
-                    char line[128], n[12];
-                    line[0] = 0;
-                    for (int i = 0; i < 6; i++) {
-                        jim_str_append(line, sizeof line, names[i]);
-                        jim_decimal(n, (int32_t)b[i]);
-                        jim_str_append(line, sizeof line, n);
-                    }
-                    jim_hal_log(JIM_LOG_INFO, "usb", line);
-                    in_was = b[1];
-                }
-                sof_logged_at = now_ms;
-                sof_was = sof;
-            }
-            { /* E188: the screen stream's frames and costs, every 10 s while it sends */
-                static uint32_t at, frames_was, isr_was, copy_was, dropped_was, copy_ticks_was, send_ticks_was;
-                if (now_ms - at >= 10000u) {
-                    uint32_t isr;
-                    const uint32_t frames = jim_op1_usb_screen_frames(&isr), copy = jim_hal_op1_screen_stream_cycles();
-                    if (at && frames != frames_was) {
-                        const uint32_t n = frames - frames_was;
-                        char line[160], d[12];
-                        jim_str_copy(line, sizeof line, "screen stream: frames ");
-                        jim_decimal(d, (int32_t)n);
-                        jim_str_append(line, sizeof line, d);
-                        jim_str_append(line, sizeof line, ", dropped ");
-                        jim_decimal(d, (int32_t)(jim_hal_op1_screen_stream_dropped() - dropped_was));
-                        jim_str_append(line, sizeof line, d);
-                        jim_str_append(line, sizeof line, ", copy/send ticks a frame ");
-                        jim_decimal(d, (int32_t)((jim_hal_op1_screen_stream_ticks() - copy_ticks_was) / n));
-                        jim_str_append(line, sizeof line, d);
-                        jim_str_append(line, sizeof line, "/");
-                        jim_decimal(d, (int32_t)((jim_op1_usb_screen_send_ticks() - send_ticks_was) / n));
-                        jim_str_append(line, sizeof line, d);
-                        jim_str_append(line, sizeof line, ", start us a frame ");
-                        jim_decimal(d, (int32_t)((copy - copy_was) / n / JIM_OP1_CYCLES_PER_US));
-                        jim_str_append(line, sizeof line, d);
-                        jim_str_append(line, sizeof line, ", sending us a frame ");
-                        jim_decimal(d, (int32_t)((isr - isr_was) / n / JIM_OP1_CYCLES_PER_US));
-                        jim_str_append(line, sizeof line, d);
-                        jim_hal_log(JIM_LOG_INFO, "usb", line);
-                    }
-                    at = now_ms;
-                    frames_was = frames;
-                    isr_was = isr;
-                    copy_was = copy;
-                    dropped_was = jim_hal_op1_screen_stream_dropped();
-                    copy_ticks_was = jim_hal_op1_screen_stream_ticks();
-                    send_ticks_was = jim_op1_usb_screen_send_ticks();
-                }
-            }
-            static int ready_logged;
-            if (jim_op1_usb_midi_ready() != ready_logged) {
-                ready_logged = jim_op1_usb_midi_ready();
-                jim_hal_log(JIM_LOG_INFO, "usb", ready_logged ? "MIDI configured by the host" : "MIDI unconfigured");
-            }
-            static uint32_t logged_at;
-            if (now_ms - logged_at >= 10000u && (queued || dropped || jim_op1_usb_midi_count(0))) {
-                logged_at = now_ms;
-                char line[80], n[12];
-                jim_str_copy(line, sizeof line, "MIDI: queued ");
-                jim_decimal(n, (int32_t)queued);
-                jim_str_append(line, sizeof line, n);
-                jim_str_append(line, sizeof line, " sent ");
-                jim_decimal(n, (int32_t)jim_op1_usb_midi_count(1));
-                jim_str_append(line, sizeof line, n);
-                jim_str_append(line, sizeof line, " dropped ");
-                jim_decimal(n, (int32_t)dropped);
-                jim_str_append(line, sizeof line, n);
-                jim_str_append(line, sizeof line, " received ");
-                jim_decimal(n, (int32_t)jim_op1_usb_midi_count(0));
-                jim_str_append(line, sizeof line, n);
-                jim_hal_log(JIM_LOG_INFO, "usb", line);
-            }
-        }
+        usb_pass(now_ms); /* M7: the keyboard's notes to the host as USB MIDI, and USB's counts */
         jim_op1_ramrun_service(); /* and a run from RAM (E45) */
 #ifndef JIM_TEST_NMI
         jim_op1_ramrun_feed();    /* the loader's watchdog, if it armed one */
@@ -1200,7 +1351,6 @@ int main(void)
             (void)got;
         }
 #endif
-        static uint32_t worst_keys, worst_sensors, worst_tick; /* E92: what holds up the main loop, worst a 10 s */
         jim_os_pass_begin(); /* E146: a long pass logged by stage */
         uint32_t c0 = jim_op1_cycles();
         jim_keys_poll(now_ms, jim_os_input);
@@ -1285,134 +1435,16 @@ int main(void)
         worst_tick = c1 - c0 > worst_tick ? c1 - c0 : worst_tick;
         static uint32_t next_report = 10000;
         if (now_ms >= next_report) {
-            { /* E99: each module's share of the audio time over the last second (ADR 0008), the busy ones */
-                static const char *const units[JIM_UNITS] = { "synth", "drum",  "input",    "tape",
-                                                              "master", "mixer", "recorder", "clock" };
-                char line[320], n[12];
-                jim_str_copy(line, sizeof line, "per mille:");
-                for (unsigned u = 0; u < JIM_UNITS; u++) {
-                    for (unsigned p = 0; p < JIM_PLACES; p++) { /* the note effect and modulators too */
-                        const jim_module *m = jim_os_slot_module((jim_unit)u, p);
-                        if (!m) {
-                            continue;
-                        }
-                        jim_str_append(line, sizeof line, " ");
-                        jim_str_append(line, sizeof line, units[u]);
-                        jim_str_append(line, sizeof line, "/");
-                        jim_str_append(line, sizeof line, m->name);
-                        jim_str_append(line, sizeof line, " ");
-                        jim_decimal(n, (int32_t)jim_os_cpu((jim_unit)u, p));
-                        jim_str_append(line, sizeof line, n);
-                    }
-                }
-                jim_str_append(line, sizeof line, ", all ");
-                jim_decimal(n, (int32_t)jim_os_cpu_total());
-                jim_str_append(line, sizeof line, n);
-                jim_hal_log(JIM_LOG_INFO, "cpu", line);
-            }
-#ifdef JIM_TEST_BURST
-            {
-                char bl[60], bn[12];
-                jim_str_copy(bl, sizeof bl, "burst passes ");
-                jim_decimal(bn, (int32_t)burst_passes);
-                jim_str_append(bl, sizeof bl, bn);
-                jim_str_append(bl, sizeof bl, ", amgctl ");
-                jim_hex(bn, jim_op1_sdram_amgctl(), 4);
-                jim_str_append(bl, sizeof bl, bn);
-                jim_hal_log(JIM_LOG_INFO, "test", bl);
-                burst_passes = 0;
-            }
-#endif
-#ifdef JIM_TEST_NMI
-            {
-                char nl[40], nn[12];
-                jim_str_copy(nl, sizeof nl, "watchdog NMIs: ");
-                jim_decimal(nn, (int32_t)jim_op1_watchdog_nmis());
-                jim_str_append(nl, sizeof nl, nn);
-                jim_hal_log(JIM_LOG_INFO, "test", nl);
-            }
-#endif
-            { /* E92 */
-                char line[80], n[12];
-                jim_str_copy(line, sizeof line, "longest: keys ");
-                jim_decimal(n, (int32_t)(worst_keys / 400u));
-                jim_str_append(line, sizeof line, n);
-                jim_str_append(line, sizeof line, " us, sensors ");
-                jim_decimal(n, (int32_t)(worst_sensors / 400u));
-                jim_str_append(line, sizeof line, n);
-                jim_str_append(line, sizeof line, " us, tick ");
-                jim_decimal(n, (int32_t)(worst_tick / 400u));
-                jim_str_append(line, sizeof line, n);
-                jim_str_append(line, sizeof line, " us");
-                jim_hal_log(JIM_LOG_INFO, "loop", line);
-                worst_keys = worst_sensors = worst_tick = 0;
-            } /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
-            next_report = now_ms + 10000;
-            char line[160], n[12];
-            jim_str_copy(line, sizeof line, "rendered ");
-            jim_decimal(n, (int32_t)jim_op1_audio_rendered());
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " late ");
-            jim_decimal(n, (int32_t)jim_op1_audio_late());
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " peak ");
-            jim_hex(n, jim_op1_audio_peak(), 8);
-            jim_str_append(line, sizeof line, n);
-            uint32_t worst, mean;
-            jim_op1_audio_load(&worst, &mean);
-            jim_str_append(line, sizeof line, " cpu ");
-            jim_decimal(n, (int32_t)mean);
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, "/");
-            jim_decimal(n, (int32_t)worst);
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " permille");
-            jim_str_append(line, sizeof line, " dmiss ");
-            jim_decimal(n, (int32_t)jim_op1_dcache_misses()); /* E156: data CPLB misses since start */
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " stat ");
-            jim_hex(n, *(volatile uint16_t *)0xFFC00830u, 4);
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " dma ");
-            jim_hex(n, *(volatile uint16_t *)0xFFC00D30u, 4);
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " draw ");
-            {
-                char fl[224];
-                jim_hal_op1_frames_line(fl, (int)sizeof fl);
-                jim_hal_log(JIM_LOG_INFO, "display", fl); /* E160 */
-                char sn[12];
-                jim_str_copy(fl, (int)sizeof fl, "least free bytes ");
-                jim_decimal(sn, (int32_t)stack_free());
-                jim_str_append(fl, (int)sizeof fl, sn);
-                jim_hal_log(JIM_LOG_INFO, "stack", fl); /* E166 */
-            }
-            const uint32_t scene = jim_hal_op1_draw_at_max_us();
-            jim_decimal(n, (int32_t)jim_hal_op1_present_max_us());
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " (scene ");
-            jim_decimal(n, (int32_t)scene);
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " us, ");
-            jim_decimal(n, (int32_t)jim_hal_op1_blocks_at_max()); /* E89: blocks copied by that present */
-            jim_str_append(line, sizeof line, n);
-            jim_str_append(line, sizeof line, " blocks)");
-            { /* E80: the input's loudest sample since the last report (Q15), and blocks read while being written */
-                const int in = jim_op1_audio_input_peak();
-                jim_str_append(line, sizeof line, " in ");
-                jim_hex(n, in < 0 ? 0u : (uint32_t)in, 4);
-                jim_str_append(line, sizeof line, n);
-                jim_str_append(line, sizeof line, "/");
-                jim_decimal(n, (int32_t)jim_op1_audio_input_late());
-                jim_str_append(line, sizeof line, n);
-                jim_str_append(line, sizeof line, " @");
-                jim_decimal(n, (int32_t)jim_op1_audio_input_phase());
-                jim_str_append(line, sizeof line, n);
-            }
-            jim_str_append(line, sizeof line, " ppi ");
-            jim_hex(n, jim_op1_display_status() & 0xFFFFu, 4);
-            jim_str_append(line, sizeof line, n);
-            jim_hal_log(JIM_LOG_INFO, "audio", line);
+            report(now_ms, &next_report);
         }
     }
+}
+
+int main(void)
+{
+    const int failed = start();
+    if (failed) {
+        return failed;
+    }
+    run();
 }
