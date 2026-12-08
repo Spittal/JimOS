@@ -916,15 +916,16 @@ static int __attribute__((noinline)) start(void)
         /* ADR 0011: the storage mounts in the main loop, a step a pass (store_service) */
 #if defined(JIM_DIAG_NO_STORE)
         jim_hal_log(JIM_LOG_WARN, "store", "not mounted: jimos-os-nostore");
-        if (0)
+        if (0) /* the storage's code still referenced, never run */
 #endif
-        /* E200: which step failed, said apart (seen once, on the RAM run after one that never came back on USB) */
-        if (jim_nand_reset()) {
-            jim_hal_log(JIM_LOG_WARN, "store", "no storage: the NAND didn't answer its reset (timed out)");
-        } else if (jim_op1_store_begin((jim_fs_flash){ store_read, store_erase, store_program, store_mark_bad, 0,
-                                                       store_read_parts },
-                                       store_index, sizeof store_index, store_queue, sizeof store_queue)) {
-            jim_hal_log(JIM_LOG_WARN, "store", "no storage: the filesystem didn't start (its index or queue too small)");
+        { /* E200: which step failed, said apart (seen once, on the RAM run after one that never came back on USB) */
+            if (jim_nand_reset()) {
+                jim_hal_log(JIM_LOG_WARN, "store", "no storage: the NAND didn't answer its reset (timed out)");
+            } else if (jim_op1_store_begin((jim_fs_flash){ store_read, store_erase, store_program, store_mark_bad, 0,
+                                                           store_read_parts },
+                                           store_index, sizeof store_index, store_queue, sizeof store_queue)) {
+                jim_hal_log(JIM_LOG_WARN, "store", "no storage: the filesystem didn't start (its index or queue too small)");
+            }
         }
         uint32_t scratch_bytes;
         void *scratch = jim_hal_op1_idle_scratch(&scratch_bytes);
