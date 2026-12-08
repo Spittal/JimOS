@@ -8767,3 +8767,11 @@ utilities: the safe-area finder logged `safe: left 0 top 0 right 316 bottom 146 
 for 10 s: 422 frames (42 a second), draw mean 6.6 ms, frame wall max 12.1 ms, 0 late; the stack's least free bytes
 324 (656 before it opened: 332 for it); the emulator gate (the panel's 106 steps and the display's 27 values as
 TE-BOOT). Not installed: the owner's copy.
+
+## SOUND31 (2026-12-07, platform lane; the owner: "make a sound 31 ... skip the safety")
+
+**`SOUND31.OP1`** (package sha256 dea2d959…, image 468384 bytes, main at fd51fad): SOUND30 and the stack's fix
+(b8428f3: box()'s arrays static; ADR 0015's note after). The owner skipped the nets and the bursttest; the change is
+engines/stack only, and SOUND30's nets passed on the platform code it shares. Checks: `check.sh --device`; this image
+from RAM (b8428f3's build): the stack open and turned 10 s, least free bytes 556 (SOUND30: 324), 42 a second, 0 late;
+the emulator gate. Not installed: the owner's copy.
