@@ -12,6 +12,8 @@
 #define MMR32(address) (*(volatile uint32_t *)(address))
 #define MDMA_D0(reg) (0xFFC00F00u + (reg)) /* memory DMA stream 0, as op1_display.c: used one at a time */
 #define MDMA_S0(reg) (0xFFC00F40u + (reg))
+#define MDMA_D1(reg) (0xFFC00F80u + (reg)) /* memory DMA stream 1 (HRM rev 1.2, the MMR list: MDMA_D1_, MDMA_S1_) */
+#define MDMA_S1(reg) (0xFFC00FC0u + (reg))
 #define START_ADDR 0x04u
 #define CONFIG 0x08u
 #define X_COUNT 0x10u
@@ -127,6 +129,58 @@ int jim_op1_mdma_gather(void *dst, const void *src, uint16_t row_words, uint16_t
     MMR16(MDMA_D0(CONFIG)) = 0;
     jim_op1_dcache_invalidate(dst, bytes); /* the core reads what the DMA wrote, not its copies */
     return status;
+}
+
+static volatile int mdma1_running;
+
+void jim_op1_mdma1_gather_start(void *dst, const void *src, uint16_t row_words, uint16_t rows, int16_t row_modify)
+{
+    MMR16(MDMA_S1(CONFIG)) = 0;
+    MMR16(MDMA_D1(CONFIG)) = 0;
+    MMR16(MDMA_D1(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+    MMR32(MDMA_S1(START_ADDR)) = (uint32_t)src;
+    MMR16(MDMA_S1(X_COUNT)) = row_words;
+    MMR16(MDMA_S1(X_MODIFY)) = 4;
+    MMR16(MDMA_S1(Y_COUNT)) = rows;
+    MMR16(MDMA_S1(Y_MODIFY)) = (uint16_t)row_modify;
+    MMR32(MDMA_D1(START_ADDR)) = (uint32_t)dst;
+    MMR16(MDMA_D1(X_COUNT)) = row_words;
+    MMR16(MDMA_D1(X_MODIFY)) = 4;
+    MMR16(MDMA_D1(Y_COUNT)) = rows;
+    MMR16(MDMA_D1(Y_MODIFY)) = 4;
+    MMR16(MDMA_S1(CONFIG)) = DMA_WDSIZE_32 | DMA_2D | DMA_EN;
+    MMR16(MDMA_D1(CONFIG)) = DMA_WNR | DMA_WDSIZE_32 | DMA_2D | DMA_DI_EN | DMA_EN;
+    __asm__ volatile("SSYNC;");
+    mdma1_running = 1;
+}
+
+int jim_op1_mdma1_poll(void)
+{
+    if (!mdma1_running) {
+        return 0;
+    }
+    const uint16_t s = MMR16(MDMA_D1(IRQ_STATUS));
+    if (s & DMA_ERR) {
+        jim_op1_mdma1_stop();
+        return -1;
+    }
+    if (!(s & DMA_DONE)) {
+        return 1;
+    }
+    MMR16(MDMA_D1(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+    MMR16(MDMA_S1(CONFIG)) = 0;
+    MMR16(MDMA_D1(CONFIG)) = 0;
+    mdma1_running = 0;
+    return 0;
+}
+
+void jim_op1_mdma1_stop(void)
+{
+    MMR16(MDMA_S1(CONFIG)) = 0; /* DMAEN cleared: the channel stops, what its FIFO held lost (HRM p6-27) */
+    MMR16(MDMA_D1(CONFIG)) = 0;
+    MMR16(MDMA_D1(IRQ_STATUS)) = DMA_DONE | DMA_ERR;
+    __asm__ volatile("SSYNC;");
+    mdma1_running = 0;
 }
 
 int jim_op1_bulk_zero(void)

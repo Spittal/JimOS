@@ -27,6 +27,7 @@
 #include "hal_op1.h"
 #include "bulk.h"
 #include "keys.h"
+#include "jim/platform/op1_cache.h"
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_twi.h"
 #include "jim/platform/op1_audio.h"
@@ -350,6 +351,7 @@ static uint32_t present_rows(int x0, int y0, int x1, int y1)
         stream(panel_frames[back], 2u);
         queued = back;
         queued_serial++; /* E188: a new whole frame for the screen stream */
+        jim_hal_op1_screen_stream(); /* E190: its copy started now, not at the next pass: a whole frame's time */
     } else {
         jim_op1_display_show(panel_frame, panel_screen);
     }
@@ -618,88 +620,114 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text)
     log_put("\n");
 }
 
-/* E188: the screen stream (usb.c): when the computer wants a frame and the last has gone, the frame queued last, whole,
- * copied as the screen request reads it, column by column; once per frame queued (a still screen sends one, then
- * nothing), the first at once. By memory DMA (the frame is uncached and the video comes first on SDRAM: the core's
- * reads took 23 ms a frame), in chunks of CAPTURE_COLUMNS columns, one a main-loop pass: a whole frame at once (100 KB,
- * 8 ms) held the bus so long the audio's render, waiting on SDRAM behind it, was late 400 times in 20 s, and chunks
- * of 5 KB still held the audio's interrupt off near its input's deadline. A present about to draw into the frame
- * being copied drops the copy (capture_finish): no frame is ever torn. */
+/* E188, E190: the screen stream (usb.c): when the computer wants a frame and a buffer is free, the frame queued last,
+ * whole, copied as the screen request reads it, column by column; once per frame queued (a still screen sends one,
+ * then nothing), the first at once. By memory DMA (the frame is uncached and the video comes first on SDRAM: the
+ * core's reads took 23 ms a frame), in chunks of CAPTURE_COLUMNS columns: a whole frame at once (100 KB, 8 ms) held
+ * the bus so long the audio's render, waiting on SDRAM behind it, was late 400 times in 20 s.
+ *
+ * E190: the chunks are started by the start of frame (jim_hal_op1_screen_tick, 8000 a second at high speed) on memory
+ * DMA stream 1, the lowest priority there is, each CAPTURE_GAP starts of frame after the last finished: a frame copies
+ * in a fixed time whatever the main loop does. E188 started one a main-loop pass, so a busy page (the tape recording)
+ * took longer to copy than a frame lasts and nearly every copy was dropped. The main loop only starts a copy
+ * (jim_hal_op1_screen_stream). A present about to draw into the frame being copied drops the copy (capture_finish):
+ * no frame is ever torn. */
 #define CAPTURE_COLUMNS 8 /* 2.5 KB, about 0.2 ms of memory DMA */
-static int capture_frame = -1, capture_next; /* the frame being copied (-1: none), its next column */
-static uint32_t capture_dropped;              /* copies a present overtook */
+#define CAPTURE_GAP 0u    /* starts of frame between chunks: 125 us each */
+static volatile int capture_frame = -1, capture_next; /* the frame being copied (-1: none), its next column */
+static volatile uint32_t capture_wait;                /* starts of frame before the next chunk */
+static uint8_t *capture_to;                           /* the buffer's pixels */
+static uint32_t capture_dropped, capture_ticks;       /* copies a present overtook; starts of frame copying */
 
-/* Columns [x, x + n) of the frame being copied: column x is line first - x, so lines go down through memory, past
- * the frame's wrap to its last line. */
-static int capture_columns(int x, int n)
+/* Columns [x, x + n) of the frame being copied, from column x down to line 0 at most (the frame's wrap): column x is
+ * line first - x, so lines go down through memory. The columns started. */
+static int capture_start(int x, int n)
 {
-    const int w = panel_screen.width, h = panel_screen.height, stride = panel_screen.stride;
-    uint8_t *to = jim_op1_usb_screen_buffer() + JIM_OP1_USB_SCREEN_HEADER;
+    const int h = panel_screen.height, stride = panel_screen.stride;
     const int16_t modify = (int16_t)(-stride * 2 - (h / 2 - 1) * 4);
-    while (n > 0 && x < w) {
-        int line = panel_screen.first - x;
-        if (line < 0) {
-            line += panel_screen.lines;
-        }
-        const int run = line + 1 < n ? line + 1 : n; /* down to line 0 at most: then the wrap */
-        if (jim_op1_mdma_gather(to + x * h * 2, panel_frames[capture_frame] + line * stride, (uint16_t)(h / 2),
-                                (uint16_t)run, modify)) {
-            return -1;
-        }
-        x += run;
-        n -= run;
+    int line = panel_screen.first - x;
+    if (line < 0) {
+        line += panel_screen.lines;
     }
-    return 0;
+    const int run = line + 1 < n ? line + 1 : n;
+    jim_op1_mdma1_gather_start(capture_to + x * h * 2, panel_frames[capture_frame] + line * stride,
+                               (uint16_t)(h / 2), (uint16_t)run, modify);
+    return run;
 }
 
-static void capture_step(int columns)
+static void copy_begin(int from_tick);
+
+/* From the start of frame (IVG10, usb.c's hook): the copy's next chunk once the last has finished and the gap has
+ * passed; a copy done goes to be sent. */
+static void screen_tick(void)
 {
     if (capture_frame < 0) {
         return;
     }
+    capture_ticks++;
+    const int busy = jim_op1_mdma1_poll();
+    if (busy > 0) {
+        return;
+    }
+    if (busy < 0 || !jim_op1_usb_screen_filling()) { /* an error, or the stream ended: dropped */
+        jim_op1_mdma1_stop();
+        capture_frame = -1;
+        jim_op1_usb_screen_drop();
+        return;
+    }
+    if (capture_wait) {
+        capture_wait--;
+        return;
+    }
     const int w = panel_screen.width;
-    const int n = w - capture_next < columns ? w - capture_next : columns;
-    const uint32_t t0 = jim_op1_cycles();
-    const int failed = capture_columns(capture_next, n);
-    stream_cycles += jim_op1_cycles() - t0;
-    capture_next += n;
-    if (failed) {
-        capture_frame = -1; /* dropped; the next frame queued is tried */
-    } else if (capture_next >= w) {
+    if (capture_next >= w) {
         capture_frame = -1;
         jim_op1_usb_screen_send();
+        copy_begin(1); /* a frame queued while this one copied: at once */
+        return;
     }
+    const int n = w - capture_next < CAPTURE_COLUMNS ? w - capture_next : CAPTURE_COLUMNS;
+    capture_next += capture_start(capture_next, n);
+    capture_wait = CAPTURE_GAP;
 }
 
-/* Before a present draws into `frame`: a copy of it under way is dropped (finishing it at once is a burst on SDRAM that
- * holds the audio's interrupt off); the next frame queued is copied instead. */
+/* Before a present draws into `frame`: a copy of it under way is stopped and dropped (finishing it at once is a burst
+ * on SDRAM that holds the audio's interrupt off); the next frame queued is copied instead. */
 static void capture_finish(int frame)
 {
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
     if (capture_frame == frame) {
+        jim_op1_mdma1_stop();
         capture_frame = -1;
+        jim_op1_usb_screen_drop();
         capture_dropped++;
     }
+    __asm__ volatile("STI %0;" : : "d"(mask));
 }
 
-void jim_hal_op1_screen_stream(void)
+static int stream_first = 1; /* the stream's first frame goes at once, still screen or not */
+
+/* A copy of the frame queued last into a free buffer, if there is a new one: from the main loop with interrupts off,
+ * or from the start of frame as the last copy ends (at high speed only: at full speed the whole buffer's cache is
+ * flushed here, too long for an interrupt). */
+static void copy_begin(int from_tick)
 {
-    static int first = 1;
-    if (capture_frame >= 0) {
-        capture_step(CAPTURE_COLUMNS);
+    if (capture_frame >= 0 || !jim_op1_usb_screen_wanted()) {
+        return; /* copying, or both buffers busy: one sending, one waiting */
+    }
+    const int w = panel_screen.width, h = panel_screen.height, high = jim_op1_usb_speed_high();
+    if ((from_tick && !high) || !panel_frames[1] || w <= 0 || h <= 0 || w > 320 || h > 160 || (h & 1) ||
+        (panel_screen.stride & 1) || ((uint32_t)panel_frames[queued] & 3u) ||
+        (!stream_first && streamed_serial == queued_serial)) {
         return;
     }
-    if (!jim_op1_usb_screen_wanted()) {
-        first = 1;
+    uint8_t *out = jim_op1_usb_screen_take();
+    if (!out) {
         return;
     }
-    const int w = panel_screen.width, h = panel_screen.height;
-    if (!panel_frames[1] || w <= 0 || h <= 0 || w > 320 || h > 160 || (h & 1) || (panel_screen.stride & 1) ||
-        ((uint32_t)panel_frames[queued] & 3u) || (!first && streamed_serial == queued_serial)) {
-        return;
-    }
-    first = 0;
+    stream_first = 0;
     streamed_serial = queued_serial;
-    uint8_t *out = jim_op1_usb_screen_buffer();
     const uint32_t us = now_ms * 1000u; /* the log's clock (ms since boot): a recording lines frames up with keys */
     const uint8_t header[JIM_OP1_USB_SCREEN_HEADER] = {
         'J', 'S', 'C', 'R', (uint8_t)queued_serial, (uint8_t)(queued_serial >> 8), (uint8_t)(queued_serial >> 16),
@@ -709,9 +737,49 @@ void jim_hal_op1_screen_stream(void)
     for (unsigned i = 0; i < sizeof header; i++) {
         out[i] = header[i];
     }
-    capture_frame = queued;
+    /* The core touches the buffer only here and (usb.c) in its last 16 bytes, the frame's short packet: the header's
+     * line written back and dropped, as the copy's DMA writes the rest of it; the last line dropped too (usb.c
+     * reads it after the DMA). The USB DMA reads the rest from SDRAM itself. */
+    const uint32_t bytes = JIM_OP1_USB_SCREEN_HEADER + (uint32_t)w * (uint32_t)h * 2u;
+    if (high) {
+        jim_op1_dcache_flush_invalidate(out, JIM_OP1_USB_SCREEN_HEADER);
+        jim_op1_dcache_flush_invalidate(out + bytes - 32u, 32u);
+    } else {
+        jim_op1_dcache_flush_invalidate(out, bytes); /* full speed: the core loads every packet itself */
+    }
+    capture_to = out + JIM_OP1_USB_SCREEN_HEADER;
     capture_next = 0;
-    capture_step(CAPTURE_COLUMNS);
+    capture_wait = 0;
+    capture_frame = queued; /* the start of frame takes it from here */
+}
+
+void jim_hal_op1_screen_stream(void)
+{
+    static int hooked;
+    if (!hooked) {
+        hooked = 1;
+        jim_op1_usb_screen_tick(screen_tick);
+    }
+    if (!jim_op1_usb_screen_on()) {
+        stream_first = 1;
+        return;
+    }
+    const uint32_t t0 = jim_op1_cycles();
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    copy_begin(0);
+    __asm__ volatile("STI %0;" : : "d"(mask));
+    stream_cycles += jim_op1_cycles() - t0;
+}
+
+uint32_t jim_hal_op1_screen_stream_ticks(void)
+{
+    return capture_ticks;
+}
+
+uint32_t jim_hal_op1_screen_stream_dropped(void)
+{
+    return capture_dropped;
 }
 
 uint32_t jim_hal_op1_screen_stream_cycles(void)

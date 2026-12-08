@@ -22,6 +22,8 @@ int jim_hal_op1_screen_reply(uint16_t value, uint16_t index, uint8_t *out, unsig
 /* E188: the screen stream's next frame, when the computer wants one (usb.c). Main loop. */
 void jim_hal_op1_screen_stream(void);
 uint32_t jim_hal_op1_screen_stream_cycles(void);
+uint32_t jim_hal_op1_screen_stream_ticks(void); /* E190: starts of frame spent copying, since start */
+uint32_t jim_hal_op1_screen_stream_dropped(void); /* E190: copies a present overtook, since start */
 
 /* Standby (E76): the video stopped and the panel's supply off, until a restart; presenting stops. */
 void jim_hal_op1_panel_off(void);

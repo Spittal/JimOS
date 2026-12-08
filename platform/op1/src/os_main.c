@@ -1014,17 +1014,26 @@ int main(void)
                 sof_was = sof;
             }
             { /* E188: the screen stream's frames and costs, every 10 s while it sends */
-                static uint32_t at, frames_was, isr_was, copy_was;
+                static uint32_t at, frames_was, isr_was, copy_was, dropped_was, copy_ticks_was, send_ticks_was;
                 if (now_ms - at >= 10000u) {
                     uint32_t isr;
                     const uint32_t frames = jim_op1_usb_screen_frames(&isr), copy = jim_hal_op1_screen_stream_cycles();
                     if (at && frames != frames_was) {
                         const uint32_t n = frames - frames_was;
-                        char line[96], d[12];
+                        char line[160], d[12];
                         jim_str_copy(line, sizeof line, "screen stream: frames ");
                         jim_decimal(d, (int32_t)n);
                         jim_str_append(line, sizeof line, d);
-                        jim_str_append(line, sizeof line, ", copy us a frame ");
+                        jim_str_append(line, sizeof line, ", dropped ");
+                        jim_decimal(d, (int32_t)(jim_hal_op1_screen_stream_dropped() - dropped_was));
+                        jim_str_append(line, sizeof line, d);
+                        jim_str_append(line, sizeof line, ", copy/send ticks a frame ");
+                        jim_decimal(d, (int32_t)((jim_hal_op1_screen_stream_ticks() - copy_ticks_was) / n));
+                        jim_str_append(line, sizeof line, d);
+                        jim_str_append(line, sizeof line, "/");
+                        jim_decimal(d, (int32_t)((jim_op1_usb_screen_send_ticks() - send_ticks_was) / n));
+                        jim_str_append(line, sizeof line, d);
+                        jim_str_append(line, sizeof line, ", start us a frame ");
                         jim_decimal(d, (int32_t)((copy - copy_was) / n / JIM_OP1_CYCLES_PER_US));
                         jim_str_append(line, sizeof line, d);
                         jim_str_append(line, sizeof line, ", sending us a frame ");
@@ -1036,6 +1045,9 @@ int main(void)
                     frames_was = frames;
                     isr_was = isr;
                     copy_was = copy;
+                    dropped_was = jim_hal_op1_screen_stream_dropped();
+                    copy_ticks_was = jim_hal_op1_screen_stream_ticks();
+                    send_ticks_was = jim_op1_usb_screen_send_ticks();
                 }
             }
             static int ready_logged;

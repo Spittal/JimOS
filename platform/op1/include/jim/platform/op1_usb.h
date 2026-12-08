@@ -49,13 +49,22 @@ void jim_op1_usb_audio_stats(uint32_t out[6]);
 /* jimos-os-usbtest: the stream carries a frame count (left the low 16 bits, right the high), so a recording shows
  * every frame lost or repeated between the render and the computer. */
 void jim_op1_usb_audio_test(int on);
-/* E188: 1 if the computer streams the screen and the last frame has gone: the main loop may fill the buffer
- * (JIM_OP1_USB_SCREEN_HEADER + 320 x 160 x 2 bytes) and send it. */
+/* E188, E190: the screen stream's two buffers (JIM_OP1_USB_SCREEN_HEADER + 320 x 160 x 2 bytes each). _wanted: 1 if
+ * the computer streams the screen and a buffer is free (one may be sending). _take: that buffer, now being filled (0
+ * if none). Then _send (it goes after the one sending; from the start of frame, or with interrupts off) or _drop (it
+ * is free again). _filling: 1 while a taken buffer is neither sent nor dropped (a reset or the stream's end frees it). */
+int jim_op1_usb_screen_on(void); /* the computer streams the screen */
 int jim_op1_usb_screen_wanted(void);
-uint8_t *jim_op1_usb_screen_buffer(void);
+uint8_t *jim_op1_usb_screen_take(void);
 void jim_op1_usb_screen_send(void);
+void jim_op1_usb_screen_drop(void);
+int jim_op1_usb_screen_filling(void);
+/* E190: called each start of frame (IVG10) once set: hal_op1.c's copy of a frame into the buffer taken, a step at a
+ * time. A hook, as the diagnostic images link usb.c without hal_op1.c. */
+void jim_op1_usb_screen_tick(void (*tick)(void));
 /* frames sent, and (cycles) the start of frame's cycles spent loading them, since start */
 uint32_t jim_op1_usb_screen_frames(uint32_t *cycles);
+uint32_t jim_op1_usb_screen_send_ticks(void); /* E190: starts of frame with a frame sending, since start */
 /* E186: the computer's sound (the OP-1 as its output), for the audio render: `frames` of it in Q31, 0; or silence and
  * -1 (not streaming, or not enough yet). */
 int jim_op1_usb_audio_take(int32_t *left, int32_t *right, uint32_t frames);

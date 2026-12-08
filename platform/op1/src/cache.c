@@ -101,6 +101,14 @@ void jim_op1_dcache_before_dma(const void *p, uint32_t bytes)
     wb_lines(lo < WB_PAGE ? WB_PAGE : lo, hi > end ? end : hi, 1);
 }
 
+void jim_op1_dcache_flush_invalidate(const void *p, uint32_t bytes)
+{
+    if ((DMEM_CONTROL & DMC_MASK) == 0 || !bytes) {
+        return;
+    }
+    wb_lines((uintptr_t)p, (uintptr_t)p + bytes, 1);
+}
+
 void jim_op1_cache_off(void)
 {
     if (DMEM_CONTROL & DMC_MASK) {

@@ -98,7 +98,10 @@ static int allowed(uint8_t device, uint8_t reg, uint8_t value)
     return 0;
 }
 
-/* Waits for any of `bits` in TWI_INT_STAT; returns them, MERR, or 0 on timeout. */
+/* Waits for any of `bits` in TWI_INT_STAT; returns them, MERR, or 0 on timeout. E190: the status looked at once more
+ * when the time is up: interrupts (the audio's render, USB's start of frame) can take this loop away for longer than
+ * the limit between its two reads, the transfer finishing meanwhile; that was reported as a timeout, a key read lost
+ * (5 to 10 in 10 s while the screen streamed, its DMA slowing the interrupts down). */
 static uint16_t wait_for(uint16_t bits)
 {
     const uint32_t start = jim_op1_cycles();
@@ -108,7 +111,7 @@ static uint16_t wait_for(uint16_t bits)
             return status & (bits | MERR);
         }
         if (jim_op1_cycles() - start >= PHASE_TIMEOUT) {
-            return 0;
+            return TWI_INT_STAT & (bits | MERR);
         }
     }
 }

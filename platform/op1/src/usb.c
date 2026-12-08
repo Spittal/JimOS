@@ -219,6 +219,25 @@ static const uint8_t disk_config_descriptor[DISK_CONFIG_BYTES] = {
 #define USB_EP7_TXCSR REG(0x3C4)
 #define USB_EP7_TXCOUNT REG(0x3E8)
 #define USB_EP7_FIFO REG(0x0B8)
+/* E190: USB DMA channel 7 for it (HRM rev 1.2 pp. 26-143 to 26-148: USB_DMA_INTERRUPT 0xFFC03C00, USB_DMA7CONTROL
+ * 0xFFC03CE4, its address and count as low and high halves), mode 1 (p26-94: a whole bulk transfer, a packet loaded
+ * each time the FIFO has room, TXPKTRDY set by AUTOSET) */
+#define USB_DMA_INTERRUPT REG(0x400)
+#define USB_DMA7_CONTROL REG(0x4E4)
+#define USB_DMA7_ADDRLOW REG(0x4E8)
+#define USB_DMA7_ADDRHIGH REG(0x4EC)
+#define USB_DMA7_COUNTLOW REG(0x4F0)
+#define USB_DMA7_COUNTHIGH REG(0x4F4)
+#define DMA7_INT 0x0080u
+#define USB_DMA_ENA 0x0001u
+#define USB_DMA_TX 0x0002u    /* DIRECTION 1: memory to the FIFO */
+#define USB_DMA_MODE1 0x0004u
+#define USB_DMA_INT_ENA 0x0008u /* USB_DMA_INTERRUPT's bit set at the end (USB_DMAINT stays masked: polled) */
+#define USB_DMA_EP7 0x0070u   /* EPNUM, bits 7-4 */
+#define USB_DMA_BUSERROR 0x0100u
+#define TXCSR_DMAREQMODE 0x0400u /* p26-115 to 26-118: bit 10, mode 1 */
+#define TXCSR_DMAREQ_ENA 0x1000u /* bit 12 */
+#define TXCSR_AUTOSET 0x8000u    /* bit 15 */
 /* E186: the feedback, endpoint 3 (from 0xFFC03AC0; FIFO 0xFFC03898, 128 bytes) */
 #define USB_EP3_TXMAXP REG(0x2C0)
 #define USB_EP3_TXCSR REG(0x2C4)
@@ -248,14 +267,20 @@ static int32_t in_integral;     /* the feedback's integral of the ring's error: 
 static volatile uint32_t in_level; /* frames waiting at the last feedback */
 #define FEEDBACK_SPAN 16384 /* E186: the feedback moves at most a frame a millisecond either way */
 
-/* E188: the screen stream. The computer asks for it (JIM_OP1_USB_STREAM_REQUEST); the main loop puts a whole frame
- * in `screen` (jim_op1_usb_screen_buffer, then _send) when the last has gone; the start of frame loads it into endpoint
- * 7's FIFO, as many packets as there is room for, and the computer reads them in bulk. A frame ends with a short
- * packet: its length is never a multiple of 512 or 64. */
+/* E188, E190: the screen stream. The computer asks for it (JIM_OP1_USB_STREAM_REQUEST). Two buffers: while one is
+ * sent, the next frame is copied into the other (hal_op1.c: jim_op1_usb_screen_take, then _send, or _drop); the start
+ * of frame loads the one sending into endpoint 7's FIFO, as many packets as there is room for (two: the FIFO is double
+ * buffered), and the computer reads them in bulk. A frame ends with a short packet: its length is never a multiple of
+ * 512 or 64. Each start of frame also gives the copy its next step (jim_hal_op1_screen_tick). */
 #define SCREEN_BYTES (JIM_OP1_USB_SCREEN_HEADER + 320u * 160u * 2u)
-static uint8_t screen[SCREEN_BYTES] __attribute__((aligned(32))); /* .sdram_bss: cached, not in the image */
-static volatile uint32_t screen_length, screen_sent; /* 0: none waiting */
+static uint8_t screen[2][SCREEN_BYTES] __attribute__((aligned(32))); /* .sdram_bss: cached, not in the image */
+static volatile int screen_sending = -1, screen_ready = -1, screen_filling = -1; /* which buffer, -1 none */
+static volatile uint32_t screen_length, screen_sent; /* of the one sending */
+static volatile int screen_dma;                     /* E190: USB DMA loading the one sending's full packets */
+static volatile uint32_t screen_dma_errors;
+static volatile uint32_t screen_send_ticks; /* E190: starts of frame with a frame sending, since start */
 static volatile int screen_on;
+static void (*volatile screen_tick)(void); /* E190: hal_op1.c's copy, a step a start of frame */
 static volatile uint32_t screen_frames, screen_cycles; /* frames sent; the start of frame's cycles loading them */
 _Static_assert(SCREEN_BYTES % 512u != 0u && SCREEN_BYTES % 64u != 0u, "a frame ends with a short packet");
 
@@ -468,8 +493,8 @@ static void audio_in_select(int on)
 
 static void screen_load(void);
 
-/* E188: endpoint 7's FIFO given the frame waiting's next packet if it has room (one a start of frame), each the
- * endpoint's size but the last. */
+/* E188: endpoint 7's FIFO given the frame sending's next packets while it has room (two at most, each the endpoint's
+ * size but a frame's last). */
 static void screen_send(void)
 {
     const uint32_t t0 = jim_op1_cycles();
@@ -477,39 +502,152 @@ static void screen_send(void)
     screen_cycles = screen_cycles + (jim_op1_cycles() - t0);
 }
 
+/* A frame sent: the one ready next, if any. */
+static void screen_next(void)
+{
+    screen_frames = screen_frames + 1u;
+    screen_sending = screen_ready;
+    screen_ready = -1;
+    screen_sent = 0;
+    screen_length = screen_sending >= 0 ? SCREEN_BYTES : 0u;
+}
+
+/* E190: at high speed the frame's full packets go by USB DMA, mode 1 (p26-94; the procedure p26-31): the endpoint set
+ * for DMA requests and AUTOSET, the channel given part of the buffer and its count; it loads a packet each time the
+ * FIFO has room, with no work for the core. SCREEN_DMA bytes a start of frame, no more: one DMA of the whole frame
+ * (100 KB in about 1 ms at high speed) held the SDRAM so long the audio's worst block took 30 % longer (E190); two
+ * packets a start of frame is 8 MB/s, twice what 42 frames a second need. Each part's end polled here, the next
+ * started as it is seen
+ * (USB_DMA_INTERRUPT's bit). The last, short packet (16 bytes) by the core as before, the endpoint back to the core's.
+ * The buffer is in memory already: the copy's memory DMA wrote it and the header was written back (hal_op1.c). */
+#define SCREEN_DMA 1024u
+static void screen_dma_step(void)
+{
+    const uint32_t full = (screen_length / 512u) * 512u;
+    if (screen_dma) {
+        if (!(USB_DMA_INTERRUPT & DMA7_INT)) {
+            return; /* still loading */
+        }
+        USB_DMA_INTERRUPT = DMA7_INT; /* write 1 to clear (p26-143) */
+        if (USB_DMA7_CONTROL & USB_DMA_BUSERROR) {
+            screen_dma_errors = screen_dma_errors + 1u;
+        }
+        USB_DMA7_CONTROL = 0;
+        screen_dma = 0;
+        screen_sent += screen_sent + SCREEN_DMA <= full ? SCREEN_DMA : full - screen_sent;
+        if (screen_sent >= full) {
+            USB_EP7_TXCSR = 0; /* DMA requests and AUTOSET off; TXPKTRDY isn't cleared by writing 0 */
+            return;
+        } /* the next part at once: one a start of frame */
+    }
+    if (screen_sent >= full) {
+        return;
+    }
+    const uint32_t bytes = full - screen_sent < SCREEN_DMA ? full - screen_sent : SCREEN_DMA;
+    const uint32_t at = (uint32_t)screen[screen_sending] + screen_sent;
+    USB_EP7_TXCSR = TXCSR_AUTOSET | TXCSR_DMAREQ_ENA | TXCSR_DMAREQMODE;
+    USB_DMA_INTERRUPT = DMA7_INT;
+    USB_DMA7_ADDRLOW = (uint16_t)at;
+    USB_DMA7_ADDRHIGH = (uint16_t)(at >> 16);
+    USB_DMA7_COUNTLOW = (uint16_t)bytes;
+    USB_DMA7_COUNTHIGH = (uint16_t)(bytes >> 16);
+    USB_DMA7_CONTROL = USB_DMA_EP7 | USB_DMA_INT_ENA | USB_DMA_MODE1 | USB_DMA_TX | USB_DMA_ENA;
+    screen_dma = 1;
+}
+
 static void screen_load(void)
 {
     const uint32_t packet = high_speed() ? 512u : 64u;
-    if (USB_EP7_TXCSR & TXCSR_TXPKTRDY) {
-        return; /* the FIFO full: both packets queued */
+    if (packet == 512u && screen_sending >= 0 && screen_sent < (screen_length / 512u) * 512u) {
+        screen_dma_step();
+        return;
     }
-    const uint32_t n = screen_length - screen_sent < packet ? screen_length - screen_sent : packet;
-    const uint16_t *from = (const uint16_t *)(screen + screen_sent);
-    for (uint32_t i = 0; i < n / 2u; i++) {
-        USB_EP7_FIFO = from[i];
+    for (int k = 0; k < 2 && screen_sending >= 0; k++) {
+        if (USB_EP7_TXCSR & TXCSR_TXPKTRDY) {
+            return; /* the FIFO full: both packets queued */
+        }
+        const uint32_t n = screen_length - screen_sent < packet ? screen_length - screen_sent : packet;
+        const uint16_t *from = (const uint16_t *)(screen[screen_sending] + screen_sent);
+        for (uint32_t i = 0; i < n / 2u; i++) {
+            USB_EP7_FIFO = from[i];
+        }
+        USB_EP7_TXCSR = TXCSR_TXPKTRDY;
+        screen_sent += n;
+        if (screen_sent == screen_length) {
+            screen_next();
+            return; /* the next frame's DMA starts at the next start of frame */
+        }
     }
-    USB_EP7_TXCSR = TXCSR_TXPKTRDY;
-    screen_sent += n;
-    if (screen_sent == screen_length) {
-        screen_length = 0;
-        screen_frames = screen_frames + 1u;
-    }
+}
+
+/* All buffers free (the stream on or off, a reset, a configuration); interrupts off. */
+static void screen_reset(void)
+{
+    USB_DMA7_CONTROL = 0; /* a DMA under way stopped; the caller flushes the FIFO */
+    USB_DMA_INTERRUPT = DMA7_INT;
+    screen_dma = 0;
+    screen_sending = screen_ready = screen_filling = -1;
+    screen_length = screen_sent = 0;
 }
 
 int jim_op1_usb_screen_wanted(void)
 {
-    return screen_on && !screen_length;
+    return screen_on && screen_filling < 0 && screen_ready < 0;
 }
 
-uint8_t *jim_op1_usb_screen_buffer(void)
+uint8_t *jim_op1_usb_screen_take(void)
 {
-    return screen;
+    uint32_t mask;
+    __asm__ volatile("CLI %0;" : "=d"(mask));
+    uint8_t *buffer = 0;
+    if (screen_on && screen_filling < 0 && screen_ready < 0) {
+        screen_filling = screen_sending == 0 ? 1 : 0;
+        buffer = screen[screen_filling];
+    }
+    __asm__ volatile("STI %0;" : : "d"(mask));
+    return buffer;
 }
 
+/* Interrupts off, or from the start of frame (hal_op1.c's copy finishing there). */
 void jim_op1_usb_screen_send(void)
 {
-    screen_sent = 0;
-    screen_length = SCREEN_BYTES;
+    const int b = screen_filling;
+    screen_filling = -1;
+    if (b < 0 || !screen_on) {
+        return;
+    }
+    if (screen_sending < 0) {
+        screen_sending = b;
+        screen_sent = 0;
+        screen_length = SCREEN_BYTES;
+    } else {
+        screen_ready = b;
+    }
+}
+
+void jim_op1_usb_screen_drop(void)
+{
+    screen_filling = -1;
+}
+
+void jim_op1_usb_screen_tick(void (*tick)(void))
+{
+    screen_tick = tick;
+}
+
+int jim_op1_usb_screen_on(void)
+{
+    return screen_on;
+}
+
+int jim_op1_usb_screen_filling(void)
+{
+    return screen_filling >= 0;
+}
+
+uint32_t jim_op1_usb_screen_send_ticks(void)
+{
+    return screen_send_ticks;
 }
 
 uint32_t jim_op1_usb_screen_frames(uint32_t *cycles)
@@ -578,7 +716,11 @@ static void __attribute__((noinline)) usb_common(void)
         if (in_streaming) {
             audio_receive();
         }
-        if (screen_length) {
+        if (screen_tick) {
+            screen_tick(); /* E190: the copy's next step */
+        }
+        if (screen_sending >= 0) {
+            screen_send_ticks = screen_send_ticks + 1u;
             screen_send();
         }
     }
@@ -808,7 +950,7 @@ static void setup(const uint8_t *p)
         uint32_t mask; /* E188: the screen stream on (value 1) or off; a frame half sent is dropped */
         __asm__ volatile("CLI %0;" : "=d"(mask));
         screen_on = value == 1u && interrupt_on;
-        screen_length = 0;
+        screen_reset();
         USB_EP7_TXCSR = TXCSR_FLUSH;
         USB_EP7_TXCSR = TXCSR_FLUSH;
         __asm__ volatile("STI %0;" : : "d"(mask));
@@ -957,7 +1099,7 @@ static void setup(const uint8_t *p)
                 USB_EP7_TXMAXP = high_speed() ? 512u : 64u;
                 USB_EP7_TXCSR = TXCSR_CLEAR_TOGGLE | TXCSR_FLUSH;
                 screen_on = 0;
-                screen_length = 0;
+                screen_reset();
             }
             no_data();
             return;
@@ -1294,7 +1436,7 @@ void jim_op1_usb_poll(void)
             audio_alternate = audio_in_alternate = 0;
             audio_streaming = in_streaming = 0;
             screen_on = 0;
-            screen_length = 0;
+            screen_reset();
         }
     }
     const uint16_t tx = USB_INTRTX;

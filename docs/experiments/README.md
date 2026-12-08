@@ -8788,3 +8788,41 @@ TE-BOOT). Not installed: the owner's copy.
 engines/stack only, and SOUND30's nets passed on the platform code it shares. Checks: `check.sh --device`; this image
 from RAM (b8428f3's build): the stack open and turned 10 s, least free bytes 556 (SOUND30: 324), 42 a second, 0 late;
 the emulator gate. Not installed: the owner's copy.
+
+## E190: The screen stream at the panel's full rate; an I²C timeout that wasn't (2026-12-07, platform lane)
+
+**The problem (the owner):** recordings went to a few frames a second on a busy page (the tape recording). E188 copied
+a frame for the stream 8 columns a main-loop pass (40 passes a frame): on a busy page the passes were long, the copy
+outlasted the frame and was dropped (a present drawing into it), nearly every time.
+
+**The manual:** memory DMA stream 1 (0xFFC00F80/0xFFC00FC0) has the lowest DMA priority (HRM rev 1.2 p6-7); DMAEN
+cleared stops a channel (p6-27). USB DMA (pp26-31, 26-94, 26-143 to 26-148): mode 1 loads a bulk transfer's packets
+as the FIFO has room, TXPKTRDY set by AUTOSET (TXCSR bit 15; DMAREQ_ENA bit 12, DMAREQMODE bit 10); channel 7 at
+0xFFC03CE4; USB_DMA_INTERRUPT 0xFFC03C00, its bit polled (USB_DMAINT left masked).
+
+**Built:** the copy is started by the start of frame (IVG10, 8000 a second; a hook usb.c calls, as the diagnostic
+images link usb.c alone) on memory DMA stream 1, a chunk of 8 columns as soon as the last ends; the main loop only
+starts a copy, at the present that queues the frame, and the start of frame starts the next as one ends. Two stream
+buffers in usb.c: one sends while the next copies. At high speed the frame's full packets go by USB DMA, 1 KB (two
+packets) a start of frame; the last, short packet by the core. The core touches a buffer only in its header's line
+and its last line, so only those two lines' cache is flushed (the whole 100 KB at full speed, where the core loads
+every packet).
+
+**Measured** (from RAM; Gears with a chord held: the screen at 42 a second; without the stream the audio's worst
+block 405-418 per mille):
+
+| Version | Stream fps | Display fps | Audio worst block | Key reads failed /10 s |
+|---|---|---|---|---|
+| Copy from the start of frame, the core loading the FIFO | 22.8 | 23 (FIFO loading 4.4 ms a frame) | 442 | 3 |
+| + USB DMA, the whole frame at once | 32 | 42 | 754 (1 ms bursts on SDRAM) | 3 |
+| + USB DMA 1 KB a start of frame, the copy started at the present | 31 | 42 | 431 | 5 |
+| + no gap between the copy's chunks, the next copy started by the start of frame | **42.2** (0 dropped) | 42 | 431 | 5-10 |
+| + the I²C fix below | **42.1** (0 dropped) | 42 | 435 | **0** |
+
+A gap of one start of frame between chunks was worse all round (32 a second, the display at 31-33). Copy 64 starts of
+frame a frame (8 ms), sending 107 (13 ms), overlapped; 0 late throughout; a still screen streams one frame.
+
+**An I²C timeout that wasn't:** twi.c's `wait_for` read the status, then the clock; an interrupt between the two
+longer than the 2 ms limit (the render and the start of frame, slower under the stream's DMA) made a finished
+transfer a timeout: a key read lost (the "keys: read failed" lines, also seen under Collage's load). Now the status is
+read once more when the time is up. Reads only; nothing written changes (SAFETY.md S4 untouched).
