@@ -252,6 +252,15 @@ A wrong value can damage hardware.
 - **Writes** are only the `(device, register, value)` triples listed in
   [`platform/op1/twi_allowlist.def`](platform/op1/twi_allowlist.def). The
   driver refuses and logs any other write at runtime.
+- **Commands** (the owner's approval, 2026-12-08: the FM receiver, E208,
+  E210): a device that takes a command byte and arguments rather than
+  registers (an Si47xx: AN332) is written only whole byte strings listed
+  as `JIM_TWI_COMMAND(device, length, "source", bytes...)`, 1 to 8 bytes,
+  each one exactly; nothing else is sent to it. Only a device with a status
+  read (below) may have commands, and none of its register writes. Sources
+  as for writes; a command that can't harm the device or the board (it
+  tunes, sets a property, reads status) may cite the device's programming
+  guide (`DS`).
 - **Every entry cites its evidence:**
   - `E<n>`: an experiment in the log that shows it. That may be TE's
     firmware writing it on the bus (TE-BOOT in op1emu, E3; the stock
@@ -291,7 +300,8 @@ A wrong value can damage hardware.
   - 1 or 2 bytes from a register, each with a source (`E<n>`, `E<n> pair`
     or `DS ...`);
   - or, for a device that answers this way, a **status read**: its address
-    and 1 or 2 bytes read, no register byte sent (`JIM_TWI_STATUS_READ`),
+    and 1 to 16 bytes read (the status, then a command's response), no
+    register byte sent (`JIM_TWI_STATUS_READ`),
     with a source. Only where the device's documentation says a bare read
     returns status and changes nothing (the owner's approval, 2026-12-08:
     the FM receiver at 0x11, an Si47xx, AN332's 2-wire section, E208). To

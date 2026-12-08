@@ -97,6 +97,8 @@ READ_ENTRY = re.compile(r'^JIM_TWI_READ\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa
 # S4 (the owner's approval, 2026-12-08): a status read, the device's address and the bytes read, no register byte.
 STATUS_READ_ENTRY = re.compile(r'^JIM_TWI_STATUS_READ\(\s*0x([0-9A-Fa-f]{2})\s*,\s*([0-9]+)\s*,\s*"([^"]*)"\s*\)$')
 READ_SOURCE = re.compile(r"^(E\d+( pair)?|DS \S.*)$")
+# S4 (the owner's approval, 2026-12-08): a command, a whole byte string to a command-driven device.
+COMMAND_ENTRY = re.compile(r'^JIM_TWI_COMMAND\(\s*0x([0-9A-Fa-f]{2})\s*,\s*([0-9]+)\s*,\s*"([^"]*)"\s*((?:,\s*0x[0-9A-Fa-f]{2}\s*)+)\)$')
 ALLOW_ENTRY = re.compile(
     r"^JIM_TWI_ALLOW\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
 )
@@ -180,16 +182,37 @@ def check_codec_entry(register_byte: int, value_byte: int) -> str | None:
 
 def check_allowlist(path: str, text: str) -> list[Finding]:
     findings: list[Finding] = []
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple] = set()
+    command_devices: dict[int, int] = {}
+    register_write_devices: dict[int, int] = {}
     for number, line in enumerate(strip_comments(text).splitlines(), 1):
         line = line.strip()
         if not line:
+            continue
+        command = COMMAND_ENTRY.match(line)
+        if command:
+            device_c = int(command[1], 16)
+            data = [int(b, 16) for b in re.findall(r"0x([0-9A-Fa-f]{2})", command[4])]
+            if int(command[2]) != len(data):
+                findings.append(Finding("S4", path, number, "a command's length isn't its bytes' count"))
+            if not 1 <= len(data) <= 8:
+                findings.append(Finding("S4", path, number, "a command is 1 to 8 bytes"))
+            if device_c in POWER_DEVICES:
+                findings.append(Finding("S4", path, number, "a power device takes no commands"))
+            if not command[3].strip() or not (DATASHEET_SOURCE.match(command[3]) or TRACE_SOURCE.match(command[3])):
+                findings.append(Finding("S4", path, number, "command has no provenance"))
+            key = ("command", device_c, tuple(data))
+            if key in seen:
+                findings.append(Finding("S4", path, number, "duplicate entry"))
+            seen.add(key)
+            command_devices.setdefault(device_c, number)
             continue
         match = ALLOW_ENTRY.match(line)
         if not match:
             findings.append(Finding("S4", path, number, "not a well-formed JIM_TWI_ALLOW entry"))
             continue
         device, register, value, source = match.groups()
+        register_write_devices.setdefault(int(device, 16), number)
         if int(device, 16) > 0x77 or int(device, 16) < 0x08:
             findings.append(Finding("S4", path, number, "device is not a valid 7-bit address"))
         if not source.strip():
@@ -208,7 +231,20 @@ def check_allowlist(path: str, text: str) -> list[Finding]:
         if key in seen:
             findings.append(Finding("S4", path, number, "duplicate entry"))
         seen.add(key)
+    for device, number in command_devices.items():
+        if device in register_write_devices:
+            findings.append(Finding("S4", path, number,
+                                    f"0x{device:02X} takes commands: a register write to it would be a command too"))
+        if device not in status_read_devices():
+            findings.append(Finding("S4", path, number, f"0x{device:02X} has commands but no status read"))
     return findings
+
+
+def status_read_devices() -> set[int]:
+    """The devices twi_reads.def gives a status read (S4: only they may take commands)."""
+    path = ROOT / TWI_READS
+    text = path.read_text() if path.is_file() else ""
+    return {int(m[1], 16) for m in (STATUS_READ_ENTRY.match(l.strip()) for l in strip_comments(text).splitlines()) if m}
 
 
 def check_reads(path: str, text: str) -> list[Finding]:
@@ -225,8 +261,8 @@ def check_reads(path: str, text: str) -> list[Finding]:
             device, count, source = int(status[1], 16), int(status[2]), status[3]
             if not READ_SOURCE.match(source):
                 findings.append(Finding("S4", path, number, "status read has no source (E<n>, E<n> pair or DS ...)"))
-            if count not in (1, 2):
-                findings.append(Finding("S4", path, number, "a status read is 1 or 2 bytes"))
+            if not 1 <= count <= 16:
+                findings.append(Finding("S4", path, number, "a status read is 1 to 16 bytes"))
             if device > 0x77 or device < 0x08:
                 findings.append(Finding("S4", path, number, "device is not a valid 7-bit address"))
             if ("status", device, count) in seen:
@@ -458,7 +494,7 @@ def self_test() -> int:
         ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2, \"guess\")\n"),      # no trace provenance
         ("S4", TWI_READS, b"JIM_TWI_READ(0x22, 0x12, 2)\n"),                  # malformed
         ("S4", TWI_READS, b"JIM_TWI_READ(0x05, 0x00, 1, \"E3\")\n"),         # not a 7-bit device address
-        ("S4", TWI_READS, b"JIM_TWI_STATUS_READ(0x11, 3, \"E208\")\n"),     # a status read of three bytes
+        ("S4", TWI_READS, b"JIM_TWI_STATUS_READ(0x11, 17, \"E208\")\n"),    # a status read of 17 bytes
         ("S4", TWI_READS, b"JIM_TWI_STATUS_READ(0x11, 1, \"guess\")\n"),    # no source
         ("S4", TWI_READS, b"JIM_TWI_STATUS_READ(0x11, 1, \"E208\")\nJIM_TWI_READ(0x11, 0x00, 1, \"E208\")\n"),  # both
         ("S1", "core/x.c", b"#define OTP_CTL 0xFFC03600\n"),
@@ -472,6 +508,11 @@ def self_test() -> int:
         ("S3", "platform/op1/CMakeLists.txt", b"jim_op1_image(jimos-os SOURCES src/os_main.c src/nand_write.c)\n"),
         ("S4", "platform/op1/codec.c", b"x = TWI_MASTER_CTL;\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"\")\n"),
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND(0x11, 2, \"E208\", 0x01, 0x50, 0x05)\n"),   # length wrong
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND(0x11, 1, \"guess\", 0x10)\n"),            # no provenance
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND(0x09, 1, \"E54\", 0x10)\n"),              # a power device
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND(0x22, 1, \"E33\", 0x10)\n"),              # no status read
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND(0x11, 1, \"E208\", 0x10)\nJIM_TWI_ALLOW(0x11, 0x00, 0x01, \"E208\")\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"DS BF52xC Rev.A p20\")\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x58, 0x01, 0xC3, \"DS TPA2028D1 p20\")\n"),  # power device: data sheet alone
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x20, 0x15, 0xFF, \"DS MCP23017 p12\")\n"),   # the panel supply expander

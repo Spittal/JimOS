@@ -60,12 +60,24 @@ def allowlist() -> set[Write]:
     return {tuple(int(g, 16) for g in m.groups()) for m in ENTRY.finditer(ALLOWLIST.read_text())}  # type: ignore[misc]
 
 
+COMMAND = re.compile(r'JIM_TWI_COMMAND\(\s*0x([0-9A-Fa-f]{2})\s*,\s*[0-9]+\s*,\s*"[^"]*"\s*((?:,\s*0x[0-9A-Fa-f]{2}\s*)+)\)')
+
+
+def commands() -> set[tuple[int, tuple[int, ...]]]:
+    """SAFETY.md S4's commands: (device, the whole byte string)."""
+    return {(int(m[1], 16), tuple(int(b, 16) for b in re.findall(r"0x([0-9A-Fa-f]{2})", m[2])))
+            for m in COMMAND.finditer(ALLOWLIST.read_text())}
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3 or argv[1] not in ("summary", "verify"):
         print(__doc__, file=sys.stderr)
         return 2
     command, trace = argv[1], Path(argv[2])
-    seen = writes(trace)
+    listed = commands()
+    command_devices = {device for device, _ in listed}
+    sent = [(device, tuple(data)) for kind, device, data in transactions(trace) if kind == "W" and device in command_devices]
+    seen = {w for w in writes(trace) if w[0] not in command_devices}
     if command == "summary":
         by_register: dict[tuple[int, int], set[int]] = defaultdict(set)
         for device, register, value in seen:
@@ -77,8 +89,11 @@ def main(argv: list[str]) -> int:
         outside = sorted(seen - allowlist())
         for device, register, value in outside:
             print(f"NOT ALLOWED  device 0x{device:02X} reg 0x{register:02X} <- 0x{value:02X}")
-        print(f"twi verify: {len(seen)} distinct writes, {len(outside)} outside the allowlist")
-        return 1 if outside else 0
+        stray = sorted({c for c in sent if c not in listed})
+        for device, data in stray:
+            print(f"NOT ALLOWED  device 0x{device:02X} command " + " ".join(f"{b:02X}" for b in data))
+        print(f"twi verify: {len(seen)} distinct writes, {len(set(sent))} commands, {len(outside) + len(stray)} outside")
+        return 1 if outside or stray else 0
     return 0
 
 
