@@ -62,6 +62,15 @@ class Device:
         if not self.handle:
             sys.exit(f"no JimOS diagnostics device ({VENDOR:04x}:{PRODUCT:04x}) found")
 
+    def speed(self) -> str:
+        """The speed the bus negotiated with the unit: "high", "full", "low", "super" or "unknown" (reads only)."""
+        lib = self.lib
+        lib.libusb_get_device.restype = ctypes.c_void_p
+        lib.libusb_get_device.argtypes = [ctypes.c_void_p]
+        lib.libusb_get_device_speed.argtypes = [ctypes.c_void_p]
+        return {1: "low", 2: "full", 3: "high", 4: "super"}.get(
+            lib.libusb_get_device_speed(lib.libusb_get_device(self.handle)), "unknown")
+
     def string(self, index: int) -> str:
         buf = ctypes.create_string_buffer(128)
         n = self.lib.libusb_get_string_descriptor_ascii(self.handle, index, buf, len(buf))

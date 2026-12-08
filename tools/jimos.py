@@ -409,6 +409,13 @@ def run(args: list[str]) -> int:
         if status:
             raise OSError(f"request {request}: status {status}")
 
+    # E202: twice a send that took 30-56 s (4-6 s as a rule) was followed by a unit that never came back on USB, with
+    # no crash recorded. That is full speed's pace for these control transfers: say what the link is before sending.
+    link = getattr(getattr(request_out, "__self__", None), "speed", lambda: "")()
+    if link and link != "high":
+        print(f"jimos: warning: the USB link is at {link} speed, not high: the send will be slow, and after such a "
+              "send the unit has not come back on USB (E202). Replug the cable, or another port, for high speed.",
+              file=sys.stderr)
     started = time.monotonic()
     for offset in range(0, len(image), CHUNK):
         send(CHUNK_REQUEST, offset & 0xFFFF, offset >> 16, image[offset:offset + CHUNK])
@@ -420,7 +427,8 @@ def run(args: list[str]) -> int:
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout.strip()
         tool("device_lock").guard("jimos run", image=f"{Path(paths[0]).name} from {ROOT.name} at {head or '?'}"
                                   + (" with changes" if dirty else "") + time.strftime(", %H:%M"))
-    print(f"jimos: sent {len(image)} bytes in {time.monotonic() - started:.1f} s and started it; "
+    print(f"jimos: sent {len(image)} bytes in {time.monotonic() - started:.1f} s"
+          f"{f' at {link} speed' if link else ''} and started it; "
           f"`jimos log --target {target}` once it reconnects")
     return 0
 
