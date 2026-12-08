@@ -11,8 +11,9 @@
  * there, the first detent takes the last tower off. On the right, what the field holds, scrolling with it.
  *
  * Main loop only (a utility). Motion by time (jim_ui_time), smoothed in idle(); draw() only reads. Drawn with paths in
- * the house style (docs/drawing.md): 1.4 px lines in each kind's colour, black fills only to hide what is behind, the
- * blocks' tops a faded tint of their colour.
+ * the house style (docs/drawing.md): 1.4 px lines in each kind's colour, the towers glass (their sides not filled, as
+ * the PS2's are clear), each tower's top an opaque faded tint of its colour. At 42 frames a second: a frame is 2.46 M
+ * simulator cycles with every tower up (bench_stack_screen; Gears' 2.55 M runs at 42 on the unit), ADR 0015.
  */
 #include "jim/engines/stack.h"
 
@@ -26,7 +27,9 @@
 #define MODS 48 /* towers at most */
 
 /* The kinds, in the order they stack. */
-enum { SK_SYNTH, SK_DRUM, SK_TAPE, SK_MIXER, SK_REC, SK_NOTE, SK_EFFECT, SK_MOD, SK_INPUT, SK_CLOCK, SK_UTIL, SK_COUNT };
+enum {
+    SK_SYNTH, SK_DRUM, SK_TAPE, SK_MIXER, SK_REC, SK_NOTE, SK_EFFECT, SK_MOD, SK_INPUT, SK_CLOCK, SK_UTIL, SK_COUNT
+};
 static const char *const kind_names[SK_COUNT] = { "synths",  "drums",      "multitrack", "mixer",
                                                   "recorder", "sequencers", "effects",    "modulators",
                                                   "inputs",  "clock",      "utilities" };
@@ -260,7 +263,7 @@ JIM_COLD static void idle(void *state)
     const int32_t t = tallest(s);
     int32_t zoom = Q - t * 9 / 4;                     /* the camera eases out as the towers grow */
     zoom = zoom < Q * 4 / 5 ? Q * 4 / 5 : zoom;
-    zoom = zoom * 66 / (half_of(s) / 4);              /* and fits the plate */
+    zoom = zoom * 60 / (half_of(s) / 4);              /* and fits the plate, a little inside: 66 cost 0.1 M */
     const int32_t yaw = YAW0 + (s->step + s->overspin) * YAW_STEP;
     const int32_t zc = PLATE + t * 3 / 10;
     int focus;
@@ -318,9 +321,9 @@ static pt project(const view *v, int32_t x, int32_t y, int32_t z, int32_t *depth
 
 static int16_t words[1024]; /* off the stack (docs/drawing.md, speed 8): one path at a time */
 
-/* A box from (x0, y0, z0), w x d x h: its faces that face the camera, hidden behind black, the top a faded tint of
- * `colour`, the outlines in it, and `seams` gaps up its sides (a tower's blocks: a line pair at each). Returns the top
- * face's highest point and its middle in `label` (for a name above it). */
+/* A box from (x0, y0, z0), w x d x h: the outlines of its faces that face the camera in `colour`, its top filled with
+ * `tint`/256 of it (0: not filled), and `seams` lines up its sides (a tower's blocks). Returns the top face's highest
+ * point and its middle in `label` (for a name above it). */
 static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int32_t z0, int32_t w, int32_t d,
                 int32_t h, jim_rgb565 colour, int alpha, int tint, int seams, pt *label)
 {
@@ -340,9 +343,8 @@ static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int3
         const pt *a = &b[i], *p = &b[(i + 1) & 3], *q = &t[(i + 1) & 3];
         shows[1 + i] = (p->x - a->x) * (q->y - a->y) - (p->y - a->y) * (q->x - a->x) <= 0;
     }
-    /* Its silhouette (the convex hull of its corners), black, hiding what is behind: one shape, not its faces (E-bench:
-     * the faces' fills were a third of the frame); the top in a faded tint of the colour (docs/drawing.md 4). Both
-     * opaque and solid: the outlines cover their edges (speed 5, E180). */
+    /* Its silhouette, the convex hull of its corners, stroked as one closed line (good joins all round). Not filled:
+     * hiding what is behind cost 0.92 M cycles a frame (bench_stack_screen), the sides' fills before it 1.8 M. */
     pt all[8], hull[9];
     for (int i = 0; i < 4; i++) {
         all[i] = b[i], all[4 + i] = t[i];
@@ -379,8 +381,7 @@ static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int3
         jim_line_to(&path, hull[i].x, hull[i].y);
     }
     jim_close(&path);
-    jim_fill_path_solid(c, &path, JIM_BLACK);
-    if (shows[0]) {
+    if (shows[0] && tint) { /* the top: opaque and solid, its edges under the outlines (docs/drawing.md, speed 5) */
         jim_path top;
         static int16_t top_words[32];
         jim_path_begin(&top, top_words, 32);
@@ -403,14 +404,18 @@ static void box(const jim_canvas *c, const view *v, int32_t x0, int32_t y0, int3
             jim_line_to(&path, t[i].x, t[i].y);
         }
     }
-    /* the seams: a pair of lines round the showing sides at each gap between blocks */
-    const int32_t pitch = h / (seams + 1);
+    /* the seams: a line round the showing sides between each two blocks (a pair, the gap's two edges, cost 0.55 M
+     * cycles a frame more than these: bench_stack_screen) */
+    const int32_t pitch = (h + CUBE_GAP) / (seams + 1);
     for (int g = 1; g <= seams; g++) {
-        for (int e = 0; e < 2; e++) {
-            const int32_t z = z0 + g * pitch - (e ? CUBE_GAP : 0);
+        {
+            const int32_t z = z0 + g * pitch - CUBE_GAP / 2;
             for (int i = 0; i < 4; i++) {
                 if (shows[1 + i]) {
-                    const pt p0 = project(v, xs[i], ys[i], z, 0), p1 = project(v, xs[(i + 1) & 3], ys[(i + 1) & 3], z, 0);
+                    /* along the vertical edges, between their ends: a fraction of a pixel from projecting it */
+                    const int32_t f = (z - z0) * 256 / h, j = (i + 1) & 3;
+                    const pt p0 = { b[i].x + (t[i].x - b[i].x) * f / 256, b[i].y + (t[i].y - b[i].y) * f / 256 };
+                    const pt p1 = { b[j].x + (t[j].x - b[j].x) * f / 256, b[j].y + (t[j].y - b[j].y) * f / 256 };
                     jim_move(&path, p0.x, p0.y);
                     jim_line_to(&path, p1.x, p1.y);
                 }
@@ -456,7 +461,8 @@ JIM_COLD static void draw_field(const stack_state *s, const jim_canvas *c, int d
     const view v = { jim_sine_q15_at(phase + 0x40000000u), jim_sine_q15_at(phase), s->zoom, s->zc, ART_CX * JIM_SUB,
                      (ART_CY + dy) * JIM_SUB };
     const int32_t half = half_of(s), g = s->grid * CELL / 2;
-    box(c, &v, -half, -half, 0, 2 * half, 2 * half, PLATE, WHITE, 256, 15, 0, 0); /* the foundation */
+    /* the foundation: on black, lines only */
+    box(c, &v, -half, -half, 0, 2 * half, 2 * half, PLATE, WHITE, 256, 0, 0, 0);
     { /* its grid, faint */
         jim_path path;
         jim_path_begin(&path, words, (int)(sizeof words / sizeof words[0]));
@@ -469,9 +475,8 @@ JIM_COLD static void draw_field(const stack_state *s, const jim_canvas *c, int d
             jim_move(&path, a.x, a.y);
             jim_line_to(&path, b.x, b.y);
         }
-        jim_style st = JIM_STYLE(WHITE);
+        jim_style st = JIM_STYLE(faded(WHITE, 56)); /* dim, opaque: blending cost more */
         st.width = 16;
-        st.alpha = 56;
         jim_stroke(c, &path, &st);
     }
     /* what to draw: each tower's landed blocks as one, each block still falling on its own, a tower lifting off */

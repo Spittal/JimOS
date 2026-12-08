@@ -54,10 +54,16 @@ utilities, and utilities are modules.
 - The stack's kinds have colours of their own beyond the encoders' four (the owner chose them with the mockup), an
   exception to docs/drawing.md's "colour means encoder" for this page.
 - A utility doesn't sound, so it never costs audio time; its drawing follows docs/drawing.md's budget.
-- **The stack's cost** (`bench/bench_stack_screen.c`, simulator cycles, list written and played into 8 strips): 4.30 M
-  a frame with all 23 towers still, 4.21 M with one falling (Gears' screen: 2.55 M, about 15.6 ms of drawing on the
-  unit, 42 a second). So expect about 21 frames a second on the unit while it moves. It draws only while something
-  moves (a fall, a turn: under a second each); at rest `animating()` is 0 and no frame is drawn. What it cost on the
-  way: the faces' black fills 1.8 M (now one silhouette a tower), the outlines a face at a time (now each edge once),
-  together 5.38 M down to 4.30 M; the seams' line pairs are 1.1 M of what is left (single lines: 3.74 M). Not yet
-  measured on the unit.
+- **The stack's cost, and its look, at 42 frames a second** (the owner, 2026-12-07: "simplify it to get full 42
+  frames a second"). `bench/bench_stack_screen.c`, simulator cycles a frame, the list written and played into 8 strips,
+  every tower up: Gears' screen is 2.55 M, about 15.6 ms of drawing on the unit, and runs at 42. The first cut was 5.38
+  M (about 21 a second). Steps, each measured:
+  - the sides' black fills as one silhouette a tower, each edge stroked once: 4.30 M (the same picture);
+  - the plate's fills dropped (black on black and a 6 % tint), only the newest tower's top tinted, single seam lines,
+    the grid dim and opaque rather than blended: 3.32 M;
+  - the towers glass: their silhouettes not filled, so towers behind show through, as the PS2's clear towers do
+    (0.92 M); every top an opaque tint again (+0.16 M): 2.57 M;
+  - the field drawn about 10 % smaller: **2.46 M every tower still, 2.43 M one falling**.
+  The seams (a line between each two blocks) are 0.5 M of it; the list on the right 0.3 M. It draws only while
+  something moves (a fall, a turn: under a second each); at rest `animating()` is 0 and no frame is drawn. Not yet
+  measured on the unit: the `display: frames` line while it moves is the check.
