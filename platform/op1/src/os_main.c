@@ -42,6 +42,8 @@
 #include "jim/engines/sine.h"
 #include "jim/engines/belt.h"
 #include "jim/engines/toad.h"
+#include "jim/engines/sink.h"
+#include "jim/engines/hottub.h"
 #include "jim/engines/collage.h"
 #include "jim/engines/fabric.h"
 #include "jim/engines/gears.h"
@@ -787,6 +789,8 @@ int main(void)
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_toad); /* the formant synth (prototype) */
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_collage); /* the oscillator cluster (prototype) */
         jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_fabric); /* the wavetable synth (prototype) */
+        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sink);   /* the hard-sync synth */
+        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_hottub); /* the analogue-model synth with lo-fi */
         jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
         jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     }

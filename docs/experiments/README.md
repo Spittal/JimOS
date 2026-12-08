@@ -8844,3 +8844,32 @@ the key icons, the sequencer key, Fabric at the top), E190 (the screen stream at
 the setup restored, high speed, no warning, 0 late; recorded twice from it, the stream 0 dropped, turns logged; the
 stack's least free 404 bytes while streaming, 760 before); the emulator gate. The nets skipped (the owner: big
 milestones only). Not installed: the owner's copy.
+
+## E19x-synths: Sink and Hot Tub, two new synths (2026-12-07, synths lane)
+
+**Sink** (engines/sink): hard sync, a master restarting a slave (sync 0-36 semitones, a sweep envelope up to 36 more),
+the slave saw to triangle, the master mixable under it, a state-variable low-pass. Both of the slave's steps (its own
+wrap and the restart) are smoothed with the two-sample polyBLEP, the slave running one sample late so the sample before
+each step can take its half of the correction. A note at C6, sync 22 semitones, against a naive sync at the same
+pitches (a host render, Hann window, 8192 points): the energy away from the harmonics (aliasing) **-38 dB** under the
+harmonics', the naive **-10 dB**. A synced wave isn't centred, so the output has a 14 Hz high-pass.
+
+**Hot Tub** (engines/hottub): three saws (two detuned) and a sub square into a four-pole ladder low-pass (one-pole stages,
+a sample's delay round the feedback, a soft clip at the input), with its own envelope; lo-fi drifts each voice's pitch
+(a random walk to 40 cents, wow to 12), then holds the output for up to six samples and cuts it to 7 bits.
+
+Simulator cycles a sample a voice (bench_sink_hottub, instruction-level: no cache or SDRAM model; on the unit a module
+runs from SDRAM through the cache, E109), sustain, against Gears in the same run:
+
+| engine | held4 | held8 | high8 | worst8 | held8 budget |
+|---|---|---|---|---|---|
+| gears | 167.1 | 160.9 | | | 14.1 % |
+| sink | 191.2 | 185.9 | 194.5 | 228.9 (master in, sync and sweep at the top) | 16.3 % |
+| hottub | 210.4 | 205.4 | 215.5 | 255.8 (detuned pair, sub, lo-fi at the top) | 18.1 % |
+
+Hot Tub first measured 254.3 (held8): one loop for the ladder and the panning spilled registers (E8). The ladder and
+the panning in loops of their own, the drive folded into the level's ramp and the make-up into the pan gains, and the
+centred voices (all but unison's) summed once into both sides took it to 205.4 (Sink 199.1 to 185.9 the same way).
+The screens (bench_sink_hottub_screen, eight notes, every part showing, list and strips): Sink 1.49 M cycles (3.7 ms in
+the simulator), Hot Tub 1.67 M (4.2 ms); about 5.6 and 6.3 ms on the unit at docs/drawing.md's 1.3-1.5x, under the 15
+ms for 42 a second. Not yet measured on the unit.
