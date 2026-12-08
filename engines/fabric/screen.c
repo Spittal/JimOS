@@ -1,6 +1,6 @@
 /*
  * Fabric's screen: woven strings, straight on and abstract (the mockup, tools/mockups/engines.html; docs/drawing.md).
- * Blue strings hang down between two white bars and green ones cross them; where two cross, one passes over the
+ * Blue strings hang down from the top of the screen to a white bar and green ones cross them; where two cross, one passes over the
  * other. Each part in its encoder's colour:
  *   blue    table: how the strings lie (grid, twist, zigzag, bands, braid) and which passes over which
  *   green   position: the green strings slide down through the weave as it scans the frames
@@ -28,7 +28,7 @@
 #define LINE 22
 #define HALO 72 /* the black under a string passing over another: 4.5 px */
 
-#define TOP 10     /* the strings run between the bars, rows TOP .. BOTTOM */
+#define TOP 0      /* the strings run from the screen's top (the owner, 2026-12-07: no bar there) to the bar under BOTTOM */
 #define BOTTOM 126
 #define WARP_POINTS 9
 #define WEFT_POINTS 13
@@ -221,11 +221,9 @@ void fabric_draw_picture(const fabric_picture *p, const struct jim_canvas *canva
         w.weft_now[j] = p->clock * (rate * (uint32_t)(6 + (j % 4) * 2) / 2u) + (uint32_t)j * 0x4A000000u;
     }
     const int width = LINE - (((LINE - FINE) * p->tight) >> 15); /* taut strings thinner */
-    /* the bars (white), brighter as it tightens */
+    /* the bar (white) under the strings, brighter as it tightens */
     jim_path bars;
     jim_path_begin(&bars, words, (int)(sizeof words / sizeof words[0]));
-    jim_move(&bars, PX(3), PX(TOP - 4));
-    jim_line_to(&bars, PX(317), PX(TOP - 4));
     jim_move(&bars, PX(3), PX(BOTTOM + 4));
     jim_line_to(&bars, PX(317), PX(BOTTOM + 4));
     const jim_style bar = style(WHITE, 26, 115 + ((p->tight * 141) >> 15));
