@@ -91,6 +91,25 @@ void jim_list_play(const jim_list *list, const jim_canvas *c);
  * the other's pixels. E199: a screen redrawn with nothing changed (a module animating while still) is then not played
  * again. Stops at the first word that differs. */
 int jim_list_same(const jim_list *a, const jim_list *b);
+/* 1 when `a` and `b` give the same pixels in rows y0..y1-1: as jim_list_same, but only the calls a canvas of those rows
+ * plays (and every clip) are compared, in order. E201: a strip of a moving screen whose part didn't move (the blocks
+ * under FWFFT's picture, the bar under Gears') is then not played again. */
+int jim_list_same_rows(const jim_list *a, const jim_list *b, int y0, int y1);
+/* The same test for every strip of a screen at once, cheaply: a list's calls indexed by the bands of `band_h` rows
+ * from row 0 that they touch (one walk of the list), then a band of two indexed lists compared call by call, each in
+ * its clip, stopping at the first difference. Gives jim_list_same_rows' answer; a band with more calls than the index
+ * holds is never the same. */
+#define JIM_LIST_BANDS 10       /* 200 rows of 20 */
+#define JIM_LIST_BAND_CALLS 400 /* Gears' frame: 387 calls in all */
+typedef struct jim_list_bands {
+    int band_h, bands;
+    uint16_t count[JIM_LIST_BANDS];
+    uint16_t call[JIM_LIST_BANDS][JIM_LIST_BAND_CALLS]; /* where each call is, in words */
+    uint16_t clip[JIM_LIST_BANDS][JIM_LIST_BAND_CALLS]; /* where its clip is (0xFFFF: none, the canvas's own) */
+} jim_list_bands;
+void jim_list_bands_make(const jim_list *list, jim_list_bands *out, int band_h, int bands);
+int jim_list_band_same(const jim_list *a, const jim_list_bands *ab, const jim_list *b, const jim_list_bands *bb,
+                       int band);
 
 #define JIM_GLYPH_W 5
 #define JIM_GLYPH_H 7

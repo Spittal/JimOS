@@ -9211,6 +9211,102 @@ deepest path now is a module's knobs drawn through `draw_blocks` with Sink's voi
 below what the check allows); `jim_os_tick` (256), `draw_blocks` (316), `channel` (304) and `jim_hal_present` (208)
 are the next frames to look at; modules from disk need the reserve the plan describes (ADR 0016).
 
+
+## E201: Cheaper moving frames on FWFFT's and Gears' pages (2026-12-08, framerate lane)
+
+**Why.** The owner's setup (Gears; the drum sampler with drive and FWFFT; tape; master drive, opto and reverb; audio
+53-75 %) runs FWFFT's page and Gears' moving at 21 frames a second, 14 at the heaviest load: present about 20 ms,
+list about 8 ms and play 11-13 ms wall. E199 made still frames free; this is the moving ones.
+
+**Where the cycles went** (a profile: the page's frame under `bfin-elf-run --trace-insn`, instructions by function,
+the list written and the list played apart; simulator cycles from `bench_os_frame`, which now has FWFFT's page with a
+chord):
+
+| Page, a moving frame | Cycles (list column) | List written | Played |
+|---|---|---|---|
+| FWFFT, a chord | 1,825,867 | 767,808 | 1,058,059 |
+| Gears, eight keys | 1,748,640 | 811,116 | 937,524 |
+
+- FWFFT's list: **35 % of its instructions in `__udivsi3`**: `visual()` made about 1,000 divisions a frame (each point's
+  x twice, each height `v x amplitude / 255`, the ends' easing), about 200 instructions each.
+- Both pages' play: the thin strokes' `run_draw` 61-66 % (of it the blend about half), `jim_fill` 15-19 % (about
+  1,500 small fills a frame: the solid fills' rows, Gears' walls, the blocks), the list's walk 7-11 %.
+- Gears' list: the liner (`liner_to`, `run_make`, `jim_line_to`) about 45 %, its own geometry 8 %.
+
+**1. FWFFT without division a point** (`engines/fwfft/fwfft.c`, `visual()` only; its audio untouched): the points' x
+once a frame, stepped by quotient and remainder; a height as `v x (A / 255) + v x (A % 255) / 255`, the last below
+65,535 where `(n + (n >> 8) + 1) >> 8` is `n / 255` exactly; the ends' quarters a shift. The same values: every golden
+unchanged. FWFFT's frame 1,825,867 -> 1,627,534 cycles (-11 %; the list 767,808 -> 569,476).
+
+**2. The thin strokes' blend and level runs; small fills; the list's walk** (`core/gfx`, every page; pixels identical:
+`test_gfx_path`, `test_gfx_blend`, every session's golden):
+- `blend()` as `bg + (fg - bg) x al / 32`: one 32-bit multiply, not two (3 cycles each, PRM 4-21). The lanes' borrows
+  cancel: checked against the old form for every colour, a seventh of the backgrounds and every alpha (20 G cases, none
+  differ). A run's whole-pixel share blends at one alpha worked out once; a run whose whole share rounds to 0 is skipped.
+- A level run (slope 0; FWFFT's lines' 80-px flat ends) is blended a row at a time, every middle column at one alpha
+  (`run_level`), not a column at a time with each pixel's share worked out again.
+- `jim_fill` of one column (Gears' walls under a slanted edge, the blocks' sides): a pixel a row, no row set up.
+- `jim_list_play` tests a call's rows first (most calls miss the strip); a clip call's rows are now all of them.
+
+**3. Gears' `animating()` honest** (`engines/gears/gears.c`): true while the driver turned since the last frame
+(`idle()` keeps the turn it drew), sparks fly, or a part's name shows or just went; voices on but silent turn nothing,
+and the page is no longer written 42 times a second for E199 to find it the same (the list's 8 ms a frame on the unit).
+`test_engine_gears`: no audio since the frame, not animating; a block of sound, animating.
+
+**Simulator, after 1-3** (`bench_os_frame`, the list column, cycles a moving frame):
+
+| Page | Before | After | |
+|---|---|---|---|
+| FWFFT, a chord | 1,825,867 | 1,281,471 | -30 % |
+| Gears, eight keys | 1,748,640 | 1,653,168 | -5.5 % |
+| Gears' screen, every part (`bench_gears_screen`) | 2,577,826 | 2,419,131 | -6 % |
+| The tape, the mixer, the drum synth | 469,444 / 226,163 / 411,400 | 420,770 / 220,214 / 380,642 | |
+
+**4. A still strip of a moving screen isn't played, summed or copied** (general, the display path; `hal_op1.c`,
+`jim/gfx.h`): FWFFT's picture moves in strips 0-3 while the blocks under it (strips 3-7) stand still; Gears' turn in
+strips 1-4, strip 0 and the bar's strips don't change. E199 only skipped a whole frame. Now each list's calls are
+indexed by the 20-row strips they touch (`jim_list_bands_make`, one walk of the list), and a strip is compared with
+the shown frame's, call by call in its clip (`jim_list_band_same`; `jim_list_same_rows` is the plain reference; a
+band over 400 calls or a list with an image in the strip is never the same). A strip is kept when its calls equal the
+shown frame's and the shown frame's equalled the frame before it's (`strip_kept`): with two panel frames the one
+drawn into is that frame before, so it holds the strip's pixels already, and its checksums and copied flags stand. A
+failed copy, an overflow or the panel's restart clear it. A frame whose every strip is kept is E199's same frame. The
+`display: frames` line now says `(same N, strips kept N)`. On the unit the checksums cost about 1.3 ms a frame
+(E199's line, 8 strips): a kept strip saves its eighth of that and its play.
+
+`bench_os_frame`'s new column models it with the panel's two frames, each frame shown checked against the scene drawn
+whole (**panel pixels differing 0** on every page), and the index's cost. Tests: `test_gfx_path`'s `test_same_rows`
+(a stroke moved, its colour, a clip's columns, two changes apart: never "same" where the strip's pixels differ, always
+"same" away from the change, the index agreeing with the reference; an image; an overfull band; an overflow).
+
+| Page, a frame played | E199 | E201, strips kept | of it the index and compares | strips kept a frame |
+|---|---|---|---|---|
+| FWFFT, a chord | 1,271,460 | 1,124,086 | 45,145 | 4 of 8 |
+| Gears, eight keys | 1,655,627 | 1,624,441 | 50,468 | 3 of 8 |
+| The drum synth, two keys (nothing kept) | 380,726 | 397,451 | 15,394 | 0 |
+
+The simulator has no checksums; on the unit each kept strip also saves about 0.16 ms of them. Where nothing is kept
+the index costs 2-5 % of a frame (the index's walk is in L1: 1 KB).
+
+**Results, the simulator** (cycles, a moving frame; `bench_os_frame`):
+
+| Page | Before E201 | After | |
+|---|---|---|---|
+| FWFFT, a chord | 1,825,867 | 1,124,086 | -38 % |
+| Gears, eight keys held | 1,748,640 | 1,624,441 | -7 % |
+
+**On the unit (to measure):** the owner's setup, FWFFT's page with a chord, then Gears with a chord:
+`jimos log --target device --for 30` and read `display: frames` (`list`, `play`, `sums`, `strips kept`), `os: frame
+wall us mean/max`, `frames a second`, and `stack: least free bytes` (over 400; the static check says 444). Expected:
+FWFFT's play about 40 % lower and its sums about 60 % lower, about 4 strips kept a frame; Gears' sums about 35 %
+lower, `list` unchanged on a moving frame but no frames at all while its voices are on and silent. The panel must
+show no stale strip: watch the blocks under FWFFT while turning its encoders (a turned value redraws its strip), and
+Gears' gears for a missing or frozen band.
+
+**Not done:** Gears' list (810 K cycles a moving frame) is spread thin: the thin strokes' liner about 45 %, its walls
+and fills about 20 %, its own geometry 10 %; no one change left that is worth its risk. The thin strokes' per-pixel
+blend is now one multiply; what remains in the play is per pixel.
+
 ## E202: The FFT's stages as Blackfin kernels: FWFFT 190-203 to 157 per mille on the unit (2026-12-08)
 
 **Why.** Under the owner's setup the audio took 53-75% of the CPU and the screen, drawn in what is left, fell to 21

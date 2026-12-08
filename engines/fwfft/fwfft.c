@@ -76,6 +76,7 @@
 #define LINES 16u
 #define EASE 3u                  /* points easing in and out at the spectrum's ends */
 #define SHOWN (POINTS + 2u * EASE)
+_Static_assert(EASE + 1u == 4u, "the picture's ends ease in quarters (visual: a shift)");
 #define VISIBLE 11u               /* lines shown, and one on its way in */
 #define PUSH_HOPS 20u                /* a line every 20 frames: 58 ms */
 #define PUSH_FRAMES (PUSH_HOPS * HOP)
@@ -599,6 +600,25 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
     const int frac = (int)(since * 256u / PUSH_FRAMES); /* 0..256: how far the lines have moved back since the push */
     const uint8_t *history = s->bulk != NULL ? (const uint8_t *)(s->bulk + HISTORY_AT) : NULL;
     static int16_t words[3 * (SHOWN + 8u)];
+    /* E201: no division a point (a thousand a frame, a quarter of the page's list): the points' x, the same for every
+     * line, stepped exactly (from + (to - from) (k + 1) / (SHOWN + 1), quotient and remainder); a height, v x
+     * amplitude / 255, as v x (amplitude / 255) plus v x (amplitude % 255) / 255, the last under 65535 where
+     * (n + (n >> 8) + 1) >> 8 is n / 255 exactly. */
+    static int xs[SHOWN];
+    {
+        const int span = to - from, q = span / (int)(SHOWN + 1u), r = span % (int)(SHOWN + 1u);
+        int x = from, rem = 0;
+        for (uint32_t k = 0; k < SHOWN; k++) {
+            x += q;
+            rem += r;
+            if (rem >= (int)(SHOWN + 1u)) {
+                rem -= (int)(SHOWN + 1u);
+                x++;
+            }
+            xs[k] = x;
+        }
+    }
+    const int amp_q = amplitude / 255, amp_r = amplitude % 255;
 
     for (int i = visible; i >= 0; i--) { /* back to front */
         const int base = front - (i * 256 + frac) * spacing / 256;
@@ -618,17 +638,18 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
         for (uint32_t k = 0; k < SHOWN; k++) {
             const uint32_t band = k < EASE ? 0u : k >= EASE + POINTS ? POINTS - 1u : k - EASE;
             int v = line != NULL ? line[band] : 0;
-            v = k < EASE ? v * (int)(k + 1u) / (int)(EASE + 1u)
-                         : k >= EASE + POINTS ? v * (int)(SHOWN - k) / (int)(EASE + 1u) : v;
+            v = k < EASE ? (v * (int)(k + 1u)) >> 2 /* / (EASE + 1), v >= 0 */
+                         : k >= EASE + POINTS ? (v * (int)(SHOWN - k)) >> 2 : v;
             lifted |= v;
-            y[k] = base - v * amplitude / 255;
+            const int n = v * amp_r; /* under 255 x 255 */
+            y[k] = base - (v * amp_q + ((n + (n >> 8) + 1) >> 8));
         }
         jim_path p;
         if (lifted && i != 0) { /* hide what is behind: under the spectrum, down past the line's rest */
             jim_path_begin(&p, words, (int)(sizeof words / sizeof words[0]));
             jim_move(&p, from, base + S);
             for (uint32_t k = 0; k < SHOWN; k++) {
-                jim_line_to(&p, from + (to - from) * (int)(k + 1u) / (int)(SHOWN + 1u), y[k]);
+                jim_line_to(&p, xs[k], y[k]);
             }
             jim_line_to(&p, to, base + S);
             jim_close(&p);
@@ -640,7 +661,7 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
         for (uint32_t k = 0; k < SHOWN; k++) { /* a corner only where the line bends: no seams along a flat run */
             const int before = k > 0u ? y[k - 1u] : base, after = k + 1u < SHOWN ? y[k + 1u] : base;
             if (y[k] != before || y[k] != after) {
-                jim_line_to(&p, from + (to - from) * (int)(k + 1u) / (int)(SHOWN + 1u), y[k]);
+                jim_line_to(&p, xs[k], y[k]);
             }
         }
         jim_line_to(&p, to, base);

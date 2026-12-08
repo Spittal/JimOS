@@ -254,7 +254,7 @@ static void test_screen_moves(void)
 {
     static const q15 quiet[JIM_PARAM_COUNT] = { 10923, 14000, 9000, 0, 0, 12000, 16000, 0 };
     screen_state(state_memory, 1, quiet);
-    CHECK(jim_engine_gears.animating(state_memory));
+    CHECK(!jim_engine_gears.animating(state_memory)); /* E201: no audio since the frame: the driver hasn't turned */
     draw_into(state_memory, screen_a, 20);
     static q31 left[MAX_BLOCK], right[MAX_BLOCK];
     for (int i = 0; i < 200; i++) {
@@ -264,6 +264,8 @@ static void test_screen_moves(void)
     jim_engine_gears.idle(state_memory); /* motion is drawn every other frame */
     draw_into(state_memory, screen_b, 20);
     CHECK(!same_screens());
+    jim_engine_gears.process(state_memory, 0, 0, left, right, MAX_BLOCK);
+    CHECK(jim_engine_gears.animating(state_memory)); /* turned since */
     const jim_event stop = { .type = JIM_EVENT_STOP };
     jim_engine_gears.handle_event(state_memory, &stop);
     for (int i = 0; i < 4000 && jim_engine_gears.animating(state_memory); i++) {

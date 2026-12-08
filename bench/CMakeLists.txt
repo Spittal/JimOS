@@ -106,7 +106,7 @@ set_tests_properties(bench_stack_screen PROPERTIES LABELS bench)
 # A frame in the unit's 8 strips against the same frame drawn whole (docs/plans/display.md, E160); see
 # bench_os_frame.c.
 jim_add_sim_executable(bench_os_frame bench_os_frame.c ${PROJECT_SOURCE_DIR}/tests/support/hal_store_none.c)
-target_link_libraries(bench_os_frame PRIVATE jim_os jim_engine_gears jim_engine_drumsynth jim_engine_tape
+target_link_libraries(bench_os_frame PRIVATE jim_os jim_engine_gears jim_engine_drumsynth jim_engine_tape jim_engine_fwfft
                       jim_engine_mixer gcc) # libgcc last: the shell divides
 add_test(NAME bench_os_frame COMMAND bench_os_frame)
 set_tests_properties(bench_os_frame PROPERTIES LABELS bench)

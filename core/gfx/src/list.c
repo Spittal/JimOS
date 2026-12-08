@@ -11,6 +11,8 @@
 enum { L_CLIP = 1, L_FILL, L_TEXT, L_IMAGE, L_PATH, L_RUNS };
 enum { W_KIND, W_WORDS, W_Y0, W_Y1, W_HEAD };
 #define PTR_WORDS ((sizeof(void *) + 1u) / 2u)
+/* Once a frame or a test's (E201): out of L1 on the unit (.text.unlikely, op1.ld), through the instruction cache */
+#define LIST_COLD __attribute__((cold))
 
 static uint16_t *take(jim_list *l, int kind, uint32_t words, int y0, int y1)
 {
@@ -36,7 +38,7 @@ static void clip(const jim_canvas *c)
     if (r.x0 == l->clip.x0 && r.y0 == l->clip.y0 && r.x1 == l->clip.x1 && r.y1 == l->clip.y1) {
         return;
     }
-    uint16_t *w = take(l, L_CLIP, W_HEAD + 4u, r.y0, r.y1);
+    uint16_t *w = take(l, L_CLIP, W_HEAD + 4u, -32768, 32767); /* every strip reads it (E201: rows first, below) */
     if (w) {
         w[0] = (uint16_t)r.x0;
         w[1] = (uint16_t)r.y0;
@@ -215,6 +217,137 @@ int jim_list_same(const jim_list *a, const jim_list *b)
     return 1;
 }
 
+/* The next drawing call at or after `w` that a canvas of rows top..bottom-1 plays (jim_list_play's test), `end` if
+ * none, 0 if the words aren't a list's. A clip passed on the way is kept in `*clip` (its four words): the clip a
+ * call is played in matters, a clip with no call after it in the rows doesn't. */
+static const uint16_t *next_in_rows(const uint16_t *w, const uint16_t *end, int top, int bottom, const uint16_t **clip)
+{
+    for (; w < end; w += w[W_WORDS]) {
+        if (w[W_WORDS] < W_HEAD || w[W_WORDS] > (uint32_t)(end - w)) {
+            return 0;
+        }
+        if (w[W_KIND] == L_CLIP) {
+            *clip = w + W_HEAD;
+        } else if ((int16_t)w[W_Y1] > top && (int16_t)w[W_Y0] < bottom) {
+            return w;
+        }
+    }
+    return w;
+}
+
+LIST_COLD int jim_list_same_rows(const jim_list *a, const jim_list *b, int y0, int y1)
+{
+    if (a->overflow || b->overflow) {
+        return 0;
+    }
+    const uint16_t *p = a->words, *q = b->words, *const pe = p + a->used, *const qe = q + b->used;
+    const uint16_t *pc = 0, *qc = 0; /* the clips the calls are played in (none yet: the canvas's own) */
+    for (;;) {
+        p = next_in_rows(p, pe, y0, y1, &pc);
+        q = next_in_rows(q, qe, y0, y1, &qc);
+        if (!p || !q) {
+            return 0;
+        }
+        if (p == pe || q == qe) {
+            return p == pe && q == qe;
+        }
+        if (!pc != !qc || (pc && (pc[0] != qc[0] || pc[1] != qc[1] || pc[2] != qc[2] || pc[3] != qc[3]))) {
+            return 0;
+        }
+        const uint32_t n = p[W_WORDS];
+        if (p[W_KIND] == L_IMAGE || n > (uint32_t)(qe - q)) {
+            return 0; /* an image's pixels are read through a pointer when played: they may have changed */
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            if (p[i] != q[i]) {
+                return 0;
+            }
+        }
+        p += n;
+        q += n;
+    }
+}
+
+void jim_list_bands_make(const jim_list *list, jim_list_bands *out, int band_h, int bands)
+{
+    bands = bands < 0 ? 0 : bands > JIM_LIST_BANDS ? JIM_LIST_BANDS : bands;
+    out->band_h = band_h;
+    out->bands = bands;
+    /* a band from a row by a multiply: exact for rows under 65536 / band_h, which all of them are for band_h <= 64 */
+    const int fits = band_h > 0 && band_h <= 64;
+    for (int b = 0; b < JIM_LIST_BANDS; b++) {
+        out->count[b] = list->overflow || !fits ? JIM_LIST_BAND_CALLS + 1u : 0u; /* overflowed: never the same */
+    }
+    if (list->overflow || !fits) {
+        return;
+    }
+    const int32_t recip = (65536 + band_h - 1) / band_h, last = bands * band_h - 1;
+    const uint16_t *const start = list->words, *const end = start + list->used;
+    uint16_t clip = 0xFFFFu;
+    for (const uint16_t *w = start; w < end; w += w[W_WORDS]) {
+        if (w[W_WORDS] < W_HEAD || w[W_WORDS] > (uint32_t)(end - w)) {
+            for (int b = 0; b < bands; b++) {
+                out->count[b] = JIM_LIST_BAND_CALLS + 1u; /* not a list's words: nothing is the same */
+            }
+            return;
+        }
+        if (w[W_KIND] == L_CLIP) {
+            clip = (uint16_t)(w - start);
+            continue;
+        }
+        /* the bands of its rows y0..y1-1 (jim_list_play's test: y1 > top, y0 < bottom) */
+        int y0 = (int16_t)w[W_Y0], y1 = (int16_t)w[W_Y1] - 1;
+        if (y1 < 0 || y0 > last || y1 < y0) {
+            continue;
+        }
+        y0 = y0 < 0 ? 0 : y0;
+        y1 = y1 > last ? last : y1;
+        for (int b = (int)((y0 * recip) >> 16), b1 = (int)((y1 * recip) >> 16); b <= b1; b++) {
+            const uint16_t n = out->count[b];
+            if (n < JIM_LIST_BAND_CALLS) {
+                out->call[b][n] = (uint16_t)(w - start);
+                out->clip[b][n] = clip;
+            }
+            out->count[b] = (uint16_t)(n <= JIM_LIST_BAND_CALLS ? n + 1u : n);
+        }
+    }
+}
+
+int jim_list_band_same(const jim_list *a, const jim_list_bands *ab, const jim_list *b, const jim_list_bands *bb,
+                       int band)
+{
+    if (band < 0 || band >= ab->bands || band >= bb->bands || ab->band_h != bb->band_h) {
+        return 0;
+    }
+    const uint32_t n = ab->count[band];
+    if (n > JIM_LIST_BAND_CALLS || n != bb->count[band]) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        const uint16_t ac = ab->clip[band][i], bc = bb->clip[band][i];
+        if ((ac == 0xFFFFu) != (bc == 0xFFFFu)) {
+            return 0;
+        }
+        if (ac != 0xFFFFu) {
+            const uint16_t *p = a->words + ac + W_HEAD, *q = b->words + bc + W_HEAD;
+            if (p[0] != q[0] || p[1] != q[1] || p[2] != q[2] || p[3] != q[3]) {
+                return 0;
+            }
+        }
+        const uint16_t *p = a->words + ab->call[band][i], *q = b->words + bb->call[band][i];
+        const uint32_t words = p[W_WORDS];
+        if (p[W_KIND] == L_IMAGE || words != q[W_WORDS]) {
+            return 0; /* an image's pixels are read through a pointer when played: they may have changed */
+        }
+        for (uint32_t k = 0; k < words; k++) {
+            if (p[k] != q[k]) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 /* `c` narrowed to `r` (r is within the screen; c is a part of the screen). */
 static jim_canvas narrowed(const jim_canvas *c, jim_rect r)
 {
@@ -240,14 +373,18 @@ void jim_list_play(const jim_list *list, const jim_canvas *c)
     const int top = c->y0, bottom = c->y0 + c->height;
     const uint16_t *w = list->words, *const end = w + list->used;
     for (; w < end; w += w[W_WORDS]) {
+        /* E201: the rows first, the one test most calls end at (a clip's rows are all of them) */
+        const int y0 = (int16_t)w[W_Y0], y1 = (int16_t)w[W_Y1];
+        if (y1 <= top || y0 >= bottom) {
+            continue;
+        }
         const uint16_t *a = w + W_HEAD;
         if (w[W_KIND] == L_CLIP) {
             now = narrowed(c, (jim_rect){ (int16_t)a[0], (int16_t)a[1], (int16_t)a[2], (int16_t)a[3] });
             now.list = 0;
             continue;
         }
-        const int y0 = (int16_t)w[W_Y0], y1 = (int16_t)w[W_Y1];
-        if (y1 <= top || y0 >= bottom || now.height <= 0 || now.width <= 0) {
+        if (now.height <= 0 || now.width <= 0) {
             continue;
         }
         switch (w[W_KIND]) {

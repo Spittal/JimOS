@@ -73,6 +73,13 @@ void jim_fill(const jim_canvas *c, int x0, int y0, int x1, int y1, jim_rgb565 co
     if (x0 >= x1 || y0 >= y1) {
         return; /* outside the canvas */
     }
+    if (x1 - x0 == 1) { /* E201: a column (Gears' walls under a slanted edge): a pixel a row, no row set up */
+        jim_rgb565 *p = c->pixels + (y0 - c->y0) * c->stride + (x0 - c->x0);
+        for (int y = y0; y < y1; y++, p += c->stride) {
+            *p = colour;
+        }
+        return;
+    }
     const uint32_t two = (uint32_t)colour | (uint32_t)colour << 16;
     for (int y = y0; y < y1; y++) {
         jim_rgb565 *p = c->pixels + (y - c->y0) * c->stride + (x0 - c->x0);
