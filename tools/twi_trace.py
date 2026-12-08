@@ -63,6 +63,22 @@ def allowlist() -> set[Write]:
 COMMAND = re.compile(r'JIM_TWI_COMMAND\(\s*0x([0-9A-Fa-f]{2})\s*,\s*[0-9]+\s*,\s*"[^"]*"\s*((?:,\s*0x[0-9A-Fa-f]{2}\s*)+)\)')
 
 
+RANGED = re.compile(r'JIM_TWI_COMMAND_RANGE\(\s*0x([0-9A-Fa-f]{2})\s*,\s*[0-9]+\s*,\s*"[^"]*"\s*,\s*([0-9]+)\s*,\s*([0-9]+)\s*,\s*([0-9]+)\s*((?:,\s*0x[0-9A-Fa-f]{2}\s*)+)\)')
+
+
+def ranged_ok(device: int, data: tuple[int, ...]) -> bool:
+    """A command matching a ranged entry: its fixed bytes equal, its field within the range."""
+    for m in RANGED.finditer(ALLOWLIST.read_text()):
+        listed = [int(b, 16) for b in re.findall(r"0x([0-9A-Fa-f]{2})", m[5])]
+        at, low, high = int(m[2]), int(m[3]), int(m[4])
+        if int(m[1], 16) != device or len(listed) != len(data):
+            continue
+        if all(data[i] == listed[i] for i in range(len(data)) if i not in (at, at + 1)) and \
+                low <= (data[at] << 8 | data[at + 1]) <= high:
+            return True
+    return False
+
+
 def commands() -> set[tuple[int, tuple[int, ...]]]:
     """SAFETY.md S4's commands: (device, the whole byte string)."""
     return {(int(m[1], 16), tuple(int(b, 16) for b in re.findall(r"0x([0-9A-Fa-f]{2})", m[2])))
@@ -75,7 +91,7 @@ def main(argv: list[str]) -> int:
         return 2
     command, trace = argv[1], Path(argv[2])
     listed = commands()
-    command_devices = {device for device, _ in listed}
+    command_devices = {device for device, _ in listed} | {int(m[1], 16) for m in RANGED.finditer(ALLOWLIST.read_text())}
     sent = [(device, tuple(data)) for kind, device, data in transactions(trace) if kind == "W" and device in command_devices]
     seen = {w for w in writes(trace) if w[0] not in command_devices}
     if command == "summary":
@@ -89,7 +105,7 @@ def main(argv: list[str]) -> int:
         outside = sorted(seen - allowlist())
         for device, register, value in outside:
             print(f"NOT ALLOWED  device 0x{device:02X} reg 0x{register:02X} <- 0x{value:02X}")
-        stray = sorted({c for c in sent if c not in listed})
+        stray = sorted({c for c in sent if c not in listed and not ranged_ok(*c)})
         for device, data in stray:
             print(f"NOT ALLOWED  device 0x{device:02X} command " + " ".join(f"{b:02X}" for b in data))
         print(f"twi verify: {len(seen)} distinct writes, {len(set(sent))} commands, {len(outside) + len(stray)} outside")

@@ -97,7 +97,9 @@ READ_ENTRY = re.compile(r'^JIM_TWI_READ\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa
 # S4 (the owner's approval, 2026-12-08): a status read, the device's address and the bytes read, no register byte.
 STATUS_READ_ENTRY = re.compile(r'^JIM_TWI_STATUS_READ\(\s*0x([0-9A-Fa-f]{2})\s*,\s*([0-9]+)\s*,\s*"([^"]*)"\s*\)$')
 READ_SOURCE = re.compile(r"^(E\d+( pair)?|DS \S.*)$")
-# S4 (the owner's approval, 2026-12-08): a command, a whole byte string to a command-driven device.
+# S4 (the owner's approval, 2026-12-08): a command, a whole byte string to a command-driven device; and one with a
+# 16-bit big-endian field at byte `at` that may range from `low` to `high`.
+COMMAND_RANGE_ENTRY = re.compile(r'^JIM_TWI_COMMAND_RANGE\(\s*0x([0-9A-Fa-f]{2})\s*,\s*([0-9]+)\s*,\s*"([^"]*)"\s*,\s*([0-9]+)\s*,\s*([0-9]+)\s*,\s*([0-9]+)\s*((?:,\s*0x[0-9A-Fa-f]{2}\s*)+)\)$')
 COMMAND_ENTRY = re.compile(r'^JIM_TWI_COMMAND\(\s*0x([0-9A-Fa-f]{2})\s*,\s*([0-9]+)\s*,\s*"([^"]*)"\s*((?:,\s*0x[0-9A-Fa-f]{2}\s*)+)\)$')
 ALLOW_ENTRY = re.compile(
     r"^JIM_TWI_ALLOW\(\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*0x([0-9A-Fa-f]{2})\s*,\s*\"([^\"]*)\"\s*\)\s*$"
@@ -188,6 +190,23 @@ def check_allowlist(path: str, text: str) -> list[Finding]:
     for number, line in enumerate(strip_comments(text).splitlines(), 1):
         line = line.strip()
         if not line:
+            continue
+        ranged = COMMAND_RANGE_ENTRY.match(line)
+        if ranged:
+            device_c = int(ranged[1], 16)
+            data = [int(b, 16) for b in re.findall(r"0x([0-9A-Fa-f]{2})", ranged[7])]
+            at, low, high = int(ranged[4]), int(ranged[5]), int(ranged[6])
+            if int(ranged[2]) != len(data) or not 1 <= len(data) <= 8:
+                findings.append(Finding("S4", path, number, "a command's length isn't its bytes' count (1 to 8)"))
+            if at + 2 > len(data) or at < 1:
+                findings.append(Finding("S4", path, number, "a command's ranged field must be two bytes after its first"))
+            if not low <= high <= 0xFFFF:
+                findings.append(Finding("S4", path, number, "a command's range must be low <= high <= 0xFFFF"))
+            if device_c in POWER_DEVICES:
+                findings.append(Finding("S4", path, number, "a power device takes no commands"))
+            if not ranged[3].strip() or not (DATASHEET_SOURCE.match(ranged[3]) or TRACE_SOURCE.match(ranged[3])):
+                findings.append(Finding("S4", path, number, "command has no provenance"))
+            command_devices.setdefault(device_c, number)
             continue
         command = COMMAND_ENTRY.match(line)
         if command:
@@ -509,6 +528,9 @@ def self_test() -> int:
         ("S4", "platform/op1/codec.c", b"x = TWI_MASTER_CTL;\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_ALLOW(0x09, 0x02, 0x03, \"\")\n"),
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND(0x11, 2, \"E208\", 0x01, 0x50, 0x05)\n"),   # length wrong
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND_RANGE(0x11, 5, \"E213\", 4, 6400, 10800, 0x20, 0x00, 0x00, 0x00, 0x00)\n"),  # field past the end
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND_RANGE(0x11, 5, \"E213\", 2, 10800, 6400, 0x20, 0x00, 0x00, 0x00, 0x00)\n"),  # low > high
+        ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND_RANGE(0x09, 5, \"E54\", 2, 0, 10, 0x20, 0x00, 0x00, 0x00, 0x00)\n"),        # power device
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND(0x11, 1, \"guess\", 0x10)\n"),            # no provenance
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND(0x09, 1, \"E54\", 0x10)\n"),              # a power device
         ("S4", TWI_ALLOWLIST, b"JIM_TWI_COMMAND(0x22, 1, \"E33\", 0x10)\n"),              # no status read

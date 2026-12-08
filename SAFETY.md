@@ -260,7 +260,12 @@ A wrong value can damage hardware.
   read (below) may have commands, and none of its register writes. Sources
   as for writes; a command that can't harm the device or the board (it
   tunes, sets a property, reads status) may cite the device's programming
-  guide (`DS`).
+  guide (`DS`). One field of a command may vary (the owner's approval,
+  2026-12-08, the radio's tuning, E213): `JIM_TWI_COMMAND_RANGE(device,
+  length, "source", at, low, high, bytes...)` lists the command with a
+  16-bit big-endian field at byte `at` that may take any value from `low` to
+  `high`; every other byte is fixed. The driver refuses a value outside the
+  range.
 - **Every entry cites its evidence:**
   - `E<n>`: an experiment in the log that shows it. That may be TE's
     firmware writing it on the bus (TE-BOOT in op1emu, E3; the stock
@@ -284,6 +289,12 @@ A wrong value can damage hardware.
     E54). Per the data sheet it keeps regulator 3's voltage at its power-on
     value, sets the I²C enables of regulators 1–3, and leaves USB
     on-the-go power off.
+  - `0x20 0x15 0x29`: expander 0x20's OLATB with B0 high, the panel's
+    supply bits (3, 5) as they run (0x28) (2026-12-08, E211, E213). B0 is
+    an output (IODIRB 0xC0) switching the codec's line input from the FM
+    receiver (0) to the line-in jack (1), as TE-BOOT's own input selector
+    sets it; it is written only when OLATB reads 0x28 or 0x29, and back to
+    0x28 (TE-BOOT's own value) for the radio.
 - **The codec (0x1A)** is an audio converter, not a power device. The worst
   a wrong value does is silence, noise or loud output. Its entries may cite
   the data sheet, within limits the checker enforces:
