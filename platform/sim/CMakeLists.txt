@@ -7,3 +7,4 @@ target_link_libraries(jimos-sim PRIVATE jim_os jim_engine_gears jim_engine_safea
 target_link_libraries(jimos-sim PRIVATE jim_engine_opto jim_engine_filter) # E19x-optofilter
 target_link_libraries(jimos-sim PRIVATE jim_engine_sink jim_engine_hottub) # the hard-sync and analogue-model synths
 target_link_libraries(jimos-sim PRIVATE jim_engine_bricks) # the FM synth
+target_link_libraries(jimos-sim PRIVATE jim_engine_fwfft jim_engine_moon) # the spectral effect and the tape echo

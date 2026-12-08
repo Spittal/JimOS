@@ -8978,3 +8978,66 @@ bytes (the host's), inside the synth's 1536-byte fast share.
 **Audio** (`jimos-render chords`, `audio_stats.py`): every stacking -22 to -20 dB rms, peaks -13 to -7 dB, no
 clipping, DC under -40 dB in any quarter second (before the high-pass a ratio of 1 put up to -13 dB of DC in the
 3 into 1); unison's voices spread (correlation 0.35-0.9). Not listened to: the owner's ears are the test.
+
+## E19x-fftmoon: FWFFT, a spectral effect, and Moon, a tape echo (2026-12-07, the fftmoon lane; the owner's two asks)
+
+**The asks.** "FWFFT": an effect doing "crazy digital FFT things", its picture stacked spectrum lines. "Moon": a
+simple tape echo, its picture a full moon rising from the bottom edge with small astronauts, one per echo, running
+across its horizon. Both `JIM_MODULE_EFFECT`, the standard page (the UI kit's blocks under a `visual`), registered
+after the reverb.
+
+**FWFFT** (`engines/fwfft`): overlap-added short-time transforms of the mono input, 256 points every 128 frames,
+sine windows in and out (their squares sum to 1 at this overlap), the forward transform (`jim_fft_real`) and the bins'
+work on the hop's boundary, the inverse (`jim_ifft` of 128 points and the real-input unpacking, written in the
+engine) half a hop later: a 64-frame chunk carries one half, never both. Each bin as a level and an angle by a
+12-step CORDIC (masks, not branches: 2/3 the branchy 16-step's cycles). Blue: smear (the level's one-pole, live to
+about 3 s), a click freezes (levels held, each angle turning as it last did: a phase vocoder's). Green: shift (every
+bin by -48..+48, +-8 kHz: harmonics stop being harmonic). White: gate (a share of the loudest bin, -63 to -3 dB, a
+soft knee with no division). Orange: mix. Shift: phase (as heard, a robot at the middle, a whisper at the top),
+scramble (bins swapped up to 32 away, rolled again every 23 ms), crush (runs of up to 24 bins share a level). The dry
+is delayed as the wet is, 320 frames (7.3 ms), so a half mix doesn't comb.
+
+- At rest it is transparent: a 988 + 165 Hz pair comes back within -74 dB worst case (the DC bin passed through; with
+  it zeroed, a frame's mean was lost: -46 dB at 1 kHz). The robot is odd about the frame's middle: lined up as even
+  pulses, the synthesis window left a DC of -35 dB; now -73.
+- The picture: every 20 hops (58 ms) the loudest level in each of 28 log-spaced bands becomes a line (51 dB of range),
+  12 lines (one fading in at the front, one out at the back) moving back smoothly by audio time, each hiding those
+  behind with `jim_fill_path_solid` under a 1.25 px white stroke; three points ease each end into the flat line. A
+  corner only where the line bends, every piece under 128 px and the flat ends on whole pixels: otherwise the thin
+  strokes' joints and the filler's 128-px split showed as faint vertical seams.
+
+**Moon** (`engines/moon`): a tape in bulk (Q31, 1 s and the wobble's room: 179 KB) with heads at 1/3, 2/3 and all of
+the time (white chooses: 1, 2, 3, 1+2, 2+3, 1+3, 1+2+3), each read in a burst a 16-frame sub-block. Wow as a share of
+the time (1% at most, 0.5 and 0.83 Hz), flutter as frames (5 at most, 7.1 Hz), worked out once a sub-block and
+interpolated. The record head writes clip(drive x lowpass(input + feedback)) / drive: quiet echoes as loud at any
+drive, loud ones squashed; the loop's lows taken out (55 Hz); the feedback (0-1.15) times 1/(n x the heads' gain) so
+heads in step loop back as one. Past about 0.9 it sings on by itself, bounded by the clip: -13 dB rms on the chords,
+-9 dB at full drive and wow from noise. Spread pans heads 1 and 2 apart. The slower controls glide a step every 16
+frames counted from the first frame (block-size invariant); the mix and the heads' gains ramp per frame. The picture:
+the moon, a few stars, an astronaut a head (a helmeted runner: legs bent at the knee, a pack) running laps over the
+horizon at a pace from its echo's time while its echoes sound, standing dimmed when they don't, fading with its head;
+green copies behind it, one more for each quarter of the feedback.
+
+**Cycles** (`bench_effect`, simulator estimate, a 32-frame block in place; a block is 290,249 at 400 MHz):
+
+| Effect | Cycles a frame | Per mille | Worst block |
+|---|---|---|---|
+| drive, defaults | 227 | 25 | 7,269 |
+| delay, defaults / ping-pong + wow | 149 / 347 | 16 / 38 | 11,105 |
+| reverb, defaults / size gliding | 438 / 772 | 48 / 85 | 31,976 |
+| **FWFFT**, defaults / everything on | **1,416 / 1,500** | **156 / 165** | 127,226 (the forward half) |
+| **Moon**, defaults (two heads, wow) / three heads, full wow | **371 / 460** | **40 / 50** | 14,967 |
+
+FWFFT per hop: the forward transform 58k, the inverse 47k, the CORDIC 25k (all bins), the rest about 50k; the
+transforms are core/dsp's (bench_fft). Moon was 712 a frame with per-frame glides and the wow's sines every frame.
+
+**Tests:** `tests/test_fwfft.c` (transparent at rest, the dry exact at mix 0, freeze holds within 6 dB and lets go,
+shift moves a tone 10 bins, wild settings run, no bulk passes through, golden 0x2253e539, block sizes 1, 7, 16, 32,
+512 and the scratch in bulk identical), `tests/test_moon.c` (each head's echo on its frame and within 2 dB, the loop
+dies at 0.49 and sings bounded at the top, heads change without a click, short and no bulk, golden 0x62babcab,
+invariance), `test_relocate`, sessions `tests/ui/fwfft.jss` and `tests/ui/moon.jss` (goldens looked at). The effects
+list's and the stack's goldens changed with the catalogue (two more effects; the stack's 25 towers).
+
+**Not done:** no device check (simulator only): on the unit the bulk's arrays are SDRAM, so FWFFT's figure will be
+higher than the simulator's; its draw cost (12 lines of 34 points, 11 solid fills) is unmeasured. The inverse real
+transform belongs in core/dsp (a second module needing it should move it there, with tests).

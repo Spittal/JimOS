@@ -10,6 +10,8 @@
 #include "jim/engines/drive.h"
 #include "jim/engines/filter.h"
 #include "jim/engines/opto.h"
+#include "jim/engines/fwfft.h"
+#include "jim/engines/moon.h"
 #include "jim/engines/drumsampler.h"
 #include "jim/engines/drumsynth.h"
 #include "jim/engines/endless.h"
@@ -173,6 +175,7 @@ static void test_every_module(void)
         &jim_engine_opto,     &jim_engine_filter,
         &jim_engine_sink,     &jim_engine_hottub,
         &jim_engine_bricks,
+        &jim_engine_fwfft,    &jim_engine_moon,
     };
     for (unsigned i = 0; i < sizeof modules / sizeof modules[0]; i++) {
         check_module(modules[i]);

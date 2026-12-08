@@ -44,6 +44,8 @@ add_subdirectory(engines/delay)   # M5: the delay and the reverb (docs/plans/m5-
 add_subdirectory(engines/reverb)
 add_subdirectory(engines/opto)     # the optical leveller and the multimode filter (E19x-optofilter)
 add_subdirectory(engines/filter)
+add_subdirectory(engines/fwfft)   # the spectral effect (FWFFT)
+add_subdirectory(engines/moon)    # the tape echo (Moon)
 add_subdirectory(engines/lfo)     # M5: the LFO, a modulator
 add_subdirectory(engines/drumsynth)
 add_subdirectory(engines/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)

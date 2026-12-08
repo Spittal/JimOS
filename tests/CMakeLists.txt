@@ -45,6 +45,8 @@ set(JIM_TESTS
     test_library:jim_engine_library,jim_ui
     test_delay:jim_engine_delay,jim_engine_gears,jim_runtime,jim_scenarios
     test_reverb:jim_engine_reverb,jim_engine_gears,jim_runtime,jim_scenarios
+    test_fwfft:jim_engine_fwfft,jim_engine_gears,jim_runtime,jim_scenarios
+    test_moon:jim_engine_moon,jim_engine_gears,jim_runtime,jim_scenarios
     test_lfo:jim_engine_lfo
     test_opto:jim_engine_opto,jim_engine_gears,jim_runtime,jim_scenarios
     test_filter:jim_engine_filter,jim_engine_gears,jim_runtime,jim_scenarios
@@ -63,6 +65,8 @@ set(JIM_TEST_SHARDS_BFIN
     test_bricks:4
     test_delay:7
     test_reverb:7
+    test_fwfft:9
+    test_moon:6
     test_engine_sine:2
     test_drive:2
     test_clock:4
@@ -116,6 +120,7 @@ endforeach()
 
 target_link_libraries(test_relocate PRIVATE jim_engine_opto jim_engine_filter) # E19x-optofilter
 target_link_libraries(test_relocate PRIVATE jim_engine_bricks) # the FM synth
+target_link_libraries(test_relocate PRIVATE jim_engine_fwfft jim_engine_moon) # the spectral effect, the tape echo
 
 # Tests with their own minimal HAL: no storage (ADR 0009).
 target_sources(test_graph PRIVATE support/hal_store_none.c)
