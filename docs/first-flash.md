@@ -60,7 +60,13 @@ python3 -I tools/mkpkg.py release build/pkg/JIMOS.OP1
 SHA-256. Only `build/release/JIMOS.OP1` goes to the OP-1.
 
 **Before a release, from the release commit (E95):**
-- `scripts/check.sh --device` passes.
+- `scripts/check.sh --device` passes, and the image runs from RAM (a dry run: mounted, the setup restored, 0 late,
+  no warning; what changed, tried on the unit).
+- The emulator gate passes (`mkpkg.py release` refuses without it).
+
+**At a big milestone only** (the owner, 2026-12-07: "reserve those for big milestones"), or when a release changes
+how the image starts, restarts, uses memory or the caches (crt0, op1.ld, the crash and watchdog code, the cache
+setup), also `scripts/check.sh --device --full` and:
 - Four safety-net images, each run from RAM on the unit (`./jimos run
   build/bfin-sim/platform/op1/<image>.ldr`), must bring the unit back by
   themselves into the installed image, within about 15 s. Each must be

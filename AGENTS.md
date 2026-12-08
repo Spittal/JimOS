@@ -84,7 +84,8 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 - Agents commit and push to `main` as they see fit; no need to ask. Before a
   commit: `scripts/check.sh` passes (about 2 s) and the experiment log is
   current. `scripts/check.sh --device` (the Blackfin simulator tests, about
-  100 s) too when `core/` or `engines/` changed, and before a release.
+  100 s) too when `core/` or `engines/` changed, and before a release. The safety nets, the bursttest and
+  `--full` are for big milestones only (docs/first-flash.md).
 - Changes to SAFETY.md, `tools/check_safety.py` or `panel_sequence.def` go in
   a dedicated commit that explains the change and its evidence. Allowlist and
   read entries may go with the code that needs them, each citing its source
