@@ -43,6 +43,7 @@ never parses JSON (portable code is freestanding C with no heap).
 | `license` | author | an SPDX identifier (`MIT`) |
 | `authors` | author | names, optionally with a URL |
 | `cpu` | measured | see 4; optional until the measuring tool exists |
+| `bulk_min` | author | the least big memory it can work with, in bytes (a tape: a shorter tape), at most `bulk_size`; absent: `bulk_size`, all or nothing. Amendment of 2026-12-08, with ADR 0013's |
 
 The build checks every field the descriptor also holds (`id`, `kind`, `name`, `abi`) against the compiled descriptor
 and fails on a difference: the descriptor stays the one truth the unit runs, and the JSON can't drift from it.
