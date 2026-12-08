@@ -9493,3 +9493,29 @@ audio waking it). At 1,800 mAh: about 22.9 h without, 24.5 h with. Small for tha
 the core's execution, not its clock, and the rest of the unit (the panel, the codec, SDRAM) draws the same. More
 needs the clock or the voltage lowered while idle (PLL_CTL, VR_CTL: not touched; evidence and the owner's approval).
 
+## E208: The FM radio identified: an Si47xx receiver at 0x11 (static reading of TE-BOOT) (2026-12-08)
+
+**Where.** The radio is tested by TE-BOOT's own function test ("Test %d. FM radio test...", "Set frequency 88.1
+MHz.", "FM radio twi timeout - flex not connected?", "FM radio frequency tune failed - missing crystal?"; the stock
+application's `fm_radio.cpp:102 ((freq>=6400) && (freq<=10800))`: 64-108 MHz in 10 kHz units). Read statically in
+`local/firmware-analysis/disasm_boot_sdram.txt`, nothing copied:
+- **The test** (0x1E52): the routine at 0x193E returns 0 (OK), 1 (the I2C timeout) or 2 (the tune failed).
+- **The bus:** its transfer routine (0x15FC) calls TE-BOOT's I2C function with **device 0x11**; a wait (0x15CE) polls
+  a status byte's bit 7 up to 1,000 times (an Si47xx's CTS).
+- **The commands** (AN332's numbering): 0x10 GET_REV (and, for firmware "6" "0", property 0xFF00 set to 0), 0x12
+  SET_PROPERTY: 0x0001 = 1, 0x1100 FM_DEEMPHASIS = 1 (50 us), 0x1303 FM_SOFT_MUTE_SNR_THRESHOLD = 0, 0x3302 = 0,
+  0x1403 FM_SEEK_TUNE_SNR_THRESHOLD = 6, 0x1404 FM_SEEK_TUNE_RSSI_THRESHOLD = 20, 0x4000 RX_VOLUME = 63, 0x1107
+  FM_ANTENNA_INPUT = 0; then a tune to 9240 (92.40 MHz) and a poll of up to 1,000 for its completion. RX_VOLUME and
+  the seek thresholds exist on the receivers only: not op1emu's guess, the Si4713 transmitter.
+- **Its power and reset:** before it, TE-BOOT sets bit 1 of the power manager's register 1 (0x09; a regulator's I2C
+  enable, E54) and drives expander 0x27's GP5 (0x0A, OLAT, bit 5) low, then high: **GP5 is the radio's reset**, the
+  pin E44 found the stock raising before audio. JimOS already does both (0x09 register 1 = 0xFE, E54; GP5 high, E44):
+  under JimOS the radio should be powered and out of reset now.
+
+**Open:**
+- the chip's presence on the unit: a status read (address, read, no command byte), which the driver's reads don't do
+  (they write a register first: to an Si47xx that is a command byte);
+- POWER_UP's arguments (its routine at 0x18BA) and the bytes exactly, from an emulator trace of TE-BOOT's test;
+- where its audio goes: the test checks it apart from the line in and the mic ("crosshearing radio -> line in",
+  "micradiogain" in the stock): an analog path into the codec, or the Si4705's digital output.
+
