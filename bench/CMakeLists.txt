@@ -94,6 +94,11 @@ jim_add_sim_executable(bench_gears_screen bench_gears_screen.c)
 target_link_libraries(bench_gears_screen PRIVATE jim_engine_gears jim_gfx gcc)
 add_test(NAME bench_gears_screen COMMAND bench_gears_screen)
 set_tests_properties(bench_gears_screen PROPERTIES LABELS bench)
+# The stack's screen (ADR 0015): every tower still, and one falling; see bench_stack_screen.c.
+jim_add_sim_executable(bench_stack_screen bench_stack_screen.c)
+target_link_libraries(bench_stack_screen PRIVATE jim_engine_stack jim_gfx jim_ui gcc)
+add_test(NAME bench_stack_screen COMMAND bench_stack_screen)
+set_tests_properties(bench_stack_screen PROPERTIES LABELS bench)
 
 # A frame in the unit's 8 strips against the same frame drawn whole (docs/plans/display.md, E160); see
 # bench_os_frame.c.

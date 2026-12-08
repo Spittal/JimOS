@@ -1,0 +1,3 @@
+add_library(jim_engine_safearea STATIC safearea.c)
+target_include_directories(jim_engine_safearea PUBLIC include)
+target_link_libraries(jim_engine_safearea PUBLIC jim_engine_api jim_gfx jim_ui)

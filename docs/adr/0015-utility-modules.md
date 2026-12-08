@@ -1,0 +1,63 @@
+# ADR 0015: Utility modules
+
+**Status:** accepted 2026-12-07 (the owner: "make utility module part of the ABI and include safe area finder and
+stack as two modules. Utility modules live in the settings page as their own item"). An ABI 7 amendment
+(`jim/module.h`).
+
+## Context
+
+The owner asked for a page showing what JimOS is and what is installed on it: the stack, designed with the mockup
+`tools/mockups/stack.html`. It is not a sound, so it fits no kind of module. The safe-area finder (E42) was already
+such a page, built into the core (`core/os/src/safe_finder.c`) and opened from a settings row. The owner: both are
+utilities, and utilities are modules.
+
+## Decision
+
+1. **A kind, `JIM_MODULE_UTILITY`** (10): a page about the unit itself, with no audio. `process()` is never called
+   and may be null; `init`, `handle_event` and `draw` are required. Parameter names are optional (help shows the
+   ones it names). Every callback runs in the main loop.
+2. **In settings, as one item.** Settings' "utilities" row opens a list of the installed utilities (orange scrolls,
+   an orange click opens one, a blue click goes back). An open utility gets every encoder: turns as
+   `JIM_EVENT_TURN` (`param` the encoder, 4-7 with shift; the host keeps no values), clicks but blue's as
+   `JIM_EVENT_TAP` when the tap is named. A blue click goes back to the list; a mode key leaves settings, as from any
+   settings page. `JIM_EVENT_SHOWN` 1 when it opens and 0 when it closes.
+3. **Its state is fresh each time it opens** (zeroed, then `init`), in main-loop memory the core keeps for the one
+   utility open (4 KB at most; SDRAM on the unit). Its motion goes by `jim_ui_time()`, the frame's time; `idle()`
+   and `animating()` work as for any module's own screen.
+4. **The host draws the bottom bar over its page** ("utilities / stack", with blue's back arrow), unless it sets
+   `JIM_FLAG_WHOLE_SCREEN` and draws every row itself (the finder: the bar may be what the bezel hides).
+5. **What is installed, read-only:** `config.installed` and `installed_count`, every module the platform gave the
+   core (the instruments, the catalogue, the modules in the fixed places, the utilities), each once. Given to
+   utilities only.
+6. **The screen's safe area is asked for, not written** (docs/architecture.md, principle 6):
+   `JIM_ACTION_SET_SAFE_AREA` with `JIM_SAFE_AREA_ACTION(left, top, right, bottom)`, the pixels hidden on each side.
+   The reducer records it as it does a `TAKE_SAMPLE`; the main loop applies it (`jim_ui_set_safe`), logs E42's line
+   (`safe: left 0 top 0 right 316 bottom 146 rect 0,0,317,147`) and refuses one leaving less than half the screen.
+   It lasts until the next start, as before. Pages read it with `jim_ui_safe()` and the screen with `jim_ui_screen()`.
+
+## The two utilities
+
+- **safe area** (`engines/safearea`): the finder, moved out of the core unchanged in what it shows. It now applies
+  the safe area as the lines move (the core logs each change, as the finder did), not only when closed: its page
+  covers the whole screen, so nothing laid out in the safe area shows while it is open.
+- **stack** (`engines/stack`): the owner's design. It opens on the project's principles (audio and visual
+  performance; user & developer experience; built for the community); blue's first detent scrolls them away to the
+  JimOS foundation, a gridded plate in perspective, and each detent after drops the next installed module onto it
+  as a tower of blocks, the kinds in clusters in the owner's order, the field turning with blue. Past the last tower
+  blue only spins the field; turned back from there, the first detent takes the last tower off. A tower's height is
+  the memory its module asks for (`state_size`, a block a doubling from 64 bytes): the mockup used code size, which
+  the unit doesn't know at run time. On the right, what the field holds, scrolling with it.
+
+## Consequences
+
+- Settings' "safe area finder" row became "utilities"; the finder is one more step away (the owner's choice: one item).
+- The stack's kinds have colours of their own beyond the encoders' four (the owner chose them with the mockup), an
+  exception to docs/drawing.md's "colour means encoder" for this page.
+- A utility doesn't sound, so it never costs audio time; its drawing follows docs/drawing.md's budget.
+- **The stack's cost** (`bench/bench_stack_screen.c`, simulator cycles, list written and played into 8 strips): 4.30 M
+  a frame with all 23 towers still, 4.21 M with one falling (Gears' screen: 2.55 M, about 15.6 ms of drawing on the
+  unit, 42 a second). So expect about 21 frames a second on the unit while it moves. It draws only while something
+  moves (a fall, a turn: under a second each); at rest `animating()` is 0 and no frame is drawn. What it cost on the
+  way: the faces' black fills 1.8 M (now one silhouette a tower), the outlines a face at a time (now each edge once),
+  together 5.38 M down to 4.30 M; the seams' line pairs are 1.1 M of what is left (single lines: 3.74 M). Not yet
+  measured on the unit.

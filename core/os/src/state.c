@@ -22,6 +22,8 @@ void jim_state_init(jim_state_work *w)
     w->locate_frames = 0;
     w->take = 0;
     w->take_id = 0;
+    w->safe = 0;
+    w->safe_value = 0;
 }
 
 static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
@@ -77,6 +79,10 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
         }
         w->take = 1;
         w->take_id = v;
+        break;
+    case JIM_ACTION_SET_SAFE_AREA: /* the screen's: the main loop checks it against the screen and applies it */
+        w->safe = 1;
+        w->safe_value = v;
         break;
     case JIM_ACTION_SET_GROOVE: { /* JIM_GROOVE_ACTION(type, amount): resolved here, multiplies only (groove.h) */
         const uint32_t type = ((uint32_t)v >> 8) & 0xFFu;

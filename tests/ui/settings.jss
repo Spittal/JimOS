@@ -30,7 +30,7 @@ expect log usb out: input
 turn enc3 -1
 expect ui list.value == master
 turn enc4 2
-expect ui list.selected == safe area finder
+expect ui list.selected == utilities   # the utilities (ABI 7 amendment, the owner, 2026-12-07)
 expect ui list.value == >             # it opens something: the orange arrow
 turn enc4 1                     # a module's row: its settings in a column beside the rows (the owner, 2026-12-04)
 expect ui left.selected == tape

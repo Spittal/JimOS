@@ -21,6 +21,7 @@
 #define QUEUE 64u /* a power of two */
 #define PLACES JIM_PLACES
 #define CATALOGUE 32u
+#define INSTALLED 64u /* config.installed: every module given, each once */
 #define PENDING 8u /* removals waiting for the audio path to let go */
 
 #if defined(__bfin__)
@@ -111,6 +112,9 @@ static jim_state shared;
 /* A TAKE_SAMPLE for the main loop (jim_audio_take): the id, then the count moved on (the audio path's writes). */
 static volatile int32_t take_id;
 static volatile uint32_t take_count;
+/* A SET_SAFE_AREA for the main loop (jim_audio_safe_area), the same way. */
+static volatile int32_t safe_value;
+static volatile uint32_t safe_count;
 #define ACTIONS 16u
 /* In big memory (SDRAM on the unit): the audio path reads them only when one was posted (L1 has no room: E141) */
 static jim_action main_actions[ACTIONS] MAIN_LOOP_DATA;
@@ -273,6 +277,25 @@ JIM_COLD void jim_audio_state(jim_state *out)
     jim_state_read(&shared, out);
 }
 
+JIM_COLD int jim_audio_safe_area(int32_t *value)
+{
+    static uint32_t seen;
+    uint32_t count;
+    int32_t got;
+    do {
+        count = safe_count;
+        __asm__ volatile("" ::: "memory");
+        got = safe_value;
+        __asm__ volatile("" ::: "memory");
+    } while (count != safe_count);
+    if (count == seen) {
+        return 0;
+    }
+    seen = count;
+    *value = got;
+    return 1;
+}
+
 JIM_COLD int jim_audio_take(int32_t *id)
 {
     static uint32_t seen;
@@ -314,6 +337,12 @@ static void reduce_and_publish(void)
         take_id = work.take_id;
         __asm__ volatile("" ::: "memory");
         take_count = take_count + 1u;
+    }
+    if (work.safe) { /* the screen's safe area asked for: the main loop's to apply */
+        work.safe = 0;
+        safe_value = work.safe_value;
+        __asm__ volatile("" ::: "memory");
+        safe_count = safe_count + 1u;
     }
     clock_counter.beats_per_bar = work.state.transport.clock.beats_per_bar;
     clock_counter.running = work.state.transport.clock.running;
@@ -393,6 +422,17 @@ JIM_COLD static const char *refusal(const jim_module *e)
     }
     if (!e->id || !e->id[0] || !named(e->name)) {
         return "refused: no id, or no name (12 characters at most)";
+    }
+    if (e->kind == JIM_MODULE_UTILITY) { /* ABI 7 amendment: no audio; its page is all it has */
+        if (!e->init || !e->handle_event || !e->draw) {
+            return "refused: a utility needs init, handle_event and draw";
+        }
+        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
+            if (e->params[p].name && !named(e->params[p].name)) {
+                return "refused: a parameter's name is empty or over 12 characters";
+            }
+        }
+        return 0;
     }
     if (!e->process || !e->init || !e->handle_event) {
         return "refused: a callback missing";
@@ -635,6 +675,49 @@ JIM_COLD unsigned jim_audio_catalogue(const jim_module *const **list)
     static const jim_module *effects[CATALOGUE] MAIN_LOOP_DATA; /* the effects list's "add"; filled before read */
     *list = effects;
     return jim_audio_catalogue_of(JIM_MODULE_EFFECT, effects, CATALOGUE);
+}
+
+/* ABI 7 amendment: what is installed (config.installed): the instruments, the catalogue, the modules in the fixed
+ * places, each once. Filled at each call; main loop. */
+JIM_COLD unsigned jim_audio_installed(const jim_module *const **list)
+{
+    static const jim_module *all[INSTALLED] MAIN_LOOP_DATA;
+    unsigned n = 0;
+    *list = all;
+    for (unsigned u = 0; u < (unsigned)JIM_UNITS * (INSTRUMENTS + 1u) + catalogue_count; u++) {
+        const jim_module *m = 0;
+        if (u < (unsigned)JIM_UNITS * INSTRUMENTS) { /* the channels' instruments first */
+            const unsigned unit = u / INSTRUMENTS, i = u % INSTRUMENTS;
+            m = i < instrument_count[unit] ? instruments[unit][i] : 0;
+        } else if (u < (unsigned)JIM_UNITS * (INSTRUMENTS + 1u)) { /* each unit's place 0: the tape, the mixer... */
+            m = view[u - (unsigned)JIM_UNITS * INSTRUMENTS][0].module;
+        } else if (u - (unsigned)JIM_UNITS * (INSTRUMENTS + 1u) < catalogue_count) {
+            m = catalogue[u - (unsigned)JIM_UNITS * (INSTRUMENTS + 1u)];
+        }
+        unsigned k = 0;
+        while (m && k < n && all[k] != m) {
+            k++;
+        }
+        if (m && k == n && n < INSTALLED) {
+            all[n++] = m;
+        }
+    }
+    return n;
+}
+
+JIM_COLD void jim_audio_utility_config(jim_module_config *config)
+{
+    const jim_module *const *list;
+    const unsigned n = jim_audio_installed(&list);
+    const jim_module_config c = {
+        .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
+        .samples = &jim_samples_library,
+        .state = &shared,
+        .post = post,
+        .installed = list,
+        .installed_count = n,
+    };
+    *config = c;
 }
 
 JIM_COLD unsigned jim_audio_catalogue_of(uint32_t kind, const jim_module **out, unsigned max)

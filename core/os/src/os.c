@@ -10,7 +10,6 @@
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
-#include "safe_finder.h"
 #include "jim/store.h"
 #include "drum_env_page.h"
 #include "splash.h"
@@ -52,7 +51,9 @@ static const char saver_logo[] = "JimOS"; /* what the record says it shows: the 
 #define SETTINGS 5 /* rows on the settings page */
 #define ROW_USB_OUT 2 /* what a computer hears over USB audio: the master or the input (M7, E187) */
 #define ROW_STORAGE 3 /* the storage page: an orange click on it opens it (the owner, 2026-12-04) */
-#define ROW_FINDER 4 /* the safe-area finder: an orange click on it opens it (the owner, 2026-12-01) */
+#define ROW_UTILITIES 4 /* the utilities (ABI 7 amendment, the owner, 2026-12-07): an orange click opens their list */
+#define UTILITIES 8u /* utilities listed at most */
+#define UTILITY_STATE_MAX 4096u /* the open utility's state, at most (MAIN_LOOP_DATA: SDRAM on the unit) */
 #define STORAGE_POLL_MS 250u /* the storage page asks the platform again (the unit's area mounting at start) */
 
 /* The stacks (the owner, 2026-12-03: "mods should work exactly like effects"): T3's effects and T4's modulators,
@@ -78,7 +79,9 @@ static struct {
     uint32_t notice_until;         /* ms */
     int shift;  /* the shift key is held */
     int rec_held; /* the rec key is held: a keyboard key starts the tape recording (the owner, 2026-12-04) */
-    int finder; /* the safe-area finder is open (E42; from settings, an orange click on its row) */
+    const jim_module *utility; /* the utility open (in settings: its page), or null */
+    int utilities;             /* the utilities list is open (in settings) */
+    int utility_row;           /* its highlighted row */
     int settings;        /* the settings page is open (shift + help; the owner, 2026-12-01) */
     int setting;         /* the selected row */
     int timeout;         /* index into timeouts_ms */
@@ -1173,12 +1176,13 @@ static void draw_blocks(const jim_canvas *c, const jim_module *module, int stack
 }
 
 static void draw_scene(const jim_canvas *c);
+static void draw_utility(const jim_canvas *c);
 
 void jim_os_draw(const jim_canvas *c)
 {
     jim_ui_set_load(os.load); /* the bottom bar's CPU meter (the owner, 2026-12-03) */
     draw_scene(c);
-    if (!os.standby && !os.low_since && !os.splash && !os.asleep && !os.finder && !os.settings && !os.crash_lines &&
+    if (!os.standby && !os.low_since && !os.splash && !os.asleep && !os.settings && !os.crash_lines &&
         !os.help) {
         draw_popup(c);
     }
@@ -1211,10 +1215,6 @@ static void draw_scene(const jim_canvas *c)
         jim_ui_note("screensaver", saver_logo, os.logo_x, os.logo_y, JIM_UI_LOGO_W, JIM_UI_LOGO_H);
         return;
     }
-    if (os.finder) {
-        jim_safe_finder_draw(c);
-        return;
-    }
     if (disk.on) { /* disk mode's page: nothing else until it's left */
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
         jim_disk_page_draw(c, &disk.info, disk.asked);
@@ -1223,6 +1223,36 @@ static void draw_scene(const jim_canvas *c)
             jim_ui_hint hints[6];
             const int n = jim_disk_page_hints(&disk.info, hints, 6);
             jim_ui_hints(c, "disk mode", hints, n, 0);
+        }
+        return;
+    }
+    if (os.settings && os.utility) { /* a utility's page (ABI 7 amendment) */
+        draw_utility(c);
+        return;
+    }
+    if (os.settings && os.utilities) { /* the utilities: a list; orange scrolls, an orange click opens one */
+        const jim_module *list[UTILITIES];
+        const int n = (int)jim_audio_catalogue_of(JIM_MODULE_UTILITY, list, UTILITIES);
+        jim_ui_row rows[UTILITIES];
+        for (int i = 0; i < n; i++) {
+            rows[i] = (jim_ui_row){ list[i]->name, "", { 0, 0, 0 } };
+        }
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+        if (n) {
+            os.utility_row = os.utility_row < n ? os.utility_row : n - 1;
+            jim_ui_list(c, rows, n, os.utility_row);
+        } else {
+            jim_ui_help(c, "no utilities installed", 0, 0);
+        }
+        jim_ui_bar(c, "settings", "utilities", os.battery, os.charging, 1, 0);
+        if (os.help) {
+            jim_ui_hint hints[4];
+            int h = 0;
+            hints[h++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0);
+            hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 0, "scroll list", 0);
+            hints[h++] = jim_ui_enc_hint(JIM_ENCODER_4, 1, "open it", 0);
+            hints[h++] = jim_ui_note_hint("a mode key leaves settings");
+            jim_ui_hints(c, "settings / utilities", hints, h, 0);
         }
         return;
     }
@@ -1247,7 +1277,7 @@ static void draw_scene(const jim_canvas *c)
             { "force simple synth view", os.force_simple ? "on" : "off", { 0, 0, 0 } },
             { "usb out", os.usb_out_input ? "input" : "master", { 0, 0, 0 } },
             { "storage", "", { 0, 0, 0 } },
-            { "safe area finder", "", { 0, 0, 0 } },
+            { "utilities", "", { 0, 0, 0 } },
         };
         for (unsigned i = 0; i < modules; i++) { /* a module's row opens its settings beside it */
             rows[SETTINGS + i] = (jim_ui_row){ jim_os_slot_module(units[i], 0)->name, "", { 0, 0, 0 } };
@@ -1308,7 +1338,7 @@ static void draw_scene(const jim_canvas *c)
             jim_str_append(title, sizeof title, rows[os.setting].name);
             jim_ui_hint hints[4]; /* left to right: white's turn, orange's turn, orange's click; then how to leave */
             int n = 0;
-            const int opens = os.setting == ROW_FINDER || os.setting == ROW_STORAGE;
+            const int opens = os.setting == ROW_UTILITIES || os.setting == ROW_STORAGE;
             if (!opens) {
                 hints[n++] = jim_ui_enc_hint(JIM_ENCODER_3, 0, "change it", 0);
             }
@@ -1562,6 +1592,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.width = width;
     os.height = height;
     jim_ui_set_safe(safe);
+    jim_ui_set_screen(width, height); /* the safe-area finder measures against it */
     os.mode = MODE_SYNTH;
     for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
         os.blank[p] = VALUE_MAX / 2;
@@ -1615,7 +1646,8 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.next_battery = now_ms + 1000u;
     os.help = 0;
     os.shift = 0;
-    os.finder = 0;
+    os.utility = 0;
+    os.utilities = 0;
     os.settings = 0;
     storage.open = 0;
     disk.on = 0;
@@ -1704,8 +1736,170 @@ static void storage_refresh(int walk)
     storage.next = os.now_ms + STORAGE_POLL_MS;
 }
 
+/* ---- utilities (ABI 7 amendment, the owner, 2026-12-07): modules about the unit itself, in settings ---- */
+
+/* The open utility's state: one at a time, given fresh each time it opens. Main loop only: SDRAM on the unit. */
+static _Alignas(32) uint8_t utility_state[UTILITY_STATE_MAX] MAIN_LOOP_DATA;
+
+static void open_utility(const jim_module *m)
+{
+    if (m->state_size > UTILITY_STATE_MAX || m->state_align > 32u) {
+        jim_hal_log(JIM_LOG_WARN, "utilities", "refused: its state is too big");
+        return;
+    }
+    for (uint32_t i = 0; i < m->state_size; i++) {
+        utility_state[i] = 0;
+    }
+    jim_module_config config;
+    jim_audio_utility_config(&config);
+    jim_ui_set_time(os.now_ms);
+    m->init(utility_state, &config);
+    os.utility = m;
+    const jim_event shown = { 0, JIM_EVENT_SHOWN, 0, 0, 0, 1 };
+    m->handle_event(utility_state, &shown);
+    char line[JIM_UI_VALUE_MAX];
+    jim_str_copy(line, sizeof line, "open ");
+    jim_str_append(line, sizeof line, m->name);
+    jim_hal_log(JIM_LOG_INFO, "utilities", line);
+}
+
+static void close_utility(void)
+{
+    if (!os.utility) {
+        return;
+    }
+    const jim_event gone = { 0, JIM_EVENT_SHOWN, 0, 0, 0, 0 };
+    os.utility->handle_event(utility_state, &gone);
+    os.utility = 0;
+    jim_hal_log(JIM_LOG_INFO, "utilities", "closed");
+}
+
+/* The open utility's input: every encoder is its, but blue's click, which goes back to the list. */
+static int utility_input(const jim_input *event)
+{
+    const jim_module *m = os.utility;
+    const int shift = os.shift ? (int)JIM_PARAM_SHIFT : 0;
+    if (event->kind == JIM_INPUT_TURN) {
+        if (event->id < JIM_ENCODERS) {
+            const jim_event ev = { 0, JIM_EVENT_TURN, 0, 0, (uint8_t)(event->id + shift), (q15)event->delta };
+            jim_ui_set_time(os.now_ms);
+            m->handle_event(utility_state, &ev);
+        }
+        return 1;
+    }
+    if (event->id < JIM_KEY_ENC1 || event->id >= JIM_KEY_ENC1 + (int)JIM_ENCODERS) {
+        return 0; /* help, the mode keys, the keyboard: the shell's */
+    }
+    if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC1) {
+        close_utility();
+        os.help = 0;
+    } else if (event->kind == JIM_INPUT_KEY_DOWN) {
+        const int t = shift + (event->id - JIM_KEY_ENC1);
+        if (m->taps[t]) {
+            const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
+            m->handle_event(utility_state, &ev);
+        }
+    }
+    return 1;
+}
+
+/* The utilities list: orange scrolls it, an orange click opens one, a blue click goes back to settings' rows. */
+static int utilities_input(const jim_input *event)
+{
+    const jim_module *list[UTILITIES];
+    const int n = (int)jim_audio_catalogue_of(JIM_MODULE_UTILITY, list, UTILITIES);
+    if (event->kind == JIM_INPUT_TURN) {
+        if (event->id == JIM_ENCODER_4 && n) {
+            os.utility_row = jim_ui_scroll(os.utility_row, event->delta, n);
+        }
+        return 1;
+    }
+    if (event->id < JIM_KEY_ENC1 || event->id >= JIM_KEY_ENC1 + (int)JIM_ENCODERS) {
+        return 0;
+    }
+    if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC4 && os.utility_row < n) {
+        open_utility(list[os.utility_row]);
+    } else if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC1) {
+        os.utilities = 0;
+    }
+    return 1;
+}
+
+/* The open utility's page: its own drawing, the bottom bar over it (unless it draws the whole screen), help over all.
+ * Help lists what it names: its encoders' turns and clicks, its notes, and blue's click back. */
+static void draw_utility(const jim_canvas *c)
+{
+    const jim_module *m = os.utility;
+    if (os.help) {
+        jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
+    } else {
+        m->draw(utility_state, c);
+    }
+    if (!(m->flags & JIM_FLAG_WHOLE_SCREEN) || os.help) {
+        jim_ui_bar(c, "utilities", m->name, os.battery, os.charging, 1, 0);
+    }
+    if (os.help) {
+        static jim_ui_hint hints[16] MAIN_LOOP_DATA; /* not on the stack (E170) */
+        int n = 0;
+        hints[n++] = jim_ui_enc_hint(JIM_ENCODER_1, 1, "back", 0);
+        for (unsigned e = 0; e < JIM_ENCODERS; e++) {
+            if (m->params[e].name || m->params[JIM_PARAM_SHIFT + e].name) {
+                hints[n++] = jim_ui_enc_hint((jim_encoder)e, 0, m->params[e].name, m->params[JIM_PARAM_SHIFT + e].name);
+            }
+            if (e && (m->taps[e] || m->taps[JIM_PARAM_SHIFT + e])) {
+                hints[n++] = jim_ui_enc_hint((jim_encoder)e, 1, m->taps[e], m->taps[JIM_PARAM_SHIFT + e]);
+            }
+        }
+        for (unsigned i = 0; i < JIM_HELP_LINES && n < 15; i++) {
+            if (m->help[i]) {
+                hints[n++] = jim_ui_note_hint(m->help[i]);
+            }
+        }
+        static char title[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA;
+        jim_str_copy(title, sizeof title, "utilities / ");
+        jim_str_append(title, sizeof title, m->name);
+        jim_ui_hints(c, title, hints, n, os.help_scroll);
+    }
+}
+
+/* ABI 7 amendment: a SET_SAFE_AREA, applied (the pixels hidden on each side); one leaving too little is refused. */
+static void apply_safe_area(int32_t value)
+{
+    const uint32_t v = (uint32_t)value;
+    const jim_rect r = { (int)(v & 0xFFu), (int)((v >> 8) & 0xFFu), os.width - (int)((v >> 16) & 0xFFu),
+                         os.height - (int)(v >> 24) };
+    if (r.x1 - r.x0 < os.width / 2 || r.y1 - r.y0 < os.height / 2) {
+        jim_hal_log(JIM_LOG_WARN, "safe", "refused: it leaves too little of the screen");
+        return;
+    }
+    char line[96], n[12];
+    const int edges[4] = { r.x0, r.y0, r.x1 - 1, r.y1 - 1 }, rect[4] = { r.x0, r.y0, r.x1, r.y1 };
+    static const char *const names[4] = { "left ", " top ", " right ", " bottom " };
+    line[0] = 0;
+    for (int i = 0; i < 4; i++) {
+        jim_str_append(line, sizeof line, names[i]);
+        jim_decimal(n, edges[i]);
+        jim_str_append(line, sizeof line, n);
+    }
+    jim_str_append(line, sizeof line, " rect ");
+    for (int i = 0; i < 4; i++) {
+        jim_decimal(n, rect[i]);
+        jim_str_append(line, sizeof line, n);
+        jim_str_append(line, sizeof line, i < 3 ? "," : "");
+    }
+    jim_ui_set_safe(r);
+    jim_hal_log(JIM_LOG_INFO, "safe", line); /* E42's line: the safe area until the next start */
+    os.dirty = 1;
+}
+
 static int settings_input(const jim_input *event)
 {
+    if (os.utility) {
+        return utility_input(event);
+    }
+    if (os.utilities) {
+        return utilities_input(event);
+    }
     if (storage.open && event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_T3) { /* disk mode (guide p. 40) */
         jim_live_save(); /* the setup as it is, before the computer has the files */
         if (jim_hal_disk_mode(1) == 0) {
@@ -1775,10 +1969,10 @@ static int settings_input(const jim_input *event)
         return 1; /* the owner: settings' top page has nothing to go back to; a mode key leaves it */
     }
     if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_ENC4) {
-        if (os.setting == ROW_FINDER) { /* orange click on a row that opens something: open it */
-            os.settings = 0;
-            os.finder = 1;
-            jim_safe_finder_open(jim_ui_safe(), os.width, os.height);
+        if (os.setting == ROW_UTILITIES) { /* orange click on a row that opens something: open it */
+            os.utilities = 1;
+            os.utility_row = 0;
+            jim_hal_log(JIM_LOG_INFO, "settings", "utilities");
             return 1;
         }
         if (m) { /* a module's row: into its settings */
@@ -1942,7 +2136,7 @@ static void show_stack(int mode, int s)
 static int stack_key(jim_key key, int down)
 {
     const int mode = os.mode;
-    if (os.settings || os.finder || !has_effects(mode)) {
+    if (os.settings || !has_effects(mode)) {
         return 0;
     }
     const int encoder = key >= JIM_KEY_ENC1 && key <= JIM_KEY_ENC4;
@@ -2054,7 +2248,7 @@ static int stack_key(jim_key key, int down)
  *   T1 and T3 leave a page for the mode's own. */
 static int pages_key(jim_key key, int down)
 {
-    if (os.settings || os.finder || os.help) {
+    if (os.settings || os.help) {
         return 0;
     }
     const int channel_mode = os.mode == MODE_SYNTH || os.mode == MODE_DRUM;
@@ -2153,7 +2347,7 @@ static int pages_key(jim_key key, int down)
  * green and white: the row's listed parameters (ABI 5). */
 static int stack_turn(const jim_input *event)
 {
-    if (!has_effects(os.mode) || os.view == VIEW_PAGE || os.settings || os.finder) {
+    if (!has_effects(os.mode) || os.view == VIEW_PAGE || os.settings) {
         return 0;
     }
     const int s = page_stack(os.mode);
@@ -2223,20 +2417,6 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     }
     if (os.crash_lines) {
         os.crash_lines = 0; /* the first input only closes the crash page */
-        os.dirty = 1;
-        return;
-    }
-    if (os.finder && event->kind == JIM_INPUT_TURN) {
-        os.dirty |= jim_safe_finder_turn(event);
-        return;
-    }
-    if (os.finder && event->kind == JIM_INPUT_KEY_DOWN && (event->id == JIM_KEY_ENC1 || event->id == JIM_KEY_HELP)) {
-        /* a blue click (or help) closes the safe-area finder (E42), applying its rect, back to settings */
-        jim_ui_set_safe(jim_safe_finder_rect());
-        jim_hal_log(JIM_LOG_INFO, "safe", "finder closed; its rect is the safe area until restart");
-        os.finder = 0;
-        os.settings = 1;
-        os.help = 0;
         os.dirty = 1;
         return;
     }
@@ -2324,8 +2504,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     jim_str_copy(line, sizeof line, name);
     jim_str_append(line, sizeof line, down ? " down" : " up");
     jim_hal_log(JIM_LOG_DEBUG, "input", line);
-    const jim_module *shown = os.settings || os.finder || os.help ? 0 : mode_module(os.mode);
-    if (key >= JIM_KEY_S1 && key <= JIM_KEY_S8 && !os.settings && !os.finder &&
+    const jim_module *shown = os.settings || os.help ? 0 : mode_module(os.mode);
+    if (key >= JIM_KEY_S1 && key <= JIM_KEY_S8 && !os.settings &&
         !(shown && (shown->keys & JIM_MKEY_BIT(module_key(key))))) {
         /* Sounds 1-8 (ADR 0009; the owner, 2026-12-03: from any mode, for the synth or drum page shown last, unless a
          * module on screen takes the number keys, as the tape does); shift + a number key: that sound, in the
@@ -2345,7 +2525,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         }
         return;
     }
-    if ((key == JIM_KEY_REC || key == JIM_KEY_PLAY || key == JIM_KEY_STOP) && !os.settings && !os.finder) {
+    if ((key == JIM_KEY_REC || key == JIM_KEY_PLAY || key == JIM_KEY_STOP) && !os.settings) {
         /* The owner (2026-12-03): the transport works from every page. ADR 0012: the key reaches every loaded module
          * that asks for it (by its `keys`, not by its slot), then the transport's action is posted, so a module hearing
          * the key reads the state from before it (stop with the transport stopped: a second stop). Shift + stop is
@@ -2375,7 +2555,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             return;
         }
     }
-    if (os.shift && down && !os.settings && !os.finder && !os.help &&
+    if (os.shift && down && !os.settings && !os.help &&
         (key == JIM_KEY_TAPE || key == JIM_KEY_MIC || key == JIM_KEY_USB)) {
         /* The slot lists (the owner, 2026-12-03 and 2026-12-04), from any mode: shift + tape the multitracks (in tape
          * mode), shift + mic the inputs, shift + COM the recorders, over the page shown. Again: closed. */
@@ -2395,7 +2575,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.dirty = 1;
         return;
     }
-    const jim_module *keyed = os.settings || os.finder || os.help || jim_browser_is_open() ? 0 : mode_module(os.mode);
+    const jim_module *keyed = os.settings || os.help || jim_browser_is_open() ? 0 : mode_module(os.mode);
     /* the mode's own key, pressed again, is the module's MODE key (shift + tape: erase); on the tempo page, the tempo
      * key (tap tempo). The keys that open and leave pages, and shift + mic (the source: ADR 0009), stay the core's. */
     jim_module_key mkey = module_key(key);
@@ -2425,7 +2605,7 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         /* ADR 0009's pages over a mode */
     } else if (stack_key(key, down)) {
         /* T1, T3, T4 and the stacks' lists' keys in synth, drum and master modes (ADR 0008, E100) */
-    } else if (key >= JIM_KEY_ENC1 && key < JIM_KEY_ENC1 + (int)JIM_ENCODERS && down && !os.finder) {
+    } else if (key >= JIM_KEY_ENC1 && key < JIM_KEY_ENC1 + (int)JIM_ENCODERS && down) {
         /* An encoder pressed: the module's tap (4-7 with shift), if it declares one (the module ABI) */
         const jim_module *module = mode_module(os.mode);
         const jim_controls k = controls_of(module, mode_state(os.mode));
@@ -2455,13 +2635,11 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             const jim_event ev = { 0, JIM_EVENT_KEY, (uint8_t)down, (uint8_t)down, (uint8_t)JIM_MKEY_SHIFT, 0 };
             to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
         }
-    } else if (key == JIM_KEY_HELP && down && os.shift && !os.settings && !os.finder) {
+    } else if (key == JIM_KEY_HELP && down && os.shift && !os.settings) {
         os.settings = 1; /* shift + help: the settings page (the owner, 2026-12-01) */
         storage.open = 0;
         os.help = 0;
         jim_hal_log(JIM_LOG_INFO, "os", "settings");
-    } else if (os.finder) {
-        /* other keys do nothing while the finder is open */
     } else if (key == JIM_KEY_HELP) {
         os.help = down;
         os.help_scroll = 0; /* E104: help opens at its top */
@@ -2480,6 +2658,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         jim_browser_close(); /* Presets hook: Platform to take or redo. A mode key leaves the browser */
         os.over = OVER_NONE; /* and any page over the mode */
         if (os.settings) { /* the owner: a key on the unit leaves settings, for that mode */
+            close_utility();
+            os.utilities = 0;
             os.settings = 0;
             storage.open = 0;
             jim_hal_log(JIM_LOG_INFO, "os", "settings closed");
@@ -2681,7 +2861,7 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     { /* JIM_EVENT_SHOWN: a module's page came or went (the tape previews its record level while shown) */
-        const jim_module *m = os.asleep || os.standby || os.settings || os.finder ? 0 : mode_module(os.mode);
+        const jim_module *m = os.asleep || os.standby || os.settings ? 0 : mode_module(os.mode);
         const jim_unit u = mode_unit(os.mode);
         const unsigned p = mode_place(os.mode);
         if (m != os.shown_module || (m && (u != os.shown_unit || p != os.shown_place))) {
@@ -2757,8 +2937,12 @@ void jim_os_tick(uint32_t now_ms)
     { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown */
         const jim_module *module = mode_module(os.mode);
         if (module && module->animating && (module->draw || module->visual) && !os.asleep && !os.standby && !os.settings &&
-            !os.finder && !os.crash_lines && module->animating(mode_state(os.mode))) {
+            !os.crash_lines && module->animating(mode_state(os.mode))) {
             os.dirty = 1;
+        }
+        if (os.settings && os.utility && os.utility->animating && !os.asleep && !os.standby && !os.help &&
+            os.utility->animating(utility_state)) {
+            os.dirty = 1; /* a utility whose page moves (the stack's towers falling) */
         }
     }
     if (os.dirty) {
@@ -2774,12 +2958,16 @@ void jim_os_tick(uint32_t now_ms)
     if (os.dirty) {
         const uint32_t frame_start = jim_hal_cycles(); /* E179: the frame's whole time, for the lock */
         const jim_module *module = mode_module(os.mode); /* ABI 3: its main-loop work, once before each frame */
-        if (module && module->idle && module->draw && !os.asleep && !os.standby && !os.settings && !os.finder &&
+        if (module && module->idle && module->draw && !os.asleep && !os.standby && !os.settings &&
             !os.crash_lines && !os.help) { /* E104: nor under help, where its screen isn't drawn */
             void *state = jim_audio_slot_state_idle(mode_unit(os.mode), mode_place(os.mode));
             if (state) {
                 module->idle(state);
             }
+        }
+        if (os.settings && os.utility && os.utility->idle && !os.asleep && !os.standby && !os.help) {
+            jim_ui_set_time(now_ms); /* its motion goes by the frame's time (jim_ui_time) */
+            os.utility->idle(utility_state);
         }
         jim_os_pass_mark("idle");
         present();
@@ -2897,7 +3085,7 @@ static void follow_input(void)
     if (in.monitor != os.seen_monitor) {
         os.seen_monitor = in.monitor;
         if (in.monitor && jim_os_slot_module(JIM_UNIT_INPUT, 0) && os.over != OVER_INPUT && !os.settings &&
-            !os.finder && !IS_SLOT_LIST(os.over)) {
+            !IS_SLOT_LIST(os.over)) {
             jim_browser_close();
             os.over = OVER_INPUT;
             os.dirty = 1;
@@ -2907,6 +3095,10 @@ static void follow_input(void)
         }
     }
     int32_t id;
+    int32_t safe_value;
+    if (jim_audio_safe_area(&safe_value)) {
+        apply_safe_area(safe_value);
+    }
     if (jim_audio_take(&id)) {
         char path[JIM_SAMPLE_PATH_MAX + 1u];
         if (jim_samples_path(id, path, sizeof path) != 0) { /* the drive was walked again since: it may be another */

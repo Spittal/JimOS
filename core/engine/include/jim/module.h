@@ -15,7 +15,8 @@
  *
  * Kinds: a synth ignores its input (unless it has JIM_FLAG_INPUT); an effect transforms it; an input or a recorder
  * reads it; a note effect makes notes; a modulator makes an offset; a mixer mixes the multitrack's tracks; a clock
- * keeps the tempo (ABI 6, ADR 0009).
+ * keeps the tempo (ABI 6, ADR 0009); a utility is a page about the unit itself, in settings, with no audio (ABI 7
+ * amendment, below).
  *
  * Versioning: a module built for a different JIM_MODULE_ABI_VERSION is refused at load time, never guessed at.
  *
@@ -66,6 +67,15 @@ typedef enum jim_module_kind {
     JIM_MODULE_MIXER = 7,     /* ABI 6: mixes the multitrack's tracks and the live sound (`process_tracks`) */
     JIM_MODULE_RECORDER = 8,  /* ABI 6: records the master after its effects (one recording) */
     JIM_MODULE_CLOCK = 9,     /* ABI 6: the tempo page and the click (it posts the tempo: ABI 7) */
+    /* ABI 7 amendment (the owner, 2026-12-07; ADR 0015): a page about the unit itself, not the sound (the safe-area
+     * finder, the stack of what is installed), listed in settings under "utilities". No audio: process() is never
+     * called and may be null; draw() is required. While its page is open it gets every encoder: each turn as
+     * JIM_EVENT_TURN (`param` the encoder, 4-7 with shift; the host keeps no values), each click but blue's as
+     * JIM_EVENT_TAP when that tap is named; a blue click goes back to the utilities list (the host's). JIM_EVENT_SHOWN
+     * 1 when it opens, 0 when it closes. Every callback runs in the main loop; its state is given fresh (zeroed, init)
+     * each time it opens. Its time is the frame's (jim_ui_time). Its parameters' names are optional (help shows the
+     * ones it names). */
+    JIM_MODULE_UTILITY = 10,
 } jim_module_kind;
 
 /* ABI 6 (ADR 0009): what a module can do beyond its kind (`flags`). */
@@ -85,6 +95,9 @@ typedef enum jim_module_kind {
  * on T2 and sends its four settings as JIM_EVENT_VOICE, params 0-3. Never with JIM_FLAG_VOICE (the host takes that
  * first). */
 #define JIM_FLAG_DRUM_ENV 0x100u
+/* ABI 7 amendment (2026-12-07): a utility that draws the whole screen itself, the bottom bar's rows too (the safe-area
+ * finder, which measures what the bezel hides). Without it the host draws the bottom bar over the utility's page. */
+#define JIM_FLAG_WHOLE_SCREEN 0x200u
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
  * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest.
@@ -218,10 +231,18 @@ typedef enum jim_action_type {
     /* ABI 7 amendment (ADR 0014): the song's groove: JIM_GROOVE_ACTION(type, amount), the type a JIM_GROOVE_*, the
      * amount -100..100 (0 none). An unknown type changes nothing. */
     JIM_ACTION_SET_GROOVE = 13,
+    /* ABI 7 amendment (the owner, 2026-12-07): the screen's safe area, the part the bezel doesn't hide (jim_ui_safe;
+     * the safe-area finder measures it): JIM_SAFE_AREA_ACTION(left, top, right, bottom), each the pixels hidden on that
+     * side, 0-255. The host applies it in the main loop and logs it; one that leaves nothing visible is refused. Until
+     * the next start. */
+    JIM_ACTION_SET_SAFE_AREA = 14,
     JIM_ACTION_COUNT
 } jim_action_type;
 
 #define JIM_GROOVE_ACTION(type, amount) ((int32_t)(((uint32_t)(type) << 8) | (uint8_t)(int8_t)(amount)))
+#define JIM_SAFE_AREA_ACTION(left, top, right, bottom)                                                             \
+    ((int32_t)((uint32_t)(uint8_t)(left) | ((uint32_t)(uint8_t)(top) << 8) | ((uint32_t)(uint8_t)(right) << 16) |      \
+               ((uint32_t)(uint8_t)(bottom) << 24)))
 
 typedef struct jim_action {
     uint8_t type; /* jim_action_type */
@@ -313,6 +334,11 @@ typedef struct jim_module_config {
      * before the next chunk, in the order posted. `self`: the module's state pointer, so the host knows who asked. */
     const jim_state *state;
     int (*post)(const void *self, const jim_action *action);
+    /* ABI 7 amendment (the owner, 2026-12-07): what is installed, every module the platform gave the core (its
+     * instruments, the effects and the rest it offers, the modules in its fixed places, the utilities), each once, in
+     * the order given. Read-only; for a utility (the stack); null and 0 for the others. */
+    const struct jim_module *const *installed;
+    uint32_t installed_count;
 } jim_module_config;
 
 /* ABI 6: a factory preset in a module's descriptor (the Presets lane's browser). */

@@ -75,6 +75,8 @@
 #include "jim/engines/metronome.h"
 #include "jim/engines/mixer.h"
 #include "jim/engines/recorder.h"
+#include "jim/engines/safearea.h"
+#include "jim/engines/stack.h"
 #include "jim/engines/reverb.h"
 #include "jim/engines/sine.h"
 #include "jim/engines/belt.h"
@@ -1031,6 +1033,8 @@ int main(int argc, char **argv)
     jim_os_catalogue_add(&jim_engine_lfo);     /* T4: a modulator */
     jim_os_catalogue_add(&jim_engine_tape);    /* shift + tape: the multitracks */
     jim_os_catalogue_add(&jim_engine_recorder); /* shift + COM: the recorders */
+    jim_os_catalogue_add(&jim_engine_safearea); /* settings' utilities (ABI 7 amendment) */
+    jim_os_catalogue_add(&jim_engine_stack);
     jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_gears, 0, 0, 0, 0, 0); /* as the unit (ADR 0009) */
     /* The multitrack and drum mode's instrument (E98), their memory by role as on the unit */
     jim_os_put(JIM_UNIT_TAPE, 0, &jim_engine_tape);

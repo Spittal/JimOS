@@ -50,6 +50,12 @@ int jim_audio_post(uint8_t type, int32_t value);
 void jim_audio_state(jim_state *out);
 /* A TAKE_SAMPLE landed since the last call (main loop): 1 and the sample's id (the last one), or 0. */
 int jim_audio_take(int32_t *id);
+/* A SET_SAFE_AREA landed since the last call (main loop): 1 and its value (the last one), or 0. */
+int jim_audio_safe_area(int32_t *value);
+/* ABI 7 amendment: every module installed, each once (config.installed); how many. Main loop. */
+unsigned jim_audio_installed(const jim_module *const **list);
+/* What a utility is given at init: the state and post, the installed modules, the idle scratch. Main loop. */
+void jim_audio_utility_config(jim_module_config *config);
 
 /* The platform's fast memory for main-loop work outside the present (jim_os_idle_scratch), or null. */
 void *jim_audio_idle_scratch(uint32_t *bytes);

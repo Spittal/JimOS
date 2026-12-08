@@ -35,6 +35,8 @@
 #include "jim/engines/metronome.h"
 #include "jim/engines/mixer.h"
 #include "jim/engines/recorder.h"
+#include "jim/engines/safearea.h"
+#include "jim/engines/stack.h"
 #include "jim/engines/reverb.h"
 #include "jim/engines/sampler.h"
 #include "jim/engines/sine.h"
@@ -773,6 +775,8 @@ int main(void)
         jim_os_catalogue_add(&jim_engine_lfo);
         jim_os_catalogue_add(&jim_engine_tape); /* shift + tape: the multitracks */
         jim_os_catalogue_add(&jim_engine_recorder); /* shift + COM: the recorders */
+        jim_os_catalogue_add(&jim_engine_safearea); /* settings' utilities (ABI 7 amendment) */
+        jim_os_catalogue_add(&jim_engine_stack);
         /* ADR 0009: the synth's L1 joins the fast arena; the core places sources there at run time (the browser) */
         jim_os_memory_fast_more(fast_b, sizeof fast_b);
         jim_os_memory_big_more(jim_op1_bulk, JIM_OP1_BULK_BYTES); /* 31 MB below the code: cleared as it is given */

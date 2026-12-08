@@ -3,6 +3,17 @@
 static jim_ui_item items[JIM_UI_MAX_ITEMS];
 static int count;
 static jim_rect safe = { 0, 0, 1 << 14, 1 << 14 }; /* everything, until set */
+static jim_rect screen = { 0, 0, 320, 160 };        /* the OP-1's, until set */
+
+void jim_ui_set_screen(int width, int height)
+{
+    screen = (jim_rect){ 0, 0, width, height };
+}
+
+jim_rect jim_ui_screen(void)
+{
+    return screen;
+}
 static int safe_set;
 
 jim_rgb565 jim_ui_track_colour(unsigned track)
@@ -489,6 +500,11 @@ void jim_ui_set_time(uint32_t ms)
 {
     icon_ms = ms;
     icons_drawn = 0;
+}
+
+uint32_t jim_ui_time(void)
+{
+    return icon_ms;
 }
 
 int jim_ui_animated(void)

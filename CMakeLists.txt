@@ -49,6 +49,8 @@ add_subdirectory(engines/arp)
 add_subdirectory(engines/metronome) # the clock slot's module (M5)
 add_subdirectory(engines/mixer)   # the mixer slot (M5, m5-mix.md)
 add_subdirectory(engines/recorder) # the recorder slot: one recording of the master (m5-mix.md)
+add_subdirectory(engines/safearea) # utilities (ABI 7 amendment): the safe-area finder, the stack
+add_subdirectory(engines/stack)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn

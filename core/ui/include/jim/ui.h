@@ -45,6 +45,9 @@ jim_rgb565 jim_ui_encoder_colour(jim_encoder encoder);
  */
 void jim_ui_set_safe(jim_rect safe);
 jim_rect jim_ui_safe(void);
+/* The whole screen, 0, 0, width, height (the shell sets it at start): for a page that measures the safe area. */
+void jim_ui_set_screen(int width, int height);
+jim_rect jim_ui_screen(void);
 /* 1 if the item lies wholly inside the safe area. */
 int jim_ui_item_visible(const jim_ui_item *item);
 
@@ -192,6 +195,9 @@ void jim_ui_icon(const jim_canvas *c, int cx, int cy, jim_encoder encoder, int p
  * moves, wherever it is). */
 void jim_ui_set_time(uint32_t ms);
 int jim_ui_animated(void);
+/* The time the shell last set (ms): the frame's, for a page's own motion (a utility's; docs/drawing.md 7: time, never
+ * frames). The shell sets it before a utility's idle() and before each frame is drawn. */
+uint32_t jim_ui_time(void);
 void jim_ui_icon_shift(const jim_canvas *c, int cx, int cy);
 
 /* E104: the keys' icons (the owner, 2026-12-02: every button an icon, never "T3"): a key cap, 9 x 11 pixels centred on
