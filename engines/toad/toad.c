@@ -142,12 +142,6 @@ static void set_param(toad_state *s, uint8_t index, q15 value)
     }
 }
 
-static jim_phase place_of(unsigned slot)
-{
-    const int32_t position = (int32_t)((slot * 5u) % VOICES) - 3;
-    return (uint32_t)(32768 + (position * 45875) / 8) << 14;
-}
-
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     toad_state *s = state;
@@ -198,7 +192,9 @@ static void voice_control(toad_state *s, voice *v, uint32_t frames)
         v->scale[k] = q31_mul_q15(damping << 3, (q15)level); /* k (Q31) times the level */
     }
     v->level_target = q31_mul_q15(amp, shared->velocity);
-    const jim_phase phase = s->shared.mode != JIM_VOICE_POLY ? (uint32_t)(shared->pan + 32768) << 14 : place_of(slot);
+    /* every note in the centre (the owner, 2026-12-07), unison's voices in their spread (jim_voice's pan: 0 but
+     * unison) */
+    const jim_phase phase = (uint32_t)(shared->pan + 32768) << 14;
     v->gain_l = q31_mul_q15((q31)jim_sine_q15_at(phase + 0x40000000u) << 16, VOICE_GAIN);
     v->gain_r = q31_mul_q15((q31)jim_sine_q15_at(phase) << 16, VOICE_GAIN);
     v->level_step = frames == TICK ? (v->level_target - v->level) >> TICK_SHIFT

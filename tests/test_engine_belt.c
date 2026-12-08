@@ -6,7 +6,7 @@
 #include "jim/engines/belt.h"
 #include "support/test.h"
 
-#define GOLDEN 0xd7bcd0bbu
+#define GOLDEN 0x9fb0a631u
 
 #define RATE 44100u
 #define SAMPLE_FRAMES RATE /* a second */

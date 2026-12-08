@@ -161,14 +161,6 @@ static void set_param(belt_state *s, uint8_t index, q15 value)
     }
 }
 
-/* A slot's place in the stereo field, as Gears': constant power, spread 70 %, scattered (worked out each tick, not
- * kept: the state fits the synth's fast share). */
-static jim_phase place_of(unsigned slot)
-{
-    const int32_t position = (int32_t)((slot * 5u) % VOICES) - 3;
-    return (uint32_t)(32768 + (position * 45875) / 8) << 14;
-}
-
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     belt_state *s = state;
@@ -280,7 +272,9 @@ static void voice_control(belt_state *s, voice *v, uint32_t frames)
     shared->moved = 0;
     v->coefs = jim_svf_design(s->cutoff, s->damping);
     v->level_target = q31_mul_q15(q31_mul_q15(amp, shared->velocity), s->volume);
-    const jim_phase phase = s->shared.mode != JIM_VOICE_POLY ? (uint32_t)(shared->pan + 32768) << 14 : place_of(slot);
+    /* every note in the centre (the owner, 2026-12-07), unison's voices in their spread (jim_voice's pan: 0 but
+     * unison) */
+    const jim_phase phase = (uint32_t)(shared->pan + 32768) << 14;
     const q15 pan_l = jim_sine_q15_at(phase + 0x40000000u), pan_r = jim_sine_q15_at(phase);
     v->gain_l = q31_mul_q15((q31)pan_l << 16, VOICE_GAIN);
     v->gain_r = q31_mul_q15((q31)pan_r << 16, VOICE_GAIN);

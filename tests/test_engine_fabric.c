@@ -3,7 +3,7 @@
 #include "jim/engines/fabric.h"
 #include "support/test.h"
 
-#define GOLDEN 0x3c290173u
+#define GOLDEN 0x0574475au
 #define MAX_BLOCK 64u
 
 static uint64_t state[2048];

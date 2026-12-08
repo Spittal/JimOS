@@ -117,12 +117,6 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     jim_voices_init(&s->shared);
 }
 
-static jim_phase place_of(unsigned slot) /* as Gears' */
-{
-    const int32_t position = (int32_t)((slot * 5u) % VOICES) - 3;
-    return (uint32_t)(32768 + (position * 45875) / 8) << 14;
-}
-
 /* The frame read this tick: the position, swept by the drift (a triangle, up and down). */
 static void move_frame(fabric_state *s)
 {
@@ -156,7 +150,9 @@ static void voice_control(fabric_state *s, voice *v, uint32_t frames)
     }
     v->level_index = (uint8_t)l;
     v->level_target = q31_mul_q15(amp, shared->velocity);
-    const jim_phase phase = s->shared.mode != JIM_VOICE_POLY ? (uint32_t)(shared->pan + 32768) << 14 : place_of(slot);
+    /* every note in the centre (the owner, 2026-12-07), unison's voices in their spread (jim_voice's pan: 0 but
+     * unison) */
+    const jim_phase phase = (uint32_t)(shared->pan + 32768) << 14;
     v->pan_l = (q15)((jim_sine_q15_at(phase + 0x40000000u) * VOICE_GAIN) >> 15);
     v->pan_r = (q15)((jim_sine_q15_at(phase) * VOICE_GAIN) >> 15);
     v->level_step = frames == TICK ? (v->level_target - v->level) >> TICK_SHIFT

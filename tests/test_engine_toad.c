@@ -4,8 +4,8 @@
 #include "jim/scenarios.h"
 #include "support/test.h"
 
-#define GOLDEN_CHORDS 0xac6c121du
-#define GOLDEN_TALK 0xa3fc1cd7u
+#define GOLDEN_CHORDS 0xdddda335u
+#define GOLDEN_TALK 0xc69203adu
 #define MAX_BLOCK 64u
 
 static uint64_t state_memory[2048];

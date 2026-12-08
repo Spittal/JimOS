@@ -10,7 +10,7 @@
  *     grind hears the note die away;
  *   - grind: drive, a soft clip, then backlash (below), then make-up gain; before the filter or after it;
  *   - a trapezoidal state-variable low-pass with its own ADSR and half keyboard tracking;
- *   - a fixed place in the stereo field (unison places its own).
+ *   - every note in the centre of the stereo field (the owner, 2026-12-07; unison places its own).
  * Eight voices; the shared voice (jim/dsp/voice.h, JIM_FLAG_VOICE) plays them: the amp envelope, play mode, glide,
  * unison and bend are the host's voice bank (T2), the same on every engine.
  *
@@ -110,7 +110,6 @@ typedef struct voice {
                                           * (the level's ramp fades every note in; only unison moves a voice) */
     /* Control rate. */
     jim_adsr fenv;
-    q15 pan_l, pan_r; /* the slot's place in the stereo field (unison places its own) */
     bool active;      /* rendering: the shared voice sounds, or its level ramp hasn't landed */
 } voice;
 
@@ -212,20 +211,6 @@ static void set_param(gears_state *s, uint8_t index, q15 value)
     }
 }
 
-/* Each voice slot has a fixed place in the stereo field: constant power, spread 70%. */
-static void place_voices(gears_state *s)
-{
-    for (uint32_t i = 0; i < VOICES; i++) {
-        /* Positions -3..+4 (of 4) in a scattered order so neighbours differ. */
-        int32_t position = (int32_t)((i * 5u) % VOICES) - 3;
-        /* angle in [0, 1] quarter cycles, Q16: 0.5 + 0.7 * position / 8 */
-        int32_t angle = 32768 + (position * 45875) / 8;
-        jim_phase phase = (uint32_t)angle << 14;
-        s->voices[i].pan_l = jim_sine_q15_at(phase + 0x40000000u); /* cos */
-        s->voices[i].pan_r = jim_sine_q15_at(phase);               /* sin */
-    }
-}
-
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     gears_state *s = state;
@@ -233,7 +218,6 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         set_param(s, i, jim_engine_gears.params[i].initial);
     }
-    place_voices(s);
     jim_voices_init(&s->shared);
 }
 
@@ -276,12 +260,10 @@ static void voice_control(gears_state *s, voice *v, uint32_t frames)
     v->coefs = jim_svf_design(pitch, s->damping);
 
     v->level_target = q31_mul_q15(amp, shared->velocity);
-    q15 pan_l = v->pan_l, pan_r = v->pan_r;
-    if (s->shared.mode != JIM_VOICE_POLY) { /* mono and legato in the centre, unison voices in their spread */
-        const jim_phase phase = (uint32_t)(shared->pan + 32768) << 14;
-        pan_l = jim_sine_q15_at(phase + 0x40000000u);
-        pan_r = jim_sine_q15_at(phase);
-    }
+    /* every note in the centre (the owner, 2026-12-07), unison's voices in their spread (jim_voice's pan: 0 but
+     * unison) */
+    const jim_phase phase = (uint32_t)(shared->pan + 32768) << 14;
+    const q15 pan_l = jim_sine_q15_at(phase + 0x40000000u), pan_r = jim_sine_q15_at(phase);
     v->gain_l = q31_mul_q15((q31)pan_l << 16, VOICE_GAIN);
     v->gain_r = q31_mul_q15((q31)pan_r << 16, VOICE_GAIN);
     if (frames == TICK) {
