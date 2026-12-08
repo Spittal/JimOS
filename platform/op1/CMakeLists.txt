@@ -82,6 +82,11 @@ target_compile_definitions(jimos-os-idletest PRIVATE JIM_TEST_IDLE_ALWAYS=1)
 jim_op1_image(jimos-os-idleab SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-idleab PRIVATE JIM_TEST_IDLE_AB=1)
+# jimos-os-radiotest: jimos-os that powers up the FM receiver (an Si47xx at 0x11, E208-E210) with TE-BOOT's commands,
+# scans the band by seeking and tunes the strongest station, logging each. Never installed.
+jim_op1_image(jimos-os-radiotest SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/radio.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-radiotest PRIVATE JIM_TEST_RADIO=1)
 # jimos-os-nodcache: jimos-os with the data cache off (E156's comparison; the layout the same). Never installed.
 jim_op1_image(jimos-os-nodcache SOURCES src/os_main.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})

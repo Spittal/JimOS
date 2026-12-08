@@ -108,6 +108,7 @@ SECTIONS
         *keys_decode.c.obj(.text .text.*)
         *keys_scan.c.obj(.text .text.*)
         *gauge.c.obj(.text .text.*)
+        *radio.c.obj(.text .text.*) /* E210: the FM receiver, main loop only */
         *rtc.c.obj(.text .text.*)
         *accel.c.obj(.text .text.*)
         *volume.c.obj(.text .text.*)
@@ -132,8 +133,8 @@ SECTIONS
      * EQ's coefficients). Not the FFT's twiddles: an FFT reads them
      * in bursts, and in SDRAM that shifted the picture (E101). Not the font (libjim_gfx): drawing reads it all the time. */
     .rodata : {
-        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .rodata
-          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .rodata.*)
+        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .rodata
+          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .rodata.*)
     } > l1_data_b
     /* L1 data bank B's free space, not loaded or zeroed: buffers their owners fill (the audio ring, E48). */
     .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b
@@ -182,6 +183,7 @@ SECTIONS
         *keys_decode.c.obj(.rodata .rodata.*)
         *keys_scan.c.obj(.rodata .rodata.*)
         *gauge.c.obj(.rodata .rodata.*)
+        *radio.c.obj(.rodata .rodata.*) /* E210: the FM receiver's commands and lines, main loop only (a test image) */
         *rtc.c.obj(.rodata .rodata.*)
         *accel.c.obj(.rodata .rodata.*)
         *volume.c.obj(.rodata .rodata.*)

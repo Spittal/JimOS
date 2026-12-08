@@ -9537,3 +9537,29 @@ command. The gate passed (op1emu's dummy at 0x11 answers 0x80 too). Nothing was 
 **Next** (writes: the owner's approval asked): TE-BOOT's sequence as E208 read it (POWER_UP 01 50 05, GET_REV, its
 properties, a tune), and where its analog output reaches the codec.
 
+## E210: The FM receiver powered up and the band scanned: an Si4704, 7-11 stations, tuned to the strongest (2026-12-08)
+
+**The rules** (the owner's approval of step 2; 229ab9b): SAFETY.md S4's commands, whole byte strings listed exactly
+(`JIM_TWI_COMMAND`), only to a device with a status read; status reads up to 16 bytes. **The driver** (twi.c):
+`jim_op1_twi_command` sends a listed string, feeding the 2-byte FIFO as it empties (XMTSTAT); the status read takes
+each byte as it arrives (RCVSTAT), then awaits the end. **The list** (twi_allowlist.def, twi_reads.def): TE-BOOT's
+POWER_UP 01 50 05, GET_REV, its properties and its tune to 92.40 MHz (E208); AN332's GET_INT_STATUS, FM_SEEK_START
+up and down (halt at the band's ends) and FM_TUNE_STATUS with INTACK (DS AN332 207003A p20-23); the 9- and 8-byte
+status reads for GET_REV and the tune status.
+
+**The test image** `jimos-os-radiotest` (radio.c, a step a main-loop pass; its code and constants in SDRAM, op1.ld):
+power up, 600 ms for the crystal (AN332: at least 500), GET_REV, TE-BOOT's properties (0xFF00 only for firmware 6.0,
+as TE-BOOT), TE-BOOT's tune, seek down to the band's bottom, seek up to its top logging each station, then seek down
+until the strongest's frequency comes again (counting seeks back first landed one station off: a weak station found
+one way and not the other).
+
+**Result (unit, run from RAM, twice).**
+- `Si4704, firmware 5.0, component 7.0, revision D`: an Si4704 (FM only; no RDS), not the 6.0 TE-BOOT allows for.
+- One command answered ERR: 0x3302, AN332's AM soft-mute property, which an FM-only part doesn't have (ignored).
+- TE-BOOT's tune: 92.4 MHz, RSSI 30 dBuV, SNR 0.
+- The scans: 7 stations (88.1-106.8 MHz), then 11 (90.3-106.8); the strongest both times **90.3 MHz, RSSI 54-56
+  dBuV, SNR 24 dB**, tuned. A scan across the band takes about 8 s, the main loop running throughout.
+
+**Not done:** hearing it: its analog output reaches the codec by a path not yet known; de-emphasis is TE-BOOT's
+50 us (Europe's), North America's is 75 us; nothing in jimos-os uses the radio yet.
+

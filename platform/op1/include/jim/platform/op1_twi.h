@@ -25,8 +25,10 @@ jim_twi_status jim_op1_twi_write(uint8_t device, uint8_t reg, uint8_t value);
 /* A read of `bytes` (1 or 2) bytes from `reg`, only if (device, reg, bytes) is in twi_reads.def; anything
  * else is refused (and counted) with nothing sent. On the expanders, two bytes read an A/B register pair. */
 jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsigned bytes);
-/* SAFETY.md S4's status read (E208): the address and `bytes` read, no register byte; listed devices only. */
+/* SAFETY.md S4's status read (E208, E210): the address and `bytes` (1-16) read, no register byte; listed devices only. */
 jim_twi_status jim_op1_twi_status_read(uint8_t device, uint8_t *out, unsigned bytes);
+/* SAFETY.md S4's commands (E210): `data` sent whole, only a listed byte string exactly. */
+jim_twi_status jim_op1_twi_command(uint8_t device, const uint8_t *data, unsigned length);
 
 /* M3.7 (E181): the same read, split-phase: started here, returning at once (JIM_TWI_BUSY if one is still running or
  * not taken), its second transfer and its end run by the TWI's interrupt (IVG13, below the audio). Not the gauge

@@ -22,6 +22,9 @@
 #include "keys.h"
 #include "volume.h"
 #include "gauge.h"
+#if defined(JIM_TEST_RADIO)
+#include "radio.h"
+#endif
 #include "jim/os.h"
 #include "jim/engines/arp.h"
 #include "jim/engines/chef.h"
@@ -1047,6 +1050,9 @@ static int __attribute__((noinline)) start(void)
             log_number(got == JIM_TWI_OK ? "radio: status " : "radio: no answer, I2C status ",
                        got == JIM_TWI_OK ? radio : (uint32_t)got, got == JIM_TWI_OK);
         }
+#if defined(JIM_TEST_RADIO)
+        jim_radio_start(); /* E210: jimos-os-radiotest powers it up and scans the band from the main loop */
+#endif
         log_number("mic in: ", (uint32_t)jim_op1_codec_mic_in(), 0); /* E80: the mic to the ADC */
         jim_op1_wait_cycles(50u * JIM_OP1_CYCLES_PER_MS);
     }
@@ -1513,6 +1519,9 @@ static void __attribute__((noinline, noreturn)) run(void)
             jim_volume_poll(now_ms); /* the volume knob (E65) */
         }
         jim_gauge_poll(now_ms); /* the battery gauge (E66) */
+#if defined(JIM_TEST_RADIO)
+        jim_radio_poll(now_ms); /* E210 */
+#endif
         jim_accel_poll(now_ms); /* the accelerometer (E79) */
         jim_rtc_poll(now_ms);   /* the real-time clock, read (E82) */
         c1 = jim_op1_cycles();

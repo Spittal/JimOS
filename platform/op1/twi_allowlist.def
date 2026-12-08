@@ -231,3 +231,24 @@ JIM_TWI_ALLOW(0x53, 0x2C, 0x0A, "E52")
 JIM_TWI_ALLOW(0x53, 0x31, 0x04, "E52")
 JIM_TWI_ALLOW(0x53, 0x2D, 0x03, "E52")
 JIM_TWI_ALLOW(0x53, 0x2D, 0x0B, "E52")
+
+/* 0x11: the FM receiver, an Si47xx (E208-E210): commands, not registers (SAFETY.md S4's commands). TE-BOOT's own
+ * function test sends the first ones (E208, read statically, AN332's meanings); seek, tune status and interrupt status
+ * are AN332's (they tune and read only). */
+JIM_TWI_COMMAND(0x11, 3, "E208", 0x01, 0x50, 0x05)                   /* POWER_UP: FM receive, crystal, analog out */
+JIM_TWI_COMMAND(0x11, 1, "E208", 0x10)                               /* GET_REV */
+JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0xFF, 0x00, 0x00, 0x00) /* property 0xFF00 = 0, for firmware 6.0 */
+JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x00, 0x01, 0x00, 0x01) /* GPO_IEN = STCIEN */
+JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x11, 0x00, 0x00, 0x01) /* FM_DEEMPHASIS = 50 us */
+JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x13, 0x03, 0x00, 0x00) /* FM_SOFT_MUTE_SNR_THRESHOLD = 0 */
+JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x33, 0x02, 0x00, 0x00) /* 0x3302 = 0 (AN332: an AM property) */
+JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x14, 0x03, 0x00, 0x06) /* FM_SEEK_TUNE_SNR_THRESHOLD = 6 dB */
+JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x14, 0x04, 0x00, 0x14) /* FM_SEEK_TUNE_RSSI_THRESHOLD = 20 dBuV */
+JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x40, 0x00, 0x00, 0x3F) /* RX_VOLUME = 63 */
+JIM_TWI_COMMAND(0x11, 6, "E208", 0x12, 0x00, 0x11, 0x07, 0x00, 0x00) /* FM_ANTENNA_INPUT = 0 */
+JIM_TWI_COMMAND(0x11, 5, "E208", 0x20, 0x00, 0x24, 0x18, 0x00)       /* FM_TUNE_FREQ 92.40 MHz, as TE-BOOT's test */
+JIM_TWI_COMMAND(0x11, 1, "DS AN332 207003A p20", 0x14)               /* GET_INT_STATUS: STCINT */
+JIM_TWI_COMMAND(0x11, 2, "DS AN332 207003A p22", 0x21, 0x08)         /* FM_SEEK_START: up, halt at the band's end */
+JIM_TWI_COMMAND(0x11, 2, "DS AN332 207003A p22", 0x21, 0x00)         /* FM_SEEK_START: down, halt */
+JIM_TWI_COMMAND(0x11, 2, "DS AN332 207003A p23", 0x22, 0x01)         /* FM_TUNE_STATUS, INTACK */
+

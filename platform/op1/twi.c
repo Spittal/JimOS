@@ -73,7 +73,9 @@ typedef struct allowed_write {
 
 static const allowed_write allowlist[] = {
 #define JIM_TWI_ALLOW(device, reg, value, source) { device, reg, value },
+#define JIM_TWI_COMMAND(device, length, source, ...)
 #include "twi_allowlist.def"
+#undef JIM_TWI_COMMAND
 #undef JIM_TWI_ALLOW
 };
 
@@ -351,35 +353,100 @@ jim_twi_status jim_op1_twi_read_result(uint8_t *out)
     return status;
 }
 
-/* SAFETY.md S4's status read (E208): the device's address with the read bit, then `bytes` read; no register byte is
- * sent, so nothing is written to the device. Only devices listed with JIM_TWI_STATUS_READ. */
+/* SAFETY.md S4's status read (E208, E210): the device's address with the read bit, then `bytes` (1 to 16) read; no
+ * register byte is sent, so nothing is written to the device. Only devices listed with JIM_TWI_STATUS_READ. The FIFO
+ * holds two bytes (HRM rev 1.2 p23-40): each is taken as it arrives (RCVSTAT), then the transfer's end awaited. */
 jim_twi_status jim_op1_twi_status_read(uint8_t device, uint8_t *out, unsigned bytes)
 {
     int listed = 0;
     for (uint32_t i = 0; i < sizeof status_reads / sizeof status_reads[0]; i++) {
         listed |= status_reads[i].device == device && status_reads[i].bytes == bytes;
     }
-    if (!listed) {
+    if (!listed || bytes < 1u || bytes > 16u) {
         refused++;
         return JIM_TWI_REFUSED;
     }
     settle();
-    jim_twi_status result = transfer(device, (uint16_t)((bytes << 6) | MDIR | MEN), -1);
-    if (result == JIM_TWI_OK) {
-        const unsigned have = (TWI_FIFO_STAT >> 2) & 3u; /* E203: the bytes must be there */
-        if ((have == 1u ? 1u : have == 3u ? 2u : 0u) < bytes) {
+    begin(device, (uint16_t)((bytes << 6) | MDIR | MEN), -1, 0);
+    jim_twi_status result = JIM_TWI_OK;
+    uint32_t start = jim_op1_cycles();
+    for (unsigned got = 0; got < bytes && result == JIM_TWI_OK;) {
+        if (TWI_INT_STAT & MERR) {
+            result = JIM_TWI_NACK;
+        } else if ((TWI_FIFO_STAT >> 2) & 3u) {
+            out[got++] = (uint8_t)(TWI_RCV_DATA8 & 0xFFu);
+            start = jim_op1_cycles();
+        } else if (jim_op1_cycles() - start >= PHASE_TIMEOUT) {
             result = JIM_TWI_TIMEOUT;
         }
+    }
+    if (result == JIM_TWI_OK) {
+        const uint16_t got = wait_for(MCOMP);
+        result = got == 0 ? JIM_TWI_TIMEOUT : got & MERR ? JIM_TWI_NACK : JIM_TWI_OK;
     }
     if (result != JIM_TWI_OK) {
         failed_status = result;
         stop();
-        return result;
     }
-    for (unsigned i = 0; i < bytes; i++) {
-        out[i] = (uint8_t)(TWI_RCV_DATA8 & 0xFFu);
+    return result;
+}
+
+/* SAFETY.md S4's commands (E210): `data` sent whole to `device`, only if it is one of its listed byte strings exactly
+ * (JIM_TWI_COMMAND). The FIFO is fed as it empties (XMTSTAT: 00 empty, 01 one byte, 11 full; HRM p23-40). */
+typedef struct allowed_command {
+    uint8_t device, length;
+    uint8_t data[8];
+} allowed_command;
+
+static const allowed_command commands[] = {
+#define JIM_TWI_ALLOW(device, reg, value, source)
+#define JIM_TWI_COMMAND(device, length, source, ...) { device, length, { __VA_ARGS__ } },
+#include "twi_allowlist.def"
+#undef JIM_TWI_COMMAND
+#undef JIM_TWI_ALLOW
+};
+
+jim_twi_status jim_op1_twi_command(uint8_t device, const uint8_t *data, unsigned length)
+{
+    int listed = 0;
+    for (uint32_t i = 0; i < sizeof commands / sizeof commands[0] && !listed; i++) {
+        if (commands[i].device != device || commands[i].length != length) {
+            continue;
+        }
+        int same = 1;
+        for (unsigned k = 0; k < length; k++) {
+            same &= commands[i].data[k] == data[k];
+        }
+        listed = same;
     }
-    return JIM_TWI_OK;
+    if (!listed || length < 1u || length > 8u) {
+        refused++;
+        return JIM_TWI_REFUSED;
+    }
+    settle();
+    begin(device, (uint16_t)((length << 6) | MEN), data[0], 0);
+    jim_twi_status result = JIM_TWI_OK;
+    uint32_t start = jim_op1_cycles();
+    for (unsigned sent = 1; sent < length && result == JIM_TWI_OK;) {
+        if (TWI_INT_STAT & MERR) {
+            result = JIM_TWI_NACK;
+        } else if ((TWI_FIFO_STAT & 3u) != 3u) {
+            TWI_XMT_DATA8 = data[sent++];
+            __asm__ volatile("SSYNC;");
+            start = jim_op1_cycles();
+        } else if (jim_op1_cycles() - start >= PHASE_TIMEOUT) {
+            result = JIM_TWI_TIMEOUT;
+        }
+    }
+    if (result == JIM_TWI_OK) {
+        const uint16_t got = wait_for(MCOMP);
+        result = got == 0 ? JIM_TWI_TIMEOUT : got & MERR ? JIM_TWI_NACK : JIM_TWI_OK;
+    }
+    if (result != JIM_TWI_OK) {
+        failed_status = result;
+        stop();
+    }
+    return result;
 }
 
 jim_twi_status jim_op1_twi_read(uint8_t device, uint8_t reg, uint8_t *out, unsigned bytes)
