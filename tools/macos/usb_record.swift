@@ -55,7 +55,7 @@ let rate = format.sampleRate
 let channels = Int(format.channelCount)
 let wanted = Int(seconds * rate)
 var samples = [Int16]()
-samples.reserveCapacity(wanted * channels)
+samples.reserveCapacity(min(wanted, Int(600 * rate)) * channels) // a long limit (until Ctrl-C) grows as it goes
 var discontinuities = 0
 var lastEnd: AVAudioFramePosition = -1
 var firstHost = -1.0
@@ -77,6 +77,15 @@ input.installTap(onBus: 0, bufferSize: 512, format: format) { buffer, time in
 do { try engine.start() } catch {
     FileHandle.standardError.write("couldn't start: \(error)\n".data(using: .utf8)!)
     exit(1)
+}
+// SIGINT (the terminal's Ctrl-C) or SIGTERM: stop early, keeping what was recorded.
+signal(SIGINT, SIG_IGN)
+signal(SIGTERM, SIG_IGN)
+let stoppers = [SIGINT, SIGTERM].map { sig -> DispatchSourceSignal in
+    let source = DispatchSource.makeSignalSource(signal: sig, queue: .global())
+    source.setEventHandler { done.signal() }
+    source.resume()
+    return source
 }
 _ = done.wait(timeout: .now() + seconds + 5)
 engine.stop()

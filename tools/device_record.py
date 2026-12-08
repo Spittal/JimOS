@@ -121,7 +121,40 @@ def run_commands(dev, commands: str, stop: threading.Event) -> None:
             print(f"jimos: record: unknown command {command!r} (down, up, tap, turn, wait)", file=sys.stderr)
 
 
-def record(out: Path, seconds: float, commands: str, sim: Path) -> int:
+def stream(dev, started: float, until: float, store, pos: int, frames: list, events: list, clock: dict) -> None:
+    """The screens (into `store`, listed in `frames`) and the log's input lines (`events`) until `until` seconds after
+    `started`; `clock["offset"]`: the computer's time less the unit's, the least any frame arrived with. Filled as
+    they come, so a Ctrl-C keeps what came."""
+    partial, polled = "", 0.0
+    while now() - started < until:
+        data = dev.bulk_in(0x87, HEADER + 320 * 160 * 2 + 512, 300)
+        arrived = now()
+        if len(data) >= HEADER and data[:4] == b"JSCR":
+            _, us, width, height = struct.unpack("<IIHH", data[4:HEADER])
+            if len(data) == HEADER + width * height * 2:
+                unit = us / 1e6
+                o = clock["offset"]
+                clock["offset"] = arrived - unit if o is None else min(o, arrived - unit)
+                at = store.seek(0, 2)
+                store.write(b"".join(channels(data[HEADER:], width, height)))
+                frames.append((unit, (width, height, at)))
+        if arrived - polled >= 0.1:
+            polled = arrived
+            while True:
+                reply = dev.vendor_in(LOG_REQUEST, 64, pos & 0xFFFF, pos >> 16)
+                pos = int.from_bytes(reply[:4], "little") + len(reply) - 4
+                partial += reply[4:].decode("ascii", errors="replace")
+                *lines, partial = partial.split("\n")
+                for line in lines:
+                    m = LINE.match(line.strip())
+                    if m:
+                        events.append((int(m[1]) + int(m[2]) / 1000, m[3], m[4] == "down"))
+                if len(reply) <= 4:
+                    break
+
+
+def record(out: Path, seconds: float | None, commands: str, sim: Path) -> int:
+    """SECONDS of the unit, or (None) until Ctrl-C."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         sys.exit("jimos: record needs ffmpeg")
@@ -134,11 +167,13 @@ def record(out: Path, seconds: float, commands: str, sim: Path) -> int:
         base, lit = drawings(sim, tmp)
         box = boxes()
         wav = tmp / "sound.wav"
-        sound = subprocess.Popen([str(recorder), "JimOS", str(SKIP + seconds + 1.0), str(wav)],
+        limit = seconds if seconds else 4 * 3600.0
+        sound = subprocess.Popen([str(recorder), "JimOS", str(SKIP + limit + 1.0), str(wav)],
                                  stdout=subprocess.PIPE, text=True)
+        store = (tmp / "screens.bin").open("w+b")  # the screens as planes, on disk: minutes of them won't fit memory
         dev = op1_usb.Device("jimos record")
-        frames, events = [], []  # (unit seconds, arrived, frame) and (unit seconds, key, down)
-        offset = None
+        frames, events = [], []  # (unit seconds, (width, height, where in store)) and (unit seconds, key, down)
+        clock = {"offset": None}
         stop = threading.Event()
         worker = None
         try:
@@ -154,30 +189,13 @@ def record(out: Path, seconds: float, commands: str, sim: Path) -> int:
             if commands:
                 worker = threading.Thread(target=run_commands, args=(dev, commands, stop), daemon=True)
                 worker.start()
-            partial, polled = "", 0.0
-            while now() - started < SKIP + seconds + 0.5:
-                data = dev.bulk_in(0x87, HEADER + 320 * 160 * 2 + 512, 300)
-                arrived = now()
-                if len(data) >= HEADER and data[:4] == b"JSCR":
-                    _, us, width, height = struct.unpack("<IIHH", data[4:HEADER])
-                    if len(data) == HEADER + width * height * 2:
-                        unit = us / 1e6
-                        offset = arrived - unit if offset is None else min(offset, arrived - unit)
-                        frames.append((unit, (width, height, channels(data[HEADER:], width, height))))
-                if arrived - polled >= 0.1:
-                    polled = arrived
-                    while True:
-                        reply = dev.vendor_in(LOG_REQUEST, 64, pos & 0xFFFF, pos >> 16)
-                        start = int.from_bytes(reply[:4], "little")
-                        pos = start + len(reply) - 4
-                        partial += reply[4:].decode("ascii", errors="replace")
-                        *lines, partial = partial.split("\n")
-                        for line in lines:
-                            m = LINE.match(line.strip())
-                            if m:
-                                events.append((int(m[1]) + int(m[2]) / 1000, m[3], m[4] == "down"))
-                        if len(reply) <= 4:
-                            break
+            if not seconds:
+                print("jimos: recording; Ctrl-C to stop", flush=True)
+            try:
+                stream(dev, started, SKIP + limit + 0.5, store, pos, frames, events, clock)
+            except KeyboardInterrupt:
+                pass
+            ended = now()
         except BaseException:
             sound.kill()  # its pipe would hold whoever reads this tool's output
             raise
@@ -187,10 +205,16 @@ def record(out: Path, seconds: float, commands: str, sim: Path) -> int:
                 dev.vendor_out(STREAM_REQUEST, 0, 0, b"")
             finally:
                 dev.close()
-        said = sound.communicate(timeout=seconds + 30)[0]
+        if sound.poll() is None:
+            sound.terminate()  # usb_record keeps what it has (SIGTERM, or the terminal's SIGINT)
+        said = sound.communicate(timeout=60)[0]
         first = re.search(r"first sample at host seconds ([\d.]+)", said)
         if sound.returncode != 0 or not first or float(first[1]) < 0:
             sys.exit(f"jimos: record: the sound wasn't recorded ({said.strip()}); is the unit's audio input there?")
+        seconds = min(limit, ended - float(first[1]) - SKIP)  # the sound ends with the stream
+        if seconds < 1:
+            sys.exit("jimos: record: stopped before a second was recorded")
+        offset = clock["offset"]
         if offset is None:
             sys.exit("jimos: record: no frame came from the unit (an image before E188?)")
         t0 = float(first[1]) + SKIP  # the video's start on the computer's clock
@@ -204,7 +228,11 @@ def record(out: Path, seconds: float, commands: str, sim: Path) -> int:
         for i in range(count):
             t = t0 + i / FPS
             while fi < len(frames) and frames[fi][0] + offset <= t:
-                frame = frames[fi][1]
+                width, height, at = frames[fi][1]
+                store.seek(at)
+                plane = store.read(width * height * 3)
+                n = width * height
+                frame = (width, height, (plane[:n], plane[n:2 * n], plane[2 * n:]))
                 fi += 1
             while ei < len(events) and events[ei][0] + offset <= t:
                 _, key, down = events[ei]

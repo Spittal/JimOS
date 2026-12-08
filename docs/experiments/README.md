@@ -8753,6 +8753,12 @@ lit boxes), the screen at 2x; ffmpeg muxes 30 frames a second. From RAM (main + 
 chord, drum, three hits): 152 screens, 16 key events; the chord's sound starts 0.8 s in and the drums 3.0 s, where the
 script put them; the keys lit in the frames as held. Turns aren't drawn: the unit doesn't log them.
 
+**Until Ctrl-C** (the owner, the same day): `--for` is optional; without it the recording runs until Ctrl-C. The
+screens go to a file as they come (minutes of them won't fit memory), `usb_record` stops early on SIGINT or SIGTERM
+keeping what it has, and the video's length is the stream's end less the sound's start. Against SOUND31: stopped by a
+SIGINT to the tool alone, 6.4 s (159 screens, the four key events); to the whole process group, as a terminal's Ctrl-C,
+5.7 s; no recorder left running either time.
+
 
 ## SOUND30: the release checks (2026-12-07, platform lane; the owner: the utility stack in, then an image)
 

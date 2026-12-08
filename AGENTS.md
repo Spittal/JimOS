@@ -50,7 +50,7 @@ beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its b
 ./jimos ui --do "press drum; turn enc1 5"        # what is on screen, as JSON
 ./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
 ./jimos record out.mp4 --do "press drum; down c4; wait 1s; up c4"   # a video: the screen in a drawing of the unit, keys lit, the sound
-./jimos record out.mp4 --target device --for 30   # the same from the unit as it plays (macOS: its screen, USB sound, keys)
+./jimos record out.mp4 --target device [--for 30]   # the same from the unit as it plays (macOS: screen, USB sound, keys); until Ctrl-C
 ./jimos sim                 # the simulator, commands from stdin (usage: platform/sim/main.c)
 ./jimos log --target device --once    # a running jimos-os image's log over USB (--target emu: op1emu; --json)
 ./jimos run build/bfin-sim/platform/op1/jimos-os.ldr   # build, safety check, gate, then run it from RAM (E45; S5)
