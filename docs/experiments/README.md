@@ -10897,3 +10897,29 @@ The status page on 90.3: "level silent" on the input and the output; on 102.1: "
 - The page's words are the 6 dB step at or below the level ("-60 dB" is -60 to -54), and its "silent" under -60 dB.
 
 Nothing was wrong in the meter; the test above is new.
+
+## E265: A module that arrives fills its kind's empty place; the input's place too (2026-12-09, follow-up lane)
+
+On an image with no modules, after an input module was pushed, the input's page said "no inputs installed" until the
+inputs list was opened and a row chosen.
+
+**Why.** `apply_defaults` (modules.c) filled the tape, the mixer, the two sources, the clock and the album, never the
+input, and ran only after a reading of the modules folder, never after a push. The input's first choice was os.c's
+`use_source(0)` in `jim_os_start`: in the simulator the folder is read before that, on the unit after it (os_main.c
+starts the OS, then the main loop reads the folder), so on the unit even the default set started with no input
+module until a cable or the list chose one.
+
+**Now** `apply_defaults` has the input's place (the inputs list's first row: the route to none first, the module put,
+the state's row 0), and the main loop calls it again when a module has entered since it last ran (`mods.arrived`, set
+in `enter`; not while the first reading or a scan is under way). It fills only a place that has no module: a choice
+the owner made is never replaced.
+
+**Tests:** `tests/ui/push_fills.jss`: no modules; an input pushed is the input and its page shows; a second input
+pushed changes nothing; the owner chooses it and a third pushed doesn't take the choice away; a synth pushed plays; a
+second synth pushed is only listed. The 72 other sessions pass unchanged (the first start's log has one more line,
+"module: input: mic").
+
+**On the unit:** jimos-os-nostore: "module: source: mic", "module: input: mic" at the first reading, before "36
+modules loaded". jimos-os-isolatetest (no modules), `jimos module push modules/input_radio`: "loaded
+org.jimos.input.radio (usb), isolated", "source: fm radio", "input: fm radio", the receiver powered and tuned; the
+mic key showed the FM page at once ("input / fm radio", signal 38 snr 7).

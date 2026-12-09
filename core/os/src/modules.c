@@ -78,7 +78,7 @@ static struct {
     uint32_t export_count;
     void (*code_written)(const void *p, uint32_t bytes);
     const jim_module *(*host_open)(const void *library, uint32_t bytes, void **handle, void (**release)(void *));
-    char last[96]; /* what the last load or unload did, for the developer's tools */
+    char last[160]; /* what the last load or unload did, for the developer's tools: a whole log line (say) */
     int push_privileged; /* E237: the next load_from of a pushed file (no path) is privileged */
     /* the privileges asked for and answered no this run (asked again when the file changes) */
     struct {
@@ -93,6 +93,7 @@ static struct {
     int ready;        /* the first scan is done (or there is no storage) */
     int scanning;
     int rescan;       /* read the folder again (a pushed module unloaded: its file's version comes back) */
+    int arrived;      /* a module entered since the fixed places were last filled (a push: apply_defaults again) */
     int now;          /* jim_os_module_start_now: the platform's storage can be read before it says it is ready */
     int restoring;    /* a pushed module's file loaded back in its place (back_to_file) */
     uint32_t changes; /* the storage's count of changes the last scan saw */
@@ -369,6 +370,7 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
         jim_str_append(from, (int)sizeof from, ")");
     }
     jim_str_append(from, (int)sizeof from, privileged ? ", privileged" : ", isolated"); /* ADR 0019 */
+    mods.arrived = 1;
     if (mods.ready) {
         say(JIM_LOG_INFO, old ? "replaced " : "loaded ", m->id, from);
         jim_os_say(old ? "new version: " : "loaded: ", m->name);
@@ -946,8 +948,10 @@ __attribute__((noinline)) JIM_COLD static void seed_run(void) /* its frame off t
  * installed module of its kind, in the order the modules were read (the folder's, or the image's payload); a channel's
  * source the first instrument of that channel (a JIM_FLAG_DRUM_ENV synth is the drum channel's, any other the
  * synth's: audio.c's jim_os_instrument_add). The chains (effects, modulators, note effects) start empty. The
- * multitrack first, so the mixer finds its tracks. After each later reading, an empty place is filled so too (a synth
- * installed into an empty JimOS plays at once). */
+ * multitrack first, so the mixer finds its tracks. After each later reading, and after a module pushed into RAM, an
+ * empty place is filled so too (a synth installed into an empty JimOS plays at once); a place that has a module is
+ * never touched, so a choice the owner made stays. The input (E265) is the inputs list's first row (os.c's
+ * use_source(0)): on the unit the OS starts before the folder is read, so its own first choice finds none. */
 JIM_COLD static void apply_defaults(int first)
 {
     static const struct {
@@ -958,7 +962,9 @@ JIM_COLD static void apply_defaults(int first)
         { JIM_UNIT_TAPE, JIM_MODULE_TAPE, "the tape" },       { JIM_UNIT_MIXER, JIM_MODULE_MIXER, "the mixer" },
         { JIM_UNIT_SYNTH, JIM_MODULE_SYNTH, "the synth" },    { JIM_UNIT_DRUM, JIM_MODULE_SYNTH, "the drum" },
         { JIM_UNIT_CLOCK, JIM_MODULE_CLOCK, "the clock" },    { JIM_UNIT_RECORDER, JIM_MODULE_RECORDER, "the album" },
+        { JIM_UNIT_INPUT, JIM_MODULE_INPUT, "the input" },
     };
+    mods.arrived = 0;
     for (unsigned i = 0; i < sizeof places / sizeof places[0]; i++) {
         const jim_unit unit = places[i].unit;
         if (jim_os_slot_module(unit, 0)) {
@@ -976,6 +982,17 @@ JIM_COLD static void apply_defaults(int first)
         if (!m) {
             if (first) {
                 say(JIM_LOG_INFO, "none installed for ", places[i].name, ": left empty");
+            }
+        } else if (unit == JIM_UNIT_INPUT) {
+            jim_audio_post(JIM_ACTION_HOST_INPUT_ROUTE, JIM_ROUTE_NONE); /* its init asks for its own (E212) */
+            if (jim_os_put(unit, 0, m)) {
+                say(JIM_LOG_WARN, m->id, " refused at its place", "");
+            } else {
+                jim_audio_post(JIM_ACTION_HOST_INPUT_SOURCE, 0); /* the list's first row */
+                char line[48]; /* not say(): `last` stays what the load said, for the developer's tools */
+                jim_str_copy(line, (int)sizeof line, "input: ");
+                jim_str_append(line, (int)sizeof line, m->name);
+                jim_hal_log(JIM_LOG_INFO, "module", line);
             }
         } else if (source ? jim_os_set_source(unit, m, 0, 0, 0, 0, 0) : jim_os_put(unit, 0, m)) {
             say(JIM_LOG_WARN, m->id, " refused at its place", "");
@@ -1237,6 +1254,9 @@ JIM_COLD void jim_modules_tick(void)
         (void)jim_os_module_unload(dead, ": isolated, it stopped");
     }
     collect();
+    if (mods.arrived && mods.ready && !mods.scanning) { /* a module pushed: an empty fixed place takes it (E265) */
+        apply_defaults(0);
+    }
     jim_storage_info info;
     if (jim_hal_storage_info(&info) != 0) {
         if (!mods.ready) {
