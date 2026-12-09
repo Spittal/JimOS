@@ -19,11 +19,13 @@
 #define CPLB_DIRTY 0x00000080u
 #define CPLB_L1_CHBL 0x00001000u
 #define CPLB_WT 0x00004000u
-#define CPLB_AOW 0x00008000u /* write-through lines allocated on writes too: the exchange area stays in the cache */
 #define PAGE_1KB 0x00000000u
 #define PAGE_4KB 0x00010000u
 #define PAGE_1MB 0x00020000u
-#define WINDOW (CPLB_L1_CHBL | CPLB_WT | CPLB_AOW | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_VALID)
+/* A module's windows: write-back (PRM rev 2.2 p6-40), as the core's own page (cache.c, E171). The cache is physically
+ * tagged, so lines stay right across window switches; no DMA reaches the arena. E220: write-through cost good_gain's
+ * 128 stores about 2000 cycles a call. */
+#define WINDOW (CPLB_L1_CHBL | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_VALID)
 
 #define SMALL 4096u
 #define SMALLS 256u /* the arena's first 1 MB, in 4 KB windows */

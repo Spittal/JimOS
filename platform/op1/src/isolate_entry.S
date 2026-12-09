@@ -130,7 +130,8 @@ _jim_op1_ucall:
     /* A handler's call over the main loop: its level left first (IMASK 0: nothing is taken between). */
     CC = BITTST (R2, 15);
     IF !CC JUMP .Lu_last;
-    CC = R1 == 0;
+    R0 = 0x8000 (Z);
+    CC = R2 == R0;
     IF CC JUMP .Lu_last;
     P0.H = .Lu_last;
     P0.L = .Lu_last;

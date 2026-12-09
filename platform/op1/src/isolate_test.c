@@ -107,6 +107,7 @@ static int ready;
 static volatile uint32_t a_iso_n, a_iso_sum, a_iso_min = 0xFFFFFFFFu; /* good, isolated, from the audio path */
 static volatile uint32_t a_dir_sum, a_dir_min = 0xFFFFFFFFu;            /* good, called directly, same memory */
 static volatile uint32_t a_empty_sum, a_empty_min = 0xFFFFFFFFu;        /* empty, isolated */
+static volatile uint32_t a_switch_sum, a_switch_min = 0xFFFFFFFFu;      /* empty, isolated, after good */
 static volatile uint32_t a_empty_dir_min = 0xFFFFFFFFu;
 static volatile uint32_t good_fails;
 
@@ -160,21 +161,40 @@ void jim_op1_isolate_test_audio(const int32_t *in)
     }
     jim_op1_domain *g = &domains[GOOD];
     uint32_t args[4] = { g->state, (uint32_t)in, g->exchange, N };
-    uint32_t t0 = jim_op1_cycles();
-    if (jim_isolate_call(&mods[GOOD], (const void *)good_gain, args, 4, 1, 0)) {
-        good_fails++;
+    /* Which runs first alternates, so neither is always the one that finds the cache warm. */
+    static uint32_t odd;
+    odd ^= 1u;
+    uint32_t t0, t1, t2;
+    if (odd) {
+        t0 = jim_op1_cycles();
+        if (jim_isolate_call(&mods[GOOD], (const void *)good_gain, args, 4, 1, 0)) {
+            good_fails++;
+        }
+        t1 = jim_op1_cycles();
+        (void)good_gain((good_state *)g->state, in, (int32_t *)g->exchange, N); /* the same, not isolated */
+        t2 = jim_op1_cycles();
+    } else {
+        const uint32_t d0 = jim_op1_cycles();
+        (void)good_gain((good_state *)g->state, in, (int32_t *)g->exchange, N);
+        t0 = jim_op1_cycles();
+        if (jim_isolate_call(&mods[GOOD], (const void *)good_gain, args, 4, 1, 0)) {
+            good_fails++;
+        }
+        t1 = jim_op1_cycles();
+        t2 = t1 + (t0 - d0);
     }
-    uint32_t t1 = jim_op1_cycles();
-    (void)good_gain((good_state *)g->state, in, (int32_t *)g->exchange, N); /* the same, not isolated */
-    uint32_t t2 = jim_op1_cycles();
-    (void)jim_isolate_call(&mods[EMPTY], (const void *)empty, 0, 0, 1, 0);
+    const uint32_t s0 = jim_op1_cycles();
+    (void)jim_isolate_call(&mods[EMPTY], (const void *)empty, 0, 0, 1, 0); /* after good: its windows put in */
+    const uint32_t e0 = jim_op1_cycles();
+    (void)jim_isolate_call(&mods[EMPTY], (const void *)empty, 0, 0, 1, 0); /* again: the windows are in already */
     uint32_t t3 = jim_op1_cycles();
     (void)empty();
     uint32_t t4 = jim_op1_cycles();
     a_iso_n++;
     minmax(&a_iso_min, &a_iso_sum, t1 - t0);
     minmax(&a_dir_min, &a_dir_sum, t2 - t1);
-    minmax(&a_empty_min, &a_empty_sum, t3 - t2);
+    minmax(&a_empty_min, &a_empty_sum, t3 - e0);
+    minmax(&a_switch_min, &a_switch_sum, e0 - s0);
     if (t4 - t3 < a_empty_dir_min) {
         a_empty_dir_min = t4 - t3;
     }
@@ -234,12 +254,14 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("audio: good direct, mean cycles ", a_dir_sum / n);
         say("audio: empty isolated, min cycles ", a_empty_min);
         say("audio: empty isolated, mean cycles ", a_empty_sum / n);
+        say("audio: empty isolated after good (windows put in), min cycles ", a_switch_min);
+        say("audio: empty isolated after good (windows put in), mean cycles ", a_switch_sum / n);
         say("audio: empty direct, min cycles ", a_empty_dir_min);
         say("audio: blocks, good failed: ", good_fails);
         say("audio: good's own count of calls ", ((good_state *)domains[GOOD].state)->calls);
         say("sentinel (0x5EA7 = 24231): ", sentinel);
-        a_iso_n = a_iso_sum = a_dir_sum = a_empty_sum = 0;
-        a_iso_min = a_dir_min = a_empty_min = a_empty_dir_min = 0xFFFFFFFFu;
+        a_iso_n = a_iso_sum = a_dir_sum = a_empty_sum = a_switch_sum = 0;
+        a_iso_min = a_dir_min = a_empty_min = a_empty_dir_min = a_switch_min = 0xFFFFFFFFu;
     }
     if (t >= 6000u && stage < MMR) {
         jim_hal_log(JIM_LOG_WARN, "isolate", "audio path: bad_mmr reads DSPID");

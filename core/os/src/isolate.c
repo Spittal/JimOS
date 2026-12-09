@@ -87,6 +87,9 @@ JIM_COLD static const char *why(const jim_isolate_end *e)
     if (e->status == JIM_ISOLATE_REFUSED) {
         return "couldn't be run isolated";
     }
+    if ((e->cause == 0x23u || e->cause == 0x26u) && e->addr >= 0xFFC00000u) {
+        return "touched the hardware"; /* MMR space from user mode: 0x23 (PRM rev 2.2 p3-4) */
+    }
     switch (e->cause) { /* EXCAUSE (Blackfin; PRM rev 2.2 Table 4-13) */
     case 0x21: return "undefined instruction";
     case 0x22: return "illegal instruction";
