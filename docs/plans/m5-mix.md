@@ -288,7 +288,7 @@ These are for the Platform lane's next contract version and its mixer-slot work.
 
 ## Tests
 
-- **Mixer DSP** (`tests/test_mixer.c`): every level × pan step against a 64-bit reference with
+- **Mixer DSP** (`modules/mixer/tests/test_mixer.c`): every level × pan step against a 64-bit reference with
   full-scale and edge inputs and saturation; block-size invariance; a golden hash for a fixed mix; fake
   multitracks of 1, 2, 3 and 8 tracks (no 8 assumed); the defaults bit-exact against the default sum.
 - **Graph** (`tests/test_graph.c`): mixer and recorder order; no mixer, the default sum; a multitrack

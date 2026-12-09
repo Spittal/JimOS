@@ -211,7 +211,7 @@ targets), velocity (exists).
 
 ## Tests
 
-- `tests/test_sampler.c`, `tests/test_drumsampler.c`, the input a synthetic signal (a 440 Hz sine, then clicks
+- `modules/sampler/tests/test_sampler.c`, `modules/drumsampler/tests/test_drumsampler.c`, the input a synthetic signal (a 440 Hz sine, then clicks
   for onsets) given to process():
   - golden hashes of a recorded sample played at several notes, loops and directions;
   - block-size invariance: the same output for blocks of 1, 7, 32, 64 and 128 frames, recording included;

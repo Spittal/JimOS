@@ -195,14 +195,14 @@ Nothing changes in the modules being modulated.
 
 ## Tests and measurements
 
-- **`tests/test_delay.c`:** an impulse returns at exactly the time set, gain feedback^n; hold stays within
+- **`modules/delay/tests/test_delay.c`:** an impulse returns at exactly the time set, gain feedback^n; hold stays within
   ±0.1 dB over 10 s; full-scale input at maximum feedback stays bounded, never wraps; no sample-to-sample step
   above a bound while the time glides; short bulk gives a shorter maximum, null bulk passes through; a golden hash
   of chords through it; **block-size invariance** (1, 7, 16, 32, 512 frames: identical output).
-- **`tests/test_reverb.c`:** measured RT60 (the -60 dB point of the energy decay) within ±15% of the setting at
+- **`modules/reverb/tests/test_reverb.c`:** measured RT60 (the -60 dB point of the energy decay) within ±15% of the setting at
   three decays; stable at maximum decay and frozen for 60 s, energy bounded; tail L/R correlation below 0.5 at
   full width, exactly 1 at zero; silence in, silence out once the tail ends; a golden hash; block-size invariance.
-- **`tests/test_lfo.c`:** each shape exact at 0, 90, 180 and 270°; the period in frames within one period of the
+- **`modules/lfo/tests/test_lfo.c`:** each shape exact at 0, 90, 180 and 270°; the period in frames within one period of the
   rate; depth 0 gives 0, negative depth inverts; retrigger restarts, free doesn't; invariance to how `modulate`'s
   frames are split; with N5, sync locks to `beat` and `beat_phase`.
 - **Host routing** (Platform's `test_graph`, or ours if asked): an LFO on the drive's tone changes its output;

@@ -2,7 +2,9 @@
 
 **Status:** accepted 2026-12-08 (the owner: a JSON manifest, as package managers have, and "some package manager
 features like versioning"; "a very rudimentary package manager as part of the CLI"; accepted: "You can change ADR 16
-to accepted").
+to accepted"). **Landed (E214, 2026-12-08):** section 1's `module.json` in every module folder, checked against the
+compiled descriptors by `scripts/check.sh`; each module's tests in its folder; section 5's `jimos module list`, `info`,
+`test`, `check` and `build` up to the `.jmod` (its header and the loader's verbs are M4.5's) ([modules.md](../modules.md)).
 
 ## Context
 

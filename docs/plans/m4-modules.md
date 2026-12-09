@@ -149,7 +149,11 @@ memory. Whether that's worth its cost is to be measured.
 - **`jimos dev`:** watch, rebuild, push, and stream the log, against the
   simulator or the unit.
 - **Tests:** a golden hash and a block-size invariance test for every audio
-  module, run on the host and in the Blackfin simulator (today's pattern).
+  module, run on the host and in the Blackfin simulator (today's pattern), in
+  the module's own folder ([modules.md](../modules.md), E214).
+- **The module's folder and manifest** (landed, E214): `module.json` in every
+  folder, checked against the descriptor; `jimos module list|info|test|check|build`
+  ([modules.md](../modules.md), ADR 0016).
 - **`jimos check`:** the ABI version, the imports against the core's exports,
   and the real-time rules (no blocking calls in audio callbacks, enforced by
   the import list).

@@ -47,6 +47,7 @@ beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its b
 
 ```sh
 ./jimos test                # the simulator sessions (tests/ui/*.jss): the whole OS, headless, against goldens
+./jimos module list         # every module (ADR 0016): id, version, kind, ABI; info DIR|ID, test DIR, check DIR, build DIR
 ./jimos ui --do "press drum; turn enc1 5"        # what is on screen, as JSON
 ./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
 ./jimos record out.mp4 --do "press drum; down c4; wait 1s; up c4"   # a video: the screen in a drawing of the unit, keys lit, the sound
@@ -119,11 +120,15 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 
 ## Adding an engine
 
-1. `modules/<name>/` with `include/jim/engines/<name>.h` exporting
-   `extern const jim_module jim_engine_<name>;` (the module ABI, `jim/module.h`,
-   ADR 0007: kind `JIM_MODULE_SYNTH`, help lines, `process`) and its sources.
-2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp`; add it to the root.
-3. A test in `tests/` (golden hash plus block-size invariance), and a benchmark entry.
+1. A folder `modules/<name>/`, laid out as [docs/modules.md](docs/modules.md) says: `include/jim/engines/<name>.h`
+   exporting `extern const jim_module jim_engine_<name>;` (the module ABI, `jim/module.h`, ADR 0007, ABI 7: kind
+   `JIM_MODULE_SYNTH`, help lines, `process`), its sources, and a `module.json` (ADR 0016: id, version, kind, abi,
+   name, description, license, authors) whose id, kind, name and abi equal the descriptor's (`scripts/check.sh`
+   checks them).
+2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp` (and `jim_gfx`, `jim_ui` to draw); add it to the root.
+3. Its tests in the folder, `tests/test_<name>.c` (golden hash plus block-size invariance), added with
+   `jim_module_test` in its `CMakeLists.txt`; `./jimos module check modules/<name>` checks the manifest, the layering
+   and runs exactly its tests (`--device`: in the Blackfin simulator too). And a benchmark entry.
 4. Without a `draw()`, your page is the UI kit's blocks (docs/plans/ui-kit.md, "Blocks"): give it a picture with
    `visual` and values in words with `show`. Help is built from your declared parameters, taps and `key_help` (what each key you take does, ABI 5); `help`
    lines are notes on anything else, never "blue: cutoff" or "T3: ..." (docs/plans/ui-kit.md). Name every control

@@ -1,0 +1,90 @@
+# A module's folder
+
+Every module, the built-in ones included, is one folder under `modules/`, laid out as a module developer's would be
+(the owner, 2026-12-08: "a folder per module... packaged up and tested like we expect module developers to do it").
+The contract it implements is the module ABI ([ADR 0007](adr/0007-one-module-abi.md), `core/engine/include/jim/module.h`,
+ABI 7); its manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
+
+```
+modules/<dir>/
+  module.json                 the manifest: id, version, kind, abi, name, description, license, authors (ADR 0016)
+  CMakeLists.txt              its library, jim_engine_<dir>, and its tests (jim_module_test)
+  include/jim/engines/<dir>.h its public header: extern const jim_module jim_engine_<dir>;
+  <dir>.c, screen.c, ...      its sources; private headers beside them
+  tests/test_<name>.c         its tests: golden hashes, block-size invariance, whatever it promises
+```
+
+`<dir>` is a C identifier (`input_mic`); the id is the module's name forever (`org.jimos.input.mic`, ADR 0016 section
+3) and needn't match it.
+
+## module.json
+
+```json
+{
+  "schema": 1,
+  "id": "org.jimos.gears",
+  "version": "1.0.0",
+  "kind": "synth",
+  "abi": 7,
+  "name": "gears",
+  "description": "A subtractive synth with a backlash distortion, eight voices, stereo.",
+  "license": "MIT",
+  "authors": ["JimOS contributors"]
+}
+```
+
+- `id`, `kind`, `name` and `abi` are also in the descriptor; they must be equal, and the build checks it (below). The
+  descriptor stays what the unit runs.
+- `version` is semver, with ADR 0016's rules: *major* when a saved sound may sound different or a control moved,
+  *minor* when something was added that leaves every saved sound as it was, *patch* for a fix that changes neither.
+  Shipping built-in modules started at 1.0.0; the prototypes (belt, toad, collage, fabric) at 0.1.0.
+- `description`: one line, at most 160 characters. `name`: at most 12 (`JIM_NAME_MAX`).
+- Optional: `bulk_min`, the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or
+  nothing); `cpu`, once the measuring tool exists (ADR 0016 section 4).
+- Never in it: what the build knows better (state size, `bulk_size`, flags, `state_version`, the stack, the imports).
+  `jimos module info` shows them, computed.
+
+## Tests
+
+A module's own tests live in its `tests/` folder and are added in its `CMakeLists.txt`:
+
+```cmake
+jim_module_test(test_engine_gears tests/test_engine_gears.c LIBS jim_engine_gears jim_gfx jim_runtime jim_scenarios SHARDS_BFIN 3)
+```
+
+(`cmake/jim_module.cmake`.) Each builds natively on the host and for the Blackfin, where it runs in the instruction
+simulator; `SHARDS_BFIN K` splits a long one over K programs there (tests/CMakeLists.txt, "Shards"). They include
+`support/test.h` (`tests/support/`, shared: the runner, the golden hash, the 64-bit references) and carry the label
+`module:<dir>`. `ctest --preset host` runs them with every other test.
+
+An audio module has at least a golden hash and a block-size invariance test (AGENTS.md, "Adding an engine"). A test
+of several modules together, or of the core with modules, stays in `tests/` and is labelled with each module it covers
+(`JIM_TEST_MODULE_LABELS` there: the four inputs' `test_inputs`). A module's screens are tested by the simulator's
+sessions in `tests/ui/` (`./jimos test`).
+
+## Checking and building one
+
+```sh
+./jimos module list                      # every module: id, version, kind, ABI, built in (--json)
+./jimos module info gears                # its manifest and computed fields (a folder, a folder name or an id; --json)
+./jimos module test modules/gears        # exactly its tests on the host (--device: in the Blackfin simulator too)
+./jimos module check modules/gears       # module.json against the descriptor, its layering, its tests (--device)
+./jimos module build modules/gears       # its library for both targets, check, the stack, then the module file
+```
+
+`build` writes `build/modules/<id>-<version>.manifest.json` (the checked manifest and the computed fields) and
+`.descriptor.json`, then calls `tools/mkjmod.py` for the `.jmod` (M4.5, the loader's) when it exists.
+
+`scripts/check.sh` checks every folder's `module.json` against its compiled descriptor
+(`tools/check_modules.py`, over `jimos-module-info`, a host program linking every module: `tools/module_info/`) and
+fails on a missing or invalid manifest, a difference, or a folder without a descriptor.
+
+## Adding one
+
+1. `modules/<dir>/` as above; add `add_subdirectory(modules/<dir>)` to the root `CMakeLists.txt`.
+2. Its library links only `jim_engine_api`, `jim_dsp` and, to draw, `jim_gfx` and `jim_ui` (`tools/check_layers.py`).
+3. `module.json`, then `./jimos module check modules/<dir>`.
+4. A benchmark entry in `bench/` for an audio module.
+
+The rest of what a module must do (memory by role, `JIM_COLD`, drawing, help, motion) is AGENTS.md's "Adding an
+engine".
