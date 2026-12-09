@@ -7,7 +7,7 @@ stack as two modules. Utility modules live in the settings page as their own ite
 ## Context
 
 The owner asked for a page showing what JimOS is and what is installed on it: the stack, designed with the mockup
-`tools/mockups/stack.html`. It is not a sound, so it fits no kind of module. The safe-area finder (E42) was already
+`tools/mockups/stack.html` (removed 2026-12-09, the owner; in git history before 7da9093). It is not a sound, so it fits no kind of module. The safe-area finder (E42) was already
 such a page, built into the core (`core/os/src/safe_finder.c`) and opened from a settings row. The owner: both are
 utilities, and utilities are modules.
 
