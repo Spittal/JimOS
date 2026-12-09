@@ -10058,3 +10058,28 @@ The chord spans two 10-second reports in each run, so the two reports are added.
   module linked in. Both runs code from SDRAM through the instruction cache (E109). The display's lateness counter
   read 1 in one window, as b4b9506's read 2 in one of its windows.
 - With chef present (the first start), chef took 111-119 per mille, as E219 measured.
+
+## E230: 0.1.3, JimOS with no modules: the release checks, the safety nets and a run from RAM (2026-12-09)
+
+`JIM013.OP1` (handed over as `JIMOS-0.1.3.OP1`; package sha256 80a27ec2…, 175,473 bytes; gate passed), from a911e26
+plus the version, built from the `jimos-os-empty` image: no module linked in and no default set to seed (E225), so a
+unit starts with whatever its `modules/` folder holds. Since 0.1.2: the inputs as modules (E212), the radio as a
+service (E213), every module a package (E214), module files (E215-E219), isolation by default and privileges
+(E220-E224, SAFETY.md S10), zero built-in modules and the seeded set (E225-E229).
+
+The release changed the crash path, `op1.ld` and the cache set-up (isolation's CPLB windows), so the milestone checks
+ran too (docs/first-flash.md): `check.sh --device --full` passed; the four safety nets from RAM each brought the unit
+back into the installed 0.1.2 by itself and were reported by the next start: hangtest ("no clean restart: hung"),
+nmitest (two NMIs counted at the 10 s report, the restart reported as a hang, as in every release since E95),
+crashtest ("misaligned data access"), stalltest ("the audio stopped for 2 s"). bursttest: all 20 "burst on" lines
+`amgctl 01F2`, PPI_STATUS 0x0800 on all; one (14 s) read the display DMA's IRQ_STATUS 0x0009, DMA_RUN with DMA_DONE,
+the completion latch (HRM rev 1.2, DMA chapter, DMAx_IRQ_STATUS), not DMA_ERR and no PPI underrun.
+
+**Run from RAM.** The unit's `modules/` still held the 36 seeded files and `system/` its records from E224's test;
+they were removed with `jimos rm` so the run starts with none. Then: "JimOS 0.1.3 started", the store mounted (713
+ms), each default place "none installed ...: left empty", "no modules installed: add them in disk mode
+(modules/<kind>/) or with jimos module install", "live: setup restored", the start screen down at 1800 ms, late 0,
+cpu 11/19 per mille, stack least free 2252; the screen "no modules installed". `jimos module install gears
+--privileged`: granted, "loaded org.jimos.gears (disk), privileged"; c4 played (peak 0D42xxxx, late 0); `jimos
+module remove org.jimos.gears`: unloaded, its grant revoked. The unit is left with no module files (an empty
+`modules/synth/`, a grant file with its header only), for the owner's flash.
