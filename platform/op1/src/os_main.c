@@ -75,7 +75,8 @@ static int nand_dump_reply(uint32_t at, uint8_t *out, unsigned max)
  * what was received. The main loop loads it at its next pass (jim_os_module_load: checked, linked against the core's
  * exports, copied into the module code memory; the audio path takes it at the next block). Request 15, device to
  * host: a byte 1 while one waits to load (else 0), a byte counting the loads asked, then what the last load or unload
- * did, as text. Nothing is written but SDRAM; nothing persists. E237: value 0x7E58 instead: the same, loaded
+ * did, as text from the character the request's value and index name (E266: a reply holds 62 of them; the tool asks
+ * on from there until a reply comes short). Nothing is written but SDRAM; nothing persists. E237: value 0x7E58 instead: the same, loaded
  * privileged (`jimos module push --privileged`): the owner's grant for this pushed copy, said in the log, never
  * stored. ---- */
 #define MODULE_REQUEST 15u
@@ -85,7 +86,7 @@ static volatile uint32_t module_length; /* nonzero: a file staged, waiting for t
 static volatile uint8_t module_privileged;
 static uint8_t module_asked;
 
-static int module_reply(uint8_t *out, unsigned max)
+static int module_reply(uint32_t at, uint8_t *out, unsigned max)
 {
     if (max < 3u) {
         return -1;
@@ -93,10 +94,13 @@ static int module_reply(uint8_t *out, unsigned max)
     out[0] = module_length != 0u;
     out[1] = module_asked;
     const char *text = jim_os_module_last();
+    uint32_t length = 0;
+    while (text[length]) {
+        length++;
+    }
     unsigned n = 2;
-    while (n + 1u < max && text[n - 2u]) {
-        out[n] = (uint8_t)text[n - 2u];
-        n++;
+    for (uint32_t i = at; i < length && n < max; i++) { /* E266: the text from `at`, so a long reason comes whole */
+        out[n++] = (uint8_t)text[i];
     }
     return (int)n;
 }
@@ -151,7 +155,7 @@ static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *o
     }
 #endif
     if (request == MODULE_REQUEST) {
-        return module_reply(out, max); /* jimos module push: what the last load did */
+        return module_reply((uint32_t)value | (uint32_t)index << 16, out, max); /* jimos module push: the last load */
     }
     if (request == JIM_STORE_USB_IN) {
         return jim_op1_store_usb_in((uint32_t)value | (uint32_t)index << 16, out, max); /* jimos ls, pull, backup */

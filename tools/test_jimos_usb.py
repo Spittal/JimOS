@@ -421,5 +421,24 @@ with tempfile.TemporaryDirectory() as d:
         pass
     check("last used by `test_jimos_usb.py`" in load("device_lock").status(), "with no use given: the command line")
 
+# jimos module push: the unit's answer whole, however long (E266). The fake answers as os_main.c's module_reply does:
+# two bytes of state, then the text from the character asked, 64 bytes at most.
+loader = load("jimos_module_loader")
+for reason in ("org.jimos.drive refused: its code: RTI at +0x388",
+               "org.jimos.drive refused: a jump, call or loop to outside its code or into an instruction at +0x388",
+               "x" * 62, "y" * 124, "z" * 63, ""):
+    asked: list[int] = []
+
+    def module_read(request: int, at: int, reason: str = reason) -> bytes:
+        asked.append(at)
+        return bytes((0, 7)) + reason.encode()[at:at + 62]
+
+    got = loader.reply_text(module_read, module_read(15, 0))
+    check(got == reason, f"module push, the answer whole: {got!r}")
+    check(asked == list(range(0, len(reason) + 1, 62)), f"module push, a read every 62 characters: {asked}")
+old_image = bytes((0, 7)) + b"o" * 61  # before E266 a reply held 61 characters and no offset: never asked again
+check(loader.reply_text(lambda request, at: check(False, "an older image asked twice") or b"", old_image) == "o" * 61,
+      "module push, an older image's answer")
+
 print(f"jimos usb: {failures} failures")
 sys.exit(1 if failures else 0)

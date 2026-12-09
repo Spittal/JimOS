@@ -51,6 +51,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "modules"
 CHUNK_REQUEST, MODULE_REQUEST, MODULE_VALUE = 4, 15, 0x7E57  # ramrun.h; os_main.c (ADR 0018)
 MODULE_VALUE_PRIVILEGED = 0x7E58  # the same, the pushed copy privileged (E237)
+REPLY = 64  # a reply's bytes at most (tools/jimos.py's connect reads 64)
 CHUNK = 56  # as tools/jimos.py's run: op1emu's EP0 FIFO holds 64 with the setup packet
 FOLDER = "modules"
 GRANTS = "system/privileged"  # core/os/src/privilege.h
@@ -145,6 +146,19 @@ def info_of(path: Path) -> dict:
     return info
 
 
+def reply_text(read, first: bytes) -> str:
+    """What the last load or unload did, whole (E266). A reply is 64 bytes at most: two of state, then 62 of the text
+    from the character the request names. A full one means there may be more: asked on from there, until one comes
+    short. (An image from before E266 never fills a reply, so it is never asked twice.)"""
+    text, piece = first[2:], first
+    while len(piece) == REPLY and len(text) < 1024:
+        piece = read(MODULE_REQUEST, len(text))
+        if len(piece) < 2:
+            break
+        text += piece[2:]
+    return text.decode("utf-8", "replace")
+
+
 def push_device(path: Path, args: list[str]) -> int:
     blob = path.read_bytes()
     info = info_of(path)
@@ -173,7 +187,7 @@ def push_device(path: Path, args: list[str]) -> int:
     while time.monotonic() < deadline:
         reply = read(MODULE_REQUEST, 0)
         if len(reply) >= 2 and reply[1] == want and reply[0] == 0:
-            text = reply[2:].decode("utf-8", "replace")
+            text = reply_text(read, reply)
             ok = not ("refused" in text or "can't" in text)
             say(f"{info['id']} {info['version']}: {len(blob)} bytes in {time.monotonic() - started:.1f} s; "
                 f"the unit: {text}")

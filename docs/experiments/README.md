@@ -10923,3 +10923,20 @@ second synth pushed is only listed. The 72 other sessions pass unchanged (the fi
 modules loaded". jimos-os-isolatetest (no modules), `jimos module push modules/input_radio`: "loaded
 org.jimos.input.radio (usb), isolated", "source: fm radio", "input: fm radio", the receiver powered and tuned; the
 mic key showed the FM page at once ("input / fm radio", signal 38 snr 7).
+
+## E266: The push's answer whole (2026-12-09, follow-up lane)
+
+`jimos module push` printed the unit's reason for a refusal cut short (E250). Two limits: request 15's reply is one
+64-byte packet (2 bytes of state, 61 of text), and the core kept the last line in 96 bytes.
+
+**Now** the core keeps the whole line (160, as the log's), and request 15's value and index name the character the
+reply's text starts at: a reply is 2 bytes of state and up to 62 of text, and the tool (`reply_text`,
+tools/jimos_module_loader.py) asks on from where it is until a reply comes short. An image from before never fills a
+reply, so the tool never asks it twice.
+
+**Tests:** tools/test_jimos_usb.py (in check.sh): answers of 0, 48, 62, 63, 101 and 124 characters come whole, one
+read for each 62; an older image's 61 are taken as they are.
+
+**On the unit** (jimos-os-isolatetest, E250's bad files pushed): "the unit: org.jimos.drive refused: its code: a
+jump, call or loop to outside its code or into an instruction at +0x388" (101 characters), "... an address in the
+processor's registers at +0x388", "... RTI at +0x388": each the log's line, whole.
