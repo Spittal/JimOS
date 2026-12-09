@@ -3,7 +3,7 @@
   "id": "org.jimos.fabric",
   "version": "0.1.0",
   "kind": "synth",
-  "abi": 7,
+  "abi": 1,
   "name": "fabric",
   "description": "A wavetable synth: eight voices, stereo.",
   "license": "MIT",

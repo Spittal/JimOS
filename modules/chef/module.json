@@ -3,7 +3,7 @@
   "id": "org.jimos.chef",
   "version": "1.0.0",
   "kind": "effect",
-  "abi": 7,
+  "abi": 1,
   "name": "chef",
   "description": "A four-band saturator: the sound split in four bands, each driven into its own warm clipper, level-matched and summed back.",
   "license": "MIT",

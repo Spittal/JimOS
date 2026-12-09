@@ -73,8 +73,11 @@ byte layout is designed with M4.5, not here.
   - *patch*: a fix that changes no saved data and no control.
 - **`state_version`** (the descriptor's) goes up whenever what `save()` writes changes; `load()` is told the version
   it reads and either reads it or refuses (ABI 6). A major version is the usual time for it, not the only one.
-- **`abi`** must equal the core's `JIM_MODULE_ABI_VERSION`, as `module.h` already requires. A range of ABIs is a later
-  decision, if the ABI ever grows by compatible amendments only.
+- **`abi`** must equal the core's `JIM_MODULE_ABI_VERSION`, as `module.h` already requires. Until JimOS 1.0.0 it is
+  1 (the owner, 2026-12-09: "no need for versioning yet. When we hit 1.0.0 we'll start versioning the ABI"), and the
+  contract may change under it: a module is built for the JimOS it runs on, and anything else is refused with the
+  reason (ADR 0007, "the ABI back to 1"). A range of ABIs is a later decision, if the ABI ever grows by compatible
+  amendments only.
 - **Ids are names, forever.** An id is never reused or renamed. Whatever JimOS saves (sounds, presets, projects,
   settings) names a module by its id, never by a number or a position in a list. (Open-XY's lesson; the follow-up
   checks our saved formats against this rule.)

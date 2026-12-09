@@ -3,7 +3,7 @@
   "id": "org.jimos.input.line",
   "version": "1.0.0",
   "kind": "input",
-  "abi": 7,
+  "abi": 1,
   "name": "line in",
   "description": "The line in: the line input jack passed through to the input channel, with its gain; a cable in the jack makes it the input.",
   "license": "MIT",

@@ -9,7 +9,8 @@ The owner's decisions (2026-12-08):
 - "We should have ZERO 'built in' modules." Every module is a `.jmod` file in the storage's `modules/`
   folder on the NAND. The owner adds, removes and replaces them in disk mode, and they are read again after the eject.
 - "JimOS should run (albeit without much functionality) with zero modules."
-- Loaded modules must be "super performant": as fast as built in. ABI 7 stays as it is.
+- Loaded modules must be "super performant": as fast as built in. ABI 7 stays as it is (renumbered 1 on 2026-12-09,
+  unchanged: ADR 0007).
 
 ## Decision
 
@@ -66,12 +67,23 @@ The owner's decisions (2026-12-08):
      the image's copy, not read from the NAND.
    - **No storage** (the image without the NAND, `jimos-os-nostore`): the payload is loaded from RAM, so the unit
      still plays.
-   - **The places' defaults** (`jim_os_module_defaults`): the tape, the mixer, gears, drumsynth, the metronome and
-     the recorder fill their places by id when the first scan is done. Otherwise the first module of that kind
-     fills a place; if there is none, the place is left empty, and the log says so.
+   - **The fixed places** (amended 2026-12-09, the owner: no module ids in the OS; E233). The OS and the platforms
+     name no module. At start the saved setup is restored if there is one. Before it (and in its place when there is
+     none), once the first scan is done, each fixed place takes the **first installed module of its kind**, in the
+     order the modules were read (the folder's; the image's payload's, in `JIM_DEFAULT_MODULES`' order, on a first
+     start): the tape (`JIM_MODULE_TAPE`), the mixer, the synth's source (the first synth without
+     `JIM_FLAG_DRUM_ENV`), the drum's source (the first synth with it: the core's existing split of instruments,
+     `jim_os_instrument_add`), the clock and the recorder. The chains (effects, modulators, note effects) start
+     empty. A place with nothing of its kind is left empty, and the log says so. After a later scan an empty place
+     is filled the same way (a synth copied into an empty JimOS plays at once). `core/os/src/modules.c`'s
+     `apply_defaults`.
+   - **The OS starts on the tape** (the owner, 2026-12-09: "I'd just want to land on tape every time at start up"):
+     the tape's page, or "no tape installed".
 6. **Zero modules.** The OS boots, the screen and keys work, and disk mode and the developer commands work.
-   - The page says "no modules installed" and how to add some. A mode whose module is missing says which kind
-     isn't installed.
+   - The page says "no modules installed" and how to add some. Every key that opens a module says, when none of its
+     kind is installed, "no ... installed" and how to add one (the owner, 2026-12-09): the synth, drum, tape, mixer,
+     tempo (clock), mic (inputs), COM (recorder) and sequencer keys, the effects and modulators (their pages and
+     lists), the slot lists and the utilities. Every key on such a page is safe (`tests/ui/no_modules.jss`).
    - Audio runs, silent and on time: every place may be empty (`jim_audio_replace` may empty a source).
    - `jimos-os-empty` is that image: the normal image with an empty payload, for a package that starts with nothing.
 7. **The ways in:**

@@ -144,16 +144,16 @@ def check(info_program: str | Path, folders: list[Path] | None = None) -> list[s
 
 
 def self_test() -> int:
-    descriptor = {"symbol": "jim_engine_x", "id": "org.jimos.x", "kind": "synth", "name": "x", "abi": 7,
-                  "core_abi": 7, "bulk_size": 100}
-    good = {"schema": 1, "id": "org.jimos.x", "version": "1.0.0", "kind": "synth", "abi": 7, "name": "x",
+    descriptor = {"symbol": "jim_engine_x", "id": "org.jimos.x", "kind": "synth", "name": "x", "abi": 1,
+                  "core_abi": 1, "bulk_size": 100}
+    good = {"schema": 1, "id": "org.jimos.x", "version": "1.0.0", "kind": "synth", "abi": 1, "name": "x",
             "description": "A test.", "license": "MIT", "authors": ["JimOS contributors"]}
     cases = [
         ({}, None),
         ({"id": "org.jimos.y"}, "compiled descriptor"),
         ({"kind": "effect"}, "compiled descriptor"),
         ({"name": "y"}, "compiled descriptor"),
-        ({"abi": 6}, "compiled descriptor"),
+        ({"abi": 2}, "compiled descriptor"),
         ({"version": "1.0"}, "semver"),
         ({"kind": "drum"}, "not one of"),
         ({"name": "much too long a name"}, "JIM_NAME_MAX"),
@@ -182,7 +182,7 @@ def self_test() -> int:
     if not any("'license' is missing" in p for p in check_manifest(missing, descriptor, "case")):
         failures += 1
         print("self-test: a missing field passed")
-    if descriptor["abi"] == 7 and not check_manifest(good, {**descriptor, "abi": 6, "core_abi": 7}, "case"):
+    if not check_manifest(good, {**descriptor, "abi": 2, "core_abi": 1}, "case"):
         failures += 1
         print("self-test: a descriptor built for another ABI passed")
     return failures

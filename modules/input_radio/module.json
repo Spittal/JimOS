@@ -3,7 +3,7 @@
   "id": "org.jimos.input.radio",
   "version": "1.0.0",
   "kind": "input",
-  "abi": 7,
+  "abi": 1,
   "name": "fm radio",
   "description": "The FM radio: the unit's FM receiver as the input, tuned and seeking across 64-108 MHz, with its gain.",
   "license": "MIT",

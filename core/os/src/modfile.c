@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 
-/* mkjmod.py reads the descriptor's fields at these offsets (ABI 7 on a 32-bit target); the build fails here first if
+/* mkjmod.py reads the descriptor's fields at these offsets (on a 32-bit target); the build fails here first if
  * the layout ever moves. */
 #if UINTPTR_MAX == 0xFFFFFFFFu
 _Static_assert(offsetof(jim_module, abi_version) == 0 && offsetof(jim_module, kind) == 4 &&
@@ -126,7 +126,7 @@ JIM_COLD const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_
     f->requests = get32(file + 120);
     f->stacks = get32(file + 124);
     if (f->abi != JIM_MODULE_ABI_VERSION) {
-        return "built for another module ABI";
+        return "built for another JimOS (its module ABI): rebuild it"; /* ADR 0007, "Until 1.0.0" */
     }
     if (!jim_modfile_folder(f->kind)) {
         return "a kind of module this JimOS doesn't know";

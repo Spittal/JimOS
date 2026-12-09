@@ -3,7 +3,7 @@
   "id": "org.jimos.mixer",
   "version": "1.0.0",
   "kind": "mixer",
-  "abi": 7,
+  "abi": 1,
   "name": "mixer",
   "description": "The mixer: each multitrack track's level and pan, and the live sound, into one stereo signal.",
   "license": "MIT",

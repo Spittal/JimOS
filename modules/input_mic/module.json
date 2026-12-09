@@ -3,7 +3,7 @@
   "id": "org.jimos.input.mic",
   "version": "1.0.0",
   "kind": "input",
-  "abi": 7,
+  "abi": 1,
   "name": "mic",
   "description": "The mic: the built-in microphone passed through to the input channel, with its gain.",
   "license": "MIT",

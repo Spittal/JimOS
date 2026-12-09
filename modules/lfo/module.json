@@ -3,7 +3,7 @@
   "id": "org.jimos.lfo",
   "version": "1.0.0",
   "kind": "modulator",
-  "abi": 7,
+  "abi": 1,
   "name": "lfo",
   "description": "An LFO: a modulator whose wave moves any parameter, with shape, speed (free or synced), phase, depth and retrigger.",
   "license": "MIT",

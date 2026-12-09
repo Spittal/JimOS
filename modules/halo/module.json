@@ -3,7 +3,7 @@
   "id": "org.jimos.halo",
   "version": "1.0.0",
   "kind": "effect",
-  "abi": 7,
+  "abi": 1,
   "name": "halo",
   "description": "A lush, long reverb: an eight-line feedback delay network that drifts, after a pre-delay and diffusers, with a shimmer.",
   "license": "MIT",

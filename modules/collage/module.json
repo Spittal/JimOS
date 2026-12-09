@@ -3,7 +3,7 @@
   "id": "org.jimos.collage",
   "version": "0.1.0",
   "kind": "synth",
-  "abi": 7,
+  "abi": 1,
   "name": "collage",
   "description": "An oscillator cluster: up to eight oscillators a note, eight voices, stereo.",
   "license": "MIT",

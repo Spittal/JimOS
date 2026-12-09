@@ -3,7 +3,7 @@
   "id": "org.jimos.bricks",
   "version": "1.0.0",
   "kind": "synth",
-  "abi": 7,
+  "abi": 1,
   "name": "bricks",
   "description": "An FM synth: four sine operators in a handful of stackings, eight voices, stereo.",
   "license": "MIT",

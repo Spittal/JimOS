@@ -126,7 +126,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 ## Adding an engine
 
 1. A folder `modules/<name>/`, laid out as [docs/modules.md](docs/modules.md) says: `include/jim/engines/<name>.h`
-   exporting `extern const jim_module jim_engine_<name>;` (the module ABI, `jim/module.h`, ADR 0007, ABI 7: kind
+   exporting `extern const jim_module jim_engine_<name>;` (the module ABI, `jim/module.h`, ADR 0007, ABI 1 until JimOS 1.0.0: kind
    `JIM_MODULE_SYNTH`, help lines, `process`), its sources, and a `module.json` (ADR 0016: id, version, kind, abi,
    name, description, license, authors) whose id, kind, name and abi equal the descriptor's (`scripts/check.sh`
    checks them).
@@ -138,7 +138,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    `jim_module_test` in its `CMakeLists.txt`; `./jimos module check modules/<name>` checks the manifest, the layering
    and runs exactly its tests (`--device`: in the Blackfin simulator too). And a benchmark entry.
 4. Without a `draw()`, your page is the UI kit's blocks (docs/plans/ui-kit.md, "Blocks"): give it a picture with
-   `visual` and values in words with `show`. Help is built from your declared parameters, taps and `key_help` (what each key you take does, ABI 5); `help`
+   `visual` and values in words with `show`. Help is built from your declared parameters, taps and `key_help` (what each key you take does); `help`
    lines are notes on anything else, never "blue: cutoff" or "T3: ..." (docs/plans/ui-kit.md). Name every control
    well: those names are the help.
 5. Heavy work goes in L1, not in big memory (`bulk`: SDRAM on the unit): L1 is about ten times faster. The panel's

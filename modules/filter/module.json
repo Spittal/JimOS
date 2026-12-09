@@ -3,7 +3,7 @@
   "id": "org.jimos.filter",
   "version": "1.0.0",
   "kind": "effect",
-  "abi": 7,
+  "abi": 1,
   "name": "filter",
   "description": "A multimode filter: low-pass through band-pass to high-pass, resonance to ringing, a drive and an envelope follower.",
   "license": "MIT",

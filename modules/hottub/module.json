@@ -3,7 +3,7 @@
   "id": "org.jimos.hottub",
   "version": "1.0.0",
   "kind": "synth",
-  "abi": 7,
+  "abi": 1,
   "name": "hottub",
   "description": "An analogue-model synth: detuned saws through a four-pole ladder low-pass, with a lo-fi control, for pads.",
   "license": "MIT",

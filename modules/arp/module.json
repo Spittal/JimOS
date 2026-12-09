@@ -3,7 +3,7 @@
   "id": "org.jimos.arp",
   "version": "1.0.0",
   "kind": "note",
-  "abi": 7,
+  "abi": 1,
   "name": "arp",
   "description": "An arpeggiator: the notes held, played one at a time on the clock, with trigger modes, patterns and notes added by type.",
   "license": "MIT",

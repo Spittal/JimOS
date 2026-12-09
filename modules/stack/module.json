@@ -3,7 +3,7 @@
   "id": "org.jimos.stack",
   "version": "1.0.0",
   "kind": "utility",
-  "abi": 7,
+  "abi": 1,
   "name": "stack",
   "description": "The stack: a utility page showing what JimOS is and what is installed on it, a field of towers.",
   "license": "MIT",

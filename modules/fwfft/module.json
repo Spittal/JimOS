@@ -3,7 +3,7 @@
   "id": "org.jimos.fwfft",
   "version": "1.0.0",
   "kind": "effect",
-  "abi": 7,
+  "abi": 1,
   "name": "FWFFT",
   "description": "A spectral effect: the sound's spectrum smeared, frozen, shifted, scrambled, gated, blurred or crushed, then put back together.",
   "license": "MIT",

@@ -3,7 +3,7 @@
   "id": "org.jimos.tape",
   "version": "1.0.0",
   "kind": "tape",
-  "abi": 7,
+  "abi": 1,
   "name": "tape",
   "description": "The tape: eight mono tracks recorded from what is heard, with one tape velocity for playback, recording and the scrub.",
   "license": "MIT",

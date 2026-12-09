@@ -3,7 +3,7 @@
   "id": "org.jimos.metronome",
   "version": "1.0.0",
   "kind": "clock",
-  "abi": 7,
+  "abi": 1,
   "name": "tempo",
   "description": "The tempo page: the tempo every module reads, the meter, the groove and the click; tap the tempo.",
   "license": "MIT",

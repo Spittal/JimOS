@@ -3,7 +3,7 @@
   "id": "org.jimos.toad",
   "version": "0.1.0",
   "kind": "synth",
-  "abi": 7,
+  "abi": 1,
   "name": "toad",
   "description": "A formant synth: a voice through its vowels, eight voices, stereo.",
   "license": "MIT",

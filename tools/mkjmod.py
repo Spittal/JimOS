@@ -55,7 +55,7 @@ HOST_MAX = 4 << 20  # a host module file's bytes, at most (JIM_MODFILE_HOST_MAX)
 ABS32, HI16, LO16, PCREL24 = 1, 2, 3, 4
 BASE = 0xFFFF
 MMR = 0xFFC00000
-DESCRIPTOR_BYTES = 280  # sizeof(jim_module), ABI 7 (modfile.c asserts it)
+DESCRIPTOR_BYTES = 280  # sizeof(jim_module) on a 32-bit target (modfile.c asserts it)
 # GNU binutils' R_BFIN_* numbers (include/elf/bfin.h)
 R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BYTE4_DATA = 0x07, 0x06, 0x0A, 0x0D, 0x12
 KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",

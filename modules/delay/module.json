@@ -3,7 +3,7 @@
   "id": "org.jimos.delay",
   "version": "1.0.0",
   "kind": "effect",
-  "abi": 7,
+  "abi": 1,
   "name": "delay",
   "description": "A stereo delay whose time glides like tape, with feedback, tone, mix, sync, ping-pong and wow.",
   "license": "MIT",

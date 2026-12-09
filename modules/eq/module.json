@@ -3,7 +3,7 @@
   "id": "org.jimos.eq",
   "version": "1.0.0",
   "kind": "effect",
-  "abi": 7,
+  "abi": 1,
   "name": "eq",
   "description": "An EQ: six fixed bands of +-12 dB each and a dry/wet mix, with a spectrum analyser.",
   "license": "MIT",

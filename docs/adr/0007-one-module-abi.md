@@ -154,3 +154,20 @@ rests there while playing): `[0]` blue, `[1]` green, `[2]` white. A control list
 
 ADR 0009 is ABI 6, the M5 contract, frozen: new kinds, flags, state save and load, factory presets, choices, the
 clock, audio scratch, tracks, the sample library, page controls, background work. Read it with this one.
+
+## Amendment: the ABI back to 1, until JimOS 1.0.0 (2026-12-09, E233)
+
+The owner: "This is beta internal only software no need for versioning yet. When we hit 1.0.0 we'll start versioning
+the ABI."
+
+- `JIM_MODULE_ABI_VERSION` is **1**, and stays 1 until JimOS 1.0.0. The contract (what ADR 0009, ADR 0012 and the
+  amendments above added) is unchanged by the reset; only the number is. Every `module.json` says `"abi": 1`.
+- **The rule until 1.0.0: a module is built for the JimOS it runs on.** The contract may change under the same number,
+  so a module is rebuilt with the OS (the default set always is). The loader refuses, with the reason on screen and in
+  the log, a module file whose ABI number differs ("built for another JimOS (its module ABI): rebuild it"), and one
+  that calls a name the core's export table doesn't have ("it calls something the core doesn't give modules"): a
+  module file links against the export table by name at load time (ADR 0018), which is the cheap check that it was
+  built against this core's. A finer check (a hash of the export table and the descriptor's layout in the header) needs
+  a new file format; it waits for 1.0.0, when versioning starts.
+- `module.h` describes what each field is and does, without its history (which ABI or amendment added it); the
+  history is in this ADR, ADR 0009 and the experiment log.

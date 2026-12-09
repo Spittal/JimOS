@@ -80,9 +80,12 @@ static void checks_and_refusals(void)
     file[300] ^= 1u;                                 /* a bit flipped: the CRC */
     CHECK(jim_modfile_check(file, n, &f) != 0);
     n = minimal();
-    put32(file + 16, JIM_MODULE_ABI_VERSION + 1u); /* another ABI */
+    put32(file + 16, JIM_MODULE_ABI_VERSION + 1u); /* another ABI: built for another JimOS, refused with the reason */
     seal(n);
-    CHECK(jim_modfile_check(file, n, &f) != 0);
+    {
+        const char *why = jim_modfile_check(file, n, &f);
+        CHECK(why != 0 && why[0] == 'b' && why[10] == 'a'); /* "built for another JimOS..." */
+    }
     n = minimal();
     put32(file + 20, 77); /* an unknown kind */
     seal(n);

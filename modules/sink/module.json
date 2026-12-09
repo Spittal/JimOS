@@ -3,7 +3,7 @@
   "id": "org.jimos.sink",
   "version": "1.0.0",
   "kind": "synth",
-  "abi": 7,
+  "abi": 1,
   "name": "sink",
   "description": "A hard-sync synth: a master oscillator restarting a slave, its screen a faucet over a sink.",
   "license": "MIT",

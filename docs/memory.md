@@ -48,7 +48,7 @@ while it is used. L1 is still faster when the cache is busy (a sampler streaming
 | module code | 579 KB | from the image's code's end (0x6F380) to 1 MB: every module file's code and constants (ADR 0018); the default set takes 360 KB (E225) |
 | `.sdram_rodata.seed` | 421 KB | the default set's payload (0x02000000-0x020694DC), seeded into the modules folder (ADR 0018); none in `jimos-os-empty` |
 
-## The contract for modules (ABI 7, ADR 0013)
+## The contract for modules (the module ABI, ADR 0013)
 
 What a module may assume about its memory, and what it must not. `jim/module.h` says the same at each field;
 `tests/test_relocate.c` checks every in-tree module against it.

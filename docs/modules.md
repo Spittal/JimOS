@@ -3,7 +3,7 @@
 Every module is one folder under `modules/`, laid out as a module developer's would be
 (the owner, 2026-12-08: "a folder per module... packaged up and tested like we expect module developers to do it").
 The contract it implements is the module ABI ([ADR 0007](adr/0007-one-module-abi.md), `core/engine/include/jim/module.h`,
-ABI 7); its manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
+until JimOS 1.0.0 always ABI 1, and a module is built for the JimOS it runs on); its manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 
 ```
 modules/<dir>/
@@ -25,7 +25,7 @@ modules/<dir>/
   "id": "org.jimos.gears",
   "version": "1.0.0",
   "kind": "synth",
-  "abi": 7,
+  "abi": 1,
   "name": "gears",
   "description": "A subtractive synth with a backlash distortion, eight voices, stereo.",
   "license": "MIT",

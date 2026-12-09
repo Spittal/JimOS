@@ -3,7 +3,7 @@
   "id": "org.jimos.opto",
   "version": "1.0.0",
   "kind": "effect",
-  "abi": 7,
+  "abi": 1,
   "name": "opto",
   "description": "A leveling compressor after the optical kind, for buses: slow, smooth gain reduction, a soft knee, tube colour and a mix.",
   "license": "MIT",
