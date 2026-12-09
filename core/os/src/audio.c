@@ -836,12 +836,16 @@ JIM_COLD static int room_for(uint32_t n)
     return 1;
 }
 
+JIM_COLD static void unalloc(void *p);
+
 JIM_COLD static void collect(void) /* frees what removed modules held, once the audio path has let go */
 {
     for (unsigned i = 0; i < PENDING; i++) {
         if ((pending[i].state || pending[i].bulk) && jim_audio_reached(pending[i].mark)) {
-            jim_mem_free(pending[i].state); /* every pool's, the synth's fast memory too (E140: it leaked) */
-            jim_mem_free(pending[i].bulk);
+            /* every pool's, the synth's fast memory too (E140: it leaked); an isolated module's own pages (E267: they
+             * leaked: a module placed a thirteenth time was refused, "no memory for its state") */
+            unalloc(pending[i].state);
+            unalloc(pending[i].bulk);
             pending[i].state = pending[i].bulk = 0;
         }
     }

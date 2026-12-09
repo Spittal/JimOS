@@ -42,6 +42,13 @@ _Static_assert(JIM_OP1_PAGES == 6u && offsetof(jim_op1_domain, next) == 16 && of
 /* The 1 MB pages a module may have (E235): the first page's MB 2-3, the second's MB 0-3. MB 1 of the first is the draw
  * window and, in its last 4 KB, the main loop's context page. */
 #define BIGS 6u
+/* Small pages in a row as one piece of a module's memory (E254, E267): a window holds one of them at a time, so a
+ * call that touches a third page of its memory takes a miss (crash_entry.S, about 180 cycles: E267). At most RUN_MAX; a
+ * need of RUN_PREFER pages or fewer takes them rather than a 1 MB page. */
+#define RUN_MAX 16u
+#ifndef RUN_PREFER
+#define RUN_PREFER 4u
+#endif
 
 /* Main loop only, rare: in SDRAM through the instruction cache (op1.ld's .text.unlikely), not in L1. */
 #define COLD __attribute__((cold))
@@ -284,8 +291,10 @@ COLD uint32_t jim_op1_isolate_take(jim_op1_domain *d, uint32_t bytes, uint32_t f
     /* The 4 MB page for what a 1 MB page would cut by a third or more; a little over 1 MB (a sampler's 6 s) gets 1 MB
      * and keeps the other three for other modules. */
     const uint32_t run = (bytes + SMALL - 1u) / SMALL;
-    if ((flags & JIM_OP1_TAKE_RUN) && bytes > SMALL && run <= 16u && (n = take_smalls(run)) >= 0) {
-        at = arena + (uint32_t)n * SMALL; /* E254: several small pages, each put in as it is touched */
+    if (bytes > SMALL && run <= ((flags & JIM_OP1_TAKE_RUN) ? RUN_MAX : RUN_PREFER) && (n = take_smalls(run)) >= 0) {
+        /* E254: several small pages, each put in as it is touched: a module's static data (up to 64 KB); E267: and
+         * anything up to 16 KB (an analyser's ring: eq's 12 KB, fwfft's 13 KB), which used to take a whole 1 MB page */
+        at = arena + (uint32_t)n * SMALL;
         size = run * SMALL;
         data = PAGE_4KB | WINDOW;
     } else if (bytes > MB + MB / 2u && arena2 && take_bigs(4) >= 0) {
@@ -296,6 +305,12 @@ COLD uint32_t jim_op1_isolate_take(jim_op1_domain *d, uint32_t bytes, uint32_t f
         at = big_at((uint32_t)n);
         size = MB;
         data = PAGE_1MB | WINDOW;
+    } else if (bytes > SMALL && (n = take_smalls(run < RUN_MAX ? run : RUN_MAX)) >= 0) {
+        /* E267: no 1 MB page free: up to 64 KB in small pages (a miss for each one a call touches beyond two), which
+         * holds all of a bulk up to that size, and sixteen times the single page a larger one used to be left with */
+        at = arena + (uint32_t)n * SMALL;
+        size = (run < RUN_MAX ? run : RUN_MAX) * SMALL;
+        data = PAGE_4KB | WINDOW;
     } else if ((n = take_small()) >= 0) { /* a small need, or no big page left: less, if the caller can do with it */
         at = arena + (uint32_t)n * SMALL;
         size = SMALL;
