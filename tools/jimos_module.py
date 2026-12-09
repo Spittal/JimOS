@@ -2,9 +2,9 @@
 """jimos module: the rudimentary package manager (ADR 0016 section 5; docs/modules.md), as tools/jimos.py's verb.
 
 usage:
-  jimos module list [--json]               every module: id, version, kind, ABI, built in (the simulator's and the
-                                           image's built-in modules, from modules/*/module.json and the compiled
-                                           descriptors)
+  jimos module list [--json]               every module: id, version, kind, ABI, whether it is in the default set the
+                                           firmware package seeds (ADR 0018; JIM_DEFAULT_MODULES in CMakeLists.txt),
+                                           from modules/*/module.json and the compiled descriptors
   jimos module info DIR|ID [--json]        one module's manifest (module.json) and what the build knows (state,
                                            memory, flags, controls), and its tests. DIR: modules/gears or gears;
                                            ID: org.jimos.gears
@@ -23,6 +23,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -129,15 +130,23 @@ def one_folder(args: list[str], usage: str) -> Path:
 
 # ---- list, info ----
 
+def default_set() -> set[str]:
+    """The folders the firmware package seeds (ADR 0018): JIM_DEFAULT_MODULES in the root CMakeLists.txt."""
+    text = (ROOT / "CMakeLists.txt").read_text()
+    match = re.search(r"set\(JIM_DEFAULT_MODULES([^)]*)\)", text)
+    return set(match.group(1).split()) if match else set()
+
+
 def rows() -> list[dict]:
     compiled = descriptors()
+    seeded = default_set()
     out = []
     for folder in folders():
         m = manifest(folder) or {}
         d = compiled.get(folder.name, {})
         out.append({"dir": f"modules/{folder.name}", "id": m.get("id", d.get("id")), "version": m.get("version"),
                     "kind": m.get("kind", d.get("kind")), "abi": m.get("abi", d.get("abi")), "name": d.get("name"),
-                    "built_in": True})
+                    "default": folder.name in seeded})
     return out
 
 
@@ -145,16 +154,16 @@ def cmd_list(args: list[str]) -> int:
     target = option(args, "--target", "sim")
     if target != "sim":
         return loader(["list"] + args) if has_loader() else usage_exit(
-            "list --target device waits for the module files' loader (M4.5): only the built-in modules for now")
+            "list --target device needs the module files' loader (tools/jimos_module_loader.py)")
     table = rows()
     if "--json" in args:
         print(json.dumps(table, indent=2))
         return 0
     width = max(len(r["id"] or "") for r in table)
-    print(f"{'id':{width}}  {'version':8} {'kind':9} abi  built in")
+    print(f"{'id':{width}}  {'version':8} {'kind':9} abi  default")
     for r in table:
         print(f"{r['id'] or '?':{width}}  {r['version'] or '?':8} {r['kind'] or '?':9} {r['abi']!s:4} "
-              f"{'yes' if r['built_in'] else 'no'}")
+              f"{'yes' if r['default'] else 'no'}")
     print(f"{len(table)} modules")
     return 0
 

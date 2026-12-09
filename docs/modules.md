@@ -1,6 +1,6 @@
 # A module's folder
 
-Every module, the built-in ones included, is one folder under `modules/`, laid out as a module developer's would be
+Every module is one folder under `modules/`, laid out as a module developer's would be
 (the owner, 2026-12-08: "a folder per module... packaged up and tested like we expect module developers to do it").
 The contract it implements is the module ABI ([ADR 0007](adr/0007-one-module-abi.md), `core/engine/include/jim/module.h`,
 ABI 7); its manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
@@ -37,7 +37,7 @@ modules/<dir>/
   descriptor stays what the unit runs.
 - `version` is semver, with ADR 0016's rules: *major* when a saved sound may sound different or a control moved,
   *minor* when something was added that leaves every saved sound as it was, *patch* for a fix that changes neither.
-  Shipping built-in modules started at 1.0.0; the prototypes (belt, toad, collage, fabric) at 0.1.0.
+  The default set's modules started at 1.0.0; the prototypes (belt, toad, collage, fabric) at 0.1.0.
 - `description`: one line, at most 160 characters. `name`: at most 12 (`JIM_NAME_MAX`).
 - Optional: `bulk_min`, the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or
   nothing); `cpu`, once the measuring tool exists (ADR 0016 section 4).
@@ -65,7 +65,7 @@ sessions in `tests/ui/` (`./jimos test`).
 ## Checking and building one
 
 ```sh
-./jimos module list                      # every module: id, version, kind, ABI, built in (--json)
+./jimos module list                      # every module: id, version, kind, ABI, in the default set (--json)
 ./jimos module info gears                # its manifest and computed fields (a folder, a folder name or an id; --json)
 ./jimos module test modules/gears        # exactly its tests on the host (--device: in the Blackfin simulator too)
 ./jimos module check modules/gears       # module.json against the descriptor, its layering, its tests (--device)
@@ -79,9 +79,27 @@ sessions in `tests/ui/` (`./jimos test`).
 (`tools/check_modules.py`, over `jimos-module-info`, a host program linking every module: `tools/module_info/`) and
 fails on a missing or invalid manifest, a difference, or a folder without a descriptor.
 
+## Where it runs: a file in the modules folder
+
+No module is linked into the image ([ADR 0018](adr/0018-module-files.md)). A module is installed when its `.jmod`
+is in the storage's `modules/<kind>/` folder: the unit reads the folder at every start and after disk mode's eject.
+
+```sh
+./jimos module install modules/gears --target device   # into modules/synth/ with the storage's own commands: loads now
+./jimos module remove org.jimos.gears --target device  # out of the folder: unloads now
+./jimos module push modules/gears --target device      # into RAM only, for developing and previewing: gone at power-off
+```
+
+The default set (`JIM_DEFAULT_MODULES` in the root CMakeLists.txt) ships in the firmware package as a payload and is
+seeded into the folder on the first start of each new set. A module the owner removed is never written back, and one
+the owner replaced is kept (ADR 0018, section 5). `jimos-os-empty` is the image with no payload: it starts with no
+modules, saying so. In the simulator, the modules are host libraries in the same `.jmod` wrapping, seeded the same
+way (`jimos-sim --seed none` starts it empty).
+
 ## Adding one
 
-1. `modules/<dir>/` as above; add `add_subdirectory(modules/<dir>)` to the root `CMakeLists.txt`.
+1. `modules/<dir>/` as above; add `add_subdirectory(modules/<dir>)` to the root `CMakeLists.txt`, and its folder name
+   to `JIM_DEFAULT_MODULES` there if it ships in the default set.
 2. Its library links only `jim_engine_api`, `jim_dsp` and, to draw, `jim_gfx` and `jim_ui` (`tools/check_layers.py`).
 3. `module.json`, then `./jimos module check modules/<dir>`.
 4. A benchmark entry in `bench/` for an audio module.

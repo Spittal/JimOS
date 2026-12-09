@@ -9818,3 +9818,132 @@ saved. Figures are from the log's 10-second report of each place's share of the 
 **Result.** A loaded module costs what a built-in one costs, within the meter's resolution (1 per mille, about 0.8 %
 of chef's figure). Both run from SDRAM through the instruction cache (E109). The block holding chef's code and data
 is the core's to place: the first push put it at the region's start, and the second, its replacement, after it.
+
+## E225: The default set as a payload in the image; no module linked in (2026-12-08)
+
+**Done** (ADR 0018, rewritten).
+- `JIM_OS_IMAGE_LIBS` is the core and its export table: no module is linked into any jimos-os image.
+- `tools/mkjmod.py` now builds every module of the tree. Five were refused before:
+  - the sampler, the library, drumsampler and the tape: their descriptors' macros (`BULK_BYTES`, `TAPE_ENDLESS`)
+    were taken for callbacks. Only the function fields are read now.
+  - bricks: its `process` was counted at 556 bytes of stack, through `render_on_stack`, which tools/stack_calls.json
+    lists as unreached. mkjmod honours that list now, as check_stack does.
+- Every module file is built against `jimos-os-empty` (the image with no payload), so the payload never depends on
+  itself.
+- `tools/mkseed.py` packs the default set (`JIM_DEFAULT_MODULES`: 36 modules) into one payload ("JSED" 1). `seed.S`
+  puts it in `.sdram_rodata.seed`; every jimos-os image but `-empty` carries it.
+
+**Sizes** (the linker's map and the LDRs):
+
+| | bytes |
+|---|---|
+| jimos-os.ldr, every module linked in (b4b9506) | 594,848 |
+| jimos-os.ldr, the payload (now) | 711,848 |
+| jimos-os-empty.ldr | 280,316 |
+| the payload (36 files) | 431,324 |
+| the default set's blocks, loaded | 368,212 |
+| the module code region (0x6F380 to 1 MB) | 593,024 |
+
+- The default set fits the module code region with 224,812 bytes to spare: the region needn't grow.
+- The payload lies at 0x02000000-0x020694DC. `__sdram_used_end` is 0x0213EAC0, under 0x02400000.
+- Every image is under the RAM run's 1 MB staging (ramrun.c, E45) and mkpkg's 8 MB.
+- The package is still one LDR in TE's container: S2's rules are untouched.
+
+## E226: The seed rules, and the simulator's modules as files (2026-12-08)
+
+**The simulator** links no module either:
+- Every module builds as a host library (`jim_sim_<dir>`), wrapped in a machine-1 `.jmod` (`mkjmod.py host`).
+- `seed.bin` beside jimos-sim is the simulator's payload. It is seeded into the simulated storage's `modules/` at
+  start, under the unit's rules, by the same code (`core/os/src/modules.c`).
+- macOS takes about 80 ms to verify a new library at its first `dlopen`. The simulator keeps each library in TMPDIR
+  under its content's hash, so a session starts in 0.05 s, not 3 s.
+- The storage page's figures and the library's walk leave out `modules/` and `system/`. Every session and golden
+  stays as it was.
+
+**`tests/ui/seed_rules.jss`**, with two test payloads (`seed-old`: drive, delay, chef and eq at 1.0.0; `seed-new`:
+drive, delay and chef at 1.0.1, eq at 1.0.0, and halo, new):
+- The first start writes all four, and the record names them.
+- The owner removes delay and replaces chef with another file (chef 2.0.0). Under `seed-new`:
+  - delay, removed, isn't written back;
+  - chef, replaced, is kept;
+  - drive, untouched, goes to 1.0.1;
+  - eq, the same version and file, is left alone;
+  - halo, never seeded, is written.
+- `seed-old` again doesn't take drive back to 1.0.0.
+- With the record deleted, only the missing delay is written back; the files already there are kept as the owner's.
+- The effects list shows what the folder holds after each step.
+
+## E227: JimOS with no modules (2026-12-08)
+
+**In the simulator** (`tests/ui/no_modules.jss`, `--seed none`; golden `no-modules.png`):
+- The start screen comes down on "no modules installed", with how to add some (`copy .jmod files into
+  modules/<kind>/`; `in disk mode: shift + help, storage`). The bar reads "synth / no modules".
+- Every mode key, the keyboard, the encoders, help, the tape's transport and the inputs list (empty: "no inputs"):
+  nothing crashes, and the audio is silent and on time.
+- The settings and the storage page work.
+- Gears put into the folder plays at once; taken out, it is gone again, and the page says so.
+
+**On the unit** (jimos-os-empty, run from RAM, with an empty modules folder):
+- `start screen down at 1800 ms`. The log said each place was left empty, then `no modules installed: add them in
+  disk mode (modules/<kind>/) or with jimos module install`.
+- The screen showed the same page as the simulator. The mode keys, the keyboard and the encoders were all safe.
+- Audio: `late 0`, cpu 11/16 per mille.
+- `jimos module install` for gears and the mixer: both loaded at once, and gears played (a peak in the next report).
+  `jimos module remove` for both: unloaded, sources none, the bar said "removed: mixer", and the page went back to
+  "no modules installed".
+
+## E228: Seeding and boot on the unit (2026-12-08)
+
+**Setup.** jimos-os (the payload) run from RAM. The unit had no `modules/` or `system/` folder. The saved setup was
+the owner's heavy one: collage with FWFFT, opto, moon, drive and chef on the synth; drumsynth with drive and FWFFT;
+the master with drive, opto and reverb.
+
+**First start:**
+- `seed: the image's modules: 36 written, 0 already there, 0 left as you left them`, at 0.706 s. The writes went to
+  the storage's queue, in one main-loop pass of 86 ms, before the setup was restored.
+- `36 modules loaded from the modules folder (36 linked from the image's copy)`: none read back from the NAND.
+- The setup was restored at 0.832 s (0.892 s before). `start screen down at 1801 ms`: the same as with every module
+  linked in (1801 ms).
+
+**chef removed** with `jimos rm`: `unloaded org.jimos.chef: its file is gone`, while playing.
+
+**Second start** (the record's key equal to the payload's):
+- No seed lines: nothing was looked at.
+- `35 modules loaded`: chef, removed, wasn't written back.
+- `start screen down at 1802 ms`.
+
+**install, push, remove** (`jimos module`, on chef):
+- install: `loaded org.jimos.chef (disk)`.
+- push over it: `replaced org.jimos.chef (usb)`.
+- remove: the file left the folder; the pushed chef kept playing until the next start, as a push does.
+
+**Not measured:** how long TE-BOOT takes to read the image's 117,000 more bytes from the NAND.
+
+**Afterwards:** every file the tests wrote was removed with `jimos rm`: each module file, the kinds' folders,
+`modules/` and `system/` with the record. The unit's files were back to what they were before, except the saved
+setup: it was saved while every module was unloaded, so its places are now empty.
+
+## E229: The main loop and audio with every module a file, on the unit (2026-12-08)
+
+**Setup.** The same setup, a c4+e4+g4 chord held for 12 s (`jimos do`), against b4b9506 (every module linked in)
+on the same unit. chef was absent in both runs (removed from the folder, as it was absent from b4b9506's image).
+The chord spans two 10-second reports in each run, so the two reports are added.
+
+| | linked in (b4b9506) | files (now) |
+|---|---|---|
+| audio cpu mean, the two reports, per mille | 695 + 731 = 1426, and 693 + 737 = 1430 | 620 + 817 = 1437 |
+| audio cpu peak, per mille | 870-880 | 864-870 |
+| late | 0 | 0 |
+| the places' sum while playing ("all") | 775, 801 | 809, 788 |
+| frames drawn over the two reports | 272, 279 | 280 |
+| present mean while playing | 26.3 ms | 27.3 ms |
+| draw mean while playing | 18.5-19.2 ms | 19.9 ms |
+| frame wall | 21 frames a second | 21 frames a second |
+| idle, the places' sum | 511-515 | 520 (chef absent) |
+
+- Each place's figure is within 1-2 per mille of its figure linked in (collage 15-16 idle; FWFFT 177-181; reverb
+  81-85; the tape 34-35).
+- **Result:** within the meters' noise, the audio, the main loop and the screen cost what they did with every
+  module linked in. Both runs code from SDRAM through the instruction cache (E109). The display's lateness counter
+  read 1 in one window, as b4b9506's read 2 in one of its windows.
+- With chef present (the first start), chef took 111-119 per mille, as E219 measured.

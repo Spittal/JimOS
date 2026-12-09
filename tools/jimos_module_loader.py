@@ -4,16 +4,16 @@ verbs it doesn't know. The module file's format is tools/mkjmod.py's.
 
 usage:
   jimos module push MODULE [--target device|emu|sim] [--modules DIR]
-        into RAM, now: the unit (or op1emu) loads it at its next main-loop pass, replacing a module of its id (built in
-        or loaded) where it plays, at a block boundary; nothing persists (a restart forgets it). On the unit: the file
-        staged with request 4's chunks, then request 15 (SAFETY.md S5's developer commands); what the unit did is
-        printed. --target sim: the module built as a host library and put in the folder a running `jimos sim` watches
+        into RAM, now, for developing and previewing: the unit (or op1emu) loads it at its next main-loop pass,
+        replacing a module of its id where it plays, at a block boundary; nothing persists (power-off forgets it, and
+        unloading it brings back the modules folder's file of its id). On the unit: the file staged with request 4's
+        chunks, then request 15 (SAFETY.md S5's developer commands); what the unit did is printed. --target sim: the module built as a host library and put in the folder a running `jimos sim` watches
         (DIR, default build/host/sim-modules), which loads it at once.
   jimos module install MODULE [--target device|emu]
         into the unit's modules folder (modules/<kind>/<id>.jmod) with the storage's own file commands: it loads now,
         and at every start. A file it replaces is kept in build/modules/backup/ first.
   jimos module remove ID [--target device|emu]
-        its file out of the modules folder: the unit unloads it (a built-in module of that id comes back).
+        its file out of the modules folder: the unit unloads it (another of its kind takes its place, or none).
   jimos module list --target device|emu    the module files in the unit's modules folder
   jimos module info X.jmod [--json]        what a module file holds (tools/mkjmod.py info)
 

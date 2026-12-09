@@ -47,7 +47,7 @@ beside another takes a worktree (`scripts/worktree.sh NAME`), removed with its b
 
 ```sh
 ./jimos test                # the simulator sessions (tests/ui/*.jss): the whole OS, headless, against goldens
-./jimos module list         # every module (ADR 0016): id, version, kind, ABI; info DIR|ID, test DIR, check DIR, build DIR
+./jimos module list         # every module (ADR 0016): id, version, kind, ABI; info DIR|ID, test DIR, check DIR, build DIR; install|remove|push --target device (ADR 0018)
 ./jimos ui --do "press drum; turn enc1 5"        # what is on screen, as JSON
 ./jimos screenshot out.png --do "down help"     # the screen as a PNG (look at it)
 ./jimos record out.mp4 --do "press drum; down c4; wait 1s; up c4"   # a video: the screen in a drawing of the unit, keys lit, the sound
@@ -126,6 +126,9 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    name, description, license, authors) whose id, kind, name and abi equal the descriptor's (`scripts/check.sh`
    checks them).
 2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp` (and `jim_gfx`, `jim_ui` to draw); add it to the root.
+   No module is linked into the image (ADR 0018): each is a `.jmod` file in the storage's `modules/<kind>/`. To ship
+   it, add its folder to `JIM_DEFAULT_MODULES` (the root CMakeLists.txt): the firmware package seeds that set. On
+   the unit: `./jimos module install modules/<name> --target device` (`push`: into RAM only, gone at power-off).
 3. Its tests in the folder, `tests/test_<name>.c` (golden hash plus block-size invariance), added with
    `jim_module_test` in its `CMakeLists.txt`; `./jimos module check modules/<name>` checks the manifest, the layering
    and runs exactly its tests (`--device`: in the Blackfin simulator too). And a benchmark entry.

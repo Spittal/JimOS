@@ -44,6 +44,8 @@ while it is used. L1 is still faster when the cache is busy (a sampler streaming
 | `.slow` | 16.4 MB | the album's share (6 MB); shared: samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs, Gears' screen (85 KB, E157) |
 | `.slow`'s top | 4.5 MB | the storage's index and write queue (ADR 0011) |
 | `.disk` | 3 MB | disk mode's (E159): the volume's FATs and root, the cluster map, the snapshot, the spool's open segment |
+| module code | 579 KB | from the image's code's end (0x6F380) to 1 MB: every module file's code and constants (ADR 0018); the default set takes 360 KB (E225) |
+| `.sdram_rodata.seed` | 421 KB | the default set's payload (0x02000000-0x020694DC), seeded into the modules folder (ADR 0018); none in `jimos-os-empty` |
 
 ## The contract for modules (ABI 7, ADR 0013)
 
