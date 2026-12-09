@@ -194,7 +194,7 @@ static void test_radio(void)
         jim_state_reduce(&w, &a);
         CHECK_EQ_I(w.radio, steps[i].kept);
         CHECK_EQ_I(w.radio_value, steps[i].kept_value);
-        CHECK_EQ_I(w.state.changed_by, steps[i].kept ? 4 : 0);
+        CHECK_EQ_I(w.state.changed_by, 0); /* the radio's: not the transport's to name */
     }
     jim_state_work w;
     jim_state_init(&w);
@@ -215,7 +215,7 @@ static void test_take(void)
     jim_state_reduce(&w, &a);
     CHECK_EQ_I(w.take, 1);
     CHECK_EQ_I(w.take_id, 37);
-    CHECK_EQ_I(w.state.changed_by, 5);
+    CHECK_EQ_I(w.state.changed_by, 0); /* the input's: not the transport's to name */
     a = act(JIM_ACTION_HOST_INPUT_TAKE, 40, 5); /* two in a chunk: the last wins */
     jim_state_reduce(&w, &a);
     CHECK_EQ_I(w.take_id, 40);
@@ -225,7 +225,9 @@ static void test_take(void)
     CHECK_EQ_I(w.take, 0);
 }
 
-/* Who asked last is kept; something that isn't an action changes nothing, its sender included. */
+/* Who changed the transport last is kept; something that isn't an action changes nothing, its sender included, and
+ * neither does another service's action (it was every accepted action: after the safe area was set, a module that
+ * had set the tempo read "the core" and took its own tempo for someone else's). */
 static void test_changed_by(void)
 {
     jim_state_work w;
@@ -241,6 +243,35 @@ static void test_changed_by(void)
     a = act(JIM_ACTION_SET_METER, 99, 4); /* out of range: not applied, nobody named */
     jim_state_reduce(&w, &a);
     CHECK_EQ_I(w.state.changed_by, 9);
+    /* accepted, and not the transport's: applied, the transport's last asker as it was */
+    static const struct {
+        uint8_t type;
+        int32_t value;
+    } others[] = {
+        { JIM_ACTION_SET_SAFE_AREA, 0 },        { JIM_ACTION_HOST_INPUT_MONITOR, 1 }, { JIM_ACTION_HOST_INPUT_GAIN, 6 },
+        { JIM_ACTION_HOST_RADIO_TUNE, 9030 },   { JIM_ACTION_HOST_RADIO_SEEK, 1 },    { JIM_ACTION_HOST_INPUT_TAKE, 3 },
+    };
+    for (unsigned i = 0; i < sizeof others / sizeof others[0]; i++) {
+        a = act(others[i].type, others[i].value, (uint8_t)(i & 1u ? 4 : 0));
+        jim_state_reduce(&w, &a);
+        CHECK_EQ_I(w.state.changed_by, 9);
+    }
+    CHECK_EQ_I(w.radio, JIM_ACTION_HOST_RADIO_SEEK); /* they were applied */
+    CHECK_EQ_I(w.take_id, 3);
+    /* every transport action names its asker */
+    static const struct {
+        uint8_t type;
+        int32_t value;
+    } transport[] = {
+        { JIM_ACTION_SET_TEMPO, 12000 }, { JIM_ACTION_SET_METER, 3 }, { JIM_ACTION_SET_RATE, 70000 },
+        { JIM_ACTION_START, 0 },         { JIM_ACTION_STOP, 0 },      { JIM_ACTION_ARM, 1 },
+        { JIM_ACTION_RECORD, 1 },        { JIM_ACTION_LOCATE, 0 },
+    };
+    for (unsigned i = 0; i < sizeof transport / sizeof transport[0]; i++) {
+        a = act(transport[i].type, transport[i].value, (uint8_t)(20u + i));
+        jim_state_reduce(&w, &a);
+        CHECK_EQ_I(w.state.changed_by, 20u + i);
+    }
     a = act(JIM_ACTION_START, 0, 0);
     jim_state_reduce(&w, &a);
     CHECK_EQ_I(w.state.changed_by, 0);

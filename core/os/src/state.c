@@ -133,5 +133,21 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
     default:
         return; /* not an action: nothing changed, nobody to name */
     }
-    w->state.changed_by = a->from;
+    /* Who changed the transport last: named only by a transport's action. Another service's (the safe area, the
+     * input, the radio) leaves it, so a module can still tell its own tempo from someone else's afterwards. */
+    switch (a->type) {
+    case JIM_ACTION_SET_TEMPO:
+    case JIM_ACTION_SET_METER:
+    case JIM_ACTION_SET_RATE:
+    case JIM_ACTION_START:
+    case JIM_ACTION_STOP:
+    case JIM_ACTION_ARM:
+    case JIM_ACTION_RECORD:
+    case JIM_ACTION_LOCATE:
+    case JIM_ACTION_SET_GROOVE:
+        w->state.changed_by = a->from;
+        break;
+    default:
+        break;
+    }
 }

@@ -11178,3 +11178,16 @@ line; pushed with `grant screen-set`: given).
 **Not done:** nothing on the unit (another lane holds it). To check there: an old grants file still grants; `install
 --grant storage` writes the line and the module has its table after the restart; `push --grant`; a rebuilt file has
 lost its grants.
+
+## E274: The transport's `changed_by` changes only with the transport (2026-12-09, grants lane)
+
+The reducer (`jim_state_reduce`, state.c) wrote `changed_by` for every accepted action. After another service's
+request (the safe area, the input's gain, a radio tune) the transport's state said "the core" or that module, and a
+module that had set the tempo, comparing `changed_by` with its `who`, took its own tempo for someone else's.
+- Now only the transport's actions name their asker: tempo, meter, rate, start, stop, arm, record, locate, groove.
+- `tests/test_state.c`, `test_changed_by`: six other services' actions, accepted and applied, leave it; each of eight
+  transport actions sets it; an action refused or unknown leaves it (as before). The radio's and the take's tests
+  expected the old behaviour and say the new.
+- `modules/status`' second page ("by") reads it; no module in the tree decides by it yet. Its golden
+  `status-system.png` changed there and was looked at: "by module 2" (a module asked the transport last in that
+  session) where it said "by the core" (the last action of any kind was the core's, the input's route).
