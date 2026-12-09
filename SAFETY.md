@@ -431,6 +431,45 @@ from this project.
   - `tools/check_safety.py` (forbidden file types, OTP-sized dumps);
   - review.
 
+### S10. Loaded modules (proposed: ADR 0019, pending the owner's review)
+
+A module built into the image is reviewed with it and runs as the core's own
+code. A module loaded from the disk or over USB (`.jmod`) is code nobody here
+reviewed: it must never be able to break either goal, whatever it contains.
+
+- **It runs in user mode** (PRM rev 2.2 ch. 3): every callback the core makes
+  into it goes through the isolated call (`platform/op1/src/isolate_entry.S`).
+  In user mode no MMR can be reached (p3-4: any access is an exception) and no
+  protected instruction runs (p16-3: RTI, RTX, RTN, RTE, CLI, STI, RAISE,
+  IDLE). So it can't reach a chip, a pin, the NAND, OTP or the panel: every
+  path to them is an MMR the core alone can touch, under S1-S4 and S8.
+- **It writes only its own memory.** The data CPLBs (ch. 6, p6-63) mark no
+  page of the core's writable in user mode; only the module's windows (its
+  state, its exchange buffers, its stacks: the isolation arena, `isolate.c`)
+  are. A write anywhere else is a protection exception (EXCAUSE 0x23).
+- **It has a budget.** The core timer (HRM rev 1.2 ch. 11) stops a callback
+  that runs over its budget: from the audio path a fraction of a block, from
+  the main loop 100 ms.
+- **A fault or an overrun unloads it**: the call returns to the core, the
+  module is never entered again, its name and what it did go to the log and
+  the screen, and the OS goes on (audio included).
+- **What the core restores** after every call: the loop and circular-buffer
+  registers (a module could leave them pointing into supervisor code), and
+  CYCLES (writable in user mode, p21-29; S8's waits count on it).
+- **What it may call** is only the export table's services, each checking
+  its arguments as coming from untrusted code; none of them writes an MMR on
+  its behalf except through the rules above (S4's allowlist, S8's pins).
+- **Static checks** of the `.jmod` before loading (no protected instruction,
+  no MMR address in its code or relocations) come first, but are never the
+  protection: a pointer computed at run time defeats them.
+- **Built-in modules** stay in supervisor mode; this rule is for code from
+  outside the image.
+- **Enforced by:** the user-mode call and its handlers
+  (`platform/op1/src/isolate_entry.S`, `isolate.c`, `crash_entry.S`), the
+  CPLB tables (`cache.c`), and the test image `jimos-os-isolatetest` (E220):
+  a module reading an MMR, writing the core's memory, spinning on the audio
+  path and in the main loop, and moving CYCLES, each caught on the unit.
+
 ## Changing these rules
 
 - Changes to this file, `tools/check_safety.py` or `panel_sequence.def` go
