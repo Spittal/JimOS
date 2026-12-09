@@ -416,6 +416,18 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
             isolating = 1;
         }
     }
+    /* E254: an isolated module's data and bss (its static variables) go in its own memory, where its code may write
+     * them: its block is with the code, which user mode only reads. Linked again with them there. */
+    if (isolating && block && (f.requests & JIM_MODFILE_DATA_APART) && f.block_bytes > f.data_at &&
+        f.descriptor < f.data_at && jim_isolate_has_memory(m)) {
+        void *statics = jim_isolate_statics(m, f.block_bytes - f.data_at);
+        const jim_module *again = 0;
+        no = !statics ? "no room for its data in the isolation arena"
+                      : jim_modfile_link_apart(file, &f, block, statics, mods.exports, mods.export_count, &again);
+        if (!no && mods.code_written) {
+            mods.code_written(block, f.block_bytes);
+        }
+    }
     mods.denied[0] = 0; /* not `no` here: enter's reason in its place */
     mods.entering = no ? 0 : m; /* ADR 0020: what its file declares, given from its first config */
     mods.entering_caps = f.requests & JIM_MODFILE_CAPS;

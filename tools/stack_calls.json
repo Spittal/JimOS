@@ -109,6 +109,15 @@
     "core/os/src/isolate.c open": [
       "platform/op1/src/isolate_ops.c:open_domain"
     ],
+    "core/os/src/isolate.c take": [
+      "platform/op1/src/isolate_ops.c:take"
+    ],
+    "core/os/src/isolate.c give": [
+      "platform/op1/src/isolate_ops.c:give"
+    ],
+    "core/os/src/isolate.c wipe": [
+      "platform/op1/src/isolate_ops.c:wipe"
+    ],
     "core/os/src/isolate.c exchange": [
       "platform/op1/src/isolate_ops.c:exchange"
     ],

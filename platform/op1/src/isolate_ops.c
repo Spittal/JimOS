@@ -12,7 +12,8 @@ void jim_op1_isolation_start(void);
 #define ARENA 0x03C00000u
 #define ARENA2 0x01C00000u
 
-/* In SDRAM (L1 bank A is full), not loaded or zeroed: set at start. */
+/* In SDRAM (L1 bank A is full), set at start: the core's write-back page, which crash_entry.S's miss handler may
+ * read (entry 1, locked: E252). */
 static jim_op1_domain domains[JIM_ISOLATED_MAX] __attribute__((section(".sdram")));
 static uint8_t used[JIM_ISOLATED_MAX] __attribute__((section(".sdram")));
 
@@ -20,36 +21,30 @@ static uint32_t call(void *domain, const void *fn, const uint32_t *args, uint32_
                      uint32_t flags, jim_isolate_end *end)
 {
     jim_op1_ucall_result r;
-    const uint32_t s = jim_op1_isolate_call((const jim_op1_domain *)domain, (uint32_t)fn, args, nargs, budget,
+    const uint32_t s = jim_op1_isolate_call((jim_op1_domain *)domain, (uint32_t)fn, args, nargs, budget,
                                             flags & JIM_ISOLATE_DRAW ? JIM_OP1_DRAW : 0u, &r);
     end->status = s;
     end->ret = r.ret;
-    end->cause = r.cause;
-    end->pc = r.pc;
-    end->addr = r.addr;
     end->elapsed = r.elapsed;
-    end->gates = r.gates;
-    end->levels = r.levels;
-    end->context = r.context;
+    end->gates = 0;
+    if (s != JIM_OP1_UCALL_RETURNED) { /* E253: the rest is set, and read, only for a call that ended otherwise */
+        end->cause = r.cause;
+        end->pc = r.pc;
+        end->addr = r.addr;
+        end->levels = r.levels;
+        end->context = r.context;
+    }
     return s;
 }
 
-static void *open_domain(uint32_t home_bytes, uint32_t bulk_bytes, void **home, uint32_t *home_got, void **bulk,
-                         uint32_t *bulk_got)
+static void *open_domain(void)
 {
     for (unsigned i = 0; i < JIM_ISOLATED_MAX; i++) {
-        if (used[i]) {
-            continue;
+        if (!used[i]) {
+            used[i] = 1;
+            jim_op1_isolate_open(&domains[i]);
+            return &domains[i];
         }
-        jim_op1_domain *d = &domains[i];
-        if (jim_op1_isolate_open(d, home_bytes, bulk_bytes, bulk_got) != 0) {
-            return 0;
-        }
-        used[i] = 1;
-        *home = (void *)d->home;
-        *home_got = d->home_bytes;
-        *bulk = d->bulk ? (void *)d->bulk : 0;
-        return d;
     }
     return 0;
 }
@@ -61,10 +56,25 @@ static void close_domain(void *domain)
     used[d - domains] = 0;
 }
 
+static void *take(void *domain, uint32_t bytes, uint32_t flags, uint32_t *got)
+{
+    return (void *)jim_op1_isolate_take(domain, bytes, flags & JIM_ISOLATE_TAKE_RUN ? JIM_OP1_TAKE_RUN : 0u, got);
+}
+
+static void give(void *domain, void *page)
+{
+    jim_op1_isolate_give(domain, (uint32_t)page);
+}
+
+static void wipe(void *domain, void *p, uint32_t bytes)
+{
+    jim_op1_isolate_wipe(domain, (uint32_t)p, bytes);
+}
+
 static void *exchange(void *domain, uint32_t *bytes, int *audio)
 {
     uint32_t n = 0;
-    void *x = jim_op1_isolate_exchange((const jim_op1_domain *)domain, &n);
+    void *x = jim_op1_isolate_exchange((jim_op1_domain *)domain, &n);
     *bytes = n;
     *audio = n == JIM_OP1_CONTEXT_BYTES - JIM_OP1_STACK_AUDIO;
     return x;
@@ -75,7 +85,7 @@ static int readable(const void *p, uint32_t bytes)
     return jim_op1_readable((uint32_t)p, bytes);
 }
 
-static const jim_isolation_ops ops = { call, open_domain, close_domain, exchange, readable,
+static const jim_isolation_ops ops = { call, open_domain, close_domain, take, give, wipe, exchange, readable,
                                        jim_op1_isolate_draw_window };
 
 void jim_op1_isolation_start(void)

@@ -22,8 +22,6 @@
 #define POSTS 16u        /* requests a call may make (config.post), as the core's own queue a context */
 #define TEXT 64u         /* show()'s text, at most */
 #define LIST_WORDS 32768u /* a drawing call's list, at most (the unit's frame list's size: hal_op1.c) */
-#define SMALL_HOME 4096u /* a home in a 4 KB page if this many places' states fit */
-#define PLACES_HINT 4u
 
 #define LOG_LINES 2u /* log lines a call may write (ADR 0020's log service: config.log), more dropped */
 
@@ -40,11 +38,14 @@ typedef struct {
 typedef struct {
     const jim_module *m;
     void *domain;
-    uint8_t *home, *bulk;
-    uint32_t home_bytes, bulk_bytes;
     const uint8_t *block;
     uint32_t block_bytes;
-    jim_arena states, bulks;
+    struct { /* E252: its own memory, pages the platform gave (base null: none), each split among its states and bulks */
+        uint8_t *base;
+        uint32_t bytes;
+        jim_arena a;
+    } page[JIM_ISOLATE_PAGES];
+    void *statics; /* E254: its file's data and bss, in one of its pages from its load to its close */
     volatile uint8_t dead;
     uint8_t reported, closing, open;
     jim_isolate_end end;
@@ -256,6 +257,8 @@ JIM_COLD void jim_isolate_config(const jim_module *m, jim_module_config *config)
 
 typedef uint32_t (*direct6)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 
+static uint8_t init_now; /* the main loop's call being made is an init(): its budget (JIM_ISOLATE_BUDGET_INIT) */
+
 /* fn(args) for `r`, begun: its status and how it ended (or asked a service). */
 static uint32_t start(rec_t *r, const void *fn, const uintptr_t *args, uint32_t n, int audio, uint32_t flags,
                       jim_isolate_end *e)
@@ -276,7 +279,10 @@ static uint32_t start(rec_t *r, const void *fn, const uintptr_t *args, uint32_t 
     for (uint32_t i = 0; i < n && i < 6u; i++) {
         a[i] = (uint32_t)args[i];
     }
-    return ops->call(r->domain, fn, a, n, audio ? JIM_ISOLATE_BUDGET_AUDIO : JIM_ISOLATE_BUDGET_MAIN, flags, e);
+    const uint32_t budget = audio      ? JIM_ISOLATE_BUDGET_AUDIO
+                            : init_now ? JIM_ISOLATE_BUDGET_INIT
+                                       : JIM_ISOLATE_BUDGET_MAIN;
+    return ops->call(r->domain, fn, a, n, budget, flags, e);
 }
 
 /* 0 and *ret, or -1: it ended otherwise and is dead from now on (the main loop names and unloads it). */
@@ -349,7 +355,9 @@ JIM_COLD void jim_isolated_init(const jim_module *m, void *state, const jim_modu
     rec_t *r = find(m);
     exchange_t x = begin(r, 0);
     const uintptr_t a[2] = { P(state), P(config) };
+    init_now = !x.audio;
     (void)(r ? run(r, FN(m->init), a, 2, x.audio, 0) : -1);
+    init_now = 0;
     end(&x, state);
 }
 
@@ -622,8 +630,12 @@ static int in_range(const void *p, uint32_t bytes, const void *lo, uint32_t span
 
 static int mine(const rec_t *r, const void *p, uint32_t bytes)
 {
-    return in_range(p, bytes, r->block, r->block_bytes) || in_range(p, bytes, r->home, r->home_bytes) ||
-           in_range(p, bytes, r->bulk, r->bulk_bytes);
+    for (unsigned i = 0; i < JIM_ISOLATE_PAGES; i++) {
+        if (r->page[i].base && in_range(p, bytes, r->page[i].base, r->page[i].bytes)) {
+            return 1;
+        }
+    }
+    return in_range(p, bytes, r->block, r->block_bytes);
 }
 
 /* A string of the module's own memory, ending within 128 bytes (null: allowed if `may_be_null`). */
@@ -830,22 +842,8 @@ JIM_COLD int jim_isolate_open(const jim_module *m, const void *block, uint32_t b
         no = block ? descriptor_check(r) : 0; /* a host library (the simulator): nothing to check it against */
     }
     if (r && !no && ops) {
-        const uint32_t state = (m->state_size + 31u) & ~31u;
-        const uint32_t home = state * PLACES_HINT <= SMALL_HOME ? SMALL_HOME : state * PLACES_HINT + 1024u;
-        void *h = 0, *b = 0;
-        uint32_t hb = 0, bb = 0;
-        r->domain = ops->open(home, m->bulk_size, &h, &hb, &b, &bb);
-        if (!r->domain) {
-            no = "no room in the isolation arena";
-        } else {
-            r->home = h;
-            r->home_bytes = hb;
-            r->bulk = b;
-            r->bulk_bytes = bb;
-            const int bulk_inside = b && (uint8_t *)b >= (uint8_t *)h && (uint8_t *)b < (uint8_t *)h + hb;
-            jim_arena_init(&r->states, h, bulk_inside ? (uint32_t)((uint8_t *)b - (uint8_t *)h) : hb);
-            jim_arena_init(&r->bulks, b, bb);
-        }
+        r->domain = ops->open();
+        no = r->domain ? 0 : "too many isolated modules";
     }
     if (no) {
         if (why) {
@@ -859,12 +857,18 @@ JIM_COLD int jim_isolate_open(const jim_module *m, const void *block, uint32_t b
     return 0;
 }
 
-/* Its memory back once every state and bulk of it is free (a state freed late must never land in another module's
+JIM_COLD static int disown(rec_t *r, void *p);
+
+/* Its domain back once every state and bulk of it is free (a state freed late must never land in another module's
  * memory). */
 JIM_COLD static void release(rec_t *r)
 {
-    if (r->closing && r->open && jim_arena_largest(&r->states) >= r->states.size &&
-        jim_arena_largest(&r->bulks) >= r->bulks.size) {
+    for (unsigned i = 0; i < JIM_ISOLATE_PAGES; i++) {
+        if (r->page[i].base) {
+            return;
+        }
+    }
+    if (r->closing && r->open) {
         if (ops && r->domain) {
             ops->close(r->domain);
         }
@@ -886,18 +890,66 @@ JIM_COLD void jim_isolate_close(const jim_module *m)
             }
         }
         jim_isolated_count--;
+        if (r->statics) { /* E254: nothing runs its code any more */
+            (void)disown(r, r->statics);
+            r->statics = 0;
+        }
         release(r);
     }
+}
+
+/* E252: `bytes` of its own memory, zeroed: from a page it has, else from a new one. `least`: what it can do with (a
+ * state: all of it; a bulk: anything). *got what it has. */
+JIM_COLD static void *own(rec_t *r, uint32_t bytes, uint32_t align, uint32_t least, uint32_t flags, uint32_t *got)
+{
+    void *p = 0;
+    uint32_t n = (bytes + 31u) & ~31u;
+    *got = 0;
+    for (unsigned i = 0; i < JIM_ISOLATE_PAGES && !p; i++) {
+        p = r->page[i].base ? jim_arena_alloc(&r->page[i].a, n, align) : 0;
+    }
+    for (unsigned i = 0; i < JIM_ISOLATE_PAGES && !p && ops->take; i++) {
+        if (r->page[i].base) {
+            continue;
+        }
+        uint32_t size = 0;
+        uint8_t *base = ops->take(r->domain, n, flags, &size);
+        if (base && size < least) {
+            ops->give(r->domain, base);
+            base = 0;
+        }
+        if (!base) {
+            break;
+        }
+        r->page[i].base = base;
+        r->page[i].bytes = size;
+        jim_arena_init(&r->page[i].a, base, size);
+        n = n < size ? n : size & ~31u;
+        p = jim_arena_alloc(&r->page[i].a, n, align);
+    }
+    for (unsigned i = 0; i < JIM_ISOLATE_PAGES && !p && least < n; i++) { /* a bulk: the largest piece left in its pages */
+        const uint32_t largest = r->page[i].base ? jim_arena_largest(&r->page[i].a) & ~31u : 0u;
+        if (largest >= least && largest >= 32u) {
+            n = largest;
+            p = jim_arena_alloc(&r->page[i].a, n, align);
+        }
+    }
+    if (p) {
+        if (ops->wipe) {
+            ops->wipe(r->domain, p, n);
+        } else {
+            clear(p, n);
+        }
+        *got = n;
+    }
+    return p;
 }
 
 JIM_COLD void *jim_isolate_state(const jim_module *m, uint32_t bytes, uint32_t align)
 {
     rec_t *r = find(m);
-    void *p = r && ops && !r->closing ? jim_arena_alloc(&r->states, bytes, align) : 0;
-    if (p) {
-        clear(p, (bytes + 31u) & ~31u);
-    }
-    return p;
+    uint32_t got = 0;
+    return r && ops && !r->closing && bytes ? own(r, bytes, align, (bytes + 31u) & ~31u, 0, &got) : 0;
 }
 
 JIM_COLD void *jim_isolate_bulk(const jim_module *m, uint32_t want, uint32_t *got)
@@ -907,34 +959,49 @@ JIM_COLD void *jim_isolate_bulk(const jim_module *m, uint32_t want, uint32_t *go
     if (!r || !ops || r->closing || !want) {
         return 0;
     }
-    uint32_t n = want;
-    const uint32_t largest = jim_arena_largest(&r->bulks);
-    n = n < largest ? n : largest & ~31u;
-    void *p = n ? jim_arena_alloc(&r->bulks, n, 32u) : 0;
-    if (p) {
-        clear(p, n);
-        *got = n;
+    return own(r, want, 32u, 32u, 0, got);
+}
+
+/* `p` of `r`'s own memory given back: 1, or 0 if it isn't its. */
+JIM_COLD static int disown(rec_t *r, void *p)
+{
+    for (unsigned k = 0; r->open && k < JIM_ISOLATE_PAGES; k++) {
+        if (!r->page[k].base || !jim_arena_owns(&r->page[k].a, p)) {
+            continue;
+        }
+        jim_arena_free(&r->page[k].a, p);
+        if (jim_arena_largest(&r->page[k].a) >= r->page[k].a.size) { /* nothing of it in use: the page back */
+            if (ops && ops->give) {
+                ops->give(r->domain, r->page[k].base);
+            }
+            r->page[k].base = 0;
+            r->page[k].bytes = 0;
+        }
+        return 1;
     }
-    return p;
+    return 0;
 }
 
 JIM_COLD int jim_isolate_free(void *p)
 {
-    if (!p) {
-        return 0;
-    }
-    for (unsigned i = 0; i < JIM_ISOLATED_MAX; i++) {
-        rec_t *r = &recs[i];
-        if (!r->open) {
-            continue;
-        }
-        if (jim_arena_owns(&r->states, p) || jim_arena_owns(&r->bulks, p)) {
-            jim_arena_free(jim_arena_owns(&r->states, p) ? &r->states : &r->bulks, p);
-            release(r);
+    for (unsigned i = 0; p && i < JIM_ISOLATED_MAX; i++) {
+        if (disown(&recs[i], p)) {
+            release(&recs[i]);
             return 1;
         }
     }
     return 0;
+}
+
+JIM_COLD void *jim_isolate_statics(const jim_module *m, uint32_t bytes)
+{
+    rec_t *r = find(m);
+    uint32_t got = 0;
+    if (!r || !ops || r->closing || r->statics || !bytes) {
+        return 0;
+    }
+    r->statics = own(r, bytes, 32u, (bytes + 31u) & ~31u, JIM_ISOLATE_TAKE_RUN, &got);
+    return r->statics;
 }
 
 /* ---- a dead module ---- */
@@ -949,6 +1016,9 @@ JIM_COLD static const char *why(const jim_isolate_end *e)
     }
     if ((e->cause == 0x23u || e->cause == 0x26u) && e->addr >= 0xFFC00000u) {
         return "touched the hardware"; /* MMR space from user mode: 0x23 (PRM rev 2.2 p3-4) */
+    }
+    if ((e->cause & ~0x1Fu) == JIM_ISOLATE_BUS_ERROR) {
+        return "caused a bus error"; /* E251: a hardware error from its call (PRM rev 2.2 pp. 4-71 to 4-73) */
     }
     switch (e->cause) { /* EXCAUSE (Blackfin; PRM rev 2.2 Table 4-13) */
     case JIM_ISOLATE_BAD_LIST: return "drew what the library can't have";
@@ -971,13 +1041,14 @@ JIM_COLD void jim_isolate_describe(const jim_isolate_end *e, char *out, uint32_t
     if (e->cause == JIM_ISOLATE_BAD_LIST) {
         return; /* found after the call, in its list: no address, no place in its code */
     }
-    if (e->status == JIM_ISOLATE_FAULT && e->cause != 0x2Eu && e->cause != 0x21u) {
+    const int bus = (e->cause & ~0x1Fu) == JIM_ISOLATE_BUS_ERROR;
+    if (e->status == JIM_ISOLATE_FAULT && e->cause != 0x2Eu && e->cause != 0x21u && !bus) {
         jim_str_append(out, (int)max, " (");
         jim_hex(n, e->addr, 8);
         jim_str_append(out, (int)max, n);
         jim_str_append(out, (int)max, ")");
     }
-    jim_str_append(out, (int)max, " at ");
+    jim_str_append(out, (int)max, bus ? " near " : " at "); /* a bus error is registered some cycles late */
     jim_hex(n, e->pc, 8);
     jim_str_append(out, (int)max, n);
     if (e->levels || e->context) { /* where it was called from (IPEND), the context page it ran with */

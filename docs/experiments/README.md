@@ -10593,3 +10593,99 @@ scaffolds. `tests/test_modfile.c` has the unit cases (instructions, jumps, reloc
 
 Found on the way: the loader's layout check used `sizeof(jim_module)`, the host's 64-bit size when run on a
 computer; now `JIM_MODFILE_DESCRIPTOR` (280, asserted on the 32-bit target).
+
+**On the unit** (jimos-os-isolatetest from RAM, each bad file pushed with `jimos module push FILE.jmod`): all 29
+refused by the loader, in the log with the same words ("org.jimos.drive refused: its code: RTI at +0x388", "...: an
+address in the processor's registers at +0x388", "...: a jump, call or loop to outside its code or into an
+instruction at +0x388"); the good one "loaded org.jimos.drive (usb), isolated". The push's own answer cuts the reason
+at about 48 characters; the log has it whole.
+
+## E251: A module's bus error stops the module, not the OS (2026-12-09, harden lane)
+
+**The manual.** PRM rev 2.2 pp. 4-71 to 4-73: the hardware error interrupt (IVHW, level 5) is raised when a bus
+controller can't complete a transfer; RETI isn't the instruction's address ("a number of core clock cycles before");
+HWERRCAUSE is SEQSTAT's bits 18:14 (Table 4-11: 0x02 a system MMR, 0x03 "an access was attempted to reserved or
+uninitialized memory", 0x18 RAISE 5). ILAT is cleared by writing 1 with the IMASK bit 0 (p. 4-41). HRM rev 1.2 p. 7-7
+("Error Detection") and p. 7-26: an access above the SDRAM's size "results in an internal bus error and the access
+does not occur".
+
+**Before:** in a main-loop call IVHW was unmasked and went to the crash report (a restart); in an audio-path call it
+was masked, stayed latched and fired in the core's handler after the call: a restart blamed on the core.
+
+**Now** (isolate_entry.S): the user-mode mask has IVHW if the caller had it; EVT5 is `_jim_op1_hwerr`. Taken in user
+mode with a call open and HWERRCAUSE 0x03, it ends the call as a fault (cause 0x200 + HWERRCAUSE, `pc` RETI, "caused a
+bus error near ..."). At every call's end (`.Lrewind`, after an SSYNC) a latched IVHW with cause 0x03 is taken as the
+call's and cancelled. A call isn't made while one is latched already (the caller's). Anything else (cause 0x02 or
+0x18, which user mode can't cause; supervisor context) goes to the crash report as before. What can't be told apart:
+an error a handler or a DMA caused while a module's call was open counts as the module's.
+Also: the async banks' ICPLBs lost CPLB_USER_RD (cache.c): a module jumping there takes a protection exception
+(0x2B), never a fetch on the external bus.
+
+**On the unit:** `bad_bus` reads 0x04000000 (the first address above the 64 MB) through a window only the test
+gives it (a real module has no CPLB there: "read outside its memory"). From the audio path (returns at once) and from
+the main loop (works on after the read): both "stopped: a bus error", cause 0x203, the main-loop one after 0 turns
+of its loop (the error was taken before its next store); audio late 0, the OS ran on, every older bad-module test
+still passed in the same run.
+
+## E252: An isolated module's memory in pages, taken when a state or a bulk needs one (2026-12-09, harden lane)
+
+PRM rev 2.2 p. 6-54 ("Memory Pages"): a CPLB page is 1 KB, 4 KB, 1 MB or 4 MB. Before, a module got a home at load
+(a 4 KB page if four states fit, else one of six 1 MB pages) and a bulk: ten synths of the default set (states
+1.0-1.5 KB) each wanted a 1 MB page, loaded or played.
+
+**Now** a module holds up to six pages, each one CPLB's size, taken when a state or a bulk doesn't fit a page it has
+(4 KB for up to 4 KB; 1 MB above; the second arena page's 4 MB whole for more than 1.5 MB; a smaller one if none is
+free, as the ABI allows a bulk) and given back when nothing in it is in use. Loaded but placed nowhere, it holds
+none. The windows stay two (DCPLB 14, 15): the two pages its calls last touched; a call that touches another of its
+pages takes a miss, and crash_entry.S puts that page in (the domain's table is in the core's write-back page, entry
+1, locked). `JIM_ISOLATED_MAX` 40. init() from the main loop has its own budget, 400 ms (fabric's table build is
+100 ms; it overran the 100 ms one when audio was busy).
+
+**On the unit** (jimos-os-isolatetest: no payload, storage never mounted; the 36 module files pushed, 31 isolated, the
+tape, mixer, recorder and the two utilities `--privileged`): the synth's place walked through all ten synths, 3 s
+each, played over USB, the reverb isolated in the chain: every one placed (200-400 us; belt's first, its 1 MB
+cleared, 9 ms; fabric with its tables 103 ms) and played; audio late 0; DCPLB misses 4 000-6 000 a 10 s (the test's
+own good/empty pair: 1 730). Reverb isolated 91-92 per mille. With no 1 MB page free a bulk gets a 4 KB page (fabric
+then plays without its tables: its own rule for a short bulk).
+
+## E253: An isolated call's cost, by stage (2026-12-09, harden lane)
+
+CYCLES stamped into the frame at each stage (isolate_entry.S, `JIM_ISOLATE_STAMPS`, off in what ships). The cheapest
+empty main-loop call, device cycles, before: C before the entry 163, entry to the RTI 143, the module and its
+exception back 83, the exception's work 94, to IVG15 35, IVG15 to the RTS 73, C after 72 (663 with the stamps; 631
+without, E224). The events themselves are 15-20 cycles each; the rest is plain instructions at about 2.5 cycles each,
+MMR accesses the dearest.
+Cut: the timer armed with two MMR writes when no call is open (it is stopped and nothing is latched then); DCPLB_STATUS
+and the fault address read for a fault only; L0-L3 and the loop counters not cleared on the way in (the caller is
+compiled C); the result's fault fields copied only for a call that didn't return; the arguments copied as many as
+there are. **After, without stamps: main loop 589 cycles (631 before, -7 %); audio, mean in the running test 805
+(about 860 before), 617 at its cheapest.** What is left is three events and about 200 instructions; the SSYNC and
+ILAT read of E251 are in these figures.
+
+## E254: An isolated module's static variables in its own memory (2026-12-09, harden lane)
+
+Found with E252's walk: bricks, collage, fabric, gears, hottub, sink and toad "wrote outside its memory" at their
+first draw. Their `.bss` (a path and its words, 0.8-7 KB) was in their block, with the code, which user mode only
+reads. (Before, only modules without static data had been drawn isolated.)
+
+**Now** mkjmod lays the data out 32-aligned after a 32-byte gap and refuses a reference that lands on the other side
+of the data's start from its symbol; the header's requests bit 1 (`JIM_MODFILE_DATA_APART`) says so. The loader links
+an isolated module's file a second time with its data and bss in its own memory (`jim_isolate_statics`: one page, or
+up to 16 small pages in a row, kept from its load to its close; `jim_modfile_link_apart`). A privileged module's stay
+in its block. On the unit: all ten synths draw and play isolated (E252's run).
+
+**The metronome** was refused isolated ("a choice's name is outside its file"): its groove names are the library's
+`jim_groove_names`, an export. The check lets that list through; it loads isolated.
+
+## E255: The arena's second page: the trade (2026-12-09, harden lane; the owner decides)
+
+With E252 the arena's use is: MB 0 of the first page 255 small pages (states, small bulks, static data); MB 1 the
+draw window; six 1 MB pages for anything over 4 KB, two in the first page and four in the second (0x01C00000, taken
+from the bulk pool in E235: the tape 27 MB, 39 s; before, 31 MB, 45 s).
+- **Keep both** (as built): six bulks over 4 KB at once (or two and one of 4 MB: a drum sampler's 2.1 MB whole).
+- **Give the second back** (`ARENA2 0` in isolate_ops.c, op1.ld's bulk back to 31 MB): the tape's 45 s again; two
+  bulks over 4 KB at once, each at most 1 MB; the default set has eleven modules that want one (belt, delay,
+  drumsampler, eq, fabric, fwfft, halo, library, moon, reverb, sampler; 7.3 MB together), so an isolated set could
+  play two of them.
+- Not built: 1 MB pages shared by small bulks (eq's 12 KB and fwfft's 13 KB each take a whole one today).
+The default set ships privileged, so today the second page serves only modules the owner hasn't granted.

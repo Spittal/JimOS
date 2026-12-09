@@ -13,6 +13,12 @@
  *   before the access is made (p3-4), so nothing is ever written; even if it weren't, a read of DSPID changes nothing;
  * - bad_write: writes a word of the core's own memory (a sentinel in L1 bank A), checked unchanged after;
  * - bad_spin: loops for ever, from the audio path (budget 0.5 ms) and from the main loop (100 ms);
+ * - bad_bus (E251): READS a word just above the SDRAM (0x04000000), through a window this test alone gives it (a real
+ *   module has no CPLB there: its read is an exception, "read outside its memory"). The EBIU answers such an access
+ *   with a bus error "and the access does not occur" (HRM rev 1.2 p7-26, "SDRAM External Bank Size"; p7-7, "Error
+ *   Detection": no external bus cycle, so nothing on the board sees it), which the core takes as the hardware error
+ *   interrupt, HWERRCAUSE 0x03 (PRM rev 2.2 Table 4-11). From the audio path it returns at once (the error found at
+ *   the call's end); from the main loop it works on for a while (the error taken while it runs);
  * - bad_clock: moves CYCLES forward 2^30 (user mode may write it: p21-29) and returns; the call must put it back;
  * - bad_draw_out: a draw() that points its canvas's list at the core's sentinel and fills: the kit's own write, made
  *   for it in user mode, lands outside the window and faults (the sentinel checked unchanged);
@@ -24,6 +30,7 @@
  */
 #include "jim/hal.h"
 #include "jim/isolate.h"
+#include "jim/os.h"
 #include "jim/gfx.h"
 #include "jim/path.h"
 #include "jim/ui.h"
@@ -98,6 +105,15 @@ static uint32_t stack_work(uint32_t turns)
     return sum;
 }
 
+static uint32_t bad_bus(const volatile uint32_t *nowhere, uint32_t turns, volatile uint32_t *mine)
+{
+    uint32_t v = *nowhere;
+    for (uint32_t i = 0; i < turns; i++) { /* how far it gets before the error is taken: counted in its own memory */
+        *mine = i + 1u;
+    }
+    return v;
+}
+
 static uint32_t bad_clock(void)
 {
     __asm__ volatile("R0 = CYCLES; R1 = 0x4000 (Z); R1 <<= 16; R0 = R0 + R1; CYCLES = R0;" : : : "R0", "R1");
@@ -161,9 +177,12 @@ static void bad_image_mmr(const void *state, const jim_canvas *c)
 }
 
 /* The core's side. */
-enum { GOOD, EMPTY, MMR, WRITE, SPIN_AUDIO, SPIN_MAIN, CLOCK, DRAWS, STACK, MODS };
+enum { GOOD, EMPTY, MMR, WRITE, SPIN_AUDIO, SPIN_MAIN, CLOCK, DRAWS, STACK, BUS_AUDIO, BUS_MAIN, MODS };
 static const char *const names[MODS] = { "good", "empty", "bad_mmr", "bad_write", "bad_spin", "bad_spin_main",
-                                         "bad_clock", "draws", "stack_main" };
+                                         "bad_clock", "draws", "stack_main", "bad_bus", "bad_bus_main" };
+#define NOWHERE 0x04000000u /* the first address above the 64 MB of SDRAM (ADR 0009: EBIU_SDBCTL's EBSZ) */
+const jim_op1_ucall_frame *jim_op1_isolate_frame(int audio); /* isolate.c */
+static volatile uint32_t stamps_audio[8], stamps_audio_total = 0xFFFFFFFFu;
 /* The drawing modules: descriptors the core's isolation opens as a loaded file's (no file: nothing to check). */
 enum { KIT, DRAW_OUT, DRAW_WRITE, LIST, IMAGE, EMPTY_DRAW, DRAWERS };
 static const jim_module drawers[DRAWERS] = {
@@ -179,7 +198,8 @@ static const jim_module drawers[DRAWERS] = {
 static void *drawer_state[DRAWERS];
 static jim_list frame_list __attribute__((section(".sdram")));
 static uint16_t frame_words[32768] __attribute__((section(".sdram")));
-static jim_op1_domain domains[MODS];
+static jim_op1_domain domains[MODS] __attribute__((section(".sdram"))); /* where the miss handler may read them */
+static uint32_t homes[MODS]; /* each one's page (4 KB) */
 static volatile uint8_t dead[MODS];
 static jim_op1_ucall_result ends[MODS];
 static volatile uint32_t stage; /* what the audio path runs besides `good` */
@@ -240,10 +260,13 @@ void jim_op1_isolate_test_init(void)
     }
     for (uint32_t i = 0; i < MODS; i++) {
         uint32_t got = 0;
-        if (jim_op1_isolate_open(&domains[i], sizeof(good_state) + N * 4u, 0, &got)) {
+        jim_op1_isolate_open(&domains[i]);
+        homes[i] = jim_op1_isolate_take(&domains[i], sizeof(good_state) + N * 4u, 0, &got);
+        if (!homes[i]) {
             jim_hal_log(JIM_LOG_ERROR, "isolate", "no room in the arena");
             return;
         }
+        jim_op1_isolate_wipe(&domains[i], homes[i], got);
     }
     for (uint32_t i = 0; i < DRAWERS; i++) {
         const char *why = 0;
@@ -272,9 +295,9 @@ void jim_op1_isolate_test_audio(const int32_t *in)
     if (!ready) {
         return;
     }
-    jim_op1_domain *g = &domains[GOOD];
-    int32_t *out = (int32_t *)(g->home + 64u);
-    uint32_t args[4] = { g->home, (uint32_t)in, (uint32_t)out, N };
+    const uint32_t home = homes[GOOD];
+    int32_t *out = (int32_t *)(home + 64u);
+    uint32_t args[4] = { home, (uint32_t)in, (uint32_t)out, N };
     /* Which runs first alternates, so neither is always the one that finds the cache warm. */
     static uint32_t odd;
     odd ^= 1u;
@@ -283,11 +306,11 @@ void jim_op1_isolate_test_audio(const int32_t *in)
         t0 = jim_op1_cycles();
         good_fails += run(GOOD, (const void *)good_gain, args, 4, 200000u, 0) != 0;
         t1 = jim_op1_cycles();
-        (void)good_gain((good_state *)g->home, in, out, N); /* the same, not isolated */
+        (void)good_gain((good_state *)home, in, out, N); /* the same, not isolated */
         t2 = jim_op1_cycles();
     } else {
         const uint32_t d0 = jim_op1_cycles();
-        (void)good_gain((good_state *)g->home, in, out, N);
+        (void)good_gain((good_state *)home, in, out, N);
         t0 = jim_op1_cycles();
         good_fails += run(GOOD, (const void *)good_gain, args, 4, 200000u, 0) != 0;
         t1 = jim_op1_cycles();
@@ -298,6 +321,14 @@ void jim_op1_isolate_test_audio(const int32_t *in)
     const uint32_t e0 = jim_op1_cycles();
     (void)run(EMPTY, (const void *)empty, 0, 0, 200000u, 0); /* again: the windows are in already */
     uint32_t t3 = jim_op1_cycles();
+    if (t3 - e0 < stamps_audio_total) { /* E253: the cheapest call's stages */
+        stamps_audio_total = t3 - e0;
+        const jim_op1_ucall_frame *f = jim_op1_isolate_frame(1);
+        for (uint32_t k = 0; k < 7u; k++) {
+            stamps_audio[k] = f->spare[k];
+        }
+        stamps_audio[7] = e0;
+    }
     (void)empty();
     uint32_t t4 = jim_op1_cycles();
     a_iso_n++;
@@ -309,11 +340,14 @@ void jim_op1_isolate_test_audio(const int32_t *in)
         a_empty_dir_min = t4 - t3;
     }
     const uint32_t s = stage;
-    if ((s == MMR || s == WRITE || s == SPIN_AUDIO) && !audio_done[s]) {
+    if ((s == MMR || s == WRITE || s == SPIN_AUDIO || s == BUS_AUDIO) && !audio_done[s]) {
         audio_done[s] = 1;
-        uint32_t a[1] = { s == WRITE ? (uint32_t)&sentinel : domains[s].home };
-        const void *fn = s == MMR ? (const void *)bad_mmr : s == WRITE ? (const void *)bad_write : (const void *)bad_spin;
-        (void)run(s, fn, a, 1, 200000u, 0);
+        uint32_t a[3] = { s == WRITE ? (uint32_t)&sentinel : s == BUS_AUDIO ? NOWHERE : homes[s], 0, homes[s] };
+        const void *fn = s == MMR     ? (const void *)bad_mmr
+                         : s == WRITE ? (const void *)bad_write
+                         : s == BUS_AUDIO ? (const void *)bad_bus
+                                          : (const void *)bad_spin;
+        (void)run(s, fn, a, 3, 200000u, 0);
     }
 }
 
@@ -324,14 +358,79 @@ static void report(void)
             dead[i] = 2;
             char line[96];
             jim_str_copy(line, sizeof line, names[i]);
-            jim_str_append(line, sizeof line, ends[i].status == JIM_OP1_UCALL_OVERRUN ? " stopped: overrun"
-                                                                                     : " stopped: fault");
+            jim_str_append(line, sizeof line,
+                           ends[i].status == JIM_OP1_UCALL_OVERRUN ? " stopped: overrun"
+                           : (ends[i].cause & ~0x1Fu) == JIM_OP1_CAUSE_HWERR
+                               ? " stopped: a bus error (cause 0x200 + HWERRCAUSE; pc near it)"
+                               : " stopped: fault");
             jim_hal_log(JIM_LOG_ERROR, "isolate", line);
             say_hex("  cause ", ends[i].cause);
             say_hex("  pc ", ends[i].pc);
             say_hex("  addr ", ends[i].addr);
             say("sentinel after (0x5EA7 = 24231): ", sentinel);
         }
+    }
+}
+
+/* E251: a window on nothing for bad_bus, in its domain's second entry: 4 KB at NOWHERE, user reads, not cached (PRM
+ * rev 2.2 p6-63). Only this test makes one; the arena's allocator never gives an address outside the arena. */
+static void window_on_nowhere(uint32_t i)
+{
+    domains[i].addr[1] = NOWHERE;
+    domains[i].data[1] = 0x00010000u | 0x00000004u | 0x00000001u; /* PAGE_4KB | CPLB_USER_RD | CPLB_VALID */
+}
+
+/* E253: a call's stages from its stamps (isolate_entry.S, JIM_ISOLATE_STAMPS; all 0 without). `before`: CYCLES before
+ * the C call, `after`: after it. */
+static void say_stamps(const char *who, const volatile uint32_t *st, uint32_t before, uint32_t after)
+{
+    if (!st[0]) {
+        return;
+    }
+    jim_hal_log(JIM_LOG_INFO, "isolate", who);
+    say("  C before the entry ", st[0] - before);
+    say("  the entry to the RTI into the module ", st[1] - st[0]);
+    say("  the module and its exception back ", st[2] - st[1]);
+    say("  the exception's work to the way back raised ", st[3] - st[2]);
+    if (st[5]) {
+        say("  to IVG15 ", st[4] - st[3]);
+        say("  to IVG14 ", st[5] - st[4]);
+        say("  IVG14 to the RTS ", st[6] - st[5]);
+    } else {
+        say("  to IVG15 ", st[4] - st[3]);
+        say("  IVG15 to the RTS ", st[6] - st[4]);
+    }
+    say("  C after ", after - st[6]);
+}
+
+/* E252: this image has no modules of its own and mounts no storage; module files are pushed into it (`jimos module
+ * push`, isolated). A push fills no place, so once the bad modules are done the synth's place walks through every
+ * synth that is loaded, 3 s each (the drum's takes its first), for them to be played with `jimos do`: each one's
+ * state and bulk then come from its own pages (isolate.c), and are given back when the next takes the place. */
+static void walk_synths(uint32_t t)
+{
+    static uint32_t next = 22000u, at;
+    if (t < next) {
+        return;
+    }
+    next = t + 3000u;
+    const jim_module *const *list = 0;
+    unsigned n = jim_os_instruments(JIM_UNIT_SYNTH, &list);
+    if (n) {
+        const jim_module *m = list[at++ % n];
+        char line[96], us[12];
+        const uint32_t c0 = jim_op1_cycles();
+        const int r = jim_os_set_source(JIM_UNIT_SYNTH, m, 0, 0, 0, 0, 0);
+        jim_decimal(us, (int32_t)((jim_op1_cycles() - c0) / 400u)); /* 400 MHz */
+        jim_str_copy(line, sizeof line, "the synth's place: ");
+        jim_str_append(line, sizeof line, m->id);
+        jim_str_append(line, sizeof line, r == 0 ? ", placed in us " : ": refused, after us ");
+        jim_str_append(line, sizeof line, us);
+        jim_hal_log(JIM_LOG_INFO, "isolate", line);
+    }
+    n = jim_os_instruments(JIM_UNIT_DRUM, &list);
+    if (n && !jim_os_slot_module(JIM_UNIT_DRUM, 0)) {
+        (void)jim_os_set_source(JIM_UNIT_DRUM, list[0], 0, 0, 0, 0, 0);
     }
 }
 
@@ -346,13 +445,25 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         start = now_ms ? now_ms : 1u;
     }
     const uint32_t t = now_ms - start;
+    walk_synths(t);
     if (!measured && t >= 1000u) { /* the main loop's calls */
         measured = 1;
         uint32_t min = 0xFFFFFFFFu, sum = 0, dmin = 0xFFFFFFFFu;
+        static uint32_t st[8];
+        uint32_t st_a = 0, st_b = 0;
         for (int i = 0; i < 1000; i++) {
             uint32_t a = jim_op1_cycles();
             (void)run(EMPTY, (const void *)empty, 0, 0, 40000000u, 0);
             uint32_t b = jim_op1_cycles();
+            if (b - a < min) {
+                const jim_op1_ucall_frame *f = jim_op1_isolate_frame(0);
+                for (uint32_t k = 0; k < 7u; k++) {
+                    st[k] = f->spare[k];
+                }
+                st[5] = 0; /* no IVG14 from the main loop */
+                st_a = a;
+                st_b = b;
+            }
             (void)empty();
             uint32_t c = jim_op1_cycles();
             min = b - a < min ? b - a : min;
@@ -362,6 +473,7 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("main loop: an empty call isolated, min cycles ", min);
         say("main loop: an empty call isolated, mean cycles ", sum / 1000u);
         say("main loop: an empty call direct, min cycles ", dmin);
+        say_stamps("main loop: the cheapest empty call's stages (cycles)", st, st_a, st_b);
         /* E234: kit_draw through the core's isolated draw (the window, the check, the join), against it direct */
         jim_canvas c = jim_list_canvas(&frame_list, frame_words, 32768u, 320, 160);
         uint32_t imin = 0xFFFFFFFFu, isum = 0, kmin = 0xFFFFFFFFu, ksum = 0, calls = 0, imiss = 0, kmiss = 0;
@@ -442,8 +554,13 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("audio: empty isolated after good (windows put in), mean cycles ", a_switch_sum / n);
         say("audio: empty direct, min cycles ", a_empty_dir_min);
         say("audio: blocks, good failed: ", good_fails);
-        say("audio: good's own count of calls ", ((good_state *)domains[GOOD].home)->calls);
+        say("audio: good's own count of calls ", ((good_state *)homes[GOOD])->calls);
         say("sentinel (0x5EA7 = 24231): ", sentinel);
+        if (stamps_audio_total != 0xFFFFFFFFu) {
+            say_stamps("audio: the cheapest empty call's stages (cycles)", stamps_audio, stamps_audio[7],
+                       stamps_audio[7] + stamps_audio_total);
+            stamps_audio_total = 0xFFFFFFFFu;
+        }
         a_iso_n = a_iso_sum = a_dir_sum = a_empty_sum = a_switch_sum = 0;
         a_iso_min = a_dir_min = a_empty_min = a_empty_dir_min = a_switch_min = 0xFFFFFFFFu;
     }
@@ -459,11 +576,11 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
     } else if (t >= 12000u && stage == SPIN_AUDIO) {
         stage = SPIN_MAIN;
         jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: bad_spin_main loops for ever (budget 100 ms)");
-        uint32_t a[1] = { domains[SPIN_MAIN].home };
+        uint32_t a[1] = { homes[SPIN_MAIN] };
         const uint32_t c0 = jim_op1_cycles();
         (void)run(SPIN_MAIN, (const void *)bad_spin, a, 1, 40000000u, 0);
         say("main loop: bad_spin_main back after cycles ", jim_op1_cycles() - c0);
-        say("main loop: its own count of turns ", *(volatile uint32_t *)domains[SPIN_MAIN].home);
+        say("main loop: its own count of turns ", *(volatile uint32_t *)homes[SPIN_MAIN]);
     } else if (t >= 14000u && stage == SPIN_MAIN) {
         stage = CLOCK;
         jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: bad_clock moves CYCLES on 2^30");
@@ -505,6 +622,22 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("main loop: stack_main, 20000 turns on its stack, returned (0 ok) ", (uint32_t)ok);
         say("main loop: stack_main right (1 yes) ", ok == 0 && r == want);
         say("main loop: stack_main took cycles ", jim_op1_cycles() - c0);
+    } else if (t >= 17000u && stage == STACK) {
+        jim_hal_log(JIM_LOG_WARN, "isolate", "audio path: bad_bus reads 0x04000000, above the SDRAM, and returns");
+        window_on_nowhere(BUS_AUDIO);
+        stage = BUS_AUDIO;
+    } else if (t >= 19000u && stage == BUS_AUDIO) {
+        stage = BUS_MAIN;
+        jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: bad_bus_main reads 0x04000000 and works on");
+        window_on_nowhere(BUS_MAIN);
+        uint32_t a[3] = { NOWHERE, 100000u, homes[BUS_MAIN] }, r = 0;
+        const uint32_t c0 = jim_op1_cycles();
+        const int ok = run(BUS_MAIN, (const void *)bad_bus, a, 3, 40000000u, &r);
+        say("main loop: bad_bus_main returned (0: it wasn't stopped) ", (uint32_t)ok);
+        say("main loop: bad_bus_main back after cycles ", jim_op1_cycles() - c0);
+        say("main loop: turns of its loop after the read, before it was stopped ",
+            *(volatile uint32_t *)homes[BUS_MAIN]);
+        jim_hal_log(JIM_LOG_INFO, "isolate", "the OS runs on after both bus errors");
     }
     report();
 }

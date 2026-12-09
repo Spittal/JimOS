@@ -183,6 +183,9 @@ JIM_COLD const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_
             return "a relocation is broken";
         }
     }
+    if ((f->requests & JIM_MODFILE_DATA_APART) && (f->data_at & 31u)) {
+        return "its data can't be placed apart as its header says"; /* E254 */
+    }
     uint32_t where = 0; /* E250: its code and what its relocations patch */
     const char *bad = jim_modfile_scan(file, f, &where);
     return bad ? jim_modfile_refusal(bad, where) : 0;
@@ -481,12 +484,28 @@ static const void *find(const jim_export *exports, uint32_t count, const char *n
     return 0;
 }
 
+/* E254: where the block's offset `at` is: in the block, or, its data placed apart, in `data` from data_at on. */
+static uint8_t *placed(const jim_modfile_info *f, uint8_t *b, uint8_t *data, uint32_t at)
+{
+    return data && at >= f->data_at ? data + (at - f->data_at) : b + at;
+}
+
 JIM_COLD const char *jim_modfile_link(const uint8_t *file, const jim_modfile_info *f, void *block,
                                       const jim_export *exports, uint32_t count, const jim_module **module)
 {
+    return jim_modfile_link_apart(file, f, block, 0, exports, count, module);
+}
+
+JIM_COLD const char *jim_modfile_link_apart(const uint8_t *file, const jim_modfile_info *f, void *block, void *apart,
+                                            const jim_export *exports, uint32_t count, const jim_module **module)
+{
     uint8_t *b = block;
+    uint8_t *data = apart;
     if (!b || ((uintptr_t)b & (f->block_align - 1u))) {
         return "no memory for its code";
+    }
+    if (data && (!(f->requests & JIM_MODFILE_DATA_APART) || ((uintptr_t)data & 31u))) {
+        return "its data can't be placed apart";
     }
     for (uint32_t i = 0; i < f->import_count; i++) { /* every import found before anything is written */
         const char *name = string_at(file, f, get32(file + f->imports + 4u * i), JIM_MODFILE_ID_MAX);
@@ -495,21 +514,22 @@ JIM_COLD const char *jim_modfile_link(const uint8_t *file, const jim_modfile_inf
         }
     }
     for (uint32_t i = 0; i < f->image_bytes; i++) {
-        b[i] = file[f->image + i];
+        *placed(f, b, data, i) = file[f->image + i];
     }
     for (uint32_t i = f->image_bytes; i < f->block_bytes; i++) {
-        b[i] = 0;
+        *placed(f, b, data, i) = 0;
     }
     for (uint32_t i = 0; i < f->reloc_count; i++) {
         const uint8_t *r = file + f->relocs + JIM_MODFILE_RELOC * i;
         const uint32_t where = get32(r), type = r[4], target = get16(r + 6), addend = get32(r + 8);
-        const uint32_t s = target == JIM_RELOC_BASE
-                               ? (uint32_t)(uintptr_t)b
-                               : (uint32_t)(uintptr_t)find(exports, count,
-                                                           string_at(file, f, get32(file + f->imports + 4u * target),
-                                                                     JIM_MODFILE_ID_MAX));
-        const uint32_t value = s + addend;
-        uint8_t *p = b + where;
+        const uint32_t value =
+            target == JIM_RELOC_BASE
+                ? (uint32_t)(uintptr_t)placed(f, b, data, addend) /* the module's own: its side by its offset (E254) */
+                : (uint32_t)(uintptr_t)find(exports, count,
+                                            string_at(file, f, get32(file + f->imports + 4u * target),
+                                                      JIM_MODFILE_ID_MAX)) +
+                      addend;
+        uint8_t *p = placed(f, b, data, where);
         if (type == JIM_RELOC_ABS32) {
             put32(p, value);
         } else if (type == JIM_RELOC_HI16) {
@@ -525,7 +545,7 @@ JIM_COLD const char *jim_modfile_link(const uint8_t *file, const jim_modfile_inf
             put16(p + 2, d >> 1);
         }
     }
-    const jim_module *m = (const jim_module *)(const void *)(b + f->descriptor);
+    const jim_module *m = (const jim_module *)(const void *)placed(f, b, data, f->descriptor);
     if (m->abi_version != f->abi || m->kind != f->kind || m->state_size != f->state_size ||
         m->state_align != f->state_align || m->bulk_size != f->bulk_size || m->flags != f->flags ||
         m->state_version != f->state_version || !m->id || !same(m->id, f->id)) {

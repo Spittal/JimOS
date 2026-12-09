@@ -32,6 +32,8 @@ enum {
 };
 #define JIM_ISOLATE_DRAW 1u          /* a call's flag: the draw window is the module's to write while it runs */
 #define JIM_ISOLATE_BAD_LIST 0x100u  /* a fault's cause (not an EXCAUSE): its list wasn't one the library writes */
+#define JIM_ISOLATE_BUS_ERROR 0x200u /* a fault's cause, with the platform's code in its low 5 bits (E251): an access
+                                      * the hardware couldn't complete; `pc` is then near it, not at it */
 
 typedef struct jim_isolate_end {
     uint32_t status, ret, cause, pc, addr, elapsed, gates;
@@ -43,10 +45,15 @@ typedef struct jim_isolation_ops {
      * status. */
     uint32_t (*call)(void *domain, const void *fn, const uint32_t *args, uint32_t nargs, uint32_t budget,
                      uint32_t flags, jim_isolate_end *end);
-    /* A domain: `home_bytes` of its own memory (cleared) and up to `bulk_bytes` of bulk; null if there's no room. */
-    void *(*open)(uint32_t home_bytes, uint32_t bulk_bytes, void **home, uint32_t *home_got, void **bulk,
-                  uint32_t *bulk_got);
+    /* A domain: a module's own memory, none yet; null if there are too many. close: every page of it back. */
+    void *(*open)(void);
     void (*close)(void *domain);
+    /* E252: a page of the domain's own memory for `bytes` (*got its size: the platform's page sizes; less than asked
+     * if no page that large is free), or null; not cleared. give: a page back. wipe: [p, p + bytes) of a page
+     * zeroed. */
+    void *(*take)(void *domain, uint32_t bytes, uint32_t flags, uint32_t *got);
+    void (*give)(void *domain, void *page);
+    void (*wipe)(void *domain, void *p, uint32_t bytes);
     /* The exchange of a call `domain` makes now (the audio path's, *audio 1, or the main loop's): memory the module may
      * write. Its windows are put in first, so the core's writes to the exchange go through them (E236). */
     void *(*exchange)(void *domain, uint32_t *bytes, int *audio);
@@ -56,11 +63,17 @@ typedef struct jim_isolation_ops {
     void *(*draw_window)(uint32_t *bytes);
 } jim_isolation_ops;
 
-#define JIM_ISOLATED_MAX 32 /* E235: modules isolated at once (the arena has 255 small pages, six 1 MB) */
+#define JIM_ISOLATED_MAX 40 /* modules isolated at once (E252: one that is placed nowhere holds no memory) */
+#define JIM_ISOLATE_TAKE_RUN 1u /* take's flag: several small pages in a row will do (a module's static data, E254) */
+#define JIM_ISOLATE_PAGES 6 /* pages of its own memory a module may hold at once (the platform's too) */
 /* Cycles a callback may take: from the audio path (a chunk's call; a block is 1.16 M cycles on the unit) and from the
  * main loop. */
 #define JIM_ISOLATE_BUDGET_AUDIO 400000u
 #define JIM_ISOLATE_BUDGET_MAIN 40000000u
+/* E252: init() from the main loop, once a place: a module may build its tables there (the default set's fabric: 100 ms
+ * on the unit, with the audio's interrupts counted in). A runaway init holds the main loop this long, once; the audio
+ * plays on. */
+#define JIM_ISOLATE_BUDGET_INIT 160000000u
 
 void jim_os_isolation(const jim_isolation_ops *ops);
 /* 1 if calls are isolated (the platform gave ops). */
@@ -79,11 +92,18 @@ const char *jim_isolate_unsupported(const jim_module *m);
 
 /* Whether `m`'s memory is its own (isolated, and the platform isolates): its states and bulk come from these. */
 int jim_isolate_has_memory(const jim_module *m);
-/* An isolated module's state and bulk (from its own memory): null if none is left. jim_isolate_free: 1 if `p` was
- * one of them (now free), 0 if it isn't the isolation's. */
+/* An isolated module's state and bulk (from its own memory): null if none is left. E252: its memory is pages the
+ * platform gives as these need them (a state or a bulk goes into a page it already has if it fits, else a new one of
+ * the smallest size that holds it; a bulk gets less when no page that large is free, as the ABI allows), each given
+ * back when nothing in it is in use. jim_isolate_free: 1 if `p` was one of them (now free), 0 if it isn't the
+ * isolation's. */
 void *jim_isolate_state(const jim_module *m, uint32_t bytes, uint32_t align);
 void *jim_isolate_bulk(const jim_module *m, uint32_t want, uint32_t *got);
 int jim_isolate_free(void *p);
+/* E254: `bytes` of its own memory (zeroed) for its file's data and bss, kept until it is closed: the loader links
+ * its file with them there (jim_modfile_link_apart), so its code can write them in user mode. Null: there is no
+ * platform to isolate it (its data stays in its block), or no room. */
+void *jim_isolate_statics(const jim_module *m, uint32_t bytes);
 /* config_for's last word for an isolated module: post through the request queue, no core scratch, no sample
  * library (it reads storage). */
 void jim_isolate_config(const jim_module *m, jim_module_config *config);

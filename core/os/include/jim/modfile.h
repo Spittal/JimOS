@@ -72,6 +72,10 @@ enum {
 };
 #define JIM_RELOC_BASE 0xFFFFu
 #define JIM_MODFILE_ASKS_PRIVILEGED 0x1u /* the header's requests (offset 120) */
+/* E254: its data and bss (the block from data_at on) may be placed apart from its code and constants: mkjmod laid it
+ * out so (the data 32-aligned, a gap before it, every reference on its symbol's side of data_at), so an offset of
+ * data_at or more is the data's. jim_modfile_link_apart does it. */
+#define JIM_MODFILE_DATA_APART 0x2u
 /* ADR 0020's capabilities, the requests' bits 8-31 (tools/mkjmod.py's CAPABILITIES, in this order) */
 #define JIM_MODFILE_CAP_LOG 0x100u   /* "log": the log service (Open) */
 #define JIM_MODFILE_CAP_RADIO 0x200u /* "radio": the FM receiver (Open) */
@@ -122,6 +126,10 @@ const char *jim_modfile_refusal(const char *what, uint32_t at);
  * caller makes the code visible to the processor (the instruction cache) before anything calls it. */
 const char *jim_modfile_link(const uint8_t *file, const jim_modfile_info *info, void *block, const jim_export *exports,
                              uint32_t count, const jim_module **module);
+/* E254: the same, with its data and bss (block_bytes - data_at bytes, from data_at on) in `data` (32-aligned) instead
+ * of the block's end: only for a file with JIM_MODFILE_DATA_APART. `data` null: as jim_modfile_link. */
+const char *jim_modfile_link_apart(const uint8_t *file, const jim_modfile_info *info, void *block, void *data,
+                                   const jim_export *exports, uint32_t count, const jim_module **module);
 /* CRC-32 (IEEE 802.3, zlib's) of `bytes` at `p`, as the file's header keeps it (of bytes 16 to the end). */
 uint32_t jim_modfile_crc32(const void *p, uint32_t bytes);
 /* The folder of the modules folder a kind's files go in ("synth", "effect"...), or null. */

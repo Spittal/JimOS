@@ -66,6 +66,12 @@ KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulato
          9: "clock", 10: "utility"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
 ASKS_PRIVILEGED = 0x1  # the requests word (offset 120), bit 0: ADR 0019
+# E254, bit 1 (JIM_MODFILE_DATA_APART): the loader may place the module's data and bss apart from its code and
+# constants (an isolated module's, in its own memory: ADR 0019). What makes that sound: the data starts 32-aligned and
+# at least DATA_GAP bytes after the constants' end, and every reference lands on its symbol's side of the data's
+# start (link refuses one that doesn't), so the loader tells a reference's side by its offset alone.
+DATA_APART = 0x2
+DATA_GAP = 32
 # ADR 0020: the capabilities a manifest may declare ("capabilities": [...]), each a bit of the requests word from bit 8
 # (jim/modfile.h's JIM_MODFILE_CAP_*, in the same order): the services built so far. The rest of ADR 0020's catalogue
 # comes as each service is built (its order of building, section 2).
@@ -168,6 +174,10 @@ def layout(elf: Elf) -> dict:
     for name in SECTIONS:
         i, s = elf.section(name)
         size, a = (s["size"], max(s["align"], 4)) if s else (0, 4)
+        if a > 32:
+            raise Refused(f"{name} is aligned to {a}: a module's block is aligned to 32")
+        if name == ".data":  # E254: a gap, then the data 32-aligned (DATA_APART)
+            at, a = at + DATA_GAP, 32
         at = align(at, a)
         places[name] = (i, at, size)
         at += size
@@ -182,12 +192,15 @@ def link(elf: Elf, places: dict, allowed: set[str]) -> tuple[bytearray, list, li
     imports for the loader; the bss's end (the block's size)."""
     image_end = places[".data"][1] + places[".data"][2]
     image = bytearray(image_end)
-    base_of = {}
+    base_of, writable = {}, set()
+    data_at = places[".data"][1]
     for name in SECTIONS:
         i, at, size = places[name]
         if i is None:
             continue
         base_of[i] = at
+        if name in (".data", ".bss"):
+            writable.add(i)
         if name != ".bss":
             image[at:at + size] = elf.contents(elf.sections[i])
     imports, relocs = [], []
@@ -211,6 +224,9 @@ def link(elf: Elf, places: dict, allowed: set[str]) -> tuple[bytearray, list, li
                 raise Refused(f"an absolute symbol ({sym['name']}): a module's addresses are its own or the core's")
             elif sym["shndx"] in base_of:
                 s, against = base_of[sym["shndx"]] + sym["value"], BASE
+                if (sym["shndx"] in writable) != (s + addend >= data_at):  # E254: DATA_APART's rule
+                    raise Refused(f"a reference to {sym['name']} {addend:+d} lands on the other side of its data's "
+                                  "start: the loader couldn't place its data apart")
             else:
                 raise Refused(f"a reference into a section mkjmod doesn't place ({sym['name']})")
             if typ in (R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L):
@@ -739,6 +755,7 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     struct.pack_into(f"<{len(stacks)}H", blob, stacks_at, *stacks)
     struct.pack_into("<IHHII", blob, 0, MAGIC, VERSION, HEADER, size, 0)
     requests = requests_word(manifest)  # ADR 0019: privileges asked (the owner grants them); ADR 0020: capabilities
+    requests |= DATA_APART  # E254: laid out and checked for it (layout, link)
     struct.pack_into("<IIIIIIIHHI", blob, 16, abi, kind, state_size, state_align, bulk_size, bulk_min, flags,
                      state_version, MACHINE_BLACKFIN, version_number(version))
     struct.pack_into("<IIIII", blob, 52, image_at, len(image), block, 32, dat)

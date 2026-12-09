@@ -30,6 +30,15 @@
     .weak _jim_exc_save
     .weak _jim_crash_exc_crash
 
+/* E253: where a call's cycles go. With JIM_ISOLATE_STAMPS defined, CYCLES is written into the frame's spare words at
+ * each stage (96 the entry, 100 before the RTI into the module, 104 its exception back, 108 the way back raised,
+ * 112 IVG15, 116 IVG14, 120 before the RTS); isolate_test.c prints them. Off in what ships: two instructions a stamp. */
+#ifdef JIM_ISOLATE_STAMPS
+#define STAMP(reg, off) reg = CYCLES; [P5 + off] = reg;
+#else
+#define STAMP(reg, off)
+#endif
+
 #define IPEND_H 0xFFE0
 #define IPEND_L 0x2108
 #define IMASK_L 0x2104
@@ -52,6 +61,7 @@ _jim_op1_ucall:
     [--SP] = FP;
     [--SP] = RETS;
     P5 = R0;
+    STAMP(R0, 96)
     CLI R3;
     /* Which levels are in service: IVG15 (the main loop), one handler's (IVG6-14: handlers don't nest, audio-stack.md),
      * or both. Anything else (an exception's, an NMI's, two handlers') is refused. */
@@ -72,6 +82,9 @@ _jim_op1_ucall:
     IF !CC JUMP .Lrefuse;
     CC = R2 == 0;
     IF CC JUMP .Lrefuse;
+    R0 = [P4 + 4];          /* ILAT. E251: a hardware error latched already (a handler's own: IVHW waits for its RTI) */
+    CC = BITTST (R0, 5);    /* is the caller's, never this module's: no call, and the crash report takes it */
+    IF CC JUMP .Lrefuse;
     [P5 + 60] = R2;
     [P5 + 64] = R3;
     R0 = RETI;
@@ -81,17 +94,23 @@ _jim_op1_ucall:
     [P5 + 160] = R0;
     P4.H = _jim_op1_ucall_top;
     P4.L = _jim_op1_ucall_top;
-    R0 = [P4];
-    [P5 + 76] = R0;
+    R1 = [P4];              /* the call this one is made over (the main loop's, from the audio path), or 0 */
+    [P5 + 76] = R1;
     [P4] = P5;
     R0 = 0;
     [P5 + 36] = R0;
+    [P5 + 84] = R0;
     R0 = CYCLES;
     [P5 + 80] = R0;
-    /* The timer: an outer call's count kept, this call's budget armed (TCOUNT is written only while stopped, HRM
-     * p11-6), a tick latched for an earlier call cancelled (ILAT written with IMASK[6] 0: CLI; PRM p4-41). */
+    /* The timer: this call's budget armed. E253: with no call open it is stopped and no tick is latched (every call's
+     * end stops it and cancels the latch, .Lrewind; only an outer call's countdown is started again, .Lfinish), so the
+     * count is written and it is started: two MMR writes. Over an open call: its count kept, the timer stopped (TCOUNT
+     * is written only while stopped, HRM p11-6), a tick latched for it cancelled (ILAT written with IMASK[6] 0: CLI;
+     * PRM p4-41). */
     P4.H = IPEND_H;
     P4.L = TCNTL_L;
+    CC = R1 == 0;
+    IF CC JUMP .Lu_arm (BP);
     R1 = [P4];
     R0 = 0;
     CC = BITTST (R1, 1);
@@ -104,16 +123,22 @@ _jim_op1_ucall:
     [P5 + 84] = R0;
     R0 = 1;
     [P4] = R0;
-    R0 = [P5 + 32];
-    [P4 + 12] = R0;
     P3.H = IPEND_H;
     P3.L = ILAT_L;
     R0 = 0x40;
     [P3] = R0;
+.Lu_arm:
+    R0 = [P5 + 32];
+    [P4 + 12] = R0;
     R0 = 3;
     [P4] = R0;
-    /* The mask in user mode: a handler's call, the timer and the way back only; the main loop's, its own too. */
+    /* The mask in user mode: a handler's call, the timer and the way back only; the main loop's, its own too. E251:
+     * and the hardware error (IVHW) if the caller had it (crash.c unmasks it at start): a module's bus error is taken
+     * while it runs, at _jim_op1_hwerr, not left latched for the caller. */
     R7 = 0xC040 (Z);
+    R0 = 0x20;
+    R0 = R3 & R0;
+    R7 = R7 | R0;
     R0 = 0x8000 (Z);
     CC = R2 == R0;
     IF !CC JUMP .Lu_mask;
@@ -147,13 +172,10 @@ _jim_op1_ucall:
     P0 = [P5 + 0];
     [--SP] = P0;
     RETI = [SP++];          /* interrupts held from here until the RTI (p4-63) */
-    R0 = 0;
-    L0 = R0;
-    L1 = R0;
-    L2 = R0;
-    L3 = R0;
-    LC0 = R0;
-    LC1 = R0;
+    /* E253: L0-L3 and the loop counters aren't cleared here (they were until E253): the caller is compiled C, which
+     * has them zero at every call (the ABI: circular addressing off, no hardware loop around a call); they are
+     * cleared on the way back, where the module may have left anything. */
+    STAMP(R0, 100)
     R0 = [P5 + 4];
     R1 = [P5 + 8];
     R2 = [P5 + 12];
@@ -193,19 +215,13 @@ _jim_op1_isolate_exc:
     CC = P5 == 0;
     IF CC JUMP .Lorphan;
 .Lx_have:
+    STAMP(R1, 104)
     [P5 + 44] = R0;
-    R1 = RETX;
+    R1 = RETX;              /* where: a fault's place; a return's too (E251: a bus error found at the call's end) */
     [P5 + 48] = R1;
-    P4.H = 0xFFE0;
-    P4.L = 0x0008;          /* DCPLB_STATUS, then DCPLB_FAULT_ADDR (PRM pp. 6-67, 6-69) */
-    R1 = [P4];
-    [P5 + 88] = R1;
-    R1 = [P4 + 4];
-    [P5 + 52] = R1;
     R1 = 15;
     CC = R0 == R1;
-    R1 = 2;                 /* a fault */
-    IF !CC JUMP .Lx_status;
+    IF !CC JUMP .Lx_fault;
     P4.H = _jim_exc_save;
     P4.L = _jim_exc_save;
     R2 = [P4];
@@ -218,6 +234,15 @@ _jim_op1_isolate_exc:
     P0.L = .Lnever;
     RETX = P0;
     RTX;
+.Lx_fault:                  /* what it touched (E253: read for a fault only, not at every return) */
+    P4.H = 0xFFE0;
+    P4.L = 0x0008;          /* DCPLB_STATUS, then DCPLB_FAULT_ADDR (PRM pp. 6-67, 6-69) */
+    R1 = [P4];
+    [P5 + 88] = R1;
+    R1 = [P4 + 4];
+    [P5 + 52] = R1;
+    R1 = 2;                 /* a fault */
+    JUMP .Lx_status;
 .Lorphan:                   /* user mode with no call: can't happen; the crash report then */
     P0.H = _jim_exc_save;
     P0.L = _jim_exc_save;
@@ -274,6 +299,67 @@ _jim_op1_tick:
     RTI;
     .size _jim_op1_tick, . - _jim_op1_tick
 
+/* E251: the hardware error interrupt (EVT5 once isolation is on; PRM rev 2.2 pp. 4-71 to 4-73). Taken in user mode
+ * (IPEND but this level and bit 4 clear) with a call open and HWERRCAUSE 0x03 (an access to memory that isn't there),
+ * it is the module's: the call ends as a fault, cause 0x200 + HWERRCAUSE, `pc` RETI (near it: the error is imprecise,
+ * p4-72). If the call had ended already (its return's EXCPT taken first, the error after), the fault replaces it.
+ * Anything else is the core's: the crash report, every register as it was.
+ * What can't be told apart: an error a handler or a DMA caused while the module's call was open (both the core's bugs)
+ * is taken here once the handler has returned to the module, and counts as the module's. */
+    .weak _jim_crash_entry_hwerror
+    .global _jim_op1_hwerr
+    .type _jim_op1_hwerr, STT_FUNC
+_jim_op1_hwerr:
+    [--SP] = ASTAT;
+    [--SP] = R0;
+    [--SP] = R1;
+    [--SP] = P0;
+    P0.H = IPEND_H;
+    P0.L = IPEND_L;
+    R0 = [P0];
+    R1 = 0x30 (Z);
+    R1 = ~R1;
+    R0 = R0 & R1;
+    CC = R0 == 0;
+    IF !CC JUMP .Lh_core;
+    R0 = SEQSTAT;
+    R0 >>= 14;
+    R1 = 0x1F;
+    R0 = R0 & R1;
+    R1 = 3;
+    CC = R0 == R1;
+    IF !CC JUMP .Lh_core;
+    P0.H = _jim_op1_ucall_top;
+    P0.L = _jim_op1_ucall_top;
+    P0 = [P0];
+    CC = P0 == 0;
+    IF CC JUMP .Lh_core;
+    P5 = P0;                /* the module's registers are of no more use: it is never entered again */
+    BITSET (R0, 9);
+    [P5 + 44] = R0;
+    R0 = RETI;
+    [P5 + 48] = R0;
+    R0 = 0;
+    [P5 + 52] = R0;
+    R1 = [P5 + 36];
+    R0 = 2;                 /* a fault */
+    [P5 + 36] = R0;
+    CC = R1 == 0;
+    IF !CC JUMP .Lh_ended;
+    CALL .Lrewind;
+    P0.H = .Lnever;
+    P0.L = .Lnever;
+    RETI = P0;
+.Lh_ended:                  /* the way back is raised already: taken after this RTI */
+    RTI;
+.Lh_core:
+    P0 = [SP++];
+    R1 = [SP++];
+    R0 = [SP++];
+    ASTAT = [SP++];
+    JUMP.L _jim_crash_entry_hwerror;
+    .size _jim_op1_hwerr, . - _jim_op1_hwerr
+
 /* The call's end, at an event's level (P5 the frame): the timer stopped and read, CYCLES given back if the module
  * wrote it (PRM p21-29: it may, in user mode; S8's waits count on it), and the way back raised. */
 .Lrewind:
@@ -299,7 +385,26 @@ _jim_op1_tick:
     [P4] = R1;
     R1 = 0x40;
     [P4 + 8] = R1;          /* ILAT: a tick latched meanwhile, cancelled */
+    SSYNC;                  /* E251: the module's last accesses done (PRM rev 2.2 p4-72: a hardware error is registered */
+    R1 = [P4 + 8];          /* some cycles after its instruction). One latched now and not taken is its own if it is a */
+    CC = BITTST (R1, 5);    /* memory access's (HWERRCAUSE 0x03, Table 4-11 p4-73: the only kind user mode can cause; */
+    IF !CC JUMP .Lr_raise;  /* 0x02 is a system MMR's and 0x18 RAISE 5, both supervisor's): the call ends as a fault */
+    R1 = SEQSTAT;           /* and the latch is cancelled (IMASK[5] is 0 here: p4-41). Any other stays latched: the */
+    R1 >>= 14;              /* crash report's, once the caller's mask is back. */
+    R2 = 0x1F;
+    R1 = R1 & R2;
+    R2 = 3;
+    CC = R1 == R2;
+    IF !CC JUMP .Lr_raise;
+    R2 = 0x20;
+    [P4 + 8] = R2;
+    BITSET (R1, 9);         /* the cause: 0x200 + HWERRCAUSE (op1_isolate.h's JIM_OP1_CAUSE_HWERR) */
+    [P5 + 44] = R1;
+    R1 = 2;
+    [P5 + 36] = R1;
     CSYNC;
+.Lr_raise:
+    STAMP(R1, 108)
     R1 = [P5 + 60];
     CC = BITTST (R1, 15);
     IF !CC JUMP .Lr_14;
@@ -316,6 +421,7 @@ _jim_op1_resume15:
     P5.H = _jim_op1_ucall_top;
     P5.L = _jim_op1_ucall_top;
     P5 = [P5];
+    STAMP(R0, 112)
     R1 = [P5 + 60];
     R0 = 0x7FFF (Z);
     R1 = R1 & R0;
@@ -339,6 +445,7 @@ _jim_op1_resume14:
     P5.H = _jim_op1_ucall_top;
     P5.L = _jim_op1_ucall_top;
     P5 = [P5];
+    STAMP(R0, 116)
     R0 = [P5 + 68];
     RETI = R0;              /* the handler's own way back (the main loop's PC, or a module's) */
     R2 = 0;
@@ -375,6 +482,7 @@ _jim_op1_resume14:
     LC1 = R0;
     R0 = [P5 + 64];
     STI R0;                 /* the caller's mask; nothing is taken before the RTS (IPEND[4]) */
+    STAMP(R0, 120)
     R0 = [P5 + 36];
     RETS = [SP++];
     FP = [SP++];

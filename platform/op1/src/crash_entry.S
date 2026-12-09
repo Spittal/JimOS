@@ -19,6 +19,8 @@ _jim_crash_stack_top:
 _jim_exc_save:
     .space 24
 
+#define JIM_OP1_PAGES_ASM 6 /* op1_isolate.h's JIM_OP1_PAGES (isolate.c asserts they agree) */
+
     .section .text, "ax"
     .global _jim_crash_entry_exception
     .type _jim_crash_entry_exception, STT_FUNC
@@ -143,7 +145,7 @@ _jim_crash_entry_exception:
     R2 = ~R2;
     R1 = R1 & R2;
     CC = R1 == 0;
-    IF CC JUMP .Lmiss_user; /* a module outside its own memory: its fault */
+    IF CC JUMP .Lmiss_page;
     P1.H = 0xFFE0;          /* the core's own access (the loader, a copy): its 1 KB page, supervisor writes only, */
     P1.L = 0x000C;          /* in entry 12. A 1 KB page lies wholly inside or outside a window (windows are whole */
     R0 = [P1];              /* pages of 1 KB or more): outside, as it missed, so it never overlaps one. */
@@ -154,6 +156,54 @@ _jim_crash_entry_exception:
     P1.H = _jim_op1_dcplb_arena_flags;
     P1.L = _jim_op1_dcplb_arena_flags;
     R2 = [P1];
+    JUMP .Lmiss_write;
+.Lmiss_page:                /* E252: a module's access in the arena, outside the two windows it has now: one of its */
+    P1.H = 0xFFE0;          /* own pages (isolate.c's jim_op1_domain: addr[2] 0, data[2] 8, next 16, then its pages, */
+    P1.L = 0x000C;          /* 16 bytes each: start, end, mask, data) goes into entry 14 or 15 in turn; anything else */
+    R0 = [P1];              /* is its fault. The domain is in the core's write-back page (entry 1, locked): no miss. */
+    P1.H = _jim_op1_domain_now;
+    P1.L = _jim_op1_domain_now;
+    P1 = [P1];
+    CC = P1 == 0;
+    IF CC JUMP .Lmiss_user;
+    R3 = JIM_OP1_PAGES_ASM;
+    P1 += 20;
+.Lpage:
+    R1 = [P1];
+    CC = R0 < R1 (IU);
+    IF CC JUMP .Lpage_next;
+    R1 = [P1 + 4];
+    CC = R0 < R1 (IU);
+    IF CC JUMP .Lpage_found;
+.Lpage_next:
+    P1 += 16;
+    R3 += -1;
+    CC = R3 == 0;
+    IF !CC JUMP .Lpage;
+    JUMP .Lmiss_user;       /* outside its own memory */
+.Lpage_found:
+    R1 = [P1 + 8];
+    R0 = R0 & R1;           /* the page's address */
+    R2 = [P1 + 12];         /* and its descriptor */
+    P1.H = _jim_op1_domain_now;
+    P1.L = _jim_op1_domain_now;
+    P1 = [P1];
+    R1 = [P1 + 16];         /* which window: 0 or 1 */
+    R3 = 1;
+    R3 = R3 ^ R1;
+    [P1 + 16] = R3;
+    R1 <<= 2;
+    R3 = P1;
+    R3 = R3 + R1;
+    P1 = R3;
+    [P1] = R0;              /* the domain's windows as they now are: isolate.c puts them in at its next call */
+    [P1 + 8] = R2;
+    R1 >>= 2;
+    R1 += 14;
+    P1.H = 0xFFE0;          /* entry 12 (the core's 1 KB view) may lie in this page: out, so no two entries overlap */
+    P1.L = 0x0230;
+    R3 = 0;
+    [P1] = R3;
     JUMP .Lmiss_write;
 .Lmiss_other:               /* outside SDRAM: a real fault, the module's in user mode */
     P1.H = 0xFFE0;

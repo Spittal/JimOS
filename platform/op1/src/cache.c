@@ -49,9 +49,12 @@ static const uint32_t map_data[ICPLBS] = {
      * can call the core's pure functions there (the DSP library, libgcc). Harmless: user mode can't execute a
      * protected instruction or reach an MMR wherever the code is (PRM rev 2.2 pp. 3-3, 3-4). */
     PAGE_1MB | CPLB_LOCK | CPLB_USER_RD | CPLB_VALID,                    /* 0x20007 */
-    PAGE_1MB | CPLB_USER_RD | CPLB_VALID,                                /* 0x20005 */
-    PAGE_1MB | CPLB_L1_CHBL | CPLB_USER_RD | CPLB_VALID,                 /* 0x21005 */
-    PAGE_1MB | CPLB_L1_CHBL | CPLB_USER_RD | CPLB_VALID,                 /* 0x21005 */
+    /* E251: the async memory banks (nothing of JimOS's is there) are not for user mode: an isolated module that
+     * jumps there takes a protection exception (EXCAUSE 0x2B, PRM rev 2.2 p4-78), never a fetch on the external bus.
+     * Supervisor code as TE-BOOT's map has it (it never runs there either). */
+    PAGE_1MB | CPLB_VALID,                                               /* 0x20001 */
+    PAGE_1MB | CPLB_L1_CHBL | CPLB_VALID,                                /* 0x21001 */
+    PAGE_1MB | CPLB_L1_CHBL | CPLB_VALID,                                /* 0x21001 */
     PAGE_4MB | CPLB_L1_CHBL | CPLB_USER_RD | CPLB_VALID, PAGE_4MB | CPLB_L1_CHBL | CPLB_USER_RD | CPLB_VALID,
     PAGE_4MB | CPLB_L1_CHBL | CPLB_USER_RD | CPLB_VALID, PAGE_4MB | CPLB_L1_CHBL | CPLB_USER_RD | CPLB_VALID,
     PAGE_4MB | CPLB_L1_CHBL | CPLB_USER_RD | CPLB_VALID, PAGE_4MB | CPLB_L1_CHBL | CPLB_USER_RD | CPLB_VALID,
