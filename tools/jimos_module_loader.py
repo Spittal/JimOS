@@ -3,7 +3,7 @@
 privileges (ADR 0019), as tools/jimos_module.py's verbs it doesn't know. The module file's format is tools/mkjmod.py's.
 
 usage:
-  jimos module push MODULE [--target device|emu|sim] [--modules DIR]
+  jimos module push MODULE [--privileged] [--target device|emu|sim] [--modules DIR]
         into RAM, now, for developing and previewing: the unit (or op1emu) loads it at its next main-loop pass,
         replacing a module of its id where it plays, at a block boundary; nothing persists (power-off forgets it, and
         unloading it brings back the modules folder's file of its id). On the unit: the file staged with request 4's
@@ -11,6 +11,8 @@ usage:
         module built as a host library, wrapped as a host module file (its capabilities with it, ADR 0020) and put in
         the folder a running `jimos sim` watches (DIR, default build/host/sim-modules), which loads it at once.
         MODULE may be a folder outside this tree: it is built with the module SDK (tools/jimos_sdk.py).
+        --privileged (the unit): this pushed copy runs privileged, the owner's grant for it alone (request 15's value
+        0x7E58, E237): nothing is written to the unit's grants, and power-off or the next push forgets it.
   jimos module install MODULE [--privileged] [--target device|emu]
         into the unit's modules folder (modules/<id>.jmod) with the storage's own file commands: it loads now,
         and at every start. A file it replaces is kept in build/modules/backup/ first. --privileged: granted too
@@ -48,6 +50,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "modules"
 CHUNK_REQUEST, MODULE_REQUEST, MODULE_VALUE = 4, 15, 0x7E57  # ramrun.h; os_main.c (ADR 0018)
+MODULE_VALUE_PRIVILEGED = 0x7E58  # the same, the pushed copy privileged (E237)
 CHUNK = 56  # as tools/jimos.py's run: op1emu's EP0 FIFO holds 64 with the setup packet
 FOLDER = "modules"
 GRANTS = "system/privileged"  # core/os/src/privilege.h
@@ -161,7 +164,8 @@ def push_device(path: Path, args: list[str]) -> int:
     for at in range(0, len(blob), CHUNK):
         if not send(CHUNK_REQUEST, at & 0xFFFF, at >> 16, blob[at:at + CHUNK]):
             return fail(f"refused at byte {at}", 1)
-    if not send(MODULE_REQUEST, MODULE_VALUE, 0, len(blob).to_bytes(4, "little") +
+    value = MODULE_VALUE_PRIVILEGED if "--privileged" in args else MODULE_VALUE
+    if not send(MODULE_REQUEST, value, 0, len(blob).to_bytes(4, "little") +
                 zlib.crc32(blob).to_bytes(4, "little")):
         return fail("refused: the unit's copy doesn't match (length or CRC), or a load is still waiting", 1)
     want = (before[1] + 1) & 0xFF

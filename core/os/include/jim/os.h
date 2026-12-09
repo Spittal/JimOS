@@ -247,6 +247,9 @@ void jim_os_module_setup(void *code, uint32_t bytes, const struct jim_export *ex
                          void (*code_written)(const void *p, uint32_t bytes));
 /* A module file in memory (copied: `file` may go once this returns). `origin`: where it came from ("usb", "sim"). */
 int jim_os_module_load(const void *file, uint32_t bytes, const char *origin, char *why, uint32_t max);
+/* The same, privileged (E237, ADR 0019): the developer's push asked it (`jimos module push --privileged`, a developer
+ * command from the owner's computer: SAFETY.md S5). This copy only: no grant is written, power-off forgets it. */
+int jim_os_module_load_privileged(const void *file, uint32_t bytes, const char *origin, char *why, uint32_t max);
 /* A module the platform has linked itself (the simulator's host libraries): `release(handle)` once it is let go. */
 int jim_os_module_add(const jim_module *module, const char *origin, void *handle, void (*release)(void *handle),
                       char *why, uint32_t max);

@@ -49,6 +49,7 @@ typedef struct {
     uint32_t crc;
     uint8_t disk;   /* from the modules folder: unloaded when its file goes */
     uint8_t privileged; /* ADR 0019: granted (runs as built in), or isolated */
+    uint8_t pushed_grant; /* E237: privileged by the push that brought it (push --privileged): this copy only */
     uint8_t asked;      /* its manifest asks for privileges */
     uint32_t caps;      /* ADR 0020: the capabilities its file declares (JIM_MODFILE_CAP_*) */
     uint8_t seen;   /* found by the scan under way */
@@ -74,6 +75,7 @@ static struct {
     void (*code_written)(const void *p, uint32_t bytes);
     const jim_module *(*host_open)(const void *library, uint32_t bytes, void **handle, void (**release)(void *));
     char last[96]; /* what the last load or unload did, for the developer's tools */
+    int push_privileged; /* E237: the next load_from of a pushed file (no path) is privileged */
     /* the privileges asked for and answered no this run (asked again when the file changes) */
     struct {
         char id[JIM_MODFILE_ID_MAX + 1u];
@@ -370,7 +372,14 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
             return 1;
         }
     }
-    const int privileged = !no && jim_os_module_granted(f.id, f.crc); /* ADR 0019: the owner's grant, or isolated */
+    /* ADR 0019: the owner's grant, or isolated. E237: or a push the developer asked privileged (S5's developer
+     * command, from the owner's computer), for this copy in RAM only: never a file read from the storage */
+    const int pushed_grant = !no && !path && mods.push_privileged && !jim_os_module_granted(f.id, f.crc);
+    const int privileged = !no && (jim_os_module_granted(f.id, f.crc) || pushed_grant);
+    mods.push_privileged = 0;
+    if (pushed_grant) {
+        say(JIM_LOG_INFO, f.id, ": privileged: ", "the owner's grant for this pushed copy (push --privileged)");
+    }
     if (!no && f.machine == JIM_MODFILE_MACHINE_HOST) { /* the simulator's: a host library the platform opens */
         if (!mods.host_open) {
             no = "built for the simulator, not the unit";
@@ -412,6 +421,7 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
         no = mods.denied;
     } else if (!no) {
         find(m->id)->block_bytes = block ? f.block_bytes : 0u;
+        find(m->id)->pushed_grant = (uint8_t)pushed_grant;
         find(m->id)->asked = (f.requests & JIM_MODFILE_ASKS_PRIVILEGED) != 0;
     }
     mods.entering = 0;
@@ -434,6 +444,13 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
         return -1;
     }
     return 0;
+}
+
+JIM_COLD int jim_os_module_load_privileged(const void *file, uint32_t bytes, const char *origin, char *why,
+                                          uint32_t max)
+{
+    mods.push_privileged = 1;
+    return jim_os_module_load(file, bytes, origin, why, max);
 }
 
 JIM_COLD int jim_os_module_load(const void *file, uint32_t bytes, const char *origin, char *why, uint32_t max)
@@ -1088,7 +1105,7 @@ __attribute__((noinline)) JIM_COLD static void privileges_again(void)
     for (unsigned i = 0; i < mods.count; i++) {
         loaded_t *l = &mods.loaded[i];
         const int now = l->block ? jim_os_module_granted(l->m->id, l->crc) : jim_privilege_granted_id(l->m->id);
-        if (now != l->privileged) {
+        if (now != l->privileged && !l->pushed_grant) {
             if (l->disk) {
                 l->crc = 0; /* not the same file to the scan: read and loaded again */
             } else {

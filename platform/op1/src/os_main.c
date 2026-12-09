@@ -75,10 +75,14 @@ static int nand_dump_reply(uint32_t at, uint8_t *out, unsigned max)
  * what was received. The main loop loads it at its next pass (jim_os_module_load: checked, linked against the core's
  * exports, copied into the module code memory; the audio path takes it at the next block). Request 15, device to
  * host: a byte 1 while one waits to load (else 0), a byte counting the loads asked, then what the last load or unload
- * did, as text. Nothing is written but SDRAM; nothing persists. ---- */
+ * did, as text. Nothing is written but SDRAM; nothing persists. E237: value 0x7E58 instead: the same, loaded
+ * privileged (`jimos module push --privileged`): the owner's grant for this pushed copy, said in the log, never
+ * stored. ---- */
 #define MODULE_REQUEST 15u
 #define MODULE_VALUE 0x7E57u
+#define MODULE_VALUE_PRIVILEGED 0x7E58u
 static volatile uint32_t module_length; /* nonzero: a file staged, waiting for the main loop */
+static volatile uint8_t module_privileged;
 static uint8_t module_asked;
 
 static int module_reply(uint8_t *out, unsigned max)
@@ -106,13 +110,17 @@ static void module_service(void)
     uint32_t got;
     const volatile uint8_t *file = jim_op1_ramrun_staged(&got);
     char why[80];
-    (void)jim_os_module_load((const void *)file, n, "usb", why, sizeof why);
+    if (module_privileged) {
+        (void)jim_os_module_load_privileged((const void *)file, n, "usb", why, sizeof why);
+    } else {
+        (void)jim_os_module_load((const void *)file, n, "usb", why, sizeof why);
+    }
     module_length = 0;
 }
 
 static int module_out(uint16_t value, const uint8_t *data, unsigned length)
 {
-    if (value != MODULE_VALUE || length != 8u || module_length) {
+    if ((value != MODULE_VALUE && value != MODULE_VALUE_PRIVILEGED) || length != 8u || module_length) {
         return -1;
     }
     const uint32_t n = (uint32_t)data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
@@ -124,6 +132,7 @@ static int module_out(uint16_t value, const uint8_t *data, unsigned length)
         return -1;
     }
     module_asked++;
+    module_privileged = value == MODULE_VALUE_PRIVILEGED;
     module_length = n;
     return 0;
 }
