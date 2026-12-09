@@ -9721,3 +9721,100 @@ remove: the loader lane's). `jimos module build drive`: 2.6 s with the builds cu
 
 **Checks.** `scripts/check.sh` and `scripts/check.sh --device` passed (every Blackfin test ran: the moved tests are new
 programs to the record); `./jimos test`: 65 of 65 sessions.
+
+## E215: The module file and its linker: a loaded chef equals the built-in one, bit for bit and cycle for cycle (simulator) (2026-12-08)
+
+**Question.** Can a module be built into a file, then loaded and linked at run time, and run as fast as when it is
+linked into the image? ADR 0018, sections 1–3.
+
+**Done.**
+- `tools/mkjmod.py` builds `org.jimos.chef.jmod`:
+  - 10990 bytes: code 7860, rodata 1264;
+  - 123 relocations, 13 imports, against `core/os/exports.def` (124 names, `tools/gen_exports.py`).
+- mkjmod checks its own linking at 0x200000 against GNU ld's final link (imports `--defsym`'d): byte for byte equal.
+- The stack per field is computed through `tools/check_stack.py` over the image's call graph: init 52, process 112,
+  visual 1016, show 124.
+- A file is refused if any field goes over `JIM_MODFILE_STACKS`, the built-in modules' maxima. The checker counts one
+  pseudo-node per field, so the image's worst case covers any file it accepts. It is unchanged: 3624 of 4080, 456
+  free.
+
+**Result.** `tests/test_modfile.c` in the Blackfin simulator ran the loaded chef beside `jim_engine_chef` for 400
+blocks:
+- the same hash;
+- 63819 cycles a block loaded against 63814 built in, +0.008 %.
+
+Simulator cycles are an instruction count, with no cache model.
+
+## E216: Module files while the OS runs: replaced in place, unloaded, the modules folder; the simulator's host libraries (2026-12-08)
+
+**Done.** `core/os/src/modules.c` (ADR 0018, section 4):
+- A module of the same id is replaced at a block boundary:
+  - a place whose state has the same shape is retargeted (`CMD_RETARGET`), keeping its state;
+  - other places are put again with their values and saved state.
+- A replaced block is freed once the audio path has let go of it (`jim_audio_reached`) and 3 frames have been drawn.
+- The modules folder `modules/<kind>/*.jmod` is read 8 KB a pass, at start and whenever the storage's `changes`
+  moves. A file that is refused is remembered by path and CRC.
+- The saved setup waits for the first scan.
+- Missing modules are said with their id (sound.c, live.c).
+- In the simulator, each module builds as a host library (`modules/NAME.so`, `-undefined dynamic_lookup`, with
+  jimos-sim exporting the whole DSP library, the UI kit and drawing). The simulator adds `module load NAME|PATH`,
+  `module unload ID` and `--modules DIR` (watched; `jimos sim` watches `build/host/sim-modules` by default).
+
+**Results.**
+- `tests/ui/module_file.jss`: chef's library replaces the built-in chef on its page with its values kept, plays,
+  reloads, unloads, and the built-in chef comes back. The golden was looked at.
+- `tests/ui/module_folder.jss`: a file that isn't a module is refused in the log and in the bottom bar, and isn't
+  tried again; a stray file is ignored.
+- `jimos module push chef --target sim` into a running simulator: `replaced org.jimos.chef (sim)` at its next frame.
+
+## E217: chef dropped from the image; module code in SDRAM within a CALL of L1 (2026-12-08)
+
+**Done.**
+- jimos-os no longer links chef. `jimos-os-chefin` keeps it built in, for the measurement in E219.
+- Module files' code goes from `___text_sdram_end` (0x000b3f20) to `___sdram_code_end` (0x00100000): 304 KB.
+  - The reach to L1 (0xFFA00000) is about 7 MB, wrapping, so it is inside CALL's ±16 MB (pcrel25m2, PRM rev 2.2
+    p. 7-8).
+  - The data page is write-through (cache.c), so after the copy only the instruction cache needs telling:
+    `jim_op1_icache_written` does SSYNC, then IFLUSH a line at a time (PRM rev 2.2 p. 6-20: the instruction cache
+    holds no dirty data; p. 17-9), then CSYNC.
+- modules.c and modfile.c, with their code and constants, are in SDRAM (op1.ld). L1 bank B has 320 bytes free, L1 code
+  7704.
+
+## E218: `jimos module push` on the unit: request 15, a missing module, replace in place (2026-12-08)
+
+**Done.**
+- Request 15 (SAFETY.md S5's "a module to load into RAM", in its own commit). The file is staged with request 4's
+  chunks; request 15 carries its length and CRC-32; the main loop loads it at its next pass. Request 15 IN returns
+  what it did.
+- `tools/jimos_module_loader.py`: push, install, remove, list `--target device`, info.
+
+**Results on the unit** (jimos-os run from RAM):
+- The saved setup named chef, which isn't in the image: `module: an effect isn't installed (org.jimos.chef): left
+  out`; the setup was otherwise restored.
+- `jimos module push build/bfin-sim/jmod/org.jimos.chef.jmod`: 10990 bytes in 0.4 s; the unit said `loaded
+  org.jimos.chef (usb)`.
+- chef appeared at the end of the effects list. Added to the synth chain, its page drew.
+- Pushing it again while it played: `replaced org.jimos.chef (usb)`. The page and values stayed, and the audio was
+  never late (`late 0`).
+
+**Not tested on the unit:**
+- `jimos module install` and `remove`. They write the unit's drive, and agents copy a module to the unit's disk only
+  when the owner asks (AGENTS.md).
+- So the drive's modules folder on the unit (load at start, after disk mode's eject) is tested only in the simulator
+  (E216).
+
+## E219: chef loaded against built in, on the unit (2026-12-08)
+
+**Setup.** The same saved setup: the synth chain had FWFFT (off), opto, moon, drive and chef, with the other units as
+saved. Figures are from the log's 10-second report of each place's share of the audio time over the last second
+(`jim_os_cpu`, measured with the cycle counter).
+
+| | chef, per mille | all, per mille | late |
+|---|---|---|---|
+| jimos-os-chefin (built in), 4 reports | 131 | 644–645 | 0 |
+| jimos-os + chef.jmod pushed, 4 reports | 130 | 643–644 | 0 |
+| the same, after a second push (replaced in place), 3 reports | 129 | — | 0 |
+
+**Result.** A loaded module costs what a built-in one costs, within the meter's resolution (1 per mille, about 0.8 %
+of chef's figure). Both run from SDRAM through the instruction cache (E109). The block holding chef's code and data
+is the core's to place: the first push put it at the region's start, and the second, its replacement, after it.

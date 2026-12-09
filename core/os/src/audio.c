@@ -2245,7 +2245,7 @@ static void apply(uint32_t t)
 static void run(unsigned unit, unsigned place, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
 {
     const uint32_t t0 = jim_hal_cycles();
-    graph[unit][place].module->process(graph[unit][place].state, il, ir, ol, or_, n);
+    jim_module_call_process(graph[unit][place].module, graph[unit][place].state, il, ir, ol, or_, n); /* modules.h */
     cycles_now[unit][place] += jim_hal_cycles() - t0;
 }
 

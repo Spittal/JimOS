@@ -1583,7 +1583,7 @@ static void draw_scene(const jim_canvas *c)
         /* E104: help covers the page: the module's own screen isn't drawn under it (the EQ's took 5 ms a frame, and
          * help's icons draw 30 frames a second) */
     } else if (module && module->draw && !(os.force_simple && module->kind == JIM_MODULE_SYNTH)) {
-        module->draw(mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
+        jim_module_call_draw(module, mode_state(os.mode), c); /* M4.2: the module's own screen (ADR 0007) */
     } else {
         draw_blocks(c, module, stack);
     }
@@ -1978,7 +1978,7 @@ static void draw_utility(const jim_canvas *c)
     if (os.help) {
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
     } else {
-        m->draw(utility_state, c);
+        jim_module_call_draw(m, utility_state, c);
     }
     if (!(m->flags & JIM_FLAG_WHOLE_SCREEN) || os.help) {
         jim_ui_bar(c, "utilities", m->name, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1, 0);
@@ -3119,12 +3119,12 @@ void jim_os_tick(uint32_t now_ms)
             !os.crash_lines && !os.help) { /* E104: nor under help, where its screen isn't drawn */
             void *state = jim_audio_slot_state_idle(mode_unit(os.mode), mode_place(os.mode));
             if (state) {
-                module->idle(state);
+                jim_module_call_idle(module, state);
             }
         }
         if (os.settings && os.utility && os.utility->idle && !os.asleep && !os.standby && !os.help) {
             jim_ui_set_time(now_ms); /* its motion goes by the frame's time (jim_ui_time) */
-            os.utility->idle(utility_state);
+            jim_module_call_idle(os.utility, utility_state);
         }
         jim_os_pass_mark("idle");
         present();

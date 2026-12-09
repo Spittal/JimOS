@@ -16,6 +16,25 @@ int jim_modules_ready(void);
  * effect", "a source"... */
 void jim_modules_missing(const char *what, const char *id);
 
+/* The one way the core runs a module's audio, idle work and drawing (ADR 0018, "Seams for isolation"): every call of
+ * those fields goes through these. Today a direct call, built in or loaded alike (as fast as built in); a module
+ * that is to run isolated is wrapped here, and only here (jim_os_module_at() says which code is a file's). */
+static inline __attribute__((always_inline)) void jim_module_call_process(const jim_module *m, void *state,
+                                                                          const q31 *in_l, const q31 *in_r, q31 *out_l,
+                                                                          q31 *out_r, uint32_t frames)
+{
+    m->process(state, in_l, in_r, out_l, out_r, frames);
+}
+static inline __attribute__((always_inline)) void jim_module_call_idle(const jim_module *m, void *state)
+{
+    m->idle(state);
+}
+static inline __attribute__((always_inline)) void jim_module_call_draw(const jim_module *m, const void *state,
+                                                                       const struct jim_canvas *c)
+{
+    m->draw(state, c);
+}
+
 /* os.c's: a word in the bottom bar for a few seconds (`first` then `second`). */
 void jim_os_say(const char *first, const char *second);
 /* os.c's: `old` is gone, `now` (or null) took its places: what the screen holds of `old` follows. */
