@@ -31,11 +31,14 @@ static const uint8_t power_up[] = { 0x01, 0x50, 0x05 };
 static const uint8_t power_down[] = { 0x11 };
 static const uint8_t get_rev[] = { 0x10 };
 static const uint8_t debug_off[] = { 0x12, 0x00, 0xFF, 0x00, 0x00, 0x00 };
-static const uint8_t properties[][6] = { /* TE-BOOT's (E208), in its order, but its de-emphasis (0x1100 = 50 us) */
+/* TE-BOOT's (E208), in its order, but two: its de-emphasis (0x1100 = 50 us), and its 0x3302 = 0, which is
+ * AM_SOFT_MUTE_MAX_ATTENUATION (AN332 207003A Table 9, p70: the AM receivers' properties). The Si4704 is FM only: it
+ * answered ERR to it at every power-up (status bit 6, Table 6, p13; E210, E263) and ignored it. */
+static const uint8_t properties[][6] = {
     { 0x12, 0x00, 0x00, 0x01, 0x00, 0x01 }, { 0x12, 0x00, 0x13, 0x03, 0x00, 0x00 },
-    { 0x12, 0x00, 0x33, 0x02, 0x00, 0x00 }, { 0x12, 0x00, 0x14, 0x03, 0x00, 0x06 },
-    { 0x12, 0x00, 0x14, 0x04, 0x00, 0x14 }, { 0x12, 0x00, 0x13, 0x03, 0x00, 0x00 },
-    { 0x12, 0x00, 0x40, 0x00, 0x00, 0x3F }, { 0x12, 0x00, 0x11, 0x07, 0x00, 0x00 },
+    { 0x12, 0x00, 0x14, 0x03, 0x00, 0x06 }, { 0x12, 0x00, 0x14, 0x04, 0x00, 0x14 },
+    { 0x12, 0x00, 0x13, 0x03, 0x00, 0x00 }, { 0x12, 0x00, 0x40, 0x00, 0x00, 0x3F },
+    { 0x12, 0x00, 0x11, 0x07, 0x00, 0x00 },
 };
 static const uint8_t int_status[] = { 0x14 };
 static const uint8_t seek_up[] = { 0x21, 0x08 };
@@ -59,6 +62,8 @@ static struct {
     uint8_t rssi, snr;
     int moving;           /* a tune or seek running */
     int on;               /* asked to be on */
+    uint8_t sent[4];      /* the last command's first bytes, to name it if it answers ERR */
+    uint8_t sent_length;
 } r __attribute__((section(".sdram"))); /* main loop only */
 
 static void say(const char *text)
@@ -78,6 +83,10 @@ static int send(const uint8_t *data, unsigned length, uint32_t now_ms)
         fail("a command wasn't taken (I2C)");
         return 0;
     }
+    r.sent_length = (uint8_t)(length < sizeof r.sent ? length : sizeof r.sent);
+    for (unsigned i = 0; i < r.sent_length; i++) {
+        r.sent[i] = data[i];
+    }
     r.waiting = 1;
     r.since = now_ms;
     return 1;
@@ -92,8 +101,16 @@ static int cts(uint32_t now_ms)
         return -1;
     }
     if (status & CTS) {
-        if (status & ERR) {
-            say("a command answered ERR (an argument it doesn't take)"); /* AN332: the command is ignored */
+        if (status & ERR) { /* AN332 Table 6, p13: an invalid argument; the command is ignored */
+            char line[80], n[4];
+            jim_str_copy(line, sizeof line, "command");
+            for (unsigned i = 0; i < r.sent_length; i++) {
+                jim_hex(n, r.sent[i], 2);
+                jim_str_append(line, sizeof line, " ");
+                jim_str_append(line, sizeof line, n);
+            }
+            jim_str_append(line, sizeof line, " answered ERR (an argument it doesn't take)");
+            say(line);
         }
         return 1;
     }

@@ -10832,3 +10832,30 @@ isolated and sets the tempo; the audio path's load against E247's.
 - `motion` and `samples` behind capabilities (bits and a manifest line each; `samples` isolated needs the read to go
   through the call's queue or the main loop), and `time-set`, `output-set` as `screen-set` is: a table each.
 - An isolated utility: its state is the core's today, which is why `screen-set` has no isolated user to grant.
+
+## E263: The radio's ERR at power-up: TE-BOOT's AM property, no longer sent (2026-12-09, follow-up lane)
+
+On the unit the log said "radio: a command answered ERR (an argument it doesn't take)" at every power-up of the
+receiver, before the first tune.
+
+**Which command.** `SET_PROPERTY 0x3302 = 0`, one of the eight properties TE-BOOT's function test sets (E208). E210
+named it already when the receiver was first powered: it has been sent since the driver's first version (4abc040,
+E210) and through E213 (7884eb1); E243 (the radio service) changed who asks, not what is sent.
+
+**Why** (AN332 207003A; pages counted from the PDF's first):
+- Table 6, p13: status bit 6, ERR, is "Error"; each command's text (p20 and on) says it "is set if an invalid argument
+  is sent". The command is not carried out.
+- Table 9, p70 (the AM/SW/LW receivers' properties): 0x3302 is AM_SOFT_MUTE_MAX_ATTENUATION, for the Si473x. Table 5,
+  pp7-12 (the FM receivers' properties) has no 0x33xx. The unit's part is an Si4704, FM only (E210: GET_REV).
+- Its FM twin is 0x1302, FM_SOFT_MUTE_MAX_ATTENUATION (p8, default 16 dB). TE-BOOT doesn't send it and neither does
+  JimOS: it would be a new write, and nothing asks for it (soft mute acts only below the SNR threshold, which
+  TE-BOOT's 0x1303 = 0 puts at 0 dB).
+
+**The fix** removes a write and adds none: the property is out of `radio.c`'s list and out of `twi_allowlist.def` (a
+string nothing sends any more). The ERR line now names the command by its first four bytes, should one ever come.
+
+**On the unit** (jimos-os-nostore from RAM, then jimos-os-isolatetest with the FM module pushed): "power up: FM
+receive, the crystal, analog out", then "tuned: 88.1 MHz, RSSI 46 dBuV, SNR 8 dB" 0.7-0.9 s later, no ERR line
+between; seek and tune as before (90.3, 92.8, 101.6, 102.1 MHz found; the band's end said).
+
+Left as it is: `radio.c` sends 0x1303 = 0 twice (once where TE-BOOT's de-emphasis was); harmless.
