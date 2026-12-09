@@ -1,6 +1,10 @@
 # ADR 0020: Capabilities and services for modules
 
-**Status:** proposed 2026-12-09, for the owner's review. The owner asked for "a super expressive, flexible, and safe
+**Status:** accepted 2026-12-09 (the owner: "I think this should be a real fundamental thing in JimOS: we build a
+really solid core and then literally anything a module touches needs to be exposed to them via a service. I really
+like this a lot. And I want to make sure that as we move forward with JimOS this is the whole architecture."). It is
+docs/architecture.md's principle 8. Built in the order of section 2; each step's SAFETY.md change (S10's Asked tier)
+in its own commit. The owner asked for "a super expressive, flexible, and safe
 bunch of APIs for the modules to hook into", after a review of the module system found parts designed when every
 module was compiled into the image.
 

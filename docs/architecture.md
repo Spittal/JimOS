@@ -34,6 +34,18 @@
    measurement that shows audio suffers: the old habit was to give drawing a quarter of the loop and SDRAM, and the
    screen was choppy for it. When the two truly conflict (one L1 buffer, one cycle budget), audio wins, and the
    screen's cost is measured and logged so the trade is visible.
+8. **A solid core, and everything a module touches is a service** (the owner, 2026-12-09: "this is the whole
+   architecture"; [ADR 0020](adr/0020-module-capabilities-and-services.md)). The core owns the hardware, the shared
+   state and the screen. A module is a file that reaches none of them directly: whatever it reads or asks for comes
+   through a service in its config (`transport`, `time`, `power`, `input`, `output`, `radio`, `samples`, `log`,
+   `storage`, `midi`...), each with the same three parts: state to read, requests the core checks and carries out,
+   and a change signal (ADR 0017) that redraws whoever shows it. A module declares the services it uses; the owner
+   grants the ones that change the unit for everyone. So:
+   - a new hardware feature or system fact is a new service, never a field or an action every module sees, and never
+     a private pointer for one kind of module;
+   - JimOS's own modules use exactly what a third party's would: if ours need something no service gives, the
+     service is missing, and that is what gets built;
+   - the core runs with no module at all (ADR 0018), and no module's name appears in it.
 
 ## Layers
 

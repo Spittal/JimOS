@@ -114,7 +114,12 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 - **Generated files** (`core/dsp/src/tables.c`): edit `tools/gen_tables.py`, rerun it.
 - **Shared state is read, not written** (docs/architecture.md, principle 6): a module reads the core's state and asks
   for changes; the core decides. Never give one kind of module a private pointer into the core
-  (ABI 7, ADR 0012; docs/plans/core-state.md, "For module developers").
+  (ADR 0012; docs/plans/core-state.md, "For module developers").
+- **Everything a module touches is a service** (docs/architecture.md, principle 8; ADR 0020; the owner, 2026-12-09:
+  "this is the whole architecture"). A module needs something from the OS or the hardware: it comes through a service
+  in its config (state to read, requests the core carries out, a change signal), declared as a capability in its
+  `module.json`. Never add a field to the shared state, an action, a flag or an export for one module's need; never
+  name a module in the core; if JimOS's own module needs what no service gives, build the service.
 - Names: `jim_` prefix, `snake_case`, one module per directory, public headers under
   `include/jim/...`, private headers next to the sources.
 
