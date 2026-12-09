@@ -14,6 +14,13 @@ usage:
   jimos module build DIR                   its library for the host and the Blackfin, then check, the stack's worst
                                            case, the computed manifest in build/modules/<id>-<version>.json and the
                                            module file (.jmod) when tools/mkjmod.py exists (M4.5)
+  jimos module new NAME [--kind synth|effect] [DIR]
+                                           a working module to start from, in DIR (default ./NAME): the SDK's
+                                           scaffold (tools/jimos_module_sdk.py; docs/modules.md, "Your first module")
+
+A folder outside this tree's modules/ (one with a module.json, anywhere) is built, tested, checked and pushed with the
+module SDK (tools/jimos_sdk.py, exported into build/sdk when missing or stale): build writes DIR/build/ID-VERSION.jmod
+and .sim.jmod; test runs DIR/tests/test_*.c on this computer; check is the manifest, then build and test.
 
 Other verbs (push, install, remove, grant, revoke) belong to the loader's tool (tools/jimos_module_loader.py)
 when it is there.
@@ -90,6 +97,20 @@ def manifest(folder: Path) -> dict | None:
 
 def folders() -> list[Path]:
     return tool("check_modules").module_dirs()
+
+
+def outside(name: str) -> Path | None:
+    """A module's folder outside this tree's modules/ (the SDK's to build), or None."""
+    p = Path(name)
+    if (p / "module.json").exists() and p.resolve().parent != (ROOT / "modules").resolve():
+        return p.resolve()
+    return None
+
+
+def sdk(args: list[str]) -> int:
+    """The module SDK's command (build/sdk/bin/jimos-module), the SDK exported first if it's missing or stale."""
+    path = tool("jimos_sdk").ensure()
+    return subprocess.run([sys.executable, "-I", str(path / "tools" / "jimos_module_sdk.py"), *args]).returncode
 
 
 def resolve(name: str) -> Path:
@@ -343,6 +364,13 @@ def main(args: list[str]) -> int:
         print(__doc__)
         return 0 if args else 2
     verb, rest = args[0], args[1:]
+    if verb == "new":
+        return sdk(args)
+    away = [outside(n) for n in positional(rest)]
+    if verb in ("build", "test", "info") and len(away) == 1 and away[0]:
+        return sdk([verb, str(away[0])])
+    if verb == "check" and len(away) == 1 and away[0]:  # the manifest (in build), the build's checks, the tests
+        return sdk(["build", str(away[0])]) or sdk(["test", str(away[0])])
     if verb in VERBS:
         return VERBS[verb](rest)
     if has_loader():  # push, install, remove: the loader lane's (M4.5)

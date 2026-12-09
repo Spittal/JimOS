@@ -147,6 +147,10 @@
     ],
     "core/os/src/isolate.c readable": [
       "platform/op1/src/isolate_ops.c:readable"
+    ],
+    "core/engine/include/jim/module.h write": [
+      "core/os/src/log.c:write_line",
+      "core/os/src/isolate.c:iso_log"
     ]
   },
   "unreached": {
@@ -168,6 +172,29 @@
     "core/os/src/signal.c:jim_signal_set": "an effect feeding another signal (ADR 0017): the jacks' effect sets the speaker, whose effect sets none; so a set, an effect, a set, an effect at most (the effects registered at start, os.c). The effects are listed with it"
   },
   "calls_why": {
-    "core/os/src/isolate.c direct": "the simulator's isolation (no ops): on the unit isolate_ops.c gives the ops before any module loads (os_main.c), so a module is only called in user mode, on its own stack in the context page"
-  }
+    "core/os/src/isolate.c direct": "the simulator's isolation (no ops): on the unit isolate_ops.c gives the ops before any module loads (os_main.c), so a module is only called in user mode, on its own stack in the context page",
+    "core/engine/include/jim/module.h write": "ADR 0020's log service (jim_log, inline in jim/module.h): a privileged module's table (log.c) or an isolated module's (isolate.c); each only queues the line"
+  },
+  "services": {
+    "post": [
+      "core/os/src/audio.c:post"
+    ],
+    "write": [
+      "core/os/src/log.c:write_line",
+      "core/os/src/isolate.c:iso_log"
+    ],
+    "count": [
+      "jim_samples_count"
+    ],
+    "entry": [
+      "jim_samples_entry"
+    ],
+    "read": [
+      "jim_samples_read"
+    ],
+    "indexing": [
+      "jim_samples_indexing"
+    ]
+  },
+  "services_why": "The calls a module makes through the pointers its config gives it (post, the sample library, the log's write), by the pointer's name: for a module built with the SDK, outside this tree (tools/jimos_sdk.py counts each one's deepest into lib/stacks.json; tools/mkjmod.py counts a call through a pointer of that name as it). An isolated module's calls (iso_post, iso_log) run on its own stack, as the per-file entries above count them."
 }

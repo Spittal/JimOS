@@ -44,6 +44,8 @@ if [[ -x .cache/toolchain/bfin/bin/bfin-elf-gcc ]]; then
   cmake --build --preset bfin-sim
   say "the core's export table for module files (ADR 0018)"
   python3 -I tools/gen_exports.py --check
+  say "the module SDK: a scaffold built outside the tree (ADR 0020, docs/modules.md)"
+  python3 -I tools/jimos_sdk.py check
   say "L1 budget (docs/memory.md)"
   python3 -I tools/check_l1.py build/bfin-sim/platform/op1/jimos-os.elf
   say "The stack's worst case (docs/plans/audio-stack.md)"

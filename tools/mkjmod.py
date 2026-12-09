@@ -46,8 +46,12 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BIN = ROOT / ".cache" / "toolchain" / "bfin" / "bin"
-EXPORTS = ROOT / "core" / "os" / "exports.def"
+# In the SDK (tools/jimos_sdk.py: this file in DIR/tools beside DIR/sdk.json, no JimOS source tree): the toolchain where
+# sdk.json says, the export table and the stack table of the core's exports in DIR/lib.
+SDK = json.loads((ROOT / "sdk.json").read_text()) if (ROOT / "sdk.json").exists() else None
+BIN = Path(SDK["toolchain"]) / "bin" if SDK else ROOT / ".cache" / "toolchain" / "bfin" / "bin"
+EXPORTS = ROOT / "lib" / "exports.def" if SDK else ROOT / "core" / "os" / "exports.def"
+STACKS = ROOT / "lib" / "stacks.json"  # the SDK's: each export's deepest stack in the image it was made from
 
 MAGIC, VERSION, HEADER = 0x444F4D4A, 1, 128
 MACHINE_BLACKFIN, MACHINE_HOST = 0, 1  # bytes 46-47 (jim/modfile.h's JIM_MODFILE_MACHINE_*)
@@ -354,6 +358,65 @@ def stack_depth(build: Path, lib: Path, obj: Path, fields: dict, image_elf: Path
     return depth
 
 
+def stack_depth_sdk(objects: list[str], obj: Path, fields: dict, src_dir: Path) -> dict:
+    """field -> the stack its callback takes, in the SDK: the module's own call graph (its objects' .ci files) and frames
+    (its object's prologues), each call into the core counted as the deepest that export takes (lib/stacks.json, made
+    from the image's own graph by tools/jimos_sdk.py, as stack_depth counts it in a JimOS tree). A call through a
+    pointer: one its config gives (post, the log's write, the sample library's), by the pointer's name, as the deepest
+    the core's takes; or one the module lists in its folder's stack_calls.json ("calls": {"FILE.c NAME": [targets]},
+    a target "FILE.c:FUNCTION" or an export; "unreached": ["FILE.c:FUNCTION"]; "recursion": {"FILE.c:FUNCTION": N}, as
+    JimOS's own tools/stack_calls.json)."""
+    cs = check_stack()
+    table = json.loads(STACKS.read_text())
+    local_path = src_dir / "stack_calls.json"
+    local = json.loads(local_path.read_text()) if local_path.exists() else {}
+
+    def title(t: str) -> str:
+        if ":" in t:
+            f, fn = t.rsplit(":", 1)
+            return os.path.realpath(src_dir / f) + ":" + fn
+        return t
+
+    g = cs.Graph()
+    for o in objects:
+        ci = str(Path(o).with_suffix(".ci"))
+        if not os.path.exists(ci):
+            raise Refused(f"no call graph for {o} (compiled without -fcallgraph-info=su?)")
+        g.read(ci)
+    leaves = dict(table["exports"])  # a core function: a leaf as deep as its deepest
+    for name, depth in table["services"].items():
+        leaves[f"(the core's {name})"] = depth
+    calls = {k: [title(t) for t in v] for k, v in local.get("calls", {}).items()}
+
+    class Walk(cs.Walk):
+        def pointer_targets(self, at):
+            f, text = self.source_line(at)
+            mine = os.path.relpath(f, src_dir.resolve()) if os.path.realpath(f).startswith(
+                os.path.realpath(src_dir)) else None
+            targets = []
+            for name in cs.CALLED.findall(text):
+                if mine and f"{mine} {name}" in calls:
+                    targets += calls[f"{mine} {name}"]
+                elif name in table["services"]:
+                    targets.append(f"(the core's {name})")
+            if not targets:
+                self.problems.append(f"a call through a pointer neither the core's (post, write, ...) nor listed in "
+                                     f"its stack_calls.json: {f}:{at.rsplit(':', 2)[1]}: {text.strip()}")
+            return targets
+
+    walk = Walk(g, {f: set() for f in cs.module_fields()}, {}, leaves, cs.Image([str(obj)]),
+                {title(k): v for k, v in local.get("recursion", {}).items()})
+    walk.unreached = {title(t) for t in local.get("unreached", [])}
+    sources = {os.path.realpath(str(c)) for c in src_dir.glob("*.c")}
+    depth = {}
+    for field, fn in fields.items():
+        t = next((t for t in g.frames if ":" in t and t.rsplit(":", 1)[1] == fn and t.rsplit(":", 1)[0] in sources), fn)
+        depth[field] = walk.deepest(t)[0]
+    if walk.problems:
+        raise Refused("its stack can't be counted: " + "; ".join(dict.fromkeys(walk.problems)))
+    return depth
+
+
 def check_stack():
     import importlib.util
     spec = importlib.util.spec_from_file_location("check_stack", ROOT / "tools" / "check_stack.py")
@@ -452,12 +515,23 @@ def build_host(lib: Path, out: Path, manifest: dict) -> dict:
 
 
 def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | None, facts: dict | None,
-               version: str, image_elf: Path | None = None) -> tuple[Path, dict]:
+               version: str, image_elf: Path | None = None, objects: list[str] | None = None) -> tuple[Path, dict]:
+    """`objects`: the module's Blackfin objects, compiled by the SDK (tools/jimos_module_sdk.py) with their .ci files
+    beside them; without, the library a JimOS tree's build made (BUILD/modules/NAME)."""
     name = src_dir.name
-    lib = build / "modules" / name / f"libjim_engine_{name}.a"
-    if not lib.exists():
-        raise Refused(f"no Blackfin build of {name}: {lib} (cmake --build --preset bfin-sim)")
-    work = build / "jmod" / name
+    if objects is not None:
+        work = build / "jmod"
+        work.mkdir(parents=True, exist_ok=True)
+        lib = work / f"libjim_engine_{name}.a"
+        lib.unlink(missing_ok=True)
+        done = subprocess.run([tool("ar"), "rcs", str(lib), *objects], capture_output=True, text=True)
+        if done.returncode:
+            raise Refused(f"bfin-elf-ar failed: {done.stderr.strip()}")
+    else:
+        lib = build / "modules" / name / f"libjim_engine_{name}.a"
+        if not lib.exists():
+            raise Refused(f"no Blackfin build of {name}: {lib} (cmake --build --preset bfin-sim)")
+        work = build / "jmod" / name
     obj = relocatable(lib, work / f"{name}.o")
     elf = Elf(obj.read_bytes())
     places = layout(elf)
@@ -485,7 +559,10 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     if manifest and "version" in manifest:
         version = manifest["version"]
     bulk_min = int((manifest or {}).get("bulk_min", bulk_size))
-    depth = stack_depth(build, lib, obj, callbacks(src_dir, dname), image_elf)
+    if objects is not None:
+        depth = stack_depth_sdk(objects, obj, callbacks(src_dir, dname), src_dir)
+    else:
+        depth = stack_depth(build, lib, obj, callbacks(src_dir, dname), image_elf)
     limits = check_stack().module_file_stacks()
     for field, need in depth.items():
         if need > limits.get(field, 0):

@@ -22,6 +22,8 @@ usage:
                                            what a running jimos-os image shows (E64, vendor request 7; reads
                                            only), about 1,600 requests
   jimos test [--update-goldens] [NAME...]  the simulator sessions in tests/ui (all, or the NAMEd ones)
+  jimos sdk export [DIR]                   the module SDK (default build/sdk): build a module in its own folder,
+                                           anywhere (tools/jimos_sdk.py; docs/modules.md)
   jimos run IMAGE.ldr [--target device|emu] [--port N]
                                            run an image from RAM on a unit running jimos-os (E45; SAFETY.md
                                            S5): built and safety-checked first (refused if either fails),
@@ -742,13 +744,15 @@ def main(argv: list[str]) -> int:
     verb, args = argv[1], argv[2:]
     image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore, "ls": ls,
                    "pull": pull, "push": push, "rm": rm}
-    if verb not in ("sim", "ui", "screenshot", "record", "test", "device", "module", *image_verbs):
+    if verb not in ("sim", "ui", "screenshot", "record", "test", "device", "module", "sdk", *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
     if verb == "device":
         return tool("device_lock").main(["jimos device"] + args)
     if verb == "module":
         return tool("jimos_module").main(args)
+    if verb == "sdk":
+        return tool("jimos_sdk").main(args)
     if verb in image_verbs:
         return image_verbs[verb](args)
     if verb == "screenshot" and "--target" in args and option(args, "--target", "sim") != "sim":

@@ -38,6 +38,13 @@ CALLED = re.compile(r'([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\(')
 INDIRECT = "__indirect_call"
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(HERE)  # real paths, as the compiler records them (a checkout under /tmp is /private/tmp's)
+# In the SDK (tools/jimos_sdk.py: this file in DIR/tools beside DIR/sdk.json) the toolchain is where sdk.json says, the
+# module ABI's header is DIR/include, and the module files' stack limits are DIR/lib/stacks.json's.
+SDK = os.path.join(ROOT, "sdk.json")
+if os.path.exists(SDK):
+    TOOLS = os.path.join(json.load(open(SDK))["toolchain"], "bin", "bfin-elf-")
+else:
+    TOOLS = os.path.join(ROOT, ".cache/toolchain/bfin/bin/bfin-elf-")
 
 
 def ninja_objects(build, target):
@@ -111,7 +118,8 @@ def title_for(name, g):
 
 
 def module_fields():
-    text = open(os.path.join(ROOT, "core/engine/include/jim/module.h")).read()
+    path = os.path.join(ROOT, "core/engine/include/jim/module.h")
+    text = open(path if os.path.exists(path) else os.path.join(ROOT, "include/jim/module.h")).read()
     body = text[text.index("typedef struct jim_module {"):text.index("} jim_module;")]
     return set(re.findall(r"\(\*([a-z_]+)\)", body))
 
@@ -136,7 +144,10 @@ def descriptors(g, fields):
 
 def module_file_stacks():
     """jim/modfile.h's JIM_MODFILE_STACKS: field -> the stack a module file's callback may take (ADR 0018)."""
-    text = open(os.path.join(ROOT, "core/os/include/jim/modfile.h")).read()
+    path = os.path.join(ROOT, "core/os/include/jim/modfile.h")
+    if not os.path.exists(path):  # the SDK's copy of them
+        return json.load(open(os.path.join(ROOT, "lib", "stacks.json")))["limits"]
+    text = open(path).read()
     fields = re.search(r"#define JIM_MODFILE_FIELDS \d+u /\*(.*?)\*/", text, re.S).group(1).replace("*", " ").split()
     values = [int(v) for v in re.search(r"#define JIM_MODFILE_STACKS\s*\\?\s*\{([^}]*)\}", text).group(1).split(",")]
     if len(fields) != len(values):
@@ -166,7 +177,7 @@ class Image:
 
     def __init__(self, elfs):
         """`elfs`: the image, or several (the image and a module file's object, ADR 0018: tools/mkjmod.py)."""
-        tools = os.path.join(ROOT, ".cache/toolchain/bfin/bin/bfin-elf-")
+        tools = TOOLS
         self.first = {}  # FILE:NAME (static) or NAME (global) -> its first instructions
         for elf in [elfs] if isinstance(elfs, str) else elfs:
             syms = subprocess.run([tools + "readelf", "-s", "--wide", elf], capture_output=True, text=True,

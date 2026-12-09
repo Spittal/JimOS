@@ -7,8 +7,10 @@ usage:
         into RAM, now, for developing and previewing: the unit (or op1emu) loads it at its next main-loop pass,
         replacing a module of its id where it plays, at a block boundary; nothing persists (power-off forgets it, and
         unloading it brings back the modules folder's file of its id). On the unit: the file staged with request 4's
-        chunks, then request 15 (SAFETY.md S5's developer commands); what the unit did is printed. --target sim: the module built as a host library and put in the folder a running `jimos sim` watches
-        (DIR, default build/host/sim-modules), which loads it at once.
+        chunks, then request 15 (SAFETY.md S5's developer commands); what the unit did is printed. --target sim: the
+        module built as a host library, wrapped as a host module file (its capabilities with it, ADR 0020) and put in
+        the folder a running `jimos sim` watches (DIR, default build/host/sim-modules), which loads it at once.
+        MODULE may be a folder outside this tree: it is built with the module SDK (tools/jimos_sdk.py).
   jimos module install MODULE [--privileged] [--target device|emu]
         into the unit's modules folder (modules/<id>.jmod) with the storage's own file commands: it loads now,
         and at every start. A file it replaces is kept in build/modules/backup/ first. --privileged: granted too
@@ -35,6 +37,7 @@ Exit status: 0 done, 1 refused (by the unit, or a bad file), 2 bad usage or a bu
 from __future__ import annotations
 
 import importlib.util
+import json
 import shutil
 import subprocess
 import sys
@@ -88,6 +91,20 @@ def folder_of(name: str) -> Path | None:
     return None
 
 
+def sdk_built(folder: Path, sim: bool) -> Path:
+    """A folder outside this tree's modules/, built with the module SDK (tools/jimos_sdk.py): its .jmod for the unit,
+    or the simulator's (.sim.jmod)."""
+    say(f"building {folder} with the module SDK...")
+    if tool("jimos_module").sdk(["build", str(folder)] + (["--sim-only"] if sim else [])) != 0:
+        sys.exit(2)
+    m = json.loads((folder / "module.json").read_text())
+    return folder / "build" / f"{m['id']}-{m['version']}{'.sim' if sim else ''}.jmod"
+
+
+def outside(folder: Path) -> bool:
+    return folder.parent != (ROOT / "modules").resolve()
+
+
 def built(name: str) -> Path:
     """MODULE as a .jmod: the file itself, or its folder's built now."""
     if name.endswith(".jmod"):
@@ -98,6 +115,8 @@ def built(name: str) -> Path:
     folder = folder_of(name)
     if not folder:
         sys.exit(f"jimos module: {name}: not a .jmod nor a module's folder (one with a module.json)")
+    if outside(folder):
+        return sdk_built(folder, sim=False)
     say(f"building {folder.name} for the unit...")
     done = subprocess.run(["cmake", "--build", "--preset", "bfin-sim", "--target", "jimos-os", f"jim_engine_{folder.name}"],
                           cwd=ROOT, capture_output=True, text=True)
@@ -163,17 +182,31 @@ def push_sim(name: str, args: list[str]) -> int:
     folder = folder_of(name)
     if not folder:
         return fail(f"{name}: --target sim takes a module's folder (built as a host library), not a .jmod")
+    watch = Path(option(args, "--modules", str(ROOT / "build" / "host" / "sim-modules")))
+    watch.mkdir(parents=True, exist_ok=True)
+    if outside(folder):  # the module SDK's: a host module file, its capabilities in its header (ADR 0020)
+        sim = sdk_built(folder, sim=True)
+        m = json.loads((folder / "module.json").read_text())
+        temp = watch / f".{m['id']}.jmod.part"
+        shutil.copyfile(sim, temp)
+        temp.replace(watch / f"{m['id']}.jmod")  # whole, at once: the simulator never reads half a file
+        say(f"{m['id']}: in {watch}: a `jimos sim` watching it (its default) loads it at its next frame")
+        return 0
     done = subprocess.run(["cmake", "--build", "--preset", "host", "--target", f"jim_sim_{folder.name}"], cwd=ROOT,
                           capture_output=True, text=True)
     if done.returncode != 0:
         sys.stderr.write(done.stdout[-3000:] + done.stderr[-2000:])
         return 2
     lib = ROOT / "build" / "host" / "platform" / "sim" / "modules" / f"{folder.name}.so"
-    watch = Path(option(args, "--modules", str(ROOT / "build" / "host" / "sim-modules")))
-    watch.mkdir(parents=True, exist_ok=True)
-    temp = watch / f".{folder.name}.so.part"
-    shutil.copyfile(lib, temp)
-    temp.replace(watch / f"{folder.name}.so")  # whole, at once: the simulator never reads half a library
+    m = json.loads((folder / "module.json").read_text())
+    # ADR 0020: as a host module file (mkjmod host), so its manifest's capabilities come with it
+    temp = watch / f".{m['id']}.jmod.part"
+    done = subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "mkjmod.py"), "host", str(lib), "--manifest",
+                           str(folder / "module.json"), "--out", str(temp)], capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.stderr.write(done.stdout + done.stderr)
+        return 2
+    temp.replace(watch / f"{m['id']}.jmod")  # whole, at once: the simulator never reads half a file
     say(f"{folder.name}: in {watch}: a `jimos sim` watching it (its default) loads it at its next frame")
     return 0
 

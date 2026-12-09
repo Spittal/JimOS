@@ -222,3 +222,14 @@ if(JIM_TARGET STREQUAL "host")
     set_tests_properties(test_yaffs PROPERTIES LABELS unit TIMEOUT 300)
 endif()
 
+
+# ADR 0020's module SDK (E241): `jimos module new`'s synth and effect, in a folder outside the tree, built with an SDK
+# exported for the host, their own tests run, pushed into a folder the simulator watches, played there (host only).
+if(JIM_TARGET STREQUAL "host")
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        add_test(NAME test_module_scaffold COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/test_module_scaffold.py
+                 ${PROJECT_BINARY_DIR})
+        set_tests_properties(test_module_scaffold PROPERTIES LABELS "unit;ui" TIMEOUT 120)
+    endif()
+endif()
