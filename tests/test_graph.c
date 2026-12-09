@@ -1001,6 +1001,7 @@ static void test_input_level_module(void)
     seen_output = 0;
 }
 
+#if !defined(__bfin__)
 /* E268: an isolated module unloaded while it plays. Could a request it left in its last calls' queue pass the
  * capability check once the loader has forgotten it (jim_os_module_capabilities gives a pointer it doesn't know every
  * capability: a module linked into a host test)? Two answers:
@@ -1069,6 +1070,7 @@ static void test_unloaded_isolated_requests(void)
     jim_audio_input(&in);
     CHECK_EQ_I(in.gain_half_db, gain);
 }
+#endif
 
 
 /* ABI 7 amendment (2026-12-05): load() gets its saved state 8-byte aligned, however the host held it (SOUND22 crashed at
@@ -1306,7 +1308,9 @@ int main(void)
     RUN(test_motion);
     RUN(test_input_gain);
     RUN(test_input_level_module);
+#if !defined(__bfin__) /* an isolated call without the platform's ops has its exchange only on the host (isolate.c) */
     RUN(test_unloaded_isolated_requests);
+#endif
     RUN(test_load_aligned);
     RUN(test_roles_fast);
     RUN(test_roles_big);

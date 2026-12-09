@@ -11002,3 +11002,40 @@ is never called again and nothing changes.
 - `jim_os_module_capabilities`: a module that is isolated and not listed has none;
 - `end()`: a call's requests go to the services only while the module's isolation is open.
 A module linked into a host test (not isolated, not from a file) keeps every capability, as before.
+
+## E269: The transport, screen and system services on the unit (2026-12-09, follow-up lane)
+
+RAM runs and pushes only, from the branch rebased on aa05501 (E257-E259 merged) with E263-E268; the storage never
+mounted (jimos-os-nostore, jimos-os-isolatetest). Screens read with `jimos screenshot`, keys sent with `jimos do`.
+
+**jimos-os-isolatetest, every module of the tree pushed** (37: 31 isolated; the tape, mixer, recorder, safe area,
+stack and status `--privileged`): each answered "loaded ... (usb), isolated" or "privileged"; no "not given", none
+refused, none stopped. The fixed places filled as their modules arrived (E265): "source: drumsampler", "input: line
+in", "source: tempo", mixer, recorder, tape.
+- **The metronome, ungranted, isolated, sets the tempo:** on the tempo page blue -30: "90.0"; the status utility's
+  second page: "90.00 bpm 4/4 stopped", "by module 2".
+- **The stack** lists what is installed: "synths 4: belt, bricks, collage, fabric, memory 864 B" as its page scrolls.
+- **The safe-area finder** moved the safe area there too (left 4).
+
+**jimos-os-nostore** (the default set from the image, privileged):
+- **The status utility pushed `--privileged`** (1.1.0), second page: "120.00 bpm 4/4 stopped", "bar 59 beat 2 rate
+  1.00 by the core", "320x160 safe 0,0,317,147 42.2 Hz", "0.1.4 abi 1", "org.jimos.status 1.1.0", "fast 0.5 KB of
+  3.3 KB big 5.4 MB". The display line: 422-423 frames in 10 s (42.2 a second), draw mean 0.21 ms.
+- **"By" follows a tempo change:** blue +10 on the tempo page, then the status page: "130.00 bpm", "by module 3".
+- **Tap tempo:** the tempo key four times, half a second apart, on the tempo page: "tap", 130.0 became 120.0.
+- **The tape moves the tempo:** white +12 on the tape's page; the tempo page: "240.0", "set 120.0 / tape speed".
+- **The safe-area finder:** blue +3, green +2: "safe: left 3 top 2 right 316 bottom 146 rect 3,2,317,147"; the
+  status page: "safe 3,2,317,147". (Until the next start; nothing stored.)
+- **Endless, the arp, the lfo and the delay** were put and drawn (the sequencers list "endless on", the arp's page
+  "1/16, 12 ticks"; the lfo's page; the delay's with sync "1/8."), and the arp played a held chord. **Whether they
+  keep time was not shown:** the sound recorded over USB (`jimos record`) at 120 and at 60 bpm gave 27 and 22 note
+  onsets in 6 s (48 and 24 expected) from a detector the gears' sound and the delay's echoes confuse. To hear, or to
+  measure with a click-like sound.
+- **The audio load with the output's level measured** (E247: 11.3 cycles a frame in the simulator, 1.2 per mille):
+  a note held, the render's mean 93-101 per mille before the status utility was given the output service, 99-102
+  with its page open. Within the line's spread: no more than about 1 per mille, as predicted.
+
+**Seen on the way:** the status page said "by the core" again after the safe area was set. The reducer writes
+`changed_by` for every action it accepts, the safe area's and the input's included, not only the transport's
+(state.c's last line): a module that tells its own tempo change from another's by `changed_by` sees "the core" after
+any such action. Left as it is; for the owner of the transport service to decide.
