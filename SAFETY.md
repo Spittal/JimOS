@@ -180,7 +180,10 @@ TE-BOOT in op1emu.
 - **Developer commands** (the owner's decision, 2026-11-30).
   `tools/jimos` may send a running JimOS image four kinds of command:
   - an image to run from RAM;
-  - a module to load into RAM;
+  - a module to load into RAM (ADR 0018: `jimos module push`, the file
+    staged with request 4's chunks, then request 15 with its length and
+    CRC-32; the core links it against its exported API and the main loop
+    loads it into SDRAM, `platform/op1/src/os_main.c`);
   - input events;
   - the storage's files (M6, the owner's approval, 2026-12-03: "yup!" to a
     backup and restore over USB; ADR 0011, 2026-12-04: the storage is files):
