@@ -61,6 +61,13 @@ R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BY
 KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
          9: "clock", 10: "utility"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
+ASKS_PRIVILEGED = 0x1  # the requests word (offset 120), bit 0: ADR 0019
+# ADR 0020: the capabilities a manifest may declare ("capabilities": [...]), each a bit of the requests word from bit 8
+# (jim/modfile.h's JIM_MODFILE_CAP_*, in the same order): the services built so far. The rest of ADR 0020's catalogue
+# comes as each service is built (its order of building, section 2).
+CAPABILITIES = {"log": 0x100}
+PLANNED = ("transport", "time", "power", "input", "output", "radio", "motion", "samples", "screen", "system", "storage",
+           "midi", "tracks", "album", "time-set", "output-set", "screen-set")
 LINK_SCRIPT = """SECTIONS
 {
     .text : { *(.text) *(.text.*) }
@@ -375,6 +382,39 @@ def callbacks(src_dir: Path, descriptor: str) -> dict:
     raise Refused(f"no descriptor {descriptor} in {src_dir}")
 
 
+def capability_problems(manifest: dict) -> list[str]:
+    """What's wrong with a manifest's "capabilities" (ADR 0020): a list of known names, each once."""
+    caps = manifest.get("capabilities", [])
+    if not isinstance(caps, list) or not all(isinstance(c, str) for c in caps):
+        return [f"capabilities {caps!r} must be a list of names (ADR 0020: {', '.join(CAPABILITIES)})"]
+    problems = []
+    for c in caps:
+        if c in PLANNED:
+            problems.append(f"capability {c!r} isn't a service yet (ADR 0020, section 2): built so far: "
+                            f"{', '.join(CAPABILITIES)}")
+        elif c not in CAPABILITIES:
+            problems.append(f"capability {c!r} is unknown (ADR 0020: {', '.join(CAPABILITIES)})")
+    if len(set(caps)) != len(caps):
+        problems.append("capabilities lists a name twice")
+    return problems
+
+
+def requests_word(manifest: dict | None) -> int:
+    """The header's requests (offset 120): privileges asked (ADR 0019), the capabilities declared (ADR 0020)."""
+    manifest = manifest or {}
+    problems = capability_problems(manifest)
+    if problems:
+        raise Refused("; ".join(problems))
+    word = ASKS_PRIVILEGED if manifest.get("privileged") is True else 0
+    for c in manifest.get("capabilities", []):
+        word |= CAPABILITIES[c]
+    return word
+
+
+def capabilities_of(word: int) -> list[str]:
+    return [name for name, bit in CAPABILITIES.items() if word & bit]
+
+
 def version_number(text: str) -> int:
     m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text)
     if not m or any(int(x) > 255 for x in m.groups()):
@@ -404,7 +444,7 @@ def build_host(lib: Path, out: Path, manifest: dict) -> dict:
     struct.pack_into("<IIIII", blob, 52, image_at, len(image), len(image), 1, 0)
     struct.pack_into("<IIIIII", blob, 72, 0, 0, 0, 0, strings_at, len(strings))
     struct.pack_into("<II", blob, 96, 0, len(manifest["id"]) + 1)
-    struct.pack_into("<I", blob, 120, 1 if manifest.get("privileged") is True else 0)  # ADR 0019: a request
+    struct.pack_into("<I", blob, 120, requests_word(manifest))  # ADR 0019's request, ADR 0020's capabilities
     struct.pack_into("<I", blob, 12, zlib.crc32(bytes(blob[16:])))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(bytes(blob))
@@ -477,7 +517,7 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     blob[strings_at:strings_at + len(strings)] = strings
     struct.pack_into(f"<{len(stacks)}H", blob, stacks_at, *stacks)
     struct.pack_into("<IHHII", blob, 0, MAGIC, VERSION, HEADER, size, 0)
-    requests = 1 if (manifest or {}).get("privileged") is True else 0  # ADR 0019: a request; the owner grants it
+    requests = requests_word(manifest)  # ADR 0019: privileges asked (the owner grants them); ADR 0020: capabilities
     struct.pack_into("<IIIIIIIHHI", blob, 16, abi, kind, state_size, state_align, bulk_size, bulk_min, flags,
                      state_version, MACHINE_BLACKFIN, version_number(version))
     struct.pack_into("<IIIII", blob, 52, image_at, len(image), block, 32, dat)
@@ -513,7 +553,8 @@ def read_info(path: Path) -> dict:
     if machine == MACHINE_HOST:
         return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                     kind=KINDS.get(kind, kind), abi=abi, machine="host (the simulator)", bytes=size, crc=f"{crc:08x}",
-                    crc_ok=ok, folder="modules/", privileged_asked=bool(requests & 1))
+                    crc_ok=ok, folder="modules/", privileged_asked=bool(requests & 1),
+                    capabilities=capabilities_of(requests))
     return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                 kind=KINDS.get(kind, kind), abi=abi, state_size=state_size, state_align=state_align,
                 bulk_size=bulk_size, bulk_min=bulk_min, flags=flags, state_version=state_version,
@@ -523,7 +564,7 @@ def read_info(path: Path) -> dict:
                 bytes=size, block=block, relocations=nrel,
                 imports=[s(struct.unpack_from("<I", blob, imports_at + 4 * k)[0]) for k in range(nimp)],
                 crc=f"{crc:08x}", crc_ok=ok, folder="modules/",
-                privileged_asked=bool(requests & 1))
+                privileged_asked=bool(requests & 1), capabilities=capabilities_of(requests))
 
 
 def option(args: list[str], name: str, default: str | None = None) -> str | None:

@@ -22,6 +22,8 @@
  *   stacks: JIM_MODFILE_FIELDS 16-bit counts: the stack each callback takes with what it calls (0: none)
  *   requests (ADR 0019): what the manifest asks of the owner; bit 0 (JIM_MODFILE_ASKS_PRIVILEGED): privileges
  *   ("privileged": true). A request only: the owner grants it (core/os/src/privilege.c), or the module runs isolated.
+ *   Bits 8-31 (ADR 0020): the capabilities its manifest declares ("capabilities": [...]), a bit each
+ *   (JIM_MODFILE_CAP_*): the services the core may give it. An Open one is given as declared; none is given undeclared.
  *
  * The machine (bytes 46-47): JIM_MODFILE_MACHINE_BLACKFIN, the layout above; or JIM_MODFILE_MACHINE_HOST, the
  * simulator's module file (tools/mkjmod.py host): the same header with abi, kind, version, id and name, and the image a
@@ -69,6 +71,9 @@ enum {
 };
 #define JIM_RELOC_BASE 0xFFFFu
 #define JIM_MODFILE_ASKS_PRIVILEGED 0x1u /* the header's requests (offset 120) */
+/* ADR 0020's capabilities, the requests' bits 8-31 (tools/mkjmod.py's CAPABILITIES, in this order) */
+#define JIM_MODFILE_CAP_LOG 0x100u /* "log": the log service (Open) */
+#define JIM_MODFILE_CAPS 0xFFFFFF00u
 
 typedef struct jim_modfile_info {
     uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, version;

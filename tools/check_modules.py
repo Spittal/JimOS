@@ -25,10 +25,19 @@ KINDS = ("synth", "effect", "input", "note", "modulator", "tape", "mixer", "reco
 NAME_MAX = 12          # JIM_NAME_MAX (jim/module.h)
 DESCRIPTION_MAX = 160  # ADR 0016
 REQUIRED = ("schema", "id", "version", "kind", "abi", "name", "description", "license", "authors")
-OPTIONAL = ("cpu", "bulk_min", "privileged")
+OPTIONAL = ("cpu", "bulk_min", "privileged", "capabilities")
 ID = re.compile(r"^[a-z][a-z0-9-]*(\.[a-z0-9_-]+)+$")
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
 SPDX = re.compile(r"^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$")
+
+
+def mkjmod():
+    """tools/mkjmod.py (the module file's format, and the capabilities it knows), beside this file."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mkjmod", Path(__file__).resolve().parent / "mkjmod.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def descriptors(info_program: str | Path) -> dict[str, dict]:
@@ -93,6 +102,8 @@ def check_manifest(manifest: object, descriptor: dict | None, where: str) -> lis
             bad(f"bulk_min {b!r} must be a positive number of bytes")
         elif descriptor is not None and b > descriptor["bulk_size"]:
             bad(f"bulk_min {b} is more than the descriptor's bulk_size {descriptor['bulk_size']}")
+    if "capabilities" in m:  # ADR 0020: the services it may be given; tools/mkjmod.py's table of them
+        problems.extend(f"{where}: {p}" for p in mkjmod().capability_problems(m))
     if "privileged" in m and m["privileged"] is not True:
         bad(f"privileged {m['privileged']!r}: true asks the owner for privileges (ADR 0019); leave it out otherwise")
     if descriptor is not None:

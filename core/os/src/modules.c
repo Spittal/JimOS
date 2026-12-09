@@ -51,6 +51,7 @@ typedef struct {
     uint8_t disk;   /* from the modules folder: unloaded when its file goes */
     uint8_t privileged; /* ADR 0019: granted (runs as built in), or isolated */
     uint8_t asked;      /* its manifest asks for privileges */
+    uint32_t caps;      /* ADR 0020: the capabilities its file declares (JIM_MODFILE_CAP_*) */
     uint8_t seen;   /* found by the scan under way */
     char path[JIM_STORE_PATH_MAX + 1u]; /* its file in the modules folder */
     char origin[8];
@@ -67,6 +68,8 @@ static struct {
     } dying[DYING];
     jim_arena code;
     int have_code;
+    const jim_module *entering; /* ADR 0020: the module enter() takes now (placed, so configured, before it is */
+    uint32_t entering_caps;     /* recorded), and the capabilities its file declares */
     const jim_export *exports;
     uint32_t export_count;
     void (*code_written)(const void *p, uint32_t bytes);
@@ -216,6 +219,19 @@ JIM_COLD int jim_os_module_privileged(const jim_module *m, int *asked)
         }
     }
     return -1;
+}
+
+JIM_COLD uint32_t jim_os_module_capabilities(const jim_module *m)
+{
+    if (m && m == mods.entering) {
+        return mods.entering_caps;
+    }
+    for (unsigned i = 0; i < mods.count; i++) {
+        if (mods.loaded[i].m == m) {
+            return mods.loaded[i].caps;
+        }
+    }
+    return 0;
 }
 
 /* The platform's isolated variants of the export table (isolated.def: a gate's stub, a variant, or no address: denied),
@@ -372,6 +388,7 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
     const int stands_in = !path && (l->disk || l->path[0]);
     l->privileged = (uint8_t)privileged;
     l->asked = 0;
+    l->caps = mods.entering == m ? mods.entering_caps : 0u;
     l->disk = path != 0;
     l->seen = 1;
     if (!stands_in) {
@@ -451,12 +468,15 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
         }
     }
     mods.denied[0] = 0; /* not `no` here: enter's reason in its place */
+    mods.entering = no ? 0 : m; /* ADR 0020: what its file declares, given from its first config */
+    mods.entering_caps = f.requests & JIM_MODFILE_CAPS;
     if (!no && enter(m, block, handle, release, origin, f.crc, path, privileged, mods.denied, sizeof mods.denied) != 0) {
         no = mods.denied;
     } else if (!no) {
         find(m->id)->block_bytes = block ? f.block_bytes : 0u;
         find(m->id)->asked = (f.requests & JIM_MODFILE_ASKS_PRIVILEGED) != 0;
     }
+    mods.entering = 0;
     if (isolating && no) {
         jim_isolate_close(m);
     }

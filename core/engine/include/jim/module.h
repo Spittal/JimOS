@@ -342,6 +342,39 @@ typedef struct jim_album_window {
     volatile uint32_t saved, first, end;
 } jim_album_window;
 
+/* ---- services (ADR 0020, section 2): what a module uses from the OS, each a small table in its config, given only to
+ * a module that declares its capability in module.json (null otherwise, and null on a platform without it). ---- */
+
+#ifndef JIM_LOG_LEVEL_DEFINED /* also in jim/hal.h (the same definition) */
+#define JIM_LOG_LEVEL_DEFINED
+typedef enum jim_log_level {
+    JIM_LOG_DEBUG,
+    JIM_LOG_INFO,
+    JIM_LOG_WARN,
+    JIM_LOG_ERROR,
+} jim_log_level;
+#endif
+
+/* The log (capability "log", Open: always granted): a line into JimOS's log (`jimos log`, the simulator's stderr),
+ * which the core prefixes with the module's id: "[  12.345] info  com.example.hum: hello". At most JIM_LOG_LINE_MAX
+ * characters (the rest is cut); control characters become spaces. From anywhere, process() included: the core copies
+ * the line and writes it out from the main loop. Rate-limited per module (JIM_LOG_RATE a second, bursts of
+ * JIM_LOG_BURST): over it a line is dropped, and the core says how many were ("N lines suppressed") with the next one
+ * it lets through. write: 0 written or queued, -1 dropped. No state, no change signal. */
+#define JIM_LOG_LINE_MAX 63u
+#define JIM_LOG_RATE 10u
+#define JIM_LOG_BURST 20u
+typedef struct jim_log_service {
+    int (*write)(const struct jim_log_service *log, uint32_t level, const char *text);
+} jim_log_service;
+
+/* config->log's write, checking for null: jim_log(config->log, JIM_LOG_INFO, "hello"). Keep `config->log` in the
+ * state at init (a pointer to the core's table, not into the state). */
+static inline int jim_log(const jim_log_service *log, uint32_t level, const char *text)
+{
+    return log ? log->write(log, level, text) : -1;
+}
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -367,6 +400,7 @@ typedef struct jim_module_config {
      * (the stack); null and 0 for the others. */
     const struct jim_module *const *installed;
     uint32_t installed_count;
+    const jim_log_service *log; /* the log service ("log"), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

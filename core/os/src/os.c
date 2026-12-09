@@ -10,6 +10,7 @@
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
+#include "log.h"
 #include "modules.h"
 #include "signal.h"
 #include "state.h"
@@ -1924,6 +1925,7 @@ static void open_utility(const jim_module *m)
     }
     jim_module_config config;
     jim_audio_utility_config(&config);
+    config.log = jim_log_given(m); /* ADR 0020: the log service, if it declared "log" */
     jim_ui_set_time(os.now_ms);
     jim_module_call_init(m, utility_state, &config);
     os.utility = m;
@@ -2986,6 +2988,7 @@ void jim_os_tick(uint32_t now_ms)
         }
     }
     jim_os_pass_mark("live");
+    jim_log_tick(now_ms); /* ADR 0020: module lines the audio path queued */
     splash_tick(now_ms);
     if (os.standby) {
         os.last_input = now_ms; /* no screensaver: the screen is black already */

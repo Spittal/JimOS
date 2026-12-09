@@ -27,6 +27,7 @@ set(JIM_TESTS
     test_inputs:jim_engine_input_mic,jim_engine_input_line,jim_engine_input_usb,jim_engine_input_radio,jim_os
     test_modfile:jim_os
     test_isolate:jim_os
+    test_log_service:jim_gfx,jim_dsp
     test_relocate:jim_engine_gears,jim_engine_sine,jim_engine_sampler,jim_engine_drumsynth,jim_engine_drumsampler,jim_engine_library,jim_engine_endless,jim_engine_arp,jim_engine_metronome,jim_engine_mixer,jim_engine_recorder,jim_engine_delay,jim_engine_reverb,jim_engine_lfo,jim_engine_tape,jim_engine_drive,jim_engine_eq,jim_engine_chef,jim_engine_halo,jim_ui,jim_os
 )
 
@@ -130,6 +131,10 @@ if(NOT JIM_TARGET STREQUAL "host")
     target_include_directories(test_modfile PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/modfile)
     target_link_libraries(test_modfile PRIVATE jim_exports jim_engine_chef)
 endif()
+
+# ADR 0020's log service (core/os/src/log.c), compiled alone with what it asks of the core stubbed.
+target_include_directories(test_log_service PRIVATE ${PROJECT_SOURCE_DIR}/core/os/include ${PROJECT_SOURCE_DIR}/core/hal/include
+                           ${PROJECT_SOURCE_DIR}/core/engine/include)
 
 # Tests with their own minimal HAL: no storage (ADR 0009).
 target_sources(test_graph PRIVATE support/hal_store_none.c)

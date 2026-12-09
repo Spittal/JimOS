@@ -6,6 +6,9 @@
 
 #define JIM_OS_VALUE_MAX 100 /* the screen's parameter values: 0..100, sent as Q15 */
 
+/* 1 while the audio path runs (jim_os_audio): a service's request from there is queued, not carried out (log.c). */
+int jim_audio_in_path(void);
+
 /* Queues an event for a source (or the tape) by its jim_slot, or for any place; 0, or -1 if the queue was full (the
  * event is dropped). */
 int jim_audio_send(jim_slot slot, const jim_event *event);

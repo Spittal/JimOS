@@ -6,7 +6,8 @@
  *
  * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] [--wav PATH] [--store DIR] [--input WAV]
  *        [--update-goldens] [--modules DIR] [--seed NAME|none]   (--store: keep the store in DIR; without it each
- *        session starts with an empty one; --modules: a folder watched for host module libraries, each loaded into RAM
+ *        session starts with an empty one; --modules: a folder watched for host module libraries (.so) and host module
+ *        files (.jmod), each loaded into RAM
  *        when it comes or changes: `jimos module push --target sim` puts them there; --seed: the default set the
  *        simulator starts with, as an image carries it (ADR 0018): seed.bin beside jimos-sim by default, seed-NAME.bin,
  *        or none: the OS with no modules)
@@ -59,7 +60,8 @@
  *                            until the setup is back: put live/setup in the store first to see a restore)
  *   module load NAME|PATH    a module as a host library, into RAM (ADR 0018: the developer's push), added while the OS
  *                            runs, replacing the module of its id where it is: NAME is a library built beside the
- *                            simulator (modules/NAME.so), PATH any other
+ *                            simulator (modules/NAME.so), PATH any other, or a host module file (a .jmod: its header's
+ *                            capabilities with it, ADR 0020; `jimos module push --target sim` writes one)
  *   module unload ID         the module loaded with that id gone (its file's version back, if the folder has one)
  *   boot seed NAME|none      first in a session only (before any other command): as --seed
  *   seed NAME|none           the seed rules again with another default set (build/host/platform/sim/seed-NAME.bin),
@@ -664,10 +666,40 @@ static void release_library(void *handle)
     dlclose(handle);
 }
 
+/* A host module file (a .jmod, JIM_MODFILE_MACHINE_HOST: tools/mkjmod.py host) at `path`, loaded as the unit loads a
+ * pushed one (jim_os_module_load): its header's capabilities (ADR 0020) and privilege request with it. */
+static int load_module_file(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    long n = -1;
+    if (f && fseek(f, 0, SEEK_END) == 0) {
+        n = ftell(f);
+        fseek(f, 0, SEEK_SET);
+    }
+    void *data = n > 0 ? malloc((size_t)n) : NULL; /* kept: the core may hold on to it while the module runs */
+    const int ok = data && fread(data, 1, (size_t)n, f) == (size_t)n;
+    if (f) {
+        fclose(f);
+    }
+    char why[96] = "";
+    if (!ok || jim_os_module_load(data, (uint32_t)n, "sim", why, sizeof why) != 0) {
+        char line[256];
+        snprintf(line, sizeof line, "module load: %s", ok ? why : "can't read the module file");
+        jim_hal_log(JIM_LOG_WARN, "sim", line);
+        free(data);
+        return -1;
+    }
+    return 0;
+}
+
 /* The library at `path`: a copy opened (dlopen keeps a path's first library while it is open: a new version at the
- * same path would be the old one), its jim_module_entry() added. */
+ * same path would be the old one), its jim_module_entry() added. A .jmod: load_module_file. */
 static int load_library(const char *path)
 {
+    const size_t length = strlen(path);
+    if (length > 5 && !strcmp(path + length - 5, ".jmod")) {
+        return load_module_file(path);
+    }
     char copy[] = "/tmp/jimos-module-XXXXXX";
     const int out = mkstemp(copy);
     FILE *from = fopen(path, "rb");
@@ -799,7 +831,9 @@ static void watch_modules(void)
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         const size_t len = strlen(e->d_name);
-        if (len < 4 || strcmp(e->d_name + len - 3, ".so") || len >= sizeof watched[0].name) {
+        const int library = len > 3 && !strcmp(e->d_name + len - 3, ".so");
+        const int file = len > 5 && !strcmp(e->d_name + len - 5, ".jmod"); /* ADR 0020: with its capabilities */
+        if (!(library || file) || len >= sizeof watched[0].name) {
             continue;
         }
         char path[1400];

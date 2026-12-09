@@ -4,6 +4,7 @@
 #include "jim/isolate.h"
 
 #include "arena.h"
+#include "log.h"
 #include "jim/gfx.h"
 #include "jim/hal.h"
 #include "jim/os.h"
@@ -21,9 +22,16 @@
 #define SMALL_HOME 4096u /* a home in a 4 KB page if this many places' states fit */
 #define PLACES_HINT 4u
 
+#define LOG_LINES 2u /* log lines a call may write (ADR 0020's log service: config.log), more dropped */
+
 typedef struct {
     uint32_t count;
     jim_action a[POSTS];
+    uint32_t lines; /* config.log's lines, written by the module in its user mode: read back bounded */
+    struct {
+        uint32_t level;
+        char text[JIM_LOG_LINE_MAX + 1u];
+    } line[LOG_LINES];
 } post_queue;
 
 typedef struct {
@@ -47,6 +55,7 @@ static const jim_module *volatile by_module[JIM_ISOLATED_MAX]; /* recs[i].m whil
 volatile uint32_t jim_isolated_count;
 static int (*real_post)(const void *self, const jim_action *a);
 static post_queue *volatile queue_now; /* the queue of the call being made (iso_post's, in the module's user mode) */
+static const jim_module *volatile who_now; /* whose call it is (the core's: its log lines are that module's) */
 static int16_t *path_words;            /* jim_path_begin(p, 0, 0)'s for an isolated module: the main exchange's end */
 #if !defined(__bfin__)
 static _Alignas(32) uint8_t host_exchange[2][4096]; /* without ops: the copies made as on the unit, so they're tested */
@@ -96,6 +105,7 @@ typedef struct {
     uint32_t bytes;
     int audio;
     post_queue *queue, *was;
+    const jim_module *was_who;
 } exchange_t;
 
 /* The exchange of a call made now. `audio`: whether the caller is the audio path, for the host (no ops), which has
@@ -117,7 +127,10 @@ static exchange_t begin(int audio)
 #endif
     x.queue = (post_queue *)x.base;
     x.queue->count = 0;
+    x.queue->lines = 0;
     x.was = queue_now;
+    x.was_who = who_now;
+    who_now = 0;
     queue_now = x.queue;
     return x;
 }
@@ -126,11 +139,20 @@ static exchange_t begin(int audio)
 static void end(exchange_t *x, const void *self)
 {
     queue_now = x->was;
+    const jim_module *who = who_now;
+    who_now = x->was_who;
     uint32_t n = x->queue->count;
     n = n < POSTS ? n : POSTS;
     for (uint32_t i = 0; i < n && real_post; i++) {
         const jim_action a = x->queue->a[i];
         (void)real_post(self, &a);
+    }
+    /* ADR 0020: its log lines, each ended within its slot (the module wrote them), as the module whose call it was */
+    n = x->queue->lines;
+    n = n < LOG_LINES ? n : LOG_LINES;
+    for (uint32_t i = 0; i < n && who; i++) {
+        x->queue->line[i].text[JIM_LOG_LINE_MAX] = 0;
+        (void)jim_log_from(who, x->queue->line[i].level, x->queue->line[i].text);
     }
 }
 
@@ -172,6 +194,28 @@ static int iso_post(const void *self, const jim_action *action)
     return 0;
 }
 
+/* config.log's write for an isolated module (ADR 0020): in its user mode, the line into the call's queue; the core
+ * writes it out after the call (end), as the module whose call it was, whatever table it passed. */
+static int iso_log(const jim_log_service *log, uint32_t level, const char *text)
+{
+    (void)log;
+    post_queue *q = queue_now;
+    if (!q || q->lines >= LOG_LINES) {
+        return -1;
+    }
+    char *to = q->line[q->lines].text;
+    uint32_t i = 0;
+    for (; text && text[i] && i < JIM_LOG_LINE_MAX; i++) {
+        to[i] = text[i];
+    }
+    to[i] = 0;
+    q->line[q->lines].level = level;
+    q->lines++;
+    return 0;
+}
+
+static const jim_log_service iso_log_service = { iso_log };
+
 JIM_COLD void jim_isolate_config(const jim_module *m, jim_module_config *config)
 {
     if (!find(m)) {
@@ -186,6 +230,9 @@ JIM_COLD void jim_isolate_config(const jim_module *m, jim_module_config *config)
     config->samples = 0; /* the library reads storage: a service it may not have yet */
     config->installed = 0;
     config->installed_count = 0;
+    if (config->log) {
+        config->log = &iso_log_service; /* ADR 0020: through the call's queue */
+    }
 }
 
 /* ---- the calls ---- */
@@ -196,6 +243,7 @@ typedef uint32_t (*direct6)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_
 static uint32_t start(rec_t *r, const void *fn, const uintptr_t *args, uint32_t n, int audio, jim_isolate_end *e)
 {
     r->calls++;
+    who_now = r->m; /* ADR 0020: the call's log lines are its */
     if (!ops) { /* nothing to isolate it with (the simulator): called directly */
         uintptr_t a[6] = { 0 };
         for (uint32_t i = 0; i < n && i < 6u; i++) {

@@ -9,6 +9,7 @@
  * copy follows when it drains the queue.
  */
 #include "audio.h"
+#include "log.h"
 #include "modules.h"
 #include "jim/store.h"
 
@@ -226,6 +227,11 @@ JIM_COLD uint32_t jim_audio_mark(void)
 JIM_COLD int jim_audio_reached(uint32_t mark)
 {
     return (int32_t)(tail - mark) >= 0;
+}
+
+int jim_audio_in_path(void)
+{
+    return in_audio;
 }
 
 /* Who asked (jim_state.changed_by): a module's slot + 1, by its state; 0 the host. */
@@ -552,9 +558,10 @@ JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e,
         .album = e->flags & JIM_FLAG_ALBUM ? &album_window : 0,
         .state = &shared,
         .post = post,
+        .log = jim_log_given(e), /* ADR 0020: the log service, if it declared "log" */
     };
     jim_module_config c = config;
-    jim_isolate_config(e, &c); /* ADR 0019: an isolated module posts through its call's queue */
+    jim_isolate_config(e, &c); /* ADR 0019: an isolated module posts and logs through its call's queue */
     return c;
 }
 

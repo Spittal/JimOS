@@ -21,12 +21,15 @@
 #include "jim/gfx.h"
 #include "jim/input.h"
 
+#ifndef JIM_LOG_LEVEL_DEFINED /* also in jim/module.h, for a module's log (the same definition) */
+#define JIM_LOG_LEVEL_DEFINED
 typedef enum jim_log_level {
     JIM_LOG_DEBUG,
     JIM_LOG_INFO,
     JIM_LOG_WARN,
     JIM_LOG_ERROR,
 } jim_log_level;
+#endif
 
 /* The scene changed: draw it with jim_os_draw (jim/os.h) into the platform's canvases and show it. The platform
  * chooses how: the simulator in one pass into one canvas, the device strip by strip in fast memory (E41, E89).
