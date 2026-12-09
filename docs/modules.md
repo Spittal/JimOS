@@ -40,7 +40,8 @@ modules/<dir>/
   The default set's modules started at 1.0.0; the prototypes (belt, toad, collage, fabric) at 0.1.0.
 - `description`: one line, at most 160 characters. `name`: at most 12 (`JIM_NAME_MAX`).
 - Optional: `bulk_min`, the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or
-  nothing); `cpu`, once the measuring tool exists (ADR 0016 section 4).
+  nothing); `cpu`, once the measuring tool exists (ADR 0016 section 4); `"privileged": true`, to ask for privileges
+  (below: only the owner grants them).
 - Never in it: what the build knows better (state size, `bulk_size`, flags, `state_version`, the stack, the imports).
   `jimos module info` shows them, computed.
 
@@ -95,6 +96,30 @@ seeded into the folder on the first start of each new set. A module the owner re
 the owner replaced is kept (ADR 0018, section 5). `jimos-os-empty` is the image with no payload: it starts with no
 modules, saying so. In the simulator, the modules are host libraries in the same `.jmod` wrapping, seeded the same
 way (`jimos-sim --seed none` starts it empty).
+
+## Isolated or privileged
+
+A module file runs **isolated** unless the owner granted it **privileges** ([ADR 0019](adr/0019-module-isolation.md),
+SAFETY.md S10). Isolated, each callback runs in the processor's user mode: it writes only its own memory (its states
+and bulk, from the isolation arena, and what the call hands it), reaches no hardware, and has a time budget; one that
+faults or overruns is stopped and unloaded, named on screen, and the rest plays on. It draws through gates (the core
+draws for it once the arguments are checked: `core/os/isolated.def`), and its `post()` requests are taken after the
+call. On the unit an isolated call costs about 700-1000 cycles to get in and out; chef, isolated or privileged, costs
+the same per mille (E224). Privileged, a module runs exactly as JimOS's own code: direct calls, memory by role.
+
+- Your manifest may ask: `"privileged": true`. That's a request; the owner decides.
+- The owner grants: `./jimos module install FILE --privileged`, `./jimos module grant ID`, or a yes on the unit the
+  first time a module asking for them loads (orange: grant them; blue, any other key, or no answer: isolated).
+  `./jimos module revoke ID` takes them back. A grant is bound to the file's CRC-32: a new build of the module runs
+  isolated until it is granted again. The grants are the storage's `system/privileged`.
+- JimOS's default set ships granted (the seeder grants each file it writes).
+- An isolated module can't (yet) be a tape, a mixer, a recorder or a utility, have the tracks, album or live-load
+  flags, or call the exports `isolated.def` denies (the UI kit's page builders, `jim_list_play`): the loader refuses
+  it, saying it needs privileges and which call.
+- Isolated, your module's globals are read-only (they always were by the ABI: modules own no memory), and
+  `config->idle_scratch`, `audio_scratch` and `samples` are null: use your state and bulk.
+- `./jimos module list --target device` says which runs how; `./jimos module info X.jmod --target device` whether a
+  file asks and whether the unit granted it.
 
 ## Adding one
 

@@ -112,6 +112,12 @@ def main(argv: list[str]) -> int:
         print(f"gen_exports: these names reach hardware or the core's controls: {', '.join(denied)}")
         return 1
     text = render(names)
+    # ADR 0019: every name core/os/isolated.def gives an isolated variant of must be an export
+    isolated = re.findall(r"^JIM_(?:GATE|SUBST|DENY)\((\w+)", (ROOT / "core/os/isolated.def").read_text(), re.M)
+    strays = sorted(set(isolated) - set(names))
+    if strays:
+        print(f"gen_exports: core/os/isolated.def names what isn't an export: {', '.join(strays)}")
+        return 1
     if "--check" in argv:
         if not OUT.exists() or OUT.read_text() != text:
             print("gen_exports: core/os/exports.def is out of date: run tools/gen_exports.py")
