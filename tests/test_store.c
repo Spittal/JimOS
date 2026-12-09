@@ -254,7 +254,7 @@ static void test_samples(void)
     CHECK(entry_is("samples", 1, "samples/sample 01.wav", "sample 01", 244u, 100u));
     jim_sample_entry e;
     CHECK_EQ_I(jim_samples_entry("samples", 3, &e), -1);
-    /* ids (JIM_ACTION_TAKE_SAMPLE): a file's names its path; a folder has none */
+    /* ids (the input service's take_sample): a file's names its path; a folder has none */
     CHECK_EQ_I(jim_samples_entry("", 1, &e), 0);
     CHECK_EQ_I(e.id, -1);
     CHECK_EQ_I(jim_samples_entry("content/audio/drum", 2, &e), 0);

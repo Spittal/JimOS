@@ -4,7 +4,7 @@
  * the folders that hold audio; an orange click enters one, a blue click goes back. In a folder orange scrolls its
  * samples (as every list); resting on one loads it (idle(), through config->samples, a piece a call) and plays it
  * into the input channel, so a sampler can sample it and the tape record it. A green click plays it again from the
- * start; an orange click asks the host to load it into the sampler on screen (JIM_ACTION_TAKE_SAMPLE with the
+ * start; an orange click asks the host to load it into the sampler on screen (the input service's take_sample with the
  * sample's id, ADR 0012: the host's to do, since a module never reaches another).
  */
 #ifndef JIM_ENGINES_LIBRARY_H

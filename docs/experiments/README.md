@@ -10448,3 +10448,62 @@ services' example and the unit's check. `tests/ui/status.jss` pushes it as `jimo
 **Tests:** `tests/test_services.c` (power: null with no battery, given with one not read yet, the state and signal
 following; time: the date, midnight, weekdays over a leap day and the range's ends, never set, no clock, the time
 since start over a wrap); `modules/status/tests/test_status.c`; `tests/ui/status.jss`.
+
+## E246: The input service; the input out of the module ABI; the input's level measured (2026-12-09)
+
+`config->input`, a `jim_input_service`: the state `route`, `monitor`, `cable`, `gain_half_db`, `gain_applied`, `peak`;
+the requests `set_route`, `set_gain`, `set_monitor`, `take_sample` (helpers `jim_input_route`, `jim_input_gain`,
+`jim_input_monitor`, `jim_input_take`). Capability `input` (bit 12, `JIM_MODFILE_CAP_INPUT`), Open. Given on every
+platform: the input channel is the core's.
+
+**Out of the module ABI:** `jim_state.input`, `jim_input_state`, and the actions `SET_INPUT` (9), `SET_MONITOR` (10),
+`SET_INPUT_GAIN` (11), `TAKE_SAMPLE` (12) and `SET_ROUTE` (15). `SET_GROOVE` is now 9 and `SET_SAFE_AREA` 10
+(`JIM_ACTION_COUNT` 11; ABI 1 until JimOS 1.0.0, every module rebuilt). `config.post` takes the transport's actions,
+the groove and the safe area, nothing of the input.
+
+**How it is built:**
+- The input's state is the core's own (`state.h`'s `jim_input_state`, in `jim_state_work`), `source` (the inputs
+  list's row) with it: no module needs that. The reducer's cases are the same, under host actions
+  (`JIM_ACTION_HOST_INPUT_SOURCE`, `_ROUTE`, `_GAIN`, `_MONITOR`, `_TAKE`), which `config.post` refuses.
+- **The state modules read** (`jim_service_input`) is written by the audio path in `reduce_and_publish`, where the
+  shared state is published: in `process()` and `handle_event()` route, monitor and the gains hold still and agree, as
+  `config->state` does. The core's own readers (the shell, the signals, the gain's follower) take a consistent copy
+  with `jim_audio_input`, under the shared state's serial.
+- **Requests:** a privileged module's table posts the host action (`jim_audio_request`); an isolated module's writes
+  its call's queue (`jim_isolate_request`), and `jim_services_request` posts it after the call if the file declared
+  `input`. The inputs list's row and the gain applied are the core's alone: no capability asks them.
+- **The cable** is the main loop's, from `JIM_SIGNAL_JACKS`.
+- **Change:** the input's existing signals (monitor, route, gain) cover the state; `JIM_SIGNAL_INPUT_GAIN` now packs
+  the gain asked with the gain applied, so a page showing the asked gain is drawn again when the platform gives less
+  than was asked twice running. The peak is not signalled (a page showing it animates).
+
+**The level** (new: `peak`, 0-32767). The audio path takes each chunk's peak of the input channel's sound (the
+platform's input, or the input module's output: what a sampler hears), the larger channel's, before monitoring, and
+holds it: up at once, down by 1/128 a 64-frame chunk, to a third in 0.2 s. No input: it falls to 0.
+- **Cost** (`bench_os_audio`, Blackfin simulator cycles, compiled code in L1; a 128-frame block): with no input handed
+  over, one channel heard 3162 -> 3298 cycles a block, two 4849 -> 4985: +136 (1.1 a frame: the state published and
+  the level's fall, twice a block). With the platform's input handed over (the new third case), 6358: 10.7 cycles a
+  frame more, the loop itself (ten instructions a frame: two loads, two magnitudes, two maxima, in a zero-overhead
+  loop). 0.12 % of the CPU at 44.1 kHz. Not measured on the unit.
+- L1: code +196 bytes (`level_of` out of line, `publish_input`), data +4. The stack's worst case is unchanged (3676
+  of 4080): the input's signals moved out of `jim_os_tick`'s frame into their own function, since the worst path runs
+  through it and it had grown 4 bytes.
+
+**Modules moved:** `input_mic`, `input_line`, `input_usb`, `input_radio` (route at init and when shown, the gain,
+monitoring shown), `library` (`jim_input_take`), `sampler` and `drumsampler` (the route read, the gain asked,
+monitoring asked). Each declares `"capabilities": ["input"]` (the radio `["radio", "input"]`). None of the four inputs
+keeps `config->state` or `config->post` any more.
+
+**A module not from a file** (a host test's, linked in and given to the core itself) now has every capability:
+`jim_os_module_capabilities` answered 0 for it, which gave such a module no service at all. No image has one (ADR
+0018); a file still gets only what its header declares.
+
+**Tests:** `tests/test_services.c` (given only with the capability, on every platform; each request checked and
+posted as its host action; an isolated module's posted after its call only with the capability; the core's own
+actions refused whatever was declared; the cable following the jacks); `tests/test_graph.c` (through the real core:
+the gain asked, applied and read back from the service's state, the route and monitoring a chunk later, the host
+actions refused by `post`, the level up at once and falling); `tests/test_state.c` and `tests/test_inputs.c` on the
+new actions and the service; the library's and the sampler's tests with a service of their own;
+`tests/ui/radio_isolated.jss` (an isolated module's gain through the queue, monitoring on its page);
+`tests/ui/status.jss` (the status utility's input rows: the route, the gain, a WAV as the platform's input and its
+level falling, a cable making the line in the input).

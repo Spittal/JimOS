@@ -13,6 +13,8 @@ static jim_power_status power;
 static jim_time_status now;
 static const jim_power_service power_service = { &power };
 static const jim_time_service time_service = { &now };
+static jim_input_status input;
+static const jim_input_service input_service = { &input, 0, 0, 0, 0 }; /* the page asks for nothing */
 
 static void put(const jim_module_config *config)
 {
@@ -51,6 +53,7 @@ static void without_services(void)
     CHECK(shows("status.time", "none"));
     CHECK(shows("status.up", "none"));
     CHECK(shows("status.battery", "none"));
+    CHECK(shows("status.input", "none"));
     CHECK(!jim_engine_status.animating(state)); /* nothing moves */
 }
 
@@ -95,10 +98,37 @@ static void the_battery(void)
     CHECK(shows("status.battery", "3 %  low"));
 }
 
+static void the_input(void)
+{
+    jim_module_config config = { 0 };
+    config.input = &input_service;
+    input = (jim_input_status){ .route = JIM_ROUTE_MIC };
+    put(&config);
+    CHECK(shows("status.input", "mic  0 dB  not heard"));
+    CHECK(shows("status.input_level", "silent"));
+    input = (jim_input_status){ .route = JIM_ROUTE_LINE, .monitor = 1, .cable = 1, .gain_half_db = 30, .gain_applied = 20,
+                                .peak = 0x1FFF };
+    CHECK(shows("status.input", "line in  10 dB  heard  cable")); /* the gain the hardware gave */
+    CHECK(shows("status.input_level", "-12 dB"));
+    input.peak = 0x7FFE;
+    CHECK(shows("status.input_level", "-6 dB")); /* to the 6 dB below: just under full scale */
+    input.peak = 0x7FFF;
+    CHECK(shows("status.input_level", "0 dB"));
+    input.peak = 30;
+    CHECK(shows("status.input_level", "silent")); /* under -60 dB */
+    input.peak = 31;
+    CHECK(shows("status.input_level", "-60 dB"));
+    input.route = JIM_ROUTE_NONE;
+    input.gain_applied = -7;
+    CHECK(shows("status.input", "a module's  -3 dB  heard  cable"));
+    CHECK(jim_engine_status.animating(state)); /* a level moves */
+}
+
 int main(void)
 {
     RUN(without_services);
     RUN(the_time);
     RUN(the_battery);
+    RUN(the_input);
     return test_summary();
 }

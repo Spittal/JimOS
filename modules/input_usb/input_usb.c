@@ -3,7 +3,7 @@
  * shown), passed through to the input channel (silence with none), and watched by a scope (jim/dsp/scope.h) for its
  * page's top row.
  *
- * Gain (white, endless): 1 dB a detent, asked of the core (JIM_ACTION_SET_INPUT_GAIN). A turn counts from the gain
+ * Gain (white, endless): 1 dB a detent, asked of the core (the input service: jim_input_gain). A turn counts from the gain
  * the module asked for last; process() follows the state's (whoever asked) once its request has landed, or 0.1 s after
  * it at the most (a request another changed first). So quick turns, faster than a chunk, add up.
  */
@@ -20,42 +20,32 @@
 
 typedef struct input_usb {
     jim_scope scope;
-    const jim_state *state;
-    int (*post)(const void *self, const jim_action *action);
+    const jim_input_service *input; /* the input service: route, gain, monitoring */
     int16_t gain_want;  /* the gain to count from: the state's, or the last asked while it lands */
     uint32_t gain_hold; /* frames left before following the state again (0: following it) */
 } input_usb;
-
-static void ask(input_usb *s, uint8_t type, int32_t value)
-{
-    if (s->post) {
-        const jim_action a = { type, 0, 0, value };
-        s->post(s, &a);
-    }
-}
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     input_usb *s = state;
     jim_scope_init(&s->scope, SCOPE_FRAMES);
-    s->state = config->state;
-    s->post = config->post;
-    s->gain_want = s->state ? s->state->input.gain_half_db : 0;
+    s->input = config->input;
+    s->gain_want = s->input ? s->input->state->gain_half_db : 0;
     s->gain_hold = 0;
-    ask(s, JIM_ACTION_SET_ROUTE, JIM_ROUTE_USB);
+    (void)jim_input_route(s->input, JIM_ROUTE_USB);
 }
 
 static void handle_event(void *state, const jim_event *e)
 {
     input_usb *s = state;
     if (e->type == JIM_EVENT_SHOWN && e->value) {
-        ask(s, JIM_ACTION_SET_ROUTE, JIM_ROUTE_USB); /* its page shown: the platform's input is this one */
-    } else if (e->type == JIM_EVENT_TURN && e->param == JIM_INPUT_USB_GAIN && s->state) {
+        (void)jim_input_route(s->input, JIM_ROUTE_USB); /* its page shown: the platform's input is this one */
+    } else if (e->type == JIM_EVENT_TURN && e->param == JIM_INPUT_USB_GAIN && s->input) {
         int32_t want = s->gain_want + 2 * (int32_t)e->value;
         want = want < GAIN_MIN ? GAIN_MIN : want > GAIN_MAX ? GAIN_MAX : want;
         s->gain_want = (int16_t)want;
         s->gain_hold = GAIN_HOLD;
-        ask(s, JIM_ACTION_SET_INPUT_GAIN, want);
+        (void)jim_input_gain(s->input, want);
     }
 }
 
@@ -69,8 +59,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
         out_right[i] = r;
     }
     jim_scope_feed(&s->scope, out_left, out_right, frames);
-    if (s->state) { /* the gain to count from: the state's, once a request has landed (or had its time) */
-        const int16_t now = s->state->input.gain_half_db;
+    if (s->input) { /* the gain to count from: the state's, once a request has landed (or had its time) */
+        const int16_t now = s->input->state->gain_half_db;
         s->gain_hold = now == s->gain_want || s->gain_hold <= frames ? 0u : s->gain_hold - frames;
         s->gain_want = s->gain_hold ? s->gain_want : now;
     }
@@ -90,10 +80,10 @@ static JIM_COLD void gain_words(int32_t half_db, char *text, uint32_t max)
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {
     const input_usb *s = state;
-    if (param != JIM_INPUT_USB_GAIN || !s->state) {
+    if (param != JIM_INPUT_USB_GAIN || !s->input) {
         return -2;
     }
-    const int32_t g = s->state->input.gain_half_db; /* one field: no tear to guard against */
+    const int32_t g = s->input->state->gain_half_db; /* one field: no tear to guard against */
     gain_words(g, text, max);
     return (int)((g - GAIN_MIN) * 1000 / (GAIN_MAX - GAIN_MIN));
 }
@@ -103,10 +93,10 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
 {
     const input_usb *s = state;
     const jim_rgb565 colour = jim_ui_encoder_colour(JIM_ENCODER_3);
-    const int on = s->state && s->state->input.monitor;
+    const int on = s->input && s->input->state->monitor;
     const char *heard = on ? "monitoring" : "off";
     char gain[16];
-    gain_words(s->state ? s->state->input.gain_half_db : 0, gain, sizeof gain);
+    gain_words(s->input ? s->input->state->gain_half_db : 0, gain, sizeof gain);
     jim_text(canvas, x0 + 2, y0 + 2, 1, heard, on ? JIM_UI_TEXT : JIM_UI_DIM);
     const int w = jim_text_width(1, gain);
     jim_text(canvas, x1 - 2 - w, y0 + 2, 1, gain, colour);

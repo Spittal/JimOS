@@ -137,15 +137,14 @@ module: the module hears its input itself.
   your state may be moved between `process()` calls, so keep no pointers into your own state (pointers to your bulk
   and to `config->state` are fine). `load()` gets 8-byte-aligned data.
 - **Read** `config->state` (`jim/module.h`, `jim_state`): `transport.clock` (ticks, heard tempo, meter, running: what
-  ABI 6 called `config->clock`), `transport.tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`; `input.source`,
-  `monitor`, `gain_half_db`, `gain_applied`; `groove` (the song's feel, ADR 0014: a module that plays steps holds
+  ABI 6 called `config->clock`), `transport.tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`; `groove` (the song's feel, ADR 0014: a module that plays steps holds
   each back and scales its velocity with `jim/dsp/groove.h`, [groove.md](groove.md)). In `process` and `handle_event`
   it holds still. From the main loop (draw,
   idle) copy it with `jim_state_read`.
 - **Ask** with `config->post(self, &action)` (`self`: your state pointer): `SET_TEMPO`, `SET_METER`, `SET_RATE`,
-  `START`, `STOP`, `ARM`, `RECORD`, `LOCATE`, `SET_INPUT`, `SET_MONITOR`, `SET_INPUT_GAIN`, `SET_GROOVE`
-  (`JIM_GROOVE_ACTION(type, amount)`), `TAKE_SAMPLE` (a sample's
-  `jim_sample_entry.id`, into the instrument on screen: the host reads it from storage). From any context; -1 when the
+  `START`, `STOP`, `ARM`, `RECORD`, `LOCATE`, `SET_GROOVE`
+  (`JIM_GROOVE_ACTION(type, amount)`). The input (its route, gain, monitoring, a sample taken) is the input service's
+  since E246 (ADR 0020; docs/modules.md, "The services"). From any context; -1 when the
   queue is full (16 a chunk). It lands before the next chunk; the last request wins. Never keep a pointer you write
   through.
 - **React** by comparing with what you saw last (the tape's `seen_running`): the state changing is the only thing that

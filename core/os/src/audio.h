@@ -4,6 +4,8 @@
 
 #include "jim/os.h"
 
+#include "state.h"
+
 #define JIM_OS_VALUE_MAX 100 /* the screen's parameter values: 0..100, sent as Q15 */
 
 /* 1 while the audio path runs (jim_os_audio): a service's request from there is queued, not carried out (log.c). */
@@ -51,7 +53,9 @@ int jim_audio_settling(void);
  * is full. And the state as published, a consistent copy. Main loop. */
 int jim_audio_post(uint8_t type, int32_t value);
 void jim_audio_state(jim_state *out);
-/* A TAKE_SAMPLE landed since the last call (main loop): 1 and the sample's id (the last one), or 0. */
+/* E246: the input channel's state as published (the core's own: state.h), a consistent copy. Main loop. */
+void jim_audio_input(jim_input_state *out);
+/* An input's TAKE landed since the last call (main loop): 1 and the sample's id (the last one), or 0. */
 int jim_audio_take(int32_t *id);
 /* A SET_SAFE_AREA landed since the last call (main loop): 1 and its value (the last one), or 0. */
 int jim_audio_safe_area(int32_t *value);

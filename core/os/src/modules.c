@@ -197,7 +197,9 @@ JIM_COLD uint32_t jim_os_module_capabilities(const jim_module *m)
             return mods.loaded[i].caps;
         }
     }
-    return 0;
+    /* Not from a file: one the platform linked in and gave the core itself (a host test's; no image has any, ADR 0018).
+     * It is as trusted as the core it is linked with: every capability. A file gets only what its header declares. */
+    return m ? JIM_MODFILE_CAPS : 0;
 }
 
 JIM_COLD void jim_os_module_setup(void *code, uint32_t bytes, const jim_export *exports, uint32_t count,

@@ -139,6 +139,22 @@
     "core/engine/include/jim/module.h seek": [
       "core/os/src/services.c:radio_seek",
       "core/os/src/services.c:iso_radio_seek"
+    ],
+    "core/engine/include/jim/module.h set_route": [
+      "core/os/src/services.c:input_set_route",
+      "core/os/src/services.c:iso_input_set_route"
+    ],
+    "core/engine/include/jim/module.h set_gain": [
+      "core/os/src/services.c:input_set_gain",
+      "core/os/src/services.c:iso_input_set_gain"
+    ],
+    "core/engine/include/jim/module.h set_monitor": [
+      "core/os/src/services.c:input_set_monitor",
+      "core/os/src/services.c:iso_input_set_monitor"
+    ],
+    "core/engine/include/jim/module.h take_sample": [
+      "core/os/src/services.c:input_take_sample",
+      "core/os/src/services.c:iso_input_take_sample"
     ]
   },
   "unreached": {
@@ -163,7 +179,11 @@
     "core/os/src/isolate.c direct": "the simulator's isolation (no ops): on the unit isolate_ops.c gives the ops before any module loads (os_main.c), so a module is only called in user mode, on its own stack in the context page",
     "core/engine/include/jim/module.h write": "ADR 0020's log service (jim_log, inline in jim/module.h): a privileged module's table (log.c) or an isolated module's (isolate.c); each only queues the line",
     "core/engine/include/jim/module.h tune": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
-    "core/engine/include/jim/module.h seek": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request"
+    "core/engine/include/jim/module.h seek": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h set_route": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h set_gain": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h set_monitor": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h take_sample": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request"
   },
   "services": {
     "post": [
@@ -192,6 +212,22 @@
     "seek": [
       "core/os/src/services.c:radio_seek",
       "core/os/src/services.c:iso_radio_seek"
+    ],
+    "set_route": [
+      "core/os/src/services.c:input_set_route",
+      "core/os/src/services.c:iso_input_set_route"
+    ],
+    "set_gain": [
+      "core/os/src/services.c:input_set_gain",
+      "core/os/src/services.c:iso_input_set_gain"
+    ],
+    "set_monitor": [
+      "core/os/src/services.c:input_set_monitor",
+      "core/os/src/services.c:iso_input_set_monitor"
+    ],
+    "take_sample": [
+      "core/os/src/services.c:input_take_sample",
+      "core/os/src/services.c:iso_input_take_sample"
     ]
   },
   "services_why": "The calls a module makes through the pointers its config gives it (post, the sample library, the log's write), by the pointer's name: for a module built with the SDK, outside this tree (tools/jimos_sdk.py counts each one's deepest into lib/stacks.json; tools/mkjmod.py counts a call through a pointer of that name as it). An isolated module's calls (iso_post, iso_log) run on its own stack, as the per-file entries above count them."

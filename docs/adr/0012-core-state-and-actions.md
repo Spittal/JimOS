@@ -118,6 +118,12 @@ int (*post)(const jim_action *a); /* in jim_module_config: 0, or -1 if this chun
 | `SET_MONITOR` | 0 or 1 | `monitor` set |
 | `SET_INPUT_GAIN` | half dB (-48 to +80) | `gain_half_db` set; `gain_applied` filled by the main loop |
 
+**Amended 2026-12-09 (ADR 0020, E243 and E246):** the input's part of the state (`jim_state.input`) and its actions
+(`SET_INPUT`, `SET_MONITOR`, `SET_INPUT_GAIN`, `TAKE_SAMPLE`, `SET_ROUTE`), and the radio's, left the module ABI. A
+module reads the input service's state (`config->input->state`) and asks through its requests; the core carries each
+as an action only it may post (`core/os/src/state.h`'s `JIM_ACTION_HOST_INPUT_*`), so this reducer still decides, with
+the same rules as the rows above. `config.post` now takes the transport's actions, the groove and the safe area.
+
 **The OP-1's rule for speed and tempo** (the owner): turning the tape's speed is a rate, and the tempo page shows it;
 setting the tempo afterwards resets the rate to 1 and gives a new grid, takes recorded before staying where they are,
 off it. The tape reads `rate` back as its speed rather than keeping its own, so the snap back needs no message.

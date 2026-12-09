@@ -82,18 +82,16 @@ typedef struct sampler {
     int32_t view_lo, view_hi, drawn_lo, drawn_hi;
     uint8_t zoom_param; /* JIM_SAMPLER_START.._END_FINE + 1 while editing, 0 not */
     uint8_t view_version;
-    int (*post)(const void *self, const jim_action *action); /* ABI 7: the core's actions (the input's gain), or null */
-    const jim_state *state;      /* ABI 7: the core's state (which input), or null */
+    const jim_input_service *input; /* the input service (its route, gain and monitoring), or null */
     uint8_t seen_route;          /* the input's route as last seen (process) */
 } sampler;
 
-/* M7: the gain where it does most: the input's gain in the core's state (ABI 7: SET_INPUT_GAIN; the codec's analog
+/* M7: the gain where it does most: the input's gain, asked of the input service (the codec's analog
  * stage, the meter after it), recording at unity; without a host to ask (a test), applied digitally here. */
 static JIM_COLD void share_gain(sampler *s)
 {
-    if (s->post) {
-        const jim_action a = { JIM_ACTION_SET_INPUT_GAIN, 0, 0, (int32_t)s->gain_db * 2 };
-        s->post(s, &a);
+    if (s->input) {
+        (void)jim_input_gain(s->input, (int32_t)s->gain_db * 2);
         s->rec.gain = jim_sample_gain_db(0);
     } else {
         s->rec.gain = jim_sample_gain_db(s->gain_db);
@@ -344,16 +342,15 @@ static void open_page(sampler *s, unsigned page)
  * (ADR 0012: the shell follows `monitor`); what it gives comes back as this instrument's sample. */
 static int module_input(const sampler *s)
 {
-    return s->state && s->state->input.route == JIM_ROUTE_NONE; /* the input makes its own sound (the library) */
+    return s->input && s->input->state->route == JIM_ROUTE_NONE; /* the input makes its own sound (the library) */
 }
 
 static void want_input(sampler *s)
 {
     if (!module_input(s)) {
         open_page(s, JIM_SAMPLER_PAGE_SAMPLING);
-    } else if (s->post) {
-        const jim_action a = { JIM_ACTION_SET_MONITOR, 0, 0, 1 };
-        s->post(s, &a);
+    } else {
+        (void)jim_input_monitor(s->input, 1);
     }
 }
 
@@ -422,8 +419,8 @@ static void handle_event(void *state, const jim_event *e)
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
 {
     sampler *s = state;
-    if (s->state && s->state->input.route != s->seen_route) { /* the input changed: an input module isn't sampled */
-        s->seen_route = s->state->input.route;
+    if (s->input && s->input->state->route != s->seen_route) { /* the input changed: an input module isn't sampled */
+        s->seen_route = s->input->state->route;
         if (module_input(s) && s->page == JIM_SAMPLER_PAGE_SAMPLING && s->rec.state == JIM_SAMPLE_REC_OFF) {
             open_page(s, JIM_SAMPLER_PAGE_SOUND);
         }
@@ -496,9 +493,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     sampler *s = state;
-    s->post = config ? config->post : 0;
-    s->state = config ? config->state : 0;
-    s->seen_route = s->state ? s->state->input.route : 0;
+    s->input = config ? config->input : 0;
+    s->seen_route = s->input ? s->input->state->route : 0;
     uint32_t capacity = 0;
     if (config->bulk && config->bulk_bytes >= 4096u) {
         /* frames f fit when (f + 1) x 2 + (f >> 8) + 1 <= bytes */

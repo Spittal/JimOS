@@ -14,7 +14,7 @@
  *     place): read each frame before writing it.
  *
  * Kinds: a synth ignores its input (unless it has JIM_FLAG_INPUT); an effect transforms it; an input gives the input
- * channel its sound (the platform's input it asked for with JIM_ACTION_SET_ROUTE, passed through, or its own); a
+ * channel its sound (the platform's input it asked for with the input service, passed through, or its own); a
  * recorder reads it; a note effect makes notes; a modulator makes an offset; a mixer mixes the multitrack's tracks; a
  * clock keeps the tempo (ADR 0009); a utility is a page about the unit itself, in settings, with no audio (below).
  *
@@ -191,29 +191,19 @@ typedef struct jim_transport {
     uint8_t recording;   /* something records (the tape says so: RECORD) */
 } jim_transport;
 
-/* The input channel's: where it comes from, whether it is heard, its gain.
- * Every input is a module (JIM_MODULE_INPUT: the mic, the line in, a
- * computer's sound over USB, the FM radio, the sample library), `source` its row in the inputs list (the catalogue's
- * input modules in order), and `route` the platform's input it hears: the module asks for it (JIM_ACTION_SET_ROUTE) at
- * init and when its page is shown; a module that makes its own sound (the library) is JIM_ROUTE_NONE. */
+/* The platform's inputs (the input service: config.input). Every input is a module (JIM_MODULE_INPUT: the mic, the
+ * line in, a computer's sound over USB, the FM radio, the sample library), and the route is the platform's input it
+ * hears: the module asks for it (jim_input_route) at init and when its page is shown; a module that makes its own sound
+ * (the library) is JIM_ROUTE_NONE. */
 #define JIM_ROUTE_NONE 0u  /* the module makes the input (the library): no platform input */
 #define JIM_ROUTE_MIC 1u   /* the built-in mic */
 #define JIM_ROUTE_LINE 2u  /* the line input jack */
 #define JIM_ROUTE_RADIO 3u /* the FM receiver (the radio service: config.radio) */
 #define JIM_ROUTE_USB 4u   /* a computer's sound over USB audio */
 #define JIM_ROUTES 5u
-typedef struct jim_input_state {
-    uint8_t source;       /* the inputs list's row: the input module in use */
-    uint8_t monitor;      /* the mic key: heard (and so recorded) */
-    int16_t gain_half_db; /* asked for: -48 to +80 (-24 to +40 dB) */
-    int16_t gain_applied; /* what the hardware gave, half dB (the main loop fills it in) */
-    uint8_t route;        /* JIM_ROUTE_*, the platform's input heard */
-} jim_input_state;
-
 typedef struct jim_state {
     volatile uint32_t serial; /* odd while the core writes it (main-loop readers: jim_state_read) */
     jim_transport transport;
-    jim_input_state input;
     uint8_t changed_by;       /* who sent the last action: 0 the host, else jim_module_config's `self` (its slot) + 1 */
     /* The song's groove, resolved (ADR 0014): a sequencer asks jim_groove_at(&state->groove, tick, beats_per_bar) how
      * late a step sounds and how its velocity is scaled, and holds its steps back with a jim_groove_queue. Set with
@@ -231,24 +221,14 @@ typedef enum jim_action_type {
     JIM_ACTION_ARM = 6,        /* 0 or 1: rec held */
     JIM_ACTION_RECORD = 7,     /* 0 or 1: recording (the tape's say; the host's for rec held + a key: record now) */
     JIM_ACTION_LOCATE = 8,     /* frames at rate 1 from the song's start: the tick there, on the next chunk */
-    JIM_ACTION_SET_INPUT = 9,  /* the inputs list's row: the input's source (0-255) */
-    JIM_ACTION_SET_MONITOR = 10, /* 0 or 1 */
-    JIM_ACTION_SET_INPUT_GAIN = 11, /* half dB, -48 to +80 */
-    /* A sample's id (jim_sample_entry.id) for the sample-based instrument on screen; the host reads it from storage
-     * and loads it (main loop). An id from an older walk of the drive is refused: the drive changed, so it may name
-     * another file. */
-    JIM_ACTION_TAKE_SAMPLE = 12,
     /* The song's groove (ADR 0014): JIM_GROOVE_ACTION(type, amount), the type a JIM_GROOVE_*, the amount -100..100 (0
      * none). An unknown type changes nothing. */
-    JIM_ACTION_SET_GROOVE = 13,
+    JIM_ACTION_SET_GROOVE = 9,
     /* The screen's safe area, the part the bezel doesn't hide (jim_ui_safe;
      * the safe-area finder measures it): JIM_SAFE_AREA_ACTION(left, top, right, bottom), each the pixels hidden on that
      * side, 0-255. The host applies it in the main loop and logs it; one that leaves nothing visible is refused. Until
      * the next start. */
-    JIM_ACTION_SET_SAFE_AREA = 14,
-    /* The platform's input the input module hears, a JIM_ROUTE_* (refused
-     * outside them). The core switches the platform's input to it (the main loop). */
-    JIM_ACTION_SET_ROUTE = 15,
+    JIM_ACTION_SET_SAFE_AREA = 10,
     JIM_ACTION_COUNT
 } jim_action_type;
 
@@ -294,7 +274,7 @@ typedef struct jim_sample_entry {
     uint32_t bytes;                       /* a file's size; a folder: its files' sizes summed */
     uint32_t frames;                      /* a file's length in frames (44.1 kHz); a folder: how many files */
     uint8_t folder;
-    int32_t id; /* a file's id for JIM_ACTION_TAKE_SAMPLE, good until the drive is walked again; -1 a folder */
+    int32_t id; /* a file's id for jim_input_take, good until the drive is walked again; -1 a folder */
 } jim_sample_entry;
 typedef struct jim_samples {
     int32_t (*count)(const char *folder); /* its rows ("" the top: the folders), or -1: no such folder */
@@ -420,6 +400,48 @@ typedef struct jim_time_service {
     const jim_time_status *state;
 } jim_time_service;
 
+/* The input channel (capability "input", Open): which of the platform's inputs it hears, its gain, whether it is heard
+ * with the other channels (monitoring: the mic key; what is heard is what the tape records), its level, and whether a
+ * cable is in the input jack. The core publishes route, monitor and the gains before each chunk, so in process() they
+ * hold still and agree. The requests land before the next chunk; the platform's part (the input switched, the gain set)
+ * follows in the main loop. */
+typedef struct jim_input_status {
+    uint8_t route;        /* JIM_ROUTE_*: the platform's input heard; JIM_ROUTE_NONE: an input module makes the sound */
+    uint8_t monitor;      /* heard (and so recorded) */
+    uint8_t cable;        /* a cable is in the input jack */
+    uint8_t reserved;
+    int16_t gain_half_db; /* asked for: -48 to +80 (-24 to +40 dB) */
+    int16_t gain_applied; /* what the hardware gave, half dB */
+    uint16_t peak;        /* the input channel's level, 0-32767 (full scale): each chunk's peak, falling back over about
+                           * 0.2 s; measured before monitoring, so it shows with monitoring off. Not signalled. */
+} jim_input_status;
+typedef struct jim_input_service {
+    const jim_input_status *state;
+    int (*set_route)(const struct jim_input_service *input, uint32_t route);  /* a JIM_ROUTE_*, else refused */
+    int (*set_gain)(const struct jim_input_service *input, int32_t half_db);  /* kept within -48..+80 */
+    int (*set_monitor)(const struct jim_input_service *input, int on);
+    /* A sample's id (jim_sample_entry.id) for the sample-based instrument on screen: the core reads it from storage and
+     * loads it (main loop). An id from an older walk of the drive is refused there: the drive changed, so it may name
+     * another file. A negative id is refused here. */
+    int (*take_sample)(const struct jim_input_service *input, int32_t id);
+} jim_input_service;
+static inline int jim_input_route(const jim_input_service *input, uint32_t route)
+{
+    return input ? input->set_route(input, route) : -1;
+}
+static inline int jim_input_gain(const jim_input_service *input, int32_t half_db)
+{
+    return input ? input->set_gain(input, half_db) : -1;
+}
+static inline int jim_input_monitor(const jim_input_service *input, int on)
+{
+    return input ? input->set_monitor(input, on) : -1;
+}
+static inline int jim_input_take(const jim_input_service *input, int32_t id)
+{
+    return input ? input->take_sample(input, id) : -1;
+}
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -449,6 +471,7 @@ typedef struct jim_module_config {
     const jim_radio_service *radio; /* the FM receiver ("radio"), or null */
     const jim_power_service *power; /* the battery and USB power ("power"), or null */
     const jim_time_service *time;   /* the date, the time of day, the time since start ("time"), or null */
+    const jim_input_service *input; /* the input channel ("input"), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

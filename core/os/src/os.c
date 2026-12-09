@@ -40,6 +40,7 @@ static void send_param(jim_unit unit, unsigned place, int e);
 static void to_module(jim_unit unit, unsigned place, const jim_event *ev);
 static void follow_input(void);
 static jim_input_state input_now(void);
+static void input_signals(void);
 static int shown_load(int load);
 static void switch_mode(int mode);
 #define SAVER_MS 40u    /* a step: 25 a second */
@@ -860,7 +861,7 @@ static const jim_module *sampling_instrument(void)
 }
 
 /* The input for everything (the inputs list's row, E212): the catalogue's `source`-th input module in the input slot,
- * its init asking for its route (until then none: SET_ROUTE NONE first, so a route never outlives its module), and the
+ * its init asking for its route (until then none: the route NONE first, so a route never outlives its module), and the
  * state's source. 0, or -1 if there is no such row or the module was refused (no memory): the first, then. */
 static int use_source(int source)
 {
@@ -871,7 +872,7 @@ static int use_source(int source)
     }
     int now = source >= 0 && source < (int)n ? source : 0;
     if (jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[now]) {
-        jim_audio_post(JIM_ACTION_SET_ROUTE, JIM_ROUTE_NONE);
+        jim_audio_post(JIM_ACTION_HOST_INPUT_ROUTE, JIM_ROUTE_NONE);
         if (jim_os_put(JIM_UNIT_INPUT, 0, inputs[now]) != 0 && now != 0) {
             now = 0;
             if (jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[0]) {
@@ -879,7 +880,7 @@ static int use_source(int source)
             }
         }
     }
-    jim_audio_post(JIM_ACTION_SET_INPUT, now); /* ADR 0012: the shared state says which */
+    jim_audio_post(JIM_ACTION_HOST_INPUT_SOURCE, now); /* ADR 0012: the shared state says which */
     char line[JIM_UI_VALUE_MAX];
     jim_str_copy(line, sizeof line, "input: ");
     jim_str_append(line, sizeof line, inputs[now]->name);
@@ -990,7 +991,7 @@ static void slot_list_choose(void)
         if (sampling && from_library) {
             os.input_choice = (uint8_t)(1u + os.list_row);
         } else {
-            jim_audio_post(JIM_ACTION_SET_MONITOR, 1);
+            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 1);
         }
         return;
     }
@@ -2165,9 +2166,21 @@ static void to_module(jim_unit unit, unsigned place, const jim_event *ev)
 /* ADR 0012: the input as the core's state has it (the source, monitoring): the shell asks, like any module. */
 static jim_input_state input_now(void)
 {
-    jim_state st;
-    jim_audio_state(&st);
-    return st.input;
+    jim_input_state in;
+    jim_audio_input(&in);
+    return in;
+}
+
+/* ADR 0017: the input's signals fed from it. Its own frame, out of jim_os_tick's (the stack's worst case runs through
+ * that one). */
+__attribute__((noinline)) JIM_COLD static void input_signals(void)
+{
+    const jim_input_state in = input_now();
+    jim_signal_set(JIM_SIGNAL_INPUT_SOURCE, in.source);
+    jim_signal_set(JIM_SIGNAL_INPUT_MONITOR, in.monitor);
+    jim_signal_set(JIM_SIGNAL_INPUT_GAIN, (int32_t)((uint32_t)(uint16_t)in.gain_applied |
+                                                    (uint32_t)(uint16_t)in.gain_half_db << 16));
+    jim_signal_set(JIM_SIGNAL_INPUT_ROUTE, in.route);
 }
 
 /* M7: a message for outside (the ring drops the newest when full). */
@@ -2814,10 +2827,10 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
          * input is heard and so recorded (tape.md T8). Which input: shift + mic */
         const int on = input_now().monitor;
         if (on && os.over == OVER_INPUT) {
-            jim_audio_post(JIM_ACTION_SET_MONITOR, 0); /* ADR 0012 */
+            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 0); /* ADR 0012 */
             jim_hal_log(JIM_LOG_INFO, "os", "input off");
         } else if (!on) {
-            jim_audio_post(JIM_ACTION_SET_MONITOR, 1);
+            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 1);
             jim_hal_log(JIM_LOG_INFO, "os", "input on");
         }
         jim_browser_close(); /* ADR 0009: its module's page ("no inputs installed" with none) */
@@ -3018,10 +3031,7 @@ void jim_os_tick(uint32_t now_ms)
         jim_signal_set(JIM_SIGNAL_RATE, (int32_t)t->rate_q16);
         jim_signal_set(JIM_SIGNAL_TRANSPORT, (int32_t)(t->clock.running | t->clock.beats_per_bar << 1 | t->armed << 6 |
                                                        t->recording << 7));
-        jim_signal_set(JIM_SIGNAL_INPUT_SOURCE, st.input.source);
-        jim_signal_set(JIM_SIGNAL_INPUT_MONITOR, st.input.monitor);
-        jim_signal_set(JIM_SIGNAL_INPUT_GAIN, st.input.gain_applied);
-        jim_signal_set(JIM_SIGNAL_INPUT_ROUTE, st.input.route);
+        input_signals();
         jim_services_tick(now_ms); /* ADR 0020: the services' states and signals (the radio's), their requests */
         const int jacks = jim_hal_jacks();
         if (jacks >= 0 && jim_live_restored()) { /* after the restore: a cable in at start wins over the setup's mic */
@@ -3317,7 +3327,7 @@ int jim_os_take_sample(const char *path)
 /* ADR 0012, the owner (2026-12-05): an input module's page follows the state. The input heard (monitor on) with an
  * input making its own sound (the library), whoever asked (a sampler wanting a sample): its page over the mode. Not
  * heard, the page stays (E212: the mic key, as the sequencer key: its top row says it's off). A sample asked for
- * (JIM_ACTION_TAKE_SAMPLE, the library's orange click) goes into the instrument on screen, and from a synth or drum page
+ * (the input service's take_sample, the library's orange click) goes into the instrument on screen, and from a synth or drum page
  * the input closes: back to the instrument, its sample in it. */
 static void follow_input(void)
 {
@@ -3335,9 +3345,9 @@ static void follow_input(void)
         os.input_choice = 0;
         const jim_module *sampling = sampling_instrument();
         if (in.route == JIM_ROUTE_NONE || !sampling || os.over != OVER_INPUT) {
-            jim_audio_post(JIM_ACTION_SET_MONITOR, 1); /* the library again: its page, heard */
+            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 1); /* the library again: its page, heard */
         } else { /* a platform's input: the sampler's own sampling page, as its mic key */
-            jim_audio_post(JIM_ACTION_SET_MONITOR, 0);
+            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 0);
             os.over = OVER_NONE;
             if (sampling->keys & JIM_MKEY_BIT(JIM_MKEY_MIC)) {
                 const jim_event ev = { 0, JIM_EVENT_KEY, 0, 1, (uint8_t)JIM_MKEY_MIC, 0 };
@@ -3361,7 +3371,7 @@ static void follow_input(void)
         } else if (jim_os_take_sample(path) != 0) {
             jim_hal_log(JIM_LOG_WARN, "library", "no sampler to take it");
         } else if (os.over == OVER_INPUT && (os.mode == MODE_SYNTH || os.mode == MODE_DRUM)) {
-            jim_audio_post(JIM_ACTION_SET_MONITOR, 0); /* back to the instrument, its sample in it */
+            jim_audio_post(JIM_ACTION_HOST_INPUT_MONITOR, 0); /* back to the instrument, its sample in it */
             os.over = OVER_NONE;
             os.dirty = 1;
         }

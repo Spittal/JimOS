@@ -112,7 +112,11 @@ static jim_clock_counter clock_counter;
  * writer, one reader: the audio path interrupts it), the audio path's in a list it drains itself. */
 static jim_state_work work;
 static jim_state shared;
-/* A TAKE_SAMPLE for the main loop (jim_audio_take): the id, then the count moved on (the audio path's writes). */
+/* E246: the input channel's state, the core's own, published with `shared` (under its serial: jim_audio_input); modules
+ * read the input service's (jim_service_input), written at the same moment. */
+static jim_input_state shared_input;
+static uint32_t input_level; /* the input channel's peak, held (level_of), Q31 */
+/* An input's TAKE for the main loop (jim_audio_take): the id, then the count moved on (the audio path's writes). */
 static volatile int32_t take_id;
 static volatile uint32_t take_count;
 /* A SET_SAFE_AREA for the main loop (jim_audio_safe_area), the same way. */
@@ -297,6 +301,43 @@ JIM_COLD void jim_audio_state(jim_state *out)
     jim_state_read(&shared, out);
 }
 
+JIM_COLD void jim_audio_input(jim_input_state *out)
+{
+    uint32_t before;
+    do {
+        before = shared.serial;
+        __asm__ volatile("" ::: "memory");
+        *out = shared_input;
+        __asm__ volatile("" ::: "memory");
+    } while ((before & 1u) || before != shared.serial);
+}
+
+/* The input service's state as the reducer has it: each field whole, written between chunks, so process() reads fields
+ * that hold still and agree. */
+static void publish_input(void)
+{
+    shared_input = work.input;
+    jim_service_input.route = work.input.route;
+    jim_service_input.monitor = work.input.monitor;
+    jim_service_input.gain_half_db = work.input.gain_half_db;
+    jim_service_input.gain_applied = work.input.gain_applied;
+}
+
+/* E246: a level for a service's state: this chunk's peak (the larger channel's), held and falling by 1/128 a 64-frame
+ * chunk (to a third in 0.2 s). Q31; `l` null: silence. */
+__attribute__((noinline)) static uint32_t level_of(uint32_t held, const q31 *l, const q31 *r, uint32_t n)
+{
+    uint32_t peak = 0;
+    for (uint32_t i = 0; l && i < n; i++) {
+        const q31 a = l[i], b = r[i];
+        const uint32_t x = (uint32_t)(a < 0 ? ~a : a), y = (uint32_t)(b < 0 ? ~b : b);
+        peak = x > peak ? x : peak;
+        peak = y > peak ? y : peak;
+    }
+    held -= ((held >> 10) * n) >> 3;
+    return peak > held ? peak : held;
+}
+
 JIM_COLD int jim_audio_safe_area(int32_t *value)
 {
     static uint32_t seen;
@@ -402,7 +443,7 @@ static void reduce_and_publish(void)
     shared.transport = work.state.transport;
     shared.transport.clock = *c;
     shared.transport.grid_q16 = clock_counter.rate.grid_q16;
-    shared.input = work.state.input;
+    publish_input();
     shared.changed_by = work.state.changed_by;
     shared.groove = work.state.groove; /* 20 bytes, once a chunk (ADR 0014) */
     __asm__ volatile("" ::: "memory");
@@ -600,6 +641,9 @@ JIM_COLD static void ready(void)
         jim_hal_clear(view, sizeof view);
         jim_clock_init(&clock_counter, JIM_CLOCK_BPM_START, 4);
         jim_state_init(&work);
+        publish_input();
+        input_level = 0;
+        jim_service_input.peak = 0;
         in_audio = 1; /* published as the audio path does, nothing else running yet */
         reduce_and_publish();
         in_audio = 0;
@@ -834,15 +878,15 @@ JIM_COLD static void follow_motion(void)
     }
 }
 
-/* M7: the input's gain, applied when the state's changes (SET_INPUT_GAIN; and once at start), what the hardware gave
- * posted back (ADR 0012). */
+/* M7: the input's gain, applied when the state's changes (the input service's set_gain; and once at start), what the
+ * hardware gave posted back (ADR 0012). */
 JIM_COLD static void follow_input_gain(void)
 {
     static int32_t applied_for = -1000;
-    jim_state now;
-    jim_state_read(&shared, &now);
-    if (now.input.gain_half_db != applied_for) {
-        applied_for = now.input.gain_half_db;
+    jim_input_state now;
+    jim_audio_input(&now);
+    if (now.gain_half_db != applied_for) {
+        applied_for = now.gain_half_db;
         const int r = jim_hal_input_gain(applied_for);
         jim_audio_post(JIM_ACTION_HOST_GAIN_APPLIED, r < 0 ? 0 : r);
     }
@@ -2330,7 +2374,7 @@ static int channel(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
 {
     int heard = 1;
     if (unit == JIM_UNIT_INPUT) {
-        heard = work.state.input.monitor && il;
+        heard = work.input.monitor && il;
         for (uint32_t i = 0; heard && i < n; i++) {
             l[i] = il[i];
             r[i] = ir[i];
@@ -2400,6 +2444,8 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
             il = input_left;
             ir = input_right;
         }
+        input_level = level_of(input_level, il, ir, n); /* E246: the input service's peak, monitored or not */
+        jim_service_input.peak = (uint16_t)(input_level >> 16);
         int heard = 0;
         for (unsigned unit = JIM_UNIT_SYNTH; unit <= JIM_UNIT_INPUT; unit++) {
             if (!heard) {

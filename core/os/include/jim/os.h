@@ -161,7 +161,7 @@ int jim_os_midi_out(uint8_t message[3]);
 int jim_os_note_on(jim_unit channel, int on);
 int jim_os_note_is_on(jim_unit channel);
 /* The library's sample at `path` (jim/store.h's jim_samples_*) into the keyboard's sampler (a source with bulk_used),
- * its controls kept: what a JIM_ACTION_TAKE_SAMPLE asks (ADR 0012; the shell does it, from the sample's id). A long
+ * its controls kept: what the input service's take_sample asks (ADR 0020; the shell does it, from the sample's id). A long
  * sample is read a piece a pass, the old sampler playing meanwhile ("loading" in the bar; E139). 0, or -1. */
 int jim_os_take_sample(const char *path);
 /* A modulator's target (ADR 0009): modulator `mod` (0..JIM_MODS_MAX-1) of a channel or the master moves parameter

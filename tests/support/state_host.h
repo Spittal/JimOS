@@ -6,7 +6,8 @@
  *
  * And for the services (ADR 0020): tables as the core's, for a module's config. Each request is kept in host_log as the
  * host action the core's table posts (state.h's JIM_ACTION_HOST_*), so host_posted counts them; the states are the
- * test's to set (host_radio_status: what the receiver reports).
+ * test's to set (host_radio_status: what the receiver reports). The input service's requests run the reducer at once,
+ * as host_post does, and its state follows (host_input_status; its peak and cable the test's to set).
  */
 #ifndef JIM_TEST_STATE_HOST_H
 #define JIM_TEST_STATE_HOST_H
@@ -15,6 +16,7 @@
 
 static jim_state_work host_work;
 static jim_state host_state;
+static jim_input_status host_input_status;
 static jim_action host_log[256];
 static unsigned host_logged;
 static int32_t host_locate = -1;
@@ -28,7 +30,10 @@ static inline void host_sync(void)
     host_state.transport.recording = w->transport.recording;
     host_state.transport.clock.running = w->transport.clock.running;
     host_state.transport.clock.beats_per_bar = w->transport.clock.beats_per_bar;
-    host_state.input = w->input;
+    host_input_status.route = host_work.input.route;
+    host_input_status.monitor = host_work.input.monitor;
+    host_input_status.gain_half_db = host_work.input.gain_half_db;
+    host_input_status.gain_applied = host_work.input.gain_applied;
     host_state.changed_by = w->changed_by;
     host_state.groove = w->groove;
 }
@@ -62,6 +67,7 @@ static inline void host_reset(uint32_t frames_per_tick_q16, uint16_t bpm_x100, u
     host_work.state.transport.tempo_x100 = bpm_x100 ? bpm_x100 : 12000u;
     host_work.state.transport.clock.beats_per_bar = beats ? beats : 4u;
     host_state = (jim_state){ 0 };
+    host_input_status = (jim_input_status){ 0 };
     host_state.transport.clock.frames_per_tick_q16 = frames_per_tick_q16;
     host_state.transport.clock.bpm_x100 = bpm_x100;
     host_state.transport.grid_q16 = frames_per_tick_q16;
@@ -85,6 +91,35 @@ static inline int host_post(const void *self, const jim_action *a)
     host_sync();
     return 0;
 }
+
+/* The input service (E246): each request through the reducer at once, as the core's table posts it. */
+static inline int host_input_ask(uint8_t type, int32_t value)
+{
+    const jim_action a = { type, 0, 0, value };
+    return host_post(0, &a);
+}
+static inline int host_input_set_route(const jim_input_service *input, uint32_t route)
+{
+    (void)input;
+    return route < JIM_ROUTES ? host_input_ask(JIM_ACTION_HOST_INPUT_ROUTE, (int32_t)route) : -1;
+}
+static inline int host_input_set_gain(const jim_input_service *input, int32_t half_db)
+{
+    (void)input;
+    return host_input_ask(JIM_ACTION_HOST_INPUT_GAIN, half_db);
+}
+static inline int host_input_set_monitor(const jim_input_service *input, int on)
+{
+    (void)input;
+    return host_input_ask(JIM_ACTION_HOST_INPUT_MONITOR, on != 0);
+}
+static inline int host_input_take_sample(const jim_input_service *input, int32_t id)
+{
+    (void)input;
+    return id >= 0 ? host_input_ask(JIM_ACTION_HOST_INPUT_TAKE, id) : -1;
+}
+static const jim_input_service host_input = { &host_input_status, host_input_set_route, host_input_set_gain,
+                                              host_input_set_monitor, host_input_take_sample };
 
 /* How many actions of `type` were posted since host_reset; the last one's value in *value (if any). */
 static inline unsigned host_posted(uint8_t type, int32_t *value)

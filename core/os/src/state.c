@@ -12,11 +12,11 @@ void jim_state_init(jim_state_work *w)
     s->transport.recording = 0;
     s->transport.clock.beats_per_bar = 4;
     s->transport.clock.running = 0;
-    s->input.source = 0; /* the inputs list's first (the mic: jim_os_start puts it) */
-    s->input.route = JIM_ROUTE_MIC; /* the platform's at start, until the first input module asks (the mic) */
-    s->input.monitor = 0;
-    s->input.gain_half_db = 0;
-    s->input.gain_applied = 0;
+    w->input.source = 0; /* the inputs list's first (the mic: jim_os_start puts it) */
+    w->input.route = JIM_ROUTE_MIC; /* the platform's at start, until the first input module asks (the mic) */
+    w->input.monitor = 0;
+    w->input.gain_half_db = 0;
+    w->input.gain_applied = 0;
     s->changed_by = 0;
     jim_groove_resolve(&s->groove, JIM_GROOVE_SWING16, 0);
     w->locate = 0;
@@ -37,7 +37,7 @@ static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
 void jim_state_reduce(jim_state_work *w, const jim_action *a)
 {
     jim_transport *t = &w->state.transport;
-    jim_input_state *in = &w->state.input;
+    jim_input_state *in = &w->input;
     const int32_t v = a->value;
     switch (a->type) {
     case JIM_ACTION_SET_TEMPO: /* the OP-1's rule (the owner, 2026-12-04): a tempo set is a new grid, the rate 1 */
@@ -76,7 +76,7 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
         w->locate = 1;
         w->locate_frames = (uint32_t)v;
         break;
-    case JIM_ACTION_TAKE_SAMPLE:
+    case JIM_ACTION_HOST_INPUT_TAKE:
         if (v < 0) {
             return;
         }
@@ -95,22 +95,22 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
         jim_groove_resolve(&w->state.groove, (uint8_t)type, (int8_t)(uint8_t)v);
         break;
     }
-    case JIM_ACTION_SET_INPUT:
+    case JIM_ACTION_HOST_INPUT_SOURCE:
         if (v < 0 || v > 255) {
             return;
         }
         in->source = (uint8_t)v;
         break;
-    case JIM_ACTION_SET_MONITOR:
+    case JIM_ACTION_HOST_INPUT_MONITOR:
         in->monitor = v != 0;
         break;
-    case JIM_ACTION_SET_INPUT_GAIN:
+    case JIM_ACTION_HOST_INPUT_GAIN:
         in->gain_half_db = (int16_t)clamp(v, JIM_STATE_GAIN_MIN, JIM_STATE_GAIN_MAX);
         break;
     case JIM_ACTION_HOST_GAIN_APPLIED:
         in->gain_applied = (int16_t)v;
         break;
-    case JIM_ACTION_SET_ROUTE: /* E212: the platform's input the input module hears; the main loop switches it */
+    case JIM_ACTION_HOST_INPUT_ROUTE: /* E212: the platform's input the input module hears; the main loop switches it */
         if (v < 0 || v >= (int32_t)JIM_ROUTES) {
             return;
         }

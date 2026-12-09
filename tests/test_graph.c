@@ -752,13 +752,15 @@ static void test_motion(void)
     fake_motion_on = 0;
 }
 
-/* M7, ABI 7: a module asks for the input's gain (SET_INPUT_GAIN); the host applies it once a change, and the gain
- * applied comes back in the state. */
+/* M7, E246: a module asks for the input's gain (the input service's set_gain); the host applies it once a change, and
+ * the gain applied comes back in the service's state. */
 static int (*seen_post)(const void *self, const jim_action *action);
+static const jim_input_service *seen_input;
 static void gain_init(void *state, const jim_module_config *config)
 {
     one_init(state, config);
     seen_post = config->post;
+    seen_input = config->input;
 }
 static const jim_module hearing_gain = {
     .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.hears", .name = "hears",
@@ -774,26 +776,67 @@ static void test_input_gain(void)
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &hearing_gain, 0, 0, 0, 0, 0), 0);
     block();
     CHECK(seen_post != 0);
-    if (!seen_post) {
+    CHECK(seen_input != 0); /* a module the test linked in: every capability */
+    if (!seen_post || !seen_input) {
         return;
     }
     jim_audio_collect();
     const int32_t calls = hal_gain_calls;
-    const jim_action gain = { JIM_ACTION_SET_INPUT_GAIN, 0, 0, 30 }; /* +15 dB asked */
-    CHECK_EQ_I(seen_post(0, &gain), 0);
+    CHECK_EQ_I(jim_input_gain(seen_input, 30), 0); /* +15 dB asked */
     block();
     jim_audio_collect();
     CHECK_EQ_I(hal_gain, 30);
     block();
-    jim_state st;
-    jim_audio_state(&st);
-    CHECK_EQ_I(st.input.gain_half_db, 30);
-    CHECK_EQ_I(st.input.gain_applied, 20); /* the platform's +10 dB */
+    jim_input_state in;
+    jim_audio_input(&in);
+    CHECK_EQ_I(in.gain_half_db, 30);
+    CHECK_EQ_I(in.gain_applied, 20); /* the platform's +10 dB */
+    CHECK_EQ_I(seen_input->state->gain_half_db, 30); /* and as modules read it */
+    CHECK_EQ_I(seen_input->state->gain_applied, 20);
     jim_audio_collect();
     CHECK_EQ_I(hal_gain_calls, calls + 1); /* once a change */
     const jim_action refused = { JIM_ACTION_HOST_GAIN_APPLIED, 0, 0, 5 }; /* the host's own: not a module's */
     CHECK_EQ_I(seen_post(0, &refused), -1);
+    const jim_action input_gain = { JIM_ACTION_HOST_INPUT_GAIN, 0, 0, 5 }; /* a service's request: not post's */
+    CHECK_EQ_I(seen_post(0, &input_gain), -1);
+    /* the other requests: the route (a JIM_ROUTE_*), monitoring, a sample's id; the state follows a chunk later */
+    CHECK_EQ_I(jim_input_route(seen_input, JIM_ROUTE_LINE), 0);
+    CHECK_EQ_I(jim_input_route(seen_input, JIM_ROUTES), -1);
+    CHECK_EQ_I(jim_input_monitor(seen_input, 7), 0);
+    CHECK_EQ_I(jim_input_take(seen_input, -1), -1);
+    CHECK_EQ_I(seen_input->state->route, JIM_ROUTE_MIC); /* not yet */
+    block();
+    CHECK_EQ_I(seen_input->state->route, JIM_ROUTE_LINE);
+    CHECK_EQ_I(seen_input->state->monitor, 1);
+    CHECK_EQ_I(jim_input_monitor(seen_input, 0), 0);
+    CHECK_EQ_I(jim_input_route(seen_input, JIM_ROUTE_MIC), 0);
+    CHECK_EQ_I(jim_input_gain(seen_input, 0), 0);
+    block();
+    /* E246: the input's level: a chunk's peak at once, monitored or not, then falling back over about 0.2 s */
+    static q31 loud[256];
+    for (int i = 0; i < 256; i++) {
+        loud[i] = i == 100 ? -0x40000000 : 0x01000000; /* one frame at half scale (negative), the rest far below */
+    }
+    CHECK_EQ_I(seen_input->state->peak, 0);
+    jim_os_audio_in(loud, loud, 256);
+    block();
+    CHECK_EQ_I(seen_input->state->monitor, 0);
+    const uint32_t top = seen_input->state->peak;
+    CHECK(top <= 0x3FFFu && top > 0x3E00u); /* half scale, less the fall of the chunks after it in this block */
+    jim_os_audio_in(0, 0, 0);
+    uint32_t last = top;
+    for (int i = 0; i < 40; i++) { /* 40 blocks of 256: 0.23 s */
+        block();
+        CHECK(seen_input->state->peak <= last);
+        last = seen_input->state->peak;
+    }
+    CHECK(last < top / 3u && last > top / 12u);
+    for (int i = 0; i < 400; i++) {
+        block();
+    }
+    CHECK_EQ_I(seen_input->state->peak, 0);
     seen_post = 0;
+    seen_input = 0;
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
     block();
 }

@@ -717,24 +717,24 @@ static void test_golden_and_block_size_invariance(void)
     CHECK_EQ_I(session_hash(128), h64);
 }
 
-/* M7, ABI 7: with a host the gain is asked of it (SET_INPUT_GAIN), the codec's analog stage first (the host's part);
- * what is recorded is the input as it comes, at unity. */
+/* M7, E246: with a host the gain is asked of it (the input service's set_gain), the codec's analog stage first (the
+ * host's part); what is recorded is the input as it comes, at unity. */
 static int32_t asked_gain = -99;
-static int gain_post(const void *self, const jim_action *a)
+static int gain_ask(const jim_input_service *input, int32_t half_db)
 {
-    (void)self;
-    if (a->type == JIM_ACTION_SET_INPUT_GAIN) {
-        asked_gain = a->value;
-    }
+    (void)input;
+    asked_gain = half_db;
     return 0;
 }
+static const jim_input_status mic_status = { .route = JIM_ROUTE_MIC };
+static const jim_input_service gain_input = { &mic_status, 0, gain_ask, 0, 0 };
 static void test_host_gain(void)
 {
     for (uint32_t i = 0; i < sizeof state / sizeof state[0]; i++) {
         state[i] = 0;
     }
     jim_module_config config = { .max_frames = 64, .bulk = bulk, .bulk_bytes = jim_engine_sampler.bulk_size,
-                                 .post = gain_post };
+                                 .input = &gain_input };
     jim_engine_sampler.init(state, &config);
     for (uint32_t n = 0; n < LONG; n++) {
         in[n] = 0x10000000; /* 1/8 full scale */

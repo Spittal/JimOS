@@ -2,7 +2,8 @@
  * Cycle benchmark for the core's audio path (jim_os_audio, ADR 0008), in the Blackfin simulator: the slot graph's own
  * cost (draining the queue, the 64-frame passes, summing the channels with saturation, the CPU meters) around
  * modules that cost almost nothing, so what is measured is the core and not a module. One 128-frame block, the size
- * the unit renders (E48), with one channel heard and with two (the second is added to the first).
+ * the unit renders (E48), with one channel heard, with two (the second is added to the first), and with the platform's
+ * input handed over each block (not monitored: only its level is measured, E246).
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md,
  * "What simulator cycle counts mean").
@@ -173,12 +174,20 @@ static const jim_module dc = {
     .process = dc_process,
 };
 
-static uint32_t mean_block(void)
+/* `input`: the platform hands over a block of input first, as the unit does (E246: the core measures its level). */
+static uint32_t mean_block(int input)
 {
-    static q31 left[BLOCK], right[BLOCK];
+    static q31 left[BLOCK], right[BLOCK], in_left[BLOCK], in_right[BLOCK];
     uint64_t total = 0;
+    for (uint32_t n = 0; n < BLOCK; n++) {
+        in_left[n] = (q31)(n * 0x00400000u) - 0x10000000; /* both signs, rising: the peak moves every frame */
+        in_right[n] = -in_left[n];
+    }
     for (uint32_t b = 0; b < BLOCKS; b++) {
         const uint32_t start = jim_cycles();
+        if (input) {
+            jim_os_audio_in(in_left, in_right, BLOCK);
+        }
         jim_os_audio(left, right, BLOCK);
         total += jim_cycles() - start;
     }
@@ -203,9 +212,10 @@ int main(void)
 {
     static uint32_t synth_state, drum_state;
     jim_os_set_module(JIM_SLOT_SYNTH, &dc, &synth_state, sizeof synth_state, 0, 0);
-    report("one channel heard", mean_block());
+    report("one channel heard", mean_block(0));
     jim_os_set_module(JIM_SLOT_DRUM, &dc, &drum_state, sizeof drum_state, 0, 0);
-    report("two channels heard", mean_block());
+    report("two channels heard", mean_block(0));
+    report("two channels heard, the platform's input (its level measured, not heard)", mean_block(1));
     return 0;
 }
 

@@ -5,13 +5,14 @@
   "kind": "utility",
   "abi": 1,
   "name": "status",
-  "description": "Status: a utility page showing what the core's services say of the unit: the time, the battery.",
+  "description": "Status: a utility page showing what the core's services say of the unit: the time, the battery, the input and its level.",
   "license": "MIT",
   "authors": [
     "JimOS contributors"
   ],
   "capabilities": [
     "power",
-    "time"
+    "time",
+    "input"
   ]
 }

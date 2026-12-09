@@ -29,7 +29,7 @@
 
 typedef struct library {
     const jim_samples *samples;
-    int (*post)(const void *self, const jim_action *action);
+    const jim_input_service *input; /* the input service: a sample offered to the instrument on screen */
     int16_t *data;
     uint32_t capacity;
     /* the main loop's */
@@ -43,7 +43,7 @@ typedef struct library {
     uint8_t indexing;             /* the drive still being walked, nothing listed yet */
     char loading[PATH];           /* the sample being read into bulk, a piece an idle() ("": none) */
     uint32_t load_at;             /* its bytes read so far */
-    int32_t loading_id, loaded_id; /* their ids in the drive's index (JIM_ACTION_TAKE_SAMPLE) */
+    int32_t loading_id, loaded_id; /* their ids in the drive's index (the input service's take_sample) */
     char loaded[PATH];            /* the sample in bulk ("": none) */
     char loaded_name[NAME_MAX];
     /* set by handle_event (the audio path), acted on by idle() */
@@ -161,7 +161,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     library *s = state;
     s->samples = config->samples;
-    s->post = config->post;
+    s->input = config->input;
     uint32_t capacity = config->bulk && config->bulk_bytes >= 4u ? config->bulk_bytes / 2u - 1u : 0u;
     s->capacity = capacity > JIM_LIBRARY_CAPACITY ? JIM_LIBRARY_CAPACITY : capacity;
     s->data = s->capacity ? (int16_t *)config->bulk : 0;
@@ -268,9 +268,8 @@ static JIM_COLD void idle(void *state)
     }
     if (s->want_request) { /* ADR 0012: asked for, by its id; the host loads it into the instrument on screen */
         s->want_request = 0;
-        if (s->folder[0] && s->loaded[0] && s->length && s->post) {
-            const jim_action a = { JIM_ACTION_TAKE_SAMPLE, 0, 0, s->loaded_id };
-            s->post(s, &a);
+        if (s->folder[0] && s->loaded[0] && s->length) {
+            (void)jim_input_take(s->input, s->loaded_id);
         }
     }
     s->count = s->samples->count(s->folder);

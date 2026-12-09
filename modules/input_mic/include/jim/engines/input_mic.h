@@ -1,7 +1,7 @@
 /*
  * The mic (E212; the owner, 2026-12-08): an input module hearing the built-in mic, passed through to the input channel.
  * Its page: the sound as a scrolling waveform, whether it is monitored and its gain in the top row; gain on white (the
- * input's, the core's state: JIM_ACTION_SET_INPUT_GAIN, 1 dB a detent).
+ * input's, the core's state: the input service's set_gain, 1 dB a detent).
  */
 #ifndef JIM_ENGINES_INPUT_MIC_H
 #define JIM_ENGINES_INPUT_MIC_H

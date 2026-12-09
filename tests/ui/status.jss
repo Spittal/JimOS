@@ -1,4 +1,4 @@
-# The power and time services (ADR 0020, E244, E245), through the status utility (modules/status: the services'
+# The power, time and input services (ADR 0020, E244-E246), through the status utility (modules/status: the services'
 # example, not in the default set; pushed here as the developer's `push --privileged` would, a utility being
 # privileged-only). Each row is one service's state: the page reads, the core keeps the states current, and a change
 # is on screen at the next frame with nothing asked.
@@ -44,8 +44,26 @@ wait 1100ms
 expect ui status.battery == 62 %  charging
 expect ui bar.battery == 62%+                                  # the bottom bar's, from the same signals
 
+# the input (E246): which of the platform's inputs, the gain the platform gave, heard or not, a cable in the jack, and
+# the level the core measures on the input channel (monitored or not)
+expect ui status.input == mic  0 dB  not heard
+expect ui status.input_level == silent
+input wav two_hits.wav                                         # two hits, each peaking at -8.8 dB and dying away
+wait 40ms
+expect ui status.input_level == -12 dB                         # to the 6 dB below
+wait 200ms
+expect ui status.input_level == -24 dB                         # falling with it
+wait 3s
+expect ui status.input_level == silent
+jack in                                                        # a cable: the line in becomes the input
+wait 200ms
+expect ui status.input == line in  0 dB  not heard  cable
+jack
+wait 200ms
+expect ui status.input == mic  0 dB  not heard
+
 # a platform without a clock: the year 0 ("no clock"), the time since start still counted
 clock none
 wait 400ms
 expect ui status.time == no clock
-expect ui status.up == 0:00:09
+expect ui status.up == 0:00:13

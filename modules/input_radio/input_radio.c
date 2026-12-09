@@ -25,35 +25,25 @@
 
 typedef struct input_radio {
     jim_scope scope;
-    const jim_state *state;
+    const jim_input_service *input; /* the input service: route, gain, monitoring */
     const jim_radio_service *radio; /* the core's table (not into this state), or null: no receiver here */
-    int (*post)(const void *self, const jim_action *action);
     int16_t gain_want;  /* the gain to count from: the state's, or the last asked while it lands */
     uint16_t freq_want; /* the frequency to count from, the same way */
     uint32_t gain_hold, freq_hold; /* frames left before following the state again (0: following it) */
     uint8_t seeking;               /* the last request was a seek (the top row says "seeking" while busy) */
 } input_radio;
 
-static void ask(input_radio *s, uint8_t type, int32_t value)
-{
-    if (s->post) {
-        const jim_action a = { type, 0, 0, value };
-        s->post(s, &a);
-    }
-}
-
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     input_radio *s = state;
     jim_scope_init(&s->scope, SCOPE_FRAMES);
-    s->state = config->state;
-    s->post = config->post;
-    s->gain_want = s->state ? s->state->input.gain_half_db : 0;
+    s->input = config->input;
+    s->gain_want = s->input ? s->input->state->gain_half_db : 0;
     s->radio = config->radio;
     s->freq_want = s->radio && s->radio->state->freq ? s->radio->state->freq : (uint16_t)JIM_INPUT_RADIO_START;
     s->gain_hold = s->freq_hold = 0;
     s->seeking = 0;
-    ask(s, JIM_ACTION_SET_ROUTE, JIM_ROUTE_RADIO);
+    (void)jim_input_route(s->input, JIM_ROUTE_RADIO);
 }
 
 static void tune(input_radio *s, int32_t by)
@@ -74,10 +64,10 @@ static void handle_event(void *state, const jim_event *e)
 {
     input_radio *s = state;
     if (e->type == JIM_EVENT_SHOWN && e->value) {
-        ask(s, JIM_ACTION_SET_ROUTE, JIM_ROUTE_RADIO); /* its page shown: the platform's input is this one */
+        (void)jim_input_route(s->input, JIM_ROUTE_RADIO); /* its page shown: the platform's input is this one */
         return;
     }
-    if (e->type != JIM_EVENT_TURN || !s->state || !e->value) {
+    if (e->type != JIM_EVENT_TURN || !s->input || !e->value) {
         return;
     }
     switch (e->param) {
@@ -97,7 +87,7 @@ static void handle_event(void *state, const jim_event *e)
         want = want < GAIN_MIN ? GAIN_MIN : want > GAIN_MAX ? GAIN_MAX : want;
         s->gain_want = (int16_t)want;
         s->gain_hold = GAIN_HOLD;
-        ask(s, JIM_ACTION_SET_INPUT_GAIN, want);
+        (void)jim_input_gain(s->input, want);
         break;
     }
     default:
@@ -115,8 +105,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
         out_right[i] = r;
     }
     jim_scope_feed(&s->scope, out_left, out_right, frames);
-    if (s->state) { /* what to count from: the state's, once a request has landed (or had its time) */
-        const int16_t gain = s->state->input.gain_half_db;
+    if (s->input) { /* what to count from: the state's, once a request has landed (or had its time) */
+        const int16_t gain = s->input->state->gain_half_db;
         s->gain_hold = gain == s->gain_want || s->gain_hold <= frames ? 0u : s->gain_hold - frames;
         s->gain_want = s->gain_hold ? s->gain_want : gain;
         const uint16_t freq = s->radio ? s->radio->state->freq : 0; /* 0: the receiver hasn't said */
@@ -162,9 +152,6 @@ static JIM_COLD int busy_seeking(const input_radio *s)
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {
     const input_radio *s = state;
-    if (!s->state) {
-        return -2;
-    }
     switch (param) {
     case JIM_INPUT_RADIO_TUNE:
     case JIM_INPUT_RADIO_FINE: {
@@ -177,7 +164,10 @@ static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t
         jim_str_copy(text, (int)max, busy_seeking(s) ? "seeking" : "turn");
         return -1;
     case JIM_INPUT_RADIO_GAIN: {
-        const int32_t g = s->state->input.gain_half_db; /* one field: no tear to guard against */
+        if (!s->input) {
+            return -2;
+        }
+        const int32_t g = s->input->state->gain_half_db; /* one field: no tear to guard against */
         gain_words(g, text, max);
         return (int)((g - GAIN_MIN) * 1000 / (GAIN_MAX - GAIN_MIN));
     }
@@ -192,10 +182,10 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
 {
     const input_radio *s = state;
     const jim_rgb565 colour = jim_ui_encoder_colour(JIM_ENCODER_3);
-    const int on = s->state && s->state->input.monitor;
+    const int on = s->input && s->input->state->monitor;
     const char *heard = on ? "monitoring" : "off";
     char gain[16], signal[24], n[12];
-    gain_words(s->state ? s->state->input.gain_half_db : 0, gain, sizeof gain);
+    gain_words(s->input ? s->input->state->gain_half_db : 0, gain, sizeof gain);
     if (busy_seeking(s)) {
         jim_str_copy(signal, sizeof signal, "seeking");
     } else if (s->radio && s->radio->state->busy) {

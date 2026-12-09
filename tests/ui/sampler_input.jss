@@ -2,7 +2,7 @@
 # from. With a platform's input (the mic, the line in: a route, E212), the sampler's sampling page ("hold a key to
 # sample"); with an input making its own sound (the library), that module's page over it, heard, where any sample on
 # the drive is loaded straight into it. Shift + mic
-# changes the input from either. The library asks with an action (JIM_ACTION_TAKE_SAMPLE, the sample's id; ADR 0012),
+# changes the input from either. The library asks with an action (the input service: jim_input_take, the sample's id; ADR 0020),
 # and the instrument comes back with the sample in it. The same for the drum sampler.
 
 store put two_hits.wav samples/two hits.wav

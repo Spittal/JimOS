@@ -92,15 +92,20 @@ static const jim_samples fake = { lib_count, lib_entry, lib_read, lib_indexing }
 #define LONG 50000u
 static q31 out_l[LONG], out_r[LONG];
 
-/* What the library posted (ADR 0012): the host's queue, as a log. */
-static jim_action posted[8];
+/* What the library asked of the input service (its take_sample: a sample's id), as a log. */
+static struct {
+    int32_t value;
+} posted[8];
 static unsigned posts;
+static const jim_input_status fake_input_status;
+static int fake_take(const jim_input_service *input, int32_t id);
+static const jim_input_service fake_input = { &fake_input_status, 0, 0, 0, fake_take };
 
-static int fake_post(const void *self, const jim_action *a)
+static int fake_take(const jim_input_service *input, int32_t id)
 {
-    CHECK(self == state);
+    CHECK(input == &fake_input);
     if (posts < 8u) {
-        posted[posts++] = *a;
+        posted[posts++].value = id;
     }
     return 0;
 }
@@ -116,7 +121,7 @@ static void fresh_with(const jim_samples *samples)
     fake_count = FAKE;
     not_ready = walking = 0;
     jim_module_config config = { .max_frames = 64, .bulk = bulk, .bulk_bytes = jim_engine_library.bulk_size,
-                                 .samples = samples, .post = fake_post };
+                                 .samples = samples, .input = &fake_input };
     jim_engine_library.init(state, &config);
 }
 
@@ -274,7 +279,7 @@ static void test_pitch_and_loop(void)
 }
 
 /* The orange click in a folder asks the host to load the sample into the sampler on screen, once, by its id
- * (JIM_ACTION_TAKE_SAMPLE, ADR 0012: an action, as every request). */
+ * (the input service's take_sample: a request, as every one). */
 static void test_request(void)
 {
     fresh_with(&fake);
@@ -285,7 +290,6 @@ static void test_request(void)
     send(JIM_EVENT_TAP, 3, 0);
     jim_engine_library.idle(state);
     CHECK_EQ_I(posts, 1);
-    CHECK_EQ_I(posted[0].type, JIM_ACTION_TAKE_SAMPLE);
     CHECK_EQ_I(posted[0].value, 101); /* the ramp's id */
     jim_engine_library.idle(state);
     CHECK_EQ_I(posts, 1); /* once */

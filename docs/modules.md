@@ -25,7 +25,7 @@ own shape:
   - You get one only when `module.json` declares its **capability**. Without it the pointer is null.
   - Open capabilities are always granted. Asked ones need the owner's yes. Privileged means everything, and only the
     owner grants it (ADR 0020, section 1).
-  - Built so far: `log`, `radio`, `power`, `time`.
+  - Built so far: `log`, `radio`, `power`, `time`, `input`.
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
 calls, so keep no pointers into it.
@@ -128,7 +128,7 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 - `description` is one line, at most 160 characters. `name` is at most 12 (`JIM_NAME_MAX`).
 - Optional fields:
   - `capabilities`: the services you use (ADR 0020). Each is written into the file's header, in the requests word's
-    bits 8-31. Known: `log`, `radio`, `power`, `time` (all Open). A name ADR 0020 plans but JimOS doesn't build yet is refused, saying so.
+    bits 8-31. Known: `log`, `radio`, `power`, `time`, `input` (all Open). A name ADR 0020 plans but JimOS doesn't build yet is refused, saying so.
   - `bulk_min`: the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or nothing).
   - `cpu`, once the measuring tool exists (ADR 0016 section 4).
   - `"privileged": true`, to ask for privileges. Only the owner grants them.
@@ -221,6 +221,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->radio` | `radio` | `freq`, `freq_min`, `freq_max` (10 kHz), `rssi`, `snr`, `busy` | `jim_radio_tune(radio, freq)`, `jim_radio_seek(radio, direction)` |
 | `config->power` | `power` | `percent`, `charging`, `low`, `usb` | none |
 | `config->time` | `time` | `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `set`, `day_seconds`, `uptime_s` | none (setting the clock: later, the owner's grant) |
+| `config->input` | `input` | `route`, `monitor`, `cable`, `gain_half_db`, `gain_applied`, `peak` | `jim_input_route(input, route)`, `jim_input_gain(input, half_db)`, `jim_input_monitor(input, on)`, `jim_input_take(input, id)` |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
 and is taken after the call, if your file declares the capability (16 requests and posts a call).
@@ -287,6 +288,32 @@ const jim_time_status *t = s->time->state;              /* t->hour, t->minute; t
   (seconds since midnight) or `uptime_s`: one word each.
 - The change signal follows the minute. A page showing seconds says `animating`.
 - `modules/status` is the example: a utility page with one row for each of these services' states.
+
+**`input`** (Open): the input channel. Which of the platform's inputs it hears, its gain, whether it is heard with
+the other channels, its level, and whether a cable is in the input jack.
+
+```c
+s->input = config->input;                               /* in init */
+jim_input_gain(s->input, 12);                           /* +6 dB asked; s->input->state->gain_applied follows */
+```
+
+- `state->route` is a `JIM_ROUTE_*`: `MIC`, `LINE`, `RADIO`, `USB`, or `NONE` when an input module makes the sound
+  itself (the library). `jim_input_route(input, JIM_ROUTE_LINE)` asks for one; anything else is refused. An input
+  module asks for its route at `init` and when its page is shown (`JIM_EVENT_SHOWN`).
+- `state->gain_half_db` is the gain asked for, -48 to +80 (-24 to +40 dB), and `state->gain_applied` what the
+  hardware gave. `jim_input_gain` keeps a value within the range.
+- `state->monitor` is 1 while the input is heard (the mic key), and so recorded by the tape.
+  `jim_input_monitor(input, 1)` asks.
+- `state->cable` is 1 with a cable in the input jack (0 where the platform can't tell).
+- `state->peak` is the input channel's level, 0 to 32767 (full scale): each 64 frames' peak, falling to a third in
+  0.2 s. The core measures it before monitoring, so it moves with monitoring off. It has no change signal: a page
+  showing it says `animating`.
+- `jim_input_take(input, id)` offers a sample (`jim_sample_entry.id`, from `config->samples`) to the sample-based
+  instrument on screen: the core reads it from storage and loads it. The library's orange click.
+- In `process()` and `handle_event()` `route`, `monitor` and the gains hold still and agree: the core publishes them
+  before each chunk. A request lands before the next chunk; the platform's part (the input switched, the gain set)
+  follows in the main loop.
+- The mic, line, USB and radio inputs, the library and both samplers are built on it.
 
 ## Drawing
 

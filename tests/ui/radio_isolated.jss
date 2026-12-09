@@ -1,4 +1,4 @@
-# The radio service for an isolated module (ADR 0020, E243): the FM module as a file the owner never granted (another
+# The radio and input services for an isolated module (ADR 0020, E243, E246): the FM module as a file the owner never granted (another
 # version of it, pushed: tools/mkjmod.py host, platform/sim/CMakeLists.txt) runs isolated, holding the isolated table.
 # Its tune and seek leave its calls as requests in the call's queue; the core takes them after the call, because its
 # file declares the capability "radio", and the page follows the service's state as the privileged one's does.
@@ -45,3 +45,12 @@ expect ui block.enc1 == 108.00
 turn enc1 -900
 wait 200ms
 expect ui block.enc1 == 64.00
+
+# the input service the same way (E246): the gain asked through the call's queue, the page following the state
+turn enc3 3
+wait 200ms
+expect ui input.gain == +3 dB
+expect ui input.monitor == on                  # heard since it was chosen
+press mic
+wait 100ms
+expect ui input.monitor == off

@@ -69,8 +69,8 @@ ASKS_PRIVILEGED = 0x1  # the requests word (offset 120), bit 0: ADR 0019
 # ADR 0020: the capabilities a manifest may declare ("capabilities": [...]), each a bit of the requests word from bit 8
 # (jim/modfile.h's JIM_MODFILE_CAP_*, in the same order): the services built so far. The rest of ADR 0020's catalogue
 # comes as each service is built (its order of building, section 2).
-CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800}
-PLANNED = ("transport", "input", "output", "motion", "samples", "screen", "system", "storage",
+CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800, "input": 0x1000}
+PLANNED = ("transport", "output", "motion", "samples", "screen", "system", "storage",
            "midi", "tracks", "album", "time-set", "output-set", "screen-set")
 LINK_SCRIPT = """SECTIONS
 {

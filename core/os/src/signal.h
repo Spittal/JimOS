@@ -27,7 +27,7 @@ typedef enum {
     JIM_SIGNAL_TRANSPORT,    /* running | beats a bar << 1 | armed << 6 | recording << 7 */
     JIM_SIGNAL_INPUT_SOURCE, /* the inputs list's row in use */
     JIM_SIGNAL_INPUT_MONITOR,
-    JIM_SIGNAL_INPUT_GAIN,   /* the gain applied, half dB */
+    JIM_SIGNAL_INPUT_GAIN,   /* the gain applied, half dB (16 bits) | the gain asked << 16 */
     JIM_SIGNAL_INPUT_ROUTE,  /* E212: JIM_ROUTE_*, the platform's input the input module hears */
     JIM_SIGNAL_RADIO,        /* E212, E243: the radio service's state, packed (services.c): the frequency, signal, busy */
     /* from the platform */

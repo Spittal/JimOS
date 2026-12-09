@@ -30,6 +30,8 @@
 jim_radio_status jim_service_radio MAIN_LOOP_DATA;
 jim_power_status jim_service_power MAIN_LOOP_DATA;
 jim_time_status jim_service_time MAIN_LOOP_DATA;
+/* The audio path writes this one every chunk (audio.c): fast memory, and the audio path's to start. */
+jim_input_status jim_service_input;
 
 static struct {
     uint8_t ready;       /* the states hold their starting values */
@@ -83,6 +85,64 @@ static int iso_radio_seek(const jim_radio_service *radio, int direction)
     return direction ? jim_isolate_request(JIM_ACTION_HOST_RADIO_SEEK, direction > 0 ? 1 : -1) : -1;
 }
 
+/* The input's (E246). A gain outside the range is kept within it by the reducer, as it always was. */
+static int input_route_ok(uint32_t route)
+{
+    return route < JIM_ROUTES;
+}
+
+static int input_set_route(const jim_input_service *input, uint32_t route)
+{
+    (void)input;
+    return input_route_ok(route) ? jim_audio_request(JIM_ACTION_HOST_INPUT_ROUTE, (int32_t)route) : -1;
+}
+
+static int input_set_gain(const jim_input_service *input, int32_t half_db)
+{
+    (void)input;
+    return jim_audio_request(JIM_ACTION_HOST_INPUT_GAIN, half_db);
+}
+
+static int input_set_monitor(const jim_input_service *input, int on)
+{
+    (void)input;
+    return jim_audio_request(JIM_ACTION_HOST_INPUT_MONITOR, on != 0);
+}
+
+static int input_take_sample(const jim_input_service *input, int32_t id)
+{
+    (void)input;
+    return id >= 0 ? jim_audio_request(JIM_ACTION_HOST_INPUT_TAKE, id) : -1;
+}
+
+static int iso_input_set_route(const jim_input_service *input, uint32_t route)
+{
+    (void)input;
+    return input_route_ok(route) ? jim_isolate_request(JIM_ACTION_HOST_INPUT_ROUTE, (int32_t)route) : -1;
+}
+
+static int iso_input_set_gain(const jim_input_service *input, int32_t half_db)
+{
+    (void)input;
+    return jim_isolate_request(JIM_ACTION_HOST_INPUT_GAIN, half_db);
+}
+
+static int iso_input_set_monitor(const jim_input_service *input, int on)
+{
+    (void)input;
+    return jim_isolate_request(JIM_ACTION_HOST_INPUT_MONITOR, on != 0);
+}
+
+static int iso_input_take_sample(const jim_input_service *input, int32_t id)
+{
+    (void)input;
+    return id >= 0 ? jim_isolate_request(JIM_ACTION_HOST_INPUT_TAKE, id) : -1;
+}
+
+static const jim_input_service input_table = { &jim_service_input, input_set_route, input_set_gain, input_set_monitor,
+                                               input_take_sample };
+static const jim_input_service iso_input_table = { &jim_service_input, iso_input_set_route, iso_input_set_gain,
+                                                   iso_input_set_monitor, iso_input_take_sample };
 static const jim_radio_service radio_table = { &jim_service_radio, radio_tune, radio_seek };
 static const jim_radio_service iso_radio_table = { &jim_service_radio, iso_radio_tune, iso_radio_seek };
 /* Read only: one table for a privileged and an isolated module alike (its state is the core's, readable by both). */
@@ -96,6 +156,11 @@ static uint32_t capability_of(uint8_t type)
     case JIM_ACTION_HOST_RADIO_TUNE:
     case JIM_ACTION_HOST_RADIO_SEEK:
         return JIM_MODFILE_CAP_RADIO;
+    case JIM_ACTION_HOST_INPUT_ROUTE:
+    case JIM_ACTION_HOST_INPUT_GAIN:
+    case JIM_ACTION_HOST_INPUT_MONITOR:
+    case JIM_ACTION_HOST_INPUT_TAKE:
+        return JIM_MODFILE_CAP_INPUT;
     default:
         return 0;
     }
@@ -128,11 +193,13 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     config->radio = (caps & JIM_MODFILE_CAP_RADIO) && has_radio() ? &radio_table : 0;
     config->power = (caps & JIM_MODFILE_CAP_POWER) && jim_hal_battery_percent() != JIM_HAL_NO_BATTERY ? &power_table : 0;
     config->time = caps & JIM_MODFILE_CAP_TIME ? &time_table : 0; /* every platform counts the time since start */
+    config->input = caps & JIM_MODFILE_CAP_INPUT ? &input_table : 0; /* every platform has the input channel */
 }
 
 JIM_COLD void jim_services_isolated(jim_module_config *config)
 {
     config->radio = config->radio ? &iso_radio_table : 0;
+    config->input = config->input ? &iso_input_table : 0;
 }
 
 /* ---- the main loop ---- */
@@ -257,8 +324,16 @@ JIM_COLD static void time_step(uint32_t now_ms)
                                         (int32_t)(d.set != 0) << 28);
 }
 
+/* E246: the input service's cable, from the jacks' signal (the rest of its state is the audio path's: audio.c). */
+JIM_COLD static void input_step(void)
+{
+    const int32_t jacks = jim_signal_get(JIM_SIGNAL_JACKS);
+    jim_service_input.cable = jacks > 0 && (jacks & JIM_JACK_IN);
+}
+
 JIM_COLD void jim_services_tick(uint32_t now_ms)
 {
+    input_step();
     radio_step(now_ms);
     power_step(now_ms);
     time_step(now_ms);

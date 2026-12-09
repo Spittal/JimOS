@@ -39,6 +39,7 @@ static void put(const jim_module *m)
     config.max_frames = 256u;
     config.state = &host_state;
     config.post = host_post;
+    config.input = &host_input; /* the input service (E246) */
     config.radio = &host_radio; /* the radio service (E243): the radio module's; the others ignore it */
     m->init(state, &config);
 }
@@ -100,14 +101,14 @@ static void test_routes(void)
     for (unsigned k = 0; k < sizeof inputs / sizeof inputs[0]; k++) {
         put(inputs[k]);
         int32_t route = -1;
-        CHECK_EQ_I(host_posted(JIM_ACTION_SET_ROUTE, &route), 1);
+        CHECK_EQ_I(host_posted(JIM_ACTION_HOST_INPUT_ROUTE, &route), 1);
         CHECK_EQ_I(route, routes[k]);
-        CHECK_EQ_I(host_state.input.route, routes[k]);
+        CHECK_EQ_I(host_input_status.route, routes[k]);
         const jim_event shown = { 0, JIM_EVENT_SHOWN, 0, 0, 0, 1 }, gone = { 0, JIM_EVENT_SHOWN, 0, 0, 0, 0 };
         inputs[k]->handle_event(state, &gone);
-        CHECK_EQ_I(host_posted(JIM_ACTION_SET_ROUTE, 0), 1);
+        CHECK_EQ_I(host_posted(JIM_ACTION_HOST_INPUT_ROUTE, 0), 1);
         inputs[k]->handle_event(state, &shown);
-        CHECK_EQ_I(host_posted(JIM_ACTION_SET_ROUTE, 0), 2);
+        CHECK_EQ_I(host_posted(JIM_ACTION_HOST_INPUT_ROUTE, 0), 2);
     }
     CHECK(jim_engine_input_line.flags & JIM_FLAG_INPUT_JACK); /* the line in's role: the jack's */
     CHECK(!(jim_engine_input_mic.flags & JIM_FLAG_INPUT_JACK));
@@ -123,48 +124,46 @@ static void test_gain(void)
         CHECK_EQ_I(m->show(state, gains[k], text, sizeof text), 375); /* 0 dB of -24..+40 */
         CHECK(jim_str_equal(text, "0 dB"));
         turn(m, gains[k], 3);
-        CHECK_EQ_I(host_state.input.gain_half_db, 6);
+        CHECK_EQ_I(host_input_status.gain_half_db, 6);
         m->show(state, gains[k], text, sizeof text);
         CHECK(jim_str_equal(text, "+3 dB"));
         settle(m, 10); /* ours landed (a chunk saw the state hold it): the state's from now */
-        const jim_action other = { JIM_ACTION_SET_INPUT_GAIN, 0, 0, -7 }; /* asked by someone else: from there */
+        const jim_action other = { JIM_ACTION_HOST_INPUT_GAIN, 0, 0, -7 }; /* asked by someone else: from there */
         host_post(0, &other);
         settle(m, 10);
         turn(m, gains[k], -1);
-        CHECK_EQ_I(host_state.input.gain_half_db, -9);
+        CHECK_EQ_I(host_input_status.gain_half_db, -9);
         m->show(state, gains[k], text, sizeof text);
         CHECK(jim_str_equal(text, "-4.5 dB"));
         turn(m, gains[k], -100);
-        CHECK_EQ_I(host_state.input.gain_half_db, -48);
+        CHECK_EQ_I(host_input_status.gain_half_db, -48);
         turn(m, gains[k], 100);
-        CHECK_EQ_I(host_state.input.gain_half_db, 80);
+        CHECK_EQ_I(host_input_status.gain_half_db, 80);
         CHECK_EQ_I(m->show(state, gains[k], text, sizeof text), 1000);
     }
 }
 
-/* A post that only keeps the actions (the state not caught up yet, as on the unit within a chunk). */
-static int lazy_post(const void *self, const jim_action *a)
+/* An input service that only keeps the requests (the state not caught up yet, as on the unit within a chunk). */
+static int lazy_gain(const jim_input_service *input, int32_t half_db)
 {
-    (void)self;
-    if (host_logged < sizeof host_log / sizeof host_log[0]) {
-        host_log[host_logged++] = *a;
-    }
-    return 0;
+    (void)input;
+    return host_log_request(JIM_ACTION_HOST_INPUT_GAIN, half_db);
 }
+static const jim_input_service lazy_input = { &host_input_status, host_input_set_route, lazy_gain,
+                                              host_input_set_monitor, host_input_take_sample };
 
 /* Turns quicker than the state: each counts from the module's own last request. */
 static void test_quick_turns(void)
 {
     host_reset(0, 0, 0);
     jim_module_config config = { 0 };
-    config.state = &host_state;
-    config.post = lazy_post;
+    config.input = &lazy_input;
     config.radio = &host_radio;
     jim_engine_input_radio.init(state, &config);
     int32_t v = 0;
     turn(&jim_engine_input_radio, JIM_INPUT_RADIO_GAIN, 1);
     turn(&jim_engine_input_radio, JIM_INPUT_RADIO_GAIN, 1);
-    CHECK_EQ_I(host_posted(JIM_ACTION_SET_INPUT_GAIN, &v), 2);
+    CHECK_EQ_I(host_posted(JIM_ACTION_HOST_INPUT_GAIN, &v), 2);
     CHECK_EQ_I(v, 4);
     turn(&jim_engine_input_radio, JIM_INPUT_RADIO_TUNE, 1);
     turn(&jim_engine_input_radio, JIM_INPUT_RADIO_TUNE, 1);

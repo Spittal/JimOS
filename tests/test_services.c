@@ -428,6 +428,113 @@ static void radio_state_follows_the_receiver(void)
     CHECK_EQ_I(hal_radio.freq, 9370);
 }
 
+/* ---- the input (E246) ---- */
+
+static void input_only_with_the_capability(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_INPUT;
+    jim_services_config(&hum, &c);
+    CHECK(c.input == 0);
+    CHECK_EQ_I(jim_input_route(c.input, JIM_ROUTE_MIC), -1); /* the helpers take a null service */
+    CHECK_EQ_I(jim_input_gain(c.input, 0), -1);
+    CHECK_EQ_I(jim_input_monitor(c.input, 1), -1);
+    CHECK_EQ_I(jim_input_take(c.input, 1), -1);
+    caps = JIM_MODFILE_CAP_INPUT;
+    hal_radio.has = 0; /* every platform has the input channel, whatever else it lacks */
+    jim_services_config(&hum, &c);
+    CHECK(c.input != 0);
+    CHECK(c.input->state == &jim_service_input);
+    const jim_input_service *direct = c.input;
+    jim_services_isolated(&c);
+    CHECK(c.input != 0 && c.input != direct); /* an isolated module: the table whose requests go through its queue */
+    CHECK(c.input->state == &jim_service_input); /* the same state */
+}
+
+static void input_requests_checked_and_posted(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_INPUT;
+    jim_services_config(&hum, &c);
+    CHECK_EQ_I(jim_input_route(c.input, JIM_ROUTE_LINE), 0);
+    CHECK_EQ_I(jim_input_route(c.input, JIM_ROUTE_NONE), 0);
+    CHECK_EQ_I(jim_input_route(c.input, JIM_ROUTES), -1); /* not a route */
+    CHECK_EQ_I(jim_input_gain(c.input, -7), 0);
+    CHECK_EQ_I(jim_input_gain(c.input, 500), 0); /* out of range: asked, the reducer keeps it within */
+    CHECK_EQ_I(jim_input_monitor(c.input, 5), 0);
+    CHECK_EQ_I(jim_input_monitor(c.input, 0), 0);
+    CHECK_EQ_I(jim_input_take(c.input, 101), 0);
+    CHECK_EQ_I(jim_input_take(c.input, -1), -1); /* not an id */
+    static const jim_action want[] = {
+        { JIM_ACTION_HOST_INPUT_ROUTE, 0, 0, JIM_ROUTE_LINE }, { JIM_ACTION_HOST_INPUT_ROUTE, 0, 0, JIM_ROUTE_NONE },
+        { JIM_ACTION_HOST_INPUT_GAIN, 0, 0, -7 },              { JIM_ACTION_HOST_INPUT_GAIN, 0, 0, 500 },
+        { JIM_ACTION_HOST_INPUT_MONITOR, 0, 0, 1 },            { JIM_ACTION_HOST_INPUT_MONITOR, 0, 0, 0 },
+        { JIM_ACTION_HOST_INPUT_TAKE, 0, 0, 101 },
+    };
+    CHECK_EQ_I(posts, sizeof want / sizeof want[0]);
+    for (unsigned i = 0; i < posts && i < sizeof want / sizeof want[0]; i++) {
+        CHECK_EQ_I(posted[i].type, want[i].type);
+        CHECK_EQ_I(posted[i].value, want[i].value);
+    }
+    queue_full = 1;
+    CHECK_EQ_I(jim_input_monitor(c.input, 1), -1); /* the core's queue full: the asker hears it */
+}
+
+static void input_isolated_requests_need_the_capability(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_INPUT;
+    jim_services_config(&hum, &c);
+    jim_services_isolated(&c);
+    CHECK_EQ_I(jim_input_route(c.input, JIM_ROUTE_USB), 0);
+    CHECK_EQ_I(jim_input_gain(c.input, 12), 0);
+    CHECK_EQ_I(jim_input_monitor(c.input, 1), 0);
+    CHECK_EQ_I(jim_input_take(c.input, 7), 0);
+    CHECK_EQ_I(jim_input_route(c.input, 99), -1); /* refused in the module's own call: nothing queued */
+    CHECK_EQ_I(jim_input_take(c.input, -3), -1);
+    CHECK_EQ_I(posts, 0); /* only in its call's queue until the call ends */
+    CHECK_EQ_I(queue_used, 4);
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 4);
+    CHECK_EQ_I(posted[0].type, JIM_ACTION_HOST_INPUT_ROUTE);
+    CHECK_EQ_I(posted[0].value, JIM_ROUTE_USB);
+    CHECK_EQ_I(posted[3].type, JIM_ACTION_HOST_INPUT_TAKE);
+    CHECK_EQ_I(posted[3].value, 7);
+    /* a module that wrote the queue itself, without the capability: nothing posted */
+    posts = 0;
+    caps = JIM_MODFILE_CAP_RADIO | JIM_MODFILE_CAP_LOG;
+    (void)jim_isolate_request(JIM_ACTION_HOST_INPUT_MONITOR, 1);
+    (void)jim_isolate_request(JIM_ACTION_HOST_INPUT_GAIN, 80);
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 0);
+    /* and the core's own actions are nobody's to ask, whatever was declared */
+    caps = JIM_MODFILE_CAPS;
+    (void)jim_isolate_request(JIM_ACTION_HOST_INPUT_SOURCE, 2);
+    (void)jim_isolate_request(JIM_ACTION_HOST_GAIN_APPLIED, 80);
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 0);
+}
+
+static void input_cable_follows_the_jacks(void)
+{
+    fresh();
+    const jim_input_status *in = &jim_service_input;
+    jim_services_tick(10);
+    CHECK_EQ_I(in->cable, 0); /* before the platform can tell */
+    jim_signal_set(JIM_SIGNAL_JACKS, JIM_JACK_OUT);
+    jim_services_tick(20);
+    CHECK_EQ_I(in->cable, 0);
+    jim_signal_set(JIM_SIGNAL_JACKS, JIM_JACK_IN | JIM_JACK_OUT);
+    jim_services_tick(30);
+    CHECK_EQ_I(in->cable, 1);
+    jim_signal_set(JIM_SIGNAL_JACKS, 0);
+    jim_services_tick(40);
+    CHECK_EQ_I(in->cable, 0);
+}
+
 int main(void)
 {
     RUN(radio_only_with_the_capability_and_a_receiver);
@@ -438,5 +545,9 @@ int main(void)
     RUN(power_follows_the_signals_and_the_platform);
     RUN(time_only_with_the_capability);
     RUN(time_follows_the_clock);
+    RUN(input_only_with_the_capability);
+    RUN(input_requests_checked_and_posted);
+    RUN(input_isolated_requests_need_the_capability);
+    RUN(input_cable_follows_the_jacks);
     return test_summary();
 }

@@ -20,9 +20,9 @@ static void test_start(void)
     CHECK_EQ_I(w.state.transport.clock.beats_per_bar, 4);
     CHECK_EQ_I(w.state.transport.clock.running, 0);
     CHECK_EQ_I(w.state.transport.recording, 0);
-    CHECK_EQ_I(w.state.input.source, 0);
-    CHECK_EQ_I(w.state.input.route, JIM_ROUTE_MIC); /* the platform's at start, until the first input module asks */
-    CHECK_EQ_I(w.state.input.monitor, 0);
+    CHECK_EQ_I(w.input.source, 0);
+    CHECK_EQ_I(w.input.route, JIM_ROUTE_MIC); /* the platform's at start, until the first input module asks */
+    CHECK_EQ_I(w.input.monitor, 0);
     CHECK_EQ_I(w.radio, 0);
     CHECK_EQ_I(w.locate, 0);
 }
@@ -120,25 +120,25 @@ static void test_input(void)
         uint8_t source, monitor;
         int16_t gain, applied;
     } steps[] = {
-        { JIM_ACTION_SET_INPUT, 1, 1, 0, 0, 0 },
-        { JIM_ACTION_SET_MONITOR, 1, 1, 1, 0, 0 },
-        { JIM_ACTION_SET_INPUT_GAIN, 20, 1, 1, 20, 0 },
+        { JIM_ACTION_HOST_INPUT_SOURCE, 1, 1, 0, 0, 0 },
+        { JIM_ACTION_HOST_INPUT_MONITOR, 1, 1, 1, 0, 0 },
+        { JIM_ACTION_HOST_INPUT_GAIN, 20, 1, 1, 20, 0 },
         { JIM_ACTION_HOST_GAIN_APPLIED, 18, 1, 1, 20, 18 },
-        { JIM_ACTION_SET_INPUT_GAIN, -100, 1, 1, -48, 18 },
-        { JIM_ACTION_SET_INPUT_GAIN, 100, 1, 1, 80, 18 },
-        { JIM_ACTION_SET_INPUT, 2, 2, 1, 80, 18 },       /* the inputs list's third */
-        { JIM_ACTION_SET_INPUT, 300, 2, 1, 80, 18 },     /* not a source: nothing */
-        { JIM_ACTION_SET_MONITOR, 0, 2, 0, 80, 18 },
+        { JIM_ACTION_HOST_INPUT_GAIN, -100, 1, 1, -48, 18 },
+        { JIM_ACTION_HOST_INPUT_GAIN, 100, 1, 1, 80, 18 },
+        { JIM_ACTION_HOST_INPUT_SOURCE, 2, 2, 1, 80, 18 },       /* the inputs list's third */
+        { JIM_ACTION_HOST_INPUT_SOURCE, 300, 2, 1, 80, 18 },     /* not a source: nothing */
+        { JIM_ACTION_HOST_INPUT_MONITOR, 0, 2, 0, 80, 18 },
     };
     jim_state_work w;
     jim_state_init(&w);
     for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
         const jim_action a = act(steps[i].type, steps[i].value, 0);
         jim_state_reduce(&w, &a);
-        CHECK_EQ_I(w.state.input.source, steps[i].source);
-        CHECK_EQ_I(w.state.input.monitor, steps[i].monitor);
-        CHECK_EQ_I(w.state.input.gain_half_db, steps[i].gain);
-        CHECK_EQ_I(w.state.input.gain_applied, steps[i].applied);
+        CHECK_EQ_I(w.input.source, steps[i].source);
+        CHECK_EQ_I(w.input.monitor, steps[i].monitor);
+        CHECK_EQ_I(w.input.gain_half_db, steps[i].gain);
+        CHECK_EQ_I(w.input.gain_applied, steps[i].applied);
     }
 }
 
@@ -155,17 +155,17 @@ static void test_route(void)
     };
     jim_state_work w;
     jim_state_init(&w);
-    jim_action a = act(JIM_ACTION_SET_INPUT, 3, 0);
+    jim_action a = act(JIM_ACTION_HOST_INPUT_SOURCE, 3, 0);
     jim_state_reduce(&w, &a);
     for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
-        a = act(JIM_ACTION_SET_ROUTE, steps[i].value, 2);
+        a = act(JIM_ACTION_HOST_INPUT_ROUTE, steps[i].value, 2);
         jim_state_reduce(&w, &a);
-        CHECK_EQ_I(w.state.input.route, steps[i].route);
-        CHECK_EQ_I(w.state.input.source, 3);
+        CHECK_EQ_I(w.input.route, steps[i].route);
+        CHECK_EQ_I(w.input.source, 3);
     }
 }
 
-/* E212, E243: the radio service's tune and seek are requests for the main loop, left in the work as TAKE_SAMPLE is (the
+/* E212, E243: the radio service's tune and seek are requests for the main loop, left in the work as an input's TAKE is (the
  * last one a chunk wins), the band's ends and +-1 only. What the receiver reports is the service's state, not the
  * reducer's. */
 static void test_radio(void)
@@ -206,21 +206,21 @@ static void test_radio(void)
     CHECK_EQ_I(w.radio_value, 1);
 }
 
-/* TAKE_SAMPLE: a request for the main loop (a sample's id), left in the work as LOCATE is; the state unchanged. */
+/* The input's TAKE: a request for the main loop (a sample's id), left in the work as LOCATE is; the state unchanged. */
 static void test_take(void)
 {
     jim_state_work w;
     jim_state_init(&w);
-    jim_action a = act(JIM_ACTION_TAKE_SAMPLE, 37, 5);
+    jim_action a = act(JIM_ACTION_HOST_INPUT_TAKE, 37, 5);
     jim_state_reduce(&w, &a);
     CHECK_EQ_I(w.take, 1);
     CHECK_EQ_I(w.take_id, 37);
     CHECK_EQ_I(w.state.changed_by, 5);
-    a = act(JIM_ACTION_TAKE_SAMPLE, 40, 5); /* two in a chunk: the last wins */
+    a = act(JIM_ACTION_HOST_INPUT_TAKE, 40, 5); /* two in a chunk: the last wins */
     jim_state_reduce(&w, &a);
     CHECK_EQ_I(w.take_id, 40);
     w.take = 0;
-    a = act(JIM_ACTION_TAKE_SAMPLE, -1, 5); /* not an id */
+    a = act(JIM_ACTION_HOST_INPUT_TAKE, -1, 5); /* not an id */
     jim_state_reduce(&w, &a);
     CHECK_EQ_I(w.take, 0);
 }
