@@ -9584,24 +9584,6 @@ radio's output**, silent until the radio was powered up (E210); E81 never tested
 jack needs B0 at 1: a write to 0x20, a power device (its port B also switches the panel's supply, i2c-bus.md), with
 this static reading as its evidence: the owner's approval.
 
-## E213: The radio as a service; full tuning; the line's source switched (platform side) (2026-12-08)
-
-**The rules** (the owner's approvals, 084d1d3): S4's ranged command, so FM_TUNE_FREQ takes any frequency of
-64.00-108.00 MHz (`JIM_TWI_COMMAND_RANGE`, the field at bytes 2-3; the driver checks the range); and `0x20 0x15 0x29`
-approved: OLATB with B0 high, the panel's supply bits as they run.
-
-**radio.c** becomes a service the main loop steps in every image: on (POWER_UP, 600 ms for the crystal, GET_REV,
-TE-BOOT's properties but its 50 us de-emphasis: AN332's default, 75 us, is North America's, the owner's), a tune or a
-seek at a time, FM_RSQ_STATUS every half second while tuned (the signal), POWER_DOWN when off. New entries: the ranged
-tune, POWER_DOWN (DS AN332 p17), FM_RSQ_STATUS (p24). **`jim_op1_line_source`** (hal_op1.c) switches the codec's line
-input: reads OLATA/B (an E3 pair), writes 0x29 (the jack) or 0x28 (the radio) only from 0x28 or 0x29.
-
-**Result (unit, jimos-os-radiotest, run from RAM).** "the line's source: the jack", then "the radio": both writes
-acknowledged, the panel on throughout. The radio: powered up, tuned to 90.3 MHz, RSSI 61 dBuV, SNR 25 dB.
-
-**Not done here:** the HAL's radio calls and the routes (the input modules, E212, built beside it); hearing it.
-
-
 ## E212: The inputs as modules: the mic key as the sequencer key, a page for each input, the FM radio tuned (2026-12-08)
 
 **The owner (2026-12-08):** "The microphone key should open up the current input module. And all the input modules
@@ -9665,3 +9647,20 @@ shift + mic, the line in with a cable in the jack (heard through the jack, B0 1)
 powered up ("powered up" in the log), tuned where it was, blue and shift + blue tuning, green seeking, the signal in
 the top row, and heard; back to the mic: the receiver powered down. The jimos-os-radiotest image's start hook powers
 the receiver up, but the mic's route now selects the mic a pass later, which powers it down again.
+
+## E213: The radio as a service; full tuning; the line's source switched (platform side) (2026-12-08)
+
+**The rules** (the owner's approvals, 084d1d3): S4's ranged command, so FM_TUNE_FREQ takes any frequency of
+64.00-108.00 MHz (`JIM_TWI_COMMAND_RANGE`, the field at bytes 2-3; the driver checks the range); and `0x20 0x15 0x29`
+approved: OLATB with B0 high, the panel's supply bits as they run.
+
+**radio.c** becomes a service the main loop steps in every image: on (POWER_UP, 600 ms for the crystal, GET_REV,
+TE-BOOT's properties but its 50 us de-emphasis: AN332's default, 75 us, is North America's, the owner's), a tune or a
+seek at a time, FM_RSQ_STATUS every half second while tuned (the signal), POWER_DOWN when off. New entries: the ranged
+tune, POWER_DOWN (DS AN332 p17), FM_RSQ_STATUS (p24). **`jim_op1_line_source`** (hal_op1.c) switches the codec's line
+input: reads OLATA/B (an E3 pair), writes 0x29 (the jack) or 0x28 (the radio) only from 0x28 or 0x29.
+
+**Result (unit, jimos-os-radiotest, run from RAM).** "the line's source: the jack", then "the radio": both writes
+acknowledged, the panel on throughout. The radio: powered up, tuned to 90.3 MHz, RSSI 61 dBuV, SNR 25 dB.
+
+**Not done here:** the HAL's radio calls and the routes (the input modules, E212, built beside it); hearing it.
