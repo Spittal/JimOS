@@ -2,7 +2,7 @@
 
 **Status:** a plan, 2026-12-02; the owner's answers are in ADR 0009. Built: the delay, the reverb and the LFO
 module (E107); the LFO's routing waits for the host.
-Lane: `engines/delay`, `engines/reverb`, `engines/lfo`, their tests, benches and sessions (m5-stock-parity.md).
+Lane: `modules/delay`, `modules/reverb`, `modules/lfo`, their tests, benches and sessions (m5-stock-parity.md).
 Guide references are pages of `local/datasheets/adi/op-1-manual-v2-2-479248.pdf` ("p54" is its 54th page).
 
 ## What the guide says
@@ -45,7 +45,7 @@ Guide references are pages of `local/datasheets/adi/op-1-manual-v2-2-479248.pdf`
   read in an open row, about 5 a posted write (E11's cache-line refill, 45 cycles for 32 bytes, bounds a burst
   from below).
 
-## Delay (`engines/delay`, `org.jimos.delay`)
+## Delay (`modules/delay`, `org.jimos.delay`)
 
 **Sound.** A stereo delay: one line per channel, a one-pole low-pass ("tone") in the feedback path,
 `q31_soft_clip` in the loop (feedback near the top saturates, never runs away), mix by `q31_crossfade`. The time
@@ -71,7 +71,7 @@ the codec's floor at musical levels. The OP-1's own maximum is unknown (Q3).
 **CPU, per 32-frame block.** DSP about 100-120 cycles a stereo frame (the drive, with a cubic clipper and four
 glides, is 227): 3.2-3.8k. SDRAM 2 × (17 reads + 16 writes): 0.7-1k. Together **about 4-5k cycles, 1.4-1.7%**.
 
-## Reverb (`engines/reverb`, `org.jimos.reverb`)
+## Reverb (`modules/reverb`, `org.jimos.reverb`)
 
 **Algorithm: a 4-line feedback delay network (Jot's FDN) mixed by a 4×4 Hadamard matrix.**
 
@@ -110,7 +110,7 @@ and limit cycles. **About 62 KB of bulk.** If L1 can be spared, the diffusers (a
 **CPU, per 32-frame block.** DSP about 200-250 cycles a frame: 6.4-8k. SDRAM 2 × 9 bursts of 16-17 reads and 16
 writes: 3.5-8k. Together **about 10-16k cycles, 3.5-5.5%**, the costliest module in this lane.
 
-## LFO (`engines/lfo`, `org.jimos.lfo`), once modulation exists
+## LFO (`modules/lfo`, `org.jimos.lfo`), once modulation exists
 
 **Behaviour** (the stock *value* LFO, p48, with *tremolo*'s shapes):
 - a phase accumulator, evaluated once per modulation period (N2);

@@ -127,7 +127,7 @@ setting a grain count. The window comes from a table.
 
 ## Gears: subtractive (Sub, renamed)
 
-Built: the sound in E154 (Sub removed), the screen in E157 (`engines/gears/screen.c`).
+Built: the sound in E154 (Sub removed), the screen in E157 (`modules/gears/screen.c`).
 
 A clock movement floating on black, isometric, its gears extruded with dark grey sides. Every gear's teeth are the
 oscillator's wave. The gears turn with the sound, as loud as the voices are.

@@ -1,5 +1,5 @@
 /*
- * The arpeggiator (engines/arp): the order it plays a chord in for each mode and type, note lengths, the trigger
+ * The arpeggiator (modules/arp): the order it plays a chord in for each mode and type, note lengths, the trigger
  * pattern's dashes, hold, and the same notes at the same frames at any chunk size and tempo. The golden hash covers
  * the script below; if you change what it plays on purpose, look at the events first (print them), then update
  * GOLDEN_SCRIPT and say why in the commit message.

@@ -32,7 +32,7 @@ before building an OS around it.
 | Simulator cycle benchmark | done (E5) |
 | Baseline: naive sine voice | **79 cycles/sample/voice** |
 | M1.1 fast primitives | done (E7): **14.4** sustain, 29.0 attack; golden hash unchanged |
-| M1.3 engine, first version | `engines/sub` (E9): 151.7 cycles/sample/voice stereo, 16 voices 26.7% (simulator); missing: ladder, sub oscillator, noise, voice cost per mode |
+| M1.3 engine, first version | `modules/sub` (E9): 151.7 cycles/sample/voice stereo, 16 voices 26.7% (simulator); missing: ladder, sub oscillator, noise, voice cost per mode |
 | Oscillator quality | E8: polyBLEP at 1x beats naive 2x by ~40 dB below 5 kHz; 2-point misses −60 dB above 5 kHz, 4-point (float reference) meets it to 10 kHz |
 | M1.6 hardware correlation | done (E11, Opus 2 plugin): compiled code within 1% of the simulator; 16 sub voices 26.8% of the CPU on the device (warm), 29.8% inside TE; sine kernel 1.18x (stall, to fix) |
 | 4-point polyBLEP | E13: in fixed point, −62 to −67 dB below 10 kHz, +6.5% voice cost (+18.6% high notes), 1.4–6 dB duller top end; engine default undecided |

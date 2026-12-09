@@ -64,7 +64,7 @@ python3 -I tools/screen_stream.py 10 --png last.png   # the unit's screen stream
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
 scripts/worktree.sh NAME        # a worktree ../jimos-NAME on branch lane/NAME, for a parallel agent
 scripts/check.sh            # ~2 s: safety, layering, tables, host build + tests, Blackfin build (before every commit)
-scripts/check.sh --device   # also the Blackfin simulator tests and benchmark, only those whose program changed (seconds): core/ or engines/ changed, releases
+scripts/check.sh --device   # also the Blackfin simulator tests and benchmark, only those whose program changed (seconds): core/ or modules/ changed, releases
 scripts/check.sh --device --full   # every Blackfin test (~130 s): milestones
 cmake --preset host && cmake --build --preset host && ctest --preset host
 ./build/host/platform/host/jimos-render chords out.wav gears 3=20000   # engine: sine (default), gears; INDEX=VALUE sets a parameter (gears' 3: grind)
@@ -84,7 +84,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 - Agents commit and push to `main` as they see fit; no need to ask. Before a
   commit: `scripts/check.sh` passes (about 2 s) and the experiment log is
   current. `scripts/check.sh --device` (the Blackfin simulator tests, about
-  100 s) too when `core/` or `engines/` changed, and before a release. The safety nets, the bursttest and
+  100 s) too when `core/` or `modules/` changed, and before a release. The safety nets, the bursttest and
   `--full` are for big milestones only (docs/first-flash.md).
 - Changes to SAFETY.md, `tools/check_safety.py` or `panel_sequence.def` go in
   a dedicated commit that explains the change and its evidence. Allowlist and
@@ -119,7 +119,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 
 ## Adding an engine
 
-1. `engines/<name>/` with `include/jim/engines/<name>.h` exporting
+1. `modules/<name>/` with `include/jim/engines/<name>.h` exporting
    `extern const jim_module jim_engine_<name>;` (the module ABI, `jim/module.h`,
    ADR 0007: kind `JIM_MODULE_SYNTH`, help lines, `process`) and its sources.
 2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp`; add it to the root.

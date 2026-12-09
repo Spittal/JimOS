@@ -1,5 +1,5 @@
 /*
- * Endless (engines/endless): recording from the keyboard, playing on the clock's ticks, and the same notes at the same
+ * Endless (modules/endless): recording from the keyboard, playing on the clock's ticks, and the same notes at the same
  * frames at any chunk size. The golden hash covers what it plays for the script below; if you change what it plays on
  * purpose, look at the events first (print them), then update GOLDEN_SCRIPT and say why in the commit message.
  */

@@ -29,7 +29,7 @@
  * Both are exactly specified sequences of fixed.h operations;
  * tests/test_svf.c checks them against 64-bit references. Keep the filter
  * and its coefficients in locals around a loop (copy in, run, copy back, as
- * engines/gears does): through a pointer every store to the output might
+ * modules/gears does): through a pointer every store to the output might
  * change them, and they would be reloaded each sample. Both are JIM_INLINE:
  * inlined early they compile to the code of the recurrence written out in
  * the loop; left to the compiler's later inlining, the drum's voice loops
@@ -97,7 +97,7 @@ static inline q31 jim_svf_lowpass(jim_svf *f, const jim_svf_coefs *c, q31 in)
  *     ic1 = (v1 + v1) - ic1,  ic2 = (v2 + v2) - ic2
  * a1 and a2 are jim_svf_coefs's, Q31; g_half is g / 2 in Q31 (g reaches about
  * 1.4). jim_svf_design does not return g: this is for a module with its own
- * coefficients (the EQ's come from its table, engines/eq/gen_coefs.py).
+ * coefficients (the EQ's come from its table, modules/eq/gen_coefs.py).
  * Returns { v1, v2 }.
  */
 JIM_INLINE jim_svf_out jim_svf_step_g(jim_svf *f, q31 a1, q31 a2, q31 g_half, q31 in)

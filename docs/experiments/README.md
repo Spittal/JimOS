@@ -248,7 +248,7 @@ next and measure both; keep 2x as the fallback.
 
 ## E9: A real subtractive voice: cost, stereo, voice count (2026-11-28)
 
-**The voice** (`engines/sub`): a polyBLEP saw, a polyBLEP pulse (difference
+**The voice** (`modules/sub`): a polyBLEP saw, a polyBLEP pulse (difference
 of two saws) detuned up to 30 cents with its width swept by a per-voice
 triangle LFO, a trapezoidal state-variable low-pass (`jim/dsp/svf.h`) with
 cutoff from a parameter, an ADSR and keyboard tracking, an amp ADSR,
@@ -4316,7 +4316,7 @@ Sound in (E80) works.
   writes starve the video (E40).
 - Modules may include the UI kit to draw (`tools/check_layers.py`).
 
-**The tape** (T2, `engines/tape`):
+**The tape** (T2, `modules/tape`):
 - eight mono 16-bit tracks, one velocity (white's speed and blue's push,
   which decays);
 - interpolated playback, and overdub recording at every sample the head
@@ -4691,7 +4691,7 @@ only against `jim/module.h`. Does the module ABI (v2, ADR 0007) carry an
 effect as well as it carries a synth? M4's goal table asks for "a simple delay
 or drive", proving one ABI for a synth's effect slot and the master rack.
 
-**The module.** `engines/drive` (`org.jimos.drive`, kind
+**The module.** `modules/drive` (`org.jimos.drive`, kind
 `JIM_MODULE_EFFECT`), per channel:
 
 | Stage | What | Why |
@@ -4913,7 +4913,7 @@ External Memory… an infinite stall will occur". E95 had put `clocks.c`
 It is the second effect on the module ABI (v2), and the first to use the
 shift layer.
 
-**The module.** `engines/eq` (`org.jimos.eq`, kind `JIM_MODULE_EFFECT`).
+**The module.** `modules/eq` (`org.jimos.eq`, kind `JIM_MODULE_EFFECT`).
 
 | Control | Band | Kind |
 |---|---|---|
@@ -5015,7 +5015,7 @@ Nyquist. The published methods are Vicanek's matched second-order filters
 ([biquad fits](https://www.vicanek.de/articles/BiquadFits.pdf),
 [shelving fits](https://www.vicanek.de/articles/2poleShelvingFits.pdf)) and Orfanidis's equaliser design.
 
-**Analog-matched bands** (`engines/eq/gen_coefs.py`, generating `coefs.c`). The design runs offline, in floating
+**Analog-matched bands** (`modules/eq/gen_coefs.py`, generating `coefs.c`). The design runs offline, in floating
 point. For each band, at each whole dB from -12 to +12:
 1. Take the analog prototype: the RBJ cookbook's shelves (Q 0.71) and bell (Q 1).
 2. Map its poles exactly, z = e^(sT), instead of through the bilinear transform.
@@ -5138,7 +5138,7 @@ published yet", so only its public description was used (its plugin page on oplu
 - **Its page:** a physics box (its own idea, not taken).
 - **Its cost:** 19.5% of an audio block, its page says, measured on the unit.
 
-**The module** (`engines/drumsynth`, `org.jimos.drumsynth`, kind `JIM_MODULE_SYNTH`; named by the owner). SIM's control layout, with this
+**The module** (`modules/drumsynth`, `org.jimos.drumsynth`, kind `JIM_MODULE_SYNTH`; named by the owner). SIM's control layout, with this
 module's own sound:
 
 | Control | What it does |
@@ -5723,7 +5723,7 @@ are exact; `tests/test_ring.c` checks the edges (back 1 and = length, count 0 an
 wraps) and a sweep of random gets and puts against a model keeping every word written. Its loops carry
 `#pragma GCC unroll 1`: at -O3 GCC otherwise peels a loop it knows runs at most 16 times into a chain of tests.
 
-**The delay** (`engines/delay`, `org.jimos.delay`).
+**The delay** (`modules/delay`, `org.jimos.delay`).
 - Stereo, one ring of words each a frame (left and right as rounded Q15 halves): 2 s, 345 KB of bulk.
 - Each 16-frame sub-block reads the run of words it needs in one burst into fast memory (`audio_scratch`, or the
   end of bulk without one: the same bits) and writes its 16 words in another (E103: bursts are only slow now).
@@ -5754,7 +5754,7 @@ scratch in bulk.
 L1 code (Blackfin, -O3): the delay's audio path is 3.6 KB (`process` 2.6 KB, `run_side` 0.5 KB, `handle_event`
 0.6 KB); `init` is cold. State 100 bytes (L1, the fast arena).
 
-**The reverb** (`engines/reverb`, `org.jimos.reverb`), the plan's FDN.
+**The reverb** (`modules/reverb`, `org.jimos.reverb`), the plan's FDN.
 - The mono sum, a low cut, a pre-delay (17 frames to 100 ms), four allpass diffusers (210, 158, 561, 410 frames;
   0.75, 0.75, 0.625, 0.625 as shifts), then four lines (1601, 2053, 2459, 2953 frames at size 1, x0.25 at size 0)
   through a one-pole damping each and their gains, mixed by a Hadamard matrix (adds and a shift). Each gain is
@@ -5781,7 +5781,7 @@ simulator, which also skips the 3 s decay and the scratch-in-bulk render: its 30
 width the tail's correlation under 0.5; silence after a tail below 2^-23; no or short bulk the input exactly; the
 golden, and the same at blocks of 1, 7, 16, 32, 512 and with the scratch in bulk.
 
-**The LFO** (`engines/lfo`, `org.jimos.lfo`, `JIM_MODULE_MODULATOR`): the module only; its routing (the host
+**The LFO** (`modules/lfo`, `org.jimos.lfo`, `JIM_MODULE_MODULATOR`): the module only; its routing (the host
 adding the offset to a target, T4's lists) is the Platform lane's. Rate 0.05 to 20 Hz; depth -100% to +100%
 (the middle none); params 2 and 3 null (the host's target); shift: sync (off, 4 bars to 1/32, locked to the
 clock's position at each new block), shape (sine, triangle, saw up, saw down, square, random), retrigger (free,
@@ -6871,7 +6871,7 @@ samples (253,549). 44.1 kHz: acidrone's autocorrelation peaks at 669 samples, 65
   the filesystem's name changes, `fs.gen` on the unit; polled every 500 ms) or JimOS adds a sample. It builds into a
   second index, shown when whole (64 folders, 768 files; about 94 KB of SDRAM for both). The top: the folders that
   hold audio, `samples` first, then the drive's in name order.
-- **The browser** (`engines/library`): folders as rows (an arrow: an orange click enters), a blue click goes back to
+- **The browser** (`modules/library`): folders as rows (an arrow: an orange click enters), a blue click goes back to
   the folder it came from; in a folder each sample with its size and length ("23 kB 0.3 s"); "reading the drive"
   until the first walk. Green click plays again (the blue click is "back" now, as everywhere).
 - **Loading in pieces:** a sample is read 64 KB a pass (`JIM_LIBRARY_PIECE`, ~8 ms of NAND by DMA at E136's
@@ -7219,7 +7219,7 @@ s (E152), mounted at 2.1 s, the setup restored and not saved again (E147), 0 lat
 replace Sub at about Sub's cost? (The owner, 2026-12-06: "classic subtractive synth with a unique distortion";
 docs/plans/engine-series.md.)
 
-**The voice.** `engines/gears`: Sub's voice (polyBLEP saws, the trapezoidal SVF and its ADSR, the shared voice bank)
+**The voice.** `modules/gears`: Sub's voice (polyBLEP saws, the trapezoidal SVF and its ADSR, the shared voice bank)
 with a shape that morphs sine, saw, square, narrow pulse; a second oscillator faded in with the detune; a square sub
 an octave down; the level applied before the grind; grind before or after the filter. Grind is a drive (1 to 4) into
 the soft clip, then backlash: the output follows the input only once it is more than the gap away (gap v²/2 of full
@@ -7383,7 +7383,7 @@ was running, and the owner asked for the screen, so this lane added them, in a f
   rectangles exact, a ring's hole, a scene drawn in strips of 7 rows equal to it drawn whole, coordinates far off
   drawing nothing. Host and Blackfin.
 
-**Gears' screen** (`engines/gears/screen.c`), the mockup ported, in fixed point: the plane and screen in 1/16 pixel,
+**Gears' screen** (`modules/gears/screen.c`), the mockup ported, in fixed point: the plane and screen in 1/16 pixel,
 turns as 32-bit phases (the sine table, read without interpolating: 1/512 of a turn is a quarter pixel here).
 - **The train:** the driver (14 teeth) and one follower per step of the cutoff (1-6: 10 teeth, then 7), each 0.74
   the last's size; the detune pulls each off the line (asin as a series, |s| <= 0.85). Teeth are the oscillator's
@@ -7649,7 +7649,7 @@ already; the sampler (`org.jimos.sampler`) was the one without, playing a fixed 
 drum channel's (drumsynth, drumsampler) are E163's. The core needed no change: T2, its hint, the bank's events and
 its place in a sound all follow the flag (`os.c`, `sound.c`).
 
-**Built (`engines/sampler` only):**
+**Built (`modules/sampler` only):**
 - `JIM_FLAG_VOICE`, a `jim_voices` in the state, NOTE_ON/OFF, VOICE, BEND and STOP through it, as sine and gears.
   The shared voice ticks every 32 frames on an absolute grid; the reader's gain ramps in two 16-frame steps a tick
   (the envelope's level interpolated, the ONCE region's 64-frame end fade and the restart fade a step at a time).
@@ -7727,7 +7727,7 @@ with shift, and eases back when editing stops; "cut at hits" becomes a page with
 would make before they are applied. Simulator and host only (drumsampler-ui lane); the unit's check is the Platform
 lane's.
 
-**What was built** (engines/drumsampler; docs/plans/m5-sampler.md, the drum sampler):
+**What was built** (modules/drumsampler; docs/plans/m5-sampler.md, the drum sampler):
 - **The zoom.** A coarse turn of green or white: the part filling 70% of the width; shift's fine turn: max(part / 16,
   10 ms) around the point moved; both kept inside the recording. 1.5 s without such a turn, another control, another
   key or the cut page: back to the whole. The view halves its way every 33 ms of audio time, starting at once, and snaps
@@ -8300,7 +8300,7 @@ frames a second, Gears is at 24 ms and a steady 28-30; 60 needs about 16 ms with
 
 ## E175: Gears simplified for 60 a second (2026-12-07, platform lane; the owner: "the 'grind' doesn't need to be as dramatic and we don't need as much detail", then "the simplified look kinda looks better")
 
-**Changed** (`engines/gears/screen.c`): three spokes (six), the hub and axle circles in 16 and 8 segments (28, 12),
+**Changed** (`modules/gears/screen.c`): three spokes (six), the hub and axle circles in 16 and 8 segments (28, 12),
 no edge up the wall where a tooth turns (the walls plain grey, their bottom edge kept), the grind's ring thin and
 quieter (1 px at 0.8x, was 1.6 px at 1.4x) and at most 3 shorter sparks (7), the resonance's rings 2 in 28 segments
 (3 in 40), the sub's ring 32 segments (48). Tried and dropped: 4 points a tooth (6): the teeth turned to zigzags.
@@ -8785,7 +8785,7 @@ TE-BOOT). Not installed: the owner's copy.
 
 **`SOUND31.OP1`** (package sha256 dea2d959…, image 468384 bytes, main at fd51fad): SOUND30 and the stack's fix
 (b8428f3: box()'s arrays static; ADR 0015's note after). The owner skipped the nets and the bursttest; the change is
-engines/stack only, and SOUND30's nets passed on the platform code it shares. Checks: `check.sh --device`; this image
+modules/stack only, and SOUND30's nets passed on the platform code it shares. Checks: `check.sh --device`; this image
 from RAM (b8428f3's build): the stack open and turned 10 s, least free bytes 556 (SOUND30: 324), 42 a second, 0 late;
 the emulator gate. Not installed: the owner's copy.
 
@@ -8862,7 +8862,7 @@ take while playing (rec held from 2000 to 4000) at another phase. Playback's lar
 500 (after play's own motion fade-in): before the fix **8746** both times; after, **753** (the sine's own) and
 **1138** with the punch (the two sines' sum allows 1508).
 
-**The fix (engines/tape/tape.c):** a linear fade, 128 samples (2.9 ms), fixed point, at each end of a recording:
+**The fix (modules/tape/tape.c):** a linear fade, 128 samples (2.9 ms), fixed point, at each end of a recording:
 - **In:** the input (after the record level) times n / 128 over the recording's first 128 frames (`rec_fade`, in the
   state's padding: the size is unchanged).
 - **Out:** at the commit that ends a recording (stop, a punch let go, the loop's end stopping it, a jump, the pool
@@ -8886,7 +8886,7 @@ blocks); a softer, separate edge, heard on any play, not only recording.
 
 ## E192: Opto, a leveling compressor, and Filter, a multimode filter (2026-12-07, optofilter lane; the owner: "great for bus compression", "utilitarian but fun")
 
-Two effects (`engines/opto`, `engines/filter`), simulator only, no unit. Both have their page as the UI kit's blocks
+Two effects (`modules/opto`, `modules/filter`), simulator only, no unit. Both have their page as the UI kit's blocks
 under a picture (`visual`), a control step every 16 frames counted in the state (block-size invariant: goldens equal
 at blocks of 1, 7, 32 and 64), and the stereo work split a side at a time inside each step, as the drive's channels.
 
@@ -8919,14 +8919,14 @@ Open: the unit's drawing time for both pictures (docs/drawing.md's `display: fra
 
 ## E193: Sink and Hot Tub, two new synths (2026-12-07, synths lane)
 
-**Sink** (engines/sink): hard sync, a master restarting a slave (sync 0-36 semitones, a sweep envelope up to 36 more),
+**Sink** (modules/sink): hard sync, a master restarting a slave (sync 0-36 semitones, a sweep envelope up to 36 more),
 the slave saw to triangle, the master mixable under it, a state-variable low-pass. Both of the slave's steps (its own
 wrap and the restart) are smoothed with the two-sample polyBLEP, the slave running one sample late so the sample before
 each step can take its half of the correction. A note at C6, sync 22 semitones, against a naive sync at the same
 pitches (a host render, Hann window, 8192 points): the energy away from the harmonics (aliasing) **-38 dB** under the
 harmonics', the naive **-10 dB**. A synced wave isn't centred, so the output has a 14 Hz high-pass.
 
-**Hot Tub** (engines/hottub): three saws (two detuned) and a sub square into a four-pole ladder low-pass (one-pole stages,
+**Hot Tub** (modules/hottub): three saws (two detuned) and a sub square into a four-pole ladder low-pass (one-pole stages,
 a sample's delay round the feedback, a soft clip at the input), with its own envelope; lo-fi drifts each voice's pitch
 (a random walk to 40 cents, wow to 12), then holds the output for up to six samples and cuts it to 7 bits.
 
@@ -8948,7 +8948,7 @@ ms for 42 a second. Not yet measured on the unit.
 
 ## E194: Bricks, an FM synth (2026-12-07, fm lane; the owner: a proper FM synth, a hand building with toy bricks, side on)
 
-**What:** `engines/bricks`, four sine operators (phase modulation, the sine table interpolated) in six stackings:
+**What:** `modules/bricks`, four sine operators (phase modulation, the sine table interpolated) in six stackings:
 stack (4 on 3 on 2 on 1), branch (2 and 3 on 1, 4 on 3), 3 into 1, 2 + 2, 1 into 3, parallel; operator 4 feeds back
 on itself (the mean of its last two outputs). Blue the algorithm (a choice), green the depth (the index, squared on the
 knob, up to two cycles of phase at a modulator's full level), white the modulators' ratio (0.5, 1-12, a choice),
@@ -8986,7 +8986,7 @@ simple tape echo, its picture a full moon rising from the bottom edge with small
 across its horizon. Both `JIM_MODULE_EFFECT`, the standard page (the UI kit's blocks under a `visual`), registered
 after the reverb.
 
-**FWFFT** (`engines/fwfft`): overlap-added short-time transforms of the mono input, 256 points every 128 frames,
+**FWFFT** (`modules/fwfft`): overlap-added short-time transforms of the mono input, 256 points every 128 frames,
 sine windows in and out (their squares sum to 1 at this overlap), the forward transform (`jim_fft_real`) and the bins'
 work on the hop's boundary, the inverse (`jim_ifft` of 128 points and the real-input unpacking, written in the
 engine) half a hop later: a 64-frame chunk carries one half, never both. Each bin as a level and an angle by a
@@ -9006,7 +9006,7 @@ is delayed as the wet is, 320 frames (7.3 ms), so a half mix doesn't comb.
   corner only where the line bends, every piece under 128 px and the flat ends on whole pixels: otherwise the thin
   strokes' joints and the filler's 128-px split showed as faint vertical seams.
 
-**Moon** (`engines/moon`): a tape in bulk (Q31, 1 s and the wobble's room: 179 KB) with heads at 1/3, 2/3 and all of
+**Moon** (`modules/moon`): a tape in bulk (Q31, 1 s and the wobble's room: 179 KB) with heads at 1/3, 2/3 and all of
 the time (white chooses: 1, 2, 3, 1+2, 2+3, 1+3, 1+2+3), each read in a burst a 16-frame sub-block. Wow as a share of
 the time (1% at most, 0.5 and 0.83 Hz), flutter as frames (5 at most, 7.1 Hz), worked out once a sub-block and
 interpolated. The record head writes clip(drive x lowpass(input + feedback)) / drive: quiet echoes as loud at any
@@ -9046,7 +9046,7 @@ transform belongs in core/dsp (a second module needing it should move it there, 
 
 Two new effects (the owner's asks), simulator only, no unit.
 
-**Chef** (`engines/chef`, `org.jimos.chef`): the sound split at 200 Hz, 1 kHz and 4 kHz by three complementary SVF
+**Chef** (`modules/chef`, `org.jimos.chef`): the sound split at 200 Hz, 1 kHz and 4 kHz by three complementary SVF
 lowpasses (each band is what the split before left minus its lowpass, so the four sum back to the input exactly: with
 every band off the output is the input but for the DC blocker). Each band: a gain (-12 to +30 dB, "heat"), the cubic
 soft clip made lopsided by a bias (warmth: even harmonics, as a triode), the bias's DC taken out, and a level match
@@ -9060,7 +9060,7 @@ Controls: blue low, green mid, white hi-mid, orange high heat; shift warmth, ton
 encoders' colours (skillet, wok, small pan, griddle), flames as tall as the heat, and sizzle (bubbles, steam, the
 griddle's sparks) from each band's level times its gain, smoothed over 0.2 s, in octaves against the knee.
 
-**Halo** (`engines/halo`, `org.jimos.halo`): pre-delay (to 200 ms), four allpass diffusers, an eight-line FDN (prime
+**Halo** (`modules/halo`, `org.jimos.halo`): pre-delay (to 200 ms), four allpass diffusers, an eight-line FDN (prime
 lengths 1399-4457 frames times 0.35-1) mixed by the 8x8 Hadamard matrix (adds only; the 1/sqrt 8 folded into the gains),
 a one-pole damping per line, gains for an exact RT60 (1.2 s to 18 s, "space" with the size), half the lines drifting
 (0.13-0.43 Hz, up to 20 frames: motion) against metallic ringing, the two sides two more rows of the matrix (free).
@@ -9233,7 +9233,7 @@ chord):
   1,500 small fills a frame: the solid fills' rows, Gears' walls, the blocks), the list's walk 7-11 %.
 - Gears' list: the liner (`liner_to`, `run_make`, `jim_line_to`) about 45 %, its own geometry 8 %.
 
-**1. FWFFT without division a point** (`engines/fwfft/fwfft.c`, `visual()` only; its audio untouched): the points' x
+**1. FWFFT without division a point** (`modules/fwfft/fwfft.c`, `visual()` only; its audio untouched): the points' x
 once a frame, stepped by quotient and remainder; a height as `v x (A / 255) + v x (A % 255) / 255`, the last below
 65,535 where `(n + (n >> 8) + 1) >> 8` is `n / 255` exactly; the ends' quarters a shift. The same values: every golden
 unchanged. FWFFT's frame 1,825,867 -> 1,627,534 cycles (-11 %; the list 767,808 -> 569,476).
@@ -9248,7 +9248,7 @@ unchanged. FWFFT's frame 1,825,867 -> 1,627,534 cycles (-11 %; the list 767,808 
 - `jim_fill` of one column (Gears' walls under a slanted edge, the blocks' sides): a pixel a row, no row set up.
 - `jim_list_play` tests a call's rows first (most calls miss the strip); a clip call's rows are now all of them.
 
-**3. Gears' `animating()` honest** (`engines/gears/gears.c`): true while the driver turned since the last frame
+**3. Gears' `animating()` honest** (`modules/gears/gears.c`): true while the driver turned since the last frame
 (`idle()` keeps the turn it drew), sparks fly, or a part's name shows or just went; voices on but silent turn nothing,
 and the page is no longer written 42 times a second for E199 to find it the same (the list's 8 ms a frame on the unit).
 `test_engine_gears`: no audio since the frame, not animating; a block of sound, animating.
@@ -9617,7 +9617,7 @@ the sampler takes the mic key (its sampling page); with the library its page; th
 input from the list returns to the sampling page once the state shows the new route. Monitoring off no longer closes
 the page (`follow_input`); a sample taken into the instrument closes it explicitly.
 
-**The modules** (`engines/input_mic`, `input_line`, `input_usb`, `input_radio`): each passes its input through (silence
+**The modules** (`modules/input_mic`, `input_line`, `input_usb`, `input_radio`): each passes its input through (silence
 with none) and asks for its route at init and when shown. Gain on white on every input page (the radio's blue and green
 are its tuning and seek), endless, 1 dB a detent, shown from the state; a turn counts from the module's own last request
 until it lands (0.1 s at most; a tune 0.5 s), then from the state again, so quick turns add up and a seek is followed.

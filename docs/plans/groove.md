@@ -68,7 +68,7 @@ while (jim_groove_take(&s->queued, T, &s->hit)) {
 /* start and stop: jim_groove_clear(&s->queued) */
 ```
 
-`engines/endless` and `engines/arp` are the examples.
+`modules/endless` and `modules/arp` are the examples.
 
 ## Tests
 

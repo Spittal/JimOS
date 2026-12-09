@@ -7,46 +7,46 @@
       "core/os/src/os.c:output_jack_effect",
       "core/os/src/os.c:speaker_effect"
     ],
-    "engines/drumsampler/drumsampler.c post": [
+    "modules/drumsampler/drumsampler.c post": [
       "core/os/src/audio.c:post"
     ],
-    "engines/input_line/input_line.c post": [
+    "modules/input_line/input_line.c post": [
       "core/os/src/audio.c:post"
     ],
-    "engines/input_mic/input_mic.c post": [
+    "modules/input_mic/input_mic.c post": [
       "core/os/src/audio.c:post"
     ],
-    "engines/input_radio/input_radio.c post": [
+    "modules/input_radio/input_radio.c post": [
       "core/os/src/audio.c:post"
     ],
-    "engines/input_usb/input_usb.c post": [
+    "modules/input_usb/input_usb.c post": [
       "core/os/src/audio.c:post"
     ],
-    "engines/library/library.c post": [
+    "modules/library/library.c post": [
       "core/os/src/audio.c:post"
     ],
-    "engines/metronome/metronome.c post": [
+    "modules/metronome/metronome.c post": [
       "core/os/src/audio.c:post"
     ],
-    "engines/safearea/safearea.c post": [
+    "modules/safearea/safearea.c post": [
       "core/os/src/audio.c:post"
     ],
-    "engines/sampler/sampler.c post": [
+    "modules/sampler/sampler.c post": [
       "core/os/src/audio.c:post"
     ],
-    "engines/tape/tape.c post": [
+    "modules/tape/tape.c post": [
       "core/os/src/audio.c:post"
     ],
-    "engines/library/library.c read": [
+    "modules/library/library.c read": [
       "jim_samples_read"
     ],
-    "engines/library/library.c entry": [
+    "modules/library/library.c entry": [
       "jim_samples_entry"
     ],
-    "engines/library/library.c count": [
+    "modules/library/library.c count": [
       "jim_samples_count"
     ],
-    "engines/library/library.c indexing": [
+    "modules/library/library.c indexing": [
       "jim_samples_indexing"
     ],
     "platform/op1/src/keys.c sink": [
@@ -100,7 +100,7 @@
     ]
   },
   "unreached": {
-    "engines/bricks/bricks.c:render_on_stack": "only without config->audio_scratch; the unit always gives it (platform/op1/src/os_main.c, jim_os_audio_scratch)"
+    "modules/bricks/bricks.c:render_on_stack": "only without config->audio_scratch; the unit always gives it (platform/op1/src/os_main.c, jim_os_audio_scratch)"
   },
   "recursion": {
     "core/gfx/src/path.c:cubic": 9,

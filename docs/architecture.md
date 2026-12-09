@@ -46,7 +46,7 @@
                                 /    |    \                  |
                          core/ui  core/hal  core/runtime   scenarios
                               \    |            |             |
-                              core/gfx      engines/* -- core/engine
+                              core/gfx      modules/* -- core/engine
                                                 \           |
                                                  +---- core/dsp
 ```
@@ -57,7 +57,7 @@
 | `core/engine` | The engine ABI: descriptor, events, parameters | dsp |
 | `core/runtime` | The runner: applies events at exact frames, splits blocks | dsp, engine |
 | `scenarios` | Named event timelines shared by renders, tests, benchmarks | dsp, engine |
-| `engines/<name>` | One instrument each; never another engine | dsp, engine |
+| `modules/<name>` | One instrument each; never another engine | dsp, engine |
 | `core/gfx` | Drawing: canvas, rectangles, the 5x7 font, formatting | itself |
 | `core/hal` | The hardware layer's interface (`jim/hal.h`, implemented by each platform) and the control names (`jim/input.h`) | gfx |
 | `core/ui` | The UI kit: widgets, theme, the record of what was drawn ([ui-kit.md](plans/ui-kit.md)) | gfx, hal |

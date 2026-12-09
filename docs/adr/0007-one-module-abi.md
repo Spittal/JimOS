@@ -58,7 +58,7 @@ what it declares, or does the module draw it?
   look supplies `draw`, which gets its state (read only) and a canvas, and
   draws with the UI kit. Most modules need no drawing code.
 - **Names.** The ABI's layer stays `core/engine`, and the synth modules stay
-  in `engines/`. A synth module is still an engine, and their descriptors
+  in `modules/`. A synth module is still an engine, and their descriptors
   keep their names (`jim_engine_sub`). `jim/engine.h` is gone: its contents
   moved to `jim/module.h`.
 

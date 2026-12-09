@@ -6,7 +6,7 @@ endless and the arp (ADR 0014, [groove.md](groove.md)); the click's pitch is fix
 **Status:** phase 2 (2026-12-02): built against ABI 6 (ADR 0009) and tested in the simulator; the host's side is
 the Platform lane's ("Host hooks" below). Phase 1's plan follows, with the owner's answers at the end.
 
-The lane owns the metronome, `engines/endless` and `engines/arp` (m5-stock-parity.md). The reference is the
+The lane owns the metronome, `modules/endless` and `modules/arp` (m5-stock-parity.md). The reference is the
 OP-1 guide v2.2 (`local/datasheets/adi/op-1-manual-v2-2-479248.pdf`); "p. N" below is the PDF's page. The
 excerpt has no chapter 14 (shift), so shift combinations come from chapters 7 and 10 only.
 
@@ -77,7 +77,7 @@ excerpt has no chapter 14 (shift), so shift combinations come from chapters 7 an
   (50% none); white a pattern (dots; one dot: none); shift + white rotates the pattern; shift + orange the
   direction (forward, reverse, random); shift + blue crank (manual, music-box stepping).
 
-**In JimOS** (`engines/endless`, a note effect):
+**In JimOS** (`modules/endless`, a note effect):
 
 | Control | Does |
 |---|---|
@@ -108,7 +108,7 @@ excerpt has no chapter 14 (shift), so shift combinations come from chapters 7 an
   ticks; shift + green the type of added notes (0: octave up, 1: octave up and down, 2: +7, +9, -5, 3: 2, 4,
   5, 7, 9, ...: the page is cut there); shift + white pause or skip for dashes; shift + orange swing.
 
-**In JimOS** (`engines/arp`, a note effect): the guide's layout as is, since each encoder already sits where
+**In JimOS** (`modules/arp`, a note effect): the guide's layout as is, since each encoder already sits where
 JimOS puts it. Orange click: hold on / off, as endless. Note length in ticks of the clock (96 a beat, below),
 so 1-64 ticks run from a 96th to two-thirds of a beat. Types 0-3 as the guide lists them; more types only if
 the owner wants them (the guide's list is cut).
@@ -161,13 +161,13 @@ Concretely and minimally; this is the Time lane's input to the next contract ver
    the tempo key, whose `process` writes the click into its output (mixed in after the master, see open
    question 2) and which may set the tempo: it gets the clock writable (`jim_clock *clock_out` in its config,
    null for every other kind). The host reads `bpm_x100`, `beats_per_bar`, `running` and `mode` from it after
-   each of its calls and schedules the ticks. Ours is `engines/metronome`; Link or MIDI clock can replace it.
+   each of its calls and schedules the ticks. Ours is `modules/metronome`; Link or MIDI clock can replace it.
 8. **The tempo key and the sequencer key in the shell** (core/os): the tempo key shows the clock slot's page
    (its own key pressed again arrives as `JIM_MKEY_MODE`: the tap); the sequencer key toggles and shows the
    channel's note effect, shift + it the sequencers list (as the effects list). Play and stop go to the
    module on screen, as today.
 9. **The tape follows the clock:** its bar length from `jim_clock` instead of `JIM_TAPE_BPM`; in beat match
-   the tape's white speed and the clock's tempo move together (whoever owns `engines/tape`).
+   the tape's white speed and the clock's tempo move together (whoever owns `modules/tape`).
 10. **State save and load** (the Presets lane's need too): endless's notes are part of a channel's sound and
     should survive a preset change and, once storage exists, a restart.
 
@@ -212,9 +212,9 @@ are small (a few hundred bytes of code each); the metronome's click is a sine ta
 |---|---|---|
 | The tick counting | `core/os/src/clock.c`, `clock.h` | `test_clock`: against a 64-bit reference over an hour at 40, 120, 133.33 and 300 BPM; 120 BPM is 88,200 frames a bar exactly |
 | Reading the clock in a module | `core/dsp/include/jim/dsp/tick.h` (`jim_tick_read`, its own 120 BPM without a host clock) | `test_clock`: every tick at the same frame for blocks of 1 to 512, tempo changes included |
-| The metronome | `engines/metronome` (`JIM_MODULE_CLOCK`) | `test_metronome`: tempo, taps, meter, the click's golden audio at blocks of 1-64 |
-| Endless | `engines/endless` | `test_endless`: the golden event list, chunks of 1-64, 40-300 BPM, its own clock |
-| The arpeggiator | `engines/arp` | `test_arp`: each mode's order, dashes, hold, the golden event list |
+| The metronome | `modules/metronome` (`JIM_MODULE_CLOCK`) | `test_metronome`: tempo, taps, meter, the click's golden audio at blocks of 1-64 |
+| Endless | `modules/endless` | `test_endless`: the golden event list, chunks of 1-64, 40-300 BPM, its own clock |
+| The arpeggiator | `modules/arp` | `test_arp`: each mode's order, dashes, hold, the golden event list |
 | Their pages | each module's `draw` | `test_time_screens` (read back as UI items; PPMs with `JIM_TIME_SCREENS`) |
 | Cost | `bench/bench_time.c` | per 64-frame chunk: clock 167 cycles, endless 247, arp 214, metronome 1,908 clicking (simulator estimate) |
 

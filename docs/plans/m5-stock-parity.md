@@ -18,12 +18,12 @@ graphics, so read the PDF's pages too).
 | Lane | Owns | Builds |
 |---|---|---|
 | Platform | core/, platform/, the module contract | over-budget bypass; the contract additions below, then the freeze; storage (simulator first, NAND after its safety review); mixer and modulation plumbing (signal-flow.md stages 2-3); review and merge |
-| Sampler | `engines/sampler`, `engines/drumsampler` | record from the mic or line in; trim, pitch, loop; a drum kit of 24 slices from one recording |
+| Sampler | `modules/sampler`, `modules/drumsampler` | record from the mic or line in; trim, pitch, loop; a drum kit of 24 slices from one recording |
 | Voice | shared voice code in `core/dsp` (envelope, voice allocation), its use in sub and sine | an envelope (ADSR) and a play mode (poly, mono, legato, portamento, unison) every synth engine gets |
 | Presets | the preset format, the browser | the sound browser, save and recall, drum kits |
-| Time | the metronome, `engines/endless`, `engines/arp` | BPM, tap tempo, the metronome's click; the endless sequencer and an arpeggiator |
+| Time | the metronome, `modules/endless`, `modules/arp` | BPM, tap tempo, the metronome's click; the endless sequencer and an arpeggiator |
 | Mix | the mixer module, the album recorder | the mixer page (each track's level, pan, EQ); album: the master bounced to side A or B |
-| Effects and LFO | `engines/delay`, `engines/reverb`, `engines/lfo` | a delay and a reverb; one LFO once modulation exists |
+| Effects and LFO | `modules/delay`, `modules/reverb`, `modules/lfo` | a delay and a reverb; one LFO once modulation exists |
 
 Module lanes work in the simulator only, each in its own worktree
 (`scripts/worktree.sh`); the Platform lane holds the unit, does device checks,

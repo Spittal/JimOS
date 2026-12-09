@@ -111,7 +111,7 @@ links. Each worktree builds into its own `build/`, so builds and gate records do
 
 **Merging.**
 1. Rebase on `main`.
-2. Run `scripts/check.sh`, and also `scripts/check.sh --device` when `core/` or `engines/` changed.
+2. Run `scripts/check.sh`, and also `scripts/check.sh --device` when `core/` or `modules/` changed.
 3. Push to `main`, as AGENTS.md says.
 
 Small, frequent merges beat a long branch: the other lanes see changes sooner.
@@ -128,7 +128,7 @@ always yours to add.
 | **Core / ABI** | `core/engine` (`module.h`: the module ABI), `core/os`, `core/hal/include` (with Platform for the device side) | no: the simulator |
 | **UI kit** | `core/ui`, `core/gfx` | no |
 | **Tooling** | `tools/jimos.py`'s simulator verbs, `platform/sim`, `platform/host`, module files and `jimos push` on the host side, `jimos new/dev` | no |
-| **A module** (one agent each: drums, sequencer, LFO, drive...) | `engines/<name>/`, its tests (`tests/test_<name>.c`, `tests/ui/<name>*.jss`) and its plan | no: hands device checks to Platform |
+| **A module** (one agent each: drums, sequencer, LFO, drive...) | `modules/<name>/`, its tests (`tests/test_<name>.c`, `tests/ui/<name>*.jss`) and its plan | no: hands device checks to Platform |
 
 Shared files every lane may touch, carefully: the root and `tests/` `CMakeLists.txt` (one line to add a
 target), `docs/experiments/README.md` (your own entries), and `docs/plans/` (your lane's plan).

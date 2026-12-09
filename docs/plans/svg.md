@@ -256,7 +256,7 @@ jim_fill_path(c, &p, JIM_ORANGE, 96);                /* nonzero; alpha 0..256 */
 
 - **Prototype:** `bench/svg/` (`svgp.h`, `raster.c` the filler and stroker, `parse.c` the parser, `host.c` render,
   quality, emit and fuzz, `make_art.py` the test art), `bench/bench_svg.c`. It is a benchmark, not an API: nothing
-  in core/ or engines/ uses it.
+  in core/ or modules/ uses it.
 - **For the UI kit and Gears lanes:** `core/gfx/src/shapes.c` left-shifts negative values (line 253 and others). C17
   leaves that undefined (6.5.7); GCC and Clang shift arithmetically, so the result is right, but UBSan stops on it.
   `x * 16` says the same without the doubt.

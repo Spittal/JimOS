@@ -5,7 +5,7 @@
 #                               Before every commit.
 #   scripts/check.sh --device   also the Blackfin tests in GDB's simulator and the cycle benchmark, in one parallel
 #                               run, only those whose compiled program changed since they last passed (the simulator
-#                               is deterministic: the same bytes, the same result): when core/ or engines/ change, and
+#                               is deterministic: the same bytes, the same result): when core/ or modules/ change, and
 #                               before a release. They never exercise the drivers (platform/op1).
 #   scripts/check.sh --device --full   every one of them (about 130 s on 14 cores): at milestones.
 set -euo pipefail

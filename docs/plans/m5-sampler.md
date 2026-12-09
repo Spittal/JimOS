@@ -1,9 +1,9 @@
 # M5 Sampler lane: the sampler and the drum sampler
 
 **Status:** steps 1 and 2 built on `lane/sampler`, 2026-12-02, against ABI 6 (ADR 0009, which took needs 1-6 below
-in its own form): `jim/dsp/sample.h` (the reader, regions, recording), `engines/sampler`, `engines/drumsampler`,
+in its own form): `jim/dsp/sample.h` (the reader, regions, recording), `modules/sampler`, `modules/drumsampler`,
 their tests and `bench/bench_sampler.c`. Simulator only; the host's side (input delivery, choosing a source, the
-library) is the Platform lane's. Step 3, the `library` input module (`engines/library`), is built against `config->samples` (d7ff233). The owner's answers: 12 s and
+library) is the Platform lane's. Step 3, the `library` input module (`modules/library`), is built against `config->samples` (d7ff233). The owner's answers: 12 s and
 24 s, polyphony 8, samples in a library apart from sounds. Behaviour from the OP-1 guide v2.2
 (`local/datasheets/adi/op-1-manual-v2-2-479248.pdf`; page numbers are the PDF's), adapted to JimOS's controls
 (ui-kit.md). None of TE's code, art or sounds (ADR 0005).
@@ -26,7 +26,7 @@ library) is the Platform lane's. Step 3, the `library` input module (`engines/li
 - **Saving** (5.8, p.11): a sound in slot 1-8 is held 5 s to save; lift in synth or drum mode dumps the sound to
   tape. **T2** is the envelope (5.3, p.9) and the drum's "dynamic envelope" (6.4, p.14): the Voice lane's.
 
-## The sampler (`engines/sampler`, `org.jimos.sampler`, kind SYNTH)
+## The sampler (`modules/sampler`, `org.jimos.sampler`, kind SYNTH)
 
 One mono sample in bulk memory, played across the keyboard: C4 plays it at its own pitch (our choice, the guide
 is silent), every semitone a ratio of 2^(1/12).
@@ -66,7 +66,7 @@ can't hold as two values. The module draws its own bars.
   any sounds), the tune below. `expect ui` sees `sampler.view` ("whole", or the seconds shown) and `sampler.zoom`
   (off, coarse, fine).
 
-## The drum sampler (`engines/drumsampler`, `org.jimos.drumsampler`, kind SYNTH, the drum slot)
+## The drum sampler (`modules/drumsampler`, `org.jimos.drumsampler`, kind SYNTH, the drum slot)
 
 One recording; each of the 24 drum keys (notes 36-59, E98) plays its own part of it. A new recording is cut into
 24 equal parts, one per key, in order; shift + orange click cuts it at its hits instead (onsets, found in

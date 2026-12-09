@@ -37,10 +37,10 @@ utilities, and utilities are modules.
 
 ## The two utilities
 
-- **safe area** (`engines/safearea`): the finder, moved out of the core unchanged in what it shows. It now applies
+- **safe area** (`modules/safearea`): the finder, moved out of the core unchanged in what it shows. It now applies
   the safe area as the lines move (the core logs each change, as the finder did), not only when closed: its page
   covers the whole screen, so nothing laid out in the safe area shows while it is open.
-- **stack** (`engines/stack`): the owner's design. It opens on the project's principles (audio and visual
+- **stack** (`modules/stack`): the owner's design. It opens on the project's principles (audio and visual
   performance; user & developer experience; built for the community); blue's first detent scrolls them away to the
   JimOS foundation, a gridded plate in perspective, and each detent after drops the next installed module onto it
   as a tower of blocks, the kinds in clusters in the owner's order, the field turning with blue. Past the last tower

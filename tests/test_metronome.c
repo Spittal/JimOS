@@ -1,5 +1,5 @@
 /*
- * The metronome (engines/metronome), the clock slot's module, with the core's counter and state as the host runs
+ * The metronome (modules/metronome), the clock slot's module, with the core's counter and state as the host runs
  * them (ABI 7, ADR 0012): its actions reduced, the state's tempo followed by the main loop between blocks
  * (jim_clock_follow), the clock published into the state before each block; play and stop posted as the shell does. The
  * tempo controls, tap tempo, the meter, and the click: on the beat's exact frame, the bar's first an octave up, the

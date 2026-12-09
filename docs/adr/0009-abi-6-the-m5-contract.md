@@ -159,7 +159,7 @@ Platform lane, some by the lanes themselves in files they own (below).
 | The tempo key, the sequencer key, the T2 voice page (`core/os/src/voice_page.c`) | Time, Voice, with Platform's hooks in os.c |
 | Sounds and the browser (`core/os/src/sound.c`, `browser.c`), `jim_ui_columns` | Presets |
 | Shared DSP: `jim/dsp/voice.h` (Voice), a sample reader (Sampler), `jim/dsp/ring.h` (Effects) | each lane, its own file |
-| The tape's tracks out (`process_tracks`) | Mix, in `engines/tape` |
+| The tape's tracks out (`process_tracks`) | Mix, in `modules/tape` |
 | The simulator: `--input FILE.wav`, `store put`, `expect store` | Platform |
 
 ## Keys

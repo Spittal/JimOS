@@ -28,7 +28,7 @@ machine's number rather than its name breaks projects when firmware is rebuilt (
 
 ### 1. A `module.json` in every module's folder
 
-Written by the module's author, beside its sources (`engines/<name>/module.json`). For people and tools: the unit
+Written by the module's author, beside its sources (`modules/<name>/module.json`). For people and tools: the unit
 never parses JSON (portable code is freestanding C with no heap).
 
 | Field | Written by | Meaning |

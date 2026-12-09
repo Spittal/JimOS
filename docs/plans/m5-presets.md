@@ -147,7 +147,7 @@ chunk    4-char tag, u32 length, data, padding
 | `core/os/src/browser.c`, `browser.h` (new, private) | the browser's state, drawing (UI kit only) and input; sounds 1-8 |
 | `core/os/src/os.c` (Core lane's) | **a few hooks only, granted or done by the Core lane**: route keys and turns to `browser_input` while it's open, and call `browser_draw`; S1-S8 and shift + T1 in synth and drum modes; the breadcrumb; help's key row |
 | `tests/test_sound_format.c`, `tests/ui/presets*.jss`, goldens | mine |
-| factory tables in `engines/sub`, `engines/sine`, `engines/drumsynth` | the Voice lane's and the drum module's files: granted, or sent to them as patches |
+| factory tables in `modules/sub`, `modules/sine`, `modules/drumsynth` | the Voice lane's and the drum module's files: granted, or sent to them as patches |
 
 ## Needs (from the core, the storage service and the module contract)
 

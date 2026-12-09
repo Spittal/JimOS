@@ -24,8 +24,8 @@ def module_of_file(path: str) -> str | None:
     parts = path.split("/")
     if parts[0] == "core" and len(parts) > 1:
         return parts[1]                      # dsp, engine, runtime, gfx, hal, ui, os
-    if parts[0] == "engines" and len(parts) > 1:
-        return f"engines/{parts[1]}"
+    if parts[0] == "modules" and len(parts) > 1:
+        return f"modules/{parts[1]}"
     if parts[0] == "scenarios":
         return "scenarios"
     return None                              # platform, tests, bench, tools: unrestricted
@@ -50,7 +50,7 @@ def module_of_include(header: str) -> str | None:
         return "scenarios"
     match = re.match(r"jim/engines/(\w+)\.h$", header)
     if match:
-        return f"engines/{match.group(1)}"
+        return f"modules/{match.group(1)}"
     if header.startswith("jim/platform/"):
         return "platform"
     return None                              # module-private header ("tables.h")
@@ -67,7 +67,7 @@ def allowed(module: str) -> set[str]:
         "ui": {"gfx", "hal", "ui"},
         "os": {"dsp", "engine", "runtime", "gfx", "hal", "ui", "os"},
     }
-    if module.startswith("engines/"):
+    if module.startswith("modules/"):
         # A module may draw its own screen with the UI kit (ADR 0007's draw, M4); never the platform or the core.
         return {"dsp", "engine", "gfx", "ui", module}
     return base[module]

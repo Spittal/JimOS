@@ -22,7 +22,7 @@ from synth mode and records a note.
 
 ## 3. Recording level: a meter and a gain on the tape, and the stock's preview
 
-- **The tape** (engines/tape, the Mix lane's): a record gain (a control on its page) and an input meter on its
+- **The tape** (modules/tape, the Mix lane's): a record gain (a control on its page) and an input meter on its
   screen, like the sampler's sampling page.
 - **The preview** (the stock way): on the tape's page you hear the live sound at the level it will be recorded (the
   gain applied, and what clips shows on the meter); on any other page you hear it at full level. The host tells the
@@ -51,7 +51,7 @@ session presses 3 from mixer mode and finds sound 3 in synth.
   shift + orange turn moves; blue, green and white turn the row's **listed** controls (ABI 5 `listed`).
 - The host already keeps four modulator places per unit (JIM_MODS_MAX) and routes each; this is the shell's list
   (os.c: the effects list's code made to serve both chains) and each modulator's own target.
-- **The LFO lists rate and depth** (engines/lfo: `listed = { rate, depth, 0 }`, the Effects lane's file).
+- **The LFO lists rate and depth** (modules/lfo: `listed = { rate, depth, 0 }`, the Effects lane's file).
 - Test: two LFOs on one synth, each on its own target, from the list; the list's bars move rate and depth.
 
 ## 7. The sound browser scrolls with blue and green
@@ -74,7 +74,7 @@ doesn't use them.
 
 ## 9. Endless shows where you are editing
 
-A blue bar under the step being edited on endless's page (engines/endless, the Time lane's), in the encoders'
+A blue bar under the step being edited on endless's page (modules/endless, the Time lane's), in the encoders'
 colour, moving as notes are entered and as left and right step. time screens test (test_time_screens) and a golden.
 
 ## 10. The samplers: a check on drum mode, and waveform previews

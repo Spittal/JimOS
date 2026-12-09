@@ -87,7 +87,7 @@ The simulator does step 3 in one pass into one canvas.
 |---|---|
 | **The scene is walked 8 times.** Whatever a screen does outside the strip's rows is paid 8 times: placing, loops, text measuring, the UI kit's layout | `bench_os_frame`, simulator cycles a frame, 8 strips / whole: tape 1,077 K / 323 K; mixer 523 K / 193 K; drum synth 726 K / 378 K; Gears (its art copied) 202 K / 126 K |
 | **Every screen is written for strips.** Over a dozen places in six modules test the canvas's rows by hand (the list below); a new module's author has to know to | the audit below; E87, E110 each found a page made slow by not doing so |
-| **Nothing persists.** A screen that wants to redraw only what moved must keep its own picture: Gears asks 85 KB and draws in `idle()`, and `draw()` copies it into each strip, which is checksummed and copied again | `engines/gears/gears.c`, `screen.c` (E157) |
+| **Nothing persists.** A screen that wants to redraw only what moved must keep its own picture: Gears asks 85 KB and draws in `idle()`, and `draw()` copies it into each strip, which is checksummed and copied again | `modules/gears/gears.c`, `screen.c` (E157) |
 | **A frame is never shown whole.** Changed blocks land in the live frame strip by strip over the 3-6 ms a present takes, while the panel reads it | `op1_display.c`: one frame, "streamed continuously"; the stock firmware keeps two frames (op1-sdk's notes, docs/research) |
 | **The state can change under a frame.** `draw()` reads the module's state 8 times over those milliseconds, and the audio interrupt writes it between | `module.h`: "process() may interrupt it"; the tape reads its position in each call |
 | **The simulator can't show any of this.** It draws whole, so the goldens are of a frame the unit never draws that way | `hal.h`, `platform/sim` |
@@ -206,10 +206,10 @@ The frame clock from the panel: done (E179). Every page measured again under it 
 | `core/gfx/src/gfx.c` `jim_text` | skips rows outside the canvas (E87) | stays: it's clipping |
 | `core/ui/src/logo.c` | "most tiles miss it" (E87) | stays: clipping |
 | `jim_ui_set_recording(0)` on the unit (E87) | the record was a string copy a widget a tile | may come back on, if anything on the unit wants it |
-| `engines/gears/` | 85 KB of art in big memory, `idle()` drawing it, `gears_copy_art`, four `jim_canvas_rows` tests, `segment()`'s and `wall()`'s row tests, `in_rows` | `JIM_FLAG_KEEPS_SCREEN`: draws straight into the screen; the art buffer, the copy and 24 bytes of state go (the Gears lane) |
-| `engines/tape/tape.c` | six row tests round the lanes, loop and marks (lines 1731-1910) | deleted; its position read once; later the frame's time and sub-pixel edges |
-| `engines/sampler/sampler.c:625`, `drumsampler.c:658` | the waveform's 300 fills guarded a strip (E110) | the guard deleted; the waveform kept on screen and only the playheads redrawn (`KEEPS_SCREEN`) |
-| `engines/recorder/recorder.c:356`, `engines/library/library.c:367` | the same guard | deleted; the same |
+| `modules/gears/` | 85 KB of art in big memory, `idle()` drawing it, `gears_copy_art`, four `jim_canvas_rows` tests, `segment()`'s and `wall()`'s row tests, `in_rows` | `JIM_FLAG_KEEPS_SCREEN`: draws straight into the screen; the art buffer, the copy and 24 bytes of state go (the Gears lane) |
+| `modules/tape/tape.c` | six row tests round the lanes, loop and marks (lines 1731-1910) | deleted; its position read once; later the frame's time and sub-pixel edges |
+| `modules/sampler/sampler.c:625`, `drumsampler.c:658` | the waveform's 300 fills guarded a strip (E110) | the guard deleted; the waveform kept on screen and only the playheads redrawn (`KEEPS_SCREEN`) |
+| `modules/recorder/recorder.c:356`, `modules/library/library.c:367` | the same guard | deleted; the same |
 | `core/gfx/src/shapes.c` | a segment rejected against the canvas before any division | stays: clipping, and cheap |
 | `tests/test_os_tiles`, `bench/bench_os_draw.c` | tiles equal whole; the strips' cost | kept as a clipping test; `bench_os_frame` has both |
 | AGENTS.md "Adding an engine" 5-6, `module.h` | no word that `draw()` runs 8 times | the contract written down (stage 2) |

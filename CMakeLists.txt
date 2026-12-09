@@ -34,42 +34,42 @@ add_subdirectory(core/dsp)        # fixed-point DSP, no dependencies
 add_subdirectory(core/engine)     # the module ABI (header only, ADR 0007)
 add_subdirectory(core/runtime)    # drives engines through event timelines
 add_subdirectory(scenarios)       # shared test and benchmark inputs
-add_subdirectory(engines/sine)    # instruments
-add_subdirectory(engines/gears)   # the subtractive synth with backlash (E154)
-add_subdirectory(engines/belt)    # the granular synth (prototype)
-add_subdirectory(engines/toad)    # the formant synth (prototype)
-add_subdirectory(engines/collage) # the oscillator cluster (prototype)
-add_subdirectory(engines/fabric)  # the wavetable synth (prototype)
-add_subdirectory(engines/sink)    # the hard-sync synth
-add_subdirectory(engines/hottub)  # the analogue-model synth with lo-fi
-add_subdirectory(engines/bricks)  # the FM synth: four operators as bricks
-add_subdirectory(engines/tape)  # the tape (M4.7, tape.md)
-add_subdirectory(engines/drive)   # effects: the drive (M4.3)
-add_subdirectory(engines/eq)
-add_subdirectory(engines/delay)   # M5: the delay and the reverb (docs/plans/m5-effects.md)
-add_subdirectory(engines/reverb)
-add_subdirectory(engines/opto)     # the optical leveller and the multimode filter (E19x-optofilter)
-add_subdirectory(engines/filter)
-add_subdirectory(engines/fwfft)   # the spectral effect (FWFFT)
-add_subdirectory(engines/moon)    # the tape echo (Moon)
-add_subdirectory(engines/chef)    # the four-band saturator
-add_subdirectory(engines/halo)    # the lush reverb with a shimmer
-add_subdirectory(engines/lfo)     # M5: the LFO, a modulator
-add_subdirectory(engines/drumsynth)
-add_subdirectory(engines/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)
-add_subdirectory(engines/drumsampler)
-add_subdirectory(engines/library)   # the sample library's input module (ADR 0009)
-add_subdirectory(engines/input_mic)   # E212: the inputs as modules: the mic, the line in, a computer's sound, the radio
-add_subdirectory(engines/input_line)
-add_subdirectory(engines/input_usb)
-add_subdirectory(engines/input_radio)
-add_subdirectory(engines/endless)   # note effects: the sequencers (M5, m5-time.md)
-add_subdirectory(engines/arp)
-add_subdirectory(engines/metronome) # the clock slot's module (M5)
-add_subdirectory(engines/mixer)   # the mixer slot (M5, m5-mix.md)
-add_subdirectory(engines/recorder) # the recorder slot: one recording of the master (m5-mix.md)
-add_subdirectory(engines/safearea) # utilities (ABI 7 amendment): the safe-area finder, the stack
-add_subdirectory(engines/stack)
+add_subdirectory(modules/sine)    # instruments
+add_subdirectory(modules/gears)   # the subtractive synth with backlash (E154)
+add_subdirectory(modules/belt)    # the granular synth (prototype)
+add_subdirectory(modules/toad)    # the formant synth (prototype)
+add_subdirectory(modules/collage) # the oscillator cluster (prototype)
+add_subdirectory(modules/fabric)  # the wavetable synth (prototype)
+add_subdirectory(modules/sink)    # the hard-sync synth
+add_subdirectory(modules/hottub)  # the analogue-model synth with lo-fi
+add_subdirectory(modules/bricks)  # the FM synth: four operators as bricks
+add_subdirectory(modules/tape)  # the tape (M4.7, tape.md)
+add_subdirectory(modules/drive)   # effects: the drive (M4.3)
+add_subdirectory(modules/eq)
+add_subdirectory(modules/delay)   # M5: the delay and the reverb (docs/plans/m5-effects.md)
+add_subdirectory(modules/reverb)
+add_subdirectory(modules/opto)     # the optical leveller and the multimode filter (E19x-optofilter)
+add_subdirectory(modules/filter)
+add_subdirectory(modules/fwfft)   # the spectral effect (FWFFT)
+add_subdirectory(modules/moon)    # the tape echo (Moon)
+add_subdirectory(modules/chef)    # the four-band saturator
+add_subdirectory(modules/halo)    # the lush reverb with a shimmer
+add_subdirectory(modules/lfo)     # M5: the LFO, a modulator
+add_subdirectory(modules/drumsynth)
+add_subdirectory(modules/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)
+add_subdirectory(modules/drumsampler)
+add_subdirectory(modules/library)   # the sample library's input module (ADR 0009)
+add_subdirectory(modules/input_mic)   # E212: the inputs as modules: the mic, the line in, a computer's sound, the radio
+add_subdirectory(modules/input_line)
+add_subdirectory(modules/input_usb)
+add_subdirectory(modules/input_radio)
+add_subdirectory(modules/endless)   # note effects: the sequencers (M5, m5-time.md)
+add_subdirectory(modules/arp)
+add_subdirectory(modules/metronome) # the clock slot's module (M5)
+add_subdirectory(modules/mixer)   # the mixer slot (M5, m5-mix.md)
+add_subdirectory(modules/recorder) # the recorder slot: one recording of the master (m5-mix.md)
+add_subdirectory(modules/safearea) # utilities (ABI 7 amendment): the safe-area finder, the stack
+add_subdirectory(modules/stack)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn

@@ -12,10 +12,10 @@ ABI 6 ([ADR 0009](../adr/0009-abi-6-the-m5-contract.md)).
   (~20 MB); the tape keeps its 31 MB.
 
 **Built:**
-- `engines/tape`'s `process_tracks` and `tracks` = 8 (test_tape: the tracks' sum equals `process`,
+- `modules/tape`'s `process_tracks` and `tracks` = 8 (test_tape: the tracks' sum equals `process`,
   frame for frame);
-- `engines/mixer` (test_mixer, bench_mixer);
-- `engines/recorder` (test_recorder, bench_recorder): one recording, T1 record, T2 play, T3 stop
+- `modules/mixer` (test_mixer, bench_mixer);
+- `modules/recorder` (test_recorder, bench_recorder): one recording, T1 record, T2 play, T3 stop
   (again: to the start), blue and green move the playhead, white trims the recording, orange sets the
   playback level. In simulator cycles: recording 90 cycles a frame (9 ‰), playing 53 (5 ‰). The
   unit's figure depends on SDRAM, so it needs the unit's meters.
@@ -89,7 +89,7 @@ meaning:
 | Key | Page | Owner |
 |---|---|---|
 | T1 | **tracks:** the mixer slot's page | the mixer module |
-| T2 | **EQ:** the first EQ in the master's chain (`engines/eq`); with none, an empty state pointing at T3's list | host (as T3) |
+| T2 | **EQ:** the first EQ in the master's chain (`modules/eq`); with none, an empty state pointing at T3's list | host (as T3) |
 | T3 | **master effects:** today's master page and effects list (ADR 0008, E100), unchanged | host |
 | T4 | **master out:** the mixer module's second page: balance L and R (shift: both), the output meters | the mixer module |
 
@@ -281,8 +281,8 @@ These are for the Platform lane's next contract version and its mixer-slot work.
 | # | Step |
 |---|---|
 | X1 | Against the contract: the tape writes tracks (`process_tracks`); the host's default sum. Tape playback bit-exact; live audio's goldens re-rendered and explained |
-| X2 | `engines/mixer`: levels, pans, banks, peaks; its tracks and out pages; mixer mode's T1-T4 |
-| X3 | `engines/album`: record and play from bulk, sides, overview, "side full"; album mode on COM |
+| X2 | `modules/mixer`: levels, pans, banks, peaks; its tracks and out pages; mixer mode's T1-T4 |
+| X3 | `modules/album`: record and play from bulk, sides, overview, "side full"; album mode on COM |
 | X4 | Album in the simulator to WAV files (with the storage service) |
 | X5 | Hand-off to the Platform lane: CPU and SDRAM traffic measured on the unit; the owner plays it |
 
