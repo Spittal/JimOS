@@ -10083,3 +10083,22 @@ cpu 11/19 per mille, stack least free 2252; the screen "no modules installed". `
 --privileged`: granted, "loaded org.jimos.gears (disk), privileged"; c4 played (peak 0D42xxxx, late 0); `jimos
 module remove org.jimos.gears`: unloaded, its grant revoked. The unit is left with no module files (an empty
 `modules/synth/`, a grant file with its header only), for the owner's flash.
+
+## E231: 0.1.4, JimOS with no modules and one modules folder; the unit's storage cleared to the factory sounds (2026-12-09)
+
+`JIM014.OP1` (handed over as `JIMOS-0.1.4.OP1`; package sha256 935ee90f…; gate passed), the `jimos-os-empty` image
+from 4dcee5c plus the version: since 0.1.3, one modules folder (a `.jmod` dropped into `modules/` loads; the owner:
+"you dump modules into the modules folder and it loads it"). `check.sh --device` passed; nothing in crt0, op1.ld,
+the crash or watchdog code or the cache set-up changed, so the milestone checks (E230's) weren't run again.
+
+**The unit's storage cleared** (the owner: "delete everything that's not the factory drums and the factory synths"),
+with `jimos ls` and `jimos rm` while an image ran from RAM: 229 files and folders removed, then the album recording
+and a measurement file the running image had written again. Kept: `content/audio/factory_drum/` (14 files) and
+`content/audio/factory_synth/` (9), `/OP1_vdk.ldr` (TE-BOOT's installer's copy: never removed, S3) and
+`/cmel_gamma.dat` (this unit's panel gamma calibration, read by TE-BOOT's display driver).
+
+**Run from RAM** on the cleared storage: "JimOS 0.1.4 started", the store mounted (610 ms), "no modules installed:
+add them in disk mode (modules/) or with jimos module install", the start screen down at 1800 ms, late 0, cpu 11/16
+per mille, stack least free 2352. `jimos module install gears --privileged` wrote `modules/org.jimos.gears.jmod`
+and the unit loaded it privileged; `remove` unloaded it and revoked the grant; `modules/` and `system/` were removed
+again, so the unit holds only the factory sounds and TE-BOOT's and the panel's files.

@@ -26,7 +26,7 @@
 #include "jim/gfx.h"
 #include "jim/input.h"
 
-#define JIM_OS_VERSION "0.1.3"
+#define JIM_OS_VERSION "0.1.4"
 
 void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms);
 /* Draws the current scene, clipped to `target` (jim/gfx.h: a canvas covers part of the screen). The same pixels
