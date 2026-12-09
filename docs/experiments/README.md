@@ -10859,3 +10859,41 @@ receive, the crystal, analog out", then "tuned: 88.1 MHz, RSSI 46 dBuV, SNR 8 dB
 between; seek and tune as before (90.3, 92.8, 101.6, 102.1 MHz found; the band's end said).
 
 Left as it is: `radio.c` sends 0x1303 = 0 twice (once where TE-BOOT's de-emphasis was); harmless.
+
+## E264: The input's level with the radio: the meter is right, 90.3 MHz was quiet; the volume's 0 % was the knob (2026-12-09, follow-up lane)
+
+The status utility had read "input: fm radio, 3 dB, heard; level -60 dB" on a station with signal, and "output ...
+volume 0 %; level -60 dB".
+
+**Where the level is taken** (`core/os/src/audio.c`, `jim_os_audio`): each chunk, the platform's input (`in_left`,
+`in_right`, handed over by `jim_os_audio_in` before the block) goes through the input place's module, and the peak is
+taken from what that module puts out (`level_of`), before monitoring: the same samples a sampler hears and, heard, the
+master gets. The FM module copies its input to its output. Nothing between the codec's words and the meter but the
+platform's trim (unity at these gains).
+
+**Host test** (`tests/test_graph.c`, `test_input_level_module`): a pass-through input module in the input's place, a
+square wave of a known size as the platform's input (0x0001, 0x0036, 0x00C6, 0x2000 and 0x7FFF of 0x7FFF, the other
+channel at half): the service's `peak` reads exactly that size, every chunk is handed the input, the level falls to 0
+when the input stops, and is 0 while the module puts out silence.
+
+**On the unit** (jimos-os-nostore from RAM, the input's gain 0 dB, the FM module privileged; the platform's own 10 s
+input peak in the audio line beside the service's level on the status page):
+
+| Tuned to | RSSI, SNR | Input peak, 10 s (of 0x7FFF) | dBFS |
+|---|---|---|---|
+| 90.3 MHz | 52-53 dBuV, 22-27 dB | 0x0027, 0x002B, 0x0021, 0x0023 | -58 |
+| 90.9 MHz (no station) | 26, 0 | 0x180C, 0x1B27, 0x1AA8 | -14 |
+| 92.8 MHz | 37, 9 | 0x18E4, 0x0DAE | -19 |
+| 102.1 MHz | 36, 9 | 0x0F39, 0x0F94 | -18 |
+| 107.9 MHz (the band's end, no station) | 24, 2 | 0x136E, 0x14A9 | -16 |
+
+The status page on 90.3: "level silent" on the input and the output; on 102.1: "-30 dB" on both, the bars moving.
+- **So the meter measures the radio's sound.** 90.3 MHz, the station every earlier reading was taken on (E212: 0x0026
+  at 0 dB, "next to nothing reaches the codec"; E232: 0x00B2-0x00C6), carries a strong signal and very little
+  sound at these times; other stations read 40 dB more and the empty band's noise more still. E212's worry is
+  answered: the receiver's output reaches the codec at a healthy level.
+- **The volume's 0 % was right:** the log at start said "knob 234: gain 0/32767": the knob was fully down (0xEA, the
+  low end of E65's span; 22 is fully up). `jim_volume_position` is the knob's travel over that span, per mille.
+- The page's words are the 6 dB step at or below the level ("-60 dB" is -60 to -54), and its "silent" under -60 dB.
+
+Nothing was wrong in the meter; the test above is new.

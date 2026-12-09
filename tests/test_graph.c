@@ -922,6 +922,84 @@ static void test_input_gain(void)
     block();
 }
 
+/* E264: the input's level with a module in the input's place, as on the unit (the FM module, the mic's): what the
+ * module is handed is the platform's input, and what it puts out is what the level is taken from and what a sampler
+ * hears. A steady tone of a known size reads exactly that size, however quiet (the radio's sound on the unit peaks
+ * near -56 dBFS, E212: 0x0036 of 0x7FFF); with the module silent or the platform handing nothing over it is 0. */
+static uint32_t through_calls, through_fed;
+static int through_silent; /* the module puts out silence, whatever it is handed */
+static void through(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    const int silent = through_silent;
+    (void)state;
+    through_calls++;
+    through_fed += il != 0;
+    for (uint32_t i = 0; i < n; i++) {
+        ol[i] = il && !silent ? il[i] : 0;
+        or_[i] = ir && !silent ? ir[i] : 0;
+    }
+}
+static const jim_module input_through = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_INPUT, .id = "test.through", .name = "through",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = gain_init, .handle_event = one_event, .process = through,
+};
+
+static void test_input_level_module(void)
+{
+    fresh();
+    seen_input = 0;
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_INPUT, 0, &input_through), 0);
+    block();
+    CHECK(seen_input != 0);
+    if (!seen_input) {
+        return;
+    }
+    static const q31 sizes[] = { 0x00360000, 0x00010000, 0x00C60000, 0x20000000, 0x7FFFFFFF };
+    static q31 tone_l[256], tone_r[256];
+    for (unsigned k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
+        for (int i = 0; i < 256; i++) { /* a square wave on the left, half its size on the right: the larger counts */
+            tone_l[i] = (i & 8) ? sizes[k] : -sizes[k];
+            tone_r[i] = tone_l[i] / 2;
+        }
+        through_calls = through_fed = 0;
+        jim_os_audio_in(tone_l, tone_r, 256);
+        block();
+        block();
+        CHECK(through_calls > 0);
+        CHECK_EQ_I(through_fed, through_calls); /* every chunk handed the platform's input */
+        CHECK_EQ_I(seen_input->state->peak, sizes[k] >> 16);
+        jim_os_audio_in(0, 0, 0);
+        for (int i = 0; i < 440; i++) {
+            block();
+        }
+        CHECK_EQ_I(seen_input->state->peak, 0);
+    }
+    /* the module's output is what is measured: it silent, the level is 0 whatever the platform hands over */
+    for (int i = 0; i < 256; i++) {
+        tone_l[i] = tone_r[i] = 0x20000000;
+    }
+    through_silent = 1;
+    jim_os_audio_in(tone_l, tone_r, 256);
+    for (int i = 0; i < 440; i++) {
+        block();
+    }
+    CHECK_EQ_I(seen_input->state->peak, 0);
+    through_silent = 0;
+    block();
+    block();
+    CHECK_EQ_I(seen_input->state->peak, 0x2000);
+    jim_os_audio_in(0, 0, 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_INPUT, 0, 0), 0);
+    for (int i = 0; i < 440; i++) {
+        block();
+    }
+    seen_post = 0;
+    seen_input = 0;
+    seen_output = 0;
+}
+
 
 /* ABI 7 amendment (2026-12-05): load() gets its saved state 8-byte aligned, however the host held it (SOUND22 crashed at
  * start on the unit, which faults on a misaligned 32-bit read: a sampler's sound restored from a misaligned buffer). */
@@ -1157,6 +1235,7 @@ int main(void)
     RUN(test_modulation);
     RUN(test_motion);
     RUN(test_input_gain);
+    RUN(test_input_level_module);
     RUN(test_load_aligned);
     RUN(test_roles_fast);
     RUN(test_roles_big);
