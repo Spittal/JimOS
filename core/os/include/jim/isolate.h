@@ -8,7 +8,8 @@
  *   through the jim_isolated_* calls (modules.h's entry points), which hand it what it may write (its out buffers, a
  *   text, its saved state) in the call's exchange and copy the result back.
  * - What it asks of the core while it runs comes back as requests: config.post fills a queue the core empties after
- *   the call (the reducer still decides); a drawing call is a gate (core/os/isolated.def, gates.c).
+ *   the call (the reducer still decides). It draws with the UI kit's own code in its user mode, into a list in its
+ *   draw window, which the core checks before it joins the frame (E234: isolate.c, "drawing").
  * - A module that faulted or overran is dead from that call on: never entered again, its calls answer as if it were
  *   bypassed (silence from a source, its input passed by an effect). The main loop's jim_isolate_service names it in
  *   the log and on screen and unloads it (the loader's jim_os_module_unload). The audio path never logs or unloads.
@@ -25,11 +26,12 @@
 enum {
     JIM_ISOLATE_RETURNED = 1,
     JIM_ISOLATE_FAULT = 2,   /* the module did something user mode forbids: an MMR, a protected instruction, a write
-                              * outside its memory, a bad address, a gate refused */
+                              * outside its memory, a bad address; or it left a list the library can't have written */
     JIM_ISOLATE_OVERRUN = 3, /* its budget spent */
     JIM_ISOLATE_REFUSED = 4, /* the platform can't make this call isolated (from an exception's level) */
-    JIM_ISOLATE_SERVICE = 5, /* (between the core and the platform) the call asked a gate and waits: ops->resume */
 };
+#define JIM_ISOLATE_DRAW 1u          /* a call's flag: the draw window is the module's to write while it runs */
+#define JIM_ISOLATE_BAD_LIST 0x100u  /* a fault's cause (not an EXCAUSE): its list wasn't one the library writes */
 
 typedef struct jim_isolate_end {
     uint32_t status, ret, cause, pc, addr, elapsed, gates;
@@ -37,21 +39,21 @@ typedef struct jim_isolate_end {
 } jim_isolate_end;
 
 typedef struct jim_isolation_ops {
-    /* fn(args...) for the domain, at most `budget` cycles; fills `end`, returns its status. */
+    /* fn(args...) for the domain, at most `budget` cycles, `flags` (JIM_ISOLATE_DRAW); fills `end`, returns its
+     * status. */
     uint32_t (*call)(void *domain, const void *fn, const uint32_t *args, uint32_t nargs, uint32_t budget,
-                     jim_isolate_end *end);
+                     uint32_t flags, jim_isolate_end *end);
     /* A domain: `home_bytes` of its own memory (cleared) and up to `bulk_bytes` of bulk; null if there's no room. */
     void *(*open)(uint32_t home_bytes, uint32_t bulk_bytes, void **home, uint32_t *home_got, void **bulk,
                   uint32_t *bulk_got);
     void (*close)(void *domain);
-    /* The exchange of a call made now (the audio path's, *audio 1, or the main loop's): memory the module may write. */
-    void *(*exchange)(uint32_t *bytes, int *audio);
+    /* The exchange of a call `domain` makes now (the audio path's, *audio 1, or the main loop's): memory the module may
+     * write. Its windows are put in first, so the core's writes to the exchange go through them (E236). */
+    void *(*exchange)(void *domain, uint32_t *bytes, int *audio);
     /* Whether a supervisor read of [p, p + bytes) is harmless (memory, never an MMR). */
     int (*readable)(const void *p, uint32_t bytes);
-    /* After a call ended SERVICE (only from the main loop): the gate it asked (*index) and its first 10 arguments. */
-    const uint32_t *(*service)(uint32_t *index);
-    /* That call goes on, the gate having returned `ret` (ok 0: refused, the call ends as a fault). As call returns. */
-    uint32_t (*resume)(uint32_t ret, int ok, jim_isolate_end *end);
+    /* The draw window (the main loop's): memory a call with JIM_ISOLATE_DRAW may write, and only that call. */
+    void *(*draw_window)(uint32_t *bytes);
 } jim_isolation_ops;
 
 #define JIM_ISOLATED_MAX 16
@@ -106,19 +108,8 @@ uint32_t jim_isolated_notes(const jim_module *m, void *state, uint32_t frames, j
 q15 jim_isolated_modulate(const jim_module *m, void *state, uint32_t frames);
 const jim_controls *jim_isolated_controls(const jim_module *m, const void *state);
 
-/* A gate's service (the platform's, from a module's call; core/os/isolated.def): 0 and *ret, or -1 (refused). */
-int jim_isolate_gate(uint32_t index, const uint32_t *args, uint32_t *ret);
-/* The same with host-sized words (the tests'): args[10]. */
-int jim_isolate_gate_call(uint32_t index, const uintptr_t *args, uintptr_t *ret);
 /* Whether a supervisor read of [p, p + bytes) is harmless (the platform's answer; 1 without one). */
 int jim_isolate_readable(const void *p, uint32_t bytes);
-/* The canvas a draw or visual call was handed (the gates' 'c'), set around those calls; null outside them. */
-void jim_isolate_gate_canvas(const struct jim_canvas *c);
-/* The isolated variants (isolated.def's JIM_SUBST), run in the module's user mode. */
-struct jim_path;
-void jim_isolated_jim_path_begin(struct jim_path *p, int16_t *words, int max_words);
-void jim_isolated_jim_path_scratch(void *cells, uint32_t bytes);
-
 /* What ended a dead module, in words: "stopped: <why> at <pc>". */
 void jim_isolate_describe(const jim_isolate_end *e, char *out, uint32_t max);
 /* The main loop: a dead module named (the log, the screen), and its id returned for the loader to unload (one a call),

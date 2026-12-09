@@ -61,6 +61,11 @@ _jim_crash_entry_exception:
     R2 = [P1];
     CC = R0 == R2;
     IF CC JUMP .Lmiss_arena;
+    P1.H = _jim_op1_dcplb_arena2; /* E235: and its second page */
+    P1.L = _jim_op1_dcplb_arena2;
+    R2 = [P1];
+    CC = R0 == R2;
+    IF CC JUMP .Lmiss_arena;
     P1.H = _jim_op1_dcplb_victim;
     P1.L = _jim_op1_dcplb_victim;
     R1 = [P1];              /* this entry, 2 to the rotation's end (E171: 1 is the write-back page, locked) */

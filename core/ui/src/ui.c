@@ -1,7 +1,18 @@
 #include "jim/ui.h"
+#include "jim/ui_work.h"
 
-static jim_ui_item items[JIM_UI_MAX_ITEMS];
-static int count;
+/* E234 (ADR 0019): what drawing writes besides the canvas: the record, whether an icon moved, help's scroll. `ui` is the
+ * core's own, or while an isolated module draws, a copy in its draw window (jim/ui_work.h): the module runs the kit's
+ * own code in its user mode, writing only that; the core takes its records in after, each checked. */
+typedef struct ui_work {
+    int count;
+    int icons_drawn;     /* E104: an icon was drawn since the clock was last set: the frame moves */
+    int help_scroll_max; /* the most jim_ui_hints' scroll can be */
+    jim_ui_item items[JIM_UI_MAX_ITEMS];
+    int help_body[64], help_height[64]; /* help's lines (not on the stack: E179) */
+} ui_work;
+static ui_work core_ui;
+static ui_work *ui = &core_ui;
 static jim_rect safe = { 0, 0, 1 << 14, 1 << 14 }; /* everything, until set */
 static jim_rect screen = { 0, 0, 320, 160 };        /* the OP-1's, until set */
 
@@ -73,7 +84,7 @@ jim_rgb565 jim_ui_encoder_colour(jim_encoder encoder)
 
 void jim_ui_begin(void)
 {
-    count = 0;
+    ui->count = 0;
 }
 
 static int recording = 1;
@@ -85,10 +96,12 @@ void jim_ui_set_recording(int on)
 
 void jim_ui_note(const char *name, const char *value, int x, int y, int w, int h)
 {
-    if (!recording || count == JIM_UI_MAX_ITEMS) {
+    const int count = ui->count;
+    if (!recording || count < 0 || count >= JIM_UI_MAX_ITEMS) {
         return;
     }
-    jim_ui_item *item = &items[count++];
+    ui->count = count + 1;
+    jim_ui_item *item = &ui->items[count];
     jim_str_copy(item->name, JIM_UI_NAME_MAX, name);
     jim_str_copy(item->value, JIM_UI_VALUE_MAX, value);
     item->x = (int16_t)x;
@@ -99,19 +112,19 @@ void jim_ui_note(const char *name, const char *value, int x, int y, int w, int h
 
 int jim_ui_count(void)
 {
-    return count;
+    return ui->count;
 }
 
 const jim_ui_item *jim_ui_item_at(int index)
 {
-    return index >= 0 && index < count ? &items[index] : 0;
+    return index >= 0 && index < ui->count && index < JIM_UI_MAX_ITEMS ? &ui->items[index] : 0;
 }
 
 const jim_ui_item *jim_ui_find(const char *name)
 {
-    for (int i = 0; i < count; i++) {
-        if (jim_str_equal(items[i].name, name)) {
-            return &items[i];
+    for (int i = 0; i < ui->count && i < JIM_UI_MAX_ITEMS; i++) {
+        if (jim_str_equal(ui->items[i].name, name)) {
+            return &ui->items[i];
         }
     }
     return 0;
@@ -519,12 +532,11 @@ static void disc(const jim_canvas *c, int cx, int cy, jim_rgb565 colour) /* radi
 }
 
 static uint32_t icon_ms; /* the animation's clock (jim_ui_set_time) */
-static int icons_drawn;  /* E104: an icon was drawn since the clock was last set: the frame moves */
 
 void jim_ui_set_time(uint32_t ms)
 {
     icon_ms = ms;
-    icons_drawn = 0;
+    ui->icons_drawn = 0;
 }
 
 uint32_t jim_ui_time(void)
@@ -534,13 +546,13 @@ uint32_t jim_ui_time(void)
 
 int jim_ui_animated(void)
 {
-    return icons_drawn;
+    return ui->icons_drawn;
 }
 
 void jim_ui_icon(const jim_canvas *c, int cx, int cy, jim_encoder encoder, int press)
 {
     const jim_rgb565 colour = jim_ui_encoder_colour(encoder);
-    icons_drawn = 1;
+    ui->icons_drawn = 1;
     disc(c, cx, cy, colour);
     if (press) { /* a burst: eight rays fly out from the disc, two pixels long, then a pause; every 512 ms. Within
                   * 6 pixels of the centre, so it stays on its own line of help. Powers of two only: no division here
@@ -710,7 +722,7 @@ void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key)
                               : m->colour == 3 ? JIM_RGB(235, 60, 50)
                               : m->colour == 4 ? jim_ui_encoder_colour(JIM_ENCODER_1)
                                                : JIM_UI_TEXT;
-    icons_drawn = 1;
+    ui->icons_drawn = 1;
     const int mx = cx - mark_width(m) / 2, x0 = mx - 2, x1 = mx + mark_width(m) + 2; /* 5 wide: cx - 4 .. cx + 4 */
     jim_frame(c, x0, cy - 5, x1, cy + 6, JIM_UI_DIM); /* the cap */
     mark(c, mx, cy - 3, m, 1, colour);
@@ -732,11 +744,10 @@ void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key)
 
 /* ---- help (E100, E104) ---- */
 
-static int help_scroll_max;
 
 int jim_ui_hints_scroll_max(void)
 {
-    return help_scroll_max;
+    return ui->help_scroll_max;
 }
 
 static const char *const encoder_names[JIM_ENCODER_COUNT] = { "blue", "green", "white", "orange" };
@@ -920,8 +931,9 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
     /* A line whose text is wider than its column wraps onto further rows (the owner, 2026-12-04). The columns: a
      * note's the whole width; a control's from its icon to the shift variant's column, or to the edge without one. */
     const int half = x0 + (x1 - x0) / 2, right = x1 - 10; /* the shift variant's column; clear of the scroll bar */
-    static int body[64], height[64]; /* not on the stack (E179): help is drawn in the present, on the unit's 4 KB stack
-                                      * the audio interrupt shares; it went to 128 bytes free. Main loop only. */
+    /* not on the stack (E179): help is drawn in the present, on the unit's 4 KB stack the audio interrupt shares; it
+     * went to 128 bytes free. Main loop only. */
+    int *const body = ui->help_body, *const height = ui->help_height;
     int lines = 0;
     for (int i = 0; i < hint_count && lines < 64; i++) {
         const jim_ui_hint *h = &hints[i];
@@ -942,21 +954,22 @@ void jim_ui_hints(const jim_canvas *c, const char *title, const jim_ui_hint *hin
         }
     }
     const int body_top = y0 + 20, room = strip_top - 2 - body_top;
-    help_scroll_max = lines; /* the first line from which the rest fits */
-    for (int used = 0; help_scroll_max > 0 && used + height[help_scroll_max - 1] <= room;) {
-        used += height[--help_scroll_max];
+    int most = lines; /* the first line from which the rest fits */
+    for (int used = 0; most > 0 && used + height[most - 1] <= room;) {
+        used += height[--most];
     }
-    scroll = scroll < 0 ? 0 : scroll > help_scroll_max ? help_scroll_max : scroll;
-    if (help_scroll_max) { /* it scrolls: orange turned at the top right, and where the view is down the right edge */
+    ui->help_scroll_max = most;
+    scroll = scroll < 0 ? 0 : scroll > most ? most : scroll;
+    if (most) { /* it scrolls: orange turned at the top right, and where the view is down the right edge */
         jim_ui_icon(c, x1 - 10, y0 + 9, JIM_ENCODER_4, 0); /* orange scrolls every list (the owner) */
-        const int track = strip_top - 4 - (body_top + 2), thumb = track * (lines - help_scroll_max) / lines;
-        const int at = body_top + 2 + (track - thumb) * scroll / help_scroll_max;
+        const int track = strip_top - 4 - (body_top + 2), thumb = track * (lines - most) / lines;
+        const int at = body_top + 2 + (track - thumb) * scroll / most;
         jim_fill(c, x1 - 4, body_top + 2, x1 - 3, strip_top - 4, JIM_UI_LINE);
         jim_fill(c, x1 - 5, at, x1 - 2, at + thumb, jim_ui_encoder_colour(JIM_ENCODER_4));
         char sn[24], n[12];
         jim_decimal(sn, scroll);
         jim_str_append(sn, sizeof sn, "/");
-        jim_decimal(n, help_scroll_max);
+        jim_decimal(n, most);
         jim_str_append(sn, sizeof sn, n);
         jim_ui_note("help.scroll", sn, x1 - 16, y0 + 2, 14, 14);
     }
@@ -1086,4 +1099,41 @@ void jim_ui_big(const jim_canvas *c, const jim_ui_popup *p, const char *record)
     }
     jim_text(c, mx - nw / 2, top + 7 * SCALE + 10, 2, name, JIM_UI_TEXT);
     jim_ui_note(record, name, x0, y0, w, h);
+}
+
+/* ---- E234: an isolated module's drawing (jim/ui_work.h) ---- */
+
+uint32_t jim_ui_work_bytes(void)
+{
+    return (uint32_t)sizeof(ui_work);
+}
+
+void jim_ui_work_use(void *mem)
+{
+    if (!mem) {
+        ui = &core_ui;
+        return;
+    }
+    ui_work *w = mem;
+    w->count = 0;
+    w->icons_drawn = 0;
+    w->help_scroll_max = 0;
+    ui = w;
+}
+
+void jim_ui_work_merge(const void *mem)
+{
+    const ui_work *w = mem;
+    int n = w->count;
+    n = n < 0 ? 0 : n > JIM_UI_MAX_ITEMS ? JIM_UI_MAX_ITEMS : n;
+    for (int i = 0; i < n && core_ui.count < JIM_UI_MAX_ITEMS; i++) {
+        const jim_ui_item *from = &w->items[i];
+        jim_ui_item *to = &core_ui.items[core_ui.count++];
+        *to = *from;
+        to->name[JIM_UI_NAME_MAX - 1] = 0; /* each ends inside its own field */
+        to->value[JIM_UI_VALUE_MAX - 1] = 0;
+    }
+    if (w->icons_drawn) {
+        core_ui.icons_drawn = 1;
+    }
 }

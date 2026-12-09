@@ -119,31 +119,11 @@
       "core/os/src/audio.c:post"
     ],
     "core/os/src/isolate.c direct": [],
-    "core/os/src/gates.c service": [
-      "jim_fill",
-      "jim_fill_path",
-      "jim_fill_path_solid",
-      "jim_frame",
-      "jim_image",
-      "jim_stroke",
-      "jim_text",
-      "jim_ui_arrow",
-      "jim_ui_bar",
-      "jim_ui_confirm",
-      "jim_ui_icon",
-      "jim_ui_icon_shift",
-      "jim_ui_key_icon",
-      "jim_ui_logo",
-      "jim_ui_mark",
-      "jim_ui_mark_sized",
-      "jim_ui_note",
-      "jim_ui_scope"
+    "core/os/src/isolate.c draw_window": [
+      "jim_op1_isolate_draw_window"
     ],
-    "core/os/src/isolate.c resume": [
-      "platform/op1/src/isolate_ops.c:resume"
-    ],
-    "core/os/src/isolate.c service": [
-      "jim_op1_isolate_service"
+    "core/gfx/src/list.c readable": [
+      "jim_isolate_readable"
     ],
     "core/os/src/isolate.c readable": [
       "platform/op1/src/isolate_ops.c:readable"

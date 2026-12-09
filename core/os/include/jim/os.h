@@ -278,11 +278,6 @@ void jim_os_module_payload(const void *payload, uint32_t bytes);
  * platform whose storage is ready at once (the simulator). */
 void jim_os_module_start_now(void);
 
-/* Once, after jim_os_module_setup (ADR 0019): what an isolated module links against instead of an export (`count`
- * entries by name: a gate's stub, an isolated variant, or a null address: not for isolated modules). Without it an
- * isolated module links against the export table itself (the simulator, whose modules run directly). */
-void jim_os_module_isolation(const struct jim_export *overrides, uint32_t count);
-
 /* Privileges (ADR 0019, SAFETY.md S10; core/os/src/privilege.c). A module file runs isolated (user mode, its own
  * memory, a budget) unless the owner granted it privileges: then it runs as built-in code does. A grant is a module's
  * id and its file's CRC-32 (the .jmod header's), kept in the storage's system/privileged: a replaced file has none

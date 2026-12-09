@@ -6,6 +6,8 @@
  */
 #include "list.h"
 
+#include "jim/gfx_work.h"
+
 #include <stddef.h>
 
 enum { L_CLIP = 1, L_FILL, L_TEXT, L_IMAGE, L_PATH, L_RUNS };
@@ -426,4 +428,160 @@ void jim_list_play(const jim_list *list, const jim_canvas *c)
             return;
         }
     }
+}
+
+/* ---- an isolated module's list (E234, ADR 0019; jim/gfx_work.h) ---- */
+
+LIST_COLD int jim_list_clip_to(jim_list *l, jim_rect r)
+{
+    uint16_t *w = take(l, L_CLIP, W_HEAD + 4u, -32768, 32767);
+    if (!w) {
+        return -1;
+    }
+    w[0] = (uint16_t)r.x0;
+    w[1] = (uint16_t)r.y0;
+    w[2] = (uint16_t)r.x1;
+    w[3] = (uint16_t)r.y1;
+    l->clip = r;
+    return 0;
+}
+
+static int clamp(int v, int lo, int hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+/* [lo, hi) clamped to [a0, a1), at worst empty (hi == lo) */
+static void span_in(uint16_t *lo, uint16_t *hi, int a0, int a1)
+{
+    const int l = clamp((int16_t)*lo, a0, a1);
+    *lo = (uint16_t)l;
+    *hi = (uint16_t)clamp((int16_t)*hi, l, a1);
+}
+
+LIST_COLD int jim_list_check(jim_list *l, uint16_t *words, uint32_t max_words, jim_rect a,
+                             int (*readable)(const void *p, uint32_t bytes))
+{
+    const uint32_t used = l->used; /* the writer's: read once, then the core's own numbers */
+    l->words = words;
+    l->max = max_words;
+    l->used = used < max_words ? used : max_words;
+    l->overflow = l->overflow != 0;
+    l->open = 0;
+    l->clip = a;
+    a.x1 = a.x1 < a.x0 ? a.x0 : a.x1;
+    a.y1 = a.y1 < a.y0 ? a.y0 : a.y1;
+    uint16_t *w = words, *const end = words + l->used;
+    uint32_t calls = 0;
+    while (w < end) {
+        const uint32_t n = w[W_WORDS], kind = w[W_KIND];
+        if (n < W_HEAD || n > (uint32_t)(end - w) || (w == words && kind != L_CLIP)) {
+            return -1;
+        }
+        uint16_t *x = w + W_HEAD;
+        const uint32_t args = n - W_HEAD;
+        switch (kind) {
+        case L_CLIP:
+            if (args != 4u) {
+                return -1;
+            }
+            span_in(&x[0], &x[2], a.x0, a.x1);
+            span_in(&x[1], &x[3], a.y0, a.y1);
+            w[W_Y0] = (uint16_t)(int16_t)-32768;
+            w[W_Y1] = 32767u;
+            l->clip = (jim_rect){ (int16_t)x[0], (int16_t)x[1], (int16_t)x[2], (int16_t)x[3] };
+            break;
+        case L_FILL: /* played into the whole canvas: its own bounds clamped */
+            if (args != 3u) {
+                return -1;
+            }
+            span_in(&x[0], &x[1], a.x0, a.x1);
+            span_in(&w[W_Y0], &w[W_Y1], a.y0, a.y1);
+            break;
+        case L_TEXT: { /* played in its clip; its string must end inside the call */
+            if (args < 5u) {
+                return -1;
+            }
+            const char *t = (const char *)(x + 4), *const t_end = (const char *)(w + n);
+            while (t < t_end && *t) {
+                t++;
+            }
+            if (t == t_end) {
+                return -1;
+            }
+            x[2] = x[2] > 64u ? 64u : x[2]; /* the scale: past the screen at 64 */
+            break;
+        }
+        case L_IMAGE: { /* played into the whole canvas, its pixels read then: clamped, and all it can read checked */
+            if (args != 5u + PTR_WORDS) {
+                return -1;
+            }
+            const int ix = (int16_t)x[3], iy = (int16_t)x[4];
+            span_in(&x[0], &x[1], a.x0 > ix ? a.x0 : ix, a.x1 > ix ? a.x1 : ix);
+            span_in(&w[W_Y0], &w[W_Y1], a.y0 > iy ? a.y0 : iy, a.y1 > iy ? a.y1 : iy);
+            const int x0 = (int16_t)x[0], x1 = (int16_t)x[1], y0 = (int16_t)w[W_Y0], y1 = (int16_t)w[W_Y1];
+            if (x0 < x1 && y0 < y1) {
+                const jim_rgb565 *pixels;
+                for (size_t i = 0; i < sizeof pixels; i++) {
+                    ((unsigned char *)&pixels)[i] = ((const unsigned char *)(x + 5))[i];
+                }
+                const uint32_t stride = x[2], down = (uint32_t)(y0 - iy), across = (uint32_t)(x0 - ix);
+                if (((uintptr_t)pixels & 1u) || down > 4096u || across > 4096u) {
+                    return -1;
+                }
+                /* rows y0..y1-1, columns x0..x1-1 of the picture whose top left is at (ix, iy) */
+                const uint32_t first = down * stride + across;
+                const uint32_t span = (uint32_t)(y1 - 1 - y0) * stride + (uint32_t)(x1 - x0);
+                if (!readable((const void *)(pixels + first), span * 2u)) {
+                    return -1;
+                }
+            }
+            break;
+        }
+        case L_PATH: { /* played in its clip: its words a path's, its box from them */
+            if (args < 9u) {
+                return -1;
+            }
+            jim_path p = { .words = (int16_t *)(void *)(x + 9), .max = (int)(args - 9u), .used = (int)(args - 9u) };
+            if (!jim_path_check(&p)) {
+                return -1;
+            }
+            for (int i = 0; i < 4; i++) {
+                x[5 + i] = (uint16_t)p.box[i];
+            }
+            x[4] = (uint16_t)clamp((int16_t)x[4], 0, 256); /* alpha */
+            break;
+        }
+        case L_RUNS: /* played in its clip, every run clamped to it as it is drawn (path.c's run_draw) */
+            if (args < 4u || (args - 4u) % JIM_RUN_WORDS) {
+                return -1;
+            }
+            x[1] = (uint16_t)clamp((int16_t)x[1], 0, 256); /* alpha */
+            break;
+        default:
+            return -1;
+        }
+        calls++;
+        w += n;
+    }
+    l->calls = calls;
+    return 0;
+}
+
+LIST_COLD int jim_list_append(jim_list *to, const jim_list *from)
+{
+    if (to->overflow || to->used > to->max || from->used > to->max - to->used) {
+        to->overflow = 1;
+        return -1;
+    }
+    uint16_t *const t = to->words + to->used;
+    for (uint32_t i = 0; i < from->used; i++) {
+        t[i] = from->words[i];
+    }
+    to->used += from->used;
+    to->calls += from->calls;
+    if (from->used) {
+        to->clip = from->clip; /* the last clip its calls set: the core's next call writes its own if it differs */
+    }
+    return 0;
 }

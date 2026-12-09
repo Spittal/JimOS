@@ -1,12 +1,15 @@
 /*
- * Isolation's checks that run anywhere (ADR 0019): the grants file (privilege.c), the gates' refusals (gates.c) and a
- * module's path checked before it is drawn (jim_path_check). The isolating itself is the unit's: jimos-os-isolatetest.
+ * Isolation's checks that run anywhere (ADR 0019): the grants file (privilege.c), an isolated module's list checked
+ * before it joins the frame (jim_list_check, E234), the drawing library's working state moved (jim/gfx_work.h,
+ * jim/ui_work.h) and a module's path checked before it is drawn (jim_path_check). The isolating itself is the unit's: jimos-os-isolatetest.
  */
+#include "jim/gfx_work.h"
 #include "jim/hal.h"
 #include "jim/isolate.h"
 #include "jim/os.h"
 #include "jim/path.h"
 #include "jim/ui.h"
+#include "jim/ui_work.h"
 
 #include "../core/os/src/privilege.h"
 #include "support/test.h"
@@ -23,17 +26,6 @@ int jim_isolate_readable(const void *p, uint32_t bytes)
     (void)bytes;
     return p != 0;
 }
-
-enum {
-#define JIM_GATE(name, sig) G_##name,
-#define JIM_SUBST(name)
-#define JIM_DENY(name)
-#include "../core/os/isolated.def"
-#undef JIM_GATE
-#undef JIM_SUBST
-#undef JIM_DENY
-    G_COUNT
-};
 
 static uint32_t length(const char *s)
 {
@@ -93,51 +85,139 @@ static void grants_read_and_written(void)
     jim_privilege_reset();
 }
 
-static void gates_refuse(void)
+#define W 64
+#define H 48
+static uint16_t lw[4096];
+static jim_list list;
+static jim_rgb565 pixels[W * H], again[W * H];
+static _Alignas(32) uint8_t work[96 * 1024];
+
+static jim_canvas pixel_canvas(jim_rgb565 *px)
 {
-    static char unended[300];
-    for (uint32_t i = 0; i < sizeof unended; i++) {
-        unended[i] = 'x';
+    for (int i = 0; i < W * H; i++) {
+        px[i] = 0;
     }
-    jim_canvas *canvas = (jim_canvas *)(uintptr_t)0x1000; /* never drawn on: each call below is refused first */
-    uintptr_t a[10] = { 0 };
-    uintptr_t r = 0;
-    CHECK_EQ_I(jim_isolate_gate_call(G_COUNT, a, &r), -1); /* no such gate */
-    a[0] = (uintptr_t)canvas;
-    jim_isolate_gate_canvas(0);
-    CHECK_EQ_I(jim_isolate_gate_call(G_jim_fill, a, &r), -1); /* no drawing call under way */
-    jim_isolate_gate_canvas(canvas);
-    a[0] = (uintptr_t)canvas + 4u;
-    CHECK_EQ_I(jim_isolate_gate_call(G_jim_fill, a, &r), -1); /* not the canvas it was handed */
-    a[0] = (uintptr_t)canvas;
-    a[4] = (uintptr_t)unended;
-    CHECK_EQ_I(jim_isolate_gate_call(G_jim_text, a, &r), -1); /* a string with no end within 256 */
+    return (jim_canvas){ px, W, H, W, 0, 0, 0 };
+}
 
-    static int16_t words[16];
-    static jim_path p;
-    jim_path_begin(&p, words, 16);
+/* What a module draws: a fill over everything, a text, a stroke, an image. */
+static void scene(const jim_canvas *c)
+{
+    static const jim_rgb565 image[4] = { 0x1111, 0x2222, 0x3333, 0x4444 };
+    jim_fill(c, 0, 0, W, H, 0xF800);
+    jim_text(c, 2, 2, 1, "hi", 0xFFFF);
+    static int16_t pw[32];
+    jim_path p;
+    jim_path_begin(&p, pw, 32);
     jim_move(&p, 0, 0);
-    jim_line_to(&p, 100, 100);
-    words[0] = 2; /* a line with no pen down */
-    static const jim_style style = JIM_STYLE(0xFFFF);
-    a[1] = (uintptr_t)&p;
-    a[2] = (uintptr_t)&style;
-    CHECK_EQ_I(jim_isolate_gate_call(G_jim_stroke, a, &r), -1);
-    a[1] = 0;
-    CHECK_EQ_I(jim_isolate_gate_call(G_jim_stroke, a, &r), -1); /* no path */
-    jim_isolate_gate_canvas(0);
+    jim_line_to(&p, W * JIM_SUB, H * JIM_SUB);
+    jim_style st = JIM_STYLE(0x07E0);
+    jim_stroke(c, &p, &st);
+    st.width = 6 * JIM_SUB; /* a wide one: the filler's band and cells */
+    jim_stroke(c, &p, &st);
+    jim_image(c, image, 2, 30, 30, 2, 2);
+}
 
-    /* A gate with no canvas, made: the strings are copies */
+static jim_canvas recorded(jim_rect allowed)
+{
+    jim_canvas c = jim_list_canvas(&list, lw, 4096, W, H);
+    CHECK_EQ_I(jim_list_clip_to(&list, allowed), 0);
+    return c;
+}
+
+static void lists_checked(void)
+{
+    const jim_rect allowed = { 10, 8, 40, 30 };
+    jim_canvas c = recorded(allowed);
+    scene(&c);
+    CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), 0);
+    jim_canvas px = pixel_canvas(pixels);
+    jim_list_play(&list, &px);
+    int inside = 0, outside = 0;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            const int in = x >= allowed.x0 && x < allowed.x1 && y >= allowed.y0 && y < allowed.y1;
+            inside += in && pixels[y * W + x] != 0;
+            outside += !in && pixels[y * W + x] != 0;
+        }
+    }
+    CHECK_EQ_I(outside, 0); /* nothing past its area */
+    CHECK_EQ_I(inside, 30 * 22);
+
+    /* A clip it writes itself is clamped too: its canvas widened, it still draws only inside */
+    c = recorded(allowed);
+    c.x0 = -100, c.width = 1000;
+    jim_fill(&c, 0, 0, W, H, 0xF800);
+    CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), 0);
+    px = pixel_canvas(pixels);
+    jim_list_play(&list, &px);
+    CHECK(pixels[0] == 0 && pixels[9 * W + 11] == 0xF800);
+
+    /* Refused: a call of no kind, no clip first, an unreadable image, a length past the list */
+    c = recorded(allowed);
+    jim_fill(&c, 0, 0, W, H, 0xF800);
+    lw[list.used - 7u] = 0x77u;
+    CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), -1);
+    c = jim_list_canvas(&list, lw, 4096, W, H);
+    jim_fill(&c, 0, 0, W, H, 0xF800);
+    CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), -1);
+    c = recorded(allowed);
+    jim_image(&c, 0, 2, 12, 12, 2, 2);
+    CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), -1);
+    c = recorded(allowed);
+    jim_fill(&c, 0, 0, W, H, 0xF800);
+    lw[list.used - 7u + 1u] = 4000u;
+    CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), -1);
+    c = recorded(allowed);
+    jim_fill(&c, 0, 0, W, H, 0xF800);
+    list.used = 100000u; /* more than it has: cut to its room, then the calls read as they are */
+    CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), -1);
+
+    /* Appended: its calls after the frame's, its clip the frame's last */
+    static uint16_t frame_words[4096];
+    jim_list frame;
+    jim_canvas f = jim_list_canvas(&frame, frame_words, 4096, W, H);
+    jim_fill(&f, 0, 0, 4, 4, 0x001F);
+    c = recorded(allowed);
+    jim_fill(&c, 0, 0, W, H, 0xF800);
+    CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), 0);
+    CHECK_EQ_I(jim_list_append(&frame, &list), 0);
+    jim_fill(&f, 50, 0, 54, 4, 0x001F); /* the frame's own canvas again: its clip written back */
+    px = pixel_canvas(pixels);
+    jim_list_play(&frame, &px);
+    CHECK(pixels[0] == 0x001F && pixels[50] == 0x001F && pixels[9 * W + 11] == 0xF800 && pixels[20] == 0);
+}
+
+/* The library's working state in another place draws the same pixels; the kit's record there merges back. */
+static void work_moved(void)
+{
+    jim_canvas px = pixel_canvas(pixels);
+    scene(&px);
+    CHECK_EQ_I(jim_path_work_use(work, 100), -1);
+    CHECK_EQ_I(jim_path_work_use(work, sizeof work), 0);
+    jim_canvas px2 = pixel_canvas(again);
+    scene(&px2);
+    CHECK_EQ_I(jim_path_work_use(0, 0), 0);
+    int same = 1;
+    for (int i = 0; i < W * H; i++) {
+        same &= pixels[i] == again[i];
+    }
+    CHECK(same);
+
+    static _Alignas(32) uint8_t ui[32 * 1024];
+    CHECK(jim_ui_work_bytes() <= sizeof ui);
     jim_ui_set_recording(1);
     jim_ui_begin();
-    a[0] = (uintptr_t)"gated";
-    a[1] = (uintptr_t)"it";
-    a[2] = 1;
-    CHECK_EQ_I(jim_isolate_gate_call(G_jim_ui_note, a, &r), 0);
-    const jim_ui_item *item = jim_ui_find("gated");
-    CHECK(item && item->value[0] == 'i' && item->value[1] == 't' && item->x == 1);
-    a[1] = 0; /* null: an empty text */
-    CHECK_EQ_I(jim_isolate_gate_call(G_jim_ui_note, a, &r), 0);
+    jim_ui_note("core", "c", 0, 0, 1, 1);
+    jim_ui_work_use(ui);
+    jim_ui_note("moved", "it", 1, 2, 3, 4);
+    CHECK(jim_ui_find("core") == 0);
+    jim_ui_work_use(0);
+    CHECK(jim_ui_find("moved") == 0);
+    jim_ui_work_merge(ui);
+    const jim_ui_item *item = jim_ui_find("moved");
+    CHECK(item && item->value[0] == 'i' && item->x == 1 && item->h == 4);
+    CHECK(jim_ui_find("core") != 0);
 }
 
 static void paths_checked(void)
@@ -185,7 +265,8 @@ static void paths_checked(void)
 int main(void)
 {
     RUN(grants_read_and_written);
-    RUN(gates_refuse);
+    RUN(lists_checked);
+    RUN(work_moved);
     RUN(paths_checked);
     return test_summary();
 }

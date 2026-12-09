@@ -20,6 +20,7 @@
  * few branches, and walks a shape that fits its band without clipping.
  */
 #include "jim/path.h"
+#include "jim/gfx_work.h"
 
 #include "list.h"
 
@@ -51,6 +52,29 @@
 #endif
 
 enum { P_MOVE = 1, P_LINE, P_CUBIC, P_CLOSE };
+
+/* E234 (ADR 0019): everything drawing writes besides the canvas and the path, reached through `wk`, which points at
+ * the core's own (below, `CORE_AT`) or, while an isolated module draws, at a work area in its draw window
+ * (jim_path_work_use, jim/gfx_work.h): the module then runs this very code in its user mode, writing only that. `wk`
+ * itself is the core's (a module can read it, never write it). */
+struct band;
+struct thin;
+struct sink;
+struct solid_rows;
+typedef struct path_at {
+    struct sink *k, *ks;                /* draw()'s shape, jim_fill_path_solid's */
+    struct thin *thin;                  /* a thin stroke's box */
+    struct band *cells;                 /* the filler's band */
+    int32_t (*edge)[4], (*run)[4], (*cubic)[9]; /* the halves waiting (E200) */
+    struct solid_rows *solid;           /* a solid fill's crossings */
+    int16_t *words;                     /* jim_path_begin(p, 0, 0)'s */
+    int words_max;
+    int32_t *own_cells;                 /* the cells unless jim_path_scratch lent others */
+    uint32_t own_cap;
+    int *own_clear;                     /* own_cells are all zero */
+    int32_t *pts;                       /* chain()'s points */
+} path_at;
+static path_at wk; /* defined with the core's own at the end of this file */
 
 /* ---------------------------------------------------------------- building */
 
@@ -93,8 +117,8 @@ static int16_t own_words[OWN_WORDS]; /* a path built with no words of its own (m
 void jim_path_begin(jim_path *p, int16_t *words, int max_words)
 {
     if (!words) {
-        words = own_words;
-        max_words = OWN_WORDS;
+        words = wk.words;
+        max_words = wk.words_max;
     }
     *p = (jim_path){ .words = words, .max = max_words, .box = { INT16_MAX, INT16_MAX, INT16_MIN, INT16_MIN } };
 }
@@ -344,26 +368,27 @@ typedef struct band {
     span spans[MAX_ROWS];
 } band;
 
-static band cells; /* main loop only; on the unit in cached SDRAM with the rest of core/gfx's state (op1.ld) */
+static band core_cells; /* main loop only; on the unit in cached SDRAM with the rest of core/gfx's state (op1.ld) */
 static int32_t own_cells[JIM_PATH_CELLS]; /* the cells unless jim_path_scratch lent others */
+static int own_clear; /* every sweep clears what it read: once cleared, its own cells stay so (E173) */
 
 void jim_path_scratch(void *p, uint32_t bytes)
 {
-    static int own_clear; /* every sweep clears what it read: once cleared, its own cells stay so (E173) */
+    band *const cells = wk.cells;
     if (p && bytes >= 1024u) {
-        cells.acc = p;
-        cells.cap = bytes / 4u;
-        for (uint32_t i = 0; i < cells.cap; i++) {
-            cells.acc[i] = 0;
+        cells->acc = p;
+        cells->cap = bytes / 4u;
+        for (uint32_t i = 0; i < cells->cap; i++) {
+            cells->acc[i] = 0;
         }
     } else {
-        cells.acc = own_cells;
-        cells.cap = JIM_PATH_CELLS;
-        if (!own_clear) {
-            for (uint32_t i = 0; i < cells.cap; i++) {
-                cells.acc[i] = 0;
+        cells->acc = wk.own_cells;
+        cells->cap = wk.own_cap;
+        if (!*wk.own_clear) {
+            for (uint32_t i = 0; i < cells->cap; i++) {
+                cells->acc[i] = 0;
             }
-            own_clear = 1;
+            *wk.own_clear = 1;
         }
     }
 }
@@ -525,6 +550,7 @@ static int32_t edge_pending[PENDING][4];
 /* An edge, band-relative Q8, anywhere: what of it can show in the band, clipped to its columns, then walked. */
 static void edge(band *b, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
+    int32_t (*const pending)[4] = wk.edge;
     unsigned n = 0;
     for (;;) {
         int split = 0;
@@ -556,10 +582,10 @@ static void edge(band *b, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
             }
         }
         if (split && n < PENDING) {
-            edge_pending[n][0] = sx;
-            edge_pending[n][1] = sy;
-            edge_pending[n][2] = x1;
-            edge_pending[n][3] = y1;
+            pending[n][0] = sx;
+            pending[n][1] = sy;
+            pending[n][2] = x1;
+            pending[n][3] = y1;
             n++;
             x1 = sx;
             y1 = sy;
@@ -569,10 +595,10 @@ static void edge(band *b, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
             return;
         }
         n--;
-        x0 = edge_pending[n][0];
-        y0 = edge_pending[n][1];
-        x1 = edge_pending[n][2];
-        y1 = edge_pending[n][3];
+        x0 = pending[n][0];
+        y0 = pending[n][1];
+        x1 = pending[n][2];
+        y1 = pending[n][3];
     }
 }
 
@@ -607,7 +633,7 @@ static inline uint32_t alpha_of(int32_t s, int alpha)
 /* The band's coverage, row by row, blended in `colour` over the canvas at (x, y). Groups of 8 cells no edge touched
  * are skipped when the running sum is zero, and blended at one coverage when it isn't (a fill's inside). The two
  * cells past the right edge are only cleared. */
-static void sweep(band *b, const jim_canvas *c, int x, int y, int bw, jim_rgb565 colour, int alpha)
+static __attribute__((noinline)) void sweep(band *b, const jim_canvas *c, int x, int y, int bw, jim_rgb565 colour, int alpha)
 {
     const uint32_t fg = ((uint32_t)colour | ((uint32_t)colour << 16)) & 0x07E0F81Fu;
     for (int row = 0; row < b->rows; row++) {
@@ -703,8 +729,8 @@ enum { C_STRAIGHT, C_MITER, C_ARC, C_PIVOT, C_HALF };
 COLD void chain(stroker *s, int32_t px, int32_t py, int32_t v0x, int32_t v0y, int32_t v1x, int32_t v1y, int kind,
                   int32_t mx, int32_t my, int sgn, int max_steps, int back)
 {
-    static int32_t pts[2 * 20] FAST_DATA; /* not on the stack (E168: the unit's is 4 KB, shared with the audio interrupt); main loop
-                                 * only, and chain() never runs inside itself */
+    int32_t *const pts = wk.pts; /* 2 * 20, not on the stack (E168: the unit's is 4 KB, shared with the audio
+                                  * interrupt); main loop only, and chain() never runs inside itself */
     int n = 0;
     pts[n++] = v0x;
     pts[n++] = v0y;
@@ -896,7 +922,7 @@ typedef struct thin {
     int alpha;                /* 0..256 */
 } thin;
 
-static thin thin_box FAST_DATA;
+static thin core_thin FAST_DATA;
 
 static inline int32_t word32(const uint16_t *w)
 {
@@ -1062,7 +1088,7 @@ static void run_draw(const thin *b, const uint16_t *r)
 void jim_path_runs(const jim_canvas *c, jim_rgb565 colour, int alpha, int x0, int y0, int x1, int y1,
                    const uint16_t *runs, int count)
 {
-    thin *b = &thin_box;
+    thin *b = wk.thin;
     if (!thin_set(b, c, colour, alpha, x0, y0, x1, y1)) {
         return;
     }
@@ -1171,14 +1197,15 @@ static int32_t run_pending[PENDING][4]; /* E200: the halves waiting, as edge's *
  * parts in order. */
 static void run_make(const liner *l, int32_t ax, int32_t ay, int32_t bx, int32_t by, const dir *d)
 {
+    int32_t (*const pending)[4] = wk.run;
     unsigned n = 0;
     for (;;) {
         if ((iabs(bx - ax) > 0x7000 || iabs(by - ay) > 0x7000) && n < PENDING) {
             const int32_t mx = ax + (bx - ax) / 2, my = ay + (by - ay) / 2;
-            run_pending[n][0] = mx;
-            run_pending[n][1] = my;
-            run_pending[n][2] = bx;
-            run_pending[n][3] = by;
+            pending[n][0] = mx;
+            pending[n][1] = my;
+            pending[n][2] = bx;
+            pending[n][3] = by;
             n++;
             bx = mx;
             by = my;
@@ -1189,10 +1216,10 @@ static void run_make(const liner *l, int32_t ax, int32_t ay, int32_t bx, int32_t
             return;
         }
         n--;
-        ax = run_pending[n][0];
-        ay = run_pending[n][1];
-        bx = run_pending[n][2];
-        by = run_pending[n][3];
+        ax = pending[n][0];
+        ay = pending[n][1];
+        bx = pending[n][2];
+        by = pending[n][3];
     }
 }
 
@@ -1283,21 +1310,36 @@ static void liner_end(liner *l, int closed)
  * rows than SOLID_ROWS, and the fill is drawn the usual way instead. */
 #define SOLID_ROWS 200 /* the tallest screen ('D', op1emu's 400 x 200) */
 #define SOLID_CROSS 24
-static struct {
+typedef struct solid_rows {
     int16_t at[SOLID_ROWS][SOLID_CROSS]; /* x (JIM_SUB, clamped to the canvas) times 2, plus 1 where the edge goes down */
     uint8_t n[SOLID_ROWS];
     int r0, r1, x_lo, x_hi; /* the rows held (screen rows), and x's clamp */
     int full;               /* a row overflowed */
-} solid;
+} solid_rows;
+static solid_rows core_solid;
 
 /* 65536 / dy for an edge's height in JIM_SUB below SOLID_RECIP: a multiply for most edges instead of a division
- * (Blackfin has no divider). Filled at the first solid fill. */
+ * (Blackfin has no divider). A constant table (E234: filled at the first solid fill until then, which an isolated
+ * module's draw, in user mode, couldn't do), in SDRAM on the unit (L1 bank B is full). [1] is 1 as it was: not used
+ * (a 1/16-pixel-tall edge crosses at most one centre, at along 0). */
 #define SOLID_RECIP 256
-static uint16_t solid_recip[SOLID_RECIP];
+#define RECIP(d) (uint16_t)((d) == 1 ? 1 : (65536 + (d) / 2) / ((d) ? (d) : 65537))
+#define RECIP4(d) RECIP(d), RECIP((d) + 1), RECIP((d) + 2), RECIP((d) + 3)
+#define RECIP16(d) RECIP4(d), RECIP4((d) + 4), RECIP4((d) + 8), RECIP4((d) + 12)
+#if defined(__bfin__)
+#define SDRAM_RODATA __attribute__((section(".sdram_rodata")))
+#else
+#define SDRAM_RODATA
+#endif
+static const uint16_t solid_recip[SOLID_RECIP] SDRAM_RODATA = {
+    RECIP16(0),   RECIP16(16),  RECIP16(32),  RECIP16(48),  RECIP16(64),  RECIP16(80),  RECIP16(96),  RECIP16(112),
+    RECIP16(128), RECIP16(144), RECIP16(160), RECIP16(176), RECIP16(192), RECIP16(208), RECIP16(224), RECIP16(240),
+};
 
 /* An edge, Q8, into the rows whose centres it crosses: y0 <= centre < y1, x where it crosses. */
 static void solid_edge(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
 {
+    solid_rows *const solid = wk.solid;
     x0 >>= 4; /* Q8 to JIM_SUB: within a sixteenth of a pixel is plenty for which pixel centre is in */
     y0 >>= 4;
     x1 >>= 4;
@@ -1313,8 +1355,8 @@ static void solid_edge(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
         down = 0;
     }
     int r = (int)((y0 + JIM_SUB / 2 - 1) >> 4), end = (int)((y1 + JIM_SUB / 2 - 1) >> 4); /* centres in [y0, y1) */
-    r = r < solid.r0 ? solid.r0 : r;
-    end = end > solid.r1 ? solid.r1 : end;
+    r = r < solid->r0 ? solid->r0 : r;
+    end = end > solid->r1 ? solid->r1 : end;
     if (r >= end) {
         return;
     }
@@ -1323,13 +1365,13 @@ static void solid_edge(int32_t x0, int32_t y0, int32_t x1, int32_t y1)
     for (; r < end; r++) {
         const int32_t along = r * JIM_SUB + JIM_SUB / 2 - y0; /* 0 <= along < dy */
         int32_t x = inv ? x0 + (((((along * inv) >> 4) * dx) + 2048) >> 12) : x0 + (along * dx) / dy;
-        x = x < solid.x_lo ? solid.x_lo : x > solid.x_hi ? solid.x_hi : x;
-        const int i = r - solid.r0;
-        if (solid.n[i] >= SOLID_CROSS) {
-            solid.full = 1;
+        x = x < solid->x_lo ? solid->x_lo : x > solid->x_hi ? solid->x_hi : x;
+        const int i = r - solid->r0;
+        if (solid->n[i] >= SOLID_CROSS) {
+            solid->full = 1;
             return;
         }
-        solid.at[i][solid.n[i]++] = (int16_t)(x * 2 + down);
+        solid->at[i][solid->n[i]++] = (int16_t)(x * 2 + down);
     }
 }
 
@@ -1383,6 +1425,7 @@ static int32_t cubic_pending[9][9]; /* at most 8 halvings deep: 8 waiting */
 static void cubic(sink *k, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t x3, int32_t y3,
                   int depth)
 {
+    int32_t (*const pending)[9] = wk.cubic;
     unsigned n = 0;
     for (;;) {
         const int32_t a = iabs(x0 - 2 * x1 + x2) + iabs(y0 - 2 * y1 + y2);
@@ -1394,7 +1437,7 @@ static void cubic(sink *k, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32
                 return;
             }
             n--;
-            const int32_t *w = cubic_pending[n];
+            const int32_t *w = pending[n];
             x0 = w[0], y0 = w[1], x1 = w[2], y1 = w[3], x2 = w[4], y2 = w[5], x3 = w[6], y3 = w[7], depth = (int)w[8];
             continue;
         }
@@ -1402,7 +1445,7 @@ static void cubic(sink *k, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32
         const int32_t cx = (x2 + x3) >> 1, cy = (y2 + y3) >> 1;
         const int32_t bx = (ax + mx) >> 1, by = (ay + my) >> 1, dx = (mx + cx) >> 1, dy = (my + cy) >> 1;
         const int32_t ex = (bx + dx) >> 1, ey = (by + dy) >> 1;
-        int32_t *w = cubic_pending[n++]; /* the second half, for later */
+        int32_t *w = pending[n++]; /* the second half, for later */
         w[0] = ex, w[1] = ey, w[2] = dx, w[3] = dy, w[4] = cx, w[5] = cy, w[6] = x3, w[7] = y3, w[8] = depth + 1;
         x1 = ax, y1 = ay, x2 = bx, y2 = by, x3 = ex, y3 = ey; /* the first half, now (x0, y0 stay) */
         depth++;
@@ -1461,23 +1504,23 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
         return;
     }
     const int pad = pad_of(s);
-    static sink k FAST_DATA; /* not on the stack (E168); main loop only, one shape at a time */
     if (s && s->width * 8 <= THIN_HW) { /* E170: a thin stroke, as runs */
+        sink *const k = wk.k; /* not on the stack (E168); main loop only, one shape at a time */
         const int32_t thw = s->width * 8 < 8 ? 8 : s->width * 8;
         const int ux0 = (p->box[0] - pad) / JIM_SUB - 1, uy0 = (p->box[1] - pad) / JIM_SUB - 1;
         const int ux1 = (p->box[2] + pad) / JIM_SUB + 2, uy1 = (p->box[3] + pad) / JIM_SUB + 2;
-        k = (sink){ .stroke = 2 };
-        k.ln = (liner){ .hw = thw, .hw2 = thw * thw, .cap = s->cap, .join = s->join };
+        *k = (sink){ .stroke = 2 };
+        k->ln = (liner){ .hw = thw, .hw2 = thw * thw, .cap = s->cap, .join = s->join };
         if (c->list) {
             if (uy1 > c->y0 && uy0 < c->y0 + c->height && jim_list_runs_begin(c, colour, alpha, ux0, uy0, ux1, uy1)) {
-                k.ln.list = c;
-                walk(&k, p);
+                k->ln.list = c;
+                walk(k, p);
             }
             return;
         }
-        if (thin_set(&thin_box, c, colour, alpha, ux0, uy0, ux1, uy1)) {
-            k.ln.b = &thin_box;
-            walk(&k, p);
+        if (thin_set(wk.thin, c, colour, alpha, ux0, uy0, ux1, uy1)) {
+            k->ln.b = wk.thin;
+            walk(k, p);
         }
         return;
     }
@@ -1500,7 +1543,7 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
     if (x0 >= x1 || y0 >= y1) {
         return;
     }
-    band *b = &cells;
+    band *b = wk.cells;
     if (!b->acc) {
         jim_path_scratch(0, 0);
     }
@@ -1508,6 +1551,9 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
     b->stride = bw + 2;
     int rows = (int)udiv16(b->cap, (uint32_t)b->stride);
     rows = rows > MAX_ROWS ? MAX_ROWS : rows;
+    if (rows < 1) {
+        return; /* cells lent too few for a row (a module's jim_path_scratch) */
+    }
     b->inside = x0 == ux0 && x1 == ux1 && y0 == uy0 && y1 == uy1 && y1 - y0 <= rows && bw <= LONG / Q8_ONE &&
                 y1 - y0 <= LONG / Q8_ONE; /* no edge can be long */
     b->ox = (int32_t)x0 * Q8_ONE;
@@ -1527,17 +1573,19 @@ static void draw(const jim_canvas *c, const jim_path *p, const jim_style *s, jim
         sh++;
     }
     for (int y = y0; y < y1; y += rows) {
+        b = wk.cells; /* read again, as k: neither held across the calls (the stack, E168) */
         b->rows = y + rows <= y1 ? rows : y1 - y;
         b->oy = (int32_t)y * Q8_ONE;
         b->h = (int32_t)b->rows * Q8_ONE;
-        k = (sink){ .stroke = s != 0, .b = b };
+        sink *const k = wk.k;
+        *k = (sink){ .stroke = s != 0, .b = b };
         if (s) {
-            k.st = (stroker){ .b = b, .hw = hw, .sh = sh, .cap = s->cap, .join = s->join,
+            k->st = (stroker){ .b = b, .hw = hw, .sh = sh, .cap = s->cap, .join = s->join,
                               .rc = fine == 2 ? 32138 : fine ? 30274 : 23170,
                               .rs = fine == 2 ? 6393 : fine ? 12540 : 23170,
                               .steps = fine == 2 ? 16 : fine ? 8 : 4 };
         }
-        walk(&k, p);
+        walk(k, p);
         sweep(b, c, x0, y, bw, colour, alpha);
     }
 }
@@ -1567,43 +1615,38 @@ void jim_fill_path_solid(const jim_canvas *c, const jim_path *p, jim_rgb565 colo
         draw(c, p, 0, colour, 256);
         return;
     }
-    solid.r0 = r0;
-    solid.r1 = r1;
-    solid.x_lo = (c->x0 - 1) * JIM_SUB;
-    solid.x_hi = (c->x0 + c->width + 1) * JIM_SUB;
-    solid.full = 0;
-    if (!solid_recip[1]) {
-        for (int32_t d = 2; d < SOLID_RECIP; d++) {
-            solid_recip[d] = (uint16_t)((65536 + d / 2) / d);
-        }
-        solid_recip[1] = 1; /* not used (a 1/16-pixel-tall edge crosses at most one centre, at along 0); marks it filled */
-    }
+    solid_rows *const solid = wk.solid;
+    solid->r0 = r0;
+    solid->r1 = r1;
+    solid->x_lo = (c->x0 - 1) * JIM_SUB;
+    solid->x_hi = (c->x0 + c->width + 1) * JIM_SUB;
+    solid->full = 0;
     for (int i = 0; i < r1 - r0; i++) {
-        solid.n[i] = 0;
+        solid->n[i] = 0;
     }
-    static sink k; /* not on the stack (E168) */
-    k = (sink){ .stroke = 3 };
-    walk(&k, p);
-    if (solid.full) {
+    sink *const k = wk.ks; /* not on the stack (E168) */
+    *k = (sink){ .stroke = 3 };
+    walk(k, p);
+    if (solid->full) {
         draw(c, p, 0, colour, 256);
         return;
     }
     for (int i = 0; i < r1 - r0; i++) {
-        int16_t *at = solid.at[i];
-        const int n = solid.n[i];
+        int16_t *xs = solid->at[i];
+        const int n = solid->n[i];
         for (int a = 1; a < n; a++) { /* a few crossings: an insertion sort, by x (the direction bit is below it) */
-            const int16_t v = at[a];
+            const int16_t v = xs[a];
             int b = a - 1;
-            while (b >= 0 && at[b] > v) {
-                at[b + 1] = at[b];
+            while (b >= 0 && xs[b] > v) {
+                xs[b + 1] = xs[b];
                 b--;
             }
-            at[b + 1] = v;
+            xs[b + 1] = v;
         }
         int wind = 0, from = 0;
         for (int a = 0; a < n; a++) {
-            const int x = at[a] >> 1, before = wind;
-            wind += (at[a] & 1) ? 1 : -1;
+            const int x = xs[a] >> 1, before = wind;
+            wind += (xs[a] & 1) ? 1 : -1;
             if (!before) {
                 from = x;
             } else if (!wind) { /* pixels whose centres are in [from, x) */
@@ -1611,4 +1654,53 @@ void jim_fill_path_solid(const jim_canvas *c, const jim_path *p, jim_rgb565 colo
             }
         }
     }
+}
+
+/* ---------------------------------------------------------------- the working state (E234) */
+
+static sink core_k FAST_DATA, core_ks;
+static int32_t core_pts[2 * 20] FAST_DATA;
+#define CORE_AT                                                                                                        \
+    { &core_k, &core_ks, &core_thin, &core_cells, edge_pending, run_pending, cubic_pending, &core_solid, own_words,     \
+      OWN_WORDS, own_cells, JIM_PATH_CELLS, &own_clear, core_pts }
+static path_at wk = CORE_AT;
+
+/* An isolated module's: all of it in its draw window, and its cells after it. */
+typedef struct path_window {
+    sink k, ks;
+    thin thin;
+    band cells;
+    int32_t edge[PENDING][4], run[PENDING][4], cubic[9][9];
+    solid_rows solid;
+    int own_clear;
+    int32_t pts[2 * 20];
+    int16_t words[OWN_WORDS];
+} path_window;
+
+int jim_path_work_use(void *mem, uint32_t bytes)
+{
+    static const path_at core SDRAM_RODATA = CORE_AT;
+    if (!mem) {
+        wk = core;
+        return 0;
+    }
+    const uintptr_t a = ((uintptr_t)mem + 31u) & ~(uintptr_t)31u;
+    const uint32_t lost = (uint32_t)(a - (uintptr_t)mem);
+    if (bytes < lost + sizeof(path_window) + 4096u) {
+        return -1;
+    }
+    path_window *w = (path_window *)a;
+    uint32_t cap = (bytes - lost - (uint32_t)sizeof(path_window)) / 4u;
+    cap = cap > JIM_PATH_CELLS ? JIM_PATH_CELLS : cap;
+    w->cells.acc = 0; /* its cells lent at its first fill (jim_path_scratch), cleared then */
+    w->cells.ready = 0;
+    w->own_clear = 0;
+    wk = (path_at){ &w->k, &w->ks, &w->thin, &w->cells, w->edge, w->run, w->cubic, &w->solid, w->words, OWN_WORDS,
+                    (int32_t *)(void *)(w + 1), cap, &w->own_clear, w->pts };
+    return 0;
+}
+
+uint32_t jim_path_work_bytes(void)
+{
+    return (uint32_t)sizeof(path_window) + 4096u + 32u;
 }

@@ -97,9 +97,6 @@ typedef struct jim_export {
  * jim_os_module_setup). */
 extern const jim_export jim_exports[];
 extern const uint32_t jim_export_count;
-/* ADR 0019: what an isolated module links against instead, by name (core/os/isolated.def; a null address: denied). */
-extern const jim_export jim_exports_isolated[];
-extern const uint32_t jim_export_isolated_count;
 
 /* Whether `file` is a module file this core can load: its structure, CRC, ABI and kind. Null, or why not (a short
  * sentence for the log and the screen). Fills `out` (its id and name point into `file`). */

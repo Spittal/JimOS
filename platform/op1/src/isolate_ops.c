@@ -7,34 +7,21 @@
 
 void jim_op1_isolation_start(void);
 
-/* The arena: SDRAM's last 4 MB (op1.ld's .slow ends below it; docs/memory.md). */
+/* The arena: SDRAM's last 4 MB (op1.ld's .slow ends below it) and, E235, the 4 MB below the core's write-back page
+ * (bulk.h's bulk ends below it; docs/memory.md). */
 #define ARENA 0x03C00000u
+#define ARENA2 0x01C00000u
 
 /* In SDRAM (L1 bank A is full), not loaded or zeroed: set at start. */
 static jim_op1_domain domains[JIM_ISOLATED_MAX] __attribute__((section(".sdram")));
 static uint8_t used[JIM_ISOLATED_MAX] __attribute__((section(".sdram")));
 
 static uint32_t call(void *domain, const void *fn, const uint32_t *args, uint32_t nargs, uint32_t budget,
-                     jim_isolate_end *end)
+                     uint32_t flags, jim_isolate_end *end)
 {
     jim_op1_ucall_result r;
-    const uint32_t s = jim_op1_isolate_call((const jim_op1_domain *)domain, (uint32_t)fn, args, nargs, budget, &r);
-    end->status = s;
-    end->ret = r.ret;
-    end->cause = r.cause;
-    end->pc = r.pc;
-    end->addr = r.addr;
-    end->elapsed = r.elapsed;
-    end->gates = r.gates;
-    end->levels = r.levels;
-    end->context = r.context;
-    return s;
-}
-
-static uint32_t resume(uint32_t ret, int ok, jim_isolate_end *end)
-{
-    jim_op1_ucall_result r;
-    const uint32_t s = jim_op1_isolate_resume(ret, ok, &r);
+    const uint32_t s = jim_op1_isolate_call((const jim_op1_domain *)domain, (uint32_t)fn, args, nargs, budget,
+                                            flags & JIM_ISOLATE_DRAW ? JIM_OP1_DRAW : 0u, &r);
     end->status = s;
     end->ret = r.ret;
     end->cause = r.cause;
@@ -74,10 +61,10 @@ static void close_domain(void *domain)
     used[d - domains] = 0;
 }
 
-static void *exchange(uint32_t *bytes, int *audio)
+static void *exchange(void *domain, uint32_t *bytes, int *audio)
 {
     uint32_t n = 0;
-    void *x = jim_op1_isolate_exchange(&n);
+    void *x = jim_op1_isolate_exchange((const jim_op1_domain *)domain, &n);
     *bytes = n;
     *audio = n == JIM_OP1_CONTEXT_BYTES - JIM_OP1_STACK_AUDIO;
     return x;
@@ -89,17 +76,16 @@ static int readable(const void *p, uint32_t bytes)
 }
 
 static const jim_isolation_ops ops = { call, open_domain, close_domain, exchange, readable,
-                                       jim_op1_isolate_service, resume };
+                                       jim_op1_isolate_draw_window };
 
 void jim_op1_isolation_start(void)
 {
     for (unsigned i = 0; i < JIM_ISOLATED_MAX; i++) {
         used[i] = 0;
     }
-    jim_op1_isolate_init(ARENA);
+    jim_op1_isolate_init(ARENA, ARENA2);
     if (!jim_op1_isolate_on()) {
         return;
     }
     jim_os_isolation(&ops);
-    jim_os_module_isolation(jim_exports_isolated, jim_export_isolated_count);
 }

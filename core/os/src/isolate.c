@@ -1,14 +1,15 @@
-/* The core's seam for isolated modules (jim/isolate.h, ADR 0019, E220-E224): which modules are isolated, their memory,
- * their calls made isolated (what they may write handed over in the call's exchange, copied back after), their
- * requests (post), what ends a dead one. The gates: gates.c. */
+/* The core's seam for isolated modules (jim/isolate.h, ADR 0019, E220-E224, E234): which modules are isolated, their
+ * memory, their calls made isolated (what they may write handed over in the call's exchange, copied back after; a
+ * drawing call's list in the draw window, checked after), their requests (post), what ends a dead one. */
 #include "jim/isolate.h"
 
 #include "arena.h"
 #include "log.h"
 #include "jim/gfx.h"
+#include "jim/gfx_work.h"
 #include "jim/hal.h"
 #include "jim/os.h"
-#include "jim/path.h"
+#include "jim/ui_work.h"
 
 #if defined(__bfin__)
 #define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* main loop and the audio path's isolated calls: SDRAM */
@@ -18,7 +19,7 @@
 
 #define POSTS 16u        /* requests a call may make (config.post), as the core's own queue a context */
 #define TEXT 64u         /* show()'s text, at most */
-#define PATH_WORDS 512u  /* jim_path_begin(p, 0, 0)'s words for an isolated module (the core's own are 1024) */
+#define LIST_WORDS 32768u /* a drawing call's list, at most (the unit's frame list's size: hal_op1.c) */
 #define SMALL_HOME 4096u /* a home in a 4 KB page if this many places' states fit */
 #define PLACES_HINT 4u
 
@@ -56,15 +57,14 @@ volatile uint32_t jim_isolated_count;
 static int (*real_post)(const void *self, const jim_action *a);
 static post_queue *volatile queue_now; /* the queue of the call being made (iso_post's, in the module's user mode) */
 static const jim_module *volatile who_now; /* whose call it is (the core's: its log lines are that module's) */
-static int16_t *path_words;            /* jim_path_begin(p, 0, 0)'s for an isolated module: the main exchange's end */
 #if !defined(__bfin__)
 static _Alignas(32) uint8_t host_exchange[2][4096]; /* without ops: the copies made as on the unit, so they're tested */
+static _Alignas(32) uint8_t host_window[LIST_WORDS * 2u + 96u * 1024u]; /* and the draw window's */
 #endif
 
 JIM_COLD void jim_os_isolation(const jim_isolation_ops *o)
 {
     ops = o;
-    path_words = 0;
 }
 
 int jim_isolate_active(void)
@@ -108,14 +108,15 @@ typedef struct {
     const jim_module *was_who;
 } exchange_t;
 
-/* The exchange of a call made now. `audio`: whether the caller is the audio path, for the host (no ops), which has
+/* The exchange of a call `r` makes now (its windows put in first: E236, the core's writes here then land in them, not
+ * in the arena's supervisor pages). `audio`: whether the caller is the audio path, for the host (no ops), which has
  * no interrupt: one thread, the two exchanges never in use at once. */
-static exchange_t begin(int audio)
+static exchange_t begin(const rec_t *r, int audio)
 {
     exchange_t x;
     x.audio = 0;
     x.bytes = 0;
-    x.base = ops ? ops->exchange(&x.bytes, &x.audio) : 0;
+    x.base = ops ? ops->exchange(r ? r->domain : 0, &x.bytes, &x.audio) : 0;
 #if !defined(__bfin__)
     if (!ops) { /* the copies made as on the unit, so they're tested */
         x.audio = audio;
@@ -240,7 +241,8 @@ JIM_COLD void jim_isolate_config(const jim_module *m, jim_module_config *config)
 typedef uint32_t (*direct6)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 
 /* fn(args) for `r`, begun: its status and how it ended (or asked a service). */
-static uint32_t start(rec_t *r, const void *fn, const uintptr_t *args, uint32_t n, int audio, jim_isolate_end *e)
+static uint32_t start(rec_t *r, const void *fn, const uintptr_t *args, uint32_t n, int audio, uint32_t flags,
+                      jim_isolate_end *e)
 {
     r->calls++;
     who_now = r->m; /* ADR 0020: the call's log lines are its */
@@ -258,7 +260,7 @@ static uint32_t start(rec_t *r, const void *fn, const uintptr_t *args, uint32_t 
     for (uint32_t i = 0; i < n && i < 6u; i++) {
         a[i] = (uint32_t)args[i];
     }
-    return ops->call(r->domain, fn, a, n, audio ? JIM_ISOLATE_BUDGET_AUDIO : JIM_ISOLATE_BUDGET_MAIN, e);
+    return ops->call(r->domain, fn, a, n, audio ? JIM_ISOLATE_BUDGET_AUDIO : JIM_ISOLATE_BUDGET_MAIN, flags, e);
 }
 
 /* 0 and *ret, or -1: it ended otherwise and is dead from now on (the main loop names and unloads it). */
@@ -278,36 +280,15 @@ static int ended(rec_t *r, uint32_t status, const jim_isolate_end *e, uint32_t *
     return 0;
 }
 
-/* A call that may not ask a service (all but drawing: a gate refused ends it). 0 and *ret, or -1 (dead: now or
- * before). Kept apart from run_served so the stack's worst case sees the audio path never reach a gate. */
+/* 0 and *ret, or -1 (dead: now or before). */
 static int run(rec_t *r, const void *fn, const uintptr_t *args, uint32_t n, int audio, uint32_t *ret)
 {
     if (r->dead || !fn) {
         return -1;
     }
     jim_isolate_end e;
-    uint32_t status = start(r, fn, args, n, audio, &e);
-    if (status == JIM_ISOLATE_SERVICE) {
-        status = ops->resume(0, 0, &e);
-    }
+    const uint32_t status = start(r, fn, args, n, audio, 0, &e);
     return ended(r, status, &e, ret);
-}
-
-/* A drawing call (draw, visual: the main loop's): its gates served (gates.c) until it ends. */
-static int run_served(rec_t *r, const void *fn, const uintptr_t *args, uint32_t n)
-{
-    if (r->dead || !fn) {
-        return -1;
-    }
-    jim_isolate_end e;
-    uint32_t status = start(r, fn, args, n, 0, &e);
-    while (status == JIM_ISOLATE_SERVICE) {
-        uint32_t index = 0, value = 0;
-        const uint32_t *gate = ops->service(&index);
-        const int ok = jim_isolate_gate(index, gate, &value) == 0;
-        status = ops->resume(value, ok, &e);
-    }
-    return ended(r, status, &e, 0);
 }
 
 #define FN(f) ((const void *)(uintptr_t)(f))
@@ -317,7 +298,7 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
                           uint32_t frames)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(1);
+    exchange_t x = begin(r, 1);
     const uint32_t room = (x.bytes - AFTER_QUEUE) / (2u * sizeof(q31));
     q31 *xl = (q31 *)(x.base + AFTER_QUEUE);
     for (uint32_t done = 0; done < frames;) {
@@ -350,7 +331,7 @@ void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, con
 JIM_COLD void jim_isolated_init(const jim_module *m, void *state, const jim_module_config *config)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
+    exchange_t x = begin(r, 0);
     const uintptr_t a[2] = { P(state), P(config) };
     (void)(r ? run(r, FN(m->init), a, 2, x.audio, 0) : -1);
     end(&x, state);
@@ -359,7 +340,7 @@ JIM_COLD void jim_isolated_init(const jim_module *m, void *state, const jim_modu
 void jim_isolated_event(const jim_module *m, void *state, const jim_event *event)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
+    exchange_t x = begin(r, 0);
     const uintptr_t a[2] = { P(state), P(event) };
     (void)(r ? run(r, FN(m->handle_event), a, 2, x.audio, 0) : -1);
     end(&x, state);
@@ -368,7 +349,7 @@ void jim_isolated_event(const jim_module *m, void *state, const jim_event *event
 static void one(const jim_module *m, const void *fn, void *state)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
+    exchange_t x = begin(r, 0);
     const uintptr_t a[1] = { P(state) };
     (void)(r ? run(r, fn, a, 1, x.audio, 0) : -1);
     end(&x, state);
@@ -384,14 +365,88 @@ JIM_COLD void jim_isolated_background(const jim_module *m, void *state)
     one(m, FN(m->background), state);
 }
 
+/* ---- drawing (E234): the UI kit's own code, in the module's user mode, writing only its draw window ----
+ *
+ * The window (the platform's: user-writable only during a drawing call; on the host a static buffer) holds all the
+ * call may write: the canvas handed to the module, its list (jim_list) and the list's words, the kit's record
+ * (jim_ui_work_use) and the path filler's working state and cells (jim_path_work_use). Nothing the kit does then
+ * writes anywhere else, and it calls no module code and no hardware. Once the call is back (the window no longer
+ * writable), the core checks the list in place (jim_list_check: every call's kind and length, every clip, fill and
+ * image clamped to the module's area, every text ending in its call, every path's words, every image readable) and
+ * adds it to the frame's list, or plays it into a strip's canvas. A module that leaves a list the library could not
+ * have written is dead, as one that faulted. The worst a module can draw is anything inside its own area, for a
+ * frame. */
+
+typedef struct {
+    jim_canvas canvas; /* the module's: the core's canvas's bounds, its list below */
+    jim_list list;
+} draw_head;
+
+#define WINDOW_HEAD ((sizeof(draw_head) + 31u) & ~31u)
+
+static uint8_t *draw_window(uint32_t *bytes)
+{
+#if !defined(__bfin__)
+    if (!ops) {
+        *bytes = (uint32_t)sizeof host_window;
+        return host_window;
+    }
+#endif
+    *bytes = 0;
+    return ops && ops->draw_window ? ops->draw_window(bytes) : 0;
+}
+
+static void drawing(rec_t *r, const void *fn, uintptr_t *a, uint32_t n, const jim_canvas *c, jim_rect allowed)
+{
+    uint32_t bytes = 0;
+    uint8_t *const w = draw_window(&bytes);
+    const uint32_t ui_bytes = (jim_ui_work_bytes() + 31u) & ~31u;
+    if (r->dead || !fn || !w || bytes < WINDOW_HEAD + ui_bytes + LIST_WORDS * 2u + jim_path_work_bytes()) {
+        return;
+    }
+    draw_head *h = (draw_head *)(void *)w;
+    uint8_t *const ui = w + WINDOW_HEAD;
+    uint16_t *const words = (uint16_t *)(void *)(ui + ui_bytes);
+    uint8_t *const work = (uint8_t *)(words + LIST_WORDS);
+    h->canvas = jim_list_canvas(&h->list, words, LIST_WORDS, c->width, c->height);
+    h->canvas.x0 = c->x0;
+    h->canvas.y0 = c->y0;
+    (void)jim_list_clip_to(&h->list, allowed); /* it begins with its area (jim_list_check) */
+    jim_ui_work_use(ui);
+    (void)jim_path_work_use(work, bytes - (uint32_t)(work - w));
+    a[1] = P(&h->canvas);
+    jim_isolate_end e;
+    const uint32_t status = start(r, fn, a, n, 0, JIM_ISOLATE_DRAW, &e);
+    (void)jim_path_work_use(0, 0);
+    jim_ui_work_use(0);
+    if (ended(r, status, &e, 0) != 0) {
+        return;
+    }
+    const int overflow = h->list.overflow != 0;
+    if (jim_list_check(&h->list, words, LIST_WORDS, allowed, jim_isolate_readable) != 0) {
+        r->end = (jim_isolate_end){ .status = JIM_ISOLATE_FAULT, .cause = JIM_ISOLATE_BAD_LIST };
+        r->dead = 1;
+        return;
+    }
+    jim_ui_work_merge(ui);
+    if (c->list) {
+        if (jim_list_append(c->list, &h->list) == 0 && overflow) {
+            c->list->overflow = 1; /* not all it drew: the unit draws the frame strip by strip instead */
+        }
+    } else {
+        jim_list_play(&h->list, c);
+    }
+}
+
 JIM_COLD void jim_isolated_draw(const jim_module *m, const void *state, const struct jim_canvas *c)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
-    const uintptr_t a[2] = { P(state), P(c) };
-    jim_isolate_gate_canvas(c);
-    (void)(r ? run_served(r, FN(m->draw), a, 2) : -1);
-    jim_isolate_gate_canvas(0);
+    exchange_t x = begin(r, 0);
+    uintptr_t a[2] = { P(state), P(c) };
+    const jim_rect all = { c->x0, c->y0, c->x0 + c->width, c->y0 + c->height };
+    if (r) {
+        drawing(r, FN(m->draw), a, 2, c, all);
+    }
     end(&x, state);
 }
 
@@ -399,19 +454,22 @@ JIM_COLD void jim_isolated_visual(const jim_module *m, const void *state, const 
                                   int x1, int y1)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
-    const uintptr_t a[6] = { P(state), P(c), (uintptr_t)(uint32_t)x0, (uintptr_t)(uint32_t)y0, (uintptr_t)(uint32_t)x1,
-                             (uintptr_t)(uint32_t)y1 };
-    jim_isolate_gate_canvas(c);
-    (void)(r ? run_served(r, FN(m->visual), a, 6) : -1);
-    jim_isolate_gate_canvas(0);
+    exchange_t x = begin(r, 0);
+    uintptr_t a[6] = { P(state), P(c), (uintptr_t)(uint32_t)x0, (uintptr_t)(uint32_t)y0, (uintptr_t)(uint32_t)x1,
+                       (uintptr_t)(uint32_t)y1 };
+    jim_rect in = { x0 > c->x0 ? x0 : c->x0, y0 > c->y0 ? y0 : c->y0, x1, y1 };
+    in.x1 = in.x1 < c->x0 + c->width ? in.x1 : c->x0 + c->width;
+    in.y1 = in.y1 < c->y0 + c->height ? in.y1 : c->y0 + c->height;
+    if (r) {
+        drawing(r, FN(m->visual), a, 6, c, in);
+    }
     end(&x, state);
 }
 
 JIM_COLD int jim_isolated_show(const jim_module *m, const void *state, uint32_t param, char *text, uint32_t max)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
+    exchange_t x = begin(r, 0);
     char *t = (char *)(x.base + AFTER_QUEUE);
     const uint32_t room = max < TEXT ? max : TEXT;
     if (room) {
@@ -434,7 +492,7 @@ JIM_COLD int jim_isolated_show(const jim_module *m, const void *state, uint32_t 
 JIM_COLD int jim_isolated_animating(const jim_module *m, const void *state)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
+    exchange_t x = begin(r, 0);
     const uintptr_t a[1] = { P(state) };
     uint32_t v = 0;
     if (!r || run(r, FN(m->animating), a, 1, x.audio, &v) != 0) {
@@ -447,9 +505,9 @@ JIM_COLD int jim_isolated_animating(const jim_module *m, const void *state)
 JIM_COLD uint32_t jim_isolated_save(const jim_module *m, const void *state, void *out, uint32_t max)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
+    exchange_t x = begin(r, 0);
     uint8_t *b = x.base + AFTER_QUEUE;
-    const uint32_t cap = x.bytes - AFTER_QUEUE - (x.audio ? 0u : PATH_WORDS * 2u);
+    const uint32_t cap = x.bytes - AFTER_QUEUE;
     const uint32_t room = max < cap ? max : cap;
     const uintptr_t a[3] = { P(state), P(b), room };
     uint32_t n = 0;
@@ -464,7 +522,7 @@ JIM_COLD uint32_t jim_isolated_save(const jim_module *m, const void *state, void
 int jim_isolated_load(const jim_module *m, void *state, const void *in, uint32_t bytes, uint16_t version)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
+    exchange_t x = begin(r, 0);
     const uintptr_t a[4] = { P(state), P(in), bytes, version };
     uint32_t v = (uint32_t)-1;
     if (!r || run(r, FN(m->load), a, 4, x.audio, &v) != 0) {
@@ -477,7 +535,7 @@ int jim_isolated_load(const jim_module *m, void *state, const void *in, uint32_t
 uint32_t jim_isolated_word(const jim_module *m, const void *fn, const void *state)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
+    exchange_t x = begin(r, 0);
     const uintptr_t a[1] = { P(state) };
     uint32_t v = 0;
     if (!r || run(r, fn, a, 1, x.audio, &v) != 0) {
@@ -490,7 +548,7 @@ uint32_t jim_isolated_word(const jim_module *m, const void *fn, const void *stat
 JIM_COLD uint32_t jim_isolated_setting(const jim_module *m, const void *state, uint32_t index)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
+    exchange_t x = begin(r, 0);
     const uintptr_t a[2] = { P(state), index };
     uint32_t v = 0;
     if (!r || run(r, FN(m->setting), a, 2, x.audio, &v) != 0) {
@@ -503,7 +561,7 @@ JIM_COLD uint32_t jim_isolated_setting(const jim_module *m, const void *state, u
 uint32_t jim_isolated_notes(const jim_module *m, void *state, uint32_t frames, jim_event *out, uint32_t max)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(1);
+    exchange_t x = begin(r, 1);
     jim_event *e = (jim_event *)(x.base + AFTER_QUEUE);
     const uint32_t cap = (x.bytes - AFTER_QUEUE) / sizeof(jim_event);
     const uint32_t room = max < cap ? max : cap;
@@ -523,7 +581,7 @@ uint32_t jim_isolated_notes(const jim_module *m, void *state, uint32_t frames, j
 q15 jim_isolated_modulate(const jim_module *m, void *state, uint32_t frames)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(1);
+    exchange_t x = begin(r, 1);
     const uintptr_t a[2] = { P(state), frames };
     uint32_t v = 0;
     if (!r || run(r, FN(m->modulate), a, 2, x.audio, &v) != 0) {
@@ -681,7 +739,7 @@ JIM_COLD static const char *descriptor_check(const rec_t *r)
 JIM_COLD const jim_controls *jim_isolated_controls(const jim_module *m, const void *state)
 {
     rec_t *r = find(m);
-    exchange_t x = begin(0);
+    exchange_t x = begin(r, 0);
     const uintptr_t a[1] = { P(state) };
     uint32_t v = 0;
     if (!r || run(r, FN(m->controls), a, 1, x.audio, &v) != 0) {
@@ -770,12 +828,6 @@ JIM_COLD int jim_isolate_open(const jim_module *m, const void *block, uint32_t b
     r->open = 1;
     by_module[slot] = m;
     jim_isolated_count++;
-    if (ops && !path_words) {
-        uint32_t bytes = 0;
-        int audio = 0;
-        uint8_t *x = ops->exchange(&bytes, &audio); /* the main loop's: this is the main loop */
-        path_words = (int16_t *)(x + bytes - PATH_WORDS * 2u);
-    }
     return 0;
 }
 
@@ -857,29 +909,6 @@ JIM_COLD int jim_isolate_free(void *p)
     return 0;
 }
 
-/* ---- the variants an isolated module runs (isolated.def's JIM_SUBST) ---- */
-
-void jim_isolated_jim_path_begin(struct jim_path *p, int16_t *words, int max_words)
-{
-#if !defined(__bfin__)
-    static int16_t host_words[PATH_WORDS];
-    if (!path_words) {
-        path_words = host_words;
-    }
-#endif
-    if (!words) {
-        words = path_words;
-        max_words = (int)PATH_WORDS;
-    }
-    jim_path_begin(p, words, max_words);
-}
-
-void jim_isolated_jim_path_scratch(void *cells, uint32_t bytes)
-{
-    (void)cells; /* the filler's cells are the core's to lend: an isolated module's request is ignored */
-    (void)bytes;
-}
-
 /* ---- a dead module ---- */
 
 JIM_COLD static const char *why(const jim_isolate_end *e)
@@ -894,7 +923,7 @@ JIM_COLD static const char *why(const jim_isolate_end *e)
         return "touched the hardware"; /* MMR space from user mode: 0x23 (PRM rev 2.2 p3-4) */
     }
     switch (e->cause) { /* EXCAUSE (Blackfin; PRM rev 2.2 Table 4-13) */
-    case 0x0E: return "asked a service it may not have";
+    case JIM_ISOLATE_BAD_LIST: return "drew what the library can't have";
     case 0x21: return "undefined instruction";
     case 0x22: return "illegal instruction";
     case 0x23: return "wrote outside its memory";

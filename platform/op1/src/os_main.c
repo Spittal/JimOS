@@ -999,7 +999,7 @@ static int __attribute__((noinline)) start(void)
         jim_os_audio_scratch(audio_scratch, sizeof audio_scratch);
         /* ADR 0009: the synth's L1 joins the fast arena; the core places sources there at run time (the browser) */
         jim_os_memory_fast_more(fast_b, sizeof fast_b);
-        jim_os_memory_big_more(jim_op1_bulk, JIM_OP1_BULK_BYTES); /* 31 MB below the code: cleared as it is given */
+        jim_os_memory_big_more(jim_op1_bulk, JIM_OP1_BULK_BYTES); /* 27 MB below the code (E235): cleared as given */
     }
     { /* ADR 0018: no module is linked into the image. Its default set is a payload of module files (seed.S, made by
        * tools/mkseed.py from the image's own build; none in jimos-os-empty), written into the storage's modules folder

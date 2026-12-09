@@ -148,6 +148,7 @@ uint32_t jim_op1_dcplb_misses;      /* crash_entry.S counts them */
  * rotation never maps (0xFFFFFFFF: none; a page address never equals it). */
 uint32_t jim_op1_dcplb_end = 16u;
 uint32_t jim_op1_dcplb_arena = 0xFFFFFFFFu;
+uint32_t jim_op1_dcplb_arena2 = 0xFFFFFFFFu; /* E235: the arena's second 4 MB page */
 
 void jim_op1_dcache_on(void)
 {

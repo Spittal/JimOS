@@ -4,7 +4,9 @@
 
 #include <stdint.h>
 
-#define JIM_OP1_BULK_BYTES (31u * 1024u * 1024u) /* 0x00100000-0x01FFFFFF: about 45 s of the tape's eight tracks */
+/* 0x00100000-0x01BFFFFF: about 39 s of the tape's eight tracks (E235: the 4 MB above it, 0x01C00000, is the isolation
+ * arena's second page: isolate_ops.c, docs/memory.md) */
+#define JIM_OP1_BULK_BYTES (27u * 1024u * 1024u)
 
 extern uint8_t jim_op1_bulk[JIM_OP1_BULK_BYTES];
 /* Clears it by memory DMA (at most 3 s); 0 when done. */

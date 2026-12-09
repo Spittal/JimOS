@@ -37,7 +37,6 @@
 #define SEED_HEAD 32u
 #define RECORD_PATH "system/seeded"
 #define RECORD_MAX 4096u
-#define JIM_ISOLATE_EXPORTS 192u /* the export table's names, at most (exports.def: 124) */
 
 typedef struct {
     const jim_module *m;
@@ -75,11 +74,6 @@ static struct {
     void (*code_written)(const void *p, uint32_t bytes);
     const jim_module *(*host_open)(const void *library, uint32_t bytes, void **handle, void (**release)(void *));
     char last[96]; /* what the last load or unload did, for the developer's tools */
-    /* ADR 0019: the names an isolated module may import, and where each is for it (isolated.def) */
-    jim_export iso[JIM_ISOLATE_EXPORTS];
-    uint32_t iso_count;
-    const jim_export *overrides;
-    uint32_t override_count;
     /* the privileges asked for and answered no this run (asked again when the file changes) */
     struct {
         char id[JIM_MODFILE_ID_MAX + 1u];
@@ -133,36 +127,6 @@ static uint32_t get32(const uint8_t *p)
 }
 
 /* ---- privileges (ADR 0019) ---- */
-
-/* Whether `name` is an import an isolated module may not have (isolated.def's JIM_DENY): its override has no address. */
-JIM_COLD static int denied_name(const char *name)
-{
-    for (uint32_t i = 0; i < mods.override_count; i++) {
-        if (!mods.overrides[i].address && jim_str_equal(mods.overrides[i].name, name)) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* A module file's import an isolated module may not call yet: 1 and why. */
-JIM_COLD static int isolated_import_denied(const uint8_t *file, const jim_modfile_info *f, char *why, uint32_t max)
-{
-    for (uint32_t k = 0; k < f->import_count && mods.override_count; k++) {
-        const uint8_t *at = file + f->imports + 4u * k;
-        const uint32_t off = (uint32_t)at[0] | (uint32_t)at[1] << 8 | (uint32_t)at[2] << 16 | (uint32_t)at[3] << 24;
-        if (off >= f->strings_bytes) {
-            continue; /* the linker refuses it */
-        }
-        const char *name = (const char *)file + f->strings + off;
-        if (denied_name(name)) {
-            jim_str_copy(why, (int)max, "it needs privileges: it calls ");
-            jim_str_append(why, (int)max, name);
-            return 1;
-        }
-    }
-    return 0;
-}
 
 JIM_COLD static int declined(const char *id, uint32_t crc)
 {
@@ -232,28 +196,6 @@ JIM_COLD uint32_t jim_os_module_capabilities(const jim_module *m)
         }
     }
     return 0;
-}
-
-/* The platform's isolated variants of the export table (isolated.def: a gate's stub, a variant, or no address: denied),
- * merged with the table: what an isolated module links against. Once, after jim_os_module_setup. */
-JIM_COLD void jim_os_module_isolation(const jim_export *overrides, uint32_t count)
-{
-    mods.overrides = overrides;
-    mods.override_count = count;
-    mods.iso_count = 0;
-    for (uint32_t i = 0; i < mods.export_count && mods.iso_count < JIM_ISOLATE_EXPORTS; i++) {
-        const jim_export *e = &mods.exports[i];
-        const void *address = e->address;
-        for (uint32_t k = 0; k < count; k++) {
-            if (jim_str_equal(overrides[k].name, e->name)) {
-                address = overrides[k].address;
-            }
-        }
-        if (address) {
-            mods.iso[mods.iso_count].name = e->name;
-            mods.iso[mods.iso_count++].address = address;
-        }
-    }
 }
 
 JIM_COLD void jim_os_module_setup(void *code, uint32_t bytes, const jim_export *exports, uint32_t count,
@@ -442,17 +384,13 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
         if (!mods.have_code) {
             no = mods.host_open ? "built for the unit, not the simulator" : "this platform runs no module files";
         }
-        if (!no && !privileged && isolated_import_denied(file, &f, mods.denied, sizeof mods.denied)) {
-            no = mods.denied;
-        }
         if (!no) {
             block = jim_arena_alloc(&mods.code, f.block_bytes, f.block_align);
             no = block ? 0 : "no room for its code";
         }
         if (!no) {
-            const int iso = !privileged && mods.iso_count;
-            no = jim_modfile_link(file, &f, block, iso ? mods.iso : mods.exports,
-                                  iso ? mods.iso_count : mods.export_count, &m);
+            no = jim_modfile_link(file, &f, block, mods.exports, mods.export_count, &m); /* E234: every export, isolated
+                                                                                           * or not */
         }
         if (!no && mods.code_written) {
             mods.code_written(block, f.block_bytes);
