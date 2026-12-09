@@ -44,6 +44,9 @@ void jim_os_power(int on, uint32_t now_ms);
 /* 1 while in standby (E74, E83: the switch off, or the battery ran low): the platform may power the panel down. */
 int jim_os_standby(void);
 void jim_os_crash(const char *const *lines, int count);
+/* The same page for a module file the OS stopped while running (ADR 0019: a fault, an overrun, a refused gate): titled
+ * "module stopped", not as a crash of the last run. */
+void jim_os_module_stopped(const char *const *lines, int count);
 /* The start screen (the owner, 2026-12-06): with `on`, jim_os_start puts up the JimOS logo animating in, and keeps it
  * until the setup kept across restarts is back and its samples have loaded (at least the animation's 1.8 s, at most
  * 8 s); input and MIDI are ignored meanwhile. The unit shows it; the simulator only when a session asks ("splash").

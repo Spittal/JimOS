@@ -9819,6 +9819,117 @@ saved. Figures are from the log's 10-second report of each place's share of the 
 of chef's figure). Both run from SDRAM through the instruction cache (E109). The block holding chef's code and data
 is the core's to place: the first push put it at the region's start, and the second, its replacement, after it.
 
+## E220: Loaded modules isolated: user mode, CPLB windows, the core timer's budget (2026-12-08)
+
+**Why.** The owner: "Loaded code needs a safety rule ... make sure that these modules are safe ... I want modules to
+be super performant". ADR 0019 (proposed) and SAFETY.md S10 (proposed) say what; this is the mechanism and its test.
+
+**The manuals.** PRM rev 2.2: user mode only with IPEND (bit 4 aside) zero, Table 3-1 p3-2; MMRs fault in user mode,
+p3-4; protected instructions, p16-3; RTI clears the highest IPEND bit, p4-50; `RETI = [SP++]` holds interrupts until
+the RTI, p4-63; deferred exceptions by RAISE, p4-82; EXCAUSE, Table 4-13 pp4-77 to 4-79; DCPLB_DATA's bits, p6-63;
+DCPLB_STATUS and DCPLB_FAULT_ADDR, pp6-67, 6-69 (crash.c read both STATUS registers as the fault addresses: fixed to
+0xFFE0000C and 0xFFE0100C); CYCLES writable in user mode, p21-29. HRM rev 1.2 ch. 11: the core timer (TCOUNT written
+only while stopped). Anomaly 05000494 (an EXCPT lost to an NMI): the return stub is `EXCPT 15; JUMP` to itself.
+
+**Built.** `isolate_entry.S` (the call, the return stub, the exception's and the timer's ends, IVG15 and IVG14 to
+rebuild the levels), `isolate.c` (the arena, windows in DCPLB 12-15, the timer and vectors), `crash_entry.S` (user-mode
+exceptions and arena misses sent to the isolated call's end; its save area kept in RETE, not USP, which a module owns),
+`cache.c` (no core page user-writable; DCPLB rotation ends at 11), the core's seam `jim/isolate.h` (a module watched,
+called, named and unloaded by the main loop). The test image `jimos-os-isolatetest` (`JIM_TEST_ISOLATE`): a gain
+module run isolated every audio block beside the same code called directly, an empty one for the call's cost, and five
+bad ones.
+
+**Result (the unit, RAM run, 6fff1d8).**
+- `bad_mmr` (reads DSPID, 0xFFE05000) from the audio path: "stopped: touched the hardware (FFE05000)" (EXCAUSE 0x23).
+- `bad_write` (writes a word of the core's L1 data): "wrote outside its memory (FF800078)"; the word unchanged.
+- `bad_spin` from the audio path, budget 0.5 ms: "took too long"; audio late 0.
+- `bad_spin_main` from the main loop, budget 100 ms: back after 40 003 224 cycles, its count 2 142 018 turns.
+- `bad_clock` (CYCLES + 2^30, then returns): returned 7, CYCLES moved 1284 over the call: repaired, not a fault.
+- Each named, the unload hook called, the OS on: audio "late 0" throughout, the screen drawing.
+- Costs (cycles, 2 s windows, about 700 blocks each): an empty callback isolated from the audio path 800 min / 810
+  mean, after another module (windows put in) 765 / 863, direct 1; from the main loop 666; the gain over 128 frames
+  isolated 3430 mean (2550 min), direct 1763 (1501). About 0.07 % of a block a call.
+
+**First run's bugs, fixed.** The trampoline tested TCNTL's value where it meant the levels, so a main-loop call RTI'd
+twice and faulted on its own STI in user mode (0x2E at the call's `.Lu_last`); that also left `empty` dead, and the
+177 cycles first measured were a dead module's refusal. Write-through windows cost the gain about 2000 cycles a call:
+the windows are now write-back.
+
+**Not done.** Services from a module (all are plain calls, run in user mode: only pure ones work); IVHW still restarts
+the unit; the loader's use of the seam (`jim_os_module_unload` as the hook, the arena's place); ICPLB narrowing to the
+module's own code; a static `.jmod` check; the call's cost down (three events per call).
+
+## E221: Gates: an isolated module draws, the core checks and carries out each call (2026-12-08)
+
+**Question.** Can an isolated module call a service that writes the core's state (a drawing call, the UI kit's
+record) without being given that state? ADR 0019, "Gates"; PRM rev 2.2 p4-49 (EXCPT n is a service exception: RETX
+the next instruction, so a call can go on after it), Table 4-13 (EXCAUSE n for EXCPT n).
+
+**Done.** A gate is a stub (`isolate_gates.S`, from `core/os/isolated.def`): `R3 = n; EXCPT 14; RTS`. The exception
+handler saves the module's registers (R0-R3, P0, the callee-saved ones, RETS, USP, RETX) in the call's frame and ends
+the call with status 5 (SERVICE), from the main loop only (from the audio path: a fault, cause 0x0E). The core reads
+the gate's ten arguments (R0-R2, seven from the module's stack, which must lie in the call's context page), checks and
+copies them by the gate's signature (`gates.c`), carries the call out, and resumes the module at RETX with its
+registers, stack and RETS back and the gate's return in R0. Only `draw()` and `visual()` are served (`run_served`): a
+gate from any other callback is refused. `jim_path_check` (path.c) checks a module's path words and recomputes its box.
+
+**On the unit (jimos-os-isolatetest).** 100 gates (jim_ui_note) in one main-loop call: all served, 2 367-3 258
+cycles a gate over three runs (the same call made directly: 53-55). `bad_gate_audio` (a gate from the audio path):
+stopped, cause 0x0E. `bad_gate_mmr` (SWRST's address as the string): refused before the core read it, stopped. The
+other bad modules of E220 caught as before; audio late 0 throughout.
+
+**Not done.** The gate's cost down (an exception and a call's way in again: about 2 500 cycles).
+
+## E222: A call's frame off the stack; windows left in; the preempted call's stack given back (2026-12-08)
+
+**Stack.** With the merge onto the loader, the main loop's worst case was 3 372 + 1 064 bytes, over the 4 080. The
+call's frame (160 bytes) is now static, one a level (the audio path's in L1 bank A, the main loop's in SDRAM), and the
+gates are served by the core after the call stops (`run_served`, only for draw and visual), so the audio path's calls
+never reach a drawing call: 2 600 + 1 064, 416 free, as before isolation.
+
+**Windows left in.** After a call its windows stay; they're put back only for a main-loop call the audio path
+preempted while it was open. The main loop's empty isolated call: 738 -> 687 cycles. The audio path's test alternates
+modules, so its figure stays (729-976 min across images and runs).
+
+**A bug the unit found.** Chef isolated stopped 0.3-30 s after it was added, "read outside its memory (03C00FE4)", the
+second time `[8000 03C01000]`: a main-loop call (IPEND 0x8000, the main context page) touching the audio page, at
+`jim_curve_to`'s `RETS = [SP++]`. USP is one register: an audio-path call preempting chef's `visual()` set it to the
+audio page's stack and never put it back, so the main-loop call went on with the audio path's stack. `jim_op1_ucall`
+now keeps USP at the call (frame word 160) and restores it on the way out. A dead module's description now says the
+levels it was called from and its context page. `stack_main` in jimos-os-isolatetest (80 ms of work on its own stack,
+the audio path's isolated calls preempting it throughout) returns the right sum; chef isolated drew for minutes after.
+
+## E223: Privileges: manifest asks, owner grants (2026-12-08)
+
+**Done.** ADR 0019 option B (the owner, 2026-12-08). Grants in `system/privileged` (privilege.c), a module's id and
+its file's CRC-32; the loader links an isolated module against the isolated table (gates, substitutes, denied names
+refused at load with the name), opens its isolation, and asks on screen when its manifest asked (requests word, header
+bytes 120-123: the merge moved it off bytes 46-47, now the machine). The seeder grants the default set. CLI:
+`jimos module install --privileged | grant | revoke | list | info --target device`.
+
+**On the unit (jimos-os, RAM run, 36 modules seeded):** every seeded module "loaded (disk), privileged"; cpu line as
+before (all 58 per mille idle). `revoke org.jimos.chef`: "replaced org.jimos.chef (disk), isolated" at once;
+`grant`: "replaced ..., privileged". `remove` then `install` (no flag): loaded isolated, `list` "isolated", `info
+--target device` "not granted: isolated"; `remove`, `install --privileged`: loaded privileged at once. A chef built
+with `"privileged": true`, pushed: "asks for privileges: the owner is asked on screen", the pop-up shown, a blue click:
+"stays isolated (the owner said no)". In the simulator: tests/ui/privileges.jss (blue, no answer in 30 s, orange).
+Afterwards the unit's modules/ and system/ folders were emptied (the owner's next image starts with none).
+
+## E224: Chef isolated against privileged, on the unit (2026-12-08)
+
+**Setup.** jimos-os (RAM run), gears with chef after it on the synth, a C-E-G chord held, chef's page on screen.
+Figures from the log's 10-second reports (`jim_os_cpu`; display: frames, draw mean).
+
+| chef | chef, per mille | all, per mille | frames in 10 s | draw mean | late |
+|---|---|---|---|---|---|
+| isolated (revoked), 4 reports | 136 | 259 | 422-423 | 5.02 ms (list 3.34) | 0 |
+| privileged (granted), 3 reports | 136 | 255 | 422-423 | 4.66 ms (list 2.95) | 0 |
+| privileged, the first run (built-in figure, E219's setup differs) | 135 | 258 | | | 0 |
+
+**Result.** Chef's audio costs the same isolated (under the meter's 1 per mille, 1 160 cycles a block: its process is
+one call a block, about 1 000 cycles in and out). Its page costs 0.36 ms more a frame (its strokes are gates) and
+the panel keeps its 42 frames a second. (gears read 64-68 per mille in both: its share moves with the chord's voices.)
+
 ## E225: The default set as a payload in the image; no module linked in (2026-12-08)
 
 **Done** (ADR 0018, rewritten).
@@ -9947,114 +10058,3 @@ The chord spans two 10-second reports in each run, so the two reports are added.
   module linked in. Both runs code from SDRAM through the instruction cache (E109). The display's lateness counter
   read 1 in one window, as b4b9506's read 2 in one of its windows.
 - With chef present (the first start), chef took 111-119 per mille, as E219 measured.
-
-## E220: Loaded modules isolated: user mode, CPLB windows, the core timer's budget (2026-12-08)
-
-**Why.** The owner: "Loaded code needs a safety rule ... make sure that these modules are safe ... I want modules to
-be super performant". ADR 0019 (proposed) and SAFETY.md S10 (proposed) say what; this is the mechanism and its test.
-
-**The manuals.** PRM rev 2.2: user mode only with IPEND (bit 4 aside) zero, Table 3-1 p3-2; MMRs fault in user mode,
-p3-4; protected instructions, p16-3; RTI clears the highest IPEND bit, p4-50; `RETI = [SP++]` holds interrupts until
-the RTI, p4-63; deferred exceptions by RAISE, p4-82; EXCAUSE, Table 4-13 pp4-77 to 4-79; DCPLB_DATA's bits, p6-63;
-DCPLB_STATUS and DCPLB_FAULT_ADDR, pp6-67, 6-69 (crash.c read both STATUS registers as the fault addresses: fixed to
-0xFFE0000C and 0xFFE0100C); CYCLES writable in user mode, p21-29. HRM rev 1.2 ch. 11: the core timer (TCOUNT written
-only while stopped). Anomaly 05000494 (an EXCPT lost to an NMI): the return stub is `EXCPT 15; JUMP` to itself.
-
-**Built.** `isolate_entry.S` (the call, the return stub, the exception's and the timer's ends, IVG15 and IVG14 to
-rebuild the levels), `isolate.c` (the arena, windows in DCPLB 12-15, the timer and vectors), `crash_entry.S` (user-mode
-exceptions and arena misses sent to the isolated call's end; its save area kept in RETE, not USP, which a module owns),
-`cache.c` (no core page user-writable; DCPLB rotation ends at 11), the core's seam `jim/isolate.h` (a module watched,
-called, named and unloaded by the main loop). The test image `jimos-os-isolatetest` (`JIM_TEST_ISOLATE`): a gain
-module run isolated every audio block beside the same code called directly, an empty one for the call's cost, and five
-bad ones.
-
-**Result (the unit, RAM run, 6fff1d8).**
-- `bad_mmr` (reads DSPID, 0xFFE05000) from the audio path: "stopped: touched the hardware (FFE05000)" (EXCAUSE 0x23).
-- `bad_write` (writes a word of the core's L1 data): "wrote outside its memory (FF800078)"; the word unchanged.
-- `bad_spin` from the audio path, budget 0.5 ms: "took too long"; audio late 0.
-- `bad_spin_main` from the main loop, budget 100 ms: back after 40 003 224 cycles, its count 2 142 018 turns.
-- `bad_clock` (CYCLES + 2^30, then returns): returned 7, CYCLES moved 1284 over the call: repaired, not a fault.
-- Each named, the unload hook called, the OS on: audio "late 0" throughout, the screen drawing.
-- Costs (cycles, 2 s windows, about 700 blocks each): an empty callback isolated from the audio path 800 min / 810
-  mean, after another module (windows put in) 765 / 863, direct 1; from the main loop 666; the gain over 128 frames
-  isolated 3430 mean (2550 min), direct 1763 (1501). About 0.07 % of a block a call.
-
-**First run's bugs, fixed.** The trampoline tested TCNTL's value where it meant the levels, so a main-loop call RTI'd
-twice and faulted on its own STI in user mode (0x2E at the call's `.Lu_last`); that also left `empty` dead, and the
-177 cycles first measured were a dead module's refusal. Write-through windows cost the gain about 2000 cycles a call:
-the windows are now write-back.
-
-**Not done.** Services from a module (all are plain calls, run in user mode: only pure ones work); IVHW still restarts
-the unit; the loader's use of the seam (`jim_os_module_unload` as the hook, the arena's place); ICPLB narrowing to the
-module's own code; a static `.jmod` check; the call's cost down (three events per call).
-
-## E221: Gates: an isolated module draws, the core checks and carries out each call (2026-12-08)
-
-**Question.** Can an isolated module call a service that writes the core's state (a drawing call, the UI kit's
-record) without being given that state? ADR 0019, "Gates"; PRM rev 2.2 p4-49 (EXCPT n is a service exception: RETX
-the next instruction, so a call can go on after it), Table 4-13 (EXCAUSE n for EXCPT n).
-
-**Done.** A gate is a stub (`isolate_gates.S`, from `core/os/isolated.def`): `R3 = n; EXCPT 14; RTS`. The exception
-handler saves the module's registers (R0-R3, P0, the callee-saved ones, RETS, USP, RETX) in the call's frame and ends
-the call with status 5 (SERVICE), from the main loop only (from the audio path: a fault, cause 0x0E). The core reads
-the gate's ten arguments (R0-R2, seven from the module's stack, which must lie in the call's context page), checks and
-copies them by the gate's signature (`gates.c`), carries the call out, and resumes the module at RETX with its
-registers, stack and RETS back and the gate's return in R0. Only `draw()` and `visual()` are served (`run_served`): a
-gate from any other callback is refused. `jim_path_check` (path.c) checks a module's path words and recomputes its box.
-
-**On the unit (jimos-os-isolatetest).** 100 gates (jim_ui_note) in one main-loop call: all served, 2 367-3 258
-cycles a gate over three runs (the same call made directly: 53-55). `bad_gate_audio` (a gate from the audio path):
-stopped, cause 0x0E. `bad_gate_mmr` (SWRST's address as the string): refused before the core read it, stopped. The
-other bad modules of E220 caught as before; audio late 0 throughout.
-
-**Not done.** The gate's cost down (an exception and a call's way in again: about 2 500 cycles).
-
-## E222: A call's frame off the stack; windows left in; the preempted call's stack given back (2026-12-08)
-
-**Stack.** With the merge onto the loader, the main loop's worst case was 3 372 + 1 064 bytes, over the 4 080. The
-call's frame (160 bytes) is now static, one a level (the audio path's in L1 bank A, the main loop's in SDRAM), and the
-gates are served by the core after the call stops (`run_served`, only for draw and visual), so the audio path's calls
-never reach a drawing call: 2 600 + 1 064, 416 free, as before isolation.
-
-**Windows left in.** After a call its windows stay; they're put back only for a main-loop call the audio path
-preempted while it was open. The main loop's empty isolated call: 738 -> 687 cycles. The audio path's test alternates
-modules, so its figure stays (729-976 min across images and runs).
-
-**A bug the unit found.** Chef isolated stopped 0.3-30 s after it was added, "read outside its memory (03C00FE4)", the
-second time `[8000 03C01000]`: a main-loop call (IPEND 0x8000, the main context page) touching the audio page, at
-`jim_curve_to`'s `RETS = [SP++]`. USP is one register: an audio-path call preempting chef's `visual()` set it to the
-audio page's stack and never put it back, so the main-loop call went on with the audio path's stack. `jim_op1_ucall`
-now keeps USP at the call (frame word 160) and restores it on the way out. A dead module's description now says the
-levels it was called from and its context page. `stack_main` in jimos-os-isolatetest (80 ms of work on its own stack,
-the audio path's isolated calls preempting it throughout) returns the right sum; chef isolated drew for minutes after.
-
-## E223: Privileges: manifest asks, owner grants (2026-12-08)
-
-**Done.** ADR 0019 option B (the owner, 2026-12-08). Grants in `system/privileged` (privilege.c), a module's id and
-its file's CRC-32; the loader links an isolated module against the isolated table (gates, substitutes, denied names
-refused at load with the name), opens its isolation, and asks on screen when its manifest asked (requests word, header
-bytes 120-123: the merge moved it off bytes 46-47, now the machine). The seeder grants the default set. CLI:
-`jimos module install --privileged | grant | revoke | list | info --target device`.
-
-**On the unit (jimos-os, RAM run, 36 modules seeded):** every seeded module "loaded (disk), privileged"; cpu line as
-before (all 58 per mille idle). `revoke org.jimos.chef`: "replaced org.jimos.chef (disk), isolated" at once;
-`grant`: "replaced ..., privileged". `remove` then `install` (no flag): loaded isolated, `list` "isolated", `info
---target device` "not granted: isolated"; `remove`, `install --privileged`: loaded privileged at once. A chef built
-with `"privileged": true`, pushed: "asks for privileges: the owner is asked on screen", the pop-up shown, a blue click:
-"stays isolated (the owner said no)". In the simulator: tests/ui/privileges.jss (blue, no answer in 30 s, orange).
-Afterwards the unit's modules/ and system/ folders were emptied (the owner's next image starts with none).
-
-## E224: Chef isolated against privileged, on the unit (2026-12-08)
-
-**Setup.** jimos-os (RAM run), gears with chef after it on the synth, a C-E-G chord held, chef's page on screen.
-Figures from the log's 10-second reports (`jim_os_cpu`; display: frames, draw mean).
-
-| chef | chef, per mille | all, per mille | frames in 10 s | draw mean | late |
-|---|---|---|---|---|---|
-| isolated (revoked), 4 reports | 136 | 259 | 422-423 | 5.02 ms (list 3.34) | 0 |
-| privileged (granted), 3 reports | 136 | 255 | 422-423 | 4.66 ms (list 2.95) | 0 |
-| privileged, the first run (built-in figure, E219's setup differs) | 135 | 258 | | | 0 |
-
-**Result.** Chef's audio costs the same isolated (under the meter's 1 per mille, 1 160 cycles a block: its process is
-one call a block, about 1 000 cycles in and out). Its page costs 0.36 ms more a frame (its strokes are gates) and
-the panel keeps its 42 frames a second. (gears read 64-68 per mille in both: its share moves with the chord's voices.)

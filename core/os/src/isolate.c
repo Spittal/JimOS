@@ -908,7 +908,7 @@ JIM_COLD const char *jim_isolate_service(void)
         jim_str_copy(said.line, sizeof said.line, r->name);
         jim_str_append(said.line, sizeof said.line, " stopped");
         const char *lines[3] = { said.line, said.reason, "unloaded; the rest plays on" };
-        jim_os_crash(lines, 3);
+        jim_os_module_stopped(lines, 3);
         jim_str_copy(said.id, sizeof said.id, r->id);
         return said.id; /* one a pass */
     }

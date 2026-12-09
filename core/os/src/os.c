@@ -133,6 +133,7 @@ static struct {
     int colour;          /* which encoder's colour */
     char crash[JIM_OS_CRASH_LINES][JIM_UI_VALUE_MAX]; /* the crash page's lines (E69) */
     int crash_lines;     /* 0: no crash page */
+    int crash_stopped;   /* the page is a module stopped now (ADR 0019), not the last run's crash */
     int standby;         /* the power switch is off (E74), or the battery ran low (E83) */
     uint32_t low_since;  /* E83: when the battery-low page went up; 0: not shown */
     int dirty;           /* the whole scene changed */
@@ -1424,8 +1425,8 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
             lines[i] = os.crash[i];
         }
         jim_fill(c, 0, 0, os.width, os.height, JIM_BLACK);
-        jim_ui_help(c, "last run crashed", lines, os.crash_lines);
-        jim_ui_bar(c, "crashed", "any key: carry on", -1, -1, 0, 0);
+        jim_ui_help(c, os.crash_stopped ? "module stopped" : "last run crashed", lines, os.crash_lines);
+        jim_ui_bar(c, os.crash_stopped ? "stopped" : "crashed", "any key: carry on", -1, -1, 0, 0);
         jim_ui_note("crash", os.crash[0], 0, 0, 0, 0);
         return 1;
     }
@@ -3258,8 +3259,15 @@ void jim_os_crash(const char *const *lines, int count)
         jim_str_copy(os.crash[i], JIM_UI_VALUE_MAX, lines[i]);
     }
     os.crash_lines = count;
+    os.crash_stopped = 0;
     os.help = 0;
     os.dirty = 1;
+}
+
+void jim_os_module_stopped(const char *const *lines, int count)
+{
+    jim_os_crash(lines, count);
+    os.crash_stopped = 1;
 }
 
 int jim_os_standby(void)
