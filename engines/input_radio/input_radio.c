@@ -4,9 +4,10 @@
  * row. The receiver is the core's: tuning and seeking are requests (JIM_ACTION_RADIO_TUNE, _SEEK), and what it is
  * tuned to, its signal and whether it is busy come back in the state (state.radio), as the platform reports them.
  *
- * Tuning (blue, 10 units of 10 kHz a detent; shift + blue, 1) and gain (white, 1 dB a detent) count from what the state
- * says, or from the module's own last request while the state hasn't caught up with it (turns quicker than the
- * receiver reports). The frequency stops at the band's ends.
+ * Tuning (blue, 10 units of 10 kHz a detent; shift + blue, 1) and gain (white, 1 dB a detent) count from what the
+ * module asked for last; process() follows the state's (the receiver's frequency, the input's gain: whoever moved them,
+ * a seek included) once a request has landed, or after a while at the most (0.5 s for a tune, the receiver being slower;
+ * 0.1 s for the gain). So quick turns add up. The frequency stops at the band's ends.
  */
 #include "jim/engines/input_radio.h"
 
@@ -17,14 +18,17 @@
 #define SCOPE_FRAMES 1024u /* a column: 23 ms, so the waveform shows the last 1.5 s */
 #define GAIN_MIN (-48)
 #define GAIN_MAX 80
-#define COARSE 10 /* 100 kHz a detent */
+#define GAIN_HOLD 4410u  /* frames a gain request is given to land: 0.1 s */
+#define TUNE_HOLD 22050u /* and a tune: 0.5 s (the main loop hands it on, the receiver tunes, the core asks it) */
+#define COARSE 10        /* 100 kHz a detent */
 
 typedef struct input_radio {
     jim_scope scope;
     const jim_state *state;
     int (*post)(const void *self, const jim_action *action);
-    int16_t gain_seen, gain_want; /* the state's gain when last read; what was asked since */
-    uint16_t freq_seen, freq_want; /* the same for the frequency */
+    int16_t gain_want;  /* the gain to count from: the state's, or the last asked while it lands */
+    uint16_t freq_want; /* the frequency to count from, the same way */
+    uint32_t gain_hold, freq_hold; /* frames left before following the state again (0: following it) */
     uint8_t seeking;               /* the last request was a seek (the top row says "seeking" while busy) */
 } input_radio;
 
@@ -42,24 +46,21 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     jim_scope_init(&s->scope, SCOPE_FRAMES);
     s->state = config->state;
     s->post = config->post;
-    s->gain_seen = s->gain_want = s->state ? s->state->input.gain_half_db : 0;
-    s->freq_seen = s->state ? s->state->radio.freq : 0;
-    s->freq_want = s->freq_seen ? s->freq_seen : (uint16_t)JIM_INPUT_RADIO_START;
+    s->gain_want = s->state ? s->state->input.gain_half_db : 0;
+    s->freq_want = s->state && s->state->radio.freq ? s->state->radio.freq : (uint16_t)JIM_INPUT_RADIO_START;
+    s->gain_hold = s->freq_hold = 0;
     s->seeking = 0;
     ask(s, JIM_ACTION_SET_ROUTE, JIM_ROUTE_RADIO);
 }
 
 static void tune(input_radio *s, int32_t by)
 {
-    const uint16_t now = s->state->radio.freq;
-    if (now && now != s->freq_seen) { /* the receiver moved (a seek, a tune landed): from there */
-        s->freq_seen = s->freq_want = now;
-    }
     int32_t want = (int32_t)s->freq_want + by;
     want = want < (int32_t)JIM_RADIO_FREQ_MIN ? (int32_t)JIM_RADIO_FREQ_MIN
            : want > (int32_t)JIM_RADIO_FREQ_MAX ? (int32_t)JIM_RADIO_FREQ_MAX
                                                  : want;
     s->freq_want = (uint16_t)want;
+    s->freq_hold = TUNE_HOLD;
     s->seeking = 0;
     ask(s, JIM_ACTION_RADIO_TUNE, want);
 }
@@ -83,15 +84,14 @@ static void handle_event(void *state, const jim_event *e)
         break;
     case JIM_INPUT_RADIO_SEEK:
         s->seeking = 1;
+        s->freq_hold = 0; /* where the seek lands is the receiver's to say */
         ask(s, JIM_ACTION_RADIO_SEEK, e->value > 0 ? 1 : -1);
         break;
     case JIM_INPUT_RADIO_GAIN: {
-        if (s->state->input.gain_half_db != s->gain_seen) { /* the state moved (asked by anyone): from there */
-            s->gain_seen = s->gain_want = s->state->input.gain_half_db;
-        }
         int32_t want = s->gain_want + 2 * (int32_t)e->value;
         want = want < GAIN_MIN ? GAIN_MIN : want > GAIN_MAX ? GAIN_MAX : want;
         s->gain_want = (int16_t)want;
+        s->gain_hold = GAIN_HOLD;
         ask(s, JIM_ACTION_SET_INPUT_GAIN, want);
         break;
     }
@@ -110,6 +110,14 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
         out_right[i] = r;
     }
     jim_scope_feed(&s->scope, out_left, out_right, frames);
+    if (s->state) { /* what to count from: the state's, once a request has landed (or had its time) */
+        const int16_t gain = s->state->input.gain_half_db;
+        s->gain_hold = gain == s->gain_want || s->gain_hold <= frames ? 0u : s->gain_hold - frames;
+        s->gain_want = s->gain_hold ? s->gain_want : gain;
+        const uint16_t freq = s->state->radio.freq; /* 0: the receiver hasn't said */
+        s->freq_hold = freq == s->freq_want || s->freq_hold <= frames ? 0u : s->freq_hold - frames;
+        s->freq_want = s->freq_hold || !freq ? s->freq_want : freq;
+    }
 }
 
 /* The gain in words: "+6 dB", "-3.5 dB", "0 dB". */
@@ -123,7 +131,7 @@ static JIM_COLD void gain_words(int32_t half_db, char *text, uint32_t max)
     jim_str_append(text, (int)max, a & 1 ? ".5 dB" : " dB");
 }
 
-/* A frequency in words: 9370 is "93.70 mhz". */
+/* A frequency in words, MHz: 9370 is "93.70" (big in its block: no unit, an FM dial's way). */
 static JIM_COLD void freq_words(uint32_t freq, char *text, uint32_t max)
 {
     char n[12];
@@ -132,7 +140,6 @@ static JIM_COLD void freq_words(uint32_t freq, char *text, uint32_t max)
     jim_str_append(text, (int)max, (freq % 100u) < 10u ? ".0" : ".");
     jim_decimal(n, (int32_t)(freq % 100u));
     jim_str_append(text, (int)max, n);
-    jim_str_append(text, (int)max, " mhz");
 }
 
 /* The frequency shown: the receiver's, or (before it has said) where tuning starts. */

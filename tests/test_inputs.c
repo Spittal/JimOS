@@ -42,6 +42,14 @@ static void put(const jim_module *m)
     m->init(state, &config);
 }
 
+/* Silence through the module for `ms`: time for its requests to land (it then follows the state again). */
+static void settle(const jim_module *m, uint32_t ms)
+{
+    for (uint32_t done = 0; done < ms * 441u / 10u; done += 1024u) {
+        m->process(state, 0, 0, out_l, out_r, 1024u);
+    }
+}
+
 static void turn(const jim_module *m, uint8_t param, int detents)
 {
     const jim_event e = { 0, JIM_EVENT_TURN, 0, 0, param, (q15)detents };
@@ -117,8 +125,10 @@ static void test_gain(void)
         CHECK_EQ_I(host_state.input.gain_half_db, 6);
         m->show(state, gains[k], text, sizeof text);
         CHECK(jim_str_equal(text, "+3 dB"));
+        settle(m, 10); /* ours landed (a chunk saw the state hold it): the state's from now */
         const jim_action other = { JIM_ACTION_SET_INPUT_GAIN, 0, 0, -7 }; /* asked by someone else: from there */
         host_post(0, &other);
+        settle(m, 10);
         turn(m, gains[k], -1);
         CHECK_EQ_I(host_state.input.gain_half_db, -9);
         m->show(state, gains[k], text, sizeof text);
@@ -169,14 +179,15 @@ static void test_radio(void)
     int32_t v = 0;
     char text[16];
     CHECK_EQ_I(m->show(state, JIM_INPUT_RADIO_TUNE, text, sizeof text), (8750 - 6400) * 1000 / 4400);
-    CHECK(jim_str_equal(text, "87.50 mhz"));
+    CHECK(jim_str_equal(text, "87.50"));
     turn(m, JIM_INPUT_RADIO_TUNE, 2);
     CHECK_EQ_I(host_posted(JIM_ACTION_RADIO_TUNE, &v), 1);
     CHECK_EQ_I(v, 8770);
     const jim_action heard = { JIM_ACTION_HOST_RADIO, 0, 0, JIM_RADIO_PACK(9370, 45, 24, 0) }; /* the receiver says */
     host_post(0, &heard);
+    settle(m, 600); /* ours never landed: after half a second, the receiver's */
     m->show(state, JIM_INPUT_RADIO_TUNE, text, sizeof text);
-    CHECK(jim_str_equal(text, "93.70 mhz"));
+    CHECK(jim_str_equal(text, "93.70"));
     turn(m, JIM_INPUT_RADIO_TUNE, 1);
     host_posted(JIM_ACTION_RADIO_TUNE, &v);
     CHECK_EQ_I(v, 9380);
@@ -184,7 +195,7 @@ static void test_radio(void)
     host_posted(JIM_ACTION_RADIO_TUNE, &v);
     CHECK_EQ_I(v, 9377);
     m->show(state, JIM_INPUT_RADIO_FINE, text, sizeof text);
-    CHECK(jim_str_equal(text, "93.70 mhz")); /* what the receiver says, until it says otherwise */
+    CHECK(jim_str_equal(text, "93.70")); /* what the receiver says, until it says otherwise */
     turn(m, JIM_INPUT_RADIO_TUNE, 500);
     host_posted(JIM_ACTION_RADIO_TUNE, &v);
     CHECK_EQ_I(v, 10800);
@@ -194,7 +205,7 @@ static void test_radio(void)
     const jim_action low = { JIM_ACTION_HOST_RADIO, 0, 0, JIM_RADIO_PACK(6405, 8, 2, 0) };
     host_post(0, &low);
     m->show(state, JIM_INPUT_RADIO_TUNE, text, sizeof text);
-    CHECK(jim_str_equal(text, "64.05 mhz"));
+    CHECK(jim_str_equal(text, "64.05"));
     turn(m, JIM_INPUT_RADIO_SEEK, 2);
     CHECK_EQ_I(host_posted(JIM_ACTION_RADIO_SEEK, &v), 1);
     CHECK_EQ_I(v, 1);

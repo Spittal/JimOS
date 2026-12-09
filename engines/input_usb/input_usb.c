@@ -3,8 +3,9 @@
  * shown), passed through to the input channel (silence with none), and watched by a scope (jim/dsp/scope.h) for its
  * page's top row.
  *
- * Gain (white, endless): 1 dB a detent, asked of the core (JIM_ACTION_SET_INPUT_GAIN) from what the state says, or
- * from the module's own last request while the state hasn't caught up with it (turns quicker than a chunk).
+ * Gain (white, endless): 1 dB a detent, asked of the core (JIM_ACTION_SET_INPUT_GAIN). A turn counts from the gain
+ * the module asked for last; process() follows the state's (whoever asked) once its request has landed, or 0.1 s after
+ * it at the most (a request another changed first). So quick turns, faster than a chunk, add up.
  */
 #include "jim/engines/input_usb.h"
 
@@ -15,12 +16,14 @@
 #define SCOPE_FRAMES 1024u /* a column: 23 ms, so the waveform shows the last 1.5 s */
 #define GAIN_MIN (-48)
 #define GAIN_MAX 80
+#define GAIN_HOLD 4410u /* frames a request is given to land: 0.1 s */
 
 typedef struct input_usb {
     jim_scope scope;
     const jim_state *state;
     int (*post)(const void *self, const jim_action *action);
-    int16_t gain_seen, gain_want; /* the state's gain when last read; what was asked since */
+    int16_t gain_want;  /* the gain to count from: the state's, or the last asked while it lands */
+    uint32_t gain_hold; /* frames left before following the state again (0: following it) */
 } input_usb;
 
 static void ask(input_usb *s, uint8_t type, int32_t value)
@@ -37,7 +40,8 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     jim_scope_init(&s->scope, SCOPE_FRAMES);
     s->state = config->state;
     s->post = config->post;
-    s->gain_seen = s->gain_want = s->state ? s->state->input.gain_half_db : 0;
+    s->gain_want = s->state ? s->state->input.gain_half_db : 0;
+    s->gain_hold = 0;
     ask(s, JIM_ACTION_SET_ROUTE, JIM_ROUTE_USB);
 }
 
@@ -47,12 +51,10 @@ static void handle_event(void *state, const jim_event *e)
     if (e->type == JIM_EVENT_SHOWN && e->value) {
         ask(s, JIM_ACTION_SET_ROUTE, JIM_ROUTE_USB); /* its page shown: the platform's input is this one */
     } else if (e->type == JIM_EVENT_TURN && e->param == JIM_INPUT_USB_GAIN && s->state) {
-        if (s->state->input.gain_half_db != s->gain_seen) { /* the state moved (asked by anyone): from there */
-            s->gain_seen = s->gain_want = s->state->input.gain_half_db;
-        }
         int32_t want = s->gain_want + 2 * (int32_t)e->value;
         want = want < GAIN_MIN ? GAIN_MIN : want > GAIN_MAX ? GAIN_MAX : want;
         s->gain_want = (int16_t)want;
+        s->gain_hold = GAIN_HOLD;
         ask(s, JIM_ACTION_SET_INPUT_GAIN, want);
     }
 }
@@ -67,6 +69,11 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
         out_right[i] = r;
     }
     jim_scope_feed(&s->scope, out_left, out_right, frames);
+    if (s->state) { /* the gain to count from: the state's, once a request has landed (or had its time) */
+        const int16_t now = s->state->input.gain_half_db;
+        s->gain_hold = now == s->gain_want || s->gain_hold <= frames ? 0u : s->gain_hold - frames;
+        s->gain_want = s->gain_hold ? s->gain_want : now;
+    }
 }
 
 /* The gain in words: "+6 dB", "-3.5 dB", "0 dB". */

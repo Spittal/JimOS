@@ -1,0 +1,81 @@
+# The FM radio as an input (E212; the owner, 2026-12-08): chosen on shift + mic's list, heard, its page. Blue tunes
+# anywhere in 64.00-108.00 MHz, 100 kHz a detent, shift + blue 10 kHz; green seeks the next station (right up, left
+# down); white the input's gain. The receiver is the core's (ADR 0012): the module asks, and the page shows what the
+# receiver reports (the frequency, the signal, "seeking"). The simulator's pretend band: stations at 88.1, 90.3, 93.7,
+# 97.7, 101.6 and 106.8 MHz; a tune lands at once, a seek takes 300 ms. Goldens: golden/radio-*.png, looked at.
+
+wait 700ms
+down shift
+press mic
+up shift
+turn enc4 3
+expect ui list.selected == fm radio
+press enc4
+wait 200ms
+expect log os: input: fm radio
+expect ui bar.crumbs == input / fm radio
+expect ui input.monitor == on
+expect ui block.enc1.label == tuning
+expect ui block.enc1 == 87.50                  # where tuning starts (the receiver there, off any station)
+expect ui radio.signal == signal 8 snr 2
+expect ui block.enc2.label == seek
+expect ui block.enc3.label == gain
+
+# blue: 100 kHz a detent, onto a station
+turn enc1 6
+wait 200ms
+radio
+expect log sim: radio: 88.10 MHz, signal 45, snr 24
+expect ui block.enc1 == 88.10
+expect ui radio.signal == signal 45 snr 24
+expect screen golden/radio-tuned.png
+
+# shift + blue: 10 kHz a detent
+down shift
+expect ui block.shift.enc1.label == fine tuning
+turn enc1 -3
+up shift
+wait 200ms
+expect ui block.enc1 == 88.07
+expect ui radio.signal == signal 8 snr 2
+
+# green: seek up, busy for a while, then the next station
+turn enc2 1
+wait 100ms
+expect ui radio.signal == seeking
+expect ui block.enc2 == seeking
+expect screen golden/radio-seeking.png
+wait 400ms
+radio
+expect log sim: radio: 88.10 MHz, signal 45, snr 24
+expect ui block.enc1 == 88.10
+turn enc2 1                                    # again: 90.3
+wait 500ms
+expect ui block.enc1 == 90.30
+turn enc2 -1                                   # and down: back to 88.1
+wait 500ms
+expect ui block.enc1 == 88.10
+
+# tuning counts from where the receiver is now
+turn enc1 1
+wait 200ms
+expect ui block.enc1 == 88.20
+
+# the band's ends
+turn enc1 -300
+wait 200ms
+expect ui block.enc1 == 64.00
+turn enc1 500
+wait 200ms
+expect ui block.enc1 == 108.00
+
+# the mic key on its page: not heard, the page stays
+press mic
+wait 50ms
+expect ui input.monitor == off
+expect ui bar.crumbs == input / fm radio
+
+down help
+expect ui help == input / fm radio
+expect screen golden/radio-help.png
+up help
