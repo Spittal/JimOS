@@ -74,6 +74,8 @@ enum {
 /* ADR 0020's capabilities, the requests' bits 8-31 (tools/mkjmod.py's CAPABILITIES, in this order) */
 #define JIM_MODFILE_CAP_LOG 0x100u   /* "log": the log service (Open) */
 #define JIM_MODFILE_CAP_RADIO 0x200u /* "radio": the FM receiver (Open) */
+#define JIM_MODFILE_CAP_POWER 0x400u /* "power": the battery and USB power, read only (Open) */
+#define JIM_MODFILE_CAP_TIME 0x800u  /* "time": the date, the time of day, the time since start, read only (Open) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
 
 typedef struct jim_modfile_info {

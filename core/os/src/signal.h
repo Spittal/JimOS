@@ -34,6 +34,9 @@ typedef enum {
     JIM_SIGNAL_JACKS,        /* JIM_JACK_IN | JIM_JACK_OUT (jim/hal.h), once the platform can tell */
     JIM_SIGNAL_BATTERY,      /* percent, -1 none */
     JIM_SIGNAL_CHARGING,     /* 1, 0, -1 can't tell */
+    JIM_SIGNAL_POWER,        /* E244: the power service's other facts: low | on USB power << 1 */
+    JIM_SIGNAL_TIME,         /* E245: the time service's state to the minute: minute of the day | day << 11 | month << 16
+                              * | (year - 2000) << 20 | set << 28 (the seconds aren't signalled) */
     /* the OS's own */
     JIM_SIGNAL_LOAD_SHOWN,   /* the bottom bar's load meter as it looks (its fill and colour) */
     JIM_SIGNAL_SPEAKER,      /* 1 the speaker plays, 0 it is off (a cable in the output jack) */

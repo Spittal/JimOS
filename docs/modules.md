@@ -25,7 +25,7 @@ own shape:
   - You get one only when `module.json` declares its **capability**. Without it the pointer is null.
   - Open capabilities are always granted. Asked ones need the owner's yes. Privileged means everything, and only the
     owner grants it (ADR 0020, section 1).
-  - Built so far: `log`, `radio`.
+  - Built so far: `log`, `radio`, `power`, `time`.
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
 calls, so keep no pointers into it.
@@ -128,7 +128,7 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 - `description` is one line, at most 160 characters. `name` is at most 12 (`JIM_NAME_MAX`).
 - Optional fields:
   - `capabilities`: the services you use (ADR 0020). Each is written into the file's header, in the requests word's
-    bits 8-31. Known: `log`, `radio` (all Open). A name ADR 0020 plans but JimOS doesn't build yet is refused, saying so.
+    bits 8-31. Known: `log`, `radio`, `power`, `time` (all Open). A name ADR 0020 plans but JimOS doesn't build yet is refused, saying so.
   - `bulk_min`: the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or nothing).
   - `cpu`, once the measuring tool exists (ADR 0016 section 4).
   - `"privileged": true`, to ask for privileges. Only the owner grants them.
@@ -219,6 +219,8 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 |---|---|---|---|
 | `config->log` | `log` | none | `jim_log(log, level, text)` |
 | `config->radio` | `radio` | `freq`, `freq_min`, `freq_max` (10 kHz), `rssi`, `snr`, `busy` | `jim_radio_tune(radio, freq)`, `jim_radio_seek(radio, direction)` |
+| `config->power` | `power` | `percent`, `charging`, `low`, `usb` | none |
+| `config->time` | `time` | `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `set`, `day_seconds`, `uptime_s` | none (setting the clock: later, the owner's grant) |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
 and is taken after the call, if your file declares the capability (16 requests and posts a call).
@@ -255,6 +257,36 @@ jim_radio_tune(s->radio, 9370);                         /* 93.7 MHz; jim_radio_s
 - The receiver is powered while the input's route is the radio. The state follows what it reports, ten times a
   second then.
 - The FM input module (`modules/input_radio`) is built on it.
+
+**`power`** (Open; null on a platform with no battery): the battery, read only.
+
+```c
+s->power = config->power;                               /* in init */
+if (s->power && s->power->state->low) { /* about to run out: save what matters */ }
+```
+
+- `state->percent` is the charge, 0 to 100, an estimate; -1 until the platform has read it.
+- `state->charging`, `state->low` (the unit goes to standby soon) and `state->usb` are 0 or 1. `usb` is "on USB
+  power" as far as the platform can tell: on the OP-1 a computer's traffic on the port, or the battery charging (a
+  charger with a full battery reads 0).
+- The core keeps it from the gauge about once a second.
+
+**`time`** (Open): the date and the time of day from the unit's real-time clock, and the time since JimOS started.
+Read only.
+
+```c
+s->time = config->time;                                 /* in init */
+const jim_time_status *t = s->time->state;              /* t->hour, t->minute; t->uptime_s */
+```
+
+- `state->year` (2026), `month` (1-12), `day`, `weekday` (0 Monday to 6 Sunday), `hour`, `minute`, `second`.
+- `state->set` is 0 when the clock only counts from its reset: the date then means nothing. A set clock can still be
+  wrong; JimOS doesn't set it yet (that will be a capability the owner grants).
+- `state->year` is 0 on a platform with no clock. `state->uptime_s` counts on every platform.
+- In the main loop (`draw`, `idle`, `show`) the fields agree with each other. In `process()` read `day_seconds`
+  (seconds since midnight) or `uptime_s`: one word each.
+- The change signal follows the minute. A page showing seconds says `animating`.
+- `modules/status` is the example: a utility page with one row for each of these services' states.
 
 ## Drawing
 

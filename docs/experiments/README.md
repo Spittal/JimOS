@@ -10391,3 +10391,60 @@ host types to the services, one call in `jim_isolate_config` (`jim_services_isol
   ungranted file (`build:jmod/test/input_radio-1.0.1.jmod`, `module load build:PATH` new in the simulator) runs
   isolated, tunes and seeks.
 - `tools/stack_calls.json`: `tune` and `seek` under `services`. The worst-case stack is unchanged: 3676 of 4080.
+
+## E244: The power service (2026-12-09)
+
+`config->power`, a `jim_power_service` with only a state (read only): `percent` (0-100, -1 not known yet), `charging`,
+`low`, `usb`. Capability `power` (bit 10, `JIM_MODFILE_CAP_POWER`), Open.
+
+- **Kept current** by `services.c`'s `power_step`, every main-loop pass, from the core's existing `JIM_SIGNAL_BATTERY`
+  and `JIM_SIGNAL_CHARGING` (os.c feeds them from the platform once a second). What they don't carry is asked of the
+  platform once a second: `jim_hal_battery_low()` and the new `jim_hal_usb_power()`.
+- **`usb`** is the platform's answer or the charging. On the OP-1 `jim_hal_usb_power` is a computer's starts of frame
+  (`jim_op1_usb_sof_count`, any in the last 100 ms): a charger sends none, so a full battery on a charger reads 0. The
+  simulator answers -1 (can't tell), so `usb` is its `battery N charging`. Not checked on the unit yet.
+- **Change:** `JIM_SIGNAL_POWER` (low | usb << 1), with the battery's and the charging's signals.
+- **Null** only on a platform that answers `JIM_HAL_NO_BATTERY` (-2, new in `jim/hal.h`) for the battery's percent. -1
+  still means "no estimate yet": the unit answers it until the gauge's first reading, after the modules are put, so
+  the table is given and `percent` is -1.
+- One table for privileged and isolated modules: there is nothing to ask, and the state is the core's memory, which
+  an isolated module can read.
+
+## E245: The time service; the real-time clock through the HAL (2026-12-09)
+
+`config->time`, a `jim_time_service` with only a state: `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`,
+`set`, `day_seconds`, `uptime_s`. Capability `time` (bit 11), Open. Read only; setting the clock is ADR 0020's
+`time-set`, later.
+
+**The manual first** (HRM rev 1.2 ch. 14, the real-time clock):
+- p14-13, "Setting Time of Day": a read of RTC_STAT is always a coherent 32-bit value, so one read gives days, hours,
+  minutes and seconds that agree.
+- Figure 14-4, p14-20, and p14-7: RTC_STAT and RTC_PREN are **undefined** when the clock's supply first comes up. So
+  "was it ever set" can't be read from the chip. A first version took a day count under 365 as "never set", wrongly
+  assuming a reset to 0.
+
+**The HAL:** `int jim_hal_clock(jim_hal_datetime *out)`: the date and the time of day, `set`, or -1 with no clock.
+- The OP-1 (`rtc.c`'s `jim_rtc_read`): RTC_STAT read once, its days counted from 2010-01-01 (E84). `set` is a guess,
+  said so: the prescaler runs and the year is 2011 to 2099. E82 found this unit's clock years off: set, and wrong.
+- The simulator: a pretend clock on the virtual clock, counting from 2010-01-01 00:00:00, never set, until
+  `clock YYYY-MM-DD HH:MM:SS`; `clock none` takes it away.
+
+**The core** (`time_step`): reads the clock every 200 ms, works out the weekday (Sakamoto's method) and the seconds
+since midnight, and counts the seconds since start from the passes' own clock (which wraps after 49 days; the count
+doesn't). `JIM_SIGNAL_TIME` follows the minute, so every page isn't drawn again each second; a page showing seconds
+animates. Without a clock the service is still given (every platform counts time): `year` is 0.
+
+**Tearing:** the main loop writes the fields one by one, so `process()` (an interrupt on the unit) could read 13:59
+between 12:59 and 13:00. `day_seconds` and `uptime_s` are one word each for it. Documented in `jim/module.h`.
+
+**The states' memory:** the radio's, the power's and the time's are in `.sdram` with no initialisers (L1's bank A
+grew 16 bytes with them, by the L1 budget's check); `starting_values()` sets them before the first module is given a
+table, which on the unit is before `jim_os_start`.
+
+**`modules/status`** (new, `org.jimos.status`, a utility, not in the default set): one row for each state. It is the
+services' example and the unit's check. `tests/ui/status.jss` pushes it as `jimos module push --privileged` would
+(`module load build:PATH privileged`, new in the simulator).
+
+**Tests:** `tests/test_services.c` (power: null with no battery, given with one not read yet, the state and signal
+following; time: the date, midnight, weekdays over a leap day and the range's ends, never set, no clock, the time
+since start over a wrap); `modules/status/tests/test_status.c`; `tests/ui/status.jss`.

@@ -390,6 +390,36 @@ static inline int jim_radio_seek(const jim_radio_service *radio, int direction)
     return radio ? radio->seek(radio, direction) : -1;
 }
 
+/* The power (capability "power", Open; null on a platform without a battery): read only. The core keeps it from the
+ * platform's gauge, about once a second. */
+typedef struct jim_power_status {
+    int8_t percent;   /* the battery's charge, 0-100 (an estimate); -1: not known yet */
+    uint8_t charging; /* the battery is charging */
+    uint8_t low;      /* it is about to run out: the unit goes to standby soon */
+    uint8_t usb;      /* on USB power, as far as the platform can tell: a computer is connected, or it charges */
+} jim_power_status;
+typedef struct jim_power_service {
+    const jim_power_status *state;
+} jim_power_service;
+
+/* The time (capability "time", Open; null on a platform without a clock): the date and the time of day from the
+ * platform's real-time clock, and the seconds since JimOS started. Read only (setting the clock will be a capability
+ * the owner grants: ADR 0020's `time-set`). The core reads the clock a few times a second. In the main loop (draw,
+ * idle, show) the fields agree; in process() read `day_seconds` or `uptime_s`, one word each. The signal follows the
+ * minute: a page showing seconds says `animating`. */
+typedef struct jim_time_status {
+    uint16_t year;        /* 2026 */
+    uint8_t month, day;   /* 1-12, 1-31 */
+    uint8_t hour, minute, second;
+    uint8_t weekday;      /* 0 Monday .. 6 Sunday */
+    uint8_t set;          /* 1: the clock was set at some time; 0: it counts from its reset, the date means nothing */
+    uint32_t day_seconds; /* seconds since midnight */
+    uint32_t uptime_s;    /* seconds since JimOS started */
+} jim_time_status;
+typedef struct jim_time_service {
+    const jim_time_status *state;
+} jim_time_service;
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -417,6 +447,8 @@ typedef struct jim_module_config {
     uint32_t installed_count;
     const jim_log_service *log; /* the log service ("log"), or null */
     const jim_radio_service *radio; /* the FM receiver ("radio"), or null */
+    const jim_power_service *power; /* the battery and USB power ("power"), or null */
+    const jim_time_service *time;   /* the date, the time of day, the time since start ("time"), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

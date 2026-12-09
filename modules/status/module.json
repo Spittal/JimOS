@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "org.jimos.status",
+  "version": "1.0.0",
+  "kind": "utility",
+  "abi": 1,
+  "name": "status",
+  "description": "Status: a utility page showing what the core's services say of the unit: the time, the battery.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "power",
+    "time"
+  ]
+}

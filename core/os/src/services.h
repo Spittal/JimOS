@@ -16,6 +16,8 @@
 /* The states, as modules read them. Written by services.c (main loop) but for what the audio path decides or measures
  * (audio.c). */
 extern jim_radio_status jim_service_radio;
+extern jim_power_status jim_service_power;
+extern jim_time_status jim_service_time;
 
 /* At start (jim_os_start): which services this platform has, their states at their starting values. */
 void jim_services_init(uint32_t now_ms);

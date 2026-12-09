@@ -16,6 +16,9 @@
  * square of the knob's travel (half way: -12 dB; a quarter: -24 dB). */
 uint16_t jim_volume_gain(uint32_t raw);
 
+/* The knob's position as last read, 0 (fully down) to 1000 (fully up); -1 before the first reading. */
+int jim_volume_position(void);
+
 /* Call from the main loop once the codec's outputs are on: the first call sets the gain and the headphones to
  * 0 dB; then the knob is read every 20 ms and the gain follows it. */
 void jim_volume_poll(uint32_t now_ms);

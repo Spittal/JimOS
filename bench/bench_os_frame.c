@@ -226,6 +226,22 @@ int jim_hal_radio_seek(int up)
     return -1;
 }
 
+int jim_hal_usb_power(void)
+{
+    return -1;
+}
+
+int jim_hal_clock(jim_hal_datetime *out)
+{
+    (void)out;
+    return -1;
+}
+
+int jim_hal_volume(void)
+{
+    return -1;
+}
+
 int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
 {
     (void)freq;

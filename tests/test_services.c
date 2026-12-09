@@ -99,6 +99,34 @@ int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *b
     return 0;
 }
 
+static int hal_percent, hal_low, hal_usb;
+static jim_hal_datetime hal_now;
+static int hal_has_clock;
+
+int jim_hal_battery_percent(void)
+{
+    return hal_percent;
+}
+
+int jim_hal_battery_low(void)
+{
+    return hal_low;
+}
+
+int jim_hal_usb_power(void)
+{
+    return hal_usb;
+}
+
+int jim_hal_clock(jim_hal_datetime *out)
+{
+    if (!hal_has_clock) {
+        return -1;
+    }
+    *out = hal_now;
+    return 0;
+}
+
 static const jim_module hum = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_INPUT, .id = "com.example.hum",
                                 .name = "hum" };
 
@@ -110,6 +138,156 @@ static void fresh(void)
     queue_full = 0;
     radio_type = 0;
     hal_radio = (hal_radio_t){ .has = 1, .freq = 8750, .rssi = 8, .snr = 2 };
+    hal_percent = -1;
+    hal_low = 0;
+    hal_usb = -1;
+    hal_has_clock = 0;
+    jim_services_init(0); /* again: the states as this platform has them */
+}
+
+/* ---- the power (E244) ---- */
+
+static void power_only_with_the_capability_and_a_battery(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_POWER;
+    jim_services_config(&hum, &c);
+    CHECK(c.power == 0);
+    caps = JIM_MODFILE_CAP_POWER;
+    hal_percent = JIM_HAL_NO_BATTERY;
+    jim_services_config(&hum, &c);
+    CHECK(c.power == 0); /* a platform with no battery at all */
+    hal_percent = -1;    /* a battery not read yet (the unit at start) */
+    jim_services_config(&hum, &c);
+    CHECK(c.power != 0);
+    CHECK_EQ_I(c.power->state->percent, -1);
+    const jim_power_service *direct = c.power;
+    jim_services_isolated(&c);
+    CHECK(c.power == direct); /* read only: the same table isolated */
+}
+
+static void power_follows_the_signals_and_the_platform(void)
+{
+    fresh();
+    const jim_power_status *p = &jim_service_power;
+    jim_signal_set(JIM_SIGNAL_BATTERY, 62); /* os.c feeds these from the platform, once a second */
+    jim_signal_set(JIM_SIGNAL_CHARGING, 0);
+    jim_services_tick(10);
+    CHECK_EQ_I(p->percent, 62);
+    CHECK_EQ_I(p->charging, 0);
+    CHECK_EQ_I(p->low, 0);
+    CHECK_EQ_I(p->usb, 0);
+    jim_signal_set(JIM_SIGNAL_CHARGING, 1);
+    uint32_t rev = jim_signals_revision();
+    jim_services_tick(20);
+    CHECK_EQ_I(p->charging, 1);
+    CHECK_EQ_I(p->usb, 1); /* charging: on USB power, whatever the platform can tell */
+    CHECK(jim_signals_revision() != rev); /* its own signal moved: a page showing it is drawn again */
+    jim_signal_set(JIM_SIGNAL_CHARGING, 0);
+    hal_usb = 1; /* a computer, the battery full */
+    hal_low = 0;
+    jim_services_tick(500);
+    CHECK_EQ_I(p->usb, 0); /* the platform is asked once a second */
+    jim_services_tick(1100);
+    CHECK_EQ_I(p->usb, 1);
+    CHECK_EQ_I(p->charging, 0);
+    hal_usb = 0;
+    hal_low = 1;
+    jim_signal_set(JIM_SIGNAL_BATTERY, 2);
+    rev = jim_signals_revision();
+    jim_services_tick(2200);
+    CHECK_EQ_I(p->low, 1);
+    CHECK_EQ_I(p->usb, 0);
+    CHECK_EQ_I(p->percent, 2);
+    CHECK(jim_signals_revision() != rev);
+    rev = jim_signals_revision();
+    jim_services_tick(3300);
+    CHECK_EQ_I(jim_signals_revision(), rev); /* nothing changed: nothing drawn again */
+    jim_signal_set(JIM_SIGNAL_BATTERY, 250); /* out of range: kept to 0-100 */
+    jim_services_tick(3400);
+    CHECK_EQ_I(p->percent, 100);
+    jim_signal_set(JIM_SIGNAL_BATTERY, -1);
+    jim_services_tick(3500);
+    CHECK_EQ_I(p->percent, -1);
+}
+
+/* ---- the time (E245) ---- */
+
+static void time_only_with_the_capability(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_TIME;
+    jim_services_config(&hum, &c);
+    CHECK(c.time == 0);
+    caps = JIM_MODFILE_CAP_TIME;
+    jim_services_config(&hum, &c);
+    CHECK(c.time != 0); /* given without a clock too: every platform counts the time since start */
+    CHECK_EQ_I(c.time->state->year, 0);
+    CHECK_EQ_I(c.time->state->set, 0);
+}
+
+static void time_follows_the_clock(void)
+{
+    fresh();
+    const jim_time_status *t = &jim_service_time;
+    hal_has_clock = 1;
+    hal_now = (jim_hal_datetime){ 2026, 12, 9, 23, 59, 58, 1 };
+    jim_services_init(5000); /* the passes' clock needn't start at 0 */
+    CHECK_EQ_I(t->year, 2026);
+    CHECK_EQ_I(t->month, 12);
+    CHECK_EQ_I(t->day, 9);
+    CHECK_EQ_I(t->hour, 23);
+    CHECK_EQ_I(t->minute, 59);
+    CHECK_EQ_I(t->second, 58);
+    CHECK_EQ_I(t->weekday, 2); /* a Wednesday */
+    CHECK_EQ_I(t->set, 1);
+    CHECK_EQ_I(t->day_seconds, 23 * 3600 + 59 * 60 + 58);
+    CHECK_EQ_I(t->uptime_s, 0);
+    uint32_t rev = jim_signals_revision();
+    hal_now.second = 59;
+    jim_services_tick(5100); /* within 200 ms: the clock isn't read again */
+    CHECK_EQ_I(t->second, 58);
+    jim_services_tick(6000);
+    CHECK_EQ_I(t->second, 59);
+    CHECK_EQ_I(t->uptime_s, 1);
+    CHECK_EQ_I(jim_signals_revision(), rev); /* a second: not signalled */
+    hal_now = (jim_hal_datetime){ 2026, 12, 10, 0, 0, 0, 1 };
+    jim_services_tick(7000);
+    CHECK_EQ_I(t->day, 10);
+    CHECK_EQ_I(t->weekday, 3);
+    CHECK_EQ_I(t->day_seconds, 0);
+    CHECK_EQ_I(t->uptime_s, 2);
+    CHECK(jim_signals_revision() != rev); /* the minute: a page showing the time is drawn again */
+    /* weekdays over a leap day and a year's end */
+    static const struct {
+        uint16_t y;
+        uint8_t m, d, weekday;
+    } days[] = { { 2010, 1, 1, 4 }, { 2024, 2, 29, 3 }, { 2024, 3, 1, 4 }, { 2026, 12, 31, 3 }, { 2027, 1, 1, 4 },
+                 { 2000, 1, 1, 5 }, { 2099, 12, 31, 3 } };
+    for (unsigned i = 0; i < sizeof days / sizeof days[0]; i++) {
+        hal_now = (jim_hal_datetime){ days[i].y, days[i].m, days[i].d, 12, 0, 0, 1 };
+        jim_services_tick(8000 + 1000 * i);
+        CHECK_EQ_I(t->weekday, days[i].weekday);
+    }
+    /* never set: said, the date still what the clock counts */
+    hal_now = (jim_hal_datetime){ 2010, 1, 1, 0, 0, 7, 0 };
+    jim_services_tick(20000);
+    CHECK_EQ_I(t->set, 0);
+    CHECK_EQ_I(t->year, 2010);
+    hal_has_clock = 0; /* the clock gone (a platform has one or not; the simulator can take it away) */
+    jim_services_tick(21000);
+    CHECK_EQ_I(t->year, 0);
+    CHECK_EQ_I(t->day_seconds, 0);
+    /* the time since start goes on over the passes' clock wrapping (49 days), and over a long pass */
+    jim_services_init(0xFFFFF000u);
+    jim_services_tick(0xFFFFF000u + 2500u);
+    CHECK_EQ_I(t->uptime_s, 2);
+    jim_services_tick(0x00000800u); /* wrapped: 6144 ms after the start */
+    CHECK_EQ_I(t->uptime_s, 6);
+    jim_services_tick(0x00000800u + 3600000u);
+    CHECK_EQ_I(t->uptime_s, 3606);
 }
 
 /* ---- the radio (E243) ---- */
@@ -256,5 +434,9 @@ int main(void)
     RUN(radio_requests_checked_and_posted);
     RUN(radio_isolated_requests_need_the_capability);
     RUN(radio_state_follows_the_receiver);
+    RUN(power_only_with_the_capability_and_a_battery);
+    RUN(power_follows_the_signals_and_the_platform);
+    RUN(time_only_with_the_capability);
+    RUN(time_follows_the_clock);
     return test_summary();
 }

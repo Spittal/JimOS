@@ -22,6 +22,22 @@ static void date_of(uint32_t days, int32_t *y, uint32_t *m, uint32_t *d)
     *y = (int32_t)yoe + era * 400 + (*m <= 2u ? 1 : 0);
 }
 
+int jim_rtc_read(jim_hal_datetime *out)
+{
+    const uint32_t stat = RTC_STAT; /* one read: days, hours, minutes and seconds agree */
+    int32_t y;
+    uint32_t m, d;
+    date_of(stat >> 17, &y, &m, &d);
+    out->year = (uint16_t)y;
+    out->month = (uint8_t)m;
+    out->day = (uint8_t)d;
+    out->hour = (uint8_t)((stat >> 12) & 0x1Fu);
+    out->minute = (uint8_t)((stat >> 6) & 0x3Fu);
+    out->second = (uint8_t)(stat & 0x3Fu);
+    out->set = (RTC_PREN & 1u) && y >= 2011 && y <= 2099; /* rtc.h: a guess, the best there is */
+    return 0;
+}
+
 static uint32_t next_ms;
 static int started;
 

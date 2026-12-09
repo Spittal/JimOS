@@ -15,14 +15,41 @@
 #include "jim/modfile.h"
 #include "jim/os.h"
 
-#define RADIO_POLL_MS 100u /* how often the receiver is asked while it is the input */
+#if defined(__bfin__)
+#define MAIN_LOOP_DATA __attribute__((section(".sdram"))) /* written by the main loop, read now and then: SDRAM, zeroed */
+#else
+#define MAIN_LOOP_DATA
+#endif
 
-jim_radio_status jim_service_radio = { 0, JIM_RADIO_FREQ_MIN, JIM_RADIO_FREQ_MAX, 0, 0, 0 };
+#define RADIO_POLL_MS 100u  /* how often the receiver is asked while it is the input */
+#define POWER_POLL_MS 1000u /* the platform's battery facts the signals don't carry (low, USB power) */
+#define TIME_POLL_MS 200u   /* the real-time clock: a second is never shown more than this late */
+
+/* No initialisers (.sdram is zeroed at start; L1's data is nearly full): starting_values sets them before the first
+ * module is given one. */
+jim_radio_status jim_service_radio MAIN_LOOP_DATA;
+jim_power_status jim_service_power MAIN_LOOP_DATA;
+jim_time_status jim_service_time MAIN_LOOP_DATA;
 
 static struct {
+    uint8_t ready;       /* the states hold their starting values */
     uint32_t radio_next; /* ms: when to ask the receiver again while the route is the radio */
     uint8_t radio_poll;  /* ask it now (a request was handed to it, or it became the input) */
-} sv;
+    uint32_t power_next; /* ms: when to ask the platform about the battery again */
+    uint8_t low, usb;    /* what it said */
+    uint32_t time_next;  /* ms: when to read the clock again */
+    uint32_t up_last_ms; /* the time since start, counted from the passes' own clock (which wraps: 49 days) */
+    uint32_t up_ms;      /* milliseconds of it not yet a second */
+} sv MAIN_LOOP_DATA;
+
+/* The states before the platform has said anything: the band's limits, a battery not known yet, no date. */
+JIM_COLD static void starting_values(void)
+{
+    jim_service_radio = (jim_radio_status){ 0, JIM_RADIO_FREQ_MIN, JIM_RADIO_FREQ_MAX, 0, 0, 0 };
+    jim_service_power = (jim_power_status){ -1, 0, 0, 0 };
+    jim_service_time = (jim_time_status){ 0 };
+    sv.ready = 1;
+}
 
 /* ---- requests: checked here (so the asker hears a refusal), again by the reducer ---- */
 
@@ -58,6 +85,9 @@ static int iso_radio_seek(const jim_radio_service *radio, int direction)
 
 static const jim_radio_service radio_table = { &jim_service_radio, radio_tune, radio_seek };
 static const jim_radio_service iso_radio_table = { &jim_service_radio, iso_radio_tune, iso_radio_seek };
+/* Read only: one table for a privileged and an isolated module alike (its state is the core's, readable by both). */
+static const jim_power_service power_table = { &jim_service_power };
+static const jim_time_service time_table = { &jim_service_time };
 
 /* The capability a request needs (jim/modfile.h's bit), or 0: not a service's request. */
 static uint32_t capability_of(uint8_t type)
@@ -92,7 +122,12 @@ JIM_COLD static int has_radio(void)
 JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config)
 {
     const uint32_t caps = jim_os_module_capabilities(m);
+    if (!sv.ready) { /* a module put before jim_os_start (the platform's modules folder) */
+        starting_values();
+    }
     config->radio = (caps & JIM_MODFILE_CAP_RADIO) && has_radio() ? &radio_table : 0;
+    config->power = (caps & JIM_MODFILE_CAP_POWER) && jim_hal_battery_percent() != JIM_HAL_NO_BATTERY ? &power_table : 0;
+    config->time = caps & JIM_MODFILE_CAP_TIME ? &time_table : 0; /* every platform counts the time since start */
 }
 
 JIM_COLD void jim_services_isolated(jim_module_config *config)
@@ -104,9 +139,15 @@ JIM_COLD void jim_services_isolated(jim_module_config *config)
 
 JIM_COLD void jim_services_init(uint32_t now_ms)
 {
-    jim_service_radio = (jim_radio_status){ 0, JIM_RADIO_FREQ_MIN, JIM_RADIO_FREQ_MAX, 0, 0, 0 };
+    starting_values();
     sv.radio_poll = 0;
     sv.radio_next = now_ms;
+    sv.power_next = now_ms;
+    sv.low = sv.usb = 0;
+    sv.time_next = now_ms;
+    sv.up_last_ms = now_ms;
+    sv.up_ms = 0;
+    jim_services_tick(now_ms); /* the states as the platform has them now, before any module reads one */
 }
 
 JIM_COLD void jim_services_radio_asked(void)
@@ -150,7 +191,75 @@ JIM_COLD static void radio_step(uint32_t now_ms)
     }
 }
 
+/* E244: the power service's state, from the core's battery and charging signals (os.c feeds them from the platform
+ * once a second) and what the platform says besides: low, and on USB power (a computer's traffic, or charging). */
+JIM_COLD static void power_step(uint32_t now_ms)
+{
+    if ((int32_t)(now_ms - sv.power_next) >= 0) {
+        sv.power_next = now_ms + POWER_POLL_MS;
+        sv.low = jim_hal_battery_low() != 0;
+        sv.usb = jim_hal_usb_power() == 1;
+    }
+    const int32_t percent = jim_signal_get(JIM_SIGNAL_BATTERY);
+    const int charging = jim_signal_get(JIM_SIGNAL_CHARGING) == 1;
+    jim_service_power.percent = (int8_t)(percent < 0 ? -1 : percent > 100 ? 100 : percent);
+    jim_service_power.charging = (uint8_t)charging;
+    jim_service_power.low = sv.low;
+    jim_service_power.usb = (uint8_t)(sv.usb || charging);
+    jim_signal_set(JIM_SIGNAL_POWER, jim_service_power.low | jim_service_power.usb << 1);
+}
+
+/* 0 Monday .. 6 Sunday (Sakamoto's method; main loop: its divisions are by constants). */
+JIM_COLD static uint8_t weekday_of(uint32_t y, uint32_t m, uint32_t d)
+{
+    static const uint8_t t[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+    if (m < 1u || m > 12u) {
+        return 0;
+    }
+    y -= m < 3u;
+    return (uint8_t)((y + y / 4u - y / 100u + y / 400u + t[m - 1u] + d + 6u) % 7u);
+}
+
+/* E245: the time service's state: the seconds since start counted from the passes' clock, the date and the time of day
+ * from the platform's real-time clock (read only). The signal follows the minute. */
+JIM_COLD static void time_step(uint32_t now_ms)
+{
+    sv.up_ms += now_ms - sv.up_last_ms;
+    sv.up_last_ms = now_ms;
+    if (sv.up_ms >= 1000u) {
+        jim_service_time.uptime_s += sv.up_ms / 1000u;
+        sv.up_ms %= 1000u;
+    }
+    if ((int32_t)(now_ms - sv.time_next) < 0) {
+        return;
+    }
+    sv.time_next = now_ms + TIME_POLL_MS;
+    jim_hal_datetime d;
+    jim_time_status *t = &jim_service_time;
+    if (jim_hal_clock(&d) != 0) { /* no clock here: the year 0, never set; only the time since start */
+        t->year = 0;
+        t->month = t->day = t->hour = t->minute = t->second = t->weekday = t->set = 0;
+        t->day_seconds = 0;
+        jim_signal_set(JIM_SIGNAL_TIME, 0);
+        return;
+    }
+    t->year = d.year;
+    t->month = d.month;
+    t->day = d.day;
+    t->hour = d.hour;
+    t->minute = d.minute;
+    t->second = d.second;
+    t->weekday = weekday_of(d.year, d.month, d.day);
+    t->set = d.set != 0;
+    t->day_seconds = (uint32_t)d.hour * 3600u + (uint32_t)d.minute * 60u + d.second;
+    jim_signal_set(JIM_SIGNAL_TIME, (int32_t)((uint32_t)d.hour * 60u + d.minute) | (int32_t)d.day << 11 |
+                                        (int32_t)d.month << 16 | (int32_t)((d.year - 2000u) & 0xFFu) << 20 |
+                                        (int32_t)(d.set != 0) << 28);
+}
+
 JIM_COLD void jim_services_tick(uint32_t now_ms)
 {
     radio_step(now_ms);
+    power_step(now_ms);
+    time_step(now_ms);
 }

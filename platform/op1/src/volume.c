@@ -23,6 +23,15 @@ uint16_t jim_volume_gain(uint32_t raw)
 }
 
 static uint32_t next_poll, last_raw = 0xFFFFu, failures, logged_at, moved_at;
+
+int jim_volume_position(void)
+{
+    if (last_raw > 0xFFu) {
+        return -1;
+    }
+    const uint32_t travel = last_raw <= KNOB_UP ? SPAN : last_raw >= KNOB_DOWN ? 0u : KNOB_DOWN - last_raw;
+    return (int)(travel * 1000u / SPAN);
+}
 static int started;
 
 void jim_volume_poll(uint32_t now_ms)

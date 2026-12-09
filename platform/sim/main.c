@@ -34,6 +34,9 @@
  *   expect audio active      the sound's peak over the last 100 ms is above -60 dBFS ("silent": below it)
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
+ *   clock YYYY-MM-DD HH:MM:SS   the real-time clock set so, running from now (E245; until then it counts from
+ *                               2010-01-01 00:00:00, never set); "clock none": no clock here
+ *   volume N                    the volume knob at N, 0-1000, from now (E247); "volume none": no knob here
  *   tilt X Y Z                  the accelerometer reads X, Y, Z milli-g from now (M7); "tilt none": no accelerometer
  *   jack [in] [out]             the jacks holding a cable from now (E198): "jack" alone none; "jack none": can't tell
  *   radio                       logs the pretend FM receiver's status (E212: stations at 88.1, 90.3, 93.7, 97.7, 101.6
@@ -62,7 +65,8 @@
  *                            runs, replacing the module of its id where it is: NAME is a library built beside the
  *                            simulator (modules/NAME.so), PATH any other, or a host module file (a .jmod: its header's
  *                            capabilities with it, ADR 0020; `jimos module push --target sim` writes one;
- *                            build:PATH: one the build made beside the simulator, build:jmod/ID.jmod)
+ *                            build:PATH: one the build made beside the simulator, build:jmod/ID.jmod; a module
+ *                            file followed by `privileged`: as `jimos module push --privileged`, E237)
  *   module unload ID         the module loaded with that id gone (its file's version back, if the folder has one)
  *   boot seed NAME|none      first in a session only (before any other command): as --seed
  *   seed NAME|none           the seed rules again with another default set (build/host/platform/sim/seed-NAME.bin),
@@ -197,6 +201,59 @@ int jim_hal_battery_low(void)
 int jim_hal_battery_percent(void)
 {
     return battery_percent;
+}
+
+int jim_hal_usb_power(void)
+{
+    return -1; /* can't tell: the core goes by the charging ("battery PERCENT charging") */
+}
+
+/* E245: a pretend real-time clock: never set, counting from 2010-01-01 00:00:00 at the session's start, until a "clock"
+ * command sets it ("clock none": no clock here). It runs on the virtual clock, so sessions stay deterministic. */
+static struct {
+    int none, set;
+    uint32_t days;    /* since 2010-01-01, at `at_ms` */
+    uint32_t seconds; /* of the day, at `at_ms` */
+    uint32_t at_ms;
+} sim_clock;
+
+static uint32_t days_from_civil(int y, unsigned m, unsigned d) /* days since 2010-01-01 */
+{
+    y -= m <= 2;
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = (unsigned)(y - era * 400);
+    const unsigned doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (uint32_t)(era * 146097 + (int)doe - 719468 - 14610);
+}
+
+int jim_hal_clock(jim_hal_datetime *out)
+{
+    if (sim_clock.none) {
+        return -1;
+    }
+    const uint32_t s = sim_clock.seconds + (now_ms - sim_clock.at_ms) / 1000u;
+    const int z = (int)(sim_clock.days + s / 86400u) + 14610 + 719468;
+    const int era = z / 146097;
+    const unsigned doe = (unsigned)(z - era * 146097);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    out->day = (uint8_t)(doy - (153 * mp + 2) / 5 + 1);
+    out->month = (uint8_t)(mp < 10 ? mp + 3 : mp - 9);
+    out->year = (uint16_t)((int)yoe + era * 400 + (out->month <= 2));
+    out->hour = (uint8_t)(s % 86400u / 3600u);
+    out->minute = (uint8_t)(s % 3600u / 60u);
+    out->second = (uint8_t)(s % 60u);
+    out->set = (uint8_t)sim_clock.set;
+    return 0;
+}
+
+static int volume_knob = -1; /* E247: no volume knob here until a "volume" command */
+
+int jim_hal_volume(void)
+{
+    return volume_knob;
 }
 
 static int jacks = -1; /* E198: the platform can't tell until a "jack" command */
@@ -669,6 +726,8 @@ static void release_library(void *handle)
 
 /* A host module file (a .jmod, JIM_MODFILE_MACHINE_HOST: tools/mkjmod.py host) at `path`, loaded as the unit loads a
  * pushed one (jim_os_module_load): its header's capabilities (ADR 0020) and privilege request with it. */
+static int load_privileged; /* "module load PATH privileged": the developer's push --privileged (E237) */
+
 static int load_module_file(const char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -683,7 +742,8 @@ static int load_module_file(const char *path)
         fclose(f);
     }
     char why[96] = "";
-    if (!ok || jim_os_module_load(data, (uint32_t)n, "sim", why, sizeof why) != 0) {
+    if (!ok || (load_privileged ? jim_os_module_load_privileged(data, (uint32_t)n, "sim", why, sizeof why)
+                                : jim_os_module_load(data, (uint32_t)n, "sim", why, sizeof why)) != 0) {
         char line[256];
         snprintf(line, sizeof line, "module load: %s", ok ? why : "can't read the module file");
         jim_hal_log(JIM_LOG_WARN, "sim", line);
@@ -1126,7 +1186,10 @@ static void run_line(char *line)
             } else {
                 snprintf(path, sizeof path, "%smodules/%s.so", exe_dir, what);
             }
+            const char *how = strtok(NULL, " \t\r\n");
+            load_privileged = how && !strcmp(how, "privileged");
             (void)load_library(path);
+            load_privileged = 0;
         }
     } else if (!strcmp(command, "module") && a) {
         static uint64_t probe_state[64];
@@ -1230,6 +1293,25 @@ static void run_line(char *line)
         snprintf(said, sizeof said, "radio: %u.%02u MHz, signal %u, snr %u%s", freq / 100u, freq % 100u, rssi, snr,
                  busy ? ", seeking" : "");
         jim_hal_log(JIM_LOG_INFO, "sim", said);
+    } else if (!strcmp(command, "clock") && a) {
+        const char *t = strtok(NULL, " \t\r\n");
+        int y, mo, d, h = 0, mi = 0, s = 0;
+        if (!strcmp(a, "none")) {
+            sim_clock.none = 1;
+        } else if (sscanf(a, "%d-%d-%d", &y, &mo, &d) == 3 && (!t || sscanf(t, "%d:%d:%d", &h, &mi, &s) == 3) &&
+                   y >= 2010 && y <= 2099 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h >= 0 && h < 24 && mi >= 0 &&
+                   mi < 60 && s >= 0 && s < 60) {
+            sim_clock.none = 0;
+            sim_clock.set = 1;
+            sim_clock.days = days_from_civil(y, (unsigned)mo, (unsigned)d);
+            sim_clock.seconds = (uint32_t)(h * 3600 + mi * 60 + s);
+            sim_clock.at_ms = now_ms;
+        } else {
+            bad_command("clock YYYY-MM-DD HH:MM:SS (2010-2099), or clock none, not '%s'", a);
+        }
+    } else if (!strcmp(command, "volume") && a) {
+        volume_knob = strcmp(a, "none") ? atoi(a) : -1;
+        volume_knob = volume_knob > 1000 ? 1000 : volume_knob;
     } else if (!strcmp(command, "tilt") && a) {
         tilted = strcmp(a, "none") != 0;
         const char *y = strtok(NULL, " \t"), *z = y ? strtok(NULL, " \t") : NULL;

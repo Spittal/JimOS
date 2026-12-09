@@ -43,6 +43,8 @@
 #include "gauge.h"
 #include "log_ring.h"
 #include "radio.h" /* E212: the FM receiver, for the HAL's radio */
+#include "rtc.h"    /* E245: the real-time clock, for the HAL's clock */
+#include "volume.h" /* E247: the knob's position */
 
 static jim_rgb565 *panel_frame;
 static jim_op1_screen panel_screen;
@@ -642,6 +644,32 @@ int jim_hal_usb_out(jim_usb_out what)
 {
     jim_op1_audio_usb_out_input(what == JIM_USB_OUT_INPUT); /* E187: the render streams the input, or the master */
     return 0;
+}
+
+/* E244: a computer on the USB port, by its starts of frame (one a millisecond, or eight at high speed, while it is
+ * connected and not asleep): any since the last look, at most once every 100 ms. A charger sends none: the core adds
+ * the charging. */
+int jim_hal_usb_power(void)
+{
+    static uint32_t seen __attribute__((section(".sdram"))), at_ms __attribute__((section(".sdram")));
+    static int on __attribute__((section(".sdram"))); /* main loop only: SDRAM, zeroed at start */
+    if ((uint32_t)(now_ms - at_ms) >= 100u) {
+        const uint32_t count = jim_op1_usb_sof_count(0);
+        on = count != seen;
+        seen = count;
+        at_ms = now_ms;
+    }
+    return on;
+}
+
+int jim_hal_clock(jim_hal_datetime *out)
+{
+    return jim_rtc_read(out); /* the processor's real-time clock, read only (rtc.h, E82, E84) */
+}
+
+int jim_hal_volume(void)
+{
+    return jim_volume_position(); /* the knob as last read (volume.h, E65) */
 }
 
 int jim_hal_battery_low(void)

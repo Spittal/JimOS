@@ -45,8 +45,10 @@ uint32_t jim_hal_refreshes(uint32_t *period_us);
  * Platforms keep or send it (simulator: stdout; device: a ring buffer read over USB). Must not block. */
 void jim_hal_log(jim_log_level level, const char *module, const char *text);
 
-/* The battery's charge in percent (0-100), or -1 when the platform has no estimate (the simulator). The device's is
- * an estimate (platform/op1/src/gauge.h, E67). Must not block. */
+/* The battery's charge in percent (0-100), or -1 when the platform has no estimate (yet, or the simulator until a
+ * "battery" command), or JIM_HAL_NO_BATTERY on a platform with no battery at all (the power service is then null:
+ * ADR 0020). The device's is an estimate (platform/op1/src/gauge.h, E67). Must not block. */
+#define JIM_HAL_NO_BATTERY (-2)
 int jim_hal_battery_percent(void);
 /* M7: the unit's motion, the accelerometer's last reading in milli-g (x, y, z): 0, or -1 when the platform has none
  * (the simulator until a "tilt" command). Main loop only; asking keeps the readings coming (on the OP-1 every 100 ms
@@ -57,6 +59,22 @@ int jim_hal_battery_charging(void);
 /* 1 if the battery is about to run out (M3.21, E83: on the OP-1 the gauge's VBAT alert, below 3.0 V, twice in a row
  * while not charging), else 0. */
 int jim_hal_battery_low(void);
+/* 1 if the unit is on USB power as far as the platform can tell (on the OP-1: a computer's USB traffic), 0 if not, -1
+ * if it can't tell (the core then goes by the charging alone). Main loop; must not block. */
+int jim_hal_usb_power(void);
+/* The date and the time of day from the platform's real-time clock (E82, E245). `set`: 1 if the clock was set at some
+ * time, 0 if it only counts from its reset (the date then means nothing). 0, or -1: no clock here. Read only: nothing
+ * sets the clock yet. Main loop; must not block. */
+typedef struct jim_hal_datetime {
+    uint16_t year;      /* 2026 */
+    uint8_t month, day; /* 1-12, 1-31 */
+    uint8_t hour, minute, second;
+    uint8_t set;
+} jim_hal_datetime;
+int jim_hal_clock(jim_hal_datetime *out);
+/* The volume knob's position, 0 (fully down) to 1000 (fully up), or -1 if the platform reads none (E247). What the
+ * knob does to the sound is the platform's. Main loop; must not block. */
+int jim_hal_volume(void);
 /* Sound in's source (M3.19, E81): the built-in mic, the line input jack, or (M7, E186) a computer's sound over USB
  * audio. 0 if the platform switched to it, -1 if it has no such input. The input reaches the core through
  * jim_os_audio_in (jim/os.h). */
