@@ -483,10 +483,22 @@ then it runs as JimOS's own code does.
     pixels memory, never an MMR (`jim_list_check`, E234). **The worst a bad
     module can do is draw anything inside its own area, for a frame.**
   - No service writes an MMR on its behalf.
-- **A fault, an overrun or a list the library can't have written stops
-  it.** The call returns to the core and the module is never entered again.
-  Its name and what it did go to the log and the screen. It is unloaded and
-  the OS goes on, audio included.
+- **A fault, a bus error, an overrun or a list the library can't have
+  written stops it.** The call returns to the core and the module is never
+  entered again. Its name and what it did go to the log and the screen. It
+  is unloaded and the OS goes on, audio included.
+  - A bus error (the hardware error interrupt, PRM rev 2.2 pp. 4-71 to
+    4-73: an access the bus can't complete, HWERRCAUSE 0x03) taken while a
+    module's call is open, or found latched as it ends, is that module's
+    fault (E251). Any other hardware error, or one outside a call, goes to
+    the crash report as before.
+- **A file is checked before it loads** (E250), privileged or isolated, by
+  the build (`tools/mkjmod.py`) and again by the loader, which refuses it
+  with the reason: a protected instruction, a system register, an MMR's
+  address, a jump out of its own code, a relocation that patches anything
+  but its own field. **This is a first line, never the protection:** it
+  can't see an address computed at run time. User mode and the CPLBs above
+  are what hold, checked file or not.
 - **What the core restores** after every call:
   - the loop and circular-buffer registers;
   - CYCLES (writable in user mode, p21-29; S8's waits count on it);
@@ -496,13 +508,17 @@ then it runs as JimOS's own code does.
 - **Enforced by:**
   - the user-mode call and its handlers (`platform/op1/src/isolate_entry.S`,
     `isolate.c`, `crash_entry.S`), the CPLB tables (`cache.c`);
-  - the loader (`core/os/src/modules.c`, `isolate.c`, `privilege.c`) and
-    the list's check (`core/gfx/src/list.c`);
+  - the loader (`core/os/src/modules.c`, `isolate.c`, `privilege.c`), the
+    file's check (`core/os/src/modfile.c`, `tools/mkjmod.py`; its bad files:
+    `tools/test_modcheck.py`, in `scripts/check.sh`) and the list's check
+    (`core/gfx/src/list.c`);
   - the test image `jimos-os-isolatetest` (E220-E222, E234). Each of these is
     caught on the unit: a module reading an MMR, writing the core's memory,
     spinning on the audio path and in the main loop, moving CYCLES, having
     the kit write outside its window for it, writing outside it while
-    drawing, leaving a list of no kind, and drawing an image at an MMR.
+    drawing, leaving a list of no kind, drawing an image at an MMR, and
+    causing a bus error from the audio path and from the main loop (E251).
+    Each of the 29 bad files is refused by the loader on the unit (E250).
 
 ## Changing these rules
 
