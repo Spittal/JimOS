@@ -10115,3 +10115,43 @@ the input's peak 0x00B2-0x00C6 a 10 s window (about -44 dBFS), and **the owner h
 Tuned to 88.1 (CBC Radio One, Vancouver): RSSI 39-43 dBuV, SNR 3-7 with the cable as the antenna. Blue turns of -22,
 -12 and -8 detents in one event each tuned at once; one -22 sent while the owner was seeking was lost (not
 reproduced: likely dropped while a tune or seek was in flight, radio.c keeps one request; open).
+
+## E233: The module ABI back to 1, the start on tape, no module ids in the OS, a "none installed" page for every key (2026-12-09)
+
+The owner's four decisions of the day, in the simulator (no unit needed).
+
+**The ABI back to 1** ("This is beta internal only software no need for versioning yet. When we hit 1.0.0 we'll
+start versioning the ABI"). `JIM_MODULE_ABI_VERSION` 1, every `module.json` `"abi": 1`; the contract is ABI 7's,
+unchanged. The rule until 1.0.0 (ADR 0007's amendment, ADR 0016 section 3): a module is built for the JimOS it runs
+on. A module file of another number is refused as "built for another JimOS (its module ABI): rebuild it"
+(`test_modfile` checks the reason); one importing a name the core doesn't export is refused at link, as before. A
+hash of the export table in the `.jmod` header would need a new file format: left for 1.0.0. `module.h` now says
+what each field is and does, without "ABI n amendment (date)".
+
+**The start on tape** ("I'd just want to land on tape every time at start up"): `jim_os_start` sets tape mode. 20
+sessions relied on starting on the synth page; each now begins with `down synth` / `up synth` (no time passes, so
+their timing and goldens stay), and `settings.jss` again after `module probe` (which starts the OS again).
+`privileges.jss` waits 100 ms after it so the synth page is drawn under the question: its golden changed only in the
+encoder icons' phase.
+
+**No module ids in the OS.** `jim_os_module_defaults` and the id lists in `os_main.c` and the simulator are gone.
+Once the first scan is done (before the saved setup comes back), each fixed place takes the first installed module
+of its kind in the order read: the tape, the mixer, the synth (the first instrument without `JIM_FLAG_DRUM_ENV`),
+the drum (the first with it), the clock, the recorder; the chains start empty (ADR 0018, "The fixed places"). With
+the default set this picks what the ids did (gears, drumsynth, tape, mixer, metronome, recorder, the payload being
+in `JIM_DEFAULT_MODULES`' order), and all 70 sessions passed unchanged by it. Left: `jimos-os-load`'s fixed worst-case
+setup (`diag_load_step`, a diagnostic image, E145) and the simulator's `module gears` and `input library` test
+commands still name modules by id.
+
+**"None installed" pages** (the owner: one for every key that opens a module), one helper in `os.c`, each with "copy
+.jmod files into modules/" and "in disk mode: shift + help, storage": no mixer (the mixer key's T1 no longer falls
+back to the master's effects), no clock (tempo), no inputs (mic), no recorder (COM), no sequencers (seq), no effects
+and no modulators (an empty chain with nothing of the kind to add, and its list), and the sequencer, multitrack,
+input and recorder lists and the utilities; synth, drum and tape as before, their old per-kind folder hints replaced
+by the one modules folder's. The tempo, COM, mic and seq keys open their page with nothing installed instead of doing
+nothing. `no_modules.jss` installs only gears and visits each, pressing and turning everything there (the keyboard
+still plays); new goldens `no-mixer.png` and `no-effects-installed.png`, `no-modules.png`'s crumbs now "multitrack".
+
+`scripts/check.sh` and `--device` passed; the stack's worst case 3664 of 4080 bytes, 416 free (margin 400).
+`test_relocate` failed once in a full `check.sh` (the "state points into itself" scan, for gears, sine and sampler)
+and passed in every run after, alone and in `check.sh`: an address-dependent heuristic, not these changes; open.
