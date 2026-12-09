@@ -184,7 +184,8 @@ TE-BOOT in op1emu.
     staged with request 4's chunks, then request 15 with its length and
     CRC-32; the core links it against its exported API and the main loop
     loads it into SDRAM, `platform/op1/src/os_main.c`; value 0x7E58 instead
-    of 0x7E57: that copy loads privileged, S10);
+    of 0x7E57: that copy loads privileged; 0x7E59: it is granted the Asked
+    capabilities named, S10);
   - input events;
   - the storage's files (M6, the owner's approval, 2026-12-03: "yup!" to a
     backup and restore over USB; ADR 0011, 2026-12-04: the storage is files):
@@ -449,8 +450,44 @@ then it runs as JimOS's own code does.
   the storage's `system/privileged`. A file replaced, even with the same id,
   runs isolated until granted again. `jimos module revoke ID` takes a grant
   back.
-- **No module reaches the grants.** A module has no storage call (the export
-  table, ADR 0018). Isolated, it writes only its own memory.
+- **Three tiers** (ADR 0020, section 1; E273). What a file may use is what
+  its manifest declares, by tier:
+  - **Open** capabilities read, or ask the core for something harmless
+    (the log, the time, the transport, the input, the screen's size, the
+    unit's motion, the sample library): given as declared.
+  - **Asked** capabilities keep something on the unit or change it for
+    everyone (`storage`, `screen-set`): the owner grants each by itself,
+    `jimos module install --grant storage` or `jimos module grant ID --grant
+    storage`. A line of `system/privileged` is `grant <crc> <id> storage
+    screen-set`, or `<crc> <id> privileged`; the older `<crc> <id>` still
+    means privileged. A capability's line starts with `grant` so that a
+    JimOS from before E273, which reads a line starting with a CRC as
+    privileges, skips it: a line starting with a CRC grants privileges or
+    nothing. `jimos module push --grant` grants the pushed copy
+    alone, as `--privileged` does (S5's developer command: request 15's
+    value 0x7E59 and a word of capabilities, of which the unit keeps only
+    the Asked ones). Ungranted, the service is null: the module loads, and
+    the log says what it wasn't given. Granting is not done on the unit; its
+    stack page only shows the grants.
+  - **Privileged** is everything, as above.
+
+  An isolated module with every Asked grant still runs in user mode and
+  reaches no MMR. What each grant adds:
+  - `storage` (E270): files in its own folder, `data/<its id>/`, through the
+    core's store (ADR 0011), carried out by the core in the main loop after
+    the module's call. The folder's name is the core's; the file's name is
+    checked by the store's rule (no slash, no leading dot, 24 characters),
+    so no request reaches another folder. A file is at most 32 KB, a folder
+    32 files and 256 KB, a read 8192 bytes, two requests a callback. An
+    isolated module's pointer must lie in its own memory. Writes and removes
+    are rationed by the core, 16 at once and one more every 4 seconds
+    (21600 a day at most), because the flash wears; the figures are the
+    owner's to set.
+  - `screen-set`: the safe area, checked by the core (never less than half
+    the screen), kept until the next start.
+- **No module reaches the grants.** The storage service never opens
+  `system/`; no other service writes a file. Isolated, it writes only its
+  own memory.
 - **Isolated, it runs in user mode** (PRM rev 2.2 ch. 3). Every callback the
   core makes into it is an isolated call (`platform/op1/src/isolate_entry.S`),
   made only at the loader's entry points (`core/os/src/modules.h`). In user
@@ -482,7 +519,9 @@ then it runs as JimOS's own code does.
     to the module's area, every text ended, every path's words, every image's
     pixels memory, never an MMR (`jim_list_check`, E234). **The worst a bad
     module can do is draw anything inside its own area, for a frame.**
-  - No service writes an MMR on its behalf.
+  - No service writes an MMR at its word. The storage service's writes are
+    the core's own store's, to the files above; the radio's tune is the
+    core's driver's, to a frequency inside the band.
 - **A fault, a bus error, an overrun or a list the library can't have
   written stops it.** The call returns to the core and the module is never
   entered again. Its name and what it did go to the log and the screen. It
