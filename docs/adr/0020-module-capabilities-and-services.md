@@ -39,30 +39,74 @@ config). Three tiers:
 
 | Tier | Capabilities | Granted |
 |---|---|---|
-| **Open** | `samples` (read the sample library), `motion`, `input` (hear the platform's input), `transport` (post tempo, start, stop), `route` (choose the platform's input), `radio`, `log` | always: shown by `jimos module info` and on the unit's module list |
-| **Asked** | `storage` (its own folder, below), `midi`, `tracks` (read the multitrack: a mixer), `album` (a recorder's ring) | the owner grants each, as privileges are granted now (`install --grant storage`, a yes on the unit), bound to the file's CRC |
+| **Open** | the services that read, or that ask the core for something harmless: `transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system` (section 2) | always: shown by `jimos module info` and on the unit's module list |
+| **Asked** | `storage`, `midi`, `tracks`, `album`, and the requests of an Open service that change the unit for everyone: `time-set`, `output-set`, `screen-set` | the owner grants each, as privileges are granted now (`install --grant storage`, a yes on the unit), bound to the file's CRC |
 | **Privileged** | everything, in supervisor mode | the owner, as today (S10); for JimOS's own default set and for drivers |
 
 The core mediates every Open and Asked capability (requests, services), so none reaches hardware: S10 holds for any
 module that isn't privileged. A tape, a mixer or a recorder can then run isolated once their capabilities are
 services, which is the point of `tracks` and `album`; until then they stay privileged-only (ADR 0019).
 
-### 2. Hardware and system features as services, not global state
+### 2. Services: everything a module uses from the OS, in one shape
 
-Each feature a module may use is a small table of functions in its config, given only to a module with the
-capability, as `jim_samples` is:
+The owner (2026-12-09): "I really like the service paradigm ... a radio service would be really great. A clock
+service. A battery service, audio services even where applicable."
 
-- `config->radio`: tune, seek and status. `JIM_ACTION_RADIO_TUNE`, `JIM_ACTION_RADIO_SEEK` and `jim_state.radio` leave
-  the ABI.
-- `config->midi`: send, and notes and controllers received; MIDI in for notes stays the core's.
-- `config->storage`: read, write, list and remove inside `data/<module id>/` on the drive, through the storage's own
-  calls (S3). Nothing outside that folder; files written atomically, as the developer commands write them.
-- `config->log`: one line, at a level, into the unit's log, prefixed with the module's id and rate-limited so a module
-  can't flood it.
-- `config->motion` stays as it is: already a read-only pointer given by flag; its flag becomes the capability.
+Today a module reaches the OS in four different ways:
+- the one big `jim_state` it reads;
+- the numbered actions it posts;
+- pointers handed over by flag (`motion`, `samples`);
+- nothing at all (the battery, the time of day, the jacks: the core knows them as signals, ADR 0017, and no module
+  can see them).
 
-A future feature (Bluetooth, a new sensor) adds a service and a capability, never a field in `jim_state` or an action
-every module sees.
+One shape replaces them. **A service is a small table in the module's config, given only to a module with its
+capability** (null otherwise). Each has the same three parts:
+
+1. **State to read:** a small read-only struct the core keeps current (`radio->state`: frequency, signal, busy).
+   Read anywhere, the audio path included.
+2. **Requests:** functions that ask the core to change something (`radio->tune(freq)`). The core checks, decides and
+   carries it out between audio blocks or in the main loop, as actions are handled now (ADR 0012): a module never
+   writes shared state and never touches hardware.
+3. **Change:** each service's state is one of the core's signals (ADR 0017), so a page showing it is redrawn when it
+   changes, with nothing for the module to poll or subscribe to.
+
+A service a platform doesn't have (no radio, no battery) is null there: a module checks the pointer, never the
+platform.
+
+**The catalogue.** "Today" is how a module gets it now.
+
+| Service | State it reads | Requests | Today | Tier |
+|---|---|---|---|---|
+| `transport` | tempo, meter, rate, running, armed, recording, the tick clock, the groove | set tempo / meter / rate / groove, start, stop, arm, record, locate | `jim_state.transport`, `.groove`, actions 1-8 and 13 | Open |
+| `time` | the date and the time of day (the RTC), whether it was ever set, seconds since start | set the date and time (Asked: `time-set`) | nothing: no module can see the time | Open |
+| `power` | battery percent, charging, low, on USB power | none | nothing: the core's signals only | Open |
+| `input` | the route (mic, line, radio, USB), gain asked and applied, monitoring, the input's peak level, a cable in the input jack | set route, gain, monitor; take a sample | `jim_state.input`, actions 9-12 and 15; no level, no jack | Open |
+| `output` | the speaker on or off, a cable in the output jack, the volume knob, the master's peak and the load meter, what USB sends | speaker on / off, what USB sends (Asked: `output-set`) | nothing: the core's signals and settings only | Open |
+| `radio` | frequency, signal strength, signal-to-noise, busy; the band's limits | tune, seek up / down | `jim_state.radio`, actions 16-17, seen by every module | Open |
+| `motion` | x, y, z in milli-g, a reading counter | none | `config->motion`, by flag | Open |
+| `samples` | the library's folders and files, indexing or not | read a piece of a sample | `config->samples` | Open |
+| `log` | none | a line at a level, prefixed with the module's id, rate-limited | nothing | Open |
+| `screen` | the safe area, the screen's size, the frame clock | set the safe area (Asked: `screen-set`) | `jim_ui_safe`, action 14 | Open |
+| `system` | JimOS's version, storage used and free, each loaded module with its id, version, privileges and CPU share | none | `config->installed` for utilities only; no CPU, no storage | Open |
+| `storage` | its own folder's files | read, write, list, remove inside `data/<module id>/` | nothing | Asked |
+| `midi` | notes and controllers received | send notes, controllers, clock | nothing (the core takes MIDI in for notes) | Asked |
+| `tracks` | the multitrack's tracks while it processes | none | `JIM_FLAG_TRACKS`, privileged-only when isolated | Asked |
+| `album` | the recorder's ring and what's saved | none | `JIM_FLAG_ALBUM`, privileged-only when isolated | Asked |
+
+- `jim_state` and the numbered actions go away as a module-facing thing: `transport` and `input` are their two
+  halves, and the radio's part leaves for `radio`. The core's reducer (ADR 0012) stays as the one place state
+  changes; services are its front.
+- The audio services (`input`, `output`) give levels as well as settings, so any module can draw a meter or duck to
+  the input without being handed raw buffers it didn't ask for.
+- `time` makes the owner's example real: a utility that changes the tempo by the time of day reads `time` and asks
+  `transport`; the metronome's page follows through the signal.
+- A future feature (Bluetooth, a new sensor, the LEDs) adds a service and a capability, never a field every module
+  sees.
+
+**Order of building:** `log` first (the SDK needs it), then `radio` (moving what E212 put in the wrong place), `power`
+and `time` (new, read-only, small), `input` and `output`, then `transport` (the biggest move: every sequencer and the
+tape read it), then the Asked ones (`storage`, `midi`, then `tracks` and `album` with isolation for the tape, mixer
+and recorder).
 
 ### 3. Roles instead of special flags
 
