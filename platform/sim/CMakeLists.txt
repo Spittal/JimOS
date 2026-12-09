@@ -1,21 +1,15 @@
 # jimos-sim: JimOS on this computer, headless (docs/plans/developer-experience.md).
+# ADR 0018: no module is linked in, as none is into the unit's image. Every module is a file: the module built as a host
+# library, wrapped as a module file (tools/mkjmod.py host: the .jmod header, machine 1), and the default set gathered
+# into seed.bin (tools/mkseed.py), which the simulator seeds into its store's modules folder at start, as the unit does
+# with the set its image carries. The probe module (probe.c) is the simulator's own test fixture, not a module.
 add_executable(jimos-sim main.c png.c probe.c store_host.c)
-target_link_libraries(jimos-sim PRIVATE jim_os jim_engine_gears jim_engine_safearea jim_engine_stack jim_engine_belt jim_engine_toad jim_engine_collage jim_engine_fabric jim_engine_tape jim_engine_drumsynth jim_engine_sampler
-                      jim_engine_drumsampler jim_engine_library jim_engine_drive jim_engine_eq jim_engine_sine
-                      jim_engine_delay jim_engine_reverb jim_engine_endless jim_engine_arp jim_engine_metronome
-                      jim_engine_mixer jim_engine_recorder jim_engine_lfo)
-target_link_libraries(jimos-sim PRIVATE jim_engine_opto jim_engine_filter) # E192
-target_link_libraries(jimos-sim PRIVATE jim_engine_sink jim_engine_hottub) # the hard-sync and analogue-model synths
-target_link_libraries(jimos-sim PRIVATE jim_engine_bricks) # the FM synth
-target_link_libraries(jimos-sim PRIVATE jim_engine_fwfft jim_engine_moon) # the spectral effect and the tape echo
-target_link_libraries(jimos-sim PRIVATE jim_engine_chef jim_engine_halo) # the band drive and the long reverb
-target_link_libraries(jimos-sim PRIVATE jim_engine_input_mic jim_engine_input_line jim_engine_input_usb
-                      jim_engine_input_radio) # E212: the inputs as modules
+target_link_libraries(jimos-sim PRIVATE jim_os)
 
-# Module files on the host (ADR 0018): each module as a library the simulator loads while it runs (`module load NAME`,
-# `jimos module push --target sim`), in modules/NAME.so beside jimos-sim. Its own sources only: the core's calls (the
-# UI kit, the DSP) are the simulator's, as a module file's imports are the core's on the unit. jim_sim_NAME builds one;
-# chef's is built with everything (the module file the unit ships, tests/ui/module_file.jss).
+# Each module as a library the simulator opens (modules/NAME.so beside jimos-sim: `module load NAME`, `jimos module push
+# --target sim`), and as a module file (jmod/ID.jmod). Its own sources only: the core's calls (the UI kit, the DSP) are
+# the simulator's, as a module file's imports are the core's on the unit.
+set(jim_sim_jmods)
 file(GLOB jim_sim_module_dirs LIST_DIRECTORIES true ${PROJECT_SOURCE_DIR}/modules/*)
 foreach(dir ${jim_sim_module_dirs})
   get_filename_component(m ${dir} NAME)
@@ -35,11 +29,7 @@ const jim_module *jim_module_entry(void)
     return &jim_engine_${m};
 }
 ")
-  if(m STREQUAL "chef")
-    add_library(jim_sim_${m} MODULE ${m_sources} ${entry})
-  else()
-    add_library(jim_sim_${m} MODULE EXCLUDE_FROM_ALL ${m_sources} ${entry})
-  endif()
+  add_library(jim_sim_${m} MODULE ${m_sources} ${entry})
   target_include_directories(jim_sim_${m} PRIVATE ${m_dir}/include
     $<TARGET_PROPERTY:jim_engine_api,INTERFACE_INCLUDE_DIRECTORIES>
     $<TARGET_PROPERTY:jim_dsp,INTERFACE_INCLUDE_DIRECTORIES>
@@ -50,11 +40,65 @@ const jim_module *jim_module_entry(void)
   if(APPLE)
     target_link_options(jim_sim_${m} PRIVATE -undefined dynamic_lookup)
   else()
-    target_link_options(jim_sim_${m} PRIVATE -Wl,-Bsymbolic) # its own descriptor, not the simulator's built-in one
+    target_link_options(jim_sim_${m} PRIVATE -Wl,-Bsymbolic)
   endif()
+  file(READ ${dir}/module.json m_json)
+  string(JSON m_id GET "${m_json}" id)
+  set(out ${CMAKE_CURRENT_BINARY_DIR}/jmod/${m_id}.jmod)
+  add_custom_command(OUTPUT ${out}
+    COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py host $<TARGET_FILE:jim_sim_${m}> --manifest ${dir}/module.json
+            --out ${out}
+    DEPENDS jim_sim_${m} ${dir}/module.json ${PROJECT_SOURCE_DIR}/tools/mkjmod.py VERBATIM)
+  set(jim_sim_jmod_${m} ${out})
+  set(jim_sim_id_${m} ${m_id})
+  list(APPEND jim_sim_jmods ${out})
 endforeach()
+
+# The default set, as an image carries it (ADR 0018): seed.bin beside jimos-sim, in JIM_DEFAULT_MODULES' order.
+set(jim_sim_seed_files)
+foreach(m IN LISTS JIM_DEFAULT_MODULES)
+  list(APPEND jim_sim_seed_files ${jim_sim_jmod_${m}})
+endforeach()
+set(seed ${CMAKE_CURRENT_BINARY_DIR}/seed.bin)
+add_custom_command(OUTPUT ${seed}
+  COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkseed.py build ${seed} ${jim_sim_seed_files}
+  DEPENDS ${jim_sim_seed_files} ${PROJECT_SOURCE_DIR}/tools/mkseed.py VERBATIM)
+
+# The seed rules' session (tests/ui/seed_rules.jss): two versions of a small set. "old": drive, delay, chef and eq at
+# 1.0.0. "new": drive 1.0.1, delay 1.0.1, chef 1.0.1, eq as before, and halo, an id "old" never had. And chef 2.0.0, a
+# file of the owner's to put in chef's place.
+set(jim_sim_test_jmods)
+function(jim_sim_test_jmod m version)
+  set(out ${CMAKE_CURRENT_BINARY_DIR}/jmod/test/${m}-${version}.jmod)
+  add_custom_command(OUTPUT ${out}
+    COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py host $<TARGET_FILE:jim_sim_${m}>
+            --manifest ${PROJECT_SOURCE_DIR}/modules/${m}/module.json --version ${version} --out ${out}
+    DEPENDS jim_sim_${m} ${PROJECT_SOURCE_DIR}/modules/${m}/module.json ${PROJECT_SOURCE_DIR}/tools/mkjmod.py VERBATIM)
+  set(jim_sim_test_${m}_${version} ${out} PARENT_SCOPE)
+endfunction()
+foreach(v drive:1.0.0 drive:1.0.1 delay:1.0.0 delay:1.0.1 chef:1.0.0 chef:1.0.1 chef:2.0.0 eq:1.0.0 halo:1.0.0)
+  string(REPLACE ":" ";" mv ${v})
+  list(GET mv 0 m)
+  list(GET mv 1 version)
+  jim_sim_test_jmod(${m} ${version})
+  list(APPEND jim_sim_test_jmods ${jim_sim_test_${m}_${version}})
+endforeach()
+set(seed_old ${CMAKE_CURRENT_BINARY_DIR}/seed-old.bin)
+set(seed_new ${CMAKE_CURRENT_BINARY_DIR}/seed-new.bin)
+set(old_files ${jim_sim_test_drive_1.0.0} ${jim_sim_test_delay_1.0.0} ${jim_sim_test_chef_1.0.0} ${jim_sim_test_eq_1.0.0})
+set(new_files ${jim_sim_test_drive_1.0.1} ${jim_sim_test_delay_1.0.1} ${jim_sim_test_chef_1.0.1} ${jim_sim_test_eq_1.0.0}
+    ${jim_sim_test_halo_1.0.0})
+add_custom_command(OUTPUT ${seed_old}
+  COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkseed.py build ${seed_old} ${old_files}
+  DEPENDS ${old_files} ${PROJECT_SOURCE_DIR}/tools/mkseed.py VERBATIM)
+add_custom_command(OUTPUT ${seed_new}
+  COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkseed.py build ${seed_new} ${new_files}
+  DEPENDS ${new_files} ${PROJECT_SOURCE_DIR}/tools/mkseed.py VERBATIM)
+
+add_custom_target(jim_sim_seed ALL DEPENDS ${seed} ${seed_old} ${seed_new} ${jim_sim_jmods} ${jim_sim_test_jmods})
+add_dependencies(jimos-sim jim_sim_seed)
+
 # The core's calls a library makes are found in jimos-sim: all of the DSP, the UI kit and drawing linked in (a module
-# may call what no built-in one does), and exported.
+# may call what no other does), and exported.
 set_target_properties(jimos-sim PROPERTIES ENABLE_EXPORTS ON)
 target_link_libraries(jimos-sim PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,jim_dsp,jim_ui,jim_gfx>")
-add_dependencies(jimos-sim jim_sim_chef)

@@ -27,31 +27,55 @@ endfunction()
 # jimos-emu-hello (E14): boots, draws, and renders the gears engine (Sub's, until E154).
 jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_gears jim_runtime jim_scenarios)
 
-# The modules every jimos-os image registers (os_main.c): M5's too (ADR 0009); off L1 by op1.ld (E109).
-set(JIM_OS_IMAGE_LIBS jim_os jim_engine_gears jim_engine_safearea jim_engine_stack jim_engine_belt jim_engine_toad jim_engine_collage jim_engine_fabric jim_engine_tape jim_engine_drive jim_engine_eq jim_engine_sine
-    jim_engine_drumsynth jim_engine_sampler jim_engine_drumsampler jim_engine_library jim_engine_endless jim_engine_arp
-    jim_engine_metronome jim_engine_mixer jim_engine_recorder jim_engine_delay jim_engine_reverb jim_engine_lfo)
-list(APPEND JIM_OS_IMAGE_LIBS jim_engine_opto jim_engine_filter) # E192
-list(APPEND JIM_OS_IMAGE_LIBS jim_engine_sink jim_engine_hottub) # the hard-sync and analogue-model synths
-list(APPEND JIM_OS_IMAGE_LIBS jim_engine_bricks) # the FM synth
-list(APPEND JIM_OS_IMAGE_LIBS jim_engine_fwfft jim_engine_moon) # the spectral effect and the tape echo
-list(APPEND JIM_OS_IMAGE_LIBS jim_engine_halo) # the long reverb (chef, the band drive, is a module file: ADR 0018)
-list(APPEND JIM_OS_IMAGE_LIBS jim_engine_input_mic jim_engine_input_line jim_engine_input_usb jim_engine_input_radio) # E212
-list(APPEND JIM_OS_IMAGE_LIBS jim_exports) # ADR 0018: the names module files may import (core/os/exports.def)
+# ADR 0018: no jimos-os image links a module (the owner, 2026-12-08: "ZERO built-in modules"). The core and the names
+# module files may import (core/os/exports.def); the modules are files, the image's default set a payload (below).
+set(JIM_OS_IMAGE_LIBS jim_os jim_exports)
 
 # ADR 0011: the storage, JimOS's filesystem on the NAND's blocks 132-4095, in every jimos-os image (SAFETY.md S3).
 set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/yaffs_format.c src/yaffs_fs.c src/store_nand.c
     src/store_usb.c src/disk.c src/disk_scsi.c src/disk_mode.c)
 
+# jimos-os-empty (ADR 0018): jimos-os carrying no module files: it seeds nothing and starts with what the storage's
+# modules folder holds (none on a fresh unit: "no modules installed"). Built first: mkjmod measures every module's stack
+# against it (the same core as every jimos-os image). A normal image otherwise, to package and install as any.
+jim_op1_image(jimos-os-empty SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
+              LIBS ${JIM_OS_IMAGE_LIBS})
+
+# ADR 0018: the default set (JIM_DEFAULT_MODULES, the root CMakeLists.txt), each a .jmod made by tools/mkjmod.py from
+# its library (build/bfin-sim/jmod/<id>.jmod: `jimos module install` or `push` one), then one payload (tools/mkseed.py:
+# jmod/seed.bin) that seed.S puts in every jimos-os image but jimos-os-empty, as data in SDRAM (op1.ld's
+# .sdram_rodata): written into the storage's modules folder on the first start of a new set (core/os/src/modules.c).
+set(JIM_OS_SEED_FILES)
+foreach(m IN LISTS JIM_DEFAULT_MODULES)
+    file(READ ${PROJECT_SOURCE_DIR}/modules/${m}/module.json m_json)
+    string(JSON m_id GET "${m_json}" id)
+    set(out ${CMAKE_BINARY_DIR}/jmod/${m_id}.jmod)
+    add_custom_command(OUTPUT ${out}
+        COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py build ${PROJECT_SOURCE_DIR}/modules/${m}
+                --build ${CMAKE_BINARY_DIR} --image $<TARGET_FILE:jimos-os-empty> --out ${out}
+        DEPENDS jimos-os-empty jim_engine_${m} ${PROJECT_SOURCE_DIR}/modules/${m}/module.json
+                ${PROJECT_SOURCE_DIR}/tools/mkjmod.py ${PROJECT_SOURCE_DIR}/core/os/exports.def
+                ${PROJECT_SOURCE_DIR}/tools/check_stack.py ${PROJECT_SOURCE_DIR}/tools/stack_calls.json
+        VERBATIM)
+    add_custom_target(jmod_${m} DEPENDS ${out})
+    set(JIM_JMOD_${m} ${out} CACHE INTERNAL "the module file of ${m} (ADR 0018)")
+    list(APPEND JIM_OS_SEED_FILES ${out})
+endforeach()
+set(JIM_OS_SEED ${CMAKE_BINARY_DIR}/jmod/seed.bin)
+set(JIM_OS_SEED_ASM ${CMAKE_BINARY_DIR}/jmod/seed.S)
+add_custom_command(OUTPUT ${JIM_OS_SEED} ${JIM_OS_SEED_ASM}
+    COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkseed.py build ${JIM_OS_SEED} ${JIM_OS_SEED_FILES} --asm ${JIM_OS_SEED_ASM}
+    DEPENDS ${JIM_OS_SEED_FILES} ${PROJECT_SOURCE_DIR}/tools/mkseed.py VERBATIM)
+add_custom_target(jim_os_seed ALL DEPENDS ${JIM_OS_SEED} ${JIM_OS_SEED_ASM})
+set_source_files_properties(${JIM_OS_SEED_ASM} PROPERTIES GENERATED TRUE OBJECT_DEPENDS ${JIM_OS_SEED})
+add_library(jim_os_seed_payload OBJECT ${JIM_OS_SEED_ASM})
+add_dependencies(jim_os_seed_payload jim_os_seed)
+# Every jimos-os image below carries it (the test images too: jimos-os-load, without storage, runs from it).
+list(APPEND JIM_OS_NAND_SOURCES $<TARGET_OBJECTS:jim_os_seed_payload>)
+
 # jimos-os: the JimOS core (core/os) behind the OP-1's jim/hal.h (src/hal_op1.c): the simulator's shell on the unit.
 jim_op1_image(jimos-os SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
               LIBS ${JIM_OS_IMAGE_LIBS})
-
-# jimos-os-chefin (ADR 0018, E219): jimos-os with chef built in, as before it became a module file: its cycles against
-# the module file's, loaded into jimos-os. A measurement. Never installed.
-jim_op1_image(jimos-os-chefin SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
-              LIBS ${JIM_OS_IMAGE_LIBS} jim_engine_chef)
-target_compile_definitions(jimos-os-chefin PRIVATE JIM_CHEF_BUILT_IN=1)
 
 # jimos-os-hangtest (E45, E95): jimos-os that hangs after start-up: the watchdog's NMI must restart it into the
 # installed image. A release check. Never installed.
@@ -152,22 +176,6 @@ jim_op1_image(jimos-os-nanddma SOURCES src/os_main.c src/radio.c src/hal_op1.c s
               src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
               LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nanddma PRIVATE JIM_TEST_NAND_DMA=1)
-
-# ADR 0018: the modules the image ships as files rather than built in (the loader's proof: one for now, the owner,
-# 2026-12-08), each a .jmod made by tools/mkjmod.py from its library, after the image (its stack is counted against
-# it): build/bfin-sim/jmod/<id>.jmod. Install with `jimos module install` or push with `jimos module push`.
-set(JIM_OS_MODULE_FILES chef)
-foreach(m IN LISTS JIM_OS_MODULE_FILES)
-    set(out ${CMAKE_BINARY_DIR}/jmod/org.jimos.${m}.jmod)
-    add_custom_command(OUTPUT ${out}
-        COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py build ${PROJECT_SOURCE_DIR}/modules/${m}
-                --build ${CMAKE_BINARY_DIR} --out ${out}
-        DEPENDS jimos-os jim_engine_${m} ${PROJECT_SOURCE_DIR}/tools/mkjmod.py ${PROJECT_SOURCE_DIR}/core/os/exports.def
-                ${PROJECT_SOURCE_DIR}/tools/check_stack.py
-        VERBATIM)
-    add_custom_target(jmod_${m} ALL DEPENDS ${out})
-    set(JIM_JMOD_${m} ${out} CACHE INTERNAL "the module file of ${m} (ADR 0018)")
-endforeach()
 
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.

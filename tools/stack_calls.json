@@ -101,7 +101,8 @@
     "core/os/src/modules.c code_written": [
       "jim_op1_icache_written"
     ],
-    "core/os/src/modules.c release": []
+    "core/os/src/modules.c release": [],
+    "core/os/src/modules.c host_open": []
   },
   "unreached": {
     "modules/bricks/bricks.c:render_on_stack": "only without config->audio_scratch; the unit always gives it (platform/op1/src/os_main.c, jim_os_audio_scratch)"

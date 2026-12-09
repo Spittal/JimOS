@@ -12,6 +12,8 @@
 void jim_modules_tick(void);
 /* Whether the modules folder has been read once (a saved setup waits for it, so its modules are there). */
 int jim_modules_ready(void);
+/* Nothing installed, the modules folder read: the screen says so and how to add modules (os.c). */
+int jim_modules_none(void);
 /* A module a sound or the saved setup names isn't here: said in the log and on screen, with its id. `what`: "an
  * effect", "a source"... */
 void jim_modules_missing(const char *what, const char *id);

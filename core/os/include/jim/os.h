@@ -256,6 +256,29 @@ unsigned jim_os_module_count(void);
 const jim_module *jim_os_module_loaded(unsigned i, const char **origin);
 /* What the last load or unload did, as a line (the developer's push reads it back). */
 const char *jim_os_module_last(void);
+/* The module of `id` in the lists or at a place, or null. */
+const jim_module *jim_os_module_find(const char *id);
+/* The simulator's module files (a host library inside: jim/modfile.h's JIM_MODFILE_MACHINE_HOST): `open` makes the
+ * library's module ready from its bytes, with what releases it; null if it can't. Once, before jim_os_start. */
+void jim_os_module_host(const jim_module *(*open)(const void *library, uint32_t bytes, void **handle,
+                                                  void (**release)(void *handle)));
+
+/* The default set (ADR 0018, "The default set"): the image's module files as one payload (tools/mkseed.py), kept by
+ * the platform for as long as the OS runs, or null. On the first start of a new payload they are written into the
+ * modules folder by the seed rules (the record: system/seeded); while a file there is byte for byte one of them it is
+ * linked from this copy rather than read again. With no storage they are loaded into RAM. Once, before jim_os_start. */
+void jim_os_module_payload(const void *payload, uint32_t bytes);
+/* What each fixed place holds once the modules folder has been read, before the saved setup comes back: a channel's
+ * source (JIM_UNIT_SYNTH, JIM_UNIT_DRUM) or a unit's place 0 (the tape, the mixer, the clock, the recorder), by id;
+ * if that isn't installed, the first module of its kind, or none. Once, before jim_os_start. */
+typedef struct jim_os_default {
+    jim_unit unit;
+    const char *id;
+} jim_os_default;
+void jim_os_module_defaults(const jim_os_default *list, unsigned count);
+/* The first reading of the modules folder (the seed, the defaults) done now rather than a step a main-loop pass: for a
+ * platform whose storage is ready at once (the simulator). */
+void jim_os_module_start_now(void);
 
 
 #endif

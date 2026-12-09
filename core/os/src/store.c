@@ -471,6 +471,11 @@ JIM_COLD static void walk_step(void)
             stack[top].at++; /* hidden, cut short, or for the other phase */
             continue;
         }
+        if (stack[top].phase == 1 && !stack[top].path[0] &&
+            (jim_str_equal(name, "modules") || jim_str_equal(name, "system"))) {
+            stack[top].at++; /* ADR 0018: JimOS's module files and its seed record, never audio: not walked */
+            continue;
+        }
         if (stack[top].phase == 1) { /* a directory: walked now, this one's next entry after it */
             stack[top].at++;
             if (walk.depth < DEPTH && path_of(stack[walk.depth].path, stack[top].path, name) == 0) {

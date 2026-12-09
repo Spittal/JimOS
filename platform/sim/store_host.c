@@ -250,7 +250,7 @@ int jim_hal_store_stream_end(int handle, const void *head)
 
 /* The storage's numbers, plausible and marked made up: the unit's area (E119: blocks 132-4095 of 128 KB, 268 retired),
  * what this directory holds used, the reserve of 32 blocks. Being read for the first 600 ms, as a unit mounts. */
-static uint64_t tree_bytes(const char *path)
+static uint64_t tree_bytes(const char *path, int top)
 {
     struct stat st;
     if (stat(path, &st)) {
@@ -263,12 +263,14 @@ static uint64_t tree_bytes(const char *path)
     uint64_t n = 0;
     struct dirent *e;
     while (d && (e = readdir(d))) {
-        if (e->d_name[0] == '.') {
+        /* ADR 0018: the modules folder and the seed record left out: the simulator's module files are host libraries,
+         * five times the unit's (2.3 MB against 431 KB), and these numbers are made up anyway */
+        if (e->d_name[0] == '.' || (top && (!strcmp(e->d_name, "modules") || !strcmp(e->d_name, "system")))) {
             continue;
         }
         char sub[1100];
         snprintf(sub, sizeof sub, "%s/%s", path, e->d_name);
-        n += tree_bytes(sub);
+        n += tree_bytes(sub, 0);
     }
     if (d) {
         closedir(d);
@@ -282,7 +284,13 @@ int jim_hal_storage_info(jim_storage_info *out)
         return -1;
     }
     const uint32_t block = 128u * 1024u, bad = 268u, total = (4096u - 132u - bad) * block;
-    const uint64_t used = tree_bytes(root) + 350u * 1024u * 1024u; /* as a unit's: its content and old copies */
+    static uint64_t counted; /* the walk again only when something changed (the modules tick asks every pass) */
+    static uint32_t counted_at = 0xFFFFFFFFu;
+    if (counted_at != changes || stream_file) {
+        counted = tree_bytes(root, 1);
+        counted_at = stream_file ? 0xFFFFFFFFu : changes;
+    }
+    const uint64_t used = counted + 350u * 1024u * 1024u; /* as a unit's: its content and old copies */
     out->total_bytes = total;
     out->free_bytes = used >= total ? 0u : total - (uint32_t)used;
     out->bad_bytes = bad * block;

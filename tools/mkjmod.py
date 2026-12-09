@@ -2,6 +2,7 @@
 """mkjmod: a module's Blackfin object into a module file, a .jmod (ADR 0018; the format: core/os/include/jim/modfile.h).
 
   mkjmod.py build DIR [--out FILE] [--build BUILD] [--manifest JSON] [--descriptor JSON] [--version X.Y.Z]
+  mkjmod.py host LIB --manifest JSON --out FILE [--version X.Y.Z]
   mkjmod.py info FILE [--json]
 
 `build` takes the module's library from the Blackfin build (BUILD, default build/bfin-sim: modules/NAME/
@@ -23,6 +24,13 @@ It refuses, with the reason:
 Every build then checks itself: the same object linked by GNU ld at a test address, with every import at a made-up
 address, must equal byte for byte what the loader's relocation (done here as the core does it) makes of the file.
 
+`host`: the simulator's module file (ADR 0018): the same header, machine 1 (bytes 46-47), the host library LIB (the
+module built for this computer: platform/sim's modules/NAME.so) as its image, id, name, kind, ABI and version from the
+manifest (--version: another version of it, for the seed's tests). The simulator loads it with dlopen; the unit refuses
+it.
+
+`--image ELF`: the image the stack is measured against (default: the image without modules, jimos-os-empty.elf).
+
 `--manifest`: the module's checked module.json (ADR 0016) for its version and bulk_min (default: DIR/module.json if
 there is one); without one, the version is --version (default 0.0.0) and bulk_min is bulk_size.
 """
@@ -42,6 +50,8 @@ BIN = ROOT / ".cache" / "toolchain" / "bfin" / "bin"
 EXPORTS = ROOT / "core" / "os" / "exports.def"
 
 MAGIC, VERSION, HEADER = 0x444F4D4A, 1, 128
+MACHINE_BLACKFIN, MACHINE_HOST = 0, 1  # bytes 46-47 (jim/modfile.h's JIM_MODFILE_MACHINE_*)
+HOST_MAX = 4 << 20  # a host module file's bytes, at most (JIM_MODFILE_HOST_MAX)
 ABS32, HI16, LO16, PCREL24 = 1, 2, 3, 4
 BASE = 0xFFFF
 MMR = 0xFFC00000
@@ -298,14 +308,16 @@ def cstring(image: bytes, relocs: list, at: int) -> str:
     raise Refused(f"the descriptor's string at +{at} isn't the module's own")
 
 
-def stack_depth(build: Path, lib: Path, obj: Path, fields: dict) -> dict:
-    """field -> the stack its callback takes with what it calls (tools/check_stack.py's model)."""
+def stack_depth(build: Path, lib: Path, obj: Path, fields: dict, image_elf: Path | None = None) -> dict:
+    """field -> the stack its callback takes with what it calls (tools/check_stack.py's model), against the image
+    without modules (jimos-os-empty: the same core as jimos-os, which carries the module files and so is built after
+    them)."""
     cs = check_stack()
     g = cs.Graph()
-    elf = build / "platform" / "op1" / "jimos-os.elf"
+    elf = image_elf or build / "platform" / "op1" / "jimos-os-empty.elf"
     if not elf.exists():
         raise Refused(f"no image to measure the stack against: {elf}")
-    for o in cs.ninja_objects(str(build), "platform/op1/jimos-os.elf"):
+    for o in cs.ninja_objects(str(build), os.path.relpath(elf, build)):
         ci = o[:-4] + ".ci"
         if os.path.exists(ci):
             g.read(ci)
@@ -321,7 +333,9 @@ def stack_depth(build: Path, lib: Path, obj: Path, fields: dict) -> dict:
     image = cs.Image([str(elf), str(obj)])
     walk = cs.Walk(g, by_field, listed.get("calls", {}), listed.get("assembly", {}), image,
                    listed.get("recursion", {}))
-    walk.unreached = set()
+    # what tools/stack_calls.json says the core never reaches (bricks' render_on_stack: the core always gives
+    # audio_scratch), as the image's check counts it
+    walk.unreached = {cs.title_for(k, g) for k in listed.get("unreached", {})}
     sources = {os.path.realpath(str(c)) for c in (ROOT / "modules" / lib.parent.name).glob("*.c")}
     depth = {}
     for field, fn in fields.items():
@@ -356,7 +370,8 @@ def callbacks(src_dir: Path, descriptor: str) -> dict:
         m = re.search(r"const jim_module " + re.escape(descriptor) + r" = \{(.*?)\n\};", text, re.S)
         if m:
             fields = re.findall(r"\.([a-z_]+)\s*=\s*([A-Za-z_]\w*)\s*,", m.group(1))
-            return {f: fn for f, fn in fields if re.search(r"\b" + re.escape(fn) + r"\s*\(", text)}
+            known = check_stack().module_file_stacks()  # the function fields: not `.bulk_size = BULK_BYTES` (a macro)
+            return {f: fn for f, fn in fields if f in known and re.search(r"\b" + re.escape(fn) + r"\s*\(", text)}
     raise Refused(f"no descriptor {descriptor} in {src_dir}")
 
 
@@ -367,8 +382,36 @@ def version_number(text: str) -> int:
     return int(m[1]) << 16 | int(m[2]) << 8 | int(m[3])
 
 
+def build_host(lib: Path, out: Path, manifest: dict) -> dict:
+    """The simulator's module file: the header with machine 1 and the host library as its image (ADR 0018)."""
+    image = lib.read_bytes()
+    kinds = {v: k for k, v in KINDS.items()}
+    if manifest.get("kind") not in kinds:
+        raise Refused(f"the manifest's kind {manifest.get('kind')!r} isn't one this format knows")
+    strings = manifest["id"].encode() + b"\0" + manifest["name"].encode() + b"\0"
+    strings_at = HEADER
+    image_at = align(strings_at + len(strings), 32)
+    size = image_at + len(image)
+    if size > HOST_MAX:
+        raise Refused(f"{size} bytes: more than a host module file may have ({HOST_MAX})")
+    blob = bytearray(size)
+    blob[strings_at:strings_at + len(strings)] = strings
+    blob[image_at:] = image
+    kind = kinds[manifest["kind"]]
+    struct.pack_into("<IHHII", blob, 0, MAGIC, VERSION, HEADER, size, 0)
+    struct.pack_into("<IIIIIIIHHI", blob, 16, int(manifest.get("abi", 0)), kind, 0, 0, 0, 0, 0, 0, MACHINE_HOST,
+                     version_number(manifest.get("version", "0.0.0")))
+    struct.pack_into("<IIIII", blob, 52, image_at, len(image), len(image), 1, 0)
+    struct.pack_into("<IIIIII", blob, 72, 0, 0, 0, 0, strings_at, len(strings))
+    struct.pack_into("<II", blob, 96, 0, len(manifest["id"]) + 1)
+    struct.pack_into("<I", blob, 12, zlib.crc32(bytes(blob[16:])))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(bytes(blob))
+    return dict(id=manifest["id"], version=manifest.get("version", "0.0.0"), bytes=size, kind=manifest["kind"])
+
+
 def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | None, facts: dict | None,
-               version: str) -> tuple[Path, dict]:
+               version: str, image_elf: Path | None = None) -> tuple[Path, dict]:
     name = src_dir.name
     lib = build / "modules" / name / f"libjim_engine_{name}.a"
     if not lib.exists():
@@ -396,7 +439,7 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     if manifest and "version" in manifest:
         version = manifest["version"]
     bulk_min = int((manifest or {}).get("bulk_min", bulk_size))
-    depth = stack_depth(build, lib, obj, callbacks(src_dir, dname))
+    depth = stack_depth(build, lib, obj, callbacks(src_dir, dname), image_elf)
     limits = check_stack().module_file_stacks()
     for field, need in depth.items():
         if need > limits.get(field, 0):
@@ -450,7 +493,7 @@ def read_info(path: Path) -> dict:
     blob = path.read_bytes()
     if len(blob) < HEADER or struct.unpack_from("<I", blob)[0] != MAGIC:
         raise Refused("not a module file")
-    (magic, hv, hb, size, crc, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, state_version, stack,
+    (magic, hv, hb, size, crc, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, state_version, machine,
      version) = struct.unpack_from("<IHHIIIIIIIIIHHI", blob, 0)
     image_at, image_bytes, block, _, dat, relocs_at, nrel, imports_at, nimp, strings_at, nstr, id_at, name_at = \
         struct.unpack_from("<13I", blob, 52)
@@ -459,6 +502,10 @@ def read_info(path: Path) -> dict:
         end = blob.index(b"\0", strings_at + at)
         return blob[strings_at + at:end].decode()
     ok = zlib.crc32(blob[16:]) == crc and size == len(blob)
+    if machine == MACHINE_HOST:
+        return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
+                    kind=KINDS.get(kind, kind), abi=abi, machine="host (the simulator)", bytes=size, crc=f"{crc:08x}",
+                    crc_ok=ok, folder=f"modules/{KINDS.get(kind, '?')}/")
     return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                 kind=KINDS.get(kind, kind), abi=abi, state_size=state_size, state_align=state_align,
                 bulk_size=bulk_size, bulk_min=bulk_min, flags=flags, state_version=state_version,
@@ -485,7 +532,7 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     verb, rest = args[0], args[1:]
-    values = {option(rest, o) for o in ("--out", "--build", "--manifest", "--descriptor", "--version")}
+    values = {option(rest, o) for o in ("--out", "--build", "--manifest", "--descriptor", "--version", "--image")}
     plain = [a for a in rest if not a.startswith("--") and a not in values]
     try:
         if verb == "build" and len(plain) == 1:
@@ -498,11 +545,19 @@ def main(argv: list[str]) -> int:
                                     Path(option(rest, "--build", str(ROOT / "build" / "bfin-sim"))).resolve(),
                                     json.loads(Path(manifest).read_text()) if manifest else None,
                                     json.loads(Path(facts).read_text()) if facts else None,
-                                    option(rest, "--version", "0.0.0"))
+                                    option(rest, "--version", "0.0.0"),
+                                    Path(option(rest, "--image")).resolve() if option(rest, "--image") else None)
             print(f"mkjmod: {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}: {info['id']} "
                   f"{info['version']}, {info['bytes']} bytes (code {info['code']}, rodata {info['rodata']}, data "
                   f"{info['data']}, bss {info['bss']}), {info['relocations']} relocations, {len(info['imports'])} "
                   f"imports; stack: {', '.join(f'{k} {v}' for k, v in info['stack'].items())}; goes in {info['folder']}")
+            return 0
+        if verb == "host" and len(plain) == 1 and option(rest, "--manifest") and option(rest, "--out"):
+            manifest = json.loads(Path(option(rest, "--manifest")).read_text())
+            if option(rest, "--version"):
+                manifest["version"] = option(rest, "--version")  # a test's other version of the same library
+            info = build_host(Path(plain[0]), Path(option(rest, "--out")), manifest)
+            print(f"mkjmod: {option(rest, '--out')}: {info['id']} {info['version']}, {info['bytes']} bytes (host)")
             return 0
         if verb == "cfile" and len(plain) == 3:  # FILE OUT.h NAME: the file as a C array (tests/test_modfile.c)
             blob = Path(plain[0]).read_bytes()

@@ -5,9 +5,15 @@
  * line; it runs in milliseconds and gives the same pixels every time.
  *
  * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] [--wav PATH] [--store DIR] [--input WAV]
- *        [--update-goldens] [--modules DIR]   (--store: keep the store in DIR; without it each session starts with an
- *        empty one; --modules: a folder watched for host module libraries, each loaded when it comes or changes:
- *        `jimos module push --target sim` puts them there)
+ *        [--update-goldens] [--modules DIR] [--seed NAME|none]   (--store: keep the store in DIR; without it each
+ *        session starts with an empty one; --modules: a folder watched for host module libraries, each loaded into RAM
+ *        when it comes or changes: `jimos module push --target sim` puts them there; --seed: the default set the
+ *        simulator starts with, as an image carries it (ADR 0018): seed.bin beside jimos-sim by default, seed-NAME.bin,
+ *        or none: the OS with no modules)
+ *
+ * No module is linked into the simulator, as none is into the unit's image (ADR 0018): every module is a file in the
+ * store's modules folder (modules/<kind>/<id>.jmod, the simulator's kind: a host library inside, jim/modfile.h), seeded
+ * from the build's default set at start, then read as the unit reads it.
  *        (no --script: commands from stdin, so a person or an agent can type them)
  *
  * Commands ('#' starts a comment):
@@ -41,7 +47,8 @@
  *                            its instruments (gears, sampler; drumsynth, drumsampler), with a sample if given (its path: samples/x.wav)
  *   input library            Sampler hook: the input channel's source is the sample library's module (ADR 0009)
  *   input wav FILE           the platform's input from now on: FILE (relative to the script), then silence
- *   store put FILE PATH      a file (relative to the script) into the store at PATH (the rest of the line; ADR 0009)
+ *   store put FILE PATH      a file (relative to the script; build:FILE beside jimos-sim) into the store at PATH (the
+ *                            rest of the line; ADR 0009)
  *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
  *   expect midi out S D1 D2  the next MIDI message the keyboard sent for outside (hexadecimal; M7)
  *   record PATH [screen] | record stop   the session as video frames from now (the USB plan's step 7, `jimos
@@ -50,10 +57,14 @@
  *                            lit and its pointer turned as it turns; `screen`: the screen alone at 4x (1280 x 640)
  *   splash                   the start screen up from now, as the unit starts (the logo animating in,
  *                            until the setup is back: put live/setup in the store first to see a restore)
- *   module load NAME|PATH    a module as a host library (ADR 0018: the simulator's module file), added while the OS
+ *   module load NAME|PATH    a module as a host library, into RAM (ADR 0018: the developer's push), added while the OS
  *                            runs, replacing the module of its id where it is: NAME is a library built beside the
- *                            simulator (modules/NAME.so: the build makes chef's), PATH any other
- *   module unload ID         the module loaded with that id gone (what it replaced back)
+ *                            simulator (modules/NAME.so), PATH any other
+ *   module unload ID         the module loaded with that id gone (its file's version back, if the folder has one)
+ *   boot seed NAME|none      first in a session only (before any other command): as --seed
+ *   seed NAME|none           the seed rules again with another default set (build/host/platform/sim/seed-NAME.bin),
+ *                            as the first start of a new version would: the modules folder then read again
+ *   store rm PATH            a file gone from the store (as the owner removes one in disk mode)
  *   module probe|gears|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
  *                            name, so the host refuses it), the shell restarted
  *
@@ -76,48 +87,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "jim/engines/arp.h"
-#include "jim/engines/chef.h"
-#include "jim/engines/delay.h"
-#include "jim/engines/drive.h"
-#include "jim/engines/filter.h"
-#include "jim/engines/opto.h"
-#include "jim/engines/fwfft.h"
-#include "jim/engines/moon.h"
-#include "jim/engines/drumsynth.h"
-#include "jim/engines/drumsampler.h" /* Sampler hook */
-#include "jim/engines/lfo.h"
-#include "jim/engines/input_line.h" /* E212: the inputs as modules */
-#include "jim/engines/input_mic.h"
-#include "jim/engines/input_radio.h"
-#include "jim/engines/input_usb.h"
-#include "jim/engines/library.h"
-#include "jim/engines/sampler.h"
-#include "jim/engines/endless.h"
-#include "jim/engines/eq.h"
-#include "jim/engines/metronome.h"
-#include "jim/engines/mixer.h"
-#include "jim/engines/recorder.h"
-#include "jim/engines/safearea.h"
-#include "jim/engines/stack.h"
-#include "jim/engines/reverb.h"
-#include "jim/engines/sine.h"
-#include "jim/engines/belt.h"
-#include "jim/engines/toad.h"
-#include "jim/engines/collage.h"
-#include "jim/engines/fabric.h"
-#include "jim/engines/sink.h"
-#include "jim/engines/hottub.h"
-#include "jim/engines/bricks.h"
-#include "jim/engines/gears.h"
-#include "jim/engines/halo.h"
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "jim/ui.h"
 #include "png.h"
 #include "probe.h"
 #include "store_host.h"
-#include "jim/engines/tape.h"
 
 #define FRAME_MS 33u
 #define MAX_W 400
@@ -739,6 +714,81 @@ static int load_library(const char *path)
     return 0;
 }
 
+/* ADR 0018: a module file's host library (JIM_MODFILE_MACHINE_HOST), from its bytes, opened (jim_os_module_host). It
+ * is kept by its contents in the temporary folder (jimos-module-HASH.so), written once: macOS checks a library new to
+ * it for about 80 ms, and every session opens the whole default set. */
+static const jim_module *open_library(const void *bytes, uint32_t n, void **handle, void (**release)(void *handle))
+{
+    uint64_t hash = 14695981039346656037u; /* FNV-1a */
+    for (uint32_t i = 0; i < n; i++) {
+        hash = (hash ^ ((const uint8_t *)bytes)[i]) * 1099511628211u;
+    }
+    const char *tmp = getenv("TMPDIR");
+    char path[1200], copy[1300];
+    snprintf(path, sizeof path, "%s/jimos-module-%016llx-%u.so", tmp && tmp[0] ? tmp : "/tmp",
+             (unsigned long long)hash, n);
+    struct stat st;
+    int bad = 0;
+    if (stat(path, &st) != 0 || st.st_size != (off_t)n) {
+        snprintf(copy, sizeof copy, "%s.XXXXXX", path);
+        const int out = mkstemp(copy);
+        bad = out < 0;
+        if (!bad) {
+            bad = write(out, bytes, n) != (ssize_t)n;
+            close(out);
+            bad = bad || rename(copy, path) != 0; /* whole or not at all, as sessions run side by side */
+            if (bad) {
+                unlink(copy);
+            }
+        }
+    }
+    void *h = bad ? NULL : dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!h) {
+        char line[512];
+        snprintf(line, sizeof line, "module file: %s", bad ? "can't write the library" : dlerror());
+        jim_hal_log(JIM_LOG_WARN, "sim", line);
+        return NULL;
+    }
+    const jim_module *(*entry)(void) = NULL;
+    *(void **)&entry = dlsym(h, "jim_module_entry");
+    const jim_module *m = entry ? entry() : NULL;
+    if (!m) {
+        dlclose(h);
+        return NULL;
+    }
+    *handle = h;
+    *release = release_library;
+    return m;
+}
+
+/* ADR 0018: the default set the build made (tools/mkseed.py), as the image carries it: seed.bin beside jimos-sim, or
+ * seed-NAME.bin; "none": no modules. Kept for the session (the core links from it). */
+static int use_seed(const char *name)
+{
+    if (name && !strcmp(name, "none")) {
+        jim_os_module_payload(NULL, 0);
+        return 0;
+    }
+    char path[1400];
+    snprintf(path, sizeof path, "%sseed%s%s.bin", exe_dir, name ? "-" : "", name ? name : "");
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return -1;
+    }
+    fseek(f, 0, SEEK_END);
+    const long n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    void *data = n > 0 ? malloc((size_t)n) : NULL; /* never freed: the core may link from it while it runs */
+    const int ok = data && fread(data, 1, (size_t)n, f) == (size_t)n;
+    fclose(f);
+    if (!ok) {
+        free(data);
+        return -1;
+    }
+    jim_os_module_payload(data, (uint32_t)n);
+    return 0;
+}
+
 /* The watched folder: a library new or changed since the last look is loaded. */
 static void watch_modules(void)
 {
@@ -1048,7 +1098,11 @@ static void run_line(char *line)
         } else if (!strcmp(a, "unnamed")) {
             jim_os_set_engine(&jim_module_unnamed, probe_state, sizeof probe_state);
         } else if (!strcmp(a, "gears")) {
-            jim_os_set_engine(&jim_engine_gears, gears_state, sizeof gears_state);
+            const jim_module *gears = jim_os_module_find("org.jimos.gears");
+            if (!gears) {
+                bad_command("module gears: gears isn't installed%s", "");
+            }
+            jim_os_set_engine(gears, gears_state, sizeof gears_state);
         } else {
             bad_command("module probe|gears, not '%s'", a);
         }
@@ -1085,9 +1139,13 @@ static void run_line(char *line)
         if (strcmp(a, "library")) {
             bad_command("input library|wav FILE, not '%s'", a);
         }
-        library_memory = library_memory ? library_memory : calloc(1, jim_engine_library.bulk_size);
-        jim_os_set_module(JIM_SLOT_INPUT, &jim_engine_library, library_state, sizeof library_state, library_memory,
-                          library_memory ? jim_engine_library.bulk_size : 0u);
+        const jim_module *library = jim_os_module_find("org.jimos.library");
+        if (!library) {
+            bad_command("input library: the library isn't installed%s", "");
+        }
+        library_memory = library_memory ? library_memory : calloc(1, library->bulk_size);
+        jim_os_set_module(JIM_SLOT_INPUT, library, library_state, sizeof library_state, library_memory,
+                          library_memory ? library->bulk_size : 0u);
     } else if (!strcmp(command, "switch") && a) {
         if (strcmp(a, "off") && strcmp(a, "on")) {
             bad_command("switch off|on, not '%s'", a);
@@ -1158,13 +1216,28 @@ static void run_line(char *line)
             crash_lines[count++] = part;
         }
         jim_os_crash(crash_lines, count);
+    } else if (!strcmp(command, "store") && a && !strcmp(a, "rm")) { /* ADR 0018: as the owner removes a file */
+        char *path = strtok(NULL, "\r\n");
+        if (!path || jim_hal_store_remove(path)) {
+            bad_command("store rm PATH: no file '%s' in the store", path ? path : "");
+        }
+    } else if (!strcmp(command, "seed") && a) { /* ADR 0018: the seed rules again, as a new version's first start */
+        if (use_seed(a)) {
+            bad_command("seed NAME|none: no seed-%s.bin beside jimos-sim", a);
+        }
+    } else if (!strcmp(command, "boot")) {
+        bad_command("boot ...: only before the session's first command%s", "");
     } else if (!strcmp(command, "store") && a && !strcmp(a, "put")) { /* ADR 0009: a file into the store */
         char *from = strtok(NULL, " \t"), *to = strtok(NULL, "");
         if (!from || !to) {
             bad_command("store put FILE PATH (FILE relative to the script; PATH in the store, the rest of the line)%s", "");
         }
         char host[1024];
-        snprintf(host, sizeof host, "%s%s", script_dir, from);
+        if (!strncmp(from, "build:", 6)) { /* a file the build made beside jimos-sim (a module file) */
+            snprintf(host, sizeof host, "%s%s", exe_dir, from + 6);
+        } else {
+            snprintf(host, sizeof host, "%s%s", script_dir, from);
+        }
         FILE *f = fopen(host, "rb");
         static uint8_t data[8u << 20];
         const size_t n = f ? fread(data, 1, sizeof data, f) : 0;
@@ -1274,7 +1347,7 @@ static void run_line(char *line)
 
 int main(int argc, char **argv)
 {
-    const char *script = NULL, *store_dir = NULL;
+    const char *script = NULL, *store_dir = NULL, *seed_name = NULL;
     update_goldens = getenv("JIMOS_UPDATE_GOLDENS") && !strcmp(getenv("JIMOS_UPDATE_GOLDENS"), "1");
     {
         const char *slash = strrchr(argv[0], '/');
@@ -1301,6 +1374,8 @@ int main(int argc, char **argv)
                 fprintf(stderr, "jimos-sim: --input needs a 16-bit 44.1 kHz WAV: %s\n", argv[i]);
                 return 2;
             }
+        } else if (!strcmp(argv[i], "--seed") && i + 1 < argc) {
+            seed_name = argv[++i];
         } else if (!strcmp(argv[i], "--store") && i + 1 < argc) {
             store_dir = argv[++i];
         } else if (!strcmp(argv[i], "--update-goldens")) {
@@ -1351,59 +1426,55 @@ int main(int argc, char **argv)
     jim_os_memory_fast_more(fast_a, sizeof fast_a);
     static _Alignas(32) uint64_t below_code[(31u << 20) / 8];
     jim_os_memory_big_more(below_code, sizeof below_code);
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_gears);
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine); /* Presets hook: Platform to take or redo (a second engine to browse) */
-    jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sampler); /* Sampler hook */
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_belt); /* the granular synth (prototype) */
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_toad); /* the formant synth (prototype) */
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_collage); /* the oscillator cluster (prototype) */
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_fabric); /* the wavetable synth (prototype) */
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sink);   /* the hard-sync synth */
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_hottub); /* the analogue-model synth with lo-fi */
-    jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_bricks); /* the FM synth */
-    jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     static uint64_t idle_scratch[16384 / 8]; /* E101: as the unit's strip buffer */
     jim_os_idle_scratch(idle_scratch, sizeof idle_scratch);
-    jim_os_catalogue_add(&jim_engine_drive);
-    jim_os_catalogue_add(&jim_engine_eq);
-    jim_os_catalogue_add(&jim_engine_delay);   /* M5 (ADR 0009): the effects lane's */
-    jim_os_catalogue_add(&jim_engine_reverb);
-    jim_os_catalogue_add(&jim_engine_opto);    /* E192 */
-    jim_os_catalogue_add(&jim_engine_filter);
-    jim_os_catalogue_add(&jim_engine_fwfft); /* the spectral effect */
-    jim_os_catalogue_add(&jim_engine_moon);  /* the tape echo */
-    jim_os_catalogue_add(&jim_engine_chef);
-    jim_os_catalogue_add(&jim_engine_halo);
-    jim_os_catalogue_add(&jim_engine_endless); /* the sequencer key's list */
-    jim_os_catalogue_add(&jim_engine_arp);
-    jim_os_catalogue_add(&jim_engine_input_mic); /* E212: shift + mic, the inputs: the mic first (in use at start) */
-    jim_os_catalogue_add(&jim_engine_input_line);
-    jim_os_catalogue_add(&jim_engine_input_usb);
-    jim_os_catalogue_add(&jim_engine_input_radio);
-    jim_os_catalogue_add(&jim_engine_library); /* shift + mic: an input source */
-    jim_os_catalogue_add(&jim_engine_lfo);     /* T4: a modulator */
-    jim_os_catalogue_add(&jim_engine_tape);    /* shift + tape: the multitracks */
-    jim_os_catalogue_add(&jim_engine_recorder); /* shift + COM: the recorders */
-    jim_os_catalogue_add(&jim_engine_safearea); /* settings' utilities (ABI 7 amendment) */
-    jim_os_catalogue_add(&jim_engine_stack);
-    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_gears, 0, 0, 0, 0, 0); /* as the unit (ADR 0009) */
-    /* The multitrack and drum mode's instrument (E98), their memory by role as on the unit */
-    jim_os_put(JIM_UNIT_TAPE, 0, &jim_engine_tape);
-    jim_os_set_source(JIM_UNIT_DRUM, &jim_engine_drumsynth, 0, 0, 0, 0, 0);
-    if (jim_sim_store_open(store_dir)) { /* ADR 0009: an empty store each session, unless --store; before the
-                                            * recorder, which reads its recording back from it */
+    /* ADR 0018: "boot" lines first in a script: how the session starts */
+    char line[1024];
+    long body = 0;
+    while (in != stdin && fgets(line, sizeof line, in)) {
+        char *t = line + strspn(line, " \t");
+        if (*t == '#' || *t == '\n' || *t == '\r' || !*t) {
+            line_number++;
+            body = ftell(in);
+            continue;
+        }
+        char what[64] = "", value[256] = "";
+        if (sscanf(t, "boot %63s %255s", what, value) != 2) {
+            break;
+        }
+        line_number++;
+        body = ftell(in);
+        if (strcmp(what, "seed")) {
+            fprintf(stderr, "%s:%d: boot seed NAME|none, not 'boot %s'\n", script_name, line_number, what);
+            return 2;
+        }
+        seed_name = strdup(value);
+    }
+    if (in != stdin) {
+        fseek(in, body, SEEK_SET);
+    }
+    if (jim_sim_store_open(store_dir)) { /* ADR 0009: an empty store each session, unless --store */
         fprintf(stderr, "jimos-sim: can't open the store\n");
         return 2;
     }
-    /* ADR 0009: the mixer (the mixer key's T1), the recorder (COM: album) and the clock (the tempo key) */
-    jim_os_put(JIM_UNIT_MIXER, 0, &jim_engine_mixer);
-    jim_os_put(JIM_UNIT_RECORDER, 0, &jim_engine_recorder);
-    jim_os_put(JIM_UNIT_CLOCK, 0, &jim_engine_metronome);
+    /* ADR 0018: no module is linked in: the build's default set, seeded into the store's modules folder and read from
+     * there; the defaults at their places once it is read (the order the unit's were put in before) */
+    jim_os_module_host(open_library);
+    if (use_seed(seed_name) != 0) {
+        fprintf(stderr, "jimos-sim: no default set seed%s%s.bin beside jimos-sim (--seed none: no modules)\n",
+                seed_name ? "-" : "", seed_name ? seed_name : "");
+        return 2;
+    }
+    static const jim_os_default defaults[] = {
+        { JIM_UNIT_SYNTH, "org.jimos.gears" },   { JIM_UNIT_TAPE, "org.jimos.tape" },
+        { JIM_UNIT_DRUM, "org.jimos.drumsynth" }, { JIM_UNIT_MIXER, "org.jimos.mixer" },
+        { JIM_UNIT_RECORDER, "org.jimos.recorder" }, { JIM_UNIT_CLOCK, "org.jimos.metronome" },
+    };
+    jim_os_module_defaults(defaults, sizeof defaults / sizeof defaults[0]);
     static uint64_t audio_scratch[1024 / 8]; /* as the unit's */
     jim_os_audio_scratch(audio_scratch, sizeof audio_scratch);
+    jim_os_module_start_now(); /* the store is ready at once: seeded and read before the first frame */
     jim_os_start(screen_w, screen_h, safe, now_ms);
-    char line[1024];
     while (fgets(line, sizeof line, in)) {
         line_number++;
         run_line(line);

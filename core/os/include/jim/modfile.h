@@ -7,7 +7,7 @@
  *     4  header version, 16 bits   36  bulk_min                76  their count                 108 rodata (block offset)
  *     6  header bytes, 16 bits     40  flags                   80  imports (file offset)       112 data (block offset)
  *     8  file bytes                44  state_version, 16 bits  84  their count                 116 bss (block offset)
- *    12  CRC-32 of bytes 16..end   46  0, 16 bits              88  strings (file offset)       120 0 (4 bytes)
+ *    12  CRC-32 of bytes 16..end   46  machine, 16 bits             88  strings (file offset)       120 0 (4 bytes)
  *    16  abi                       48  version (major.minor.patch, a byte each, from bit 16)
  *    20  kind                      52  image (file offset)     92  their bytes
  *    24  state_size                56  image bytes             96  id (strings offset)
@@ -20,6 +20,11 @@
  *   imports: a 32-bit strings offset each: the name, which must be in the core's export table (core/os/exports.def)
  *   strings: the id, the name and the imports' names, each ending in 0
  *   stacks: JIM_MODFILE_FIELDS 16-bit counts: the stack each callback takes with what it calls (0: none)
+ *
+ * The machine (bytes 46-47): JIM_MODFILE_MACHINE_BLACKFIN, the layout above; or JIM_MODFILE_MACHINE_HOST, the
+ * simulator's module file (tools/mkjmod.py host): the same header with abi, kind, version, id and name, and the image a
+ * host library the platform opens (jim_os_module_host); no relocations, imports or stacks. Each platform refuses the
+ * other's.
  *
  * The block is one piece of memory: its code runs where it lands, so on the unit it is placed where a built-in module's
  * code is (SDRAM through the instruction cache, within a CALL's reach of the core's L1 code: ADR 0013, E109). Every
@@ -39,6 +44,9 @@
 #define JIM_MODFILE_HEADER 128u
 #define JIM_MODFILE_RELOC 12u
 #define JIM_MODFILE_MAX (256u * 1024u) /* a file's bytes, at most */
+#define JIM_MODFILE_HOST_MAX (4u << 20) /* a host module file's (the simulator's), at most */
+#define JIM_MODFILE_MACHINE_BLACKFIN 0u
+#define JIM_MODFILE_MACHINE_HOST 1u
 /* The stack each of a module's callbacks may take with what it calls (ADR 0018), at most, in jim_module's order of its
  * function fields (JIM_MODFILE_FIELDS): what the built-in modules' deepest took when this was set (E215), at least 128.
  * tools/check_stack.py counts a module file taking exactly these in every image, so one within them never takes the
@@ -61,7 +69,7 @@ enum {
 
 typedef struct jim_modfile_info {
     uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, version;
-    uint16_t state_version;
+    uint16_t state_version, machine;
     uint32_t stacks; /* file offset of the JIM_MODFILE_FIELDS stack counts */
     uint32_t image, image_bytes, block_bytes, block_align, descriptor;
     uint32_t relocs, reloc_count, imports, import_count, strings, strings_bytes;
@@ -89,6 +97,8 @@ const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_modfile_i
  * caller makes the code visible to the processor (the instruction cache) before anything calls it. */
 const char *jim_modfile_link(const uint8_t *file, const jim_modfile_info *info, void *block, const jim_export *exports,
                              uint32_t count, const jim_module **module);
+/* CRC-32 (IEEE 802.3, zlib's) of `bytes` at `p`, as the file's header keeps it (of bytes 16 to the end). */
+uint32_t jim_modfile_crc32(const void *p, uint32_t bytes);
 /* The folder of the modules folder a kind's files go in ("synth", "effect"...), or null. */
 const char *jim_modfile_folder(uint32_t kind);
 

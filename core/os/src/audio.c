@@ -1404,6 +1404,10 @@ JIM_COLD static void settle_fast(void)
     }
 }
 
+/* Set while jim_audio_replace takes a module away with nothing to take its place (its file gone, ADR 0018): a channel's
+ * source or the tape may be emptied then, and only then (zero modules is a JimOS that runs: the owner, 2026-12-08). */
+static uint8_t emptying MAIN_LOOP_DATA;
+
 /* A module put at a place (a source, the note place, a modulator's), or the place emptied (e null): the old one's notes
  * stopped and its memory freed once the audio path has let go. */
 JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, const int16_t *values, const void *data,
@@ -1422,7 +1426,8 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
         why = "refused: no such place";
     } else if (!why && e && e->kind != want) {
         why = "refused: not a module of this place's kind";
-    } else if (!e && place == 0 && (unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM || unit == JIM_UNIT_TAPE)) {
+    } else if (!e && place == 0 && !emptying &&
+               (unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM || unit == JIM_UNIT_TAPE)) {
         why = "refused: the channel keeps its source";
     }
     if (!why && e && (e->state_align > 32u || !room_for(4u + JIM_PARAM_COUNT))) {
@@ -1969,22 +1974,13 @@ JIM_COLD static int put_again(unsigned u, unsigned p, const jim_module *old, con
  * reads as `old` wrote it (the same size, alignment, state version, flags and big memory) keeps it: the audio path
  * swaps the code between chunks (CMD_RETARGET). Any other is put again from `old`'s save() (put_again). `now` null:
  * `old` is forgotten (taken out of the lists; an effect, a note effect or a modulator removed; a channel's source
- * replaced by another of its instruments; a place 0 emptied). 0, -2 busy (try again next pass), or -1 (a source with
- * nothing to replace it, or the queue full). Main loop. Afterwards the main loop holds no pointer to `old`; the audio
+ * replaced by the first of its other instruments, or emptied if there is none; a place 0 emptied). 0, -2 busy (try
+ * again next pass), or -1 (the queue full). Main loop. Afterwards the main loop holds no pointer to `old`; the audio
  * path lets go of it once jim_audio_reached(jim_audio_mark()) as taken after this. */
 JIM_COLD int jim_audio_replace(const jim_module *old, const jim_module *now)
 {
     if (!old || old == now || held_busy(old)) {
         return old && old != now ? -2 : -1;
-    }
-    for (unsigned u = 0; u < JIM_UNITS; u++) { /* a source can't be left without one: check first */
-        const jim_module *other = 0;
-        for (unsigned i = 0; !now && i < instrument_count[u]; i++) {
-            other = instruments[u][i] != old ? instruments[u][i] : other;
-        }
-        if (!now && view[u][0].module == old && (u == JIM_UNIT_SYNTH || u == JIM_UNIT_DRUM) && !other) {
-            return -1;
-        }
     }
     unsigned places = 0;
     for (unsigned u = 0; u < JIM_UNITS; u++) {
@@ -2035,10 +2031,12 @@ JIM_COLD int jim_audio_replace(const jim_module *old, const jim_module *now)
                 result |= put_again(u, p, old, now);
             } else if (p >= 1u && p <= JIM_CHAIN_MAX) {
                 result |= jim_os_remove((jim_unit)u, p);
-            } else if (p == 0 && (u == JIM_UNIT_SYNTH || u == JIM_UNIT_DRUM)) {
-                result |= jim_os_set_source((jim_unit)u, instruments[u][0], 0, 0, 0, 0, 0);
-            } else {
+            } else if (p == 0 && (u == JIM_UNIT_SYNTH || u == JIM_UNIT_DRUM) && instrument_count[u]) {
+                result |= jim_os_set_source((jim_unit)u, instruments[u][0], 0, 0, 0, 0, 0); /* the list's first */
+            } else { /* nothing else of its kind: the place emptied, a source or the tape too (ADR 0018) */
+                emptying = 1;
                 result |= jim_os_put((jim_unit)u, p, 0);
+                emptying = 0;
             }
         }
     }

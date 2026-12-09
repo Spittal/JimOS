@@ -1503,6 +1503,15 @@ static void draw_scene(const jim_canvas *c)
         }
         return;
     }
+    if (jim_modules_none()) { /* ADR 0018: zero modules is a JimOS that runs: it says so, and how to add them */
+        jim_ui_bar(c, mode_names[os.mode], "no modules", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
+                   (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0,
+                   (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice : 0);
+        const jim_ui_hint how[] = { jim_ui_note_hint("copy .jmod files into modules/<kind>/"),
+                                    jim_ui_note_hint("in disk mode: shift + help, storage") };
+        jim_ui_empty(c, "no modules installed", how, 2);
+        return;
+    }
     const jim_module *module = mode_module(os.mode);
     const jim_unit unit = mode_unit(os.mode);
     const int listing = has_effects(os.mode) && os.view != VIEW_PAGE;
@@ -1560,6 +1569,15 @@ static void draw_scene(const jim_canvas *c)
                                                                               : 0);
     if (listing) {
         draw_stack_list(c, stack, unit);
+        return;
+    }
+    if (!module && stack < 0 && !os.over && os.mode != MODE_MASTER) { /* ADR 0018: nothing installed for this place */
+        static const char *const none[] = { "no synths installed", "no drums installed", "no tape installed" };
+        static const char *const where[] = { "copy a synth into modules/synth/", "copy a drum into modules/synth/",
+                                             "copy a tape into modules/tape/" };
+        const jim_ui_hint how[] = { jim_ui_note_hint(where[os.mode]),
+                                    jim_ui_note_hint("in disk mode: shift + help, storage") };
+        jim_ui_empty(c, none[os.mode], how, 2);
         return;
     }
     if (stack >= 0 && !module) { /* E100: an empty chain */

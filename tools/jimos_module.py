@@ -269,7 +269,7 @@ def cmd_build(args: list[str]) -> int:
     if not has_toolchain():
         return usage_exit("the Blackfin build needs its toolchain (scripts/bootstrap-toolchain.sh)")
     say(f"modules/{folder.name}: {library} for the Blackfin, and the image it is built into")
-    build_targets("bfin-sim", BFIN, [library, "jimos-os"])
+    build_targets("bfin-sim", BFIN, [library, "jimos-os-empty"])  # mkjmod measures the stack against it
     say("the stack's worst case with it (docs/plans/audio-stack.md)")
     if run([sys.executable, "-I", str(ROOT / "tools" / "check_stack.py"), str(BFIN)], quiet=False) != 0:
         return 1

@@ -25,44 +25,6 @@
 #include "radio.h"
 #include "jim/os.h"
 #include "jim/modfile.h"
-#include "jim/engines/arp.h"
-#ifdef JIM_CHEF_BUILT_IN
-#include "jim/engines/chef.h"
-#endif
-#include "jim/engines/delay.h"
-#include "jim/engines/drive.h"
-#include "jim/engines/filter.h"
-#include "jim/engines/opto.h"
-#include "jim/engines/fwfft.h"
-#include "jim/engines/moon.h"
-#include "jim/engines/drumsampler.h"
-#include "jim/engines/drumsynth.h"
-#include "jim/engines/endless.h"
-#include "jim/engines/eq.h"
-#include "jim/engines/lfo.h"
-#include "jim/engines/input_line.h" /* E212: the inputs as modules */
-#include "jim/engines/input_mic.h"
-#include "jim/engines/input_radio.h"
-#include "jim/engines/input_usb.h"
-#include "jim/engines/library.h"
-#include "jim/engines/metronome.h"
-#include "jim/engines/mixer.h"
-#include "jim/engines/recorder.h"
-#include "jim/engines/safearea.h"
-#include "jim/engines/stack.h"
-#include "jim/engines/reverb.h"
-#include "jim/engines/sampler.h"
-#include "jim/engines/sine.h"
-#include "jim/engines/belt.h"
-#include "jim/engines/toad.h"
-#include "jim/engines/sink.h"
-#include "jim/engines/hottub.h"
-#include "jim/engines/collage.h"
-#include "jim/engines/fabric.h"
-#include "jim/engines/bricks.h"
-#include "jim/engines/gears.h"
-#include "jim/engines/halo.h"
-#include "jim/engines/tape.h"
 #include "jim/platform/op1_audio.h"
 #include "jim/platform/op1_cache.h"
 #include "jim/platform/op1_clocks.h"
@@ -695,18 +657,18 @@ static void diag_load_step(void)
     static const struct {
         jim_unit unit;
         unsigned place;
-        const jim_module *m;
+        const char *id; /* ADR 0018: the image's modules, loaded from its payload (no storage) */
         int insert;
     } setup[] = {
-        { JIM_UNIT_SYNTH, 1u, &jim_engine_drive, 1 },  { JIM_UNIT_SYNTH, 2u, &jim_engine_eq, 1 },
-        { JIM_UNIT_SYNTH, 3u, &jim_engine_delay, 1 },  { JIM_UNIT_SYNTH, 4u, &jim_engine_reverb, 1 },
-        { JIM_UNIT_DRUM, 1u, &jim_engine_drive, 1 },   { JIM_UNIT_DRUM, 2u, &jim_engine_delay, 1 },
-        { JIM_UNIT_MASTER, 1u, &jim_engine_eq, 1 },    { JIM_UNIT_MASTER, 2u, &jim_engine_drive, 1 },
-        { JIM_UNIT_MASTER, 3u, &jim_engine_reverb, 1 }, { JIM_UNIT_SYNTH, JIM_MOD_PLACE, &jim_engine_lfo, 0 },
-        { JIM_UNIT_SYNTH, JIM_MOD_PLACE + 1u, &jim_engine_lfo, 0 }, { JIM_UNIT_DRUM, JIM_NOTE_PLACE, &jim_engine_arp, 0 },
+        { JIM_UNIT_SYNTH, 1u, "org.jimos.drive", 1 },  { JIM_UNIT_SYNTH, 2u, "org.jimos.eq", 1 },
+        { JIM_UNIT_SYNTH, 3u, "org.jimos.delay", 1 },  { JIM_UNIT_SYNTH, 4u, "org.jimos.reverb", 1 },
+        { JIM_UNIT_DRUM, 1u, "org.jimos.drive", 1 },   { JIM_UNIT_DRUM, 2u, "org.jimos.delay", 1 },
+        { JIM_UNIT_MASTER, 1u, "org.jimos.eq", 1 },    { JIM_UNIT_MASTER, 2u, "org.jimos.drive", 1 },
+        { JIM_UNIT_MASTER, 3u, "org.jimos.reverb", 1 }, { JIM_UNIT_SYNTH, JIM_MOD_PLACE, "org.jimos.lfo", 0 },
+        { JIM_UNIT_SYNTH, JIM_MOD_PLACE + 1u, "org.jimos.lfo", 0 }, { JIM_UNIT_DRUM, JIM_NOTE_PLACE, "org.jimos.arp", 0 },
     };
     const unsigned n = sizeof setup / sizeof setup[0];
-    if (step > n || jim_os_pending()) {
+    if (step > n || jim_os_pending() || !jim_os_module_find("org.jimos.arp")) {
         return;
     }
     if (step == n) {
@@ -714,15 +676,16 @@ static void diag_load_step(void)
         for (unsigned i = 0; i < JIM_PARAM_COUNT; i++) {
             arp[i] = JIM_OS_NO_VALUE;
         }
-        arp[JIM_ARP_PARAM_STEP] = 32767;   /* the shortest step */
-        arp[JIM_ARP_PARAM_HOLD] = 32767;   /* on: the notes stay */
-        arp[JIM_ARP_PARAM_LENGTH] = 32767; /* the longest notes: voices overlap */
+        /* the arpeggiator's parameters by index (modules/arp's jim/engines/arp.h: step 0, hold 3, length 4) */
+        arp[0] = 32767; /* the shortest step */
+        arp[3] = 32767; /* hold on: the notes stay */
+        arp[4] = 32767; /* the longest notes: voices overlap */
         jim_os_set_values(JIM_UNIT_DRUM, JIM_NOTE_PLACE, arp);
         jim_hal_log(JIM_LOG_WARN, "load", "the heaviest setup put: jimos-os-load");
     } else if (setup[step].insert) {
-        jim_os_insert(setup[step].unit, setup[step].place, setup[step].m);
+        jim_os_insert(setup[step].unit, setup[step].place, jim_os_module_find(setup[step].id));
     } else {
-        jim_os_put(setup[step].unit, setup[step].place, setup[step].m);
+        jim_os_put(setup[step].unit, setup[step].place, jim_os_module_find(setup[step].id));
     }
     step++;
 }
@@ -1028,55 +991,30 @@ static int __attribute__((noinline)) start(void)
         jim_os_idle_scratch(scratch, scratch_bytes); /* E101: idle()'s FFTs in L1, not SDRAM */
         static uint64_t audio_scratch[1024 / 8]; /* ADR 0009: process()'s shared scratch (the reverb's bursts), L1 */
         jim_os_audio_scratch(audio_scratch, sizeof audio_scratch);
-        jim_os_catalogue_add(&jim_engine_drive);
-        jim_os_catalogue_add(&jim_engine_eq);
-        jim_os_catalogue_add(&jim_engine_delay); /* M5 (ADR 0009): the effects, the sequencers, the library */
-        jim_os_catalogue_add(&jim_engine_reverb);
-        jim_os_catalogue_add(&jim_engine_opto); /* E192 */
-        jim_os_catalogue_add(&jim_engine_filter);
-        jim_os_catalogue_add(&jim_engine_fwfft); /* the spectral effect */
-        jim_os_catalogue_add(&jim_engine_moon);  /* the tape echo */
-#ifdef JIM_CHEF_BUILT_IN
-        jim_os_catalogue_add(&jim_engine_chef); /* jimos-os-chefin: as before ADR 0018, to measure against */
-#endif
-        jim_os_catalogue_add(&jim_engine_halo);
-        jim_os_catalogue_add(&jim_engine_endless);
-        jim_os_catalogue_add(&jim_engine_arp);
-        jim_os_catalogue_add(&jim_engine_input_mic); /* E212: shift + mic, the inputs: the mic first (in use at start) */
-        jim_os_catalogue_add(&jim_engine_input_line);
-        jim_os_catalogue_add(&jim_engine_input_usb);
-        jim_os_catalogue_add(&jim_engine_input_radio);
-        jim_os_catalogue_add(&jim_engine_library);
-        jim_os_catalogue_add(&jim_engine_lfo);
-        jim_os_catalogue_add(&jim_engine_tape); /* shift + tape: the multitracks */
-        jim_os_catalogue_add(&jim_engine_recorder); /* shift + COM: the recorders */
-        jim_os_catalogue_add(&jim_engine_safearea); /* settings' utilities (ABI 7 amendment) */
-        jim_os_catalogue_add(&jim_engine_stack);
         /* ADR 0009: the synth's L1 joins the fast arena; the core places sources there at run time (the browser) */
         jim_os_memory_fast_more(fast_b, sizeof fast_b);
         jim_os_memory_big_more(jim_op1_bulk, JIM_OP1_BULK_BYTES); /* 31 MB below the code: cleared as it is given */
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_gears);
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sine);
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sampler);
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_belt); /* the granular synth (prototype) */
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_toad); /* the formant synth (prototype) */
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_collage); /* the oscillator cluster (prototype) */
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_fabric); /* the wavetable synth (prototype) */
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_sink);   /* the hard-sync synth */
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_hottub); /* the analogue-model synth with lo-fi */
-        jim_os_instrument_add(JIM_UNIT_SYNTH, &jim_engine_bricks); /* the FM synth */
-        jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsynth);
-        jim_os_instrument_add(JIM_UNIT_DRUM, &jim_engine_drumsampler);
     }
-    /* the tape's tracks first (the mixer's, from L1 while there is room), then the sources: the synth's gears, the drum */
-    /* The defaults at each place (the core gives each its memory by role: docs/memory.md); the multitrack first, so the
-     * mixer finds its tracks */
-    jim_os_put(JIM_UNIT_TAPE, 0, &jim_engine_tape);
-    jim_os_put(JIM_UNIT_MIXER, 0, &jim_engine_mixer); /* ADR 0009: the mixer key's T1 */
-    jim_os_set_source(JIM_UNIT_SYNTH, &jim_engine_gears, 0, 0, 0, 0, 0); /* the keyboard plays it (E48) */
-    jim_os_set_source(JIM_UNIT_DRUM, &jim_engine_drumsynth, 0, 0, 0, 0, 0); /* E98: drum mode's */
-    jim_os_put(JIM_UNIT_CLOCK, 0, &jim_engine_metronome); /* the tempo key */
-    jim_os_put(JIM_UNIT_RECORDER, 0, &jim_engine_recorder); /* COM: album: its ring is the album's share */
+    { /* ADR 0018: no module is linked into the image. Its default set is a payload of module files (seed.S, made by
+       * tools/mkseed.py from the image's own build; none in jimos-os-empty), written into the storage's modules folder
+       * on the first start of a new set (the seed rules), and read from there with the rest; the defaults at each place
+       * once that is done (the core gives each its memory by role: docs/memory.md), in the order they were put when
+       * they were built in: the multitrack first, so the mixer finds its tracks */
+        extern const uint8_t jim_seed_payload[] __attribute__((weak));
+        extern const uint8_t jim_seed_payload_end[] __attribute__((weak));
+        if (jim_seed_payload && (uintptr_t)jim_seed_payload_end > (uintptr_t)jim_seed_payload) {
+            jim_os_module_payload(jim_seed_payload, (uint32_t)(jim_seed_payload_end - jim_seed_payload));
+        }
+        static const jim_os_default defaults[] = {
+            { JIM_UNIT_TAPE, "org.jimos.tape" },
+            { JIM_UNIT_MIXER, "org.jimos.mixer" },         /* ADR 0009: the mixer key's T1 */
+            { JIM_UNIT_SYNTH, "org.jimos.gears" },         /* the keyboard plays it (E48) */
+            { JIM_UNIT_DRUM, "org.jimos.drumsynth" },      /* E98: drum mode's */
+            { JIM_UNIT_CLOCK, "org.jimos.metronome" },     /* the tempo key */
+            { JIM_UNIT_RECORDER, "org.jimos.recorder" },   /* COM: album: its ring is the album's share */
+        };
+        jim_os_module_defaults(defaults, sizeof defaults / sizeof defaults[0]);
+    }
     /* The safe area (jim/ui.h): on the Samsung panel, measured with the safe-area finder on the test unit (E42):
      * columns 0-316 and rows 0-146 visible; the bezel hides columns 317-319 and rows 147-159. Other panels: all
      * of it, until measured. */

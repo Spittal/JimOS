@@ -73,6 +73,13 @@ add_subdirectory(modules/mixer)   # the mixer slot (M5, m5-mix.md)
 add_subdirectory(modules/recorder) # the recorder slot: one recording of the master (m5-mix.md)
 add_subdirectory(modules/safearea) # utilities (ABI 7 amendment): the safe-area finder, the stack
 add_subdirectory(modules/stack)
+# ADR 0018: the default set: the modules an image (and the simulator) carries as files and seeds into the storage's
+# modules folder, in the order the lists show them (each kind's list keeps this order: the synths, the drum's, the
+# effects, the note effects, the inputs, the rest). No module is linked into an image.
+set(JIM_DEFAULT_MODULES
+    gears sine sampler belt toad collage fabric sink hottub bricks drumsynth drumsampler
+    drive eq delay reverb opto filter fwfft moon chef halo endless arp
+    input_mic input_line input_usb input_radio library lfo tape recorder safearea stack mixer metronome)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text
 add_subdirectory(core/hal)        # the hardware layer's interface and the control names
 add_subdirectory(core/ui)         # the UI kit: widgets, theme, the record of what was drawn

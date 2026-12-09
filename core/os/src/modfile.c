@@ -15,17 +15,31 @@ _Static_assert(offsetof(jim_module, abi_version) == 0 && offsetof(jim_module, ki
                "the module descriptor's layout changed: tools/mkjmod.py reads these offsets");
 #endif
 
-/* CRC-32 (IEEE 802.3, as zlib's), a bit at a time: a file is checked once, at load. */
-static uint32_t crc32(const uint8_t *p, uint32_t n)
+/* CRC-32 (IEEE 802.3, as zlib's), a byte at a time from a table made at first use: a file is checked once, at load
+ * (the default set's 431 KB at every start: E226). */
+JIM_COLD uint32_t jim_modfile_crc32(const void *data, uint32_t n)
 {
-    uint32_t c = 0xFFFFFFFFu;
-    for (uint32_t i = 0; i < n; i++) {
-        c ^= p[i];
-        for (int k = 0; k < 8; k++) {
-            c = c & 1u ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+    static uint32_t table[256];
+    if (!table[1]) {
+        for (uint32_t i = 0; i < 256u; i++) {
+            uint32_t c = i;
+            for (int k = 0; k < 8; k++) {
+                c = c & 1u ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            }
+            table[i] = c;
         }
     }
+    const uint8_t *p = data;
+    uint32_t c = 0xFFFFFFFFu;
+    for (uint32_t i = 0; i < n; i++) {
+        c = table[(c ^ p[i]) & 0xFFu] ^ (c >> 8);
+    }
     return ~c;
+}
+
+static uint32_t crc32(const uint8_t *p, uint32_t n)
+{
+    return jim_modfile_crc32(p, n);
 }
 
 static uint32_t get16(const uint8_t *p)
@@ -86,8 +100,13 @@ JIM_COLD const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_
     if (get16(file + 4) != JIM_MODFILE_VERSION || get16(file + 6) != JIM_MODFILE_HEADER) {
         return "a module file of another format version";
     }
-    if (get32(file + 8) != bytes || bytes > JIM_MODFILE_MAX) {
+    f->machine = (uint16_t)get16(file + 46);
+    if (get32(file + 8) != bytes ||
+        bytes > (f->machine == JIM_MODFILE_MACHINE_HOST ? JIM_MODFILE_HOST_MAX : JIM_MODFILE_MAX)) {
         return "the file is cut short or too big";
+    }
+    if (f->machine > JIM_MODFILE_MACHINE_HOST) {
+        return "built for a machine this JimOS doesn't know";
     }
     f->crc = get32(file + 12);
     if (crc32(file + 16, bytes - 16u) != f->crc) {
@@ -110,6 +129,14 @@ JIM_COLD const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_
     }
     if (!jim_modfile_folder(f->kind)) {
         return "a kind of module this JimOS doesn't know";
+    }
+    if (f->machine == JIM_MODFILE_MACHINE_HOST) { /* the simulator's: a host library, its strings */
+        f->id = inside(f->strings, f->strings_bytes, bytes) ? string_at(file, f, get32(file + 96), JIM_MODFILE_ID_MAX)
+                                                            : 0;
+        f->name = f->id ? string_at(file, f, get32(file + 100), JIM_NAME_MAX) : 0;
+        return !inside(f->image, f->image_bytes, bytes) ? "the file's layout is broken"
+               : !f->id || !f->name                    ? "no id, or no name"
+                                                       : 0;
     }
     if (!inside(f->image, f->image_bytes, bytes) || f->image_bytes > f->block_bytes || !f->block_align ||
         (f->block_align & (f->block_align - 1u)) || f->block_align > 32u ||
