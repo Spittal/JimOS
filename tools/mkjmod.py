@@ -433,8 +433,13 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
         raise Refused(f"kind {kind} isn't one this format knows")
     have = dict(id=mid, name=mname, abi=abi, kind=KINDS[kind], state_size=state_size, state_align=state_align,
                 bulk_size=bulk_size, flags=flags, state_version=state_version)
+    # The --descriptor facts come from the host build (tools/module_info), where a pointer is 8 bytes: a state holding
+    # one is bigger there, and its alignment may differ. Only what doesn't depend on the machine is compared with it.
+    machine_bound = {"state_size", "state_align"}
     for source, said in (("--descriptor", facts or {}), ("the manifest", manifest or {})):
         for key, value in said.items():
+            if source == "--descriptor" and key in machine_bound:
+                continue
             if key in have and have[key] != value and not (key == "kind" and value == kind):
                 raise Refused(f"{source} says {key} {value!r}, the compiled descriptor {have[key]!r}")
     if manifest and "version" in manifest:
