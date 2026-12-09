@@ -202,6 +202,11 @@ JIM_COLD uint32_t jim_os_module_capabilities(const jim_module *m)
             return mods.loaded[i].caps;
         }
     }
+    /* E268: an isolated module the loader no longer lists (unloaded, its isolation not yet closed) has none: whatever a
+     * last call of it left in its queue is refused. (No call of it is made after the unload: test_graph.c.) */
+    if (m && jim_isolate_is(m)) {
+        return 0;
+    }
     /* Not from a file: one the platform linked in and gave the core itself (a host test's; no image has any, ADR 0018).
      * It is as trusted as the core it is linked with: every capability. A file gets only what its header declares. */
     return m ? JIM_MODFILE_CAPS : 0;

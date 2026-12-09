@@ -150,7 +150,7 @@ static void end(exchange_t *x, const void *self)
     who_now = x->was_who;
     uint32_t n = x->queue->count;
     n = n < POSTS ? n : POSTS;
-    for (uint32_t i = 0; i < n; i++) {
+    for (uint32_t i = 0; i < n && jim_isolate_is(who); i++) { /* E268: only a module whose isolation is open */
         const jim_action a = x->queue->a[i];
         (void)jim_services_request(who, &a); /* ADR 0020: a service's request, if the module has its capability */
     }

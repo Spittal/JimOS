@@ -6,7 +6,9 @@
 #include "../core/os/src/audio.h" /* jim_audio_guard: the core's own, tested here */
 #include "../core/os/src/arena.h"
 #include "../core/os/src/memory.h" /* the roles' shares, tested here */
+#include "../core/os/src/services.h"
 #include "../core/os/src/state.h"
+#include "jim/isolate.h"
 #include "support/test.h"
 
 /* ---- the HAL, as little as the core needs ---- */
@@ -999,6 +1001,75 @@ static void test_input_level_module(void)
     seen_output = 0;
 }
 
+/* E268: an isolated module unloaded while it plays. Could a request it left in its last calls' queue pass the
+ * capability check once the loader has forgotten it (jim_os_module_capabilities gives a pointer it doesn't know every
+ * capability: a module linked into a host test)? Two answers:
+ * - no call of it is made after jim_os_module_unload returns: the audio path takes the queued change before its next
+ *   chunk, and a call's requests are handled as the call ends, so none is left over;
+ * - and while its isolation is still open (until the audio path has let go and a few frames were drawn), a request in
+ *   its name is refused: it has no capability any more. */
+static uint32_t forger_calls;
+static void forger(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    (void)state;
+    (void)il;
+    (void)ir;
+    forger_calls++;
+    (void)jim_isolate_request(JIM_ACTION_HOST_INPUT_GAIN, 24); /* written into the call's queue, as a forged one is */
+    (void)jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, 0x01010101);
+    for (uint32_t i = 0; i < n; i++) {
+        ol[i] = or_[i] = 0;
+    }
+}
+static uint32_t forger_released;
+static void forger_release(void *handle)
+{
+    (void)handle;
+    forger_released++;
+}
+static const jim_module forging = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT, .id = "test.forger", .name = "forger",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .init = one_init, .handle_event = one_event, .process = forger,
+};
+
+static void test_unloaded_isolated_requests(void)
+{
+    fresh();
+    char why[80] = "";
+    /* no grant: isolated; no capability. A handle, as a module file has its block: given back only once nothing can
+     * still be running it, its isolation open until then */
+    CHECK_EQ_I(jim_os_module_add(&forging, "test", &forger_released, forger_release, why, sizeof why), 0);
+    CHECK(jim_isolate_is(&forging));
+    CHECK_EQ_I(jim_os_module_capabilities(&forging), 0);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &forging), 0);
+    jim_input_state in;
+    jim_audio_input(&in);
+    const int32_t gain = in.gain_half_db;
+    forger_calls = 0;
+    block();
+    block();
+    CHECK(forger_calls > 0);
+    jim_audio_input(&in);
+    CHECK_EQ_I(in.gain_half_db, gain); /* loaded, without the capability: refused */
+    CHECK_EQ_I(jim_os_module_unload("test.forger", ""), 0);
+    const uint32_t calls = forger_calls;
+    CHECK(jim_isolate_is(&forging)); /* its isolation still open: the audio path hasn't let go yet */
+    const jim_action forged = { JIM_ACTION_HOST_INPUT_GAIN, 0, 0, 24 };
+    CHECK_EQ_I(jim_services_request(&forging, &forged), -1); /* a request in its name now: refused */
+    const jim_action area = { JIM_ACTION_SET_SAFE_AREA, 0, 0, 0x01010101 };
+    CHECK_EQ_I(jim_services_request(&forging, &area), -1);
+    CHECK_EQ_I(jim_os_module_capabilities(&forging), 0);
+    for (int i = 0; i < 8; i++) {
+        block();
+        jim_audio_collect();
+    }
+    CHECK_EQ_I(forger_calls, calls); /* never called again */
+    jim_audio_input(&in);
+    CHECK_EQ_I(in.gain_half_db, gain);
+}
+
 
 /* ABI 7 amendment (2026-12-05): load() gets its saved state 8-byte aligned, however the host held it (SOUND22 crashed at
  * start on the unit, which faults on a misaligned 32-bit read: a sampler's sound restored from a misaligned buffer). */
@@ -1235,6 +1306,7 @@ int main(void)
     RUN(test_motion);
     RUN(test_input_gain);
     RUN(test_input_level_module);
+    RUN(test_unloaded_isolated_requests);
     RUN(test_load_aligned);
     RUN(test_roles_fast);
     RUN(test_roles_big);

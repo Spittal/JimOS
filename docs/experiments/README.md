@@ -10940,3 +10940,65 @@ read for each 62; an older image's 61 are taken as they are.
 **On the unit** (jimos-os-isolatetest, E250's bad files pushed): "the unit: org.jimos.drive refused: its code: a
 jump, call or loop to outside its code or into an instruction at +0x388" (101 characters), "... an address in the
 processor's registers at +0x388", "... RTI at +0x388": each the log's line, whole.
+
+## E267: Small bulks in small pages, measured; a replaced isolated state freed (2026-12-09, follow-up lane)
+
+E255 left it open: a bulk over 4 KB took a whole 1 MB page (eq's 12 KB, fwfft's 13 KB), six such pages in all, and
+with none free a bulk got 4 KB.
+
+**The clean way was already there**: E254's runs, small pages in a row held as one piece of a module's memory, each
+put into a window as it is touched (`JIM_OP1_TAKE_RUN`, crash_entry.S's `.Lmiss_page`; PRM rev 2.2 p. 6-54: a page is
+1 KB, 4 KB, 1 MB or 4 MB, so anything between 4 KB and 1 MB is several 4 KB pages or one 1 MB page). No new CPLB
+entry, no new handler: `jim_op1_isolate_take` (platform/op1/src/isolate.c) now also gives a run
+- to any need of 4 to 16 KB (`RUN_PREFER`, 4 pages), rather than a 1 MB page;
+- to a larger need when no 1 MB page is free: up to 64 KB (`RUN_MAX`, 16 pages) instead of one 4 KB page.
+
+**What a run costs** is a miss for each of its pages a call touches beyond the two windows. On the unit
+(jimos-os-isolatetest from RAM; gears, eq and the reverb pushed isolated, into the synth's chain, a note every half
+second, the effect's page on screen; three builds differing in `RUN_PREFER`):
+
+| | per mille of the audio | data misses a second |
+|---|---|---|
+| eq, its 12 KB in a 1 MB page (`RUN_PREFER` 0) | 16-17 | 293 |
+| eq, its 12 KB in 3 small pages (as built) | 16 | 559 |
+| reverb, its 59 KB in a 1 MB page (as built) | 90-91 | 174 |
+| reverb, its 59 KB in 15 small pages (`RUN_PREFER` 16) | 111 | 48 800 |
+
+- The eq: 266 more misses a second (0.8 a block: the analyser's ring between the audio path and its page's drawing),
+  nothing on the load's meter.
+- The reverb's lines are spread over all its pages and each call touches most of them: 142 misses a block, 21 per
+  mille more (23 %). From the two: **a miss costs about 170 cycles** (21 per mille of 1.16 M cycles over 142).
+- So 4 pages is the limit for taking a run by choice; over that a 1 MB page is worth its megabyte. The run as a last
+  resort costs a module with scattered memory about a quarter more, against running with 4 KB of a bulk it asked 59 KB
+  of (the reverb's lines cut to a fifteenth).
+
+With it the default set's eleven modules that want big memory (E255) need nine 1 MB pages, not eleven, for six.
+
+**A leak found on the way.** The test image's walk put gears in the synth's place every 3 s; the thirteenth time:
+"refused: no memory for its state", and every time after. `collect()` (audio.c) freed a replaced place's state and
+bulk with `jim_mem_free` alone, which ignores an isolated module's own memory: its pages filled with states nothing
+used (six pages, two states each). It now frees through `unalloc`, as a removed place does. On the unit: gears placed
+37 times in 110 s, none refused.
+
+**Not done:** 1 MB pages cut into 4 KB pages for more small pages than the first megabyte's 255 (a second pool; the
+miss handler finds a page by its domain, not by where it is, so only the allocator would change): no need seen yet.
+
+## E268: An unloaded isolated module's requests: can't pass the capability check (2026-12-09, follow-up lane)
+
+Read from the code, untested until now: `jim_os_module_capabilities` gives a module pointer the loader doesn't list
+every capability (the rule for a module linked into a host test). An isolated module file is taken off the loader's
+list when it is unloaded, while its isolation stays open until the audio path has let go and a few frames were drawn.
+Could a request from its last calls pass, the Asked `screen-set` included?
+
+**The path can't reach it:** `jim_os_module_unload` queues the change (`jim_audio_replace`) from the main loop; the
+audio path takes its queue before a block's first chunk, and a call's requests are handled as the call ends
+(`isolate.c`'s `end`). So no call of the module is made after the unload returns, and none of its requests is left
+over. `tests/test_graph.c` (`test_unloaded_isolated_requests`): an isolated module without capabilities that writes
+an input-gain and a safe-area request into its call's queue on every `process()`: refused while loaded; unloaded, it
+is never called again and nothing changes.
+
+**The check itself did answer wrongly**, though: asked in that window, it gave the unlisted pointer every capability
+(the same test, asking directly: a request in its name was posted). Closed twice over:
+- `jim_os_module_capabilities`: a module that is isolated and not listed has none;
+- `end()`: a call's requests go to the services only while the module's isolation is open.
+A module linked into a host test (not isolated, not from a file) keeps every capability, as before.
