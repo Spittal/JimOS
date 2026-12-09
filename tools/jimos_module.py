@@ -140,7 +140,7 @@ def tests_of(build: Path, folder: Path) -> list[dict]:
 
 
 def positional(args: list[str]) -> list[str]:
-    values = {args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--target", "--port")}  # an option's value
+    values = {args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--target", "--port", "--grant")}  # an option's value
     return [a for a in args if not a.startswith("-") and a not in values]
 
 
@@ -169,8 +169,15 @@ def rows() -> list[dict]:
         d = compiled.get(folder.name, {})
         out.append({"dir": f"modules/{folder.name}", "id": m.get("id", d.get("id")), "version": m.get("version"),
                     "kind": m.get("kind", d.get("kind")), "abi": m.get("abi", d.get("abi")), "name": d.get("name"),
-                    "default": folder.name in seeded})
+                    "default": folder.name in seeded, "asks": asks_of(m)})
     return out
+
+
+def asks_of(m: dict) -> list[str]:
+    """What a manifest asks of the owner (ADR 0019, ADR 0020 section 1): privileges, the Asked capabilities."""
+    asked = tool("mkjmod").ASKED
+    return (["privileged"] if m.get("privileged") is True else []) + [
+        c for c in m.get("capabilities", []) if isinstance(c, str) and c in asked]
 
 
 def cmd_list(args: list[str]) -> int:
@@ -183,11 +190,12 @@ def cmd_list(args: list[str]) -> int:
         print(json.dumps(table, indent=2))
         return 0
     width = max(len(r["id"] or "") for r in table)
-    print(f"{'id':{width}}  {'version':8} {'kind':9} abi  default")
+    print(f"{'id':{width}}  {'version':8} {'kind':9} abi  default  asks the owner")
     for r in table:
         print(f"{r['id'] or '?':{width}}  {r['version'] or '?':8} {r['kind'] or '?':9} {r['abi']!s:4} "
-              f"{'yes' if r['default'] else 'no'}")
-    print(f"{len(table)} modules")
+              f"{'yes' if r['default'] else 'no':7}  {' '.join(r['asks']) or '-'}")
+    print(f"{len(table)} modules. The default set ships granted what it asks; any other file is granted by the owner "
+          f"(jimos module install --grant; jimos module list --target device shows asked against granted)")
     return 0
 
 
@@ -225,6 +233,15 @@ def cmd_info(args: list[str]) -> int:
         taps = [t for t in c["taps"] if t]
         if taps:
             print(f"  taps     {', '.join(taps)}")
+    caps = [c for c in m.get("capabilities", []) if isinstance(c, str)]
+    asked = [c for c in caps if c in tool("mkjmod").ASKED]
+    print(f"  services {', '.join(c for c in caps if c not in asked) or 'none'} (Open: always given)")
+    if asked or m.get("privileged") is True:
+        print(f"  asks     {', '.join(asked + (['privileges'] if m.get('privileged') is True else []))} (the owner "
+              f"grants each: jimos module install --grant {','.join(asked) or 'CAPS'}"
+              f"{' --privileged' if m.get('privileged') is True else ''})")
+    if "--target" in args and has_loader() and "id" in m:  # asked against granted, for the unit's file of this id
+        print(f"  on unit  {tool('jimos_module_loader').unit_line(m['id'], args)}")
     print(f"  tests    {', '.join(tests) if tests else 'none of its own'}")
     if "cpu" not in m:
         print("  cpu      not measured yet (ADR 0016 section 4)")

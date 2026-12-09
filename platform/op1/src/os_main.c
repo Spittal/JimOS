@@ -78,12 +78,16 @@ static int nand_dump_reply(uint32_t at, uint8_t *out, unsigned max)
  * did, as text from the character the request's value and index name (E266: a reply holds 62 of them; the tool asks
  * on from there until a reply comes short). Nothing is written but SDRAM; nothing persists. E237: value 0x7E58 instead: the same, loaded
  * privileged (`jimos module push --privileged`): the owner's grant for this pushed copy, said in the log, never
- * stored. ---- */
+ * stored. E269: value 0x7E59, 12 bytes of data: the length, the CRC-32 and a word of ADR 0020's Asked capabilities
+ * (jim/modfile.h's JIM_MODFILE_CAP_* bits; any other bit is dropped) granted to this pushed copy alone (`jimos module
+ * push --grant storage`): it still runs isolated, and nothing is stored either. ---- */
 #define MODULE_REQUEST 15u
 #define MODULE_VALUE 0x7E57u
 #define MODULE_VALUE_PRIVILEGED 0x7E58u
+#define MODULE_VALUE_GRANTED 0x7E59u
 static volatile uint32_t module_length; /* nonzero: a file staged, waiting for the main loop */
 static volatile uint8_t module_privileged;
+static volatile uint32_t module_caps; /* E269: the Asked capabilities the push granted its copy */
 static uint8_t module_asked;
 
 static int module_reply(uint32_t at, uint8_t *out, unsigned max)
@@ -105,7 +109,8 @@ static int module_reply(uint32_t at, uint8_t *out, unsigned max)
     return (int)n;
 }
 
-static void module_service(void)
+/* Its frame (the reason's text) off the main loop's deepest path, which draws (check_stack; E269). */
+__attribute__((noinline)) static void module_service(void)
 {
     const uint32_t n = module_length;
     if (!n) {
@@ -116,6 +121,8 @@ static void module_service(void)
     char why[80];
     if (module_privileged) {
         (void)jim_os_module_load_privileged((const void *)file, n, "usb", why, sizeof why);
+    } else if (module_caps) {
+        (void)jim_os_module_load_granted((const void *)file, n, "usb", module_caps, why, sizeof why);
     } else {
         (void)jim_os_module_load((const void *)file, n, "usb", why, sizeof why);
     }
@@ -124,7 +131,9 @@ static void module_service(void)
 
 static int module_out(uint16_t value, const uint8_t *data, unsigned length)
 {
-    if ((value != MODULE_VALUE && value != MODULE_VALUE_PRIVILEGED) || length != 8u || module_length) {
+    const unsigned expected = value == MODULE_VALUE_GRANTED ? 12u : 8u;
+    if ((value != MODULE_VALUE && value != MODULE_VALUE_PRIVILEGED && value != MODULE_VALUE_GRANTED) ||
+        length != expected || module_length) {
         return -1;
     }
     const uint32_t n = (uint32_t)data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
@@ -137,6 +146,10 @@ static int module_out(uint16_t value, const uint8_t *data, unsigned length)
     }
     module_asked++;
     module_privileged = value == MODULE_VALUE_PRIVILEGED;
+    module_caps = value == MODULE_VALUE_GRANTED
+                      ? ((uint32_t)data[8] | (uint32_t)data[9] << 8 | (uint32_t)data[10] << 16 | (uint32_t)data[11] << 24) &
+                            JIM_MODFILE_CAPS_ASKED
+                      : 0u;
     module_length = n;
     return 0;
 }

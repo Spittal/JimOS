@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""jimos module push|install|remove|grant|revoke|list --target device|info X.jmod: module files (ADR 0018) and their
-privileges (ADR 0019), as tools/jimos_module.py's verbs it doesn't know. The module file's format is tools/mkjmod.py's.
+"""jimos module push|install|remove|grant|revoke|list --target device|info X.jmod: module files (ADR 0018) and what
+the owner grants them (ADR 0019's privileges, ADR 0020's Asked capabilities), as tools/jimos_module.py's verbs it
+doesn't know. The module file's format is tools/mkjmod.py's.
 
 usage:
-  jimos module push MODULE [--privileged] [--target device|emu|sim] [--modules DIR]
+  jimos module push MODULE [--grant CAPS] [--privileged] [--target device|emu|sim] [--modules DIR]
         into RAM, now, for developing and previewing: the unit (or op1emu) loads it at its next main-loop pass,
         replacing a module of its id where it plays, at a block boundary; nothing persists (power-off forgets it, and
         unloading it brings back the modules folder's file of its id). On the unit: the file staged with request 4's
@@ -11,27 +12,40 @@ usage:
         module built as a host library, wrapped as a host module file (its capabilities with it, ADR 0020) and put in
         the folder a running `jimos sim` watches (DIR, default build/host/sim-modules), which loads it at once.
         MODULE may be a folder outside this tree: it is built with the module SDK (tools/jimos_sdk.py).
-        --privileged (the unit): this pushed copy runs privileged, the owner's grant for it alone (request 15's value
-        0x7E58, E237): nothing is written to the unit's grants, and power-off or the next push forgets it.
-  jimos module install MODULE [--privileged] [--target device|emu]
+        --grant CAPS (the unit): this pushed copy is given the Asked capabilities named (request 15's value 0x7E59,
+        with a word of them, E269); it still runs isolated. --privileged (the unit): this pushed copy runs privileged
+        (request 15's value 0x7E58, E237). Either is the owner's grant for this copy alone: nothing is written to the
+        unit's grants, and power-off or the next push forgets it.
+  jimos module install MODULE [--grant CAPS] [--privileged] [--target device|emu]
         into the unit's modules folder (modules/<id>.jmod) with the storage's own file commands: it loads now,
-        and at every start. A file it replaces is kept in build/modules/backup/ first. --privileged: granted too
-        (as `grant`), before the file goes in, so it loads privileged at once.
+        and at every start. A file it replaces is kept in build/modules/backup/ first. What its manifest asks of the
+        owner is shown; --grant CAPS grants those Asked capabilities to this file, --privileged privileges (as
+        `grant`), before the file goes in, so it loads with them at once. Without them it loads isolated, each
+        Asked service null.
   jimos module remove ID [--target device|emu]
         its file out of the modules folder: the unit unloads it (another of its kind takes its place, or none).
-  jimos module grant ID [--target device|emu]
-        privileges for the module file ID in the unit's modules folder: it runs as JimOS's own code does (directly,
-        unisolated). The grant is that file's (its CRC-32): a new file of that id runs isolated until granted again.
-        The unit loads it again, privileged, at once.
-  jimos module revoke ID [--target device|emu]     its privileges taken back: the unit loads it again, isolated
-  jimos module list --target device|emu    the module files in the unit's modules folder, privileged or isolated
+        Its grants go with it.
+  jimos module grant ID [--grant CAPS] [--target device|emu]
+        for the module file ID in the unit's modules folder. With --grant CAPS: those Asked capabilities, added to
+        what the file has; it stays isolated. Without: privileges, so it runs as JimOS's own code does (directly,
+        unisolated) and has all its manifest declares. A grant is that file's (its CRC-32): a new file of that id has
+        none until granted again. The unit loads it again at once.
+  jimos module revoke ID [--grant CAPS] [--target device|emu]
+        its grants taken back (with --grant CAPS: only those): the unit loads it again, without them
+  jimos module list --target device|emu    the module files in the unit's modules folder: privileged or isolated, what
+                                           each asks of the owner and what it was granted
   jimos module info X.jmod [--json] [--target device|emu]
-        what a module file holds (tools/mkjmod.py info), whether it asks for privileges; with --target, whether the
-        unit has granted them to this file
+        what a module file holds (tools/mkjmod.py info): its capabilities, those the owner must grant, whether it asks
+        for privileges; with --target, what the unit has granted this file
 
-Privileges (ADR 0019, SAFETY.md S10): a module file runs isolated unless the owner grants it privileges. Its manifest
-may ask ("privileged": true); only a grant makes it so: these verbs, or a yes on the unit when it first loads. The grants
-are the unit's system/privileged: "<file CRC-32> <id>" a line.
+CAPS: Asked capabilities by name, commas between (storage,screen-set), or `all`: every one the file's manifest asks.
+
+Grants (ADR 0019, ADR 0020 section 1, SAFETY.md S10): a module file runs isolated, with the Open capabilities its
+manifest declares. Its manifest may ask for more ("privileged": true; an Asked capability in "capabilities"); only the
+owner's grant gives it: these verbs, or for privileges a yes on the unit when it first loads. The grants are the
+unit's system/privileged, a text file, one module a line: "<file CRC-32> <id> <granted>...", where granted is
+"privileged" or capabilities' names ("0123abcd com.example.notes storage"). A line with nothing after the id (the
+format before E269) means privileged.
 
 MODULE: a .jmod, or a module's folder (modules/chef, or chef), built first: the Blackfin library, then tools/mkjmod.py.
 Exit status: 0 done, 1 refused (by the unit, or a bad file), 2 bad usage or a build failure.
@@ -52,10 +66,13 @@ OUT = ROOT / "build" / "modules"
 CHUNK_REQUEST, MODULE_REQUEST, MODULE_VALUE = 4, 15, 0x7E57  # ramrun.h; os_main.c (ADR 0018)
 MODULE_VALUE_PRIVILEGED = 0x7E58  # the same, the pushed copy privileged (E237)
 REPLY = 64  # a reply's bytes at most (tools/jimos.py's connect reads 64)
+MODULE_VALUE_GRANTED = 0x7E59  # the same with a third word: the Asked capabilities granted to the pushed copy (E269)
 CHUNK = 56  # as tools/jimos.py's run: op1emu's EP0 FIFO holds 64 with the setup packet
 FOLDER = "modules"
 GRANTS = "system/privileged"  # core/os/src/privilege.h
-GRANTS_HEAD = "# JimOS privileges (ADR 0019): <file CRC-32> <module id>, one a line\n"  # as privilege.c writes it
+GRANTS_HEAD = ("# JimOS grants (ADR 0019, 0020): <file CRC-32> <module id> <granted>..., one module a line.\n"
+               "# granted: privileged (it runs as JimOS's own code), or capabilities: storage screen-set\n")
+PRIVILEGED = "privileged"  # as privilege.c writes them
 
 
 def tool(name: str):
@@ -84,7 +101,7 @@ def option(args: list[str], name: str, default: str) -> str:
 
 
 def positional(args: list[str]) -> list[str]:
-    values = {option(args, o, "") for o in ("--target", "--port", "--modules")}
+    values = {option(args, o, "") for o in ("--target", "--port", "--modules", "--grant")}
     return [a for a in args if not a.startswith("--") and a not in values]
 
 
@@ -178,10 +195,16 @@ def push_device(path: Path, args: list[str]) -> int:
     for at in range(0, len(blob), CHUNK):
         if not send(CHUNK_REQUEST, at & 0xFFFF, at >> 16, blob[at:at + CHUNK]):
             return fail(f"refused at byte {at}", 1)
-    value = MODULE_VALUE_PRIVILEGED if "--privileged" in args else MODULE_VALUE
-    if not send(MODULE_REQUEST, value, 0, len(blob).to_bytes(4, "little") +
-                zlib.crc32(blob).to_bytes(4, "little")):
-        return fail("refused: the unit's copy doesn't match (length or CRC), or a load is still waiting", 1)
+    caps = wanted_caps(info, args)
+    value = MODULE_VALUE_PRIVILEGED if "--privileged" in args else MODULE_VALUE_GRANTED if caps else MODULE_VALUE
+    word = 0
+    for c in caps:
+        word |= tool("mkjmod").CAPABILITIES[c]
+    show_asks(info, set(caps) | ({PRIVILEGED} if "--privileged" in args else set()), "this pushed copy")
+    if not send(MODULE_REQUEST, value, 0, len(blob).to_bytes(4, "little") + zlib.crc32(blob).to_bytes(4, "little") +
+                (word.to_bytes(4, "little") if value == MODULE_VALUE_GRANTED else b"")):
+        return fail("refused: the unit's copy doesn't match (length or CRC), or a load is still waiting" +
+                    (", or its JimOS is older than --grant (E269)" if caps else ""), 1)
     want = (before[1] + 1) & 0xFF
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
@@ -229,8 +252,9 @@ def push_sim(name: str, args: list[str]) -> int:
     return 0
 
 
-def grants_of(store) -> dict[str, str]:
-    """The unit's grants: id -> the file's CRC-32 (8 hex digits), as privilege.c reads them."""
+def grants_of(store) -> dict[str, tuple[str, set[str]]]:
+    """The unit's grants: id -> (the file's CRC-32 as 8 hex digits, what is granted: "privileged" and capabilities'
+    names), as privilege.c reads them: a line with nothing after the id is privileged (the format before E269)."""
     try:
         text = store.pull(GRANTS).decode("utf-8", "replace")
     except OSError:
@@ -239,16 +263,70 @@ def grants_of(store) -> dict[str, str]:
     for line in text.splitlines():
         words = line.split("#", 1)[0].split()
         if len(words) >= 2 and len(words[0]) == 8 and all(c in "0123456789abcdefABCDEF" for c in words[0]):
-            found[words[1]] = words[0].lower()
+            known = set(tool("mkjmod").ASKED) | {PRIVILEGED}
+            found[words[1]] = (words[0].lower(), {w for w in words[2:] if w in known} if len(words) > 2
+                               else {PRIVILEGED})
     return found
 
 
-def write_grants(store, grants: dict[str, str]) -> None:
-    store.push(GRANTS, (GRANTS_HEAD + "".join(f"{crc} {i}\n" for i, crc in grants.items())).encode())
+def grants_text(grants: dict[str, tuple[str, set[str]]]) -> str:
+    order = [PRIVILEGED] + list(tool("mkjmod").ASKED)
+    return GRANTS_HEAD + "".join(f"{crc} {i} {' '.join(w for w in order if w in what)}\n"
+                                 for i, (crc, what) in grants.items() if what)
 
 
-def granted_say(module_id: str, crc: str) -> str:
-    return f"{module_id} granted privileges (its file {crc}): the unit loads it again, unisolated"
+def write_grants(store, grants: dict[str, tuple[str, set[str]]]) -> None:
+    store.push(GRANTS, grants_text(grants).encode())
+
+
+def with_grant(grants: dict, module_id: str, crc: str, what: set[str]) -> None:
+    """`what` granted to the file of that id and CRC, with what that file has; another file's grants are dropped."""
+    old_crc, old = grants.get(module_id, (crc, set()))
+    grants[module_id] = (crc, (old if old_crc == crc else set()) | what)
+
+
+def wanted_caps(info: dict, args: list[str]) -> list[str]:
+    """--grant's capabilities for the file `info` describes: names of the Asked tier its manifest declares."""
+    text = option(args, "--grant", "")
+    if not text:
+        return []
+    asked = info.get("asked", [])
+    if text == "all":
+        return list(asked)
+    names = [n for n in text.split(",") if n]
+    mk = tool("mkjmod")
+    for n in names:
+        if n not in mk.CAPABILITIES:
+            sys.exit(f"jimos module: --grant {n}: no such capability (the owner grants: {', '.join(mk.ASKED)})")
+        if n not in mk.ASKED:
+            sys.exit(f"jimos module: --grant {n}: an Open capability, given to every module declaring it; the owner "
+                     f"grants: {', '.join(mk.ASKED)}")
+        if n not in asked:
+            sys.exit(f"jimos module: --grant {n}: {info['id']}'s manifest doesn't declare it (it asks: "
+                     f"{', '.join(asked) or 'nothing'}): add it to module.json's capabilities first")
+    return names
+
+
+def show_asks(info: dict, granted: set[str], where: str) -> None:
+    """What the file's manifest asks of the owner, and what `where` has of it."""
+    asked = info.get("asked", [])
+    open_caps = [c for c in info.get("capabilities", []) if c not in asked]
+    say(f"{info['id']} {info['version']} declares: {', '.join(open_caps) or 'no service'} (Open: always given)")
+    if PRIVILEGED in granted:
+        say(f"  privileged on {where}: it runs unisolated, with all it declares"
+            + (f" ({', '.join(asked)})" if asked else ""))
+        return
+    for c in asked:
+        say(f"  asks {c}: " + (f"granted on {where}" if c in granted else
+                               f"not granted (--grant {c}): its {c} service is null"))
+    if info.get("privileged_asked"):
+        say("  asks privileges: not granted (--privileged, or a yes on the unit): it runs isolated")
+
+
+def granted_say(module_id: str, crc: str, what: set[str]) -> str:
+    if PRIVILEGED in what:
+        return f"{module_id} granted privileges (its file {crc}): the unit loads it again, unisolated"
+    return f"{module_id} granted {', '.join(sorted(what))} (its file {crc}): the unit loads it again with them"
 
 
 def header_of(blob: bytes) -> dict | None:
@@ -272,17 +350,21 @@ def grant(module_id: str, args: list[str]) -> int:
     store = tool("jimos").Store("module grant", args)
     path = next((p for p, _ in files_on(store) if p.endswith(f"/{module_id}.jmod")), None)
     if not path:
-        return fail(f"grant: no {module_id}.jmod in the unit's modules folder (install it with --privileged)", 1)
+        return fail(f"grant: no {module_id}.jmod in the unit's modules folder (install it with --grant or "
+                    f"--privileged)", 1)
     info = header_of(store.pull(path))
     if not info or info["id"] != module_id or not info["crc_ok"]:
         return fail(f"grant: {path} isn't a whole module file of id {module_id}", 1)
+    what = set(wanted_caps(info, args)) if "--grant" in args else {PRIVILEGED}
+    if not what:
+        return fail(f"grant: {module_id}'s manifest asks for no capability the owner grants", 1)
     grants = grants_of(store)
-    grants[module_id] = info["crc"]
+    with_grant(grants, module_id, info["crc"], what)
     try:
         write_grants(store, grants)
     except OSError as e:
         return fail(f"grant: {e}", 1)
-    say(granted_say(module_id, info["crc"]))
+    say(granted_say(module_id, info["crc"], what))
     return 0
 
 
@@ -290,13 +372,23 @@ def revoke(module_id: str, args: list[str]) -> int:
     store = tool("jimos").Store("module revoke", args)
     grants = grants_of(store)
     if module_id not in grants:
-        return fail(f"revoke: {module_id} has no privileges on the unit", 1)
-    del grants[module_id]
+        return fail(f"revoke: {module_id} has no grant on the unit", 1)
+    crc, what = grants[module_id]
+    only = {n for n in option(args, "--grant", "").split(",") if n}
+    if only and "all" not in only:
+        if not only & what:
+            return fail(f"revoke: {module_id} hasn't been granted {', '.join(sorted(only))} (it has: "
+                        f"{', '.join(sorted(what))})", 1)
+        grants[module_id] = (crc, what - only)
+        gone = ", ".join(sorted(only & what))
+    else:
+        del grants[module_id]
+        gone = ", ".join(sorted(what))
     try:
         write_grants(store, grants)
     except OSError as e:
         return fail(f"revoke: {e}", 1)
-    say(f"{module_id}: privileges revoked: the unit loads it again, isolated")
+    say(f"{module_id}: {gone} revoked: the unit loads it again without")
     return 0
 
 
@@ -304,15 +396,18 @@ def install(path: Path, args: list[str]) -> int:
     blob = path.read_bytes()
     info = info_of(path)
     target = f"{info['folder']}{info['id']}.jmod"
+    what = set(wanted_caps(info, args)) | ({PRIVILEGED} if "--privileged" in args else set())
     store = tool("jimos").Store("module install", args)
-    if "--privileged" in args:  # granted first: the file then loads privileged at once, never isolated first
-        grants = grants_of(store)
-        grants[info["id"]] = info["crc"]
+    grants = grants_of(store)
+    if what:  # granted first: the file then loads with them at once, never without first
+        with_grant(grants, info["id"], info["crc"], what)
         try:
             write_grants(store, grants)
         except OSError as e:
             return fail(f"install: the grant: {e}", 1)
-        say(granted_say(info["id"], info["crc"]).split(":")[0])
+    crc, has = grants.get(info["id"], ("", set()))
+    has = has if crc == info["crc"] else set()
+    show_asks(info, has, "the unit")
     try:
         old = store.pull(target)
     except OSError:
@@ -326,7 +421,7 @@ def install(path: Path, args: list[str]) -> int:
         store.push(target, blob)
     except OSError as e:
         return fail(f"install: {e}", 1)
-    how = "privileged" if "--privileged" in args else "isolated" + (
+    how = "privileged" if PRIVILEGED in has else "isolated" + (
         " (it asks for privileges: the unit asks you)" if info["privileged_asked"] else "")
     say(f"{target}: {info['id']} {info['version']} installed, {how}: the unit loads it now, and at every start")
     return 0
@@ -340,12 +435,36 @@ def remove(module_id: str, args: list[str]) -> int:
             return fail(f"remove: {path}: refused", 1)
         say(f"{path} removed: the unit unloads it")
         grants = grants_of(store)
-        if module_id in grants:  # its grant goes with it: installed again, it asks again
+        if module_id in grants:  # its grants go with it: installed again, it asks again
             del grants[module_id]
             write_grants(store, grants)
-            say(f"{module_id}: its privileges revoked too")
+            say(f"{module_id}: its grants revoked too")
         return 0
     return fail(f"remove: no {module_id}.jmod in the unit's modules folder", 1)
+
+
+def granted_line(info: dict, grants: dict) -> str:
+    """How the unit runs the file `info` describes, what it asks of the owner and what it was granted."""
+    crc, what = grants.get(info["id"], ("", set()))
+    other = bool(crc) and crc != info["crc"]
+    what = set() if other else what
+    asked = info.get("asked", [])
+    if PRIVILEGED in what:
+        return "privileged" + (f"  has: {' '.join(asked)}" if asked else "")
+    line = "isolated" + (" (asks for privileges)" if info["privileged_asked"] else "")
+    if asked:
+        line += f"  asks: {' '.join(asked)}  granted: {' '.join(c for c in asked if c in what) or 'none'}"
+    return line + (" (grants are another file's of this id)" if other else "")
+
+
+def unit_line(module_id: str, args: list[str]) -> str:
+    """`jimos module info DIR --target device`: the unit's file of that id, asked against granted."""
+    store = tool("jimos").Store("module info", args)
+    path = next((p for p, _ in files_on(store) if p.endswith(f"/{module_id}.jmod")), None)
+    about = header_of(store.pull(path)) if path else None
+    if not about:
+        return "not installed"
+    return f"{about['version']}  {about['crc']}  {granted_line(about, grants_of(store))}"
 
 
 def list_device(args: list[str]) -> int:
@@ -360,14 +479,9 @@ def list_device(args: list[str]) -> int:
         if not info:
             print(f"{path}  {size}  (not a module file)")
             continue
-        if grants.get(info["id"]) == info["crc"]:
-            how = "privileged"
-        else:
-            how = "isolated" + (" (asks for privileges)" if info["privileged_asked"] else "") + (
-                " (granted another file of this id)" if info["id"] in grants else "")
-        print(f"{path}  {size}  {info['version']}  {info['crc']}  {how}")
+        print(f"{path}  {size}  {info['version']}  {info['crc']}  {granted_line(info, grants)}")
     for module_id in sorted(set(grants) - {Path(p).stem for p, _ in files}):
-        print(f"(a grant for {module_id}, {grants[module_id]}: no file of that id)")
+        print(f"(a grant for {module_id}, {grants[module_id][0]}: no file of that id)")
     print(f"{len(files)} module files")
     return 0
 
@@ -376,13 +490,10 @@ def info(name: str, args: list[str]) -> int:
     status = tool("mkjmod").main(["mkjmod", "info", name] + (["--json"] if "--json" in args else []))
     if "--json" in args:
         return status
-    about = info_of(Path(name))  # its request: mkjmod's privileged_asked line
+    about = info_of(Path(name))  # its request: mkjmod's privileged_asked and asked lines
     if "--target" in args:
         grants = grants_of(tool("jimos").Store("module info", args))
-        crc = grants.get(about["id"])
-        print(f"{'on the unit':14} " + ("granted to this file: privileged" if crc == about["crc"] else
-                                       f"granted to another file ({crc}): this one runs isolated" if crc else
-                                       "not granted: isolated"))
+        print(f"{'on the unit':14} {granted_line(about, grants)}")
     return status
 
 

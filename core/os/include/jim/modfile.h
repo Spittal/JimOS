@@ -87,11 +87,14 @@ enum {
 #define JIM_MODFILE_CAP_SCREEN 0x8000u /* "screen": the screen's size, safe area and refresh, read only (Open) */
 #define JIM_MODFILE_CAP_SYSTEM 0x10000u /* "system": JimOS's version, free memory, the module's own id (Open) */
 #define JIM_MODFILE_CAP_SCREEN_SET 0x20000u /* "screen-set": setting the safe area (Asked: the owner grants it) */
+#define JIM_MODFILE_CAP_MOTION 0x40000u /* "motion": the accelerometer, read only (Open; E272) */
+#define JIM_MODFILE_CAP_SAMPLES 0x80000u /* "samples": the sample library, read only (Open; E272) */
+#define JIM_MODFILE_CAP_STORAGE 0x100000u /* "storage": its own folder, data/<id>/ (Asked: the owner grants it; E270) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
-/* The Asked tier's (ADR 0020, section 1): given only once the owner has granted them. Until each capability has its
- * own grant (the grants file's `<crc> <id> <capability>...`), the grant of privileges stands for all of them: the
- * loader takes these bits from a module that runs isolated (modules.c). */
-#define JIM_MODFILE_CAPS_ASKED JIM_MODFILE_CAP_SCREEN_SET
+/* The Asked tier's (ADR 0020, section 1): given only once the owner has granted them, each by itself, to that file
+ * (its id and CRC: privilege.c's grants, `<crc> <id> <capability>...`), or to a file granted privileges (which has
+ * all its manifest declares). The loader takes the others from the capabilities a module is given (modules.c). */
+#define JIM_MODFILE_CAPS_ASKED (JIM_MODFILE_CAP_SCREEN_SET | JIM_MODFILE_CAP_STORAGE)
 
 typedef struct jim_modfile_info {
     uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, version;

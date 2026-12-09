@@ -4,9 +4,10 @@
 # - Its requests (the tempo, the groove) leave its calls in the call's queue; the core takes them after the call,
 #   because its file declares "transport", and posts them as that module's: the state every module reads follows, with
 #   who asked.
-# - "screen-set" is Asked (the owner grants it; until each capability has its own grant, the grant of privileges
-#   stands for it): a file declaring it that runs isolated isn't given it, and the log says so (the drive's code under
-#   a manifest declaring it). The finder itself is a utility, privileged-only: safe_finder.jss sets the safe area.
+# - "screen-set" is Asked (the owner grants each such capability to a file: E269): a file declaring it that runs
+#   isolated isn't given it, and the log says so (the drive's code under a manifest declaring it); pushed again with
+#   the grant (`module load PATH grant screen-set`: `jimos module push --grant screen-set`) it is, still isolated.
+#   The finder itself is a utility, privileged-only: safe_finder.jss sets the safe area.
 # The status utility (pushed privileged, as status.jss does) shows the transport's state on its second page.
 
 wait 700ms
@@ -17,7 +18,11 @@ module load build:jmod/test/drive-3.0.0.jmod
 wait 200ms
 expect log module: replaced org.jimos.metronome (sim), isolated
 expect log module: replaced org.jimos.drive (sim), isolated
-expect log org.jimos.drive: not given: what its file asks that the owner grants (screen-set)
+expect log org.jimos.drive: not given, until the owner grants it: screen-set
+expect no log granted to this pushed copy
+module load build:jmod/test/drive-3.0.0.jmod grant screen-set
+wait 100ms
+expect log org.jimos.drive: granted to this pushed copy (push --grant): screen-set
 
 # the tempo page, isolated: blue turns the tempo, through the queue and the reducer
 press tempo

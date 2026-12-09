@@ -66,7 +66,9 @@
  *                            simulator (modules/NAME.so), PATH any other, or a host module file (a .jmod: its header's
  *                            capabilities with it, ADR 0020; `jimos module push --target sim` writes one;
  *                            build:PATH: one the build made beside the simulator, build:jmod/ID.jmod; a module
- *                            file followed by `privileged`: as `jimos module push --privileged`, E237)
+ *                            file followed by `privileged`: as `jimos module push --privileged`, E237; followed by
+ *                            `grant NAME[,NAME...]`: as `jimos module push --grant`, the Asked capabilities named
+ *                            (storage, screen-set) granted to this copy, E269)
  *   module unload ID         the module loaded with that id gone (its file's version back, if the folder has one)
  *   boot seed NAME|none      first in a session only (before any other command): as --seed
  *   seed NAME|none           the seed rules again with another default set (build/host/platform/sim/seed-NAME.bin),
@@ -727,6 +729,7 @@ static void release_library(void *handle)
 /* A host module file (a .jmod, JIM_MODFILE_MACHINE_HOST: tools/mkjmod.py host) at `path`, loaded as the unit loads a
  * pushed one (jim_os_module_load): its header's capabilities (ADR 0020) and privilege request with it. */
 static int load_privileged; /* "module load PATH privileged": the developer's push --privileged (E237) */
+static uint32_t load_caps;  /* "module load PATH grant storage,screen-set": push --grant (E269) */
 
 static int load_module_file(const char *path)
 {
@@ -743,6 +746,7 @@ static int load_module_file(const char *path)
     }
     char why[96] = "";
     if (!ok || (load_privileged ? jim_os_module_load_privileged(data, (uint32_t)n, "sim", why, sizeof why)
+                : load_caps     ? jim_os_module_load_granted(data, (uint32_t)n, "sim", load_caps, why, sizeof why)
                                 : jim_os_module_load(data, (uint32_t)n, "sim", why, sizeof why)) != 0) {
         char line[256];
         snprintf(line, sizeof line, "module load: %s", ok ? why : "can't read the module file");
@@ -1188,8 +1192,24 @@ static void run_line(char *line)
             }
             const char *how = strtok(NULL, " \t\r\n");
             load_privileged = how && !strcmp(how, "privileged");
+            load_caps = 0;
+            if (how && !strcmp(how, "grant")) { /* E269: the capabilities named, by their bits */
+                char *names = strtok(NULL, " \t\r\n");
+                for (char *name = names ? strtok(names, ",") : NULL; name; name = strtok(NULL, ",")) {
+                    uint32_t bit = 0;
+                    for (uint32_t b = 0x100u; b; b <<= 1) {
+                        const char *known = jim_os_capability_name(b);
+                        bit |= known && !strcmp(known, name) ? b : 0u;
+                    }
+                    if (!bit) {
+                        bad_command("module load PATH grant: no capability '%s'", name);
+                    }
+                    load_caps |= bit;
+                }
+            }
             (void)load_library(path);
             load_privileged = 0;
+            load_caps = 0;
         }
     } else if (!strcmp(command, "module") && a) {
         static uint64_t probe_state[64];

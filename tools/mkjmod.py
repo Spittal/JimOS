@@ -76,9 +76,12 @@ DATA_GAP = 32
 # (jim/modfile.h's JIM_MODFILE_CAP_*, in the same order): the services built so far. The rest of ADR 0020's catalogue
 # comes as each service is built (its order of building, section 2).
 CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800, "input": 0x1000,
-                "output": 0x2000, "transport": 0x4000, "screen": 0x8000, "system": 0x10000, "screen-set": 0x20000}
-ASKED = ("screen-set",)  # ADR 0020's Asked tier: given only to a module the owner granted (JIM_MODFILE_CAPS_ASKED)
-PLANNED = ("motion", "samples", "storage", "midi", "tracks", "album", "time-set", "output-set")
+                "output": 0x2000, "transport": 0x4000, "screen": 0x8000, "system": 0x10000, "screen-set": 0x20000,
+                "motion": 0x40000, "samples": 0x80000, "storage": 0x100000}
+# ADR 0020's Asked tier (JIM_MODFILE_CAPS_ASKED): each given only to a file the owner granted it to (its id and CRC:
+# `jimos module install --grant`, the unit's system/privileged), or to a privileged file. The others are Open.
+ASKED = ("screen-set", "storage")
+PLANNED = ("midi", "tracks", "album", "time-set", "output-set")
 LINK_SCRIPT = """SECTIONS
 {
     .text : { *(.text) *(.text.*) }
@@ -635,6 +638,11 @@ def capabilities_of(word: int) -> list[str]:
     return [name for name, bit in CAPABILITIES.items() if word & bit]
 
 
+def asked_of(capabilities: list[str]) -> list[str]:
+    """Those of a file's capabilities the owner must grant (ADR 0020's Asked tier)."""
+    return [c for c in capabilities if c in ASKED]
+
+
 def version_number(text: str) -> int:
     m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text)
     if not m or any(int(x) > 255 for x in m.groups()):
@@ -792,7 +800,7 @@ def read_info(path: Path) -> dict:
         return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                     kind=KINDS.get(kind, kind), abi=abi, machine="host (the simulator)", bytes=size, crc=f"{crc:08x}",
                     crc_ok=ok, folder="modules/", privileged_asked=bool(requests & 1),
-                    capabilities=capabilities_of(requests))
+                    capabilities=capabilities_of(requests), asked=asked_of(capabilities_of(requests)))
     return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                 kind=KINDS.get(kind, kind), abi=abi, state_size=state_size, state_align=state_align,
                 bulk_size=bulk_size, bulk_min=bulk_min, flags=flags, state_version=state_version,
@@ -802,7 +810,8 @@ def read_info(path: Path) -> dict:
                 bytes=size, block=block, relocations=nrel,
                 imports=[s(struct.unpack_from("<I", blob, imports_at + 4 * k)[0]) for k in range(nimp)],
                 crc=f"{crc:08x}", crc_ok=ok, folder="modules/",
-                privileged_asked=bool(requests & 1), capabilities=capabilities_of(requests))
+                privileged_asked=bool(requests & 1), capabilities=capabilities_of(requests),
+                asked=asked_of(capabilities_of(requests)))
 
 
 def option(args: list[str], name: str, default: str | None = None) -> str | None:

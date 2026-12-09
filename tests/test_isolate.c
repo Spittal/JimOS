@@ -12,6 +12,7 @@
 #include "jim/ui_work.h"
 
 #include "../core/os/src/privilege.h"
+#include "jim/modfile.h"
 #include "support/test.h"
 
 /* Its own minimal HAL (and storage: support/hal_store_none.c), and the host's readability (any memory: nothing is
@@ -82,6 +83,78 @@ static void grants_read_and_written(void)
     CHECK(jim_os_module_granted("m.aa", 0));
     CHECK(jim_os_module_granted("m.lc", 63u));   /* the 64th, kept */
     CHECK(!jim_os_module_granted("m.mc", 64u));  /* the 65th: refused */
+    jim_privilege_reset();
+}
+
+/* E269 (ADR 0020, section 1): each Asked capability granted by itself, to a file (its id and CRC). */
+static void capabilities_granted(void)
+{
+    const uint32_t storage = JIM_MODFILE_CAP_STORAGE, screen_set = JIM_MODFILE_CAP_SCREEN_SET;
+    jim_privilege_reset();
+    const char *text = "deadbeef org.jimos.chef\n"                    /* the format before E269: privileged */
+                       "11111111 org.jimos.halo privileged\n"
+                       "0123abcd com.example.notes storage screen-set # both\n"
+                       "22222222 com.example.one storage\n"
+                       "33333333 com.example.odd storage transport flying\n" /* an Open one and an unknown: left out */
+                       "44444444 com.example.none nothing\n";
+    CHECK_EQ_I(jim_privilege_parse(text, length(text)), 5);
+    CHECK(jim_os_module_granted("org.jimos.chef", 0xDEADBEEFu));
+    CHECK(jim_os_module_granted("org.jimos.halo", 0x11111111u));
+    CHECK_EQ_I(jim_os_module_granted_caps("org.jimos.halo", 0x11111111u), JIM_MODFILE_CAPS_ASKED); /* all of them */
+    CHECK(!jim_os_module_granted("com.example.notes", 0x0123ABCDu)); /* capabilities aren't privileges */
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.notes", 0x0123ABCDu), storage | screen_set);
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.notes", 0x0123ABCEu), 0); /* another file of that id: none */
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.one", 0x22222222u), storage);
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.odd", 0x33333333u), storage);
+    CHECK(!jim_os_module_granted("com.example.none", 0x44444444u)); /* words, none known: nothing, not privileges */
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.none", 0x44444444u), 0);
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.never", 1u), 0);
+    CHECK(!jim_privilege_granted_id("com.example.one"));
+    CHECK_EQ_I(jim_privilege_caps_id("com.example.one"), storage);
+
+    /* granted from the core: added to what the file has; an Open or unknown bit is left out */
+    CHECK_EQ_I(jim_os_module_grant_caps("com.example.one", 0x22222222u, screen_set | JIM_MODFILE_CAP_TRANSPORT | 1u), 0);
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.one", 0x22222222u), storage | screen_set);
+    CHECK(!jim_os_module_granted("com.example.one", 0x22222222u));
+    /* a new file of that id: what the old one had is gone, only what this one is granted */
+    CHECK_EQ_I(jim_os_module_grant_caps("com.example.one", 0x55555555u, screen_set), 0);
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.one", 0x22222222u), 0);
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.one", 0x55555555u), screen_set);
+    /* privileges on top: everything; and a later capability changes nothing */
+    CHECK_EQ_I(jim_os_module_grant("com.example.one", 0x55555555u), 0);
+    CHECK(jim_os_module_granted("com.example.one", 0x55555555u));
+    CHECK_EQ_I(jim_os_module_grant_caps("com.example.one", 0x55555555u, storage), 0);
+    CHECK(jim_os_module_granted("com.example.one", 0x55555555u));
+    CHECK_EQ_I(jim_os_module_grant_caps("com.example.new", 7u, 0), 0); /* nothing granted: no line */
+    CHECK_EQ_I(jim_privilege_caps_id("com.example.new"), 0);
+    CHECK_EQ_I(jim_os_module_revoke("com.example.notes"), 0);
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.notes", 0x0123ABCDu), 0);
+
+    /* written and read back the same: the old format's line now says privileged */
+    static char out[2048];
+    const uint32_t n = jim_privilege_text(out, sizeof out);
+    int said = 0;
+    for (uint32_t i = 0; i + 34u <= n; i++) {
+        const char *want = "deadbeef org.jimos.chef privileged\n";
+        uint32_t k = 0;
+        while (want[k] && out[i + k] == want[k]) {
+            k++;
+        }
+        said |= !want[k];
+    }
+    CHECK(said);
+    jim_privilege_reset();
+    CHECK_EQ_I(jim_privilege_parse(out, n), 4);
+    CHECK(jim_os_module_granted("org.jimos.chef", 0xDEADBEEFu));
+    CHECK(jim_os_module_granted("com.example.one", 0x55555555u));
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.odd", 0x33333333u), storage);
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.none", 0x44444444u), 0);
+    CHECK(!jim_os_module_granted("com.example.none", 0x44444444u)); /* granted nothing stays nothing when rewritten */
+
+    /* the names */
+    CHECK(jim_os_capability_name(storage) && jim_os_capability_name(storage)[0] == 's');
+    CHECK(!jim_os_capability_name(0x1u));
+    CHECK(!jim_os_capability_name(0x80000000u));
     jim_privilege_reset();
 }
 
@@ -270,6 +343,7 @@ static void paths_checked(void)
 int main(void)
 {
     RUN(grants_read_and_written);
+    RUN(capabilities_granted);
     RUN(lists_checked);
     RUN(work_moved);
     RUN(paths_checked);
