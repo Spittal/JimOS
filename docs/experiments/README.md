@@ -11204,3 +11204,40 @@ module that had set the tempo, comparing `changed_by` with its `who`, took its o
 - `modules/status`' second page ("by") reads it; no module in the tree decides by it yet. Its golden
   `status-system.png` changed there and was looked at: "by module 2" (a module asked the transport last in that
   session) where it said "by the core" (the last action of any kind was the core's, the input's route).
+
+## E275: The grants on the unit, as far as a RAM run without the storage goes (2026-12-09, grants lane)
+
+`jimos run jimos-os-nostore.ldr` (the gate passed; the default set from the image, privileged; the storage never
+mounted), then pushes. Nothing installed, nothing written to the unit's storage.
+
+**Why not the whole image.** A RAM run of `jimos-os.ldr` mounts the storage and seeds it: the unit's `modules/` would
+get this build's files and `system/privileged` this build's grants, and the installed 0.1.4 would load them at the
+next power-on. This build's files aren't that firmware's (the config and the system service grew; the stack 1.1.0
+reads fields its table doesn't have there). That is an install by another name, so it wasn't done. The storage
+service itself is therefore **not checked on the unit**: it needs the storage.
+
+**Checked:**
+- `jimos module push modules/keep --target device`: "asks storage: not granted (--grant storage): its storage service
+  is null"; the unit: "loaded org.jimos.keep (usb), isolated", and its log "org.jimos.keep: not given, until the owner
+  grants it: storage".
+- `... --grant storage` (request 15, value 0x7E59, 12 bytes): "asks storage: granted on this pushed copy"; the log:
+  "org.jimos.keep: granted to this pushed copy (push --grant): storage", "replaced org.jimos.keep (usb), isolated".
+- keep put as the synth's effect, isolated: its page (level 100, trim 75 after orange -25), a note through it, 16 per
+  mille of the CPU beside gears' 31. Its log: "no storage granted: the trim isn't kept". True in effect and wrong in
+  its words here: the grant was given, the image has no storage, so the service is null either way. The module can't
+  tell the two apart; the core's line could say which.
+- The stack pushed `--privileged` (1.1.0), orange to its second page, to keep: the default set "privileged", keep
+  "storage" (`jimos screenshot`). The list as in the simulator's golden.
+
+**Still to check, with the storage (after the owner installs a release of this build):**
+- an old grants file (bare `<crc> <id>` lines) still grants; the core writes it back with "privileged";
+- `jimos module install modules/keep --grant storage --target device`: the line "grant <crc> org.jimos.keep storage";
+  the trim turned, `jimos ls data/org.jimos.keep` shows `trim` after two seconds; a restart; the trim back;
+- the same file without the grant: the log's line, nothing written; a rebuilt file has lost its grant;
+- how long a write holds the main loop (the display line's gaps while it saves), and disk mode while it wants to
+  save (`JIM_STORAGE_NOT_READY`, saved after);
+- the library (declares `samples` now) lists and plays as before; a pushed module declaring `motion` reads the tilt;
+- the stack's second page at the panel's rate while orange scrolls it.
+
+**Not done: the tempo-following measurement** (the arp, endless, the lfo and the delay against a click-like sound at
+two tempos, E269's open point). It needs a recording and an onset count of its own; left for the next unit session.
