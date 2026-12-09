@@ -10102,3 +10102,16 @@ add them in disk mode (modules/) or with jimos module install", the start screen
 per mille, stack least free 2352. `jimos module install gears --privileged` wrote `modules/org.jimos.gears.jmod`
 and the unit loaded it privileged; `remove` unloaded it and revoked the grant; `modules/` and `system/` were removed
 again, so the unit holds only the factory sounds and TE-BOOT's and the panel's files.
+
+## E232: The FM radio heard, on the flashed 0.1.4 with the module pushed (2026-12-09)
+
+0.1.4 installed through TE-BOOT (JIMOS-0.1.4.OP1, sha256 935ee90f…, copied with S5's procedure), so a cold start:
+"input plugged" at start, the owner's cable in the line jack, which the guide makes the radio's antenna (OP-1 guide
+v2.2, 12.5: "connect a 3.5 mm audio cable (or headphones) to line in and use as an external antenna"). This settles
+E212's open question: the cable is not in the radio's way. `jimos module push input_radio` loaded it isolated; the
+mixer, pushed, was refused (an isolated module can't be the mixer), so `jimos module install mixer --privileged`.
+Shift + mic, fm radio: "audio: input: radio", the receiver powered up, 88.1 MHz; green: 90.3 MHz, RSSI 50, SNR 23;
+the input's peak 0x00B2-0x00C6 a 10 s window (about -44 dBFS), and **the owner heard it well** ("No, it's good").
+Tuned to 88.1 (CBC Radio One, Vancouver): RSSI 39-43 dBuV, SNR 3-7 with the cable as the antenna. Blue turns of -22,
+-12 and -8 detents in one event each tuned at once; one -22 sent while the owner was seeking was lost (not
+reproduced: likely dropped while a tune or seek was in flight, radio.c keeps one request; open).
