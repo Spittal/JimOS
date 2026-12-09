@@ -9648,6 +9648,17 @@ powered up ("powered up" in the log), tuned where it was, blue and shift + blue 
 the top row, and heard; back to the mic: the receiver powered down. The jimos-os-radiotest image's start hook powers
 the receiver up, but the mic's route now selects the mic a pass later, which powers it down again.
 
+**Result (unit, jimos-os at 0423490, run from RAM, 2026-12-08).** A cable was in the input jack, so the setup came
+back on the line in ("the line's source: the jack"). Shift + mic listed five inputs, line in in use. Choosing fm
+radio: "input: fm radio", "the line's source: the radio", "power up", the one ERR E210 saw (0x3302, an AM property,
+ignored), "tuned: 88.1 MHz, RSSI 53 dBuV, SNR 8 dB"; the page as the golden, signal and snr following. Green right
+one detent: "tuned: 90.3 MHz, RSSI 47, SNR 26"; blue +3: 90.6 MHz, -3 back to 90.3. The mic key on the page: "input
+off" (the top row "off"), again "input on". The module costs 5-6 per mille (the cpu line). **Not yet heard:** on 90.3
+with SNR 29 the input's peak (E80's "in") stayed 0x0026, about -59 dBFS, and 0x0095 with the gain at +12 dB: next to
+nothing reaches the codec from the receiver. Open: whether the jack's cable breaks the radio's path (a switched jack)
+with B0 at 0, the receiver's analog output (POWER_UP's OPMODE 0x05, RX_VOLUME 63 set), or the codec's line gain;
+next, the same with no cable in the jack, and the owner listening.
+
 ## E213: The radio as a service; full tuning; the line's source switched (platform side) (2026-12-08)
 
 **The rules** (the owner's approvals, 084d1d3): S4's ranged command, so FM_TUNE_FREQ takes any frequency of
