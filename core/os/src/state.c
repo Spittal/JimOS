@@ -12,7 +12,8 @@ void jim_state_init(jim_state_work *w)
     s->transport.recording = 0;
     s->transport.clock.beats_per_bar = 4;
     s->transport.clock.running = 0;
-    s->input.source = JIM_INPUT_MIC;
+    s->input.source = 0; /* the inputs list's first (the mic: jim_os_start puts it) */
+    s->input.route = JIM_ROUTE_MIC; /* the platform's at start, until the first input module asks (the mic) */
     s->input.monitor = 0;
     s->input.gain_half_db = 0;
     s->input.gain_applied = 0;
@@ -24,6 +25,12 @@ void jim_state_init(jim_state_work *w)
     w->take_id = 0;
     w->safe = 0;
     w->safe_value = 0;
+    w->radio = 0;
+    w->radio_value = 0;
+    s->radio.freq = 0;
+    s->radio.rssi = 0;
+    s->radio.snr = 0;
+    s->radio.busy = 0;
 }
 
 static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
@@ -107,6 +114,34 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
     case JIM_ACTION_HOST_GAIN_APPLIED:
         in->gain_applied = (int16_t)v;
         break;
+    case JIM_ACTION_SET_ROUTE: /* E212: the platform's input the input module hears; the main loop switches it */
+        if (v < 0 || v >= (int32_t)JIM_ROUTES) {
+            return;
+        }
+        in->route = (uint8_t)v;
+        break;
+    case JIM_ACTION_RADIO_TUNE: /* requests for the main loop to hand to the platform: no state changes */
+        if (v < (int32_t)JIM_RADIO_FREQ_MIN || v > (int32_t)JIM_RADIO_FREQ_MAX) {
+            return;
+        }
+        w->radio = JIM_ACTION_RADIO_TUNE;
+        w->radio_value = v;
+        break;
+    case JIM_ACTION_RADIO_SEEK:
+        if (v != 1 && v != -1) {
+            return;
+        }
+        w->radio = JIM_ACTION_RADIO_SEEK;
+        w->radio_value = v;
+        break;
+    case JIM_ACTION_HOST_RADIO: { /* what the receiver reports (JIM_RADIO_PACK) */
+        const uint32_t u = (uint32_t)v;
+        w->state.radio.freq = (uint16_t)u;
+        w->state.radio.rssi = (uint8_t)(u >> 16);
+        w->state.radio.snr = (uint8_t)((u >> 24) & 0x7Fu);
+        w->state.radio.busy = (uint8_t)(u >> 31);
+        break;
+    }
     default:
         return; /* not an action: nothing changed, nobody to name */
     }

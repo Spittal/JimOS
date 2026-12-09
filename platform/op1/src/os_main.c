@@ -37,6 +37,10 @@
 #include "jim/engines/endless.h"
 #include "jim/engines/eq.h"
 #include "jim/engines/lfo.h"
+#include "jim/engines/input_line.h" /* E212: the inputs as modules */
+#include "jim/engines/input_mic.h"
+#include "jim/engines/input_radio.h"
+#include "jim/engines/input_usb.h"
 #include "jim/engines/library.h"
 #include "jim/engines/metronome.h"
 #include "jim/engines/mixer.h"
@@ -968,6 +972,10 @@ static int __attribute__((noinline)) start(void)
         jim_os_catalogue_add(&jim_engine_halo);
         jim_os_catalogue_add(&jim_engine_endless);
         jim_os_catalogue_add(&jim_engine_arp);
+        jim_os_catalogue_add(&jim_engine_input_mic); /* E212: shift + mic, the inputs: the mic first (in use at start) */
+        jim_os_catalogue_add(&jim_engine_input_line);
+        jim_os_catalogue_add(&jim_engine_input_usb);
+        jim_os_catalogue_add(&jim_engine_input_radio);
         jim_os_catalogue_add(&jim_engine_library);
         jim_os_catalogue_add(&jim_engine_lfo);
         jim_os_catalogue_add(&jim_engine_tape); /* shift + tape: the multitracks */

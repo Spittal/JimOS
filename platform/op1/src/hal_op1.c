@@ -42,6 +42,7 @@
 #include "accel.h"
 #include "gauge.h"
 #include "log_ring.h"
+#include "radio.h" /* E212: the FM receiver, for the HAL's radio */
 
 static jim_rgb565 *panel_frame;
 static jim_op1_screen panel_screen;
@@ -602,15 +603,39 @@ int jim_op1_line_source(int jack)
 int jim_hal_sound_in_select(jim_sound_in source)
 {
     jim_op1_audio_input_usb(source == JIM_SOUND_IN_USB); /* E186: the render takes the computer's sound */
+    /* E212: the radio and the line jack share the codec's line input (E211: 0x20's B0 chooses, 0 the radio, 1 the
+     * jack); the receiver is powered only while it is the input */
+    jim_op1_radio_power(source == JIM_SOUND_IN_RADIO);
     if (source == JIM_SOUND_IN_USB) {
         jim_hal_log(JIM_LOG_INFO, "audio", "input: usb");
         return 0;
     }
-    const int status = source == JIM_SOUND_IN_LINE ? jim_op1_codec_line_in() : jim_op1_codec_mic_in();
+    const int line = source == JIM_SOUND_IN_LINE || source == JIM_SOUND_IN_RADIO;
+    int status = line ? jim_op1_codec_line_in() : jim_op1_codec_mic_in();
+    if (line && jim_op1_line_source(source == JIM_SOUND_IN_LINE) != 0) {
+        status = -1;
+    }
     jim_hal_log(status ? JIM_LOG_WARN : JIM_LOG_INFO, "audio",
-                source == JIM_SOUND_IN_LINE ? (status ? "line in: write failed" : "input: line")
-                                         : (status ? "mic in: write failed" : "input: mic"));
+                source == JIM_SOUND_IN_RADIO  ? (status ? "radio in: write failed" : "input: radio")
+                : source == JIM_SOUND_IN_LINE ? (status ? "line in: write failed" : "input: line")
+                                              : (status ? "mic in: write failed" : "input: mic"));
     return status ? -1 : 0;
+}
+
+/* E212: the FM receiver (radio.h, E213): requests it takes at its next step, and what it last said. */
+int jim_hal_radio_tune(uint16_t freq)
+{
+    return jim_op1_radio_tune(freq);
+}
+
+int jim_hal_radio_seek(int up)
+{
+    return jim_op1_radio_seek(up);
+}
+
+int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
+{
+    return jim_op1_radio_status(freq, rssi, snr, busy);
 }
 
 int jim_hal_usb_out(jim_usb_out what)

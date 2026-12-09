@@ -6,9 +6,9 @@ store put two_hits.wav samples/two hits.wav
 store put two_hits.wav samples/another.wav
 press mic
 down shift
-press mic                                   # the inputs: mic, line in, library
+press mic                                   # the inputs: mic, line in, usb in, fm radio, library
 up shift
-turn enc4 3
+turn enc4 4
 press enc4                                  # the library: its page, the input on
 wait 700ms                                  # the drive read (the simulator's: ready at 600 ms), then walked
 expect ui list.selected == samples

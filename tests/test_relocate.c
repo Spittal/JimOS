@@ -18,6 +18,10 @@
 #include "jim/engines/endless.h"
 #include "jim/engines/eq.h"
 #include "jim/engines/lfo.h"
+#include "jim/engines/input_line.h"
+#include "jim/engines/input_mic.h"
+#include "jim/engines/input_radio.h"
+#include "jim/engines/input_usb.h"
 #include "jim/engines/library.h"
 #include "jim/engines/metronome.h"
 #include "jim/engines/mixer.h"
@@ -179,6 +183,7 @@ static void test_every_module(void)
         &jim_engine_bricks,
         &jim_engine_fwfft,    &jim_engine_moon,
         &jim_engine_chef,     &jim_engine_halo,
+        &jim_engine_input_mic, &jim_engine_input_line, &jim_engine_input_usb, &jim_engine_input_radio, /* E212 */
     };
     for (unsigned i = 0; i < sizeof modules / sizeof modules[0]; i++) {
         check_module(modules[i]);

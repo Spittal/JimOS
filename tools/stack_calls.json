@@ -2,11 +2,24 @@
   "about": "Calls through pointers that aren't a jim_module field (tools/check_stack.py, docs/plans/audio-stack.md): for each file, the called pointer's name and what it can be. A target is FILE:FUNCTION for a static function, or FUNCTION for an extern one. A module field (process, draw, ...) needs no entry: it counts as every module's function in that field.",
   "calls": {
     "core/os/src/signal.c effect": [
+      "core/os/src/os.c:input_route_effect",
       "core/os/src/os.c:input_jack_effect",
       "core/os/src/os.c:output_jack_effect",
       "core/os/src/os.c:speaker_effect"
     ],
     "engines/drumsampler/drumsampler.c post": [
+      "core/os/src/audio.c:post"
+    ],
+    "engines/input_line/input_line.c post": [
+      "core/os/src/audio.c:post"
+    ],
+    "engines/input_mic/input_mic.c post": [
+      "core/os/src/audio.c:post"
+    ],
+    "engines/input_radio/input_radio.c post": [
+      "core/os/src/audio.c:post"
+    ],
+    "engines/input_usb/input_usb.c post": [
       "core/os/src/audio.c:post"
     ],
     "engines/library/library.c post": [

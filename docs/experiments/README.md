@@ -9601,3 +9601,51 @@ acknowledged, the panel on throughout. The radio: powered up, tuned to 90.3 MHz,
 
 **Not done here:** the HAL's radio calls and the routes (the input modules, E212, built beside it); hearing it.
 
+
+## E212: The inputs as modules: the mic key as the sequencer key, a page for each input, the FM radio tuned (2026-12-08)
+
+**The owner (2026-12-08):** "The microphone key should open up the current input module. And all the input modules
+should have a screen now where there's like gain and [monitoring] and a waveform up in the top row. And then the four
+boxes below: for FM obviously it'll be tuning and gain and whatever, for line gain, for mic gain. And then the button
+should work exactly the sequencer button does where if you click into it, it's monitoring. If you click again, it turns
+it off. And then a shift click of the button brings you to the selection." The owner chose real input modules for the
+mic, the line in, a computer's sound and the FM radio, hardware reached only through the core, and full tuning
+(64.00-108.00 MHz in 10 kHz) with seek; and approved the ABI 7 amendment below.
+
+**ABI 7 amendment** (module.h; ADR 0012's notes). `jim_input_state.route`: the platform's input the input module hears
+(`JIM_ROUTE_NONE` 0, the library, which makes its own; `_MIC` 1, `_LINE` 2, `_RADIO` 3, `_USB` 4). `jim_state.radio`
+(`freq` in 10 kHz, 0 unknown; `rssi`, `snr`, `busy`), written only by the host. Actions: `SET_ROUTE` (15, refused
+outside the routes), `RADIO_TUNE` (16, refused outside 6400-10800) and `RADIO_SEEK` (17, +1 or -1 only): the last two
+change no state, the reducer leaves them for the main loop as `SET_SAFE_AREA` does; the host-only `HOST_RADIO` carries
+what the receiver reports (`JIM_RADIO_PACK`). `input.source` is the inputs list's row, every row a module:
+`JIM_INPUT_MIC/LINE/USB/MODULES` are gone (the samplers ask `route == JIM_ROUTE_NONE`). `JIM_FLAG_INPUT_JACK` (0x400)
+marks the line in, so a cable in finds it by role. HAL: `JIM_SOUND_IN_RADIO`, `jim_hal_radio_tune`, `_seek`, `_status`.
+
+**The core.** `use_source(i)`: SET_ROUTE NONE, the catalogue's i-th input module put (its init asks for its route), then
+SET_INPUT i; at start the first, the mic. Two signals (ADR 0017): `INPUT_ROUTE`, whose effect selects the platform's
+input (NONE selects the mic, so the radio powers down; an input the platform lacks falls back to the first module; the
+radio is tuned again where it was), and `RADIO`. A main-loop step hands TUNE and SEEK to the HAL and asks the receiver
+after a request and every 100 ms while the route is the radio, posting HOST_RADIO when it changed. The jacks: a cable in
+while the route is the mic, the JIM_FLAG_INPUT_JACK module; out while it is the line, the first module.
+
+**The mic key** (as the sequencer key): off, monitoring on and the input's page; on, from another page, its page; on
+its page, monitoring off and the page stays (its top row says "off"). Shift + mic: the inputs list (mic, line in, usb
+in, fm radio, library); a row chosen is heard and its page opens. The samplers' cases stay: with a platform's input
+the sampler takes the mic key (its sampling page); with the library its page; the library's page left for a platform's
+input from the list returns to the sampling page once the state shows the new route. Monitoring off no longer closes
+the page (`follow_input`); a sample taken into the instrument closes it explicitly.
+
+**The modules** (`engines/input_mic`, `input_line`, `input_usb`, `input_radio`): each passes its input through (silence
+with none) and asks for its route at init and when shown. Gain on white, endless, 1 dB a detent, shown from the state.
+The radio: tuning on blue (100 kHz a detent; shift + blue 10 kHz), seek on green (right up, left down), gain on white.
+The top row: a scrolling min/max waveform (`jim/dsp/scope.h`, 64 columns of 1024 frames, 1.5 s; `jim_ui_scope` takes
+plain peaks) in white, the gain's colour, "monitoring" or "off", the gain, and for the radio the signal (RSSI and SNR)
+or "seeking"; animating only while the scope holds sound.
+
+**The simulator:** pretend stations at 88.1, 90.3, 93.7, 97.7, 101.6 and 106.8 MHz (a tune lands at once, signal 45
+on a station and 8 off one; a seek is busy 300 ms, then the next station that way); a `radio` command logs the status;
+every input selects.
+
+**The unit** (hal_op1.c, over E213's service): the radio selects the codec's line input, the line's source the radio
+(B0 0) and powers the receiver up; the line the codec's line input, the jack (B0 1), the receiver down; the mic and USB
+as before, the receiver down.

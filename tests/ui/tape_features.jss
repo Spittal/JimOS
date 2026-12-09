@@ -96,10 +96,13 @@ up s6
 press stop
 
 # Input and erase (T8)
-press mic                         # the external input on: heard, and so recorded
-expect ui bar.status == mic in
+press mic                         # the external input on: heard, and so recorded; its page (E212)
+expect ui bar.crumbs == input / mic
+expect ui bar.status == mic
 expect log input on
-press mic
+press mic                         # on its page: off, the page stays
+expect ui input.monitor == off
+press tape                        # back to the tape
 expect no ui bar.status
 press enc4                        # an orange click: bounce (out to in)
 expect ui tape.bounce == on

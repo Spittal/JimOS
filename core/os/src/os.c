@@ -11,6 +11,7 @@
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
 #include "signal.h"
+#include "state.h"
 #include "jim/store.h"
 #include "drum_env_page.h"
 #include "splash.h"
@@ -78,6 +79,10 @@ static struct {
     char notice[JIM_UI_VALUE_MAX]; /* a word in the bottom bar for a few seconds (the guard: "over budget: eq off") */
     uint8_t loading; /* E139: 1 + the unit whose new source's sample is being read (0: none) */
     uint8_t seen_monitor; /* the state's input.monitor as last followed (follow_input) */
+    uint8_t input_choice; /* E212: 1 + the inputs list's row chosen from the library's page over a sampler: its page or
+                           * the sampler's own, once the state shows the new input's route (follow_input) */
+    uint8_t radio_poll;   /* E212: ask the receiver how it is now (a request was handed to it) */
+    uint32_t radio_next;  /* ms: when to ask it again while the route is the radio */
     uint32_t notice_until;         /* ms */
     int shift;  /* the shift key is held */
     int rec_held; /* the rec key is held: a keyboard key starts the tape recording (the owner, 2026-12-04) */
@@ -391,6 +396,8 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
     int n = 0;
     for (unsigned e = 0; m->params && e < JIM_ENCODERS && n < max; e++) {
         const char *turn = m->params[e].name, *shift_turn = m->params[JIM_PARAM_SHIFT + e].name;
+        turn = turn && jim_str_equal(turn, "-") ? 0 : turn; /* "-": a placeholder for an unused encoder */
+        shift_turn = shift_turn && jim_str_equal(shift_turn, "-") ? 0 : shift_turn;
         if ((turn || shift_turn) && n < max) {
             h[n++] = jim_ui_enc_hint((jim_encoder)e, 0, turn, shift_turn);
         }
@@ -777,8 +784,8 @@ static void __attribute__((noinline)) draw_note_list(const jim_canvas *c)
 }
 
 /* The slot lists (the owner, 2026-12-04): a list of the modules one slot can hold, the one in use marked; orange
- * scrolls, an orange click uses the row's, a blue click goes back. The inputs list starts with the platform's own two
- * (the mic, the line in) before the input modules (the library): which one is used is the input for everything, heard
+ * scrolls, an orange click uses the row's, a blue click goes back. The inputs list is the input modules (E212: the mic,
+ * the line in, a computer's sound, the radio, then the library): which one is used is the input for everything, heard
  * with the mic key, sampled by a sampler, recorded by the tape. */
 static const struct {
     const char *title, *empty, *click;
@@ -786,10 +793,9 @@ static const struct {
     const char *key_text;
 } slot_lists[3] = {
     { "multitracks", "no multitracks", "use it", JIM_MODULE_TAPE, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0, "the tape" },
-    { "inputs", "no inputs", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, JIM_INPUT_MODULES, "listen" },
+    { "inputs", "no inputs", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, 0, "monitor" },
     { "recorders", "no recorders", "use it", JIM_MODULE_RECORDER, JIM_UNIT_RECORDER, JIM_UI_KEY_COM, 0, "its page" },
 };
-static const char *const fixed_inputs[JIM_INPUT_MODULES] = { "mic", "line in", "usb in" }; /* E186: a computer's */
 
 static int slot_list_of(int over)
 {
@@ -818,69 +824,135 @@ static unsigned slot_in_use(int l)
     return 0;
 }
 
-/* The input's name as the bottom bar says it: "mic in", "line in", or the input module's ("library"). */
+/* The input's name as the bottom bar says it: the input module's ("mic", "line in", "library"). */
 static const char *source_name(void)
 {
     const jim_module *m = jim_os_slot_module(JIM_UNIT_INPUT, 0);
-    const unsigned source = input_now().source;
-    return m ? m->name : source == JIM_INPUT_LINE ? "line in" : source == JIM_INPUT_USB ? "usb in" : "mic in";
+    return m ? m->name : "";
 }
 
 /* The instrument on screen when it samples the input (JIM_FLAG_INPUT: a sampler, the drum sampler), or null. The
- * owner (2026-12-05): its input page is the input's own. With the mic or the line in, its sampling page ("hold a key
- * to sample"); with an input module (the library), that module's page over it, whose sample it then takes. */
+ * owner (2026-12-05): its input page is the input's own. With a platform's input (the mic, the line in...: a route),
+ * its sampling page ("hold a key to sample"); with an input making its own sound (the library: JIM_ROUTE_NONE), that
+ * module's page over it, whose sample it then takes. */
 static const jim_module *sampling_instrument(void)
 {
     const jim_module *m = os.mode == MODE_SYNTH || os.mode == MODE_DRUM ? jim_os_slot_module(mode_channel(os.mode), 0) : 0;
     return m && (m->flags & JIM_FLAG_INPUT) ? m : 0;
 }
 
-/* The input for everything (the inputs list's row): 0 the mic, 1 the line in, 2 a computer's sound over USB (E186),
- * 3... an input module in its slot. 0, or -1 if the module was refused (no memory) or the platform has no such input:
- * the mic, then. */
+/* The input for everything (the inputs list's row, E212): the catalogue's `source`-th input module in the input slot,
+ * its init asking for its route (until then none: SET_ROUTE NONE first, so a route never outlives its module), and the
+ * state's source. 0, or -1 if there is no such row or the module was refused (no memory): the first, then. */
 static int use_source(int source)
 {
-    const jim_module *inputs[8];
-    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 8u);
-    const int first = (int)JIM_INPUT_MODULES;
-    int now = source >= 0 && source < first + (int)n ? source : 0;
-    if (now >= first && jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[now - first] &&
-        jim_os_put(JIM_UNIT_INPUT, 0, inputs[now - first]) != 0) {
-        now = 0;
+    const jim_module *inputs[16];
+    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 16u);
+    if (!n) {
+        return -1;
     }
-    if (now < first) {
-        if (jim_os_slot_module(JIM_UNIT_INPUT, 0)) {
-            jim_os_put(JIM_UNIT_INPUT, 0, 0);
-        }
-        static const jim_sound_in sound_in[3] = { JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE, JIM_SOUND_IN_USB };
-        if (jim_hal_sound_in_select(sound_in[now]) != 0 && now == (int)JIM_INPUT_USB) {
-            now = 0; /* no USB audio here: the mic */
-            jim_hal_sound_in_select(JIM_SOUND_IN_MIC);
+    int now = source >= 0 && source < (int)n ? source : 0;
+    if (jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[now]) {
+        jim_audio_post(JIM_ACTION_SET_ROUTE, JIM_ROUTE_NONE);
+        if (jim_os_put(JIM_UNIT_INPUT, 0, inputs[now]) != 0 && now != 0) {
+            now = 0;
+            if (jim_os_slot_module(JIM_UNIT_INPUT, 0) != inputs[0]) {
+                (void)jim_os_put(JIM_UNIT_INPUT, 0, inputs[0]);
+            }
         }
     }
-    jim_audio_post(JIM_ACTION_SET_INPUT, now); /* ADR 0012: the shared state says which (the slot and codec set here) */
-    jim_hal_log(JIM_LOG_INFO, "os", now >= first                 ? "input: a module"
-                                    : now == (int)JIM_INPUT_USB  ? "input: usb"
-                                    : now == (int)JIM_INPUT_LINE ? "input: line"
-                                                                 : "input: mic");
+    jim_audio_post(JIM_ACTION_SET_INPUT, now); /* ADR 0012: the shared state says which */
+    char line[JIM_UI_VALUE_MAX];
+    jim_str_copy(line, sizeof line, "input: ");
+    jim_str_append(line, sizeof line, inputs[now]->name);
+    jim_hal_log(JIM_LOG_INFO, "os", line);
     return now == source ? 0 : -1;
+}
+
+/* The inputs list's row of the input module with a role (a flag: JIM_FLAG_INPUT_JACK), or -1. */
+static int input_with(uint32_t flag)
+{
+    const jim_module *inputs[16];
+    const unsigned n = jim_audio_catalogue_of(JIM_MODULE_INPUT, inputs, 16u);
+    for (unsigned i = 0; i < n; i++) {
+        if (inputs[i]->flags & flag) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+/* E212 (ADR 0017): the input's route, as the state has it, switches the platform's input. None (the library makes its
+ * own sound) selects the mic, so the radio powers down. A platform without the input asked for (no USB audio) gets
+ * the first input module back; the radio, selected, is tuned again where it was. */
+static void input_route_effect(int32_t now, int32_t was)
+{
+    (void)was;
+    static const uint8_t sound_in[JIM_ROUTES] = { JIM_SOUND_IN_MIC, JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE,
+                                                  JIM_SOUND_IN_RADIO, JIM_SOUND_IN_USB };
+    const uint32_t r = (uint32_t)now < JIM_ROUTES ? (uint32_t)now : JIM_ROUTE_NONE;
+    if (jim_hal_sound_in_select((jim_sound_in)sound_in[r]) != 0 && r != JIM_ROUTE_NONE && r != JIM_ROUTE_MIC) {
+        jim_hal_log(JIM_LOG_WARN, "os", "no such input here: the first input");
+        (void)jim_hal_sound_in_select(JIM_SOUND_IN_MIC);
+        (void)use_source(0);
+        return;
+    }
+    if (r == JIM_ROUTE_RADIO) {
+        jim_state st;
+        jim_audio_state(&st);
+        if (st.radio.freq) {
+            (void)jim_hal_radio_tune(st.radio.freq);
+        }
+        os.radio_poll = 1;
+    }
+}
+
+/* E212: the receiver's requests (JIM_ACTION_RADIO_TUNE, _SEEK) handed to the platform, and what it reports posted back
+ * into the state (JIM_ACTION_HOST_RADIO) when it changed: asked right after a request, and every 100 ms while the
+ * route is the radio. */
+static void radio_step(uint32_t now_ms, const jim_state *st)
+{
+    uint8_t type;
+    int32_t value;
+    if (jim_audio_radio_request(&type, &value)) {
+        if (type == JIM_ACTION_RADIO_TUNE) {
+            (void)jim_hal_radio_tune((uint16_t)value);
+        } else {
+            (void)jim_hal_radio_seek(value > 0);
+        }
+        os.radio_poll = 1;
+    }
+    if (!os.radio_poll && (st->input.route != JIM_ROUTE_RADIO || (int32_t)(now_ms - os.radio_next) < 0)) {
+        return;
+    }
+    os.radio_poll = 0;
+    os.radio_next = now_ms + 100u;
+    uint16_t freq;
+    uint8_t rssi, snr, busy;
+    if (jim_hal_radio_status(&freq, &rssi, &snr, &busy) == 0) {
+        const int32_t packed = JIM_RADIO_PACK(freq, rssi, snr, busy);
+        if (packed != JIM_RADIO_PACK(st->radio.freq, st->radio.rssi, st->radio.snr, st->radio.busy)) {
+            jim_audio_post(JIM_ACTION_HOST_RADIO, packed);
+        }
+    }
 }
 
 /* ---- The jacks' effects (E198, ADR 0017): what a cable in or out does, whatever page is showing. ---- */
 
-/* The input jack: a cable in makes the line in the input, if the mic was; out again, back to the mic, if the line in
- * still was. A computer's sound or an input module stays. (The jacks are fed once the setup is restored, so a cable
- * in at start wins over the mic the setup kept.) */
+/* The input jack: a cable in makes the line in the input (the module with JIM_FLAG_INPUT_JACK, E212), if the mic was;
+ * out again, back to the first input (the mic), if the line in still was. A computer's sound, the radio or the library
+ * stays. (The jacks are fed once the setup is restored, so a cable in at start wins over the mic the setup kept.) */
 static void input_jack_effect(int32_t now, int32_t was)
 {
     const int in = (now & JIM_JACK_IN) != 0, was_in = (was & JIM_JACK_IN) != 0;
-    const int32_t source = jim_signal_get(JIM_SIGNAL_INPUT_SOURCE);
-    if (in && !was_in && source == (int32_t)JIM_INPUT_MIC) {
+    const int32_t route = jim_signal_get(JIM_SIGNAL_INPUT_ROUTE);
+    const int line = input_with(JIM_FLAG_INPUT_JACK);
+    if (in && !was_in && route == (int32_t)JIM_ROUTE_MIC && line >= 0) {
         jim_hal_log(JIM_LOG_INFO, "os", "a cable in the input jack: the line in");
-        use_source((int)JIM_INPUT_LINE);
-    } else if (!in && was_in && source == (int32_t)JIM_INPUT_LINE) {
+        use_source(line);
+    } else if (!in && was_in && route == (int32_t)JIM_ROUTE_LINE) {
         jim_hal_log(JIM_LOG_INFO, "os", "the input jack empty: the mic");
-        use_source((int)JIM_INPUT_MIC);
+        use_source(0);
     }
 }
 
@@ -923,24 +995,18 @@ static void slot_list_choose(void)
         return;
     }
     if (l == 1) {
+        /* E212 (the owner, 2026-12-08: as the sequencer list): the row's input used, heard, its page. Over a sampler,
+         * from the library's page: once the state shows the new input, the library's page again or, for a platform's
+         * input, the sampler's own sampling page (follow_input) */
+        const jim_module *sampling = os.list_from == OVER_INPUT ? sampling_instrument() : 0;
+        const int from_library = input_now().route == JIM_ROUTE_NONE;
         use_source((int)os.list_row);
-        const int module = jim_os_slot_module(JIM_UNIT_INPUT, 0) != 0;
-        const jim_module *sampling = os.list_from == OVER_NONE || os.list_from == OVER_INPUT ? sampling_instrument() : 0;
-        if (sampling && module) { /* a sampler's input is a module now: its page, heard (the library's auditions) */
-            jim_audio_post(JIM_ACTION_SET_MONITOR, 1);
-            os.over = OVER_INPUT;
-        } else if (sampling && os.list_from == OVER_INPUT) {
-            /* from a module's page to the mic or the line in: the sampler's own sampling page, as its mic key */
-            jim_audio_post(JIM_ACTION_SET_MONITOR, 0);
-            os.over = OVER_NONE;
-            if (sampling->keys & JIM_MKEY_BIT(JIM_MKEY_MIC)) {
-                const jim_event ev = { 0, JIM_EVENT_KEY, 0, 1, (uint8_t)JIM_MKEY_MIC, 0 };
-                to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
-            }
+        jim_browser_close();
+        os.over = OVER_INPUT;
+        if (sampling && from_library) {
+            os.input_choice = (uint8_t)(1u + os.list_row);
         } else {
-            os.over = input_now().monitor && module ? OVER_INPUT
-                      : os.list_from == OVER_INPUT && !module ? OVER_NONE
-                                                              : os.list_from;
+            jim_audio_post(JIM_ACTION_SET_MONITOR, 1);
         }
         return;
     }
@@ -963,8 +1029,7 @@ static void __attribute__((noinline)) draw_slot_list(const jim_canvas *c)
     const unsigned n = slot_modules(l, list), fixed = slot_lists[l].fixed, in_use = slot_in_use(l);
     jim_ui_row rows[18];
     for (unsigned i = 0; i < fixed + n && i < 18u; i++) {
-        rows[i] = (jim_ui_row){ i < fixed ? fixed_inputs[i] : list[i - fixed]->name, i == in_use ? "in use" : "",
-                                { 0, 0, 0 } };
+        rows[i] = (jim_ui_row){ list[i - fixed]->name, i == in_use ? "in use" : "", { 0, 0, 0 } };
     }
     draw_over_list(c, slot_lists[l].title, rows, (int)(fixed + n), os.list_row, slot_lists[l].empty,
                    slot_lists[l].click, jim_ui_key_hint((jim_ui_key)slot_lists[l].key, slot_lists[l].key_text,
@@ -1687,6 +1752,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.splash_from = now_ms;
     os.splash_drawn = 0;
     jim_signals_init(); /* ADR 0017: what the OS shows and acts on, and what a change does */
+    jim_signal_effect(JIM_SIGNAL_INPUT_ROUTE, input_route_effect); /* E212 */
     jim_signal_effect(JIM_SIGNAL_JACKS, input_jack_effect);
     jim_signal_effect(JIM_SIGNAL_JACKS, output_jack_effect);
     jim_signal_effect(JIM_SIGNAL_SPEAKER, speaker_effect);
@@ -1708,6 +1774,10 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.force_simple = 0;
     os.usb_out_input = 0;
     os.frames = 0;
+    os.input_choice = 0;
+    os.radio_poll = 0;
+    os.radio_next = now_ms;
+    (void)use_source(0); /* E212: the first input module (the mic) in use from the start */
     jim_hal_log(JIM_LOG_INFO, "os", "JimOS " JIM_OS_VERSION " started");
     present();
 }
@@ -2642,10 +2712,10 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     if ((key == JIM_KEY_MIC && os.over == OVER_INPUT) || (key == JIM_KEY_SEQ && os.over == OVER_NOTE)) {
         mkey = JIM_MKEY_COUNT;
     }
-    /* the owner (2026-12-05): a sampler's mic with an input module as the input opens that module's page (below), not
-     * the sampler's "hold a key to sample", which is for the mic and the line in */
+    /* the owner (2026-12-05): a sampler's mic with an input making its own sound (the library) opens that module's
+     * page (below), not the sampler's "hold a key to sample", which is for a platform's input (a route: E212) */
     const int sampler_module_input = key == JIM_KEY_MIC && !os.over && sampling_instrument() &&
-                                     jim_os_slot_module(JIM_UNIT_INPUT, 0) != 0;
+                                     input_now().route == JIM_ROUTE_NONE;
     if (sampler_module_input) {
         mkey = JIM_MKEY_COUNT;
     }
@@ -2699,16 +2769,21 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.help = down;
         os.help_scroll = 0; /* E104: help opens at its top */
     } else if (key == JIM_KEY_MIC && down) {
-        /* mic: the input on or off (tape.md T8: in tape mode it is what gets recorded); which input: shift + mic */
-        const int on = sampler_module_input ? 1 : !input_now().monitor; /* (a sampler's: its page, heard) */
-        jim_audio_post(JIM_ACTION_SET_MONITOR, on); /* ADR 0012 */
-        if (on && jim_os_slot_module(JIM_UNIT_INPUT, 0)) { /* ADR 0009: its module's page (the library) */
+        /* mic, as the sequencer key (the owner, 2026-12-08; E212): off, monitoring on and the input's page; on, from
+         * another page, its page; on its page, monitoring off (the page stays, its top row says so). Monitored, the
+         * input is heard and so recorded (tape.md T8). Which input: shift + mic */
+        const int on = input_now().monitor;
+        if (on && os.over == OVER_INPUT) {
+            jim_audio_post(JIM_ACTION_SET_MONITOR, 0); /* ADR 0012 */
+            jim_hal_log(JIM_LOG_INFO, "os", "input off");
+        } else if (!on) {
+            jim_audio_post(JIM_ACTION_SET_MONITOR, 1);
+            jim_hal_log(JIM_LOG_INFO, "os", "input on");
+        }
+        if (jim_os_slot_module(JIM_UNIT_INPUT, 0)) { /* ADR 0009: its module's page */
             jim_browser_close();
             os.over = OVER_INPUT;
-        } else if (!on && os.over == OVER_INPUT) {
-            os.over = OVER_NONE;
         }
-        jim_hal_log(JIM_LOG_INFO, "os", on ? "input on" : "input off");
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         jim_browser_close(); /* Presets hook: Platform to take or redo. A mode key leaves the browser */
         os.over = OVER_NONE; /* and any page over the mode */
@@ -2904,6 +2979,9 @@ void jim_os_tick(uint32_t now_ms)
         jim_signal_set(JIM_SIGNAL_INPUT_SOURCE, st.input.source);
         jim_signal_set(JIM_SIGNAL_INPUT_MONITOR, st.input.monitor);
         jim_signal_set(JIM_SIGNAL_INPUT_GAIN, st.input.gain_applied);
+        jim_signal_set(JIM_SIGNAL_INPUT_ROUTE, st.input.route);
+        jim_signal_set(JIM_SIGNAL_RADIO, JIM_RADIO_PACK(st.radio.freq, st.radio.rssi, st.radio.snr, st.radio.busy));
+        radio_step(now_ms, &st);
         const int jacks = jim_hal_jacks();
         if (jacks >= 0 && jim_live_restored()) { /* after the restore: a cable in at start wins over the setup's mic */
             jim_signal_set(JIM_SIGNAL_JACKS, jacks);
@@ -3128,24 +3206,37 @@ int jim_os_take_sample(const char *path)
     return 0;
 }
 
-/* ADR 0012, the owner (2026-12-05): an input module's page follows the state. The input heard (monitor on) with a
- * module as the input, whoever asked (the mic key, or a sampler wanting a sample): its page over the mode; not heard:
- * gone. A sample asked for (JIM_ACTION_TAKE_SAMPLE, the library's orange click) goes into the instrument on screen,
- * and from a synth or drum page the input closes: back to the instrument, its sample in it. */
+/* ADR 0012, the owner (2026-12-05): an input module's page follows the state. The input heard (monitor on) with an
+ * input making its own sound (the library), whoever asked (a sampler wanting a sample): its page over the mode. Not
+ * heard, the page stays (E212: the mic key, as the sequencer key: its top row says it's off). A sample asked for
+ * (JIM_ACTION_TAKE_SAMPLE, the library's orange click) goes into the instrument on screen, and from a synth or drum page
+ * the input closes: back to the instrument, its sample in it. */
 static void follow_input(void)
 {
     const jim_input_state in = input_now();
     if (in.monitor != os.seen_monitor) {
         os.seen_monitor = in.monitor;
-        if (in.monitor && jim_os_slot_module(JIM_UNIT_INPUT, 0) && os.over != OVER_INPUT && !os.settings &&
-            !IS_SLOT_LIST(os.over)) {
+        if (in.monitor && in.route == JIM_ROUTE_NONE && jim_os_slot_module(JIM_UNIT_INPUT, 0) &&
+            os.over != OVER_INPUT && !os.settings && !IS_SLOT_LIST(os.over)) {
             jim_browser_close();
             os.over = OVER_INPUT;
             os.dirty = 1;
-        } else if (!in.monitor && os.over == OVER_INPUT) {
-            os.over = OVER_NONE;
-            os.dirty = 1;
         }
+    }
+    if (os.input_choice && in.source == os.input_choice - 1u) { /* chosen from the library's page over a sampler */
+        os.input_choice = 0;
+        const jim_module *sampling = sampling_instrument();
+        if (in.route == JIM_ROUTE_NONE || !sampling || os.over != OVER_INPUT) {
+            jim_audio_post(JIM_ACTION_SET_MONITOR, 1); /* the library again: its page, heard */
+        } else { /* a platform's input: the sampler's own sampling page, as its mic key */
+            jim_audio_post(JIM_ACTION_SET_MONITOR, 0);
+            os.over = OVER_NONE;
+            if (sampling->keys & JIM_MKEY_BIT(JIM_MKEY_MIC)) {
+                const jim_event ev = { 0, JIM_EVENT_KEY, 0, 1, (uint8_t)JIM_MKEY_MIC, 0 };
+                to_module(mode_unit(os.mode), mode_place(os.mode), &ev);
+            }
+        }
+        os.dirty = 1;
     }
     int32_t id;
     int32_t safe_value;
@@ -3162,7 +3253,9 @@ static void follow_input(void)
         } else if (jim_os_take_sample(path) != 0) {
             jim_hal_log(JIM_LOG_WARN, "library", "no sampler to take it");
         } else if (os.over == OVER_INPUT && (os.mode == MODE_SYNTH || os.mode == MODE_DRUM)) {
-            jim_audio_post(JIM_ACTION_SET_MONITOR, 0);
+            jim_audio_post(JIM_ACTION_SET_MONITOR, 0); /* back to the instrument, its sample in it */
+            os.over = OVER_NONE;
+            os.dirty = 1;
         }
     }
 }

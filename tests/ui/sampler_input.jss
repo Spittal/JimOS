@@ -1,6 +1,7 @@
 # A sampler's input is the input's own (the owner, 2026-12-05): the mic key on a sampler opens where its sample comes
-# from. With the mic or the line in, the sampler's sampling page ("hold a key to sample"); with an input module (the
-# library), that module's page over it, heard, where any sample on the drive is loaded straight into it. Shift + mic
+# from. With a platform's input (the mic, the line in: a route, E212), the sampler's sampling page ("hold a key to
+# sample"); with an input making its own sound (the library), that module's page over it, heard, where any sample on
+# the drive is loaded straight into it. Shift + mic
 # changes the input from either. The library asks with an action (JIM_ACTION_TAKE_SAMPLE, the sample's id; ADR 0012),
 # and the instrument comes back with the sample in it. The same for the drum sampler.
 
@@ -23,7 +24,7 @@ down shift
 press mic
 up shift
 expect ui list.selected == mic
-turn enc4 3
+turn enc4 4
 expect ui list.selected == library
 press enc4
 wait 50ms
@@ -46,13 +47,18 @@ expect ui sampler.page == sound
 expect ui sampler.length == 2.00 s
 expect no ui library.folder
 
-# the input is still the library: the mic key opens it again, where it was; again: closed
+# the input is still the library: the mic key opens it again, where it was; again: not heard, the page stays (E212: as
+# the sequencer key); the synth key goes back to the sampler
 press mic
 wait 50ms
 expect ui bar.mode == input
 expect ui library.folder == content/audio/factory_synth
 expect no ui sampler.status
 press mic
+wait 50ms
+expect ui bar.mode == input
+expect log input off
+press synth
 wait 50ms
 expect ui bar.crumbs == synth / sampler
 expect ui sampler.page == sound
@@ -64,7 +70,7 @@ expect ui bar.mode == input
 down shift
 press mic
 up shift
-turn enc4 -3
+turn enc4 -4
 expect ui list.selected == mic
 press enc4
 wait 50ms
@@ -84,7 +90,7 @@ expect ui drumsampler.status == hold a key to sample
 down shift
 press mic
 up shift
-turn enc4 3
+turn enc4 4
 press enc4
 wait 50ms
 expect ui bar.mode == input

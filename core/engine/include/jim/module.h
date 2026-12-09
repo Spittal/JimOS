@@ -13,8 +13,9 @@
  *   - The input may be null (the slot has none: a synth's usually). Input and output may be the same buffers (in
  *     place): read each frame before writing it.
  *
- * Kinds: a synth ignores its input (unless it has JIM_FLAG_INPUT); an effect transforms it; an input or a recorder
- * reads it; a note effect makes notes; a modulator makes an offset; a mixer mixes the multitrack's tracks; a clock
+ * Kinds: a synth ignores its input (unless it has JIM_FLAG_INPUT); an effect transforms it; an input gives the input
+ * channel its sound (the platform's input it asked for with JIM_ACTION_SET_ROUTE, passed through, or its own: ABI 7
+ * amendment, E212); a recorder reads it; a note effect makes notes; a modulator makes an offset; a mixer mixes the multitrack's tracks; a clock
  * keeps the tempo (ABI 6, ADR 0009); a utility is a page about the unit itself, in settings, with no audio (ABI 7
  * amendment, below).
  *
@@ -98,6 +99,9 @@ typedef enum jim_module_kind {
 /* ABI 7 amendment (2026-12-07): a utility that draws the whole screen itself, the bottom bar's rows too (the safe-area
  * finder, which measures what the bezel hides). Without it the host draws the bottom bar over the utility's page. */
 #define JIM_FLAG_WHOLE_SCREEN 0x200u
+/* ABI 7 amendment (the owner, 2026-12-08; E212): the input module hearing the line input jack: a cable into the jack
+ * makes it the input (if the mic was), found by this role, not by its id. */
+#define JIM_FLAG_INPUT_JACK 0x400u
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
  * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest.
@@ -188,17 +192,35 @@ typedef struct jim_transport {
     uint8_t recording;   /* something records (the tape says so: RECORD) */
 } jim_transport;
 
-/* The input channel's: where it comes from, whether it is heard, its gain. */
-#define JIM_INPUT_MIC 0u
-#define JIM_INPUT_LINE 1u
-#define JIM_INPUT_USB 2u     /* ABI 7 amendment (the owner, 2026-12-07; E186): a computer's sound over USB audio */
-#define JIM_INPUT_MODULES 3u /* this and up: the inputs list's modules (the sample library); 2 and up before E186 */
+/* The input channel's: where it comes from, whether it is heard, its gain.
+ * ABI 7 amendment (the owner, 2026-12-08; E212): every input is a module (JIM_MODULE_INPUT: the mic, the line in, a
+ * computer's sound over USB, the FM radio, the sample library), `source` its row in the inputs list (the catalogue's
+ * input modules in order), and `route` the platform's input it hears: the module asks for it (JIM_ACTION_SET_ROUTE) at
+ * init and when its page is shown; a module that makes its own sound (the library) is JIM_ROUTE_NONE. */
+#define JIM_ROUTE_NONE 0u  /* the module makes the input (the library): no platform input */
+#define JIM_ROUTE_MIC 1u   /* the built-in mic */
+#define JIM_ROUTE_LINE 2u  /* the line input jack */
+#define JIM_ROUTE_RADIO 3u /* the FM receiver (state.radio) */
+#define JIM_ROUTE_USB 4u   /* a computer's sound over USB audio */
+#define JIM_ROUTES 5u
 typedef struct jim_input_state {
-    uint8_t source;       /* JIM_INPUT_* */
+    uint8_t source;       /* the inputs list's row: the input module in use */
     uint8_t monitor;      /* the mic key: heard (and so recorded) */
     int16_t gain_half_db; /* asked for: -48 to +80 (-24 to +40 dB) */
     int16_t gain_applied; /* what the hardware gave, half dB (the main loop fills it in) */
+    uint8_t route;        /* ABI 7 amendment (E212): JIM_ROUTE_*, the platform's input heard */
 } jim_input_state;
+
+/* ABI 7 amendment (the owner, 2026-12-08; E212): the FM receiver as the platform reports it (only the host writes it,
+ * a few times a second while the route is the radio). Tune and seek with JIM_ACTION_RADIO_TUNE and _SEEK. */
+#define JIM_RADIO_FREQ_MIN 6400u  /* 64.00 MHz, in 10 kHz */
+#define JIM_RADIO_FREQ_MAX 10800u /* 108.00 MHz */
+typedef struct jim_radio_state {
+    uint16_t freq; /* tuned to, 10 kHz (9370: 93.7 MHz); 0 unknown */
+    uint8_t rssi;  /* the received signal, dBuV */
+    uint8_t snr;   /* its signal to noise, dB */
+    uint8_t busy;  /* powering up, tuning or seeking */
+} jim_radio_state;
 
 typedef struct jim_state {
     volatile uint32_t serial; /* odd while the core writes it (main-loop readers: jim_state_read) */
@@ -209,6 +231,7 @@ typedef struct jim_state {
      * jim_groove_at(&state->groove, tick, beats_per_bar) how late a step sounds and how its velocity is scaled, and
      * holds its steps back with a jim_groove_queue. Set with JIM_ACTION_SET_GROOVE. */
     jim_groove groove;
+    jim_radio_state radio; /* ABI 7 amendment (E212): the FM receiver */
 } jim_state;
 
 /* What a module may ask (config.post). `value` per type, the reducer's answer in ADR 0012. */
@@ -221,7 +244,7 @@ typedef enum jim_action_type {
     JIM_ACTION_ARM = 6,        /* 0 or 1: rec held */
     JIM_ACTION_RECORD = 7,     /* 0 or 1: recording (the tape's say; the host's for rec held + a key: record now) */
     JIM_ACTION_LOCATE = 8,     /* frames at rate 1 from the song's start: the tick there, on the next chunk */
-    JIM_ACTION_SET_INPUT = 9,  /* JIM_INPUT_*: the input's source */
+    JIM_ACTION_SET_INPUT = 9,  /* the inputs list's row: the input's source (0-255) */
     JIM_ACTION_SET_MONITOR = 10, /* 0 or 1 */
     JIM_ACTION_SET_INPUT_GAIN = 11, /* half dB, -48 to +80 */
     /* ABI 7 amendment (the owner, 2026-12-05): a sample's id (jim_sample_entry.id) for the sample-based instrument on
@@ -236,6 +259,14 @@ typedef enum jim_action_type {
      * side, 0-255. The host applies it in the main loop and logs it; one that leaves nothing visible is refused. Until
      * the next start. */
     JIM_ACTION_SET_SAFE_AREA = 14,
+    /* ABI 7 amendment (the owner, 2026-12-08; E212): the platform's input the input module hears, a JIM_ROUTE_* (refused
+     * outside them). The core switches the platform's input to it (the main loop). */
+    JIM_ACTION_SET_ROUTE = 15,
+    /* The FM receiver: tune to a frequency in 10 kHz (JIM_RADIO_FREQ_MIN..MAX, refused outside), or seek the next
+     * station up (+1) or down (-1; anything else refused). Neither changes the state: the main loop hands it to the
+     * platform, and state.radio follows what the receiver reports. */
+    JIM_ACTION_RADIO_TUNE = 16,
+    JIM_ACTION_RADIO_SEEK = 17,
     JIM_ACTION_COUNT
 } jim_action_type;
 

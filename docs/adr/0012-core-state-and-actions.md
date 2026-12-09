@@ -25,6 +25,16 @@ The plan and its tasks: [docs/plans/core-state.md](../plans/core-state.md).
   `JIM_INPUT_MODULES` (3; they were 2 and up). A module asking whether the input is a module compares with
   `JIM_INPUT_MODULES` (the samplers did `> JIM_INPUT_LINE`). The source isn't saved, so no setup changes meaning. An
   amendment, not ABI 8: the two modules that read it are in the tree and changed with it.
+- The inputs as modules, amended 2026-12-08 with the owner (E212): the mic, the line in, a computer's sound and the FM
+  radio are input modules like the library, so `source` is the inputs list's row and `JIM_INPUT_*` is gone. The input
+  slice gains `route`, the platform's input the module hears (`JIM_ROUTE_NONE`: the library, which makes its own; mic,
+  line, radio, USB), asked with `JIM_ACTION_SET_ROUTE` at the module's init and whenever its page is shown; the core
+  switches the platform's input from it (a signal's effect, ADR 0017). A new slice, `radio` (the FM receiver's
+  frequency, signal, SNR, busy), is written only by the host from what the platform reports (`HOST_RADIO`); a module
+  asks with `JIM_ACTION_RADIO_TUNE` (a frequency in 10 kHz, 64.00-108.00 MHz) and `JIM_ACTION_RADIO_SEEK` (+1, -1),
+  requests the reducer leaves for the main loop, as `SET_SAFE_AREA`. `JIM_FLAG_INPUT_JACK` marks the line in by role.
+  The samplers ask "does the input make its own sound" as `route == JIM_ROUTE_NONE`. An amendment, not ABI 8: every
+  module that reads the input is in the tree and changed with it, and the source isn't saved.
 
 ## The owner's answers (2026-12-04)
 

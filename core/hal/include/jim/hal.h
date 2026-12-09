@@ -57,8 +57,17 @@ int jim_hal_battery_low(void);
 /* Sound in's source (M3.19, E81): the built-in mic, the line input jack, or (M7, E186) a computer's sound over USB
  * audio. 0 if the platform switched to it, -1 if it has no such input. The input reaches the core through
  * jim_os_audio_in (jim/os.h). */
-typedef enum { JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE, JIM_SOUND_IN_USB } jim_sound_in;
+/* E212: and the FM radio, through the line input (on the OP-1 the receiver and the jack share the codec's line input:
+ * selecting one powers the receiver up or down). Main loop. */
+typedef enum { JIM_SOUND_IN_MIC, JIM_SOUND_IN_LINE, JIM_SOUND_IN_USB, JIM_SOUND_IN_RADIO } jim_sound_in;
 int jim_hal_sound_in_select(jim_sound_in source);
+/* E212: the FM receiver. Tune to `freq` in 10 kHz (6400..10800), or seek the next station up (up != 0) or down: 0, or
+ * -1 if the platform has none (or the frequency is out of range). Both are requests: the status says when they are
+ * done. The status: the frequency (10 kHz), the signal (RSSI, dBuV), its SNR (dB) and busy (powering up, tuning,
+ * seeking): 0, or -1 if there is no receiver. Main loop only; none of them blocks. */
+int jim_hal_radio_tune(uint16_t freq);
+int jim_hal_radio_seek(int up);
+int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy);
 /* M7 (E198): the audio jacks holding a cable now, JIM_JACK_IN | JIM_JACK_OUT, or -1 when the platform can't tell (the
  * simulator until a "jack" command). Main loop only; must not block. */
 #define JIM_JACK_IN 1

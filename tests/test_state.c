@@ -20,8 +20,11 @@ static void test_start(void)
     CHECK_EQ_I(w.state.transport.clock.beats_per_bar, 4);
     CHECK_EQ_I(w.state.transport.clock.running, 0);
     CHECK_EQ_I(w.state.transport.recording, 0);
-    CHECK_EQ_I(w.state.input.source, JIM_INPUT_MIC);
+    CHECK_EQ_I(w.state.input.source, 0);
+    CHECK_EQ_I(w.state.input.route, JIM_ROUTE_MIC); /* the platform's at start, until the first input module asks */
     CHECK_EQ_I(w.state.input.monitor, 0);
+    CHECK_EQ_I(w.state.radio.freq, 0);
+    CHECK_EQ_I(w.radio, 0);
     CHECK_EQ_I(w.locate, 0);
 }
 
@@ -118,13 +121,13 @@ static void test_input(void)
         uint8_t source, monitor;
         int16_t gain, applied;
     } steps[] = {
-        { JIM_ACTION_SET_INPUT, JIM_INPUT_LINE, 1, 0, 0, 0 },
+        { JIM_ACTION_SET_INPUT, 1, 1, 0, 0, 0 },
         { JIM_ACTION_SET_MONITOR, 1, 1, 1, 0, 0 },
         { JIM_ACTION_SET_INPUT_GAIN, 20, 1, 1, 20, 0 },
         { JIM_ACTION_HOST_GAIN_APPLIED, 18, 1, 1, 20, 18 },
         { JIM_ACTION_SET_INPUT_GAIN, -100, 1, 1, -48, 18 },
         { JIM_ACTION_SET_INPUT_GAIN, 100, 1, 1, 80, 18 },
-        { JIM_ACTION_SET_INPUT, 2, 2, 1, 80, 18 },       /* the inputs list's first module */
+        { JIM_ACTION_SET_INPUT, 2, 2, 1, 80, 18 },       /* the inputs list's third */
         { JIM_ACTION_SET_INPUT, 300, 2, 1, 80, 18 },     /* not a source: nothing */
         { JIM_ACTION_SET_MONITOR, 0, 2, 0, 80, 18 },
     };
@@ -138,6 +141,87 @@ static void test_input(void)
         CHECK_EQ_I(w.state.input.gain_half_db, steps[i].gain);
         CHECK_EQ_I(w.state.input.gain_applied, steps[i].applied);
     }
+}
+
+/* E212: the route: the platform's input the input module hears, JIM_ROUTE_* only; the source left alone. */
+static void test_route(void)
+{
+    static const struct {
+        int32_t value;
+        uint8_t route;
+    } steps[] = {
+        { JIM_ROUTE_MIC, JIM_ROUTE_MIC },     { JIM_ROUTE_RADIO, JIM_ROUTE_RADIO }, { JIM_ROUTE_USB, JIM_ROUTE_USB },
+        { JIM_ROUTES, JIM_ROUTE_USB },        /* not a route: nothing */
+        { -1, JIM_ROUTE_USB },                { JIM_ROUTE_NONE, JIM_ROUTE_NONE },   { JIM_ROUTE_LINE, JIM_ROUTE_LINE },
+    };
+    jim_state_work w;
+    jim_state_init(&w);
+    jim_action a = act(JIM_ACTION_SET_INPUT, 3, 0);
+    jim_state_reduce(&w, &a);
+    for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+        a = act(JIM_ACTION_SET_ROUTE, steps[i].value, 2);
+        jim_state_reduce(&w, &a);
+        CHECK_EQ_I(w.state.input.route, steps[i].route);
+        CHECK_EQ_I(w.state.input.source, 3);
+    }
+}
+
+/* E212: RADIO_TUNE and _SEEK are requests for the main loop, left in the work as TAKE_SAMPLE is (the last one a chunk
+ * wins), the band's ends and +-1 only; HOST_RADIO is what the platform reports, unpacked into the state. */
+static void test_radio(void)
+{
+    static const struct {
+        uint8_t type;
+        int32_t value;
+        uint8_t kept; /* the request left: its type, or 0 */
+        int32_t kept_value;
+    } steps[] = {
+        { JIM_ACTION_RADIO_TUNE, 9370, JIM_ACTION_RADIO_TUNE, 9370 },
+        { JIM_ACTION_RADIO_TUNE, 6400, JIM_ACTION_RADIO_TUNE, 6400 },   /* the band's bottom */
+        { JIM_ACTION_RADIO_TUNE, 10800, JIM_ACTION_RADIO_TUNE, 10800 }, /* its top */
+        { JIM_ACTION_RADIO_TUNE, 6399, 0, 0 },                          /* outside: refused */
+        { JIM_ACTION_RADIO_TUNE, 10801, 0, 0 },
+        { JIM_ACTION_RADIO_TUNE, -9370, 0, 0 },
+        { JIM_ACTION_RADIO_SEEK, 1, JIM_ACTION_RADIO_SEEK, 1 },
+        { JIM_ACTION_RADIO_SEEK, -1, JIM_ACTION_RADIO_SEEK, -1 },
+        { JIM_ACTION_RADIO_SEEK, 0, 0, 0 },                             /* neither way: refused */
+        { JIM_ACTION_RADIO_SEEK, 2, 0, 0 },
+    };
+    for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+        jim_state_work w;
+        jim_state_init(&w);
+        const jim_action a = act(steps[i].type, steps[i].value, 4);
+        jim_state_reduce(&w, &a);
+        CHECK_EQ_I(w.radio, steps[i].kept);
+        CHECK_EQ_I(w.radio_value, steps[i].kept_value);
+        CHECK_EQ_I(w.state.radio.freq, 0); /* a request changes no state */
+        CHECK_EQ_I(w.state.changed_by, steps[i].kept ? 4 : 0);
+    }
+    jim_state_work w;
+    jim_state_init(&w);
+    jim_action a = act(JIM_ACTION_RADIO_TUNE, 9030, 1);
+    jim_state_reduce(&w, &a);
+    a = act(JIM_ACTION_RADIO_SEEK, 1, 1); /* two in a chunk: the last wins */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.radio, JIM_ACTION_RADIO_SEEK);
+    CHECK_EQ_I(w.radio_value, 1);
+    a = act(JIM_ACTION_HOST_RADIO, JIM_RADIO_PACK(10160, 45, 23, 0), 0);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.radio.freq, 10160);
+    CHECK_EQ_I(w.state.radio.rssi, 45);
+    CHECK_EQ_I(w.state.radio.snr, 23);
+    CHECK_EQ_I(w.state.radio.busy, 0);
+    a = act(JIM_ACTION_HOST_RADIO, JIM_RADIO_PACK(10800, 255, 127, 1), 0); /* every field at its most */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.radio.freq, 10800);
+    CHECK_EQ_I(w.state.radio.rssi, 255);
+    CHECK_EQ_I(w.state.radio.snr, 127);
+    CHECK_EQ_I(w.state.radio.busy, 1);
+    a = act(JIM_ACTION_HOST_RADIO, JIM_RADIO_PACK(0, 0, 200, 0), 0); /* an SNR over 127 keeps its low 7 bits */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.state.radio.freq, 0);
+    CHECK_EQ_I(w.state.radio.snr, 200 & 0x7F);
+    CHECK_EQ_I(w.state.radio.busy, 0);
 }
 
 /* TAKE_SAMPLE: a request for the main loop (a sample's id), left in the work as LOCATE is; the state unchanged. */
@@ -227,6 +311,8 @@ int main(void)
     RUN(test_transport);
     RUN(test_meter_and_locate);
     RUN(test_input);
+    RUN(test_route);
+    RUN(test_radio);
     RUN(test_take);
     RUN(test_changed_by);
     RUN(test_read);

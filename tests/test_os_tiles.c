@@ -56,6 +56,27 @@ int jim_hal_battery_low(void)
 }
 
 /* M7: no accelerometer here */
+int jim_hal_radio_tune(uint16_t freq)
+{
+    (void)freq;
+    return -1;
+}
+
+int jim_hal_radio_seek(int up)
+{
+    (void)up;
+    return -1;
+}
+
+int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
+{
+    (void)freq;
+    (void)rssi;
+    (void)snr;
+    (void)busy;
+    return -1;
+}
+
 int jim_hal_motion(int16_t mg[3])
 {
     (void)mg;

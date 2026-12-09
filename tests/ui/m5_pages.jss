@@ -267,47 +267,53 @@ expect ui bar.crumbs == synth / 1/1 lfo
 press t1
 expect ui bar.crumbs == synth / gears
 
-# Shift + mic: the inputs (the owner, 2026-12-04: a list, as shift + tape's): the mic, the line in, then the input
-# modules (the library); the one chosen is the input for everything. An orange click uses the row's; the library's
-# page while the input is on; a blue click goes back
+# Shift + mic: the inputs (the owner, 2026-12-04: a list, as shift + tape's): the input modules (E212: the mic, the
+# line in, a computer's sound, the radio, the library); the one chosen is the input for everything. An orange click
+# uses the row's, heard, and opens its page (as the sequencers list, the owner, 2026-12-08); a blue click goes back
 press synth
-press mic
 down shift
 press mic
 up shift
 expect ui bar.crumbs == synth / inputs
-expect ui list.rows == 4                    # mic, line in, usb in (E186: a computer's sound), the library
+expect ui list.rows == 5                    # mic, line in, usb in (E186), fm radio (E212), the library
 expect ui row.2 == usb in
+expect ui row.3 == fm radio
 expect ui list.selected == mic
 expect ui list.value == in use
 turn enc4 1
 expect ui list.selected == line in
 expect screen golden/m5-inputs.png
-press enc4
-expect ui bar.crumbs == synth / gears
+press enc4                                  # the line in, heard: its page
+expect ui bar.crumbs == input / line in
 expect ui bar.status == line in
+expect ui input.monitor == on
 down shift
 press mic
 up shift
 expect ui list.selected == line in
 expect ui list.value == in use
 press enc1                                  # back: nothing changed
-expect ui bar.status == line in
+expect ui bar.crumbs == input / line in
 down shift
 press mic
 up shift
-turn enc4 2
+turn enc4 3
 press enc4
-expect ui bar.mode == input
+expect ui bar.crumbs == input / library
 expect screen golden/m5-library.png
-press mic
+press mic                                   # on its page: monitoring off, the page stays
+expect ui bar.crumbs == input / library
+press synth
 expect ui bar.crumbs == synth / gears
 down shift
 press mic
 up shift
-turn enc4 -3
-press enc4                                  # back to the mic
+turn enc4 -4
+press enc4                                  # back to the mic, heard: its page
+expect ui bar.crumbs == input / mic
 press mic                                   # the input off
+expect ui input.monitor == off
+press synth
 
 # Shift + COM: the recorders (one so far: the album's); an orange click opens its page
 down shift

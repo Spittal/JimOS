@@ -10,6 +10,7 @@ set(JIM_TESTS
     test_sample:jim_dsp
     test_ring:jim_dsp
     test_groove:jim_dsp
+    test_scope:jim_dsp
     test_engine_sine:jim_engine_sine,jim_runtime,jim_scenarios
     test_engine_gears:jim_engine_gears,jim_gfx,jim_runtime,jim_scenarios
     test_engine_belt:jim_engine_belt
@@ -44,6 +45,7 @@ set(JIM_TESTS
     test_drumsampler:jim_engine_drumsampler,jim_ui
     test_drum_env:jim_engine_drumsampler,jim_engine_drumsynth,jim_ui
     test_library:jim_engine_library,jim_ui
+    test_inputs:jim_engine_input_mic,jim_engine_input_line,jim_engine_input_usb,jim_engine_input_radio,jim_os
     test_delay:jim_engine_delay,jim_engine_gears,jim_runtime,jim_scenarios
     test_reverb:jim_engine_reverb,jim_engine_gears,jim_runtime,jim_scenarios
     test_fwfft:jim_engine_fwfft,jim_engine_gears,jim_runtime,jim_scenarios
@@ -126,6 +128,8 @@ endforeach()
 target_link_libraries(test_relocate PRIVATE jim_engine_opto jim_engine_filter) # E192
 target_link_libraries(test_relocate PRIVATE jim_engine_bricks) # the FM synth
 target_link_libraries(test_relocate PRIVATE jim_engine_fwfft jim_engine_moon) # the spectral effect, the tape echo
+target_link_libraries(test_relocate PRIVATE jim_engine_input_mic jim_engine_input_line jim_engine_input_usb
+                      jim_engine_input_radio) # E212: the inputs as modules
 
 # Tests with their own minimal HAL: no storage (ADR 0009).
 target_sources(test_graph PRIVATE support/hal_store_none.c)

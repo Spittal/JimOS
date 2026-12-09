@@ -5,7 +5,8 @@
  * audio path before each chunk over the actions posted since. What needs a division (a tempo's tick length) or the
  * hardware (the input's gain) is finished by the main loop from what the reducer recorded, which then posts back
  * (JIM_ACTION_HOST_*). A LOCATE is recorded here for the audio path to move the clock; a TAKE_SAMPLE for the main
- * loop to load (storage: never on the audio path); a SET_SAFE_AREA for the main loop to apply (the screen's).
+ * loop to load (storage: never on the audio path); a SET_SAFE_AREA for the main loop to apply (the screen's); a RADIO_TUNE or _SEEK for the main loop to hand to the
+ * platform (E212).
  */
 #ifndef JIM_OS_STATE_H
 #define JIM_OS_STATE_H
@@ -16,7 +17,12 @@
 
 /* Actions only the host posts (the main loop's results): never accepted from a module. */
 #define JIM_ACTION_HOST_GAIN_APPLIED (JIM_ACTION_COUNT + 0) /* the input's gain the hardware gave, half dB */
-#define JIM_ACTION_HOST_COUNT (JIM_ACTION_COUNT + 1)
+/* E212: the FM receiver as the platform reports it, JIM_RADIO_PACK(freq, rssi, snr, busy) */
+#define JIM_ACTION_HOST_RADIO (JIM_ACTION_COUNT + 1)
+#define JIM_ACTION_HOST_COUNT (JIM_ACTION_COUNT + 2)
+#define JIM_RADIO_PACK(freq, rssi, snr, busy)                                                                     \
+    ((int32_t)((uint32_t)(uint16_t)(freq) | (uint32_t)(uint8_t)(rssi) << 16 | ((uint32_t)(snr) & 0x7Fu) << 24 |      \
+               ((busy) ? 0x80000000u : 0u)))
 
 #define JIM_STATE_TEMPO_MIN 4000u
 #define JIM_STATE_TEMPO_MAX 30000u
@@ -36,6 +42,8 @@ typedef struct jim_state_work {
     int32_t take_id;
     uint8_t safe;           /* a SET_SAFE_AREA came: `safe_value` for the main loop to apply (the last one a chunk) */
     int32_t safe_value;
+    uint8_t radio;          /* E212: a RADIO_TUNE or _SEEK came (its type): `radio_value` for the main loop (the last) */
+    int32_t radio_value;
 } jim_state_work;
 
 void jim_state_init(jim_state_work *w);

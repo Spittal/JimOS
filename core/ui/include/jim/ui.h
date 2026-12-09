@@ -181,6 +181,14 @@ jim_rect jim_ui_page_area(void);
 jim_rect jim_ui_blocks(const jim_canvas *c, const jim_ui_block primary[4], const jim_ui_block *shifted, int shift,
                        int visual);
 
+/* E212: a scrolling min/max waveform (the input pages' top row): a ring of `ring` columns (a power of two) of peaks,
+ * `lo` and `hi` (Q15: each column's lowest and highest sample), drawn oldest first from `first` (mod `ring`) across
+ * x0..x1, a bar a column around a faint middle line, in y0..y1, in `colour` (the gain encoder's). Plain peaks, so the
+ * kit needs nothing from the DSP (a module fills them with jim/dsp/scope.h). Records "scope" (the largest peak shown,
+ * percent of full scale). */
+void jim_ui_scope(const jim_canvas *c, int x0, int y0, int x1, int y1, const int16_t *lo, const int16_t *hi,
+                  unsigned ring, unsigned first, jim_rgb565 colour);
+
 /* The help overlay: a title and up to 8 lines, over the body (between the header and the status line). Records
  * "help" with the title. */
 void jim_ui_help(const jim_canvas *c, const char *title, const char *const *lines, int count);

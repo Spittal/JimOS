@@ -115,6 +115,10 @@ static volatile uint32_t take_count;
 /* A SET_SAFE_AREA for the main loop (jim_audio_safe_area), the same way. */
 static volatile int32_t safe_value;
 static volatile uint32_t safe_count;
+/* E212: a RADIO_TUNE or _SEEK for the main loop (jim_audio_radio_request), the same way: its type and value. */
+static volatile int32_t radio_value;
+static volatile uint8_t radio_type;
+static volatile uint32_t radio_count;
 #define ACTIONS 16u
 /* In big memory (SDRAM on the unit): the audio path reads them only when one was posted (L1 has no room: E141) */
 static jim_action main_actions[ACTIONS] MAIN_LOOP_DATA;
@@ -296,6 +300,28 @@ JIM_COLD int jim_audio_safe_area(int32_t *value)
     return 1;
 }
 
+JIM_COLD int jim_audio_radio_request(uint8_t *type, int32_t *value)
+{
+    static uint32_t seen;
+    uint32_t count;
+    int32_t got;
+    uint8_t got_type;
+    do {
+        count = radio_count;
+        __asm__ volatile("" ::: "memory");
+        got = radio_value;
+        got_type = radio_type;
+        __asm__ volatile("" ::: "memory");
+    } while (count != radio_count);
+    if (count == seen) {
+        return 0;
+    }
+    seen = count;
+    *type = got_type;
+    *value = got;
+    return 1;
+}
+
 JIM_COLD int jim_audio_take(int32_t *id)
 {
     static uint32_t seen;
@@ -343,6 +369,13 @@ static void reduce_and_publish(void)
         safe_value = work.safe_value;
         __asm__ volatile("" ::: "memory");
         safe_count = safe_count + 1u;
+    }
+    if (work.radio) { /* E212: the radio tuned or seeking: the main loop's to hand to the platform */
+        radio_type = work.radio;
+        radio_value = work.radio_value;
+        work.radio = 0;
+        __asm__ volatile("" ::: "memory");
+        radio_count = radio_count + 1u;
     }
     clock_counter.beats_per_bar = work.state.transport.clock.beats_per_bar;
     clock_counter.running = work.state.transport.clock.running;

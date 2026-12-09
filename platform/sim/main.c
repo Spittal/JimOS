@@ -27,6 +27,8 @@
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
  *   tilt X Y Z                  the accelerometer reads X, Y, Z milli-g from now (M7); "tilt none": no accelerometer
  *   jack [in] [out]             the jacks holding a cable from now (E198): "jack" alone none; "jack none": can't tell
+ *   radio                       logs the pretend FM receiver's status (E212: stations at 88.1, 90.3, 93.7, 97.7, 101.6
+ *                               and 106.8 MHz; a seek takes 300 ms)
  *   midi S D1 D2                a MIDI message from outside, hexadecimal bytes ("midi 90 3c 64": middle C on) (M7);
  *                               "midi out" prints what the keyboard sent since the last "midi out"
  *   switch off|on            the power switch (E74)
@@ -75,6 +77,10 @@
 #include "jim/engines/drumsynth.h"
 #include "jim/engines/drumsampler.h" /* Sampler hook */
 #include "jim/engines/lfo.h"
+#include "jim/engines/input_line.h" /* E212: the inputs as modules */
+#include "jim/engines/input_mic.h"
+#include "jim/engines/input_radio.h"
+#include "jim/engines/input_usb.h"
 #include "jim/engines/library.h"
 #include "jim/engines/sampler.h"
 #include "jim/engines/endless.h"
@@ -248,9 +254,62 @@ void jim_hal_clear(void *p, uint32_t bytes)
 
 int jim_hal_sound_in_select(jim_sound_in source)
 {
-    /* the input is the script's (input wav): a computer's sound over USB taken as that one too (E186); the mic and
-     * the line in as before, no switch here */
-    return source == JIM_SOUND_IN_USB ? 0 : -1;
+    /* the input is the script's (input wav), whichever is chosen: the mic, the line in, a computer's sound over USB
+     * (E186), the radio (E212); nothing to switch here */
+    (void)source;
+    return 0;
+}
+
+/* E212: a pretend FM band: these stations (10 kHz), a strong signal on one, a weak one between. A tune lands at once;
+ * a seek is busy for 300 ms, then on the next station that way (round the band's ends). */
+static const uint16_t stations[] = { 8810, 9030, 9370, 9770, 10160, 10680 };
+#define STATIONS (sizeof stations / sizeof stations[0])
+static struct {
+    uint16_t freq;
+    uint16_t seek_to;  /* where a seek lands; 0: none under way */
+    uint32_t seek_end; /* ms */
+} radio = { 8750u, 0u, 0u };
+
+int jim_hal_radio_tune(uint16_t freq)
+{
+    if (freq < JIM_RADIO_FREQ_MIN || freq > JIM_RADIO_FREQ_MAX) {
+        return -1;
+    }
+    radio.freq = freq;
+    radio.seek_to = 0;
+    return 0;
+}
+
+int jim_hal_radio_seek(int up)
+{
+    uint16_t to = up ? stations[0] : stations[STATIONS - 1u];
+    for (unsigned i = 0; i < STATIONS; i++) {
+        const uint16_t f = up ? stations[i] : stations[STATIONS - 1u - i];
+        if (up ? f > radio.freq : f < radio.freq) {
+            to = f;
+            break;
+        }
+    }
+    radio.seek_to = to;
+    radio.seek_end = now_ms + 300u;
+    return 0;
+}
+
+int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
+{
+    if (radio.seek_to && (int32_t)(now_ms - radio.seek_end) >= 0) {
+        radio.freq = radio.seek_to;
+        radio.seek_to = 0;
+    }
+    int on = 0;
+    for (unsigned i = 0; i < STATIONS; i++) {
+        on |= stations[i] == radio.freq;
+    }
+    *freq = radio.freq;
+    *busy = radio.seek_to != 0;
+    *rssi = *busy ? 0 : on ? 45 : 8;
+    *snr = *busy ? 0 : on ? 24 : 2;
+    return 0;
 }
 
 static int usb_out; /* "settings: usb out" (E187): logged, nothing streams here */
@@ -929,6 +988,14 @@ static void run_line(char *line)
                 bad_command("jack [in] [out], or jack none, not '%s'", j);
             }
         }
+    } else if (!strcmp(command, "radio")) { /* E212: the pretend receiver's status, logged */
+        uint16_t freq;
+        uint8_t rssi, snr, busy;
+        (void)jim_hal_radio_status(&freq, &rssi, &snr, &busy);
+        char said[96];
+        snprintf(said, sizeof said, "radio: %u.%02u MHz, signal %u, snr %u%s", freq / 100u, freq % 100u, rssi, snr,
+                 busy ? ", seeking" : "");
+        jim_hal_log(JIM_LOG_INFO, "sim", said);
     } else if (!strcmp(command, "tilt") && a) {
         tilted = strcmp(a, "none") != 0;
         const char *y = strtok(NULL, " \t"), *z = y ? strtok(NULL, " \t") : NULL;
@@ -1170,6 +1237,10 @@ int main(int argc, char **argv)
     jim_os_catalogue_add(&jim_engine_halo);
     jim_os_catalogue_add(&jim_engine_endless); /* the sequencer key's list */
     jim_os_catalogue_add(&jim_engine_arp);
+    jim_os_catalogue_add(&jim_engine_input_mic); /* E212: shift + mic, the inputs: the mic first (in use at start) */
+    jim_os_catalogue_add(&jim_engine_input_line);
+    jim_os_catalogue_add(&jim_engine_input_usb);
+    jim_os_catalogue_add(&jim_engine_input_radio);
     jim_os_catalogue_add(&jim_engine_library); /* shift + mic: an input source */
     jim_os_catalogue_add(&jim_engine_lfo);     /* T4: a modulator */
     jim_os_catalogue_add(&jim_engine_tape);    /* shift + tape: the multitracks */

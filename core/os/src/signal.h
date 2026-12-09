@@ -10,7 +10,7 @@
  * changed it, and no sender needs to know which page is showing.
  *
  * Effects are what a change does beyond the screen (the input jack choosing the line in, the output jack turning the
- * speaker off): registered at start, at most JIM_SIGNAL_EFFECTS in all. An effect may feed other signals or post
+ * speaker off, the input's route switching the platform's input): registered at start, at most JIM_SIGNAL_EFFECTS in all. An effect may feed other signals or post
  * actions; it must not feed its own signal.
  *
  * Main loop only.
@@ -25,9 +25,11 @@ typedef enum {
     JIM_SIGNAL_TEMPO,        /* the tempo asked for | the clock's BPM << 16 (x100 each) */
     JIM_SIGNAL_RATE,         /* the playback rate, Q16 */
     JIM_SIGNAL_TRANSPORT,    /* running | beats a bar << 1 | armed << 6 | recording << 7 */
-    JIM_SIGNAL_INPUT_SOURCE, /* JIM_INPUT_* */
+    JIM_SIGNAL_INPUT_SOURCE, /* the inputs list's row in use */
     JIM_SIGNAL_INPUT_MONITOR,
     JIM_SIGNAL_INPUT_GAIN,   /* the gain applied, half dB */
+    JIM_SIGNAL_INPUT_ROUTE,  /* E212: JIM_ROUTE_*, the platform's input the input module hears */
+    JIM_SIGNAL_RADIO,        /* E212: the FM receiver's state, JIM_RADIO_PACK (state.h) */
     /* from the platform */
     JIM_SIGNAL_JACKS,        /* JIM_JACK_IN | JIM_JACK_OUT (jim/hal.h), once the platform can tell */
     JIM_SIGNAL_BATTERY,      /* percent, -1 none */

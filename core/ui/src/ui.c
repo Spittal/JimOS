@@ -464,6 +464,31 @@ jim_rect jim_ui_blocks(const jim_canvas *c, const jim_ui_block primary[4], const
     return picture;
 }
 
+void jim_ui_scope(const jim_canvas *c, int x0, int y0, int x1, int y1, const int16_t *lo, const int16_t *hi,
+                  unsigned ring, unsigned first, jim_rgb565 colour)
+{
+    const int w = x1 - x0, h = y1 - y0, mid = y0 + h / 2, half = h / 2 - 1;
+    if (!ring || w < (int)ring || half < 1) {
+        return;
+    }
+    jim_fill(c, x0, mid, x1, mid + 1, mix(JIM_BLACK, colour, 96)); /* the middle: silence, faint */
+    int peak = 0;
+    for (unsigned i = 0; i < ring; i++) {
+        const unsigned at = (first + i) & (ring - 1u);
+        const int a = x0 + (int)i * w / (int)ring, b = x0 + (int)(i + 1u) * w / (int)ring - (w >= 3 * (int)ring);
+        const int top = mid - hi[at] * half / 32768, bottom = mid - lo[at] * half / 32768;
+        const int y_top = top < bottom ? top : bottom, y_bottom = (top < bottom ? bottom : top) + 1;
+        if (hi[at] > 0 || lo[at] < -1) { /* a column holding sound (a quiet one's floor, -1, is silence) */
+            jim_fill(c, a, y_top, b, y_bottom, colour);
+        }
+        const int p = hi[at] > -lo[at] ? hi[at] : -lo[at];
+        peak = p > peak ? p : peak;
+    }
+    char text[8];
+    jim_decimal(text, peak * 100 / 32768);
+    jim_ui_note("scope", text, x0, y0, w, h);
+}
+
 void jim_ui_help(const jim_canvas *c, const char *title, const char *const *lines, int lines_count)
 {
     const jim_rect a = area_of(c);

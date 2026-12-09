@@ -72,6 +72,27 @@ int jim_hal_input_gain(int32_t half_db)
 /* M7: a settable accelerometer (test_motion) */
 static int16_t fake_motion[3];
 static int fake_motion_on;
+int jim_hal_radio_tune(uint16_t freq)
+{
+    (void)freq;
+    return -1;
+}
+
+int jim_hal_radio_seek(int up)
+{
+    (void)up;
+    return -1;
+}
+
+int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy)
+{
+    (void)freq;
+    (void)rssi;
+    (void)snr;
+    (void)busy;
+    return -1;
+}
+
 int jim_hal_motion(int16_t mg[3])
 {
     for (unsigned axis = 0; axis < 3; axis++) {

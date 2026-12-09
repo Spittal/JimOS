@@ -111,7 +111,7 @@ typedef struct drumsampler {
     uint8_t sensitivity, cut_dirty, cut_apply, cut_count;
     int (*post)(const void *self, const jim_action *action); /* ABI 7: the core's actions (the input's gain), or null */
     const jim_state *state;      /* ABI 7: the core's state (which input), or null */
-    uint8_t seen_source;         /* the input as last seen (process) */
+    uint8_t seen_route;          /* the input's route as last seen (process) */
 } drumsampler;
 
 /* M7: the gain where it does most: the input's gain in the core's state (ABI 7: SET_INPUT_GAIN; the codec's analog
@@ -339,7 +339,7 @@ static unsigned key_of(uint8_t note)
  * (ADR 0012: the shell follows `monitor`); what it gives comes back as this instrument's sample. */
 static int module_input(const drumsampler *s)
 {
-    return s->state && s->state->input.source >= JIM_INPUT_MODULES;
+    return s->state && s->state->input.route == JIM_ROUTE_NONE; /* the input makes its own sound (the library) */
 }
 
 static void want_input(drumsampler *s)
@@ -478,8 +478,8 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
 {
     drumsampler *s = state;
     s->now += frames; /* the module's clock: the zoom's pause (E162) */
-    if (s->state && s->state->input.source != s->seen_source) { /* the input changed: an input module isn't sampled */
-        s->seen_source = s->state->input.source;
+    if (s->state && s->state->input.route != s->seen_route) { /* the input changed: an input module isn't sampled */
+        s->seen_route = s->state->input.route;
         if (module_input(s) && s->page == JIM_DRUMSAMPLER_PAGE_SAMPLING && s->rec.state == JIM_SAMPLE_REC_OFF) {
             open_page(s, JIM_DRUMSAMPLER_PAGE_KIT);
         }
@@ -519,7 +519,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     drumsampler *s = state;
     s->post = config ? config->post : 0;
     s->state = config ? config->state : 0;
-    s->seen_source = s->state ? s->state->input.source : 0;
+    s->seen_route = s->state ? s->state->input.route : 0;
     uint32_t capacity = 0;
     if (config->bulk && config->bulk_bytes >= 4096u) {
         capacity = (config->bulk_bytes - 3u) / 2u;
