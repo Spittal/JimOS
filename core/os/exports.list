@@ -1,0 +1,131 @@
+# The library's surface (ADR 0020, 2a): every name a module may call, reviewed, by the header that declares it.
+#
+# tools/gen_exports.py makes core/os/exports.def (the loader's table) from this list, and checks each name is declared
+# extern by the header it is listed under. A header may declare more than is listed here: those are the core's own
+# (its pages, the frame's record, the display list) and a module file calling one is refused at build (tools/mkjmod.py).
+# Add a name only when it is a library building block a module author is meant to call: pure code working on memory the
+# module holds, never hardware or shared state (that is a service: ADR 0020, section 2). docs/modules.md documents them.
+#
+# Format: "[header] what it gives" opens a group; then one name a line; "#" starts a comment.
+
+[compiler] what the compiler calls by itself for a module's C (no divide instruction; struct copies and clears)
+__divsi3
+__modsi3
+__udivsi3
+__umodsi3
+__umulsi3_highpart
+memcpy
+memset
+
+[jim/dsp/fixed.h] Q31 and Q15 fixed point: multiplies, saturation, the soft clipper, crossfades (inline)
+q31_mul_q15_block_bfin        # the block multiply's Blackfin kernel, called by the inline q31_mul_q15_block
+
+[jim/dsp/osc_sine.h] the sine oscillator: a phase accumulator and a table, a note's phase increment
+jim_note_to_increment
+jim_sine_mix_block_bfin       # the Blackfin kernel behind the inline jim_sine_mix_block
+jim_sine_table
+
+[jim/dsp/osc_blep.h] the band-limited sawtooth (polyBLEP, two- and four-point; the rest inline)
+jim_blep_norm_for
+
+[jim/dsp/svf.h] the state-variable filter (zero-delay feedback): its design from a pitch and a resonance; low- and band-pass from one step (inline)
+jim_svf_damping
+jim_svf_design
+
+[jim/dsp/env.h] the ADSR envelope at control rate (inline)
+
+[jim/dsp/drum_env.h] the drum channel's dynamic envelope, for a drum source
+jim_drum_env_init
+jim_drum_env_length
+jim_drum_env_set
+jim_drum_env_start
+
+[jim/dsp/voice.h] the shared voice bank: eight voices, glide, unison, bend, the OP-1's voice modes
+jim_voice_retune
+jim_voices_bend
+jim_voices_init
+jim_voices_note_off
+jim_voices_note_on
+jim_voices_set
+jim_voices_stop
+jim_voices_tick
+
+[jim/dsp/pitch.h] pitch: semitones and cents into a playback rate, a note's increment
+jim_note_increment
+jim_pitch_coarse
+jim_pitch_fine
+
+[jim/dsp/sample.h] sample playback and recording: heads, steps, gain, reversing
+jim_sample_backwards
+jim_sample_gain_db
+jim_sample_mix
+jim_sample_play_left
+jim_sample_play_run
+jim_sample_play_start
+jim_sample_record
+jim_sample_record_end
+jim_sample_step
+
+[jim/dsp/fft.h] the FFT: complex and real transforms, a Hann window, magnitudes in dB
+jim_fft
+jim_fft_db
+jim_fft_hann
+jim_fft_real
+jim_fft_twiddle
+jim_ifft
+
+[jim/dsp/groove.h] the song's groove as a sequencer reads it (the state's jim_groove)
+jim_groove_names
+jim_groove_over
+
+[jim/dsp/ring.h] a ring of words, a delay line in bulk memory, read and written in bursts (inline)
+[jim/dsp/scope.h] a scope's capture: a ring of min/max columns fed from process() (inline)
+[jim/dsp/tick.h] reading the transport's clock inside a block: where the next tick starts (inline)
+
+[jim/gfx.h] drawing on the canvas the core lends: rectangles, images, text, colours, small string helpers
+jim_blend
+jim_decimal
+jim_fill
+jim_frame
+jim_glyph
+jim_hex
+jim_image
+jim_str_append
+jim_str_copy
+jim_str_equal
+jim_text
+jim_text_width
+
+[jim/path.h] vector paths: lines, curves, arcs, circles, stroked or filled, antialiased
+jim_arc
+jim_circle
+jim_close
+jim_curve_to
+jim_fill_path
+jim_fill_path_solid
+jim_line_to
+jim_move
+jim_path_begin
+jim_rect_path
+jim_stroke
+
+[jim/ui.h] the UI kit: a page's blocks, lists, empty states, big values, scopes, meters, icons, colours
+jim_ui_arrow
+jim_ui_big
+jim_ui_blocks
+jim_ui_confirm
+jim_ui_empty
+jim_ui_encoder_colour
+jim_ui_icon
+jim_ui_icon_shift
+jim_ui_key_icon
+jim_ui_list
+jim_ui_mark
+jim_ui_mark_sized
+jim_ui_meter_db
+jim_ui_note
+jim_ui_safe                   # becomes the screen service (ADR 0020, section 2)
+jim_ui_scope
+jim_ui_screen
+jim_ui_time
+jim_ui_track_colour
