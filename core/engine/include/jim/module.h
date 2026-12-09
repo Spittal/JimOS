@@ -190,11 +190,11 @@ typedef struct jim_clock {
 #define JIM_ROUTES 5u
 #define JIM_NOTES_MAX 16u /* events a note effect may give a chunk */
 
-/* What a request answers when the core can't carry it out inside the call: the module runs isolated, and the request
- * needs the core's own hands (storage). The core then carries it out as soon as the callback that asked returns, and
- * the service's state says how it went: `done` counts up, `result` is what the request would have answered. Results
- * land in the module's own memory (the pointer it gave, which the core checks is the module's). A module with
- * privileges is answered at once and never sees this. Never a valid answer otherwise (no size or count is this big). */
+/* What a request answers when the core can't carry it out inside the call: it needs the core's own hands and stack
+ * (the storage's requests, always; the sample library's for a module that runs isolated). The core then carries it
+ * out as soon as the callback that asked has returned, and the service's state says how it went: `done` counts up,
+ * `result` is what the request would have answered. Results land in the module's own memory (the pointer it gave,
+ * which the core checks is an isolated module's own). Never a valid answer otherwise (no size or count is this big). */
 #define JIM_ASKED 0x40000000
 /* How such a request went, in its service's state. */
 typedef struct jim_ask_status {
@@ -549,6 +549,14 @@ typedef struct jim_system_status {
     uint32_t fast_free, fast_bytes;
     uint32_t big_free;
 } jim_system_status;
+/* How one installed module runs (E271): `privileged` or isolated; the capabilities its file's manifest lists
+ * (`declared`) and those it has (`given`), as bits; `asked`: those of `declared` only the owner grants (ADR 0020's
+ * Asked tier). One in `asked` and not in `given` waits for the owner's grant. */
+typedef struct jim_system_module {
+    uint8_t privileged;
+    uint8_t reserved[3];
+    uint32_t declared, given, asked;
+} jim_system_module;
 typedef struct jim_system_service {
     const jim_system_status *state;
     const char *id;   /* the module's own id (its descriptor's) */
@@ -558,6 +566,10 @@ typedef struct jim_system_service {
      * the order given. Read-only; null and 0 for the others. */
     const struct jim_module *const *installed;
     uint32_t installed_count;
+    /* For the same utility (null for the others), E271: how one of `installed` runs (0, or -1: not a module file), and
+     * a capability bit's manifest name ("storage"; null: no such capability. The bits are 0x100 << n, n from 0). */
+    int (*module)(const struct jim_module *m, jim_system_module *out);
+    const char *(*capability)(uint32_t bit);
 } jim_system_service;
 
 /* A module's own files (capability "storage", Asked: the owner grants it to the module's file; null until then). The
@@ -568,17 +580,13 @@ typedef struct jim_system_service {
  *   sizes   a file at most JIM_STORAGE_FILE_MAX bytes, the folder at most JIM_STORAGE_FILES_MAX files and `quota`
  *           bytes in all (JIM_STORAGE_QUOTA unless the owner's unit says otherwise); a read gives at most
  *           JIM_STORAGE_READ_MAX bytes: ask again from where it ended
- * Asked from idle() or background() only: the main loop's two calls made from its top, where the storage's work has
- * the stack and the time it needs. Anywhere else (init, handle_event, process, a drawing) the answer is
- * JIM_STORAGE_NOT_NOW for a module that runs isolated, and from the audio path for a privileged one too. A write
- * replaces the whole file: afterwards the old one or the new, never half (the store's). The owner sees the folder in
- * disk mode and with `jimos ls data/<id>`.
- *
- * Each request answers at once for a module with privileges: 0 or the bytes read, or a negative JIM_STORAGE_* code.
- * A module that runs isolated is answered JIM_ASKED (or a negative code when the request can't even be queued): the
- * core carries it out when the callback returns, reading from or writing into the module's own memory (a pointer that
- * isn't the module's is refused: JIM_STORAGE_REFUSED), and `state->done` counts up with `state->result` the answer.
- * Two requests a callback at most. A module written for JIM_ASKED works either way. */
+ * Asked from idle() or background() only, never from process(). A request is answered JIM_ASKED (or a negative code
+ * when it can't even be taken): the core carries it out from the main loop's top when the callback has returned, where
+ * the storage's work has the stack and the time it needs, reading from or writing into the module's own memory, and
+ * `state->done` counts up with `state->result` the answer: 0 or the bytes read, or a negative JIM_STORAGE_* code. Two
+ * requests a callback at most. An isolated module asking from anywhere else is answered JIM_STORAGE_NOT_NOW, and a
+ * pointer that isn't its own memory JIM_STORAGE_REFUSED. A write replaces the whole file: afterwards the old one or
+ * the new, never half (the store's). The owner sees the folder in disk mode and with `jimos ls data/<id>`. */
 #define JIM_STORAGE_NAME_MAX 24u
 #define JIM_STORAGE_FILE_MAX 32768u
 #define JIM_STORAGE_FILES_MAX 32u
@@ -591,7 +599,7 @@ enum {
     JIM_STORAGE_TOO_BIG = -4,   /* more than JIM_STORAGE_FILE_MAX bytes */
     JIM_STORAGE_FULL = -5,      /* the write would take the folder past its quota or its count of files */
     JIM_STORAGE_FAILED = -6,    /* the storage refused it (no room on the drive) */
-    JIM_STORAGE_NOT_NOW = -7,   /* not asked from idle() or background(), or a third request in one callback */
+    JIM_STORAGE_NOT_NOW = -7,   /* asked from the audio path or outside idle() and background(), or a third request */
     JIM_STORAGE_REFUSED = -8,   /* an isolated module's pointer isn't its own memory, or it has no grant */
 };
 typedef struct jim_storage_entry {
@@ -611,9 +619,9 @@ typedef struct jim_storage_service {
     /* The `index`-th file of the folder, in name order, into `out`: 0, or JIM_STORAGE_NO_FILE past the last */
     int32_t (*list)(const struct jim_storage_service *s, uint32_t index, jim_storage_entry *out);
     /* Up to `max` bytes of the file from `offset` into `into`: the bytes read (0 at its end) */
-    int32_t (*read)(const struct jim_storage_service *s, const char *name, uint32_t offset, void *into, uint32_t max);
+    int32_t (*get)(const struct jim_storage_service *s, const char *name, uint32_t offset, void *into, uint32_t max);
     /* The whole file, replacing the old one: 0 */
-    int32_t (*write)(const struct jim_storage_service *s, const char *name, const void *data, uint32_t bytes);
+    int32_t (*put)(const struct jim_storage_service *s, const char *name, const void *data, uint32_t bytes);
     int32_t (*remove)(const struct jim_storage_service *s, const char *name); /* 0, or JIM_STORAGE_NO_FILE */
 } jim_storage_service;
 static inline int32_t jim_storage_list(const jim_storage_service *s, uint32_t index, jim_storage_entry *out)
@@ -623,12 +631,12 @@ static inline int32_t jim_storage_list(const jim_storage_service *s, uint32_t in
 static inline int32_t jim_storage_read(const jim_storage_service *s, const char *name, uint32_t offset, void *into,
                                        uint32_t max)
 {
-    return s ? s->read(s, name, offset, into, max) : JIM_STORAGE_REFUSED;
+    return s ? s->get(s, name, offset, into, max) : JIM_STORAGE_REFUSED;
 }
 static inline int32_t jim_storage_write(const jim_storage_service *s, const char *name, const void *data,
                                         uint32_t bytes)
 {
-    return s ? s->write(s, name, data, bytes) : JIM_STORAGE_REFUSED;
+    return s ? s->put(s, name, data, bytes) : JIM_STORAGE_REFUSED;
 }
 static inline int32_t jim_storage_remove(const jim_storage_service *s, const char *name)
 {

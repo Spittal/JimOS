@@ -68,7 +68,7 @@
  *                            build:PATH: one the build made beside the simulator, build:jmod/ID.jmod; a module
  *                            file followed by `privileged`: as `jimos module push --privileged`, E237; followed by
  *                            `grant NAME[,NAME...]`: as `jimos module push --grant`, the Asked capabilities named
- *                            (storage, screen-set) granted to this copy, E269)
+ *                            (storage, screen-set) granted to this copy, E273)
  *   module unload ID         the module loaded with that id gone (its file's version back, if the folder has one)
  *   boot seed NAME|none      first in a session only (before any other command): as --seed
  *   seed NAME|none           the seed rules again with another default set (build/host/platform/sim/seed-NAME.bin),
@@ -729,7 +729,7 @@ static void release_library(void *handle)
 /* A host module file (a .jmod, JIM_MODFILE_MACHINE_HOST: tools/mkjmod.py host) at `path`, loaded as the unit loads a
  * pushed one (jim_os_module_load): its header's capabilities (ADR 0020) and privilege request with it. */
 static int load_privileged; /* "module load PATH privileged": the developer's push --privileged (E237) */
-static uint32_t load_caps;  /* "module load PATH grant storage,screen-set": push --grant (E269) */
+static uint32_t load_caps;  /* "module load PATH grant storage,screen-set": push --grant (E273) */
 
 static int load_module_file(const char *path)
 {
@@ -1193,7 +1193,7 @@ static void run_line(char *line)
             const char *how = strtok(NULL, " \t\r\n");
             load_privileged = how && !strcmp(how, "privileged");
             load_caps = 0;
-            if (how && !strcmp(how, "grant")) { /* E269: the capabilities named, by their bits */
+            if (how && !strcmp(how, "grant")) { /* E273: the capabilities named, by their bits */
                 char *names = strtok(NULL, " \t\r\n");
                 for (char *name = names ? strtok(names, ",") : NULL; name; name = strtok(NULL, ",")) {
                     uint32_t bit = 0;

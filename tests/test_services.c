@@ -35,6 +35,26 @@ int jim_audio_request(uint8_t type, int32_t value)
     return jim_audio_request_from(type, value, 0);
 }
 
+static int module_privileged;
+static uint32_t module_declared, module_given;
+int jim_os_module_privileged(const jim_module *m, int *asked)
+{
+    (void)m;
+    (void)asked;
+    return module_privileged;
+}
+int jim_os_module_grants(const jim_module *m, uint32_t *declared, uint32_t *has)
+{
+    (void)m;
+    *declared = module_declared;
+    *has = module_given;
+    return module_privileged < 0 ? -1 : 0;
+}
+const char *jim_os_capability_name(uint32_t bit)
+{
+    return bit == JIM_MODFILE_CAP_STORAGE ? "storage" : bit == JIM_MODFILE_CAP_SCREEN_SET ? "screen-set" : 0;
+}
+
 static uint32_t module_version;
 uint32_t jim_os_module_version(const jim_module *m)
 {
@@ -1121,6 +1141,7 @@ static void system_only_with_the_capability(void)
     CHECK(c.system->id == hum.id); /* its own id and its file's version */
     CHECK_EQ_I(c.system->version, 0x010203);
     CHECK(c.system->installed == 0); /* not a utility */
+    CHECK(c.system->module == 0 && c.system->capability == 0);
     CHECK_EQ_I(c.system->installed_count, 0);
     /* a utility is told what is installed (the stack); isolated, it isn't (other modules' descriptors) */
     static const jim_module page = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_UTILITY,
@@ -1130,8 +1151,29 @@ static void system_only_with_the_capability(void)
     CHECK(u.system && u.system->installed == installed_list);
     CHECK_EQ_I(u.system ? u.system->installed_count : 0u, 2);
     CHECK(u.system && jim_str_equal(u.system->id, "com.example.page"));
+    /* E271: and how each runs: privileged or not, what its file declares, what it has, what of it is the owner's */
+    jim_system_module how = { 0 };
+    module_privileged = 0;
+    module_declared = JIM_MODFILE_CAP_LOG | JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET;
+    module_given = JIM_MODFILE_CAP_LOG | JIM_MODFILE_CAP_STORAGE;
+    CHECK(u.system && u.system->module && u.system->capability);
+    CHECK_EQ_I(u.system->module(&hum, &how), 0);
+    CHECK_EQ_I(how.privileged, 0);
+    CHECK_EQ_I(how.declared, module_declared);
+    CHECK_EQ_I(how.given, module_given);
+    CHECK_EQ_I(how.asked, JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET);
+    CHECK(jim_str_equal(u.system->capability(JIM_MODFILE_CAP_STORAGE), "storage"));
+    CHECK(u.system->capability(0x80000000u) == 0);
+    module_privileged = 1;
+    CHECK_EQ_I(u.system->module(&hum, &how), 0);
+    CHECK_EQ_I(how.privileged, 1);
+    module_privileged = -1; /* not a module file */
+    CHECK_EQ_I(u.system->module(&hum, &how), -1);
+    CHECK_EQ_I(u.system->module(0, &how), -1);
+    module_privileged = 0;
     jim_services_isolated(&page, &u);
     CHECK(u.system && u.system->installed == 0);
+    CHECK(u.system && u.system->module == 0 && u.system->capability == 0);
     CHECK_EQ_I(u.system ? u.system->installed_count : 1u, 0);
     jim_services_forget(&page);
 }
@@ -1180,7 +1222,7 @@ static void storage_only_with_the_grant_and_a_storage(void)
     CHECK_EQ_I(folder.calls, 0);
 }
 
-static void storage_privileged_is_answered_at_once(void)
+static void storage_privileged_waits_for_the_main_loop(void)
 {
     fresh();
     jim_module_config c = { 0 };
@@ -1189,7 +1231,11 @@ static void storage_privileged_is_answered_at_once(void)
     const jim_storage_service *st = c.storage;
     char buffer[8];
     folder.answer = 4;
-    CHECK_EQ_I(jim_storage_read(st, "tune", 2, buffer, sizeof buffer), 4);
+    /* asked in its callback: nothing done there (the callback's stack is small), carried out by the main loop after */
+    CHECK_EQ_I(jim_storage_read(st, "tune", 2, buffer, sizeof buffer), JIM_ASKED);
+    CHECK_EQ_I(folder.calls, 0);
+    CHECK_EQ_I(st->state->done, 0);
+    jim_services_asked();
     CHECK_EQ_I(folder.op, 'r');
     CHECK(jim_str_equal(folder.id, "com.example.hum")); /* its own folder: the id is the core's, not the caller's */
     CHECK(jim_str_equal(folder.name, "tune"));
@@ -1198,34 +1244,49 @@ static void storage_privileged_is_answered_at_once(void)
     CHECK_EQ_I(folder.b, 8);
     CHECK_EQ_I(st->state->done, 1);
     CHECK_EQ_I(st->state->result, 4);
+    jim_services_asked(); /* once */
+    CHECK_EQ_I(folder.calls, 1);
+    /* two a pass; a third is told to ask again */
     folder.answer = 0;
-    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), 0);
-    CHECK_EQ_I(folder.op, 'w');
-    CHECK_EQ_I(folder.b, 3);
     jim_storage_entry e;
-    CHECK_EQ_I(jim_storage_list(st, 1, &e), 0);
-    CHECK_EQ_I(folder.op, 'l');
+    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_ASKED);
+    CHECK_EQ_I(jim_storage_list(st, 1, &e), JIM_ASKED);
+    CHECK_EQ_I(jim_storage_remove(st, "gone"), JIM_STORAGE_NOT_NOW);
+    jim_services_asked();
+    CHECK_EQ_I(folder.calls, 3);
+    CHECK_EQ_I(folder.op, 'l'); /* in the order asked */
     CHECK_EQ_I(folder.a, 1);
     CHECK_EQ_I(st->state->used, 77); /* the folder's state follows */
+    CHECK_EQ_I(st->state->done, 3);
     folder.answer = JIM_STORAGE_NO_FILE;
-    CHECK_EQ_I(jim_storage_remove(st, "gone"), JIM_STORAGE_NO_FILE);
+    CHECK_EQ_I(jim_storage_remove(st, "gone"), JIM_ASKED);
+    jim_services_asked();
     CHECK_EQ_I(folder.op, 'x');
     CHECK_EQ_I(st->state->done, 4);
     CHECK_EQ_I(st->state->result, JIM_STORAGE_NO_FILE);
+    /* a name too long stays too long (the store refuses it), whatever follows its 25th character */
+    CHECK_EQ_I(jim_storage_remove(st, "0123456789012345678901234/../../system/privileged"), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(folder.op, 'x');
+    CHECK(jim_str_equal(folder.name, "0123456789012345678901234"));
     /* never on the audio path */
     const unsigned calls = folder.calls;
     in_audio_path = 1;
     CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_STORAGE_NOT_NOW);
     CHECK_EQ_I(jim_storage_read(st, "tune", 0, buffer, 8), JIM_STORAGE_NOT_NOW);
-    CHECK_EQ_I(folder.calls, calls);
     in_audio_path = 0;
+    jim_services_asked();
+    CHECK_EQ_I(folder.calls, calls);
     /* a table that isn't one the core gave: refused */
     const jim_storage_service forged = *st;
-    CHECK_EQ_I(forged.write(&forged, "tune", "abc", 3), JIM_STORAGE_REFUSED);
-    CHECK_EQ_I(folder.calls, calls);
-    /* unloaded: its table is nobody's */
+    CHECK_EQ_I(forged.put(&forged, "tune", "abc", 3), JIM_STORAGE_REFUSED);
+    /* unloaded with a request waiting: dropped; and its table is nobody's */
+    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_ASKED);
     jim_services_forget(&hum);
+    jim_services_asked();
+    CHECK_EQ_I(folder.calls, calls);
     CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_STORAGE_REFUSED);
+    jim_services_asked();
     CHECK_EQ_I(folder.calls, calls);
 }
 
@@ -1438,7 +1499,7 @@ int main(void)
     RUN(output_only_with_the_capability);
     RUN(output_follows_the_signals_and_the_platform);
     RUN(storage_only_with_the_grant_and_a_storage);
-    RUN(storage_privileged_is_answered_at_once);
+    RUN(storage_privileged_waits_for_the_main_loop);
     RUN(storage_isolated_is_asked_and_carried_after_the_call);
     RUN(storage_forged_asks_are_refused);
     RUN(samples_and_motion_only_with_their_capabilities);

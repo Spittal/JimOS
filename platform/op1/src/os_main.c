@@ -78,7 +78,7 @@ static int nand_dump_reply(uint32_t at, uint8_t *out, unsigned max)
  * did, as text from the character the request's value and index name (E266: a reply holds 62 of them; the tool asks
  * on from there until a reply comes short). Nothing is written but SDRAM; nothing persists. E237: value 0x7E58 instead: the same, loaded
  * privileged (`jimos module push --privileged`): the owner's grant for this pushed copy, said in the log, never
- * stored. E269: value 0x7E59, 12 bytes of data: the length, the CRC-32 and a word of ADR 0020's Asked capabilities
+ * stored. E273: value 0x7E59, 12 bytes of data: the length, the CRC-32 and a word of ADR 0020's Asked capabilities
  * (jim/modfile.h's JIM_MODFILE_CAP_* bits; any other bit is dropped) granted to this pushed copy alone (`jimos module
  * push --grant storage`): it still runs isolated, and nothing is stored either. ---- */
 #define MODULE_REQUEST 15u
@@ -87,7 +87,7 @@ static int nand_dump_reply(uint32_t at, uint8_t *out, unsigned max)
 #define MODULE_VALUE_GRANTED 0x7E59u
 static volatile uint32_t module_length; /* nonzero: a file staged, waiting for the main loop */
 static volatile uint8_t module_privileged;
-static volatile uint32_t module_caps; /* E269: the Asked capabilities the push granted its copy */
+static volatile uint32_t module_caps; /* E273: the Asked capabilities the push granted its copy */
 static uint8_t module_asked;
 
 static int module_reply(uint32_t at, uint8_t *out, unsigned max)
@@ -109,7 +109,7 @@ static int module_reply(uint32_t at, uint8_t *out, unsigned max)
     return (int)n;
 }
 
-/* Its frame (the reason's text) off the main loop's deepest path, which draws (check_stack; E269). */
+/* Its frame (the reason's text) off the main loop's deepest path, which draws (check_stack; E273). */
 __attribute__((noinline)) static void module_service(void)
 {
     const uint32_t n = module_length;

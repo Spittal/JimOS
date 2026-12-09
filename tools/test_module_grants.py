@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the grants the module loader's tool reads and writes (tools/jimos_module_loader.py; ADR 0019's privileges,
-ADR 0020's Asked capabilities, E269): the unit's system/privileged, with a store kept in memory. No device.
+ADR 0020's Asked capabilities, E273): the unit's system/privileged, with a store kept in memory. No device.
 
   python3 -I tools/test_module_grants.py
 """
@@ -42,7 +42,7 @@ def main() -> int:
             failures.append(f"{what}: got {got!r}, want {want!r}")
 
     old = (b"# a comment\n"
-           b"deadbeef org.jimos.chef\n"                      # the format before E269: privileged
+           b"deadbeef org.jimos.chef\n"                      # the format before E273: privileged
            b"11111111 org.jimos.halo privileged\n"
            b"0123ABCD com.example.notes storage screen-set # both\n"
            b"22222222 com.example.odd storage transport flying\n"  # an Open one, an unknown one: left out

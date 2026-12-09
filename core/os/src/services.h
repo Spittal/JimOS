@@ -63,6 +63,9 @@ typedef struct jim_ask {
  * file was given that service's capability, every pointer checked to be the module's own memory
  * (jim_isolate_owns) and every size bounded; how it went into the service's state of that module. Main loop only. */
 void jim_services_ask(const jim_module *who, const jim_ask *ask);
+/* The storage requests the modules with privileges made in their background() and idle() calls, carried out: the main
+ * loop calls it from its top after those calls (E270). */
+void jim_services_asked(void);
 /* E272: whether `m` was given the unit's motion (the audio path's main-loop side asks the platform only while a
  * placed module was). 0 at once when no module has it. */
 int jim_services_motion(const jim_module *m);

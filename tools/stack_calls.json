@@ -204,6 +204,28 @@
     "core/engine/include/jim/module.h safe_area": [
       "core/os/src/services.c:screen_set_safe_area",
       "core/os/src/services.c:iso_screen_set_safe_area"
+    ],
+    "core/engine/include/jim/module.h list": [
+      "core/os/src/services.c:storage_list",
+      "core/os/src/services.c:iso_storage_list"
+    ],
+    "core/engine/include/jim/module.h get": [
+      "core/os/src/services.c:storage_read",
+      "core/os/src/services.c:iso_storage_read"
+    ],
+    "core/engine/include/jim/module.h put": [
+      "core/os/src/services.c:storage_write",
+      "core/os/src/services.c:iso_storage_write"
+    ],
+    "core/engine/include/jim/module.h remove": [
+      "core/os/src/services.c:storage_remove",
+      "core/os/src/services.c:iso_storage_remove"
+    ],
+    "modules/stack/stack.c module": [
+      "core/os/src/services.c:system_module"
+    ],
+    "modules/stack/stack.c capability": [
+      "jim_os_capability_name"
     ]
   },
   "unreached": {
@@ -242,7 +264,13 @@
     "core/engine/include/jim/module.h record": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
     "core/engine/include/jim/module.h locate": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
     "core/engine/include/jim/module.h set_groove": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
-    "core/engine/include/jim/module.h safe_area": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request"
+    "core/engine/include/jim/module.h safe_area": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h list": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
+    "core/engine/include/jim/module.h get": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
+    "core/engine/include/jim/module.h put": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
+    "core/engine/include/jim/module.h remove": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
+    "modules/stack/stack.c module": "E271: the system service's view of an installed module, for a utility that isn't isolated (services.c)",
+    "modules/stack/stack.c capability": "E271: the system service's view of an installed module, for a utility that isn't isolated (services.c)"
   },
   "services": {
     "write": [
@@ -250,16 +278,20 @@
       "core/os/src/isolate.c:iso_log"
     ],
     "count": [
-      "jim_samples_count"
+      "jim_samples_count",
+      "core/os/src/services.c:iso_samples_count"
     ],
     "entry": [
-      "jim_samples_entry"
+      "jim_samples_entry",
+      "core/os/src/services.c:iso_samples_entry"
     ],
     "read": [
-      "jim_samples_read"
+      "jim_samples_read",
+      "core/os/src/services.c:iso_samples_read"
     ],
     "indexing": [
-      "jim_samples_indexing"
+      "jim_samples_indexing",
+      "core/os/src/services.c:iso_samples_indexing"
     ],
     "tune": [
       "core/os/src/services.c:radio_tune",
@@ -324,6 +356,28 @@
     "safe_area": [
       "core/os/src/services.c:screen_set_safe_area",
       "core/os/src/services.c:iso_screen_set_safe_area"
+    ],
+    "list": [
+      "core/os/src/services.c:storage_list",
+      "core/os/src/services.c:iso_storage_list"
+    ],
+    "get": [
+      "core/os/src/services.c:storage_read",
+      "core/os/src/services.c:iso_storage_read"
+    ],
+    "put": [
+      "core/os/src/services.c:storage_write",
+      "core/os/src/services.c:iso_storage_write"
+    ],
+    "remove": [
+      "core/os/src/services.c:storage_remove",
+      "core/os/src/services.c:iso_storage_remove"
+    ],
+    "module": [
+      "core/os/src/services.c:system_module"
+    ],
+    "capability": [
+      "jim_os_capability_name"
     ]
   },
   "services_why": "The calls a module makes through the pointers its config gives it (post, the sample library, the log's write), by the pointer's name: for a module built with the SDK, outside this tree (tools/jimos_sdk.py counts each one's deepest into lib/stacks.json; tools/mkjmod.py counts a call through a pointer of that name as it). An isolated module's calls (iso_post, iso_log) run on its own stack, as the per-file entries above count them."

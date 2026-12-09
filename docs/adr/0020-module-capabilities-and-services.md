@@ -109,7 +109,7 @@ platform.
 
 **Built so far:** `log` (E240), `radio` (E243), `power` (E244), `time` (E245), `input` (E246), `output` (E247),
 `transport` (E257), `screen` and `screen-set` (E258), `system` (E259), the grant of each Asked capability by itself
-(E269), `storage` (E270), `motion` and `samples` behind their capabilities (E272). How each is built is in docs/modules.md, "The
+(E273), `storage` (E270), `motion` and `samples` behind their capabilities (E272). How each is built is in docs/modules.md, "The
 services", and `core/os/src/services.c`. With the transport, `config.state`, `config.post`, `jim_state` and the
 numbered actions left the module ABI: a module's config holds its memory, `max_frames` and services.
 
@@ -118,13 +118,17 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   number (0 the core). It is per module, not per copy: two copies of one module share it.
 - **An Asked request of an Open service is its own table** (`screen-set`: `config->screen_set`), null until granted,
   so one capability is always one pointer.
-- **Grants** (E269): a line of `system/privileged` is `<crc> <id> privileged` or `<crc> <id> storage screen-set`; the
+- **Grants** (E273): a line of `system/privileged` is `<crc> <id> privileged` or `<crc> <id> storage screen-set`; the
   older `<crc> <id>` still reads as privileged and is written back with the word. A pushed copy is granted for itself
   (`push --grant`). An ungranted Asked capability is a null table and a line in the log; the module loads.
 - **`storage`** (E270): `data/<id>/`, flat; names by the store's rule, 24 characters; a file 32 KB, 32 files, 256 KB a
-  module (a constant: the owner's own figure per unit isn't built). Asked from `idle()` and `background()` only. A
-  privileged module is answered at once; an isolated one after its call (`JIM_ASKED`, then the state's `done` and
-  `result`), the core checking its capability, that the pointer is its own memory, the name and the sizes.
+  module (a constant: the owner's own figure per unit isn't built). Asked from `idle()` and `background()` only. Every
+  request is answered `JIM_ASKED` and carried out by the main loop after the call (then the state's `done` and
+  `result`): a callback's stack is too small for the store's work. For an isolated module the core checks its
+  capability, that the pointer is its own memory, the name and the sizes.
+- **On the unit** (E271): the stack utility's second page (orange) lists every installed module as "privileged", or
+  isolated with each Asked capability it declares, granted or not ("storage", "no storage"), from the system service
+  (`module`, `capability`: for a utility that isn't isolated). Granting there isn't built.
 - **`samples`** isolated (E272) goes the same way, a read at most 8192 bytes; `motion` is the state alone. The flag
   `JIM_FLAG_MOTION` is gone.
 - **`screen`** has the size, the safe area and the panel's refresh (its period and count). Whether a module's own

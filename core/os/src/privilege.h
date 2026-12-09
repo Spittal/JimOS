@@ -16,7 +16,7 @@ void jim_privilege_read(void);
 int jim_privilege_changed(void);
 /* A grant for `id`, whatever its CRC (the simulator's host libraries, which have no file). */
 int jim_privilege_granted_id(const char *id);
-/* E269: the Asked capabilities granted to `id`, whatever its CRC (the same). */
+/* E273: the Asked capabilities granted to `id`, whatever its CRC (the same). */
 uint32_t jim_privilege_caps_id(const char *id);
 /* The capabilities in `caps` by name, a space between ("storage screen-set"): one buffer, main loop only. */
 const char *jim_privilege_names(uint32_t caps);

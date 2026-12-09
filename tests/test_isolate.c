@@ -86,12 +86,12 @@ static void grants_read_and_written(void)
     jim_privilege_reset();
 }
 
-/* E269 (ADR 0020, section 1): each Asked capability granted by itself, to a file (its id and CRC). */
+/* E273 (ADR 0020, section 1): each Asked capability granted by itself, to a file (its id and CRC). */
 static void capabilities_granted(void)
 {
     const uint32_t storage = JIM_MODFILE_CAP_STORAGE, screen_set = JIM_MODFILE_CAP_SCREEN_SET;
     jim_privilege_reset();
-    const char *text = "deadbeef org.jimos.chef\n"                    /* the format before E269: privileged */
+    const char *text = "deadbeef org.jimos.chef\n"                    /* the format before E273: privileged */
                        "11111111 org.jimos.halo privileged\n"
                        "0123abcd com.example.notes storage screen-set # both\n"
                        "22222222 com.example.one storage\n"

@@ -3152,6 +3152,7 @@ void jim_os_tick(uint32_t now_ms)
             jim_ui_set_time(now_ms); /* its motion goes by the frame's time (jim_ui_time) */
             jim_module_call_idle(os.utility, utility_state);
         }
+        jim_services_asked(); /* E270: what an idle() asked of the storage */
         jim_os_pass_mark("idle");
         present();
         jim_os_pass_mark("draw");

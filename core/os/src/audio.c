@@ -918,6 +918,7 @@ JIM_COLD void jim_audio_collect(void)
             }
         }
     }
+    jim_services_asked(); /* E270: what they asked of the storage, from here: not from inside their calls */
 }
 
 

@@ -250,7 +250,7 @@ Isolated or privileged, a service works the same. Isolated, a request leaves you
 and is taken after the call, if your file declares the capability (16 requests a call).
 
 A capability of the **Asked** tier (`screen-set`, `storage`) changes the unit for everyone or keeps something on it,
-so the owner grants it, each by itself (E269):
+so the owner grants it, each by itself (E273):
 
 - `jimos module install DIR --target device` shows what your manifest asks; `--grant storage,screen-set` (or
   `--grant all`) grants it. `jimos module push DIR --grant storage` grants the pushed copy alone, until power-off.
@@ -444,6 +444,9 @@ jim_log(s->log, JIM_LOG_INFO, s->system->state->os_version);   /* "0.1.4" */
   major << 16 | minor << 8 | patch; 0 for a module that isn't a file).
 - `system->installed` and `installed_count` list every module the unit has, for a utility that isn't isolated (the
   stack); null and 0 for the others.
+- For the same utility, `system->module(m, &how)` says how one of them runs (a `jim_system_module`: `privileged`,
+  and the capability bits its manifest `declared`, those it was `given`, and `asked`: those only the owner grants),
+  and `system->capability(bit)` is a bit's manifest name. The stack's second page (orange) shows them.
 - `modules/status` shows all three on its second page (orange turned).
 
 **`motion`** (Open): the accelerometer.
@@ -493,14 +496,15 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
   `state->files` say where you are after each request). A read gives at most 8192 bytes: ask again from where it
   ended. A write replaces the whole file: after a power cut you have the old one or the new, never half.
 - **Where from:** `idle()` or `background()` only (the main loop's top). Never `process()`; `init`, `handle_event` and
-  drawing are answered `JIM_STORAGE_NOT_NOW` when you run isolated. Note what to save and do it at your next
+  drawing are answered `JIM_STORAGE_NOT_NOW` when you run isolated. Note what to save and ask at your next
   `background()`.
-- **The answer:** negative is a `JIM_STORAGE_*` code (`_BAD_NAME`, `_NOT_READY`: not mounted yet or a computer has the
-  disk, ask again later; `_NO_FILE`, `_TOO_BIG`, `_FULL`, `_FAILED`, `_NOT_NOW`, `_REFUSED`). A privileged module is
-  answered at once (0, or the bytes read). **Isolated**, the answer is `JIM_ASKED`: the core carries the request out
-  when your callback returns, reading from or writing into your own memory, then `state->done` counts up and
-  `state->result` is the answer. Two requests a callback. Write for `JIM_ASKED` and you work either way:
-  `modules/keep` (a trim kept in a file, saved two seconds after the last turn) is the example to copy.
+- **The answer** is `JIM_ASKED`: the core carries the request out when your callback has returned (from the main
+  loop's top: a callback's own stack is too small for the storage's work), reading from or writing into your own
+  memory, then `state->done` counts up and `state->result` is the answer: 0, the bytes read, or a negative
+  `JIM_STORAGE_*` code (`_BAD_NAME`, `_NOT_READY`: not mounted yet or a computer has the disk, ask again later;
+  `_NO_FILE`, `_TOO_BIG`, `_FULL`, `_FAILED`, `_REFUSED`). Two requests a callback; a third, or one that can't be
+  taken, answers `JIM_STORAGE_NOT_NOW` at once. It is the same isolated or privileged. `modules/keep` (a trim kept in
+  a file, saved two seconds after the last turn) is the example to copy.
 - Don't write often: it is flash. Save when something settled, not on every turn.
 
 ## Drawing

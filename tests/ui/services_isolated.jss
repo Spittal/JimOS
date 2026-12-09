@@ -4,7 +4,7 @@
 # - Its requests (the tempo, the groove) leave its calls in the call's queue; the core takes them after the call,
 #   because its file declares "transport", and posts them as that module's: the state every module reads follows, with
 #   who asked.
-# - "screen-set" is Asked (the owner grants each such capability to a file: E269): a file declaring it that runs
+# - "screen-set" is Asked (the owner grants each such capability to a file: E273): a file declaring it that runs
 #   isolated isn't given it, and the log says so (the drive's code under a manifest declaring it); pushed again with
 #   the grant (`module load PATH grant screen-set`: `jimos module push --grant screen-set`) it is, still isolated.
 #   The finder itself is a utility, privileged-only: safe_finder.jss sets the safe area.

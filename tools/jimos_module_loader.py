@@ -13,7 +13,7 @@ usage:
         the folder a running `jimos sim` watches (DIR, default build/host/sim-modules), which loads it at once.
         MODULE may be a folder outside this tree: it is built with the module SDK (tools/jimos_sdk.py).
         --grant CAPS (the unit): this pushed copy is given the Asked capabilities named (request 15's value 0x7E59,
-        with a word of them, E269); it still runs isolated. --privileged (the unit): this pushed copy runs privileged
+        with a word of them, E273); it still runs isolated. --privileged (the unit): this pushed copy runs privileged
         (request 15's value 0x7E58, E237). Either is the owner's grant for this copy alone: nothing is written to the
         unit's grants, and power-off or the next push forgets it.
   jimos module install MODULE [--grant CAPS] [--privileged] [--target device|emu]
@@ -45,7 +45,7 @@ manifest declares. Its manifest may ask for more ("privileged": true; an Asked c
 owner's grant gives it: these verbs, or for privileges a yes on the unit when it first loads. The grants are the
 unit's system/privileged, a text file, one module a line: "<file CRC-32> <id> <granted>...", where granted is
 "privileged" or capabilities' names ("0123abcd com.example.notes storage"). A line with nothing after the id (the
-format before E269) means privileged.
+format before E273) means privileged.
 
 MODULE: a .jmod, or a module's folder (modules/chef, or chef), built first: the Blackfin library, then tools/mkjmod.py.
 Exit status: 0 done, 1 refused (by the unit, or a bad file), 2 bad usage or a build failure.
@@ -66,7 +66,7 @@ OUT = ROOT / "build" / "modules"
 CHUNK_REQUEST, MODULE_REQUEST, MODULE_VALUE = 4, 15, 0x7E57  # ramrun.h; os_main.c (ADR 0018)
 MODULE_VALUE_PRIVILEGED = 0x7E58  # the same, the pushed copy privileged (E237)
 REPLY = 64  # a reply's bytes at most (tools/jimos.py's connect reads 64)
-MODULE_VALUE_GRANTED = 0x7E59  # the same with a third word: the Asked capabilities granted to the pushed copy (E269)
+MODULE_VALUE_GRANTED = 0x7E59  # the same with a third word: the Asked capabilities granted to the pushed copy (E273)
 CHUNK = 56  # as tools/jimos.py's run: op1emu's EP0 FIFO holds 64 with the setup packet
 FOLDER = "modules"
 GRANTS = "system/privileged"  # core/os/src/privilege.h
@@ -204,7 +204,7 @@ def push_device(path: Path, args: list[str]) -> int:
     if not send(MODULE_REQUEST, value, 0, len(blob).to_bytes(4, "little") + zlib.crc32(blob).to_bytes(4, "little") +
                 (word.to_bytes(4, "little") if value == MODULE_VALUE_GRANTED else b"")):
         return fail("refused: the unit's copy doesn't match (length or CRC), or a load is still waiting" +
-                    (", or its JimOS is older than --grant (E269)" if caps else ""), 1)
+                    (", or its JimOS is older than --grant (E273)" if caps else ""), 1)
     want = (before[1] + 1) & 0xFF
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
@@ -254,7 +254,7 @@ def push_sim(name: str, args: list[str]) -> int:
 
 def grants_of(store) -> dict[str, tuple[str, set[str]]]:
     """The unit's grants: id -> (the file's CRC-32 as 8 hex digits, what is granted: "privileged" and capabilities'
-    names), as privilege.c reads them: a line with nothing after the id is privileged (the format before E269)."""
+    names), as privilege.c reads them: a line with nothing after the id is privileged (the format before E273)."""
     try:
         text = store.pull(GRANTS).decode("utf-8", "replace")
     except OSError:

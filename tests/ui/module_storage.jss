@@ -1,5 +1,5 @@
 # The storage service (ADR 0020, section 2; E270): a module's own folder on the unit's storage, data/<its id>/, given
-# only to a file the owner granted "storage" (E269: each Asked capability by itself). The module here is keep
+# only to a file the owner granted "storage" (E273: each Asked capability by itself). The module here is keep
 # (modules/keep): a level with a trim it remembers in its file data/org.jimos.keep/trim. It is no part of the default
 # set, so its file was never granted anything: pushed, it runs isolated, and its requests leave its calls in the call's
 # queue; the core carries them out after the call, into the module's own folder only.

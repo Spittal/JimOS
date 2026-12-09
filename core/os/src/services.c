@@ -321,7 +321,20 @@ JIM_COLD static int32_t storage_do(given_t *g, uint32_t op, const char *name, vo
     }
 }
 
-/* A privileged module's table: carried out at once, in its call; never on the audio path. */
+/* A privileged module's table: the request waits (two at most) and the main loop carries it out from its top, after
+ * the modules' background() and idle() calls (jim_services_asked): a callback's own stack is too small for the
+ * store's work (jim/modfile.h's JIM_MODFILE_STACKS; mkjmod counts it). Never on the audio path. */
+#define WAITING 2u
+static struct {
+    given_t *g; /* null: dropped (its module was unloaded) */
+    uint32_t op;
+    char name[JIM_STORAGE_NAME_MAX + 2u]; /* one more than a name may have: a longer one stays too long */
+    uint8_t named;
+    void *p;
+    uint32_t a, b;
+} waiting[WAITING] MAIN_LOOP_DATA;
+static uint32_t waiting_count MAIN_LOOP_DATA;
+
 JIM_COLD static int32_t storage_now(const jim_storage_service *s, uint32_t op, const char *name, void *p, uint32_t a,
                                     uint32_t b)
 {
@@ -329,7 +342,35 @@ JIM_COLD static int32_t storage_now(const jim_storage_service *s, uint32_t op, c
     if (!g) {
         return JIM_STORAGE_REFUSED;
     }
-    return jim_audio_in_path() ? JIM_STORAGE_NOT_NOW : storage_do(g, op, name, p, a, b);
+    if (jim_audio_in_path() || waiting_count >= WAITING) {
+        return JIM_STORAGE_NOT_NOW;
+    }
+    waiting[waiting_count].g = g;
+    waiting[waiting_count].op = op;
+    waiting[waiting_count].named = name != 0;
+    uint32_t i = 0;
+    for (; name && name[i] && i < JIM_STORAGE_NAME_MAX + 1u; i++) {
+        waiting[waiting_count].name[i] = name[i];
+    }
+    waiting[waiting_count].name[i] = 0;
+    waiting[waiting_count].p = p;
+    waiting[waiting_count].a = a;
+    waiting[waiting_count].b = b;
+    waiting_count++;
+    return JIM_ASKED;
+}
+
+JIM_COLD void jim_services_asked(void)
+{
+    const uint32_t n = waiting_count;
+    waiting_count = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        given_t *g = waiting[i].g;
+        if (g && g->m) {
+            (void)storage_do(g, waiting[i].op, waiting[i].named ? waiting[i].name : 0, waiting[i].p, waiting[i].a,
+                             waiting[i].b);
+        }
+    }
 }
 
 JIM_COLD static int32_t storage_list(const jim_storage_service *s, uint32_t index, jim_storage_entry *out)
@@ -453,6 +494,21 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
     g->samples_state.done++;
 }
 
+/* E271: the system service's view of one installed module, for a utility that lists them (the stack). */
+JIM_COLD static int system_module(const jim_module *m, jim_system_module *out)
+{
+    uint32_t declared = 0, has = 0;
+    const int privileged = m && out ? jim_os_module_privileged(m, 0) : -1;
+    if (privileged < 0 || jim_os_module_grants(m, &declared, &has)) {
+        return -1;
+    }
+    *out = (jim_system_module){ .privileged = (uint8_t)(privileged != 0),
+                                .declared = declared,
+                                .given = has,
+                                .asked = declared & JIM_MODFILE_CAPS_ASKED };
+    return 0;
+}
+
 JIM_COLD int jim_services_motion(const jim_module *m)
 {
     for (uint32_t i = 0; i < motion_count; i++) {
@@ -549,7 +605,7 @@ JIM_COLD static given_t *given_for(const jim_module *m)
     if (g) {
         g->transport = transport_table;
         g->transport.who = (uint8_t)(1u + (unsigned)(g - given));
-        g->system = (jim_system_service){ &jim_service_system, m->id, jim_os_module_version(m), 0, 0 };
+        g->system = (jim_system_service){ &jim_service_system, m->id, jim_os_module_version(m), 0, 0, 0, 0 };
         g->storage = (jim_storage_service){ &g->storage_state, storage_list, storage_read, storage_write,
                                             storage_remove };
         g->storage_state.quota = JIM_STORAGE_QUOTA;
@@ -593,6 +649,8 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     config->system = g && (caps & JIM_MODFILE_CAP_SYSTEM) ? &g->system : 0;
     if (config->system && m->kind == JIM_MODULE_UTILITY) { /* what is installed: a utility's to list (the stack) */
         g->system.installed_count = jim_audio_installed(&g->system.installed);
+        g->system.module = system_module; /* E271: and how each runs, what it asks and what it was granted */
+        g->system.capability = jim_os_capability_name;
     }
     config->screen = caps & JIM_MODFILE_CAP_SCREEN ? &screen_table : 0; /* and a screen */
     /* E258: Asked (ADR 0020). The loader leaves the bit only on a module the owner granted (modules.c). */
@@ -637,6 +695,8 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
             given[i].transport.who = who;
             given[i].system.installed = 0;
             given[i].system.installed_count = 0;
+            given[i].system.module = 0;
+            given[i].system.capability = 0;
         }
     }
 }

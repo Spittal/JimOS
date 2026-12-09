@@ -9,9 +9,9 @@
  * so the trim is the same in every sound and after a restart. Without the grant its storage service is null: it
  * works, and forgets.
  *
- * Storage is asked from the main loop only: background(), never process(). A request is answered at once for a
- * module with privileges and JIM_ASKED for one that runs isolated (the core then carries it out when background()
- * returns, reading into or writing from this state): handled the same way here, by watching the service's `done`.
+ * Storage is asked from background(), never process(). A request is answered JIM_ASKED: the core carries it out when
+ * background() has returned, reading into or writing from this state, and the service's `done` counts up with its
+ * `result`. An answer at once (a result that isn't JIM_ASKED) is handled the same way.
  */
 #include "jim/engines/keep.h"
 

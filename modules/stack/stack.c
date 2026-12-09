@@ -10,6 +10,11 @@
  * doubling from 64 bytes. Past the last tower blue only spins the field, for as long as it turns; turned back from
  * there, the first detent takes the last tower off. On the right, what the field holds, scrolling with it.
  *
+ * Orange turns to a second page (E271), a list as every list (orange scrolls it): each installed module and how it
+ * runs: "privileged", or isolated with what it asks of the owner, each granted or not ("storage", "no storage");
+ * "open" when it asks nothing. Orange turned back past the first row is the field again. Read from the system
+ * service; granting is the owner's, from a computer (`jimos module install --grant`).
+ *
  * Main loop only (a utility). Motion by time (jim_ui_time), smoothed in idle(); draw() only reads. Drawn with paths in
  * the house style (docs/drawing.md): 1.4 px lines in each kind's colour, the towers glass (their sides not filled, as
  * the PS2's are clear), each tower's top an opaque faded tint of its colour. At 42 frames a second: a frame is 2.46 M
@@ -101,6 +106,8 @@ typedef struct stack_state {
     int32_t intro;  /* 0: the principles; Q: the field */
     uint32_t last;  /* ms, the last idle() */
     uint8_t started, moving;
+    uint8_t grants; /* E271: 0 the field; n: the second page, its row n - 1 selected */
+    const jim_system_service *system;
 } stack_state;
 
 /* ---- what is installed, in the field's order --------------------------------------------------------------- */
@@ -156,6 +163,7 @@ JIM_COLD static void init(void *state, const jim_module_config *config)
         n++;
     }
     s->count = (uint8_t)n;
+    s->system = sys;
     /* the grid: room for every tower and an empty cell between kinds, at least 5 x 5 */
     uint32_t kinds = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -209,6 +217,9 @@ JIM_COLD static void handle_event(void *state, const jim_event *event)
     stack_state *s = state;
     if (event->type == JIM_EVENT_TURN && event->param == 0u) {
         turn(s, event->value, jim_ui_time());
+    } else if (event->type == JIM_EVENT_TURN && event->param == 3u && s->count) { /* orange: the second page's rows */
+        const int to = (int)s->grants + event->value;
+        s->grants = (uint8_t)(to < 0 ? 0 : to > s->count ? s->count : to);
     }
 }
 
@@ -686,10 +697,59 @@ JIM_COLD static void draw_list(const stack_state *s, const jim_canvas *c, int dy
 
 /* ---- the page ------------------------------------------------------------------------------------------------- */
 
+/* ---- the second page (E271): how each module runs, what it asks of the owner and what it was granted --------- */
+
+#define GRANT_TEXT 40
+static jim_ui_row grant_rows[MODS];
+static char grant_text[MODS][GRANT_TEXT];
+
+/* A module in words: "privileged"; isolated: each capability it asks of the owner, "storage" granted or "no storage";
+ * "open": isolated, nothing asked; "built in": not a module file. */
+JIM_COLD static void grant_words(const stack_state *s, const jim_module *m, char *text)
+{
+    const jim_system_service *sys = s->system;
+    jim_system_module how;
+    if (!sys || !sys->module || !sys->capability || sys->module(m, &how)) {
+        jim_str_copy(text, GRANT_TEXT, "built in");
+        return;
+    }
+    if (how.privileged) {
+        jim_str_copy(text, GRANT_TEXT, "privileged");
+        return;
+    }
+    text[0] = 0;
+    for (uint32_t bit = 0x100u; bit; bit <<= 1) {
+        const char *name = how.asked & bit ? sys->capability(bit) : 0;
+        if (name) {
+            jim_str_append(text, GRANT_TEXT, text[0] ? ", " : "");
+            jim_str_append(text, GRANT_TEXT, how.given & bit ? "" : "no ");
+            jim_str_append(text, GRANT_TEXT, name);
+        }
+    }
+    if (!text[0]) {
+        jim_str_copy(text, GRANT_TEXT, "open");
+    }
+}
+
+JIM_COLD static void draw_grants(const stack_state *s, const jim_canvas *c)
+{
+    for (int i = 0; i < s->count; i++) {
+        grant_words(s, s->mod[i], grant_text[i]);
+        grant_rows[i] = (jim_ui_row){ s->mod[i]->name, grant_text[i], { 0, 0, 0 } };
+    }
+    jim_ui_list(c, grant_rows, s->count, s->grants - 1);
+    jim_ui_note("stack.page", "grants", 0, 0, 0, 0);
+}
+
 JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
 {
     const stack_state *s = state;
     const jim_canvas *c = canvas;
+    if (s->grants) {
+        jim_fill(c, 0, 0, c->width, c->height, JIM_BLACK);
+        draw_grants(s, c);
+        return;
+    }
     const jim_rect safe = jim_ui_safe();
     const int bar = (safe.y1 < c->height ? safe.y1 : c->height) - JIM_UI_BAR_H; /* the bottom bar's top */
     jim_fill(c, 0, 0, c->width, c->height, JIM_BLACK);
@@ -729,9 +789,9 @@ const jim_module jim_engine_stack = {
     .name = "stack",
     .state_size = sizeof(stack_state),
     .state_align = 4,
-    .params = { { "build", 0 } },
+    .params = { [0] = { "build", 0 }, [3] = { "grants", 0 } },
     .help = { "jimos and what is installed on it", "a tower's height: the memory it asks for",
-              "past the end, blue spins the field" },
+              "past the end, blue spins the field", "grants: how each runs, what the owner granted" },
     .init = init,
     .handle_event = handle_event,
     .draw = draw,

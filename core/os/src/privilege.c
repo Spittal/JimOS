@@ -16,7 +16,7 @@
  *     deadbeef org.jimos.chef privileged
  *     0123abcd com.example.notes storage screen-set
  *
- * A line with nothing after the id is the format before E269, and means privileged: read so for good, and written
+ * A line with nothing after the id is the format before E273, and means privileged: read so for good, and written
  * with the word the next time the core writes the file. A word the core doesn't know is left out (and logged). Read at
  * start and whenever the storage changes, written after a change (once a main-loop pass at most). No module can reach
  * the file: the storage service gives a module its own folder only (data/<id>/); the owner may edit it in disk mode:
@@ -41,7 +41,7 @@ static struct {
     struct {
         char id[JIM_PRIVILEGE_ID_MAX + 1u];
         uint32_t crc;
-        uint32_t caps; /* E269: JIM_MODFILE_CAP_* of the Asked tier granted; JIM_PRIVILEGE_ALL: privileges */
+        uint32_t caps; /* E273: JIM_MODFILE_CAP_* of the Asked tier granted; JIM_PRIVILEGE_ALL: privileges */
     } grant[JIM_PRIVILEGE_MAX];
     unsigned count;
     int dirty;   /* changed here: to be written */
@@ -146,7 +146,7 @@ JIM_COLD unsigned jim_privilege_parse(const char *text, uint32_t bytes)
             }
             id[n] = 0;
             uint32_t caps = 0, words = 0;
-            while (n && i < end && text[i] != '#') { /* E269: what is granted, word by word */
+            while (n && i < end && text[i] != '#') { /* E273: what is granted, word by word */
                 while (i < end && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r')) {
                     i++;
                 }

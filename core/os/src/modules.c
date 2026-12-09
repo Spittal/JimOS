@@ -54,8 +54,8 @@ typedef struct {
     uint8_t asked;      /* its manifest asks for privileges */
     uint32_t caps;      /* ADR 0020: the capabilities its file declares (JIM_MODFILE_CAP_*), the Asked ones only if
                          * granted */
-    uint32_t declared;  /* E269: every capability its file declares, granted or not */
-    uint32_t pushed_caps; /* E269: the Asked ones granted by the push that brought it (push --grant): this copy only */
+    uint32_t declared;  /* E273: every capability its file declares, granted or not */
+    uint32_t pushed_caps; /* E273: the Asked ones granted by the push that brought it (push --grant): this copy only */
     uint32_t version;   /* its file's (major << 16 | minor << 8 | patch): the system service's */
     uint8_t seen;   /* found by the scan under way */
     char path[JIM_STORE_PATH_MAX + 1u]; /* its file in the modules folder */
@@ -82,7 +82,7 @@ static struct {
     const jim_module *(*host_open)(const void *library, uint32_t bytes, void **handle, void (**release)(void *));
     char last[160]; /* what the last load or unload did, for the developer's tools: a whole log line (say) */
     int push_privileged; /* E237: the next load_from of a pushed file (no path) is privileged */
-    uint32_t push_caps;  /* E269: and the Asked capabilities it is granted (push --grant) */
+    uint32_t push_caps;  /* E273: and the Asked capabilities it is granted (push --grant) */
     /* the privileges asked for and answered no this run (asked again when the file changes) */
     struct {
         char id[JIM_MODFILE_ID_MAX + 1u];
@@ -195,7 +195,7 @@ JIM_COLD int jim_os_module_privileged(const jim_module *m, int *asked)
     return -1;
 }
 
-/* ---- E269: the Asked capabilities (ADR 0020, section 1), each granted by itself ---- */
+/* ---- E273: the Asked capabilities (ADR 0020, section 1), each granted by itself ---- */
 
 /* What a file is given of what it declares: the Open capabilities always; the Asked ones when the file has privileges,
  * or each one the owner granted to this file (its id and CRC: privilege.c) or to this pushed copy (`pushed`). One it
@@ -460,7 +460,7 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
      * command, from the owner's computer), for this copy in RAM only: never a file read from the storage */
     const int pushed_grant = !no && !path && mods.push_privileged && !jim_os_module_granted(f.id, f.crc);
     const int privileged = !no && (jim_os_module_granted(f.id, f.crc) || pushed_grant);
-    const uint32_t pushed_caps = path ? 0u : mods.push_caps; /* E269: push --grant, as push --privileged: never a file */
+    const uint32_t pushed_caps = path ? 0u : mods.push_caps; /* E273: push --grant, as push --privileged: never a file */
     mods.push_privileged = 0;
     mods.push_caps = 0;
     if (pushed_grant) {
@@ -514,7 +514,7 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     }
     mods.denied[0] = 0; /* not `no` here: enter's reason in its place */
     mods.entering = no ? 0 : m; /* ADR 0020: what its file declares, given from its first config */
-    mods.entering_caps = no ? 0u : caps_given(&f, privileged, pushed_caps); /* E269: the Asked ones as granted */
+    mods.entering_caps = no ? 0u : caps_given(&f, privileged, pushed_caps); /* E273: the Asked ones as granted */
     mods.entering_version = f.version;
     if (!no && enter(m, block, handle, release, origin, f.crc, path, privileged, mods.denied, sizeof mods.denied) != 0) {
         no = mods.denied;
@@ -1222,7 +1222,7 @@ __attribute__((noinline)) JIM_COLD static void privileges_again(void)
     for (unsigned i = 0; i < mods.count; i++) {
         loaded_t *l = &mods.loaded[i];
         const int now = l->block ? jim_os_module_granted(l->m->id, l->crc) : jim_privilege_granted_id(l->m->id);
-        if ((now != l->privileged && !l->pushed_grant) || caps_changed(l)) { /* E269: or what it was granted */
+        if ((now != l->privileged && !l->pushed_grant) || caps_changed(l)) { /* E273: or what it was granted */
             if (l->disk) {
                 l->crc = 0; /* not the same file to the scan: read and loaded again */
             } else {
