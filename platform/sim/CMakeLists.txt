@@ -76,7 +76,10 @@ function(jim_sim_test_jmod m version)
     DEPENDS jim_sim_${m} ${PROJECT_SOURCE_DIR}/modules/${m}/module.json ${PROJECT_SOURCE_DIR}/tools/mkjmod.py VERBATIM)
   set(jim_sim_test_${m}_${version} ${out} PARENT_SCOPE)
 endfunction()
-foreach(v drive:1.0.0 drive:1.0.1 delay:1.0.0 delay:1.0.1 chef:1.0.0 chef:1.0.1 chef:2.0.0 eq:1.0.0 halo:1.0.0)
+# And, for the services' sessions (ADR 0020), files the seed never granted (another version: another CRC), so pushed they
+# run isolated: input_radio 1.0.1 (tests/ui/radio_isolated.jss).
+foreach(v drive:1.0.0 drive:1.0.1 delay:1.0.0 delay:1.0.1 chef:1.0.0 chef:1.0.1 chef:2.0.0 eq:1.0.0 halo:1.0.0
+        input_radio:1.0.1)
   string(REPLACE ":" ";" mv ${v})
   list(GET mv 0 m)
   list(GET mv 1 version)

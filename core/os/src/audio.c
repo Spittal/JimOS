@@ -10,6 +10,7 @@
  */
 #include "audio.h"
 #include "log.h"
+#include "services.h"
 #include "modules.h"
 #include "jim/store.h"
 
@@ -117,7 +118,7 @@ static volatile uint32_t take_count;
 /* A SET_SAFE_AREA for the main loop (jim_audio_safe_area), the same way. */
 static volatile int32_t safe_value;
 static volatile uint32_t safe_count;
-/* E212: a RADIO_TUNE or _SEEK for the main loop (jim_audio_radio_request), the same way: its type and value. */
+/* E212: a radio tune or seek for the main loop (jim_audio_radio_request), the same way: its type and value. */
 static volatile int32_t radio_value;
 static volatile uint8_t radio_type;
 static volatile uint32_t radio_count;
@@ -277,6 +278,14 @@ static int post(const void *self, const jim_action *a)
     return post_from(a, sender(self));
 }
 
+/* A service's request (services.c; ADR 0020), from the main loop or the audio path (a module's event): one of the
+ * host's actions, the reducer's to decide. */
+int jim_audio_request(uint8_t type, int32_t value)
+{
+    const jim_action a = { type, 0, 0, value };
+    return type >= JIM_ACTION_COUNT && type < JIM_ACTION_HOST_COUNT ? post_from(&a, 0) : -1;
+}
+
 JIM_COLD int jim_audio_post(uint8_t type, int32_t value)
 {
     const jim_action a = { type, 0, 0, value };
@@ -396,7 +405,6 @@ static void reduce_and_publish(void)
     shared.input = work.state.input;
     shared.changed_by = work.state.changed_by;
     shared.groove = work.state.groove; /* 20 bytes, once a chunk (ADR 0014) */
-    shared.radio = work.state.radio;   /* E212: 6 bytes */
     __asm__ volatile("" ::: "memory");
     shared.serial = serial + 2u;
 }
@@ -561,6 +569,7 @@ JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e,
         .log = jim_log_given(e), /* ADR 0020: the log service, if it declared "log" */
     };
     jim_module_config c = config;
+    jim_services_config(e, &c); /* ADR 0020: the services it declared */
     jim_isolate_config(e, &c); /* ADR 0019: an isolated module posts and logs through its call's queue */
     return c;
 }

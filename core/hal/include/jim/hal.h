@@ -68,6 +68,8 @@ int jim_hal_sound_in_select(jim_sound_in source);
  * -1 if the platform has none (or the frequency is out of range). Both are requests: the status says when they are
  * done. The status: the frequency (10 kHz), the signal (RSSI, dBuV), its SNR (dB) and busy (powering up, tuning,
  * seeking): 0, or -1 if there is no receiver. Main loop only; none of them blocks. */
+#define JIM_RADIO_FREQ_MIN 6400u  /* the band a receiver tunes: 64.00 MHz, in 10 kHz */
+#define JIM_RADIO_FREQ_MAX 10800u /* to 108.00 MHz */
 int jim_hal_radio_tune(uint16_t freq);
 int jim_hal_radio_seek(int up);
 int jim_hal_radio_status(uint16_t *freq, uint8_t *rssi, uint8_t *snr, uint8_t *busy);

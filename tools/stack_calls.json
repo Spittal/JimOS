@@ -131,6 +131,14 @@
     "core/engine/include/jim/module.h write": [
       "core/os/src/log.c:write_line",
       "core/os/src/isolate.c:iso_log"
+    ],
+    "core/engine/include/jim/module.h tune": [
+      "core/os/src/services.c:radio_tune",
+      "core/os/src/services.c:iso_radio_tune"
+    ],
+    "core/engine/include/jim/module.h seek": [
+      "core/os/src/services.c:radio_seek",
+      "core/os/src/services.c:iso_radio_seek"
     ]
   },
   "unreached": {
@@ -153,7 +161,9 @@
   },
   "calls_why": {
     "core/os/src/isolate.c direct": "the simulator's isolation (no ops): on the unit isolate_ops.c gives the ops before any module loads (os_main.c), so a module is only called in user mode, on its own stack in the context page",
-    "core/engine/include/jim/module.h write": "ADR 0020's log service (jim_log, inline in jim/module.h): a privileged module's table (log.c) or an isolated module's (isolate.c); each only queues the line"
+    "core/engine/include/jim/module.h write": "ADR 0020's log service (jim_log, inline in jim/module.h): a privileged module's table (log.c) or an isolated module's (isolate.c); each only queues the line",
+    "core/engine/include/jim/module.h tune": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h seek": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request"
   },
   "services": {
     "post": [
@@ -174,6 +184,14 @@
     ],
     "indexing": [
       "jim_samples_indexing"
+    ],
+    "tune": [
+      "core/os/src/services.c:radio_tune",
+      "core/os/src/services.c:iso_radio_tune"
+    ],
+    "seek": [
+      "core/os/src/services.c:radio_seek",
+      "core/os/src/services.c:iso_radio_seek"
     ]
   },
   "services_why": "The calls a module makes through the pointers its config gives it (post, the sample library, the log's write), by the pointer's name: for a module built with the SDK, outside this tree (tools/jimos_sdk.py counts each one's deepest into lib/stacks.json; tools/mkjmod.py counts a call through a pointer of that name as it). An isolated module's calls (iso_post, iso_log) run on its own stack, as the per-file entries above count them."

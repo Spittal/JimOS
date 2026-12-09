@@ -2,7 +2,7 @@
  * The FM radio (E212; the owner, 2026-12-08): an input module hearing the unit's FM receiver (JIM_ROUTE_RADIO), passed
  * through to the input channel. Tuning anywhere in 64.00-108.00 MHz on blue (100 kHz a detent; shift + blue 10 kHz),
  * seeking the next station on green (turned right: up, left: down), the input's gain on white. The receiver is the
- * core's (ADR 0012): the module asks (JIM_ACTION_RADIO_TUNE, _SEEK) and reads what it reports (state.radio). Its page:
+ * core's, reached through the radio service (config->radio, ADR 0020): the module asks and reads what it reports. Its page:
  * the sound as a scrolling waveform, whether it is monitored, the signal (or "seeking") and the gain in the top row.
  */
 #ifndef JIM_ENGINES_INPUT_RADIO_H

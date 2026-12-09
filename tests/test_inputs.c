@@ -39,6 +39,7 @@ static void put(const jim_module *m)
     config.max_frames = 256u;
     config.state = &host_state;
     config.post = host_post;
+    config.radio = &host_radio; /* the radio service (E243): the radio module's; the others ignore it */
     m->init(state, &config);
 }
 
@@ -158,6 +159,7 @@ static void test_quick_turns(void)
     jim_module_config config = { 0 };
     config.state = &host_state;
     config.post = lazy_post;
+    config.radio = &host_radio;
     jim_engine_input_radio.init(state, &config);
     int32_t v = 0;
     turn(&jim_engine_input_radio, JIM_INPUT_RADIO_GAIN, 1);
@@ -166,7 +168,7 @@ static void test_quick_turns(void)
     CHECK_EQ_I(v, 4);
     turn(&jim_engine_input_radio, JIM_INPUT_RADIO_TUNE, 1);
     turn(&jim_engine_input_radio, JIM_INPUT_RADIO_TUNE, 1);
-    CHECK_EQ_I(host_posted(JIM_ACTION_RADIO_TUNE, &v), 2);
+    CHECK_EQ_I(host_posted(JIM_ACTION_HOST_RADIO_TUNE, &v), 2);
     CHECK_EQ_I(v, JIM_INPUT_RADIO_START + 20);
 }
 
@@ -181,43 +183,66 @@ static void test_radio(void)
     CHECK_EQ_I(m->show(state, JIM_INPUT_RADIO_TUNE, text, sizeof text), (8750 - 6400) * 1000 / 4400);
     CHECK(jim_str_equal(text, "87.50"));
     turn(m, JIM_INPUT_RADIO_TUNE, 2);
-    CHECK_EQ_I(host_posted(JIM_ACTION_RADIO_TUNE, &v), 1);
+    CHECK_EQ_I(host_posted(JIM_ACTION_HOST_RADIO_TUNE, &v), 1);
     CHECK_EQ_I(v, 8770);
-    const jim_action heard = { JIM_ACTION_HOST_RADIO, 0, 0, JIM_RADIO_PACK(9370, 45, 24, 0) }; /* the receiver says */
-    host_post(0, &heard);
+    host_radio_status.freq = 9370; /* the receiver says */
+    host_radio_status.rssi = 45;
+    host_radio_status.snr = 24;
     settle(m, 600); /* ours never landed: after half a second, the receiver's */
     m->show(state, JIM_INPUT_RADIO_TUNE, text, sizeof text);
     CHECK(jim_str_equal(text, "93.70"));
     turn(m, JIM_INPUT_RADIO_TUNE, 1);
-    host_posted(JIM_ACTION_RADIO_TUNE, &v);
+    host_posted(JIM_ACTION_HOST_RADIO_TUNE, &v);
     CHECK_EQ_I(v, 9380);
     turn(m, JIM_INPUT_RADIO_FINE, -3);
-    host_posted(JIM_ACTION_RADIO_TUNE, &v);
+    host_posted(JIM_ACTION_HOST_RADIO_TUNE, &v);
     CHECK_EQ_I(v, 9377);
     m->show(state, JIM_INPUT_RADIO_FINE, text, sizeof text);
     CHECK(jim_str_equal(text, "93.70")); /* what the receiver says, until it says otherwise */
     turn(m, JIM_INPUT_RADIO_TUNE, 500);
-    host_posted(JIM_ACTION_RADIO_TUNE, &v);
+    host_posted(JIM_ACTION_HOST_RADIO_TUNE, &v);
     CHECK_EQ_I(v, 10800);
     turn(m, JIM_INPUT_RADIO_TUNE, -1000);
-    host_posted(JIM_ACTION_RADIO_TUNE, &v);
+    host_posted(JIM_ACTION_HOST_RADIO_TUNE, &v);
     CHECK_EQ_I(v, 6400);
-    const jim_action low = { JIM_ACTION_HOST_RADIO, 0, 0, JIM_RADIO_PACK(6405, 8, 2, 0) };
-    host_post(0, &low);
+    host_radio_status.freq = 6405;
     m->show(state, JIM_INPUT_RADIO_TUNE, text, sizeof text);
     CHECK(jim_str_equal(text, "64.05"));
     turn(m, JIM_INPUT_RADIO_SEEK, 2);
-    CHECK_EQ_I(host_posted(JIM_ACTION_RADIO_SEEK, &v), 1);
+    CHECK_EQ_I(host_posted(JIM_ACTION_HOST_RADIO_SEEK, &v), 1);
     CHECK_EQ_I(v, 1);
     turn(m, JIM_INPUT_RADIO_SEEK, -1);
-    CHECK_EQ_I(host_posted(JIM_ACTION_RADIO_SEEK, &v), 2);
+    CHECK_EQ_I(host_posted(JIM_ACTION_HOST_RADIO_SEEK, &v), 2);
     CHECK_EQ_I(v, -1);
     m->show(state, JIM_INPUT_RADIO_SEEK, text, sizeof text);
     CHECK(jim_str_equal(text, "turn")); /* not busy */
-    const jim_action busy = { JIM_ACTION_HOST_RADIO, 0, 0, JIM_RADIO_PACK(6405, 0, 0, 1) };
-    host_post(0, &busy);
+    host_radio_status.busy = 1;
     m->show(state, JIM_INPUT_RADIO_SEEK, text, sizeof text);
     CHECK(jim_str_equal(text, "seeking"));
+    /* the band is the service's to say: a narrower one is kept to */
+    put(m);
+    host_radio_status.freq_min = 8750;
+    host_radio_status.freq_max = 8800;
+    turn(m, JIM_INPUT_RADIO_TUNE, 3);
+    CHECK_EQ_I(host_posted(JIM_ACTION_HOST_RADIO_TUNE, &v), 1);
+    CHECK_EQ_I(v, 8780);
+    turn(m, JIM_INPUT_RADIO_TUNE, 3);
+    host_posted(JIM_ACTION_HOST_RADIO_TUNE, &v);
+    CHECK_EQ_I(v, 8800);
+    /* without the service (no receiver here, or the capability not declared): nothing asked, a still page */
+    host_reset(0, 0, 0);
+    jim_module_config none = { 0 };
+    none.state = &host_state;
+    none.post = host_post;
+    m->init(state, &none);
+    turn(m, JIM_INPUT_RADIO_TUNE, 3);
+    turn(m, JIM_INPUT_RADIO_SEEK, 1);
+    CHECK_EQ_I(host_posted(JIM_ACTION_HOST_RADIO_TUNE, 0), 0);
+    CHECK_EQ_I(host_posted(JIM_ACTION_HOST_RADIO_SEEK, 0), 0);
+    m->show(state, JIM_INPUT_RADIO_TUNE, text, sizeof text);
+    CHECK(jim_str_equal(text, "87.50"));
+    m->show(state, JIM_INPUT_RADIO_SEEK, text, sizeof text);
+    CHECK(jim_str_equal(text, "turn"));
 }
 
 int main(void)

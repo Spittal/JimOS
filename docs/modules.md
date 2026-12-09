@@ -25,7 +25,7 @@ own shape:
   - You get one only when `module.json` declares its **capability**. Without it the pointer is null.
   - Open capabilities are always granted. Asked ones need the owner's yes. Privileged means everything, and only the
     owner grants it (ADR 0020, section 1).
-  - Built so far: `log`.
+  - Built so far: `log`, `radio`.
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
 calls, so keep no pointers into it.
@@ -128,7 +128,7 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 - `description` is one line, at most 160 characters. `name` is at most 12 (`JIM_NAME_MAX`).
 - Optional fields:
   - `capabilities`: the services you use (ADR 0020). Each is written into the file's header, in the requests word's
-    bits 8-31. Known: `log` (Open). A name ADR 0020 plans but JimOS doesn't build yet is refused, saying so.
+    bits 8-31. Known: `log`, `radio` (all Open). A name ADR 0020 plans but JimOS doesn't build yet is refused, saying so.
   - `bulk_min`: the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or nothing).
   - `cpu`, once the measuring tool exists (ADR 0016 section 4).
   - `"privileged": true`, to ask for privileges. Only the owner grants them.
@@ -204,6 +204,25 @@ A service is a table in `config`, or null if `module.json` doesn't declare its c
 Call one through its helper, which checks for null. Keep the pointer in your state at `init`. It points at the core's
 table, not into your state, so the state can still move.
 
+Every service but the log has the same three parts (ADR 0020, section 2):
+
+- **State**: `service->state`, a small read-only struct the core keeps current. Read it anywhere, `process()`
+  included. Each field is whole; two fields may be a moment apart.
+- **Requests**: functions that ask the core for a change. They return 0 (asked) or -1 (refused: a value out of range,
+  or the core's queue full). The core decides and carries the request out between audio blocks or in the main loop,
+  so the state follows a little later: show the state, not what you asked for.
+- **Change**: the state's settings are among the core's signals (ADR 0017), so your page is drawn again when one
+  changes. Nothing to poll or subscribe to. What moves all the time (a level, the seconds) is not signalled: a page
+  showing it says so with `animating`.
+
+| Service | Capability | State (`->state`) | Requests |
+|---|---|---|---|
+| `config->log` | `log` | none | `jim_log(log, level, text)` |
+| `config->radio` | `radio` | `freq`, `freq_min`, `freq_max` (10 kHz), `rssi`, `snr`, `busy` | `jim_radio_tune(radio, freq)`, `jim_radio_seek(radio, direction)` |
+
+Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
+and is taken after the call, if your file declares the capability (16 requests and posts a call).
+
 **`log`** (Open): a line in JimOS's log, which `jimos log` reads on the unit and the simulator prints on stderr.
 
 ```c
@@ -222,6 +241,20 @@ jim_log(s->log, JIM_LOG_INFO, "hello from hum");        /* JIM_LOG_DEBUG, _INFO,
 - `write` returns 0 if the line was queued and -1 if it was dropped.
 - Isolated, a line goes out through the call's exchange with the core: two lines a call, the rest dropped. Privileged,
   it is a direct call.
+
+**`radio`** (Open; null on a platform without a receiver): the FM receiver.
+
+```c
+s->radio = config->radio;                               /* in init */
+jim_radio_tune(s->radio, 9370);                         /* 93.7 MHz; jim_radio_seek(s->radio, +1): the next station up */
+```
+
+- Frequencies are in 10 kHz. `state->freq` is what the receiver is tuned to (0 until it has said), within
+  `state->freq_min` to `freq_max` (64 to 108 MHz); a tune outside them is refused.
+- `state->rssi` (dBuV) and `state->snr` (dB) are the signal; `state->busy` is 1 while it powers up, tunes or seeks.
+- The receiver is powered while the input's route is the radio. The state follows what it reports, ten times a
+  second then.
+- The FM input module (`modules/input_radio`) is built on it.
 
 ## Drawing
 

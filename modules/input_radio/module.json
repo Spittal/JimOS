@@ -9,5 +9,8 @@
   "license": "MIT",
   "authors": [
     "JimOS contributors"
+  ],
+  "capabilities": [
+    "radio"
   ]
 }

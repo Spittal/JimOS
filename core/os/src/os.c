@@ -11,6 +11,7 @@
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
 #include "log.h"
+#include "services.h"
 #include "modules.h"
 #include "signal.h"
 #include "state.h"
@@ -83,8 +84,6 @@ static struct {
     uint8_t seen_monitor; /* the state's input.monitor as last followed (follow_input) */
     uint8_t input_choice; /* E212: 1 + the inputs list's row chosen from the library's page over a sampler: its page or
                            * the sampler's own, once the state shows the new input's route (follow_input) */
-    uint8_t radio_poll;   /* E212: ask the receiver how it is now (a request was handed to it) */
-    uint32_t radio_next;  /* ms: when to ask it again while the route is the radio */
     uint32_t notice_until;         /* ms */
     int shift;  /* the shift key is held */
     int rec_held; /* the rec key is held: a keyboard key starts the tape recording (the owner, 2026-12-04) */
@@ -917,42 +916,7 @@ static void input_route_effect(int32_t now, int32_t was)
         return;
     }
     if (r == JIM_ROUTE_RADIO) {
-        jim_state st;
-        jim_audio_state(&st);
-        if (st.radio.freq) {
-            (void)jim_hal_radio_tune(st.radio.freq);
-        }
-        os.radio_poll = 1;
-    }
-}
-
-/* E212: the receiver's requests (JIM_ACTION_RADIO_TUNE, _SEEK) handed to the platform, and what it reports posted back
- * into the state (JIM_ACTION_HOST_RADIO) when it changed: asked right after a request, and every 100 ms while the
- * route is the radio. */
-static void radio_step(uint32_t now_ms, const jim_state *st)
-{
-    uint8_t type;
-    int32_t value;
-    if (jim_audio_radio_request(&type, &value)) {
-        if (type == JIM_ACTION_RADIO_TUNE) {
-            (void)jim_hal_radio_tune((uint16_t)value);
-        } else {
-            (void)jim_hal_radio_seek(value > 0);
-        }
-        os.radio_poll = 1;
-    }
-    if (!os.radio_poll && (st->input.route != JIM_ROUTE_RADIO || (int32_t)(now_ms - os.radio_next) < 0)) {
-        return;
-    }
-    os.radio_poll = 0;
-    os.radio_next = now_ms + 100u;
-    uint16_t freq;
-    uint8_t rssi, snr, busy;
-    if (jim_hal_radio_status(&freq, &rssi, &snr, &busy) == 0) {
-        const int32_t packed = JIM_RADIO_PACK(freq, rssi, snr, busy);
-        if (packed != JIM_RADIO_PACK(st->radio.freq, st->radio.rssi, st->radio.snr, st->radio.busy)) {
-            jim_audio_post(JIM_ACTION_HOST_RADIO, packed);
-        }
+        jim_services_radio_asked(); /* the radio service's (ADR 0020): tuned where it was, asked how it is */
     }
 }
 
@@ -1826,8 +1790,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.usb_out_input = 0;
     os.frames = 0;
     os.input_choice = 0;
-    os.radio_poll = 0;
-    os.radio_next = now_ms;
+    jim_services_init(now_ms); /* ADR 0020 */
     (void)use_source(0); /* E212: the first input module (the mic) in use from the start */
     jim_hal_log(JIM_LOG_INFO, "os", "JimOS " JIM_OS_VERSION " started");
     present();
@@ -1926,6 +1889,7 @@ static void open_utility(const jim_module *m)
     jim_module_config config;
     jim_audio_utility_config(&config);
     config.log = jim_log_given(m); /* ADR 0020: the log service, if it declared "log" */
+    jim_services_config(m, &config); /* and the other services it declared */
     jim_ui_set_time(os.now_ms);
     jim_module_call_init(m, utility_state, &config);
     os.utility = m;
@@ -3058,8 +3022,7 @@ void jim_os_tick(uint32_t now_ms)
         jim_signal_set(JIM_SIGNAL_INPUT_MONITOR, st.input.monitor);
         jim_signal_set(JIM_SIGNAL_INPUT_GAIN, st.input.gain_applied);
         jim_signal_set(JIM_SIGNAL_INPUT_ROUTE, st.input.route);
-        jim_signal_set(JIM_SIGNAL_RADIO, JIM_RADIO_PACK(st.radio.freq, st.radio.rssi, st.radio.snr, st.radio.busy));
-        radio_step(now_ms, &st);
+        jim_services_tick(now_ms); /* ADR 0020: the services' states and signals (the radio's), their requests */
         const int jacks = jim_hal_jacks();
         if (jacks >= 0 && jim_live_restored()) { /* after the restore: a cable in at start wins over the setup's mic */
             jim_signal_set(JIM_SIGNAL_JACKS, jacks);

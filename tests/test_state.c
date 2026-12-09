@@ -23,7 +23,6 @@ static void test_start(void)
     CHECK_EQ_I(w.state.input.source, 0);
     CHECK_EQ_I(w.state.input.route, JIM_ROUTE_MIC); /* the platform's at start, until the first input module asks */
     CHECK_EQ_I(w.state.input.monitor, 0);
-    CHECK_EQ_I(w.state.radio.freq, 0);
     CHECK_EQ_I(w.radio, 0);
     CHECK_EQ_I(w.locate, 0);
 }
@@ -166,8 +165,9 @@ static void test_route(void)
     }
 }
 
-/* E212: RADIO_TUNE and _SEEK are requests for the main loop, left in the work as TAKE_SAMPLE is (the last one a chunk
- * wins), the band's ends and +-1 only; HOST_RADIO is what the platform reports, unpacked into the state. */
+/* E212, E243: the radio service's tune and seek are requests for the main loop, left in the work as TAKE_SAMPLE is (the
+ * last one a chunk wins), the band's ends and +-1 only. What the receiver reports is the service's state, not the
+ * reducer's. */
 static void test_radio(void)
 {
     static const struct {
@@ -176,16 +176,16 @@ static void test_radio(void)
         uint8_t kept; /* the request left: its type, or 0 */
         int32_t kept_value;
     } steps[] = {
-        { JIM_ACTION_RADIO_TUNE, 9370, JIM_ACTION_RADIO_TUNE, 9370 },
-        { JIM_ACTION_RADIO_TUNE, 6400, JIM_ACTION_RADIO_TUNE, 6400 },   /* the band's bottom */
-        { JIM_ACTION_RADIO_TUNE, 10800, JIM_ACTION_RADIO_TUNE, 10800 }, /* its top */
-        { JIM_ACTION_RADIO_TUNE, 6399, 0, 0 },                          /* outside: refused */
-        { JIM_ACTION_RADIO_TUNE, 10801, 0, 0 },
-        { JIM_ACTION_RADIO_TUNE, -9370, 0, 0 },
-        { JIM_ACTION_RADIO_SEEK, 1, JIM_ACTION_RADIO_SEEK, 1 },
-        { JIM_ACTION_RADIO_SEEK, -1, JIM_ACTION_RADIO_SEEK, -1 },
-        { JIM_ACTION_RADIO_SEEK, 0, 0, 0 },                             /* neither way: refused */
-        { JIM_ACTION_RADIO_SEEK, 2, 0, 0 },
+        { JIM_ACTION_HOST_RADIO_TUNE, 9370, JIM_ACTION_HOST_RADIO_TUNE, 9370 },
+        { JIM_ACTION_HOST_RADIO_TUNE, 6400, JIM_ACTION_HOST_RADIO_TUNE, 6400 },   /* the band's bottom */
+        { JIM_ACTION_HOST_RADIO_TUNE, 10800, JIM_ACTION_HOST_RADIO_TUNE, 10800 }, /* its top */
+        { JIM_ACTION_HOST_RADIO_TUNE, 6399, 0, 0 },                          /* outside: refused */
+        { JIM_ACTION_HOST_RADIO_TUNE, 10801, 0, 0 },
+        { JIM_ACTION_HOST_RADIO_TUNE, -9370, 0, 0 },
+        { JIM_ACTION_HOST_RADIO_SEEK, 1, JIM_ACTION_HOST_RADIO_SEEK, 1 },
+        { JIM_ACTION_HOST_RADIO_SEEK, -1, JIM_ACTION_HOST_RADIO_SEEK, -1 },
+        { JIM_ACTION_HOST_RADIO_SEEK, 0, 0, 0 },                             /* neither way: refused */
+        { JIM_ACTION_HOST_RADIO_SEEK, 2, 0, 0 },
     };
     for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
         jim_state_work w;
@@ -194,34 +194,16 @@ static void test_radio(void)
         jim_state_reduce(&w, &a);
         CHECK_EQ_I(w.radio, steps[i].kept);
         CHECK_EQ_I(w.radio_value, steps[i].kept_value);
-        CHECK_EQ_I(w.state.radio.freq, 0); /* a request changes no state */
         CHECK_EQ_I(w.state.changed_by, steps[i].kept ? 4 : 0);
     }
     jim_state_work w;
     jim_state_init(&w);
-    jim_action a = act(JIM_ACTION_RADIO_TUNE, 9030, 1);
+    jim_action a = act(JIM_ACTION_HOST_RADIO_TUNE, 9030, 1);
     jim_state_reduce(&w, &a);
-    a = act(JIM_ACTION_RADIO_SEEK, 1, 1); /* two in a chunk: the last wins */
+    a = act(JIM_ACTION_HOST_RADIO_SEEK, 1, 1); /* two in a chunk: the last wins */
     jim_state_reduce(&w, &a);
-    CHECK_EQ_I(w.radio, JIM_ACTION_RADIO_SEEK);
+    CHECK_EQ_I(w.radio, JIM_ACTION_HOST_RADIO_SEEK);
     CHECK_EQ_I(w.radio_value, 1);
-    a = act(JIM_ACTION_HOST_RADIO, JIM_RADIO_PACK(10160, 45, 23, 0), 0);
-    jim_state_reduce(&w, &a);
-    CHECK_EQ_I(w.state.radio.freq, 10160);
-    CHECK_EQ_I(w.state.radio.rssi, 45);
-    CHECK_EQ_I(w.state.radio.snr, 23);
-    CHECK_EQ_I(w.state.radio.busy, 0);
-    a = act(JIM_ACTION_HOST_RADIO, JIM_RADIO_PACK(10800, 255, 127, 1), 0); /* every field at its most */
-    jim_state_reduce(&w, &a);
-    CHECK_EQ_I(w.state.radio.freq, 10800);
-    CHECK_EQ_I(w.state.radio.rssi, 255);
-    CHECK_EQ_I(w.state.radio.snr, 127);
-    CHECK_EQ_I(w.state.radio.busy, 1);
-    a = act(JIM_ACTION_HOST_RADIO, JIM_RADIO_PACK(0, 0, 200, 0), 0); /* an SNR over 127 keeps its low 7 bits */
-    jim_state_reduce(&w, &a);
-    CHECK_EQ_I(w.state.radio.freq, 0);
-    CHECK_EQ_I(w.state.radio.snr, 200 & 0x7F);
-    CHECK_EQ_I(w.state.radio.busy, 0);
 }
 
 /* TAKE_SAMPLE: a request for the main loop (a sample's id), left in the work as LOCATE is; the state unchanged. */

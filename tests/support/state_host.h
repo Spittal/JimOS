@@ -3,6 +3,10 @@
  * which runs the core's reducer at once and copies what it decided into the state (the ticks stay the test's: it sets
  * host_state.transport.clock and grid_q16 itself). Every action is kept, in order, in host_log; the last LOCATE in
  * host_locate (-1: none since host_reset).
+ *
+ * And for the services (ADR 0020): tables as the core's, for a module's config. Each request is kept in host_log as the
+ * host action the core's table posts (state.h's JIM_ACTION_HOST_*), so host_posted counts them; the states are the
+ * test's to set (host_radio_status: what the receiver reports).
  */
 #ifndef JIM_TEST_STATE_HOST_H
 #define JIM_TEST_STATE_HOST_H
@@ -27,8 +31,29 @@ static inline void host_sync(void)
     host_state.input = w->input;
     host_state.changed_by = w->changed_by;
     host_state.groove = w->groove;
-    host_state.radio = w->radio; /* E212 */
 }
+
+/* The radio service (E243): the band's limits as the core's, the rest the test's to set; requests kept in host_log. */
+static jim_radio_status host_radio_status;
+static inline int host_log_request(uint8_t type, int32_t value)
+{
+    if (host_logged < sizeof host_log / sizeof host_log[0]) {
+        host_log[host_logged++] = (jim_action){ type, 0, 0, value };
+    }
+    return 0;
+}
+static inline int host_radio_tune(const jim_radio_service *radio, uint32_t freq)
+{
+    (void)radio;
+    return freq >= JIM_RADIO_FREQ_MIN && freq <= JIM_RADIO_FREQ_MAX
+               ? host_log_request(JIM_ACTION_HOST_RADIO_TUNE, (int32_t)freq) : -1;
+}
+static inline int host_radio_seek(const jim_radio_service *radio, int direction)
+{
+    (void)radio;
+    return direction ? host_log_request(JIM_ACTION_HOST_RADIO_SEEK, direction > 0 ? 1 : -1) : -1;
+}
+static const jim_radio_service host_radio = { &host_radio_status, host_radio_tune, host_radio_seek };
 
 /* The starting state, with a clock: `frames_per_tick_q16` heard and on the grid (0: none), at bpm_x100, in `beats`. */
 static inline void host_reset(uint32_t frames_per_tick_q16, uint16_t bpm_x100, uint8_t beats)
@@ -41,6 +66,7 @@ static inline void host_reset(uint32_t frames_per_tick_q16, uint16_t bpm_x100, u
     host_state.transport.clock.bpm_x100 = bpm_x100;
     host_state.transport.grid_q16 = frames_per_tick_q16;
     host_sync();
+    host_radio_status = (jim_radio_status){ 0, JIM_RADIO_FREQ_MIN, JIM_RADIO_FREQ_MAX, 0, 0, 0 };
     host_logged = 0;
     host_locate = -1;
 }

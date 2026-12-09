@@ -72,7 +72,8 @@ enum {
 #define JIM_RELOC_BASE 0xFFFFu
 #define JIM_MODFILE_ASKS_PRIVILEGED 0x1u /* the header's requests (offset 120) */
 /* ADR 0020's capabilities, the requests' bits 8-31 (tools/mkjmod.py's CAPABILITIES, in this order) */
-#define JIM_MODFILE_CAP_LOG 0x100u /* "log": the log service (Open) */
+#define JIM_MODFILE_CAP_LOG 0x100u   /* "log": the log service (Open) */
+#define JIM_MODFILE_CAP_RADIO 0x200u /* "radio": the FM receiver (Open) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
 
 typedef struct jim_modfile_info {

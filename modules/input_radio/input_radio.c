@@ -1,8 +1,9 @@
 /*
  * The FM radio (E212): the platform's input it asked for (JIM_ROUTE_RADIO: at init and whenever its page is shown),
  * passed through to the input channel (silence with none), and watched by a scope (jim/dsp/scope.h) for its page's top
- * row. The receiver is the core's: tuning and seeking are requests (JIM_ACTION_RADIO_TUNE, _SEEK), and what it is
- * tuned to, its signal and whether it is busy come back in the state (state.radio), as the platform reports them.
+ * row. The receiver is the core's, reached through the radio service (config->radio; ADR 0020, E243): tuning and
+ * seeking are its requests, and what it is tuned to, its signal, whether it is busy and the band's limits are its
+ * state, as the platform reports them. Without the service (a platform with no receiver) the page stays still.
  *
  * Tuning (blue, 10 units of 10 kHz a detent; shift + blue, 1) and gain (white, 1 dB a detent) count from what the
  * module asked for last; process() follows the state's (the receiver's frequency, the input's gain: whoever moved them,
@@ -25,6 +26,7 @@
 typedef struct input_radio {
     jim_scope scope;
     const jim_state *state;
+    const jim_radio_service *radio; /* the core's table (not into this state), or null: no receiver here */
     int (*post)(const void *self, const jim_action *action);
     int16_t gain_want;  /* the gain to count from: the state's, or the last asked while it lands */
     uint16_t freq_want; /* the frequency to count from, the same way */
@@ -47,7 +49,8 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->state = config->state;
     s->post = config->post;
     s->gain_want = s->state ? s->state->input.gain_half_db : 0;
-    s->freq_want = s->state && s->state->radio.freq ? s->state->radio.freq : (uint16_t)JIM_INPUT_RADIO_START;
+    s->radio = config->radio;
+    s->freq_want = s->radio && s->radio->state->freq ? s->radio->state->freq : (uint16_t)JIM_INPUT_RADIO_START;
     s->gain_hold = s->freq_hold = 0;
     s->seeking = 0;
     ask(s, JIM_ACTION_SET_ROUTE, JIM_ROUTE_RADIO);
@@ -55,14 +58,16 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
 
 static void tune(input_radio *s, int32_t by)
 {
+    if (!s->radio) {
+        return;
+    }
+    const int32_t lo = s->radio->state->freq_min, hi = s->radio->state->freq_max;
     int32_t want = (int32_t)s->freq_want + by;
-    want = want < (int32_t)JIM_RADIO_FREQ_MIN ? (int32_t)JIM_RADIO_FREQ_MIN
-           : want > (int32_t)JIM_RADIO_FREQ_MAX ? (int32_t)JIM_RADIO_FREQ_MAX
-                                                 : want;
+    want = want < lo ? lo : want > hi ? hi : want;
     s->freq_want = (uint16_t)want;
     s->freq_hold = TUNE_HOLD;
     s->seeking = 0;
-    ask(s, JIM_ACTION_RADIO_TUNE, want);
+    (void)jim_radio_tune(s->radio, (uint32_t)want);
 }
 
 static void handle_event(void *state, const jim_event *e)
@@ -85,7 +90,7 @@ static void handle_event(void *state, const jim_event *e)
     case JIM_INPUT_RADIO_SEEK:
         s->seeking = 1;
         s->freq_hold = 0; /* where the seek lands is the receiver's to say */
-        ask(s, JIM_ACTION_RADIO_SEEK, e->value > 0 ? 1 : -1);
+        (void)jim_radio_seek(s->radio, e->value > 0 ? 1 : -1);
         break;
     case JIM_INPUT_RADIO_GAIN: {
         int32_t want = s->gain_want + 2 * (int32_t)e->value;
@@ -114,7 +119,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
         const int16_t gain = s->state->input.gain_half_db;
         s->gain_hold = gain == s->gain_want || s->gain_hold <= frames ? 0u : s->gain_hold - frames;
         s->gain_want = s->gain_hold ? s->gain_want : gain;
-        const uint16_t freq = s->state->radio.freq; /* 0: the receiver hasn't said */
+        const uint16_t freq = s->radio ? s->radio->state->freq : 0; /* 0: the receiver hasn't said */
         s->freq_hold = freq == s->freq_want || s->freq_hold <= frames ? 0u : s->freq_hold - frames;
         s->freq_want = s->freq_hold || !freq ? s->freq_want : freq;
     }
@@ -145,13 +150,13 @@ static JIM_COLD void freq_words(uint32_t freq, char *text, uint32_t max)
 /* The frequency shown: the receiver's, or (before it has said) where tuning starts. */
 static JIM_COLD uint32_t shown_freq(const input_radio *s)
 {
-    const uint16_t f = s->state ? s->state->radio.freq : 0;
+    const uint16_t f = s->radio ? s->radio->state->freq : 0;
     return f ? f : s->freq_want;
 }
 
 static JIM_COLD int busy_seeking(const input_radio *s)
 {
-    return s->state && s->state->radio.busy && s->seeking;
+    return s->radio && s->radio->state->busy && s->seeking;
 }
 
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
@@ -164,8 +169,9 @@ static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t
     case JIM_INPUT_RADIO_TUNE:
     case JIM_INPUT_RADIO_FINE: {
         const uint32_t f = shown_freq(s);
+        const uint32_t lo = s->radio ? s->radio->state->freq_min : f, hi = s->radio ? s->radio->state->freq_max : f;
         freq_words(f, text, max);
-        return (int)((f - JIM_RADIO_FREQ_MIN) * 1000u / (JIM_RADIO_FREQ_MAX - JIM_RADIO_FREQ_MIN));
+        return hi > lo && f >= lo ? (int)((f - lo) * 1000u / (hi - lo)) : -1;
     }
     case JIM_INPUT_RADIO_SEEK:
         jim_str_copy(text, (int)max, busy_seeking(s) ? "seeking" : "turn");
@@ -192,14 +198,14 @@ static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, 
     gain_words(s->state ? s->state->input.gain_half_db : 0, gain, sizeof gain);
     if (busy_seeking(s)) {
         jim_str_copy(signal, sizeof signal, "seeking");
-    } else if (s->state && s->state->radio.busy) {
+    } else if (s->radio && s->radio->state->busy) {
         jim_str_copy(signal, sizeof signal, "tuning");
     } else {
-        jim_decimal(n, s->state ? s->state->radio.rssi : 0);
+        jim_decimal(n, s->radio ? s->radio->state->rssi : 0);
         jim_str_copy(signal, sizeof signal, "signal ");
         jim_str_append(signal, sizeof signal, n);
         jim_str_append(signal, sizeof signal, " snr ");
-        jim_decimal(n, s->state ? s->state->radio.snr : 0);
+        jim_decimal(n, s->radio ? s->radio->state->snr : 0);
         jim_str_append(signal, sizeof signal, n);
     }
     jim_text(canvas, x0 + 2, y0 + 2, 1, heard, on ? JIM_UI_TEXT : JIM_UI_DIM);

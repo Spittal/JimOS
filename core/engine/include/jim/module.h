@@ -199,7 +199,7 @@ typedef struct jim_transport {
 #define JIM_ROUTE_NONE 0u  /* the module makes the input (the library): no platform input */
 #define JIM_ROUTE_MIC 1u   /* the built-in mic */
 #define JIM_ROUTE_LINE 2u  /* the line input jack */
-#define JIM_ROUTE_RADIO 3u /* the FM receiver (state.radio) */
+#define JIM_ROUTE_RADIO 3u /* the FM receiver (the radio service: config.radio) */
 #define JIM_ROUTE_USB 4u   /* a computer's sound over USB audio */
 #define JIM_ROUTES 5u
 typedef struct jim_input_state {
@@ -210,17 +210,6 @@ typedef struct jim_input_state {
     uint8_t route;        /* JIM_ROUTE_*, the platform's input heard */
 } jim_input_state;
 
-/* The FM receiver as the platform reports it (only the host writes it,
- * a few times a second while the route is the radio). Tune and seek with JIM_ACTION_RADIO_TUNE and _SEEK. */
-#define JIM_RADIO_FREQ_MIN 6400u  /* 64.00 MHz, in 10 kHz */
-#define JIM_RADIO_FREQ_MAX 10800u /* 108.00 MHz */
-typedef struct jim_radio_state {
-    uint16_t freq; /* tuned to, 10 kHz (9370: 93.7 MHz); 0 unknown */
-    uint8_t rssi;  /* the received signal, dBuV */
-    uint8_t snr;   /* its signal to noise, dB */
-    uint8_t busy;  /* powering up, tuning or seeking */
-} jim_radio_state;
-
 typedef struct jim_state {
     volatile uint32_t serial; /* odd while the core writes it (main-loop readers: jim_state_read) */
     jim_transport transport;
@@ -230,7 +219,6 @@ typedef struct jim_state {
      * late a step sounds and how its velocity is scaled, and holds its steps back with a jim_groove_queue. Set with
      * JIM_ACTION_SET_GROOVE. */
     jim_groove groove;
-    jim_radio_state radio; /* the FM receiver */
 } jim_state;
 
 /* What a module may ask (config.post). `value` per type, the reducer's answer in ADR 0012. */
@@ -261,11 +249,6 @@ typedef enum jim_action_type {
     /* The platform's input the input module hears, a JIM_ROUTE_* (refused
      * outside them). The core switches the platform's input to it (the main loop). */
     JIM_ACTION_SET_ROUTE = 15,
-    /* The FM receiver: tune to a frequency in 10 kHz (JIM_RADIO_FREQ_MIN..MAX, refused outside), or seek the next
-     * station up (+1) or down (-1; anything else refused). Neither changes the state: the main loop hands it to the
-     * platform, and state.radio follows what the receiver reports. */
-    JIM_ACTION_RADIO_TUNE = 16,
-    JIM_ACTION_RADIO_SEEK = 17,
     JIM_ACTION_COUNT
 } jim_action_type;
 
@@ -375,6 +358,38 @@ static inline int jim_log(const jim_log_service *log, uint32_t level, const char
     return log ? log->write(log, level, text) : -1;
 }
 
+/* How every service is shaped (ADR 0020, section 2): `state`, a small struct the core keeps current, read anywhere
+ * (process() included: each field is whole, a tear between two fields harmless); requests, functions that ask the core
+ * (0: asked, -1: refused, a value out of range or the core's queue full), which decides and carries them out between
+ * audio blocks or in the main loop, so the state follows a little later; and change: the state's settings are among the
+ * core's signals (ADR 0017), so the page showing them is drawn again when one changes. What moves all the time (a
+ * level, the seconds) isn't signalled: a page showing it says `animating`. Keep the table's pointer in your state at
+ * init (it points at the core's table, not into your state). */
+
+/* The FM receiver (capability "radio", Open; null on a platform without one). The receiver is the core's, powered
+ * while the input's route is the radio (JIM_ROUTE_RADIO): tune and seek are requests, and the state follows what the
+ * receiver reports, a few times a second. Frequencies in 10 kHz (9370: 93.7 MHz). */
+typedef struct jim_radio_status {
+    uint16_t freq;               /* tuned to; 0: not known yet */
+    uint16_t freq_min, freq_max; /* the band's limits (6400 and 10800: 64 to 108 MHz) */
+    uint8_t rssi;                /* the received signal, dBuV */
+    uint8_t snr;                 /* its signal to noise, dB */
+    uint8_t busy;                /* powering up, tuning or seeking */
+} jim_radio_status;
+typedef struct jim_radio_service {
+    const jim_radio_status *state;
+    int (*tune)(const struct jim_radio_service *radio, uint32_t freq); /* within the band, else refused */
+    int (*seek)(const struct jim_radio_service *radio, int direction); /* the next station up (> 0) or down (< 0) */
+} jim_radio_service;
+static inline int jim_radio_tune(const jim_radio_service *radio, uint32_t freq)
+{
+    return radio ? radio->tune(radio, freq) : -1;
+}
+static inline int jim_radio_seek(const jim_radio_service *radio, int direction)
+{
+    return radio ? radio->seek(radio, direction) : -1;
+}
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -401,6 +416,7 @@ typedef struct jim_module_config {
     const struct jim_module *const *installed;
     uint32_t installed_count;
     const jim_log_service *log; /* the log service ("log"), or null */
+    const jim_radio_service *radio; /* the FM receiver ("radio"), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

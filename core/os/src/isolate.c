@@ -5,6 +5,7 @@
 
 #include "arena.h"
 #include "log.h"
+#include "services.h"
 #include "jim/gfx.h"
 #include "jim/gfx_work.h"
 #include "jim/hal.h"
@@ -144,9 +145,13 @@ static void end(exchange_t *x, const void *self)
     who_now = x->was_who;
     uint32_t n = x->queue->count;
     n = n < POSTS ? n : POSTS;
-    for (uint32_t i = 0; i < n && real_post; i++) {
+    for (uint32_t i = 0; i < n; i++) {
         const jim_action a = x->queue->a[i];
-        (void)real_post(self, &a);
+        if (a.type >= JIM_ACTION_COUNT) {
+            (void)jim_services_request(who, &a); /* ADR 0020: a service's request, if the module has its capability */
+        } else if (real_post) {
+            (void)real_post(self, &a);
+        }
     }
     /* ADR 0020: its log lines, each ended within its slot (the module wrote them), as the module whose call it was */
     n = x->queue->lines;
@@ -195,6 +200,15 @@ static int iso_post(const void *self, const jim_action *action)
     return 0;
 }
 
+/* A service's request from an isolated module (ADR 0020; services.c's isolated tables): in its user mode, into the
+ * call's queue beside its posts, as an action of a type config.post never accepts. end() hands it to the services,
+ * which check the module's capability. */
+int jim_isolate_request(uint8_t type, int32_t value)
+{
+    const jim_action a = { type, 0, 0, value };
+    return type >= JIM_ACTION_COUNT ? iso_post(0, &a) : -1;
+}
+
 /* config.log's write for an isolated module (ADR 0020): in its user mode, the line into the call's queue; the core
  * writes it out after the call (end), as the module whose call it was, whatever table it passed. */
 static int iso_log(const jim_log_service *log, uint32_t level, const char *text)
@@ -234,6 +248,7 @@ JIM_COLD void jim_isolate_config(const jim_module *m, jim_module_config *config)
     if (config->log) {
         config->log = &iso_log_service; /* ADR 0020: through the call's queue */
     }
+    jim_services_isolated(config); /* ADR 0020: the other services' tables, their requests through the queue too */
 }
 
 /* ---- the calls ---- */

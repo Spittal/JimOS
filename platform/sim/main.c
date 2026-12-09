@@ -61,7 +61,8 @@
  *   module load NAME|PATH    a module as a host library, into RAM (ADR 0018: the developer's push), added while the OS
  *                            runs, replacing the module of its id where it is: NAME is a library built beside the
  *                            simulator (modules/NAME.so), PATH any other, or a host module file (a .jmod: its header's
- *                            capabilities with it, ADR 0020; `jimos module push --target sim` writes one)
+ *                            capabilities with it, ADR 0020; `jimos module push --target sim` writes one;
+ *                            build:PATH: one the build made beside the simulator, build:jmod/ID.jmod)
  *   module unload ID         the module loaded with that id gone (its file's version back, if the folder has one)
  *   boot seed NAME|none      first in a session only (before any other command): as --seed
  *   seed NAME|none           the seed rules again with another default set (build/host/platform/sim/seed-NAME.bin),
@@ -1118,7 +1119,9 @@ static void run_line(char *line)
             (void)jim_os_module_unload(what, "");
         } else {
             char path[1400];
-            if (strchr(what, '/')) {
+            if (!strncmp(what, "build:", 6)) { /* a file the build made beside jimos-sim (a host module file) */
+                snprintf(path, sizeof path, "%s%s", exe_dir, what + 6);
+            } else if (strchr(what, '/')) {
                 snprintf(path, sizeof path, "%s", what);
             } else {
                 snprintf(path, sizeof path, "%smodules/%s.so", exe_dir, what);

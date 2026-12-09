@@ -107,6 +107,9 @@ platform.
 - A future feature (Bluetooth, a new sensor, the LEDs) adds a service and a capability, never a field every module
   sees.
 
+**Built so far:** `log` (E240), `radio` (E243). How each is built is in docs/modules.md, "The services", and
+`core/os/src/services.c`.
+
 **Order of building:** `log` first (the SDK needs it), then `radio` (moving what E212 put in the wrong place), `power`
 and `time` (new, read-only, small), `input` and `output`, then `transport` (the biggest move: every sequencer and the
 tape read it), then the Asked ones (`storage`, `midi`, then `tracks` and `album` with isolation for the tape, mixer

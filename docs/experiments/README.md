@@ -10349,3 +10349,45 @@ sim` writes `ID.jmod`.
 
 The unit wasn't used. A device push of an SDK-built module goes through a checkout's `jimos module push DIR --target
 device`, as for the tree's modules.
+
+## E243: The radio service; the FM module on it, the radio out of the module ABI (2026-12-09)
+
+ADR 0020's second service, and the shape the rest follow (`core/os/src/services.c`, `services.h`).
+
+**The table** (`jim/module.h`): `config->radio`, a `jim_radio_service`:
+- `state`: a `jim_radio_status` the core keeps current: `freq`, `freq_min`, `freq_max` (10 kHz), `rssi`, `snr`, `busy`.
+- `tune(radio, freq)` and `seek(radio, direction)`: 0 asked, -1 refused (outside the band, neither way, the queue full).
+  `jim_radio_tune` and `jim_radio_seek` check for null.
+- Given only to a module whose file declares `"capabilities": ["radio"]` (bit 9 of the header's requests word,
+  `JIM_MODFILE_CAP_RADIO`), and only where the platform has a receiver (`jim_hal_radio_status` answers).
+
+**What left the module ABI:** `JIM_ACTION_RADIO_TUNE` (16), `JIM_ACTION_RADIO_SEEK` (17), `jim_state.radio`,
+`jim_radio_state`, `JIM_RADIO_FREQ_MIN`/`MAX` (now `jim/hal.h`'s, the platform's band). `JIM_ACTION_COUNT` is 16.
+
+**How a request travels.** The reducer stays the one place that decides (ADR 0012):
+- A request is a host action, `JIM_ACTION_HOST_RADIO_TUNE` or `_SEEK` (`state.h`), which `config.post` never accepts.
+- Privileged: the table's function checks the value and posts it (`jim_audio_request`, from the audio path or the main
+  loop).
+- Isolated: the isolated table's function runs in user mode and writes the action into the call's queue beside its
+  posts (`jim_isolate_request`). After the call `end()` hands every action of a host type to `jim_services_request`,
+  which posts it only if the module's file declared the capability the request needs. A forged one is dropped.
+- The reducer records it for the main loop (as before), `radio_step` (moved from `os.c` to `services.c`) hands it to
+  the platform, and asks the receiver how it is: at once, then every 100 ms while the route is the radio.
+
+**The state** is no longer in the reducer: the main loop writes what the receiver reports straight into
+`jim_service_radio` and feeds `JIM_SIGNAL_RADIO`, so the page is drawn again when it changes. `JIM_ACTION_HOST_RADIO`
+is gone.
+
+**Isolate.c's edits** (told to the isolation lane): `jim_isolate_request` (new, 5 lines), the loop in `end()` routing
+host types to the services, one call in `jim_isolate_config` (`jim_services_isolated`).
+
+**Tests:**
+- `tests/test_services.c` (services.c alone, the rest stubbed): null without the capability or without a receiver;
+  requests checked and posted; an isolated module's requests only in its queue, posted after the call, refused without
+  the capability; the state and the signal following the receiver.
+- `tests/test_state.c`, `tests/test_inputs.c`: the reducer's host types; the FM module on a test's radio service,
+  keeping to a narrower band, still without the service.
+- `tests/ui/radio.jss` unchanged and passing (its goldens too). `tests/ui/radio_isolated.jss`: the FM module as an
+  ungranted file (`build:jmod/test/input_radio-1.0.1.jmod`, `module load build:PATH` new in the simulator) runs
+  isolated, tunes and seeks.
+- `tools/stack_calls.json`: `tune` and `seek` under `services`. The worst-case stack is unchanged: 3676 of 4080.

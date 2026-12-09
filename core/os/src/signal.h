@@ -29,7 +29,7 @@ typedef enum {
     JIM_SIGNAL_INPUT_MONITOR,
     JIM_SIGNAL_INPUT_GAIN,   /* the gain applied, half dB */
     JIM_SIGNAL_INPUT_ROUTE,  /* E212: JIM_ROUTE_*, the platform's input the input module hears */
-    JIM_SIGNAL_RADIO,        /* E212: the FM receiver's state, JIM_RADIO_PACK (state.h) */
+    JIM_SIGNAL_RADIO,        /* E212, E243: the radio service's state, packed (services.c): the frequency, signal, busy */
     /* from the platform */
     JIM_SIGNAL_JACKS,        /* JIM_JACK_IN | JIM_JACK_OUT (jim/hal.h), once the platform can tell */
     JIM_SIGNAL_BATTERY,      /* percent, -1 none */
