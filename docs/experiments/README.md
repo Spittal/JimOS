@@ -9947,3 +9947,43 @@ The chord spans two 10-second reports in each run, so the two reports are added.
   module linked in. Both runs code from SDRAM through the instruction cache (E109). The display's lateness counter
   read 1 in one window, as b4b9506's read 2 in one of its windows.
 - With chef present (the first start), chef took 111-119 per mille, as E219 measured.
+
+## E220: Loaded modules isolated: user mode, CPLB windows, the core timer's budget (2026-12-08)
+
+**Why.** The owner: "Loaded code needs a safety rule ... make sure that these modules are safe ... I want modules to
+be super performant". ADR 0019 (proposed) and SAFETY.md S10 (proposed) say what; this is the mechanism and its test.
+
+**The manuals.** PRM rev 2.2: user mode only with IPEND (bit 4 aside) zero, Table 3-1 p3-2; MMRs fault in user mode,
+p3-4; protected instructions, p16-3; RTI clears the highest IPEND bit, p4-50; `RETI = [SP++]` holds interrupts until
+the RTI, p4-63; deferred exceptions by RAISE, p4-82; EXCAUSE, Table 4-13 pp4-77 to 4-79; DCPLB_DATA's bits, p6-63;
+DCPLB_STATUS and DCPLB_FAULT_ADDR, pp6-67, 6-69 (crash.c read both STATUS registers as the fault addresses: fixed to
+0xFFE0000C and 0xFFE0100C); CYCLES writable in user mode, p21-29. HRM rev 1.2 ch. 11: the core timer (TCOUNT written
+only while stopped). Anomaly 05000494 (an EXCPT lost to an NMI): the return stub is `EXCPT 15; JUMP` to itself.
+
+**Built.** `isolate_entry.S` (the call, the return stub, the exception's and the timer's ends, IVG15 and IVG14 to
+rebuild the levels), `isolate.c` (the arena, windows in DCPLB 12-15, the timer and vectors), `crash_entry.S` (user-mode
+exceptions and arena misses sent to the isolated call's end; its save area kept in RETE, not USP, which a module owns),
+`cache.c` (no core page user-writable; DCPLB rotation ends at 11), the core's seam `jim/isolate.h` (a module watched,
+called, named and unloaded by the main loop). The test image `jimos-os-isolatetest` (`JIM_TEST_ISOLATE`): a gain
+module run isolated every audio block beside the same code called directly, an empty one for the call's cost, and five
+bad ones.
+
+**Result (the unit, RAM run, 6fff1d8).**
+- `bad_mmr` (reads DSPID, 0xFFE05000) from the audio path: "stopped: touched the hardware (FFE05000)" (EXCAUSE 0x23).
+- `bad_write` (writes a word of the core's L1 data): "wrote outside its memory (FF800078)"; the word unchanged.
+- `bad_spin` from the audio path, budget 0.5 ms: "took too long"; audio late 0.
+- `bad_spin_main` from the main loop, budget 100 ms: back after 40 003 224 cycles, its count 2 142 018 turns.
+- `bad_clock` (CYCLES + 2^30, then returns): returned 7, CYCLES moved 1284 over the call: repaired, not a fault.
+- Each named, the unload hook called, the OS on: audio "late 0" throughout, the screen drawing.
+- Costs (cycles, 2 s windows, about 700 blocks each): an empty callback isolated from the audio path 800 min / 810
+  mean, after another module (windows put in) 765 / 863, direct 1; from the main loop 666; the gain over 128 frames
+  isolated 3430 mean (2550 min), direct 1763 (1501). About 0.07 % of a block a call.
+
+**First run's bugs, fixed.** The trampoline tested TCNTL's value where it meant the levels, so a main-loop call RTI'd
+twice and faulted on its own STI in user mode (0x2E at the call's `.Lu_last`); that also left `empty` dead, and the
+177 cycles first measured were a dead module's refusal. Write-through windows cost the gain about 2000 cycles a call:
+the windows are now write-back.
+
+**Not done.** Services from a module (all are plain calls, run in user mode: only pure ones work); IVHW still restarts
+the unit; the loader's use of the seam (`jim_os_module_unload` as the hook, the arena's place); ICPLB narrowing to the
+module's own code; a static `.jmod` check; the call's cost down (three events per call).
