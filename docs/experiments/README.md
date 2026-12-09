@@ -11150,7 +11150,15 @@ everything. Until now the grant of privileges stood for every Asked capability. 
 use it; numbered after them: E269 was another lane's.)
 
 **The grants file** (`system/privileged`, the owner's to read and edit in disk mode): a line is
-`<crc> <id> privileged` or `<crc> <id> storage screen-set` (the Asked capabilities granted, by their manifest names).
+`<crc> <id> privileged` or `grant <crc> <id> storage screen-set` (the Asked capabilities granted, by their manifest
+names).
+- **Why two kinds of line.** A first version wrote capabilities as `<crc> <id> storage`. The JimOS before this
+  (0.1.4 as installed on the unit) reads any line that starts with a CRC as a grant of privileges and ignores what
+  follows the id: a unit taken back to it, or running it from flash after a newer image run from RAM wrote the file,
+  would have run a module granted "storage" as privileged. It skips a line that doesn't start with eight hex digits,
+  so a capability's line starts with "grant", and a line starting with a CRC grants privileges or nothing in the new
+  parser too. Found by reading the old parser before the first run on the unit; tested (`capabilities_granted`,
+  `tools/test_module_grants.py`: no written line that starts with a CRC is anything but privileges).
 - The old `<crc> <id>` (nothing after the id) reads as privileged, for good: no unit loses a grant. It is written back
   with the word the next time the file is written.
 - A line whose words are none of them grantable is no grant (a first version wrote it back as the bare old form:

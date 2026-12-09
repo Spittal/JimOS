@@ -93,11 +93,22 @@ static void capabilities_granted(void)
     jim_privilege_reset();
     const char *text = "deadbeef org.jimos.chef\n"                    /* the format before E273: privileged */
                        "11111111 org.jimos.halo privileged\n"
-                       "0123abcd com.example.notes storage screen-set # both\n"
-                       "22222222 com.example.one storage\n"
-                       "33333333 com.example.odd storage transport flying\n" /* an Open one and an unknown: left out */
-                       "44444444 com.example.none nothing\n";
+                       "grant 0123abcd com.example.notes storage screen-set # both\n"
+                       "grant 22222222 com.example.one storage\n"
+                       "grant 33333333 com.example.odd storage transport flying\n" /* an Open one, an unknown: left out */
+                       "44444444 com.example.none nothing\n"
+                       /* a capability on a line that starts with a CRC: a JimOS before E273 would read that line
+                        * as privileges, so it grants nothing here either; nor privileges on a "grant" line */
+                       "66666666 com.example.bare storage\n"
+                       "grant 77777777 com.example.up privileged\n"
+                       "grant 88888888 com.example.wordless\n";
     CHECK_EQ_I(jim_privilege_parse(text, length(text)), 5);
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.bare", 0x66666666u), 0);
+    CHECK(!jim_os_module_granted("com.example.bare", 0x66666666u));
+    CHECK(!jim_os_module_granted("com.example.up", 0x77777777u));
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.up", 0x77777777u), 0);
+    CHECK(!jim_os_module_granted("com.example.wordless", 0x88888888u));
+    CHECK_EQ_I(jim_os_module_granted_caps("com.example.wordless", 0x88888888u), 0);
     CHECK(jim_os_module_granted("org.jimos.chef", 0xDEADBEEFu));
     CHECK(jim_os_module_granted("org.jimos.halo", 0x11111111u));
     CHECK_EQ_I(jim_os_module_granted_caps("org.jimos.halo", 0x11111111u), JIM_MODFILE_CAPS_ASKED); /* all of them */
@@ -143,6 +154,23 @@ static void capabilities_granted(void)
         said |= !want[k];
     }
     CHECK(said);
+    /* what a JimOS before E273 makes of the file (it reads a line that starts with a CRC as privileges, and nothing
+     * after the id): no line of capabilities starts with one */
+    for (uint32_t i = 0; i < n; i++) {
+        if (i == 0 || out[i - 1u] == '\n') {
+            uint32_t end = i, hex = 0;
+            while (end < n && out[end] != '\n') {
+                end++;
+            }
+            while (i + hex < end && ((out[i + hex] >= '0' && out[i + hex] <= '9') ||
+                                     (out[i + hex] >= 'a' && out[i + hex] <= 'f'))) {
+                hex++;
+            }
+            if (hex == 8u) { /* such a line ends in "privileged" */
+                CHECK(end - i > 11u && out[end - 10u] == 'p' && out[end - 1u] == 'd');
+            }
+        }
+    }
     jim_privilege_reset();
     CHECK_EQ_I(jim_privilege_parse(out, n), 4);
     CHECK(jim_os_module_granted("org.jimos.chef", 0xDEADBEEFu));

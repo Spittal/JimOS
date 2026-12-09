@@ -118,8 +118,10 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   number (0 the core). It is per module, not per copy: two copies of one module share it.
 - **An Asked request of an Open service is its own table** (`screen-set`: `config->screen_set`), null until granted,
   so one capability is always one pointer.
-- **Grants** (E273): a line of `system/privileged` is `<crc> <id> privileged` or `<crc> <id> storage screen-set`; the
-  older `<crc> <id>` still reads as privileged and is written back with the word. A pushed copy is granted for itself
+- **Grants** (E273): a line of `system/privileged` is `<crc> <id> privileged` or `grant <crc> <id> storage
+  screen-set`; the older `<crc> <id>` still reads as privileged and is written back with the word. Capabilities have
+  their own kind of line because a JimOS from before E273 reads a line starting with a CRC as privileges, whatever
+  follows the id, and skips any other. A pushed copy is granted for itself
   (`push --grant`). An ungranted Asked capability is a null table and a line in the log; the module loads.
 - **`storage`** (E270): `data/<id>/`, flat; names by the store's rule, 24 characters; a file 32 KB, 32 files, 256 KB a
   module (a constant: the owner's own figure per unit isn't built). Writes and removes are rationed, 16 at once
@@ -195,7 +197,7 @@ limit on names stays: it is the screen's.
 
 - The ABI changes (the radio's actions and state leave, the services come). Under the reset to 1 (until 1.0.0) every
   module is rebuilt with the OS, so this costs nothing but the rebuild.
-- The grant file holds capabilities as well as privileges: `<crc> <id> <capability>...`.
+- The grant file holds capabilities as well as privileges: `grant <crc> <id> <capability>...`.
 - `jimos module info` and the unit's module list show each module's capabilities and which are granted.
 - The input modules, the EQ, the mixer, the recorder and the tape change: their flags become roles and capabilities,
   and the FM module uses `config->radio`.

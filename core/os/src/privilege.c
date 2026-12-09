@@ -12,12 +12,16 @@
  * none until granted again (the seeder re-grants its own updates). The grants live in the storage's
  * system/privileged, one module a line ('#' starts a comment):
  *
- *     <crc, 8 hex digits> <id> <what>...        what: "privileged", or Asked capabilities by name
+ *     <crc, 8 hex digits> <id> privileged              privileges
+ *     grant <crc> <id> <capability>...                 Asked capabilities, by name
  *     deadbeef org.jimos.chef privileged
- *     0123abcd com.example.notes storage screen-set
+ *     grant 0123abcd com.example.notes storage screen-set
  *
  * A line with nothing after the id is the format before E273, and means privileged: read so for good, and written
- * with the word the next time the core writes the file. A word the core doesn't know is left out (and logged). Read at
+ * with the word the next time the core writes the file. Capabilities have a line of their own kind, starting with
+ * "grant", because a JimOS from before E273 reads any line that starts with a CRC as privileges and whatever follows
+ * the id as nothing: it must not find a capability's grant there (it skips a line that doesn't start with a CRC). So
+ * a line starting with a CRC grants privileges or nothing, here too. A word the core doesn't know is left out (and logged). Read at
  * start and whenever the storage changes, written after a change (once a main-loop pass at most). No module can reach
  * the file: the storage service gives a module its own folder only (data/<id>/); the owner may edit it in disk mode:
  * it's their unit. Main loop only.
@@ -129,6 +133,15 @@ JIM_COLD unsigned jim_privilege_parse(const char *text, uint32_t bytes)
         while (i < end && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r')) {
             i++;
         }
+        int by_name = 0; /* a "grant" line: capabilities; any other: privileges */
+        if (end - i > 6u && text[i] == 'g' && text[i + 1u] == 'r' && text[i + 2u] == 'a' && text[i + 3u] == 'n' &&
+            text[i + 4u] == 't' && (text[i + 5u] == ' ' || text[i + 5u] == '\t')) {
+            by_name = 1;
+            i += 5u;
+            while (i < end && (text[i] == ' ' || text[i] == '\t')) {
+                i++;
+            }
+        }
         uint32_t crc = 0, digits = 0;
         while (i < end && is_hex(text[i]) && digits < 8u) {
             crc = crc << 4 | hex_value(text[i++]);
@@ -155,7 +168,10 @@ JIM_COLD unsigned jim_privilege_parse(const char *text, uint32_t bytes)
                     w++;
                 }
                 if (w > i) {
-                    const uint32_t g = word_grant(text + i, w - i);
+                    uint32_t g = word_grant(text + i, w - i);
+                    /* each kind of line grants its own kind: privileges never on a "grant" line, and a capability
+                     * never on a line an older JimOS would read as privileges */
+                    g = by_name ? (g == JIM_PRIVILEGE_ALL ? 0u : g) : (g == JIM_PRIVILEGE_ALL ? g : 0u);
                     if (!g) {
                         jim_hal_log(JIM_LOG_WARN, "privilege", "a grant names something that can't be granted: left out");
                     }
@@ -164,7 +180,7 @@ JIM_COLD unsigned jim_privilege_parse(const char *text, uint32_t bytes)
                 }
                 i = w;
             }
-            if (n && (caps || !words)) { /* words of which none can be granted: no grant, never privileges */
+            if (n && (caps || (!words && !by_name))) { /* words of which none can be granted: no grant */
                 pv.grant[pv.count].caps = words ? caps : JIM_PRIVILEGE_ALL; /* none: the old format, privileged */
                 pv.grant[pv.count++].crc = crc;
             }
@@ -309,8 +325,9 @@ JIM_COLD int jim_os_module_revoke(const char *id)
 JIM_COLD uint32_t jim_privilege_text(char *out, uint32_t max)
 {
     uint32_t n = 0;
-    const char *head = "# JimOS grants (ADR 0019, 0020): <file CRC-32> <module id> <granted>..., one module a line.\n"
-                       "# granted: privileged (it runs as JimOS's own code), or capabilities: storage screen-set\n";
+    const char *head = "# JimOS grants (ADR 0019, 0020), one module a line.\n"
+                       "# <file CRC-32> <module id> privileged          it runs as JimOS's own code\n"
+                       "# grant <file CRC-32> <module id> storage ...   the capabilities it asked the owner for\n";
     for (const char *p = head; *p && n + 1u < max; p++) {
         out[n++] = *p;
     }
@@ -320,6 +337,9 @@ JIM_COLD uint32_t jim_privilege_text(char *out, uint32_t max)
             continue; /* nothing granted: no line (a line without words would read as privileged) */
         }
         jim_hex(hex, pv.grant[i].crc, 8);
+        for (const char *p = pv.grant[i].caps == JIM_PRIVILEGE_ALL ? "" : "grant "; *p && n + 1u < max; p++) {
+            out[n++] = *p; /* capabilities: a line an older JimOS skips (above) */
+        }
         for (unsigned k = 0; hex[k] && n + 1u < max; k++) {
             out[n++] = (char)(hex[k] >= 'A' && hex[k] <= 'F' ? hex[k] | 0x20 : hex[k]);
         }

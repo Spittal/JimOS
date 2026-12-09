@@ -44,8 +44,10 @@ def main() -> int:
     old = (b"# a comment\n"
            b"deadbeef org.jimos.chef\n"                      # the format before E273: privileged
            b"11111111 org.jimos.halo privileged\n"
-           b"0123ABCD com.example.notes storage screen-set # both\n"
-           b"22222222 com.example.odd storage transport flying\n"  # an Open one, an unknown one: left out
+           b"grant 0123ABCD com.example.notes storage screen-set # both\n"
+           b"grant 22222222 com.example.odd storage transport flying\n"  # an Open one, an unknown one: left out
+           b"66666666 com.example.bare storage\n"   # a capability where an older JimOS reads privileges: nothing
+           b"grant 77777777 com.example.up privileged\n"  # nor privileges on a grant line
            b"123 too.short\n")
     store = Store({loader.GRANTS: old})
     grants = loader.grants_of(store)
@@ -54,6 +56,8 @@ def main() -> int:
     check("capabilities", grants["com.example.notes"], ("0123abcd", {"storage", "screen-set"}))
     check("only what can be granted", grants["com.example.odd"], ("22222222", {"storage"}))
     check("a short CRC isn't a grant", "too.short" in grants, False)
+    check("a capability on a privileges line grants nothing", "com.example.bare" in grants, False)
+    check("privileges on a grant line grant nothing", "com.example.up" in grants, False)
     check("no file: no grants", loader.grants_of(Store({})), {})
 
     # a capability added to the same file; another file of that id loses the old one's grants
@@ -69,7 +73,11 @@ def main() -> int:
     text = store.files[loader.GRANTS].decode()
     check("its head", text.startswith(loader.GRANTS_HEAD), True)
     check("the old line now says privileged", "deadbeef org.jimos.chef privileged\n" in text, True)
-    check("capabilities in the core's order", "0123abcd com.example.notes screen-set storage\n" in text, True)
+    check("capabilities in the core's order", "grant 0123abcd com.example.notes screen-set storage\n" in text, True)
+    for written in text.splitlines():  # what a JimOS before E273 reads as privileges: only what is
+        first = written.split()[0] if written.split() else ""
+        if len(first) == 8 and all(c in "0123456789abcdef" for c in first):
+            check("a line starting with a CRC is privileges", written.endswith(" privileged"), True)
     check("nothing granted: no line", "com.example.empty" in text, False)
     again = loader.grants_of(store)
     del grants["com.example.empty"]

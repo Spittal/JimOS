@@ -43,9 +43,10 @@ CAPS: Asked capabilities by name, commas between (storage,screen-set), or `all`:
 Grants (ADR 0019, ADR 0020 section 1, SAFETY.md S10): a module file runs isolated, with the Open capabilities its
 manifest declares. Its manifest may ask for more ("privileged": true; an Asked capability in "capabilities"); only the
 owner's grant gives it: these verbs, or for privileges a yes on the unit when it first loads. The grants are the
-unit's system/privileged, a text file, one module a line: "<file CRC-32> <id> <granted>...", where granted is
-"privileged" or capabilities' names ("0123abcd com.example.notes storage"). A line with nothing after the id (the
-format before E273) means privileged.
+unit's system/privileged, a text file, one module a line: "<file CRC-32> <id> privileged", or for capabilities
+"grant <file CRC-32> <id> <names>" ("grant 0123abcd com.example.notes storage"). A line with nothing after the id
+(the format before E273) means privileged. Capabilities have their own kind of line because a JimOS from before
+E273 reads any line that starts with a CRC as privileges.
 
 MODULE: a .jmod, or a module's folder (modules/chef, or chef), built first: the Blackfin library, then tools/mkjmod.py.
 Exit status: 0 done, 1 refused (by the unit, or a bad file), 2 bad usage or a build failure.
@@ -70,8 +71,9 @@ MODULE_VALUE_GRANTED = 0x7E59  # the same with a third word: the Asked capabilit
 CHUNK = 56  # as tools/jimos.py's run: op1emu's EP0 FIFO holds 64 with the setup packet
 FOLDER = "modules"
 GRANTS = "system/privileged"  # core/os/src/privilege.h
-GRANTS_HEAD = ("# JimOS grants (ADR 0019, 0020): <file CRC-32> <module id> <granted>..., one module a line.\n"
-               "# granted: privileged (it runs as JimOS's own code), or capabilities: storage screen-set\n")
+GRANTS_HEAD = ("# JimOS grants (ADR 0019, 0020), one module a line.\n"
+               "# <file CRC-32> <module id> privileged          it runs as JimOS's own code\n"
+               "# grant <file CRC-32> <module id> storage ...   the capabilities it asked the owner for\n")
 PRIVILEGED = "privileged"  # as privilege.c writes them
 
 
@@ -260,19 +262,30 @@ def grants_of(store) -> dict[str, tuple[str, set[str]]]:
     except OSError:
         return {}
     found = {}
+    asked = set(tool("mkjmod").ASKED)
     for line in text.splitlines():
         words = line.split("#", 1)[0].split()
+        by_name = bool(words) and words[0] == "grant"  # capabilities: a line a JimOS before E273 skips (privilege.c)
+        words = words[1:] if by_name else words
         if len(words) >= 2 and len(words[0]) == 8 and all(c in "0123456789abcdefABCDEF" for c in words[0]):
-            known = set(tool("mkjmod").ASKED) | {PRIVILEGED}
-            found[words[1]] = (words[0].lower(), {w for w in words[2:] if w in known} if len(words) > 2
-                               else {PRIVILEGED})
+            if by_name:
+                what = {w for w in words[2:] if w in asked}
+            else:  # privileges, or nothing: never a capability on a line an older JimOS reads as privileges
+                what = {PRIVILEGED} if len(words) == 2 or PRIVILEGED in words[2:] else set()
+            if what:
+                found[words[1]] = (words[0].lower(), what)
     return found
 
 
 def grants_text(grants: dict[str, tuple[str, set[str]]]) -> str:
-    order = [PRIVILEGED] + list(tool("mkjmod").ASKED)
-    return GRANTS_HEAD + "".join(f"{crc} {i} {' '.join(w for w in order if w in what)}\n"
-                                 for i, (crc, what) in grants.items() if what)
+    asked = list(tool("mkjmod").ASKED)
+
+    def line(i: str, crc: str, what: set[str]) -> str:
+        if PRIVILEGED in what:
+            return f"{crc} {i} {PRIVILEGED}\n"
+        return f"grant {crc} {i} {' '.join(w for w in asked if w in what)}\n"
+
+    return GRANTS_HEAD + "".join(line(i, crc, what) for i, (crc, what) in grants.items() if what)
 
 
 def write_grants(store, grants: dict[str, tuple[str, set[str]]]) -> None:

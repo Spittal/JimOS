@@ -92,7 +92,7 @@ enum {
 #define JIM_MODFILE_CAP_STORAGE 0x100000u /* "storage": its own folder, data/<id>/ (Asked: the owner grants it; E270) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
 /* The Asked tier's (ADR 0020, section 1): given only once the owner has granted them, each by itself, to that file
- * (its id and CRC: privilege.c's grants, `<crc> <id> <capability>...`), or to a file granted privileges (which has
+ * (its id and CRC: privilege.c's grants, `grant <crc> <id> <capability>...`), or to a file granted privileges (which has
  * all its manifest declares). The loader takes the others from the capabilities a module is given (modules.c). */
 #define JIM_MODFILE_CAPS_ASKED (JIM_MODFILE_CAP_SCREEN_SET | JIM_MODFILE_CAP_STORAGE)
 
