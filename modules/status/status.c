@@ -1,6 +1,6 @@
 /*
  * Status: a utility page (ADR 0015) showing what the core's services say about the unit (ADR 0020, E244-E247): the
- * time and the date, the time since start, the battery, the input channel and its level. It reads each service's state as it draws and asks for
+ * time and the date, the time since start, the battery, the input channel and the output with their levels, the load. It reads each service's state as it draws and asks for
  * nothing; a service it wasn't given (the capability not declared, or a platform without the hardware) shows as "none".
  * It is the services' example: each line is one `service->state` read.
  */
@@ -15,6 +15,7 @@ typedef struct status_state {
     const jim_power_service *power; /* the core's tables (not into this state), or null */
     const jim_time_service *time;
     const jim_input_service *input;
+    const jim_output_service *output;
 } status_state;
 
 #define ROW_H 16
@@ -28,6 +29,7 @@ JIM_COLD static void init(void *state, const jim_module_config *config)
     s->power = config->power;
     s->time = config->time;
     s->input = config->input;
+    s->output = config->output;
 }
 
 JIM_COLD static void handle_event(void *state, const jim_event *event)
@@ -173,6 +175,39 @@ JIM_COLD static void input_rows(const status_state *s, const jim_canvas *c, int 
     level_row(c, x, y + ROW_H, "status.input_level", in->peak);
 }
 
+JIM_COLD static void output_rows(const status_state *s, const jim_canvas *c, int x, int y)
+{
+    char text[TEXT_MAX];
+    if (!s->output) {
+        row(c, x, y, "output", "none", JIM_UI_DIM);
+        return;
+    }
+    const jim_output_status *o = s->output->state;
+    text[0] = 0;
+    jim_str_append(text, sizeof text, o->speaker ? "speaker" : "speaker off");
+    if (o->cable) {
+        jim_str_append(text, sizeof text, "  cable");
+    }
+    if (o->volume >= 0) {
+        jim_str_append(text, sizeof text, "  volume ");
+        number(text, (o->volume + 5) / 10);
+        jim_str_append(text, sizeof text, " %");
+    }
+    jim_str_append(text, sizeof text, o->usb_input ? "  usb: input" : "");
+    row(c, x, y, "output", text, JIM_UI_TEXT);
+    level_row(c, x, y + ROW_H, "status.output_level", o->peak);
+    text[0] = 0;
+    if (o->load < 0) {
+        jim_str_append(text, sizeof text, "not measured");
+    } else {
+        number(text, o->load / 10);
+        jim_str_append(text, sizeof text, ".");
+        number(text, o->load % 10);
+        jim_str_append(text, sizeof text, " %");
+    }
+    row(c, x, y + 2 * ROW_H, "load", text, o->load < 0 ? JIM_UI_DIM : JIM_UI_TEXT);
+}
+
 JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
 {
     const status_state *s = state;
@@ -182,6 +217,7 @@ JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
     time_rows(s, canvas, x, y);
     power_row(s, canvas, x, y + 2 * ROW_H);
     input_rows(s, canvas, x, y + 3 * ROW_H);
+    output_rows(s, canvas, x, y + 5 * ROW_H);
 }
 
 /* The seconds and the levels move by themselves (the time's signal follows the minute, a level has none): drawn every
@@ -189,7 +225,7 @@ JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
 JIM_COLD static int animating(const void *state)
 {
     const status_state *s = state;
-    return s->time != 0 || s->input != 0;
+    return s->time != 0 || s->input != 0 || s->output != 0;
 }
 
 const jim_module jim_engine_status = {
@@ -199,7 +235,7 @@ const jim_module jim_engine_status = {
     .name = "status",
     .state_size = sizeof(status_state),
     .state_align = _Alignof(status_state),
-    .help = { "what the unit says of itself:", "the time, the battery, the input" },
+    .help = { "what the unit says of itself:", "the time, the battery,", "the input, the output, the load" },
     .init = init,
     .handle_event = handle_event,
     .draw = draw,

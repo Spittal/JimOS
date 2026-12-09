@@ -756,11 +756,13 @@ static void test_motion(void)
  * the gain applied comes back in the service's state. */
 static int (*seen_post)(const void *self, const jim_action *action);
 static const jim_input_service *seen_input;
+static const jim_output_service *seen_output;
 static void gain_init(void *state, const jim_module_config *config)
 {
     one_init(state, config);
     seen_post = config->post;
     seen_input = config->input;
+    seen_output = config->output;
 }
 static const jim_module hearing_gain = {
     .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH, .id = "test.hears", .name = "hears",
@@ -835,8 +837,26 @@ static void test_input_gain(void)
         block();
     }
     CHECK_EQ_I(seen_input->state->peak, 0);
+    /* E247: the master's level, measured since a module was given the output service (this one): the input, heard,
+     * reaches the master */
+    CHECK(seen_output != 0);
+    if (seen_output) {
+        CHECK_EQ_I(seen_output->state->peak, 0);
+        CHECK_EQ_I(jim_input_monitor(seen_input, 1), 0);
+        block();
+        jim_os_audio_in(loud, loud, 256);
+        block();
+        jim_os_audio_in(0, 0, 0);
+        CHECK(seen_output->state->peak <= 0x3FFFu && seen_output->state->peak > 0x3E00u);
+        CHECK_EQ_I(jim_input_monitor(seen_input, 0), 0);
+        for (int i = 0; i < 440; i++) {
+            block();
+        }
+        CHECK_EQ_I(seen_output->state->peak, 0);
+    }
     seen_post = 0;
     seen_input = 0;
+    seen_output = 0;
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
     block();
 }

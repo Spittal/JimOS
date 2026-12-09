@@ -10507,3 +10507,51 @@ new actions and the service; the library's and the sampler's tests with a servic
 `tests/ui/radio_isolated.jss` (an isolated module's gain through the queue, monitoring on its page);
 `tests/ui/status.jss` (the status utility's input rows: the route, the gain, a WAV as the platform's input and its
 level falling, a cable making the line in the input).
+
+## E247: The output service; the master's level measured; the volume knob read (2026-12-09)
+
+`config->output`, a `jim_output_service` with only a state: `speaker`, `cable`, `usb_input`, `volume`, `load`, `peak`.
+Capability `output` (bit 13, `JIM_MODFILE_CAP_OUTPUT`), Open, read only. Switching the speaker or what USB carries is
+ADR 0020's `output-set`, later (Asked).
+
+- **Speaker, cable, USB out:** from the core's signals: `JIM_SIGNAL_SPEAKER` (os.c's own decision: off with a cable in
+  the output jack), `JIM_SIGNAL_JACKS`, and the new `JIM_SIGNAL_USB_OUT`, which the setting "usb out" feeds.
+- **The volume knob:** `jim_hal_volume()` (E245's commit added it), 0-1000 or -1, asked ten times a second, and a
+  signal (`JIM_SIGNAL_VOLUME`): a page showing it is drawn again when a hand moves the knob. On the OP-1 it is
+  `volume.c`'s `jim_volume_position`: the knob's last reading (the one `jim_volume_poll` already takes for the codec's
+  headphone volume, with its 2-count hysteresis), as travel over the measured span. No new chip access: the value was
+  already read. The simulator has none until `volume N`. Not checked on the unit yet.
+- **The load:** `jim_os_cpu_total()` where the platform has a cycle counter (per mille, the bottom bar's), else -1.
+- **The master's level** (`peak`): the same measure as the input's (E246), on what leaves the core at the end of each
+  chunk (after the master's effects, the click and the recorder). Measured only once a module has been given the
+  service (`jim_audio_meter_output`): the default set has none, so it costs the default set nothing.
+  - **Cost** (`bench_os_audio`, Blackfin simulator cycles, compiled code in L1, a 128-frame block, one channel heard):
+    not measured 3312 (E246's 3298 + 14: the flag's test, twice a block); measured 4762: 11.3 cycles a frame, 0.12 %
+    of the CPU at 44.1 kHz. The bench's modules are linked in, so they hold every capability and its figures now
+    include it. Not measured on the unit.
+  - L1: code +90 bytes, data +5. The stack's worst case unchanged (3676 of 4080).
+- **`modules/status`** now shows every service's state: the time, the time since start, the battery, the input (route,
+  gain, heard, cable) and its level, the output (speaker, cable, volume, USB) and its level, the load. Its golden,
+  `tests/ui/golden/status.png`, is new: looked at (eight rows, the two level bars, nothing under the bottom bar).
+
+**Tests:** `tests/test_services.c` (given only with the capability, and the meter asked for only then; the state
+following the signals; the knob and the load asked ten times a second, the knob signalled and kept to 0-1000, the load
+not signalled); `tests/test_graph.c` (the master's level through the real core: the input, heard, reaches it; it falls
+to 0); `modules/status/tests/test_status.c`; `tests/ui/status.jss` (the knob, headphones in and out, the input heard
+and its level on the master).
+
+**What `transport` will take** (ADR 0020's next, left for its own step):
+- A `jim_transport_service`: the state `jim_transport` as it is (the clock's ticks, tempo, rate, grid, armed,
+  recording) plus the groove and `changed_by`; the requests tempo, meter, rate, start, stop, arm, record, locate,
+  groove. `jim_state` is then only the transport, so the service's state can be the same memory: published once a
+  chunk under its serial as now, with `jim_state_read` becoming the service's read for the main loop.
+- `config.state` and `config.post` leave the ABI with actions 1-9; the safe area (action 10, one utility's) becomes a
+  `screen-set` request. `post`'s `self` (who asked, `changed_by`) has to survive: the tape and the sequencers tell
+  their own change from another's by it, so the table a module is given must carry who it was given to (a table a
+  module, or the asker passed as the service pointer's owner).
+- Every module that reads `config->state` or posts, eight today: the tape, endless, arp, the metronome (the clock),
+  delay, lfo and fwfft (tempo-synced), and the safe area utility; their tests, which go through
+  `tests/support/state_host.h`; the core's own tests of `post`; docs/modules.md's contract pages and
+  docs/plans/core-state.md.
+- The isolated path already carries requests (the call's queue); isolated `post` and its `real_post` go away with it.
+- The reducer, the action queue and ADR 0012 stay: the service is their face, as the input's is.

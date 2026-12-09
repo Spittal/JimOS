@@ -77,6 +77,7 @@ enum {
 #define JIM_MODFILE_CAP_POWER 0x400u /* "power": the battery and USB power, read only (Open) */
 #define JIM_MODFILE_CAP_TIME 0x800u  /* "time": the date, the time of day, the time since start, read only (Open) */
 #define JIM_MODFILE_CAP_INPUT 0x1000u /* "input": the input channel: route, gain, monitoring, level (Open) */
+#define JIM_MODFILE_CAP_OUTPUT 0x2000u /* "output": the speaker, the jack, the volume, the master's level, read only (Open) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
 
 typedef struct jim_modfile_info {

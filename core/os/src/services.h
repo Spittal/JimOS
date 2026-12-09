@@ -21,6 +21,9 @@ extern jim_time_status jim_service_time;
 /* The input's: route, monitor and the gains published by the audio path before each chunk (audio.c, from the reducer's),
  * the peak measured there; the cable is the main loop's. */
 extern jim_input_status jim_service_input;
+/* The output's: the main loop's but the peak, which the audio path measures once a module has been given the service
+ * (jim_audio_meter_output). */
+extern jim_output_status jim_service_output;
 
 /* At start (jim_os_start): which services this platform has, their states at their starting values. */
 void jim_services_init(uint32_t now_ms);

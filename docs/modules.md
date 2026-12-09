@@ -25,7 +25,7 @@ own shape:
   - You get one only when `module.json` declares its **capability**. Without it the pointer is null.
   - Open capabilities are always granted. Asked ones need the owner's yes. Privileged means everything, and only the
     owner grants it (ADR 0020, section 1).
-  - Built so far: `log`, `radio`, `power`, `time`, `input`.
+  - Built so far: `log`, `radio`, `power`, `time`, `input`, `output`.
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
 calls, so keep no pointers into it.
@@ -128,7 +128,7 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 - `description` is one line, at most 160 characters. `name` is at most 12 (`JIM_NAME_MAX`).
 - Optional fields:
   - `capabilities`: the services you use (ADR 0020). Each is written into the file's header, in the requests word's
-    bits 8-31. Known: `log`, `radio`, `power`, `time`, `input` (all Open). A name ADR 0020 plans but JimOS doesn't build yet is refused, saying so.
+    bits 8-31. Known: `log`, `radio`, `power`, `time`, `input`, `output` (all Open). A name ADR 0020 plans but JimOS doesn't build yet is refused, saying so.
   - `bulk_min`: the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or nothing).
   - `cpu`, once the measuring tool exists (ADR 0016 section 4).
   - `"privileged": true`, to ask for privileges. Only the owner grants them.
@@ -221,6 +221,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->radio` | `radio` | `freq`, `freq_min`, `freq_max` (10 kHz), `rssi`, `snr`, `busy` | `jim_radio_tune(radio, freq)`, `jim_radio_seek(radio, direction)` |
 | `config->power` | `power` | `percent`, `charging`, `low`, `usb` | none |
 | `config->time` | `time` | `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `set`, `day_seconds`, `uptime_s` | none (setting the clock: later, the owner's grant) |
+| `config->output` | `output` | `speaker`, `cable`, `usb_input`, `volume`, `load`, `peak` | none (the speaker and USB out: later, the owner's grant) |
 | `config->input` | `input` | `route`, `monitor`, `cable`, `gain_half_db`, `gain_applied`, `peak` | `jim_input_route(input, route)`, `jim_input_gain(input, half_db)`, `jim_input_monitor(input, on)`, `jim_input_take(input, id)` |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
@@ -314,6 +315,26 @@ jim_input_gain(s->input, 12);                           /* +6 dB asked; s->input
   before each chunk. A request lands before the next chunk; the platform's part (the input switched, the gain set)
   follows in the main loop.
 - The mic, line, USB and radio inputs, the library and both samplers are built on it.
+
+**`output`** (Open): what the unit's sound goes out through, and how loud it is. Read only.
+
+```c
+s->output = config->output;                             /* in init */
+const uint32_t level = s->output ? s->output->state->peak : 0;   /* the master's, 0-32767 */
+```
+
+- `state->speaker` is 1 while the built-in speaker plays; `state->cable` is 1 with a cable in the output jack (the
+  core turns the speaker off then).
+- `state->usb_input` is 1 when a computer hears the input over USB audio and not the master (the setting "usb out").
+- `state->volume` is the volume knob, 0 (down) to 1000 (up), or -1 on a platform that reads none. What the knob does
+  to the sound is the platform's: the core's sound is the same at any position.
+- `state->peak` is the master's level, 0 to 32767: what leaves the core (after the master's effects, the click and
+  the recorder, before the volume knob), each 64 frames' peak, falling to a third in 0.2 s. The core starts measuring
+  when the first module is given this service.
+- `state->load` is the audio path's share of its time over the last second, per mille (the bottom bar's meter), or -1
+  where the platform can't measure it.
+- `peak` and `load` have no change signal: a page showing them says `animating`.
+- `modules/status` shows all of it.
 
 ## Drawing
 

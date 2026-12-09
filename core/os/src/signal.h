@@ -37,6 +37,8 @@ typedef enum {
     JIM_SIGNAL_POWER,        /* E244: the power service's other facts: low | on USB power << 1 */
     JIM_SIGNAL_TIME,         /* E245: the time service's state to the minute: minute of the day | day << 11 | month << 16
                               * | (year - 2000) << 20 | set << 28 (the seconds aren't signalled) */
+    JIM_SIGNAL_USB_OUT,      /* E247: 1 a computer hears the input over USB audio, 0 the master (the setting) */
+    JIM_SIGNAL_VOLUME,       /* E247: the volume knob, 0-1000, -1 none (the output service's) */
     /* the OS's own */
     JIM_SIGNAL_LOAD_SHOWN,   /* the bottom bar's load meter as it looks (its fill and colour) */
     JIM_SIGNAL_SPEAKER,      /* 1 the speaker plays, 0 it is off (a cable in the output jack) */
@@ -47,7 +49,7 @@ typedef enum {
 
 typedef void (*jim_signal_effect_fn)(int32_t now, int32_t was);
 
-/* Every signal to its starting value (0, the battery and charging -1, the speaker 1), the revision 0, no effects. */
+/* Every signal to its starting value (0, the battery, charging and volume -1, the speaker 1), the revision 0, no effects. */
 void jim_signals_init(void);
 int32_t jim_signal_get(jim_signal s);
 /* A new value: kept, the revision bumped, the signal's effects run (in the order registered). The same: nothing. */

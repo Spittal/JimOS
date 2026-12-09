@@ -107,7 +107,7 @@ platform.
 - A future feature (Bluetooth, a new sensor, the LEDs) adds a service and a capability, never a field every module
   sees.
 
-**Built so far:** `log` (E240), `radio` (E243), `power` (E244), `time` (E245), `input` (E246). How each is built is in docs/modules.md, "The services", and
+**Built so far:** `log` (E240), `radio` (E243), `power` (E244), `time` (E245), `input` (E246), `output` (E247). How each is built is in docs/modules.md, "The services", and
 `core/os/src/services.c`.
 
 **Order of building:** `log` first (the SDK needs it), then `radio` (moving what E212 put in the wrong place), `power`

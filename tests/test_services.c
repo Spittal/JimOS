@@ -118,6 +118,30 @@ int jim_hal_usb_power(void)
     return hal_usb;
 }
 
+static int hal_knob = -1;
+int jim_hal_volume(void)
+{
+    return hal_knob;
+}
+
+static int cpu_metered;
+static uint32_t cpu_total;
+int jim_os_cpu_metered(void)
+{
+    return cpu_metered;
+}
+
+uint32_t jim_os_cpu_total(void)
+{
+    return cpu_total;
+}
+
+static unsigned meter_asked;
+void jim_audio_meter_output(void)
+{
+    meter_asked++;
+}
+
 int jim_hal_clock(jim_hal_datetime *out)
 {
     if (!hal_has_clock) {
@@ -142,6 +166,10 @@ static void fresh(void)
     hal_low = 0;
     hal_usb = -1;
     hal_has_clock = 0;
+    hal_knob = -1;
+    cpu_metered = 0;
+    cpu_total = 0;
+    meter_asked = 0;
     jim_services_init(0); /* again: the states as this platform has them */
 }
 
@@ -535,6 +563,68 @@ static void input_cable_follows_the_jacks(void)
     CHECK_EQ_I(in->cable, 0);
 }
 
+/* ---- the output (E247) ---- */
+
+static void output_only_with_the_capability(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_OUTPUT;
+    jim_services_config(&hum, &c);
+    CHECK(c.output == 0);
+    CHECK_EQ_I(meter_asked, 0); /* nobody may read the master's level: the audio path doesn't measure it */
+    caps = JIM_MODFILE_CAP_OUTPUT;
+    jim_services_config(&hum, &c);
+    CHECK(c.output != 0);
+    CHECK(c.output->state == &jim_service_output);
+    CHECK_EQ_I(meter_asked, 1);
+    const jim_output_service *direct = c.output;
+    jim_services_isolated(&c);
+    CHECK(c.output == direct); /* read only: the same table isolated */
+}
+
+static void output_follows_the_signals_and_the_platform(void)
+{
+    fresh();
+    const jim_output_status *o = &jim_service_output;
+    CHECK_EQ_I(o->speaker, 1); /* the speaker plays until a cable says otherwise */
+    CHECK_EQ_I(o->cable, 0);
+    CHECK_EQ_I(o->usb_input, 0);
+    CHECK_EQ_I(o->volume, -1); /* no knob read here */
+    CHECK_EQ_I(o->load, -1);   /* no cycle counter */
+    jim_signal_set(JIM_SIGNAL_JACKS, JIM_JACK_OUT); /* os.c: a cable in the output jack, the speaker off */
+    jim_signal_set(JIM_SIGNAL_SPEAKER, 0);
+    jim_signal_set(JIM_SIGNAL_USB_OUT, 1);
+    jim_services_tick(10);
+    CHECK_EQ_I(o->cable, 1);
+    CHECK_EQ_I(o->speaker, 0);
+    CHECK_EQ_I(o->usb_input, 1);
+    jim_signal_set(JIM_SIGNAL_JACKS, JIM_JACK_IN);
+    jim_signal_set(JIM_SIGNAL_SPEAKER, 1);
+    jim_services_tick(20);
+    CHECK_EQ_I(o->cable, 0);
+    CHECK_EQ_I(o->speaker, 1);
+    /* the knob and the load: asked ten times a second; the knob's position is a signal, the load isn't */
+    hal_knob = 400;
+    cpu_metered = 1;
+    cpu_total = 127;
+    jim_services_tick(50);
+    CHECK_EQ_I(o->volume, -1);
+    uint32_t rev = jim_signals_revision();
+    jim_services_tick(110);
+    CHECK_EQ_I(o->volume, 400);
+    CHECK_EQ_I(o->load, 127);
+    CHECK(jim_signals_revision() != rev);
+    rev = jim_signals_revision();
+    cpu_total = 140;
+    jim_services_tick(220);
+    CHECK_EQ_I(o->load, 140);
+    CHECK_EQ_I(jim_signals_revision(), rev); /* the load moving draws nothing again */
+    hal_knob = 5000; /* out of range: kept to 0-1000 */
+    jim_services_tick(330);
+    CHECK_EQ_I(o->volume, 1000);
+}
+
 int main(void)
 {
     RUN(radio_only_with_the_capability_and_a_receiver);
@@ -549,5 +639,7 @@ int main(void)
     RUN(input_requests_checked_and_posted);
     RUN(input_isolated_requests_need_the_capability);
     RUN(input_cable_follows_the_jacks);
+    RUN(output_only_with_the_capability);
+    RUN(output_follows_the_signals_and_the_platform);
     return test_summary();
 }

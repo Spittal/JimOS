@@ -1,4 +1,4 @@
-# The power, time and input services (ADR 0020, E244-E246), through the status utility (modules/status: the services'
+# The power, time, input and output services (ADR 0020, E244-E247), through the status utility (modules/status: the services'
 # example, not in the default set; pushed here as the developer's `push --privileged` would, a utility being
 # privileged-only). Each row is one service's state: the page reads, the core keeps the states current, and a change
 # is on screen at the next frame with nothing asked.
@@ -62,8 +62,33 @@ jack
 wait 200ms
 expect ui status.input == mic  0 dB  not heard
 
+# the output (E247): the speaker, a cable in the output jack, the volume knob where the platform reads one, what a
+# computer hears over USB, the master's level, the audio path's load
+expect ui status.output == speaker
+expect ui status.output_level == silent
+volume 504
+wait 200ms
+expect ui status.output == speaker  volume 50 %
+jack out                                                       # headphones: the speaker off
+wait 200ms
+expect ui status.output == speaker off  cable  volume 50 %
+jack
+wait 200ms
+expect ui status.output == speaker  volume 50 %
+press mic                                                      # the input heard: it reaches the master
+wait 50ms
+input wav two_hits.wav
+wait 40ms
+expect ui status.input == mic  0 dB  heard
+expect ui status.output_level == -18 dB                        # what leaves the core: the hit, falling
+expect ui status.input_level == -18 dB                         # the same sound on its way in
+press mic
+wait 1s
+expect ui status.output_level == silent
+expect screen golden/status.png
+
 # a platform without a clock: the year 0 ("no clock"), the time since start still counted
 clock none
 wait 400ms
 expect ui status.time == no clock
-expect ui status.up == 0:00:13
+expect ui status.up == 0:00:15

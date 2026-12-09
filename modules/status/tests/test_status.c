@@ -15,6 +15,8 @@ static const jim_power_service power_service = { &power };
 static const jim_time_service time_service = { &now };
 static jim_input_status input;
 static const jim_input_service input_service = { &input, 0, 0, 0, 0 }; /* the page asks for nothing */
+static jim_output_status output;
+static const jim_output_service output_service = { &output };
 
 static void put(const jim_module_config *config)
 {
@@ -54,6 +56,7 @@ static void without_services(void)
     CHECK(shows("status.up", "none"));
     CHECK(shows("status.battery", "none"));
     CHECK(shows("status.input", "none"));
+    CHECK(shows("status.output", "none"));
     CHECK(!jim_engine_status.animating(state)); /* nothing moves */
 }
 
@@ -124,11 +127,33 @@ static void the_input(void)
     CHECK(jim_engine_status.animating(state)); /* a level moves */
 }
 
+static void the_output(void)
+{
+    jim_module_config config = { 0 };
+    config.output = &output_service;
+    output = (jim_output_status){ .speaker = 1, .volume = -1, .load = -1 };
+    put(&config);
+    CHECK(shows("status.output", "speaker")); /* a platform that reads no knob: no volume shown */
+    CHECK(shows("status.output_level", "silent"));
+    CHECK(shows("status.load", "not measured"));
+    output = (jim_output_status){ .speaker = 0, .cable = 1, .usb_input = 1, .volume = 504, .load = 127, .peak = 0x4000 };
+    CHECK(shows("status.output", "speaker off  cable  volume 50 %  usb: input"));
+    CHECK(shows("status.output_level", "-6 dB"));
+    CHECK(shows("status.load", "12.7 %"));
+    output.volume = 1000;
+    output.load = 5;
+    CHECK(shows("status.output", "speaker off  cable  volume 100 %  usb: input"));
+    CHECK(shows("status.load", "0.5 %"));
+    CHECK(shows("status.input", "none"));
+    CHECK(jim_engine_status.animating(state));
+}
+
 int main(void)
 {
     RUN(without_services);
     RUN(the_time);
     RUN(the_battery);
     RUN(the_input);
+    RUN(the_output);
     return test_summary();
 }

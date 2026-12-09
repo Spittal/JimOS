@@ -5,7 +5,7 @@
   "kind": "utility",
   "abi": 1,
   "name": "status",
-  "description": "Status: a utility page showing what the core's services say of the unit: the time, the battery, the input and its level.",
+  "description": "Status: a utility page showing what the core's services say of the unit: the time, the battery, the input and the output with their levels, the load.",
   "license": "MIT",
   "authors": [
     "JimOS contributors"
@@ -13,6 +13,7 @@
   "capabilities": [
     "power",
     "time",
-    "input"
+    "input",
+    "output"
   ]
 }

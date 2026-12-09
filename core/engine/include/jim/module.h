@@ -442,6 +442,25 @@ static inline int jim_input_take(const jim_input_service *input, int32_t id)
     return input ? input->take_sample(input, id) : -1;
 }
 
+/* The output (capability "output", Open): what the unit's sound goes out through and how loud it is. Read only
+ * (switching the speaker or what a computer hears over USB will be a capability the owner grants: ADR 0020's
+ * `output-set`). The core keeps it in the main loop but the peak, which the audio path measures on what leaves the
+ * core (after the master's effects, the click and the recorder; before the volume knob, which is the platform's). */
+typedef struct jim_output_status {
+    uint8_t speaker;   /* the built-in speaker plays (off while a cable is in the output jack) */
+    uint8_t cable;     /* a cable is in the output jack */
+    uint8_t usb_input; /* a computer hears the input over USB audio, not the master */
+    uint8_t reserved;
+    int16_t volume;    /* the volume knob, 0 (down) to 1000 (up); -1: the platform reads none */
+    int16_t load;      /* the audio path's share of its time over the last second, per mille; -1: not measured here.
+                        * Not signalled. */
+    uint16_t peak;     /* the master's level, 0-32767 (full scale): each chunk's peak, falling back over about 0.2 s.
+                        * Not signalled. */
+} jim_output_status;
+typedef struct jim_output_service {
+    const jim_output_status *state;
+} jim_output_service;
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -472,6 +491,7 @@ typedef struct jim_module_config {
     const jim_power_service *power; /* the battery and USB power ("power"), or null */
     const jim_time_service *time;   /* the date, the time of day, the time since start ("time"), or null */
     const jim_input_service *input; /* the input channel ("input"), or null */
+    const jim_output_service *output; /* the speaker, the output jack, the volume, the master's level ("output") */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

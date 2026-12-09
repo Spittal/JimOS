@@ -3,7 +3,8 @@
  * cost (draining the queue, the 64-frame passes, summing the channels with saturation, the CPU meters) around
  * modules that cost almost nothing, so what is measured is the core and not a module. One 128-frame block, the size
  * the unit renders (E48), with one channel heard, with two (the second is added to the first), and with the platform's
- * input handed over each block (not monitored: only its level is measured, E246).
+ * input handed over each block (not monitored: only its level is measured, E246). The master's level is measured in
+ * every case (E247): a module linked in, as these are, has every capability, the output service among them.
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md,
  * "What simulator cycle counts mean").

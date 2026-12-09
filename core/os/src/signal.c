@@ -21,6 +21,7 @@ JIM_COLD void jim_signals_init(void)
     sig.value[JIM_SIGNAL_BATTERY] = -1;
     sig.value[JIM_SIGNAL_CHARGING] = -1;
     sig.value[JIM_SIGNAL_SPEAKER] = 1;
+    sig.value[JIM_SIGNAL_VOLUME] = -1;
     sig.revision = 0;
     sig.effects = 0;
 }

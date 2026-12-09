@@ -116,6 +116,8 @@ static jim_state shared;
  * read the input service's (jim_service_input), written at the same moment. */
 static jim_input_state shared_input;
 static uint32_t input_level; /* the input channel's peak, held (level_of), Q31 */
+static uint32_t output_level; /* the master's, the same way, once a module may read it (output_metered) */
+static volatile uint8_t output_metered;
 /* An input's TAKE for the main loop (jim_audio_take): the id, then the count moved on (the audio path's writes). */
 static volatile int32_t take_id;
 static volatile uint32_t take_count;
@@ -310,6 +312,11 @@ JIM_COLD void jim_audio_input(jim_input_state *out)
         *out = shared_input;
         __asm__ volatile("" ::: "memory");
     } while ((before & 1u) || before != shared.serial);
+}
+
+JIM_COLD void jim_audio_meter_output(void)
+{
+    output_metered = 1;
 }
 
 /* The input service's state as the reducer has it: each field whole, written between chunks, so process() reads fields
@@ -2477,6 +2484,10 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
         }
         if (graph[JIM_UNIT_RECORDER][0].module) { /* the recorder hears the master and adds its playback */
             run(JIM_UNIT_RECORDER, 0, l, r, l, r, n);
+        }
+        if (output_metered) { /* E247: the output service's peak: what leaves the core */
+            output_level = level_of(output_level, l, r, n);
+            jim_service_output.peak = (uint16_t)(output_level >> 16);
         }
         jim_clock_advance(&clock_counter, n);
         done += n;

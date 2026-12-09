@@ -24,6 +24,7 @@
 #define RADIO_POLL_MS 100u  /* how often the receiver is asked while it is the input */
 #define POWER_POLL_MS 1000u /* the platform's battery facts the signals don't carry (low, USB power) */
 #define TIME_POLL_MS 200u   /* the real-time clock: a second is never shown more than this late */
+#define OUTPUT_POLL_MS 100u /* the volume knob and the load meter */
 
 /* No initialisers (.sdram is zeroed at start; L1's data is nearly full): starting_values sets them before the first
  * module is given one. */
@@ -32,6 +33,7 @@ jim_power_status jim_service_power MAIN_LOOP_DATA;
 jim_time_status jim_service_time MAIN_LOOP_DATA;
 /* The audio path writes this one every chunk (audio.c): fast memory, and the audio path's to start. */
 jim_input_status jim_service_input;
+jim_output_status jim_service_output; /* its peak is the audio path's */
 
 static struct {
     uint8_t ready;       /* the states hold their starting values */
@@ -42,6 +44,7 @@ static struct {
     uint32_t time_next;  /* ms: when to read the clock again */
     uint32_t up_last_ms; /* the time since start, counted from the passes' own clock (which wraps: 49 days) */
     uint32_t up_ms;      /* milliseconds of it not yet a second */
+    uint32_t output_next; /* ms: when to read the volume knob and the load again */
 } sv MAIN_LOOP_DATA;
 
 /* The states before the platform has said anything: the band's limits, a battery not known yet, no date. */
@@ -50,6 +53,9 @@ JIM_COLD static void starting_values(void)
     jim_service_radio = (jim_radio_status){ 0, JIM_RADIO_FREQ_MIN, JIM_RADIO_FREQ_MAX, 0, 0, 0 };
     jim_service_power = (jim_power_status){ -1, 0, 0, 0 };
     jim_service_time = (jim_time_status){ 0 };
+    jim_service_output.speaker = 1;
+    jim_service_output.volume = -1;
+    jim_service_output.load = -1;
     sv.ready = 1;
 }
 
@@ -148,6 +154,7 @@ static const jim_radio_service iso_radio_table = { &jim_service_radio, iso_radio
 /* Read only: one table for a privileged and an isolated module alike (its state is the core's, readable by both). */
 static const jim_power_service power_table = { &jim_service_power };
 static const jim_time_service time_table = { &jim_service_time };
+static const jim_output_service output_table = { &jim_service_output };
 
 /* The capability a request needs (jim/modfile.h's bit), or 0: not a service's request. */
 static uint32_t capability_of(uint8_t type)
@@ -194,6 +201,10 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     config->power = (caps & JIM_MODFILE_CAP_POWER) && jim_hal_battery_percent() != JIM_HAL_NO_BATTERY ? &power_table : 0;
     config->time = caps & JIM_MODFILE_CAP_TIME ? &time_table : 0; /* every platform counts the time since start */
     config->input = caps & JIM_MODFILE_CAP_INPUT ? &input_table : 0; /* every platform has the input channel */
+    config->output = caps & JIM_MODFILE_CAP_OUTPUT ? &output_table : 0; /* and the master */
+    if (config->output) {
+        jim_audio_meter_output(); /* E247: the master's level is measured from the first module that may read it */
+    }
 }
 
 JIM_COLD void jim_services_isolated(jim_module_config *config)
@@ -214,6 +225,7 @@ JIM_COLD void jim_services_init(uint32_t now_ms)
     sv.time_next = now_ms;
     sv.up_last_ms = now_ms;
     sv.up_ms = 0;
+    sv.output_next = now_ms;
     jim_services_tick(now_ms); /* the states as the platform has them now, before any module reads one */
 }
 
@@ -331,9 +343,30 @@ JIM_COLD static void input_step(void)
     jim_service_input.cable = jacks > 0 && (jacks & JIM_JACK_IN);
 }
 
+/* E247: the output service's state: the speaker, the jack and what USB carries from their signals; the volume knob and
+ * the load meter asked ten times a second. The knob's position is a signal (it moves when a hand moves it); the load
+ * and the peak are not. */
+JIM_COLD static void output_step(uint32_t now_ms)
+{
+    const int32_t jacks = jim_signal_get(JIM_SIGNAL_JACKS);
+    jim_output_status *o = &jim_service_output;
+    o->speaker = jim_signal_get(JIM_SIGNAL_SPEAKER) != 0;
+    o->cable = jacks > 0 && (jacks & JIM_JACK_OUT);
+    o->usb_input = jim_signal_get(JIM_SIGNAL_USB_OUT) != 0;
+    if ((int32_t)(now_ms - sv.output_next) < 0) {
+        return;
+    }
+    sv.output_next = now_ms + OUTPUT_POLL_MS;
+    const int volume = jim_hal_volume();
+    o->volume = (int16_t)(volume < 0 ? -1 : volume > 1000 ? 1000 : volume);
+    jim_signal_set(JIM_SIGNAL_VOLUME, o->volume);
+    o->load = (int16_t)(jim_os_cpu_metered() ? (int32_t)jim_os_cpu_total() : -1);
+}
+
 JIM_COLD void jim_services_tick(uint32_t now_ms)
 {
     input_step();
+    output_step(now_ms);
     radio_step(now_ms);
     power_step(now_ms);
     time_step(now_ms);

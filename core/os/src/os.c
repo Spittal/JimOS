@@ -2121,6 +2121,7 @@ static int settings_input(const jim_input *event)
         } else if (event->id == JIM_ENCODER_3 && os.setting == ROW_USB_OUT) {
             os.usb_out_input = event->delta > 0;
             jim_hal_usb_out(os.usb_out_input ? JIM_USB_OUT_INPUT : JIM_USB_OUT_MASTER);
+            jim_signal_set(JIM_SIGNAL_USB_OUT, os.usb_out_input); /* E247: the output service's state follows */
             jim_hal_log(JIM_LOG_INFO, "settings", os.usb_out_input ? "usb out: input" : "usb out: master");
         }
         return 1; /* every encoder belongs to the page while it is open */
