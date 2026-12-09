@@ -4,9 +4,9 @@
 # back. Run: jimos test. Golden: golden/no-modules.png, looked at before committing.
 
 boot seed none
-expect log no modules installed: add them in disk mode (modules/<kind>/) or with jimos module install
+expect log no modules installed: add them in disk mode (modules/) or with jimos module install
 expect ui empty == no modules installed
-expect ui empty.hint.0 == copy .jmod files into modules/<kind>/
+expect ui empty.hint.0 == copy .jmod files into modules/
 expect ui bar.crumbs == synth / no modules
 expect screen golden/no-modules.png
 
@@ -60,7 +60,7 @@ press enc1
 
 # A synth copied in (as in disk mode): it plays at once, in the synth's place
 press synth
-store put build:jmod/org.jimos.gears.jmod modules/synth/org.jimos.gears.jmod
+store put build:jmod/org.jimos.gears.jmod modules/org.jimos.gears.jmod
 wait 1500ms
 expect log loaded org.jimos.gears (disk)
 expect ui bar.crumbs == synth / gears
@@ -70,7 +70,7 @@ expect audio active
 up c4
 
 # Removed again: back to none, silent
-store rm modules/synth/org.jimos.gears.jmod
+store rm modules/org.jimos.gears.jmod
 wait 1500ms
 expect log unloaded org.jimos.gears: its file is gone
 expect ui empty == no modules installed

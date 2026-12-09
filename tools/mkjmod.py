@@ -487,7 +487,7 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     out.write_bytes(bytes(blob))
     info = dict(have, version=version, bulk_min=bulk_min, stack=depth, bytes=size, code=places[".text"][2],
                 rodata=places[".rodata"][2], data=places[".data"][2], bss=places[".bss"][2], block=block,
-                relocations=len(relocs), imports=imports, folder=f"modules/{KINDS[kind]}/")
+                relocations=len(relocs), imports=imports, folder="modules/")
     return out, info
 
 
@@ -508,7 +508,7 @@ def read_info(path: Path) -> dict:
     if machine == MACHINE_HOST:
         return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                     kind=KINDS.get(kind, kind), abi=abi, machine="host (the simulator)", bytes=size, crc=f"{crc:08x}",
-                    crc_ok=ok, folder=f"modules/{KINDS.get(kind, '?')}/", privileged_asked=bool(requests & 1))
+                    crc_ok=ok, folder="modules/", privileged_asked=bool(requests & 1))
     return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                 kind=KINDS.get(kind, kind), abi=abi, state_size=state_size, state_align=state_align,
                 bulk_size=bulk_size, bulk_min=bulk_min, flags=flags, state_version=state_version,
@@ -517,7 +517,7 @@ def read_info(path: Path) -> dict:
                        if v},
                 bytes=size, block=block, relocations=nrel,
                 imports=[s(struct.unpack_from("<I", blob, imports_at + 4 * k)[0]) for k in range(nimp)],
-                crc=f"{crc:08x}", crc_ok=ok, folder=f"modules/{KINDS.get(kind, '?')}/",
+                crc=f"{crc:08x}", crc_ok=ok, folder="modules/",
                 privileged_asked=bool(requests & 1))
 
 

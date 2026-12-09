@@ -237,7 +237,7 @@ void jim_os_pass_end(void);
 /* Module files (ADR 0018, jim/modfile.h): modules added while the OS runs. A module of an id already here (built in
  * or loaded) is replaced at the next block boundary, its places keeping their values and, where its state is the same
  * shape, their state; a loaded module unloaded puts back what it replaced. Nothing is kept across a restart but the
- * modules folder's .jmod files (modules/<kind>/), which load at start and whenever the drive's files change. Main loop
+ * modules folder's .jmod files (the .jmod files in modules/), which load at start and whenever the drive's files change. Main loop
  * only. Each returns 0, or -1 and why (a short sentence, also logged and shown). */
 struct jim_export;
 /* Once, before jim_os_start: where module files' code and data go (on the unit within a CALL of the core: E215), the

@@ -83,10 +83,10 @@ fails on a missing or invalid manifest, a difference, or a folder without a desc
 ## Where it runs: a file in the modules folder
 
 No module is linked into the image ([ADR 0018](adr/0018-module-files.md)). A module is installed when its `.jmod`
-is in the storage's `modules/<kind>/` folder: the unit reads the folder at every start and after disk mode's eject.
+is in the storage's `modules/` folder: the unit reads the folder at every start and after disk mode's eject.
 
 ```sh
-./jimos module install modules/gears --target device   # into modules/synth/ with the storage's own commands: loads now
+./jimos module install modules/gears --target device   # into modules/ with the storage's own commands: loads now
 ./jimos module remove org.jimos.gears --target device  # out of the folder: unloads now
 ./jimos module push modules/gears --target device      # into RAM only, for developing and previewing: gone at power-off
 ```

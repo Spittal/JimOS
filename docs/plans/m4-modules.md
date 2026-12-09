@@ -75,27 +75,12 @@ Push is first because it is the developer's loop and needs no NAND.
 
 ### The `modules` folder
 
-One folder per slot kind (the owner, 2026-12-02), named after the module kinds in `jim/module.h`, so a user sees
-at once where a file goes:
+One folder, `modules/`: copy a `.jmod` into it and it loads (the owner, 2026-12-09: "you dump modules into the
+modules folder and it loads it. You don't need [a folder per kind]"; it replaces the folder per kind of 2026-12-02).
 
-```
-modules/
-  synth/      synths, drums and samplers (JIM_MODULE_SYNTH)
-  effect/     inserts and master effects: one module works as either (JIM_MODULE_EFFECT)
-  input/      mic, line in, the sample library (JIM_MODULE_INPUT)
-  note/       arpeggiators, sequencers (JIM_MODULE_NOTE)
-  modulator/  LFOs, envelopes (JIM_MODULE_MODULATOR)
-  tape/       multitracks (JIM_MODULE_TAPE)
-  mixer/      (JIM_MODULE_MIXER)
-  recorder/   (JIM_MODULE_RECORDER)
-  clock/      (JIM_MODULE_CLOCK)
-  utility/    settings pages (a module type still to come: "Settings pages" below)
-```
-
-- The manifest's kind decides, the folder must agree: a module in the wrong folder isn't loaded, and the log and
-  the screen say which folder it belongs in (refuse with a reason, never guess).
-- The OS creates the empty folders, so the layout is visible on a fresh disk.
-- Files directly in `modules/` or in an unknown folder are ignored with a log line.
+- The file's header says its kind; nothing about the file's place has to agree with it.
+- A folder inside `modules/`, or a file that isn't a `.jmod`, is ignored with a log line.
+- ADR 0018 is the decision as built.
 
 ### Hot reload
 

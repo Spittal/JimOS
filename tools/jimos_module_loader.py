@@ -10,7 +10,7 @@ usage:
         chunks, then request 15 (SAFETY.md S5's developer commands); what the unit did is printed. --target sim: the module built as a host library and put in the folder a running `jimos sim` watches
         (DIR, default build/host/sim-modules), which loads it at once.
   jimos module install MODULE [--privileged] [--target device|emu]
-        into the unit's modules folder (modules/<kind>/<id>.jmod) with the storage's own file commands: it loads now,
+        into the unit's modules folder (modules/<id>.jmod) with the storage's own file commands: it loads now,
         and at every start. A file it replaces is kept in build/modules/backup/ first. --privileged: granted too
         (as `grant`), before the file goes in, so it loads privileged at once.
   jimos module remove ID [--target device|emu]
@@ -214,12 +214,7 @@ def header_of(blob: bytes) -> dict | None:
 
 def files_on(store) -> list[tuple[str, int]]:
     """The .jmod files in the unit's modules folder: (path, size)."""
-    found = []
-    for kind, _, is_dir in store.list(FOLDER):
-        if is_dir:
-            found += [(f"{FOLDER}/{kind}/{name}", size) for name, size, d in store.list(f"{FOLDER}/{kind}")
-                      if not d and name.endswith(".jmod")]
-    return found
+    return [(f"{FOLDER}/{name}", size) for name, size, d in store.list(FOLDER) if not d and name.endswith(".jmod")]
 
 
 def grant(module_id: str, args: list[str]) -> int:
@@ -288,26 +283,25 @@ def install(path: Path, args: list[str]) -> int:
 
 def remove(module_id: str, args: list[str]) -> int:
     store = tool("jimos").Store("module remove", args)
-    for kind, _, is_dir in store.list(FOLDER):
-        if is_dir and any(name == f"{module_id}.jmod" for name, _, d in store.list(f"{FOLDER}/{kind}") if not d):
-            path = f"{FOLDER}/{kind}/{module_id}.jmod"
-            if store.command(path, tool("jimos").REMOVE):
-                return fail(f"remove: {path}: refused", 1)
-            say(f"{path} removed: the unit unloads it")
-            grants = grants_of(store)
-            if module_id in grants:  # its grant goes with it: installed again, it asks again
-                del grants[module_id]
-                write_grants(store, grants)
-                say(f"{module_id}: its privileges revoked too")
-            return 0
+    if any(name == f"{module_id}.jmod" for name, _, d in store.list(FOLDER) if not d):
+        path = f"{FOLDER}/{module_id}.jmod"
+        if store.command(path, tool("jimos").REMOVE):
+            return fail(f"remove: {path}: refused", 1)
+        say(f"{path} removed: the unit unloads it")
+        grants = grants_of(store)
+        if module_id in grants:  # its grant goes with it: installed again, it asks again
+            del grants[module_id]
+            write_grants(store, grants)
+            say(f"{module_id}: its privileges revoked too")
+        return 0
     return fail(f"remove: no {module_id}.jmod in the unit's modules folder", 1)
 
 
 def list_device(args: list[str]) -> int:
     store = tool("jimos").Store("module list", args)
-    for kind, _, is_dir in store.list(FOLDER):
-        if not is_dir:
-            print(f"{FOLDER}/{kind}  (ignored: module files go in {FOLDER}/<kind>/)")
+    for name, _, is_dir in store.list(FOLDER):
+        if is_dir or not name.endswith(".jmod"):
+            print(f"{FOLDER}/{name}  (ignored: the unit loads only .jmod files in {FOLDER}/ itself)")
     grants = grants_of(store)
     files = files_on(store)
     for path, size in files:

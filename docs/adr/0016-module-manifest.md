@@ -102,7 +102,7 @@ Verbs of the existing CLI (`tools/jimos.py`), each working on the simulator and 
 | `jimos module build DIR` | Builds the module into `build/modules/<id>-<version>.jmod`: checks `module.json` against the descriptor, runs the stack and assembly checks ([audio-stack.md](../plans/audio-stack.md), [assembly-rules.md](../plans/assembly-rules.md)), writes the header |
 | `jimos module info FILE\|ID` | The manifest and computed fields, as text or `--json` |
 | `jimos module list [--target sim\|device]` | What is installed: id, version, kind, ABI, built in or a file, loaded or refused (and why) |
-| `jimos module install FILE [--target ...] [--force]` | Copies the file to `modules/<kind>/<id>.jmod`. Refuses another ABI, a kind that doesn't match, or a version lower than the installed one (unless `--force`). Before replacing a file it pulls the old one into `build/modules/backup/` |
+| `jimos module install FILE [--target ...] [--force]` | Copies the file to `modules/<id>.jmod` (one folder, ADR 0018). Refuses another ABI, a kind that doesn't match, or a version lower than the installed one (unless `--force`). Before replacing a file it pulls the old one into `build/modules/backup/` |
 | `jimos module remove ID [--target ...]` | Removes the file (and its grant). A built-in module can't be removed |
 | `jimos module grant ID`, `revoke ID` | Privileges for the installed file of that id, bound to its CRC-32, or taken back (ADR 0019). `install --privileged` grants as it installs |
 

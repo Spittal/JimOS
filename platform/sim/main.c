@@ -12,7 +12,7 @@
  *        or none: the OS with no modules)
  *
  * No module is linked into the simulator, as none is into the unit's image (ADR 0018): every module is a file in the
- * store's modules folder (modules/<kind>/<id>.jmod, the simulator's kind: a host library inside, jim/modfile.h), seeded
+ * store's modules folder (modules/<id>.jmod, the simulator's kind: a host library inside, jim/modfile.h), seeded
  * from the build's default set at start, then read as the unit reads it.
  *        (no --script: commands from stdin, so a person or an agent can type them)
  *

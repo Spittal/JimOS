@@ -126,7 +126,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    name, description, license, authors) whose id, kind, name and abi equal the descriptor's (`scripts/check.sh`
    checks them).
 2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp` (and `jim_gfx`, `jim_ui` to draw); add it to the root.
-   No module is linked into the image (ADR 0018): each is a `.jmod` file in the storage's `modules/<kind>/`. To ship
+   No module is linked into the image (ADR 0018): each is a `.jmod` file in the storage's `modules/`. To ship
    it, add its folder to `JIM_DEFAULT_MODULES` (the root CMakeLists.txt): the firmware package seeds that set. On
    the unit: `./jimos module install modules/<name> --target device` (`push`: into RAM only, gone at power-off).
 3. Its tests in the folder, `tests/test_<name>.c` (golden hash plus block-size invariance), added with

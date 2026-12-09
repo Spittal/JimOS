@@ -6,15 +6,16 @@
 
 Every module used to be linked into the image. A change meant a new image, then disk mode and a restart on the unit.
 The owner's decisions (2026-12-08):
-- "We should have ZERO 'built in' modules." Every module is a `.jmod` file in the storage's `modules/<kind>/`
+- "We should have ZERO 'built in' modules." Every module is a `.jmod` file in the storage's `modules/`
   folder on the NAND. The owner adds, removes and replaces them in disk mode, and they are read again after the eject.
 - "JimOS should run (albeit without much functionality) with zero modules."
 - Loaded modules must be "super performant": as fast as built in. ABI 7 stays as it is.
 
 ## Decision
 
-1. **Installed means a file in `modules/<kind>/` on the NAND** (ADR 0011's storage). The kinds' folders are
-   `jim_modfile_folder()`'s: synth, effect, note, input, modulator, tape, recorder, utility, mixer, clock. The image
+1. **Installed means a `.jmod` file in `modules/` on the NAND** (ADR 0011's storage): one folder, no folder per kind
+   (the owner, 2026-12-09: "you dump modules into the modules folder and it loads it"); a module's kind is its
+   header's. A folder inside `modules/`, or a file that isn't a `.jmod`, is ignored with a log line. The image
    links no module (`JIM_OS_IMAGE_LIBS`: the core and its export table). The files are read at every start, and again
    whenever the storage's files change (disk mode's eject, `jimos push`, `jimos rm`). A file that is gone unloads its
    module; a file that changed is loaded again in place.
@@ -74,7 +75,7 @@ The owner's decisions (2026-12-08):
    - Audio runs, silent and on time: every place may be empty (`jim_audio_replace` may empty a source).
    - `jimos-os-empty` is that image: the normal image with an empty payload, for a package that starts with nothing.
 7. **The ways in:**
-   - Disk mode: copy `.jmod` files into `modules/<kind>/`; they load at the eject.
+   - Disk mode: copy `.jmod` files into `modules/`; they load at the eject.
    - `jimos module install` and `remove` write the modules folder with the storage's own file commands (SAFETY.md
      S3, S5): the module loads (or unloads) at once, and at every start.
    - `jimos module push` is the developer's and the previewer's tool. It puts a file into RAM (USB request 15 after

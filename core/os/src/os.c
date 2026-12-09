@@ -1510,7 +1510,7 @@ static void draw_scene(const jim_canvas *c)
         jim_ui_bar(c, mode_names[os.mode], "no modules", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
                    (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0,
                    (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice : 0);
-        const jim_ui_hint how[] = { jim_ui_note_hint("copy .jmod files into modules/<kind>/"),
+        const jim_ui_hint how[] = { jim_ui_note_hint("copy .jmod files into modules/"),
                                     jim_ui_note_hint("in disk mode: shift + help, storage") };
         jim_ui_empty(c, "no modules installed", how, 2);
         return;

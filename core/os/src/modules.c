@@ -397,16 +397,6 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
 }
 
 /* `s` past `prefix`, or null if it doesn't start with it. */
-JIM_COLD static const char *after(const char *s, const char *prefix)
-{
-    while (*prefix) {
-        if (*s++ != *prefix++) {
-            return 0;
-        }
-    }
-    return s;
-}
-
 /* 0 loaded, -1 refused (said), 1 left: a module of its id pushed into RAM stands until it is unloaded. */
 JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *origin, const char *path, char *why,
                               uint32_t max)
@@ -416,16 +406,6 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     void *block = 0, *handle = 0;
     void (*release)(void *) = 0;
     const jim_module *m = 0;
-    if (!no && path) { /* the folder must agree with the kind (m4-modules.md: refuse, never guess) */
-        /* FOLDER "/" <kind's folder> "/", matched piece by piece (no copy on load_from's stack: check_stack) */
-        const char *at = after(path, FOLDER "/");
-        at = at ? after(at, jim_modfile_folder(f.kind)) : 0;
-        if (!at || *at != '/') {
-            no = f.kind == JIM_MODULE_EFFECT   ? "an effect: it belongs in modules/effect/"
-                 : f.kind == JIM_MODULE_SYNTH  ? "a synth: it belongs in modules/synth/"
-                                               : "its kind's folder is another (modules/<kind>/)";
-        }
-    }
     if (!no && path && !mods.restoring) {
         const loaded_t *l = find(f.id);
         if (l && !l->disk) {
@@ -678,12 +658,11 @@ static const char *pay_id(unsigned i)
     return (const char *)f + get32(f + 88) + get32(f + 96);
 }
 
-/* Where a payload's file goes: modules/<kind>/<id>.jmod */
+/* Where a payload's file goes: modules/<id>.jmod (one folder, the owner 2026-12-09: "you dump modules into the modules
+ * folder and it loads it"; the kind is the file's header's) */
 static void pay_path(unsigned i, char *out)
 {
     jim_str_copy(out, JIM_STORE_PATH_MAX + 1, FOLDER "/");
-    jim_str_append(out, JIM_STORE_PATH_MAX + 1, jim_modfile_folder(get32(pay_file(i) + 20)));
-    jim_str_append(out, JIM_STORE_PATH_MAX + 1, "/");
     jim_str_append(out, JIM_STORE_PATH_MAX + 1, pay_id(i));
     jim_str_append(out, JIM_STORE_PATH_MAX + 1, ".jmod");
 }
@@ -1019,7 +998,7 @@ JIM_COLD static void first_done(const char *where)
         jim_str_append(line, (int)sizeof line, " linked from the image's copy)");
     }
     jim_hal_log(mods.first_loads ? JIM_LOG_INFO : JIM_LOG_WARN, "module", mods.first_loads ? line : "no modules installed: "
-                "add them in disk mode (modules/<kind>/) or with jimos module install");
+                "add them in disk mode (modules/) or with jimos module install");
 }
 
 /* No storage (jimos-os-nostore, a NAND that didn't mount): the image's own set, loaded into RAM; nothing written. */
@@ -1065,20 +1044,16 @@ static int ends_with_jmod(const char *name)
     return n > 5u && jim_str_equal(name + n - 5u, ".jmod");
 }
 
-/* The folder's top: files there and folders it doesn't know are said once a scan, and left. */
+/* The folder: a folder inside it, or a file that isn't a .jmod, is said once a scan, and left. */
 JIM_COLD static void check_top(void)
 {
     char name[JIM_STORE_PATH_MAX + 1u];
     uint32_t bytes = 0;
     int is_dir = 0;
     for (uint32_t i = 0; jim_hal_store_list(FOLDER, i, name, sizeof name, &bytes, &is_dir) == 0; i++) {
-        int known = 0;
-        for (uint32_t k = 1; is_dir && jim_modfile_folder(k); k++) {
-            known |= jim_str_equal(jim_modfile_folder(k), name);
-        }
-        if (!known && name[0] != '.') {
-            say(JIM_LOG_WARN, FOLDER "/", name, is_dir ? ": not a folder JimOS knows: ignored"
-                                                     : ": ignored: module files go in modules/<kind>/");
+        if (name[0] != '.' && (is_dir || !ends_with_jmod(name))) {
+            say(JIM_LOG_WARN, FOLDER "/", name, is_dir ? ": a folder: ignored (module files go in modules/ itself)"
+                                                     : ": not a .jmod: ignored");
         }
     }
 }
@@ -1114,22 +1089,18 @@ JIM_COLD static uint32_t next_file(void)
         }
     }
     mods.phase = 1;
-    char name[JIM_STORE_PATH_MAX + 1u], dir[JIM_STORE_PATH_MAX + 1u];
-    while (jim_modfile_folder(mods.kind)) {
-        jim_str_copy(dir, (int)sizeof dir, FOLDER "/");
-        jim_str_append(dir, (int)sizeof dir, jim_modfile_folder(mods.kind));
+    char name[JIM_STORE_PATH_MAX + 1u];
+    while (mods.kind) { /* 1 while the folder is being listed */
         uint32_t bytes = 0;
         int is_dir = 0;
-        if (jim_hal_store_list(dir, mods.index++, name, sizeof name, &bytes, &is_dir) != 0) {
-            mods.kind++;
-            mods.index = 0;
-            continue;
+        if (jim_hal_store_list(FOLDER, mods.index++, name, sizeof name, &bytes, &is_dir) != 0) {
+            mods.kind = 0;
+            break;
         }
         if (is_dir || !ends_with_jmod(name)) {
             continue;
         }
-        jim_str_copy(mods.path, (int)sizeof mods.path, dir);
-        jim_str_append(mods.path, (int)sizeof mods.path, "/");
+        jim_str_copy(mods.path, (int)sizeof mods.path, FOLDER "/");
         jim_str_append(mods.path, (int)sizeof mods.path, name);
         if (claimed(mods.path)) {
             continue;
