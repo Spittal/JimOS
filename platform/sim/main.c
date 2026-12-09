@@ -1107,6 +1107,13 @@ static void run_line(char *line)
             bad_command("module probe|gears, not '%s'", a);
         }
         jim_os_start(screen_w, screen_h, safe, now_ms);
+    } else if (!strcmp(command, "privileges") && a && !strcmp(a, "ask")) { /* ADR 0019: a module file asking */
+        const char *id = strtok(NULL, " \t\r\n"), *name = strtok(NULL, " \t\r\n"), *crc = strtok(NULL, " \t\r\n");
+        if (!id || !name || !crc) {
+            bad_command("privileges ask ID NAME CRC (as a module file of that id and CRC-32 asking for them)%s", "");
+        } else {
+            jim_os_module_ask(id, name, (uint32_t)strtoul(crc, NULL, 16));
+        }
     } else if (!strcmp(command, "instrument") && a) { /* Sampler hook: a channel's source at run time */
         char *what = strtok(0, " \t\r\n");
         char *sample = strtok(0, "\r\n");

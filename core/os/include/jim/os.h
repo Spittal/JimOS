@@ -302,6 +302,9 @@ int jim_os_module_privileged(const jim_module *m, int *asked);
 void jim_os_module_answer(const char *id, int yes);
 /* os.c's: the question, asked on screen (null: none waiting). */
 void jim_os_ask_privileges(const char *id, const char *name);
+/* The loader asks as a module file of `id` and CRC `crc` asking for privileges would (not if declined for that file,
+ * or asked now): for a platform without module files, the simulator's sessions (`privileges ask`). */
+void jim_os_module_ask(const char *id, const char *name, uint32_t crc);
 
 
 #endif

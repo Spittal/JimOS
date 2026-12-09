@@ -183,6 +183,11 @@ JIM_COLD static void ask(const char *id, const char *name, uint32_t crc)
     jim_os_ask_privileges(id, name);
 }
 
+JIM_COLD void jim_os_module_ask(const char *id, const char *name, uint32_t crc)
+{
+    ask(id, name, crc);
+}
+
 JIM_COLD void jim_os_module_answer(const char *id, int yes)
 {
     if (!id || !mods.asking[0] || !jim_str_equal(id, mods.asking)) {
