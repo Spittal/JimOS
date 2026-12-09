@@ -38,7 +38,34 @@ void jim_services_tick(uint32_t now_ms);
 /* What `m` is given at init: each service it declared (jim_os_module_capabilities) and this platform has, else null. */
 void jim_services_config(const jim_module *m, jim_module_config *config);
 /* The same for an isolated module (isolate.c's jim_isolate_config): tables whose requests go through its call's queue. */
-void jim_services_isolated(jim_module_config *config);
+void jim_services_isolated(const jim_module *m, jim_module_config *config);
+
+/* E270, E272: a request the core must carry out with its own hands (storage), from an isolated module: what the
+ * module's side of the table leaves in its call's queue (isolate.c's jim_isolate_ask, in the module's user mode), and
+ * the core takes after the call. `text`: a file's name, a folder or a sample's path, ended by the core before use. */
+enum {
+    JIM_ASK_STORAGE_LIST = 1, /* p: a jim_storage_entry of the module's; a: the index */
+    JIM_ASK_STORAGE_READ,     /* text: the name; p: where to; a: the offset; b: bytes at most */
+    JIM_ASK_STORAGE_WRITE,    /* text: the name; p: the data; b: its bytes */
+    JIM_ASK_STORAGE_REMOVE,   /* text: the name */
+    JIM_ASK_SAMPLES_COUNT,    /* text: the folder */
+    JIM_ASK_SAMPLES_ENTRY,    /* text: the folder; p: a jim_sample_entry of the module's; a: the index */
+    JIM_ASK_SAMPLES_READ,     /* text: the path; p: where to; a: the frame; b: bytes at most */
+};
+#define JIM_ASK_TEXT 96u /* JIM_SAMPLE_PATH_MAX */
+typedef struct jim_ask {
+    uint32_t op;
+    char text[JIM_ASK_TEXT + 1u];
+    void *p;
+    uint32_t a, b;
+} jim_ask;
+/* After an isolated call made from the main loop (isolate.c): `ask` (the core's copy) carried out for `who` if its
+ * file was given that service's capability, every pointer checked to be the module's own memory
+ * (jim_isolate_owns) and every size bounded; how it went into the service's state of that module. Main loop only. */
+void jim_services_ask(const jim_module *who, const jim_ask *ask);
+/* E272: whether `m` was given the unit's motion (the audio path's main-loop side asks the platform only while a
+ * placed module was). 0 at once when no module has it. */
+int jim_services_motion(const jim_module *m);
 /* An isolated call's request, after the call (isolate.c): posted if it is a service's request and `who` declared that
  * service's capability; a transport's as asked by `who`. 0, or -1 refused. Main loop or the audio path. */
 struct jim_action;

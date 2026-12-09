@@ -84,7 +84,7 @@ typedef enum jim_module_kind {
 #define JIM_FLAG_VOICE 0x1u /* a synth playing the shared voice (jim/dsp/voice.h): the host keeps its voice bank (T2) */
 #define JIM_FLAG_INPUT 0x2u /* a source hearing the platform's input: process() gets it, monitored or not (a sampler) */
 #define JIM_FLAG_TAIL 0x4u  /* runs on silence while its channel's source is off, so a tail isn't cut (a delay) */
-#define JIM_FLAG_MOTION 0x8u /* reads the unit's motion (config.motion) */
+/* 0x8 was JIM_FLAG_MOTION until E272: the unit's motion is a service now (the capability "motion"). */
 #define JIM_FLAG_LIVE_LOAD 0x10u /* its load() may be given its live state, by the host from the audio path between
                                   * process() calls (the setup kept across restarts, for a module too big to put again:
                                   * the tape): load must then be short, no allocation */
@@ -190,8 +190,27 @@ typedef struct jim_clock {
 #define JIM_ROUTES 5u
 #define JIM_NOTES_MAX 16u /* events a note effect may give a chunk */
 
-/* The sample library (samples live apart from sounds, browsed from the mic key). Main-loop code only (idle,
- * background, load): it reads storage and may take milliseconds. Never from process() or handle_event().
+/* What a request answers when the core can't carry it out inside the call: the module runs isolated, and the request
+ * needs the core's own hands (storage). The core then carries it out as soon as the callback that asked returns, and
+ * the service's state says how it went: `done` counts up, `result` is what the request would have answered. Results
+ * land in the module's own memory (the pointer it gave, which the core checks is the module's). A module with
+ * privileges is answered at once and never sees this. Never a valid answer otherwise (no size or count is this big). */
+#define JIM_ASKED 0x40000000
+/* How such a request went, in its service's state. */
+typedef struct jim_ask_status {
+    uint32_t done;  /* counts the requests carried out (after the call that asked): moves when `result` is new */
+    int32_t result; /* the last one's answer */
+} jim_ask_status;
+
+/* The sample library (capability "samples", Open; samples live apart from sounds, browsed from the mic key).
+ * Main-loop code only (idle, background, load): it reads storage and may take milliseconds. Never from process() or
+ * handle_event(). An isolated module asks from idle() or background() only: anywhere else its request is refused
+ * (-1; -2 for read).
+ *
+ * A module that runs isolated (E272) asks the same way and is answered JIM_ASKED: the core carries the request out
+ * when the callback returns (the entry or the frames into the module's own memory, a read at most
+ * JIM_SAMPLES_READ_MAX bytes: ask again from where it ended), and `state` says how it went. Two requests a callback
+ * at most (a third is refused). `state` is null for a module answered at once.
  *
  * Every audio file on the drive, where it is, by folder (ADR 0011). A sample is its path
  * ("content/audio/drum/kick.raw"); a folder is the directory holding it. The top ("") lists the folders that hold
@@ -214,12 +233,14 @@ typedef struct jim_samples {
      * a sample, -2 the storage isn't ready (ask again later) */
     int32_t (*read)(const char *path, uint32_t frame, void *into, uint32_t max_bytes);
     int (*indexing)(void); /* 1 while the drive is still being walked */
+    const jim_ask_status *state; /* an isolated module's: how its last request went; null: each is answered at once */
 } jim_samples;
+#define JIM_SAMPLES_READ_MAX 8192u /* bytes an isolated module's read gives at most */
 
 /* The unit's motion (ADR 0009), the accelerometer, read-only, updated by the host in the main
  * loop (about 10 times a second on the OP-1). Milli-g on each axis: lying flat, z is about +1000. `readings` changes
- * whenever a new value comes; 0: none yet. Given only to a module with JIM_FLAG_MOTION (null otherwise, and null on a
- * platform without one). Read it anywhere, process() included: three values, a tear between them harmless. */
+ * whenever a new value comes; 0: none yet. Given only to a module declaring the capability "motion" (Open; null
+ * otherwise). Read it anywhere, process() included: three values, a tear between them harmless. */
 typedef struct jim_motion {
     int16_t x_mg, y_mg, z_mg;
     uint16_t readings;
@@ -539,6 +560,81 @@ typedef struct jim_system_service {
     uint32_t installed_count;
 } jim_system_service;
 
+/* A module's own files (capability "storage", Asked: the owner grants it to the module's file; null until then). The
+ * module's folder on the unit's storage is data/<its id>/: it sees that folder and nothing else, by file name. The core
+ * carries every request out with its own store (ADR 0011), checked:
+ *   names   1 to JIM_STORAGE_NAME_MAX characters of a-z, 0-9, space, '.', '_' and '-', not starting with '.': no path,
+ *           no folder inside the folder (the core's own rule for a file name, jim/store.h)
+ *   sizes   a file at most JIM_STORAGE_FILE_MAX bytes, the folder at most JIM_STORAGE_FILES_MAX files and `quota`
+ *           bytes in all (JIM_STORAGE_QUOTA unless the owner's unit says otherwise); a read gives at most
+ *           JIM_STORAGE_READ_MAX bytes: ask again from where it ended
+ * Asked from idle() or background() only: the main loop's two calls made from its top, where the storage's work has
+ * the stack and the time it needs. Anywhere else (init, handle_event, process, a drawing) the answer is
+ * JIM_STORAGE_NOT_NOW for a module that runs isolated, and from the audio path for a privileged one too. A write
+ * replaces the whole file: afterwards the old one or the new, never half (the store's). The owner sees the folder in
+ * disk mode and with `jimos ls data/<id>`.
+ *
+ * Each request answers at once for a module with privileges: 0 or the bytes read, or a negative JIM_STORAGE_* code.
+ * A module that runs isolated is answered JIM_ASKED (or a negative code when the request can't even be queued): the
+ * core carries it out when the callback returns, reading from or writing into the module's own memory (a pointer that
+ * isn't the module's is refused: JIM_STORAGE_REFUSED), and `state->done` counts up with `state->result` the answer.
+ * Two requests a callback at most. A module written for JIM_ASKED works either way. */
+#define JIM_STORAGE_NAME_MAX 24u
+#define JIM_STORAGE_FILE_MAX 32768u
+#define JIM_STORAGE_FILES_MAX 32u
+#define JIM_STORAGE_QUOTA 262144u
+#define JIM_STORAGE_READ_MAX 8192u
+enum {
+    JIM_STORAGE_BAD_NAME = -1,  /* not a file name (above) */
+    JIM_STORAGE_NOT_READY = -2, /* the storage isn't mounted yet, or a computer has it (disk mode): ask again later */
+    JIM_STORAGE_NO_FILE = -3,      /* no such file (or, for list, no entry at that index) */
+    JIM_STORAGE_TOO_BIG = -4,   /* more than JIM_STORAGE_FILE_MAX bytes */
+    JIM_STORAGE_FULL = -5,      /* the write would take the folder past its quota or its count of files */
+    JIM_STORAGE_FAILED = -6,    /* the storage refused it (no room on the drive) */
+    JIM_STORAGE_NOT_NOW = -7,   /* not asked from idle() or background(), or a third request in one callback */
+    JIM_STORAGE_REFUSED = -8,   /* an isolated module's pointer isn't its own memory, or it has no grant */
+};
+typedef struct jim_storage_entry {
+    char name[JIM_STORAGE_NAME_MAX + 1u];
+    uint8_t reserved[3];
+    uint32_t bytes;
+} jim_storage_entry;
+typedef struct jim_storage_status {
+    uint32_t done;   /* counts the requests carried out (jim_ask_status's) */
+    int32_t result;  /* the last one's answer */
+    uint32_t quota;  /* bytes the folder may hold */
+    uint32_t used;   /* bytes it holds and how many files, as of the last list, write or remove (0 before the first) */
+    uint32_t files;
+} jim_storage_status;
+typedef struct jim_storage_service {
+    const jim_storage_status *state;
+    /* The `index`-th file of the folder, in name order, into `out`: 0, or JIM_STORAGE_NO_FILE past the last */
+    int32_t (*list)(const struct jim_storage_service *s, uint32_t index, jim_storage_entry *out);
+    /* Up to `max` bytes of the file from `offset` into `into`: the bytes read (0 at its end) */
+    int32_t (*read)(const struct jim_storage_service *s, const char *name, uint32_t offset, void *into, uint32_t max);
+    /* The whole file, replacing the old one: 0 */
+    int32_t (*write)(const struct jim_storage_service *s, const char *name, const void *data, uint32_t bytes);
+    int32_t (*remove)(const struct jim_storage_service *s, const char *name); /* 0, or JIM_STORAGE_NO_FILE */
+} jim_storage_service;
+static inline int32_t jim_storage_list(const jim_storage_service *s, uint32_t index, jim_storage_entry *out)
+{
+    return s ? s->list(s, index, out) : JIM_STORAGE_REFUSED;
+}
+static inline int32_t jim_storage_read(const jim_storage_service *s, const char *name, uint32_t offset, void *into,
+                                       uint32_t max)
+{
+    return s ? s->read(s, name, offset, into, max) : JIM_STORAGE_REFUSED;
+}
+static inline int32_t jim_storage_write(const jim_storage_service *s, const char *name, const void *data,
+                                        uint32_t bytes)
+{
+    return s ? s->write(s, name, data, bytes) : JIM_STORAGE_REFUSED;
+}
+static inline int32_t jim_storage_remove(const jim_storage_service *s, const char *name)
+{
+    return s ? s->remove(s, name) : JIM_STORAGE_REFUSED;
+}
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -551,8 +647,8 @@ typedef struct jim_module_config {
     void *audio_scratch;         /* fast memory valid only inside process(): shared, not kept; null if none */
     uint32_t audio_scratch_bytes;
     uint8_t tracks;              /* JIM_FLAG_TRACKS: the multitrack's mono tracks */
-    const jim_samples *samples;  /* the sample library; null until storage exists */
-    const jim_motion *motion;    /* the unit's motion, for a JIM_FLAG_MOTION module; else null */
+    const jim_samples *samples;  /* the sample library ("samples"), or null */
+    const jim_motion *motion;    /* the unit's motion ("motion"), or null */
     jim_album_window *album;     /* JIM_FLAG_ALBUM: its ring over a long recording, or null */
     const jim_log_service *log; /* the log service ("log"), or null */
     const jim_radio_service *radio; /* the FM receiver ("radio"), or null */
@@ -564,6 +660,7 @@ typedef struct jim_module_config {
     const jim_screen_service *screen;       /* the screen's size, its safe area, its refresh ("screen"), or null */
     const jim_screen_set_service *screen_set; /* setting the safe area ("screen-set", granted by the owner), or null */
     const jim_system_service *system;       /* JimOS's version, free memory, the module's own id ("system") */
+    const jim_storage_service *storage;     /* its own folder of files ("storage", granted by the owner), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

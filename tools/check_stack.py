@@ -19,7 +19,7 @@ A call through a pointer counts as the deepest of what it can call: for a jim_mo
 module's function in that field, from the descriptors; anything else from tools/stack_calls.json. An unlisted one, a
 recursion or a dynamic frame fails, named. Assembly routines (no .ci) count by tools/stack_calls.json's "assembly".
 
-  check_stack.py BUILD_DIR [IMAGE] [--margin BYTES] [--why] [--top N]
+  check_stack.py BUILD_DIR [IMAGE] [--margin BYTES] [--why] [--top N] [--from FUNCTION]
 
 IMAGE is the target's path in the build (default platform/op1/jimos-os.elf). Exit 1 if the worst case leaves less than
 the margin of the 4 KB stack (default 400 bytes, docs/drawing.md), or something can't be counted.
@@ -336,7 +336,7 @@ def show(walk, total, path, prefix):
 
 
 def main(argv):
-    args = [a for a in argv[1:] if not a.startswith("--")]
+    args = [a for i, a in enumerate(argv[1:], 1) if not a.startswith("--") and argv[i - 1] not in ("--from", "--top", "--margin")]
     if not args:
         print(__doc__)
         return 2
@@ -392,6 +392,9 @@ def main(argv):
         show(walk, main_total, main_path, "  main loop: ")
         for name, total, pushed, path in results:
             show(walk, total, path, f"  {name}: ")
+    if "--from" in argv:  # the deepest path from one function (what a call into it adds to its caller's depth)
+        total, path = walk.deepest(argv[argv.index("--from") + 1])
+        show(walk, total, path, f"  from {argv[argv.index('--from') + 1]}: ")
     if "--top" in argv:
         n = int(argv[argv.index("--top") + 1])
         for t, b in sorted(g.frames.items(), key=lambda kv: -kv[1])[:n]:

@@ -191,12 +191,175 @@ int jim_hal_clock(jim_hal_datetime *out)
     return 0;
 }
 
+/* ---- E270, E272: what storage, the sample library and the motion ask of the rest of the core ---- */
+
+static int in_audio_path;
+int jim_audio_in_path(void)
+{
+    return in_audio_path;
+}
+
+static const jim_motion the_motion = { 1, 2, 3, 4 };
+const jim_motion *jim_audio_motion(void)
+{
+    return &the_motion;
+}
+
+static int hal_storage = 1; /* the platform has storage */
+int jim_hal_storage_info(jim_storage_info *out)
+{
+    out->ready = 1;
+    return hal_storage ? 0 : -1;
+}
+
+/* modstore.c's, recorded: tests/test_modstore.c tests the files themselves */
+static struct {
+    unsigned calls;
+    char op, id[65], name[97];
+    const void *p;
+    uint32_t a, b;
+    int32_t answer;
+} folder;
+
+static int32_t folder_call(char op, const char *id, const char *name, const void *p, uint32_t a, uint32_t b)
+{
+    folder.calls++;
+    folder.op = op;
+    jim_str_copy(folder.id, sizeof folder.id, id ? id : "");
+    jim_str_copy(folder.name, sizeof folder.name, name ? name : "");
+    folder.p = p;
+    folder.a = a;
+    folder.b = b;
+    return folder.answer;
+}
+
+int32_t jim_modstore_list(const char *id, uint32_t index, jim_storage_entry *out, jim_storage_status *status)
+{
+    status->used = 77;
+    return folder_call('l', id, 0, out, index, 0);
+}
+
+int32_t jim_modstore_read(const char *id, const char *name, uint32_t offset, void *into, uint32_t max)
+{
+    return folder_call('r', id, name, into, offset, max);
+}
+
+int32_t jim_modstore_write(const char *id, const char *name, const void *data, uint32_t bytes,
+                           jim_storage_status *status)
+{
+    (void)status;
+    return folder_call('w', id, name, data, 0, bytes);
+}
+
+int32_t jim_modstore_remove(const char *id, const char *name, jim_storage_status *status)
+{
+    (void)status;
+    return folder_call('x', id, name, 0, 0, 0);
+}
+
+int jim_modstore_id_ok(const char *id)
+{
+    return id && id[0] != 'B'; /* "BAD..." can't name a folder */
+}
+
+/* The call's queue of asks (isolate.c's), and what memory is the module's own */
+static jim_ask asks[2];
+static unsigned asks_used;
+static int asks_open; /* a main-loop call is in progress */
+int32_t jim_isolate_ask(uint32_t op, const char *text, void *p, uint32_t a, uint32_t b)
+{
+    if (!asks_open || asks_used >= 2u) {
+        return -7;
+    }
+    jim_ask *ask = &asks[asks_used++];
+    ask->op = op;
+    jim_str_copy(ask->text, sizeof ask->text, text ? text : "");
+    ask->p = p;
+    ask->a = a;
+    ask->b = b;
+    return JIM_ASKED;
+}
+
+static uint8_t own_memory[16384]; /* the module's */
+static uint8_t core_memory[64];   /* not the module's */
+int jim_isolate_owns(const jim_module *m, const void *p, uint32_t bytes)
+{
+    (void)m;
+    const uintptr_t at = (uintptr_t)p, lo = (uintptr_t)own_memory;
+    return at >= lo && at - lo <= sizeof own_memory && bytes <= sizeof own_memory - (at - lo);
+}
+
+/* The sample library (store.c's), recorded */
+static struct {
+    unsigned calls;
+    char op, text[97];
+    const void *p;
+    uint32_t a, b;
+} library;
+int32_t jim_samples_count(const char *folder_path)
+{
+    library.calls++;
+    library.op = 'c';
+    jim_str_copy(library.text, sizeof library.text, folder_path);
+    return 5;
+}
+
+int jim_samples_entry(const char *folder_path, uint32_t index, jim_sample_entry *out)
+{
+    library.calls++;
+    library.op = 'e';
+    jim_str_copy(library.text, sizeof library.text, folder_path);
+    library.p = out;
+    library.a = index;
+    return 0;
+}
+
+int32_t jim_samples_read(const char *path, uint32_t frame, void *into, uint32_t max_bytes)
+{
+    library.calls++;
+    library.op = 'r';
+    jim_str_copy(library.text, sizeof library.text, path);
+    library.p = into;
+    library.a = frame;
+    library.b = max_bytes;
+    return (int32_t)max_bytes;
+}
+
+int jim_samples_indexing(void)
+{
+    return 1;
+}
+
+const jim_samples jim_samples_library = { jim_samples_count, jim_samples_entry, jim_samples_read, jim_samples_indexing,
+                                          0 };
+
 static const jim_module hum = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_INPUT, .id = "com.example.hum",
                                 .name = "hum" };
+
+static const jim_module bad_id = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT,
+                                   .id = "BAD/../id", .name = "bad" };
+
+/* An isolated call from the main loop, ended: its asks handed to the services, as isolate.c's end() does. */
+static void asks_carried(const jim_module *who)
+{
+    for (unsigned i = 0; i < asks_used; i++) {
+        asks[i].text[JIM_ASK_TEXT] = 0;
+        jim_services_ask(who, &asks[i]);
+    }
+    asks_used = 0;
+    asks_open = 0;
+}
 
 static void fresh(void)
 {
     jim_services_forget(&hum); /* the tables that were its own (the transport's, the system's) */
+    jim_services_forget(&bad_id);
+    in_audio_path = 0;
+    hal_storage = 1;
+    folder.calls = library.calls = 0;
+    folder.answer = 0;
+    asks_used = 0;
+    asks_open = 0;
     module_version = 0;
     mem_fast_free = mem_fast_size = mem_big = 0;
     hal_refresh_count = hal_refresh_us = 0;
@@ -235,7 +398,7 @@ static void power_only_with_the_capability_and_a_battery(void)
     CHECK(c.power != 0);
     CHECK_EQ_I(c.power->state->percent, -1);
     const jim_power_service *direct = c.power;
-    jim_services_isolated(&c);
+    jim_services_isolated(&hum, &c);
     CHECK(c.power == direct); /* read only: the same table isolated */
 }
 
@@ -384,11 +547,11 @@ static void radio_only_with_the_capability_and_a_receiver(void)
     CHECK_EQ_I(c.radio->state->freq_max, 10800);
     CHECK_EQ_I(c.radio->state->freq, 0); /* not known until the receiver is asked */
     const jim_radio_service *direct = c.radio;
-    jim_services_isolated(&c);
+    jim_services_isolated(&hum, &c);
     CHECK(c.radio != 0 && c.radio != direct);  /* an isolated module's table: its own requests */
     CHECK(c.radio->state == direct->state);    /* the same state */
     c.radio = 0;
-    jim_services_isolated(&c);
+    jim_services_isolated(&hum, &c);
     CHECK(c.radio == 0); /* isolating gives nothing that wasn't given */
 }
 
@@ -423,7 +586,7 @@ static void radio_isolated_requests_need_the_capability(void)
     jim_module_config c = { 0 };
     caps = JIM_MODFILE_CAP_RADIO;
     jim_services_config(&hum, &c);
-    jim_services_isolated(&c);
+    jim_services_isolated(&hum, &c);
     CHECK_EQ_I(jim_radio_tune(c.radio, 9370), 0);
     CHECK_EQ_I(jim_radio_tune(c.radio, 64), -1); /* checked in the module's own call too */
     CHECK_EQ_I(jim_radio_seek(c.radio, -1), 0);
@@ -519,7 +682,7 @@ static void input_only_with_the_capability(void)
     CHECK(c.input != 0);
     CHECK(c.input->state == &jim_service_input);
     const jim_input_service *direct = c.input;
-    jim_services_isolated(&c);
+    jim_services_isolated(&hum, &c);
     CHECK(c.input != 0 && c.input != direct); /* an isolated module: the table whose requests go through its queue */
     CHECK(c.input->state == &jim_service_input); /* the same state */
 }
@@ -560,7 +723,7 @@ static void input_isolated_requests_need_the_capability(void)
     jim_module_config c = { 0 };
     caps = JIM_MODFILE_CAP_INPUT;
     jim_services_config(&hum, &c);
-    jim_services_isolated(&c);
+    jim_services_isolated(&hum, &c);
     CHECK_EQ_I(jim_input_route(c.input, JIM_ROUTE_USB), 0);
     CHECK_EQ_I(jim_input_gain(c.input, 12), 0);
     CHECK_EQ_I(jim_input_monitor(c.input, 1), 0);
@@ -623,7 +786,7 @@ static void output_only_with_the_capability(void)
     CHECK(c.output->state == &jim_service_output);
     CHECK_EQ_I(meter_asked, 1);
     const jim_output_service *direct = c.output;
-    jim_services_isolated(&c);
+    jim_services_isolated(&hum, &c);
     CHECK(c.output == direct); /* read only: the same table isolated */
 }
 
@@ -755,7 +918,7 @@ static void transport_isolated_requests_need_the_capability(void)
     caps = JIM_MODFILE_CAP_TRANSPORT;
     jim_services_config(&seq, &o); /* another module, not isolated: its table stays the core's own */
     jim_services_config(&hum, &c);
-    jim_services_isolated(&c);
+    jim_services_isolated(&hum, &c);
     const jim_transport_service *t = c.transport;
     CHECK(t != 0 && t->state == &jim_service_transport);
     const uint8_t who = t->who;
@@ -910,7 +1073,7 @@ static void screen_set_checked_and_posted(void)
     CHECK_EQ_I(posts, 2);
     /* isolated: through its call's queue, posted after the call only if the capability was granted */
     posts = 0;
-    jim_services_isolated(&c);
+    jim_services_isolated(&hum, &c);
     CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 4, 4, 4, 4), 0);
     CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 255, 0, 255, 0), 0); /* too little left: the core's to refuse */
     CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 300, 0, 0, 0), -1);
@@ -927,7 +1090,7 @@ static void screen_set_checked_and_posted(void)
     caps = JIM_MODFILE_CAP_SCREEN;
     jim_module_config none = { 0 };
     jim_services_config(&hum, &none);
-    jim_services_isolated(&none);
+    jim_services_isolated(&hum, &none);
     CHECK(none.screen != 0 && none.screen_set == 0);
 }
 
@@ -967,7 +1130,7 @@ static void system_only_with_the_capability(void)
     CHECK(u.system && u.system->installed == installed_list);
     CHECK_EQ_I(u.system ? u.system->installed_count : 0u, 2);
     CHECK(u.system && jim_str_equal(u.system->id, "com.example.page"));
-    jim_services_isolated(&u);
+    jim_services_isolated(&page, &u);
     CHECK(u.system && u.system->installed == 0);
     CHECK_EQ_I(u.system ? u.system->installed_count : 1u, 0);
     jim_services_forget(&page);
@@ -991,6 +1154,262 @@ static void system_follows_the_memory(void)
     jim_services_tick(1000);
     CHECK_EQ_I(s->fast_free, 7000);
     CHECK_EQ_I(jim_signals_revision(), revision); /* not a signal: no page is drawn again for it */
+}
+
+/* ---- storage (E270): a module's own folder, Asked ---- */
+
+static void storage_only_with_the_grant_and_a_storage(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_STORAGE; /* the loader leaves the bit only on a granted file */
+    jim_services_config(&hum, &c);
+    CHECK(c.storage == 0);
+    CHECK_EQ_I(jim_storage_write(c.storage, "a", "x", 1), JIM_STORAGE_REFUSED); /* the null table: refused, no crash */
+    caps = JIM_MODFILE_CAP_STORAGE;
+    hal_storage = 0;
+    jim_services_config(&hum, &c);
+    CHECK(c.storage == 0); /* a platform with no storage */
+    hal_storage = 1;
+    jim_services_config(&bad_id, &c);
+    CHECK(c.storage == 0); /* an id that can't name a folder */
+    jim_services_config(&hum, &c);
+    CHECK(c.storage != 0);
+    CHECK_EQ_I(c.storage->state->quota, JIM_STORAGE_QUOTA);
+    CHECK_EQ_I(c.storage->state->done, 0);
+    CHECK_EQ_I(folder.calls, 0);
+}
+
+static void storage_privileged_is_answered_at_once(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_STORAGE;
+    jim_services_config(&hum, &c);
+    const jim_storage_service *st = c.storage;
+    char buffer[8];
+    folder.answer = 4;
+    CHECK_EQ_I(jim_storage_read(st, "tune", 2, buffer, sizeof buffer), 4);
+    CHECK_EQ_I(folder.op, 'r');
+    CHECK(jim_str_equal(folder.id, "com.example.hum")); /* its own folder: the id is the core's, not the caller's */
+    CHECK(jim_str_equal(folder.name, "tune"));
+    CHECK(folder.p == buffer);
+    CHECK_EQ_I(folder.a, 2);
+    CHECK_EQ_I(folder.b, 8);
+    CHECK_EQ_I(st->state->done, 1);
+    CHECK_EQ_I(st->state->result, 4);
+    folder.answer = 0;
+    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), 0);
+    CHECK_EQ_I(folder.op, 'w');
+    CHECK_EQ_I(folder.b, 3);
+    jim_storage_entry e;
+    CHECK_EQ_I(jim_storage_list(st, 1, &e), 0);
+    CHECK_EQ_I(folder.op, 'l');
+    CHECK_EQ_I(folder.a, 1);
+    CHECK_EQ_I(st->state->used, 77); /* the folder's state follows */
+    folder.answer = JIM_STORAGE_NO_FILE;
+    CHECK_EQ_I(jim_storage_remove(st, "gone"), JIM_STORAGE_NO_FILE);
+    CHECK_EQ_I(folder.op, 'x');
+    CHECK_EQ_I(st->state->done, 4);
+    CHECK_EQ_I(st->state->result, JIM_STORAGE_NO_FILE);
+    /* never on the audio path */
+    const unsigned calls = folder.calls;
+    in_audio_path = 1;
+    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_STORAGE_NOT_NOW);
+    CHECK_EQ_I(jim_storage_read(st, "tune", 0, buffer, 8), JIM_STORAGE_NOT_NOW);
+    CHECK_EQ_I(folder.calls, calls);
+    in_audio_path = 0;
+    /* a table that isn't one the core gave: refused */
+    const jim_storage_service forged = *st;
+    CHECK_EQ_I(forged.write(&forged, "tune", "abc", 3), JIM_STORAGE_REFUSED);
+    CHECK_EQ_I(folder.calls, calls);
+    /* unloaded: its table is nobody's */
+    jim_services_forget(&hum);
+    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_STORAGE_REFUSED);
+    CHECK_EQ_I(folder.calls, calls);
+}
+
+static void storage_isolated_is_asked_and_carried_after_the_call(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_STORAGE;
+    jim_services_config(&hum, &c);
+    jim_services_isolated(&hum, &c);
+    const jim_storage_service *st = c.storage;
+    CHECK(st != 0);
+    /* no call in progress, or the audio path's: refused, nothing queued */
+    CHECK_EQ_I(jim_storage_write(st, "tune", own_memory, 3), JIM_STORAGE_NOT_NOW);
+    /* a main-loop call: asked, nothing done until it returns */
+    asks_open = 1;
+    CHECK_EQ_I(jim_storage_write(st, "tune", own_memory + 8, 300), JIM_ASKED);
+    CHECK_EQ_I(jim_storage_read(st, "tune", 4, own_memory + 512, 100000), JIM_ASKED);
+    CHECK_EQ_I(jim_storage_remove(st, "third"), JIM_STORAGE_NOT_NOW); /* two a call */
+    CHECK_EQ_I(folder.calls, 0);
+    CHECK_EQ_I(st->state->done, 0);
+    folder.answer = 9;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 2);
+    CHECK_EQ_I(st->state->done, 2);
+    CHECK_EQ_I(st->state->result, 9);
+    CHECK_EQ_I(folder.op, 'r'); /* the last one: the read, its size bounded */
+    CHECK(jim_str_equal(folder.id, "com.example.hum"));
+    CHECK(folder.p == own_memory + 512);
+    CHECK_EQ_I(folder.a, 4);
+    CHECK_EQ_I(folder.b, JIM_STORAGE_READ_MAX);
+    /* the others */
+    asks_open = 1;
+    CHECK_EQ_I(jim_storage_list(st, 3, (jim_storage_entry *)(void *)own_memory), JIM_ASKED);
+    CHECK_EQ_I(jim_storage_remove(st, "tune"), JIM_ASKED);
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 4);
+    CHECK_EQ_I(folder.op, 'x');
+    CHECK(jim_str_equal(folder.name, "tune"));
+    /* refused before it is queued */
+    asks_open = 1;
+    CHECK_EQ_I(jim_storage_write(st, "big", own_memory, JIM_STORAGE_FILE_MAX + 1u), JIM_STORAGE_TOO_BIG);
+    CHECK_EQ_I(jim_storage_write(st, 0, own_memory, 1), JIM_STORAGE_BAD_NAME);
+    CHECK_EQ_I(asks_used, 0);
+    asks_open = 0;
+}
+
+/* What a module might leave in its queue by hand, whatever its table would have: each checked after the call. */
+static void storage_forged_asks_are_refused(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_STORAGE;
+    jim_services_config(&hum, &c);
+    jim_services_isolated(&hum, &c);
+    const jim_storage_status *state = c.storage->state;
+    /* memory that isn't the module's: nothing read from it into a file, nothing written there from one */
+    asks_open = 1;
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "leak", core_memory, 0, 16 };
+    asks[1] = (jim_ask){ JIM_ASK_STORAGE_READ, "tune", core_memory, 0, 16 };
+    asks_used = 2;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 0);
+    CHECK_EQ_I(state->result, JIM_STORAGE_REFUSED);
+    CHECK_EQ_I(state->done, 2);
+    /* its own memory, but running past its end; a list's entry outside it; a null */
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_READ, "tune", own_memory + sizeof own_memory - 8u, 0, 64 };
+    asks[1] = (jim_ask){ JIM_ASK_STORAGE_LIST, "", core_memory, 0, 0 };
+    asks_used = 2;
+    asks_carried(&hum);
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", 0, 0, 4 };
+    asks_used = 1;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 0);
+    /* a write larger than a file may be, a huge size that would wrap an address */
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", own_memory, 0, JIM_STORAGE_FILE_MAX + 1u };
+    asks[1] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", own_memory + 8, 0, 0xFFFFFFF0u };
+    asks_used = 2;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 0);
+    CHECK_EQ_I(state->result, JIM_STORAGE_TOO_BIG);
+    /* a read asking for the whole address space: bounded, then checked against its memory */
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_READ, "tune", own_memory, 0, 0xFFFFFFFFu };
+    asks_used = 1;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 1);
+    CHECK_EQ_I(folder.b, JIM_STORAGE_READ_MAX);
+    /* a request that is none of them */
+    asks[0] = (jim_ask){ 99, "tune", own_memory, 0, 4 };
+    asks[1] = (jim_ask){ 0, "tune", own_memory, 0, 4 };
+    asks_used = 2;
+    const uint32_t done = state->done;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 1);
+    CHECK_EQ_I(state->done, done);
+    /* an empty file: no memory read at all, so none to check */
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "empty", 0, 0, 0 };
+    asks_used = 1;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 2);
+    CHECK_EQ_I(folder.b, 0);
+    /* a module without the grant (its table was null): whatever it queued is refused */
+    caps = JIM_MODFILE_CAP_TRANSPORT;
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", own_memory, 0, 4 };
+    asks[1] = (jim_ask){ JIM_ASK_STORAGE_REMOVE, "tune", 0, 0, 0 };
+    asks_used = 2;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 2);
+    /* and a module the services never gave a table to at all */
+    static const jim_module stranger = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT,
+                                         .id = "com.example.stranger", .name = "stranger" };
+    caps = JIM_MODFILE_CAP_STORAGE;
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", own_memory, 0, 4 };
+    asks_used = 1;
+    asks_carried(&stranger);
+    CHECK_EQ_I(folder.calls, 2);
+}
+
+/* ---- the sample library and the motion, by capability (E272) ---- */
+
+static void samples_and_motion_only_with_their_capabilities(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~(JIM_MODFILE_CAP_SAMPLES | JIM_MODFILE_CAP_MOTION);
+    jim_services_config(&hum, &c);
+    CHECK(c.samples == 0);
+    CHECK(c.motion == 0);
+    CHECK(!jim_services_motion(&hum));
+    caps = JIM_MODFILE_CAP_SAMPLES | JIM_MODFILE_CAP_MOTION;
+    jim_services_config(&hum, &c);
+    CHECK(c.samples == &jim_samples_library); /* a privileged module's: the library itself, answered at once */
+    CHECK(c.samples->state == 0);
+    CHECK(c.motion == &the_motion);
+    CHECK(jim_services_motion(&hum)); /* the platform is asked while it is placed (audio.c) */
+    jim_services_config(&hum, &c);
+    jim_services_forget(&hum);
+    CHECK(!jim_services_motion(&hum));
+}
+
+static void samples_isolated_are_asked_and_bounded(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_SAMPLES;
+    jim_services_config(&hum, &c);
+    jim_services_isolated(&hum, &c);
+    const jim_samples *lib = c.samples;
+    CHECK(lib != 0 && lib != &jim_samples_library);
+    CHECK(lib->state != 0);
+    CHECK_EQ_I(lib->indexing(), 1); /* the core's own flag: read at once */
+    CHECK_EQ_I(lib->count("samples"), -1); /* no main-loop call in progress (the audio path): refused */
+    CHECK_EQ_I(lib->read("samples/kick.wav", 0, own_memory, 64), -2);
+    asks_open = 1;
+    CHECK_EQ_I(lib->count("samples"), JIM_ASKED);
+    CHECK_EQ_I(lib->entry("samples", 2, (jim_sample_entry *)(void *)own_memory), JIM_ASKED);
+    CHECK_EQ_I(library.calls, 0);
+    asks_carried(&hum);
+    CHECK_EQ_I(library.calls, 2);
+    CHECK_EQ_I(library.op, 'e');
+    CHECK_EQ_I(library.a, 2);
+    CHECK_EQ_I(lib->state->done, 2);
+    CHECK_EQ_I(lib->state->result, 0);
+    asks_open = 1;
+    CHECK_EQ_I(lib->read("samples/kick.wav", 100, own_memory, 1u << 20), JIM_ASKED);
+    asks_carried(&hum);
+    CHECK_EQ_I(library.op, 'r');
+    CHECK(jim_str_equal(library.text, "samples/kick.wav"));
+    CHECK_EQ_I(library.a, 100);
+    CHECK_EQ_I(library.b, JIM_SAMPLES_READ_MAX); /* a piece: bounded */
+    CHECK_EQ_I(lib->state->result, (int32_t)JIM_SAMPLES_READ_MAX);
+    /* forged: into memory that isn't its own; without the capability */
+    const unsigned calls = library.calls;
+    asks[0] = (jim_ask){ JIM_ASK_SAMPLES_READ, "samples/kick.wav", core_memory, 0, 16 };
+    asks[1] = (jim_ask){ JIM_ASK_SAMPLES_ENTRY, "samples", core_memory, 0, 0 };
+    asks_used = 2;
+    asks_carried(&hum);
+    CHECK_EQ_I(library.calls, calls);
+    CHECK_EQ_I(lib->state->result, -1);
+    caps = JIM_MODFILE_CAP_TRANSPORT;
+    asks[0] = (jim_ask){ JIM_ASK_SAMPLES_COUNT, "samples", 0, 0, 0 };
+    asks_used = 1;
+    asks_carried(&hum);
+    CHECK_EQ_I(library.calls, calls);
 }
 
 int main(void)
@@ -1018,5 +1437,11 @@ int main(void)
     RUN(input_cable_follows_the_jacks);
     RUN(output_only_with_the_capability);
     RUN(output_follows_the_signals_and_the_platform);
+    RUN(storage_only_with_the_grant_and_a_storage);
+    RUN(storage_privileged_is_answered_at_once);
+    RUN(storage_isolated_is_asked_and_carried_after_the_call);
+    RUN(storage_forged_asks_are_refused);
+    RUN(samples_and_motion_only_with_their_capabilities);
+    RUN(samples_isolated_are_asked_and_bounded);
     return test_summary();
 }

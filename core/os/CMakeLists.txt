@@ -1,7 +1,7 @@
 # The JimOS core: the shell (jim/os.h). Platforms implement jim/hal.h for it.
 add_library(jim_os STATIC src/os.c src/audio.c src/arena.c src/memory.c src/pass.c src/store.c
             src/voice_page.c src/drum_env_page.c src/sound.c src/browser.c src/clock.c src/state.c src/live.c src/storage_page.c
-            src/splash.c src/signal.c src/modfile.c src/modules.c src/isolate.c src/log.c src/services.c src/privilege.c)
+            src/splash.c src/signal.c src/modfile.c src/modules.c src/isolate.c src/log.c src/services.c src/privilege.c src/modstore.c)
 target_include_directories(jim_os PUBLIC include)
 # E110: audio.c's read-only data is in SDRAM on the unit (op1.ld), so its audio path must read none: no jump tables
 # (apply()'s switch made one).

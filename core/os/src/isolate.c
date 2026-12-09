@@ -36,6 +36,17 @@ typedef struct {
     } line[LOG_LINES];
 } post_queue;
 
+/* E270: the asks a main-loop call may make (services.h's jim_ask: storage, the sample library): the core carries them
+ * out after the call. At the end of the main loop's exchange, which the call's buffers then stop short of. */
+#define ASKS 2u
+typedef struct {
+    uint32_t count;
+    jim_ask ask[ASKS];
+} ask_queue;
+#define ASK_BYTES ((sizeof(ask_queue) + 31u) & ~31u)
+
+#define AFTER_QUEUE ((sizeof(post_queue) + 31u) & ~31u)
+
 typedef struct {
     const jim_module *m;
     void *domain;
@@ -61,6 +72,11 @@ volatile uint32_t jim_isolated_count;
 static post_queue *volatile queue_now; /* the queue of the call being made (jim_isolate_request's, in the module's
                                          * user mode) */
 static const jim_module *volatile who_now; /* whose call it is (the core's: its log lines are that module's) */
+/* E270: the main loop's call in progress has a queue of asks: `asks_now`, and `asks_of` the request queue of that
+ * call (queue_now while it runs: the audio path's call preempting it has another, and so no asks). */
+static ask_queue *volatile asks_now;
+static post_queue *volatile asks_of;
+static jim_ask ask_copy MAIN_LOOP_DATA; /* an ask as the core read it once (the module can't change it after) */
 #if !defined(__bfin__)
 static _Alignas(32) uint8_t host_exchange[2][4096]; /* without ops: the copies made as on the unit, so they're tested */
 static _Alignas(32) uint8_t host_window[LIST_WORDS * 2u + 96u * 1024u]; /* and the draw window's */
@@ -140,6 +156,27 @@ static exchange_t begin(const rec_t *r, int audio)
     return x;
 }
 
+/* E270: the asks of the main loop's call just ended, each copied once, its text ended, and handed to the services
+ * (which check the module's capability, its pointers and the sizes). Only idle() and background() may ask (`one`):
+ * the main loop calls those from its top, so the storage's work has the stack it needs; a call from deep inside the
+ * core (init while a module is put, an event, a drawing) is answered JIM_STORAGE_NOT_NOW. */
+__attribute__((noinline)) JIM_COLD static void asks_carried(const jim_module *who)
+{
+    ask_queue *q = asks_now;
+    asks_now = 0;
+    asks_of = 0;
+    if (!q) {
+        return;
+    }
+    uint32_t n = q->count;
+    n = n < ASKS ? n : ASKS;
+    for (uint32_t i = 0; i < n && who; i++) {
+        ask_copy = q->ask[i];
+        ask_copy.text[JIM_ASK_TEXT] = 0;
+        jim_services_ask(who, &ask_copy);
+    }
+}
+
 /* The call's requests, to the services (E257: every one is a service's; they check the module's capability and post
  * it to the core's own queue as that module's, where the reducer decides as for any module). */
 static void end(exchange_t *x, const void *self)
@@ -163,7 +200,6 @@ static void end(exchange_t *x, const void *self)
     }
 }
 
-#define AFTER_QUEUE ((sizeof(post_queue) + 31u) & ~31u)
 
 static void copy_words(void *to, const void *from, uint32_t words)
 {
@@ -201,6 +237,30 @@ int jim_isolate_request(uint8_t type, int32_t value)
     return 0;
 }
 
+JIM_COLD int32_t jim_isolate_ask(uint32_t op, const char *text, void *p, uint32_t a, uint32_t b)
+{
+    ask_queue *q = asks_now;
+    if (!q || asks_of != queue_now) {
+        return -7; /* JIM_STORAGE_NOT_NOW: the audio path's call, or none */
+    }
+    const uint32_t n = q->count;
+    if (n >= ASKS) {
+        return -7;
+    }
+    jim_ask *ask = &q->ask[n];
+    ask->op = op;
+    uint32_t i = 0;
+    for (; text && text[i] && i < JIM_ASK_TEXT; i++) {
+        ask->text[i] = text[i];
+    }
+    ask->text[i] = 0;
+    ask->p = p;
+    ask->a = a;
+    ask->b = b;
+    q->count = n + 1u;
+    return JIM_ASKED;
+}
+
 /* config.log's write for an isolated module (ADR 0020): in its user mode, the line into the call's queue; the core
  * writes it out after the call (end), as the module whose call it was, whatever table it passed. */
 static int iso_log(const jim_log_service *log, uint32_t level, const char *text)
@@ -230,11 +290,10 @@ JIM_COLD void jim_isolate_config(const jim_module *m, jim_module_config *config)
     }
     config->idle_scratch = config->audio_scratch = 0; /* the core's L1: not its to write */
     config->idle_scratch_bytes = config->audio_scratch_bytes = 0;
-    config->samples = 0; /* the library reads storage: a service it may not have yet */
     if (config->log) {
         config->log = &iso_log_service; /* ADR 0020: through the call's queue */
     }
-    jim_services_isolated(config); /* ADR 0020: the other services' tables, their requests through the queue too */
+    jim_services_isolated(m, config); /* ADR 0020: the other services' tables, their requests through the queue too */
 }
 
 /* ---- the calls ---- */
@@ -359,8 +418,14 @@ static void one(const jim_module *m, const void *fn, void *state)
     rec_t *r = find(m);
     exchange_t x = begin(r, 0);
     const uintptr_t a[1] = { P(state) };
+    if (!x.audio && x.bytes >= AFTER_QUEUE + 1024u + ASK_BYTES) { /* E270: this call may ask (asks_carried) */
+        asks_now = (ask_queue *)(void *)(x.base + x.bytes - ASK_BYTES);
+        asks_now->count = 0;
+        asks_of = x.queue;
+    }
     (void)(r ? run(r, fn, a, 1, x.audio, 0) : -1);
     end(&x, state);
+    asks_carried(m);
 }
 
 JIM_COLD void jim_isolated_idle(const jim_module *m, void *state)
@@ -620,6 +685,15 @@ static int mine(const rec_t *r, const void *p, uint32_t bytes)
         }
     }
     return in_range(p, bytes, r->block, r->block_bytes);
+}
+
+JIM_COLD int jim_isolate_owns(const jim_module *m, const void *p, uint32_t bytes)
+{
+    const rec_t *r = find(m);
+    if (!ops) {
+        return p != 0; /* nothing isolates here: its memory is the core's */
+    }
+    return r && p && mine(r, p, bytes);
 }
 
 /* A string of the module's own memory, ending within 128 bytes (null: allowed if `may_be_null`). */

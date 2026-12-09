@@ -745,8 +745,9 @@ static void test_modulation(void)
     jim_os_remove(JIM_UNIT_SYNTH, 1);
 }
 
-/* M7: the unit's motion reaches a module that asks for it (JIM_FLAG_MOTION), updated by the host in the main loop;
- * a module that doesn't ask gets none. */
+/* M7: the unit's motion reaches a module given it, updated by the host in the main loop. E272: it is given by the
+ * capability "motion" (tests/test_services.c: null without it); a module linked into a test, as these, has every
+ * capability. */
 static const jim_motion *seen_motion;
 static int motion_inits;
 static void motion_init(void *state, const jim_module_config *config)
@@ -757,31 +758,18 @@ static void motion_init(void *state, const jim_module_config *config)
 }
 static const jim_module tilt_mod = {
     .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MODULATOR, .id = "test.tilt", .name = "tilt",
-    .flags = JIM_FLAG_MOTION, .state_size = sizeof(one_state), .state_align = 4, .params = { { "a", 0 }, { "b", 0 } },
-    .init = motion_init, .handle_event = one_event, .process = dc, .modulate = offset_of,
-};
-static const jim_module still_mod = {
-    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MODULATOR, .id = "test.still", .name = "still",
     .state_size = sizeof(one_state), .state_align = 4, .params = { { "a", 0 }, { "b", 0 } },
     .init = motion_init, .handle_event = one_event, .process = dc, .modulate = offset_of,
 };
-
 static void test_motion(void)
 {
     fresh();
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
     motion_inits = 0;
     seen_motion = 0;
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &still_mod), 0);
-    block();
-    CHECK_EQ_I(motion_inits, 1);
-    CHECK(seen_motion == 0); /* didn't ask */
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0), 0);
-    block();
-    jim_audio_collect();
     CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &tilt_mod), 0);
     block();
-    CHECK_EQ_I(motion_inits, 2);
+    CHECK_EQ_I(motion_inits, 1);
     CHECK(seen_motion != 0);
     if (!seen_motion) {
         return;

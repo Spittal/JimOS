@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "id": "org.jimos.keep",
+  "version": "1.0.0",
+  "kind": "effect",
+  "abi": 1,
+  "name": "keep",
+  "description": "A level with a trim the unit remembers: the trim is saved in the module's own folder on the storage (the storage service's example).",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "log",
+    "time",
+    "storage"
+  ]
+}

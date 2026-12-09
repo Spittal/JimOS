@@ -25,7 +25,8 @@ own shape:
   - You get one only when `module.json` declares its **capability**. Without it the pointer is null.
   - Open capabilities are always granted. Asked ones need the owner's yes. Privileged means everything, and only the
     owner grants it (ADR 0020, section 1).
-  - Built so far: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen-set`, `system`.
+  - Built so far: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen-set`, `system`,
+    `motion`, `samples`, `storage`.
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
 calls, so keep no pointers into it.
@@ -41,8 +42,7 @@ state (docs/architecture.md, principles 6 and 8).
 | `max_frames` | the contract: the largest block `process()` will be asked for |
 | `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
 | `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
-| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system` | the services, each null without its capability ("The services", below) |
-| `samples`, `motion` | two older services, not yet behind a capability: the sample library (null when isolated) and the accelerometer (`JIM_FLAG_MOTION`) |
+| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage` | the services, each null without its capability ("The services", below) |
 | `tracks`, `album` | the mixer's and the recorder's (`JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`), privileged-only until they are services (ADR 0020) |
 
 ## Your first module
@@ -140,8 +140,9 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 - `description` is one line, at most 160 characters. `name` is at most 12 (`JIM_NAME_MAX`).
 - Optional fields:
   - `capabilities`: the services you use (ADR 0020). Each is written into the file's header, in the requests word's
-    bits 8-31. Known: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `system` (all Open:
-    given as declared) and `screen-set` (Asked: given once the owner has granted it). A name ADR 0020 plans but JimOS
+    bits 8-31. Known: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `system`, `motion`,
+    `samples` (all Open: given as declared) and `screen-set`, `storage` (Asked: each given once the owner has
+    granted it, `jimos module install DIR --grant storage`). A name ADR 0020 plans but JimOS
     doesn't build yet is refused, saying so.
   - `bulk_min`: the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or nothing).
   - `cpu`, once the measuring tool exists (ADR 0016 section 4).
@@ -241,14 +242,22 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->screen` | `screen` | `width`, `height`, `safe_x0`, `safe_y0`, `safe_x1`, `safe_y1`, `refresh_us`, `refreshes` | none |
 | `config->screen_set` | `screen-set` (Asked) | none | `jim_screen_set_safe_area(set, left, top, right, bottom)` |
 | `config->system` | `system` | `os_version`, `os_version_number`, `abi`, `unit`, `fast_free`, `fast_bytes`, `big_free`; the table's `id`, `version`, `installed` | none |
+| `config->motion` | `motion` | `x_mg`, `y_mg`, `z_mg` (milli-g), `readings` (the table is the state) | none |
+| `config->samples` | `samples` | `indexing()`; isolated: `state->done`, `state->result` | `count(folder)`, `entry(folder, index, out)`, `read(path, frame, into, max_bytes)` |
+| `config->storage` | `storage` (Asked) | `done`, `result`, `quota`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
 and is taken after the call, if your file declares the capability (16 requests a call).
 
-A capability of the **Asked** tier (`screen-set` so far) changes the unit for everyone, so the owner grants it. Each
-has its own table in `config`, null until granted. The grant per capability isn't built yet: for now the grant of
-privileges stands for it, so JimOS's default set and a module the owner granted have it, and an isolated module
-doesn't (the log says so when its file loads).
+A capability of the **Asked** tier (`screen-set`, `storage`) changes the unit for everyone or keeps something on it,
+so the owner grants it, each by itself (E269):
+
+- `jimos module install DIR --target device` shows what your manifest asks; `--grant storage,screen-set` (or
+  `--grant all`) grants it. `jimos module push DIR --grant storage` grants the pushed copy alone, until power-off.
+- A grant is bound to the file (its CRC): a new build of your module is asked about again.
+- Each has its own table in `config`, null until granted. Your module still loads and the log says what it wasn't
+  given: work without it, or say so on your page.
+- A privileged module has everything it declares.
 
 **`log`** (Open): a line in JimOS's log, which `jimos log` reads on the unit and the simulator prints on stderr.
 
@@ -436,6 +445,63 @@ jim_log(s->log, JIM_LOG_INFO, s->system->state->os_version);   /* "0.1.4" */
 - `system->installed` and `installed_count` list every module the unit has, for a utility that isn't isolated (the
   stack); null and 0 for the others.
 - `modules/status` shows all three on its second page (orange turned).
+
+**`motion`** (Open): the accelerometer.
+
+```c
+s->motion = config->motion;                             /* in init; null without the capability or the chip */
+const int tilt = s->motion ? s->motion->x_mg : 0;       /* milli-g: lying flat, z_mg is about +1000 */
+```
+
+- `x_mg`, `y_mg`, `z_mg` in milli-g and `readings`, which changes with each new value (about 10 a second on the
+  OP-1; 0: none yet). Read it anywhere, `process()` included.
+- The core asks the platform only while a module given the capability is placed somewhere in the unit.
+- In the simulator: `tilt X Y Z`.
+
+**`samples`** (Open): the sample library (the files under `samples/`), read only.
+
+```c
+s->samples = config->samples;                           /* in init */
+const int32_t n = s->samples->count("drums");           /* in idle() or background(): the files in a folder */
+```
+
+- `count(folder)` ("" the top: the folders), `entry(folder, index, &entry)` (a `jim_sample_entry`: its path, name,
+  bytes, frames, whether it is a folder, its id) and `read(path, frame, into, max_bytes)` (16-bit mono frames from
+  `frame` on: the bytes read, 0 past the end, -1 not a sample, -2 the storage isn't ready).
+- They read the storage: milliseconds. Main-loop code only (`idle()`, `background()`), never `process()`.
+- A privileged module is answered at once. **Isolated**, each answers `JIM_ASKED`: the core carries the request out
+  when your callback returns, writes the entry or the frames into your own memory (at most `JIM_SAMPLES_READ_MAX`,
+  8192 bytes a read: ask again from where it ended), then `samples->state->done` counts up and `state->result` is the
+  answer. Two requests a callback. Ask only from `idle()` or `background()`; a pointer that isn't your own memory is
+  refused.
+- `indexing()` is 1 while the library is still being read after start.
+
+**`storage`** (Asked): your own folder of files on the unit, `data/<your id>/`. Settings, presets, anything you want
+kept across a restart. The owner sees it in disk mode and with `jimos ls data/<your id>`.
+
+```c
+s->files = config->storage;                             /* in init; null until the owner grants it */
+/* in background() or idle(): */
+int32_t r = jim_storage_write(s->files, "settings", s->text, bytes);   /* the whole file, replaced */
+r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from an offset: the bytes read */
+```
+
+- Four requests: `jim_storage_list(files, index, &entry)` (the `index`-th file by name: its name and size),
+  `_read(files, name, offset, into, max)`, `_write(files, name, data, bytes)`, `_remove(files, name)`.
+- **Names:** 1 to 24 characters of a-z, 0-9, space, `.`, `_`, `-`, not starting with a dot. No folders, no path.
+- **Sizes:** a file at most 32 KB (`JIM_STORAGE_FILE_MAX`), 32 files, 256 KB in all (`state->quota`; `state->used` and
+  `state->files` say where you are after each request). A read gives at most 8192 bytes: ask again from where it
+  ended. A write replaces the whole file: after a power cut you have the old one or the new, never half.
+- **Where from:** `idle()` or `background()` only (the main loop's top). Never `process()`; `init`, `handle_event` and
+  drawing are answered `JIM_STORAGE_NOT_NOW` when you run isolated. Note what to save and do it at your next
+  `background()`.
+- **The answer:** negative is a `JIM_STORAGE_*` code (`_BAD_NAME`, `_NOT_READY`: not mounted yet or a computer has the
+  disk, ask again later; `_NO_FILE`, `_TOO_BIG`, `_FULL`, `_FAILED`, `_NOT_NOW`, `_REFUSED`). A privileged module is
+  answered at once (0, or the bytes read). **Isolated**, the answer is `JIM_ASKED`: the core carries the request out
+  when your callback returns, reading from or writing into your own memory, then `state->done` counts up and
+  `state->result` is the answer. Two requests a callback. Write for `JIM_ASKED` and you work either way:
+  `modules/keep` (a trim kept in a file, saved two seconds after the last turn) is the example to copy.
+- Don't write often: it is flash. Save when something settled, not on every turn.
 
 ## Drawing
 

@@ -152,7 +152,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    for the core's audio path. Memory is given by role, never by module name (ADR 0013, docs/memory.md): your state may
    be moved between `process()` calls, so it holds no pointers into itself. Don't contort a module to fit L1.
    A module with its own screen (`draw()`) follows [docs/drawing.md](docs/drawing.md): its style and its budget.
-7. The unit's motion (the accelerometer, ADR 0009's M7 amendment): set `JIM_FLAG_MOTION` and read `config->motion`
+7. The unit's motion (the accelerometer, ADR 0009's M7 amendment): declare the capability `motion` and read `config->motion`
    (milli-g x, y, z; `readings` changes with each new value). Test it in the simulator with `tilt X Y Z`.
 8. Use `core/dsp`'s operations; don't write them out again (E102). In `jim/dsp/fixed.h`: `q31_soft_clip` (the cubic
    clipper), `q31_crossfade` (a dry/wet mix) and `JIM_INLINE` for your own audio-path helpers. In `jim/dsp/svf.h`:

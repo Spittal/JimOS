@@ -180,7 +180,7 @@ static struct {
     char sample[JIM_SAMPLE_PATH_MAX + 1u];
 } held_for MAIN_LOOP_DATA;
 static uint8_t held_for_on;
-static jim_motion motion; /* M7: the unit's motion, for JIM_FLAG_MOTION modules (follow_motion) */
+static jim_motion motion; /* M7: the unit's motion, for modules given it (E272: "motion"; follow_motion) */
 /* ADR 0010, M7: the album. Its recording lives in storage (streamed as it grows); the recorder's memory is a
  * ring over it (config.album): filled behind the head while recording (streamed out), ahead of the playhead
  * otherwise (read in). album_load: a recording to read back at start (its length and overview first). */
@@ -601,8 +601,6 @@ JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e,
         .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
         .audio_scratch = audio_scratch, .audio_scratch_bytes = audio_scratch_bytes,
         .tracks = e->flags & JIM_FLAG_TRACKS ? track_count : 0u,
-        .samples = &jim_samples_library,
-        .motion = e->flags & JIM_FLAG_MOTION ? &motion : 0,
         .album = e->flags & JIM_FLAG_ALBUM ? &album_window : 0,
         .log = jim_log_given(e), /* ADR 0020: the log service, if it declared "log" */
     };
@@ -803,7 +801,6 @@ JIM_COLD void jim_audio_utility_config(jim_module_config *config)
 {
     const jim_module_config c = {
         .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
-        .samples = &jim_samples_library,
     };
     *config = c;
 }
@@ -851,13 +848,18 @@ JIM_COLD static void collect(void) /* frees what removed modules held, once the 
     }
 }
 
-/* M7: the unit's motion, asked for only while a module wants it (asking keeps the platform reading). */
+JIM_COLD const jim_motion *jim_audio_motion(void)
+{
+    return &motion;
+}
+
+/* M7: the unit's motion, asked for only while a placed module was given it (asking keeps the platform reading). */
 JIM_COLD static void follow_motion(void)
 {
     int wanted = 0;
     for (unsigned u = 0; u < JIM_UNITS && !wanted; u++) {
         for (unsigned p = 0; p < PLACES && !wanted; p++) {
-            wanted = view[u][p].module && (view[u][p].module->flags & JIM_FLAG_MOTION);
+            wanted = view[u][p].module && jim_services_motion(view[u][p].module);
         }
     }
     int16_t mg[3];

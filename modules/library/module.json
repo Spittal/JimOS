@@ -11,6 +11,7 @@
     "JimOS contributors"
   ],
   "capabilities": [
-    "input"
+    "input",
+    "samples"
   ]
 }

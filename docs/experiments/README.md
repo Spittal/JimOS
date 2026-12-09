@@ -11039,3 +11039,106 @@ in", "source: tempo", mixer, recorder, tape.
 `changed_by` for every action it accepts, the safe area's and the input's included, not only the transport's
 (state.c's last line): a module that tells its own tempo change from another's by `changed_by` sees "the core" after
 any such action. Left as it is; for the owner of the transport service to decide.
+
+## E269: Each Asked capability granted by itself (2026-12-09, grants lane)
+
+ADR 0020, section 1: Open is given as declared, Asked needs the owner's yes for each capability, Privileged is
+everything. Until now the grant of privileges stood for every Asked capability.
+
+**The grants file** (`system/privileged`, the owner's to read and edit in disk mode): a line is
+`<crc> <id> privileged` or `<crc> <id> storage screen-set` (the Asked capabilities granted, by their manifest names).
+- The old `<crc> <id>` (nothing after the id) reads as privileged, for good: no unit loses a grant. It is written back
+  with the word the next time the file is written.
+- A line whose words are none of them grantable is no grant (a first version wrote it back as the bare old form:
+  privileged. Found by its test, before any commit).
+- A grant is the file's: another CRC under the same id has none.
+
+**The core:** `caps_given` (modules.c): what a file declares, less the Asked capabilities it wasn't granted. The
+module loads either way; the log says `<id>: not given, until the owner grants it: storage`. A grants file that
+changes reloads the modules whose capabilities changed (`caps_changed`), as it did for privileges.
+`jim_os_module_grants(m, &declared, &given)` and `jim_os_capability_name(bit)` for a page that shows them.
+
+**The tool:**
+- `jimos module install DIR --target device` prints what the manifest asks and what it is granted; `--grant
+  storage,screen-set`, `--grant all`, `--privileged`. `jimos module grant ID --grant ...` and `revoke ID [--grant ...]`
+  for a file already there.
+- `jimos module push DIR --grant storage`: the pushed copy alone, until power-off. USB request 15's value is 0x7E59
+  with 12 bytes (the length, the CRC, the capabilities, masked to the Asked ones by the unit); 0x7E58 (privileged) and
+  0x7E57 are as they were. The log: `<id>: granted to this pushed copy (push --grant): storage`.
+- `jimos module list` has a column of what each module asks the owner; `info` shows asked against granted, and with
+  `--target device` what the unit's grants file holds for it.
+- The simulator: `module load PATH grant NAME[,NAME]`.
+
+**Tests:** `tools/test_module_grants.py` (the file's forms, the old form kept, a changed CRC, unknown words; in
+`scripts/check.sh`), `tests/test_isolate.c` `capabilities_granted`, `tests/ui/services_isolated.jss` (ungranted: the
+line; pushed with `grant screen-set`: given).
+
+**The stack:** `module_service` (os_main.c) is no longer inlined into `run`: 408 bytes free (404 before; the margin
+400).
+
+**Not done:** nothing on the unit (another lane holds it). To check there: an old grants file still grants; `install
+--grant storage` writes the line and the module has its table after the restart; `push --grant`; a rebuilt file has
+lost its grants.
+
+## E270: The storage service: a module's own folder (2026-12-09, grants lane)
+
+`config->storage`, a `jim_storage_service` (capability `storage`, bit 20, **Asked**): `data/<module id>/` on the
+unit's storage, through the core's store (ADR 0011).
+- Requests: `list(index, &entry)`, `read(name, offset, into, max)`, `write(name, data, bytes)` (the whole file,
+  replaced: the store's old-or-new), `remove(name)`. State: `done`, `result`, `quota`, `used`, `files`.
+- **Names:** the store's rule for a file name (a-z, 0-9, space, `.`, `_`, `-`; not starting with a dot), at most 24
+  characters. No slash can pass, so no path and no folder. The id is checked the same way before it is a folder name.
+- **Sizes:** a file 32 KB, 32 files, 256 KB a module (`JIM_STORAGE_QUOTA`: the default, a constant for now), a read
+  8192 bytes at most (the size of a piece of a sample read; how long it holds the main loop is to measure on the unit).
+- **Failures are codes** (`JIM_STORAGE_BAD_NAME`, `_NOT_READY`, `_NO_FILE`, `_TOO_BIG`, `_FULL`, `_FAILED`,
+  `_NOT_NOW`, `_REFUSED`), never a stop.
+- **Where from:** `idle()` and `background()`. A privileged module is answered at once, and refused on the audio path
+  (`jim_audio_in_path`). An isolated module's request goes into a queue of two at the end of the call's exchange
+  (`jim_isolate_ask`) and is answered `JIM_ASKED`; when the call has returned the core copies each ask once
+  (`asks_carried`), and `jim_services_ask` checks the module's capability, that its pointer and length lie in its own
+  memory (`jim_isolate_owns`), the name and the sizes, then does it and sets `done` and `result`.
+
+**The stack found it.** A first version carried the asks at the end of every main-loop call. `check_stack.py` then
+had the main loop 2808 bytes deep and the audio interrupt 1688 (the path through `jim_isolated_init` while a module is
+put, down into the file system): 416 bytes over. Now only `idle()` and `background()` may ask (isolate.c's `one`):
+2608 + 1064, 408 free, as before the service. From `jim_isolated_background` down the storage's deepest path is 896
+bytes (`check_stack.py --from FUNCTION`, new).
+- Not counted by the checker: a privileged module's own call into the service from its callback (the checker follows
+  the core's calls, not a module's back into a table). For the owner to weigh; JimOS's own modules don't use storage
+  yet.
+
+**`modules/keep`** (effect, `org.jimos.keep`, not in the default set): a level, and a trim it keeps itself in
+`data/org.jimos.keep/trim` (a line of text, "70"), saved two seconds after the last turn, read back at its first
+`background()`. It handles both answers; without the grant it works and forgets.
+
+**Tests:** `tests/test_modstore.c` (names that escape: slashes, `..`, dots first, too long, empty; the quota and the
+count; a file too big; reads in pieces; remove; another module's folder untouched), `tests/test_services.c` (null
+without the grant or without a storage; privileged answered at once; isolated asked and carried after the call; forged
+asks refused: another module's memory, the core's, a length past its own, an op it has no capability for, a name with
+a slash), `modules/keep/tests/test_keep.c`, and the session `tests/ui/module_storage.jss`: ungranted (the line,
+nothing written), pushed with the grant (the file there after the two seconds), unloaded and loaded again (the trim
+read back: 70), the owner's own edit of the file (42).
+
+**Not done:** nothing on the unit. To check there: `jimos module install modules/keep --grant storage --target
+device`, turn the trim, `jimos ls data/org.jimos.keep`, restart, the trim back; the same file without the grant
+(the line in the log); how long a write holds the main loop (the screen's 42 a second while it saves); disk mode
+while it wants to save (`_NOT_READY`, saved after).
+
+## E272: `motion` and `samples` behind their capabilities (2026-12-09, grants lane)
+
+The last two pointers in a module's config that weren't given by capability.
+- `motion` (bit 18, Open): `config->motion` for a module that declares it. `JIM_FLAG_MOTION` is gone from the module
+  ABI (no module in the tree set it); the core asks the platform for the accelerometer only while a module given the
+  capability is placed (`jim_services_motion`).
+- `samples` (bit 19, Open): `config->samples` for a module that declares it; it was given to every module that wasn't
+  isolated. `modules/library` declares it.
+- **Isolated `samples`:** a table of the module's own whose `count`, `entry` and `read` go through the asks (E270):
+  answered `JIM_ASKED`, carried out after `idle()` or `background()`, the entry or the frames into the module's own
+  memory (checked), a read at most `JIM_SAMPLES_READ_MAX` (8192 bytes), `state->done` and `state->result`.
+
+**Tests:** `tests/test_services.c` (`samples_and_motion_only_with_their_capabilities`,
+`samples_isolated_are_asked_and_bounded`), `tests/test_graph.c` (the motion asked for only while a module given it is
+placed), `modules/library`'s own.
+
+**To check on the unit:** the library lists and plays samples as before (privileged: answered at once, nothing
+changed in its path); a pushed module declaring `motion` reads the tilt.

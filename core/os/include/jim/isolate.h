@@ -104,14 +104,24 @@ int jim_isolate_free(void *p);
  * its file with them there (jim_modfile_link_apart), so its code can write them in user mode. Null: there is no
  * platform to isolate it (its data stays in its block), or no room. */
 void *jim_isolate_statics(const jim_module *m, uint32_t bytes);
-/* config_for's last word for an isolated module: its services' requests through the request queue, no core scratch,
- * no sample library (it reads storage). */
+/* config_for's last word for an isolated module: its services' requests through the request queue, no core scratch. */
 void jim_isolate_config(const jim_module *m, jim_module_config *config);
 
 /* A service's request from an isolated module (services.c's isolated tables; ADR 0020): called in the module's user
  * mode, it only writes the call's queue. After the call the core hands it to jim_services_request, which checks the
  * module's capability. 0, or -1 (no call in progress, or the queue is full). */
 int jim_isolate_request(uint8_t type, int32_t value);
+
+/* E270: a request the core carries out itself after the call (storage, the sample library: services.h's JIM_ASK_*),
+ * from an isolated module: called in the module's user mode, it only writes the call's queue of asks (`text` copied,
+ * at most 96 characters). Only a call made from the main loop has one: JIM_ASKED, or -7 (JIM_STORAGE_NOT_NOW: the
+ * audio path's call, no call in progress, or two asked already). After the call the core hands each to
+ * jim_services_ask. */
+int32_t jim_isolate_ask(uint32_t op, const char *text, void *p, uint32_t a, uint32_t b);
+/* Whether [p, p + bytes) is `m`'s own memory (its states, its bulk, its statics, its file's block): what the core may
+ * read from or write to on an isolated module's word. 1 for any memory where nothing isolates (no platform ops: the
+ * simulator), as the module's memory is then the core's. */
+int jim_isolate_owns(const jim_module *m, const void *p, uint32_t bytes);
 
 /* The callbacks (modules.h). Each as the descriptor's, made isolated. */
 void jim_isolated_process(const jim_module *m, void *state, const q31 *in_l, const q31 *in_r, q31 *out_l, q31 *out_r,

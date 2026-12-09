@@ -7,12 +7,21 @@
  * them after the call if that module's file declared the capability (jim_services_request). Either way the request is
  * one of state.h's actions: the reducer decides, the main loop carries out what needs the platform.
  *
- * Two services' tables are a module's own (E257, E259): the transport's carries who asks (`who`, the transport's
- * changed_by), the system's the module's id and version. They are kept here, one set a module (given_t), from its
- * first config until it is unloaded. */
+ * Some services' tables are a module's own (E257, E259, E270): the transport's carries who asks (`who`, the
+ * transport's changed_by), the system's the module's id and version, the storage's is its own folder. They are kept
+ * here, one set a module (given_t), from its first config until it is unloaded.
+ *
+ * Storage (E270) and an isolated module's sample library (E272) are requests the core carries out itself, in the main
+ * loop only: a privileged module's at once, inside its call (refused on the audio path); an isolated module's left in
+ * its call's queue of asks (isolate.c) and carried out right after the call (jim_services_ask): its capability
+ * checked, every pointer checked to be the module's own memory, every size bounded. */
 #include "services.h"
 
+#include <stddef.h>
+
 #include "memory.h"
+#include "modstore.h"
+#include "jim/store.h"
 #include "jim/ui.h"
 
 #include "audio.h"
@@ -56,8 +65,15 @@ typedef struct {
     const jim_module *m;
     jim_transport_service transport;
     jim_system_service system;
+    jim_storage_service storage;      /* E270: its own folder */
+    jim_storage_status storage_state;
+    jim_samples samples;              /* E272: an isolated module's sample library, asked through its call's queue */
+    jim_ask_status samples_state;
 } given_t;
 static given_t given[GIVEN] MAIN_LOOP_DATA;
+#define MOTION 8u
+static const jim_module *motion_given[MOTION] MAIN_LOOP_DATA; /* E272: the modules given the unit's motion */
+static uint32_t motion_count MAIN_LOOP_DATA;
 
 static struct {
     uint8_t ready;       /* the states hold their starting values */
@@ -267,6 +283,186 @@ static const jim_power_service power_table = { &jim_service_power };
 static const jim_time_service time_table = { &jim_service_time };
 static const jim_output_service output_table = { &jim_service_output };
 
+static given_t *given_of(const jim_module *m);
+
+/* ---- E270: storage, a module's own folder (modstore.c does the files) ---- */
+
+/* The set a storage table belongs to: the table a module was given is its set's own. Null: not one of them. */
+JIM_COLD static given_t *storage_owner(const jim_storage_service *s)
+{
+    const uintptr_t at = (uintptr_t)s - offsetof(given_t, storage), first = (uintptr_t)given;
+    if (!s || at < first || at >= first + sizeof given || (at - first) % sizeof(given_t)) {
+        return 0;
+    }
+    given_t *g = (given_t *)at;
+    return g->m ? g : 0;
+}
+
+JIM_COLD static int32_t storage_done(given_t *g, int32_t result)
+{
+    g->storage_state.result = result;
+    g->storage_state.done++;
+    return result;
+}
+
+/* One request, carried out for the set's module: `op` a JIM_ASK_STORAGE_*. */
+JIM_COLD static int32_t storage_do(given_t *g, uint32_t op, const char *name, void *p, uint32_t a, uint32_t b)
+{
+    const char *id = g->m->id;
+    switch (op) {
+    case JIM_ASK_STORAGE_LIST:
+        return storage_done(g, jim_modstore_list(id, a, p, &g->storage_state));
+    case JIM_ASK_STORAGE_READ:
+        return storage_done(g, jim_modstore_read(id, name, a, p, b));
+    case JIM_ASK_STORAGE_WRITE:
+        return storage_done(g, jim_modstore_write(id, name, p, b, &g->storage_state));
+    default:
+        return storage_done(g, jim_modstore_remove(id, name, &g->storage_state));
+    }
+}
+
+/* A privileged module's table: carried out at once, in its call; never on the audio path. */
+JIM_COLD static int32_t storage_now(const jim_storage_service *s, uint32_t op, const char *name, void *p, uint32_t a,
+                                    uint32_t b)
+{
+    given_t *g = storage_owner(s);
+    if (!g) {
+        return JIM_STORAGE_REFUSED;
+    }
+    return jim_audio_in_path() ? JIM_STORAGE_NOT_NOW : storage_do(g, op, name, p, a, b);
+}
+
+JIM_COLD static int32_t storage_list(const jim_storage_service *s, uint32_t index, jim_storage_entry *out)
+{
+    return storage_now(s, JIM_ASK_STORAGE_LIST, 0, out, index, 0);
+}
+
+JIM_COLD static int32_t storage_read(const jim_storage_service *s, const char *name, uint32_t offset, void *into,
+                                     uint32_t max)
+{
+    return storage_now(s, JIM_ASK_STORAGE_READ, name, into, offset, max);
+}
+
+JIM_COLD static int32_t storage_write(const jim_storage_service *s, const char *name, const void *data, uint32_t bytes)
+{
+    return storage_now(s, JIM_ASK_STORAGE_WRITE, name, (void *)(uintptr_t)data, 0, bytes);
+}
+
+JIM_COLD static int32_t storage_remove(const jim_storage_service *s, const char *name)
+{
+    return storage_now(s, JIM_ASK_STORAGE_REMOVE, name, 0, 0, 0);
+}
+
+/* An isolated module's table: in its user mode, each only writes its call's queue of asks (isolate.c). */
+JIM_COLD static int32_t iso_storage_list(const jim_storage_service *s, uint32_t index, jim_storage_entry *out)
+{
+    (void)s;
+    return jim_isolate_ask(JIM_ASK_STORAGE_LIST, 0, out, index, 0);
+}
+
+JIM_COLD static int32_t iso_storage_read(const jim_storage_service *s, const char *name, uint32_t offset, void *into,
+                                         uint32_t max)
+{
+    (void)s;
+    return name ? jim_isolate_ask(JIM_ASK_STORAGE_READ, name, into, offset, max) : JIM_STORAGE_BAD_NAME;
+}
+
+JIM_COLD static int32_t iso_storage_write(const jim_storage_service *s, const char *name, const void *data,
+                                          uint32_t bytes)
+{
+    (void)s;
+    if (!name || bytes > JIM_STORAGE_FILE_MAX) {
+        return name ? JIM_STORAGE_TOO_BIG : JIM_STORAGE_BAD_NAME;
+    }
+    return jim_isolate_ask(JIM_ASK_STORAGE_WRITE, name, (void *)(uintptr_t)data, 0, bytes);
+}
+
+JIM_COLD static int32_t iso_storage_remove(const jim_storage_service *s, const char *name)
+{
+    (void)s;
+    return name ? jim_isolate_ask(JIM_ASK_STORAGE_REMOVE, name, 0, 0, 0) : JIM_STORAGE_BAD_NAME;
+}
+
+/* ---- E272: the sample library for an isolated module: the same requests, through its call's queue of asks ---- */
+
+JIM_COLD static int32_t iso_samples_count(const char *folder)
+{
+    const int32_t r = folder ? jim_isolate_ask(JIM_ASK_SAMPLES_COUNT, folder, 0, 0, 0) : -1;
+    return r == JIM_ASKED ? r : -1;
+}
+
+JIM_COLD static int iso_samples_entry(const char *folder, uint32_t index, jim_sample_entry *out)
+{
+    const int32_t r = folder && out ? jim_isolate_ask(JIM_ASK_SAMPLES_ENTRY, folder, out, index, 0) : -1;
+    return r == JIM_ASKED ? r : -1;
+}
+
+JIM_COLD static int32_t iso_samples_read(const char *path, uint32_t frame, void *into, uint32_t max_bytes)
+{
+    const int32_t r = path && into ? jim_isolate_ask(JIM_ASK_SAMPLES_READ, path, into, frame, max_bytes) : -1;
+    return r == JIM_ASKED ? r : r == JIM_STORAGE_NOT_NOW ? -2 : -1;
+}
+
+JIM_COLD static int iso_samples_indexing(void)
+{
+    return jim_samples_indexing(); /* reads the core's own flag: nothing to ask */
+}
+
+JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
+{
+    given_t *g = given_of(who);
+    if (!g) {
+        return; /* never given a table that asks: its queue wasn't written by one */
+    }
+    const uint32_t caps = jim_os_module_capabilities(who);
+    void *const p = ask->p;
+    if (ask->op >= JIM_ASK_STORAGE_LIST && ask->op <= JIM_ASK_STORAGE_REMOVE) {
+        uint32_t bytes = 0; /* of the module's memory the request reads or writes */
+        if (ask->op == JIM_ASK_STORAGE_LIST) {
+            bytes = (uint32_t)sizeof(jim_storage_entry);
+        } else if (ask->op == JIM_ASK_STORAGE_READ) {
+            bytes = ask->b < JIM_STORAGE_READ_MAX ? ask->b : JIM_STORAGE_READ_MAX;
+        } else if (ask->op == JIM_ASK_STORAGE_WRITE) {
+            bytes = ask->b;
+        }
+        if (!(caps & JIM_MODFILE_CAP_STORAGE)) {
+            (void)storage_done(g, JIM_STORAGE_REFUSED); /* not granted: its table was null, the queue forged */
+        } else if (ask->op == JIM_ASK_STORAGE_WRITE && bytes > JIM_STORAGE_FILE_MAX) {
+            (void)storage_done(g, JIM_STORAGE_TOO_BIG);
+        } else if (bytes && !jim_isolate_owns(who, p, bytes)) {
+            (void)storage_done(g, JIM_STORAGE_REFUSED); /* not its own memory: nothing read from it or written there */
+        } else {
+            (void)storage_do(g, ask->op, ask->text, bytes || ask->op == JIM_ASK_STORAGE_WRITE ? p : 0, ask->a, bytes);
+        }
+        return;
+    }
+    int32_t r = -1;
+    if (!(caps & JIM_MODFILE_CAP_SAMPLES)) {
+        r = -1;
+    } else if (ask->op == JIM_ASK_SAMPLES_COUNT) {
+        r = jim_samples_count(ask->text);
+    } else if (ask->op == JIM_ASK_SAMPLES_ENTRY) {
+        r = jim_isolate_owns(who, p, (uint32_t)sizeof(jim_sample_entry)) ? jim_samples_entry(ask->text, ask->a, p) : -1;
+    } else if (ask->op == JIM_ASK_SAMPLES_READ) {
+        const uint32_t max = ask->b < JIM_SAMPLES_READ_MAX ? ask->b : JIM_SAMPLES_READ_MAX;
+        r = max && jim_isolate_owns(who, p, max) ? jim_samples_read(ask->text, ask->a, p, max) : -1;
+    } else {
+        return; /* no such request */
+    }
+    g->samples_state.result = r;
+    g->samples_state.done++;
+}
+
+JIM_COLD int jim_services_motion(const jim_module *m)
+{
+    for (uint32_t i = 0; i < motion_count; i++) {
+        if (motion_given[i] == m) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* The capability a request needs (jim/modfile.h's bit), or 0: not a service's request. */
 static uint32_t capability_of(uint8_t type)
 {
@@ -354,6 +550,11 @@ JIM_COLD static given_t *given_for(const jim_module *m)
         g->transport = transport_table;
         g->transport.who = (uint8_t)(1u + (unsigned)(g - given));
         g->system = (jim_system_service){ &jim_service_system, m->id, jim_os_module_version(m), 0, 0 };
+        g->storage = (jim_storage_service){ &g->storage_state, storage_list, storage_read, storage_write,
+                                            storage_remove };
+        g->storage_state.quota = JIM_STORAGE_QUOTA;
+        g->samples = (jim_samples){ iso_samples_count, iso_samples_entry, iso_samples_read, iso_samples_indexing,
+                                    &g->samples_state };
     }
     return g;
 }
@@ -364,6 +565,19 @@ JIM_COLD void jim_services_forget(const jim_module *m)
     if (g) {
         g->m = 0; /* its tables stay as they are until another module takes the set */
     }
+    for (uint32_t i = 0; i < motion_count; i++) {
+        if (motion_given[i] == m) {
+            motion_given[i] = motion_given[--motion_count];
+            break;
+        }
+    }
+}
+
+/* Whether this platform has storage at all (mounted yet or not). */
+JIM_COLD static int has_storage(void)
+{
+    jim_storage_info info;
+    return jim_hal_storage_info(&info) == 0;
 }
 
 JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config)
@@ -372,7 +586,9 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     if (!sv.ready) { /* a module put before jim_os_start (the platform's modules folder) */
         starting_values();
     }
-    given_t *g = caps & (JIM_MODFILE_CAP_TRANSPORT | JIM_MODFILE_CAP_SYSTEM) ? given_for(m) : 0;
+    given_t *g = caps & (JIM_MODFILE_CAP_TRANSPORT | JIM_MODFILE_CAP_SYSTEM | JIM_MODFILE_CAP_STORAGE |
+                         JIM_MODFILE_CAP_SAMPLES)
+                     ? given_for(m) : 0;
     config->transport = g && (caps & JIM_MODFILE_CAP_TRANSPORT) ? &g->transport : 0; /* every platform has the song */
     config->system = g && (caps & JIM_MODFILE_CAP_SYSTEM) ? &g->system : 0;
     if (config->system && m->kind == JIM_MODULE_UTILITY) { /* what is installed: a utility's to list (the stack) */
@@ -389,10 +605,27 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     if (config->output) {
         jim_audio_meter_output(); /* E247: the master's level is measured from the first module that may read it */
     }
+    /* E270: Asked. Its own folder, data/<id>/: only with the grant (the loader leaves the bit only then), on a
+     * platform with storage, for an id that can name a folder. */
+    config->storage = g && (caps & JIM_MODFILE_CAP_STORAGE) && has_storage() && jim_modstore_id_ok(m->id) ? &g->storage
+                                                                                                          : 0;
+    /* E272: the sample library and the unit's motion, by capability as every service (they were given to every
+     * module, and by flag) */
+    config->samples = caps & JIM_MODFILE_CAP_SAMPLES ? &jim_samples_library : 0;
+    config->motion = caps & JIM_MODFILE_CAP_MOTION ? jim_audio_motion() : 0;
+    if (config->motion && !jim_services_motion(m) && motion_count < MOTION) {
+        motion_given[motion_count++] = m;
+    }
 }
 
-JIM_COLD void jim_services_isolated(jim_module_config *config)
+JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *config)
 {
+    given_t *own = given_of(m);
+    if (own && config->storage) { /* E270: its requests through its call's queue of asks */
+        own->storage = (jim_storage_service){ &own->storage_state, iso_storage_list, iso_storage_read,
+                                              iso_storage_write, iso_storage_remove };
+    }
+    config->samples = own && config->samples ? &own->samples : 0; /* E272: the library, asked the same way */
     config->radio = config->radio ? &iso_radio_table : 0;
     config->input = config->input ? &iso_input_table : 0;
     config->screen_set = config->screen_set ? &iso_screen_set_table : 0;

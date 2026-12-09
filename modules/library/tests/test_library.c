@@ -87,7 +87,7 @@ static int lib_indexing(void)
     return walking != 0;
 }
 
-static const jim_samples fake = { lib_count, lib_entry, lib_read, lib_indexing };
+static const jim_samples fake = { lib_count, lib_entry, lib_read, lib_indexing, 0 };
 
 #define LONG 50000u
 static q31 out_l[LONG], out_r[LONG];

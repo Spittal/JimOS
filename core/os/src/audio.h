@@ -60,6 +60,8 @@ void jim_audio_input(jim_input_state *out);
 void jim_audio_meter_output(void);
 /* An input's TAKE landed since the last call (main loop): 1 and the sample's id (the last one), or 0. */
 int jim_audio_take(int32_t *id);
+/* E272: the unit's motion as modules read it (the motion service's: services.c gives it by capability). */
+const jim_motion *jim_audio_motion(void);
 /* A SET_SAFE_AREA landed since the last call (main loop): 1 and its value (the last one), or 0. */
 int jim_audio_safe_area(int32_t *value);
 /* A service's request (services.c): an action (state.h's), from the main loop or the audio path. 0, or -1 (not one,

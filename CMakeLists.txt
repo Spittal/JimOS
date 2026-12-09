@@ -48,6 +48,7 @@ add_subdirectory(modules/hottub)  # the analogue-model synth with lo-fi
 add_subdirectory(modules/bricks)  # the FM synth: four operators as bricks
 add_subdirectory(modules/tape)  # the tape (M4.7, tape.md)
 add_subdirectory(modules/drive)   # effects: the drive (M4.3)
+add_subdirectory(modules/keep)    # a level with a trim kept in its own folder: the storage service's example (E270)
 add_subdirectory(modules/eq)
 add_subdirectory(modules/delay)   # M5: the delay and the reverb (docs/plans/m5-effects.md)
 add_subdirectory(modules/reverb)

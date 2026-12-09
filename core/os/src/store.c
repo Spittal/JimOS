@@ -726,4 +726,4 @@ JIM_COLD int jim_samples_add(const void *frames, uint32_t bytes, char *path, uin
 }
 
 /* Through the module ABI (config->samples). */
-const jim_samples jim_samples_library = { jim_samples_count, jim_samples_entry, jim_samples_read, jim_samples_indexing };
+const jim_samples jim_samples_library = { jim_samples_count, jim_samples_entry, jim_samples_read, jim_samples_indexing, 0 };
