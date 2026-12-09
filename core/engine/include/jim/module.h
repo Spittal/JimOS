@@ -592,6 +592,10 @@ typedef struct jim_system_service {
 #define JIM_STORAGE_FILES_MAX 32u
 #define JIM_STORAGE_QUOTA 262144u
 #define JIM_STORAGE_READ_MAX 8192u
+/* Writes and removes wear the flash: a module has JIM_STORAGE_WRITE_BURST of them at once and earns one more every
+ * JIM_STORAGE_WRITE_EVERY_S seconds (21600 a day at most). Save when something has settled, not as it moves. */
+#define JIM_STORAGE_WRITE_BURST 16u
+#define JIM_STORAGE_WRITE_EVERY_S 4u
 enum {
     JIM_STORAGE_BAD_NAME = -1,  /* not a file name (above) */
     JIM_STORAGE_NOT_READY = -2, /* the storage isn't mounted yet, or a computer has it (disk mode): ask again later */
@@ -601,6 +605,7 @@ enum {
     JIM_STORAGE_FAILED = -6,    /* the storage refused it (no room on the drive) */
     JIM_STORAGE_NOT_NOW = -7,   /* asked from the audio path or outside idle() and background(), or a third request */
     JIM_STORAGE_REFUSED = -8,   /* an isolated module's pointer isn't its own memory, or it has no grant */
+    JIM_STORAGE_TOO_OFTEN = -9, /* too many writes and removes lately (the flash wears): later, JIM_STORAGE_WRITE_EVERY_S */
 };
 typedef struct jim_storage_entry {
     char name[JIM_STORAGE_NAME_MAX + 1u];

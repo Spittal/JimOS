@@ -67,6 +67,8 @@ typedef struct {
     jim_system_service system;
     jim_storage_service storage;      /* E270: its own folder */
     jim_storage_status storage_state;
+    uint8_t writes_left;              /* E270: the writes and removes it may still make now (the flash wears) */
+    uint32_t writes_s;                /* the time since start (s) its next one is earned from */
     jim_samples samples;              /* E272: an isolated module's sample library, asked through its call's queue */
     jim_ask_status samples_state;
 } given_t;
@@ -305,10 +307,34 @@ JIM_COLD static int32_t storage_done(given_t *g, int32_t result)
     return result;
 }
 
+/* Whether the set's module may write or remove a file now, and one fewer left if so: JIM_STORAGE_WRITE_BURST at once,
+ * one more every JIM_STORAGE_WRITE_EVERY_S seconds. However it asks, a module can't wear the flash faster. */
+JIM_COLD static int storage_may_write(given_t *g)
+{
+    const uint32_t now = jim_service_time.uptime_s;
+    const uint32_t earned = (now - g->writes_s) / JIM_STORAGE_WRITE_EVERY_S;
+    if (earned) {
+        const uint32_t left = g->writes_left + earned;
+        g->writes_left = (uint8_t)(left > JIM_STORAGE_WRITE_BURST ? JIM_STORAGE_WRITE_BURST : left);
+        g->writes_s += earned * JIM_STORAGE_WRITE_EVERY_S;
+    }
+    if (g->writes_left >= JIM_STORAGE_WRITE_BURST) {
+        g->writes_s = now; /* full: the next is earned from now */
+    }
+    if (!g->writes_left) {
+        return 0;
+    }
+    g->writes_left--;
+    return 1;
+}
+
 /* One request, carried out for the set's module: `op` a JIM_ASK_STORAGE_*. */
 JIM_COLD static int32_t storage_do(given_t *g, uint32_t op, const char *name, void *p, uint32_t a, uint32_t b)
 {
     const char *id = g->m->id;
+    if ((op == JIM_ASK_STORAGE_WRITE || op == JIM_ASK_STORAGE_REMOVE) && !storage_may_write(g)) {
+        return storage_done(g, JIM_STORAGE_TOO_OFTEN);
+    }
     switch (op) {
     case JIM_ASK_STORAGE_LIST:
         return storage_done(g, jim_modstore_list(id, a, p, &g->storage_state));
@@ -609,6 +635,8 @@ JIM_COLD static given_t *given_for(const jim_module *m)
         g->storage = (jim_storage_service){ &g->storage_state, storage_list, storage_read, storage_write,
                                             storage_remove };
         g->storage_state.quota = JIM_STORAGE_QUOTA;
+        g->writes_left = JIM_STORAGE_WRITE_BURST;
+        g->writes_s = jim_service_time.uptime_s;
         g->samples = (jim_samples){ iso_samples_count, iso_samples_entry, iso_samples_read, iso_samples_indexing,
                                     &g->samples_state };
     }

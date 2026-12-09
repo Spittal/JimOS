@@ -1200,6 +1200,8 @@ static void system_follows_the_memory(void)
 
 /* ---- storage (E270): a module's own folder, Asked ---- */
 
+static jim_storage_entry scratch_entry[1];
+
 static void storage_only_with_the_grant_and_a_storage(void)
 {
     fresh();
@@ -1288,6 +1290,58 @@ static void storage_privileged_waits_for_the_main_loop(void)
     CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_STORAGE_REFUSED);
     jim_services_asked();
     CHECK_EQ_I(folder.calls, calls);
+}
+
+/* The flash wears: a module's writes and removes are counted, 16 at once and one more every 4 seconds, however it
+ * asks. Reads and lists aren't. */
+static void storage_writes_are_rationed(void)
+{
+    fresh();
+    jim_services_init(0);
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_STORAGE;
+    jim_services_config(&hum, &c);
+    const jim_storage_service *st = c.storage;
+    char buffer[8];
+    folder.answer = 0;
+    for (unsigned i = 0; i < JIM_STORAGE_WRITE_BURST; i++) {
+        CHECK_EQ_I(i & 1u ? jim_storage_remove(st, "tune") : jim_storage_write(st, "tune", "abc", 3), JIM_ASKED);
+        jim_services_asked();
+        CHECK_EQ_I(st->state->result, 0);
+    }
+    CHECK_EQ_I(folder.calls, JIM_STORAGE_WRITE_BURST);
+    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_ASKED); /* one too many: not carried out */
+    jim_services_asked();
+    CHECK_EQ_I(st->state->result, JIM_STORAGE_TOO_OFTEN);
+    CHECK_EQ_I(st->state->done, JIM_STORAGE_WRITE_BURST + 1u);
+    CHECK_EQ_I(jim_storage_remove(st, "tune"), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(st->state->result, JIM_STORAGE_TOO_OFTEN);
+    CHECK_EQ_I(folder.calls, JIM_STORAGE_WRITE_BURST);
+    CHECK_EQ_I(jim_storage_read(st, "tune", 0, buffer, 8), JIM_ASKED); /* reading isn't rationed */
+    CHECK_EQ_I(jim_storage_list(st, 0, scratch_entry), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(folder.calls, JIM_STORAGE_WRITE_BURST + 2u);
+    jim_services_tick(3000); /* not yet */
+    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(st->state->result, JIM_STORAGE_TOO_OFTEN);
+    jim_services_tick(4100); /* one earned */
+    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(st->state->result, 0);
+    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_ASKED);
+    jim_services_asked();
+    CHECK_EQ_I(st->state->result, JIM_STORAGE_TOO_OFTEN);
+    jim_services_tick(4100u + 1000u * 1000u); /* a long rest earns no more than the burst */
+    unsigned done = 0;
+    for (unsigned i = 0; i < JIM_STORAGE_WRITE_BURST + 4u; i++) {
+        (void)jim_storage_write(st, "tune", "abc", 3);
+        jim_services_asked();
+        done += st->state->result == 0;
+    }
+    CHECK_EQ_I(done, JIM_STORAGE_WRITE_BURST);
+    jim_services_forget(&hum);
 }
 
 static void storage_isolated_is_asked_and_carried_after_the_call(void)
@@ -1500,6 +1554,7 @@ int main(void)
     RUN(output_follows_the_signals_and_the_platform);
     RUN(storage_only_with_the_grant_and_a_storage);
     RUN(storage_privileged_waits_for_the_main_loop);
+    RUN(storage_writes_are_rationed);
     RUN(storage_isolated_is_asked_and_carried_after_the_call);
     RUN(storage_forged_asks_are_refused);
     RUN(samples_and_motion_only_with_their_capabilities);

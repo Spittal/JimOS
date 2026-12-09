@@ -11050,6 +11050,10 @@ unit's storage, through the core's store (ADR 0011).
   characters. No slash can pass, so no path and no folder. The id is checked the same way before it is a folder name.
 - **Sizes:** a file 32 KB, 32 files, 256 KB a module (`JIM_STORAGE_QUOTA`: the default, a constant for now), a read
   8192 bytes at most (the size of a piece of a sample read; how long it holds the main loop is to measure on the unit).
+- **Writes are rationed:** the flash wears, and the quota bounds space, not how often a file is rewritten. A
+  module has 16 writes or removes at once and earns one more every 4 seconds (at most 21600 a day), counted by
+  the core where the request is carried out, isolated or privileged; past it, `JIM_STORAGE_TOO_OFTEN`. The
+  figures are a first choice for the owner to set (`JIM_STORAGE_WRITE_BURST`, `_WRITE_EVERY_S`).
 - **Failures are codes** (`JIM_STORAGE_BAD_NAME`, `_NOT_READY`, `_NO_FILE`, `_TOO_BIG`, `_FULL`, `_FAILED`,
   `_NOT_NOW`, `_REFUSED`), never a stop.
 - **Where from:** `idle()` and `background()`. Every request is answered `JIM_ASKED` and carried out when the
@@ -11079,7 +11083,8 @@ unit's storage, through the core's store (ADR 0011).
 
 **Tests:** `tests/test_modstore.c` (names that escape: slashes, `..`, dots first, too long, empty; the quota and the
 count; a file too big; reads in pieces; remove; another module's folder untouched), `tests/test_services.c` (null
-without the grant or without a storage; privileged: waiting, carried by the main loop, dropped when unloaded;
+without the grant or without a storage; privileged: waiting, carried by the main loop, dropped when unloaded; the ration: 16, then refused, one earned
+after 4 s, never more than 16 after a long rest, reads not counted;
 isolated asked and carried after the call; forged
 asks refused: another module's memory, the core's, a length past its own, an op it has no capability for, a name with
 a slash), `modules/keep/tests/test_keep.c`, and the session `tests/ui/module_storage.jss`: ungranted (the line,

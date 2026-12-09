@@ -505,7 +505,9 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
   `_NO_FILE`, `_TOO_BIG`, `_FULL`, `_FAILED`, `_REFUSED`). Two requests a callback; a third, or one that can't be
   taken, answers `JIM_STORAGE_NOT_NOW` at once. It is the same isolated or privileged. `modules/keep` (a trim kept in
   a file, saved two seconds after the last turn) is the example to copy.
-- Don't write often: it is flash. Save when something settled, not on every turn.
+- Don't write often: it is flash. Save when something settled, not on every turn. The core rations it: 16 writes
+  or removes at once, one more earned every 4 seconds; past that the answer is `JIM_STORAGE_TOO_OFTEN` (keep what
+  you wanted to save and ask again later).
 
 ## Drawing
 

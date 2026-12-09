@@ -122,7 +122,8 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   older `<crc> <id>` still reads as privileged and is written back with the word. A pushed copy is granted for itself
   (`push --grant`). An ungranted Asked capability is a null table and a line in the log; the module loads.
 - **`storage`** (E270): `data/<id>/`, flat; names by the store's rule, 24 characters; a file 32 KB, 32 files, 256 KB a
-  module (a constant: the owner's own figure per unit isn't built). Asked from `idle()` and `background()` only. Every
+  module (a constant: the owner's own figure per unit isn't built). Writes and removes are rationed, 16 at once
+  and one more every 4 seconds: the flash wears. Asked from `idle()` and `background()` only. Every
   request is answered `JIM_ASKED` and carried out by the main loop after the call (then the state's `done` and
   `result`): a callback's stack is too small for the store's work. For an isolated module the core checks its
   capability, that the pointer is its own memory, the name and the sizes.
