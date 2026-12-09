@@ -62,6 +62,8 @@ python3 -I tools/screen_stream.py 10 --png last.png   # the unit's screen stream
 ./jimos crash --target device   # the last crash the unit recorded, decoded with the ELF's symbols (E69; reads only)
 ./jimos ls samples              # the unit's files (ADR 0011): ls PATH, pull PATH OUT, push FILE PATH, rm PATH (S5)
 ./jimos backup out.tar          # every file but /OP1_vdk.ldr into a tar (--all: it too); restore IN.tar puts them back
+./jimos module new hum [--kind effect] [DIR]   # a working module in its own folder (docs/modules.md); build, test, push DIR
+./jimos sdk export DIR          # the module SDK: headers, export table, toolchain, jimos-module (build anywhere)
 ./jimos device status           # who holds the unit; claim [--for MIN] [--note TEXT], release (docs/parallel.md)
 scripts/worktree.sh NAME        # a worktree ../jimos-NAME on branch lane/NAME, for a parallel agent
 scripts/check.sh            # ~2 s: safety, layering, tables, host build + tests, Blackfin build (before every commit)
