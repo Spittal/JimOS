@@ -757,8 +757,9 @@ def main(argv: list[str]) -> int:
             sys.exit("jimos: screenshot OUT.png --target device|emu [--port N]")
         return screenshot_target(paths[0], args)
     build()
-    if verb == "sim":
-        return subprocess.run([str(SIM)] + args).returncode
+    if verb == "sim":  # ADR 0018: watching the folder `jimos module push --target sim` puts module libraries in
+        watch = [] if "--modules" in args else ["--modules", str(ROOT / "build" / "host" / "sim-modules")]
+        return subprocess.run([str(SIM)] + watch + args).returncode
     if verb == "test":
         return test(args)
     commands, rest = take_do(args)
