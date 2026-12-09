@@ -97,6 +97,5 @@ void jim_op1_isolation_start(void)
         return;
     }
     jim_os_isolation(&ops);
-    jim_isolate_set_unload(jim_os_module_unload);
     jim_os_module_isolation(jim_exports_isolated, jim_export_isolated_count);
 }

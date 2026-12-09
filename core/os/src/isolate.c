@@ -42,7 +42,6 @@ typedef struct {
 } rec_t;
 
 static const jim_isolation_ops *ops;
-static int (*unload_hook)(const char *id, const char *why);
 static rec_t recs[JIM_ISOLATED_MAX] MAIN_LOOP_DATA;
 static const jim_module *volatile by_module[JIM_ISOLATED_MAX]; /* recs[i].m while open: the audio path's lookup */
 volatile uint32_t jim_isolated_count;
@@ -64,10 +63,6 @@ int jim_isolate_active(void)
     return ops != 0;
 }
 
-JIM_COLD void jim_isolate_set_unload(int (*unload)(const char *id, const char *why))
-{
-    unload_hook = unload;
-}
 
 static rec_t *find(const jim_module *m)
 {
@@ -879,9 +874,13 @@ JIM_COLD void jim_isolate_describe(const jim_isolate_end *e, char *out, uint32_t
     jim_str_append(out, (int)max, n);
 }
 
-JIM_COLD int jim_isolate_service(void)
+/* Main loop only; its texts off the stack (the main loop's worst case: docs/plans/audio-stack.md). */
+static struct {
+    char text[128], line[64], reason[64], id[65];
+} said MAIN_LOOP_DATA;
+
+JIM_COLD const char *jim_isolate_service(void)
 {
-    int count = 0;
     for (unsigned i = 0; i < JIM_ISOLATED_MAX; i++) {
         rec_t *r = &recs[i];
         if (!r->open || r->closing) {
@@ -892,24 +891,19 @@ JIM_COLD int jim_isolate_service(void)
             continue;
         }
         r->reported = 1;
-        char text[128], line[64], reason[64];
-        jim_isolate_describe(&r->end, reason, sizeof reason);
-        jim_str_copy(text, sizeof text, r->name);
-        jim_str_append(text, sizeof text, " stopped: ");
-        jim_str_append(text, sizeof text, reason);
-        jim_hal_log(JIM_LOG_ERROR, "isolate", text);
-        jim_str_copy(line, sizeof line, r->name);
-        jim_str_append(line, sizeof line, " stopped");
-        const char *lines[3] = { line, reason, "unloaded; the rest plays on" };
+        jim_isolate_describe(&r->end, said.reason, sizeof said.reason);
+        jim_str_copy(said.text, sizeof said.text, r->name);
+        jim_str_append(said.text, sizeof said.text, " stopped: ");
+        jim_str_append(said.text, sizeof said.text, said.reason);
+        jim_hal_log(JIM_LOG_ERROR, "isolate", said.text);
+        jim_str_copy(said.line, sizeof said.line, r->name);
+        jim_str_append(said.line, sizeof said.line, " stopped");
+        const char *lines[3] = { said.line, said.reason, "unloaded; the rest plays on" };
         jim_os_crash(lines, 3);
-        if (unload_hook) {
-            char id[65];
-            jim_str_copy(id, sizeof id, r->id);
-            (void)unload_hook(id, ": isolated, it stopped");
-        }
-        count++;
+        jim_str_copy(said.id, sizeof said.id, r->id);
+        return said.id; /* one a pass */
     }
-    return count;
+    return 0;
 }
 
 JIM_COLD void jim_isolate_counts(const jim_module *m, uint32_t *calls, uint32_t *gates, uint32_t *cycles)

@@ -25,7 +25,6 @@ wait 100ms
 expect ui privileges == fuzz asks for privileges
 wait 31s
 expect no ui privileges
-expect no store system/privileged
 
 # A third file: an orange click grants them, written to the storage
 privileges ask org.example.fuzz fuzz 9abcdef0

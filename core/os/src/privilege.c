@@ -164,7 +164,7 @@ JIM_COLD int jim_os_module_grant(const char *id, uint32_t crc)
     jim_hex(n, crc, 8);
     jim_str_append(line, sizeof line, n);
     jim_str_append(line, sizeof line, ")");
-    jim_hal_log(JIM_LOG_INFO, "privilege", line);
+    jim_hal_log(JIM_LOG_DEBUG, "privilege", line);
     return 0;
 }
 

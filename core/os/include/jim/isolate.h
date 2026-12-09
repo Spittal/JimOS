@@ -62,7 +62,6 @@ typedef struct jim_isolation_ops {
 void jim_os_isolation(const jim_isolation_ops *ops);
 /* 1 if calls are isolated (the platform gave ops). */
 int jim_isolate_active(void);
-void jim_isolate_set_unload(int (*unload)(const char *id, const char *why));
 
 /* The loader's: `m` (its code [block, block + bytes)) runs isolated from now on. 0, or -1 and why. Its descriptor's
  * pointers are checked to lie in its block (the core reads them in supervisor mode). */
@@ -121,8 +120,9 @@ void jim_isolated_jim_path_scratch(void *cells, uint32_t bytes);
 
 /* What ended a dead module, in words: "stopped: <why> at <pc>". */
 void jim_isolate_describe(const jim_isolate_end *e, char *out, uint32_t max);
-/* The main loop: dead modules named and unloaded. Returns how many were. */
-int jim_isolate_service(void);
+/* The main loop: a dead module named (the log, the screen), and its id returned for the loader to unload (one a call),
+ * or null. */
+const char *jim_isolate_service(void);
 /* For the log's cpu line and `jimos module list`: calls, gates and cycles of `m` since the last read (reset). */
 void jim_isolate_counts(const jim_module *m, uint32_t *calls, uint32_t *gates, uint32_t *cycles);
 

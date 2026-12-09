@@ -85,6 +85,7 @@ static struct {
     } declined[REFUSED];
     unsigned declined_next;
     char asking[JIM_MODFILE_ID_MAX + 1u]; /* the module the question on screen is about */
+    char denied[96]; /* why an isolated module was refused: load_from's, off its stack */
     uint32_t asking_crc;
     /* the modules folder's scan */
     int ready;        /* the first scan is done (or there is no storage) */
@@ -395,6 +396,17 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
     return 0;
 }
 
+/* `s` past `prefix`, or null if it doesn't start with it. */
+JIM_COLD static const char *after(const char *s, const char *prefix)
+{
+    while (*prefix) {
+        if (*s++ != *prefix++) {
+            return 0;
+        }
+    }
+    return s;
+}
+
 /* 0 loaded, -1 refused (said), 1 left: a module of its id pushed into RAM stands until it is unloaded. */
 JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *origin, const char *path, char *why,
                               uint32_t max)
@@ -405,15 +417,10 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     void (*release)(void *) = 0;
     const jim_module *m = 0;
     if (!no && path) { /* the folder must agree with the kind (m4-modules.md: refuse, never guess) */
-        char want[JIM_STORE_PATH_MAX + 1u];
-        jim_str_copy(want, (int)sizeof want, FOLDER "/");
-        jim_str_append(want, (int)sizeof want, jim_modfile_folder(f.kind));
-        jim_str_append(want, (int)sizeof want, "/");
-        unsigned n = 0;
-        while (want[n] && want[n] == path[n]) {
-            n++;
-        }
-        if (want[n]) {
+        /* FOLDER "/" <kind's folder> "/", matched piece by piece (no copy on load_from's stack: check_stack) */
+        const char *at = after(path, FOLDER "/");
+        at = at ? after(at, jim_modfile_folder(f.kind)) : 0;
+        if (!at || *at != '/') {
             no = f.kind == JIM_MODULE_EFFECT   ? "an effect: it belongs in modules/effect/"
                  : f.kind == JIM_MODULE_SYNTH  ? "a synth: it belongs in modules/synth/"
                                                : "its kind's folder is another (modules/<kind>/)";
@@ -426,7 +433,6 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
         }
     }
     const int privileged = !no && jim_os_module_granted(f.id, f.crc); /* ADR 0019: the owner's grant, or isolated */
-    char denied[96] = "";
     if (!no && f.machine == JIM_MODFILE_MACHINE_HOST) { /* the simulator's: a host library the platform opens */
         if (!mods.host_open) {
             no = "built for the simulator, not the unit";
@@ -440,8 +446,8 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
         if (!mods.have_code) {
             no = mods.host_open ? "built for the unit, not the simulator" : "this platform runs no module files";
         }
-        if (!no && !privileged && isolated_import_denied(file, &f, denied, sizeof denied)) {
-            no = denied;
+        if (!no && !privileged && isolated_import_denied(file, &f, mods.denied, sizeof mods.denied)) {
+            no = mods.denied;
         }
         if (!no) {
             block = jim_arena_alloc(&mods.code, f.block_bytes, f.block_align);
@@ -465,9 +471,9 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
             isolating = 1;
         }
     }
-    char reason[80] = "";
-    if (!no && enter(m, block, handle, release, origin, f.crc, path, privileged, reason, sizeof reason) != 0) {
-        no = reason;
+    mods.denied[0] = 0; /* not `no` here: enter's reason in its place */
+    if (!no && enter(m, block, handle, release, origin, f.crc, path, privileged, mods.denied, sizeof mods.denied) != 0) {
+        no = mods.denied;
     } else if (!no) {
         find(m->id)->block_bytes = block ? f.block_bytes : 0u;
         find(m->id)->asked = (f.requests & JIM_MODFILE_ASKS_PRIVILEGED) != 0;
@@ -871,7 +877,7 @@ static void seed_say(const char *path, const char *what)
  *    older one.
  * Writes go through the storage's own calls (SAFETY.md S3). A write refused (no room) leaves the record's key out, so
  * the next start tries again. */
-JIM_COLD static void seed_run(void)
+__attribute__((noinline)) JIM_COLD static void seed_run(void) /* its frame off the tick's (check_stack) */
 {
     pay.done = 1;
     if (!pay.count) {
@@ -1017,7 +1023,7 @@ JIM_COLD static void first_done(const char *where)
 }
 
 /* No storage (jimos-os-nostore, a NAND that didn't mount): the image's own set, loaded into RAM; nothing written. */
-JIM_COLD static void no_storage(void)
+__attribute__((noinline)) JIM_COLD static void no_storage(void)
 {
     for (unsigned i = 0; i < pay.count; i++) {
         seed_grant(pay_id(i), get32((const uint8_t *)pay_file(i) + 12)); /* the default set: granted, as seeded */
@@ -1152,7 +1158,7 @@ JIM_COLD static void scan_done(void)
 
 /* ADR 0019: the grants read again; a module file whose privileges they changed loads again (its file read anew), and
  * the files refused are tried again (one may have been refused for wanting privileges). */
-JIM_COLD static void privileges_again(void)
+__attribute__((noinline)) JIM_COLD static void privileges_again(void)
 {
     jim_privilege_read();
     if (!jim_privilege_changed()) {
@@ -1246,7 +1252,10 @@ JIM_COLD static void scan_step(void)
 
 JIM_COLD void jim_modules_tick(void)
 {
-    (void)jim_isolate_service(); /* ADR 0019: an isolated module that stopped, named and unloaded */
+    const char *dead = jim_isolate_service(); /* ADR 0019: an isolated module that stopped, named */
+    if (dead) {
+        (void)jim_os_module_unload(dead, ": isolated, it stopped");
+    }
     collect();
     jim_storage_info info;
     if (jim_hal_storage_info(&info) != 0) {

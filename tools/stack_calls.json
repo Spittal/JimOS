@@ -118,9 +118,6 @@
     "core/os/src/isolate.c real_post": [
       "core/os/src/audio.c:post"
     ],
-    "core/os/src/isolate.c unload_hook": [
-      "jim_os_module_unload"
-    ],
     "core/os/src/isolate.c direct": [],
     "core/os/src/gates.c service": [
       "jim_fill",
