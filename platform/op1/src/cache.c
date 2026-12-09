@@ -24,6 +24,7 @@
 #define CPLB_USER_WR 0x00000008u
 #define CPLB_SUPV_WR 0x00000010u
 #define CPLB_DIRTY 0x00000080u /* set: a store to the page is never a protection exception */
+#define CPLB_L1SRAM 0x00000020u /* E220: bit 5 (p6-63, Figure 6-24) */
 #define CPLB_WT 0x00004000u    /* write-through */
 #define DMEM_RESET 0x00001001u /* as every boot finds it ("l1: dmem 00001001") */
 #define DMEM_CACHE 0x0000101Bu /* the stock application's (E11): ENDCPLB, DMC 10 (bank A's upper 16 KB a cache) */
@@ -44,7 +45,10 @@ static const uint32_t map_addr[ICPLBS] = {
     0x01000000u, 0x01400000u, 0x01800000u, 0x01C00000u, 0x02000000u, 0x02400000u, 0x02800000u, 0x02C00000u,
 };
 static const uint32_t map_data[ICPLBS] = {
-    PAGE_1MB | CPLB_LOCK | CPLB_VALID,                                   /* 0x20003 */
+    /* E220: L1 code readable in user mode too (TE-BOOT's 0x20003 has no CPLB_USER_RD), so an isolated module (ADR 0019)
+     * can call the core's pure functions there (the DSP library, libgcc). Harmless: user mode can't execute a
+     * protected instruction or reach an MMR wherever the code is (PRM rev 2.2 pp. 3-3, 3-4). */
+    PAGE_1MB | CPLB_LOCK | CPLB_USER_RD | CPLB_VALID,                    /* 0x20007 */
     PAGE_1MB | CPLB_USER_RD | CPLB_VALID,                                /* 0x20005 */
     PAGE_1MB | CPLB_L1_CHBL | CPLB_USER_RD | CPLB_VALID,                 /* 0x21005 */
     PAGE_1MB | CPLB_L1_CHBL | CPLB_USER_RD | CPLB_VALID,                 /* 0x21005 */
@@ -123,20 +127,27 @@ void jim_op1_cache_off(void)
 /* E156: the data CPLBs. Entry 0, L1 data (banks A and B; the scratchpad and the MMRs have default descriptors, PRM
  * p6-53), never replaced; entries 1-15, SDRAM's 4 MB pages but 0x02800000 (the RAM run's staging: crash_entry.S
  * loads it when touched, replacing one). Shared with crash_entry.S's miss handler. */
-#define DATA_SDRAM (PAGE_4MB | CPLB_L1_CHBL | CPLB_WT | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_VALID)
-#define DATA_UNCACHED (PAGE_4MB | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_VALID)
+/* E220 (ADR 0019): no page the core owns is writable in user mode (CPLB_USER_WR clear): only an isolated module's own
+ * windows (isolate.c) are. Supervisor code is unaffected (PRM rev 2.2 p6-63). */
+#define DATA_SDRAM (PAGE_4MB | CPLB_L1_CHBL | CPLB_WT | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_RD | CPLB_VALID)
+#define DATA_UNCACHED (PAGE_4MB | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_RD | CPLB_VALID)
 /* E171 (the owner: the screen nearly as important as audio): the core's page, write-back (PRM rev 2.2 p6-40: a line is
  * written to SDRAM only when it is replaced; p6-62: CPLB_WT 0, CPLB_DIRTY set so a store is never a protection
  * exception). .sdram_bss, .sdram and .sdram_rodata: the core's and the UI kit's state, the drawing library's, the
  * display list, the block checksums. Written all the time while drawing; write-through, each store went out to SDRAM.
  * No DMA reads this page; DMA that writes it (the NAND's page reads, memory DMA's clears) is preceded by
  * jim_op1_dcache_before_dma. Locked in entry 1: the miss handler never replaces it (crash_entry.S). */
-#define DATA_SDRAM_WB (PAGE_4MB | CPLB_L1_CHBL | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_LOCK | CPLB_VALID)
+#define DATA_SDRAM_WB (PAGE_4MB | CPLB_L1_CHBL | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_RD | CPLB_LOCK | CPLB_VALID)
 
 #define PERSIST_PAGE 0x02400000u /* .persist (op1.ld): the frame buffer, the log, the crash record */
 const uint32_t jim_op1_dcplb_cached = DATA_SDRAM, jim_op1_dcplb_uncached = DATA_UNCACHED;
 uint32_t jim_op1_dcplb_victim = 2u;  /* crash_entry.S: the next entry it replaces, 2-15 (E171: 1 is the write-back page) */
 uint32_t jim_op1_dcplb_misses;      /* crash_entry.S counts them */
+/* E220 (isolate.c): the entries the miss handler rotates through end before this one (16: all; 12 once isolation has
+ * 12-15: the arena's supervisor entry and an isolated module's windows), and the module arena's 4 MB page, which the
+ * rotation never maps (0xFFFFFFFF: none; a page address never equals it). */
+uint32_t jim_op1_dcplb_end = 16u;
+uint32_t jim_op1_dcplb_arena = 0xFFFFFFFFu;
 
 void jim_op1_dcache_on(void)
 {
@@ -148,7 +159,9 @@ void jim_op1_dcache_on(void)
         DCPLB_DATA(n) = 0;
     }
     DCPLB_ADDR(0) = 0xFF800000u;
-    DCPLB_DATA(0) = PAGE_4MB | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_LOCK | CPLB_VALID;
+    /* E220: CPLB_L1SRAM, an access to unimplemented L1 (or the scratchpad's surroundings) is an exception, not a
+     * hardware error forwarded to the EBIU (PRM rev 2.2 p6-63); no user writes: the core's L1 data and the stack. */
+    DCPLB_DATA(0) = PAGE_4MB | CPLB_L1SRAM | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_RD | CPLB_LOCK | CPLB_VALID;
     DCPLB_ADDR(1) = WB_PAGE;
     DCPLB_DATA(1) = DATA_SDRAM_WB;
     uint32_t n = 2;

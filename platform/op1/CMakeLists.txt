@@ -1,7 +1,7 @@
 # JimOS images for the OP-1's processor. EMULATOR ONLY until the emulator gate
 # exists (SAFETY.md S5): no tool in this repository writes an image to a device.
 # panel.c and twi.c are the guarded drivers of SAFETY.md S8 and S4.
-add_library(jim_platform_op1 OBJECT src/mem.c src/crt0.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c src/ramrun.c src/cache.c panel.c twi.c)
+add_library(jim_platform_op1 OBJECT src/mem.c src/crt0.S src/isolate.c src/isolate_entry.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c src/ramrun.c src/cache.c panel.c twi.c)
 target_include_directories(jim_platform_op1 PUBLIC include)
 
 add_library(jim_op1_screen OBJECT src/screen_text.c)
@@ -94,6 +94,12 @@ target_compile_definitions(jimos-os-nmitest PRIVATE JIM_TEST_NMI=1)
 jim_op1_image(jimos-os-crashtest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-crashtest PRIVATE JIM_TEST_CRASH=1)
+# jimos-os-isolatetest (E220, ADR 0019): isolated calls measured on the unit, and bad modules (an MMR read, a write
+# outside, an endless loop from the audio path and the main loop, CYCLES moved) stopped while the rest plays on. Run
+# from RAM only, never installed.
+jim_op1_image(jimos-os-isolatetest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
+              src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/isolate_test.c ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-isolatetest PRIVATE JIM_TEST_ISOLATE=1)
 # jimos-os-nostore: jimos-os that never mounts the storage (no setup restored, no library): an installed image to come
 # back to when something on the drive stops start-up, and from which a RAM run's crash record can be read.
 jim_op1_image(jimos-os-nostore SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c

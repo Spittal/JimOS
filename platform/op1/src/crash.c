@@ -8,8 +8,8 @@
 #define MMR32(address) (*(volatile uint32_t *)(address))
 #define EVT3 MMR32(0xFFE0200Cu)
 #define EVT5 MMR32(0xFFE02014u)
-#define DCPLB_FAULT_ADDR MMR32(0xFFE00008u)
-#define ICPLB_FAULT_ADDR MMR32(0xFFE01008u)
+#define DCPLB_FAULT_ADDR MMR32(0xFFE0000Cu) /* E220: was 0xFFE00008, DCPLB_STATUS (PRM rev 2.2 pp. 6-67, 6-69) */
+#define ICPLB_FAULT_ADDR MMR32(0xFFE0100Cu) /* E220: was ICPLB_STATUS */
 #define ILAT MMR32(0xFFE0210Cu)
 #define SWRST (*(volatile uint16_t *)0xFFC00100u) /* read only here: bits 15-13 the last reset's cause; reading clears them (E69) */
 #define IVHW 5u

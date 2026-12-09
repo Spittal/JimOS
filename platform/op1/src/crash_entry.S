@@ -11,10 +11,12 @@
     .space 1024
 _jim_crash_stack_top:
 
-    /* E156: the data CPLB miss handler's save area (L1 bank A's .bss: never itself a miss). */
+    /* E156: the data CPLB miss handler's save area (L1 bank A's .bss: never itself a miss). E220: global, isolate_entry.S
+     * reads a returning module's R0 from it. */
     .section .bss
     .balign 4
-.Lmiss_save:
+    .global _jim_exc_save
+_jim_exc_save:
     .space 24
 
     .section .text, "ax"
@@ -22,11 +24,15 @@ _jim_crash_stack_top:
     .type _jim_crash_entry_exception, STT_FUNC
 _jim_crash_entry_exception:
     /* E156: a data CPLB miss (EXCAUSE 0x26, PRM p4-43) in SDRAM loads the 4 MB page's descriptor (cache.c's flags;
-     * .persist's page uncached) into the next entry of 1-15 in turn, and returns to the access. Anything else goes
-     * on to the crash report as before, every register as it was. No stack: P0 waits in USP, the rest in L1. */
-    USP = P0;
-    P0.H = .Lmiss_save;
-    P0.L = .Lmiss_save;
+     * .persist's page uncached) into the next entry of the rotation in turn, and returns to the access. Anything else
+     * goes on to the crash report as before, every register as it was. No stack: P0 waits in RETE, the rest in L1.
+     * E220: RETE, not USP (as until E220): in user mode USP is the module's stack pointer, which a serviced miss must
+     * give back unchanged; RETE is written only by an emulation event (PRM rev 2.2 p4-49), and no
+     * emulator is attached; supervisor code may move to and from it (p9-6). An exception taken in user mode (an
+     * isolated module's call, ADR 0019) goes to isolate_entry.S instead of the crash report: the module, not the OS. */
+    RETE = P0;
+    P0.H = _jim_exc_save;
+    P0.L = _jim_exc_save;
     [P0 + 0] = R0;
     [P0 + 4] = R1;
     R0 = ASTAT;
@@ -50,28 +56,37 @@ _jim_crash_entry_exception:
     R1.H = 0xFFC0;          /* the 4 MB page */
     R1.L = 0x0000;
     R0 = R0 & R1;
+    P1.H = _jim_op1_dcplb_arena; /* E220: the module arena's page is never one of the rotation's */
+    P1.L = _jim_op1_dcplb_arena;
+    R2 = [P1];
+    CC = R0 == R2;
+    IF CC JUMP .Lmiss_arena;
+    P1.H = _jim_op1_dcplb_victim;
+    P1.L = _jim_op1_dcplb_victim;
+    R1 = [P1];              /* this entry, 2 to the rotation's end (E171: 1 is the write-back page, locked) */
+    R3 = R1;
+    R3 += 1;
+    P1.H = _jim_op1_dcplb_end;
+    P1.L = _jim_op1_dcplb_end;
+    R2 = [P1];
+    CC = R3 < R2 (IU);
+    IF CC JUMP .Lmiss_next;
+    R3 = 2;
+.Lmiss_next:
+    P1.H = _jim_op1_dcplb_victim;
+    P1.L = _jim_op1_dcplb_victim;
+    [P1] = R3;
     P1.H = _jim_op1_dcplb_cached;
     P1.L = _jim_op1_dcplb_cached;
     R2 = [P1];
-    R1.H = 0x0240;          /* .persist's page: uncached */
-    R1.L = 0x0000;
-    CC = R0 == R1;
-    IF !CC JUMP .Lmiss_flags;
+    R3.H = 0x0240;          /* .persist's page: uncached */
+    R3.L = 0x0000;
+    CC = R0 == R3;
+    IF !CC JUMP .Lmiss_write;
     P1.H = _jim_op1_dcplb_uncached;
     P1.L = _jim_op1_dcplb_uncached;
     R2 = [P1];
-.Lmiss_flags:
-    P1.H = _jim_op1_dcplb_victim;
-    P1.L = _jim_op1_dcplb_victim;
-    R1 = [P1];              /* this entry, 2-15 (E171: 1 is the write-back page, locked) */
-    R3 = R1;
-    R3 += 1;
-    BITCLR (R3, 4);         /* 16 -> 0 */
-    CC = R3 == 0;
-    IF !CC JUMP .Lmiss_next;
-    R3 = 2;
-.Lmiss_next:
-    [P1] = R3;
+.Lmiss_write:               /* R1 the entry, R0 its address, R2 its flags */
     R1 <<= 2;
     R3.H = 0xFFE0;          /* DCPLB_DATAn: invalid while its address changes */
     R3.L = 0x0200;
@@ -103,18 +118,66 @@ _jim_crash_entry_exception:
     ASTAT = R0;
     R1 = [P0 + 4];
     R0 = [P0 + 0];
-    P0 = USP;
+    P0 = RETE;
     RTX;
-.Lmiss_other:               /* outside SDRAM: a real fault */
+.Lmiss_arena:               /* E220: in the arena, outside the windows of the call being made */
+    P1.H = 0xFFE0;          /* IPEND */
+    P1.L = 0x2108;
+    R1 = [P1];
+    R2 = 0x18;              /* the exception's own bit and the global disable */
+    R2 = ~R2;
+    R1 = R1 & R2;
+    CC = R1 == 0;
+    IF CC JUMP .Lmiss_user; /* a module outside its own memory: its fault */
+    P1.H = 0xFFE0;          /* the core's own access (the loader, a copy): its 1 KB page, supervisor writes only, */
+    P1.L = 0x000C;          /* in entry 12. A 1 KB page lies wholly inside or outside a window (windows are whole */
+    R0 = [P1];              /* pages of 1 KB or more): outside, as it missed, so it never overlaps one. */
+    R1 = 0x3FF;
+    R1 = ~R1;
+    R0 = R0 & R1;
+    R1 = 12;
+    P1.H = _jim_op1_dcplb_arena_flags;
+    P1.L = _jim_op1_dcplb_arena_flags;
+    R2 = [P1];
+    JUMP .Lmiss_write;
+.Lmiss_other:               /* outside SDRAM: a real fault, the module's in user mode */
+    P1.H = 0xFFE0;
+    P1.L = 0x2108;
+    R1 = [P1];
+    R2 = 0x18;
+    R2 = ~R2;
+    R1 = R1 & R2;
+    CC = R1 == 0;
+    IF CC JUMP .Lmiss_user;
     P1 = [P0 + 20];
     R3 = [P0 + 16];
     R2 = [P0 + 12];
-.Lnot_miss:
+    JUMP .Lcrash;
+.Lmiss_user:
+    R0 = 0x26;
+.Lto_isolate:
+    JUMP.L _jim_op1_isolate_exc;
+.Lnot_miss:                 /* R0: EXCAUSE. Taken in user mode: an isolated module's (IPEND but this and bit 4 0) */
+    P0.H = 0xFFE0;
+    P0.L = 0x2108;
+    R1 = [P0];
+    P0.H = _jim_exc_save;
+    P0.L = _jim_exc_save;
+    [P0 + 12] = R2;
+    R2 = 0x18;
+    R2 = ~R2;
+    R1 = R1 & R2;
+    R2 = [P0 + 12];
+    CC = R1 == 0;
+    IF CC JUMP .Lto_isolate;
+    .global _jim_crash_exc_crash
+_jim_crash_exc_crash:       /* P0 the save area */
+.Lcrash:
     R0 = [P0 + 8];
     ASTAT = R0;
     R1 = [P0 + 4];
     R0 = [P0 + 0];
-    P0 = USP;
+    P0 = RETE;
     USP = P0;
     P0.H = _jim_crash_regs;
     P0.L = _jim_crash_regs;

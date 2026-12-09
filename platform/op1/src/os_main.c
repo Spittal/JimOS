@@ -36,6 +36,10 @@
 #include "jim/platform/op1_ramrun.h"
 #include "jim/platform/op1_twi.h"
 #include "jim/platform/op1_usb.h"
+#ifdef JIM_TEST_ISOLATE
+void jim_op1_isolate_test_init(void);      /* isolate_test.c (E220) */
+void jim_op1_isolate_test_main(uint32_t now_ms);
+#endif
 
 /* In .persist (op1.ld, E45): the same address in every image, so the panel keeps streaming it across a RAM run. */
 static jim_rgb565 frame[JIM_OP1_DISPLAY_MAX_PIXELS] __attribute__((section(".persist.1frame"), aligned(32)));
@@ -969,8 +973,14 @@ static int __attribute__((noinline)) start(void)
     { /* the slot graph (ADR 0008, E99): memory for effects added at run time, and the effects the browser offers */
         /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
          * lines; it was 2 MB in .sdram */
+#ifdef JIM_TEST_ISOLATE
+        /* E220: .slow's last 4 MB (0x03C00000) left to the module arena (isolate_test.c) */
+        static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES - 0x00400000u]
+            __attribute__((section(".slow"), aligned(32)));
+#else
         static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES]
             __attribute__((section(".slow"), aligned(32)));
+#endif
         jim_os_memory(fast_a, sizeof fast_a, slow, sizeof slow); /* E156: bank A2 is the data cache now */
         /* ADR 0011: the storage mounts in the main loop, a step a pass (store_service) */
 #if defined(JIM_DIAG_NO_STORE)
@@ -1156,6 +1166,9 @@ static int __attribute__((noinline)) start(void)
     if (!warm) {
         jim_op1_watchdog_start(); /* E69: a hang restarts the unit (a RAM run has the loader's already) */
     }
+#ifdef JIM_TEST_ISOLATE
+    jim_op1_isolate_test_init(); /* E220: isolated calls, measured, and bad modules caught */
+#endif
 #ifdef JIM_TEST_NMI
     /* jimos-os-nmitest (E95): the watchdog unfed, its NMI only counted (no reset): does the NMI come, and run its
      * handler, with the instruction cache on? Logged every 10 s with the audio line. Never installed. */
@@ -1467,6 +1480,9 @@ static void __attribute__((noinline, noreturn)) run(void)
         } else if (now_ms - heard_at >= 2000u) {
             jim_crash_now(JIM_CRASH_AUDIO); /* E69: the audio interrupt stopped: record it and restart */
         }
+#ifdef JIM_TEST_ISOLATE
+        jim_op1_isolate_test_main(now_ms); /* E220 */
+#endif
 #if JIM_TEST_CRASH == 2
         static int stopped; /* once, at 5 s (E128: `heard_at < 5000` needed a pass with no new block after 5 s, which a
                              * busier main loop never had) */

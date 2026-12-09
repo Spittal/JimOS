@@ -7,6 +7,9 @@
 #include "jim/platform/op1_cycles.h"
 
 void jim_crash_note_pc(uint32_t pc) __attribute__((weak)); /* E69 (crash.c) */
+#ifdef JIM_TEST_ISOLATE
+void jim_op1_isolate_test_audio(const int32_t *in); /* isolate_test.c (E220) */
+#endif
 
 #define MMR16(address) (*(volatile uint16_t *)(address))
 #define MMR32(address) (*(volatile uint32_t *)(address))
@@ -122,6 +125,9 @@ static void render(uint32_t half)
         jim_os_audio_in(in_left, in_right, JIM_OP1_AUDIO_HALF);
     }
     jim_os_audio(left, right, JIM_OP1_AUDIO_HALF);
+#ifdef JIM_TEST_ISOLATE
+    jim_op1_isolate_test_audio(left); /* E220: isolated calls from the audio path, timed inside the render */
+#endif
     if (usb_out_input) { /* E187: the input as the core heard it (silence if none came) */
         jim_op1_usb_audio_put(in_left, in_right, JIM_OP1_AUDIO_HALF);
     } else {
