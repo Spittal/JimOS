@@ -164,6 +164,46 @@
     "core/engine/include/jim/module.h take_sample": [
       "core/os/src/services.c:input_take_sample",
       "core/os/src/services.c:iso_input_take_sample"
+    ],
+    "core/engine/include/jim/module.h set_tempo": [
+      "core/os/src/services.c:transport_set_tempo",
+      "core/os/src/services.c:iso_transport_set_tempo"
+    ],
+    "core/engine/include/jim/module.h set_meter": [
+      "core/os/src/services.c:transport_set_meter",
+      "core/os/src/services.c:iso_transport_set_meter"
+    ],
+    "core/engine/include/jim/module.h set_rate": [
+      "core/os/src/services.c:transport_set_rate",
+      "core/os/src/services.c:iso_transport_set_rate"
+    ],
+    "core/engine/include/jim/module.h start": [
+      "core/os/src/services.c:transport_start",
+      "core/os/src/services.c:iso_transport_start"
+    ],
+    "core/engine/include/jim/module.h stop": [
+      "core/os/src/services.c:transport_stop",
+      "core/os/src/services.c:iso_transport_stop"
+    ],
+    "core/engine/include/jim/module.h arm": [
+      "core/os/src/services.c:transport_arm",
+      "core/os/src/services.c:iso_transport_arm"
+    ],
+    "core/engine/include/jim/module.h record": [
+      "core/os/src/services.c:transport_record",
+      "core/os/src/services.c:iso_transport_record"
+    ],
+    "core/engine/include/jim/module.h locate": [
+      "core/os/src/services.c:transport_locate",
+      "core/os/src/services.c:iso_transport_locate"
+    ],
+    "core/engine/include/jim/module.h set_groove": [
+      "core/os/src/services.c:transport_set_groove",
+      "core/os/src/services.c:iso_transport_set_groove"
+    ],
+    "core/engine/include/jim/module.h safe_area": [
+      "core/os/src/services.c:screen_set_safe_area",
+      "core/os/src/services.c:iso_screen_set_safe_area"
     ]
   },
   "unreached": {
@@ -192,12 +232,19 @@
     "core/engine/include/jim/module.h set_route": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
     "core/engine/include/jim/module.h set_gain": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
     "core/engine/include/jim/module.h set_monitor": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
-    "core/engine/include/jim/module.h take_sample": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request"
+    "core/engine/include/jim/module.h take_sample": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h set_tempo": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h set_meter": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h set_rate": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h start": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h stop": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h arm": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h record": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h locate": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h set_groove": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
+    "core/engine/include/jim/module.h safe_area": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request"
   },
   "services": {
-    "post": [
-      "core/os/src/audio.c:post"
-    ],
     "write": [
       "core/os/src/log.c:write_line",
       "core/os/src/isolate.c:iso_log"
@@ -237,6 +284,46 @@
     "take_sample": [
       "core/os/src/services.c:input_take_sample",
       "core/os/src/services.c:iso_input_take_sample"
+    ],
+    "set_tempo": [
+      "core/os/src/services.c:transport_set_tempo",
+      "core/os/src/services.c:iso_transport_set_tempo"
+    ],
+    "set_meter": [
+      "core/os/src/services.c:transport_set_meter",
+      "core/os/src/services.c:iso_transport_set_meter"
+    ],
+    "set_rate": [
+      "core/os/src/services.c:transport_set_rate",
+      "core/os/src/services.c:iso_transport_set_rate"
+    ],
+    "start": [
+      "core/os/src/services.c:transport_start",
+      "core/os/src/services.c:iso_transport_start"
+    ],
+    "stop": [
+      "core/os/src/services.c:transport_stop",
+      "core/os/src/services.c:iso_transport_stop"
+    ],
+    "arm": [
+      "core/os/src/services.c:transport_arm",
+      "core/os/src/services.c:iso_transport_arm"
+    ],
+    "record": [
+      "core/os/src/services.c:transport_record",
+      "core/os/src/services.c:iso_transport_record"
+    ],
+    "locate": [
+      "core/os/src/services.c:transport_locate",
+      "core/os/src/services.c:iso_transport_locate"
+    ],
+    "set_groove": [
+      "core/os/src/services.c:transport_set_groove",
+      "core/os/src/services.c:iso_transport_set_groove"
+    ],
+    "safe_area": [
+      "core/os/src/services.c:screen_set_safe_area",
+      "core/os/src/services.c:iso_screen_set_safe_area"
     ]
   },
   "services_why": "The calls a module makes through the pointers its config gives it (post, the sample library, the log's write), by the pointer's name: for a module built with the SDK, outside this tree (tools/jimos_sdk.py counts each one's deepest into lib/stacks.json; tools/mkjmod.py counts a call through a pointer of that name as it). An isolated module's calls (iso_post, iso_log) run on its own stack, as the per-file entries above count them."

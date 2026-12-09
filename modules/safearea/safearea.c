@@ -5,7 +5,8 @@
  * Four one-pixel lines, one per encoder in its colour: blue the left edge, green the top, white the right, orange the
  * bottom, a pixel a detent (clockwise: right or down). Move each line out until it disappears under the bezel, then
  * back one: the lines then sit on the outermost visible pixels. It opens with the lines on the safe area's edges, and
- * asks the core for the safe area they enclose at every change (JIM_ACTION_SET_SAFE_AREA): the core applies it and
+ * asks the core for the safe area they enclose at every change (the screen-set service, which the owner grants:
+ * ADR 0020), reading the screen and the safe area from the screen service: the core applies it and
  * logs it ("safe: left 0 top 0 right 316 bottom 146 rect 0,0,317,147"), until the next start. It draws the whole
  * screen, the bottom bar's rows too (JIM_FLAG_WHOLE_SCREEN): the bar may be what the bezel hides. A blue click goes
  * back (the host's).
@@ -20,47 +21,53 @@
 typedef struct safearea_state {
     int16_t edge[4]; /* left, top, right, bottom: the outermost pixel of each, inclusive */
     int16_t width, height;
-    int (*post)(const void *self, const jim_action *action);
+    const jim_screen_service *screen;  /* the screen and its safe area as the core has them */
+    const jim_screen_set_service *set; /* setting it; null: not granted (the lines move, nothing is asked) */
 } safearea_state;
 
 static const char *const names[4] = { "left", "top", "right", "bottom" };
 
-JIM_COLD static void from_ui(safearea_state *s)
+JIM_COLD static void from_screen(safearea_state *s)
 {
-    const jim_rect screen = jim_ui_screen(), safe = jim_ui_safe();
-    s->width = (int16_t)screen.x1;
-    s->height = (int16_t)screen.y1;
-    const int x1 = safe.x1 < screen.x1 ? safe.x1 : screen.x1, y1 = safe.y1 < screen.y1 ? safe.y1 : screen.y1;
-    s->edge[0] = (int16_t)(safe.x0 > 0 ? safe.x0 : 0);
-    s->edge[1] = (int16_t)(safe.y0 > 0 ? safe.y0 : 0);
-    s->edge[2] = (int16_t)(x1 - 1);
-    s->edge[3] = (int16_t)(y1 - 1);
+    if (!s->screen) { /* without the service (a test, alone): the UI kit's, which the drawing uses */
+        const jim_rect screen = jim_ui_screen(), safe = jim_ui_safe();
+        s->width = (int16_t)screen.x1;
+        s->height = (int16_t)screen.y1;
+        s->edge[0] = (int16_t)(safe.x0 > 0 ? safe.x0 : 0);
+        s->edge[1] = (int16_t)(safe.y0 > 0 ? safe.y0 : 0);
+        s->edge[2] = (int16_t)((safe.x1 < screen.x1 ? safe.x1 : screen.x1) - 1);
+        s->edge[3] = (int16_t)((safe.y1 < screen.y1 ? safe.y1 : screen.y1) - 1);
+        return;
+    }
+    const jim_screen_status *now = s->screen->state;
+    s->width = (int16_t)now->width;
+    s->height = (int16_t)now->height;
+    s->edge[0] = (int16_t)now->safe_x0;
+    s->edge[1] = (int16_t)now->safe_y0;
+    s->edge[2] = (int16_t)(now->safe_x1 - 1);
+    s->edge[3] = (int16_t)(now->safe_y1 - 1);
 }
 
 /* The core's say: the pixels hidden on each side. */
 JIM_COLD static void ask(const safearea_state *s)
 {
-    if (!s->post) {
-        return;
-    }
-    const jim_action a = { JIM_ACTION_SET_SAFE_AREA, 0, 0,
-                           JIM_SAFE_AREA_ACTION(s->edge[0], s->edge[1], s->width - 1 - s->edge[2],
-                                                s->height - 1 - s->edge[3]) };
-    (void)s->post(s, &a);
+    (void)jim_screen_set_safe_area(s->set, (uint32_t)s->edge[0], (uint32_t)s->edge[1],
+                                   (uint32_t)(s->width - 1 - s->edge[2]), (uint32_t)(s->height - 1 - s->edge[3]));
 }
 
 JIM_COLD static void init(void *state, const jim_module_config *config)
 {
     safearea_state *s = state;
-    s->post = config ? config->post : 0;
-    from_ui(s);
+    s->screen = config ? config->screen : 0;
+    s->set = config ? config->screen_set : 0;
+    from_screen(s);
 }
 
 JIM_COLD static void handle_event(void *state, const jim_event *event)
 {
     safearea_state *s = state;
     if (event->type == JIM_EVENT_SHOWN && event->value) {
-        from_ui(s);
+        from_screen(s);
         ask(s); /* logged: where the lines start */
         return;
     }

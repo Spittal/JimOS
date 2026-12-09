@@ -39,6 +39,8 @@ typedef enum {
                               * | (year - 2000) << 20 | set << 28 (the seconds aren't signalled) */
     JIM_SIGNAL_USB_OUT,      /* E247: 1 a computer hears the input over USB audio, 0 the master (the setting) */
     JIM_SIGNAL_VOLUME,       /* E247: the volume knob, 0-1000, -1 none (the output service's) */
+    JIM_SIGNAL_SCREEN,       /* E258: the safe area (the screen service's): the pixels hidden left | top << 8 |
+                              * right << 16 | bottom << 24 */
     /* the OS's own */
     JIM_SIGNAL_LOAD_SHOWN,   /* the bottom bar's load meter as it looks (its fill and colour) */
     JIM_SIGNAL_SPEAKER,      /* 1 the speaker plays, 0 it is off (a cable in the output jack) */

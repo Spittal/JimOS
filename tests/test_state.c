@@ -15,11 +15,11 @@ static void test_start(void)
 {
     jim_state_work w;
     jim_state_init(&w);
-    CHECK_EQ_I(w.state.transport.tempo_x100, 12000);
-    CHECK_EQ_I(w.state.transport.rate_q16, 65536);
-    CHECK_EQ_I(w.state.transport.clock.beats_per_bar, 4);
-    CHECK_EQ_I(w.state.transport.clock.running, 0);
-    CHECK_EQ_I(w.state.transport.recording, 0);
+    CHECK_EQ_I(w.state.tempo_x100, 12000);
+    CHECK_EQ_I(w.state.rate_q16, 65536);
+    CHECK_EQ_I(w.state.clock.beats_per_bar, 4);
+    CHECK_EQ_I(w.state.clock.running, 0);
+    CHECK_EQ_I(w.state.recording, 0);
     CHECK_EQ_I(w.input.source, 0);
     CHECK_EQ_I(w.input.route, JIM_ROUTE_MIC); /* the platform's at start, until the first input module asks */
     CHECK_EQ_I(w.input.monitor, 0);
@@ -52,8 +52,8 @@ static void test_tempo_and_rate(void)
     for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
         const jim_action a = act(steps[i].type, steps[i].value, 3);
         jim_state_reduce(&w, &a);
-        CHECK_EQ_I(w.state.transport.tempo_x100, steps[i].tempo);
-        CHECK_EQ_I(w.state.transport.rate_q16, steps[i].rate);
+        CHECK_EQ_I(w.state.tempo_x100, steps[i].tempo);
+        CHECK_EQ_I(w.state.rate_q16, steps[i].rate);
     }
 }
 
@@ -81,9 +81,9 @@ static void test_transport(void)
     for (unsigned i = 0; i < sizeof steps / sizeof steps[0]; i++) {
         const jim_action a = act(steps[i].type, steps[i].value, 0);
         jim_state_reduce(&w, &a);
-        CHECK_EQ_I(w.state.transport.clock.running, steps[i].running);
-        CHECK_EQ_I(w.state.transport.armed, steps[i].armed);
-        CHECK_EQ_I(w.state.transport.recording, steps[i].recording);
+        CHECK_EQ_I(w.state.clock.running, steps[i].running);
+        CHECK_EQ_I(w.state.armed, steps[i].armed);
+        CHECK_EQ_I(w.state.recording, steps[i].recording);
     }
 }
 
@@ -93,12 +93,12 @@ static void test_meter_and_locate(void)
     jim_state_init(&w);
     jim_action a = act(JIM_ACTION_SET_METER, 7, 0);
     jim_state_reduce(&w, &a);
-    CHECK_EQ_I(w.state.transport.clock.beats_per_bar, 7);
+    CHECK_EQ_I(w.state.clock.beats_per_bar, 7);
     a = act(JIM_ACTION_SET_METER, 0, 0);
     jim_state_reduce(&w, &a);
     a = act(JIM_ACTION_SET_METER, 17, 0);
     jim_state_reduce(&w, &a);
-    CHECK_EQ_I(w.state.transport.clock.beats_per_bar, 7); /* 1-16 only */
+    CHECK_EQ_I(w.state.clock.beats_per_bar, 7); /* 1-16 only */
     a = act(JIM_ACTION_LOCATE, 88200, 0);
     jim_state_reduce(&w, &a);
     CHECK_EQ_I(w.locate, 1);
@@ -246,16 +246,17 @@ static void test_changed_by(void)
     CHECK_EQ_I(w.state.changed_by, 0);
 }
 
-/* jim_state_read: a still state copies as it is. */
+/* jim_transport_read (the transport service's read for the main loop): a still state copies as it is. */
 static void test_read(void)
 {
     jim_state_work w;
     jim_state_init(&w);
     w.state.serial = 6;
-    w.state.transport.tempo_x100 = 13300;
-    jim_state copy;
-    jim_state_read(&w.state, &copy);
-    CHECK_EQ_I(copy.transport.tempo_x100, 13300);
+    w.state.tempo_x100 = 13300;
+    const jim_transport_service service = { .state = &w.state };
+    jim_transport_status copy;
+    jim_transport_read(&service, &copy);
+    CHECK_EQ_I(copy.tempo_x100, 13300);
     CHECK_EQ_I(copy.serial, 6);
 }
 

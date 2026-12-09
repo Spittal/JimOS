@@ -83,7 +83,15 @@ enum {
 #define JIM_MODFILE_CAP_TIME 0x800u  /* "time": the date, the time of day, the time since start, read only (Open) */
 #define JIM_MODFILE_CAP_INPUT 0x1000u /* "input": the input channel: route, gain, monitoring, level (Open) */
 #define JIM_MODFILE_CAP_OUTPUT 0x2000u /* "output": the speaker, the jack, the volume, the master's level, read only (Open) */
+#define JIM_MODFILE_CAP_TRANSPORT 0x4000u /* "transport": the tempo, the meter, the position, play and record (Open) */
+#define JIM_MODFILE_CAP_SCREEN 0x8000u /* "screen": the screen's size, safe area and refresh, read only (Open) */
+#define JIM_MODFILE_CAP_SYSTEM 0x10000u /* "system": JimOS's version, free memory, the module's own id (Open) */
+#define JIM_MODFILE_CAP_SCREEN_SET 0x20000u /* "screen-set": setting the safe area (Asked: the owner grants it) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
+/* The Asked tier's (ADR 0020, section 1): given only once the owner has granted them. Until each capability has its
+ * own grant (the grants file's `<crc> <id> <capability>...`), the grant of privileges stands for all of them: the
+ * loader takes these bits from a module that runs isolated (modules.c). */
+#define JIM_MODFILE_CAPS_ASKED JIM_MODFILE_CAP_SCREEN_SET
 
 typedef struct jim_modfile_info {
     uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, version;

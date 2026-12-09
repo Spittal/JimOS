@@ -15,6 +15,7 @@
 #include "../core/os/src/clock.h"
 #include "jim/module.h"
 #include "support/test.h"
+#include "support/transport_quiet.h"
 
 #define NOTE_LOG_MAX 4096u
 
@@ -44,14 +45,15 @@ static inline void note_run_go(note_run *r, const jim_module *m, void *state, ui
         bytes[i] = 0;
     }
     static jim_clock_counter clock;
-    static jim_state shared; /* ABI 7: the core's state, its transport's clock the counter's */
+    static jim_transport_status shared; /* the transport service's state (E257), its clock the counter's */
+    static const jim_transport_service shared_transport = JIM_TRANSPORT_QUIET(&shared);
     jim_clock_init(&clock, bpm_x100 ? bpm_x100 : 12000u, 4);
-    shared = (jim_state){ 0 };
-    shared.transport.clock = *jim_clock_public(&clock);
+    shared = (jim_transport_status){ 0 };
+    shared.clock = *jim_clock_public(&clock);
     if (note_run_groove) {
         shared.groove = *note_run_groove;
     }
-    jim_module_config config = { .max_frames = 64, .state = bpm_x100 ? &shared : 0 };
+    jim_module_config config = { .max_frames = 64, .transport = bpm_x100 ? &shared_transport : 0 };
     m->init(state, &config);
     r->count = 0;
     r->hash = TEST_HASH_START;
@@ -70,7 +72,7 @@ static inline void note_run_go(note_run *r, const jim_module *m, void *state, ui
             jim_clock_set_tempo(&clock, script->tempo);
         }
         const uint32_t n = frames - done < chunk ? frames - done : chunk;
-        shared.transport.clock = *jim_clock_publish(&clock);
+        shared.clock = *jim_clock_publish(&clock);
         jim_event out[JIM_NOTES_MAX + 1];
         const uint32_t k = m->notes(state, n, out, JIM_NOTES_MAX);
         if (k > JIM_NOTES_MAX) {

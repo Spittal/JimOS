@@ -7,8 +7,8 @@
  *   Its states and bulk come from its own memory (jim_isolate_state, jim_isolate_bulk), every callback of it goes
  *   through the jim_isolated_* calls (modules.h's entry points), which hand it what it may write (its out buffers, a
  *   text, its saved state) in the call's exchange and copy the result back.
- * - What it asks of the core while it runs comes back as requests: config.post fills a queue the core empties after
- *   the call (the reducer still decides). It draws with the UI kit's own code in its user mode, into a list in its
+ * - What it asks of the core while it runs comes back as requests: its services' tables fill a queue the core empties
+ *   after the call (the reducer still decides). It draws with the UI kit's own code in its user mode, into a list in its
  *   draw window, which the core checks before it joins the frame (E234: isolate.c, "drawing").
  * - A module that faulted or overran is dead from that call on: never entered again, its calls answer as if it were
  *   bypassed (silence from a source, its input passed by an effect). The main loop's jim_isolate_service names it in
@@ -104,8 +104,8 @@ int jim_isolate_free(void *p);
  * its file with them there (jim_modfile_link_apart), so its code can write them in user mode. Null: there is no
  * platform to isolate it (its data stays in its block), or no room. */
 void *jim_isolate_statics(const jim_module *m, uint32_t bytes);
-/* config_for's last word for an isolated module: post through the request queue, no core scratch, no sample
- * library (it reads storage). */
+/* config_for's last word for an isolated module: its services' requests through the request queue, no core scratch,
+ * no sample library (it reads storage). */
 void jim_isolate_config(const jim_module *m, jim_module_config *config);
 
 /* A service's request from an isolated module (services.c's isolated tables; ADR 0020): called in the module's user

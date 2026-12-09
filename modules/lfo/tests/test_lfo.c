@@ -6,19 +6,21 @@
 #include "jim/engines/lfo.h"
 #include "jim/dsp/osc_sine.h"
 #include "support/test.h"
+#include "support/transport_quiet.h"
 
 static uint64_t lfo_memory[16];
-/* ABI 7: the core's state, its transport's clock the test's (the LFO reads it there) */
-static jim_state shared = { .transport = { .clock = { .frames_per_tick_q16 = 15052800u, .bpm_x100 = 12000,
-                                                       .beats_per_bar = 4, .running = 1 } } };
-#define clock120 (shared.transport.clock)
+/* The transport service's state (E257), its clock the test's (the LFO reads it there) */
+static jim_transport_status shared = { .clock = { .frames_per_tick_q16 = 15052800u, .bpm_x100 = 12000,
+                                                  .beats_per_bar = 4, .running = 1 } };
+static const jim_transport_service shared_transport = JIM_TRANSPORT_QUIET(&shared);
+#define clock120 (shared.clock)
 
 static void start(const jim_clock *clock)
 {
     for (uint32_t i = 0; i < sizeof lfo_memory / sizeof lfo_memory[0]; i++) {
         lfo_memory[i] = 0;
     }
-    jim_module_config config = { .max_frames = 64, .state = clock ? &shared : 0 };
+    jim_module_config config = { .max_frames = 64, .transport = clock ? &shared_transport : 0 };
     jim_engine_lfo.init(lfo_memory, &config);
 }
 

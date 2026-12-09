@@ -76,9 +76,9 @@ DATA_GAP = 32
 # (jim/modfile.h's JIM_MODFILE_CAP_*, in the same order): the services built so far. The rest of ADR 0020's catalogue
 # comes as each service is built (its order of building, section 2).
 CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800, "input": 0x1000,
-                "output": 0x2000}
-PLANNED = ("transport", "motion", "samples", "screen", "system", "storage",
-           "midi", "tracks", "album", "time-set", "output-set", "screen-set")
+                "output": 0x2000, "transport": 0x4000, "screen": 0x8000, "system": 0x10000, "screen-set": 0x20000}
+ASKED = ("screen-set",)  # ADR 0020's Asked tier: given only to a module the owner granted (JIM_MODFILE_CAPS_ASKED)
+PLANNED = ("motion", "samples", "storage", "midi", "tracks", "album", "time-set", "output-set")
 LINK_SCRIPT = """SECTIONS
 {
     .text : { *(.text) *(.text.*) }

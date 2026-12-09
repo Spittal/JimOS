@@ -1,11 +1,19 @@
-/* The services (services.h; ADR 0020, section 2): the radio, the power, the time, the input and the output, each a
- * state the core keeps current, requests the core checks and carries out, and a signal that follows its state.
+/* The services (services.h; ADR 0020, section 2): the radio, the power, the time, the input, the output, the
+ * transport, the screen and the system, each a state the core keeps current, requests the core checks and carries
+ * out, and a signal that follows its state.
  *
  * Who may ask: a privileged module is called directly and holds the core's own table, whose requests post at once; an
  * isolated module holds the isolated table, whose requests only write its call's queue (isolate.c), and the core posts
  * them after the call if that module's file declared the capability (jim_services_request). Either way the request is
- * one of state.h's host actions: the reducer decides, the main loop carries out what needs the platform. */
+ * one of state.h's actions: the reducer decides, the main loop carries out what needs the platform.
+ *
+ * Two services' tables are a module's own (E257, E259): the transport's carries who asks (`who`, the transport's
+ * changed_by), the system's the module's id and version. They are kept here, one set a module (given_t), from its
+ * first config until it is unloaded. */
 #include "services.h"
+
+#include "memory.h"
+#include "jim/ui.h"
 
 #include "audio.h"
 #include "signal.h"
@@ -25,6 +33,7 @@
 #define POWER_POLL_MS 1000u /* the platform's battery facts the signals don't carry (low, USB power) */
 #define TIME_POLL_MS 200u   /* the real-time clock: a second is never shown more than this late */
 #define OUTPUT_POLL_MS 100u /* the volume knob and the load meter */
+#define SYSTEM_POLL_MS 1000u /* the free memory */
 
 /* No initialisers (.sdram is zeroed at start; L1's data is nearly full): starting_values sets them before the first
  * module is given one. */
@@ -34,6 +43,21 @@ jim_time_status jim_service_time MAIN_LOOP_DATA;
 /* The audio path writes this one every chunk (audio.c): fast memory, and the audio path's to start. */
 jim_input_status jim_service_input;
 jim_output_status jim_service_output; /* its peak is the audio path's */
+jim_transport_status jim_service_transport; /* E257: the audio path's, published before each chunk (audio.c) */
+jim_screen_status jim_service_screen MAIN_LOOP_DATA;
+jim_system_status jim_service_system MAIN_LOOP_DATA;
+
+/* E257, E259: the tables that are a module's own, a set for each module given one: `who` is its place here + 1. A
+ * module's set is its own from its first config until it is unloaded (jim_services_forget), and a freed one is taken
+ * again as late as possible (the next free after the last taken), so a module still running out its last chunks reads
+ * its own. As many as the loader holds, and some for modules the platform linked in. */
+#define GIVEN 72u
+typedef struct {
+    const jim_module *m;
+    jim_transport_service transport;
+    jim_system_service system;
+} given_t;
+static given_t given[GIVEN] MAIN_LOOP_DATA;
 
 static struct {
     uint8_t ready;       /* the states hold their starting values */
@@ -45,7 +69,24 @@ static struct {
     uint32_t up_last_ms; /* the time since start, counted from the passes' own clock (which wraps: 49 days) */
     uint32_t up_ms;      /* milliseconds of it not yet a second */
     uint32_t output_next; /* ms: when to read the volume knob and the load again */
+    uint32_t system_next; /* ms: when to ask how much memory is free again */
+    uint32_t given_last;  /* the set taken last (given_for) */
 } sv MAIN_LOOP_DATA;
+
+/* "1.2.3" as major << 16 | minor << 8 | patch. */
+JIM_COLD static uint32_t version_number(const char *s)
+{
+    uint32_t v = 0, part = 0;
+    for (; *s; s++) {
+        if (*s == '.') {
+            v = v << 8 | (part & 255u);
+            part = 0;
+        } else if (*s >= '0' && *s <= '9') {
+            part = part * 10u + (uint32_t)(*s - '0');
+        }
+    }
+    return v << 8 | (part & 255u);
+}
 
 /* The states before the platform has said anything: the band's limits, a battery not known yet, no date. */
 JIM_COLD static void starting_values(void)
@@ -56,6 +97,10 @@ JIM_COLD static void starting_values(void)
     jim_service_output.speaker = 1;
     jim_service_output.volume = -1;
     jim_service_output.load = -1;
+    jim_service_screen = (jim_screen_status){ 0 };
+    jim_service_system = (jim_system_status){ .os_version = JIM_OS_VERSION,
+                                              .os_version_number = version_number(JIM_OS_VERSION),
+                                              .abi = JIM_MODULE_ABI_VERSION };
     sv.ready = 1;
 }
 
@@ -145,6 +190,72 @@ static int iso_input_take_sample(const jim_input_service *input, int32_t id)
     return id >= 0 ? jim_isolate_request(JIM_ACTION_HOST_INPUT_TAKE, id) : -1;
 }
 
+/* The transport's (E257): each request checked, then the reducer's action, from the module the table was given to. A
+ * tempo or a rate out of range is kept within it by the reducer, as it always was. Each twice: the core's own table's,
+ * which posts at once, and the isolated table's, which writes the call's queue (who asked is found after the call). */
+#define TRANSPORT_REQUEST(name, params, ok, type, value)                                                               \
+    static int transport_##name params                                                                                 \
+    {                                                                                                                  \
+        return (ok) ? jim_audio_request_from(type, (int32_t)(value), t->who) : -1;                                     \
+    }                                                                                                                  \
+    static int iso_transport_##name params                                                                             \
+    {                                                                                                                  \
+        (void)t;                                                                                                       \
+        return (ok) ? jim_isolate_request(type, (int32_t)(value)) : -1;                                                \
+    }
+#define T const jim_transport_service *t
+TRANSPORT_REQUEST(set_tempo, (T, uint32_t bpm_x100), bpm_x100 <= 0x7FFFFFFFu, JIM_ACTION_SET_TEMPO, bpm_x100)
+TRANSPORT_REQUEST(set_meter, (T, uint32_t beats), beats >= 1u && beats <= 16u, JIM_ACTION_SET_METER, beats)
+TRANSPORT_REQUEST(set_rate, (T, uint32_t rate_q16), rate_q16 >= 1u && rate_q16 <= 0x7FFFFFFFu, JIM_ACTION_SET_RATE,
+                  rate_q16)
+TRANSPORT_REQUEST(start, (T), 1, JIM_ACTION_START, 0)
+TRANSPORT_REQUEST(stop, (T), 1, JIM_ACTION_STOP, 0)
+TRANSPORT_REQUEST(arm, (T, int on), 1, JIM_ACTION_ARM, on != 0)
+TRANSPORT_REQUEST(record, (T, int on), 1, JIM_ACTION_RECORD, on != 0)
+TRANSPORT_REQUEST(locate, (T, uint32_t frames), frames <= 0x7FFFFFFFu, JIM_ACTION_LOCATE, frames)
+TRANSPORT_REQUEST(set_groove, (T, uint32_t type, int amount), type < JIM_GROOVE_TYPES && amount >= -100 && amount <= 100,
+                  JIM_ACTION_SET_GROOVE, JIM_GROOVE_ACTION(type, amount))
+#undef T
+#undef TRANSPORT_REQUEST
+
+static const jim_transport_service transport_table = {
+    &jim_service_transport, 0, transport_set_tempo, transport_set_meter, transport_set_rate, transport_start,
+    transport_stop, transport_arm, transport_record, transport_locate, transport_set_groove };
+static const jim_transport_service iso_transport_table = {
+    &jim_service_transport, 0, iso_transport_set_tempo, iso_transport_set_meter, iso_transport_set_rate,
+    iso_transport_start, iso_transport_stop, iso_transport_arm, iso_transport_record, iso_transport_locate,
+    iso_transport_set_groove };
+
+/* The screen's one request (E258; the capability "screen-set"): the pixels hidden on each side. One that leaves less
+ * than half the screen either way is refused (the shell checks it again when it applies it). */
+JIM_COLD static int safe_area_ok(uint32_t left, uint32_t top, uint32_t right, uint32_t bottom)
+{
+    const uint32_t w = jim_service_screen.width, h = jim_service_screen.height;
+    return left <= 255u && top <= 255u && right <= 255u && bottom <= 255u &&
+           (!w || (left + right <= w && w - left - right >= w / 2u)) &&
+           (!h || (top + bottom <= h && h - top - bottom >= h / 2u));
+}
+
+JIM_COLD static int screen_set_safe_area(const jim_screen_set_service *set, uint32_t left, uint32_t top,
+                                         uint32_t right, uint32_t bottom)
+{
+    (void)set;
+    return safe_area_ok(left, top, right, bottom)
+               ? jim_audio_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(left, top, right, bottom)) : -1;
+}
+
+static int iso_screen_set_safe_area(const jim_screen_set_service *set, uint32_t left, uint32_t top, uint32_t right,
+                                    uint32_t bottom)
+{
+    (void)set;
+    return left <= 255u && top <= 255u && right <= 255u && bottom <= 255u /* the rest after the call: the core's */
+               ? jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(left, top, right, bottom)) : -1;
+}
+
+static const jim_screen_service screen_table = { &jim_service_screen };
+static const jim_screen_set_service screen_set_table = { screen_set_safe_area };
+static const jim_screen_set_service iso_screen_set_table = { iso_screen_set_safe_area };
+
 static const jim_input_service input_table = { &jim_service_input, input_set_route, input_set_gain, input_set_monitor,
                                                input_take_sample };
 static const jim_input_service iso_input_table = { &jim_service_input, iso_input_set_route, iso_input_set_gain,
@@ -168,9 +279,32 @@ static uint32_t capability_of(uint8_t type)
     case JIM_ACTION_HOST_INPUT_MONITOR:
     case JIM_ACTION_HOST_INPUT_TAKE:
         return JIM_MODFILE_CAP_INPUT;
+    case JIM_ACTION_SET_TEMPO:
+    case JIM_ACTION_SET_METER:
+    case JIM_ACTION_SET_RATE:
+    case JIM_ACTION_START:
+    case JIM_ACTION_STOP:
+    case JIM_ACTION_ARM:
+    case JIM_ACTION_RECORD:
+    case JIM_ACTION_LOCATE:
+    case JIM_ACTION_SET_GROOVE:
+        return JIM_MODFILE_CAP_TRANSPORT;
+    case JIM_ACTION_SET_SAFE_AREA:
+        return JIM_MODFILE_CAP_SCREEN_SET;
     default:
         return 0;
     }
+}
+
+/* The set of tables that is `m`'s (given_for's), or null. From the audio path too (an isolated call's requests). */
+static given_t *given_of(const jim_module *m)
+{
+    for (unsigned i = 0; m && i < GIVEN; i++) {
+        if (given[i].m == m) {
+            return &given[i];
+        }
+    }
+    return 0;
 }
 
 int jim_services_request(const jim_module *who, const jim_action *a)
@@ -179,7 +313,20 @@ int jim_services_request(const jim_module *who, const jim_action *a)
     if (!needs || !(jim_os_module_capabilities(who) & needs)) {
         return -1;
     }
-    return jim_audio_request(a->type, a->value);
+    uint8_t from = 0;
+    if (needs == JIM_MODFILE_CAP_TRANSPORT) { /* who asked: the module whose call it was, whatever it wrote */
+        const given_t *g = given_of(who);
+        if (!g) {
+            return -1;
+        }
+        from = g->transport.who;
+    } else if (needs == JIM_MODFILE_CAP_SCREEN_SET) {
+        const uint32_t v = (uint32_t)a->value;
+        if (!safe_area_ok(v & 0xFFu, (v >> 8) & 0xFFu, (v >> 16) & 0xFFu, v >> 24)) {
+            return -1;
+        }
+    }
+    return jim_audio_request_from(a->type, a->value, from);
 }
 
 /* ---- what a module is given ---- */
@@ -191,12 +338,49 @@ JIM_COLD static int has_radio(void)
     return jim_hal_radio_status(&freq, &rssi, &snr, &busy) == 0;
 }
 
+/* `m`'s own set of tables: the one it has, or the next free one after the last taken, filled in. Null: none is free. */
+JIM_COLD static given_t *given_for(const jim_module *m)
+{
+    given_t *g = given_of(m);
+    for (unsigned n = 1; !g && m && n <= GIVEN; n++) {
+        const unsigned i = (sv.given_last + n) % GIVEN;
+        if (!given[i].m) {
+            g = &given[i];
+            sv.given_last = i;
+            g->m = m;
+        }
+    }
+    if (g) {
+        g->transport = transport_table;
+        g->transport.who = (uint8_t)(1u + (unsigned)(g - given));
+        g->system = (jim_system_service){ &jim_service_system, m->id, jim_os_module_version(m), 0, 0 };
+    }
+    return g;
+}
+
+JIM_COLD void jim_services_forget(const jim_module *m)
+{
+    given_t *g = given_of(m);
+    if (g) {
+        g->m = 0; /* its tables stay as they are until another module takes the set */
+    }
+}
+
 JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config)
 {
     const uint32_t caps = jim_os_module_capabilities(m);
     if (!sv.ready) { /* a module put before jim_os_start (the platform's modules folder) */
         starting_values();
     }
+    given_t *g = caps & (JIM_MODFILE_CAP_TRANSPORT | JIM_MODFILE_CAP_SYSTEM) ? given_for(m) : 0;
+    config->transport = g && (caps & JIM_MODFILE_CAP_TRANSPORT) ? &g->transport : 0; /* every platform has the song */
+    config->system = g && (caps & JIM_MODFILE_CAP_SYSTEM) ? &g->system : 0;
+    if (config->system && m->kind == JIM_MODULE_UTILITY) { /* what is installed: a utility's to list (the stack) */
+        g->system.installed_count = jim_audio_installed(&g->system.installed);
+    }
+    config->screen = caps & JIM_MODFILE_CAP_SCREEN ? &screen_table : 0; /* and a screen */
+    /* E258: Asked (ADR 0020). The loader leaves the bit only on a module the owner granted (modules.c). */
+    config->screen_set = caps & JIM_MODFILE_CAP_SCREEN_SET ? &screen_set_table : 0;
     config->radio = (caps & JIM_MODFILE_CAP_RADIO) && has_radio() ? &radio_table : 0;
     config->power = (caps & JIM_MODFILE_CAP_POWER) && jim_hal_battery_percent() != JIM_HAL_NO_BATTERY ? &power_table : 0;
     config->time = caps & JIM_MODFILE_CAP_TIME ? &time_table : 0; /* every platform counts the time since start */
@@ -211,6 +395,17 @@ JIM_COLD void jim_services_isolated(jim_module_config *config)
 {
     config->radio = config->radio ? &iso_radio_table : 0;
     config->input = config->input ? &iso_input_table : 0;
+    config->screen_set = config->screen_set ? &iso_screen_set_table : 0;
+    for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue; no list of what
+                                             * is installed (other modules' descriptors: not its to read) */
+        if ((config->transport == &given[i].transport || config->system == &given[i].system) && given[i].m) {
+            const uint8_t who = given[i].transport.who;
+            given[i].transport = iso_transport_table;
+            given[i].transport.who = who;
+            given[i].system.installed = 0;
+            given[i].system.installed_count = 0;
+        }
+    }
 }
 
 /* ---- the main loop ---- */
@@ -226,6 +421,7 @@ JIM_COLD void jim_services_init(uint32_t now_ms)
     sv.up_last_ms = now_ms;
     sv.up_ms = 0;
     sv.output_next = now_ms;
+    sv.system_next = now_ms;
     jim_services_tick(now_ms); /* the states as the platform has them now, before any module reads one */
 }
 
@@ -363,10 +559,51 @@ JIM_COLD static void output_step(uint32_t now_ms)
     o->load = (int16_t)(jim_os_cpu_metered() ? (int32_t)jim_os_cpu_total() : -1);
 }
 
+/* E258: the screen service's state: the screen and its safe area as the UI kit has them (the shell sets both: at start
+ * from the platform, then whatever a screen-set request asked), and the panel's refreshes. The safe area is the
+ * signal; the refreshes count all the time and aren't one. */
+JIM_COLD static void screen_step(void)
+{
+    const jim_rect screen = jim_ui_screen(), safe = jim_ui_safe();
+    jim_screen_status *s = &jim_service_screen;
+    const int w = screen.x1 > 0 ? screen.x1 : 0, h = screen.y1 > 0 ? screen.y1 : 0;
+    const int x0 = safe.x0 < 0 ? 0 : safe.x0 > w ? w : safe.x0, y0 = safe.y0 < 0 ? 0 : safe.y0 > h ? h : safe.y0;
+    const int x1 = safe.x1 > w ? w : safe.x1 < x0 ? x0 : safe.x1, y1 = safe.y1 > h ? h : safe.y1 < y0 ? y0 : safe.y1;
+    s->width = (uint16_t)w;
+    s->height = (uint16_t)h;
+    s->safe_x0 = (uint16_t)x0;
+    s->safe_y0 = (uint16_t)y0;
+    s->safe_x1 = (uint16_t)x1;
+    s->safe_y1 = (uint16_t)y1;
+    uint32_t period = 0;
+    s->refreshes = jim_hal_refreshes(&period);
+    s->refresh_us = period;
+    jim_signal_set(JIM_SIGNAL_SCREEN, (int32_t)((uint32_t)x0 | (uint32_t)y0 << 8 | (uint32_t)(w - x1) << 16 |
+                                                (uint32_t)(h - y1) << 24));
+}
+
+/* E259: the system service's state: the memory still free, asked once a second. Not a signal: it moves with every
+ * module put or taken away, which is not a reason to draw every page again (a page showing it says `animating`). */
+JIM_COLD static void system_step(uint32_t now_ms)
+{
+    if ((int32_t)(now_ms - sv.system_next) < 0) {
+        return;
+    }
+    sv.system_next = now_ms + SYSTEM_POLL_MS;
+    jim_system_status *s = &jim_service_system;
+    uint32_t free_bytes = 0, size = 0;
+    jim_mem_fast_free(&free_bytes, &size);
+    s->fast_free = free_bytes;
+    s->fast_bytes = size;
+    s->big_free = jim_mem_big_largest();
+}
+
 JIM_COLD void jim_services_tick(uint32_t now_ms)
 {
     input_step();
     output_step(now_ms);
+    screen_step();
+    system_step(now_ms);
     radio_step(now_ms);
     power_step(now_ms);
     time_step(now_ms);

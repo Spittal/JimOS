@@ -5,13 +5,13 @@
 
 void jim_state_init(jim_state_work *w)
 {
-    jim_state *s = &w->state;
-    s->transport.tempo_x100 = JIM_STATE_TEMPO_START;
-    s->transport.rate_q16 = JIM_STATE_RATE_ONE;
-    s->transport.armed = 0;
-    s->transport.recording = 0;
-    s->transport.clock.beats_per_bar = 4;
-    s->transport.clock.running = 0;
+    jim_transport_status *s = &w->state;
+    s->tempo_x100 = JIM_STATE_TEMPO_START;
+    s->rate_q16 = JIM_STATE_RATE_ONE;
+    s->armed = 0;
+    s->recording = 0;
+    s->clock.beats_per_bar = 4;
+    s->clock.running = 0;
     w->input.source = 0; /* the inputs list's first (the mic: jim_os_start puts it) */
     w->input.route = JIM_ROUTE_MIC; /* the platform's at start, until the first input module asks (the mic) */
     w->input.monitor = 0;
@@ -36,7 +36,7 @@ static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
 
 void jim_state_reduce(jim_state_work *w, const jim_action *a)
 {
-    jim_transport *t = &w->state.transport;
+    jim_transport_status *t = &w->state;
     jim_input_state *in = &w->input;
     const int32_t v = a->value;
     switch (a->type) {

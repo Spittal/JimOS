@@ -10,6 +10,7 @@
 #include "jim/engines/endless.h"
 #include "jim/engines/metronome.h"
 #include "jim/platform/sim.h"
+#include "../tests/support/transport_quiet.h"
 
 #define CHUNK 64u
 #define CHUNKS 2000u
@@ -17,12 +18,8 @@
 
 static uint64_t state[2048];
 static jim_clock_counter counter;
-static jim_state shared; /* ABI 7: the core's state, its transport's clock the counter's */
-static int ignore_post(const void *self, const jim_action *a)
-{
-    (void)self, (void)a;
-    return 0;
-}
+static jim_transport_status shared; /* the transport service's state (E257), its clock the counter's */
+static const jim_transport_service shared_transport = JIM_TRANSPORT_QUIET(&shared);
 
 static void report(const char *label, uint32_t total, uint32_t worst)
 {
@@ -60,14 +57,14 @@ static void bench_notes(const char *label, const jim_module *m, const jim_event 
         state[i] = 0;
     }
     jim_clock_init(&counter, 30000, 4);
-    const jim_module_config config = { .max_frames = CHUNK, .state = &shared, .post = ignore_post };
+    const jim_module_config config = { .max_frames = CHUNK, .transport = &shared_transport };
     m->init(state, &config);
     for (unsigned i = 0; i < count; i++) {
         m->handle_event(state, &events[i]);
     }
     uint32_t total = 0, worst = 0, made = 0;
     for (unsigned c = 0; c < CHUNKS; c++) {
-        shared.transport.clock = *jim_clock_publish(&counter);
+        shared.clock = *jim_clock_publish(&counter);
         jim_event out[JIM_NOTES_MAX];
         const uint32_t start = jim_cycles();
         made += m->notes(state, CHUNK, out, JIM_NOTES_MAX);
@@ -88,13 +85,13 @@ static void bench_metronome(void)
         state[i] = 0;
     }
     jim_clock_init(&counter, 30000, 4);
-    const jim_module_config config = { .max_frames = CHUNK, .state = &shared, .post = ignore_post };
+    const jim_module_config config = { .max_frames = CHUNK, .transport = &shared_transport };
     jim_engine_metronome.init(state, &config);
     counter.running = 1; /* playing: the click sounds */
     q31 left[CHUNK], right[CHUNK];
     uint32_t total = 0, worst = 0;
     for (unsigned c = 0; c < CHUNKS; c++) {
-        shared.transport.clock = *jim_clock_publish(&counter);
+        shared.clock = *jim_clock_publish(&counter);
         const uint32_t start = jim_cycles();
         jim_engine_metronome.process(state, 0, 0, left, right, CHUNK);
         const uint32_t spent = jim_cycles() - start;

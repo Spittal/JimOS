@@ -23,10 +23,11 @@
  * file calling a name the core doesn't export is refused too. Until JimOS 1.0.0 the number stays 1 and the contract
  * may change under it: rebuild every module with the OS.
  *
- * Shared state (ADR 0012; docs/architecture.md, principle 6): the core keeps one state every module reads
- * (config.state: the transport, the input) and nobody writes but the core. A module that wants it changed posts an
- * action (config.post); the core's reducer applies the actions before each chunk, the last one winning. Props down,
- * events up: a module decides from the state and its own input (its keys), then asks.
+ * Shared state (ADR 0012, ADR 0020; docs/architecture.md, principles 6 and 8): everything a module uses from the OS is
+ * a service, a small table in its config (the transport, the input, the screen...), given only to a module declaring
+ * its capability in module.json. Each has a state the module reads and nobody writes but the core, and requests: a
+ * module that wants something changed asks, and the core's reducer decides before the next chunk, the last request
+ * winning. Props down, events up: a module decides from the state and its own input (its keys), then asks.
  */
 #ifndef JIM_MODULE_H
 #define JIM_MODULE_H
@@ -67,7 +68,7 @@ typedef enum jim_module_kind {
     JIM_MODULE_MODULATOR = 6, /* gives an offset the host routes to a parameter (`modulate`; an LFO) */
     JIM_MODULE_MIXER = 7,     /* mixes the multitrack's tracks and the live sound (`process_tracks`) */
     JIM_MODULE_RECORDER = 8,  /* records the master after its effects (one recording) */
-    JIM_MODULE_CLOCK = 9,     /* the tempo page and the click (it posts the tempo: JIM_ACTION_SET_TEMPO) */
+    JIM_MODULE_CLOCK = 9,     /* the tempo page and the click (it asks the tempo: the transport service) */
     /* ADR 0015: a page about the unit itself, not the sound (the safe-area finder, the stack of what is installed),
      * listed in settings under "utilities". No audio: process() is never
      * called and may be null; draw() is required. While its page is open it gets every encoder: each turn as
@@ -104,9 +105,9 @@ typedef enum jim_module_kind {
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
  * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest.
- * Rec, play and stop reach every loaded module that asks for them, on any page; the host also posts the
- * transport's actions for them (ARM, START, STOP), after the key, so a module hearing the key reads the state as it
- * was before (stop with the transport stopped: a second stop). */
+ * Rec, play and stop reach every loaded module that asks for them, on any page; the host also asks the transport
+ * for them (arm, start, stop), after the key, so a module hearing the key reads the state as it was before (stop with
+ * the transport stopped: a second stop). */
 typedef enum jim_module_key {
     JIM_MKEY_REC, JIM_MKEY_PLAY, JIM_MKEY_STOP, JIM_MKEY_LEFT, JIM_MKEY_RIGHT,
     JIM_MKEY_T1, JIM_MKEY_T2, JIM_MKEY_T3, JIM_MKEY_T4,
@@ -165,7 +166,7 @@ typedef struct jim_param_info {
     q15 initial;
 } jim_param_info;
 
-/* The tick counting, inside the transport (state.transport.clock). 96 ticks a beat. A
+/* The tick counting, inside the transport (the transport service's state: `clock`). 96 ticks a beat. A
  * tick boundary inside a block is (1 - tick_fraction) x frames_per_tick away: multiplies only, no division. */
 #define JIM_PPQN 96u
 typedef struct jim_clock {
@@ -177,20 +178,6 @@ typedef struct jim_clock {
     uint8_t running;              /* the transport plays */
 } jim_clock;
 
-/* ---- the core's state (ADR 0012) ---- */
-
-/* The transport: the tick counting as heard, and what was asked for. The OP-1's rule: a rate
- * (the tape's speed) moves what is heard, the tempo page shows it; setting the tempo resets the rate to 1, a new grid.
- * The tape is the song's timeline: LOCATE puts the tick where its head is. */
-typedef struct jim_transport {
-    jim_clock clock;     /* heard: ticks, their length, bpm_x100 = tempo x rate; beats_per_bar, running */
-    uint32_t rate_q16;   /* the playback rate asked for (65536: as recorded; 32768-131072) */
-    uint32_t grid_q16;   /* a tick at the tempo, rate 1: frames as recorded, where the tape's bars are (Q16) */
-    uint16_t tempo_x100; /* the tempo asked for (40-300 BPM, x100) */
-    uint8_t armed;       /* rec is held */
-    uint8_t recording;   /* something records (the tape says so: RECORD) */
-} jim_transport;
-
 /* The platform's inputs (the input service: config.input). Every input is a module (JIM_MODULE_INPUT: the mic, the
  * line in, a computer's sound over USB, the FM radio, the sample library), and the route is the platform's input it
  * hears: the module asks for it (jim_input_route) at init and when its page is shown; a module that makes its own sound
@@ -201,62 +188,6 @@ typedef struct jim_transport {
 #define JIM_ROUTE_RADIO 3u /* the FM receiver (the radio service: config.radio) */
 #define JIM_ROUTE_USB 4u   /* a computer's sound over USB audio */
 #define JIM_ROUTES 5u
-typedef struct jim_state {
-    volatile uint32_t serial; /* odd while the core writes it (main-loop readers: jim_state_read) */
-    jim_transport transport;
-    uint8_t changed_by;       /* who sent the last action: 0 the host, else jim_module_config's `self` (its slot) + 1 */
-    /* The song's groove, resolved (ADR 0014): a sequencer asks jim_groove_at(&state->groove, tick, beats_per_bar) how
-     * late a step sounds and how its velocity is scaled, and holds its steps back with a jim_groove_queue. Set with
-     * JIM_ACTION_SET_GROOVE. */
-    jim_groove groove;
-} jim_state;
-
-/* What a module may ask (config.post). `value` per type, the reducer's answer in ADR 0012. */
-typedef enum jim_action_type {
-    JIM_ACTION_SET_TEMPO = 1,  /* BPM x100: the tempo; the rate back to 1 */
-    JIM_ACTION_SET_METER = 2,  /* beats a bar, 1-16 */
-    JIM_ACTION_SET_RATE = 3,   /* Q16, 32768-131072: the playback rate */
-    JIM_ACTION_START = 4,      /* running */
-    JIM_ACTION_STOP = 5,       /* not running, not recording */
-    JIM_ACTION_ARM = 6,        /* 0 or 1: rec held */
-    JIM_ACTION_RECORD = 7,     /* 0 or 1: recording (the tape's say; the host's for rec held + a key: record now) */
-    JIM_ACTION_LOCATE = 8,     /* frames at rate 1 from the song's start: the tick there, on the next chunk */
-    /* The song's groove (ADR 0014): JIM_GROOVE_ACTION(type, amount), the type a JIM_GROOVE_*, the amount -100..100 (0
-     * none). An unknown type changes nothing. */
-    JIM_ACTION_SET_GROOVE = 9,
-    /* The screen's safe area, the part the bezel doesn't hide (jim_ui_safe;
-     * the safe-area finder measures it): JIM_SAFE_AREA_ACTION(left, top, right, bottom), each the pixels hidden on that
-     * side, 0-255. The host applies it in the main loop and logs it; one that leaves nothing visible is refused. Until
-     * the next start. */
-    JIM_ACTION_SET_SAFE_AREA = 10,
-    JIM_ACTION_COUNT
-} jim_action_type;
-
-#define JIM_GROOVE_ACTION(type, amount) ((int32_t)(((uint32_t)(type) << 8) | (uint8_t)(int8_t)(amount)))
-#define JIM_SAFE_AREA_ACTION(left, top, right, bottom)                                                             \
-    ((int32_t)((uint32_t)(uint8_t)(left) | ((uint32_t)(uint8_t)(top) << 8) | ((uint32_t)(uint8_t)(right) << 16) |      \
-               ((uint32_t)(uint8_t)(bottom) << 24)))
-
-typedef struct jim_action {
-    uint8_t type; /* jim_action_type */
-    uint8_t from; /* the host's: who sent it (jim_state.changed_by) */
-    uint16_t pad;
-    int32_t value;
-} jim_action;
-
-/* The state read from the main loop (draw, idle, background), where the audio path may publish under the reader: a
- * consistent copy. In process() and handle_event() read config.state directly: it holds still. */
-static inline void jim_state_read(const jim_state *state, jim_state *out)
-{
-    uint32_t before;
-    do {
-        before = state->serial;
-        __asm__ volatile("" ::: "memory");
-        *out = *state;
-        __asm__ volatile("" ::: "memory");
-    } while ((before & 1u) || before != state->serial);
-}
-
 #define JIM_NOTES_MAX 16u /* events a note effect may give a chunk */
 
 /* The sample library (samples live apart from sounds, browsed from the mic key). Main-loop code only (idle,
@@ -461,6 +392,153 @@ typedef struct jim_output_service {
     const jim_output_status *state;
 } jim_output_service;
 
+/* The transport (capability "transport", Open): the song's time, which every sequencer, the tape and anything synced to
+ * the tempo read, and the requests that change it. The OP-1's rule: a rate (the tape's speed) moves what is heard, the
+ * tempo page shows it; setting the tempo resets the rate to 1, a new grid. The tape is the song's timeline: `locate`
+ * puts the tick where its head is.
+ *
+ * The core publishes the state before each chunk, so in process() and handle_event() it holds still and agrees: read
+ * `transport->state` directly there (keep `&transport->state->clock` at init). In the main loop (draw, idle,
+ * background) the audio path may publish under the reader: take a consistent copy with jim_transport_read.
+ *
+ * Requests land before the next chunk, in the order asked, the last one winning. 0: asked; -1: refused (a value out of
+ * range, or this chunk's queue full: 16 a context). `changed_by` says who asked last, so a module can tell its own
+ * change coming back from another's: 0 the core (a key, the shell), else the asking module's `who`. Two copies of one
+ * module share a `who`. */
+typedef struct jim_transport_status {
+    volatile uint32_t serial; /* odd while the core writes it (jim_transport_read) */
+    jim_clock clock;     /* heard: the position in ticks, their length, bpm_x100 = tempo x rate; beats_per_bar;
+                          * running: the transport plays */
+    uint32_t rate_q16;   /* the playback rate asked for (65536: as recorded; 32768-131072) */
+    uint32_t grid_q16;   /* a tick at the tempo, rate 1: frames as recorded, where the tape's bars are (Q16) */
+    uint16_t tempo_x100; /* the tempo asked for (40-300 BPM, x100) */
+    uint8_t armed;       /* rec is held */
+    uint8_t recording;   /* something records (the tape says so: `record`) */
+    uint8_t changed_by;  /* who asked last: 0 the core, else a module's `who` */
+    /* The song's groove, resolved (ADR 0014): a sequencer asks jim_groove_at(&state->groove, tick, beats_per_bar) how
+     * late a step sounds and how its velocity is scaled, and holds its steps back with a jim_groove_queue. */
+    jim_groove groove;
+} jim_transport_status;
+typedef struct jim_transport_service {
+    const jim_transport_status *state;
+    uint8_t who; /* this module, as `changed_by` names it (1-255) */
+    int (*set_tempo)(const struct jim_transport_service *t, uint32_t bpm_x100); /* kept within 40-300 BPM; the rate 1 */
+    int (*set_meter)(const struct jim_transport_service *t, uint32_t beats);    /* beats a bar, 1-16, else refused */
+    int (*set_rate)(const struct jim_transport_service *t, uint32_t rate_q16);  /* kept within 32768-131072; 0 refused */
+    int (*start)(const struct jim_transport_service *t);                        /* running */
+    int (*stop)(const struct jim_transport_service *t);                         /* not running, not recording */
+    int (*arm)(const struct jim_transport_service *t, int on);                  /* rec held */
+    int (*record)(const struct jim_transport_service *t, int on);               /* recording (the tape's say) */
+    /* The song's position: frames at rate 1 from its start (up to 2^31 - 1); the tick there, on the next chunk */
+    int (*locate)(const struct jim_transport_service *t, uint32_t frames);
+    /* The song's groove (ADR 0014): a JIM_GROOVE_* and an amount, -100..100 (0 none), else refused */
+    int (*set_groove)(const struct jim_transport_service *t, uint32_t type, int amount);
+} jim_transport_service;
+static inline int jim_transport_tempo(const jim_transport_service *t, uint32_t bpm_x100)
+{
+    return t ? t->set_tempo(t, bpm_x100) : -1;
+}
+static inline int jim_transport_meter(const jim_transport_service *t, uint32_t beats)
+{
+    return t ? t->set_meter(t, beats) : -1;
+}
+static inline int jim_transport_rate(const jim_transport_service *t, uint32_t rate_q16)
+{
+    return t ? t->set_rate(t, rate_q16) : -1;
+}
+static inline int jim_transport_start(const jim_transport_service *t)
+{
+    return t ? t->start(t) : -1;
+}
+static inline int jim_transport_stop(const jim_transport_service *t)
+{
+    return t ? t->stop(t) : -1;
+}
+static inline int jim_transport_arm(const jim_transport_service *t, int on)
+{
+    return t ? t->arm(t, on) : -1;
+}
+static inline int jim_transport_record(const jim_transport_service *t, int on)
+{
+    return t ? t->record(t, on) : -1;
+}
+static inline int jim_transport_locate(const jim_transport_service *t, uint32_t frames)
+{
+    return t ? t->locate(t, frames) : -1;
+}
+static inline int jim_transport_groove(const jim_transport_service *t, uint32_t type, int amount)
+{
+    return t ? t->set_groove(t, type, amount) : -1;
+}
+/* The transport's state read from the main loop (draw, idle, background): a consistent copy. */
+static inline void jim_transport_read(const jim_transport_service *t, jim_transport_status *out)
+{
+    const jim_transport_status *state = t->state;
+    uint32_t before;
+    do {
+        before = state->serial;
+        __asm__ volatile("" ::: "memory");
+        *out = *state;
+        __asm__ volatile("" ::: "memory");
+    } while ((before & 1u) || before != state->serial);
+}
+
+/* The screen (capability "screen", Open): what a module may know about it that isn't a picture (drawing is the
+ * contract's: draw() and the UI kit, onto a canvas the core lends). Read only. The core keeps it in the main loop;
+ * the safe area is signalled, the refresh count is not. Whether the module's own page is showing is each copy's own
+ * and comes as JIM_EVENT_SHOWN. */
+typedef struct jim_screen_status {
+    uint16_t width, height; /* the whole screen, pixels */
+    /* The safe area, the part the bezel doesn't hide: x0 <= x < x1, y0 <= y < y1 (the UI kit lays out inside it:
+     * jim_ui_safe gives the same) */
+    uint16_t safe_x0, safe_y0, safe_x1, safe_y1;
+    uint32_t refresh_us;    /* the time of one refresh of the panel (23.8 ms on the OP-1: 42 a second); 0: the platform
+                             * has no refresh to lock to */
+    uint32_t refreshes;     /* how many since start, as of the last main-loop pass. Not signalled. */
+} jim_screen_status;
+typedef struct jim_screen_service {
+    const jim_screen_status *state;
+} jim_screen_service;
+
+/* Setting the screen (capability "screen-set", Asked: the owner grants it, since it changes the unit for every page;
+ * null until granted). The safe area as the pixels hidden on each side, 0-255: the core applies it in the main loop
+ * and logs it, until the next start; one that leaves less than half the screen either way is refused there. */
+typedef struct jim_screen_set_service {
+    int (*safe_area)(const struct jim_screen_set_service *set, uint32_t left, uint32_t top, uint32_t right,
+                     uint32_t bottom);
+} jim_screen_set_service;
+static inline int jim_screen_set_safe_area(const jim_screen_set_service *set, uint32_t left, uint32_t top,
+                                           uint32_t right, uint32_t bottom)
+{
+    return set ? set->safe_area(set, left, top, right, bottom) : -1;
+}
+
+/* The system (capability "system", Open): JimOS itself and the module's own place in it. Read only. The core keeps the
+ * state in the main loop, the memory figures about once a second. Nothing of it is signalled: a page showing the free
+ * memory says `animating`. */
+struct jim_module;
+typedef struct jim_system_status {
+    const char *os_version;  /* JimOS's version, "0.1.4" */
+    uint32_t os_version_number; /* the same: major << 16 | minor << 8 | patch */
+    uint32_t abi;            /* the module ABI the core speaks (JIM_MODULE_ABI_VERSION when the core was built) */
+    const char *unit;        /* the unit's name, or null: none is kept yet */
+    /* Free memory by kind (docs/memory.md), bytes: fast memory (L1 on the unit) not yet given to a module's state, of
+     * `fast_bytes` in all; the largest block of big memory (SDRAM) a module's `bulk_size` could still be given. Roles'
+     * own shares aren't counted. */
+    uint32_t fast_free, fast_bytes;
+    uint32_t big_free;
+} jim_system_status;
+typedef struct jim_system_service {
+    const jim_system_status *state;
+    const char *id;   /* the module's own id (its descriptor's) */
+    uint32_t version; /* its file's version: major << 16 | minor << 8 | patch; 0: not from a file */
+    /* What is installed, for a utility that isn't isolated (the stack): every module the platform gave the core (its
+     * instruments, the effects and the rest it offers, the modules in its fixed places, the utilities), each once, in
+     * the order given. Read-only; null and 0 for the others. */
+    const struct jim_module *const *installed;
+    uint32_t installed_count;
+} jim_system_service;
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -476,22 +554,16 @@ typedef struct jim_module_config {
     const jim_samples *samples;  /* the sample library; null until storage exists */
     const jim_motion *motion;    /* the unit's motion, for a JIM_FLAG_MOTION module; else null */
     jim_album_window *album;     /* JIM_FLAG_ALBUM: its ring over a long recording, or null */
-    /* The core's state, read-only, and the one way to change it (ADR 0012). post() from process(), handle_event() or
-     * the main loop: 0, or -1 when this chunk's queue is full (16 a context); the actions land before the next chunk,
-     * in the order posted. `self`: the module's state pointer, so the host knows who asked. */
-    const jim_state *state;
-    int (*post)(const void *self, const jim_action *action);
-    /* What is installed, every module the platform gave the core (its instruments, the effects and the rest it
-     * offers, the modules in its fixed places, the utilities), each once, in the order given. Read-only; for a utility
-     * (the stack); null and 0 for the others. */
-    const struct jim_module *const *installed;
-    uint32_t installed_count;
     const jim_log_service *log; /* the log service ("log"), or null */
     const jim_radio_service *radio; /* the FM receiver ("radio"), or null */
     const jim_power_service *power; /* the battery and USB power ("power"), or null */
     const jim_time_service *time;   /* the date, the time of day, the time since start ("time"), or null */
     const jim_input_service *input; /* the input channel ("input"), or null */
     const jim_output_service *output; /* the speaker, the output jack, the volume, the master's level ("output") */
+    const jim_transport_service *transport; /* the tempo, the meter, the position, play and record ("transport") */
+    const jim_screen_service *screen;       /* the screen's size, its safe area, its refresh ("screen"), or null */
+    const jim_screen_set_service *screen_set; /* setting the safe area ("screen-set", granted by the owner), or null */
+    const jim_system_service *system;       /* JimOS's version, free memory, the module's own id ("system") */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

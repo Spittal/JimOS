@@ -37,8 +37,6 @@ static void put(const jim_module *m)
     CHECK(m->state_size <= sizeof state);
     jim_module_config config = { 0 };
     config.max_frames = 256u;
-    config.state = &host_state;
-    config.post = host_post;
     config.input = &host_input; /* the input service (E246) */
     config.radio = &host_radio; /* the radio service (E243): the radio module's; the others ignore it */
     m->init(state, &config);
@@ -231,8 +229,6 @@ static void test_radio(void)
     /* without the service (no receiver here, or the capability not declared): nothing asked, a still page */
     host_reset(0, 0, 0);
     jim_module_config none = { 0 };
-    none.state = &host_state;
-    none.post = host_post;
     m->init(state, &none);
     turn(m, JIM_INPUT_RADIO_TUNE, 3);
     turn(m, JIM_INPUT_RADIO_SEEK, 1);

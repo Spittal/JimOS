@@ -134,8 +134,8 @@ typedef struct tape_state {
      * shift + lift takes (`shift`); `zoom` indexes zoom_seconds */
     uint8_t punch, loop_dub, shift, zoom;
     uint8_t inertia;              /* a setting: indexes inertia_decel */
-    const jim_state *shared;      /* the core's state (ADR 0012); null: none (a test, alone) */
-    int (*post)(const void *self, const jim_action *action);
+    const jim_transport_service *ts; /* the transport service (ADR 0020): its requests; null: none (a test, alone) */
+    const jim_transport_status *shared; /* its state, read each block (ADR 0012); null: none */
     uint32_t rate_posted;         /* the rate last asked for (0: none yet): another value in the state was set by others */
     uint8_t posted_running, posted_recording; /* what was last said of the transport */
     uint8_t seen_running, seen_recording;     /* the state's, at the last block: a change is someone else's ask */
@@ -207,12 +207,12 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->rec_level = Q15_MAX; /* what is heard is what is recorded */
     s->zoom = ZOOM_START;
     s->inertia = INERTIA_START;
-    s->shared = config->state;
-    s->post = config->post;
+    s->ts = config->transport;
+    s->shared = s->ts ? s->ts->state : 0;
     s->next_take = 1;
     s->loop_start = 0;
     s->loop_end = BAR;
-    s->clock = s->shared ? &s->shared->transport.clock : 0;
+    s->clock = s->shared ? &s->shared->clock : 0;
     s->click_inc = jim_note_to_increment(84); /* C6 */
     s->click_accent_inc = jim_note_to_increment(96);
 }
@@ -232,7 +232,7 @@ static void effective(const tape_state *s, int32_t *speed, q15 *rec, int *semis)
  * against whatever the speed (the clock runs at the tempo times the speed: the state's grid_q16). 0: no state. */
 static uint32_t tick_len(const tape_state *s)
 {
-    return s->shared ? s->shared->transport.grid_q16 : 0u;
+    return s->shared ? s->shared->grid_q16 : 0u;
 }
 
 /* A beat's length in tape samples (whole: for the loop's steps and the jumps; the lanes draw each beat where tick_q8
@@ -259,19 +259,11 @@ static uint32_t step_len(const tape_state *s)
     return beat_len(s) / 4u;
 }
 
-static void ask(tape_state *s, uint8_t type, int32_t value)
-{
-    if (s->post) {
-        const jim_action a = { type, 0, 0, value };
-        s->post(s, &a);
-    }
-}
-
 /* The head is where it will be at the next block's first frame: the clock goes there (beat 1: the tape's start), in
- * frames as recorded (a LOCATE counts on the grid, whatever the speed). */
+ * frames as recorded (a locate counts on the grid, whatever the speed). */
 static void cue(tape_state *s)
 {
-    ask(s, JIM_ACTION_LOCATE, (int32_t)s->pos);
+    (void)jim_transport_locate(s->ts, (uint32_t)s->pos);
 }
 
 /* ---- the tables ---- */
@@ -1492,7 +1484,7 @@ static void record_now(tape_state *s)
  * so a change it made itself finds it there and does nothing. */
 static void follow(tape_state *s)
 {
-    const jim_transport *t = &s->shared->transport;
+    const jim_transport_status *t = s->shared;
     if (s->rate_posted && t->rate_q16 != s->rate_posted) {
         /* the rate set by someone else: a tempo set puts it back to 1 (the OP-1's rule), the tape's speed with it */
         if (t->rate_q16 == 65536u) {
@@ -1503,7 +1495,7 @@ static void follow(tape_state *s)
         s->rate_posted = t->rate_q16;
     }
     const uint8_t running_now = t->clock.running, recording_now = t->recording;
-    if (recording_now && !s->seen_recording && !s->posted_recording) { /* not the tape's own RECORD coming back */
+    if (recording_now && !s->seen_recording && !s->posted_recording) { /* not the tape's own `record` coming back */
         record_now(s);
     }
     if (running_now && !s->seen_running && s->transport == STOPPED) {
@@ -1521,7 +1513,7 @@ static void follow(tape_state *s)
     s->seen_recording = recording_now;
 }
 
-/* After the block: the tape's speed as the rate, its transport as START, STOP and RECORD, when they changed. */
+/* After the block: the tape's speed as the rate, its transport as start, stop and record, when they changed. */
 static void tell(tape_state *s)
 {
     int32_t speed;
@@ -1530,19 +1522,18 @@ static void tell(tape_state *s)
     effective(s, &speed, &rec, &semis);
     const uint32_t rate = speed > 0 ? (uint32_t)speed : 65536u;
     if (rate != s->rate_posted || !s->rate_posted) {
-        const jim_action a = { JIM_ACTION_SET_RATE, 0, 0, (int32_t)rate };
-        if (s->post && s->post(s, &a) == 0) {
+        if (jim_transport_rate(s->ts, rate) == 0) {
             s->rate_posted = rate;
         }
     }
     const uint8_t running_now = rolling(s) || s->transport == COUNTING;
     const uint8_t recording_now = s->transport == RECORDING || s->transport == ARMED;
     if (running_now != s->posted_running) {
-        ask(s, running_now ? JIM_ACTION_START : JIM_ACTION_STOP, 0);
+        (void)(running_now ? jim_transport_start(s->ts) : jim_transport_stop(s->ts));
         s->posted_running = running_now;
     }
     if (recording_now != s->posted_recording) {
-        ask(s, JIM_ACTION_RECORD, recording_now);
+        (void)jim_transport_record(s->ts, recording_now);
         s->posted_recording = recording_now;
     }
 }
@@ -1554,12 +1545,12 @@ JIM_INLINE void run_parts(tape_state *s, const q31 *in_left, const q31 *in_right
 {
     if (s->transport == COUNTING && s->count_pending) {
         const jim_clock *c = s->clock;
-        if (s->count_pending == 1u && s->post && c && c->frames_per_tick_q16) {
+        if (s->count_pending == 1u && s->ts && c && c->frames_per_tick_q16) {
             /* the clock runs on unheard while stopped, its bars anywhere: the count's bar starts at its beat 1 (the
              * owner, 2026-12-07: the count clicked its 1 on the fourth). The tape was stopped (a count-in starts only
              * from there), so nothing else plays to the clock: beat 1 there at the next chunk, the count begins then,
              * the metronome's accent its first click. */
-            ask(s, JIM_ACTION_LOCATE, 0);
+            (void)jim_transport_locate(s->ts, 0);
             s->count_pending = 2;
             s->count_q8 = INT32_MAX;
         } else {

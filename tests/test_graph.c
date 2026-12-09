@@ -560,14 +560,14 @@ static void mix_tracks(void *state, const q31 *il, const q31 *ir, q31 *const *t,
     }
 }
 static const jim_clock *seen_clock;
+static const jim_transport_service *seen_transport;
+static const jim_transport_service *seen_gain_transport; /* another module's (test_input_gain's) */
 static void clock_init(void *state, const jim_module_config *config)
 {
     one_init(state, config);
-    seen_clock = config->state ? &config->state->transport.clock : 0;
-    if (config->post) { /* ABI 7: the tempo asked for, from the main loop */
-        const jim_action tempo = { JIM_ACTION_SET_TEMPO, 0, 0, 6000 };
-        config->post(state, &tempo);
-    }
+    seen_transport = config->transport;
+    seen_clock = config->transport ? &config->transport->state->clock : 0;
+    (void)jim_transport_tempo(config->transport, 6000); /* E257: the tempo asked for, from the main loop */
 }
 static void click(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
 {
@@ -620,8 +620,61 @@ static void test_mixer_recorder_clock(void)
         block(); /* a second more: one beat */
     }
     CHECK(seen_clock->tick - tick >= 96u && seen_clock->tick - tick <= 97u);
-    jim_audio_post(JIM_ACTION_SET_TEMPO, 12000); /* back, for the tests after */
+    /* E257: the transport service through the real core. Who asked is in the state: the module's `who`, another
+     * module's another, the core's own (a key) 0. */
+    const jim_transport_service *t = seen_transport;
+    const jim_transport_status *now = t->state;
+    CHECK(t->who != 0);
+    CHECK_EQ_I(now->changed_by, t->who); /* the tempo it asked at init */
+    CHECK_EQ_I(now->tempo_x100, 6000);
+    CHECK(seen_gain_transport == 0 || seen_gain_transport->who != t->who);
+    CHECK_EQ_I(jim_transport_meter(t, 3), 0);
+    CHECK_EQ_I(jim_transport_meter(t, 17), -1); /* refused where it is asked */
+    CHECK_EQ_I(jim_transport_meter(t, 0), -1);
+    CHECK_EQ_I(jim_transport_rate(t, 0), -1);
+    CHECK_EQ_I(jim_transport_rate(t, 98304), 0);
+    CHECK_EQ_I(jim_transport_start(t), 0);
+    CHECK_EQ_I(jim_transport_arm(t, 5), 0);
+    CHECK_EQ_I(jim_transport_record(t, 1), 0);
+    CHECK_EQ_I(jim_transport_groove(t, JIM_GROOVE_TYPES, 0), -1);
+    CHECK_EQ_I(jim_transport_groove(t, JIM_GROOVE_SWING16, 101), -1);
+    CHECK_EQ_I(jim_transport_groove(t, JIM_GROOVE_SWING16, 40), 0);
+    CHECK_EQ_I(now->clock.beats_per_bar, 4); /* not yet: before the next chunk */
     block();
+    CHECK_EQ_I(now->clock.beats_per_bar, 3);
+    CHECK_EQ_I(now->rate_q16, 98304);
+    CHECK_EQ_I(now->clock.running, 1);
+    CHECK_EQ_I(now->armed, 1);
+    CHECK_EQ_I(now->recording, 1);
+    CHECK_EQ_I(now->groove.amount, 40);
+    CHECK_EQ_I(now->changed_by, t->who);
+    jim_transport_status copy; /* the main loop's read: a consistent copy */
+    jim_transport_read(t, &copy);
+    CHECK_EQ_I(copy.rate_q16, 98304);
+    CHECK_EQ_I(copy.serial & 1u, 0);
+    jim_audio_collect(); /* the rate followed by the clock (the main loop) */
+    block();
+    CHECK_EQ_I(now->clock.bpm_x100, 9000); /* heard: the tempo times the rate */
+    CHECK_EQ_I(jim_transport_locate(t, 0x80000000u), -1);
+    CHECK_EQ_I(jim_transport_locate(t, 0), 0);
+    block();
+    CHECK(now->clock.tick <= 1u); /* the song's start */
+    CHECK_EQ_I(jim_transport_stop(t), 0);
+    block();
+    CHECK_EQ_I(now->clock.running, 0);
+    CHECK_EQ_I(now->recording, 0); /* nothing records stopped */
+    CHECK_EQ_I(jim_transport_arm(t, 0), 0);
+    CHECK_EQ_I(jim_transport_meter(t, 4), 0);
+    CHECK_EQ_I(jim_transport_groove(t, JIM_GROOVE_SWING16, 0), 0);
+    for (int i = 0; i < 20; i++) { /* a chunk's queue is 16 a context: the 17th is refused */
+        CHECK_EQ_I(jim_transport_arm(t, 0), i < 13 ? 0 : -1);
+    }
+    block();
+    CHECK_EQ_I(now->changed_by, t->who);
+    jim_audio_post(JIM_ACTION_SET_TEMPO, 12000); /* back, for the tests after; the core's own: nobody's */
+    block();
+    CHECK_EQ_I(now->changed_by, 0);
+    CHECK_EQ_I(now->rate_q16, 65536); /* the OP-1's rule: a tempo set is a new grid */
     jim_audio_collect();
     CHECK_EQ_I(jim_os_put(JIM_UNIT_CLOCK, 0, 0), 0); /* emptied: no click */
     CHECK_EQ_I(jim_os_put(JIM_UNIT_RECORDER, 0, 0), 0);
@@ -754,13 +807,18 @@ static void test_motion(void)
 
 /* M7, E246: a module asks for the input's gain (the input service's set_gain); the host applies it once a change, and
  * the gain applied comes back in the service's state. */
-static int (*seen_post)(const void *self, const jim_action *action);
+static const jim_screen_service *seen_screen;
+static const jim_screen_set_service *seen_screen_set;
+static const jim_system_service *seen_system;
 static const jim_input_service *seen_input;
 static const jim_output_service *seen_output;
 static void gain_init(void *state, const jim_module_config *config)
 {
     one_init(state, config);
-    seen_post = config->post;
+    seen_gain_transport = config->transport;
+    seen_screen = config->screen;
+    seen_screen_set = config->screen_set;
+    seen_system = config->system;
     seen_input = config->input;
     seen_output = config->output;
 }
@@ -774,13 +832,21 @@ static const jim_module hearing_gain = {
 static void test_input_gain(void)
 {
     fresh();
-    seen_post = 0;
+    seen_input = 0;
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &hearing_gain, 0, 0, 0, 0, 0), 0);
     block();
-    CHECK(seen_post != 0);
     CHECK(seen_input != 0); /* a module the test linked in: every capability */
-    if (!seen_post || !seen_input) {
+    if (!seen_input) {
         return;
+    }
+    /* E257-E259: and the transport, the screen and the system, each its own table; the system's says who it is */
+    CHECK(seen_gain_transport != 0 && seen_screen != 0 && seen_screen_set != 0 && seen_system != 0);
+    if (seen_system) {
+        CHECK(jim_str_equal(seen_system->id, "test.hears"));
+        CHECK_EQ_I(seen_system->version, 0); /* not from a file */
+        CHECK(seen_system->installed == 0); /* not a utility */
+        CHECK(jim_str_equal(seen_system->state->os_version, JIM_OS_VERSION));
+        CHECK_EQ_I(seen_system->state->abi, JIM_MODULE_ABI_VERSION);
     }
     jim_audio_collect();
     const int32_t calls = hal_gain_calls;
@@ -797,10 +863,6 @@ static void test_input_gain(void)
     CHECK_EQ_I(seen_input->state->gain_applied, 20);
     jim_audio_collect();
     CHECK_EQ_I(hal_gain_calls, calls + 1); /* once a change */
-    const jim_action refused = { JIM_ACTION_HOST_GAIN_APPLIED, 0, 0, 5 }; /* the host's own: not a module's */
-    CHECK_EQ_I(seen_post(0, &refused), -1);
-    const jim_action input_gain = { JIM_ACTION_HOST_INPUT_GAIN, 0, 0, 5 }; /* a service's request: not post's */
-    CHECK_EQ_I(seen_post(0, &input_gain), -1);
     /* the other requests: the route (a JIM_ROUTE_*), monitoring, a sample's id; the state follows a chunk later */
     CHECK_EQ_I(jim_input_route(seen_input, JIM_ROUTE_LINE), 0);
     CHECK_EQ_I(jim_input_route(seen_input, JIM_ROUTES), -1);
@@ -854,7 +916,6 @@ static void test_input_gain(void)
         }
         CHECK_EQ_I(seen_output->state->peak, 0);
     }
-    seen_post = 0;
     seen_input = 0;
     seen_output = 0;
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);

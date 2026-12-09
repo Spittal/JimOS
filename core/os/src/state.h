@@ -1,12 +1,13 @@
 /*
- * The core's state and its reducer (ABI 7, ADR 0012; docs/plans/core-state.md).
+ * The core's state and its reducer (ADR 0012; docs/plans/core-state.md). Private to the core since E257: modules read
+ * the services' states and ask through their tables (ADR 0020; services.c), which post the actions here.
  *
  * jim_state_reduce is the one place the shared state changes: a pure function of the state and an action, run by the
  * audio path before each chunk over the actions posted since. What needs a division (a tempo's tick length) or the
  * hardware (the input's gain) is finished by the main loop from what the reducer recorded, which then posts back
  * (JIM_ACTION_HOST_*). A LOCATE is recorded here for the audio path to move the clock; an input's TAKE for the main
- * loop to load (storage: never on the audio path); a SET_SAFE_AREA for the main loop to apply (the screen's); a radio service's tune or seek for the main loop to
- * hand to the platform (E212, E243).
+ * loop to load (storage: never on the audio path); a SET_SAFE_AREA for the main loop to apply (the screen's); a radio
+ * service's tune or seek for the main loop to hand to the platform (E212, E243).
  */
 #ifndef JIM_OS_STATE_H
 #define JIM_OS_STATE_H
@@ -16,10 +17,44 @@
 #include "jim/hal.h" /* the band of the radio */
 #include "jim/module.h"
 
-/* Actions only the host posts (the main loop's results): never accepted from a module. */
+/* What may be asked of the state. `value` per type, the reducer's answer in ADR 0012. The first ten are the transport
+ * service's requests and the screen-set service's (E257, E258; they were the module ABI's, posted with config.post),
+ * and the shell's own for the keys. */
+typedef enum jim_action_type {
+    JIM_ACTION_SET_TEMPO = 1,  /* BPM x100: the tempo; the rate back to 1 */
+    JIM_ACTION_SET_METER = 2,  /* beats a bar, 1-16 */
+    JIM_ACTION_SET_RATE = 3,   /* Q16, 32768-131072: the playback rate */
+    JIM_ACTION_START = 4,      /* running */
+    JIM_ACTION_STOP = 5,       /* not running, not recording */
+    JIM_ACTION_ARM = 6,        /* 0 or 1: rec held */
+    JIM_ACTION_RECORD = 7,     /* 0 or 1: recording (the tape's say; the host's for rec held + a key: record now) */
+    JIM_ACTION_LOCATE = 8,     /* frames at rate 1 from the song's start: the tick there, on the next chunk */
+    /* The song's groove (ADR 0014): JIM_GROOVE_ACTION(type, amount), the type a JIM_GROOVE_*, the amount -100..100 (0
+     * none). An unknown type changes nothing. */
+    JIM_ACTION_SET_GROOVE = 9,
+    /* The screen's safe area, the part the bezel doesn't hide (jim_ui_safe; the safe-area finder measures it):
+     * JIM_SAFE_AREA_ACTION(left, top, right, bottom), each the pixels hidden on that side, 0-255. The host applies it
+     * in the main loop and logs it; one that leaves too little visible is refused. Until the next start. */
+    JIM_ACTION_SET_SAFE_AREA = 10,
+    JIM_ACTION_COUNT
+} jim_action_type;
+
+#define JIM_GROOVE_ACTION(type, amount) ((int32_t)(((uint32_t)(type) << 8) | (uint8_t)(int8_t)(amount)))
+#define JIM_SAFE_AREA_ACTION(left, top, right, bottom)                                                             \
+    ((int32_t)((uint32_t)(uint8_t)(left) | ((uint32_t)(uint8_t)(top) << 8) | ((uint32_t)(uint8_t)(right) << 16) |      \
+               ((uint32_t)(uint8_t)(bottom) << 24)))
+
+typedef struct jim_action {
+    uint8_t type; /* jim_action_type, or a JIM_ACTION_HOST_* */
+    uint8_t from; /* who asked (the transport's changed_by): 0 the core, else a module's `who` (services.c) */
+    uint16_t pad;
+    int32_t value;
+} jim_action;
+
+/* Actions only the core posts (the main loop's results): no service asks them. */
 #define JIM_ACTION_HOST_GAIN_APPLIED (JIM_ACTION_COUNT + 0) /* the input's gain the hardware gave, half dB */
-/* The services' requests (ADR 0020; services.c): what a module asks through a service's table, carried here as an
- * action so the reducer stays the one place that decides. Never accepted from config.post.
+/* The other services' requests (ADR 0020; services.c): what a module asks through a service's table, carried here as
+ * an action so the reducer stays the one place that decides.
  * The radio's (E212, E243): tune to a frequency in 10 kHz (JIM_RADIO_FREQ_MIN..MAX, refused outside), or seek the next
  * station up (+1) or down (-1; anything else refused). Neither changes the state: the main loop hands it to the
  * platform, and the radio service's state follows what the receiver reports. */
@@ -58,7 +93,7 @@ typedef struct jim_input_state {
 
 /* The audio path's working state: the shared one, and what the reducer leaves for the audio path to do. */
 typedef struct jim_state_work {
-    jim_state state;        /* its `serial` and transport.clock are the publisher's */
+    jim_transport_status state; /* the transport as the reducer has it; its `serial` and clock are the publisher's */
     jim_input_state input;  /* the core's own */
     uint8_t locate;         /* a LOCATE came: move the clock to `locate_frames` (frames at rate 1) */
     uint32_t locate_frames;

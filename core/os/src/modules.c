@@ -19,6 +19,7 @@
 #include "audio.h"
 #include "memory.h"
 #include "privilege.h"
+#include "services.h"
 #include "jim/isolate.h"
 #include "jim/gfx.h"
 #include "jim/hal.h"
@@ -51,7 +52,9 @@ typedef struct {
     uint8_t privileged; /* ADR 0019: granted (runs as built in), or isolated */
     uint8_t pushed_grant; /* E237: privileged by the push that brought it (push --privileged): this copy only */
     uint8_t asked;      /* its manifest asks for privileges */
-    uint32_t caps;      /* ADR 0020: the capabilities its file declares (JIM_MODFILE_CAP_*) */
+    uint32_t caps;      /* ADR 0020: the capabilities its file declares (JIM_MODFILE_CAP_*), the Asked ones only if
+                         * granted */
+    uint32_t version;   /* its file's (major << 16 | minor << 8 | patch): the system service's */
     uint8_t seen;   /* found by the scan under way */
     char path[JIM_STORE_PATH_MAX + 1u]; /* its file in the modules folder */
     char origin[8];
@@ -70,6 +73,7 @@ static struct {
     int have_code;
     const jim_module *entering; /* ADR 0020: the module enter() takes now (placed, so configured, before it is */
     uint32_t entering_caps;     /* recorded), and the capabilities its file declares */
+    uint32_t entering_version;  /* and its version */
     const jim_export *exports;
     uint32_t export_count;
     void (*code_written)(const void *p, uint32_t bytes);
@@ -202,6 +206,19 @@ JIM_COLD uint32_t jim_os_module_capabilities(const jim_module *m)
     return m ? JIM_MODFILE_CAPS : 0;
 }
 
+JIM_COLD uint32_t jim_os_module_version(const jim_module *m)
+{
+    if (m && m == mods.entering) {
+        return mods.entering_version;
+    }
+    for (unsigned i = 0; i < mods.count; i++) {
+        if (mods.loaded[i].m == m) {
+            return mods.loaded[i].version;
+        }
+    }
+    return 0;
+}
+
 JIM_COLD void jim_os_module_setup(void *code, uint32_t bytes, const jim_export *exports, uint32_t count,
                                   void (*code_written)(const void *p, uint32_t bytes))
 {
@@ -317,6 +334,9 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
         return -1;
     }
     if (l) {
+        if (l->m != m) {
+            jim_services_forget(l->m); /* E257: the service tables that were the old one's own */
+        }
         retire(l->block, l->handle, l->release, l->privileged ? 0 : l->m);
     } else {
         l = &mods.loaded[mods.count++];
@@ -335,6 +355,7 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
     l->privileged = (uint8_t)privileged;
     l->asked = 0;
     l->caps = mods.entering == m ? mods.entering_caps : 0u;
+    l->version = mods.entering == m ? mods.entering_version : 0u;
     l->disk = path != 0;
     l->seen = 1;
     if (!stands_in) {
@@ -430,7 +451,10 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     }
     mods.denied[0] = 0; /* not `no` here: enter's reason in its place */
     mods.entering = no ? 0 : m; /* ADR 0020: what its file declares, given from its first config */
-    mods.entering_caps = f.requests & JIM_MODFILE_CAPS;
+    /* E258: the Asked capabilities (ADR 0020, section 1) only for a module the owner granted. Until each has its own
+     * grant, the grant of privileges stands for them: the default set has it (seed_grant), an isolated module doesn't. */
+    mods.entering_caps = f.requests & JIM_MODFILE_CAPS & (privileged ? ~0u : ~JIM_MODFILE_CAPS_ASKED);
+    mods.entering_version = f.version;
     if (!no && enter(m, block, handle, release, origin, f.crc, path, privileged, mods.denied, sizeof mods.denied) != 0) {
         no = mods.denied;
     } else if (!no) {
@@ -518,6 +542,7 @@ JIM_COLD int jim_os_module_unload(const char *id, const char *why)
     say(JIM_LOG_INFO, "unloaded ", id, why && why[0] ? why : "");
     jim_os_say("removed: ", l->m->name); /* copied: its block goes a few frames later */
     mods.rescan |= !l->disk; /* pushed into RAM: the modules folder's file of its id, if any, comes back */
+    jim_services_forget(l->m); /* E257: the service tables that were its own */
     retire(l->block, l->handle, l->release, l->privileged ? 0 : l->m);
     *l = mods.loaded[--mods.count];
     return 0;

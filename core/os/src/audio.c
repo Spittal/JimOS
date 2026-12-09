@@ -107,12 +107,12 @@ static volatile uint32_t head, tail; /* head: written by the producer only; tail
 static const q31 *in_left, *in_right; /* E80: this block's input, if the platform has one */
 /* ADR 0009: the tempo. The counter is the audio path's; the state's tempo and rate set it (ADR 0012). */
 static jim_clock_counter clock_counter;
-/* ADR 0012: the core's state. `work` is the audio path's, changed only by jim_state_reduce; `shared` what every
- * module's config points at, published from it before each chunk. The actions posted: the main loop's in a ring (one
- * writer, one reader: the audio path interrupts it), the audio path's in a list it drains itself. */
+/* ADR 0012: the core's state. `work` is the audio path's, changed only by jim_state_reduce; what modules read is the
+ * transport service's state (E257: jim_service_transport, services.c), published from it before each chunk under its
+ * serial. The actions posted: the main loop's in a ring (one writer, one reader: the audio path interrupts it), the
+ * audio path's in a list it drains itself. */
 static jim_state_work work;
-static jim_state shared;
-/* E246: the input channel's state, the core's own, published with `shared` (under its serial: jim_audio_input); modules
+/* E246: the input channel's state, the core's own, published with it (under its serial: jim_audio_input); modules
  * read the input service's (jim_service_input), written at the same moment. */
 static jim_input_state shared_input;
 static uint32_t input_level; /* the input channel's peak, held (level_of), Q31 */
@@ -241,19 +241,6 @@ int jim_audio_in_path(void)
     return in_audio;
 }
 
-/* Who asked (jim_state.changed_by): a module's slot + 1, by its state; 0 the host. */
-static uint8_t sender(const void *self)
-{
-    for (unsigned u = 0; self && u < JIM_UNITS; u++) {
-        for (unsigned p = 0; p < PLACES; p++) {
-            if (graph[u][p].state == self) {
-                return (uint8_t)(1u + u * PLACES + p);
-            }
-        }
-    }
-    return 0;
-}
-
 static int post_from(const jim_action *a, uint8_t from)
 {
     jim_action x = *a;
@@ -275,21 +262,17 @@ static int post_from(const jim_action *a, uint8_t from)
     return 0;
 }
 
-/* config.post: a module's action (the host's own types refused). */
-static int post(const void *self, const jim_action *a)
-{
-    if (!a || a->type == 0 || a->type >= JIM_ACTION_COUNT) {
-        return -1;
-    }
-    return post_from(a, sender(self));
-}
-
-/* A service's request (services.c; ADR 0020), from the main loop or the audio path (a module's event): one of the
- * host's actions, the reducer's to decide. */
-int jim_audio_request(uint8_t type, int32_t value)
+/* A service's request (services.c; ADR 0020), from the main loop or the audio path (a module's event): an action,
+ * the reducer's to decide; `from` who asked (the transport's changed_by: a module's `who`, 0 the core). */
+int jim_audio_request_from(uint8_t type, int32_t value, uint8_t from)
 {
     const jim_action a = { type, 0, 0, value };
-    return type >= JIM_ACTION_COUNT && type < JIM_ACTION_HOST_COUNT ? post_from(&a, 0) : -1;
+    return type && type < JIM_ACTION_HOST_COUNT ? post_from(&a, from) : -1;
+}
+
+int jim_audio_request(uint8_t type, int32_t value)
+{
+    return jim_audio_request_from(type, value, 0);
 }
 
 JIM_COLD int jim_audio_post(uint8_t type, int32_t value)
@@ -298,20 +281,26 @@ JIM_COLD int jim_audio_post(uint8_t type, int32_t value)
     return type && type < JIM_ACTION_HOST_COUNT ? post_from(&a, 0) : -1;
 }
 
-JIM_COLD void jim_audio_state(jim_state *out)
+JIM_COLD void jim_audio_state(jim_transport_status *out)
 {
-    jim_state_read(&shared, out);
+    uint32_t before;
+    do {
+        before = jim_service_transport.serial;
+        __asm__ volatile("" ::: "memory");
+        *out = jim_service_transport;
+        __asm__ volatile("" ::: "memory");
+    } while ((before & 1u) || before != jim_service_transport.serial);
 }
 
 JIM_COLD void jim_audio_input(jim_input_state *out)
 {
     uint32_t before;
     do {
-        before = shared.serial;
+        before = jim_service_transport.serial;
         __asm__ volatile("" ::: "memory");
         *out = shared_input;
         __asm__ volatile("" ::: "memory");
-    } while ((before & 1u) || before != shared.serial);
+    } while ((before & 1u) || before != jim_service_transport.serial);
 }
 
 JIM_COLD void jim_audio_meter_output(void)
@@ -441,20 +430,23 @@ static void reduce_and_publish(void)
         __asm__ volatile("" ::: "memory");
         radio_count = radio_count + 1u;
     }
-    clock_counter.beats_per_bar = work.state.transport.clock.beats_per_bar;
-    clock_counter.running = work.state.transport.clock.running;
+    clock_counter.beats_per_bar = work.state.clock.beats_per_bar;
+    clock_counter.running = work.state.clock.running;
     const jim_clock *c = jim_clock_publish(&clock_counter);
-    const uint32_t serial = shared.serial;
-    shared.serial = serial + 1u; /* odd: being written */
+    const uint32_t serial = jim_service_transport.serial;
+    jim_service_transport.serial = serial + 1u; /* odd: being written */
     __asm__ volatile("" ::: "memory");
-    shared.transport = work.state.transport;
-    shared.transport.clock = *c;
-    shared.transport.grid_q16 = clock_counter.rate.grid_q16;
+    jim_service_transport.clock = *c;
+    jim_service_transport.rate_q16 = work.state.rate_q16;
+    jim_service_transport.grid_q16 = clock_counter.rate.grid_q16;
+    jim_service_transport.tempo_x100 = work.state.tempo_x100;
+    jim_service_transport.armed = work.state.armed;
+    jim_service_transport.recording = work.state.recording;
     publish_input();
-    shared.changed_by = work.state.changed_by;
-    shared.groove = work.state.groove; /* 20 bytes, once a chunk (ADR 0014) */
+    jim_service_transport.changed_by = work.state.changed_by;
+    jim_service_transport.groove = work.state.groove; /* 20 bytes, once a chunk (ADR 0014) */
     __asm__ volatile("" ::: "memory");
-    shared.serial = serial + 2u;
+    jim_service_transport.serial = serial + 2u;
 }
 
 void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames)
@@ -595,9 +587,9 @@ JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
 /* The clock follows the state's tempo and rate (ADR 0012): the divisions here, never on the audio path. Main loop. */
 JIM_COLD static void follow_clock(void)
 {
-    jim_state now;
-    jim_state_read(&shared, &now);
-    jim_clock_follow(&clock_counter, now.transport.tempo_x100, now.transport.rate_q16);
+    jim_transport_status now;
+    jim_audio_state(&now);
+    jim_clock_follow(&clock_counter, now.tempo_x100, now.rate_q16);
 }
 
 /* What a module at `unit` is given at init (ADR 0007, 0009). */
@@ -612,13 +604,11 @@ JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e,
         .samples = &jim_samples_library,
         .motion = e->flags & JIM_FLAG_MOTION ? &motion : 0,
         .album = e->flags & JIM_FLAG_ALBUM ? &album_window : 0,
-        .state = &shared,
-        .post = post,
         .log = jim_log_given(e), /* ADR 0020: the log service, if it declared "log" */
     };
     jim_module_config c = config;
     jim_services_config(e, &c); /* ADR 0020: the services it declared */
-    jim_isolate_config(e, &c); /* ADR 0019: an isolated module posts and logs through its call's queue */
+    jim_isolate_config(e, &c); /* ADR 0019: an isolated module asks and logs through its call's queue */
     return c;
 }
 
@@ -811,15 +801,9 @@ JIM_COLD unsigned jim_audio_installed(const jim_module *const **list)
 
 JIM_COLD void jim_audio_utility_config(jim_module_config *config)
 {
-    const jim_module *const *list;
-    const unsigned n = jim_audio_installed(&list);
     const jim_module_config c = {
         .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
         .samples = &jim_samples_library,
-        .state = &shared,
-        .post = post,
-        .installed = list,
-        .installed_count = n,
     };
     *config = c;
 }

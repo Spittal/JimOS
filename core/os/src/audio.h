@@ -50,9 +50,9 @@ int jim_audio_loading(jim_unit unit, const char **sample);
 int jim_audio_settling(void);
 /* The input channel heard (the mic key, tape.md T8). */
 /* ADR 0012: an action from the host (the shell's keys; JIM_ACTION_*, or state.h's host types): 0, or -1 if the queue
- * is full. And the state as published, a consistent copy. Main loop. */
+ * is full. And the transport's state as published, a consistent copy. Main loop. */
 int jim_audio_post(uint8_t type, int32_t value);
-void jim_audio_state(jim_state *out);
+void jim_audio_state(jim_transport_status *out);
 /* E246: the input channel's state as published (the core's own: state.h), a consistent copy. Main loop. */
 void jim_audio_input(jim_input_state *out);
 /* E247: the master's level measured from now on, into the output service's state (services.c: a module was given it).
@@ -62,15 +62,16 @@ void jim_audio_meter_output(void);
 int jim_audio_take(int32_t *id);
 /* A SET_SAFE_AREA landed since the last call (main loop): 1 and its value (the last one), or 0. */
 int jim_audio_safe_area(int32_t *value);
-/* A service's request (services.c): a host action (state.h's, JIM_ACTION_COUNT and up), from the main loop or the
- * audio path. 0, or -1 (not one, or the queue is full). */
+/* A service's request (services.c): an action (state.h's), from the main loop or the audio path. 0, or -1 (not one,
+ * or the queue is full). _from: with who asked (a module's `who`: the transport's changed_by; 0 the core). */
 int jim_audio_request(uint8_t type, int32_t value);
+int jim_audio_request_from(uint8_t type, int32_t value, uint8_t from);
 /* E212: the last radio tune or seek (JIM_ACTION_HOST_RADIO_*) the reducer let through since the last call (its type
  * and value): 1, or 0 if none. Main loop. */
 int jim_audio_radio_request(uint8_t *type, int32_t *value);
 /* ABI 7 amendment: every module installed, each once (config.installed); how many. Main loop. */
 unsigned jim_audio_installed(const jim_module *const **list);
-/* What a utility is given at init: the state and post, the installed modules, the idle scratch. Main loop. */
+/* What a utility is given at init besides its services: the idle scratch, the sample library. Main loop. */
 void jim_audio_utility_config(jim_module_config *config);
 
 /* The platform's fast memory for main-loop work outside the present (jim_os_idle_scratch), or null. */

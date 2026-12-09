@@ -1,12 +1,13 @@
 /* The core's seam for isolated modules (jim/isolate.h, ADR 0019, E220-E224, E234): which modules are isolated, their
  * memory, their calls made isolated (what they may write handed over in the call's exchange, copied back after; a
- * drawing call's list in the draw window, checked after), their requests (post), what ends a dead one. */
+ * drawing call's list in the draw window, checked after), their requests (the services'), what ends a dead one. */
 #include "jim/isolate.h"
 
 #include "arena.h"
 #include "log.h"
 #include "services.h"
 #include "jim/dsp/groove.h"
+#include "state.h"
 #include "jim/gfx.h"
 #include "jim/gfx_work.h"
 #include "jim/hal.h"
@@ -19,7 +20,7 @@
 #define MAIN_LOOP_DATA
 #endif
 
-#define POSTS 16u        /* requests a call may make (config.post), as the core's own queue a context */
+#define POSTS 16u        /* requests a call may make (its services'), as the core's own queue a context */
 #define TEXT 64u         /* show()'s text, at most */
 #define LIST_WORDS 32768u /* a drawing call's list, at most (the unit's frame list's size: hal_op1.c) */
 
@@ -57,8 +58,8 @@ static const jim_isolation_ops *ops;
 static rec_t recs[JIM_ISOLATED_MAX] MAIN_LOOP_DATA;
 static const jim_module *volatile by_module[JIM_ISOLATED_MAX]; /* recs[i].m while open: the audio path's lookup */
 volatile uint32_t jim_isolated_count;
-static int (*real_post)(const void *self, const jim_action *a);
-static post_queue *volatile queue_now; /* the queue of the call being made (iso_post's, in the module's user mode) */
+static post_queue *volatile queue_now; /* the queue of the call being made (jim_isolate_request's, in the module's
+                                         * user mode) */
 static const jim_module *volatile who_now; /* whose call it is (the core's: its log lines are that module's) */
 #if !defined(__bfin__)
 static _Alignas(32) uint8_t host_exchange[2][4096]; /* without ops: the copies made as on the unit, so they're tested */
@@ -139,9 +140,11 @@ static exchange_t begin(const rec_t *r, int audio)
     return x;
 }
 
-/* The call's requests, to the core's own queue (the reducer decides, as for any module), as `self` asked. */
+/* The call's requests, to the services (E257: every one is a service's; they check the module's capability and post
+ * it to the core's own queue as that module's, where the reducer decides as for any module). */
 static void end(exchange_t *x, const void *self)
 {
+    (void)self;
     queue_now = x->was;
     const jim_module *who = who_now;
     who_now = x->was_who;
@@ -149,11 +152,7 @@ static void end(exchange_t *x, const void *self)
     n = n < POSTS ? n : POSTS;
     for (uint32_t i = 0; i < n; i++) {
         const jim_action a = x->queue->a[i];
-        if (a.type >= JIM_ACTION_COUNT) {
-            (void)jim_services_request(who, &a); /* ADR 0020: a service's request, if the module has its capability */
-        } else if (real_post) {
-            (void)real_post(self, &a);
-        }
+        (void)jim_services_request(who, &a); /* ADR 0020: a service's request, if the module has its capability */
     }
     /* ADR 0020: its log lines, each ended within its slot (the module wrote them), as the module whose call it was */
     n = x->queue->lines;
@@ -184,11 +183,11 @@ static void copy_bytes(void *to, const void *from, uint32_t bytes)
     }
 }
 
-/* config.post for an isolated module: in its user mode, into the call's queue. `self` is the core's to know: the state
- * the call was made with. */
-static int iso_post(const void *self, const jim_action *action)
+/* A service's request from an isolated module (ADR 0020; services.c's isolated tables): in its user mode, into the
+ * call's queue, as the action the service would post. end() hands it to the services, which check the module's
+ * capability and know who it is. */
+int jim_isolate_request(uint8_t type, int32_t value)
 {
-    (void)self;
     post_queue *q = queue_now;
     if (!q) {
         return -1;
@@ -197,18 +196,9 @@ static int iso_post(const void *self, const jim_action *action)
     if (n >= POSTS) {
         return -1;
     }
-    q->a[n] = *action;
+    q->a[n] = (jim_action){ type, 0, 0, value };
     q->count = n + 1u;
     return 0;
-}
-
-/* A service's request from an isolated module (ADR 0020; services.c's isolated tables): in its user mode, into the
- * call's queue beside its posts, as an action of a type config.post never accepts. end() hands it to the services,
- * which check the module's capability. */
-int jim_isolate_request(uint8_t type, int32_t value)
-{
-    const jim_action a = { type, 0, 0, value };
-    return type >= JIM_ACTION_COUNT ? iso_post(0, &a) : -1;
 }
 
 /* config.log's write for an isolated module (ADR 0020): in its user mode, the line into the call's queue; the core
@@ -238,15 +228,9 @@ JIM_COLD void jim_isolate_config(const jim_module *m, jim_module_config *config)
     if (!find(m)) {
         return;
     }
-    if (config->post != iso_post) {
-        real_post = config->post;
-    }
-    config->post = iso_post;
     config->idle_scratch = config->audio_scratch = 0; /* the core's L1: not its to write */
     config->idle_scratch_bytes = config->audio_scratch_bytes = 0;
     config->samples = 0; /* the library reads storage: a service it may not have yet */
-    config->installed = 0;
-    config->installed_count = 0;
     if (config->log) {
         config->log = &iso_log_service; /* ADR 0020: through the call's queue */
     }

@@ -296,7 +296,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
                          : s->bulk + SCRATCH_AT;
     }
     s->seed = 1u;
-    s->clock = config->state != NULL ? &config->state->transport.clock : NULL; /* read, never written (ABI 7) */
+    s->clock = config->transport != NULL ? &config->transport->state->clock : NULL; /* read, never written (ABI 7) */
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         if (jim_engine_fwfft.params[i].name != NULL) {
             set_param(s, i, jim_engine_fwfft.params[i].initial);

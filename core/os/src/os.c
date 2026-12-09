@@ -3025,9 +3025,9 @@ void jim_os_tick(uint32_t now_ms)
     jim_audio_collect(); /* ADR 0008: memory of removed effects, once the audio path has let go */
     { /* ADR 0017: the signals fed (the shared state, ADR 0012, and the platform's jacks), their effects run, and the
        * screen drawn again if any changed: a view follows what it reads, whoever changed it */
-        jim_state st;
+        jim_transport_status st;
         jim_audio_state(&st);
-        const jim_transport *t = &st.transport;
+        const jim_transport_status *t = &st;
         jim_signal_set(JIM_SIGNAL_TEMPO, (int32_t)(t->tempo_x100 | (uint32_t)t->clock.bpm_x100 << 16));
         jim_signal_set(JIM_SIGNAL_RATE, (int32_t)t->rate_q16);
         jim_signal_set(JIM_SIGNAL_TRANSPORT, (int32_t)(t->clock.running | t->clock.beats_per_bar << 1 | t->armed << 6 |

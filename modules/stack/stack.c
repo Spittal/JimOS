@@ -135,8 +135,9 @@ JIM_COLD static void init(void *state, const jim_module_config *config)
 {
     stack_state *s = state;
     uint32_t n = 0;
-    for (uint32_t i = 0; config && i < config->installed_count && n < MODS; i++) {
-        const jim_module *m = config->installed[i];
+    const jim_system_service *sys = config ? config->system : 0; /* ADR 0020: what is installed is the system's */
+    for (uint32_t i = 0; sys && i < sys->installed_count && n < MODS; i++) {
+        const jim_module *m = sys->installed[i];
         if (!m) {
             continue;
         }

@@ -84,8 +84,7 @@ static void start(const jim_module *e, void *state, void *bulk, jim_album_window
         .audio_scratch_bytes = sizeof audio_scratch,
         .tracks = (e->flags & JIM_FLAG_TRACKS) ? TRACKS : 0u,
         .album = (e->flags & JIM_FLAG_ALBUM) ? album : 0,
-        .state = &host_state,
-        .post = host_post,
+        .transport = &host_transport,
     };
     e->init(state, &config);
     const jim_event on = { 0, JIM_EVENT_NOTE_ON, 60, 100, 0, 0 };

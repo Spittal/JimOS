@@ -134,7 +134,7 @@ static void set_param(lfo_state *s, uint8_t index, q15 v)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     lfo_state *s = state;
-    s->clock = config->state ? &config->state->transport.clock : NULL;
+    s->clock = config->transport ? &config->transport->state->clock : NULL;
     s->division = JIM_LFO_DIVISION_START;
     set_rate(s, RATE_START);
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {

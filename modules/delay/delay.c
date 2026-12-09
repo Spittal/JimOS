@@ -159,7 +159,7 @@ static void set_param(delay_state *s, uint8_t index, q15 v)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     delay_state *s = state;
-    s->clock = config->state ? &config->state->transport.clock : NULL;
+    s->clock = config->transport ? &config->transport->state->clock : NULL;
     uint32_t words = config->bulk != NULL ? config->bulk_bytes / sizeof(int32_t) : 0u;
     words = words < jim_engine_delay.bulk_size / sizeof(int32_t) ? words : jim_engine_delay.bulk_size / sizeof(int32_t);
     int32_t *bulk = config->bulk;

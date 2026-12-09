@@ -89,7 +89,7 @@ typedef struct endless_state {
     uint8_t pending_count;
     jim_tick_reader reader;
     const jim_clock *clock;
-    const jim_groove *groove;  /* the song's (jim_state.groove, ADR 0014); null without a host */
+    const jim_groove *groove;  /* the song's (the transport service's, ADR 0014); null without a host */
     jim_groove_queue queued;   /* grid steps the groove holds back */
     jim_groove_hit hit;        /* the groove of the step playing: its velocity */
 } endless_state;
@@ -184,8 +184,8 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     }
     s->root = JIM_ENDLESS_ROOT;
     s->rng = 0x2545F491u;
-    s->clock = config && config->state ? &config->state->transport.clock : NULL;
-    s->groove = config && config->state ? &config->state->groove : NULL;
+    s->clock = config && config->transport ? &config->transport->state->clock : NULL;
+    s->groove = config && config->transport ? &config->transport->state->groove : NULL;
     s->hit.scale = JIM_GROOVE_UNITY;
     timing(s);
 }

@@ -1,4 +1,4 @@
-/* The services (ADR 0020, E243-E247; core/os/src/services.c): each given only with its capability and where the
+/* The services (ADR 0020, E243-E247, E257-E259; core/os/src/services.c): each given only with its capability and where the
  * platform has it, its state kept current from the platform and the signals, its requests checked and posted as the
  * host's actions (a privileged module's at once, an isolated module's after its call and only with the capability),
  * its signal moving when its state does. services.c compiled here alone, with what it asks of the rest of the core
@@ -21,13 +21,44 @@ static jim_action posted[16], queued[16]; /* jim_audio_request's, and an isolate
 static unsigned posts, queue_used;
 static int queue_full;
 
-int jim_audio_request(uint8_t type, int32_t value)
+int jim_audio_request_from(uint8_t type, int32_t value, uint8_t from)
 {
-    if (posts >= 16u || queue_full || type < JIM_ACTION_COUNT || type >= JIM_ACTION_HOST_COUNT) {
+    if (posts >= 16u || queue_full || !type || type >= JIM_ACTION_HOST_COUNT) {
         return -1;
     }
-    posted[posts++] = (jim_action){ type, 0, 0, value };
+    posted[posts++] = (jim_action){ type, from, 0, value };
     return 0;
+}
+
+int jim_audio_request(uint8_t type, int32_t value)
+{
+    return jim_audio_request_from(type, value, 0);
+}
+
+static uint32_t module_version;
+uint32_t jim_os_module_version(const jim_module *m)
+{
+    (void)m;
+    return module_version;
+}
+
+static const jim_module *installed_list[2];
+unsigned jim_audio_installed(const jim_module *const **list)
+{
+    *list = installed_list;
+    return 2;
+}
+
+static uint32_t mem_fast_free, mem_fast_size, mem_big;
+void jim_mem_fast_free(uint32_t *free_bytes, uint32_t *size)
+{
+    *free_bytes = mem_fast_free;
+    *size = mem_fast_size;
+}
+
+uint32_t jim_mem_big_largest(void)
+{
+    return mem_big;
 }
 
 int jim_isolate_request(uint8_t type, int32_t value)
@@ -118,6 +149,15 @@ int jim_hal_usb_power(void)
     return hal_usb;
 }
 
+static uint32_t hal_refresh_count, hal_refresh_us;
+uint32_t jim_hal_refreshes(uint32_t *period_us)
+{
+    if (period_us) {
+        *period_us = hal_refresh_us;
+    }
+    return hal_refresh_count;
+}
+
 static int hal_knob = -1;
 int jim_hal_volume(void)
 {
@@ -156,6 +196,10 @@ static const jim_module hum = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = J
 
 static void fresh(void)
 {
+    jim_services_forget(&hum); /* the tables that were its own (the transport's, the system's) */
+    module_version = 0;
+    mem_fast_free = mem_fast_size = mem_big = 0;
+    hal_refresh_count = hal_refresh_us = 0;
     jim_signals_init();
     jim_services_init(0);
     posts = queue_used = 0;
@@ -401,8 +445,8 @@ static void radio_isolated_requests_need_the_capability(void)
     caps = JIM_MODFILE_CAPS;
     const jim_action host_only = { JIM_ACTION_HOST_GAIN_APPLIED, 0, 0, 12 };
     CHECK_EQ_I(jim_services_request(&hum, &host_only), -1);
-    const jim_action plain = { JIM_ACTION_SET_TEMPO, 0, 0, 12000 }; /* config.post's, not a service's */
-    CHECK_EQ_I(jim_services_request(&hum, &plain), -1);
+    const jim_action none = { 0, 0, 0, 12000 }; /* not an action at all */
+    CHECK_EQ_I(jim_services_request(&hum, &none), -1);
     CHECK_EQ_I(posts, 2);
 }
 
@@ -625,8 +669,341 @@ static void output_follows_the_signals_and_the_platform(void)
     CHECK_EQ_I(o->volume, 1000);
 }
 
+/* ---- the transport (E257) ---- */
+
+static const jim_module seq = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_NOTE, .id = "com.example.seq",
+                                .name = "seq" };
+
+static void transport_only_with_the_capability(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_TRANSPORT;
+    jim_services_config(&hum, &c);
+    CHECK(c.transport == 0);
+    caps = JIM_MODFILE_CAP_TRANSPORT;
+    jim_services_config(&hum, &c);
+    CHECK(c.transport != 0);
+    CHECK(c.system == 0 && c.screen == 0 && c.screen_set == 0);
+    if (!c.transport) {
+        return;
+    }
+    CHECK(c.transport->state == &jim_service_transport);
+    CHECK(c.transport->who != 0);
+    /* the table is the module's own: the same one each time it is configured (two places hold one module), another
+     * module another, with another `who` */
+    jim_module_config again = { 0 }, other = { 0 };
+    jim_services_config(&hum, &again);
+    jim_services_config(&seq, &other);
+    CHECK(again.transport == c.transport);
+    CHECK(other.transport != 0 && other.transport != c.transport);
+    CHECK(other.transport && other.transport->who != c.transport->who);
+}
+
+static void transport_requests_checked_and_posted(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_TRANSPORT;
+    jim_services_config(&hum, &c);
+    const jim_transport_service *t = c.transport;
+    const uint8_t who = t->who;
+    CHECK_EQ_I(jim_transport_tempo(t, 9000), 0);
+    CHECK_EQ_I(jim_transport_meter(t, 7), 0);
+    CHECK_EQ_I(jim_transport_rate(t, 98304), 0);
+    CHECK_EQ_I(jim_transport_start(t), 0);
+    CHECK_EQ_I(jim_transport_stop(t), 0);
+    CHECK_EQ_I(jim_transport_arm(t, 2), 0);
+    CHECK_EQ_I(jim_transport_record(t, 1), 0);
+    CHECK_EQ_I(jim_transport_locate(t, 44100), 0);
+    CHECK_EQ_I(jim_transport_groove(t, JIM_GROOVE_LAID_BACK, -30), 0);
+    static const struct {
+        uint8_t type;
+        int32_t value;
+    } want[9] = { { JIM_ACTION_SET_TEMPO, 9000 }, { JIM_ACTION_SET_METER, 7 }, { JIM_ACTION_SET_RATE, 98304 },
+                  { JIM_ACTION_START, 0 }, { JIM_ACTION_STOP, 0 }, { JIM_ACTION_ARM, 1 }, { JIM_ACTION_RECORD, 1 },
+                  { JIM_ACTION_LOCATE, 44100 },
+                  { JIM_ACTION_SET_GROOVE, JIM_GROOVE_ACTION(JIM_GROOVE_LAID_BACK, -30) } };
+    CHECK_EQ_I(posts, 9);
+    for (unsigned i = 0; i < 9 && i < posts; i++) {
+        CHECK_EQ_I(posted[i].type, want[i].type);
+        CHECK_EQ_I(posted[i].value, want[i].value);
+        CHECK_EQ_I(posted[i].from, who); /* who asked: the state's changed_by */
+    }
+    /* refused where it is asked: nothing posted */
+    CHECK_EQ_I(jim_transport_meter(t, 0), -1);
+    CHECK_EQ_I(jim_transport_meter(t, 17), -1);
+    CHECK_EQ_I(jim_transport_rate(t, 0), -1);
+    CHECK_EQ_I(jim_transport_rate(t, 0x80000000u), -1);
+    CHECK_EQ_I(jim_transport_tempo(t, 0x80000000u), -1);
+    CHECK_EQ_I(jim_transport_locate(t, 0x80000000u), -1);
+    CHECK_EQ_I(jim_transport_groove(t, JIM_GROOVE_TYPES, 0), -1);
+    CHECK_EQ_I(jim_transport_groove(t, JIM_GROOVE_SWING16, 101), -1);
+    CHECK_EQ_I(jim_transport_groove(t, JIM_GROOVE_SWING16, -101), -1);
+    CHECK_EQ_I(posts, 9);
+    queue_full = 1; /* the core's queue full: the asker hears it */
+    CHECK_EQ_I(jim_transport_start(t), -1);
+    /* without the service: the helpers refuse */
+    CHECK_EQ_I(jim_transport_tempo(0, 12000), -1);
+    CHECK_EQ_I(jim_transport_start(0), -1);
+}
+
+static void transport_isolated_requests_need_the_capability(void)
+{
+    fresh();
+    jim_module_config c = { 0 }, o = { 0 };
+    caps = JIM_MODFILE_CAP_TRANSPORT;
+    jim_services_config(&seq, &o); /* another module, not isolated: its table stays the core's own */
+    jim_services_config(&hum, &c);
+    jim_services_isolated(&c);
+    const jim_transport_service *t = c.transport;
+    CHECK(t != 0 && t->state == &jim_service_transport);
+    const uint8_t who = t->who;
+    CHECK_EQ_I(jim_transport_tempo(t, 14000), 0);
+    CHECK_EQ_I(jim_transport_start(t), 0);
+    CHECK_EQ_I(jim_transport_locate(t, 5), 0);
+    CHECK_EQ_I(jim_transport_meter(t, 99), -1); /* checked in the module's own call too */
+    CHECK_EQ_I(posts, 0);      /* nothing reaches the core during the call */
+    CHECK_EQ_I(queue_used, 3); /* only its queue is written */
+    queued[1].from = 200;      /* the module wrote its queue itself, naming another: the core knows whose call it was */
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 3);
+    CHECK_EQ_I(posted[0].type, JIM_ACTION_SET_TEMPO);
+    CHECK_EQ_I(posted[0].value, 14000);
+    CHECK_EQ_I(posted[0].from, who);
+    CHECK_EQ_I(posted[1].from, who);
+    CHECK_EQ_I(posted[2].type, JIM_ACTION_LOCATE);
+    CHECK_EQ_I(jim_transport_stop(o.transport), 0); /* the other module's: at once, as itself */
+    CHECK_EQ_I(posts, 4);
+    CHECK_EQ_I(posted[3].from, o.transport->who);
+    /* a request written into the queue without the capability: refused */
+    posts = 0;
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_TRANSPORT;
+    (void)jim_isolate_request(JIM_ACTION_START, 0);
+    (void)jim_isolate_request(JIM_ACTION_SET_TEMPO, 30000);
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 0);
+    /* and from a module the core never gave the service (it holds no table): refused, whatever its file says */
+    static const jim_module stranger = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT,
+                                         .id = "com.example.stranger", .name = "stranger" };
+    caps = JIM_MODFILE_CAPS;
+    (void)jim_isolate_request(JIM_ACTION_START, 0);
+    call_ended(&stranger);
+    CHECK_EQ_I(posts, 0);
+}
+
+/* A module's own tables (the transport's, the system's): one set a module, kept until it is unloaded, and a freed set
+ * taken again only after every other. */
+static void own_tables_are_kept_and_given_back(void)
+{
+    fresh();
+    jim_services_forget(&seq);
+    static jim_module many[GIVEN + 2u];
+    const jim_transport_service *first = 0, *second = 0;
+    caps = JIM_MODFILE_CAP_TRANSPORT;
+    unsigned given_count = 0;
+    for (unsigned i = 0; i < GIVEN + 2u; i++) {
+        many[i] = (jim_module){ .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT, .id = "many",
+                                .name = "many" };
+        jim_module_config c = { 0 };
+        jim_services_config(&many[i], &c);
+        given_count += c.transport != 0;
+        first = i == 0 ? c.transport : first;
+        second = i == 1 ? c.transport : second;
+        for (unsigned k = 0; k < i && c.transport; k++) { /* each its own `who` */
+            jim_module_config was = { 0 };
+            jim_services_config(&many[k], &was);
+            CHECK(was.transport && was.transport != c.transport && was.transport->who != c.transport->who);
+        }
+    }
+    CHECK_EQ_I(given_count, GIVEN); /* as many as there are sets; a module past them has no transport */
+    jim_module_config late = { 0 };
+    jim_services_config(&many[GIVEN + 1u], &late);
+    CHECK(late.transport == 0);
+    jim_services_forget(&many[1]); /* unloaded */
+    jim_services_forget(&many[0]);
+    jim_services_config(&many[GIVEN + 1u], &late);
+    CHECK(late.transport != 0);
+    jim_module_config last = { 0 };
+    jim_services_config(&many[GIVEN], &last);
+    CHECK(last.transport != 0 && last.transport != late.transport);
+    CHECK((late.transport == first && last.transport == second) || (late.transport == second && last.transport == first));
+    for (unsigned i = 0; i < GIVEN + 2u; i++) {
+        jim_services_forget(&many[i]);
+    }
+}
+
+/* ---- the screen (E258) ---- */
+
+static void screen_only_with_the_capability(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~(JIM_MODFILE_CAP_SCREEN | JIM_MODFILE_CAP_SCREEN_SET);
+    jim_services_config(&hum, &c);
+    CHECK(c.screen == 0 && c.screen_set == 0);
+    caps = JIM_MODFILE_CAP_SCREEN; /* reading it is Open; setting it is another capability */
+    jim_services_config(&hum, &c);
+    CHECK(c.screen != 0 && c.screen_set == 0);
+    CHECK(c.screen && c.screen->state == &jim_service_screen);
+    CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 1, 1, 1, 1), -1);
+    caps = JIM_MODFILE_CAP_SCREEN_SET;
+    jim_services_config(&hum, &c);
+    CHECK(c.screen == 0 && c.screen_set != 0);
+}
+
+static void screen_follows_the_ui_and_the_platform(void)
+{
+    fresh();
+    const jim_screen_status *s = &jim_service_screen;
+    jim_ui_set_screen(320, 160);
+    jim_ui_set_safe((jim_rect){ 2, 1, 317, 147 });
+    hal_refresh_us = 23810;
+    hal_refresh_count = 5;
+    jim_services_tick(10);
+    CHECK_EQ_I(s->width, 320);
+    CHECK_EQ_I(s->height, 160);
+    CHECK_EQ_I(s->safe_x0, 2);
+    CHECK_EQ_I(s->safe_y0, 1);
+    CHECK_EQ_I(s->safe_x1, 317);
+    CHECK_EQ_I(s->safe_y1, 147);
+    CHECK_EQ_I(s->refresh_us, 23810);
+    CHECK_EQ_I(s->refreshes, 5);
+    CHECK_EQ_I(jim_signal_get(JIM_SIGNAL_SCREEN), (int32_t)(2u | 1u << 8 | 3u << 16 | 13u << 24));
+    const uint32_t revision = jim_signals_revision();
+    hal_refresh_count = 9; /* the refreshes count all the time: no signal */
+    jim_services_tick(20);
+    CHECK_EQ_I(s->refreshes, 9);
+    CHECK_EQ_I(jim_signals_revision(), revision);
+    jim_ui_set_safe((jim_rect){ 0, 0, 316, 147 }); /* the safe area set: pages are drawn again */
+    jim_services_tick(30);
+    CHECK_EQ_I(s->safe_x1, 316);
+    CHECK(jim_signals_revision() != revision);
+    jim_ui_set_safe((jim_rect){ -4, -4, 400, 400 }); /* never outside the screen */
+    jim_services_tick(40);
+    CHECK_EQ_I(s->safe_x0, 0);
+    CHECK_EQ_I(s->safe_x1, 320);
+    CHECK_EQ_I(s->safe_y1, 160);
+    hal_refresh_us = 0; /* a platform with no refresh to lock to */
+    jim_services_tick(50);
+    CHECK_EQ_I(s->refresh_us, 0);
+    jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
+}
+
+static void screen_set_checked_and_posted(void)
+{
+    fresh();
+    jim_ui_set_screen(320, 160);
+    jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
+    jim_services_tick(10);
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_SCREEN_SET;
+    jim_services_config(&hum, &c);
+    CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 1, 2, 3, 13), 0);
+    CHECK_EQ_I(posts, 1);
+    CHECK_EQ_I(posted[0].type, JIM_ACTION_SET_SAFE_AREA);
+    CHECK_EQ_I(posted[0].value, JIM_SAFE_AREA_ACTION(1, 2, 3, 13));
+    CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 256, 0, 0, 0), -1);
+    CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 100, 0, 61, 0), -1); /* less than half the width left */
+    CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 0, 41, 0, 40), -1);  /* or the height */
+    CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 100, 0, 60, 0), 0);
+    CHECK_EQ_I(posts, 2);
+    /* isolated: through its call's queue, posted after the call only if the capability was granted */
+    posts = 0;
+    jim_services_isolated(&c);
+    CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 4, 4, 4, 4), 0);
+    CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 255, 0, 255, 0), 0); /* too little left: the core's to refuse */
+    CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 300, 0, 0, 0), -1);
+    CHECK_EQ_I(posts, 0);
+    CHECK_EQ_I(queue_used, 2);
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 1);
+    CHECK_EQ_I(posted[0].value, JIM_SAFE_AREA_ACTION(4, 4, 4, 4));
+    posts = 0;
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_SCREEN_SET; /* a forged one: the screen's reading isn't its setting */
+    (void)jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(9, 9, 9, 9));
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 0);
+    caps = JIM_MODFILE_CAP_SCREEN;
+    jim_module_config none = { 0 };
+    jim_services_config(&hum, &none);
+    jim_services_isolated(&none);
+    CHECK(none.screen != 0 && none.screen_set == 0);
+}
+
+/* ---- the system (E259) ---- */
+
+static void system_only_with_the_capability(void)
+{
+    fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_SYSTEM;
+    jim_services_config(&hum, &c);
+    CHECK(c.system == 0);
+    caps = JIM_MODFILE_CAP_SYSTEM;
+    module_version = 1u << 16 | 2u << 8 | 3u;
+    jim_services_config(&hum, &c);
+    CHECK(c.system != 0 && c.transport == 0);
+    if (!c.system) {
+        return;
+    }
+    const jim_system_status *s = c.system->state;
+    CHECK(s == &jim_service_system);
+    CHECK(jim_str_equal(s->os_version, JIM_OS_VERSION));
+    CHECK_EQ_I(s->os_version_number, version_number(JIM_OS_VERSION));
+    CHECK_EQ_I(version_number("1.2.3"), 0x010203);
+    CHECK_EQ_I(version_number("0.10.255"), 0x000AFF);
+    CHECK_EQ_I(s->abi, JIM_MODULE_ABI_VERSION);
+    CHECK(s->unit == 0);
+    CHECK(c.system->id == hum.id); /* its own id and its file's version */
+    CHECK_EQ_I(c.system->version, 0x010203);
+    CHECK(c.system->installed == 0); /* not a utility */
+    CHECK_EQ_I(c.system->installed_count, 0);
+    /* a utility is told what is installed (the stack); isolated, it isn't (other modules' descriptors) */
+    static const jim_module page = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_UTILITY,
+                                     .id = "com.example.page", .name = "page" };
+    jim_module_config u = { 0 };
+    jim_services_config(&page, &u);
+    CHECK(u.system && u.system->installed == installed_list);
+    CHECK_EQ_I(u.system ? u.system->installed_count : 0u, 2);
+    CHECK(u.system && jim_str_equal(u.system->id, "com.example.page"));
+    jim_services_isolated(&u);
+    CHECK(u.system && u.system->installed == 0);
+    CHECK_EQ_I(u.system ? u.system->installed_count : 1u, 0);
+    jim_services_forget(&page);
+}
+
+static void system_follows_the_memory(void)
+{
+    fresh();
+    const jim_system_status *s = &jim_service_system;
+    mem_fast_free = 9000;
+    mem_fast_size = 16000;
+    mem_big = 1u << 20;
+    jim_services_init(0);
+    CHECK_EQ_I(s->fast_free, 9000);
+    CHECK_EQ_I(s->fast_bytes, 16000);
+    CHECK_EQ_I(s->big_free, 1u << 20);
+    const uint32_t revision = jim_signals_revision();
+    mem_fast_free = 7000; /* a module was put: asked once a second */
+    jim_services_tick(500);
+    CHECK_EQ_I(s->fast_free, 9000);
+    jim_services_tick(1000);
+    CHECK_EQ_I(s->fast_free, 7000);
+    CHECK_EQ_I(jim_signals_revision(), revision); /* not a signal: no page is drawn again for it */
+}
+
 int main(void)
 {
+    RUN(transport_only_with_the_capability);
+    RUN(transport_requests_checked_and_posted);
+    RUN(transport_isolated_requests_need_the_capability);
+    RUN(own_tables_are_kept_and_given_back);
+    RUN(screen_only_with_the_capability);
+    RUN(screen_follows_the_ui_and_the_platform);
+    RUN(screen_set_checked_and_posted);
+    RUN(system_only_with_the_capability);
+    RUN(system_follows_the_memory);
     RUN(radio_only_with_the_capability_and_a_receiver);
     RUN(radio_requests_checked_and_posted);
     RUN(radio_isolated_requests_need_the_capability);

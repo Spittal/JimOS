@@ -25,7 +25,7 @@ static void start(const jim_module *m)
         state[i] = 0;
     }
     host_reset(0, 0, 4); /* ABI 7: the core's state, no ticks: the metronome shows the tempo it asked for */
-    const jim_module_config config = { .max_frames = 64, .state = &host_state, .post = host_post };
+    const jim_module_config config = { .max_frames = 64, .transport = &host_transport };
     m->init(state, &config);
 }
 
@@ -106,8 +106,8 @@ static void test_metronome(void)
     CHECK(shows("metronome.bpm", "118.5"));
     CHECK(shows("metronome.meter", "3/4"));
     CHECK(shows("metronome.click", "click on"));
-    CHECK_EQ_I(host_state.transport.tempo_x100, 11850);
-    CHECK_EQ_I(host_state.transport.clock.beats_per_bar, 3);
+    CHECK_EQ_I(host_state.tempo_x100, 11850);
+    CHECK_EQ_I(host_state.clock.beats_per_bar, 3);
     send(m, JIM_EVENT_PARAM, 0, JIM_METRONOME_PARAM_LEVEL, 0);
     draw(m, "metronome_off");
     CHECK(shows("metronome.click", "click off"));

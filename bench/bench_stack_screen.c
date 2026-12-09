@@ -76,7 +76,9 @@ int main(void)
         installed[i] = &mods[i];
     }
     const jim_module *m = &jim_engine_stack;
-    const jim_module_config config = { .installed = installed, .installed_count = COUNT };
+    static jim_system_status status = { .os_version = "0.0.0", .abi = JIM_MODULE_ABI_VERSION };
+    const jim_system_service system = { &status, "org.jimos.stack", 0, installed, COUNT };
+    const jim_module_config config = { .system = &system };
     uint32_t ms = 1000;
     jim_ui_set_time(ms);
     m->init(state, &config);

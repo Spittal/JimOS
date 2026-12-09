@@ -41,8 +41,8 @@
 static const char *const meter_names[METERS + 1] = { "2/4", "3/4", "4/4", "5/4", "6/4", "7/4", 0 };
 
 typedef struct metronome_state {
-    const jim_state *shared; /* the core's state (ADR 0012) */
-    int (*post)(const void *self, const jim_action *action);
+    const jim_transport_service *ts;    /* the transport service (ADR 0020): its requests */
+    const jim_transport_status *shared; /* its state (ADR 0012) */
     const jim_clock *clock;  /* the core's: the ticks (in the state's transport) */
     uint16_t bpm_x100;       /* the tempo asked for, as the state had it at the last block (or as just asked) */
     uint8_t beats_per_bar;
@@ -72,21 +72,13 @@ typedef struct metronome_state {
     jim_tick_reader reader;
 } metronome_state;
 
-static void ask(metronome_state *s, uint8_t type, int32_t value)
-{
-    if (s->post) {
-        const jim_action a = { type, 0, 0, value };
-        s->post(s, &a);
-    }
-}
-
 /* The song's groove (the core's, ADR 0014): this page asks for it, the sequencers play it. What was asked is kept, as
  * the tempo is, so a type and an amount asked in one block both land. */
 static void set_groove(metronome_state *s, uint32_t type, int32_t amount)
 {
     s->groove_type = (uint8_t)type;
     s->groove_amount = (int8_t)amount;
-    ask(s, JIM_ACTION_SET_GROOVE, JIM_GROOVE_ACTION(type, amount));
+    (void)jim_transport_groove(s->ts, type, amount);
 }
 
 static int running(const metronome_state *s)
@@ -97,7 +89,7 @@ static int running(const metronome_state *s)
 static void set_bpm(metronome_state *s, int32_t bpm_x100)
 {
     s->bpm_x100 = (uint16_t)(bpm_x100 < (int32_t)BPM_MIN ? BPM_MIN : bpm_x100 > (int32_t)BPM_MAX ? BPM_MAX : (uint32_t)bpm_x100);
-    ask(s, JIM_ACTION_SET_TEMPO, s->bpm_x100); /* the OP-1's rule: the tape's speed back to 0, a new grid */
+    (void)jim_transport_tempo(s->ts, s->bpm_x100); /* the OP-1's rule: the tape's speed back to 0, a new grid */
 }
 
 static uint32_t choice(q15 value, uint32_t n)
@@ -112,11 +104,11 @@ static uint32_t choice(q15 value, uint32_t n)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     metronome_state *s = state;
-    s->shared = config ? config->state : NULL;
-    s->post = config ? config->post : NULL;
-    s->clock = s->shared ? &s->shared->transport.clock : NULL;
-    s->bpm_x100 = s->shared ? s->shared->transport.tempo_x100 : 12000;
-    s->beats_per_bar = s->shared ? s->shared->transport.clock.beats_per_bar : 4;
+    s->ts = config ? config->transport : NULL;
+    s->shared = s->ts ? s->ts->state : NULL;
+    s->clock = s->shared ? &s->shared->clock : NULL;
+    s->bpm_x100 = s->shared ? s->shared->tempo_x100 : 12000;
+    s->beats_per_bar = s->shared ? s->shared->clock.beats_per_bar : 4;
     s->level = 16384;
     s->increment = jim_note_to_increment(CLICK_NOTE);
     s->accent_increment = jim_note_to_increment(CLICK_NOTE + 12u);
@@ -180,7 +172,7 @@ static void handle_event(void *state, const jim_event *e)
         if (e->param == JIM_METRONOME_PARAM_METER) {
             s->beats_per_bar = (uint8_t)(2u + choice(e->value, METERS));
             s->counted = 0; /* count the bar again from the ticks */
-            ask(s, JIM_ACTION_SET_METER, s->beats_per_bar);
+            (void)jim_transport_meter(s->ts, s->beats_per_bar);
         } else if (e->param == JIM_METRONOME_PARAM_LEVEL) {
             s->level = e->value;
         } else if (e->param == JIM_METRONOME_PARAM_GROOVE) { /* the middle none, -100 to 100: a shift, no division */
@@ -238,11 +230,11 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *o
     uint32_t ticks[4], at[4];
     const jim_clock *c = s->clock;
     if (s->shared) { /* what the state says now: the tempo asked for (by anyone) and the meter */
-        s->bpm_x100 = s->shared->transport.tempo_x100;
+        s->bpm_x100 = s->shared->tempo_x100;
         s->groove_type = s->shared->groove.type;
         s->groove_amount = s->shared->groove.amount;
-        if (s->shared->transport.clock.beats_per_bar != s->beats_per_bar) {
-            s->beats_per_bar = s->shared->transport.clock.beats_per_bar;
+        if (s->shared->clock.beats_per_bar != s->beats_per_bar) {
+            s->beats_per_bar = s->shared->clock.beats_per_bar;
             s->counted = 0;
         }
     }

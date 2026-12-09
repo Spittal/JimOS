@@ -293,9 +293,12 @@ int jim_os_module_granted(const char *id, uint32_t crc);
 /* Whether the loaded module `m` runs with privileges (1), isolated (0), or isn't a loaded module (-1); and whether its
  * manifest asked for them. */
 int jim_os_module_privileged(const jim_module *m, int *asked);
-/* ADR 0020: the capabilities the loaded module `m`'s file declares (jim/modfile.h's JIM_MODFILE_CAP_*); 0 for a module
- * that isn't a loaded file (one the platform added itself). */
+/* ADR 0020: the capabilities the loaded module `m`'s file declares (jim/modfile.h's JIM_MODFILE_CAP_*), without the
+ * Asked ones (JIM_MODFILE_CAPS_ASKED) unless the owner granted it; every one for a module that isn't a file (one the
+ * platform linked in itself: a host test's). */
 uint32_t jim_os_module_capabilities(const jim_module *m);
+/* The version of the loaded module `m`'s file (major << 16 | minor << 8 | patch); 0 for one that isn't a file. */
+uint32_t jim_os_module_version(const jim_module *m);
 /* The owner's answer to the unit's question (os.c's): `id` asked for privileges; yes grants them to the file loaded
  * now (it loads again with them), no leaves it isolated, and it isn't asked again until its file changes. */
 void jim_os_module_answer(const char *id, int yes);

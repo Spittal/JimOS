@@ -1,8 +1,9 @@
 /*
- * A test's host for the core's state (ABI 7, ADR 0012): the state a module reads (host_state) and the post() it calls,
- * which runs the core's reducer at once and copies what it decided into the state (the ticks stay the test's: it sets
- * host_state.transport.clock and grid_q16 itself). Every action is kept, in order, in host_log; the last LOCATE in
- * host_locate (-1: none since host_reset).
+ * A test's host for the core's state (ADR 0012) and its services (ADR 0020). The transport service (E257) is
+ * host_transport: the state a module reads (host_state) and its requests, which run the core's reducer at once
+ * (host_post) and copy what it decided into the state (the ticks stay the test's: it sets host_state.clock and
+ * grid_q16 itself). Every action is kept, in order, in host_log; the last LOCATE in host_locate (-1: none since
+ * host_reset). host_post is also the test's own way to ask as the core does (a key: from 0).
  *
  * And for the services (ADR 0020): tables as the core's, for a module's config. Each request is kept in host_log as the
  * host action the core's table posts (state.h's JIM_ACTION_HOST_*), so host_posted counts them; the states are the
@@ -15,7 +16,7 @@
 #include "../../core/os/src/state.h"
 
 static jim_state_work host_work;
-static jim_state host_state;
+static jim_transport_status host_state;
 static jim_input_status host_input_status;
 static jim_action host_log[256];
 static unsigned host_logged;
@@ -23,13 +24,13 @@ static int32_t host_locate = -1;
 
 static inline void host_sync(void)
 {
-    const jim_state *w = &host_work.state;
-    host_state.transport.tempo_x100 = w->transport.tempo_x100;
-    host_state.transport.rate_q16 = w->transport.rate_q16;
-    host_state.transport.armed = w->transport.armed;
-    host_state.transport.recording = w->transport.recording;
-    host_state.transport.clock.running = w->transport.clock.running;
-    host_state.transport.clock.beats_per_bar = w->transport.clock.beats_per_bar;
+    const jim_transport_status *w = &host_work.state;
+    host_state.tempo_x100 = w->tempo_x100;
+    host_state.rate_q16 = w->rate_q16;
+    host_state.armed = w->armed;
+    host_state.recording = w->recording;
+    host_state.clock.running = w->clock.running;
+    host_state.clock.beats_per_bar = w->clock.beats_per_bar;
     host_input_status.route = host_work.input.route;
     host_input_status.monitor = host_work.input.monitor;
     host_input_status.gain_half_db = host_work.input.gain_half_db;
@@ -64,13 +65,13 @@ static const jim_radio_service host_radio = { &host_radio_status, host_radio_tun
 static inline void host_reset(uint32_t frames_per_tick_q16, uint16_t bpm_x100, uint8_t beats)
 {
     jim_state_init(&host_work);
-    host_work.state.transport.tempo_x100 = bpm_x100 ? bpm_x100 : 12000u;
-    host_work.state.transport.clock.beats_per_bar = beats ? beats : 4u;
-    host_state = (jim_state){ 0 };
+    host_work.state.tempo_x100 = bpm_x100 ? bpm_x100 : 12000u;
+    host_work.state.clock.beats_per_bar = beats ? beats : 4u;
+    host_state = (jim_transport_status){ 0 };
     host_input_status = (jim_input_status){ 0 };
-    host_state.transport.clock.frames_per_tick_q16 = frames_per_tick_q16;
-    host_state.transport.clock.bpm_x100 = bpm_x100;
-    host_state.transport.grid_q16 = frames_per_tick_q16;
+    host_state.clock.frames_per_tick_q16 = frames_per_tick_q16;
+    host_state.clock.bpm_x100 = bpm_x100;
+    host_state.grid_q16 = frames_per_tick_q16;
     host_sync();
     host_radio_status = (jim_radio_status){ 0, JIM_RADIO_FREQ_MIN, JIM_RADIO_FREQ_MAX, 0, 0, 0 };
     host_logged = 0;
@@ -91,6 +92,64 @@ static inline int host_post(const void *self, const jim_action *a)
     host_sync();
     return 0;
 }
+
+/* The transport service (E257): each request checked as the core's table checks it, then through the reducer at once,
+ * as asked by HOST_WHO (the state's changed_by). */
+#define HOST_WHO 7u
+static inline int host_transport_ask(int ok, uint8_t type, int32_t value)
+{
+    const jim_action a = { type, HOST_WHO, 0, value };
+    return ok ? host_post(0, &a) : -1;
+}
+static inline int host_set_tempo(const jim_transport_service *t, uint32_t bpm_x100)
+{
+    (void)t;
+    return host_transport_ask(bpm_x100 <= 0x7FFFFFFFu, JIM_ACTION_SET_TEMPO, (int32_t)bpm_x100);
+}
+static inline int host_set_meter(const jim_transport_service *t, uint32_t beats)
+{
+    (void)t;
+    return host_transport_ask(beats >= 1u && beats <= 16u, JIM_ACTION_SET_METER, (int32_t)beats);
+}
+static inline int host_set_rate(const jim_transport_service *t, uint32_t rate_q16)
+{
+    (void)t;
+    return host_transport_ask(rate_q16 >= 1u && rate_q16 <= 0x7FFFFFFFu, JIM_ACTION_SET_RATE, (int32_t)rate_q16);
+}
+static inline int host_start(const jim_transport_service *t)
+{
+    (void)t;
+    return host_transport_ask(1, JIM_ACTION_START, 0);
+}
+static inline int host_stop(const jim_transport_service *t)
+{
+    (void)t;
+    return host_transport_ask(1, JIM_ACTION_STOP, 0);
+}
+static inline int host_arm(const jim_transport_service *t, int on)
+{
+    (void)t;
+    return host_transport_ask(1, JIM_ACTION_ARM, on != 0);
+}
+static inline int host_record(const jim_transport_service *t, int on)
+{
+    (void)t;
+    return host_transport_ask(1, JIM_ACTION_RECORD, on != 0);
+}
+static inline int host_locate_to(const jim_transport_service *t, uint32_t frames)
+{
+    (void)t;
+    return host_transport_ask(frames <= 0x7FFFFFFFu, JIM_ACTION_LOCATE, (int32_t)frames);
+}
+static inline int host_set_groove(const jim_transport_service *t, uint32_t type, int amount)
+{
+    (void)t;
+    return host_transport_ask(type < JIM_GROOVE_TYPES && amount >= -100 && amount <= 100, JIM_ACTION_SET_GROOVE,
+                              JIM_GROOVE_ACTION(type, amount));
+}
+static const jim_transport_service host_transport = { &host_state, HOST_WHO, host_set_tempo, host_set_meter,
+                                                      host_set_rate, host_start, host_stop, host_arm, host_record,
+                                                      host_locate_to, host_set_groove };
 
 /* The input service (E246): each request through the reducer at once, as the core's table posts it. */
 static inline int host_input_ask(uint8_t type, int32_t value)

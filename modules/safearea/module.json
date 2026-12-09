@@ -9,5 +9,9 @@
   "license": "MIT",
   "authors": [
     "JimOS contributors"
+  ],
+  "capabilities": [
+    "screen",
+    "screen-set"
   ]
 }

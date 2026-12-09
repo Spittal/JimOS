@@ -24,6 +24,11 @@ extern jim_input_status jim_service_input;
 /* The output's: the main loop's but the peak, which the audio path measures once a module has been given the service
  * (jim_audio_meter_output). */
 extern jim_output_status jim_service_output;
+/* The transport's (E257): the audio path's alone, published from the reducer's before each chunk under its serial. */
+extern jim_transport_status jim_service_transport;
+/* The screen's and the system's (E258, E259): the main loop's. */
+extern jim_screen_status jim_service_screen;
+extern jim_system_status jim_service_system;
 
 /* At start (jim_os_start): which services this platform has, their states at their starting values. */
 void jim_services_init(uint32_t now_ms);
@@ -35,8 +40,12 @@ void jim_services_config(const jim_module *m, jim_module_config *config);
 /* The same for an isolated module (isolate.c's jim_isolate_config): tables whose requests go through its call's queue. */
 void jim_services_isolated(jim_module_config *config);
 /* An isolated call's request, after the call (isolate.c): posted if it is a service's request and `who` declared that
- * service's capability. 0, or -1 refused. Main loop or the audio path. */
-int jim_services_request(const jim_module *who, const jim_action *a);
+ * service's capability; a transport's as asked by `who`. 0, or -1 refused. Main loop or the audio path. */
+struct jim_action;
+int jim_services_request(const jim_module *who, const struct jim_action *a);
+/* `m` is being unloaded (modules.c): the tables that were its own (the transport's, the system's) are free for the next
+ * module, once the others have been taken. Main loop. */
+void jim_services_forget(const jim_module *m);
 /* The receiver is to be asked how it is now (the input's route became the radio: os.c). */
 void jim_services_radio_asked(void);
 
