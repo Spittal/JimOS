@@ -119,7 +119,8 @@ def tests_of(build: Path, folder: Path) -> list[dict]:
 
 
 def positional(args: list[str]) -> list[str]:
-    return [a for a in args if not a.startswith("-")]
+    values = {args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--target", "--port")}  # an option's value
+    return [a for a in args if not a.startswith("-") and a not in values]
 
 
 def one_folder(args: list[str], usage: str) -> Path:
