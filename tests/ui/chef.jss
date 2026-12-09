@@ -5,6 +5,8 @@
 # the drive and the sound in their band, smoothed, still in silence (docs/drawing.md). Shift: warmth, tone, mix,
 # level. Run: jimos test. Goldens: golden/chef-*.png, looked at before committing.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 down shift
 press t3
 up shift

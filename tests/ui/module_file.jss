@@ -3,6 +3,8 @@
 # chef built as a host library (modules/chef.so beside jimos-sim), pushed into RAM over the chef the folder holds.
 # Run: jimos test. Golden: golden/module-file.png, looked at before committing.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 down shift
 press t3
 up shift

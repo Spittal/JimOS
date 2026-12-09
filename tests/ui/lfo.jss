@@ -2,6 +2,8 @@
 # red line (where it is now); below, a block an encoder: blue its shape, green its speed (a click: tempo sync, the
 # beats and bars then scrolling past with the wave), white and orange the host's target and its parameter. Shift
 # swaps the blocks for phase, depth and retrigger.
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 down shift
 press t4
 up shift

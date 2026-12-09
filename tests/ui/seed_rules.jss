@@ -6,6 +6,8 @@
 # `seed NAME` runs the rules again as that set's first start would. Run: jimos test.
 
 boot seed old
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 expect log seed: modules/org.jimos.drive.jmod: written
 expect log seed: the image's modules: 4 written, 0 already there, 0 left as you left them
 expect log 4 modules loaded from the modules folder (4 linked from the image's copy)

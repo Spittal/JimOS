@@ -2,6 +2,8 @@
 # COM's album, the mixer key's T1, and shift + mic's sources.
 
 # T2: gears plays the shared voice, so T2 shows its voice bank; shift holds the play mode layer
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 press t2
 expect ui bar.crumbs == synth / voice
 expect ui voice.layer == envelope

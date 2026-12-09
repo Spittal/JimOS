@@ -3,6 +3,8 @@
 # both pages. Recording itself waits for the host's input delivery (JIM_FLAG_INPUT): modules/sampler/tests/test_sampler.c covers it.
 # Run: jimos test. Goldens: golden/sampler-*.png, looked at before committing.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 store put two_hits.wav samples/two hits.wav      # 0.6 s: two decaying tones, 220 and 330 Hz
 instrument synth sampler samples/two hits.wav
 expect ui bar.crumbs == synth / sampler

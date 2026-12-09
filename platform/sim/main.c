@@ -1465,19 +1465,13 @@ int main(int argc, char **argv)
         return 2;
     }
     /* ADR 0018: no module is linked in: the build's default set, seeded into the store's modules folder and read from
-     * there; the defaults at their places once it is read (the order the unit's were put in before) */
+     * there; the core fills each fixed place with the first installed module of its kind (no module named: ADR 0018) */
     jim_os_module_host(open_library);
     if (use_seed(seed_name) != 0) {
         fprintf(stderr, "jimos-sim: no default set seed%s%s.bin beside jimos-sim (--seed none: no modules)\n",
                 seed_name ? "-" : "", seed_name ? seed_name : "");
         return 2;
     }
-    static const jim_os_default defaults[] = {
-        { JIM_UNIT_SYNTH, "org.jimos.gears" },   { JIM_UNIT_TAPE, "org.jimos.tape" },
-        { JIM_UNIT_DRUM, "org.jimos.drumsynth" }, { JIM_UNIT_MIXER, "org.jimos.mixer" },
-        { JIM_UNIT_RECORDER, "org.jimos.recorder" }, { JIM_UNIT_CLOCK, "org.jimos.metronome" },
-    };
-    jim_os_module_defaults(defaults, sizeof defaults / sizeof defaults[0]);
     static uint64_t audio_scratch[1024 / 8]; /* as the unit's */
     jim_os_audio_scratch(audio_scratch, sizeof audio_scratch);
     jim_os_module_start_now(); /* the store is ready at once: seeded and read before the first frame */

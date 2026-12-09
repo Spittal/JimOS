@@ -4,6 +4,8 @@
 # green the feedback (past 0.9 it sings on by itself, held by the tape), white chooses the heads; shift holds wow,
 # tone, drive and spread. Run: jimos test. Goldens: golden/moon-*.png.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 down shift
 press t3
 up shift

@@ -3,6 +3,8 @@
 # the envelope opens it, the response at the control's cutoff faded behind and an orange line to where the sound took it.
 # Run: jimos test. Goldens: golden/filter-*.png.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 press t3
 down shift
 press t3

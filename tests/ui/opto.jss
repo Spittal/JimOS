@@ -3,6 +3,8 @@
 # (green), the compress / limit switch (orange). The needle follows the sound and settles back when it stops.
 # Run: jimos test. Goldens: golden/opto-*.png.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 press t3
 down shift
 press t3

@@ -8,6 +8,8 @@
 # Goldens: golden/effects-*.png.
 
 # Synth: no effects yet
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 press t3
 expect ui bar.crumbs == synth / no effects
 expect ui effects == no effects

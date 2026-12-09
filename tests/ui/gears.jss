@@ -6,6 +6,8 @@
 # part, nothing dims (E177); a whole wave is named top left. The gears turn with the sound. Run: jimos test.
 # Goldens: golden/gears-*.png, looked at before committing.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 expect ui bar.crumbs == synth / gears
 expect ui gears.teeth == saw
 expect ui gears.gears == 4                  # the driver and three followers (cutoff 14000)

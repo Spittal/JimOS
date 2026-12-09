@@ -4,8 +4,8 @@
  *  - the storage's modules folder (docs/plans/m4-modules.md, "The modules folder"), read at start and again whenever
  *    the drive's files change (disk mode's eject, `jimos module install`): how a module is installed;
  *  - the default set: the image's payload of module files, written into the modules folder on the first start of a
- *    new version by the seed rules (seed_run), the defaults put at their places once the folder is read
- *    (apply_defaults), and with no storage the payload loaded into RAM instead (no_storage).
+ *    new version by the seed rules (seed_run), and with no storage the payload loaded into RAM instead (no_storage);
+ *  - the fixed places filled once the folder is read, each with the first module of its kind (apply_defaults).
  * Main loop only.
  *
  * A module file's code and data are one block from the platform's code memory (jim_os_module_setup): on the unit,
@@ -37,7 +37,6 @@
 #define SEED_HEAD 32u
 #define RECORD_PATH "system/seeded"
 #define RECORD_MAX 4096u
-#define DEFAULTS 8u
 #define JIM_ISOLATE_EXPORTS 192u /* the export table's names, at most (exports.def: 124) */
 
 typedef struct {
@@ -588,11 +587,6 @@ static struct {
     int done;              /* the seed rules ran this start */
 } pay;
 
-static struct {
-    jim_os_default list[DEFAULTS];
-    unsigned count;
-} defaults;
-
 JIM_COLD void jim_os_module_payload(const void *payload, uint32_t bytes)
 {
     const uint8_t *p = payload;
@@ -622,14 +616,6 @@ JIM_COLD void jim_os_module_payload(const void *payload, uint32_t bytes)
     pay.data = p;
     pay.count = count;
     pay.key = get32(p + 16);
-}
-
-JIM_COLD void jim_os_module_defaults(const jim_os_default *list, unsigned count)
-{
-    defaults.count = count < DEFAULTS ? count : DEFAULTS;
-    for (unsigned i = 0; i < defaults.count; i++) {
-        defaults.list[i] = list[i];
-    }
 }
 
 static const uint8_t *pay_file(unsigned i)
@@ -938,35 +924,41 @@ __attribute__((noinline)) JIM_COLD static void seed_run(void) /* its frame off t
     jim_hal_log(JIM_LOG_INFO, "seed", line);
 }
 
-/* The defaults at their places, once the modules folder has been read (before the saved setup comes back): each by its
- * id, or else the first module of its kind there is, or the place left empty, said. After each later reading, an
- * empty place is filled so too (a synth installed into an empty JimOS plays at once). */
+/* The fixed places filled once the modules folder has been read, before the saved setup comes back (which replaces
+ * them). The OS names no module (the owner, 2026-12-09; ADR 0018, "The fixed places"): each place takes the first
+ * installed module of its kind, in the order the modules were read (the folder's, or the image's payload); a channel's
+ * source the first instrument of that channel (a JIM_FLAG_DRUM_ENV synth is the drum channel's, any other the
+ * synth's: audio.c's jim_os_instrument_add). The chains (effects, modulators, note effects) start empty. The
+ * multitrack first, so the mixer finds its tracks. After each later reading, an empty place is filled so too (a synth
+ * installed into an empty JimOS plays at once). */
 JIM_COLD static void apply_defaults(int first)
 {
-    for (unsigned i = 0; i < defaults.count; i++) {
-        const jim_unit unit = defaults.list[i].unit;
-        if (!first && jim_os_slot_module(unit, 0)) {
+    static const struct {
+        jim_unit unit;
+        uint32_t kind;
+        const char *name;
+    } places[] = {
+        { JIM_UNIT_TAPE, JIM_MODULE_TAPE, "the tape" },       { JIM_UNIT_MIXER, JIM_MODULE_MIXER, "the mixer" },
+        { JIM_UNIT_SYNTH, JIM_MODULE_SYNTH, "the synth" },    { JIM_UNIT_DRUM, JIM_MODULE_SYNTH, "the drum" },
+        { JIM_UNIT_CLOCK, JIM_MODULE_CLOCK, "the clock" },    { JIM_UNIT_RECORDER, JIM_MODULE_RECORDER, "the album" },
+    };
+    for (unsigned i = 0; i < sizeof places / sizeof places[0]; i++) {
+        const jim_unit unit = places[i].unit;
+        if (jim_os_slot_module(unit, 0)) {
             continue;
         }
         const int source = unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM;
-        const uint32_t kind = source                       ? JIM_MODULE_SYNTH
-                              : unit == JIM_UNIT_TAPE      ? JIM_MODULE_TAPE
-                              : unit == JIM_UNIT_MIXER     ? JIM_MODULE_MIXER
-                              : unit == JIM_UNIT_CLOCK     ? JIM_MODULE_CLOCK
-                              : unit == JIM_UNIT_RECORDER  ? JIM_MODULE_RECORDER
-                                                           : JIM_MODULE_INPUT;
-        const jim_module *m = jim_os_module_find(defaults.list[i].id);
-        m = m && m->kind == kind ? m : 0;
-        if (!m && source) {
+        const jim_module *m = 0;
+        if (source) {
             const jim_module *const *list;
             m = jim_os_instruments(unit, &list) ? list[0] : 0;
-        } else if (!m) {
+        } else {
             const jim_module *list[1];
-            m = jim_audio_catalogue_of(kind, list, 1u) ? list[0] : 0;
+            m = jim_audio_catalogue_of(places[i].kind, list, 1u) ? list[0] : 0;
         }
         if (!m) {
             if (first) {
-                say(JIM_LOG_INFO, "none installed for ", defaults.list[i].id, "'s place: left empty");
+                say(JIM_LOG_INFO, "none installed for ", places[i].name, ": left empty");
             }
         } else if (source ? jim_os_set_source(unit, m, 0, 0, 0, 0, 0) : jim_os_put(unit, 0, m)) {
             say(JIM_LOG_WARN, m->id, " refused at its place", "");

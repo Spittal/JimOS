@@ -271,14 +271,9 @@ void jim_os_module_host(const jim_module *(*open)(const void *library, uint32_t 
  * modules folder by the seed rules (the record: system/seeded); while a file there is byte for byte one of them it is
  * linked from this copy rather than read again. With no storage they are loaded into RAM. Once, before jim_os_start. */
 void jim_os_module_payload(const void *payload, uint32_t bytes);
-/* What each fixed place holds once the modules folder has been read, before the saved setup comes back: a channel's
- * source (JIM_UNIT_SYNTH, JIM_UNIT_DRUM) or a unit's place 0 (the tape, the mixer, the clock, the recorder), by id;
- * if that isn't installed, the first module of its kind, or none. Once, before jim_os_start. */
-typedef struct jim_os_default {
-    jim_unit unit;
-    const char *id;
-} jim_os_default;
-void jim_os_module_defaults(const jim_os_default *list, unsigned count);
+/* No platform names a module (ADR 0018, "The fixed places"): once the modules folder has been read and before the
+ * saved setup comes back, each fixed place (a channel's source, the tape, the mixer, the clock, the recorder) takes
+ * the first installed module of its kind; the chains start empty. */
 /* The first reading of the modules folder (the seed, the defaults) done now rather than a step a main-loop pass: for a
  * platform whose storage is ready at once (the simulator). */
 void jim_os_module_start_now(void);

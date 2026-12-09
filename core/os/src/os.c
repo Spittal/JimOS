@@ -224,17 +224,14 @@ static int has_effects(int mode)
     return !os.over && (mode == MODE_SYNTH || mode == MODE_DRUM || mode == MODE_MASTER);
 }
 
-/* The stack the mode's page is on (its page, its list), or -1: T3's effects, T4's modulators; the master's T1 its
- * effects when there is no mixer. */
+/* The stack the mode's page is on (its page, its list), or -1: T3's effects, T4's modulators. The master's T1 is the
+ * mixer, or "no mixer installed" (the owner, 2026-12-09: a page for every key that opens a module). */
 static int page_stack(int mode)
 {
     if (!has_effects(mode)) {
         return -1;
     }
-    if (os.page[mode] >= PAGE_EFFECTS) {
-        return os.page[mode] - PAGE_EFFECTS;
-    }
-    return mode == MODE_MASTER && !jim_os_slot_module(JIM_UNIT_MIXER, 0) ? STACK_EFFECTS : -1;
+    return os.page[mode] >= PAGE_EFFECTS ? os.page[mode] - PAGE_EFFECTS : -1;
 }
 
 /* The stack whose page (an effect's, a modulator's, or the empty state) the mode shows, or -1. */
@@ -513,6 +510,13 @@ static unsigned note_effects(const jim_module **list)
     return jim_audio_catalogue_of(JIM_MODULE_NOTE, list, 16u);
 }
 
+/* Is a module of `kind` installed? (ADR 0018: the "none installed" pages) */
+static int kind_installed(uint32_t kind)
+{
+    const jim_module *one[1];
+    return jim_audio_catalogue_of(kind, one, 1u) != 0u;
+}
+
 static void over_help(const jim_canvas *c, const char *what, const jim_ui_hint *hints, int n);
 
 /* ADR 0009, T4: the places a unit's modulator may move: a channel's own (its source, its effects); the master's, any
@@ -671,13 +675,23 @@ static int stack_move(int s, jim_unit unit, unsigned i, int delta)
 
 /* What the shell says of each stack. */
 static const struct {
-    const char *many, *add_row, *add_title, *choose, *empty, *list_hint;
+    const char *many, *add_row, *add_title, *choose, *empty, *list_hint, *none;
     uint8_t key;
 } stack_names[STACKS] = {
-    { "effects", "add new effect", "add effect", "choose an effect", "no effects", "effects list", JIM_UI_KEY_T3 },
+    { "effects", "add new effect", "add effect", "choose an effect", "no effects", "effects list",
+      "no effects installed", JIM_UI_KEY_T3 },
     { "modulators", "add new modulator", "add modulator", "choose a modulator", "no modulators", "mods list",
-      JIM_UI_KEY_T4 },
+      "no modulators installed", JIM_UI_KEY_T4 },
 };
+
+/* ADR 0018: nothing of a kind installed (no synth, no mixer, no effect...): the page says so, and how to add one. The
+ * same for every key that opens a module (the owner, 2026-12-09); every key on it does nothing harmful. */
+static void draw_none_installed(const jim_canvas *c, const char *what)
+{
+    const jim_ui_hint how[] = { jim_ui_note_hint("copy .jmod files into modules/"),
+                                jim_ui_note_hint("in disk mode: shift + help, storage") };
+    jim_ui_empty(c, what, how, 2);
+}
 
 /* Turns on the core's own pages over a mode: the voice bank (shift: its second layer); the sequencers list (orange). */
 static void over_turn(const jim_input *event)
@@ -757,8 +771,8 @@ static void draw_over_list(const jim_canvas *c, const char *what, const jim_ui_r
 {
     if (count) {
         jim_ui_list(c, rows, count, (int)row);
-    } else {
-        jim_ui_empty(c, empty, 0, 0);
+    } else { /* a list of what is installed of a kind: empty only when none is */
+        draw_none_installed(c, empty);
     }
     jim_ui_bar(c, mode_names[os.mode], what, (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1, 0);
     if (os.help) {
@@ -781,7 +795,7 @@ static void __attribute__((noinline)) draw_note_list(const jim_canvas *c)
     for (unsigned i = 0; i < n; i++) {
         rows[i] = (jim_ui_row){ list[i]->name, list[i] == current ? (on ? "on" : "off") : "", { 0, 0, 0 } };
     }
-    draw_over_list(c, "sequencers", rows, (int)n, os.note_row, "no sequencers", "play it",
+    draw_over_list(c, "sequencers", rows, (int)n, os.note_row, "no sequencers installed", "play it",
                    jim_ui_key_hint(JIM_UI_KEY_SEQ, "on, off", "this list"));
 }
 
@@ -794,9 +808,11 @@ static const struct {
     uint8_t kind, unit, key, fixed; /* the modules' kind, the slot's unit, the key's mark, the rows before them */
     const char *key_text;
 } slot_lists[3] = {
-    { "multitracks", "no multitracks", "use it", JIM_MODULE_TAPE, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0, "the tape" },
-    { "inputs", "no inputs", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, 0, "monitor" },
-    { "recorders", "no recorders", "use it", JIM_MODULE_RECORDER, JIM_UNIT_RECORDER, JIM_UI_KEY_COM, 0, "its page" },
+    { "multitracks", "no multitracks installed", "use it", JIM_MODULE_TAPE, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0,
+      "the tape" },
+    { "inputs", "no inputs installed", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, 0, "monitor" },
+    { "recorders", "no recorders installed", "use it", JIM_MODULE_RECORDER, JIM_UNIT_RECORDER, JIM_UI_KEY_COM, 0,
+      "its page" },
 };
 
 static int slot_list_of(int over)
@@ -1077,7 +1093,9 @@ static void __attribute__((noinline)) draw_stack_list(const jim_canvas *c, int s
         rows[i] = stack_row(s, unit, i);
     }
     rows[count] = (jim_ui_row){ stack_names[s].add_row, "", { 0, 0, 0 } };
-    if (os.row < count) {
+    if (!count && !adds) { /* none of the kind installed: nothing to list, nothing to add */
+        draw_none_installed(c, stack_names[s].none);
+    } else if (os.row < count) {
         jim_ui_list(c, rows, (int)count + 1, (int)os.row);
     } else { /* "add new": the list and, beside it, what can be added (as the browser's engines and presets) */
         const char *left[sizeof rows / sizeof rows[0]], *right[16];
@@ -1310,7 +1328,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
             os.utility_row = os.utility_row < n ? os.utility_row : n - 1;
             jim_ui_list(c, rows, n, os.utility_row);
         } else {
-            jim_ui_help(c, "no utilities installed", 0, 0);
+            draw_none_installed(c, "no utilities installed");
         }
         jim_ui_bar(c, "settings", "utilities", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 1, 0);
         if (os.help) {
@@ -1495,6 +1513,13 @@ static void draw_scene(const jim_canvas *c)
         draw_slot_list(c);
         return;
     }
+    if (os.over == OVER_NOTE && !jim_os_slot_module(mode_channel(os.mode), JIM_NOTE_PLACE) &&
+        !kind_installed(JIM_MODULE_NOTE)) {
+        jim_ui_bar(c, over_names[os.over], "none", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
+                   (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
+        draw_none_installed(c, "no sequencers installed"); /* ADR 0018: nothing to turn on */
+        return;
+    }
     if (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(os.mode))) { /* the owner: the feature off */
         jim_ui_bar(c, over_names[os.over], "off", (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
         const jim_ui_hint off[] = { jim_ui_key_hint(JIM_UI_KEY_SEQ, "turn it on", "sequencers") };
@@ -1510,9 +1535,7 @@ static void draw_scene(const jim_canvas *c)
         jim_ui_bar(c, mode_names[os.mode], "no modules", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
                    (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0,
                    (int32_t)(os.now_ms - os.notice_until) < 0 ? os.notice : 0);
-        const jim_ui_hint how[] = { jim_ui_note_hint("copy .jmod files into modules/"),
-                                    jim_ui_note_hint("in disk mode: shift + help, storage") };
-        jim_ui_empty(c, "no modules installed", how, 2);
+        draw_none_installed(c, "no modules installed");
         return;
     }
     const jim_module *module = mode_module(os.mode);
@@ -1574,13 +1597,17 @@ static void draw_scene(const jim_canvas *c)
         draw_stack_list(c, stack, unit);
         return;
     }
-    if (!module && stack < 0 && !os.over && os.mode != MODE_MASTER) { /* ADR 0018: nothing installed for this place */
-        static const char *const none[] = { "no synths installed", "no drums installed", "no tape installed" };
-        static const char *const where[] = { "copy a synth into modules/synth/", "copy a drum into modules/synth/",
-                                             "copy a tape into modules/tape/" };
-        const jim_ui_hint how[] = { jim_ui_note_hint(where[os.mode]),
-                                    jim_ui_note_hint("in disk mode: shift + help, storage") };
-        jim_ui_empty(c, none[os.mode], how, 2);
+    if (!module && stack < 0) { /* ADR 0018: nothing installed for this place (the mode's, or the page over it) */
+        static const char *const none[MODE_COUNT] = { "no synths installed", "no drums installed", "no tape installed",
+                                                      "no mixer installed" };
+        draw_none_installed(c, os.over == OVER_TEMPO   ? "no clock installed"
+                               : os.over == OVER_INPUT ? "no inputs installed"
+                               : os.over == OVER_ALBUM ? "no recorder installed"
+                                                       : none[os.mode]);
+        return;
+    }
+    if (stack >= 0 && !module && !kind_installed(stack == STACK_EFFECTS ? JIM_MODULE_EFFECT : JIM_MODULE_MODULATOR)) {
+        draw_none_installed(c, stack_names[stack].none); /* ADR 0018: an empty chain with nothing to add to it */
         return;
     }
     if (stack >= 0 && !module) { /* E100: an empty chain */
@@ -1727,7 +1754,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     os.height = height;
     jim_ui_set_safe(safe);
     jim_ui_set_screen(width, height); /* the safe-area finder measures against it */
-    os.mode = MODE_SYNTH;
+    os.mode = MODE_MULTITRACK; /* the owner (2026-12-09): "land on tape every time at start up" (or its empty page) */
     for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
         os.blank[p] = VALUE_MAX / 2;
     }
@@ -2482,8 +2509,8 @@ static int pages_key(jim_key key, int down)
                 }
                 os.over = OVER_NOTE_LIST;
             } else if (!jim_os_slot_module(c, JIM_NOTE_PLACE)) { /* none chosen yet: the first, on */
-                if (n && jim_os_put(c, JIM_NOTE_PLACE, list[0]) == 0) {
-                    os.over = OVER_NOTE;
+                if (!n || jim_os_put(c, JIM_NOTE_PLACE, list[0]) == 0) {
+                    os.over = OVER_NOTE; /* none installed: "no sequencers installed" */
                 }
             } else if (!channel_mode) { /* come from elsewhere: just its page */
                 os.over = OVER_NOTE;
@@ -2498,13 +2525,13 @@ static int pages_key(jim_key key, int down)
     case JIM_KEY_TEMPO:
         if (down) {
             jim_browser_close();
-            os.over = os.over == OVER_TEMPO ? OVER_NONE : jim_os_slot_module(JIM_UNIT_CLOCK, 0) ? OVER_TEMPO : os.over;
+            os.over = os.over == OVER_TEMPO ? OVER_NONE : OVER_TEMPO; /* none there: "no clock installed" */
         }
         return 1;
     case JIM_KEY_USB:
         if (down) {
             jim_browser_close();
-            os.over = os.over == OVER_ALBUM ? OVER_NONE : jim_os_slot_module(JIM_UNIT_RECORDER, 0) ? OVER_ALBUM : os.over;
+            os.over = os.over == OVER_ALBUM ? OVER_NONE : OVER_ALBUM; /* none there: "no recorder installed" */
         }
         return 1;
     default:
@@ -2827,10 +2854,8 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
             jim_audio_post(JIM_ACTION_SET_MONITOR, 1);
             jim_hal_log(JIM_LOG_INFO, "os", "input on");
         }
-        if (jim_os_slot_module(JIM_UNIT_INPUT, 0)) { /* ADR 0009: its module's page */
-            jim_browser_close();
-            os.over = OVER_INPUT;
-        }
+        jim_browser_close(); /* ADR 0009: its module's page ("no inputs installed" with none) */
+        os.over = OVER_INPUT;
     } else if (down && key >= JIM_KEY_SYNTH && key <= JIM_KEY_MIXER) {
         jim_browser_close(); /* Presets hook: Platform to take or redo. A mode key leaves the browser */
         os.over = OVER_NONE; /* and any page over the mode */

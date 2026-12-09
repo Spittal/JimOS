@@ -3,6 +3,8 @@
 # smear, a click freezes the spectrum (it sounds on after the keys are up, the lines held); green shifts every bin;
 # white gates (left: bands on 16ths, right: peaks); shift holds phase, scramble, blur/crush and hold. Run: jimos test. Goldens: golden/fwfft-*.png.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 down shift
 press t3
 up shift

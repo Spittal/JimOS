@@ -1,5 +1,7 @@
 # The settings page (the owner, 2026-12-01): shift + help opens it; a list, orange (enc4) scrolls as every list, white (enc3) edits (the owner, 2026-12-02); a mode key leaves it (the owner, 2026-12-02: no blue back at the top), an orange click is the next page (none yet).
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 down shift
 press help
 up shift
@@ -69,6 +71,8 @@ expect ui screensaver == JimOS
 press drum
 
 module probe                     # a synth that draws its own screen
+down synth                       # the OS starts again, on tape: to the synth page
+up synth
 expect ui probe == custom
 down shift
 press help

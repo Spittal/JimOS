@@ -1,6 +1,8 @@
 # Sampling into the sampler (M5, ADR 0009: a JIM_FLAG_INPUT source hears the platform's input, monitored or not):
 # the mic key's sampling page, a key held while the input plays two tones, then the recording played.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 instrument synth sampler
 press mic                                        # the sampler's own: its sampling page
 expect ui bar.crumbs == synth / sampler

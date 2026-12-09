@@ -4,6 +4,9 @@
 # The simulator has no module files: `privileges ask` asks as the loader would for one.
 # Run: jimos test. Golden: golden/privileges-question.png, looked at before committing.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
+wait 100ms                                  # drawn before the question covers it
 privileges ask org.example.fuzz fuzz 1234abcd
 wait 100ms
 expect log org.example.fuzz asks for privileges

@@ -4,6 +4,8 @@
 # Blue space (size and decay together, shown as the decay time), green tone, white shimmer, orange mix; shift:
 # pre-delay, low cut, motion, width. Run: jimos test. Goldens: golden/halo-*.png, looked at before committing.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 down shift
 press t3
 up shift

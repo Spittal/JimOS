@@ -1003,23 +1003,13 @@ static int __attribute__((noinline)) start(void)
     }
     { /* ADR 0018: no module is linked into the image. Its default set is a payload of module files (seed.S, made by
        * tools/mkseed.py from the image's own build; none in jimos-os-empty), written into the storage's modules folder
-       * on the first start of a new set (the seed rules), and read from there with the rest; the defaults at each place
-       * once that is done (the core gives each its memory by role: docs/memory.md), in the order they were put when
-       * they were built in: the multitrack first, so the mixer finds its tracks */
+       * on the first start of a new set (the seed rules), and read from there with the rest. The platform names no
+       * module: the core fills each fixed place with the first installed module of its kind (ADR 0018) */
         extern const uint8_t jim_seed_payload[] __attribute__((weak));
         extern const uint8_t jim_seed_payload_end[] __attribute__((weak));
         if (jim_seed_payload && (uintptr_t)jim_seed_payload_end > (uintptr_t)jim_seed_payload) {
             jim_os_module_payload(jim_seed_payload, (uint32_t)(jim_seed_payload_end - jim_seed_payload));
         }
-        static const jim_os_default defaults[] = {
-            { JIM_UNIT_TAPE, "org.jimos.tape" },
-            { JIM_UNIT_MIXER, "org.jimos.mixer" },         /* ADR 0009: the mixer key's T1 */
-            { JIM_UNIT_SYNTH, "org.jimos.gears" },         /* the keyboard plays it (E48) */
-            { JIM_UNIT_DRUM, "org.jimos.drumsynth" },      /* E98: drum mode's */
-            { JIM_UNIT_CLOCK, "org.jimos.metronome" },     /* the tempo key */
-            { JIM_UNIT_RECORDER, "org.jimos.recorder" },   /* COM: album: its ring is the album's share */
-        };
-        jim_os_module_defaults(defaults, sizeof defaults / sizeof defaults[0]);
     }
     /* The safe area (jim/ui.h): on the Samsung panel, measured with the safe-area finder on the test unit (E42):
      * columns 0-316 and rows 0-146 visible; the bezel hides columns 317-319 and rows 147-159. Other panels: all

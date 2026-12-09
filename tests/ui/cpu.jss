@@ -3,6 +3,8 @@
 # yellow from 60%, red from 80% (where the core refuses to add an effect). Where nothing measures it (the simulator,
 # but for its "cpu" command) there is no meter. Run: jimos test. Goldens: golden/cpu-*.png.
 
+down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
+up synth
 battery 94
 wait 1100ms
 expect no ui bar.cpu                        # nothing measured: no meter
