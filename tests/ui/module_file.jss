@@ -1,6 +1,6 @@
 # Module files (ADR 0018): a module added while the OS runs replaces the one of its id in place, at the next block,
-# its places keeping their values and state; unloaded, what it replaced comes back. Here the module is chef built as
-# a host library (the simulator's module file, modules/chef.so beside jimos-sim), replacing the built-in chef.
+# its places keeping their values and state; unloaded, the modules folder's version comes back. Here the module is
+# chef built as a host library (modules/chef.so beside jimos-sim), pushed into RAM over the chef the folder holds.
 # Run: jimos test. Golden: golden/module-file.png, looked at before committing.
 
 down shift
@@ -14,7 +14,7 @@ expect ui bar.crumbs == synth / 1/1 chef
 turn enc1 40                                # the low band hotter, so the values kept show
 expect ui block.enc1 == +29db
 
-# The library replaces the built-in chef where it is: the same page, the same values
+# The library replaces the folder's chef where it is: the same page, the same values
 module load chef
 wait 100ms
 expect log replaced org.jimos.chef
@@ -39,10 +39,10 @@ module load chef
 wait 100ms
 expect ui block.enc1 == +29db
 
-# Unloaded: the built-in chef back in its place
+# Unloaded: the folder's chef back in its place
 module unload org.jimos.chef
 wait 100ms
-expect log unloaded org.jimos.chef
+expect log unloaded org.jimos.chef: its file's version back
 expect ui bar.crumbs == synth / 1/1 chef
 expect ui block.enc1 == +29db
 

@@ -201,7 +201,9 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
         set_why(why, max, "too many module files loaded");
         return -1;
     }
-    if (old) {
+    if (old == m) {
+        /* the very same module (the simulator opens a library of the same bytes once): nothing to swap */
+    } else if (old) {
         const int r = jim_audio_replace(old, m);
         if (r == -2) {
             set_why(why, max, "busy: try again");
