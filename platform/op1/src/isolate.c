@@ -54,8 +54,9 @@ static uint32_t current_ctx;          /* the context page entry 13 holds (0: non
  * (every call), the main loop's in SDRAM. A main-loop call stays open across its services (jim_op1_isolate_resume). */
 typedef struct level_t {
     jim_op1_ucall_frame f;
-    const jim_op1_domain *d, *was;
-    uint32_t was_ctx, ctx, budget, spent, gates, busy;
+    const jim_op1_domain *d;
+    uint32_t ctx, budget, spent, gates;
+    volatile uint32_t busy; /* the main loop's read by the audio path's calls */
     uint32_t index, gate[10]; /* a service asked: the gate, its arguments */
 } level_t;
 static level_t audio_level;
@@ -264,8 +265,11 @@ int jim_op1_writable(const jim_op1_domain *d, uint32_t p, uint32_t bytes)
 
 static uint32_t finish(level_t *l, uint32_t status, jim_op1_ucall_result *out)
 {
-    if (l->was && (l->was != l->d || l->was_ctx != l->ctx)) {
-        install(l->was, l->was_ctx); /* an outer call's (a module's draw the audio preempted, or its service) */
+    /* E222: the windows stay as they are after a call (the next call of the same module, the audio path's next
+     * block, puts in none), unless the audio path preempted a main-loop call still open (running, or in a service):
+     * its windows back. Outside a call the core reaches the arena through entry 12 whatever the windows hold. */
+    if (l == &audio_level && main_level.busy && (current != main_level.d || current_ctx != main_level.ctx)) {
+        install(main_level.d, main_level.ctx);
     }
     l->busy = 0;
     if (out) {
@@ -339,12 +343,11 @@ uint32_t jim_op1_isolate_call(const jim_op1_domain *d, uint32_t fn, const uint32
     l->f.usp = ctx + SMALL - 24u; /* 12 bytes for the callee, 3 arguments */
     l->budget = l->f.budget = budget ? budget : 1u;
     l->f.resume = 0;
-    l->busy = 1;
     l->d = d;
     l->ctx = ctx;
-    l->was = current;
-    l->was_ctx = current_ctx;
     l->spent = l->gates = 0;
+    __asm__ volatile("" : : : "memory"); /* its domain set before the audio path can see it open */
+    l->busy = 1;
     if (current != d || current_ctx != ctx) {
         install(d, ctx);
     }
