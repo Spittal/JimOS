@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # Code that is (or may become) part of a device image.
-DEVICE_DIRS = ("core/", "engines/", "platform/", "scenarios/", "bench/")
+DEVICE_DIRS = ("core/", "modules/", "engines/", "platform/", "scenarios/", "bench/")
 DEVICE_SUFFIXES = (".c", ".h", ".S", ".s", ".ld", ".def", ".inc")
 
 OTP_MMR = (0xFFC03600, 0xFFC036FF)
@@ -518,7 +518,7 @@ def self_test() -> int:
         ("S4", TWI_READS, b"JIM_TWI_STATUS_READ(0x11, 1, \"E208\")\nJIM_TWI_READ(0x11, 0x00, 1, \"E208\")\n"),  # both
         ("S1", "core/x.c", b"#define OTP_CTL 0xFFC03600\n"),
         ("S1", "platform/op1/a.S", b"P0.H = 0xFFC0;\nP0.L = 0x3604;\n"),
-        ("S1", "engines/e/e.c", b"void (*f)(void) = (void *)0xEF00001C;\n"),
+        ("S1", "modules/e/e.c", b"void (*f)(void) = (void *)0xEF00001C;\n"),
         ("S3", "platform/op1/nand.c", b"*(volatile short *)0xFFC03700 = 1;\n"),
         ("S3", "platform/op1/src/nand_read.c", b"command(0x80);\n"),        # program, in read-only code
         ("S3", "platform/op1/src/nand_read.c", b"command(0x60u);\n"),       # erase
