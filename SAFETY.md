@@ -183,7 +183,8 @@ TE-BOOT in op1emu.
   - a module to load into RAM (ADR 0018: `jimos module push`, the file
     staged with request 4's chunks, then request 15 with its length and
     CRC-32; the core links it against its exported API and the main loop
-    loads it into SDRAM, `platform/op1/src/os_main.c`);
+    loads it into SDRAM, `platform/op1/src/os_main.c`; value 0x7E58 instead
+    of 0x7E57: that copy loads privileged, S10);
   - input events;
   - the storage's files (M6, the owner's approval, 2026-12-03: "yup!" to a
     backup and restore over USB; ADR 0011, 2026-12-04: the storage is files):
@@ -441,7 +442,9 @@ then it runs as JimOS's own code does.
   (`"privileged": true`). The grant is one of: `jimos module install
   --privileged`, `jimos module grant ID`, or a yes on the unit when a module
   asking for them first loads (no answer is a no). JimOS's default set ships
-  granted.
+  granted. While developing, `jimos module push --privileged` (S5's developer
+  command, from the owner's computer) grants the pushed copy alone: said in
+  the log, never stored, forgotten at power-off or the next push (E237).
 - **A grant is a file's.** It names the module's id and its file's CRC-32, in
   the storage's `system/privileged`. A file replaced, even with the same id,
   runs isolated until granted again. `jimos module revoke ID` takes a grant
@@ -459,9 +462,11 @@ then it runs as JimOS's own code does.
   them is an MMR the core alone touches, under S1-S4 and S8.
 - **It writes only its own memory.** The data CPLBs (ch. 6, p6-63) mark no
   page of the core's writable in user mode. Only these are:
-  - its windows in the isolation arena (SDRAM's last 4 MB): its states, its
-    bulk;
-  - the call's context page: its exchange and its stack.
+  - its windows in the isolation arena (0x03C00000 and 0x01C00000, 4 MB
+    each): its states, its bulk;
+  - the call's context page: its exchange and its stack;
+  - during its `draw` or `visual` only, the draw window (the arena's second
+    MB): its canvas's list and the UI kit's working state (E234).
 
   A write anywhere else is an exception.
 - **It has a budget.** The core timer (HRM rev 1.2 ch. 11) stops a callback
@@ -470,16 +475,18 @@ then it runs as JimOS's own code does.
   - from the main loop, 100 ms.
 - **What it asks of the core is checked.**
   - Its requests (`post`) go through the reducer after the call.
-  - A drawing call is a gate (`core/os/isolated.def`): the core checks and
-    copies every argument before carrying it out. Any pointer the core reads
-    must be memory, never an MMR. Gates run in the main loop only, during
-    `draw` and `visual`.
+  - It draws with the UI kit's own code, in its user mode, into a list in
+    its draw window. The kit calls no module code and reaches no hardware.
+    After the call the core copies the list and checks the copy before it is
+    played: every call's kind and length, every clip, fill and image clamped
+    to the module's area, every text ended, every path's words, every image's
+    pixels memory, never an MMR (`jim_list_check`, E234). **The worst a bad
+    module can do is draw anything inside its own area, for a frame.**
   - No service writes an MMR on its behalf.
-  - What the core can't check yet is denied to isolated modules: they load
-    only with privileges.
-- **A fault, an overrun or a refused gate stops it.** The call returns to the
-  core and the module is never entered again. Its name and what it did go to
-  the log and the screen. It is unloaded and the OS goes on, audio included.
+- **A fault, an overrun or a list the library can't have written stops
+  it.** The call returns to the core and the module is never entered again.
+  Its name and what it did go to the log and the screen. It is unloaded and
+  the OS goes on, audio included.
 - **What the core restores** after every call:
   - the loop and circular-buffer registers;
   - CYCLES (writable in user mode, p21-29; S8's waits count on it);
@@ -489,12 +496,13 @@ then it runs as JimOS's own code does.
 - **Enforced by:**
   - the user-mode call and its handlers (`platform/op1/src/isolate_entry.S`,
     `isolate.c`, `crash_entry.S`), the CPLB tables (`cache.c`);
-  - the loader (`core/os/src/modules.c`, `isolate.c`, `gates.c`,
-    `privilege.c`);
-  - the test image `jimos-os-isolatetest` (E220-E222). Each of these is
+  - the loader (`core/os/src/modules.c`, `isolate.c`, `privilege.c`) and
+    the list's check (`core/gfx/src/list.c`);
+  - the test image `jimos-os-isolatetest` (E220-E222, E234). Each of these is
     caught on the unit: a module reading an MMR, writing the core's memory,
-    spinning on the audio path and in the main loop, moving CYCLES, a gate
-    from the audio path and a gate given an MMR.
+    spinning on the audio path and in the main loop, moving CYCLES, having
+    the kit write outside its window for it, writing outside it while
+    drawing, leaving a list of no kind, and drawing an image at an MMR.
 
 ## Changing these rules
 
