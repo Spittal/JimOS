@@ -55,47 +55,59 @@ changes: a module whose grant came or went loads again at once. A replaced file 
    A return is a stub's EXCPT 15, a fault any other exception taken in user mode, an overrun the timer; each records
    why, repairs CYCLES and RAISEs the levels back. A call's frame is static, one a level (the audio path's in L1, the
    main loop's in SDRAM), off the caller's stack.
-3. **Memory.** The **isolation arena** is SDRAM's last 4 MB (0x03C00000; `.slow` ends below it, op1.ld asserts it;
-   docs/memory.md). Its first MB in 4 KB pages: page 0 the audio path's context, page 1 the main loop's (each the
-   call's exchange, then its user stack: 1 KB audio, 1.5 KB main), pages 2-255 small homes; MB 1-3 big homes or bulk
-   (1 MB each). A module's **home** holds its states (a 4 KB page when four places' fit, else a 1 MB page), its bulk
-   inside a big home or in a 1 MB page of its own (at most 1 MB: ADR 0013 lets it have less). DCPLB entries 13-15 are
-   the call's windows (the context page, the home, the bulk), write-back; entry 12 the core's own 1 KB view of the
-   arena. The windows stay after a call: the next call of the same module puts in none (E222).
+3. **Memory** (E235). The **isolation arena** is two 4 MB pages: SDRAM's last 4 MB (0x03C00000; `.slow` ends below
+   it, op1.ld asserts it) and 0x01C00000, the 4 MB above the bulk (bulk.h: 27 MB, was 31; docs/memory.md). The
+   first's MB 0 in 4 KB pages: page 0 the audio path's context (its exchange, then a 1 KB user stack), pages 1-255
+   small homes and bulks; its MB 1 the **draw window** (below) and, in its last 4 KB, the main loop's context (1.5 KB
+   stack); its MB 2-3 and the second page's MB 0-3: six 1 MB pages for big homes and bulks, or the second page whole
+   for a bulk over 1 MB. A module's **home** holds its states (a 4 KB page when four places' fit, else a 1 MB page);
+   its **bulk** as asked, in the smallest page that holds it (inside a big home if both fit; else 4 KB, 1 MB, or 4 MB;
+   less if none is free, as ADR 0013 allows). Up to 32 modules isolated at once (`JIM_ISOLATED_MAX`). DCPLB pages are
+   1 KB, 4 KB, 1 MB or 4 MB, aligned to their size, and never overlap (PRM rev 2.2 p6-53, p6-63; EXCAUSE 0x27).
+   Entries 13-15 are the call's windows (the context page, the home, the bulk), write-back; entry 12 the core's own
+   1 KB view of the arena. The windows stay after a call: the next call of the same module puts in none (E222); the
+   core's exchange is reached through them, put in before it writes there (E236). **State in L1 isn't possible:**
+   entry 0 is one locked 4 MB page over both L1 data banks and the scratchpad (the supervisor stack), and a window
+   inside it would overlap it; splitting entry 0 into pages around a window would take about seven more entries out of
+   the ten the miss handler rotates through. The next best is what this is: write-back cached SDRAM.
 4. **The exchange.** What the module may write, it is handed in the call's context page: `process()`'s outputs (and
    its inputs when in place), `show()`'s text, `save()`'s bytes, `notes()`, ...; the core copies them back, checked
    (lengths, ranges). The descriptor's pointers are checked to lie in the module's block at load.
 5. **Requests.** `config.post` puts a request in the call's queue (in the exchange); the core posts them after the
    call, and the reducer decides, as for any module (principle 6).
-6. **Gates.** A drawing call is a gate (`core/os/isolated.def`, `isolate_gates.S`): `EXCPT 14` with the gate's number;
-   the call stops at the gate (status SERVICE), the core checks and copies its arguments (`gates.c`: the canvas must be
-   the one handed to the call, strings end within 256 bytes, a path's words are copied and checked by `jim_path_check`,
-   images and arrays must be readable memory, never an MMR) and draws in supervisor mode, then resumes the module
-   (`jim_op1_isolate_resume`). Only during `draw()` and `visual()` (`run_served`): from the audio path, or from any
-   other callback, a gate is refused and the module stopped.
-7. **A fault, an overrun or a refused gate** marks the module dead: never entered again (an effect passes its input,
+6. **Drawing** (E234). `draw()` and `visual()` run the UI kit's own code in the module's user mode. The kit writes,
+   besides the canvas, only working state reached through core-owned pointers (`path.c`'s shape, halves, band and
+   cells; `ui.c`'s record), which the core points into the **draw window** for the call (`jim/gfx_work.h`,
+   `jim/ui_work.h`). The module's canvas is a list canvas there (its list begins with a clip to its area). For that
+   call only, entry 13 is the window's whole MB, user-writable; around it the same MB without user writes, so the
+   core's work there takes one entry. The kit calls no module code and reaches no hardware. Once the call is back,
+   the core copies the list into the frame's and checks the copy where the module can't reach it
+   (`jim_list_join`, `jim_list_check`: every call's kind and length, every clip, fill and image clamped to the
+   module's area, every text ended in its call, every path's words checked and its box rewritten, every image's
+   pixels readable memory, never an MMR); in a strip (the frame's list overflowed) the list is checked in the window
+   and played. A list the library can't have written marks the module dead. **The worst a module can do on screen
+   is draw anything inside its own area, for a frame.**
+7. **A fault, an overrun or a bad list** marks the module dead: never entered again (an effect passes its input,
    a source is silent). The main loop names it in the log and on screen ("chef stopped: wrote outside its memory
    (...) at ..., unloaded; the rest plays on") and the loader unloads it.
 8. **What an isolated module can't be yet:** a tape, a mixer, a recorder or a utility, or have the tracks, album or
-   live-load flags (their core interfaces hand it pointers into the core's state); a module importing a denied export
-   (below). The loader refuses it, saying it needs privileges and why.
+   live-load flags (their core interfaces hand it pointers into the core's state). The loader refuses it, saying it
+   needs privileges and why.
+9. **A pushed copy, privileged** (E237). `jimos module push MODULE --privileged` (request 15's value 0x7E58, a
+   developer command from the owner's computer: SAFETY.md S5) loads that copy privileged: the owner's grant for it
+   alone, said in the log ("privileged: the owner's grant for this pushed copy"). Nothing is written to the grants;
+   power-off or the next push forgets it.
 
-### The exports, isolated (core/os/isolated.def; tools/gen_exports.py checks every name there is an export)
+### The exports, isolated
 
-| Status | Exports |
-|---|---|
-| **pure**: the same function, run in user mode (it reads anything readable and writes only what it's handed) | the C runtime (`__divsi3`, `__modsi3`, `__udivsi3`, `__umodsi3`, `__umulsi3_highpart`, `memcpy`, `memset`); strings (`jim_str_copy`, `_append`, `_equal`, `jim_decimal`, `jim_hex`); DSP and audio (`jim_fft*`, `jim_ifft`, `jim_svf_design`, `_damping`, `jim_blep_norm_for`, `jim_sine_table`, `jim_sine_mix_block_bfin`, `q31_mul_q15_block_bfin`, `jim_sample_*`, `jim_voice*`, `jim_voices_*`, `jim_note_*`, `jim_pitch_*`, `jim_drum_env_*`, `jim_groove_*`); path building (`jim_move`, `jim_line_to`, `jim_curve_to`, `jim_close`, `jim_arc`, `jim_circle`, `jim_rect_path`, `jim_path_check`); lists the module owns (`jim_list_canvas`, `_same`, `_same_rows`, `_bands_make`, `_band_same`); reading the UI kit and names (`jim_ui_count`, `_find`, `_item_at`, `_item_visible`, `_animated`, `_encoder_colour`, `_track_colour`, `_key_name`, `_meter_db`, `_time`, `_page_area`, `_safe`, `_screen`, `_hints_scroll_max`, `_logo_pieces`, `jim_text_width`, `jim_glyph`, `jim_blend`, `jim_key_*`, `jim_encoder_*`) |
-| **gate**: the core carries it out, its arguments checked | `jim_fill`, `jim_frame`, `jim_image`, `jim_text`, `jim_stroke`, `jim_fill_path`, `jim_fill_path_solid`, `jim_ui_arrow`, `jim_ui_bar`, `jim_ui_confirm`, `jim_ui_icon`, `jim_ui_icon_shift`, `jim_ui_key_icon`, `jim_ui_logo`, `jim_ui_mark`, `jim_ui_mark_sized`, `jim_ui_note`, `jim_ui_scope` |
-| **substitute**: an isolated variant | `jim_path_begin` (with no words: the main context page's 512, not the core's), `jim_path_scratch` (ignored: the filler's cells are the core's to lend) |
-| **denied** (privileged only, for now: structures of pointers the core would follow, their checks not written) | `jim_list_play`, `jim_ui_begin`, `jim_ui_big`, `jim_ui_block_draw`, `jim_ui_blocks`, `jim_ui_columns`, `jim_ui_empty`, `jim_ui_help`, `jim_ui_hints`, `jim_ui_list`, `jim_ui_logo_part` |
+Every export works isolated (E234): an isolated module links against the same table as a privileged one. Pure
+functions run as they are; the UI kit and the drawing library run as they are too, writing only the draw window.
+Services that write the core's state are requests (post); none writes an MMR for a module. (E221-E224's gates,
+`isolated.def`'s substitutes and denials, are gone.)
 
-Services that write the core's state are requests (post) or gates; none writes an MMR for a module.
-
-Drawing: a **gate** each call rather than a list or a window the module writes and the core replays. Measured (E221):
-a gate costs about 2 400-3 300 cycles (a jim_ui_note made directly: 55), so a page of ~100 drawing calls costs
-about 0.75 ms of a 23.8 ms frame; chef's page, isolated, draws in 5.02 ms against 4.66 ms privileged and keeps the panel's
-full 42 frames a second (E224). A buffer the module fills would save the gates' entries but needs every structure
-re-validated at replay; the gates were cheaper to make safe and are cheap enough.
+Drawing: a **window and a checked list** rather than a gate a call. The gates cost 2 400-3 300 cycles each and left
+most of the kit (blocks, lists, help, columns) denied; the list is checked once a call, every structure in it
+validated before it is played, and the whole kit is the module's.
 
 ## Costs (the unit; core clock 400 MHz; one block of 128 frames = 1.16 M cycles; 1 per mille = 1 160 cycles a block)
 
@@ -103,20 +115,24 @@ re-validated at replay; the gates were cheaper to make safe and are cheap enough
 |---|---|
 | an empty callback, isolated, from the audio path | 729-976 min (E222; varies with the image's layout) |
 | the same, called directly | 1 |
-| an empty callback, isolated, from the main loop | 687 (738 before E222's lazy windows) |
-| a gain over 128 frames, isolated / direct, mean | 3 950 / 1 400-1 880 |
-| a gate (jim_ui_note), isolated / direct | 2 400-3 300 / 55 |
+| an empty callback, isolated, from the main loop | 631-632 (E236) |
+| a gain over 128 frames, isolated / direct, min (E236's image) | 1 460-2 950 / 780-880 |
+| a draw() with nothing in it, isolated: the window, the check, the join (E236) | 4 000 |
+| a draw() of 20 fills, texts and strokes (61 list calls), isolated / direct, min (E236) | 167 500 / 138 700 |
+| the FM page drawn (input_radio's `visual`), frame mean: isolated / privileged (E236) | 577-583 us / 442-448 us |
+| input_radio's audio, per mille: isolated / privileged (E236) | 13 / 5 |
 | **chef** (FM chords through it), per mille of the audio: isolated / privileged | **136 / 136** (E224) |
-| chef's page drawn, mean: isolated / privileged | 5.02 ms / 4.66 ms, 42 frames a second both |
 
 A module's own code runs at full speed: the same instructions from the same cache. What costs is getting in and out,
-and gates. For chef the difference is under the meter's 1 per mille.
+and, for drawing, the list's check and copy (about 20 % on a heavy page). For chef the difference is under the meter's 1 per mille.
 
 ## Consequences
 
 - SAFETY.md S10 (accepted 2026-12-08) is the rule; this ADR the design.
-- `.slow` is 4 MB smaller (the arena): the shared big memory has 4 MB less; the tape and the album get what they got.
-- `jimos module install --privileged | grant | revoke | list | info` (tools/jimos_module_loader.py).
+- `.slow` is 4 MB smaller (the arena's first page); the bulk is 4 MB smaller (its second, E235): the tape's tracks
+  27 MB, about 39 s of its eight tracks (was 45 s).
+- `jimos module push --privileged`, `install --privileged | grant | revoke | list | info`
+  (tools/jimos_module_loader.py).
 - Isolated modules' globals are read-only (writes fault): the ABI already says modules own no memory.
 
 ## What it doesn't cover yet
@@ -126,5 +142,9 @@ and gates. For chef the difference is under the meter's 1 per mille.
 - **DMA.** Nothing DMAs into the arena; a service that started DMA for a module would have to check its target.
 - **The instruction side:** a module may jump anywhere readable in user mode, including the core's code; it then
   runs that code in user mode, with the same fences. ICPLB user bits could narrow it to its own code.
-- **The denied exports and kinds** above, until their checks or requests are written.
+- **The kinds** above, until their requests are written.
+- **A home over 4 KB takes a 1 MB page** (DCPLB page sizes jump from 4 KB to 1 MB): six such modules at once. Windows
+  mapped on demand from a per-call table (the miss handler's) would lift it.
+- **Misses left** (E236): an audio-path call that preempts a main-loop call reaches its exchange through entry 12
+  (about 26 a second with the FM page on screen; none privileged).
 - **Anomaly 05000443** (IFLUSH at a loop's end stalls the core): a static check should refuse IFLUSH in a `.jmod`.

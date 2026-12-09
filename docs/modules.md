@@ -301,13 +301,17 @@ A module file runs **isolated** unless the owner granted it **privileges** ([ADR
 SAFETY.md S10).
 
 **Isolated**, each callback runs in the processor's user mode:
-- It writes only its own memory: its states and bulk, from the isolation arena, and what the call hands it.
+- It writes only its own memory: its states and bulk, from the isolation arena, and what the call hands it. States
+  go in a 4 KB page if four places' fit, else a 1 MB page (six of those at once); bulk as asked, up to 4 MB (E235).
 - It reaches no hardware, and it has a time budget.
 - One that faults or overruns is stopped and unloaded, named on screen, and the rest plays on.
-- It draws through gates: the core draws for it once the arguments are checked (`core/os/isolated.def`).
+- It has the whole UI kit: `draw()` and `visual()` run the kit's own code in user mode, into a list in its draw
+  window, which the core checks before it joins the frame (E234). The worst a bad module can draw is anything inside
+  its own area, for a frame.
 - Its `post()` requests and log lines are taken after the call.
-- On the unit, an isolated call costs about 700-1000 cycles to get in and out. chef, isolated or privileged, costs the
-  same per mille (E224).
+- On the unit, an isolated call costs about 630-1000 cycles to get in and out; a drawing call about 4 000 more, plus
+  the list's check (a heavy page about 20 % over privileged: E236). chef, isolated or privileged, costs the same per
+  mille (E224).
 
 **Privileged**, a module runs exactly as JimOS's own code: direct calls, memory by role.
 
@@ -321,12 +325,13 @@ SAFETY.md S10).
 - A grant is bound to the file's CRC-32, so a new build of the module runs isolated until it is granted again. The
   grants are kept in the storage's `system/privileged`.
 - JimOS's default set ships granted (the seeder grants each file it writes).
+- While developing, `./jimos module push MODULE --privileged` runs the pushed copy privileged: the owner's grant for
+  that copy alone, said in the log, never stored; power-off or the next push forgets it (E237).
 - What an isolated module can't (yet) do:
   - be a tape, a mixer, a recorder or a utility;
-  - have the tracks, album or live-load flags;
-  - call the exports `isolated.def` denies.
+  - have the tracks, album or live-load flags.
 
-  The loader refuses such a module, saying it needs privileges and which call.
+  The loader refuses such a module, saying it needs privileges and why. Every export works isolated.
 - Isolated, `config->idle_scratch`, `audio_scratch` and `samples` are null: use your state and bulk.
 - `./jimos module list --target device` says which module runs how. `./jimos module info X.jmod --target device` says
   whether a file asks for privileges and whether the unit granted them.

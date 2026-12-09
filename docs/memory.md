@@ -40,10 +40,11 @@ while it is used. L1 is still faster when the cache is busy (a sampler streaming
 
 | Region | Size | Holds |
 |---|---|---|
-| below the code | 31 MB | the multitrack's share (the tape asks 40 MB, gets 31: about 45 s of eight tracks) |
+| below the code | 27 MB | the multitrack's share (the tape asks 40 MB, gets 27: about 39 s of eight tracks; E235: 31 MB and 45 s before the isolation arena's second page) |
+| the isolation arena's second page | 4 MB | 0x01C00000-0x01FFFFFF (E235, ADR 0019): six 1 MB pages with the first page's two, or one 4 MB bulk, for isolated modules; the bulk ends below it (bulk.h, op1.ld) |
 | `.slow` | 16.4 MB | the album's share (6 MB); shared: samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs, Gears' screen (85 KB, E157) |
 | `.slow`'s top | 4.5 MB | the storage's index and write queue (ADR 0011) |
-| the isolation arena | 4 MB | SDRAM's last 4 MB, 0x03C00000 (ADR 0019): isolated module files' own memory (their states and bulk) and the two context pages (each a call's exchange and user stack). `.slow` ends below it and is 4 MB smaller for it (os_main.c; op1.ld asserts it): the shared part (samplers, the library, delays, reverbs) has 4 MB less; the tape (31 MB) and the album (6 MB) get what they got (E223) |
+| the isolation arena | 4 MB | SDRAM's last 4 MB, 0x03C00000 (ADR 0019): isolated module files' own memory (their small states and bulks in 4 KB pages, two 1 MB pages), the draw window (1 MB, E234) and the two context pages (each a call's exchange and user stack). `.slow` ends below it and is 4 MB smaller for it (os_main.c; op1.ld asserts it): the shared part (samplers, the library, delays, reverbs) has 4 MB less; the tape (31 MB) and the album (6 MB) get what they got (E223) |
 | `.disk` | 3 MB | disk mode's (E159): the volume's FATs and root, the cluster map, the snapshot, the spool's open segment |
 | module code | 579 KB | from the image's code's end (0x6F380) to 1 MB: every module file's code and constants (ADR 0018); the default set takes 360 KB (E225) |
 | `.sdram_rodata.seed` | 421 KB | the default set's payload (0x02000000-0x020694DC), seeded into the modules folder (ADR 0018); none in `jimos-os-empty` |

@@ -10156,6 +10156,71 @@ still plays); new goldens `no-mixer.png` and `no-effects-installed.png`, `no-mod
 `test_relocate` failed once in a full `check.sh` (the "state points into itself" scan, for gears, sine and sampler)
 and passed in every run after, alone and in `check.sh`: an address-dependent heuristic, not these changes; open.
 
+## E234: Isolated modules draw with the whole UI kit, into a window the core checks (2026-12-09)
+
+The gates (E221-E224) are gone: an isolated module's `draw()` and `visual()` run the UI kit's own code in user mode.
+What the kit writes besides the canvas is reached through core-owned pointers (`path.c`'s `wk`, `ui.c`'s `ui`),
+pointed for the call into the **draw window** (the arena's MB 1, `jim/gfx_work.h`, `jim/ui_work.h`); the module's
+canvas is a list canvas there. DCPLB 13 is the window's whole MB for that call (user-writable), and the same MB without
+user writes around it (E236). The list is then copied into the frame's and checked there (`jim_list_join`,
+`jim_list_check`), or checked in place and played into a strip. Every export links for an isolated module (no
+`isolated.def`). The manual: PRM rev 2.2 p6-53 (page sizes, alignment), p6-63 (CPLB_USER_RD/WR), p3-4 (MMRs in user
+mode). path.c's indirection cost draw() 12 and walk() 8 bytes of stack; `sweep()` out of line gives 20 back (opto's
+visual 1204 again, within JIM_MODFILE_STACKS); the main loop's worst case 3672 of 4080, 408 free. The kit's and
+path.c's initialised data moved to SDRAM (L1 A had 32 bytes too few in jimos-os-isolatetest).
+
+**jimos-os-isolatetest on the unit** (RAM run): every bad module stopped, the sentinel unchanged, the audio on (good
+failed 0): bad_mmr (0x23 at FFE05000), bad_write (0x23 at FF80007C), bad_spin (overrun, 0.5 ms), bad_spin_main
+(overrun, 40 001 713 cycles), bad_clock (CYCLES moved 2 527), stack_main right. The new drawing ones, each through the
+core's `jim_isolated_draw`: **bad_draw_out** (its canvas's list pointed at the core's sentinel, then `jim_fill`: the
+kit's own write, made for it in user mode, "wrote outside its memory (FF80007C) at FFA056D2", in L1 list code),
+**bad_draw_write** (writes the sentinel while its window is open: FF80007C), **bad_list** (a call of no kind) and
+**bad_image_mmr** (an image at SWRST): "drew what the library can't have"; each added 0 calls to the frame, and 0 when
+called again (dead); kit_draw after them still drew its 61 calls. Host: `test_isolate` checks clamping, refusals,
+the join and the moved working state (same pixels).
+
+## E235: Real memory for isolated modules: two arena pages, bulk as asked, 32 at once (2026-12-09)
+
+The arena is two 4 MB pages: 0x03C00000 and 0x01C00000 (the bulk's top 4 MB: `JIM_OP1_BULK_BYTES` 31 -> 27 MB, the
+tape's share 31 -> 27 MB, about 45 -> 39 s of eight tracks; `.slow`, the album and the shared pools unchanged). Homes:
+a 4 KB page (255 of them) or a 1 MB page (six); bulk in the smallest page that holds it: 4 KB, 1 MB, or the second
+page's 4 MB whole. `JIM_ISOLATED_MAX` 16 -> 32. The miss handler excludes both pages (crash_entry.S). State in L1: not
+possible (entry 0 is one locked 4 MB page over both banks and the scratchpad; a window in it overlaps it, and pages
+around one would cost about seven of the rotation's ten entries): write-back SDRAM instead. On the unit, the 35-file
+default set all isolated (no grants): 22 loaded isolated; refused: five with a home over 4 KB once the six 1 MB pages
+were taken (collage, drumsampler, drumsynth, gears, hottub, then sampler: "no room in the isolation arena"), and the
+kinds an isolated module can't be. Open: metronome refused, "a choice's name is outside its file" (the descriptor
+check; not this change's). Cost of a gain over 128 frames, from the audio path: isolated 1 460-2 950 min, direct
+780-880.
+
+## E236: The cache misses of isolated calls, found and mostly fixed (2026-12-09)
+
+`crash_entry.S` now keeps the PCs of the last 16 misses (cache.c's `jim_op1_dcplb_recent`; the 10 s audio line says
+the last two). Before: kit_draw (20 fills, texts, strokes; 61 calls) isolated 1 828 DCPLB misses a call, 444 000
+cycles against 138 300 direct: the core's work in the window around the call went through entry 12's single 1 KB
+page, thrashing between the list's head and its words (`jim_list_append`, `jim_list_check`). Fixes: the window's MB
+in entry 13 without user writes around the call (one entry); the list copied first, then checked in core memory
+(one read of the window); the call's windows put in before the core writes the exchange (`ops->exchange(domain)`).
+After: 0.16 misses a call, **167 500 cycles isolated against 138 700 direct**; an empty drawing call 4 000 cycles. The
+FM page (input_radio isolated, its `visual` and `show`) with belt isolated: dmiss **1 300 a 10 s before, 261
+after**, 0 with the radio privileged; what's left is an audio call preempting a main-loop call (its exchange through
+entry 12: restoring the main loop's windows there would need a hook when a dead module's call is skipped). The FM
+page's frame, mean: **577-583 us isolated, 442-448 us privileged**; its audio 13 per mille isolated, 5 privileged.
+
+## E237: `jimos module push --privileged` (2026-12-09)
+
+Request 15's value 0x7E58 loads the staged file as 0x7E57 does, privileged: the owner's grant for this pushed copy
+alone (S5's developer command), never stored; privileges_again leaves it be. On the unit: "org.jimos.input.radio:
+privileged: the owner's grant for this pushed copy (push --privileged)", "replaced org.jimos.input.radio (usb),
+privileged".
+
+**The unit's storage**: jimos-os-isolatetest carries the default set's payload, and its RAM runs wrote it: 35 module
+files in `modules/`, `system/seeded`, and `system/privileged` rewritten with their grants. Removed again; the mixer's
+file (ABI 7, 0.1.4's) was never touched; `system/privileged` rewritten with the mixer's line alone, from its file's
+CRC (`0899280d org.jimos.mixer`; the file before had that line, as far as the record shows). `live/setup` was
+written by the runs (the FM radio chosen): it isn't the 0.1.4 one it replaced. Next time: `jimos backup` first, and
+jimos-os-empty for runs that don't need the payload.
+
 ## E239: The library's surface, designed: 126 exports to 88 (2026-12-09)
 
 The export table (`core/os/exports.def`, what a module file may import) was every name in the published headers. ADR
