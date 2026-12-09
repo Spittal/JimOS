@@ -134,6 +134,28 @@ def descriptors(g, fields):
     return by_field
 
 
+def module_file_stacks():
+    """jim/modfile.h's JIM_MODFILE_STACKS: field -> the stack a module file's callback may take (ADR 0018)."""
+    text = open(os.path.join(ROOT, "core/os/include/jim/modfile.h")).read()
+    fields = re.search(r"#define JIM_MODFILE_FIELDS \d+u /\*(.*?)\*/", text, re.S).group(1).replace("*", " ").split()
+    values = [int(v) for v in re.search(r"#define JIM_MODFILE_STACKS\s*\\?\s*\{([^}]*)\}", text).group(1).split(",")]
+    if len(fields) != len(values):
+        raise SystemExit("check_stack: jim/modfile.h's JIM_MODFILE_STACKS doesn't match its fields")
+    return dict(zip(fields, values))
+
+
+def with_module_files(g, by_field):
+    """ADR 0018: a module file loaded while the OS runs isn't in the image, so every field also counts as one whose
+    callback takes exactly what a module file may there (jim/modfile.h; tools/mkjmod.py and the loader refuse a
+    module over it)."""
+    for field, limit in module_file_stacks().items():
+        title = f"(a module file's {field})"
+        g.frames[title] = limit
+        g.kinds[title] = "static"
+        by_field.setdefault(field, set()).add(title)
+    return by_field
+
+
 PUSH_MULTI = re.compile(r"\[--SP\] = \((?:R7:(\d))?(?:, )?(?:P5:(\d))?\)")
 SP_DOWN = re.compile(r"SP \+= -(0x[0-9a-f]+|\d+);")
 LINK = re.compile(r"LINK (0x[0-9a-f]+);")
@@ -142,43 +164,57 @@ LINK = re.compile(r"LINK (0x[0-9a-f]+);")
 class Image:
     """The image's functions: where each is (a static one under its file), and its prologue's stack."""
 
-    def __init__(self, elf):
+    def __init__(self, elfs):
+        """`elfs`: the image, or several (the image and a module file's object, ADR 0018: tools/mkjmod.py)."""
         tools = os.path.join(ROOT, ".cache/toolchain/bfin/bin/bfin-elf-")
-        syms = subprocess.run([tools + "readelf", "-s", "--wide", elf], capture_output=True, text=True,
-                              check=True).stdout
-        self.at = {}  # FILE:NAME (static) or NAME (global) -> address
-        current = None
-        for line in syms.splitlines():
-            f = line.split()
-            if len(f) < 8:
-                continue
-            if f[3] == "FILE":
-                current = os.path.realpath(f[7]) if f[7].startswith("/") else f[7]
-            elif f[3] == "FUNC" and f[7].startswith("_"):
-                name, addr = f[7][1:], int(f[1], 16)
-                self.at[(current + ":" + name) if f[4] == "LOCAL" else name] = addr
-        dis = subprocess.run([tools + "objdump", "-d", "--no-show-raw-insn", elf], capture_output=True, text=True,
-                             check=True).stdout
-        self.body = {}  # address -> its first instructions
-        addr, lines = None, []
-        for line in dis.splitlines():
-            m = re.match(r"^([0-9a-f]+) <[^>]+>:$", line)
-            if m:
-                if addr is not None:
-                    self.body[addr] = lines
-                addr, lines = int(m.group(1), 16), []
-            elif addr is not None and len(lines) < 40 and "\t" in line:
-                lines.append(line.split("\t", 1)[1])
-        if addr is not None:
-            self.body[addr] = lines
+        self.first = {}  # FILE:NAME (static) or NAME (global) -> its first instructions
+        for elf in [elfs] if isinstance(elfs, str) else elfs:
+            syms = subprocess.run([tools + "readelf", "-s", "--wide", elf], capture_output=True, text=True,
+                                  check=True).stdout
+            at = {}  # FILE:NAME or NAME -> (section index, address)
+            current = None
+            for line in syms.splitlines():
+                f = line.split()
+                if len(f) < 8:
+                    continue
+                if f[3] == "FILE":
+                    current = os.path.realpath(f[7]) if f[7].startswith("/") else f[7]
+                elif f[3] == "FUNC" and f[7].startswith("_"):
+                    name = f[7][1:]
+                    at[(current + ":" + name) if f[4] == "LOCAL" else name] = (f[6], int(f[1], 16))
+            dis = subprocess.run([tools + "objdump", "-d", "--no-show-raw-insn", elf], capture_output=True,
+                                 text=True, check=True).stdout
+            body = {}  # (section, address) -> its first instructions
+            sections = {}  # a section's name -> its index (objdump names, readelf numbers)
+            for line in subprocess.run([tools + "readelf", "-S", "--wide", elf], capture_output=True, text=True,
+                                       check=True).stdout.splitlines():
+                m = re.match(r"\s*\[\s*(\d+)\]\s+(\S+)", line)
+                if m:
+                    sections[m.group(2)] = m.group(1)
+            sec, addr, lines = None, None, []
+            for line in dis.splitlines():
+                m = re.match(r"^Disassembly of section (\S+):$", line)
+                if m:
+                    sec = sections.get(m.group(1))
+                    continue
+                m = re.match(r"^([0-9a-f]+) <[^>]+>:$", line)
+                if m:
+                    if addr is not None:
+                        body[addr] = lines
+                    addr, lines = (sec, int(m.group(1), 16)), []
+                elif addr is not None and len(lines) < 40 and "\t" in line:
+                    lines.append(line.split("\t", 1)[1])
+            if addr is not None:
+                body[addr] = lines
+            for title, where in at.items():
+                self.first.setdefault(title, body.get(where, []))
 
     def prologue(self, title):
         """(bytes pushed before the body runs, whether RETI is pushed), or (None, None) if not in the image."""
-        addr = self.at.get(title)
-        if addr is None:
+        if title not in self.first:
             return None, None
         pushed, reti = 0, False
-        for ins in self.body.get(addr, []):
+        for ins in self.first[title]:
             if ins.startswith(("RTS", "RTI", "RTN", "JUMP", "CALL", "IF ")):
                 break
             if "[--SP] = RETI" in ins:
@@ -313,7 +349,7 @@ def main(argv):
               f"{missing[0]}...")
         return 1
     elf = os.path.join(build, image)
-    walk = Walk(g, descriptors(g, module_fields()), listed, assembly, Image(elf), recursion)
+    walk = Walk(g, with_module_files(g, descriptors(g, module_fields())), listed, assembly, Image(elf), recursion)
     walk.unreached = {title_for(k, g) for k in listed_file.get("unreached", {})}
     handlers = []
     for path in {w.rsplit(":", 2)[0] for w in g.where.values() if w}:

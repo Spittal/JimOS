@@ -1,0 +1,95 @@
+/*
+ * Module files (ADR 0018): a module built apart from the image, as a `.jmod`, loaded while the OS runs. Our own format,
+ * written by tools/mkjmod.py from the module's Blackfin object:
+ *
+ *   header (JIM_MODFILE_HEADER bytes, little-endian; ADR 0016 section 2)
+ *     0  "JMOD"                    32  bulk_size               72  relocations (file offset)   104 code bytes
+ *     4  header version, 16 bits   36  bulk_min                76  their count                 108 rodata (block offset)
+ *     6  header bytes, 16 bits     40  flags                   80  imports (file offset)       112 data (block offset)
+ *     8  file bytes                44  state_version, 16 bits  84  their count                 116 bss (block offset)
+ *    12  CRC-32 of bytes 16..end   46  0, 16 bits              88  strings (file offset)       120 0 (4 bytes)
+ *    16  abi                       48  version (major.minor.patch, a byte each, from bit 16)
+ *    20  kind                      52  image (file offset)     92  their bytes
+ *    24  state_size                56  image bytes             96  id (strings offset)
+ *    28  state_align               60  block bytes (image and the zeroed bss after it)
+ *                                  64  block alignment         100 name (strings offset)
+ *                                  68  the descriptor (block offset)                       124 stacks (file offset)
+ *   the image: code, read-only data, data (the block's first `image bytes`)
+ *   relocations: 12 bytes each: where (block offset), type (JIM_RELOC_*), 0, target (an import's index, or
+ *                JIM_RELOC_BASE: the block's own address), addend (signed)
+ *   imports: a 32-bit strings offset each: the name, which must be in the core's export table (core/os/exports.def)
+ *   strings: the id, the name and the imports' names, each ending in 0
+ *   stacks: JIM_MODFILE_FIELDS 16-bit counts: the stack each callback takes with what it calls (0: none)
+ *
+ * The block is one piece of memory: its code runs where it lands, so on the unit it is placed where a built-in module's
+ * code is (SDRAM through the instruction cache, within a CALL's reach of the core's L1 code: ADR 0013, E109). Every
+ * call into the core is a direct CALL, patched at load time; nothing goes through a table on the audio path.
+ *
+ * Portable: the patching is byte arithmetic, tested on any host; only running the result needs a Blackfin.
+ */
+#ifndef JIM_MODFILE_H
+#define JIM_MODFILE_H
+
+#include <stdint.h>
+
+#include "jim/module.h"
+
+#define JIM_MODFILE_MAGIC 0x444F4D4Au /* "JMOD" as bytes */
+#define JIM_MODFILE_VERSION 1u
+#define JIM_MODFILE_HEADER 128u
+#define JIM_MODFILE_RELOC 12u
+#define JIM_MODFILE_MAX (256u * 1024u) /* a file's bytes, at most */
+/* The stack each of a module's callbacks may take with what it calls (ADR 0018), at most, in jim_module's order of its
+ * function fields (JIM_MODFILE_FIELDS): what the built-in modules' deepest took when this was set (E215), at least 128.
+ * tools/check_stack.py counts a module file taking exactly these in every image, so one within them never takes the
+ * stack past what the image's check passed; mkjmod and the loader refuse one over any of them. */
+#define JIM_MODFILE_FIELDS 19u /* init handle_event process draw animating idle save load bulk_used notes modulate
+                                * process_tracks controls background bulk_recording bulk_wanted setting visual show */
+#define JIM_MODFILE_STACKS                                                                                            \
+    { 136, 276, 400, 1288, 128, 1060, 128, 128, 128, 180, 128, 376, 128, 128, 128, 128, 128, 1204, 152 }
+#define JIM_MODFILE_ID_MAX 64u
+
+/* Relocation types: Blackfin's (GNU binutils' R_BFIN_*), as mkjmod writes them. A PC-relative reference inside the
+ * block is resolved when the file is built; these are what depend on where the block lands or on the core. */
+enum {
+    JIM_RELOC_ABS32 = 1,  /* a 32-bit word: the address (R_BFIN_BYTE4_DATA: pointers in data) */
+    JIM_RELOC_HI16 = 2,   /* a 16-bit immediate: the address's high half (R_BFIN_HUIMM16: "P0.H = x") */
+    JIM_RELOC_LO16 = 3,   /* the low half (R_BFIN_LUIMM16: "P0.L = x") */
+    JIM_RELOC_PCREL24 = 4 /* CALL or JUMP.L at `where` (the instruction's start): 24 bits of halfwords, +-16 MB */
+};
+#define JIM_RELOC_BASE 0xFFFFu
+
+typedef struct jim_modfile_info {
+    uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, version;
+    uint16_t state_version;
+    uint32_t stacks; /* file offset of the JIM_MODFILE_FIELDS stack counts */
+    uint32_t image, image_bytes, block_bytes, block_align, descriptor;
+    uint32_t relocs, reloc_count, imports, import_count, strings, strings_bytes;
+    uint32_t code_bytes, rodata_at, data_at, bss_at;
+    const char *id, *name; /* in the file */
+    uint32_t crc;
+} jim_modfile_info;
+
+/* A name the core gives modules, and where it is (the platform's table, from core/os/exports.def), sorted by name. */
+typedef struct jim_export {
+    const char *name;
+    const void *address;
+} jim_export;
+
+/* The table core/os/src/exports.c makes of core/os/exports.def (Blackfin images only: the platform hands it to
+ * jim_os_module_setup). */
+extern const jim_export jim_exports[];
+extern const uint32_t jim_export_count;
+
+/* Whether `file` is a module file this core can load: its structure, CRC, ABI and kind. Null, or why not (a short
+ * sentence for the log and the screen). Fills `out` (its id and name point into `file`). */
+const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_modfile_info *out);
+/* The image placed at `block` (block_bytes, aligned to block_align), its bss zeroed, every import found in `exports`
+ * and every relocation applied, then the descriptor checked against the header: null and *module, or why not. The
+ * caller makes the code visible to the processor (the instruction cache) before anything calls it. */
+const char *jim_modfile_link(const uint8_t *file, const jim_modfile_info *info, void *block, const jim_export *exports,
+                             uint32_t count, const jim_module **module);
+/* The folder of the modules folder a kind's files go in ("synth", "effect"...), or null. */
+const char *jim_modfile_folder(uint32_t kind);
+
+#endif

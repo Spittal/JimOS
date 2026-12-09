@@ -1,0 +1,530 @@
+#!/usr/bin/env python3
+"""mkjmod: a module's Blackfin object into a module file, a .jmod (ADR 0018; the format: core/os/include/jim/modfile.h).
+
+  mkjmod.py build DIR [--out FILE] [--build BUILD] [--manifest JSON] [--descriptor JSON] [--version X.Y.Z]
+  mkjmod.py info FILE [--json]
+
+`build` takes the module's library from the Blackfin build (BUILD, default build/bfin-sim: modules/NAME/
+libjim_engine_NAME.a, NAME being DIR's last part), links it into one relocatable object (bfin-elf-ld -r: its code, read-only
+data, data and bss each one section), and writes the image and what the loader patches: every reference to the core
+as an import by name, every absolute address inside the module as a relocation against the block's base. PC-relative
+references inside the module are resolved here (the block is placed whole).
+
+It refuses, with the reason:
+  - an import that isn't in the core's export table (core/os/exports.def; SAFETY.md S5: nothing there reaches
+    hardware);
+  - an absolute address into the processor's registers (0xFFC00000 and up): a symbol there, or a pointer or index
+    register loaded with one ("P0.H = 0xffc0");
+  - a section or a relocation type it doesn't know;
+  - a descriptor that isn't there, or disagrees with --descriptor (the manifest tool's facts) or the manifest;
+  - a stack deeper than a module may have (JIM_MODFILE_STACK_MAX): its deepest callback with what it calls in the core,
+    from the compiler's call graph and the image's frames (tools/check_stack.py's model).
+
+Every build then checks itself: the same object linked by GNU ld at a test address, with every import at a made-up
+address, must equal byte for byte what the loader's relocation (done here as the core does it) makes of the file.
+
+`--manifest`: the module's checked module.json (ADR 0016) for its version and bulk_min (default: DIR/module.json if
+there is one); without one, the version is --version (default 0.0.0) and bulk_min is bulk_size.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / ".cache" / "toolchain" / "bfin" / "bin"
+EXPORTS = ROOT / "core" / "os" / "exports.def"
+
+MAGIC, VERSION, HEADER = 0x444F4D4A, 1, 128
+ABS32, HI16, LO16, PCREL24 = 1, 2, 3, 4
+BASE = 0xFFFF
+MMR = 0xFFC00000
+DESCRIPTOR_BYTES = 280  # sizeof(jim_module), ABI 7 (modfile.c asserts it)
+# GNU binutils' R_BFIN_* numbers (include/elf/bfin.h)
+R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BYTE4_DATA = 0x07, 0x06, 0x0A, 0x0D, 0x12
+KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
+         9: "clock", 10: "utility"}
+SECTIONS = (".text", ".rodata", ".data", ".bss")
+LINK_SCRIPT = """SECTIONS
+{
+    .text : { *(.text) *(.text.*) }
+    .rodata : { *(.rodata) *(.rodata.*) }
+    .data : { *(.data) *(.data.*) }
+    .bss : { *(.bss) *(.bss.*) *(COMMON) }
+    /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame) }
+}
+"""
+
+
+class Refused(Exception):
+    pass
+
+
+# ---- a minimal ELF32 little-endian reader ----
+
+class Elf:
+    def __init__(self, data: bytes) -> None:
+        if data[:4] != b"\x7fELF" or data[4] != 1 or data[5] != 1:
+            raise Refused("not a 32-bit little-endian ELF object")
+        self.data = data
+        (self.type, self.machine, _, _, _, shoff, _, _, _, _, shentsize, shnum, shstrndx) = struct.unpack_from(
+            "<HHIIIIIHHHHHH", data, 16)
+        self.sections = []
+        for i in range(shnum):
+            name, typ, flags, addr, off, size, link, info, align, entsize = struct.unpack_from(
+                "<IIIIIIIIII", data, shoff + i * shentsize)
+            self.sections.append(dict(name=name, type=typ, flags=flags, addr=addr, off=off, size=size, link=link,
+                                      info=info, align=align, entsize=entsize))
+        names = self.sections[shstrndx]
+        for s in self.sections:
+            s["name"] = self.cstr(names["off"] + s["name"])
+        self.symbols = []
+        for s in self.sections:
+            if s["type"] == 2:  # SHT_SYMTAB
+                strtab = self.sections[s["link"]]
+                for k in range(s["size"] // 16):
+                    name, value, size, info, other, shndx = struct.unpack_from("<IIIBBH", data, s["off"] + 16 * k)
+                    self.symbols.append(dict(name=self.cstr(strtab["off"] + name), value=value, size=size,
+                                             bind=info >> 4, type=info & 15, shndx=shndx))
+
+    def cstr(self, at: int) -> str:
+        end = self.data.index(b"\0", at)
+        return self.data[at:end].decode("latin-1")
+
+    def section(self, name: str):
+        for i, s in enumerate(self.sections):
+            if s["name"] == name:
+                return i, s
+        return None, None
+
+    def contents(self, s) -> bytes:
+        return b"" if s["type"] == 8 else self.data[s["off"]:s["off"] + s["size"]]  # SHT_NOBITS
+
+    def relas(self, target: int):
+        for s in self.sections:
+            if s["type"] == 4 and s["info"] == target:  # SHT_RELA
+                for k in range(s["size"] // 12):
+                    off, info, addend = struct.unpack_from("<IIi", self.data, s["off"] + 12 * k)
+                    yield off, info & 0xFF, info >> 8, addend
+            elif s["type"] == 9 and s["info"] == target:  # SHT_REL: GCC never writes them for the Blackfin
+                raise Refused("REL relocations (only RELA are known)")
+
+
+def tool(name: str) -> str:
+    return str(BIN / f"bfin-elf-{name}")
+
+
+def exports() -> set[str]:
+    return set(re.findall(r"^JIM_EXPORT\((\w+)\)$", EXPORTS.read_text(), re.M))
+
+
+def align(n: int, a: int) -> int:
+    return (n + a - 1) // a * a
+
+
+def relocatable(lib: Path, out: Path) -> Path:
+    """The library linked into one relocatable object: its four sections."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    script = out.with_suffix(".ld")
+    script.write_text(LINK_SCRIPT)
+    done = subprocess.run([tool("ld"), "-r", "-d", "-T", str(script), "--whole-archive", str(lib), "-o", str(out)],
+                          capture_output=True, text=True)
+    if done.returncode:
+        raise Refused(f"bfin-elf-ld -r failed: {done.stderr.strip()}")
+    return out
+
+
+def layout(elf: Elf) -> dict:
+    """Where each section lands in the block: code at 0, then read-only data, data, bss, each at its alignment."""
+    at, places = 0, {}
+    for name in SECTIONS:
+        i, s = elf.section(name)
+        size, a = (s["size"], max(s["align"], 4)) if s else (0, 4)
+        at = align(at, a)
+        places[name] = (i, at, size)
+        at += size
+    for s in elf.sections:
+        if s["flags"] & 2 and s["name"] not in SECTIONS and s["size"]:  # SHF_ALLOC
+            raise Refused(f"a section mkjmod doesn't know: {s['name']}")
+    return places
+
+
+def link(elf: Elf, places: dict, allowed: set[str]) -> tuple[bytearray, list, list[str], int]:
+    """The image (code, rodata, data) with the module's own PC-relative references resolved; the relocations and
+    imports for the loader; the bss's end (the block's size)."""
+    image_end = places[".data"][1] + places[".data"][2]
+    image = bytearray(image_end)
+    base_of = {}
+    for name in SECTIONS:
+        i, at, size = places[name]
+        if i is None:
+            continue
+        base_of[i] = at
+        if name != ".bss":
+            image[at:at + size] = elf.contents(elf.sections[i])
+    imports, relocs = [], []
+    for name in (".text", ".rodata", ".data"):
+        i, at, _ = places[name]
+        if i is None:
+            continue
+        for off, typ, symi, addend in elf.relas(i):
+            sym = elf.symbols[symi]
+            where = at + off
+            if sym["shndx"] == 0:  # undefined: the core's
+                target = sym["name"][1:] if sym["name"].startswith("_") else sym["name"]  # C's names, as GCC prefixes them
+                if target not in allowed:
+                    raise Refused(f"it imports {target}, which isn't in the core's export table (core/os/exports.def)")
+                if target not in imports:
+                    imports.append(target)
+                s, against = 0, imports.index(target)
+            elif sym["shndx"] == 0xFFF1:  # SHN_ABS
+                if (sym["value"] + addend) & 0xFFFFFFFF >= MMR:
+                    raise Refused(f"an absolute address into the processor's registers: {sym['name']}")
+                raise Refused(f"an absolute symbol ({sym['name']}): a module's addresses are its own or the core's")
+            elif sym["shndx"] in base_of:
+                s, against = base_of[sym["shndx"]] + sym["value"], BASE
+            else:
+                raise Refused(f"a reference into a section mkjmod doesn't place ({sym['name']})")
+            if typ in (R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L):
+                insn = where - 2  # the relocation points at the instruction's second half (binutils' elf32-bfin.c)
+                if against == BASE:  # inside the module: resolved now
+                    d = (s + addend - insn) & 0xFFFFFFFF
+                    if d & 1 or (d & 0xFF000000) not in (0, 0xFF000000):
+                        raise Refused("a call inside the module out of reach")
+                    put_pcrel(image, insn, d)
+                else:
+                    relocs.append((insn, PCREL24, against, s + addend))
+            elif typ == R_BFIN_HUIMM16:
+                relocs.append((where, HI16, against, s + addend))
+            elif typ == R_BFIN_LUIMM16:
+                relocs.append((where, LO16, against, s + addend))
+            elif typ == R_BFIN_BYTE4_DATA:
+                relocs.append((where, ABS32, against, s + addend))
+            else:
+                raise Refused(f"a relocation type mkjmod doesn't know: 0x{typ:02x} against {sym['name']}")
+    bss_i, bss_at, bss_size = places[".bss"]
+    return image, sorted(relocs), imports, max(align(bss_at + bss_size, 4), image_end)
+
+
+def put_pcrel(image: bytearray, insn: int, d: int) -> None:
+    first = struct.unpack_from("<H", image, insn)[0]
+    struct.pack_into("<HH", image, insn, (first & 0xFF00) | ((d >> 17) & 0xFF), (d >> 1) & 0xFFFF)
+
+
+def apply(image: bytearray, relocs: list, base: int, addresses: list[int]) -> bytearray:
+    """The loader's patching (core/os/src/modfile.c's jim_modfile_link), for the self-check."""
+    out = bytearray(image)
+    for where, typ, against, addend in relocs:
+        value = ((base if against == BASE else addresses[against]) + addend) & 0xFFFFFFFF
+        if typ == ABS32:
+            struct.pack_into("<I", out, where, value)
+        elif typ == HI16:
+            struct.pack_into("<H", out, where, value >> 16)
+        elif typ == LO16:
+            struct.pack_into("<H", out, where, value & 0xFFFF)
+        else:
+            put_pcrel(out, where, (value - (base + where)) & 0xFFFFFFFF)
+    return out
+
+
+def self_check(obj: Path, places: dict, image: bytearray, relocs: list, imports: list[str]) -> None:
+    """GNU ld links the same object at a test address; it must equal the loader's result there, byte for byte."""
+    base = 0x00200000
+    fake = [0x00300000 + 0x40 * k for k in range(len(imports))]
+    script = obj.with_name(obj.stem + "-check.ld")
+    lines = ["SECTIONS {"]
+    for name in SECTIONS:
+        i, at, _ = places[name]
+        if i is not None:
+            lines.append(f"  {name} 0x{base + at:x} : {{ *({name}) }}")
+    lines.append("}")
+    script.write_text("\n".join(lines) + "\n")
+    out = obj.with_name(obj.stem + "-check.elf")
+    syms = []
+    for name, addr in zip(imports, fake):
+        syms += ["--defsym", f"_{name}=0x{addr:x}"]
+    done = subprocess.run([tool("ld"), "-T", str(script), "-e", "0", "--no-warn-rwx-segments", *syms, str(obj),
+                           "-o", str(out)], capture_output=True, text=True)
+    if done.returncode:
+        raise Refused(f"the self-check's link failed: {done.stderr.strip()}")
+    ref = Elf(out.read_bytes())
+    want = apply(image, relocs, base, fake)
+    for name in (".text", ".rodata", ".data"):
+        i, at, size = places[name]
+        if i is None or not size:
+            continue
+        _, s = ref.section(name)
+        got = ref.contents(s)
+        if bytes(want[at:at + size]) != got:
+            k = next(n for n in range(size) if want[at + n] != got[n])
+            raise Refused(f"mkjmod's relocation differs from GNU ld's in {name} at 0x{k:x}: a bug in mkjmod")
+
+
+def mmr_scan(obj: Path) -> None:
+    """A pointer or index register loaded with an address in the processor's registers (0xFFC00000 and up)."""
+    dis = subprocess.run([tool("objdump"), "-d", "--no-show-raw-insn", str(obj)], capture_output=True, text=True,
+                         check=True).stdout
+    for line in dis.splitlines():
+        m = re.search(r"\b([PIBLM][0-5S]?P?)\.H = (0x[0-9a-f]+)", line)
+        if m and m.group(1)[0] in "PIB" and int(m.group(2), 16) >= MMR >> 16:
+            raise Refused(f"an address into the processor's registers: {line.strip()}")
+
+
+def descriptor_symbol(elf: Elf, places: dict) -> tuple[str, int]:
+    found = []
+    for sym in elf.symbols:
+        if sym["bind"] == 1 and sym["type"] == 1 and sym["shndx"] not in (0, 0xFFF1) and sym["size"] == DESCRIPTOR_BYTES:
+            sec = elf.sections[sym["shndx"]]["name"]
+            if sec in (".rodata", ".data"):
+                found.append((sym["name"][1:], places[sec][1] + sym["value"]))
+    if len(found) != 1:
+        raise Refused(f"one module descriptor (a global const jim_module) expected, found {len(found)}"
+                      + (f": {', '.join(n for n, _ in found)}" if found else ""))
+    return found[0]
+
+
+def cstring(image: bytes, relocs: list, at: int) -> str:
+    """The string a pointer field at `at` in the image points to (a relocation against the block)."""
+    for where, typ, against, addend in relocs:
+        if where == at and typ == ABS32 and against == BASE:
+            end = image.index(b"\0", addend)
+            return image[addend:end].decode("utf-8")
+    raise Refused(f"the descriptor's string at +{at} isn't the module's own")
+
+
+def stack_depth(build: Path, lib: Path, obj: Path, fields: dict) -> dict:
+    """field -> the stack its callback takes with what it calls (tools/check_stack.py's model)."""
+    cs = check_stack()
+    g = cs.Graph()
+    elf = build / "platform" / "op1" / "jimos-os.elf"
+    if not elf.exists():
+        raise Refused(f"no image to measure the stack against: {elf}")
+    for o in cs.ninja_objects(str(build), "platform/op1/jimos-os.elf"):
+        ci = o[:-4] + ".ci"
+        if os.path.exists(ci):
+            g.read(ci)
+    ours = []
+    for o in lib_objects(build, lib):
+        ci = o[:-4] + ".ci"
+        if not os.path.exists(ci):
+            raise Refused(f"no call graph for {o} (built without -fcallgraph-info=su?)")
+        g.read(ci)
+        ours.append(ci)
+    listed = json.load(open(ROOT / "tools" / "stack_calls.json"))
+    by_field = cs.descriptors(g, cs.module_fields())
+    image = cs.Image([str(elf), str(obj)])
+    walk = cs.Walk(g, by_field, listed.get("calls", {}), listed.get("assembly", {}), image,
+                   listed.get("recursion", {}))
+    walk.unreached = set()
+    sources = {os.path.realpath(str(c)) for c in (ROOT / "modules" / lib.parent.name).glob("*.c")}
+    depth = {}
+    for field, fn in fields.items():
+        title = next((t for t in g.frames if ":" in t and t.rsplit(":", 1) == [t.rsplit(":", 1)[0], fn]
+                      and t.rsplit(":", 1)[0] in sources), fn)
+        depth[field] = walk.deepest(title)[0]
+    if walk.problems:
+        raise Refused("its stack can't be counted: " + "; ".join(dict.fromkeys(walk.problems)))
+    return depth
+
+
+def check_stack():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("check_stack", ROOT / "tools" / "check_stack.py")
+    cs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cs)
+    return cs
+
+
+def lib_objects(build: Path, lib: Path) -> list[str]:
+    rel = os.path.relpath(lib, build)
+    out = subprocess.run(["ninja", "-C", str(build), "-t", "commands", rel], capture_output=True, text=True)
+    if out.returncode or not out.stdout.strip():
+        raise Refused(f"ninja doesn't know {rel}")
+    return [os.path.join(build, w) for w in out.stdout.strip().splitlines()[-1].split() if w.endswith(".obj")]
+
+
+def callbacks(src_dir: Path, descriptor: str) -> dict:
+    """field -> function, from the descriptor's initialiser in the module's sources."""
+    for c in sorted(src_dir.glob("*.c")):
+        text = c.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"const jim_module " + re.escape(descriptor) + r" = \{(.*?)\n\};", text, re.S)
+        if m:
+            fields = re.findall(r"\.([a-z_]+)\s*=\s*([A-Za-z_]\w*)\s*,", m.group(1))
+            return {f: fn for f, fn in fields if re.search(r"\b" + re.escape(fn) + r"\s*\(", text)}
+    raise Refused(f"no descriptor {descriptor} in {src_dir}")
+
+
+def version_number(text: str) -> int:
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text)
+    if not m or any(int(x) > 255 for x in m.groups()):
+        raise Refused(f"a version is MAJOR.MINOR.PATCH, each 0-255: {text}")
+    return int(m[1]) << 16 | int(m[2]) << 8 | int(m[3])
+
+
+def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | None, facts: dict | None,
+               version: str) -> tuple[Path, dict]:
+    name = src_dir.name
+    lib = build / "modules" / name / f"libjim_engine_{name}.a"
+    if not lib.exists():
+        raise Refused(f"no Blackfin build of {name}: {lib} (cmake --build --preset bfin-sim)")
+    work = build / "jmod" / name
+    obj = relocatable(lib, work / f"{name}.o")
+    elf = Elf(obj.read_bytes())
+    places = layout(elf)
+    image, relocs, imports, block = link(elf, places, exports())
+    mmr_scan(obj)
+    self_check(obj, places, image, relocs, imports)
+    dname, dat = descriptor_symbol(elf, places)
+    abi, kind, _, _, state_size, state_align, bulk_size = struct.unpack_from("<7I", image, dat)
+    flags = struct.unpack_from("<I", image, dat + 156)[0]
+    state_version = struct.unpack_from("<H", image, dat + 162)[0]
+    mid, mname = cstring(image, relocs, dat + 8), cstring(image, relocs, dat + 12)
+    if kind not in KINDS:
+        raise Refused(f"kind {kind} isn't one this format knows")
+    have = dict(id=mid, name=mname, abi=abi, kind=KINDS[kind], state_size=state_size, state_align=state_align,
+                bulk_size=bulk_size, flags=flags, state_version=state_version)
+    for source, said in (("--descriptor", facts or {}), ("the manifest", manifest or {})):
+        for key, value in said.items():
+            if key in have and have[key] != value and not (key == "kind" and value == kind):
+                raise Refused(f"{source} says {key} {value!r}, the compiled descriptor {have[key]!r}")
+    if manifest and "version" in manifest:
+        version = manifest["version"]
+    bulk_min = int((manifest or {}).get("bulk_min", bulk_size))
+    depth = stack_depth(build, lib, obj, callbacks(src_dir, dname))
+    limits = check_stack().module_file_stacks()
+    for field, need in depth.items():
+        if need > limits.get(field, 0):
+            raise Refused(f"its {field} needs {need} bytes of stack with what it calls, more than a module's may have "
+                          f"({limits.get(field, 0)}: jim/modfile.h's JIM_MODFILE_STACKS)")
+    stacks = [depth.get(f, 0) for f in limits]
+    strings = bytearray()
+
+    def add(s: str) -> int:
+        at = len(strings)
+        strings.extend(s.encode() + b"\0")
+        return at
+
+    id_at, name_at = add(mid), add(mname)
+    import_at = [add(n) for n in imports]
+    image_at = HEADER
+    relocs_at = align(image_at + len(image), 4)
+    imports_at = relocs_at + 12 * len(relocs)
+    strings_at = imports_at + 4 * len(imports)
+    stacks_at = align(strings_at + len(strings), 2)
+    size = stacks_at + 2 * len(stacks)
+    blob = bytearray(size)
+    blob[image_at:image_at + len(image)] = image
+    for k, (where, typ, against, addend) in enumerate(relocs):
+        struct.pack_into("<IBBHi", blob, relocs_at + 12 * k, where, typ, 0, against,
+                         addend - (1 << 32) if addend >= 1 << 31 else addend)
+    for k, at in enumerate(import_at):
+        struct.pack_into("<I", blob, imports_at + 4 * k, at)
+    blob[strings_at:strings_at + len(strings)] = strings
+    struct.pack_into(f"<{len(stacks)}H", blob, stacks_at, *stacks)
+    struct.pack_into("<IHHII", blob, 0, MAGIC, VERSION, HEADER, size, 0)
+    struct.pack_into("<IIIIIIIHHI", blob, 16, abi, kind, state_size, state_align, bulk_size, bulk_min, flags,
+                     state_version, 0, version_number(version))
+    struct.pack_into("<IIIII", blob, 52, image_at, len(image), block, 32, dat)
+    struct.pack_into("<IIIIII", blob, 72, relocs_at, len(relocs), imports_at, len(imports), strings_at, len(strings))
+    struct.pack_into("<II", blob, 96, id_at, name_at)
+    struct.pack_into("<IIII", blob, 104, places[".text"][2], places[".rodata"][1], places[".data"][1],
+                     places[".bss"][1])
+    struct.pack_into("<I", blob, 124, stacks_at)
+    struct.pack_into("<I", blob, 12, zlib.crc32(bytes(blob[16:])))
+    out = out or ROOT / "build" / "modules" / f"{mid}-{version}.jmod"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(bytes(blob))
+    info = dict(have, version=version, bulk_min=bulk_min, stack=depth, bytes=size, code=places[".text"][2],
+                rodata=places[".rodata"][2], data=places[".data"][2], bss=places[".bss"][2], block=block,
+                relocations=len(relocs), imports=imports, folder=f"modules/{KINDS[kind]}/")
+    return out, info
+
+
+def read_info(path: Path) -> dict:
+    blob = path.read_bytes()
+    if len(blob) < HEADER or struct.unpack_from("<I", blob)[0] != MAGIC:
+        raise Refused("not a module file")
+    (magic, hv, hb, size, crc, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, state_version, stack,
+     version) = struct.unpack_from("<IHHIIIIIIIIIHHI", blob, 0)
+    image_at, image_bytes, block, _, dat, relocs_at, nrel, imports_at, nimp, strings_at, nstr, id_at, name_at = \
+        struct.unpack_from("<13I", blob, 52)
+
+    def s(at: int) -> str:
+        end = blob.index(b"\0", strings_at + at)
+        return blob[strings_at + at:end].decode()
+    ok = zlib.crc32(blob[16:]) == crc and size == len(blob)
+    return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
+                kind=KINDS.get(kind, kind), abi=abi, state_size=state_size, state_align=state_align,
+                bulk_size=bulk_size, bulk_min=bulk_min, flags=flags, state_version=state_version,
+                stack={f: v for f, v in zip(check_stack().module_file_stacks(),
+                                            struct.unpack_from("<19H", blob, struct.unpack_from("<I", blob, 124)[0]))
+                       if v},
+                bytes=size, block=block, relocations=nrel,
+                imports=[s(struct.unpack_from("<I", blob, imports_at + 4 * k)[0]) for k in range(nimp)],
+                crc=f"{crc:08x}", crc_ok=ok, folder=f"modules/{KINDS.get(kind, '?')}/")
+
+
+def option(args: list[str], name: str, default: str | None = None) -> str | None:
+    if name in args:
+        i = args.index(name)
+        if i + 1 >= len(args):
+            sys.exit(f"mkjmod: {name} needs a value")
+        return args[i + 1]
+    return default
+
+
+def main(argv: list[str]) -> int:
+    args = argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print(__doc__)
+        return 2
+    verb, rest = args[0], args[1:]
+    values = {option(rest, o) for o in ("--out", "--build", "--manifest", "--descriptor", "--version")}
+    plain = [a for a in rest if not a.startswith("--") and a not in values]
+    try:
+        if verb == "build" and len(plain) == 1:
+            manifest = option(rest, "--manifest")
+            if not manifest and (Path(plain[0]) / "module.json").exists():  # the author's (ADR 0016), unchecked here
+                manifest = str(Path(plain[0]) / "module.json")
+            facts = option(rest, "--descriptor")
+            out = option(rest, "--out")
+            path, info = build_jmod(Path(plain[0]).resolve(), Path(out).resolve() if out else None,
+                                    Path(option(rest, "--build", str(ROOT / "build" / "bfin-sim"))).resolve(),
+                                    json.loads(Path(manifest).read_text()) if manifest else None,
+                                    json.loads(Path(facts).read_text()) if facts else None,
+                                    option(rest, "--version", "0.0.0"))
+            print(f"mkjmod: {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path}: {info['id']} "
+                  f"{info['version']}, {info['bytes']} bytes (code {info['code']}, rodata {info['rodata']}, data "
+                  f"{info['data']}, bss {info['bss']}), {info['relocations']} relocations, {len(info['imports'])} "
+                  f"imports; stack: {', '.join(f'{k} {v}' for k, v in info['stack'].items())}; goes in {info['folder']}")
+            return 0
+        if verb == "cfile" and len(plain) == 3:  # FILE OUT.h NAME: the file as a C array (tests/test_modfile.c)
+            blob = Path(plain[0]).read_bytes()
+            rows = ",\n".join("    " + ", ".join(f"0x{b:02x}" for b in blob[i:i + 16]) for i in range(0, len(blob), 16))
+            Path(plain[1]).write_text(f"/* {Path(plain[0]).name}, by tools/mkjmod.py cfile */\n"
+                                      f"static const unsigned char {plain[2]}[] = {{\n{rows}\n}};\n"
+                                      f"static const unsigned {plain[2]}_bytes = {len(blob)}u;\n")
+            return 0
+        if verb == "info" and len(plain) == 1:
+            info = read_info(Path(plain[0]))
+            if "--json" in rest:
+                print(json.dumps(info, indent=2))
+            else:
+                for k, v in info.items():
+                    print(f"{k:14} {', '.join(v) if isinstance(v, list) else v}")
+            return 0 if info["crc_ok"] else 1
+    except Refused as e:
+        print(f"mkjmod: refused: {e}", file=sys.stderr)
+        return 1
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

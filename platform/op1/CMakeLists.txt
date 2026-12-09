@@ -146,6 +146,22 @@ jim_op1_image(jimos-os-nanddma SOURCES src/os_main.c src/radio.c src/hal_op1.c s
               LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nanddma PRIVATE JIM_TEST_NAND_DMA=1)
 
+# ADR 0018: the modules the image ships as files rather than built in (the loader's proof: one for now, the owner,
+# 2026-12-08), each a .jmod made by tools/mkjmod.py from its library, after the image (its stack is counted against
+# it): build/bfin-sim/jmod/<id>.jmod. Install with `jimos module install` or push with `jimos module push`.
+set(JIM_OS_MODULE_FILES chef)
+foreach(m IN LISTS JIM_OS_MODULE_FILES)
+    set(out ${CMAKE_BINARY_DIR}/jmod/org.jimos.${m}.jmod)
+    add_custom_command(OUTPUT ${out}
+        COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py build ${PROJECT_SOURCE_DIR}/modules/${m}
+                --build ${CMAKE_BINARY_DIR} --out ${out}
+        DEPENDS jimos-os jim_engine_${m} ${PROJECT_SOURCE_DIR}/tools/mkjmod.py ${PROJECT_SOURCE_DIR}/core/os/exports.def
+                ${PROJECT_SOURCE_DIR}/tools/check_stack.py
+        VERBATIM)
+    add_custom_target(jmod_${m} ALL DEPENDS ${out})
+    set(JIM_JMOD_${m} ${out} CACHE INTERNAL "the module file of ${m} (ADR 0018)")
+endforeach()
+
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
 jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)
