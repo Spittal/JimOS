@@ -869,7 +869,7 @@ static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_rep
         idle_cycles = idles = idle_woke[0] = idle_woke[1] = 0;
     } /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */
     *next_report = now_ms + 10000;
-    char line[160], n[12];
+    char line[192], n[12];
     jim_str_copy(line, sizeof line, "rendered ");
     jim_decimal(n, (int32_t)jim_op1_audio_rendered());
     jim_str_append(line, sizeof line, n);
@@ -891,6 +891,15 @@ static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_rep
     jim_str_append(line, sizeof line, " dmiss ");
     jim_decimal(n, (int32_t)jim_op1_dcache_misses()); /* E156: data CPLB misses since start */
     jim_str_append(line, sizeof line, n);
+    { /* E236: where the last two were taken (their PCs: cache.c's jim_op1_dcplb_recent) */
+        extern uint32_t jim_op1_dcplb_recent[16];
+        const uint32_t at = jim_op1_dcache_misses();
+        for (uint32_t k = 1; k <= 2u; k++) {
+            jim_str_append(line, sizeof line, k == 1u ? " at " : ",");
+            jim_hex(n, jim_op1_dcplb_recent[(at - k) & 15u], 8);
+            jim_str_append(line, sizeof line, n);
+        }
+    }
     jim_str_append(line, sizeof line, " stat ");
     jim_hex(n, *(volatile uint16_t *)0xFFC00830u, 4);
     jim_str_append(line, sizeof line, n);

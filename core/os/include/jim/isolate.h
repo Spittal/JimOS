@@ -56,7 +56,7 @@ typedef struct jim_isolation_ops {
     void *(*draw_window)(uint32_t *bytes);
 } jim_isolation_ops;
 
-#define JIM_ISOLATED_MAX 16
+#define JIM_ISOLATED_MAX 32 /* E235: modules isolated at once (the arena has 255 small pages, six 1 MB) */
 /* Cycles a callback may take: from the audio path (a chunk's call; a block is 1.16 M cycles on the unit) and from the
  * main loop. */
 #define JIM_ISOLATE_BUDGET_AUDIO 400000u

@@ -27,6 +27,7 @@
 #include "jim/gfx.h"
 #include "jim/path.h"
 #include "jim/ui.h"
+#include "jim/platform/op1_cache.h"
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_isolate.h"
 
@@ -124,6 +125,12 @@ static void kit_draw(const void *state, const jim_canvas *c)
     }
 }
 
+static void empty_draw(const void *state, const jim_canvas *c)
+{
+    (void)state;
+    (void)c;
+}
+
 static void bad_draw_out(const void *state, const jim_canvas *c)
 {
     (void)state;
@@ -158,7 +165,7 @@ enum { GOOD, EMPTY, MMR, WRITE, SPIN_AUDIO, SPIN_MAIN, CLOCK, DRAWS, STACK, MODS
 static const char *const names[MODS] = { "good", "empty", "bad_mmr", "bad_write", "bad_spin", "bad_spin_main",
                                          "bad_clock", "draws", "stack_main" };
 /* The drawing modules: descriptors the core's isolation opens as a loaded file's (no file: nothing to check). */
-enum { KIT, DRAW_OUT, DRAW_WRITE, LIST, IMAGE, DRAWERS };
+enum { KIT, DRAW_OUT, DRAW_WRITE, LIST, IMAGE, EMPTY_DRAW, DRAWERS };
 static const jim_module drawers[DRAWERS] = {
     { .id = "isotest.kit", .name = "kit", .kind = JIM_MODULE_EFFECT, .state_size = 32, .draw = kit_draw },
     { .id = "isotest.out", .name = "bad_draw_out", .kind = JIM_MODULE_EFFECT, .state_size = 32, .draw = bad_draw_out },
@@ -167,6 +174,7 @@ static const jim_module drawers[DRAWERS] = {
     { .id = "isotest.list", .name = "bad_list", .kind = JIM_MODULE_EFFECT, .state_size = 32, .draw = bad_list },
     { .id = "isotest.image", .name = "bad_image_mmr", .kind = JIM_MODULE_EFFECT, .state_size = 32,
       .draw = bad_image_mmr },
+    { .id = "isotest.empty", .name = "empty_draw", .kind = JIM_MODULE_EFFECT, .state_size = 32, .draw = empty_draw },
 };
 static void *drawer_state[DRAWERS];
 static jim_list frame_list __attribute__((section(".sdram")));
@@ -356,18 +364,30 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("main loop: an empty call direct, min cycles ", dmin);
         /* E234: kit_draw through the core's isolated draw (the window, the check, the join), against it direct */
         jim_canvas c = jim_list_canvas(&frame_list, frame_words, 32768u, 320, 160);
-        uint32_t imin = 0xFFFFFFFFu, isum = 0, kmin = 0xFFFFFFFFu, ksum = 0, calls = 0;
+        uint32_t imin = 0xFFFFFFFFu, isum = 0, kmin = 0xFFFFFFFFu, ksum = 0, calls = 0, imiss = 0, kmiss = 0;
+        uint32_t emin = 0xFFFFFFFFu, emiss = 0;
         for (int i = 0; i < 100; i++) {
             c = jim_list_canvas(&frame_list, frame_words, 32768u, 320, 160);
             jim_ui_begin();
+            const uint32_t m0 = jim_op1_dcache_misses();
             const uint32_t a = jim_op1_cycles();
             jim_isolated_draw(&drawers[KIT], drawer_state[KIT], &c);
             const uint32_t b = jim_op1_cycles();
+            imiss += jim_op1_dcache_misses() - m0;
             calls = frame_list.calls;
             c = jim_list_canvas(&frame_list, frame_words, 32768u, 320, 160);
+            const uint32_t m1 = jim_op1_dcache_misses();
             const uint32_t d = jim_op1_cycles();
             kit_draw(drawer_state[KIT], &c);
             const uint32_t e = jim_op1_cycles();
+            kmiss += jim_op1_dcache_misses() - m1;
+            c = jim_list_canvas(&frame_list, frame_words, 32768u, 320, 160);
+            const uint32_t m2 = jim_op1_dcache_misses();
+            const uint32_t f0 = jim_op1_cycles();
+            jim_isolated_draw(&drawers[EMPTY_DRAW], drawer_state[EMPTY_DRAW], &c);
+            const uint32_t f1 = jim_op1_cycles();
+            emiss += jim_op1_dcache_misses() - m2;
+            emin = f1 - f0 < emin ? f1 - f0 : emin;
             imin = b - a < imin ? b - a : imin;
             kmin = e - d < kmin ? e - d : kmin;
             isum += b - a;
@@ -377,6 +397,31 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("main loop: kit_draw isolated, mean cycles ", isum / 100u);
         say("main loop: kit_draw direct, min cycles ", kmin);
         say("main loop: kit_draw direct, mean cycles ", ksum / 100u);
+        say("main loop: kit_draw isolated, DCPLB misses a call (x100) ", imiss);
+        say("main loop: kit_draw direct, DCPLB misses a call (x100) ", kmiss);
+        say("main loop: an empty draw isolated (window, check, join), min cycles ", emin);
+        say("main loop: an empty draw isolated, DCPLB misses (x100) ", emiss);
+        { /* where kit_draw's misses are: its calls made directly, in supervisor mode, into a list in the window */
+            uint32_t wb = 0;
+            uint8_t *w = jim_op1_isolate_draw_window(&wb);
+            jim_list *wl = (jim_list *)(void *)w;
+            const uint32_t m3 = jim_op1_dcache_misses();
+            jim_canvas wc = jim_list_canvas(wl, (uint16_t *)(void *)(w + 4096), 16384u, 320, 160);
+            kit_draw(drawer_state[KIT], &wc);
+            say("main loop: kit_draw direct into a list in the window, DCPLB misses ", jim_op1_dcache_misses() - m3);
+        }
+        {
+            extern uint32_t jim_op1_dcplb_recent[16];
+            c = jim_list_canvas(&frame_list, frame_words, 32768u, 320, 160);
+            jim_isolated_draw(&drawers[KIT], drawer_state[KIT], &c);
+            for (uint32_t k = 12; k < 16u; k++) {
+                say_hex("main loop: after kit_draw isolated, DCPLB_ADDR ", *(volatile uint32_t *)(0xFFE00100u + 4u * k));
+                say_hex("main loop: after kit_draw isolated, DCPLB_DATA ", *(volatile uint32_t *)(0xFFE00200u + 4u * k));
+            }
+            for (uint32_t k = 0; k < 16u; k++) {
+                say_hex("main loop: after kit_draw isolated, a page mapped ", jim_op1_dcplb_recent[k]);
+            }
+        }
         say("main loop: kit_draw isolated, calls in the frame's list (direct: ", frame_list.calls);
         say("main loop: kit_draw isolated, calls in the frame's list ", calls);
         say("main loop: kit_draw's note recorded (1 yes) ", jim_ui_find("isotest") != 0);
@@ -434,7 +479,7 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
                                                    "main loop: bad_draw_write writes the sentinel while drawing",
                                                    "main loop: bad_list leaves a call of no kind in its list",
                                                    "main loop: bad_image_mmr draws an image whose pixels are SWRST" };
-        for (uint32_t k = DRAW_OUT; k < DRAWERS; k++) {
+        for (uint32_t k = DRAW_OUT; k < EMPTY_DRAW; k++) {
             jim_hal_log(JIM_LOG_WARN, "isolate", what[k]);
             jim_canvas c = jim_list_canvas(&frame_list, frame_words, 32768u, 320, 160);
             jim_isolated_draw(&drawers[k], drawer_state[k], &c);

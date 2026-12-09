@@ -143,6 +143,7 @@ void jim_op1_cache_off(void)
 const uint32_t jim_op1_dcplb_cached = DATA_SDRAM, jim_op1_dcplb_uncached = DATA_UNCACHED;
 uint32_t jim_op1_dcplb_victim = 2u;  /* crash_entry.S: the next entry it replaces, 2-15 (E171: 1 is the write-back page) */
 uint32_t jim_op1_dcplb_misses;      /* crash_entry.S counts them */
+uint32_t jim_op1_dcplb_recent[16];   /* E236: and keeps the last 16 pages it mapped */
 /* E220 (isolate.c): the entries the miss handler rotates through end before this one (16: all; 12 once isolation has
  * 12-15: the arena's supervisor entry and an isolated module's windows), and the module arena's 4 MB page, which the
  * rotation never maps (0xFFFFFFFF: none; a page address never equals it). */

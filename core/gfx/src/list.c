@@ -568,20 +568,25 @@ LIST_COLD int jim_list_check(jim_list *l, uint16_t *words, uint32_t max_words, j
     return 0;
 }
 
-LIST_COLD int jim_list_append(jim_list *to, const jim_list *from)
+LIST_COLD int jim_list_join(jim_list *to, const uint16_t *words, uint32_t used, jim_rect allowed,
+                            int (*readable)(const void *p, uint32_t bytes))
 {
-    if (to->overflow || to->used > to->max || from->used > to->max - to->used) {
+    if (to->overflow || to->used > to->max || used > to->max - to->used) {
         to->overflow = 1;
-        return -1;
+        return -2;
     }
     uint16_t *const t = to->words + to->used;
-    for (uint32_t i = 0; i < from->used; i++) {
-        t[i] = from->words[i];
+    for (uint32_t i = 0; i < used; i++) { /* E236: copied once, then checked where the writer can't reach */
+        t[i] = words[i];
     }
-    to->used += from->used;
-    to->calls += from->calls;
-    if (from->used) {
-        to->clip = from->clip; /* the last clip its calls set: the core's next call writes its own if it differs */
+    jim_list part = { t, used, used, 0, 0, allowed, 0 };
+    if (jim_list_check(&part, t, used, allowed, readable) != 0) {
+        return -1;
+    }
+    to->used += part.used;
+    to->calls += part.calls;
+    if (part.used) {
+        to->clip = part.clip; /* the last clip its calls set: the core's next call writes its own if it differs */
     }
     return 0;
 }

@@ -4,8 +4,8 @@
  *
  * An isolated module draws with the drawing library's own code, in its user mode, inside its draw window: the core
  * hands it a canvas whose list (jim_list) lies there, points the library's working state there (jim_path_work_use),
- * and, once the call is back, checks every call the module's list holds (jim_list_check) before it joins the frame
- * (jim_list_append) or is played (jim_list_play). The worst a module can then draw is anything inside its own area.
+ * and, once the call is back, checks every call the module's list holds before it joins the frame (jim_list_join) or
+ * is played (jim_list_check, jim_list_play). The worst a module can then draw is anything inside its own area.
  */
 #ifndef JIM_GFX_WORK_H
 #define JIM_GFX_WORK_H
@@ -32,7 +32,10 @@ int jim_list_clip_to(jim_list *l, jim_rect r);
 int jim_list_check(jim_list *l, uint16_t *words, uint32_t max_words, jim_rect allowed,
                    int (*readable)(const void *p, uint32_t bytes));
 
-/* `from`'s calls (checked) after `to`'s: 0, or -1 and `to` overflowed if there's no room. */
-int jim_list_append(jim_list *to, const jim_list *from);
+/* `used` words of another's list (`words`: an isolated module's, as it left them) after `to`'s: copied first, then
+ * checked there (jim_list_check, out of the writer's reach) and kept. 0; -1 if they aren't calls the library writes
+ * (`to` as it was); -2 if there's no room (`to` overflowed). */
+int jim_list_join(jim_list *to, const uint16_t *words, uint32_t used, jim_rect allowed,
+                  int (*readable)(const void *p, uint32_t bytes));
 
 #endif

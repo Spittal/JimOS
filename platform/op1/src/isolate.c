@@ -51,7 +51,10 @@ static uint32_t small_used[SMALLS / 32u];
 static uint8_t big_used[BIGS];
 static const jim_op1_domain *current; /* whose windows entries 14-15 hold */
 static uint32_t current_ctx;          /* the context page entry 13 holds (0: none) */
-static uint32_t current_draw;         /* entry 13 holds the draw window's whole MB with it */
+static uint32_t current_draw;         /* entry 13 holds the draw window's whole MB with it: DRAW_USER or DRAW_CORE */
+#define DRAW_USER 1u /* the drawing call's: the module may write it */
+#define DRAW_CORE 2u /* the core's, around the call (E236): one entry for all of it, no user writes */
+
 
 /* A call in progress, one a level: a level never makes two at once (an isolated module calls no other), so its frame
  * is static, off the caller's stack (the audio path's stack depth, docs/plans/audio-stack.md). The audio path's in L1
@@ -100,7 +103,9 @@ static void install(const jim_op1_domain *d, uint32_t ctx, uint32_t draw)
     DCPLB_DATA(13) = 0;
     if (ctx) {
         DCPLB_ADDR(13) = draw ? ctx & ~(MB - 1u) : ctx;
-        DCPLB_DATA(13) = (draw ? PAGE_1MB : PAGE_4KB) | WINDOW;
+        DCPLB_DATA(13) = draw == DRAW_CORE ? PAGE_1MB | (WINDOW & ~CPLB_USER_WR)
+                         : draw             ? PAGE_1MB | WINDOW
+                                            : PAGE_4KB | WINDOW;
     }
     for (uint32_t k = 0; k < 2u; k++) {
         DCPLB_DATA(14u + k) = 0;
@@ -310,7 +315,7 @@ void *jim_op1_isolate_exchange(const jim_op1_domain *d, uint32_t *bytes)
     /* E236: the call's windows put in now, so the core's writes to the exchange (the queue, the buffers) go through
      * them, not through entry 12's 1 KB pages (a miss each, and one of the rotation's lines). Not over a main-loop call
      * the audio path preempted (its windows stay; the exchange is then reached through entry 12 as before). */
-    if (!(audio && main_level.busy) && (current != d || current_ctx != ctx || current_draw)) {
+    if (!(audio && main_level.busy) && (current != d || current_ctx != ctx || current_draw == DRAW_USER)) {
         install(d, ctx, 0);
     }
     return (void *)ctx;
@@ -319,7 +324,15 @@ void *jim_op1_isolate_exchange(const jim_op1_domain *d, uint32_t *bytes)
 void *jim_op1_isolate_draw_window(uint32_t *bytes)
 {
     *bytes = arena ? MB - SMALL : 0u;
-    return arena ? (void *)(arena + MB) : 0;
+    if (!arena) {
+        return 0;
+    }
+    /* E236: the core writes and reads the window around the call through one entry, its whole MB, no user writes
+     * (entry 12's 1 KB pages thrashed between the list's head and its words: 1800 misses a call) */
+    if (!from_handler() && (current_ctx != main_ctx() || current_draw != DRAW_CORE)) {
+        install(current, main_ctx(), DRAW_CORE);
+    }
+    return (void *)(arena + MB);
 }
 
 static int inside(uint32_t p, uint32_t bytes, uint32_t lo, uint32_t hi)
@@ -357,7 +370,7 @@ static uint32_t finish(level_t *l, uint32_t status, jim_op1_ucall_result *out)
             install(main_level.d, main_level.ctx, main_level.draw);
         }
     } else if (l->draw) {
-        install(l->d, l->ctx, 0);
+        install(l->d, l->ctx, DRAW_CORE); /* the module's writes over; the core's check reads it through one entry */
     }
     l->busy = 0;
     if (out) {
@@ -380,7 +393,7 @@ uint32_t jim_op1_isolate_call(const jim_op1_domain *d, uint32_t fn, const uint32
 {
     const uint32_t ctx = context_now();
     level_t *l = ctx == arena ? &audio_level : &main_level;
-    const uint32_t draw = l == &main_level && (flags & JIM_OP1_DRAW) ? 1u : 0u; /* the main loop's only */
+    const uint32_t draw = l == &main_level && (flags & JIM_OP1_DRAW) ? DRAW_USER : 0u; /* the main loop's only */
     if (l->busy) {
         if (out) {
             out->status = JIM_OP1_UCALL_REFUSED;

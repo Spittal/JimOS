@@ -423,14 +423,18 @@ static void drawing(rec_t *r, const void *fn, uintptr_t *a, uint32_t n, const ji
         return;
     }
     const int overflow = h->list.overflow != 0;
-    if (jim_list_check(&h->list, words, LIST_WORDS, allowed, jim_isolate_readable) != 0) {
+    uint32_t used = h->list.used; /* the module's: read once */
+    used = used < LIST_WORDS ? used : LIST_WORDS;
+    const int bad = c->list ? jim_list_join(c->list, words, used, allowed, jim_isolate_readable) == -1
+                            : jim_list_check(&h->list, words, LIST_WORDS, allowed, jim_isolate_readable) != 0;
+    if (bad) {
         r->end = (jim_isolate_end){ .status = JIM_ISOLATE_FAULT, .cause = JIM_ISOLATE_BAD_LIST };
         r->dead = 1;
         return;
     }
     jim_ui_work_merge(ui);
     if (c->list) {
-        if (jim_list_append(c->list, &h->list) == 0 && overflow) {
+        if (overflow) {
             c->list->overflow = 1; /* not all it drew: the unit draws the frame strip by strip instead */
         }
     } else {
@@ -940,6 +944,9 @@ JIM_COLD void jim_isolate_describe(const jim_isolate_end *e, char *out, uint32_t
 {
     char n[12];
     jim_str_copy(out, (int)max, why(e));
+    if (e->cause == JIM_ISOLATE_BAD_LIST) {
+        return; /* found after the call, in its list: no address, no place in its code */
+    }
     if (e->status == JIM_ISOLATE_FAULT && e->cause != 0x2Eu && e->cause != 0x21u) {
         jim_str_append(out, (int)max, " (");
         jim_hex(n, e->addr, 8);

@@ -180,8 +180,13 @@ static void lists_checked(void)
     jim_fill(&f, 0, 0, 4, 4, 0x001F);
     c = recorded(allowed);
     jim_fill(&c, 0, 0, W, H, 0xF800);
-    CHECK_EQ_I(jim_list_check(&list, lw, 4096, allowed, jim_isolate_readable), 0);
-    CHECK_EQ_I(jim_list_append(&frame, &list), 0);
+    const uint32_t joined = frame.used;
+    lw[0] = 0x77u; /* a bad one first: refused, the frame's list as it was */
+    CHECK_EQ_I(jim_list_join(&frame, lw, list.used, allowed, jim_isolate_readable), -1);
+    CHECK_EQ_I((int)frame.used, (int)joined);
+    c = recorded(allowed);
+    jim_fill(&c, 0, 0, W, H, 0xF800);
+    CHECK_EQ_I(jim_list_join(&frame, lw, list.used, allowed, jim_isolate_readable), 0);
     jim_fill(&f, 50, 0, 54, 4, 0x001F); /* the frame's own canvas again: its clip written back */
     px = pixel_canvas(pixels);
     jim_list_play(&frame, &px);

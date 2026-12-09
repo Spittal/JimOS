@@ -116,6 +116,16 @@ _jim_crash_entry_exception:
     R3 = [P1];
     R3 += 1;
     [P1] = R3;
+    R1 = 15;                /* E236: the last 16 pages mapped, for finding a thrash (cache.c) */
+    R3 = R3 & R1;
+    R3 <<= 2;
+    P1.H = _jim_op1_dcplb_recent;
+    P1.L = _jim_op1_dcplb_recent;
+    R1 = P1;
+    R3 = R3 + R1;
+    P1 = R3;
+    R1 = RETX;
+    [P1] = R1;
     P1 = [P0 + 20];
     R3 = [P0 + 16];
     R2 = [P0 + 12];

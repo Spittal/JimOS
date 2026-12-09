@@ -80,8 +80,10 @@ static const jim_isolation_ops ops = { call, open_domain, close_domain, exchange
 
 void jim_op1_isolation_start(void)
 {
+    uint8_t *u = used;
+    __asm__("" : "+r"(u)); /* GCC 14 takes the loop for a write past the array (-Wstringop-overflow) */
     for (unsigned i = 0; i < JIM_ISOLATED_MAX; i++) {
-        used[i] = 0;
+        u[i] = 0;
     }
     jim_op1_isolate_init(ARENA, ARENA2);
     if (!jim_op1_isolate_on()) {
