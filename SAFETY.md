@@ -431,44 +431,70 @@ from this project.
   - `tools/check_safety.py` (forbidden file types, OTP-sized dumps);
   - review.
 
-### S10. Loaded modules (proposed: ADR 0019, pending the owner's review)
+### S10. Module files: isolated unless privileged (accepted 2026-12-08: ADR 0019)
 
-A module built into the image is reviewed with it and runs as the core's own
-code. A module loaded from the disk or over USB (`.jmod`) is code nobody here
-reviewed: it must never be able to break either goal, whatever it contains.
+The owner, 2026-12-08: "This is fine." Every module is a file (ADR 0018). A
+module file runs **isolated** unless the owner granted it **privileges**;
+then it runs as JimOS's own code does.
 
-- **It runs in user mode** (PRM rev 2.2 ch. 3): every callback the core makes
-  into it goes through the isolated call (`platform/op1/src/isolate_entry.S`).
-  In user mode no MMR can be reached (p3-4: any access is an exception) and no
-  protected instruction runs (p16-3: RTI, RTX, RTN, RTE, CLI, STI, RAISE,
-  IDLE). So it can't reach a chip, a pin, the NAND, OTP or the panel: every
-  path to them is an MMR the core alone can touch, under S1-S4 and S8.
+- **Privileges are the owner's to give.** A manifest may only ask
+  (`"privileged": true`). The grant is one of: `jimos module install
+  --privileged`, `jimos module grant ID`, or a yes on the unit when a module
+  asking for them first loads (no answer is a no). JimOS's default set ships
+  granted.
+- **A grant is a file's.** It names the module's id and its file's CRC-32, in
+  the storage's `system/privileged`. A file replaced, even with the same id,
+  runs isolated until granted again. `jimos module revoke ID` takes a grant
+  back.
+- **No module reaches the grants.** A module has no storage call (the export
+  table, ADR 0018). Isolated, it writes only its own memory.
+- **Isolated, it runs in user mode** (PRM rev 2.2 ch. 3). Every callback the
+  core makes into it is an isolated call (`platform/op1/src/isolate_entry.S`),
+  made only at the loader's entry points (`core/os/src/modules.h`). In user
+  mode:
+  - no MMR can be reached (p3-4: any access is an exception);
+  - no protected instruction runs (p16-3).
+
+  So it can't reach a chip, a pin, the NAND, OTP or the panel: every path to
+  them is an MMR the core alone touches, under S1-S4 and S8.
 - **It writes only its own memory.** The data CPLBs (ch. 6, p6-63) mark no
-  page of the core's writable in user mode; only the module's windows (its
-  state, its exchange buffers, its stacks: the isolation arena, `isolate.c`)
-  are. A write anywhere else is a protection exception (EXCAUSE 0x23).
+  page of the core's writable in user mode. Only these are:
+  - its windows in the isolation arena (SDRAM's last 4 MB): its states, its
+    bulk;
+  - the call's context page: its exchange and its stack.
+
+  A write anywhere else is an exception.
 - **It has a budget.** The core timer (HRM rev 1.2 ch. 11) stops a callback
-  that runs over its budget: from the audio path a fraction of a block, from
-  the main loop 100 ms.
-- **A fault or an overrun unloads it**: the call returns to the core, the
-  module is never entered again, its name and what it did go to the log and
-  the screen, and the OS goes on (audio included).
-- **What the core restores** after every call: the loop and circular-buffer
-  registers (a module could leave them pointing into supervisor code), and
-  CYCLES (writable in user mode, p21-29; S8's waits count on it).
-- **What it may call** is only the export table's services, each checking
-  its arguments as coming from untrusted code; none of them writes an MMR on
-  its behalf except through the rules above (S4's allowlist, S8's pins).
-- **Static checks** of the `.jmod` before loading (no protected instruction,
-  no MMR address in its code or relocations) come first, but are never the
-  protection: a pointer computed at run time defeats them.
-- **Built-in modules** stay in supervisor mode; this rule is for code from
-  outside the image.
-- **Enforced by:** the user-mode call and its handlers
-  (`platform/op1/src/isolate_entry.S`, `isolate.c`, `crash_entry.S`), the
-  CPLB tables (`cache.c`), and the test image `jimos-os-isolatetest` (E220):
-  a module reading an MMR, writing the core's memory, spinning on the audio
-  path and in the main loop, and moving CYCLES, each caught on the unit.
+  that runs over it:
+  - from the audio path, 400 000 cycles (a third of a block);
+  - from the main loop, 100 ms.
+- **What it asks of the core is checked.**
+  - Its requests (`post`) go through the reducer after the call.
+  - A drawing call is a gate (`core/os/isolated.def`): the core checks and
+    copies every argument before carrying it out. Any pointer the core reads
+    must be memory, never an MMR. Gates run in the main loop only, during
+    `draw` and `visual`.
+  - No service writes an MMR on its behalf.
+  - What the core can't check yet is denied to isolated modules: they load
+    only with privileges.
+- **A fault, an overrun or a refused gate stops it.** The call returns to the
+  core and the module is never entered again. Its name and what it did go to
+  the log and the screen. It is unloaded and the OS goes on, audio included.
+- **What the core restores** after every call:
+  - the loop and circular-buffer registers;
+  - CYCLES (writable in user mode, p21-29; S8's waits count on it);
+  - the stack of a call it preempted (E222).
+- **Privileged**, a module runs in supervisor mode with no fence. The owner's
+  grant is the review: grant only what you'd build into the image.
+- **Enforced by:**
+  - the user-mode call and its handlers (`platform/op1/src/isolate_entry.S`,
+    `isolate.c`, `crash_entry.S`), the CPLB tables (`cache.c`);
+  - the loader (`core/os/src/modules.c`, `isolate.c`, `gates.c`,
+    `privilege.c`);
+  - the test image `jimos-os-isolatetest` (E220-E222). Each of these is
+    caught on the unit: a module reading an MMR, writing the core's memory,
+    spinning on the audio path and in the main loop, moving CYCLES, a gate
+    from the audio path and a gate given an MMR.
 
 ## Changing these rules
 
