@@ -112,6 +112,34 @@ and `time` (new, read-only, small), `input` and `output`, then `transport` (the 
 tape read it), then the Asked ones (`storage`, `midi`, then `tracks` and `album` with isolation for the tape, mixer
 and recorder).
 
+### 2a. Libraries, services and the contract: the three things a module uses
+
+Not everything a module uses is a service. There are three kinds, and one question tells a library from a service:
+*could two modules using it at once affect each other, or the unit?* An FFT can't: a library. Tuning the radio can:
+a service.
+
+| | What it is | Talks to the core | Needs a capability | Examples |
+|---|---|---|---|---|
+| **Libraries** | pure code a module calls, working only on memory the module holds | no | no: every module, isolated or privileged, calls all of them | `core/dsp` (oscillators, the FFT, filters, envelopes, the voice bank, sample playback, fixed point), `core/gfx` (drawing, paths), `core/ui` (the UI kit), strings |
+| **Services** | a window onto something shared, or onto hardware | yes: the core holds the state and carries out the requests | declared; some granted by the owner | section 2's catalogue |
+| **The contract** | what the core asks of the module: its descriptor and callbacks | the core calls the module | no | `process()`, `draw()`, `handle_event()`, its parameters |
+
+- **Libraries are where performance work goes.** One hand-tuned FFT or oscillator in the core serves every module:
+  less memory than a copy in each, and every module gains when it is tuned. A piece of DSP a second module needs
+  moves into the library (AGENTS.md, "Adding an engine", 8).
+- **A library never reaches hardware or shared state.** A part of one that would is a service instead.
+- **The library's surface is designed**, not whatever the headers happen to declare: the SDK's export list holds what
+  a module author is meant to call, documented in docs/modules.md, and nothing of the core's own pages.
+
+**The screen: drawn through the contract, with a library, onto a canvas the core lends.** A module doesn't hand a
+picture to a screen service. The core calls the module's `draw(state, canvas)` (or `visual`) when its page needs a
+frame; the canvas is the core's, lent for that one call. The UI kit and the drawing calls are library code writing
+into that canvas, which may be pixels or a list of drawing calls the core plays later (docs/plans/display.md). When
+the call returns the canvas is the core's again, and the core alone decides how it reaches the panel: which strips
+changed, whether the frame is the same as the last, when it is presented. Isolated, the module can write the canvas
+during the call and nothing else (ADR 0019's frame-buffer window). What is shared about the screen and isn't a
+picture (the safe area, its size, the frame clock) is the `screen` service.
+
 ### 3. Roles instead of special flags
 
 What the core does with a module because of what it is goes in `module.json` as a role, one word the docs define:

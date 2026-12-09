@@ -47,6 +47,14 @@
      service is missing, and that is what gets built;
    - the core runs with no module at all (ADR 0018), and no module's name appears in it.
 
+   Beside services a module uses two other things (ADR 0020, 2a). **Libraries** are pure code working on the module's
+   own memory: `core/dsp` (oscillators, the FFT, filters, envelopes, voices, samples), `core/gfx` and the UI kit;
+   free to every module, no capability, and where performance work goes (one tuned kernel serves them all). **The
+   contract** is what the core calls: `process()`, `draw()`, the descriptor. The test for library or service: could
+   two modules using it at once affect each other or the unit? The screen is drawn through the contract with a
+   library: the core calls `draw()` with a canvas it lends for that call, the UI kit writes into it, and the core
+   alone decides how it reaches the panel.
+
 ## Layers
 
 ```
