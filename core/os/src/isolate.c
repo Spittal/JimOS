@@ -6,6 +6,7 @@
 #include "arena.h"
 #include "log.h"
 #include "services.h"
+#include "jim/dsp/groove.h"
 #include "jim/gfx.h"
 #include "jim/gfx_work.h"
 #include "jim/hal.h"
@@ -647,10 +648,18 @@ static int mine_fn(const rec_t *r, const void *fn)
     return !fn || in_range(fn, 2, r->block, r->block_bytes);
 }
 
-/* A list of strings (null-terminated, at most `most`), each the module's. */
+/* A names table the library gives modules (exports.list's data: jim/dsp/groove.h): the core's own constants, read
+ * as they are. E250: the metronome's groove choices are jim_groove_names, not a copy in its file. Only tables listed
+ * here: any other address in the core is refused, whatever it holds. */
+static int library_names(const char *const *list)
+{
+    return list == jim_groove_names;
+}
+
+/* A list of strings (null-terminated, at most `most`), each the module's; or one of the library's. */
 static int mine_strings(const rec_t *r, const char *const *list, uint32_t most)
 {
-    if (!list) {
+    if (!list || library_names(list)) {
         return 1;
     }
     for (uint32_t i = 0; i < most; i++) {

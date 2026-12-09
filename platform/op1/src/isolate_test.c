@@ -410,6 +410,7 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
             kit_draw(drawer_state[KIT], &wc);
             say("main loop: kit_draw direct into a list in the window, DCPLB misses ", jim_op1_dcache_misses() - m3);
         }
+#ifdef JIM_TEST_ISOLATE_DUMP /* E236's debugging: the window entries and the last pages the miss handler mapped */
         {
             extern uint32_t jim_op1_dcplb_recent[16];
             c = jim_list_canvas(&frame_list, frame_words, 32768u, 320, 160);
@@ -422,6 +423,7 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
                 say_hex("main loop: after kit_draw isolated, a page mapped ", jim_op1_dcplb_recent[k]);
             }
         }
+#endif
         say("main loop: kit_draw isolated, calls in the frame's list (direct: ", frame_list.calls);
         say("main loop: kit_draw isolated, calls in the frame's list ", calls);
         say("main loop: kit_draw's note recorded (1 yes) ", jim_ui_find("isotest") != 0);
