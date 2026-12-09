@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.toad",
+  "version": "0.1.0",
+  "kind": "synth",
+  "abi": 7,
+  "name": "toad",
+  "description": "A formant synth: a voice through its vowels, eight voices, stereo.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

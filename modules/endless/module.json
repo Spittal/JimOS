@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.endless",
+  "version": "1.0.0",
+  "kind": "note",
+  "abi": 7,
+  "name": "endless",
+  "description": "A step sequencer recorded from the keyboard and played transposed by it, on the clock.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

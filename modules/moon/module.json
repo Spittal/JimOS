@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.moon",
+  "version": "1.0.0",
+  "kind": "effect",
+  "abi": 7,
+  "name": "moon",
+  "description": "A tape echo: a tape loop with a record head and three playback heads, wow and flutter, saturation and a darkening repeat.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

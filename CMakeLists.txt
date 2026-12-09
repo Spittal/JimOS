@@ -34,6 +34,9 @@ add_subdirectory(core/dsp)        # fixed-point DSP, no dependencies
 add_subdirectory(core/engine)     # the module ABI (header only, ADR 0007)
 add_subdirectory(core/runtime)    # drives engines through event timelines
 add_subdirectory(scenarios)       # shared test and benchmark inputs
+# The built-in modules, one folder each as a module developer's (docs/modules.md): sources, include/, module.json and
+# tests/ (jim_module_test, cmake/jim_module.cmake; the tests are made in tests/CMakeLists.txt, after the platform).
+include(cmake/jim_module.cmake)
 add_subdirectory(modules/sine)    # instruments
 add_subdirectory(modules/gears)   # the subtractive synth with backlash (E154)
 add_subdirectory(modules/belt)    # the granular synth (prototype)
@@ -78,6 +81,7 @@ add_subdirectory(core/os)         # the JimOS core
 if(JIM_TARGET STREQUAL "host")
     add_subdirectory(platform/host)
     add_subdirectory(platform/sim)     # jimos-sim: the whole OS, headless
+    add_subdirectory(tools/module_info) # jimos-module-info: the descriptors as JSON (ADR 0016's manifest check)
 else()
     add_subdirectory(platform/bfin-sim)
     add_subdirectory(platform/op1)     # emulator-only images (E14)

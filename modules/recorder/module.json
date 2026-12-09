@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.recorder",
+  "version": "1.0.0",
+  "kind": "recorder",
+  "abi": 7,
+  "name": "recorder",
+  "description": "The recorder: one recording of the master after its effects, on the COM key, up to an album side.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

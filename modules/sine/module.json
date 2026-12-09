@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.sine",
+  "version": "1.0.0",
+  "kind": "synth",
+  "abi": 7,
+  "name": "sine",
+  "description": "Polyphonic sine voices with a linear envelope: the scaffold instrument.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

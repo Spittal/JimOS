@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.reverb",
+  "version": "1.0.0",
+  "kind": "effect",
+  "abi": 7,
+  "name": "reverb",
+  "description": "A reverb: a four-line feedback delay network after a pre-delay and four diffusers; a room to a hall.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

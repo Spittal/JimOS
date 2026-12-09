@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.sampler",
+  "version": "1.0.0",
+  "kind": "synth",
+  "abi": 7,
+  "name": "sampler",
+  "description": "The sampler: one recording of up to 12 s played across the keyboard, with start and end, a loop, reverse and tune.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

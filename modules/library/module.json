@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.library",
+  "version": "1.0.0",
+  "kind": "input",
+  "abi": 7,
+  "name": "library",
+  "description": "The sample library as an input: browse the drive's audio by folder and play a sample into the input channel.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

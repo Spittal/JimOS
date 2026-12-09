@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.drumsynth",
+  "version": "1.0.0",
+  "kind": "synth",
+  "abi": 7,
+  "name": "drumsynth",
+  "description": "A drum synth: a kit of 24 keys, each with its own eight controls.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.input.usb",
+  "version": "1.0.0",
+  "kind": "input",
+  "abi": 7,
+  "name": "usb in",
+  "description": "The USB in: a computer's sound over USB audio passed through to the input channel, with its gain.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

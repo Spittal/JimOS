@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.drive",
+  "version": "1.0.0",
+  "kind": "effect",
+  "abi": 7,
+  "name": "drive",
+  "description": "A drive: gain into a cubic soft clipper, a lowpass tone, dry/wet and level.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

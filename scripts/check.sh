@@ -34,6 +34,10 @@ cmake --preset host >/dev/null
 cmake --build --preset host
 ctest --preset host -j "$jobs"
 
+say "module manifests against their descriptors (ADR 0016, docs/modules.md)"
+python3 -I tools/check_modules.py --self-test
+python3 -I tools/check_modules.py build/host/tools/module_info/jimos-module-info
+
 say "Blackfin build"
 if [[ -x .cache/toolchain/bfin/bin/bfin-elf-gcc ]]; then
   cmake --preset bfin-sim >/dev/null

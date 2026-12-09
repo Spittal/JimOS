@@ -5,7 +5,7 @@ Each module may include only the modules it is allowed to depend on, and the
 portable layers (everything that can run on the device) may use only
 freestanding C headers: no stdio, no malloc, no libm.
 
-usage: check_layers.py
+usage: check_layers.py [PATH...]   every tracked file, or only those under the PATHs (a module folder: modules/gears)
 """
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ def module_of_file(path: str) -> str | None:
     parts = path.split("/")
     if parts[0] == "core" and len(parts) > 1:
         return parts[1]                      # dsp, engine, runtime, gfx, hal, ui, os
+    if parts[0] == "modules" and len(parts) > 2 and parts[2] == "tests":
+        return None                          # a module's own tests (docs/modules.md): host and simulator, as tests/
     if parts[0] == "modules" and len(parts) > 1:
         return f"modules/{parts[1]}"
     if parts[0] == "scenarios":
@@ -78,6 +80,9 @@ def main() -> int:
         ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
         cwd=ROOT, capture_output=True, text=True, check=True,
     ).stdout.split()
+    only = [str(Path(a).resolve().relative_to(ROOT)).rstrip("/") + "/" for a in sys.argv[1:]]
+    if only:
+        files = [f for f in files if any(f.startswith(o) for o in only)]
     problems = 0
     for path in files:
         if not path.endswith((".c", ".h")):

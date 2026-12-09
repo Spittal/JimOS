@@ -12,3 +12,6 @@ if(JIM_TARGET STREQUAL "host")
         set_tests_properties(mixer_gains_current PROPERTIES LABELS unit)
     endif()
 endif()
+
+# Its tests (docs/modules.md): built and run on the host and in the Blackfin simulator, as `jimos module test`.
+jim_module_test(test_mixer tests/test_mixer.c LIBS jim_engine_mixer jim_engine_tape jim_ui jim_os)

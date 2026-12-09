@@ -3,3 +3,6 @@
 add_library(jim_engine_drumsampler STATIC drumsampler.c)
 target_include_directories(jim_engine_drumsampler PUBLIC include)
 target_link_libraries(jim_engine_drumsampler PUBLIC jim_engine_api jim_dsp jim_ui)
+
+# Its tests (docs/modules.md): built and run on the host and in the Blackfin simulator, as `jimos module test`.
+jim_module_test(test_drumsampler tests/test_drumsampler.c LIBS jim_engine_drumsampler jim_ui)

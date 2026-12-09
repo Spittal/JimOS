@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.gears",
+  "version": "1.0.0",
+  "kind": "synth",
+  "abi": 7,
+  "name": "gears",
+  "description": "A subtractive synth with a backlash distortion, eight voices, stereo.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

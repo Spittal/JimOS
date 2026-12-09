@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.belt",
+  "version": "0.1.0",
+  "kind": "synth",
+  "abi": 7,
+  "name": "belt",
+  "description": "A granular synth: eight stereo voices of grains read from a sample in the library.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

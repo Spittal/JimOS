@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.safearea",
+  "version": "1.0.0",
+  "kind": "utility",
+  "abi": 7,
+  "name": "safe area",
+  "description": "The safe-area finder: a utility page for measuring which parts of the screen the unit's bezel hides.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

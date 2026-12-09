@@ -1,6 +1,6 @@
 # The sampler (M5, docs/plans/m5-sampler.md) in synth mode: chosen at run time with a sample from the library (the
 # host fills its memory and loads it, ADR 0009), played and edited; the sampling page from the mic key, and help on
-# both pages. Recording itself waits for the host's input delivery (JIM_FLAG_INPUT): tests/test_sampler.c covers it.
+# both pages. Recording itself waits for the host's input delivery (JIM_FLAG_INPUT): modules/sampler/tests/test_sampler.c covers it.
 # Run: jimos test. Goldens: golden/sampler-*.png, looked at before committing.
 
 store put two_hits.wav samples/two hits.wav      # 0.6 s: two decaying tones, 220 and 330 Hz

@@ -3,3 +3,6 @@
 add_library(jim_engine_reverb STATIC reverb.c)
 target_include_directories(jim_engine_reverb PUBLIC include)
 target_link_libraries(jim_engine_reverb PUBLIC jim_engine_api jim_dsp)
+
+# Its tests (docs/modules.md): built and run on the host and in the Blackfin simulator, as `jimos module test`.
+jim_module_test(test_reverb tests/test_reverb.c LIBS jim_engine_reverb jim_engine_gears jim_runtime jim_scenarios SHARDS_BFIN 7)

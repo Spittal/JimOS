@@ -70,6 +70,12 @@ usage:
                                            status also says what image was last run on the unit. Working
                                            alone, you never need these: the claim is taken for you
 
+  jimos module list|info|test|check|build ...
+                                           the modules (ADR 0016; docs/modules.md): list [--json], info DIR|ID
+                                           [--json], test DIR [--device] (exactly its tests), check DIR [--device]
+                                           (module.json against the descriptor, layering, tests), build DIR (both
+                                           targets, checks, then the .jmod); usage: jimos module help
+
 CMDS are simulator commands separated by ';', for example "press drum; turn enc1 5; down help".
 Each command builds what it needs first (cmake --build --preset host). Exit status: 0 ok, 1 a test or
 expectation failed, 2 bad usage or a build failure.
@@ -736,11 +742,13 @@ def main(argv: list[str]) -> int:
     verb, args = argv[1], argv[2:]
     image_verbs = {"log": log, "run": run, "do": do, "crash": crash, "backup": backup, "restore": restore, "ls": ls,
                    "pull": pull, "push": push, "rm": rm}
-    if verb not in ("sim", "ui", "screenshot", "record", "test", "device", *image_verbs):
+    if verb not in ("sim", "ui", "screenshot", "record", "test", "device", "module", *image_verbs):
         print(f"jimos: unknown command '{verb}'\n{__doc__}")
         return 2
     if verb == "device":
         return tool("device_lock").main(["jimos device"] + args)
+    if verb == "module":
+        return tool("jimos_module").main(args)
     if verb in image_verbs:
         return image_verbs[verb](args)
     if verb == "screenshot" and "--target" in args and option(args, "--target", "sim") != "sim":

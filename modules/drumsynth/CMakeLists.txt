@@ -3,3 +3,6 @@
 add_library(jim_engine_drumsynth STATIC drumsynth.c)
 target_include_directories(jim_engine_drumsynth PUBLIC include)
 target_link_libraries(jim_engine_drumsynth PUBLIC jim_engine_api jim_dsp jim_ui)
+
+# Its tests (docs/modules.md): built and run on the host and in the Blackfin simulator, as `jimos module test`.
+jim_module_test(test_drumsynth tests/test_drumsynth.c LIBS jim_engine_drumsynth jim_runtime jim_ui SHARDS_BFIN 2)

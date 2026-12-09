@@ -1,7 +1,7 @@
 # The drum sampler (M5, docs/plans/m5-sampler.md) in drum mode: chosen at run time with a sample from the library,
 # cut into 24 parts, a key played and edited (the guide's layout, p.14), cut at the hits on the cut page (E162:
 # orange the sensitivity, an orange click applies, a blue click leaves as it was). Recording waits for the
-# host's input delivery (JIM_FLAG_INPUT): tests/test_drumsampler.c covers it. Run: jimos test.
+# host's input delivery (JIM_FLAG_INPUT): modules/drumsampler/tests/test_drumsampler.c covers it. Run: jimos test.
 # Goldens: golden/drumsampler-*.png, looked at before committing.
 
 store put two_hits.wav samples/two hits.wav      # 0.6 s: two hits, at 0 and 0.3 s

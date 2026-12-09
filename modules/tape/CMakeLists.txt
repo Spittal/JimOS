@@ -9,3 +9,6 @@ target_link_libraries(jim_engine_tape PUBLIC jim_engine_api jim_dsp jim_ui)
 if(JIM_TARGET STREQUAL "bfin-sim")
     set_source_files_properties(tape.c PROPERTIES COMPILE_OPTIONS -Os)
 endif()
+
+# Its tests (docs/modules.md): built and run on the host and in the Blackfin simulator, as `jimos module test`.
+jim_module_test(test_tape tests/test_tape.c LIBS jim_engine_tape jim_ui jim_os SHARDS_BFIN 3)

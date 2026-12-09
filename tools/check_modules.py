@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Every module folder's module.json against its compiled descriptor (ADR 0016 section 1; docs/modules.md).
+
+Each folder under modules/ with a CMakeLists.txt is a module: it must have a valid module.json, and the fields the
+descriptor also holds (id, kind, name, abi) must equal the compiled descriptor's, as jimos-module-info prints them
+(tools/module_info: the host build linked with every module, never a parse of the C). The descriptor is what the unit
+runs; the JSON can't drift from it.
+
+usage: check_modules.py INFO_PROGRAM [DIR...]    check every module folder (or the DIRs named)
+       check_modules.py --self-test              the checks against broken manifests
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MODULES = ROOT / "modules"
+
+SCHEMA = 1
+KINDS = ("synth", "effect", "input", "note", "modulator", "tape", "mixer", "recorder", "clock", "utility")
+NAME_MAX = 12          # JIM_NAME_MAX (jim/module.h)
+DESCRIPTION_MAX = 160  # ADR 0016
+REQUIRED = ("schema", "id", "version", "kind", "abi", "name", "description", "license", "authors")
+OPTIONAL = ("cpu", "bulk_min")
+ID = re.compile(r"^[a-z][a-z0-9-]*(\.[a-z0-9_-]+)+$")
+SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
+SPDX = re.compile(r"^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$")
+
+
+def descriptors(info_program: str | Path) -> dict[str, dict]:
+    """The compiled descriptors, by folder name."""
+    done = subprocess.run([str(info_program)], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise SystemExit(f"check_modules: {info_program} failed:\n{done.stderr}")
+    return {d["dir"]: d for d in json.loads(done.stdout)}
+
+
+def module_dirs() -> list[Path]:
+    return sorted(p.parent for p in MODULES.glob("*/CMakeLists.txt"))
+
+
+def check_manifest(manifest: object, descriptor: dict | None, where: str) -> list[str]:
+    """What is wrong with one manifest, as messages naming `where`; descriptor None: no compiled module to compare."""
+    problems: list[str] = []
+
+    def bad(text: str) -> None:
+        problems.append(f"{where}: {text}")
+
+    if not isinstance(manifest, dict):
+        return [f"{where}: not a JSON object"]
+    for key in REQUIRED:
+        if key not in manifest:
+            bad(f"'{key}' is missing")
+    for key in manifest:
+        if key not in REQUIRED + OPTIONAL:
+            bad(f"unknown field '{key}' (fields: {', '.join(REQUIRED + OPTIONAL)})")
+    m = manifest
+    if "schema" in m and m["schema"] != SCHEMA:
+        bad(f"schema is {m['schema']!r}, must be {SCHEMA}")
+    if "id" in m and not (isinstance(m["id"], str) and ID.match(m["id"])):
+        bad(f"id {m['id']!r} is not reverse-DNS in lower case (org.example.name)")
+    if "version" in m and not (isinstance(m["version"], str) and SEMVER.match(m["version"])):
+        bad(f"version {m['version']!r} is not semver (1.2.0)")
+    if "kind" in m and m["kind"] not in KINDS:
+        bad(f"kind {m['kind']!r} is not one of {', '.join(KINDS)}")
+    if "abi" in m and (not isinstance(m["abi"], int) or isinstance(m["abi"], bool)):
+        bad(f"abi {m['abi']!r} is not a number")
+    if "name" in m and not (isinstance(m["name"], str) and 0 < len(m["name"]) <= NAME_MAX):
+        bad(f"name {m.get('name')!r} must be 1 to {NAME_MAX} characters (JIM_NAME_MAX)")
+    if "description" in m:
+        d = m["description"]
+        if not (isinstance(d, str) and d.strip() and "\n" not in d):
+            bad("description must be one line of text")
+        elif len(d) > DESCRIPTION_MAX:
+            bad(f"description is {len(d)} characters, at most {DESCRIPTION_MAX}")
+    if "license" in m and not (isinstance(m["license"], str) and SPDX.match(m["license"])):
+        bad(f"license {m['license']!r} is not an SPDX identifier (MIT)")
+    if "authors" in m:
+        a = m["authors"]
+        if not (isinstance(a, list) and a and all(isinstance(x, str) and x.strip() for x in a)):
+            bad("authors must be a list of names, at least one")
+    if "cpu" in m:
+        c = m["cpu"]
+        if not (isinstance(c, dict) and isinstance(c.get("average"), dict) and isinstance(c.get("worst"), dict)):
+            bad("cpu must hold an 'average' and a 'worst' block (ADR 0016 section 4)")
+    if "bulk_min" in m:
+        b = m["bulk_min"]
+        if not isinstance(b, int) or isinstance(b, bool) or b <= 0:
+            bad(f"bulk_min {b!r} must be a positive number of bytes")
+        elif descriptor is not None and b > descriptor["bulk_size"]:
+            bad(f"bulk_min {b} is more than the descriptor's bulk_size {descriptor['bulk_size']}")
+    if descriptor is not None:
+        for key, theirs in (("id", descriptor["id"]), ("kind", descriptor["kind"]), ("name", descriptor["name"]),
+                            ("abi", descriptor["abi"])):
+            if key in m and m[key] != theirs:
+                bad(f"{key} is {m[key]!r} but the compiled descriptor ({descriptor['symbol']}) says {theirs!r}")
+        if descriptor["abi"] != descriptor["core_abi"]:
+            bad(f"the descriptor is built for ABI {descriptor['abi']}, the core is ABI {descriptor['core_abi']} "
+                "(JIM_MODULE_ABI_VERSION)")
+    return problems
+
+
+def load_manifest(folder: Path) -> tuple[object, list[str]]:
+    path = folder / "module.json"
+    where = str(path.relative_to(ROOT))
+    if not path.exists():
+        return None, [f"{where}: missing (every module folder has one: docs/modules.md)"]
+    try:
+        return json.loads(path.read_text()), []
+    except json.JSONDecodeError as e:
+        return None, [f"{where}: not valid JSON: {e}"]
+
+
+def check(info_program: str | Path, folders: list[Path] | None = None) -> list[str]:
+    compiled = descriptors(info_program)
+    every = module_dirs()
+    folders = every if folders is None else folders
+    problems: list[str] = []
+    ids: dict[str, str] = {}
+    for folder in every:  # ids are unique across every folder, whichever are checked
+        manifest, _ = load_manifest(folder)
+        if isinstance(manifest, dict) and isinstance(manifest.get("id"), str):
+            if manifest["id"] in ids and folder in folders:
+                problems.append(f"modules/{folder.name}/module.json: id {manifest['id']} is also modules/"
+                                f"{ids[manifest['id']]}'s")
+            ids.setdefault(manifest["id"], folder.name)
+    for folder in folders:
+        where = f"modules/{folder.name}/module.json"
+        descriptor = compiled.get(folder.name)
+        if descriptor is None:
+            problems.append(f"modules/{folder.name}: no compiled descriptor jim_engine_{folder.name} (is the folder "
+                            "in the root CMakeLists.txt, and the host build current?)")
+        manifest, errors = load_manifest(folder)
+        problems += errors
+        if manifest is not None:
+            problems += check_manifest(manifest, descriptor, where)
+    return problems
+
+
+def self_test() -> int:
+    descriptor = {"symbol": "jim_engine_x", "id": "org.jimos.x", "kind": "synth", "name": "x", "abi": 7,
+                  "core_abi": 7, "bulk_size": 100}
+    good = {"schema": 1, "id": "org.jimos.x", "version": "1.0.0", "kind": "synth", "abi": 7, "name": "x",
+            "description": "A test.", "license": "MIT", "authors": ["JimOS contributors"]}
+    cases = [
+        ({}, None),
+        ({"id": "org.jimos.y"}, "compiled descriptor"),
+        ({"kind": "effect"}, "compiled descriptor"),
+        ({"name": "y"}, "compiled descriptor"),
+        ({"abi": 6}, "compiled descriptor"),
+        ({"version": "1.0"}, "semver"),
+        ({"kind": "drum"}, "not one of"),
+        ({"name": "much too long a name"}, "JIM_NAME_MAX"),
+        ({"description": "x" * 161}, "at most 160"),
+        ({"schema": 2}, "schema"),
+        ({"license": ""}, "SPDX"),
+        ({"authors": []}, "authors"),
+        ({"bulk_min": 200}, "bulk_size"),
+        ({"bulk_min": 0}, "positive"),
+        ({"colour": "red"}, "unknown field"),
+        ({"id": "Sine"}, "reverse-DNS"),
+        ({"cpu": 5}, "cpu"),
+    ]
+    failures = 0
+    for change, expect in cases:
+        problems = check_manifest({**good, **change}, descriptor, "case")
+        ok = not problems if expect is None else any(expect in p for p in problems)
+        if not ok:
+            failures += 1
+            print(f"self-test: {change}: expected {expect or 'no problem'}, got {problems}")
+    missing = dict(good)
+    del missing["license"]
+    if not any("'license' is missing" in p for p in check_manifest(missing, descriptor, "case")):
+        failures += 1
+        print("self-test: a missing field passed")
+    if descriptor["abi"] == 7 and not check_manifest(good, {**descriptor, "abi": 6, "core_abi": 7}, "case"):
+        failures += 1
+        print("self-test: a descriptor built for another ABI passed")
+    return failures
+
+
+def main(argv: list[str]) -> int:
+    if argv[1:2] == ["--self-test"]:
+        failures = self_test()
+        print(f"module manifests: self-test {'failed' if failures else 'passed'}")
+        return 1 if failures else 0
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    folders = None
+    if argv[2:]:
+        folders = [Path(a).resolve() for a in argv[2:]]
+    problems = check(argv[1], folders)
+    for p in problems:
+        print(p)
+    count = len(folders) if folders is not None else len(module_dirs())
+    print(f"module manifests: {count} checked, {len(problems)} problems")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
