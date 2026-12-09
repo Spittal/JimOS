@@ -25,7 +25,7 @@ KINDS = ("synth", "effect", "input", "note", "modulator", "tape", "mixer", "reco
 NAME_MAX = 12          # JIM_NAME_MAX (jim/module.h)
 DESCRIPTION_MAX = 160  # ADR 0016
 REQUIRED = ("schema", "id", "version", "kind", "abi", "name", "description", "license", "authors")
-OPTIONAL = ("cpu", "bulk_min")
+OPTIONAL = ("cpu", "bulk_min", "privileged")
 ID = re.compile(r"^[a-z][a-z0-9-]*(\.[a-z0-9_-]+)+$")
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
 SPDX = re.compile(r"^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$")
@@ -93,6 +93,8 @@ def check_manifest(manifest: object, descriptor: dict | None, where: str) -> lis
             bad(f"bulk_min {b!r} must be a positive number of bytes")
         elif descriptor is not None and b > descriptor["bulk_size"]:
             bad(f"bulk_min {b} is more than the descriptor's bulk_size {descriptor['bulk_size']}")
+    if "privileged" in m and m["privileged"] is not True:
+        bad(f"privileged {m['privileged']!r}: true asks the owner for privileges (ADR 0019); leave it out otherwise")
     if descriptor is not None:
         for key, theirs in (("id", descriptor["id"]), ("kind", descriptor["kind"]), ("name", descriptor["name"]),
                             ("abi", descriptor["abi"])):
@@ -164,6 +166,9 @@ def self_test() -> int:
         ({"colour": "red"}, "unknown field"),
         ({"id": "Sine"}, "reverse-DNS"),
         ({"cpu": 5}, "cpu"),
+        ({"privileged": True}, None),
+        ({"privileged": False}, "privileged"),
+        ({"privileged": "yes"}, "privileged"),
     ]
     failures = 0
     for change, expect in cases:

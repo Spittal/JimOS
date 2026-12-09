@@ -45,6 +45,7 @@ never parses JSON (portable code is freestanding C with no heap).
 | `license` | author | an SPDX identifier (`MIT`) |
 | `authors` | author | names, optionally with a URL |
 | `cpu` | measured | see 4; optional until the measuring tool exists |
+| `privileged` | author | `true` asks the owner for privileges: to run as JimOS's own code does, unisolated ([ADR 0019](0019-module-isolation.md)). Only a grant makes it so (`jimos module install --privileged`, `grant`, or a yes on the unit); absent: it runs isolated. Amendment of 2026-12-08 |
 | `bulk_min` | author | the least big memory it can work with, in bytes (a tape: a shorter tape), at most `bulk_size`; absent: `bulk_size`, all or nothing. Amendment of 2026-12-08, with ADR 0013's |
 
 The build checks every field the descriptor also holds (`id`, `kind`, `name`, `abi`) against the compiled descriptor
@@ -102,7 +103,8 @@ Verbs of the existing CLI (`tools/jimos.py`), each working on the simulator and 
 | `jimos module info FILE\|ID` | The manifest and computed fields, as text or `--json` |
 | `jimos module list [--target sim\|device]` | What is installed: id, version, kind, ABI, built in or a file, loaded or refused (and why) |
 | `jimos module install FILE [--target ...] [--force]` | Copies the file to `modules/<kind>/<id>.jmod`. Refuses another ABI, a kind that doesn't match, or a version lower than the installed one (unless `--force`). Before replacing a file it pulls the old one into `build/modules/backup/` |
-| `jimos module remove ID [--target ...]` | Removes the file. A built-in module can't be removed |
+| `jimos module remove ID [--target ...]` | Removes the file (and its grant). A built-in module can't be removed |
+| `jimos module grant ID`, `revoke ID` | Privileges for the installed file of that id, bound to its CRC-32, or taken back (ADR 0019). `install --privileged` grants as it installs |
 
 - **On the unit, nothing new is needed.** Install, list and remove use the file commands that exist (`jimos ls`,
   `pull`, `push`, `rm`; SAFETY.md S5's developer commands, requests 9–12): a file written through the storage's own

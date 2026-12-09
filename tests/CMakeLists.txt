@@ -26,6 +26,7 @@ set(JIM_TESTS
     test_drum_env:jim_engine_drumsampler,jim_engine_drumsynth,jim_ui
     test_inputs:jim_engine_input_mic,jim_engine_input_line,jim_engine_input_usb,jim_engine_input_radio,jim_os
     test_modfile:jim_os
+    test_isolate:jim_os
     test_relocate:jim_engine_gears,jim_engine_sine,jim_engine_sampler,jim_engine_drumsynth,jim_engine_drumsampler,jim_engine_library,jim_engine_endless,jim_engine_arp,jim_engine_metronome,jim_engine_mixer,jim_engine_recorder,jim_engine_delay,jim_engine_reverb,jim_engine_lfo,jim_engine_tape,jim_engine_drive,jim_engine_eq,jim_engine_chef,jim_engine_halo,jim_ui,jim_os
 )
 
@@ -132,6 +133,7 @@ endif()
 
 # Tests with their own minimal HAL: no storage (ADR 0009).
 target_sources(test_graph PRIVATE support/hal_store_none.c)
+target_sources(test_isolate PRIVATE support/hal_store_none.c)
 target_sources(test_os_tiles PRIVATE support/hal_store_none.c)
 target_link_libraries(test_relocate PRIVATE jim_engine_sink jim_engine_hottub) # the hard-sync and analogue-model synths
 

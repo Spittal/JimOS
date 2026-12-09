@@ -15,7 +15,8 @@ usage:
                                            case, the computed manifest in build/modules/<id>-<version>.json and the
                                            module file (.jmod) when tools/mkjmod.py exists (M4.5)
 
-Other verbs (push, install, remove) belong to the loader's tool (tools/jimos_module_loader.py) when it is there.
+Other verbs (push, install, remove, grant, revoke) belong to the loader's tool (tools/jimos_module_loader.py)
+when it is there.
 Exit status: 0 ok, 1 a check or test failed, 2 bad usage or a build failure.
 """
 from __future__ import annotations
