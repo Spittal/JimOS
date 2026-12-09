@@ -9636,16 +9636,32 @@ input from the list returns to the sampling page once the state shows the new ro
 the page (`follow_input`); a sample taken into the instrument closes it explicitly.
 
 **The modules** (`engines/input_mic`, `input_line`, `input_usb`, `input_radio`): each passes its input through (silence
-with none) and asks for its route at init and when shown. Gain on white, endless, 1 dB a detent, shown from the state.
+with none) and asks for its route at init and when shown. Gain on white on every input page (the radio's blue and green
+are its tuning and seek), endless, 1 dB a detent, shown from the state; a turn counts from the module's own last request
+until it lands (0.1 s at most; a tune 0.5 s), then from the state again, so quick turns add up and a seek is followed.
 The radio: tuning on blue (100 kHz a detent; shift + blue 10 kHz), seek on green (right up, left down), gain on white.
 The top row: a scrolling min/max waveform (`jim/dsp/scope.h`, 64 columns of 1024 frames, 1.5 s; `jim_ui_scope` takes
 plain peaks) in white, the gain's colour, "monitoring" or "off", the gain, and for the radio the signal (RSSI and SNR)
 or "seeking"; animating only while the scope holds sound.
 
-**The simulator:** pretend stations at 88.1, 90.3, 93.7, 97.7, 101.6 and 106.8 MHz (a tune lands at once, signal 45
-on a station and 8 off one; a seek is busy 300 ms, then the next station that way); a `radio` command logs the status;
-every input selects.
-
 **The unit** (hal_op1.c, over E213's service): the radio selects the codec's line input, the line's source the radio
 (B0 0) and powers the receiver up; the line the codec's line input, the jack (B0 1), the receiver down; the mic and USB
 as before, the receiver down.
+
+**Cost** (bench_effect, simulator cycles, compiled code; on the unit modules run from SDRAM through the instruction
+cache, E109): an input module, the pass-through and the scope fed, 35.5 cycles a frame, 0.3 % of the processor. The
+scope's peak was first written with an abs of a 16-bit value, which the Blackfin build gave as 32767 for -32768 (the
+simulator's test_scope caught it): it is max(-lo, hi) now, lo never above hi.
+
+**The simulator:** pretend stations at 88.1, 90.3, 93.7, 97.7, 101.6 and 106.8 MHz (a tune lands at once, signal 45
+on a station and 8 off one; a seek is busy 300 ms, then the next station that way); a `radio` command logs the status;
+every input selects. Sessions: inputs.jss (the mic key, the list, gain, the waveform; golden/inputs-*.png) and
+radio.jss (tuning, fine tuning, seeking, the band's ends; golden/radio-*.png), each golden looked at; m5_pages,
+library, library_preview, sampler_input, jacks, tape_features and stack updated (the samplers' and drum sampler's
+goldens: the bottom bar names the module, "mic" for "mic in"; m5-inputs five rows; stack-all four more modules).
+
+**To check on the unit:** the mic's page and its waveform with the mic (monitoring on and off with the mic key);
+shift + mic, the line in with a cable in the jack (heard through the jack, B0 1); the fm radio chosen: the receiver
+powered up ("powered up" in the log), tuned where it was, blue and shift + blue tuning, green seeking, the signal in
+the top row, and heard; back to the mic: the receiver powered down. The jimos-os-radiotest image's start hook powers
+the receiver up, but the mic's route now selects the mic a pass later, which powers it down again.

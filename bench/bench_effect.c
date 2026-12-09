@@ -1,6 +1,6 @@
 /*
- * Cycle benchmark for effect modules (M4.3), in the Blackfin simulator: the effect alone, processing a 32-frame
- * block of a full-scale stereo input in place, as a slot would.
+ * Cycle benchmark for effect modules (M4.3; and the input modules, E212), in the Blackfin simulator: the effect alone,
+ * processing a 32-frame block of a full-scale stereo input in place, as a slot would.
  *
  * The input is fixed before timing, so only the effect is measured. The mean is of settled blocks (the controls
  * done gliding); the worst counts the glide too (the EQ redesigns its moving bands then). Simulator cycles are an instruction-level
@@ -17,6 +17,8 @@
 #include "jim/engines/filter.h"
 #include "jim/engines/chef.h"
 #include "jim/engines/halo.h"
+#include "jim/engines/input_mic.h"
+#include "jim/engines/input_radio.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/platform/sim.h"
 
@@ -232,6 +234,9 @@ int main(void)
     failed |= bench_with(&jim_engine_halo, "defaults", 0, 0, 1);
     failed |= bench_with(&jim_engine_halo, "still", still, 1, 1);
     failed |= bench_with(&jim_engine_halo, "shimmer, space gliding", shimmering, 2, 1);
+    /* E212: the input modules: the input passed through, the scope fed (the mic's and the radio's paths are the same) */
+    failed |= bench(&jim_engine_input_mic, "pass-through, scope", 0, 0);
+    failed |= bench(&jim_engine_input_radio, "pass-through, scope", 0, 0);
     /* The LFO: once a period, not per frame. */
     static const jim_event random_shape[] = {
         { .type = JIM_EVENT_PARAM, .param = JIM_LFO_PARAM_SHAPE, .value = Q15_MAX },

@@ -979,6 +979,7 @@ static void open_slot_list(int over)
         return;
     }
     jim_browser_close();
+    os.input_choice = 0; /* a choice still waiting for the state (E212) is dropped: a new one comes */
     os.list_from = (uint8_t)(IS_SLOT_LIST(os.over) ? OVER_NONE : os.over);
     os.over = over;
     os.list_row = (uint8_t)slot_in_use(slot_list_of(over));

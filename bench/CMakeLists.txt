@@ -10,6 +10,7 @@ target_link_libraries(bench_effect PRIVATE jim_engine_drive jim_engine_eq jim_en
 target_link_libraries(bench_effect PRIVATE jim_engine_opto jim_engine_filter) # E192
 target_link_libraries(bench_effect PRIVATE jim_engine_fwfft jim_engine_moon) # the spectral effect, the tape echo
 target_link_libraries(bench_effect PRIVATE jim_engine_chef jim_engine_halo) # the band drive, the long reverb
+target_link_libraries(bench_effect PRIVATE jim_engine_input_mic jim_engine_input_radio) # E212: the inputs
 add_test(NAME bench_effect COMMAND bench_effect)
 set_tests_properties(bench_effect PROPERTIES LABELS bench)
 
