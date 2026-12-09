@@ -79,6 +79,8 @@ SECTIONS
         *libjim_os.a:sound.c.obj(.text .text.*)
         *libjim_os.a:browser.c.obj(.text .text.*)
         *libjim_os.a:store.c.obj(.text .text.*)
+        *libjim_os.a:modules.c.obj(.text .text.*) /* ADR 0018: module files (checked, linked, loaded), main loop only */
+        *libjim_os.a:modfile.c.obj(.text .text.*)
         *libjim_ui.a:*(.text .text.*)
         *libjim_gfx.a:gfx.c.obj(.text .text.*) /* E170: not path.c and list.c: drawing's hot code runs from L1, the
                                                  * screen being the priority after audio (the owner); 1.2 ms of Gears' 27 */
@@ -123,6 +125,8 @@ SECTIONS
         . = ALIGN(32);
         ___text_sdram_end = .;
     } > sdram_code
+    ___sdram_code_end = ORIGIN(sdram_code) + LENGTH(sdram_code); /* ADR 0018: module files' code from
+                                                                   * ___text_sdram_end to here (os_main.c) */
     ASSERT(___text_sdram_end <= 0x00100000, "E95: .text_sdram must end below .bulk (and within a CALL's reach of L1)")
     .text : {
         KEEP(*(.text.start))
@@ -133,8 +137,8 @@ SECTIONS
      * EQ's coefficients). Not the FFT's twiddles: an FFT reads them
      * in bursts, and in SDRAM that shifted the picture (E101). Not the font (libjim_gfx): drawing reads it all the time. */
     .rodata : {
-        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .rodata
-          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .rodata.*)
+        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .rodata
+          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .rodata.*)
     } > l1_data_b
     /* L1 data bank B's free space, not loaded or zeroed: buffers their owners fill (the audio ring, E48). */
     .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b
@@ -171,6 +175,8 @@ SECTIONS
         *libjim_os.a:browser.c.obj(.rodata .rodata.*)
         *libjim_os.a:store.c.obj(.rodata .rodata.*)
         *libjim_os.a:audio.c.obj(.rodata .rodata.*) /* its log lines and set-up tables; the audio path reads none */
+        *libjim_os.a:modules.c.obj(.rodata .rodata.*) /* ADR 0018: module files, main loop only */
+        *libjim_os.a:modfile.c.obj(.rodata .rodata.*)
         /* M5: the optional modules' names, labels and tables, in SDRAM with their code (E109); L1 bank B is full */
         *libjim_engine_*.a:*(.rodata .rodata.*) /* every module's constants (the owner, 2026-12-05: no module
                                                   * placed by name; their screens' and help's strings too) */

@@ -63,4 +63,12 @@ void jim_audio_utility_config(jim_module_config *config);
 /* The platform's fast memory for main-loop work outside the present (jim_os_idle_scratch), or null. */
 void *jim_audio_idle_scratch(uint32_t *bytes);
 
+/* ADR 0018 (module files, core/os/src/modules.c): why the host refuses a module (null: it doesn't); the module of an
+ * id in the lists or the places; a new one added to its kind's list; `old` replaced by `now` (null: forgotten)
+ * everywhere, its state kept where both read it alike (0, -2 busy: again next pass, -1). Main loop. */
+const char *jim_audio_refusal(const jim_module *e);
+const jim_module *jim_audio_find(const char *id);
+int jim_audio_add(const jim_module *e);
+int jim_audio_replace(const jim_module *old, const jim_module *now);
+
 #endif

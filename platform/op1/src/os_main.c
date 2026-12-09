@@ -24,8 +24,11 @@
 #include "gauge.h"
 #include "radio.h"
 #include "jim/os.h"
+#include "jim/modfile.h"
 #include "jim/engines/arp.h"
+#ifdef JIM_CHEF_BUILT_IN
 #include "jim/engines/chef.h"
+#endif
 #include "jim/engines/delay.h"
 #include "jim/engines/drive.h"
 #include "jim/engines/filter.h"
@@ -99,6 +102,65 @@ static int nand_dump_reply(uint32_t at, uint8_t *out, unsigned max)
 }
 #endif
 
+/* ---- ADR 0018: a module file loaded into RAM (SAFETY.md S5's developer commands: "a module to load into RAM").
+ * The file is sent with request 4's chunks into the RAM run's staging area (ramrun.c); then request 15, host to
+ * device, value 0x7E57, 8 bytes of data: its length and CRC-32 (little endian), refused (stalled) unless they match
+ * what was received. The main loop loads it at its next pass (jim_os_module_load: checked, linked against the core's
+ * exports, copied into the module code memory; the audio path takes it at the next block). Request 15, device to
+ * host: a byte 1 while one waits to load (else 0), a byte counting the loads asked, then what the last load or unload
+ * did, as text. Nothing is written but SDRAM; nothing persists. ---- */
+#define MODULE_REQUEST 15u
+#define MODULE_VALUE 0x7E57u
+static volatile uint32_t module_length; /* nonzero: a file staged, waiting for the main loop */
+static uint8_t module_asked;
+
+static int module_reply(uint8_t *out, unsigned max)
+{
+    if (max < 3u) {
+        return -1;
+    }
+    out[0] = module_length != 0u;
+    out[1] = module_asked;
+    const char *text = jim_os_module_last();
+    unsigned n = 2;
+    while (n + 1u < max && text[n - 2u]) {
+        out[n] = (uint8_t)text[n - 2u];
+        n++;
+    }
+    return (int)n;
+}
+
+static void module_service(void)
+{
+    const uint32_t n = module_length;
+    if (!n) {
+        return;
+    }
+    uint32_t got;
+    const volatile uint8_t *file = jim_op1_ramrun_staged(&got);
+    char why[80];
+    (void)jim_os_module_load((const void *)file, n, "usb", why, sizeof why);
+    module_length = 0;
+}
+
+static int module_out(uint16_t value, const uint8_t *data, unsigned length)
+{
+    if (value != MODULE_VALUE || length != 8u || module_length) {
+        return -1;
+    }
+    const uint32_t n = (uint32_t)data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
+    const uint32_t crc = (uint32_t)data[4] | (uint32_t)data[5] << 8 | (uint32_t)data[6] << 16 |
+                         (uint32_t)data[7] << 24;
+    uint32_t got;
+    (void)jim_op1_ramrun_staged(&got);
+    if (n < 16u || n > got || n > JIM_MODFILE_MAX || jim_op1_ramrun_staged_crc(n) != crc) {
+        return -1;
+    }
+    module_asked++;
+    module_length = n;
+    return 0;
+}
+
 static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *out, unsigned max)
 {
     if (request == JIM_CRASH_REQUEST) {
@@ -112,6 +174,9 @@ static int vendor_in(uint8_t request, uint16_t value, uint16_t index, uint8_t *o
         return nand_dump_reply((uint32_t)value | (uint32_t)index << 16, out, max); /* tools/nand_dump.py (M7) */
     }
 #endif
+    if (request == MODULE_REQUEST) {
+        return module_reply(out, max); /* jimos module push: what the last load did */
+    }
     if (request == JIM_STORE_USB_IN) {
         return jim_op1_store_usb_in((uint32_t)value | (uint32_t)index << 16, out, max); /* jimos ls, pull, backup */
     }
@@ -130,6 +195,9 @@ static int vendor_out(uint8_t request, uint16_t value, uint16_t index, const uin
     const int store = jim_op1_store_usb_out(request, (uint32_t)value | (uint32_t)index << 16, data, length);
     if (store != -2) {
         return store; /* jimos push, restore, rm (ADR 0011) */
+    }
+    if (request == MODULE_REQUEST) {
+        return module_out(value, data, length); /* jimos module push (ADR 0018) */
     }
     if (request != INPUT_REQUEST) {
         return jim_op1_ramrun_vendor_out(request, value, index, data, length); /* jimos run (E45) */
@@ -968,7 +1036,9 @@ static int __attribute__((noinline)) start(void)
         jim_os_catalogue_add(&jim_engine_filter);
         jim_os_catalogue_add(&jim_engine_fwfft); /* the spectral effect */
         jim_os_catalogue_add(&jim_engine_moon);  /* the tape echo */
-        jim_os_catalogue_add(&jim_engine_chef);
+#ifdef JIM_CHEF_BUILT_IN
+        jim_os_catalogue_add(&jim_engine_chef); /* jimos-os-chefin: as before ADR 0018, to measure against */
+#endif
         jim_os_catalogue_add(&jim_engine_halo);
         jim_os_catalogue_add(&jim_engine_endless);
         jim_os_catalogue_add(&jim_engine_arp);
@@ -1011,6 +1081,12 @@ static int __attribute__((noinline)) start(void)
      * columns 0-316 and rows 0-146 visible; the bezel hides columns 317-319 and rows 147-159. Other panels: all
      * of it, until measured. */
     const jim_rect safe = { 0, 0, panel.script == 'S' ? 317 : screen.width, panel.script == 'S' ? 147 : screen.height };
+    { /* ADR 0018: module files' code and data go after the image's code in SDRAM (op1.ld's sdram_code, to 1 MB): a
+       * CALL reaches the core's L1 code from there (pcrel25m2, -16,777,216 to 16,777,214 bytes: PRM rev 2.2 p. 7-8, "CALL"; E215) */
+        extern char __text_sdram_end[], __sdram_code_end[];
+        jim_os_module_setup(__text_sdram_end, (uint32_t)(__sdram_code_end - __text_sdram_end), jim_exports,
+                            jim_export_count, jim_op1_icache_written);
+    }
     jim_os_splash(1); /* the start screen until the setup is back from the store (the owner, 2026-12-06) */
     jim_os_start(screen.width, screen.height, safe, 0);
     {
@@ -1543,6 +1619,7 @@ static void __attribute__((noinline, noreturn)) run(void)
         }
         jim_os_pass_mark("sensors");
         c0 = jim_op1_cycles();
+        module_service(); /* ADR 0018: a module file pushed over USB, loaded before the pass */
         jim_os_tick(now_ms);
 #if defined(JIM_DIAG_LOAD)
         diag_load_step();

@@ -9,6 +9,7 @@
  * copy follows when it drains the queue.
  */
 #include "audio.h"
+#include "modules.h"
 #include "jim/store.h"
 
 #include "arena.h"
@@ -83,7 +84,7 @@ static uint8_t staged_on;
 static const jim_module *instruments[JIM_UNITS][INSTRUMENTS] MAIN_LOOP_DATA;
 static unsigned instrument_count[JIM_UNITS] MAIN_LOOP_DATA;
 
-enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS, CMD_ROUTE, CMD_LOAD, CMD_MOVE };
+enum { CMD_EVENT, CMD_SET, CMD_INSERT, CMD_REMOVE, CMD_SWAP, CMD_BYPASS, CMD_ROUTE, CMD_LOAD, CMD_MOVE, CMD_RETARGET };
 /* Loads into a live state (JIM_FLAG_LIVE_LOAD): the bytes wait here until the audio path has used them. */
 #define LIVE_LOADS 4u
 static struct {
@@ -1874,6 +1875,177 @@ JIM_COLD uint32_t jim_os_cpu_total(void)
     return total;
 }
 
+/* ---- ADR 0018: module files replacing modules (core/os/src/modules.c) ---- */
+
+JIM_COLD const char *jim_audio_refusal(const jim_module *e)
+{
+    return refusal(e);
+}
+
+/* The module of that id in the lists the user picks from (the catalogue, the channels' instruments) or at a place. */
+JIM_COLD const jim_module *jim_audio_find(const char *id)
+{
+    for (unsigned i = 0; i < catalogue_count; i++) {
+        if (catalogue[i]->id && jim_str_equal(catalogue[i]->id, id)) {
+            return catalogue[i];
+        }
+    }
+    for (unsigned u = 0; u < JIM_UNITS; u++) {
+        for (unsigned i = 0; i < instrument_count[u]; i++) {
+            if (instruments[u][i]->id && jim_str_equal(instruments[u][i]->id, id)) {
+                return instruments[u][i];
+            }
+        }
+        for (unsigned p = 0; p < PLACES; p++) {
+            const jim_module *m = view[u][p].module;
+            if (m && m->id && jim_str_equal(m->id, id)) {
+                return m;
+            }
+        }
+    }
+    return 0;
+}
+
+/* A new module in the lists it belongs to by kind: a synth an instrument (the drum channel's too if it takes the drum
+ * envelope), the rest the catalogue (effects, note effects, modulators, inputs, utilities...). 0, or -1 (full). */
+JIM_COLD int jim_audio_add(const jim_module *e)
+{
+    if (e->kind == JIM_MODULE_SYNTH) {
+        const int r = jim_os_instrument_add((e->flags & JIM_FLAG_DRUM_ENV) ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, e);
+        return r;
+    }
+    return jim_os_catalogue_add(e);
+}
+
+/* Whether the core still holds `e` somewhere it can't swap it from this pass (a source loading its sample, a module
+ * waiting for its role's share, a state being moved): try again later. */
+JIM_COLD static int held_busy(const jim_module *e)
+{
+    if ((staged_on && staged.e == e) || (held_for_on && held_for.e == e)) {
+        return 1;
+    }
+    for (unsigned r = 0; r < JIM_MEM_ROLES; r++) {
+        if (moving[r].on && moving[r].e == e) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static uint8_t saved_state[STAGED_STATE_MAX] MAIN_LOOP_DATA __attribute__((aligned(8)));
+
+/* A place's module put again as `now` (another state): its values kept, its state handed over through save() and
+ * load() (the new module may refuse it: then it starts from init), as loading a sound does. */
+JIM_COLD static int put_again(unsigned u, unsigned p, const jim_module *old, const jim_module *now)
+{
+    int16_t values[JIM_PARAM_COUNT];
+    for (unsigned k = 0; k < JIM_PARAM_COUNT; k++) {
+        values[k] = (now->endless & (1u << k)) || !now->params[k].name
+                        ? (int16_t)JIM_OS_NO_VALUE
+                        : jim_audio_value_q15(now->choices[k], view[u][p].values[k]);
+    }
+    uint32_t bytes = old->save && view[u][p].state ? old->save(view[u][p].state, saved_state, sizeof saved_state) : 0u;
+    bytes = bytes > sizeof saved_state ? 0u : bytes;
+    char sample[JIM_SAMPLE_PATH_MAX + 1u];
+    jim_str_copy(sample, (int)sizeof sample, records[u][p].sample);
+    const uint8_t off = view[u][p].off;
+    int r;
+    if (p == 0 && (u == JIM_UNIT_SYNTH || u == JIM_UNIT_DRUM)) {
+        r = jim_os_set_source((jim_unit)u, now, values, bytes ? saved_state : 0, bytes, old->state_version, sample);
+    } else if (p >= 1u && p <= JIM_CHAIN_MAX) {
+        r = jim_os_remove((jim_unit)u, p);
+        r = r ? r : jim_os_insert_loaded((jim_unit)u, p, now, values, bytes ? saved_state : 0, bytes,
+                                         old->state_version, sample);
+        if (!r && off) {
+            jim_os_set_off((jim_unit)u, p, 1);
+        }
+    } else {
+        r = jim_os_put_loaded((jim_unit)u, p, now, values, bytes ? saved_state : 0, bytes, old->state_version);
+    }
+    return r;
+}
+
+/* Where `old` is replaced by `now` (ADR 0018): in the lists, then at every place it is. A place whose state `now`
+ * reads as `old` wrote it (the same size, alignment, state version, flags and big memory) keeps it: the audio path
+ * swaps the code between chunks (CMD_RETARGET). Any other is put again from `old`'s save() (put_again). `now` null:
+ * `old` is forgotten (taken out of the lists; an effect, a note effect or a modulator removed; a channel's source
+ * replaced by another of its instruments; a place 0 emptied). 0, -2 busy (try again next pass), or -1 (a source with
+ * nothing to replace it, or the queue full). Main loop. Afterwards the main loop holds no pointer to `old`; the audio
+ * path lets go of it once jim_audio_reached(jim_audio_mark()) as taken after this. */
+JIM_COLD int jim_audio_replace(const jim_module *old, const jim_module *now)
+{
+    if (!old || old == now || held_busy(old)) {
+        return old && old != now ? -2 : -1;
+    }
+    for (unsigned u = 0; u < JIM_UNITS; u++) { /* a source can't be left without one: check first */
+        const jim_module *other = 0;
+        for (unsigned i = 0; !now && i < instrument_count[u]; i++) {
+            other = instruments[u][i] != old ? instruments[u][i] : other;
+        }
+        if (!now && view[u][0].module == old && (u == JIM_UNIT_SYNTH || u == JIM_UNIT_DRUM) && !other) {
+            return -1;
+        }
+    }
+    unsigned places = 0;
+    for (unsigned u = 0; u < JIM_UNITS; u++) {
+        for (unsigned p = 0; p < PLACES; p++) {
+            places += view[u][p].module == old;
+        }
+    }
+    if (!room_for(places + 1u)) {
+        return -1;
+    }
+    /* the lists */
+    unsigned kept = 0;
+    for (unsigned i = 0; i < catalogue_count; i++) {
+        if (catalogue[i] != old || now) {
+            catalogue[kept++] = catalogue[i] == old ? now : catalogue[i];
+        }
+    }
+    catalogue_count = kept;
+    for (unsigned u = 0; u < JIM_UNITS; u++) {
+        kept = 0;
+        for (unsigned i = 0; i < instrument_count[u]; i++) {
+            if (instruments[u][i] != old || now) {
+                instruments[u][kept++] = instruments[u][i] == old ? now : instruments[u][i];
+            }
+        }
+        instrument_count[u] = kept;
+    }
+    for (unsigned r = 0; r < JIM_MEM_ROLES; r++) {
+        unmovable[r] = unmovable[r] == old ? now : unmovable[r];
+    }
+    if (album_load.module == old) {
+        album_load.module = now;
+    }
+    /* the places, last first (removing an effect moves those after it) */
+    const int same = now && now->kind == old->kind && now->state_size == old->state_size &&
+                     now->state_align == old->state_align && now->state_version == old->state_version &&
+                     now->flags == old->flags && now->bulk_size == old->bulk_size && now->tracks == old->tracks;
+    int result = 0;
+    for (unsigned u = 0; u < JIM_UNITS; u++) {
+        for (unsigned p = PLACES; p-- > 0;) {
+            if (view[u][p].module != old) {
+                continue;
+            }
+            if (same) {
+                view[u][p].module = now;
+                push(CMD_RETARGET, u, p, 0, now, (void *)(uintptr_t)old);
+            } else if (now) {
+                result |= put_again(u, p, old, now);
+            } else if (p >= 1u && p <= JIM_CHAIN_MAX) {
+                result |= jim_os_remove((jim_unit)u, p);
+            } else if (p == 0 && (u == JIM_UNIT_SYNTH || u == JIM_UNIT_DRUM)) {
+                result |= jim_os_set_source((jim_unit)u, instruments[u][0], 0, 0, 0, 0, 0);
+            } else {
+                result |= jim_os_put((jim_unit)u, p, 0);
+            }
+        }
+    }
+    jim_os_module_replaced(old, now);
+    return result ? -1 : 0;
+}
+
 /* ---- the audio path ---- */
 
 /* Targets follow their places in a chain (ADR 0009, as values do: E99): an insert at `place` moves those from it on
@@ -1983,6 +2155,11 @@ static void apply(uint32_t t)
         }
         break;
     }
+    case CMD_RETARGET: /* ADR 0018: a module file replaced, its state kept: the new code from this chunk on */
+        if (graph[unit][place].module == (const jim_module *)queue[i].state) {
+            graph[unit][place].module = queue[i].module;
+        }
+        break;
     case CMD_MOVE: /* the state copied to fast memory between chunks (memory.h): the module never sees it happen */
         if (graph[unit][place].module == queue[i].module && graph[unit][place].state && queue[i].state) {
             const uint32_t *from = graph[unit][place].state;

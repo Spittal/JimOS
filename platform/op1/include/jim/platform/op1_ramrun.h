@@ -43,6 +43,11 @@ int jim_op1_ramrun_vendor_out(uint8_t request, uint16_t value, uint16_t index, c
                               unsigned length);
 /* The panel script running, passed on to a loaded image (it skips the panel's power-up). */
 void jim_op1_ramrun_set_script(char script);
+/* ADR 0018: what request 4's chunks put in the staging area (a module file for request 15, os_main.c): its bytes, and
+ * how many were received (the highest offset + 1). Read in place; nothing else writes it. */
+const volatile uint8_t *jim_op1_ramrun_staged(uint32_t *received);
+/* The CRC-32 (IEEE, as zlib's) of the staging area's first `n` bytes. */
+uint32_t jim_op1_ramrun_staged_crc(uint32_t n);
 /* Call from the main loop: after a run request, a few more USB polls (the status stage), then the jump. */
 void jim_op1_ramrun_service(void);
 

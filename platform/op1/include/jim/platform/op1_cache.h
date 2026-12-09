@@ -44,5 +44,10 @@ void jim_op1_dcache_flush_invalidate(const void *p, uint32_t bytes);
  * changed since it was built (by whatever loaded it, or since), -1 an image built without one. *sum gets the
  * checksum now, *bytes the code's size. */
 int jim_op1_text_sdram_check(uint32_t *sum, uint32_t *bytes);
+/* ADR 0018: code the core wrote (a module file, linked in place) made visible to the processor: the stores out of the
+ * write buffer (SSYNC), every instruction cache line of [p, p + bytes) invalidated (IFLUSH: PRM rev 2.2 p. 6-20, the
+ * instruction cache holds no dirty data; p. 17-9, a line a time), then CSYNC before anything jumps there. The data
+ * side needs nothing: the code's page is write-through (jim_op1_dcache_on). In L1. */
+void jim_op1_icache_written(const void *p, uint32_t bytes);
 
 #endif

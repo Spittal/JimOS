@@ -564,6 +564,25 @@ JIM_COLD void jim_browser_close(void)
     b.open = 0;
 }
 
+JIM_COLD void jim_browser_module_replaced(const jim_module *old, const jim_module *now)
+{
+    if (b.opened_module == old || b.users_of == old) {
+        b.open = 0; /* its rows were the old module's */
+        b.opened_module = 0;
+        b.users_of = 0;
+    }
+    for (int c = 0; c < 2; c++) {
+        if (came_from[c].module == old) {
+            came_from[c].module = now;
+        }
+        for (unsigned i = 0; i < JIM_SOUNDS; i++) {
+            if (slot_origin[c][i].module == old) {
+                slot_origin[c][i].module = now;
+            }
+        }
+    }
+}
+
 JIM_COLD int jim_browser_is_open(void)
 {
     return b.open;

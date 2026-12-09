@@ -14,6 +14,7 @@
  * Unknown records end the reading (a newer JimOS's: what came before is used).
  */
 #include "live.h"
+#include "modules.h"
 
 #include "audio.h"
 #include "browser.h"
@@ -388,7 +389,7 @@ JIM_COLD static void restore(uint32_t bytes)
                         jim_hal_log(JIM_LOG_WARN, "live", "a module's settings couldn't be loaded");
                     }
                 } else if (!e) {
-                    jim_hal_log(JIM_LOG_WARN, "live", "a module of the saved setup isn't installed: left out");
+                    jim_modules_missing("a module of the saved setup", m->id); /* its place left empty */
                 } else if (jim_os_put_loaded(unit, place, e, m->values, m->state, m->state_bytes, m->state_version) ==
                                0 &&
                            place == JIM_NOTE_PLACE) {

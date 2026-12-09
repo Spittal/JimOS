@@ -5,6 +5,7 @@
 #include "sound.h"
 
 #include "audio.h"
+#include "modules.h"
 #include "jim/hal.h"
 #include "jim/store.h"
 
@@ -559,7 +560,7 @@ JIM_COLD void jim_sound_apply_chain(jim_unit unit, const jim_sound *sound, unsig
         const jim_sound_module *m = &sound->modules[i];
         const jim_module *e = find(effects, count, m->id);
         if (!e) {
-            jim_hal_log(JIM_LOG_WARN, "sound", "an effect isn't installed: left out");
+            jim_modules_missing("an effect", m->id);
             continue;
         }
         const unsigned place = jim_os_chain_length(unit) + 1u;
@@ -581,7 +582,7 @@ JIM_COLD void jim_sound_apply_chain(jim_unit unit, const jim_sound *sound, unsig
         const jim_sound_module *m = &sound->mods[i];
         const jim_module *e = find(mods, mod_kinds, m->id);
         if (!e) {
-            jim_hal_log(JIM_LOG_WARN, "sound", "a modulator isn't installed: left out");
+            jim_modules_missing("a modulator", m->id);
             continue;
         }
         const unsigned k = placed, place = JIM_MOD_PLACE + k;
@@ -614,7 +615,7 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
     const jim_sound_module *src = &sound->modules[0];
     const jim_module *source = sound->count ? find(list, n, src->id) : 0;
     if (!source) {
-        jim_hal_log(JIM_LOG_WARN, "sound", "its source isn't installed");
+        jim_modules_missing("its source", sound->count ? src->id : "none");
         return -1;
     }
     if (jim_os_set_source(channel, source, src->values, src->state, src->state_bytes, src->state_version,

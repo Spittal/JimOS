@@ -231,5 +231,31 @@ void jim_os_pass_begin(void);
 void jim_os_pass_mark(const char *stage);
 void jim_os_pass_end(void);
 
+/* Module files (ADR 0018, jim/modfile.h): modules added while the OS runs. A module of an id already here (built in
+ * or loaded) is replaced at the next block boundary, its places keeping their values and, where its state is the same
+ * shape, their state; a loaded module unloaded puts back what it replaced. Nothing is kept across a restart but the
+ * modules folder's .jmod files (modules/<kind>/), which load at start and whenever the drive's files change. Main loop
+ * only. Each returns 0, or -1 and why (a short sentence, also logged and shown). */
+struct jim_export;
+/* Once, before jim_os_start: where module files' code and data go (on the unit within a CALL of the core: E215), the
+ * names modules may import, and how to make written code visible to the processor (null: nothing to do). Without it,
+ * module files are refused. */
+void jim_os_module_setup(void *code, uint32_t bytes, const struct jim_export *exports, uint32_t count,
+                         void (*code_written)(const void *p, uint32_t bytes));
+/* A module file in memory (copied: `file` may go once this returns). `origin`: where it came from ("usb", "sim"). */
+int jim_os_module_load(const void *file, uint32_t bytes, const char *origin, char *why, uint32_t max);
+/* A module the platform has linked itself (the simulator's host libraries): `release(handle)` once it is let go. */
+int jim_os_module_add(const jim_module *module, const char *origin, void *handle, void (*release)(void *handle),
+                      char *why, uint32_t max);
+/* The loaded module of `id` gone (what it replaced back); `why` is logged after its id. 0, or -1: none, or busy. */
+int jim_os_module_unload(const char *id, const char *why);
+/* The loaded module whose code or data holds `address` (a crash's PC), or null. */
+const jim_module *jim_os_module_at(uintptr_t address);
+/* The modules loaded now, and where each came from. */
+unsigned jim_os_module_count(void);
+const jim_module *jim_os_module_loaded(unsigned i, const char **origin);
+/* What the last load or unload did, as a line (the developer's push reads it back). */
+const char *jim_os_module_last(void);
+
 
 #endif

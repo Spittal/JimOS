@@ -10,6 +10,7 @@
 #include "audio.h"
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
+#include "modules.h"
 #include "signal.h"
 #include "state.h"
 #include "jim/store.h"
@@ -1897,6 +1898,27 @@ static void close_utility(void)
     jim_hal_log(JIM_LOG_INFO, "utilities", "closed");
 }
 
+JIM_COLD void jim_os_say(const char *first, const char *second)
+{
+    jim_str_copy(os.notice, sizeof os.notice, first);
+    jim_str_append(os.notice, sizeof os.notice, second ? second : "");
+    os.notice_until = os.now_ms + 4000u;
+    os.dirty = 1;
+}
+
+/* Module files (modules.c): `old` replaced by `now` (or gone). Called before `old`'s code can go. */
+JIM_COLD void jim_os_module_replaced(const jim_module *old, const jim_module *now)
+{
+    if (os.utility == old) {
+        close_utility(); /* its state was the old one's to read */
+    }
+    if (os.shown_module == old) {
+        os.shown_module = 0; /* the new one is told it's shown at the next pass */
+    }
+    jim_browser_module_replaced(old, now);
+    os.dirty = 1;
+}
+
 /* The open utility's input: every encoder is its, but blue's click, which goes back to the list. */
 static int utility_input(const jim_input *event)
 {
@@ -2909,7 +2931,10 @@ void jim_os_tick(uint32_t now_ms)
         for (int k = 0; k < 24; k++) {
             held |= os.held[k] != 0;
         }
-        jim_live_tick(now_ms, held);
+        jim_modules_tick(); /* module files (ADR 0018): the modules folder read before the setup is restored */
+        if (jim_modules_ready()) {
+            jim_live_tick(now_ms, held);
+        }
     }
     jim_os_pass_mark("live");
     splash_tick(now_ms);

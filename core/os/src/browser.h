@@ -44,6 +44,8 @@ uint32_t jim_sounds_generation(void);
 void jim_browser_open(jim_unit channel);
 void jim_browser_close(void);
 int jim_browser_is_open(void);
+/* A module replaced by another (module files, ADR 0018) or gone (`now` null): what the browser holds of it follows. */
+void jim_browser_module_replaced(const jim_module *old, const jim_module *now);
 /* An input while it is open, with the shift key's state: 1 if the browser took it (the orange and blue encoders, turned
  * or clicked; the others turned do nothing; every key while the delete pop-up is up). Everything else is the shell's:
  * the keyboard plays, a mode key or T1/T3 leaves (the shell calls jim_browser_close). */

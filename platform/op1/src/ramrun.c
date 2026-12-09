@@ -43,6 +43,17 @@ static uint32_t le32(volatile const uint8_t *p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+const volatile uint8_t *jim_op1_ramrun_staged(uint32_t *got)
+{
+    *got = received;
+    return STAGING;
+}
+
+uint32_t jim_op1_ramrun_staged_crc(uint32_t n)
+{
+    return crc32(STAGING, n);
+}
+
 int jim_op1_ramrun_vendor_out(uint8_t request, uint16_t value, uint16_t index, const uint8_t *data,
                               unsigned length)
 {

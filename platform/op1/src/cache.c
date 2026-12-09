@@ -200,6 +200,17 @@ void jim_op1_dcache_invalidate(const void *p, uint32_t bytes)
     __asm__ volatile("SSYNC;");
 }
 
+void jim_op1_icache_written(const void *p, uint32_t bytes)
+{
+    uintptr_t a = (uintptr_t)p & ~(uintptr_t)(LINE - 1u);
+    const uintptr_t end = (uintptr_t)p + bytes;
+    __asm__ volatile("SSYNC;" : : : "memory");
+    for (; a < end; a += LINE) {
+        __asm__ volatile("IFLUSH [%0];" : : "a"(a) : "memory");
+    }
+    __asm__ volatile("SSYNC; CSYNC;" : : : "memory");
+}
+
 uint32_t jim_op1_cache_imem(void)
 {
     return IMEM_CONTROL;

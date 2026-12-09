@@ -5,7 +5,9 @@
  * line; it runs in milliseconds and gives the same pixels every time.
  *
  * usage: jimos-sim [--script FILE] [--json] [--size WxH] [--safe X0,Y0,X1,Y1] [--wav PATH] [--store DIR] [--input WAV]
- *        [--update-goldens]   (--store: keep the store in DIR; without it each session starts with an empty one)
+ *        [--update-goldens] [--modules DIR]   (--store: keep the store in DIR; without it each session starts with an
+ *        empty one; --modules: a folder watched for host module libraries, each loaded when it comes or changes:
+ *        `jimos module push --target sim` puts them there)
  *        (no --script: commands from stdin, so a person or an agent can type them)
  *
  * Commands ('#' starts a comment):
@@ -48,6 +50,10 @@
  *                            lit and its pointer turned as it turns; `screen`: the screen alone at 4x (1280 x 640)
  *   splash                   the start screen up from now, as the unit starts (the logo animating in,
  *                            until the setup is back: put live/setup in the store first to see a restore)
+ *   module load NAME|PATH    a module as a host library (ADR 0018: the simulator's module file), added while the OS
+ *                            runs, replacing the module of its id where it is: NAME is a library built beside the
+ *                            simulator (modules/NAME.so: the build makes chef's), PATH any other
+ *   module unload ID         the module loaded with that id gone (what it replaced back)
  *   module probe|gears|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
  *                            name, so the host refuses it), the shell restarted
  *
@@ -60,11 +66,15 @@
  * Log lines go to stderr: "[   0.000] info  os: ..." or, with --json, one JSON object per line.
  * Exit status: 0 all expectations held; 1 an expectation failed (every failure is reported); 2 a bad command.
  */
+#include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "jim/engines/arp.h"
 #include "jim/engines/chef.h"
@@ -664,6 +674,112 @@ static void record_due(void)
     }
 }
 
+/* ---- module files on the host (ADR 0018): a module as a shared library, loaded with dlopen ---- */
+
+static char exe_dir[1024];      /* where jimos-sim is: its modules/ holds the libraries the build makes */
+static const char *modules_dir; /* --modules: watched */
+static struct {
+    char name[256];
+    long long mtime, bytes;
+} watched[32];
+static int watched_count;
+
+static void release_library(void *handle)
+{
+    dlclose(handle);
+}
+
+/* The library at `path`: a copy opened (dlopen keeps a path's first library while it is open: a new version at the
+ * same path would be the old one), its jim_module_entry() added. */
+static int load_library(const char *path)
+{
+    char copy[] = "/tmp/jimos-module-XXXXXX";
+    const int out = mkstemp(copy);
+    FILE *from = fopen(path, "rb");
+    if (out < 0 || !from) {
+        jim_hal_log(JIM_LOG_WARN, "sim", "module load: can't read the library");
+        if (from) {
+            fclose(from);
+        }
+        if (out >= 0) {
+            close(out);
+            unlink(copy);
+        }
+        return -1;
+    }
+    static char buf[65536];
+    size_t n;
+    int bad = 0;
+    while ((n = fread(buf, 1, sizeof buf, from)) > 0) {
+        bad |= write(out, buf, n) != (ssize_t)n;
+    }
+    fclose(from);
+    close(out);
+    void *handle = bad ? NULL : dlopen(copy, RTLD_NOW | RTLD_LOCAL);
+    unlink(copy); /* mapped: the file isn't needed */
+    if (!handle) {
+        char line[512];
+        snprintf(line, sizeof line, "module load: %s", bad ? "can't copy the library" : dlerror());
+        jim_hal_log(JIM_LOG_WARN, "sim", line);
+        return -1;
+    }
+    const jim_module *(*entry)(void) = NULL;
+    *(void **)&entry = dlsym(handle, "jim_module_entry");
+    const jim_module *m = entry ? entry() : NULL;
+    char why[96];
+    if (!m) {
+        jim_hal_log(JIM_LOG_WARN, "sim", "module load: the library has no jim_module_entry");
+        dlclose(handle);
+        return -1;
+    }
+    if (jim_os_module_add(m, "sim", handle, release_library, why, sizeof why) != 0) {
+        dlclose(handle);
+        return -1;
+    }
+    return 0;
+}
+
+/* The watched folder: a library new or changed since the last look is loaded. */
+static void watch_modules(void)
+{
+    DIR *d = modules_dir ? opendir(modules_dir) : NULL;
+    if (!d) {
+        return;
+    }
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        const size_t len = strlen(e->d_name);
+        if (len < 4 || strcmp(e->d_name + len - 3, ".so") || len >= sizeof watched[0].name) {
+            continue;
+        }
+        char path[1400];
+        struct stat st;
+        snprintf(path, sizeof path, "%s/%s", modules_dir, e->d_name);
+        if (stat(path, &st) != 0) {
+            continue;
+        }
+        int i = 0;
+        while (i < watched_count && strcmp(watched[i].name, e->d_name)) {
+            i++;
+        }
+        if (i < watched_count && watched[i].mtime == (long long)st.st_mtime &&
+            watched[i].bytes == (long long)st.st_size) {
+            continue;
+        }
+        if (i == watched_count) {
+            if (watched_count == (int)(sizeof watched / sizeof watched[0])) {
+                continue;
+            }
+            watched_count++;
+            snprintf(watched[i].name, sizeof watched[i].name, "%s", e->d_name);
+        }
+        watched[i].mtime = (long long)st.st_mtime;
+        watched[i].bytes = (long long)st.st_size;
+        (void)load_library(path);
+    }
+    closedir(d);
+}
+
 static void advance(uint32_t ms)
 {
     const uint32_t end = now_ms + ms;
@@ -671,6 +787,7 @@ static void advance(uint32_t ms)
         uint32_t step = end - now_ms < FRAME_MS ? end - now_ms : FRAME_MS;
         now_ms += step;
         render_audio();
+        watch_modules();
         jim_os_tick(now_ms);
         record_due();
     }
@@ -909,6 +1026,21 @@ static void run_line(char *line)
         advance(duration(a));
     } else if (!strcmp(command, "splash")) {
         jim_os_splash(1);
+    } else if (!strcmp(command, "module") && a && (!strcmp(a, "load") || !strcmp(a, "unload"))) {
+        const char *what = strtok(NULL, " \t\r\n");
+        if (!what) {
+            bad_command("module load NAME|PATH, or module unload ID%s", "");
+        } else if (!strcmp(a, "unload")) {
+            (void)jim_os_module_unload(what, "");
+        } else {
+            char path[1400];
+            if (strchr(what, '/')) {
+                snprintf(path, sizeof path, "%s", what);
+            } else {
+                snprintf(path, sizeof path, "%smodules/%s.so", exe_dir, what);
+            }
+            (void)load_library(path);
+        }
     } else if (!strcmp(command, "module") && a) {
         static uint64_t probe_state[64];
         if (!strcmp(a, "probe")) {
@@ -1144,11 +1276,19 @@ int main(int argc, char **argv)
 {
     const char *script = NULL, *store_dir = NULL;
     update_goldens = getenv("JIMOS_UPDATE_GOLDENS") && !strcmp(getenv("JIMOS_UPDATE_GOLDENS"), "1");
+    {
+        const char *slash = strrchr(argv[0], '/');
+        if (slash && (size_t)(slash - argv[0] + 1) < sizeof exe_dir) {
+            memcpy(exe_dir, argv[0], (size_t)(slash - argv[0] + 1));
+        }
+    }
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--script") && i + 1 < argc) {
             script = argv[++i];
         } else if (!strcmp(argv[i], "--json")) {
             json = 1;
+        } else if (!strcmp(argv[i], "--modules") && i + 1 < argc) {
+            modules_dir = argv[++i];
         } else if (!strcmp(argv[i], "--wav") && i + 1 < argc) {
             wav = fopen(argv[++i], "wb");
             if (!wav) {

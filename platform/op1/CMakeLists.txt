@@ -35,8 +35,9 @@ list(APPEND JIM_OS_IMAGE_LIBS jim_engine_opto jim_engine_filter) # E192
 list(APPEND JIM_OS_IMAGE_LIBS jim_engine_sink jim_engine_hottub) # the hard-sync and analogue-model synths
 list(APPEND JIM_OS_IMAGE_LIBS jim_engine_bricks) # the FM synth
 list(APPEND JIM_OS_IMAGE_LIBS jim_engine_fwfft jim_engine_moon) # the spectral effect and the tape echo
-list(APPEND JIM_OS_IMAGE_LIBS jim_engine_chef jim_engine_halo) # the band drive and the long reverb
+list(APPEND JIM_OS_IMAGE_LIBS jim_engine_halo) # the long reverb (chef, the band drive, is a module file: ADR 0018)
 list(APPEND JIM_OS_IMAGE_LIBS jim_engine_input_mic jim_engine_input_line jim_engine_input_usb jim_engine_input_radio) # E212
+list(APPEND JIM_OS_IMAGE_LIBS jim_exports) # ADR 0018: the names module files may import (core/os/exports.def)
 
 # ADR 0011: the storage, JimOS's filesystem on the NAND's blocks 132-4095, in every jimos-os image (SAFETY.md S3).
 set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/yaffs_format.c src/yaffs_fs.c src/store_nand.c
@@ -45,6 +46,12 @@ set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/yaffs_format.c src/
 # jimos-os: the JimOS core (core/os) behind the OP-1's jim/hal.h (src/hal_op1.c): the simulator's shell on the unit.
 jim_op1_image(jimos-os SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
               LIBS ${JIM_OS_IMAGE_LIBS})
+
+# jimos-os-chefin (ADR 0018, E219): jimos-os with chef built in, as before it became a module file: its cycles against
+# the module file's, loaded into jimos-os. A measurement. Never installed.
+jim_op1_image(jimos-os-chefin SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c ${JIM_OS_NAND_SOURCES}
+              LIBS ${JIM_OS_IMAGE_LIBS} jim_engine_chef)
+target_compile_definitions(jimos-os-chefin PRIVATE JIM_CHEF_BUILT_IN=1)
 
 # jimos-os-hangtest (E45, E95): jimos-os that hangs after start-up: the watchdog's NMI must restart it into the
 # installed image. A release check. Never installed.
