@@ -288,14 +288,154 @@ def self_check(obj: Path, places: dict, image: bytearray, relocs: list, imports:
             raise Refused(f"mkjmod's relocation differs from GNU ld's in {name} at 0x{k:x}: a bug in mkjmod")
 
 
-def mmr_scan(obj: Path) -> None:
-    """A pointer or index register loaded with an address in the processor's registers (0xFFC00000 and up)."""
-    dis = subprocess.run([tool("objdump"), "-d", "--no-show-raw-insn", str(obj)], capture_output=True, text=True,
+# ---- the code's check (E250; ADR 0019: a first line in front of isolation, never the protection by itself) ----
+#
+# The same check as the loader's (core/os/src/modfile.c, jim_modfile_scan: keep the two alike; tools/test_modcheck.py runs both over the
+# same bad files). The opcodes are the manual's: Blackfin Processor Programming Reference rev 2.2 (PRM), Appendix C.
+# - An instruction is 16 bits when its first word is below 0xC000, else 32 (every 32-bit opcode of Appendix C, listed by
+#   code from p. C-141, begins 0xC000 or above; C-11: the length is in the first word); 0xC800-0xCFFF opens a parallel
+#   issue, two 16-bit instructions after it (C-102's MNOP, C-104's note: "add 0x0800 0000"). mkjmod checks the rule
+#   against the disassembler's boundaries at every build (boundaries_check).
+# - Refused, each with its name and place:
+#     RTI, RTX, RTN, RTE (0x0011-0x0014, Table C-9, p. C-14): protected (Table 3-3, p. 3-4)
+#     IDLE, CSYNC, SSYNC, EMUEXCPT, ABORT (0x0020, 0x0023-0x0025, 0x002F), CLI, STI (0x0030-0x0037, 0x0040-0x0047),
+#     RAISE, EXCPT (0x0090-0x00AF), TESTSET (0x00B0-0x00B7): Table C-18, pp. C-101, C-102. CLI, STI, RAISE and IDLE are
+#       protected; a module returns by RTS and never raises an exception on purpose (the call's way back is the core's
+#       own EXCPT, isolate_entry.S); the rest a module has no use for (it writes no register that needs a sync)
+#     FLUSH, FLUSHINV, IFLUSH, with [Preg] or [Preg++] (0x0248-0x025F, 0x0268-0x027F, Table C-19, p. C-103): the caches
+#       are the core's; IFLUSH at a loop's end stalls the processor for ever (anomaly 05000443)
+#     a move, push or pop of USP, SEQSTAT, SYSCFG, RETI, RETX, RETN, RETE or EMUDAT (register group 7, Table C-4,
+#       p. C-8; moves 0x3000-0x3FFF, Table C-11, p. C-29; push and pop 0x0100-0x017F, Table C-12, p. C-38): none is
+#       accessible in user mode (Table 3-2, p. 3-4)
+#     a pointer, index or base register's high half loaded with 0xFFC0 or more (reg_hi = uimm16, 0xE140-0xE15F, Table
+#       C-10, p. C-16): an address in the processor's registers (p. 3-4)
+#     a jump, call or loop (0x1000-0x2FFF, 0xE200-0xE3FF, 0xE080-0xE0FF, Table C-9, pp. C-13 to C-15) to anywhere but
+#       the start of an instruction of the module's own, or a call of a core function by the loader's relocation
+#     a relocation that patches anything but the instruction or the data its kind is for, or names an address outside
+#       the module and the export it is against
+FORBIDDEN_16 = (  # (mask, value, what)
+    (0xFFFF, 0x0011, "RTI"), (0xFFFF, 0x0012, "RTX"), (0xFFFF, 0x0013, "RTN"), (0xFFFF, 0x0014, "RTE"),
+    (0xFFFF, 0x0020, "IDLE"), (0xFFFF, 0x0023, "CSYNC"), (0xFFFF, 0x0024, "SSYNC"), (0xFFFF, 0x0025, "EMUEXCPT"),
+    (0xFFFF, 0x002F, "ABORT"), (0xFFF8, 0x0030, "CLI"), (0xFFF8, 0x0040, "STI"), (0xFFF0, 0x0090, "RAISE"),
+    (0xFFF0, 0x00A0, "EXCPT"), (0xFFF8, 0x00B0, "TESTSET"), (0xFFD8, 0x0248, "FLUSHINV"), (0xFFD8, 0x0250, "FLUSH"),
+    (0xFFD8, 0x0258, "IFLUSH"),
+)
+IMPORT_ADDEND_MAX = 0x10000  # a data export's field: at most this far into it (JIM_MODCHECK_IMPORT_ADDEND)
+
+
+def forbidden(w0: int, w1: int, relocated: bool) -> str | None:
+    """What a module may not have in the instruction beginning w0 (w1: a 32-bit one's second word), or None."""
+    if w0 < 0xC000:
+        for mask, value, what in FORBIDDEN_16:
+            if w0 & mask == value:
+                return what
+        if w0 & 0xFF80 == 0x0100 and (w0 >> 3) & 7 == 7:
+            return "a push or pop of a system register"
+        if w0 & 0xF000 == 0x3000 and ((w0 >> 9) & 7 == 7 or (w0 >> 6) & 7 == 7):
+            return "a move of a system register"
+        return None
+    if w0 & 0xFFE0 == 0xE140 and not relocated and w1 >= MMR >> 16:
+        group, reg = (w0 >> 3) & 3, w0 & 7
+        if group == 1 or (group >= 2 and reg < 4):  # P0-P5, SP, FP; I0-I3; B0-B3
+            return "an address in the processor's registers"
+    return None
+
+
+def sext(v: int, bits: int) -> int:
+    return v - (1 << bits) if v & (1 << (bits - 1)) else v
+
+
+def branch_targets(pc: int, w0: int, w1: int) -> list[int]:
+    """Where a PC-relative jump, call or loop set-up at pc goes (PRM Table C-9)."""
+    if w0 & 0xF000 == 0x1000:  # IF CC JUMP pcrel11m2
+        return [pc + 2 * sext(w0 & 0x3FF, 10)]
+    if w0 & 0xF000 == 0x2000:  # JUMP.S pcrel13m2
+        return [pc + 2 * sext(w0 & 0xFFF, 12)]
+    if w0 & 0xFE00 == 0xE200:  # JUMP.L, CALL pcrel25m2
+        return [pc + 2 * sext((w0 & 0xFF) << 16 | w1, 24)]
+    if w0 & 0xFF80 == 0xE080:  # LSETUP (pcrel5m2, pcrel11m2)
+        return [pc + 2 * (w0 & 0xF), pc + 2 * (w1 & 0x3FF)]
+    return []
+
+
+def scan_code(image: bytes, code_bytes: int, rodata_at: int, block_bytes: int, relocs: list) -> list[int]:
+    """The check of a module's code and relocations (above): raises Refused with the reason and the place; returns the
+    instructions' offsets. `relocs`: (where, type, against, addend), sorted."""
+    def refuse(what: str, at: int):
+        raise Refused(f"its code: {what} at +0x{at:x}")
+
+    if code_bytes & 1 or code_bytes > len(image) or not code_bytes <= rodata_at <= len(image) <= block_bytes:
+        raise Refused("its sections don't fit together")
+    by_where = {}
+    last_end = 0
+    for where, typ, against, addend in relocs:
+        width = 4 if typ in (ABS32, PCREL24) else 2
+        if where < last_end or where & 1 or where + width > len(image):
+            refuse("a relocation out of order or out of the file", where)
+        last_end = where + width
+        if typ == PCREL24:
+            if against == BASE or addend != 0:
+                refuse("a call's relocation that isn't a core function's", where)
+        elif against == BASE:
+            if not 0 <= addend <= block_bytes:
+                refuse("a relocation to an address outside the module", where)
+        elif not 0 <= addend < IMPORT_ADDEND_MAX:
+            refuse("a relocation far outside the export it names", where)
+        if typ == ABS32:
+            if where < rodata_at or where & 3:
+                refuse("a data relocation in the code", where)
+        elif where >= code_bytes:
+            refuse("a code relocation in the data", where)
+        by_where[where] = typ
+    starts, branches = [], []
+    pc, parallel = 0, 0
+    while pc < code_bytes:
+        w0 = struct.unpack_from("<H", image, pc)[0]
+        n = 2 if w0 < 0xC000 else 4
+        if n == 4 and pc + 4 > code_bytes:
+            refuse("an instruction cut short", pc)
+        if parallel and n != 2:
+            refuse("a parallel instruction's part that isn't 16 bits", pc)
+        w1 = struct.unpack_from("<H", image, pc + 2)[0] if n == 4 else 0
+        here = by_where.get(pc) if n == 4 else None
+        imm = by_where.get(pc + 2) if n == 4 else None
+        if n == 2 and pc in by_where:
+            refuse("a relocation that isn't on an instruction's field", pc)
+        if here is not None and not (here == PCREL24 and w0 & 0xFE00 == 0xE200):
+            refuse("a relocation that isn't on a call or a jump", pc)
+        if imm is not None and not ((imm == HI16 and w0 & 0xFFE0 == 0xE140) or (imm == LO16 and w0 & 0xFFE0 == 0xE100)):
+            refuse("a relocation that isn't on a register's half", pc)
+        what = forbidden(w0, w1, imm is not None)
+        if what:
+            refuse(what, pc)
+        if not parallel:
+            starts.append(pc)
+        if here is None:
+            branches += [(pc, t) for t in branch_targets(pc, w0, w1)]
+        parallel = 2 if n == 4 and w0 & 0xF800 == 0xC800 else max(parallel - 1, 0)
+        pc += n
+    if parallel:
+        refuse("a parallel instruction cut short", code_bytes)
+    marks = set(starts)
+    for at, target in branches:
+        if target not in marks:
+            refuse("a jump, call or loop to outside its code or into an instruction", at)
+    return starts
+
+
+def boundaries_check(obj: Path, starts: list[int]) -> None:
+    """mkjmod's instruction boundaries (scan_code's length rule) against the disassembler's, over the module's code."""
+    dis = subprocess.run([tool("objdump"), "-d", "-z", "-j", ".text", str(obj)], capture_output=True, text=True,
                          check=True).stdout
+    theirs = []
     for line in dis.splitlines():
-        m = re.search(r"\b([PIBLM][0-5S]?P?)\.H = (0x[0-9a-f]+)", line)
-        if m and m.group(1)[0] in "PIB" and int(m.group(2), 16) >= MMR >> 16:
-            raise Refused(f"an address into the processor's registers: {line.strip()}")
+        m = re.match(r"\s*([0-9a-f]+):\t(?:[0-9a-f]{2} )+\s*\t\S", line)  # a continuation line has no instruction
+        if m:
+            theirs.append(int(m.group(1), 16))
+    if theirs != starts:
+        k = next((a for a, b in zip(starts, theirs) if a != b), min(len(starts), len(theirs)))
+        raise Refused(f"mkjmod's instruction boundaries differ from the disassembler's near +0x{k:x}: a bug in mkjmod, "
+                      f"or data in the code")
 
 
 def descriptor_symbol(elf: Elf, places: dict) -> tuple[str, int]:
@@ -516,9 +656,11 @@ def build_host(lib: Path, out: Path, manifest: dict) -> dict:
 
 
 def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | None, facts: dict | None,
-               version: str, image_elf: Path | None = None, objects: list[str] | None = None) -> tuple[Path, dict]:
+               version: str, image_elf: Path | None = None, objects: list[str] | None = None,
+               checked: bool = True) -> tuple[Path, dict]:
     """`objects`: the module's Blackfin objects, compiled by the SDK (tools/jimos_module_sdk.py) with their .ci files
-    beside them; without, the library a JimOS tree's build made (BUILD/modules/NAME)."""
+    beside them; without, the library a JimOS tree's build made (BUILD/modules/NAME). `checked` False: the code's check
+    left out (tools/test_modcheck.py's deliberately bad files, for the loader's check to refuse)."""
     name = src_dir.name
     if objects is not None:
         work = build / "jmod"
@@ -537,7 +679,8 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     elf = Elf(obj.read_bytes())
     places = layout(elf)
     image, relocs, imports, block = link(elf, places, exports())
-    mmr_scan(obj)
+    if checked:  # E250: the loader's own check of the code and the relocations, and its length rule against objdump's
+        boundaries_check(obj, scan_code(image, places[".text"][2], places[".rodata"][1], block, relocs))
     self_check(obj, places, image, relocs, imports)
     dname, dat = descriptor_symbol(elf, places)
     abi, kind, _, _, state_size, state_align, bulk_size = struct.unpack_from("<7I", image, dat)

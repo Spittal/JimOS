@@ -47,6 +47,7 @@
 #define JIM_MODFILE_VERSION 1u
 #define JIM_MODFILE_HEADER 128u
 #define JIM_MODFILE_RELOC 12u
+#define JIM_MODFILE_DESCRIPTOR 280u /* sizeof(jim_module) in a file: the 32-bit target's (modfile.c asserts it) */
 #define JIM_MODFILE_MAX (256u * 1024u) /* a file's bytes, at most */
 #define JIM_MODFILE_HOST_MAX (4u << 20) /* a host module file's (the simulator's), at most */
 #define JIM_MODFILE_MACHINE_BLACKFIN 0u
@@ -103,9 +104,19 @@ typedef struct jim_export {
 extern const jim_export jim_exports[];
 extern const uint32_t jim_export_count;
 
-/* Whether `file` is a module file this core can load: its structure, CRC, ABI and kind. Null, or why not (a short
+/* Whether `file` is a module file this core can load: its structure, CRC, ABI and kind, and its code (jim_modfile_scan). Null, or why not (a short
  * sentence for the log and the screen). Fills `out` (its id and name point into `file`). */
 const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_modfile_info *out);
+/* E250 (ADR 0019): the code's check, a first line in front of isolation: no instruction a module may not have (the
+ * protected ones, the system registers, the caches', an address in the processor's registers), every jump inside the
+ * module to an instruction of its own, every relocation on the field its kind patches and to the module or its export,
+ * the sections in order. Null, or what is wrong and *at where (a block offset). jim_modfile_check runs it last and
+ * answers with jim_modfile_refusal's words ("its code: RTI at +0x1a2": one buffer, main loop only). The manual's pages
+ * and each opcode: modfile.c. */
+const char *jim_modfile_scan(const uint8_t *file, const jim_modfile_info *info, uint32_t *at);
+const char *jim_modfile_refusal(const char *what, uint32_t at);
+/* A relocation against an export may name an address this far into it, at most (a data export's field). */
+#define JIM_MODCHECK_IMPORT_ADDEND 0x10000u
 /* The image placed at `block` (block_bytes, aligned to block_align), its bss zeroed, every import found in `exports`
  * and every relocation applied, then the descriptor checked against the header: null and *module, or why not. The
  * caller makes the code visible to the processor (the instruction cache) before anything calls it. */

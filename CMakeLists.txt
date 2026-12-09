@@ -90,6 +90,7 @@ if(JIM_TARGET STREQUAL "host")
     add_subdirectory(platform/host)
     add_subdirectory(platform/sim)     # jimos-sim: the whole OS, headless
     add_subdirectory(tools/module_info) # jimos-module-info: the descriptors as JSON (ADR 0016's manifest check)
+    add_subdirectory(tools/modcheck)    # jimos-modcheck: the loader's check of a module file (E250)
 else()
     add_subdirectory(platform/bfin-sim)
     add_subdirectory(platform/op1)     # emulator-only images (E14)

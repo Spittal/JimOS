@@ -10555,3 +10555,41 @@ and its level on the master).
   docs/plans/core-state.md.
 - The isolated path already carries requests (the call's queue); isolated `post` and its `real_post` go away with it.
 - The reducer, the action queue and ADR 0012 stay: the service is their face, as the input's is.
+
+## E250: A module file's code checked before it loads, at the build and in the loader (2026-12-09, harden lane)
+
+The owner's step 6: a first line in front of isolation (ADR 0019), never the protection itself. The same check twice:
+`tools/mkjmod.py` (`scan_code`, at every build) and the loader (`core/os/src/modfile.c`, `jim_modfile_scan`, the end
+of `jim_modfile_check`: every file, privileged or isolated), with the same words for each refusal.
+
+**From the manual** (Blackfin Processor Programming Reference rev 2.2, Appendix C; the pages are in mkjmod.py's and
+modfile.c's comments). An instruction is 16 bits when its first word is below 0xC000, else 32; 0xC800-0xCFFF opens a
+parallel issue with two 16-bit instructions after it. Checked against the disassembler: 103 078 instructions of
+jimos-os.elf, 0 differences, and mkjmod compares its walk with objdump's boundaries at every build
+(`boundaries_check`). The code is walked from its start (the file says where code ends and constants begin: header
+words 104-116, checked to fit together).
+
+**Refused**, each named with its offset ("its code: RTI at +0x388"):
+- RTI, RTX, RTN, RTE; IDLE, CLI, STI, RAISE (protected, Table 3-3 p. 3-4); EXCPT (the call's way back is the core's
+  own); CSYNC, SSYNC, EMUEXCPT, ABORT, TESTSET; FLUSH, FLUSHINV, IFLUSH (anomaly 05000443: IFLUSH at a loop's end);
+- a move, push or pop of USP, SEQSTAT, SYSCFG, RETI, RETX, RETN, RETE, EMUDAT (register group 7, Table C-4);
+- a pointer, index or base register's high half loaded with 0xFFC0 or more and no relocation on it (an MMR's
+  address as the compiler makes it);
+- a jump, call or loop set-up to anywhere but the start of one of the module's own instructions (a call of a core
+  function is the loader's PCREL24 relocation against an import, and nothing else);
+- relocations: out of order or out of the file; a kind the loader doesn't know; one that patches anything but the
+  field its kind is for (a call's on a CALL or JUMP.L, a half's on `reg.H/L = imm16`, a word's in the data); one to
+  an address outside the module, or more than 64 KB into the export it names;
+- sections that don't fit together (code, constants, data, bss; the descriptor in the constants or data).
+
+**What it can't see**: an address computed at run time (`P0 = R0; [P0] = R1`, a `JUMP (P0)`), so user mode and the
+CPLBs stay the protection; the check stops the plain cases before a module runs, and names them for its author.
+
+**Bad objects** (`tools/test_modcheck.py`, in `scripts/check.sh`): 29 sources (assembly, and C reading SWRST and
+writing IMASK by address), each linked with drive's objects as mkjmod links any module. Each is refused by mkjmod,
+then built unchecked into `build/bfin-sim/badjmod/NAME.jmod` and refused by the loader's code (run on this computer
+by `jimos-modcheck`, tools/modcheck) with the same words. The 36 module files of the tree pass both; so do the SDK's
+scaffolds. `tests/test_modfile.c` has the unit cases (instructions, jumps, relocations) on the host and Blackfin.
+
+Found on the way: the loader's layout check used `sizeof(jim_module)`, the host's 64-bit size when run on a
+computer; now `JIM_MODFILE_DESCRIPTOR` (280, asserted on the 32-bit target).
