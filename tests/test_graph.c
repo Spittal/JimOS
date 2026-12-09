@@ -995,7 +995,6 @@ static void test_input_level_module(void)
     for (int i = 0; i < 440; i++) {
         block();
     }
-    seen_post = 0;
     seen_input = 0;
     seen_output = 0;
 }
