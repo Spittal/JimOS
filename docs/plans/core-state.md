@@ -135,18 +135,17 @@ module: the module hears its input itself.
   posting.
 - **Where your state lives is the core's** ([docs/memory.md](../memory.md), ADR 0013): memory is given by role, and
   your state may be moved between `process()` calls, so keep no pointers into your own state (pointers to your bulk
-  and to `config->state` are fine). `load()` gets 8-byte-aligned data.
-- **Read** `config->state` (`jim/module.h`, `jim_state`): `transport.clock` (ticks, heard tempo, meter, running: what
-  ABI 6 called `config->clock`), `transport.tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`; `groove` (the song's feel, ADR 0014: a module that plays steps holds
+  and to a service's table or state are fine). `load()` gets 8-byte-aligned data.
+- **Read** the transport service's state (since E257: `config->transport->state`, a `jim_transport_status` in
+  `jim/module.h`; the capability `transport`): `clock` (ticks, heard tempo, meter, running), `tempo_x100`, `rate_q16`,
+  `grid_q16`, `armed`, `recording`, `changed_by`; `groove` (the song's feel, ADR 0014: a module that plays steps holds
   each back and scales its velocity with `jim/dsp/groove.h`, [groove.md](groove.md)). In `process` and `handle_event`
-  it holds still. From the main loop (draw,
-  idle) copy it with `jim_state_read`.
-- **Ask** with `config->post(self, &action)` (`self`: your state pointer): `SET_TEMPO`, `SET_METER`, `SET_RATE`,
-  `START`, `STOP`, `ARM`, `RECORD`, `LOCATE`, `SET_GROOVE`
-  (`JIM_GROOVE_ACTION(type, amount)`). The input (its route, gain, monitoring, a sample taken) is the input service's
-  since E246 (ADR 0020; docs/modules.md, "The services"). From any context; -1 when the
-  queue is full (16 a chunk). It lands before the next chunk; the last request wins. Never keep a pointer you write
-  through.
+  it holds still. From the main loop (draw, idle) copy it with `jim_transport_read`.
+- **Ask** with the service's requests: `jim_transport_tempo`, `_meter`, `_rate`, `_start`, `_stop`, `_arm`, `_record`,
+  `_locate`, `_groove`. The input (its route, gain, monitoring, a sample taken) is the input service's since E246
+  (ADR 0020; docs/modules.md, "The services"). From any context; -1 when the value is refused or the queue is full
+  (16 a chunk). It lands before the next chunk; the last request wins. Never keep a pointer you write through.
+  `config->state` and `config->post` are gone: the actions and the reducer are the core's own now.
 - **React** by comparing with what you saw last (the tape's `seen_running`): the state changing is the only thing that
   comes down. Your own keys come to you as events; what a key means for you is yours (the tape's stop twice reads the
   transport, then posts `LOCATE`).

@@ -454,6 +454,9 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     /* E258: the Asked capabilities (ADR 0020, section 1) only for a module the owner granted. Until each has its own
      * grant, the grant of privileges stands for them: the default set has it (seed_grant), an isolated module doesn't. */
     mods.entering_caps = f.requests & JIM_MODFILE_CAPS & (privileged ? ~0u : ~JIM_MODFILE_CAPS_ASKED);
+    if (!no && !privileged && (f.requests & JIM_MODFILE_CAPS_ASKED)) {
+        say(JIM_LOG_INFO, f.id, ": not given: ", "what its file asks that the owner grants (screen-set)");
+    }
     mods.entering_version = f.version;
     if (!no && enter(m, block, handle, release, origin, f.crc, path, privileged, mods.denied, sizeof mods.denied) != 0) {
         no = mods.denied;

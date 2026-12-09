@@ -107,8 +107,23 @@ platform.
 - A future feature (Bluetooth, a new sensor, the LEDs) adds a service and a capability, never a field every module
   sees.
 
-**Built so far:** `log` (E240), `radio` (E243), `power` (E244), `time` (E245), `input` (E246), `output` (E247). How each is built is in docs/modules.md, "The services", and
-`core/os/src/services.c`.
+**Built so far:** `log` (E240), `radio` (E243), `power` (E244), `time` (E245), `input` (E246), `output` (E247),
+`transport` (E257), `screen` and `screen-set` (E258), `system` (E259). How each is built is in docs/modules.md, "The
+services", and `core/os/src/services.c`. With the transport, `config.state`, `config.post`, `jim_state` and the
+numbered actions left the module ABI: a module's config holds its memory, `max_frames` and services.
+
+**As built, where the catalogue said otherwise or didn't say** (E257-E259; for the owner to review):
+- **Who asks** (`transport`): a table is a module's own and carries its `who`; the state's `changed_by` is that
+  number (0 the core). It is per module, not per copy: two copies of one module share it.
+- **An Asked request of an Open service is its own table** (`screen-set`: `config->screen_set`), null until granted,
+  so one capability is always one pointer. Until the grants file holds capabilities, the grant of privileges stands
+  for every Asked capability: the default set and a granted module have `screen-set`, an isolated module doesn't.
+- **`screen`** has the size, the safe area and the panel's refresh (its period and count). Whether a module's own
+  page shows is not in it: that is each copy's own and stays the contract's `JIM_EVENT_SHOWN`. `jim_ui_safe()` stays
+  in the UI kit for drawing; the service's state says the same.
+- **`system`** has JimOS's version, the ABI, free memory (shared fast and the largest big block) and, in the module's
+  own table, its id and version; `installed` (ADR 0015's list) moved here for utilities. Not built: storage used and
+  free, each loaded module's privileges and CPU share, the unit's name (the field is there, null).
 
 **Order of building:** `log` first (the SDK needs it), then `radio` (moving what E212 put in the wrong place), `power`
 and `time` (new, read-only, small), `input` and `output`, then `transport` (the biggest move: every sequencer and the

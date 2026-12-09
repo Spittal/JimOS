@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "org.jimos.drive",
+  "version": "1.0.0",
+  "kind": "effect",
+  "abi": 1,
+  "name": "drive",
+  "description": "The drive, its manifest declaring an Asked capability (screen-set) for tests/ui/services_isolated.jss.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "screen",
+    "screen-set"
+  ]
+}

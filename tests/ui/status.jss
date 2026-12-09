@@ -1,4 +1,5 @@
-# The power, time, input and output services (ADR 0020, E244-E247), through the status utility (modules/status: the services'
+# The power, time, input and output services (ADR 0020, E244-E247), and the transport, screen and system services
+# (E257-E259) on its second page, through the status utility (modules/status: the services'
 # example, not in the default set; pushed here as the developer's `push --privileged` would, a utility being
 # privileged-only). Each row is one service's state: the page reads, the core keeps the states current, and a change
 # is on screen at the next frame with nothing asked.
@@ -92,3 +93,16 @@ clock none
 wait 400ms
 expect ui status.time == no clock
 expect ui status.up == 0:00:15
+
+# The second page (E257-E259), orange turned: the transport, the screen and the system services.
+turn enc4 1
+wait 100ms
+expect ui status.transport == 120.00 bpm  4/4  stopped
+expect ui status.screen == 320x160  safe 0,0,317,147          # the simulator has no refresh to lock to: no rate
+expect ui status.jimos == 0.1.4  abi 1
+expect ui status.module == org.jimos.status  1.1.0             # its own id and its file's version
+expect no ui status.time
+expect screen golden/status-system.png
+turn enc4 -1                                                   # and back
+wait 100ms
+expect ui status.time == no clock

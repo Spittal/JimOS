@@ -10689,3 +10689,146 @@ from the bulk pool in E235: the tape 27 MB, 39 s; before, 31 MB, 45 s).
   play two of them.
 - Not built: 1 MB pages shared by small bulks (eq's 12 KB and fwfft's 13 KB each take a whole one today).
 The default set ships privileged, so today the second page serves only modules the owner hasn't granted.
+
+## E257: The transport service; `config.state`, `config.post`, `jim_state` and the actions out of the module ABI (2026-12-09)
+
+ADR 0020's biggest move, as E247 set it out. `config->transport`, a `jim_transport_service`; capability `transport`
+(bit 14, `JIM_MODFILE_CAP_TRANSPORT`), Open, given on every platform.
+
+**The table** (`jim/module.h`):
+- `state`: a `jim_transport_status`, what `jim_state` was without the `transport.` level: `serial`, `clock` (`tick`,
+  `tick_fraction`, `frames_per_tick_q16`, `bpm_x100`, `beats_per_bar`, `running`), `rate_q16`, `grid_q16`,
+  `tempo_x100`, `armed`, `recording`, `changed_by`, `groove`. The same memory published the same way: the audio path
+  writes it before each chunk under its serial, so `process()` and `handle_event()` read it still;
+  `jim_transport_read` (what `jim_state_read` was) is the main loop's consistent copy.
+- `who`: this module, as `changed_by` names it.
+- Requests: `set_tempo`, `set_meter`, `set_rate`, `start`, `stop`, `arm`, `record`, `locate`, `set_groove` (helpers
+  `jim_transport_tempo`, `_meter`, `_rate`, `_start`, `_stop`, `_arm`, `_record`, `_locate`, `_groove`). Each is
+  checked where it is asked (a meter outside 1-16, a rate of 0, a locate past 2^31 - 1, an unknown groove or an amount
+  outside -100..100: -1), then posted as the reducer's action; a tempo or a rate out of range is kept within it by the
+  reducer, as before.
+
+**Out of the module ABI:** `config.state`, `config.post`, `jim_state`, `jim_transport` (the struct), `jim_state_read`,
+`jim_action`, `jim_action_type` and every `JIM_ACTION_*`, `JIM_GROOVE_ACTION`, `JIM_SAFE_AREA_ACTION`. The actions, the
+queue and the reducer are as they were, in `core/os/src/state.h` (ADR 0012 amended): the shell still posts them for
+the keys, and a service's request is one. Isolated `post` and its `real_post` are gone with them: every action in an
+isolated call's queue is a service's request now, handed to `jim_services_request`.
+
+**Who asks.** `post` took the module's state pointer and the core looked up its slot (`sender`), so `changed_by` was a
+slot + 1; but an effect's slot moves when another is put before it, and no module could know its own number. Now a
+transport table is a module's own (`services.c`'s `given_t`, 72 sets in SDRAM: one for each module the loader can
+hold and a few for modules linked in), and `who` is its set's number:
+- privileged: the table's function posts with the table's `who`;
+- isolated: the function only writes the call's queue; after the call the core finds the set of the module whose call
+  it was (never what the queue says) and posts as that. A module the core never gave a set is refused.
+- A set is a module's from its first config until it is unloaded (`jim_services_forget`, from `modules.c`), and a
+  freed set is taken again only after every other, so a module running out its last chunks reads its own.
+- It is per module, not per copy: two delays share a `who`. No module uses it yet (the tape tells its own change by
+  what it last asked, which survives another request landing in the same chunk); the status utility shows it.
+
+**Modules moved** (each declares `"capabilities": ["transport"]`): the tape, endless, the arpeggiator, the metronome
+(the tempo page), the delay, the LFO and fwfft. Their tests: `tests/support/state_host.h`'s `host_transport` (requests
+through the core's reducer at once, as `host_post` did) and the new `tests/support/transport_quiet.h` (a clock to
+read, requests taken and dropped; exported with the SDK's test support).
+
+**Cost** (Blackfin simulator cycles, compiled code in L1, a 128-frame block; not measured on the unit):
+`bench_os_audio` one channel heard 4762 -> 4744, two 6449 -> 6431, with the platform's input 7822 -> 7804: 18 cycles
+less a block (the state published field by field instead of a struct copied and two fields overwritten). `bench_time`
+(endless, the arpeggiator and the metronome reading the clock through the table's state) and `bench_tape` are the same
+to the cycle. L1: code 45344 -> 45216 bytes (`sender` and `post` gone), data 15440 -> 15384. The stack's worst case is
+unchanged: 3676 of 4080.
+
+**Isolate.c's edits** (the isolation lane's file): `jim_isolate_request` writes the queue itself (`iso_post` gone);
+`end()` hands every action to the services; `jim_isolate_config` no longer touches `post` or `installed`.
+
+**Tests:** `tests/test_services.c` (given only with the capability; a module's own table and `who`, the same at every
+config, another module's another; each request checked, posted with its `who`; isolated: only the queue during the
+call, posted after as the module whose call it was whatever the queue says, refused without the capability or without
+a table; the sets given back and taken again last); `tests/test_graph.c` (through the real core: every request, the
+state a chunk later, `changed_by` the module's and then 0 for the core's own, the 17th request of a chunk refused,
+`jim_transport_read`); `tests/test_state.c` on the reducer as before; the seven modules' own tests;
+`tests/ui/services_isolated.jss` (the tempo page as an ungranted file: its tempo and groove through the queue, the
+state and who asked on the status utility's page). The existing sessions' goldens are unchanged.
+
+## E258: The screen service, and `screen-set`, the first Asked capability (2026-12-09)
+
+**`config->screen`**, a `jim_screen_service` with only a state (capability `screen`, bit 15, Open): `width`, `height`,
+`safe_x0`, `safe_y0`, `safe_x1`, `safe_y1`, `refresh_us`, `refreshes`.
+- Kept by `services.c`'s `screen_step` every main-loop pass from what the UI kit holds (`jim_ui_screen`,
+  `jim_ui_safe`: the shell sets both) and `jim_hal_refreshes` (already called by the shell each frame: no new platform
+  access). The safe area is kept inside the screen.
+- `JIM_SIGNAL_SCREEN` is the safe area; the refresh count is not signalled.
+- **Not in it:** whether the module's own page is showing. That is each copy's own (a delay on two channels has two
+  pages), and a service's state is shared: it stays the contract's `JIM_EVENT_SHOWN`. `jim_ui_safe()` stays in the UI
+  kit for drawing (25 modules lay out with it); the service's state is the same rectangle for a module that isn't
+  drawing.
+
+**`config->screen_set`**, a `jim_screen_set_service` with one request, `safe_area(left, top, right, bottom)`
+(`jim_screen_set_safe_area`): capability `screen-set` (bit 17), ADR 0020's **Asked** tier.
+- It replaces `JIM_ACTION_SET_SAFE_AREA` through `config.post`. The request is checked where it is asked (each side
+  0-255, at least half the screen left each way) and again by the shell when it applies it, as before.
+- **Its own table, null until granted**, rather than a function of `config->screen` that refuses: one capability is
+  one pointer, and a module sees at `init` whether it may.
+- **The grant.** The grants file doesn't hold capabilities yet (ADR 0020's consequences). Until it does, the grant of
+  privileges stands for the Asked tier: `modules.c` takes `JIM_MODFILE_CAPS_ASKED` out of the capabilities of a file
+  that loads isolated, and says so in the log ("not given: what its file asks that the owner grants (screen-set)").
+  The default set is granted (seeded), so the safe-area finder has it; a module linked in (a host test's) has
+  everything. The isolated path is built (the isolated table, the queue, `jim_services_request`'s check) and tested,
+  and no isolated module reaches it until capabilities are granted one by one.
+- `modules/safearea` reads `config->screen` and asks `config->screen_set` (`"capabilities": ["screen",
+  "screen-set"]`). `tests/ui/safe_finder.jss` passes unchanged, its goldens too.
+
+**Tests:** `tests/test_services.c` (reading is given without setting and setting without reading; the state following
+the UI kit and the platform, kept inside the screen; the signal moving with the safe area and not with the refreshes;
+the request packed, refused over 255 or leaving too little; isolated: through the queue, refused after the call
+without the capability or leaving too little); `tests/ui/services_isolated.jss` (the drive's code under a manifest
+declaring `screen-set`, pushed ungranted: loaded isolated, the log's line).
+
+## E259: The system service; the status utility's second page (2026-12-09)
+
+`config->system`, a `jim_system_service` (capability `system`, bit 16, Open), read only.
+- `state` (shared): `os_version` ("0.1.4", `jim/os.h`'s `JIM_OS_VERSION`) and `os_version_number`, `abi`, `unit`
+  (the unit's name: null, JimOS keeps none), `fast_free` of `fast_bytes` (the shared fast memory, `jim_mem_fast_free`)
+  and `big_free` (the largest free block of big memory, `jim_mem_big_largest`), asked once a second. Roles' own shares
+  aren't counted.
+- The table is the module's own (the same set as its transport table): `id` (its descriptor's), `version` (its
+  file's, from the header; 0 for a module that isn't a file: `jim_os_module_version`, new), and `installed`,
+  `installed_count`: ADR 0015's list, which was `config.installed`, for a utility that isn't isolated (other modules'
+  descriptors aren't an isolated module's to read). `modules/stack` reads it there (`"capabilities": ["system"]`).
+- **No signal.** A first version signalled the memory figures. It shifted when frames were drawn (a redraw each time
+  the figures moved) and `tests/ui/gears.jss`'s golden of the turning gears differed by a frame's rotation: a page
+  showing the figures says `animating` instead, and no golden changed.
+- Not built of ADR 0020's row: storage used and free (with `storage`), each loaded module's privileges and CPU share.
+
+**`modules/status`** 1.1.0: a second page (orange turned) with the three new services: the transport (tempo, meter,
+playing, bar and beat, rate, who changed it last: "the core", "this" or "module N"), the screen, JimOS's version and
+ABI, its own id and version, the free memory. New golden `tests/ui/golden/status-system.png`, looked at (six rows,
+nothing under the bottom bar); `status.png` is unchanged.
+
+**What is left in `jim_module_config`** that is not a service table:
+- the contract's: `max_frames`;
+- memory: `bulk`, `bulk_bytes`, `idle_scratch`, `idle_scratch_bytes`, `audio_scratch`, `audio_scratch_bytes`;
+- `samples` and `motion`: services in ADR 0020's catalogue already shaped as tables, not yet behind a capability
+  (`samples` is given to every module that isn't isolated, `motion` by `JIM_FLAG_MOTION`);
+- `tracks` and `album`: the mixer's track count and the recorder's ring, by flag and privileged-only, until ADR
+  0020's `tracks` and `album` services.
+
+**Unit checks to do** (none done: another lane holds the unit): the default set loads with its new manifests (the
+tape, the sequencers, the tempo page, the delay, the LFO, fwfft play and sync as before; tap tempo, the tape's speed
+on the tempo page, a count-in); the safe-area finder moves the safe area and logs it; the stack lists what is
+installed; `jimos module push modules/status --privileged`, its second page: the refresh rate about 42 hz, the memory
+figures, "by" following a tempo set on the tempo page and a key; an ungranted copy of the metronome pushed runs
+isolated and sets the tempo; the audio path's load against E247's.
+
+**What the remaining services will take** (not built):
+- `storage`: `data/<module id>/` through the store (list, read, write, remove; main loop only, a piece a call, as
+  `samples` reads); a per-module table (the set that holds `who` and `id` has the id for the folder); the first
+  capability that needs its own grant, so the grants file's `<crc> <id> <capability>...` and `install --grant`.
+- `midi`: the core's MIDI in as a state or a queue a module reads, and send requests (notes, controllers, clock)
+  queued for the platform's USB MIDI out, which needs a HAL call for sending from the main loop.
+- `tracks` and `album`: `config.tracks`, `process_tracks`' buffers and `config.album` behind tables, and the
+  isolation lane's part: the tracks' buffers and the album's ring lent in the call's exchange, so the tape, the mixer
+  and the recorder can run isolated (ADR 0019's list of what can't).
+- `motion` and `samples` behind capabilities (bits and a manifest line each; `samples` isolated needs the read to go
+  through the call's queue or the main loop), and `time-set`, `output-set` as `screen-set` is: a table each.
+- An isolated utility: its state is the core's today, which is why `screen-set` has no isolated user to grant.

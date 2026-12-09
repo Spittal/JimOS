@@ -1,8 +1,8 @@
 /*
  * Groove: the feel of the song's sixteenths, timing and velocity (ADR 0014; docs/plans/groove.md).
  *
- * The core holds one groove for the song, in its state (jim_state.groove, ABI 7 amendment): a type and an amount,
- * resolved into a table over two beats of sixteenths. A sequencer reads it for each step it plays: how many ticks late
+ * The core holds one groove for the song, in the transport service's state (its `groove`, ADR 0020): a type and an
+ * amount, resolved into a table over two beats of sixteenths. A sequencer reads it for each step it plays: how many ticks late
  * the step sounds and how its velocity is scaled. Accents are grooves too: a groove may move only velocity.
  *
  * The groove is the song's, not a sequencer's: a step's place is its tick on the song's clock (the sixteenth it falls

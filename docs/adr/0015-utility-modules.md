@@ -35,6 +35,11 @@ utilities, and utilities are modules.
    (`safe: left 0 top 0 right 316 bottom 146 rect 0,0,317,147`) and refuses one leaving less than half the screen.
    It lasts until the next start, as before. Pages read it with `jim_ui_safe()` and the screen with `jim_ui_screen()`.
 
+**Amended 2026-12-09 (ADR 0020, E258 and E259):** 5 and 6 are services now. What is installed is the system service's
+(`config->system->installed`, the capability `system`). The safe area is asked for with the screen-set service
+(`jim_screen_set_safe_area(config->screen_set, ...)`, the capability `screen-set`, which the owner grants), and read
+from the screen service (`config->screen->state`). The action and the reducer's part are the core's own.
+
 ## The two utilities
 
 - **safe area** (`modules/safearea`): the finder, moved out of the core unchanged in what it shows. It now applies

@@ -1,8 +1,11 @@
 /*
- * Status: a utility page (ADR 0015) showing what the core's services say about the unit (ADR 0020, E244-E247): the
- * time and the date, the time since start, the battery, the input channel and the output with their levels, the load. It reads each service's state as it draws and asks for
- * nothing; a service it wasn't given (the capability not declared, or a platform without the hardware) shows as "none".
- * It is the services' example: each line is one `service->state` read.
+ * Status: a utility (ADR 0015) showing what the core's services say about the unit (ADR 0020, E244-E247, E257-E259),
+ * on two pages the orange encoder turns between. The first: the time and the date, the time since start, the battery,
+ * the input channel and the output with their levels, the load. The second: the transport (the tempo, the meter,
+ * playing or not, where the song is, who changed it last), the screen (its size, its safe area, the panel's refresh)
+ * and the system (JimOS's version and ABI, this module's own id and version, the memory still free). It reads each
+ * service's state as it draws and asks for nothing; a service it wasn't given (the capability not declared, or a
+ * platform without the hardware) shows as "none". It is the services' example: each line is one `service->state` read.
  */
 #include "jim/engines/status.h"
 
@@ -16,6 +19,10 @@ typedef struct status_state {
     const jim_time_service *time;
     const jim_input_service *input;
     const jim_output_service *output;
+    const jim_transport_service *transport;
+    const jim_screen_service *screen;
+    const jim_system_service *system;
+    uint8_t page; /* 0: the unit; 1: the song, the screen, the system */
 } status_state;
 
 #define ROW_H 16
@@ -30,12 +37,17 @@ JIM_COLD static void init(void *state, const jim_module_config *config)
     s->time = config->time;
     s->input = config->input;
     s->output = config->output;
+    s->transport = config->transport;
+    s->screen = config->screen;
+    s->system = config->system;
 }
 
 JIM_COLD static void handle_event(void *state, const jim_event *event)
 {
-    (void)state;
-    (void)event; /* nothing to turn: the page only reads */
+    status_state *s = state;
+    if (event->type == JIM_EVENT_TURN && event->param == 3u && event->value) { /* orange: the other page */
+        s->page = event->value > 0;
+    }
 }
 
 JIM_COLD static void two(char *text, uint32_t v)
@@ -208,12 +220,152 @@ JIM_COLD static void output_rows(const status_state *s, const jim_canvas *c, int
     row(c, x, y + 2 * ROW_H, "load", text, o->load < 0 ? JIM_UI_DIM : JIM_UI_TEXT);
 }
 
+/* `v` hundredths as "12.34". */
+JIM_COLD static void hundredths(char *text, uint32_t v)
+{
+    number(text, (int32_t)(v / 100u));
+    jim_str_append(text, TEXT_MAX, ".");
+    two(text, v % 100u);
+}
+
+/* The transport service (E257): the tempo asked, the meter and whether it plays; then where the song is (the clock's
+ * ticks as bar and beat), the rate, and who asked last (the state's changed_by: 0 the core, this module's `who`, or
+ * another module's). Read from the main loop: a consistent copy. */
+JIM_COLD static void transport_rows(const status_state *s, const jim_canvas *c, int x, int y)
+{
+    if (!s->transport) {
+        row(c, x, y, "transport", "none", JIM_UI_DIM);
+        row(c, x, y + ROW_H, "song", "none", JIM_UI_DIM);
+        return;
+    }
+    jim_transport_status t;
+    jim_transport_read(s->transport, &t);
+    char text[TEXT_MAX];
+    text[0] = 0;
+    hundredths(text, t.tempo_x100);
+    jim_str_append(text, sizeof text, " bpm  ");
+    number(text, t.clock.beats_per_bar);
+    jim_str_append(text, sizeof text, "/4  ");
+    jim_str_append(text, sizeof text, t.recording ? "recording" : t.clock.running ? "playing" : "stopped");
+    jim_str_append(text, sizeof text, t.armed ? "  armed" : "");
+    row(c, x, y, "transport", text, JIM_UI_TEXT);
+    const uint32_t beats = t.clock.beats_per_bar ? t.clock.beats_per_bar : 4u, beat = t.clock.tick / JIM_PPQN;
+    text[0] = 0;
+    jim_str_append(text, sizeof text, "bar ");
+    number(text, (int32_t)(beat / beats + 1u));
+    jim_str_append(text, sizeof text, " beat ");
+    number(text, (int32_t)(beat % beats + 1u));
+    jim_str_append(text, sizeof text, "  rate ");
+    hundredths(text, (t.rate_q16 * 100u + 32768u) >> 16);
+    jim_str_append(text, sizeof text, "  by ");
+    if (t.changed_by == 0) {
+        jim_str_append(text, sizeof text, "the core");
+    } else if (t.changed_by == s->transport->who) {
+        jim_str_append(text, sizeof text, "this");
+    } else {
+        jim_str_append(text, sizeof text, "module ");
+        number(text, t.changed_by);
+    }
+    row(c, x, y + ROW_H, "song", text, JIM_UI_TEXT);
+}
+
+/* The screen service (E258): its size, the safe area, the panel's refresh rate. */
+JIM_COLD static void screen_row(const status_state *s, const jim_canvas *c, int x, int y)
+{
+    if (!s->screen) {
+        row(c, x, y, "screen", "none", JIM_UI_DIM);
+        return;
+    }
+    const jim_screen_status *v = s->screen->state;
+    char text[TEXT_MAX];
+    text[0] = 0;
+    number(text, v->width);
+    jim_str_append(text, sizeof text, "x");
+    number(text, v->height);
+    jim_str_append(text, sizeof text, "  safe ");
+    const uint16_t edges[4] = { v->safe_x0, v->safe_y0, v->safe_x1, v->safe_y1 };
+    for (int i = 0; i < 4; i++) {
+        number(text, edges[i]);
+        jim_str_append(text, sizeof text, i < 3 ? "," : "");
+    }
+    if (v->refresh_us) {
+        const uint32_t hz_x10 = (10000000u + v->refresh_us / 2u) / v->refresh_us;
+        jim_str_append(text, sizeof text, "  ");
+        number(text, (int32_t)(hz_x10 / 10u));
+        jim_str_append(text, sizeof text, ".");
+        number(text, (int32_t)(hz_x10 % 10u));
+        jim_str_append(text, sizeof text, " hz");
+    }
+    row(c, x, y, "screen", text, JIM_UI_TEXT);
+}
+
+JIM_COLD static void version(char *text, uint32_t v)
+{
+    number(text, (int32_t)(v >> 16));
+    jim_str_append(text, TEXT_MAX, ".");
+    number(text, (int32_t)((v >> 8) & 255u));
+    jim_str_append(text, TEXT_MAX, ".");
+    number(text, (int32_t)(v & 255u));
+}
+
+/* `bytes` as "12.3 kb" or "12.3 mb". */
+JIM_COLD static void size(char *text, uint32_t bytes)
+{
+    const int mb = bytes >= 1u << 20;
+    const uint32_t tenths = mb ? (bytes >> 10) * 10u >> 10 : bytes * 10u >> 10;
+    number(text, (int32_t)(tenths / 10u));
+    jim_str_append(text, TEXT_MAX, ".");
+    number(text, (int32_t)(tenths % 10u));
+    jim_str_append(text, TEXT_MAX, mb ? " mb" : " kb");
+}
+
+/* The system service (E259): JimOS's version and ABI, this module's own id and version, the memory still free. */
+JIM_COLD static void system_rows(const status_state *s, const jim_canvas *c, int x, int y)
+{
+    if (!s->system) {
+        row(c, x, y, "jimos", "none", JIM_UI_DIM);
+        row(c, x, y + ROW_H, "module", "none", JIM_UI_DIM);
+        row(c, x, y + 2 * ROW_H, "memory", "none", JIM_UI_DIM);
+        return;
+    }
+    const jim_system_status *v = s->system->state;
+    char text[TEXT_MAX];
+    text[0] = 0;
+    jim_str_append(text, sizeof text, v->os_version);
+    jim_str_append(text, sizeof text, "  abi ");
+    number(text, (int32_t)v->abi);
+    if (v->unit) {
+        jim_str_append(text, sizeof text, "  ");
+        jim_str_append(text, sizeof text, v->unit);
+    }
+    row(c, x, y, "jimos", text, JIM_UI_TEXT);
+    text[0] = 0;
+    jim_str_append(text, sizeof text, s->system->id);
+    jim_str_append(text, sizeof text, "  ");
+    version(text, s->system->version);
+    row(c, x, y + ROW_H, "module", text, JIM_UI_TEXT);
+    text[0] = 0;
+    jim_str_append(text, sizeof text, "fast ");
+    size(text, v->fast_free);
+    jim_str_append(text, sizeof text, " of ");
+    size(text, v->fast_bytes);
+    jim_str_append(text, sizeof text, "  big ");
+    size(text, v->big_free);
+    row(c, x, y + 2 * ROW_H, "memory", text, JIM_UI_TEXT);
+}
+
 JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
 {
     const status_state *s = state;
     const jim_rect screen = jim_ui_screen(), safe = jim_ui_safe();
     const int x = safe.x0 + 8, y = safe.y0 + 8;
     jim_fill(canvas, 0, 0, screen.x1, screen.y1, JIM_BLACK);
+    if (s->page) {
+        transport_rows(s, canvas, x, y);
+        screen_row(s, canvas, x, y + 2 * ROW_H);
+        system_rows(s, canvas, x, y + 3 * ROW_H);
+        return;
+    }
     time_rows(s, canvas, x, y);
     power_row(s, canvas, x, y + 2 * ROW_H);
     input_rows(s, canvas, x, y + 3 * ROW_H);
@@ -225,7 +377,7 @@ JIM_COLD static void draw(const void *state, const struct jim_canvas *canvas)
 JIM_COLD static int animating(const void *state)
 {
     const status_state *s = state;
-    return s->time != 0 || s->input != 0 || s->output != 0;
+    return s->page ? s->transport != 0 || s->system != 0 : s->time != 0 || s->input != 0 || s->output != 0;
 }
 
 const jim_module jim_engine_status = {
@@ -235,7 +387,9 @@ const jim_module jim_engine_status = {
     .name = "status",
     .state_size = sizeof(status_state),
     .state_align = _Alignof(status_state),
-    .help = { "what the unit says of itself:", "the time, the battery,", "the input, the output, the load" },
+    .params = { [3] = { "page", 0 } },
+    .help = { "what the unit says of itself:", "the time, the battery, the input,", "the output, the load; then the song,",
+              "the screen and jimos" },
     .init = init,
     .handle_event = handle_event,
     .draw = draw,

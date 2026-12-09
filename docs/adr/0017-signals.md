@@ -49,7 +49,8 @@ have no place in it.
   gone. A new fact to show (a jack on a settings page, the speaker's state) is a signal fed where it is known and read
   where it is drawn.
 - Modules still read `jim_state` (ADR 0012); signals are the core's, not part of the ABI. A module that should see a
-  signal (say, the jacks) asks for it as an ABI amendment, with the owner.
+  signal (say, the jacks) asks for it as an ABI amendment, with the owner. (Since ADR 0020: a module reads services'
+  states, each service's settings are signals, and a new fact for modules is a service's field, not an amendment.)
 - Effects run synchronously inside `jim_signal_set`, so their order is the registration order, and a loop (two
   effects feeding each other) would recurse; the rule in 3 forbids an effect feeding its own signal, and the set
   registered at start is small enough to read.

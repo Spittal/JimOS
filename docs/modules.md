@@ -19,19 +19,31 @@ own shape:
   - They have no state of their own: everything they work on is yours, in your state.
   - The exact list is the export table, `core/os/exports.list`, reviewed and grouped by header. A module file that
     imports anything else is refused when it is built.
-- **Services** are what the OS does for you: write a line in its log, and later read the transport, the time and the
-  samples.
+- **Services** are what the OS does for you: the song's tempo and position, the input, the time, the screen's safe
+  area, a line in its log.
   - Each service is a small table of function pointers in your `config`, for example `config->log`.
   - You get one only when `module.json` declares its **capability**. Without it the pointer is null.
   - Open capabilities are always granted. Asked ones need the owner's yes. Privileged means everything, and only the
     owner grants it (ADR 0020, section 1).
-  - Built so far: `log`, `radio`, `power`, `time`, `input`, `output`.
+  - Built so far: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen-set`, `system`.
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
 calls, so keep no pointers into it.
 
-You read the OS's shared state (`config->state`: the transport, the groove) and ask for changes with
-`config->post(...)`. The core decides; you never write its state (docs/architecture.md, principle 6).
+Everything shared is a service. You read a service's state (`config->transport->state`: the tempo, the position, the
+groove) and ask for changes with its requests (`jim_transport_tempo(...)`). The core decides; you never write its
+state (docs/architecture.md, principles 6 and 8).
+
+**What `init` is given** (`jim_module_config`) is your memory, the contract's one number, and services:
+
+| Field | What it is |
+|---|---|
+| `max_frames` | the contract: the largest block `process()` will be asked for |
+| `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
+| `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
+| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system` | the services, each null without its capability ("The services", below) |
+| `samples`, `motion` | two older services, not yet behind a capability: the sample library (null when isolated) and the accelerometer (`JIM_FLAG_MOTION`) |
+| `tracks`, `album` | the mixer's and the recorder's (`JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`), privileged-only until they are services (ADR 0020) |
 
 ## Your first module
 
@@ -128,7 +140,9 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 - `description` is one line, at most 160 characters. `name` is at most 12 (`JIM_NAME_MAX`).
 - Optional fields:
   - `capabilities`: the services you use (ADR 0020). Each is written into the file's header, in the requests word's
-    bits 8-31. Known: `log`, `radio`, `power`, `time`, `input`, `output` (all Open). A name ADR 0020 plans but JimOS doesn't build yet is refused, saying so.
+    bits 8-31. Known: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `system` (all Open:
+    given as declared) and `screen-set` (Asked: given once the owner has granted it). A name ADR 0020 plans but JimOS
+    doesn't build yet is refused, saying so.
   - `bulk_min`: the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or nothing).
   - `cpu`, once the measuring tool exists (ADR 0016 section 4).
   - `"privileged": true`, to ask for privileges. Only the owner grants them.
@@ -152,7 +166,7 @@ One line for each published header. The SDK's `lib/exports.list` names every fun
 | `jim/dsp/pitch.h` | semitones and cents into a playback rate or a phase increment (`JIM_PITCH_SEMITONE`) |
 | `jim/dsp/sample.h` | sample playback and recording: heads, steps, gain, reversing |
 | `jim/dsp/fft.h` | the FFT: complex and real transforms, a Hann window, magnitudes in dB |
-| `jim/dsp/groove.h` | the song's groove as a sequencer reads it (`config->state`'s `jim_groove`) |
+| `jim/dsp/groove.h` | the song's groove as a sequencer reads it (the transport service's `state->groove`) |
 | `jim/dsp/ring.h` | a ring of words: a delay line in bulk memory, read and written in bursts (inline) |
 | `jim/dsp/scope.h` | a scope's capture: min/max columns fed from `process()` (inline) |
 | `jim/dsp/tick.h` | the transport's clock inside a block: where the next tick starts (inline) |
@@ -223,9 +237,18 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->time` | `time` | `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `set`, `day_seconds`, `uptime_s` | none (setting the clock: later, the owner's grant) |
 | `config->output` | `output` | `speaker`, `cable`, `usb_input`, `volume`, `load`, `peak` | none (the speaker and USB out: later, the owner's grant) |
 | `config->input` | `input` | `route`, `monitor`, `cable`, `gain_half_db`, `gain_applied`, `peak` | `jim_input_route(input, route)`, `jim_input_gain(input, half_db)`, `jim_input_monitor(input, on)`, `jim_input_take(input, id)` |
+| `config->transport` | `transport` | `clock` (`tick`, `tick_fraction`, `frames_per_tick_q16`, `bpm_x100`, `beats_per_bar`, `running`), `tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`, `changed_by`, `groove`; the table's `who` | `jim_transport_tempo`, `_meter`, `_rate`, `_start`, `_stop`, `_arm`, `_record`, `_locate`, `_groove` |
+| `config->screen` | `screen` | `width`, `height`, `safe_x0`, `safe_y0`, `safe_x1`, `safe_y1`, `refresh_us`, `refreshes` | none |
+| `config->screen_set` | `screen-set` (Asked) | none | `jim_screen_set_safe_area(set, left, top, right, bottom)` |
+| `config->system` | `system` | `os_version`, `os_version_number`, `abi`, `unit`, `fast_free`, `fast_bytes`, `big_free`; the table's `id`, `version`, `installed` | none |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
-and is taken after the call, if your file declares the capability (16 requests and posts a call).
+and is taken after the call, if your file declares the capability (16 requests a call).
+
+A capability of the **Asked** tier (`screen-set` so far) changes the unit for everyone, so the owner grants it. Each
+has its own table in `config`, null until granted. The grant per capability isn't built yet: for now the grant of
+privileges stands for it, so JimOS's default set and a module the owner granted have it, and an isolated module
+doesn't (the log says so when its file loads).
 
 **`log`** (Open): a line in JimOS's log, which `jimos log` reads on the unit and the simulator prints on stderr.
 
@@ -336,6 +359,84 @@ const uint32_t level = s->output ? s->output->state->peak : 0;   /* the master's
 - `peak` and `load` have no change signal: a page showing them says `animating`.
 - `modules/status` shows all of it.
 
+**`transport`** (Open): the song's time. Every sequencer, the tape and anything synced to the tempo read it, and
+ask it for changes.
+
+```c
+s->transport = config->transport;                       /* in init */
+s->clock = s->transport ? &s->transport->state->clock : 0;   /* the ticks, for process() */
+jim_transport_tempo(s->transport, 9000);                /* 90 BPM asked; state->tempo_x100 follows */
+```
+
+- `state->clock` is the position and the tempo as heard: `tick` (96 a beat, `JIM_PPQN`) and `tick_fraction` at the
+  block's first frame, `frames_per_tick_q16`, `bpm_x100` (the tempo times the rate), `beats_per_bar`, and `running`
+  (the transport plays). `jim/dsp/tick.h` turns it into the ticks that fall in a block.
+- `state->tempo_x100` is the tempo asked for (40 to 300 BPM) and `state->rate_q16` the playback rate (the tape's
+  speed: 65536 as recorded, 32768 to 131072). Setting the tempo puts the rate back to 1: a new grid (the OP-1's
+  rule). `state->grid_q16` is a tick at the tempo and rate 1, in frames: where the tape's bars are.
+- `state->armed` is 1 while rec is held; `state->recording` while something records (the tape says so).
+- `state->groove` is the song's groove (ADR 0014): `jim_groove_at(&state->groove, tick, beats_per_bar)` says how late
+  a step sounds and how its velocity is scaled.
+- The requests: `jim_transport_tempo(t, bpm_x100)`, `_meter(t, beats)` (1 to 16), `_rate(t, rate_q16)`, `_start(t)`,
+  `_stop(t)` (stopped, nothing records), `_arm(t, on)`, `_record(t, on)`, `_locate(t, frames)` (the song's position
+  in frames at rate 1: the tick there on the next chunk) and `_groove(t, type, amount)` (a `JIM_GROOVE_*`, -100 to
+  100). A tempo or a rate out of range is kept within it; anything else out of range is refused.
+- Requests land before the next chunk, in the order asked, the last one winning: decide from the state, ask, and show
+  the state.
+- **Who asked.** `state->changed_by` is who asked last: 0 for the core (a key, the shell), else the asking module's
+  `transport->who`. `state->changed_by == s->transport->who` is your own change coming back. Two copies of one module
+  (a delay on two channels) share a `who`.
+- In `process()` and `handle_event()` the state holds still and agrees: the core publishes it before each chunk. In
+  the main loop (`draw`, `idle`, `background`) take a consistent copy: `jim_transport_read(s->transport, &copy)`.
+- Change: the tempo, the rate, the meter, running, armed and recording are signals. The position moves all the time:
+  a page showing it says `animating`.
+- The tape, endless, the arpeggiator, the tempo page, the delay, the LFO and the filter (`fwfft`) are built on it.
+
+**`screen`** (Open): what you may know about the screen that isn't a picture. Read only.
+
+```c
+s->screen = config->screen;                             /* in init */
+const jim_screen_status *v = s->screen->state;          /* v->width, v->height; v->safe_x0 .. v->safe_y1 */
+```
+
+- `state->width` and `height` are the whole screen. `state->safe_x0`, `safe_y0`, `safe_x1`, `safe_y1` are the safe
+  area, the part the bezel doesn't hide (x0 <= x < x1). While you draw, `jim_ui_safe()` gives the same rectangle.
+- `state->refresh_us` is the time of one refresh of the panel (about 23.8 ms on the OP-1: 42 a second), 0 where the
+  platform has none to lock to. `state->refreshes` counts them, as of the last main-loop pass; it has no signal.
+- The safe area is a signal: a page is drawn again when it changes.
+- Whether your own page is showing isn't here: it is each copy's own, and comes as `JIM_EVENT_SHOWN`.
+- Drawing isn't a service: the core calls your `draw()` with a canvas it lends ("Drawing", below).
+
+**`screen-set`** (Asked): setting the safe area.
+
+```c
+s->set = config->screen_set;                            /* in init; null until the owner grants it */
+jim_screen_set_safe_area(s->set, 0, 0, 3, 13);          /* the pixels hidden left, top, right, bottom */
+```
+
+- The core applies it in the main loop, logs it ("safe: left 0 top 0 right 316 bottom 146 rect 0,0,317,147") and
+  keeps it until the next start. One that leaves less than half the screen either way is refused.
+- The safe-area finder (`modules/safearea`) is built on it and on `screen`.
+
+**`system`** (Open): JimOS itself, and who you are in it. Read only.
+
+```c
+s->system = config->system;                             /* in init */
+jim_log(s->log, JIM_LOG_INFO, s->system->state->os_version);   /* "0.1.4" */
+```
+
+- `state->os_version` is JimOS's version as text and `state->os_version_number` as major << 16 | minor << 8 | patch.
+  `state->abi` is the module ABI the core speaks.
+- `state->unit` is the unit's name, or null: JimOS keeps none yet.
+- `state->fast_free` of `state->fast_bytes` is the shared fast memory (L1 on the unit) not yet given to a module's
+  state; `state->big_free` is the largest block of big memory a module's `bulk_size` could still be given. The core
+  asks about once a second. No signal: a page showing them says `animating`.
+- The table's own fields are about you: `system->id` (your descriptor's) and `system->version` (your file's, as
+  major << 16 | minor << 8 | patch; 0 for a module that isn't a file).
+- `system->installed` and `installed_count` list every module the unit has, for a utility that isn't isolated (the
+  stack); null and 0 for the others.
+- `modules/status` shows all three on its second page (orange turned).
+
 ## Drawing
 
 The core draws a module's page in one of two ways (docs/plans/ui-kit.md, "Blocks").
@@ -363,6 +464,10 @@ about 15 ms a frame. Read it before your first screen.
 
 - `tests/test_*.c` are your tests. They include `support/test.h`, which gives the runner (`RUN`), `CHECK` and
   `CHECK_EQ_I`, golden hashes and the 64-bit references.
+- A test gives your module the services it reads as tables of its own: a `jim_*_status` the test sets, in a
+  `jim_*_service` in the config (`modules/status/tests/test_status.c` does it for each). For the transport,
+  `support/transport_quiet.h` has one whose requests are taken and do nothing:
+  `static const jim_transport_service transport = JIM_TRANSPORT_QUIET(&song);`.
 - `jimos-module test DIR` builds each one on this computer with your sources and the SDK's host libraries, then runs it.
 - An audio module has at least two tests (AGENTS.md, "Adding an engine"):
   - a golden hash of a rendered passage, changed only on purpose;
@@ -421,7 +526,7 @@ SAFETY.md S10).
 - It has the whole UI kit: `draw()` and `visual()` run the kit's own code in user mode, into a list in its draw
   window, which the core checks before it joins the frame (E234). The worst a bad module can draw is anything inside
   its own area, for a frame.
-- Its `post()` requests and log lines are taken after the call.
+- Its services' requests and log lines are taken after the call.
 - On the unit, an isolated call costs about 630-1000 cycles to get in and out; a drawing call about 4 000 more, plus
   the list's check (a heavy page about 20 % over privileged: E236). chef, isolated or privileged, costs the same per
   mille (E224).

@@ -109,9 +109,9 @@ it was the engine ABI, `jim/engine.h`, until M4.1). Its key properties:
   above the encoders' row (docs/plans/ui-kit.md, "Blocks").
 - **Four parameters**, one per encoder, Q15 from 0 to `Q15_MAX`.
 - **Versioned.** A mismatched `abi_version` is refused, never guessed at.
-- **Shared state is read, not written** (principle 6; the module ABI, ADR 0012). A module reads the core's state
-  (`config->state`: the transport, the input) and asks for changes by posting actions (`config->post`); the core's
-  reducer applies them. It never holds a pointer it writes into the core through. ABI 6's doors (`clock_out`, the
+- **Shared state is read, not written** (principles 6 and 8; ADR 0012, ADR 0020). A module reads the states of the
+  services it was given (`config->transport->state`, `config->input->state`) and asks for changes through their
+  requests; the core carries each as an action and its reducer applies them. It never holds a pointer it writes into the core through. ABI 6's doors (`clock_out`, the
   multitrack's `cue`, `input_gain`) are gone ([plans/core-state.md](plans/core-state.md)). Don't add another.
 
 ## Test tiers

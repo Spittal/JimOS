@@ -124,6 +124,14 @@ module reads the input service's state (`config->input->state`) and asks through
 as an action only it may post (`core/os/src/state.h`'s `JIM_ACTION_HOST_INPUT_*`), so this reducer still decides, with
 the same rules as the rows above. `config.post` now takes the transport's actions, the groove and the safe area.
 
+**Amended 2026-12-09 (ADR 0020, E257 and E258):** the rest left the module ABI: `config.state`, `config.post`,
+`jim_state`, `jim_state_read`, `jim_action` and every `JIM_ACTION_*`. The state above is the transport service's
+(`config->transport->state`, a `jim_transport_status`: the same fields, without the `transport.` level, published
+under the same serial; `jim_transport_read` is the main loop's read), and each action a request of its table
+(`jim_transport_tempo` and the rest); the safe area's is the `screen-set` service's. The actions, the queue and this
+reducer are as they were, inside the core (`core/os/src/state.h`): a service's request posts one. `changed_by` is no
+longer a slot: it is the asking module's `who` (its transport table's; 0 the core), the same for every copy of a module.
+
 **The OP-1's rule for speed and tempo** (the owner): turning the tape's speed is a rate, and the tempo page shows it;
 setting the tempo afterwards resets the rate to 1 and gives a new grid, takes recorded before staying where they are,
 off it. The tape reads `rate` back as its speed rather than keeping its own, so the snap back needs no message.

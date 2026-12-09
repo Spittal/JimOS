@@ -70,22 +70,29 @@ add_custom_command(OUTPUT ${seed}
 set(jim_sim_test_jmods)
 function(jim_sim_test_jmod m version)
   set(out ${CMAKE_CURRENT_BINARY_DIR}/jmod/test/${m}-${version}.jmod)
+  set(manifest ${PROJECT_SOURCE_DIR}/modules/${m}/module.json)
+  if(ARGC GREATER 2) # another manifest for the same code (a file declaring other capabilities)
+    set(manifest ${ARGV2})
+  endif()
   add_custom_command(OUTPUT ${out}
     COMMAND python3 -I ${PROJECT_SOURCE_DIR}/tools/mkjmod.py host $<TARGET_FILE:jim_sim_${m}>
-            --manifest ${PROJECT_SOURCE_DIR}/modules/${m}/module.json --version ${version} --out ${out}
-    DEPENDS jim_sim_${m} ${PROJECT_SOURCE_DIR}/modules/${m}/module.json ${PROJECT_SOURCE_DIR}/tools/mkjmod.py VERBATIM)
+            --manifest ${manifest} --version ${version} --out ${out}
+    DEPENDS jim_sim_${m} ${manifest} ${PROJECT_SOURCE_DIR}/tools/mkjmod.py VERBATIM)
   set(jim_sim_test_${m}_${version} ${out} PARENT_SCOPE)
 endfunction()
 # And, for the services' sessions (ADR 0020), files the seed never granted (another version: another CRC), so pushed they
-# run isolated: input_radio 1.0.1 (tests/ui/radio_isolated.jss).
+# run isolated: input_radio 1.0.1 (tests/ui/radio_isolated.jss); metronome 1.0.1 and safearea 1.0.1
+# (tests/ui/services_isolated.jss: the transport) and drive 3.0.0, whose manifest there declares "screen-set".
 foreach(v drive:1.0.0 drive:1.0.1 delay:1.0.0 delay:1.0.1 chef:1.0.0 chef:1.0.1 chef:2.0.0 eq:1.0.0 halo:1.0.0
-        input_radio:1.0.1)
+        input_radio:1.0.1 metronome:1.0.1)
   string(REPLACE ":" ";" mv ${v})
   list(GET mv 0 m)
   list(GET mv 1 version)
   jim_sim_test_jmod(${m} ${version})
   list(APPEND jim_sim_test_jmods ${jim_sim_test_${m}_${version}})
 endforeach()
+jim_sim_test_jmod(drive 3.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/drive_screen_set.json)
+list(APPEND jim_sim_test_jmods ${jim_sim_test_drive_3.0.0})
 set(seed_old ${CMAKE_CURRENT_BINARY_DIR}/seed-old.bin)
 set(seed_new ${CMAKE_CURRENT_BINARY_DIR}/seed-new.bin)
 set(old_files ${jim_sim_test_drive_1.0.0} ${jim_sim_test_delay_1.0.0} ${jim_sim_test_chef_1.0.0} ${jim_sim_test_eq_1.0.0})
