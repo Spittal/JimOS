@@ -346,7 +346,7 @@ static jim_module_key module_key(jim_key key)
 /* ABI 6: the controls of the page a module shows now (its controls()), or its descriptor's. */
 static jim_controls controls_of(const jim_module *m, const void *state)
 {
-    const jim_controls *c = m && m->controls && state ? m->controls(state) : 0;
+    const jim_controls *c = m && m->controls && state ? jim_module_call_controls(m, state) : 0;
     if (c) {
         return *c;
     }
@@ -1212,7 +1212,7 @@ static void param_block(jim_ui_block *b, char *text, const jim_module *m, const 
         return;
     }
     const int v = mode_values(os.mode)[p];
-    const int shown = m->show ? m->show(mode_state(os.mode), (uint32_t)p, text, 16u) : -2;
+    const int shown = m->show ? jim_module_call_show(m, mode_state(os.mode), (uint32_t)p, text, 16u) : -2;
     if (shown != -2) {
         b->gauge = shown >= 0 ? JIM_UI_GAUGE_BAR : JIM_UI_GAUGE_NONE;
         b->at = (int16_t)shown;
@@ -1273,12 +1273,14 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim
     const int visual = module && module->visual;
     const jim_rect r = jim_ui_blocks(c, blocks, shifted ? &blocks[JIM_PARAM_SHIFT] : 0, lay != 0, visual);
     if (visual) {
-        module->visual(mode_state(os.mode), c, r.x0, r.y0, r.x1, r.y1);
+        jim_module_call_visual(module, mode_state(os.mode), c, r.x0, r.y0, r.x1, r.y1);
     }
 }
 
 static void draw_scene(const jim_canvas *c);
 static void draw_utility(const jim_canvas *c);
+static int draw_privilege_question(const jim_canvas *c);
+static int privilege_question_input(const jim_input *event);
 
 void jim_os_draw(const jim_canvas *c)
 {
@@ -1363,7 +1365,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
                 left[i] = rows[i].name;
             }
             for (unsigned i = 0; i < n; i++) {
-                const uint32_t v = st ? m->setting(st, i) : 0u;
+                const uint32_t v = st ? jim_module_call_setting(m, st, i) : 0u;
                 const unsigned k = choices_of(m->settings[i].choices);
                 jim_str_copy(lines[i], JIM_UI_VALUE_MAX, m->settings[i].name);
                 jim_str_append(lines[i], JIM_UI_VALUE_MAX, ": ");
@@ -1427,7 +1429,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
         jim_ui_note("crash", os.crash[0], 0, 0, 0, 0);
         return 1;
     }
-    return 0;
+    return draw_privilege_question(c);
 }
 
 static void draw_scene(const jim_canvas *c)
@@ -1895,10 +1897,10 @@ static void open_utility(const jim_module *m)
     jim_module_config config;
     jim_audio_utility_config(&config);
     jim_ui_set_time(os.now_ms);
-    m->init(utility_state, &config);
+    jim_module_call_init(m, utility_state, &config);
     os.utility = m;
     const jim_event shown = { 0, JIM_EVENT_SHOWN, 0, 0, 0, 1 };
-    m->handle_event(utility_state, &shown);
+    jim_module_call_event(m, utility_state, &shown);
     char line[JIM_UI_VALUE_MAX];
     jim_str_copy(line, sizeof line, "open ");
     jim_str_append(line, sizeof line, m->name);
@@ -1911,7 +1913,7 @@ static void close_utility(void)
         return;
     }
     const jim_event gone = { 0, JIM_EVENT_SHOWN, 0, 0, 0, 0 };
-    os.utility->handle_event(utility_state, &gone);
+    jim_module_call_event(os.utility, utility_state, &gone);
     os.utility = 0;
     jim_hal_log(JIM_LOG_INFO, "utilities", "closed");
 }
@@ -1946,7 +1948,7 @@ static int utility_input(const jim_input *event)
         if (event->id < JIM_ENCODERS) {
             const jim_event ev = { 0, JIM_EVENT_TURN, 0, 0, (uint8_t)(event->id + shift), (q15)event->delta };
             jim_ui_set_time(os.now_ms);
-            m->handle_event(utility_state, &ev);
+            jim_module_call_event(m, utility_state, &ev);
         }
         return 1;
     }
@@ -1960,7 +1962,7 @@ static int utility_input(const jim_input *event)
         const int t = shift + (event->id - JIM_KEY_ENC1);
         if (m->taps[t]) {
             const jim_event ev = { 0, JIM_EVENT_TAP, 0, 0, (uint8_t)t, 0 };
-            m->handle_event(utility_state, &ev);
+            jim_module_call_event(m, utility_state, &ev);
         }
     }
     return 1;
@@ -2101,7 +2103,7 @@ static int settings_input(const jim_input *event)
         } else if (event->kind == JIM_INPUT_TURN && event->id == JIM_ENCODER_3 && os.setting_row2 < settings_of(m)) {
             const void *st = jim_audio_slot_state(unit, 0);
             const int k = (int)choices_of(m->settings[os.setting_row2].choices);
-            const int v = clamp((int)(st ? m->setting(st, os.setting_row2) : 0u) + event->delta, 0, k - 1);
+            const int v = clamp((int)(st ? jim_module_call_setting(m, st, os.setting_row2) : 0u) + event->delta, 0, k - 1);
             const jim_event ev = { 0, JIM_EVENT_SETTING, 0, 0, os.setting_row2, (q15)v };
             to_module(unit, 0, &ev);
             jim_hal_log(JIM_LOG_INFO, "settings", m->settings[os.setting_row2].choices[v]);
@@ -2584,6 +2586,9 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
     if (os.crash_lines) {
         os.crash_lines = 0; /* the first input only closes the crash page */
         os.dirty = 1;
+        return;
+    }
+    if (privilege_question_input(event)) {
         return;
     }
     if (disk.on) { /* disk mode: a mode key leaves (asked again if the computer hasn't ejected); help shows its notes */
@@ -3112,11 +3117,11 @@ void jim_os_tick(uint32_t now_ms)
     { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown */
         const jim_module *module = mode_module(os.mode);
         if (module && module->animating && (module->draw || module->visual) && !os.asleep && !os.standby && !os.settings &&
-            !os.crash_lines && module->animating(mode_state(os.mode))) {
+            !os.crash_lines && jim_module_call_animating(module, mode_state(os.mode))) {
             os.dirty = 1;
         }
         if (os.settings && os.utility && os.utility->animating && !os.asleep && !os.standby && !os.help &&
-            os.utility->animating(utility_state)) {
+            jim_module_call_animating(os.utility, utility_state)) {
             os.dirty = 1; /* a utility whose page moves (the stack's towers falling) */
         }
     }
@@ -3184,6 +3189,66 @@ void jim_os_power(int on, uint32_t now_ms)
     }
     os.last_input = now_ms;
     os.dirty = 1;
+}
+
+/* ---- ADR 0019: a module file asks for privileges (modules.c): the owner says yes or no, on screen ---- */
+
+#define QUESTION_MS 30000u /* unanswered this long: it stays isolated (no answer is a no) */
+static struct {
+    char id[72]; /* a module id (JIM_MODFILE_ID_MAX) */
+    char name[JIM_NAME_MAX + 1u];
+    uint32_t until;
+} question MAIN_LOOP_DATA;
+
+void jim_os_ask_privileges(const char *id, const char *name)
+{
+    jim_str_copy(question.id, (int)sizeof question.id, id ? id : "");
+    jim_str_copy(question.name, (int)sizeof question.name, name ? name : "");
+    question.until = os.now_ms + QUESTION_MS;
+    os.help = 0;
+    os.dirty = 1;
+}
+
+static void privilege_answer(int yes)
+{
+    char id[sizeof question.id];
+    jim_str_copy(id, (int)sizeof id, question.id);
+    question.id[0] = 0;
+    os.dirty = 1;
+    jim_os_module_answer(id, yes);
+}
+
+/* A pop-up as delete's (jim_ui_confirm): an orange click grants, a blue click (or any other key) keeps it isolated. */
+static int draw_privilege_question(const jim_canvas *c)
+{
+    if (!question.id[0]) {
+        return 0;
+    }
+    if ((int32_t)(os.now_ms - question.until) >= 0) {
+        privilege_answer(0);
+        return 0;
+    }
+    char title[JIM_UI_VALUE_MAX];
+    jim_str_copy(title, sizeof title, question.name);
+    jim_str_append(title, sizeof title, " asks for privileges");
+    const jim_ui_hint hints[] = { jim_ui_enc_hint(JIM_ENCODER_1, 1, "keep it isolated", 0),
+                                  jim_ui_enc_hint(JIM_ENCODER_4, 1, "grant them", 0),
+                                  jim_ui_note_hint("privileged: it runs as JimOS's own code"),
+                                  jim_ui_note_hint("any other key: isolated") };
+    jim_ui_hints(c, title, hints, 4, 0);
+    jim_ui_note("privileges", title, 0, 0, 0, 0);
+    return 1;
+}
+
+static int privilege_question_input(const jim_input *event)
+{
+    if (!question.id[0]) {
+        return 0;
+    }
+    if (event->kind == JIM_INPUT_KEY_DOWN) {
+        privilege_answer(event->id == JIM_KEY_ENC4);
+    }
+    return 1; /* the question takes every input while it is up */
 }
 
 void jim_os_crash(const char *const *lines, int count)

@@ -553,7 +553,9 @@ JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e,
         .state = &shared,
         .post = post,
     };
-    return config;
+    jim_module_config c = config;
+    jim_isolate_config(e, &c); /* ADR 0019: an isolated module posts through its call's queue */
+    return c;
 }
 
 JIM_COLD static int is_channel(unsigned unit)
@@ -619,7 +621,7 @@ JIM_COLD void jim_os_set_module(jim_slot slot, const jim_module *e, void *s, uin
         return;
     }
     const jim_module_config config = config_for(unit, e, bulk, bulk_bytes);
-    e->init(s, &config);
+    jim_module_call_init(e, s, &config);
     view[unit][0].module = e;
     view[unit][0].state = s;
     view[unit][0].bulk = bulk; /* the platform's: unalloc never frees it (ADR 0009: jim_os_slot_bulk reports it) */
@@ -855,7 +857,7 @@ JIM_COLD void jim_audio_collect(void)
         for (unsigned p = 0; p < PLACES; p++) {
             const jim_module *e = view[u][p].module;
             if (e && e->background && !is_moving(u, p)) {
-                e->background(view[u][p].state);
+                jim_module_call_background(e, view[u][p].state);
             }
         }
     }
@@ -870,7 +872,21 @@ JIM_COLD static const char *where(const void *state)
 
 JIM_COLD static void unalloc(void *p)
 {
-    jim_mem_free(p); /* ignores what isn't its own (the platform's memory too) */
+    if (!jim_isolate_free(p)) { /* an isolated module's own memory (ADR 0019) */
+        jim_mem_free(p); /* ignores what isn't its own (the platform's memory too) */
+    }
+}
+
+/* ADR 0019: an isolated module's state and bulk come from its own memory (it may write nothing else); every other
+ * module's by role (ADR 0013). */
+JIM_COLD static void *state_for(const jim_module *e, int role, uint32_t bytes, uint32_t align)
+{
+    return jim_isolate_has_memory(e) ? jim_isolate_state(e, bytes, align) : jim_mem_state(role, bytes, align);
+}
+
+JIM_COLD static void *bulk_for(const jim_module *e, int role, uint32_t want, uint32_t *got)
+{
+    return jim_isolate_has_memory(e) ? jim_isolate_bulk(e, want, got) : jim_mem_bulk(role, want, got);
 }
 
 
@@ -900,7 +916,7 @@ JIM_COLD static uint32_t sum_of(const void *p, uint32_t bytes)
 JIM_COLD static uint32_t used_now(unsigned unit, unsigned place)
 {
     const jim_module *e = view[unit][place].module;
-    const uint32_t used = e && e->bulk_used && view[unit][place].bulk ? e->bulk_used(view[unit][place].state) : 0u;
+    const uint32_t used = e && e->bulk_used && view[unit][place].bulk ? jim_module_call_bulk_used(e, view[unit][place].state) : 0u;
     return used < records[unit][place].bulk_bytes ? used : records[unit][place].bulk_bytes;
 }
 
@@ -931,7 +947,7 @@ JIM_COLD static void prepare_init(unsigned unit, const jim_module *e, void *stat
                                   uint32_t bytes)
 {
     const jim_module_config config = config_for(unit, e, bulk, bulk_bytes);
-    e->init(state, &config);
+    jim_module_call_init(e, state, &config);
     if ((e->flags & JIM_FLAG_ALBUM) && e->load && bulk && !bytes) { /* album: its recording back (the Mix lane): */
         album_load.module = e;                                       /* jim_audio_album, once storage is ready */
         album_load.state = state;
@@ -969,10 +985,10 @@ JIM_COLD static void prepare_load(const jim_module *e, void *state, const void *
             data = aligned;
         }
     }
-    if (e->load && bytes && e->load(state, data, bytes, version) != 0) {
+    if (e->load && bytes && jim_module_call_load(e, state, data, bytes, version) != 0) {
         jim_hal_log(JIM_LOG_WARN, "module", "it refused its saved state: its values only");
     } else if (e->load && !bytes && got > 0) {
-        e->load(state, 0, (uint32_t)got, 0);
+        jim_module_call_load(e, state, 0, (uint32_t)got, 0);
     }
 }
 
@@ -1093,10 +1109,10 @@ JIM_COLD int jim_os_insert_loaded(jim_unit unit, unsigned place, const jim_modul
     void *state = 0, *bulk = 0;
     uint32_t bulk_bytes = 0;
     if (!why && e->bulk_size) {
-        bulk = jim_mem_bulk(-1, e->bulk_size, &bulk_bytes); /* none: the module runs without, as the ABI allows */
+        bulk = bulk_for(e, -1, e->bulk_size, &bulk_bytes); /* none: the module runs without, as the ABI allows */
     }
     if (!why) {
-        state = jim_mem_state(-1, e->state_size, e->state_align);
+        state = state_for(e, -1, e->state_size, e->state_align);
         why = state ? 0 : "refused: no memory for its state";
     }
     if (why) {
@@ -1374,7 +1390,7 @@ JIM_COLD static void settle_fast(void)
             }
             continue;
         }
-        if (!e || !s || unmovable[r] == e || e->state_size > jim_mem_share_fast(r) || jim_mem_in_share_fast(r, s) ||
+        if (!e || !s || unmovable[r] == e || jim_isolate_is(e) || e->state_size > jim_mem_share_fast(r) || jim_mem_in_share_fast(r, s) ||
             jim_mem_share_busy_fast(r) || queue_full() || (staged_on && staged.unit == u && staged.place == 0u) ||
             (held_for_on && held_for.unit == u && held_for.place == 0u)) {
             continue;
@@ -1455,13 +1471,13 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
         /* the big memory first (first fit: a block freed for it is used by it, not split by a state that would fit
          * elsewhere); a role's share, all of it the module asked up to the share; none: the module runs without, as
          * the ABI allows */
-        bulk = jim_mem_bulk(role, e->bulk_size, &bulk_bytes);
+        bulk = bulk_for(e, role, e->bulk_size, &bulk_bytes);
         if (bulk_bytes < e->bulk_size) {
             jim_hal_log(JIM_LOG_WARN, "memory", bulk ? "less big memory than it asked" : "no big memory for it");
         }
     }
     if (!why && e) {
-        state = jim_mem_state(role, e->state_size, e->state_align);
+        state = state_for(e, role, e->state_size, e->state_align);
         why = state ? 0 : "refused: no memory for its state";
     }
     if (why) {
@@ -1949,7 +1965,7 @@ JIM_COLD static int put_again(unsigned u, unsigned p, const jim_module *old, con
                         ? (int16_t)JIM_OS_NO_VALUE
                         : jim_audio_value_q15(now->choices[k], view[u][p].values[k]);
     }
-    uint32_t bytes = old->save && view[u][p].state ? old->save(view[u][p].state, saved_state, sizeof saved_state) : 0u;
+    uint32_t bytes = old->save && view[u][p].state ? jim_module_call_save(old, view[u][p].state, saved_state, sizeof saved_state) : 0u;
     bytes = bytes > sizeof saved_state ? 0u : bytes;
     char sample[JIM_SAMPLE_PATH_MAX + 1u];
     jim_str_copy(sample, (int)sizeof sample, records[u][p].sample);
@@ -2017,7 +2033,8 @@ JIM_COLD int jim_audio_replace(const jim_module *old, const jim_module *now)
     /* the places, last first (removing an effect moves those after it) */
     const int same = now && now->kind == old->kind && now->state_size == old->state_size &&
                      now->state_align == old->state_align && now->state_version == old->state_version &&
-                     now->flags == old->flags && now->bulk_size == old->bulk_size && now->tracks == old->tracks;
+                     now->flags == old->flags && now->bulk_size == old->bulk_size && now->tracks == old->tracks &&
+                     !jim_isolate_is(now) && !jim_isolate_is(old); /* ADR 0019: an isolated one's state is its own */
     int result = 0;
     for (unsigned u = 0; u < JIM_UNITS; u++) {
         for (unsigned p = PLACES; p-- > 0;) {
@@ -2088,7 +2105,7 @@ static void heard(unsigned unit, unsigned place, const jim_event *ev)
         for (unsigned k = 0; k < JIM_MODS_MAX; k++) {
             const place_t *m = &graph[unit][JIM_MOD_PLACE + k];
             if (m->module) {
-                m->module->handle_event(m->state, ev);
+                jim_module_call_event(m->module, m->state, ev);
             }
         }
     }
@@ -2111,7 +2128,7 @@ static void modulate(uint32_t n)
             q15 offset = 0; /* off (the player's): not run, and its target goes back to its base */
             if (!m->bypassed) {
                 const uint32_t t0 = jim_hal_cycles();
-                offset = m->module->modulate(m->state, n);
+                offset = jim_module_call_modulate(m->module, m->state, n);
                 cycles_now[unit][JIM_MOD_PLACE + k] += jim_hal_cycles() - t0;
             }
             const place_t *t = rt->to ? &graph[rt->unit][rt->place] : 0;
@@ -2123,7 +2140,7 @@ static void modulate(uint32_t n)
             if ((q15)v != rt->last) {
                 rt->last = (q15)v;
                 const jim_event ev = { 0, JIM_EVENT_PARAM, 0, 0, (uint8_t)(rt->to - 1u), (q15)v };
-                t->module->handle_event(t->state, &ev);
+                jim_module_call_event(t->module, t->state, &ev);
             }
         }
     }
@@ -2138,7 +2155,7 @@ static void apply(uint32_t t)
     switch (queue[i].command) {
     case CMD_EVENT:
         if (graph[unit][place].module) {
-            graph[unit][place].module->handle_event(graph[unit][place].state, &queue[i].event);
+            jim_module_call_event(graph[unit][place].module, graph[unit][place].state, &queue[i].event);
         }
         heard(unit, place, &queue[i].event);
         break;
@@ -2218,7 +2235,7 @@ static void apply(uint32_t t)
         const unsigned k = queue[i].event.note;
         const place_t *g = &graph[unit][place];
         if (k < LIVE_LOADS && g->module && g->module->load && (g->module->flags & JIM_FLAG_LIVE_LOAD)) {
-            (void)g->module->load(g->state, live_loads[k].data, live_loads[k].bytes, live_loads[k].version);
+            (void)jim_module_call_load(g->module, g->state, live_loads[k].data, live_loads[k].bytes, live_loads[k].version);
         }
         break;
     }
@@ -2260,7 +2277,7 @@ static void source(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
     if (np && np->module && (!np->bypassed || flush[unit])) {
         jim_event ev[JIM_NOTES_MAX];
         const uint32_t t0 = jim_hal_cycles();
-        uint32_t k = np->module->notes(np->state, flush[unit] ? 0u : n, ev, JIM_NOTES_MAX);
+        uint32_t k = jim_module_call_notes(np->module, np->state, flush[unit] ? 0u : n, ev, JIM_NOTES_MAX);
         cycles_now[unit][JIM_NOTE_PLACE] += jim_hal_cycles() - t0;
         k = k < JIM_NOTES_MAX ? k : JIM_NOTES_MAX;
         flush[unit] = 0;
@@ -2271,7 +2288,7 @@ static void source(unsigned unit, const q31 *il, const q31 *ir, q31 *l, q31 *r, 
                 run(unit, 0, il ? il + at : 0, ir ? ir + at : 0, l + at, r + at, f - at);
                 at = f;
             }
-            src->module->handle_event(src->state, &ev[i]);
+            jim_module_call_event(src->module, src->state, &ev[i]);
             heard(unit, 0, &ev[i]);
         }
     }
@@ -2333,10 +2350,10 @@ static void multitrack(q31 *l, q31 *r, uint32_t n)
     const uint32_t count = tape->module->tracks < track_count ? tape->module->tracks : track_count;
     if (mixer->module && tape->module->process_tracks && count) {
         uint32_t t0 = jim_hal_cycles();
-        tape->module->process_tracks(tape->state, l, r, tracks, count, l, r, n); /* the live it lets through */
+        jim_module_call_tracks(tape->module, tape->state, l, r, tracks, count, l, r, n); /* the live it lets through */
         const uint32_t t1 = jim_hal_cycles();
         cycles_now[JIM_UNIT_TAPE][0] += t1 - t0;
-        mixer->module->process_tracks(mixer->state, l, r, tracks, count, l, r, n);
+        jim_module_call_tracks(mixer->module, mixer->state, l, r, tracks, count, l, r, n);
         cycles_now[JIM_UNIT_MIXER][0] += jim_hal_cycles() - t1;
     } else {
         run(JIM_UNIT_TAPE, 0, l, r, l, r, n); /* the tape hears the channels, in place (ADR 0007) */
@@ -2450,11 +2467,11 @@ JIM_COLD static int album_read_state(const jim_module *e, void *state)
     }
     const uint32_t data = (uint32_t)h[40] | (uint32_t)h[41] << 8 | (uint32_t)h[42] << 16 | (uint32_t)h[43] << 24;
     if (n >= 4) {
-        e->load(state, saved, (uint32_t)n, e->state_version);
+        jim_module_call_load(e, state, saved, (uint32_t)n, e->state_version);
     } else {
         _Alignas(8) const uint8_t length[4] = { (uint8_t)(data / 4u), (uint8_t)(data / 4u >> 8), (uint8_t)(data / 4u >> 16),
                                     (uint8_t)(data / 4u >> 24) };
-        e->load(state, length, 4u, e->state_version);
+        jim_module_call_load(e, state, length, 4u, e->state_version);
     }
     album_load.length = data / 4u;
     char line[48], num[12];
@@ -2473,7 +2490,7 @@ JIM_COLD static void album_feed(const jim_module *e, void *state, uint8_t *bulk,
     if (!length || !e->bulk_wanted || !ring_frames) {
         return;
     }
-    const uint32_t want = e->bulk_wanted(state), margin = ring_frames / 8u;
+    const uint32_t want = jim_module_call_bulk_wanted(e, state), margin = ring_frames / 8u;
     uint32_t first = album_window.first, end = album_window.end;
     if (want < first || want > end) { /* a jump: start again there */
         album_window.end = want; /* first last: the recorder never sees a range it doesn't hold */
@@ -2532,7 +2549,7 @@ JIM_COLD void jim_audio_album(void)
         }
         return;
     }
-    const uint32_t growing = e->bulk_recording ? e->bulk_recording(state) : 0u;
+    const uint32_t growing = e->bulk_recording ? jim_module_call_bulk_recording(e, state) : 0u;
     if (growing) { /* recording: out of the ring as it comes */
         album_load.written = 0;
         album_load.length = 0; /* the old recording is being replaced */
@@ -2547,8 +2564,8 @@ JIM_COLD void jim_audio_album(void)
             album_load.stream = jim_hal_store_stream_begin(path, 44u);
         }
     }
-    if (album_load.stream >= 0 && album_load.sent < (growing ? growing : (e->bulk_used ? e->bulk_used(state) : 0u))) {
-        const uint32_t have = growing ? growing : e->bulk_used(state);
+    if (album_load.stream >= 0 && album_load.sent < (growing ? growing : (e->bulk_used ? jim_module_call_bulk_used(e, state) : 0u))) {
+        const uint32_t have = growing ? growing : jim_module_call_bulk_used(e, state);
         const uint32_t off = album_load.sent % ring_bytes;
         uint32_t n = have - album_load.sent < ring_bytes - off ? have - album_load.sent : ring_bytes - off;
         n = n < ALBUM_PIECE ? n : ALBUM_PIECE;
@@ -2559,7 +2576,7 @@ JIM_COLD void jim_audio_album(void)
             }
             album_load.full = 1;
             if (!growing) {
-                album_load.sent = e->bulk_used(state); /* stopped: on to the end (it closes the file as written) */
+                album_load.sent = jim_module_call_bulk_used(e, state); /* stopped: on to the end (it closes the file as written) */
             }
         } else {
             album_load.sent += (uint32_t)took;
@@ -2572,7 +2589,7 @@ JIM_COLD void jim_audio_album(void)
         return;
     }
     album_load.tried = 0;
-    const uint32_t used = e->bulk_used ? e->bulk_used(state) : 0u;
+    const uint32_t used = e->bulk_used ? jim_module_call_bulk_used(e, state) : 0u;
     if (!used || album_load.written) {
         if (!album_load.ending) {
             album_feed(e, state, bulk, ring_frames);
@@ -2604,12 +2621,12 @@ JIM_COLD void jim_audio_album(void)
                     failed ? "the recording didn't fit in storage" : "recording saved");
     }
     _Alignas(8) uint8_t saved[4u + 256u]; /* the recorder's state beside it: its length and overview */
-    const uint32_t n = e->save ? e->save(state, saved, sizeof saved) : 0u;
+    const uint32_t n = e->save ? jim_module_call_save(e, state, saved, sizeof saved) : 0u;
     if (n >= 4u && stored < used) { /* storage filled: the recording is what it holds */
         for (unsigned k = 0; k < 4u; k++) {
             saved[k] = (uint8_t)((stored / 4u) >> (8u * k));
         }
-        e->load(state, saved, n, e->state_version);
+        jim_module_call_load(e, state, saved, n, e->state_version);
     }
     if (n) {
         (void)jim_store_write(JIM_ALBUM_DIR, ALBUM_STATE, saved, n);

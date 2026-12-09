@@ -404,6 +404,7 @@ def build_host(lib: Path, out: Path, manifest: dict) -> dict:
     struct.pack_into("<IIIII", blob, 52, image_at, len(image), len(image), 1, 0)
     struct.pack_into("<IIIIII", blob, 72, 0, 0, 0, 0, strings_at, len(strings))
     struct.pack_into("<II", blob, 96, 0, len(manifest["id"]) + 1)
+    struct.pack_into("<I", blob, 120, 1 if manifest.get("privileged") is True else 0)  # ADR 0019: a request
     struct.pack_into("<I", blob, 12, zlib.crc32(bytes(blob[16:])))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(bytes(blob))
@@ -471,14 +472,15 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     blob[strings_at:strings_at + len(strings)] = strings
     struct.pack_into(f"<{len(stacks)}H", blob, stacks_at, *stacks)
     struct.pack_into("<IHHII", blob, 0, MAGIC, VERSION, HEADER, size, 0)
+    requests = 1 if (manifest or {}).get("privileged") is True else 0  # ADR 0019: a request; the owner grants it
     struct.pack_into("<IIIIIIIHHI", blob, 16, abi, kind, state_size, state_align, bulk_size, bulk_min, flags,
-                     state_version, 0, version_number(version))
+                     state_version, MACHINE_BLACKFIN, version_number(version))
     struct.pack_into("<IIIII", blob, 52, image_at, len(image), block, 32, dat)
     struct.pack_into("<IIIIII", blob, 72, relocs_at, len(relocs), imports_at, len(imports), strings_at, len(strings))
     struct.pack_into("<II", blob, 96, id_at, name_at)
     struct.pack_into("<IIII", blob, 104, places[".text"][2], places[".rodata"][1], places[".data"][1],
                      places[".bss"][1])
-    struct.pack_into("<I", blob, 124, stacks_at)
+    struct.pack_into("<II", blob, 120, requests, stacks_at)
     struct.pack_into("<I", blob, 12, zlib.crc32(bytes(blob[16:])))
     out = out or ROOT / "build" / "modules" / f"{mid}-{version}.jmod"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -502,10 +504,11 @@ def read_info(path: Path) -> dict:
         end = blob.index(b"\0", strings_at + at)
         return blob[strings_at + at:end].decode()
     ok = zlib.crc32(blob[16:]) == crc and size == len(blob)
+    requests = struct.unpack_from("<I", blob, 120)[0]  # ADR 0019: bit 0, privileges asked for
     if machine == MACHINE_HOST:
         return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                     kind=KINDS.get(kind, kind), abi=abi, machine="host (the simulator)", bytes=size, crc=f"{crc:08x}",
-                    crc_ok=ok, folder=f"modules/{KINDS.get(kind, '?')}/")
+                    crc_ok=ok, folder=f"modules/{KINDS.get(kind, '?')}/", privileged_asked=bool(requests & 1))
     return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                 kind=KINDS.get(kind, kind), abi=abi, state_size=state_size, state_align=state_align,
                 bulk_size=bulk_size, bulk_min=bulk_min, flags=flags, state_version=state_version,
@@ -514,7 +517,8 @@ def read_info(path: Path) -> dict:
                        if v},
                 bytes=size, block=block, relocations=nrel,
                 imports=[s(struct.unpack_from("<I", blob, imports_at + 4 * k)[0]) for k in range(nimp)],
-                crc=f"{crc:08x}", crc_ok=ok, folder=f"modules/{KINDS.get(kind, '?')}/")
+                crc=f"{crc:08x}", crc_ok=ok, folder=f"modules/{KINDS.get(kind, '?')}/",
+                privileged_asked=bool(requests & 1))
 
 
 def option(args: list[str], name: str, default: str | None = None) -> str | None:

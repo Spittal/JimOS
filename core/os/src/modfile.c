@@ -123,6 +123,7 @@ JIM_COLD const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_
         *to[i] = get32(file + at[i]);
     }
     f->state_version = (uint16_t)get16(file + 44);
+    f->requests = get32(file + 120);
     f->stacks = get32(file + 124);
     if (f->abi != JIM_MODULE_ABI_VERSION) {
         return "built for another module ABI";

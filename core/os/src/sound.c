@@ -414,7 +414,7 @@ JIM_COLD static void sample_of(jim_unit channel, unsigned place, const jim_modul
     out[0] = 0;
     uint32_t bytes = 0;
     const void *bulk = mod->bulk_used && state ? jim_os_slot_bulk(channel, place, &bytes) : 0;
-    const uint32_t used = bulk ? mod->bulk_used(state) : 0u;
+    const uint32_t used = bulk ? jim_module_call_bulk_used(mod, state) : 0u;
     if (!used || used > bytes) {
         return;
     }
@@ -444,7 +444,7 @@ JIM_COLD void jim_sound_capture_place(jim_unit channel, unsigned place, const ji
     }
     const void *state = jim_audio_slot_state(channel, place);
     sample_of(channel, place, mod, state, m->sample);
-    m->state_bytes = mod->save && state ? mod->save(state, m->state, JIM_STATE_MAX) : 0u;
+    m->state_bytes = mod->save && state ? jim_module_call_save(mod, state, m->state, JIM_STATE_MAX) : 0u;
     m->state_bytes = m->state_bytes > JIM_STATE_MAX ? 0u : m->state_bytes;
     m->off = place > 0 && jim_os_is_off(channel, place) ? 1u : 0u;
     m->target_place = m->target_param = m->target_unit = -1;

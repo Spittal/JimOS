@@ -99,6 +99,51 @@ void jim_path_begin(jim_path *p, int16_t *words, int max_words)
     *p = (jim_path){ .words = words, .max = max_words, .box = { INT16_MAX, INT16_MAX, INT16_MIN, INT16_MIN } };
 }
 
+__attribute__((cold)) int jim_path_check(jim_path *p) /* an isolated module's drawing: not the hot path */
+{
+    p->box[0] = p->box[1] = INT16_MAX;
+    p->box[2] = p->box[3] = INT16_MIN;
+    if (p->used < 0 || p->max < 0 || p->used > p->max || (p->used && !p->words)) {
+        p->bad = 1;
+        return 0;
+    }
+    int at = 0, open = 0;
+    while (at < p->used) {
+        const int op = p->words[at];
+        const int n = op == P_MOVE || op == P_LINE ? 1 : op == P_CUBIC ? 3 : op == P_CLOSE ? 0 : -1;
+        if (n < 0 || at + 1 + 2 * n > p->used || (op != P_MOVE && !open)) {
+            p->bad = 1;
+            return 0;
+        }
+        const int16_t *w = p->words + at + 1;
+        for (int i = 0; i < 2 * n; i += 2) {
+            if (far(w[i]) || far(w[i + 1])) {
+                p->bad = 1;
+                return 0;
+            }
+            p->box[0] = w[i] < p->box[0] ? w[i] : p->box[0];
+            p->box[1] = w[i + 1] < p->box[1] ? w[i + 1] : p->box[1];
+            p->box[2] = w[i] > p->box[2] ? w[i] : p->box[2];
+            p->box[3] = w[i + 1] > p->box[3] ? w[i + 1] : p->box[3];
+        }
+        if (op == P_MOVE) {
+            p->sx = w[0];
+            p->sy = w[1];
+        }
+        if (n) {
+            p->x = w[2 * n - 2];
+            p->y = w[2 * n - 1];
+        } else {
+            p->x = p->sx;
+            p->y = p->sy;
+        }
+        open = op != P_CLOSE;
+        at += 1 + 2 * n;
+    }
+    p->open = open;
+    return !p->bad;
+}
+
 void jim_move(jim_path *p, int x, int y)
 {
     const int xy[2] = { x, y };

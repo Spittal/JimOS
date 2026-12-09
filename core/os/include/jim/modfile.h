@@ -7,7 +7,7 @@
  *     4  header version, 16 bits   36  bulk_min                76  their count                 108 rodata (block offset)
  *     6  header bytes, 16 bits     40  flags                   80  imports (file offset)       112 data (block offset)
  *     8  file bytes                44  state_version, 16 bits  84  their count                 116 bss (block offset)
- *    12  CRC-32 of bytes 16..end   46  machine, 16 bits             88  strings (file offset)       120 0 (4 bytes)
+ *    12  CRC-32 of bytes 16..end   46  machine, 16 bits       88  strings (file offset)       120 requests (ADR 0019)
  *    16  abi                       48  version (major.minor.patch, a byte each, from bit 16)
  *    20  kind                      52  image (file offset)     92  their bytes
  *    24  state_size                56  image bytes             96  id (strings offset)
@@ -20,6 +20,8 @@
  *   imports: a 32-bit strings offset each: the name, which must be in the core's export table (core/os/exports.def)
  *   strings: the id, the name and the imports' names, each ending in 0
  *   stacks: JIM_MODFILE_FIELDS 16-bit counts: the stack each callback takes with what it calls (0: none)
+ *   requests (ADR 0019): what the manifest asks of the owner; bit 0 (JIM_MODFILE_ASKS_PRIVILEGED): privileges
+ *   ("privileged": true). A request only: the owner grants it (core/os/src/privilege.c), or the module runs isolated.
  *
  * The machine (bytes 46-47): JIM_MODFILE_MACHINE_BLACKFIN, the layout above; or JIM_MODFILE_MACHINE_HOST, the
  * simulator's module file (tools/mkjmod.py host): the same header with abi, kind, version, id and name, and the image a
@@ -66,10 +68,12 @@ enum {
     JIM_RELOC_PCREL24 = 4 /* CALL or JUMP.L at `where` (the instruction's start): 24 bits of halfwords, +-16 MB */
 };
 #define JIM_RELOC_BASE 0xFFFFu
+#define JIM_MODFILE_ASKS_PRIVILEGED 0x1u /* the header's requests (offset 120) */
 
 typedef struct jim_modfile_info {
     uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, version;
     uint16_t state_version, machine;
+    uint32_t requests; /* JIM_MODFILE_ASKS_* (ADR 0019): bytes 120-123 */
     uint32_t stacks; /* file offset of the JIM_MODFILE_FIELDS stack counts */
     uint32_t image, image_bytes, block_bytes, block_align, descriptor;
     uint32_t relocs, reloc_count, imports, import_count, strings, strings_bytes;
@@ -88,6 +92,9 @@ typedef struct jim_export {
  * jim_os_module_setup). */
 extern const jim_export jim_exports[];
 extern const uint32_t jim_export_count;
+/* ADR 0019: what an isolated module links against instead, by name (core/os/isolated.def; a null address: denied). */
+extern const jim_export jim_exports_isolated[];
+extern const uint32_t jim_export_isolated_count;
 
 /* Whether `file` is a module file this core can load: its structure, CRC, ABI and kind. Null, or why not (a short
  * sentence for the log and the screen). Fills `out` (its id and name point into `file`). */

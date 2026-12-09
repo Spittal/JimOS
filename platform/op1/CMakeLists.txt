@@ -1,7 +1,7 @@
 # JimOS images for the OP-1's processor. EMULATOR ONLY until the emulator gate
 # exists (SAFETY.md S5): no tool in this repository writes an image to a device.
 # panel.c and twi.c are the guarded drivers of SAFETY.md S8 and S4.
-add_library(jim_platform_op1 OBJECT src/mem.c src/crt0.S src/isolate.c src/isolate_entry.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c src/ramrun.c src/cache.c panel.c twi.c)
+add_library(jim_platform_op1 OBJECT src/mem.c src/crt0.S src/isolate.c src/isolate_entry.S src/isolate_gates.S src/clocks.c src/op1_display.c src/usb.c src/restart.c src/codec.c src/ramrun.c src/cache.c panel.c twi.c)
 target_include_directories(jim_platform_op1 PUBLIC include)
 
 add_library(jim_op1_screen OBJECT src/screen_text.c)
@@ -30,6 +30,11 @@ jim_op1_image(jimos-emu-hello SOURCES src/hello.c LIBS jim_engine_gears jim_runt
 # ADR 0018: no jimos-os image links a module (the owner, 2026-12-08: "ZERO built-in modules"). The core and the names
 # module files may import (core/os/exports.def); the modules are files, the image's default set a payload (below).
 set(JIM_OS_IMAGE_LIBS jim_os jim_exports)
+# ADR 0019: the core's isolation ops on the unit (module files without privileges run isolated)
+add_library(jim_op1_isolate_ops STATIC src/isolate_ops.c)
+target_link_libraries(jim_op1_isolate_ops PUBLIC jim_os jim_exports)
+target_include_directories(jim_op1_isolate_ops PRIVATE include)
+list(APPEND JIM_OS_IMAGE_LIBS jim_op1_isolate_ops)
 
 # ADR 0011: the storage, JimOS's filesystem on the NAND's blocks 132-4095, in every jimos-os image (SAFETY.md S3).
 set(JIM_OS_NAND_SOURCES src/nand_read.c src/nand_write.c src/yaffs_format.c src/yaffs_fs.c src/store_nand.c

@@ -115,6 +115,16 @@ _jim_op1_ucall:
     IF !CC JUMP .Lu_mask;
     R7 = R7 | R3;
 .Lu_mask:
+    /* E221: a call resumed after a gate: the module's own stack and return address back. */
+    R0 = [P5 + 92];
+    CC = R0 == 0;
+    IF CC JUMP .Lu_fresh;
+    P3 = [P5 + 152];
+    USP = P3;
+    R0 = [P5 + 148];
+    RETS = R0;
+    JUMP .Lu_levels;
+.Lu_fresh:
     /* The user's stack, arguments 4-6 above the 12 bytes a callee may use (the C ABI). */
     P3 = [P5 + 28];
     R0 = [P5 + 16];
@@ -127,6 +137,7 @@ _jim_op1_ucall:
     P0.H = _jim_op1_user_return;
     P0.L = _jim_op1_user_return;
     RETS = P0;
+.Lu_levels:
     /* A handler's call over the main loop: its level left first (IMASK 0: nothing is taken between). */
     CC = BITTST (R2, 15);
     IF !CC JUMP .Lu_last;
@@ -152,6 +163,18 @@ _jim_op1_ucall:
     R0 = [P5 + 4];
     R1 = [P5 + 8];
     R2 = [P5 + 12];
+    R3 = [P5 + 92];
+    CC = R3 == 0;
+    IF CC JUMP .Lu_go;
+    R4 = [P5 + 116];        /* E221: resumed after a gate: the registers a call keeps (the C ABI), as they were */
+    R5 = [P5 + 120];
+    R6 = [P5 + 124];
+    R7 = [P5 + 128];
+    P3 = [P5 + 132];
+    P4 = [P5 + 136];
+    FP = [P5 + 144];
+    P5 = [P5 + 140];
+.Lu_go:
     RTI;                    /* into the module, in user mode */
 .Lrefuse:
     STI R3;
@@ -181,11 +204,62 @@ _jim_op1_user_return:
     .global _jim_op1_isolate_exc
     .type _jim_op1_isolate_exc, STT_FUNC
 _jim_op1_isolate_exc:
+    /* E221: EXCPT 14 is a gate (isolate_gates.S: R3 the gate's number): the module asks the core for a service. Its
+     * registers saved in the frame (R0-R1 from the save area, P0 from RETE: crash_entry.S's), the call ended as for a
+     * return, status 5; jim_op1_isolate_call serves it and resumes the module at RETX (the next instruction: EXCPT is
+     * a service exception, PRM rev 2.2 p4-49). Only from a main-loop call: from the audio path, a fault. P1 and P2 are
+     * the module's scratch registers across a call (the C ABI), free here. */
+    R1 = 14;
+    CC = R0 == R1;
+    IF !CC JUMP .Lx_find;
+    P1.H = _jim_op1_ucall_top;
+    P1.L = _jim_op1_ucall_top;
+    P1 = [P1];
+    CC = P1 == 0;
+    IF CC JUMP .Lorphan;
+    P2.H = _jim_exc_save;
+    P2.L = _jim_exc_save;
+    R1 = [P2 + 0];
+    [P1 + 96] = R1;
+    R1 = [P2 + 4];
+    [P1 + 100] = R1;
+    [P1 + 104] = R2;
+    [P1 + 108] = R3;
+    R1 = RETE;
+    [P1 + 112] = R1;
+    [P1 + 116] = R4;
+    [P1 + 120] = R5;
+    [P1 + 124] = R6;
+    [P1 + 128] = R7;
+    [P1 + 132] = P3;
+    [P1 + 136] = P4;
+    [P1 + 140] = P5;
+    [P1 + 144] = FP;
+    R1 = RETS;
+    [P1 + 148] = R1;
+    R1 = USP;
+    [P1 + 152] = R1;
+    R1 = RETX;
+    [P1 + 156] = R1;
+    P5 = P1;
+    R1 = [P5 + 60];
+    R2 = 0x8000 (Z);
+    CC = R1 == R2;
+    IF !CC JUMP .Lx_have;   /* from the audio path: a fault, cause 0x0E */
+    R1 = 5;
+    [P5 + 36] = R1;
+    CALL .Lrewind;
+    P0.H = .Lnever;
+    P0.L = .Lnever;
+    RETX = P0;
+    RTX;
+.Lx_find:
     P5.H = _jim_op1_ucall_top;
     P5.L = _jim_op1_ucall_top;
     P5 = [P5];
     CC = P5 == 0;
     IF CC JUMP .Lorphan;
+.Lx_have:
     [P5 + 44] = R0;
     R1 = RETX;
     [P5 + 48] = R1;

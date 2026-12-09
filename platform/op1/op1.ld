@@ -30,7 +30,8 @@
  *                                    descriptor, the hand-off record
  *   (staging)   SDRAM                0x02800000, 1 MB: an image received over USB (ramrun.c)
  *   .disk       SDRAM                0x02900000, 3 MB, not loaded: disk mode's memory (disk_mode.c)
- *   .slow       SDRAM                0x02C10000 to 64 MB, ~20 MB, not loaded (ADR 0009): the slow arena
+ *   .slow       SDRAM                0x02C10000 to 60 MB, ~16 MB, not loaded (ADR 0009): the slow arena; SDRAM's last
+ *                                    4 MB (0x03C00000) is the isolation arena (ADR 0019)
  *   .ramrun_text SDRAM               loaded at 0x02C01000, run at 0x02C08000: the loader that
  *                                    replaces L1 with a received image, so it must not live in L1
  *                                    itself; copied to where it runs first, which no image loads
@@ -81,6 +82,10 @@ SECTIONS
         *libjim_os.a:store.c.obj(.text .text.*)
         *libjim_os.a:modules.c.obj(.text .text.*) /* ADR 0018: module files (checked, linked, loaded), main loop only */
         *libjim_os.a:modfile.c.obj(.text .text.*)
+        *libjim_os.a:isolate.c.obj(.text .text.*) /* ADR 0019: an isolated module's calls, through the cache as its code */
+        *libjim_os.a:gates.c.obj(.text .text.*)
+        *libjim_os.a:privilege.c.obj(.text .text.*)
+        *libjim_op1_isolate_ops.a:*(.text .text.*)
         *libjim_ui.a:*(.text .text.*)
         *libjim_gfx.a:gfx.c.obj(.text .text.*) /* E170: not path.c and list.c: drawing's hot code runs from L1, the
                                                  * screen being the priority after audio (the owner); 1.2 ms of Gears' 27 */
@@ -138,8 +143,8 @@ SECTIONS
      * EQ's coefficients). Not the FFT's twiddles: an FFT reads them
      * in bursts, and in SDRAM that shifted the picture (E101). Not the font (libjim_gfx): drawing reads it all the time. */
     .rodata : {
-        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *libjim_os.a:isolate.c.obj *isolate_test.c.obj *libjim_os.a:isolate.c.obj ) .rodata
-          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *libjim_os.a:isolate.c.obj *isolate_test.c.obj *libjim_os.a:isolate.c.obj ) .rodata.*)
+        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *libjim_os.a:isolate.c.obj *libjim_os.a:gates.c.obj *libjim_os.a:privilege.c.obj *libjim_op1_isolate_ops.a:* ) .rodata
+          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *libjim_os.a:isolate.c.obj *libjim_os.a:gates.c.obj *libjim_os.a:privilege.c.obj *libjim_op1_isolate_ops.a:* ) .rodata.*)
     } > l1_data_b
     /* L1 data bank B's free space, not loaded or zeroed: buffers their owners fill (the audio ring, E48). */
     .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b
@@ -151,9 +156,9 @@ SECTIONS
     .data : { *(.data .data.*) } > l1_data_a
     .bss (NOLOAD) : {
         __bss_start = .;
-        *(EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *libjim_engine_*.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) .bss
-          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *libjim_engine_*.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) .bss.*
-          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *libjim_engine_*.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj) COMMON)
+        *(EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *libjim_engine_*.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .bss
+          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *libjim_engine_*.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) .bss.*
+          EXCLUDE_FILE(*libjim_gfx.a:* *libjim_hal.a:* *libjim_ui.a:* *libjim_os.a:* *libjim_engine_*.a:* *usb.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj ) COMMON)
         *(.l1a_bss) /* the core's audio-path arrays that don't fit bank A2 (E99's .sdram_bss): zeroed with the rest */
         *libjim_os.a:audio.c.obj(.bss .bss.* COMMON) /* E156: the audio path's state (the graph, the queue, its
                                                        * buffers) in L1; the rest of the core's in cached SDRAM */
@@ -164,7 +169,9 @@ SECTIONS
     .bulk (NOLOAD) : { *(.bulk .bulk.*) } > bulk
     /* ADR 0009: the slow arena (effects' and samplers' big memory), not loaded, above everything an image or the
      * RAM-run loader uses, to the 64 MB TE-BOOT sets the SDRAM controller up for */
-    .slow (NOLOAD) : { *(.slow .slow.*) } > slow
+    .slow (NOLOAD) : { *(.slow .slow.*) ___slow_end = .; } > slow
+    /* ADR 0019 (E221): SDRAM's last 4 MB is the isolation arena (isolate_ops.c, docs/memory.md): .slow stops below it. */
+    ASSERT(___slow_end <= 0x03C00000, "op1.ld: .slow runs into the isolation arena (0x03C00000-0x03FFFFFF)")
     .disk (NOLOAD) : { *(.disk .disk.*) } > disk
     /* Read-only data used rarely, loaded into SDRAM (E59): the panel's start-up script, read once at power-on. */
     .sdram_rodata : {
@@ -178,6 +185,9 @@ SECTIONS
         *libjim_os.a:audio.c.obj(.rodata .rodata.*) /* its log lines and set-up tables; the audio path reads none */
         *libjim_os.a:modules.c.obj(.rodata .rodata.*) /* ADR 0018: module files, main loop only */
         *libjim_os.a:modfile.c.obj(.rodata .rodata.*)
+        *libjim_os.a:gates.c.obj(.rodata .rodata.*) /* ADR 0019: main loop only */
+        *libjim_os.a:privilege.c.obj(.rodata .rodata.*)
+        *libjim_op1_isolate_ops.a:*(.rodata .rodata.*)
         /* M5: the optional modules' names, labels and tables, in SDRAM with their code (E109); L1 bank B is full */
         *libjim_engine_*.a:*(.rodata .rodata.*) /* every module's constants (the owner, 2026-12-05: no module
                                                   * placed by name; their screens' and help's strings too) */

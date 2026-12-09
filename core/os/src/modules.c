@@ -18,6 +18,8 @@
 #include "arena.h"
 #include "audio.h"
 #include "memory.h"
+#include "privilege.h"
+#include "jim/isolate.h"
 #include "jim/gfx.h"
 #include "jim/hal.h"
 #include "jim/os.h"
@@ -36,6 +38,7 @@
 #define RECORD_PATH "system/seeded"
 #define RECORD_MAX 4096u
 #define DEFAULTS 8u
+#define JIM_ISOLATE_EXPORTS 192u /* the export table's names, at most (exports.def: 124) */
 
 typedef struct {
     const jim_module *m;
@@ -47,6 +50,8 @@ typedef struct {
     void (*release)(void *handle);
     uint32_t crc;
     uint8_t disk;   /* from the modules folder: unloaded when its file goes */
+    uint8_t privileged; /* ADR 0019: granted (runs as built in), or isolated */
+    uint8_t asked;      /* its manifest asks for privileges */
     uint8_t seen;   /* found by the scan under way */
     char path[JIM_STORE_PATH_MAX + 1u]; /* its file in the modules folder */
     char origin[8];
@@ -58,6 +63,7 @@ static struct {
     struct {
         void *block, *handle;
         void (*release)(void *handle);
+        const jim_module *isolated; /* ADR 0019: its isolation closed with it */
         uint32_t mark, frame;
     } dying[DYING];
     jim_arena code;
@@ -67,6 +73,19 @@ static struct {
     void (*code_written)(const void *p, uint32_t bytes);
     const jim_module *(*host_open)(const void *library, uint32_t bytes, void **handle, void (**release)(void *));
     char last[96]; /* what the last load or unload did, for the developer's tools */
+    /* ADR 0019: the names an isolated module may import, and where each is for it (isolated.def) */
+    jim_export iso[JIM_ISOLATE_EXPORTS];
+    uint32_t iso_count;
+    const jim_export *overrides;
+    uint32_t override_count;
+    /* the privileges asked for and answered no this run (asked again when the file changes) */
+    struct {
+        char id[JIM_MODFILE_ID_MAX + 1u];
+        uint32_t crc;
+    } declined[REFUSED];
+    unsigned declined_next;
+    char asking[JIM_MODFILE_ID_MAX + 1u]; /* the module the question on screen is about */
+    uint32_t asking_crc;
     /* the modules folder's scan */
     int ready;        /* the first scan is done (or there is no storage) */
     int scanning;
@@ -110,6 +129,112 @@ static uint32_t get32(const uint8_t *p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+/* ---- privileges (ADR 0019) ---- */
+
+/* Whether `name` is an import an isolated module may not have (isolated.def's JIM_DENY): its override has no address. */
+JIM_COLD static int denied_name(const char *name)
+{
+    for (uint32_t i = 0; i < mods.override_count; i++) {
+        if (!mods.overrides[i].address && jim_str_equal(mods.overrides[i].name, name)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A module file's import an isolated module may not call yet: 1 and why. */
+JIM_COLD static int isolated_import_denied(const uint8_t *file, const jim_modfile_info *f, char *why, uint32_t max)
+{
+    for (uint32_t k = 0; k < f->import_count && mods.override_count; k++) {
+        const uint8_t *at = file + f->imports + 4u * k;
+        const uint32_t off = (uint32_t)at[0] | (uint32_t)at[1] << 8 | (uint32_t)at[2] << 16 | (uint32_t)at[3] << 24;
+        if (off >= f->strings_bytes) {
+            continue; /* the linker refuses it */
+        }
+        const char *name = (const char *)file + f->strings + off;
+        if (denied_name(name)) {
+            jim_str_copy(why, (int)max, "it needs privileges: it calls ");
+            jim_str_append(why, (int)max, name);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+JIM_COLD static int declined(const char *id, uint32_t crc)
+{
+    for (unsigned i = 0; i < REFUSED; i++) {
+        if (mods.declined[i].id[0] && mods.declined[i].crc == crc && jim_str_equal(mods.declined[i].id, id)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* A module file asking for privileges, without them: the owner is asked on screen (once a file, this run). */
+JIM_COLD static void ask(const char *id, const char *name, uint32_t crc)
+{
+    if (declined(id, crc) || (mods.asking[0] && jim_str_equal(mods.asking, id))) {
+        return;
+    }
+    jim_str_copy(mods.asking, (int)sizeof mods.asking, id);
+    mods.asking_crc = crc;
+    say(JIM_LOG_INFO, id, " asks for privileges: ", "the owner is asked on screen");
+    jim_os_ask_privileges(id, name);
+}
+
+JIM_COLD void jim_os_module_answer(const char *id, int yes)
+{
+    if (!id || !mods.asking[0] || !jim_str_equal(id, mods.asking)) {
+        return;
+    }
+    if (yes) {
+        (void)jim_os_module_grant(mods.asking, mods.asking_crc); /* the modules folder loads it again with them */
+        say(JIM_LOG_INFO, id, ": privileges granted by the owner", "");
+    } else {
+        jim_str_copy(mods.declined[mods.declined_next].id, (int)sizeof mods.declined[0].id, id);
+        mods.declined[mods.declined_next].crc = mods.asking_crc;
+        mods.declined_next = (mods.declined_next + 1u) % REFUSED;
+        say(JIM_LOG_INFO, id, ": stays isolated (the owner said no)", "");
+    }
+    mods.asking[0] = 0;
+}
+
+JIM_COLD int jim_os_module_privileged(const jim_module *m, int *asked)
+{
+    for (unsigned i = 0; i < mods.count; i++) {
+        if (mods.loaded[i].m == m) {
+            if (asked) {
+                *asked = mods.loaded[i].asked;
+            }
+            return mods.loaded[i].privileged;
+        }
+    }
+    return -1;
+}
+
+/* The platform's isolated variants of the export table (isolated.def: a gate's stub, a variant, or no address: denied),
+ * merged with the table: what an isolated module links against. Once, after jim_os_module_setup. */
+JIM_COLD void jim_os_module_isolation(const jim_export *overrides, uint32_t count)
+{
+    mods.overrides = overrides;
+    mods.override_count = count;
+    mods.iso_count = 0;
+    for (uint32_t i = 0; i < mods.export_count && mods.iso_count < JIM_ISOLATE_EXPORTS; i++) {
+        const jim_export *e = &mods.exports[i];
+        const void *address = e->address;
+        for (uint32_t k = 0; k < count; k++) {
+            if (jim_str_equal(overrides[k].name, e->name)) {
+                address = overrides[k].address;
+            }
+        }
+        if (address) {
+            mods.iso[mods.iso_count].name = e->name;
+            mods.iso[mods.iso_count++].address = address;
+        }
+    }
+}
+
 JIM_COLD void jim_os_module_setup(void *code, uint32_t bytes, const jim_export *exports, uint32_t count,
                                   void (*code_written)(const void *p, uint32_t bytes))
 {
@@ -146,10 +271,13 @@ JIM_COLD static loaded_t *find(const char *id)
     return 0;
 }
 
-/* Gives back a block or a library once nothing can still be running it. */
-JIM_COLD static void retire(void *block, void *handle, void (*release)(void *handle))
+/* Gives back a block or a library once nothing can still be running it; an isolated module's isolation closed then. */
+JIM_COLD static void retire(void *block, void *handle, void (*release)(void *handle), const jim_module *isolated)
 {
     if (!block && !handle) {
+        if (isolated) {
+            jim_isolate_close(isolated);
+        }
         return;
     }
     for (unsigned i = 0; i < DYING; i++) {
@@ -157,6 +285,7 @@ JIM_COLD static void retire(void *block, void *handle, void (*release)(void *han
             mods.dying[i].block = block;
             mods.dying[i].handle = handle;
             mods.dying[i].release = release;
+            mods.dying[i].isolated = isolated;
             mods.dying[i].mark = jim_audio_mark();
             mods.dying[i].frame = jim_os_frames() + FRAMES_AFTER;
             return;
@@ -170,6 +299,10 @@ JIM_COLD static void collect(void)
     for (unsigned i = 0; i < DYING; i++) {
         if ((mods.dying[i].block || mods.dying[i].handle) && jim_audio_reached(mods.dying[i].mark) &&
             (int32_t)(jim_os_frames() - mods.dying[i].frame) >= 0) {
+            if (mods.dying[i].isolated) {
+                jim_isolate_close(mods.dying[i].isolated);
+                mods.dying[i].isolated = 0;
+            }
             if (mods.dying[i].block) {
                 jim_arena_free(&mods.code, mods.dying[i].block);
             }
@@ -184,7 +317,7 @@ JIM_COLD static void collect(void)
 /* A module in memory, ready to run, entered: it replaces the module of its id where that is, or joins its kind's list.
  * 0, or -1 and why (the caller keeps its memory). */
 JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (*release)(void *handle),
-                          const char *origin, uint32_t crc, const char *path, char *why, uint32_t max)
+                          const char *origin, uint32_t crc, const char *path, int privileged, char *why, uint32_t max)
 {
     const char *no = jim_audio_refusal(m);
     if (no) {
@@ -217,7 +350,7 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
         return -1;
     }
     if (l) {
-        retire(l->block, l->handle, l->release);
+        retire(l->block, l->handle, l->release, l->privileged ? 0 : l->m);
     } else {
         l = &mods.loaded[mods.count++];
         l->before = old;
@@ -232,18 +365,21 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
     l->crc = crc;
     /* pushed over a file's module: it keeps the file's path, to go back to when it is unloaded */
     const int stands_in = !path && (l->disk || l->path[0]);
+    l->privileged = (uint8_t)privileged;
+    l->asked = 0;
     l->disk = path != 0;
     l->seen = 1;
     if (!stands_in) {
         jim_str_copy(l->path, (int)sizeof l->path, path ? path : "");
     }
     jim_str_copy(l->origin, (int)sizeof l->origin, origin ? origin : "");
-    char from[16] = "";
+    char from[40] = "";
     if (origin && origin[0]) {
         jim_str_copy(from, (int)sizeof from, " (");
         jim_str_append(from, (int)sizeof from, origin);
         jim_str_append(from, (int)sizeof from, ")");
     }
+    jim_str_append(from, (int)sizeof from, privileged ? ", privileged" : ", isolated"); /* ADR 0019 */
     if (mods.ready) {
         say(JIM_LOG_INFO, old ? "replaced " : "loaded ", m->id, from);
         jim_os_say(old ? "new version: " : "loaded: ", m->name);
@@ -284,6 +420,8 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
             return 1;
         }
     }
+    const int privileged = !no && jim_os_module_granted(f.id, f.crc); /* ADR 0019: the owner's grant, or isolated */
+    char denied[96] = "";
     if (!no && f.machine == JIM_MODFILE_MACHINE_HOST) { /* the simulator's: a host library the platform opens */
         if (!mods.host_open) {
             no = "built for the simulator, not the unit";
@@ -297,22 +435,43 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
         if (!mods.have_code) {
             no = mods.host_open ? "built for the unit, not the simulator" : "this platform runs no module files";
         }
+        if (!no && !privileged && isolated_import_denied(file, &f, denied, sizeof denied)) {
+            no = denied;
+        }
         if (!no) {
             block = jim_arena_alloc(&mods.code, f.block_bytes, f.block_align);
             no = block ? 0 : "no room for its code";
         }
         if (!no) {
-            no = jim_modfile_link(file, &f, block, mods.exports, mods.export_count, &m);
+            const int iso = !privileged && mods.iso_count;
+            no = jim_modfile_link(file, &f, block, iso ? mods.iso : mods.exports,
+                                  iso ? mods.iso_count : mods.export_count, &m);
         }
         if (!no && mods.code_written) {
             mods.code_written(block, f.block_bytes);
         }
     }
+    int isolating = 0;
+    if (!no && !privileged) {
+        const char *w = 0;
+        if (jim_isolate_open(m, block, block ? f.block_bytes : 0u, &w) != 0) {
+            no = w; /* a module that can't run isolated needs privileges */
+        } else {
+            isolating = 1;
+        }
+    }
     char reason[80] = "";
-    if (!no && enter(m, block, handle, release, origin, f.crc, path, reason, sizeof reason) != 0) {
+    if (!no && enter(m, block, handle, release, origin, f.crc, path, privileged, reason, sizeof reason) != 0) {
         no = reason;
     } else if (!no) {
         find(m->id)->block_bytes = block ? f.block_bytes : 0u;
+        find(m->id)->asked = (f.requests & JIM_MODFILE_ASKS_PRIVILEGED) != 0;
+    }
+    if (isolating && no) {
+        jim_isolate_close(m);
+    }
+    if (f.id && !privileged && (f.requests & JIM_MODFILE_ASKS_PRIVILEGED)) {
+        ask(f.id, f.name, f.crc); /* loaded isolated (or refused): the owner may grant it */
     }
     if (no) {
         if (block) {
@@ -338,7 +497,17 @@ JIM_COLD int jim_os_module_add(const jim_module *m, const char *origin, void *ha
                                char *why, uint32_t max)
 {
     char reason[80] = "";
-    if (!m || enter(m, 0, handle, release, origin, 0, 0, reason, sizeof reason) != 0) {
+    const int privileged = m && jim_privilege_granted_id(m->id); /* a host library has no file: its id's grant */
+    const char *w = 0;
+    if (m && !privileged && jim_isolate_open(m, 0, 0, &w) != 0) {
+        set_why(why, max, w);
+        say(JIM_LOG_WARN, m->id ? m->id : "a module", " refused: ", w);
+        return -1;
+    }
+    if (!m || enter(m, 0, handle, release, origin, 0, 0, privileged, reason, sizeof reason) != 0) {
+        if (m && !privileged) {
+            jim_isolate_close(m);
+        }
         set_why(why, max, m ? reason : "no module");
         say(JIM_LOG_WARN, m && m->id ? m->id : "a module", " refused: ", m ? reason : "none");
         return -1;
@@ -370,7 +539,7 @@ JIM_COLD int jim_os_module_unload(const char *id, const char *why)
     say(JIM_LOG_INFO, "unloaded ", id, why && why[0] ? why : "");
     jim_os_say("removed: ", l->m->name); /* copied: its block goes a few frames later */
     mods.rescan |= !l->disk; /* pushed into RAM: the modules folder's file of its id, if any, comes back */
-    retire(l->block, l->handle, l->release);
+    retire(l->block, l->handle, l->release, l->privileged ? 0 : l->m);
     *l = mods.loaded[--mods.count];
     return 0;
 }
@@ -673,12 +842,11 @@ JIM_COLD static void record_write(void)
     }
 }
 
-/* ADR 0019 (the `privileged` lane's): the default set ships granted, each seeded file's grant bound to its CRC.
- * MERGE(privileged): call jim_os_module_grant(id, crc) here once ADR 0019's grants are in this tree. */
+/* ADR 0019: the default set ships granted, each seeded file's grant bound to its CRC (a file the owner replaces has
+ * none until granted again). */
 JIM_COLD static void seed_grant(const char *id, uint32_t crc)
 {
-    (void)id;
-    (void)crc;
+    (void)jim_os_module_grant(id, crc);
 }
 
 static void seed_say(const char *path, const char *what)
@@ -847,6 +1015,7 @@ JIM_COLD static void first_done(const char *where)
 JIM_COLD static void no_storage(void)
 {
     for (unsigned i = 0; i < pay.count; i++) {
+        seed_grant(pay_id(i), get32((const uint8_t *)pay_file(i) + 12)); /* the default set: granted, as seeded */
         (void)load_from(pay_file(i), pay_bytes(i), "image", 0, 0, 0);
     }
     first_done("from the image (no storage)");
@@ -976,6 +1145,30 @@ JIM_COLD static void scan_done(void)
     }
 }
 
+/* ADR 0019: the grants read again; a module file whose privileges they changed loads again (its file read anew), and
+ * the files refused are tried again (one may have been refused for wanting privileges). */
+JIM_COLD static void privileges_again(void)
+{
+    jim_privilege_read();
+    if (!jim_privilege_changed()) {
+        return;
+    }
+    for (unsigned i = 0; i < mods.count; i++) {
+        loaded_t *l = &mods.loaded[i];
+        const int now = l->block ? jim_os_module_granted(l->m->id, l->crc) : jim_privilege_granted_id(l->m->id);
+        if (now != l->privileged) {
+            if (l->disk) {
+                l->crc = 0; /* not the same file to the scan: read and loaded again */
+            } else {
+                say(JIM_LOG_INFO, l->m->id, ": its privileges changed: ", "push it again for them to apply");
+            }
+        }
+    }
+    for (unsigned i = 0; i < REFUSED; i++) {
+        mods.refused[i].path[0] = 0;
+    }
+}
+
 /* One step: find the next file, decide from its header whether it changed, and load it: from the image's copy when it
  * is byte for byte one of the image's modules (the same size and CRC: no reading), else read a piece a pass. */
 JIM_COLD static void scan_step(void)
@@ -1048,6 +1241,7 @@ JIM_COLD static void scan_step(void)
 
 JIM_COLD void jim_modules_tick(void)
 {
+    (void)jim_isolate_service(); /* ADR 0019: an isolated module that stopped, named and unloaded */
     collect();
     jim_storage_info info;
     if (jim_hal_storage_info(&info) != 0) {
@@ -1065,7 +1259,9 @@ JIM_COLD void jim_modules_tick(void)
         seed_run();
         (void)jim_hal_storage_info(&info); /* what it wrote isn't a change to read again */
     }
+    jim_privilege_tick(); /* ADR 0019: the grants written once changed */
     if (!mods.scanning && (!mods.ready || info.changes != mods.changes || mods.rescan)) {
+        privileges_again();
         mods.scanning = 1;
         mods.rescan = 0;
         mods.changes = info.changes;

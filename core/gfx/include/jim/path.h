@@ -61,6 +61,10 @@ typedef struct jim_style {
 /* The house style: 1.5 px, butt caps, miter joins, opaque. Change a field after: s.cap = JIM_CAP_ROUND. */
 #define JIM_STYLE(colour) ((jim_style){ 24, JIM_CAP_BUTT, JIM_JOIN_MITER, (colour), 256 })
 
+/* Whether `p`'s words are a path as the calls above build them (ops and points in their counts, every point within
+ * reach, `used` within `max`): 1, with its box and pen set again from them; 0 and `bad` set otherwise. For a path built
+ * by code the core doesn't trust (an isolated module's, ADR 0019), before it is drawn. */
+int jim_path_check(jim_path *p);
 /* Lend the filler faster memory for its cells (E168): `bytes` of it, cleared here, used until the next call; null:
  * its own again (16 KB, SDRAM on the unit). The unit's core lends the strip buffer's spare L1 during a present
  * (E173). Fills and strokes wider than 2.5 px use it; thin strokes blend straight onto the canvas (E174). */

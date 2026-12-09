@@ -36,6 +36,7 @@
 #include "jim/platform/op1_ramrun.h"
 #include "jim/platform/op1_twi.h"
 #include "jim/platform/op1_usb.h"
+void jim_op1_isolation_start(void); /* isolate_ops.c (ADR 0019) */
 #ifdef JIM_TEST_ISOLATE
 void jim_op1_isolate_test_init(void);      /* isolate_test.c (E220) */
 void jim_op1_isolate_test_main(uint32_t now_ms);
@@ -973,14 +974,9 @@ static int __attribute__((noinline)) start(void)
     { /* the slot graph (ADR 0008, E99): memory for effects added at run time, and the effects the browser offers */
         /* ADR 0009: the SDRAM above the RAM-run loader, to 64 MB (op1.ld's .slow): samples, the recorder, delay
          * lines; it was 2 MB in .sdram */
-#ifdef JIM_TEST_ISOLATE
-        /* E220: .slow's last 4 MB (0x03C00000) left to the module arena (isolate_test.c) */
+        /* ADR 0019 (E221): less SDRAM's last 4 MB (0x03C00000), the isolation arena (isolate_ops.c; op1.ld checks) */
         static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES - 0x00400000u]
             __attribute__((section(".slow"), aligned(32)));
-#else
-        static uint8_t slow[0x013F0000u - STORE_INDEX_BYTES - STORE_QUEUE_BYTES]
-            __attribute__((section(".slow"), aligned(32)));
-#endif
         jim_os_memory(fast_a, sizeof fast_a, slow, sizeof slow); /* E156: bank A2 is the data cache now */
         /* ADR 0011: the storage mounts in the main loop, a step a pass (store_service) */
 #if defined(JIM_DIAG_NO_STORE)
@@ -1035,6 +1031,7 @@ static int __attribute__((noinline)) start(void)
         jim_os_module_setup(__text_sdram_end, (uint32_t)(__sdram_code_end - __text_sdram_end), jim_exports,
                             jim_export_count, jim_op1_icache_written);
     }
+    jim_op1_isolation_start(); /* ADR 0019: module files without privileges run isolated (isolate_ops.c) */
     jim_os_splash(1); /* the start screen until the setup is back from the store (the owner, 2026-12-06) */
     jim_os_start(screen.width, screen.height, safe, 0);
     {

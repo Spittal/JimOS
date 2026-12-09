@@ -1,20 +1,26 @@
 /*
- * jimos-os-isolatetest (E220, ADR 0019): isolated calls on the unit, measured, and three bad modules caught. Built only
- * into that image (JIM_TEST_ISOLATE); run from RAM only, never installed.
+ * jimos-os-isolatetest (E220, E221; ADR 0019): isolated calls on the unit, measured, gates measured, and bad modules
+ * caught. Built only into that image (JIM_TEST_ISOLATE); run from RAM only, never installed.
  *
- * The "modules" are plain functions compiled into the image and entered through the same path a module file's
- * callbacks take (jim_isolate_call, the platform's ops), in user mode, with their own windows in the arena:
+ * The "modules" are plain functions compiled into the image and entered through the platform's isolated call
+ * (jim_op1_isolate_call, as a module file's callbacks are: isolate_ops.c), in user mode, with their own windows in the
+ * arena (isolation is on in every jimos-os image: os_main.c, isolate_ops.c):
  * - good: a process-like gain over a block, run isolated every audio block from start to end, beside the bad ones;
+ * - gate: from the main loop, 100 gates a call (jim_ui_note through its stub: the strings copied, the call made by the
+ *   core), its cost a gate measured;
  * - bad_mmr: READS an MMR (DSPID, 0xFFE05000, a read-only identity register: PRM rev 2.2 p21-32). User mode faults
  *   before the access is made (p3-4), so nothing is ever written; even if it weren't, a read of DSPID changes nothing;
  * - bad_write: writes a word of the core's own memory (a sentinel in L1 bank A), checked unchanged after;
  * - bad_spin: loops for ever, from the audio path (budget 0.5 ms) and from the main loop (100 ms);
- * - bad_clock: moves CYCLES forward 2^30 (user mode may write it: p21-29) and returns; the call must put it back.
- * Each bad one must be stopped, named in the log and on screen, and never entered again; the audio plays on.
+ * - bad_clock: moves CYCLES forward 2^30 (user mode may write it: p21-29) and returns; the call must put it back;
+ * - bad_gate_audio: a gate from the audio path (refused: drawing is the main loop's);
+ * - bad_gate_mmr: a gate given an MMR's address as its string (refused before the core reads it).
+ * Each bad one must be stopped, named in the log, and never entered again; the audio plays on.
  */
 #include "jim/hal.h"
-#include "jim/gfx.h"
 #include "jim/isolate.h"
+#include "jim/gfx.h"
+#include "jim/ui.h"
 #include "jim/platform/op1_cycles.h"
 #include "jim/platform/op1_isolate.h"
 
@@ -23,8 +29,8 @@
 void jim_op1_isolate_test_init(void);
 void jim_op1_isolate_test_audio(const int32_t *in);
 void jim_op1_isolate_test_main(uint32_t now_ms);
+void jim_gate_jim_ui_note(const char *name, const char *value, int x, int y, int w, int h); /* isolate_gates.S */
 
-#define ARENA 0x03C00000u /* os_main.c leaves .slow's last 4 MB free in this image */
 #define N 128u
 
 typedef struct {
@@ -48,6 +54,14 @@ static uint32_t good_gain(good_state *st, const int32_t *in, int32_t *out, uint3
 static uint32_t empty(void)
 {
     return 0;
+}
+
+static uint32_t gates(uint32_t count)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        jim_gate_jim_ui_note("isotest", "gate", (int)i, 0, 0, 0);
+    }
+    return count;
 }
 
 static uint32_t bad_mmr(void)
@@ -75,30 +89,27 @@ static uint32_t bad_clock(void)
     return 7;
 }
 
+static uint32_t bad_gate_audio(void)
+{
+    jim_gate_jim_ui_note("isotest", "from the audio path", 0, 0, 0, 0);
+    return 1;
+}
+
+static uint32_t bad_gate_mmr(void)
+{
+    jim_gate_jim_ui_note("isotest", (const char *)0xFFC00100u, 0, 0, 0, 0); /* SWRST: a read clears it (E69) */
+    return 1;
+}
+
 /* The core's side. */
 static volatile uint32_t sentinel = 0x5EA7u; /* L1 bank A (.bss is zeroed: set at start) */
 
-static uint32_t op1_call(void *domain, const void *fn, const uint32_t *args, uint32_t nargs, uint32_t budget,
-                         jim_isolate_end *end)
-{
-    jim_op1_ucall_result r;
-    const uint32_t s = jim_op1_isolate_call((const jim_op1_domain *)domain, (uint32_t)fn, args, nargs, budget, &r);
-    end->status = s;
-    end->ret = r.ret;
-    end->cause = r.cause;
-    end->pc = r.pc;
-    end->addr = r.addr;
-    end->elapsed = r.elapsed;
-    return s;
-}
-
-static const jim_isolation_ops ops = { op1_call };
-
-enum { GOOD, EMPTY, MMR, WRITE, SPIN_AUDIO, SPIN_MAIN, CLOCK, MODS };
-static const char *const names[MODS] = { "good", "empty", "bad_mmr", "bad_write", "bad_spin", "bad_spin_main",
-                                         "bad_clock" };
+enum { GOOD, EMPTY, GATE, MMR, WRITE, SPIN_AUDIO, GATE_AUDIO, SPIN_MAIN, CLOCK, GATE_MMR, MODS };
+static const char *const names[MODS] = { "good", "empty", "gate", "bad_mmr", "bad_write", "bad_spin",
+                                         "bad_gate_audio", "bad_spin_main", "bad_clock", "bad_gate_mmr" };
 static jim_op1_domain domains[MODS];
-static jim_isolated mods[MODS];
+static volatile uint8_t dead[MODS];
+static jim_op1_ucall_result ends[MODS];
 static volatile uint32_t stage; /* what the audio path runs besides `good` */
 static volatile uint32_t audio_done[MODS];
 static int ready;
@@ -111,38 +122,65 @@ static volatile uint32_t a_switch_sum, a_switch_min = 0xFFFFFFFFu;      /* empty
 static volatile uint32_t a_empty_dir_min = 0xFFFFFFFFu;
 static volatile uint32_t good_fails;
 
-static int unload(const char *id, const char *why)
+/* An isolated call of module `i`; 0 and its return, or -1 (dead, now or before). */
+static int run(uint32_t i, const void *fn, const uint32_t *args, uint32_t nargs, uint32_t budget, uint32_t *ret)
 {
-    char line[80];
-    jim_str_copy(line, sizeof line, "unload hook: ");
-    jim_str_append(line, sizeof line, id);
-    jim_str_append(line, sizeof line, " (");
-    jim_str_append(line, sizeof line, why);
-    jim_str_append(line, sizeof line, ")");
-    jim_hal_log(JIM_LOG_INFO, "isolate", line);
+    if (dead[i]) {
+        return -1;
+    }
+    jim_op1_ucall_result r;
+    uint32_t s = jim_op1_isolate_call(&domains[i], (uint32_t)fn, args, nargs, budget, &r);
+    while (s == JIM_OP1_UCALL_SERVICE) { /* as the core's run_served (core/os/src/isolate.c) */
+        uint32_t index = 0, value = 0;
+        const uint32_t *gate = jim_op1_isolate_service(&index);
+        const int ok = jim_isolate_gate(index, gate, &value) == 0;
+        s = jim_op1_isolate_resume(value, ok, &r);
+    }
+    if (s != JIM_OP1_UCALL_RETURNED) {
+        ends[i] = r;
+        dead[i] = 1;
+        return -1;
+    }
+    if (ret) {
+        *ret = r.ret;
+    }
     return 0;
+}
+
+static void say(const char *what, uint32_t v)
+{
+    char line[96], n[12];
+    jim_str_copy(line, sizeof line, what);
+    jim_decimal(n, (int32_t)v);
+    jim_str_append(line, sizeof line, n);
+    jim_hal_log(JIM_LOG_INFO, "isolate", line);
+}
+
+static void say_hex(const char *what, uint32_t v)
+{
+    char line[96], n[12];
+    jim_str_copy(line, sizeof line, what);
+    jim_hex(n, v, 8);
+    jim_str_append(line, sizeof line, n);
+    jim_hal_log(JIM_LOG_INFO, "isolate", line);
 }
 
 void jim_op1_isolate_test_init(void)
 {
     sentinel = 0x5EA7u;
-    jim_op1_isolate_init(ARENA);
-    jim_os_isolation(&ops);
-    jim_isolate_set_unload(unload);
+    if (!jim_op1_isolate_on()) {
+        jim_hal_log(JIM_LOG_ERROR, "isolate", "isolation is off");
+        return;
+    }
     for (uint32_t i = 0; i < MODS; i++) {
-        if (jim_op1_isolate_open(&domains[i], sizeof(good_state), N * 4u, 0)) {
+        uint32_t got = 0;
+        if (jim_op1_isolate_open(&domains[i], sizeof(good_state) + N * 4u, 0, &got)) {
             jim_hal_log(JIM_LOG_ERROR, "isolate", "no room in the arena");
             return;
         }
-        mods[i].id = names[i];
-        mods[i].name = names[i];
-        mods[i].domain = &domains[i];
-        mods[i].budget_audio = 200000u; /* 0.5 ms */
-        mods[i].budget_main = 40000000u; /* 100 ms */
-        (void)jim_isolate_add(&mods[i]);
     }
     ready = 1;
-    jim_hal_log(JIM_LOG_INFO, "isolate", "on: arena 0x03C00000, DCPLB 12-15 the windows, IVTMR the budget");
+    jim_hal_log(JIM_LOG_INFO, "isolate", "test on: arena 0x03C00000, DCPLB 13-15 the windows, IVTMR the budget");
 }
 
 static void minmax(volatile uint32_t *min, volatile uint32_t *sum, uint32_t v)
@@ -160,33 +198,30 @@ void jim_op1_isolate_test_audio(const int32_t *in)
         return;
     }
     jim_op1_domain *g = &domains[GOOD];
-    uint32_t args[4] = { g->state, (uint32_t)in, g->exchange, N };
+    int32_t *out = (int32_t *)(g->home + 64u);
+    uint32_t args[4] = { g->home, (uint32_t)in, (uint32_t)out, N };
     /* Which runs first alternates, so neither is always the one that finds the cache warm. */
     static uint32_t odd;
     odd ^= 1u;
     uint32_t t0, t1, t2;
     if (odd) {
         t0 = jim_op1_cycles();
-        if (jim_isolate_call(&mods[GOOD], (const void *)good_gain, args, 4, 1, 0)) {
-            good_fails++;
-        }
+        good_fails += run(GOOD, (const void *)good_gain, args, 4, 200000u, 0) != 0;
         t1 = jim_op1_cycles();
-        (void)good_gain((good_state *)g->state, in, (int32_t *)g->exchange, N); /* the same, not isolated */
+        (void)good_gain((good_state *)g->home, in, out, N); /* the same, not isolated */
         t2 = jim_op1_cycles();
     } else {
         const uint32_t d0 = jim_op1_cycles();
-        (void)good_gain((good_state *)g->state, in, (int32_t *)g->exchange, N);
+        (void)good_gain((good_state *)g->home, in, out, N);
         t0 = jim_op1_cycles();
-        if (jim_isolate_call(&mods[GOOD], (const void *)good_gain, args, 4, 1, 0)) {
-            good_fails++;
-        }
+        good_fails += run(GOOD, (const void *)good_gain, args, 4, 200000u, 0) != 0;
         t1 = jim_op1_cycles();
         t2 = t1 + (t0 - d0);
     }
     const uint32_t s0 = jim_op1_cycles();
-    (void)jim_isolate_call(&mods[EMPTY], (const void *)empty, 0, 0, 1, 0); /* after good: its windows put in */
+    (void)run(EMPTY, (const void *)empty, 0, 0, 200000u, 0); /* after good: its windows put in */
     const uint32_t e0 = jim_op1_cycles();
-    (void)jim_isolate_call(&mods[EMPTY], (const void *)empty, 0, 0, 1, 0); /* again: the windows are in already */
+    (void)run(EMPTY, (const void *)empty, 0, 0, 200000u, 0); /* again: the windows are in already */
     uint32_t t3 = jim_op1_cycles();
     (void)empty();
     uint32_t t4 = jim_op1_cycles();
@@ -199,22 +234,33 @@ void jim_op1_isolate_test_audio(const int32_t *in)
         a_empty_dir_min = t4 - t3;
     }
     const uint32_t s = stage;
-    if (s >= MMR && s <= SPIN_AUDIO && !audio_done[s]) {
+    if ((s == MMR || s == WRITE || s == SPIN_AUDIO || s == GATE_AUDIO) && !audio_done[s]) {
         audio_done[s] = 1;
-        jim_op1_domain *d = &domains[s];
-        uint32_t a[1] = { s == WRITE ? (uint32_t)&sentinel : d->state };
-        const void *fn = s == MMR ? (const void *)bad_mmr : s == WRITE ? (const void *)bad_write : (const void *)bad_spin;
-        (void)jim_isolate_call(&mods[s], fn, a, 1, 1, 0);
+        uint32_t a[1] = { s == WRITE ? (uint32_t)&sentinel : domains[s].home };
+        const void *fn = s == MMR          ? (const void *)bad_mmr
+                         : s == WRITE      ? (const void *)bad_write
+                         : s == SPIN_AUDIO ? (const void *)bad_spin
+                                           : (const void *)bad_gate_audio;
+        (void)run(s, fn, a, 1, 200000u, 0);
     }
 }
 
-static void say(const char *what, uint32_t v)
+static void report(void)
 {
-    char line[80], n[12];
-    jim_str_copy(line, sizeof line, what);
-    jim_decimal(n, (int32_t)v);
-    jim_str_append(line, sizeof line, n);
-    jim_hal_log(JIM_LOG_INFO, "isolate", line);
+    for (uint32_t i = 0; i < MODS; i++) {
+        if (dead[i] == 1) {
+            dead[i] = 2;
+            char line[96];
+            jim_str_copy(line, sizeof line, names[i]);
+            jim_str_append(line, sizeof line, ends[i].status == JIM_OP1_UCALL_OVERRUN ? " stopped: overrun"
+                                                                                     : " stopped: fault");
+            jim_hal_log(JIM_LOG_ERROR, "isolate", line);
+            say_hex("  cause ", ends[i].cause);
+            say_hex("  pc ", ends[i].pc);
+            say_hex("  addr ", ends[i].addr);
+            say("sentinel after (0x5EA7 = 24231): ", sentinel);
+        }
+    }
 }
 
 /* From the main loop, each pass. */
@@ -233,7 +279,7 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         uint32_t min = 0xFFFFFFFFu, sum = 0, dmin = 0xFFFFFFFFu;
         for (int i = 0; i < 1000; i++) {
             uint32_t a = jim_op1_cycles();
-            (void)jim_isolate_call(&mods[EMPTY], (const void *)empty, 0, 0, 0, 0);
+            (void)run(EMPTY, (const void *)empty, 0, 0, 40000000u, 0);
             uint32_t b = jim_op1_cycles();
             (void)empty();
             uint32_t c = jim_op1_cycles();
@@ -244,6 +290,24 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("main loop: an empty call isolated, min cycles ", min);
         say("main loop: an empty call isolated, mean cycles ", sum / 1000u);
         say("main loop: an empty call direct, min cycles ", dmin);
+        /* gates: a call making 100 of them, against the same 100 jim_ui_notes made directly */
+        uint32_t args[1] = { 100u }, r = 0;
+        jim_ui_begin();
+        const uint32_t g0 = jim_op1_cycles();
+        const int ok = run(GATE, (const void *)gates, args, 1, 40000000u, &r);
+        const uint32_t g1 = jim_op1_cycles();
+        jim_ui_begin();
+        for (uint32_t i = 0; i < 100u; i++) {
+            jim_ui_note("isotest", "gate", (int)i, 0, 0, 0);
+        }
+        const uint32_t g2 = jim_op1_cycles();
+        const jim_ui_item *item = jim_ui_find("isotest");
+        say("main loop: 100 gates (jim_ui_note) returned (0 ok) ", (uint32_t)ok);
+        say("main loop: 100 gates, their count ", r);
+        say("main loop: 100 gates isolated, cycles a gate ", (g1 - g0) / 100u);
+        say("main loop: 100 jim_ui_notes direct, cycles a call ", (g2 - g1) / 100u);
+        say("main loop: the gate's note recorded (1 yes) ", item != 0);
+        jim_ui_begin();
     }
     if (t >= next) {
         next += 2000u;
@@ -258,7 +322,7 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("audio: empty isolated after good (windows put in), mean cycles ", a_switch_sum / n);
         say("audio: empty direct, min cycles ", a_empty_dir_min);
         say("audio: blocks, good failed: ", good_fails);
-        say("audio: good's own count of calls ", ((good_state *)domains[GOOD].state)->calls);
+        say("audio: good's own count of calls ", ((good_state *)domains[GOOD].home)->calls);
         say("sentinel (0x5EA7 = 24231): ", sentinel);
         a_iso_n = a_iso_sum = a_dir_sum = a_empty_sum = a_switch_sum = 0;
         a_iso_min = a_dir_min = a_empty_min = a_empty_dir_min = a_switch_min = 0xFFFFFFFFu;
@@ -272,26 +336,31 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
     } else if (t >= 10000u && stage == WRITE) {
         jim_hal_log(JIM_LOG_WARN, "isolate", "audio path: bad_spin loops for ever (budget 0.5 ms)");
         stage = SPIN_AUDIO;
-    } else if (t >= 12000u && stage == SPIN_AUDIO) {
+    } else if (t >= 11000u && stage == SPIN_AUDIO) {
+        jim_hal_log(JIM_LOG_WARN, "isolate", "audio path: bad_gate_audio asks a gate");
+        stage = GATE_AUDIO;
+    } else if (t >= 12000u && stage == GATE_AUDIO) {
         stage = SPIN_MAIN;
         jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: bad_spin_main loops for ever (budget 100 ms)");
-        uint32_t a[1] = { domains[SPIN_MAIN].state };
+        uint32_t a[1] = { domains[SPIN_MAIN].home };
         const uint32_t c0 = jim_op1_cycles();
-        (void)jim_isolate_call(&mods[SPIN_MAIN], (const void *)bad_spin, a, 1, 0, 0);
+        (void)run(SPIN_MAIN, (const void *)bad_spin, a, 1, 40000000u, 0);
         say("main loop: bad_spin_main back after cycles ", jim_op1_cycles() - c0);
-        say("main loop: its own count of turns ", *(volatile uint32_t *)domains[SPIN_MAIN].state);
+        say("main loop: its own count of turns ", *(volatile uint32_t *)domains[SPIN_MAIN].home);
     } else if (t >= 14000u && stage == SPIN_MAIN) {
         stage = CLOCK;
         jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: bad_clock moves CYCLES on 2^30");
         const uint32_t c0 = jim_op1_cycles();
         uint32_t r = 0;
-        const int ok = jim_isolate_call(&mods[CLOCK], (const void *)bad_clock, 0, 0, 0, &r);
+        const int ok = run(CLOCK, (const void *)bad_clock, 0, 0, 40000000u, &r);
         const uint32_t c1 = jim_op1_cycles();
         say("main loop: bad_clock returned (0 ok) ", (uint32_t)ok);
         say("main loop: bad_clock's value ", r);
         say("main loop: CYCLES moved by (should be small) ", c1 - c0);
+    } else if (t >= 15000u && stage == CLOCK) {
+        stage = GATE_MMR;
+        jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: bad_gate_mmr gives a gate an MMR as its string");
+        (void)run(GATE_MMR, (const void *)bad_gate_mmr, 0, 0, 40000000u, 0);
     }
-    if (jim_isolate_service()) {
-        say("sentinel after (0x5EA7 = 24231): ", sentinel);
-    }
+    report();
 }

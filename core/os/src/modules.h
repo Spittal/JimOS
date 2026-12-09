@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 
+#include "jim/isolate.h"
 #include "jim/modfile.h"
 #include "jim/module.h"
 
@@ -18,23 +19,125 @@ int jim_modules_none(void);
  * effect", "a source"... */
 void jim_modules_missing(const char *what, const char *id);
 
-/* The one way the core runs a module's audio, idle work and drawing (ADR 0018, "Seams for isolation"): every call of
- * those fields goes through these. Today a direct call, built in or loaded alike (as fast as built in); a module
- * that is to run isolated is wrapped here, and only here (jim_os_module_at() says which code is a file's). */
-static inline __attribute__((always_inline)) void jim_module_call_process(const jim_module *m, void *state,
-                                                                          const q31 *in_l, const q31 *in_r, q31 *out_l,
-                                                                          q31 *out_r, uint32_t frames)
+/* The one way the core calls a module (ADR 0018, "Seams for isolation"; ADR 0019): every call of a module's callback
+ * goes through these. A module with privileges (or built in) is called directly, as fast as built in; an isolated one
+ * (no privileges: SAFETY.md S10) goes through jim/isolate.h's calls, here and only here. With no isolated module the
+ * test is one load. */
+#define JIM_MODULE_ISOLATED(m) (__builtin_expect(jim_isolated_count != 0u, 0) && jim_isolate_is(m))
+#define JIM_ENTRY static inline __attribute__((always_inline))
+
+JIM_ENTRY void jim_module_call_process(const jim_module *m, void *state, const q31 *in_l, const q31 *in_r, q31 *out_l,
+                                       q31 *out_r, uint32_t frames)
 {
+    if (JIM_MODULE_ISOLATED(m)) {
+        jim_isolated_process(m, state, in_l, in_r, out_l, out_r, frames);
+        return;
+    }
     m->process(state, in_l, in_r, out_l, out_r, frames);
 }
-static inline __attribute__((always_inline)) void jim_module_call_idle(const jim_module *m, void *state)
+JIM_ENTRY void jim_module_call_idle(const jim_module *m, void *state)
 {
+    if (JIM_MODULE_ISOLATED(m)) {
+        jim_isolated_idle(m, state);
+        return;
+    }
     m->idle(state);
 }
-static inline __attribute__((always_inline)) void jim_module_call_draw(const jim_module *m, const void *state,
-                                                                       const struct jim_canvas *c)
+JIM_ENTRY void jim_module_call_draw(const jim_module *m, const void *state, const struct jim_canvas *c)
 {
+    if (JIM_MODULE_ISOLATED(m)) {
+        jim_isolated_draw(m, state, c);
+        return;
+    }
     m->draw(state, c);
+}
+JIM_ENTRY void jim_module_call_init(const jim_module *m, void *state, const jim_module_config *config)
+{
+    if (JIM_MODULE_ISOLATED(m)) {
+        jim_isolated_init(m, state, config);
+        return;
+    }
+    m->init(state, config);
+}
+JIM_ENTRY void jim_module_call_event(const jim_module *m, void *state, const jim_event *event)
+{
+    if (JIM_MODULE_ISOLATED(m)) {
+        jim_isolated_event(m, state, event);
+        return;
+    }
+    m->handle_event(state, event);
+}
+JIM_ENTRY void jim_module_call_background(const jim_module *m, void *state)
+{
+    if (JIM_MODULE_ISOLATED(m)) {
+        jim_isolated_background(m, state);
+        return;
+    }
+    m->background(state);
+}
+JIM_ENTRY void jim_module_call_visual(const jim_module *m, const void *state, const struct jim_canvas *c, int x0,
+                                      int y0, int x1, int y1)
+{
+    if (JIM_MODULE_ISOLATED(m)) {
+        jim_isolated_visual(m, state, c, x0, y0, x1, y1);
+        return;
+    }
+    m->visual(state, c, x0, y0, x1, y1);
+}
+JIM_ENTRY int jim_module_call_show(const jim_module *m, const void *state, uint32_t param, char *text, uint32_t max)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_show(m, state, param, text, max) : m->show(state, param, text, max);
+}
+JIM_ENTRY int jim_module_call_animating(const jim_module *m, const void *state)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_animating(m, state) : m->animating(state);
+}
+JIM_ENTRY uint32_t jim_module_call_save(const jim_module *m, const void *state, void *out, uint32_t max)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_save(m, state, out, max) : m->save(state, out, max);
+}
+JIM_ENTRY int jim_module_call_load(const jim_module *m, void *state, const void *in, uint32_t bytes, uint16_t version)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_load(m, state, in, bytes, version) : m->load(state, in, bytes, version);
+}
+JIM_ENTRY uint32_t jim_module_call_bulk_used(const jim_module *m, const void *state)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_word(m, (const void *)(uintptr_t)m->bulk_used, state)
+                                  : m->bulk_used(state);
+}
+JIM_ENTRY uint32_t jim_module_call_bulk_recording(const jim_module *m, const void *state)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_word(m, (const void *)(uintptr_t)m->bulk_recording, state)
+                                  : m->bulk_recording(state);
+}
+JIM_ENTRY uint32_t jim_module_call_bulk_wanted(const jim_module *m, const void *state)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_word(m, (const void *)(uintptr_t)m->bulk_wanted, state)
+                                  : m->bulk_wanted(state);
+}
+JIM_ENTRY uint32_t jim_module_call_setting(const jim_module *m, const void *state, uint32_t index)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_setting(m, state, index) : m->setting(state, index);
+}
+JIM_ENTRY uint32_t jim_module_call_notes(const jim_module *m, void *state, uint32_t frames, jim_event *out,
+                                         uint32_t max)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_notes(m, state, frames, out, max)
+                                  : m->notes(state, frames, out, max);
+}
+JIM_ENTRY q15 jim_module_call_modulate(const jim_module *m, void *state, uint32_t frames)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_modulate(m, state, frames) : m->modulate(state, frames);
+}
+JIM_ENTRY const jim_controls *jim_module_call_controls(const jim_module *m, const void *state)
+{
+    return JIM_MODULE_ISOLATED(m) ? jim_isolated_controls(m, state) : m->controls(state);
+}
+/* Never isolated (jim_isolate_unsupported refuses a module with it): the multitrack's and the mixer's. */
+JIM_ENTRY void jim_module_call_tracks(const jim_module *m, void *state, const q31 *in_l, const q31 *in_r,
+                                      q31 *const *tracks, uint32_t count, q31 *out_l, q31 *out_r, uint32_t frames)
+{
+    m->process_tracks(state, in_l, in_r, tracks, count, out_l, out_r, frames);
 }
 
 /* os.c's: a word in the bottom bar for a few seconds (`first` then `second`). */

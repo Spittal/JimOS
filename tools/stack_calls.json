@@ -102,7 +102,55 @@
       "jim_op1_icache_written"
     ],
     "core/os/src/modules.c release": [],
-    "core/os/src/modules.c host_open": []
+    "core/os/src/modules.c host_open": [],
+    "core/os/src/isolate.c close": [
+      "platform/op1/src/isolate_ops.c:close_domain"
+    ],
+    "core/os/src/isolate.c open": [
+      "platform/op1/src/isolate_ops.c:open_domain"
+    ],
+    "core/os/src/isolate.c exchange": [
+      "platform/op1/src/isolate_ops.c:exchange"
+    ],
+    "core/os/src/isolate.c call": [
+      "platform/op1/src/isolate_ops.c:call"
+    ],
+    "core/os/src/isolate.c real_post": [
+      "core/os/src/audio.c:post"
+    ],
+    "core/os/src/isolate.c unload_hook": [
+      "jim_os_module_unload"
+    ],
+    "core/os/src/isolate.c direct": [],
+    "core/os/src/gates.c service": [
+      "jim_fill",
+      "jim_fill_path",
+      "jim_fill_path_solid",
+      "jim_frame",
+      "jim_image",
+      "jim_stroke",
+      "jim_text",
+      "jim_ui_arrow",
+      "jim_ui_bar",
+      "jim_ui_confirm",
+      "jim_ui_icon",
+      "jim_ui_icon_shift",
+      "jim_ui_key_icon",
+      "jim_ui_logo",
+      "jim_ui_mark",
+      "jim_ui_mark_sized",
+      "jim_ui_note",
+      "jim_ui_scope"
+    ],
+    "core/os/src/isolate.c resume": [
+      "platform/op1/src/isolate_ops.c:resume"
+    ],
+    "core/os/src/isolate.c service": [
+      "jim_op1_isolate_service"
+    ],
+    "core/os/src/isolate.c readable": [
+      "platform/op1/src/isolate_ops.c:readable"
+    ]
   },
   "unreached": {
     "modules/bricks/bricks.c:render_on_stack": "only without config->audio_scratch; the unit always gives it (platform/op1/src/os_main.c, jim_os_audio_scratch)"
@@ -121,5 +169,8 @@
     "core/gfx/src/path.c:edge": "a point beyond LIMIT (1024 px) isn't drawn: a span is at most 2^19 in Q8; halved to LONG (2^15) at most 4 times, then split at the band's two sides: 7, one spare",
     "core/gfx/src/path.c:run_make": "the same span, halved to 0x7000 at most 5 times: 6, one spare",
     "core/os/src/signal.c:jim_signal_set": "an effect feeding another signal (ADR 0017): the jacks' effect sets the speaker, whose effect sets none; so a set, an effect, a set, an effect at most (the effects registered at start, os.c). The effects are listed with it"
+  },
+  "calls_why": {
+    "core/os/src/isolate.c direct": "the simulator's isolation (no ops): on the unit isolate_ops.c gives the ops before any module loads (os_main.c), so a module is only called in user mode, on its own stack in the context page"
   }
 }

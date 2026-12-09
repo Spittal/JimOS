@@ -280,5 +280,28 @@ void jim_os_module_defaults(const jim_os_default *list, unsigned count);
  * platform whose storage is ready at once (the simulator). */
 void jim_os_module_start_now(void);
 
+/* Once, after jim_os_module_setup (ADR 0019): what an isolated module links against instead of an export (`count`
+ * entries by name: a gate's stub, an isolated variant, or a null address: not for isolated modules). Without it an
+ * isolated module links against the export table itself (the simulator, whose modules run directly). */
+void jim_os_module_isolation(const struct jim_export *overrides, uint32_t count);
+
+/* Privileges (ADR 0019, SAFETY.md S10; core/os/src/privilege.c). A module file runs isolated (user mode, its own
+ * memory, a budget) unless the owner granted it privileges: then it runs as built-in code does. A grant is a module's
+ * id and its file's CRC-32 (the .jmod header's), kept in the storage's system/privileged: a replaced file has none
+ * until granted again. A manifest's "privileged": true only asks (the unit asks the owner the first time it loads).
+ * Main loop only. The seeder of JimOS's own modules grants each file it writes (with that file's CRC), and again on
+ * each update. */
+int jim_os_module_grant(const char *id, uint32_t crc); /* 0, or -1 (no id, too many grants) */
+int jim_os_module_revoke(const char *id);              /* 0, or -1 (none) */
+int jim_os_module_granted(const char *id, uint32_t crc);
+/* Whether the loaded module `m` runs with privileges (1), isolated (0), or isn't a loaded module (-1); and whether its
+ * manifest asked for them. */
+int jim_os_module_privileged(const jim_module *m, int *asked);
+/* The owner's answer to the unit's question (os.c's): `id` asked for privileges; yes grants them to the file loaded
+ * now (it loads again with them), no leaves it isolated, and it isn't asked again until its file changes. */
+void jim_os_module_answer(const char *id, int yes);
+/* os.c's: the question, asked on screen (null: none waiting). */
+void jim_os_ask_privileges(const char *id, const char *name);
+
 
 #endif

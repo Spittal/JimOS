@@ -71,9 +71,9 @@ JIM_COLD static uint32_t mix_place(uint32_t h, jim_unit unit, unsigned place)
     const int off = jim_os_is_off(unit, place);
     h = mix(h, &off, sizeof off);
     const void *state = jim_audio_slot_state(unit, place);
-    const uint32_t n = m->save && state ? m->save(state, scratch, sizeof scratch) : 0u;
+    const uint32_t n = m->save && state ? jim_module_call_save(m, state, scratch, sizeof scratch) : 0u;
     h = mix(h, scratch, n <= sizeof scratch ? n : 0u);
-    const uint32_t used = m->bulk_used && state ? m->bulk_used(state) : 0u; /* a new recording's length */
+    const uint32_t used = m->bulk_used && state ? jim_module_call_bulk_used(m, state) : 0u; /* a new recording's length */
     return mix(h, &used, sizeof used);
 }
 
