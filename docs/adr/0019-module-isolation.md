@@ -3,7 +3,8 @@
 **Status:** accepted 2026-12-08. The owner chose option B below: "every module runs isolated by default; a module can
 be privileged", "manifest asks, owner grants", and on SAFETY.md S10 as rewritten for it: "This is fine". Proposed the
 same day (the owner: "Loaded code needs a safety rule ... we should do the work to make sure that these modules are
-safe ... I want modules to be super performant"). Built and measured on the unit: E220-E224.
+safe ... I want modules to be super performant"). Built and measured on the unit: E220-E224; hardened: E250-E255,
+E267, E268.
 
 ## Context
 
@@ -50,31 +51,56 @@ changes: a module whose grant came or went loads again at once. A replaced file 
    gives `jim_isolation_ops` (`platform/op1/src/isolate_ops.c`); without them (the simulator, the host) an isolated
    module's calls are made directly, its memory the core's, and its exchanges copied as on the unit so they're tested.
 2. **The mechanism** (`platform/op1/src/isolate_entry.S`, `isolate.c`): `jim_op1_ucall` checks the levels in service,
-   saves them, arms the timer with the budget (400 000 cycles from the audio path, 40 M from the main loop), masks
-   everything but IVTMR and the way back, keeps the user SP of any call it preempts (E222), and RTIs into the module.
-   A return is a stub's EXCPT 15, a fault any other exception taken in user mode, an overrun the timer; each records
-   why, repairs CYCLES and RAISEs the levels back. A call's frame is static, one a level (the audio path's in L1, the
+   saves them, arms the timer with the budget (400 000 cycles from the audio path; from the main loop 40 M, 100 ms,
+   and for `init()` 160 M, 400 ms: a table built at init, E252), masks everything but IVTMR, the hardware error if
+   the caller had it (E251) and the way back, keeps the user SP of any call it preempts (E222), and RTIs into the
+   module. A return is a stub's EXCPT 15, a fault any other exception taken in user mode or a bus error (below), an
+   overrun the timer; each records why, repairs CYCLES and RAISEs the levels back. A call's frame is static, one a level (the audio path's in L1, the
    main loop's in SDRAM), off the caller's stack.
-3. **Memory** (E235). The **isolation arena** is two 4 MB pages: SDRAM's last 4 MB (0x03C00000; `.slow` ends below
-   it, op1.ld asserts it) and 0x01C00000, the 4 MB above the bulk (bulk.h: 27 MB, was 31; docs/memory.md). The
-   first's MB 0 in 4 KB pages: page 0 the audio path's context (its exchange, then a 1 KB user stack), pages 1-255
-   small homes and bulks; its MB 1 the **draw window** (below) and, in its last 4 KB, the main loop's context (1.5 KB
-   stack); its MB 2-3 and the second page's MB 0-3: six 1 MB pages for big homes and bulks, or the second page whole
-   for a bulk over 1 MB. A module's **home** holds its states (a 4 KB page when four places' fit, else a 1 MB page);
-   its **bulk** as asked, in the smallest page that holds it (inside a big home if both fit; else 4 KB, 1 MB, or 4 MB;
-   less if none is free, as ADR 0013 allows). Up to 32 modules isolated at once (`JIM_ISOLATED_MAX`). DCPLB pages are
-   1 KB, 4 KB, 1 MB or 4 MB, aligned to their size, and never overlap (PRM rev 2.2 p6-53, p6-63; EXCAUSE 0x27).
-   Entries 13-15 are the call's windows (the context page, the home, the bulk), write-back; entry 12 the core's own
-   1 KB view of the arena. The windows stay after a call: the next call of the same module puts in none (E222); the
-   core's exchange is reached through them, put in before it writes there (E236). **State in L1 isn't possible:**
-   entry 0 is one locked 4 MB page over both L1 data banks and the scratchpad (the supervisor stack), and a window
-   inside it would overlap it; splitting entry 0 into pages around a window would take about seven more entries out of
-   the ten the miss handler rotates through. The next best is what this is: write-back cached SDRAM.
+3. **Memory** (E235, E252, E254, E267). The **isolation arena** is two 4 MB pages: SDRAM's last 4 MB (0x03C00000;
+   `.slow` ends below it, op1.ld asserts it) and 0x01C00000, the 4 MB above the bulk (bulk.h: 27 MB, was 31;
+   docs/memory.md). A data CPLB page is 1 KB, 4 KB, 1 MB or 4 MB, aligned to its size, and entries never overlap (PRM
+   rev 2.2 p6-54, p6-63; EXCAUSE 0x27), so the arena is cut to those sizes:
+   - the first page's MB 0 in 4 KB pages: page 0 the audio path's context (its exchange, then a 1 KB user stack),
+     pages 1-255 modules' **small pages**;
+   - its MB 1 the **draw window** (below) and, in its last 4 KB, the main loop's context (1.5 KB stack);
+   - its MB 2-3 and the second page's MB 0-3: six **1 MB pages**; or the second page whole, one 4 MB page.
+
+   **A module's memory is pages, taken as needed** (E252). It holds up to six pieces (`JIM_ISOLATE_PAGES`), each
+   taken when a state or a bulk doesn't fit one it has, and given back when nothing in it is in use; loaded but placed
+   nowhere, it holds none. A piece is:
+   - a 4 KB page, for up to 4 KB;
+   - small pages in a row (a **run**), for 4 to 16 KB (E267: an analyser's ring), and for a module's static data up
+     to 64 KB (E254);
+   - a 1 MB page above that; the second arena page's 4 MB whole for more than 1.5 MB;
+   - less, when none such is free, as ADR 0013 allows a bulk: up to 64 KB in a run, else 4 KB.
+
+   Up to 40 modules isolated at once (`JIM_ISOLATED_MAX`). **The windows:** entry 13 is the call's context page;
+   entries 14 and 15 are two of the module's pages, the two its calls last touched. A call that touches another of its
+   pages takes a miss, and the miss handler (crash_entry.S) puts that page in, in turn; the module's table of pages is
+   in the core's write-back page (entry 1, locked), so the handler never misses itself. A miss costs about 170 cycles
+   (E267): two windows cover a state and a bulk; a run costs a miss for each further page a call touches (the reverb's
+   59 KB in a run: 23 % more; so a run is chosen only up to 16 KB). An address in none of its pages is its fault.
+   Entry 12 is the core's own 1 KB view of the arena. The windows stay after a call: the next call of the same module
+   puts in none (E222); the core's exchange is reached through them, put in before it writes there (E236).
+
+   **Static data** (E254). A module's `.data` and `.bss` are in its file's block with its code, which user mode only
+   reads. `mkjmod` lays them out apart (32-aligned, after a gap) and says so in the header (requests bit 1,
+   `JIM_MODFILE_DATA_APART`); the loader links an isolated module's file a second time with its data and bss in the
+   module's own memory (`jim_isolate_statics`, `jim_modfile_link_apart`), kept from its load to its close. A privileged
+   module's stay in its block. Every place of a module shares them: per-place memory is still the state.
+
+   **State in L1 isn't possible:** entry 0 is one locked 4 MB page over both L1 data banks and the scratchpad (the
+   supervisor stack), and a window inside it would overlap it; splitting entry 0 into pages around a window would take
+   about seven more entries out of the ten the miss handler rotates through. The next best is what this is: write-back
+   cached SDRAM.
 4. **The exchange.** What the module may write, it is handed in the call's context page: `process()`'s outputs (and
    its inputs when in place), `show()`'s text, `save()`'s bytes, `notes()`, ...; the core copies them back, checked
    (lengths, ranges). The descriptor's pointers are checked to lie in the module's block at load.
-5. **Requests.** `config.post` puts a request in the call's queue (in the exchange); the core posts them after the
-   call, and the reducer decides, as for any module (principle 6).
+5. **Requests** (ADR 0020). An isolated module's service tables write each request into the call's queue (in the
+   exchange); after the call the core hands them to the services, which post one only if the module's file declared
+   the capability it needs, and the reducer decides, as for any module (principle 6). A module no longer loaded has no
+   capability, and a call's requests are taken only while its isolation is open (E268).
 6. **Drawing** (E234). `draw()` and `visual()` run the UI kit's own code in the module's user mode. The kit writes,
    besides the canvas, only working state reached through core-owned pointers (`path.c`'s shape, halves, band and
    cells; `ui.c`'s record), which the core points into the **draw window** for the call (`jim/gfx_work.h`,
@@ -90,6 +116,15 @@ changes: a module whose grant came or went loads again at once. A replaced file 
 7. **A fault, an overrun or a bad list** marks the module dead: never entered again (an effect passes its input,
    a source is silent). The main loop names it in the log and on screen ("chef stopped: wrote outside its memory
    (...) at ..., unloaded; the rest plays on") and the loader unloads it.
+
+   **A bus error is a fault too** (E251). An access the bus controller can't complete raises the hardware error
+   interrupt (IVHW, level 5), not an exception, and RETI is only near the instruction (PRM rev 2.2 pp. 4-71 to 4-73;
+   HWERRCAUSE 0x03, "reserved or uninitialized memory"). Taken in user mode with a call open, it ends the call ("caused
+   a bus error near ..."); one found latched at a call's end is taken as that call's and cancelled; a call isn't made
+   while one is latched already. Any other cause, or one in supervisor context, goes to the crash report as before. An
+   error a handler or a DMA caused while a module's call was open counts as the module's: they can't be told apart.
+   A module's own windows are real memory, so its CPLBs already keep it from causing one; this closes the case all
+   the same. The async banks' instruction CPLBs lost their user bit: a jump there is a protection exception.
 8. **What an isolated module can't be yet:** a tape, a mixer, a recorder or a utility, or have the tracks, album or
    live-load flags (their core interfaces hand it pointers into the core's state). The loader refuses it, saying it
    needs privileges and why.
@@ -97,6 +132,26 @@ changes: a module whose grant came or went loads again at once. A replaced file 
    developer command from the owner's computer: SAFETY.md S5) loads that copy privileged: the owner's grant for it
    alone, said in the log ("privileged: the owner's grant for this pushed copy"). Nothing is written to the grants;
    power-off or the next push forgets it.
+
+### The file's check, before it loads (E250)
+
+A first line in front of the isolation, never the protection itself. The same check runs twice with the same words:
+in `tools/mkjmod.py` at every build, and in the loader (`jim_modfile_scan`, core/os/src/modfile.c) on every file,
+privileged or isolated. It walks the code from its start, instruction by instruction (PRM rev 2.2, Appendix C), and
+refuses a file, naming what and where ("its code: RTI at +0x388"):
+
+| The refusal's words | What was found |
+|---|---|
+| `its code: NAME at +0x...` | a protected or forbidden instruction: RTI, RTX, RTN, RTE, IDLE, CLI, STI, RAISE, EXCPT, CSYNC, SSYNC, EMUEXCPT, ABORT, TESTSET, FLUSH, FLUSHINV, IFLUSH (anomaly 05000443); or a move, push or pop of USP, SEQSTAT, SYSCFG, RETI, RETX, RETN, RETE, EMUDAT |
+| `its code: an address in the processor's registers at +0x...` | a pointer register's high half loaded with 0xFFC0 or more, no relocation on it: an MMR's address as the compiler makes it |
+| `its code: a jump, call or loop to outside its code or into an instruction at +0x...` | a branch to anywhere but the start of one of its own instructions (a call of the core is the loader's relocation against an import, nothing else) |
+| relocations | out of order or out of the file; a kind the loader doesn't know; one that patches anything but its kind's field; one to an address outside the module, or more than 64 KB into the export it names |
+| sections | code, constants, data and bss that don't fit together; the descriptor outside the constants or data |
+
+It can't see an address computed at run time (`P0 = R0; [P0] = R1`, `JUMP (P0)`): user mode and the CPLBs stay the
+protection. It stops the plain cases before a module runs and names them for its author. `tools/test_modcheck.py`
+(in check.sh) builds 29 bad files; each is refused by both, and by the loader on the unit. `jimos module push` prints
+the unit's reason whole (E266).
 
 ### The exports, isolated
 
@@ -115,7 +170,9 @@ validated before it is played, and the whole kit is the module's.
 |---|---|
 | an empty callback, isolated, from the audio path | 729-976 min (E222; varies with the image's layout) |
 | the same, called directly | 1 |
-| an empty callback, isolated, from the main loop | 631-632 (E236) |
+| an empty callback, isolated, from the main loop | 589 (E253; 631-632 before) |
+| the same from the audio path, after E253 | 617 at its cheapest, 805 mean in the running test |
+| a data miss on one of its own pages (a third page touched) | about 170 (E267) |
 | a gain over 128 frames, isolated / direct, min (E236's image) | 1 460-2 950 / 780-880 |
 | a draw() with nothing in it, isolated: the window, the check, the join (E236) | 4 000 |
 | a draw() of 20 fills, texts and strokes (61 list calls), isolated / direct, min (E236) | 167 500 / 138 700 |
@@ -133,18 +190,17 @@ and, for drawing, the list's check and copy (about 20 % on a heavy page). For ch
   27 MB, about 39 s of its eight tracks (was 45 s).
 - `jimos module push --privileged`, `install --privileged | grant | revoke | list | info`
   (tools/jimos_module_loader.py).
-- Isolated modules' globals are read-only (writes fault): the ABI already says modules own no memory.
+- An isolated module's static data is in its own memory (E254): one copy for every place of it, as privileged. The
+  ABI still says a module owns no memory: what a place needs is its state.
 
 ## What it doesn't cover yet
 
-- **Hardware errors** (IVHW: a bus error from a bad address in an allowed page) still go to the crash path. A module
-  can't cause one with the CPLBs as they are (its windows are real memory), but this is the next hole to close.
 - **DMA.** Nothing DMAs into the arena; a service that started DMA for a module would have to check its target.
 - **The instruction side:** a module may jump anywhere readable in user mode, including the core's code; it then
   runs that code in user mode, with the same fences. ICPLB user bits could narrow it to its own code.
 - **The kinds** above, until their requests are written.
-- **A home over 4 KB takes a 1 MB page** (DCPLB page sizes jump from 4 KB to 1 MB): six such modules at once. Windows
-  mapped on demand from a per-call table (the miss handler's) would lift it.
+- **Six 1 MB pages** for everything over 16 KB (DCPLB page sizes jump from 4 KB to 1 MB), so six such bulks at
+  once; the next gets up to 64 KB in small pages, at a miss a page (E267). The second arena page is the tape's 6 s
+  (E255: the owner's trade). More small pages (a 1 MB page cut into 4 KB ones) need only the allocator changed.
 - **Misses left** (E236): an audio-path call that preempts a main-loop call reaches its exchange through entry 12
   (about 26 a second with the FM page on screen; none privileged).
-- **Anomaly 05000443** (IFLUSH at a loop's end stalls the core): a static check should refuse IFLUSH in a `.jmod`.

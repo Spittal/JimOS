@@ -496,7 +496,8 @@ These are checked by the build, by `mkjmod`, or on the unit:
   - Divide in the main loop, not per sample (division is a library call).
 - **No heap.** There is no `malloc`. A module owns no memory:
   - the descriptor's `state_size` and `bulk_size` are all it has, given at `init`;
-  - your globals are read-only (`const`);
+  - a global is one copy for every place of your module (keep per-place memory in your state), and `const` where
+    it can be;
   - `bulk` is in SDRAM, so read it in bursts (`jim/dsp/ring.h`).
 - **Freestanding C17.** Only `stdint.h`, `stddef.h`, `stdbool.h`, `limits.h` and `stdalign.h`, plus the published headers.
 - **Only exports.** `mkjmod` links your objects against the export table alone. A name outside it fails the build with
@@ -519,17 +520,36 @@ A module file runs **isolated** unless the owner granted it **privileges** ([ADR
 SAFETY.md S10).
 
 **Isolated**, each callback runs in the processor's user mode:
-- It writes only its own memory: its states and bulk, from the isolation arena, and what the call hands it. States
-  go in a 4 KB page if four places' fit, else a 1 MB page (six of those at once); bulk as asked, up to 4 MB (E235).
-- It reaches no hardware, and it has a time budget.
-- One that faults or overruns is stopped and unloaded, named on screen, and the rest plays on.
+- It writes only its own memory: its states, its bulk and its static data, in pages of the isolation arena taken as
+  they are needed, and what the call hands it (docs/memory.md, "An isolated module's memory"):
+  - a state, or anything up to 4 KB, in a 4 KB page; 4 to 16 KB in small pages in a row;
+  - more in a 1 MB page (six of those for all isolated modules), or the one 4 MB page for more than 1.5 MB;
+  - with none free a bulk gets less, as the ABI allows: run with what you get;
+  - a call reaches two of your pages for nothing; each further one it touches costs about 170 cycles (E267). Keep
+    what `process()` reads together.
+- Your static variables work: one copy for every place of your module, in your own memory (E254). What a place needs
+  is still its state.
+- It reaches no hardware, and it has a time budget: 400 000 cycles a call from the audio path (a third of a block),
+  100 ms from the main loop, 400 ms for `init()`.
+- One that faults, causes a bus error or overruns is stopped and unloaded, named on screen, and the rest plays on.
 - It has the whole UI kit: `draw()` and `visual()` run the kit's own code in user mode, into a list in its draw
   window, which the core checks before it joins the frame (E234). The worst a bad module can draw is anything inside
   its own area, for a frame.
 - Its services' requests and log lines are taken after the call.
-- On the unit, an isolated call costs about 630-1000 cycles to get in and out; a drawing call about 4 000 more, plus
+- On the unit, an isolated call costs about 590-800 cycles to get in and out (E253); a drawing call about 4 000 more, plus
   the list's check (a heavy page about 20 % over privileged: E236). chef, isolated or privileged, costs the same per
   mille (E224).
+
+**Before it loads, a file is checked** (E250), privileged or isolated: by `mkjmod` when you build it and by the loader
+on the unit, with the same words. `jimos module push` prints the unit's reason whole. A file is refused for:
+- an instruction a module has no use for: `its code: RTI at +0x388` (RTI, RTX, RTN, RTE, IDLE, CLI, STI, RAISE, EXCPT,
+  CSYNC, SSYNC, TESTSET, FLUSH, FLUSHINV, IFLUSH, EMUEXCPT, ABORT; USP, SEQSTAT, SYSCFG and the RETx registers moved,
+  pushed or popped);
+- a hardware register's address: `its code: an address in the processor's registers at +0x...`;
+- a jump out of itself: `its code: a jump, call or loop to outside its code or into an instruction at +0x...`;
+- relocations or sections that don't fit together.
+
+Compiled C that keeps to the exports never meets these. The check is a first line; user mode is the protection.
 
 **Privileged**, a module runs exactly as JimOS's own code: direct calls, memory by role.
 

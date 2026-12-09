@@ -41,13 +41,41 @@ while it is used. L1 is still faster when the cache is busy (a sampler streaming
 | Region | Size | Holds |
 |---|---|---|
 | below the code | 27 MB | the multitrack's share (the tape asks 40 MB, gets 27: about 39 s of eight tracks; E235: 31 MB and 45 s before the isolation arena's second page) |
-| the isolation arena's second page | 4 MB | 0x01C00000-0x01FFFFFF (E235, ADR 0019): six 1 MB pages with the first page's two, or one 4 MB bulk, for isolated modules; the bulk ends below it (bulk.h, op1.ld) |
+| the isolation arena's second page | 4 MB | 0x01C00000-0x01FFFFFF (E235, ADR 0019): four of the six 1 MB pages, or one 4 MB bulk, for isolated modules; the bulk ends below it (bulk.h, op1.ld). Given back, the tape has 31 MB again and isolated modules two 1 MB pages (E255: the owner's trade) |
 | `.slow` | 16.4 MB | the album's share (6 MB); shared: samplers (1 MB), drum samplers (2 MB), the library (2 MB), delays, reverbs, Gears' screen (85 KB, E157) |
 | `.slow`'s top | 4.5 MB | the storage's index and write queue (ADR 0011) |
-| the isolation arena | 4 MB | SDRAM's last 4 MB, 0x03C00000 (ADR 0019): isolated module files' own memory (their small states and bulks in 4 KB pages, two 1 MB pages), the draw window (1 MB, E234) and the two context pages (each a call's exchange and user stack). `.slow` ends below it and is 4 MB smaller for it (os_main.c; op1.ld asserts it): the shared part (samplers, the library, delays, reverbs) has 4 MB less; the tape (31 MB) and the album (6 MB) get what they got (E223) |
+| the isolation arena | 4 MB | SDRAM's last 4 MB, 0x03C00000 (ADR 0019): isolated module files' own memory (255 pages of 4 KB for states, small bulks and static data; two 1 MB pages), the draw window (1 MB, E234) and the two context pages (each a call's exchange and user stack). `.slow` ends below it and is 4 MB smaller for it (os_main.c; op1.ld asserts it): the shared part (samplers, the library, delays, reverbs) has 4 MB less; the tape (31 MB) and the album (6 MB) get what they got (E223) |
 | `.disk` | 3 MB | disk mode's (E159): the volume's FATs and root, the cluster map, the snapshot, the spool's open segment |
 | module code | 579 KB | from the image's code's end (0x6F380) to 1 MB: every module file's code and constants (ADR 0018); the default set takes 360 KB (E225) |
 | `.sdram_rodata.seed` | 421 KB | the default set's payload (0x02000000-0x020694DC), seeded into the modules folder (ADR 0018); none in `jimos-os-empty` |
+
+## An isolated module's memory (ADR 0019; E252, E254, E267)
+
+A module file without privileges writes only its own memory, and the processor fences memory in pages of 1 KB, 4 KB,
+1 MB or 4 MB (PRM rev 2.2 p6-54). So its memory is pages of the isolation arena, taken when a state or a bulk needs
+one and given back when nothing in it is in use. A module that is loaded but placed nowhere holds none.
+
+| It needs | It gets | In the arena |
+|---|---|---|
+| up to 4 KB (a state; several share a page) | a 4 KB page | 255 in all |
+| 4 to 16 KB (an analyser's ring: eq, fwfft) | 2 to 4 small pages in a row | the same 255 |
+| its static data, up to 64 KB (`.data`, `.bss`) | up to 16 small pages in a row | the same 255 |
+| 16 KB to 1.5 MB | a 1 MB page (a bulk over 1 MB gets 1 MB of it) | six |
+| more than 1.5 MB | the second arena page whole, 4 MB | one, instead of four of the six |
+| any of these with none free | less, if it is a bulk: up to 64 KB in small pages, else 4 KB | |
+
+- **Six pieces a module** (`JIM_ISOLATE_PAGES`), **forty modules** isolated at once (`JIM_ISOLATED_MAX`).
+- **Two windows.** A call reaches two of its module's pages without cost, the two last touched: its state and its
+  bulk. Each further page a call touches is a miss, about 170 cycles (E267). Small pages in a row are a page each:
+  eq's 12 KB there costs nothing the meter shows; the reverb's 59 KB would cost it 23 % more (measured), which is why
+  a need over 16 KB takes a 1 MB page while one is free.
+- **Static data** is one copy for every place of the module, in its own memory when isolated, in its file's block
+  when privileged (E254).
+- **The default set** has eleven modules that ask for big memory (belt, delay, drumsampler, eq, fabric, fwfft, halo,
+  library, moon, reverb, sampler). Run isolated, nine of them want a 1 MB page (eq and fwfft take small pages), and
+  six can have one at a time. It ships privileged, so this binds only modules the owner hasn't granted.
+- **Not built** (E267): cutting a 1 MB page into 4 KB pages when the 255 run out. The miss handler finds a page by
+  its module, not by where it lies, so only the allocator would change. No set has come near 255 yet.
 
 ## The contract for modules (the module ABI, ADR 0013)
 
@@ -72,9 +100,9 @@ What a module may assume about its memory, and what it must not. `jim/module.h` 
 **What you must keep to**
 - **No pointers into your own state.** The core may move it between `process()` calls, into fast memory once there is
   room (a sound loaded: your state starts in slow memory and is moved within a pass or two). Keep indices or offsets
-  instead. Pointers to your bulk, to `config->state` and to your scratch are fine. A state that points into itself is
+  instead. Pointers to your bulk, to a service's state and to your scratch are fine. A state that points into itself is
   left where it is, logged, and runs slower.
-- **Don't hand your state's address to anyone** but `config->post(self, ...)`, which takes it as who is asking.
+- **Don't hand your state's address to anyone.** (A service knows who asks by the table it gave you, ADR 0020.)
 - **`load()` gets its saved state 8-byte aligned** (E143): read it as your own struct.
 - **Your bulk never moves** while you hold it; a module that replaces you at a role with a big share (the multitrack,
   the album) waits for yours to be let go, so your memory is never shared by two of you.
