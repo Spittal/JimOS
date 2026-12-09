@@ -281,6 +281,8 @@ static uint32_t finish(level_t *l, uint32_t status, jim_op1_ucall_result *out)
         out->dstatus = l->f.dstatus;
         out->elapsed = l->spent;
         out->gates = l->gates;
+        out->levels = l->f.levels;
+        out->context = l->ctx;
     }
     return status;
 }
@@ -332,7 +334,7 @@ uint32_t jim_op1_isolate_call(const jim_op1_domain *d, uint32_t fn, const uint32
     if (l->busy) { /* the main loop's, asked again from inside a service */
         if (out) {
             out->status = JIM_OP1_UCALL_REFUSED;
-            out->elapsed = out->gates = 0;
+            out->elapsed = out->gates = out->levels = out->context = 0;
         }
         return JIM_OP1_UCALL_REFUSED;
     }
@@ -366,6 +368,7 @@ uint32_t jim_op1_isolate_resume(uint32_t ret, int ok, jim_op1_ucall_result *out)
     if (!l->busy || l->f.status != JIM_OP1_UCALL_SERVICE) {
         if (out) {
             out->status = JIM_OP1_UCALL_REFUSED;
+            out->elapsed = out->gates = out->levels = out->context = 0;
         }
         return JIM_OP1_UCALL_REFUSED;
     }

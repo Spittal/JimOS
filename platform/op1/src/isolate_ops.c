@@ -26,6 +26,8 @@ static uint32_t call(void *domain, const void *fn, const uint32_t *args, uint32_
     end->addr = r.addr;
     end->elapsed = r.elapsed;
     end->gates = r.gates;
+    end->levels = r.levels;
+    end->context = r.context;
     return s;
 }
 
@@ -40,6 +42,8 @@ static uint32_t resume(uint32_t ret, int ok, jim_isolate_end *end)
     end->addr = r.addr;
     end->elapsed = r.elapsed;
     end->gates = r.gates;
+    end->levels = r.levels;
+    end->context = r.context;
     return s;
 }
 

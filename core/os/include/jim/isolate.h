@@ -33,6 +33,7 @@ enum {
 
 typedef struct jim_isolate_end {
     uint32_t status, ret, cause, pc, addr, elapsed, gates;
+    uint32_t levels, context; /* the platform's: where the call was made from, the context it ran with */
 } jim_isolate_end;
 
 typedef struct jim_isolation_ops {

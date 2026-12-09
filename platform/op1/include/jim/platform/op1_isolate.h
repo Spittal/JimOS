@@ -47,10 +47,12 @@ typedef struct jim_op1_ucall_frame {
     uint32_t levels, imask, reti, ksp, outer, cycles0, outer_left, dstatus;        /* 60-88 */
     uint32_t resume;                                                               /* 92 */
     uint32_t r[4], p0, keep[8], rets, uspg, pcg;  /* 96-156: a gate's R0-R3, P0, R4-R7 P3-P5 FP, RETS, USP, PC */
+    uint32_t usp_was; /* 160: USP at the call: a call it preempted had its stack there (E222) */
 } jim_op1_ucall_frame;
 
 typedef struct jim_op1_ucall_result {
     uint32_t status, ret, cause, pc, addr, dstatus, elapsed, gates;
+    uint32_t levels, context; /* IPEND at the call; the context page it ran with */
 } jim_op1_ucall_result;
 
 /* Isolation on: `arena` 4 MB of SDRAM (4 MB aligned) nothing else uses, below 64 MB. The miss handler's rotation then

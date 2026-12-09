@@ -19,7 +19,9 @@
  *   0 fn, 4-24 args 0-5, 28 the user's SP, 32 budget (cycles), 36 status (0 running, 1 returned, 2 fault,
  *   3 overrun, 4 refused), 40 the module's return value, 44 EXCAUSE, 48 PC, 52 DCPLB_FAULT_ADDR, 56 elapsed cycles,
  *   60 IPEND at the call (bit 4 clear), 64 IMASK at the call, 68 RETI at the call, 72 the kernel SP, 76 the outer
- *   call's frame, 80 CYCLES at the call, 84 the outer call's timer count left (0: none), 88 DCPLB_STATUS.
+ *   call's frame, 80 CYCLES at the call, 84 the outer call's timer count left (0: none), 88 DCPLB_STATUS, 92 resumed
+ *   after a gate (E221), 96-156 a gate's registers (R0-R3, P0, R4-R7, P3-P5, FP, RETS, USP, its PC), 160 USP at the
+ *   call (E222: the preempted call's, given back).
  *
  * System code (assembly-rules.md: exempt like crt0.S and crash_entry.S): it must use RTI, RTX, RAISE, CLI, STI and
  * write CYCLES. The trampoline's own stack: 40 bytes (tools/stack_calls.json).
@@ -75,6 +77,8 @@ _jim_op1_ucall:
     R0 = RETI;
     [P5 + 68] = R0;
     [P5 + 72] = SP;
+    R0 = USP;               /* E222: the user SP of a call this one preempted (USP is one register): back at the end */
+    [P5 + 160] = R0;
     P4.H = _jim_op1_ucall_top;
     P4.L = _jim_op1_ucall_top;
     R0 = [P4];
@@ -431,6 +435,8 @@ _jim_op1_resume14:
     R0 = 3;
     [P4] = R0;
 .Lf_timer:
+    R0 = [P5 + 160];
+    USP = R0;               /* E222: a main-loop call the audio path preempted goes on on its own stack */
     R0 = 0;
     L0 = R0;
     L1 = R0;

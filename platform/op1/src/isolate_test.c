@@ -83,6 +83,23 @@ static uint32_t bad_spin(volatile uint32_t *mine)
     return 0;
 }
 
+/* E222: a main-loop call that works on its stack for about 20 ms, the audio path's calls preempting it many times:
+ * each must give it back its own stack (USP). */
+static uint32_t stack_work(uint32_t turns)
+{
+    volatile uint32_t a[64];
+    uint32_t sum = 0;
+    for (uint32_t t = 0; t < turns; t++) {
+        for (uint32_t i = 0; i < 64u; i++) {
+            a[i] = i + t;
+        }
+        for (uint32_t i = 0; i < 64u; i++) {
+            sum += a[i];
+        }
+    }
+    return sum;
+}
+
 static uint32_t bad_clock(void)
 {
     __asm__ volatile("R0 = CYCLES; R1 = 0x4000 (Z); R1 <<= 16; R0 = R0 + R1; CYCLES = R0;" : : : "R0", "R1");
@@ -104,9 +121,10 @@ static uint32_t bad_gate_mmr(void)
 /* The core's side. */
 static volatile uint32_t sentinel = 0x5EA7u; /* L1 bank A (.bss is zeroed: set at start) */
 
-enum { GOOD, EMPTY, GATE, MMR, WRITE, SPIN_AUDIO, GATE_AUDIO, SPIN_MAIN, CLOCK, GATE_MMR, MODS };
+enum { GOOD, EMPTY, GATE, MMR, WRITE, SPIN_AUDIO, GATE_AUDIO, SPIN_MAIN, CLOCK, GATE_MMR, STACK, MODS };
 static const char *const names[MODS] = { "good", "empty", "gate", "bad_mmr", "bad_write", "bad_spin",
-                                         "bad_gate_audio", "bad_spin_main", "bad_clock", "bad_gate_mmr" };
+                                         "bad_gate_audio", "bad_spin_main", "bad_clock", "bad_gate_mmr",
+                                         "stack_main" };
 static jim_op1_domain domains[MODS];
 static volatile uint8_t dead[MODS];
 static jim_op1_ucall_result ends[MODS];
@@ -361,6 +379,17 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         stage = GATE_MMR;
         jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: bad_gate_mmr gives a gate an MMR as its string");
         (void)run(GATE_MMR, (const void *)bad_gate_mmr, 0, 0, 40000000u, 0);
+    } else if (t >= 16000u && stage == GATE_MMR) {
+        stage = STACK;
+        uint32_t a[1] = { 20000u }, r = 0, want = 0;
+        for (uint32_t k = 0; k < a[0]; k++) {
+            want += 64u * k + 2016u; /* sum of i + k, i < 64 */
+        }
+        const uint32_t c0 = jim_op1_cycles();
+        const int ok = run(STACK, (const void *)stack_work, a, 1, 40000000u, &r);
+        say("main loop: stack_main, 20000 turns on its stack, returned (0 ok) ", (uint32_t)ok);
+        say("main loop: stack_main right (1 yes) ", ok == 0 && r == want);
+        say("main loop: stack_main took cycles ", jim_op1_cycles() - c0);
     }
     report();
 }

@@ -203,7 +203,7 @@ static uint32_t start(rec_t *r, const void *fn, const uintptr_t *args, uint32_t 
         }
         const direct6 direct = (direct6)(uintptr_t)fn;
         e->ret = direct(a[0], a[1], a[2], a[3], a[4], a[5]);
-        e->elapsed = e->gates = 0;
+        e->elapsed = e->gates = e->levels = e->context = 0;
         return e->status = JIM_ISOLATE_RETURNED;
     }
     uint32_t a[6];
@@ -872,6 +872,15 @@ JIM_COLD void jim_isolate_describe(const jim_isolate_end *e, char *out, uint32_t
     jim_str_append(out, (int)max, " at ");
     jim_hex(n, e->pc, 8);
     jim_str_append(out, (int)max, n);
+    if (e->levels || e->context) { /* where it was called from (IPEND), the context page it ran with */
+        jim_str_append(out, (int)max, " [");
+        jim_hex(n, e->levels, 4);
+        jim_str_append(out, (int)max, n);
+        jim_str_append(out, (int)max, " ");
+        jim_hex(n, e->context, 8);
+        jim_str_append(out, (int)max, n);
+        jim_str_append(out, (int)max, "]");
+    }
 }
 
 /* Main loop only; its texts off the stack (the main loop's worst case: docs/plans/audio-stack.md). */
