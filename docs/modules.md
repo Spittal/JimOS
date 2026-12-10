@@ -302,11 +302,11 @@ defaults filled in.
 
 | | |
 |---|---|
-| What it is | The page of the synth channel's play style: it shows the envelope, the play mode, glide, unison and bend range the core keeps, and asks for changes through the play-style service. No audio. |
+| What it is | The page of the synth channel's play style: it shows the settings the core keeps (play mode, glide, velocity, the voice count and the rest), asks for changes through the play-style service, and supplies the envelope's curve and the tuning ("The envelope's curve", below). No audio. |
 | Its place and keys | Synth mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place; with none the notes play with the settings as they are. |
 | Settings of its own | none |
 | Capabilities it typically declares | `play-style` |
-| What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks; never `process`. |
+| What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `background` (where it asks for a curve), `draw` or the kit's blocks; never `process`. |
 
 **`drum-play-style`**
 
@@ -895,6 +895,159 @@ static void handle_event(void *state, const jim_event *event)
 - With no play-style module installed, T2 says so and notes play with the settings the channel has.
 - Test either kind against `jim/play_style_host.h`: a play style for a host without the core, which the runner uses
   too (`JIM_HOST_EVENT_PLAY_STYLE` in a runner's timeline sets a setting).
+
+### The envelope's curve
+
+The synth channel's envelope is not four settings: it is a **curve** a play-style module supplies (`jim/dsp/curve.h`;
+E292). The module describes level over time beforehand, off the audio path, from any maths it likes; the shared
+voices play it back, the same in every instrument on the channel. JimOS's own page makes an ADSR; yours can make
+anything the format holds.
+
+**The format** (`jim_curve`, 100 bytes): up to 8 segments, the *held* ones first, then the *released* ones.
+
+```c
+typedef struct jim_curve_segment {
+    q31 target;      /* the level it goes to: 0..Q31_MAX (HOLD: 0) */
+    q31 rate;        /* how fast, by kind (below) */
+    uint8_t kind;    /* JIM_CURVE_LINE, _FALL, _EASE, _HOLD */
+    uint8_t zero[3]; /* 0 */
+} jim_curve_segment;
+typedef struct jim_curve {
+    jim_curve_segment segment[8]; /* the held ones, then the released ones; the rest zero */
+    uint8_t held;                 /* 1..7 */
+    uint8_t released;             /* 1 or more; held + released at most 8 */
+    uint8_t loop;                 /* 0: wait after the last held segment; 1..held: go round again from that segment */
+    uint8_t zero;                 /* 0 */
+} jim_curve;
+```
+
+A segment goes from wherever the level is to its `target`. The voices take a step every control tick: 32 frames,
+1378.125 a second (0.73 ms).
+
+| Kind | What it does | `rate` | Make it with |
+|---|---|---|---|
+| `JIM_CURVE_LINE` | a straight line, up or down; ends exactly on the target | the step a tick, 25971 (full scale in 60 s) to `Q31_MAX` (at once) | `jim_curve_line_step(us)`: full scale in `us` |
+| `JIM_CURVE_FALL` | an exponential fall towards the target; a level at or below the target goes straight to it | the factor a tick, 0 to 2147304254 | `jim_curve_fall_factor(us)`: 60 dB in `us`, 5 ms to 60 s |
+| `JIM_CURVE_EASE` | the same from either side: a level below the target rises to it as a capacitor charges | as FALL | `jim_curve_fall_factor(us)` |
+| `JIM_CURVE_HOLD` | the level stays where it is | ticks, 1 to 65535 (47.5 s) | `jim_curve_hold_ticks(us)` |
+
+- A FALL or an EASE ends, the level exactly the target, when it is within -80 dB of full scale of it: for a move of
+  the whole scale about a third longer than the time you gave `jim_curve_fall_factor` (the time to -60 dB).
+- **Key down**: the held segments play in order from the level the voice is at (0 for a new voice). After the last:
+  with `loop` 0 the level waits at that segment's target until the key is released (so it can't be a HOLD); with
+  `loop` n the held part goes round again from segment n (counted from 1).
+- **Key up**, at any moment: the first released segment, from the level the voice is at, so nothing jumps. The last
+  released segment's target must be 0 (and it can't be a HOLD): the voice ends when it gets there.
+- A new note on a sounding voice (mono's retrigger, a voice taken) starts the held part again from the level it is at.
+- The exact arithmetic, the same on every target, is `jim_curve_step` in the header.
+
+**A worked example: an ADSR.** Attack 10 ms, decay 300 ms to 60 %, release 500 ms:
+
+```c
+#include "jim/dsp/curve.h"
+
+static void adsr(jim_curve *c)
+{
+    *c = (jim_curve){ .held = 2, .released = 1 };                     /* loop 0: wait at the sustain level */
+    c->segment[0] = (jim_curve_segment){ Q31_MAX, jim_curve_line_step(10000), JIM_CURVE_LINE, { 0 } };
+    c->segment[1] = (jim_curve_segment){ Q31_MAX / 10 * 6, jim_curve_fall_factor(300000), JIM_CURVE_FALL, { 0 } };
+    c->segment[2] = (jim_curve_segment){ 0, jim_curve_fall_factor(500000), JIM_CURVE_FALL, { 0 } };
+}
+```
+
+`jim_curve_classic(&c, rise, fall, level, end)` makes exactly this shape from four knob values (0 to 32767, the
+times exponential in the knob: the attack 1 ms to 10 s, the falls 5 ms to 10 s); `jim_curve_line_knob_us` and
+`jim_curve_fall_knob_us` give those knobs' times for a page to show.
+
+**One that is not an ADSR**: nothing for 200 ms, a soft rise, then a pulse between full and a quarter for as long
+as the key is held (`modules/swell` is this, with four knobs):
+
+```c
+static void swell(jim_curve *c)
+{
+    const q31 pulse = jim_curve_fall_factor(150000);
+    *c = (jim_curve){ .held = 4, .released = 1, .loop = 3 };          /* after segment 4, round again from 3 */
+    c->segment[0] = (jim_curve_segment){ 0, jim_curve_hold_ticks(200000), JIM_CURVE_HOLD, { 0 } };
+    c->segment[1] = (jim_curve_segment){ Q31_MAX, jim_curve_fall_factor(400000), JIM_CURVE_EASE, { 0 } };
+    c->segment[2] = (jim_curve_segment){ Q31_MAX / 4, pulse, JIM_CURVE_EASE, { 0 } };
+    c->segment[3] = (jim_curve_segment){ Q31_MAX, pulse, JIM_CURVE_EASE, { 0 } };
+    c->segment[4] = (jim_curve_segment){ 0, jim_curve_fall_factor(800000), JIM_CURVE_FALL, { 0 } };
+}
+```
+
+**Asking for it.** Keep the curve in your state (the core copies it from your own memory) and ask from
+`background()` (or `idle()`), never from `handle_event()`:
+
+```c
+static void background(void *state)                     /* every main-loop pass, your page shown or not */
+{
+    page *p = state;
+    const jim_play_style_status *st = p->style->state;
+    const uint32_t serial = st->serial;
+    if (!p->reshape && serial == p->seen) {
+        return;                                         /* nothing changed: two loads and a compare */
+    }
+    make(&p->curve, st->setting);                       /* from your four settings, or anything else */
+    const int same = st->curve && jim_curve_same(st->curve, &p->curve);
+    if (st->serial != serial) {
+        return;                                         /* it changed while you read: next pass */
+    }
+    if (same || jim_play_style_set_curve(p->style, &p->curve) == 0) {
+        p->reshape = 0;
+        p->seen = serial;
+    }
+}
+```
+
+- `jim_play_style_set_curve` returns 0 (asked) or -1: not from the main loop (an isolated module: not from `idle()`
+  or `background()`), the drum channel, or a curve `jim_curve_ok` refuses (a count, a kind, a level or a rate out of
+  range, a nonzero spare byte). The core checks it again and keeps the old curve if it fails.
+- It arrives before a later chunk of audio, a main-loop pass or more after the change. Notes that are sounding go on
+  from the same place on the new curve.
+- **Make the curve whenever the play style's `serial` moved, and compare** (as above), not only when your own knob
+  turned: a sound loaded brings its settings and its curve, and one saved with another play-style module brings a
+  curve that isn't yours. The curve is saved with the sound.
+- **Your settings are the row's first four** (`JIM_PLAY_STYLE_OWN`): the core keeps them and saves them with the
+  sound and plays nothing by them. They mean what your module says (JimOS's page: attack, decay, sustain, release;
+  swell: delay, rise, pulse, release). Another play style chosen on the same sound reads the same four its own way.
+- With no play-style module installed the channel keeps the curve it has.
+
+**The limits.**
+
+- At most 8 segments, held and released together; a level is 0 to full scale (no negative levels).
+- A step every 0.73 ms: a LINE of one tick is the fastest change. A segment lasts at most 60 s (a HOLD 47.5 s).
+- **The module is never asked about a note.** Every note of the channel plays the same curve. What differs a note
+  is the core's: its level (velocity, key tracking: settings 11 and 13) and how fast the curve plays (settings 12
+  and 14: one of 49 speeds from 1/16 to 4 times). A shape that is random each note, or depends on the keys held,
+  needs a rule built into the core.
+- One curve a channel: the level of each voice. An instrument's other envelopes (a filter's) are its own.
+- An instrument that doesn't use the shared voices (`jim/dsp/voice.h`) plays the curve only if it reads it itself.
+
+### The tuning
+
+The synth channel's tuning is the other shape (`jim_tuning`, `jim/dsp/voice.h`), asked for the same way with
+`jim_play_style_set_tuning` (the same rules: your own memory, from `background()` or `idle()`, checked by
+`jim_tuning_ok`, saved with the sound):
+
+```c
+typedef struct jim_tuning {
+    int16_t offset[12]; /* added to every C, C sharp, ... B: tenths of a cent, -12000..12000 */
+    int16_t reference;  /* added to every note: 0 is A = 440 Hz (432 Hz: -318; 442 Hz: 79; 415 Hz: -1013) */
+    int16_t zero;       /* 0 */
+} jim_tuning;
+```
+
+- All zero (the default) is twelve-tone equal temperament at A = 440 Hz.
+- A note's pitch is its equal-tempered one plus its class's offset plus the reference, to 1/256 semitone (0.39
+  cent), taken when the note starts: a held note keeps its pitch when the tuning changes.
+- The table repeats every octave: twelve notes, not a pitch for each of 128 keys.
+- Read it whole in the main loop as any shape: read `shapes` (it changes only when the curve or the tuning did),
+  copy, read `shapes` again.
+
+`modules/playstyle` (JimOS's page: three pages, the ADSR, the tuning with its scales) and `modules/swell` (the
+smallest play style with its own curve, 170 lines, the page drawn by the core from four parameters, not in the
+default set) are the two to read. `./jimos module check modules/swell` runs swell's tests;
+`./jimos module install modules/swell --target device` puts it on a unit, shift + T2 chooses it.
 
 ## Drawing
 

@@ -12408,3 +12408,47 @@ a root, the help, the first page on reopening, and each sound keeping its own. N
 play-style-touch, play-style-tuning, play-style-tuning-fine: looked at.
 
 **Result.** `scripts/check.sh --device` and `./jimos test` (81 sessions) pass.
+
+## E296: A second play style with its own curve, and the author's documentation (2026-12-09, play-style lane)
+
+**Question.** Can someone outside the core give the synth channel an envelope that is not an ADSR, isolated, with
+only what docs/modules.md says?
+
+**Built.** `modules/swell` (169 lines; not in the default set): a synth play style whose curve is a delay (HOLD), a
+soft rise (EASE to full), a pulse while the key is held (EASE to a quarter, EASE to full, `loop` 3) and a release
+(FALL to nothing). Its four knobs are the play style's first four settings, read its own way. No `draw()`: the page
+is the core's blocks from its four parameters, the values in words by `show()`. It makes the curve in
+`background()` whenever the play style's serial moved and asks for it if the core plays another, as JimOS's page
+does.
+
+**Isolated.** It declares only `play-style` and loads isolated in the simulator (`module: loaded org.jimos.swell
+(disk), isolated`). Its module file for the unit (mkjmod, Blackfin): 2232 bytes (code 908, rodata 376), 10 imports,
+all in the export table as it was after E295 (no export added for it); stacks init 0, handle_event 120 (of 276),
+background 88 (of 128), show 104.
+
+**Tests.** `modules/swell/tests/test_swell.c`, on the host and in the Blackfin simulator: the curve is asked a pass
+after the start and after each change, never when nothing changed; `jim_curve_ok` passes it; played with
+`jim_curve_tick` the level is nothing for the delay's ticks, rises to full, goes to a quarter and back twice over
+while held, and ends after the release; released during the delay it is silent at once. The two curves
+docs/modules.md writes out are built there as written and pass `jim_curve_ok` (the ADSR's attack of 10 ms is full
+on the 13th tick). `tests/ui/play_style_swell.jss`: installed as a file, chosen with shift + T2, its blocks; with
+gears (which knows nothing of it) a key held is silent 600 ms into a 1 s delay and sounds at 1.3 s; back on JimOS's
+page the same four settings are attack, decay, sustain and release again and a note sounds at once. Golden
+play-style-swell: looked at.
+
+**Seen on the way.** The four own settings are shared by whichever play style is chosen: swell's delay at its top
+is JimOS's attack at 10 s when the owner goes back. That is the design as decided (the core keeps four values and
+plays nothing by them); a play style that wanted its own would need settings kept by module, which the play style
+doesn't have. For the owner.
+
+`./jimos module build DIR` fails for every module since E300 (`mkjmod: refused: unknown field 'computed'`: the verb
+hands mkjmod the manifest with its computed fields, which mkjmod's field check now refuses; `modules/trim` fails the
+same way). Not this lane's: the module file above was made with `tools/mkjmod.py build` as the tree's own build
+does. For the types lane.
+
+**Docs.** docs/modules.md, "The envelope's curve" and "The tuning": the format, each kind with its range and the
+function that makes its rate, what key down and key up do, a worked ADSR and the pulse above, how and where to ask,
+the limits (8 segments, a step every 0.73 ms, never asked about a note, one curve a channel). The settings table
+(E293) is above it. docs/plans/play-style.md: built, and what MPE needs from the event and the voice code.
+
+**Result.** `scripts/check.sh --device` and `./jimos test` (82 sessions) pass.

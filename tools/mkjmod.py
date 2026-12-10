@@ -199,14 +199,15 @@ TYPES = {
         calls="`init` each time it opens, `handle_event` (every turn as `JIM_EVENT_TURN`, taps, shown), `draw`, "
               "`idle`, `animating`, all in the main loop; never `process`."),
     "synth-play-style": dict(
-        what="The page of the synth channel's play style: it shows the envelope, the play mode, glide, unison and "
-             "bend range the core keeps, and asks for changes through the play-style service. No audio.",
+        what="The page of the synth channel's play style: it shows the settings the core keeps (play mode, glide, "
+             "velocity, the voice count and the rest), asks for changes through the play-style service, and supplies "
+             "the envelope's curve and the tuning (\"The envelope's curve\", below). No audio.",
         place="Synth mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place; "
               "with none the notes play with the settings as they are.",
         keys={},
         capabilities=("play-style",),
-        calls="`init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks; never "
-              "`process`."),
+        calls="`init`, `handle_event` (turns, taps, the keys it asks for, shown), `background` (where it asks for a "
+              "curve), `draw` or the kit's blocks; never `process`."),
     "drum-play-style": dict(
         what="The page of the drum channel's play style: the dynamic envelope over each hit.",
         place="Drum mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place.",

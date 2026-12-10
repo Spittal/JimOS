@@ -79,6 +79,7 @@ add_subdirectory(modules/stack)
 add_subdirectory(modules/clock)   # E278: the unit's date and time, shown and set (the time-set service)
 add_subdirectory(modules/status)  # ADR 0020: the example of the services, a utility; not in the default set
 add_subdirectory(modules/trim)    # E300: the example of the master-secondary type; not in the default set
+add_subdirectory(modules/swell)   # E296: the example of a second synth play style (its own curve); not in the default set
 # ADR 0018: the default set: the modules an image (and the simulator) carries as files and seeds into the storage's
 # modules folder, in the order the lists show them (each kind's list keeps this order: the synths, the drum's, the
 # effects, the note effects, the inputs, the rest). No module is linked into an image.
