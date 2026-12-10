@@ -58,6 +58,7 @@ jim_transport_status jim_service_transport; /* E257: the audio path's, published
 jim_tracks_status jim_service_tracks MAIN_LOOP_DATA, jim_service_tracks_lent MAIN_LOOP_DATA;
 jim_album_status jim_service_album MAIN_LOOP_DATA;
 jim_play_style_status jim_service_play_style[2]; /* E283: the audio path's, published when a setting changes */
+jim_play_shapes jim_service_play_shapes MAIN_LOOP_DATA; /* E292: read when it changes: not in fast memory */
 jim_screen_status jim_service_screen MAIN_LOOP_DATA;
 jim_system_status jim_service_system MAIN_LOOP_DATA;
 
@@ -335,10 +336,42 @@ static int iso_play_style_set(const jim_play_style_service *style, uint32_t sett
                                      JIM_PLAY_STYLE_ACTION(style->state->channel, setting, value)) : -1;
 }
 
-static const jim_play_style_service play_style_tables[2] = { { &jim_service_play_style[0], play_style_set },
-                                                             { &jim_service_play_style[1], play_style_set } };
-static const jim_play_style_service iso_play_style_tables[2] = { { &jim_service_play_style[0], iso_play_style_set },
-                                                                 { &jim_service_play_style[1], iso_play_style_set } };
+/* E292: a shape asked for (the synth channel's alone): checked here, staged and posted by the audio module. From
+ * the main loop only. */
+JIM_COLD static int play_style_set_curve(const jim_play_style_service *style, const jim_curve *curve)
+{
+    return style->state == &jim_service_play_style[0] && !jim_audio_in_path() && jim_curve_ok(curve)
+               ? jim_audio_play_curve(curve) : -1;
+}
+
+JIM_COLD static int play_style_set_tuning(const jim_play_style_service *style, const jim_tuning *tuning)
+{
+    return style->state == &jim_service_play_style[0] && !jim_audio_in_path() && jim_tuning_ok(tuning)
+               ? jim_audio_play_tuning(tuning) : -1;
+}
+
+/* An isolated module's: in its user mode, checked there (so its answer says whether the shape is valid) and written
+ * into the call's queue of asks; the core checks the memory and the shape again after the call (jim_services_ask). */
+JIM_COLD static int iso_play_style_set_curve(const jim_play_style_service *style, const jim_curve *curve)
+{
+    return style->state == &jim_service_play_style[0] && jim_curve_ok(curve) &&
+                   jim_isolate_ask(JIM_ASK_PLAY_CURVE, 0, (void *)(uintptr_t)curve, 0, 0) == JIM_ASKED ? 0 : -1;
+}
+
+JIM_COLD static int iso_play_style_set_tuning(const jim_play_style_service *style, const jim_tuning *tuning)
+{
+    return style->state == &jim_service_play_style[0] && jim_tuning_ok(tuning) &&
+                   jim_isolate_ask(JIM_ASK_PLAY_TUNING, 0, (void *)(uintptr_t)tuning, 0, 0) == JIM_ASKED ? 0 : -1;
+}
+
+static const jim_play_style_service play_style_tables[2] = {
+    { &jim_service_play_style[0], play_style_set, play_style_set_curve, play_style_set_tuning },
+    { &jim_service_play_style[1], play_style_set, play_style_set_curve, play_style_set_tuning }
+};
+static const jim_play_style_service iso_play_style_tables[2] = {
+    { &jim_service_play_style[0], iso_play_style_set, iso_play_style_set_curve, iso_play_style_set_tuning },
+    { &jim_service_play_style[1], iso_play_style_set, iso_play_style_set_curve, iso_play_style_set_tuning }
+};
 
 static const jim_screen_service screen_table = { &jim_service_screen };
 static const jim_screen_set_service screen_set_table = { screen_set_safe_area };
@@ -530,12 +563,23 @@ JIM_COLD static int has_storage(void)
 
 JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
 {
+    const uint32_t caps = jim_os_module_capabilities(who);
+    void *const p = ask->p;
+    if (ask->op == JIM_ASK_PLAY_CURVE || ask->op == JIM_ASK_PLAY_TUNING) { /* E292: a shape of its channel's play style */
+        const int curve = ask->op == JIM_ASK_PLAY_CURVE;
+        if (!(caps & JIM_MODFILE_CAP_PLAY_STYLE) || jim_services_style_channel(who->kind) != 0 ||
+            !jim_isolate_owns(who, p, curve ? (uint32_t)sizeof(jim_curve) : (uint32_t)sizeof(jim_tuning))) {
+            return; /* not declared, not the synth channel's, or not its own memory: nothing read */
+        }
+        if (curve ? jim_curve_ok(p) : jim_tuning_ok(p)) {
+            (void)(curve ? jim_audio_play_curve(p) : jim_audio_play_tuning(p));
+        }
+        return;
+    }
     given_t *g = given_of(who);
     if (!g) {
         return; /* never given a table that asks: its queue wasn't written by one */
     }
-    const uint32_t caps = jim_os_module_capabilities(who);
-    void *const p = ask->p;
     if (ask->op >= JIM_ASK_STORAGE_LIST && ask->op <= JIM_ASK_STORAGE_REMOVE) {
         uint32_t bytes = 0; /* of the module's memory the request reads or writes */
         if (ask->op == JIM_ASK_STORAGE_LIST) {

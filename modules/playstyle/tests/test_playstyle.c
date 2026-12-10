@@ -11,8 +11,9 @@
 
 static jim_rgb565 pixels[320 * 160];
 static const jim_canvas screen = { pixels, 320, 160, 320, 0, 0, 0 };
-static uint64_t state[8];
+static uint64_t state[24];
 static jim_play_style_host style;
+#define PAGE_SETTINGS 8u /* the first page's and its shift layer's */
 
 static void fresh(void)
 {
@@ -21,6 +22,7 @@ static void fresh(void)
     }
     CHECK(jim_engine_playstyle.state_size <= sizeof state);
     jim_play_style_host_init(&style, 0);
+    style.own = 1; /* the four knobs are this module's: the host makes no curve from them, the module asks */
     jim_module_config config = { .max_frames = 64, .play_style = &style.service };
     jim_engine_playstyle.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
@@ -65,14 +67,14 @@ static int shows(unsigned setting, const char *name, q15 value, const char *want
 static void test_format(void)
 {
     fresh();
-    CHECK(shows(JIM_VOICE_ATTACK, "voice.attack", 0, "1.0 ms"));
-    CHECK(shows(JIM_VOICE_ATTACK, "voice.attack", JIM_VOICE_INITIAL_ATTACK, "4.8 ms"));
-    CHECK(shows(JIM_VOICE_ATTACK, "voice.attack", Q15_MAX, "10 s"));
-    CHECK(shows(JIM_VOICE_DECAY, "voice.decay", JIM_VOICE_INITIAL_DECAY, "2.4 s"));
-    CHECK(shows(JIM_VOICE_RELEASE, "voice.release", JIM_VOICE_INITIAL_RELEASE, "1.7 s"));
-    CHECK(shows(JIM_VOICE_RELEASE, "voice.release", JIM_VOICE_BAR(30), "49 ms"));
-    CHECK(shows(JIM_VOICE_SUSTAIN, "voice.sustain", JIM_VOICE_INITIAL_SUSTAIN, "70%"));
-    CHECK(shows(JIM_VOICE_SUSTAIN, "voice.sustain", Q15_MAX, "100%"));
+    CHECK(shows(JIM_HOST_ATTACK, "voice.attack", 0, "1.0 ms"));
+    CHECK(shows(JIM_HOST_ATTACK, "voice.attack", JIM_CURVE_INITIAL_RISE, "4.8 ms"));
+    CHECK(shows(JIM_HOST_ATTACK, "voice.attack", Q15_MAX, "10 s"));
+    CHECK(shows(JIM_HOST_DECAY, "voice.decay", JIM_CURVE_INITIAL_FALL, "2.4 s"));
+    CHECK(shows(JIM_HOST_RELEASE, "voice.release", JIM_CURVE_INITIAL_END, "1.7 s"));
+    CHECK(shows(JIM_HOST_RELEASE, "voice.release", JIM_VOICE_BAR(30), "49 ms"));
+    CHECK(shows(JIM_HOST_SUSTAIN, "voice.sustain", JIM_CURVE_INITIAL_LEVEL, "70%"));
+    CHECK(shows(JIM_HOST_SUSTAIN, "voice.sustain", Q15_MAX, "100%"));
     CHECK(shows(JIM_VOICE_MODE, "voice.play mode", 0, "poly"));
     CHECK(shows(JIM_VOICE_MODE, "voice.play mode", 10922, "mono"));
     CHECK(shows(JIM_VOICE_MODE, "voice.play mode", 21845, "legato"));
@@ -91,7 +93,7 @@ static void test_descriptor(void)
     CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH_PLAY_STYLE);
     CHECK(m->process == 0);
     CHECK_EQ_I(m->endless, 0xFFu);
-    for (unsigned s = 0; s < JIM_VOICE_SETTINGS; s++) {
+    for (unsigned s = 0; s < PAGE_SETTINGS; s++) {
         const char *name = m->params[s].name;
         CHECK(name != 0);
         unsigned length = 0;
@@ -133,8 +135,8 @@ static void test_draw(void)
     CHECK(jim_str_equal(recorded("voice.bend range"), "2 st"));
     shift(0);
     /* the extremes draw without leaving the screen's rows (the canvas clips; nothing to see but no fault) */
-    for (unsigned s = 0; s < JIM_VOICE_SETTINGS; s++) {
-        jim_play_style_host_set(&style, s, s == JIM_VOICE_SUSTAIN ? 0 : Q15_MAX);
+    for (unsigned s = 0; s < PAGE_SETTINGS; s++) {
+        jim_play_style_host_set(&style, s, s == JIM_HOST_SUSTAIN ? 0 : Q15_MAX);
     }
     jim_ui_begin();
     jim_engine_playstyle.draw(state, &screen);
@@ -146,15 +148,15 @@ static void test_draw(void)
 static void test_turns(void)
 {
     fresh();
-    jim_play_style_host_set(&style, JIM_VOICE_SUSTAIN, (q15)(70 * Q15_MAX / 100));
-    send(JIM_EVENT_TURN, 0, JIM_VOICE_SUSTAIN, 1);
-    CHECK_EQ_I(style.state.setting[JIM_VOICE_SUSTAIN], 71 * Q15_MAX / 100);
-    send(JIM_EVENT_TURN, 0, JIM_VOICE_SUSTAIN, -3);
-    CHECK_EQ_I(style.state.setting[JIM_VOICE_SUSTAIN], 68 * Q15_MAX / 100);
-    send(JIM_EVENT_TURN, 0, JIM_VOICE_SUSTAIN, 100);
-    CHECK_EQ_I(style.state.setting[JIM_VOICE_SUSTAIN], Q15_MAX);
-    send(JIM_EVENT_TURN, 0, JIM_VOICE_SUSTAIN, -120);
-    CHECK_EQ_I(style.state.setting[JIM_VOICE_SUSTAIN], 0);
+    jim_play_style_host_set(&style, JIM_HOST_SUSTAIN, (q15)(70 * Q15_MAX / 100));
+    send(JIM_EVENT_TURN, 0, JIM_HOST_SUSTAIN, 1);
+    CHECK_EQ_I(style.state.setting[JIM_HOST_SUSTAIN], 71 * Q15_MAX / 100);
+    send(JIM_EVENT_TURN, 0, JIM_HOST_SUSTAIN, -3);
+    CHECK_EQ_I(style.state.setting[JIM_HOST_SUSTAIN], 68 * Q15_MAX / 100);
+    send(JIM_EVENT_TURN, 0, JIM_HOST_SUSTAIN, 100);
+    CHECK_EQ_I(style.state.setting[JIM_HOST_SUSTAIN], Q15_MAX);
+    send(JIM_EVENT_TURN, 0, JIM_HOST_SUSTAIN, -120);
+    CHECK_EQ_I(style.state.setting[JIM_HOST_SUSTAIN], 0);
     CHECK_EQ_I(style.state.setting[JIM_VOICE_MODE], 0);
     send(JIM_EVENT_TURN, 0, JIM_VOICE_MODE, 1);
     CHECK_EQ_I(style.state.setting[JIM_VOICE_MODE], Q15_MAX / 3);
@@ -164,20 +166,86 @@ static void test_turns(void)
     CHECK_EQ_I(style.state.setting[JIM_VOICE_MODE], Q15_MAX);
     const uint32_t serial = style.state.serial;
     send(JIM_EVENT_TURN, 0, JIM_VOICE_MODE, 1); /* at its end: nothing asked */
-    send(JIM_EVENT_TURN, 0, JIM_VOICE_SETTINGS, 1); /* no such setting */
+    send(JIM_EVENT_TURN, 0, PAGE_SETTINGS, 1); /* no such setting */
     CHECK_EQ_I(style.state.serial, serial);
     /* without the service (a host that gives none) it draws and takes turns without a fault */
     jim_module_config none = { .max_frames = 64 };
     jim_engine_playstyle.init(state, &none);
-    send(JIM_EVENT_TURN, 0, JIM_VOICE_ATTACK, 1);
+    send(JIM_EVENT_TURN, 0, JIM_HOST_ATTACK, 1);
     jim_ui_begin();
     jim_engine_playstyle.draw(state, &screen);
     CHECK(jim_str_equal(recorded("voice.layer"), "envelope"));
 }
 
+/* E292: the envelope is the page's idea. Whenever the play style changed (a knob turned, a sound loaded) the page
+ * makes the classic curve from its four values at the next background() and, if the core plays another, asks for
+ * it; the curve asked for is the one the four-stage envelope was (jim_curve_classic of the knobs as they are). */
+static void test_curve(void)
+{
+    fresh();
+    jim_curve want;
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, 0); /* the channel's curve is already the one its four make: nothing asked */
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, 0);
+    /* a sound loaded with another curve (saved between a turn and its curve, or made by another play-style module):
+     * the page's four rule, at the next pass */
+    jim_curve other = style.curve;
+    other.segment[0].rate = JIM_CURVE_STEP_MIN;
+    CHECK_EQ_I(jim_play_style_host_set_curve(&style, &other), 0);
+    style.curves_set = 0;
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, 1);
+    jim_curve_classic(&want, style.state.setting[0], style.state.setting[1], style.state.setting[2],
+                      style.state.setting[3]);
+    CHECK(jim_curve_same(&style.curve, &want));
+    jim_engine_playstyle.background(state);
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, 1);
+    style.curves_set = 0;
+    send(JIM_EVENT_TURN, 0, JIM_HOST_ATTACK, 5);
+    CHECK_EQ_I(style.curves_set, 0); /* not from an event: a shape is asked from the main loop */
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, 1);
+    jim_curve_classic(&want, style.state.setting[0], style.state.setting[1], style.state.setting[2],
+                      style.state.setting[3]);
+    CHECK(jim_curve_same(&style.curve, &want));
+    CHECK(!jim_curve_same(&style.curve, &(jim_curve){ .held = 2, .released = 1 }));
+    CHECK_EQ_I(style.state.setting[0], 22 * Q15_MAX / 100);
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, 1); /* once a turn */
+    send(JIM_EVENT_TURN, 0, JIM_HOST_SUSTAIN, -70);
+    send(JIM_EVENT_TURN, 0, JIM_HOST_RELEASE, -200);
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, 2);
+    jim_curve_classic(&want, (q15)(22 * Q15_MAX / 100), JIM_CURVE_INITIAL_FALL, 0, 0);
+    CHECK(jim_curve_same(&style.curve, &want));
+    CHECK_EQ_I(style.curve.segment[1].target, 0);
+    send(JIM_EVENT_TURN, 0, JIM_HOST_RELEASE, -1); /* at its end: nothing changed, nothing asked */
+    send(JIM_EVENT_TURN, 0, JIM_VOICE_MODE, 1);    /* not the envelope's */
+    send(JIM_EVENT_TURN, 0, JIM_VOICE_GLIDE, 9);
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, 2);
+    CHECK_EQ_I(style.refused, 0);
+    /* over the knobs' whole travel the curve is one the core takes */
+    for (int e = 0; e < 4; e++) {
+        for (int step = 0; step < 101; step++) {
+            send(JIM_EVENT_TURN, 0, (uint8_t)e, 1);
+            jim_engine_playstyle.background(state);
+        }
+        for (int step = 0; step < 101; step += 7) {
+            send(JIM_EVENT_TURN, 0, (uint8_t)e, -7);
+            jim_engine_playstyle.background(state);
+        }
+    }
+    CHECK_EQ_I(style.refused, 0);
+    CHECK(style.curves_set > 300);
+}
+
 int main(void)
 {
     test_print("test_playstyle\n");
+    RUN(test_curve);
     RUN(test_format);
     RUN(test_descriptor);
     RUN(test_draw);

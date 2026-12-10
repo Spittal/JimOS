@@ -90,7 +90,7 @@ static void test_lofi(void)
 int main(void)
 {
     test_print("test_engine_hottub\n");
-    CHECK(jim_engine_hottub.state_size <= 1536u); /* the synth's fast share (docs/memory.md) */
+    CHECK(jim_engine_hottub.state_size <= 1664u); /* the synth's fast share (docs/memory.md) */
     RUN(test_chords);
     RUN(test_lofi);
     return test_summary();

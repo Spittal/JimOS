@@ -17,7 +17,15 @@
  *     MODU  a modulator (2026-12-04), in the list's order: as MODL (`place` its row, 0..7), then u8 off, i8 its
  *           target's place in this sound (0 the source, 1..8 an effect; -1 none), i8 the target's parameter (-1 none),
  *           i8 the target's unit (-1: this sound's; a unit: that unit's place, as the master's modulators may)
- *     VOIC  the voice bank (T2, ADR 0009; optional): u8 count (8), the settings as q15 (i16)
+ *     VOIC  the synth channel's play style (T2, ADR 0009; optional): u8 count (8), its first eight settings as q15
+ *           (i16). E292: the first four are the play-style page's own knobs; a file with no CURV is from before the
+ *           envelope was a curve, and its curve is the classic one of those four (jim_curve_classic).
+ *     VOI2  its settings from the ninth on (E293; optional): u8 count (1..8), the settings as q15 (i16). Without it
+ *           they are at their defaults.
+ *     CURV  the envelope's curve (E292, jim/dsp/curve.h; optional): u8 held, u8 released, u8 loop, then for each
+ *           segment u8 kind, i32 target, i32 rate. One that isn't valid (jim_curve_ok) makes the file malformed.
+ *     TUNE  the tuning (E293, jim/dsp/voice.h's jim_tuning; optional): twelve i16 offsets, i16 reference, in tenths
+ *           of a cent. Without it: equal temperament.
  *     DENV  the dynamic envelope (drum mode's T2, E163; optional): u8 count (4), the settings as q15 (i16), in
  *           jim/dsp/drum_env.h's order (attack, middle, release, region)
  *
@@ -29,6 +37,7 @@
 
 #include <stdint.h>
 
+#include "jim/dsp/voice.h" /* the play style's shapes */
 #include "jim/module.h"
 #include "jim/os.h"
 
@@ -78,7 +87,11 @@ typedef struct jim_sound {
     uint8_t channel; /* JIM_SOUND_SYNTH or JIM_SOUND_DRUM */
     uint8_t count;   /* modules: the source first */
     uint8_t has_voice;                /* the voice bank is kept with the sound (a source playing the shared voice) */
-    int16_t voice[JIM_PARAM_COUNT];   /* its settings, q15 (jim/dsp/voice.h's order) */
+    uint8_t voice_count;              /* how many of its settings the file had (8: VOIC alone); encoding writes them all */
+    int16_t voice[JIM_PLAY_STYLE_MAX]; /* its settings, q15 (jim/dsp/voice.h's order) */
+    uint8_t has_curve, has_tuning;    /* E292: the play style's shapes kept with it (a file from before has neither) */
+    jim_curve curve;
+    jim_tuning tuning;
     uint8_t has_drum_env;             /* E163: the dynamic envelope is kept with the sound (a drum) */
     int16_t drum_env[4];              /* its settings, q15 (jim/dsp/drum_env.h's order) */
     jim_sound_module modules[JIM_SOUND_MODULES];

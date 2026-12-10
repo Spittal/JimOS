@@ -53,7 +53,11 @@ int jim_audio_settling(void);
  * is full. And the transport's state as published, a consistent copy. Main loop. */
 int jim_audio_post(uint8_t type, int32_t value);
 /* E283: a channel's whole play style asked for (a sound loaded): 0, or -1 (try again next pass). Main loop. */
-int jim_audio_play_style_all(unsigned channel, const q15 *values, unsigned count);
+int jim_audio_play_style_all(unsigned channel, const q15 *values, unsigned count, const jim_play_shapes *shapes);
+/* E292: the synth channel's curve, or its tuning, asked for (the play-style service; main loop): staged for the
+ * reducer and posted. The shape is one jim_curve_ok or jim_tuning_ok passed. 0, or -1 (the queue is full). */
+int jim_audio_play_curve(const jim_curve *curve);
+int jim_audio_play_tuning(const jim_tuning *tuning);
 void jim_audio_state(jim_transport_status *out);
 /* E246: the input channel's state as published (the core's own: state.h), a consistent copy. Main loop. */
 void jim_audio_input(jim_input_state *out);

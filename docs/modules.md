@@ -838,12 +838,15 @@ typedef struct hum_state {
 jim_play_style_open(&s->style, config ? config->play_style : 0);      /* in init, after jim_voices_init */
 
 if (jim_play_style_changed(&s->style)) {                              /* at the start of handle_event() */
-    follow(s, jim_voices_follow(&s->shared, s->style.state->setting)); /* your own handling of the voices' news */
+    follow(s, JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state));     /* your own handling of the voices' news */
 }
 if (jim_play_style_changed(&s->style)) {                              /* at the start of process() */
-    (void)jim_voices_follow(&s->shared, s->style.state->setting);     /* the settings alone: a shallow call */
+    (void)JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state);          /* the play style alone: shallow calls */
 }
 ```
+
+- `JIM_PLAY_STYLE_FOLLOW` gives the voices the state's settings (`jim_voices_follow`) and, when they changed, its
+  shapes: the envelope's curve and the tuning (`jim_voices_shapes`; E292).
 
 - A drum calls `jim_drum_env_follow(&s->shape, s->style.state->setting)` in both places.
 - Without the capability (or in a host that gives no play style) the reader never reports a change, and the

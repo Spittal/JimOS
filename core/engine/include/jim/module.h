@@ -711,19 +711,25 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
  * the synth channel's for a synth and a synth play style, the drum channel's for a drum and a drum play style; null
  * for any other type, and for a module that didn't declare the capability.
  *
- * The state is a row of settings, each a Q15 value 0..Q15_MAX, `count` of them. What each means is the channel's:
+ * The state is a row of settings, each a Q15 value 0..Q15_MAX, `count` of them, and for the synth channel two shapes
+ * beside it: the envelope's curve and the tuning. What each means is the channel's:
  *
- *   The synth channel (count 8; jim/dsp/voice.h's jim_voice_setting, played by jim_voices):
- *     0 attack      default 5570    0..Q15_MAX: 1 ms .. 10 s, exponential in the value (jim_voice_shown: microseconds)
- *     1 decay       default 26541   5 ms .. 10 s to -60 dB, towards the sustain level
- *     2 sustain     default 22936   the level held, linear: 0 .. 1
- *     3 release     default 25230   5 ms .. 10 s to -60 dB
+ *   The synth channel (jim/dsp/voice.h's jim_voice_setting, played by jim_voices):
+ *     0..3 the play-style module's own four values: the core keeps them (and saves them with the sound) and plays
+ *          nothing by them. JimOS's page (modules/playstyle) keeps its attack, decay, sustain and release knobs
+ *          there (defaults 5570, 26541, 22936, 25230) and makes the curve from them.
  *     4 play mode   default 0       a choice of four, at i * Q15_MAX / 3: 0 poly, 10922 mono, 21844 legato, 32767
  *                                   unison (a value between two is the nearer)
- *     5 glide       default 0       0: off; otherwise a time constant of 5 ms .. 2 s
+ *     5 glide       default 0       0: off; otherwise a time of 5 ms .. 2 s
  *     6 unison      default 9830    the detune between unison's outer voices and the note: 0 .. 50 cents
  *     7 bend range  default 2621    0 .. 24 semitones, rounded to whole ones (the default: 2)
- *   The drum channel (count 4; jim/dsp/drum_env.h's jim_drum_env_setting, the dynamic envelope over each hit):
+ *   The synth channel's curve (`curve`, jim/dsp/curve.h's jim_curve): the envelope every voice plays: level over time
+ *     while the key is held, where it waits, level over time after the release. Default: the classic four-stage
+ *     curve (jim_curve_classic) at the four defaults above.
+ *   The synth channel's tuning (`tuning`, jim/dsp/voice.h's jim_tuning): twelve offsets from equal temperament and a
+ *     reference, in tenths of a cent. Default: all 0 (twelve-tone equal temperament, A = 440 Hz).
+ *   The drum channel (count 4; jim/dsp/drum_env.h's jim_drum_env_setting, the dynamic envelope over each hit; no
+ *   curve and no tuning: both null):
  *     0 attack      default 32767   the level at the hit's start, linear: 0 .. 1
  *     1 middle      default 32767   the plateau's level
  *     2 release     default 32767   the level at the hit's end
@@ -734,35 +740,67 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
  * (`count` grows, up to JIM_PLAY_STYLE_MAX): a module reads the ones it knows and never minds a larger count.
  *
  * Reading. The core publishes the state before each chunk, so in process() and handle_event() it holds still. `serial`
- * changes (and is never 0) whenever a setting changed: an instrument keeps a jim_play_style_reader in its state and
- * asks jim_play_style_changed at the start of handle_event() and of process(): one load and a compare when nothing
- * changed, and the settings applied (jim_voices_follow, jim_drum_env_follow) before the next note when something did.
- * In process() a synth calls jim_voices_follow and nothing more (the call is shallow; process()'s stack is counted):
- * what a change leaves for the voices is theirs at the next control tick, and the news it returns is still there for
- * the next event's own follow. A host without the core (the runner, a test) gives jim/play_style_host.h's.
- * In the main loop (draw) a setting is one 16-bit load: always a whole value.
+ * changes (and is never 0) whenever a setting or a shape changed: an instrument keeps a jim_play_style_reader in its
+ * state and asks jim_play_style_changed at the start of handle_event() and of process(): one load and a compare when
+ * nothing changed, and the play style applied before the next note when something did:
+ *     JIM_PLAY_STYLE_FOLLOW(&voices, reader.state);    (or jim_drum_env_follow)
+ * `shapes` changes (and is never 0) only when the curve or the tuning did, so a setting's change doesn't make the
+ * voices take the curve again. In process() a synth does that and nothing more (the call is shallow;
+ * process()'s stack is counted): what a change leaves for the voices is theirs at the next control tick, and the news
+ * it returns is still there for the next event's own follow. A host without the core (the runner, a test) gives
+ * jim/play_style_host.h's. In the main loop (draw, idle) a setting is one 16-bit load: always a whole value; a shape
+ * is many words, so read `serial`, copy or compare the shape, and read `serial` again: unchanged, it was whole.
  *
  * Asking. `set` asks for one setting; the core checks it (a setting the channel doesn't have: refused, -1; a value
  * out of range: kept within 0..Q15_MAX) and the reducer applies it before the next chunk, in the order asked. 0:
- * asked. From any callback. The settings are saved with the sound and come back with it: a sound loaded changes
- * them as a request does, and the page shows what the state says, never its own copy. */
+ * asked. From any callback.
+ * `set_curve` and `set_tuning` ask for a whole shape, copied from the caller's memory (an isolated module's: its own
+ * memory, checked): from the main loop only, and an isolated module from idle() or background() only (as storage's
+ * requests); -1 anywhere else, for the drum channel, and for a shape that isn't valid (jim_curve_ok, jim_tuning_ok:
+ * the counts, every level and rate in range). The core checks it again, keeps the old one if it fails, and the
+ * reducer puts it in the state before a later chunk; the voices that are sounding go on from the same place on the
+ * new curve. The module describes the shape beforehand, off the audio path, when its settings change: the core never
+ * asks a module about a note.
+ * The settings and shapes are saved with the sound and come back with it: a sound loaded changes them as a request
+ * does, and the page shows what the state says, never its own copy. */
+typedef struct jim_curve jim_curve;   /* jim/dsp/curve.h */
+typedef struct jim_tuning jim_tuning; /* jim/dsp/voice.h */
 #define JIM_PLAY_STYLE_MAX 16u           /* settings a channel's play style can ever have */
-#define JIM_PLAY_STYLE_SYNTH_SETTINGS 8u /* the synth channel's today (JIM_VOICE_SETTINGS) */
+#define JIM_PLAY_STYLE_SYNTH_SETTINGS 8u /* the synth channel's today */
 #define JIM_PLAY_STYLE_DRUM_SETTINGS 4u  /* the drum channel's today (JIM_DRUM_ENV_SETTINGS) */
+#define JIM_PLAY_STYLE_OWN 4u            /* the synth channel's first settings: the play-style module's own */
 typedef struct jim_play_style_status {
-    volatile uint32_t serial; /* changes with every change of a setting; never 0 */
+    volatile uint32_t serial; /* changes with every change of a setting or a shape; never 0 */
     uint8_t channel;          /* 0: the synth channel's; 1: the drum channel's */
     uint8_t count;            /* how many settings the channel's play style has */
     q15 setting[JIM_PLAY_STYLE_MAX]; /* 0..Q15_MAX each; those from `count` on are 0 */
+    uint16_t shapes;          /* changes with every change of the curve or the tuning; never 0 */
+    const jim_curve *curve;   /* the synth channel's envelope; null for the drum channel */
+    const jim_tuning *tuning; /* the synth channel's tuning; null for the drum channel */
 } jim_play_style_status;
 typedef struct jim_play_style_service {
     const jim_play_style_status *state;
     int (*set)(const struct jim_play_style_service *style, uint32_t setting, int32_t value);
+    int (*set_curve)(const struct jim_play_style_service *style, const jim_curve *curve);
+    int (*set_tuning)(const struct jim_play_style_service *style, const jim_tuning *tuning);
 } jim_play_style_service;
 static inline int jim_play_style_set(const jim_play_style_service *style, uint32_t setting, int32_t value)
 {
     return style ? style->set(style, setting, value) : -1;
 }
+static inline int jim_play_style_set_curve(const jim_play_style_service *style, const jim_curve *curve)
+{
+    return style && curve ? style->set_curve(style, curve) : -1;
+}
+static inline int jim_play_style_set_tuning(const jim_play_style_service *style, const jim_tuning *tuning)
+{
+    return style && tuning ? style->set_tuning(style, tuning) : -1;
+}
+/* A play style's state followed by an instrument's voices (jim/dsp/voice.h): its shapes if they changed, then its
+ * settings. The value is jim_voices_follow's: the voices with news. */
+#define JIM_PLAY_STYLE_FOLLOW(vs, st)                                                                                  \
+    (jim_voices_shapes((vs), (st)->curve, (st)->tuning, (st)->shapes),                                                 \
+     jim_voices_follow((vs), (st)->setting, (st)->count))
 /* An instrument's view of its channel's play style, in its state: jim_play_style_open at init (with config.play_style,
  * which may be null: then nothing ever changes and the instrument plays its own defaults), jim_play_style_changed at
  * the start of handle_event() and process(). */
@@ -775,7 +813,7 @@ static inline void jim_play_style_open(jim_play_style_reader *r, const jim_play_
     r->state = style ? style->state : 0;
     r->seen = 0;
 }
-/* 1 if a setting changed since this was last asked (and the first time): apply `r->state->setting` now. */
+/* 1 if a setting or a shape changed since this was last asked (and the first time): apply `r->state` now. */
 static inline int jim_play_style_changed(jim_play_style_reader *r)
 {
     const jim_play_style_status *state = r->state;

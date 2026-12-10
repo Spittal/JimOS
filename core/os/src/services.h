@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "jim/module.h"
+#include "state.h"
 
 /* The states, as modules read them. Written by services.c (main loop) but for what the audio path decides or measures
  * (audio.c). */
@@ -28,6 +29,9 @@ extern jim_output_status jim_service_output;
 extern jim_transport_status jim_service_transport;
 /* E283: each channel's play style (0 the synth's, 1 the drum's), published by the audio path when one changes. */
 extern jim_play_style_status jim_service_play_style[2];
+/* E292: the synth channel's curve and tuning (the state's own copy: the reducer writes it before a chunk, the
+ * status points into it). */
+extern jim_play_shapes jim_service_play_shapes;
 /* The channel whose play style a module of this type reads or shows (0, 1), or -1: none. */
 int jim_services_style_channel(uint32_t kind);
 /* The screen's and the system's (E258, E259): the main loop's. */
@@ -62,6 +66,8 @@ enum {
     JIM_ASK_SAMPLES_COUNT,    /* text: the folder */
     JIM_ASK_SAMPLES_ENTRY,    /* text: the folder; p: a jim_sample_entry of the module's; a: the index */
     JIM_ASK_SAMPLES_READ,     /* text: the path; p: where to; a: the frame; b: bytes at most */
+    JIM_ASK_PLAY_CURVE,       /* E292: p: a jim_curve of the module's (the play-style service's set_curve) */
+    JIM_ASK_PLAY_TUNING,      /* p: a jim_tuning of the module's */
 };
 #define JIM_ASK_TEXT 96u /* JIM_SAMPLE_PATH_MAX */
 typedef struct jim_ask {

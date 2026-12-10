@@ -41,7 +41,19 @@ jim_drum_env_length
 jim_drum_env_set
 jim_drum_env_start
 
+[jim/dsp/curve.h] the envelope's curve: a play-style module makes one, an instrument's voices play it
+jim_curve_classic
+jim_curve_fall_factor
+jim_curve_fall_knob_us
+jim_curve_hold_ticks
+jim_curve_line_knob_us
+jim_curve_line_step
+jim_curve_ok
+jim_curve_same
+jim_curve_tick_paced
+
 [jim/dsp/voice.h] the shared voice bank: eight voices, glide, unison, bend, the OP-1's voice modes
+jim_tuning_ok
 jim_voice_retune
 jim_voice_shown
 jim_voices_bend
@@ -50,6 +62,8 @@ jim_voices_init
 jim_voices_note_off
 jim_voices_note_on
 jim_voices_set
+jim_voices_set_curve
+jim_voices_set_tuning
 jim_voices_stop
 jim_voices_tick
 

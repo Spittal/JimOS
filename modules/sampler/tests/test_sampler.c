@@ -18,7 +18,7 @@
 #define GOLDEN 0xc87c031du
 
 static uint64_t state[256];
-#define BUDGET 1536u /* the synth source's fast share (docs/memory.md) */
+#define BUDGET 1664u /* the synth source's fast share (docs/memory.md) */
 static uint64_t bulk[(JIM_SAMPLER_CAPACITY * 2u + 8192u) / 8u];
 
 #define LONG 44100u
@@ -65,9 +65,9 @@ static void bank(unsigned which, q15 value)
  * about the region rather than the envelope play with. */
 static void organ(void)
 {
-    bank(JIM_VOICE_ATTACK, 0);
-    bank(JIM_VOICE_SUSTAIN, Q15_MAX);
-    bank(JIM_VOICE_RELEASE, 0);
+    bank(JIM_HOST_ATTACK, 0);
+    bank(JIM_HOST_SUSTAIN, Q15_MAX);
+    bank(JIM_HOST_RELEASE, 0);
 }
 
 /* `frames` frames from `from` in the output (and from `input`, if any), in blocks of 64. */
@@ -483,7 +483,7 @@ static void test_voice_envelope(void)
     run(LONG);
     CHECK_EQ_I(jim_sampler_voices_sounding(state), 0);
     /* a slow attack: the first 10 ms quiet */
-    bank(JIM_VOICE_ATTACK, Q15_MAX / 2);
+    bank(JIM_HOST_ATTACK, Q15_MAX / 2);
     send(JIM_EVENT_NOTE_ON, 60, 127, 0, 0);
     run(4410);
     CHECK(peak(0, 441) < 0x0C000000 && peak(4000, 4410) > 0x0C000000);
@@ -666,7 +666,7 @@ static const jim_event session[] = {
     { .frame = 12500, .type = JIM_EVENT_NOTE_ON, .note = 79, .velocity = 110 },
     { .frame = 16000, .type = JIM_EVENT_NOTE_OFF, .note = 55 },
     { .frame = 16000, .type = JIM_EVENT_PARAM, .param = JIM_SAMPLER_LOOP, .value = Q15_MAX },
-    { .frame = 16000, .type = JIM_HOST_EVENT_PLAY_STYLE, .param = JIM_VOICE_RELEASE, .value = Q15_MAX / 4 },
+    { .frame = 16000, .type = JIM_HOST_EVENT_PLAY_STYLE, .param = JIM_HOST_RELEASE, .value = Q15_MAX / 4 },
     { .frame = 16001, .type = JIM_EVENT_NOTE_ON, .note = 36, .velocity = 127 },
     { .frame = 17000, .type = JIM_HOST_EVENT_PLAY_STYLE, .param = JIM_VOICE_MODE, .value = Q15_MAX / 3 }, /* mono */
     { .frame = 17000, .type = JIM_HOST_EVENT_PLAY_STYLE, .param = JIM_VOICE_GLIDE, .value = Q15_MAX / 3 },

@@ -31,8 +31,9 @@ extern const int32_t jim_log2_fraction[JIM_LOG2_POINTS];
 #define JIM_SLOW_RODATA
 #endif
 #define JIM_VOICE_POINTS 129
-extern const int32_t jim_voice_attack_table[JIM_VOICE_POINTS];
-extern const int32_t jim_voice_fall_table[JIM_VOICE_POINTS];
+extern const int32_t jim_curve_line_table[JIM_VOICE_POINTS];
+extern const int32_t jim_curve_fall_table[JIM_VOICE_POINTS];
 extern const int32_t jim_voice_glide_table[JIM_VOICE_POINTS];
+extern const int32_t jim_voice_glide_rate_table[JIM_VOICE_POINTS];
 
 #endif

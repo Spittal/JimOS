@@ -213,6 +213,14 @@
       "core/os/src/services.c:play_style_set",
       "core/os/src/services.c:iso_play_style_set"
     ],
+    "core/engine/include/jim/module.h set_curve": [
+      "core/os/src/services.c:play_style_set_curve",
+      "core/os/src/services.c:iso_play_style_set_curve"
+    ],
+    "core/engine/include/jim/module.h set_tuning": [
+      "core/os/src/services.c:play_style_set_tuning",
+      "core/os/src/services.c:iso_play_style_set_tuning"
+    ],
     "core/engine/include/jim/module.h list": [
       "core/os/src/services.c:storage_list",
       "core/os/src/services.c:iso_storage_list"
@@ -366,6 +374,14 @@
       "core/os/src/services.c:iso_time_set",
       "core/os/src/services.c:play_style_set",
       "core/os/src/services.c:iso_play_style_set"
+    ],
+    "set_curve": [
+      "core/os/src/services.c:play_style_set_curve",
+      "core/os/src/services.c:iso_play_style_set_curve"
+    ],
+    "set_tuning": [
+      "core/os/src/services.c:play_style_set_tuning",
+      "core/os/src/services.c:iso_play_style_set_tuning"
     ],
     "list": [
       "core/os/src/services.c:storage_list",

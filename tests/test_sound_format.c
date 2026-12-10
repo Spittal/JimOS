@@ -407,6 +407,61 @@ static void test_voice_bank(void)
     CHECK_EQ_I(b.has_voice, 1);
     CHECK_EQ_I(b.voice[0], 7);
     CHECK_EQ_I(b.voice[7], 7007);
+    CHECK_EQ_I(b.has_curve, 0); /* a sound saved before E292: no curve in it (it plays the classic one of its four) */
+    CHECK_EQ_I(b.has_tuning, 0);
+    a.has_voice = 0;
+}
+
+/* E292: the envelope's curve and the tuning kept with a sound's voice bank: CURV and TUNE, read back as written; one
+ * the core wouldn't play isn't written, and one in a file is refused. */
+static void test_shapes(void)
+{
+    a.has_voice = 1;
+    const int32_t plain = encoded();
+    a.has_curve = 1;
+    a.curve = (jim_curve){ .held = 3, .released = 2, .loop = 2 };
+    a.curve.segment[0] = (jim_curve_segment){ .kind = JIM_CURVE_HOLD, .rate = 40 };
+    a.curve.segment[1] = (jim_curve_segment){ .kind = JIM_CURVE_LINE, .target = Q31_MAX, .rate = 1 << 24 };
+    a.curve.segment[2] = (jim_curve_segment){ .kind = JIM_CURVE_EASE, .target = Q31_MAX / 3, .rate = 2000000000 };
+    a.curve.segment[3] = (jim_curve_segment){ .kind = JIM_CURVE_LINE, .target = Q31_MAX / 2, .rate = 1 << 26 };
+    a.curve.segment[4] = (jim_curve_segment){ .kind = JIM_CURVE_FALL, .target = 0, .rate = 2100000000 };
+    CHECK(jim_curve_ok(&a.curve));
+    int32_t n = encoded();
+    CHECK_EQ_I(n, plain + 8 + 3 + 5 * 9); /* tag and length; held, released, loop; a kind, a target and a rate each */
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
+    CHECK_EQ_I(b.has_curve, 1);
+    CHECK(jim_curve_same(&a.curve, &b.curve));
+    CHECK_EQ_I(b.has_tuning, 0);
+    /* the file's curve changed to one the core wouldn't play (no released part): the sound is refused */
+    {
+        uint32_t at = 0;
+        for (uint32_t i = 0; i + 4 <= (uint32_t)n; i++) {
+            if (file[i] == 'C' && file[i + 1] == 'U' && file[i + 2] == 'R' && file[i + 3] == 'V') {
+                at = i;
+            }
+        }
+        CHECK(at != 0);
+        file[at + 8 + 1] = 0;
+        CHECK(jim_sound_decode(&b, file, (uint32_t)n) != JIM_SOUND_OK);
+    }
+    a.curve.segment[1].rate = 0; /* a line that never arrives: not written */
+    CHECK(encoded() < 0);
+    a.has_curve = 0;
+    a.has_tuning = 1;
+    a.tuning = (jim_tuning){ .offset = { 0, -100, 39, 156, -137, -20, -117, 20, -78, -156, 176, -117 },
+                             .reference = -318 };
+    n = encoded();
+    CHECK_EQ_I(n, plain + 8 + 26 + 2); /* twelve offsets and the reference, padded */
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
+    CHECK_EQ_I(b.has_curve, 0);
+    CHECK_EQ_I(b.has_tuning, 1);
+    for (int i = 0; i < 12; i++) {
+        CHECK_EQ_I(b.tuning.offset[i], a.tuning.offset[i]);
+    }
+    CHECK_EQ_I(b.tuning.reference, -318);
+    a.tuning.offset[3] = 12001; /* past an octave: not written */
+    CHECK(encoded() < 0);
+    a.has_tuning = 0;
     a.has_voice = 0;
 }
 
@@ -530,6 +585,7 @@ int main(void)
     RUN(test_round_trip);
     RUN(test_long_path);
     RUN(test_voice_bank);
+    RUN(test_shapes);
     RUN(test_drum_env);
     RUN(test_factory_presets);
     RUN(test_refusals);

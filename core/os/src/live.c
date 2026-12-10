@@ -126,9 +126,13 @@ JIM_COLD static uint32_t signature(void)
         const int now = jim_sounds_current(unit);
         uint32_t h = mix(0x811C9DC5u, &now, sizeof now);
         h = mix_chain(h, unit, 0u);
-        int16_t voice[JIM_PARAM_COUNT];
-        jim_os_voice_bank(unit, voice);
+        int16_t voice[JIM_PLAY_STYLE_MAX];
+        static jim_play_shapes shapes JIM_OS_SLOW; /* E292: its curve and tuning (big: not on the stack) */
+        jim_os_voice_bank(unit, voice, &shapes.curve, &shapes.tuning);
         h = mix(h, voice, sizeof voice);
+        if (unit == JIM_UNIT_SYNTH) {
+            h = mix(h, &shapes, sizeof shapes);
+        }
         if (unit == JIM_UNIT_DRUM) { /* E163: drum mode's T2 */
             int16_t drum_env[4];
             jim_os_drum_env(drum_env);

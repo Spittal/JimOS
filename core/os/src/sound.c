@@ -165,6 +165,41 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
             put16(&w, (uint16_t)sound->voice[p]);
         }
         chunk_end(&w, at);
+        if (JIM_PLAY_STYLE_SYNTH_SETTINGS > JIM_PARAM_COUNT) { /* E293: the settings since */
+            at = chunk_begin(&w, "VOI2");
+            put8(&w, JIM_PLAY_STYLE_SYNTH_SETTINGS - JIM_PARAM_COUNT);
+            for (unsigned p = JIM_PARAM_COUNT; p < JIM_PLAY_STYLE_SYNTH_SETTINGS; p++) {
+                put16(&w, (uint16_t)sound->voice[p]);
+            }
+            chunk_end(&w, at);
+        }
+    }
+    if (sound->has_voice && sound->has_curve) { /* E292: the envelope's curve */
+        const jim_curve *c = &sound->curve;
+        if (!jim_curve_ok(c)) {
+            return -1;
+        }
+        at = chunk_begin(&w, "CURV");
+        put8(&w, c->held);
+        put8(&w, c->released);
+        put8(&w, c->loop);
+        for (unsigned i = 0; i < (unsigned)c->held + c->released; i++) {
+            put8(&w, c->segment[i].kind);
+            put32(&w, (uint32_t)c->segment[i].target);
+            put32(&w, (uint32_t)c->segment[i].rate);
+        }
+        chunk_end(&w, at);
+    }
+    if (sound->has_voice && sound->has_tuning) {
+        if (!jim_tuning_ok(&sound->tuning)) {
+            return -1;
+        }
+        at = chunk_begin(&w, "TUNE");
+        for (unsigned i = 0; i < 12u; i++) {
+            put16(&w, (uint16_t)sound->tuning.offset[i]);
+        }
+        put16(&w, (uint16_t)sound->tuning.reference);
+        chunk_end(&w, at);
     }
     if (sound->has_drum_env) {
         at = chunk_begin(&w, "DENV");
@@ -294,6 +329,9 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
     sound->channel = 0xFF;
     sound->count = 0;
     sound->has_voice = 0;
+    sound->voice_count = 0;
+    sound->has_curve = 0;
+    sound->has_tuning = 0;
     sound->has_drum_env = 0;
     sound->mod_count = 0;
     uint32_t at = HEADER;
@@ -338,6 +376,42 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
                 sound->voice[p] = (int16_t)get16(&r);
             }
             sound->has_voice = 1;
+            sound->voice_count = sound->voice_count > JIM_PARAM_COUNT ? sound->voice_count : JIM_PARAM_COUNT;
+        } else if (tag[0] == 'V' && tag[1] == 'O' && tag[2] == 'I' && tag[3] == '2') {
+            const uint32_t more = get8(&r);
+            if (more < 1u || more > JIM_PLAY_STYLE_MAX - JIM_PARAM_COUNT) {
+                return JIM_SOUND_MALFORMED;
+            }
+            for (unsigned p = 0; p < more; p++) {
+                sound->voice[JIM_PARAM_COUNT + p] = (int16_t)get16(&r);
+            }
+            sound->voice_count = (uint8_t)(JIM_PARAM_COUNT + more);
+        } else if (tag[0] == 'C' && tag[1] == 'U' && tag[2] == 'R' && tag[3] == 'V') {
+            jim_curve *curve = &sound->curve;
+            *curve = (jim_curve){ 0 };
+            curve->held = (uint8_t)get8(&r);
+            curve->released = (uint8_t)get8(&r);
+            curve->loop = (uint8_t)get8(&r);
+            const unsigned used = (unsigned)curve->held + curve->released;
+            for (unsigned i = 0; i < used && i < JIM_CURVE_SEGMENTS; i++) {
+                curve->segment[i].kind = (uint8_t)get8(&r);
+                curve->segment[i].target = (q31)get32(&r);
+                curve->segment[i].rate = (q31)get32(&r);
+            }
+            if (r.failed || !jim_curve_ok(curve)) {
+                return JIM_SOUND_MALFORMED;
+            }
+            sound->has_curve = 1;
+        } else if (tag[0] == 'T' && tag[1] == 'U' && tag[2] == 'N' && tag[3] == 'E') {
+            sound->tuning.zero = 0;
+            for (unsigned i = 0; i < 12u; i++) {
+                sound->tuning.offset[i] = (int16_t)get16(&r);
+            }
+            sound->tuning.reference = (int16_t)get16(&r);
+            if (r.failed || !jim_tuning_ok(&sound->tuning)) {
+                return JIM_SOUND_MALFORMED;
+            }
+            sound->has_tuning = 1;
         } else if (tag[0] == 'D' && tag[1] == 'E' && tag[2] == 'N' && tag[3] == 'V') {
             if (get8(&r) != 4u) {
                 return JIM_SOUND_MALFORMED;
@@ -386,6 +460,8 @@ JIM_COLD void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim
     sound->channel = channel;
     sound->count = 1;
     sound->has_voice = 0; /* a factory preset leaves the channel's voice bank as it is */
+    sound->voice_count = 0;
+    sound->has_curve = sound->has_tuning = 0;
     sound->has_drum_env = 0; /* and its dynamic envelope */
     sound->mod_count = 0;
     jim_sound_module *m = &sound->modules[0];
@@ -504,8 +580,10 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
     /* E283: the channel's play style (T2), kept with the sound of an instrument that plays by it */
     const int styled = (jim_os_module_capabilities(source) & JIM_MODFILE_CAP_PLAY_STYLE) != 0;
     sound->has_voice = (uint8_t)(channel == JIM_UNIT_SYNTH && styled);
+    sound->voice_count = sound->has_voice ? JIM_PLAY_STYLE_SYNTH_SETTINGS : 0u;
+    sound->has_curve = sound->has_tuning = sound->has_voice; /* E292: its curve and tuning with it */
     if (sound->has_voice) {
-        jim_os_voice_bank(channel, sound->voice);
+        jim_os_voice_bank(channel, sound->voice, &sound->curve, &sound->tuning);
     }
     /* E163: drum mode's T2, kept with the sound */
     sound->has_drum_env = (uint8_t)(channel == JIM_UNIT_DRUM && styled);
@@ -624,7 +702,10 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
         return -1;
     }
     if (sound->has_voice && channel == JIM_UNIT_SYNTH) {
-        jim_os_set_voice_bank(channel, sound->voice); /* E283: asked of the core's play style, whole (os.c) */
+        /* E283: asked of the core's play style, whole (os.c). E292: with its curve and tuning; a sound from before
+         * has neither: the classic curve of its four values, equal temperament, the settings since at their start */
+        jim_os_set_voice_bank(channel, sound->voice, sound->voice_count, sound->has_curve ? &sound->curve : 0,
+                              sound->has_tuning ? &sound->tuning : 0);
     }
     if (sound->has_drum_env && channel == JIM_UNIT_DRUM) {
         jim_os_set_drum_env(sound->drum_env); /* E163: likewise */

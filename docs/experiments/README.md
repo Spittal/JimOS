@@ -12171,3 +12171,78 @@ hash changed**: the EQ was bit-transparent while flat, and no session or test tu
    lists "none" and "trim"; chosen, its level turned to 0 silences the output and the album's recording; "none"
    empties the place; removed (`jimos module remove`), T2 is the "no secondary installed" page again.
 8. A unit whose setup was saved by an E280 to E291 image: it starts without a "not installed: eq" notice.
+
+## E292: The envelope is a curve the play-style module supplies (2026-12-09, play-style lane)
+
+**Question.** The core's play style held four ADSR stages (E283). The owner wants the general play style
+(docs/plans/play-style.md): the core holds a shape, the play-style module decides what an envelope is. Can the core
+play a general curve at the ADSR tick's cost, bit for bit what it played before?
+
+**The format** (`jim/dsp/curve.h`, 100 bytes). A `jim_curve` is up to eight segments: `held` of them played while
+the key is down, then a wait at the last one's target (or, `loop` 1..held, back to that segment), then `released`
+of them from wherever the level is when the key goes up. A segment is a target (0..Q31_MAX), a rate and a kind:
+`LINE` (the rate added or taken a control tick until the target), `FALL` (the distance above the target times the
+rate, a Q31 factor, a tick: the exponential decay and release were this), `EASE` (the same towards a target from
+either side), `HOLD` (the rate in ticks, the level kept). Each ends exactly on its target (a fall within
+`JIM_CURVE_FLOOR`, -80 dB), so there is no click at a join; a release starts from the level the voice has; a
+retrigger starts the held part from the level the voice has. Unused segments and padding are zero, so two curves are
+equal when their bytes are (`jim_curve_same`). `jim_curve_ok` is the core's check: counts, kinds, targets within
+0..Q31_MAX, a line's step at least `JIM_CURVE_STEP_MIN` (60 s from nothing to full), a factor at most
+`JIM_CURVE_FACTOR_MAX` (60 s to -60 dB), a hold at most 65535 ticks (47.5 s).
+
+**What plays it.** The voices keep the curve decoded (`jim_curve_play`: a target, a rate, a kind and the next stage
+for each of ten stages) and each voice eight bytes (`jim_curve_at`: level, stage, speed, a hold's count; a voice is
+still 44 bytes). `jim_curve_tick` is one switch on the stage's kind. A curve changed under a sounding voice
+(`jim_curve_play_moved`) keeps its level and its place: the same segment, or the last one if the part got shorter.
+
+**Where it lives.** The classic curve is the play-style module's idea (`jim_curve_classic(rise, fall, level, end)`:
+a line to full, a fall to the level, the wait, a fall to nothing): the core no longer has the words. The play
+style's first four settings are the module's own values (`JIM_PLAY_STYLE_OWN`), which the core keeps and plays
+nothing by. The curve travels beside the row: `jim_play_style_set_curve` (and `set_tuning`, used from E293) asks,
+the service checks it (an isolated module's pointer must be in its own memory, `jim_isolate_owns`; asked from
+`idle()` or `background()`), stages a copy (`shapes_staged`, as `style_staged`), and the reducer checks the staged
+copy again and takes it (`JIM_ACTION_HOST_PLAY_CURVE`); the state gives `curve`, `tuning` and a serial `shapes`
+that moves only when one of them did. The shapes are in SDRAM (`jim_service_play_shapes`): read when they change,
+never a tick. A sound saves the curve (`CURV`, and `TUNE`) beside `VOIC`; a sound saved before has none and loads
+as the classic curve of its four values (test_sound_format, test_state).
+
+**modules/playstyle** makes the classic curve of its four knobs in `background()` whenever the play style changed and
+asks for it if the core plays another. Found by a golden (m5-octave: the gears turned differently): with the curve
+made only when a knob turned, a sound captured between the turn and the curve's arrival was saved with the old
+curve. Now the page's four always rule, a pass after any change.
+
+**Bit for bit.** `tests/test_curve.c`: the classic curve against `jim_adsr` tick for tick over random gates and
+knob changes (equal); each kind against a 64-bit reference; the limits; a general shape's hash, the same on the
+host and in the Blackfin simulator. No audio golden hash changed (every engine's, and the sessions').
+
+**Cost** (Blackfin simulator, instruction-level estimates; before -> after):
+
+| | before | after |
+|---|---|---|
+| `jim_voice_tick`, steady (a voice, a tick) | 82 | 80 |
+| `jim_voice_tick`, gliding | 192 | 209 |
+| `jim_voices_note_on`, poly, stealing | 1072 | 1298 |
+| sine held8 / sustain8 / glide8 (a 256-frame block) | 9122 / 6124 / 10032 | 9188 / 6238 / 10249 |
+| gears held8 / sustain8 / worst8 | 41190 / 40966 / 71725 | 41268 / 41092 / 71803 |
+| sink held8 | 47648 | 47694 |
+| hottub held8 | 52630 | 52701 |
+| bricks stack 8 | 47004 | 47018 |
+| sampler eight voices | 18726 | 18872 |
+| drumsynth eight | 37719 | 37719 |
+| core audio, one channel / two | 4825 / 6546 | 4825 / 6546 |
+
+The tick alone is two cycles cheaper; a whole instrument's block is 14 to 146 cycles dearer (gears +0.2 %, sine's
+sustain +1.9 %, sampler +0.8 %): the curve's clock a tick, the voices' larger state, and the note's new choices
+(note-on +226 cycles: note priority, the voice count, glide's when, velocity's shape, all E293's settings, at their
+defaults here).
+
+**Memory and stack.** The synth role's fast share 1536 -> 1664 bytes (`jim_voices` grew by the decoded curve;
+docs/memory.md). L1 code 2576 bytes free (712 fewer: the note's code; the paced tick, mono's `play` and the
+constants went to SDRAM), L1 data A 764 free (8 fewer), B 392. The stack's worst case is unchanged (3676 of 4080,
+404 free). `process()` follows the play style in calls no deeper than before (72 bytes: `jim_voices_follow` is one
+frame with every setting's work inline; the shapes are two calls made one after the other from `process()`'s own
+frame, `JIM_PLAY_STYLE_FOLLOW`): sink's `process()` is at the module limit, 400 of 400, as it was.
+
+**Result.** `scripts/check.sh`, `scripts/check.sh --device` and `./jimos test` (79 sessions) pass. Screen goldens
+changed on purpose: stack-synths.png (belt's memory reads 1.6 KB, was 1.5) and status-system.png (fast memory 2.4
+of 6.0 KB free, was 2.6 of 6.1); both looked at.

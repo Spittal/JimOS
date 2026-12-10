@@ -36,7 +36,9 @@ static uint32_t tick_all(jim_voices *vs, uint32_t rounds)
 static void held(jim_voices *vs, int glide)
 {
     jim_voices_init(vs);
-    jim_voices_set(vs, JIM_VOICE_SUSTAIN, Q15_MAX);
+    static jim_curve full; /* the classic curve at its initial knobs, held at full level */
+    jim_curve_classic(&full, JIM_CURVE_INITIAL_RISE, JIM_CURVE_INITIAL_FALL, Q15_MAX, JIM_CURVE_INITIAL_END);
+    jim_voices_set_curve(vs, &full);
     if (glide) {
         jim_voices_set(vs, JIM_VOICE_GLIDE, Q15_MAX);
         jim_voices_note_on(vs, 90, 100);

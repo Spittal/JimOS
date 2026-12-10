@@ -1,36 +1,62 @@
 /*
- * The shared voice: the amp envelope and play mode every melodic synth gets the same way (docs/plans/m5-voice.md;
- * ADR 0020, section 3). The core keeps the eight settings (the synth channel's play style, T2) and an instrument
- * reads them from the play-style service (jim/module.h; jim_voices_follow); the engine owns a jim_voices in its state,
- * hands it the notes, the settings, bend and stop, ticks it
- * every JIM_VOICE_TICK frames on its absolute grid, and renders voice i with voice[i].increment and the level the
- * tick returns. The library allocates voices, runs the ADSR, glide, unison and bend; the engine keeps its own sound
- * (oscillators, filters, its own envelopes) and its own loops.
+ * The shared voice: the envelope and play mode every melodic synth gets the same way (docs/plans/m5-voice.md;
+ * docs/plans/play-style.md; ADR 0020, section 3). The core keeps the synth channel's play style (a row of settings,
+ * the envelope's curve and the tuning) and an instrument reads it from the play-style service (jim/module.h;
+ * jim_voices_follow); the engine owns a jim_voices in its state, hands it the notes, the play style, bend and stop,
+ * ticks it every JIM_VOICE_TICK frames on its absolute grid, and renders voice i with voice[i].increment and the
+ * level the tick returns. The library allocates voices, plays the curve, glide, unison, bend and the tuning; the
+ * engine keeps its own sound (oscillators, filters, its own envelopes) and its own loops.
  *
- * The settings, as the host shows them (blue, green, white, orange; then the same with shift):
- *   0 attack      1 ms .. 10 s, exponential in the knob; a linear rise
- *   1 decay       5 ms .. 10 s to -60 dB below full scale, exponential towards sustain
- *   2 sustain     0 .. 1, linear amplitude
- *   3 release     5 ms .. 10 s to -60 dB; the voice ends at -80 dB (JIM_ADSR_FLOOR)
- *   4 play mode   a choice: poly, mono, legato, unison (i * Q15_MAX / 3)
- *   5 glide       0 off; otherwise a time constant of 5 ms .. 2 s, exponential in the knob
- *   6 unison      detune 0 .. 50 cents between the outer voices and the note; the stereo spread follows it
- *   7 bend range  0 .. 24 semitones, rounded to whole ones
- * Times come from generated tables (tools/gen_tables.py): 129 points over the knob, the value at
- * knob = i * 256 + f being t[i] + floor((t[i + 1] - t[i]) * f / 256) (jim_voice_interp, exact in 32 bits).
+ * The envelope is a curve (jim/dsp/curve.h): the play-style module supplies it, the voices play it. The library
+ * knows no stage by name.
+ *
+ * The settings (0..Q15_MAX each; a choice of n is at i * Q15_MAX / (n - 1), a value between two the nearer):
+ *   0..3             the play-style module's own four values (a page's knobs): kept, never played by
+ *   4 play mode      a choice: poly, mono, legato, unison
+ *   5 glide          0 off; otherwise a time of 5 ms .. 2 s, exponential in the value (see 10)
+ *   6 unison         detune 0 .. 50 cents between the outer voices and the note; the stereo spread follows it
+ *   7 bend range     0 .. 24 semitones, rounded to whole ones
+ *   8 note priority  a choice, for mono, legato and unison: last, lowest, highest
+ *   9 glide when     a choice: always, legato (only a note played while another is held glides)
+ *  10 glide kind     a choice: time (an exponential approach, the glide setting its time constant: any distance
+ *                    takes as long), rate (a straight line, the glide setting the time an octave takes)
+ *  11 velocity       how far a note's velocity sets its level: Q15_MAX as it arrives, 0 every note at full level
+ *  12 velocity time  centred (JIM_VOICE_CENTRE: none): above, a softer note plays the curve slower, up to 4 times at
+ *                    velocity 0 with the setting at its top; below, faster. A note at full velocity plays the curve
+ *                    as written.
+ *  13 key level      centred: above, the level rises with the note, up to 6 dB an octave from middle C (note 60);
+ *                    below, falls
+ *  14 key time       centred: above, the curve is played faster the higher the note, up to twice an octave; below,
+ *                    slower
+ *  15 voices         a choice of 1..8: how many voices poly uses (unison: four of them at most)
+ * Their defaults (jim_voice_initial) play as JimOS did before these were settings: 8..10 the first choice, velocity
+ * Q15_MAX, 12..14 the centre, eight voices.
+ * Times come from generated tables (tools/gen_tables.py): 129 points over the knob (jim_curve_knob_interp).
  *
  * Play modes:
- *   poly    one voice a note, JIM_VOICES of them; a note takes a free voice, else the oldest released one, else the
+ *   poly    one voice a note, `voices` of them; a note takes a free voice, else the oldest released one, else the
  *           oldest held one; a note pressed again while its voice releases takes that voice back. With glide on, a
  *           new note glides from the last note played.
- *   mono    voice 0, last-note priority over a stack of JIM_VOICE_STACK held notes (the oldest dropped when full).
- *           Every new note, and every return to a note still held, retriggers the envelope from where it is.
+ *   mono    voice 0, over a stack of JIM_VOICE_STACK held notes (the oldest dropped when full): the note that sounds
+ *           is the last pressed, the lowest or the highest of them (note priority). Every change of the sounding note
+ *           retriggers the envelope from where it is.
  *   legato  as mono, but a note played while another is held only changes the pitch.
  *   unison  as mono, on JIM_VOICE_UNISON voices at -1, -1/3, +1/3, +1 times the detune, panned the same way, each at
- *           half level.
- * Glide: per tick, pitch moves (target - pitch) * k towards its target, at least JIM_VOICE_GLIDE_MIN_STEP, and lands
- * on it within 1/256 semitone. Bend: the position (JIM_EVENT_BEND) times the range, approached by 1/16 of the
- * distance a tick (a time constant of about 11 ms) so a stepped bend doesn't zip.
+ *           half level (with fewer voices allowed: three at -1, 0, +1; two at -1, +1; one alone, as mono).
+ * Glide: per tick, pitch moves (target - pitch) * k towards its target (kind time; at least
+ * JIM_VOICE_GLIDE_MIN_STEP) or by a fixed step (kind rate), and lands on it within 1/256 semitone. Bend: the position
+ * (JIM_EVENT_BEND) times the range, approached by 1/16 of the distance a tick (a time constant of about 11 ms) so a
+ * stepped bend doesn't zip.
+ *
+ * Velocity and key tracking are worked out once a note, when it starts: the voice's `velocity` (what the engine
+ * multiplies its level by) and its curve's speed (jim/dsp/curve.h). With the settings at their defaults `velocity`
+ * is the note's own (v * 258) and the speed is one.
+ *
+ * Tuning (jim_tuning): twelve offsets from equal temperament, one a pitch class (C first), and a reference offset
+ * for them all, in tenths of a cent. All zero is twelve-tone equal temperament at A = 440 Hz. A note's pitch is its
+ * equal-tempered one plus its class's offset plus the reference, to 1/256 semitone (0.39 cent), taken when the note
+ * starts; untuned, a note costs one compare more than it did and a tick nothing. The bank keeps a pointer to the
+ * tuning, not a copy (the play-style state's, which outlives it).
  *
  * Everything is integer, bit-exact on every target; output depends only on the events and their frames.
  */
@@ -39,11 +65,11 @@
 
 #include <stdint.h>
 
-#include "jim/dsp/env.h"
+#include "jim/dsp/curve.h"
 #include "jim/dsp/fixed.h"
 
 #define JIM_VOICES 8u           /* the owner, 2026-12-02 (ADR 0009): eight voices */
-#define JIM_VOICE_TICK 32u      /* frames a control tick: the tables' unit */
+#define JIM_VOICE_TICK 32u      /* frames a control tick: the tables' unit (JIM_CURVE_TICK) */
 #define JIM_VOICE_UNISON 4u     /* voices stacked in unison */
 #define JIM_VOICE_STACK 16u     /* held notes remembered by mono, legato and unison */
 #define JIM_VOICE_GLIDE_MIN_STEP 16 /* pitch units a tick: glide never stalls short of its target */
@@ -52,16 +78,25 @@
 #define JIM_VOICE_PITCH_SHIFT 16
 
 typedef enum jim_voice_setting {
-    JIM_VOICE_ATTACK,
-    JIM_VOICE_DECAY,
-    JIM_VOICE_SUSTAIN,
-    JIM_VOICE_RELEASE,
+    JIM_VOICE_OWN_0, /* 0..3: the play-style module's own values */
+    JIM_VOICE_OWN_1,
+    JIM_VOICE_OWN_2,
+    JIM_VOICE_OWN_3,
     JIM_VOICE_MODE,
     JIM_VOICE_GLIDE,
     JIM_VOICE_DETUNE,
     JIM_VOICE_BEND_RANGE,
+    JIM_VOICE_PRIORITY,
+    JIM_VOICE_GLIDE_WHEN,
+    JIM_VOICE_GLIDE_KIND,
+    JIM_VOICE_VELOCITY,
+    JIM_VOICE_VELOCITY_TIME,
+    JIM_VOICE_KEY_LEVEL,
+    JIM_VOICE_KEY_TIME,
+    JIM_VOICE_COUNT,
     JIM_VOICE_SETTINGS
 } jim_voice_setting;
+#define JIM_VOICE_OWN 4u /* the first settings, the play-style module's own */
 
 typedef enum jim_voice_mode {
     JIM_VOICE_POLY,
@@ -71,19 +106,33 @@ typedef enum jim_voice_mode {
     JIM_VOICE_MODES
 } jim_voice_mode;
 
-/* The bank's starting values, on the host's 0..100 grid (so its first send changes nothing): attack 17 (4.8 ms),
- * decay 81 (2.4 s), sustain 70, release 77 (1.7 s), poly, glide off, unison 30 (15 cents), bend 8 (2 semitones).
- * As constants too, for initialisers (the T2 page's controls). */
+typedef enum jim_voice_priority {
+    JIM_VOICE_LAST,
+    JIM_VOICE_LOWEST,
+    JIM_VOICE_HIGHEST,
+    JIM_VOICE_PRIORITIES
+} jim_voice_priority;
+
+/* The bank's starting values, on the host's 0..100 grid (so its first send changes nothing): the classic curve's
+ * four knobs (jim/dsp/curve.h), poly, glide off, unison 30 (15 cents), bend 8 (2 semitones); last-note priority,
+ * glide always and by time, velocity on, no tracking, eight voices. As constants too, for initialisers. */
 #define JIM_VOICE_BAR(n) ((q15)(((n) * 32767 + 50) / 100)) /* the host's 0..100 grid, as it sends it */
-#define JIM_VOICE_INITIAL_ATTACK JIM_VOICE_BAR(17)
-#define JIM_VOICE_INITIAL_DECAY JIM_VOICE_BAR(81)
-#define JIM_VOICE_INITIAL_SUSTAIN JIM_VOICE_BAR(70)
-#define JIM_VOICE_INITIAL_RELEASE JIM_VOICE_BAR(77)
+#define JIM_VOICE_CENTRE ((q15)16383)                      /* a centred setting's "none": 50 on the grid of 0..100 */
 #define JIM_VOICE_INITIAL_MODE 0
 #define JIM_VOICE_INITIAL_GLIDE 0
 #define JIM_VOICE_INITIAL_DETUNE JIM_VOICE_BAR(30)
 #define JIM_VOICE_INITIAL_BEND_RANGE JIM_VOICE_BAR(8)
 extern const q15 jim_voice_initial[JIM_VOICE_SETTINGS];
+
+/* A channel's tuning: tenths of a cent, each -JIM_TUNING_MAX..JIM_TUNING_MAX. */
+typedef struct jim_tuning {
+    int16_t offset[12]; /* added to every C, C sharp, ... B */
+    int16_t reference;  /* added to every note: 0 is A = 440 Hz (432 Hz: -318; 442 Hz: 79; 415 Hz: -1013) */
+    int16_t zero;       /* 0 */
+} jim_tuning;
+#define JIM_TUNING_MAX 12000
+/* Whether `t` is one the voices can play: each value in range, `zero` 0. */
+int jim_tuning_ok(const jim_tuning *t);
 
 /* What jim_voice_take reports about a voice since it was last asked. */
 #define JIM_VOICE_STARTED 0x1u   /* a new note on a silent or stolen voice: reset the per-note state (phases) */
@@ -91,55 +140,86 @@ extern const q15 jim_voice_initial[JIM_VOICE_SETTINGS];
 #define JIM_VOICE_RELEASED 0x4u  /* the gate closed */
 
 typedef struct jim_voice {
-    jim_adsr amp;
+    jim_curve_at amp;    /* where it is on the curve, and its level */
     int32_t pitch;       /* now, Q16 semitones (gliding towards target) */
-    int32_t target;      /* the note's, Q16 semitones */
+    int32_t target;      /* the note's, Q16 semitones (its tuning in it) */
     int32_t offset;      /* unison detune, Q16 semitones */
     int32_t at;          /* the 1/256-semitone pitch `increment` was made for; -1: none yet */
     uint32_t increment;  /* phase increment a sample for the voice's pitch now (bend and detune in it) */
     uint32_t age;        /* note-on order */
-    q15 velocity;        /* 0..Q15_MAX */
+    q15 velocity;        /* 0..Q15_MAX: what the engine multiplies its level by (velocity and key tracking in it) */
     q15 pan;             /* unison's position, -Q15_MAX (left) .. Q15_MAX; 0 for the other modes */
     uint8_t note;
-    uint8_t held;        /* the key is down (or, in mono, the voice's note is the stack's top) */
+    uint8_t held;        /* the key is down (or, in mono, the voice's note is the one that sounds) */
     uint8_t active;      /* sounding: the envelope hasn't ended */
-    uint8_t unison;      /* 1..JIM_VOICE_UNISON in unison mode, 0 otherwise */
+    uint8_t unison;      /* its place in unison, from 1; 0 otherwise */
     uint8_t news;        /* JIM_VOICE_STARTED | TRIGGERED | RELEASED, cleared by jim_voice_take */
     uint8_t moved;       /* increment changed at the last tick or event */
+    uint8_t struck;      /* the note's velocity as it arrived, 0..127 */
 } jim_voice;
 
 typedef struct jim_voices {
     jim_voice voice[JIM_VOICES];
-    /* The settings, decoded. */
-    jim_adsr_shape shape;
-    q31 glide;           /* 0: off */
+    /* The play style, decoded. */
+    jim_curve_play curve;
+    q31 glide;           /* 0: off; kind time: the share of the distance a tick; kind rate: Q16 semitones a tick */
     int32_t detune;      /* Q16 semitones at the outer unison voices */
     int32_t bend_range;  /* Q16 semitones at full bend */
-    uint8_t mode;        /* jim_voice_mode */
-    q15 setting[JIM_VOICE_SETTINGS];
+    const jim_tuning *tuning; /* read when a note starts, if `tuned` */
     /* Play state. */
     int32_t bend;        /* Q16 semitones now */
     int32_t bend_target;
     int32_t last_pitch;  /* the last note played, Q16; -1 before any */
     uint32_t next_age;
-    uint8_t stack[JIM_VOICE_STACK];
+    q15 setting[JIM_VOICE_SETTINGS - JIM_VOICE_OWN]; /* from JIM_VOICE_MODE on (JIM_VOICE_SET) */
+    uint16_t shapes;     /* the curve's and tuning's serial last followed; 0: none */
+    uint8_t mode;        /* jim_voice_mode */
+    uint8_t priority;    /* jim_voice_priority */
+    uint8_t glide_legato, glide_rate;
+    uint8_t count;       /* voices poly uses, 1..JIM_VOICES */
+    uint8_t tuned;       /* `tuning` isn't equal temperament */
+    uint8_t shaped;      /* velocity or key tracking isn't at its default */
     uint8_t depth;
+    uint8_t stack[JIM_VOICE_STACK];
 } jim_voices;
+#define JIM_VOICE_SET(vs, s) ((vs)->setting[(s) - JIM_VOICE_OWN]) /* a setting from JIM_VOICE_MODE on, as last set */
 
-/* The knob value v (0..Q15_MAX; below 0 counts as 0) on a 129-point table whose neighbours differ by less than 2^31:
- * exact, 32-bit. */
-int32_t jim_voice_interp(const int32_t *table, q15 v);
-
-/* Every setting at jim_voice_initial, nothing playing. */
+/* Every setting at jim_voice_initial, the classic curve at its initial knobs, equal temperament, nothing playing. */
 void jim_voices_init(jim_voices *vs);
 
 /* The return values below are a mask (bit i: voice i) of the voices with news to take. */
 
-/* The bank's settings as the play-style service's state has them (`settings`, JIM_VOICE_SETTINGS of them): each one
- * that differs from the bank's is set (jim_voices_set). Returns the voices changed, as jim_voices_set does. */
-uint32_t jim_voices_follow(jim_voices *vs, const q15 *settings);
-/* One of the bank's settings. Changing the play mode releases every voice first. */
+/* The play style as the play-style service's state has it, in two calls (jim/module.h's JIM_PLAY_STYLE_FOLLOW(vs,
+ * state) makes both; two, one after the other, so that neither is deep: an instrument follows from process(), whose
+ * stack is counted). jim_voices_follow: `count` settings, each one that differs from the bank's set (jim_voices_set);
+ * returns the voices changed, as jim_voices_set does. jim_voices_shapes: when `shapes` (the state's serial for them)
+ * isn't the one last followed, the curve and the tuning (jim_voices_set_curve, jim_voices_set_tuning; either may be
+ * null: kept as it is). */
+uint32_t jim_voices_follow(jim_voices *vs, const q15 *settings, unsigned count);
+static inline void jim_voices_shapes(jim_voices *vs, const jim_curve *curve, const jim_tuning *tuning,
+                                     uint32_t shapes);
+/* One of the bank's settings. Changing the play mode releases every voice first; fewer voices releases those over
+ * the count. */
 uint32_t jim_voices_set(jim_voices *vs, unsigned setting, q15 value);
+/* The envelope's curve (one jim_curve_ok passed): the voices sounding go on from the same place on the new one. */
+void jim_voices_set_curve(jim_voices *vs, const jim_curve *curve);
+/* The tuning (one jim_tuning_ok passed; null: equal temperament), for the notes that start from now on. The bank
+ * keeps the pointer: `tuning` must stay where it is, and be set again here whenever what it holds changes. */
+void jim_voices_set_tuning(jim_voices *vs, const jim_tuning *tuning);
+/* Inline, so that its two calls come one after the other from the caller's own frame. */
+static inline void jim_voices_shapes(jim_voices *vs, const jim_curve *curve, const jim_tuning *tuning,
+                                     uint32_t shapes)
+{
+    if ((uint16_t)shapes != vs->shapes) {
+        vs->shapes = (uint16_t)shapes;
+        if (curve) {
+            jim_voices_set_curve(vs, curve);
+        }
+        if (tuning) {
+            jim_voices_set_tuning(vs, tuning);
+        }
+    }
+}
 uint32_t jim_voices_note_on(jim_voices *vs, uint8_t note, uint8_t velocity);
 uint32_t jim_voices_note_off(jim_voices *vs, uint8_t note);
 /* JIM_EVENT_BEND: -Q15_MAX..Q15_MAX of the bend range. */
@@ -162,23 +242,24 @@ void jim_voice_retune(jim_voices *vs, jim_voice *v);
 
 /* Once a tick for each active voice: its envelope, glide and pitch. Returns its level (0..Q31_MAX, half in
  * unison); sets `moved` if its increment changed (the engine clears it). A voice whose release has ended is no
- * longer active. Inline: a steady voice costs the envelope's tick and two compares. */
+ * longer active. Inline: a steady voice costs the curve's tick and two compares. */
 static inline q31 jim_voice_tick(jim_voices *vs, unsigned i)
 {
     jim_voice *v = &vs->voice[i];
-    const q31 level = jim_adsr_tick(&v->amp, &vs->shape);
+    const q31 level = jim_curve_tick(&v->amp, &vs->curve);
     if (v->target != v->pitch || ((v->pitch + v->offset + vs->bend) >> (JIM_VOICE_PITCH_SHIFT - 8)) != v->at) {
         jim_voice_retune(vs, v);
     }
-    if (v->amp.stage == JIM_ADSR_IDLE) {
+    if (jim_curve_silent(&v->amp)) {
         v->active = 0;
         return 0;
     }
     return v->unison ? level >> 1 : level;
 }
 
-/* Off the audio path, for a play-style page (modules/playstyle): what a value means. Times in microseconds
- * (glide 0: off), sustain in 1/1000, detune in 1/10 cent, bend range in semitones, the mode as jim_voice_mode. */
+/* Off the audio path, for a play-style page (modules/playstyle): what a value means. Glide in microseconds (0: off),
+ * detune in 1/10 cent, bend range in semitones, the choices as their index (the mode as jim_voice_mode), velocity in
+ * 1/1000, the centred ones in 1/1000 of their travel plus 1000 (0..2000; 1000: none), voices as their number. */
 uint32_t jim_voice_shown(unsigned setting, q15 value);
 
 #endif

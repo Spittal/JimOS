@@ -159,7 +159,7 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    (milli-g x, y, z; `readings` changes with each new value). Test it in the simulator with `tilt X Y Z`.
 8. An instrument plays by its channel's play style (T2: the envelope, play mode, glide; the drum's dynamic
    envelope): declare the capability `play-style`, keep a `jim_play_style_reader`, and give the settings to
-   `jim/dsp/voice.h` (`jim_voices_follow`) or `jim/dsp/drum_env.h` (`jim_drum_env_follow`) when it reports a change
+   `jim/dsp/voice.h` (`JIM_PLAY_STYLE_FOLLOW`) or `jim/dsp/drum_env.h` (`jim_drum_env_follow`) when it reports a change
    (docs/modules.md, "The services", `play-style`). The settings are the core's state; never keep your own copy.
 9. Use `core/dsp`'s operations; don't write them out again (E102). In `jim/dsp/fixed.h`: `q31_soft_clip` (the cubic
    clipper), `q31_crossfade` (a dry/wet mix) and `JIM_INLINE` for your own audio-path helpers. In `jim/dsp/svf.h`:

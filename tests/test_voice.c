@@ -99,22 +99,30 @@ static void test_interp_exact(void)
     table[0] = 0;
     table[128] = -1000000000;
     for (int32_t v = -5; v <= Q15_MAX; v++) {
-        CHECK_EQ_I(jim_voice_interp(table, (q15)v), reference_interp(table, v));
+        CHECK_EQ_I(jim_curve_knob_interp(table, (q15)v), reference_interp(table, v));
     }
-    CHECK_EQ_I(jim_voice_interp(table, Q15_MIN), table[0]);
+    CHECK_EQ_I(jim_curve_knob_interp(table, Q15_MIN), table[0]);
 }
 
 /* ---- the envelope ---- */
+
+/* The classic curve of four knobs (rise, fall, level, end), as JimOS's play-style page makes it. */
+static void classic(jim_voices *vs, q15 rise, q15 fall, q15 level, q15 end)
+{
+    jim_curve c;
+    jim_curve_classic(&c, rise, fall, level, end);
+    jim_voices_set_curve(vs, &c);
+}
 
 /* Ticks until the attack ends, and until decay or release fall 60 dB. */
 static uint32_t attack_ticks(q15 knob)
 {
     jim_voices vs;
     jim_voices_init(&vs);
-    jim_voices_set(&vs, JIM_VOICE_ATTACK, knob);
+    classic(&vs, knob, JIM_CURVE_INITIAL_FALL, JIM_CURVE_INITIAL_LEVEL, JIM_CURVE_INITIAL_END);
     jim_voices_note_on(&vs, 60, 127);
     uint32_t ticks = 0;
-    while (vs.voice[0].amp.stage == JIM_ADSR_ATTACK && ticks < 100000) {
+    while (vs.voice[0].amp.stage == 1 && ticks < 100000) {
         jim_voice_tick(&vs, 0);
         ticks++;
     }
@@ -125,9 +133,7 @@ static uint32_t release_ticks(q15 knob)
 {
     jim_voices vs;
     jim_voices_init(&vs);
-    jim_voices_set(&vs, JIM_VOICE_ATTACK, 0);
-    jim_voices_set(&vs, JIM_VOICE_SUSTAIN, Q15_MAX);
-    jim_voices_set(&vs, JIM_VOICE_RELEASE, knob);
+    classic(&vs, 0, JIM_CURVE_INITIAL_FALL, Q15_MAX, knob);
     jim_voices_note_on(&vs, 60, 127);
     for (int i = 0; i < 4; i++) {
         jim_voice_tick(&vs, 0);
@@ -145,17 +151,14 @@ static uint32_t release_ticks(q15 knob)
 static void test_envelope_times(void)
 {
     for (int32_t knob = 0; knob <= Q15_MAX; knob += 2047) {
-        const uint32_t shown_a = jim_voice_shown(JIM_VOICE_ATTACK, (q15)knob);
+        const uint32_t shown_a = jim_curve_line_knob_us((q15)knob);
         const uint32_t measured_a = attack_ticks((q15)knob) * 32000u / 441u * 10u; /* ticks to us */
         CHECK(measured_a + measured_a / 50u + 726u >= shown_a && shown_a + shown_a / 50u + 726u >= measured_a);
-        const uint32_t shown_r = jim_voice_shown(JIM_VOICE_RELEASE, (q15)knob);
+        const uint32_t shown_r = jim_curve_fall_knob_us((q15)knob);
         const uint32_t measured_r = release_ticks((q15)knob) * 32000u / 441u * 10u;
         CHECK(measured_r + measured_r / 50u + 726u >= shown_r && shown_r + shown_r / 50u + 726u >= measured_r);
     }
     /* the ends of the ranges */
-    CHECK(jim_voice_shown(JIM_VOICE_ATTACK, 0) == 1000u);
-    CHECK(jim_voice_shown(JIM_VOICE_ATTACK, Q15_MAX) > 9900000u && jim_voice_shown(JIM_VOICE_ATTACK, Q15_MAX) < 10100000u);
-    CHECK(jim_voice_shown(JIM_VOICE_DECAY, 0) == 5000u);
     CHECK(jim_voice_shown(JIM_VOICE_GLIDE, 0) == 0u);
     CHECK(jim_voice_shown(JIM_VOICE_GLIDE, 1) >= 5000u);
     CHECK_EQ_I(jim_voice_shown(JIM_VOICE_MODE, 10922), JIM_VOICE_MONO);
@@ -168,14 +171,14 @@ static void test_envelope_shape(void)
 {
     jim_voices vs;
     jim_voices_init(&vs);
-    jim_voices_set(&vs, JIM_VOICE_SUSTAIN, 16384);
+    classic(&vs, JIM_CURVE_INITIAL_RISE, JIM_CURVE_INITIAL_FALL, 16384, JIM_CURVE_INITIAL_END);
     jim_voices_note_on(&vs, 60, 127);
     jim_voice_take(&vs, 0);
     q31 level = 0;
     for (int i = 0; i < 20000; i++) {
         level = jim_voice_tick(&vs, 0);
     }
-    CHECK_EQ_I(vs.voice[0].amp.stage, JIM_ADSR_SUSTAIN);
+    CHECK_EQ_I(vs.voice[0].amp.stage, 3); /* the wait */
     CHECK_EQ_I(level, q15_to_q31(16384));
     jim_voices_note_off(&vs, 60);
     for (int i = 0; i < 300; i++) {
@@ -398,8 +401,15 @@ static void test_edges(void)
     jim_voices vs;
     jim_voices_init(&vs);
     CHECK_EQ_I(jim_voices_set(&vs, JIM_VOICE_SETTINGS, 1000), 0);
-    jim_voices_set(&vs, JIM_VOICE_SUSTAIN, -5);
-    CHECK_EQ_I(vs.shape.sustain, 0);
+    const jim_curve_play was = vs.curve;
+    jim_curve bad;
+    jim_curve_classic(&bad, 0, 0, 0, 0);
+    bad.held = 9;
+    jim_voices_set_curve(&vs, &bad); /* a curve that isn't valid is not taken */
+    CHECK_EQ_I(vs.curve.held, was.held);
+    CHECK_EQ_I(vs.curve.rate[1], was.rate[1]);
+    jim_voices_set(&vs, JIM_VOICE_OWN_2, 1234); /* the play-style module's own: nothing is played by it */
+    CHECK_EQ_I(vs.curve.target[2], was.target[2]);
     jim_voices_set(&vs, JIM_VOICE_MODE, -1);
     CHECK_EQ_I(vs.mode, JIM_VOICE_POLY);
     jim_voices_set(&vs, JIM_VOICE_MODE, Q15_MAX);

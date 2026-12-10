@@ -6,6 +6,7 @@ set(JIM_TESTS
     test_osc_blep:jim_dsp
     test_svf:jim_dsp
     test_voice:jim_dsp
+    test_curve:jim_dsp
     test_fft:jim_dsp
     test_sample:jim_dsp
     test_ring:jim_dsp

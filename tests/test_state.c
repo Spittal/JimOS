@@ -365,6 +365,109 @@ static void test_groove(void)
     CHECK_EQ_I(w.state.groove.amount, -40);
 }
 
+/* E283, E292: the play style. A setting is one of its channel's, kept in range; a whole row comes staged (a sound
+ * loaded), and with the synth channel's row its curve and tuning; a module's curve or tuning comes staged too and is
+ * taken only if the voices can play it. */
+static void test_play_style(void)
+{
+    jim_state_work w;
+    static q15 rows[JIM_PLAY_STYLE_CHANNELS][JIM_PLAY_STYLE_MAX];
+    static jim_play_shapes shapes, staged[JIM_SHAPES_STAGED];
+    jim_state_init(&w);
+    CHECK_EQ_I(w.style_changed, 0x83); /* both rows and the shapes published at start */
+    w.style_staged = (const volatile q15 (*)[JIM_PLAY_STYLE_MAX])rows;
+    jim_state_shapes_initial(&shapes);
+    w.shapes = &shapes;
+    w.shapes_staged = staged;
+    w.style_changed = 0;
+    /* at start: the classic curve of the row's four values, equal temperament */
+    jim_curve want;
+    jim_curve_classic(&want, w.style[0][0], w.style[0][1], w.style[0][2], w.style[0][3]);
+    CHECK(jim_curve_ok(&shapes.curve));
+    CHECK(jim_curve_same(&shapes.curve, &want));
+    CHECK_EQ_I(shapes.curve.segment[1].target, q15_to_q31((q15)(70 * Q15_MAX / 100)));
+    CHECK(jim_tuning_ok(&shapes.tuning));
+    CHECK_EQ_I(shapes.tuning.offset[3] | shapes.tuning.reference, 0);
+
+    jim_action a = { JIM_ACTION_HOST_PLAY_STYLE, 0, 0, JIM_PLAY_STYLE_ACTION(0, 2, 12345) };
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.style[0][2], 12345);
+    CHECK_EQ_I(w.style_changed, 1);
+    CHECK(jim_curve_same(&shapes.curve, &want)); /* the four values are the module's own: the curve isn't made here */
+    a.value = JIM_PLAY_STYLE_ACTION(0, JIM_PLAY_STYLE_SYNTH_SETTINGS, 1);
+    jim_state_reduce(&w, &a);
+    a.value = JIM_PLAY_STYLE_ACTION(2, 0, 1);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.style_changed, 1); /* no such setting, no such channel */
+    a.value = JIM_PLAY_STYLE_ACTION(1, 3, -7);
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.style[1][3], 0); /* kept in range */
+    CHECK_EQ_I(w.style_changed, 3);
+    w.style_changed = 0;
+
+    /* a module's curve, staged */
+    jim_curve_classic(&staged[JIM_SHAPES_ASKED].curve, 1, 2, 3, 4);
+    a = (jim_action){ JIM_ACTION_HOST_PLAY_CURVE, 0, 0, 0 };
+    jim_state_reduce(&w, &a);
+    CHECK(jim_curve_same(&shapes.curve, &staged[JIM_SHAPES_ASKED].curve));
+    CHECK_EQ_I(w.style_changed, JIM_STYLE_CHANGED_SHAPES | 1u);
+    CHECK_EQ_I(shapes.tuning.reference, 0); /* the tuning staged beside it isn't taken by the curve's action */
+    w.style_changed = 0;
+    staged[JIM_SHAPES_ASKED].curve.segment[0].kind = 77; /* half written, or not a curve: the old one stays */
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(shapes.curve.segment[0].kind, JIM_CURVE_LINE);
+    CHECK_EQ_I(w.style_changed, 0);
+    staged[JIM_SHAPES_ASKED].tuning = (jim_tuning){ { 10, 20, 30 }, -50, 0 };
+    a.type = JIM_ACTION_HOST_PLAY_TUNING;
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(shapes.tuning.offset[2], 30);
+    CHECK_EQ_I(shapes.tuning.reference, -50);
+    CHECK_EQ_I(w.style_changed, JIM_STYLE_CHANGED_SHAPES | 1u);
+    w.style_changed = 0;
+    staged[JIM_SHAPES_ASKED].tuning.reference = 12001;
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(shapes.tuning.reference, -50);
+    CHECK_EQ_I(w.style_changed, 0);
+
+    /* a sound: the row and the shapes together */
+    for (unsigned i = 0; i < JIM_PLAY_STYLE_MAX; i++) {
+        rows[0][i] = (q15)(100 * (i + 1));
+        rows[1][i] = (q15)(-5);
+    }
+    jim_curve_classic(&staged[JIM_SHAPES_SOUND].curve, 9, 8, 7, 6);
+    staged[JIM_SHAPES_SOUND].tuning = (jim_tuning){ { 0 }, 79, 0 };
+    a = (jim_action){ JIM_ACTION_HOST_PLAY_STYLE_ALL, 0, 0, 0 };
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.style[0][0], 100);
+    CHECK_EQ_I(w.style[0][JIM_PLAY_STYLE_SYNTH_SETTINGS - 1u], 100 * JIM_PLAY_STYLE_SYNTH_SETTINGS);
+    CHECK(jim_curve_same(&shapes.curve, &staged[JIM_SHAPES_SOUND].curve));
+    CHECK_EQ_I(shapes.tuning.reference, 79);
+    CHECK_EQ_I(w.style_changed, JIM_STYLE_CHANGED_SHAPES | 1u);
+    w.style_changed = 0;
+    a.value = 1; /* the drum channel's row: no shapes */
+    staged[JIM_SHAPES_SOUND].tuning.reference = 5;
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.style[1][0], 0);
+    CHECK_EQ_I(shapes.tuning.reference, 79);
+    CHECK_EQ_I(w.style_changed, 2);
+    a.value = 2;
+    jim_state_reduce(&w, &a); /* no such channel */
+    CHECK_EQ_I(w.style_changed, 2);
+
+    /* nowhere to keep them (a host that gave none): the actions change nothing and nothing faults */
+    w.shapes = 0;
+    w.style_changed = 0;
+    a = (jim_action){ JIM_ACTION_HOST_PLAY_CURVE, 0, 0, 0 };
+    jim_state_reduce(&w, &a);
+    CHECK_EQ_I(w.style_changed, 0);
+    /* the classic curve of a row, as a sound from before E292 means its four values */
+    jim_curve from_row;
+    const q15 row[4] = { 5570, 26541, 22936, 25230 };
+    jim_state_curve_of_row(&from_row, row);
+    jim_curve_classic(&want, 5570, 26541, 22936, 25230);
+    CHECK(jim_curve_same(&from_row, &want));
+}
+
 int main(void)
 {
     RUN(test_start);
@@ -379,5 +482,6 @@ int main(void)
     RUN(test_time_set);
     RUN(test_changed_by);
     RUN(test_read);
+    RUN(test_play_style);
     return test_summary();
 }

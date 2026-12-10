@@ -92,7 +92,7 @@ static void test_sweep(void)
 int main(void)
 {
     test_print("test_engine_sink\n");
-    CHECK(jim_engine_sink.state_size <= 1536u); /* the synth's fast share (docs/memory.md) */
+    CHECK(jim_engine_sink.state_size <= 1664u); /* the synth's fast share (docs/memory.md) */
     RUN(test_chords);
     RUN(test_sweep);
     return test_summary();

@@ -119,7 +119,7 @@ static void follow(sine_state *s, uint32_t mask)
  * when its serial moved. A call of its own, so handle_event() carries only the check. */
 static __attribute__((noinline)) void restyle(sine_state *s)
 {
-    follow(s, jim_voices_follow(&s->shared, s->style.state->setting));
+    follow(s, JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state));
 }
 
 static void handle_event(void *state, const jim_event *event)
@@ -168,7 +168,7 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
         /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
          * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
          * is still there for the next event's follow() */
-        (void)jim_voices_follow(&s->shared, s->style.state->setting);
+        (void)JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state);
     }
     if (frames == 0) {
         return;

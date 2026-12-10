@@ -13,8 +13,8 @@ const uint16_t jim_pitch_fine[16] = {
 
 /* The knob tables are read only when a setting changes: on the unit they live in SDRAM (E99), not L1. */
 
-/* Attack, 1 ms to 10 s: Q31 added a 32-frame tick. */
-JIM_SLOW_RODATA const int32_t jim_voice_attack_table[JIM_VOICE_POINTS] = {
+/* A curve's line (jim/dsp/curve.h; an attack), 1 ms to 10 s: Q31 added a 32-frame tick. */
+JIM_SLOW_RODATA const int32_t jim_curve_line_table[JIM_VOICE_POINTS] = {
     1558264778, 1450077635, 1349401704, 1255715498, 1168533734, 1087404821,
     1011908524,  941653780,  876276680,  815438579,  758824342,  706140717,
      657114808,  611492668,  569037980,  529530835,  492766590,  458554811,
@@ -39,8 +39,8 @@ JIM_SLOW_RODATA const int32_t jim_voice_attack_table[JIM_VOICE_POINTS] = {
         179946,     167452,     155826,
 };
 
-/* Decay and release, 5 ms to 10 s to -60 dB: the Q31 factor a tick. */
-JIM_SLOW_RODATA const int32_t jim_voice_fall_table[JIM_VOICE_POINTS] = {
+/* A curve's fall (a decay, a release), 5 ms to 10 s to -60 dB: the Q31 factor a tick. */
+JIM_SLOW_RODATA const int32_t jim_curve_fall_table[JIM_VOICE_POINTS] = {
      788053525,  834942336,  881678208,  928111216,  974102925, 1019526869,
     1064268784, 1108226639, 1151310483, 1193442145, 1234554810, 1274592500,
     1313509474, 1351269584, 1387845592, 1423218466, 1457376675, 1490315491,
@@ -89,4 +89,30 @@ JIM_SLOW_RODATA const int32_t jim_voice_glide_table[JIM_VOICE_POINTS] = {
        1499892,    1431325,    1365892,    1303449,    1243860,    1186994,
        1132728,    1080941,    1031522,     984362,     939357,     896409,
         855425,     816314,     778991,
+};
+
+/* Glide at a constant rate, an octave in 5 ms to 2 s: the step a tick, a semitone 65536. */
+JIM_SLOW_RODATA const int32_t jim_voice_glide_rate_table[JIM_VOICE_POINTS] = {
+        114131,     108912,     103931,      99178,      94643,      90315,
+         86185,      82244,      78483,      74894,      71469,      68201,
+         65082,      62106,      59266,      56555,      53969,      51501,
+         49146,      46899,      44754,      42707,      40754,      38891,
+         37112,      35415,      33796,      32250,      30775,      29368,
+         28025,      26743,      25520,      24353,      23240,      22177,
+         21163,      20195,      19272,      18390,      17549,      16747,
+         15981,      15250,      14553,      13887,      13252,      12646,
+         12068,      11516,      10989,      10487,      10007,       9550,
+          9113,       8696,       8299,       7919,       7557,       7211,
+          6882,       6567,       6267,       5980,       5707,       5446,
+          5197,       4959,       4732,       4516,       4309,       4112,
+          3924,       3745,       3573,       3410,       3254,       3105,
+          2963,       2828,       2698,       2575,       2457,       2345,
+          2238,       2135,       2038,       1945,       1856,       1771,
+          1690,       1613,       1539,       1468,       1401,       1337,
+          1276,       1218,       1162,       1109,       1058,       1010,
+           964,        920,        877,        837,        799,        763,
+           728,        694,        663,        632,        603,        576,
+           549,        524,        500,        477,        456,        435,
+           415,        396,        378,        361,        344,        328,
+           313,        299,        285,
 };

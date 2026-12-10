@@ -309,9 +309,15 @@ JIM_COLD int jim_audio_post(uint8_t type, int32_t value)
  * its own action follows. */
 static volatile q15 style_staged[JIM_PLAY_STYLE_CHANNELS][JIM_PLAY_STYLE_MAX] MAIN_LOOP_DATA;
 
+/* E292: the synth channel's shapes staged likewise: a module's request (JIM_SHAPES_ASKED), a sound's
+ * (JIM_SHAPES_SOUND). The reducer checks what it takes: a shape half written when the audio path came by is refused
+ * there, and its own action follows. */
+static jim_play_shapes shapes_staged[JIM_SHAPES_STAGED] MAIN_LOOP_DATA;
+
 /* E283: a channel's whole play style asked for at once (a sound loaded; main loop): `count` values, the rest of the
- * row as it is. 0, or -1 (the actions' queue full: again next pass). */
-JIM_COLD int jim_audio_play_style_all(unsigned channel, const q15 *values, unsigned count)
+ * row as it is; E292: for the synth channel its shapes too (`shapes`; null: as they are). 0, or -1 (the actions'
+ * queue full: again next pass). */
+JIM_COLD int jim_audio_play_style_all(unsigned channel, const q15 *values, unsigned count, const jim_play_shapes *shapes)
 {
     if (channel >= JIM_PLAY_STYLE_CHANNELS) {
         return -1;
@@ -319,8 +325,25 @@ JIM_COLD int jim_audio_play_style_all(unsigned channel, const q15 *values, unsig
     for (unsigned i = 0; i < JIM_PLAY_STYLE_MAX; i++) {
         style_staged[channel][i] = i < count ? values[i] : jim_service_play_style[channel].setting[i];
     }
+    if (channel == 0) {
+        shapes_staged[JIM_SHAPES_SOUND] = shapes ? *shapes : jim_service_play_shapes;
+    }
     __asm__ volatile("" ::: "memory");
     return jim_audio_post(JIM_ACTION_HOST_PLAY_STYLE_ALL, (int32_t)channel);
+}
+
+JIM_COLD int jim_audio_play_curve(const jim_curve *curve)
+{
+    shapes_staged[JIM_SHAPES_ASKED].curve = *curve;
+    __asm__ volatile("" ::: "memory");
+    return jim_audio_post(JIM_ACTION_HOST_PLAY_CURVE, 0);
+}
+
+JIM_COLD int jim_audio_play_tuning(const jim_tuning *tuning)
+{
+    shapes_staged[JIM_SHAPES_ASKED].tuning = *tuning;
+    __asm__ volatile("" ::: "memory");
+    return jim_audio_post(JIM_ACTION_HOST_PLAY_TUNING, 0);
 }
 
 JIM_COLD void jim_audio_state(jim_transport_status *out)
@@ -468,6 +491,12 @@ JIM_COLD static __attribute__((noinline)) void publish_style(void)
         out->count = (uint8_t)jim_state_style_count(c);
         for (unsigned i = 0; i < JIM_PLAY_STYLE_MAX; i++) {
             out->setting[i] = work.style[c][i];
+        }
+        if (c == 0 && (work.style_changed & JIM_STYLE_CHANGED_SHAPES)) { /* E292: its curve or tuning changed */
+            const uint16_t shapes = (uint16_t)(out->shapes + 1u);
+            out->curve = work.shapes ? &work.shapes->curve : 0;
+            out->tuning = work.shapes ? &work.shapes->tuning : 0;
+            out->shapes = shapes ? shapes : 1u;
         }
         const uint32_t serial = out->serial + 1u;
         __asm__ volatile("" ::: "memory");
@@ -734,6 +763,9 @@ JIM_COLD static void ready(void)
         jim_clock_init(&clock_counter, JIM_CLOCK_BPM_START, 4);
         jim_state_init(&work);
         work.style_staged = style_staged;
+        jim_state_shapes_initial(&jim_service_play_shapes); /* E292: the synth channel's curve and tuning */
+        work.shapes = &jim_service_play_shapes;
+        work.shapes_staged = shapes_staged;
         publish_input();
         input_level = 0;
         jim_service_input.peak = 0;

@@ -6,6 +6,14 @@
  * The settings are the core's (the play-style service, jim/module.h): this module keeps none. It draws what the
  * state says and asks for a change when an encoder turns; the instruments read the same state and play by it
  * (jim/dsp/voice.h). Everything here is off the audio path's work: no process().
+ *
+ * The envelope (E292). The core holds a curve (jim/dsp/curve.h), not four stages: attack, decay, sustain and release
+ * are this page's own idea. Their four knobs are the play style's first four settings, which the core keeps for the
+ * page and plays nothing by. The curve is always the one the four make (jim_curve_classic: a line up in the attack's
+ * time, an exponential fall to the sustain level, the wait, an exponential fall to nothing): whenever the play style
+ * changed (a knob turned, a sound loaded), background() makes it from the four and, if the core plays another, asks
+ * for it (a shape is asked from the main loop). So a sound saved between a knob's turn and its curve, or one made
+ * with another play-style module, plays by this page's four values as soon as it is loaded.
  */
 #include "jim/engines/playstyle.h"
 
@@ -14,6 +22,8 @@
 #include "jim/ui.h"
 
 #define GRID 100 /* a continuous setting's steps, one a detent */
+#define SETTINGS 8u /* the page's: its four knobs, then the play style's play mode, glide, unison, bend range */
+enum { ATTACK, DECAY, SUSTAIN, RELEASE }; /* the page's own four values (JIM_PLAY_STYLE_OWN) */
 
 typedef struct page {
     const jim_play_style_service *style;
@@ -23,10 +33,13 @@ typedef struct page {
     uint8_t asked_setting;
     q15 asked_value;
     uint8_t shift; /* held: the play mode layer */
+    uint8_t reshape; /* the play style changed: the curve of its four to make and compare (background) */
+    uint32_t seen;   /* the play style's serial when the curve was last compared */
+    jim_curve curve; /* the curve asked for: in the page's own memory, where the core reads it */
 } page;
 
 static const char *const mode_names[] = { "poly", "mono", "legato", "unison", 0 };
-static const char *const names[JIM_VOICE_SETTINGS] = { "attack", "decay", "sustain", "release",
+static const char *const names[SETTINGS] = { "attack", "decay", "sustain", "release",
                                                        "play mode", "glide", "unison", "bend range" };
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
@@ -35,6 +48,8 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     p->style = config ? config->play_style : 0;
     p->asked_at = 0;
     p->shift = 0;
+    p->reshape = 1;
+    p->seen = 0;
 }
 
 /* A setting turned `delta` detents from `now`: play mode one choice a detent, the others one step of the grid. */
@@ -53,7 +68,7 @@ static JIM_COLD void handle_event(void *state, const jim_event *event)
     if (event->type == JIM_EVENT_KEY && event->param == JIM_MKEY_SHIFT) {
         p->shift = event->velocity != 0;
     } else if (event->type == JIM_EVENT_TURN && p->style && event->param < p->style->state->count &&
-               event->param < JIM_VOICE_SETTINGS) {
+               event->param < SETTINGS) {
         const jim_play_style_status *s = p->style->state;
         const uint32_t serial = s->serial;
         const q15 from = p->asked_at == serial && p->asked_setting == event->param ? p->asked_value
@@ -63,7 +78,37 @@ static JIM_COLD void handle_event(void *state, const jim_event *event)
             p->asked_at = serial;
             p->asked_setting = event->param;
             p->asked_value = to;
+            p->reshape |= event->param < JIM_PLAY_STYLE_OWN;
         }
+    }
+}
+
+/* Every main-loop pass, the page shown or not: after the play style changed, the curve its four values make is
+ * compared with the one the core plays, and asked for if they differ. The four as the state has them, the one just
+ * asked for as it was asked. Nothing changed: two loads and a compare. */
+static JIM_COLD void background(void *state)
+{
+    page *p = state;
+    if (!p->style) {
+        return;
+    }
+    const jim_play_style_status *s = p->style->state;
+    const uint32_t serial = s->serial;
+    if (!p->reshape && serial == p->seen) {
+        return;
+    }
+    q15 v[JIM_PLAY_STYLE_OWN];
+    for (unsigned i = 0; i < JIM_PLAY_STYLE_OWN; i++) {
+        v[i] = p->asked_at == serial && p->asked_setting == i ? p->asked_value : s->setting[i];
+    }
+    jim_curve_classic(&p->curve, v[ATTACK], v[DECAY], v[SUSTAIN], v[RELEASE]);
+    const int same = s->curve && jim_curve_same(s->curve, &p->curve);
+    if (s->serial != serial) {
+        return; /* it changed under the reading: the next pass reads it whole */
+    }
+    if (same || jim_play_style_set_curve(p->style, &p->curve) == 0) {
+        p->reshape = 0;
+        p->seen = serial; /* asked: the curve's arrival moves the serial on, and it is compared once more */
     }
 }
 
@@ -99,12 +144,15 @@ static JIM_COLD void format_time(uint32_t us, char *out, int max)
 /* A setting's value as the page shows it: "4.8 ms", "2.3 s", "70%", "mono", "off", "15 cents", "2 st". */
 static JIM_COLD void format(unsigned setting, q15 value, char *out, int max)
 {
-    const uint32_t shown = jim_voice_shown(setting, value);
+    const uint32_t shown = setting == ATTACK ? jim_curve_line_knob_us(value)
+                           : setting == DECAY || setting == RELEASE ? jim_curve_fall_knob_us(value)
+                           : setting == SUSTAIN ? ((uint32_t)(value < 0 ? 0 : value) * 1000u + Q15_MAX / 2) / Q15_MAX
+                           : jim_voice_shown(setting, value);
     char n[12];
     switch (setting) {
-    case JIM_VOICE_ATTACK:
-    case JIM_VOICE_DECAY:
-    case JIM_VOICE_RELEASE: format_time(shown, out, max); break;
+    case ATTACK:
+    case DECAY:
+    case RELEASE: format_time(shown, out, max); break;
     case JIM_VOICE_GLIDE:
         if (shown) {
             format_time(shown, out, max);
@@ -112,7 +160,7 @@ static JIM_COLD void format(unsigned setting, q15 value, char *out, int max)
             jim_str_copy(out, max, "off");
         }
         break;
-    case JIM_VOICE_SUSTAIN:
+    case SUSTAIN:
         jim_decimal(n, (int32_t)((shown + 5u) / 10u));
         jim_str_copy(out, max, n);
         jim_str_append(out, max, "%");
@@ -152,16 +200,16 @@ static JIM_COLD void plot(const jim_canvas *c, int x, int level, int y_top, int 
 
 /* The envelope as the guide draws it (p. 9): a rise, a fall to the sustain level, the level held, a fall to nothing,
  * each part in its encoder's colour, its width following its knob. */
-static JIM_COLD void draw_curve(const jim_canvas *c, const q15 v[JIM_VOICE_SETTINGS], int x0, int x1, int y0, int y1)
+static JIM_COLD void draw_curve(const jim_canvas *c, const q15 v[SETTINGS], int x0, int x1, int y0, int y1)
 {
     const int w = x1 - x0, quarter = w / 4;
     int widths[3];
-    const int knobs[3] = { v[JIM_VOICE_ATTACK], v[JIM_VOICE_DECAY], v[JIM_VOICE_RELEASE] };
+    const int knobs[3] = { v[ATTACK], v[DECAY], v[RELEASE] };
     for (int i = 0; i < 3; i++) {
         const int k = knobs[i] < 0 ? 0 : knobs[i];
         widths[i] = 4 + (int)(((int32_t)k * (quarter - 4)) >> 15);
     }
-    const int sustain = v[JIM_VOICE_SUSTAIN] < 0 ? 0 : v[JIM_VOICE_SUSTAIN];
+    const int sustain = v[SUSTAIN] < 0 ? 0 : v[SUSTAIN];
     const int hold = w - widths[0] - widths[1] - widths[2] - 2;
     jim_fill(c, x0, y1 + 2, x1, y1 + 3, JIM_UI_LINE);
     int x = x0, last = -1;
@@ -187,8 +235,8 @@ static JIM_COLD void draw_curve(const jim_canvas *c, const q15 v[JIM_VOICE_SETTI
 static JIM_COLD void draw(const void *state, const jim_canvas *c)
 {
     const page *p = state;
-    q15 values[JIM_VOICE_SETTINGS];
-    for (unsigned s = 0; s < JIM_VOICE_SETTINGS; s++) { /* each one 16-bit load: always a whole value */
+    q15 values[SETTINGS];
+    for (unsigned s = 0; s < SETTINGS; s++) { /* each one 16-bit load: always a whole value */
         values[s] = p->style && s < p->style->state->count ? p->style->state->setting[s] : 0;
     }
     const int shift = p->shift;
@@ -237,5 +285,6 @@ const jim_module jim_engine_playstyle = {
     .help = { "shift + left, right: bend" },
     .init = init,
     .handle_event = handle_event,
+    .background = background,
     .draw = draw,
 };

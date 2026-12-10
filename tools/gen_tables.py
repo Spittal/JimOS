@@ -120,6 +120,12 @@ def voice_glide() -> list[int]:
             for i in range(VOICE_POINTS)]
 
 
+def voice_glide_rate() -> list[int]:
+    """Glide at a constant rate: the step a tick (a semitone is 65536) that covers an octave in the knob's time."""
+    return [round(12 * 65536 / (knob_time(i, GLIDE_MIN_S, GLIDE_RATIO) * TICKS_PER_SECOND))
+            for i in range(VOICE_POINTS)]
+
+
 def rows(values: list[int], per_row: int, fmt: str) -> str:
     lines = []
     for i in range(0, len(values), per_row):
@@ -186,19 +192,24 @@ const uint16_t jim_pitch_fine[16] = {{
 
 /* The knob tables are read only when a setting changes: on the unit they live in SDRAM (E99), not L1. */
 
-/* Attack, {ATTACK_MIN_S * 1000:g} ms to {ATTACK_MIN_S * ATTACK_RATIO:g} s: Q31 added a 32-frame tick. */
-JIM_SLOW_RODATA const int32_t jim_voice_attack_table[JIM_VOICE_POINTS] = {{
+/* A curve's line (jim/dsp/curve.h; an attack), {ATTACK_MIN_S * 1000:g} ms to {ATTACK_MIN_S * ATTACK_RATIO:g} s: Q31 added a 32-frame tick. */
+JIM_SLOW_RODATA const int32_t jim_curve_line_table[JIM_VOICE_POINTS] = {{
 {rows(voice_attack(), 6, "{:10d}")}
 }};
 
-/* Decay and release, {FALL_MIN_S * 1000:g} ms to {FALL_MIN_S * FALL_RATIO:g} s to -60 dB: the Q31 factor a tick. */
-JIM_SLOW_RODATA const int32_t jim_voice_fall_table[JIM_VOICE_POINTS] = {{
+/* A curve's fall (a decay, a release), {FALL_MIN_S * 1000:g} ms to {FALL_MIN_S * FALL_RATIO:g} s to -60 dB: the Q31 factor a tick. */
+JIM_SLOW_RODATA const int32_t jim_curve_fall_table[JIM_VOICE_POINTS] = {{
 {rows(voice_fall(), 6, "{:10d}")}
 }};
 
 /* Glide, time constant {GLIDE_MIN_S * 1000:g} ms to {GLIDE_MIN_S * GLIDE_RATIO:g} s: the Q31 share of the distance a tick. */
 JIM_SLOW_RODATA const int32_t jim_voice_glide_table[JIM_VOICE_POINTS] = {{
 {rows(voice_glide(), 6, "{:10d}")}
+}};
+
+/* Glide at a constant rate, an octave in {GLIDE_MIN_S * 1000:g} ms to {GLIDE_MIN_S * GLIDE_RATIO:g} s: the step a tick, a semitone 65536. */
+JIM_SLOW_RODATA const int32_t jim_voice_glide_rate_table[JIM_VOICE_POINTS] = {{
+{rows(voice_glide_rate(), 6, "{:10d}")}
 }};
 """
 

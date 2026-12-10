@@ -3,6 +3,7 @@
  */
 #include "state.h"
 
+#include "jim/dsp/curve.h"
 #include "jim/dsp/drum_env.h"
 #include "jim/dsp/voice.h"
 
@@ -23,6 +24,39 @@ JIM_COLD q15 jim_state_style_initial(unsigned channel, unsigned setting)
         return (q15)v; /* a choice: one of its four values already */
     }
     return (q15)(((v * 100 + Q15_MAX / 2) / Q15_MAX) * Q15_MAX / 100); /* on the grid of 101, as the page steps */
+}
+
+JIM_COLD void jim_state_curve_of_row(jim_curve *out, const q15 *row)
+{
+    jim_curve_classic(out, row[0], row[1], row[2], row[3]);
+}
+
+JIM_COLD void jim_state_shapes_initial(jim_play_shapes *shapes)
+{
+    q15 row[JIM_PLAY_STYLE_OWN];
+    for (unsigned i = 0; i < JIM_PLAY_STYLE_OWN; i++) {
+        row[i] = jim_state_style_initial(0, i);
+    }
+    *shapes = (jim_play_shapes){ 0 };
+    jim_state_curve_of_row(&shapes->curve, row);
+}
+
+/* E292: a staged shape into the state, if it is one the voices can play (a shape half written by the main loop when
+ * the audio path came by isn't: its own action follows). `curve`, `tuning`: which. Off the audio path's usual way. */
+JIM_COLD static __attribute__((noinline)) void shapes_take(jim_state_work *w, unsigned from, int curve, int tuning)
+{
+    if (!w->shapes || !w->shapes_staged) {
+        return;
+    }
+    const jim_play_shapes *in = &w->shapes_staged[from];
+    if (curve && jim_curve_ok(&in->curve)) {
+        w->shapes->curve = in->curve;
+        w->style_changed |= JIM_STYLE_CHANGED_SHAPES | 1u;
+    }
+    if (tuning && jim_tuning_ok(&in->tuning)) {
+        w->shapes->tuning = in->tuning;
+        w->style_changed |= JIM_STYLE_CHANGED_SHAPES | 1u;
+    }
 }
 
 JIM_COLD void jim_state_init(jim_state_work *w)
@@ -56,7 +90,9 @@ JIM_COLD void jim_state_init(jim_state_work *w)
             w->style[c][i] = jim_state_style_initial(c, i);
         }
     }
-    w->style_changed = (1u << JIM_PLAY_STYLE_CHANNELS) - 1u; /* published at once */
+    w->style_changed = ((1u << JIM_PLAY_STYLE_CHANNELS) - 1u) | JIM_STYLE_CHANGED_SHAPES; /* published at once */
+    w->shapes = 0;
+    w->shapes_staged = 0;
 }
 
 static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
@@ -185,6 +221,15 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
             w->style[v][i] = (q15)clamp(w->style_staged[v][i], 0, Q15_MAX);
         }
         w->style_changed |= (uint8_t)(1u << v);
+        if (v == 0) { /* E292: the synth channel's shapes come with its row */
+            shapes_take(w, JIM_SHAPES_SOUND, 1, 1);
+        }
+        break;
+    case JIM_ACTION_HOST_PLAY_CURVE: /* E292: the curve a module asked for, staged */
+        shapes_take(w, JIM_SHAPES_ASKED, 1, 0);
+        break;
+    case JIM_ACTION_HOST_PLAY_TUNING:
+        shapes_take(w, JIM_SHAPES_ASKED, 0, 1);
         break;
     default:
         return; /* not an action: nothing changed, nobody to name */
