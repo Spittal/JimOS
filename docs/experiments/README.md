@@ -12452,3 +12452,86 @@ the limits (8 segments, a step every 0.73 ms, never asked about a note, one curv
 (E293) is above it. docs/plans/play-style.md: built, and what MPE needs from the event and the voice code.
 
 **Result.** `scripts/check.sh --device` and `./jimos test` (82 sessions) pass.
+
+## E297: The play style on the unit: the load, and each setting heard (2026-12-09, play-style lane)
+
+**Question.** Does the unit play the curve and the new settings as the simulator does, and what do the shared
+voices cost there now?
+
+**How.** RAM runs only (S5): `./jimos run build/bfin-sim/platform/op1/jimos-os-nostore.ldr` at 53621a8 (E296), the
+gate passed (record a967622c...), nothing installed and no file written. Inputs with `jimos do`; the sound and the
+screen with `jimos record --target device --frameless --for N --do ...` (the unit's USB audio, which is its output
+in numbers); the load from `jimos log --target device --once` (the unit's own meter, per mille of the audio time,
+a line every 10 s). Before it, the same readings from the image the unit was already running from RAM: 6d0a9fe
+(E291, before E292). Every figure here is the unit's unless it says simulator.
+
+**Load, eight notes held 24 s** (f3 a3 c4 e4 g4 b4 d5 e5, each instrument's first sound; two readings each, 10 s
+apart):
+
+| | before (6d0a9fe) | after (53621a8) | the simulator's estimate of the change |
+|---|---|---|---|
+| gears, its own line | 164, 165 | 163, 164 | +0.2 % (41190 -> 41268 cycles a block) |
+| sink, its own line | 196, 196 | 199, 200 | +0.1 % (47648 -> 47694) |
+| the audio path, mean / max, gears | 319 / 358 | 292 / 334 to 340 | |
+| the audio path, mean / max, sink | 337 to 338 / 367 | 314 to 323 / 354 to 359 | |
+| nothing playing, all | 136 | 112 to 114 | |
+| audio late | 0 | 0 | |
+
+- gears is what it was. **sink reads 3 to 4 per mille more** (2 % of its own figure), which the simulator's 0.1 %
+  doesn't predict. Not explained here: the two images differ in more than this lane (E300 is between them), a
+  module's code runs from SDRAM through the instruction cache, whose layout moved, and the keys now play at 127
+  where they played at 100. It is a reading of two images, not a controlled comparison.
+- The whole path is lower after because the master's EQ (16 to 18 per mille) is no longer in a place (E300), not
+  because of this lane.
+- The voice page costs 0 on its line, shown or not.
+- Late 0 throughout, no fault, no crash record (`jimos crash`). The stack's least free: 1524 bytes at the start,
+  1468 after the sequence below, 1360 after the lists and the blocks page.
+
+**Each setting heard.** One sequence of 28 notes and groups of notes on sink's first sound, run in the simulator
+(`jimos-sim --wav`) and on the unit, both analysed by the same script (the sound's segments, their lengths, the
+level over each third, the pitch from zero crossings). The instrument was meant to be sine: the list opened on
+its sounds, not its instruments, so the turn chose nothing and both runs played sink. The comparison holds; the
+pitch readings at a note's first 100 ms are sink's own start, the same in both.
+
+| What | Simulator | Unit |
+|---|---|---|
+| the default curve, a note held 1 s | 1010 ms; -31.4, -31.9, -32.5 dB | 1010 ms; -31.4, -31.9, -32.4 |
+| sustain 0, decay 25 ms | 10 ms of sound | 10 ms |
+| sustain 100 % | -30.3, -29.6, -29.8 | -30.4, -29.6, -29.8 |
+| attack 1.2 s | -42.2, -36.0, -32.6 | -42.1, -36.0, -32.6 |
+| voices 1: a second key takes the voice, released: silence | 810 ms, then nothing | 820 ms, then nothing |
+| voices 8: the same keys | 1210 ms | 1220 ms |
+| key level none: f3, e5 | -29.4, -30.1 | -29.4, -30.0 |
+| key level +100 %: f3, e5 | -32.9 (3.5 dB down), -30.1 (at the ceiling) | -32.8, -30.1 |
+| key level -100 %: f3, e5 | -29.4 (at the ceiling), -38.1 (8 dB down) | -29.4, -38.1 |
+| key times none, decay 224 ms: f3, e5 above -50 dB | 80 ms, 80 ms | 80 ms, 80 ms |
+| key times +100 %: f3, e5 | 120 ms, 30 ms | 130 ms, 30 ms |
+| A at 432 Hz: the a key | 864.5 Hz | 864.5 Hz |
+| just, from C: the e key | 654.1 Hz | 654.7 Hz (653.7 mid) |
+| equal again: the e key | 659.2 Hz | 659.2 Hz |
+| mono, priority last: a held, e pressed | ends on 1319 Hz | 1319 Hz |
+| priority lowest: the same | stays 880 | stays 880 |
+| priority highest: a held, f pressed | stays 880 | stays 880 |
+| glide always, 100 ms: a3 then a4, apart | a4 starts at 929 Hz, ends 877.5 | 916, ends 876.2 |
+| glide on legato: the same, apart | a4 starts as any note (no glide) | the same |
+| glide on legato: a3 held, a4 pressed | glides (915 Hz at its middle) | glides (903) |
+| glide by rate: the same | glides (1018 at its middle; ends 879.9) | (1014; ends 880.6) |
+
+(The keys' a4 sounds at 880 Hz: the keyboard's octave on this sound. A length is to 10 ms, the analysis's window,
+and a level's last digit depends on where a window falls: 28 segments in both, each within 10 ms and 0.3 dB of the
+other.)
+
+**Not heard: the velocity settings.** The unit's keys all play at 127 (E294), where the velocity amount and
+velocity on times change nothing by design, and `jimos do` sends no velocity. They are confirmed in the Blackfin
+tests (test_voice) and the simulator only; a MIDI keyboard on the unit is the check still to make.
+
+**A second play style on the unit.** `./jimos module push modules/swell --target device` (into RAM; `loaded
+org.jimos.swell (usb), isolated`), chosen with shift + T2. Delay 1 s, rise 5 ms, pulse 478 ms: a key held 2.5 s
+sounds for 1510 ms (the first second silent); with the delay at nothing, 2510 ms. The level goes from -30 dB to -42
+(a quarter is -12 dB) and back, each way about 625 ms (the curve's 478 ms to -60 dB is 618 ms to its end at -80).
+Back on JimOS's page a note is steady at -34 dB: swell's pulse knob at 60 is that page's sustain at 60 %, the four
+settings being the same four (E296).
+
+**Result.** The unit plays the curve, the voice count, key tracking, the tuning, note priority and glide's options
+as the simulator does, and a play style written outside the core changes the envelope of an instrument that knows
+nothing of it. Audio late 0. Open: sink's 3 to 4 per mille, and velocity from a MIDI keyboard.
