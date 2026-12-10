@@ -7,7 +7,6 @@
 
 #define GOLDEN_CHORDS 0x163c30dfu
 #define GOLDEN_TALK 0xcced6a5eu
-#define GOLDEN_CHORDS_EVENTS 0x689bca21u /* E337: the same render to its last event and 100 ms */
 #define MAX_BLOCK 64u
 
 static uint64_t state_memory[2048];
@@ -25,10 +24,7 @@ static const jim_event talk_events[] = {
 };
 static const jim_scenario talk = { "talk", talk_events, sizeof talk_events / sizeof talk_events[0], MS(3000) };
 
-/* The hash of the first `upto` frames, at blocks of `block`; *at_events the hash after the scenario's last event
- * (EVENTS_END frames: a block is cut there, which the output doesn't depend on), if it renders that far. */
-#define EVENTS_END MS(3100) /* jim_scenario_chords' last event is at 3000 ms; after it only the notes' release */
-static uint32_t render_upto(const jim_scenario *scenario, uint32_t block, uint32_t upto, uint32_t *at_events)
+static uint32_t render_hash(const jim_scenario *scenario, uint32_t block)
 {
     jim_runner runner;
     CHECK_EQ_I(jim_runner_init(&runner, &jim_engine_collage, state_memory, sizeof state_memory, block, scenario->events,
@@ -36,31 +32,17 @@ static uint32_t render_upto(const jim_scenario *scenario, uint32_t block, uint32
                JIM_RUNNER_OK);
     q31 left[MAX_BLOCK], right[MAX_BLOCK];
     uint32_t hash = TEST_HASH_START;
-    for (uint32_t done = 0; done < upto;) {
-        uint32_t frames = upto - done < block ? upto - done : block;
-        frames = done < EVENTS_END && EVENTS_END - done < frames ? EVENTS_END - done : frames;
+    for (uint32_t done = 0; done < scenario->frames; done += block) {
+        const uint32_t frames = scenario->frames - done < block ? scenario->frames - done : block;
         jim_runner_render(&runner, left, right, frames);
         hash = test_hash_stereo(hash, left, right, frames);
-        done += frames;
-        if (done == EVENTS_END && at_events) {
-            *at_events = hash;
-        }
     }
     return hash;
 }
 
-static uint32_t render_hash(const jim_scenario *scenario, uint32_t block)
+static void check(const char *what, const jim_scenario *scenario, uint32_t want)
 {
-    return render_upto(scenario, block, scenario->frames, 0);
-}
-
-/* The golden at blocks of `block`: at 32, and at 7 (the same at any block size), each its own test so the
- * simulator's shards run them apart (E337: one shard took over 3 minutes under the suite's load). The chords at 7 are
- * rendered to their last event and its first 100 ms (GOLDEN_CHORDS_EVENTS, which the render at 32 checks on its way
- * to GOLDEN_CHORDS): every event at blocks of 7, without the release tail. */
-static void check(const char *what, const jim_scenario *scenario, uint32_t want, uint32_t block)
-{
-    const uint32_t hash = render_hash(scenario, block);
+    const uint32_t hash = render_hash(scenario, 32);
     if (hash != want) {
         test_print("     ");
         test_print(what);
@@ -69,42 +51,17 @@ static void check(const char *what, const jim_scenario *scenario, uint32_t want,
         test_print("\n");
     }
     CHECK(hash == want);
+    CHECK(render_hash(scenario, 7) == hash);
 }
 
 static void test_chords(void)
 {
-    uint32_t at_events = 0;
-    const uint32_t hash = render_upto(&jim_scenario_chords, 32, jim_scenario_chords.frames, &at_events);
-    if (hash != GOLDEN_CHORDS || at_events != GOLDEN_CHORDS_EVENTS) {
-        test_print("     chords hash ");
-        test_print_hex(hash);
-        test_print(", to its last event ");
-        test_print_hex(at_events);
-        test_print("\n");
-    }
-    CHECK(hash == GOLDEN_CHORDS);
-    CHECK(at_events == GOLDEN_CHORDS_EVENTS);
-}
-
-static void test_chords_blocks(void)
-{
-    const uint32_t hash = render_upto(&jim_scenario_chords, 7, EVENTS_END, 0);
-    if (hash != GOLDEN_CHORDS_EVENTS) {
-        test_print("     chords at blocks of 7, to its last event, hash ");
-        test_print_hex(hash);
-        test_print("\n");
-    }
-    CHECK(hash == GOLDEN_CHORDS_EVENTS);
+    check("chords", &jim_scenario_chords, GOLDEN_CHORDS);
 }
 
 static void test_talk(void)
 {
-    check("talk", &talk, GOLDEN_TALK, 32);
-}
-
-static void test_talk_blocks(void)
-{
-    check("talk at blocks of 7", &talk, GOLDEN_TALK, 7);
+    check("talk", &talk, GOLDEN_TALK);
 }
 
 /* E326: per-note expression (docs/modules.md): a note with an id, pressed, swells (tests/support/expression.h). */
@@ -125,9 +82,7 @@ int main(void)
     test_print("test_engine_collage\n");
     CHECK(jim_engine_collage.state_size <= sizeof state_memory);
     RUN(test_chords);
-    RUN(test_chords_blocks);
     RUN(test_talk);
-    RUN(test_talk_blocks);
     RUN(test_pressure);
     return test_summary();
 }

@@ -13708,21 +13708,20 @@ set, so not shipped.
 lists none, tempo (in use), beat; beat chosen: its page and its log line; its tempo turned to 125, the core's; back to
 tempo, which shows 125; none: the empty page; the list from synth mode too.
 
-## E337: toad's and collage's tests in five shards, each about a minute (2026-12-10, decide lane)
+## E337: toad's and collage's Blackfin tests skipped while they are reworked (2026-12-10, decide lane)
 
 **The problem.** E328: `test_engine_toad_s0` and `test_engine_collage_s0` took about 125 s alone and over 3 minutes
-under `--full`'s load, near ctest's 300 s timeout (they timed out on a loaded machine). Each shard ran the chords
-golden at blocks of 32 and again at 7 (the same at any block size), and the pressure test; a 4 s render of these
-two engines is about a minute of the Blackfin simulator.
+under `--full`'s load, near ctest's 300 s timeout (they timed out on a loaded machine).
 
-**Built.** Each render is its own test (`RUN`), and each engine five shards (`SHARDS_BFIN 5`, was 2 and 3): the
-chords at 32, the chords at 7, the talk at 32, the talk at 7, the pressure. The chords at 7 are rendered to their
-last event and 100 ms more (3.1 s of 4: the release tail alone left out, every event at blocks of 7), against
-`GOLDEN_CHORDS_EVENTS`, which the render at 32 checks on its way to the old `GOLDEN_CHORDS` (unchanged): toad
-0x543308c5, collage 0x689bca21, the same at both block sizes on the host and in the simulator. No coverage
-dropped but the tail's block split, which holds no event.
+**First built, then replaced.** The tests were split into five shards an engine, about a minute each alone (chords at
+32 and at 7, the talk at 32 and at 7, the pressure). Then the owner (2026-12-10): "collage and toad, we're gonna do
+some major reworks on those, so skip those tests." So the split is undone (the test files are as they were) and the
+two engines' tests run on the host only: `jim_module_test` takes `SKIP_BFIN "why"` (cmake/jim_module.cmake), which in
+a Blackfin build registers nothing and says why at configure time. modules/toad and modules/collage use it, with the
+owner's words and date beside it, to be removed when the rework lands. Their host tests (the goldens, block-size
+invariance) stay in every `scripts/check.sh`: 0.6 s and 0.3 s. Their benchmark rows (bench_instruments) are kept.
 
-**Measured** (the ten shards at once, `ctest -j 10`, this Mac's load average 10-48 from other lanes): the chords at
-32, 59-61 s; the chords at 7, 46-48 s; the talk, 15-20 s; the pressure, 2 s (were 126-200 s for the first shard).
-The `--device` run of E331 (load average up to 113) passed first time, its longest the benchmarks: `bench_os_frame`
-280 s and `bench_tape` 238 s, now the ones nearest the timeout under such load.
+**Measured** (this Mac, load average 10-23 from other lanes): `scripts/check.sh --device --full` 5 min 57 s, 145
+Blackfin tests, all passed, the longest `bench_os_frame` 180 s, `test_endless_s0` and `bench_tape` 146 s;
+`scripts/check.sh --device` with nothing changed 18 s. The `--device` run after the core changes of E331 to E336
+(with the shards then) passed first time, its longest `bench_os_frame` 142 s.
