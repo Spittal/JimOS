@@ -114,7 +114,8 @@ def stack_table() -> dict:
                    image, listed.get("recursion", {}))
     walk.unreached = {cs.title_for(k, g) for k in listed.get("unreached", {})}
     exports = tool("gen_exports").read_def()
-    table = {"exports": {}, "services": {}, "limits": cs.module_file_stacks()}
+    table = {"exports": {}, "services": {}, "limits": cs.module_file_stacks(),
+             "isolated": cs.isolated_module_stacks()}  # E331: an isolated module's own stacks
     for name in exports:
         if name in image.first or name in g.frames:  # a function (a table is read, never called)
             table["exports"][name] = walk.deepest(name)[0]

@@ -433,6 +433,13 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
             mods.code_written(block, f.block_bytes);
         }
     }
+#if defined(__bfin__)
+    /* E331: isolated, its calls have their own stack; without isolation they'd be made directly, on the core's */
+    if (!no && !privileged && f.machine != JIM_MODFILE_MACHINE_HOST && !jim_isolate_active() &&
+        !jim_modfile_stack_fits(file, &f, 1)) {
+        no = "it needs more stack than a module may have without isolation";
+    }
+#endif
     int isolating = 0;
     if (!no && !privileged) {
         const char *w = 0;

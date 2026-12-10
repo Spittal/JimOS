@@ -18,8 +18,9 @@ It refuses, with the reason:
     register loaded with one ("P0.H = 0xffc0");
   - a section or a relocation type it doesn't know;
   - a descriptor that isn't there, or disagrees with --descriptor (the manifest tool's facts) or the manifest;
-  - a stack deeper than a module may have (JIM_MODFILE_STACK_MAX): its deepest callback with what it calls in the core,
-    from the compiler's call graph and the image's frames (tools/check_stack.py's model).
+  - a stack deeper than a module may have: its deepest callback with what it calls in the core, from the compiler's
+    call graph and the image's frames (tools/check_stack.py's model), against JIM_MODFILE_STACKS for a privileged
+    module (the core's stack) and its own user stack for an isolated one (E331; a warning near it).
 
 Every build then checks itself: the same object linked by GNU ld at a test address, with every import at a made-up
 address, must equal byte for byte what the loader's relocation (done here as the core does it) makes of the file.
@@ -1004,11 +1005,22 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     else:
         depth = stack_depth(build, lib, obj, callbacks(src_dir, dname), image_elf)
     limits = check_stack().module_file_stacks()
-    for field, need in depth.items():
-        if need > limits.get(field, 0):
-            raise Refused(f"its {field} needs {need} bytes of stack with what it calls, more than a module's may have "
-                          f"({limits.get(field, 0)}: jim/modfile.h's JIM_MODFILE_STACKS)")
-    stacks = [depth.get(f, 0) for f in limits]
+    if (manifest or {}).get("privileged") is True:  # it runs on the core's stack: JIM_MODFILE_STACKS
+        for field, need in depth.items():
+            if need > limits.get(field, 0):
+                raise Refused(f"its {field} needs {need} bytes of stack with what it calls, more than a privileged "
+                              f"module's may have ({limits.get(field, 0)}: jim/modfile.h's JIM_MODFILE_STACKS)")
+    else:  # E331: isolated, on its own user stack, whose end is a fault: that stack is the only limit
+        own = check_stack().isolated_module_stacks()
+        for field, need in depth.items():
+            where = "the audio path's" if own[field] < 4096 else "the main loop's"
+            if need > own[field]:
+                raise Refused(f"its {field} needs {need} bytes of stack with what it calls, more than {where} "
+                              f"isolated stack ({own[field]}: jim/modfile.h, E331)")
+            if need > own[field] * 7 // 8:
+                print(f"mkjmod: warning: {mid}: its {field} needs {need} bytes of stack, near {where} isolated "
+                      f"stack ({own[field]}): running past it stops the module", file=sys.stderr)
+    stacks = [min(depth.get(f, 0), 0xFFFF) for f in limits]  # a count over 65535 (the main loop's) is said as 65535
     strings = bytearray()
 
     def add(s: str) -> int:

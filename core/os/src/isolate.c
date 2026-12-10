@@ -2,6 +2,7 @@
  * memory, their calls made isolated (what they may write handed over in the call's exchange, copied back after; a
  * drawing call's list in the draw window, checked after), their requests (the services'), what ends a dead one. */
 #include "jim/isolate.h"
+#include "jim/modfile.h"
 
 #include "arena.h"
 #include "log.h"
@@ -146,7 +147,7 @@ static exchange_t begin(const rec_t *r, int audio)
     if (!ops) { /* the copies made as on the unit, so they're tested */
         x.audio = audio;
         x.base = host_exchange[audio ? 0 : 1];
-        x.bytes = audio ? 4096u - 1024u : 4096u - 1536u; /* as the unit's two context pages (op1_isolate.h) */
+        x.bytes = audio ? 4096u - JIM_MODFILE_STACK_ISOLATED_AUDIO : 4096u; /* as the unit's exchanges (E331) */
     }
 #else
     (void)audio;

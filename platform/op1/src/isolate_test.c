@@ -25,7 +25,11 @@
  * - bad_draw_write: a draw() that writes the sentinel itself while its window is open;
  * - bad_list: a draw() that leaves a call in its list the library never writes (an unknown kind): refused by the
  *   core's check, the module dead, nothing of it in the frame;
- * - bad_image_mmr: a draw() whose image's pixels are an MMR's address (SWRST): refused by the check, never read.
+ * - bad_image_mmr: a draw() whose image's pixels are an MMR's address (SWRST): refused by the check, never read;
+ * - E331, the stacks: deep_audio and deep_main recurse to near the whole of their user stacks (the audio path's 1248
+ *   bytes, the main loop's 256 KB) and return right; bad_deep_audio and bad_deep_main recurse without end, run past
+ *   their stacks' bottoms into the guard pages below them (small pages 0 and 255), and must be stopped there, a
+ *   fault at an address in the guard, the guards' words unchanged.
  * Each bad one must be stopped, named in the log, and never entered again; the audio plays on.
  */
 #include "jim/hal.h"
@@ -114,6 +118,18 @@ static uint32_t bad_bus(const volatile uint32_t *nowhere, uint32_t turns, volati
     return v;
 }
 
+/* E331: a level of 256 bytes and its frame; not a tail call, so each level stays on the stack. */
+__attribute__((noinline)) static uint32_t deep(uint32_t n)
+{
+    volatile uint32_t a[64];
+    a[0] = n;
+    a[63] = n + 1u;
+    if (n == 0) {
+        return a[0];
+    }
+    return deep(n - 1u) + a[63];
+}
+
 static uint32_t bad_clock(void)
 {
     __asm__ volatile("R0 = CYCLES; R1 = 0x4000 (Z); R1 <<= 16; R0 = R0 + R1; CYCLES = R0;" : : : "R0", "R1");
@@ -177,9 +193,18 @@ static void bad_image_mmr(const void *state, const jim_canvas *c)
 }
 
 /* The core's side. */
-enum { GOOD, EMPTY, MMR, WRITE, SPIN_AUDIO, SPIN_MAIN, CLOCK, DRAWS, STACK, BUS_AUDIO, BUS_MAIN, MODS };
+enum { GOOD, EMPTY, MMR, WRITE, SPIN_AUDIO, SPIN_MAIN, CLOCK, DRAWS, STACK, BUS_AUDIO, BUS_MAIN, DEEP_AUDIO,
+       BAD_DEEP_AUDIO, DEEP_MAIN, BAD_DEEP_MAIN, DONE, MODS };
 static const char *const names[MODS] = { "good", "empty", "bad_mmr", "bad_write", "bad_spin", "bad_spin_main",
-                                         "bad_clock", "draws", "stack_main", "bad_bus", "bad_bus_main" };
+                                         "bad_clock", "draws", "stack_main", "bad_bus", "bad_bus_main",
+                                         "deep_audio", "bad_deep_audio", "deep_main", "bad_deep_main", "done" };
+/* E331: deep()'s levels that fit each stack with room to spare (about 276 bytes a level), and the guards' addresses */
+#define DEEP_AUDIO_LEVELS 3u
+#define DEEP_MAIN_LEVELS 900u
+#define GUARD_AUDIO_AT 0x03C00000u
+#define GUARD_MAIN_AT (0x03C00000u + (1u << 20) - 4096u)
+#define GUARD_WORD 0x6A7Du
+static volatile uint32_t deep_audio_ret = 0xFFFFFFFFu;
 #define NOWHERE 0x04000000u /* the first address above the 64 MB of SDRAM (ADR 0009: EBIU_SDBCTL's EBSZ) */
 const jim_op1_ucall_frame *jim_op1_isolate_frame(int audio); /* isolate.c */
 static volatile uint32_t stamps_audio[8], stamps_audio_total = 0xFFFFFFFFu;
@@ -201,7 +226,7 @@ static uint16_t frame_words[32768] __attribute__((section(".sdram")));
 static jim_op1_domain domains[MODS] __attribute__((section(".sdram"))); /* where the miss handler may read them */
 static uint32_t homes[MODS]; /* each one's page (4 KB) */
 static volatile uint8_t dead[MODS];
-static jim_op1_ucall_result ends[MODS];
+static jim_op1_ucall_result ends[MODS] __attribute__((section(".sdram"))); /* E331: L1 bank A is full */
 static volatile uint32_t stage; /* what the audio path runs besides `good` */
 static volatile uint32_t audio_done[MODS];
 static int ready;
@@ -276,6 +301,10 @@ void jim_op1_isolate_test_init(void)
             return;
         }
     }
+    for (uint32_t k = 0; k < 4096u; k += 4u) { /* E331: the guards, written by the core (entry 12: supervisor writes) */
+        *(volatile uint32_t *)(GUARD_AUDIO_AT + k) = GUARD_WORD;
+        *(volatile uint32_t *)(GUARD_MAIN_AT + k) = GUARD_WORD;
+    }
     ready = 1;
     jim_hal_log(JIM_LOG_INFO, "isolate", "test on: arena 0x03C00000 and 0x01C00000, DCPLB 13-15 the windows, IVTMR the "
                                          "budget");
@@ -349,6 +378,31 @@ void jim_op1_isolate_test_audio(const int32_t *in)
                                           : (const void *)bad_spin;
         (void)run(s, fn, a, 3, 200000u, 0);
     }
+    if ((s == DEEP_AUDIO || s == BAD_DEEP_AUDIO) && !audio_done[s]) { /* E331 */
+        audio_done[s] = 1;
+        uint32_t a[1] = { s == DEEP_AUDIO ? DEEP_AUDIO_LEVELS : 0xFFFFFFFFu }, r = 0xFFFFFFFFu;
+        if (run(s, (const void *)deep, a, 1, 200000u, &r) == 0) {
+            deep_audio_ret = r;
+        }
+    }
+}
+
+/* E331: the guards' words as the core wrote them: 1 if every one is. */
+static uint32_t guards_whole(void)
+{
+    for (uint32_t k = 0; k < 4096u; k += 4u) {
+        if (*(volatile uint32_t *)(GUARD_AUDIO_AT + k) != GUARD_WORD ||
+            *(volatile uint32_t *)(GUARD_MAIN_AT + k) != GUARD_WORD) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* deep(n)'s value: n + the sum of 1 .. n */
+static uint32_t deep_want(uint32_t n)
+{
+    return n + n * (n + 1u) / 2u;
 }
 
 static void report(void)
@@ -638,6 +692,36 @@ void jim_op1_isolate_test_main(uint32_t now_ms)
         say("main loop: turns of its loop after the read, before it was stopped ",
             *(volatile uint32_t *)homes[BUS_MAIN]);
         jim_hal_log(JIM_LOG_INFO, "isolate", "the OS runs on after both bus errors");
+    } else if (t >= 21000u && stage == BUS_MAIN) {
+        jim_hal_log(JIM_LOG_WARN, "isolate", "audio path: deep_audio recurses to near its 1248-byte stack's end");
+        stage = DEEP_AUDIO;
+    } else if (t >= 22000u && stage == DEEP_AUDIO) {
+        say("audio path: deep_audio right (1 yes) ", deep_audio_ret == deep_want(DEEP_AUDIO_LEVELS));
+        jim_hal_log(JIM_LOG_WARN, "isolate", "audio path: bad_deep_audio recurses without end, into its guard page");
+        stage = BAD_DEEP_AUDIO;
+    } else if (t >= 23000u && stage == BAD_DEEP_AUDIO) {
+        stage = DEEP_MAIN;
+        say("audio path: bad_deep_audio stopped (1 yes) ", dead[BAD_DEEP_AUDIO] != 0);
+        say("audio path: bad_deep_audio's fault in its guard page (1 yes) ",
+            ends[BAD_DEEP_AUDIO].addr - GUARD_AUDIO_AT < 4096u);
+        jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: deep_main recurses through about 250 KB of its stack");
+        uint32_t a[1] = { DEEP_MAIN_LEVELS }, r = 0;
+        const int ok = run(DEEP_MAIN, (const void *)deep, a, 1, 40000000u, &r);
+        say("main loop: deep_main returned (0 ok) ", (uint32_t)ok);
+        say("main loop: deep_main right (1 yes) ", ok == 0 && r == deep_want(DEEP_MAIN_LEVELS));
+        jim_hal_log(JIM_LOG_WARN, "isolate", "main loop: bad_deep_main recurses without end, into its guard page");
+        a[0] = 0xFFFFFFFFu;
+        const uint32_t c0 = jim_op1_cycles();
+        const int bad = run(BAD_DEEP_MAIN, (const void *)deep, a, 1, 40000000u, &r);
+        say("main loop: bad_deep_main back after cycles ", jim_op1_cycles() - c0);
+        say("main loop: bad_deep_main stopped (1 yes) ", bad != 0 && ends[BAD_DEEP_MAIN].status == JIM_OP1_UCALL_FAULT);
+        say("main loop: bad_deep_main's fault in its guard page (1 yes) ",
+            ends[BAD_DEEP_MAIN].addr - GUARD_MAIN_AT < 4096u);
+        say("the guard pages' words unchanged (1 yes) ", guards_whole());
+        uint32_t ret = 0;
+        say("main loop: good's calls go on after them (0 ok) ",
+            (uint32_t)run(EMPTY, (const void *)empty, 0, 0, 40000000u, &ret));
+        stage = DONE;
     }
     report();
 }

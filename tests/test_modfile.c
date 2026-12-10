@@ -101,6 +101,24 @@ static void checks_and_refusals(void)
     file[n - 2u * JIM_MODFILE_FIELDS + 5u] = 0x7F;
     seal(n);
     CHECK(jim_modfile_check(file, n, &f) != 0);
+    /* E331: an isolated module's callbacks have its own stacks; a privileged one's, JIM_MODFILE_STACKS */
+    {
+        const uint32_t process = n - 2u * JIM_MODFILE_FIELDS + 4u, draw = n - 2u * JIM_MODFILE_FIELDS + 6u;
+        const uint32_t audio = JIM_MODFILE_STACK_ISOLATED_AUDIO - JIM_MODFILE_CALL_FRAME;
+        n = minimal();
+        file[process] = (uint8_t)audio, file[process + 1u] = (uint8_t)(audio >> 8); /* its whole audio stack */
+        file[draw] = 0xFF, file[draw + 1u] = 0xFF;                                   /* 65535: far over 1288 */
+        seal(n);
+        CHECK(jim_modfile_check(file, n, &f) == 0); /* isolated: within its own */
+        CHECK(!jim_modfile_stack_fits(file, &f, 1)); /* on the core's stack (no isolation) it wouldn't be */
+        put32(file + 120, JIM_MODFILE_PRIVILEGED); /* privileged: on the core's stack */
+        seal(n);
+        CHECK(jim_modfile_check(file, n, &f) != 0);
+        n = minimal();
+        file[process] = (uint8_t)(audio + 1u), file[process + 1u] = (uint8_t)((audio + 1u) >> 8); /* one byte over */
+        seal(n);
+        CHECK(jim_modfile_check(file, n, &f) != 0);
+    }
     n = minimal();
     put32(file + 100, 3); /* the name an empty string */
     seal(n);

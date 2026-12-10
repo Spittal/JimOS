@@ -13513,3 +13513,60 @@ the envelope no longer the scaffold's own (its release knob goes), its test rewr
 from the same template) needing the drum envelope instead. Not short: the scaffold keeps its own envelope and does
 not declare `play-style`; its first comment gives the recipe, step by step (module.json, the state, init,
 handle_event, process, the drum's alternative), pointing at modules/sine as the shortest instrument that does it.
+
+## E331: An isolated module's stack is its own, as large as the pages allow, with a guard below (2026-12-10, decide lane)
+
+**The decision** (docs/plans/owner-decisions-2026-12-10.md, 1): "are there strict limits in place for what modules
+can use? I think just allow anything ... limiting right now feels premature." No per-callback stack budget for an
+isolated module: its only limit is its own stack, a fault past it. A privileged module runs on the core's stack and
+keeps `JIM_MODFILE_STACKS`.
+
+**What was there.** An isolated call's user stack was at the top of its 4 KB context page with the core's exchange
+below it (ADR 0019): the audio path's 1024 bytes, the main loop's 1536. A stack run past its end wrote into the
+exchange, silently (the call's own queue and buffers). And mkjmod and the loader held every module, isolated or not,
+to `JIM_MODFILE_STACKS` (`draw` 1288 bytes, `process` 400).
+
+**The layout now** (platform/op1/src/isolate.c, op1_isolate.h; the CPLB facts as ADR 0019 cites them: PRM rev 2.2
+p6-54 page sizes 1 KB, 4 KB, 1 MB, 4 MB, aligned; p6-63 the user bits; a user write to a page without CPLB_USER_WR
+is EXCAUSE 0x23, an access no entry covers 0x26, Table 4-13 p4-43):
+- **The audio path's** context is small page 1 (was 0): its user stack at the bottom, **1248 bytes**, the exchange
+  above it (2848 bytes). Entry 13 can only be 4 KB or 1 MB here, and a 1 MB context would cost one of the six 1 MB
+  pages modules' bulks use, so the stack is what the 4 KB page holds beyond the exchange the multitrack needs: its
+  eight tracks and the sound, 40 bytes a frame plus the queue's 288, at 64 frames a call is two calls a 128-frame
+  block, as before (69 frames then). The process exchange holds 320 frames (was 348): still one call a block.
+- **The main loop's** context is the first arena page's MB 1, entry 13 as one 1 MB page in every main-loop call (it
+  was 4 KB, and the whole MB in a drawing call only): its user stack at the bottom, **256 KB**, then its exchange,
+  **4 KB** (was 2560 bytes: a `save()` may hand back 3.8 KB), then the draw window, 764 KB (was 1020; it needs
+  about 100: the list's 64 KB, the path's working state and cells, the kit's record).
+- **The guards:** small pages 0 and 255, below the two stacks, are never given to a module and never in a window. A
+  user access there misses (or meets entry 12's core view, no user writes): crash_entry.S's `.Lmiss_page` finds it
+  in none of the module's pages, a fault (0x26), which ends the call and stops the module as any fault does. 253
+  small pages are left for modules (was 255).
+- The draw window is now writable in any main-loop call, not only a drawing one: it holds nothing between calls (each
+  drawing call sets up its canvas, its list and the kit's and the path's working state anew: `jim_ui_work_use`,
+  `jim_path_work_use`), and the core checks what a drawing call leaves there after it, as before. SAFETY.md S10's
+  list of what an isolated module may write says this in a commit of its own, for the owner.
+
+**The tools** (`jim/modfile.h`: `JIM_MODFILE_STACK_ISOLATED_AUDIO`, `_MAIN`, `JIM_MODFILE_CALL_FRAME` 24 bytes at a
+stack's top, `JIM_MODFILE_AUDIO_FIELDS`). A callback the audio path may make (init, handle_event, process, save,
+load, bulk_used, notes, modulate, bulk_recording, bulk_wanted: audio.c calls each from the block somewhere, so the
+conservative set) is measured against 1224 bytes, any other against 262 120. mkjmod refuses over them and warns
+within an eighth; a privileged module against `JIM_MODFILE_STACKS` as before. The loader (`jim_modfile_stack_fits`)
+the same, and an isolated module loaded where isolation isn't on (none of the jimos-os images: isolation starts at
+boot) is held to `JIM_MODFILE_STACKS`, as it would run on the core's stack. A count over 65 535 (a main-loop callback
+may need that now) is written as 65 535. The SDK's `lib/stacks.json` carries `isolated` beside `limits`.
+`check_stack.py` still counts a module file at `JIM_MODFILE_STACKS` in the image's worst case: a privileged one
+runs there, and an isolated call's core side is the core's own frames. The tape's `background()` (256) is within
+both.
+
+**Tests.** tests/test_modfile.c: an isolated file whose `process` takes its whole audio stack (1224) and whose `draw`
+takes 65 535 loads; the same privileged is refused; one byte over the audio stack is refused;
+`jim_modfile_stack_fits(.., 1)` refuses it on the core's stack. The isolation test image
+(platform/op1/src/isolate_test.c, `jimos-os-isolatetest`, RAM only) gains four after its bus errors, from t = 21 s:
+`deep_audio` recursing four levels of 272 bytes (1088 of its 1248) and `deep_main` 901 levels (245 KB of 256),
+both returning the right sum; `bad_deep_audio` and `bad_deep_main` recursing without end, each to be stopped with a
+fault whose address is in its guard page, the guards' words (written by the core at start) unchanged after, and an
+empty call going on after them.
+
+**Costs.** No instruction changed on a call's path (the windows' install has one compare less); L1: code and data
+unchanged (3328 and 616 bytes free).

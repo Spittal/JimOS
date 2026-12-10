@@ -155,6 +155,26 @@ def module_file_stacks():
     return dict(zip(fields, values))
 
 
+def isolated_module_stacks():
+    """E331: field -> the stack an ISOLATED module file's callback may take: its own user stack, the audio path's for a
+    callback the audio path may make (JIM_MODFILE_AUDIO_FIELDS), the main loop's for any other, less the call's frame
+    (jim/modfile.h). A privileged module's are module_file_stacks(): it runs on the core's stack."""
+    path = os.path.join(ROOT, "core/os/include/jim/modfile.h")
+    if not os.path.exists(path):  # the SDK's copy of them
+        table = json.load(open(os.path.join(ROOT, "lib", "stacks.json")))
+        return table.get("isolated", table["limits"])  # an SDK from before E331: the privileged limits
+    text = open(path).read()
+
+    def value(name):
+        m = re.search(rf"#define {name} \(?(\d+)u(?: \* (\d+)u\))?", text)
+        return int(m.group(1)) * (int(m.group(2)) if m.group(2) else 1)
+
+    audio, main = value("JIM_MODFILE_STACK_ISOLATED_AUDIO"), value("JIM_MODFILE_STACK_ISOLATED_MAIN")
+    frame = value("JIM_MODFILE_CALL_FRAME")
+    bits = int(re.search(r"#define JIM_MODFILE_AUDIO_FIELDS (0x[0-9A-Fa-f]+)u", text).group(1), 16)
+    return {field: (audio if bits >> i & 1 else main) - frame for i, field in enumerate(module_file_stacks())}
+
+
 def with_module_files(g, by_field):
     """ADR 0018: a module file loaded while the OS runs isn't in the image, so every field also counts as one whose
     callback takes exactly what a module file may there (jim/modfile.h; tools/mkjmod.py and the loader refuse a

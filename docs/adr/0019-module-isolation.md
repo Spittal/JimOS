@@ -79,10 +79,23 @@ privileged: true. But [as] in Docker, it should be highly advised against if you
    `.slow` ends below it, op1.ld asserts it) and 0x01C00000, the 4 MB above the bulk (bulk.h: 27 MB, was 31;
    docs/memory.md). A data CPLB page is 1 KB, 4 KB, 1 MB or 4 MB, aligned to its size, and entries never overlap (PRM
    rev 2.2 p6-54, p6-63; EXCAUSE 0x27), so the arena is cut to those sizes:
-   - the first page's MB 0 in 4 KB pages: page 0 the audio path's context (its exchange, then a 1 KB user stack),
-     pages 1-255 modules' **small pages**;
-   - its MB 1 the **draw window** (below) and, in its last 4 KB, the main loop's context (1.5 KB stack);
+   - the first page's MB 0 in 4 KB pages: page 1 the audio path's context (a 1248-byte user stack at its bottom, its
+     exchange above), pages 2-254 modules' **small pages**, pages 0 and 255 **guards** (E331);
+   - its MB 1 the main loop's context: a 256 KB user stack at its bottom, its 4 KB exchange, then the **draw window**
+     (below);
    - its MB 2-3 and the second page's MB 0-3: six **1 MB pages**; or the second page whole, one 4 MB page.
+
+   **The stacks** (E331, the owner's decision 1 of 2026-12-10). An isolated call runs on the user stack of its level,
+   and that stack is its module's only stack limit: `mkjmod` and the loader measure an isolated module's callbacks
+   against it (the audio path's for a callback the audio path may make, `JIM_MODFILE_AUDIO_FIELDS`; the main loop's
+   for any other), a privileged one's against `JIM_MODFILE_STACKS` (it runs on the core's stack). Each stack sits at
+   its context's bottom, and the page below is a guard no module is ever given: a stack run past its end reaches it,
+   a miss outside the module's own pages (crash_entry.S), its fault. Nothing is overwritten. The audio path's is
+   what its 4 KB page holds beyond the exchange the multitrack needs (eight tracks, two calls a block); the main
+   loop's a quarter of MB 1, which leaves the draw window 764 KB (it needs about 100). The main loop's context is
+   entry 13 as one 1 MB page in every main-loop call, so the draw window is writable in any of them, not only in a
+   drawing call: it holds nothing between calls (each drawing call sets up its canvas, list and working state anew,
+   `jim_ui_work_use`, `jim_path_work_use`) and the core checks what a drawing call leaves there after it, as before.
 
    **A module's memory is pages, taken as needed** (E252). It holds up to six pieces (`JIM_ISOLATE_PAGES`), each
    taken when a state or a bulk doesn't fit one it has, and given back when nothing in it is in use; loaded but placed
@@ -122,9 +135,10 @@ privileged: true. But [as] in Docker, it should be highly advised against if you
 6. **Drawing** (E234). `draw()` and `visual()` run the UI kit's own code in the module's user mode. The kit writes,
    besides the canvas, only working state reached through core-owned pointers (`path.c`'s shape, halves, band and
    cells; `ui.c`'s record), which the core points into the **draw window** for the call (`jim/gfx_work.h`,
-   `jim/ui_work.h`). The module's canvas is a list canvas there (its list begins with a clip to its area). For that
-   call only, entry 13 is the window's whole MB, user-writable; around it the same MB without user writes, so the
-   core's work there takes one entry. The kit calls no module code and reaches no hardware. Once the call is back,
+   `jim/ui_work.h`). The module's canvas is a list canvas there (its list begins with a clip to its area). Entry 13
+   is the window's whole MB, user-writable (since E331 in every main-loop call, the main loop's stack being in that
+   MB; before, for a drawing call only), so the core's work there takes one entry. The kit calls no module code and
+   reaches no hardware. Once the call is back,
    the core copies the list into the frame's and checks the copy where the module can't reach it
    (`jim_list_join`, `jim_list_check`: every call's kind and length, every clip, fill and image clamped to the
    module's area, every text ended in its call, every path's words checked and its box rewritten, every image's

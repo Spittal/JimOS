@@ -102,6 +102,21 @@ JIM_COLD const char *jim_modfile_folder(uint32_t kind)
     return kind < sizeof folders / sizeof folders[0] ? folders[kind] : 0;
 }
 
+/* E331: each callback's stack within what it runs on: a privileged module's (`core` 1: the core's stack) within
+ * JIM_MODFILE_STACKS, an isolated one's within its own user stack (the audio path's or the main loop's). */
+JIM_COLD int jim_modfile_stack_fits(const uint8_t *file, const jim_modfile_info *f, int core)
+{
+    static const uint16_t limits[JIM_MODFILE_FIELDS] = JIM_MODFILE_STACKS;
+    for (uint32_t i = 0; i < JIM_MODFILE_FIELDS; i++) {
+        const uint32_t own = (JIM_MODFILE_AUDIO_FIELDS >> i) & 1u ? JIM_MODFILE_STACK_ISOLATED_AUDIO
+                                                                   : JIM_MODFILE_STACK_ISOLATED_MAIN;
+        if (get16(file + f->stacks + 2u * i) > (core ? limits[i] : own - JIM_MODFILE_CALL_FRAME)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 JIM_COLD const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_modfile_info *f)
 {
     if (!file || bytes < JIM_MODFILE_HEADER || get32(file) != JIM_MODFILE_MAGIC) {
@@ -160,11 +175,8 @@ JIM_COLD const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_
     if (!inside(f->stacks, 2u * JIM_MODFILE_FIELDS, bytes)) {
         return "the file's layout is broken";
     }
-    static const uint16_t limits[JIM_MODFILE_FIELDS] = JIM_MODFILE_STACKS;
-    for (uint32_t i = 0; i < JIM_MODFILE_FIELDS; i++) {
-        if (get16(file + f->stacks + 2u * i) > limits[i]) {
-            return "it needs more stack than a module may have";
-        }
+    if (!jim_modfile_stack_fits(file, f, (f->requests & JIM_MODFILE_PRIVILEGED) != 0)) {
+        return "it needs more stack than a module may have";
     }
     f->id = string_at(file, f, get32(file + 96), JIM_MODFILE_ID_MAX);
     f->name = string_at(file, f, get32(file + 100), JIM_NAME_MAX);

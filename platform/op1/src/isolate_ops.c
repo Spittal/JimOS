@@ -7,6 +7,11 @@
 
 void jim_op1_isolation_start(void);
 
+/* E331: the stacks the platform gives are the ones mkjmod and the loader measure an isolated module against. */
+_Static_assert(JIM_OP1_STACK_AUDIO == JIM_MODFILE_STACK_ISOLATED_AUDIO &&
+                   JIM_OP1_STACK_MAIN == JIM_MODFILE_STACK_ISOLATED_MAIN && JIM_OP1_CALL_FRAME == JIM_MODFILE_CALL_FRAME,
+               "op1_isolate.h's stacks are jim/modfile.h's");
+
 /* The arena: SDRAM's last 4 MB (op1.ld's .slow ends below it) and, E235, the 4 MB below the core's write-back page
  * (bulk.h's bulk ends below it; docs/memory.md). */
 #define ARENA 0x03C00000u

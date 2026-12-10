@@ -54,15 +54,29 @@
 #define JIM_MODFILE_HOST_MAX (4u << 20) /* a host module file's (the simulator's), at most */
 #define JIM_MODFILE_MACHINE_BLACKFIN 0u
 #define JIM_MODFILE_MACHINE_HOST 1u
-/* The stack each of a module's callbacks may take with what it calls (ADR 0018), at most, in jim_module's order of its
- * function fields (JIM_MODFILE_FIELDS): what the built-in modules' deepest took when this was set (E215), at least 128.
- * tools/check_stack.py counts a module file taking exactly these in every image, so one within them never takes the
- * stack past what the image's check passed; mkjmod and the loader refuse one over any of them. E303: background 256
- * (the tape's window, which asks the song of the core from there; the image's worst case didn't move). */
+/* The stack each of a PRIVILEGED module's callbacks may take with what it calls (ADR 0018), at most, in jim_module's
+ * order of its function fields (JIM_MODFILE_FIELDS): what the built-in modules' deepest took when this was set (E215),
+ * at least 128. A privileged module runs on the core's stack: tools/check_stack.py counts a module file taking exactly
+ * these in every image, so one within them never takes the stack past what the image's check passed; mkjmod and the
+ * loader refuse one over any of them. E303: background 256 (the tape's window, which asks the song of the core from
+ * there; the image's worst case didn't move). An ISOLATED module isn't held to these (E331, below). */
 #define JIM_MODFILE_FIELDS 18u /* init handle_event process draw animating idle save load bulk_used notes modulate
                                 * controls background bulk_recording bulk_wanted setting visual show */
 #define JIM_MODFILE_STACKS                                                                                            \
     { 136, 276, 400, 1288, 128, 1060, 128, 128, 128, 180, 128, 128, 256, 128, 128, 128, 1204, 152 }
+/* E331 (the owner's decision 1, 2026-12-10: "limiting right now feels premature"): an ISOLATED module's callbacks run
+ * on a user stack of their own (ADR 0019; platform/op1/src/isolate.c), with a guard page below it: running past its end
+ * is a fault, which stops the module and nothing else. That stack is its only limit. A callback the audio path may make
+ * (JIM_MODFILE_AUDIO_FIELDS: its bits in JIM_MODFILE_FIELDS' order) has the audio path's stack, every other the main
+ * loop's; JIM_MODFILE_CALL_FRAME bytes at the top of either are the call's own (the callee's 12 bytes, 3 arguments).
+ * mkjmod and the loader refuse a callback that needs more than its stack, and mkjmod warns near it. Where isolation
+ * isn't on (no arena: never in a jimos-os image), an isolated module's calls are made directly, and the loader holds
+ * it to JIM_MODFILE_STACKS as a privileged one. */
+#define JIM_MODFILE_STACK_ISOLATED_AUDIO 1248u          /* the audio path's: its 4 KB context page less the exchange */
+#define JIM_MODFILE_STACK_ISOLATED_MAIN (256u * 1024u) /* the main loop's: a quarter of the arena's MB 1 */
+#define JIM_MODFILE_CALL_FRAME 24u
+/* init handle_event process save load bulk_used notes modulate bulk_recording bulk_wanted */
+#define JIM_MODFILE_AUDIO_FIELDS 0x67C7u
 #define JIM_MODFILE_ID_MAX 64u
 
 /* Relocation types: Blackfin's (GNU binutils' R_BFIN_*), as mkjmod writes them. A PC-relative reference inside the
@@ -130,6 +144,9 @@ extern const uint32_t jim_export_count;
 /* Whether `file` is a module file this core can load: its structure, CRC, ABI and kind, and its code (jim_modfile_scan). Null, or why not (a short
  * sentence for the log and the screen). Fills `out` (its id and name point into `file`). */
 const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_modfile_info *out);
+/* E331: 1 if every callback's stack (the file's counts) fits what it runs on: `core` 1, the core's stack
+ * (JIM_MODFILE_STACKS: a privileged module, or an isolated one where isolation isn't on); 0, its isolated user stack. */
+int jim_modfile_stack_fits(const uint8_t *file, const jim_modfile_info *info, int core);
 /* E250 (ADR 0019): the code's check, a first line in front of isolation: no instruction a module may not have (the
  * protected ones, the system registers, the caches', an address in the processor's registers), every jump inside the
  * module to an instruction of its own, every relocation on the field its kind patches and to the module or its export,

@@ -7,16 +7,17 @@
  *
  * The arena (E235: two 4 MB pages, each 4 MB aligned; os_main.c: SDRAM's last 4 MB, 0x03C00000, and 0x01C00000, the
  * bulk's last 4 MB; docs/memory.md):
- *   the first's MB 0 in 4 KB pages: page 0 the audio path's context, pages 1-255 modules' small pages;
- *   its MB 1: the draw window (E234), its last 4 KB the main loop's context page;
+ *   the first's MB 0 in 4 KB pages: page 1 the audio path's context, pages 2-254 modules' small pages, pages 0 and
+ *   255 guards (E331: never anyone's, so a stack run past its end below either context faults);
+ *   its MB 1: the main loop's context (its stack, then its exchange: E331), then the draw window (E234);
  *   its MB 2-3 and the second's MB 0-3: 1 MB pages; or the second page whole, one 4 MB page.
  * A module's memory (E252) is pages of the arena, each one data CPLB's size (PRM rev 2.2 p6-54, "Memory Pages": 1 KB,
  * 4 KB, 1 MB or 4 MB, aligned to its size), taken when a state or a bulk needs one and given back when nothing of it is
  * in use: a module that is loaded but placed nowhere holds none.
  * A call's windows, DCPLB entries 13-15 (p6-63; entries never overlap, EXCAUSE 0x27):
- *   13 the context page of the call (the audio path's or the main loop's: a user stack at its top, the core's exchange
- *      below it); for a drawing call (JIM_OP1_DRAW) the main loop's whole MB 1 instead: the draw window and the
- *      context page, user-writable for that call only;
+ *   13 the context of the call: the audio path's, a 4 KB page (its user stack at the bottom, the core's exchange above
+ *      it); the main loop's, the whole MB 1 (its stack at the bottom, the exchange, the draw window: E331), user-writable
+ *      while one of the main loop's calls is made. A stack run past its bottom reaches a guard page, its fault;
  *   14, 15 two of the module's pages: the two its calls last touched. A call that touches another of its pages takes a
  *      miss (crash_entry.S), which puts that page in, in turn; a page that isn't its own is its fault.
  * Entry 12 is the core's own view of the arena (1 KB pages the miss handler maps, crash_entry.S).
@@ -32,9 +33,14 @@
 #include <stdint.h>
 
 #define JIM_OP1_ARENA_BYTES (4u << 20) /* each of its two pages */
-#define JIM_OP1_CONTEXT_BYTES 4096u /* a context page */
-#define JIM_OP1_STACK_AUDIO 1024u   /* the user stack of a call from the audio path, at its context page's top */
-#define JIM_OP1_STACK_MAIN 1536u    /* from the main loop */
+#define JIM_OP1_CONTEXT_BYTES 4096u /* the audio path's context page */
+/* E331 (the owner's decision 1, 2026-12-10): an isolated call's user stack is its only stack limit, as large as the
+ * pages allow, at the bottom of its context with a guard page below it. The audio path's: the 4 KB page's share
+ * beyond the exchange the multitrack needs (its eight tracks in two calls a block); the main loop's: 256 KB of MB 1. */
+#define JIM_OP1_STACK_AUDIO 1248u          /* jim/modfile.h's JIM_MODFILE_STACK_ISOLATED_AUDIO (isolate_ops.c asserts it) */
+#define JIM_OP1_STACK_MAIN (256u * 1024u) /* JIM_MODFILE_STACK_ISOLATED_MAIN */
+#define JIM_OP1_CALL_FRAME 24u            /* JIM_MODFILE_CALL_FRAME: at a stack's top, the call's own */
+#define JIM_OP1_EXCHANGE_MAIN 4096u /* the main loop's exchange, above its stack */
 
 /* An isolated module's memory: the platform's; the core keeps it whole and never reads inside. crash_entry.S reads it
  * (offsets written there), so it lives where a read never misses: the core's write-back page (.sdram) or L1. */
@@ -60,7 +66,7 @@ enum {
 /* E251: a fault's `cause` when it was a hardware error (IVHW) and not an exception: this + HWERRCAUSE (0x03, an access
  * to memory that isn't there: PRM rev 2.2 Table 4-11); `pc` is then only near the instruction (p4-72). */
 #define JIM_OP1_CAUSE_HWERR 0x200u
-#define JIM_OP1_DRAW 1u /* a call's flag (the main loop's): the draw window is the module's to write while it runs */
+#define JIM_OP1_DRAW 1u /* a call's flag (the main loop's): a drawing call. E331: every main-loop call has the window */
 
 /* The frame isolate_entry.S works in (its offsets are written there). */
 typedef struct jim_op1_ucall_frame {
@@ -101,18 +107,19 @@ void jim_op1_isolate_wipe(jim_op1_domain *d, uint32_t p, uint32_t bytes);
  * the first's address and *got their bytes, or 0 (no whole page inside, or one that holds anything of the core's or
  * the arena). One piece a domain. base 0: taken back. Main loop only. */
 uint32_t jim_op1_isolate_lend(jim_op1_domain *d, uint32_t base, uint32_t bytes, uint32_t *got);
-/* The context page of a call `d` makes now (the audio path's from a handler, else the main loop's): the core's exchange,
- * below the user stack. `d`'s windows are put in first (E236). */
+/* The exchange of a call `d` makes now (the audio path's from a handler, else the main loop's): in its context, above
+ * the user stack. `d`'s windows are put in first (E236). */
 void *jim_op1_isolate_exchange(jim_op1_domain *d, uint32_t *bytes);
-/* The draw window: the main loop's MB below its context page, writable by a JIM_OP1_DRAW call only. */
+/* The draw window: the rest of the main loop's MB above its stack and exchange, scratch the core sets up for each
+ * drawing call (E234) and checks after it; writable by the main loop's calls (E331: the stack's MB). */
 void *jim_op1_isolate_draw_window(uint32_t *bytes);
 /* 1 if [p, p + bytes) is memory a supervisor read never harms: SDRAM below 64 MB, L1 data banks A and B, the
  * scratchpad. Never an MMR (a read may change one: a FIFO), the async banks, L1 code (a data read faults) or a hole. */
 int jim_op1_readable(uint32_t p, uint32_t bytes);
-/* 1 if [p, p + bytes) is inside one of the domain's pages, what it is lent, or the context page of the call being
+/* 1 if [p, p + bytes) is inside one of the domain's pages, what it is lent, or the stack and exchange of the call being
  * made. */
 int jim_op1_writable(const jim_op1_domain *d, uint32_t p, uint32_t bytes);
-/* fn(args...) in user mode with the domain's windows (and, `flags` JIM_OP1_DRAW from the main loop, the draw window),
+/* fn(args...) in user mode with the domain's windows and its context (from the main loop, the draw window with it),
  * at most `budget` cycles; up to 6 arguments. From the main loop or an interrupt handler (the audio's). The result's
  * status as above. A main-loop call asked while one is open is REFUSED. */
 uint32_t jim_op1_isolate_call(jim_op1_domain *d, uint32_t fn, const uint32_t *args, uint32_t nargs,

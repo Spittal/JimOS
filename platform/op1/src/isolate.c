@@ -36,11 +36,18 @@ _Static_assert(JIM_OP1_PAGES == 6u && offsetof(jim_op1_domain, next) == 16 && of
 #define WINDOW (CPLB_L1_CHBL | CPLB_DIRTY | CPLB_SUPV_WR | CPLB_USER_WR | CPLB_USER_RD | CPLB_VALID)
 
 #define SMALL 4096u
-#define SMALLS 256u /* the first page's first MB, in 4 KB pages: 0 the audio path's context, 1-255 a module's small pages */
-#define FIRST_SMALL 1u
+#define SMALLS 256u /* the first page's first MB, in 4 KB pages: 1 the audio path's context, 2-254 a module's small pages */
+#define FIRST_SMALL 2u
+#define LAST_SMALL 254u
+/* E331: the guards, never anyone's page, never in a window: page 0 below the audio path's context, page 255 below the
+ * main loop's (MB 1). A user stack run past its bottom reaches one: a miss outside the module's own pages, its fault
+ * (crash_entry.S's .Lmiss_page), never a write to anything. */
+#define GUARD_AUDIO 0u
+#define AUDIO_CTX 1u
+#define GUARD_MAIN 255u
 #define MB (1u << 20)
-/* The 1 MB pages a module may have (E235): the first page's MB 2-3, the second's MB 0-3. MB 1 of the first is the draw
- * window and, in its last 4 KB, the main loop's context page. */
+/* The 1 MB pages a module may have (E235): the first page's MB 2-3, the second's MB 0-3. MB 1 of the first is the main
+ * loop's context: its stack, its exchange and the draw window (E331). */
 #define BIGS 6u
 /* Small pages in a row as one piece of a module's memory (E254, E267): a window holds one of them at a time, so a
  * call that touches a third page of its memory takes a miss (crash_entry.S, about 180 cycles: E267). At most RUN_MAX; a
@@ -75,10 +82,7 @@ jim_op1_domain *jim_op1_domain_now;
  * them carry CPLB_USER_WR, and only they. crash_entry.S reads it (L1 bank A) when it maps one of the rotation's
  * pages. */
 uint32_t jim_op1_lent[2];
-static uint32_t current_ctx;          /* the context page entry 13 holds (0: none) */
-static uint32_t current_draw;         /* entry 13 holds the draw window's whole MB with it: DRAW_USER or DRAW_CORE */
-#define DRAW_USER 1u /* the drawing call's: the module may write it */
-#define DRAW_CORE 2u /* the core's, around the call (E236): one entry for all of it, no user writes */
+static uint32_t current_ctx;          /* the context entry 13 holds (0: none) */
 
 
 /* A call in progress, one a level: a level never makes two at once (an isolated module calls no other), so its frame
@@ -87,7 +91,7 @@ static uint32_t current_draw;         /* entry 13 holds the draw window's whole 
 typedef struct level_t {
     jim_op1_ucall_frame f;
     jim_op1_domain *d;
-    uint32_t ctx, draw;
+    uint32_t ctx;
     volatile uint32_t busy; /* the main loop's read by the audio path's calls */
 } level_t;
 static level_t audio_level;
@@ -110,35 +114,41 @@ static uint32_t from_handler(void)
     return (MMR32(0xFFE02108u) & 0x7FC0u) != 0u; /* IPEND: a handler's level (IVG6-14) in service */
 }
 
+/* E331: the contexts. The audio path's is small page 1, 4 KB: its user stack at the bottom (JIM_OP1_STACK_AUDIO), the
+ * exchange above it. The main loop's is the first arena page's MB 1: its stack at the bottom (JIM_OP1_STACK_MAIN), its
+ * exchange (JIM_OP1_EXCHANGE_MAIN), then the draw window. Below each, a guard page. */
+static uint32_t audio_ctx(void)
+{
+    return arena + AUDIO_CTX * SMALL;
+}
+
 static uint32_t main_ctx(void)
 {
-    return arena + 2u * MB - SMALL;
+    return arena + MB;
 }
 
 static uint32_t context_now(void)
 {
-    return from_handler() ? arena : main_ctx();
+    return from_handler() ? audio_ctx() : main_ctx();
 }
 
-/* Entries 12-15 for `d` (or none), the context page `ctx` and, `draw`, the draw window: 12, the arena's supervisor
- * page, dropped first since it may lie in a window now. Entries 14-15 are the two pages of `d` its calls last used
- * (E252: crash_entry.S puts another of its pages in when a call touches it, and writes d->addr, d->data). Entry 13 is the context page alone (4 KB), or with `draw` the
- * whole MB it ends (the draw window below it: E234). Written as the miss handler writes an entry (E156: invalid while
- * its address changes). Interrupts off meanwhile, so a call from the audio path never sees half a set. */
-static void install(jim_op1_domain *d, uint32_t ctx, uint32_t draw)
+/* Entries 12-15 for `d` (or none) and the context `ctx`: 12, the arena's supervisor page, dropped first since it may lie
+ * in a window now. Entries 14-15 are the two pages of `d` its calls last used (E252: crash_entry.S puts another of its
+ * pages in when a call touches it, and writes d->addr, d->data). Entry 13 is the context: the audio path's page (4 KB),
+ * or the main loop's whole MB (E331: its stack, its exchange and the draw window; E234, E236: one entry for all of it).
+ * Written as the miss handler writes an entry (E156: invalid while its address changes). Interrupts off meanwhile, so
+ * a call from the audio path never sees half a set. */
+static void install(jim_op1_domain *d, uint32_t ctx)
 {
     uint32_t mask;
     __asm__ volatile("CLI %0;" : "=d"(mask));
     current = d;
     current_ctx = ctx;
-    current_draw = draw;
     DCPLB_DATA(12) = 0;
     DCPLB_DATA(13) = 0;
     if (ctx) {
-        DCPLB_ADDR(13) = draw ? ctx & ~(MB - 1u) : ctx;
-        DCPLB_DATA(13) = draw == DRAW_CORE ? PAGE_1MB | (WINDOW & ~CPLB_USER_WR)
-                         : draw             ? PAGE_1MB | WINDOW
-                                            : PAGE_4KB | WINDOW;
+        DCPLB_ADDR(13) = ctx;
+        DCPLB_DATA(13) = (ctx == main_ctx() ? PAGE_1MB : PAGE_4KB) | WINDOW;
     }
     for (uint32_t k = 0; k < 2u; k++) {
         DCPLB_DATA(14u + k) = 0;
@@ -215,12 +225,14 @@ COLD void jim_op1_isolate_init(uint32_t page, uint32_t page2)
     arena = page;
     arena2 = page2;
     __asm__ volatile("SSYNC; CSYNC; STI %0;" : : "d"(mask));
-    small_used[0] = 1u; /* the audio path's context page */
+    small_used[GUARD_AUDIO / 32u] |= 1u << (GUARD_AUDIO % 32u); /* E331: never given */
+    small_used[AUDIO_CTX / 32u] |= 1u << (AUDIO_CTX % 32u);
+    small_used[GUARD_MAIN / 32u] |= 1u << (GUARD_MAIN % 32u);
     for (uint32_t b = 0; b < BIGS; b++) {
         big_used[b] = b >= 2u && !arena2; /* no second page: the first's two only */
     }
-    clear(page, SMALL); /* through entry 12's pages (supervisor writes) */
-    clear(main_ctx(), SMALL);
+    clear(audio_ctx(), SMALL); /* through entry 12's pages (supervisor writes) */
+    clear(main_ctx() + JIM_OP1_STACK_MAIN, JIM_OP1_EXCHANGE_MAIN);
 }
 
 COLD static uint32_t big_at(uint32_t b)
@@ -253,7 +265,7 @@ COLD static int take_bigs(uint32_t n)
 
 COLD static int take_small(void)
 {
-    for (uint32_t i = FIRST_SMALL; i < SMALLS; i++) {
+    for (uint32_t i = FIRST_SMALL; i <= LAST_SMALL; i++) {
         if (!(small_used[i / 32u] & (1u << (i % 32u)))) {
             small_used[i / 32u] |= 1u << (i % 32u);
             return (int)i;
@@ -266,7 +278,7 @@ COLD static int take_small(void)
 COLD static int take_smalls(uint32_t n)
 {
     uint32_t run = 0;
-    for (uint32_t i = FIRST_SMALL; i < SMALLS; i++) {
+    for (uint32_t i = FIRST_SMALL; i <= LAST_SMALL; i++) {
         run = small_used[i / 32u] & (1u << (i % 32u)) ? 0u : run + 1u;
         if (run == n) {
             for (uint32_t k = i + 1u - n; k <= i; k++) {
@@ -381,7 +393,7 @@ COLD void jim_op1_isolate_give(jim_op1_domain *d, uint32_t page)
         }
         __asm__ volatile("STI %0;" : : "d"(mask));
         if (was && current == d) {
-            install(d, current_ctx, current_draw); /* its window out of the entries too */
+            install(d, current_ctx); /* its window out of the entries too */
         }
         give_back(page, data, bytes);
         return;
@@ -425,7 +437,7 @@ COLD void jim_op1_isolate_close(jim_op1_domain *d)
     uint32_t none = 0;
     (void)jim_op1_isolate_lend(d, 0, 0, &none);
     if (current == d) {
-        install(0, current_ctx, 0);
+        install(0, current_ctx);
     }
     for (uint32_t i = 0; i < JIM_OP1_PAGES; i++) {
         if (d->page[i].end) {
@@ -455,10 +467,10 @@ COLD void jim_op1_isolate_wipe(jim_op1_domain *d, uint32_t p, uint32_t bytes)
         d->next = k ^ 1u;
         __asm__ volatile("STI %0;" : : "d"(mask));
         jim_op1_domain *was = current;
-        const uint32_t was_ctx = current_ctx, was_draw = current_draw;
-        install(d, was_ctx, 0);
+        const uint32_t was_ctx = current_ctx;
+        install(d, was_ctx);
         clear(p, bytes);
-        install(was, was_ctx, was_draw);
+        install(was, was_ctx);
         return;
     }
 }
@@ -467,33 +479,35 @@ void *jim_op1_isolate_exchange(jim_op1_domain *d, uint32_t *bytes)
 {
     const int audio = from_handler() != 0;
     if (bytes) {
-        *bytes = arena ? SMALL - (audio ? JIM_OP1_STACK_AUDIO : JIM_OP1_STACK_MAIN) : 0u;
+        *bytes = arena ? (audio ? SMALL - JIM_OP1_STACK_AUDIO : JIM_OP1_EXCHANGE_MAIN) : 0u;
     }
     if (!arena) {
         return 0;
     }
-    const uint32_t ctx = audio ? arena : main_ctx();
+    const uint32_t ctx = audio ? audio_ctx() : main_ctx();
     /* E236: the call's windows put in now, so the core's writes to the exchange (the queue, the buffers) go through
      * them, not through entry 12's 1 KB pages (a miss each, and one of the rotation's lines). Not over a main-loop call
      * the audio path preempted (its windows stay; the exchange is then reached through entry 12 as before). */
-    if (!(audio && main_level.busy) && (current != d || current_ctx != ctx || current_draw == DRAW_USER)) {
-        install(d, ctx, 0);
+    if (!(audio && main_level.busy) && (current != d || current_ctx != ctx)) {
+        install(d, ctx);
     }
-    return (void *)ctx;
+    return (void *)(ctx + (audio ? JIM_OP1_STACK_AUDIO : JIM_OP1_STACK_MAIN)); /* E331: above the stack */
 }
 
 void *jim_op1_isolate_draw_window(uint32_t *bytes)
 {
-    *bytes = arena ? MB - SMALL : 0u;
+    const uint32_t below = JIM_OP1_STACK_MAIN + JIM_OP1_EXCHANGE_MAIN;
+    *bytes = arena ? MB - below : 0u;
     if (!arena) {
         return 0;
     }
-    /* E236: the core writes and reads the window around the call through one entry, its whole MB, no user writes
-     * (entry 12's 1 KB pages thrashed between the list's head and its words: 1800 misses a call) */
-    if (!from_handler() && (current_ctx != main_ctx() || current_draw != DRAW_CORE)) {
-        install(current, main_ctx(), DRAW_CORE);
+    /* E236: the core writes and reads the window around the call through one entry, its whole MB (entry 12's 1 KB
+     * pages thrashed between the list's head and its words: 1800 misses a call). E331: user-writable, as in every
+     * main-loop call; no user code runs outside one. */
+    if (!from_handler() && current_ctx != main_ctx()) {
+        install(current, main_ctx());
     }
-    return (void *)(arena + MB);
+    return (void *)(main_ctx() + below);
 }
 
 static int inside(uint32_t p, uint32_t bytes, uint32_t lo, uint32_t hi)
@@ -523,7 +537,7 @@ COLD int jim_op1_writable(const jim_op1_domain *d, uint32_t p, uint32_t bytes)
     if (d && d->lent_hi && inside(p, bytes, d->lent_lo, d->lent_hi)) {
         return 1;
     }
-    return inside(p, bytes, ctx, ctx + SMALL);
+    return inside(p, bytes, ctx, ctx + (ctx == main_ctx() ? JIM_OP1_STACK_MAIN + JIM_OP1_EXCHANGE_MAIN : SMALL));
 }
 
 static uint32_t finish(level_t *l, uint32_t status, jim_op1_ucall_result *out)
@@ -533,12 +547,10 @@ static uint32_t finish(level_t *l, uint32_t status, jim_op1_ucall_result *out)
      * call's window is taken back at once (E234: writable only while it draws). Outside a call the core reaches the
      * arena through entry 12 whatever the windows hold. */
     if (l == &audio_level && main_level.busy) {
-        if (current != main_level.d || current_ctx != main_level.ctx || current_draw != main_level.draw) {
-            install(main_level.d, main_level.ctx, main_level.draw);
+        if (current != main_level.d || current_ctx != main_level.ctx) {
+            install(main_level.d, main_level.ctx);
         }
         lend_set(main_level.d->lent_lo, main_level.d->lent_hi); /* E286: and what it is lent */
-    } else if (l->draw) {
-        install(l->d, l->ctx, DRAW_CORE); /* the module's writes over; the core's check reads it through one entry */
     }
     l->busy = 0;
     if (out) {
@@ -562,8 +574,8 @@ uint32_t jim_op1_isolate_call(jim_op1_domain *d, uint32_t fn, const uint32_t *ar
                               uint32_t budget, uint32_t flags, jim_op1_ucall_result *out)
 {
     const uint32_t ctx = context_now();
-    level_t *l = ctx == arena ? &audio_level : &main_level;
-    const uint32_t draw = l == &main_level && (flags & JIM_OP1_DRAW) ? DRAW_USER : 0u; /* the main loop's only */
+    level_t *l = ctx == audio_ctx() ? &audio_level : &main_level;
+    (void)flags; /* E331: a drawing call's window is in the main loop's context, which every main-loop call has */
     if (l->busy) {
         if (out) {
             out->status = JIM_OP1_UCALL_REFUSED;
@@ -575,16 +587,17 @@ uint32_t jim_op1_isolate_call(jim_op1_domain *d, uint32_t fn, const uint32_t *ar
     for (uint32_t i = 0; i < nargs; i++) { /* E253: the arguments it has; the others are whatever they were */
         l->f.args[i] = args[i];
     }
-    l->f.usp = ctx + SMALL - 24u; /* 12 bytes for the callee, 3 arguments */
+    /* E331: its stack's top, less the call's own frame (12 bytes for the callee, 3 arguments). The stack runs down to
+     * the context's start, the guard page below it. */
+    l->f.usp = ctx + (l == &audio_level ? JIM_OP1_STACK_AUDIO : JIM_OP1_STACK_MAIN) - JIM_OP1_CALL_FRAME;
     l->f.budget = budget ? budget : 1u;
     l->f.resume = 0;
     l->d = d;
     l->ctx = ctx;
-    l->draw = draw;
     __asm__ volatile("" : : : "memory"); /* its domain set before the audio path can see it open */
     l->busy = 1;
-    if (current != d || current_ctx != ctx || current_draw != draw) {
-        install(d, ctx, draw);
+    if (current != d || current_ctx != ctx) {
+        install(d, ctx);
     }
     /* E286: what this domain is lent, writable for this call; what the last call's domain was lent, no longer. It
      * stays so after the call (as the windows do): nothing runs in user mode until the next call, which sets its own. */

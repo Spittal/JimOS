@@ -1362,10 +1362,19 @@ These are checked by the build, by `mkjmod`, or on the unit:
   its name. No hardware: a read or write of a memory-mapped register fails the build.
 - **`JIM_COLD`** on everything off the audio path: `init`, drawing, `show`, help, menus. Audio first: `process()` must
   never be late.
-- **The stack.** `mkjmod` measures each callback's deepest stack from the compiler's own figures. It refuses a file
-  over the limits in `jim/modfile.h`'s `JIM_MODFILE_STACKS`: `process` 400 bytes, `handle_event` 276, `init` 136,
-  `draw` 1288, `visual` 1204, `idle` 1060, `background` 256, `show` 152, most others 128.
-  - Keep big arrays in your state, not on the stack.
+- **The stack.** `mkjmod` measures each callback's deepest stack from the compiler's own figures (E331).
+  - **Isolated** (the default), your callbacks run on a stack of their own, and that stack is the only limit (the
+    owner, 2026-12-10: "limiting right now feels premature"). A callback the audio path may make (`init`,
+    `handle_event`, `process`, `save`, `load`, `notes`, `modulate`, the `bulk_*` words) has the audio path's,
+    1224 bytes; every other (`draw`, `visual`, `idle`, `background`, `show`, `controls`, `setting`, `animating`)
+    the main loop's, 256 KB. `mkjmod` refuses a file over them and warns within an eighth of them. On the unit,
+    running past the end is a fault: the module is stopped, as for any fault, and nothing else is touched (a guard
+    page lies below each stack).
+  - **Privileged**, it runs on the core's own stack, and `mkjmod` and the loader hold it to `jim/modfile.h`'s
+    `JIM_MODFILE_STACKS`: `process` 400 bytes, `handle_event` 276, `init` 136, `draw` 1288, `visual` 1204, `idle`
+    1060, `background` 256, `show` 152, most others 128.
+  - Either way, keep big arrays in your state, not on the stack: the audio path's stack is small, and the state is
+    where your memory is meant to be.
   - A call through a pointer `mkjmod` can't follow is counted from the SDK's `lib/stacks.json` (the services by name),
     or from a `stack_calls.json` in your folder (`calls`, `unreached`, `recursion`, as `tools/stack_calls.json` in the
     tree).
