@@ -1,6 +1,7 @@
 # Per-note expression (E314): an MPE controller's stream over USB MIDI, as jim/module.h's midi service says the core
 # takes it. A plain stream plays as ever; once the controller declares a lower zone, each member channel is one note
-# with its own bend and pressure. sine is the instrument that plays them (the shared voices, jim/dsp/voice.h).
+# with its own bend and pressure. sine is the instrument that plays them (the shared voices, jim/dsp/voice.h). The
+# play-style page shows and sets the two settings they play by (E325).
 # Run: jimos test. No golden: the sound is measured (expect audio pitch, expect audio peak).
 
 press synth
@@ -103,5 +104,36 @@ wait 300ms
 expect audio pitch 293.6
 midi 81 3c 00
 midi e1 00 40
+wait 1500ms
+expect audio silent
+
+# The play-style page's expression page (E325) shows the two settings the controller sets, and changes them
+midi b0 65 00                                    # a lower zone again: its message sets a note's bend to 48
+midi b0 64 06
+midi b0 06 0f
+wait 100ms
+press t2
+press enc4
+press enc4
+press enc4
+expect ui voice.page == expression
+expect ui voice.note_bend == 48 st
+expect ui voice.pressure == level
+turn enc1 -24                                    # 24 semitones: a note bent all the way up is two octaves higher
+expect ui voice.note_bend == 24 st
+midi e1 7f 7f
+midi 91 3c 64
+wait 300ms
+expect audio pitch 1046.5
+midi 81 3c 00
+midi e1 00 40
+wait 1500ms
+turn enc2 -1                                     # pressure off: a note unpressed plays at its whole level
+expect ui voice.pressure == off
+midi d1 00
+midi 91 40 64
+wait 300ms
+expect audio peak > 700
+midi 81 40 00
 wait 1500ms
 expect audio silent

@@ -13243,3 +13243,36 @@ margin's 400 (404 before). L1 unchanged.
 
 **Unit check worth doing** (none done, no claim): with the default set installed, the arpeggiator, the endless
 sequencer and the LFO each placed and played (they have no `process` now); the mic page shows gain on white alone.
+
+## E325: The play-style page shows a note's own bend range and its pressure (2026-12-10, author-experience lane)
+
+**The question.** E314 added settings 16 (the notes' own bend range, 0 to 96 semitones) and 17 (what a note's
+pressure does: off, level) and left them off the play-style page. Where do they go in E295's layout?
+
+**Where.** E295's three pages have one free control between them (the tuning page's shift + blue), and the two
+settings belong together: both are how a note from an expressive controller (MPE, or a keyboard with poly
+aftertouch) plays, neither is an envelope, a note-allocation, a touch-on-the-key or a tuning matter. So a fourth
+page, by E295's own rule for more values than a page holds (pages turned by a click of an encoder): **expression**,
+an orange click on from the tuning page, a blue click back. Blue: note bend (a semitone a detent, "48 st"); green:
+pressure ("off", "level"). White, orange and the shift row are unused: unnamed (E324), so no block, no help line,
+and a turn there asks nothing.
+
+**Picture** (docs/drawing.md's lines and colours): over blue, a held note (dim) with its pitch's reach up and down
+in blue, the whole height being 96 semitones and the dim marks each octave; over green, the note's level against
+its pressure, a line from a quarter (none) to all of it (full), or flat with pressure off.
+
+**Goldens.** New: play-style-expression.png, looked at. Changed, the page dots only (four, at the top right, 18 to
+27 pixels in x 285..308, y 2..4), looked at: m5-voice, play-style-mode, play-style-notes, play-style-touch,
+play-style-tuning, play-style-tuning-fine, sampler-voice.
+
+**Tests.** `modules/playstyle/tests/test_playstyle.c` (the page, its values, its turns asked of the service, the
+unused controls asking nothing); `tests/ui/play_style_pages.jss` (the page, its help, its clicks);
+`tests/ui/mpe.jss`, heard: the MPE configuration message shows 48 st on the page; set to 24 there, a member
+channel's note bent all the way up sounds at 1046.5 Hz (two octaves); pressure off there, an unpressed note plays
+at its whole level (peak > 700, where it was < 400).
+
+**Numbers.** org.jimos.playstyle 13082 bytes (code 6404, rodata 1884); stacks draw 384 (of 1288), handle_event 152
+(of 276). All `JIM_COLD`, off the audio path: L1 and the stack's worst case unchanged.
+
+**Unit check worth doing** (none done): T2, three orange clicks: the expression page; with an MPE controller, the
+range its configuration message sets shown there.

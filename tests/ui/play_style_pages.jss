@@ -1,8 +1,10 @@
 # The voice page's pages (E295; modules/playstyle): T2 in synth mode opens the envelope, as the OP-1's; an orange
 # click goes on to the notes page (voices, note priority, glide's options; with shift velocity and key tracking) and
-# to the tuning page (a note's cents, A, a scale; with shift fine steps and the scale's root); a blue click goes
-# back. Each setting is the core's (the play-style service): the instrument plays by it at once.
-# Run: jimos test. Goldens: golden/play-style-notes.png, -touch.png, -tuning.png, -tuning-fine.png, looked at.
+# to the tuning page (a note's cents, A, a scale; with shift fine steps and the scale's root) and to the expression
+# page (E325: a note's own bend range, what its pressure does); a blue click goes back. Each setting is the core's
+# (the play-style service): the instrument plays by it at once.
+# Run: jimos test. Goldens: golden/play-style-notes.png, -touch.png, -tuning.png, -tuning-fine.png,
+# -expression.png, looked at.
 
 press synth
 press t2
@@ -107,9 +109,32 @@ down c4
 wait 100ms
 expect audio active
 up c4
+press enc4                                       # on: the expression page (E325), a note's own bend and pressure
+expect ui voice.page == expression
+expect ui voice.note_bend == 48 st
+expect ui voice.pressure == level
+expect no ui voice.note
+turn enc1 -36                                    # a note's bend: 12 semitones
+expect ui voice.note_bend == 12 st
+turn enc2 -1
+expect ui voice.pressure == off
+turn enc2 1
+expect ui voice.pressure == level
+expect screen golden/play-style-expression.png
+down help                                        # help: its two controls, and back
+expect ui hint.0 == blue turn: note bend
+expect ui hint.1 == blue click: tuning
+expect ui hint.2 == green turn: pressure
+up help
+down shift                                       # no second row: a turn does nothing
+turn enc3 5
+up shift
+expect ui voice.note_bend == 12 st
 press enc4                                       # the last page: nowhere on
-expect ui voice.page == tuning
+expect ui voice.page == expression
 press enc1                                       # a blue click: back
+expect ui voice.page == tuning
+press enc1
 expect ui voice.page == notes
 press enc1
 expect ui voice.page == envelope

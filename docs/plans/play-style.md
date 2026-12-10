@@ -76,8 +76,7 @@ Built, E314 (the `midi` service it stands on: E313). What each point became:
 
 Left:
 
-- The play-style page (modules/playstyle) doesn't show settings 16 and 17 yet: they are at their defaults (48
-  semitones, pressure to the level) unless a controller sets the range or a module asks.
+- ~~The play-style page doesn't show settings 16 and 17~~: a fourth page, expression, shows and sets them (E325).
 - `sine` is the instrument that plays expression. The others take an MPE controller's notes as plain ones: each
   needs the block (its state's size permitting) and the three lines in docs/modules.md, "Per-note expression".
   Gears has 12 bytes of its fast share left, so its block needs the share grown or its state shrunk.

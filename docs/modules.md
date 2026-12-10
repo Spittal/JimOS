@@ -1284,7 +1284,7 @@ typedef struct jim_tuning {
 - Read it whole in the main loop as any shape: read `shapes` (it changes only when the curve or the tuning did),
   copy, read `shapes` again.
 
-`modules/playstyle` (JimOS's page: three pages, the ADSR, the tuning with its scales) and `modules/swell` (the
+`modules/playstyle` (JimOS's page: four pages, the ADSR, the tuning with its scales) and `modules/swell` (the
 smallest play style with its own curve, 170 lines, the page drawn by the core from four parameters, not in the
 default set) are the two to read. `./jimos module check modules/swell` runs swell's tests;
 `./jimos module install modules/swell --target device` puts it on a unit, shift + T2 chooses it.

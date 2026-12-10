@@ -300,7 +300,30 @@ static void test_pages(void)
     shift(0);
     send(JIM_EVENT_TAP, 0, 3, 0);
     CHECK(jim_str_equal(drawn("voice.page"), "tuning"));
+    send(JIM_EVENT_TAP, 0, 3, 0); /* E325: the expression page, a note's own bend and pressure */
+    CHECK(jim_str_equal(drawn("voice.page"), "expression"));
+    CHECK(jim_str_equal(recorded("voice.note_bend"), "48 st"));
+    CHECK(jim_str_equal(recorded("voice.pressure"), "level"));
+    CHECK(jim_engine_playstyle.controls(state)->params[2].name == 0); /* white and orange unused */
+    send(JIM_EVENT_TURN, 0, 0, -36); /* a semitone a detent */
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_NOTE_BEND_RANGE], 12 * Q15_MAX / 96);
+    send(JIM_EVENT_TURN, 0, 0, 100); /* to its end: 96 */
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_NOTE_BEND_RANGE], Q15_MAX);
+    CHECK(jim_str_equal(drawn("voice.note_bend"), "96 st"));
+    send(JIM_EVENT_TURN, 0, 1, -1); /* pressure: off */
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_PRESSURE], 0);
+    CHECK(jim_str_equal(drawn("voice.pressure"), "off"));
+    send(JIM_EVENT_TURN, 0, 1, 3);
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_PRESSURE], Q15_MAX);
+    const uint32_t serial = style.state.serial;
+    send(JIM_EVENT_TURN, 0, 2, 1); /* an unused control: nothing asked */
+    shift(1);
+    send(JIM_EVENT_TURN, 0, 4, 1);
+    shift(0);
+    CHECK_EQ_I(style.state.serial, serial);
     send(JIM_EVENT_TAP, 0, 3, 0); /* the last page */
+    CHECK(jim_str_equal(drawn("voice.page"), "expression"));
+    send(JIM_EVENT_TAP, 0, 0, 0);
     CHECK(jim_str_equal(drawn("voice.page"), "tuning"));
     send(JIM_EVENT_TAP, 0, 0, 0);
     CHECK(jim_str_equal(drawn("voice.page"), "notes"));

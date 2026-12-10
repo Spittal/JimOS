@@ -6,6 +6,8 @@
  *   notes      voices, note priority, glide when, glide by; with shift: velocity, velocity on the times, key
  *              tracking of the level and of the times
  *   tuning     a note, its cents, the reference (A), a scale; with shift: fine cents, fine A, the scale's root
+ *   expression a note's own bend range and what its pressure does (E314, E325: per-note expression, from an MPE
+ *              controller or a keyboard with poly aftertouch); nothing with shift
  *
  * An orange click goes to the next page, a blue click back (the kit's rule for clicks); the page is the first again
  * whenever it is opened.
@@ -34,7 +36,8 @@
 
 #define GRID 100 /* a continuous setting's steps, one a detent */
 enum { ATTACK, DECAY, SUSTAIN, RELEASE }; /* the page's own four values (JIM_PLAY_STYLE_OWN) */
-enum { PAGE_ENVELOPE, PAGE_NOTES, PAGE_TUNING, PAGES };
+enum { PAGE_ENVELOPE, PAGE_NOTES, PAGE_TUNING, PAGE_EXPRESSION, PAGES };
+#define NO_SETTING 0xFFu /* a control the page leaves unused */
 #define ROW JIM_PARAM_COUNT /* a page's controls: four encoders, and four with shift */
 
 /* The tuning page's controls, in the place of settings. */
@@ -85,6 +88,8 @@ static const uint8_t setting_of[PAGES][ROW] = {
     { JIM_VOICE_COUNT, JIM_VOICE_PRIORITY, JIM_VOICE_GLIDE_WHEN, JIM_VOICE_GLIDE_KIND, JIM_VOICE_VELOCITY,
       JIM_VOICE_VELOCITY_TIME, JIM_VOICE_KEY_LEVEL, JIM_VOICE_KEY_TIME },
     { TUNE_NOTE, TUNE_CENTS, TUNE_A, TUNE_SCALE, TUNE_NONE, TUNE_FINE, TUNE_A_FINE, TUNE_ROOT },
+    { JIM_VOICE_NOTE_BEND_RANGE, JIM_VOICE_PRESSURE, NO_SETTING, NO_SETTING, NO_SETTING, NO_SETTING, NO_SETTING,
+      NO_SETTING },
 };
 
 static const jim_param_info page_params[PAGES][JIM_PARAM_COUNT] = {
@@ -94,17 +99,20 @@ static const jim_param_info page_params[PAGES][JIM_PARAM_COUNT] = {
       { "velocity", 0 }, { "vel times", 0 }, { "key level", 0 }, { "key times", 0 } },
     { { "note", 0 }, { "cents", 0 }, { "a", 0 }, { "scale", 0 },
       { 0, 0 }, { "fine cents", 0 }, { "fine a", 0 }, { "root", 0 } },
+    { { "note bend", 0 }, { "pressure", 0 } }, /* the rest unused (ADR 0020, section 4) */
 };
 static const char *const page_taps[PAGES][JIM_TAP_COUNT] = {
     { 0, 0, 0, "notes", 0, 0, 0, 0 },
     { "envelope", 0, 0, "tuning", 0, 0, 0, 0 },
-    { "notes", 0, 0, 0, 0, 0, 0, 0 },
+    { "notes", 0, 0, "expression", 0, 0, 0, 0 },
+    { "tuning", 0, 0, 0, 0, 0, 0, 0 },
 };
 static const char *const page_help[JIM_HELP_LINES] = { "shift + left, right: bend", 0, 0, 0 };
 static const jim_controls page_controls[PAGES] = {
     { page_params[PAGE_ENVELOPE], page_taps[PAGE_ENVELOPE], 0xFFu, page_help, 0 },
     { page_params[PAGE_NOTES], page_taps[PAGE_NOTES], 0xFFu, page_help, 0 },
     { page_params[PAGE_TUNING], page_taps[PAGE_TUNING], 0xFFu, page_help, 0 },
+    { page_params[PAGE_EXPRESSION], page_taps[PAGE_EXPRESSION], 0xFFu, page_help, 0 },
 };
 
 static JIM_COLD const jim_controls *controls(const void *state)
@@ -139,6 +147,8 @@ static JIM_COLD int steps_of(unsigned setting)
     case JIM_VOICE_GLIDE_WHEN:
     case JIM_VOICE_GLIDE_KIND: return 1;
     case JIM_VOICE_COUNT: return (int)JIM_VOICES - 1;
+    case JIM_VOICE_PRESSURE: return (int)JIM_VOICE_PRESSURES - 1;
+    case JIM_VOICE_NOTE_BEND_RANGE: return 96; /* a semitone a detent */
     default: return GRID;
     }
 }
@@ -419,6 +429,7 @@ static JIM_COLD void format(unsigned setting, q15 value, char *out, int max)
         jim_str_append(out, max, " cents");
         break;
     case JIM_VOICE_BEND_RANGE:
+    case JIM_VOICE_NOTE_BEND_RANGE:
         jim_decimal(n, (int32_t)shown);
         jim_str_copy(out, max, n);
         jim_str_append(out, max, " st");
@@ -430,6 +441,7 @@ static JIM_COLD void format(unsigned setting, q15 value, char *out, int max)
     case JIM_VOICE_PRIORITY: jim_str_copy(out, max, priority_names[shown < JIM_VOICE_PRIORITIES ? shown : 0]); break;
     case JIM_VOICE_GLIDE_WHEN: jim_str_copy(out, max, shown ? "legato" : "always"); break;
     case JIM_VOICE_GLIDE_KIND: jim_str_copy(out, max, shown ? "rate" : "time"); break;
+    case JIM_VOICE_PRESSURE: jim_str_copy(out, max, shown ? "level" : "off"); break;
     case JIM_VOICE_VELOCITY_TIME:
     case JIM_VOICE_KEY_LEVEL:
     case JIM_VOICE_KEY_TIME: { /* centred: 1000 is none */
@@ -626,6 +638,26 @@ static JIM_COLD void draw_tuning(const jim_canvas *c, const page *p, int x0, int
     }
 }
 
+/* The expression page: over blue a note's own bend, a held note's pitch bent up and down as far as the range goes
+ * (the whole height: 96 semitones; the dim marks are each octave), and over green its pressure, the level from no
+ * pressure (left) to full (right): a quarter of it rising to all of it, or flat with pressure off. */
+static JIM_COLD void draw_expression(const jim_canvas *c, const q15 *v, int x0, int cell, int y0, int y1)
+{
+    const int mid = (y0 + y1) / 2, half = (y1 - y0) / 2;
+    const int range = (int)jim_voice_shown(JIM_VOICE_NOTE_BEND_RANGE, v[JIM_VOICE_NOTE_BEND_RANGE]);
+    const int bx = x0 + cell / 2, reach = (range * half) / 96;
+    for (int o = 12; o <= 96; o += 12) { /* the octaves */
+        const int dy = (o * half) / 96;
+        jim_fill(c, bx - 3, mid - dy, bx + 4, mid - dy + 1, JIM_UI_LINE);
+        jim_fill(c, bx - 3, mid + dy, bx + 4, mid + dy + 1, JIM_UI_LINE);
+    }
+    jim_fill(c, bx - 14, mid - 1, bx + 15, mid + 2, JIM_UI_DIM); /* the note */
+    jim_fill(c, bx - 1, mid - reach, bx + 2, mid + reach + 1, jim_ui_encoder_colour(JIM_ENCODER_1));
+    const int level = jim_voice_shown(JIM_VOICE_PRESSURE, v[JIM_VOICE_PRESSURE]) ? JIM_VOICE_TOUCH_FLOOR : 32767;
+    const int w = 56;
+    graph(c, x0 + cell + (cell - w) / 2, w, y0 + 8, y1 - 8, level, 32767, jim_ui_encoder_colour(JIM_ENCODER_2));
+}
+
 /* The page: its picture and the four values of the row shown (with shift held, the second row). Records
  * "voice.<name>" for each of the four values shown ("voice.attack": "4.8 ms"; a space in the name as "_"),
  * "voice.layer" (the row's name) and "voice.page". The core draws the bar below it. */
@@ -637,8 +669,8 @@ static JIM_COLD void draw(const void *state, const jim_canvas *c)
         values[s] = p->style && s < p->style->state->count ? p->style->state->setting[s] : 0;
     }
     static const char *const layers[PAGES][2] = { { "envelope", "play mode" }, { "notes", "touch" },
-                                                  { "tuning", "tuning fine" } };
-    static const char *const page_names[PAGES] = { "envelope", "notes", "tuning" };
+                                                  { "tuning", "tuning fine" }, { "expression", "expression" } };
+    static const char *const page_names[PAGES] = { "envelope", "notes", "tuning", "expression" };
     const unsigned at = p->at < PAGES ? p->at : 0;
     const int shift = p->shift;
     const jim_rect a = jim_ui_safe();
@@ -663,8 +695,10 @@ static JIM_COLD void draw(const void *state, const jim_canvas *c)
         draw_touch(c, values, a.x0, cell, top + 12, label_y - 16);
     } else if (at == PAGE_NOTES) {
         draw_notes(c, values, a.x0, cell, top + 4, label_y - 12);
-    } else {
+    } else if (at == PAGE_TUNING) {
         draw_tuning(c, p, a.x0 + 12, a.x1 - 12, top + 4, label_y - 14);
+    } else {
+        draw_expression(c, values, a.x0, cell, top + 4, label_y - 12);
     }
     for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
         const char *label = page_params[at][layer + e].name;
