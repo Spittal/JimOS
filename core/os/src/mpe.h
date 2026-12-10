@@ -31,7 +31,7 @@ typedef struct jim_mpe_result {
     uint8_t count;        /* events for the instrument the keyboard plays, in order */
     uint8_t all_off;      /* every note MIDI started ends (controller 123, or the zone changed) */
     uint8_t zone_changed; /* `members` is new */
-    int8_t note_range;    /* -1: nothing; else the play style's note bend range asked for, semitones (0..96) */
+    int8_t note_range;    /* -1: nothing; else the expression's note bend range asked for, semitones (0..96) */
     jim_event event[JIM_MPE_EVENTS];
 } jim_mpe_result;
 

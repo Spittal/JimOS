@@ -109,7 +109,7 @@ enum {
 #define JIM_MODFILE_CAP_STORAGE 0x100000u /* "storage": its own folder, data/<id>/, within the core's limits (E270) */
 #define JIM_MODFILE_CAP_TIME_SET 0x200000u /* "time-set": setting the real-time clock (E278) */
 #define JIM_MODFILE_CAP_TRACKS 0x400000u /* "tracks": the multitrack's tracks, a chunk at a time (E285) */
-#define JIM_MODFILE_CAP_PLAY_STYLE 0x800000u /* "play-style": its channel's play style, read and asked (E283) */
+#define JIM_MODFILE_CAP_EXPRESSION 0x800000u /* "expression": its channel's expression, read and asked (E283) */
 #define JIM_MODFILE_CAP_ALBUM 0x1000000u /* "album": a recorder's ring over a long recording (E285) */
 #define JIM_MODFILE_CAP_MIDI 0x2000000u /* "midi": USB MIDI: what arrives, and messages out (E313) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u

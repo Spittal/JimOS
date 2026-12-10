@@ -5,7 +5,7 @@ really solid core and then literally anything a module touches needs to be expos
 like this a lot. And I want to make sure that as we move forward with JimOS this is the whole architecture."). It is
 docs/architecture.md's principle 8. Built in the order of section 2; each step's SAFETY.md change in its own commit.
 **Amended 2026-12-09** (section 1, "What a manifest declares is given": no owner's grant, no storage limits). **Section 3 replaced
-2026-12-09** (no flags, no roles: a type, capabilities and manifest settings; the play style a service).
+2026-12-09** (no flags, no roles: a type, capabilities and manifest settings; the expression a service).
 **Section 3 amended 2026-12-09** (no master-bus effect and no effect settings; the type `master-secondary`; mixer
 mode's keys: E300). **Amended 2026-12-10** (the owner's decisions 4 and 5: the type renamed `master`, before the
 master's effects, the guard's as an effect: E332). The
@@ -118,7 +118,7 @@ platform.
 | `midi` | what arrived over USB MIDI, in a ring each reader follows: notes, controllers, program changes, pressure, bend, the clock; a count of frames to time them by; the channels taken and sent on | send a note, a controller, a program change, a bend, pressure, the clock | nothing (the core takes MIDI in for notes) | `midi` (E313) |
 | `tracks` | the multitrack's tracks while it processes | none | `JIM_FLAG_TRACKS`, privileged-only when isolated | `tracks` |
 | `album` | the recorder's ring and what's saved | none | `JIM_FLAG_ALBUM`, privileged-only when isolated | `album` |
-| `play-style` | its channel's play style: a row of settings (the synth's envelope, play mode, glide, unison, bend range; the drum's dynamic envelope) and a change serial | set a setting | the shell's voice bank, sent as `JIM_EVENT_VOICE` | `play-style` (section 3; E283) |
+| `expression` | its channel's expression: a row of settings (the synth's envelope, play mode, glide, unison, bend range; the drum's dynamic envelope) and a change serial | set a setting | the shell's voice bank, sent as `JIM_EVENT_VOICE` | `expression` (section 3; E283) |
 
 - `jim_state` and the numbered actions go away as a module-facing thing: `transport` and `input` are their two
   halves, and the radio's part leaves for `radio`. The core's reducer (ADR 0012) stays as the one place state
@@ -200,7 +200,7 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   own table, its id and version; `installed` (ADR 0015's list) moved here for utilities. Not built: storage used and
   free, each loaded module's privileges and CPU share, the unit's name (the field is there, null).
 - **Per-note expression (MPE; E314)** stands on `midi`: at the USB edge a lower zone's member channels become notes
-  with ids and `JIM_EVENT_EXPRESSION` events; the play style has the notes' bend range and what pressure does
+  with ids and `JIM_EVENT_EXPRESSION` events; the expression has the notes' bend range and what pressure does
   (settings 16 and 17). No new service and no new capability: the instrument gets events, as it gets notes.
 
 **Order of building:** `log` first (the SDK needs it), then `radio` (moving what E212 put in the wrong place), `power`
@@ -250,7 +250,7 @@ until the owner chooses another (shift + the place's T key lists them).
 |---|---|
 | `synth`, `drum` | a channel's instrument (the synth's, the drum's) |
 | `effect` | a channel's or the master's effects rack (T3) |
-| `synth-play-style`, `drum-play-style` | the channel's play-style page (T2) |
+| `synth-expression`, `drum-expression` | the channel's expression page (T2) |
 | `master` | the master's own page and first stage (mixer mode's T2): empty until the owner chooses one |
 | `input`, `tape`, `mixer`, `recorder`, `clock`, `note`, `modulator`, `utility` | as before |
 
@@ -306,8 +306,8 @@ What each flag became:
 
 | Was | Is |
 |---|---|
-| `JIM_FLAG_DRUM_ENV` | the type `drum` (a drum is what the drum channel's play style shapes) |
-| `JIM_FLAG_VOICE`, `JIM_EVENT_VOICE` | the `play-style` service (below) |
+| `JIM_FLAG_DRUM_ENV` | the type `drum` (a drum is what the drum channel's expression shapes) |
+| `JIM_FLAG_VOICE`, `JIM_EVENT_VOICE` | the `expression` service (below) |
 | `JIM_FLAG_EQ` | gone: the effect setting `"master-bus": true` at first (E280), removed with the master bus's place (E300): the EQ is an effect |
 | `JIM_FLAG_INPUT` | the capability `input` on an instrument: it hears the input channel |
 | `JIM_FLAG_INPUT_JACK` | gone, with the behaviour (the owner: "yeah drop the auto switch for line in"): a cable in the jack is the input service's `cable` state, for whoever wants to act on it |
@@ -316,23 +316,23 @@ What each flag became:
 | `JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`, `JIM_FLAG_LIVE_LOAD` | the tracks and album services (E285) |
 | the descriptor's `flags` field itself | gone (E291): 4 bytes less a descriptor; the file header's bytes 40-43 are 0; the system service's copies give a module's type instead |
 
-**The play style is the core's state behind a service, exactly as the transport is.** How a channel's notes are
+**The expression is the core's state behind a service, exactly as the transport is.** How a channel's notes are
 played (the synth's envelope, play mode, glide, unison and bend range; the drum's dynamic envelope) was a bank the
-shell kept and sent to the instrument as events. Now the core keeps each channel's play style in its state, saved
-with the sound; the capability is `play-style`:
+shell kept and sent to the instrument as events. Now the core keeps each channel's expression in its state, saved
+with the sound; the capability is `expression`:
 
-- **An instrument declares it and reads the state** (`config->play_style->state`): one load and a compare a block
+- **An instrument declares it and reads the state** (`config->expression->state`): one load and a compare a block
   when nothing changed. The per-note work stays the library's (`jim/dsp/voice.h`, `jim/dsp/drum_env.h`). An
   instrument that doesn't declare it plays its own way, and T2 says so.
-- **A play-style module** (`synth-play-style`, `drum-play-style`) **is the page**: it shows the state and asks for
-  changes (`jim_play_style_set`), which the reducer carries out. It keeps no setting itself, so another module of
+- **An expression module** (`synth-expression`, `drum-expression`) **is the page**: it shows the state and asks for
+  changes (`jim_expression_set`), which the reducer carries out. It keeps no setting itself, so another module of
   its type can take its place and the sound is the same. JimOS's own two (`modules/playstyle`, `modules/drumstyle`)
   are ordinary isolated modules in the default set; the core names no page of its own.
-- **A module's table is its own channel's**: a synth and a synth's play style get the synth channel's, a drum and a
-  drum's play style the drum channel's. The core fills in the channel; a module can't ask for the other one.
-- **With no play-style module installed** T2 says so, and notes play with the settings the channel has.
+- **A module's table is its own channel's**: a synth and a synth's expression get the synth channel's, a drum and a
+  drum's expression the drum channel's. The core fills in the channel; a module can't ask for the other one.
+- **With no expression module installed** T2 says so, and notes play with the settings the channel has.
 
-The state is a row of settings with a count (`jim_play_style_status`: up to 16 a channel), so the follow-up the
+The state is a row of settings with a count (`jim_expression_status`: up to 16 a channel), so the follow-up the
 owner asked for (the envelope as a curve the module supplies, velocity and key tracking, mono priority, glide
 options, the voice count, microtuning) adds settings without reshaping the service. docs/modules.md lists every
 setting with its default and range.

@@ -14,7 +14,7 @@
  *   (shift) decay      how long the sweep takes to fall back, 20 ms to 2 s
  *   (shift) master     the master oscillator (a saw) mixed in under the slave
  *   (shift) resonance  the low-pass's
- * Eight voices; the shared voice (jim/dsp/voice.h; the play-style service) plays them: the amp envelope, play mode, glide,
+ * Eight voices; the shared voice (jim/dsp/voice.h; the expression service) plays them: the amp envelope, play mode, glide,
  * unison and bend are the host's voice bank (T2).
  *
  * Band-limiting: the slave's own wrap and the restart are both steps in the wave, at a point between two samples. Each
@@ -77,7 +77,7 @@ typedef struct voice {
 typedef struct sink_state {
     voice voices[VOICES];
     jim_voices shared;
-    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
+    jim_expression_reader style; /* the channel's expression, the core's (T2): read, E283 */
     uint32_t tick_pos;
     int32_t sync;           /* 1/256 semitone */
     int32_t sweep_amount;   /* 1/256 semitone at the envelope's top */
@@ -134,7 +134,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     }
     jim_voices_init(&s->shared);
     jim_voices_expressive(&s->shared, &s->expression); /* E326 */
-    jim_play_style_open(&s->style, config ? config->play_style : 0);
+    jim_expression_open(&s->style, config ? config->expression : 0);
 }
 
 /* A norm kept within 1/64 of its increment (as Gears: remade only when the increment has moved more than that). */
@@ -234,17 +234,17 @@ static void follow(sink_state *s, uint32_t mask)
     }
 }
 
-/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+/* The channel's expression (T2), as the core has it now (the expression service, jim/module.h): taken
  * when its serial moved. A call of its own, so handle_event() carries only the check. */
 static __attribute__((noinline)) void restyle(sink_state *s)
 {
-    follow(s, JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state));
+    follow(s, JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state));
 }
 
 static void handle_event(void *state, const jim_event *event)
 {
     sink_state *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         restyle(s);
     }
     switch (event->type) {
@@ -411,11 +411,11 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left; /* a synth: no input (ADR 0007) */
     (void)in_right;
     sink_state *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
          * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
          * is still there for the next event's follow() */
-        (void)JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state);
+        (void)JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state);
     }
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;

@@ -1,4 +1,4 @@
-# The synth channel's play-style page (ADR 0020, section 3; E283): T2 in synth mode (JIM_MODULE_SYNTH_PLAY_STYLE).
+# The synth channel's expression page (ADR 0020, section 3; E283): T2 in synth mode (JIM_MODULE_SYNTH_EXPRESSION).
 # It draws its own page and makes no sound.
 add_library(jim_engine_playstyle STATIC playstyle.c)
 target_include_directories(jim_engine_playstyle PUBLIC include)

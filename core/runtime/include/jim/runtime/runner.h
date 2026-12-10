@@ -13,7 +13,7 @@
 #include <stdint.h>
 
 #include "jim/module.h"
-#include "jim/play_style_host.h"
+#include "jim/expression_host.h"
 
 typedef enum jim_runner_status {
     JIM_RUNNER_OK = 0,
@@ -31,10 +31,10 @@ typedef struct jim_runner {
     const jim_event *events; /* sorted by frame */
     size_t event_count;
     size_t next_event;
-    /* E283: the channel's play style, as the core keeps it for an instrument (config.play_style): the dsp's own
-     * settings until the timeline sets one (JIM_HOST_EVENT_PLAY_STYLE). The engine points into it: a runner stays
+    /* E283: the channel's expression, as the core keeps it for an instrument (config.expression): the dsp's own
+     * settings until the timeline sets one (JIM_HOST_EVENT_EXPRESSION). The engine points into it: a runner stays
      * where it was initialised. */
-    jim_play_style_host style;
+    jim_expression_host style;
 } jim_runner;
 
 /*

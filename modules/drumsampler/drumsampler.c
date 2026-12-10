@@ -11,7 +11,7 @@
  *   modes    to the end (a hit rings out whatever the key does), gate (10 ms down when let go), loop (the part over and
  *            over while held, then 10 ms down); a part played to its end fades over its last 64 output frames
  *   mix      each voice at half scale, the sum through the drumsynth's soft knee (as the sampler's)
- *   T2       the dynamic envelope (jim/dsp/drum_env.h; the play-style service) over each hit: one pass of its part at its
+ *   T2       the dynamic envelope (jim/dsp/drum_env.h; the expression service) over each hit: one pass of its part at its
  *            pitch, applied to the voice's gain at each tick
  *   sampling as the sampler's; a new recording is cut into 24 equal parts, each key keeping its pitch, direction, mode
  *            and level
@@ -95,7 +95,7 @@ typedef struct drumsampler {
     jim_sample_recorder rec;
     voice voices[VOICES];
     jim_drum_env_shape shape; /* T2's dynamic envelope (the host's drum bank) */
-    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
+    jim_expression_reader style; /* the channel's expression, the core's (T2): read, E283 */
     uint32_t ages[VOICES], hits;
     uint32_t version, peaks_valid;
     int32_t meter;
@@ -399,7 +399,7 @@ static JIM_COLD __attribute__((noinline)) void cut_preview(drumsampler *s, unsig
     s->parts[key].end = h + 1u < count ? s->cold->cut_starts[h + 1u] : (int32_t)s->length;
 }
 
-/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+/* The channel's expression (T2), as the core has it now (the expression service, jim/module.h): taken
  * when its serial moved. A call of its own, so handle_event() and process() carry only the check. */
 static __attribute__((noinline)) void restyle(drumsampler *s)
 {
@@ -409,7 +409,7 @@ static __attribute__((noinline)) void restyle(drumsampler *s)
 static void handle_event(void *state, const jim_event *e)
 {
     drumsampler *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         restyle(s);
     }
     switch (e->type) {
@@ -482,7 +482,7 @@ static void handle_event(void *state, const jim_event *e)
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
 {
     drumsampler *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         restyle(s);
     }
     s->now += frames; /* the module's clock: the zoom's pause (E162) */
@@ -545,7 +545,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->rec.gain = jim_sample_gain_db(0);
     s->sensitivity = SENSITIVITY_DEFAULT;
     jim_drum_env_init(&s->shape);
-    jim_play_style_open(&s->style, config ? config->play_style : 0);
+    jim_expression_open(&s->style, config ? config->expression : 0);
     for (unsigned k = 0; k < KEYS; k++) {
         s->parts[k] = (jim_drumsampler_part){ 0, 0, 0, 0, JIM_DRUMSAMPLER_TO_END, 100 };
     }

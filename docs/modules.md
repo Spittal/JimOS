@@ -52,8 +52,8 @@ type that uses services only, and says a line in the log:
 | `modulator` | a triangle wave that moves another module's parameter | shift + T4: the modulators list |
 | `clock` | the tempo's page (the transport service) and a click on each beat | the tempo key, while it is the only clock installed |
 | `utility` | a page with no audio, counting an encoder's turns | settings (shift + help), utilities |
-| `synth-play-style` | a page showing four of the synth channel's play-style settings and asking for changes | synth mode: shift + T2 |
-| `drum-play-style` | the same for the drum's dynamic envelope | drum mode: shift + T2 |
+| `synth-expression` | a page showing four of the synth channel's expression settings and asking for changes | synth mode: shift + T2 |
+| `drum-expression` | the same for the drum's dynamic envelope | drum mode: shift + T2 |
 
 A tape, a mixer and a recorder have no scaffold (`new` says so): each is a whole part of the instrument. Start from
 JimOS's own, `modules/tape`, `modules/mixer` and `modules/recorder`.
@@ -142,7 +142,7 @@ own shape:
   - What your manifest declares, you have: nobody is asked (ADR 0020, section 1). `jimos module install`, `info` and
     `list` show the owner what you declared, so declare only what you use.
   - The capabilities: `log`, `radio`, `power`, `time`, `time-set`, `input`, `output`, `transport`, `screen`,
-    `screen-set`, `system`, `motion`, `samples`, `storage`, `play-style`, and for a tape, a mixer and a recorder
+    `screen-set`, `system`, `motion`, `samples`, `storage`, `expression`, and for a tape, a mixer and a recorder
     `tracks` and `album` ("The services", below, has each).
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
@@ -159,7 +159,7 @@ state (docs/architecture.md, principles 6 and 8).
 | `max_frames` | the contract: the largest block `process()` will be asked for |
 | `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
 | `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
-| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `play_style`, `midi` | the services, each null without its capability ("The services", below) |
+| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `expression`, `midi` | the services, each null without its capability ("The services", below) |
 
 ## module.json
 
@@ -243,7 +243,7 @@ defaults filled in.
 | What it is | An instrument for the synth channel: it plays the notes it is sent. |
 | Its place and keys | The synth channel's source: synth mode's T1. Shift + T1: the sound browser (the instruments and their sounds). The first installed fills the place until another is chosen. |
 | Settings of its own | none |
-| Capabilities it typically declares | `play-style`, `input`, `samples`, `transport`, `motion` |
+| Capabilities it typically declares | `expression`, `input`, `samples`, `transport`, `motion` |
 | What the core calls | `init`, `handle_event` (notes, parameters, taps, bend, stop), `process`; `draw` or the kit's blocks; `save`, `load`, `presets`. |
 
 **`drum`**
@@ -253,7 +253,7 @@ defaults filled in.
 | What it is | A drum instrument for the drum channel: the keyboard's 24 keys are its notes 36 to 59. |
 | Its place and keys | The drum channel's source: drum mode's T1. Shift + T1: the sound browser. The first installed fills the place. |
 | Settings of its own | none |
-| Capabilities it typically declares | `play-style`, `input`, `samples`, `transport` |
+| Capabilities it typically declares | `expression`, `input`, `samples`, `transport` |
 | What the core calls | As a synth. |
 
 **`effect`**
@@ -346,25 +346,25 @@ defaults filled in.
 | Capabilities it typically declares | `system`, `screen`, `screen-set`, `power`, `time`, `time-set`, `storage`, `log` |
 | What the core calls | `init` each time it opens, `handle_event` (every turn as `JIM_EVENT_TURN`, taps, shown), `draw`, `idle`, `animating`, all in the main loop; never `process`. |
 
-**`synth-play-style`**
+**`synth-expression`**
 
 | | |
 |---|---|
-| What it is | The page of the synth channel's play style: it shows the settings the core keeps (play mode, glide, velocity, the voice count and the rest), asks for changes through the play-style service, and supplies the envelope's curve and the tuning ("The envelope's curve", below). No audio. |
-| Its place and keys | Synth mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place; with none the notes play with the settings as they are. |
+| What it is | The page of the synth channel's expression: it shows the settings the core keeps (play mode, glide, velocity, the voice count and the rest), asks for changes through the expression service, and supplies the envelope's curve and the tuning ("The envelope's curve", below). No audio. |
+| Its place and keys | Synth mode's T2. Shift + T2: the expressions to choose from. The first installed fills the place; with none the notes play with the settings as they are. |
 | Settings of its own | none |
-| Capabilities it typically declares | `play-style` |
+| Capabilities it typically declares | `expression` |
 | What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `background` (where it asks for a curve), `draw` or the kit's blocks; never `process`. |
 
-**`drum-play-style`**
+**`drum-expression`**
 
 | | |
 |---|---|
-| What it is | The page of the drum channel's play style: the dynamic envelope over each hit. |
-| Its place and keys | Drum mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place. |
+| What it is | The page of the drum channel's expression: the dynamic envelope over each hit. |
+| Its place and keys | Drum mode's T2. Shift + T2: the expressions to choose from. The first installed fills the place. |
 | Settings of its own | none |
-| Capabilities it typically declares | `play-style` |
-| What the core calls | As a synth play style. |
+| Capabilities it typically declares | `expression` |
+| What the core calls | As a synth expression. |
 
 **`master`**
 
@@ -395,8 +395,8 @@ there: no empty function, no placeholder name.
   - a synth, a drum, an effect, an input, a clock, a tape, a mixer and a recorder must have one;
   - a note module and a modulator have none (leave it null: it is never called). Their work is `notes` and
     `modulate`, which they must have;
-  - a utility and a play style have none; a master module's is optional.
-- **A utility, a play style, a master module:** a page, so `draw` or a named first parameter (a utility: either,
+  - a utility and an expression have none; a master module's is optional.
+- **A utility, an expression, a master module:** a page, so `draw` or a named first parameter (a utility: either,
   or neither).
 - **A modulator's** white and orange are the core's (the target, and the target's parameter): whatever it names
   there isn't shown.
@@ -535,7 +535,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->motion` | `motion` | `x_mg`, `y_mg`, `z_mg` (milli-g), `readings` (the table is the state) | none |
 | `config->samples` | `samples` | `indexing()`; isolated: `state->done`, `state->result` | `count(folder)`, `entry(folder, index, out)`, `read(path, frame, into, max_bytes)` |
 | `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
-| `config->play_style` | `play-style` | `serial`, `channel`, `count`, `setting[]`: your channel's play style | `jim_play_style_set(style, setting, value)` |
+| `config->expression` | `expression` | `serial`, `channel`, `count`, `setting[]`: your channel's expression | `jim_expression_set(style, setting, value)` |
 | `config->tracks` | `tracks` | `count`, `lent`, `track[]`: each track's block of audio, for a mixer | none |
 | `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory | none |
 | `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel`, `mpe` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
@@ -924,14 +924,14 @@ jim_midi_realtime(s->midi, JIM_MIDI_CLOCK);             /* the clock, _START, _C
   | a pitch bend `En` | `JIM_EVENT_EXPRESSION`: `JIM_EXPRESS_BEND`, the id, `value` the bend times 4 |
   | channel pressure `Dn p` | `JIM_EXPRESS_PRESSURE`, the id, `value` p times 258 (0 to 32766) |
   | controller 74 `Bn 4A v` | `JIM_EXPRESS_TIMBRE`, the id, `value` v times 258 |
-  | registered parameter 0 | the play style's note bend range, in semitones (0 to 96) |
+  | registered parameter 0 | the expression's note bend range, in semitones (0 to 96) |
 
   - A note's id is `JIM_NOTE_ID(event)`: the note event's `value`. An expression event has the kind in `param`, the
     id in `velocity`, and the value in `value`.
   - The standing values: after a note on come the channel's bend, pressure and controller 74 as they stand, each if
     one ever arrived on the channel, as `JIM_EVENT_EXPRESSION` with `JIM_EXPRESS_START` added to the kind (the note
     starts there).
-  - A bend's `value` is Q15 of the play style's note bend range (setting 16): 48 semitones when a zone starts,
+  - A bend's `value` is Q15 of the expression's note bend range (setting 16): 48 semitones when a zone starts,
     until registered parameter 0 on a member channel (`Bn 65 00`, `Bn 64 00`, `Bn 06 s`) makes it s.
 
   - The master channel (1): its notes and its pitch bend are plain ones, for the whole instrument. Its channel
@@ -943,7 +943,7 @@ jim_midi_realtime(s->midi, JIM_MIDI_CLOCK);             /* the clock, _START, _C
   - A zone made, changed or ended ends every note MIDI started.
   - Up to 16 notes with ids sound at once; one more ends the oldest.
   - Every message is still in the queue as it arrived, whatever the core made of it.
-  - An instrument plays the events through the shared voices ("Per-note expression", under `play-style` below).
+  - An instrument plays the events through the shared voices ("Per-note expression", under `expression` below).
     `sine` does; an instrument that doesn't takes the notes as plain ones and ignores the rest.
 - **Reading.** `state->received` counts every message since start and `state->queue` holds the last
   `JIM_MIDI_QUEUE` (64). A `jim_midi_reader` is your place in it: `jim_midi_open` at `init` (you start from what
@@ -974,24 +974,24 @@ jim_midi_realtime(s->midi, JIM_MIDI_CLOCK);             /* the clock, _START, _C
   as it arrives and sends a controller and a note. In the simulator: `midi b0 01 40` is a message from outside,
   `expect midi out 90 3c 64` the next one sent.
 
-**`play-style`**: how a channel's notes are played, the same for every instrument put on the channel (ADR 0020,
+**`expression`**: how a channel's notes are played, the same for every instrument put on the channel (ADR 0020,
 section 3). The synth channel's is the envelope, the play mode, glide, unison and the bend range; the drum
 channel's is the dynamic envelope over each hit. It is the core's state, saved with the sound, exactly as the
 transport is the core's. Two types of module use it:
 
 - **An instrument** (`synth`, `drum`) reads it and plays by it.
-- **A play-style module** (`synth-play-style`, `drum-play-style`) is the page on T2 that shows it and asks for
+- **An expression module** (`synth-expression`, `drum-expression`) is the page on T2 that shows it and asks for
   changes. It keeps no setting itself.
 
-Your table is your own channel's: the synth channel's for a synth and a synth play style, the drum channel's for a
-drum and a drum play style. Any other type gets null.
+Your table is your own channel's: the synth channel's for a synth and a synth expression, the drum channel's for a
+drum and a drum expression. Any other type gets null.
 
 *The state* is a row of settings, each a Q15 value from 0 to `Q15_MAX` (32767): `state->setting[i]` for `i` below
 `state->count`. `state->serial` changes whenever a setting does, and is never 0. `state->channel` is 0 for the synth
 channel, 1 for the drum's.
 
 The synth channel's settings (`count` 18; the numbers are `jim/dsp/voice.h`'s `jim_voice_setting`). The first four
-are the play-style module's own: the core keeps them and saves them with the sound, and plays nothing by them (the
+are the expression module's own: the core keeps them and saves them with the sound, and plays nothing by them (the
 envelope it plays is the curve the module supplies, below). JimOS's page uses them for its four knobs:
 
 | # | Setting | Default | Range: what 0 to 32767 means |
@@ -1032,11 +1032,11 @@ The drum channel's settings (`count` 4; `jim/dsp/drum_env.h`'s `jim_drum_env_set
   cent, semitones, the mode's number), for a page that shows it in words.
 - The defaults sit on a grid of 101 values (`n * 32767 / 100`, rounded down), the steps JimOS's own pages take. The
   state takes any value in range.
-- **Settings are only ever added at the end of a row.** `count` grows (up to `JIM_PLAY_STYLE_MAX`, 20); a setting
+- **Settings are only ever added at the end of a row.** `count` grows (up to `JIM_EXPRESSION_MAX`, 20); a setting
   never changes its number or its meaning. Read the ones you know and ignore a larger count. E314 added 16 and 17;
   a sound saved before then loads with their defaults.
 
-*An instrument* declares `"play-style"`, keeps a reader in its state and asks it at the start of `handle_event()`
+*An instrument* declares `"expression"`, keeps a reader in its state and asks it at the start of `handle_event()`
 and of `process()`. It costs one load and a compare when nothing changed:
 
 ```c
@@ -1044,27 +1044,27 @@ and of `process()`. It costs one load and a compare when nothing changed:
 
 typedef struct hum_state {
     jim_voices shared;             /* the library's eight voices: they play the settings */
-    jim_play_style_reader style;
+    jim_expression_reader style;
 } hum_state;
 
-jim_play_style_open(&s->style, config ? config->play_style : 0);      /* in init, after jim_voices_init */
+jim_expression_open(&s->style, config ? config->expression : 0);      /* in init, after jim_voices_init */
 
-if (jim_play_style_changed(&s->style)) {                              /* at the start of handle_event() */
-    follow(s, JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state));     /* your own handling of the voices' news */
+if (jim_expression_changed(&s->style)) {                              /* at the start of handle_event() */
+    follow(s, JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state));     /* your own handling of the voices' news */
 }
-if (jim_play_style_changed(&s->style)) {                              /* at the start of process() */
-    (void)JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state);          /* the play style alone: shallow calls */
+if (jim_expression_changed(&s->style)) {                              /* at the start of process() */
+    (void)JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state);          /* the expression alone: shallow calls */
 }
 ```
 
-- `JIM_PLAY_STYLE_FOLLOW` gives the voices the state's settings (`jim_voices_follow`) and, when they changed, its
+- `JIM_EXPRESSION_FOLLOW` gives the voices the state's settings (`jim_voices_follow`) and, when they changed, its
   shapes: the envelope's curve and the tuning (`jim_voices_shapes`; E292).
 
 - A drum calls `jim_drum_env_follow(&s->shape, s->style.state->setting)` in both places.
-- Without the capability (or in a host that gives no play style) the reader never reports a change, and the
+- Without the capability (or in a host that gives no expression) the reader never reports a change, and the
   library plays its own defaults: the same values as the table's, but for sustain (22937).
 - An instrument that doesn't use the library can still read the row and play by it its own way. One that doesn't
-  declare the capability plays however it likes, and T2 on its channel says that it doesn't use a play style.
+  declare the capability plays however it likes, and T2 on its channel says that it doesn't use an expression.
 - The per-note work is the library's (`jim/dsp/voice.h`, `jim/dsp/drum_env.h`): don't write it again.
 
 *Per-note expression* (E314; MPE over USB MIDI, the `midi` section above). A note may carry an id, so the same
@@ -1092,7 +1092,7 @@ case JIM_EVENT_EXPRESSION:
 ```
 
 - **The bend** is added to the voice's pitch, beside the channel's bend: `increment` and `moved` say so, as for any
-  pitch change. Its range is the play style's setting 16.
+  pitch change. Its range is the expression's setting 16.
 - **The pressure** is in the voice's `velocity`, the factor you already multiply your level by: a quarter of the
   level at no pressure, all of it at full (12 dB), when setting 17 is `level`. A note that never had a pressure keeps
   its level. Nothing to add to `process()`.
@@ -1119,7 +1119,7 @@ case JIM_EVENT_EXPRESSION:
   `midi b0 06 0f` declares the zone; `expect audio pitch 261.6` and `expect audio peak > 700` measure what sounds
   (`tests/ui/mpe.jss`).
 
-*A play-style module* declares `"play-style"`, names a parameter for each setting it shows, marks them all `endless`
+*An expression module* declares `"expression"`, names a parameter for each setting it shows, marks them all `endless`
 (the values are the core's, so the host keeps none for you), and asks for a change on each turn:
 
 ```c
@@ -1128,12 +1128,12 @@ static void handle_event(void *state, const jim_event *event)
     page *p = state;
     if (event->type == JIM_EVENT_TURN && p->style && event->param < p->style->state->count) {
         const int32_t now = p->style->state->setting[event->param];
-        jim_play_style_set(p->style, event->param, now + event->value * 327);   /* a detent about 1 % */
+        jim_expression_set(p->style, event->param, now + event->value * 327);   /* a detent about 1 % */
     }
 }
 ```
 
-- `jim_play_style_set` returns 0 (asked) or -1 (a setting your channel doesn't have, or the core's queue is full).
+- `jim_expression_set` returns 0 (asked) or -1 (a setting your channel doesn't have, or the core's queue is full).
   A value out of range is kept within 0 to 32767.
 - The reducer applies requests before the next chunk of audio, in the order asked. **Draw what the state says, never
   your own copy**: a sound loaded changes the settings as a request does, and your page is drawn again when they
@@ -1142,13 +1142,13 @@ static void handle_event(void *state, const jim_event *event)
   until `serial` moves on, and count the second turn from it (`modules/playstyle/playstyle.c`).
 - Keep no setting in your state. Then another module of your type can take your place (shift + T2 on the unit) and
   the sound is the same.
-- With no play-style module installed, T2 says so and notes play with the settings the channel has.
-- Test either kind against `jim/play_style_host.h`: a play style for a host without the core, which the runner uses
-  too (`JIM_HOST_EVENT_PLAY_STYLE` in a runner's timeline sets a setting).
+- With no expression module installed, T2 says so and notes play with the settings the channel has.
+- Test either kind against `jim/expression_host.h`: an expression for a host without the core, which the runner uses
+  too (`JIM_HOST_EVENT_EXPRESSION` in a runner's timeline sets a setting).
 
 ### The envelope's curve
 
-The synth channel's envelope is not four settings: it is a **curve** a play-style module supplies (`jim/dsp/curve.h`;
+The synth channel's envelope is not four settings: it is a **curve** an expression module supplies (`jim/dsp/curve.h`;
 E292). The module describes level over time beforehand, off the audio path, from any maths it likes; the shared
 voices play it back, the same in every instrument on the channel. JimOS's own page makes an ADSR; yours can make
 anything the format holds.
@@ -1232,7 +1232,7 @@ static void swell(jim_curve *c)
 static void background(void *state)                     /* every main-loop pass, your page shown or not */
 {
     page *p = state;
-    const jim_play_style_status *st = p->style->state;
+    const jim_expression_status *st = p->style->state;
     const uint32_t serial = st->serial;
     if (!p->reshape && serial == p->seen) {
         return;                                         /* nothing changed: two loads and a compare */
@@ -1242,25 +1242,25 @@ static void background(void *state)                     /* every main-loop pass,
     if (st->serial != serial) {
         return;                                         /* it changed while you read: next pass */
     }
-    if (same || jim_play_style_set_curve(p->style, &p->curve) == 0) {
+    if (same || jim_expression_set_curve(p->style, &p->curve) == 0) {
         p->reshape = 0;
         p->seen = serial;
     }
 }
 ```
 
-- `jim_play_style_set_curve` returns 0 (asked) or -1: not from the main loop (an isolated module: not from `idle()`
+- `jim_expression_set_curve` returns 0 (asked) or -1: not from the main loop (an isolated module: not from `idle()`
   or `background()`), the drum channel, or a curve `jim_curve_ok` refuses (a count, a kind, a level or a rate out of
   range, a nonzero spare byte). The core checks it again and keeps the old curve if it fails.
 - It arrives before a later chunk of audio, a main-loop pass or more after the change. Notes that are sounding go on
   from the same place on the new curve.
-- **Make the curve whenever the play style's `serial` moved, and compare** (as above), not only when your own knob
-  turned: a sound loaded brings its settings and its curve, and one saved with another play-style module brings a
+- **Make the curve whenever the expression's `serial` moved, and compare** (as above), not only when your own knob
+  turned: a sound loaded brings its settings and its curve, and one saved with another expression module brings a
   curve that isn't yours. The curve is saved with the sound.
-- **Your settings are the row's first four** (`JIM_PLAY_STYLE_OWN`): the core keeps them and saves them with the
+- **Your settings are the row's first four** (`JIM_EXPRESSION_OWN`): the core keeps them and saves them with the
   sound and plays nothing by them. They mean what your module says (JimOS's page: attack, decay, sustain, release;
-  swell: delay, rise, pulse, release). Another play style chosen on the same sound reads the same four its own way.
-- With no play-style module installed the channel keeps the curve it has.
+  swell: delay, rise, pulse, release). Another expression chosen on the same sound reads the same four its own way.
+- With no expression module installed the channel keeps the curve it has.
 
 **The limits.**
 
@@ -1276,7 +1276,7 @@ static void background(void *state)                     /* every main-loop pass,
 ### The tuning
 
 The synth channel's tuning is the other shape (`jim_tuning`, `jim/dsp/voice.h`), asked for the same way with
-`jim_play_style_set_tuning` (the same rules: your own memory, from `background()` or `idle()`, checked by
+`jim_expression_set_tuning` (the same rules: your own memory, from `background()` or `idle()`, checked by
 `jim_tuning_ok`, saved with the sound):
 
 ```c
@@ -1295,7 +1295,7 @@ typedef struct jim_tuning {
   copy, read `shapes` again.
 
 `modules/playstyle` (JimOS's page: four pages, the ADSR, the tuning with its scales) and `modules/swell` (the
-smallest play style with its own curve, 170 lines, the page drawn by the core from four parameters, not in the
+smallest expression with its own curve, 170 lines, the page drawn by the core from four parameters, not in the
 default set) are the two to read. `./jimos module check modules/swell` runs swell's tests;
 `./jimos module install modules/swell --target device` puts it on a unit, shift + T2 chooses it.
 

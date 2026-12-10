@@ -1,6 +1,6 @@
 /*
- * swell's tests (docs/modules.md, "Testing"): a play style with its own envelope, against a play style as a host
- * without the core keeps it (jim/play_style_host.h, the four settings the module's own). The curve it asks for is
+ * swell's tests (docs/modules.md, "Testing"): an expression with its own envelope, against an expression as a host
+ * without the core keeps it (jim/expression_host.h, the four settings the module's own). The curve it asks for is
  * one the voices can play; played (jim/dsp/curve.h, as every instrument's voices do), the level is nothing through
  * the delay, rises to full, falls to a quarter and comes back while the key is held, and ends after the release.
  * The same on the Mac and in the Blackfin simulator.
@@ -8,11 +8,11 @@
 #include "jim/engines/swell.h"
 
 #include "jim/dsp/curve.h"
-#include "jim/play_style_host.h"
+#include "jim/expression_host.h"
 #include "support/test.h"
 
 static uint64_t state[32];
-static jim_play_style_host style;
+static jim_expression_host style;
 
 static void fresh(void)
 {
@@ -20,15 +20,15 @@ static void fresh(void)
         state[i] = 0;
     }
     CHECK(jim_engine_swell.state_size <= sizeof state);
-    jim_play_style_host_init(&style, 0);
+    jim_expression_host_init(&style, 0);
     style.own = 1; /* the first four settings are the module's: the host makes no curve from them */
-    const jim_module_config config = { .max_frames = 64, .play_style = &style.service };
+    const jim_module_config config = { .max_frames = 64, .expression = &style.service };
     jim_engine_swell.init(state, &config);
 }
 
 static void set(uint32_t setting, int percent)
 {
-    jim_play_style_host_set(&style, setting, percent * Q15_MAX / 100);
+    jim_expression_host_set(&style, setting, percent * Q15_MAX / 100);
 }
 
 static void turn(uint8_t setting, int detents)
@@ -40,7 +40,7 @@ static void turn(uint8_t setting, int detents)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_swell;
-    CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH_PLAY_STYLE);
+    CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH_EXPRESSION);
     CHECK(m->process == 0 && m->draw == 0);
     CHECK_EQ_I(m->endless, 0xFu);
     CHECK(m->params[SWELL_RELEASE].name != 0 && m->params[SWELL_RELEASE + 1].name == 0);
@@ -152,7 +152,7 @@ static void test_plays(void)
     CHECK(jim_curve_silent(&at));
 }
 
-/* Its blocks' words, and a host that gives no play style. */
+/* Its blocks' words, and a host that gives no expression. */
 static void test_words(void)
 {
     fresh();

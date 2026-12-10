@@ -34,7 +34,7 @@ static inline void jim_test_expression_send(const jim_module *m, void *state, ui
 }
 
 /* A note (id 7) held: its pressure at none, then full, then none again, each for 218 ms, the peak of each's
- * last 50 ms measured. With the play style's pressure at `level` (the default) a note's level goes from a quarter
+ * last 50 ms measured. With the expression's pressure at `level` (the default) a note's level goes from a quarter
  * to all of it (12 dB): the full one must be more than half again the louder unpressed one. The peaks
  * through `peaks` (none, full, none again) for the test to say. 1: it swells. */
 static inline int jim_test_pressure_swells(const jim_module *m, void *state, uint8_t note, q31 peaks[3])

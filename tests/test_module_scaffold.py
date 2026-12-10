@@ -7,7 +7,7 @@ then `jimos-module new NAME --kind KIND`, its own tests run (`jimos-module test`
 (`jimos-module push --modules`), and a simulator watching it: the module loads isolated, says hello through the log
 service with its id (ADR 0020's first service: isolated, so through the call's queue), is put at its type's place
 with the keys an owner would use, and does there what its type does (a synth sounds, an effect passes the sound, a
-clock clicks, a play style changes the core's setting...).
+clock clicks, an expression changes the core's setting...).
 
   test_module_scaffold.py BUILD_HOST KIND     (ctest gives the host build; one test a type, so they run side by side)
   test_module_scaffold.py BUILD_HOST          every type, one after the other
@@ -162,7 +162,7 @@ wait 100ms
 screenshot after.png
 """),
     # the page shows the core's setting and asks for its change: the state follows, and the page shows the state
-    "synth-play-style": ("style", "default", "press synth\n" + LIST.format(key="t2") + """turn enc4 5
+    "synth-expression": ("style", "default", "press synth\n" + LIST.format(key="t2") + """turn enc4 5
 expect ui list.selected == style
 press enc4
 wait 100ms
@@ -174,7 +174,7 @@ turn enc2 10
 wait 100ms
 expect ui block.enc2 == 10
 """),
-    "drum-play-style": ("hits", "default", "press drum\n" + LIST.format(key="t2") + """turn enc4 5
+    "drum-expression": ("hits", "default", "press drum\n" + LIST.format(key="t2") + """turn enc4 5
 expect ui list.selected == hits
 press enc4
 wait 100ms

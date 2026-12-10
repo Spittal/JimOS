@@ -313,32 +313,32 @@ JIM_COLD int jim_audio_post(uint8_t type, int32_t value)
     return type && type < JIM_ACTION_HOST_COUNT ? post_from(&a, 0) : -1;
 }
 
-/* E283: a whole row of a channel's play style, left here by the main loop for the reducer
- * (JIM_ACTION_HOST_PLAY_STYLE_ALL): a sound loaded. Written again before the reducer took it: the later row wins, and
+/* E283: a whole row of a channel's expression, left here by the main loop for the reducer
+ * (JIM_ACTION_HOST_EXPRESSION_ALL): a sound loaded. Written again before the reducer took it: the later row wins, and
  * its own action follows. */
-static volatile q15 style_staged[JIM_PLAY_STYLE_CHANNELS][JIM_PLAY_STYLE_MAX] MAIN_LOOP_DATA;
+static volatile q15 style_staged[JIM_EXPRESSION_CHANNELS][JIM_EXPRESSION_MAX] MAIN_LOOP_DATA;
 
 /* E292: the synth channel's shapes staged likewise: a module's request (JIM_SHAPES_ASKED), a sound's
  * (JIM_SHAPES_SOUND). The reducer checks what it takes: a shape half written when the audio path came by is refused
  * there, and its own action follows. */
 static jim_play_shapes shapes_staged[JIM_SHAPES_STAGED] MAIN_LOOP_DATA;
 
-/* E283: a channel's whole play style asked for at once (a sound loaded; main loop): `count` values, the rest of the
+/* E283: a channel's whole expression asked for at once (a sound loaded; main loop): `count` values, the rest of the
  * row as it is; E292: for the synth channel its shapes too (`shapes`; null: as they are). 0, or -1 (the actions'
  * queue full: again next pass). */
-JIM_COLD int jim_audio_play_style_all(unsigned channel, const q15 *values, unsigned count, const jim_play_shapes *shapes)
+JIM_COLD int jim_audio_expression_all(unsigned channel, const q15 *values, unsigned count, const jim_play_shapes *shapes)
 {
-    if (channel >= JIM_PLAY_STYLE_CHANNELS) {
+    if (channel >= JIM_EXPRESSION_CHANNELS) {
         return -1;
     }
-    for (unsigned i = 0; i < JIM_PLAY_STYLE_MAX; i++) {
-        style_staged[channel][i] = i < count ? values[i] : jim_service_play_style[channel].setting[i];
+    for (unsigned i = 0; i < JIM_EXPRESSION_MAX; i++) {
+        style_staged[channel][i] = i < count ? values[i] : jim_service_expression[channel].setting[i];
     }
     if (channel == 0) {
         shapes_staged[JIM_SHAPES_SOUND] = shapes ? *shapes : jim_service_play_shapes;
     }
     __asm__ volatile("" ::: "memory");
-    return jim_audio_post(JIM_ACTION_HOST_PLAY_STYLE_ALL, (int32_t)channel);
+    return jim_audio_post(JIM_ACTION_HOST_EXPRESSION_ALL, (int32_t)channel);
 }
 
 JIM_COLD int jim_audio_play_curve(const jim_curve *curve)
@@ -487,18 +487,18 @@ JIM_COLD int jim_audio_take(int32_t *id)
     return 1;
 }
 
-/* The play styles the reducer changed, published: the instruments read them in this chunk (one load and a compare of
+/* The expressions the reducer changed, published: the instruments read them in this chunk (one load and a compare of
  * `serial` each when nothing changed). Off the audio path's usual way: only after a change. */
 JIM_COLD static __attribute__((noinline)) void publish_style(void)
 {
-    for (unsigned c = 0; c < JIM_PLAY_STYLE_CHANNELS; c++) {
+    for (unsigned c = 0; c < JIM_EXPRESSION_CHANNELS; c++) {
         if (!(work.style_changed & (1u << c))) {
             continue;
         }
-        jim_play_style_status *out = &jim_service_play_style[c];
+        jim_expression_status *out = &jim_service_expression[c];
         out->channel = (uint8_t)c;
         out->count = (uint8_t)jim_state_style_count(c);
-        for (unsigned i = 0; i < JIM_PLAY_STYLE_MAX; i++) {
+        for (unsigned i = 0; i < JIM_EXPRESSION_MAX; i++) {
             out->setting[i] = work.style[c][i];
         }
         if (c == 0 && (work.style_changed & JIM_STYLE_CHANGED_SHAPES)) { /* E292: its curve or tuning changed */
@@ -543,7 +543,7 @@ static void reduce_and_publish(void)
         __asm__ volatile("" ::: "memory");
         safe_count = safe_count + 1u;
     }
-    if (work.style_changed) { /* E283: a play style's setting changed */
+    if (work.style_changed) { /* E283: an expression's setting changed */
         publish_style();
     }
     if (work.radio) { /* E212: the radio tuned or seeking: the main loop's to hand to the platform */
@@ -631,7 +631,7 @@ JIM_COLD static int named(const char *name)
 
 /* Why the host refuses `e`, or null. What a type doesn't need may be absent (ADR 0020, section 4; E324): a control
  * without a name is unused (no block, no help line, no event, and its encoder does nothing), and a type with no audio
- * (a note effect, a modulator, a utility, a play style) needs no process(); a master module's is optional (E300).
+ * (a note effect, a modulator, a utility, an expression) needs no process(); a master module's is optional (E300).
  * What is given must be right: a name is 1 to JIM_NAME_MAX characters. */
 JIM_COLD static const char *refusal(const jim_module *e)
 {
@@ -644,9 +644,9 @@ JIM_COLD static const char *refusal(const jim_module *e)
     if (!e->id || !e->id[0] || !named(e->name)) {
         return "refused: no id, or no name (12 characters at most)";
     }
-    const int page = e->kind == JIM_MODULE_UTILITY || e->kind == JIM_MODULE_SYNTH_PLAY_STYLE ||
-                     e->kind == JIM_MODULE_DRUM_PLAY_STYLE || e->kind == JIM_MODULE_MASTER;
-    /* its page is what it must have (a play style's: E283) */
+    const int page = e->kind == JIM_MODULE_UTILITY || e->kind == JIM_MODULE_SYNTH_EXPRESSION ||
+                     e->kind == JIM_MODULE_DRUM_EXPRESSION || e->kind == JIM_MODULE_MASTER;
+    /* its page is what it must have (an expression's: E283) */
     if (page && (!e->init || !e->handle_event || (!e->draw && e->kind != JIM_MODULE_UTILITY && !e->params[0].name))) {
         return "refused: a page needs init and handle_event, and draw or named parameters";
     }
@@ -691,8 +691,8 @@ JIM_COLD static unsigned slot_unit(jim_slot slot)
 }
 
 /* The kind a place takes: a unit's place 0 its slot's (the master's: a master module, E300), the note
- * place a note effect, the play-style place the channel's play style (E283), a modulator's a modulator, the rest
- * effects; 0: none (the note and play-style places outside synth and drum). */
+ * place a note effect, the expression place the channel's expression (E283), a modulator's a modulator, the rest
+ * effects; 0: none (the note and expression places outside synth and drum). */
 JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
 {
     static const uint8_t sources[JIM_UNITS] = { JIM_MODULE_SYNTH, JIM_MODULE_DRUM,     JIM_MODULE_INPUT,
@@ -708,8 +708,8 @@ JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
         return unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM ? JIM_MODULE_NOTE : 0u;
     }
     if (place == JIM_STYLE_PLACE) {
-        return unit == JIM_UNIT_SYNTH ? JIM_MODULE_SYNTH_PLAY_STYLE
-               : unit == JIM_UNIT_DRUM ? JIM_MODULE_DRUM_PLAY_STYLE : 0u;
+        return unit == JIM_UNIT_SYNTH ? JIM_MODULE_SYNTH_EXPRESSION
+               : unit == JIM_UNIT_DRUM ? JIM_MODULE_DRUM_EXPRESSION : 0u;
     }
     if (place >= JIM_MOD_PLACE) {
         return unit <= JIM_UNIT_INPUT || unit == JIM_UNIT_MASTER ? JIM_MODULE_MODULATOR : 0u;

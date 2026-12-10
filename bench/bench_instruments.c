@@ -1,6 +1,6 @@
 /*
  * Cycle benchmark: every instrument on the shared voice (jim/dsp/voice.h) with eight notes held, the same way, in
- * the Blackfin simulator (E326). Each is initialised as the core does (its bulk, the channel's play style), given a
+ * the Blackfin simulator (E326). Each is initialised as the core does (its bulk, the channel's expression), given a
  * chord of eight notes (C3 to C5, velocity 100) at once, and rendered in 32-frame blocks:
  *   note-ons  the block the eight notes start in (their note ons are in handle_event, timed with it)
  *   held      blocks 128-327, every voice held: the headline figure
@@ -19,7 +19,7 @@
 #include "jim/engines/sine.h"
 #include "jim/engines/sink.h"
 #include "jim/engines/toad.h"
-#include "jim/play_style_host.h"
+#include "jim/expression_host.h"
 #include "jim/platform/sim.h"
 
 #define BLOCK 32u
@@ -39,10 +39,10 @@ static void bench(const jim_module *m)
     for (uint32_t i = 0; i < sizeof state / sizeof state[0]; i++) {
         state[i] = 0;
     }
-    static jim_play_style_host style;
-    jim_play_style_host_init_for(&style, m->kind);
+    static jim_expression_host style;
+    jim_expression_host_init_for(&style, m->kind);
     jim_module_config config = { .max_frames = BLOCK, .bulk = m->bulk_size ? bulk : 0, .bulk_bytes = m->bulk_size,
-                                 .play_style = &style.service };
+                                 .expression = &style.service };
     m->init(state, &config);
     static const uint8_t chord[8] = { 48, 52, 55, 60, 64, 67, 71, 72 };
     const uint32_t start = jim_cycles();

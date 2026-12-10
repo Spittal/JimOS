@@ -97,7 +97,7 @@ JIM_COLD const char *jim_modfile_folder(uint32_t kind)
 {
     static const char *const folders[] = { 0,          "synth", "effect", "input",    "tape",  "note",
                                            "modulator", "mixer", "recorder", "clock", "utility",
-                                           "drum",      "synth-play-style", "drum-play-style",
+                                           "drum",      "synth-expression", "drum-expression",
                                            "master" };
     return kind < sizeof folders / sizeof folders[0] ? folders[kind] : 0;
 }

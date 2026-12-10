@@ -1,7 +1,7 @@
 /*
- * The envelope as a curve (docs/plans/play-style.md, decision 1; E292): level over time while a key is held, a point
- * where it waits for the release, level over time after it. The synth channel's play style holds one (the play-style
- * service, jim/module.h); a play-style module makes it from any maths it likes, off the audio path, and the shared
+ * The envelope as a curve (docs/plans/expression.md, decision 1; E292): level over time while a key is held, a point
+ * where it waits for the release, level over time after it. The synth channel's expression holds one (the expression
+ * service, jim/module.h); an expression module makes it from any maths it likes, off the audio path, and the shared
  * voice (jim/dsp/voice.h) plays it back, a step every control tick (JIM_CURVE_TICK frames, 1378.125 a second).
  *
  * The format: a short list of segments, the held ones first, then the released ones. A segment goes from wherever
@@ -81,7 +81,7 @@ typedef struct jim_curve_segment {
     uint8_t zero[3]; /* 0 */
 } jim_curve_segment;
 
-/* What a play-style module supplies (100 bytes). */
+/* What an expression module supplies (100 bytes). */
 typedef struct jim_curve {
     jim_curve_segment segment[JIM_CURVE_SEGMENTS]; /* the held ones, then the released ones; the rest zero */
     uint8_t held;

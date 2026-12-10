@@ -62,7 +62,7 @@ add_subdirectory(modules/lfo)     # M5: the LFO, a modulator
 add_subdirectory(modules/drumsynth)
 add_subdirectory(modules/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)
 add_subdirectory(modules/drumsampler)
-add_subdirectory(modules/playstyle) # E283: the play-style pages (T2): the synth's voice, the drum's envelope
+add_subdirectory(modules/playstyle) # E283: the expression pages (T2): the synth's voice, the drum's envelope
 add_subdirectory(modules/drumstyle)
 add_subdirectory(modules/library)   # the sample library's input module (ADR 0009)
 add_subdirectory(modules/input_mic)   # E212: the inputs as modules: the mic, the line in, a computer's sound, the radio
@@ -79,7 +79,7 @@ add_subdirectory(modules/stack)
 add_subdirectory(modules/clock)   # E278: the unit's date and time, shown and set (the time-set service)
 add_subdirectory(modules/status)  # ADR 0020: the example of the services, a utility; not in the default set
 add_subdirectory(modules/trim)    # E300: the example of the master type; not in the default set
-add_subdirectory(modules/swell)   # E296: the example of a second synth play style (its own curve); not in the default set
+add_subdirectory(modules/swell)   # E296: the example of a second synth expression (its own curve); not in the default set
 add_subdirectory(modules/wheel)   # E313: the example of the midi service (a master module, a page only); not in the default set
 # ADR 0018: the default set: the modules an image (and the simulator) carries as files and seeds into the storage's
 # modules folder, in the order the lists show them (each kind's list keeps this order: the synths, the drum's, the

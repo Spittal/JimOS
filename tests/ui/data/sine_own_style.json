@@ -5,7 +5,7 @@
   "kind": "synth",
   "abi": 1,
   "name": "sine",
-  "description": "The sine, its manifest not declaring the play style, for tests/ui/play_style.jss: it plays its own way.",
+  "description": "The sine, its manifest not declaring the expression, for tests/ui/expression.jss: it plays its own way.",
   "license": "MIT",
   "authors": [
     "JimOS contributors"

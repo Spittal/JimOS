@@ -18,7 +18,7 @@ usage:
           modulator            a triangle wave moving another module's parameter
           clock                the tempo's page and a click on each beat
           utility              a page in settings, with no audio
-          synth-play-style, drum-play-style   the page on T2 that shows a channel's play style and asks for changes
+          synth-expression, drum-expression   the page on T2 that shows a channel's expression and asks for changes
         A tape, a mixer and a recorder have no scaffold: start from JimOS's own (modules/tape, mixer, recorder).
   jimos-module build DIR [--sim-only]
         DIR/build/: the module file for the unit (ID-VERSION.jmod: compiled with the SDK's Blackfin toolchain, linked
@@ -351,13 +351,13 @@ SYNTH = r'''/*
  * floating point, no heap. Its page is the UI kit's blocks with a picture (visual) and the cutoff in words (show); it
  * says hello in JimOS's log (config->log, the capability "log" in module.json).
  *
- * Its envelope is its own. To play by the channel's play style instead (T2: the envelope, play mode, glide, velocity,
- * the voices, per-note expression), as JimOS's instruments do (docs/modules.md, "The services", play-style;
+ * Its envelope is its own. To play by the channel's expression instead (T2: the envelope, play mode, glide, velocity,
+ * the voices, per-note expression), as JimOS's instruments do (docs/modules.md, "The services", expression;
  * modules/sine is the shortest):
- *   - module.json: "play-style" in "capabilities";
- *   - the state: a jim_voices (jim/dsp/voice.h), a jim_play_style_reader, and per voice its oscillator;
- *   - init: jim_voices_init, then jim_play_style_open(&s->style, config->play_style);
- *   - handle_event: if jim_play_style_changed(&s->style), JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state);
+ *   - module.json: "expression" in "capabilities";
+ *   - the state: a jim_voices (jim/dsp/voice.h), a jim_expression_reader, and per voice its oscillator;
+ *   - init: jim_voices_init, then jim_expression_open(&s->style, config->expression);
+ *   - handle_event: if jim_expression_changed(&s->style), JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state);
  *     notes to jim_voices_note_on_id / jim_voices_note_off_id, JIM_EVENT_BEND to jim_voices_bend;
  *   - process: every 32 frames jim_voices_tick, then for each active voice jim_voice_tick (its level) times its
  *     velocity, and its increment (`moved` says it changed);
@@ -1439,15 +1439,15 @@ int main(void)
 }
 '''
 
-PLAY_STYLE = r'''/*
- * NAME: a JimOS play style for the STYLE_CHANNEL channel, from `jimos module new --kind STYLE_KIND`
- * (docs/modules.md, "The services", `play-style`). Yours to change.
+EXPRESSION = r'''/*
+ * NAME: a JimOS expression for the STYLE_CHANNEL channel, from `jimos module new --kind STYLE_KIND`
+ * (docs/modules.md, "The services", `expression`). Yours to change.
  *
- * The page on T2 in STYLE_CHANNEL mode. A channel's play style is the core's state, the same for every instrument put
+ * The page on T2 in STYLE_CHANNEL mode. A channel's expression is the core's state, the same for every instrument put
  * on the channel and saved with the sound. This page shows four of its settings:
  * STYLE_SHOWS.
- * It asks for a change at each turn (the play-style service, the capability "play-style") and keeps no setting
- * itself, so it always shows what the state says and another play style can take its place. No audio: it has no
+ * It asks for a change at each turn (the expression service, the capability "expression") and keeps no setting
+ * itself, so it always shows what the state says and another expression can take its place. No audio: it has no
  * process().STYLE_MORE It says hello in JimOS's log (config->log, the capability "log").
  */
 #include "jim/engines/NAME.h"
@@ -1459,14 +1459,14 @@ PLAY_STYLE = r'''/*
 
 typedef struct NAME_state {
     const jim_log_service *log;          /* the core's tables (not into this state): kept from init */
-    const jim_play_style_service *style;
+    const jim_expression_service *style;
 } NAME_state;
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     NAME_state *s = state;
     s->log = config->log;
-    s->style = config->play_style;
+    s->style = config->expression;
     jim_log(s->log, JIM_LOG_INFO, "hello from NAME");
 }
 
@@ -1475,7 +1475,7 @@ static JIM_COLD void handle_event(void *state, const jim_event *event)
     NAME_state *s = state;
     if (event->type == JIM_EVENT_TURN && s->style && event->param < JIM_ENCODERS) {
         const int32_t now = s->style->state->setting[FIRST + event->param]; /* ask from the state, never a copy */
-        (void)jim_play_style_set(s->style, FIRST + event->param, now + event->value * DETENT); /* kept in range */
+        (void)jim_expression_set(s->style, FIRST + event->param, now + event->value * DETENT); /* kept in range */
     }
 }
 
@@ -1507,25 +1507,25 @@ const jim_module jim_engine_NAME = {
 };
 '''
 
-PLAY_STYLE_TEST = r'''/*
- * NAME's tests (docs/modules.md, "Testing"): run on this computer with `jimos module test DIR`, against a play style
- * as a host without the core keeps it (jim/play_style_host.h). A turn asks for a change of the channel's setting;
+EXPRESSION_TEST = r'''/*
+ * NAME's tests (docs/modules.md, "Testing"): run on this computer with `jimos module test DIR`, against an expression
+ * as a host without the core keeps it (jim/expression_host.h). A turn asks for a change of the channel's setting;
  * the page shows what the state says, also when something else changed it.
  */
 #include "jim/engines/NAME.h"
-#include "jim/play_style_host.h"
+#include "jim/expression_host.h"
 #include "support/test.h"
 
 #define FIRST STYLE_FIRST /* the page's first setting */
 
 static uint64_t memory[8];
-static jim_play_style_host style;
+static jim_expression_host style;
 
 static void *fresh(void)
 {
     CHECK(jim_engine_NAME.state_size <= sizeof memory);
-    jim_play_style_host_init_for(&style, jim_engine_NAME.kind);
-    const jim_module_config config = { .max_frames = 64u, .play_style = &style.service };
+    jim_expression_host_init_for(&style, jim_engine_NAME.kind);
+    const jim_module_config config = { .max_frames = 64u, .expression = &style.service };
     jim_engine_NAME.init(memory, &config);
     return memory;
 }
@@ -1533,7 +1533,7 @@ static void *fresh(void)
 static void a_turn_asks_for_a_change(void)
 {
     void *s = fresh();
-    jim_play_style_host_set(&style, FIRST + 1u, 16384);
+    jim_expression_host_set(&style, FIRST + 1u, 16384);
     const jim_event up = { 0, JIM_EVENT_TURN, 0, 0, 1, 10 };
     jim_engine_NAME.handle_event(s, &up);
     CHECK_EQ_I(style.state.setting[FIRST + 1u], 16384 + 3280);
@@ -1546,10 +1546,10 @@ static void it_shows_the_state(void)
 {
     void *s = fresh();
     char text[16];
-    jim_play_style_host_set(&style, FIRST, Q15_MAX); /* as a sound loaded would: not this page's doing */
+    jim_expression_host_set(&style, FIRST, Q15_MAX); /* as a sound loaded would: not this page's doing */
     CHECK_EQ_I(jim_engine_NAME.show(s, 0, text, sizeof text), 1000);
     CHECK(text[0] == '1' && text[1] == '0' && text[2] == '0' && text[3] == 0);
-    CHECK(jim_engine_NAME.process == 0); /* a play style has no audio */
+    CHECK(jim_engine_NAME.process == 0); /* an expression has no audio */
 }
 
 int main(void)
@@ -1574,12 +1574,12 @@ EFFECT_LISTED = """    .kind = JIM_MODULE_EFFECT,
 """
 
 
-def play_style(kind: str, channel: str, first: int, shows: str, params: str, more: str) -> dict:
+def expression(kind: str, channel: str, first: int, shows: str, params: str, more: str) -> dict:
     changes = (("STYLE_CHANNEL", channel), ("STYLE_KIND", kind), ("STYLE_SHOWS", shows), ("STYLE_MORE", more),
                ("STYLE_FIRST", f"{first}u"), ("STYLE_C_KIND", "JIM_MODULE_" + kind.upper().replace("-", "_")),
-               ("STYLE_PARAMS", params), ("STYLE_HELP", f"the {channel} channel's play style"))
-    return dict(source=PLAY_STYLE, test=PLAY_STYLE_TEST, params=(), capabilities=("log", "play-style"),
-                about=f"A page for the {channel} channel's play style: four of its settings, shown and changed. A "
+               ("STYLE_PARAMS", params), ("STYLE_HELP", f"the {channel} channel's expression"))
+    return dict(source=EXPRESSION, test=EXPRESSION_TEST, params=(), capabilities=("log", "expression"),
+                about=f"A page for the {channel} channel's expression: four of its settings, shown and changed. A "
                       "starting point.",
                 changes=changes, test_changes=(("STYLE_FIRST", f"{first}u"),))
 
@@ -1633,13 +1633,13 @@ SCAFFOLDS = {
                   about="The tempo's page and a click on each beat: a starting point."),
     "utility": dict(source=UTILITY, test=UTILITY_TEST, params=("TURNS",), capabilities=("log",),
                     about="A page in settings that counts an encoder's turns: a starting point."),
-    "synth-play-style": play_style(
-        "synth-play-style", "synth", 4, "the play mode, glide, unison's detune and the bend range",
+    "synth-expression": expression(
+        "synth-expression", "synth", 4, "the play mode, glide, unison's detune and the bend range",
         '{ "play mode", 0 }, { "glide", 0 }, { "unison", 0 }, { "bend range", 0 }',
-        " The channel's envelope is a curve a synth play style may supply too\n * (jim/dsp/curve.h; modules/swell "
+        " The channel's envelope is a curve a synth expression may supply too\n * (jim/dsp/curve.h; modules/swell "
         "is the example): this one leaves the curve as it is.\n *"),
-    "drum-play-style": play_style(
-        "drum-play-style", "drum", 0, "the dynamic envelope over each hit, as its attack, middle and release levels "
+    "drum-expression": expression(
+        "drum-expression", "drum", 0, "the dynamic envelope over each hit, as its attack, middle and release levels "
         "and the plateau's place", '{ "attack", 0 }, { "middle", 0 }, { "release", 0 }, { "region", 0 }', ""),
 }
 NO_SCAFFOLD = {

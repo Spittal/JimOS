@@ -12175,7 +12175,7 @@ hash changed**: the EQ was bit-transparent while flat, and no session or test tu
 ## E292: The envelope is a curve the play-style module supplies (2026-12-09, play-style lane)
 
 **Question.** The core's play style held four ADSR stages (E283). The owner wants the general play style
-(docs/plans/play-style.md): the core holds a shape, the play-style module decides what an envelope is. Can the core
+(docs/plans/expression.md): the core holds a shape, the play-style module decides what an envelope is. Can the core
 play a general curve at the ADSR tick's cost, bit for bit what it played before?
 
 **The format** (`jim/dsp/curve.h`, 100 bytes). A `jim_curve` is up to eight segments: `held` of them played while
@@ -12249,7 +12249,7 @@ of 6.0 KB free, was 2.6 of 6.1); both looked at.
 
 ## E293: The play style's settings since: priority, glide's options, velocity, key tracking, voices, tuning (2026-12-09, play-style lane)
 
-**Question.** docs/plans/play-style.md lists what a play style should be able to say beyond the envelope. Can the
+**Question.** docs/plans/expression.md lists what a play style should be able to say beyond the envelope. Can the
 shared voices (`jim/dsp/voice.h`) take them as settings of the service, each default leaving the sound exactly as it
 is, and the default path's cost as E292 left it?
 
@@ -12449,7 +12449,7 @@ does. For the types lane.
 **Docs.** docs/modules.md, "The envelope's curve" and "The tuning": the format, each kind with its range and the
 function that makes its rate, what key down and key up do, a worked ADSR and the pulse above, how and where to ask,
 the limits (8 segments, a step every 0.73 ms, never asked about a note, one curve a channel). The settings table
-(E293) is above it. docs/plans/play-style.md: built, and what MPE needs from the event and the voice code.
+(E293) is above it. docs/plans/expression.md: built, and what MPE needs from the event and the voice code.
 
 **Result.** `scripts/check.sh --device` and `./jimos test` (82 sessions) pass.
 
@@ -13067,7 +13067,7 @@ wheel seen moving; a computer receiving wheel's controller and note; the clock f
 
 ## E314: Per-note expression (MPE): a note's id, its own bend, pressure and timbre (2026-12-09, midi lane)
 
-**The question.** docs/plans/play-style.md, "What MPE needs": can a note have its own bend and pressure, the same
+**The question.** docs/plans/expression.md, "What MPE needs": can a note have its own bend and pressure, the same
 pitch sound twice, and an MPE controller over USB play that, with a plain stream and every instrument exactly as
 they were and the audio path no dearer?
 
@@ -13617,6 +13617,32 @@ signal-flow.md, docs/modules.md, ADR 0020's amendment, m5-mix.md, core-state.md 
 **Tests.** tests/test_graph.c `test_mixer_recorder_clock`: a recorder that keeps the largest sample it was handed
 hears 500 (the master) with the click on, the output 500 + its playback 50 + the click 3. Before, it heard 503.
 `./jimos test`: no session's sound or screen changed (86 of 86).
+
+## E334: Play style is now "expression" (2026-12-10, decide lane)
+
+**The decision** (the owner, 2026-12-10, given with the decisions of docs/plans/owner-decisions-2026-12-10.md): what
+E283 to E296 called the play style is the expression.
+
+**Renamed.** The types `synth-play-style` and `drum-play-style` are `synth-expression` and `drum-expression`
+(`JIM_MODULE_SYNTH_EXPRESSION`, `_DRUM_`; their numbers unchanged, so a module file built before still loads); the
+capability and the service `play-style` are `expression` (`JIM_MODFILE_CAP_EXPRESSION`, the same bit;
+`config->expression`, `jim_expression_reader`, `jim_expression_changed`, `jim_expression_set`, `_set_curve`,
+`_set_tuning`, `JIM_EXPRESSION_*`); the host header `jim/play_style_host.h` is `jim/expression_host.h`
+(`jim_expression_host_*`); the core's own names follow (services.c, os.c, audio.c, state.c, the runner). On screen:
+"expression", the list "expressions", "no expression", "no expression installed". docs/plans/play-style.md is
+docs/plans/expression.md, and the guide, the ADRs, the scaffolds (`jimos module new --kind synth-expression`) and the
+generated docs say expression. modules/playstyle's fourth page, which E325 called "expression", is "per-note" (its
+tap, its help and `voice.page`), so the word means one thing on a screen.
+
+**Kept.** The MPE names (per-note expression: `JIM_EVENT_EXPRESSION`, `jim_note_expression`, `jim_voices_expression`);
+the modules' folders and ids (`modules/playstyle`, `org.jimos.playstyle`, "voice"; `modules/drumstyle`), so a
+setup or an installed file still finds them; a sound's chunks (VOIC, VOI2, VOI3, CURV, TUNE, DENV), so a saved
+sound loads as before; the log's entries before this one.
+
+**Checked.** No audio golden changed (the host and the module tests; `./jimos test` 86 of 86). The sessions
+play_style*.jss are expression*.jss and their goldens expression-*.png: three screens changed, each the word
+("synth / expressions" over the list, "no expression" and "sine plays its own way", "no expression installed"),
+looked at; the rest are the same pixels under new names (expression-per-note.png was play-style-expression.png).
 
 ## E337: toad's and collage's tests in five shards, each about a minute (2026-12-10, decide lane)
 

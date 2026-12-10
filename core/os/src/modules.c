@@ -135,7 +135,7 @@ JIM_COLD int jim_os_module_privileged(const jim_module *m)
 /* ADR 0020: the capabilities by name, in the order of their bits from bit 8 (tools/mkjmod.py's CAPABILITIES). */
 static const char *const cap_names[] = { "log",    "radio",  "power",      "time",   "input",   "output", "transport",
                                          "screen", "system", "screen-set", "motion", "samples", "storage",
-                                         "time-set", "tracks", "play-style", "album",  "midi" };
+                                         "time-set", "tracks", "expression", "album",  "midi" };
 
 /* Modules the platform linked in and declared (jim_os_module_declare): what a file's header would say of each. */
 #define DECLARED 8u
@@ -953,11 +953,11 @@ JIM_COLD static void apply_defaults(int first)
         { JIM_UNIT_INPUT, JIM_MODULE_INPUT, "the input" },
     };
     mods.arrived = 0;
-    for (unsigned c = 0; c < 2u; c++) { /* E283: each channel's play-style page (T2): the first installed of its type */
+    for (unsigned c = 0; c < 2u; c++) { /* E283: each channel's expression page (T2): the first installed of its type */
         const jim_unit unit = c ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
         const jim_module *list[1];
         if (!jim_os_slot_module(unit, JIM_STYLE_PLACE) &&
-            jim_audio_catalogue_of(c ? JIM_MODULE_DRUM_PLAY_STYLE : JIM_MODULE_SYNTH_PLAY_STYLE, list, 1u) &&
+            jim_audio_catalogue_of(c ? JIM_MODULE_DRUM_EXPRESSION : JIM_MODULE_SYNTH_EXPRESSION, list, 1u) &&
             jim_os_put(unit, JIM_STYLE_PLACE, list[0])) {
             say(JIM_LOG_WARN, list[0]->id, " refused at its place", "");
         }

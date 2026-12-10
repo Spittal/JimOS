@@ -1,17 +1,17 @@
 /*
  * The shared voice: the envelope and play mode every melodic synth gets the same way (docs/plans/m5-voice.md;
- * docs/plans/play-style.md; ADR 0020, section 3). The core keeps the synth channel's play style (a row of settings,
- * the envelope's curve and the tuning) and an instrument reads it from the play-style service (jim/module.h;
- * jim_voices_follow); the engine owns a jim_voices in its state, hands it the notes, the play style, bend and stop,
+ * docs/plans/expression.md; ADR 0020, section 3). The core keeps the synth channel's expression (a row of settings,
+ * the envelope's curve and the tuning) and an instrument reads it from the expression service (jim/module.h;
+ * jim_voices_follow); the engine owns a jim_voices in its state, hands it the notes, the expression, bend and stop,
  * ticks it every JIM_VOICE_TICK frames on its absolute grid, and renders voice i with voice[i].increment and the
  * level the tick returns. The library allocates voices, plays the curve, glide, unison, bend and the tuning; the
  * engine keeps its own sound (oscillators, filters, its own envelopes) and its own loops.
  *
- * The envelope is a curve (jim/dsp/curve.h): the play-style module supplies it, the voices play it. The library
+ * The envelope is a curve (jim/dsp/curve.h): the expression module supplies it, the voices play it. The library
  * knows no stage by name.
  *
  * The settings (0..Q15_MAX each; a choice of n is at i * Q15_MAX / (n - 1), a value between two the nearer):
- *   0..3             the play-style module's own four values (a page's knobs): kept, never played by
+ *   0..3             the expression module's own four values (a page's knobs): kept, never played by
  *   4 play mode      a choice: poly, mono, legato, unison
  *   5 glide          0 off; otherwise a time of 5 ms .. 2 s, exponential in the value (see 10)
  *   6 unison         detune 0 .. 50 cents between the outer voices and the note; the stereo spread follows it
@@ -60,9 +60,9 @@
  * for them all, in tenths of a cent. All zero is twelve-tone equal temperament at A = 440 Hz. A note's pitch is its
  * equal-tempered one plus its class's offset plus the reference, to 1/256 semitone (0.39 cent), taken when the note
  * starts; untuned, a note costs one compare more than it did and a tick nothing. The bank keeps a pointer to the
- * tuning, not a copy (the play-style state's, which outlives it).
+ * tuning, not a copy (the expression state's, which outlives it).
  *
- * Per-note expression (E314; MPE, docs/plans/play-style.md): a note may carry an id (JIM_EVENT_NOTE_ON's, 1..255;
+ * Per-note expression (E314; MPE, docs/plans/expression.md): a note may carry an id (JIM_EVENT_NOTE_ON's, 1..255;
  * 0: none), so the same pitch can sound twice and each be ended and addressed alone. A voice keeps its
  * note's id, and three things of its own that jim_voices_express sets (JIM_EVENT_EXPRESSION):
  *   bend      a pitch bend for this note alone, times the note bend range (setting 16), added to the channel's
@@ -104,7 +104,7 @@
 #define JIM_VOICE_PITCH_SHIFT 16
 
 typedef enum jim_voice_setting {
-    JIM_VOICE_OWN_0, /* 0..3: the play-style module's own values */
+    JIM_VOICE_OWN_0, /* 0..3: the expression module's own values */
     JIM_VOICE_OWN_1,
     JIM_VOICE_OWN_2,
     JIM_VOICE_OWN_3,
@@ -124,7 +124,7 @@ typedef enum jim_voice_setting {
     JIM_VOICE_PRESSURE,
     JIM_VOICE_SETTINGS
 } jim_voice_setting;
-#define JIM_VOICE_OWN 4u /* the first settings, the play-style module's own */
+#define JIM_VOICE_OWN 4u /* the first settings, the expression module's own */
 
 typedef enum jim_voice_mode {
     JIM_VOICE_POLY,
@@ -222,7 +222,7 @@ typedef struct jim_voices_expression {
 
 typedef struct jim_voices {
     jim_voice voice[JIM_VOICES];
-    /* The play style, decoded. */
+    /* The expression, decoded. */
     jim_curve_play curve;
     q31 glide;           /* 0: off; kind time: the share of the distance a tick; kind rate: Q16 semitones a tick */
     int32_t detune;      /* Q16 semitones at the outer unison voices */
@@ -258,7 +258,7 @@ void jim_voices_init(jim_voices *vs);
 
 /* The return values below are a mask (bit i: voice i) of the voices with news to take. */
 
-/* The play style as the play-style service's state has it, in two calls (jim/module.h's JIM_PLAY_STYLE_FOLLOW(vs,
+/* The expression as the expression service's state has it, in two calls (jim/module.h's JIM_EXPRESSION_FOLLOW(vs,
  * state) makes both; two, one after the other, so that neither is deep: an instrument follows from process(), whose
  * stack is counted). jim_voices_follow: `count` settings, each one that differs from the bank's set (jim_voices_set);
  * returns the voices changed, as jim_voices_set does. jim_voices_shapes: when `shapes` (the state's serial for them)
@@ -337,7 +337,7 @@ static inline q31 jim_voice_tick(jim_voices *vs, unsigned i)
     return v->unison ? level >> 1 : level;
 }
 
-/* Off the audio path, for a play-style page (modules/playstyle): what a value means. Glide in microseconds (0: off),
+/* Off the audio path, for an expression page (modules/playstyle): what a value means. Glide in microseconds (0: off),
  * detune in 1/10 cent, bend range in semitones, the choices as their index (the mode as jim_voice_mode), velocity in
  * 1/1000, the centred ones in 1/1000 of their travel plus 1000 (0..2000; 1000: none), voices as their number, a
  * note's bend range in semitones, pressure as its choice. */

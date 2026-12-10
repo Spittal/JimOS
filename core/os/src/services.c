@@ -58,7 +58,7 @@ jim_transport_status jim_service_transport; /* E257: the audio path's, published
 /* E285: read a few times a chunk, by two modules: in the core's write-back page (L1 bank A has no room) */
 jim_tracks_status jim_service_tracks MAIN_LOOP_DATA, jim_service_tracks_lent MAIN_LOOP_DATA;
 jim_album_status jim_service_album MAIN_LOOP_DATA;
-jim_play_style_status jim_service_play_style[2]; /* E283: the audio path's, published when a setting changes */
+jim_expression_status jim_service_expression[2]; /* E283: the audio path's, published when a setting changes */
 jim_play_shapes jim_service_play_shapes MAIN_LOOP_DATA; /* E292: read when it changes: not in fast memory */
 jim_screen_status jim_service_screen MAIN_LOOP_DATA;
 jim_system_status jim_service_system MAIN_LOOP_DATA;
@@ -315,70 +315,70 @@ JIM_COLD int jim_os_clock_set(uint32_t year, uint32_t month, uint32_t day, uint3
 static const jim_time_set_service time_set_table = { time_set };
 static const jim_time_set_service iso_time_set_table = { iso_time_set };
 
-/* The play style's one request (E283; the capability "play-style"): a setting of the table's own channel. A setting
+/* The expression's one request (E283; the capability "expression"): a setting of the table's own channel. A setting
  * the channel doesn't have is refused here; the reducer keeps the value in range. The isolated table's goes through
  * the call's queue, and the channel is set again from the asking module's type after the call (jim_services_request),
  * whatever it wrote. */
 int jim_services_style_channel(uint32_t kind)
 {
-    return kind == JIM_MODULE_SYNTH || kind == JIM_MODULE_SYNTH_PLAY_STYLE ? 0
-           : kind == JIM_MODULE_DRUM || kind == JIM_MODULE_DRUM_PLAY_STYLE ? 1 : -1;
+    return kind == JIM_MODULE_SYNTH || kind == JIM_MODULE_SYNTH_EXPRESSION ? 0
+           : kind == JIM_MODULE_DRUM || kind == JIM_MODULE_DRUM_EXPRESSION ? 1 : -1;
 }
 
-static int style_ok(const jim_play_style_service *style, uint32_t setting, int32_t value)
+static int style_ok(const jim_expression_service *style, uint32_t setting, int32_t value)
 {
     return setting < style->state->count && value >= -32768 && value <= 32767;
 }
 
-static int play_style_set(const jim_play_style_service *style, uint32_t setting, int32_t value)
+static int expression_set(const jim_expression_service *style, uint32_t setting, int32_t value)
 {
     return style_ok(style, setting, value)
-               ? jim_audio_request(JIM_ACTION_HOST_PLAY_STYLE,
-                                   JIM_PLAY_STYLE_ACTION(style->state->channel, setting, value)) : -1;
+               ? jim_audio_request(JIM_ACTION_HOST_EXPRESSION,
+                                   JIM_EXPRESSION_ACTION(style->state->channel, setting, value)) : -1;
 }
 
-static int iso_play_style_set(const jim_play_style_service *style, uint32_t setting, int32_t value)
+static int iso_expression_set(const jim_expression_service *style, uint32_t setting, int32_t value)
 {
     return style_ok(style, setting, value)
-               ? jim_isolate_request(JIM_ACTION_HOST_PLAY_STYLE,
-                                     JIM_PLAY_STYLE_ACTION(style->state->channel, setting, value)) : -1;
+               ? jim_isolate_request(JIM_ACTION_HOST_EXPRESSION,
+                                     JIM_EXPRESSION_ACTION(style->state->channel, setting, value)) : -1;
 }
 
 /* E292: a shape asked for (the synth channel's alone): checked here, staged and posted by the audio module. From
  * the main loop only. */
-JIM_COLD static int play_style_set_curve(const jim_play_style_service *style, const jim_curve *curve)
+JIM_COLD static int expression_set_curve(const jim_expression_service *style, const jim_curve *curve)
 {
-    return style->state == &jim_service_play_style[0] && !jim_audio_in_path() && jim_curve_ok(curve)
+    return style->state == &jim_service_expression[0] && !jim_audio_in_path() && jim_curve_ok(curve)
                ? jim_audio_play_curve(curve) : -1;
 }
 
-JIM_COLD static int play_style_set_tuning(const jim_play_style_service *style, const jim_tuning *tuning)
+JIM_COLD static int expression_set_tuning(const jim_expression_service *style, const jim_tuning *tuning)
 {
-    return style->state == &jim_service_play_style[0] && !jim_audio_in_path() && jim_tuning_ok(tuning)
+    return style->state == &jim_service_expression[0] && !jim_audio_in_path() && jim_tuning_ok(tuning)
                ? jim_audio_play_tuning(tuning) : -1;
 }
 
 /* An isolated module's: in its user mode, checked there (so its answer says whether the shape is valid) and written
  * into the call's queue of asks; the core checks the memory and the shape again after the call (jim_services_ask). */
-JIM_COLD static int iso_play_style_set_curve(const jim_play_style_service *style, const jim_curve *curve)
+JIM_COLD static int iso_expression_set_curve(const jim_expression_service *style, const jim_curve *curve)
 {
-    return style->state == &jim_service_play_style[0] && jim_curve_ok(curve) &&
+    return style->state == &jim_service_expression[0] && jim_curve_ok(curve) &&
                    jim_isolate_ask(JIM_ASK_PLAY_CURVE, 0, (void *)(uintptr_t)curve, 0, 0) == JIM_ASKED ? 0 : -1;
 }
 
-JIM_COLD static int iso_play_style_set_tuning(const jim_play_style_service *style, const jim_tuning *tuning)
+JIM_COLD static int iso_expression_set_tuning(const jim_expression_service *style, const jim_tuning *tuning)
 {
-    return style->state == &jim_service_play_style[0] && jim_tuning_ok(tuning) &&
+    return style->state == &jim_service_expression[0] && jim_tuning_ok(tuning) &&
                    jim_isolate_ask(JIM_ASK_PLAY_TUNING, 0, (void *)(uintptr_t)tuning, 0, 0) == JIM_ASKED ? 0 : -1;
 }
 
-static const jim_play_style_service play_style_tables[2] = {
-    { &jim_service_play_style[0], play_style_set, play_style_set_curve, play_style_set_tuning },
-    { &jim_service_play_style[1], play_style_set, play_style_set_curve, play_style_set_tuning }
+static const jim_expression_service expression_tables[2] = {
+    { &jim_service_expression[0], expression_set, expression_set_curve, expression_set_tuning },
+    { &jim_service_expression[1], expression_set, expression_set_curve, expression_set_tuning }
 };
-static const jim_play_style_service iso_play_style_tables[2] = {
-    { &jim_service_play_style[0], iso_play_style_set, iso_play_style_set_curve, iso_play_style_set_tuning },
-    { &jim_service_play_style[1], iso_play_style_set, iso_play_style_set_curve, iso_play_style_set_tuning }
+static const jim_expression_service iso_expression_tables[2] = {
+    { &jim_service_expression[0], iso_expression_set, iso_expression_set_curve, iso_expression_set_tuning },
+    { &jim_service_expression[1], iso_expression_set, iso_expression_set_curve, iso_expression_set_tuning }
 };
 
 /* ---- E313: MIDI (the capability "midi") ---- */
@@ -759,9 +759,9 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
 {
     const uint32_t caps = jim_os_module_capabilities(who);
     void *const p = ask->p;
-    if (ask->op == JIM_ASK_PLAY_CURVE || ask->op == JIM_ASK_PLAY_TUNING) { /* E292: a shape of its channel's play style */
+    if (ask->op == JIM_ASK_PLAY_CURVE || ask->op == JIM_ASK_PLAY_TUNING) { /* E292: a shape of its channel's expression */
         const int curve = ask->op == JIM_ASK_PLAY_CURVE;
-        if (!(caps & JIM_MODFILE_CAP_PLAY_STYLE) || jim_services_style_channel(who->kind) != 0 ||
+        if (!(caps & JIM_MODFILE_CAP_EXPRESSION) || jim_services_style_channel(who->kind) != 0 ||
             !jim_isolate_owns(who, p, curve ? (uint32_t)sizeof(jim_curve) : (uint32_t)sizeof(jim_tuning))) {
             return; /* not declared, not the synth channel's, or not its own memory: nothing read */
         }
@@ -893,8 +893,8 @@ static uint32_t capability_of(uint8_t type)
         return JIM_MODFILE_CAP_SCREEN_SET;
     case JIM_ACTION_HOST_TIME_SET:
         return JIM_MODFILE_CAP_TIME_SET;
-    case JIM_ACTION_HOST_PLAY_STYLE: /* (the whole row at once, _ALL, is the core's alone) */
-        return JIM_MODFILE_CAP_PLAY_STYLE;
+    case JIM_ACTION_HOST_EXPRESSION: /* (the whole row at once, _ALL, is the core's alone) */
+        return JIM_MODFILE_CAP_EXPRESSION;
     case JIM_ACTION_HOST_MIDI_SEND:
         return JIM_MODFILE_CAP_MIDI;
     default:
@@ -947,7 +947,7 @@ int jim_services_request(const jim_module *who, const jim_action *a)
         }
         return jim_audio_request(a->type, a->value);
     }
-    if (needs == JIM_MODFILE_CAP_PLAY_STYLE) { /* E283: its own channel's, by its type, whatever it wrote */
+    if (needs == JIM_MODFILE_CAP_EXPRESSION) { /* E283: its own channel's, by its type, whatever it wrote */
         const int channel = jim_services_style_channel(who->kind);
         if (channel < 0) {
             return -1;
@@ -1026,9 +1026,9 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
         g->system.installed = system_installed;
         g->system.capability = jim_os_capability_name;
     }
-    /* E283: its channel's play style: an instrument's to read, a play-style module's to show and ask of */
-    const int style = caps & JIM_MODFILE_CAP_PLAY_STYLE ? jim_services_style_channel(m->kind) : -1;
-    config->play_style = style >= 0 ? &play_style_tables[style] : 0;
+    /* E283: its channel's expression: an instrument's to read, an expression module's to show and ask of */
+    const int style = caps & JIM_MODFILE_CAP_EXPRESSION ? jim_services_style_channel(m->kind) : -1;
+    config->expression = style >= 0 ? &expression_tables[style] : 0;
     config->screen = caps & JIM_MODFILE_CAP_SCREEN ? &screen_table : 0; /* and a screen */
     /* E258: its only request is the safe area, and the core refuses one leaving less than half the screen (os.c) */
     config->screen_set = caps & JIM_MODFILE_CAP_SCREEN_SET ? &screen_set_table : 0;
@@ -1080,7 +1080,7 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     config->input = config->input ? &iso_input_table : 0;
     config->screen_set = config->screen_set ? &iso_screen_set_table : 0;
     config->time_set = config->time_set ? &iso_time_set_table : 0;
-    config->play_style = config->play_style ? &iso_play_style_tables[config->play_style->state->channel] : 0;
+    config->expression = config->expression ? &iso_expression_tables[config->expression->state->channel] : 0;
     config->midi = config->midi ? &iso_midi_table : 0;
     for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue. The system's
                                              * list of what is installed stays (E288): the core's copies, and a

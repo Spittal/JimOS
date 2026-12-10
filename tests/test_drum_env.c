@@ -4,7 +4,7 @@
  * drum engines: the initial settings change nothing (bit for bit), shapes do what the page draws, and the output
  * doesn't depend on the block size.
  */
-#include "jim/play_style_host.h"
+#include "jim/expression_host.h"
 #include "jim/dsp/drum_env.h"
 #include "jim/engines/drumsampler.h"
 #include "jim/engines/drumsynth.h"
@@ -203,11 +203,11 @@ static q31 out_l[LONG], out_r[LONG];
 
 static const jim_module *engine;
 
-static jim_play_style_host style; /* E283: the drum channel's play style, as the core keeps it */
+static jim_expression_host style; /* E283: the drum channel's expression, as the core keeps it */
 
 static void fresh(const jim_module *m)
 {
-    jim_play_style_host_init(&style, 1);
+    jim_expression_host_init(&style, 1);
     engine = m;
     CHECK(m->state_size <= sizeof state);
     for (uint32_t i = 0; i < sizeof state / sizeof state[0]; i++) {
@@ -215,7 +215,7 @@ static void fresh(const jim_module *m)
     }
     const uint32_t bulk_bytes = m->bulk_size <= sizeof bulk ? m->bulk_size : 0u;
     jim_module_config config = { .max_frames = 64, .bulk = bulk_bytes ? bulk : 0, .bulk_bytes = bulk_bytes,
-                                 .play_style = &style.service };
+                                 .expression = &style.service };
     m->init(state, &config);
     if (m == &jim_engine_drumsampler) { /* a sample: 24 parts of 1000 frames, a steady level with a little ripple */
         int16_t *data = (int16_t *)(void *)bulk;
@@ -234,10 +234,10 @@ static void send(uint8_t type, uint8_t note, uint8_t param, q15 value)
 
 static void set_shape(q15 attack, q15 middle, q15 release, q15 region)
 {
-    jim_play_style_host_set(&style, JIM_DRUM_ENV_ATTACK, attack);
-    jim_play_style_host_set(&style, JIM_DRUM_ENV_MIDDLE, middle);
-    jim_play_style_host_set(&style, JIM_DRUM_ENV_RELEASE, release);
-    jim_play_style_host_set(&style, JIM_DRUM_ENV_REGION, region);
+    jim_expression_host_set(&style, JIM_DRUM_ENV_ATTACK, attack);
+    jim_expression_host_set(&style, JIM_DRUM_ENV_MIDDLE, middle);
+    jim_expression_host_set(&style, JIM_DRUM_ENV_RELEASE, release);
+    jim_expression_host_set(&style, JIM_DRUM_ENV_REGION, region);
 }
 
 /* Hits on a few keys, `frames` long, in blocks of `block`: the audio's hash. */

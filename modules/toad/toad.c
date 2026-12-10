@@ -13,7 +13,7 @@
  *   source   pulse (a quarter wide) to saw to noise
  *   vibrato  5.5 Hz, up to a semitone either way
  *
- * Eight voices, the shared voice (the play-style service): amp envelope, play modes, glide of the pitch, unison and bend. A
+ * Eight voices, the shared voice (the expression service): amp envelope, play modes, glide of the pitch, unison and bend. A
  * formant's band-pass output peaks at 1/k (k = 1/Q, the SVF's damping), so each is scaled by its k times its level:
  * a formant's peak is its level, whatever its width. Control rate as Gears (TICK frames, an absolute grid).
  * Prototype (the owner: rapid): no presets, the standard screen.
@@ -77,7 +77,7 @@ typedef struct voice {
 typedef struct toad_state {
     voice voices[VOICES];
     jim_voices shared;
-    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
+    jim_expression_reader style; /* the channel's expression, the core's (T2): read, E283 */
     uint32_t tick_pos;
     int32_t vowel;       /* the knob's, Q16 vowels */
     q15 murk, buzz;
@@ -155,7 +155,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     }
     jim_voices_init(&s->shared);
     jim_voices_expressive(&s->shared, &s->expression); /* E326 */
-    jim_play_style_open(&s->style, config ? config->play_style : 0);
+    jim_expression_open(&s->style, config ? config->expression : 0);
 }
 
 /* The vowel the voices head for now: the knob's, and talk's step from it. */
@@ -257,17 +257,17 @@ static void follow(toad_state *s, uint32_t mask)
     }
 }
 
-/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+/* The channel's expression (T2), as the core has it now (the expression service, jim/module.h): taken
  * when its serial moved. A call of its own, so handle_event() carries only the check. */
 static __attribute__((noinline)) void restyle(toad_state *s)
 {
-    follow(s, JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state));
+    follow(s, JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state));
 }
 
 static void handle_event(void *state, const jim_event *event)
 {
     toad_state *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         restyle(s);
     }
     switch (event->type) {
@@ -392,11 +392,11 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left;
     (void)in_right;
     toad_state *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
          * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
          * is still there for the next event's follow() */
-        (void)JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state);
+        (void)JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state);
     }
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;

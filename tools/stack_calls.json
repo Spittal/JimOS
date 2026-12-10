@@ -210,20 +210,20 @@
     "core/engine/include/jim/module.h set": [
       "core/os/src/services.c:time_set",
       "core/os/src/services.c:iso_time_set",
-      "core/os/src/services.c:play_style_set",
-      "core/os/src/services.c:iso_play_style_set"
+      "core/os/src/services.c:expression_set",
+      "core/os/src/services.c:iso_expression_set"
     ],
     "core/engine/include/jim/module.h send": [
       "core/os/src/services.c:midi_send",
       "core/os/src/services.c:iso_midi_send"
     ],
     "core/engine/include/jim/module.h set_curve": [
-      "core/os/src/services.c:play_style_set_curve",
-      "core/os/src/services.c:iso_play_style_set_curve"
+      "core/os/src/services.c:expression_set_curve",
+      "core/os/src/services.c:iso_expression_set_curve"
     ],
     "core/engine/include/jim/module.h set_tuning": [
-      "core/os/src/services.c:play_style_set_tuning",
-      "core/os/src/services.c:iso_play_style_set_tuning"
+      "core/os/src/services.c:expression_set_tuning",
+      "core/os/src/services.c:iso_expression_set_tuning"
     ],
     "core/engine/include/jim/module.h list": [
       "core/os/src/services.c:storage_list",
@@ -305,7 +305,7 @@
     "core/engine/include/jim/module.h table": "ADR 0020's tracks service, the multitrack's song (E302; the inline helpers in jim/module.h): a privileged multitrack's table or an isolated one's (services.c); each only queues the request, the main loop carries it out a step a pass (song.c)",
     "core/engine/include/jim/module.h put": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
     "core/engine/include/jim/module.h remove": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
-    "core/engine/include/jim/module.h set": "ADR 0020's time-set service (E278) and play-style service (E283), both with a member `set` (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only posts the request to the reducer",
+    "core/engine/include/jim/module.h set": "ADR 0020's time-set service (E278) and expression service (E283), both with a member `set` (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only posts the request to the reducer",
     "modules/stack/stack.c capability": "E271, E288: a capability bit's name, for a utility that lists what is installed (services.c gives it; the core's constants)"
   },
   "services": {
@@ -396,16 +396,16 @@
     "set": [
       "core/os/src/services.c:time_set",
       "core/os/src/services.c:iso_time_set",
-      "core/os/src/services.c:play_style_set",
-      "core/os/src/services.c:iso_play_style_set"
+      "core/os/src/services.c:expression_set",
+      "core/os/src/services.c:iso_expression_set"
     ],
     "set_curve": [
-      "core/os/src/services.c:play_style_set_curve",
-      "core/os/src/services.c:iso_play_style_set_curve"
+      "core/os/src/services.c:expression_set_curve",
+      "core/os/src/services.c:iso_expression_set_curve"
     ],
     "set_tuning": [
-      "core/os/src/services.c:play_style_set_tuning",
-      "core/os/src/services.c:iso_play_style_set_tuning"
+      "core/os/src/services.c:expression_set_tuning",
+      "core/os/src/services.c:iso_expression_set_tuning"
     ],
     "list": [
       "core/os/src/services.c:storage_list",

@@ -19,7 +19,7 @@
  * Carriers play at the note (but parallel's 2 and 3, at the ratio: an organ). The index is lower for high notes (from
  * C4 up, to a quarter four octaves on) and grows with the velocity.
  *
- * Eight voices; the shared voice (jim/dsp/voice.h; the play-style service) plays them: the carriers' amp envelope, play mode,
+ * Eight voices; the shared voice (jim/dsp/voice.h; the expression service) plays them: the carriers' amp envelope, play mode,
  * glide, unison and bend are the host's voice bank (T2), the same on every engine.
  *
  * Control rate, as Gears: levels, envelopes and increments every TICK frames on an absolute grid, each operator's
@@ -111,7 +111,7 @@ typedef struct voice {
 typedef struct bricks_state {
     voice voices[VOICES];
     jim_voices shared;
-    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
+    jim_expression_reader style; /* the channel's expression, the core's (T2): read, E283 */
     uint32_t tick_pos;
     q31 dc_x[2], dc_y[2];      /* the output's high-pass: its last input and output, left and right */
     bool spread;               /* a voice off the middle sounded this block (unison): the sides differ */
@@ -228,7 +228,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     }
     jim_voices_init(&s->shared);
     jim_voices_expressive(&s->shared, &s->expression); /* E326 */
-    jim_play_style_open(&s->style, config ? config->play_style : 0);
+    jim_expression_open(&s->style, config ? config->expression : 0);
     s->turned = NOT_TURNED;
     s->shown = NOT_TURNED;
 }
@@ -341,17 +341,17 @@ static void follow(bricks_state *s, uint32_t mask)
     }
 }
 
-/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+/* The channel's expression (T2), as the core has it now (the expression service, jim/module.h): taken
  * when its serial moved. A call of its own, so handle_event() carries only the check. */
 static __attribute__((noinline)) void restyle(bricks_state *s)
 {
-    follow(s, JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state));
+    follow(s, JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state));
 }
 
 static void handle_event(void *state, const jim_event *event)
 {
     bricks_state *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         restyle(s);
     }
     switch (event->type) {
@@ -601,11 +601,11 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left; /* a synth: no input (ADR 0007) */
     (void)in_right;
     bricks_state *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
          * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
          * is still there for the next event's follow() */
-        (void)JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state);
+        (void)JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state);
     }
     if (s->turning_left) {
         s->turning_left = s->turning_left > frames ? s->turning_left - frames : 0;

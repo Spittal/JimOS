@@ -282,7 +282,7 @@ JIM_INLINE void set_one(jim_voices *vs, unsigned setting, q15 value)
 {
     const int32_t v = value < 0 ? 0 : value;
     if (setting >= JIM_VOICE_SETTINGS || setting < JIM_VOICE_OWN) {
-        return; /* the first are the play-style module's own values: nothing is played by them */
+        return; /* the first are the expression module's own values: nothing is played by them */
     }
     JIM_VOICE_SET(vs, setting) = (q15)v;
     switch (setting) {

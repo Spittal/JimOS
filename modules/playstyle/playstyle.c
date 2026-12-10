@@ -1,28 +1,28 @@
 /*
- * The synth channel's play-style page (ADR 0020, section 3; E283; the OP-1 guide's envelope and play mode screens,
+ * The synth channel's expression page (ADR 0020, section 3; E283; the OP-1 guide's envelope and play mode screens,
  * v2.2 p. 9). Three pages (E295), the first as the guide's:
  *
  *   envelope   attack, decay, sustain, release; with shift: play mode, glide, unison, bend range
  *   notes      voices, note priority, glide when, glide by; with shift: velocity, velocity on the times, key
  *              tracking of the level and of the times
  *   tuning     a note, its cents, the reference (A), a scale; with shift: fine cents, fine A, the scale's root
- *   expression a note's own bend range and what its pressure does (E314, E325: per-note expression, from an MPE
+ *   per-note   a note's own bend range and what its pressure does (E314, E325: per-note expression, from an MPE
  *              controller or a keyboard with poly aftertouch); nothing with shift
  *
  * An orange click goes to the next page, a blue click back (the kit's rule for clicks); the page is the first again
  * whenever it is opened.
  *
- * The settings are the core's (the play-style service, jim/module.h): this module keeps none. It draws what the
+ * The settings are the core's (the expression service, jim/module.h): this module keeps none. It draws what the
  * state says and asks for a change when an encoder turns; the instruments read the same state and play by it
  * (jim/dsp/voice.h). Everything here is off the audio path's work: no process().
  *
  * The envelope (E292). The core holds a curve (jim/dsp/curve.h), not four stages: attack, decay, sustain and release
- * are this page's own idea. Their four knobs are the play style's first four settings, which the core keeps for the
+ * are this page's own idea. Their four knobs are the expression's first four settings, which the core keeps for the
  * page and plays nothing by. The curve is always the one the four make (jim_curve_classic: a line up in the attack's
- * time, an exponential fall to the sustain level, the wait, an exponential fall to nothing): whenever the play style
+ * time, an exponential fall to the sustain level, the wait, an exponential fall to nothing): whenever the expression
  * changed (a knob turned, a sound loaded), background() makes it from the four and, if the core plays another, asks
  * for it (a shape is asked from the main loop). So a sound saved between a knob's turn and its curve, or one made
- * with another play-style module, plays by this page's four values as soon as it is loaded.
+ * with another expression module, plays by this page's four values as soon as it is loaded.
  *
  * The tuning (E293) is the core's too: twelve offsets and a reference. The page keeps a copy to change (a shape is
  * asked whole, from the module's own memory), taken from the state whenever it changed there; a scale is a table
@@ -35,8 +35,8 @@
 #include "jim/ui.h"
 
 #define GRID 100 /* a continuous setting's steps, one a detent */
-enum { ATTACK, DECAY, SUSTAIN, RELEASE }; /* the page's own four values (JIM_PLAY_STYLE_OWN) */
-enum { PAGE_ENVELOPE, PAGE_NOTES, PAGE_TUNING, PAGE_EXPRESSION, PAGES };
+enum { ATTACK, DECAY, SUSTAIN, RELEASE }; /* the page's own four values (JIM_EXPRESSION_OWN) */
+enum { PAGE_ENVELOPE, PAGE_NOTES, PAGE_TUNING, PAGE_PER_NOTE, PAGES };
 #define NO_SETTING 0xFFu /* a control the page leaves unused */
 #define ROW JIM_PARAM_COUNT /* a page's controls: four encoders, and four with shift */
 
@@ -60,7 +60,7 @@ static const char *const scale_names[SCALES + 1] = { "equal", "just", "pythagore
 static const char *const note_names[12] = { "c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "b" };
 
 typedef struct page {
-    const jim_play_style_service *style;
+    const jim_expression_service *style;
     /* the last change asked for, until the state shows it (its serial moves on): a second turn before then counts
      * from this, not from the state's older value */
     uint32_t asked_at;
@@ -68,13 +68,13 @@ typedef struct page {
     q15 asked_value;
     uint8_t shift;   /* held: the page's second row */
     uint8_t at;      /* the page shown */
-    uint8_t reshape; /* the play style changed: the curve of its four to make and compare (background) */
+    uint8_t reshape; /* the expression changed: the curve of its four to make and compare (background) */
     uint8_t retune;  /* the tuning changed here: to ask for (background) */
     uint8_t note;    /* the tuning page's note, 0 (C) to 11 */
     uint8_t scale;   /* the scale the tuning is, or SCALE_CUSTOM */
     uint8_t root;    /* and its root */
     uint16_t shapes; /* the state's shapes when the tuning was last taken from it */
-    uint32_t seen;   /* the play style's serial when the curve was last compared */
+    uint32_t seen;   /* the expression's serial when the curve was last compared */
     jim_curve curve; /* the curve asked for: in the page's own memory, where the core reads it */
     jim_tuning tuning; /* the tuning shown, and asked for */
 } page;
@@ -82,7 +82,7 @@ typedef struct page {
 static const char *const mode_names[] = { "poly", "mono", "legato", "unison", 0 };
 static const char *const priority_names[] = { "last", "lowest", "highest", 0 };
 
-/* A page's controls as the play style's settings (the tuning page's: its own). */
+/* A page's controls as the expression's settings (the tuning page's: its own). */
 static const uint8_t setting_of[PAGES][ROW] = {
     { ATTACK, DECAY, SUSTAIN, RELEASE, JIM_VOICE_MODE, JIM_VOICE_GLIDE, JIM_VOICE_DETUNE, JIM_VOICE_BEND_RANGE },
     { JIM_VOICE_COUNT, JIM_VOICE_PRIORITY, JIM_VOICE_GLIDE_WHEN, JIM_VOICE_GLIDE_KIND, JIM_VOICE_VELOCITY,
@@ -104,7 +104,7 @@ static const jim_param_info page_params[PAGES][JIM_PARAM_COUNT] = {
 static const char *const page_taps[PAGES][JIM_TAP_COUNT] = {
     { 0, 0, 0, "notes", 0, 0, 0, 0 },
     { "envelope", 0, 0, "tuning", 0, 0, 0, 0 },
-    { "notes", 0, 0, "expression", 0, 0, 0, 0 },
+    { "notes", 0, 0, "per-note", 0, 0, 0, 0 },
     { "tuning", 0, 0, 0, 0, 0, 0, 0 },
 };
 static const char *const page_help[JIM_HELP_LINES] = { "shift + left, right: bend", 0, 0, 0 };
@@ -112,7 +112,7 @@ static const jim_controls page_controls[PAGES] = {
     { page_params[PAGE_ENVELOPE], page_taps[PAGE_ENVELOPE], 0xFFu, page_help, 0 },
     { page_params[PAGE_NOTES], page_taps[PAGE_NOTES], 0xFFu, page_help, 0 },
     { page_params[PAGE_TUNING], page_taps[PAGE_TUNING], 0xFFu, page_help, 0 },
-    { page_params[PAGE_EXPRESSION], page_taps[PAGE_EXPRESSION], 0xFFu, page_help, 0 },
+    { page_params[PAGE_PER_NOTE], page_taps[PAGE_PER_NOTE], 0xFFu, page_help, 0 },
 };
 
 static JIM_COLD const jim_controls *controls(const void *state)
@@ -124,7 +124,7 @@ static JIM_COLD const jim_controls *controls(const void *state)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     page *p = state;
-    p->style = config ? config->play_style : 0;
+    p->style = config ? config->expression : 0;
     p->asked_at = 0;
     p->shift = 0;
     p->at = PAGE_ENVELOPE;
@@ -285,27 +285,27 @@ static JIM_COLD void handle_event(void *state, const jim_event *event)
             turn_tuning(p, setting, event->value);
             return;
         }
-        const jim_play_style_status *s = p->style->state;
+        const jim_expression_status *s = p->style->state;
         if (setting >= s->count) {
             return;
         }
         const uint32_t serial = s->serial;
         const q15 from = p->asked_at == serial && p->asked_setting == setting ? p->asked_value : s->setting[setting];
         const q15 to = turned(setting, from, event->value);
-        if (to != from && jim_play_style_set(p->style, setting, to) == 0) {
+        if (to != from && jim_expression_set(p->style, setting, to) == 0) {
             p->asked_at = serial;
             p->asked_setting = (uint8_t)setting;
             p->asked_value = to;
-            p->reshape |= setting < JIM_PLAY_STYLE_OWN;
+            p->reshape |= setting < JIM_EXPRESSION_OWN;
         }
     }
 }
 
 /* The tuning: asked for when it changed here, else taken from the state when it changed there. */
-static JIM_COLD void follow_tuning(page *p, const jim_play_style_status *s)
+static JIM_COLD void follow_tuning(page *p, const jim_expression_status *s)
 {
     if (p->retune) {
-        if (jim_play_style_set_tuning(p->style, &p->tuning) == 0) {
+        if (jim_expression_set_tuning(p->style, &p->tuning) == 0) {
             p->retune = 0;
         }
         return;
@@ -321,7 +321,7 @@ static JIM_COLD void follow_tuning(page *p, const jim_play_style_status *s)
     }
 }
 
-/* Every main-loop pass, the page shown or not: after the play style changed, the curve its four values make is
+/* Every main-loop pass, the page shown or not: after the expression changed, the curve its four values make is
  * compared with the one the core plays, and asked for if they differ. The four as the state has them, the one just
  * asked for as it was asked. Nothing changed: a few loads and compares. */
 static JIM_COLD void background(void *state)
@@ -330,14 +330,14 @@ static JIM_COLD void background(void *state)
     if (!p->style) {
         return;
     }
-    const jim_play_style_status *s = p->style->state;
+    const jim_expression_status *s = p->style->state;
     const uint32_t serial = s->serial;
     follow_tuning(p, s);
     if (!p->reshape && serial == p->seen) {
         return;
     }
-    q15 v[JIM_PLAY_STYLE_OWN];
-    for (unsigned i = 0; i < JIM_PLAY_STYLE_OWN; i++) {
+    q15 v[JIM_EXPRESSION_OWN];
+    for (unsigned i = 0; i < JIM_EXPRESSION_OWN; i++) {
         v[i] = p->asked_at == serial && p->asked_setting == i ? p->asked_value : s->setting[i];
     }
     jim_curve_classic(&p->curve, v[ATTACK], v[DECAY], v[SUSTAIN], v[RELEASE]);
@@ -345,7 +345,7 @@ static JIM_COLD void background(void *state)
     if (s->serial != serial) {
         return; /* it changed under the reading: the next pass reads it whole */
     }
-    if (same || jim_play_style_set_curve(p->style, &p->curve) == 0) {
+    if (same || jim_expression_set_curve(p->style, &p->curve) == 0) {
         p->reshape = 0;
         p->seen = serial; /* asked: the curve's arrival moves the serial on, and it is compared once more */
     }
@@ -638,10 +638,10 @@ static JIM_COLD void draw_tuning(const jim_canvas *c, const page *p, int x0, int
     }
 }
 
-/* The expression page: over blue a note's own bend, a held note's pitch bent up and down as far as the range goes
+/* The per-note page: over blue a note's own bend, a held note's pitch bent up and down as far as the range goes
  * (the whole height: 96 semitones; the dim marks are each octave), and over green its pressure, the level from no
  * pressure (left) to full (right): a quarter of it rising to all of it, or flat with pressure off. */
-static JIM_COLD void draw_expression(const jim_canvas *c, const q15 *v, int x0, int cell, int y0, int y1)
+static JIM_COLD void draw_per_note(const jim_canvas *c, const q15 *v, int x0, int cell, int y0, int y1)
 {
     const int mid = (y0 + y1) / 2, half = (y1 - y0) / 2;
     const int range = (int)jim_voice_shown(JIM_VOICE_NOTE_BEND_RANGE, v[JIM_VOICE_NOTE_BEND_RANGE]);
@@ -669,8 +669,8 @@ static JIM_COLD void draw(const void *state, const jim_canvas *c)
         values[s] = p->style && s < p->style->state->count ? p->style->state->setting[s] : 0;
     }
     static const char *const layers[PAGES][2] = { { "envelope", "play mode" }, { "notes", "touch" },
-                                                  { "tuning", "tuning fine" }, { "expression", "expression" } };
-    static const char *const page_names[PAGES] = { "envelope", "notes", "tuning", "expression" };
+                                                  { "tuning", "tuning fine" }, { "per-note", "per-note" } };
+    static const char *const page_names[PAGES] = { "envelope", "notes", "tuning", "per-note" };
     const unsigned at = p->at < PAGES ? p->at : 0;
     const int shift = p->shift;
     const jim_rect a = jim_ui_safe();
@@ -698,7 +698,7 @@ static JIM_COLD void draw(const void *state, const jim_canvas *c)
     } else if (at == PAGE_TUNING) {
         draw_tuning(c, p, a.x0 + 12, a.x1 - 12, top + 4, label_y - 14);
     } else {
-        draw_expression(c, values, a.x0, cell, top + 4, label_y - 12);
+        draw_per_note(c, values, a.x0, cell, top + 4, label_y - 12);
     }
     for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
         const char *label = page_params[at][layer + e].name;
@@ -729,7 +729,7 @@ static JIM_COLD void draw(const void *state, const jim_canvas *c)
 
 const jim_module jim_engine_playstyle = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_SYNTH_PLAY_STYLE,
+    .kind = JIM_MODULE_SYNTH_EXPRESSION,
     .id = "org.jimos.playstyle",
     .name = "voice",
     .state_size = sizeof(page),

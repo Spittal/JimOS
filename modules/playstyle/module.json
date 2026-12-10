@@ -2,15 +2,15 @@
   "schema": 1,
   "id": "org.jimos.playstyle",
   "version": "1.0.0",
-  "kind": "synth-play-style",
+  "kind": "synth-expression",
   "abi": 1,
   "name": "voice",
-  "description": "The synth's play style in three pages: the envelope (shift: play mode, glide, unison, bend), the notes (voices, priority, velocity, keys) and the tuning.",
+  "description": "The synth's expression in three pages: the envelope (shift: play mode, glide, unison, bend), the notes (voices, priority, velocity, keys) and the tuning.",
   "license": "MIT",
   "authors": [
     "JimOS contributors"
   ],
   "capabilities": [
-    "play-style"
+    "expression"
   ]
 }

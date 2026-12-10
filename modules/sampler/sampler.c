@@ -2,7 +2,7 @@
  * The sampler (M5, docs/plans/m5-sampler.md; the OP-1 guide v2.2's synth sampler, pp. 13-14, and sampling, pp. 37-38).
  *
  *   memory   bulk: the recording, 16-bit mono (12 s and a guard sample), then a peak byte per 256 frames (drawing)
- *   voices   the shared voice (jim/dsp/voice.h; the play-style service; E161): T2's envelope, play mode, glide, unison and
+ *   voices   the shared voice (jim/dsp/voice.h; the expression service; E161): T2's envelope, play mode, glide, unison and
  *            bend, eight voices. A gate opening plays the region from start to end (from end to start, reversed)
  *            through the shared reader (jim/dsp/sample.h) at 2^((pitch - 60 + tune) / 12), the pitch the shared
  *            voice's (glide, bend and unison detune in it); legato only retunes. A voice still audible when its gate
@@ -69,7 +69,7 @@ typedef struct sampler {
     jim_sample_recorder rec;
     voice voices[VOICES];
     jim_voices shared; /* voice i is shared.voice[i]: the host's voice bank (T2) */
-    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
+    jim_expression_reader style; /* the channel's expression, the core's (T2): read, E283 */
     uint32_t tick_pos; /* frames since the last tick, 0..TICK-1 */
     uint32_t due;      /* a step boundary passed: the next span (in this block or the next) starts with the voices' steps */
     uint32_t awake;    /* voices to tick and render (bit i): a gate opened, until the shared voice and the region end */
@@ -356,17 +356,17 @@ static void want_input(sampler *s)
     }
 }
 
-/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+/* The channel's expression (T2), as the core has it now (the expression service, jim/module.h): taken
  * when its serial moved. A call of its own, so handle_event() carries only the check. */
 static __attribute__((noinline)) void restyle(sampler *s)
 {
-    follow(s, JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state));
+    follow(s, JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state));
 }
 
 static void handle_event(void *state, const jim_event *e)
 {
     sampler *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         restyle(s);
     }
     switch (e->type) {
@@ -432,11 +432,11 @@ static void handle_event(void *state, const jim_event *e)
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
 {
     sampler *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
          * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
          * is still there for the next event's follow() */
-        (void)JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state);
+        (void)JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state);
     }
     if (s->input && s->input->state->route != s->seen_route) { /* the input changed: an input module isn't sampled */
         s->seen_route = s->input->state->route;
@@ -536,7 +536,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->end = MIN_REGION;
     jim_voices_init(&s->shared);
     jim_voices_expressive(&s->shared, &s->expression); /* E326 */
-    jim_play_style_open(&s->style, config ? config->play_style : 0);
+    jim_expression_open(&s->style, config ? config->expression : 0);
 }
 
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)

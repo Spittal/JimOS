@@ -1,7 +1,7 @@
 /*
- * swell: a play style whose envelope is not attack, decay, sustain, release (E296).
+ * swell: an expression whose envelope is not attack, decay, sustain, release (E296).
  *
- * The example of a second synth play style (ADR 0020, section 3; docs/modules.md, "The envelope's curve"): what a
+ * The example of a second synth expression (ADR 0020, section 3; docs/modules.md, "The envelope's curve"): what a
  * third party writes to give the synth channel another envelope. Shift + T2 chooses it; every instrument on the
  * channel then plays by it, and none of them knows.
  *
@@ -15,9 +15,9 @@
  *             4  EASE  to full            (the pulse, up)       loop: from segment 3
  *   released  1  FALL  to nothing
  *
- * The four values are the play style's first four settings, the play-style module's own (JIM_PLAY_STYLE_OWN): the
+ * The four values are the expression's first four settings, the expression module's own (JIM_EXPRESSION_OWN): the
  * core keeps them and saves them with the sound, and this module says what they mean. It keeps none itself. Whenever
- * the play style changed, background() makes the curve from the four and, if the core plays another, asks for it.
+ * the expression changed, background() makes the curve from the four and, if the core plays another, asks for it.
  *
  * Small on purpose: no draw(), the page is the core's blocks from the four parameters, their values in words by
  * show().
@@ -33,21 +33,21 @@
 enum { DELAY, RISE, PULSE, RELEASE, OWN };
 
 typedef struct swell_state {
-    const jim_play_style_service *style;
+    const jim_expression_service *style;
     /* the last change asked for, until the state shows it (its serial moves on): a second turn before then counts
      * from this, not from the state's older value */
     uint32_t asked_at;
     uint8_t asked_setting;
     q15 asked_value;
     uint8_t reshape; /* the curve to make and compare (background) */
-    uint32_t seen;   /* the play style's serial when the curve was last compared */
+    uint32_t seen;   /* the expression's serial when the curve was last compared */
     jim_curve curve; /* the curve asked for: in the module's own memory, where the core reads it */
 } swell_state;
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     swell_state *s = state;
-    s->style = config ? config->play_style : 0;
+    s->style = config ? config->expression : 0;
     s->asked_at = 0;
     s->reshape = 1;
     s->seen = 0;
@@ -77,7 +77,7 @@ static JIM_COLD void handle_event(void *state, const jim_event *event)
         int i = (from * GRID + Q15_MAX / 2) / Q15_MAX + event->value;
         i = i < 0 ? 0 : i > GRID ? GRID : i;
         const q15 to = (q15)(i * Q15_MAX / GRID);
-        if (to != from && jim_play_style_set(s->style, event->param, to) == 0) {
+        if (to != from && jim_expression_set(s->style, event->param, to) == 0) {
             s->asked_at = serial;
             s->asked_setting = (uint8_t)event->param;
             s->asked_value = to;
@@ -98,7 +98,7 @@ static JIM_COLD void shape(jim_curve *c, const q15 v[OWN])
     c->segment[4] = (jim_curve_segment){ 0, jim_curve_fall_factor(time_of(RELEASE, v[RELEASE])), JIM_CURVE_FALL, { 0 } };
 }
 
-/* Every main-loop pass: after the play style changed (a turn here, a sound loaded), the curve the four values make
+/* Every main-loop pass: after the expression changed (a turn here, a sound loaded), the curve the four values make
  * is compared with the one the core plays and asked for if they differ. Nothing changed: two loads and a compare. */
 static JIM_COLD void background(void *state)
 {
@@ -106,7 +106,7 @@ static JIM_COLD void background(void *state)
     if (!s->style) {
         return;
     }
-    const jim_play_style_status *st = s->style->state;
+    const jim_expression_status *st = s->style->state;
     const uint32_t serial = st->serial;
     if (!s->reshape && serial == s->seen) {
         return;
@@ -120,7 +120,7 @@ static JIM_COLD void background(void *state)
     if (st->serial != serial) {
         return; /* it changed under the reading: the next pass reads it whole */
     }
-    if (same || jim_play_style_set_curve(s->style, &s->curve) == 0) {
+    if (same || jim_expression_set_curve(s->style, &s->curve) == 0) {
         s->reshape = 0;
         s->seen = serial; /* asked: the curve's arrival moves the serial on, and it is compared once more */
     }
@@ -154,7 +154,7 @@ static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t
 
 const jim_module jim_engine_swell = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_SYNTH_PLAY_STYLE,
+    .kind = JIM_MODULE_SYNTH_EXPRESSION,
     .id = "org.jimos.swell",
     .name = "swell",
     .state_size = sizeof(swell_state),

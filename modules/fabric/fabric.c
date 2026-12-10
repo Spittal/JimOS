@@ -11,7 +11,7 @@
  *   drift      the position swept up and down by itself, 0.15 times a second, this far
  *   fold       a wavefolder after the oscillators, gain 1 to 4
  *   width      the detuned oscillators spread left and right
- * Eight voices, the shared voice (the play-style service). Control rate on Gears' absolute grid (TICK frames), so the
+ * Eight voices, the shared voice (the expression service). Control rate on Gears' absolute grid (TICK frames), so the
  * output doesn't depend on how blocks are split. Prototype (the owner: rapid): no presets. Its screen: screen.c.
  */
 #include "jim/engines/fabric.h"
@@ -48,7 +48,7 @@ typedef struct voice {
 typedef struct fabric_state {
     voice voices[VOICES];
     jim_voices shared;
-    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
+    jim_expression_reader style; /* the channel's expression, the core's (T2): read, E283 */
     uint32_t tick_pos;
     const int16_t *tables; /* in big memory; null: none (silent) */
     uint8_t table;
@@ -106,7 +106,7 @@ static void set_param(fabric_state *s, uint8_t index, q15 value)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     fabric_state *s = state;
-    jim_play_style_open(&s->style, config ? config->play_style : 0); /* first: `config` isn't kept past the tables */
+    jim_expression_open(&s->style, config ? config->expression : 0); /* first: `config` isn't kept past the tables */
     if (config && config->bulk && config->bulk_bytes >= FABRIC_TABLE_BYTES + FABRIC_WORK_BYTES) {
         int16_t *tables = config->bulk;
         fabric_build(tables, (int32_t *)(void *)((uint8_t *)config->bulk + FABRIC_TABLE_BYTES));
@@ -201,17 +201,17 @@ static void follow(fabric_state *s, uint32_t mask)
     }
 }
 
-/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+/* The channel's expression (T2), as the core has it now (the expression service, jim/module.h): taken
  * when its serial moved. A call of its own, so handle_event() carries only the check. */
 static __attribute__((noinline)) void restyle(fabric_state *s)
 {
-    follow(s, JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state));
+    follow(s, JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state));
 }
 
 static void handle_event(void *state, const jim_event *event)
 {
     fabric_state *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         restyle(s);
     }
     switch (event->type) {
@@ -337,11 +337,11 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left;
     (void)in_right;
     fabric_state *s = state;
-    if (jim_play_style_changed(&s->style)) {
+    if (jim_expression_changed(&s->style)) {
         /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
          * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
          * is still there for the next event's follow() */
-        (void)JIM_PLAY_STYLE_FOLLOW(&s->shared, s->style.state);
+        (void)JIM_EXPRESSION_FOLLOW(&s->shared, s->style.state);
     }
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;

@@ -9,12 +9,12 @@
 
 unsigned jim_state_style_count(unsigned channel)
 {
-    return channel == 0 ? JIM_PLAY_STYLE_SYNTH_SETTINGS : channel == 1 ? JIM_PLAY_STYLE_DRUM_SETTINGS : 0u;
+    return channel == 0 ? JIM_EXPRESSION_SYNTH_SETTINGS : channel == 1 ? JIM_EXPRESSION_DRUM_SETTINGS : 0u;
 }
 
 JIM_COLD q15 jim_state_style_initial(unsigned channel, unsigned setting)
 {
-    static const q15 drum[JIM_PLAY_STYLE_DRUM_SETTINGS] = { JIM_DRUM_ENV_INITIAL_LEVEL, JIM_DRUM_ENV_INITIAL_LEVEL,
+    static const q15 drum[JIM_EXPRESSION_DRUM_SETTINGS] = { JIM_DRUM_ENV_INITIAL_LEVEL, JIM_DRUM_ENV_INITIAL_LEVEL,
                                                             JIM_DRUM_ENV_INITIAL_LEVEL, JIM_DRUM_ENV_INITIAL_REGION };
     if (setting >= jim_state_style_count(channel)) {
         return 0;
@@ -33,8 +33,8 @@ JIM_COLD void jim_state_curve_of_row(jim_curve *out, const q15 *row)
 
 JIM_COLD void jim_state_shapes_initial(jim_play_shapes *shapes)
 {
-    q15 row[JIM_PLAY_STYLE_OWN];
-    for (unsigned i = 0; i < JIM_PLAY_STYLE_OWN; i++) {
+    q15 row[JIM_EXPRESSION_OWN];
+    for (unsigned i = 0; i < JIM_EXPRESSION_OWN; i++) {
         row[i] = jim_state_style_initial(0, i);
     }
     *shapes = (jim_play_shapes){ 0 };
@@ -85,12 +85,12 @@ JIM_COLD void jim_state_init(jim_state_work *w)
     w->radio_value = 0;
     w->clock = 0;
     w->clock_value = 0;
-    for (unsigned c = 0; c < JIM_PLAY_STYLE_CHANNELS; c++) {
-        for (unsigned i = 0; i < JIM_PLAY_STYLE_MAX; i++) {
+    for (unsigned c = 0; c < JIM_EXPRESSION_CHANNELS; c++) {
+        for (unsigned i = 0; i < JIM_EXPRESSION_MAX; i++) {
             w->style[c][i] = jim_state_style_initial(c, i);
         }
     }
-    w->style_changed = ((1u << JIM_PLAY_STYLE_CHANNELS) - 1u) | JIM_STYLE_CHANGED_SHAPES; /* published at once */
+    w->style_changed = ((1u << JIM_EXPRESSION_CHANNELS) - 1u) | JIM_STYLE_CHANGED_SHAPES; /* published at once */
     w->shapes = 0;
     w->shapes_staged = 0;
     w->midi_out = 0;
@@ -240,18 +240,18 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
     case JIM_ACTION_HOST_MIDI_SEND: /* E313: a message out, for the main loop to hand to the platform */
         midi_send(w->midi_out, (uint32_t)v);
         return; /* no state changed: nobody is named as its last asker */
-    case JIM_ACTION_HOST_PLAY_STYLE: { /* E283: one setting of a channel's play style */
+    case JIM_ACTION_HOST_EXPRESSION: { /* E283: one setting of a channel's expression */
         const uint32_t channel = (uint32_t)v >> 24, setting = ((uint32_t)v >> 16) & 0xFFu;
         const int32_t value = (int16_t)((uint32_t)v & 0xFFFFu);
-        if (channel >= JIM_PLAY_STYLE_CHANNELS || setting >= jim_state_style_count(channel)) {
+        if (channel >= JIM_EXPRESSION_CHANNELS || setting >= jim_state_style_count(channel)) {
             return;
         }
         w->style[channel][setting] = (q15)clamp(value, 0, Q15_MAX);
         w->style_changed |= (uint8_t)(1u << channel);
         break;
     }
-    case JIM_ACTION_HOST_PLAY_STYLE_ALL: /* a channel's whole row, as the main loop staged it (a sound loaded) */
-        if (v < 0 || v >= (int32_t)JIM_PLAY_STYLE_CHANNELS || !w->style_staged) {
+    case JIM_ACTION_HOST_EXPRESSION_ALL: /* a channel's whole row, as the main loop staged it (a sound loaded) */
+        if (v < 0 || v >= (int32_t)JIM_EXPRESSION_CHANNELS || !w->style_staged) {
             return;
         }
         for (unsigned i = 0; i < jim_state_style_count((unsigned)v); i++) {

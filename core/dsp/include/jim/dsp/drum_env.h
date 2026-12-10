@@ -1,7 +1,7 @@
 /*
  * The dynamic envelope (the OP-1 guide v2.2, 6.4, p. 14; docs/plans/drum-envelope.md): drum mode's T2, a gain over
- * each hit's own length. The core keeps the four settings (the drum channel's play style; ADR 0020, section 3) and a
- * drum reads them from the play-style service (jim/module.h; jim_drum_env_follow); the engine keeps a jim_drum_env_shape in its state and a jim_drum_env in each voice,
+ * each hit's own length. The core keeps the four settings (the drum channel's expression; ADR 0020, section 3) and a
+ * drum reads them from the expression service (jim/module.h; jim_drum_env_follow); the engine keeps a jim_drum_env_shape in its state and a jim_drum_env in each voice,
  * starts it on a hit with the hit's length, and at every control tick multiplies its voice's gain target by the level
  * jim_drum_env_tick returns (unless the shape is flat), ramping to it over the tick as it already does.
  *
@@ -70,7 +70,7 @@ typedef struct jim_drum_env {
 
 /* The initial (flat) shape. */
 void jim_drum_env_init(jim_drum_env_shape *shape);
-/* The settings as the play-style service's state has them (`settings`, JIM_DRUM_ENV_SETTINGS of them): each one that
+/* The settings as the expression service's state has them (`settings`, JIM_DRUM_ENV_SETTINGS of them): each one that
  * differs from the shape's is set. */
 void jim_drum_env_follow(jim_drum_env_shape *shape, const q15 *settings);
 /* Setting `index` (0-3; others are ignored) to `value` (clamped to 0..Q15_MAX); the shape follows. */

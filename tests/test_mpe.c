@@ -186,7 +186,7 @@ static void test_lower_zone(void)
     take(0xB1, 6, 12);
     CHECK_EQ_I(got.note_range, 12);
     CHECK_EQ_I(got.count, 0);
-    take(0xB1, 6, 127); /* no more than the play style can have */
+    take(0xB1, 6, 127); /* no more than the expression can have */
     CHECK_EQ_I(got.note_range, 96);
     take(0xB0, 101, 0);
     take(0xB0, 100, 0);

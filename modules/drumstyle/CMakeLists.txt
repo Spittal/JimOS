@@ -1,4 +1,4 @@
-# The drum channel's play-style page (ADR 0020, section 3; E283): T2 in drum mode (JIM_MODULE_DRUM_PLAY_STYLE): the
+# The drum channel's expression page (ADR 0020, section 3; E283): T2 in drum mode (JIM_MODULE_DRUM_EXPRESSION): the
 # dynamic envelope. It draws its own page and makes no sound.
 add_library(jim_engine_drumstyle STATIC drumstyle.c)
 target_include_directories(jim_engine_drumstyle PUBLIC include)

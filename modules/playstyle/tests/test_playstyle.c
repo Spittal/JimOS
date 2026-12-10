@@ -1,18 +1,18 @@
-/* The synth channel's play-style page (modules/playstyle), with a play style as a host without the core keeps it
- * (jim/play_style_host.h): what each value reads as, the page's record in both layers, and its turns asked of the
+/* The synth channel's expression page (modules/playstyle), with an expression as a host without the core keeps it
+ * (jim/expression_host.h): what each value reads as, the page's record in both layers, and its turns asked of the
  * service, a detent a step of the grid of 101 (play mode: a choice). */
 #include "jim/engines/playstyle.h"
 
 #include "jim/dsp/voice.h"
 #include "jim/gfx.h"
-#include "jim/play_style_host.h"
+#include "jim/expression_host.h"
 #include "jim/ui.h"
 #include "support/test.h"
 
 static jim_rgb565 pixels[320 * 160];
 static const jim_canvas screen = { pixels, 320, 160, 320, 0, 0, 0 };
 static uint64_t state[24];
-static jim_play_style_host style;
+static jim_expression_host style;
 #define PAGE_SETTINGS 8u /* the first page's and its shift layer's */
 
 static void fresh(void)
@@ -21,9 +21,9 @@ static void fresh(void)
         state[i] = 0;
     }
     CHECK(jim_engine_playstyle.state_size <= sizeof state);
-    jim_play_style_host_init(&style, 0);
+    jim_expression_host_init(&style, 0);
     style.own = 1; /* the four knobs are this module's: the host makes no curve from them, the module asks */
-    jim_module_config config = { .max_frames = 64, .play_style = &style.service };
+    jim_module_config config = { .max_frames = 64, .expression = &style.service };
     jim_engine_playstyle.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
 }
@@ -48,7 +48,7 @@ static const char *recorded(const char *name)
 /* The page drawn with `setting` at `value`: what it shows for it. */
 static int shows(unsigned setting, const char *name, q15 value, const char *want)
 {
-    jim_play_style_host_set(&style, setting, value);
+    jim_expression_host_set(&style, setting, value);
     shift(setting >= JIM_PARAM_SHIFT);
     jim_ui_begin();
     jim_engine_playstyle.draw(state, &screen);
@@ -90,7 +90,7 @@ static void test_format(void)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_playstyle;
-    CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH_PLAY_STYLE);
+    CHECK_EQ_I(m->kind, JIM_MODULE_SYNTH_EXPRESSION);
     CHECK(m->process == 0);
     CHECK_EQ_I(m->endless, 0xFFu);
     for (unsigned s = 0; s < PAGE_SETTINGS; s++) {
@@ -124,7 +124,7 @@ static void test_draw(void)
     for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
         CHECK(coloured[e] > 0);
     }
-    jim_play_style_host_set(&style, JIM_VOICE_MODE, 21845);
+    jim_expression_host_set(&style, JIM_VOICE_MODE, 21845);
     shift(1);
     jim_ui_begin();
     jim_engine_playstyle.draw(state, &screen);
@@ -136,7 +136,7 @@ static void test_draw(void)
     shift(0);
     /* the extremes draw without leaving the screen's rows (the canvas clips; nothing to see but no fault) */
     for (unsigned s = 0; s < PAGE_SETTINGS; s++) {
-        jim_play_style_host_set(&style, s, s == JIM_HOST_SUSTAIN ? 0 : Q15_MAX);
+        jim_expression_host_set(&style, s, s == JIM_HOST_SUSTAIN ? 0 : Q15_MAX);
     }
     jim_ui_begin();
     jim_engine_playstyle.draw(state, &screen);
@@ -148,7 +148,7 @@ static void test_draw(void)
 static void test_turns(void)
 {
     fresh();
-    jim_play_style_host_set(&style, JIM_HOST_SUSTAIN, (q15)(70 * Q15_MAX / 100));
+    jim_expression_host_set(&style, JIM_HOST_SUSTAIN, (q15)(70 * Q15_MAX / 100));
     send(JIM_EVENT_TURN, 0, JIM_HOST_SUSTAIN, 1);
     CHECK_EQ_I(style.state.setting[JIM_HOST_SUSTAIN], 71 * Q15_MAX / 100);
     send(JIM_EVENT_TURN, 0, JIM_HOST_SUSTAIN, -3);
@@ -177,7 +177,7 @@ static void test_turns(void)
     CHECK(jim_str_equal(recorded("voice.layer"), "envelope"));
 }
 
-/* E292: the envelope is the page's idea. Whenever the play style changed (a knob turned, a sound loaded) the page
+/* E292: the envelope is the page's idea. Whenever the expression changed (a knob turned, a sound loaded) the page
  * makes the classic curve from its four values at the next background() and, if the core plays another, asks for
  * it; the curve asked for is the one the four-stage envelope was (jim_curve_classic of the knobs as they are). */
 static void test_curve(void)
@@ -188,11 +188,11 @@ static void test_curve(void)
     CHECK_EQ_I(style.curves_set, 0); /* the channel's curve is already the one its four make: nothing asked */
     jim_engine_playstyle.background(state);
     CHECK_EQ_I(style.curves_set, 0);
-    /* a sound loaded with another curve (saved between a turn and its curve, or made by another play-style module):
+    /* a sound loaded with another curve (saved between a turn and its curve, or made by another expression module):
      * the page's four rule, at the next pass */
     jim_curve other = style.curve;
     other.segment[0].rate = JIM_CURVE_STEP_MIN;
-    CHECK_EQ_I(jim_play_style_host_set_curve(&style, &other), 0);
+    CHECK_EQ_I(jim_expression_host_set_curve(&style, &other), 0);
     style.curves_set = 0;
     jim_engine_playstyle.background(state);
     CHECK_EQ_I(style.curves_set, 1);
@@ -300,8 +300,8 @@ static void test_pages(void)
     shift(0);
     send(JIM_EVENT_TAP, 0, 3, 0);
     CHECK(jim_str_equal(drawn("voice.page"), "tuning"));
-    send(JIM_EVENT_TAP, 0, 3, 0); /* E325: the expression page, a note's own bend and pressure */
-    CHECK(jim_str_equal(drawn("voice.page"), "expression"));
+    send(JIM_EVENT_TAP, 0, 3, 0); /* E325: the per-note page, a note's own bend and pressure */
+    CHECK(jim_str_equal(drawn("voice.page"), "per-note"));
     CHECK(jim_str_equal(recorded("voice.note_bend"), "48 st"));
     CHECK(jim_str_equal(recorded("voice.pressure"), "level"));
     CHECK(jim_engine_playstyle.controls(state)->params[2].name == 0); /* white and orange unused */
@@ -322,7 +322,7 @@ static void test_pages(void)
     shift(0);
     CHECK_EQ_I(style.state.serial, serial);
     send(JIM_EVENT_TAP, 0, 3, 0); /* the last page */
-    CHECK(jim_str_equal(drawn("voice.page"), "expression"));
+    CHECK(jim_str_equal(drawn("voice.page"), "per-note"));
     send(JIM_EVENT_TAP, 0, 0, 0);
     CHECK(jim_str_equal(drawn("voice.page"), "tuning"));
     send(JIM_EVENT_TAP, 0, 0, 0);
@@ -413,7 +413,7 @@ static void test_tuning(void)
     for (int i = 0; i < 12; i++) {
         loaded.offset[(i + 7) % 12] = pythagorean[i];
     }
-    CHECK_EQ_I(jim_play_style_host_set_tuning(&style, &loaded), 0);
+    CHECK_EQ_I(jim_expression_host_set_tuning(&style, &loaded), 0);
     const uint32_t before = style.curves_set;
     jim_engine_playstyle.background(state);
     CHECK_EQ_I(style.curves_set, before); /* taken, not asked back */

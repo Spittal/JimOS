@@ -294,8 +294,8 @@ def self_test() -> int:
             ("synth", {"process": True, "params": ["level", "-"] + [None] * 6}, 'named "-"'),
             ("synth", {"process": True, "params": [""] + [None] * 7}, "empty or over 12"),
             ("synth", {"process": True, "init": False}, "init and handle_event"),
-            ("utility", {}, None), ("synth-play-style", {}, "draw or a named first"),
-            ("synth-play-style", {"params": ["mode"] + [None] * 7}, None)):
+            ("utility", {}, None), ("synth-expression", {}, "draw or a named first"),
+            ("synth-expression", {"params": ["mode"] + [None] * 7}, None)):
         d = {**descriptor, **bare, **change, "kind": kind}
         problems = check_manifest({**good, "kind": kind}, d, "case")
         ok = not problems if expect is None else any(expect in p for p in problems)

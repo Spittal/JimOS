@@ -113,17 +113,17 @@ static struct {
     uint8_t setting_row2;      /* the module's setting highlighted */
     uint8_t list_from;         /* the page a slot list opened over (OVER_*): where a blue click goes back to */
     uint8_t popup;             /* the pop-up (flash) shows until popup_until */
-    /* E283: a channel's play style asked for whole (a sound loaded): the row, whether it still waits to be posted
+    /* E283: a channel's expression asked for whole (a sound loaded): the row, whether it still waits to be posted
      * (bit `channel`: the actions' queue was full), and whether the state doesn't show it yet (posted; the serial it
-     * had then): until it does, what was asked is what the channel's play style is (jim_os_voice_bank). */
-    q15 style_asked[2][JIM_PLAY_STYLE_MAX];
+     * had then): until it does, what was asked is what the channel's expression is (jim_os_voice_bank). */
+    q15 style_asked[2][JIM_EXPRESSION_MAX];
     jim_play_shapes shapes_asked; /* E292: the synth channel's curve and tuning asked with its row */
     uint8_t style_pending, style_waiting;
     uint32_t style_serial[2];
     const jim_module *shift_told; /* the module last told of shift (JIM_MKEY_SHIFT), and what it was told */
     uint8_t shift_told_down;
     const jim_module *module_shown; /* the module whose page was last marked to draw (jim_os_tick) */
-    uint32_t style_shown[2]; /* the state's serial when the play style's page was last marked to draw */
+    uint32_t style_shown[2]; /* the state's serial when the expression's page was last marked to draw */
     int bend;                          /* shift + left or right held: -1, +1; 0 none */
     /* The pop-up shown big in the middle until popup_until (the OP-1's octave; jim_ui_big): what `flash` put there. */
     uint32_t popup_until;              /* ms */
@@ -191,7 +191,7 @@ static struct {
 enum { PAGE_SOURCE, PAGE_EFFECTS, PAGE_MODS };
 /* PAGE_EFFECTS + a stack */
 enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
-/* ADR 0009: pages over a mode's: T2's play style (E283); the sequencer key's note effect, and shift + it the list of them; the
+/* ADR 0009: pages over a mode's: T2's expression (E283); the sequencer key's note effect, and shift + it the list of them; the
  * tempo key's clock; the mic key's input module (the library); the COM key's recorder (album). The slot lists (the
  * owner, 2026-12-04: one list for each kind of module a key holds): shift + tape the multitracks, shift + mic the
  * inputs, shift + COM the recorders. A mode key leaves. In mixer mode (E300, the owner, 2026-12-09; E332: the type
@@ -199,9 +199,9 @@ enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
  * master modules and "none": shift + a T key is the list of modules for that key's place, everywhere (E280). */
 enum { OVER_NONE, OVER_STYLE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_MASTER, OVER_TAPE_LIST,
        OVER_INPUT_LIST, OVER_RECORDER_LIST, OVER_MIXER_LIST, OVER_MASTER_LIST, OVER_STYLE_LIST };
-static const char *const over_names[] = { "", "play style", "sequencer", "sequencers", "tempo", "input", "album",
+static const char *const over_names[] = { "", "expression", "sequencer", "sequencers", "tempo", "input", "album",
                                           "master", "multitracks", "inputs", "recorders", "mixers",
-                                          "masters", "play styles" };
+                                          "masters", "expressions" };
 #define IS_SLOT_LIST(o) ((o) >= OVER_TAPE_LIST && (o) <= OVER_STYLE_LIST)
 
 static int clamp(int v, int lo, int hi)
@@ -303,12 +303,12 @@ static unsigned mode_place(int mode)
                                                      : 0u;
 }
 
-/* E283: whether a channel's instrument plays by the channel's play style: its manifest declares the capability
- * "play-style" (so the core gave it the service). */
+/* E283: whether a channel's instrument plays by the channel's expression: its manifest declares the capability
+ * "expression" (so the core gave it the service). */
 static int uses_style(jim_unit u)
 {
     const jim_module *src = jim_os_slot_module(u, 0);
-    return src && (jim_os_module_capabilities(src) & JIM_MODFILE_CAP_PLAY_STYLE) != 0;
+    return src && (jim_os_module_capabilities(src) & JIM_MODFILE_CAP_EXPRESSION) != 0;
 }
 
 /* The module on screen: none on the list views, nor on a stack's page when it is empty. */
@@ -317,7 +317,7 @@ static const jim_module *mode_module(int mode)
     if (mode == os.mode && (os.over == OVER_NOTE_LIST || IS_SLOT_LIST(os.over) ||
                             (os.over == OVER_NOTE && !jim_os_note_is_on(mode_channel(mode))) ||
                             (os.over == OVER_STYLE && !uses_style(mode_channel(mode))))) {
-        return 0; /* the core's own pages (the sequencer off, an instrument without a play style: empty states) */
+        return 0; /* the core's own pages (the sequencer off, an instrument without an expression: empty states) */
     }
     if (has_effects(mode) && os.view != VIEW_PAGE) {
         return 0;
@@ -457,9 +457,9 @@ static int shell_t_hints(jim_ui_hint *h, int n, int max)
 {
     if (os.mode != MODE_MASTER && n < max) {
         h[n++] = jim_ui_key_hint(JIM_UI_KEY_T1, "sound", 0);
-        if (n < max && uses_style(mode_channel(os.mode))) { /* E283: the play style's page, shift: which */
+        if (n < max && uses_style(mode_channel(os.mode))) { /* E283: the expression's page, shift: which */
             const jim_module *style = jim_os_slot_module(mode_channel(os.mode), JIM_STYLE_PLACE);
-            h[n++] = jim_ui_key_hint(JIM_UI_KEY_T2, style ? style->name : "play style", "list");
+            h[n++] = jim_ui_key_hint(JIM_UI_KEY_T2, style ? style->name : "expression", "list");
         }
     } else if (n < max) { /* E280: each key its place's module, shift + it the list of those it can hold */
         const jim_module *second = jim_os_slot_module(JIM_UNIT_MASTER, 0);
@@ -714,28 +714,28 @@ static void over_help(const jim_canvas *c, const char *what, const jim_ui_hint *
     jim_ui_hints(c, title, hints, n, os.help_scroll);
 }
 
-/* T2 in synth and drum mode with no page to show (E283): the instrument doesn't use a play style (it didn't declare
- * the capability), or no play-style module is installed: the notes play with the settings the sound has. */
+/* T2 in synth and drum mode with no page to show (E283): the instrument doesn't use an expression (it didn't declare
+ * the capability), or no expression module is installed: the notes play with the settings the sound has. */
 static void __attribute__((noinline)) draw_no_style(const jim_canvas *c)
 {
     const jim_unit u = mode_channel(os.mode);
     const jim_module *src = jim_os_slot_module(u, 0);
-    jim_ui_bar(c, mode_names[os.mode], "play style", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
+    jim_ui_bar(c, mode_names[os.mode], "expression", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
                (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
     if (!uses_style(u)) {
         static char line[JIM_UI_VALUE_MAX] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
         jim_str_copy(line, sizeof line, src ? src->name : "this instrument");
         jim_str_append(line, sizeof line, " plays its own way");
         const jim_ui_hint why[] = { jim_ui_note_hint(line) };
-        jim_ui_empty(c, "no play style", why, 1);
+        jim_ui_empty(c, "no expression", why, 1);
     } else {
         const jim_ui_hint how[] = { jim_ui_note_hint("notes play with the sound's settings"),
                                     jim_ui_note_hint("copy .jmod files into modules/") };
-        jim_ui_empty(c, "no play style installed", how, 2);
+        jim_ui_empty(c, "no expression installed", how, 2);
     }
     if (os.help) {
         jim_ui_hint hints[4];
-        over_help(c, "play style", hints, shell_t_hints(hints, 0, 4));
+        over_help(c, "expression", hints, shell_t_hints(hints, 0, 4));
     }
 }
 
@@ -806,8 +806,8 @@ static const struct {
     /* E300: the master modules, after a row "none" (the place is optional: the owner chooses one, or none) */
     { "masters", "no masters installed", "use it", JIM_MODULE_MASTER, JIM_UNIT_MASTER,
       JIM_UI_KEY_T2, 1, "its page" },
-    /* E283: the mode's channel's play styles (its kind and unit follow the mode: slot_kind, slot_unit) */
-    { "play styles", "no play styles installed", "use it", 0, 0, JIM_UI_KEY_T2, 0, "its page" },
+    /* E283: the mode's channel's expressions (its kind and unit follow the mode: slot_kind, slot_unit) */
+    { "expressions", "no expressions installed", "use it", 0, 0, JIM_UI_KEY_T2, 0, "its page" },
 };
 enum { LIST_TAPES, LIST_INPUTS, LIST_RECORDERS, LIST_MIXERS, LIST_MASTER, LIST_STYLES };
 
@@ -825,7 +825,7 @@ static unsigned slot_place(int l)
 static uint32_t slot_kind(int l)
 {
     return l != LIST_STYLES ? slot_lists[l].kind
-           : os.mode == MODE_DRUM ? JIM_MODULE_DRUM_PLAY_STYLE : JIM_MODULE_SYNTH_PLAY_STYLE;
+           : os.mode == MODE_DRUM ? JIM_MODULE_DRUM_EXPRESSION : JIM_MODULE_SYNTH_EXPRESSION;
 }
 
 static int slot_list_of(int over)
@@ -1479,7 +1479,7 @@ static void draw_scene(const jim_canvas *c)
         jim_browser_draw(c, mode_names[os.mode], (int)jim_signal_get(JIM_SIGNAL_BATTERY), (int)jim_signal_get(JIM_SIGNAL_CHARGING), os.help, os.help_scroll);
         return;
     }
-    if (os.over == OVER_STYLE && !mode_module(os.mode)) { /* E283: no play style here, or none installed */
+    if (os.over == OVER_STYLE && !mode_module(os.mode)) { /* E283: no expression here, or none installed */
         draw_no_style(c);
         return;
     }
@@ -1556,7 +1556,7 @@ static void draw_scene(const jim_canvas *c)
         }
     } else if (os.over == OVER_NOTE && !module) { /* the channel's sequencer off */
         jim_str_copy(place, sizeof place, "off");
-    } else if (os.over == OVER_STYLE) { /* E283: the channel's play style: "synth / voice" */
+    } else if (os.over == OVER_STYLE) { /* E283: the channel's expression: "synth / voice" */
         jim_str_copy(place, sizeof place, module->name);
     } else {
         jim_str_copy(place, sizeof place, module ? module->name : "");
@@ -1765,7 +1765,7 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
     }
     os.over = OVER_NONE;
     os.bend = 0;
-    os.style_pending = os.style_waiting = 0; /* E283: the play styles are the core's state, at their start there */
+    os.style_pending = os.style_waiting = 0; /* E283: the expressions are the core's state, at their start there */
     for (unsigned u = 0; u < JIM_UNITS; u++) { /* each source (and the tape) starts where its screen does */
         const jim_module *module = jim_os_slot_module((jim_unit)u, 0);
         for (int p = 0; p < (int)JIM_PARAM_COUNT; p++) {
@@ -1811,9 +1811,9 @@ void jim_os_start(int width, int height, jim_rect safe, uint32_t now_ms)
 /* E283: the row asked for, to the reducer; 0, or -1 (no room: again next pass). */
 static int style_post(unsigned ch)
 {
-    os.style_serial[ch] = jim_service_play_style[ch].serial;
-    return jim_audio_play_style_all(ch, os.style_asked[ch],
-                                    ch ? JIM_PLAY_STYLE_DRUM_SETTINGS : JIM_PLAY_STYLE_SYNTH_SETTINGS,
+    os.style_serial[ch] = jim_service_expression[ch].serial;
+    return jim_audio_expression_all(ch, os.style_asked[ch],
+                                    ch ? JIM_EXPRESSION_DRUM_SETTINGS : JIM_EXPRESSION_SYNTH_SETTINGS,
                                     ch ? 0 : &os.shapes_asked);
 }
 
@@ -2380,9 +2380,9 @@ void jim_os_midi(uint8_t status, uint8_t data1, uint8_t data2)
     if (got->zone_changed) {
         jim_service_midi.mpe = midi_in.mpe.members;
     }
-    if (got->note_range >= 0) { /* the notes' own bend range: the play style's, asked for as a page would */
-        (void)jim_audio_request(JIM_ACTION_HOST_PLAY_STYLE,
-                                JIM_PLAY_STYLE_ACTION(0, JIM_VOICE_NOTE_BEND_RANGE, got->note_range * Q15_MAX / 96));
+    if (got->note_range >= 0) { /* the notes' own bend range: the expression's, asked for as a page would */
+        (void)jim_audio_request(JIM_ACTION_HOST_EXPRESSION,
+                                JIM_EXPRESSION_ACTION(0, JIM_VOICE_NOTE_BEND_RANGE, got->note_range * Q15_MAX / 96));
     }
     for (unsigned i = 0; i < got->count; i++) {
         const jim_event *ev = &got->event[i];
@@ -2567,8 +2567,8 @@ static int stack_key(jim_key key, int down)
 }
 
 /* ADR 0009's pages over a mode; 1 if `key` was theirs.
- *   T2 (synth, drum): the channel's play style, the page of the play-style module at its place (E283; shift: the
- *   play styles installed); for an instrument that doesn't declare "play-style", a page saying so.
+ *   T2 (synth, drum): the channel's expression, the page of the expression module at its place (E283; shift: the
+ *   expressions installed); for an instrument that doesn't declare "expression", a page saying so.
  *   The sequencer key (synth, drum): the channel's note effect on, and its page; on, from another page: its page; on
  *   its page: off (the owner, 2026-12-07). Shift + it, or
  *   it with none chosen: the list. On the list: orange click plays the row's, blue click goes back. From tape or mixer
@@ -2621,8 +2621,8 @@ static int pages_key(jim_key key, int down)
             }
             return 1;
         }
-        /* E283: the channel's play style: the page of the module at its place (or why there is none); shift: the
-         * play styles to choose from */
+        /* E283: the channel's expression: the page of the module at its place (or why there is none); shift: the
+         * expressions to choose from */
         if (down && channel_mode && os.shift && uses_style(ch)) {
             open_slot_list(OVER_STYLE_LIST);
         } else if (down && channel_mode && !os.shift && jim_os_slot_module(ch, 0)) {
@@ -3260,17 +3260,17 @@ void jim_os_tick(uint32_t now_ms)
             os.dirty |= !os.asleep;
         }
     }
-    for (unsigned ch = 0; ch < 2u; ch++) { /* E283: a play style asked for whole (a sound loaded) */
+    for (unsigned ch = 0; ch < 2u; ch++) { /* E283: an expression asked for whole (a sound loaded) */
         if ((os.style_pending & (1u << ch)) && style_post(ch) == 0) {
             os.style_pending &= (uint8_t)~(1u << ch);
         }
         if ((os.style_waiting & (1u << ch)) && !(os.style_pending & (1u << ch)) &&
-            jim_service_play_style[ch].serial != os.style_serial[ch]) {
+            jim_service_expression[ch].serial != os.style_serial[ch]) {
             os.style_waiting &= (uint8_t)~(1u << ch); /* the state shows it now */
             os.dirty |= !os.asleep;
         }
-        if (jim_service_play_style[ch].serial != os.style_shown[ch]) { /* a setting changed: its page shows it */
-            os.style_shown[ch] = jim_service_play_style[ch].serial;
+        if (jim_service_expression[ch].serial != os.style_shown[ch]) { /* a setting changed: its page shows it */
+            os.style_shown[ch] = jim_service_expression[ch].serial;
             os.dirty |= os.over == OVER_STYLE && !os.asleep;
         }
     }
@@ -3527,29 +3527,29 @@ static void loading_notice(uint32_t now_ms)
     }
 }
 
-/* E283: a channel's play style as the main loop knows it: the state's, or what was asked whole and the state doesn't
+/* E283: a channel's expression as the main loop knows it: the state's, or what was asked whole and the state doesn't
  * show yet. */
 static void style_now(unsigned ch, int16_t *out, unsigned count)
 {
     const int asked = ((os.style_pending | os.style_waiting) >> ch) & 1u;
     for (unsigned p = 0; p < count; p++) {
-        out[p] = asked ? os.style_asked[ch][p] : jim_service_play_style[ch].setting[p];
+        out[p] = asked ? os.style_asked[ch][p] : jim_service_expression[ch].setting[p];
     }
 }
 
-void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_PLAY_STYLE_MAX], jim_curve *curve, jim_tuning *tuning)
+void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_EXPRESSION_MAX], jim_curve *curve, jim_tuning *tuning)
 {
-    for (unsigned p = 0; p < JIM_PLAY_STYLE_MAX; p++) {
-        out[p] = 0; /* the drum channel has no voice bank (E283: its play style is the dynamic envelope) */
+    for (unsigned p = 0; p < JIM_EXPRESSION_MAX; p++) {
+        out[p] = 0; /* the drum channel has no voice bank (E283: its expression is the dynamic envelope) */
     }
     if (channel == JIM_UNIT_SYNTH) {
-        style_now(0, out, JIM_PLAY_STYLE_SYNTH_SETTINGS);
+        style_now(0, out, JIM_EXPRESSION_SYNTH_SETTINGS);
     }
     /* E292: the shapes as the main loop knows them: asked whole and not shown yet, or the state's (written only by
      * the audio path before a chunk; a copy torn by one is caught by the serial) */
     const int asked = (os.style_pending | os.style_waiting) & 1u;
     for (int again = 0; again < 4; again++) {
-        const uint32_t serial = jim_service_play_style[0].serial;
+        const uint32_t serial = jim_service_expression[0].serial;
         const jim_play_shapes *from = asked ? &os.shapes_asked : &jim_service_play_shapes;
         if (curve) {
             *curve = from->curve;
@@ -3557,7 +3557,7 @@ void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_PLAY_STYLE_MAX], jim_cu
         if (tuning) {
             *tuning = from->tuning;
         }
-        if (asked || serial == jim_service_play_style[0].serial) {
+        if (asked || serial == jim_service_expression[0].serial) {
             break;
         }
     }
@@ -3565,16 +3565,16 @@ void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_PLAY_STYLE_MAX], jim_cu
 
 void jim_os_drum_env(int16_t out[JIM_DRUM_ENV_SETTINGS])
 {
-    style_now(1, out, JIM_PLAY_STYLE_DRUM_SETTINGS);
+    style_now(1, out, JIM_EXPRESSION_DRUM_SETTINGS);
 }
 
 /* A whole row asked of the reducer (a sound loaded): each value on the pages' grid of 101, as the page would have left
- * it (a choice on its nearest), so a sound plays as it did before the play style was a service. Posted now if the
+ * it (a choice on its nearest), so a sound plays as it did before the expression was a service. Posted now if the
  * actions' queue has room, else at a later pass (jim_os_tick). */
 static void style_ask(unsigned ch, const int16_t *in, unsigned count, const jim_curve *curve, const jim_tuning *tuning)
 {
     static const char *const modes[] = { "poly", "mono", "legato", "unison", 0 }; /* the play mode: four choices */
-    for (unsigned p = 0; p < JIM_PLAY_STYLE_MAX; p++) {
+    for (unsigned p = 0; p < JIM_EXPRESSION_MAX; p++) {
         if (p >= count) { /* a setting the sound is older than: as a channel starts */
             os.style_asked[ch][p] = jim_state_style_initial(ch, p);
             continue;
@@ -3605,13 +3605,13 @@ static void style_ask(unsigned ch, const int16_t *in, unsigned count, const jim_
 
 void jim_os_set_drum_env(const int16_t in[JIM_DRUM_ENV_SETTINGS])
 {
-    style_ask(1, in, JIM_PLAY_STYLE_DRUM_SETTINGS, 0, 0);
+    style_ask(1, in, JIM_EXPRESSION_DRUM_SETTINGS, 0, 0);
 }
 
 void jim_os_set_voice_bank(jim_unit channel, const int16_t *in, unsigned count, const jim_curve *curve,
                            const jim_tuning *tuning)
 {
     if (channel == JIM_UNIT_SYNTH) {
-        style_ask(0, in, count < JIM_PLAY_STYLE_SYNTH_SETTINGS ? count : JIM_PLAY_STYLE_SYNTH_SETTINGS, curve, tuning);
+        style_ask(0, in, count < JIM_EXPRESSION_SYNTH_SETTINGS ? count : JIM_EXPRESSION_SYNTH_SETTINGS, curve, tuning);
     }
 }

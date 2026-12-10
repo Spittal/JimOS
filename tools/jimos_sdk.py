@@ -44,7 +44,7 @@ HOST = ROOT / "build" / "host"
 BFIN = ROOT / "build" / "bfin-sim"
 TOOLCHAIN = ROOT / ".cache" / "toolchain" / "bfin"
 HEADERS = {  # published: the contract and the libraries (tools/check_layers.py: what a module may include)
-    "core/engine/include": ["jim/module.h", "jim/play_style_host.h"],  # the second: for a module's tests (E283)
+    "core/engine/include": ["jim/module.h", "jim/expression_host.h"],  # the second: for a module's tests (E283)
     "core/dsp/include": None,  # every jim/dsp/*.h
     "core/gfx/include": ["jim/gfx.h", "jim/path.h"],
     "core/ui/include": ["jim/ui.h"],
@@ -56,8 +56,8 @@ SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h", "expressio
 README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
 
   bin/jimos-module new hum [--kind KIND] [DIR]   a working module to start from: a synth, or KIND (drum, effect,
-                                  input, master, note, modulator, clock, utility, synth-play-style,
-                                  drum-play-style)
+                                  input, master, note, modulator, clock, utility, synth-expression,
+                                  drum-expression)
   bin/jimos-module build DIR      DIR/build/ID-VERSION.jmod (the unit's) and .sim.jmod (the simulator's)
   bin/jimos-module test DIR       its tests/test_*.c on this computer
   bin/jimos-module push DIR       into the folder a running `jimos sim` watches: it loads at once

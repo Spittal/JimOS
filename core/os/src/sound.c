@@ -11,7 +11,7 @@
 
 static const uint8_t magic[4] = { 'J', 'S', 'N', 'D' };
 #define HEADER 16u
-#define VOI2_END 16u /* VOIC holds the play style's settings 0..7, VOI2 8..15, VOI3 the rest (E314) */
+#define VOI2_END 16u /* VOIC holds the expression's settings 0..7, VOI2 8..15, VOI3 the rest (E314) */
 
 JIM_COLD uint32_t jim_sound_crc32(const uint8_t *p, uint32_t bytes)
 {
@@ -167,7 +167,7 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
         }
         chunk_end(&w, at);
         if (sound->voice_count > JIM_PARAM_COUNT) { /* E293: the settings since (a sound with none: as before) */
-            if (sound->voice_count > JIM_PLAY_STYLE_MAX) {
+            if (sound->voice_count > JIM_EXPRESSION_MAX) {
                 return -1;
             }
             const unsigned second = sound->voice_count < VOI2_END ? sound->voice_count : VOI2_END;
@@ -401,7 +401,7 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
             sound->voice_count = (uint8_t)(JIM_PARAM_COUNT + more);
         } else if (tag[0] == 'V' && tag[1] == 'O' && tag[2] == 'I' && tag[3] == '3') {
             const uint32_t more = get8(&r); /* E314: after a whole VOI2 */
-            if (more < 1u || more > JIM_PLAY_STYLE_MAX - VOI2_END || sound->voice_count != VOI2_END) {
+            if (more < 1u || more > JIM_EXPRESSION_MAX - VOI2_END || sound->voice_count != VOI2_END) {
                 return JIM_SOUND_MALFORMED;
             }
             for (unsigned p = 0; p < more; p++) {
@@ -599,10 +599,10 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
     jim_str_copy(sound->name, (int)sizeof sound->name, source->name);
     sound->channel = channel == JIM_UNIT_DRUM ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH;
     sound->count = 1;
-    /* E283: the channel's play style (T2), kept with the sound of an instrument that plays by it */
-    const int styled = (jim_os_module_capabilities(source) & JIM_MODFILE_CAP_PLAY_STYLE) != 0;
+    /* E283: the channel's expression (T2), kept with the sound of an instrument that plays by it */
+    const int styled = (jim_os_module_capabilities(source) & JIM_MODFILE_CAP_EXPRESSION) != 0;
     sound->has_voice = (uint8_t)(channel == JIM_UNIT_SYNTH && styled);
-    sound->voice_count = sound->has_voice ? JIM_PLAY_STYLE_SYNTH_SETTINGS : 0u;
+    sound->voice_count = sound->has_voice ? JIM_EXPRESSION_SYNTH_SETTINGS : 0u;
     sound->has_curve = sound->has_tuning = sound->has_voice; /* E292: its curve and tuning with it */
     if (sound->has_voice) {
         jim_os_voice_bank(channel, sound->voice, &sound->curve, &sound->tuning);
@@ -724,7 +724,7 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
         return -1;
     }
     if (sound->has_voice && channel == JIM_UNIT_SYNTH) {
-        /* E283: asked of the core's play style, whole (os.c). E292: with its curve and tuning; a sound from before
+        /* E283: asked of the core's expression, whole (os.c). E292: with its curve and tuning; a sound from before
          * has neither: the classic curve of its four values, equal temperament, the settings since at their start */
         jim_os_set_voice_bank(channel, sound->voice, sound->voice_count, sound->has_curve ? &sound->curve : 0,
                               sound->has_tuning ? &sound->tuning : 0);

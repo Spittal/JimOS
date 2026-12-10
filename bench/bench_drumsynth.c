@@ -3,7 +3,7 @@
  * The voices are long keys hit together and measured while they ring. Simulator cycles are an instruction-level
  * estimate with no cache, SDRAM or stall model (docs/architecture.md, "What simulator cycle counts mean").
  */
-#include "jim/play_style_host.h"
+#include "jim/expression_host.h"
 #include "jim/engines/drumsynth.h"
 #include "jim/platform/sim.h"
 
@@ -18,13 +18,13 @@ static void bench(const char *label, const uint8_t *keys, unsigned count)
     for (uint32_t i = 0; i < sizeof state / sizeof state[0]; i++) {
         state[i] = 0;
     }
-    static jim_play_style_host style; /* E283: the drum channel's play style, as the core keeps it */
-    jim_play_style_host_init(&style, 1);
-    jim_module_config config = { .max_frames = BLOCK, .play_style = &style.service };
+    static jim_expression_host style; /* E283: the drum channel's expression, as the core keeps it */
+    jim_expression_host_init(&style, 1);
+    jim_module_config config = { .max_frames = BLOCK, .expression = &style.service };
     jim_engine_drumsynth.init(state, &config);
     for (uint8_t p = 0; shaped && p < 4u; p++) { /* attack 20 %, middle 75 %, release 10 %, region 30 */
         static const q15 shape[4] = { 6553, 24575, 3276, 9830 };
-        jim_play_style_host_set(&style, p, shape[p]);
+        jim_expression_host_set(&style, p, shape[p]);
     }
     for (unsigned k = 0; k < count; k++) {
         jim_event e = { .type = JIM_EVENT_NOTE_ON, .note = (uint8_t)(JIM_DRUMSYNTH_NOTE_BASE + keys[k]), .velocity = 100 };

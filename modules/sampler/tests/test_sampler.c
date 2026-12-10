@@ -6,7 +6,7 @@
  * The golden hash is the same on the Mac and in the Blackfin simulator. If you change the sound on purpose, render
  * it and listen first, then update GOLDEN and say why in the commit message.
  */
-#include "jim/play_style_host.h"
+#include "jim/expression_host.h"
 #include "jim/engines/sampler.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/sample.h"
@@ -25,11 +25,11 @@ static uint64_t bulk[(JIM_SAMPLER_CAPACITY * 2u + 8192u) / 8u];
 #define LONG 44100u
 static q31 out_l[LONG], out_r[LONG], in[LONG];
 
-static jim_play_style_host style; /* E283: the channel's play style (T2), as the core keeps it */
+static jim_expression_host style; /* E283: the channel's expression (T2), as the core keeps it */
 
 static void fresh_with(uint32_t bulk_bytes)
 {
-    jim_play_style_host_init(&style, 0);
+    jim_expression_host_init(&style, 0);
     for (uint32_t i = 0; i < sizeof state / sizeof state[0]; i++) {
         state[i] = 0;
     }
@@ -37,7 +37,7 @@ static void fresh_with(uint32_t bulk_bytes)
         bulk[i] = 0;
     }
     jim_module_config config = { .max_frames = 64, .bulk = bulk_bytes ? bulk : 0, .bulk_bytes = bulk_bytes,
-                                 .play_style = &style.service };
+                                 .expression = &style.service };
     jim_engine_sampler.init(state, &config);
 }
 
@@ -55,11 +55,11 @@ static void send(uint8_t type, uint8_t note, uint8_t velocity, uint8_t param, q1
     jim_engine_sampler.handle_event(state, &e);
 }
 
-/* The play style (T2), as the core sets it: setting `which` to `value`; the sampler reads it at its next event or
+/* The expression (T2), as the core sets it: setting `which` to `value`; the sampler reads it at its next event or
  * block. */
 static void bank(unsigned which, q15 value)
 {
-    jim_play_style_host_set(&style, which, value);
+    jim_expression_host_set(&style, which, value);
 }
 
 /* T2 set like an organ: 1 ms up, full sustain, 5 ms down (the shortest the bank has): what the tests below that are
@@ -667,10 +667,10 @@ static const jim_event session[] = {
     { .frame = 12500, .type = JIM_EVENT_NOTE_ON, .note = 79, .velocity = 110 },
     { .frame = 16000, .type = JIM_EVENT_NOTE_OFF, .note = 55 },
     { .frame = 16000, .type = JIM_EVENT_PARAM, .param = JIM_SAMPLER_LOOP, .value = Q15_MAX },
-    { .frame = 16000, .type = JIM_HOST_EVENT_PLAY_STYLE, .param = JIM_HOST_RELEASE, .value = Q15_MAX / 4 },
+    { .frame = 16000, .type = JIM_HOST_EVENT_EXPRESSION, .param = JIM_HOST_RELEASE, .value = Q15_MAX / 4 },
     { .frame = 16001, .type = JIM_EVENT_NOTE_ON, .note = 36, .velocity = 127 },
-    { .frame = 17000, .type = JIM_HOST_EVENT_PLAY_STYLE, .param = JIM_VOICE_MODE, .value = Q15_MAX / 3 }, /* mono */
-    { .frame = 17000, .type = JIM_HOST_EVENT_PLAY_STYLE, .param = JIM_VOICE_GLIDE, .value = Q15_MAX / 3 },
+    { .frame = 17000, .type = JIM_HOST_EVENT_EXPRESSION, .param = JIM_VOICE_MODE, .value = Q15_MAX / 3 }, /* mono */
+    { .frame = 17000, .type = JIM_HOST_EVENT_EXPRESSION, .param = JIM_VOICE_GLIDE, .value = Q15_MAX / 3 },
     { .frame = 17010, .type = JIM_EVENT_NOTE_ON, .note = 48, .velocity = 100 },
     { .frame = 18333, .type = JIM_EVENT_NOTE_ON, .note = 55, .velocity = 120 }, /* a retrigger, gliding */
     { .frame = 19005, .type = JIM_EVENT_BEND, .value = -Q15_MAX / 2 },
@@ -696,8 +696,8 @@ static uint32_t session_hash(uint32_t block)
     while (at < SESSION_FRAMES) {
         while (next < SESSION_EVENTS && session[next].frame <= at) {
             const jim_event *e = &session[next++];
-            if (e->type == JIM_HOST_EVENT_PLAY_STYLE) {
-                jim_play_style_host_set(&style, e->param, e->value);
+            if (e->type == JIM_HOST_EVENT_EXPRESSION) {
+                jim_expression_host_set(&style, e->param, e->value);
             } else {
                 jim_engine_sampler.handle_event(state, e);
             }

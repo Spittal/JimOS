@@ -450,7 +450,7 @@ static void test_voice_bank(void)
     CHECK_EQ_I(b.voice[15], 30003);
     CHECK_EQ_I(b.voice[16], 1234);
     CHECK_EQ_I(b.voice[17], 32767);
-    a.voice_count = JIM_PLAY_STYLE_MAX + 1; /* more than a play style can have: not written */
+    a.voice_count = JIM_EXPRESSION_MAX + 1; /* more than an expression can have: not written */
     CHECK(encoded() < 0);
     a.voice_count = 0;
     CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)encoded()), JIM_SOUND_OK);

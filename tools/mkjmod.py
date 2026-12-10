@@ -64,7 +64,7 @@ DESCRIPTOR_BYTES = 272  # sizeof(jim_module) on a 32-bit target (modfile.c asser
 # GNU binutils' R_BFIN_* numbers (include/elf/bfin.h)
 R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BYTE4_DATA = 0x07, 0x06, 0x0A, 0x0D, 0x12
 KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
-         9: "clock", 10: "utility", 11: "drum", 12: "synth-play-style", 13: "drum-play-style",
+         9: "clock", 10: "utility", 11: "drum", 12: "synth-expression", 13: "drum-expression",
          14: "master"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
 # ADR 0020, section 3: a type's settings in the requests word, each `key: (bit, the value that sets it)`. None today:
@@ -89,7 +89,7 @@ DATA_GAP = 32
 CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800, "input": 0x1000,
                 "output": 0x2000, "transport": 0x4000, "screen": 0x8000, "system": 0x10000, "screen-set": 0x20000,
                 "motion": 0x40000, "samples": 0x80000, "storage": 0x100000, "time-set": 0x200000,
-                "tracks": 0x400000, "play-style": 0x800000, "album": 0x1000000, "midi": 0x2000000}
+                "tracks": 0x400000, "expression": 0x800000, "album": 0x1000000, "midi": 0x2000000}
 # Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276). These keep or change
 # something on the unit, within the limits their services enforce (JIM_MODFILE_CAPS_CHANGING): the tools name them to
 # the owner at install.
@@ -126,7 +126,7 @@ TYPES = {
         place="The synth channel's source: synth mode's T1. Shift + T1: the sound browser (the instruments and their "
               "sounds). The first installed fills the place until another is chosen.",
         keys={},
-        capabilities=("play-style", "input", "samples", "transport", "motion"),
+        capabilities=("expression", "input", "samples", "transport", "motion"),
         calls="`init`, `handle_event` (notes, parameters, taps, bend, stop), `process`; `draw` or the kit's blocks; "
               "`save`, `load`, `presets`."),
     "drum": dict(
@@ -134,7 +134,7 @@ TYPES = {
         place="The drum channel's source: drum mode's T1. Shift + T1: the sound browser. The first installed fills "
               "the place.",
         keys={},
-        capabilities=("play-style", "input", "samples", "transport"),
+        capabilities=("expression", "input", "samples", "transport"),
         calls="As a synth."),
     "effect": dict(
         what="It transforms the sound given to it, in place.",
@@ -199,22 +199,22 @@ TYPES = {
         capabilities=("system", "screen", "screen-set", "power", "time", "time-set", "storage", "log"),
         calls="`init` each time it opens, `handle_event` (every turn as `JIM_EVENT_TURN`, taps, shown), `draw`, "
               "`idle`, `animating`, all in the main loop; never `process`."),
-    "synth-play-style": dict(
-        what="The page of the synth channel's play style: it shows the settings the core keeps (play mode, glide, "
-             "velocity, the voice count and the rest), asks for changes through the play-style service, and supplies "
+    "synth-expression": dict(
+        what="The page of the synth channel's expression: it shows the settings the core keeps (play mode, glide, "
+             "velocity, the voice count and the rest), asks for changes through the expression service, and supplies "
              "the envelope's curve and the tuning (\"The envelope's curve\", below). No audio.",
-        place="Synth mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place; "
+        place="Synth mode's T2. Shift + T2: the expressions to choose from. The first installed fills the place; "
               "with none the notes play with the settings as they are.",
         keys={},
-        capabilities=("play-style",),
+        capabilities=("expression",),
         calls="`init`, `handle_event` (turns, taps, the keys it asks for, shown), `background` (where it asks for a "
               "curve), `draw` or the kit's blocks; never `process`."),
-    "drum-play-style": dict(
-        what="The page of the drum channel's play style: the dynamic envelope over each hit.",
-        place="Drum mode's T2. Shift + T2: the play styles to choose from. The first installed fills the place.",
+    "drum-expression": dict(
+        what="The page of the drum channel's expression: the dynamic envelope over each hit.",
+        place="Drum mode's T2. Shift + T2: the expressions to choose from. The first installed fills the place.",
         keys={},
-        capabilities=("play-style",),
-        calls="As a synth play style."),
+        capabilities=("expression",),
+        calls="As a synth expression."),
     "master": dict(
         what="The master's own page and stage (E300, E332), open for whatever a module developer wants to do there "
              "(the owner, 2026-12-09): a page in mixer mode and, if it has a `process`, the first stage on the "
@@ -247,7 +247,7 @@ def type_settings(manifest: dict | None) -> dict:
 
 # What a descriptor must have, by type (ADR 0020, section 4; E324): the core's own rule (audio.c's refusal()), so a
 # module the unit would refuse is refused at build. What a type doesn't need may be absent.
-PAGE_KINDS = ("utility", "synth-play-style", "drum-play-style", "master")  # a page: process never or optional
+PAGE_KINDS = ("utility", "synth-expression", "drum-expression", "master")  # a page: process never or optional
 NO_AUDIO = {"note": "notes", "modulator": "modulate"}  # no process(): their work is this callback, which they must have
 # The function fields' offsets in the descriptor on a 32-bit target (jim/module.h; modfile.c asserts the size), and
 # the parameters' names: 8 of jim_param_info (a name, a q15) from +40.

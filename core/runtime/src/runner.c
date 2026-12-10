@@ -43,8 +43,8 @@ jim_runner_status jim_runner_init(jim_runner *runner, const jim_module *engine,
         .event_count = event_count,
     };
     zero_bytes(state, engine->state_size);
-    jim_play_style_host_init_for(&runner->style, engine->kind);
-    jim_module_config config = { .max_frames = max_frames, .play_style = &runner->style.service };
+    jim_expression_host_init_for(&runner->style, engine->kind);
+    jim_module_config config = { .max_frames = max_frames, .expression = &runner->style.service };
     engine->init(state, &config);
     return JIM_RUNNER_OK;
 }
@@ -58,8 +58,8 @@ void jim_runner_render(jim_runner *runner, q31 *left, q31 *right, uint32_t frame
         while (runner->next_event < runner->event_count
                && runner->events[runner->next_event].frame <= now) {
             const jim_event *e = &runner->events[runner->next_event++];
-            if (e->type == JIM_HOST_EVENT_PLAY_STYLE) { /* the host's own: the engine reads it (E283) */
-                jim_play_style_host_set(&runner->style, e->param, e->value);
+            if (e->type == JIM_HOST_EVENT_EXPRESSION) { /* the host's own: the engine reads it (E283) */
+                jim_expression_host_set(&runner->style, e->param, e->value);
             } else {
                 engine->handle_event(runner->state, e);
             }

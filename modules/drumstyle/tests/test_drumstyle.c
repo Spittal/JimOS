@@ -1,18 +1,18 @@
-/* The drum channel's play-style page (modules/drumstyle), with a play style as a host without the core keeps it
- * (jim/play_style_host.h): what the page records for the state's values, and its turns asked of the service, a
+/* The drum channel's expression page (modules/drumstyle), with an expression as a host without the core keeps it
+ * (jim/expression_host.h): what the page records for the state's values, and its turns asked of the service, a
  * detent a step of the grid of 101. */
 #include "jim/engines/drumstyle.h"
 
 #include "jim/dsp/drum_env.h"
 #include "jim/gfx.h"
-#include "jim/play_style_host.h"
+#include "jim/expression_host.h"
 #include "jim/ui.h"
 #include "support/test.h"
 
 static jim_rgb565 pixels[320 * 160];
 static const jim_canvas screen = { pixels, 320, 160, 320, 0, 0, 0 };
 static uint64_t state[8];
-static jim_play_style_host style;
+static jim_expression_host style;
 
 static void fresh(void)
 {
@@ -20,8 +20,8 @@ static void fresh(void)
         state[i] = 0;
     }
     CHECK(jim_engine_drumstyle.state_size <= sizeof state);
-    jim_play_style_host_init(&style, 1);
-    jim_module_config config = { .max_frames = 64, .play_style = &style.service };
+    jim_expression_host_init(&style, 1);
+    jim_module_config config = { .max_frames = 64, .expression = &style.service };
     jim_engine_drumstyle.init(state, &config);
     jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
 }
@@ -43,7 +43,7 @@ static const char *recorded(const char *name)
 static void test_descriptor(void)
 {
     const jim_module *m = &jim_engine_drumstyle;
-    CHECK_EQ_I(m->kind, JIM_MODULE_DRUM_PLAY_STYLE);
+    CHECK_EQ_I(m->kind, JIM_MODULE_DRUM_EXPRESSION);
     CHECK(m->process == 0);
     CHECK_EQ_I(m->endless, 0xFu);
     for (unsigned s = 0; s < JIM_DRUM_ENV_SETTINGS; s++) {
@@ -61,16 +61,16 @@ static void test_draw(void)
     CHECK(jim_str_equal(recorded("drumenv.middle"), "100%"));
     CHECK(jim_str_equal(recorded("drumenv.release"), "100%"));
     CHECK(jim_str_equal(recorded("drumenv.region"), "33-67%"));
-    jim_play_style_host_set(&style, JIM_DRUM_ENV_ATTACK, (q15)(20 * Q15_MAX / 100));
-    jim_play_style_host_set(&style, JIM_DRUM_ENV_RELEASE, 0);
-    jim_play_style_host_set(&style, JIM_DRUM_ENV_REGION, 0);
+    jim_expression_host_set(&style, JIM_DRUM_ENV_ATTACK, (q15)(20 * Q15_MAX / 100));
+    jim_expression_host_set(&style, JIM_DRUM_ENV_RELEASE, 0);
+    jim_expression_host_set(&style, JIM_DRUM_ENV_REGION, 0);
     CHECK(jim_str_equal(recorded("drumenv.attack"), "20%"));
     CHECK(jim_str_equal(recorded("drumenv.release"), "0%"));
     CHECK(jim_str_equal(recorded("drumenv.region"), "0-33%"));
-    jim_play_style_host_set(&style, JIM_DRUM_ENV_REGION, Q15_MAX);
+    jim_expression_host_set(&style, JIM_DRUM_ENV_REGION, Q15_MAX);
     CHECK(jim_str_equal(recorded("drumenv.region"), "67-100%"));
     /* the curve is drawn in the encoders' colours */
-    jim_play_style_host_set(&style, JIM_DRUM_ENV_REGION, JIM_DRUM_ENV_INITIAL_REGION);
+    jim_expression_host_set(&style, JIM_DRUM_ENV_REGION, JIM_DRUM_ENV_INITIAL_REGION);
     jim_fill(&screen, 0, 0, 320, 160, JIM_BLACK);
     (void)recorded("drumenv.page");
     int coloured[JIM_ENCODER_COUNT] = { 0 };

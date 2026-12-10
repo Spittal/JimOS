@@ -1,9 +1,9 @@
 /*
- * The drum channel's play-style page (ADR 0020, section 3; E283; the OP-1 guide's dynamic envelope, v2.2 p. 14;
+ * The drum channel's expression page (ADR 0020, section 3; E283; the OP-1 guide's dynamic envelope, v2.2 p. 14;
  * docs/plans/drum-envelope.md): the level over each hit: at its start, over its middle, at its end, and where the
  * middle sits.
  *
- * The settings are the core's (the play-style service, jim/module.h): this module keeps none. It draws what the
+ * The settings are the core's (the expression service, jim/module.h): this module keeps none. It draws what the
  * state says, with the curve the drums themselves play (jim/dsp/drum_env.h), and asks for a change when an encoder
  * turns. No process().
  */
@@ -16,7 +16,7 @@
 #define GRID 100 /* a setting's steps, one a detent */
 
 typedef struct page {
-    const jim_play_style_service *style;
+    const jim_expression_service *style;
     /* the last change asked for, until the state shows it (its serial moves on): a second turn before then counts
      * from this, not from the state's older value */
     uint32_t asked_at;
@@ -30,7 +30,7 @@ static const char *const names[JIM_DRUM_ENV_SETTINGS] = { "attack", "middle", "r
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     page *p = state;
-    p->style = config ? config->play_style : 0;
+    p->style = config ? config->expression : 0;
     p->asked_at = 0;
     p->shift = 0;
 }
@@ -42,14 +42,14 @@ static JIM_COLD void handle_event(void *state, const jim_event *event)
         p->shift = event->velocity != 0;
     } else if (event->type == JIM_EVENT_TURN && !p->shift && p->style && event->param < p->style->state->count &&
                event->param < JIM_DRUM_ENV_SETTINGS) {
-        const jim_play_style_status *s = p->style->state;
+        const jim_expression_status *s = p->style->state;
         const uint32_t serial = s->serial;
         const q15 from = p->asked_at == serial && p->asked_setting == event->param ? p->asked_value
                                                                                  : s->setting[event->param];
         int i = (int)(((from < 0 ? 0 : from) * GRID + Q15_MAX / 2) / Q15_MAX) + event->value;
         i = i < 0 ? 0 : i > GRID ? GRID : i;
         const q15 to = (q15)(i * Q15_MAX / GRID);
-        if (to != from && jim_play_style_set(p->style, event->param, to) == 0) {
+        if (to != from && jim_expression_set(p->style, event->param, to) == 0) {
             p->asked_at = serial;
             p->asked_setting = event->param;
             p->asked_value = to;
@@ -149,7 +149,7 @@ static JIM_COLD void draw(const void *state, const jim_canvas *c)
 
 const jim_module jim_engine_drumstyle = {
     .abi_version = JIM_MODULE_ABI_VERSION,
-    .kind = JIM_MODULE_DRUM_PLAY_STYLE,
+    .kind = JIM_MODULE_DRUM_EXPRESSION,
     .id = "org.jimos.drumstyle",
     .name = "envelope",
     .state_size = sizeof(page),

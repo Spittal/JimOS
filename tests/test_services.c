@@ -1792,7 +1792,7 @@ static void samples_isolated_are_asked_and_bounded(void)
     CHECK_EQ_I(library.calls, calls);
 }
 
-/* ---- E292: the play style's shapes (the envelope's curve, the tuning) ---- */
+/* ---- E292: the expression's shapes (the envelope's curve, the tuning) ---- */
 
 static struct {
     unsigned curves, tunings;
@@ -1812,79 +1812,79 @@ int jim_audio_play_tuning(const jim_tuning *tuning)
     return 0;
 }
 
-static const jim_module voice_page = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH_PLAY_STYLE,
+static const jim_module voice_page = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_SYNTH_EXPRESSION,
                                        .id = "com.example.shape", .name = "shape" };
-static const jim_module drum_page = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_DRUM_PLAY_STYLE,
+static const jim_module drum_page = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_DRUM_EXPRESSION,
                                       .id = "com.example.hits", .name = "hits" };
 
 /* A shape is checked where it is asked (lengths, levels, rates), taken only from the main loop, only for the synth
  * channel; the core stages what passed. */
-static void play_style_shapes_are_checked(void)
+static void expression_shapes_are_checked(void)
 {
     fresh();
     staged.curves = staged.tunings = 0;
     jim_module_config c = { 0 }, d = { 0 };
-    caps = JIM_MODFILE_CAP_PLAY_STYLE;
+    caps = JIM_MODFILE_CAP_EXPRESSION;
     jim_services_config(&voice_page, &c);
     jim_services_config(&drum_page, &d);
-    CHECK(c.play_style != 0 && d.play_style != 0);
+    CHECK(c.expression != 0 && d.expression != 0);
     jim_curve curve;
     jim_curve_classic(&curve, 1000, 2000, 3000, 4000);
-    CHECK_EQ_I(jim_play_style_set_curve(c.play_style, &curve), 0);
+    CHECK_EQ_I(jim_expression_set_curve(c.expression, &curve), 0);
     CHECK_EQ_I(staged.curves, 1);
     CHECK(jim_curve_same(&staged.curve, &curve));
-    CHECK_EQ_I(jim_play_style_set_curve(d.play_style, &curve), -1); /* the drum channel has no curve */
-    CHECK_EQ_I(jim_play_style_set_curve(c.play_style, 0), -1);
+    CHECK_EQ_I(jim_expression_set_curve(d.expression, &curve), -1); /* the drum channel has no curve */
+    CHECK_EQ_I(jim_expression_set_curve(c.expression, 0), -1);
     jim_curve bad = curve;
     bad.segment[0].target = -1; /* a level out of range */
-    CHECK_EQ_I(jim_play_style_set_curve(c.play_style, &bad), -1);
+    CHECK_EQ_I(jim_expression_set_curve(c.expression, &bad), -1);
     bad = curve;
     bad.held = 8; /* more segments than there are */
-    CHECK_EQ_I(jim_play_style_set_curve(c.play_style, &bad), -1);
+    CHECK_EQ_I(jim_expression_set_curve(c.expression, &bad), -1);
     bad = curve;
     bad.segment[2].rate = Q31_MAX; /* a fall that never ends */
-    CHECK_EQ_I(jim_play_style_set_curve(c.play_style, &bad), -1);
+    CHECK_EQ_I(jim_expression_set_curve(c.expression, &bad), -1);
     in_audio_path = 1;
-    CHECK_EQ_I(jim_play_style_set_curve(c.play_style, &curve), -1); /* not from the audio path */
+    CHECK_EQ_I(jim_expression_set_curve(c.expression, &curve), -1); /* not from the audio path */
     in_audio_path = 0;
     CHECK_EQ_I(staged.curves, 1);
     jim_tuning tuning = { { 0, -100, 39, 0, -137 }, -318, 0 };
-    CHECK_EQ_I(jim_play_style_set_tuning(c.play_style, &tuning), 0);
+    CHECK_EQ_I(jim_expression_set_tuning(c.expression, &tuning), 0);
     CHECK_EQ_I(staged.tunings, 1);
     CHECK_EQ_I(staged.tuning.reference, -318);
-    CHECK_EQ_I(jim_play_style_set_tuning(d.play_style, &tuning), -1);
+    CHECK_EQ_I(jim_expression_set_tuning(d.expression, &tuning), -1);
     tuning.offset[11] = 12001;
-    CHECK_EQ_I(jim_play_style_set_tuning(c.play_style, &tuning), -1);
+    CHECK_EQ_I(jim_expression_set_tuning(c.expression, &tuning), -1);
     tuning.offset[11] = 0;
     tuning.zero = 1;
-    CHECK_EQ_I(jim_play_style_set_tuning(c.play_style, &tuning), -1);
+    CHECK_EQ_I(jim_expression_set_tuning(c.expression, &tuning), -1);
     CHECK_EQ_I(staged.tunings, 1);
     /* without the capability there is no table to ask */
     caps = 0;
     jim_module_config none = { 0 };
     jim_services_config(&voice_page, &none);
-    CHECK(none.play_style == 0);
-    CHECK_EQ_I(jim_play_style_set_curve(none.play_style, &curve), -1);
+    CHECK(none.expression == 0);
+    CHECK_EQ_I(jim_expression_set_curve(none.expression, &curve), -1);
 }
 
 /* An isolated module's shape: asked through its call's queue (so from idle() and background() only), read from its
  * own memory after the call and checked again there; a forged ask reads nothing. */
-static void play_style_shapes_isolated(void)
+static void expression_shapes_isolated(void)
 {
     fresh();
     staged.curves = staged.tunings = 0;
     jim_module_config c = { 0 };
-    caps = JIM_MODFILE_CAP_PLAY_STYLE;
+    caps = JIM_MODFILE_CAP_EXPRESSION;
     jim_services_config(&voice_page, &c);
     jim_services_isolated(&voice_page, &c);
     jim_curve *mine = (jim_curve *)(void *)own_memory;
     jim_tuning *tune = (jim_tuning *)(void *)(own_memory + 256);
     jim_curve_classic(mine, 100, 200, 300, 400);
     *tune = (jim_tuning){ { 5, -5 }, 79, 0 };
-    CHECK_EQ_I(jim_play_style_set_curve(c.play_style, mine), -1); /* no main-loop call in progress */
+    CHECK_EQ_I(jim_expression_set_curve(c.expression, mine), -1); /* no main-loop call in progress */
     asks_open = 1;
-    CHECK_EQ_I(jim_play_style_set_curve(c.play_style, mine), 0);
-    CHECK_EQ_I(jim_play_style_set_tuning(c.play_style, tune), 0);
+    CHECK_EQ_I(jim_expression_set_curve(c.expression, mine), 0);
+    CHECK_EQ_I(jim_expression_set_tuning(c.expression, tune), 0);
     CHECK_EQ_I(staged.curves, 0); /* only asked: carried out after the call */
     asks_carried(&voice_page);
     CHECK_EQ_I(staged.curves, 1);
@@ -1893,7 +1893,7 @@ static void play_style_shapes_isolated(void)
     CHECK_EQ_I(staged.tuning.offset[1], -5);
     asks_open = 1;
     mine->segment[1].kind = 9;
-    CHECK_EQ_I(jim_play_style_set_curve(c.play_style, mine), -1); /* checked before it is queued: the answer says so */
+    CHECK_EQ_I(jim_expression_set_curve(c.expression, mine), -1); /* checked before it is queued: the answer says so */
     asks_carried(&voice_page);
     CHECK_EQ_I(staged.curves, 1);
     /* forged: a queue written by hand */
@@ -1922,10 +1922,10 @@ static void play_style_shapes_isolated(void)
     CHECK_EQ_I(staged.curves, 1);
     CHECK_EQ_I(staged.tunings, 1);
     /* and the shapes' actions aren't a module's to post */
-    caps = JIM_MODFILE_CAP_PLAY_STYLE;
+    caps = JIM_MODFILE_CAP_EXPRESSION;
     CHECK_EQ_I(jim_services_request(&voice_page, &(jim_action){ JIM_ACTION_HOST_PLAY_CURVE, 0, 0, 0 }), -1);
     CHECK_EQ_I(jim_services_request(&voice_page, &(jim_action){ JIM_ACTION_HOST_PLAY_TUNING, 0, 0, 0 }), -1);
-    CHECK_EQ_I(jim_services_request(&voice_page, &(jim_action){ JIM_ACTION_HOST_PLAY_STYLE_ALL, 0, 0, 0 }), -1);
+    CHECK_EQ_I(jim_services_request(&voice_page, &(jim_action){ JIM_ACTION_HOST_EXPRESSION_ALL, 0, 0, 0 }), -1);
 }
 
 /* E302: the song is the multitrack's alone, and only where there is storage: every other module that declares the
@@ -2378,8 +2378,8 @@ int main(void)
     RUN(midi_overflow_is_counted);
     RUN(midi_sends_checked_and_bounded);
     RUN(midi_forged_requests_are_refused);
-    RUN(play_style_shapes_are_checked);
-    RUN(play_style_shapes_isolated);
+    RUN(expression_shapes_are_checked);
+    RUN(expression_shapes_isolated);
     RUN(transport_only_with_the_capability);
     RUN(transport_requests_checked_and_posted);
     RUN(transport_isolated_requests_need_the_capability);

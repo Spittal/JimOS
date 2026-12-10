@@ -1,7 +1,7 @@
-# ADR 0009's pages over a mode (the Platform lane's host hooks): T2's play style, the sequencer key, the tempo key,
+# ADR 0009's pages over a mode (the Platform lane's host hooks): T2's expression, the sequencer key, the tempo key,
 # COM's album, the mixer key's T1, and shift + mic's sources.
 
-# T2: gears declares "play-style", so T2 shows the synth's play style (modules/playstyle); shift holds the play mode layer
+# T2: gears declares "expression", so T2 shows the synth's expression (modules/playstyle); shift holds the play mode layer
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page
 up synth
 press t2

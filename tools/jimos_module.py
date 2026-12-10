@@ -18,7 +18,7 @@ usage:
                                            a working module to start from, in DIR (default ./NAME): the SDK's
                                            scaffold (tools/jimos_module_sdk.py; docs/modules.md, "Your first module").
                                            KIND: synth (the default), drum, effect, input, master, note,
-                                           modulator, clock, utility, synth-play-style, drum-play-style
+                                           modulator, clock, utility, synth-expression, drum-expression
 
 A folder outside this tree's modules/ (one with a module.json, anywhere) is built, tested, checked and pushed with the
 module SDK (tools/jimos_sdk.py, exported into build/sdk when missing or stale): build writes DIR/build/ID-VERSION.jmod

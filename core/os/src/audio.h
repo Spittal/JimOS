@@ -52,9 +52,9 @@ int jim_audio_settling(void);
 /* ADR 0012: an action from the host (the shell's keys; JIM_ACTION_*, or state.h's host types): 0, or -1 if the queue
  * is full. And the transport's state as published, a consistent copy. Main loop. */
 int jim_audio_post(uint8_t type, int32_t value);
-/* E283: a channel's whole play style asked for (a sound loaded): 0, or -1 (try again next pass). Main loop. */
-int jim_audio_play_style_all(unsigned channel, const q15 *values, unsigned count, const jim_play_shapes *shapes);
-/* E292: the synth channel's curve, or its tuning, asked for (the play-style service; main loop): staged for the
+/* E283: a channel's whole expression asked for (a sound loaded): 0, or -1 (try again next pass). Main loop. */
+int jim_audio_expression_all(unsigned channel, const q15 *values, unsigned count, const jim_play_shapes *shapes);
+/* E292: the synth channel's curve, or its tuning, asked for (the expression service; main loop): staged for the
  * reducer and posted. The shape is one jim_curve_ok or jim_tuning_ok passed. 0, or -1 (the queue is full). */
 int jim_audio_play_curve(const jim_curve *curve);
 int jim_audio_play_tuning(const jim_tuning *tuning);

@@ -17,8 +17,8 @@
  *     MODU  a modulator (2026-12-04), in the list's order: as MODL (`place` its row, 0..7), then u8 off, i8 its
  *           target's place in this sound (0 the source, 1..8 an effect; -1 none), i8 the target's parameter (-1 none),
  *           i8 the target's unit (-1: this sound's; a unit: that unit's place, as the master's modulators may)
- *     VOIC  the synth channel's play style (T2, ADR 0009; optional): u8 count (8), its first eight settings as q15
- *           (i16). E292: the first four are the play-style page's own knobs; a file with no CURV is from before the
+ *     VOIC  the synth channel's expression (T2, ADR 0009; optional): u8 count (8), its first eight settings as q15
+ *           (i16). E292: the first four are the expression page's own knobs; a file with no CURV is from before the
  *           envelope was a curve, and its curve is the classic one of those four (jim_curve_classic).
  *     VOI2  its settings from the ninth on (E293; optional): u8 count (1..8), the settings as q15 (i16). Without it
  *           they are at their defaults.
@@ -40,7 +40,7 @@
 
 #include <stdint.h>
 
-#include "jim/dsp/voice.h" /* the play style's shapes */
+#include "jim/dsp/voice.h" /* the expression's shapes */
 #include "jim/module.h"
 #include "jim/os.h"
 
@@ -91,8 +91,8 @@ typedef struct jim_sound {
     uint8_t count;   /* modules: the source first */
     uint8_t has_voice;                /* the voice bank is kept with the sound (a source playing the shared voice) */
     uint8_t voice_count;              /* how many of its settings the file had (8: VOIC alone); encoding writes them all */
-    int16_t voice[JIM_PLAY_STYLE_MAX]; /* its settings, q15 (jim/dsp/voice.h's order) */
-    uint8_t has_curve, has_tuning;    /* E292: the play style's shapes kept with it (a file from before has neither) */
+    int16_t voice[JIM_EXPRESSION_MAX]; /* its settings, q15 (jim/dsp/voice.h's order) */
+    uint8_t has_curve, has_tuning;    /* E292: the expression's shapes kept with it (a file from before has neither) */
     jim_curve curve;
     jim_tuning tuning;
     uint8_t has_drum_env;             /* E163: the dynamic envelope is kept with the sound (a drum) */

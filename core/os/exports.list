@@ -41,7 +41,7 @@ jim_drum_env_length
 jim_drum_env_set
 jim_drum_env_start
 
-[jim/dsp/curve.h] the envelope's curve: a play-style module makes one, an instrument's voices play it
+[jim/dsp/curve.h] the envelope's curve: an expression module makes one, an instrument's voices play it
 jim_curve_classic
 jim_curve_exp2_q16
 jim_curve_fall_factor

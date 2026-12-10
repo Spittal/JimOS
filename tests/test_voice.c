@@ -106,7 +106,7 @@ static void test_interp_exact(void)
 
 /* ---- the envelope ---- */
 
-/* The classic curve of four knobs (rise, fall, level, end), as JimOS's play-style page makes it. */
+/* The classic curve of four knobs (rise, fall, level, end), as JimOS's expression page makes it. */
 static void classic(jim_voices *vs, q15 rise, q15 fall, q15 level, q15 end)
 {
     jim_curve c;
@@ -864,7 +864,7 @@ static void test_edges(void)
     jim_voices_set_curve(&vs, &bad); /* a curve that isn't valid is not taken */
     CHECK_EQ_I(vs.curve.held, was.held);
     CHECK_EQ_I(vs.curve.rate[1], was.rate[1]);
-    jim_voices_set(&vs, JIM_VOICE_OWN_2, 1234); /* the play-style module's own: nothing is played by it */
+    jim_voices_set(&vs, JIM_VOICE_OWN_2, 1234); /* the expression module's own: nothing is played by it */
     CHECK_EQ_I(vs.curve.target[2], was.target[2]);
     jim_voices_set(&vs, JIM_VOICE_MODE, -1);
     CHECK_EQ_I(vs.mode, JIM_VOICE_POLY);

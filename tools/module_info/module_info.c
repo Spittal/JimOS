@@ -27,8 +27,8 @@ static const char *kind_name(uint32_t kind)
     case JIM_MODULE_CLOCK: return "clock";
     case JIM_MODULE_UTILITY: return "utility";
     case JIM_MODULE_DRUM: return "drum";
-    case JIM_MODULE_SYNTH_PLAY_STYLE: return "synth-play-style";
-    case JIM_MODULE_DRUM_PLAY_STYLE: return "drum-play-style";
+    case JIM_MODULE_SYNTH_EXPRESSION: return "synth-expression";
+    case JIM_MODULE_DRUM_EXPRESSION: return "drum-expression";
     case JIM_MODULE_MASTER: return "master";
     default: return "unknown";
     }

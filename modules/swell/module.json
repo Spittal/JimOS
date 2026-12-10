@@ -2,15 +2,15 @@
   "schema": 1,
   "id": "org.jimos.swell",
   "version": "1.0.0",
-  "kind": "synth-play-style",
+  "kind": "synth-expression",
   "abi": 1,
   "name": "swell",
-  "description": "An example play style: a delay, a soft rise, a pulse while the key is held, a release. Its envelope is a curve, not an ADSR.",
+  "description": "An example expression: a delay, a soft rise, a pulse while the key is held, a release. Its envelope is a curve, not an ADSR.",
   "license": "MIT",
   "authors": [
     "JimOS contributors"
   ],
   "capabilities": [
-    "play-style"
+    "expression"
   ]
 }

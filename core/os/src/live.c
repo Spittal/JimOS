@@ -41,7 +41,7 @@ static struct {
 } live;
 
 /* The places kept beside the sounds: each channel's note effect, the clock, the mixer and the tape (its settings),
- * the master module (E300) and each channel's play-style page (E283). */
+ * the master module (E300) and each channel's expression page (E283). */
 static const struct {
     uint8_t unit, place;
 } places[] = { { JIM_UNIT_SYNTH, JIM_NOTE_PLACE }, { JIM_UNIT_DRUM, JIM_NOTE_PLACE }, { JIM_UNIT_CLOCK, 0 },
@@ -126,7 +126,7 @@ JIM_COLD static uint32_t signature(void)
         const int now = jim_sounds_current(unit);
         uint32_t h = mix(0x811C9DC5u, &now, sizeof now);
         h = mix_chain(h, unit, 0u);
-        int16_t voice[JIM_PLAY_STYLE_MAX];
+        int16_t voice[JIM_EXPRESSION_MAX];
         static jim_play_shapes shapes JIM_OS_SLOW; /* E292: its curve and tuning (big: not on the stack) */
         jim_os_voice_bank(unit, voice, &shapes.curve, &shapes.tuning);
         h = mix(h, voice, sizeof voice);
@@ -330,7 +330,7 @@ JIM_COLD static const jim_module *module_named(jim_unit unit, unsigned place, co
     }
     const jim_module *list[16];
     const uint32_t kinds[5] = { JIM_MODULE_NOTE, JIM_MODULE_CLOCK, JIM_MODULE_MASTER,
-                                JIM_MODULE_SYNTH_PLAY_STYLE, JIM_MODULE_DRUM_PLAY_STYLE };
+                                JIM_MODULE_SYNTH_EXPRESSION, JIM_MODULE_DRUM_EXPRESSION };
     for (unsigned k = 0; k < 5u; k++) {
         const unsigned n = jim_audio_catalogue_of(kinds[k], list, 16u);
         for (unsigned i = 0; i < n; i++) {

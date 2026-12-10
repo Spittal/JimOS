@@ -16,7 +16,7 @@
 #include <stdint.h>
 
 #include "jim/date.h" /* a time the clock may be set to */
-#include "jim/dsp/voice.h" /* the play style's shapes: jim_curve, jim_tuning */
+#include "jim/dsp/voice.h" /* the expression's shapes: jim_curve, jim_tuning */
 #include "jim/hal.h" /* the band of the radio */
 #include "jim/module.h"
 
@@ -76,13 +76,13 @@ typedef struct jim_action {
  * of day, jim/date.h's jim_date_pack (a real date, 2011-01-01 to 2099-09-18; anything else refused). It changes no
  * state: the main loop hands it to the platform, and the time service's state follows what the clock then reads. */
 #define JIM_ACTION_HOST_TIME_SET (JIM_ACTION_COUNT + 8)
-/* The play style's (E283; the play-style service's request, and the core's own): one setting of a channel's,
- * JIM_PLAY_STYLE_ACTION(channel, setting, value): refused for a channel or a setting there isn't, the value kept
+/* The expression's (E283; the expression service's request, and the core's own): one setting of a channel's,
+ * JIM_EXPRESSION_ACTION(channel, setting, value): refused for a channel or a setting there isn't, the value kept
  * within 0..Q15_MAX. And the core's alone (a sound loaded): a channel's whole row at once, taken from
  * jim_state_work's `style_staged` (the value: the channel). */
-#define JIM_ACTION_HOST_PLAY_STYLE (JIM_ACTION_COUNT + 9)
-#define JIM_ACTION_HOST_PLAY_STYLE_ALL (JIM_ACTION_COUNT + 10)
-/* E292: the synth channel's shapes, the core's alone to post (the play-style service's set_curve and set_tuning
+#define JIM_ACTION_HOST_EXPRESSION (JIM_ACTION_COUNT + 9)
+#define JIM_ACTION_HOST_EXPRESSION_ALL (JIM_ACTION_COUNT + 10)
+/* E292: the synth channel's shapes, the core's alone to post (the expression service's set_curve and set_tuning
  * stage the shape and post these; a sound loaded brings its shapes with its row, _ALL): the envelope's curve, or the
  * tuning, taken from jim_state_work's `shapes_staged[JIM_SHAPES_ASKED]` if it is valid (jim_curve_ok, jim_tuning_ok),
  * else nothing changes. The value isn't used. */
@@ -107,10 +107,10 @@ typedef struct jim_midi_out {
     volatile uint32_t dropped; /* found it full: the audio path's */
     uint32_t word[JIM_MIDI_OUT];
 } jim_midi_out;
-#define JIM_PLAY_STYLE_ACTION(channel, setting, value)                                                             \
+#define JIM_EXPRESSION_ACTION(channel, setting, value)                                                             \
     ((int32_t)(((uint32_t)(channel) << 24) | ((uint32_t)(setting) << 16) | ((uint32_t)(value) & 0xFFFFu)))
-#define JIM_PLAY_STYLE_CHANNELS 2u /* 0 the synth channel's, 1 the drum channel's */
-/* E292: the synth channel's shapes beside its row (jim/module.h, "the play style"): the envelope's curve and the
+#define JIM_EXPRESSION_CHANNELS 2u /* 0 the synth channel's, 1 the drum channel's */
+/* E292: the synth channel's shapes beside its row (jim/module.h, "the expression"): the envelope's curve and the
  * tuning. Staged in two places: a module's request, and a sound's (with its row). */
 typedef struct jim_play_shapes {
     jim_curve curve;
@@ -153,12 +153,12 @@ typedef struct jim_state_work {
     int32_t radio_value;
     uint8_t clock;          /* E278: a TIME_SET came: `clock_value` for the main loop to hand to the platform (the last) */
     int32_t clock_value;
-    /* E283: each channel's play style, the core's (jim/module.h's jim_play_style_status says what the settings are);
+    /* E283: each channel's expression, the core's (jim/module.h's jim_expression_status says what the settings are);
      * `style_changed`: bit `channel` when one of its settings changed, for the publisher. `style_staged`: where the
-     * main loop leaves a whole row before it posts JIM_ACTION_HOST_PLAY_STYLE_ALL (the caller's; may be null). */
-    q15 style[JIM_PLAY_STYLE_CHANNELS][JIM_PLAY_STYLE_MAX];
+     * main loop leaves a whole row before it posts JIM_ACTION_HOST_EXPRESSION_ALL (the caller's; may be null). */
+    q15 style[JIM_EXPRESSION_CHANNELS][JIM_EXPRESSION_MAX];
     uint8_t style_changed;
-    const volatile q15 (*style_staged)[JIM_PLAY_STYLE_MAX];
+    const volatile q15 (*style_staged)[JIM_EXPRESSION_MAX];
     /* E292: the synth channel's curve and tuning: the state's (the caller's memory, big and read only when it
      * changes, so not in fast memory; null: none kept), and where the main loop stages one (JIM_SHAPES_STAGED of
      * them; may be null). */
@@ -167,7 +167,7 @@ typedef struct jim_state_work {
     jim_midi_out *midi_out; /* E313: where a MIDI_SEND goes (the caller's memory; null: nowhere) */
 } jim_state_work;
 
-/* How many settings a channel's play style has, and each one's value at start (as the pages' grid of 101 has the
+/* How many settings a channel's expression has, and each one's value at start (as the pages' grid of 101 has the
  * instruments' defaults: n * Q15_MAX / 100, rounded down). */
 unsigned jim_state_style_count(unsigned channel);
 q15 jim_state_style_initial(unsigned channel, unsigned setting);

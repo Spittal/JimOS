@@ -27,12 +27,12 @@ extern jim_input_status jim_service_input;
 extern jim_output_status jim_service_output;
 /* The transport's (E257): the audio path's alone, published from the reducer's before each chunk under its serial. */
 extern jim_transport_status jim_service_transport;
-/* E283: each channel's play style (0 the synth's, 1 the drum's), published by the audio path when one changes. */
-extern jim_play_style_status jim_service_play_style[2];
+/* E283: each channel's expression (0 the synth's, 1 the drum's), published by the audio path when one changes. */
+extern jim_expression_status jim_service_expression[2];
 /* E292: the synth channel's curve and tuning (the state's own copy: the reducer writes it before a chunk, the
  * status points into it). */
 extern jim_play_shapes jim_service_play_shapes;
-/* The channel whose play style a module of this type reads or shows (0, 1), or -1: none. */
+/* The channel whose expression a module of this type reads or shows (0, 1), or -1: none. */
 int jim_services_style_channel(uint32_t kind);
 /* The screen's and the system's (E258, E259): the main loop's. */
 extern jim_screen_status jim_service_screen;
@@ -80,7 +80,7 @@ enum {
     JIM_ASK_SAMPLES_COUNT,    /* text: the folder */
     JIM_ASK_SAMPLES_ENTRY,    /* text: the folder; p: a jim_sample_entry of the module's; a: the index */
     JIM_ASK_SAMPLES_READ,     /* text: the path; p: where to; a: the frame; b: bytes at most */
-    JIM_ASK_PLAY_CURVE,       /* E292: p: a jim_curve of the module's (the play-style service's set_curve) */
+    JIM_ASK_PLAY_CURVE,       /* E292: p: a jim_curve of the module's (the expression service's set_curve) */
     JIM_ASK_PLAY_TUNING,      /* p: a jim_tuning of the module's */
     JIM_ASK_SONG_FETCH,       /* E302: the tracks service's song. p: the offset `at`; a: the chunk, bit 31 urgent; b: bytes */
     JIM_ASK_SONG_KEEP,        /* p: at; a: the chunk; b: bytes */
