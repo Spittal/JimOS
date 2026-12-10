@@ -675,6 +675,7 @@ static void test_still(void)
     send(JIM_EVENT_TAP, 3, 0, 0, 0); /* bounce off */
     run(88200, 0);
     CHECK(note_is("tape.meter", "0"));
+    CHECK(!jim_engine_tape.animating(state)); /* E307: and the page settles (its meter fell to 0, not short of it) */
 }
 
 /* Stop runs the reels down (the owner, 2026-12-03: "like the weight of a vinyl deck"): from normal speed the tape

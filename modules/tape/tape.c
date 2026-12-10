@@ -1673,7 +1673,10 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
             s->transport = STOPPED; /* the tape's end */
         }
     }
-    s->meter = meter;
+    /* E307: below 128 (-48 dB, the meter's floor: jim_ui_meter_db draws nothing there) it is 0. Its fall (frames/4096
+     * of it a block) stops short of 0 at small values, and a meter that isn't 0 keeps the page animating: a stopped
+     * tape drew its whole page every frame for nothing. */
+    s->meter = meter < 128 ? 0 : meter;
     if (!rec) {
         rec_commit(s);
     }
