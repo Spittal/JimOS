@@ -12349,3 +12349,62 @@ tape-level, tape-level-turned, tape-recorded, toad-oo, toad-singing. tape_level.
 29 -> 34 (of 48); midi.jss expects `90 3c 7f` from the keyboard.
 
 **Result.** `scripts/check.sh --device` passes.
+
+## E295: The play-style page's three pages: envelope, notes, tuning (2026-12-09, play-style lane)
+
+**Question.** E293 gave the synth's play style seven more settings and a tuning. Where do they go on T2, keeping the
+first page as it is?
+
+**What the guide says.** The OP-1 guide v2.2 has no convention for a page with more than a shift layer: its synth
+pages are one screen each, shift giving a second row. So the first page stays as it is and the rest follows the UI
+kit's own rule for more values than eight (docs/plans/ui-kit.md): pages, turned by a click of an encoder, each with
+a shift row.
+
+**Layout** (`modules/playstyle`; blue, green, white, orange; the click of orange goes on a page, the click of blue
+goes back; opening T2 always shows the first):
+
+| page | row | blue | green | white | orange |
+|---|---|---|---|---|---|
+| 1 envelope | | attack | decay | sustain | release |
+| | shift | play mode | glide | unison | bend range |
+| 2 notes | | voices (1 to 8) | priority (last, lowest, highest) | glide on (always, legato) | glide by (time, rate) |
+| | shift | velocity (0 to 100 %) | vel times (-100 to +100 %) | key level (-100 to +100 %) | key times (-100 to +100 %) |
+| 3 tuning | | note (c to b) | cents (that note, 1 a detent, a semitone either way) | a (400.0 to 480.0 Hz, 1 Hz a detent) | scale (equal, just, pythagorean, meantone, werckmeister; "custom" once a note is moved) |
+| | shift | - | fine cents (0.1 a detent) | fine a (0.1 Hz a detent) | root (c to b) |
+
+Pictures, with the UI kit: the notes page draws the voices as eight squares (the count lit), the priority as three
+keys with the one that wins lit, glide on and glide by as two small glides; its shift row draws each of the four as
+a line whose slope is the amount (flat: none). The tuning page draws the twelve notes as bars about a zero line
+(up: sharp), the current note lit and a mark under it. Three small squares at the top right of every page show
+which page it is; they are the one thing added to the first page (so m5-voice, play-style-mode and sampler-voice
+changed: looked at, the dots only).
+
+The values are recorded for sessions as `voice.<name>` (spaces as `_`: `voice.play_mode`, `voice.bend_range`,
+`voice.key_level`), `voice.page` and `voice.layer` (envelope, play mode, notes, touch, tuning, tuning fine).
+
+**The tuning** is the core's (E293), kept per sound. The page holds a copy to change and asks for it whole from
+`background()`; it takes the state's whenever the shapes changed there (a sound loaded). A scale is a table of
+twelve distances from equal temperament written from the root; the scale's name is found again from the twelve
+when a sound is loaded, so nothing but the tuning is stored. The four tables were checked against their ratios
+(five-limit just; fifths of 3:2; quarter-comma meantone, fifth 696.58 cents; Werckmeister III), each to a tenth of
+a cent. The page uses `jim_curve_exp2_q16` to show the reference in hertz: one export more (105).
+
+**Drums** (`modules/drumstyle`): unchanged. Of the new settings none applies as built. Note priority, glide, key
+tracking, the voice count and tuning are about notes on a pitch; a drum key is a sound, not a pitch. The envelope
+curve does not apply either: the drum channel's play style is the dynamic envelope over each hit (its four
+settings). Only the velocity amount would mean something for drums, and the drum instruments apply velocity
+themselves, not through shared code: it would need a fifth drum setting and each drum instrument reading it. Not
+built: for the owner, with the drum kit's headroom (E294).
+
+**Numbers** (the module file's own, from mkjmod, Blackfin): org.jimos.playstyle 12262 bytes (code 6036, rodata
+1688); stacks init 16, handle_event 152 (of 276), background 124 (of 128), draw 380 (of 1288). All of it is off the
+audio path (`JIM_COLD`): L1 unchanged (code 2504 free, A 764, B 392), the stack's worst case unchanged (3676 of
+4080, 404 free). No audio golden changed; no benchmark figure moved (the page is not in a `process`).
+
+**Tests.** `modules/playstyle/tests/test_playstyle.c`: the pages and their controls, the tuning (a scale from a
+root, a note moved makes it custom, the reference in hertz and back). `tests/ui/play_style_pages.jss`: the pages,
+the voice count heard (one voice: the second key takes it; five: all sound), the touch row, a just scale, A 432,
+a root, the help, the first page on reopening, and each sound keeping its own. New goldens play-style-notes,
+play-style-touch, play-style-tuning, play-style-tuning-fine: looked at.
+
+**Result.** `scripts/check.sh --device` and `./jimos test` (81 sessions) pass.

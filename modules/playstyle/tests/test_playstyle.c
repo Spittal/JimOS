@@ -75,15 +75,15 @@ static void test_format(void)
     CHECK(shows(JIM_HOST_RELEASE, "voice.release", JIM_VOICE_BAR(30), "49 ms"));
     CHECK(shows(JIM_HOST_SUSTAIN, "voice.sustain", JIM_CURVE_INITIAL_LEVEL, "70%"));
     CHECK(shows(JIM_HOST_SUSTAIN, "voice.sustain", Q15_MAX, "100%"));
-    CHECK(shows(JIM_VOICE_MODE, "voice.play mode", 0, "poly"));
-    CHECK(shows(JIM_VOICE_MODE, "voice.play mode", 10922, "mono"));
-    CHECK(shows(JIM_VOICE_MODE, "voice.play mode", 21845, "legato"));
-    CHECK(shows(JIM_VOICE_MODE, "voice.play mode", Q15_MAX, "unison"));
+    CHECK(shows(JIM_VOICE_MODE, "voice.play_mode", 0, "poly"));
+    CHECK(shows(JIM_VOICE_MODE, "voice.play_mode", 10922, "mono"));
+    CHECK(shows(JIM_VOICE_MODE, "voice.play_mode", 21845, "legato"));
+    CHECK(shows(JIM_VOICE_MODE, "voice.play_mode", Q15_MAX, "unison"));
     CHECK(shows(JIM_VOICE_GLIDE, "voice.glide", 0, "off"));
     CHECK(shows(JIM_VOICE_GLIDE, "voice.glide", 16384, "100 ms"));
     CHECK(shows(JIM_VOICE_DETUNE, "voice.unison", JIM_VOICE_INITIAL_DETUNE, "15 cents"));
-    CHECK(shows(JIM_VOICE_BEND_RANGE, "voice.bend range", JIM_VOICE_INITIAL_BEND_RANGE, "2 st"));
-    CHECK(shows(JIM_VOICE_BEND_RANGE, "voice.bend range", Q15_MAX, "24 st"));
+    CHECK(shows(JIM_VOICE_BEND_RANGE, "voice.bend_range", JIM_VOICE_INITIAL_BEND_RANGE, "2 st"));
+    CHECK(shows(JIM_VOICE_BEND_RANGE, "voice.bend_range", Q15_MAX, "24 st"));
 }
 
 /* The descriptor: a page of its type, every setting named and endless (the core keeps the values), no sound. */
@@ -129,10 +129,10 @@ static void test_draw(void)
     jim_ui_begin();
     jim_engine_playstyle.draw(state, &screen);
     CHECK(jim_str_equal(recorded("voice.layer"), "play mode"));
-    CHECK(jim_str_equal(recorded("voice.play mode"), "legato"));
+    CHECK(jim_str_equal(recorded("voice.play_mode"), "legato"));
     CHECK(jim_str_equal(recorded("voice.glide"), "off"));
     CHECK(jim_str_equal(recorded("voice.unison"), "15 cents"));
-    CHECK(jim_str_equal(recorded("voice.bend range"), "2 st"));
+    CHECK(jim_str_equal(recorded("voice.bend_range"), "2 st"));
     shift(0);
     /* the extremes draw without leaving the screen's rows (the canvas clips; nothing to see but no fault) */
     for (unsigned s = 0; s < PAGE_SETTINGS; s++) {
@@ -242,10 +242,171 @@ static void test_curve(void)
     CHECK(style.curves_set > 300);
 }
 
+static const char *drawn(const char *name)
+{
+    jim_ui_begin();
+    jim_engine_playstyle.draw(state, &screen);
+    return recorded(name);
+}
+
+/* E295: the pages. An orange click goes on, a blue click back; the notes page's two rows are the settings since
+ * E293, each a request to the core as the first page's; the page opened is the first again. */
+static void test_pages(void)
+{
+    fresh();
+    CHECK(jim_str_equal(drawn("voice.page"), "envelope"));
+    CHECK(jim_str_equal(jim_engine_playstyle.controls(state)->taps[3], "notes"));
+    send(JIM_EVENT_TAP, 0, 0, 0); /* nowhere to go back to */
+    CHECK(jim_str_equal(drawn("voice.page"), "envelope"));
+    send(JIM_EVENT_TAP, 0, 3, 0);
+    CHECK(jim_str_equal(drawn("voice.page"), "notes"));
+    CHECK(jim_str_equal(recorded("voice.layer"), "notes"));
+    CHECK(jim_str_equal(jim_engine_playstyle.controls(state)->params[0].name, "voices"));
+    CHECK(jim_str_equal(jim_engine_playstyle.controls(state)->taps[0], "envelope"));
+    CHECK(jim_str_equal(recorded("voice.voices"), "8"));
+    CHECK(jim_str_equal(recorded("voice.priority"), "last"));
+    CHECK(jim_str_equal(recorded("voice.glide_on"), "always"));
+    CHECK(jim_str_equal(recorded("voice.glide_by"), "time"));
+    send(JIM_EVENT_TURN, 0, 0, -3);
+    send(JIM_EVENT_TURN, 0, 1, 1);
+    send(JIM_EVENT_TURN, 0, 2, 5); /* past its end: the end */
+    send(JIM_EVENT_TURN, 0, 3, 1);
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_COUNT], 4 * Q15_MAX / 7);
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_PRIORITY], Q15_MAX / 2);
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_GLIDE_WHEN], Q15_MAX);
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_GLIDE_KIND], Q15_MAX);
+    CHECK_EQ_I(style.state.setting[JIM_HOST_ATTACK], jim_voice_initial[0]); /* not the first page's */
+    CHECK(jim_str_equal(drawn("voice.voices"), "5"));
+    CHECK(jim_str_equal(recorded("voice.priority"), "lowest"));
+    CHECK(jim_str_equal(recorded("voice.glide_on"), "legato"));
+    CHECK(jim_str_equal(recorded("voice.glide_by"), "rate"));
+    shift(1);
+    CHECK(jim_str_equal(drawn("voice.layer"), "touch"));
+    CHECK(jim_str_equal(recorded("voice.velocity"), "100%"));
+    CHECK(jim_str_equal(recorded("voice.vel_times"), "off"));
+    CHECK(jim_str_equal(recorded("voice.key_level"), "off"));
+    CHECK(jim_str_equal(recorded("voice.key_times"), "off"));
+    send(JIM_EVENT_TURN, 0, 4, -30);
+    send(JIM_EVENT_TURN, 0, 5, 20);
+    send(JIM_EVENT_TURN, 0, 6, -25);
+    send(JIM_EVENT_TURN, 0, 7, 50);
+    CHECK(jim_str_equal(drawn("voice.velocity"), "70%"));
+    CHECK(jim_str_equal(recorded("voice.vel_times"), "+40%"));
+    CHECK(jim_str_equal(recorded("voice.key_level"), "-50%"));
+    CHECK(jim_str_equal(recorded("voice.key_times"), "+100%"));
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_KEY_TIME], Q15_MAX);
+    send(JIM_EVENT_TURN, 0, 5, -20); /* back to none: the centre exactly */
+    CHECK_EQ_I(style.state.setting[JIM_VOICE_VELOCITY_TIME], JIM_VOICE_CENTRE);
+    shift(0);
+    send(JIM_EVENT_TAP, 0, 3, 0);
+    CHECK(jim_str_equal(drawn("voice.page"), "tuning"));
+    send(JIM_EVENT_TAP, 0, 3, 0); /* the last page */
+    CHECK(jim_str_equal(drawn("voice.page"), "tuning"));
+    send(JIM_EVENT_TAP, 0, 0, 0);
+    CHECK(jim_str_equal(drawn("voice.page"), "notes"));
+    send(JIM_EVENT_TAP, 0, 3, 0);
+    send(JIM_EVENT_SHOWN, 0, 0, 1); /* opened again: the first page */
+    CHECK(jim_str_equal(drawn("voice.page"), "envelope"));
+    CHECK_EQ_I(style.refused, 0);
+}
+
+/* E295: the tuning page. A scale is written into the twelve offsets from its root; a note's cents change it alone;
+ * A's frequency is the reference; each change is asked of the core at the next background(), and a tuning that
+ * comes from the core (a sound loaded) is the one shown. */
+static void test_tuning(void)
+{
+    static const int16_t just[12] = { 0, 117, 39, 156, -137, -20, -98, 20, 137, -156, 176, -117 };
+    fresh();
+    jim_engine_playstyle.background(state);
+    send(JIM_EVENT_TAP, 0, 3, 0);
+    send(JIM_EVENT_TAP, 0, 3, 0);
+    CHECK(jim_str_equal(drawn("voice.scale"), "equal"));
+    CHECK(jim_str_equal(recorded("voice.note"), "a"));
+    CHECK(jim_str_equal(recorded("voice.cents"), "0.0"));
+    CHECK(jim_str_equal(recorded("voice.a"), "440.0 hz"));
+    const uint32_t asked = style.curves_set;
+    send(JIM_EVENT_TURN, 0, 3, 1);
+    CHECK_EQ_I(style.curves_set, asked); /* not from an event */
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, asked + 1);
+    for (int i = 0; i < 12; i++) {
+        CHECK_EQ_I(style.tuning.offset[i], just[i]);
+    }
+    CHECK(jim_str_equal(drawn("voice.scale"), "just"));
+    CHECK(jim_str_equal(recorded("voice.cents"), "-15.6"));
+    shift(1);
+    send(JIM_EVENT_TURN, 0, 7, 2); /* the root: d */
+    shift(0);
+    jim_engine_playstyle.background(state);
+    for (int i = 0; i < 12; i++) {
+        CHECK_EQ_I(style.tuning.offset[(i + 2) % 12], just[i]);
+    }
+    jim_engine_playstyle.background(state);
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, asked + 2); /* asked once a change */
+    send(JIM_EVENT_TURN, 0, 0, -9); /* the note: c */
+    send(JIM_EVENT_TURN, 0, 1, 3);  /* three cents up */
+    shift(1);
+    send(JIM_EVENT_TURN, 0, 5, -4); /* and four tenths down */
+    shift(0);
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.tuning.offset[0], just[10] + 26);
+    CHECK(jim_str_equal(drawn("voice.scale"), "custom"));
+    CHECK(jim_str_equal(recorded("voice.note"), "c"));
+    CHECK(jim_str_equal(recorded("voice.cents"), "+20.2"));
+    send(JIM_EVENT_TURN, 0, 1, -500); /* a semitone either way at most */
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.tuning.offset[0], -1000);
+    send(JIM_EVENT_TURN, 0, 3, 1); /* from custom, a turn up: the first scale */
+    jim_engine_playstyle.background(state);
+    CHECK(jim_str_equal(drawn("voice.scale"), "equal"));
+    for (int i = 0; i < 12; i++) {
+        CHECK_EQ_I(style.tuning.offset[i], 0);
+    }
+    /* A: a hertz a detent, a tenth with shift; 432 Hz is a reference of -31.8 cents */
+    send(JIM_EVENT_TURN, 0, 2, -8);
+    jim_engine_playstyle.background(state);
+    CHECK(jim_str_equal(drawn("voice.a"), "432.0 hz"));
+    CHECK(style.tuning.reference >= -319 && style.tuning.reference <= -317);
+    shift(1);
+    send(JIM_EVENT_TURN, 0, 6, 5);
+    CHECK(jim_str_equal(drawn("voice.fine_a"), "432.5 hz"));
+    send(JIM_EVENT_TURN, 0, 6, -5);
+    shift(0);
+    send(JIM_EVENT_TURN, 0, 2, 8);
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.tuning.reference, 0);
+    send(JIM_EVENT_TURN, 0, 2, -100); /* its ends */
+    CHECK(jim_str_equal(drawn("voice.a"), "400.0 hz"));
+    send(JIM_EVENT_TURN, 0, 2, 200);
+    CHECK(jim_str_equal(drawn("voice.a"), "480.0 hz"));
+    send(JIM_EVENT_TURN, 0, 2, -40);
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.tuning.reference, 0);
+    CHECK_EQ_I(style.refused, 0);
+    /* a tuning from the core (a sound loaded): shown, its scale and root found */
+    jim_tuning loaded = { { 0 }, 79, 0 };
+    static const int16_t pythagorean[12] = { 0, 137, 39, -59, 78, -20, 117, 20, 156, 59, -39, 98 };
+    for (int i = 0; i < 12; i++) {
+        loaded.offset[(i + 7) % 12] = pythagorean[i];
+    }
+    CHECK_EQ_I(jim_play_style_host_set_tuning(&style, &loaded), 0);
+    const uint32_t before = style.curves_set;
+    jim_engine_playstyle.background(state);
+    CHECK_EQ_I(style.curves_set, before); /* taken, not asked back */
+    CHECK(jim_str_equal(drawn("voice.scale"), "pythagorean"));
+    CHECK(jim_str_equal(recorded("voice.a"), "442.0 hz"));
+    shift(1);
+    CHECK(jim_str_equal(drawn("voice.root"), "g"));
+    shift(0);
+}
+
 int main(void)
 {
     test_print("test_playstyle\n");
     RUN(test_curve);
+    RUN(test_pages);
+    RUN(test_tuning);
     RUN(test_format);
     RUN(test_descriptor);
     RUN(test_draw);
