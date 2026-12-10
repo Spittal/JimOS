@@ -587,11 +587,21 @@ What is true now:
     `.persist`, the code or the arena), user-writable only while a call of
     that module is the one being made (CPLB_USER_WR, PRM rev 2.2 Figure
     6-24, p6-63), and for no other module's call;
-  - the call's context page: its exchange and its stack;
-  - during its `draw` or `visual` only, the draw window (the arena's second
-    MB): its canvas's list and the UI kit's working state (E234).
+  - the call's context: its exchange and its stack (the audio path's a
+    4 KB page; the main loop's the arena's second MB, E331);
+  - during any of its main-loop calls, the draw window (the rest of that
+    MB): its canvas's list and the UI kit's working state (E234), scratch
+    the core sets up anew for each drawing call and checks after it.
 
   A write anywhere else is an exception.
+- **Its stack is its own, and its only stack limit** (E331; the owner,
+  2026-12-10: "limiting right now feels premature"). The audio path's user
+  stack is 1248 bytes, the main loop's 256 KB, each at the bottom of its
+  context with a guard page below that no module is ever given: a stack run
+  past its end is a fault there (PRM rev 2.2 p6-63, Table 4-13 p4-43), and
+  the module is stopped as for any fault. Nothing else is written. A
+  privileged module runs on the core's stack, and `mkjmod` and the loader
+  hold it to `JIM_MODFILE_STACKS`, so the image's stack check stays true.
 - **It has a budget.** The core timer (HRM rev 1.2 ch. 11) stops a callback
   that runs over it:
   - from the audio path, 400 000 cycles (a third of a block);
