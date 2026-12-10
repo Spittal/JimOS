@@ -1,10 +1,10 @@
-# ADR 0019: Module files run isolated unless the owner grants them privileges
+# ADR 0019: Module files run isolated unless their manifest says privileged
 
 **Status:** accepted 2026-12-08. The owner chose option B below: "every module runs isolated by default; a module can
 be privileged", "manifest asks, owner grants", and on SAFETY.md S10 as rewritten for it: "This is fine". Proposed the
 same day (the owner: "Loaded code needs a safety rule ... we should do the work to make sure that these modules are
 safe ... I want modules to be super performant"). Built and measured on the unit: E220-E224; hardened: E250-E255,
-E267, E268.
+E267, E268. **Amended 2026-12-09** ("The manifest says, and that is all", below): the owner's grant is gone (E276).
 
 ## Context
 
@@ -34,14 +34,32 @@ Hardware Reference rev 1.2):
 JimOS's own code does (direct calls, memory by role, no isolation cost). "Privileged" is the word everywhere, never
 "trusted".
 
-**Manifest asks, owner grants.** `module.json` may carry `"privileged": true` (ADR 0016's table; the `.jmod` header's
-requests word, bytes 120-123, bit 0). It takes effect only when the owner grants it, by `jimos module install FILE
---privileged`, `jimos module grant ID` (`revoke ID` takes it back), or a yes on the unit the first time a module asking
-for them loads (a pop-up as delete's: orange grants, blue or any other key keeps it isolated, no answer in 30 s is a
-no; a file declined isn't asked again until it changes). JimOS's default set ships granted: the seeder grants each file
-it writes or finds the same (`seed_grant`, modules.c). A grant is a module's id **and its file's CRC-32**, kept in the
-storage's `system/privileged` ("<crc> <id>" a line, core/os/src/privilege.c), read at start and whenever the storage
-changes: a module whose grant came or went loads again at once. A replaced file has none until granted again.
+**The manifest says, and that is all** (amended 2026-12-09, E276). As first accepted this was "manifest asks, owner
+grants": `"privileged": true` took effect only with the owner's grant (`install --privileged`, `jimos module grant`,
+a yes on the unit, `push --privileged`), bound to the file's CRC-32 and kept in the storage's `system/privileged`.
+The owner removed the grant: "I actually think that privileged should also just be in the manifest. I think it's
+totally fine. For the user to read that in a description of the module before they download and install it ... only
+request privilege access if you absolutely need to, I think it should be treated just like grants and just be
+privileged: true. But [as] in Docker, it should be highly advised against if you don't need it."
+
+- `module.json` may carry `"privileged": true` (ADR 0016's table; the `.jmod` header's requests word, bytes 120-123,
+  bit 0). **A file that says so loads privileged, however it arrives** (install, push, a file dropped in `modules/`);
+  any other loads isolated. Nothing is asked on the unit and nothing is kept: `system/privileged` is no longer read
+  or written (one left on a unit from before stays where it is).
+- **It is highly advised against.** Isolated is the default and what a module should ship as. Privileged is for a
+  module that can't run isolated yet (point 8 below). What it gives up: a fault in a privileged module restarts the
+  unit, where an isolated one is stopped and the rest plays on; and nothing fences it from the hardware (SAFETY.md
+  S10).
+- **Only the modules that need it say it.** Of JimOS's default set: the tape, the mixer, the recorder and the
+  utilities (point 8), and the sample library's page (it reads the samples service at once while drawing, which an
+  isolated module can't yet: E276). Every other default module ships and runs isolated.
+- **A module that needs it and doesn't say it is refused**, with the reason and the line to add ("a tape's tracks
+  are the core's memory"; "it needs "privileged": true in its module.json").
+- **The tools say it plainly.** `jimos module install`, `info` and `list` print "privileged: runs outside isolation"
+  before anything else about the file, with the author's reason when the manifest gives one (`"privileged_reason"`,
+  optional: the owner, "I trust the module developers and the discerning people who install these things").
+  `jimos module check` and the build warn, without failing, when a module declares it and its kind and flags could
+  run isolated. The stack's second page shows it on the unit.
 
 ### The isolated call
 
@@ -126,12 +144,10 @@ changes: a module whose grant came or went loads again at once. A replaced file 
    A module's own windows are real memory, so its CPLBs already keep it from causing one; this closes the case all
    the same. The async banks' instruction CPLBs lost their user bit: a jump there is a protection exception.
 8. **What an isolated module can't be yet:** a tape, a mixer, a recorder or a utility, or have the tracks, album or
-   live-load flags (their core interfaces hand it pointers into the core's state). The loader refuses it, saying it
-   needs privileges and why.
-9. **A pushed copy, privileged** (E237). `jimos module push MODULE --privileged` (request 15's value 0x7E58, a
-   developer command from the owner's computer: SAFETY.md S5) loads that copy privileged: the owner's grant for it
-   alone, said in the log ("privileged: the owner's grant for this pushed copy"). Nothing is written to the grants;
-   power-off or the next push forgets it.
+   live-load flags (their core interfaces hand it pointers into the core's state). Such a module declares
+   `"privileged": true`; without it the loader refuses the file, saying why and what to add.
+9. **A pushed copy** is as any other file: privileged if its manifest says so (E276). E237's `push --privileged`
+   (request 15's value 0x7E58) and E275's `push --grant` (0x7E59) are gone; request 15 takes 0x7E57 alone.
 
 ### The file's check, before it loads (E250)
 
@@ -188,8 +204,9 @@ and, for drawing, the list's check and copy (about 20 % on a heavy page). For ch
 - SAFETY.md S10 (accepted 2026-12-08) is the rule; this ADR the design.
 - `.slow` is 4 MB smaller (the arena's first page); the bulk is 4 MB smaller (its second, E235): the tape's tracks
   27 MB, about 39 s of its eight tracks (was 45 s).
-- `jimos module push --privileged`, `install --privileged | grant | revoke | list | info`
-  (tools/jimos_module_loader.py).
+- `jimos module push | install | remove | list | info` (tools/jimos_module_loader.py); `grant`, `revoke`,
+  `--privileged` and `--grant` are gone (E276) and say so when used.
+- The default set runs isolated but for those that can't (E276): the costs below are what ships.
 - An isolated module's static data is in its own memory (E254): one copy for every place of it, as privileged. The
   ABI still says a module owns no memory: what a place needs is its state.
 

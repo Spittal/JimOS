@@ -80,9 +80,10 @@ function(jim_sim_test_jmod m version)
     DEPENDS jim_sim_${m} ${manifest} ${PROJECT_SOURCE_DIR}/tools/mkjmod.py VERBATIM)
   set(jim_sim_test_${m}_${version} ${out} PARENT_SCOPE)
 endfunction()
-# And, for the services' sessions (ADR 0020), files the seed never granted (another version: another CRC), so pushed they
-# run isolated: input_radio 1.0.1 (tests/ui/radio_isolated.jss); metronome 1.0.1 and safearea 1.0.1
-# (tests/ui/services_isolated.jss: the transport) and drive 3.0.0, whose manifest there declares "screen-set".
+# And, for the services' sessions (ADR 0020), other versions of files to push over the default set's: input_radio
+# 1.0.1 (tests/ui/radio_isolated.jss); metronome 1.0.1 (tests/ui/services_isolated.jss: the transport) and drive
+# 3.0.0, whose manifest there declares "screen-set". For tests/ui/privileges.jss (E276): the status utility under a
+# manifest that doesn't declare privileges (refused), and the drive under one that does without needing to.
 foreach(v drive:1.0.0 drive:1.0.1 delay:1.0.0 delay:1.0.1 chef:1.0.0 chef:1.0.1 chef:2.0.0 eq:1.0.0 halo:1.0.0
         input_radio:1.0.1 metronome:1.0.1)
   string(REPLACE ":" ";" mv ${v})
@@ -93,6 +94,10 @@ foreach(v drive:1.0.0 drive:1.0.1 delay:1.0.0 delay:1.0.1 chef:1.0.0 chef:1.0.1 
 endforeach()
 jim_sim_test_jmod(drive 3.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/drive_screen_set.json)
 list(APPEND jim_sim_test_jmods ${jim_sim_test_drive_3.0.0})
+jim_sim_test_jmod(status 9.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/status_not_privileged.json)
+list(APPEND jim_sim_test_jmods ${jim_sim_test_status_9.0.0})
+jim_sim_test_jmod(drive 4.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/drive_privileged.json)
+list(APPEND jim_sim_test_jmods ${jim_sim_test_drive_4.0.0})
 set(seed_old ${CMAKE_CURRENT_BINARY_DIR}/seed-old.bin)
 set(seed_new ${CMAKE_CURRENT_BINARY_DIR}/seed-new.bin)
 set(old_files ${jim_sim_test_drive_1.0.0} ${jim_sim_test_delay_1.0.0} ${jim_sim_test_chef_1.0.0} ${jim_sim_test_eq_1.0.0})

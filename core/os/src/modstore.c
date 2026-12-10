@@ -3,7 +3,7 @@
  * Every path this builds is "data/<id>/<name>": the id checked here (one folder's name: no '/', no leading '.'), the
  * name by the store's own rule for a file name (jim_store_name_ok: a-z, 0-9, space, '.', '_', '-', at most 24, not
  * starting with '.'), so nothing a module passes can name a file outside its folder: not "..", not a path, not
- * another module's folder, not system/privileged. The files go through the platform's storage calls (jim/hal.h),
+ * another module's folder, nothing of system/. The files go through the platform's storage calls (jim/hal.h),
  * which refuse TE-BOOT's files whatever the path (SAFETY.md S3). Main loop only: JIM_COLD. */
 #include "modstore.h"
 
@@ -104,6 +104,8 @@ JIM_COLD static void count(const char *id, jim_storage_status *status)
     int32_t named;
     if (status && path_of(id, 0) == 0) {
         usage(0, &status->used, &status->files, &named);
+        jim_storage_info info;
+        status->free_bytes = jim_hal_storage_info(&info) == 0 && info.ready ? info.free_bytes : 0u;
     }
 }
 
@@ -151,18 +153,8 @@ JIM_COLD int32_t jim_modstore_write(const char *id, const char *name, const void
     if (r || (!data && bytes)) {
         return r ? r : JIM_STORAGE_REFUSED;
     }
-    if (bytes > JIM_STORAGE_FILE_MAX) {
-        return JIM_STORAGE_TOO_BIG;
-    }
-    uint32_t used, files;
-    int32_t old;
-    (void)path_of(id, 0);
-    usage(name, &used, &files, &old);
-    const uint32_t others = old >= 0 ? used - (uint32_t)old : used;
-    const uint32_t quota = status ? status->quota : JIM_STORAGE_QUOTA;
-    if (others > quota || bytes > quota - others || (old < 0 && files >= JIM_STORAGE_FILES_MAX)) {
-        return JIM_STORAGE_FULL;
-    }
+    /* E276 (the owner, 2026-12-09): no limit of JimOS's on a file's size, the folder's or its count of files. What
+     * the store can't take (no room on the drive, or in its queue for a file that large) is its refusal. */
     (void)path_of(id, name);
     r = jim_hal_store_write(path, data, bytes, 0, 0) == 0 ? 0 : JIM_STORAGE_FAILED;
     count(id, status);

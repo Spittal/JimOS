@@ -247,13 +247,6 @@ void jim_os_module_setup(void *code, uint32_t bytes, const struct jim_export *ex
                          void (*code_written)(const void *p, uint32_t bytes));
 /* A module file in memory (copied: `file` may go once this returns). `origin`: where it came from ("usb", "sim"). */
 int jim_os_module_load(const void *file, uint32_t bytes, const char *origin, char *why, uint32_t max);
-/* The same, privileged (E237, ADR 0019): the developer's push asked it (`jimos module push --privileged`, a developer
- * command from the owner's computer: SAFETY.md S5). This copy only: no grant is written, power-off forgets it. */
-int jim_os_module_load_privileged(const void *file, uint32_t bytes, const char *origin, char *why, uint32_t max);
-/* The same, with Asked capabilities (E273, ADR 0020: `caps`, jim/modfile.h's JIM_MODFILE_CAP_* of the Asked tier)
- * granted to this pushed copy alone (`jimos module push --grant storage`): it still runs isolated. */
-int jim_os_module_load_granted(const void *file, uint32_t bytes, const char *origin, uint32_t caps, char *why,
-                               uint32_t max);
 /* A module the platform has linked itself (the simulator's host libraries): `release(handle)` once it is let go. */
 int jim_os_module_add(const jim_module *module, const char *origin, void *handle, void (*release)(void *handle),
                       char *why, uint32_t max);
@@ -285,42 +278,21 @@ void jim_os_module_payload(const void *payload, uint32_t bytes);
  * platform whose storage is ready at once (the simulator). */
 void jim_os_module_start_now(void);
 
-/* Privileges (ADR 0019, SAFETY.md S10; core/os/src/privilege.c). A module file runs isolated (user mode, its own
- * memory, a budget) unless the owner granted it privileges: then it runs as built-in code does. A grant is a module's
- * id and its file's CRC-32 (the .jmod header's), kept in the storage's system/privileged: a replaced file has none
- * until granted again. A manifest's "privileged": true only asks (the unit asks the owner the first time it loads).
- * Main loop only. The seeder of JimOS's own modules grants each file it writes (with that file's CRC), and again on
- * each update. */
-int jim_os_module_grant(const char *id, uint32_t crc); /* 0, or -1 (no id, too many grants) */
-int jim_os_module_revoke(const char *id);              /* 0, or -1 (none) */
-int jim_os_module_granted(const char *id, uint32_t crc);
-/* E273 (ADR 0020, section 1): the Asked capabilities, each granted by itself to a file that runs isolated. `caps`:
- * JIM_MODFILE_CAP_* bits of the Asked tier (others are left out), added to what that file has; a file of another CRC
- * loses what the old one had. granted_caps: what the file of `id` and `crc` has been granted, of the Asked tier (all
- * of it when the file has privileges). A capability by its name ("storage"), or null: no such bit. */
-int jim_os_module_grant_caps(const char *id, uint32_t crc, uint32_t caps);
-uint32_t jim_os_module_granted_caps(const char *id, uint32_t crc);
+/* Privileges (ADR 0019 as amended 2026-12-09, SAFETY.md S10). A module file runs isolated (user mode, its own
+ * memory, a budget) unless its manifest declares `"privileged": true` (the .jmod header's request,
+ * JIM_MODFILE_PRIVILEGED): then it runs as built-in code does. Declared is given, as a capability is (ADR 0020,
+ * section 1): no grant, no question on the unit, no file of grants (E276). */
+/* A capability by its manifest name ("storage"), or null: no such bit (JIM_MODFILE_CAP_*). */
 const char *jim_os_capability_name(uint32_t bit);
-/* What the loaded module `m`'s file declares (every JIM_MODFILE_CAP_* of its manifest) and what it was given (the
- * Open ones, and the Asked ones granted): 0, or -1 if `m` isn't a loaded module file. */
-int jim_os_module_grants(const jim_module *m, uint32_t *declared, uint32_t *given);
-/* Whether the loaded module `m` runs with privileges (1), isolated (0), or isn't a loaded module (-1); and whether its
- * manifest asked for them. */
-int jim_os_module_privileged(const jim_module *m, int *asked);
-/* ADR 0020: the capabilities the loaded module `m`'s file declares (jim/modfile.h's JIM_MODFILE_CAP_*), without the
- * Asked ones (JIM_MODFILE_CAPS_ASKED) unless the owner granted it; every one for a module that isn't a file (one the
+/* Whether the loaded module `m` runs with privileges (1), isolated (0), or isn't a loaded module (-1). */
+int jim_os_module_privileged(const jim_module *m);
+/* ADR 0020: the capabilities the loaded module `m` has: those its file's manifest declares (jim/modfile.h's
+ * JIM_MODFILE_CAP_*; declared is given, section 1 as amended, E276); every one for a module that isn't a file (one the
  * platform linked in itself: a host test's). */
 uint32_t jim_os_module_capabilities(const jim_module *m);
 /* The version of the loaded module `m`'s file (major << 16 | minor << 8 | patch); 0 for one that isn't a file. */
 uint32_t jim_os_module_version(const jim_module *m);
-/* The owner's answer to the unit's question (os.c's): `id` asked for privileges; yes grants them to the file loaded
- * now (it loads again with them), no leaves it isolated, and it isn't asked again until its file changes. */
-void jim_os_module_answer(const char *id, int yes);
-/* os.c's: the question, asked on screen (null: none waiting). */
-void jim_os_ask_privileges(const char *id, const char *name);
-/* The loader asks as a module file of `id` and CRC `crc` asking for privileges would (not if declined for that file,
- * or asked now): for a platform without module files, the simulator's sessions (`privileges ask`). */
-void jim_os_module_ask(const char *id, const char *name, uint32_t crc);
+
 
 
 #endif

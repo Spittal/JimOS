@@ -262,7 +262,7 @@ static void the_trim_is_kept_answered_after_the_call(void)
     kept(1);
 }
 
-static void without_the_grant_it_works_and_forgets(void)
+static void without_storage_it_works_and_forgets(void)
 {
     disk = (disk_t){ .ready = 1, .bytes = -1 };
     now.uptime_s = 0;
@@ -280,6 +280,6 @@ int main(void)
     RUN(passes_its_input_and_trims_it);
     RUN(the_trim_is_kept_answered_at_once);
     RUN(the_trim_is_kept_answered_after_the_call);
-    RUN(without_the_grant_it_works_and_forgets);
+    RUN(without_storage_it_works_and_forgets);
     return test_summary();
 }

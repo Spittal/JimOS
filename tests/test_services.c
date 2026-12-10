@@ -36,19 +36,10 @@ int jim_audio_request(uint8_t type, int32_t value)
 }
 
 static int module_privileged;
-static uint32_t module_declared, module_given;
-int jim_os_module_privileged(const jim_module *m, int *asked)
+int jim_os_module_privileged(const jim_module *m)
 {
     (void)m;
-    (void)asked;
     return module_privileged;
-}
-int jim_os_module_grants(const jim_module *m, uint32_t *declared, uint32_t *has)
-{
-    (void)m;
-    *declared = module_declared;
-    *has = module_given;
-    return module_privileged < 0 ? -1 : 0;
 }
 const char *jim_os_capability_name(uint32_t bit)
 {
@@ -1091,7 +1082,7 @@ static void screen_set_checked_and_posted(void)
     CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 0, 41, 0, 40), -1);  /* or the height */
     CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 100, 0, 60, 0), 0);
     CHECK_EQ_I(posts, 2);
-    /* isolated: through its call's queue, posted after the call only if the capability was granted */
+    /* isolated: through its call's queue, posted after the call only if its file declares the capability */
     posts = 0;
     jim_services_isolated(&hum, &c);
     CHECK_EQ_I(jim_screen_set_safe_area(c.screen_set, 4, 4, 4, 4), 0);
@@ -1102,6 +1093,21 @@ static void screen_set_checked_and_posted(void)
     call_ended(&hum);
     CHECK_EQ_I(posts, 1);
     CHECK_EQ_I(posted[0].value, JIM_SAFE_AREA_ACTION(4, 4, 4, 4));
+    /* E276: the half-screen floor is the whole protection now, so it holds for a request written straight into the
+     * queue too (the isolated table checks nothing but the range): each side's worst, both sides together, and the
+     * most a side may hide */
+    posts = 0;
+    (void)jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(255, 0, 255, 0));
+    (void)jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(161, 0, 0, 0));
+    (void)jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(0, 0, 161, 0));
+    (void)jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(0, 81, 0, 0));
+    (void)jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(0, 0, 0, 81));
+    (void)jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(81, 41, 80, 40));
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 0);
+    (void)jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(160, 80, 0, 0)); /* exactly half left */
+    call_ended(&hum);
+    CHECK_EQ_I(posts, 1);
     posts = 0;
     caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_SCREEN_SET; /* a forged one: the screen's reading isn't its setting */
     (void)jim_isolate_request(JIM_ACTION_SET_SAFE_AREA, JIM_SAFE_AREA_ACTION(9, 9, 9, 9));
@@ -1151,17 +1157,23 @@ static void system_only_with_the_capability(void)
     CHECK(u.system && u.system->installed == installed_list);
     CHECK_EQ_I(u.system ? u.system->installed_count : 0u, 2);
     CHECK(u.system && jim_str_equal(u.system->id, "com.example.page"));
-    /* E271: and how each runs: privileged or not, what its file declares, what it has, what of it is the owner's */
+    /* E271, E276: and how each runs: privileged or not, what its file declares (which it has), and what of that
+     * keeps or changes something on the unit */
     jim_system_module how = { 0 };
     module_privileged = 0;
-    module_declared = JIM_MODFILE_CAP_LOG | JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET;
-    module_given = JIM_MODFILE_CAP_LOG | JIM_MODFILE_CAP_STORAGE;
+    const uint32_t page_caps = caps; /* the stub answers with `caps` for any module */
+    caps = JIM_MODFILE_CAP_LOG | JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET;
     CHECK(u.system && u.system->module && u.system->capability);
     CHECK_EQ_I(u.system->module(&hum, &how), 0);
     CHECK_EQ_I(how.privileged, 0);
-    CHECK_EQ_I(how.declared, module_declared);
-    CHECK_EQ_I(how.given, module_given);
-    CHECK_EQ_I(how.asked, JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET);
+    CHECK_EQ_I(how.declared, caps);
+    CHECK_EQ_I(how.reserved1, 0);
+    CHECK_EQ_I(how.changes, JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET);
+    caps = JIM_MODFILE_CAP_LOG | JIM_MODFILE_CAP_TRANSPORT; /* nothing that changes the unit */
+    CHECK_EQ_I(u.system->module(&hum, &how), 0);
+    CHECK_EQ_I(how.declared, caps);
+    CHECK_EQ_I(how.changes, 0);
+    caps = page_caps;
     CHECK(jim_str_equal(u.system->capability(JIM_MODFILE_CAP_STORAGE), "storage"));
     CHECK(u.system->capability(0x80000000u) == 0);
     module_privileged = 1;
@@ -1198,15 +1210,15 @@ static void system_follows_the_memory(void)
     CHECK_EQ_I(jim_signals_revision(), revision); /* not a signal: no page is drawn again for it */
 }
 
-/* ---- storage (E270): a module's own folder, Asked ---- */
+/* ---- storage (E270): a module's own folder ---- */
 
 static jim_storage_entry scratch_entry[1];
 
-static void storage_only_with_the_grant_and_a_storage(void)
+static void storage_only_declared_and_with_a_storage(void)
 {
     fresh();
     jim_module_config c = { 0 };
-    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_STORAGE; /* the loader leaves the bit only on a granted file */
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_STORAGE; /* everything but storage declared */
     jim_services_config(&hum, &c);
     CHECK(c.storage == 0);
     CHECK_EQ_I(jim_storage_write(c.storage, "a", "x", 1), JIM_STORAGE_REFUSED); /* the null table: refused, no crash */
@@ -1219,7 +1231,7 @@ static void storage_only_with_the_grant_and_a_storage(void)
     CHECK(c.storage == 0); /* an id that can't name a folder */
     jim_services_config(&hum, &c);
     CHECK(c.storage != 0);
-    CHECK_EQ_I(c.storage->state->quota, JIM_STORAGE_QUOTA);
+    CHECK_EQ_I(c.storage->state->free_bytes, 0); /* until its first list, write or remove */
     CHECK_EQ_I(c.storage->state->done, 0);
     CHECK_EQ_I(folder.calls, 0);
 }
@@ -1292,9 +1304,8 @@ static void storage_privileged_waits_for_the_main_loop(void)
     CHECK_EQ_I(folder.calls, calls);
 }
 
-/* The flash wears: a module's writes and removes are counted, 16 at once and one more every 4 seconds, however it
- * asks. Reads and lists aren't. */
-static void storage_writes_are_rationed(void)
+/* E276 (the owner, 2026-12-09): nothing rations a module's writes and removes; each asked is carried out. */
+static void storage_writes_are_not_rationed(void)
 {
     fresh();
     jim_services_init(0);
@@ -1302,45 +1313,23 @@ static void storage_writes_are_rationed(void)
     caps = JIM_MODFILE_CAP_STORAGE;
     jim_services_config(&hum, &c);
     const jim_storage_service *st = c.storage;
-    char buffer[8];
     folder.answer = 0;
-    for (unsigned i = 0; i < JIM_STORAGE_WRITE_BURST; i++) {
+    for (unsigned i = 0; i < 100u; i++) { /* 16 at once was the ration */
         CHECK_EQ_I(i & 1u ? jim_storage_remove(st, "tune") : jim_storage_write(st, "tune", "abc", 3), JIM_ASKED);
         jim_services_asked();
         CHECK_EQ_I(st->state->result, 0);
     }
-    CHECK_EQ_I(folder.calls, JIM_STORAGE_WRITE_BURST);
-    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_ASKED); /* one too many: not carried out */
+    CHECK_EQ_I(folder.calls, 100);
+    CHECK_EQ_I(st->state->done, 100);
+    /* what stays is one callback's: two requests, a third refused (the main loop's work stays bounded) */
+    CHECK_EQ_I(jim_storage_write(st, "a", "abc", 3), JIM_ASKED);
+    CHECK_EQ_I(jim_storage_write(st, "b", "abc", 3), JIM_ASKED);
+    CHECK_EQ_I(jim_storage_write(st, "c", "abc", 3), JIM_STORAGE_NOT_NOW);
     jim_services_asked();
-    CHECK_EQ_I(st->state->result, JIM_STORAGE_TOO_OFTEN);
-    CHECK_EQ_I(st->state->done, JIM_STORAGE_WRITE_BURST + 1u);
-    CHECK_EQ_I(jim_storage_remove(st, "tune"), JIM_ASKED);
-    jim_services_asked();
-    CHECK_EQ_I(st->state->result, JIM_STORAGE_TOO_OFTEN);
-    CHECK_EQ_I(folder.calls, JIM_STORAGE_WRITE_BURST);
-    CHECK_EQ_I(jim_storage_read(st, "tune", 0, buffer, 8), JIM_ASKED); /* reading isn't rationed */
+    CHECK_EQ_I(folder.calls, 102);
     CHECK_EQ_I(jim_storage_list(st, 0, scratch_entry), JIM_ASKED);
     jim_services_asked();
-    CHECK_EQ_I(folder.calls, JIM_STORAGE_WRITE_BURST + 2u);
-    jim_services_tick(3000); /* not yet */
-    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_ASKED);
-    jim_services_asked();
-    CHECK_EQ_I(st->state->result, JIM_STORAGE_TOO_OFTEN);
-    jim_services_tick(4100); /* one earned */
-    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_ASKED);
-    jim_services_asked();
-    CHECK_EQ_I(st->state->result, 0);
-    CHECK_EQ_I(jim_storage_write(st, "tune", "abc", 3), JIM_ASKED);
-    jim_services_asked();
-    CHECK_EQ_I(st->state->result, JIM_STORAGE_TOO_OFTEN);
-    jim_services_tick(4100u + 1000u * 1000u); /* a long rest earns no more than the burst */
-    unsigned done = 0;
-    for (unsigned i = 0; i < JIM_STORAGE_WRITE_BURST + 4u; i++) {
-        (void)jim_storage_write(st, "tune", "abc", 3);
-        jim_services_asked();
-        done += st->state->result == 0;
-    }
-    CHECK_EQ_I(done, JIM_STORAGE_WRITE_BURST);
+    CHECK_EQ_I(folder.calls, 103);
     jim_services_forget(&hum);
 }
 
@@ -1382,7 +1371,6 @@ static void storage_isolated_is_asked_and_carried_after_the_call(void)
     CHECK(jim_str_equal(folder.name, "tune"));
     /* refused before it is queued */
     asks_open = 1;
-    CHECK_EQ_I(jim_storage_write(st, "big", own_memory, JIM_STORAGE_FILE_MAX + 1u), JIM_STORAGE_TOO_BIG);
     CHECK_EQ_I(jim_storage_write(st, 0, own_memory, 1), JIM_STORAGE_BAD_NAME);
     CHECK_EQ_I(asks_used, 0);
     asks_open = 0;
@@ -1415,19 +1403,27 @@ static void storage_forged_asks_are_refused(void)
     asks_used = 1;
     asks_carried(&hum);
     CHECK_EQ_I(folder.calls, 0);
-    /* a write larger than a file may be, a huge size that would wrap an address */
-    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", own_memory, 0, JIM_STORAGE_FILE_MAX + 1u };
+    /* E276: a write has no size limit but its memory's: one byte more than the module has, and a huge size that
+     * would wrap an address, are not its own memory */
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", own_memory, 0, (uint32_t)sizeof own_memory + 1u };
     asks[1] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", own_memory + 8, 0, 0xFFFFFFF0u };
     asks_used = 2;
     asks_carried(&hum);
     CHECK_EQ_I(folder.calls, 0);
-    CHECK_EQ_I(state->result, JIM_STORAGE_TOO_BIG);
+    CHECK_EQ_I(state->result, JIM_STORAGE_REFUSED);
     /* a read asking for the whole address space: bounded, then checked against its memory */
     asks[0] = (jim_ask){ JIM_ASK_STORAGE_READ, "tune", own_memory, 0, 0xFFFFFFFFu };
     asks_used = 1;
     asks_carried(&hum);
     CHECK_EQ_I(folder.calls, 1);
     CHECK_EQ_I(folder.b, JIM_STORAGE_READ_MAX);
+    /* and all of its memory in one write: carried out whole */
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "all", own_memory, 0, (uint32_t)sizeof own_memory };
+    asks_used = 1;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 2);
+    CHECK_EQ_I(folder.b, sizeof own_memory);
+    folder.calls = 1;
     /* a request that is none of them */
     asks[0] = (jim_ask){ 99, "tune", own_memory, 0, 4 };
     asks[1] = (jim_ask){ 0, "tune", own_memory, 0, 4 };
@@ -1442,7 +1438,16 @@ static void storage_forged_asks_are_refused(void)
     asks_carried(&hum);
     CHECK_EQ_I(folder.calls, 2);
     CHECK_EQ_I(folder.b, 0);
-    /* a module without the grant (its table was null): whatever it queued is refused */
+    /* declared, but on a platform with no storage its table was null: whatever it queued is refused */
+    hal_storage = 0;
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", own_memory, 0, 4 };
+    asks[1] = (jim_ask){ JIM_ASK_STORAGE_READ, "tune", own_memory, 0, 4 };
+    asks_used = 2;
+    asks_carried(&hum);
+    CHECK_EQ_I(folder.calls, 2);
+    CHECK_EQ_I(state->result, JIM_STORAGE_REFUSED);
+    hal_storage = 1;
+    /* a module that didn't declare storage (its table was null): whatever it queued is refused */
     caps = JIM_MODFILE_CAP_TRANSPORT;
     asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", own_memory, 0, 4 };
     asks[1] = (jim_ask){ JIM_ASK_STORAGE_REMOVE, "tune", 0, 0, 0 };
@@ -1457,6 +1462,16 @@ static void storage_forged_asks_are_refused(void)
     asks_used = 1;
     asks_carried(&stranger);
     CHECK_EQ_I(folder.calls, 2);
+    /* and one that declared storage under an id that names no folder (no table for it either) */
+    caps = JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_TRANSPORT;
+    jim_module_config b = { 0 };
+    jim_services_config(&bad_id, &b); /* it has a set of tables (the transport's), and no storage */
+    CHECK(b.storage == 0 && b.transport != 0);
+    asks[0] = (jim_ask){ JIM_ASK_STORAGE_WRITE, "tune", own_memory, 0, 4 };
+    asks_used = 1;
+    asks_carried(&bad_id);
+    CHECK_EQ_I(folder.calls, 2);
+    jim_services_forget(&bad_id);
 }
 
 /* ---- the sample library and the motion, by capability (E272) ---- */
@@ -1552,9 +1567,9 @@ int main(void)
     RUN(input_cable_follows_the_jacks);
     RUN(output_only_with_the_capability);
     RUN(output_follows_the_signals_and_the_platform);
-    RUN(storage_only_with_the_grant_and_a_storage);
+    RUN(storage_only_declared_and_with_a_storage);
     RUN(storage_privileged_waits_for_the_main_loop);
-    RUN(storage_writes_are_rationed);
+    RUN(storage_writes_are_not_rationed);
     RUN(storage_isolated_is_asked_and_carried_after_the_call);
     RUN(storage_forged_asks_are_refused);
     RUN(samples_and_motion_only_with_their_capabilities);

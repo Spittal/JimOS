@@ -1,12 +1,12 @@
 /*
  * keep: a level with a trim the unit remembers (E270): the example of the storage service (ADR 0020, section 2;
  * docs/modules.md, "storage"). Not in the default set: built as a module file, installed with
- * `jimos module install modules/keep --grant storage`.
+ * `jimos module install modules/keep` (its module.json declares "storage", so it has it).
  *
  * The level is an ordinary parameter: the host keeps it, with the sound. The trim (orange, 0-100) is the module's own:
  * an endless parameter it keeps itself, and saves in its own folder on the unit's storage (data/org.jimos.keep/trim,
  * a line of text: "75"), two seconds after the last turn. It reads it back the first time its main-loop work runs,
- * so the trim is the same in every sound and after a restart. Without the grant its storage service is null: it
+ * so the trim is the same in every sound and after a restart. On a unit without storage its storage service is null: it
  * works, and forgets.
  *
  * Storage is asked from background(), never process(). A request is answered JIM_ASKED: the core carries it out when
@@ -46,7 +46,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->level = jim_engine_keep.params[KEEP_PARAM_LEVEL].initial;
     s->trim = TRIM_MAX;
     if (!s->files) {
-        jim_log(s->log, JIM_LOG_INFO, "no storage granted: the trim isn't kept");
+        jim_log(s->log, JIM_LOG_INFO, "no storage here: the trim isn't kept");
     }
 }
 

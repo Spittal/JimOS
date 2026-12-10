@@ -67,8 +67,6 @@ typedef struct {
     jim_system_service system;
     jim_storage_service storage;      /* E270: its own folder */
     jim_storage_status storage_state;
-    uint8_t writes_left;              /* E270: the writes and removes it may still make now (the flash wears) */
-    uint32_t writes_s;                /* the time since start (s) its next one is earned from */
     jim_samples samples;              /* E272: an isolated module's sample library, asked through its call's queue */
     jim_ask_status samples_state;
 } given_t;
@@ -307,34 +305,10 @@ JIM_COLD static int32_t storage_done(given_t *g, int32_t result)
     return result;
 }
 
-/* Whether the set's module may write or remove a file now, and one fewer left if so: JIM_STORAGE_WRITE_BURST at once,
- * one more every JIM_STORAGE_WRITE_EVERY_S seconds. However it asks, a module can't wear the flash faster. */
-JIM_COLD static int storage_may_write(given_t *g)
-{
-    const uint32_t now = jim_service_time.uptime_s;
-    const uint32_t earned = (now - g->writes_s) / JIM_STORAGE_WRITE_EVERY_S;
-    if (earned) {
-        const uint32_t left = g->writes_left + earned;
-        g->writes_left = (uint8_t)(left > JIM_STORAGE_WRITE_BURST ? JIM_STORAGE_WRITE_BURST : left);
-        g->writes_s += earned * JIM_STORAGE_WRITE_EVERY_S;
-    }
-    if (g->writes_left >= JIM_STORAGE_WRITE_BURST) {
-        g->writes_s = now; /* full: the next is earned from now */
-    }
-    if (!g->writes_left) {
-        return 0;
-    }
-    g->writes_left--;
-    return 1;
-}
-
 /* One request, carried out for the set's module: `op` a JIM_ASK_STORAGE_*. */
 JIM_COLD static int32_t storage_do(given_t *g, uint32_t op, const char *name, void *p, uint32_t a, uint32_t b)
 {
     const char *id = g->m->id;
-    if ((op == JIM_ASK_STORAGE_WRITE || op == JIM_ASK_STORAGE_REMOVE) && !storage_may_write(g)) {
-        return storage_done(g, JIM_STORAGE_TOO_OFTEN);
-    }
     switch (op) {
     case JIM_ASK_STORAGE_LIST:
         return storage_done(g, jim_modstore_list(id, a, p, &g->storage_state));
@@ -438,10 +412,7 @@ JIM_COLD static int32_t iso_storage_write(const jim_storage_service *s, const ch
                                           uint32_t bytes)
 {
     (void)s;
-    if (!name || bytes > JIM_STORAGE_FILE_MAX) {
-        return name ? JIM_STORAGE_TOO_BIG : JIM_STORAGE_BAD_NAME;
-    }
-    return jim_isolate_ask(JIM_ASK_STORAGE_WRITE, name, (void *)(uintptr_t)data, 0, bytes);
+    return name ? jim_isolate_ask(JIM_ASK_STORAGE_WRITE, name, (void *)(uintptr_t)data, 0, bytes) : JIM_STORAGE_BAD_NAME;
 }
 
 JIM_COLD static int32_t iso_storage_remove(const jim_storage_service *s, const char *name)
@@ -475,6 +446,13 @@ JIM_COLD static int iso_samples_indexing(void)
     return jim_samples_indexing(); /* reads the core's own flag: nothing to ask */
 }
 
+/* Whether this platform has storage at all (mounted yet or not). */
+JIM_COLD static int has_storage(void)
+{
+    jim_storage_info info;
+    return jim_hal_storage_info(&info) == 0;
+}
+
 JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
 {
     given_t *g = given_of(who);
@@ -492,10 +470,10 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
         } else if (ask->op == JIM_ASK_STORAGE_WRITE) {
             bytes = ask->b;
         }
-        if (!(caps & JIM_MODFILE_CAP_STORAGE)) {
-            (void)storage_done(g, JIM_STORAGE_REFUSED); /* not granted: its table was null, the queue forged */
-        } else if (ask->op == JIM_ASK_STORAGE_WRITE && bytes > JIM_STORAGE_FILE_MAX) {
-            (void)storage_done(g, JIM_STORAGE_TOO_BIG);
+        if (!(caps & JIM_MODFILE_CAP_STORAGE) || !has_storage() || !jim_modstore_id_ok(who->id)) {
+            /* not declared, or it was given no table (no storage here, an id that names no folder): its table was
+             * null, the queue forged */
+            (void)storage_done(g, JIM_STORAGE_REFUSED);
         } else if (bytes && !jim_isolate_owns(who, p, bytes)) {
             (void)storage_done(g, JIM_STORAGE_REFUSED); /* not its own memory: nothing read from it or written there */
         } else {
@@ -523,15 +501,14 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
 /* E271: the system service's view of one installed module, for a utility that lists them (the stack). */
 JIM_COLD static int system_module(const jim_module *m, jim_system_module *out)
 {
-    uint32_t declared = 0, has = 0;
-    const int privileged = m && out ? jim_os_module_privileged(m, 0) : -1;
-    if (privileged < 0 || jim_os_module_grants(m, &declared, &has)) {
-        return -1;
+    const int privileged = m && out ? jim_os_module_privileged(m) : -1;
+    if (privileged < 0) {
+        return -1; /* not a loaded module file */
     }
+    const uint32_t declared = jim_os_module_capabilities(m); /* E276: declared is given */
     *out = (jim_system_module){ .privileged = (uint8_t)(privileged != 0),
                                 .declared = declared,
-                                .given = has,
-                                .asked = declared & JIM_MODFILE_CAPS_ASKED };
+                                .changes = declared & JIM_MODFILE_CAPS_CHANGING };
     return 0;
 }
 
@@ -634,9 +611,6 @@ JIM_COLD static given_t *given_for(const jim_module *m)
         g->system = (jim_system_service){ &jim_service_system, m->id, jim_os_module_version(m), 0, 0, 0, 0 };
         g->storage = (jim_storage_service){ &g->storage_state, storage_list, storage_read, storage_write,
                                             storage_remove };
-        g->storage_state.quota = JIM_STORAGE_QUOTA;
-        g->writes_left = JIM_STORAGE_WRITE_BURST;
-        g->writes_s = jim_service_time.uptime_s;
         g->samples = (jim_samples){ iso_samples_count, iso_samples_entry, iso_samples_read, iso_samples_indexing,
                                     &g->samples_state };
     }
@@ -657,13 +631,6 @@ JIM_COLD void jim_services_forget(const jim_module *m)
     }
 }
 
-/* Whether this platform has storage at all (mounted yet or not). */
-JIM_COLD static int has_storage(void)
-{
-    jim_storage_info info;
-    return jim_hal_storage_info(&info) == 0;
-}
-
 JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config)
 {
     const uint32_t caps = jim_os_module_capabilities(m);
@@ -677,11 +644,11 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     config->system = g && (caps & JIM_MODFILE_CAP_SYSTEM) ? &g->system : 0;
     if (config->system && m->kind == JIM_MODULE_UTILITY) { /* what is installed: a utility's to list (the stack) */
         g->system.installed_count = jim_audio_installed(&g->system.installed);
-        g->system.module = system_module; /* E271: and how each runs, what it asks and what it was granted */
+        g->system.module = system_module; /* E271: and how each runs, what it declares */
         g->system.capability = jim_os_capability_name;
     }
     config->screen = caps & JIM_MODFILE_CAP_SCREEN ? &screen_table : 0; /* and a screen */
-    /* E258: Asked (ADR 0020). The loader leaves the bit only on a module the owner granted (modules.c). */
+    /* E258: its only request is the safe area, and the core refuses one leaving less than half the screen (os.c) */
     config->screen_set = caps & JIM_MODFILE_CAP_SCREEN_SET ? &screen_set_table : 0;
     config->radio = (caps & JIM_MODFILE_CAP_RADIO) && has_radio() ? &radio_table : 0;
     config->power = (caps & JIM_MODFILE_CAP_POWER) && jim_hal_battery_percent() != JIM_HAL_NO_BATTERY ? &power_table : 0;
@@ -691,8 +658,10 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     if (config->output) {
         jim_audio_meter_output(); /* E247: the master's level is measured from the first module that may read it */
     }
-    /* E270: Asked. Its own folder, data/<id>/: only with the grant (the loader leaves the bit only then), on a
-     * platform with storage, for an id that can name a folder. */
+    /* E270: its own folder, data/<id>/, on a platform with storage, for an id that can name a folder. E276: no
+     * grant stands before it, and JimOS sets no size limit and no ration of writes (the owner, 2026-12-09). What
+     * holds: the folder and the names (modstore.c: nothing outside data/<id>/ is reached), an isolated module's
+     * pointers (jim_services_ask: its own memory only), and where a request may come from (idle, background). */
     config->storage = g && (caps & JIM_MODFILE_CAP_STORAGE) && has_storage() && jim_modstore_id_ok(m->id) ? &g->storage
                                                                                                           : 0;
     /* E272: the sample library and the unit's motion, by capability as every service (they were given to every

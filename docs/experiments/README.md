@@ -11241,3 +11241,106 @@ service itself is therefore **not checked on the unit**: it needs the storage.
 
 **Not done: the tempo-following measurement** (the arp, endless, the lfo and the delay against a click-like sound at
 two tempos, E269's open point). It needs a recording and an onset count of its own; left for the next unit session.
+
+## E276: No grants: a module has what its manifest declares, privileges included; no storage limits (2026-12-09, grants lane)
+
+Three decisions of the owner's, the same day, each removing something E237, E270 and E273 built. Simulator and
+Blackfin simulator only: **nothing here was run on the unit.**
+
+**The decisions**
+1. Capabilities: "just asking for the grant in the manifest file is good enough. I don't think I need to manually
+   grant it when I install ... a little bit too much security for a casual user to worry about."
+2. Privileges: "I actually think that privileged should also just be in the manifest. I think it's totally fine. For
+   the user to read that in a description of the module before they download and install it ... only request
+   privilege access if you absolutely need to, I think it should be treated just like grants and just be privileged:
+   true. But [as] in Docker, it should be highly advised against if you don't need it." The written reason is
+   optional: "I trust the module developers and the discerning people who install these things."
+3. Storage: "let's just not set storage limits unless it becomes a problem. Just drop that whole idea."
+
+**Removed**
+- The grants file: `core/os/src/privilege.c` and `.h`. `system/privileged` is neither read nor written; one already
+  on a unit is left where it is (`tests/ui/privileges.jss` puts one there and finds it unchanged).
+- In the loader (`modules.c`): the Asked mask and its stripping, `seed_grant`, the pushed copy's grant, the ask and
+  its answer, loading again when a grant came or went. A file's header says it all: requests bit 0 is privileged
+  (`JIM_MODFILE_PRIVILEGED`), bits 8-31 its capabilities.
+- The question on the unit (`os.c`'s privilege page) and its golden.
+- USB request 15's values 0x7E58 (privileged) and 0x7E59 (granted capabilities): `os_main.c` takes 0x7E57 with 8
+  bytes and nothing else.
+- `jimos module grant`, `revoke`, `install --privileged | --grant`, `push --privileged | --grant`: each now ends
+  with status 2 and a line saying it is gone and why. The simulator's `module load PATH privileged | grant ...` and
+  `privileges ask`.
+- Storage: the file size (32 KB), the file count (32), the quota (256 KB), the ration of writes (16, then one every
+  4 s) and their codes `JIM_STORAGE_TOO_BIG`, `_FULL`, `_TOO_OFTEN` (their numbers are retired, not reused). The
+  state's `quota` is `free_bytes`: the storage's own free space.
+
+**What remains, and what checks it**
+- A module's services are the ones it declares; any other is null (`tests/test_services.c`: every table, declared
+  and not).
+- A request from an isolated module is taken only if its file declares the capability, forged or not: a storage
+  request written into the call's queue by a module without `storage`, with no storage on the platform, or with an
+  id that can't be a folder, is refused; a forged safe-area request is held to the core's floor (half the screen).
+- The storage's fence: the folder is the core's (`data/<id>/`), a name is the store's rule and 24 characters (a
+  slash, `..`, a leading dot, an empty name: refused, `tests/test_modstore.c`), an isolated module's pointer and
+  length must lie in its own memory (read and write, one byte over: refused), requests only from `idle()` and
+  `background()`, two a callback, a read 8192 bytes. A 300 KB file is written and read back in the test.
+- **Writing in pieces was not built.** The store's write is whole and atomic (`jim_hal_store_write`), and an append
+  needs the platform's store changed (`platform/op1`, the NAND driver's side: another lane's, and S3's ground). A
+  write is one request with no cap, so a file is as big as the memory the module holds it in.
+- A module whose kind or flags can't run isolated and whose manifest doesn't say privileged is refused: "a utility's
+  state is the core's" and "it can't run isolated: it needs "privileged": true in its module.json"
+  (`privileges.jss`, with `status` 9.0.0 built without it). `check_modules.py` fails the same in the tree.
+- A module that declares it and could run isolated loads privileged, and `jimos module check` and `mkjmod` warn
+  without failing (`drive` 4.0.0 in `privileges.jss`; `tools/test_module_declares.py`).
+- The tools print what a file declares before anything goes to the unit: "PRIVILEGED: runs outside isolation:
+  <reason>" first, then `storage` ("files in data/<id>/, with no limit of size (it can fill the drive)") and
+  `screen-set`. `list` has a "declares" column.
+- The stack's second page (now "runs"; the stack is 1.2.0): "privileged", "isolated", or the names of what it
+  declares of `storage` and `screen-set`. Golden `stack-runs.png`, looked at: every default synth and effect
+  "isolated", keep "storage", the seven below "privileged".
+
+**The default set, isolated.** Until now the seeder granted every default module privileges, so the set had never
+run isolated as a whole. Now only those that must declare it: tape, mixer, recorder, safearea, stack, status (their
+kinds: ADR 0019, point 8) and **library** (below). Each has a `privileged_reason`. Every other default module ships
+and runs isolated. Running the 76 sessions that way found:
+
+| What | Cause | What was done |
+|---|---|---|
+| `radio_isolated`, `services_isolated`: a module replaced by another version of itself stopped | the simulator opens a host library by its content: two "versions" with the same code were one library and one descriptor, so closing the old one's isolation closed the new one's | `platform/sim/main.c`: a private copy when the same content is already loaded. The simulator's own; not the unit's |
+| `filter`, `opto`, `moon`: the picture cut at its rectangle | isolated, a `visual` is clipped to the rectangle it is handed; privileged, nothing clips it, and these draw a line's width past it | `jim_isolated_visual` clips to the picture's strip (the margin around it, down to the blocks' gap). Still inside the module's area |
+| `filter-low`, `-high`, `-resonant`, `-envelope` goldens | after that, one row differs (y 68): the curve's last row no longer overdraws the blocks' top line | goldens updated and looked at: the line is whole now. The only goldens that changed for running isolated |
+| `drumsampler`, `drumsampler_cut`: no controls | `jim_isolated_controls` checks the answer against the module's block, which the host doesn't have (and a pointer doesn't fit its 32-bit return there) | on the host it calls directly. The unit's path is unchanged and unchecked here |
+| `library`, `library_preview`, `sampler_input`, `m5_pages`: the library's page empty | the library lists and reads samples while it draws and expects the answer at once; isolated, the samples service answers after the call (E272) | **library declares privileged**, with that as its reason. `jimos module check` warns about it. Open work: make it wait for the answer, then drop the line |
+| `services_isolated`: "by module 3" is 4 | the modules' order in the table changed | the session's expectation |
+
+No audio golden hash changed (the modules' own tests and the 147 host tests).
+
+**What it costs: measured before, now what ships** (the unit; none measured again here)
+- an empty isolated call: 589 cycles from the main loop; from the audio path 617 at best, 805 mean (E253);
+- a gain over 128 frames: 1 460-2 950 isolated against 780-880 direct (E236);
+- a miss on a third page of its own: about 170 cycles (E267); the reverb isolated 90-91 per mille, 111 with its bulk
+  in small pages; the eq 16-17 (E267);
+- an empty `draw()`: 4 000; twenty fills, texts and strokes 167 500 against 138 700 (E236); the FM page's frame
+  577-583 us against 442-448 us, its audio 13 per mille against 5 (E236);
+- memory (E235, E252, docs/memory.md): six 1 MB pages for every isolated module together, and eight isolated
+  default modules want one (belt, delay, drumsampler, fabric, halo, moon, reverb, sampler; library, the ninth, is
+  privileged).
+  More than six placed at once: the next gets up to 64 KB in small pages, at a miss a page. E252 placed and played
+  all ten synths isolated on the unit; a whole song's set isolated has not been tried.
+
+**Tests:** `./jimos test` 76 of 76; `scripts/check.sh` passed (147 host tests; the stack's worst case 3672 of 4080,
+408 free, margin 400: unchanged); `scripts/check.sh --device` passed (the Blackfin simulator's tests and benchmark).
+
+**To check on the unit, at the next RAM run** (`jimos-os-nostore`, as E275)
+- the default set loads from the image with seven "privileged" and the rest "isolated" (`jimos module list --target
+  device`), and plays: each synth, an effect on it, the drum sampler's controls (the path the host doesn't take),
+  the filter's, opto's and moon's pictures whole;
+- the load meter with a full set isolated against E275's privileged figures, and the display's rate on a heavy page;
+- more than six big-bulk modules placed at once: what the seventh gets and how it sounds;
+- `jimos module push modules/keep --target device`: isolated, `storage` declared, and without a storage its line
+  "no storage here: the trim isn't kept";
+- request 15 with 0x7E58 or 0x7E59 is refused (an older tool's `push --privileged`);
+- the stack's second page.
+
+With the storage, after a release is installed: keep's trim kept across a restart; an old `system/privileged` left
+as it was; the six newly privileged manifests replacing their seeded files at the same version (ADR 0018's rule);
+how long a large write holds the main loop, and what a full storage answers.

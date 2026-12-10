@@ -36,7 +36,7 @@ ctest --preset host -j "$jobs"
 
 say "module manifests against their descriptors (ADR 0016, docs/modules.md)"
 python3 -I tools/check_modules.py --self-test
-python3 -I tools/test_module_grants.py
+python3 -I tools/test_module_declares.py
 python3 -I tools/check_modules.py build/host/tools/module_info/jimos-module-info
 
 say "Blackfin build"

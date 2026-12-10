@@ -1027,7 +1027,7 @@ static void test_unloaded_isolated_requests(void)
 {
     fresh();
     char why[80] = "";
-    /* no grant: isolated; no capability. A handle, as a module file has its block: given back only once nothing can
+    /* a host library, no manifest: isolated; no capability. A handle, as a module file has its block: given back only once nothing can
      * still be running it, its isolation open until then */
     CHECK_EQ_I(jim_os_module_add(&forging, "test", &forger_released, forger_release, why, sizeof why), 0);
     CHECK(jim_isolate_is(&forging));

@@ -1,6 +1,6 @@
 /* The log service (ADR 0020, section 2; E240): a module's lines into JimOS's log, each prefixed with its id, rate-limited
  * per module. The first service: a table in the module's config (jim/module.h's jim_log_service), given only to a
- * module declaring the capability "log" (Open: always granted).
+ * module declaring the capability "log".
  *
  * Who wrote a line: the table. Each module (by id) has its own, here, so a privileged module's direct call names its
  * module; an isolated module's write goes through its call's exchange instead (isolate.c), and the core names the module

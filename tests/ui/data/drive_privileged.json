@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "org.jimos.drive",
+  "version": "1.0.0",
+  "kind": "effect",
+  "abi": 1,
+  "name": "drive",
+  "description": "The drive, its manifest declaring privileges it doesn't need, for tests/ui/privileges.jss.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "privileged": true
+}

@@ -22,7 +22,7 @@ A folder outside this tree's modules/ (one with a module.json, anywhere) is buil
 module SDK (tools/jimos_sdk.py, exported into build/sdk when missing or stale): build writes DIR/build/ID-VERSION.jmod
 and .sim.jmod; test runs DIR/tests/test_*.c on this computer; check is the manifest, then build and test.
 
-Other verbs (push, install, remove, grant, revoke) belong to the loader's tool (tools/jimos_module_loader.py)
+Other verbs (push, install, remove) belong to the loader's tool (tools/jimos_module_loader.py)
 when it is there.
 Exit status: 0 ok, 1 a check or test failed, 2 bad usage or a build failure.
 """
@@ -140,7 +140,7 @@ def tests_of(build: Path, folder: Path) -> list[dict]:
 
 
 def positional(args: list[str]) -> list[str]:
-    values = {args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--target", "--port", "--grant")}  # an option's value
+    values = {args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--target", "--port")}  # an option's value
     return [a for a in args if not a.startswith("-") and a not in values]
 
 
@@ -169,15 +169,16 @@ def rows() -> list[dict]:
         d = compiled.get(folder.name, {})
         out.append({"dir": f"modules/{folder.name}", "id": m.get("id", d.get("id")), "version": m.get("version"),
                     "kind": m.get("kind", d.get("kind")), "abi": m.get("abi", d.get("abi")), "name": d.get("name"),
-                    "default": folder.name in seeded, "asks": asks_of(m)})
+                    "default": folder.name in seeded, "declares": declares_of(m)})
     return out
 
 
-def asks_of(m: dict) -> list[str]:
-    """What a manifest asks of the owner (ADR 0019, ADR 0020 section 1): privileges, the Asked capabilities."""
-    asked = tool("mkjmod").ASKED
-    return (["privileged"] if m.get("privileged") is True else []) + [
-        c for c in m.get("capabilities", []) if isinstance(c, str) and c in asked]
+def declares_of(m: dict) -> list[str]:
+    """What a manifest declares that the owner should see (ADR 0019, ADR 0020 section 1): privileged, and the
+    capabilities that keep or change something on the unit."""
+    changing = tool("mkjmod").CHANGING
+    return (["PRIVILEGED"] if m.get("privileged") is True else []) + [
+        c for c in m.get("capabilities", []) if isinstance(c, str) and c in changing]
 
 
 def cmd_list(args: list[str]) -> int:
@@ -190,12 +191,12 @@ def cmd_list(args: list[str]) -> int:
         print(json.dumps(table, indent=2))
         return 0
     width = max(len(r["id"] or "") for r in table)
-    print(f"{'id':{width}}  {'version':8} {'kind':9} abi  default  asks the owner")
+    print(f"{'id':{width}}  {'version':8} {'kind':9} abi  default  declares")
     for r in table:
         print(f"{r['id'] or '?':{width}}  {r['version'] or '?':8} {r['kind'] or '?':9} {r['abi']!s:4} "
-              f"{'yes' if r['default'] else 'no':7}  {' '.join(r['asks']) or '-'}")
-    print(f"{len(table)} modules. The default set ships granted what it asks; any other file is granted by the owner "
-          f"(jimos module install --grant; jimos module list --target device shows asked against granted)")
+              f"{'yes' if r['default'] else 'no':7}  {' '.join(r['declares']) or '-'}")
+    print(f"{len(table)} modules. Each runs isolated unless it declares PRIVILEGED (it then runs outside isolation); "
+          f"storage and screen-set keep or change something on the unit. What a manifest declares is given.")
     return 0
 
 
@@ -234,13 +235,15 @@ def cmd_info(args: list[str]) -> int:
         if taps:
             print(f"  taps     {', '.join(taps)}")
     caps = [c for c in m.get("capabilities", []) if isinstance(c, str)]
-    asked = [c for c in caps if c in tool("mkjmod").ASKED]
-    print(f"  services {', '.join(c for c in caps if c not in asked) or 'none'} (Open: always given)")
-    if asked or m.get("privileged") is True:
-        print(f"  asks     {', '.join(asked + (['privileges'] if m.get('privileged') is True else []))} (the owner "
-              f"grants each: jimos module install --grant {','.join(asked) or 'CAPS'}"
-              f"{' --privileged' if m.get('privileged') is True else ''})")
-    if "--target" in args and has_loader() and "id" in m:  # asked against granted, for the unit's file of this id
+    changing = [c for c in caps if c in tool("mkjmod").CHANGING]
+    print(f"  services {', '.join(caps) or 'none'}"
+          + (f" ({', '.join(changing)}: keeps or changes something on the unit)" if changing else ""))
+    if m.get("privileged") is True:
+        reason = m.get("privileged_reason")
+        print("  runs     PRIVILEGED: runs outside isolation" + (f": {reason}" if isinstance(reason, str) else ""))
+    else:
+        print("  runs     isolated")
+    if "--target" in args and has_loader() and "id" in m:  # the unit's file of this id
         print(f"  on unit  {tool('jimos_module_loader').unit_line(m['id'], args)}")
     print(f"  tests    {', '.join(tests) if tests else 'none of its own'}")
     if "cpu" not in m:

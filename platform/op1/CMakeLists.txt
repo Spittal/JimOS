@@ -105,7 +105,7 @@ target_compile_definitions(jimos-os-crashtest PRIVATE JIM_TEST_CRASH=1)
 # outside, an endless loop from the audio path and the main loop, CYCLES moved, a bus error) stopped while the rest
 # plays on. Run from RAM only, never installed. E250: it carries no module files and never mounts the storage
 # (JIM_DIAG_NO_STORE), so a run leaves the unit's files as they were (E237's runs seeded them); modules are pushed
-# into it (`jimos module push`: isolated; `--privileged` for the tape, the mixer and the kinds that need it).
+# into it (`jimos module push`: isolated, or privileged if its manifest says so: the tape, the mixer and the kinds that need it).
 jim_op1_image(jimos-os-isolatetest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c src/gauge.c
               src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/isolate_test.c ${JIM_OS_NAND_SOURCES_NO_PAYLOAD} LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-isolatetest PRIVATE JIM_TEST_ISOLATE=1 JIM_DIAG_NO_STORE=1)

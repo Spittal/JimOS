@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "org.jimos.stack",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "kind": "utility",
   "abi": 1,
   "name": "stack",
@@ -10,6 +10,8 @@
   "authors": [
     "JimOS contributors"
   ],
+  "privileged": true,
+  "privileged_reason": "A utility that lists every installed module's descriptor: its kind can't run isolated.",
   "capabilities": [
     "system"
   ]

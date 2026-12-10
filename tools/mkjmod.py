@@ -65,7 +65,11 @@ R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BY
 KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
          9: "clock", 10: "utility"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
-ASKS_PRIVILEGED = 0x1  # the requests word (offset 120), bit 0: ADR 0019
+PRIVILEGED = 0x1  # the requests word (offset 120), bit 0 (JIM_MODFILE_PRIVILEGED): ADR 0019, "privileged": true
+# What can't run isolated (core/os/src/isolate.c's jim_isolate_unsupported): these kinds, and a module with one of
+# these flags (JIM_FLAG_LIVE_LOAD, JIM_FLAG_TRACKS, JIM_FLAG_ALBUM). Any other module should ship isolated.
+PRIVILEGED_KINDS = ("tape", "mixer", "recorder", "utility")
+PRIVILEGED_FLAGS = 0x10 | 0x20 | 0x40
 # E254, bit 1 (JIM_MODFILE_DATA_APART): the loader may place the module's data and bss apart from its code and
 # constants (an isolated module's, in its own memory: ADR 0019). What makes that sound: the data starts 32-aligned and
 # at least DATA_GAP bytes after the constants' end, and every reference lands on its symbol's side of the data's
@@ -78,9 +82,10 @@ DATA_GAP = 32
 CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800, "input": 0x1000,
                 "output": 0x2000, "transport": 0x4000, "screen": 0x8000, "system": 0x10000, "screen-set": 0x20000,
                 "motion": 0x40000, "samples": 0x80000, "storage": 0x100000}
-# ADR 0020's Asked tier (JIM_MODFILE_CAPS_ASKED): each given only to a file the owner granted it to (its id and CRC:
-# `jimos module install --grant`, the unit's system/privileged), or to a privileged file. The others are Open.
-ASKED = ("screen-set", "storage")
+# Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276). These keep or change
+# something on the unit, within the limits their services enforce (JIM_MODFILE_CAPS_CHANGING): the tools name them to
+# the owner at install.
+CHANGING = ("screen-set", "storage")
 PLANNED = ("midi", "tracks", "album", "time-set", "output-set")
 LINK_SCRIPT = """SECTIONS
 {
@@ -623,12 +628,12 @@ def capability_problems(manifest: dict) -> list[str]:
 
 
 def requests_word(manifest: dict | None) -> int:
-    """The header's requests (offset 120): privileges asked (ADR 0019), the capabilities declared (ADR 0020)."""
+    """The header's requests (offset 120): privileged or not (ADR 0019), the capabilities declared (ADR 0020)."""
     manifest = manifest or {}
     problems = capability_problems(manifest)
     if problems:
         raise Refused("; ".join(problems))
-    word = ASKS_PRIVILEGED if manifest.get("privileged") is True else 0
+    word = PRIVILEGED if manifest.get("privileged") is True else 0
     for c in manifest.get("capabilities", []):
         word |= CAPABILITIES[c]
     return word
@@ -638,9 +643,24 @@ def capabilities_of(word: int) -> list[str]:
     return [name for name, bit in CAPABILITIES.items() if word & bit]
 
 
-def asked_of(capabilities: list[str]) -> list[str]:
-    """Those of a file's capabilities the owner must grant (ADR 0020's Asked tier)."""
-    return [c for c in capabilities if c in ASKED]
+def changing_of(capabilities: list[str]) -> list[str]:
+    """Those of a file's capabilities that keep or change something on the unit (storage, screen-set)."""
+    return [c for c in capabilities if c in CHANGING]
+
+
+def needs_privileges(kind: str, flags: int = 0) -> bool:
+    """Whether a module of this kind and these flags can't run isolated (jim_isolate_unsupported)."""
+    return kind in PRIVILEGED_KINDS or bool(flags & PRIVILEGED_FLAGS)
+
+
+def privileged_warning(manifest: dict | None, kind: str, flags: int = 0) -> str | None:
+    """A module that declares privileges its kind and flags don't need: a warning, never a refusal (the owner,
+    2026-12-09: as a container's privileged mode, highly advised against when not needed)."""
+    if (manifest or {}).get("privileged") is True and not needs_privileges(kind, flags):
+        return (f'"privileged": true, but its kind ({kind}) and flags can run isolated: leave it out unless you must '
+                "(privileged, a fault in the module restarts the unit instead of stopping the module, and nothing "
+                "fences it: docs/modules.md)")
+    return None
 
 
 def version_number(text: str) -> int:
@@ -672,7 +692,9 @@ def build_host(lib: Path, out: Path, manifest: dict) -> dict:
     struct.pack_into("<IIIII", blob, 52, image_at, len(image), len(image), 1, 0)
     struct.pack_into("<IIIIII", blob, 72, 0, 0, 0, 0, strings_at, len(strings))
     struct.pack_into("<II", blob, 96, 0, len(manifest["id"]) + 1)
-    struct.pack_into("<I", blob, 120, requests_word(manifest))  # ADR 0019's request, ADR 0020's capabilities
+    struct.pack_into("<I", blob, 120, requests_word(manifest))  # ADR 0019: privileged or not; ADR 0020's capabilities
+    if privileged_warning(manifest, manifest["kind"]):
+        print(f"mkjmod: warning: {manifest['id']}: {privileged_warning(manifest, manifest['kind'])}", file=sys.stderr)
     struct.pack_into("<I", blob, 12, zlib.crc32(bytes(blob[16:])))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(bytes(blob))
@@ -762,7 +784,9 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     blob[strings_at:strings_at + len(strings)] = strings
     struct.pack_into(f"<{len(stacks)}H", blob, stacks_at, *stacks)
     struct.pack_into("<IHHII", blob, 0, MAGIC, VERSION, HEADER, size, 0)
-    requests = requests_word(manifest)  # ADR 0019: privileges asked (the owner grants them); ADR 0020: capabilities
+    requests = requests_word(manifest)  # ADR 0019: privileged or not; ADR 0020: capabilities
+    if privileged_warning(manifest, KINDS.get(kind, ""), flags):
+        print(f"mkjmod: warning: {mid}: {privileged_warning(manifest, KINDS.get(kind, ''), flags)}", file=sys.stderr)
     requests |= DATA_APART  # E254: laid out and checked for it (layout, link)
     struct.pack_into("<IIIIIIIHHI", blob, 16, abi, kind, state_size, state_align, bulk_size, bulk_min, flags,
                      state_version, MACHINE_BLACKFIN, version_number(version))
@@ -795,12 +819,12 @@ def read_info(path: Path) -> dict:
         end = blob.index(b"\0", strings_at + at)
         return blob[strings_at + at:end].decode()
     ok = zlib.crc32(blob[16:]) == crc and size == len(blob)
-    requests = struct.unpack_from("<I", blob, 120)[0]  # ADR 0019: bit 0, privileges asked for
+    requests = struct.unpack_from("<I", blob, 120)[0]  # ADR 0019: bit 0, privileged
     if machine == MACHINE_HOST:
         return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                     kind=KINDS.get(kind, kind), abi=abi, machine="host (the simulator)", bytes=size, crc=f"{crc:08x}",
-                    crc_ok=ok, folder="modules/", privileged_asked=bool(requests & 1),
-                    capabilities=capabilities_of(requests), asked=asked_of(capabilities_of(requests)))
+                    crc_ok=ok, folder="modules/", privileged=bool(requests & 1),
+                    capabilities=capabilities_of(requests), changing=changing_of(capabilities_of(requests)))
     return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                 kind=KINDS.get(kind, kind), abi=abi, state_size=state_size, state_align=state_align,
                 bulk_size=bulk_size, bulk_min=bulk_min, flags=flags, state_version=state_version,
@@ -810,8 +834,8 @@ def read_info(path: Path) -> dict:
                 bytes=size, block=block, relocations=nrel,
                 imports=[s(struct.unpack_from("<I", blob, imports_at + 4 * k)[0]) for k in range(nimp)],
                 crc=f"{crc:08x}", crc_ok=ok, folder="modules/",
-                privileged_asked=bool(requests & 1), capabilities=capabilities_of(requests),
-                asked=asked_of(capabilities_of(requests)))
+                privileged=bool(requests & 1), capabilities=capabilities_of(requests),
+                changing=changing_of(capabilities_of(requests)))
 
 
 def option(args: list[str], name: str, default: str | None = None) -> str | None:

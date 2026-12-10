@@ -18,7 +18,6 @@
 #include "arena.h"
 #include "audio.h"
 #include "memory.h"
-#include "privilege.h"
 #include "services.h"
 #include "jim/isolate.h"
 #include "jim/gfx.h"
@@ -49,13 +48,8 @@ typedef struct {
     void (*release)(void *handle);
     uint32_t crc;
     uint8_t disk;   /* from the modules folder: unloaded when its file goes */
-    uint8_t privileged; /* ADR 0019: granted (runs as built in), or isolated */
-    uint8_t pushed_grant; /* E237: privileged by the push that brought it (push --privileged): this copy only */
-    uint8_t asked;      /* its manifest asks for privileges */
-    uint32_t caps;      /* ADR 0020: the capabilities its file declares (JIM_MODFILE_CAP_*), the Asked ones only if
-                         * granted */
-    uint32_t declared;  /* E273: every capability its file declares, granted or not */
-    uint32_t pushed_caps; /* E273: the Asked ones granted by the push that brought it (push --grant): this copy only */
+    uint8_t privileged; /* ADR 0019: its manifest declares it (it runs as built in), or isolated */
+    uint32_t caps;      /* ADR 0020: the capabilities its file declares (JIM_MODFILE_CAP_*): declared is given */
     uint32_t version;   /* its file's (major << 16 | minor << 8 | patch): the system service's */
     uint8_t seen;   /* found by the scan under way */
     char path[JIM_STORE_PATH_MAX + 1u]; /* its file in the modules folder */
@@ -81,17 +75,7 @@ static struct {
     void (*code_written)(const void *p, uint32_t bytes);
     const jim_module *(*host_open)(const void *library, uint32_t bytes, void **handle, void (**release)(void *));
     char last[160]; /* what the last load or unload did, for the developer's tools: a whole log line (say) */
-    int push_privileged; /* E237: the next load_from of a pushed file (no path) is privileged */
-    uint32_t push_caps;  /* E273: and the Asked capabilities it is granted (push --grant) */
-    /* the privileges asked for and answered no this run (asked again when the file changes) */
-    struct {
-        char id[JIM_MODFILE_ID_MAX + 1u];
-        uint32_t crc;
-    } declined[REFUSED];
-    unsigned declined_next;
-    char asking[JIM_MODFILE_ID_MAX + 1u]; /* the module the question on screen is about */
     char denied[96]; /* why an isolated module was refused: load_from's, off its stack */
-    uint32_t asking_crc;
     /* the modules folder's scan */
     int ready;        /* the first scan is done (or there is no storage) */
     int scanning;
@@ -136,113 +120,28 @@ static uint32_t get32(const uint8_t *p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-/* ---- privileges (ADR 0019) ---- */
-
-JIM_COLD static int declined(const char *id, uint32_t crc)
-{
-    for (unsigned i = 0; i < REFUSED; i++) {
-        if (mods.declined[i].id[0] && mods.declined[i].crc == crc && jim_str_equal(mods.declined[i].id, id)) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* A module file asking for privileges, without them: the owner is asked on screen (once a file, this run). */
-JIM_COLD static void ask(const char *id, const char *name, uint32_t crc)
-{
-    if (declined(id, crc) || (mods.asking[0] && jim_str_equal(mods.asking, id))) {
-        return;
-    }
-    jim_str_copy(mods.asking, (int)sizeof mods.asking, id);
-    mods.asking_crc = crc;
-    say(JIM_LOG_INFO, id, " asks for privileges: ", "the owner is asked on screen");
-    jim_os_ask_privileges(id, name);
-}
-
-JIM_COLD void jim_os_module_ask(const char *id, const char *name, uint32_t crc)
-{
-    ask(id, name, crc);
-}
-
-JIM_COLD void jim_os_module_answer(const char *id, int yes)
-{
-    if (!id || !mods.asking[0] || !jim_str_equal(id, mods.asking)) {
-        return;
-    }
-    if (yes) {
-        (void)jim_os_module_grant(mods.asking, mods.asking_crc); /* the modules folder loads it again with them */
-        say(JIM_LOG_INFO, id, ": privileges granted by the owner", "");
-    } else {
-        jim_str_copy(mods.declined[mods.declined_next].id, (int)sizeof mods.declined[0].id, id);
-        mods.declined[mods.declined_next].crc = mods.asking_crc;
-        mods.declined_next = (mods.declined_next + 1u) % REFUSED;
-        say(JIM_LOG_INFO, id, ": stays isolated (the owner said no)", "");
-    }
-    mods.asking[0] = 0;
-}
-
-JIM_COLD int jim_os_module_privileged(const jim_module *m, int *asked)
+JIM_COLD int jim_os_module_privileged(const jim_module *m)
 {
     for (unsigned i = 0; i < mods.count; i++) {
         if (mods.loaded[i].m == m) {
-            if (asked) {
-                *asked = mods.loaded[i].asked;
-            }
             return mods.loaded[i].privileged;
         }
     }
     return -1;
 }
 
-/* ---- E273: the Asked capabilities (ADR 0020, section 1), each granted by itself ---- */
+/* ADR 0020: the capabilities by name, in the order of their bits from bit 8 (tools/mkjmod.py's CAPABILITIES). */
+static const char *const cap_names[] = { "log",    "radio",  "power",      "time",   "input",   "output", "transport",
+                                         "screen", "system", "screen-set", "motion", "samples", "storage" };
 
-/* What a file is given of what it declares: the Open capabilities always; the Asked ones when the file has privileges,
- * or each one the owner granted to this file (its id and CRC: privilege.c) or to this pushed copy (`pushed`). One it
- * asks without the grant is said in the log, and its service's table is null: the module still loads. */
-__attribute__((noinline)) JIM_COLD static uint32_t caps_given(const jim_modfile_info *f, int privileged, uint32_t pushed)
+JIM_COLD const char *jim_os_capability_name(uint32_t bit)
 {
-    const uint32_t declared = f->requests & JIM_MODFILE_CAPS, asks = declared & JIM_MODFILE_CAPS_ASKED;
-    const uint32_t granted = privileged ? asks : asks & (jim_os_module_granted_caps(f->id, f->crc) | pushed);
-    if (asks & ~granted) {
-        say(JIM_LOG_INFO, f->id, ": not given, until the owner grants it: ", jim_privilege_names(asks & ~granted));
-    }
-    if (!privileged && (granted & pushed & ~jim_os_module_granted_caps(f->id, f->crc))) {
-        say(JIM_LOG_INFO, f->id, ": granted to this pushed copy (push --grant): ",
-            jim_privilege_names(granted & pushed));
-    }
-    return (declared & ~JIM_MODFILE_CAPS_ASKED) | granted;
-}
-
-/* Whether the grants as they are now would give the loaded module other Asked capabilities than it has. */
-JIM_COLD static int caps_changed(const loaded_t *l)
-{
-    if (l->privileged) {
-        return 0; /* it has all it declares; losing its privileges is privileges_again's own test */
-    }
-    const uint32_t asks = l->declared & JIM_MODFILE_CAPS_ASKED;
-    const uint32_t now = asks & ((l->crc ? jim_os_module_granted_caps(l->m->id, l->crc)
-                                         : jim_privilege_caps_id(l->m->id)) | l->pushed_caps);
-    return now != (l->caps & JIM_MODFILE_CAPS_ASKED);
-}
-
-JIM_COLD int jim_os_module_grants(const jim_module *m, uint32_t *declared, uint32_t *given)
-{
-    for (unsigned i = 0; i < mods.count; i++) {
-        if (mods.loaded[i].m == m) {
-            *declared = mods.loaded[i].declared;
-            *given = mods.loaded[i].caps;
-            return 0;
+    for (unsigned i = 0; i < sizeof cap_names / sizeof cap_names[0]; i++) {
+        if (bit == 0x100u << i) {
+            return cap_names[i];
         }
     }
-    return -1;
-}
-
-JIM_COLD int jim_os_module_load_granted(const void *file, uint32_t bytes, const char *origin, uint32_t caps, char *why,
-                                        uint32_t max)
-{
-    mods.push_caps = caps & JIM_MODFILE_CAPS_ASKED;
-    return jim_os_module_load(file, bytes, origin, why, max);
+    return 0;
 }
 
 JIM_COLD uint32_t jim_os_module_capabilities(const jim_module *m)
@@ -412,8 +311,6 @@ JIM_COLD static int enter(const jim_module *m, void *block, void *handle, void (
     /* pushed over a file's module: it keeps the file's path, to go back to when it is unloaded */
     const int stands_in = !path && (l->disk || l->path[0]);
     l->privileged = (uint8_t)privileged;
-    l->asked = 0;
-    l->declared = l->pushed_caps = 0;
     l->caps = mods.entering == m ? mods.entering_caps : 0u;
     l->version = mods.entering == m ? mods.entering_version : 0u;
     l->disk = path != 0;
@@ -456,16 +353,10 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
             return 1;
         }
     }
-    /* ADR 0019: the owner's grant, or isolated. E237: or a push the developer asked privileged (S5's developer
-     * command, from the owner's computer), for this copy in RAM only: never a file read from the storage */
-    const int pushed_grant = !no && !path && mods.push_privileged && !jim_os_module_granted(f.id, f.crc);
-    const int privileged = !no && (jim_os_module_granted(f.id, f.crc) || pushed_grant);
-    const uint32_t pushed_caps = path ? 0u : mods.push_caps; /* E273: push --grant, as push --privileged: never a file */
-    mods.push_privileged = 0;
-    mods.push_caps = 0;
-    if (pushed_grant) {
-        say(JIM_LOG_INFO, f.id, ": privileged: ", "the owner's grant for this pushed copy (push --privileged)");
-    }
+    /* ADR 0019 as amended (E276): privileged if its manifest declares it ("privileged": true, the header's request),
+     * isolated otherwise, however the file came. Nobody grants it and nothing on the unit asks: the owner reads what
+     * a module declares before installing it. */
+    const int privileged = !no && (f.requests & JIM_MODFILE_PRIVILEGED) != 0;
     if (!no && f.machine == JIM_MODFILE_MACHINE_HOST) { /* the simulator's: a host library the platform opens */
         if (!mods.host_open) {
             no = "built for the simulator, not the unit";
@@ -495,7 +386,10 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     if (!no && !privileged) {
         const char *w = 0;
         if (jim_isolate_open(m, block, block ? f.block_bytes : 0u, &w) != 0) {
-            no = w; /* a module that can't run isolated needs privileges */
+            no = w; /* a module that can't run isolated must declare "privileged" in its manifest */
+            if (jim_isolate_unsupported(m)) {
+                say(JIM_LOG_INFO, f.id, ": it can't run isolated: ", "it needs \"privileged\": true in its module.json");
+            }
         } else {
             isolating = 1;
         }
@@ -514,23 +408,18 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     }
     mods.denied[0] = 0; /* not `no` here: enter's reason in its place */
     mods.entering = no ? 0 : m; /* ADR 0020: what its file declares, given from its first config */
-    mods.entering_caps = no ? 0u : caps_given(&f, privileged, pushed_caps); /* E273: the Asked ones as granted */
+    /* E276 (ADR 0020, section 1 as amended): a capability its manifest declares is given, however the file came and
+     * whether it runs isolated or privileged. Each service's own limits are the protection (services.c). */
+    mods.entering_caps = no ? 0u : f.requests & JIM_MODFILE_CAPS;
     mods.entering_version = f.version;
     if (!no && enter(m, block, handle, release, origin, f.crc, path, privileged, mods.denied, sizeof mods.denied) != 0) {
         no = mods.denied;
     } else if (!no) {
         find(m->id)->block_bytes = block ? f.block_bytes : 0u;
-        find(m->id)->pushed_grant = (uint8_t)pushed_grant;
-        find(m->id)->asked = (f.requests & JIM_MODFILE_ASKS_PRIVILEGED) != 0;
-        find(m->id)->declared = f.requests & JIM_MODFILE_CAPS;
-        find(m->id)->pushed_caps = pushed_caps;
     }
     mods.entering = 0;
     if (isolating && no) {
         jim_isolate_close(m);
-    }
-    if (f.id && !privileged && (f.requests & JIM_MODFILE_ASKS_PRIVILEGED)) {
-        ask(f.id, f.name, f.crc); /* loaded isolated (or refused): the owner may grant it */
     }
     if (no) {
         if (block) {
@@ -547,13 +436,6 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     return 0;
 }
 
-JIM_COLD int jim_os_module_load_privileged(const void *file, uint32_t bytes, const char *origin, char *why,
-                                          uint32_t max)
-{
-    mods.push_privileged = 1;
-    return jim_os_module_load(file, bytes, origin, why, max);
-}
-
 JIM_COLD int jim_os_module_load(const void *file, uint32_t bytes, const char *origin, char *why, uint32_t max)
 {
     return load_from(file, bytes, origin, 0, why, max) == 0 ? 0 : -1;
@@ -563,7 +445,7 @@ JIM_COLD int jim_os_module_add(const jim_module *m, const char *origin, void *ha
                                char *why, uint32_t max)
 {
     char reason[80] = "";
-    const int privileged = m && jim_privilege_granted_id(m->id); /* a host library has no file: its id's grant */
+    const int privileged = 0; /* a host library has no file, so no manifest to declare privileges: isolated */
     const char *w = 0;
     if (m && !privileged && jim_isolate_open(m, 0, 0, &w) != 0) {
         set_why(why, max, w);
@@ -895,13 +777,6 @@ JIM_COLD static void record_write(void)
     }
 }
 
-/* ADR 0019: the default set ships granted, each seeded file's grant bound to its CRC (a file the owner replaces has
- * none until granted again). */
-JIM_COLD static void seed_grant(const char *id, uint32_t crc)
-{
-    (void)jim_os_module_grant(id, crc);
-}
-
 static void seed_say(const char *path, const char *what)
 {
     char line[160];
@@ -970,9 +845,6 @@ __attribute__((noinline)) JIM_COLD static void seed_run(void) /* its frame off t
         } else {
             same += file_crc == crc;
             kept += file_crc != crc;
-        }
-        if (write || file_crc == crc) {
-            seed_grant(pay_id(i), crc);
         }
         if (r < 0 && rec.count < SEED_MAX) { /* recorded as ours even when the owner's file was there first */
             r = (int)rec.count++;
@@ -1089,7 +961,6 @@ JIM_COLD static void first_done(const char *where)
 __attribute__((noinline)) JIM_COLD static void no_storage(void)
 {
     for (unsigned i = 0; i < pay.count; i++) {
-        seed_grant(pay_id(i), get32((const uint8_t *)pay_file(i) + 12)); /* the default set: granted, as seeded */
         (void)load_from(pay_file(i), pay_bytes(i), "image", 0, 0, 0);
     }
     first_done("from the image (no storage)");
@@ -1211,30 +1082,6 @@ JIM_COLD static void scan_done(void)
     }
 }
 
-/* ADR 0019: the grants read again; a module file whose privileges they changed loads again (its file read anew), and
- * the files refused are tried again (one may have been refused for wanting privileges). */
-__attribute__((noinline)) JIM_COLD static void privileges_again(void)
-{
-    jim_privilege_read();
-    if (!jim_privilege_changed()) {
-        return;
-    }
-    for (unsigned i = 0; i < mods.count; i++) {
-        loaded_t *l = &mods.loaded[i];
-        const int now = l->block ? jim_os_module_granted(l->m->id, l->crc) : jim_privilege_granted_id(l->m->id);
-        if ((now != l->privileged && !l->pushed_grant) || caps_changed(l)) { /* E273: or what it was granted */
-            if (l->disk) {
-                l->crc = 0; /* not the same file to the scan: read and loaded again */
-            } else {
-                say(JIM_LOG_INFO, l->m->id, ": its grants changed: ", "push it again for them to apply");
-            }
-        }
-    }
-    for (unsigned i = 0; i < REFUSED; i++) {
-        mods.refused[i].path[0] = 0;
-    }
-}
-
 /* One step: find the next file, decide from its header whether it changed, and load it: from the image's copy when it
  * is byte for byte one of the image's modules (the same size and CRC: no reading), else read a piece a pass. */
 JIM_COLD static void scan_step(void)
@@ -1331,9 +1178,7 @@ JIM_COLD void jim_modules_tick(void)
         seed_run();
         (void)jim_hal_storage_info(&info); /* what it wrote isn't a change to read again */
     }
-    jim_privilege_tick(); /* ADR 0019: the grants written once changed */
     if (!mods.scanning && (!mods.ready || info.changes != mods.changes || mods.rescan)) {
-        privileges_again();
         mods.scanning = 1;
         mods.rescan = 0;
         mods.changes = info.changes;

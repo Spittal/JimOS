@@ -10,6 +10,8 @@
   "authors": [
     "JimOS contributors"
   ],
+  "privileged": true,
+  "privileged_reason": "It lists and reads the sample library at once, while it draws; isolated, the samples service answers after the call, which this module doesn't wait for yet.",
   "capabilities": [
     "input",
     "samples"

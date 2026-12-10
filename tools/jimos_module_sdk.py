@@ -186,7 +186,8 @@ def cmd_build(args: list[str]) -> int:
         + ", ".join(f"{k} {v}" for k, v in info["stack"].items()))
     caps = m.get("capabilities", [])
     say(f"capabilities: {', '.join(caps) if caps else 'none'}; " +
-        ("asks for privileges (the owner decides)" if m.get("privileged") else "runs isolated"))
+        ("PRIVILEGED: runs outside isolation (only for a kind that can't run isolated: docs/modules.md)"
+         if m.get("privileged") is True else "runs isolated"))
     return 0
 
 

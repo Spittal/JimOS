@@ -13,9 +13,15 @@ exist today (ADR 0018; SAFETY.md S5). A file fetched by hand and dropped into `m
 
 1. **A registry is static files.** An index and the module files, served by any web server or a static host. No
    server code, no accounts, no database: nothing to run, nothing to breach, and anyone can mirror or host their own.
-2. **The registry is not trusted; the unit's protection is.** A fetched module is isolated by default and gets only
-   Open capabilities (ADR 0019, ADR 0020). The registry can list what a module asks; only the owner grants it.
-   A registry can never make a module privileged.
+2. **What a module declares is shown before it is installed** (changed 2026-12-09 with ADR 0019 and 0020's
+   amendments, E276: a module has what its manifest declares, privileges included, with no owner's grant). So:
+   - a listing must show `privileged` plainly, with the author's reason when there is one, and the capabilities that
+     change the unit or keep something on it (`storage`, `screen-set`);
+   - the tool prints the same, read from the file itself and not from the index, before it installs, and stops for
+     a yes when the file is privileged (**owner:** whether that yes is wanted; today's `install FILE` doesn't ask);
+   - isolation still protects the unit from every module that doesn't declare `privileged`. **It protects nothing
+     against one that does:** a privileged file from a registry runs as JimOS's own code (SAFETY.md S10). The
+     registry and the author are then what the owner trusts.
 3. **What is installed is what was listed.** The index carries each file's SHA-256; the tool refuses a file that
    differs. The file's own check (E250) and the manifest check run before anything goes to the unit.
 4. **The tool tells the registry nothing.** Plain GETs, a generic client name, no unit id, no account, no telemetry.
@@ -46,7 +52,7 @@ exist today (ADR 0018; SAFETY.md S5). A file fetched by hand and dropped into `m
       "source": "https://.../modules/delay",
       "versions": [
         { "version": "1.0.0", "abi": 1, "os": ">=0.2.0", "capabilities": ["transport"],
-          "asks": [], "privileged": false,
+          "privileged": false,
           "file": "m/org.jimos.delay/1.0.0/abi1/org.jimos.delay.jmod",
           "bytes": 9120, "sha256": "…", "crc": "…" }
       ]
@@ -55,29 +61,31 @@ exist today (ADR 0018; SAFETY.md S5). A file fetched by hand and dropped into `m
 }
 ```
 
-- `capabilities` are the Open ones, `asks` the Asked ones, `privileged` whether it wants to run unisolated: the three
-  tiers of ADR 0020, shown before install.
+- `capabilities` and `privileged` (with `privileged_reason` when the manifest has one) are the manifest's: what the
+  module will have once installed (ADR 0020), shown before install. The tool checks them against the file's header
+  and refuses a file that declares more than its listing says.
 - `os` and `abi` say which images a file fits. Until JimOS 1.0.0 the ABI number stays 1 and changes without notice, so
   until then `os` is an exact version and the registry is rebuilt with each release (see "Before 1.0.0").
-- `crc` is the `.jmod` header's CRC: the same number the unit's grants file uses, so the tool can tell an installed
-  file from a listed one without reading it back.
+- `crc` is the `.jmod` header's CRC: the number the unit's module list gives, so the tool can tell an installed file
+  from a listed one without reading it back.
 
 ## The commands
 
 ```sh
 ./jimos module search delay              # the registries' modules matching a word (or --kind effect)
-./jimos module info org.example.hum      # a listed module: what it is, versions, what it asks
+./jimos module info org.example.hum      # a listed module: what it is, versions, what it declares
 ./jimos module fetch org.example.hum     # download and check into the cache; nothing goes to the unit
-./jimos module install org.example.hum[@1.2.0] --target device [--grant storage]
+./jimos module install org.example.hum[@1.2.0] --target device
 ./jimos module outdated --target device  # installed modules with a newer listed version that fits this image
 ./jimos module update [ID] --target device
 ./jimos module registry list|add URL|remove URL
 ./jimos module publish DIR --to PATH     # write a registry's files for one module into a local folder
 ```
 
-- `install ID` is `fetch` then today's `install FILE`: the same S5 developer commands, the same grants. Before it
-  writes, it prints what the module asks and what the owner is granting. A new version of an installed module has a new
-  CRC, so its grants lapse (ADR 0020) and are asked again: an update can never widen what a module may do unseen.
+- `install ID` is `fetch` then today's `install FILE`: the same S5 developer commands. Before it writes, it prints
+  what the module declares (privileged first). Nothing is bound to a file's CRC any more, so `update` compares the
+  new version's declarations with the installed one's and prints what it adds ("now privileged", "now storage"): an
+  update should never widen what a module may do unseen.
 - `install` picks the newest version whose `os` and `abi` fit the image running on the unit (the tool already reads
   both over USB).
 - The cache is `~/.cache/jimos/modules/` on the computer, keyed by SHA-256.
@@ -88,8 +96,8 @@ exist today (ADR 0018; SAFETY.md S5). A file fetched by hand and dropped into `m
 ## Trust, in steps
 
 1. **HTTPS and the hash** (first version). The tool refuses plain `http://` except for `localhost`. The index's
-   SHA-256 binds each file. A registry that lies can serve a bad module, which then runs isolated with Open
-   capabilities.
+   SHA-256 binds each file. A registry that lies can serve a bad module: isolated, it is fenced; declaring
+   `privileged`, it is not (principle 2). Steps 3 and 4 matter more for that.
 2. **The file's own checks.** The manifest check, the code scan (E250), size limits on the index (a few MB) and on a
    file (the unit's own limit) before anything is parsed further or sent.
 3. **A signed index.** The registry's key signs `index.json` (Ed25519; `minisign`'s format); the tool keeps the key it
@@ -113,7 +121,7 @@ This is the strongest reason for step 4 early: a registry of binaries would brea
 Nothing new is needed to install. Worth adding later, each its own piece:
 - the module browser showing where a module came from and its version (the tool writes a small `system/sources` file:
   id, version, registry name);
-- granting an Asked capability on the unit itself (today: the tool or the grants file).
+- what a module declares, on the unit: the stack's second page shows it today (E276).
 
 ## Safety
 
@@ -144,5 +152,6 @@ Nothing new is needed to install. Worth adding later, each its own piece:
   entries only. (Others can always host their own.)
 - **Binaries or source-built only** for JimOS's registry: this plan recommends source-built, licences permitting;
   a closed module would then need its author's own registry.
-- **Whether a registry may list privileged modules at all.** Recommended: yes, shown plainly, and installed
-  isolated unless the owner passes `--privileged`.
+- **Whether a registry may list privileged modules at all.** A privileged file runs privileged once installed
+  (ADR 0019 as amended), so listing one is offering code that isolation doesn't fence. Recommended for JimOS's own
+  registry: only source-built ones (step 4), shown plainly, with a yes asked by the tool before install.

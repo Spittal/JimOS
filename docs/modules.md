@@ -23,8 +23,8 @@ own shape:
   area, a line in its log.
   - Each service is a small table of function pointers in your `config`, for example `config->log`.
   - You get one only when `module.json` declares its **capability**. Without it the pointer is null.
-  - Open capabilities are always granted. Asked ones need the owner's yes. Privileged means everything, and only the
-    owner grants it (ADR 0020, section 1).
+  - What your manifest declares, you have: nobody is asked (ADR 0020, section 1). `jimos module install`, `info` and
+    `list` show the owner what you declared, so declare only what you use.
   - Built so far: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen-set`, `system`,
     `motion`, `samples`, `storage`.
 
@@ -103,8 +103,8 @@ synth key's list, and an effect on the effects list. `./jimos screenshot`, `./ji
 ./jimos log --target device --for 10           # "info  com.example.hum: hello from hum"
 ```
 
-Both take the `.jmod` the SDK built in `~/hum/build/`. A module from outside runs **isolated** unless the owner grants
-it privileges (below).
+Both take the `.jmod` the SDK built in `~/hum/build/`. A module runs **isolated** unless its manifest says
+`"privileged": true`, which you should avoid ("Isolated or privileged", below).
 
 **Make it yours:**
 1. Change `id` to a reverse domain you own (`com.yourname.hum`), in `module.json` and the descriptor; it is the
@@ -141,12 +141,13 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 - Optional fields:
   - `capabilities`: the services you use (ADR 0020). Each is written into the file's header, in the requests word's
     bits 8-31. Known: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `system`, `motion`,
-    `samples` (all Open: given as declared) and `screen-set`, `storage` (Asked: each given once the owner has
-    granted it, `jimos module install DIR --grant storage`). A name ADR 0020 plans but JimOS
-    doesn't build yet is refused, saying so.
+    `samples`, `screen-set`, `storage`. Each is given as declared. A name ADR 0020 plans but JimOS doesn't build yet
+    is refused, saying so.
   - `bulk_min`: the least big memory it can work with (ADR 0013, 4; at most its `bulk_size`; absent: all or nothing).
   - `cpu`, once the measuring tool exists (ADR 0016 section 4).
-  - `"privileged": true`, to ask for privileges. Only the owner grants them.
+  - `"privileged": true`: the module runs outside isolation. **Don't, unless it can't run isolated** ("Isolated or
+    privileged", below); `jimos module check` warns when it could.
+  - `"privileged_reason"`: a sentence saying why, shown to the owner by `jimos module install` and `info`. Optional.
 - Never in it: what the build knows better (state size, `bulk_size`, flags, `state_version`, the stack, the imports).
   `jimos module info` shows them, computed.
 
@@ -235,31 +236,31 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->log` | `log` | none | `jim_log(log, level, text)` |
 | `config->radio` | `radio` | `freq`, `freq_min`, `freq_max` (10 kHz), `rssi`, `snr`, `busy` | `jim_radio_tune(radio, freq)`, `jim_radio_seek(radio, direction)` |
 | `config->power` | `power` | `percent`, `charging`, `low`, `usb` | none |
-| `config->time` | `time` | `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `set`, `day_seconds`, `uptime_s` | none (setting the clock: later, the owner's grant) |
-| `config->output` | `output` | `speaker`, `cable`, `usb_input`, `volume`, `load`, `peak` | none (the speaker and USB out: later, the owner's grant) |
+| `config->time` | `time` | `year`, `month`, `day`, `weekday`, `hour`, `minute`, `second`, `set`, `day_seconds`, `uptime_s` | none (setting the clock: later, its own capability) |
+| `config->output` | `output` | `speaker`, `cable`, `usb_input`, `volume`, `load`, `peak` | none (the speaker and USB out: later, its own capability) |
 | `config->input` | `input` | `route`, `monitor`, `cable`, `gain_half_db`, `gain_applied`, `peak` | `jim_input_route(input, route)`, `jim_input_gain(input, half_db)`, `jim_input_monitor(input, on)`, `jim_input_take(input, id)` |
 | `config->transport` | `transport` | `clock` (`tick`, `tick_fraction`, `frames_per_tick_q16`, `bpm_x100`, `beats_per_bar`, `running`), `tempo_x100`, `rate_q16`, `grid_q16`, `armed`, `recording`, `changed_by`, `groove`; the table's `who` | `jim_transport_tempo`, `_meter`, `_rate`, `_start`, `_stop`, `_arm`, `_record`, `_locate`, `_groove` |
 | `config->screen` | `screen` | `width`, `height`, `safe_x0`, `safe_y0`, `safe_x1`, `safe_y1`, `refresh_us`, `refreshes` | none |
-| `config->screen_set` | `screen-set` (Asked) | none | `jim_screen_set_safe_area(set, left, top, right, bottom)` |
+| `config->screen_set` | `screen-set` | none | `jim_screen_set_safe_area(set, left, top, right, bottom)` |
 | `config->system` | `system` | `os_version`, `os_version_number`, `abi`, `unit`, `fast_free`, `fast_bytes`, `big_free`; the table's `id`, `version`, `installed` | none |
 | `config->motion` | `motion` | `x_mg`, `y_mg`, `z_mg` (milli-g), `readings` (the table is the state) | none |
 | `config->samples` | `samples` | `indexing()`; isolated: `state->done`, `state->result` | `count(folder)`, `entry(folder, index, out)`, `read(path, frame, into, max_bytes)` |
-| `config->storage` | `storage` (Asked) | `done`, `result`, `quota`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
+| `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
 and is taken after the call, if your file declares the capability (16 requests a call).
 
-A capability of the **Asked** tier (`screen-set`, `storage`) changes the unit for everyone or keeps something on it,
-so the owner grants it, each by itself (E273):
+**Declared is given** (the owner, 2026-12-09, E276: "just asking for the grant in the manifest file is good enough").
+Every capability your manifest declares is yours however the file arrives: `install`, `push`, or a `.jmod` copied
+into `modules/` in disk mode. There is no grant, no `--grant`, no question on the unit.
 
-- `jimos module install DIR --target device` shows what your manifest asks; `--grant storage,screen-set` (or
-  `--grant all`) grants it. `jimos module push DIR --grant storage` grants the pushed copy alone, until power-off.
-- A grant is bound to the file (its CRC): a new build of your module is asked about again.
-- Each has its own table in `config`, null until granted. Your module still loads and the log says what it wasn't
-  given: work without it, or say so on your page.
-- A privileged module has everything it declares.
+- Two capabilities change the unit for everyone or keep something on it: `screen-set` and `storage`. The tools name
+  them when they show a module (`jimos module install`, `info`, `list`), and the stack's second page shows them on
+  the unit, so the owner can see who has them.
+- A table can still be null: the platform doesn't have the thing (no radio, no storage in that image). Check the
+  pointer and work without it.
 
-**`log`** (Open): a line in JimOS's log, which `jimos log` reads on the unit and the simulator prints on stderr.
+**`log`**: a line in JimOS's log, which `jimos log` reads on the unit and the simulator prints on stderr.
 
 ```c
 s->log = config->log;                                   /* in init */
@@ -305,7 +306,7 @@ if (s->power && s->power->state->low) { /* about to run out: save what matters *
   charger with a full battery reads 0).
 - The core keeps it from the gauge about once a second.
 
-**`time`** (Open): the date and the time of day from the unit's real-time clock, and the time since JimOS started.
+**`time`**: the date and the time of day from the unit's real-time clock, and the time since JimOS started.
 Read only.
 
 ```c
@@ -315,14 +316,14 @@ const jim_time_status *t = s->time->state;              /* t->hour, t->minute; t
 
 - `state->year` (2026), `month` (1-12), `day`, `weekday` (0 Monday to 6 Sunday), `hour`, `minute`, `second`.
 - `state->set` is 0 when the clock only counts from its reset: the date then means nothing. A set clock can still be
-  wrong; JimOS doesn't set it yet (that will be a capability the owner grants).
+  wrong; JimOS doesn't set it yet (that will be its own capability).
 - `state->year` is 0 on a platform with no clock. `state->uptime_s` counts on every platform.
 - In the main loop (`draw`, `idle`, `show`) the fields agree with each other. In `process()` read `day_seconds`
   (seconds since midnight) or `uptime_s`: one word each.
 - The change signal follows the minute. A page showing seconds says `animating`.
 - `modules/status` is the example: a utility page with one row for each of these services' states.
 
-**`input`** (Open): the input channel. Which of the platform's inputs it hears, its gain, whether it is heard with
+**`input`**: the input channel. Which of the platform's inputs it hears, its gain, whether it is heard with
 the other channels, its level, and whether a cable is in the input jack.
 
 ```c
@@ -348,7 +349,7 @@ jim_input_gain(s->input, 12);                           /* +6 dB asked; s->input
   follows in the main loop.
 - The mic, line, USB and radio inputs, the library and both samplers are built on it.
 
-**`output`** (Open): what the unit's sound goes out through, and how loud it is. Read only.
+**`output`**: what the unit's sound goes out through, and how loud it is. Read only.
 
 ```c
 s->output = config->output;                             /* in init */
@@ -368,7 +369,7 @@ const uint32_t level = s->output ? s->output->state->peak : 0;   /* the master's
 - `peak` and `load` have no change signal: a page showing them says `animating`.
 - `modules/status` shows all of it.
 
-**`transport`** (Open): the song's time. Every sequencer, the tape and anything synced to the tempo read it, and
+**`transport`**: the song's time. Every sequencer, the tape and anything synced to the tempo read it, and
 ask it for changes.
 
 ```c
@@ -401,7 +402,7 @@ jim_transport_tempo(s->transport, 9000);                /* 90 BPM asked; state->
   a page showing it says `animating`.
 - The tape, endless, the arpeggiator, the tempo page, the delay, the LFO and the filter (`fwfft`) are built on it.
 
-**`screen`** (Open): what you may know about the screen that isn't a picture. Read only.
+**`screen`**: what you may know about the screen that isn't a picture. Read only.
 
 ```c
 s->screen = config->screen;                             /* in init */
@@ -416,10 +417,10 @@ const jim_screen_status *v = s->screen->state;          /* v->width, v->height; 
 - Whether your own page is showing isn't here: it is each copy's own, and comes as `JIM_EVENT_SHOWN`.
 - Drawing isn't a service: the core calls your `draw()` with a canvas it lends ("Drawing", below).
 
-**`screen-set`** (Asked): setting the safe area.
+**`screen-set`**: setting the safe area.
 
 ```c
-s->set = config->screen_set;                            /* in init; null until the owner grants it */
+s->set = config->screen_set;                            /* in init; null unless declared */
 jim_screen_set_safe_area(s->set, 0, 0, 3, 13);          /* the pixels hidden left, top, right, bottom */
 ```
 
@@ -427,7 +428,7 @@ jim_screen_set_safe_area(s->set, 0, 0, 3, 13);          /* the pixels hidden lef
   keeps it until the next start. One that leaves less than half the screen either way is refused.
 - The safe-area finder (`modules/safearea`) is built on it and on `screen`.
 
-**`system`** (Open): JimOS itself, and who you are in it. Read only.
+**`system`**: JimOS itself, and who you are in it. Read only.
 
 ```c
 s->system = config->system;                             /* in init */
@@ -445,11 +446,12 @@ jim_log(s->log, JIM_LOG_INFO, s->system->state->os_version);   /* "0.1.4" */
 - `system->installed` and `installed_count` list every module the unit has, for a utility that isn't isolated (the
   stack); null and 0 for the others.
 - For the same utility, `system->module(m, &how)` says how one of them runs (a `jim_system_module`: `privileged`,
-  and the capability bits its manifest `declared`, those it was `given`, and `asked`: those only the owner grants),
-  and `system->capability(bit)` is a bit's manifest name. The stack's second page (orange) shows them.
+  the capability bits its manifest `declared`, and of those the ones that change the unit or keep something on it,
+  `changes`), and `system->capability(bit)` is a bit's manifest name. The stack's second page (orange, "runs") shows
+  them.
 - `modules/status` shows all three on its second page (orange turned).
 
-**`motion`** (Open): the accelerometer.
+**`motion`**: the accelerometer.
 
 ```c
 s->motion = config->motion;                             /* in init; null without the capability or the chip */
@@ -461,7 +463,7 @@ const int tilt = s->motion ? s->motion->x_mg : 0;       /* milli-g: lying flat, 
 - The core asks the platform only while a module given the capability is placed somewhere in the unit.
 - In the simulator: `tilt X Y Z`.
 
-**`samples`** (Open): the sample library (the files under `samples/`), read only.
+**`samples`**: the sample library (the files under `samples/`), read only.
 
 ```c
 s->samples = config->samples;                           /* in init */
@@ -479,11 +481,11 @@ const int32_t n = s->samples->count("drums");           /* in idle() or backgrou
   refused.
 - `indexing()` is 1 while the library is still being read after start.
 
-**`storage`** (Asked): your own folder of files on the unit, `data/<your id>/`. Settings, presets, anything you want
+**`storage`**: your own folder of files on the unit, `data/<your id>/`. Settings, presets, anything you want
 kept across a restart. The owner sees it in disk mode and with `jimos ls data/<your id>`.
 
 ```c
-s->files = config->storage;                             /* in init; null until the owner grants it */
+s->files = config->storage;                             /* in init; null unless declared, or with no storage */
 /* in background() or idle(): */
 int32_t r = jim_storage_write(s->files, "settings", s->text, bytes);   /* the whole file, replaced */
 r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from an offset: the bytes read */
@@ -492,9 +494,13 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
 - Four requests: `jim_storage_list(files, index, &entry)` (the `index`-th file by name: its name and size),
   `_read(files, name, offset, into, max)`, `_write(files, name, data, bytes)`, `_remove(files, name)`.
 - **Names:** 1 to 24 characters of a-z, 0-9, space, `.`, `_`, `-`, not starting with a dot. No folders, no path.
-- **Sizes:** a file at most 32 KB (`JIM_STORAGE_FILE_MAX`), 32 files, 256 KB in all (`state->quota`; `state->used` and
-  `state->files` say where you are after each request). A read gives at most 8192 bytes: ask again from where it
-  ended. A write replaces the whole file: after a power cut you have the old one or the new, never half.
+- **Sizes:** JimOS sets no limit on a file, on how many, or on how much in all (the owner, 2026-12-09: "let's just
+  not set storage limits unless it becomes a problem"). The storage itself is the limit, and it is everyone's: the
+  owner's tapes and samples are on it. `state->used` and `state->files` say what you hold after each request, and
+  `state->free_bytes` what the storage has left. A full storage answers `JIM_STORAGE_FAILED`.
+- A read gives at most 8192 bytes: ask again from where it ended. A write replaces the whole file, from your own
+  memory, in one request: after a power cut you have the old one or the new, never half. So a file is as big as the
+  buffer you can hold it in; writing a file in pieces isn't built.
 - **Where from:** `idle()` or `background()` only (the main loop's top). Never `process()`; `init`, `handle_event` and
   drawing are answered `JIM_STORAGE_NOT_NOW` when you run isolated. Note what to save and ask at your next
   `background()`.
@@ -502,12 +508,11 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
   loop's top: a callback's own stack is too small for the storage's work), reading from or writing into your own
   memory, then `state->done` counts up and `state->result` is the answer: 0, the bytes read, or a negative
   `JIM_STORAGE_*` code (`_BAD_NAME`, `_NOT_READY`: not mounted yet or a computer has the disk, ask again later;
-  `_NO_FILE`, `_TOO_BIG`, `_FULL`, `_FAILED`, `_REFUSED`). Two requests a callback; a third, or one that can't be
+  `_NO_FILE`, `_FAILED`, `_REFUSED`). Two requests a callback; a third, or one that can't be
   taken, answers `JIM_STORAGE_NOT_NOW` at once. It is the same isolated or privileged. `modules/keep` (a trim kept in
   a file, saved two seconds after the last turn) is the example to copy.
-- Don't write often: it is flash. Save when something settled, not on every turn. The core rations it: 16 writes
-  or removes at once, one more earned every 4 seconds; past that the answer is `JIM_STORAGE_TOO_OFTEN` (keep what
-  you wanted to save and ask again later).
+- Don't write often: it is flash, and it wears. Save when something settled, not on every turn. Nothing stops you
+  (the ration E270 built is gone with the other limits): it is yours to get right.
 
 ## Drawing
 
@@ -588,8 +593,11 @@ These are checked by the build, by `mkjmod`, or on the unit:
 
 ## Isolated or privileged
 
-A module file runs **isolated** unless the owner granted it **privileges** ([ADR 0019](adr/0019-module-isolation.md),
-SAFETY.md S10).
+A module file runs **isolated** unless its manifest says `"privileged": true`
+([ADR 0019](adr/0019-module-isolation.md), SAFETY.md S10). **Ship isolated.** Privileged is there for the few kinds
+that can't run isolated yet, and is highly advised against for anything else (the owner, 2026-12-09: "only request
+privilege access if you absolutely need to ... [as] in Docker, it should be highly advised against if you don't need
+it").
 
 **Isolated**, each callback runs in the processor's user mode:
 - It writes only its own memory: its states, its bulk and its static data, in pages of the isolation arena taken as
@@ -623,28 +631,32 @@ on the unit, with the same words. `jimos module push` prints the unit's reason w
 
 Compiled C that keeps to the exports never meets these. The check is a first line; user mode is the protection.
 
-**Privileged**, a module runs exactly as JimOS's own code: direct calls, memory by role.
+**Privileged**, a module runs exactly as JimOS's own code: supervisor mode, direct calls, memory by role.
 
-- Your manifest may ask with `"privileged": true`. That's a request; the owner decides.
-- The owner grants privileges in one of three ways:
-  - `./jimos module install FILE --privileged`;
-  - `./jimos module grant ID`;
-  - a yes on the unit the first time a module asking for them loads (orange: grant them; blue, any other key, or no
-    answer: isolated).
-- `./jimos module revoke ID` takes them back.
-- A grant is bound to the file's CRC-32, so a new build of the module runs isolated until it is granted again. The
-  grants are kept in the storage's `system/privileged`.
-- JimOS's default set ships granted (the seeder grants each file it writes).
-- While developing, `./jimos module push MODULE --privileged` runs the pushed copy privileged: the owner's grant for
-  that copy alone, said in the log, never stored; power-off or the next push forgets it (E237).
-- What an isolated module can't (yet) do:
-  - be a tape, a mixer, a recorder or a utility;
-  - have the tracks, album or live-load flags.
+- `"privileged": true` in your manifest is all it takes (E276): the file loads privileged however it arrives. Nobody
+  is asked. There is no `--privileged`, no `jimos module grant`, no question on the unit.
+- **What you give up, and what the owner does:**
+  - a fault in your module restarts the unit (a crash report) where an isolated module is stopped, named on
+    screen, and the rest plays on;
+  - nothing fences your code from the hardware or from JimOS's memory: a wild pointer can do anything (SAFETY.md S10
+    says what that can mean);
+  - the tools print "privileged: runs outside isolation" before anything else about your module, and an owner who
+    reads that may reasonably not install it.
+- **When you need it.** What an isolated module can't (yet) be or have:
+  - a tape, a mixer, a recorder or a utility;
+  - the tracks, album or live-load flags.
 
-  The loader refuses such a module, saying it needs privileges and why. Every export works isolated.
+  Such a module must declare it: without, the loader refuses the file, saying why and what to add ("it needs
+  "privileged": true in its module.json"), and so does `jimos module check`. Every export works isolated.
+- **When you don't.** `jimos module check` and the build warn (they don't fail) when a module declares it and its
+  kind and flags could run isolated. If a service doesn't give you what you need isolated, that is a missing piece of
+  JimOS: say so, and say why in `"privileged_reason"` meanwhile (optional; JimOS's own privileged modules each have
+  one, as examples).
+- Of JimOS's default set only the tape, the mixer, the recorder, the utilities and the sample library's page are
+  privileged; every synth, effect, modulator, sequencer and input runs isolated.
 - Isolated, `config->idle_scratch`, `audio_scratch` and `samples` are null: use your state and bulk.
-- `./jimos module list --target device` says which module runs how. `./jimos module info X.jmod --target device` says
-  whether a file asks for privileges and whether the unit granted them.
+- `./jimos module list --target device` says which module runs how. `./jimos module info X.jmod` says what a file
+  declares: privileged or isolated, and its capabilities.
 
 ## JimOS's own modules: the tree's `modules/`
 

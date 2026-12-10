@@ -20,10 +20,10 @@
  *   imports: a 32-bit strings offset each: the name, which must be in the core's export table (core/os/exports.def)
  *   strings: the id, the name and the imports' names, each ending in 0
  *   stacks: JIM_MODFILE_FIELDS 16-bit counts: the stack each callback takes with what it calls (0: none)
- *   requests (ADR 0019): what the manifest asks of the owner; bit 0 (JIM_MODFILE_ASKS_PRIVILEGED): privileges
- *   ("privileged": true). A request only: the owner grants it (core/os/src/privilege.c), or the module runs isolated.
+ *   requests (ADR 0019): what the manifest declares; bit 0 (JIM_MODFILE_PRIVILEGED): privileges ("privileged":
+ *   true): the module runs as built-in code does; without it, isolated.
  *   Bits 8-31 (ADR 0020): the capabilities its manifest declares ("capabilities": [...]), a bit each
- *   (JIM_MODFILE_CAP_*): the services the core may give it. An Open one is given as declared; none is given undeclared.
+ *   (JIM_MODFILE_CAP_*): the services the core gives it. Declared is given; none is given undeclared (E276).
  *
  * The machine (bytes 46-47): JIM_MODFILE_MACHINE_BLACKFIN, the layout above; or JIM_MODFILE_MACHINE_HOST, the
  * simulator's module file (tools/mkjmod.py host): the same header with abi, kind, version, id and name, and the image a
@@ -71,30 +71,30 @@ enum {
     JIM_RELOC_PCREL24 = 4 /* CALL or JUMP.L at `where` (the instruction's start): 24 bits of halfwords, +-16 MB */
 };
 #define JIM_RELOC_BASE 0xFFFFu
-#define JIM_MODFILE_ASKS_PRIVILEGED 0x1u /* the header's requests (offset 120) */
+#define JIM_MODFILE_PRIVILEGED 0x1u /* the header's requests (offset 120): it runs privileged, not isolated */
 /* E254: its data and bss (the block from data_at on) may be placed apart from its code and constants: mkjmod laid it
  * out so (the data 32-aligned, a gap before it, every reference on its symbol's side of data_at), so an offset of
  * data_at or more is the data's. jim_modfile_link_apart does it. */
 #define JIM_MODFILE_DATA_APART 0x2u
 /* ADR 0020's capabilities, the requests' bits 8-31 (tools/mkjmod.py's CAPABILITIES, in this order) */
-#define JIM_MODFILE_CAP_LOG 0x100u   /* "log": the log service (Open) */
-#define JIM_MODFILE_CAP_RADIO 0x200u /* "radio": the FM receiver (Open) */
-#define JIM_MODFILE_CAP_POWER 0x400u /* "power": the battery and USB power, read only (Open) */
-#define JIM_MODFILE_CAP_TIME 0x800u  /* "time": the date, the time of day, the time since start, read only (Open) */
-#define JIM_MODFILE_CAP_INPUT 0x1000u /* "input": the input channel: route, gain, monitoring, level (Open) */
-#define JIM_MODFILE_CAP_OUTPUT 0x2000u /* "output": the speaker, the jack, the volume, the master's level, read only (Open) */
-#define JIM_MODFILE_CAP_TRANSPORT 0x4000u /* "transport": the tempo, the meter, the position, play and record (Open) */
-#define JIM_MODFILE_CAP_SCREEN 0x8000u /* "screen": the screen's size, safe area and refresh, read only (Open) */
-#define JIM_MODFILE_CAP_SYSTEM 0x10000u /* "system": JimOS's version, free memory, the module's own id (Open) */
-#define JIM_MODFILE_CAP_SCREEN_SET 0x20000u /* "screen-set": setting the safe area (Asked: the owner grants it) */
-#define JIM_MODFILE_CAP_MOTION 0x40000u /* "motion": the accelerometer, read only (Open; E272) */
-#define JIM_MODFILE_CAP_SAMPLES 0x80000u /* "samples": the sample library, read only (Open; E272) */
-#define JIM_MODFILE_CAP_STORAGE 0x100000u /* "storage": its own folder, data/<id>/ (Asked: the owner grants it; E270) */
+#define JIM_MODFILE_CAP_LOG 0x100u   /* "log": the log service */
+#define JIM_MODFILE_CAP_RADIO 0x200u /* "radio": the FM receiver */
+#define JIM_MODFILE_CAP_POWER 0x400u /* "power": the battery and USB power, read only */
+#define JIM_MODFILE_CAP_TIME 0x800u  /* "time": the date, the time of day, the time since start, read only */
+#define JIM_MODFILE_CAP_INPUT 0x1000u /* "input": the input channel: route, gain, monitoring, level */
+#define JIM_MODFILE_CAP_OUTPUT 0x2000u /* "output": the speaker, the jack, the volume, the master's level, read only */
+#define JIM_MODFILE_CAP_TRANSPORT 0x4000u /* "transport": the tempo, the meter, the position, play and record */
+#define JIM_MODFILE_CAP_SCREEN 0x8000u /* "screen": the screen's size, safe area and refresh, read only */
+#define JIM_MODFILE_CAP_SYSTEM 0x10000u /* "system": JimOS's version, free memory, the module's own id */
+#define JIM_MODFILE_CAP_SCREEN_SET 0x20000u /* "screen-set": setting the safe area, half the screen left at least */
+#define JIM_MODFILE_CAP_MOTION 0x40000u /* "motion": the accelerometer, read only (E272) */
+#define JIM_MODFILE_CAP_SAMPLES 0x80000u /* "samples": the sample library, read only (E272) */
+#define JIM_MODFILE_CAP_STORAGE 0x100000u /* "storage": its own folder, data/<id>/, within the core's limits (E270) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
-/* The Asked tier's (ADR 0020, section 1): given only once the owner has granted them, each by itself, to that file
- * (its id and CRC: privilege.c's grants, `grant <crc> <id> <capability>...`), or to a file granted privileges (which has
- * all its manifest declares). The loader takes the others from the capabilities a module is given (modules.c). */
-#define JIM_MODFILE_CAPS_ASKED (JIM_MODFILE_CAP_SCREEN_SET | JIM_MODFILE_CAP_STORAGE)
+/* Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276): none waits for the
+ * owner. These are the ones that keep or change something on the unit, within the limits their services enforce: the
+ * tools name them at install and the system service names them to a utility (`changes`), so the owner can see them. */
+#define JIM_MODFILE_CAPS_CHANGING (JIM_MODFILE_CAP_SCREEN_SET | JIM_MODFILE_CAP_STORAGE)
 
 typedef struct jim_modfile_info {
     uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, version;

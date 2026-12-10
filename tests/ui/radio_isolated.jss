@@ -1,4 +1,4 @@
-# The radio and input services for an isolated module (ADR 0020, E243, E246): the FM module as a file the owner never granted (another
+# The radio and input services for an isolated module (ADR 0020, E243, E246): the FM module isolated, as the default set's runs (another
 # version of it, pushed: tools/mkjmod.py host, platform/sim/CMakeLists.txt) runs isolated, holding the isolated table.
 # Its tune and seek leave its calls as requests in the call's queue; the core takes them after the call, because its
 # file declares the capability "radio", and the page follows the service's state as the privileged one's does.

@@ -73,7 +73,7 @@ one and given back when nothing in it is in use. A module that is loaded but pla
   when privileged (E254).
 - **The default set** has eleven modules that ask for big memory (belt, delay, drumsampler, eq, fabric, fwfft, halo,
   library, moon, reverb, sampler). Run isolated, nine of them want a 1 MB page (eq and fwfft take small pages), and
-  six can have one at a time. It ships privileged, so this binds only modules the owner hasn't granted.
+  six can have one at a time. It binds every isolated module, and since E276 most of the default set runs isolated.
 - **Not built** (E267): cutting a 1 MB page into 4 KB pages when the 255 run out. The miss handler finds a page by
   its module, not by where it lies, so only the allocator would change. No set has come near 255 yet.
 

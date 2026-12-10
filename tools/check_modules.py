@@ -25,7 +25,8 @@ KINDS = ("synth", "effect", "input", "note", "modulator", "tape", "mixer", "reco
 NAME_MAX = 12          # JIM_NAME_MAX (jim/module.h)
 DESCRIPTION_MAX = 160  # ADR 0016
 REQUIRED = ("schema", "id", "version", "kind", "abi", "name", "description", "license", "authors")
-OPTIONAL = ("cpu", "bulk_min", "privileged", "capabilities")
+OPTIONAL = ("cpu", "bulk_min", "privileged", "privileged_reason", "capabilities")
+WARNINGS: list[str] = []  # what the last check advises against without failing (a privilege not needed)
 ID = re.compile(r"^[a-z][a-z0-9-]*(\.[a-z0-9_-]+)+$")
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
 SPDX = re.compile(r"^[A-Za-z0-9.+-]+( (AND|OR|WITH) [A-Za-z0-9.+-]+)*$")
@@ -105,7 +106,23 @@ def check_manifest(manifest: object, descriptor: dict | None, where: str) -> lis
     if "capabilities" in m:  # ADR 0020: the services it may be given; tools/mkjmod.py's table of them
         problems.extend(f"{where}: {p}" for p in mkjmod().capability_problems(m))
     if "privileged" in m and m["privileged"] is not True:
-        bad(f"privileged {m['privileged']!r}: true asks the owner for privileges (ADR 0019); leave it out otherwise")
+        bad(f"privileged {m['privileged']!r}: true runs the module outside isolation (ADR 0019); leave it out "
+            "otherwise")
+    if "privileged_reason" in m:  # optional: why it must be privileged, shown to the owner at install
+        r = m["privileged_reason"]
+        if not isinstance(r, str) or not r.strip() or len(r) > DESCRIPTION_MAX:
+            bad(f"privileged_reason must be 1 to {DESCRIPTION_MAX} characters of text")
+        elif m.get("privileged") is not True:
+            bad('privileged_reason without "privileged": true')
+    if descriptor is not None and isinstance(m.get("kind"), str):
+        mk = mkjmod()
+        flags = int(descriptor.get("flags", 0))
+        if mk.needs_privileges(m["kind"], flags) and m.get("privileged") is not True:
+            bad(f'its kind ({m["kind"]}) or flags can\'t run isolated (jim_isolate_unsupported): the unit refuses it '
+                'without "privileged": true')
+        warning = mk.privileged_warning(m, m["kind"], flags)
+        if warning:
+            WARNINGS.append(f"{where}: warning: {warning}")
     if descriptor is not None:
         for key, theirs in (("id", descriptor["id"]), ("kind", descriptor["kind"]), ("name", descriptor["name"]),
                             ("abi", descriptor["abi"])):
@@ -177,11 +194,29 @@ def self_test() -> int:
         ({"colour": "red"}, "unknown field"),
         ({"id": "Sine"}, "reverse-DNS"),
         ({"cpu": 5}, "cpu"),
-        ({"privileged": True}, None),
+        ({"privileged": True}, None),  # a synth that needn't be: a warning, not a problem
         ({"privileged": False}, "privileged"),
         ({"privileged": "yes"}, "privileged"),
+        ({"privileged": True, "privileged_reason": "It must."}, None),
+        ({"privileged": True, "privileged_reason": ""}, "privileged_reason"),
+        ({"privileged_reason": "It must."}, "privileged_reason without"),
     ]
     failures = 0
+    WARNINGS.clear()
+    utility = {**descriptor, "kind": "utility"}
+    if not any("can't run isolated" in p for p in check_manifest({**good, "kind": "utility"}, utility, "case")):
+        failures += 1
+        print("self-test: a utility that doesn't declare privileged passed")
+    if check_manifest({**good, "kind": "utility", "privileged": True}, utility, "case") or WARNINGS:
+        failures += 1
+        print("self-test: a privileged utility is a problem or a warning")
+    if not any("can't run isolated" in p for p in check_manifest(good, {**descriptor, "flags": 0x20}, "case")):
+        failures += 1
+        print("self-test: a module with the tracks flag that doesn't declare privileged passed")
+    if check_manifest({**good, "privileged": True}, descriptor, "case") or len(WARNINGS) != 1:
+        failures += 1
+        print("self-test: a privileged synth isn't exactly a warning")
+    WARNINGS.clear()
     for change, expect in cases:
         problems = check_manifest({**good, **change}, descriptor, "case")
         ok = not problems if expect is None else any(expect in p for p in problems)
@@ -210,8 +245,9 @@ def main(argv: list[str]) -> int:
     folders = None
     if argv[2:]:
         folders = [Path(a).resolve() for a in argv[2:]]
+    WARNINGS.clear()
     problems = check(argv[1], folders)
-    for p in problems:
+    for p in problems + WARNINGS:
         print(p)
     count = len(folders) if folders is not None else len(module_dirs())
     print(f"module manifests: {count} checked, {len(problems)} problems")

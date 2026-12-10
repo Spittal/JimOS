@@ -39,8 +39,8 @@
    state and the screen. A module is a file that reaches none of them directly: whatever it reads or asks for comes
    through a service in its config (`transport`, `time`, `power`, `input`, `output`, `radio`, `samples`, `log`,
    `storage`, `midi`...), each with the same three parts: state to read, requests the core checks and carries out,
-   and a change signal (ADR 0017) that redraws whoever shows it. A module declares the services it uses; the owner
-   grants the ones that change the unit for everyone. So:
+   and a change signal (ADR 0017) that redraws whoever shows it. A module declares the services it uses in its
+   manifest, and has exactly those (ADR 0020 as amended, E276). So:
    - a new hardware feature or system fact is a new service, never a field or an action every module sees, and never
      a private pointer for one kind of module;
    - JimOS's own modules use exactly what a third party's would: if ours need something no service gives, the

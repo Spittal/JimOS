@@ -9,5 +9,7 @@
   "license": "MIT",
   "authors": [
     "JimOS contributors"
-  ]
+  ],
+  "privileged": true,
+  "privileged_reason": "The recorder writes the album over a ring the core streams to storage: its kind can't run isolated."
 }

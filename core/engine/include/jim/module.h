@@ -202,7 +202,7 @@ typedef struct jim_ask_status {
     int32_t result; /* the last one's answer */
 } jim_ask_status;
 
-/* The sample library (capability "samples", Open; samples live apart from sounds, browsed from the mic key).
+/* The sample library (capability "samples"; samples live apart from sounds, browsed from the mic key).
  * Main-loop code only (idle, background, load): it reads storage and may take milliseconds. Never from process() or
  * handle_event(). An isolated module asks from idle() or background() only: anywhere else its request is refused
  * (-1; -2 for read).
@@ -239,7 +239,7 @@ typedef struct jim_samples {
 
 /* The unit's motion (ADR 0009), the accelerometer, read-only, updated by the host in the main
  * loop (about 10 times a second on the OP-1). Milli-g on each axis: lying flat, z is about +1000. `readings` changes
- * whenever a new value comes; 0: none yet. Given only to a module declaring the capability "motion" (Open; null
+ * whenever a new value comes; 0: none yet. Given only to a module declaring the capability "motion" (null
  * otherwise). Read it anywhere, process() included: three values, a tear between them harmless. */
 typedef struct jim_motion {
     int16_t x_mg, y_mg, z_mg;
@@ -270,7 +270,7 @@ typedef enum jim_log_level {
 } jim_log_level;
 #endif
 
-/* The log (capability "log", Open: always granted): a line into JimOS's log (`jimos log`, the simulator's stderr),
+/* The log (capability "log"): a line into JimOS's log (`jimos log`, the simulator's stderr),
  * which the core prefixes with the module's id: "[  12.345] info  com.example.hum: hello". At most JIM_LOG_LINE_MAX
  * characters (the rest is cut); control characters become spaces. From anywhere, process() included: the core copies
  * the line and writes it out from the main loop. Rate-limited per module (JIM_LOG_RATE a second, bursts of
@@ -298,7 +298,7 @@ static inline int jim_log(const jim_log_service *log, uint32_t level, const char
  * level, the seconds) isn't signalled: a page showing it says `animating`. Keep the table's pointer in your state at
  * init (it points at the core's table, not into your state). */
 
-/* The FM receiver (capability "radio", Open; null on a platform without one). The receiver is the core's, powered
+/* The FM receiver (capability "radio"; null on a platform without one). The receiver is the core's, powered
  * while the input's route is the radio (JIM_ROUTE_RADIO): tune and seek are requests, and the state follows what the
  * receiver reports, a few times a second. Frequencies in 10 kHz (9370: 93.7 MHz). */
 typedef struct jim_radio_status {
@@ -322,7 +322,7 @@ static inline int jim_radio_seek(const jim_radio_service *radio, int direction)
     return radio ? radio->seek(radio, direction) : -1;
 }
 
-/* The power (capability "power", Open; null on a platform without a battery): read only. The core keeps it from the
+/* The power (capability "power"; null on a platform without a battery): read only. The core keeps it from the
  * platform's gauge, about once a second. */
 typedef struct jim_power_status {
     int8_t percent;   /* the battery's charge, 0-100 (an estimate); -1: not known yet */
@@ -334,9 +334,9 @@ typedef struct jim_power_service {
     const jim_power_status *state;
 } jim_power_service;
 
-/* The time (capability "time", Open; null on a platform without a clock): the date and the time of day from the
+/* The time (capability "time"; null on a platform without a clock): the date and the time of day from the
  * platform's real-time clock, and the seconds since JimOS started. Read only (setting the clock will be a capability
- * the owner grants: ADR 0020's `time-set`). The core reads the clock a few times a second. In the main loop (draw,
+ * of its own: ADR 0020's `time-set`). The core reads the clock a few times a second. In the main loop (draw,
  * idle, show) the fields agree; in process() read `day_seconds` or `uptime_s`, one word each. The signal follows the
  * minute: a page showing seconds says `animating`. */
 typedef struct jim_time_status {
@@ -352,7 +352,7 @@ typedef struct jim_time_service {
     const jim_time_status *state;
 } jim_time_service;
 
-/* The input channel (capability "input", Open): which of the platform's inputs it hears, its gain, whether it is heard
+/* The input channel (capability "input"): which of the platform's inputs it hears, its gain, whether it is heard
  * with the other channels (monitoring: the mic key; what is heard is what the tape records), its level, and whether a
  * cable is in the input jack. The core publishes route, monitor and the gains before each chunk, so in process() they
  * hold still and agree. The requests land before the next chunk; the platform's part (the input switched, the gain set)
@@ -394,8 +394,8 @@ static inline int jim_input_take(const jim_input_service *input, int32_t id)
     return input ? input->take_sample(input, id) : -1;
 }
 
-/* The output (capability "output", Open): what the unit's sound goes out through and how loud it is. Read only
- * (switching the speaker or what a computer hears over USB will be a capability the owner grants: ADR 0020's
+/* The output (capability "output"): what the unit's sound goes out through and how loud it is. Read only
+ * (switching the speaker or what a computer hears over USB will be a capability of its own: ADR 0020's
  * `output-set`). The core keeps it in the main loop but the peak, which the audio path measures on what leaves the
  * core (after the master's effects, the click and the recorder; before the volume knob, which is the platform's). */
 typedef struct jim_output_status {
@@ -413,7 +413,7 @@ typedef struct jim_output_service {
     const jim_output_status *state;
 } jim_output_service;
 
-/* The transport (capability "transport", Open): the song's time, which every sequencer, the tape and anything synced to
+/* The transport (capability "transport"): the song's time, which every sequencer, the tape and anything synced to
  * the tempo read, and the requests that change it. The OP-1's rule: a rate (the tape's speed) moves what is heard, the
  * tempo page shows it; setting the tempo resets the rate to 1, a new grid. The tape is the song's timeline: `locate`
  * puts the tick where its head is.
@@ -504,7 +504,7 @@ static inline void jim_transport_read(const jim_transport_service *t, jim_transp
     } while ((before & 1u) || before != state->serial);
 }
 
-/* The screen (capability "screen", Open): what a module may know about it that isn't a picture (drawing is the
+/* The screen (capability "screen"): what a module may know about it that isn't a picture (drawing is the
  * contract's: draw() and the UI kit, onto a canvas the core lends). Read only. The core keeps it in the main loop;
  * the safe area is signalled, the refresh count is not. Whether the module's own page is showing is each copy's own
  * and comes as JIM_EVENT_SHOWN. */
@@ -521,9 +521,10 @@ typedef struct jim_screen_service {
     const jim_screen_status *state;
 } jim_screen_service;
 
-/* Setting the screen (capability "screen-set", Asked: the owner grants it, since it changes the unit for every page;
- * null until granted). The safe area as the pixels hidden on each side, 0-255: the core applies it in the main loop
- * and logs it, until the next start; one that leaves less than half the screen either way is refused there. */
+/* Setting the screen (capability "screen-set"; null unless declared). It changes the unit for every page, so the
+ * tools name it to the owner at install. The safe area as the pixels hidden on each side, 0-255: the core applies it
+ * in the main loop and logs it, until the next start; one that leaves less than half the screen either way is refused
+ * there. */
 typedef struct jim_screen_set_service {
     int (*safe_area)(const struct jim_screen_set_service *set, uint32_t left, uint32_t top, uint32_t right,
                      uint32_t bottom);
@@ -534,7 +535,7 @@ static inline int jim_screen_set_safe_area(const jim_screen_set_service *set, ui
     return set ? set->safe_area(set, left, top, right, bottom) : -1;
 }
 
-/* The system (capability "system", Open): JimOS itself and the module's own place in it. Read only. The core keeps the
+/* The system (capability "system"): JimOS itself and the module's own place in it. Read only. The core keeps the
  * state in the main loop, the memory figures about once a second. Nothing of it is signalled: a page showing the free
  * memory says `animating`. */
 struct jim_module;
@@ -549,13 +550,15 @@ typedef struct jim_system_status {
     uint32_t fast_free, fast_bytes;
     uint32_t big_free;
 } jim_system_status;
-/* How one installed module runs (E271): `privileged` or isolated; the capabilities its file's manifest lists
- * (`declared`) and those it has (`given`), as bits; `asked`: those of `declared` only the owner grants (ADR 0020's
- * Asked tier). One in `asked` and not in `given` waits for the owner's grant. */
+/* How one installed module runs (E271): `privileged` or isolated; the capabilities its file's manifest declares, as
+ * bits, which it therefore has (`declared`; ADR 0020, section 1: declared is given, E276); `changes`: those of
+ * `declared` that keep or change something on the unit (storage, screen-set), for a page that names them. */
 typedef struct jim_system_module {
     uint8_t privileged;
     uint8_t reserved[3];
-    uint32_t declared, given, asked;
+    uint32_t declared;
+    uint32_t reserved1; /* was `given` until E276, when it could be less than `declared`: 0 */
+    uint32_t changes;
 } jim_system_module;
 typedef struct jim_system_service {
     const jim_system_status *state;
@@ -572,14 +575,16 @@ typedef struct jim_system_service {
     const char *(*capability)(uint32_t bit);
 } jim_system_service;
 
-/* A module's own files (capability "storage", Asked: the owner grants it to the module's file; null until then). The
+/* A module's own files (capability "storage"; null unless declared, and on a platform without storage). The
  * module's folder on the unit's storage is data/<its id>/: it sees that folder and nothing else, by file name. The core
- * carries every request out with its own store (ADR 0011), checked:
+ * carries every request out with its own store (ADR 0011):
  *   names   1 to JIM_STORAGE_NAME_MAX characters of a-z, 0-9, space, '.', '_' and '-', not starting with '.': no path,
  *           no folder inside the folder (the core's own rule for a file name, jim/store.h)
- *   sizes   a file at most JIM_STORAGE_FILE_MAX bytes, the folder at most JIM_STORAGE_FILES_MAX files and `quota`
- *           bytes in all (JIM_STORAGE_QUOTA unless the owner's unit says otherwise); a read gives at most
- *           JIM_STORAGE_READ_MAX bytes: ask again from where it ended
+ *   sizes   none of JimOS's making (the owner, 2026-12-09; E276): a file is as large as the store takes, the folder
+ *           holds as many as the drive has room for, and nothing rations the writes. A write that doesn't fit is
+ *           answered JIM_STORAGE_FAILED. A read gives at most JIM_STORAGE_READ_MAX bytes: ask again from where it
+ *           ended. The flash wears with every write, and the drive is everyone's: save when something has settled,
+ *           not as it moves, and keep what you keep small.
  * Asked from idle() or background() only, never from process(). A request is answered JIM_ASKED (or a negative code
  * when it can't even be taken): the core carries it out from the main loop's top when the callback has returned, where
  * the storage's work has the stack and the time it needs, reading from or writing into the module's own memory, and
@@ -588,24 +593,16 @@ typedef struct jim_system_service {
  * pointer that isn't its own memory JIM_STORAGE_REFUSED. A write replaces the whole file: afterwards the old one or
  * the new, never half (the store's). The owner sees the folder in disk mode and with `jimos ls data/<id>`. */
 #define JIM_STORAGE_NAME_MAX 24u
-#define JIM_STORAGE_FILE_MAX 32768u
-#define JIM_STORAGE_FILES_MAX 32u
-#define JIM_STORAGE_QUOTA 262144u
 #define JIM_STORAGE_READ_MAX 8192u
-/* Writes and removes wear the flash: a module has JIM_STORAGE_WRITE_BURST of them at once and earns one more every
- * JIM_STORAGE_WRITE_EVERY_S seconds (21600 a day at most). Save when something has settled, not as it moves. */
-#define JIM_STORAGE_WRITE_BURST 16u
-#define JIM_STORAGE_WRITE_EVERY_S 4u
 enum {
     JIM_STORAGE_BAD_NAME = -1,  /* not a file name (above) */
     JIM_STORAGE_NOT_READY = -2, /* the storage isn't mounted yet, or a computer has it (disk mode): ask again later */
     JIM_STORAGE_NO_FILE = -3,      /* no such file (or, for list, no entry at that index) */
-    JIM_STORAGE_TOO_BIG = -4,   /* more than JIM_STORAGE_FILE_MAX bytes */
-    JIM_STORAGE_FULL = -5,      /* the write would take the folder past its quota or its count of files */
-    JIM_STORAGE_FAILED = -6,    /* the storage refused it (no room on the drive) */
+    /* -4 and -5 were a file's and a folder's limits until E276: there are none */
+    JIM_STORAGE_FAILED = -6,    /* the storage refused it (no room on the drive, or for a file that large at once) */
     JIM_STORAGE_NOT_NOW = -7,   /* asked from the audio path or outside idle() and background(), or a third request */
-    JIM_STORAGE_REFUSED = -8,   /* an isolated module's pointer isn't its own memory, or it has no grant */
-    JIM_STORAGE_TOO_OFTEN = -9, /* too many writes and removes lately (the flash wears): later, JIM_STORAGE_WRITE_EVERY_S */
+    JIM_STORAGE_REFUSED = -8,   /* an isolated module's pointer isn't its own memory, or it didn't declare storage */
+    /* -9 was the ration of writes until E276: there is none */
 };
 typedef struct jim_storage_entry {
     char name[JIM_STORAGE_NAME_MAX + 1u];
@@ -615,8 +612,8 @@ typedef struct jim_storage_entry {
 typedef struct jim_storage_status {
     uint32_t done;   /* counts the requests carried out (jim_ask_status's) */
     int32_t result;  /* the last one's answer */
-    uint32_t quota;  /* bytes the folder may hold */
-    uint32_t used;   /* bytes it holds and how many files, as of the last list, write or remove (0 before the first) */
+    uint32_t free_bytes; /* bytes free on the drive, as of the last list, write or remove (0 before the first) */
+    uint32_t used;   /* bytes the folder holds and how many files, as of the same */
     uint32_t files;
 } jim_storage_status;
 typedef struct jim_storage_service {
@@ -671,9 +668,9 @@ typedef struct jim_module_config {
     const jim_output_service *output; /* the speaker, the output jack, the volume, the master's level ("output") */
     const jim_transport_service *transport; /* the tempo, the meter, the position, play and record ("transport") */
     const jim_screen_service *screen;       /* the screen's size, its safe area, its refresh ("screen"), or null */
-    const jim_screen_set_service *screen_set; /* setting the safe area ("screen-set", granted by the owner), or null */
+    const jim_screen_set_service *screen_set; /* setting the safe area ("screen-set"), or null */
     const jim_system_service *system;       /* JimOS's version, free memory, the module's own id ("system") */
-    const jim_storage_service *storage;     /* its own folder of files ("storage", granted by the owner), or null */
+    const jim_storage_service *storage;     /* its own folder of files ("storage"), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

@@ -76,18 +76,12 @@ static int nand_dump_reply(uint32_t at, uint8_t *out, unsigned max)
  * exports, copied into the module code memory; the audio path takes it at the next block). Request 15, device to
  * host: a byte 1 while one waits to load (else 0), a byte counting the loads asked, then what the last load or unload
  * did, as text from the character the request's value and index name (E266: a reply holds 62 of them; the tool asks
- * on from there until a reply comes short). Nothing is written but SDRAM; nothing persists. E237: value 0x7E58 instead: the same, loaded
- * privileged (`jimos module push --privileged`): the owner's grant for this pushed copy, said in the log, never
- * stored. E273: value 0x7E59, 12 bytes of data: the length, the CRC-32 and a word of ADR 0020's Asked capabilities
- * (jim/modfile.h's JIM_MODFILE_CAP_* bits; any other bit is dropped) granted to this pushed copy alone (`jimos module
- * push --grant storage`): it still runs isolated, and nothing is stored either. ---- */
+ * on from there until a reply comes short). Nothing is written but SDRAM; nothing persists. Any other value is refused
+ * (E276: 0x7E58 loaded the copy privileged, E237, and 0x7E59 granted it capabilities, E273; both are unknown values
+ * again, since what a file's manifest declares is what it is given). ---- */
 #define MODULE_REQUEST 15u
 #define MODULE_VALUE 0x7E57u
-#define MODULE_VALUE_PRIVILEGED 0x7E58u
-#define MODULE_VALUE_GRANTED 0x7E59u
 static volatile uint32_t module_length; /* nonzero: a file staged, waiting for the main loop */
-static volatile uint8_t module_privileged;
-static volatile uint32_t module_caps; /* E273: the Asked capabilities the push granted its copy */
 static uint8_t module_asked;
 
 static int module_reply(uint32_t at, uint8_t *out, unsigned max)
@@ -119,21 +113,13 @@ __attribute__((noinline)) static void module_service(void)
     uint32_t got;
     const volatile uint8_t *file = jim_op1_ramrun_staged(&got);
     char why[80];
-    if (module_privileged) {
-        (void)jim_os_module_load_privileged((const void *)file, n, "usb", why, sizeof why);
-    } else if (module_caps) {
-        (void)jim_os_module_load_granted((const void *)file, n, "usb", module_caps, why, sizeof why);
-    } else {
-        (void)jim_os_module_load((const void *)file, n, "usb", why, sizeof why);
-    }
+    (void)jim_os_module_load((const void *)file, n, "usb", why, sizeof why);
     module_length = 0;
 }
 
 static int module_out(uint16_t value, const uint8_t *data, unsigned length)
 {
-    const unsigned expected = value == MODULE_VALUE_GRANTED ? 12u : 8u;
-    if ((value != MODULE_VALUE && value != MODULE_VALUE_PRIVILEGED && value != MODULE_VALUE_GRANTED) ||
-        length != expected || module_length) {
+    if (value != MODULE_VALUE || length != 8u || module_length) {
         return -1;
     }
     const uint32_t n = (uint32_t)data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16 | (uint32_t)data[3] << 24;
@@ -145,11 +131,6 @@ static int module_out(uint16_t value, const uint8_t *data, unsigned length)
         return -1;
     }
     module_asked++;
-    module_privileged = value == MODULE_VALUE_PRIVILEGED;
-    module_caps = value == MODULE_VALUE_GRANTED
-                      ? ((uint32_t)data[8] | (uint32_t)data[9] << 8 | (uint32_t)data[10] << 16 | (uint32_t)data[11] << 24) &
-                            JIM_MODFILE_CAPS_ASKED
-                      : 0u;
     module_length = n;
     return 0;
 }

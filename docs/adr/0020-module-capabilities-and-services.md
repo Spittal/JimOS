@@ -3,15 +3,16 @@
 **Status:** accepted 2026-12-09 (the owner: "I think this should be a real fundamental thing in JimOS: we build a
 really solid core and then literally anything a module touches needs to be exposed to them via a service. I really
 like this a lot. And I want to make sure that as we move forward with JimOS this is the whole architecture."). It is
-docs/architecture.md's principle 8. Built in the order of section 2; each step's SAFETY.md change (S10's Asked tier)
-in its own commit. The owner asked for "a super expressive, flexible, and safe
+docs/architecture.md's principle 8. Built in the order of section 2; each step's SAFETY.md change in its own commit.
+**Amended 2026-12-09** (section 1, "What a manifest declares is given": no owner's grant, no storage limits). The
+owner asked for "a super expressive, flexible, and safe
 bunch of APIs for the modules to hook into", after a review of the module system found parts designed when every
 module was compiled into the image.
 
 ## Context
 
-Every module is a file now (ADR 0018). Isolation is the default and privileges are granted by the owner (ADR 0019,
-SAFETY.md S10). The review of 2026-12-09 found four kinds of leftovers. Two are being fixed without a decision: the
+Every module is a file now (ADR 0018). Isolation is the default and a module that can't run isolated says so in its
+manifest (ADR 0019, SAFETY.md S10). The review of 2026-12-09 found four kinds of leftovers. Two are being fixed without a decision: the
 UI kit and memory for isolated modules (ADR 0019's follow-up), and building a module outside this repository (the
 SDK). The ABI also resets to 1 until JimOS 1.0.0 (the owner: "no need for versioning yet"). This ADR covers the rest:
 
@@ -39,17 +40,34 @@ SDK). The ABI also resets to 1 until JimOS 1.0.0 (the owner: "no need for versio
 
 A module lists in `module.json` the capabilities it needs (`"capabilities": ["tracks", "storage"]`). The loader gives
 it only those, and refuses at load any use of a service it didn't ask for (the service's pointer is null in its
-config). Three tiers:
+config).
 
-| Tier | Capabilities | Granted |
-|---|---|---|
-| **Open** | the services that read, or that ask the core for something harmless: `transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system` (section 2) | always: shown by `jimos module info` and on the unit's module list |
-| **Asked** | `storage`, `midi`, `tracks`, `album`, and the requests of an Open service that change the unit for everyone: `time-set`, `output-set`, `screen-set` | the owner grants each, as privileges are granted now (`install --grant storage`, a yes on the unit), bound to the file's CRC |
-| **Privileged** | everything, in supervisor mode | the owner, as today (S10); for JimOS's own default set and for drivers |
+**What a manifest declares is given** (amended 2026-12-09, E276). As first accepted there were three tiers: Open
+capabilities given as declared, Asked ones (`storage`, `screen-set`) each granted by the owner and bound to the file's
+CRC, and privileges granted by the owner. The owner removed both grants the same day:
 
-The core mediates every Open and Asked capability (requests, services), so none reaches hardware: S10 holds for any
-module that isn't privileged. A tape, a mixer or a recorder can then run isolated once their capabilities are
-services, which is the point of `tracks` and `album`; until then they stay privileged-only (ADR 0019).
+- On capabilities: "just asking for the grant in the manifest file is good enough. I don't think I need to manually
+  grant it when I install ... a little bit too much security for a casual user to worry about."
+- On privileges: "I actually think that privileged should also just be in the manifest ... only request privilege
+  access if you absolutely need to, I think it should be treated just like grants and just be privileged: true. But
+  [as] in Docker, it should be highly advised against if you don't need it."
+
+So there is one rule: **a module has what its `module.json` declares, however its file arrives** (install, push, a
+file dropped in `modules/`). Nothing on the unit is asked and nothing is kept about it.
+
+| What a manifest declares | What the module gets |
+|---|---|
+| a capability (`transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system`, `screen-set`, `storage`; later `midi`, `tracks`, `album`, `time-set`, `output-set`) | that service's table in its config; every other is null |
+| `"privileged": true` | everything, in supervisor mode, outside isolation (ADR 0019) |
+
+- The core carries out every capability's requests, so none reaches hardware: S10's fence holds for any module that
+  isn't privileged. A tape, a mixer or a recorder can run isolated once their capabilities are services, which is
+  the point of `tracks` and `album`; until then they declare `"privileged": true` (ADR 0019).
+- The owner's protection is reading what a module declares before installing it: `jimos module install`, `info` and
+  `list` print it (the capabilities that change the unit or keep something on it by name, privileged first and
+  loudest), and the stack's second page shows it on the unit.
+- A capability that could do real harm, if one is ever built, gets its own decision then; nothing in the file
+  format or the tools is kept for it now (the header's requests word has the room).
 
 ### 2. Services: everything a module uses from the OS, in one shape
 
@@ -79,23 +97,23 @@ platform.
 
 **The catalogue.** "Today" is how a module gets it now.
 
-| Service | State it reads | Requests | Today | Tier |
+| Service | State it reads | Requests | Today | Capability |
 |---|---|---|---|---|
-| `transport` | tempo, meter, rate, running, armed, recording, the tick clock, the groove | set tempo / meter / rate / groove, start, stop, arm, record, locate | `jim_state.transport`, `.groove`, actions 1-8 and 13 | Open |
-| `time` | the date and the time of day (the RTC), whether it was ever set, seconds since start | set the date and time (Asked: `time-set`) | nothing: no module can see the time | Open |
-| `power` | battery percent, charging, low, on USB power | none | nothing: the core's signals only | Open |
-| `input` | the route (mic, line, radio, USB), gain asked and applied, monitoring, the input's peak level, a cable in the input jack | set route, gain, monitor; take a sample | `jim_state.input`, actions 9-12 and 15; no level, no jack | Open |
-| `output` | the speaker on or off, a cable in the output jack, the volume knob, the master's peak and the load meter, what USB sends | speaker on / off, what USB sends (Asked: `output-set`) | nothing: the core's signals and settings only | Open |
-| `radio` | frequency, signal strength, signal-to-noise, busy; the band's limits | tune, seek up / down | `jim_state.radio`, actions 16-17, seen by every module | Open |
-| `motion` | x, y, z in milli-g, a reading counter | none | `config->motion`, by flag | Open |
-| `samples` | the library's folders and files, indexing or not | read a piece of a sample | `config->samples` | Open |
-| `log` | none | a line at a level, prefixed with the module's id, rate-limited | nothing | Open |
-| `screen` | the safe area, the screen's size, the frame clock | set the safe area (Asked: `screen-set`) | `jim_ui_safe`, action 14 | Open |
-| `system` | JimOS's version, storage used and free, each loaded module with its id, version, privileges and CPU share | none | `config->installed` for utilities only; no CPU, no storage | Open |
-| `storage` | its own folder's files | read, write, list, remove inside `data/<module id>/` | nothing | Asked |
-| `midi` | notes and controllers received | send notes, controllers, clock | nothing (the core takes MIDI in for notes) | Asked |
-| `tracks` | the multitrack's tracks while it processes | none | `JIM_FLAG_TRACKS`, privileged-only when isolated | Asked |
-| `album` | the recorder's ring and what's saved | none | `JIM_FLAG_ALBUM`, privileged-only when isolated | Asked |
+| `transport` | tempo, meter, rate, running, armed, recording, the tick clock, the groove | set tempo / meter / rate / groove, start, stop, arm, record, locate | `jim_state.transport`, `.groove`, actions 1-8 and 13 | `transport` |
+| `time` | the date and the time of day (the RTC), whether it was ever set, seconds since start | set the date and time (its own capability: `time-set`) | nothing: no module can see the time | `time` |
+| `power` | battery percent, charging, low, on USB power | none | nothing: the core's signals only | `power` |
+| `input` | the route (mic, line, radio, USB), gain asked and applied, monitoring, the input's peak level, a cable in the input jack | set route, gain, monitor; take a sample | `jim_state.input`, actions 9-12 and 15; no level, no jack | `input` |
+| `output` | the speaker on or off, a cable in the output jack, the volume knob, the master's peak and the load meter, what USB sends | speaker on / off, what USB sends (its own capability: `output-set`) | nothing: the core's signals and settings only | `output` |
+| `radio` | frequency, signal strength, signal-to-noise, busy; the band's limits | tune, seek up / down | `jim_state.radio`, actions 16-17, seen by every module | `radio` |
+| `motion` | x, y, z in milli-g, a reading counter | none | `config->motion`, by flag | `motion` |
+| `samples` | the library's folders and files, indexing or not | read a piece of a sample | `config->samples` | `samples` |
+| `log` | none | a line at a level, prefixed with the module's id, rate-limited | nothing | `log` |
+| `screen` | the safe area, the screen's size, the frame clock | set the safe area (its own capability: `screen-set`) | `jim_ui_safe`, action 14 | `screen` |
+| `system` | JimOS's version, storage used and free, each loaded module with its id, version, privileges and CPU share | none | `config->installed` for utilities only; no CPU, no storage | `system` |
+| `storage` | its own folder's files | read, write, list, remove inside `data/<module id>/` | nothing | `storage` |
+| `midi` | notes and controllers received | send notes, controllers, clock | nothing (the core takes MIDI in for notes) | `midi` |
+| `tracks` | the multitrack's tracks while it processes | none | `JIM_FLAG_TRACKS`, privileged-only when isolated | `tracks` |
+| `album` | the recorder's ring and what's saved | none | `JIM_FLAG_ALBUM`, privileged-only when isolated | `album` |
 
 - `jim_state` and the numbered actions go away as a module-facing thing: `transport` and `input` are their two
   halves, and the radio's part leaves for `radio`. The core's reducer (ADR 0012) stays as the one place state
@@ -108,30 +126,33 @@ platform.
   sees.
 
 **Built so far:** `log` (E240), `radio` (E243), `power` (E244), `time` (E245), `input` (E246), `output` (E247),
-`transport` (E257), `screen` and `screen-set` (E258), `system` (E259), the grant of each Asked capability by itself
-(E273), `storage` (E270), `motion` and `samples` behind their capabilities (E272). How each is built is in docs/modules.md, "The
+`transport` (E257), `screen` and `screen-set` (E258), `system` (E259), `storage` (E270), `motion` and `samples` behind
+their capabilities (E272). The owner's grant of a capability (E273) and of privileges (ADR 0019) were built and then
+removed (E276). How each is built is in docs/modules.md, "The
 services", and `core/os/src/services.c`. With the transport, `config.state`, `config.post`, `jim_state` and the
 numbered actions left the module ABI: a module's config holds its memory, `max_frames` and services.
 
 **As built, where the catalogue said otherwise or didn't say** (E257-E259; for the owner to review):
 - **Who asks** (`transport`): a table is a module's own and carries its `who`; the state's `changed_by` is that
   number (0 the core). It is per module, not per copy: two copies of one module share it.
-- **An Asked request of an Open service is its own table** (`screen-set`: `config->screen_set`), null until granted,
-  so one capability is always one pointer.
-- **Grants** (E273): a line of `system/privileged` is `<crc> <id> privileged` or `grant <crc> <id> storage
-  screen-set`; the older `<crc> <id>` still reads as privileged and is written back with the word. Capabilities have
-  their own kind of line because a JimOS from before E273 reads a line starting with a CRC as privileges, whatever
-  follows the id, and skips any other. A pushed copy is granted for itself
-  (`push --grant`). An ungranted Asked capability is a null table and a line in the log; the module loads.
-- **`storage`** (E270): `data/<id>/`, flat; names by the store's rule, 24 characters; a file 32 KB, 32 files, 256 KB a
-  module (a constant: the owner's own figure per unit isn't built). Writes and removes are rationed, 16 at once
-  and one more every 4 seconds: the flash wears. Asked from `idle()` and `background()` only. Every
-  request is answered `JIM_ASKED` and carried out by the main loop after the call (then the state's `done` and
-  `result`): a callback's stack is too small for the store's work. For an isolated module the core checks its
-  capability, that the pointer is its own memory, the name and the sizes.
-- **On the unit** (E271): the stack utility's second page (orange) lists every installed module as "privileged", or
-  isolated with each Asked capability it declares, granted or not ("storage", "no storage"), from the system service
-  (`module`, `capability`: for a utility that isn't isolated). Granting there isn't built.
+- **A request that changes the unit for everyone is its own capability and its own table** (`screen-set`:
+  `config->screen_set`), null unless declared, so one capability is always one pointer.
+- **No grants** (E276). The storage's `system/privileged` (E273's lines `<crc> <id> privileged` and `grant <crc> <id>
+  storage screen-set`) is no longer read or written. A file left on a unit from before is left alone.
+- **`storage`** (E270, E276): `data/<id>/`, flat; names by the store's rule, 24 characters. Asked from `idle()` and
+  `background()` only, two requests a callback. Every request is answered `JIM_ASKED` and carried out by the main
+  loop after the call (then the state's `done` and `result`): a callback's stack is too small for the store's work.
+  For an isolated module the core checks its capability, the name, and that the pointer and length lie in its own
+  memory. A read is at most 8192 bytes a request.
+  - **No limits of JimOS's making** (the owner, 2026-12-09: "let's just not set storage limits unless it becomes a
+    problem. Just drop that whole idea."). E270's file size (32 KB), file count (32), quota (256 KB) and ration of
+    writes (16, then one every 4 seconds) are gone. A module can fill the storage and can wear the flash by writing
+    often; a full store answers `JIM_STORAGE_FAILED`. The state has `used`, `files` and the storage's `free_bytes`.
+  - A file is written whole in one request (the store's write is whole and atomic), so its size is bounded by the
+    memory the module holds it in. Writing in pieces isn't built: it needs an append in the platform's store.
+- **On the unit** (E271, E276): the stack utility's second page (orange, "runs") lists every installed module as
+  "privileged", or as "isolated", or by the capabilities it declares that change the unit or keep something on it
+  ("storage", "screen-set"), from the system service (`module`: `privileged`, `declared`, `changes`).
 - **`samples`** isolated (E272) goes the same way, a read at most 8192 bytes; `motion` is the state alone. The flag
   `JIM_FLAG_MOTION` is gone.
 - **`screen`** has the size, the safe area and the panel's refresh (its period and count). Whether a module's own
@@ -143,8 +164,7 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
 
 **Order of building:** `log` first (the SDK needs it), then `radio` (moving what E212 put in the wrong place), `power`
 and `time` (new, read-only, small), `input` and `output`, then `transport` (the biggest move: every sequencer and the
-tape read it), then the Asked ones (`storage`, `midi`, then `tracks` and `album` with isolation for the tape, mixer
-and recorder).
+tape read it), then `storage`, `midi`, then `tracks` and `album` with isolation for the tape, mixer and recorder.
 
 ### 2a. Libraries, services and the contract: the three things a module uses
 
@@ -155,7 +175,7 @@ a service.
 | | What it is | Talks to the core | Needs a capability | Examples |
 |---|---|---|---|---|
 | **Libraries** | pure code a module calls, working only on memory the module holds | no | no: every module, isolated or privileged, calls all of them | `core/dsp` (oscillators, the FFT, filters, envelopes, the voice bank, sample playback, fixed point), `core/gfx` (drawing, paths), `core/ui` (the UI kit), strings |
-| **Services** | a window onto something shared, or onto hardware | yes: the core holds the state and carries out the requests | declared; some granted by the owner | section 2's catalogue |
+| **Services** | a window onto something shared, or onto hardware | yes: the core holds the state and carries out the requests | declared in the manifest | section 2's catalogue |
 | **The contract** | what the core asks of the module: its descriptor and callbacks | the core calls the module | no | `process()`, `draw()`, `handle_event()`, its parameters |
 
 - **Libraries are where performance work goes.** One hand-tuned FFT or oscillator in the core serves every module:
@@ -197,15 +217,15 @@ limit on names stays: it is the screen's.
 
 - The ABI changes (the radio's actions and state leave, the services come). Under the reset to 1 (until 1.0.0) every
   module is rebuilt with the OS, so this costs nothing but the rebuild.
-- The grant file holds capabilities as well as privileges: `grant <crc> <id> <capability>...`.
-- `jimos module info` and the unit's module list show each module's capabilities and which are granted.
+- There is no grant file (amended 2026-12-09, E276).
+- `jimos module info`, `install` and `list` and the unit's module list show what each module declares.
 - The input modules, the EQ, the mixer, the recorder and the tape change: their flags become roles and capabilities,
   and the FM module uses `config->radio`.
-- SAFETY.md S10 gains the Asked tier's rule (what each capability lets a module do, all through the core). It needs a
-  dedicated commit.
+- SAFETY.md S10 says what each capability lets a module do, all through the core, and what a privileged module is
+  (unfenced). Each change to it is a dedicated commit.
 
 ## Not decided here
 
 - Signed modules, or a catalog of them.
-- Whether an Open capability should ever need asking (radio tuning, say). The proposal treats them as harmless,
-  because the core mediates them.
+- Whether any capability should ever need the owner's yes. None does (section 1, amended); a dangerous one would be
+  decided when it is proposed.

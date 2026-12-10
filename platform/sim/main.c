@@ -65,10 +65,7 @@
  *                            runs, replacing the module of its id where it is: NAME is a library built beside the
  *                            simulator (modules/NAME.so), PATH any other, or a host module file (a .jmod: its header's
  *                            capabilities with it, ADR 0020; `jimos module push --target sim` writes one;
- *                            build:PATH: one the build made beside the simulator, build:jmod/ID.jmod; a module
- *                            file followed by `privileged`: as `jimos module push --privileged`, E237; followed by
- *                            `grant NAME[,NAME...]`: as `jimos module push --grant`, the Asked capabilities named
- *                            (storage, screen-set) granted to this copy, E273)
+ *                            build:PATH: one the build made beside the simulator, build:jmod/ID.jmod)
  *   module unload ID         the module loaded with that id gone (its file's version back, if the folder has one)
  *   boot seed NAME|none      first in a session only (before any other command): as --seed
  *   seed NAME|none           the seed rules again with another default set (build/host/platform/sim/seed-NAME.bin),
@@ -727,9 +724,7 @@ static void release_library(void *handle)
 }
 
 /* A host module file (a .jmod, JIM_MODFILE_MACHINE_HOST: tools/mkjmod.py host) at `path`, loaded as the unit loads a
- * pushed one (jim_os_module_load): its header's capabilities (ADR 0020) and privilege request with it. */
-static int load_privileged; /* "module load PATH privileged": the developer's push --privileged (E237) */
-static uint32_t load_caps;  /* "module load PATH grant storage,screen-set": push --grant (E273) */
+ * pushed one (jim_os_module_load): its header's capabilities (ADR 0020) and whether it is privileged with it. */
 
 static int load_module_file(const char *path)
 {
@@ -745,9 +740,7 @@ static int load_module_file(const char *path)
         fclose(f);
     }
     char why[96] = "";
-    if (!ok || (load_privileged ? jim_os_module_load_privileged(data, (uint32_t)n, "sim", why, sizeof why)
-                : load_caps     ? jim_os_module_load_granted(data, (uint32_t)n, "sim", load_caps, why, sizeof why)
-                                : jim_os_module_load(data, (uint32_t)n, "sim", why, sizeof why)) != 0) {
+    if (!ok || jim_os_module_load(data, (uint32_t)n, "sim", why, sizeof why) != 0) {
         char line[256];
         snprintf(line, sizeof line, "module load: %s", ok ? why : "can't read the module file");
         jim_hal_log(JIM_LOG_WARN, "sim", line);
@@ -839,7 +832,25 @@ static const jim_module *open_library(const void *bytes, uint32_t n, void **hand
             }
         }
     }
-    void *h = bad ? NULL : dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    /* E276: the same library open already (another version's file with the same code, pushed over the first: a test's)
+     * would come back as the same descriptor, and the core tells two modules apart by theirs (on the unit each load
+     * has its own block). This one gets a copy of its own, removed once opened. */
+    void *loaded = bad ? NULL : dlopen(path, RTLD_NOLOAD | RTLD_LOCAL);
+    void *h = NULL;
+    if (loaded) {
+        dlclose(loaded);
+        snprintf(copy, sizeof copy, "%s.XXXXXX", path);
+        const int out = mkstemp(copy);
+        bad = out < 0;
+        if (!bad) {
+            bad = write(out, bytes, n) != (ssize_t)n;
+            close(out);
+            h = bad ? NULL : dlopen(copy, RTLD_NOW | RTLD_LOCAL);
+            unlink(copy);
+        }
+    } else if (!bad) {
+        h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    }
     if (!h) {
         char line[512];
         snprintf(line, sizeof line, "module file: %s", bad ? "can't write the library" : dlerror());
@@ -1190,26 +1201,7 @@ static void run_line(char *line)
             } else {
                 snprintf(path, sizeof path, "%smodules/%s.so", exe_dir, what);
             }
-            const char *how = strtok(NULL, " \t\r\n");
-            load_privileged = how && !strcmp(how, "privileged");
-            load_caps = 0;
-            if (how && !strcmp(how, "grant")) { /* E273: the capabilities named, by their bits */
-                char *names = strtok(NULL, " \t\r\n");
-                for (char *name = names ? strtok(names, ",") : NULL; name; name = strtok(NULL, ",")) {
-                    uint32_t bit = 0;
-                    for (uint32_t b = 0x100u; b; b <<= 1) {
-                        const char *known = jim_os_capability_name(b);
-                        bit |= known && !strcmp(known, name) ? b : 0u;
-                    }
-                    if (!bit) {
-                        bad_command("module load PATH grant: no capability '%s'", name);
-                    }
-                    load_caps |= bit;
-                }
-            }
             (void)load_library(path);
-            load_privileged = 0;
-            load_caps = 0;
         }
     } else if (!strcmp(command, "module") && a) {
         static uint64_t probe_state[64];
@@ -1227,13 +1219,6 @@ static void run_line(char *line)
             bad_command("module probe|gears, not '%s'", a);
         }
         jim_os_start(screen_w, screen_h, safe, now_ms);
-    } else if (!strcmp(command, "privileges") && a && !strcmp(a, "ask")) { /* ADR 0019: a module file asking */
-        const char *id = strtok(NULL, " \t\r\n"), *name = strtok(NULL, " \t\r\n"), *crc = strtok(NULL, " \t\r\n");
-        if (!id || !name || !crc) {
-            bad_command("privileges ask ID NAME CRC (as a module file of that id and CRC-32 asking for them)%s", "");
-        } else {
-            jim_os_module_ask(id, name, (uint32_t)strtoul(crc, NULL, 16));
-        }
     } else if (!strcmp(command, "instrument") && a) { /* Sampler hook: a channel's source at run time */
         char *what = strtok(0, " \t\r\n");
         char *sample = strtok(0, "\r\n");

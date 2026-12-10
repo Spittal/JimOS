@@ -1,6 +1,6 @@
 /* A module's own folder (core/os/src/modstore.c; the storage service, ADR 0020 section 2, E270), over a storage kept
  * in memory here: every path it reaches is data/<id>/<name>, whatever the name asked (no path escapes), sizes and the
- * quota hold, failures come back as codes, and the storage not being ready (mounting, disk mode) is one of them.
+ * store's own refusal are all that bound it, failures come back as codes, and the storage not being ready (mounting, disk mode) is one of them.
  * Who may ask, and an isolated module's requests, are the services': tests/test_services.c. */
 #include "../core/os/src/modstore.c"
 
@@ -143,6 +143,7 @@ int jim_hal_store_remove(const char *p)
 int jim_hal_storage_info(jim_storage_info *out)
 {
     out->ready = hal_ready;
+    out->free_bytes = 123456u;
     return hal_none ? -1 : 0;
 }
 
@@ -165,11 +166,12 @@ static void fresh(void)
 
 static const char ID[] = "com.example.notes";
 static jim_storage_status status;
-static uint8_t block[JIM_STORAGE_FILE_MAX + 16u];
+#define BIG (300u * 1024u) /* more than the 256 KB a folder could hold until E276 */
+static uint8_t block[BIG];
 
 static void status_fresh(void)
 {
-    status = (jim_storage_status){ .quota = JIM_STORAGE_QUOTA };
+    status = (jim_storage_status){ 0 };
 }
 
 /* ---- the tests ---- */
@@ -258,49 +260,51 @@ static void names_that_would_escape_are_refused(void)
     CHECK_EQ_I(writes, 1);
 }
 
-static void sizes_and_the_quota_hold(void)
+/* E276 (the owner, 2026-12-09): JimOS sets no limit on a file's size, the folder's or its count of files. What is
+ * left is one request's bound on a read, and the store's own refusal. */
+static void no_limit_but_the_store(void)
 {
     fresh();
     status_fresh();
-    CHECK_EQ_I(jim_modstore_write(ID, "big", block, JIM_STORAGE_FILE_MAX + 1u, &status), JIM_STORAGE_TOO_BIG);
-    CHECK_EQ_I(writes, 0);
-    CHECK_EQ_I(jim_modstore_write(ID, "big", block, JIM_STORAGE_FILE_MAX, &status), 0);
-    /* a read is a piece at most */
-    CHECK_EQ_I(jim_modstore_read(ID, "big", 0, block, JIM_STORAGE_FILE_MAX), (int32_t)JIM_STORAGE_READ_MAX);
-    /* the folder's bytes: a small quota here (the service's default is JIM_STORAGE_QUOTA) */
-    status.quota = JIM_STORAGE_FILE_MAX + 100u;
-    CHECK_EQ_I(jim_modstore_write(ID, "more", block, 101, &status), JIM_STORAGE_FULL);
-    CHECK_EQ_I(jim_modstore_write(ID, "more", block, 100, &status), 0);
-    CHECK_EQ_I(status.used, JIM_STORAGE_FILE_MAX + 100u);
-    CHECK_EQ_I(jim_modstore_write(ID, "more", block, 100, &status), 0);  /* replacing itself: its old bytes go */
-    CHECK_EQ_I(jim_modstore_write(ID, "more", block, 101, &status), JIM_STORAGE_FULL);
-    CHECK_EQ_I(jim_modstore_write(ID, "other", block, 1, &status), JIM_STORAGE_FULL);
-    CHECK_EQ_I(jim_modstore_remove(ID, "more", &status), 0);
-    CHECK_EQ_I(jim_modstore_write(ID, "other", block, 1, &status), 0);
-    /* files the owner put there count too, whatever their names; folders don't, and aren't listed or removed */
+    CHECK_EQ_I(jim_modstore_write(ID, "big", block, BIG, &status), 0); /* larger than a file, or a folder, could be */
+    CHECK_EQ_I(writes, 1);
+    CHECK_EQ_I(status.used, BIG);
+    CHECK_EQ_I(status.files, 1);
+    CHECK_EQ_I(status.free_bytes, 123456u); /* the drive's, as the platform says */
+    CHECK_EQ_I(jim_modstore_write(ID, "more", block, BIG, &status), 0);
+    CHECK_EQ_I(status.used, 2u * BIG);
+    /* a read is a piece at most: one request stays bounded */
+    CHECK_EQ_I(jim_modstore_read(ID, "big", 0, block, BIG), (int32_t)JIM_STORAGE_READ_MAX);
+    CHECK_EQ_I(jim_modstore_read(ID, "big", BIG - 10u, block, BIG), 10);
+    /* files the owner put there are counted too, whatever their names; folders aren't, nor listed or removed */
     put("data/com.example.notes/Owner's Notes.TXT", 0, 100, 0);
     put("data/com.example.notes/sub", 0, 0, 1);
-    CHECK_EQ_I(jim_modstore_write(ID, "other", block, 1, &status), JIM_STORAGE_FULL);
+    CHECK_EQ_I(jim_modstore_write(ID, "other", block, 1, &status), 0);
+    CHECK_EQ_I(status.used, 2u * BIG + 101u);
     CHECK_EQ_I(jim_modstore_remove(ID, "sub", &status), JIM_STORAGE_NO_FILE);
     jim_storage_entry e;
     CHECK_EQ_I(jim_modstore_list(ID, 0, &e, &status), 0);
     CHECK(jim_str_equal(e.name, "big"));
     CHECK_EQ_I(jim_modstore_list(ID, 1, &e, &status), 0);
+    CHECK(jim_str_equal(e.name, "more"));
+    CHECK_EQ_I(jim_modstore_list(ID, 2, &e, &status), 0);
     CHECK(jim_str_equal(e.name, "other"));
-    CHECK_EQ_I(jim_modstore_list(ID, 2, &e, &status), JIM_STORAGE_NO_FILE);
-    CHECK_EQ_I(status.files, 3);
-    /* how many files */
+    CHECK_EQ_I(jim_modstore_list(ID, 3, &e, &status), JIM_STORAGE_NO_FILE);
+    CHECK_EQ_I(status.files, 4);
+    /* as many files as the store keeps (the test's own keeps a few dozen): more than the 32 a folder could hold */
     fresh();
     status_fresh();
     char name[8] = "f00";
-    for (unsigned i = 0; i < JIM_STORAGE_FILES_MAX; i++) {
+    for (unsigned i = 0; i < 40u; i++) {
         name[1] = (char)('0' + i / 10u);
         name[2] = (char)('0' + i % 10u);
         CHECK_EQ_I(jim_modstore_write(ID, name, "x", 1, &status), 0);
     }
-    CHECK_EQ_I(status.files, JIM_STORAGE_FILES_MAX);
-    CHECK_EQ_I(jim_modstore_write(ID, "one-more", "x", 1, &status), JIM_STORAGE_FULL);
-    CHECK_EQ_I(jim_modstore_write(ID, "f07", "xy", 2, &status), 0); /* one that is there: replaced */
+    CHECK_EQ_I(status.files, 40);
+    /* the store's refusal (no room) is the one answer left for a write that doesn't fit */
+    hal_full = 1;
+    CHECK_EQ_I(jim_modstore_write(ID, "one-more", block, BIG, &status), JIM_STORAGE_FAILED);
+    hal_full = 0;
 }
 
 static void failures_are_codes(void)
@@ -335,7 +339,7 @@ int main(void)
 {
     RUN(a_file_written_read_listed_and_removed);
     RUN(names_that_would_escape_are_refused);
-    RUN(sizes_and_the_quota_hold);
+    RUN(no_limit_but_the_store);
     RUN(failures_are_codes);
     return test_summary();
 }

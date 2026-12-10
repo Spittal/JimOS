@@ -1,12 +1,12 @@
 # The power, time, input and output services (ADR 0020, E244-E247), and the transport, screen and system services
 # (E257-E259) on its second page, through the status utility (modules/status: the services'
-# example, not in the default set; pushed here as the developer's `push --privileged` would, a utility being
-# privileged-only). Each row is one service's state: the page reads, the core keeps the states current, and a change
+# example, not in the default set; pushed here, privileged because its manifest says so: a utility can't run
+# isolated). Each row is one service's state: the page reads, the core keeps the states current, and a change
 # is on screen at the next frame with nothing asked.
 # The simulator's battery is the "battery" command's; its clock counts from 2010-01-01, never set, until "clock".
 
 wait 700ms
-module load build:jmod/org.jimos.status.jmod privileged
+module load build:jmod/org.jimos.status.jmod
 wait 100ms
 expect log module: loaded org.jimos.status (sim), privileged
 down shift

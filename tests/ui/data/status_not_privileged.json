@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "org.jimos.status",
+  "version": "1.1.0",
+  "kind": "utility",
+  "abi": 1,
+  "name": "status",
+  "description": "The status utility, its manifest not declaring privileges, for tests/ui/privileges.jss.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "power",
+    "time",
+    "input",
+    "output",
+    "transport",
+    "screen",
+    "system"
+  ]
+}

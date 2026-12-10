@@ -5,7 +5,7 @@
  * Four one-pixel lines, one per encoder in its colour: blue the left edge, green the top, white the right, orange the
  * bottom, a pixel a detent (clockwise: right or down). Move each line out until it disappears under the bezel, then
  * back one: the lines then sit on the outermost visible pixels. It opens with the lines on the safe area's edges, and
- * asks the core for the safe area they enclose at every change (the screen-set service, which the owner grants:
+ * asks the core for the safe area they enclose at every change (the screen-set service, which its manifest declares:
  * ADR 0020), reading the screen and the safe area from the screen service: the core applies it and
  * logs it ("safe: left 0 top 0 right 316 bottom 146 rect 0,0,317,147"), until the next start. It draws the whole
  * screen, the bottom bar's rows too (JIM_FLAG_WHOLE_SCREEN): the bar may be what the bezel hides. A blue click goes
@@ -22,7 +22,7 @@ typedef struct safearea_state {
     int16_t edge[4]; /* left, top, right, bottom: the outermost pixel of each, inclusive */
     int16_t width, height;
     const jim_screen_service *screen;  /* the screen and its safe area as the core has them */
-    const jim_screen_set_service *set; /* setting it; null: not granted (the lines move, nothing is asked) */
+    const jim_screen_set_service *set; /* setting it; null: not declared (the lines move, nothing is asked) */
 } safearea_state;
 
 static const char *const names[4] = { "left", "top", "right", "bottom" };

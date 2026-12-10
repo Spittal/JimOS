@@ -1264,8 +1264,6 @@ static void __attribute__((noinline)) draw_blocks(const jim_canvas *c, const jim
 
 static void draw_scene(const jim_canvas *c);
 static void draw_utility(const jim_canvas *c);
-static int draw_privilege_question(const jim_canvas *c);
-static int privilege_question_input(const jim_input *event);
 
 void jim_os_draw(const jim_canvas *c)
 {
@@ -1414,7 +1412,7 @@ static int __attribute__((noinline)) draw_system_page(const jim_canvas *c)
         jim_ui_note("crash", os.crash[0], 0, 0, 0, 0);
         return 1;
     }
-    return draw_privilege_question(c);
+    return 0;
 }
 
 static void draw_scene(const jim_canvas *c)
@@ -2596,9 +2594,6 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         os.dirty = 1;
         return;
     }
-    if (privilege_question_input(event)) {
-        return;
-    }
     if (disk.on) { /* disk mode: a mode key leaves (asked again if the computer hasn't ejected); help shows its notes */
         if (event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_HELP) {
             os.help = !os.help;
@@ -3193,66 +3188,6 @@ void jim_os_power(int on, uint32_t now_ms)
     }
     os.last_input = now_ms;
     os.dirty = 1;
-}
-
-/* ---- ADR 0019: a module file asks for privileges (modules.c): the owner says yes or no, on screen ---- */
-
-#define QUESTION_MS 30000u /* unanswered this long: it stays isolated (no answer is a no) */
-static struct {
-    char id[72]; /* a module id (JIM_MODFILE_ID_MAX) */
-    char name[JIM_NAME_MAX + 1u];
-    uint32_t until;
-} question MAIN_LOOP_DATA;
-
-void jim_os_ask_privileges(const char *id, const char *name)
-{
-    jim_str_copy(question.id, (int)sizeof question.id, id ? id : "");
-    jim_str_copy(question.name, (int)sizeof question.name, name ? name : "");
-    question.until = os.now_ms + QUESTION_MS;
-    os.help = 0;
-    os.dirty = 1;
-}
-
-static void privilege_answer(int yes)
-{
-    char id[sizeof question.id];
-    jim_str_copy(id, (int)sizeof id, question.id);
-    question.id[0] = 0;
-    os.dirty = 1;
-    jim_os_module_answer(id, yes);
-}
-
-/* A pop-up as delete's (jim_ui_confirm): an orange click grants, a blue click (or any other key) keeps it isolated. */
-static int draw_privilege_question(const jim_canvas *c)
-{
-    if (!question.id[0]) {
-        return 0;
-    }
-    if ((int32_t)(os.now_ms - question.until) >= 0) {
-        privilege_answer(0);
-        return 0;
-    }
-    char title[JIM_UI_VALUE_MAX];
-    jim_str_copy(title, sizeof title, question.name);
-    jim_str_append(title, sizeof title, " asks for privileges");
-    const jim_ui_hint hints[] = { jim_ui_enc_hint(JIM_ENCODER_1, 1, "keep it isolated", 0),
-                                  jim_ui_enc_hint(JIM_ENCODER_4, 1, "grant them", 0),
-                                  jim_ui_note_hint("privileged: it runs as JimOS's own code"),
-                                  jim_ui_note_hint("any other key: isolated") };
-    jim_ui_hints(c, title, hints, 4, 0);
-    jim_ui_note("privileges", title, 0, 0, 0, 0);
-    return 1;
-}
-
-static int privilege_question_input(const jim_input *event)
-{
-    if (!question.id[0]) {
-        return 0;
-    }
-    if (event->kind == JIM_INPUT_KEY_DOWN) {
-        privilege_answer(event->id == JIM_KEY_ENC4);
-    }
-    return 1; /* the question takes every input while it is up */
 }
 
 void jim_os_crash(const char *const *lines, int count)

@@ -12,7 +12,7 @@
 
 /* Each as jim_storage_service's request of that name (jim/module.h), for the module of `id`: the answer (0, a count
  * of bytes, or a negative JIM_STORAGE_* code). `status`: the service's state of that module; list, write and remove
- * bring its `used` and `files` up to date (and `quota` is the limit a write is held to). None touches `done` or
+ * bring its `used`, `files` and `free_bytes` up to date. None touches `done` or
  * `result`: the caller's. An id that can't be a folder's name (jim_modstore_id_ok) is JIM_STORAGE_REFUSED. */
 int32_t jim_modstore_list(const char *id, uint32_t index, jim_storage_entry *out, jim_storage_status *status);
 int32_t jim_modstore_read(const char *id, const char *name, uint32_t offset, void *into, uint32_t max);

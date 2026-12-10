@@ -61,8 +61,10 @@ The owner's decisions (2026-12-08):
      - an untouched seeded file (its CRC is the record's) is replaced when the payload's version is the same or
        newer, never by an older one;
      - a write that fails leaves the key out of the record, so the next start tries again.
-   - Each module written is granted its privileges by `seed_grant(id, crc)` in `core/os/src/modules.c`, the one place
-     where ADR 0019's `jim_os_module_grant` is called when it exists.
+   - Nothing is granted (amended 2026-12-09, E276): a seeded file runs as its manifest says, like any other (ADR
+     0019). `seed_grant` and the storage's `system/privileged` are gone. A manifest that changes without a new
+     version (a module that newly declares `"privileged": true`) reaches the unit by the rule above: the untouched
+     file is replaced by the payload's at the same version.
    - **Loading the payload's files** costs no reading: a file with the size and CRC of a payload entry is linked from
      the image's copy, not read from the NAND.
    - **No storage** (the image without the NAND, `jimos-os-nostore`): the payload is loaded from RAM, so the unit
@@ -115,7 +117,7 @@ The owner's decisions (2026-12-08):
   any time; a fault handler that names a dead module calls it from there.
 - **What a file may call:** `core/os/exports.def`, one table.
 - **Where a file's code is:** one region (`jim_os_module_setup`), so a protection unit can cover it.
-- **The grant:** `seed_grant()` in modules.c, called for each module the payload writes.
+- **No grant** (ADR 0019 as amended, E276): a file's header says whether it runs privileged.
 
 ## Consequences
 
