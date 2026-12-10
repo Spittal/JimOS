@@ -12865,6 +12865,119 @@ both erased, `tape/00` empty within 10 s. Not proven to be the cause.
 too), a list of 2.4-5.5 ms every frame. Not changed.
 
 **The unit after.** `tape/` removed with `jimos rm`; the root lists as before. RAM runs only.
+## E306: A chunk's write handed to the store a part a pass: the longest pass while recording 22-27 ms to 14-17 (2026-12-10, store lane)
+
+**Question.** E305: the longest main-loop pass while the tape records is 22 to 26 ms, against 10 to 12 before the
+six-minute tape, and its largest stage is the song's write call (8.9 ms: the 131,328 bytes of a chunk copied a word
+at a time into the store's queue). Can the call be made short without changing what reaches the chip, or when?
+
+**Chosen: the hand-over in parts.** Not the memory DMA: a copy SDRAM to SDRAM by DMA reads and writes the bus the
+panel's video has priority on (E103), needs the slot flushed from the cache and its own experiment against the video
+and the audio; and E152's 114 MB/s was a clear (writes only). Not "no copy": the slot is the tape's, and the store's
+queue would then hold a pointer into a module's memory for as long as the chip takes (a second and more), with the
+store's ring order to keep. The parts change neither the hardware's use nor the queue's memory.
+- `jim/hal.h`: `jim_hal_store_write_begin(path, bytes)`, `jim_hal_store_write_part(data, bytes)` (returns what it
+  took: the platform's own step) and `_abort`. The unit's store (`store_nand.c`) takes 8 KB a call; the simulator's
+  takes everything at once (its copy costs nothing and its passes are 33 ms apart: 8 KB a pass would have made a
+  slow storage's catching up in `tape_song_trouble.jss` take 9 s).
+- The filesystem (`yaffs_fs.c`; not the NAND driver, SAFETY.md S3, which is untouched): `begin` queues the whole
+  write op at once, in its place in the order, its directories made, marked FILLING; the queue writes nothing of
+  it, nor of what was asked after it, until the last part closes it; then it is the file read and the old one is
+  hidden, as `jim_fs_write` did in one call (which is now `begin` and one copy). A file of its name asked while its
+  parts come is the newer and is kept; a folder it is to go in can't be removed meanwhile; `abort` (the files going
+  to a computer, the multitrack taken away) cancels it, nothing of it written.
+- `song.c`: a write is a part a pass, so a step is still one read of 8 KB (32 urgent), a part, or a removal. The
+  slot may change meanwhile only where it could before (the copy was made whenever the request reached the head):
+  the tape gives a keep's slot to no other chunk until it is answered, and sound a recording adds to a kept chunk's
+  end is kept again before a table names it.
+
+**What reaches the chip is the same.** `test_yaffs`'s `test_parts`: from the same NAND, a 131,328-byte file in 17
+parts with a store tick after each and a write asked after the first part, against the 16 ticks then the same file
+in one call and the same write: the NAND's hash and its program count equal (the background collecting runs during
+the parts as it would on idle passes). `test_song`: the power cut at each of the 78 flash operations, the old song
+after 49 and the new after 30, as before; a 131,328-byte keep is 17 passes, no page programmed and the old file read
+until the last; a hand-over dropped half way leaves the old file and an idle store.
+
+**On the unit** (RAM runs, the storage mounted and written; the tree's mixer pushed into RAM; the tape's page shown;
+no log follower during the stretch, the log read once at its end; 10 s reports. "Before" is this tree with the
+store's part unlimited, so the chunk goes in one call as before, and E307's meter change taken out):
+
+| | before (one call) | parts | parts and E308 |
+|---|---|---|---|
+| recording track 1: longest pass | 22.2-25.4 ms | 14.9-16.7 ms | 13.9-14.3 ms |
+| its stages | song 8.9, draw 7.3-8.6, background 2.6 | draw 8.4-8.5, store 1.7-3.8, song 1.4 | draw 7.3-8.6, store 3.8-4.5, live 1.5 |
+| recording track 1: tape, audio path mean/worst (per mille) | 170-173, 272-273/306-309 | 171-173, 271/303-306 | 172-173, 270-271/307-315 |
+| recording track 1: frames, longest gap | 42 a second, 35-37 ms | 42, 27-28 ms | 42, 26-28 ms |
+| track 2 over track 1: longest pass | 26.8-27.5 ms | 17.9-19.3 ms | 16.9-17.1 ms |
+| its stages | song 8.9, draw 10.9-11.5, background 2.7 | draw 9.7-11.4, song 2.8-3.4 (a fetch's read), store 1.7-4.5 | draw 10.4-11.3, store 3.8-4.6 |
+| track 2 over track 1: tape, audio path mean/worst | 176-177, 279/318-321 | 176-177, 278/315-320 | 177, 277/320-321 |
+| track 2 over track 1: frames, longest gap | 42, 29-33 ms | 42, 27-28 ms | 42, 26-28 ms |
+| stopped, no take yet: longest pass | 4.7-6.1 ms | 4.6-5.7 ms | 2.6-3.3 ms |
+
+Audio late 0 throughout. The write's part no longer shows in the long passes (stages under 1 ms aren't logged; 8 KB
+at E305's 14.7 MB/s is 0.56 ms).
+
+**Six minutes on track 1** (parts and E308; a note held, to the tape's end, 5:59.9): 243 chunks in `tape/00`; over
+the 36 reports of the recording the longest pass 13.9 to 15.2 ms (median 14.1), late 0, 42 frames a second (422-423
+in 10 s), the longest frame gap 25-29 ms, the tape 171-172 per mille, the audio path's worst 310-316. Run again from
+RAM: the take is there and plays. Erased: the 243 chunks gone within 30 s.
+
+**What is left: the aim of 12 ms isn't reached.** The long pass is now a frame's drawing (8.5 ms, 11.3 over two
+tracks) and the store's step in the same pass, 3.8 to 4.6 ms: one page programmed, with the driver's own checks
+(the page well formed, its ECC computed again; the page still erased) and its sending. That is the NAND driver
+(S3), not changed here. Main before the six-minute tape: 10.0-10.3 and 11.6-12.1 ms (E305).
+
+The pass's report (`loop: longest pass: us N, stage n, ...`, every 10 s with the loop's line; `jim_os_pass_report`)
+is new here: the longest pass of the ten seconds, its stages of a millisecond or more.
+
+## E307: A stopped tape's page settles (2026-12-10, store lane)
+
+**Seen (E305):** the tape's page kept drawing when stopped: its meter falls a fraction of itself a block
+(`meter * frames >> 12`), which is 0 once the meter is under 64, so it never reached 0, and `animating` says the
+page moves while the meter isn't 0. **Changed:** under 128 the meter is 0; `jim_ui_meter_db` draws nothing below
+-48 dB (128 and under), so nothing seen changes. `test_tape`'s `test_still` now checks that the page stops
+animating after the meter falls (it fails without the change).
+
+**On the unit** (the same runs as E306; stopped 30 s after two takes, the tape's page shown):
+
+| | before | after |
+|---|---|---|
+| frames drawn in 10 s | 422-423, every one the same as the last | 0-1 |
+| a frame's present (draw + copy) | 3.6 ms: about 150 ms of the main loop a second | none |
+| the longest pass | 8.3-8.5 ms (draw 3.6) | 3.1-5.8 ms |
+| tape | 41 per mille | 39 |
+
+The core's idle (E203) can't be measured with a computer on USB: it doesn't idle while USB's start of frames come,
+so the gain is shown as the drawing time no longer spent.
+
+## E308: The storage's numbers kept between calls: 0.56 ms a call, several a pass (2026-12-10, store lane)
+
+**Seen:** after E306 the song's stage was still 1.0-1.4 ms, also when stopped. `jim_hal_storage_info` on the unit
+counts the dead pages by reading all 4,096 blocks' records: **224,300-224,500 cycles, 0.56 ms a call** (measured on
+the unit, the cycle counter around one call). The modules' scan asks every pass, the song every pass and twice more
+for each part, the library and the storage page now and then.
+
+**Changed (`yaffs_fs.c`):** `jim_fs_space` keeps its count of dead pages until a block's state, written pages or
+live pages change (each place that changes one clears `space_ok`: `set_state`, `live_add`, a page programmed, a block
+begun, erased or collected, the mount). Nothing in what the filesystem writes changes. `test_yaffs` checks the kept
+count against a full count after every tick of every test (over 10,000 checks, none wrong).
+
+**On the unit:** the song's stage left the long passes (under 1 ms); the stopped tape's longest pass 4.6-5.7 to
+2.6-3.3 ms; recording track 1 14.9-16.7 to 13.9-14.3 ms; over track 2 17.9-19.3 to 16.9-17.1 ms (E306's table).
+
+## E309: The chunk left behind (E305): not seen again in seven tries (2026-12-10, store lane)
+
+**Tried on the unit** (RAM runs of E306-E308's tree, `tape/` removed before each so that every song is new and never
+wrote its table; listed 15 s after the erase): 3 s on track 1, erased 0.1 s after the stop, and again at once; 3 s on
+tracks 1 and 2, both erased at once; 3 s on tracks 1, 2 and 3, erased 0.3 s after; 12 s on track 1 (8 chunks, the
+last still being kept) erased at once; 3 s on track 1 erased 1.5 s after (the chunks listed there first); and the six
+minutes of E306 (243 chunks) erased. Every time `tape/00` was empty and only `tape/table` was left. **Not
+reproduced; nothing changed.** E305's retry of a refused removal is the likely fix and was in all of these runs. If
+it comes back: a chunk written after the last table (no table names it, and none is written after) stays until the
+tape writes its next table, since at a start the song removes nothing until a table says what is used.
+
+**The unit after.** `tape/` removed with `jimos rm`; the root lists as before.
+
 ## E313: The midi service: what arrives over USB MIDI, and messages out (2026-12-09, midi lane)
 
 **Question.** Can a module read what a MIDI keyboard sends besides notes (controllers, program changes, pressure,

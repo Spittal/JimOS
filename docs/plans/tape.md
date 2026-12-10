@@ -377,7 +377,7 @@ Where there is no storage (a test calling the module alone, `jimos-os-nostore`),
 today: every chunk has its slot for good, the tape is as long as the memory, and nothing is kept. One code path:
 the short tape is the long tape with every chunk loaded.
 
-### As built (E302, E303): where it differs from the above
+### As built (E302, E303, E306-E308): where it differs from the above
 
 - The state says `room_kb` (the storage's free space in KB), not a count of chunks.
 - A fetch's `urgent` makes its reads larger (32 KB a pass); it doesn't jump the queue: the store answers in
@@ -388,4 +388,10 @@ the short tape is the long tape with every chunk loaded.
   in use is not there: the storage's room is the limit ("storage full").
 - The simulator: `store slow MS`, `store fail`, `store well`; a restart is `module load` of the tape's
   module file (a new state and memory).
+- A chunk's write is handed to the store a part a pass (E306: `jim_hal_store_write_begin`/`_part`, the unit's 8 KB,
+  half a millisecond), not in one 9 ms call; the store writes none of it until it has all of it, so the chip sees
+  what one call left. The simulator's store takes it whole.
+- The storage's numbers (`jim_hal_storage_info`, asked several times a pass) keep their count of dead pages until
+  the filesystem's index changes (E308: 0.56 ms a call before).
+- A stopped tape's page settles: its meter is 0 below the scale's floor (E307).
 
