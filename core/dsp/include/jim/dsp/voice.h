@@ -29,8 +29,12 @@
  *  14 key time       centred: above, the curve is played faster the higher the note, up to twice an octave; below,
  *                    slower
  *  15 voices         a choice of 1..8: how many voices poly uses (unison: four of them at most)
+ *  16 note bend      the range of a note's own bend (per-note expression, below): 0 .. 96 semitones, rounded to
+ *                    whole ones
+ *  17 pressure       a choice: off, level: what a note's pressure does to its level (`touch`, below)
  * Their defaults (jim_voice_initial) play as JimOS did before these were settings: 8..10 the first choice, velocity
- * Q15_MAX, 12..14 the centre, eight voices.
+ * Q15_MAX, 12..14 the centre, eight voices; a note's bend 48 semitones (MPE's default) and pressure to the level,
+ * neither of which does anything until a note is expressed.
  * Times come from generated tables (tools/gen_tables.py): 129 points over the knob (jim_curve_knob_interp).
  *
  * Play modes:
@@ -57,6 +61,28 @@
  * equal-tempered one plus its class's offset plus the reference, to 1/256 semitone (0.39 cent), taken when the note
  * starts; untuned, a note costs one compare more than it did and a tick nothing. The bank keeps a pointer to the
  * tuning, not a copy (the play-style state's, which outlives it).
+ *
+ * Per-note expression (E314; MPE, docs/plans/play-style.md): a note may carry an id (JIM_EVENT_NOTE_ON's, 1..255;
+ * 0: none), so the same pitch can sound twice and each be ended and addressed alone. A voice keeps its
+ * note's id, and three things of its own that jim_voices_express sets (JIM_EVENT_EXPRESSION):
+ *   bend      a pitch bend for this note alone, times the note bend range (setting 16), added to the channel's
+ *             bend, approached as that is (1/16 of the distance a tick)
+ *   pressure  as it arrives, kept as MIDI's 0..127 (`pressure`); and `touch`, the level factor it asks for, smoothed
+ *             the same way: with the pressure setting at `level`, a quarter of the level unpressed up to all of it
+ *             at full pressure (12 dB); Q15_MAX (no change) with the setting off, and for a note that was never
+ *             pressed. `touch` is already in the voice's `velocity` (the factor every engine multiplies its level
+ *             by): an engine that hands the events over plays pressure with nothing more to do
+ *   timbre    as it arrives (MIDI's controller 74), 0..127, 64 until it does: the engine's to use
+ * All of it is kept in a jim_voices_expression the engine has in its own state, beside its jim_voices, and names
+ * once at init (jim_voices_expressive): 112 bytes that an engine without it doesn't carry (an instrument's state has a
+ * budget, docs/memory.md). Without it the voices play every note as a plain one: an id is taken as 0 and expression
+ * does nothing. An engine that wants more than bend and level reads its block's note[i].pressure and .timbre at its
+ * control tick, after jim_voices_tick (brightness, say). A value that comes with the note's start lands at once (the player's
+ * hand was already there: JIM_VOICE_EXPRESS_START); every other is approached. Expression names a note by its id,
+ * or with id 0 by its number, or JIM_NOTE_ANY for every note sounding. In mono, legato and unison the note that
+ * sounds has all the voices: its expression goes to every one of them; a held note that doesn't sound has none.
+ * A new note on a voice starts unexpressed. With no expression arriving nothing here costs a voice anything: the
+ * bank's tick tests one byte.
  *
  * Everything is integer, bit-exact on every target; output depends only on the events and their frames.
  */
@@ -94,6 +120,8 @@ typedef enum jim_voice_setting {
     JIM_VOICE_KEY_LEVEL,
     JIM_VOICE_KEY_TIME,
     JIM_VOICE_COUNT,
+    JIM_VOICE_NOTE_BEND_RANGE, /* E314: per-note expression */
+    JIM_VOICE_PRESSURE,
     JIM_VOICE_SETTINGS
 } jim_voice_setting;
 #define JIM_VOICE_OWN 4u /* the first settings, the play-style module's own */
@@ -105,6 +133,24 @@ typedef enum jim_voice_mode {
     JIM_VOICE_UNISON_MODE,
     JIM_VOICE_MODES
 } jim_voice_mode;
+
+/* What a note's pressure does (setting 17). */
+typedef enum jim_voice_pressure {
+    JIM_VOICE_PRESSURE_OFF,
+    JIM_VOICE_PRESSURE_LEVEL,
+    JIM_VOICE_PRESSURES
+} jim_voice_pressure;
+
+/* A note's own expression, by kind (JIM_EVENT_EXPRESSION's `param`: jim/module.h's JIM_EXPRESS_*, the same numbers). */
+typedef enum jim_voice_expression {
+    JIM_VOICE_EXPRESS_BEND,     /* -Q15_MAX..Q15_MAX of the note bend range */
+    JIM_VOICE_EXPRESS_PRESSURE, /* 0..Q15_MAX */
+    JIM_VOICE_EXPRESS_TIMBRE,   /* 0..Q15_MAX */
+    JIM_VOICE_EXPRESSIONS,
+    JIM_VOICE_EXPRESS_START = 0x80 /* added to one: it came with the note's start, and lands at once */
+} jim_voice_expression;
+#define JIM_NOTE_ANY 0xFFu     /* expression for every note sounding (with id 0): jim/module.h's JIM_NOTE_ALL */
+#define JIM_VOICE_TOUCH_FLOOR 8192 /* `touch` at no pressure, the pressure setting at level: a quarter */
 
 typedef enum jim_voice_priority {
     JIM_VOICE_LAST,
@@ -156,7 +202,23 @@ typedef struct jim_voice {
     uint8_t news;        /* JIM_VOICE_STARTED | TRIGGERED | RELEASED, cleared by jim_voice_take */
     uint8_t moved;       /* increment changed at the last tick or event */
     uint8_t struck;      /* the note's velocity as it arrived, 0..127 */
+    uint8_t id;          /* E314: the note's id (0: none) */
 } jim_voice;
+
+/* E314: the notes' own expression, for an engine that plays it (jim_voices_expressive): voice i's is note[i].
+ * Unexpressed: bend 0, pressure 0, timbre 64, touch Q15_MAX. */
+typedef struct jim_note_expression {
+    int16_t bend;        /* its own bend now, 1/256 semitone (it is in the voice's `offset` too) */
+    int16_t bend_to;     /* where that is going */
+    q15 touch;           /* the level factor its pressure asks for, now (it is in the voice's `velocity` too) */
+    uint8_t pressure;    /* 0..127, as it arrived */
+    uint8_t timbre;      /* 0..127, as it arrived */
+} jim_note_expression;
+typedef struct jim_voices_expression {
+    jim_note_expression note[JIM_VOICES];
+    uint32_t age[JIM_VOICES];          /* the note (the voice's `age`) each one's expression belongs to */
+    uint8_t stack_id[JIM_VOICE_STACK]; /* each held note's id (mono, legato, unison) */
+} jim_voices_expression;
 
 typedef struct jim_voices {
     jim_voice voice[JIM_VOICES];
@@ -180,7 +242,14 @@ typedef struct jim_voices {
     uint8_t tuned;       /* `tuning` isn't equal temperament */
     uint8_t shaped;      /* velocity or key tracking isn't at its default */
     uint8_t depth;
+    uint8_t moving;      /* E314: bit i: voice i's bend or touch is still on its way (jim_voices_tick) */
+    uint8_t expressed;   /* bit i: voice i's note has expression of its own (or the note before it had, until the
+                          * next tick) */
+    uint8_t pressed;     /* bit i: a pressure arrived for voice i's note (a note never pressed keeps its level) */
+    uint8_t id;          /* the id of the note being started or ended (jim_voices_note_on_id, _off_id); 0 otherwise */
     uint8_t stack[JIM_VOICE_STACK];
+    int16_t expression;  /* E314: where the engine's jim_voices_expression is, in bytes from this structure (an
+                          * offset, so the state can be moved); 0: none */
 } jim_voices;
 #define JIM_VOICE_SET(vs, s) ((vs)->setting[(s) - JIM_VOICE_OWN]) /* a setting from JIM_VOICE_MODE on, as last set */
 
@@ -222,6 +291,17 @@ static inline void jim_voices_shapes(jim_voices *vs, const jim_curve *curve, con
 }
 uint32_t jim_voices_note_on(jim_voices *vs, uint8_t note, uint8_t velocity);
 uint32_t jim_voices_note_off(jim_voices *vs, uint8_t note);
+/* E314: the engine plays per-note expression: `expression` is in the same state as `vs`, within 32 KB of it. Once,
+ * after jim_voices_init. */
+void jim_voices_expressive(jim_voices *vs, jim_voices_expression *expression);
+/* The same for a note with an id (jim/module.h's JIM_NOTE_ID of the event; 0: as the two above). Two notes of
+ * one number with different ids are two notes: each has its voice, and a note off ends its own. */
+uint32_t jim_voices_note_on_id(jim_voices *vs, uint8_t note, uint8_t velocity, uint8_t id);
+uint32_t jim_voices_note_off_id(jim_voices *vs, uint8_t note, uint8_t id);
+/* JIM_EVENT_EXPRESSION: a note's own bend, pressure or timbre (`what`: a jim_voice_expression, with or without
+ * JIM_VOICE_EXPRESS_START: the event's `param`), for the voices sounding the note with this id (the event's
+ * `velocity`); with id 0, the note of this number, or every note (JIM_NOTE_ANY). */
+void jim_voices_express(jim_voices *vs, uint8_t id, uint8_t note, unsigned what, q15 value);
 /* JIM_EVENT_BEND: -Q15_MAX..Q15_MAX of the bend range. */
 void jim_voices_bend(jim_voices *vs, q15 position);
 /* JIM_EVENT_STOP: every voice released, the held notes forgotten. */
@@ -235,7 +315,7 @@ static inline uint32_t jim_voice_take(jim_voices *vs, unsigned i)
     return news;
 }
 
-/* Once a tick, before the voices' ticks: bend. */
+/* Once a tick, before the voices' ticks: bend, and the notes' own expression on its way. */
 void jim_voices_tick(jim_voices *vs);
 /* Glide one tick, and a new increment if the pitch moved: jim_voice_tick's slow part. */
 void jim_voice_retune(jim_voices *vs, jim_voice *v);
@@ -259,7 +339,8 @@ static inline q31 jim_voice_tick(jim_voices *vs, unsigned i)
 
 /* Off the audio path, for a play-style page (modules/playstyle): what a value means. Glide in microseconds (0: off),
  * detune in 1/10 cent, bend range in semitones, the choices as their index (the mode as jim_voice_mode), velocity in
- * 1/1000, the centred ones in 1/1000 of their travel plus 1000 (0..2000; 1000: none), voices as their number. */
+ * 1/1000, the centred ones in 1/1000 of their travel plus 1000 (0..2000; 1000: none), voices as their number, a
+ * note's bend range in semitones, pressure as its choice. */
 uint32_t jim_voice_shown(unsigned setting, q15 value);
 
 #endif

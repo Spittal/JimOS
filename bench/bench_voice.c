@@ -130,5 +130,40 @@ int main(void)
         sink += jim_voice_take(&vs, i % JIM_VOICES);
     }
     report("jim_voices_note_on, tuned", jim_cycles() - start, CALLS);
+
+    /* E314: per-note expression. An engine that plays it (its block named), with none arriving: the note on and the
+     * steady tick again; then every note bent and pressed: the event, the ticks while the values are on their way,
+     * and the note on that takes a voice from an expressed note. */
+    static jim_voices_expression expression;
+    jim_voices_init(&vs);
+    jim_voices_expressive(&vs, &expression);
+    start = jim_cycles();
+    for (uint32_t i = 0; i < CALLS; i++) {
+        sink += jim_voices_note_on_id(&vs, (uint8_t)(36 + (i % 48u)), 100, (uint8_t)(1u + (i & 7u)));
+        sink += jim_voice_take(&vs, i % JIM_VOICES);
+    }
+    report("jim_voices_note_on_id, poly, stealing, an expressive engine, nothing expressed", jim_cycles() - start, CALLS);
+    held(&vs, 0);
+    jim_voices_expressive(&vs, &expression);
+    report("jim_voice_tick, steady, an expressive engine, nothing expressed", tick_all(&vs, CALLS), CALLS * JIM_VOICES);
+    start = jim_cycles();
+    for (uint32_t i = 0; i < CALLS; i++) {
+        jim_voices_express(&vs, 0, (uint8_t)(40 + 3 * (i % JIM_VOICES)), i & 1u, (q15)(i * 331u & 0x7FFFu));
+    }
+    report("jim_voices_express (a note's bend or pressure)", jim_cycles() - start, CALLS);
+    start = jim_cycles();
+    for (uint32_t r = 0; r < CALLS / 8u; r++) {
+        jim_voices_express(&vs, 0, JIM_NOTE_ANY, JIM_VOICE_EXPRESS_BEND, (q15)(r & 1u ? 20000 : -20000));
+        jim_voices_express(&vs, 0, JIM_NOTE_ANY, JIM_VOICE_EXPRESS_PRESSURE, (q15)(r & 1u ? 30000 : 2000));
+        sink += tick_all(&vs, 8);
+    }
+    report("jim_voice_tick, every note's bend and pressure on their way", jim_cycles() - start, CALLS * JIM_VOICES);
+    start = jim_cycles();
+    for (uint32_t i = 0; i < CALLS; i++) {
+        sink += jim_voices_note_on_id(&vs, (uint8_t)(36 + (i % 48u)), 100, (uint8_t)(1u + (i & 7u)));
+        jim_voices_express(&vs, (uint8_t)(1u + (i & 7u)), 0, JIM_VOICE_EXPRESS_PRESSURE | JIM_VOICE_EXPRESS_START, 9000);
+        sink += jim_voice_take(&vs, i % JIM_VOICES);
+    }
+    report("jim_voices_note_on_id and its starting pressure, stealing expressed voices", jim_cycles() - start, CALLS);
     return 0;
 }

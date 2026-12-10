@@ -151,7 +151,26 @@ typedef enum jim_event_type {
                            * ignores it, as it must every event type it doesn't know */
     JIM_EVENT_SETTING = 11, /* one of its `settings` changed on the settings page: `param` which, `value` the choice
                              * (0..n-1) */
+    JIM_EVENT_EXPRESSION = 12, /* E314: one note's own expression (per-note expression; MPE at the USB edge): `param`
+                                * which (JIM_EXPRESS_*), `velocity` the note's id (0: `note` names it, by number,
+                                * or JIM_NOTE_ALL: every note sounding), `value` a bend as JIM_EVENT_BEND's (signed
+                                * Q15 of the play style's note bend range), a pressure or a timbre 0..Q15_MAX. An
+                                * instrument with the shared voices hands the four to jim_voices_express */
 } jim_event_type;
+/* JIM_EVENT_EXPRESSION's `param` (jim/dsp/voice.h's jim_voice_expression, the same numbers). */
+enum {
+    JIM_EXPRESS_BEND = 0,     /* the note's own pitch bend, beside the channel's */
+    JIM_EXPRESS_PRESSURE = 1, /* how hard the key is held down now */
+    JIM_EXPRESS_TIMBRE = 2,   /* the third dimension (MIDI's controller 74) */
+    JIM_EXPRESS_START = 0x80, /* added to one of the three: it came with the note's start, so it lands at once
+                               * (any other is approached over a few milliseconds) */
+};
+#define JIM_NOTE_ALL 0xFFu /* JIM_EVENT_EXPRESSION's `note` with id 0: every note */
+/* A note's id (E314): JIM_EVENT_NOTE_ON's and NOTE_OFF's `value`, 1..255, for a note that has its own expression:
+ * two notes of one number with different ids are two notes, each ended by its own note off. 0: none (the unit's
+ * keys, a sequencer, plain MIDI): the note is its number, as ever. A module that passes notes on (a note effect)
+ * keeps `value` as it came. */
+#define JIM_NOTE_ID(event) ((uint8_t)(event)->value)
 /* NOTE_ON and NOTE_OFF carry shift in `param` bit 0 (endless stores a note with shift + a key). */
 #define JIM_NOTE_SHIFT 0x1u
 
@@ -161,7 +180,7 @@ typedef struct jim_event {
     uint8_t note;        /* NOTE_ON / NOTE_OFF: MIDI note number */
     uint8_t velocity;    /* NOTE_ON: 1..127; NOTE_OFF: the release velocity, 0 when the player gave none */
     uint8_t param;       /* PARAM: 0..JIM_PARAM_COUNT-1; TAP: 0..JIM_TAP_COUNT-1 */
-    q15 value;           /* PARAM: 0..Q15_MAX */
+    q15 value;           /* PARAM: 0..Q15_MAX; NOTE_ON / NOTE_OFF: the note's id (JIM_NOTE_ID; 0: none) */
 } jim_event;
 
 typedef struct jim_param_info {
@@ -785,6 +804,10 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
  *     5 glide       default 0       0: off; otherwise a time of 5 ms .. 2 s
  *     6 unison      default 9830    the detune between unison's outer voices and the note: 0 .. 50 cents
  *     7 bend range  default 2621    0 .. 24 semitones, rounded to whole ones (the default: 2)
+ *     8..15 velocity, key tracking, the voices: jim/dsp/voice.h
+ *     16 note bend  default 16383   the range of a note's own bend (JIM_EVENT_EXPRESSION): 0 .. 96 semitones,
+ *                                   rounded to whole ones (the default: 48, MPE's)
+ *     17 pressure   default 32767   a choice of two: 0 off, 32767 level: what a note's pressure does to its level
  *   The synth channel's curve (`curve`, jim/dsp/curve.h's jim_curve): the envelope every voice plays: level over time
  *     while the key is held, where it waits, level over time after the release. Default: the classic four-stage
  *     curve (jim_curve_classic) at the four defaults above.
@@ -827,8 +850,8 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
  * does, and the page shows what the state says, never its own copy. */
 typedef struct jim_curve jim_curve;   /* jim/dsp/curve.h */
 typedef struct jim_tuning jim_tuning; /* jim/dsp/voice.h */
-#define JIM_PLAY_STYLE_MAX 16u           /* settings a channel's play style can ever have */
-#define JIM_PLAY_STYLE_SYNTH_SETTINGS 16u /* the synth channel's today (E293: eight more) */
+#define JIM_PLAY_STYLE_MAX 20u           /* settings a channel's play style can ever have (E314: 16 until then) */
+#define JIM_PLAY_STYLE_SYNTH_SETTINGS 18u /* the synth channel's today (E293: eight more; E314: two more) */
 #define JIM_PLAY_STYLE_DRUM_SETTINGS 4u  /* the drum channel's today (JIM_DRUM_ENV_SETTINGS) */
 #define JIM_PLAY_STYLE_OWN 4u            /* the synth channel's first settings: the play-style module's own */
 typedef struct jim_play_style_status {
@@ -918,6 +941,29 @@ static inline int jim_play_style_changed(jim_play_style_reader *r)
  * the play style's bend range, nothing rounded away); controller 123 (all notes off) ends every note MIDI started.
  * The unit's own keys make the same events, at velocity 127.
  *
+ * Per-note expression (MPE; E314). A plain stream is played exactly as above. Once the controller declares an MPE
+ * lower zone (the MPE configuration message: registered parameter 6 on channel 1, Bn 65 00, Bn 64 06, Bn 06 mm with
+ * n 0 and mm the number of member channels, 1-15; mm 0 ends the zone), `state->mpe` is mm and the member channels
+ * (2 .. mm+1: `channel` 1 .. mm) are one note each:
+ *   a member channel's note on     JIM_EVENT_NOTE_ON with the id (`value`) the channel, 1-15; then that channel's
+ *                                  bend, pressure and controller 74 as they stand, each if one ever arrived on it
+ *                                  (JIM_EVENT_EXPRESSION with JIM_EXPRESS_START: the note starts there)
+ *   its note off                   JIM_EVENT_NOTE_OFF with the same id
+ *   its pitch bend                 JIM_EVENT_EXPRESSION, JIM_EXPRESS_BEND, the id, `value` the bend times 4: Q15
+ *                                  of the play style's note bend range (setting 16)
+ *   its channel pressure (Dn)      JIM_EXPRESS_PRESSURE, the id, `value` the 7 bits times 258 (0..32766)
+ *   its controller 74              JIM_EXPRESS_TIMBRE, the id, `value` the 7 bits times 258
+ *   registered parameter 0 on it   the play style's note bend range, in semitones (Bn 65 00, 64 00, 06 semitones);
+ *                                  the configuration message itself sets it to 48, as MPE says
+ *   the master channel (1)         its notes and its pitch bend as a plain stream's (the whole instrument, the
+ *                                  play style's bend range); its channel pressure and controller 74 are every
+ *                                  note's: JIM_EVENT_EXPRESSION with id 0 and `note` JIM_NOTE_ALL
+ *   poly pressure (An) on any      JIM_EXPRESS_PRESSURE for that note: the id the channel on a member channel, 0
+ *   channel, zone or none          and the note's number elsewhere
+ * Channels above the zone stay plain. An upper zone (the message on channel 16) is taken only as far as its member
+ * channels leave the lower zone; its notes play as plain ones. Every message is still in the queue as it arrived,
+ * whatever the core made of it.
+ *
  * What arrives. `state->queue` is a ring of the last messages taken and `state->received` counts every one since
  * start: message n is queue[n % JIM_MIDI_QUEUE]. Every channel is taken (`listen`), the notes and the bends too (the
  * core plays those as well: a module watching them must not play them again into the same instrument). Read it with
@@ -976,7 +1022,7 @@ typedef struct jim_midi_status {
     uint32_t dropped;           /* messages that found the queue out full */
     uint16_t listen;            /* bit n: channel n is taken (0xFFFF: every channel) */
     uint8_t send_channel;       /* the channel the unit's own keys go out on (0: MIDI's channel 1) */
-    uint8_t reserved;
+    uint8_t mpe;                /* E314: member channels of the MPE lower zone the controller declared (0: none) */
     jim_midi_message queue[JIM_MIDI_QUEUE];
 } jim_midi_status;
 typedef struct jim_midi_service {

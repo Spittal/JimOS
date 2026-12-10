@@ -22,6 +22,9 @@
  *           envelope was a curve, and its curve is the classic one of those four (jim_curve_classic).
  *     VOI2  its settings from the ninth on (E293; optional): u8 count (1..8), the settings as q15 (i16). Without it
  *           they are at their defaults.
+ *     VOI3  its settings from the seventeenth on (E314; optional, after a VOI2 of eight): u8 count (1..4), the
+ *           settings as q15 (i16). Without it they are at their defaults; a JimOS from before E314 skips it and
+ *           reads the rest of the sound as it always did.
  *     CURV  the envelope's curve (E292, jim/dsp/curve.h; optional): u8 held, u8 released, u8 loop, then for each
  *           segment u8 kind, i32 target, i32 rate. One that isn't valid (jim_curve_ok) makes the file malformed.
  *     TUNE  the tuning (E293, jim/dsp/voice.h's jim_tuning; optional): twelve i16 offsets, i16 reference, in tenths

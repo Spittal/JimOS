@@ -11,6 +11,7 @@
 
 static const uint8_t magic[4] = { 'J', 'S', 'N', 'D' };
 #define HEADER 16u
+#define VOI2_END 16u /* VOIC holds the play style's settings 0..7, VOI2 8..15, VOI3 the rest (E314) */
 
 JIM_COLD uint32_t jim_sound_crc32(const uint8_t *p, uint32_t bytes)
 {
@@ -169,12 +170,21 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
             if (sound->voice_count > JIM_PLAY_STYLE_MAX) {
                 return -1;
             }
+            const unsigned second = sound->voice_count < VOI2_END ? sound->voice_count : VOI2_END;
             at = chunk_begin(&w, "VOI2");
-            put8(&w, (uint8_t)(sound->voice_count - JIM_PARAM_COUNT));
-            for (unsigned p = JIM_PARAM_COUNT; p < sound->voice_count; p++) {
+            put8(&w, (uint8_t)(second - JIM_PARAM_COUNT));
+            for (unsigned p = JIM_PARAM_COUNT; p < second; p++) {
                 put16(&w, (uint16_t)sound->voice[p]);
             }
             chunk_end(&w, at);
+            if (sound->voice_count > VOI2_END) { /* E314: the settings since: a chunk an older JimOS skips */
+                at = chunk_begin(&w, "VOI3");
+                put8(&w, (uint8_t)(sound->voice_count - VOI2_END));
+                for (unsigned p = VOI2_END; p < sound->voice_count; p++) {
+                    put16(&w, (uint16_t)sound->voice[p]);
+                }
+                chunk_end(&w, at);
+            }
         }
     }
     if (sound->has_voice && sound->has_curve) { /* E292: the envelope's curve */
@@ -382,13 +392,22 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
             sound->voice_count = sound->voice_count > JIM_PARAM_COUNT ? sound->voice_count : JIM_PARAM_COUNT;
         } else if (tag[0] == 'V' && tag[1] == 'O' && tag[2] == 'I' && tag[3] == '2') {
             const uint32_t more = get8(&r);
-            if (more < 1u || more > JIM_PLAY_STYLE_MAX - JIM_PARAM_COUNT) {
+            if (more < 1u || more > VOI2_END - JIM_PARAM_COUNT) {
                 return JIM_SOUND_MALFORMED;
             }
             for (unsigned p = 0; p < more; p++) {
                 sound->voice[JIM_PARAM_COUNT + p] = (int16_t)get16(&r);
             }
             sound->voice_count = (uint8_t)(JIM_PARAM_COUNT + more);
+        } else if (tag[0] == 'V' && tag[1] == 'O' && tag[2] == 'I' && tag[3] == '3') {
+            const uint32_t more = get8(&r); /* E314: after a whole VOI2 */
+            if (more < 1u || more > JIM_PLAY_STYLE_MAX - VOI2_END || sound->voice_count != VOI2_END) {
+                return JIM_SOUND_MALFORMED;
+            }
+            for (unsigned p = 0; p < more; p++) {
+                sound->voice[VOI2_END + p] = (int16_t)get16(&r);
+            }
+            sound->voice_count = (uint8_t)(VOI2_END + more);
         } else if (tag[0] == 'C' && tag[1] == 'U' && tag[2] == 'R' && tag[3] == 'V') {
             jim_curve *curve = &sound->curve;
             *curve = (jim_curve){ 0 };

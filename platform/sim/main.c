@@ -32,6 +32,9 @@
  *   expect log TEXT          some log line so far contains TEXT ("expect no log TEXT": none does)
  *   expect visible           every widget on screen lies inside the safe area (none under the bezel)
  *   expect audio active      the sound's peak over the last 100 ms is above -60 dBFS ("silent": below it)
+ *   expect audio peak > N    that peak, of 32767, is above N (or "< N": below it) (E314)
+ *   expect audio pitch HZ    one note sounds, within 1.5 % of HZ: the left and right sum's upward zero crossings
+ *                            over the last 100 ms, first to last (E314)
  *   crash LINE | LINE ...    as if the platform found that the last run crashed (E69): the crash page
  *   battery PERCENT [charging|low]  as if the platform read the battery so (E70, E83); "battery none": no battery
  *   usb power|computer|off      the USB cable from now (E277): carrying power (a charger), a computer talking on it,
@@ -130,6 +133,7 @@ static FILE *wav;
 static uint32_t wav_frames;
 #define PEAK_WINDOW 4410u
 static int32_t recent[PEAK_WINDOW]; /* |sample| peaks of the last 100 ms, a ring */
+static int32_t recent_sum[PEAK_WINDOW]; /* and left + right, as they were (expect audio pitch) */
 static uint32_t recent_at;
 static uint64_t gears_state[4096 / 8];
 static int json;
@@ -525,6 +529,7 @@ static void render_audio(void)
         for (uint32_t i = 0; i < n; i++) {
             const int32_t l = left[i] >> 16, r = right[i] >> 16;
             const int32_t peak = (l < 0 ? -l : l) > (r < 0 ? -r : r) ? (l < 0 ? -l : l) : (r < 0 ? -r : r);
+            recent_sum[recent_at % PEAK_WINDOW] = l + r;
             recent[recent_at++ % PEAK_WINDOW] = peak;
             if (wav) {
                 const uint8_t s[4] = { (uint8_t)l, (uint8_t)(l >> 8), (uint8_t)r, (uint8_t)(r >> 8) };
@@ -1496,6 +1501,36 @@ static void run_line(char *line)
                 char detail[64];
                 snprintf(detail, sizeof detail, "peak %d of 32767 over the last 100 ms", peak);
                 fail("audio is not %s: %s", rest, detail);
+            }
+        } else if (!strcmp(a, "audio") && rest && (!strncmp(rest, "peak > ", 7) || !strncmp(rest, "peak < ", 7))) {
+            int32_t peak = 0;
+            for (uint32_t i = 0; i < PEAK_WINDOW; i++) {
+                peak = recent[i] > peak ? recent[i] : peak;
+            }
+            const int32_t limit = (int32_t)strtol(rest + 7, 0, 10);
+            if (rest[5] == '>' ? peak <= limit : peak >= limit) {
+                char detail[64];
+                snprintf(detail, sizeof detail, "%d of 32767 over the last 100 ms", peak);
+                fail("audio peak is %s, not %s", detail, rest + 5);
+            }
+        } else if (!strcmp(a, "audio") && rest && !strncmp(rest, "pitch ", 6)) {
+            /* upward zero crossings, oldest sample first; each placed between its two samples */
+            double first = -1, last = -1;
+            unsigned crossings = 0;
+            for (uint32_t i = 1; i < PEAK_WINDOW; i++) {
+                const int32_t before = recent_sum[(recent_at + i - 1u) % PEAK_WINDOW];
+                const int32_t after = recent_sum[(recent_at + i) % PEAK_WINDOW];
+                if (before < 0 && after >= 0) {
+                    last = (double)i - (double)after / (double)(after - before);
+                    first = crossings++ ? first : last;
+                }
+            }
+            const double want = strtod(rest + 6, 0);
+            const double got = crossings > 1u ? 44100.0 * (crossings - 1u) / (last - first) : 0.0;
+            if (want <= 0 || got < want * 0.985 || got > want * 1.015) {
+                char detail[64];
+                snprintf(detail, sizeof detail, "%.1f Hz over the last 100 ms", got);
+                fail("audio pitch is %s, not %s", detail, rest + 6);
             }
         } else if (!strcmp(a, "midi") && rest && !strncmp(rest, "out ", 4)) { /* M7: the next message for outside */
             unsigned want[3] = { 0, 0, 0 };

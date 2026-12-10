@@ -20,6 +20,8 @@ JIM_SLOW_RODATA const q15 jim_voice_initial[JIM_VOICE_SETTINGS] = {
     [JIM_VOICE_VELOCITY] = Q15_MAX, [JIM_VOICE_VELOCITY_TIME] = JIM_VOICE_CENTRE,
     [JIM_VOICE_KEY_LEVEL] = JIM_VOICE_CENTRE, [JIM_VOICE_KEY_TIME] = JIM_VOICE_CENTRE,
     [JIM_VOICE_COUNT] = Q15_MAX,
+    [JIM_VOICE_NOTE_BEND_RANGE] = JIM_VOICE_CENTRE, /* 48 semitones: MPE's default */
+    [JIM_VOICE_PRESSURE] = Q15_MAX,                 /* to the level */
 };
 
 #define NOTE_PITCH(n) ((int32_t)(n) << JIM_VOICE_PITCH_SHIFT)
@@ -30,6 +32,18 @@ JIM_SLOW_RODATA const q15 jim_voice_initial[JIM_VOICE_SETTINGS] = {
 static uint32_t choice(int32_t v, uint32_t n)
 {
     return ((uint32_t)v * (n - 1u) + Q15_MAX / 2u) / Q15_MAX;
+}
+
+/* E314: the engine's block of per-note expression (vs->expression isn't 0). */
+JIM_INLINE jim_voices_expression *expression_of(const jim_voices *vs)
+{
+    return (jim_voices_expression *)((char *)(uintptr_t)vs + vs->expression);
+}
+
+/* A voice's note's own bend, Q16 semitones. */
+static VOICE_COLD __attribute__((noinline)) int32_t own_bend(const jim_voices *vs, const jim_voice *v)
+{
+    return expression_of(vs)->note[v - vs->voice].bend * 256;
 }
 
 /* Unison: positions in thirds of the detune, for two, three and four voices. */
@@ -60,7 +74,30 @@ static void place_unison(const jim_voices *vs, jim_voice *v)
     v->pan = (q15)(thirds < 0 ? -pan : pan);
 }
 
-static void update_increment(const jim_voices *vs, jim_voice *v)
+/* E314: a voice leaves its note's expression behind. */
+static VOICE_COLD void unexpress(jim_voices *vs, unsigned i)
+{
+    const uint8_t others = (uint8_t)~(1u << i);
+    expression_of(vs)->note[i] = (jim_note_expression){ 0, 0, Q15_MAX, 0, 64 };
+    vs->expressed &= others;
+    vs->pressed &= others;
+    vs->moving &= others;
+}
+
+/* A voice that has a new note isn't expressed, its old note was: found here, before the next tick and before any
+ * expression is taken, so a note on does nothing for it. What place_unison and sound() gave the new note has nothing
+ * of the old one's in it. */
+static VOICE_COLD __attribute__((noinline)) void forget(jim_voices *vs)
+{
+    const jim_voices_expression *x = expression_of(vs);
+    for (unsigned i = 0; i < JIM_VOICES; i++) {
+        if ((vs->expressed >> i & 1u) && x->age[i] != vs->voice[i].age) {
+            unexpress(vs, i);
+        }
+    }
+}
+
+JIM_INLINE void update_increment(const jim_voices *vs, jim_voice *v)
 {
     const int32_t at = (v->pitch + v->offset + vs->bend) >> (JIM_VOICE_PITCH_SHIFT - 8);
     if (at != v->at) {
@@ -221,6 +258,9 @@ JIM_INLINE void set_detune(jim_voices *vs, int32_t v)
     for (unsigned i = 0; i < JIM_VOICES; i++) {
         if (vs->voice[i].unison) {
             place_unison(vs, &vs->voice[i]);
+            if (vs->expressed >> i & 1u) {
+                vs->voice[i].offset += own_bend(vs, &vs->voice[i]); /* its note's own bend stays */
+            }
         }
     }
 }
@@ -268,6 +308,8 @@ JIM_INLINE void set_one(jim_voices *vs, unsigned setting, q15 value)
                      JIM_VOICE_SET(vs, JIM_VOICE_KEY_TIME) != JIM_VOICE_CENTRE;
         break;
     case JIM_VOICE_COUNT: set_count(vs, (uint8_t)(choice(v, JIM_VOICES) + 1u)); break;
+    case JIM_VOICE_NOTE_BEND_RANGE: /* read when a note is expressed (jim_voices_express) */
+    case JIM_VOICE_PRESSURE: break;
     default: break;
     }
 }
@@ -331,7 +373,7 @@ void jim_voices_bend(jim_voices *vs, q15 position)
     vs->bend_target = (p * (vs->bend_range >> 8)) >> 7;
 }
 
-static uint32_t poly_on(jim_voices *vs, uint8_t note, uint8_t struck)
+static uint32_t poly_on(jim_voices *vs, uint8_t note, uint8_t struck, uint8_t id)
 {
     jim_voice *pick = 0;
     int fresh = 1;
@@ -345,7 +387,7 @@ static uint32_t poly_on(jim_voices *vs, uint8_t note, uint8_t struck)
     }
     for (unsigned i = 0; i < count && !pick; i++) { /* its own voice, releasing */
         jim_voice *v = &vs->voice[i];
-        if (v->active && !v->held && v->note == note) {
+        if (v->active && !v->held && v->note == note && v->id == id) {
             pick = v;
             fresh = 0;
         }
@@ -364,36 +406,46 @@ static uint32_t poly_on(jim_voices *vs, uint8_t note, uint8_t struck)
         }
     }
     pick->unison = 0;
+    pick->id = id;
     place_unison(vs, pick);
     sound(vs, pick, note, struck, fresh, glide);
     gate_on(vs, pick);
     return news_mask(vs);
 }
 
-/* Mono, legato, unison: the held note that sounds, by the note priority (the stack is in the order pressed). */
-static uint8_t sounding(const jim_voices *vs)
+/* Mono, legato, unison: the held note that sounds, by the note priority (the stack is in the order pressed): its
+ * place in the stack. */
+static unsigned sounding_at(const jim_voices *vs)
 {
-    uint8_t note = vs->stack[vs->depth - 1];
+    unsigned at = vs->depth - 1u;
     if (vs->priority != JIM_VOICE_LAST) {
         for (unsigned i = 0; i + 1u < vs->depth; i++) {
-            const uint8_t n = vs->stack[i];
+            const uint8_t n = vs->stack[i], note = vs->stack[at];
             if (vs->priority == JIM_VOICE_LOWEST ? n < note : n > note) {
-                note = n;
+                at = i;
             }
         }
     }
-    return note;
+    return at;
+}
+
+/* The note there and its id, as one number. */
+static unsigned held_at(const jim_voices *vs, unsigned at)
+{
+    return (unsigned)vs->stack[at] | (vs->expression ? (unsigned)expression_of(vs)->stack_id[at] << 8 : 0u);
 }
 
 /* Mono, legato, unison: `note` sounds on the first mono_voices() voices. */
-static VOICE_COLD __attribute__((noinline)) void play(jim_voices *vs, uint8_t note, uint8_t struck, int retrigger,
+static VOICE_COLD __attribute__((noinline)) void play(jim_voices *vs, unsigned held, uint8_t struck, int retrigger,
                                                       int glide)
 {
     const unsigned n = mono_voices(vs);
+    const uint8_t note = (uint8_t)held, id = (uint8_t)(held >> 8);
     for (unsigned i = 0; i < n; i++) {
         jim_voice *v = &vs->voice[i];
         const int fresh = !v->active;
         v->unison = n > 1u ? (uint8_t)(i + 1) : 0u;
+        v->id = id;
         place_unison(vs, v);
         sound(vs, v, note, struck, fresh, glide);
         if (retrigger || fresh) {
@@ -402,31 +454,63 @@ static VOICE_COLD __attribute__((noinline)) void play(jim_voices *vs, uint8_t no
     }
 }
 
+/* The held note that sounds: its number and its id. */
+static VOICE_COLD __attribute__((noinline)) unsigned held(const jim_voices *vs)
+{
+    return held_at(vs, sounding_at(vs));
+}
+
+/* The held notes without this one (its number and its id). */
+static VOICE_COLD __attribute__((noinline)) void unstack(jim_voices *vs, unsigned held)
+{
+    uint8_t *const ids = vs->expression ? expression_of(vs)->stack_id : 0;
+    unsigned w = 0;
+    for (unsigned r = 0; r < vs->depth; r++) {
+        if (held_at(vs, r) != held) {
+            vs->stack[w] = vs->stack[r];
+            if (ids) {
+                ids[w] = ids[r];
+            }
+            w++;
+        }
+    }
+    vs->depth = (uint8_t)w;
+}
+
+/* Mono, legato, unison: the key down joins the held notes, at the top (the oldest goes when they are full). */
+static VOICE_COLD __attribute__((noinline)) void stack_on(jim_voices *vs, uint8_t note, uint8_t id)
+{
+    unstack(vs, (unsigned)note | (unsigned)id << 8);
+    uint8_t *const ids = vs->expression ? expression_of(vs)->stack_id : 0;
+    if (vs->depth == JIM_VOICE_STACK) {
+        for (unsigned r = 1; r < JIM_VOICE_STACK; r++) {
+            vs->stack[r - 1] = vs->stack[r];
+            if (ids) {
+                ids[r - 1] = ids[r];
+            }
+        }
+        vs->depth--;
+    }
+    if (ids) {
+        ids[vs->depth] = id;
+    }
+    vs->stack[vs->depth++] = note;
+}
+
+/* The plain note on is the whole of it, so it costs what it did; one with an id leaves the id in vs->id first. */
 uint32_t jim_voices_note_on(jim_voices *vs, uint8_t note, uint8_t velocity)
 {
     note &= 0x7Fu;
     velocity = velocity > 127 ? 127 : velocity;
+    const uint8_t id = vs->id;
     uint32_t mask;
     if (vs->mode == JIM_VOICE_POLY) {
-        mask = poly_on(vs, note, velocity);
+        mask = poly_on(vs, note, velocity, id);
     } else {
         const int was_held = vs->depth > 0;
-        const unsigned before = was_held ? sounding(vs) : 0x100u;
-        unsigned w = 0;
-        for (unsigned r = 0; r < vs->depth; r++) { /* the note moves to the top */
-            if (vs->stack[r] != note) {
-                vs->stack[w++] = vs->stack[r];
-            }
-        }
-        vs->depth = (uint8_t)w;
-        if (vs->depth == JIM_VOICE_STACK) { /* full: the oldest goes */
-            for (unsigned r = 1; r < JIM_VOICE_STACK; r++) {
-                vs->stack[r - 1] = vs->stack[r];
-            }
-            vs->depth--;
-        }
-        vs->stack[vs->depth++] = note;
-        const uint8_t now = sounding(vs);
+        const unsigned before = was_held ? held(vs) : 0x10000u;
+        stack_on(vs, note, id);
+        const unsigned now = held(vs);
         if (vs->priority == JIM_VOICE_LAST || now != before) { /* else it is held, unheard, under the one sounding */
             play(vs, now, velocity, !(vs->mode == JIM_VOICE_LEGATO && was_held),
                  vs->glide && (!vs->glide_legato || was_held));
@@ -437,29 +521,33 @@ uint32_t jim_voices_note_on(jim_voices *vs, uint8_t note, uint8_t velocity)
     return mask;
 }
 
+uint32_t jim_voices_note_on_id(jim_voices *vs, uint8_t note, uint8_t velocity, uint8_t id)
+{
+    vs->id = vs->expression ? id : 0u; /* an engine that doesn't play expression: a plain note */
+    const uint32_t mask = jim_voices_note_on(vs, note, velocity);
+    vs->id = 0;
+    return mask;
+}
+
 uint32_t jim_voices_note_off(jim_voices *vs, uint8_t note)
 {
     note &= 0x7Fu;
+    const uint8_t id = vs->id;
     if (vs->mode == JIM_VOICE_POLY) {
         for (unsigned i = 0; i < JIM_VOICES; i++) {
             jim_voice *v = &vs->voice[i];
-            if (v->held && v->note == note) {
+            if (v->held && v->note == note && v->id == id) {
                 gate_off(vs, v);
             }
         }
         return news_mask(vs);
     }
-    const int heard = vs->depth && sounding(vs) == note;
-    unsigned w = 0;
-    for (unsigned r = 0; r < vs->depth; r++) {
-        if (vs->stack[r] != note) {
-            vs->stack[w++] = vs->stack[r];
-        }
-    }
-    vs->depth = (uint8_t)w;
+    const unsigned this = (unsigned)note | (unsigned)id << 8;
+    const int heard = vs->depth && held(vs) == this;
+    unstack(vs, this);
     if (heard) {
         if (vs->depth) { /* back to a note still held */
-            play(vs, sounding(vs), vs->voice[0].struck, vs->mode != JIM_VOICE_LEGATO, vs->glide != 0);
+            play(vs, held(vs), vs->voice[0].struck, vs->mode != JIM_VOICE_LEGATO, vs->glide != 0);
         } else {
             for (unsigned i = 0; i < mono_voices(vs); i++) {
                 gate_off(vs, &vs->voice[i]);
@@ -469,11 +557,127 @@ uint32_t jim_voices_note_off(jim_voices *vs, uint8_t note)
     return news_mask(vs);
 }
 
+uint32_t jim_voices_note_off_id(jim_voices *vs, uint8_t note, uint8_t id)
+{
+    vs->id = vs->expression ? id : 0u;
+    const uint32_t mask = jim_voices_note_off(vs, note);
+    vs->id = 0;
+    return mask;
+}
+
+VOICE_COLD void jim_voices_expressive(jim_voices *vs, jim_voices_expression *expression)
+{
+    *expression = (jim_voices_expression){ 0 };
+    for (unsigned i = 0; i < JIM_VOICES; i++) {
+        expression->note[i] = (jim_note_expression){ 0, 0, Q15_MAX, 0, 64 }; /* unexpressed */
+    }
+    vs->expression = (int16_t)((const char *)expression - (const char *)vs);
+}
+
+/* E314: a voice's `velocity` with its touch in it: the note's level (as sound() made it) times touch, exactly that
+ * level at Q15_MAX. */
+static VOICE_COLD void retouch(const jim_voices *vs, jim_voice *v, int32_t touch)
+{
+    const int32_t level = vs->shaped ? shaped_level(vs, v->note, v->struck) : v->struck * 258;
+    v->velocity = (q15)((level * (touch + 1)) >> 15);
+}
+
+/* A voice's increment made again, from an event off the fast path. */
+static VOICE_COLD __attribute__((noinline)) void reincrement(const jim_voices *vs, jim_voice *v)
+{
+    update_increment(vs, v);
+}
+
+/* The touch a note's pressure asks for (the pressure setting at `level`: a quarter of the level up to all of it). */
+static VOICE_COLD int32_t touch_of(const jim_voices *vs, const jim_voices_expression *x, unsigned i)
+{
+    const int level = choice(JIM_VOICE_SET(vs, JIM_VOICE_PRESSURE), JIM_VOICE_PRESSURES) == JIM_VOICE_PRESSURE_LEVEL;
+    return level && (vs->pressed >> i & 1u) ? JIM_VOICE_TOUCH_FLOOR + ((x->note[i].pressure * 258 * 3) >> 2) : Q15_MAX;
+}
+
+/* E314: a note's own bend, pressure or timbre, to the voices that sound it. Off the steady state: an event. */
+VOICE_COLD void jim_voices_express(jim_voices *vs, uint8_t id, uint8_t note, unsigned what, q15 value)
+{
+    jim_voices_expression *const x = vs->expression ? expression_of(vs) : 0;
+    const int at_once = (what & JIM_VOICE_EXPRESS_START) != 0;
+    what &= ~(unsigned)JIM_VOICE_EXPRESS_START;
+    if (!x || what >= JIM_VOICE_EXPRESSIONS) {
+        return;
+    }
+    forget(vs);
+    const int32_t range = (JIM_VOICE_SET(vs, JIM_VOICE_NOTE_BEND_RANGE) * 96 + Q15_MAX / 2) / Q15_MAX; /* semitones */
+    for (unsigned i = 0; i < JIM_VOICES; i++) {
+        jim_voice *v = &vs->voice[i];
+        jim_note_expression *n = &x->note[i];
+        if (!v->active || (id ? v->id != id : note != JIM_NOTE_ANY && v->note != note)) {
+            continue;
+        }
+        vs->expressed |= (uint8_t)(1u << i);
+        x->age[i] = v->age;
+        if (what == JIM_VOICE_EXPRESS_BEND) {
+            const int32_t p = value < -Q15_MAX ? -Q15_MAX : value;
+            n->bend_to = (int16_t)((p * range) >> 7); /* 1/256 semitone: 96 semitones is 24576 */
+            if (at_once) {
+                v->offset += (n->bend_to - n->bend) * 256;
+                n->bend = n->bend_to;
+                reincrement(vs, v);
+            }
+        } else {
+            const uint8_t seven = (uint8_t)(value < 0 ? 0 : value >> 8);
+            if (what == JIM_VOICE_EXPRESS_TIMBRE) {
+                n->timbre = seven;
+                continue;
+            }
+            n->pressure = seven;
+            vs->pressed |= (uint8_t)(1u << i);
+            if (at_once) {
+                n->touch = (q15)touch_of(vs, x, i);
+                retouch(vs, v, n->touch);
+            }
+        }
+        if (n->bend != n->bend_to || n->touch != touch_of(vs, x, i)) {
+            vs->moving |= (uint8_t)(1u << i);
+        }
+    }
+}
+
+/* While a note is expressed: the notes' own bends and touches on their way, 1/16 of the distance a tick, as the
+ * channel's bend. */
+static VOICE_COLD __attribute__((noinline)) void express_tick(jim_voices *vs)
+{
+    jim_voices_expression *const x = expression_of(vs);
+    uint32_t still = 0;
+    forget(vs);
+    for (unsigned i = 0; i < JIM_VOICES; i++) {
+        jim_voice *v = &vs->voice[i];
+        jim_note_expression *n = &x->note[i];
+        if (!(vs->moving >> i & 1u)) {
+            continue;
+        }
+        const int32_t d = n->bend_to - n->bend;
+        if (d) {
+            const int32_t step = d >= 16 || d <= -16 ? d >> 4 : d > 0 ? 1 : -1;
+            n->bend = (int16_t)(n->bend + step);
+            v->offset += step * 256; /* jim_voice_tick sees the pitch moved and makes the increment */
+        }
+        const int32_t to = touch_of(vs, x, i), t = to - n->touch;
+        if (t) {
+            n->touch = (q15)(t > -16 && t < 16 ? to : n->touch + (t >> 4));
+            retouch(vs, v, n->touch);
+        }
+        still |= n->bend != n->bend_to || n->touch != to ? 1u << i : 0u;
+    }
+    vs->moving = (uint8_t)still;
+}
+
 void jim_voices_tick(jim_voices *vs)
 {
     jim_curve_play_tick(&vs->curve);
     const int32_t d = vs->bend_target - vs->bend;
     vs->bend = d > -16 && d < 16 ? vs->bend_target : vs->bend + (d >> 4);
+    if (vs->expressed) { /* E314 */
+        express_tick(vs);
+    }
 }
 
 void jim_voice_retune(jim_voices *vs, jim_voice *v)
@@ -513,6 +717,8 @@ VOICE_COLD uint32_t jim_voice_shown(unsigned setting, q15 value)
     case JIM_VOICE_KEY_LEVEL:
     case JIM_VOICE_KEY_TIME: return (v * 2000u + Q15_MAX / 2) / Q15_MAX;
     case JIM_VOICE_COUNT: return choice((int32_t)v, JIM_VOICES) + 1u;
+    case JIM_VOICE_NOTE_BEND_RANGE: return (v * 96u + Q15_MAX / 2) / Q15_MAX;
+    case JIM_VOICE_PRESSURE: return choice((int32_t)v, JIM_VOICE_PRESSURES);
     default: return 0;
     }
 }

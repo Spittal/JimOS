@@ -11,6 +11,7 @@
 #include "browser.h" /* Presets hook: Platform to take or redo */
 #include "live.h"
 #include "log.h"
+#include "mpe.h"
 #include "services.h"
 #include "modules.h"
 #include "signal.h"
@@ -2297,42 +2298,114 @@ static void midi_note_off(uint8_t note, uint8_t velocity)
     os.midi_slot[note] = 0;
 }
 
+/* E314: the notes with an id (MPE's member channels) that MIDI started: each its own, so the same number may sound
+ * twice. Sixteen at most; one more ends the oldest. And the stream's state (mpe.h). Main loop's. */
+#define MPE_NOTES 16u
+static struct {
+    jim_mpe mpe;
+    jim_mpe_result result;
+    uint8_t ready;
+    uint8_t count;
+    struct {
+        uint8_t note, id, at; /* at: as os.midi_slot's */
+    } note[MPE_NOTES];
+} midi_in MAIN_LOOP_DATA;
+
+/* Where a note MIDI starts goes now, as os.midi_slot keeps it; the note on sent there. */
+JIM_COLD static uint8_t midi_note_start(const jim_event *ev)
+{
+    const jim_unit channel = keyboard_channel();
+    const jim_slot slot = channel == JIM_UNIT_DRUM ? JIM_SLOT_DRUM : JIM_SLOT_SYNTH;
+    const int via_effect = jim_os_note_is_on(channel);
+    if (via_effect) {
+        jim_audio_send_to(channel, JIM_NOTE_PLACE, ev);
+    } else {
+        jim_audio_send(slot, ev);
+    }
+    return (uint8_t)((slot + 1u) | (via_effect ? 0x80u : 0u));
+}
+
+/* The note off for a note with an id, wherever its note on went; `velocity`: its release velocity. */
+JIM_COLD static void midi_id_off(uint8_t note, uint8_t id, uint8_t velocity)
+{
+    for (unsigned i = 0; i < midi_in.count; i++) {
+        if (midi_in.note[i].note != note || midi_in.note[i].id != id) {
+            continue;
+        }
+        const uint8_t at = midi_in.note[i].at;
+        const jim_slot slot = (jim_slot)((at & 0x7Fu) - 1u);
+        const jim_event ev = { 0, JIM_EVENT_NOTE_OFF, note, velocity, 0, id };
+        if (at & 0x80u) {
+            jim_audio_send_to(slot == JIM_SLOT_DRUM ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &ev);
+        } else {
+            jim_audio_send(slot, &ev);
+        }
+        for (unsigned k = i + 1u; k < midi_in.count; k++) {
+            midi_in.note[k - 1u] = midi_in.note[k];
+        }
+        midi_in.count--;
+        return;
+    }
+}
+
+/* Every note MIDI started ends (controller 123, standby, a new zone). */
+JIM_COLD static void midi_all_off(void)
+{
+    for (unsigned n = 0; n < 128u; n++) {
+        midi_note_off((uint8_t)n, 0);
+    }
+    while (midi_in.count) {
+        midi_id_off(midi_in.note[0].note, midi_in.note[0].id, 0);
+    }
+}
+
 void jim_os_midi(uint8_t status, uint8_t data1, uint8_t data2)
 {
-    const uint8_t kind = status & 0xF0u, note = data1 & 0x7Fu;
     if (os.standby || os.splash) {
         return; /* the start screen: as the keyboard, nothing plays yet */
     }
     jim_services_midi_in(status, data1, data2); /* E313: every message, for the modules that read the midi service */
-    if (status >= 0xF0u || data1 > 127u || data2 > 127u) {
-        return; /* the clock and the rest: delivered, nothing played */
+    if (!midi_in.ready) {
+        jim_mpe_init(&midi_in.mpe);
+        midi_in.count = 0;
+        midi_in.ready = 1;
     }
-    if (kind == 0x80u || (kind == 0x90u && data2 == 0)) {
-        midi_note_off(note, (uint8_t)(kind == 0x80u ? data2 : 0u));
-        return;
+    /* E314: what the message is to the instrument the keyboard plays (mpe.h): a plain stream's notes and bend as
+     * ever, a zone's member channels a note each */
+    jim_mpe_result *const got = &midi_in.result;
+    jim_mpe_take(&midi_in.mpe, status, data1, data2, got);
+    if (got->all_off) {
+        midi_all_off();
     }
-    if (kind == 0xE0u) { /* E313: a pitch bend, to the instrument the keyboard plays: the 14 bits as Q15, exactly */
-        const jim_event ev = { 0, JIM_EVENT_BEND, 0, 0, 0, (q15)(((int32_t)(data1 | data2 << 7) - 8192) * 4) };
-        jim_audio_send_to(keyboard_channel(), 0, &ev);
-        return;
+    if (got->zone_changed) {
+        jim_service_midi.mpe = midi_in.mpe.members;
     }
-    if (kind == 0x90u) {
-        midi_note_off(note, 0); /* the same note again: the old one ends first */
-        const jim_unit channel = keyboard_channel();
-        const jim_slot slot = channel == JIM_UNIT_DRUM ? JIM_SLOT_DRUM : JIM_SLOT_SYNTH;
-        const int via_effect = jim_os_note_is_on(channel);
-        const jim_event ev = { 0, JIM_EVENT_NOTE_ON, note, (uint8_t)(data2 & 0x7Fu), 0, 0 };
-        if (via_effect) {
-            jim_audio_send_to(channel, JIM_NOTE_PLACE, &ev);
+    if (got->note_range >= 0) { /* the notes' own bend range: the play style's, asked for as a page would */
+        (void)jim_audio_request(JIM_ACTION_HOST_PLAY_STYLE,
+                                JIM_PLAY_STYLE_ACTION(0, JIM_VOICE_NOTE_BEND_RANGE, got->note_range * Q15_MAX / 96));
+    }
+    for (unsigned i = 0; i < got->count; i++) {
+        const jim_event *ev = &got->event[i];
+        const uint8_t id = JIM_NOTE_ID(ev);
+        if (ev->type == JIM_EVENT_NOTE_OFF) {
+            if (id) {
+                midi_id_off(ev->note, id, ev->velocity);
+            } else {
+                midi_note_off(ev->note, ev->velocity);
+            }
+        } else if (ev->type != JIM_EVENT_NOTE_ON) { /* a bend, a note's expression: to the instrument itself */
+            jim_audio_send_to(keyboard_channel(), 0, ev);
+        } else if (id) {
+            midi_id_off(ev->note, id, 0); /* the same note again: the old one ends first */
+            if (midi_in.count == MPE_NOTES) {
+                midi_id_off(midi_in.note[0].note, midi_in.note[0].id, 0);
+            }
+            midi_in.note[midi_in.count].note = ev->note;
+            midi_in.note[midi_in.count].id = id;
+            midi_in.note[midi_in.count++].at = midi_note_start(ev);
         } else {
-            jim_audio_send(slot, &ev);
-        }
-        os.midi_slot[note] = (uint8_t)((slot + 1u) | (via_effect ? 0x80u : 0u));
-        return;
-    }
-    if (kind == 0xB0u && data1 == 123u) { /* all notes off */
-        for (unsigned n = 0; n < 128u; n++) {
-            midi_note_off((uint8_t)n, 0);
+            midi_note_off(ev->note, 0); /* the same note again: the old one ends first */
+            os.midi_slot[ev->note] = midi_note_start(ev);
         }
     }
 }
@@ -3289,9 +3362,7 @@ void jim_os_power(int on, uint32_t now_ms)
         for (int k = 0; k < 24; k++) {
             play((jim_key)(JIM_KEY_NOTE_0 + k), 0); /* every held note released */
         }
-        for (unsigned n = 0; n < 128u; n++) {
-            midi_note_off((uint8_t)n, 0); /* M7: and MIDI's */
-        }
+        midi_all_off(); /* M7: and MIDI's */
         os.help = 0;
         os.shift = 0;
         os.asleep = 0;

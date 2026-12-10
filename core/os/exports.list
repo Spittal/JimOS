@@ -58,10 +58,14 @@ jim_tuning_ok
 jim_voice_retune
 jim_voice_shown
 jim_voices_bend
+jim_voices_express
+jim_voices_expressive
 jim_voices_follow
 jim_voices_init
 jim_voices_note_off
+jim_voices_note_off_id
 jim_voices_note_on
+jim_voices_note_on_id
 jim_voices_set
 jim_voices_set_curve
 jim_voices_set_tuning

@@ -879,6 +879,412 @@ static void test_edges(void)
     }
 }
 
+/* ---- per-note expression (E314) ---- */
+
+/* An engine that plays expression: its voices and their block in one state, as jim_voices_expressive wants. */
+typedef struct expressive {
+    jim_voices vs;
+    jim_voices_expression x;
+} expressive;
+
+static void expressive_init(expressive *e)
+{
+    jim_voices_init(&e->vs);
+    jim_voices_expressive(&e->vs, &e->x);
+}
+
+/* The definitions, written out again in 64 bits. A note's bend: the value's share of the range, in 1/256 semitone,
+ * rounded down. */
+static int32_t reference_note_bend(int32_t value, int32_t semitones)
+{
+    const int64_t p = value < -Q15_MAX ? -Q15_MAX : value;
+    const int64_t scaled = p * semitones * 256;
+    return (int32_t)(scaled >= 0 ? scaled / 32768 : -((-scaled + 32767) / 32768));
+}
+
+/* The touch a pressure asks for: a quarter of the level at none, 3/4 more over the 7 bits kept. */
+static int32_t reference_touch(int32_t value)
+{
+    const int64_t seven = value < 0 ? 0 : value / 256;
+    return (int32_t)(8192 + seven * 258 * 3 / 4);
+}
+
+static int32_t reference_velocity(int32_t struck, int32_t touch)
+{
+    return (int32_t)(((int64_t)struck * 258 * (touch + 1)) / 32768);
+}
+
+static q15 range_of(int semitones)
+{
+    return (q15)((semitones * Q15_MAX + 95) / 96); /* the setting that rounds to it */
+}
+
+/* Ids: the same number twice is two notes, each with its voice, its note off and its expression. */
+static void test_express_ids(void)
+{
+    static expressive e;
+    expressive_init(&e);
+    jim_voices *vs = &e.vs;
+    jim_voices_note_on_id(vs, 60, 100, 1);
+    jim_voices_note_on_id(vs, 60, 90, 2);
+    jim_voices_note_on(vs, 60, 80); /* and a plain one */
+    CHECK_EQ_I(sounding(vs), 3);
+    CHECK_EQ_I(vs->voice[0].id, 1);
+    CHECK_EQ_I(vs->voice[1].id, 2);
+    CHECK_EQ_I(vs->voice[2].id, 0);
+    CHECK_EQ_I(vs->id, 0); /* left as it was for the next plain note */
+    jim_voices_express(vs, 2, 0, JIM_VOICE_EXPRESS_BEND | JIM_VOICE_EXPRESS_START, 8192);
+    CHECK_EQ_I(vs->expressed, 2);
+    CHECK_EQ_I(e.x.note[1].bend, reference_note_bend(8192, 48));
+    CHECK_EQ_I(e.x.note[1].bend, 12 * 256);
+    CHECK_EQ_I(vs->voice[1].offset, 12 << 16);
+    CHECK_EQ_I(vs->voice[1].velocity, 90 * 258); /* bent, never pressed: its level is its own */
+    CHECK_EQ_I(vs->moving, 0);
+    CHECK_EQ_I(vs->voice[0].offset, 0);
+    CHECK_EQ_I(vs->voice[2].offset, 0);
+    CHECK_EQ_I(vs->voice[1].increment, jim_note_to_increment(72));
+    CHECK_EQ_I(vs->voice[0].increment, jim_note_to_increment(60));
+    jim_voices_note_off_id(vs, 60, 1);
+    CHECK_EQ_I(vs->voice[0].held, 0);
+    CHECK_EQ_I(vs->voice[1].held, 1);
+    CHECK_EQ_I(vs->voice[2].held, 1);
+    jim_voices_note_off(vs, 60); /* the plain one's */
+    CHECK_EQ_I(vs->voice[1].held, 1);
+    CHECK_EQ_I(vs->voice[2].held, 0);
+    jim_voices_note_off_id(vs, 60, 3); /* nobody's */
+    CHECK_EQ_I(vs->voice[1].held, 1);
+    jim_voices_note_on_id(vs, 60, 100, 1); /* its own released voice again, not the bent one's */
+    CHECK_EQ_I(vs->voice[0].held, 1);
+    CHECK_EQ_I(vs->voice[0].id, 1);
+    /* with id 0: the note of that number, every voice sounding it; JIM_NOTE_ANY: every note */
+    jim_voices_express(vs, 0, 60, JIM_VOICE_EXPRESS_TIMBRE, 100 * 256);
+    CHECK_EQ_I(e.x.note[0].timbre, 100);
+    CHECK_EQ_I(e.x.note[1].timbre, 100);
+    CHECK_EQ_I(e.x.note[2].timbre, 100); /* releasing, still sounding */
+    CHECK_EQ_I(e.x.note[3].timbre, 64);
+    jim_voices_note_on(vs, 67, 100);
+    jim_voices_express(vs, 0, JIM_NOTE_ANY, JIM_VOICE_EXPRESS_TIMBRE, 0);
+    CHECK_EQ_I(e.x.note[0].timbre, 0);
+    CHECK_EQ_I(e.x.note[3].timbre, 0);
+    jim_voices_express(vs, 0, 61, JIM_VOICE_EXPRESS_TIMBRE, Q15_MAX); /* no such note */
+    jim_voices_express(vs, 9, 60, JIM_VOICE_EXPRESS_TIMBRE, Q15_MAX); /* no such id */
+    jim_voices_express(vs, 0, JIM_NOTE_ANY, JIM_VOICE_EXPRESSIONS, Q15_MAX); /* no such kind */
+    CHECK_EQ_I(e.x.note[0].timbre, 0);
+
+    /* an engine without the block: an id is a plain note, expression nothing */
+    static jim_voices plain;
+    jim_voices_init(&plain);
+    jim_voices_note_on_id(&plain, 60, 100, 1);
+    jim_voices_note_on_id(&plain, 62, 100, 2);
+    CHECK_EQ_I(plain.voice[0].id, 0);
+    CHECK_EQ_I(plain.voice[1].id, 0);
+    jim_voices_express(&plain, 1, 0, JIM_VOICE_EXPRESS_BEND | JIM_VOICE_EXPRESS_START, 8192);
+    jim_voices_express(&plain, 0, JIM_NOTE_ANY, JIM_VOICE_EXPRESS_PRESSURE, 0);
+    CHECK_EQ_I(plain.expressed, 0);
+    CHECK_EQ_I(plain.voice[0].offset, 0);
+    CHECK_EQ_I(plain.voice[0].velocity, 100 * 258);
+    jim_voices_note_off_id(&plain, 60, 7); /* any id: the note of that number */
+    CHECK_EQ_I(plain.voice[0].held, 0);
+    tick_all(&plain);
+    CHECK_EQ_I(plain.voice[1].increment, jim_note_to_increment(62));
+}
+
+/* A note's bend: the definition at every range and across the values; with the note's start it lands, otherwise it
+ * is approached without overshoot and arrives; the channel's bend adds to it. */
+static void test_express_bend(void)
+{
+    static const int ranges[] = { 0, 1, 2, 12, 24, 48, 95, 96 };
+    static expressive e;
+    for (unsigned r = 0; r < sizeof ranges / sizeof ranges[0]; r++) {
+        expressive_init(&e);
+        jim_voices *vs = &e.vs;
+        jim_voices_set(vs, JIM_VOICE_NOTE_BEND_RANGE, range_of(ranges[r]));
+        CHECK_EQ_I(jim_voice_shown(JIM_VOICE_NOTE_BEND_RANGE, range_of(ranges[r])), ranges[r]);
+        jim_voices_note_on_id(vs, 60, 100, 5);
+        for (int32_t value = -32768; value <= 32767; value += 97) {
+            jim_voices_express(vs, 5, 0, JIM_VOICE_EXPRESS_BEND | JIM_VOICE_EXPRESS_START, (q15)value);
+            const int32_t want = reference_note_bend(value, ranges[r]);
+            CHECK_EQ_I(e.x.note[0].bend, want);
+            CHECK_EQ_I(e.x.note[0].bend_to, want);
+            CHECK_EQ_I(vs->voice[0].offset, want * 256);
+            CHECK_EQ_I(vs->voice[0].increment, jim_pitch_increment(60 * 256 + want));
+            CHECK_EQ_I(vs->moving, 0);
+        }
+    }
+    CHECK_EQ_I(reference_note_bend(Q15_MAX, 96), 96 * 256 - 1); /* a hair under the whole range, as the channel's */
+    CHECK_EQ_I(reference_note_bend(-32768, 48), reference_note_bend(-Q15_MAX, 48));
+
+    expressive_init(&e);
+    jim_voices *vs = &e.vs;
+    jim_voices_note_on_id(vs, 60, 100, 1);
+    jim_voices_note_on_id(vs, 60, 100, 2);
+    jim_voices_express(vs, 1, 0, JIM_VOICE_EXPRESS_BEND, 16384); /* after the start: on its way */
+    jim_voices_express(vs, 2, 0, JIM_VOICE_EXPRESS_BEND, -16384);
+    const int32_t up = reference_note_bend(16384, 48);
+    CHECK_EQ_I(up, 24 * 256);
+    CHECK_EQ_I(e.x.note[0].bend, 0);
+    CHECK_EQ_I(e.x.note[0].bend_to, up);
+    CHECK_EQ_I(vs->moving, 3);
+    int32_t last = 0;
+    int ticks = 0;
+    while (vs->moving && ticks < 1000) {
+        tick_all(vs);
+        ticks++;
+        CHECK(e.x.note[0].bend > last && e.x.note[0].bend <= up); /* towards it, never past */
+        CHECK(e.x.note[1].bend < 0 && e.x.note[1].bend >= reference_note_bend(-16384, 48));
+        CHECK_EQ_I(vs->voice[0].offset, e.x.note[0].bend * 256);
+        CHECK_EQ_I(vs->voice[0].increment, jim_pitch_increment(60 * 256 + e.x.note[0].bend));
+        CHECK_EQ_I(vs->voice[1].increment, jim_pitch_increment(60 * 256 + e.x.note[1].bend));
+        last = e.x.note[0].bend;
+    }
+    CHECK(ticks > 20 && ticks < 200); /* 1/16 of the distance a tick: tens of milliseconds, not a jump */
+    CHECK_EQ_I(e.x.note[0].bend, up);
+    CHECK_EQ_I(e.x.note[1].bend, reference_note_bend(-16384, 48));
+    CHECK_EQ_I(vs->voice[0].increment, jim_note_to_increment(84));
+    CHECK_EQ_I(vs->voice[1].increment, jim_note_to_increment(36));
+    /* the channel's bend on top: both notes, by its own range (2 semitones) */
+    jim_voices_bend(vs, Q15_MAX);
+    for (int t = 0; t < 400; t++) {
+        tick_all(vs);
+    }
+    CHECK_EQ_I(vs->voice[0].increment, jim_pitch_increment(84 * 256 + (vs->bend >> 8)));
+    CHECK(vs->bend > (2 << 16) - 64 && vs->bend <= 2 << 16);
+    CHECK_EQ_I(vs->voice[0].offset, up * 256);
+    /* a change of the range leaves a bend where it is until its next value */
+    jim_voices_set(vs, JIM_VOICE_NOTE_BEND_RANGE, range_of(2));
+    tick_all(vs);
+    CHECK_EQ_I(e.x.note[0].bend, up);
+    jim_voices_express(vs, 1, 0, JIM_VOICE_EXPRESS_BEND | JIM_VOICE_EXPRESS_START, 16384);
+    CHECK_EQ_I(e.x.note[0].bend, 256);
+}
+
+/* Pressure: kept as 7 bits; with the setting at level it is the note's level through `velocity`, a quarter at none
+ * to all of it; off, the level is the note's own. */
+static void test_express_pressure(void)
+{
+    static expressive e;
+    expressive_init(&e);
+    jim_voices *vs = &e.vs;
+    CHECK_EQ_I(jim_voice_shown(JIM_VOICE_PRESSURE, jim_voice_initial[JIM_VOICE_PRESSURE]), JIM_VOICE_PRESSURE_LEVEL);
+    CHECK_EQ_I(jim_voice_shown(JIM_VOICE_NOTE_BEND_RANGE, jim_voice_initial[JIM_VOICE_NOTE_BEND_RANGE]), 48);
+    jim_voices_note_on_id(vs, 60, 100, 1);
+    jim_voices_note_on_id(vs, 64, 50, 2);
+    CHECK_EQ_I(vs->voice[0].velocity, 100 * 258);
+    CHECK_EQ_I(e.x.note[0].touch, Q15_MAX);
+    for (int32_t value = -300; value <= 32767; value += 131) {
+        jim_voices_express(vs, 1, 0, JIM_VOICE_EXPRESS_PRESSURE | JIM_VOICE_EXPRESS_START, (q15)value);
+        CHECK_EQ_I(e.x.note[0].pressure, value < 0 ? 0 : value / 256);
+        CHECK_EQ_I(e.x.note[0].touch, reference_touch(value));
+        CHECK_EQ_I(vs->voice[0].velocity, reference_velocity(100, reference_touch(value)));
+        CHECK_EQ_I(vs->voice[1].velocity, 50 * 258); /* the other note: its own */
+    }
+    CHECK_EQ_I(reference_touch(0), JIM_VOICE_TOUCH_FLOOR);
+    CHECK(reference_touch(Q15_MAX) > 32700 && reference_touch(Q15_MAX) <= Q15_MAX);
+    CHECK(vs->voice[0].velocity > 100 * 258 - 64); /* full pressure: the note's whole level, about */
+    /* after the start: approached, level falling steadily to the quarter */
+    jim_voices_express(vs, 1, 0, JIM_VOICE_EXPRESS_PRESSURE, 0);
+    CHECK_EQ_I(vs->moving, 1);
+    int32_t last = vs->voice[0].velocity;
+    int ticks = 0;
+    while (vs->moving && ticks < 1000) {
+        tick_all(vs);
+        ticks++;
+        CHECK(vs->voice[0].velocity <= last);
+        CHECK_EQ_I(vs->voice[0].velocity, reference_velocity(100, e.x.note[0].touch));
+        last = vs->voice[0].velocity;
+    }
+    CHECK(ticks > 20 && ticks < 200);
+    CHECK_EQ_I(e.x.note[0].touch, JIM_VOICE_TOUCH_FLOOR);
+    CHECK_EQ_I(vs->voice[0].velocity, reference_velocity(100, 8192));
+    CHECK(vs->voice[0].velocity >= 100 * 258 / 4 && vs->voice[0].velocity <= 100 * 258 / 4 + 4); /* 12 dB down */
+    /* the setting off: the level goes back to the note's own, exactly, and pressure is still there to read */
+    jim_voices_set(vs, JIM_VOICE_PRESSURE, 0);
+    jim_voices_express(vs, 1, 0, JIM_VOICE_EXPRESS_PRESSURE, 77 * 256);
+    for (int t = 0; t < 400; t++) {
+        tick_all(vs);
+    }
+    CHECK_EQ_I(vs->moving, 0);
+    CHECK_EQ_I(e.x.note[0].touch, Q15_MAX);
+    CHECK_EQ_I(vs->voice[0].velocity, 100 * 258);
+    CHECK_EQ_I(e.x.note[0].pressure, 77);
+    /* velocity and key tracking off their defaults: the touch is on the level they make */
+    expressive_init(&e);
+    jim_voices_set(vs, JIM_VOICE_VELOCITY, 16384);
+    jim_voices_set(vs, JIM_VOICE_KEY_LEVEL, Q15_MAX);
+    jim_voices_note_on_id(vs, 72, 40, 1);
+    const int32_t own = vs->voice[0].velocity;
+    jim_voices_express(vs, 1, 0, JIM_VOICE_EXPRESS_PRESSURE | JIM_VOICE_EXPRESS_START, 64 * 256);
+    CHECK_EQ_I(vs->voice[0].velocity, (int32_t)(((int64_t)own * (reference_touch(64 * 256) + 1)) / 32768));
+}
+
+/* Mono, legato and unison: the note that sounds has every voice, and its expression with them; another note's
+ * expression isn't the new note's, in any mode. */
+static void test_express_modes(void)
+{
+    static expressive e;
+    jim_voices *vs = &e.vs;
+    /* unison: a note's bend to all its voices, the detune between them kept */
+    expressive_init(&e);
+    set_mode(vs, JIM_VOICE_UNISON_MODE);
+    jim_voices_set(vs, JIM_VOICE_DETUNE, Q15_MAX);
+    jim_voices_note_on_id(vs, 60, 100, 4);
+    int32_t before[JIM_VOICE_UNISON];
+    for (unsigned i = 0; i < JIM_VOICE_UNISON; i++) {
+        before[i] = vs->voice[i].offset;
+    }
+    jim_voices_express(vs, 4, 0, JIM_VOICE_EXPRESS_BEND | JIM_VOICE_EXPRESS_START, 8192);
+    jim_voices_express(vs, 4, 0, JIM_VOICE_EXPRESS_PRESSURE | JIM_VOICE_EXPRESS_START, 0);
+    for (unsigned i = 0; i < JIM_VOICE_UNISON; i++) {
+        CHECK_EQ_I(vs->voice[i].offset, before[i] + (12 << 16));
+        CHECK_EQ_I(vs->voice[i].velocity, reference_velocity(100, 8192));
+    }
+    jim_voices_set(vs, JIM_VOICE_DETUNE, 0); /* the detune changed under a bent note: the bend stays */
+    for (unsigned i = 0; i < JIM_VOICE_UNISON; i++) {
+        CHECK_EQ_I(vs->voice[i].offset, 12 << 16);
+    }
+    /* a second held note (lower priority: last) takes the voices: none of the first one's expression */
+    jim_voices_note_on_id(vs, 64, 90, 5);
+    for (unsigned i = 0; i < JIM_VOICE_UNISON; i++) {
+        CHECK_EQ_I(vs->voice[i].id, 5);
+        CHECK_EQ_I(vs->voice[i].offset, 0);
+        CHECK_EQ_I(vs->voice[i].velocity, 90 * 258);
+    }
+    jim_voices_express(vs, 4, 0, JIM_VOICE_EXPRESS_BEND | JIM_VOICE_EXPRESS_START, -8192); /* held, not sounding */
+    CHECK_EQ_I(vs->voice[0].offset, 0);
+    tick_all(vs);
+    CHECK_EQ_I(vs->expressed, 0);
+    CHECK_EQ_I(e.x.note[0].bend, 0);
+    CHECK_EQ_I(e.x.note[0].touch, Q15_MAX);
+    jim_voices_note_off_id(vs, 64, 5); /* back to the first, by its id: it sounds again, unexpressed until it moves */
+    CHECK_EQ_I(vs->voice[0].id, 4);
+    CHECK_EQ_I(vs->voice[0].note, 60);
+    CHECK_EQ_I(vs->voice[0].held, 1);
+    jim_voices_note_off_id(vs, 60, 4);
+    CHECK_EQ_I(vs->voice[0].held, 0);
+
+    /* mono: two notes of one number are two held notes */
+    expressive_init(&e);
+    set_mode(vs, JIM_VOICE_MONO);
+    jim_voices_note_on_id(vs, 60, 100, 1);
+    jim_voices_note_on_id(vs, 60, 100, 2);
+    CHECK_EQ_I(vs->depth, 2);
+    CHECK_EQ_I(vs->voice[0].id, 2);
+    jim_voices_express(vs, 2, 0, JIM_VOICE_EXPRESS_BEND | JIM_VOICE_EXPRESS_START, 8192);
+    CHECK_EQ_I(vs->voice[0].offset, 12 << 16);
+    jim_voices_note_off_id(vs, 60, 2);
+    CHECK_EQ_I(vs->depth, 1);
+    CHECK_EQ_I(vs->voice[0].id, 1);
+    CHECK_EQ_I(vs->voice[0].held, 1);
+    CHECK_EQ_I(vs->voice[0].offset, 0); /* the other note of that number: not bent */
+    CHECK_EQ_I(vs->voice[0].increment, jim_note_to_increment(60));
+    jim_voices_note_off_id(vs, 60, 1);
+    CHECK_EQ_I(vs->depth, 0);
+    CHECK_EQ_I(vs->voice[0].held, 0);
+
+    /* poly: a voice stolen from an expressed note starts clean, at once and with its own start values */
+    expressive_init(&e);
+    for (uint8_t n = 0; n < JIM_VOICES; n++) {
+        jim_voices_note_on_id(vs, (uint8_t)(40 + n), 100, (uint8_t)(n + 1));
+    }
+    jim_voices_express(vs, 0, JIM_NOTE_ANY, JIM_VOICE_EXPRESS_BEND, 20000); /* all on their way */
+    jim_voices_express(vs, 0, JIM_NOTE_ANY, JIM_VOICE_EXPRESS_PRESSURE, 0);
+    tick_all(vs);
+    tick_all(vs);
+    CHECK(e.x.note[0].bend > 0 && e.x.note[0].touch < Q15_MAX);
+    CHECK_EQ_I(vs->moving, 0xFF);
+    jim_voices_note_on_id(vs, 70, 80, 9); /* steals voice 0 */
+    CHECK_EQ_I(vs->voice[0].note, 70);
+    CHECK_EQ_I(vs->voice[0].offset, 0);
+    CHECK_EQ_I(vs->voice[0].velocity, 80 * 258);
+    CHECK_EQ_I(vs->voice[0].increment, jim_note_to_increment(70));
+    tick_all(vs);
+    CHECK_EQ_I(vs->expressed, 0xFE);
+    CHECK_EQ_I(vs->moving, 0xFE);
+    CHECK_EQ_I(e.x.note[0].bend, 0);
+    CHECK_EQ_I(e.x.note[0].bend_to, 0);
+    CHECK_EQ_I(e.x.note[0].touch, Q15_MAX);
+    CHECK_EQ_I(e.x.note[0].pressure, 0);
+    CHECK_EQ_I(e.x.note[0].timbre, 64);
+    CHECK_EQ_I(vs->voice[0].offset, 0);
+    CHECK_EQ_I(vs->voice[0].velocity, 80 * 258);
+    jim_voices_note_on_id(vs, 71, 80, 10); /* steals voice 1; its start values before any tick */
+    jim_voices_express(vs, 10, 0, JIM_VOICE_EXPRESS_PRESSURE | JIM_VOICE_EXPRESS_START, 127 * 256);
+    CHECK_EQ_I(e.x.note[1].bend, 0); /* nothing of the stolen note's bend */
+    CHECK_EQ_I(e.x.note[1].bend_to, 0);
+    CHECK_EQ_I(vs->voice[1].offset, 0);
+    CHECK_EQ_I(vs->voice[1].velocity, reference_velocity(80, reference_touch(127 * 256)));
+    tick_all(vs);
+    CHECK_EQ_I(vs->voice[1].increment, jim_note_to_increment(71));
+    CHECK_EQ_I(vs->expressed, 0xFE);
+    jim_voices_stop(vs);
+    for (int t = 0; t < 20000; t++) {
+        tick_all(vs);
+    }
+    CHECK_EQ_I(sounding(vs), 0);
+    jim_voices_note_on(vs, 60, 100); /* a plain note after it all: plain */
+    tick_all(vs);
+    CHECK_EQ_I(vs->voice[0].offset, 0);
+    CHECK_EQ_I(vs->voice[0].velocity, 100 * 258);
+}
+
+/* With no ids and no expression, an engine that plays expression and one that doesn't are the same voices: every
+ * field of every voice, through notes, modes, bends and ticks. */
+static void test_express_plain_is_plain(void)
+{
+    static expressive e;
+    static jim_voices plain;
+    expressive_init(&e);
+    jim_voices_init(&plain);
+    uint32_t seed = 12345u;
+    for (int step = 0; step < 6000; step++) {
+        seed = seed * 1664525u + 1013904223u;
+        const uint32_t r = seed >> 8;
+        const uint8_t note = (uint8_t)(48 + (r >> 4) % 24u);
+        switch (r % 16u) {
+        case 0: case 1: case 2: case 3:
+            jim_voices_note_on_id(&e.vs, note, (uint8_t)(1 + (r >> 12) % 127u), 0);
+            jim_voices_note_on(&plain, note, (uint8_t)(1 + (r >> 12) % 127u));
+            break;
+        case 4: case 5: case 6:
+            jim_voices_note_off_id(&e.vs, note, 0);
+            jim_voices_note_off(&plain, note);
+            break;
+        case 7:
+            jim_voices_set(&e.vs, JIM_VOICE_MODE, choice_of((r >> 12) % 4u, 4));
+            jim_voices_set(&plain, JIM_VOICE_MODE, choice_of((r >> 12) % 4u, 4));
+            break;
+        case 8:
+            jim_voices_bend(&e.vs, (q15)((int32_t)((r >> 4) & 0xFFFFu) - 32768));
+            jim_voices_bend(&plain, (q15)((int32_t)((r >> 4) & 0xFFFFu) - 32768));
+            break;
+        case 9:
+            jim_voices_set(&e.vs, JIM_VOICE_GLIDE, (q15)((r >> 4) & 0x7FFFu));
+            jim_voices_set(&plain, JIM_VOICE_GLIDE, (q15)((r >> 4) & 0x7FFFu));
+            break;
+        default:
+            tick_all(&e.vs);
+            tick_all(&plain);
+            break;
+        }
+        for (unsigned i = 0; i < JIM_VOICES; i++) {
+            const jim_voice *a = &e.vs.voice[i], *b = &plain.voice[i];
+            CHECK_EQ_I(a->increment, b->increment);
+            CHECK_EQ_I(a->pitch, b->pitch);
+            CHECK_EQ_I(a->offset, b->offset);
+            CHECK_EQ_I(a->velocity, b->velocity);
+            CHECK_EQ_I(a->amp.level, b->amp.level);
+            CHECK_EQ_I(a->note, b->note);
+            CHECK_EQ_I(a->held, b->held);
+            CHECK_EQ_I(a->active, b->active);
+            CHECK_EQ_I(a->news, b->news);
+            CHECK_EQ_I(a->pan, b->pan);
+            CHECK_EQ_I(a->id, 0);
+        }
+        CHECK_EQ_I(e.vs.expressed, 0);
+        CHECK_EQ_I(e.vs.depth, plain.depth);
+    }
+}
+
 int main(void)
 {
     test_print("test_voice\n");
@@ -903,5 +1309,10 @@ int main(void)
     RUN(test_tuning);
     RUN(test_bend);
     RUN(test_edges);
+    RUN(test_express_ids);
+    RUN(test_express_bend);
+    RUN(test_express_pressure);
+    RUN(test_express_modes);
+    RUN(test_express_plain_is_plain);
     return test_summary();
 }
