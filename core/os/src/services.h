@@ -45,6 +45,20 @@ extern jim_tracks_status jim_service_tracks, jim_service_tracks_lent;
 /* The album's (E285): the main loop's (audio.c's jim_audio_album). */
 extern jim_album_status jim_service_album;
 
+/* MIDI's (E313). The state: the ring of what arrived and the counts are the main loop's (jim_services_midi_in,
+ * jim_services_midi_out), `now` the audio path's (audio.c). The messages modules asked to send: the reducer's to
+ * write (state.h's JIM_ACTION_HOST_MIDI_SEND, through jim_state_work's `midi_out`), the main loop's to read. */
+extern jim_midi_status jim_service_midi;
+extern jim_midi_out jim_service_midi_out;
+/* A message from outside (the USB edge: jim/os.h's jim_os_midi), into the midi service's ring as jim/module.h's table
+ * says, stamped with the frame count now. One the table doesn't carry is left out. Main loop. */
+void jim_services_midi_in(uint8_t status, uint8_t data1, uint8_t data2);
+/* The next message a module asked to send, as its bytes: 1, or 0 when none waits. Main loop. */
+int jim_services_midi_out(uint8_t message[3]);
+/* The midi service's counts, kept by the main loop: `sent` more messages were handed to the platform, `dropped` more
+ * of the core's own found no room. */
+void jim_services_midi_counted(uint32_t sent, uint32_t dropped);
+
 /* At start (jim_os_start): which services this platform has, their states at their starting values. */
 void jim_services_init(uint32_t now_ms);
 /* Main loop, every pass, after the signals are fed from the shared state: the states kept current from the platform

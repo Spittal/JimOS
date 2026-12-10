@@ -2010,8 +2010,374 @@ static void the_song_is_the_multitracks(void)
     hal_storage = 1;
 }
 
+/* ---- E313: MIDI ---- */
+
+/* The service's state as a test starts: nothing arrived, nothing waiting, nothing counted. */
+static void midi_fresh(void)
+{
+    fresh();
+    jim_service_midi.received = jim_service_midi.now = jim_service_midi.sent = jim_service_midi.dropped = 0;
+    jim_service_midi_out = (jim_midi_out){ 0 };
+    sv.midi_dropped = 0;
+}
+
+/* What the audio path does before a chunk: every action posted through the real reducer (state.c), whose MIDI_SENDs
+ * land in the service's queue out. */
+static void midi_reduced(void)
+{
+    static jim_state_work w;
+    jim_state_init(&w);
+    w.midi_out = &jim_service_midi_out;
+    for (unsigned i = 0; i < posts; i++) {
+        jim_state_reduce(&w, &posted[i]);
+    }
+    posts = 0;
+}
+
+static void midi_only_with_the_capability(void)
+{
+    midi_fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_MIDI; /* every capability but midi */
+    jim_services_config(&hum, &c);
+    CHECK(c.midi == 0);
+    CHECK_EQ_I(jim_midi_note_on(c.midi, 0, 60, 100), -1); /* the helpers take a null table */
+    jim_midi_reader none;
+    jim_midi_message m;
+    jim_midi_open(&none, c.midi);
+    jim_services_midi_in(0x90, 60, 100);
+    CHECK_EQ_I(jim_midi_read(&none, &m), 0); /* and a reader of nothing reads nothing */
+    caps = JIM_MODFILE_CAP_MIDI;
+    jim_services_config(&hum, &c);
+    CHECK(c.midi != 0 && c.midi->state == &jim_service_midi);
+    CHECK_EQ_I(c.midi->state->listen, 0xFFFF); /* every channel is taken */
+    CHECK_EQ_I(c.midi->state->send_channel, 0); /* the keys send on channel 1 */
+    const jim_midi_service *direct = c.midi;
+    jim_services_isolated(&hum, &c);
+    CHECK(c.midi != 0 && c.midi != direct && c.midi->state == direct->state);
+    c.midi = 0;
+    jim_services_isolated(&hum, &c);
+    CHECK(c.midi == 0); /* isolating gives nothing that wasn't given */
+}
+
+/* Every kind of message, sent by a module, through the reducer, out as its bytes, and those bytes back in as from
+ * outside: the same message, field for field. Both ways of the table in jim/module.h, with nothing lost. */
+typedef struct {
+    uint8_t kind, channel, number;
+    int32_t value;
+    uint8_t wire[3];
+} midi_case;
+static const midi_case midi_cases[] = {
+    { JIM_MIDI_NOTE_ON, 0, 60, 100, { 0x90, 60, 100 } },
+    { JIM_MIDI_NOTE_ON, 15, 127, 1, { 0x9F, 127, 1 } },
+    { JIM_MIDI_NOTE_ON, 9, 0, 127, { 0x99, 0, 127 } },
+    { JIM_MIDI_NOTE_OFF, 0, 60, 0, { 0x80, 60, 0 } },
+    { JIM_MIDI_NOTE_OFF, 3, 61, 64, { 0x83, 61, 64 } }, /* a release velocity */
+    { JIM_MIDI_POLY_PRESSURE, 2, 72, 127, { 0xA2, 72, 127 } },
+    { JIM_MIDI_CONTROL, 0, 1, 64, { 0xB0, 1, 64 } },
+    { JIM_MIDI_CONTROL, 15, 127, 127, { 0xBF, 127, 127 } },
+    { JIM_MIDI_CONTROL, 1, 74, 0, { 0xB1, 74, 0 } },
+    { JIM_MIDI_PROGRAM, 4, 99, 0, { 0xC4, 99, 0 } },
+    { JIM_MIDI_PRESSURE, 5, 0, 88, { 0xD5, 88, 0 } },
+    { JIM_MIDI_BEND, 0, 0, 0, { 0xE0, 0, 64 } },
+    { JIM_MIDI_BEND, 6, 0, -8192, { 0xE6, 0, 0 } },
+    { JIM_MIDI_BEND, 6, 0, 8191, { 0xE6, 127, 127 } },
+    { JIM_MIDI_BEND, 1, 0, 1, { 0xE1, 1, 64 } },
+    { JIM_MIDI_BEND, 1, 0, -1, { 0xE1, 127, 63 } },
+    { JIM_MIDI_CLOCK, 0, 0, 0, { 0xF8, 0, 0 } },
+    { JIM_MIDI_START, 0, 0, 0, { 0xFA, 0, 0 } },
+    { JIM_MIDI_CONTINUE, 0, 0, 0, { 0xFB, 0, 0 } },
+    { JIM_MIDI_STOP, 0, 0, 0, { 0xFC, 0, 0 } },
+};
+#define MIDI_CASES (sizeof midi_cases / sizeof midi_cases[0])
+
+static void midi_round_trip(int isolated)
+{
+    midi_fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_MIDI;
+    jim_services_config(&hum, &c);
+    if (isolated) {
+        jim_services_isolated(&hum, &c);
+    }
+    jim_midi_reader in;
+    jim_midi_open(&in, c.midi);
+    for (unsigned i = 0; i < MIDI_CASES; i++) {
+        const midi_case *k = &midi_cases[i];
+        uint8_t wire[3] = { 0xEE, 0xEE, 0xEE };
+        jim_midi_message m;
+        jim_services_tick(i); /* a new main-loop pass: a new ration of sends */
+        CHECK_EQ_I(jim_midi_send(c.midi, k->kind, k->channel, k->number, k->value), 0);
+        if (isolated) {
+            CHECK_EQ_I(posts, 0); /* only its call's queue is written */
+            call_ended(&hum);
+        }
+        CHECK_EQ_I(posts, 1);
+        CHECK_EQ_I(posted[0].type, JIM_ACTION_HOST_MIDI_SEND);
+        midi_reduced();
+        CHECK_EQ_I(jim_services_midi_out(wire), 1);
+        CHECK_EQ_I(wire[0], k->wire[0]);
+        CHECK_EQ_I(wire[1], k->wire[1]);
+        CHECK_EQ_I(wire[2], k->wire[2]);
+        CHECK_EQ_I(jim_services_midi_out(wire), 0); /* one message, once */
+        jim_service_midi.now = 1000u + i;
+        jim_services_midi_in(wire[0], wire[1], wire[2]); /* and back in */
+        CHECK_EQ_I(jim_midi_read(&in, &m), 1);
+        CHECK_EQ_I(m.kind, k->kind);
+        CHECK_EQ_I(m.channel, k->channel);
+        CHECK_EQ_I(m.number, k->kind == JIM_MIDI_BEND || k->kind == JIM_MIDI_PRESSURE ? 0 : k->number);
+        CHECK_EQ_I(m.kind == JIM_MIDI_BEND ? m.bend : m.value, k->value);
+        CHECK_EQ_I(m.kind == JIM_MIDI_BEND ? m.value : m.bend, 0);
+        CHECK_EQ_I(m.frame, 1000u + i); /* stamped with the frame it was taken at */
+        CHECK_EQ_I(jim_midi_read(&in, &m), 0);
+    }
+    CHECK_EQ_I(in.lost, 0);
+    CHECK_EQ_I(jim_service_midi.received, MIDI_CASES);
+}
+
+static void midi_every_kind_round_trips(void)
+{
+    midi_round_trip(0);
+}
+
+static void midi_every_kind_round_trips_isolated(void)
+{
+    midi_round_trip(1);
+}
+
+/* Every value of every data byte comes in as it was sent: all 16384 bends, all 128 x 128 notes and velocities. */
+static void midi_in_loses_nothing(void)
+{
+    midi_fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_MIDI;
+    jim_services_config(&hum, &c);
+    jim_midi_reader in;
+    jim_midi_message m;
+    jim_midi_open(&in, c.midi);
+    unsigned wrong = 0;
+    for (unsigned d1 = 0; d1 < 128u; d1++) {
+        for (unsigned d2 = 0; d2 < 128u; d2++) {
+            jim_services_midi_in(0xE3, (uint8_t)d1, (uint8_t)d2);
+            wrong += !jim_midi_read(&in, &m) || m.kind != JIM_MIDI_BEND || m.channel != 3 ||
+                     m.bend != (int32_t)(d1 | d2 << 7) - 8192;
+            jim_services_midi_in(0x91, (uint8_t)d1, (uint8_t)d2);
+            wrong += !jim_midi_read(&in, &m) || m.channel != 1 || m.number != d1 || m.value != d2 ||
+                     m.kind != (d2 ? JIM_MIDI_NOTE_ON : JIM_MIDI_NOTE_OFF); /* velocity 0: the note off it means */
+            jim_services_midi_in(0x81, (uint8_t)d1, (uint8_t)d2);
+            wrong += !jim_midi_read(&in, &m) || m.kind != JIM_MIDI_NOTE_OFF || m.number != d1 || m.value != d2;
+            jim_services_midi_in(0xF2, (uint8_t)d1, (uint8_t)d2);
+            wrong += !jim_midi_read(&in, &m) || m.kind != JIM_MIDI_SONG_POSITION || m.bend != (int32_t)(d1 | d2 << 7);
+        }
+    }
+    CHECK_EQ_I(wrong, 0);
+    CHECK_EQ_I(in.lost, 0);
+    /* what the table doesn't carry is left out: data bytes that aren't, running status, the system messages */
+    const uint32_t before = jim_service_midi.received;
+    jim_services_midi_in(0x90, 128, 1);
+    jim_services_midi_in(0x90, 1, 200);
+    jim_services_midi_in(0x3C, 0x40, 0);
+    jim_services_midi_in(0xF0, 0, 0);
+    jim_services_midi_in(0xF1, 0, 0);
+    jim_services_midi_in(0xF3, 1, 0);
+    jim_services_midi_in(0xF6, 0, 0);
+    jim_services_midi_in(0xF7, 0, 0);
+    jim_services_midi_in(0xFE, 0, 0);
+    jim_services_midi_in(0xFF, 0, 0);
+    CHECK_EQ_I(jim_service_midi.received, before);
+}
+
+/* A burst longer than the ring: a reader that kept up lost nothing; one that didn't has the newest
+ * JIM_MIDI_QUEUE - 1, in order, and a count of what it missed. Each reader has its own place. */
+static void midi_overflow_is_counted(void)
+{
+    midi_fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_MIDI;
+    jim_services_config(&hum, &c);
+    jim_midi_reader keeps_up, late;
+    jim_midi_message m;
+    jim_midi_open(&keeps_up, c.midi);
+    jim_midi_open(&late, c.midi);
+    unsigned got = 0;
+    for (unsigned i = 0; i < 1000u; i++) {
+        jim_services_midi_in(0xB0, (uint8_t)(i & 127u), (uint8_t)((i >> 7) & 127u));
+        if (i % 50u == 49u) { /* a normal stream: read every 50 messages */
+            while (jim_midi_read(&keeps_up, &m)) {
+                CHECK_EQ_I(m.number | m.value << 7, got);
+                got++;
+            }
+        }
+    }
+    CHECK_EQ_I(got, 1000);
+    CHECK_EQ_I(keeps_up.lost, 0);
+    got = 0;
+    unsigned first = 0;
+    while (jim_midi_read(&late, &m)) {
+        const unsigned n = (unsigned)(m.number | m.value << 7);
+        first = got ? first : n;
+        CHECK_EQ_I(n, first + got);
+        got++;
+    }
+    CHECK_EQ_I(got, JIM_MIDI_QUEUE - 1u);
+    CHECK_EQ_I(first, 1000u - (JIM_MIDI_QUEUE - 1u));
+    CHECK_EQ_I(late.lost, 1000u - (JIM_MIDI_QUEUE - 1u));
+    /* exactly at the edge: JIM_MIDI_QUEUE - 1 behind loses nothing, one more loses one */
+    for (unsigned i = 0; i < JIM_MIDI_QUEUE - 1u; i++) {
+        jim_services_midi_in(0xB0, 1, (uint8_t)i);
+    }
+    CHECK_EQ_I(jim_midi_read(&late, &m), 1);
+    CHECK_EQ_I(m.value, 0);
+    CHECK_EQ_I(late.lost, 1000u - (JIM_MIDI_QUEUE - 1u));
+    while (jim_midi_read(&late, &m)) {
+    }
+    for (unsigned i = 0; i < JIM_MIDI_QUEUE; i++) {
+        jim_services_midi_in(0xB0, 1, (uint8_t)i);
+    }
+    CHECK_EQ_I(jim_midi_read(&late, &m), 1);
+    CHECK_EQ_I(m.value, 1);
+    CHECK_EQ_I(late.lost, 1000u - (JIM_MIDI_QUEUE - 1u) + 1u);
+    /* the count wraps (2^32 messages) and the reader with it */
+    jim_service_midi.received = 0xFFFFFFFEu;
+    jim_midi_open(&late, c.midi);
+    for (unsigned i = 0; i < 4u; i++) {
+        jim_services_midi_in(0xB0, 2, (uint8_t)i);
+    }
+    for (unsigned i = 0; i < 4u; i++) {
+        CHECK_EQ_I(jim_midi_read(&late, &m), 1);
+        CHECK_EQ_I(m.value, i);
+    }
+    CHECK_EQ_I(jim_midi_read(&late, &m), 0);
+    CHECK_EQ_I(late.lost, 0);
+}
+
+static void midi_sends_checked_and_bounded(void)
+{
+    midi_fresh();
+    jim_module_config c = { 0 };
+    caps = JIM_MODFILE_CAP_MIDI;
+    jim_services_config(&hum, &c);
+    /* refused, nothing posted: a channel, a number or a value out of range; a note on with velocity 0; what isn't
+     * sent (song position, system exclusive, the kinds there aren't) */
+    CHECK_EQ_I(jim_midi_note_on(c.midi, 16, 60, 100), -1);
+    CHECK_EQ_I(jim_midi_note_on(c.midi, 0, 128, 100), -1);
+    CHECK_EQ_I(jim_midi_note_on(c.midi, 0, 60, 128), -1);
+    CHECK_EQ_I(jim_midi_note_on(c.midi, 0, 60, 0), -1);
+    CHECK_EQ_I(jim_midi_send(c.midi, JIM_MIDI_NOTE_ON, 0, 60, -1), -1);
+    CHECK_EQ_I(jim_midi_control(c.midi, 0, 128, 0), -1);
+    CHECK_EQ_I(jim_midi_control(c.midi, 0, 1, 128), -1);
+    CHECK_EQ_I(jim_midi_program(c.midi, 0, 128), -1);
+    CHECK_EQ_I(jim_midi_pressure(c.midi, 0, 128), -1);
+    CHECK_EQ_I(jim_midi_poly_pressure(c.midi, 0, 60, 128), -1);
+    CHECK_EQ_I(jim_midi_bend(c.midi, 0, 8192), -1);
+    CHECK_EQ_I(jim_midi_bend(c.midi, 0, -8193), -1);
+    CHECK_EQ_I(jim_midi_send(c.midi, JIM_MIDI_SONG_POSITION, 0, 0, 0), -1);
+    CHECK_EQ_I(jim_midi_send(c.midi, 0xF0, 0, 0, 0), -1);
+    CHECK_EQ_I(jim_midi_send(c.midi, 0xFE, 0, 0, 0), -1);
+    CHECK_EQ_I(jim_midi_send(c.midi, 0xFF, 0, 0, 0), -1);
+    CHECK_EQ_I(jim_midi_send(c.midi, 0x100, 0, 0, 0), -1);
+    CHECK_EQ_I(jim_midi_send(c.midi, 0, 0, 0, 0), -1);
+    CHECK_EQ_I(jim_midi_send(c.midi, 7, 0, 0, 0), -1);
+    CHECK_EQ_I(jim_midi_send(c.midi, 0xF, 0, 0, 0), -1);
+    CHECK_EQ_I(jim_midi_realtime(c.midi, JIM_MIDI_NOTE_ON), -1);
+    CHECK_EQ_I(posts, 0);
+    /* from the main loop: JIM_MIDI_SENDS_A_PASS a pass, all modules together; the next pass, again */
+    for (unsigned i = 0; i < JIM_MIDI_SENDS_A_PASS; i++) {
+        CHECK_EQ_I(jim_midi_control(c.midi, 0, 1, i), 0);
+    }
+    CHECK_EQ_I(jim_midi_control(c.midi, 0, 1, 99), -1);
+    CHECK_EQ_I(posts, JIM_MIDI_SENDS_A_PASS);
+    jim_services_tick(1);
+    CHECK_EQ_I(jim_midi_control(c.midi, 0, 1, 99), 0);
+    /* from the audio path: the core's own queue there is the bound (16 a chunk) */
+    posts = 0;
+    in_audio_path = 1;
+    for (unsigned i = 0; i < 16u; i++) {
+        CHECK_EQ_I(jim_midi_realtime(c.midi, JIM_MIDI_CLOCK), 0);
+    }
+    CHECK_EQ_I(jim_midi_realtime(c.midi, JIM_MIDI_CLOCK), -1); /* the queue full: said */
+    in_audio_path = 0;
+    /* the queue out holds JIM_MIDI_OUT: over that a message is dropped and counted, the rest go out in order */
+    midi_fresh();
+    for (unsigned i = 0; i < JIM_MIDI_OUT + 5u; i++) {
+        posted[0] = (jim_action){ JIM_ACTION_HOST_MIDI_SEND, 0, 0, JIM_MIDI_ACTION(0xB0, 1, i) };
+        posts = 1;
+        midi_reduced();
+    }
+    jim_services_tick(2);
+    CHECK_EQ_I(jim_service_midi.dropped, 5);
+    uint8_t wire[3];
+    for (unsigned i = 0; i < JIM_MIDI_OUT; i++) {
+        CHECK_EQ_I(jim_services_midi_out(wire), 1);
+        CHECK_EQ_I(wire[2], i);
+    }
+    CHECK_EQ_I(jim_services_midi_out(wire), 0);
+    jim_services_midi_counted(JIM_MIDI_OUT, 2); /* what os.c says of the platform's side and the keys' own queue */
+    CHECK_EQ_I(jim_service_midi.sent, JIM_MIDI_OUT);
+    CHECK_EQ_I(jim_service_midi.dropped, 7);
+}
+
+/* An isolated module's queue written by hand: without the capability nothing is posted; with it, only a message a
+ * module may send, and no more a pass than a privileged module's. The reducer refuses the same on its own. */
+static void midi_forged_requests_are_refused(void)
+{
+    midi_fresh();
+    const jim_action good = { JIM_ACTION_HOST_MIDI_SEND, 0, 0, JIM_MIDI_ACTION(0x90, 60, 100) };
+    caps = 0;
+    CHECK_EQ_I(jim_services_request(&hum, &good), -1);
+    caps = JIM_MODFILE_CAPS & ~JIM_MODFILE_CAP_MIDI;
+    CHECK_EQ_I(jim_services_request(&hum, &good), -1);
+    CHECK_EQ_I(posts, 0);
+    caps = JIM_MODFILE_CAP_MIDI;
+    static const uint32_t bad[] = {
+        0x00000000u, /* no status */
+        0x0000407Fu, /* a data byte for a status */
+        0x00643CF0u, /* system exclusive's start */
+        0x000000F7u, 0x000000F1u, 0x000000F2u, 0x000000F3u, 0x000000F6u, 0x000000FEu, 0x000000FFu,
+        0x000001F8u, /* the clock with a data byte */
+        0x00648090u, /* a note over 127 */
+        0x00803C90u, /* a velocity over 127 */
+        0x00003C90u, /* a note on with velocity 0 */
+        0x000105C0u, /* a program change with a third byte */
+        0x000140D0u, /* a channel pressure with one */
+        0x01643C90u, /* a fourth byte */
+        0xFFFFFFFFu,
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        const jim_action forged = { JIM_ACTION_HOST_MIDI_SEND, 0, 0, (int32_t)bad[i] };
+        CHECK_EQ_I(jim_services_request(&hum, &forged), -1);
+        CHECK_EQ_I(jim_state_midi_ok(bad[i]), 0);
+        posted[0] = forged; /* and had it reached the reducer: nothing goes out */
+        posts = 1;
+        midi_reduced();
+    }
+    uint8_t wire[3];
+    CHECK_EQ_I(jim_services_midi_out(wire), 0);
+    CHECK_EQ_I(jim_service_midi_out.dropped, 0);
+    for (unsigned i = 0; i < JIM_MIDI_SENDS_A_PASS; i++) {
+        CHECK_EQ_I(jim_services_request(&hum, &good), 0);
+    }
+    CHECK_EQ_I(jim_services_request(&hum, &good), -1); /* a pass's ration, whatever the queue held */
+    CHECK_EQ_I(posts, JIM_MIDI_SENDS_A_PASS);
+    for (unsigned i = 0; i < posts; i++) {
+        CHECK_EQ_I(posted[i].from, 0); /* nobody is named: no state follows a send */
+    }
+    /* a reducer with nowhere to put a message (a host without the service) changes nothing */
+    jim_state_work w;
+    jim_state_init(&w);
+    jim_state_reduce(&w, &good);
+    CHECK(w.midi_out == 0);
+}
+
 int main(void)
 {
+    RUN(midi_only_with_the_capability);
+    RUN(midi_every_kind_round_trips);
+    RUN(midi_every_kind_round_trips_isolated);
+    RUN(midi_in_loses_nothing);
+    RUN(midi_overflow_is_counted);
+    RUN(midi_sends_checked_and_bounded);
+    RUN(midi_forged_requests_are_refused);
     RUN(play_style_shapes_are_checked);
     RUN(play_style_shapes_isolated);
     RUN(transport_only_with_the_capability);

@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "org.jimos.wheel",
+  "version": "1.0.0",
+  "kind": "master-secondary",
+  "abi": 1,
+  "name": "wheel",
+  "description": "An example of the midi service: a MIDI keyboard's mod wheel shown as it arrives over USB; turned or clicked, a controller and a note are sent.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "midi"
+  ]
+}

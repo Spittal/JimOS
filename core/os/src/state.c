@@ -93,6 +93,40 @@ JIM_COLD void jim_state_init(jim_state_work *w)
     w->style_changed = ((1u << JIM_PLAY_STYLE_CHANNELS) - 1u) | JIM_STYLE_CHANGED_SHAPES; /* published at once */
     w->shapes = 0;
     w->shapes_staged = 0;
+    w->midi_out = 0;
+}
+
+JIM_COLD int jim_state_midi_ok(uint32_t word)
+{
+    const uint32_t status = word & 0xFFu, d1 = (word >> 8) & 0xFFu, d2 = (word >> 16) & 0xFFu;
+    if (word >> 24) {
+        return 0;
+    }
+    if (status >= 0xF0u) { /* the clock, start, continue, stop */
+        return (status == 0xF8u || status == 0xFAu || status == 0xFBu || status == 0xFCu) && !d1 && !d2;
+    }
+    if (status < 0x80u || d1 > 127u || d2 > 127u) {
+        return 0;
+    }
+    const uint32_t kind = status >> 4;
+    return kind == 0xCu || kind == 0xDu ? d2 == 0u : kind == 0x9u ? d2 != 0u : 1;
+}
+
+/* E313: a message a module asked to send, into the queue out. Off the audio path's steady state (a message now and
+ * then): not in fast memory. */
+JIM_COLD __attribute__((noinline)) static void midi_send(jim_midi_out *out, uint32_t word)
+{
+    if (!out || !jim_state_midi_ok(word)) {
+        return;
+    }
+    const uint32_t head = out->head;
+    if (head - out->tail >= JIM_MIDI_OUT) {
+        out->dropped = out->dropped + 1u;
+        return;
+    }
+    out->word[head % JIM_MIDI_OUT] = word;
+    __asm__ volatile("" ::: "memory"); /* written before the main loop can see it */
+    out->head = head + 1u;
 }
 
 static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
@@ -203,6 +237,9 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
         w->clock = 1;
         w->clock_value = v;
         break;
+    case JIM_ACTION_HOST_MIDI_SEND: /* E313: a message out, for the main loop to hand to the platform */
+        midi_send(w->midi_out, (uint32_t)v);
+        return; /* no state changed: nobody is named as its last asker */
     case JIM_ACTION_HOST_PLAY_STYLE: { /* E283: one setting of a channel's play style */
         const uint32_t channel = (uint32_t)v >> 24, setting = ((uint32_t)v >> 16) & 0xFFu;
         const int32_t value = (int16_t)((uint32_t)v & 0xFFFFu);

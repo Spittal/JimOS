@@ -12865,6 +12865,92 @@ both erased, `tape/00` empty within 10 s. Not proven to be the cause.
 too), a list of 2.4-5.5 ms every frame. Not changed.
 
 **The unit after.** `tape/` removed with `jimos rm`; the root lists as before. RAM runs only.
+## E313: The midi service: what arrives over USB MIDI, and messages out (2026-12-09, midi lane)
+
+**Question.** Can a module read what a MIDI keyboard sends besides notes (controllers, program changes, pressure,
+the clock), watch the notes, and send MIDI out, through a service as every other thing it touches (ADR 0020), with
+the owner's rule kept: a note inside JimOS stays JimOS's own event, with MIDI's numbers, translated once at the USB
+edge with nothing lost?
+
+**Built.** The capability `midi` (bit 0x2000000; declared is given) and `config->midi` (jim/module.h):
+
+| Part | What |
+|---|---|
+| State | `received` (a count of every message taken) and `queue[64]`, a ring each module follows with its own `jim_midi_reader` (`jim_midi_open`, `jim_midi_read`; `lost` counts what a reader 64 or more behind missed); `now`, the core's count of audio frames, which every message's `frame` is stamped with; `sent`, `dropped`; `listen` (0xFFFF: every channel is taken) and `send_channel` (0: the keys send on channel 1) |
+| Requests | one, `send(kind, channel, number, value)`, behind `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (the clock, start, continue, stop) |
+| Change | none signalled: a page showing what arrives says `animating` |
+
+**The mapping, as the service promises it** (jim/module.h's table; docs/modules.md). Wire to `jim_midi_message`
+and back, the same fields each way:
+
+| Wire | kind | channel | number | value | bend |
+|---|---|---|---|---|---|
+| `8n note vel` | NOTE_OFF | n | note | release velocity | |
+| `9n note vel` (1-127) | NOTE_ON | n | note | velocity | |
+| `9n note 00` | NOTE_OFF | n | note | 0 | |
+| `An note p` | POLY_PRESSURE | n | note | pressure | |
+| `Bn c v` | CONTROL | n | controller | value | |
+| `Cn p` | PROGRAM | n | program | | |
+| `Dn p` | PRESSURE | n | | pressure | |
+| `En lsb msb` | BEND | n | | | the 14 bits less 8192 |
+| `F2 lsb msb` | SONG_POSITION (in only) | | | | 0 to 16383 |
+| `F8 FA FB FC` | CLOCK, START, CONTINUE, STOP | | | | |
+
+One thing is folded (a note on with velocity 0 is the note off it means). Not carried: system exclusive, time
+code, song select, tune request, active sensing, reset. The events the core plays from them carry the same numbers:
+NOTE_ON `note`, `velocity`; NOTE_OFF `note` and now the release velocity in `velocity` (it was 0; no instrument or
+note effect in the tree reads it); and, new, a pitch bend from outside as JIM_EVENT_BEND to the instrument the
+keyboard plays, `value` the bend times 4 (Q15 of the play style's bend range, exactly). Before this a bend from
+outside was dropped.
+
+**How it runs.**
+- In: the platform hands each message to `jim_os_midi` in the main loop; the core writes it into the ring
+  (`jim_services_midi_in`), then plays it as before. The unit's USB code (platform/op1/src/usb.c) passed only the
+  three-byte channel messages; it now passes program change and channel pressure (two bytes), song position, and
+  the single real-time bytes, by the code index of USB MIDI 1.0's table 4-1. No register it didn't already use.
+- The stamp is the block the core took the message in. USB delivers in the main loop, so the unit knows no
+  better; it is not sample-exact, and the docs say so.
+- Out: a request is an action (`JIM_ACTION_HOST_MIDI_SEND`, the wire's three bytes), so the reducer stays the one
+  place that decides: it checks the bytes again and puts the message in a queue of 64 the main loop empties into
+  `jim_os_midi_out`, after the keys' own notes. The platform's side is unchanged (it already pulled from there),
+  so no HAL call was added, and the simulator's `expect midi out` sees module messages as it saw the keys'.
+- Bounds: 8 requests a main-loop pass from all modules together (so a module can't fill the core's queue of 16
+  actions), 16 a chunk from the audio path (that queue's own size), 64 waiting; over that dropped and counted.
+- Isolated: the request goes into the call's queue and is checked after the call (the capability, the bytes, the
+  pass's ration). The state is the core's memory, read as every service's.
+- The clock is delivered and nothing more: the transport doesn't follow it.
+
+**The example.** `modules/wheel` (119 lines; not in the default set): a master secondary with no `process()`. Its
+one block shows controller 1 as it arrives; turned, it sends controller 1; clicked, it sends middle C and, a quarter
+of a second of `state->now` later, its note off. Its module file for the unit: 1460 bytes (code 588, rodata 396),
+3 imports, stacks handle_event 60, background 84, show 100. One thing in the core for it, general: a page of the
+kit's blocks with `show` and `animating` is drawn again while it says so (before, only with `draw` or `visual`).
+
+**Tests.**
+- `tests/test_services.c`, seven new: no table without the capability; every kind of message (20 cases, both ends
+  of each range) sent, through the real reducer, out as bytes, and the bytes back in: the same message, privileged
+  and isolated; every bend (16384), every note and velocity (128 x 128) and every song position in: nothing lost,
+  and ten kinds of byte that aren't carried left out; a burst of 1000 with a reader that kept up (0 lost) and one
+  that didn't (the newest 63 in order, 937 counted), the edge exactly, and the count's wrap; sends refused (21
+  bad ones), the ration a pass and a chunk, the queue of 64 with 5 over it dropped; a queue forged by hand (18 bad
+  words refused by the service and by the reducer, the ration kept, the capability needed).
+- `modules/wheel/tests/test_wheel.c` (host and Blackfin simulator): against a service made in the test.
+- `tests/ui/midi_service.jss`: wheel as a file, isolated: controllers in on two channels shown, other messages
+  not its; a turn and a click out as `b0 01 64`, `90 3c 64`, then `80 3c 00`; a note from outside still plays,
+  bent and released with a velocity; the keys' notes still go out. Golden midi-service-wheel: looked at.
+- `tests/ui/midi.jss` unchanged and passing.
+
+**Cost** (simulator cycles: an instruction-level estimate). The audio path: +5 cycles a 128-frame block (one
+channel heard 4817 -> 4822; every case of bench_os_audio the same 5): the count of frames. No instrument's figure
+moved. L1: code 2504 -> 2472 free (the reducer's case; the send and its check are cold), A 764 -> 760, B 392 ->
+388. The stack's worst case unchanged: 404 free. The ring and the queue out (1056 bytes) are in SDRAM.
+
+**Not done.** Choosing the channels (they are state; no request). System exclusive. The transport following an
+outside clock. A sample-exact stamp. On the unit: nothing was run (another lane holds it). To check there: a MIDI
+keyboard into the unit, notes at their velocities (E297's open check) and a bend heard; wheel installed, the mod
+wheel seen moving; a computer receiving wheel's controller and note; the clock from a computer counted.
+
+**Result.** `scripts/check.sh --device` passes (160 host tests, 118 in the Blackfin simulator).
 
 ## E321: A scaffold for every type an author writes (2026-12-09, author-experience lane)
 

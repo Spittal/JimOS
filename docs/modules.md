@@ -159,7 +159,7 @@ state (docs/architecture.md, principles 6 and 8).
 | `max_frames` | the contract: the largest block `process()` will be asked for |
 | `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
 | `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
-| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `play_style` | the services, each null without its capability ("The services", below) |
+| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `play_style`, `midi` | the services, each null without its capability ("The services", below) |
 
 ## module.json
 
@@ -283,7 +283,7 @@ defaults filled in.
 | What it is | A note effect: it takes the notes played and gives notes (a sequencer, an arpeggiator). No audio. |
 | Its place and keys | A channel's sequencer place: the sequencer key in synth and drum mode; shift + it: the sequencers to choose from. Empty until one is chosen (the key takes the first). |
 | Settings of its own | none |
-| Capabilities it typically declares | `transport` |
+| Capabilities it typically declares | `transport`, `midi` |
 | What the core calls | `init`, `handle_event` (the notes played), `notes` (once a chunk); `draw` or the kit's blocks; `save`, `load`. |
 
 **`modulator`**
@@ -373,7 +373,7 @@ defaults filled in.
 | What it is | The master's second page, open for whatever a module developer wants to do there (the owner, 2026-12-09): a page in mixer mode and, if it has a `process`, a stage on the master's sound. None ships with JimOS. |
 | Its place and keys | Mixer mode's T2. Shift + T2: the installed master secondaries to choose from, and `none`. The place starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the signal path its `process` comes after the master's effects rack (T3) and before the click, the recorder (the album) and the output: channels and tape, the mixer, the master's effects, the master secondary, then the click, the recorder, the output. |
 | Settings of its own | none |
-| Capabilities it typically declares | `output`, `transport`, `log` |
+| Capabilities it typically declares | `output`, `transport`, `midi`, `log` |
 | What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks, `idle`; `save`, `load` (kept with the setup). `process` is optional: with one it is given the master's stereo sound and returns it in place, every block, on silence too; without one it is a page only and the audio path never calls it. It needs `init`, `handle_event`, and `draw` or a named first parameter. It may declare any capability, as any module; it runs isolated. |
 <!-- the manifest by type: end -->
 
@@ -523,6 +523,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->samples` | `samples` | `indexing()`; isolated: `state->done`, `state->result` | `count(folder)`, `entry(folder, index, out)`, `read(path, frame, into, max_bytes)` |
 | `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
 | `config->play_style` | `play-style` | `serial`, `channel`, `count`, `setting[]`: your channel's play style | `jim_play_style_set(style, setting, value)` |
+| `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
 and is taken after the call, if your file declares the capability (16 requests a call).
@@ -851,6 +852,78 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
   a file, saved two seconds after the last turn) is the example to copy.
 - Don't write often: it is flash, and it wears. Save when something settled, not on every turn. Nothing stops you
   (the ration E270 built is gone with the other limits): it is yours to get right.
+
+**`midi`**: USB MIDI (E313). What arrives from a keyboard or a computer, as the core took it, and messages sent out.
+
+```c
+s->midi = config->midi;                                 /* in init */
+jim_midi_open(&s->in, s->midi);                         /* a jim_midi_reader in your state: your place in what arrives */
+
+jim_midi_message m;                                     /* in process(), idle() or background() */
+while (jim_midi_read(&s->in, &m)) {
+    if (m.kind == JIM_MIDI_CONTROL && m.number == 1) { s->wheel = m.value; }   /* the mod wheel, 0-127 */
+}
+jim_midi_note_on(s->midi, 0, 60, 100);                  /* middle C out on channel 1; jim_midi_note_off(s->midi, 0, 60, 0) */
+jim_midi_control(s->midi, 0, 74, 64);                   /* a controller out */
+jim_midi_bend(s->midi, 0, -8192);                       /* a bend out, -8192..8191 */
+jim_midi_realtime(s->midi, JIM_MIDI_CLOCK);             /* the clock, _START, _CONTINUE, _STOP */
+```
+
+- **The core already plays MIDI.** A note that arrives plays the instrument the keyboard plays, at the velocity
+  sent; a pitch bend bends it; controller 123 ends every note MIDI started. You don't do that again. The service is
+  for the rest: controllers, program changes, pressure, the clock, and for watching what was played.
+- **The promise.** A note inside JimOS is JimOS's own event (`jim_event`: the note, the velocity, the frame), with
+  MIDI's numbers. It is translated once, at the USB edge, and nothing is lost on the way. A `jim_midi_message` holds
+  what the wire held, and what you send goes out as the same bytes:
+
+  | On the wire | `kind` | `channel` | `number` | `value` | `bend` |
+  |---|---|---|---|---|---|
+  | `8n note vel` | `JIM_MIDI_NOTE_OFF` | n | the note | the release velocity | 0 |
+  | `9n note vel`, vel 1-127 | `JIM_MIDI_NOTE_ON` | n | the note | the velocity | 0 |
+  | `9n note 00` | `JIM_MIDI_NOTE_OFF` | n | the note | 0 | 0 |
+  | `An note p` | `JIM_MIDI_POLY_PRESSURE` | n | the note | the pressure | 0 |
+  | `Bn c v` | `JIM_MIDI_CONTROL` | n | the controller | its value | 0 |
+  | `Cn p` | `JIM_MIDI_PROGRAM` | n | the program | 0 | 0 |
+  | `Dn p` | `JIM_MIDI_PRESSURE` | n | 0 | the pressure | 0 |
+  | `En lsb msb` | `JIM_MIDI_BEND` | n | 0 | 0 | -8192 to 8191 (0: the centre) |
+  | `F2 lsb msb` | `JIM_MIDI_SONG_POSITION` (in only) | 0 | 0 | 0 | 0 to 16383 |
+  | `F8`, `FA`, `FB`, `FC` | `JIM_MIDI_CLOCK`, `_START`, `_CONTINUE`, `_STOP` | 0 | 0 | 0 | 0 |
+
+  - `channel` is 0 to 15: MIDI's channels 1 to 16. Numbers and values are 0 to 127.
+  - One thing is folded: a note on with velocity 0 is the note off it means.
+  - Not carried: system exclusive, MIDI time code, song select, tune request, active sensing, reset.
+  - The notes the core plays from them carry the same numbers once more: `JIM_EVENT_NOTE_ON` with `note` and
+    `velocity` (1-127), `JIM_EVENT_NOTE_OFF` with `note` and the release velocity in `velocity`, `JIM_EVENT_BEND`
+    with `value` the bend times 4 (the 14 bits as Q15, nothing rounded away). The unit's own keys make the same
+    events at velocity 127.
+- **Reading.** `state->received` counts every message since start and `state->queue` holds the last
+  `JIM_MIDI_QUEUE` (64). A `jim_midi_reader` is your place in it: `jim_midi_open` at `init` (you start from what
+  arrives after), then `jim_midi_read` until it returns 0. Every module has its own reader and sees every message,
+  the notes and bends too.
+  - Read from `process()` for the tightest timing, or from `background()` (every main-loop pass) or `idle()` (your
+    page showing).
+  - A reader 64 or more behind has lost the oldest: `reader.lost` counts them. A keyboard's stream never gets there
+    if you read every block or every pass. A page read only while it shows will, and should say so or not care.
+- **When.** `m.frame` is the message's place in the core's count of audio frames, and `state->now` is that count
+  now: the message arrived `now - m.frame` frames ago. The stamp is the block the core took it in. USB hands messages
+  to the main loop, so that is as exactly as the unit knows; it is not sample-exact.
+- **The clock** (`JIM_MIDI_CLOCK`, 24 a quarter note; `_START`, `_CONTINUE`, `_STOP`, `_SONG_POSITION`) is delivered
+  and nothing more. JimOS's transport doesn't follow it. A module with `transport` too can: measure the clocks'
+  frames and ask for a tempo.
+- **Sending.** A request returns 0 (asked) or -1 (refused: a kind you can't send, a channel, number or value out of
+  range, a note on with velocity 0, or too many at once). The core sends it from the main loop, in the order asked.
+  - From the main loop: `JIM_MIDI_SENDS_A_PASS` (8) a pass, all modules together. From `process()` or
+    `handle_event()`: 16 a block. Refused over that: ask again the next pass.
+  - `JIM_MIDI_OUT` (64) messages may wait. One over that is dropped and counted in `state->dropped`.
+  - `state->sent` counts what was handed to USB, the unit's own keys' notes among them. With no computer on the
+    cable a message goes nowhere, silently.
+- **Channels.** Today the unit takes every channel (`state->listen` is 0xFFFF) and its own keys send on channel 1
+  (`state->send_channel` is 0). You send on the channel you name. Neither can be changed yet.
+- Nothing of the state is signalled. A page showing what arrives says `animating` while it moves (a page of blocks
+  with a `show` is drawn again then too).
+- Isolated or privileged it works the same. `modules/wheel` is the example to copy: a page that shows the mod wheel
+  as it arrives and sends a controller and a note. In the simulator: `midi b0 01 40` is a message from outside,
+  `expect midi out 90 3c 64` the next one sent.
 
 **`play-style`**: how a channel's notes are played, the same for every instrument put on the channel (ADR 0020,
 section 3). The synth channel's is the envelope, the play mode, glide, unison and the bend range; the drum

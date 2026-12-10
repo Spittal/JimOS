@@ -159,7 +159,7 @@ typedef struct jim_event {
     uint32_t frame;      /* position in the host's timeline, in frames */
     uint8_t type;        /* jim_event_type */
     uint8_t note;        /* NOTE_ON / NOTE_OFF: MIDI note number */
-    uint8_t velocity;    /* NOTE_ON: 1..127 */
+    uint8_t velocity;    /* NOTE_ON: 1..127; NOTE_OFF: the release velocity, 0 when the player gave none */
     uint8_t param;       /* PARAM: 0..JIM_PARAM_COUNT-1; TAP: 0..JIM_TAP_COUNT-1 */
     q15 value;           /* PARAM: 0..Q15_MAX */
 } jim_event;
@@ -886,6 +886,181 @@ static inline int jim_play_style_changed(jim_play_style_reader *r)
     return 1;
 }
 
+/* MIDI (capability "midi"; ADR 0020, E313): what arrives over USB MIDI, as the core took it, and messages sent out
+ * over it. The core plays the notes that arrive (the instrument the keyboard plays, at the velocity sent) and applies
+ * a pitch bend to that channel's instrument; this service is for everything else, and for a module that wants to
+ * watch what was played.
+ *
+ * The promise (the owner, 2026-12-09): a note inside JimOS stays JimOS's own event, with MIDI's numbers, translated
+ * once at the USB edge with nothing lost. A message on the wire and a jim_midi_message hold the same things, each
+ * way:
+ *
+ *   MIDI on the wire                  kind                    channel  number          value         bend
+ *   8n note vel   note off            JIM_MIDI_NOTE_OFF       n        the note        its velocity  0
+ *   9n note vel   note on, vel 1-127  JIM_MIDI_NOTE_ON        n        the note        1-127         0
+ *   9n note 00    (a note off)        JIM_MIDI_NOTE_OFF       n        the note        0             0
+ *   An note p     poly pressure       JIM_MIDI_POLY_PRESSURE  n        the note        0-127         0
+ *   Bn c v        controller          JIM_MIDI_CONTROL        n        the controller  0-127         0
+ *   Cn p          program change      JIM_MIDI_PROGRAM        n        the program     0             0
+ *   Dn p          channel pressure    JIM_MIDI_PRESSURE       n        0               0-127         0
+ *   En lsb msb    pitch bend          JIM_MIDI_BEND           n        0               0             -8192..8191
+ *   F2 lsb msb    song position       JIM_MIDI_SONG_POSITION  0        0               0             0..16383
+ *   F8, FA, FB, FC                    JIM_MIDI_CLOCK, _START, _CONTINUE, _STOP: every other field 0
+ *
+ * (n: the channel, 0-15: MIDI's channels 1-16. Bend: the 14-bit value less 8192, 0 the centre. Song position: MIDI
+ * beats, sixteenth notes, from the song's start.) One thing is folded: a note on with velocity 0 is the note off it
+ * means. Not carried either way: system exclusive, MIDI time code, song select, tune request, active sensing and
+ * reset.
+ *
+ * And the notes the core plays from them, the same numbers once more (jim_event): a note on is JIM_EVENT_NOTE_ON
+ * with `note` the note (0-127) and `velocity` the velocity (1-127); a note off JIM_EVENT_NOTE_OFF with `note`, and
+ * `velocity` the release velocity; a pitch bend JIM_EVENT_BEND with `value` the bend times 4 (-32768..32764: Q15 of
+ * the play style's bend range, nothing rounded away); controller 123 (all notes off) ends every note MIDI started.
+ * The unit's own keys make the same events, at velocity 127.
+ *
+ * What arrives. `state->queue` is a ring of the last messages taken and `state->received` counts every one since
+ * start: message n is queue[n % JIM_MIDI_QUEUE]. Every channel is taken (`listen`), the notes and the bends too (the
+ * core plays those as well: a module watching them must not play them again into the same instrument). Read it with
+ * a jim_midi_reader: jim_midi_open at init, then jim_midi_read until it returns 0, from process(), idle() or
+ * background(). Each reader has its own place, so every module sees every message; one that falls JIM_MIDI_QUEUE or
+ * more behind (it wasn't called for a while) loses the oldest, and its `lost` counts them. `frame` is where the
+ * message is in the core's count of audio frames, the one `state->now` keeps: `now - frame` frames ago. It is the
+ * block the core took it in (USB hands messages over in the main loop: that is as exactly as the unit knows).
+ *
+ * The clock: JIM_MIDI_CLOCK (24 a quarter note), _START, _CONTINUE, _STOP and _SONG_POSITION are delivered and
+ * nothing more. The transport doesn't follow them (JimOS's tempo is its own: the transport service's); a module may,
+ * by measuring the clocks' frames and asking the transport for a tempo.
+ *
+ * Sending. `send` asks for one message out over USB MIDI: 0 asked, -1 refused (not one of the kinds above, or song
+ * position; a channel, a number or a value out of range; a note on with velocity 0; or too many at once). From any
+ * callback. The core carries it out in the main loop, in the order asked. Bounds: JIM_MIDI_SENDS_A_PASS requests a
+ * main-loop pass from all modules together, 16 a chunk from the audio path; JIM_MIDI_OUT messages wait at most, and
+ * one over that is dropped and counted in `state->dropped`. `state->sent` counts the messages handed to the platform,
+ * the unit's own keys' among them (they go out on `send_channel`). With no computer on the cable a message is handed
+ * over and goes nowhere.
+ *
+ * Channels today: the unit takes every channel and its keys send on channel 1 (`send_channel` 0); a module sends on
+ * the channel it names. Neither can be changed yet: there is no request for it.
+ *
+ * Nothing of the state is signalled: a page showing what arrives says `animating`. */
+enum {
+    JIM_MIDI_NOTE_OFF = 0x8,
+    JIM_MIDI_NOTE_ON = 0x9,
+    JIM_MIDI_POLY_PRESSURE = 0xA,
+    JIM_MIDI_CONTROL = 0xB,
+    JIM_MIDI_PROGRAM = 0xC,
+    JIM_MIDI_PRESSURE = 0xD,
+    JIM_MIDI_BEND = 0xE,
+    JIM_MIDI_SONG_POSITION = 0xF2, /* received only */
+    JIM_MIDI_CLOCK = 0xF8,
+    JIM_MIDI_START = 0xFA,
+    JIM_MIDI_CONTINUE = 0xFB,
+    JIM_MIDI_STOP = 0xFC,
+};
+#define JIM_MIDI_QUEUE 64u       /* messages the ring holds (a reader may be JIM_MIDI_QUEUE - 1 behind) */
+#define JIM_MIDI_OUT 64u         /* messages that may wait to go out */
+#define JIM_MIDI_SENDS_A_PASS 8u /* requests a main-loop pass, all modules together */
+typedef struct jim_midi_message {
+    uint32_t frame;  /* when the core took it: `state->now`'s count */
+    uint8_t kind;    /* JIM_MIDI_* */
+    uint8_t channel; /* 0-15 */
+    uint8_t number;  /* the note, the controller or the program */
+    uint8_t value;   /* the velocity, the controller's value or the pressure, 0-127 */
+    int16_t bend;    /* JIM_MIDI_BEND: -8192..8191; JIM_MIDI_SONG_POSITION: 0..16383 */
+    uint8_t reserved[2];
+} jim_midi_message;
+typedef struct jim_midi_status {
+    volatile uint32_t received; /* messages taken since start */
+    volatile uint32_t now;      /* frames of audio the core has made since start (it wraps after 27 hours) */
+    uint32_t sent;              /* messages handed to the platform for USB */
+    uint32_t dropped;           /* messages that found the queue out full */
+    uint16_t listen;            /* bit n: channel n is taken (0xFFFF: every channel) */
+    uint8_t send_channel;       /* the channel the unit's own keys go out on (0: MIDI's channel 1) */
+    uint8_t reserved;
+    jim_midi_message queue[JIM_MIDI_QUEUE];
+} jim_midi_status;
+typedef struct jim_midi_service {
+    const jim_midi_status *state;
+    /* One message out: a JIM_MIDI_* kind, the channel (0-15), the number and the value as the table above has them
+     * (a bend's -8192..8191 in `value`; 0 for a field the kind doesn't have) */
+    int (*send)(const struct jim_midi_service *midi, uint32_t kind, uint32_t channel, uint32_t number, int32_t value);
+} jim_midi_service;
+static inline int jim_midi_send(const jim_midi_service *midi, uint32_t kind, uint32_t channel, uint32_t number,
+                                int32_t value)
+{
+    return midi ? midi->send(midi, kind, channel, number, value) : -1;
+}
+static inline int jim_midi_note_on(const jim_midi_service *midi, uint32_t channel, uint32_t note, uint32_t velocity)
+{
+    return jim_midi_send(midi, JIM_MIDI_NOTE_ON, channel, note, (int32_t)velocity); /* velocity 1-127 */
+}
+static inline int jim_midi_note_off(const jim_midi_service *midi, uint32_t channel, uint32_t note, uint32_t velocity)
+{
+    return jim_midi_send(midi, JIM_MIDI_NOTE_OFF, channel, note, (int32_t)velocity); /* the release velocity, or 0 */
+}
+static inline int jim_midi_control(const jim_midi_service *midi, uint32_t channel, uint32_t controller, uint32_t value)
+{
+    return jim_midi_send(midi, JIM_MIDI_CONTROL, channel, controller, (int32_t)value);
+}
+static inline int jim_midi_program(const jim_midi_service *midi, uint32_t channel, uint32_t program)
+{
+    return jim_midi_send(midi, JIM_MIDI_PROGRAM, channel, program, 0);
+}
+static inline int jim_midi_bend(const jim_midi_service *midi, uint32_t channel, int32_t bend) /* -8192..8191 */
+{
+    return jim_midi_send(midi, JIM_MIDI_BEND, channel, 0, bend);
+}
+static inline int jim_midi_pressure(const jim_midi_service *midi, uint32_t channel, uint32_t pressure)
+{
+    return jim_midi_send(midi, JIM_MIDI_PRESSURE, channel, 0, (int32_t)pressure);
+}
+static inline int jim_midi_poly_pressure(const jim_midi_service *midi, uint32_t channel, uint32_t note,
+                                         uint32_t pressure)
+{
+    return jim_midi_send(midi, JIM_MIDI_POLY_PRESSURE, channel, note, (int32_t)pressure);
+}
+/* JIM_MIDI_CLOCK, _START, _CONTINUE or _STOP */
+static inline int jim_midi_realtime(const jim_midi_service *midi, uint32_t kind)
+{
+    return kind >= JIM_MIDI_CLOCK ? jim_midi_send(midi, kind, 0, 0, 0) : -1;
+}
+/* A module's place in what arrives, in its state: jim_midi_open at init (config.midi may be null: then nothing ever
+ * arrives), jim_midi_read until 0 wherever it reads. */
+typedef struct jim_midi_reader {
+    const jim_midi_status *state;
+    uint32_t next; /* the message it reads next (`received`'s count) */
+    uint32_t lost; /* messages it missed, so far */
+} jim_midi_reader;
+static inline void jim_midi_open(jim_midi_reader *r, const jim_midi_service *midi)
+{
+    r->state = midi ? midi->state : 0;
+    r->next = r->state ? r->state->received : 0u; /* from now on */
+    r->lost = 0;
+}
+/* The next message into `out`: 1, or 0 when there is none. */
+static inline int jim_midi_read(jim_midi_reader *r, jim_midi_message *out)
+{
+    const jim_midi_status *state = r->state;
+    while (state) {
+        const uint32_t behind = state->received - r->next;
+        if (!behind) {
+            break;
+        }
+        if (behind >= JIM_MIDI_QUEUE) { /* too far behind: on to the oldest it can still have */
+            r->lost += behind - (JIM_MIDI_QUEUE - 1u);
+            r->next += behind - (JIM_MIDI_QUEUE - 1u);
+        }
+        __asm__ volatile("" ::: "memory");
+        *out = state->queue[r->next % JIM_MIDI_QUEUE];
+        __asm__ volatile("" ::: "memory");
+        if (state->received - r->next < JIM_MIDI_QUEUE) { /* it wasn't written over meanwhile */
+            r->next++;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -914,6 +1089,7 @@ typedef struct jim_module_config {
     const jim_storage_service *storage;     /* its own folder of files ("storage"), or null */
     const jim_time_set_service *time_set;   /* setting the clock ("time-set"), or null */
     const jim_play_style_service *play_style; /* its channel's play style ("play-style"), or null */
+    const jim_midi_service *midi;           /* USB MIDI: what arrives, and messages out ("midi"), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

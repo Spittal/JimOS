@@ -769,6 +769,7 @@ JIM_COLD static void ready(void)
         jim_state_shapes_initial(&jim_service_play_shapes); /* E292: the synth channel's curve and tuning */
         work.shapes = &jim_service_play_shapes;
         work.shapes_staged = shapes_staged;
+        work.midi_out = &jim_service_midi_out; /* E313: where the midi service's messages wait for the main loop */
         publish_input();
         input_level = 0;
         jim_service_input.peak = 0;
@@ -2665,6 +2666,7 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
     } else {
         over_run = 0;
     }
+    jim_service_midi.now = jim_service_midi.now + frames; /* E313: the count of frames a message is stamped with */
     window_frames += frames;
     if (window_frames >= WINDOW_FRAMES) { /* publish the window's cycles (ADR 0008) */
         for (unsigned u = 0; u < JIM_UNITS; u++) {

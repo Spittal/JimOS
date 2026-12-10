@@ -88,7 +88,25 @@ typedef struct jim_action {
  * else nothing changes. The value isn't used. */
 #define JIM_ACTION_HOST_PLAY_CURVE (JIM_ACTION_COUNT + 11)
 #define JIM_ACTION_HOST_PLAY_TUNING (JIM_ACTION_COUNT + 12)
-#define JIM_ACTION_HOST_COUNT (JIM_ACTION_COUNT + 13)
+/* E313: the midi service's request: one message out over USB MIDI, JIM_MIDI_ACTION(status, data1, data2), the
+ * bytes as the wire has them. Refused unless it is one a module may send (jim_state_midi_ok). It changes no state: it
+ * joins jim_state_work's `midi_out` (dropped and counted there when that is full), which the main loop hands to the
+ * platform. */
+#define JIM_ACTION_HOST_MIDI_SEND (JIM_ACTION_COUNT + 13)
+#define JIM_ACTION_HOST_COUNT (JIM_ACTION_COUNT + 14)
+#define JIM_MIDI_ACTION(status, data1, data2)                                                                      \
+    ((int32_t)((uint32_t)(uint8_t)(status) | ((uint32_t)(uint8_t)(data1) << 8) | ((uint32_t)(uint8_t)(data2) << 16)))
+/* Whether `word` (a JIM_MIDI_ACTION) is a message a module may send: a channel message (8n to En) with data bytes
+ * under 128, a program change's and a channel pressure's second byte 0, a note on's velocity not 0; or the clock,
+ * start, continue or stop, alone. */
+int jim_state_midi_ok(uint32_t word);
+/* The messages waiting to go out: the reducer (the audio path) writes, the main loop reads. */
+typedef struct jim_midi_out {
+    volatile uint32_t head; /* written: the audio path's */
+    volatile uint32_t tail; /* read: the main loop's */
+    volatile uint32_t dropped; /* found it full: the audio path's */
+    uint32_t word[JIM_MIDI_OUT];
+} jim_midi_out;
 #define JIM_PLAY_STYLE_ACTION(channel, setting, value)                                                             \
     ((int32_t)(((uint32_t)(channel) << 24) | ((uint32_t)(setting) << 16) | ((uint32_t)(value) & 0xFFFFu)))
 #define JIM_PLAY_STYLE_CHANNELS 2u /* 0 the synth channel's, 1 the drum channel's */
@@ -146,6 +164,7 @@ typedef struct jim_state_work {
      * them; may be null). */
     jim_play_shapes *shapes;
     const jim_play_shapes *shapes_staged;
+    jim_midi_out *midi_out; /* E313: where a MIDI_SEND goes (the caller's memory; null: nowhere) */
 } jim_state_work;
 
 /* How many settings a channel's play style has, and each one's value at start (as the pages' grid of 101 has the

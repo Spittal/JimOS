@@ -213,6 +213,10 @@
       "core/os/src/services.c:play_style_set",
       "core/os/src/services.c:iso_play_style_set"
     ],
+    "core/engine/include/jim/module.h send": [
+      "core/os/src/services.c:midi_send",
+      "core/os/src/services.c:iso_midi_send"
+    ],
     "core/engine/include/jim/module.h set_curve": [
       "core/os/src/services.c:play_style_set_curve",
       "core/os/src/services.c:iso_play_style_set_curve"

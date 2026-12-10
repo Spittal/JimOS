@@ -60,7 +60,7 @@ file dropped in `modules/`). Nothing on the unit is asked and nothing is kept ab
 
 | What a manifest declares | What the module gets |
 |---|---|
-| a capability (`transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system`, `screen-set`, `storage`, `time-set`, `tracks`, `album`; later `midi`, `output-set`) | that service's table in its config; every other is null |
+| a capability (`transport`, `time`, `power`, `input`, `output`, `radio`, `motion`, `samples`, `log`, `screen`, `system`, `screen-set`, `storage`, `time-set`, `tracks`, `album`, `midi`; later `output-set`) | that service's table in its config; every other is null |
 | `"privileged": true` | everything, in supervisor mode, outside isolation (ADR 0019) |
 
 - The core carries out every capability's requests, so none reaches hardware: S10's fence holds for any module that
@@ -114,7 +114,7 @@ platform.
 | `screen` | the safe area, the screen's size, the frame clock | set the safe area (its own capability: `screen-set`) | `jim_ui_safe`, action 14 | `screen` |
 | `system` | JimOS's version, storage used and free, each loaded module with its id, version, privileges and CPU share | none | `config->installed` for utilities only; no CPU, no storage | `system` |
 | `storage` | its own folder's files | read, write, list, remove inside `data/<module id>/` | nothing | `storage` |
-| `midi` | notes and controllers received | send notes, controllers, clock | nothing (the core takes MIDI in for notes) | `midi` |
+| `midi` | what arrived over USB MIDI, in a ring each reader follows: notes, controllers, program changes, pressure, bend, the clock; a count of frames to time them by; the channels taken and sent on | send a note, a controller, a program change, a bend, pressure, the clock | nothing (the core takes MIDI in for notes) | `midi` (E313) |
 | `tracks` | the multitrack's tracks while it processes | none | `JIM_FLAG_TRACKS`, privileged-only when isolated | `tracks` |
 | `album` | the recorder's ring and what's saved | none | `JIM_FLAG_ALBUM`, privileged-only when isolated | `album` |
 | `play-style` | its channel's play style: a row of settings (the synth's envelope, play mode, glide, unison, bend range; the drum's dynamic envelope) and a change serial | set a setting | the shell's voice bank, sent as `JIM_EVENT_VOICE` | `play-style` (section 3; E283) |
@@ -190,6 +190,11 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
 - **`screen`** has the size, the safe area and the panel's refresh (its period and count). Whether a module's own
   page shows is not in it: that is each copy's own and stays the contract's `JIM_EVENT_SHOWN`. `jim_ui_safe()` stays
   in the UI kit for drawing; the service's state says the same.
+- **`midi`** (E313) is built as the catalogue says, with one rule the owner set the same day: a note inside JimOS
+  stays JimOS's own event with MIDI's numbers, translated once at the USB edge with nothing lost, and the service
+  states that mapping as a promise (jim/module.h's table; docs/modules.md). The core goes on playing the notes that
+  arrive; the service delivers every message, those too. The clock is delivered and the transport doesn't follow it.
+  Not built: choosing the channels (they are state: every channel taken, the keys on channel 1), system exclusive.
 - **`system`** has JimOS's version, the ABI, free memory (shared fast and the largest big block) and, in the module's
   own table, its id and version; `installed` (ADR 0015's list) moved here for utilities. Not built: storage used and
   free, each loaded module's privileges and CPU share, the unit's name (the field is there, null).

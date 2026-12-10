@@ -97,6 +97,7 @@ enum {
 #define JIM_MODFILE_CAP_TRACKS 0x400000u /* "tracks": the multitrack's tracks, a chunk at a time (E285) */
 #define JIM_MODFILE_CAP_PLAY_STYLE 0x800000u /* "play-style": its channel's play style, read and asked (E283) */
 #define JIM_MODFILE_CAP_ALBUM 0x1000000u /* "album": a recorder's ring over a long recording (E285) */
+#define JIM_MODFILE_CAP_MIDI 0x2000000u /* "midi": USB MIDI: what arrives, and messages out (E313) */
 #define JIM_MODFILE_CAPS 0xFFFFFF00u
 /* Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276): none waits for the
  * owner. These are the ones that keep or change something on the unit, within the limits their services enforce: the

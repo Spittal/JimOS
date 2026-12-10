@@ -1198,7 +1198,10 @@ int jim_op1_usb_midi_send(const uint8_t message[3])
         return -1;
     }
     uint8_t *e = midi_out[midi_head & 63u];
-    e[0] = (uint8_t)(message[0] >> 4); /* cable 0; the code index is the status's kind for the 3-byte messages */
+    /* cable 0; the code index (USB MIDI 1.0, table 4-1) is the status's kind for the channel messages (8 to E: three
+     * bytes, or two for a program change and a channel pressure, the third 0), and 0xF, a single byte, for the
+     * real-time ones the core sends (the clock, start, continue, stop: E313) */
+    e[0] = (uint8_t)(message[0] >> 4);
     e[1] = message[0];
     e[2] = message[1];
     e[3] = message[2];
@@ -1218,9 +1221,16 @@ static void midi_poll(void)
         fifo_read(&USB_MIDI_FIFO, packet, count, sizeof packet);
         USB_MIDI_RXCSR = 0; /* RXPKTRDY cleared: the FIFO may take the next packet */
         for (unsigned i = 0; i + 3u < count && i + 3u < sizeof packet; i += 4u) {
+            /* USB MIDI 1.0, table 4-1: the code index says how many of the three bytes are the message's. The
+             * channel messages (8 to E; a program change and a channel pressure have two bytes), the two- and
+             * three-byte system common ones (2, 3: song position) and the single bytes (0xF: the clock, start,
+             * continue, stop) go to the core (E313), the bytes a message doesn't have as 0; system exclusive (4 to
+             * 7; 5 is also a one-byte system common message, which the core doesn't carry) is left out. */
             const unsigned cin = packet[i] & 0x0Fu;
-            if (cin >= 0x8u && cin <= 0xEu && cin != 0xCu && cin != 0xDu) { /* the 3-byte channel messages */
-                midi_in(packet[i + 1], packet[i + 2], packet[i + 3]);
+            const unsigned bytes = cin >= 0x8u && cin <= 0xEu ? (cin == 0xCu || cin == 0xDu ? 2u : 3u)
+                                   : cin == 0x2u ? 2u : cin == 0x3u ? 3u : cin == 0xFu ? 1u : 0u;
+            if (bytes && packet[i + 1] >= 0x80u) {
+                midi_in(packet[i + 1], bytes > 1u ? packet[i + 2] : 0u, bytes > 2u ? packet[i + 3] : 0u);
                 midi_received++;
             }
         }

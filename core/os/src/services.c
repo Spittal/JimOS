@@ -62,6 +62,9 @@ jim_play_style_status jim_service_play_style[2]; /* E283: the audio path's, publ
 jim_play_shapes jim_service_play_shapes MAIN_LOOP_DATA; /* E292: read when it changes: not in fast memory */
 jim_screen_status jim_service_screen MAIN_LOOP_DATA;
 jim_system_status jim_service_system MAIN_LOOP_DATA;
+/* E313: MIDI's: read by a module now and then, written by the main loop but `now` (the audio path's, once a block) */
+jim_midi_status jim_service_midi MAIN_LOOP_DATA;
+jim_midi_out jim_service_midi_out MAIN_LOOP_DATA;
 
 /* E257, E259: the tables that are a module's own, a set for each module given one: `who` is its place here + 1. A
  * module's set is its own from its first config until it is unloaded (jim_services_forget), and a freed one is taken
@@ -98,6 +101,8 @@ static struct {
     uint32_t output_next; /* ms: when to read the volume knob and the load again */
     uint32_t system_next; /* ms: when to ask how much memory is free again */
     uint32_t given_last;  /* the set taken last (given_for) */
+    uint32_t midi_asked;  /* E313: the midi service's requests taken this main-loop pass */
+    uint32_t midi_dropped; /* the core's own messages that found no room (jim_services_midi_counted) */
 } sv MAIN_LOOP_DATA;
 
 /* "1.2.3" as major << 16 | minor << 8 | patch. */
@@ -128,6 +133,8 @@ JIM_COLD static void starting_values(void)
     jim_service_system = (jim_system_status){ .os_version = JIM_OS_VERSION,
                                               .os_version_number = version_number(JIM_OS_VERSION),
                                               .abi = JIM_MODULE_ABI_VERSION };
+    jim_service_midi.listen = 0xFFFFu; /* E313: every channel is taken; the keys send on channel 1 */
+    jim_service_midi.send_channel = 0;
     sv.ready = 1;
 }
 
@@ -373,6 +380,139 @@ static const jim_play_style_service iso_play_style_tables[2] = {
     { &jim_service_play_style[0], iso_play_style_set, iso_play_style_set_curve, iso_play_style_set_tuning },
     { &jim_service_play_style[1], iso_play_style_set, iso_play_style_set_curve, iso_play_style_set_tuning }
 };
+
+/* ---- E313: MIDI (the capability "midi") ---- */
+
+/* A message a module asks to send, as the reducer's action carries it (the wire's bytes), or -1: not one a module may
+ * send. jim/module.h's table, read the other way. */
+JIM_COLD static int32_t midi_word(uint32_t kind, uint32_t channel, uint32_t number, int32_t value)
+{
+    uint32_t d1 = number, d2 = (uint32_t)value;
+    if (kind >= JIM_MIDI_CLOCK) { /* the clock, start, continue, stop: alone (the reducer refuses the others) */
+        return kind <= 0xFFu ? JIM_MIDI_ACTION(kind, 0, 0) : -1;
+    }
+    if (kind < JIM_MIDI_NOTE_OFF || kind > JIM_MIDI_BEND || channel > 15u) {
+        return -1;
+    }
+    if (kind == JIM_MIDI_BEND) {
+        if (value < -8192 || value > 8191) {
+            return -1;
+        }
+        d1 = (uint32_t)(value + 8192) & 0x7Fu;
+        d2 = (uint32_t)(value + 8192) >> 7;
+    } else if (kind == JIM_MIDI_PRESSURE) {
+        d1 = (uint32_t)value;
+        d2 = 0;
+    } else if (kind == JIM_MIDI_PROGRAM) {
+        d2 = 0;
+    }
+    if (d1 > 127u || d2 > 127u || value < -8192 || value > 8191) {
+        return -1;
+    }
+    return JIM_MIDI_ACTION(kind << 4 | channel, d1, d2);
+}
+
+/* A privileged module's: posted at once. From the main loop JIM_MIDI_SENDS_A_PASS a pass, all modules together, so
+ * the core's own requests keep their room in its queue; the audio path's queue is its own (16 a chunk). Not in fast
+ * memory, though process() may call it: a message now and then. */
+JIM_COLD static int midi_send(const jim_midi_service *midi, uint32_t kind, uint32_t channel, uint32_t number, int32_t value)
+{
+    const int32_t word = midi_word(kind, channel, number, value);
+    (void)midi;
+    if (word < 0 || !jim_state_midi_ok((uint32_t)word)) {
+        return -1;
+    }
+    if (!jim_audio_in_path()) {
+        if (sv.midi_asked >= JIM_MIDI_SENDS_A_PASS) {
+            return -1;
+        }
+        sv.midi_asked++;
+    }
+    return jim_audio_request(JIM_ACTION_HOST_MIDI_SEND, word);
+}
+
+/* An isolated module's: in its user mode, into its call's queue; counted and checked again after the call
+ * (jim_services_request). */
+JIM_COLD static int iso_midi_send(const jim_midi_service *midi, uint32_t kind, uint32_t channel, uint32_t number, int32_t value)
+{
+    const int32_t word = midi_word(kind, channel, number, value);
+    (void)midi;
+    return word >= 0 && jim_state_midi_ok((uint32_t)word) ? jim_isolate_request(JIM_ACTION_HOST_MIDI_SEND, word) : -1;
+}
+
+static const jim_midi_service midi_table = { &jim_service_midi, midi_send };
+static const jim_midi_service iso_midi_table = { &jim_service_midi, iso_midi_send };
+
+JIM_COLD void jim_services_midi_in(uint8_t status, uint8_t data1, uint8_t data2)
+{
+    jim_midi_message m = { .frame = jim_service_midi.now };
+    if (status >= 0xF0u) {
+        if (status == 0xF2u && data1 < 128u && data2 < 128u) {
+            m.bend = (int16_t)(data1 | data2 << 7);
+        } else if (status != 0xF8u && status != 0xFAu && status != 0xFBu && status != 0xFCu) {
+            return; /* not carried: system exclusive, time code, song select, tune request, sensing, reset */
+        }
+        m.kind = status;
+    } else {
+        if (status < 0x80u || data1 > 127u || data2 > 127u) {
+            return; /* not a message */
+        }
+        m.kind = status >> 4;
+        m.channel = status & 0x0Fu;
+        if (!(jim_service_midi.listen >> m.channel & 1u)) {
+            return;
+        }
+        switch (m.kind) {
+        case JIM_MIDI_NOTE_ON:
+            if (!data2) {
+                m.kind = JIM_MIDI_NOTE_OFF; /* the one thing folded: a note on with velocity 0 is a note off */
+            }
+            /* fallthrough */
+        case JIM_MIDI_NOTE_OFF:
+        case JIM_MIDI_POLY_PRESSURE:
+        case JIM_MIDI_CONTROL:
+            m.number = data1;
+            m.value = data2;
+            break;
+        case JIM_MIDI_PROGRAM:
+            m.number = data1;
+            break;
+        case JIM_MIDI_PRESSURE:
+            m.value = data1;
+            break;
+        default: /* JIM_MIDI_BEND */
+            m.bend = (int16_t)((int32_t)(data1 | data2 << 7) - 8192);
+            break;
+        }
+    }
+    const uint32_t n = jim_service_midi.received;
+    jim_service_midi.queue[n % JIM_MIDI_QUEUE] = m;
+    __asm__ volatile("" ::: "memory"); /* written before a reader on the audio path can see it */
+    jim_service_midi.received = n + 1u;
+}
+
+JIM_COLD int jim_services_midi_out(uint8_t message[3])
+{
+    jim_midi_out *out = &jim_service_midi_out;
+    const uint32_t tail = out->tail;
+    if (out->head == tail) {
+        return 0;
+    }
+    const uint32_t word = out->word[tail % JIM_MIDI_OUT];
+    __asm__ volatile("" ::: "memory");
+    out->tail = tail + 1u;
+    message[0] = (uint8_t)word;
+    message[1] = (uint8_t)(word >> 8);
+    message[2] = (uint8_t)(word >> 16);
+    return 1;
+}
+
+JIM_COLD void jim_services_midi_counted(uint32_t sent, uint32_t dropped)
+{
+    sv.midi_dropped += dropped;
+    jim_service_midi.sent += sent;
+    jim_service_midi.dropped = sv.midi_dropped + jim_service_midi_out.dropped;
+}
 
 static const jim_screen_service screen_table = { &jim_service_screen };
 static const jim_screen_set_service screen_set_table = { screen_set_safe_area };
@@ -755,6 +895,8 @@ static uint32_t capability_of(uint8_t type)
         return JIM_MODFILE_CAP_TIME_SET;
     case JIM_ACTION_HOST_PLAY_STYLE: /* (the whole row at once, _ALL, is the core's alone) */
         return JIM_MODFILE_CAP_PLAY_STYLE;
+    case JIM_ACTION_HOST_MIDI_SEND:
+        return JIM_MODFILE_CAP_MIDI;
     default:
         return 0;
     }
@@ -791,6 +933,19 @@ int jim_services_request(const jim_module *who, const jim_action *a)
         }
     } else if (needs == JIM_MODFILE_CAP_TIME_SET && !jim_date_packed_ok((uint32_t)a->value)) {
         return -1; /* E278: a queue written by hand: not a time the clock may be set to */
+    }
+    if (needs == JIM_MODFILE_CAP_MIDI) { /* E313: a queue written by hand: only a message a module may send, and
+                                           * from the main loop only so many a pass, as a privileged module's */
+        if (!jim_state_midi_ok((uint32_t)a->value)) {
+            return -1;
+        }
+        if (!jim_audio_in_path()) {
+            if (sv.midi_asked >= JIM_MIDI_SENDS_A_PASS) {
+                return -1;
+            }
+            sv.midi_asked++;
+        }
+        return jim_audio_request(a->type, a->value);
     }
     if (needs == JIM_MODFILE_CAP_PLAY_STYLE) { /* E283: its own channel's, by its type, whatever it wrote */
         const int channel = jim_services_style_channel(who->kind);
@@ -902,6 +1057,9 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     config->tracks = !(caps & JIM_MODFILE_CAP_TRACKS) ? 0
                      : m->kind == JIM_MODULE_TAPE && has_storage() ? &multitrack_song_table : &tracks_table;
     config->album = (caps & JIM_MODFILE_CAP_ALBUM) && m->kind == JIM_MODULE_RECORDER ? &album_table : 0;
+    /* E313: USB MIDI: what arrives and messages out. Every platform has the ring (the simulator's `midi` command
+     * fills it); where no USB MIDI is, nothing arrives and what is sent goes nowhere */
+    config->midi = caps & JIM_MODFILE_CAP_MIDI ? &midi_table : 0;
     if (config->motion && !jim_services_motion(m) && motion_count < MOTION) {
         motion_given[motion_count++] = m;
     }
@@ -923,6 +1081,7 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     config->screen_set = config->screen_set ? &iso_screen_set_table : 0;
     config->time_set = config->time_set ? &iso_time_set_table : 0;
     config->play_style = config->play_style ? &iso_play_style_tables[config->play_style->state->channel] : 0;
+    config->midi = config->midi ? &iso_midi_table : 0;
     for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue. The system's
                                              * list of what is installed stays (E288): the core's copies, and a
                                              * function that reads the core's constants, nothing of another module's */
@@ -1183,6 +1342,8 @@ JIM_COLD static void system_step(uint32_t now_ms)
 
 JIM_COLD void jim_services_tick(uint32_t now_ms)
 {
+    sv.midi_asked = 0; /* E313: a new pass, a new ration of sends */
+    jim_services_midi_counted(0, 0); /* and what the reducer dropped since */
     input_step();
     output_step(now_ms);
     screen_step();

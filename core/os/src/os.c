@@ -2253,10 +2253,11 @@ __attribute__((noinline)) JIM_COLD static void input_signals(void)
     jim_signal_set(JIM_SIGNAL_INPUT_ROUTE, in.route);
 }
 
-/* M7: a message for outside (the ring drops the newest when full). */
+/* M7: a message for outside (the ring drops the newest when full; E313: counted in the midi service's state). */
 static void midi_send(uint8_t status, uint8_t data1, uint8_t data2)
 {
     if ((uint8_t)(os.midi_out_head - os.midi_out_tail) >= 32u) {
+        jim_services_midi_counted(0, 1);
         return;
     }
     uint8_t *m = os.midi_out[os.midi_out_head & 31u];
@@ -2267,23 +2268,27 @@ static void midi_send(uint8_t status, uint8_t data1, uint8_t data2)
 int jim_os_midi_out(uint8_t message[3])
 {
     if (os.midi_out_head == os.midi_out_tail) {
-        return 0;
+        /* E313: then what modules asked to send (the midi service's requests, through the reducer) */
+        const int got = jim_services_midi_out(message);
+        jim_services_midi_counted((uint32_t)got, 0);
+        return got;
     }
     const uint8_t *m = os.midi_out[os.midi_out_tail & 31u];
     message[0] = m[0], message[1] = m[1], message[2] = m[2];
     os.midi_out_tail++;
+    jim_services_midi_counted(1, 0);
     return 1;
 }
 
-/* A MIDI note off for the note MIDI started, wherever it went. */
-static void midi_note_off(uint8_t note)
+/* A MIDI note off for the note MIDI started, wherever it went; `velocity`: its release velocity (E313). */
+static void midi_note_off(uint8_t note, uint8_t velocity)
 {
     const uint8_t at = os.midi_slot[note];
     if (!at) {
         return;
     }
     const jim_slot slot = (jim_slot)((at & 0x7Fu) - 1u);
-    const jim_event ev = { 0, JIM_EVENT_NOTE_OFF, note, 0, 0, 0 };
+    const jim_event ev = { 0, JIM_EVENT_NOTE_OFF, note, velocity, 0, 0 };
     if (at & 0x80u) {
         jim_audio_send_to(slot == JIM_SLOT_DRUM ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &ev);
     } else {
@@ -2298,12 +2303,21 @@ void jim_os_midi(uint8_t status, uint8_t data1, uint8_t data2)
     if (os.standby || os.splash) {
         return; /* the start screen: as the keyboard, nothing plays yet */
     }
+    jim_services_midi_in(status, data1, data2); /* E313: every message, for the modules that read the midi service */
+    if (status >= 0xF0u || data1 > 127u || data2 > 127u) {
+        return; /* the clock and the rest: delivered, nothing played */
+    }
     if (kind == 0x80u || (kind == 0x90u && data2 == 0)) {
-        midi_note_off(note);
+        midi_note_off(note, (uint8_t)(kind == 0x80u ? data2 : 0u));
+        return;
+    }
+    if (kind == 0xE0u) { /* E313: a pitch bend, to the instrument the keyboard plays: the 14 bits as Q15, exactly */
+        const jim_event ev = { 0, JIM_EVENT_BEND, 0, 0, 0, (q15)(((int32_t)(data1 | data2 << 7) - 8192) * 4) };
+        jim_audio_send_to(keyboard_channel(), 0, &ev);
         return;
     }
     if (kind == 0x90u) {
-        midi_note_off(note); /* the same note again: the old one ends first */
+        midi_note_off(note, 0); /* the same note again: the old one ends first */
         const jim_unit channel = keyboard_channel();
         const jim_slot slot = channel == JIM_UNIT_DRUM ? JIM_SLOT_DRUM : JIM_SLOT_SYNTH;
         const int via_effect = jim_os_note_is_on(channel);
@@ -2318,7 +2332,7 @@ void jim_os_midi(uint8_t status, uint8_t data1, uint8_t data2)
     }
     if (kind == 0xB0u && data1 == 123u) { /* all notes off */
         for (unsigned n = 0; n < 128u; n++) {
-            midi_note_off((uint8_t)n);
+            midi_note_off((uint8_t)n, 0);
         }
     }
 }
@@ -3212,7 +3226,8 @@ void jim_os_tick(uint32_t now_ms)
     }
     { /* a module whose screen moves by itself (a rolling tape): a frame every FRAME_MS while it is shown */
         const jim_module *module = mode_module(os.mode);
-        if (module && module->animating && (module->draw || module->visual) && !os.asleep && !os.standby && !os.settings &&
+        if (module && module->animating && (module->draw || module->visual || module->show) && !os.asleep &&
+            !os.standby && !os.settings &&
             !os.crash_lines && jim_module_call_animating(module, mode_state(os.mode))) {
             os.dirty = 1;
         }
@@ -3275,7 +3290,7 @@ void jim_os_power(int on, uint32_t now_ms)
             play((jim_key)(JIM_KEY_NOTE_0 + k), 0); /* every held note released */
         }
         for (unsigned n = 0; n < 128u; n++) {
-            midi_note_off((uint8_t)n); /* M7: and MIDI's */
+            midi_note_off((uint8_t)n, 0); /* M7: and MIDI's */
         }
         os.help = 0;
         os.shift = 0;

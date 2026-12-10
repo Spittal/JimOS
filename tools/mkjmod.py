@@ -88,12 +88,12 @@ DATA_GAP = 32
 CAPABILITIES = {"log": 0x100, "radio": 0x200, "power": 0x400, "time": 0x800, "input": 0x1000,
                 "output": 0x2000, "transport": 0x4000, "screen": 0x8000, "system": 0x10000, "screen-set": 0x20000,
                 "motion": 0x40000, "samples": 0x80000, "storage": 0x100000, "time-set": 0x200000,
-                "tracks": 0x400000, "play-style": 0x800000, "album": 0x1000000}
+                "tracks": 0x400000, "play-style": 0x800000, "album": 0x1000000, "midi": 0x2000000}
 # Every capability a manifest declares is given (ADR 0020, section 1 as amended 2026-12-09; E276). These keep or change
 # something on the unit, within the limits their services enforce (JIM_MODFILE_CAPS_CHANGING): the tools name them to
 # the owner at install.
 CHANGING = ("screen-set", "storage", "time-set")
-PLANNED = ("midi", "output-set")
+PLANNED = ("output-set",)
 # ---- what a module.json may hold, by type (ADR 0016; ADR 0020, section 3; the owner, 2026-12-09) ----
 #
 # The one table of it: tools/check_modules.py and mkjmod refuse a key the module's type doesn't have, `jimos module
@@ -156,7 +156,7 @@ TYPES = {
         place="A channel's sequencer place: the sequencer key in synth and drum mode; shift + it: the sequencers to "
               "choose from. Empty until one is chosen (the key takes the first).",
         keys={},
-        capabilities=("transport",),
+        capabilities=("transport", "midi"),
         calls="`init`, `handle_event` (the notes played), `notes` (once a chunk); `draw` or the kit's blocks; "
               "`save`, `load`."),
     "modulator": dict(
@@ -224,7 +224,7 @@ TYPES = {
               "recorder (the album) and the output: channels and tape, the mixer, the master's effects, the master "
               "secondary, then the click, the recorder, the output.",
         keys={},
-        capabilities=("output", "transport", "log"),
+        capabilities=("output", "transport", "midi", "log"),
         calls="`init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks, "
               "`idle`; `save`, `load` (kept with the setup). `process` is optional: with one it is given the "
               "master's stereo sound and returns it in place, every block, on silence too; without one it is a page "

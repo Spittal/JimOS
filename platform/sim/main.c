@@ -47,8 +47,9 @@
  *   jack [in] [out]             the jacks holding a cable from now (E198): "jack" alone none; "jack none": can't tell
  *   radio                       logs the pretend FM receiver's status (E212: stations at 88.1, 90.3, 93.7, 97.7, 101.6
  *                               and 106.8 MHz; a seek takes 300 ms)
- *   midi S D1 D2                a MIDI message from outside, hexadecimal bytes ("midi 90 3c 64": middle C on) (M7);
- *                               "midi out" prints what the keyboard sent since the last "midi out"
+ *   midi S [D1 [D2]]            a MIDI message from outside, hexadecimal bytes ("midi 90 3c 64": middle C on; M7;
+ *                               "midi b0 01 40": a controller, "midi c0 05", "midi f8": the clock; E313);
+ *                               "midi out" prints what the keyboard and the modules sent since the last "midi out"
  *   switch off|on            the power switch (E74)
  *   draw-cost US             each present claims to take US microseconds, as on a loaded unit (E89: frame pacing)
  *   cpu PERMILLE|none        the audio's load reads PERMILLE (of its time) from now, as if measured: the bottom bar's
@@ -60,7 +61,8 @@
  *   store put FILE PATH      a file (relative to the script; build:FILE beside jimos-sim) into the store at PATH (the
  *                            rest of the line; ADR 0009)
  *   expect store PATH        a file is in the store at PATH ("expect no store PATH": none)
- *   expect midi out S D1 D2  the next MIDI message the keyboard sent for outside (hexadecimal; M7)
+ *   expect midi out S D1 D2  the next MIDI message sent for outside: the keyboard's notes, then what modules asked
+ *                            the midi service to send (hexadecimal; M7, E313); "expect no midi out": none waits
  *   record PATH [screen] | record stop   the session as video frames from now (the USB plan's step 7, `jimos
  *                            record`): 30 a second on the virtual clock, raw RGB, 2948 x 1064 each: the screen at 2x
  *                            in a plain drawing of the unit laid out as the OP-1, the keys lit while held, an encoder
@@ -1289,10 +1291,14 @@ static void run_line(char *line)
         fflush(stdout);
     } else if (!strcmp(command, "midi") && a) {
         const char *d1 = strtok(NULL, " \t"), *d2 = d1 ? strtok(NULL, " \t") : NULL;
-        if (!d1 || !d2) {
-            bad_command("midi STATUS DATA1 DATA2 (hexadecimal), or midi out, not '%s'", a);
+        const unsigned long status = strtoul(a, 0, 16);
+        /* E313: a message with fewer bytes (a program change "midi c0 05", the clock "midi f8") has the rest 0, as
+         * the unit's USB code hands them over */
+        const unsigned needs = status >= 0xF8ul ? 0u : (status & 0xF0ul) == 0xC0ul || (status & 0xF0ul) == 0xD0ul ? 1u : 2u;
+        if ((needs > 0u && !d1) || (needs > 1u && !d2)) {
+            bad_command("midi STATUS [DATA1 [DATA2]] (hexadecimal), or midi out, not '%s'", a);
         }
-        jim_os_midi((uint8_t)strtoul(a, 0, 16), (uint8_t)strtoul(d1, 0, 16), (uint8_t)strtoul(d2, 0, 16));
+        jim_os_midi((uint8_t)status, (uint8_t)(d1 ? strtoul(d1, 0, 16) : 0ul), (uint8_t)(d2 ? strtoul(d2, 0, 16) : 0ul));
     } else if (!strcmp(command, "jack")) {
         jacks = 0;
         for (const char *j = a; j; j = strtok(NULL, " \t")) {
@@ -1502,6 +1508,13 @@ static void run_line(char *line)
                 char got[16];
                 snprintf(got, sizeof got, "%02x %02x %02x", m[0], m[1], m[2]);
                 fail("midi out was %s, wanted %s", got, rest + 4);
+            }
+        } else if (!strcmp(a, "no") && rest && !strcmp(rest, "midi out")) { /* E313: nothing waits to go out */
+            uint8_t m[3];
+            if (jim_os_midi_out(m)) {
+                char got[16];
+                snprintf(got, sizeof got, "%02x %02x %02x", m[0], m[1], m[2]);
+                fail("midi out was %s, wanted none%s", got, "");
             }
         } else if ((!strcmp(a, "log") && rest) || (!strcmp(a, "no") && rest && !strncmp(rest, "log ", 4))) {
             const int want = !strcmp(a, "log");
