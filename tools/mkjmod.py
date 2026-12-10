@@ -253,7 +253,7 @@ def type_problems(manifest: dict) -> list[str]:
     has = ", ".join(mine) if mine else "no settings of its own"
     problems = []
     for key in manifest:
-        if key in known:
+        if key in known or key == "computed":  # "computed": `jimos module build`'s own addition to the checked manifest
             continue
         owners = [t for t, d in TYPES.items() if key in d["keys"]]
         if key in mine:
