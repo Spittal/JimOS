@@ -183,9 +183,10 @@ TE-BOOT in op1emu.
   - a module to load into RAM (ADR 0018: `jimos module push`, the file
     staged with request 4's chunks, then request 15 with its length and
     CRC-32; the core links it against its exported API and the main loop
-    loads it into SDRAM, `platform/op1/src/os_main.c`; value 0x7E58 instead
-    of 0x7E57: that copy loads privileged; 0x7E59: it is granted the Asked
-    capabilities named, S10);
+    loads it into SDRAM, `platform/op1/src/os_main.c`; value 0x7E57 and no
+    other: 0x7E58 and 0x7E59, which loaded a copy privileged or with granted
+    capabilities, are refused since E276. The file runs as its manifest
+    says, S10);
   - input events;
   - the storage's files (M6, the owner's approval, 2026-12-03: "yup!" to a
     backup and restore over USB; ADR 0011, 2026-12-04: the storage is files):
@@ -206,8 +207,10 @@ TE-BOOT in op1emu.
     unit into the installed image (tested, E45).
   - An image run from RAM is built with the same rules compiled in, and
     must have a passing gate record for its exact bytes.
-  - A module can only call the core's exported API, which has no I²C, NAND
-    or OTP access.
+  - A module can only link against the core's exported API, which has no
+    I²C, NAND or OTP access. Isolated, that and user mode are a fence. A
+    module whose manifest says privileged is not fenced (S10): push one only
+    if you'd build its source into the image.
   - Commands go only to a device answering as JimOS (1209:0001).
 
   A RAM run is a warm start. It inherits the chips' state from the image
@@ -433,61 +436,81 @@ from this project.
   - `tools/check_safety.py` (forbidden file types, OTP-sized dumps);
   - review.
 
-### S10. Module files: isolated unless privileged (accepted 2026-12-08: ADR 0019)
+### S10. Module files: isolated unless the manifest says privileged (ADR 0019, 0020; amended 2026-12-09)
 
-The owner, 2026-12-08: "This is fine." Every module is a file (ADR 0018). A
-module file runs **isolated** unless the owner granted it **privileges**;
-then it runs as JimOS's own code does.
+Every module is a file (ADR 0018). A module file runs **isolated** unless
+its manifest says `"privileged": true`; then it runs as JimOS's own code
+does. Accepted 2026-12-08 with an owner's grant in front of privileges, and
+of two capabilities since E273. The owner removed both grants on 2026-12-09
+(E276):
 
-- **Privileges are the owner's to give.** A manifest may only ask
-  (`"privileged": true`). The grant is one of: `jimos module install
-  --privileged`, `jimos module grant ID`, or a yes on the unit when a module
-  asking for them first loads (no answer is a no). JimOS's default set ships
-  granted. While developing, `jimos module push --privileged` (S5's developer
-  command, from the owner's computer) grants the pushed copy alone: said in
-  the log, never stored, forgotten at power-off or the next push (E237).
-- **A grant is a file's.** It names the module's id and its file's CRC-32, in
-  the storage's `system/privileged`. A file replaced, even with the same id,
-  runs isolated until granted again. `jimos module revoke ID` takes a grant
-  back.
-- **Three tiers** (ADR 0020, section 1; E273). What a file may use is what
-  its manifest declares, by tier:
-  - **Open** capabilities read, or ask the core for something harmless
-    (the log, the time, the transport, the input, the screen's size, the
-    unit's motion, the sample library): given as declared.
-  - **Asked** capabilities keep something on the unit or change it for
-    everyone (`storage`, `screen-set`): the owner grants each by itself,
-    `jimos module install --grant storage` or `jimos module grant ID --grant
-    storage`. A line of `system/privileged` is `grant <crc> <id> storage
-    screen-set`, or `<crc> <id> privileged`; the older `<crc> <id>` still
-    means privileged. A capability's line starts with `grant` so that a
-    JimOS from before E273, which reads a line starting with a CRC as
-    privileges, skips it: a line starting with a CRC grants privileges or
-    nothing. `jimos module push --grant` grants the pushed copy
-    alone, as `--privileged` does (S5's developer command: request 15's
-    value 0x7E59 and a word of capabilities, of which the unit keeps only
-    the Asked ones). Ungranted, the service is null: the module loads, and
-    the log says what it wasn't given. Granting is not done on the unit; its
-    stack page only shows the grants.
-  - **Privileged** is everything, as above.
+- on capabilities: "just asking for the grant in the manifest file is good
+  enough. I don't think I need to manually grant it when I install ... a
+  little bit too much security for a casual user to worry about."
+- on privileges: "I actually think that privileged should also just be in
+  the manifest. I think it's totally fine. For the user to read that in a
+  description of the module before they download and install it ... only
+  request privilege access if you absolutely need to, I think it should be
+  treated just like grants and just be privileged: true. But [as] in Docker,
+  it should be highly advised against if you don't need it."
+- on the storage's limits: "let's just not set storage limits unless it
+  becomes a problem. Just drop that whole idea."
 
-  An isolated module with every Asked grant still runs in user mode and
-  reaches no MMR. What each grant adds:
+What is true now:
+
+- **A file has what its manifest declares, however it arrives:** `jimos
+  module install`, `jimos module push`, or a `.jmod` copied into `modules/`
+  in disk mode. Nothing on the unit asks and nothing is kept: the storage's
+  `system/privileged` is no longer read or written, and `--privileged`,
+  `--grant`, `jimos module grant` and `revoke`, the question on the unit and
+  request 15's values 0x7E58 and 0x7E59 are gone.
+- **The owner's protection is reading what a module declares before
+  installing it.** `jimos module install`, `info` and `list` print it:
+  privileged first and in capitals, with the author's reason when the
+  manifest gives one (it is optional), then the capabilities that change the
+  unit or keep something on it. The stack's second page shows the same on
+  the unit. A file copied in by hand in disk mode is shown by nothing before
+  it loads.
+- **Privileged is unfenced. This rule does not protect the unit from a
+  privileged module.** It runs in supervisor mode: every MMR, every byte of
+  memory, the NAND controller, OTP, the I²C and the pins are in its reach,
+  and a fault in it restarts the unit.
+  - The file's check (below) still runs on it and stops the plain cases,
+    but it can't see an address computed at run time, so against a
+    privileged module it protects nothing.
+  - S1-S9 bind JimOS's own modules, the ones in this tree: `check_safety.py`
+    reads `modules/` as it reads the core. **Nothing on the unit enforces
+    S1-S9 against a third party's privileged file.** Such a file can break
+    either goal: push a chip past its limits, or erase TE-BOOT. Installing
+    one is trusting its author as you trust this repository.
+  - So it is highly advised against. A module declares it only when its
+    kind can't run isolated yet (a tape, a mixer, a recorder, a utility;
+    ADR 0019), `jimos module check` and the build warn when a module that
+    could run isolated declares it, and a module that needs it and doesn't
+    declare it is refused, with the reason. Of JimOS's default set seven
+    declare it, each with its reason; the rest run isolated.
+- **A capability is a service of the core's** (ADR 0020). A module has only
+  the services its manifest declares; every other is null. An isolated
+  module with every capability still runs in user mode and reaches no MMR:
+  the core carries out each request and checks it. Two change the unit for
+  everyone or keep something on it:
   - `storage` (E270): files in its own folder, `data/<its id>/`, through the
     core's store (ADR 0011), carried out by the core in the main loop after
     the module's call. The folder's name is the core's; the file's name is
     checked by the store's rule (no slash, no leading dot, 24 characters),
-    so no request reaches another folder. A file is at most 32 KB, a folder
-    32 files and 256 KB, a read 8192 bytes, two requests a callback. An
-    isolated module's pointer must lie in its own memory. Writes and removes
-    are rationed by the core, 16 at once and one more every 4 seconds
-    (21600 a day at most), because the flash wears; the figures are the
-    owner's to set.
+    so no request reaches another folder, `system/` or TE-BOOT's files. An
+    isolated module's pointer and length must lie in its own memory. A read
+    is at most 8192 bytes, two requests a callback, asked only from the main
+    loop's callbacks. **There is no size limit and no ration of writes**
+    (E270's 32 KB a file, 32 files, 256 KB a module and 16 writes then one
+    every 4 seconds are gone, by the owner's decision above). So a module
+    with `storage` can fill the storage, and can wear the flash by writing
+    without pause. Neither touches goal B: its writes reach the NAND only
+    through S3's driver, blocks 132-4095. Goal A's concern is the flash's
+    life: what a module that never stops writing costs it has not been
+    measured.
   - `screen-set`: the safe area, checked by the core (never less than half
     the screen), kept until the next start.
-- **No module reaches the grants.** The storage service never opens
-  `system/`; no other service writes a file. Isolated, it writes only its
-  own memory.
 - **Isolated, it runs in user mode** (PRM rev 2.2 ch. 3). Every callback the
   core makes into it is an isolated call (`platform/op1/src/isolate_entry.S`),
   made only at the loader's entry points (`core/os/src/modules.h`). In user
@@ -536,18 +559,23 @@ then it runs as JimOS's own code does.
   with the reason: a protected instruction, a system register, an MMR's
   address, a jump out of its own code, a relocation that patches anything
   but its own field. **This is a first line, never the protection:** it
-  can't see an address computed at run time. User mode and the CPLBs above
-  are what hold, checked file or not.
+  can't see an address computed at run time. For an isolated module, user
+  mode and the CPLBs above are what hold, checked file or not. For a
+  privileged one nothing holds.
 - **What the core restores** after every call:
   - the loop and circular-buffer registers;
   - CYCLES (writable in user mode, p21-29; S8's waits count on it);
   - the stack of a call it preempted (E222).
-- **Privileged**, a module runs in supervisor mode with no fence. The owner's
-  grant is the review: grant only what you'd build into the image.
+- **Privileged**, a module runs in supervisor mode with no fence (above).
+  Reading its manifest, and trusting its author, is the review: install only
+  what you'd build into the image.
 - **Enforced by:**
   - the user-mode call and its handlers (`platform/op1/src/isolate_entry.S`,
     `isolate.c`, `crash_entry.S`), the CPLB tables (`cache.c`);
-  - the loader (`core/os/src/modules.c`, `isolate.c`, `privilege.c`), the
+  - the loader (`core/os/src/modules.c`, `isolate.c`), the services
+    (`core/os/src/services.c`, `modstore.c`; `tests/test_services.c`,
+    `tests/test_modstore.c`: a path that escapes, a pointer outside the
+    module's memory, a forged request, an undeclared capability), the
     file's check (`core/os/src/modfile.c`, `tools/mkjmod.py`; its bad files:
     `tools/test_modcheck.py`, in `scripts/check.sh`) and the list's check
     (`core/gfx/src/list.c`);
