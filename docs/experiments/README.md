@@ -12071,3 +12071,103 @@ master's eq 16, mixer 20, recorder 11, tempo 9), against 106 read from the insta
 had the library as the input and no line for the master's EQ: the two aren't the same setup, so this is a reading,
 not a comparison. Not heard: no note was played, so the play style's effect on the sound is confirmed only in the
 simulator and the Blackfin tests.
+
+## E300: The master secondary; no master-bus effect; mixer mode's keys (2026-12-09, types lane)
+
+**The owner (2026-12-09), replacing part of E280:** "on master, three should just be the effects rack. Four should
+be modulators. Two should be a type of module called master secondary. And I think what I want to put in there is
+nothing right now but is open for whatever module developers want to do. So get rid of this idea of the master bus
+effect because we already have an effects list ... it was stupid in the first place."
+
+**Removed.**
+- The effect settings `"master-bus"` and `"effect-list"`: `tools/mkjmod.py`'s `TYPES` has no key for any type now,
+  so `mkjmod`, `check_modules` and `jimos module check` refuse both as unknown fields (`check_modules --self-test`).
+  The header's bits 2 and 3 are written 0 and not read (`JIM_MODFILE_MASTER_BUS`, `_NO_EFFECT_LIST`, `_SETTINGS`
+  gone). `jim_os_module_settings` is gone, and with it the system service's `settings` word and
+  `JIM_SYSTEM_MASTER_BUS`, `JIM_SYSTEM_NO_EFFECT_LIST` (nothing read them: the stack didn't).
+- The master bus's place, its page and its list, `put`'s refusal by setting, and the rule that filled the place at
+  start. `modules/eq/module.json` loses the key: the EQ is an effect as any other, offered in every effects list.
+- **The EQ is put nowhere by default.** `apply_defaults` fills the fixed places (tape, mixer, the two instruments
+  and their play-style pages, clock, recorder, input) and no chain: **a fresh unit's master rack is empty**, as the
+  channels' racks are. The owner adds the EQ to the master's rack or a channel's from the effects list (shift + T3).
+
+**Built.**
+- **The type `master-secondary`** (kind 14). The master's place 0 takes one, and nothing else; nothing fills it.
+  Its contract (docs/modules.md, "The master secondary"; ADR 0020, section 3, amended): a page in mixer mode as any
+  module's (its `draw()` or the kit's blocks, parameters, taps, keys, `idle()`, `save`/`load` kept with the setup,
+  any capability, isolated); it needs `init`, `handle_event`, and `draw` or a named first parameter. `process()` is
+  optional: with one, the core gives it the master's stereo sound in place **after the master's effects rack and
+  before the click, the recorder and the output's meter**; without one it is a page only and the audio path never
+  calls it. The order in `jim_os_audio`: channels (source, inserts), summed; the multitrack and the mixer; the
+  master's effects 1..n; the master secondary; + the click; the recorder; the output's peak.
+- **Mixer mode's keys:**
+
+  | Mode | T1 | shift + T1 | T2 | shift + T2 | T3 | shift + T3 | T4 | shift + T4 |
+  |---|---|---|---|---|---|---|---|---|
+  | synth, drum | the instrument | the sound browser | the play style | the play styles | the effect shown | the effects list | the modulator shown | the modulators list |
+  | mixer | the mixer | the mixers | the master secondary | the master secondaries, "none" first | the master's effect shown (its rack) | its effects list | its modulator shown | its modulators list |
+
+  T2 with none installed: the standard "no ... installed" page ("no secondary installed", how to add modules).
+  With some installed and none chosen: "no secondary" and shift + 2 for the list, as an empty rack's page. The
+  list's first row is "none" (in use while the place is empty): an orange click on it empties the place. The slot
+  lists had no such row until now; this is the first place that is optional.
+- **The guide (v2.2), chapter 9** (as E280 read it): T1 mixer, T2 EQ, T3 master effect, T4 master out. JimOS's T1
+  and T3 follow it (T3 a rack, not one effect); T2 and T4 are the owner's choice above.
+- `modules/trim`: the example and the test fixture, a level on the master (its page the kit's blocks from one
+  parameter, bit-transparent at the top), not in the default set. `jimos module new NAME --kind master-secondary`
+  writes a working one (the scaffold's effect code under the new kind; `jimos sdk check` builds it for the unit).
+  The stack shows a master secondary with the mixer; `jimos module info` and `list` name the type.
+- A setup saved while the master's place 0 held an effect (E280 to E291) names `org.jimos.eq` there: it is left
+  out without the "not installed" notice (it is installed, only no longer of that place's type). Read, not
+  tested: no session has such a file.
+
+**Measured** (`bench_os_audio`; simulator cycles: compiled code in L1, an instruction-level estimate with no cache,
+SDRAM or stall model; a 128-frame block, 1,161,000 cycles of audio time):
+
+| Case | before (af1e159) | after |
+|---|---|---|
+| one channel heard | 4825 | 4817 |
+| two channels heard | 6546 | 6538 |
+| two, and the platform's input | 7919 | 7911 |
+| the same, a near-free effect on the silent input channel | 10205 | 10197 |
+| the same, a master secondary that is a page only (no `process()`) | | 10237 |
+| the same, a master secondary whose `process()` copies its input | | 10957 |
+
+- **The empty place costs nothing**: 8 cycles a block less than before (the same test of the place, after the rack
+  instead of before it, marked unlikely; the difference is the compiler's layout). A page-only module costs 40
+  cycles a block (one read of its descriptor a chunk); one whose `process()` copies its input 760 a block, the copy
+  included.
+- **The idle cost saved: the flat EQ**, 1193 cycles a 32-frame block (`bench_effect`, measured again here, the same
+  figure as E282's: 0.41 % of the audio time), which every unit paid from E280 whether or not the EQ was ever
+  opened; and its memory, 624 bytes of fast memory (status-system.png: 3.2 KB free of 6.1, 2.6 before) and 12 KB of
+  big memory. On the unit E291 read the master's EQ at 16 per mille of the load with nothing playing (isolated, in
+  SDRAM through the caches): that line should be gone (a unit check below).
+- L1 and the stack are what they were: code 45,856 of 49,152 bytes, data A 15,612, B 15,908; the stack's worst case
+  3676 of 4080, 404 free against the margin of 400.
+
+**Tests.** `test_graph` (`test_master_secondary`: what the place refuses, after the rack, a page-only one, emptied);
+`modules/trim/tests` (golden, block-size invariance, bit-transparent at the top; host and Blackfin simulator);
+`tests/ui/master_secondary.jss` (none installed; one installed and not chosen; the list with "none"; its page; a
+held note silenced by it and back; help; "none"; its file removed: the empty page again); `m5_pages.jss` and
+`stack_runs.jss` follow. `check_modules --self-test`: the two keys are unknown fields for an effect and for a synth.
+
+**Goldens.** New: `master-secondary-none`, `-keys` (mixer mode's help: 1 mixer, 2 secondary, 3 effects, 4 mods,
+shift + each its list), `-empty`, `-list`, `-trim`, `-help`. Changed: `stack-all.png` (the EQ's tower moved: it is
+listed with the effects in their order, no longer first as the module at the master's place) and
+`status-system.png` (fast memory 3.2 KB free, 2.6 before: the EQ's state isn't taken at start). **No audio golden
+hash changed**: the EQ was bit-transparent while flat, and no session or test turned the master-bus EQ's bands.
+
+**Not done on the unit** (another lane holds it). To check there:
+1. Mixer mode, T2: "no secondary installed" with the two lines on how to add modules; every key harmless.
+2. Shift + T2: the same page under "master / secondary"; a blue click goes back.
+3. T3: "master / no effects" on a fresh setup (no EQ anywhere); shift + T3: the effects list, the EQ among them;
+   added, it shows and sounds as before.
+4. T4: the master's modulators; shift + T4 their list. T1: the mixer; shift + T1: the mixers.
+5. Help on an empty rack in mixer mode: the four keys' lines (the "2: secondary" label is the tightest: it ends
+   one pixel before key 3's icon in the simulator).
+6. The log's load with nothing playing: no line for the master's eq (16 per mille in E291), and the total lower by
+   about that.
+7. `jimos module install modules/trim --target device`: T2 says "no secondary" and points at the list; shift + T2
+   lists "none" and "trim"; chosen, its level turned to 0 silences the output and the album's recording; "none"
+   empties the place; removed (`jimos module remove`), T2 is the "no secondary installed" page again.
+8. A unit whose setup was saved by an E280 to E291 image: it starts without a "not installed: eq" notice.

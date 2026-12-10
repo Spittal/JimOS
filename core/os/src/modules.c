@@ -50,7 +50,7 @@ typedef struct {
     uint8_t disk;   /* from the modules folder: unloaded when its file goes */
     uint8_t privileged; /* ADR 0019: its manifest declares it (it runs as built in), or isolated */
     uint32_t caps;      /* ADR 0020: what its file's manifest declares: the capabilities (JIM_MODFILE_CAP_*:
-                         * declared is given) and its type's settings (JIM_MODFILE_SETTINGS) */
+                         * declared is given) */
     uint32_t version;   /* its file's (major << 16 | minor << 8 | patch): the system service's */
     uint8_t seen;   /* found by the scan under way */
     char path[JIM_STORE_PATH_MAX + 1u]; /* its file in the modules folder */
@@ -180,12 +180,6 @@ JIM_COLD static int requests_of(const jim_module *m, uint32_t *out)
         }
     }
     return 0;
-}
-
-JIM_COLD uint32_t jim_os_module_settings(const jim_module *m)
-{
-    uint32_t requests = 0;
-    return requests_of(m, &requests) ? requests & JIM_MODFILE_SETTINGS : 0u;
 }
 
 JIM_COLD uint32_t jim_os_module_declared(const jim_module *m)
@@ -466,7 +460,7 @@ JIM_COLD static int load_from(const void *file, uint32_t bytes, const char *orig
     mods.entering = no ? 0 : m; /* ADR 0020: what its file declares, given from its first config */
     /* E276 (ADR 0020, section 1 as amended): a capability its manifest declares is given, however the file came and
      * whether it runs isolated or privileged. Each service's own limits are the protection (services.c). */
-    mods.entering_caps = no ? 0u : f.requests & (JIM_MODFILE_CAPS | JIM_MODFILE_SETTINGS);
+    mods.entering_caps = no ? 0u : f.requests & JIM_MODFILE_CAPS;
     mods.entering_version = f.version;
     if (!no && enter(m, block, handle, release, origin, f.crc, path, privileged, mods.denied, sizeof mods.denied) != 0) {
         no = mods.denied;
@@ -932,10 +926,9 @@ __attribute__((noinline)) JIM_COLD static void seed_run(void) /* its frame off t
 /* The fixed places filled once the modules folder has been read, before the saved setup comes back (which replaces
  * them). The OS names no module (the owner, 2026-12-09; ADR 0018, "The fixed places"): each place takes the first
  * installed module of its kind, in the order the modules were read (the folder's, or the image's payload); a channel's
- * source the first instrument of that channel (a synth the synth channel's, a drum the drum channel's); the master
- * bus's place (the master's place 0, E280) the first effect whose manifest says "master-bus". The chains (effects,
- * modulators, note effects) start empty. The
- * multitrack first, so the mixer finds its tracks. After each later reading, and after a module pushed into RAM, an
+ * source the first instrument of that channel (a synth the synth channel's, a drum the drum channel's). The chains
+ * (effects, modulators, note effects) start empty, the master's too, and so does the master secondary's place (the
+ * master's place 0, E300: the owner chooses one, or none). The multitrack first, so the mixer finds its tracks. After each later reading, and after a module pushed into RAM, an
  * empty place is filled so too (a synth installed into an empty JimOS plays at once); a place that has a module is
  * never touched, so a choice the owner made stays. The input (E265) is the inputs list's first row (os.c's
  * use_source(0)): on the unit the OS starts before the folder is read, so its own first choice finds none. */
@@ -949,7 +942,7 @@ JIM_COLD static void apply_defaults(int first)
         { JIM_UNIT_TAPE, JIM_MODULE_TAPE, "the tape" },       { JIM_UNIT_MIXER, JIM_MODULE_MIXER, "the mixer" },
         { JIM_UNIT_SYNTH, JIM_MODULE_SYNTH, "the synth" },    { JIM_UNIT_DRUM, JIM_MODULE_DRUM, "the drum" },
         { JIM_UNIT_CLOCK, JIM_MODULE_CLOCK, "the clock" },    { JIM_UNIT_RECORDER, JIM_MODULE_RECORDER, "the album" },
-        { JIM_UNIT_INPUT, JIM_MODULE_INPUT, "the input" },    { JIM_UNIT_MASTER, JIM_MODULE_EFFECT, "the master bus" },
+        { JIM_UNIT_INPUT, JIM_MODULE_INPUT, "the input" },
     };
     mods.arrived = 0;
     for (unsigned c = 0; c < 2u; c++) { /* E283: each channel's play-style page (T2): the first installed of its type */
@@ -971,12 +964,6 @@ JIM_COLD static void apply_defaults(int first)
         if (source) {
             const jim_module *const *list;
             m = jim_os_instruments(unit, &list) ? list[0] : 0;
-        } else if (unit == JIM_UNIT_MASTER) {
-            static const jim_module *effects[32];
-            const unsigned n = jim_audio_catalogue_of(JIM_MODULE_EFFECT, effects, 32u);
-            for (unsigned k = 0; k < n && !m; k++) {
-                m = (jim_os_module_settings(effects[k]) & JIM_MODFILE_MASTER_BUS) ? effects[k] : 0;
-            }
         } else {
             const jim_module *list[1];
             m = jim_audio_catalogue_of(places[i].kind, list, 1u) ? list[0] : 0;

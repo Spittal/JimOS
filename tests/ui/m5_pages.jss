@@ -160,18 +160,18 @@ press t3
 expect ui bar.crumbs == master / no effects
 press t1
 expect ui bar.crumbs == master / mixer
-press t2             # E280: the master bus's place, filled at start with the first effect made for it (the EQ)
-expect ui bar.crumbs == master bus / eq
+press t2             # E300: the master secondary's place: nothing ships in it (tests/ui/master_secondary.jss)
+expect ui bar.crumbs == secondary
+expect ui empty == no secondary installed
 press t1
 expect ui bar.crumbs == master / mixer
 down shift
-press t2             # shift + T2: the effects the master bus can hold
+press t2             # shift + T2: the master secondaries installed: none
 up shift
-expect ui bar.crumbs == master / master bus
-expect ui list.selected == eq
-expect ui list.value == in use
-press enc4           # an orange click: used, its page
-expect ui bar.crumbs == master bus / eq
+expect ui bar.crumbs == master / secondary
+expect ui empty == no secondary installed
+press enc1           # a blue click: back
+expect ui bar.crumbs == master / mixer
 down shift
 press t1             # shift + T1: the mixers
 up shift
@@ -183,7 +183,7 @@ expect ui bar.crumbs == master / mixer
 down shift
 press t3
 up shift
-press enc4           # add new effect: the EQ goes in an effects list too ("effect-list", true unless it says no)
+press enc4           # add new effect: the EQ is an effect as any other (E300), added from the effects list
 turn enc4 1          # eq
 press enc4
 expect ui bar.crumbs == master / 1/1 eq

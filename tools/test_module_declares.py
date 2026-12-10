@@ -81,7 +81,8 @@ def main() -> int:
           1 | mk.CAPABILITIES["log"] | mk.CAPABILITIES["screen-set"])
     # what can't run isolated (jim_isolate_unsupported), and the warning for a privilege not needed
     check("no kind needs privileges (E288)", mk.PRIVILEGED_KINDS == ())
-    for kind in ("synth", "effect", "input", "note", "modulator", "clock", "tape", "mixer", "recorder", "utility"):
+    for kind in ("synth", "effect", "input", "note", "modulator", "clock", "tape", "mixer", "recorder", "utility",
+                 "master-secondary"):
         check(f"{kind} runs isolated", not mk.needs_privileges(kind))
         check(f"{kind}: warned when privileged", bool(mk.privileged_warning({"privileged": True}, kind)))
         check(f"{kind}: no warning when isolated", mk.privileged_warning({}, kind) is None)

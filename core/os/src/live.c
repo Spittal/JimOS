@@ -41,7 +41,7 @@ static struct {
 } live;
 
 /* The places kept beside the sounds: each channel's note effect, the clock, the mixer and the tape (its settings),
- * the master bus's effect (E280) and each channel's play-style page (E283). */
+ * the master secondary (E300) and each channel's play-style page (E283). */
 static const struct {
     uint8_t unit, place;
 } places[] = { { JIM_UNIT_SYNTH, JIM_NOTE_PLACE }, { JIM_UNIT_DRUM, JIM_NOTE_PLACE }, { JIM_UNIT_CLOCK, 0 },
@@ -325,8 +325,8 @@ JIM_COLD static const jim_module *module_named(jim_unit unit, unsigned place, co
         return now;
     }
     const jim_module *list[16];
-    const uint32_t kinds[5] = { JIM_MODULE_NOTE, JIM_MODULE_CLOCK, JIM_MODULE_EFFECT, JIM_MODULE_SYNTH_PLAY_STYLE,
-                                JIM_MODULE_DRUM_PLAY_STYLE };
+    const uint32_t kinds[5] = { JIM_MODULE_NOTE, JIM_MODULE_CLOCK, JIM_MODULE_MASTER_SECONDARY,
+                                JIM_MODULE_SYNTH_PLAY_STYLE, JIM_MODULE_DRUM_PLAY_STYLE };
     for (unsigned k = 0; k < 5u; k++) {
         const unsigned n = jim_audio_catalogue_of(kinds[k], list, 16u);
         for (unsigned i = 0; i < n; i++) {
@@ -392,7 +392,12 @@ JIM_COLD static void restore(uint32_t bytes)
                         jim_hal_log(JIM_LOG_WARN, "live", "a module's settings couldn't be loaded");
                     }
                 } else if (!e) {
-                    jim_modules_missing("a module of the saved setup", m->id); /* its place left empty */
+                    /* its place left empty. Said only of a module that isn't installed: one that is, but no longer
+                     * of this place's type, is nothing missing (a setup saved while the master's place 0 held an
+                     * effect, E280 to E291: E300) */
+                    if (!jim_audio_find(m->id)) {
+                        jim_modules_missing("a module of the saved setup", m->id);
+                    }
                 } else if (jim_os_put_loaded(unit, place, e, m->values, m->state, m->state_bytes, m->state_version) ==
                                0 &&
                            place == JIM_NOTE_PLACE) {

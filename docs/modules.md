@@ -62,13 +62,13 @@ Someone with a JimOS checkout makes one:
 `jimos sdk export --help` lists what it holds. From then on, you need no JimOS source tree:
 
 ```sh
-~/jimos-sdk/bin/jimos-module new hum                 # a synth in ./hum (--kind effect for an effect; NAME [DIR])
+~/jimos-sdk/bin/jimos-module new hum                 # a synth in ./hum (--kind effect, --kind master-secondary; NAME [DIR])
 ~/jimos-sdk/bin/jimos-module test hum                # its tests, on this computer
 ~/jimos-sdk/bin/jimos-module build hum               # hum/build/com.example.hum-0.1.0.jmod (the unit's) and .sim.jmod
 ~/jimos-sdk/bin/jimos-module info hum/build/com.example.hum-0.1.0.jmod   # its header: kind, sizes, stack, capabilities
 ```
 
-In a checkout, `./jimos module new hum [--kind effect] [DIR]` does the same, and `./jimos module build|test|info DIR`
+In a checkout, `./jimos module new hum [--kind effect|master-secondary] [DIR]` does the same, and `./jimos module build|test|info DIR`
 hand a folder outside `modules/` to the SDK.
 
 `new` writes a module that works from the first build:
@@ -153,13 +153,14 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
 ## The manifest by type
 
 A module has one **type** (its `kind`; ADR 0020, section 3: the owner, 2026-12-09). The type says where the core puts
-the module and what it calls; a few types have settings of their own, plain keys in `module.json`. There are no flags
-and no roles: what the core must know before it calls a module is its type, its type's settings and its capabilities,
-all from `module.json` (they travel in the `.jmod` file's header).
+the module and what it calls. There are no flags and no roles: what the core must know before it calls a module is
+its type and its capabilities, all from `module.json` (they travel in the `.jmod` file's header). A type may have
+settings of its own, plain keys in `module.json`; none has one today (an effect's `"master-bus"` and `"effect-list"`
+of E280 are gone, E300: an effect is an effect, and every effects list offers it).
 
-A key that no module has is refused, and so is a setting of another type ("master-bus" on a synth), by
-`jimos module check`, `jimos module build` and `scripts/check.sh`; the message lists the keys the type does have.
-`jimos module info` prints a module's settings with the defaults filled in. This reference is written from the tools'
+A key that no module has is refused (`"master-bus"` and `"effect-list"` among them now), and so is a setting of
+another type, by `jimos module check`, `jimos module build` and `scripts/check.sh`; the message lists the keys the
+type does have. `jimos module info` prints a module's settings with the defaults filled in. This reference is written from the tools'
 own table (`tools/mkjmod.py`, `TYPES`): `python3 -I tools/check_modules.py --write-docs` after changing it, and
 `scripts/check.sh` fails when the two differ.
 
@@ -212,9 +213,8 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | It transforms the sound given to it, in place. |
-| Its place and keys | A channel's or the master's effects (T3; shift + T3: the list, where one is added, moved, removed), and, with `master-bus`, the master bus's place (mixer mode's T2; shift + T2: the master-bus effects to choose from). The first installed master-bus effect fills that place. |
-| Setting `"master-bus"` | `true` or `false`, default `false`: offered for the master bus's place (mixer mode's T2): an EQ, a limiter |
-| Setting `"effect-list"` | `true` or `false`, default `true`: offered in the effects lists (a channel's and the master's T3) |
+| Its place and keys | A channel's or the master's effects rack (T3 in synth, drum and mixer mode; shift + T3: the effects list, where one is added, moved, removed). Every installed effect is offered in every effects list. Every rack starts empty. |
+| Settings of its own | none |
 | Capabilities it typically declares | `transport`, `log` |
 | What the core calls | `init`, `handle_event`, `process` (always, on silence too: a channel's effects run whether or not its source sounds); `draw` or the kit's blocks. |
 
@@ -317,7 +317,49 @@ defaults filled in.
 | Settings of its own | none |
 | Capabilities it typically declares | `play-style` |
 | What the core calls | As a synth play style. |
+
+**`master-secondary`**
+
+| | |
+|---|---|
+| What it is | The master's second page, open for whatever a module developer wants to do there (the owner, 2026-12-09): a page in mixer mode and, if it has a `process`, a stage on the master's sound. None ships with JimOS. |
+| Its place and keys | Mixer mode's T2. Shift + T2: the installed master secondaries to choose from, and `none`. The place starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the signal path its `process` comes after the master's effects rack (T3) and before the click, the recorder (the album) and the output: channels and tape, the mixer, the master's effects, the master secondary, then the click, the recorder, the output. |
+| Settings of its own | none |
+| Capabilities it typically declares | `output`, `transport`, `log` |
+| What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks, `idle`; `save`, `load` (kept with the setup). `process` is optional: with one it is given the master's stereo sound and returns it in place, every block, on silence too; without one it is a page only and the audio path never calls it. It needs `init`, `handle_event`, and `draw` or a named first parameter. It may declare any capability, as any module; it runs isolated. |
 <!-- the manifest by type: end -->
+
+### The master secondary
+
+The type `master-secondary` is open on purpose (the owner, 2026-12-09: "open for whatever module developers want to
+do"; ADR 0020, section 3; E300). JimOS ships none: mixer mode's T2 is empty until the owner installs one and chooses
+it from shift + T2's list, where "none" empties the place again.
+
+- **Its page** is any module's: your own `draw()` (docs/drawing.md) or the kit's blocks from your parameters, `show`
+  and `visual`; turns, taps and the keys you ask for arrive in `handle_event` while it is on screen; `idle()` for
+  main-loop work; `save` and `load` keep its state with the setup. It needs `init`, `handle_event`, and either
+  `draw` or a named first parameter.
+- **Its `process()` is optional.** With one, the core calls it every block with the master's stereo sound, in place
+  (`in` and `out` are the same buffers: read each frame before you write it), on silence too. Without one (leave it
+  null) the module is a page only and the audio path never calls it.
+- **Where it sits:**
+
+  ```
+  synth, drum and input channels (source, then its effects) + the tape
+      -> the mixer -> the master's effects rack (T3, in order)
+      -> the master secondary's process()                        <- here
+      -> + the click -> the recorder (the album records it, and adds its playback) -> the output's meter -> out
+  ```
+
+  So what it does is heard and recorded, the click is not passed through it, and the master's modulators (T4) can't
+  aim at it: they aim at channels' modules and the master's effects.
+- **What it may declare:** any capability, as any module (`output` for the master's peak and the volume knob,
+  `transport`, `time`, `storage`, `log`...). It has no settings of its own in `module.json`. It runs isolated.
+- **Limits today:** one at a time; the overload guard bypasses effects, never this place, so a `process()` here must
+  fit the budget on its own (measure it: `bench/`); white's click doesn't switch it off (choose "none").
+- **The example** is `modules/trim` (a level, the page from one parameter, 60 lines), not in the default set:
+  `./jimos module new NAME --kind master-secondary` writes a working one, `./jimos module install DIR --target device`
+  puts it on a unit.
 
 ## The libraries
 
@@ -635,8 +677,7 @@ jim_log(s->log, JIM_LOG_INFO, s->system->state->os_version);   /* "0.1.4" */
 - The table's own fields are about you: `system->id` (your descriptor's) and `system->version` (your file's, as
   major << 16 | minor << 8 | patch; 0 for a module that isn't a file).
 - `system->installed` and `installed_count` list every module the unit has (E288), each a `jim_system_installed`:
-  its `name` (24 characters), `kind`, its type's `settings` (`JIM_SYSTEM_MASTER_BUS`,
-  `JIM_SYSTEM_NO_EFFECT_LIST`: an effect's) and `state_size`, how it `runs` (`JIM_SYSTEM_BUILT_IN`, `_ISOLATED`,
+  its `name` (24 characters), `kind` and `state_size`, how it `runs` (`JIM_SYSTEM_BUILT_IN`, `_ISOLATED`,
   `_PRIVILEGED`), the capability bits its manifest `declared`, and of those the ones that change the unit or keep
   something on it, `changes`. They are the core's copies, read only: no module is handed another's descriptor.
   `system->capability(bit)` is a bit's manifest name. The stack's second page (orange, "runs") shows them.

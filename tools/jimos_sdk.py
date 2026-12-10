@@ -53,7 +53,7 @@ TOOLS = ["mkjmod.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py
 SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h"]
 README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
 
-  bin/jimos-module new hum [--kind synth|effect] [DIR]   a working module to start from
+  bin/jimos-module new hum [--kind synth|effect|master-secondary] [DIR]   a working module to start from
   bin/jimos-module build DIR      DIR/build/ID-VERSION.jmod (the unit's) and .sim.jmod (the simulator's)
   bin/jimos-module test DIR       its tests/test_*.c on this computer
   bin/jimos-module push DIR       into the folder a running `jimos sim` watches: it loads at once
@@ -207,15 +207,16 @@ def check() -> int:
     sdk = ensure()
     tool_cmd = [sys.executable, "-I", str(sdk / "tools" / "jimos_module_sdk.py")]
     with tempfile.TemporaryDirectory(prefix="jimos-sdk-check-") as tmp:
-        for kind in ("synth", "effect"):
+        for kind in ("synth", "effect", "master-secondary"):
             folder = Path(tmp) / kind
-            for step in (["new", f"a_{kind}", "--kind", kind, str(folder)], ["build", str(folder)]):
+            name = "a_" + kind.split("-")[-1]
+            for step in (["new", name, "--kind", kind, str(folder)], ["build", str(folder)]):
                 done = subprocess.run(tool_cmd + step, capture_output=True, text=True)
                 if done.returncode:
                     sys.stderr.write(done.stdout + done.stderr)
                     return fail(f"jimos-module {step[0]} ({kind}) failed")
             print(next(line for line in done.stdout.splitlines() if "the unit's" in line))
-    say("the scaffold's synth and effect built for the unit outside the tree")
+    say("the scaffold's synth, effect and master secondary built for the unit outside the tree")
     return 0
 
 

@@ -29,6 +29,7 @@ static const char *kind_name(uint32_t kind)
     case JIM_MODULE_DRUM: return "drum";
     case JIM_MODULE_SYNTH_PLAY_STYLE: return "synth-play-style";
     case JIM_MODULE_DRUM_PLAY_STYLE: return "drum-play-style";
+    case JIM_MODULE_MASTER_SECONDARY: return "master-secondary";
     default: return "unknown";
     }
 }

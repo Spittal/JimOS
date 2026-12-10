@@ -214,8 +214,8 @@ def self_test() -> int:
         ({"version": "1.0"}, "semver"),
         ({"kind": "drum"}, "compiled descriptor"),
         ({"kind": "piano"}, "not one of"),
-        ({"master-bus": True}, "a setting of the type effect"),
-        ({"effect-list": False}, "a setting of the type effect"),
+        ({"master-bus": True}, "unknown field"),  # E300: E280's effect settings are gone, for every type
+        ({"effect-list": False}, "unknown field"),
         ({"name": "much too long a name"}, "JIM_NAME_MAX"),
         ({"description": "x" * 161}, "at most 160"),
         ({"schema": 2}, "schema"),
@@ -263,12 +263,17 @@ def self_test() -> int:
         failures += 1
         print("self-test: a missing field passed")
     effect = {**descriptor, "kind": "effect"}
-    for change, expect in (({"master-bus": True}, None), ({"master-bus": True, "effect-list": False}, None),
-                           ({"effect-list": False}, "offered nowhere"), ({"master-bus": "yes"}, "true or false")):
+    for change, expect in (({}, None), ({"master-bus": True}, "unknown field 'master-bus'"),
+                           ({"effect-list": False}, "unknown field 'effect-list'"),
+                           ({"effect-list": True}, "no settings of its own")):
         problems = check_manifest({**good, "kind": "effect", **change}, effect, "case")
         if (not problems) != (expect is None) or (expect and not any(expect in p for p in problems)):
             failures += 1
             print(f"self-test: an effect with {change}: expected {expect or 'no problem'}, got {problems}")
+    second = {**descriptor, "kind": "master-secondary"}
+    if check_manifest({**good, "kind": "master-secondary"}, second, "case"):
+        failures += 1
+        print("self-test: a master-secondary is a problem")
     if not check_manifest(good, {**descriptor, "abi": 2, "core_abi": 1}, "case"):
         failures += 1
         print("self-test: a descriptor built for another ABI passed")

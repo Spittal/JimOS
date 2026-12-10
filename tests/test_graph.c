@@ -490,42 +490,60 @@ static void test_note_place(void)
     CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, 0, 0), -1); /* a channel keeps its source */
 }
 
-/* E280: the master bus's place (the master's place 0) takes an effect whose module.json says "master-bus": true, and no
- * other; it runs before the master's effects. What a linked-in module's manifest says comes from the build
- * (jim/manifest.h), declared to the core as a file's header would say it. */
-static const jim_module fx_bus = {
-    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT, .id = "test.bus", .name = "bus",
+/* E300: the master secondary's place (the master's place 0) takes a JIM_MODULE_MASTER_SECONDARY and no other kind.
+ * Nothing fills it. With a process() it is given the master's sound after the master's effects; without one it is a
+ * page only, and the sound is what it was. */
+static const jim_module second_plus = {
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MASTER_SECONDARY, .id = "test.second", .name = "second",
     .state_size = sizeof(one_state), .state_align = 4,
-    .params = { { "a", 1000 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
+    .params = { { "a", 1000 } },
+    .init = one_init, .handle_event = one_event, .process = plus,
+};
+static const jim_module second_page = { /* no process(): a page, by the kit's blocks from its one named parameter */
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MASTER_SECONDARY, .id = "test.page", .name = "page",
+    .state_size = sizeof(one_state), .state_align = 4,
+    .params = { { "a", 1000 } },
+    .init = one_init, .handle_event = one_event,
+};
+static const jim_module second_blank = { /* neither a draw() nor a named parameter: no page to show */
+    .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MASTER_SECONDARY, .id = "test.blank", .name = "blank",
+    .state_size = sizeof(one_state), .state_align = 4,
     .init = one_init, .handle_event = one_event, .process = plus,
 };
 
-static void test_master_bus(void)
+static void test_master_secondary(void)
 {
     fresh();
-    CHECK(JIM_MANIFEST_EQ & JIM_MODFILE_MASTER_BUS);
-    CHECK(!(JIM_MANIFEST_DRIVE & JIM_MODFILE_MASTER_BUS));
-    CHECK(!(JIM_MANIFEST_EQ & JIM_MODFILE_NO_EFFECT_LIST));
-    CHECK_EQ_I(jim_os_module_declare(&jim_engine_eq, JIM_MANIFEST_EQ), 0);
-    CHECK_EQ_I(jim_os_module_declare(&jim_engine_drive, JIM_MANIFEST_DRIVE), 0);
-    CHECK_EQ_I(jim_os_module_settings(&jim_engine_eq), JIM_MODFILE_MASTER_BUS);
-    CHECK_EQ_I(jim_os_module_settings(&jim_engine_drive), 0);
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &jim_engine_drive), -1); /* not made for the master bus */
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &fx_plus), -1);          /* nor one nothing was declared of */
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &source_7), -1);         /* nor a synth */
-    /* one that is (a little one: the EQ's state is more than this test's memory): it runs, before the master's
-     * effects, and is not one of them (T3's chain) */
-    CHECK_EQ_I(jim_os_module_declare(&fx_bus, JIM_MODFILE_MASTER_BUS), 0);
+    CHECK(jim_os_slot_module(JIM_UNIT_MASTER, 0) == 0); /* empty unless one is chosen */
+    CHECK_EQ_I(JIM_MANIFEST_EQ & 0xCu, 0); /* its header's bits 2 and 3 (E280's settings) are written 0 */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &jim_engine_drive), -1); /* an effect goes in the rack, not here */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &jim_engine_eq), -1);    /* the EQ is an effect as any other */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &fx_plus), -1);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &source_7), -1);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &second_blank), -1);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &second_plus), -1); /* nor is a master secondary an effect */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_STYLE_PLACE, &second_plus), -1);
     CHECK_EQ_I(block(), 0);
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &fx_bus), 0);
-    CHECK(jim_os_slot_module(JIM_UNIT_MASTER, 0) == &fx_bus);
+    /* with a process(): heard on the master, and not one of its effects (T3's rack) */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &second_plus), 0);
+    CHECK(jim_os_slot_module(JIM_UNIT_MASTER, 0) == &second_plus);
     CHECK_EQ_I(jim_os_chain_length(JIM_UNIT_MASTER), 0);
     CHECK_EQ_I(block(), P);
+    /* after the rack: the effect's x 2 of silence first, then its + P (before it, this would be 2 P) */
     CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &fx_times2), 0);
-    CHECK_EQ_I(block(), P * 2); /* the bus's + P first, then the effect's x 2 */
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, 0), 0); /* emptied */
-    CHECK_EQ_I(block(), 0);
+    CHECK_EQ_I(block(), P);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_MASTER, 1, &fx_plus), 0); /* the rack: + P, x 2; then + P */
+    CHECK_EQ_I(block(), P * 3);
+    /* without a process(): a page only; the master's sound is its effects' */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, &second_page), 0);
+    CHECK(jim_os_slot_module(JIM_UNIT_MASTER, 0) == &second_page);
+    CHECK_EQ_I(block(), P * 2);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_MASTER, 0, 0), 0); /* emptied: "none" */
+    CHECK(jim_os_slot_module(JIM_UNIT_MASTER, 0) == 0);
+    CHECK_EQ_I(block(), P * 2);
     jim_os_remove(JIM_UNIT_MASTER, 1);
+    jim_os_remove(JIM_UNIT_MASTER, 1);
+    CHECK_EQ_I(block(), 0);
 }
 
 /* A source hearing the input (its manifest declares the capability "input", E281): its input, or -1 with none. */
@@ -1358,7 +1376,7 @@ int main(void)
     RUN(test_guard);
     RUN(test_set_source);
     RUN(test_note_place);
-    RUN(test_master_bus);
+    RUN(test_master_secondary);
     RUN(test_input_and_tails);
     RUN(test_mixer_recorder_clock);
     RUN(test_modulation);

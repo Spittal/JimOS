@@ -14,7 +14,7 @@ usage:
   jimos module build DIR                   its library for the host and the Blackfin, then check, the stack's worst
                                            case, the computed manifest in build/modules/<id>-<version>.json and the
                                            module file (.jmod) when tools/mkjmod.py exists (M4.5)
-  jimos module new NAME [--kind synth|effect] [DIR]
+  jimos module new NAME [--kind synth|effect|master-secondary] [DIR]
                                            a working module to start from, in DIR (default ./NAME): the SDK's
                                            scaffold (tools/jimos_module_sdk.py; docs/modules.md, "Your first module")
 

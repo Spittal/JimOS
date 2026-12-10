@@ -5,7 +5,9 @@ really solid core and then literally anything a module touches needs to be expos
 like this a lot. And I want to make sure that as we move forward with JimOS this is the whole architecture."). It is
 docs/architecture.md's principle 8. Built in the order of section 2; each step's SAFETY.md change in its own commit.
 **Amended 2026-12-09** (section 1, "What a manifest declares is given": no owner's grant, no storage limits). **Section 3 replaced
-2026-12-09** (no flags, no roles: a type, capabilities and manifest settings; the play style a service). The
+2026-12-09** (no flags, no roles: a type, capabilities and manifest settings; the play style a service).
+**Section 3 amended 2026-12-09** (no master-bus effect and no effect settings; the type `master-secondary`; mixer
+mode's keys: E300). The
 owner asked for "a super expressive, flexible, and safe
 bunch of APIs for the modules to hook into", after a review of the module system found parts designed when every
 module was compiled into the image.
@@ -158,7 +160,7 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   688 KB a second at the panel's rate against 2.7 MB privileged). With two requests a callback `result` is the
   second's: a request that says how each went would spare the module its mark; not built.
 - **`system`'s list is copies** (E288): `installed` is the core's `jim_system_installed` for each module (name,
-  kind, its type's settings, state size, how it runs, what it declared), so a utility, isolated, reads no descriptor. `module()`
+  kind, state size, how it runs, what it declared), so a utility, isolated, reads no descriptor. `module()`
   is gone; `capability(bit)` stays.
 - **No grants** (E276). The storage's `system/privileged` (E273's lines `<crc> <id> privileged` and `grant <crc> <id>
   storage screen-set`) is no longer read or written. A file left on a unit from before is left alone.
@@ -236,14 +238,39 @@ until the owner chooses another (shift + the place's T key lists them).
 | Type | Its place |
 |---|---|
 | `synth`, `drum` | a channel's instrument (the synth's, the drum's) |
-| `effect` | a channel's effects; with `"master-bus": true`, the master bus's place |
+| `effect` | a channel's or the master's effects rack (T3) |
 | `synth-play-style`, `drum-play-style` | the channel's play-style page (T2) |
+| `master-secondary` | the master's second page (mixer mode's T2): empty until the owner chooses one |
 | `input`, `tape`, `mixer`, `recorder`, `clock`, `note`, `modulator`, `utility` | as before |
 
-**Settings** are facts about one type, in the manifest, with defaults. An effect has two: `"master-bus"` (default
-false: whether it can sit in the master bus's place, as the EQ does) and `"effect-list"` (default true: whether the
-effects lists offer it). The tools have one table of every type's keys and defaults (`tools/mkjmod.py`'s `TYPES`);
-a key that isn't its type's is refused, and docs/modules.md's reference by type is written from the table.
+**Settings** are facts about one type, in the manifest, with defaults. No type has one today: the two an effect had
+(`"master-bus"` and `"effect-list"`, E280) were removed (the amendment below). The tools have one table of every
+type's keys and defaults (`tools/mkjmod.py`'s `TYPES`); a key that isn't its type's is refused, and docs/modules.md's
+reference by type is written from the table.
+
+**Amended 2026-12-09: no master-bus effect; the type `master-secondary`** (E300). The owner: "on master, three
+should just be the effects rack. Four should be modulators. Two should be a type of module called master secondary.
+And I think what I want to put in there is nothing right now but is open for whatever module developers want to do.
+So get rid of this idea of the master bus effect because we already have an effects list ... it was stupid in the
+first place."
+
+- **Removed:** the effect settings `"master-bus"` and `"effect-list"` (the tools refuse both as unknown keys; the
+  header's bits 2 and 3 are written 0 and not read), the master bus's place and its lists, and the system service's
+  `settings` word. An effect is an effect: every effects list offers every installed effect. The EQ is an ordinary
+  effect and is put nowhere by default: every rack, the master's too, starts empty.
+- **Mixer mode's keys:** T1 the mixer (shift + T1: the mixers), T2 the master secondary (shift + T2: those
+  installed, and "none"), T3 the master's effects rack (shift + T3: the effects list), T4 the master's modulators
+  (shift + T4: their list).
+- **The type `master-secondary`** is deliberately open. It is a page in mixer mode, as any module's: `draw()` or
+  the kit's blocks, its parameters, taps and keys, `idle()`, the services its manifest declares, isolated. Its
+  `process()` is optional. With one, it is given the master's stereo sound after the master's effects rack and
+  returns it in place, before the click, the recorder and the output:
+
+  `channels + tape -> mixer -> the master's effects (T3) -> the master secondary (T2) -> + the click -> the recorder -> out`
+
+  Without one it is a page only, and the audio path never calls it. Nothing ships in the type; the place is empty
+  until the owner chooses a module from the list, and an empty place costs the audio path nothing (E300's bench).
+  `modules/trim` is the example and the test fixture, not in the default set.
 
 **What a manifest says travels in the `.jmod` header** (the requests word), never as a C flag: the unit never parses
 JSON, and a module's descriptor says nothing the manifest says. A module linked into a host test gets the same facts
@@ -255,13 +282,13 @@ What each flag became:
 |---|---|
 | `JIM_FLAG_DRUM_ENV` | the type `drum` (a drum is what the drum channel's play style shapes) |
 | `JIM_FLAG_VOICE`, `JIM_EVENT_VOICE` | the `play-style` service (below) |
-| `JIM_FLAG_EQ` | the effect setting `"master-bus": true` |
+| `JIM_FLAG_EQ` | gone: the effect setting `"master-bus": true` at first (E280), removed with the master bus's place (E300): the EQ is an effect |
 | `JIM_FLAG_INPUT` | the capability `input` on an instrument: it hears the input channel |
 | `JIM_FLAG_INPUT_JACK` | gone, with the behaviour (the owner: "yeah drop the auto switch for line in"): a cable in the jack is the input service's `cable` state, for whoever wants to act on it |
 | `JIM_FLAG_TAIL` | gone: a channel's effects always run (E282: the measured cost) |
 | `JIM_FLAG_WHOLE_SCREEN` | gone: a utility with its own `draw()` has the whole screen; one drawn with the kit's blocks gets the bar |
 | `JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`, `JIM_FLAG_LIVE_LOAD` | the tracks and album services (E285) |
-| the descriptor's `flags` field itself | gone (E291): 4 bytes less a descriptor; the file header's bytes 40-43 are 0; the system service's copies give a module's type and its type's settings instead |
+| the descriptor's `flags` field itself | gone (E291): 4 bytes less a descriptor; the file header's bytes 40-43 are 0; the system service's copies give a module's type instead |
 
 **The play style is the core's state behind a service, exactly as the transport is.** How a channel's notes are
 played (the synth's envelope, play mode, glide, unison and bend range; the drum's dynamic envelope) was a bank the

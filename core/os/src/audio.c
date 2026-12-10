@@ -24,7 +24,7 @@
 /* The main loop's commands to the audio path; a power of two. 64 on the unit, where the audio path drains it while the
  * main loop waits for room (room_for). Where the audio is rendered between the main loop's passes instead (the
  * simulator) nothing drains it meanwhile, and the places filled at start plus a session's first commands need more
- * (E280: the master bus's place made it one more). */
+ * (E280). */
 #if defined(__bfin__)
 #define QUEUE 64u
 #else
@@ -604,7 +604,8 @@ JIM_COLD static const char *refusal(const jim_module *e)
         return "refused: no id, or no name (12 characters at most)";
     }
     if (e->kind == JIM_MODULE_UTILITY || e->kind == JIM_MODULE_SYNTH_PLAY_STYLE ||
-        e->kind == JIM_MODULE_DRUM_PLAY_STYLE) { /* no audio: its page is all it has (a play style's: E283) */
+        e->kind == JIM_MODULE_DRUM_PLAY_STYLE || e->kind == JIM_MODULE_MASTER_SECONDARY) {
+        /* its page is what it must have (a play style's: E283); a master secondary's process() is optional (E300) */
         if (!e->init || !e->handle_event || (!e->draw && e->kind != JIM_MODULE_UTILITY && !e->params[0].name)) {
             return "refused: a page needs init and handle_event, and draw or named parameters";
         }
@@ -655,13 +656,13 @@ JIM_COLD static unsigned slot_unit(jim_slot slot)
     return units[slot];
 }
 
-/* The kind a place takes: a unit's place 0 its slot's (the master's: an effect for the master bus, E280), the note
+/* The kind a place takes: a unit's place 0 its slot's (the master's: a master secondary, E300), the note
  * place a note effect, the play-style place the channel's play style (E283), a modulator's a modulator, the rest
  * effects; 0: none (the note and play-style places outside synth and drum). */
 JIM_COLD static uint32_t want_kind(unsigned unit, unsigned place)
 {
     static const uint8_t sources[JIM_UNITS] = { JIM_MODULE_SYNTH, JIM_MODULE_DRUM,     JIM_MODULE_INPUT,
-                                                JIM_MODULE_TAPE,  JIM_MODULE_EFFECT,   JIM_MODULE_MIXER,
+                                                JIM_MODULE_TAPE,  JIM_MODULE_MASTER_SECONDARY, JIM_MODULE_MIXER,
                                                 JIM_MODULE_RECORDER, JIM_MODULE_CLOCK };
     if (unit >= JIM_UNITS || place >= PLACES) {
         return 0;
@@ -1629,9 +1630,6 @@ JIM_COLD static int put(unsigned unit, unsigned place, const jim_module *e, cons
         why = "refused: no such place";
     } else if (!why && e && e->kind != want) {
         why = "refused: not a module of this place's kind";
-    } else if (!why && e && unit == JIM_UNIT_MASTER && place == 0 &&
-               !(jim_os_module_settings(e) & JIM_MODFILE_MASTER_BUS)) {
-        why = "refused: not an effect for the master bus (its manifest's master-bus)";
     } else if (!e && place == 0 && !emptying &&
                (unit == JIM_UNIT_SYNTH || unit == JIM_UNIT_DRUM || unit == JIM_UNIT_TAPE)) {
         why = "refused: the channel keeps its source";
@@ -2593,13 +2591,16 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
             }
         }
         multitrack(l, r, n);
-        if (graph[JIM_UNIT_MASTER][0].module && !graph[JIM_UNIT_MASTER][0].bypassed) {
-            run(JIM_UNIT_MASTER, 0, l, r, l, r, n); /* E280: the master bus's place (an EQ), before its effects */
-        }
         for (unsigned p = 1; p <= lengths[JIM_UNIT_MASTER]; p++) {
             if (!graph[JIM_UNIT_MASTER][p].bypassed) {
                 run(JIM_UNIT_MASTER, p, l, r, l, r, n);
             }
+        }
+        /* E300: the master secondary (the master's place 0), if it has a process(): the master's sound after its
+         * effects, in place, before the click, the recorder and the output's meter. One without is a page only. */
+        const jim_module *second = graph[JIM_UNIT_MASTER][0].module; /* empty is the usual case: none ships */
+        if (__builtin_expect(second != 0, 0) && second->process) {
+            run(JIM_UNIT_MASTER, 0, l, r, l, r, n);
         }
         if (graph[JIM_UNIT_CLOCK][0].module) { /* the click, to every output (the owner, ADR 0009) */
             run(JIM_UNIT_CLOCK, 0, 0, 0, tmp_left, tmp_right, n);

@@ -76,9 +76,10 @@ The owner's decisions (2026-12-08):
      order the modules were read (the folder's; the image's payload's, in `JIM_DEFAULT_MODULES`' order, on a first
      start): the tape (`JIM_MODULE_TAPE`), the mixer, the synth's source (the first of type `synth`), the drum's source (the
      first of type `drum`: ADR 0020 section 3, E279), each channel's play-style page (the first `synth-play-style`
-     and `drum-play-style`, E283), the master bus (the first effect whose manifest says `"master-bus": true`, E280),
-     the clock and the recorder. The chains (effects, modulators, note effects) start
-     empty. A place with nothing of its kind is left empty, and the log says so. After a later scan an empty place
+     and `drum-play-style`, E283), the clock and the recorder. The chains (effects, modulators, note effects) start
+     empty, the master's too, and so does the master secondary's place (mixer mode's T2: the owner chooses one, or
+     none; E300, which removed E280's master bus place and the EQ it held from the start). A place with nothing of
+     its kind is left empty, and the log says so. After a later scan an empty place
      is filled the same way (a synth copied into an empty JimOS plays at once). `core/os/src/modules.c`'s
      `apply_defaults`.
    - **The OS starts on the tape** (the owner, 2026-12-09: "I'd just want to land on tape every time at start up"):

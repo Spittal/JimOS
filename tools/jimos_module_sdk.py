@@ -4,10 +4,11 @@ docs/modules.md). The SDK is what `jimos sdk export DIR` writes (tools/jimos_sdk
 DIR/bin/jimos-module runs it. No JimOS source tree is needed.
 
 usage:
-  jimos-module new NAME [--kind synth|effect] [DIR]
+  jimos-module new NAME [--kind synth|effect|master-secondary] [DIR]
         a working module in DIR (default ./NAME): module.json, NAME.c (a descriptor, process, parameters, a picture
         and values in words, a log line), include/jim/engines/NAME.h, tests/test_NAME.c, CMakeLists.txt (for a
-        JimOS tree's modules/). NAME: a C identifier in lower case. A synth makes a sound; an effect passes its input.
+        JimOS tree's modules/). NAME: a C identifier in lower case. A synth makes a sound; an effect passes its input; a
+        master-secondary is the effect's code as mixer mode's T2 page, on the master after its effects.
   jimos-module build DIR [--sim-only]
         DIR/build/: the module file for the unit (ID-VERSION.jmod: compiled with the SDK's Blackfin toolchain, linked
         and checked by mkjmod: only the SDK's exports, no hardware, the stack), and the simulator's (ID-VERSION.sim.jmod:
@@ -40,7 +41,7 @@ CONFIG = json.loads((SDK / "sdk.json").read_text()) if (SDK / "sdk.json").exists
 BFIN_FLAGS = ["-mcpu=bf524-any", "-ffreestanding", "-fno-tree-loop-distribute-patterns", "-falign-functions=8", "-O3",
               "-DNDEBUG", "-std=c17", "-fcallgraph-info=su"]
 WARNINGS = ["-Wall", "-Wextra", "-Wshadow", "-Wstrict-prototypes", "-Wmissing-prototypes"]
-KINDS = ("synth", "effect")
+KINDS = ("synth", "effect", "master-secondary")
 
 
 def tool(name: str):
@@ -298,8 +299,13 @@ extern const jim_module jim_engine_{name};
 
 #endif
 """
-    source = (SYNTH if kind == "synth" else EFFECT).replace("NAME_UPPER", upper).replace("NAME_ID", module_id) \
-        .replace("NAME", name)
+    template = SYNTH if kind == "synth" else EFFECT
+    if kind == "master-secondary":  # the effect's code as the master's second page (docs/modules.md, by type)
+        for old, new in SECONDARY:
+            if old not in template:
+                raise SystemExit("the scaffold's effect template changed: update SECONDARY")
+            template = template.replace(old, new)
+    source = template.replace("NAME_UPPER", upper).replace("NAME_ID", module_id).replace("NAME", name)
     test = (SYNTH_TEST if kind == "synth" else EFFECT_TEST).replace("NAME_UPPER", upper).replace("NAME", name)
     cmake = f"""# {name} (docs/modules.md): in a JimOS tree's modules/{name}/, built and tested with the rest. Outside one, the SDK
 # builds it without this file: jimos module build DIR (or the SDK's bin/jimos-module build DIR).
@@ -491,6 +497,18 @@ const jim_module jim_engine_NAME = {
     .show = show,
 };
 '''
+
+# What makes the effect's source a master secondary's: its header line and its descriptor's kind (no `listed`: it is
+# in no effects list). (old, new) pairs applied to EFFECT.
+SECONDARY = (
+    (" * NAME: a JimOS effect, from",
+     " * NAME: a JimOS master secondary: mixer mode's T2. Its process() is on the master's sound, after the master's\n"
+     " * effects and before the output (without one it would be a page only). From"),
+    ("""    .kind = JIM_MODULE_EFFECT,
+    .listed = { 0, 0, NAME_UPPER_PARAM_MIX + 1u }, /* the effects list shows its mix, on white */
+""", """    .kind = JIM_MODULE_MASTER_SECONDARY,
+"""),
+)
 
 EFFECT = r'''/*
  * NAME: a JimOS effect, from `jimos module new` (docs/modules.md, "Your first module"). Yours to change.

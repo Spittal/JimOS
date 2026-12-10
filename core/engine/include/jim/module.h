@@ -76,7 +76,7 @@ typedef enum jim_module_kind {
     JIM_MODULE_MODULATOR = 6, /* gives an offset the host routes to a parameter (`modulate`; an LFO) */
     JIM_MODULE_MIXER = 7,     /* mixes the multitrack's tracks (the tracks service) and the live sound; its load()
                                * as the multitrack's (above) */
-    JIM_MODULE_RECORDER = 8,  /* records the master after its effects (one recording) */
+    JIM_MODULE_RECORDER = 8,  /* records the master after its effects and its master secondary (one recording) */
     JIM_MODULE_CLOCK = 9,     /* the tempo page and the click (it asks the tempo: the transport service) */
     /* ADR 0015: a page about the unit itself, not the sound (the safe-area finder, the stack of what is installed),
      * listed in settings under "utilities". No audio: process() is never
@@ -99,6 +99,14 @@ typedef enum jim_module_kind {
      * settings as they are. */
     JIM_MODULE_SYNTH_PLAY_STYLE = 12,
     JIM_MODULE_DRUM_PLAY_STYLE = 13,
+    /* The master's second page (the owner, 2026-12-09: "open for whatever module developers want to do"): mixer
+     * mode's T2, shift + T2 the list of those installed (and "none"). The place is empty until the owner chooses one.
+     * A page as any module's (draw() or the kit's blocks from its parameters and `show`; turns, taps, the keys it
+     * asks for, JIM_EVENT_SHOWN; idle(); the services its manifest declares). process() is optional: with one, it is
+     * given the master's stereo sound after the master's effects and returns it in place (`in` and `out` are the same
+     * buffers, as an effect's), before the click, the recorder and the output; without one (null) it is a page only
+     * and costs the audio path nothing. It needs init, handle_event, and draw or a named first parameter. */
+    JIM_MODULE_MASTER_SECONDARY = 14,
 } jim_module_kind;
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
@@ -603,16 +611,11 @@ typedef struct jim_system_status {
  * that names them. Both 0 for a module that isn't a file. */
 #define JIM_SYSTEM_NAME_MAX 24u
 enum { JIM_SYSTEM_BUILT_IN = 0, JIM_SYSTEM_ISOLATED = 1, JIM_SYSTEM_PRIVILEGED = 2 };
-/* `settings` (ADR 0020, section 3): an effect offered for the master bus's place; one not offered in the effects
- * lists. 0 for every other type. */
-#define JIM_SYSTEM_MASTER_BUS 0x4u
-#define JIM_SYSTEM_NO_EFFECT_LIST 0x8u
 typedef struct jim_system_installed {
     char name[JIM_SYSTEM_NAME_MAX]; /* its descriptor's name, cut to fit, ended */
     uint8_t kind;                   /* jim_module_kind */
     uint8_t runs;                   /* JIM_SYSTEM_* */
     uint8_t reserved[2];
-    uint32_t settings;   /* its type's settings from its manifest: JIM_SYSTEM_MASTER_BUS, _NO_EFFECT_LIST */
     uint32_t state_size; /* its descriptor's */
     uint32_t declared, changes;
 } jim_system_installed;

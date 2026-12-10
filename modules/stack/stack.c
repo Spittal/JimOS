@@ -122,7 +122,8 @@ JIM_COLD static int kind_of(const jim_system_installed *m)
     case JIM_MODULE_DRUM:
     case JIM_MODULE_DRUM_PLAY_STYLE: return SK_DRUM;
     case JIM_MODULE_TAPE: return SK_TAPE;
-    case JIM_MODULE_MIXER: return SK_MIXER;
+    case JIM_MODULE_MIXER:
+    case JIM_MODULE_MASTER_SECONDARY: return SK_MIXER; /* the master's second page: with the mixer (E300) */
     case JIM_MODULE_RECORDER: return SK_REC;
     case JIM_MODULE_NOTE: return SK_NOTE;
     case JIM_MODULE_EFFECT: return SK_EFFECT;

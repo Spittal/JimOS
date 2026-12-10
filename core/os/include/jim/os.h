@@ -96,9 +96,9 @@ void jim_os_audio_in(const q31 *left, const q31 *right, uint32_t frames);
 /*
  * The slot graph (ADR 0008, docs/plans/signal-flow.md). Units: three channels (synth, drum, input), the tape, the
  * master. A channel's place 0 is its source (a jim_slot above), places 1..n its insert effects in order; the master's
- * place 0 is the master bus's place (an effect whose manifest says "master-bus": mixer mode's T2, E280), its places
- * 1..n its effects. Each block: every active channel (source, then its inserts), summed; the tape; the
- * master's effects.
+ * place 0 is the master secondary's (a JIM_MODULE_MASTER_SECONDARY: mixer mode's T2, E300; empty unless the owner
+ * chooses one), its places 1..n its effects. Each block: every active channel (source, then its inserts), summed; the
+ * tape; the master's effects; the master secondary's process(), if it has one; the click; the recorder.
  */
 typedef enum jim_unit {
     JIM_UNIT_SYNTH, JIM_UNIT_DRUM, JIM_UNIT_INPUT, JIM_UNIT_TAPE, JIM_UNIT_MASTER,
@@ -303,16 +303,12 @@ int jim_os_module_privileged(const jim_module *m);
  * JIM_MODFILE_CAP_*; declared is given, section 1 as amended, E276); every one for a module that isn't a file (one the
  * platform linked in itself: a host test's). */
 uint32_t jim_os_module_capabilities(const jim_module *m);
-/* ADR 0020, section 3 (E280): what the loaded module `m`'s manifest sets for its type (jim/modfile.h's
- * JIM_MODFILE_MASTER_BUS, JIM_MODFILE_NO_EFFECT_LIST); the defaults (0) for a module that isn't a file, unless the
- * platform declared it. */
-uint32_t jim_os_module_settings(const jim_module *m);
 /* The capabilities the loaded module `m`'s manifest declares, for what the core itself decides by them (E281: a
  * source that declares "input" hears the platform's input). As jim_os_module_capabilities, but none for a module that
  * isn't a file and wasn't declared: the core does nothing unasked. */
 uint32_t jim_os_module_declared(const jim_module *m);
 /* A module the platform links in itself (a host test's, which has no file): what its module.json says, as a file's
- * header would (`requests`: JIM_MODFILE_CAP_* and the settings above; the build writes each module's as
+ * header would (`requests`: JIM_MODFILE_CAP_*; the build writes each module's as
  * JIM_MANIFEST_<FOLDER> in the tests' jim/manifest.h). From then on it has those capabilities and no other. Up to 8; 0, or
  * -1 (full). Before the module is put anywhere. */
 int jim_os_module_declare(const jim_module *m, uint32_t requests);

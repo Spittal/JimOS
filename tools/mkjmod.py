@@ -63,12 +63,14 @@ DESCRIPTOR_BYTES = 272  # sizeof(jim_module) on a 32-bit target (modfile.c asser
 # GNU binutils' R_BFIN_* numbers (include/elf/bfin.h)
 R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BYTE4_DATA = 0x07, 0x06, 0x0A, 0x0D, 0x12
 KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
-         9: "clock", 10: "utility", 11: "drum", 12: "synth-play-style", 13: "drum-play-style"}
+         9: "clock", 10: "utility", 11: "drum", 12: "synth-play-style", 13: "drum-play-style",
+         14: "master-secondary"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
-# ADR 0020, section 3 (E280): an effect's settings in the requests word, bits 2 and 3 (JIM_MODFILE_MASTER_BUS,
-# JIM_MODFILE_NO_EFFECT_LIST): "master-bus": true, and "effect-list": false (the default is true, so the bit says no).
-MASTER_BUS = 0x4
-NO_EFFECT_LIST = 0x8
+# ADR 0020, section 3: a type's settings in the requests word, each `key: (bit, the value that sets it)`. None today:
+# bits 2 and 3 were an effect's "master-bus" and "effect-list" (E280), removed by E300 (the owner, 2026-12-09: an
+# effect is an effect and is offered in the effects lists); they are written 0 and not read. A setting a type gains
+# takes a bit here and a key in TYPES.
+SETTING_BITS: dict[str, tuple[int, bool]] = {}
 PRIVILEGED = 0x1  # the requests word (offset 120), bit 0 (JIM_MODFILE_PRIVILEGED): ADR 0019, "privileged": true
 # What can't run isolated (core/os/src/isolate.c's jim_isolate_unsupported): no kind and no flag (E285: the tape, the
 # mixer and the recorder run isolated on the tracks and album services; E288: the utilities). Every module should ship
@@ -135,11 +137,10 @@ TYPES = {
         calls="As a synth."),
     "effect": dict(
         what="It transforms the sound given to it, in place.",
-        place="A channel's or the master's effects (T3; shift + T3: the list, where one is added, moved, removed), "
-              "and, with `master-bus`, the master bus's place (mixer mode's T2; shift + T2: the master-bus effects "
-              "to choose from). The first installed master-bus effect fills that place.",
-        keys={"master-bus": (False, "offered for the master bus's place (mixer mode's T2): an EQ, a limiter"),
-              "effect-list": (True, "offered in the effects lists (a channel's and the master's T3)")},
+        place="A channel's or the master's effects rack (T3 in synth, drum and mixer mode; shift + T3: the effects "
+              "list, where one is added, moved, removed). Every installed effect is offered in every effects list. "
+              "Every rack starts empty.",
+        keys={},
         capabilities=("transport", "log"),
         calls="`init`, `handle_event`, `process` (always, on silence too: a channel's effects run whether or not "
               "its source sounds); `draw` or the kit's blocks."),
@@ -212,6 +213,22 @@ TYPES = {
         keys={},
         capabilities=("play-style",),
         calls="As a synth play style."),
+    "master-secondary": dict(
+        what="The master's second page, open for whatever a module developer wants to do there (the owner, "
+             "2026-12-09): a page in mixer mode and, if it has a `process`, a stage on the master's sound. None "
+             "ships with JimOS.",
+        place="Mixer mode's T2. Shift + T2: the installed master secondaries to choose from, and `none`. The place "
+              "starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the "
+              "signal path its `process` comes after the master's effects rack (T3) and before the click, the "
+              "recorder (the album) and the output: channels and tape, the mixer, the master's effects, the master "
+              "secondary, then the click, the recorder, the output.",
+        keys={},
+        capabilities=("output", "transport", "log"),
+        calls="`init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks, "
+              "`idle`; `save`, `load` (kept with the setup). `process` is optional: with one it is given the "
+              "master's stereo sound and returns it in place, every block, on silence too; without one it is a page "
+              "only and the audio path never calls it. It needs `init`, `handle_event`, and `draw` or a named first "
+              "parameter. It may declare any capability, as any module; it runs isolated."),
 }
 
 
@@ -246,8 +263,6 @@ def type_problems(manifest: dict) -> list[str]:
                             f"set: {has})")
         else:
             problems.append(f"unknown field '{key}' (every module: {', '.join(known)}; a {kind}: {has})")
-    if "effect-list" in mine and manifest.get("master-bus") is not True and manifest.get("effect-list") is False:
-        problems.append('an effect with "effect-list": false and no "master-bus": true is offered nowhere')
     return problems
 
 
@@ -819,11 +834,10 @@ def requests_word(manifest: dict | None) -> int:
     if problems:
         raise Refused("; ".join(problems))
     word = PRIVILEGED if manifest.get("privileged") is True else 0
-    settings = type_settings(manifest)  # E280: an effect's, from its module.json
-    if settings.get("master-bus") is True:
-        word |= MASTER_BUS
-    if settings.get("effect-list") is False:
-        word |= NO_EFFECT_LIST
+    for key, value in type_settings(manifest).items():  # its type's settings (none today: SETTING_BITS)
+        bit, sets = SETTING_BITS[key]
+        if value is sets:
+            word |= bit
     for c in manifest.get("capabilities", []):
         word |= CAPABILITIES[c]
     return word
@@ -831,12 +845,7 @@ def requests_word(manifest: dict | None) -> int:
 
 def settings_of(kind: str, word: int) -> dict:
     """A file's type settings, from its requests word (the defaults where the type has the key)."""
-    out = {}
-    if "master-bus" in type_keys(kind):
-        out["master-bus"] = bool(word & MASTER_BUS)
-    if "effect-list" in type_keys(kind):
-        out["effect-list"] = not word & NO_EFFECT_LIST
-    return out
+    return {key: bool(word & SETTING_BITS[key][0]) == SETTING_BITS[key][1] for key in type_keys(kind)}
 
 
 def capabilities_of(word: int) -> list[str]:

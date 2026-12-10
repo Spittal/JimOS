@@ -5,6 +5,7 @@
  * the unit renders (E48), with one channel heard, with two (the second is added to the first), and with the platform's
  * input handed over each block (not monitored: only its level is measured, E246). The master's level is measured in
  * every case (E247): a module linked in, as these are, has every capability, the output service among them.
+ * Last, the master secondary's place (E300): empty in every case before; then a page only, then one with a process().
  *
  * Simulator cycles are an instruction-level estimate with no cache, SDRAM or stall model (docs/architecture.md,
  * "What simulator cycle counts mean").
@@ -221,6 +222,33 @@ static const jim_module through = {
     .process = through_process,
 };
 
+/* E300: master secondaries (the master's place 0, mixer mode's T2): a page only (no process(): the audio path never
+ * calls it), and one whose process() passes the master's sound through after the master's effects. */
+static const jim_module second_page = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_MASTER_SECONDARY,
+    .id = "org.jimos.bench.page",
+    .name = "page",
+    .state_size = 4,
+    .state_align = 4,
+    .params = { { "a", 0 } },
+    .init = dc_init,
+    .handle_event = dc_event,
+};
+
+static const jim_module second_through = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_MASTER_SECONDARY,
+    .id = "org.jimos.bench.second",
+    .name = "second",
+    .state_size = 4,
+    .state_align = 4,
+    .params = { { "a", 0 } },
+    .init = dc_init,
+    .handle_event = dc_event,
+    .process = through_process,
+};
+
 /* `input`: the platform hands over a block of input first, as the unit does (E246: the core measures its level). */
 static uint32_t mean_block(int input)
 {
@@ -267,6 +295,10 @@ int main(void)
     report("two channels heard, the platform's input (its level measured, not heard)", mean_block(1));
     jim_os_insert(JIM_UNIT_INPUT, 1, &through);
     report("the same, an effect on the silent input channel", mean_block(1));
+    jim_os_put(JIM_UNIT_MASTER, 0, &second_page);
+    report("the same, a master secondary that is a page only", mean_block(1));
+    jim_os_put(JIM_UNIT_MASTER, 0, &second_through);
+    report("the same, a master secondary with a process()", mean_block(1));
     return 0;
 }
 
