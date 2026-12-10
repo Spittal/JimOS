@@ -13570,3 +13570,22 @@ empty call going on after them.
 
 **Costs.** No instruction changed on a call's path (the windows' install has one compare less); L1: code and data
 unchanged (3328 and 616 bytes free).
+
+## E337: toad's and collage's tests in five shards, each about a minute (2026-12-10, decide lane)
+
+**The problem.** E328: `test_engine_toad_s0` and `test_engine_collage_s0` took about 125 s alone and over 3 minutes
+under `--full`'s load, near ctest's 300 s timeout (they timed out on a loaded machine). Each shard ran the chords
+golden at blocks of 32 and again at 7 (the same at any block size), and the pressure test; a 4 s render of these
+two engines is about a minute of the Blackfin simulator.
+
+**Built.** Each render is its own test (`RUN`), and each engine five shards (`SHARDS_BFIN 5`, was 2 and 3): the
+chords at 32, the chords at 7, the talk at 32, the talk at 7, the pressure. The chords at 7 are rendered to their
+last event and 100 ms more (3.1 s of 4: the release tail alone left out, every event at blocks of 7), against
+`GOLDEN_CHORDS_EVENTS`, which the render at 32 checks on its way to the old `GOLDEN_CHORDS` (unchanged): toad
+0x543308c5, collage 0x689bca21, the same at both block sizes on the host and in the simulator. No coverage
+dropped but the tail's block split, which holds no event.
+
+**Measured** (the ten shards at once, `ctest -j 10`, this Mac's load average 10-48 from other lanes): the chords at
+32, 59-61 s; the chords at 7, 46-48 s; the talk, 15-20 s; the pressure, 2 s (were 126-200 s for the first shard).
+The `--device` run of E331 (load average up to 113) passed first time, its longest the benchmarks: `bench_os_frame`
+280 s and `bench_tape` 238 s, now the ones nearest the timeout under such load.
