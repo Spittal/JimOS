@@ -211,6 +211,47 @@ static void test_steps(void)
     }
     CHECK_EQ_I(steps, 5);
     CHECK(memcmp(memory, want, 131328) == 0);
+
+    /* E306: a write is handed to the store 8 KB a pass too. While its parts come, the store's ticks write nothing of
+     * it (nor what is asked after it), the old file is the one read; after the last, the new one, and the chip holds
+     * the same pages as when it was one call. */
+    settle();
+    const uint32_t programs = nand.programs;
+    const uint32_t n = keep(3, 0, 131328, 31);
+    for (steps = 0; jim_service_song.done == n && steps < 100u; steps++) {
+        jim_song_step(now += 8u);
+        if (!steps) { /* asked after the chunk's first part: written after it */
+            CHECK_EQ_I(jim_hal_store_write("samples/after.raw", "xyz", 3, 0, 0), 0);
+        }
+        jim_op1_store_tick();
+        uint8_t b[4];
+        if (jim_service_song.done == n) {
+            CHECK_EQ_I(nand.programs, programs);
+            CHECK_EQ_I(jim_hal_store_read("tape/00/0003", 0, b, 4), 4);
+            pattern(want, 4, 30);
+            CHECK(memcmp(b, want, 4) == 0); /* the old one */
+        }
+    }
+    CHECK_EQ_I(steps, 17);
+    CHECK_EQ_I(result_of(n), 131328);
+    settle();
+    CHECK(nand.programs > programs);
+    CHECK(fetched(3, 131328, 131328, 31));
+    CHECK(file_there("samples/after.raw"));
+
+    /* dropped half handed over (a computer took the files, the multitrack went): nothing of it, the old file stays */
+    const uint32_t m = keep(3, 0, 131328, 32);
+    for (int i = 0; i < 5; i++) {
+        jim_song_step(now += 8u);
+        jim_op1_store_tick();
+    }
+    jim_song_reset();
+    CHECK_EQ_I(result_of(m), -1);
+    CHECK(!jim_song_busy());
+    settle();
+    CHECK(jim_fs_idle(jim_op1_store_fs()));
+    CHECK(fetched(3, 131328, 131328, 31));
+    CHECK_EQ_I(nand.violations, 0);
 }
 
 /* A new table drops a chunk: removed after it, and a chunk kept after the table was asked stays. The other files'
@@ -370,13 +411,21 @@ static void test_full(void)
 }
 
 /* A slow storage: its queue (256 KB here) takes two chunks of 100 KB; the third waits for it, a pass at a time, and
- * is kept when there is room. One that never drains: answered -1 after three seconds, and the next request goes on. */
+ * is kept when there is room. One that never drains: answered -1 after three seconds, and the next request goes on.
+ * E306: a chunk is handed to the store 8 KB a pass, 13 passes for 100,000 bytes. */
 static void test_slow_and_stuck(void)
 {
     boot(1);
     const uint32_t a = keep(0, 0, 100000, 10), b = keep(1, 100000, 100000, 11), c = keep(2, 200000, 100000, 12);
+    for (int i = 0; i < 12; i++) {
+        jim_song_step(now += 8u);
+    }
+    CHECK_EQ_I(jim_service_song.done, a);
     jim_song_step(now += 8u);
-    jim_song_step(now += 8u);
+    CHECK_EQ_I(jim_service_song.done, a + 1u);
+    for (int i = 0; i < 13; i++) {
+        jim_song_step(now += 8u);
+    }
     CHECK_EQ_I(jim_service_song.done, b + 1u);
     for (int i = 0; i < 5; i++) {
         jim_song_step(now += 8u); /* the storage's queue is full: asked again each pass */
@@ -395,7 +444,7 @@ static void test_slow_and_stuck(void)
     while (jim_service_song.done != jim_service_song.asked && now - t0 < 10000u) {
         jim_song_step(now += 8u);
     }
-    CHECK(now - t0 >= 3000u && now - t0 < 3200u);
+    CHECK(now - t0 >= 3000u + 26u * 8u && now - t0 < 3200u + 26u * 8u); /* (d and e: 13 passes each) */
     CHECK_EQ_I(result_of(d), 100000);
     CHECK_EQ_I(result_of(e), 100000);
     CHECK_EQ_I(result_of(f), -1);

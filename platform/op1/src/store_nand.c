@@ -53,6 +53,35 @@ JIM_COLD int jim_hal_store_write(const char *path, const void *head, uint32_t he
     return started && !frozen ? jim_fs_write(&fs, path, head, head_bytes, body, body_bytes) : -1;
 }
 
+JIM_COLD int jim_hal_store_write_begin(const char *path, uint32_t bytes)
+{
+    return started && !frozen ? jim_fs_write_begin(&fs, path, bytes) : -1;
+}
+
+/* E306: a part is at most PART bytes: the copy into the queue is about 15 MB/s on the unit beside a recording (a 128 KB
+ * chunk 8.9 ms, E305), so a part holds the main loop about half a millisecond. */
+#define PART 8192u
+
+JIM_COLD int32_t jim_hal_store_write_part(const void *data, uint32_t bytes)
+{
+    if (!started) {
+        return -1;
+    }
+    if (frozen) { /* a computer has the files now: nothing more is queued */
+        jim_fs_write_abort(&fs);
+        return -1;
+    }
+    const uint32_t n = bytes < PART ? bytes : PART;
+    return jim_fs_write_part(&fs, data, n) < 0 ? -1 : (int32_t)n;
+}
+
+JIM_COLD void jim_hal_store_write_abort(void)
+{
+    if (started) {
+        jim_fs_write_abort(&fs);
+    }
+}
+
 JIM_COLD int jim_hal_store_remove(const char *path)
 {
     return started && !frozen ? jim_fs_remove(&fs, path) : -1;

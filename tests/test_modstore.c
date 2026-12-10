@@ -128,6 +128,22 @@ int jim_hal_store_write(const char *p, const void *head, uint32_t head_bytes, co
     return 0;
 }
 
+int jim_hal_store_write_begin(const char *p, uint32_t part_bytes)
+{
+    (void)p, (void)part_bytes;
+    return -1;
+}
+
+int32_t jim_hal_store_write_part(const void *d, uint32_t part_bytes)
+{
+    (void)d, (void)part_bytes;
+    return -1;
+}
+
+void jim_hal_store_write_abort(void)
+{
+}
+
 int jim_hal_store_remove(const char *p)
 {
     jim_str_copy(last_path, sizeof last_path, p);

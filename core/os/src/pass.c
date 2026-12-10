@@ -18,7 +18,30 @@ static struct {
     const char *name[STAGES];
     uint32_t cycles[STAGES];
     uint32_t count, start, last;
+    /* E306: the longest pass since the last report, by stage */
+    const char *worst_name[STAGES];
+    uint32_t worst_cycles[STAGES];
+    uint32_t worst_count, worst_total;
 } pass PASS_DATA; /* SDRAM isn't zeroed at start: begun before used */
+
+/* "N, stage n, ..." appended: the pass's time in us, then its stages of SHOWN_US or more. */
+JIM_COLD static void stages(char *line, int max, uint32_t total_us, const char *const *name, const uint32_t *cycles,
+                            uint32_t count, uint32_t per_us)
+{
+    char n[12];
+    jim_decimal(n, (int32_t)total_us);
+    jim_str_append(line, max, n);
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t us = cycles[i] / per_us;
+        if (us >= SHOWN_US) {
+            jim_str_append(line, max, ", ");
+            jim_str_append(line, max, name[i]);
+            jim_str_append(line, max, " ");
+            jim_decimal(n, (int32_t)us);
+            jim_str_append(line, max, n);
+        }
+    }
+}
 
 JIM_COLD void jim_os_pass_begin(void)
 {
@@ -43,23 +66,34 @@ JIM_COLD void jim_os_pass_end(void)
     if (!per_us) {
         return;
     }
-    const uint32_t total = (jim_hal_cycles() - pass.start) / per_us;
+    const uint32_t cycles = jim_hal_cycles() - pass.start, total = cycles / per_us;
+    if (cycles > pass.worst_total || pass.worst_count > STAGES) { /* (the second: SDRAM as it was found at start) */
+        pass.worst_total = cycles;
+        pass.worst_count = pass.count;
+        for (uint32_t i = 0; i < pass.count; i++) {
+            pass.worst_name[i] = pass.name[i];
+            pass.worst_cycles[i] = pass.cycles[i];
+        }
+    }
     if (total < LONG_US) {
         return;
     }
-    char line[160], n[12];
+    char line[160];
     jim_str_copy(line, sizeof line, "long pass: us ");
-    jim_decimal(n, (int32_t)total);
-    jim_str_append(line, sizeof line, n);
-    for (uint32_t i = 0; i < pass.count; i++) {
-        const uint32_t us = pass.cycles[i] / per_us;
-        if (us >= SHOWN_US) {
-            jim_str_append(line, sizeof line, ", ");
-            jim_str_append(line, sizeof line, pass.name[i]);
-            jim_str_append(line, sizeof line, " ");
-            jim_decimal(n, (int32_t)us);
-            jim_str_append(line, sizeof line, n);
-        }
-    }
+    stages(line, (int)sizeof line, total, pass.name, pass.cycles, pass.count, per_us);
     jim_hal_log(JIM_LOG_INFO, "loop", line);
+}
+
+JIM_COLD void jim_os_pass_report(void)
+{
+    static char line[160] PASS_DATA; /* not on the stack: the platform's report calls this under its own buffers */
+    const uint32_t per_us = jim_hal_cycles_hz() / 1000000u;
+    if (per_us && pass.worst_count <= STAGES) {
+        jim_str_copy(line, (int)sizeof line, "longest pass: us ");
+        stages(line, (int)sizeof line, pass.worst_total / per_us, pass.worst_name, pass.worst_cycles, pass.worst_count,
+               per_us);
+        jim_hal_log(JIM_LOG_INFO, "loop", line);
+    }
+    pass.worst_total = 0;
+    pass.worst_count = 0;
 }

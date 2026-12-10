@@ -135,6 +135,10 @@ typedef struct {
     uint8_t *cache;
     uint32_t cache_addr, cache_parts;
     jim_yaffs_tags cache_tags;
+    /* a whole file handed over in parts (one at a time, E306): its object, the bytes here so far */
+    int fill;
+    uint16_t fill_obj;
+    uint32_t fill_bytes;
     /* the stream (one at a time) */
     int stream;
     uint16_t stream_obj;
@@ -170,6 +174,17 @@ int32_t jim_fs_read(jim_fs *fs, const char *path, uint32_t offset, void *buf, ui
  * NAND, a protected file, a bad name, a directory there, or not mounted). */
 int jim_fs_write(jim_fs *fs, const char *path, const void *head, uint32_t head_bytes, const void *body,
                  uint32_t body_bytes);
+/* E306: the same whole file, handed over in parts so that no call copies more than the caller chooses (a 128 KB copy
+ * held the main loop 9 ms on the unit). One at a time.
+ *   begin  the file queued, `bytes` long, its directories made: 0, or -1 (jim_fs_write's refusals, or one is open).
+ *          Nothing queued after it is written until it is whole, so its place in the order is this call's;
+ *   part   its next bytes, copied before the call returns: 1 more to come, 0 all here (from now on it is written a
+ *          page a tick and read as the file; until now the old file was), -1 failed (dropped: nothing of it written);
+ *   abort  dropped, nothing of it written; the old file stays.
+ * On the chip it is exactly what jim_fs_write leaves: the same pages in the same order. */
+int jim_fs_write_begin(jim_fs *fs, const char *path, uint32_t bytes);
+int jim_fs_write_part(jim_fs *fs, const void *data, uint32_t bytes);
+void jim_fs_write_abort(jim_fs *fs);
 /* A directory (and its parents) made; 0 also if it is there, -1 (a file there, a bad name, no room). */
 int jim_fs_mkdir(jim_fs *fs, const char *path);
 /* A file or a directory renamed or moved to `to` (its directories made), one header written; a file at `to` is

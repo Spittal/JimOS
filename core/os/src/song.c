@@ -9,8 +9,10 @@
  *
  * What is measured (E301, the unit, a screen animating and a note held): a read of 8 KB takes 1.4 ms and of 32 KB
  * 5.2 ms, a 128 KB write 5.7 ms in its call (a copy into the store's queue: the chip is written a page a pass after
- * it). So a step is one read of 8 KB (32 KB when urgent), or one write, or one removal: the main loop is never held
- * longer than that.
+ * it), and 8.9 ms beside a recording (E305), which with a frame's drawing in the same pass was 22 to 26 ms, about a
+ * panel refresh. So a step is one read of 8 KB (32 KB when urgent), or a part of a write handed to the store (E306: the
+ * unit's 8 KB, half a millisecond; the store writes none of the file until it has all of it, so what reaches the chip
+ * and in what order is as before), or one removal: the main loop is never held longer than that.
  */
 #include "song.h"
 
@@ -34,8 +36,9 @@
 
 typedef struct {
     uint8_t op, urgent, tried;
+    uint8_t open; /* a write: the store has taken it, and has `moved` of its bytes (E306) */
     uint32_t chunk, at, bytes, extra;
-    uint32_t moved; /* a read: bytes there so far */
+    uint32_t moved; /* a read: bytes there so far; a write: bytes handed to the store */
     uint32_t since; /* when it was first refused, or answered "not now" */
 } req_t;
 
@@ -125,6 +128,9 @@ JIM_COLD static void answer(int32_t result)
 
 JIM_COLD void jim_song_reset(void)
 {
+    if (song.count && song.q[song.head].open) { /* E306: a write half handed over: the store drops it */
+        jim_hal_store_write_abort();
+    }
     while (song.count) {
         answer(-1);
     }
@@ -272,10 +278,36 @@ JIM_COLD static void read_step(req_t *r, const char *path, int there, uint32_t n
     }
 }
 
+/* E306: a write is handed to the store a part a pass, as much as the platform takes at once (the unit: 8 KB, half a
+ * millisecond). The store has the whole file queued from the first pass, in its place among what is asked of it, and
+ * writes nothing of it (nor of what was asked after it) until the last part is there: the chip sees what it saw when
+ * the copy was one call, the passes later. What the place holds may change meanwhile only where it could before
+ * (the copy was made whenever the request reached the head): the tape gives a slot to no other chunk while its keep
+ * waits, and sound a recording adds to a kept chunk's end is kept again after the answer, before a table names it. */
 JIM_COLD static void write_step(req_t *r, const char *path, uint32_t now_ms)
 {
     const uint32_t before = changes_now();
-    const int ok = jim_hal_store_write(path, song.memory + r->at, r->bytes, 0, 0) == 0;
+    int ok = 1;
+    if (!r->open) {
+        ok = jim_hal_store_write_begin(path, r->bytes) == 0;
+        r->open = (uint8_t)(ok && r->bytes);
+        r->moved = 0;
+    }
+    if (ok && r->open) {
+        const int32_t n = jim_hal_store_write_part(song.memory + r->at + r->moved, r->bytes - r->moved);
+        if (n < 0) { /* the store dropped it (the files went to a computer meanwhile) */
+            r->open = 0;
+            song.own += changes_now() - before;
+            answer(-1);
+            return;
+        }
+        r->moved += (uint32_t)n;
+        if (r->moved < r->bytes) {
+            song.own += changes_now() - before;
+            return;
+        }
+        r->open = 0;
+    }
     song.own += changes_now() - before;
     if (!ok) {
         jim_storage_info info;

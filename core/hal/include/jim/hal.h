@@ -146,6 +146,18 @@ int32_t jim_hal_store_read(const char *path, uint32_t offset, void *buf, uint32_
  * directories made: afterwards the old one or the new, never half. */
 int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes, const void *body,
                         uint32_t body_bytes); /* atomic; queued; 0, or -1 (no room, or a protected file) */
+/* E306: the same whole file handed over a part a call, for a caller that must not hold the main loop for a big copy
+ * (on the unit a 128 KB copy into the queue took 9 ms beside a recording). One at a time. Atomic as
+ * jim_hal_store_write: afterwards the old file or the new, and what is asked after `begin` is written after it.
+ *   begin  0: taken, `bytes` long (give them all, or abort), or -1 as jim_hal_store_write (or one is already open);
+ *          a file of 0 bytes is whole at once;
+ *   part   offered the next `bytes`: how many it took (copied before it returns; the platform's own step, the unit's
+ *          8 KB a call, half a millisecond), or -1 failed (dropped). Once all are taken the file is queued: read as
+ *          the new one from then on, the old one until then;
+ *   abort  dropped: nothing of it is written, the old file stays. */
+int jim_hal_store_write_begin(const char *path, uint32_t bytes);
+int32_t jim_hal_store_write_part(const void *data, uint32_t bytes);
+void jim_hal_store_write_abort(void);
 int jim_hal_store_remove(const char *path);    /* a file, or an empty directory; -1 none or protected */
 int jim_hal_store_protected(const char *path); /* 1: the system needs it (TE-BOOT's files): never removed */
 

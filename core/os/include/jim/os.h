@@ -248,6 +248,9 @@ int jim_os_pending(void);
 void jim_os_pass_begin(void);
 void jim_os_pass_mark(const char *stage);
 void jim_os_pass_end(void);
+/* E306: the longest pass since the last call, logged with its stages over 1 ms ("loop: longest pass: us N, ..."):
+ * the platform's report every 10 s. */
+void jim_os_pass_report(void);
 
 /* Module files (ADR 0018, jim/modfile.h): modules added while the OS runs. A module of an id already here (built in
  * or loaded) is replaced at the next block boundary, its places keeping their values and, where its state is the same

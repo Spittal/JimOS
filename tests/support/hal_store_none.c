@@ -21,6 +21,22 @@ int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes,
     return -1;
 }
 
+int jim_hal_store_write_begin(const char *path, uint32_t bytes)
+{
+    (void)path, (void)bytes;
+    return -1;
+}
+
+int32_t jim_hal_store_write_part(const void *data, uint32_t bytes)
+{
+    (void)data, (void)bytes;
+    return -1;
+}
+
+void jim_hal_store_write_abort(void)
+{
+}
+
 int jim_hal_store_remove(const char *path)
 {
     (void)path;

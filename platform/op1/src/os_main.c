@@ -942,6 +942,7 @@ static void __attribute__((noinline)) report(uint32_t now_ms, uint32_t *next_rep
         jim_hex(n, idle_woke[1], 8);
         jim_str_append(line, sizeof line, n);
         jim_hal_log(JIM_LOG_INFO, "loop", line);
+        jim_os_pass_report(); /* E306: the longest pass of these 10 s, by stage */
         worst_keys = worst_sensors = worst_tick = 0;
         idle_cycles = idles = idle_woke[0] = idle_woke[1] = 0;
     } /* E59: the audio's state every 10 s: blocks rendered, late, loudest sample */

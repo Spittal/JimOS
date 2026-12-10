@@ -42,7 +42,7 @@ enum { B_FREE = 1, B_ERASED, B_USED, B_CKPT, B_BAD, B_RETIRE };
 #define O_GROW 0x80u      /* its map grows as chunks come (a stream; data seen before its header) */
 
 enum { OP_WRITE = 1, OP_REMOVE, OP_MKDIR, OP_SOPEN, OP_SPAGE, OP_SCLOSE, OP_RENAME };
-enum { OPS_QUEUED, OPS_STARTED, OPS_DONE, OPS_CANCELLED };
+enum { OPS_QUEUED, OPS_STARTED, OPS_DONE, OPS_CANCELLED, OPS_FILLING }; /* FILLING: its bytes still coming (E306) */
 enum { M_CLEAR, M_CLASSIFY, M_SORT, M_SCAN, M_NAMES, M_RESOLVE, M_LIVE };
 enum { SC_START, SC_GAPS, SC_TAGS, SC_TAKE };
 enum { G_TAGS, G_GAPS, G_MOVE, G_ERASE };
@@ -1001,6 +1001,9 @@ JIM_COLD static int queue_step(jim_fs *fs)
         if (op->state == OPS_DONE || op->state == OPS_CANCELLED) {
             release_head(fs);
             continue;
+        }
+        if (op->state == OPS_FILLING) {
+            return 0; /* E306: a file handed over in parts, not all here yet: nothing of it or after it is written */
         }
         const int r = op_do(fs, op);
         if (r) {
@@ -2008,20 +2011,20 @@ JIM_COLD static int cancel(jim_fs *fs, jim_fs_object *o)
     return 1;
 }
 
-JIM_COLD int jim_fs_write(jim_fs *fs, const char *path, const void *head, uint32_t head_bytes, const void *body,
-                          uint32_t body_bytes)
+/* A whole file of `size` bytes at `path` queued, its bytes not there yet (the op FILLING, the file not shown): the
+ * object, or null (jim_fs_write's refusals). */
+JIM_COLD static jim_fs_object *write_open(jim_fs *fs, const char *path, uint32_t size)
 {
     const char *name;
     uint32_t n;
-    const uint32_t size = head_bytes + body_bytes;
-    if (fs->state != JIM_FS_READY || jim_fs_protected(path) || size < head_bytes || chunks_of(size) > MAX_CHUNK ||
+    if (fs->state != JIM_FS_READY || jim_fs_protected(path) || chunks_of(size) > MAX_CHUNK ||
         fs->op_count + 4u > JIM_FS_OPS || room_pages(fs) < chunks_of(size) + 3u + 4u) {
-        return -1;
+        return 0;
     }
     jim_fs_object *dir = parent_of(fs, path, 1, &name, &n);
-    jim_fs_object *old = dir ? lookup_in(fs, dir->id, name, n) : 0;
+    const jim_fs_object *old = dir ? lookup_in(fs, dir->id, name, n) : 0;
     if (!dir || (old && old->type != JIM_YAFFS_FILE)) {
-        return -1;
+        return 0;
     }
     jim_fs_object *o = create(fs, JIM_YAFFS_FILE, dir->id, name, n);
     uint32_t at;
@@ -2029,19 +2032,97 @@ JIM_COLD int jim_fs_write(jim_fs *fs, const char *path, const void *head, uint32
         if (o) {
             drop_object(fs, o);
         }
-        return -1;
+        return 0;
     }
-    copy(fs->ring + at, head, head_bytes);
-    copy(fs->ring + at + head_bytes, body, body_bytes);
     o->size = size;
     jim_fs_op *op = push(fs, OP_WRITE, o, at, size, chunks_of(size) + 3u);
+    op->state = OPS_FILLING;
     o->op = (uint16_t)((op - fs->ops) + 1);
+    return o;
+}
+
+/* Its bytes are all in the queue's memory: written from the next pass, and the file read from now on (the one it
+ * replaces hidden; one of that name still queued and untouched, cancelled). 0, or -1: a directory took its name
+ * meanwhile (dropped, nothing of it written). A file of its name asked for after it (while its parts came) is the
+ * newer: that one stays, and this one is dropped as if replaced at once (0). */
+JIM_COLD static int write_close(jim_fs *fs, jim_fs_object *o)
+{
+    const char *name = name_of(fs, o);
+    jim_fs_op *op = &fs->ops[o->op - 1u];
+    jim_fs_object *old = lookup_in(fs, o->parent, name, length(name));
+    const uint32_t mine = (uint32_t)(op - fs->ops) + JIM_FS_OPS - fs->op_head;
+    const int newer = old && (old->flags & O_PENDING) && old->op &&
+                      (old->op - 1u + JIM_FS_OPS - fs->op_head) % JIM_FS_OPS > mine % JIM_FS_OPS;
+    if ((old && old->type != JIM_YAFFS_FILE) || newer) {
+        op_finish(fs, op, OPS_CANCELLED);
+        drop_object(fs, o);
+        return newer ? 0 : -1;
+    }
+    op->state = OPS_QUEUED;
     if (old) {
         hide(fs, old);
         (void)cancel(fs, old);
     }
     show(fs, o);
     return 0;
+}
+
+JIM_COLD int jim_fs_write(jim_fs *fs, const char *path, const void *head, uint32_t head_bytes, const void *body,
+                          uint32_t body_bytes)
+{
+    const uint32_t size = head_bytes + body_bytes;
+    jim_fs_object *o = size < head_bytes ? 0 : write_open(fs, path, size);
+    if (!o) {
+        return -1;
+    }
+    const uint32_t at = fs->ops[o->op - 1u].at;
+    copy(fs->ring + at, head, head_bytes);
+    copy(fs->ring + at + head_bytes, body, body_bytes);
+    return write_close(fs, o);
+}
+
+/* ---- a whole file handed over in parts (E306) ---- */
+
+JIM_COLD int jim_fs_write_begin(jim_fs *fs, const char *path, uint32_t bytes)
+{
+    jim_fs_object *o = fs->fill ? 0 : write_open(fs, path, bytes);
+    if (!o) {
+        return -1;
+    }
+    fs->fill = 1;
+    fs->fill_obj = slot_of(fs, o);
+    fs->fill_bytes = 0;
+    return bytes ? 0 : jim_fs_write_part(fs, 0, 0) < 0 ? -1 : 0;
+}
+
+JIM_COLD int jim_fs_write_part(jim_fs *fs, const void *data, uint32_t bytes)
+{
+    if (!fs->fill) {
+        return -1;
+    }
+    jim_fs_object *o = &fs->objects[fs->fill_obj];
+    if (fs->state != JIM_FS_READY || bytes > o->size - fs->fill_bytes) {
+        jim_fs_write_abort(fs);
+        return -1;
+    }
+    copy(fs->ring + fs->ops[o->op - 1u].at + fs->fill_bytes, data, bytes);
+    fs->fill_bytes += bytes;
+    if (fs->fill_bytes < o->size) {
+        return 1;
+    }
+    fs->fill = 0;
+    return write_close(fs, o);
+}
+
+JIM_COLD void jim_fs_write_abort(jim_fs *fs)
+{
+    if (!fs->fill) {
+        return;
+    }
+    fs->fill = 0;
+    jim_fs_object *o = &fs->objects[fs->fill_obj];
+    op_finish(fs, &fs->ops[o->op - 1u], OPS_CANCELLED); /* never started: nothing of it is on the chip */
+    drop_object(fs, o);
 }
 
 JIM_COLD int jim_fs_remove(jim_fs *fs, const char *path)
@@ -2053,8 +2134,8 @@ JIM_COLD int jim_fs_remove(jim_fs *fs, const char *path)
     if (o->type == JIM_YAFFS_DIR) {
         for (uint32_t s = 0; s < JIM_FS_OBJECTS; s++) {
             const jim_fs_object *c = &fs->objects[s];
-            if ((c->flags & O_VISIBLE) && c->parent == o->id && c != o) {
-                return -1; /* not empty */
+            if (((c->flags & O_VISIBLE) || (fs->fill && s == fs->fill_obj)) && c->parent == o->id && c != o) {
+                return -1; /* not empty (E306: or a file being handed over is to go in it) */
             }
         }
     }

@@ -201,6 +201,61 @@ int jim_hal_store_write(const char *path, const void *head, uint32_t head_bytes,
     return 0;
 }
 
+/* E306: a whole file in parts: gathered here, written when it is all there. The trouble a session sets ("store
+ * slow", "store fail") is met at the begin, as the unit's refusals are. */
+static struct {
+    char path[512];
+    uint8_t *data;
+    uint32_t bytes, have;
+} parts;
+
+int jim_hal_store_write_begin(const char *path, uint32_t bytes)
+{
+    char file[1024];
+    if (parts.data || strlen(path) >= sizeof parts.path || jim_hal_store_protected(path) ||
+        full(file, sizeof file, path) || trouble()) {
+        return -1;
+    }
+    parts.data = malloc(bytes ? bytes : 1u);
+    if (!parts.data) {
+        return -1;
+    }
+    strcpy(parts.path, path);
+    parts.bytes = bytes;
+    parts.have = 0;
+    return bytes ? 0 : jim_hal_store_write_part(0, 0) < 0 ? -1 : 0; /* (whole at once) */
+}
+
+int32_t jim_hal_store_write_part(const void *data, uint32_t bytes)
+{
+    if (!parts.data || bytes > parts.bytes - parts.have) {
+        jim_hal_store_write_abort();
+        return -1;
+    }
+    if (bytes) { /* all of it at once: the copy costs the simulator nothing, and its passes are few (33 ms) */
+        memcpy(parts.data + parts.have, data, bytes);
+    }
+    parts.have += bytes;
+    if (parts.have < parts.bytes) {
+        return (int32_t)bytes;
+    }
+    const uint32_t was_slow = slow_ms; /* the begin met the trouble: the whole of it lands */
+    const int was_failing = failing;
+    slow_ms = 0;
+    failing = 0;
+    const int r = jim_hal_store_write(parts.path, parts.data, parts.bytes, 0, 0);
+    slow_ms = was_slow;
+    failing = was_failing;
+    jim_hal_store_write_abort();
+    return r < 0 ? -1 : (int32_t)bytes;
+}
+
+void jim_hal_store_write_abort(void)
+{
+    free(parts.data);
+    parts.data = 0;
+}
+
 int jim_hal_store_remove(const char *path)
 {
     char file[1024];

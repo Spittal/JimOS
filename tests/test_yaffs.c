@@ -6,7 +6,7 @@
  *   writing: files whole, rewrites, removal, directories, read-your-writes, listing, a remount reading it all back;
  *   power cuts at every flash operation of a rewrite and of a new file, then remounts: old or new, never part;
  *   garbage collection; the reserve; worn blocks (a failing program and erase) marked bad, nothing lost;
- *   refusals: TE-BOOT's files, bad names; a stream (a file written while it grows). */
+ *   refusals: TE-BOOT's files, bad names; a stream (a file written while it grows); a file handed over in parts. */
 #include <string.h>
 
 #include "support/nand_ram.h"
@@ -24,7 +24,6 @@ static nand_ram nand;
 static jim_fs fs;
 
 static uint32_t free_low; /* the fewest free blocks seen while ticking */
-
 static int mount(void)
 {
     if (jim_fs_begin(&fs, nand_ram_flash(&nand), index_mem, sizeof index_mem, queue_mem, sizeof queue_mem)) {
@@ -609,6 +608,89 @@ static void test_stream(void)
     CHECK_EQ_I(nand.violations, 0);
 }
 
+/* E306: a whole file handed over in parts (jim_fs_write_begin/_part): the chip holds exactly what one jim_fs_write
+ * leaves, with a write asked between the parts written after it; abort leaves the old file; a newer file of its name
+ * asked while its parts come is the one kept. */
+static uint8_t snapshot[HELD * 64u * NAND_RAM_PAGE];
+
+static uint32_t parts_run(int in_parts)
+{
+    memcpy(nand_mem, snapshot, sizeof snapshot);
+    nand.programs = nand.erases = 0;
+    CHECK_EQ_I(mount(), 0);
+    pattern(big, 131328, 21);
+    if (!in_parts) { /* the passes its parts take, then the whole in one call */
+        for (int i = 0; i < 16; i++) {
+            jim_fs_tick(&fs);
+        }
+        CHECK_EQ_I(jim_fs_write(&fs, "tape/00/0001", big, 131328, 0, 0), 0);
+        CHECK_EQ_I(jim_fs_write(&fs, "tape/table", "after", 5, 0, 0), 0);
+    } else {
+        CHECK_EQ_I(jim_fs_write_begin(&fs, "tape/00/0001", 131328), 0);
+        CHECK_EQ_I(jim_fs_write_begin(&fs, "tape/00/0002", 10), -1); /* one at a time */
+        uint32_t sent = 0, programs = 0;
+        while (sent < 131328u) {
+            const uint32_t n = 131328u - sent < 8192u ? 131328u - sent : 8192u;
+            CHECK(same_file("tape/00/0001", (const uint8_t *)"old", 3)); /* the old one until the last part */
+            CHECK_EQ_I(jim_fs_write_part(&fs, big + sent, n), sent + n < 131328u ? 1 : 0);
+            if (!sent) {
+                CHECK_EQ_I(jim_fs_write(&fs, "tape/table", "after", 5, 0, 0), 0);
+                CHECK_EQ_I(jim_fs_remove(&fs, "tape/00"), -1); /* not empty: the file is to go there */
+            }
+            sent += n;
+            const uint32_t before = nand.programs, collected = fs.stats.gc_copies;
+            jim_fs_tick(&fs);
+            programs += nand.programs - before - (fs.stats.gc_copies - collected); /* (the collecting goes on meanwhile) */
+            CHECK(sent >= 131328u || programs == 0); /* nothing of it, or after it */
+        }
+    }
+    CHECK(same_file("tape/00/0001", big, 131328));
+    flush();
+    CHECK_EQ_I(mount(), 0);
+    CHECK(same_file("tape/00/0001", big, 131328));
+    CHECK(same_file("tape/table", (const uint8_t *)"after", 5));
+    CHECK_EQ_I(nand.violations, 0);
+    return nand_ram_hash(&nand, JIM_YAFFS_FIRST_BLOCK, LAST);
+}
+
+static void test_parts(void)
+{
+    nand_ram_init(&nand, nand_mem, HELD);
+    CHECK_EQ_I(mount(), 0);
+    CHECK_EQ_I(jim_fs_write(&fs, "tape/00/0001", "old", 3, 0, 0), 0);
+    flush();
+    memcpy(snapshot, nand_mem, sizeof snapshot);
+    const uint32_t whole = parts_run(0), whole_programs = nand.programs;
+    CHECK_EQ_I(parts_run(1), whole);
+    CHECK_EQ_I(nand.programs, whole_programs);
+    /* abort, and a part too many: nothing written, the old file stays */
+    CHECK_EQ_I(jim_fs_write_begin(&fs, "tape/00/0001", 20000), 0);
+    CHECK_EQ_I(jim_fs_write_part(&fs, big, 8192), 1);
+    jim_fs_write_abort(&fs);
+    flush();
+    CHECK(same_file("tape/00/0001", big, 131328));
+    CHECK_EQ_I(jim_fs_write_begin(&fs, "tape/00/0003", 100), 0);
+    CHECK_EQ_I(jim_fs_write_part(&fs, big, 101), -1);
+    CHECK_EQ_I(jim_fs_write_part(&fs, big, 100), -1); /* (dropped) */
+    flush();
+    CHECK_EQ_I(jim_fs_read(&fs, "tape/00/0003", 0, back, 1), -1);
+    /* a newer file of the name asked while the parts come: it is the one kept */
+    CHECK_EQ_I(jim_fs_write_begin(&fs, "tape/00/0001", 9000), 0);
+    CHECK_EQ_I(jim_fs_write_part(&fs, back, 8192), 1);
+    CHECK_EQ_I(jim_fs_write(&fs, "tape/00/0001", "newer", 5, 0, 0), 0);
+    CHECK_EQ_I(jim_fs_write_part(&fs, back, 808), 0);
+    CHECK(same_file("tape/00/0001", (const uint8_t *)"newer", 5));
+    flush();
+    CHECK_EQ_I(mount(), 0);
+    CHECK(same_file("tape/00/0001", (const uint8_t *)"newer", 5));
+    /* an empty file, whole at its begin */
+    CHECK_EQ_I(jim_fs_write_begin(&fs, "tape/empty", 0), 0);
+    CHECK_EQ_I(jim_fs_read(&fs, "tape/empty", 0, back, 1), 0);
+    flush();
+    CHECK_EQ_I(fs.op_count, 0);
+    CHECK_EQ_I(nand.violations, 0);
+}
+
 int main(void)
 {
     RUN(test_hamming);
@@ -622,5 +704,6 @@ int main(void)
     RUN(test_reserve);
     RUN(test_worn);
     RUN(test_stream);
+    RUN(test_parts);
     return test_summary();
 }
