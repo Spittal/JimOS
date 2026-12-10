@@ -180,3 +180,27 @@ golden hashes for its sound.
   longer passes it on.
 - **Not yet:** the mixer's parameters in the memos (no mixer yet), FM
   radio and USB audio as inputs, keeping a tape over a power-off (the storage milestone), the pool's compaction.
+
+## To do: the six-minute tape, kept on the storage (the owner, 2026-12-09)
+
+Today the tape is all in RAM: eight mono 16-bit tracks, about 705 KB a second, so about 39 s in the 27 MB it has
+(E255), and gone at power-off. The owner: "39 seconds is really short. I kinda want a full six-minute tape."
+
+Decided:
+- **Eight mono tracks stay.** Stereo is two tracks linked and panned hard left and right, by a UX still to design
+  ("we'll probably come up with some UX to record in stereo to link two tracks together"); no stereo track format.
+- **Six minutes**, as the guide says (254 MB for a full tape: about half the storage).
+
+The shape (not designed in detail; the stock firmware does the same in outline: raw chunks on the NAND and a table
+of them, docs/research):
+- the tape's audio in chunks on the storage (ADR 0011), only the chunks that hold sound; a table of chunks and the
+  takes, loop and head kept with it, so a tape survives a power-off;
+- the RAM the tape has now becomes a window round the head (about 39 s), filled ahead and written behind by the main
+  loop; the audio path never waits for the flash;
+- to settle first, on the unit: sustained page reads and writes while audio and the screen run (the manual predicts
+  about 7 MB/s read, E137; never measured under load), the store's housekeeping pauses, and the wear of recording;
+- the hard cases: a jump beyond the window (a far loop point, a memo: keep loop regions loaded, or a short gap),
+  reverse and fast wind streaming the other way, disk mode while a tape is open;
+- it comes with the `tracks` service (ADR 0020): the core lends the tape its window.
+
+Order: after the `tracks` and `album` services, before `midi` unless the owner says otherwise.
