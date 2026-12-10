@@ -121,7 +121,7 @@ const jim_module jim_engine_input_line = {
     .state_size = sizeof(input_line),
     .state_align = _Alignof(input_line),
     .endless = 1u << JIM_INPUT_LINE_GAIN,
-    .params = { { "-", 0 }, { "-", 0 }, { "gain", 0 }, { "-", 0 } },
+    .params = { [JIM_INPUT_LINE_GAIN] = { "gain", 0 } }, /* white alone: the other encoders are unused */
     .help = { "the line input jack", "heard while monitoring" },
     .init = init,
     .handle_event = handle_event,

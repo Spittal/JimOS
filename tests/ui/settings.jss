@@ -83,6 +83,15 @@ press synth
 expect no ui probe
 expect ui label.enc1 == level    # the standard screen instead
 
-module unnamed                   # a parameter without a name: refused (names are required, 2026-12-01)
-expect log module: refused: each encoder's parameter needs a name
-expect no ui label.enc1          # no module in the synth slot
+module unnamed                   # a parameter without a name is unused (ADR 0020, section 4; E324): no block,
+press synth                      # no help line, and its encoder does nothing
+expect ui label.enc1 == level
+expect no ui label.enc2
+expect ui label.enc3 == three
+turn enc2 5
+expect no ui label.enc2
+down help                        # help: a line for each control it names, none for green
+expect ui hint.0 == blue turn: level
+expect ui hint.1 == white turn: three
+expect ui hint.2 == orange turn: four
+up help

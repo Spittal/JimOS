@@ -244,6 +244,39 @@ def type_settings(manifest: dict | None) -> dict:
     return {k: manifest.get(k, d[0]) for k, d in type_keys(manifest.get("kind", "")).items()}
 
 
+# What a descriptor must have, by type (ADR 0020, section 4; E324): the core's own rule (audio.c's refusal()), so a
+# module the unit would refuse is refused at build. What a type doesn't need may be absent.
+PAGE_KINDS = ("utility", "synth-play-style", "drum-play-style", "master-secondary")  # a page: process never or optional
+NO_AUDIO = {"note": "notes", "modulator": "modulate"}  # no process(): their work is this callback, which they must have
+# The function fields' offsets in the descriptor on a 32-bit target (jim/module.h; modfile.c asserts the size), and
+# the parameters' names: 8 of jim_param_info (a name, a q15) from +40.
+DESCRIPTOR_FIELDS = {"init": 196, "handle_event": 200, "process": 204, "draw": 208, "notes": 232, "modulate": 236}
+PARAMS_AT, PARAM_BYTES = 40, 8
+
+
+def descriptor_problems(kind: str, has: dict, params: list) -> list[str]:
+    """Why the core would refuse a descriptor: `has` the function fields given (DESCRIPTOR_FIELDS' names -> bool),
+    `params` the eight parameters' names (None: unused). A field absent from `has` isn't judged."""
+    problems = []
+    if not (has.get("init", True) and has.get("handle_event", True)):
+        problems.append("a callback missing: every module needs init and handle_event")
+    if kind in PAGE_KINDS:
+        if kind != "utility" and not has.get("draw", True) and not params[0]:
+            problems.append("a page needs draw or a named first parameter")
+    elif kind in NO_AUDIO:
+        if not has.get(NO_AUDIO[kind], True):
+            problems.append(f"a {kind} module needs {NO_AUDIO[kind]} (it has no process: it is never called)")
+    elif not has.get("process", True):
+        problems.append(f"a {kind} needs process")
+    for p, name in enumerate(params):
+        if name is not None and not 0 < len(name) <= 12:
+            problems.append(f"parameter {p}'s name {name!r} is empty or over 12 characters (JIM_NAME_MAX)")
+        elif name == "-":
+            problems.append(f'parameter {p} is named "-": leave an unused control unnamed (ADR 0020, section 4), '
+                            'or the page shows a control called "-"')
+    return problems
+
+
 def type_problems(manifest: dict) -> list[str]:
     """What's wrong with the keys of a manifest: one no module has, one its type doesn't have, a setting that isn't
     true or false."""
@@ -944,6 +977,14 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     mid, mname = cstring(image, relocs, dat + 8), cstring(image, relocs, dat + 12)
     if kind not in KINDS:
         raise Refused(f"kind {kind} isn't one this format knows")
+    pointers = {where for where, _, _, _ in relocs}  # a pointer field is given iff it is relocated
+    wrong = descriptor_problems(
+        KINDS[kind], {f: dat + at in pointers for f, at in DESCRIPTOR_FIELDS.items()},
+        [cstring(image, relocs, dat + PARAMS_AT + PARAM_BYTES * p)
+         if dat + PARAMS_AT + PARAM_BYTES * p in pointers else None for p in range(8)])
+    if wrong:
+        raise Refused(f"the core would refuse its descriptor: {'; '.join(wrong)} (docs/modules.md, "
+                      "\"What a descriptor must have\")")
     have = dict(id=mid, name=mname, abi=abi, kind=KINDS[kind], state_size=state_size, state_align=state_align,
                 bulk_size=bulk_size, state_version=state_version)
     # The --descriptor facts come from the host build (tools/module_info), where a pointer is 8 bytes: a state holding

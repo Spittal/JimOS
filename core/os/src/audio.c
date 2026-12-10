@@ -621,7 +621,10 @@ JIM_COLD static int named(const char *name)
     return 1;
 }
 
-/* Why the host refuses `e`, or null (ADR 0007: names are required, the owner, 2026-12-01). */
+/* Why the host refuses `e`, or null. What a type doesn't need may be absent (ADR 0020, section 4; E324): a control
+ * without a name is unused (no block, no help line, no event, and its encoder does nothing), and a type with no audio
+ * (a note effect, a modulator, a utility, a play style) needs no process(); a master secondary's is optional (E300).
+ * What is given must be right: a name is 1 to JIM_NAME_MAX characters. */
 JIM_COLD static const char *refusal(const jim_module *e)
 {
     if (!e || e->abi_version != JIM_MODULE_ABI_VERSION) {
@@ -633,42 +636,35 @@ JIM_COLD static const char *refusal(const jim_module *e)
     if (!e->id || !e->id[0] || !named(e->name)) {
         return "refused: no id, or no name (12 characters at most)";
     }
-    if (e->kind == JIM_MODULE_UTILITY || e->kind == JIM_MODULE_SYNTH_PLAY_STYLE ||
-        e->kind == JIM_MODULE_DRUM_PLAY_STYLE || e->kind == JIM_MODULE_MASTER_SECONDARY) {
-        /* its page is what it must have (a play style's: E283); a master secondary's process() is optional (E300) */
-        if (!e->init || !e->handle_event || (!e->draw && e->kind != JIM_MODULE_UTILITY && !e->params[0].name)) {
-            return "refused: a page needs init and handle_event, and draw or named parameters";
-        }
-        for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
-            if (e->params[p].name && !named(e->params[p].name)) {
-                return "refused: a parameter's name is empty or over 12 characters";
-            }
-        }
-        return 0;
+    const int page = e->kind == JIM_MODULE_UTILITY || e->kind == JIM_MODULE_SYNTH_PLAY_STYLE ||
+                     e->kind == JIM_MODULE_DRUM_PLAY_STYLE || e->kind == JIM_MODULE_MASTER_SECONDARY;
+    /* its page is what it must have (a play style's: E283) */
+    if (page && (!e->init || !e->handle_event || (!e->draw && e->kind != JIM_MODULE_UTILITY && !e->params[0].name))) {
+        return "refused: a page needs init and handle_event, and draw or named parameters";
     }
-    if (!e->process || !e->init || !e->handle_event) {
+    if (!e->init || !e->handle_event) {
         return "refused: a callback missing";
     }
-    for (unsigned p = 0; p < JIM_ENCODERS; p++) {
-        if (e->kind == JIM_MODULE_MODULATOR && p >= 2u && !e->params[p].name) {
-            continue; /* a modulator's white and orange are the host's target (ADR 0009) */
+    if (e->kind == JIM_MODULE_NOTE) { /* its work is notes(), a modulator's modulate(): the audio path calls those, */
+        if (!e->notes) {              /* and never their process() */
+            return "refused: a note effect needs notes";
         }
-        if (!named(e->params[p].name)) {
-            return "refused: each encoder's parameter needs a name (12 characters at most)";
+    } else if (e->kind == JIM_MODULE_MODULATOR) {
+        if (!e->modulate) {
+            return "refused: a modulator needs modulate";
         }
+    } else if (!page && !e->process) {
+        return "refused: its type needs process";
     }
-    for (unsigned p = JIM_ENCODERS; p < JIM_PARAM_COUNT; p++) {
+    for (unsigned p = 0; p < JIM_PARAM_COUNT; p++) {
         if (e->params[p].name && !named(e->params[p].name)) {
-            return "refused: a shift parameter's name is empty or over 12 characters";
+            return "refused: a parameter's name is empty or over 12 characters";
         }
     }
     for (unsigned t = 0; t < JIM_TAP_COUNT; t++) {
         if (e->taps[t] && !named(e->taps[t])) {
             return "refused: a tap's name is empty or over 12 characters";
         }
-    }
-    if (e->kind == JIM_MODULE_MODULATOR && (e->params[0].name == 0 || e->params[1].name == 0)) {
-        return "refused: a modulator names its first two parameters (2 and 3 are the host's target)";
     }
     if ((e->kind == JIM_MODULE_SYNTH || e->kind == JIM_MODULE_DRUM) && (e->keys & (0xFFu << JIM_MKEY_S1))) {
         return "refused: the number keys are the shell's sound keys"; /* ADR 0009 */

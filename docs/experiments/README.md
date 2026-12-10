@@ -13211,3 +13211,35 @@ table. On the guide as it was it found `JIM_FLAG_TRACKS`, `jimos module grant`, 
 
 **Left** (the services section belongs to the lanes writing it): its table has no row for `tracks` or `album`,
 though both have their paragraphs below it.
+
+## E324: Controls without placeholders: what a type doesn't need may be absent (2026-12-10, author-experience lane)
+
+**The question.** ADR 0020's section 4 (accepted, never built): an author had to write an empty `process()` for a
+note module and a modulator, and name every unused encoder `"-"`, or the core refused the module. Can the rule be
+one sentence, "what your type doesn't need, leave out", everywhere a descriptor is judged?
+
+**Built.**
+- **The core** (`core/os/src/audio.c`, `refusal()`): every type needs `init` and `handle_event`; a note module needs
+  `notes` and a modulator `modulate`, and neither needs `process()` (the audio path calls it only for a channel's
+  source, its effects, the mixer and the master secondary, which checks for null); every other type with audio
+  needs `process()`; a page type keeps its rule (`draw` or a named first parameter). An encoder's parameter may be
+  unnamed: unused, no block, no help line, no value sent (`test_graph.c`'s `test_absent` counts the parameter
+  events). A name that is given is still 1 to 12 characters. The `"-"` convention is gone from `os.c` (the blocks,
+  the help).
+- **The isolated path**: `run()` in `isolate.c` already returns before calling a null function (a bypass), and
+  `mine_fn` accepts a null field: nothing to change. A note module's or a modulator's `process` is never reached.
+- **The tools**: `mkjmod.descriptor_problems` is the core's rule in Python. `jimos module build` applies it to the
+  compiled descriptor (a pointer field is given iff it is relocated; the offsets are jim/module.h's on a 32-bit
+  target) and refuses with the reason; `check_modules.py` applies it to every module in the tree from
+  `jimos-module-info`, which now reports `init`, `handle_event`, `notes` and `modulate` too. Both refuse a
+  parameter named `"-"` (the core would show it as a control called "-"). The self-test has fourteen cases.
+- **The tree**: arp, endless and lfo lose their empty `process()`; the four inputs, keep and sine lose their `"-"`
+  names; the note, modulator and clock scaffolds likewise. The simulator's `module unnamed` (a probe with an
+  unnamed second encoder) was refused; it now plays with that encoder unused (`tests/ui/settings.jss`).
+
+**Measured.** No screen golden changed (86 sessions): `"-"` was already drawn as nothing. The stack's worst case was
+12 bytes deeper with `param_block` inlined into `draw_blocks`; it is out of line (`noinline`): 408 free of the
+margin's 400 (404 before). L1 unchanged.
+
+**Unit check worth doing** (none done, no claim): with the default set installed, the arpeggiator, the endless
+sequencer and the LFO each placed and played (they have no `process` now); the mic page shows gain on white alone.

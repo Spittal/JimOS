@@ -262,11 +262,6 @@ static q15 modulate(void *state, uint32_t frames)
     return q31_to_q15(q15_mul_q31(shape_at(s, s->phase + s->start), s->depth));
 }
 
-static void process(void *state, const q31 *in_l, const q31 *in_r, q31 *out_l, q31 *out_r, uint32_t frames)
-{
-    (void)state, (void)in_l, (void)in_r, (void)out_l, (void)out_r, (void)frames; /* no audio (jim/module.h) */
-}
-
 /* ---- the page (the owner, 2026-12-07): the wave scrolling past a red line, the UI kit's blocks below ---- */
 
 #define BLUE JIM_RGB(0x5b, 0x8d, 0xff)       /* the shape's: blue (docs/drawing.md's tints) */
@@ -504,7 +499,6 @@ const jim_module jim_engine_lfo = {
     .help = { "moves the parameter on white and orange", "depth: the middle is none, below it inverts" },
     .init = init,
     .handle_event = handle_event,
-    .process = process,
     .modulate = modulate,
     .save = save,
     .load = load,

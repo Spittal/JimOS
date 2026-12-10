@@ -397,12 +397,6 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
     return n;
 }
 
-static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
-                    uint32_t frames)
-{
-    (void)state, (void)in_left, (void)in_right, (void)out_left, (void)out_right, (void)frames; /* no audio */
-}
-
 static JIM_COLD int animating(const void *state)
 {
     const arp_state *s = state;
@@ -488,7 +482,6 @@ const jim_module jim_engine_arp = {
     .help = { "hold a chord: one note a step", "mode and type add notes", "length in ticks, 96 a beat" },
     .init = init,
     .handle_event = handle_event,
-    .process = process,
     .draw = draw,
     .animating = animating,
     .notes = notes,

@@ -83,8 +83,11 @@ int main(void)
                 fputs(", ", stdout);
             string(m->taps[t]);
         }
-        printf("],\n   \"draws\": %s, \"process\": %s}%s\n", m->draw ? "true" : "false",
-               m->process ? "true" : "false", i + 1 < jim_module_table_count ? "," : "");
+        printf("],\n   \"draws\": %s, \"process\": %s, \"init\": %s, \"handle_event\": %s, \"notes\": %s,"
+               " \"modulate\": %s}%s\n",
+               m->draw ? "true" : "false", m->process ? "true" : "false", m->init ? "true" : "false",
+               m->handle_event ? "true" : "false", m->notes ? "true" : "false", m->modulate ? "true" : "false",
+               i + 1 < jim_module_table_count ? "," : "");
     }
     puts("]");
     return 0;

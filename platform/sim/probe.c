@@ -70,7 +70,7 @@ const jim_module jim_module_probe = {
     .draw = draw,
 };
 
-/* The probe with its second encoder's parameter unnamed: the host must refuse it (names are required). */
+/* The probe with its second encoder's parameter unnamed: that control is unused (ADR 0020, section 4; E324). */
 const jim_module jim_module_unnamed = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_SYNTH,

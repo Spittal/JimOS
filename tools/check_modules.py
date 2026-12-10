@@ -131,6 +131,12 @@ def check_manifest(manifest: object, descriptor: dict | None, where: str) -> lis
                             ("abi", descriptor["abi"])):
             if key in m and m[key] != theirs:
                 bad(f"{key} is {m[key]!r} but the compiled descriptor ({descriptor['symbol']}) says {theirs!r}")
+        if "params" in descriptor:  # what its type needs, the core's rule (ADR 0020, section 4; E324)
+            has = {f: descriptor[k] for f, k in (("init", "init"), ("handle_event", "handle_event"),
+                                                  ("process", "process"), ("draw", "draws"), ("notes", "notes"),
+                                                  ("modulate", "modulate")) if k in descriptor}
+            for p in mkjmod().descriptor_problems(descriptor["kind"], has, descriptor["params"]):
+                bad(f"the core would refuse its descriptor: {p}")
         if descriptor["abi"] != descriptor["core_abi"]:
             bad(f"the descriptor is built for ABI {descriptor['abi']}, the core is ABI {descriptor['core_abi']} "
                 "(JIM_MODULE_ABI_VERSION)")
@@ -277,6 +283,26 @@ def self_test() -> int:
     if not check_manifest(good, {**descriptor, "abi": 2, "core_abi": 1}, "case"):
         failures += 1
         print("self-test: a descriptor built for another ABI passed")
+    # E324 (ADR 0020, section 4): what a type doesn't need may be absent; what it needs, and a name given, may not be
+    bare = {"params": [None] * 8, "init": True, "handle_event": True, "process": False, "draws": False,
+            "notes": False, "modulate": False}
+    for kind, change, expect in (
+            ("note", {"notes": True}, None), ("modulator", {"modulate": True}, None),
+            ("note", {}, "needs notes"), ("modulator", {"process": True}, "needs modulate"),
+            ("synth", {}, "needs process"), ("clock", {}, "needs process"), ("effect", {"process": True}, None),
+            ("synth", {"process": True, "params": ["level"] + [None] * 7}, None),
+            ("synth", {"process": True, "params": ["level", "-"] + [None] * 6}, 'named "-"'),
+            ("synth", {"process": True, "params": [""] + [None] * 7}, "empty or over 12"),
+            ("synth", {"process": True, "init": False}, "init and handle_event"),
+            ("utility", {}, None), ("synth-play-style", {}, "draw or a named first"),
+            ("synth-play-style", {"params": ["mode"] + [None] * 7}, None)):
+        d = {**descriptor, **bare, **change, "kind": kind}
+        problems = check_manifest({**good, "kind": kind}, d, "case")
+        ok = not problems if expect is None else any(expect in p for p in problems)
+        if not ok:
+            failures += 1
+            print(f"self-test: a {kind} descriptor with {change}: expected {expect or 'no problem'}, got {problems}")
+    WARNINGS.clear()
     return failures
 
 

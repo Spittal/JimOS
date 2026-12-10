@@ -840,8 +840,8 @@ NOTE = r'''/*
  * A note effect sits between the keys and its channel's instrument (the sequencer key): the notes played reach
  * handle_event(), and once a chunk the core asks notes() for the notes the instrument is to play, each at a frame of
  * the chunk. What it doesn't give isn't played. This one gives every note as it came, with a second note `interval`
- * semitones above it (blue: 0 to 12). It makes no sound itself: process() is there because the core asks for one.
- * It says hello in JimOS's log (config->log, the capability "log" in module.json).
+ * semitones above it (blue: 0 to 12). It makes no sound itself, so it has no process(); the encoders it doesn't
+ * name are unused. It says hello in JimOS's log (config->log, the capability "log" in module.json).
  */
 #include "jim/engines/NAME.h"
 
@@ -910,12 +910,6 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
     return n;
 }
 
-static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
-                    uint32_t frames)
-{
-    (void)state, (void)in_left, (void)in_right, (void)out_left, (void)out_right, (void)frames; /* no audio */
-}
-
 /* The interval in words ("7 st"); the other blocks the host's way. */
 static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {
@@ -937,11 +931,10 @@ const jim_module jim_engine_NAME = {
     .name = "NAME",
     .state_size = sizeof(NAME_state),
     .state_align = _Alignof(NAME_state),
-    .params = { [NAME_UPPER_PARAM_INTERVAL] = { "interval", 19114 }, { "-", 0 }, { "-", 0 }, { "-", 0 } }, /* 7 */
+    .params = { [NAME_UPPER_PARAM_INTERVAL] = { "interval", 19114 } }, /* 7 semitones */
     .help = { "each note, and one above it" },
     .init = init,
     .handle_event = handle_event,
-    .process = process,
     .notes = notes,
     .show = show,
 };
@@ -1014,8 +1007,8 @@ MODULATOR = r'''/*
  * A modulator moves one parameter of another module (T4): once a chunk (every 32 frames) the core calls modulate(),
  * adds the offset it returns to the parameter the owner aimed it at, and sends the sum on as an ordinary parameter
  * event. White and orange are the core's (the target and its parameter), so a modulator names only blue and green.
- * This one is a triangle wave: rate (0.1 to 10 Hz) and depth. It makes no sound itself: process() is there because
- * the core asks for one. It says hello in JimOS's log (config->log, the capability "log" in module.json).
+ * This one is a triangle wave: rate (0.1 to 10 Hz) and depth. It makes no sound itself, so it has no process().
+ * It says hello in JimOS's log (config->log, the capability "log" in module.json).
  */
 #include "jim/engines/NAME.h"
 
@@ -1062,12 +1055,6 @@ static q15 modulate(void *state, uint32_t frames)
     return (q15)(triangle * s->depth / 32768);
 }
 
-static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
-                    uint32_t frames)
-{
-    (void)state, (void)in_left, (void)in_right, (void)out_left, (void)out_right, (void)frames; /* no audio */
-}
-
 const jim_module jim_engine_NAME = {
     .abi_version = JIM_MODULE_ABI_VERSION,
     .kind = JIM_MODULE_MODULATOR,
@@ -1080,7 +1067,6 @@ const jim_module jim_engine_NAME = {
     .help = { "a triangle wave on white's parameter" },
     .init = init,
     .handle_event = handle_event,
-    .process = process,
     .modulate = modulate,
 };
 '''
@@ -1245,8 +1231,7 @@ const jim_module jim_engine_NAME = {
     .state_size = sizeof(NAME_state),
     .state_align = _Alignof(NAME_state),
     .endless = 1u << NAME_UPPER_PARAM_TEMPO, /* the tempo is the core's: a turn asks, the host keeps no value */
-    .params = { [NAME_UPPER_PARAM_TEMPO] = { "tempo", 0 }, [NAME_UPPER_PARAM_LEVEL] = { "click", 16384 },
-                { "-", 0 }, { "-", 0 } },
+    .params = { [NAME_UPPER_PARAM_TEMPO] = { "tempo", 0 }, [NAME_UPPER_PARAM_LEVEL] = { "click", 16384 } },
     .help = { "the tempo, and a click on each beat" },
     .init = init,
     .handle_event = handle_event,

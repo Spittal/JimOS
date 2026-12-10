@@ -326,6 +326,11 @@ setting with its default and range.
 A parameter with no name is unused: no block, no help line, no event. `"-"` stops being a convention. The 12-character
 limit on names stays: it is the screen's.
 
+**Built (E324)**, as one rule: what a type doesn't need may be absent. The core no longer refuses an encoder without
+a named parameter (ADR 0007's "names are required" is replaced: a name that is given must be 1 to 12 characters), and
+a type with no audio has no `process()`: a note module needs `notes` and a modulator `modulate`, and neither's
+`process()` is ever called. docs/modules.md, "What a descriptor must have".
+
 ## Consequences
 
 - The ABI changes (the radio's actions and state leave, the services come). Under the reset to 1 (until 1.0.0) every

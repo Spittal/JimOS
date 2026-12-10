@@ -229,7 +229,6 @@ const jim_module jim_engine_input_radio = {
         [JIM_INPUT_RADIO_TUNE] = { "tuning", 0 },
         [JIM_INPUT_RADIO_SEEK] = { "seek", 0 },
         [JIM_INPUT_RADIO_GAIN] = { "gain", 0 },
-        [3] = { "-", 0 },
         [JIM_INPUT_RADIO_FINE] = { "fine tuning", 0 },
     },
     .help = { "the fm receiver, 64 to 108 mhz", "heard while monitoring" },

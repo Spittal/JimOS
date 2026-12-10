@@ -491,12 +491,6 @@ static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max
     return n;
 }
 
-static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
-                    uint32_t frames)
-{
-    (void)state, (void)in_left, (void)in_right, (void)out_left, (void)out_right, (void)frames; /* no audio */
-}
-
 /* Presets (ADR 0009): the steps; the settings are the host's values. Version 2: count, then each step's notes and its
  * velocity; a chord's notes but the last have their top bit set (0x80 | note), so a step of one note is two bytes, as
  * in version 1 (count, then each step's note and velocity), which loads alike. */
@@ -726,7 +720,6 @@ const jim_module jim_engine_endless = {
     .state_version = 2, /* chords (version 1 loads too) */
     .init = init,
     .handle_event = handle_event,
-    .process = process,
     .draw = draw,
     .animating = animating,
     .save = save,

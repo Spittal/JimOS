@@ -27,7 +27,8 @@ what it declares, or does the module draw it?
         held;
       - eight taps, each with a name: 0–3 the encoders pressed, 4–7 with
         shift. A tap arrives as a `JIM_EVENT_TAP` event;
-      - names are required (the owner, 2026-12-01): the host refuses a module
+      - names were required (the owner, 2026-12-01; replaced by ADR 0020, section 4: a control without a name is
+        unused): the host refuses a module
         whose four encoder parameters aren't all named, or whose name or any
         named control is over 12 characters, and logs why;
       - an unnamed shift parameter or tap is unused, and the host sends nothing

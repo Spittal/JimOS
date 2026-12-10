@@ -464,8 +464,7 @@ static void seq_event(void *state, const jim_event *e)
 static const jim_module note_seq = {
     .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_NOTE, .id = "test.seq", .name = "seq",
     .state_size = sizeof(one_state), .state_align = 4,
-    .params = { { "a", 0 }, { "b", 0 }, { "c", 0 }, { "d", 0 } },
-    .init = one_init, .handle_event = seq_event, .process = dc, .notes = seq_notes,
+    .init = one_init, .handle_event = seq_event, .notes = seq_notes, /* E324: no process(), no control named */
 };
 
 static void test_note_place(void)
@@ -783,8 +782,8 @@ static void mod_event(void *state, const jim_event *e)
 }
 static const jim_module modulator = {
     .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_MODULATOR, .id = "test.mod", .name = "mod",
-    .state_size = sizeof(one_state), .state_align = 4, .params = { { "a", 0 }, { "b", 0 } },
-    .init = one_init, .handle_event = mod_event, .process = dc, .modulate = offset_of,
+    .state_size = sizeof(one_state), .state_align = 4, .params = { { "a", 0 } }, /* E324: one control, no process() */
+    .init = one_init, .handle_event = mod_event, .modulate = offset_of,
 };
 
 static void test_modulation(void)
@@ -792,7 +791,7 @@ static void test_modulation(void)
     fresh();
     CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &source_7, 0, 0, 0, 0, 0), 0);
     CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_plus), 0);
-    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &modulator), 0); /* params 2 and 3 unnamed: the host's */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &modulator), 0); /* params 1 to 3 unnamed: unused */
     const int16_t v[JIM_PARAM_COUNT] = { 2000, -1, -1, -1, -1, -1, -1, -1 };
     jim_os_set_values(JIM_UNIT_SYNTH, JIM_MOD_PLACE, v); /* its offset: +2000 */
     CHECK_EQ_I(jim_os_route(JIM_UNIT_SYNTH, 0, JIM_UNIT_SYNTH, 1, 0), 0); /* onto the +1000's amount */
@@ -828,6 +827,68 @@ static void test_modulation(void)
     CHECK_EQ_I(jim_os_route(JIM_UNIT_TAPE, 0, JIM_UNIT_SYNTH, 0, 0), -1); /* the tape has no modulators */
     CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0), 0);
     jim_os_remove(JIM_UNIT_SYNTH, 1);
+}
+
+/* E324 (ADR 0020, section 4: controls without placeholders): what a type doesn't need may be absent. A control with
+ * no name is unused: it is sent no value. A note effect and a modulator have no audio, so no process(); what does
+ * their work (notes, modulate) they must have. A name that is given must fit the screen. */
+static uint32_t params_sent; /* bit p: a JIM_EVENT_PARAM for parameter p arrived */
+static void params_event(void *state, const jim_event *e)
+{
+    params_sent |= e->type == JIM_EVENT_PARAM ? 1u << e->param : 0u;
+    one_event(state, e);
+}
+#define ABSENT(var, kind_, ...)                                                                                      \
+    static const jim_module var = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = kind_, .id = "test." #var,        \
+                                    .name = "absent", .state_size = sizeof(one_state), .state_align = 4,             \
+                                    .init = one_init, .handle_event = params_event, __VA_ARGS__ }
+ABSENT(fx_one_control, JIM_MODULE_EFFECT, .process = plus, .params = { [2] = { "c", 1000 }, [5] = { "f", 0 } });
+ABSENT(fx_no_control, JIM_MODULE_EFFECT, .process = plus);
+ABSENT(fx_no_process, JIM_MODULE_EFFECT, .params = { { "a", 0 } });
+ABSENT(fx_empty_name, JIM_MODULE_EFFECT, .process = plus, .params = { { "a", 0 }, { "", 0 } });
+ABSENT(fx_long_name, JIM_MODULE_EFFECT, .process = plus, .params = { { "a", 0 }, [6] = { "thirteen chars", 0 } });
+ABSENT(synth_no_process, JIM_MODULE_SYNTH, .params = { { "a", 0 } });
+ABSENT(clock_no_process, JIM_MODULE_CLOCK, .params = { { "a", 0 } });
+ABSENT(note_no_notes, JIM_MODULE_NOTE, .process = dc, .params = { { "a", 0 } });
+ABSENT(note_bare, JIM_MODULE_NOTE, .notes = seq_notes);
+ABSENT(mod_no_modulate, JIM_MODULE_MODULATOR, .process = dc, .params = { { "a", 0 }, { "b", 0 } });
+ABSENT(mod_bare, JIM_MODULE_MODULATOR, .modulate = offset_of);
+
+static void test_absent(void)
+{
+    fresh();
+    block();
+    const q31 plain = block(); /* the source alone, and whatever the tests before left on the tape */
+    params_sent = 0;
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_one_control), 0);
+    block();
+    CHECK_EQ_I(params_sent, (1u << 2) | (1u << 5)); /* its two named controls' values, and no other's */
+    params_sent = 0;
+    const int16_t v[JIM_PARAM_COUNT] = { 100, 200, 300, 400, 500, 600, 700, 800 };
+    jim_os_set_values(JIM_UNIT_SYNTH, 1, v); /* a sound's values: only the named ones reach it */
+    block();
+    CHECK_EQ_I(params_sent, (1u << 2) | (1u << 5));
+    jim_os_remove(JIM_UNIT_SYNTH, 1);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_no_control), 0); /* no control at all: it runs */
+    block();
+    CHECK_EQ_I(block(), plain); /* its amount is 0: the source as it was */
+    jim_os_remove(JIM_UNIT_SYNTH, 1);
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_no_process), -1); /* an effect is its process() */
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_empty_name), -1); /* a name given is 1 to 12 characters */
+    CHECK_EQ_I(jim_os_insert(JIM_UNIT_SYNTH, 1, &fx_long_name), -1);
+    CHECK_EQ_I(jim_os_set_source(JIM_UNIT_SYNTH, &synth_no_process, 0, 0, 0, 0, 0), -1);
+    CHECK_EQ_I(jim_os_catalogue_add(&clock_no_process), -1);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &note_no_notes), -1);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &mod_no_modulate), -1);
+    /* with neither a process() nor a control: placed, run a few chunks (the audio path never calls what isn't
+     * there), and the source still sounds */
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_NOTE_PLACE, &note_bare), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, &mod_bare), 0);
+    block();
+    block();
+    CHECK_EQ_I(block(), plain);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_NOTE_PLACE, 0), 0);
+    CHECK_EQ_I(jim_os_put(JIM_UNIT_SYNTH, JIM_MOD_PLACE, 0), 0);
 }
 
 /* M7: the unit's motion reaches a module given it, updated by the host in the main loop. E272: it is given by the
@@ -1380,6 +1441,7 @@ int main(void)
     RUN(test_input_and_tails);
     RUN(test_mixer_recorder_clock);
     RUN(test_modulation);
+    RUN(test_absent);
     RUN(test_motion);
     RUN(test_input_gain);
     RUN(test_input_level_module);

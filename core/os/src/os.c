@@ -424,8 +424,6 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
     int n = 0;
     for (unsigned e = 0; m->params && e < JIM_ENCODERS && n < max; e++) {
         const char *turn = m->params[e].name, *shift_turn = m->params[JIM_PARAM_SHIFT + e].name;
-        turn = turn && jim_str_equal(turn, "-") ? 0 : turn; /* "-": a placeholder for an unused encoder */
-        shift_turn = shift_turn && jim_str_equal(shift_turn, "-") ? 0 : shift_turn;
         if ((turn || shift_turn) && n < max) {
             h[n++] = jim_ui_enc_hint((jim_encoder)e, 0, turn, shift_turn);
         }
@@ -1195,7 +1193,10 @@ static unsigned choices_of(const char *const *choices)
  * the module's own words (`show`), a choice's name, or 0-100. */
 static char block_text[2 * JIM_ENCODERS][16] MAIN_LOOP_DATA; /* drawing only: SDRAM on the unit */
 
-static void param_block(jim_ui_block *b, char *text, const jim_module *m, const jim_controls *k, int p)
+/* Out of line (E324): inlined, its locals are in draw_blocks' frame, which is on the stack's deepest path (the page's
+ * picture is drawn from there): 12 bytes more, 392 free of the margin's 400. */
+static void __attribute__((noinline)) param_block(jim_ui_block *b, char *text, const jim_module *m,
+                                                  const jim_controls *k, int p)
 {
     static const char *const records[2 * JIM_ENCODERS] = { "block.enc1", "block.enc2", "block.enc3", "block.enc4",
                                                             "block.shift.enc1", "block.shift.enc2",
@@ -1206,8 +1207,7 @@ static void param_block(jim_ui_block *b, char *text, const jim_module *m, const 
         return;
     }
     b->label = k->params[p].name;
-    if (!b->label || jim_str_equal(b->label, "-")) { /* unused ("-": a placeholder, the sine's) */
-        b->label = 0;
+    if (!b->label) { /* no name: unused, nothing shown (ADR 0020, section 4) */
         return;
     }
     const int v = mode_values(os.mode)[p];

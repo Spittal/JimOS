@@ -5,6 +5,6 @@
 #include "jim/module.h"
 
 extern const jim_module jim_module_probe;
-extern const jim_module jim_module_unnamed; /* refused: a parameter without a name */
+extern const jim_module jim_module_unnamed; /* a parameter without a name: unused */
 
 #endif

@@ -380,18 +380,26 @@ defaults filled in.
 ### What a descriptor must have
 
 The core refuses a module whose descriptor lacks what its type needs, with the reason in the log (`refused: ...`).
-Every scaffold has all of it; this is for when you take something out.
+The rule (ADR 0020, section 4; E324): **what your type doesn't need, leave out.** Nothing is written only to be
+there: no empty function, no placeholder name.
 
-- **Every type:** the ABI's version, an `id`, a `name` of 1 to 12 characters, `init` and `handle_event`. Every name
-  you give (a parameter's, a tap's) is 1 to 12 characters.
+- **Every type:** the ABI's version, an `id`, a `name` of 1 to 12 characters, `init` and `handle_event`.
+- **Controls:** name the ones you use, each 1 to 12 characters (a parameter's, a tap's). A parameter without a name
+  is unused: no block on the page, no line in help, no value sent, and a turn of its encoder does nothing. Name
+  them by their index (`.params = { [MY_PARAM_GAIN] = { "gain", 0 } }`) and leave the rest out. `"-"` is no longer
+  a convention: the core would show a control called "-", so `jimos module build` and the tree's check refuse it.
+  A module may name none at all.
+- **Checked before the unit:** `jimos module build` (mkjmod) and `scripts/check.sh` (tools/check_modules.py) apply
+  the same rule to the compiled descriptor, so a module the core would refuse is refused at build, with the reason.
+- **`process`** is for a type with audio:
+  - a synth, a drum, an effect, an input, a clock, a tape, a mixer and a recorder must have one;
+  - a note module and a modulator have none (leave it null: it is never called). Their work is `notes` and
+    `modulate`, which they must have;
+  - a utility and a play style have none; a master secondary's is optional.
 - **A utility, a play style, a master secondary:** a page, so `draw` or a named first parameter (a utility: either,
-  or neither). `process` is never called for a utility or a play style, and is optional for a master secondary.
-- **Every other type** (synth, drum, effect, input, note, modulator, clock, tape, mixer, recorder):
-  - `process`, even where it has nothing to do. A note module's work is in `notes` and a modulator's in `modulate`;
-    their `process` is an empty function (the scaffolds' are, with a comment).
-  - a name for each of the four encoders' parameters. An encoder you don't use is named `"-"` (the scaffolds do it):
-    the page shows it as unused. A modulator names its first two only: its white and orange are the core's (the
-    target, and the target's parameter).
+  or neither).
+- **A modulator's** white and orange are the core's (the target, and the target's parameter): whatever it names
+  there isn't shown.
 - **A synth and a drum** can't ask for the number keys (they are the sound keys).
 
 ### The master secondary

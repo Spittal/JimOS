@@ -72,8 +72,10 @@ typedef enum jim_module_kind {
      * big, or too much the song's, to be put again, so their load() may be given their live state, by the host from
      * the audio path between process() calls. Their load must then be short: plain fields, no allocation (E285). */
     JIM_MODULE_TAPE = 4,
-    JIM_MODULE_NOTE = 5,      /* takes notes, gives notes (`notes`); no audio (a sequencer, an arpeggiator) */
-    JIM_MODULE_MODULATOR = 6, /* gives an offset the host routes to a parameter (`modulate`; an LFO) */
+    JIM_MODULE_NOTE = 5,      /* takes notes, gives notes (`notes`, which it must have); no audio: process() is never
+                               * called and may be null (a sequencer, an arpeggiator) */
+    JIM_MODULE_MODULATOR = 6, /* gives an offset the host routes to a parameter (`modulate`, which it must have; an
+                               * LFO); no audio: process() is never called and may be null */
     JIM_MODULE_MIXER = 7,     /* mixes the multitrack's tracks (the tracks service) and the live sound; its load()
                                * as the multitrack's (above) */
     JIM_MODULE_RECORDER = 8,  /* records the master after its effects and its master secondary (one recording) */
@@ -184,8 +186,8 @@ typedef struct jim_event {
 } jim_event;
 
 typedef struct jim_param_info {
-    const char *name; /* at most JIM_NAME_MAX characters. Required for 0-3 (the host refuses a module without
-                       * them); for 4-7 null means the control is unused */
+    const char *name; /* 1 to JIM_NAME_MAX characters, or null: the control is unused (no block on the page, no
+                       * help line, no event; a turn of its encoder does nothing). ADR 0020, section 4 */
     q15 initial;
 } jim_param_info;
 

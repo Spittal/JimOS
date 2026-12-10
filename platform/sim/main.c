@@ -84,8 +84,8 @@
  *   store rm PATH            a file gone from the store (as the owner removes one in disk mode)
  *   store slow MS            the storage takes a read or a write only every MS ms (E303); store fail: none;
  *                            store well: as it was
- *   module probe|gears|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed lacks a parameter
- *                            name, so the host refuses it), the shell restarted
+ *   module probe|gears|unnamed the synth slot's module (M4.2: probe exercises the controls; unnamed names no parameter
+ *                            for its second encoder: unused, ADR 0020 section 4), the shell restarted
  *
  * Sound (E48): the core plays the gears engine (and in drum mode the drumsynth, E98), rendered on the virtual clock (44.1
  * frames a ms); --wav writes the whole session as a 16-bit stereo WAV.

@@ -236,10 +236,7 @@ const jim_module jim_engine_sine = {
     .state_size = sizeof(sine_state),
     .state_align = _Alignof(sine_state),
     .params = {
-        { "level", 26000 },
-        { "-", 0 },
-        { "-", 0 },
-        { "-", 0 },
+        { "level", 26000 }, /* blue alone: the other encoders are unused */
     },
     .help = { 0 }, /* notes only: the host shows the controls (ui-kit.md); the envelope is on T2 */
     .presets = factory,

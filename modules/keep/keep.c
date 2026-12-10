@@ -177,8 +177,6 @@ const jim_module jim_engine_keep = {
     .endless = 1u << KEEP_PARAM_TRIM,
     .params = {
         [KEEP_PARAM_LEVEL] = { "level", Q15_MAX },
-        [1] = { "-", 0 },
-        [2] = { "-", 0 },
         [KEEP_PARAM_TRIM] = { "trim", 0 },
     },
     .help = { "the trim is kept on the unit, in the module's own file" },
