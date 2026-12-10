@@ -28,7 +28,8 @@ The owner's decisions (2026-12-08):
      `id`, the `name`, the `kind`, the `abi` and the `version` (a byte each for major, minor and patch). The build
      checks the manifest against the compiled descriptor, so those fields are the descriptor's too. The description,
      the license and the authors stay in module.json: the unit never shows them.
-   - From the build: the state's size and alignment, `bulk_size`, `bulk_min`, the flags, `state_version`, and the
+   - From the build: the state's size and alignment, `bulk_size`, `bulk_min`, `state_version` (no flags: the
+     descriptor has none since E291, and the header's bytes 40-43 are 0), and the
      CRC-32 of everything after the first 16 bytes. The loader refuses a file whose CRC, ABI, kind, stacks or imports
      are wrong, saying why in the log and on screen.
    - The machine (bytes 46-47): 0 for the Blackfin. 1 is the simulator's file, which wraps a host shared library

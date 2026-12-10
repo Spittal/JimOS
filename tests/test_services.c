@@ -42,6 +42,11 @@ int jim_os_module_privileged(const jim_module *m)
     (void)m;
     return module_privileged;
 }
+static const jim_module *settings_of;
+uint32_t jim_os_module_settings(const jim_module *m)
+{
+    return m == settings_of ? JIM_MODFILE_MASTER_BUS : 0u; /* its manifest's "master-bus": true */
+}
 const char *jim_os_capability_name(uint32_t bit)
 {
     return bit == JIM_MODFILE_CAP_STORAGE ? "storage" : bit == JIM_MODFILE_CAP_SCREEN_SET ? "screen-set"
@@ -1376,10 +1381,11 @@ static void system_only_with_the_capability(void)
     static const jim_module page = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_UTILITY,
                                      .id = "com.example.page", .name = "page" };
     static const jim_module long_name = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT,
-                                          .id = "com.example.long", .state_size = 1234, .flags = JIM_FLAG_TAIL,
+                                          .id = "com.example.long", .state_size = 1234,
                                           .name = "a name far longer than the table keeps" };
     installed_list[0] = &hum;
     installed_list[1] = &long_name;
+    settings_of = &long_name;
     jim_module_config u = { 0 };
     module_privileged = 0;
     const uint32_t page_caps = caps; /* the stub answers with `caps` for any module */
@@ -1398,7 +1404,8 @@ static void system_only_with_the_capability(void)
         CHECK_EQ_I(in[0].changes, JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET);
         CHECK_EQ_I(in[1].kind, JIM_MODULE_EFFECT);
         CHECK_EQ_I(in[1].state_size, 1234);
-        CHECK_EQ_I(in[1].flags, JIM_FLAG_TAIL);
+        CHECK_EQ_I(in[0].settings, 0);
+        CHECK_EQ_I(in[1].settings, JIM_SYSTEM_MASTER_BUS); /* its type's settings (E279), not flags */
         CHECK_EQ_I(in[1].name[JIM_SYSTEM_NAME_MAX - 1u], 0); /* cut to fit, ended */
         CHECK(jim_str_equal(in[1].name, "a name far longer than "));
         caps = JIM_MODFILE_CAP_SYSTEM | JIM_MODFILE_CAP_TRANSPORT; /* nothing that changes the unit */

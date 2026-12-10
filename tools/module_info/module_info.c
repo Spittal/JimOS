@@ -65,9 +65,9 @@ int main(void)
         string(m->name);
         printf(", \"kind\": \"%s\", \"kind_number\": %u, \"abi\": %u, \"core_abi\": %u,\n", kind_name(m->kind),
                (unsigned)m->kind, (unsigned)m->abi_version, (unsigned)JIM_MODULE_ABI_VERSION);
-        printf("   \"state_size\": %u, \"state_align\": %u, \"bulk_size\": %u, \"flags\": %u, \"state_version\": %u,"
+        printf("   \"state_size\": %u, \"state_align\": %u, \"bulk_size\": %u, \"state_version\": %u,"
                " \"presets\": %u, \"tracks\": %u, \"keys\": %u, \"endless\": %u,\n",
-               (unsigned)m->state_size, (unsigned)m->state_align, (unsigned)m->bulk_size, (unsigned)m->flags,
+               (unsigned)m->state_size, (unsigned)m->state_align, (unsigned)m->bulk_size,
                (unsigned)m->state_version, (unsigned)m->preset_count, (unsigned)m->tracks, (unsigned)m->keys,
                (unsigned)m->endless);
         printf("   \"params\": [");

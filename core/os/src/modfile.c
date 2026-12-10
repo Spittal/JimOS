@@ -10,8 +10,8 @@
 _Static_assert(offsetof(jim_module, abi_version) == 0 && offsetof(jim_module, kind) == 4 &&
                    offsetof(jim_module, id) == 8 && offsetof(jim_module, name) == 12 &&
                    offsetof(jim_module, state_size) == 16 && offsetof(jim_module, state_align) == 20 &&
-                   offsetof(jim_module, bulk_size) == 24 && offsetof(jim_module, flags) == 156 &&
-                   offsetof(jim_module, state_version) == 162 && sizeof(jim_module) == JIM_MODFILE_DESCRIPTOR,
+                   offsetof(jim_module, bulk_size) == 24 && offsetof(jim_module, tracks) == 156 &&
+                   offsetof(jim_module, state_version) == 158 && sizeof(jim_module) == JIM_MODFILE_DESCRIPTOR,
                "the module descriptor's layout changed: tools/mkjmod.py reads these offsets");
 #endif
 
@@ -121,10 +121,10 @@ JIM_COLD const char *jim_modfile_check(const uint8_t *file, uint32_t bytes, jim_
     if (crc32(file + 16, bytes - 16u) != f->crc) {
         return "the file is damaged (its CRC doesn't match)";
     }
-    static const uint8_t at[] = { 8, 16, 20, 24, 28, 32, 36, 40, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 92,
+    static const uint8_t at[] = { 8, 16, 20, 24, 28, 32, 36, 48, 52, 56, 60, 64, 68, 72, 76, 80, 84, 88, 92,
                                   104, 108, 112, 116 };
     uint32_t *const to[] = { &f->file_bytes, &f->abi, &f->kind, &f->state_size, &f->state_align, &f->bulk_size,
-                             &f->bulk_min, &f->flags, &f->version, &f->image, &f->image_bytes, &f->block_bytes,
+                             &f->bulk_min, &f->version, &f->image, &f->image_bytes, &f->block_bytes,
                              &f->block_align, &f->descriptor, &f->relocs, &f->reloc_count, &f->imports,
                              &f->import_count, &f->strings, &f->strings_bytes, &f->code_bytes, &f->rodata_at,
                              &f->data_at, &f->bss_at };
@@ -548,7 +548,7 @@ JIM_COLD const char *jim_modfile_link_apart(const uint8_t *file, const jim_modfi
     }
     const jim_module *m = (const jim_module *)(const void *)placed(f, b, data, f->descriptor);
     if (m->abi_version != f->abi || m->kind != f->kind || m->state_size != f->state_size ||
-        m->state_align != f->state_align || m->bulk_size != f->bulk_size || m->flags != f->flags ||
+        m->state_align != f->state_align || m->bulk_size != f->bulk_size ||
         m->state_version != f->state_version || !m->id || !same(m->id, f->id)) {
         return "its descriptor doesn't match its header";
     }

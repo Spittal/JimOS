@@ -5,7 +5,7 @@
  *   header (JIM_MODFILE_HEADER bytes, little-endian; ADR 0016 section 2)
  *     0  "JMOD"                    32  bulk_size               72  relocations (file offset)   104 code bytes
  *     4  header version, 16 bits   36  bulk_min                76  their count                 108 rodata (block offset)
- *     6  header bytes, 16 bits     40  flags                   80  imports (file offset)       112 data (block offset)
+ *     6  header bytes, 16 bits     40  0 (was flags)            80  imports (file offset)       112 data (block offset)
  *     8  file bytes                44  state_version, 16 bits  84  their count                 116 bss (block offset)
  *    12  CRC-32 of bytes 16..end   46  machine, 16 bits       88  strings (file offset)       120 requests (ADR 0019)
  *    16  abi                       48  version (major.minor.patch, a byte each, from bit 16)
@@ -49,7 +49,7 @@
 #define JIM_MODFILE_VERSION 1u
 #define JIM_MODFILE_HEADER 128u
 #define JIM_MODFILE_RELOC 12u
-#define JIM_MODFILE_DESCRIPTOR 276u /* sizeof(jim_module) in a file: the 32-bit target's (modfile.c asserts it) */
+#define JIM_MODFILE_DESCRIPTOR 272u /* sizeof(jim_module) in a file: the 32-bit target's (modfile.c asserts it) */
 #define JIM_MODFILE_MAX (256u * 1024u) /* a file's bytes, at most */
 #define JIM_MODFILE_HOST_MAX (4u << 20) /* a host module file's (the simulator's), at most */
 #define JIM_MODFILE_MACHINE_BLACKFIN 0u
@@ -109,7 +109,7 @@ enum {
 #define JIM_MODFILE_CAPS_CHANGING (JIM_MODFILE_CAP_SCREEN_SET | JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_TIME_SET)
 
 typedef struct jim_modfile_info {
-    uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, version;
+    uint32_t file_bytes, abi, kind, state_size, state_align, bulk_size, bulk_min, version;
     uint16_t state_version, machine;
     uint32_t requests; /* JIM_MODFILE_ASKS_* (ADR 0019): bytes 120-123 */
     uint32_t stacks; /* file offset of the JIM_MODFILE_FIELDS stack counts */

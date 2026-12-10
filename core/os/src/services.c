@@ -579,6 +579,9 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
 #define SYSTEM_INSTALLED 64u
 static jim_system_installed system_installed[SYSTEM_INSTALLED] MAIN_LOOP_DATA;
 
+_Static_assert(JIM_SYSTEM_MASTER_BUS == JIM_MODFILE_MASTER_BUS && JIM_SYSTEM_NO_EFFECT_LIST == JIM_MODFILE_NO_EFFECT_LIST,
+               "the system service's settings are the manifest's bits");
+
 JIM_COLD static uint32_t system_installed_fill(void)
 {
     const jim_module *const *list = 0;
@@ -593,7 +596,7 @@ JIM_COLD static uint32_t system_installed_fill(void)
                                        .runs = (uint8_t)(privileged < 0   ? JIM_SYSTEM_BUILT_IN
                                                          : privileged != 0 ? JIM_SYSTEM_PRIVILEGED
                                                                            : JIM_SYSTEM_ISOLATED),
-                                       .flags = m->flags,
+                                       .settings = jim_os_module_settings(m),
                                        .state_size = m->state_size,
                                        .declared = declared,
                                        .changes = declared & JIM_MODFILE_CAPS_CHANGING };

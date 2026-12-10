@@ -63,7 +63,7 @@ one and given back when nothing in it is in use. A module that is loaded but pla
 | more than 1.5 MB | the second arena page whole, 4 MB | one, instead of four of the six |
 | any of these with none free | less, if it is a bulk: up to 64 KB in small pages, else 4 KB | |
 
-- **Six pieces a module** (`JIM_ISOLATE_PAGES`), **forty modules** isolated at once (`JIM_ISOLATED_MAX`).
+- **Six pieces a module** (`JIM_ISOLATE_PAGES`), **forty-eight modules** isolated at once (`JIM_ISOLATED_MAX`).
 - **Two windows.** A call reaches two of its module's pages without cost, the two last touched: its state and its
   bulk. Each further page a call touches is a miss, about 170 cycles (E267). Small pages in a row are a page each:
   eq's 12 KB there costs nothing the meter shows; the reverb's 59 KB would cost it 23 % more (measured), which is why

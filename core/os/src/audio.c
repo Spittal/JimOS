@@ -693,7 +693,7 @@ JIM_COLD static void follow_clock(void)
 /* What a module at `unit` is given at init (ADR 0007, 0009). */
 JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e, void *bulk, uint32_t bulk_bytes)
 {
-    (void)unit; /* ABI 7: what a module is given follows its flags, not its slot */
+    (void)unit; /* ABI 7: what a module is given follows what it declares, not its slot */
     const jim_module_config config = {
         .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk, .bulk_bytes = bulk_bytes,
         .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,
@@ -2179,7 +2179,7 @@ JIM_COLD static int put_again(unsigned u, unsigned p, const jim_module *old, con
 }
 
 /* Where `old` is replaced by `now` (ADR 0018): in the lists, then at every place it is. A place whose state `now`
- * reads as `old` wrote it (the same size, alignment, state version, flags and big memory) keeps it: the audio path
+ * reads as `old` wrote it (the same size, alignment, state version and big memory) keeps it: the audio path
  * swaps the code between chunks (CMD_RETARGET). Any other is put again from `old`'s save() (put_again). `now` null:
  * `old` is forgotten (taken out of the lists; an effect, a note effect or a modulator removed; a channel's source
  * replaced by the first of its other instruments, or emptied if there is none; a place 0 emptied). 0, -2 busy (try
@@ -2225,7 +2225,7 @@ JIM_COLD int jim_audio_replace(const jim_module *old, const jim_module *now)
     /* the places, last first (removing an effect moves those after it) */
     const int same = now && now->kind == old->kind && now->state_size == old->state_size &&
                      now->state_align == old->state_align && now->state_version == old->state_version &&
-                     now->flags == old->flags && now->bulk_size == old->bulk_size && now->tracks == old->tracks &&
+                     now->bulk_size == old->bulk_size && now->tracks == old->tracks &&
                      !jim_isolate_is(now) && !jim_isolate_is(old); /* ADR 0019: an isolated one's state is its own */
     int result = 0;
     for (unsigned u = 0; u < JIM_UNITS; u++) {

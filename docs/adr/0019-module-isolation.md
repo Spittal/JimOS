@@ -58,7 +58,7 @@ privileged: true. But [as] in Docker, it should be highly advised against if you
 - **The tools say it plainly.** `jimos module install`, `info` and `list` print "privileged: runs outside isolation"
   before anything else about the file, with the author's reason when the manifest gives one (`"privileged_reason"`,
   optional: the owner, "I trust the module developers and the discerning people who install these things").
-  `jimos module check` and the build warn, without failing, when a module declares it and its kind and flags could
+  `jimos module check` and the build warn, without failing, when a module declares it and its kind could
   run isolated. The stack's second page shows it on the unit.
 
 ### The isolated call
@@ -93,7 +93,7 @@ privileged: true. But [as] in Docker, it should be highly advised against if you
    - a 1 MB page above that; the second arena page's 4 MB whole for more than 1.5 MB;
    - less, when none such is free, as ADR 0013 allows a bulk: up to 64 KB in a run, else 4 KB.
 
-   Up to 40 modules isolated at once (`JIM_ISOLATED_MAX`). **The windows:** entry 13 is the call's context page;
+   Up to 48 modules isolated at once (`JIM_ISOLATED_MAX`). **The windows:** entry 13 is the call's context page;
    entries 14 and 15 are two of the module's pages, the two its calls last touched. A call that touches another of its
    pages takes a miss, and the miss handler (crash_entry.S) puts that page in, in turn; the module's table of pages is
    in the core's write-back page (entry 1, locked), so the handler never misses itself. A miss costs about 170 cycles

@@ -147,7 +147,7 @@ The manifest is [ADR 0016](adr/0016-module-manifest.md)'s.
   - `"privileged": true`: the module runs outside isolation. **Don't, unless it can't run isolated** ("Isolated or
     privileged", below); `jimos module check` warns when it could.
   - `"privileged_reason"`: a sentence saying why, shown to the owner by `jimos module install` and `info`. Optional.
-- Never in it: what the build knows better (state size, `bulk_size`, flags, `state_version`, the stack, the imports).
+- Never in it: what the build knows better (state size, `bulk_size`, `state_version`, the stack, the imports).
   `jimos module info` shows them, computed.
 
 ## The manifest by type
@@ -255,7 +255,7 @@ defaults filled in.
 | What it is | The multitrack: it records what is heard and plays its tracks into the mix. |
 | Its place and keys | The tape key. Shift + tape: the multitracks to choose from. The first installed fills the place. |
 | Settings of its own | none |
-| Capabilities it typically declares | `transport` |
+| Capabilities it typically declares | `transport`, `tracks` |
 | What the core calls | `init`, `handle_event` (its keys), `process`; `draw`; `save`, `load`; its `settings`. |
 
 **`mixer`**
@@ -265,7 +265,7 @@ defaults filled in.
 | What it is | It mixes the multitrack's tracks and the live sound into the master. |
 | Its place and keys | Mixer mode's T1. Shift + T1: the mixers to choose from. The first installed fills the place. |
 | Settings of its own | none |
-| Capabilities it typically declares | none |
+| Capabilities it typically declares | `tracks` |
 | What the core calls | `init`, `handle_event`, `process`; `draw`; `save`, `load`. |
 
 **`recorder`**
@@ -275,7 +275,7 @@ defaults filled in.
 | What it is | It records the master after its effects (the album) and plays it back. |
 | Its place and keys | The COM key. Shift + COM: the recorders to choose from. The first installed fills the place. |
 | Settings of its own | none |
-| Capabilities it typically declares | `transport` |
+| Capabilities it typically declares | `album`, `transport` |
 | What the core calls | `init`, `handle_event`, `process`, `background`; `draw`. |
 
 **`clock`**
@@ -295,7 +295,7 @@ defaults filled in.
 | What it is | A page about the unit itself, with no audio. |
 | Its place and keys | Settings (shift + help), utilities. One with its own `draw` has the whole screen; without one the core draws its parameters as the kit's blocks, and the bottom bar. |
 | Settings of its own | none |
-| Capabilities it typically declares | `system`, `screen`, `power`, `time`, `time-set`, `storage`, `log` |
+| Capabilities it typically declares | `system`, `screen`, `screen-set`, `power`, `time`, `time-set`, `storage`, `log` |
 | What the core calls | `init` each time it opens, `handle_event` (every turn as `JIM_EVENT_TURN`, taps, shown), `draw`, `idle`, `animating`, all in the main loop; never `process`. |
 
 **`synth-play-style`**
@@ -635,7 +635,8 @@ jim_log(s->log, JIM_LOG_INFO, s->system->state->os_version);   /* "0.1.4" */
 - The table's own fields are about you: `system->id` (your descriptor's) and `system->version` (your file's, as
   major << 16 | minor << 8 | patch; 0 for a module that isn't a file).
 - `system->installed` and `installed_count` list every module the unit has (E288), each a `jim_system_installed`:
-  its `name` (24 characters), `kind`, `flags` and `state_size`, how it `runs` (`JIM_SYSTEM_BUILT_IN`, `_ISOLATED`,
+  its `name` (24 characters), `kind`, its type's `settings` (`JIM_SYSTEM_MASTER_BUS`,
+  `JIM_SYSTEM_NO_EFFECT_LIST`: an effect's) and `state_size`, how it `runs` (`JIM_SYSTEM_BUILT_IN`, `_ISOLATED`,
   `_PRIVILEGED`), the capability bits its manifest `declared`, and of those the ones that change the unit or keep
   something on it, `changes`. They are the core's copies, read only: no module is handed another's descriptor.
   `system->capability(bit)` is a bit's manifest name. The stack's second page (orange, "runs") shows them.

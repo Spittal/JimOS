@@ -158,7 +158,7 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   688 KB a second at the panel's rate against 2.7 MB privileged). With two requests a callback `result` is the
   second's: a request that says how each went would spare the module its mark; not built.
 - **`system`'s list is copies** (E288): `installed` is the core's `jim_system_installed` for each module (name,
-  kind, flags, state size, how it runs, what it declared), so a utility, isolated, reads no descriptor. `module()`
+  kind, its type's settings, state size, how it runs, what it declared), so a utility, isolated, reads no descriptor. `module()`
   is gone; `capability(bit)` stays.
 - **No grants** (E276). The storage's `system/privileged` (E273's lines `<crc> <id> privileged` and `grant <crc> <id>
   storage screen-set`) is no longer read or written. A file left on a unit from before is left alone.
@@ -260,7 +260,8 @@ What each flag became:
 | `JIM_FLAG_INPUT_JACK` | gone, with the behaviour (the owner: "yeah drop the auto switch for line in"): a cable in the jack is the input service's `cable` state, for whoever wants to act on it |
 | `JIM_FLAG_TAIL` | gone: a channel's effects always run (E282: the measured cost) |
 | `JIM_FLAG_WHOLE_SCREEN` | gone: a utility with its own `draw()` has the whole screen; one drawn with the kit's blocks gets the bar |
-| `JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`, `JIM_FLAG_LIVE_LOAD` | the tracks and album services (their own change) |
+| `JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`, `JIM_FLAG_LIVE_LOAD` | the tracks and album services (E285) |
+| the descriptor's `flags` field itself | gone (E291): 4 bytes less a descriptor; the file header's bytes 40-43 are 0; the system service's copies give a module's type and its type's settings instead |
 
 **The play style is the core's state behind a service, exactly as the transport is.** How a channel's notes are
 played (the synth's envelope, play mode, glide, unison and bend range; the drum's dynamic envelope) was a bank the

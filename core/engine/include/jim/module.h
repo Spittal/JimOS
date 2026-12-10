@@ -101,8 +101,6 @@ typedef enum jim_module_kind {
     JIM_MODULE_DRUM_PLAY_STYLE = 13,
 } jim_module_kind;
 
-/* `flags`: there are none (E279-E285: the type, the manifest's settings and the capabilities say it all). */
-
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
  * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest.
  * Rec, play and stop reach every loaded module that asks for them, on any page; the host also asks the transport
@@ -605,12 +603,16 @@ typedef struct jim_system_status {
  * that names them. Both 0 for a module that isn't a file. */
 #define JIM_SYSTEM_NAME_MAX 24u
 enum { JIM_SYSTEM_BUILT_IN = 0, JIM_SYSTEM_ISOLATED = 1, JIM_SYSTEM_PRIVILEGED = 2 };
+/* `settings` (ADR 0020, section 3): an effect offered for the master bus's place; one not offered in the effects
+ * lists. 0 for every other type. */
+#define JIM_SYSTEM_MASTER_BUS 0x4u
+#define JIM_SYSTEM_NO_EFFECT_LIST 0x8u
 typedef struct jim_system_installed {
     char name[JIM_SYSTEM_NAME_MAX]; /* its descriptor's name, cut to fit, ended */
     uint8_t kind;                   /* jim_module_kind */
     uint8_t runs;                   /* JIM_SYSTEM_* */
     uint8_t reserved[2];
-    uint32_t flags;      /* its descriptor's */
+    uint32_t settings;   /* its type's settings from its manifest: JIM_SYSTEM_MASTER_BUS, _NO_EFFECT_LIST */
     uint32_t state_size; /* its descriptor's */
     uint32_t declared, changes;
 } jim_system_installed;
@@ -867,7 +869,6 @@ typedef struct jim_module {
     /* What its keys do (those in `keys`), in the order help shows them; ends at an entry with neither text; null:
      * none. */
     const jim_key_help *key_help;
-    uint32_t flags;                     /* JIM_FLAG_* */
     uint8_t tracks;                     /* a multitrack's mono tracks (the tracks service's `count`), up to
                                          * JIM_TRACKS_MAX; 0 for every other kind */
     uint8_t preset_count;

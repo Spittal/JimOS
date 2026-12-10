@@ -30,13 +30,13 @@ expect ui stack.page == runs
 expect ui list.rows == 40
 expect ui list.selected == gears
 expect ui list.value == isolated
-turn enc4 12
+turn enc4 14
 expect ui list.selected == tape
 expect ui list.value == isolated
-turn enc4 5
+turn enc4 6                      # past the eq, the master bus place's (given before the effects)
 expect ui list.selected == drive
 expect ui list.value == privileged
-turn enc4 10                     # orange scrolls it: to keep, which declares storage
+turn enc4 9                      # orange scrolls it: to keep, which declares storage
 expect ui list.selected == keep
 expect ui list.value == storage
 expect screen golden/stack-runs.png

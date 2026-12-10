@@ -52,7 +52,7 @@ never parses JSON (portable code is freestanding C with no heap).
 The build checks every field the descriptor also holds (`id`, `kind`, `name`, `abi`) against the compiled descriptor
 and fails on a difference: the descriptor stays the one truth the unit runs, and the JSON can't drift from it.
 
-Never written by hand, because the build knows them better: state size and alignment, `bulk_size`, flags,
+Never written by hand, because the build knows them better: state size and alignment, `bulk_size`,
 `state_version` (all from the descriptor), the stack each callback needs (the stack plan,
 [audio-stack.md](../plans/audio-stack.md)), and the core functions the module imports (from its object's undefined
 symbols). The build adds them to what it writes into the `.jmod`.

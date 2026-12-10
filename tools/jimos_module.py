@@ -6,7 +6,7 @@ usage:
                                            firmware package seeds (ADR 0018; JIM_DEFAULT_MODULES in CMakeLists.txt),
                                            from modules/*/module.json and the compiled descriptors
   jimos module info DIR|ID [--json]        one module's manifest (module.json) and what the build knows (state,
-                                           memory, flags, controls), and its tests. DIR: modules/gears or gears;
+                                           memory, controls), and its tests. DIR: modules/gears or gears;
                                            ID: org.jimos.gears
   jimos module test DIR [--device]         builds and runs exactly that module's tests on the host (ctest's label
                                            module:<dir>); --device: in the Blackfin simulator too
@@ -232,7 +232,7 @@ def cmd_info(args: list[str]) -> int:
         if "bulk_min" in m:
             bulk += f" (at least {m['bulk_min']})"
         print(f"  bulk     {bulk}")
-        print(f"  flags    0x{c['flags']:x}; {c['presets']} presets; draws its own screen: "
+        print(f"  presets  {c['presets']}; draws its own screen: "
               f"{'yes' if c['draws'] else 'no'}")
         print(f"  controls {', '.join(p or '-' for p in c['params'])}")
         taps = [t for t in c["taps"] if t]
@@ -261,7 +261,7 @@ def computed(d: dict | None) -> dict | None:
     """What the build knows better than an author (ADR 0016 section 1: never written by hand)."""
     if d is None:
         return None
-    keys = ("state_size", "state_align", "bulk_size", "flags", "state_version", "presets", "tracks", "keys",
+    keys = ("state_size", "state_align", "bulk_size", "state_version", "presets", "tracks", "keys",
             "endless", "params", "taps", "draws", "process")
     return {k: d[k] for k in keys}
 

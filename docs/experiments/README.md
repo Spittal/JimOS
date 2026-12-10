@@ -12028,3 +12028,34 @@ The effects themselves are unchanged (`bench_effect`: the EQ flat 1193 a 32-fram
 **Not measured here: the unit.** After the merge, read the idle load and the load with eight gears voices on the
 unit (`jimos log --target device`, the load meter) against the last readings; an isolated page's turn (the voice
 page asks the service through the exchange) should be checked there too.
+
+## E291: The descriptor has no flags field; forty-eight isolated modules (2026-12-09, play-style lane)
+
+**Question.** With the play-style lane's flags gone (E279 to E284) and the multitrack's (E285), is anything left that
+needs `jim_module.flags`, and do the two play-style pages fit beside every other module now that every kind runs
+isolated (E288, E289)?
+
+**What was done.** After the rebase onto E285 to E290:
+
+- **The field is removed.** `jim_module` has no `flags` (272 bytes on the unit, 276 before: `tracks` at 156,
+  `state_version` at 158; `modfile.c` asserts it, `mkjmod` reads it there). The file header's bytes 40-43, the copy
+  of it, are written 0 and no longer read or compared (the header's other offsets stay). `jim_modfile_info`,
+  `mkjmod`, `check_modules`, `module_info`, `jimos module info` and a live replacement's "same shape" test
+  (audio.c) no longer carry it. Every module file is rebuilt: the descriptor's size changed, and the loader refuses
+  the old size.
+- **The system service's copies** (`jim_system_installed`, E288) give `settings` in its place: the module's type's
+  settings from its manifest (`JIM_SYSTEM_MASTER_BUS`, `JIM_SYSTEM_NO_EFFECT_LIST`, the header's bits), with its
+  `kind`. The stack sorts a play-style page with its channel's instruments (`voice` with the synths, `envelope` with
+  the drums), not under utilities.
+- **`JIM_ISOLATED_MAX` 40 -> 48.** 39 modules ship, all isolated since E289; the sessions that load two more
+  (privileges.jss, services_isolated.jss, the scaffold's test) were refused with "too many isolated modules". A
+  module placed nowhere holds no memory (E252), so the cost is the tables: eight more records in the core's
+  main-loop data and eight more of the platform's domains in SDRAM, and the audio path's lookup by module scans at
+  most 48 pointers instead of 40.
+- **The clock isolated** (it dropped `privileged` in E288): its own bar (`jim_ui_bar`, the `power` capability) is
+  drawn through the draw window as any isolated page's; clock.jss and its four goldens pass unchanged.
+
+**Result.** `scripts/check.sh` passes; `./jimos test`: every session; `scripts/check.sh --device`: every Blackfin
+test. No audio golden hash changed. The two play-style pages, the twelve instruments, the tape and the mixer all load
+isolated in the simulator sessions (the log's "loaded ... , isolated"). Goldens: stack-all.png (39 towers, the
+play-style pages among the synths and the drums).

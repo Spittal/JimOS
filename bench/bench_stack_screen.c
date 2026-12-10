@@ -22,7 +22,7 @@ static uint16_t words[32768];
 static uint64_t state[4096 / 8];
 
 /* what is installed, as the system service gives it: the core's copies (E288) */
-#define M(n, k, f, bytes) { .name = n, .kind = (k), .runs = JIM_SYSTEM_ISOLATED, .flags = (f), .state_size = (bytes) }
+#define M(n, k, f, bytes) { .name = n, .kind = (k), .runs = JIM_SYSTEM_ISOLATED, .settings = (f), .state_size = (bytes) }
 static const jim_system_installed mods[] = {
     M("gears", JIM_MODULE_SYNTH, 0, 1500),     M("sine", JIM_MODULE_SYNTH, 0, 400),
     M("sampler", JIM_MODULE_SYNTH, 0, 2200),   M("belt", JIM_MODULE_SYNTH, 0, 3000),

@@ -85,14 +85,13 @@ def main() -> int:
         check(f"{kind} runs isolated", not mk.needs_privileges(kind))
         check(f"{kind}: warned when privileged", bool(mk.privileged_warning({"privileged": True}, kind)))
         check(f"{kind}: no warning when isolated", mk.privileged_warning({}, kind) is None)
-    check("no flag needs privileges (E285)", not mk.needs_privileges("effect", 0xFFFF))
     check("tracks and album are capabilities", mk.requests_word({"capabilities": ["tracks", "album"]}) == 0x1400000)
     isolate = (ROOT / "core" / "os" / "src" / "isolate.c").read_text()
     rule = isolate[isolate.index("jim_isolate_unsupported(const jim_module *m)\n{"):]
     rule = rule[:rule.index("\n}\n")]
     check("mkjmod's rule names isolate.c's kinds, and no others",
           all(f"JIM_MODULE_{k.upper()}" in rule for k in mk.PRIVILEGED_KINDS)
-          and rule.count("JIM_MODULE_") == len(mk.PRIVILEGED_KINDS) and "JIM_FLAG_" not in rule)
+          and rule.count("JIM_MODULE_") == len(mk.PRIVILEGED_KINDS))
 
     for f in failures:
         print(f"test_module_declares: {f}")

@@ -59,7 +59,7 @@ HOST_MAX = 4 << 20  # a host module file's bytes, at most (JIM_MODFILE_HOST_MAX)
 ABS32, HI16, LO16, PCREL24 = 1, 2, 3, 4
 BASE = 0xFFFF
 MMR = 0xFFC00000
-DESCRIPTOR_BYTES = 276  # sizeof(jim_module) on a 32-bit target (modfile.c asserts it)
+DESCRIPTOR_BYTES = 272  # sizeof(jim_module) on a 32-bit target (modfile.c asserts it)
 # GNU binutils' R_BFIN_* numbers (include/elf/bfin.h)
 R_BFIN_HUIMM16, R_BFIN_LUIMM16, R_BFIN_PCREL24, R_BFIN_PCREL24_JUMP_L, R_BFIN_BYTE4_DATA = 0x07, 0x06, 0x0A, 0x0D, 0x12
 KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulator", 7: "mixer", 8: "recorder",
@@ -74,7 +74,6 @@ PRIVILEGED = 0x1  # the requests word (offset 120), bit 0 (JIM_MODFILE_PRIVILEGE
 # mixer and the recorder run isolated on the tracks and album services; E288: the utilities). Every module should ship
 # isolated; one that declares "privileged" is warned about.
 PRIVILEGED_KINDS = ()
-PRIVILEGED_FLAGS = 0
 # E254, bit 1 (JIM_MODFILE_DATA_APART): the loader may place the module's data and bss apart from its code and
 # constants (an isolated module's, in its own memory: ADR 0019). What makes that sound: the data starts 32-aligned and
 # at least DATA_GAP bytes after the constants' end, and every reference lands on its symbol's side of the data's
@@ -170,19 +169,19 @@ TYPES = {
         what="The multitrack: it records what is heard and plays its tracks into the mix.",
         place="The tape key. Shift + tape: the multitracks to choose from. The first installed fills the place.",
         keys={},
-        capabilities=("transport",),
+        capabilities=("transport", "tracks"),
         calls="`init`, `handle_event` (its keys), `process`; `draw`; `save`, `load`; its `settings`."),
     "mixer": dict(
         what="It mixes the multitrack's tracks and the live sound into the master.",
         place="Mixer mode's T1. Shift + T1: the mixers to choose from. The first installed fills the place.",
         keys={},
-        capabilities=(),
+        capabilities=("tracks",),
         calls="`init`, `handle_event`, `process`; `draw`; `save`, `load`."),
     "recorder": dict(
         what="It records the master after its effects (the album) and plays it back.",
         place="The COM key. Shift + COM: the recorders to choose from. The first installed fills the place.",
         keys={},
-        capabilities=("transport",),
+        capabilities=("album", "transport"),
         calls="`init`, `handle_event`, `process`, `background`; `draw`."),
     "clock": dict(
         what="The tempo's page and the click: it asks the transport for the tempo.",
@@ -195,7 +194,7 @@ TYPES = {
         place="Settings (shift + help), utilities. One with its own `draw` has the whole screen; without one the "
               "core draws its parameters as the kit's blocks, and the bottom bar.",
         keys={},
-        capabilities=("system", "screen", "power", "time", "time-set", "storage", "log"),
+        capabilities=("system", "screen", "screen-set", "power", "time", "time-set", "storage", "log"),
         calls="`init` each time it opens, `handle_event` (every turn as `JIM_EVENT_TURN`, taps, shown), `draw`, "
               "`idle`, `animating`, all in the main loop; never `process`."),
     "synth-play-style": dict(
@@ -849,16 +848,16 @@ def changing_of(capabilities: list[str]) -> list[str]:
     return [c for c in capabilities if c in CHANGING]
 
 
-def needs_privileges(kind: str, flags: int = 0) -> bool:
-    """Whether a module of this kind and these flags can't run isolated (jim_isolate_unsupported)."""
-    return kind in PRIVILEGED_KINDS or bool(flags & PRIVILEGED_FLAGS)
+def needs_privileges(kind: str) -> bool:
+    """Whether a module of this kind can't run isolated (jim_isolate_unsupported)."""
+    return kind in PRIVILEGED_KINDS
 
 
-def privileged_warning(manifest: dict | None, kind: str, flags: int = 0) -> str | None:
-    """A module that declares privileges its kind and flags don't need: a warning, never a refusal (the owner,
+def privileged_warning(manifest: dict | None, kind: str) -> str | None:
+    """A module that declares privileges its kind doesn't need: a warning, never a refusal (the owner,
     2026-12-09: as a container's privileged mode, highly advised against when not needed)."""
-    if (manifest or {}).get("privileged") is True and not needs_privileges(kind, flags):
-        return (f'"privileged": true, but its kind ({kind}) and flags can run isolated: leave it out unless you must '
+    if (manifest or {}).get("privileged") is True and not needs_privileges(kind):
+        return (f'"privileged": true, but its kind ({kind}) can run isolated: leave it out unless you must '
                 "(privileged, a fault in the module restarts the unit instead of stopping the module, and nothing "
                 "fences it: docs/modules.md)")
     return None
@@ -931,13 +930,12 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     self_check(obj, places, image, relocs, imports)
     dname, dat = descriptor_symbol(elf, places)
     abi, kind, _, _, state_size, state_align, bulk_size = struct.unpack_from("<7I", image, dat)
-    flags = struct.unpack_from("<I", image, dat + 156)[0]
-    state_version = struct.unpack_from("<H", image, dat + 162)[0]
+    state_version = struct.unpack_from("<H", image, dat + 158)[0]
     mid, mname = cstring(image, relocs, dat + 8), cstring(image, relocs, dat + 12)
     if kind not in KINDS:
         raise Refused(f"kind {kind} isn't one this format knows")
     have = dict(id=mid, name=mname, abi=abi, kind=KINDS[kind], state_size=state_size, state_align=state_align,
-                bulk_size=bulk_size, flags=flags, state_version=state_version)
+                bulk_size=bulk_size, state_version=state_version)
     # The --descriptor facts come from the host build (tools/module_info), where a pointer is 8 bytes: a state holding
     # one is bigger there, and its alignment may differ. Only what doesn't depend on the machine is compared with it.
     machine_bound = {"state_size", "state_align"}
@@ -986,10 +984,10 @@ def build_jmod(src_dir: Path, out: Path | None, build: Path, manifest: dict | No
     struct.pack_into(f"<{len(stacks)}H", blob, stacks_at, *stacks)
     struct.pack_into("<IHHII", blob, 0, MAGIC, VERSION, HEADER, size, 0)
     requests = requests_word(manifest)  # ADR 0019: privileged or not; ADR 0020: capabilities
-    if privileged_warning(manifest, KINDS.get(kind, ""), flags):
-        print(f"mkjmod: warning: {mid}: {privileged_warning(manifest, KINDS.get(kind, ''), flags)}", file=sys.stderr)
+    if privileged_warning(manifest, KINDS.get(kind, "")):
+        print(f"mkjmod: warning: {mid}: {privileged_warning(manifest, KINDS.get(kind, ''))}", file=sys.stderr)
     requests |= DATA_APART  # E254: laid out and checked for it (layout, link)
-    struct.pack_into("<IIIIIIIHHI", blob, 16, abi, kind, state_size, state_align, bulk_size, bulk_min, flags,
+    struct.pack_into("<IIIIIIIHHI", blob, 16, abi, kind, state_size, state_align, bulk_size, bulk_min, 0,
                      state_version, MACHINE_BLACKFIN, version_number(version))
     struct.pack_into("<IIIII", blob, 52, image_at, len(image), block, 32, dat)
     struct.pack_into("<IIIIII", blob, 72, relocs_at, len(relocs), imports_at, len(imports), strings_at, len(strings))
@@ -1011,7 +1009,7 @@ def read_info(path: Path) -> dict:
     blob = path.read_bytes()
     if len(blob) < HEADER or struct.unpack_from("<I", blob)[0] != MAGIC:
         raise Refused("not a module file")
-    (magic, hv, hb, size, crc, abi, kind, state_size, state_align, bulk_size, bulk_min, flags, state_version, machine,
+    (magic, hv, hb, size, crc, abi, kind, state_size, state_align, bulk_size, bulk_min, _, state_version, machine,
      version) = struct.unpack_from("<IHHIIIIIIIIIHHI", blob, 0)
     image_at, image_bytes, block, _, dat, relocs_at, nrel, imports_at, nimp, strings_at, nstr, id_at, name_at = \
         struct.unpack_from("<13I", blob, 52)
@@ -1029,7 +1027,7 @@ def read_info(path: Path) -> dict:
                     settings=settings_of(KINDS.get(kind, ""), requests))
     return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                 kind=KINDS.get(kind, kind), abi=abi, state_size=state_size, state_align=state_align,
-                bulk_size=bulk_size, bulk_min=bulk_min, flags=flags, state_version=state_version,
+                bulk_size=bulk_size, bulk_min=bulk_min, state_version=state_version,
                 stack={f: v for f, v in zip(check_stack().module_file_stacks(),  # JIM_MODFILE_FIELDS of them
                                             struct.unpack_from(f"<{len(check_stack().module_file_stacks())}H", blob,
                                                                struct.unpack_from("<I", blob, 124)[0]))

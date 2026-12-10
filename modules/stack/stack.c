@@ -117,8 +117,10 @@ typedef struct stack_state {
 JIM_COLD static int kind_of(const jim_system_installed *m)
 {
     switch (m->kind) {
-    case JIM_MODULE_SYNTH: return SK_SYNTH;
-    case JIM_MODULE_DRUM: return SK_DRUM;
+    case JIM_MODULE_SYNTH:
+    case JIM_MODULE_SYNTH_PLAY_STYLE: return SK_SYNTH; /* a play style's page: with its channel's instruments */
+    case JIM_MODULE_DRUM:
+    case JIM_MODULE_DRUM_PLAY_STYLE: return SK_DRUM;
     case JIM_MODULE_TAPE: return SK_TAPE;
     case JIM_MODULE_MIXER: return SK_MIXER;
     case JIM_MODULE_RECORDER: return SK_REC;
