@@ -24,6 +24,22 @@ static nand_ram nand;
 static jim_fs fs;
 
 static uint32_t free_low; /* the fewest free blocks seen while ticking */
+static uint32_t space_checks, space_wrong;
+
+/* E308: the free space with its kept count of dead pages is what counting every block now gives. */
+static void space_check(void)
+{
+    if (fs.state != JIM_FS_READY) {
+        return;
+    }
+    uint32_t total, free_bytes, bad, reserve;
+    jim_fs_space(&fs, &total, &free_bytes, &bad, &reserve);
+    jim_fs_stats s;
+    jim_fs_stats_of(&fs, &s);
+    space_checks++;
+    space_wrong += free_bytes != (s.blocks_free + s.blocks_checkpoint) * 64u * 2048u + s.dead_pages * 2048u;
+}
+
 static int mount(void)
 {
     if (jim_fs_begin(&fs, nand_ram_flash(&nand), index_mem, sizeof index_mem, queue_mem, sizeof queue_mem)) {
@@ -32,6 +48,7 @@ static int mount(void)
     for (int i = 0; i < 1000000 && fs.state == JIM_FS_MOUNTING; i++) {
         jim_fs_tick(&fs);
     }
+    space_check();
     return fs.state == JIM_FS_READY ? 0 : -1;
 }
 
@@ -41,12 +58,14 @@ static uint32_t flush(void)
     uint32_t n = 0;
     for (; n < 2000000u && !nand.cut && !jim_fs_idle(&fs); n++) {
         jim_fs_tick(&fs);
+        space_check();
         if (fs.stats.blocks_free < free_low) {
             free_low = fs.stats.blocks_free;
         }
     }
     for (uint32_t k = 0; k < 2000u && !nand.cut && jim_fs_tick(&fs) > 0; k++) { /* the background's collecting */
         n++;
+        space_check();
     }
     return n;
 }
@@ -705,5 +724,7 @@ int main(void)
     RUN(test_worn);
     RUN(test_stream);
     RUN(test_parts);
+    CHECK(space_checks > 10000u);
+    CHECK_EQ_I(space_wrong, 0);
     return test_summary();
 }

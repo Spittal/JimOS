@@ -140,6 +140,7 @@ JIM_COLD static void set_state(jim_fs *fs, uint32_t b, uint32_t state)
     s->blocks_bad += state == B_BAD;
     s->blocks_checkpoint += state == B_CKPT;
     k->state = (uint8_t)((k->state & ~B_STATE) | state);
+    fs->space_ok = 0;
 }
 
 JIM_COLD static void live_add(jim_fs *fs, uint32_t addr, int delta)
@@ -148,6 +149,7 @@ JIM_COLD static void live_add(jim_fs *fs, uint32_t addr, int delta)
     if (addr && b >= FIRST && b < BLOCKS) {
         jim_fs_block *k = &fs->blocks[b];
         k->live = (uint16_t)(delta < 0 && k->live == 0 ? 0 : (int)k->live + delta);
+        fs->space_ok = 0;
     }
 }
 
@@ -658,6 +660,7 @@ JIM_COLD static int drop_checkpoint_step(jim_fs *fs)
                 set_state(fs, b, B_ERASED);
                 fs->blocks[b].sequence = 0;
                 fs->blocks[b].used = 0;
+                fs->space_ok = 0;
             }
             return 1;
         }
@@ -686,6 +689,7 @@ JIM_COLD static int ready(jim_fs *fs, int gc)
         } else {
             fs->blocks[b].used = PAGES;
             fs->blocks[b].state |= B_SUMMARY;
+            fs->space_ok = 0;
         }
         return 1;
     }
@@ -726,6 +730,7 @@ JIM_COLD static int ready(jim_fs *fs, int gc)
     fs->blocks[b].sequence = fs->cur_sequence = ++fs->max_sequence;
     fs->blocks[b].used = 0;
     fs->blocks[b].live = 0;
+    fs->space_ok = 0;
     fs->cur = b;
     fs->cur_page = 0;
     fill(fs->summary, 0, JIM_YAFFS_SUMMARY_BYTES);
@@ -747,6 +752,7 @@ JIM_COLD static int put(jim_fs *fs, jim_yaffs_tags *t, const uint8_t *data, int 
     if (fs->flash.program(fs->flash.ctx, b, p, data, fs->spare)) {
         set_state(fs, b, B_RETIRE); /* its live pages are moved out, then it's marked bad */
         fs->blocks[b].used = (uint8_t)(p + 1u);
+        fs->space_ok = 0;
         fs->cur = 0;
         return 1;
     }
@@ -756,6 +762,7 @@ JIM_COLD static int put(jim_fs *fs, jim_yaffs_tags *t, const uint8_t *data, int 
     jim_yaffs_put32(e + 8, t->bytes);
     fs->cur_page++;
     fs->blocks[b].used = (uint8_t)fs->cur_page;
+    fs->space_ok = 0;
     *addr = b << 6 | p;
     return 2;
 }
@@ -1195,6 +1202,7 @@ JIM_COLD static int gc_step(jim_fs *fs)
             }
         }
         k->live = (uint16_t)live;
+        fs->space_ok = 0;
         fs->gc_phase = G_MOVE;
         fs->gc_page = 0;
         return did;
@@ -1287,6 +1295,7 @@ JIM_COLD static int gc_step(jim_fs *fs)
     k->sequence = 0;
     k->used = 0;
     k->live = 0;
+    fs->space_ok = 0;
     if (fs->cache_addr >> 6 == b) {
         fs->cache_addr = 0;
     }
@@ -1549,6 +1558,7 @@ JIM_COLD static int mount_step(jim_fs *fs)
     case M_CLEAR: {
         if (fs->at == 0) {
             fill(fs->blocks, 0, BLOCKS * (uint32_t)sizeof(jim_fs_block));
+            fs->space_ok = 0;
             fill(fs->id_hash, 0, ID_HASH * 2u);
             fill(fs->name_hash, 0, NAME_HASH * 2u);
         }
@@ -1625,6 +1635,7 @@ JIM_COLD static int mount_step(jim_fs *fs)
                     }
                     k->state |= B_SUMMARY;
                     k->used = PAGES;
+                    fs->space_ok = 0;
                     fs->tag_count = DATA_PAGES;
                     fs->stats.summaries++;
                     fs->page = SC_GAPS;
@@ -1675,6 +1686,7 @@ JIM_COLD static int mount_step(jim_fs *fs)
                 }
                 if (fs->tag_count == PAGES || fs->budget < STEP_BUDGET) {
                     k->used = (uint8_t)fs->tag_count;
+                    fs->space_ok = 0;
                     fs->page = SC_TAKE;
                 }
                 continue;
@@ -1730,6 +1742,7 @@ JIM_COLD static int mount_step(jim_fs *fs)
         for (uint32_t b = FIRST; b < BLOCKS; b++) {
             fs->blocks[b].live = 0;
         }
+        fs->space_ok = 0;
         fs->phase = M_LIVE;
         fs->at = 0;
         fs->live_c = 0;
@@ -2474,14 +2487,22 @@ JIM_COLD void jim_fs_stats_of(const jim_fs *fs, jim_fs_stats *out)
     }
 }
 
-JIM_COLD void jim_fs_space(const jim_fs *fs, uint32_t *total, uint32_t *free_bytes, uint32_t *bad, uint32_t *reserve)
+/* E308: the dead pages counted again only when a block's state, pages written or live pages changed since (every
+ * such change clears space_ok): the count reads every block's record, 0.56 ms on the unit, and the storage's numbers
+ * are asked several times a main-loop pass. */
+JIM_COLD void jim_fs_space(jim_fs *fs, uint32_t *total, uint32_t *free_bytes, uint32_t *bad, uint32_t *reserve)
 {
-    jim_fs_stats s;
-    jim_fs_stats_of(fs, &s);
+    if (!fs->space_ok) {
+        jim_fs_stats s;
+        jim_fs_stats_of(fs, &s);
+        fs->space_dead = s.dead_pages;
+        fs->space_ok = 1;
+    }
+    const jim_fs_stats *s = &fs->stats;
     const uint32_t block = PAGES * PAGE;
-    *total = (BLOCKS - FIRST - s.blocks_bad) * block;
-    *free_bytes = (s.blocks_free + s.blocks_checkpoint) * block + s.dead_pages * PAGE;
-    *bad = s.blocks_bad * block;
+    *total = (BLOCKS - FIRST - s->blocks_bad) * block;
+    *free_bytes = (s->blocks_free + s->blocks_checkpoint) * block + fs->space_dead * PAGE;
+    *bad = s->blocks_bad * block;
     *reserve = JIM_YAFFS_RESERVE * block;
 }
 

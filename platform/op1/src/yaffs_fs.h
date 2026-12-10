@@ -110,6 +110,8 @@ typedef struct {
     int state; /* JIM_FS_MOUNTING, JIM_FS_READY, JIM_FS_FAILED */
     /* the index */
     jim_fs_block *blocks; /* indexed by block number */
+    int space_ok;         /* E308: space_dead is the dead pages' count as the blocks are now (cleared by any change) */
+    uint32_t space_dead;
     jim_fs_object *objects;
     uint16_t *id_hash, *name_hash, *order, *list;
     char *names;
@@ -204,8 +206,9 @@ void jim_fs_stream_abort(jim_fs *fs);
 
 /* What the index knows (no NAND access). */
 void jim_fs_stats_of(const jim_fs *fs, jim_fs_stats *out);
-/* The area's bytes: total (good blocks), free (erased, plus dead pages to reclaim), bad, the reserve. */
-void jim_fs_space(const jim_fs *fs, uint32_t *total, uint32_t *free_bytes, uint32_t *bad, uint32_t *reserve);
+/* The area's bytes: total (good blocks), free (erased, plus dead pages to reclaim), bad, the reserve. (Its count of
+ * dead pages is kept between calls until the index changes: E308.) */
+void jim_fs_space(jim_fs *fs, uint32_t *total, uint32_t *free_bytes, uint32_t *bad, uint32_t *reserve);
 /* Collects every block it can (the host tool's gc): blocks erased. */
 uint32_t jim_fs_collect_all(jim_fs *fs);
 
