@@ -5,7 +5,9 @@ Targets: the simulator (jimos-sim, the whole OS on this computer, headless), op1
 and the device (over USB, libusb). Not every verb reaches every target yet.
 
 usage:
-  jimos sim [jimos-sim options]            the simulator, reading commands from stdin (or --script FILE)
+  jimos sim [jimos-sim options]            the simulator, reading commands from stdin (or --script FILE). It, ui,
+                                           screenshot and record load the modules `jimos module push --target sim`
+                                           put in build/host/sim-modules (`jimos test` never does)
   jimos ui [--do "CMDS"]                   what is on screen as JSON, after the commands
   jimos screenshot OUT.png [--bezel] [--do "CMDS"]
   jimos record OUT.mp4 --do "CMDS"         a video of the session: the screen in a plain drawing of the unit, the
@@ -86,11 +88,13 @@ usage:
                                            status also says what image was last run on the unit. Working
                                            alone, you never need these: the claim is taken for you
 
-  jimos module list|info|test|check|build ...
+  jimos module list|info|test|check|build|new|push|install|remove ...
                                            the modules (ADR 0016; docs/modules.md): list [--json], info DIR|ID
                                            [--json], test DIR [--device] (exactly its tests), check DIR [--device]
                                            (module.json against the descriptor, layering, tests), build DIR (both
-                                           targets, checks, then the .jmod); usage: jimos module help
+                                           targets, checks, then the .jmod), new NAME [--kind KIND] [DIR] (a working
+                                           module to start from), push|install|remove --target sim|device; usage:
+                                           jimos module help
 
 CMDS are simulator commands separated by ';', for example "press drum; turn enc1 5; down help".
 Each command builds what it needs first (cmake --build --preset host). Exit status: 0 ok, 1 a test or
@@ -128,9 +132,14 @@ def run_quiet(cmd: list[str]) -> None:
         sys.exit(f"jimos: build failed: {' '.join(cmd)}")
 
 
+WATCH = ["--modules", str(ROOT / "build" / "host" / "sim-modules")]  # where `jimos module push --target sim` puts them
+
+
 def sim_with(commands: str, extra: list[str]) -> int:
+    """ui, screenshot: one session of the simulator, with the modules pushed to it as `jimos sim` has them (the
+    sessions of `jimos test` have none: a golden never depends on what was pushed)."""
     script = "\n".join(c.strip() for c in commands.split(";")) + "\n" + "\n".join(extra) + "\n"
-    return subprocess.run([str(SIM)], input=script, text=True, cwd=os.getcwd()).returncode
+    return subprocess.run([str(SIM), *WATCH], input=script, text=True, cwd=os.getcwd()).returncode
 
 
 def take_do(args: list[str]) -> tuple[str, list[str]]:
@@ -862,7 +871,7 @@ def record(commands: str, rest: list[str]) -> int:
         frames, sound = Path(tmp) / "frames.rgb", Path(tmp) / "sound.wav"
         first = f"record {frames}" + (" screen" if frameless else "")
         script = "\n".join([first] + [c.strip() for c in commands.split(";")] + ["wait 500ms", "record stop"]) + "\n"
-        done = subprocess.run([str(SIM), "--wav", str(sound)], input=script, text=True, cwd=os.getcwd())
+        done = subprocess.run([str(SIM), *WATCH, "--wav", str(sound)], input=script, text=True, cwd=os.getcwd())
         if done.returncode != 0:
             return done.returncode
         w, h = FRAMELESS_SIZE if frameless else RECORD_SIZE
@@ -901,8 +910,7 @@ def main(argv: list[str]) -> int:
         return screenshot_target(paths[0], args)
     build()
     if verb == "sim":  # ADR 0018: watching the folder `jimos module push --target sim` puts module libraries in
-        watch = [] if "--modules" in args else ["--modules", str(ROOT / "build" / "host" / "sim-modules")]
-        return subprocess.run([str(SIM)] + watch + args).returncode
+        return subprocess.run([str(SIM)] + ([] if "--modules" in args else WATCH) + args).returncode
     if verb == "test":
         return test(args)
     commands, rest = take_do(args)

@@ -14,9 +14,11 @@ usage:
   jimos module build DIR                   its library for the host and the Blackfin, then check, the stack's worst
                                            case, the computed manifest in build/modules/<id>-<version>.json and the
                                            module file (.jmod) when tools/mkjmod.py exists (M4.5)
-  jimos module new NAME [--kind synth|effect|master-secondary] [DIR]
+  jimos module new NAME [--kind KIND] [DIR]
                                            a working module to start from, in DIR (default ./NAME): the SDK's
-                                           scaffold (tools/jimos_module_sdk.py; docs/modules.md, "Your first module")
+                                           scaffold (tools/jimos_module_sdk.py; docs/modules.md, "Your first module").
+                                           KIND: synth (the default), drum, effect, input, master-secondary, note,
+                                           modulator, clock, utility, synth-play-style, drum-play-style
 
 A folder outside this tree's modules/ (one with a module.json, anywhere) is built, tested, checked and pushed with the
 module SDK (tools/jimos_sdk.py, exported into build/sdk when missing or stale): build writes DIR/build/ID-VERSION.jmod
@@ -386,6 +388,8 @@ VERBS = {"list": cmd_list, "info": cmd_info, "test": cmd_test, "check": cmd_chec
 def main(args: list[str]) -> int:
     if not args or args[0] in ("-h", "--help", "help"):
         print(__doc__)
+        if has_loader():  # push, install, remove: its own usage
+            print(tool("jimos_module_loader").__doc__)
         return 0 if args else 2
     verb, rest = args[0], args[1:]
     if verb == "new":

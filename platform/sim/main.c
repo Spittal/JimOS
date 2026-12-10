@@ -1238,8 +1238,11 @@ static void run_line(char *line)
         for (unsigned i = 0; i < count && what; i++) {
             chosen = !strcmp(list[i]->name, what) ? list[i] : chosen;
         }
-        if ((strcmp(a, "synth") && strcmp(a, "drum")) || !chosen) {
+        if (strcmp(a, "synth") && strcmp(a, "drum")) {
             bad_command("instrument synth|drum NAME [SAMPLE], not '%s'", a);
+        }
+        if (!chosen) {
+            bad_command("instrument: no instrument named '%s' is installed for that channel", what ? what : "");
         }
         if (jim_os_set_source(unit, chosen, 0, 0, 0, 0, sample) != 0) {
             bad_command("instrument: %s refused", what);
@@ -1639,6 +1642,7 @@ int main(int argc, char **argv)
     jim_os_audio_scratch(audio_scratch, sizeof audio_scratch);
     jim_os_module_start_now(); /* the store is ready at once: seeded and read before the first frame */
     jim_os_start(screen_w, screen_h, safe, now_ms);
+    watch_modules(); /* what the watched folder holds already is there for the session's first command (E322) */
     while (fgets(line, sizeof line, in)) {
         line_number++;
         run_line(line);

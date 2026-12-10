@@ -49,6 +49,12 @@ if [[ -x .cache/toolchain/bfin/bin/bfin-elf-gcc ]]; then
   python3 -I tools/test_modcheck.py >/dev/null
   say "the module SDK: a scaffold built outside the tree (ADR 0020, docs/modules.md)"
   python3 -I tools/jimos_sdk.py check
+  say "the module author's commands, run for real (E322; about 5 s, skipped when nothing they read changed)"
+  if [[ "${1:-}" == "--device" ]]; then
+    python3 -I tools/test_module_commands.py
+  else
+    python3 -I tools/test_module_commands.py --if-changed
+  fi
   say "L1 budget (docs/memory.md)"
   python3 -I tools/check_l1.py build/bfin-sim/platform/op1/jimos-os.elf
   say "The stack's worst case (docs/plans/audio-stack.md)"

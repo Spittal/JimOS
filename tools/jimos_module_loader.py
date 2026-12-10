@@ -9,14 +9,20 @@ usage:
         unloading it brings back the modules folder's file of its id). On the unit: the file staged with request 4's
         chunks, then request 15 (SAFETY.md S5's developer commands); what the unit did is printed. --target sim: the
         module built as a host library, wrapped as a host module file (its capabilities with it, ADR 0020) and put in
-        the folder a running `jimos sim` watches (DIR, default build/host/sim-modules), which loads it at once.
+        the folder a running `jimos sim` watches (DIR, default build/host/sim-modules), which loads it at once; it
+        stays there for the next `jimos sim`, ui, screenshot and record until `remove ID --target sim`.
         MODULE may be a folder outside this tree: it is built with the module SDK (tools/jimos_sdk.py).
   jimos module install MODULE [--target device|emu]
         into the unit's modules folder (modules/<id>.jmod) with the storage's own file commands: it loads now,
         and at every start. A file it replaces is kept in build/modules/backup/ first. What its manifest declares
         is printed first: whether it is privileged, and the capabilities that keep or change something on the unit.
+  jimos module install MODULE --target sim --store DIR
+        into the modules folder of a simulator's kept store (DIR/modules/<id>.jmod: `jimos sim --store DIR`), where the
+        simulator reads it as the unit reads its own: at every start, and by the seed's rules.
   jimos module remove ID [--target device|emu]
         its file out of the modules folder: the unit unloads it (another of its kind takes its place, or none).
+  jimos module remove ID --target sim [--store DIR | --modules DIR]
+        its file out of a kept store's modules folder, or (no --store) out of the folder a simulator watches
   jimos module list --target device|emu    the module files in the unit's modules folder: privileged or isolated, and
                                            what each declares that keeps or changes something on the unit
   jimos module info X.jmod [--json]
@@ -78,7 +84,7 @@ def option(args: list[str], name: str, default: str) -> str:
 
 
 def positional(args: list[str]) -> list[str]:
-    values = {option(args, o, "") for o in ("--target", "--port", "--modules")}
+    values = {option(args, o, "") for o in ("--target", "--port", "--modules", "--store")}
     return [a for a in args if not a.startswith("--") and a not in values]
 
 
@@ -190,36 +196,92 @@ def push_device(path: Path, args: list[str]) -> int:
     return fail("sent, but the unit didn't say it loaded it within 10 s (`jimos log` shows why)", 1)
 
 
-def push_sim(name: str, args: list[str]) -> int:
+def built_sim(name: str) -> tuple[Path, str]:
+    """MODULE as the simulator's module file (a host library in a .jmod header, its manifest's capabilities with it:
+    ADR 0020), built now, and its id."""
     folder = folder_of(name)
     if not folder:
-        return fail(f"{name}: --target sim takes a module's folder (built as a host library), not a .jmod")
-    watch = Path(option(args, "--modules", str(ROOT / "build" / "host" / "sim-modules")))
-    watch.mkdir(parents=True, exist_ok=True)
-    if outside(folder):  # the module SDK's: a host module file, its capabilities in its header (ADR 0020)
-        sim = sdk_built(folder, sim=True)
-        m = json.loads((folder / "module.json").read_text())
-        temp = watch / f".{m['id']}.jmod.part"
-        shutil.copyfile(sim, temp)
-        temp.replace(watch / f"{m['id']}.jmod")  # whole, at once: the simulator never reads half a file
-        say(f"{m['id']}: in {watch}: a `jimos sim` watching it (its default) loads it at its next frame")
-        return 0
+        sys.exit(f"jimos module: {name}: --target sim takes a module's folder (built as a host library), not a .jmod")
+    m = json.loads((folder / "module.json").read_text())
+    if outside(folder):  # the module SDK's
+        return sdk_built(folder, sim=True), m["id"]
     done = subprocess.run(["cmake", "--build", "--preset", "host", "--target", f"jim_sim_{folder.name}"], cwd=ROOT,
                           capture_output=True, text=True)
     if done.returncode != 0:
         sys.stderr.write(done.stdout[-3000:] + done.stderr[-2000:])
-        return 2
+        sys.exit(2)
     lib = ROOT / "build" / "host" / "platform" / "sim" / "modules" / f"{folder.name}.so"
-    m = json.loads((folder / "module.json").read_text())
-    # ADR 0020: as a host module file (mkjmod host), so its manifest's capabilities come with it
-    temp = watch / f".{m['id']}.jmod.part"
+    OUT.mkdir(parents=True, exist_ok=True)
+    out = OUT / f"{m['id']}.sim.jmod"
     done = subprocess.run([sys.executable, "-I", str(ROOT / "tools" / "mkjmod.py"), "host", str(lib), "--manifest",
-                           str(folder / "module.json"), "--out", str(temp)], capture_output=True, text=True)
+                           str(folder / "module.json"), "--out", str(out)], capture_output=True, text=True)
     if done.returncode != 0:
         sys.stderr.write(done.stdout + done.stderr)
-        return 2
-    temp.replace(watch / f"{m['id']}.jmod")  # whole, at once: the simulator never reads half a file
-    say(f"{folder.name}: in {watch}: a `jimos sim` watching it (its default) loads it at its next frame")
+        sys.exit(2)
+    return out, m["id"]
+
+
+def not_a_volume(folder: Path) -> Path:
+    """A simulator's folder is on this computer, never on a mounted volume: a unit in disk mode is one, and no tool
+    writes there (SAFETY.md S5; AGENTS.md). Refused before anything is made or removed. (A checkout that itself lives
+    on a volume keeps its own folders.)"""
+    resolved = folder.resolve()
+    if Path("/Volumes") in (resolved, *resolved.parents) and ROOT not in (resolved, *resolved.parents):
+        sys.exit(f"jimos module: {folder} is on a mounted volume: the simulator's folders are this computer's (a "
+                 "unit's disk is written only by its owner: SAFETY.md S5)")
+    return folder
+
+
+def placed(file: Path, folder: Path, module_id: str) -> Path:
+    """`file` as folder/<id>.jmod, whole, at once: the simulator never reads half a file."""
+    not_a_volume(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    temp = folder / f".{module_id}.jmod.part"
+    shutil.copyfile(file, temp)
+    temp.replace(folder / f"{module_id}.jmod")
+    return folder / f"{module_id}.jmod"
+
+
+def watch_of(args: list[str]) -> Path:
+    return Path(option(args, "--modules", str(ROOT / "build" / "host" / "sim-modules")))
+
+
+def push_sim(name: str, args: list[str]) -> int:
+    sim, module_id = built_sim(name)
+    watch = watch_of(args)
+    placed(sim, watch, module_id)
+    say(f"{module_id}: in {watch}: a `jimos sim` watching it (its default) loads it at its next frame, and so do "
+        f"jimos ui, screenshot and record; `jimos module remove {module_id} --target sim` takes it out")
+    return 0
+
+
+def install_sim(name: str, args: list[str]) -> int:
+    """Into a kept simulator store's modules folder: there it is read as the unit reads its own (ADR 0018)."""
+    store = option(args, "--store", "")
+    if not store:
+        return fail("install --target sim needs --store DIR, the folder a `jimos sim --store DIR` keeps its storage "
+                    "in (without --store each session starts with an empty one). To try a module in the simulator: "
+                    "jimos module push MODULE --target sim")
+    sim, module_id = built_sim(name)
+    info = info_of(sim)
+    show_declares(info, reason_of(args))
+    target = placed(sim, Path(store) / FOLDER, module_id)
+    say(f"{target}: {module_id} {info['version']} installed: `jimos sim --store {store}` loads it at every start (one "
+        "running loads it within a second or two)")
+    return 0
+
+
+def remove_sim(module_id: str, args: list[str]) -> int:
+    """Out of a kept simulator store's modules folder (--store DIR), or out of the folder a simulator watches."""
+    store = option(args, "--store", "")
+    folder = not_a_volume(Path(store) / FOLDER if store else watch_of(args))
+    path = folder / f"{module_id}.jmod"
+    if not path.exists():
+        return fail(f"remove: no {module_id}.jmod in {folder}", 1)
+    path.unlink()
+    say(f"{path} removed" + (": a simulator on that store unloads it" if store else
+                             ": gone at the simulator's next start (in one that is running: module unload "
+                             f"{module_id})"))
     return 0
 
 
@@ -373,10 +435,10 @@ def main(args: list[str]) -> int:
     target = option(rest, "--target", "device")
     if verb == "push" and len(names) == 1:
         return push_sim(names[0], rest) if target == "sim" else push_device(built(names[0]), rest)
-    if verb == "install" and len(names) == 1 and target != "sim":
-        return install(built(names[0]), rest)
-    if verb == "remove" and len(names) == 1 and target != "sim":
-        return remove(names[0], rest)
+    if verb == "install" and len(names) == 1:
+        return install_sim(names[0], rest) if target == "sim" else install(built(names[0]), rest)
+    if verb == "remove" and len(names) == 1:
+        return remove_sim(names[0], rest) if target == "sim" else remove(names[0], rest)
     if verb == "list" and target in ("device", "emu"):
         return list_device(rest)
     if verb == "info" and len(names) == 1:

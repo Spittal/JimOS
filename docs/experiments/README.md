@@ -12588,3 +12588,59 @@ lines, and those services are changing this week (the tape lane).
   from an author and the next is refused ("its list is full").
 - The synth and the effect are 176 and 130 lines: more than a minute's reading. They are as they were; the new
   ones are 59 to 112.
+
+## E322: The author's commands are run by a test, as typed (2026-12-09, author-experience lane)
+
+**The question.** `jimos module build` failed for every module from E300 to 0cae356 (mkjmod refused the "computed"
+field the build adds to the manifest it hands over) and no check noticed: each tool had its own test, none ran the
+command. Which other author commands does nothing run?
+
+**Read first.** At 0cae356 every command an author types was run by hand, in the tree and outside it: `module
+list`, `info`, `test`, `check`, `build`, `new`, `push --target sim`, `install` and `remove --target sim`, `sdk
+export`, then `bin/jimos-module` of the export alone.
+
+**Found broken, and fixed.**
+- **`jimos ui`, `screenshot` and `record` didn't see a pushed module**, though docs/modules.md says they do: only
+  `jimos sim` watched `build/host/sim-modules`. They watch it now (`tools/jimos.py`); `jimos test` doesn't, on
+  purpose (a session's result can't depend on what is lying in a folder: it loads with `module load`).
+- **A pushed module wasn't there for the first command**: the simulator read the watched folder once a frame, so
+  `jimos ui --do "instrument synth hum"` said "unknown instrument". It reads the folder once at start, before the
+  first command (`platform/sim/main.c`). And `instrument`'s refusal says what is wrong: "no instrument named 'hum'
+  is installed for that channel".
+- **`jimos module install` and `remove` with `--target sim` printed the usage and exited 2.** Built: `install DIR
+  --target sim --store DIR` puts the simulator's file into that store's `modules/` (a simulator started with
+  `--store DIR` loads it as the unit loads its own: `loaded ... (disk)`), `remove ID --target sim` takes it from
+  the store (`--store`) or from the watched folder (a pushed one). Neither writes to a mounted volume (refused
+  before anything is made; a checkout that lives on one may write inside itself).
+
+**Built: `tools/test_module_commands.py`.** Through `./jimos` as typed, 41 commands in three groups side by side:
+a module of the tree (`modules/trim`: list, list --json, info by folder and id, test, check, build, the built file
+read back, push, install into a store and a simulator session that finds it in mixer mode's T2 list, remove, the
+volume refusal); a module scaffolded outside the tree (new and its refusals, check, build, info, test, push and a
+session that plays it from its first command; a manifest key no module has and a capability that isn't one, each
+refused by `build` with the reason); the SDK exported into a temporary folder and its `bin/jimos-module` alone
+(new, test, build, info, push). And the tables: the scaffold's types, its test's, ctest's list and the usage
+texts are mkjmod's `TYPES`.
+
+**Where it runs, and why.** It needs the Blackfin toolchain (`build` makes the unit's file), so it is in
+scripts/check.sh's Blackfin part. It takes 5.2 s, more than the default tier can give every time, so there it is
+skipped when everything it reads is the bytes that last passed (the tools, modules/trim, the headers and test
+support the SDK exports, the build files, the simulator, the Blackfin image; 0.1 s to find out), the way
+tools/check_device.py skips a Blackfin test whose program didn't change. A change to a tool, to the SDK's headers
+or to the core runs it. `scripts/check.sh --device` always runs it.
+
+**Measured** (scripts/check.sh, warm, nothing to rebuild; a 14-core Mac, other lanes building beside it):
+
+| | before | after |
+|---|---|---|
+| the default tier | 8 s | 8 s unchanged files; 13 s after a tool or the core changed |
+| of that, ctest | 7.3 to 7.8 s (its longest test, test_halo) | the same (the eleven scaffold tests end inside it) |
+| `jimos sdk check` | 1.2 to 1.5 s (three types) | 1.0 s (eleven) |
+
+The header's "about 2 s" isn't what this machine measures before or after: test_halo alone is longer. Not changed
+here.
+
+**Not done on the unit** (no claim taken). The one check worth making there: `jimos sdk export DIR`, then in an
+empty folder `DIR/bin/jimos-module new hum`, `build hum`, and from the tree `./jimos module push
+hum/build/com.example.hum-0.1.0.jmod --target device`; `./jimos log --target device --once` should show `loaded
+com.example.hum (usb), isolated` and `com.example.hum: hello from hum`.
