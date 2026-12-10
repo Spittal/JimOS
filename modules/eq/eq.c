@@ -417,11 +417,13 @@ int32_t jim_eq_response(const void *state, unsigned column)
  * height), so a band cut 12 dB moves the bars under it as far as the curve. The spectrum's top follows the sound
  * (display_top), so the 30 dB shown are the 30 dB that matter. */
 #define CURVE_RANGE (SCALE_RANGE / 2)
-#define LABEL_ROW (JIM_GLYPH_H + 3)
 
-
-static JIM_COLD void db_text(char *out, int32_t offset) /* "+3.5 dB" from a position's offset from flat (1/32768 dB) */
+/* "+3.5 dB" from a band's target position (flat at POSITION_FLAT, 1/32768 dB a step). The offset is taken here: taken
+ * by the caller, the compiler kept -POSITION_FLAT (0xFFFA0000) in a pointer register, which mkjmod refuses as an
+ * address in the processor's registers. */
+static JIM_COLD void db_text(char *out, int32_t target)
 {
+    const int32_t offset = target - POSITION_FLAT;
     int32_t tenths = (offset * 10 + (offset >= 0 ? 16384 : -16384)) / 32768;
     char n[12];
     int at = 0;
@@ -437,13 +439,48 @@ static JIM_COLD void db_text(char *out, int32_t offset) /* "+3.5 dB" from a posi
     jim_str_append(out, 16, " dB");
 }
 
-static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+/* The dry/wet as recorded: "wet 100%". */
+static JIM_COLD void mix_text(const eq_state *s, char *out, int max)
+{
+    char n[12];
+    jim_decimal(n, (int32_t)(((s->mix_target >> 16) * 100 + 16383) / Q15_MAX));
+    jim_str_copy(out, max, "wet ");
+    jim_str_append(out, max, n);
+    jim_str_append(out, max, "%");
+}
+
+/* A block's words and gauge (the core's standard page: docs/plans/ui-kit.md, "Blocks"): a band's "+3.5 dB" (its
+ * gauge where the band stands, flat in the middle), the dry/wet's "100%". */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
+{
+    const eq_state *s = state;
+    if (param == JIM_EQ_PARAM_MIX) {
+        const int32_t percent = (int32_t)(((s->mix_target >> 16) * 100 + 16383) / Q15_MAX);
+        jim_decimal(text, percent);
+        jim_str_append(text, (int)max, "%");
+        return (int)(percent * 10);
+    }
+    for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
+        if (band_param[b] == param) {
+            if (max < 16u) { /* db_text writes up to 16 bytes; the core gives 16 */
+                return -2;
+            }
+            db_text(text, s->bands[b].target);
+            return (int)(s->bands[b].target / 24 * 1000 / Q15_MAX); /* 0..24 x Q15_MAX: the value the core sent */
+        }
+    }
+    return -2;
+}
+
+/* The page's picture, over the blocks: the spectrum and the curve on the curve's scale, the bands as dots on it in
+ * their encoders' colours (the shift layer's hollow). Records "eq.<band>" ("eq.2k": "+0.0 dB") and "eq.mix" ("wet
+ * 100%"). */
+static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, int x0, int y0, int x1, int y1)
 {
     const eq_state *s = state;
     const jim_canvas *c = canvas;
-    const jim_rect a = jim_ui_safe();
-    const int x0 = a.x0 + 6, x1 = a.x1 - 6, y0 = a.y0 + 6;
-    const int y1 = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR - 2 * LABEL_ROW - 2; /* room for the bands' names, values */
+    y0 += 2;
+    y1 -= 2;
     const int mid = (y0 + y1) / 2, w = x1 - x0, h = y1 - y0;
     char text[24];
 
@@ -490,7 +527,8 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         jim_text(c, x0 + 4, y0 + 4, 1, "no memory for the analyser", JIM_UI_DIM);
     }
 
-    /* The bands: a dot on the curve's frequency, the encoder's colour; and a label each underneath. */
+    /* The bands: a dot on the curve's frequency, the encoder's colour (their values are the blocks'). */
+    const int cell = w / (int)JIM_EQ_BANDS;
     for (uint32_t b = 0; b < JIM_EQ_BANDS; b++) {
         const int32_t db = ((s->bands[b].target - POSITION_FLAT) * 16) >> 15; /* the target: what was asked */
         const int x = x0 + (int)(eq_band_column[b] * (uint32_t)w / (EQ_COLUMNS * 256u));
@@ -501,24 +539,13 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
         if (b >= 3u) { /* the shift layer's: hollow */
             jim_fill(c, x - 1, y - 1, x + 2, y + 2, JIM_BLACK);
         }
-        const int lx = x0 + (int)b * w / (int)JIM_EQ_BANDS;
-        jim_text(c, lx, y1 + 4, 1, band_label[b], colour);
-        db_text(text, s->bands[b].target - POSITION_FLAT);
-        jim_text(c, lx, y1 + 4 + LABEL_ROW, 1, text, JIM_UI_TEXT);
+        db_text(text, s->bands[b].target);
         char name[16] = "eq.";
         jim_str_append(name, sizeof name, band_label[b]);
-        jim_ui_note(name, text, lx, y1 + 4, w / (int)JIM_EQ_BANDS, 2 * LABEL_ROW);
+        jim_ui_note(name, text, x0 + (int)b * cell, y1, cell, JIM_GLYPH_H);
     }
-    /* Dry/wet, orange, top right. */
-    const int32_t percent = (int32_t)(((s->mix_target >> 16) * 100 + 16383) / Q15_MAX);
-    char n[12];
-    jim_decimal(n, percent);
-    jim_str_copy(text, sizeof text, "wet ");
-    jim_str_append(text, sizeof text, n);
-    jim_str_append(text, sizeof text, "%");
-    const int tw = jim_text_width(1, text);
-    jim_text(c, x1 - tw, y0, 1, text, jim_ui_encoder_colour(JIM_ENCODER_COUNT - 1));
-    jim_ui_note("eq.mix", text, x1 - tw, y0, tw, 8);
+    mix_text(s, text, sizeof text);
+    jim_ui_note("eq.mix", text, x0, y1, w, JIM_GLYPH_H);
 }
 
 const jim_module jim_engine_eq = {
@@ -544,7 +571,8 @@ const jim_module jim_engine_eq = {
     .init = init,
     .handle_event = handle_event,
     .process = process,
-    .draw = draw,
     .animating = animating,
     .idle = idle,
+    .visual = visual,
+    .show = show,
 };

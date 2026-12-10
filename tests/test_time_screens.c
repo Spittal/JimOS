@@ -69,7 +69,11 @@ static void draw(const jim_module *m, const char *name)
     }
     const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_ui_begin();
-    m->draw(state, &c);
+    if (m->draw) { /* the metronome's own screen */
+        m->draw(state, &c);
+    } else { /* endless and the arp: their picture over the core's blocks */
+        m->visual(state, &c, 6, 2, 314, 66);
+    }
     save(name);
 }
 
@@ -138,6 +142,11 @@ static void test_endless(void)
     CHECK(shows("endless.pattern", "x..."));
     CHECK(shows("endless.hold", "on"));
     CHECK(shows("endless.state", "stopped"));
+    char block[16]; /* a block's words and gauge: swing 65% is 600 of 1000 along 50-75% */
+    CHECK_EQ_I(m->show(state, JIM_ENDLESS_PARAM_SWING, block, sizeof block), 600);
+    CHECK(jim_str_equal(block, "65%"));
+    m->show(state, JIM_ENDLESS_PARAM_CRANK, block, sizeof block);
+    CHECK(jim_str_equal(block, "1 of 13"));
     send(m, JIM_EVENT_NOTE_ON, 62, 0, 0);
     draw(m, "endless_playing");
     CHECK(shows("endless.state", "d4 playing"));
@@ -161,6 +170,9 @@ static void test_arp(void)
     CHECK(shows("arp.dash", "skip"));
     CHECK(shows("arp.swing", "50%"));
     CHECK(shows("arp.hold", "off"));
+    char block[16]; /* a block's words and gauge: 12 ticks is the 12th of 64 */
+    CHECK_EQ_I(m->show(state, JIM_ARP_PARAM_LENGTH, block, sizeof block), 174);
+    CHECK(jim_str_equal(block, "12 ticks"));
 }
 
 int main(void)

@@ -222,7 +222,7 @@ static const char *drawn(const char *name)
 {
     const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_ui_begin();
-    jim_engine_drumsynth.draw(state, &c);
+    jim_engine_drumsynth.visual(state, &c, 6, 2, 314, 66);
     const jim_ui_item *item = jim_ui_find(name);
     return item ? item->value : "";
 }
@@ -255,6 +255,10 @@ static void test_screen(void)
     CHECK(text_is(drawn("drumsynth.key"), "open hat"));
     CHECK(text_is(drawn("drumsynth.choke"), "group 1"));
     CHECK(jim_engine_drumsynth.animating(state) == 1);
+    char block[16]; /* the blocks' words: the same as recorded, with a gauge */
+    CHECK(jim_engine_drumsynth.show(state, JIM_DRUMSYNTH_CHOKE, block, sizeof block) >= 0);
+    CHECK(text_is(block, "group 1"));
+    CHECK(jim_engine_drumsynth.show(state, 8, block, sizeof block) == -2);
 }
 
 

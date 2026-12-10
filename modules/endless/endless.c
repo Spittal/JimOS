@@ -585,15 +585,67 @@ static JIM_COLD void note_name(char *out, int max, uint8_t note)
     jim_str_append(out, max, octave);
 }
 
-/* The steps as a strip of 32 (the page with the step playing, or the last stored), each a bar at its pitch (a chord:
- * a bar for each note); a tie joins its cell to the one before; then the settings. */
-static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+/* A choice's gauge: where the i-th of n stands, 0-1000. */
+static JIM_COLD int place_of(uint32_t i, uint32_t n)
+{
+    return n > 1u ? (int)(i * 1000u / (n - 1u)) : 0;
+}
+
+/* A block's words and gauge (the core's standard page: docs/plans/ui-kit.md, "Blocks"), from the state: "1/16",
+ * "65%", "x...", "on"; shift's "5 of 13" (the step played, which the crank moves), "transpose", "3" (the pattern's
+ * turn), "forward". */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
+{
+    const endless_state *s = state;
+    char n[8];
+    switch (param) {
+    case JIM_ENDLESS_PARAM_STEP:
+        jim_str_copy(text, (int)max, step_names[s->step]);
+        return place_of(s->step, STEP_CHOICES);
+    case JIM_ENDLESS_PARAM_SWING:
+        jim_decimal(text, s->swing_pct);
+        jim_str_append(text, (int)max, "%");
+        return ((int)s->swing_pct - 50) * 1000 / 25;
+    case JIM_ENDLESS_PARAM_PATTERN:
+        jim_str_copy(text, (int)max, pattern_names[s->pattern]);
+        return place_of(s->pattern, PATTERNS);
+    case JIM_ENDLESS_PARAM_HOLD:
+        jim_str_copy(text, (int)max, hold_names[s->hold]);
+        return place_of(s->hold, 2u);
+    case JIM_ENDLESS_PARAM_CRANK:
+        if (!s->count) {
+            jim_str_copy(text, (int)max, "empty");
+            return -1;
+        }
+        jim_decimal(text, (int32_t)s->played + 1);
+        jim_str_append(text, (int)max, " of "); /* not "1/4": a step's length reads so */
+        jim_decimal(n, s->count);
+        jim_str_append(text, (int)max, n);
+        return place_of(s->played, s->count);
+    case JIM_ENDLESS_PARAM_KEYS:
+        jim_str_copy(text, (int)max, keys_names[s->keys_start]);
+        return place_of(s->keys_start, 2u);
+    case JIM_ENDLESS_PARAM_ROTATE:
+        jim_decimal(text, s->rotate);
+        return place_of(s->rotate, 16u);
+    case JIM_ENDLESS_PARAM_DIRECTION:
+        jim_str_copy(text, (int)max, direction_names[s->direction]);
+        return place_of(s->direction, DIRECTIONS);
+    default:
+        return -2;
+    }
+}
+
+/* The page's picture, over the blocks: the steps as a strip of 32 (the page with the step playing, or the last
+ * stored), each a bar at its pitch (a chord: a bar for each note); a tie joins its cell to the one before; under it
+ * what it is doing and the pattern's 16 dots, turned by rotate. Records "endless.edit", "endless.steps",
+ * "endless.state" and each setting ("endless.swing": "65%"). */
+static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, int x0, int y0, int x1, int y1)
 {
     const endless_state *s = state;
     const jim_canvas *c = canvas;
-    const jim_rect a = jim_ui_safe();
-    const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
-    const int top = a.y0 + JIM_UI_MARGIN, strip_h = 40;
+    const int w = x1 - x0;
+    const int top = y0 + 2, strip_h = y1 - y0 - 18;
     char text[32];
 
     /* the page holds the step being played, or else the one the next note is written to (the edit position) */
@@ -645,31 +697,24 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_str_append(text, sizeof text, "/128");
     jim_ui_note("endless.steps", text, x0, top, w, strip_h);
 
-    const int y = top + strip_h + 8;
-    jim_text(c, x0, y, 2, step_names[s->step], jim_ui_encoder_colour(JIM_ENCODER_1));
-    jim_ui_note("endless.step", step_names[s->step], x0, y, 60, 2 * JIM_GLYPH_H);
-    jim_decimal(text, s->swing_pct);
-    jim_str_append(text, sizeof text, "%");
-    jim_text(c, x0 + w / 4, y, 2, text, jim_ui_encoder_colour(JIM_ENCODER_2));
-    jim_ui_note("endless.swing", text, x0 + w / 4, y, 60, 2 * JIM_GLYPH_H);
-    /* the pattern's 16 dots, turned by rotate */
+    /* the settings, as the blocks show them (recorded for the sessions) */
+    static const char *const names[JIM_PARAM_COUNT] = { "endless.step", "endless.swing", "endless.pattern",
+                                                        "endless.hold", 0, 0, 0, "endless.direction" };
+    for (uint32_t p = 0; p < JIM_PARAM_COUNT; p++) {
+        if (names[p]) {
+            show(s, p, text, sizeof text);
+            jim_ui_note(names[p], text, x0 + (int)(p % 4u) * w / 4, y1, w / 4, JIM_GLYPH_H);
+        }
+    }
+
+    /* the pattern's 16 dots at the right, turned by rotate */
+    const int y2 = y1 - JIM_GLYPH_H - 1;
     for (uint32_t i = 0; i < 16u; i++) {
         const uint32_t bit = (i + 16u - s->rotate) & 15u;
         const int on = (pattern_masks[s->pattern] >> bit) & 1u;
-        const int dx = x0 + w / 2 + (int)(i % 8u) * 6, dy = y + (int)(i / 8u) * 6;
-        jim_fill(c, dx, dy, dx + 3, dy + 3, on ? jim_ui_encoder_colour(JIM_ENCODER_3) : JIM_UI_LINE);
+        const int dx = x1 - 96 + (int)i * 6;
+        jim_fill(c, dx, y2 + 2, dx + 4, y2 + 6, on ? jim_ui_encoder_colour(JIM_ENCODER_3) : JIM_UI_LINE);
     }
-    jim_ui_note("endless.pattern", pattern_names[s->pattern], x0 + w / 2, y, 48, 12);
-    jim_text(c, x0 + 3 * w / 4 + 8, y, 2, s->hold ? "HOLD" : "", jim_ui_encoder_colour(JIM_ENCODER_4));
-    jim_ui_note("endless.hold", hold_names[s->hold], x0 + 3 * w / 4 + 8, y, 48, 2 * JIM_GLYPH_H);
-
-    const int y2 = y + 2 * JIM_GLYPH_H + 8;
-    jim_str_copy(text, sizeof text, direction_names[s->direction]);
-    if (s->keys_start) {
-        jim_str_append(text, sizeof text, ", keys start");
-    }
-    jim_text(c, x0, y2, 1, text, JIM_UI_DIM);
-    jim_ui_note("endless.direction", direction_names[s->direction], x0, y2, w / 2, JIM_GLYPH_H);
     if (s->rec_count) { /* the keys held, as they are stored: a chord's notes */
         text[0] = 0;
         for (uint32_t i = 0; i < CHORD_MAX; i++) {
@@ -687,8 +732,8 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     } else {
         jim_str_copy(text, sizeof text, s->count ? "stopped" : "empty");
     }
-    jim_text(c, x0 + w / 2, y2, 1, text, JIM_UI_TEXT);
-    jim_ui_note("endless.state", text, x0 + w / 2, y2, w / 2, JIM_GLYPH_H);
+    jim_text(c, x0, y2, 1, text, JIM_UI_TEXT);
+    jim_ui_note("endless.state", text, x0, y2, w / 2, JIM_GLYPH_H);
 }
 
 static const jim_key_help key_help[] = {
@@ -729,8 +774,9 @@ const jim_module jim_engine_endless = {
     .state_version = 2, /* chords (version 1 loads too) */
     .init = init,
     .handle_event = handle_event,
-    .draw = draw,
     .animating = animating,
+    .visual = visual,
+    .show = show,
     .save = save,
     .load = load,
     .notes = notes,

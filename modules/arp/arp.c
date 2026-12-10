@@ -403,18 +403,58 @@ static JIM_COLD int animating(const void *state)
     return s->playing || s->sounding != NO_NOTE;
 }
 
-/* The notes held (a cell each, the one sounding lit), the sequence's length, then the settings in the encoders'
- * colours, the shift layer dimmer under them. */
-static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+/* A choice's gauge: where the i-th of n stands, 0-1000. */
+static JIM_COLD int place_of(uint32_t i, uint32_t n)
+{
+    return n > 1u ? (int)(i * 1000u / (n - 1u)) : 0;
+}
+
+/* A block's words and gauge (the core's standard page: docs/plans/ui-kit.md, "Blocks"), from the state: "1/16",
+ * "each", "x-x-", "on"; shift's "12 ticks", "+7 +9 -5", "skip", "50%". */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
+{
+    const arp_state *s = state;
+    switch (param) {
+    case JIM_ARP_PARAM_STEP:
+        jim_str_copy(text, (int)max, step_names[s->step]);
+        return place_of(s->step, STEP_CHOICES);
+    case JIM_ARP_PARAM_MODE:
+        jim_str_copy(text, (int)max, mode_names[s->mode]);
+        return place_of(s->mode, MODES);
+    case JIM_ARP_PARAM_PATTERN:
+        jim_str_copy(text, (int)max, pattern_names[s->pattern]);
+        return place_of(s->pattern, PATTERNS);
+    case JIM_ARP_PARAM_HOLD:
+        jim_str_copy(text, (int)max, hold_names[s->hold]);
+        return place_of(s->hold, 2u);
+    case JIM_ARP_PARAM_LENGTH:
+        jim_decimal(text, s->length);
+        jim_str_append(text, (int)max, " ticks");
+        return place_of(s->length - 1u, 64u);
+    case JIM_ARP_PARAM_TYPE:
+        jim_str_copy(text, (int)max, type_names[s->type]);
+        return place_of(s->type, TYPES);
+    case JIM_ARP_PARAM_DASH:
+        jim_str_copy(text, (int)max, dash_names[s->dash]);
+        return place_of(s->dash, 2u);
+    case JIM_ARP_PARAM_SWING:
+        jim_decimal(text, s->swing_pct);
+        jim_str_append(text, (int)max, "%");
+        return ((int)s->swing_pct - 50) * 1000 / 25;
+    default:
+        return -2;
+    }
+}
+
+/* The page's picture, over the blocks: the sequence, a bar per note at its pitch, the one sounding yellow; under it
+ * the pattern's 16 steps. Records "arp.notes" (the sequence's length) and each setting ("arp.length": "12 ticks"). */
+static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, int x0, int y0, int x1, int y1)
 {
     const arp_state *s = state;
     const jim_canvas *c = canvas;
-    const jim_rect a = jim_ui_safe();
-    const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
-    const int top = a.y0 + JIM_UI_MARGIN;
+    const int w = x1 - x0, top = y0 + 2, strip_h = y1 - y0 - 14;
     char text[32];
 
-    /* the sequence: a bar per note at its pitch, the one sounding yellow */
     const int cell = w / (int)SEQ_MAX * 2;
     int lo = 127, hi = 0; /* the notes span the strip's height (an octave at least) */
     for (uint8_t i = 0; i < s->seq_len && i < SEQ_MAX / 2u; i++) {
@@ -423,34 +463,27 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
     const int span = hi - lo < 12 ? 12 : hi - lo;
     for (uint8_t i = 0; i < s->seq_len && i < SEQ_MAX / 2u; i++) {
-        const int cx = x0 + i * cell, y = top + 40 - 6 - ((int)s->seq[i] - lo) * 30 / span;
+        const int cx = x0 + i * cell, y = top + strip_h - 6 - ((int)s->seq[i] - lo) * (strip_h - 10) / span;
         const uint8_t played = s->pos ? (uint8_t)(s->pos - 1u) : (uint8_t)(s->seq_len - 1u);
         jim_fill(c, cx + 1, y, cx + cell - 1, y + 3,
                  s->sounding != NO_NOTE && i == played ? JIM_UI_ACCENT : JIM_UI_TEXT);
     }
-    jim_fill(c, x0, top + 39, x1, top + 40, JIM_UI_LINE);
+    jim_fill(c, x0, top + strip_h - 1, x1, top + strip_h, JIM_UI_LINE);
     jim_decimal(text, s->seq_len);
-    jim_ui_note("arp.notes", text, x0, top, w, 40);
+    jim_ui_note("arp.notes", text, x0, top, w, strip_h);
 
-    const int y = top + 48, col = w / 4;
-    const char *const top_row[4] = { step_names[s->step], mode_names[s->mode], pattern_names[s->pattern],
-                                     s->hold ? "HOLD" : "" };
-    static const char *const names[4] = { "arp.step", "arp.mode", "arp.pattern", "arp.hold" };
-    for (int i = 0; i < 4; i++) {
-        jim_text(c, x0 + i * col, y, i == 2 ? 1 : 2, top_row[i], jim_ui_encoder_colour((jim_encoder)i));
-        jim_ui_note(names[i], i == 3 ? hold_names[s->hold] : top_row[i], x0 + i * col, y, col, 2 * JIM_GLYPH_H);
+    /* the trigger pattern's 16 steps, white's colour where a note plays */
+    const int dy = y1 - 6;
+    for (uint32_t i = 0; i < 16u; i++) {
+        const int on = (pattern_masks[s->pattern] >> i) & 1u, dx = x1 - 96 + (int)i * 6;
+        jim_fill(c, dx, dy, dx + 4, dy + 4, on ? jim_ui_encoder_colour(JIM_ENCODER_3) : JIM_UI_LINE);
     }
-    char length[12], swing[8];
-    jim_decimal(length, s->length);
-    jim_str_append(length, sizeof length, " ticks");
-    jim_decimal(swing, s->swing_pct);
-    jim_str_append(swing, sizeof swing, "%");
-    const char *const shift_row[4] = { length, type_names[s->type], dash_names[s->dash], swing };
-    static const char *const shift_names[4] = { "arp.length", "arp.type", "arp.dash", "arp.swing" };
-    const int y2 = y + 2 * JIM_GLYPH_H + 8;
-    for (int i = 0; i < 4; i++) {
-        jim_text(c, x0 + i * col, y2, 1, shift_row[i], JIM_UI_DIM);
-        jim_ui_note(shift_names[i], shift_row[i], x0 + i * col, y2, col, JIM_GLYPH_H);
+
+    static const char *const names[JIM_PARAM_COUNT] = { "arp.step",   "arp.mode", "arp.pattern", "arp.hold",
+                                                        "arp.length", "arp.type", "arp.dash",    "arp.swing" };
+    for (uint32_t p = 0; p < JIM_PARAM_COUNT; p++) {
+        show(s, p, text, sizeof text);
+        jim_ui_note(names[p], text, x0 + (int)(p % 4u) * w / 4, y1, w / 4, JIM_GLYPH_H);
     }
 }
 
@@ -482,7 +515,8 @@ const jim_module jim_engine_arp = {
     .help = { "hold a chord: one note a step", "mode and type add notes", "length in ticks, 96 a beat" },
     .init = init,
     .handle_event = handle_event,
-    .draw = draw,
     .animating = animating,
+    .visual = visual,
+    .show = show,
     .notes = notes,
 };

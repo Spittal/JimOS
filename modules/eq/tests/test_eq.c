@@ -302,7 +302,7 @@ static const char *drawn(const char *name)
 {
     const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_ui_begin();
-    jim_engine_eq.draw(eq_memory, &c);
+    jim_engine_eq.visual(eq_memory, &c, 6, 2, 314, 66);
     const jim_ui_item *item = jim_ui_find(name);
     return item ? item->value : "";
 }

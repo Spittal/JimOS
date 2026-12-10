@@ -13788,3 +13788,32 @@ change: the core called a module's `idle()` before a frame only when it had `dra
 waveform's columns were never worked out and the drum sampler's cut was never applied (the second cut page was
 refused). `idle()` is now called for a module with `draw`, `visual` or `show`, the same test the frame clock's
 `animating` already used. The 16 goldens of these pages changed in their look alone, each looked at.
+
+## E341: drumsynth, endless, the arp and the EQ on the UI kit's blocks (2026-12-10)
+
+The owner: a module's encoder values are shown with the UI kit's blocks, not hand-drawn label and value rows. All four
+drew their whole page (`draw()`) with a row of their own (looked at first: the drumsynth's eight names and values under
+its kit, endless's and the arp's settings in big coloured text, the EQ's six band names and dB under its graph and
+"wet 100%" at the top right). As E339 did for the expression pages, each now gives `show()` (each block's words and a
+gauge, 0-1000, from its own state) and `visual()` (the picture over the blocks), and the core draws the blocks, the
+shift layer's in their place while shift is held:
+
+- **drumsynth:** the kit's 24 keys and the edited key's name; the eight controls are endless (they edit the key played
+  last), so `show()` is how their blocks have a value at all ("50 hz", "450 ms", "group 1").
+- **endless:** the strip of 32 steps with the blue bar under the step being edited; under it what it is doing ("c4
+  e4 g4 recording", "c4 playing") and the pattern's 16 dots, turned by rotate. The crank's block shows the step played
+  as "3 of 13" (not "3/13", which reads as a step length); rotate's the turn, 0-15.
+- **the arp:** the sequence, now as tall as the picture, and the trigger pattern's 16 dots (new: the old page had none).
+- **the EQ:** the spectrum and curve with the bands' dots, in the top half; a band's block says "+1.9 dB" (small: it
+  doesn't fit large), the dry/wet "100%".
+
+Every record the sessions and tests read is kept (`drumsynth.*`, `endless.edit`/`steps`/`state`/settings, `arp.*`,
+`eq.<band>`, `eq.mix`), emitted from `visual()`, so no `expect ui` changed. The core called `idle()` only for a module
+with `draw()`; the EQ's analyser (its FFTs in `idle()`) then never ran and its picture was empty. `idle()`'s contract
+is "before each frame of its screen", and a picture over the blocks is its screen: E340's change (a module with
+`draw()`, `visual()` or `show()`), found here too, covers it. Eight goldens changed in their look alone (drumsynth-kick,
+drumsynth-hat-edited, presets-drum-boomy, splash-drum, endless-chord-held, endless-chords, m5-endless,
+m5-endless-notes), each looked at.
+On the Blackfin build mkjmod first refused the EQ ("an address in the processor's registers"): computing a band's
+`target - POSITION_FLAT` in `visual()`, GCC kept -393216 (0xFFFA0000) in P0, and a P-register load of 0xFFxx high is
+what mkjmod's code check refuses. `db_text` now takes the target and subtracts inside, in data registers.

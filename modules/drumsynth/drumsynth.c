@@ -631,23 +631,39 @@ static JIM_COLD void control_text(char *out, int max, unsigned control, int32_t 
     }
 }
 
-static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+static const char *const control_names[CONTROLS] = { "pitch", "decay", "sweep", "noise",
+                                                     "colour", "shape", "choke", "drive" };
+
+/* A block's words and gauge (the core's standard page: docs/plans/ui-kit.md, "Blocks"): the key played last's
+ * control, "50 hz", "450 ms", "group 1". The controls are endless (they edit that key), so this is their value. */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
+{
+    const drum_state *s = state;
+    if (param >= CONTROLS) {
+        return -2;
+    }
+    const int32_t v = s->kit[s->current][param];
+    control_text(text, (int)max, param, v);
+    return (int)((v < 0 ? 0 : v) * 1000 / Q15_MAX);
+}
+
+/* The page's picture, over the blocks: the kit, 24 keys in two rows of 12 (the edited key yellow, the sounding keys
+ * lit), and the edited key's name under it. Records "drumsynth.sounding", "drumsynth.key" and "drumsynth.<control>"
+ * for all eight, the shift row's too ("drumsynth.pitch": "50 hz"). */
+static JIM_COLD void visual(const void *state, const struct jim_canvas *canvas, int x0, int y0, int x1, int y1)
 {
     const drum_state *s = state;
     const jim_canvas *c = canvas;
-    const jim_rect a = jim_ui_safe();
-    const int x0 = a.x0 + 6, x1 = a.x1 - 6, w = x1 - x0;
-    const int bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
+    const int w = x1 - x0;
     char text[24];
 
-    /* The kit: 24 keys in two rows of 12, the edited key yellow, the sounding keys lit. */
     unsigned sounding = 0;
     for (unsigned v = 0; v < VOICES; v++) {
         if (s->voices[v].active) {
             sounding |= 1u << s->voices[v].key;
         }
     }
-    const int key_w = w / 12, key_h = 14, top = a.y0 + 6;
+    const int key_w = w / 12, key_h = 12, top = y0 + 4;
     for (unsigned k = 0; k < JIM_DRUMSYNTH_KEYS; k++) {
         const int kx = x0 + (int)(k % 12u) * key_w, ky = top + (int)(k / 12u) * (key_h + 3);
         const jim_rgb565 colour = k == s->current ? JIM_UI_ACCENT : (sounding >> k) & 1u ? JIM_UI_TEXT : JIM_UI_LINE;
@@ -655,29 +671,20 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
     }
     jim_ui_note("drumsynth.sounding", "", x0, top, w, 2 * key_h + 3);
 
-    /* The edited key's name, big. */
-    const int name_y = top + 2 * (key_h + 3) + 6;
+    /* The edited key's name, big, under the kit. */
+    const int name_y = y1 - 2 * JIM_GLYPH_H - 2;
     jim_decimal(text, (int32_t)s->current + 1);
     jim_str_append(text, sizeof text, " ");
     jim_str_append(text, sizeof text, key_names[s->current]);
-    jim_text(c, x0, name_y, 2, text, JIM_UI_TEXT);
+    jim_text(c, x0 + 1, name_y, 2, text, JIM_UI_TEXT);
     jim_ui_note("drumsynth.key", key_names[s->current], x0, name_y, jim_text_width(2, text), 2 * JIM_GLYPH_H);
 
-    /* Its eight controls: the encoders' row, then the shift row (dimmer names). */
-    static const char *const names[CONTROLS] = { "pitch", "decay", "sweep", "noise", "colour", "shape", "choke", "drive" };
-    const int row_h = 2 * (JIM_GLYPH_H + 3) + 2, cell = w / 4;
+    const int cell = w / 4;
     for (unsigned ctl = 0; ctl < CONTROLS; ctl++) {
-        const int cx = x0 + (int)(ctl % 4u) * cell, cy = bottom - (2 - (int)(ctl / 4u)) * row_h;
-        const jim_rgb565 colour = jim_ui_encoder_colour((jim_encoder)(ctl % 4u));
-        const int32_t v = s->kit[s->current][ctl];
-        jim_text(c, cx, cy, 1, names[ctl], ctl < 4u ? colour : JIM_UI_DIM);
-        /* a thin bar of the value under the name, in the encoder's colour */
-        jim_fill(c, cx, cy + JIM_GLYPH_H + 1, cx + (cell - 6) * v / Q15_MAX + 1, cy + JIM_GLYPH_H + 2, colour);
-        control_text(text, sizeof text, ctl, v);
-        jim_text(c, cx, cy + JIM_GLYPH_H + 4, 1, text, JIM_UI_TEXT);
         char note[16] = "drumsynth.";
-        jim_str_append(note, sizeof note, names[ctl]);
-        jim_ui_note(note, text, cx, cy, cell, row_h);
+        show(s, ctl, text, sizeof text);
+        jim_str_append(note, sizeof note, control_names[ctl]);
+        jim_ui_note(note, text, x0 + (int)(ctl % 4u) * cell, y1, cell, JIM_GLYPH_H);
     }
 }
 
@@ -697,8 +704,9 @@ const jim_module jim_engine_drumsynth = {
     .init = init,
     .handle_event = handle_event,
     .process = process,
-    .draw = draw,
     .animating = animating,
+    .visual = visual,
+    .show = show,
     .state_version = KIT_VERSION,
     .presets = kits,
     .preset_count = sizeof kits / sizeof kits[0],
