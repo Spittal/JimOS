@@ -1064,7 +1064,7 @@ if (jim_play_style_changed(&s->style)) {                              /* at the 
 
 *Per-note expression* (E314; MPE over USB MIDI, the `midi` section above). A note may carry an id, so the same
 pitch can sound twice, and each note may have its own bend, pressure and timbre. An instrument on the shared voices
-plays it with a block in its state and three lines:
+plays it with a block in its state and three lines (every instrument JimOS ships does, E326):
 
 ```c
 typedef struct hum_state {
@@ -1093,13 +1093,17 @@ case JIM_EVENT_EXPRESSION:
   its level. Nothing to add to `process()`.
 - **More**: `s->expression.note[i].pressure` and `.timbre` are voice i's, 0 to 127 as MIDI has them (timbre is 64
   until one arrives). Read them at your control tick, after `jim_voices_tick`, for brightness or whatever your
-  instrument has.
+  instrument has. Test `s->shared.expressed` (nonzero: some note has expression) once a tick, not once a voice,
+  so the plain case costs nothing: gears and hottub do (`control_tick`; E326 measured a test a voice at 6 cycles a
+  voice a tick).
+- **A test**: `tests/support/expression.h`'s `jim_test_pressure_swells` (a note pressed swells) and
+  `jim_test_timbre_brightens`, from your module's test.
 - A value that comes with the note's start (`JIM_EXPRESS_START`) lands at once; any other is approached, 1/16 of the
   distance a tick (about 50 ms to settle), so a coarse controller doesn't step.
 - In mono, legato and unison the note that sounds has every voice and its expression goes to all of them; a held
   note that isn't sounding has none.
 - Without the block the voices take every note as a plain one and ignore expression: `jim_voices_note_on_id` is
-  then `jim_voices_note_on`. The block is optional because a synth's fast state is 1664 bytes (docs/memory.md):
+  then `jim_voices_note_on`. The block is optional because a synth's fast state is 1792 bytes (docs/memory.md):
   check your `state_size` before adding it.
 - A note effect that passes notes on keeps the event's `value` (the id) as it came.
 - Costs (the Blackfin simulator's cycles, an instruction-level estimate, E314): nothing arriving, 1 cycle a voice

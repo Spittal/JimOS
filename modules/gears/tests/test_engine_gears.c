@@ -10,6 +10,7 @@
 #include "jim/gfx.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/expression.h"
 #include "support/test.h"
 
 #define GOLDEN_CHORDS 0x8bce7bd9u
@@ -288,6 +289,21 @@ static void test_runner_refusals(void)
                JIM_RUNNER_STATE_MISALIGNED);
 }
 
+/* E326: per-note expression (docs/modules.md): a note with an id, pressed, swells (tests/support/expression.h). */
+static void test_pressure(void)
+{
+    const jim_module *m = &jim_engine_gears;
+    for (unsigned i = 0; i < sizeof state_memory / sizeof state_memory[0]; i++) {
+        state_memory[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = 64 };
+    m->init(state_memory, &config);
+    q31 peaks[3];
+    CHECK(jim_test_pressure_swells(m, state_memory, 60, peaks));
+    uint32_t motion[2]; /* and its timbre opens the filter */
+    CHECK(jim_test_timbre_brightens(m, state_memory, 48, motion));
+}
+
 int main(void)
 {
     test_print("test_engine_gears\n");
@@ -300,5 +316,6 @@ int main(void)
     RUN(test_grind_level);
     RUN(test_screen);
     RUN(test_screen_moves);
+    RUN(test_pressure);
     return test_summary();
 }

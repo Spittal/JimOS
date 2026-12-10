@@ -13276,3 +13276,68 @@ at its whole level (peak > 700, where it was < 400).
 
 **Unit check worth doing** (none done): T2, three orange clicks: the expression page; with an MPE controller, the
 range its configuration message sets shown there.
+
+## E326: Per-note expression in every instrument on the shared voices (2026-12-10, author-experience lane)
+
+**The question.** E314 built per-note expression and sine played it. Can the other nine instruments on the shared
+voices (belt, bricks, collage, fabric, gears, hottub, the sampler, sink, toad) play it too, with no plain note
+sounding or costing any different?
+
+**Built.**
+- docs/modules.md's recipe in each: the `jim_voices_expression` block at the end of the state, named at init, notes
+  on and off with their id, `JIM_EVENT_EXPRESSION` handed to the voices. Each already multiplies its level by the
+  voice's `velocity` every tick, so pressure is heard with nothing in `process()`.
+- **Memory.** The block is 112 bytes. On the unit (the module files' own sizes) toad went from 1664 to 1776, belt
+  1652 to 1764, gears 1648 to 1760, hottub 1628 to 1740: over the synth's fast share (1664), so the share is 1792
+  (`core/os/src/memory.c`, rounded to the arena's 32). It is carved from L1 bank A's fast region, which was 1792
+  bytes: that region is now 1920 (`os_main.c`), so bank A keeps 128 bytes shared as before. **Spent: 128 bytes of
+  L1 data A** (744 free, now 616). The isolation test image (E220), 12 bytes from full in bank A, keeps 1792: the
+  share fills it, no synth is measured there.
+- **Timbre** (MPE's controller 74) in the two with an obvious brightness: gears' and hottub's filter cutoff, 24
+  semitones either way of the knob (0.375 semitone a step). The test of whether any note is expressed is once a
+  tick in `control_tick`, which then runs one of two copies of the voice's control: a test a voice in
+  `voice_control` cost 6 cycles a voice a tick (48 a block of eight in gears, 32 in hottub) and was taken out.
+  The others leave timbre unused (no single parameter of theirs is plainly "brightness" a note at a time, or their
+  state has its filter shared by the voices).
+
+**Measured** (the Blackfin simulator's cycles: an instruction-level estimate, no cache or SDRAM model). New:
+`bench/bench_instruments.c`, every instrument the same way (a C major chord of eight notes over two octaves,
+velocity 100, initial parameters; the block of the note ons, then 200 held blocks of 32 frames):
+
+| eight held, block mean | before | after |
+|---|---|---|
+| sine | 9103 | 9103 |
+| gears | 41314 | 41180 |
+| sink | 48398 | 48398 |
+| hottub | 53259 | 51538 |
+| bricks | 46932 | 46932 |
+| belt (nothing recorded) | 6859 | 6859 |
+| toad | 119347 | 119347 |
+| collage | 161518 | 161518 |
+| fabric | 80190 | 80190 |
+| sampler (nothing recorded) | 2110 | 2110 |
+| the existing benches: gears held8, sink held8, hottub held8, bricks stack 8, the sampler's eight | 41271, 47697, 52704, 47021, 18875 | 41137, 47697, 51006, 47021, 18875 |
+
+- Six of them to the cycle. gears and hottub moved because their control tick is laid out anew (the two copies):
+  gears 134 fewer, hottub 1721 fewer (the compiler now inlines the plain copy into the tick). The note ons: 58
+  cycles a note more in each (`jim_voices_note_on_id`, E314's 60), 464 in the note-on block of eight.
+- Stacks (the module files' own, mkjmod): handle_event 248 to 264 of 276 (fabric 264, the sampler 256, bricks
+  252); gears' process 372, hottub's 356. The core's worst case unchanged: 408 free of the margin's 400.
+- No audio golden changed: every module's golden hash on the host and in the Blackfin simulator, and
+  bench_device_mirror's gears hash (0x96a5c325).
+
+**Tests.** `tests/support/expression.h` (in the SDK too): `jim_test_pressure_swells`, a note with an id held,
+pressure none, full, none (each 435 ms, the last 100 ms's peak), the full more than half again the others; and
+`jim_test_timbre_brightens`, the sum of |x[n] - x[n-1]| at timbre none and full. Each instrument's test calls the
+first (belt with its test sample loaded, the sampler with a looped recording); gears' and hottub's the second.
+Peaks unpressed, pressed, unpressed (of 2^31): belt 30.5M, 118M, 29.3M; bricks 22.5M, 84.0M, 21.6M; collage
+34.0M, 202M, 35.7M; fabric 45.7M, 191M, 45.1M; gears 31.9M, 68.8M, 28.4M (the grind compresses it); hottub
+27.6M, 73.4M, 18.4M; the sampler 211M, 826M, 211M; sink 17.6M, 68.1M, 16.9M; toad 17.4M, 68.1M, 16.8M. Timbre's
+motion, none and full: gears 27895, 118558; hottub 11040, 110111. Screen goldens: stack-synths (belt's memory
+"1.6 KB" now "1.7 KB") and status-system (the simulator's shared fast memory 2.9 KB of 5.8 KB, was 3.0 of 6.0:
+its synth share is 128 bytes bigger), looked at.
+
+**Unit checks worth doing** (none done): with an MPE controller (or a keyboard with poly aftertouch), each
+instrument: a note pressed swells, two fingers on one pitch bend apart; on gears and hottub, sliding up a key
+(controller 74) opens the filter. The log at boot: no synth's state "in SDRAM" (each fits the 1792 share). The
+load of gears with eight notes held, against E297's figure.

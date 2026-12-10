@@ -85,6 +85,7 @@ typedef struct sampler {
     uint8_t view_version;
     const jim_input_service *input; /* the input service (its route, gain and monitoring), or null */
     uint8_t seen_route;          /* the input's route as last seen (process) */
+    jim_voices_expression expression; /* E326: the notes' own bend, pressure and timbre (per-note expression) */
 } sampler;
 
 /* M7: the gain where it does most: the input's gain, asked of the input service (the codec's analog
@@ -379,15 +380,19 @@ static void handle_event(void *state, const jim_event *e)
                 s->rec_note = e->note;
             }
         } else {
-            follow(s, jim_voices_note_on(&s->shared, e->note, e->velocity ? e->velocity : 1u));
+            follow(s, jim_voices_note_on_id(&s->shared, e->note, e->velocity ? e->velocity : 1u, JIM_NOTE_ID(e)));
         }
         break;
     case JIM_EVENT_NOTE_OFF:
         if (s->rec.state != JIM_SAMPLE_REC_OFF && e->note == s->rec_note) {
             finish(s);
         } else {
-            follow(s, jim_voices_note_off(&s->shared, e->note));
+            follow(s, jim_voices_note_off_id(&s->shared, e->note, JIM_NOTE_ID(e)));
         }
+        break;
+    case JIM_EVENT_EXPRESSION: /* a note's own bend and pressure (E314, E326): the shared voices play both */
+        jim_voices_express(&s->shared, e->velocity, e->note, e->param, e->value);
+        follow(s, 0);
         break;
     case JIM_EVENT_BEND:
         jim_voices_bend(&s->shared, e->value);
@@ -530,6 +535,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->rec.threshold = 0;
     s->end = MIN_REGION;
     jim_voices_init(&s->shared);
+    jim_voices_expressive(&s->shared, &s->expression); /* E326 */
     jim_play_style_open(&s->style, config ? config->play_style : 0);
 }
 

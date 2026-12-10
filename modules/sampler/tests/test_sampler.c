@@ -13,12 +13,13 @@
 #include "jim/dsp/voice.h"
 #include "jim/gfx.h"
 #include "jim/ui.h"
+#include "support/expression.h"
 #include "support/test.h"
 
 #define GOLDEN 0xc87c031du
 
 static uint64_t state[256];
-#define BUDGET 1664u /* the synth source's fast share (docs/memory.md) */
+#define BUDGET 1792u /* the synth source's fast share (docs/memory.md; E326) */
 static uint64_t bulk[(JIM_SAMPLER_CAPACITY * 2u + 8192u) / 8u];
 
 #define LONG 44100u
@@ -759,6 +760,18 @@ static void test_host_gain(void)
     CHECK_EQ_I(data[0], 4096); /* recorded at unity: the host's gain comes before the input reaches it */
 }
 
+/* E326: per-note expression (docs/modules.md): a note with an id, pressed, swells (tests/support/expression.h). */
+static void test_pressure(void)
+{
+    fresh();
+    sine_input(441);
+    record(4410);
+    organ();
+    send(JIM_EVENT_PARAM, 0, 0, JIM_SAMPLER_LOOP, Q15_MAX / 2); /* looped: a note held sounds on */
+    q31 peaks[3];
+    CHECK(jim_test_pressure_swells(&jim_engine_sampler, state, 60, peaks));
+}
+
 int main(void)
 {
     RUN(test_descriptor);
@@ -781,5 +794,6 @@ int main(void)
     RUN(test_voice_bend);
     RUN(test_zoom);
     RUN(test_golden_and_block_size_invariance);
+    RUN(test_pressure);
     return test_summary();
 }

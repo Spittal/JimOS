@@ -5,6 +5,7 @@
 #include "jim/engines/hottub.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/expression.h"
 #include "support/test.h"
 
 #define GOLDEN_CHORDS 0x2b93cf3du
@@ -87,11 +88,27 @@ static void test_lofi(void)
     check("lofi", &lofi, GOLDEN_LOFI);
 }
 
+/* E326: per-note expression (docs/modules.md): a note with an id, pressed, swells (tests/support/expression.h). */
+static void test_pressure(void)
+{
+    const jim_module *m = &jim_engine_hottub;
+    for (unsigned i = 0; i < sizeof state_memory / sizeof state_memory[0]; i++) {
+        state_memory[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = 64 };
+    m->init(state_memory, &config);
+    q31 peaks[3];
+    CHECK(jim_test_pressure_swells(m, state_memory, 60, peaks));
+    uint32_t motion[2]; /* and its timbre opens the filter */
+    CHECK(jim_test_timbre_brightens(m, state_memory, 48, motion));
+}
+
 int main(void)
 {
     test_print("test_engine_hottub\n");
-    CHECK(jim_engine_hottub.state_size <= 1664u); /* the synth's fast share (docs/memory.md) */
+    CHECK(jim_engine_hottub.state_size <= 1792u); /* the synth's fast share (docs/memory.md; E326: 1792) */
     RUN(test_chords);
     RUN(test_lofi);
+    RUN(test_pressure);
     return test_summary();
 }

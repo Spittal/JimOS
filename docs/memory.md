@@ -17,7 +17,7 @@ prints the L1 banks' room after every build (`tools/check_l1.py`) and fails when
 | Bank | Holds | Free |
 |---|---|---|
 | code | the core's audio path, interrupts, DSP kernels, the cache set-up and the data CPLB miss handler (no module's code) | 30 KB |
-| A | `.data`, `.bss`: audio rings and scratch, the audio path's state (the graph, the queue, its buffers: `audio.c`), diagnostics, **fast region A (1.75 KB)** | 0.35 KB |
+| A | `.data`, `.bss`: audio rings and scratch, the audio path's state (the graph, the queue, its buffers: `audio.c`), diagnostics, **fast region A (1.875 KB, E326)** | 0.6 KB |
 | A2 | **the data cache** (16 KB, write-through, over SDRAM): nothing may be placed here (op1.ld asserts it) | |
 | B | the DSP tables (sine, filter, notes, FFT), the font, audio buffers, **fast region B (5 KB)** | 0.6 KB |
 | B2 | the screen's strip buffer | 0.4 KB |
@@ -28,7 +28,7 @@ module memory, given to the core by the platform:
 | Share | Bytes | For |
 |---|---|---|
 | multitrack | 5568 | no region fits it now: the tape's state is in cached SDRAM (it costs what it did in L1, E156) |
-| synth's source | 1664 | Gears (1652), the sampler (1464, E161), sine (756): each 120 bytes more since the envelope is a curve the voices hold ready to play (E292) |
+| synth's source | 1792 | toad (1776), belt (1764), Gears (1760), the sampler (1592, E161), sine (880): each 120 bytes more since the envelope is a curve the voices hold ready to play (E292), and 112 more for the notes' own expression (E326) |
 | drum's source | 1216 | drumsynth (1184: each voice's dynamic envelope, E163), drumsampler (under it: its drawing data in bulk, E162) |
 | mixer | 768 | mixer (748) |
 | shared | about 3.5 KB | the tape's tracks for the mixer, effects, sequencers, modulators, the clock, the recorder |
@@ -99,7 +99,7 @@ What a module may assume about its memory, and what it must not. `jim/module.h` 
 
 **What you ask for**
 - `state_size` and `state_align` (at most 32): your state, everything `process()` reads every sample. Keep it small:
-  the role shares are sized for the in-tree modules (synth source 1664 bytes, drum source 1216, mixer 768, multitrack
+  the role shares are sized for the in-tree modules (synth source 1792 bytes, drum source 1216, mixer 768, multitrack
   5568); past your role's share, your state runs from SDRAM (the log says so) and costs more on the audio path.
 - `bulk_size`: your big memory (samples, delay lines, tracks). You may get less than you ask, or none
   (`config->bulk_bytes`, `config->bulk` null): run with what you get (a shorter tape, a shorter delay).

@@ -112,6 +112,7 @@ typedef struct hottub_state {
     q15 param[JIM_PARAM_COUNT];
     hottub_view *view;      /* in big memory: the state stays in the synth's fast share; null: none */
     q31 centre[TICK]; /* E200: process()'s mono sum, here and not on the stack (the audio interrupt's, 4 KB) */
+    jim_voices_expression expression; /* E326: the notes' own bend, pressure and timbre (per-note expression) */
 } hottub_state;
 
 static int32_t lerp9(const int32_t *table, int32_t v)
@@ -179,6 +180,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
         set_param(s, i, jim_engine_hottub.params[i].initial);
     }
     jim_voices_init(&s->shared);
+    jim_voices_expressive(&s->shared, &s->expression); /* E326 */
     jim_play_style_open(&s->style, config ? config->play_style : 0);
 }
 
@@ -223,7 +225,10 @@ static int32_t wobble_of(const hottub_state *s, const voice *v)
     return ((v->drift * s->drift_depth) >> 15) + ((jim_sine_q15_at(s->wow_phase) * s->wow_depth) >> 15);
 }
 
-static void voice_control(hottub_state *s, voice *v, uint32_t frames)
+/* `timbre`: the notes' timbre (E326) is heard: a constant where it is called, so the steady path (no note expressed)
+ * has no test of it a voice, only control_tick's one a tick. */
+static inline __attribute__((always_inline)) void voice_control_as(hottub_state *s, voice *v, uint32_t frames,
+                                                                   int timbre)
 {
     const unsigned slot = (unsigned)(v - s->voices);
     jim_voice *shared = &s->shared.voice[slot];
@@ -234,7 +239,10 @@ static void voice_control(hottub_state *s, voice *v, uint32_t frames)
     const int32_t target = (int32_t)(hash(epoch * 8u + slot + 1u) >> 16) - 32768;
     v->drift += (target - v->drift) >> 9;
     tune(s, v, shared, wobble_of(s, v));
-    const int32_t pitch = s->cutoff + ((s->env_amount * (fenv >> 16)) >> 15) + ((int32_t)shared->note - 60) * 128;
+    int32_t pitch = s->cutoff + ((s->env_amount * (fenv >> 16)) >> 15) + ((int32_t)shared->note - 60) * 128;
+    if (timbre) { /* E326: a note's timbre (MPE's controller 74) opens its */
+        pitch += ((int32_t)s->expression.note[slot].timbre - 64) * 96; /* ladder, 24 semitones either way */
+    }
     v->g = ladder_g(pitch);
     /* less feedback as the cutoff rises: the loop's delay would ring it louder there */
     v->k = s->k - q31_mul_q31(s->k, v->g >> 1);
@@ -252,11 +260,19 @@ static void voice_control(hottub_state *s, voice *v, uint32_t frames)
 /* The ladder's stages are quiet once below about -80 dB: a released voice stops only then, so its tail can't click. */
 #define SETTLED (1 << 17)
 
-static void control_tick(hottub_state *s)
+/* The two kinds of control tick (E326). The compiler inlines the plain one into the tick: 1700 cycles a block fewer
+ * with eight voices than before (the simulator's count), where gears' is faster kept out of line. */
+static void voice_control(hottub_state *s, voice *v, uint32_t frames)
 {
-    jim_voices_tick(&s->shared);
-    s->ticks++;
-    s->wow_phase += WOW_STEP;
+    voice_control_as(s, v, frames, 0);
+}
+static void voice_control_timbre(hottub_state *s, voice *v, uint32_t frames)
+{
+    voice_control_as(s, v, frames, 1);
+}
+
+static inline __attribute__((always_inline)) void control_voices(hottub_state *s, int timbre)
+{
     for (size_t i = 0; i < VOICES; i++) {
         voice *v = &s->voices[i];
         if (!v->active) {
@@ -267,7 +283,23 @@ static void control_tick(hottub_state *s)
             v->active = false;
             continue;
         }
-        voice_control(s, v, TICK);
+        if (timbre) {
+            voice_control_timbre(s, v, TICK);
+        } else {
+            voice_control(s, v, TICK);
+        }
+    }
+}
+
+static void control_tick(hottub_state *s)
+{
+    jim_voices_tick(&s->shared);
+    s->ticks++;
+    s->wow_phase += WOW_STEP;
+    if (__builtin_expect(s->shared.expressed != 0, 0)) { /* a note has its own expression: its timbre heard */
+        control_voices(s, 1);
+    } else {
+        control_voices(s, 0);
     }
 }
 
@@ -304,7 +336,7 @@ static void follow(hottub_state *s, uint32_t mask)
             jim_adsr_gate_off(&v->fenv);
         }
         if (news & JIM_VOICE_STARTED) {
-            voice_control(s, v, TICK - s->tick_pos);
+            voice_control_timbre(s, v, TICK - s->tick_pos);
         }
     }
     for (unsigned i = 0; i < VOICES; i++) {
@@ -328,9 +360,15 @@ static void handle_event(void *state, const jim_event *event)
         restyle(s);
     }
     switch (event->type) {
-    case JIM_EVENT_NOTE_ON: follow(s, jim_voices_note_on(&s->shared, event->note, event->velocity)); break;
-    case JIM_EVENT_NOTE_OFF: follow(s, jim_voices_note_off(&s->shared, event->note)); break;
+    case JIM_EVENT_NOTE_ON:
+        follow(s, jim_voices_note_on_id(&s->shared, event->note, event->velocity, JIM_NOTE_ID(event)));
+        break;
+    case JIM_EVENT_NOTE_OFF: follow(s, jim_voices_note_off_id(&s->shared, event->note, JIM_NOTE_ID(event))); break;
     case JIM_EVENT_PARAM: set_param(s, event->param, event->value); break;
+    case JIM_EVENT_EXPRESSION: /* a note's own bend and pressure (E314, E326): the shared voices play both */
+        jim_voices_express(&s->shared, event->velocity, event->note, event->param, event->value);
+        follow(s, 0);
+        break;
     case JIM_EVENT_BEND: jim_voices_bend(&s->shared, event->value); break;
     case JIM_EVENT_STOP: follow(s, jim_voices_stop(&s->shared)); break;
     default: break;

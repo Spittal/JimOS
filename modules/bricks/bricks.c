@@ -133,6 +133,7 @@ typedef struct bricks_state {
     uint8_t shown;             /* what the last frame drew: one frame more redraws it away */
     bool fresh;                /* a parameter was set since the last frame (idle() clears it) */
     uint32_t turning_left;     /* audio frames until the words go */
+    jim_voices_expression expression; /* E326: the notes' own bend, pressure and timbre (per-note expression) */
 } bricks_state;
 
 static uint32_t choice_of(q15 value, uint32_t n)
@@ -226,6 +227,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
         set_param(s, i, jim_engine_bricks.params[i].initial);
     }
     jim_voices_init(&s->shared);
+    jim_voices_expressive(&s->shared, &s->expression); /* E326 */
     jim_play_style_open(&s->style, config ? config->play_style : 0);
     s->turned = NOT_TURNED;
     s->shown = NOT_TURNED;
@@ -353,8 +355,10 @@ static void handle_event(void *state, const jim_event *event)
         restyle(s);
     }
     switch (event->type) {
-    case JIM_EVENT_NOTE_ON: follow(s, jim_voices_note_on(&s->shared, event->note, event->velocity)); break;
-    case JIM_EVENT_NOTE_OFF: follow(s, jim_voices_note_off(&s->shared, event->note)); break;
+    case JIM_EVENT_NOTE_ON:
+        follow(s, jim_voices_note_on_id(&s->shared, event->note, event->velocity, JIM_NOTE_ID(event)));
+        break;
+    case JIM_EVENT_NOTE_OFF: follow(s, jim_voices_note_off_id(&s->shared, event->note, JIM_NOTE_ID(event))); break;
     case JIM_EVENT_PARAM:
         set_param(s, event->param, event->value);
         if (s->fresh && s->turned != event->param) {
@@ -365,6 +369,10 @@ static void handle_event(void *state, const jim_event *event)
             s->turning_left = TURNING_TIME;
         }
         s->fresh = true;
+        break;
+    case JIM_EVENT_EXPRESSION: /* a note's own bend and pressure (E314, E326): the shared voices play both */
+        jim_voices_express(&s->shared, event->velocity, event->note, event->param, event->value);
+        follow(s, 0);
         break;
     case JIM_EVENT_BEND: jim_voices_bend(&s->shared, event->value); break;
     case JIM_EVENT_STOP: follow(s, jim_voices_stop(&s->shared)); break;

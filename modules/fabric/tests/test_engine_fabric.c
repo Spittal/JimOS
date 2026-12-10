@@ -1,6 +1,7 @@
 /* Fabric (wavetable, prototype): its tables built into a buffer, notes with every setting moving. Golden output, the
  * same at any block size; silent without big memory. */
 #include "jim/engines/fabric.h"
+#include "support/expression.h"
 #include "support/test.h"
 
 #define GOLDEN 0x0574475au
@@ -75,11 +76,25 @@ static void test_silent_without_tables(void)
     CHECK(render(32, 0) == want);
 }
 
+/* E326: per-note expression (docs/modules.md): a note with an id, pressed, swells (tests/support/expression.h). */
+static void test_pressure(void)
+{
+    const jim_module *m = &jim_engine_fabric;
+    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = 64, .bulk = bulk, .bulk_bytes = sizeof bulk };
+    m->init(state, &config);
+    q31 peaks[3];
+    CHECK(jim_test_pressure_swells(m, state, 60, peaks));
+}
+
 int main(void)
 {
     test_print("test_engine_fabric\n");
     CHECK(jim_engine_fabric.state_size <= sizeof state);
     RUN(test_golden_and_blocks);
     RUN(test_silent_without_tables);
+    RUN(test_pressure);
     return test_summary();
 }

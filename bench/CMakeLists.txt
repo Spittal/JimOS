@@ -128,3 +128,11 @@ jim_add_sim_executable(bench_bricks bench_bricks.c)
 target_link_libraries(bench_bricks PRIVATE jim_engine_bricks jim_engine_gears jim_runtime jim_scenarios jim_gfx gcc)
 add_test(NAME bench_bricks COMMAND bench_bricks)
 set_tests_properties(bench_bricks PROPERTIES LABELS bench)
+
+# Every instrument on the shared voice, eight notes held, the same way (E326); see bench_instruments.c.
+jim_add_sim_executable(bench_instruments bench_instruments.c)
+target_link_libraries(bench_instruments PRIVATE jim_engine_sine jim_engine_gears jim_engine_sink jim_engine_hottub
+                      jim_engine_bricks jim_engine_belt jim_engine_toad jim_engine_collage jim_engine_fabric
+                      jim_engine_sampler gcc)
+add_test(NAME bench_instruments COMMAND bench_instruments)
+set_tests_properties(bench_instruments PROPERTIES LABELS bench)

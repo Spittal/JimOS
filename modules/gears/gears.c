@@ -150,6 +150,7 @@ typedef struct gears_state {
     int32_t pitch;          /* the sounding voices' pitch in Hz, weighted by their levels, smoothed */
     int32_t heard_x, pitch_x; /* the two, smoothed, with 8 bits more */
     q15 env_param;          /* the envelope's amount as set: the train's zig-zag */
+    jim_voices_expression expression; /* E326: the notes' own bend, pressure and timbre (per-note expression) */
 } gears_state;
 
 /* Grind's settings from its value v, 0..Q15_MAX: gain 1 + 3v into the clip, a gap of v^2 / 2 of full scale (gentle
@@ -220,6 +221,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
         set_param(s, i, jim_engine_gears.params[i].initial);
     }
     jim_voices_init(&s->shared);
+    jim_voices_expressive(&s->shared, &s->expression); /* E326 */
     jim_play_style_open(&s->style, config ? config->play_style : 0);
 }
 
@@ -247,7 +249,10 @@ static void tune(const gears_state *s, voice *v, jim_voice *shared)
     shared->moved = 0;
 }
 
-static void voice_control(gears_state *s, voice *v, uint32_t frames)
+/* `timbre`: the notes' timbre (E326) is heard: a constant where it is called, so the steady path (no note expressed)
+ * has no test of it a voice, only control_tick's one a tick. */
+static inline __attribute__((always_inline)) void voice_control_as(gears_state *s, voice *v, uint32_t frames,
+                                                                   int timbre)
 {
     const unsigned slot = (unsigned)(v - s->voices);
     jim_voice *shared = &s->shared.voice[slot];
@@ -259,6 +264,9 @@ static void voice_control(gears_state *s, voice *v, uint32_t frames)
 
     int32_t pitch = s->cutoff + ((s->env_amount * (fenv >> 16)) >> 15)
                     + ((int32_t)shared->note - 60) * 128; /* half keyboard tracking */
+    if (timbre) { /* E326: a note's timbre (MPE's controller 74) opens its */
+        pitch += ((int32_t)s->expression.note[slot].timbre - 64) * 96; /* filter, 24 semitones either way */
+    }
     v->coefs = jim_svf_design(pitch, s->damping);
 
     v->level_target = q31_mul_q15(amp, shared->velocity);
@@ -275,10 +283,20 @@ static void voice_control(gears_state *s, voice *v, uint32_t frames)
     }
 }
 
-/* At each tick boundary: snap ramps to their targets, then plan the next tick. */
-static void control_tick(gears_state *s)
+/* The two kinds of control tick, each out of line as voice_control was (E326: inlined into the tick, the compiler
+ * laid the steady path out differently, a thousand cycles a block apart). */
+static __attribute__((noinline)) void voice_control(gears_state *s, voice *v, uint32_t frames)
 {
-    jim_voices_tick(&s->shared);
+    voice_control_as(s, v, frames, 0);
+}
+static __attribute__((noinline)) void voice_control_timbre(gears_state *s, voice *v, uint32_t frames)
+{
+    voice_control_as(s, v, frames, 1);
+}
+
+/* At each tick boundary: snap ramps to their targets, then plan the next tick. */
+static inline __attribute__((always_inline)) void control_voices(gears_state *s, int timbre)
+{
     for (size_t i = 0; i < VOICES; i++) {
         voice *v = &s->voices[i];
         if (!v->active) {
@@ -289,7 +307,21 @@ static void control_tick(gears_state *s)
             v->active = false; /* released to silence, and the ramp has landed */
             continue;
         }
-        voice_control(s, v, TICK);
+        if (timbre) {
+            voice_control_timbre(s, v, TICK);
+        } else {
+            voice_control(s, v, TICK);
+        }
+    }
+}
+
+static void control_tick(gears_state *s)
+{
+    jim_voices_tick(&s->shared);
+    if (__builtin_expect(s->shared.expressed != 0, 0)) { /* a note has its own expression: its timbre heard */
+        control_voices(s, 1);
+    } else {
+        control_voices(s, 0);
     }
 }
 
@@ -329,7 +361,7 @@ static void follow(gears_state *s, uint32_t mask)
             jim_adsr_gate_off(&v->fenv);
         }
         if (news & JIM_VOICE_STARTED) {
-            voice_control(s, v, TICK - s->tick_pos); /* ramp in from here to the next tick */
+            voice_control_timbre(s, v, TICK - s->tick_pos); /* ramp in from here to the next tick */
         }
     }
     /* A new pitch at the event's frame (mono, legato, unison), not a tick later. */
@@ -355,10 +387,10 @@ static void handle_event(void *state, const jim_event *event)
     }
     switch (event->type) {
     case JIM_EVENT_NOTE_ON:
-        follow(s, jim_voices_note_on(&s->shared, event->note, event->velocity));
+        follow(s, jim_voices_note_on_id(&s->shared, event->note, event->velocity, JIM_NOTE_ID(event)));
         break;
     case JIM_EVENT_NOTE_OFF:
-        follow(s, jim_voices_note_off(&s->shared, event->note));
+        follow(s, jim_voices_note_off_id(&s->shared, event->note, JIM_NOTE_ID(event)));
         break;
     case JIM_EVENT_PARAM:
         set_param(s, event->param, event->value);
@@ -374,6 +406,10 @@ static void handle_event(void *state, const jim_event *event)
             s->turning_left = TURNING_TIME;
         }
         s->fresh = true;
+        break;
+    case JIM_EVENT_EXPRESSION: /* a note's own bend and pressure (E314, E326): the shared voices play both */
+        jim_voices_express(&s->shared, event->velocity, event->note, event->param, event->value);
+        follow(s, 0);
         break;
     case JIM_EVENT_BEND:
         jim_voices_bend(&s->shared, event->value);

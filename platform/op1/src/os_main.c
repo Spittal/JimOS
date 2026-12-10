@@ -321,7 +321,14 @@ static void measure_codec(char script)
 /* Fast memory for module states (docs/memory.md): L1 data bank B's and bank A's room, given to the core with bank A2's
  * (jim_os_memory); the core decides which module uses it (by role), never this file. */
 static uint64_t fast_b[5120 / 8] __attribute__((section(".l1b"), aligned(32))); /* 5 KB: bank B less its floor */
-static uint64_t fast_a[1792 / 8] __attribute__((aligned(32))); /* .bss: bank A (E156: less the audio path's state) */
+/* .bss: bank A (E156: less the audio path's state). E326: 128 bytes more, so the synth's share (1792: the notes'
+ * expression) leaves bank A's 128 shared as before. The isolation test image (E220) has its own state in bank A and
+ * 12 bytes free: there the share takes the whole region, as no synth is measured. */
+#ifdef JIM_TEST_ISOLATE
+static uint64_t fast_a[1792 / 8] __attribute__((aligned(32)));
+#else
+static uint64_t fast_a[1920 / 8] __attribute__((aligned(32)));
+#endif
 
 /* E72: the power switch hunt (M3.12). The system interrupt controller's raw status (SIC_ISR0, SIC_ISR1: a
  * peripheral's interrupt line, masked or not; reads only): each bit that starts to move is logged once, with the

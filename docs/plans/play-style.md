@@ -77,10 +77,9 @@ Built, E314 (the `midi` service it stands on: E313). What each point became:
 Left:
 
 - ~~The play-style page doesn't show settings 16 and 17~~: a fourth page, expression, shows and sets them (E325).
-- `sine` is the instrument that plays expression. The others take an MPE controller's notes as plain ones: each
-  needs the block (its state's size permitting) and the three lines in docs/modules.md, "Per-note expression".
-  Gears has 12 bytes of its fast share left, so its block needs the share grown or its state shrunk.
-- Timbre is kept for the instrument to read; no instrument uses it yet.
+- ~~Only `sine` plays expression~~: every instrument on the shared voices does (E326: belt, bricks, collage,
+  fabric, gears, hottub, the sampler, sink, toad), the synth's fast share grown to 1792 bytes for the block.
+- Timbre is heard by gears and hottub, as their filter's cutoff (E326); the others keep it unused.
 - An upper zone's notes play as plain ones. A note effect (a sequencer, the arpeggiator) between the keyboard and
   the instrument passes on what it makes: its notes carry no id unless it keeps the event's `value`.
 - On the unit, with an MPE controller: not tried (docs/experiments, E314's checks).

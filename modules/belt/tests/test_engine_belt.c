@@ -4,6 +4,7 @@
  * sample, and in range.
  */
 #include "jim/engines/belt.h"
+#include "support/expression.h"
 #include "support/test.h"
 
 #define GOLDEN 0x9fb0a631u
@@ -104,10 +105,26 @@ static void test_silent_without_sample(void)
     CHECK(silent == want);
 }
 
+/* E326: per-note expression (docs/modules.md): a note with an id, pressed, swells (tests/support/expression.h). */
+static void test_pressure(void)
+{
+    const jim_module *m = &jim_engine_belt;
+    make_sample();
+    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = MAX_BLOCK, .bulk = bulk, .bulk_bytes = sizeof bulk };
+    m->init(state, &config);
+    m->load(state, 0, SAMPLE_FRAMES * 2u, 0);
+    q31 peaks[3];
+    CHECK(jim_test_pressure_swells(m, state, 60, peaks));
+}
+
 int main(void)
 {
     test_print("test_engine_belt\n");
     RUN(test_golden_and_blocks);
     RUN(test_silent_without_sample);
+    RUN(test_pressure);
     return test_summary();
 }

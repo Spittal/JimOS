@@ -3,6 +3,7 @@
 #include "jim/engines/bricks.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/expression.h"
 #include "support/test.h"
 
 #define GOLDEN_CHORDS 0xc8aaab99u
@@ -97,6 +98,19 @@ static void test_every_stacking(void)
     }
 }
 
+/* E326: per-note expression (docs/modules.md): a note with an id, pressed, swells (tests/support/expression.h). */
+static void test_pressure(void)
+{
+    const jim_module *m = &jim_engine_bricks;
+    for (unsigned i = 0; i < sizeof state_memory / sizeof state_memory[0]; i++) {
+        state_memory[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = 64 };
+    m->init(state_memory, &config);
+    q31 peaks[3];
+    CHECK(jim_test_pressure_swells(m, state_memory, 60, peaks));
+}
+
 int main(void)
 {
     test_print("test_bricks\n");
@@ -105,5 +119,6 @@ int main(void)
     RUN(test_build);
     RUN(test_unison);
     RUN(test_every_stacking);
+    RUN(test_pressure);
     return test_summary();
 }

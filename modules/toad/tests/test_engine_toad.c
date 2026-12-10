@@ -2,6 +2,7 @@
 #include "jim/engines/toad.h"
 #include "jim/runtime/runner.h"
 #include "jim/scenarios.h"
+#include "support/expression.h"
 #include "support/test.h"
 
 #define GOLDEN_CHORDS 0xdddda335u
@@ -63,11 +64,25 @@ static void test_talk(void)
     check("talk", &talk, GOLDEN_TALK);
 }
 
+/* E326: per-note expression (docs/modules.md): a note with an id, pressed, swells (tests/support/expression.h). */
+static void test_pressure(void)
+{
+    const jim_module *m = &jim_engine_toad;
+    for (unsigned i = 0; i < sizeof state_memory / sizeof state_memory[0]; i++) {
+        state_memory[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = 64 };
+    m->init(state_memory, &config);
+    q31 peaks[3];
+    CHECK(jim_test_pressure_swells(m, state_memory, 60, peaks));
+}
+
 int main(void)
 {
     test_print("test_engine_toad\n");
     CHECK(jim_engine_toad.state_size <= sizeof state_memory);
     RUN(test_chords);
     RUN(test_talk);
+    RUN(test_pressure);
     return test_summary();
 }

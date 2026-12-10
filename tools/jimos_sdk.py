@@ -52,7 +52,7 @@ HEADERS = {  # published: the contract and the libraries (tools/check_layers.py:
 }
 HOST_LIBS = {"jim_dsp": "core/dsp", "jim_gfx": "core/gfx", "jim_ui": "core/ui", "jim_hal": "core/hal"}
 TOOLS = ["mkjmod.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py"]
-SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h"]
+SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h", "expression.h"]
 README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
 
   bin/jimos-module new hum [--kind KIND] [DIR]   a working module to start from: a synth, or KIND (drum, effect,

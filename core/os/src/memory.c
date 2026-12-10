@@ -20,7 +20,7 @@ static const struct {
     uint32_t fast, big;
 } roles[JIM_MEM_ROLES] = {
     [JIM_MEM_MULTITRACK] = { JIM_UNIT_TAPE, 5568u, 27u << 20 }, /* the tape: state 5600 (E303: past this share: SDRAM, as it was); E235: the unit's 27 MB */
-    [JIM_MEM_SYNTH] = { JIM_UNIT_SYNTH, 1664u, 0u },            /* gears 1652 (E157; E292: the curve, +120), sampler 1464, sine 756 */
+    [JIM_MEM_SYNTH] = { JIM_UNIT_SYNTH, 1792u, 0u },            /* toad 1776, belt 1764, gears 1760 (E326: +112) */
     [JIM_MEM_DRUM] = { JIM_UNIT_DRUM, 1216u, 0u },              /* drumsynth 1184 (E163), drumsampler: see test_drumsampler (E162, E163) */
     [JIM_MEM_MIXER] = { JIM_UNIT_MIXER, 768u, 0u },             /* mixer 748 */
     [JIM_MEM_ALBUM] = { JIM_UNIT_RECORDER, 0u, 6u << 20 },      /* the album's ring: 35 s; sides stream past it */
