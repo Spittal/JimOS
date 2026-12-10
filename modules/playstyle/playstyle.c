@@ -658,64 +658,93 @@ static JIM_COLD void draw_per_note(const jim_canvas *c, const q15 *v, int x0, in
     graph(c, x0 + cell + (cell - w) / 2, w, y0 + 8, y1 - 8, level, 32767, jim_ui_encoder_colour(JIM_ENCODER_2));
 }
 
-/* The page: its picture and the four values of the row shown (with shift held, the second row). Records
- * "voice.<name>" for each of the four values shown ("voice.attack": "4.8 ms"; a space in the name as "_"),
- * "voice.layer" (the row's name) and "voice.page". The core draws the bar below it. */
-static JIM_COLD void draw(const void *state, const jim_canvas *c)
+/* The settings as the state has them, each one 16-bit load: always a whole value. */
+static JIM_COLD void read_values(const page *p, q15 *values)
+{
+    for (unsigned s = 0; s < JIM_VOICE_SETTINGS; s++) {
+        values[s] = p->style && s < p->style->state->count ? p->style->state->setting[s] : 0;
+    }
+}
+
+/* A control's gauge, 0-1000: where its setting stands in its travel (a centred one's middle is none). */
+static JIM_COLD int gauge_of(const page *p, unsigned setting, q15 value)
+{
+    if (p->at == PAGE_TUNING) {
+        switch (setting) {
+        case TUNE_NOTE: return (int)p->note * 1000 / 11;
+        case TUNE_CENTS:
+        case TUNE_FINE: return (p->tuning.offset[p->note % 12u] + CENTS_MAX) * 1000 / (2 * CENTS_MAX);
+        case TUNE_A:
+        case TUNE_A_FINE: return (int)((a_of(p->tuning.reference) - A_MIN) * 1000 / (A_MAX - A_MIN));
+        case TUNE_SCALE: return p->scale < SCALES ? (int)p->scale * 1000 / (SCALES - 1) : -1;
+        case TUNE_ROOT: return (int)p->root * 1000 / 11;
+        default: return -1;
+        }
+    }
+    const int32_t v = value < 0 ? 0 : value;
+    return (int)(v * 1000 / Q15_MAX);
+}
+
+/* A block's words and gauge (the core's standard page: docs/plans/ui-kit.md, "Blocks"): "4.8 ms", "70%", "mono",
+ * "lowest", "440.0 hz". The parameters are the page shown's (`controls`). */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
+{
+    const page *p = state;
+    const unsigned at = p->at < PAGES ? p->at : 0;
+    if (param >= ROW || !p->style || !page_params[at][param].name) {
+        return -2;
+    }
+    const unsigned s = setting_of[at][param];
+    if (at == PAGE_TUNING) {
+        format_tuning(p, s, text, (int)max);
+        return gauge_of(p, s, 0);
+    }
+    if (s >= p->style->state->count) {
+        return -2;
+    }
+    const q15 v = p->style->state->setting[s];
+    format(s, v, text, (int)max);
+    return gauge_of(p, s, v);
+}
+
+/* The page's picture, over the blocks (the kit's page: the encoders' blocks below it): the envelope's curve, the
+ * notes' (with shift: the touch's graphs, each over its encoder), the tuning's twelve notes, a note's own bend and
+ * its pressure. Records "voice.page", "voice.layer" (the row the encoders reach) and "voice.<name>" for each of the
+ * row's values ("voice.attack": "4.8 ms"; a space in the name as "_"). */
+static JIM_COLD void visual(const void *state, const jim_canvas *c, int x0, int y0, int x1, int y1)
 {
     const page *p = state;
     q15 values[JIM_VOICE_SETTINGS];
-    for (unsigned s = 0; s < JIM_VOICE_SETTINGS; s++) { /* each one 16-bit load: always a whole value */
-        values[s] = p->style && s < p->style->state->count ? p->style->state->setting[s] : 0;
-    }
+    read_values(p, values);
     static const char *const layers[PAGES][2] = { { "envelope", "play mode" }, { "notes", "touch" },
                                                   { "tuning", "tuning fine" }, { "per-note", "per-note" } };
     static const char *const page_names[PAGES] = { "envelope", "notes", "tuning", "per-note" };
     const unsigned at = p->at < PAGES ? p->at : 0;
     const int shift = p->shift;
-    const jim_rect a = jim_ui_safe();
-    const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
-    const int bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
-    const int value_y = bottom - JIM_GLYPH_H, label_y = value_y - JIM_GLYPH_H - 5;
-    const int layer = shift ? (int)JIM_PARAM_SHIFT : 0;
-    jim_ui_note("voice.layer", layers[at][shift ? 1 : 0], a.x0, top, a.x1 - a.x0, label_y - top);
-    jim_ui_note("voice.page", page_names[at], a.x0, top, a.x1 - a.x0, label_y - top);
-    for (unsigned i = 0; i < PAGES; i++) { /* the pages, as dots at the top right: the one shown lit */
-        const int x = a.x1 - 4 - (int)(PAGES - i) * 7;
-        jim_fill(c, x, a.y0 + 2, x + 3, a.y0 + 5, i == at ? JIM_UI_TEXT : JIM_UI_DIM);
-    }
-    if (at == PAGE_ENVELOPE && shift) { /* the play mode, large, where the curve is */
-        char mode[16];
-        format(JIM_VOICE_MODE, values[JIM_VOICE_MODE], mode, (int)sizeof mode);
-        const int y = top + (label_y - 8 - top - JIM_GLYPH_H * 3) / 2;
-        jim_text(c, a.x0 + (a.x1 - a.x0 - jim_text_width(3, mode)) / 2, y, 3, mode, JIM_UI_TEXT);
-    } else if (at == PAGE_ENVELOPE) {
-        draw_curve(c, values, a.x0 + 12, a.x1 - 12, top + 4, label_y - 12);
+    const int cell = (x1 - x0) / JIM_ENCODER_COUNT, top = y0 + 6, bottom = y1 - 8;
+    jim_ui_note("voice.layer", layers[at][shift ? 1 : 0], x0, y0, x1 - x0, y1 - y0);
+    jim_ui_note("voice.page", page_names[at], x0, y0, x1 - x0, y1 - y0);
+    if (at == PAGE_ENVELOPE) {
+        draw_curve(c, values, x0 + 12, x1 - 12, top, bottom);
     } else if (at == PAGE_NOTES && shift) {
-        draw_touch(c, values, a.x0, cell, top + 12, label_y - 16);
+        draw_touch(c, values, x0, cell, top + 4, bottom - 2);
     } else if (at == PAGE_NOTES) {
-        draw_notes(c, values, a.x0, cell, top + 4, label_y - 12);
+        draw_notes(c, values, x0, cell, top, bottom);
     } else if (at == PAGE_TUNING) {
-        draw_tuning(c, p, a.x0 + 12, a.x1 - 12, top + 4, label_y - 14);
+        draw_tuning(c, p, x0 + 12, x1 - 12, top, bottom - 4);
     } else {
-        draw_per_note(c, values, a.x0, cell, top + 4, label_y - 12);
+        draw_per_note(c, values, x0, cell, top, bottom);
     }
+    const int layer = shift ? (int)JIM_PARAM_SHIFT : 0;
     for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
         const char *label = page_params[at][layer + e].name;
         if (!label) {
             continue;
         }
-        const unsigned s = setting_of[at][layer + e];
         char value[16], name[JIM_UI_NAME_MAX];
-        if (at == PAGE_TUNING) {
-            format_tuning(p, s, value, (int)sizeof value);
-        } else {
-            format(s, values[s], value, (int)sizeof value);
+        if (show(p, (uint32_t)(layer + e), value, sizeof value) == -2) {
+            continue;
         }
-        const int x = a.x0 + e * cell;
-        const int lx = x + (cell - jim_text_width(1, label)) / 2, vx = x + (cell - jim_text_width(1, value)) / 2;
-        jim_text(c, lx, label_y, 1, label, JIM_UI_DIM);
-        jim_text(c, vx, value_y, 1, value, jim_ui_encoder_colour((jim_encoder)e));
         jim_str_copy(name, JIM_UI_NAME_MAX, "voice.");
         jim_str_append(name, JIM_UI_NAME_MAX, label);
         for (char *at_char = name; *at_char; at_char++) { /* a name a session can ask for: "voice.key_level" */
@@ -723,7 +752,7 @@ static JIM_COLD void draw(const void *state, const jim_canvas *c)
                 *at_char = '_';
             }
         }
-        jim_ui_note(name, value, vx, value_y, jim_text_width(1, value), JIM_GLYPH_H);
+        jim_ui_note(name, value, x0 + e * cell, y1, cell, JIM_GLYPH_H);
     }
 }
 
@@ -745,6 +774,7 @@ const jim_module jim_engine_playstyle = {
     .init = init,
     .handle_event = handle_event,
     .background = background,
-    .draw = draw,
+    .visual = visual,
+    .show = show,
     .controls = controls,
 };

@@ -117,33 +117,45 @@ static JIM_COLD void draw_curve(const jim_canvas *c, const jim_drum_env_shape *s
     jim_fill(c, x1 - 2, yr - 2, x1 + 4, yr + 4, white);
 }
 
-/* The page: the curve and the four values. Records "drumenv.page" and "drumenv.<name>" for each value
- * ("drumenv.attack": "100%"). The core draws the bar below it. */
-static JIM_COLD void draw(const void *state, const jim_canvas *c)
+/* The shape the state's settings make. */
+static JIM_COLD void shape_of(const page *p, jim_drum_env_shape *s)
+{
+    jim_drum_env_init(s);
+    for (unsigned i = 0; i < JIM_DRUM_ENV_SETTINGS && p->style && i < p->style->state->count; i++) {
+        jim_drum_env_set(s, i, p->style->state->setting[i]); /* one 16-bit load: always a whole value */
+    }
+}
+
+/* A block's words and gauge (the core's standard page: docs/plans/ui-kit.md, "Blocks"): "75%", "33-67%". */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
 {
     const page *p = state;
-    const jim_rect a = jim_ui_safe();
-    const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
-    const int bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
-    const int value_y = bottom - JIM_GLYPH_H, label_y = value_y - JIM_GLYPH_H - 5;
-    jim_drum_env_shape s;
-    jim_drum_env_init(&s);
-    for (unsigned i = 0; i < JIM_DRUM_ENV_SETTINGS && p->style && i < p->style->state->count; i++) {
-        jim_drum_env_set(&s, i, p->style->state->setting[i]); /* one 16-bit load: always a whole value */
+    if (param >= JIM_DRUM_ENV_SETTINGS || !p->style || param >= p->style->state->count) {
+        return -2;
     }
-    jim_ui_note("drumenv.page", "dynamic envelope", a.x0, top, a.x1 - a.x0, label_y - top);
-    draw_curve(c, &s, a.x0 + 12, a.x1 - 14, top + 4, label_y - 12);
+    jim_drum_env_shape s;
+    shape_of(p, &s);
+    format(&s, param, text, (int)max);
+    const int32_t v = s.settings[param] < 0 ? 0 : s.settings[param];
+    return (int)(v * 1000 / Q15_MAX);
+}
+
+/* The page's picture, over the blocks: the curve. Records "drumenv.page" and "drumenv.<name>" for each value
+ * ("drumenv.attack": "100%"). */
+static JIM_COLD void visual(const void *state, const jim_canvas *c, int x0, int y0, int x1, int y1)
+{
+    const page *p = state;
+    jim_drum_env_shape s;
+    shape_of(p, &s);
+    const int cell = (x1 - x0) / JIM_ENCODER_COUNT;
+    jim_ui_note("drumenv.page", "dynamic envelope", x0, y0, x1 - x0, y1 - y0);
+    draw_curve(c, &s, x0 + 12, x1 - 14, y0 + 8, y1 - 10);
     for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
-        const char *label = names[e];
         char value[16], name[JIM_UI_NAME_MAX];
         format(&s, (unsigned)e, value, (int)sizeof value);
-        const int x = a.x0 + e * cell;
-        const int lx = x + (cell - jim_text_width(1, label)) / 2, vx = x + (cell - jim_text_width(1, value)) / 2;
-        jim_text(c, lx, label_y, 1, label, JIM_UI_DIM);
-        jim_text(c, vx, value_y, 1, value, jim_ui_encoder_colour((jim_encoder)e));
         jim_str_copy(name, JIM_UI_NAME_MAX, "drumenv.");
-        jim_str_append(name, JIM_UI_NAME_MAX, label);
-        jim_ui_note(name, value, vx, value_y, jim_text_width(1, value), JIM_GLYPH_H);
+        jim_str_append(name, JIM_UI_NAME_MAX, names[e]);
+        jim_ui_note(name, value, x0 + e * cell, y1, cell, JIM_GLYPH_H);
     }
 }
 
@@ -160,5 +172,6 @@ const jim_module jim_engine_drumstyle = {
     .help = { "levels over each hit" },
     .init = init,
     .handle_event = handle_event,
-    .draw = draw,
+    .visual = visual,
+    .show = show,
 };

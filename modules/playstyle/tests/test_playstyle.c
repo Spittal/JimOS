@@ -51,7 +51,7 @@ static int shows(unsigned setting, const char *name, q15 value, const char *want
     jim_expression_host_set(&style, setting, value);
     shift(setting >= JIM_PARAM_SHIFT);
     jim_ui_begin();
-    jim_engine_playstyle.draw(state, &screen);
+    jim_engine_playstyle.visual(state, &screen, 6, 2, 314, 66);
     const char *got = recorded(name);
     if (!jim_str_equal(got, want)) {
         test_print("     got \"");
@@ -109,7 +109,7 @@ static void test_draw(void)
     fresh();
     jim_fill(&screen, 0, 0, 320, 160, JIM_BLACK);
     jim_ui_begin();
-    jim_engine_playstyle.draw(state, &screen);
+    jim_engine_playstyle.visual(state, &screen, 6, 2, 314, 66);
     CHECK(jim_str_equal(recorded("voice.layer"), "envelope"));
     CHECK(jim_str_equal(recorded("voice.attack"), "4.8 ms"));
     CHECK(jim_str_equal(recorded("voice.sustain"), "70%"));
@@ -127,7 +127,7 @@ static void test_draw(void)
     jim_expression_host_set(&style, JIM_VOICE_MODE, 21845);
     shift(1);
     jim_ui_begin();
-    jim_engine_playstyle.draw(state, &screen);
+    jim_engine_playstyle.visual(state, &screen, 6, 2, 314, 66);
     CHECK(jim_str_equal(recorded("voice.layer"), "play mode"));
     CHECK(jim_str_equal(recorded("voice.play_mode"), "legato"));
     CHECK(jim_str_equal(recorded("voice.glide"), "off"));
@@ -139,7 +139,7 @@ static void test_draw(void)
         jim_expression_host_set(&style, s, s == JIM_HOST_SUSTAIN ? 0 : Q15_MAX);
     }
     jim_ui_begin();
-    jim_engine_playstyle.draw(state, &screen);
+    jim_engine_playstyle.visual(state, &screen, 6, 2, 314, 66);
     CHECK(jim_str_equal(recorded("voice.attack"), "10 s"));
 }
 
@@ -173,7 +173,7 @@ static void test_turns(void)
     jim_engine_playstyle.init(state, &none);
     send(JIM_EVENT_TURN, 0, JIM_HOST_ATTACK, 1);
     jim_ui_begin();
-    jim_engine_playstyle.draw(state, &screen);
+    jim_engine_playstyle.visual(state, &screen, 6, 2, 314, 66);
     CHECK(jim_str_equal(recorded("voice.layer"), "envelope"));
 }
 
@@ -245,7 +245,7 @@ static void test_curve(void)
 static const char *drawn(const char *name)
 {
     jim_ui_begin();
-    jim_engine_playstyle.draw(state, &screen);
+    jim_engine_playstyle.visual(state, &screen, 6, 2, 314, 66);
     return recorded(name);
 }
 

@@ -13751,3 +13751,15 @@ install --target device`, each the unit's copy kept in `build/modules/backup/`.
 ms, late 0, cpu 121 per mille with the tape's window filling, stack least free 1452; c4 held 3 s: peak 0BCDCFE2, late
 0. Three "less big memory than it asked": the tape's and the recorder's (as since E197) and the mixer's, now loaded at
 start.
+
+## E339: the expression pages on the UI kit's blocks (2026-12-10)
+
+The owner: the expression pages "should be using the UI kit". `playstyle` and `drumstyle` drew their whole page
+(`draw()`): their own row of labels and values, and four page dots at the top right, a look of their own. Both now
+leave the page to the core (docs/plans/ui-kit.md, "Blocks"): `show()` gives each block its words and gauge, `visual()`
+the picture above the blocks (the envelope's curve; the notes', with shift the touch graphs; the tuning's twelve notes;
+a note's own bend and its pressure; the drum's curve), and `controls()` the page's names as before, so the blocks
+follow the page. The page dots are gone: the page shown is the blocks' names, and help names the clicks ("orange:
+tuning"). The records (`voice.*`, `drumenv.*`) are unchanged, so every session's values passed as they were; the ten
+goldens of these pages changed in their look alone, each looked at. A choice's gauge is a bar (`show()` gives a
+position, not a kind of gauge).

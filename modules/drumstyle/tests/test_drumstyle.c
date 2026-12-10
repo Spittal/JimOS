@@ -35,7 +35,7 @@ static void turn(uint8_t setting, int detents)
 static const char *recorded(const char *name)
 {
     jim_ui_begin();
-    jim_engine_drumstyle.draw(state, &screen);
+    jim_engine_drumstyle.visual(state, &screen, 6, 2, 314, 66);
     const jim_ui_item *item = jim_ui_find(name);
     return item ? item->value : "(none)";
 }
