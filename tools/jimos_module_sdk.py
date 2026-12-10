@@ -4,11 +4,22 @@ docs/modules.md). The SDK is what `jimos sdk export DIR` writes (tools/jimos_sdk
 DIR/bin/jimos-module runs it. No JimOS source tree is needed.
 
 usage:
-  jimos-module new NAME [--kind synth|effect|master-secondary] [DIR]
-        a working module in DIR (default ./NAME): module.json, NAME.c (a descriptor, process, parameters, a picture
-        and values in words, a log line), include/jim/engines/NAME.h, tests/test_NAME.c, CMakeLists.txt (for a
-        JimOS tree's modules/). NAME: a C identifier in lower case. A synth makes a sound; an effect passes its input; a
-        master-secondary is the effect's code as mixer mode's T2 page, on the master after its effects.
+  jimos-module new NAME [--kind KIND] [DIR]
+        a working module in DIR (default ./NAME): module.json, NAME.c (a descriptor, its callbacks, a line in the log
+        through the log service), include/jim/engines/NAME.h, tests/test_NAME.c, CMakeLists.txt (for a JimOS tree's
+        modules/). NAME: a C identifier in lower case. KIND is one of the types an author writes (docs/modules.md,
+        "The manifest by type"):
+          synth (the default)  a saw through a filter with an envelope
+          drum                 the same on the drum channel
+          effect               a tone control, a mix and a level: it passes its input
+          input                the effect's code on the line input, as the input channel's source
+          master-secondary     the effect's code as mixer mode's T2 page, on the master after its effects
+          note                 a note effect: each note played, and a second note above it
+          modulator            a triangle wave moving another module's parameter
+          clock                the tempo's page and a click on each beat
+          utility              a page in settings, with no audio
+          synth-play-style, drum-play-style   the page on T2 that shows a channel's play style and asks for changes
+        A tape, a mixer and a recorder have no scaffold: start from JimOS's own (modules/tape, mixer, recorder).
   jimos-module build DIR [--sim-only]
         DIR/build/: the module file for the unit (ID-VERSION.jmod: compiled with the SDK's Blackfin toolchain, linked
         and checked by mkjmod: only the SDK's exports, no hardware, the stack), and the simulator's (ID-VERSION.sim.jmod:
@@ -41,7 +52,6 @@ CONFIG = json.loads((SDK / "sdk.json").read_text()) if (SDK / "sdk.json").exists
 BFIN_FLAGS = ["-mcpu=bf524-any", "-ffreestanding", "-fno-tree-loop-distribute-patterns", "-falign-functions=8", "-O3",
               "-DNDEBUG", "-std=c17", "-fcallgraph-info=su"]
 WARNINGS = ["-Wall", "-Wextra", "-Wshadow", "-Wstrict-prototypes", "-Wmissing-prototypes"]
-KINDS = ("synth", "effect", "master-secondary")
 
 
 def tool(name: str):
@@ -234,6 +244,10 @@ def cmd_push(args: list[str]) -> int:
     m = manifest_of(folder)
     sim = build_sim(folder, m)
     watch = Path(option(args, "--modules", CONFIG.get("sim_modules", str(SDK / "sim-modules"))))
+    inside = (watch.resolve(), *watch.resolve().parents)
+    if Path("/Volumes") in inside and Path(CONFIG.get("sim_modules", SDK)).resolve() not in inside:
+        return fail(f"{watch} is on a mounted volume: the simulator's folder is this computer's (a unit in disk mode "
+                    "is a volume, and no tool writes there)")
     watch.mkdir(parents=True, exist_ok=True)
     temp = watch / f".{m['id']}.jmod.part"
     shutil.copyfile(sim, temp)
@@ -258,8 +272,10 @@ def cmd_info(args: list[str]) -> int:
 def cmd_new(args: list[str]) -> int:
     names = positional(args)
     kind = option(args, "--kind", "synth")
-    if not names or len(names) > 2 or kind not in KINDS:
-        return fail(f"usage: jimos-module new NAME [--kind {'|'.join(KINDS)}] [DIR]")
+    if kind in NO_SCAFFOLD:
+        return fail(f"no scaffold for a {kind}: {NO_SCAFFOLD[kind]} (docs/modules.md, \"The manifest by type\")")
+    if not names or len(names) > 2 or kind not in SCAFFOLDS:
+        return fail(f"usage: jimos-module new NAME [--kind KIND] [DIR]\n  KIND: {', '.join(SCAFFOLDS)}")
     name = names[0]
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,11}", name):
         return fail("NAME: a C identifier in lower case, at most 12 characters (it is shown on screen)")
@@ -278,35 +294,38 @@ def cmd_new(args: list[str]) -> int:
     return 0
 
 
+def filled(template: str, kind: str, changes: tuple, name: str, module_id: str) -> str:
+    """A template as one kind's file: the kind's changes ((old, new) pairs: what makes a template several kinds share
+    this kind's), then the module's name."""
+    for old, new in changes:
+        if old not in template:
+            raise SystemExit(f"the scaffold's template for {kind} changed: update its changes ({old!r} isn't there)")
+        template = template.replace(old, new)
+    return template.replace("NAME_UPPER", name.upper()).replace("NAME_ID", module_id).replace("NAME", name)
+
+
 def scaffold(name: str, kind: str) -> dict[str, str]:
     upper = name.upper()
+    s = SCAFFOLDS[kind]
     module_id = f"com.example.{name.replace('_', '-')}"
     manifest = {
         "schema": 1, "id": module_id, "version": "0.1.0", "kind": kind, "abi": CONFIG.get("abi", 1), "name": name,
-        "description": ("A saw through a lowpass filter with an envelope: a starting point." if kind == "synth" else
-                        "A tone control, a dry/wet mix and a level: a starting point."),
-        "license": "MIT", "authors": ["you"], "capabilities": ["log"],
+        "description": s["about"], "license": "MIT", "authors": ["you"], "capabilities": list(s["capabilities"]),
     }
+    params = ", ".join(f"{upper}_PARAM_{p}" for p in s["params"])
+    enum = f"\nenum {{ {params} }}; /* its parameters: the encoders, blue first */\n" if params else ""
     header = f"""/* {name}: a JimOS {kind} module. */
 #ifndef JIM_ENGINES_{upper}_H
 #define JIM_ENGINES_{upper}_H
 
 #include "jim/module.h"
-
-enum {{ {upper}_PARAM_{'CUTOFF' if kind == 'synth' else 'TONE'}, {upper}_PARAM_{'RESONANCE' if kind == 'synth' else 'MIX'}, {upper}_PARAM_{'RELEASE' if kind == 'synth' else 'LEVEL'}, {upper}_PARAM_{'LEVEL' if kind == 'synth' else 'BALANCE'} }};
-
+{enum}
 extern const jim_module jim_engine_{name};
 
 #endif
 """
-    template = SYNTH if kind == "synth" else EFFECT
-    if kind == "master-secondary":  # the effect's code as the master's second page (docs/modules.md, by type)
-        for old, new in SECONDARY:
-            if old not in template:
-                raise SystemExit("the scaffold's effect template changed: update SECONDARY")
-            template = template.replace(old, new)
-    source = template.replace("NAME_UPPER", upper).replace("NAME_ID", module_id).replace("NAME", name)
-    test = (SYNTH_TEST if kind == "synth" else EFFECT_TEST).replace("NAME_UPPER", upper).replace("NAME", name)
+    source = filled(s["source"], kind, s.get("changes", ()), name, module_id)
+    test = filled(s["test"], kind, s.get("test_changes", ()), name, module_id)
     cmake = f"""# {name} (docs/modules.md): in a JimOS tree's modules/{name}/, built and tested with the rest. Outside one, the SDK
 # builds it without this file: jimos module build DIR (or the SDK's bin/jimos-module build DIR).
 add_library(jim_engine_{name} STATIC {name}.c)
@@ -497,18 +516,6 @@ const jim_module jim_engine_NAME = {
     .show = show,
 };
 '''
-
-# What makes the effect's source a master secondary's: its header line and its descriptor's kind (no `listed`: it is
-# in no effects list). (old, new) pairs applied to EFFECT.
-SECONDARY = (
-    (" * NAME: a JimOS effect, from",
-     " * NAME: a JimOS master secondary: mixer mode's T2. Its process() is on the master's sound, after the master's\n"
-     " * effects and before the output (without one it would be a page only). From"),
-    ("""    .kind = JIM_MODULE_EFFECT,
-    .listed = { 0, 0, NAME_UPPER_PARAM_MIX + 1u }, /* the effects list shows its mix, on white */
-""", """    .kind = JIM_MODULE_MASTER_SECONDARY,
-"""),
-)
 
 EFFECT = r'''/*
  * NAME: a JimOS effect, from `jimos module new` (docs/modules.md, "Your first module"). Yours to change.
@@ -825,6 +832,809 @@ int main(void)
 }
 '''
 
+
+NOTE = r'''/*
+ * NAME: a JimOS note effect, from `jimos module new --kind note` (docs/modules.md, "Your first module"). Yours to
+ * change.
+ *
+ * A note effect sits between the keys and its channel's instrument (the sequencer key): the notes played reach
+ * handle_event(), and once a chunk the core asks notes() for the notes the instrument is to play, each at a frame of
+ * the chunk. What it doesn't give isn't played. This one gives every note as it came, with a second note `interval`
+ * semitones above it (blue: 0 to 12). It makes no sound itself: process() is there because the core asks for one.
+ * It says hello in JimOS's log (config->log, the capability "log" in module.json).
+ */
+#include "jim/engines/NAME.h"
+
+#include "jim/gfx.h"
+
+#define PENDING 8u /* notes played since the last chunk, at most: more are dropped */
+
+typedef struct NAME_state {
+    const jim_log_service *log; /* the core's table (not into this state): kept from init */
+    jim_event pending[PENDING]; /* played, not yet given */
+    uint32_t count;
+    uint8_t interval;   /* semitones, 0 to 12 */
+    uint8_t above[128]; /* each key's second note + 1 while it sounds (0: none), so its note-off finds it */
+} NAME_state;
+
+static uint8_t interval_of(q15 value)
+{
+    return (uint8_t)(((value < 0 ? 0 : value) * 12 + Q15_MAX / 2) / Q15_MAX);
+}
+
+static JIM_COLD void init(void *state, const jim_module_config *config)
+{
+    NAME_state *s = state;
+    s->log = config->log;
+    s->interval = interval_of(jim_engine_NAME.params[NAME_UPPER_PARAM_INTERVAL].initial);
+    jim_log(s->log, JIM_LOG_INFO, "hello from NAME");
+}
+
+static void handle_event(void *state, const jim_event *event)
+{
+    NAME_state *s = state;
+    if ((event->type == JIM_EVENT_NOTE_ON || event->type == JIM_EVENT_NOTE_OFF) && s->count < PENDING) {
+        s->pending[s->count++] = *event;
+    } else if (event->type == JIM_EVENT_PARAM && event->param == NAME_UPPER_PARAM_INTERVAL) {
+        s->interval = interval_of(event->value);
+    } else if (event->type == JIM_EVENT_STOP) { /* all notes off: the core has silenced the instrument */
+        s->count = 0;
+        for (unsigned i = 0; i < 128u; i++) {
+            s->above[i] = 0;
+        }
+    }
+}
+
+/* Once a chunk of `frames` frames: up to `max` events for the instrument, in order of `frame` (an offset into the
+ * chunk). Here all at its first frame. */
+static uint32_t notes(void *state, uint32_t frames, jim_event *out, uint32_t max)
+{
+    (void)frames;
+    NAME_state *s = state;
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < s->count && n + 2u <= max; i++) {
+        jim_event e = s->pending[i];
+        const uint8_t key = e.note & 127u;
+        e.frame = 0;
+        out[n++] = e;
+        if (e.type == JIM_EVENT_NOTE_ON && s->interval && key + s->interval < 128u) {
+            s->above[key] = (uint8_t)(key + s->interval + 1u);
+        } else if (e.type == JIM_EVENT_NOTE_ON || !s->above[key]) {
+            continue; /* no second note to start or to end */
+        }
+        e.note = (uint8_t)(s->above[key] - 1u);
+        out[n++] = e;
+        s->above[key] = e.type == JIM_EVENT_NOTE_ON ? s->above[key] : 0u;
+    }
+    s->count = 0;
+    return n;
+}
+
+static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                    uint32_t frames)
+{
+    (void)state, (void)in_left, (void)in_right, (void)out_left, (void)out_right, (void)frames; /* no audio */
+}
+
+/* The interval in words ("7 st"); the other blocks the host's way. */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
+{
+    const NAME_state *s = state;
+    if (param != NAME_UPPER_PARAM_INTERVAL || max < 8u) {
+        return -2;
+    }
+    char n[12];
+    jim_decimal(n, s->interval);
+    jim_str_copy(text, (int)max, n);
+    jim_str_append(text, (int)max, " st");
+    return s->interval * 1000 / 12;
+}
+
+const jim_module jim_engine_NAME = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_NOTE,
+    .id = "NAME_ID",
+    .name = "NAME",
+    .state_size = sizeof(NAME_state),
+    .state_align = _Alignof(NAME_state),
+    .params = { [NAME_UPPER_PARAM_INTERVAL] = { "interval", 19114 }, { "-", 0 }, { "-", 0 }, { "-", 0 } }, /* 7 */
+    .help = { "each note, and one above it" },
+    .init = init,
+    .handle_event = handle_event,
+    .process = process,
+    .notes = notes,
+    .show = show,
+};
+'''
+
+NOTE_TEST = r'''/*
+ * NAME's tests (docs/modules.md, "Testing"): run on this computer with `jimos module test DIR`. A note played comes
+ * out with its second note, once; its note-off ends both; with no interval there is no second note.
+ */
+#include "jim/engines/NAME.h"
+#include "support/test.h"
+
+static uint64_t memory[64];
+
+static void *fresh(void)
+{
+    CHECK(jim_engine_NAME.state_size <= sizeof memory);
+    for (uint32_t i = 0; i < sizeof memory / sizeof memory[0]; i++) {
+        memory[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = 64u }; /* no log here: jim_log checks for null */
+    jim_engine_NAME.init(memory, &config);
+    return memory;
+}
+
+/* A key down or up, then the chunk's notes into `out`: how many. */
+static uint32_t play(void *s, uint8_t type, uint8_t note, jim_event *out)
+{
+    const jim_event e = { 0, type, note, 100, 0, 0 };
+    jim_engine_NAME.handle_event(s, &e);
+    return jim_engine_NAME.notes(s, 64, out, JIM_NOTES_MAX);
+}
+
+static void a_note_and_its_second(void)
+{
+    jim_event out[JIM_NOTES_MAX];
+    void *s = fresh();
+    CHECK_EQ_I(play(s, JIM_EVENT_NOTE_ON, 60, out), 2);
+    CHECK_EQ_I(out[0].note, 60);
+    CHECK_EQ_I(out[1].note, 67); /* a fifth above, as it starts */
+    CHECK_EQ_I(out[1].type, JIM_EVENT_NOTE_ON);
+    CHECK_EQ_I(jim_engine_NAME.notes(s, 64, out, JIM_NOTES_MAX), 0); /* given once */
+    CHECK_EQ_I(play(s, JIM_EVENT_NOTE_OFF, 60, out), 2);
+    CHECK_EQ_I(out[1].note, 67);
+    CHECK_EQ_I(out[1].type, JIM_EVENT_NOTE_OFF);
+}
+
+static void no_interval_no_second(void)
+{
+    jim_event out[JIM_NOTES_MAX];
+    void *s = fresh();
+    const jim_event none = { 0, JIM_EVENT_PARAM, 0, 0, NAME_UPPER_PARAM_INTERVAL, 0 };
+    jim_engine_NAME.handle_event(s, &none);
+    CHECK_EQ_I(play(s, JIM_EVENT_NOTE_ON, 60, out), 1);
+    CHECK_EQ_I(play(s, JIM_EVENT_NOTE_OFF, 60, out), 1);
+}
+
+int main(void)
+{
+    RUN(a_note_and_its_second);
+    RUN(no_interval_no_second);
+    return test_summary();
+}
+'''
+
+MODULATOR = r'''/*
+ * NAME: a JimOS modulator, from `jimos module new --kind modulator` (docs/modules.md, "Your first module"). Yours
+ * to change.
+ *
+ * A modulator moves one parameter of another module (T4): once a chunk (every 32 frames) the core calls modulate(),
+ * adds the offset it returns to the parameter the owner aimed it at, and sends the sum on as an ordinary parameter
+ * event. White and orange are the core's (the target and its parameter), so a modulator names only blue and green.
+ * This one is a triangle wave: rate (0.1 to 10 Hz) and depth. It makes no sound itself: process() is there because
+ * the core asks for one. It says hello in JimOS's log (config->log, the capability "log" in module.json).
+ */
+#include "jim/engines/NAME.h"
+
+typedef struct NAME_state {
+    const jim_log_service *log; /* the core's table (not into this state): kept from init */
+    uint32_t phase, increment;  /* 2^32 a cycle; a frame's step */
+    q15 depth;
+} NAME_state;
+
+static void set(NAME_state *s, unsigned p, q15 v)
+{
+    v = v < 0 ? 0 : v;
+    if (p == NAME_UPPER_PARAM_RATE) {
+        const uint32_t tenths = 1u + (uint32_t)v * 99u / Q15_MAX; /* 0.1 to 10 Hz */
+        s->increment = tenths * 9739u;                            /* 2^32 / 44100 / 10: a tenth of a hertz */
+    } else if (p == NAME_UPPER_PARAM_DEPTH) {
+        s->depth = v;
+    }
+}
+
+static JIM_COLD void init(void *state, const jim_module_config *config)
+{
+    NAME_state *s = state;
+    s->log = config->log;
+    set(s, NAME_UPPER_PARAM_RATE, jim_engine_NAME.params[NAME_UPPER_PARAM_RATE].initial);
+    set(s, NAME_UPPER_PARAM_DEPTH, jim_engine_NAME.params[NAME_UPPER_PARAM_DEPTH].initial);
+    jim_log(s->log, JIM_LOG_INFO, "hello from NAME");
+}
+
+static void handle_event(void *state, const jim_event *event)
+{
+    if (event->type == JIM_EVENT_PARAM) {
+        set(state, event->param, event->value);
+    }
+}
+
+/* `frames` on: the offset now, -Q15_MAX to Q15_MAX, the depth applied. */
+static q15 modulate(void *state, uint32_t frames)
+{
+    NAME_state *s = state;
+    s->phase += s->increment * frames;
+    const int32_t ramp = (int32_t)(s->phase >> 16) - 32768;         /* -32768 to 32767 over a cycle */
+    const int32_t triangle = (ramp < 0 ? -ramp : ramp) * 2 - 32768; /* from the top down to the bottom and back */
+    return (q15)(triangle * s->depth / 32768);
+}
+
+static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                    uint32_t frames)
+{
+    (void)state, (void)in_left, (void)in_right, (void)out_left, (void)out_right, (void)frames; /* no audio */
+}
+
+const jim_module jim_engine_NAME = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_MODULATOR,
+    .listed = { NAME_UPPER_PARAM_RATE + 1u, NAME_UPPER_PARAM_DEPTH + 1u, 0 }, /* the modulators list's bars */
+    .id = "NAME_ID",
+    .name = "NAME",
+    .state_size = sizeof(NAME_state),
+    .state_align = _Alignof(NAME_state),
+    .params = { [NAME_UPPER_PARAM_RATE] = { "rate", 8000 }, [NAME_UPPER_PARAM_DEPTH] = { "depth", 16384 } },
+    .help = { "a triangle wave on white's parameter" },
+    .init = init,
+    .handle_event = handle_event,
+    .process = process,
+    .modulate = modulate,
+};
+'''
+
+MODULATOR_TEST = r'''/*
+ * NAME's tests (docs/modules.md, "Testing"): run on this computer with `jimos module test DIR`. The offset swings
+ * both ways within the depth, is nothing with no depth, and is the same however the time is cut into calls.
+ */
+#include "jim/engines/NAME.h"
+#include "support/test.h"
+
+static uint64_t memory[16];
+
+static void *fresh(q15 depth)
+{
+    CHECK(jim_engine_NAME.state_size <= sizeof memory);
+    for (uint32_t i = 0; i < sizeof memory / sizeof memory[0]; i++) {
+        memory[i] = 0;
+    }
+    const jim_module_config config = { .max_frames = 64u }; /* no log here: jim_log checks for null */
+    jim_engine_NAME.init(memory, &config);
+    const jim_event fast = { 0, JIM_EVENT_PARAM, 0, 0, NAME_UPPER_PARAM_RATE, Q15_MAX };
+    const jim_event deep = { 0, JIM_EVENT_PARAM, 0, 0, NAME_UPPER_PARAM_DEPTH, depth };
+    jim_engine_NAME.handle_event(memory, &fast);
+    jim_engine_NAME.handle_event(memory, &deep);
+    return memory;
+}
+
+static void swings_within_its_depth(void)
+{
+    void *s = fresh(16384);
+    int32_t low = 0, high = 0;
+    for (int i = 0; i < 300; i++) { /* 9600 frames: two cycles at 10 Hz */
+        const q15 v = jim_engine_NAME.modulate(s, 32);
+        low = v < low ? v : low;
+        high = v > high ? v : high;
+    }
+    CHECK(high > 15000 && high <= 16384);
+    CHECK(low < -15000 && low >= -16384);
+}
+
+static void nothing_without_depth(void)
+{
+    void *s = fresh(0);
+    for (int i = 0; i < 300; i++) {
+        CHECK_EQ_I(jim_engine_NAME.modulate(s, 32), 0);
+    }
+}
+
+static void the_same_however_it_is_called(void)
+{
+    void *s = fresh(Q15_MAX);
+    (void)jim_engine_NAME.modulate(s, 64);
+    const q15 whole = jim_engine_NAME.modulate(s, 64);
+    s = fresh(Q15_MAX);
+    q15 pieces = 0;
+    for (int i = 0; i < 4; i++) {
+        pieces = jim_engine_NAME.modulate(s, 32);
+    }
+    CHECK_EQ_I(pieces, whole);
+}
+
+int main(void)
+{
+    RUN(swings_within_its_depth);
+    RUN(nothing_without_depth);
+    RUN(the_same_however_it_is_called);
+    return test_summary();
+}
+'''
+
+CLOCK = r'''/*
+ * NAME: a JimOS clock, from `jimos module new --kind clock` (docs/modules.md, "Your first module"). Yours to change.
+ *
+ * A clock is the tempo key's page and the click. The tempo itself is the core's (the transport service, the
+ * capability "transport"): blue asks for a BPM more or less a detent, and the page shows what the state says,
+ * whoever set it. While the transport plays, process() gives a short click on every beat, found from the clock's
+ * ticks (96 a beat: jim/dsp/tick.h), at the same frame whatever the block size; the core adds it to the master.
+ * It says hello in JimOS's log (config->log, the capability "log").
+ */
+#include "jim/engines/NAME.h"
+
+#include "jim/dsp/tick.h"
+#include "jim/gfx.h"
+
+#define CLICK_FRAMES 220u /* 5 ms */
+
+typedef struct NAME_state {
+    const jim_log_service *log;             /* the core's tables (not into this state): kept from init */
+    const jim_transport_service *transport;
+    jim_tick_reader reader;
+    uint32_t click_left; /* frames of the click still to come */
+    q15 level;
+} NAME_state;
+
+static JIM_COLD void init(void *state, const jim_module_config *config)
+{
+    NAME_state *s = state;
+    s->log = config->log;
+    s->transport = config->transport;
+    s->level = jim_engine_NAME.params[NAME_UPPER_PARAM_LEVEL].initial;
+    jim_log(s->log, JIM_LOG_INFO, "hello from NAME");
+}
+
+static void handle_event(void *state, const jim_event *event)
+{
+    NAME_state *s = state;
+    if (event->type == JIM_EVENT_TURN && event->param == NAME_UPPER_PARAM_TEMPO && s->transport) {
+        const int32_t now = s->transport->state->tempo_x100; /* ask from the state; the core keeps it in range */
+        (void)jim_transport_tempo(s->transport, (uint32_t)(now + event->value * 100));
+    } else if (event->type == JIM_EVENT_PARAM && event->param == NAME_UPPER_PARAM_LEVEL) {
+        s->level = event->value < 0 ? 0 : event->value;
+    }
+}
+
+static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
+                    uint32_t frames)
+{
+    (void)in_left, (void)in_right;
+    NAME_state *s = state;
+    const jim_clock *clock = s->transport ? &s->transport->state->clock : 0;
+    uint32_t ticks[4], at[4], next = 0;
+    const uint32_t n = clock ? jim_tick_read(&s->reader, clock->tick, clock->tick_fraction,
+                                             clock->frames_per_tick_q16, frames, ticks, at, 4) : 0u;
+    const q31 loud = q15_to_q31(s->level) >> 2;
+    for (uint32_t i = 0; i < frames; i++) {
+        if (next < n && at[next] == i) { /* a tick starts on this frame: every 96th is a beat */
+            s->click_left = clock->running && ticks[next] % JIM_PPQN == 0u ? CLICK_FRAMES : s->click_left;
+            next++;
+        }
+        q31 v = 0;
+        if (s->click_left) { /* a square wave, 16 frames up and 16 down: 1378 Hz */
+            v = (s->click_left-- & 16u) ? loud : -loud;
+        }
+        out_left[i] = v;
+        out_right[i] = v;
+    }
+}
+
+/* The tempo in words ("120.0"), from the core's state; the level the host's way. */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
+{
+    const NAME_state *s = state;
+    if (param != NAME_UPPER_PARAM_TEMPO || !s->transport || max < 8u) {
+        return -2;
+    }
+    const int32_t tempo = s->transport->state->tempo_x100; /* one field: whole, even as the audio path publishes */
+    char n[12];
+    jim_decimal(n, tempo / 100);
+    jim_str_copy(text, (int)max, n);
+    jim_str_append(text, (int)max, ".");
+    jim_decimal(n, tempo % 100 / 10);
+    jim_str_append(text, (int)max, n);
+    return (tempo - 4000) * 1000 / 26000; /* 40 to 300 BPM */
+}
+
+const jim_module jim_engine_NAME = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_CLOCK,
+    .id = "NAME_ID",
+    .name = "NAME",
+    .state_size = sizeof(NAME_state),
+    .state_align = _Alignof(NAME_state),
+    .endless = 1u << NAME_UPPER_PARAM_TEMPO, /* the tempo is the core's: a turn asks, the host keeps no value */
+    .params = { [NAME_UPPER_PARAM_TEMPO] = { "tempo", 0 }, [NAME_UPPER_PARAM_LEVEL] = { "click", 16384 },
+                { "-", 0 }, { "-", 0 } },
+    .help = { "the tempo, and a click on each beat" },
+    .init = init,
+    .handle_event = handle_event,
+    .process = process,
+    .show = show,
+};
+'''
+
+CLOCK_TEST = r'''/*
+ * NAME's tests (docs/modules.md, "Testing"): run on this computer with `jimos module test DIR`. The transport is the
+ * test's own table (a state it sets, requests it notes): a turn asks for the tempo; the click sounds on a beat
+ * while the transport plays, and not while it is stopped.
+ */
+#include "jim/engines/NAME.h"
+#include "support/test.h"
+#include "support/transport_quiet.h"
+
+static uint64_t memory[16];
+static jim_transport_status song;
+static uint32_t asked; /* the tempo last asked for */
+
+static int take_tempo(const jim_transport_service *t, uint32_t bpm_x100)
+{
+    (void)t;
+    asked = bpm_x100;
+    return 0;
+}
+
+static void *fresh(void)
+{
+    static jim_transport_service transport = JIM_TRANSPORT_QUIET(&song);
+    transport.set_tempo = take_tempo;
+    CHECK(jim_engine_NAME.state_size <= sizeof memory);
+    for (uint32_t i = 0; i < sizeof memory / sizeof memory[0]; i++) {
+        memory[i] = 0;
+    }
+    song = (jim_transport_status){ .tempo_x100 = 12000 };
+    song.clock.frames_per_tick_q16 = 15052800u; /* 120 BPM: 229.6875 frames a tick */
+    song.clock.beats_per_bar = 4;
+    asked = 0;
+    const jim_module_config config = { .max_frames = 64u, .transport = &transport };
+    jim_engine_NAME.init(memory, &config);
+    return memory;
+}
+
+static void a_turn_asks_for_the_tempo(void)
+{
+    void *s = fresh();
+    const jim_event up = { 0, JIM_EVENT_TURN, 0, 0, NAME_UPPER_PARAM_TEMPO, 3 };
+    jim_engine_NAME.handle_event(s, &up);
+    CHECK_EQ_I(asked, 12300);
+}
+
+/* Two blocks, the second starting in tick `tick` (the first in the tick before it): the second's peak. */
+static q31 peak_at(uint32_t tick, uint8_t running)
+{
+    static q31 left[64], right[64];
+    void *s = fresh();
+    song.clock.running = running;
+    song.clock.tick = tick - 1u;
+    jim_engine_NAME.process(s, 0, 0, left, right, 64);
+    song.clock.tick = tick;
+    jim_engine_NAME.process(s, 0, 0, left, right, 64);
+    q31 peak = 0;
+    for (uint32_t i = 0; i < 64; i++) {
+        peak = left[i] > peak ? left[i] : peak;
+    }
+    return peak;
+}
+
+static void a_click_on_the_beat(void)
+{
+    CHECK(peak_at(96, 1) > Q31_MAX / 100); /* tick 96 starts the second beat */
+    CHECK_EQ_I(peak_at(95, 1), 0);         /* not a beat */
+    CHECK_EQ_I(peak_at(96, 0), 0);         /* stopped */
+}
+
+int main(void)
+{
+    RUN(a_turn_asks_for_the_tempo);
+    RUN(a_click_on_the_beat);
+    return test_summary();
+}
+'''
+
+UTILITY = r'''/*
+ * NAME: a JimOS utility, from `jimos module new --kind utility` (docs/modules.md, "Your first module"). Yours to
+ * change.
+ *
+ * A utility is a page about the unit itself, in settings (shift + help) under "utilities". No audio: it has no
+ * process(), and every callback runs in the main loop. Its state is fresh each time the page opens (zeroed, then
+ * init). While it is open every turn comes as JIM_EVENT_TURN with its detents (the host keeps no values), and the
+ * core draws its named parameters as the kit's blocks with the words show() gives (a draw() of its own would have
+ * the whole screen). This one counts blue's detents, and says hello in JimOS's log each time it opens (config->log,
+ * the capability "log" in module.json).
+ */
+#include "jim/engines/NAME.h"
+
+#include "jim/gfx.h"
+
+typedef struct NAME_state {
+    const jim_log_service *log; /* the core's table (not into this state): kept from init */
+    int32_t turns;              /* blue's detents since the page opened */
+} NAME_state;
+
+static JIM_COLD void init(void *state, const jim_module_config *config)
+{
+    NAME_state *s = state;
+    s->log = config->log;
+    jim_log(s->log, JIM_LOG_INFO, "hello from NAME");
+}
+
+static JIM_COLD void handle_event(void *state, const jim_event *event)
+{
+    NAME_state *s = state;
+    if (event->type == JIM_EVENT_TURN && event->param == NAME_UPPER_PARAM_TURNS) {
+        s->turns += event->value;
+    }
+}
+
+/* The count in words; no gauge. */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
+{
+    const NAME_state *s = state;
+    if (param != NAME_UPPER_PARAM_TURNS || max < 12u) {
+        return -2;
+    }
+    jim_decimal(text, s->turns);
+    return -1;
+}
+
+const jim_module jim_engine_NAME = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_UTILITY,
+    .id = "NAME_ID",
+    .name = "NAME",
+    .state_size = sizeof(NAME_state),
+    .state_align = _Alignof(NAME_state),
+    .params = { [NAME_UPPER_PARAM_TURNS] = { "turns", 0 } },
+    .help = { "counts blue's detents" },
+    .init = init,
+    .handle_event = handle_event,
+    .show = show,
+};
+'''
+
+UTILITY_TEST = r'''/*
+ * NAME's tests (docs/modules.md, "Testing"): run on this computer with `jimos module test DIR`. A page with no
+ * audio: its turns are counted, and shown in words.
+ */
+#include "jim/engines/NAME.h"
+#include "support/test.h"
+
+static uint64_t memory[8];
+
+static void counts_its_turns(void)
+{
+    CHECK(jim_engine_NAME.state_size <= sizeof memory);
+    const jim_module_config config = { .max_frames = 64u }; /* no log here: jim_log checks for null */
+    jim_engine_NAME.init(memory, &config);
+    const jim_event up = { 0, JIM_EVENT_TURN, 0, 0, NAME_UPPER_PARAM_TURNS, 5 };
+    const jim_event down = { 0, JIM_EVENT_TURN, 0, 0, NAME_UPPER_PARAM_TURNS, -2 };
+    jim_engine_NAME.handle_event(memory, &up);
+    jim_engine_NAME.handle_event(memory, &down);
+    char text[16];
+    CHECK_EQ_I(jim_engine_NAME.show(memory, NAME_UPPER_PARAM_TURNS, text, sizeof text), -1);
+    CHECK(text[0] == '3' && text[1] == 0);
+    CHECK(jim_engine_NAME.process == 0); /* a utility has no audio */
+}
+
+int main(void)
+{
+    RUN(counts_its_turns);
+    return test_summary();
+}
+'''
+
+PLAY_STYLE = r'''/*
+ * NAME: a JimOS play style for the STYLE_CHANNEL channel, from `jimos module new --kind STYLE_KIND`
+ * (docs/modules.md, "The services", `play-style`). Yours to change.
+ *
+ * The page on T2 in STYLE_CHANNEL mode. A channel's play style is the core's state, the same for every instrument put
+ * on the channel and saved with the sound. This page shows four of its settings:
+ * STYLE_SHOWS.
+ * It asks for a change at each turn (the play-style service, the capability "play-style") and keeps no setting
+ * itself, so it always shows what the state says and another play style can take its place. No audio: it has no
+ * process().STYLE_MORE It says hello in JimOS's log (config->log, the capability "log").
+ */
+#include "jim/engines/NAME.h"
+
+#include "jim/gfx.h"
+
+#define FIRST STYLE_FIRST /* the encoders are the channel's settings FIRST to FIRST + 3 */
+#define DETENT 328 /* a detent: 1 % of a setting's 0 to 32767 */
+
+typedef struct NAME_state {
+    const jim_log_service *log;          /* the core's tables (not into this state): kept from init */
+    const jim_play_style_service *style;
+} NAME_state;
+
+static JIM_COLD void init(void *state, const jim_module_config *config)
+{
+    NAME_state *s = state;
+    s->log = config->log;
+    s->style = config->play_style;
+    jim_log(s->log, JIM_LOG_INFO, "hello from NAME");
+}
+
+static JIM_COLD void handle_event(void *state, const jim_event *event)
+{
+    NAME_state *s = state;
+    if (event->type == JIM_EVENT_TURN && s->style && event->param < JIM_ENCODERS) {
+        const int32_t now = s->style->state->setting[FIRST + event->param]; /* ask from the state, never a copy */
+        (void)jim_play_style_set(s->style, FIRST + event->param, now + event->value * DETENT); /* kept in range */
+    }
+}
+
+/* A block's words: the setting as the state has it, 0 to 100, and its gauge at the same place. */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
+{
+    const NAME_state *s = state;
+    if (!s->style || param >= JIM_ENCODERS || max < 12u) {
+        return -2;
+    }
+    const int32_t value = s->style->state->setting[FIRST + param];
+    jim_decimal(text, (value * 100 + Q15_MAX / 2) / Q15_MAX);
+    return (int)(value * 1000 / Q15_MAX);
+}
+
+const jim_module jim_engine_NAME = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = STYLE_C_KIND,
+    .id = "NAME_ID",
+    .name = "NAME",
+    .state_size = sizeof(NAME_state),
+    .state_align = _Alignof(NAME_state),
+    .endless = 0xFu, /* every value is the core's: a turn asks for a change, the host keeps none */
+    .params = { STYLE_PARAMS },
+    .help = { "STYLE_HELP" },
+    .init = init,
+    .handle_event = handle_event,
+    .show = show,
+};
+'''
+
+PLAY_STYLE_TEST = r'''/*
+ * NAME's tests (docs/modules.md, "Testing"): run on this computer with `jimos module test DIR`, against a play style
+ * as a host without the core keeps it (jim/play_style_host.h). A turn asks for a change of the channel's setting;
+ * the page shows what the state says, also when something else changed it.
+ */
+#include "jim/engines/NAME.h"
+#include "jim/play_style_host.h"
+#include "support/test.h"
+
+#define FIRST STYLE_FIRST /* the page's first setting */
+
+static uint64_t memory[8];
+static jim_play_style_host style;
+
+static void *fresh(void)
+{
+    CHECK(jim_engine_NAME.state_size <= sizeof memory);
+    jim_play_style_host_init_for(&style, jim_engine_NAME.kind);
+    const jim_module_config config = { .max_frames = 64u, .play_style = &style.service };
+    jim_engine_NAME.init(memory, &config);
+    return memory;
+}
+
+static void a_turn_asks_for_a_change(void)
+{
+    void *s = fresh();
+    jim_play_style_host_set(&style, FIRST + 1u, 16384);
+    const jim_event up = { 0, JIM_EVENT_TURN, 0, 0, 1, 10 };
+    jim_engine_NAME.handle_event(s, &up);
+    CHECK_EQ_I(style.state.setting[FIRST + 1u], 16384 + 3280);
+    const jim_event far = { 0, JIM_EVENT_TURN, 0, 0, 1, -200 };
+    jim_engine_NAME.handle_event(s, &far);
+    CHECK_EQ_I(style.state.setting[FIRST + 1u], 0); /* the core keeps a value in range */
+}
+
+static void it_shows_the_state(void)
+{
+    void *s = fresh();
+    char text[16];
+    jim_play_style_host_set(&style, FIRST, Q15_MAX); /* as a sound loaded would: not this page's doing */
+    CHECK_EQ_I(jim_engine_NAME.show(s, 0, text, sizeof text), 1000);
+    CHECK(text[0] == '1' && text[1] == '0' && text[2] == '0' && text[3] == 0);
+    CHECK(jim_engine_NAME.process == 0); /* a play style has no audio */
+}
+
+int main(void)
+{
+    RUN(a_turn_asks_for_a_change);
+    RUN(it_shows_the_state);
+    return test_summary();
+}
+'''
+
+# ---- the scaffold of each type (docs/modules.md, "The manifest by type") ----
+#
+# Kinds that share a shape share a template: `changes` are the (old, new) pairs that make the template this kind's
+# (its header's line, its descriptor's kind, the service it asks). `params`: its header's enum. Every scaffold declares
+# the capability "log" and says hello through it.
+SYNTH_FIRST = ' * NAME: a JimOS synth, from `jimos module new` (docs/modules.md, "Your first module"). Yours to change.\n'
+EFFECT_FIRST = ' * NAME: a JimOS effect, from `jimos module new` (docs/modules.md, "Your first module"). Yours to change.\n'
+INSTRUMENT_PARAMS = ("CUTOFF", "RESONANCE", "RELEASE", "LEVEL")
+EFFECT_PARAMS = ("TONE", "MIX", "LEVEL", "BALANCE")
+EFFECT_LISTED = """    .kind = JIM_MODULE_EFFECT,
+    .listed = { 0, 0, NAME_UPPER_PARAM_MIX + 1u }, /* the effects list shows its mix, on white */
+"""
+
+
+def play_style(kind: str, channel: str, first: int, shows: str, params: str, more: str) -> dict:
+    changes = (("STYLE_CHANNEL", channel), ("STYLE_KIND", kind), ("STYLE_SHOWS", shows), ("STYLE_MORE", more),
+               ("STYLE_FIRST", f"{first}u"), ("STYLE_C_KIND", "JIM_MODULE_" + kind.upper().replace("-", "_")),
+               ("STYLE_PARAMS", params), ("STYLE_HELP", f"the {channel} channel's play style"))
+    return dict(source=PLAY_STYLE, test=PLAY_STYLE_TEST, params=(), capabilities=("log", "play-style"),
+                about=f"A page for the {channel} channel's play style: four of its settings, shown and changed. A "
+                      "starting point.",
+                changes=changes, test_changes=(("STYLE_FIRST", f"{first}u"),))
+
+
+SCAFFOLDS = {
+    "synth": dict(source=SYNTH, test=SYNTH_TEST, params=INSTRUMENT_PARAMS, capabilities=("log",),
+                  about="A saw through a lowpass filter with an envelope: a starting point."),
+    "drum": dict(source=SYNTH, test=SYNTH_TEST, params=INSTRUMENT_PARAMS, capabilities=("log",),
+                 about="A saw through a lowpass filter with an envelope, on the drum channel: a starting point.",
+                 changes=((SYNTH_FIRST,
+                           " * NAME: a JimOS drum, from `jimos module new --kind drum` (docs/modules.md, \"Your first "
+                           "module\"). Yours to\n * change.\n *\n * A drum is the drum channel's instrument: the "
+                           "keyboard's 24 keys are its notes 36 to 59. Here each key plays the\n * voice below at "
+                           "its pitch; a drum kit would give each key its own sound.\n"),
+                          ("    .kind = JIM_MODULE_SYNTH,", "    .kind = JIM_MODULE_DRUM,"))),
+    "effect": dict(source=EFFECT, test=EFFECT_TEST, params=EFFECT_PARAMS, capabilities=("log",),
+                   about="A tone control, a dry/wet mix and a level: a starting point."),
+    "input": dict(source=EFFECT, test=EFFECT_TEST, params=EFFECT_PARAMS, capabilities=("log", "input"),
+                  about="The line input through a tone control, a mix and a level: a starting point.",
+                  changes=((EFFECT_FIRST,
+                            " * NAME: a JimOS input, from `jimos module new --kind input` (docs/modules.md, \"Your "
+                            "first module\"). Yours to\n * change.\n *\n * An input is the input channel's source "
+                            "(the mic key; shift + mic chooses it). It asks the core for the platform's\n * input "
+                            "it wants (the input service, the capability \"input\": here the line in), which then "
+                            "arrives as its\n * process()'s input, and gives the channel what it makes of it.\n"),
+                           (EFFECT_LISTED, "    .kind = JIM_MODULE_INPUT,\n"),
+                           ("    q31 lowpass[2];             /* left, right */",
+                            "    const jim_input_service *input;\n    q31 lowpass[2];             /* left, right */"),
+                           ("    s->log = config->log;\n",
+                            "    s->log = config->log;\n    s->input = config->input;\n"
+                            "    (void)jim_input_route(s->input, JIM_ROUTE_LINE); /* asked at init, and when its "
+                            "page is shown */\n"),
+                           ("        s->values[event->param] = event->value < 0 ? 0 : event->value;\n    }\n",
+                            "        s->values[event->param] = event->value < 0 ? 0 : event->value;\n"
+                            "    } else if (event->type == JIM_EVENT_SHOWN && event->value) {\n"
+                            "        (void)jim_input_route(s->input, JIM_ROUTE_LINE);\n    }\n"))),
+    "master-secondary": dict(
+        source=EFFECT, test=EFFECT_TEST, params=EFFECT_PARAMS, capabilities=("log",),
+        about="A tone control, a dry/wet mix and a level on the master, after its effects: a starting point.",
+        changes=((EFFECT_FIRST,
+                  " * NAME: a JimOS master secondary, from `jimos module new --kind master-secondary` "
+                  "(docs/modules.md, \"The master\n * secondary\"). Yours to change.\n *\n * A master secondary is "
+                  "mixer mode's T2. Its process() is on the master's sound, after the master's effects and\n * "
+                  "before the output (without one it would be a page only).\n"),
+                 (EFFECT_LISTED, "    .kind = JIM_MODULE_MASTER_SECONDARY,\n"))),  # no `listed`: in no effects list
+    "note": dict(source=NOTE, test=NOTE_TEST, params=("INTERVAL",), capabilities=("log",),
+                 about="A note effect: every note played, and a second note above it. A starting point."),
+    "modulator": dict(source=MODULATOR, test=MODULATOR_TEST, params=("RATE", "DEPTH"), capabilities=("log",),
+                      about="A triangle wave that moves another module's parameter: a starting point."),
+    "clock": dict(source=CLOCK, test=CLOCK_TEST, params=("TEMPO", "LEVEL"), capabilities=("log", "transport"),
+                  about="The tempo's page and a click on each beat: a starting point."),
+    "utility": dict(source=UTILITY, test=UTILITY_TEST, params=("TURNS",), capabilities=("log",),
+                    about="A page in settings that counts an encoder's turns: a starting point."),
+    "synth-play-style": play_style(
+        "synth-play-style", "synth", 4, "the play mode, glide, unison's detune and the bend range",
+        '{ "play mode", 0 }, { "glide", 0 }, { "unison", 0 }, { "bend range", 0 }',
+        " The channel's envelope is a curve a synth play style may supply too\n * (jim/dsp/curve.h; modules/swell "
+        "is the example): this one leaves the curve as it is.\n *"),
+    "drum-play-style": play_style(
+        "drum-play-style", "drum", 0, "the dynamic envelope over each hit, as its attack, middle and release levels "
+        "and the plateau's place", '{ "attack", 0 }, { "middle", 0 }, { "release", 0 }, { "region", 0 }', ""),
+}
+NO_SCAFFOLD = {
+    "tape": "a multitrack is the tape itself (the tracks service, big memory, its keys and its own screen): start "
+            "from JimOS's own, modules/tape",
+    "mixer": "it mixes the multitrack's tracks through the tracks service, with its own screen: start from JimOS's "
+             "own, modules/mixer",
+    "recorder": "it keeps a recording longer than its memory through the album service: start from JimOS's own, "
+                "modules/recorder",
+}
 
 VERBS = {"new": cmd_new, "build": cmd_build, "test": cmd_test, "push": cmd_push, "info": cmd_info}
 

@@ -12535,3 +12535,56 @@ settings being the same four (E296).
 **Result.** The unit plays the curve, the voice count, key tracking, the tuning, note priority and glide's options
 as the simulator does, and a play style written outside the core changes the envelope of an instrument that knows
 nothing of it. Audio late 0. Open: sink's 3 to 4 per mille, and velocity from a MIDI keyboard.
+
+## E321: A scaffold for every type an author writes (2026-12-09, author-experience lane)
+
+**The question.** `jimos module new NAME --kind` wrote a synth, an effect or a master secondary. An author of a
+note module, a modulator, a clock, a utility or a play style started from JimOS's own module and cut it down.
+
+**Built** (`tools/jimos_module_sdk.py`, `SCAFFOLDS`: one table, the type's manifest words, its parameters and its
+template). Eleven types from six templates:
+
+| `--kind` | Template | What it does | Source, test (lines) |
+|---|---|---|---|
+| synth | synth | a saw through a low-pass with an envelope, four parameters (as before) | 176, 90 |
+| drum | synth, the type changed | the same on the drum channel | 180, 90 |
+| effect | effect | a tone control, a dry/wet mix and a level (as before) | 130, 89 |
+| input | effect, the type changed | the same on the line input, asked for through the input service | 139, 89 |
+| master-secondary | effect, the type changed | the same on the master's sound, after its effects | 133, 89 |
+| note | note | every note played, and a second note above it | 112, 58 |
+| modulator | modulator | a triangle wave that moves another module's parameter | 76, 65 |
+| clock | clock | the tempo's page and a click on each beat (the transport service) | 101, 75 |
+| utility | utility | a page in settings that counts an encoder's turns | 59, 29 |
+| synth-play-style | play style | four of the channel's play-style settings, shown and changed (that service) | 68, 51 |
+| drum-play-style | play style, the channel changed | the same for the drum's four | 66, 51 |
+
+Each: declares `log` (and only what else its type needs), says one line at `init` through the log service, has a
+test of its own (`tests/test_NAME.c`), and holds no capability it doesn't use. `jimos module new` for **tape, mixer
+and recorder** says why not and where to start (`modules/tape`, `modules/mixer`, `modules/recorder`): each is a
+whole part of the instrument written against the tracks and album services, a "minimal" one is several hundred
+lines, and those services are changing this week (the tape lane).
+
+**Checked.**
+- `jimos sdk check` (scripts/check.sh's Blackfin part): exports the SDK into a temporary folder and, with only its
+  `bin/jimos-module`, scaffolds all eleven, builds each for the unit (the code check included) and reads the file
+  back: its type, its capabilities, isolated. 1.0 s for eleven, side by side (1.2 to 1.5 s for three before).
+- `tests/test_module_scaffold.py` (ctest, one test a type, `test_module_scaffold_KIND`): scaffolds it, runs its own
+  test, pushes it into a simulator's watched folder and plays it in a session: `loaded com.example.NAME (sim),
+  isolated`, its log line, chosen from its type's list as an owner chooses it, its page's blocks, and where the
+  type has something to hear or see, that: the synth and the drum sound and fall silent, the note module's notes
+  end, the master secondary at its level's bottom silences the synth, the clock (the only one installed, so it has
+  the tempo key) sets the tempo and clicks while the tape plays, a play style's turn changes the core's setting
+  and the page shows it. The modulator's session stops at its page: that it moves a parameter is in its own test
+  only. 2.1 to 3.5 s each, side by side; ctest's wall time is its longest test's, as before.
+
+**Found on the way** (not changed here: `core/`, for the owner or the lane that holds it):
+- **A note module, a modulator, a clock and an input need a `process()` that does nothing and four parameter
+  names**, two or more of them "-": the core refuses a descriptor without (`audio.c`, `refusal()`). ADR 0020's
+  "controls without placeholders" isn't built. The scaffolds carry the empty function and the names, each with a
+  comment.
+- **A utility's blocks drawn by the kit aren't recorded for `expect ui`** (the core draws them with recording
+  off), so the utility's session compares two screenshots instead.
+- **The catalogue holds 32 modules that aren't instruments**: with JimOS's default set installed, about five more
+  from an author and the next is refused ("its list is full").
+- The synth and the effect are 176 and 130 lines: more than a minute's reading. They are as they were; the new
+  ones are 59 to 112.

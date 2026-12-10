@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""The module SDK's scaffold, end to end in the simulator (ADR 0020; docs/modules.md, "Your first module"; E241).
+"""The module SDK's scaffold of one type, end to end in the simulator (ADR 0020; docs/modules.md, "Your first module";
+E241, E321).
 
 In a temporary folder, outside the tree: an SDK exported for the host (tools/jimos_sdk.py, from this build's libraries),
-then `jimos-module new` for a synth and an effect, their own tests run (`jimos-module test`), both pushed into a folder
-(`jimos-module push --modules`), and a simulator watching it: the synth plays a note (sound), the effect added to the
-synth's effects passes it (sound, through it), each says hello through the log service with its id (ADR 0020's first
-service: isolated, so through the call's queue), and the effect's level reads in its own words (show).
+then `jimos-module new NAME --kind KIND`, its own tests run (`jimos-module test`), the module pushed into a folder
+(`jimos-module push --modules`), and a simulator watching it: the module loads isolated, says hello through the log
+service with its id (ADR 0020's first service: isolated, so through the call's queue), is put at its type's place
+with the keys an owner would use, and does there what its type does (a synth sounds, an effect passes the sound, a
+clock clicks, a play style changes the core's setting...).
 
-  test_module_scaffold.py BUILD_HOST     (ctest gives the host build)
+  test_module_scaffold.py BUILD_HOST KIND     (ctest gives the host build; one test a type, so they run side by side)
+  test_module_scaffold.py BUILD_HOST          every type, one after the other
 """
 from __future__ import annotations
 
@@ -19,22 +22,40 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-SESSION = """# the scaffold's synth and effect, pushed (tests/test_module_scaffold.py)
+LIST = """down shift
+press {key}
+up shift
+"""
+# Each type: the module's name, the simulator's default set ("none": the OS with no modules, where the first module
+# installed of a type fills its place), and the session after the module has loaded. {id} is the module's id.
+KINDS = {
+    "synth": ("hum", "default", """instrument synth hum
 wait 100ms
-expect log loaded com.example.hum
-expect log loaded com.example.fx
-instrument synth hum
-wait 100ms
-expect log com.example.hum: hello from hum
+expect log {id}: hello from hum
 down synth
 up synth
 expect ui bar.crumbs == synth / hum
+expect ui block.enc1.label == cutoff
 down c4
 wait 500ms
 expect audio active
 up c4
 wait 3s
 expect audio silent
+"""),
+    "drum": ("thud", "default", """instrument drum thud
+wait 100ms
+expect log {id}: hello from thud
+press drum
+expect ui bar.crumbs == drum / thud
+down c4
+wait 500ms
+expect audio active
+up c4
+wait 3s
+expect audio silent
+"""),
+    "effect": ("fx", "default", """press synth
 down shift
 press t3
 up shift
@@ -43,18 +64,134 @@ turn enc4 40
 expect ui right.selected == fx
 press enc4
 wait 100ms
-expect log com.example.fx: hello from fx
+expect log {id}: hello from fx
 expect ui block.enc1.label == tone
 expect ui block.enc3 == x1.0
 down c4
 wait 500ms
 expect audio active
 up c4
-"""
+"""),
+    "input": ("wire", "default", LIST.format(key="mic") + """turn enc4 40
+expect ui list.selected == wire
+press enc4
+wait 100ms
+expect log os: input: wire
+expect log {id}: hello from wire
+expect ui bar.crumbs == input / wire
+expect ui block.enc3 == x1.0
+"""),
+    # on the master after its effects: at its level's bottom the synth is no longer heard
+    "master-secondary": ("last", "default", "press mixer\n" + LIST.format(key="t2") + """turn enc4 5
+expect ui list.selected == last
+press enc4
+wait 100ms
+expect log {id}: hello from last
+expect ui bar.crumbs == secondary / last
+expect ui block.enc3 == x1.0
+down c4
+wait 500ms
+expect audio active
+up c4
+turn enc3 -120
+expect ui block.enc3 == x0.0
+wait 3s
+down c4
+wait 500ms
+expect audio silent
+up c4
+"""),
+    # the keys reach the note effect, and the synth plays what it gives: the note, and its note-off
+    "note": ("fifth", "default", "press synth\n" + LIST.format(key="seq") + """turn enc4 5
+expect ui list.selected == fifth
+press enc4
+wait 100ms
+expect log {id}: hello from fifth
+expect ui bar.crumbs == sequencer / fifth
+expect ui block.enc1 == 7 st
+down c4
+wait 500ms
+expect audio active
+up c4
+wait 4s
+expect audio silent
+"""),
+    "modulator": ("wobble", "default", "press synth\n" + LIST.format(key="t4") + """press enc4
+turn enc4 5
+expect ui right.selected == wobble
+press enc4
+wait 100ms
+expect log {id}: hello from wobble
+expect ui block.enc1.label == rate
+expect ui block.enc2.label == depth
+expect ui block.enc3.label == target
+"""),
+    # the only clock installed fills the tempo key's place; its turn asks the transport; its click sounds on the beat
+    # (5 ms every 480 ms at 125 BPM: the session's clock is virtual, so the wait lands 40 ms after one every time)
+    "clock": ("tick", "none", """expect log source: tick
+expect log {id}: hello from tick
+press tempo
+expect ui bar.crumbs == tempo / tick
+expect ui block.enc1 == 120.0
+turn enc1 5
+wait 100ms
+expect ui block.enc1 == 125.0
+expect audio silent
+press play
+wait 240ms
+expect audio active
+press stop
+wait 1s
+expect audio silent
+"""),
+    # a utility's blocks aren't recorded for `expect ui` (core/os/src/os.c, draw_utility_blocks), so its count is
+    # checked as pixels: the page before the turn and after it differ (one() compares the two screenshots)
+    "utility": ("count", "default", LIST.format(key="help") + """turn enc4 4
+press enc4
+expect ui bar.crumbs == settings / utilities
+turn enc4 20
+expect ui list.selected == count
+press enc4
+wait 400ms
+expect ui bar.crumbs == utilities / count
+expect log {id}: hello from count
+expect visible
+screenshot before.png
+turn enc1 3
+wait 100ms
+screenshot after.png
+"""),
+    # the page shows the core's setting and asks for its change: the state follows, and the page shows the state
+    "synth-play-style": ("style", "default", "press synth\n" + LIST.format(key="t2") + """turn enc4 5
+expect ui list.selected == style
+press enc4
+wait 100ms
+expect log {id}: hello from style
+expect ui bar.crumbs == synth / style
+expect ui block.enc2.label == glide
+expect ui block.enc2 == 0
+turn enc2 10
+wait 100ms
+expect ui block.enc2 == 10
+"""),
+    "drum-play-style": ("hits", "default", "press drum\n" + LIST.format(key="t2") + """turn enc4 5
+expect ui list.selected == hits
+press enc4
+wait 100ms
+expect log {id}: hello from hits
+expect ui bar.crumbs == drum / hits
+expect ui block.enc1.label == attack
+expect ui block.enc1 == 100
+turn enc1 -10
+wait 100ms
+expect ui block.enc1 == 90
+"""),
+}
 
 
-def main(argv: list[str]) -> int:
-    host = Path(argv[1]).resolve() if len(argv) > 1 else ROOT / "build" / "host"
+def one(host: Path, kind: str) -> int:
+    name, seed, session = KINDS[kind]
+    module_id = f"com.example.{name}"
     spec = importlib.util.spec_from_file_location("jimos_sdk", ROOT / "tools" / "jimos_sdk.py")
     jimos_sdk = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(jimos_sdk)
@@ -65,24 +202,38 @@ def main(argv: list[str]) -> int:
             return 1
         tool = [sys.executable, "-I", str(sdk / "tools" / "jimos_module_sdk.py")]
         watch = work / "watch"
-        steps = [["new", "hum", str(work / "hum")], ["new", "fx", "--kind", "effect", str(work / "fx")],
-                 ["test", str(work / "hum")], ["test", str(work / "fx")],
-                 ["push", str(work / "hum"), "--modules", str(watch)], ["push", str(work / "fx"), "--modules", str(watch)]]
-        for step in steps:
+        folder = work / name
+        for step in (["new", name, "--kind", kind, str(folder)], ["test", str(folder)],
+                     ["push", str(folder), "--modules", str(watch)]):
             if subprocess.run(tool + step).returncode != 0:
                 print(f"test_module_scaffold: jimos-module {' '.join(step)} failed")
                 return 1
         script = work / "scaffold.jss"
-        script.write_text(SESSION)
+        script.write_text(f"# the scaffold's {kind}, pushed (tests/test_module_scaffold.py)\n"
+                          + ("boot seed none\n" if seed == "none" else "") + "wait 100ms\n"
+                          + f"expect log loaded {module_id} (sim), isolated\n" + session.format(id=module_id))
         sim = host / "platform" / "sim" / "jimos-sim"
         done = subprocess.run([str(sim), "--modules", str(watch), "--script", str(script)], capture_output=True,
-                              text=True)
+                              text=True, cwd=work)
         if done.returncode != 0:
             sys.stdout.write(done.stdout[-4000:] + done.stderr[-4000:])
-            print("test_module_scaffold: the session failed")
+            print(f"test_module_scaffold: the {kind}'s session failed")
             return 1
-    print("test_module_scaffold: ok")
+        before, after = work / "before.png", work / "after.png"
+        if before.exists() and before.read_bytes() == after.read_bytes():
+            print(f"test_module_scaffold: the {kind}'s page didn't change with its turn")
+            return 1
+    print(f"test_module_scaffold: {kind}: ok")
     return 0
+
+
+def main(argv: list[str]) -> int:
+    host = Path(argv[1]).resolve() if len(argv) > 1 else ROOT / "build" / "host"
+    kinds = argv[2:] or list(KINDS)
+    if any(k not in KINDS for k in kinds):
+        print(f"test_module_scaffold: a type is one of {', '.join(KINDS)}")
+        return 2
+    return max(one(host, kind) for kind in kinds)
 
 
 if __name__ == "__main__":

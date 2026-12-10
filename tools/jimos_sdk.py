@@ -5,9 +5,10 @@ no JimOS source tree.
 usage:
   jimos sdk export [DIR]   the SDK into DIR (default build/sdk), from this tree's builds (made first if needed)
   jimos sdk path           where the default one is, exported first if it is missing or older than its sources
-  jimos sdk check          the default one current, then `jimos-module new` synth and effect in a temporary folder
-                           built for the unit with it (scripts/check.sh; tests/test_module_scaffold.py does the
-                           simulator's half)
+  jimos sdk check          the default one current; then one exported afresh into a temporary folder outside the tree,
+                           and with it alone `jimos-module new` for every type an author writes, each built for the
+                           unit and its file read back (scripts/check.sh; tests/test_module_scaffold.py does the
+                           simulator's half, a ctest a type)
 
 What DIR holds:
   bin/jimos-module          the SDK's command: new, build, test, push, info (tools/jimos_module_sdk.py)
@@ -17,7 +18,8 @@ What DIR holds:
   lib/exports.list          the same, reviewed and grouped by header with what each gives (core/os/exports.list)
   lib/stacks.json           each export's deepest stack in this JimOS's image, the stack each callback may take
                             (jim/modfile.h's JIM_MODFILE_STACKS), and the calls through the pointers a config gives
-                            (post, the log's write...): mkjmod's stack check without the image's call graph
+                            (a service's requests, the log's write...): mkjmod's stack check without the image's call
+                            graph
   host/lib/                 the libraries built for this computer (DSP, drawing, the UI kit), for a module's tests
   test/support/             the test support (test.h: CHECK, RUN, the golden hash; its runner)
   tools/                    mkjmod.py, check_stack.py, check_modules.py, jimos_module_sdk.py
@@ -53,7 +55,9 @@ TOOLS = ["mkjmod.py", "check_stack.py", "check_modules.py", "jimos_module_sdk.py
 SUPPORT = ["test.h", "test.c", "test_io_host.c", "transport_quiet.h"]
 README = """JimOS module SDK (docs/modules.md in JimOS, "Your first module")
 
-  bin/jimos-module new hum [--kind synth|effect|master-secondary] [DIR]   a working module to start from
+  bin/jimos-module new hum [--kind KIND] [DIR]   a working module to start from: a synth, or KIND (drum, effect,
+                                  input, master-secondary, note, modulator, clock, utility, synth-play-style,
+                                  drum-play-style)
   bin/jimos-module build DIR      DIR/build/ID-VERSION.jmod (the unit's) and .sim.jmod (the simulator's)
   bin/jimos-module test DIR       its tests/test_*.c on this computer
   bin/jimos-module push DIR       into the folder a running `jimos sim` watches: it loads at once
@@ -203,20 +207,47 @@ def ensure(out: Path = DEFAULT) -> Path:
 
 
 def check() -> int:
+    """The SDK alone builds every type's scaffold for the unit: exported afresh into a temporary folder outside the
+    tree, then, with nothing but that folder's bin/jimos-module (and the toolchain its sdk.json names), `new` and
+    `build` for each type, and `info` on the file `build` wrote: mkjmod's own checks of it (only the exports, no
+    hardware, the stack), then its kind and its capabilities read back from its header. The types side by side. (Each
+    type's own tests and its session in the simulator: tests/test_module_scaffold.py, a ctest a type.)"""
     import tempfile
-    sdk = ensure()
-    tool_cmd = [sys.executable, "-I", str(sdk / "tools" / "jimos_module_sdk.py")]
+    from concurrent.futures import ThreadPoolExecutor
+    ensure()
+    scaffolds = tool("jimos_module_sdk").SCAFFOLDS
+
+    def one(kind: str) -> str | None:
+        folder = work / kind
+        name = "a_" + kind.replace("-", "_")[:10]
+        capabilities = ", ".join(scaffolds[kind]["capabilities"])
+        jmod = folder / "build" / f"com.example.{name.replace('_', '-')}-0.1.0.jmod"
+        for step in (["new", name, "--kind", kind, str(folder)], ["build", str(folder)], ["info", str(jmod)]):
+            done = subprocess.run([str(work / "sdk" / "bin" / "jimos-module"), *step], capture_output=True, text=True,
+                                  cwd=work)
+            text = done.stdout + done.stderr
+            if done.returncode or (step[0] == "build" and "the unit's" not in text):
+                return f"jimos-module {step[0]} ({kind}) failed:\n{text}"
+        said = dict(line.split(None, 1) for line in done.stdout.splitlines() if len(line.split(None, 1)) == 2)
+        if (said.get("kind"), said.get("capabilities"), said.get("crc_ok"), said.get("privileged")) != \
+                (kind, capabilities, "True", "False"):
+            return f"jimos-module info ({kind}): not the file its manifest describes:\n{done.stdout}"
+        return None
+
     with tempfile.TemporaryDirectory(prefix="jimos-sdk-check-") as tmp:
-        for kind in ("synth", "effect", "master-secondary"):
-            folder = Path(tmp) / kind
-            name = "a_" + kind.split("-")[-1]
-            for step in (["new", name, "--kind", kind, str(folder)], ["build", str(folder)]):
-                done = subprocess.run(tool_cmd + step, capture_output=True, text=True)
-                if done.returncode:
-                    sys.stderr.write(done.stdout + done.stderr)
-                    return fail(f"jimos-module {step[0]} ({kind}) failed")
-            print(next(line for line in done.stdout.splitlines() if "the unit's" in line))
-    say("the scaffold's synth, effect and master secondary built for the unit outside the tree")
+        work = Path(tmp).resolve()
+        if ROOT in work.parents:
+            return fail(f"the temporary folder {work} is inside the tree: the check must run outside it")
+        status = export(work / "sdk")
+        if status:
+            return status
+        with ThreadPoolExecutor() as pool:
+            problems = [p for p in pool.map(one, scaffolds) if p]
+    if problems:
+        sys.stderr.write("\n".join(problems) + "\n")
+        return fail(f"{len(problems)} of the scaffold's {len(scaffolds)} types failed with the SDK alone")
+    say(f"the scaffold of each type ({', '.join(scaffolds)}) built for the unit and read back with the exported SDK "
+        "alone, outside the tree")
     return 0
 
 
