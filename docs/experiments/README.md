@@ -12059,3 +12059,15 @@ isolated (E288, E289)?
 test. No audio golden hash changed. The two play-style pages, the twelve instruments, the tape and the mixer all load
 isolated in the simulator sessions (the log's "loaded ... , isolated"). Goldens: stack-all.png (39 towers, the
 play-style pages among the synths and the drums).
+
+**On the unit** (one RAM run of `jimos-os-nostore`, gate record 54eceac4...; S5): the 39 modules load isolated from
+the image's copy, the two play-style pages among them. Synth mode's T2 shows the voice page (blue turned: attack 12
+ms), its shift layer the play mode (blue: mono), shift + T2 the list "play styles" with `voice` in use; drum mode's T2
+the dynamic envelope; mixer mode's T2 the EQ under "master bus / eq", shift + T2 the list "master / master bus" with
+`eq` in use. Screenshots read from the unit (`jimos screenshot --target device`), inputs sent with `jimos do`. The
+log after it: late 0, no fault, no crash record, 42 frames a second, the stack's least free 1524 bytes; the load with
+nothing playing 134 per mille (gears 13, the voice page 0, drumsynth 7, the envelope page 0, mic 13, tape 45, the
+master's eq 16, mixer 20, recorder 11, tempo 9), against 106 read from the installed image just before, whose setup
+had the library as the input and no line for the master's EQ: the two aren't the same setup, so this is a reading,
+not a comparison. Not heard: no note was played, so the play style's effect on the sound is confirmed only in the
+simulator and the Blackfin tests.
