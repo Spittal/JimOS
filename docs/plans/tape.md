@@ -376,3 +376,16 @@ The tape is full, too, at 2,048 chunks in use (the lanes' peaks table): a full s
 Where there is no storage (a test calling the module alone, `jimos-os-nostore`), the window is the whole tape, as
 today: every chunk has its slot for good, the tape is as long as the memory, and nothing is kept. One code path:
 the short tape is the long tape with every chunk loaded.
+
+### As built (E302, E303): where it differs from the above
+
+- The state says `room_kb` (the storage's free space in KB), not a count of chunks.
+- A fetch's `urgent` makes its reads larger (32 KB a pass); it doesn't jump the queue: the store answers in
+  order, and the tape asks one thing a pass, the nearest chunk first, so the queue is short.
+- The lanes' peaks are only those of the chunks in the window: a take whose chunks aren't in the memory is drawn
+  as a thin band. Reading every chunk's peaks at the start is not built.
+- The chunk numbers go to 32,768 (the pool's numbering), with a bitmap of those in use; the limit of 2,048 chunks
+  in use is not there: the storage's room is the limit ("storage full").
+- The simulator: `store slow MS`, `store fail`, `store well`; a restart is `module load` of the tape's
+  module file (a new state and memory).
+
