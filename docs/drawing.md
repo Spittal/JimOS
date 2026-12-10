@@ -7,6 +7,13 @@ covers how pictures should look and what makes them fast. The two go together.
 
 ## Style: what the owner chose
 
+**The UI kit is JimOS's look** (the owner, 2026-12-10). A page's values are the kit's blocks, a block an encoder
+(docs/plans/ui-kit.md, "Blocks"), and a module's own drawing is the picture above them: give `visual()` and `show()`
+and let the core draw the page, rather than a `draw()` that writes its own row of labels and values. Full art is the
+exception, not a second style: an engine whose whole screen is its picture (Gears, Bricks) may own the screen with
+`draw()`, and so may the system's own screens that aren't rows of encoders (the tape, the mixer, lists). Even then,
+words and values on it come from the kit.
+
 1. **Line art on black, anti-aliased, one drawing system.** Lines, curves and shapes are paths (`jim/path.h`): stroke
    or fill, smooth edges by exact area. No pixel-stepped lines, no second drawing system to maintain.
 2. **Lines 1.1 to 1.9 px wide.** In `JIM_SUB` units (1/16 px): fine detail 18 (1.1 px), ordinary lines 22 (1.4 px),
@@ -72,6 +79,7 @@ covers how pictures should look and what makes them fast. The two go together.
 
 ## A checklist for a new screen
 
+- Values in the kit's blocks (`show()`), your picture above them (`visual()`); `draw()` only for full art.
 - Strokes 1.1-1.9 px in the parts' encoder colours; fills only to hide things; rectangles for blocks.
 - Every curve at the fewest segments that look smooth at 3x; no extra tracing; nothing drawn that can't be seen.
 - Turning a control changes its part only; things appear and disappear by fading.
