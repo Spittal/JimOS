@@ -362,6 +362,462 @@ static void test_glide(void)
     CHECK_EQ_I(vs.voice[voice_of(&vs, 50)].pitch, 50 << 16);
 }
 
+/* ---- E293: the settings since ---- */
+
+static q15 choice_of(unsigned i, unsigned n)
+{
+    return (q15)(i * Q15_MAX / (n - 1u));
+}
+
+static void tick_all(jim_voices *vs)
+{
+    jim_voices_tick(vs);
+    for (unsigned i = 0; i < JIM_VOICES; i++) {
+        if (vs->voice[i].active) {
+            jim_voice_tick(vs, i);
+        }
+    }
+}
+
+/* The defaults are what the voices did before the settings were there: following them changes nothing, a note has
+ * its own velocity, its equal-tempered pitch, the curve as written. */
+static void test_defaults(void)
+{
+    jim_voices vs;
+    jim_voices_init(&vs);
+    CHECK_EQ_I(jim_voices_follow(&vs, jim_voice_initial, JIM_VOICE_SETTINGS), 0);
+    CHECK_EQ_I(vs.priority, JIM_VOICE_LAST);
+    CHECK_EQ_I(vs.glide_legato, 0);
+    CHECK_EQ_I(vs.glide_rate, 0);
+    CHECK_EQ_I(vs.shaped, 0);
+    CHECK_EQ_I(vs.tuned, 0);
+    CHECK_EQ_I(vs.count, JIM_VOICES);
+    for (unsigned n = 0; n < 128; n += 7) {
+        jim_voices_note_on(&vs, (uint8_t)n, (uint8_t)(n ? n : 1));
+        const jim_voice *v = &vs.voice[voice_of(&vs, (uint8_t)n)];
+        CHECK_EQ_I(v->velocity, (n ? n : 1) * 258);
+        CHECK_EQ_I(v->pitch, (int32_t)n << 16);
+        CHECK_EQ_I(v->increment, jim_pitch_increment((int32_t)n * 256));
+        CHECK_EQ_I(v->amp.speed, JIM_CURVE_SPEED_ONE);
+        CHECK_EQ_I(v->amp.stage, 1);
+    }
+}
+
+/* Mono's note priority: the lowest (or highest) held note sounds; a note that isn't it is held unheard, and heard
+ * when the one above it goes. */
+static void test_priority(void)
+{
+    jim_voices vs;
+    jim_voices_init(&vs);
+    set_mode(&vs, JIM_VOICE_MONO);
+    jim_voices_set(&vs, JIM_VOICE_PRIORITY, choice_of(JIM_VOICE_LOWEST, JIM_VOICE_PRIORITIES));
+    CHECK_EQ_I(vs.priority, JIM_VOICE_LOWEST);
+    jim_voices_note_on(&vs, 60, 100);
+    CHECK_EQ_I(jim_voice_take(&vs, 0), JIM_VOICE_STARTED | JIM_VOICE_TRIGGERED);
+    jim_voices_note_on(&vs, 64, 90); /* higher: held, unheard */
+    CHECK_EQ_I(vs.voice[0].note, 60);
+    CHECK_EQ_I(jim_voice_take(&vs, 0), 0);
+    CHECK_EQ_I(vs.voice[0].velocity, 100 * 258);
+    jim_voices_note_on(&vs, 55, 80); /* lower: it sounds */
+    CHECK_EQ_I(vs.voice[0].note, 55);
+    CHECK_EQ_I(jim_voice_take(&vs, 0), JIM_VOICE_TRIGGERED);
+    jim_voices_note_off(&vs, 64); /* an unheard one: nothing */
+    CHECK_EQ_I(jim_voice_take(&vs, 0), 0);
+    jim_voices_note_on(&vs, 64, 90);
+    jim_voices_note_off(&vs, 55); /* back to the lowest still held */
+    CHECK_EQ_I(vs.voice[0].note, 60);
+    jim_voices_note_off(&vs, 60);
+    CHECK_EQ_I(vs.voice[0].note, 64);
+    CHECK(vs.voice[0].held);
+    jim_voices_note_off(&vs, 64);
+    CHECK(!vs.voice[0].held);
+    CHECK_EQ_I(vs.depth, 0);
+
+    jim_voices_set(&vs, JIM_VOICE_PRIORITY, choice_of(JIM_VOICE_HIGHEST, JIM_VOICE_PRIORITIES));
+    CHECK_EQ_I(vs.priority, JIM_VOICE_HIGHEST);
+    jim_voices_note_on(&vs, 60, 100);
+    jim_voices_note_on(&vs, 55, 100);
+    CHECK_EQ_I(vs.voice[0].note, 60);
+    jim_voices_note_on(&vs, 67, 100);
+    CHECK_EQ_I(vs.voice[0].note, 67);
+    jim_voices_note_off(&vs, 67);
+    CHECK_EQ_I(vs.voice[0].note, 60);
+    jim_voices_note_off(&vs, 60);
+    CHECK_EQ_I(vs.voice[0].note, 55);
+    /* unison goes by it too */
+    jim_voices_note_off(&vs, 55);
+    set_mode(&vs, JIM_VOICE_UNISON_MODE);
+    jim_voices_note_on(&vs, 60, 100);
+    jim_voices_note_on(&vs, 50, 100);
+    for (unsigned i = 0; i < JIM_VOICE_UNISON; i++) {
+        CHECK_EQ_I(vs.voice[i].note, 60);
+    }
+}
+
+/* Glide only for a note played while another is held; and at a constant rate (an octave in the setting's time)
+ * instead of in a fixed time. */
+static void test_glide_options(void)
+{
+    jim_voices vs;
+    jim_voices_init(&vs);
+    set_mode(&vs, JIM_VOICE_MONO);
+    jim_voices_set(&vs, JIM_VOICE_GLIDE, 16384);
+    jim_voices_set(&vs, JIM_VOICE_GLIDE_WHEN, Q15_MAX);
+    CHECK_EQ_I(vs.glide_legato, 1);
+    jim_voices_note_on(&vs, 60, 100);
+    jim_voices_note_off(&vs, 60);
+    jim_voices_note_on(&vs, 72, 100); /* nothing held: a jump */
+    CHECK_EQ_I(vs.voice[0].pitch, 72 << 16);
+    jim_voices_note_on(&vs, 60, 100); /* 72 held: it glides */
+    CHECK_EQ_I(vs.voice[0].pitch, 72 << 16);
+    CHECK_EQ_I(vs.voice[0].target, 60 << 16);
+    jim_voices_note_off(&vs, 60);
+    jim_voices_note_off(&vs, 72);
+    set_mode(&vs, JIM_VOICE_POLY);
+    jim_voices_note_on(&vs, 48, 100); /* poly: nothing held, a jump */
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 48)].pitch, 48 << 16);
+    jim_voices_note_on(&vs, 50, 100); /* one held: from the last note */
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 50)].pitch, 48 << 16);
+
+    /* constant rate: the same step every tick, an octave in the shown time, two octaves in twice that */
+    int32_t octave_ticks = 0;
+    for (int octaves = 1; octaves <= 2; octaves++) {
+        jim_voices_init(&vs);
+        set_mode(&vs, JIM_VOICE_MONO);
+        jim_voices_set(&vs, JIM_VOICE_GLIDE, 16384);
+        jim_voices_set(&vs, JIM_VOICE_GLIDE_KIND, Q15_MAX);
+        CHECK_EQ_I(vs.glide_rate, 1);
+        jim_voices_note_on(&vs, 48, 100);
+        jim_voices_note_on(&vs, (uint8_t)(48 + 12 * octaves), 100);
+        const int32_t target = (48 + 12 * octaves) << 16;
+        int32_t ticks = 0, previous = vs.voice[0].pitch;
+        CHECK_EQ_I(previous, 48 << 16);
+        while (vs.voice[0].pitch != target && ticks < 100000) {
+            jim_voice_tick(&vs, 0);
+            const int32_t step = vs.voice[0].pitch - previous;
+            CHECK(step == vs.glide || vs.voice[0].pitch == target);
+            CHECK(step > 0 && step <= vs.glide);
+            previous = vs.voice[0].pitch;
+            ticks++;
+        }
+        if (octaves == 1) {
+            octave_ticks = ticks;
+            const int32_t shown = (int32_t)(jim_voice_shown(JIM_VOICE_GLIDE, 16384) * 441u / 320000u);
+            CHECK(ticks >= shown - shown / 50 - 1 && ticks <= shown + shown / 50 + 1);
+        } else {
+            CHECK(ticks >= 2 * octave_ticks - 2 && ticks <= 2 * octave_ticks + 2);
+        }
+    }
+    /* by time, two octaves take about what one does (the share of the distance a tick): not twice */
+    int32_t timed[2];
+    for (int octaves = 1; octaves <= 2; octaves++) {
+        jim_voices_init(&vs);
+        set_mode(&vs, JIM_VOICE_MONO);
+        jim_voices_set(&vs, JIM_VOICE_GLIDE, 16384);
+        jim_voices_note_on(&vs, 48, 100);
+        jim_voices_note_on(&vs, (uint8_t)(48 + 12 * octaves), 100);
+        int32_t ticks = 0;
+        while (vs.voice[0].pitch != (48 + 12 * octaves) << 16 && ticks < 100000) {
+            jim_voice_tick(&vs, 0);
+            ticks++;
+        }
+        timed[octaves - 1] = ticks;
+    }
+    CHECK(timed[1] > timed[0] && timed[1] < timed[0] * 3 / 2);
+}
+
+/* Ticks until the first segment of the curve ends. */
+static int32_t rise_ticks(jim_voices *vs, uint8_t note, uint8_t velocity)
+{
+    jim_voices_stop(vs);
+    for (int t = 0; t < 20000; t++) {
+        tick_all(vs);
+    }
+    jim_voices_note_on(vs, note, velocity);
+    const jim_voice *v = &vs->voice[voice_of(vs, note)];
+    int32_t ticks = 0;
+    while (v->amp.stage % JIM_CURVE_STAGES == 1u && ticks < 100000) {
+        tick_all(vs);
+        ticks++;
+    }
+    return ticks;
+}
+
+/* Velocity: how much of a note's level it shapes (all of it by default, none at 0), and whether it paces the
+ * curve (not by default). */
+static void test_velocity(void)
+{
+    jim_voices vs;
+    jim_voices_init(&vs);
+    jim_voices_set(&vs, JIM_VOICE_VELOCITY, 0); /* off: every note at full level */
+    CHECK_EQ_I(vs.shaped, 1);
+    const uint8_t struck[] = { 1, 64, 100, 127 };
+    for (unsigned i = 0; i < 4; i++) {
+        jim_voices_note_on(&vs, (uint8_t)(60 + i), struck[i]);
+        CHECK_EQ_I(vs.voice[voice_of(&vs, (uint8_t)(60 + i))].velocity, 127 * 258);
+    }
+    jim_voices_set(&vs, JIM_VOICE_VELOCITY, Q15_MAX); /* all: the note's own, exactly */
+    CHECK_EQ_I(vs.shaped, 0);
+    for (unsigned i = 0; i < 4; i++) {
+        jim_voices_note_on(&vs, (uint8_t)(70 + i), struck[i]);
+        CHECK_EQ_I(vs.voice[voice_of(&vs, (uint8_t)(70 + i))].velocity, struck[i] * 258);
+    }
+    int32_t before = 127 * 258;
+    for (int amount = 0; amount <= Q15_MAX; amount += 1489) { /* between: from full down to its own, never past */
+        jim_voices_set(&vs, JIM_VOICE_VELOCITY, (q15)amount);
+        jim_voices_note_on(&vs, 80, 64);
+        const int32_t level = vs.voice[voice_of(&vs, 80)].velocity;
+        CHECK(level <= before && level >= 64 * 258);
+        before = level;
+        jim_voices_note_off(&vs, 80);
+    }
+    jim_voices_set(&vs, JIM_VOICE_VELOCITY, 16384); /* half: halfway */
+    jim_voices_note_on(&vs, 81, 1);
+    CHECK(vs.voice[voice_of(&vs, 81)].velocity > 16400 && vs.voice[voice_of(&vs, 81)].velocity < 16640);
+
+    /* the curve's times: at the setting's top a soft note is two octaves slower, at its bottom faster; a note at
+     * 127 always plays the curve as written */
+    jim_voices_init(&vs);
+    classic(&vs, 16384, JIM_CURVE_INITIAL_FALL, JIM_CURVE_INITIAL_LEVEL, 0); /* an attack of about 100 ms */
+    const int32_t written = rise_ticks(&vs, 60, 1);
+    CHECK(written > 100);
+    CHECK_EQ_I(rise_ticks(&vs, 60, 127), written); /* at the default velocity doesn't pace it */
+    jim_voices_set(&vs, JIM_VOICE_VELOCITY_TIME, Q15_MAX);
+    CHECK_EQ_I(vs.shaped, 1);
+    CHECK_EQ_I(rise_ticks(&vs, 60, 127), written);
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 60)].amp.speed, JIM_CURVE_SPEED_ONE);
+    const int32_t soft = rise_ticks(&vs, 60, 1);
+    CHECK(soft >= written * 4 - 4 && soft <= written * 4 + 4);
+    const int32_t middle = rise_ticks(&vs, 60, 64);
+    CHECK(middle > written * 3 / 2 && middle < written * 5 / 2); /* an octave slower */
+    jim_voices_set(&vs, JIM_VOICE_VELOCITY_TIME, 0);
+    const int32_t fast = rise_ticks(&vs, 60, 1);
+    CHECK(fast >= written / 4 - 1 && fast <= written / 4 + 1);
+    jim_voices_set(&vs, JIM_VOICE_VELOCITY_TIME, JIM_VOICE_CENTRE);
+    CHECK_EQ_I(vs.shaped, 0);
+    CHECK_EQ_I(rise_ticks(&vs, 60, 1), written);
+}
+
+/* Key tracking: the level and the curve's times by the note, around middle C; none by default. */
+static void test_key_tracking(void)
+{
+    jim_voices vs;
+    jim_voices_init(&vs);
+    jim_voices_set(&vs, JIM_VOICE_KEY_LEVEL, Q15_MAX); /* 6 dB an octave up */
+    CHECK_EQ_I(vs.shaped, 1);
+    jim_voices_note_on(&vs, 60, 50);
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 60)].velocity, 50 * 258);
+    jim_voices_note_on(&vs, 72, 50);
+    CHECK(vs.voice[voice_of(&vs, 72)].velocity >= 100 * 258 - 8 && vs.voice[voice_of(&vs, 72)].velocity <= 100 * 258 + 8);
+    jim_voices_note_on(&vs, 48, 50);
+    CHECK(vs.voice[voice_of(&vs, 48)].velocity >= 25 * 258 - 8 && vs.voice[voice_of(&vs, 48)].velocity <= 25 * 258 + 8);
+    jim_voices_note_on(&vs, 96, 100); /* never past full */
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 96)].velocity, 127 * 258);
+    jim_voices_set(&vs, JIM_VOICE_KEY_LEVEL, 0); /* 6 dB an octave down */
+    jim_voices_note_on(&vs, 84, 100);
+    CHECK(vs.voice[voice_of(&vs, 84)].velocity >= 25 * 258 - 8 && vs.voice[voice_of(&vs, 84)].velocity <= 25 * 258 + 8);
+    int32_t before = 0;
+    jim_voices_stop(&vs);
+    for (uint8_t n = 24; n <= 60; n += 3) { /* and rising with every note below */
+        jim_voices_note_on(&vs, n, 5);
+        const int32_t level = vs.voice[voice_of(&vs, n)].velocity;
+        CHECK(n == 24 || level < before);
+        before = level;
+        jim_voices_note_off(&vs, n);
+    }
+
+    jim_voices_init(&vs);
+    classic(&vs, 16384, JIM_CURVE_INITIAL_FALL, JIM_CURVE_INITIAL_LEVEL, 0);
+    const int32_t written = rise_ticks(&vs, 60, 100);
+    jim_voices_set(&vs, JIM_VOICE_KEY_TIME, Q15_MAX); /* an octave up: twice as fast */
+    CHECK_EQ_I(rise_ticks(&vs, 60, 100), written);
+    const int32_t up = rise_ticks(&vs, 72, 100), down = rise_ticks(&vs, 48, 100);
+    CHECK(up >= written / 2 - 1 && up <= written / 2 + 1);
+    CHECK(down >= written * 2 - 2 && down <= written * 2 + 2);
+    jim_voices_set(&vs, JIM_VOICE_KEY_TIME, 0); /* the other way */
+    const int32_t slower = rise_ticks(&vs, 72, 100);
+    CHECK(slower >= written * 2 - 2 && slower <= written * 2 + 2);
+    /* a voice at another speed that has come to the wait is at the plain stage (it costs the plain tick), keeps its
+     * level there, and its release is paced again: half the time an octave up */
+    int32_t fall[2] = { 0, 0 };
+    for (int k = 0; k < 2; k++) {
+        const uint8_t note = k ? 72 : 60;
+        jim_voices_set(&vs, JIM_VOICE_KEY_TIME, Q15_MAX);
+        classic(&vs, 0, 0, Q15_MAX, 16384);
+        jim_voices_stop(&vs);
+        for (int t = 0; t < 20000; t++) {
+            tick_all(&vs);
+        }
+        jim_voices_note_on(&vs, note, 100);
+        const jim_voice *v = &vs.voice[voice_of(&vs, note)];
+        for (int t = 0; t < 200; t++) {
+            tick_all(&vs);
+        }
+        CHECK_EQ_I(v->amp.stage, 3);
+        CHECK(v->amp.level >= Q31_MAX - 65536);
+        CHECK_EQ_I(v->amp.speed != JIM_CURVE_SPEED_ONE, k);
+        jim_voices_note_off(&vs, note);
+        CHECK_EQ_I(v->amp.stage, k ? 4 + JIM_CURVE_STAGES : 4);
+        while (v->amp.level > Q31_MAX / 1000 && fall[k] < 100000) {
+            tick_all(&vs);
+            fall[k]++;
+        }
+    }
+    CHECK(fall[0] > 50 && fall[1] >= fall[0] / 2 - 1 && fall[1] <= fall[0] / 2 + 1);
+    /* a released voice at another speed still ends: silent, and its stage 0 */
+    jim_voices_stop(&vs);
+    for (int t = 0; t < 40000; t++) {
+        tick_all(&vs);
+    }
+    CHECK_EQ_I(sounding(&vs), 0);
+}
+
+/* The voice count: how many poly uses (and unison stacks, up to its four); fewer lets the others go. */
+static void test_voice_count(void)
+{
+    jim_voices vs;
+    jim_voices_init(&vs);
+    for (unsigned count = 1; count <= JIM_VOICES; count++) {
+        jim_voices_set(&vs, JIM_VOICE_COUNT, choice_of(count - 1u, JIM_VOICES));
+        CHECK_EQ_I(vs.count, count);
+    }
+    for (uint8_t n = 0; n < JIM_VOICES; n++) {
+        jim_voices_note_on(&vs, (uint8_t)(60 + n), 100);
+    }
+    CHECK_EQ_I(sounding(&vs), JIM_VOICES);
+    jim_voices_set(&vs, JIM_VOICE_COUNT, choice_of(3, JIM_VOICES)); /* four: the other four released */
+    for (unsigned i = 0; i < JIM_VOICES; i++) {
+        CHECK_EQ_I(vs.voice[i].held, i < 4u);
+    }
+    jim_voices_stop(&vs);
+    for (int t = 0; t < 20000; t++) {
+        tick_all(&vs);
+    }
+    for (uint8_t n = 0; n < 6; n++) { /* six notes on four voices: the oldest two stolen */
+        jim_voices_note_on(&vs, (uint8_t)(60 + n), 100);
+    }
+    CHECK_EQ_I(sounding(&vs), 4);
+    CHECK_EQ_I(voice_of(&vs, 60), -1);
+    CHECK_EQ_I(voice_of(&vs, 61), -1);
+    CHECK_EQ_I(voice_of(&vs, 64), 0);
+    CHECK_EQ_I(voice_of(&vs, 65), 1);
+    jim_voices_set(&vs, JIM_VOICE_COUNT, 0); /* one: poly on a single voice */
+    jim_voices_note_on(&vs, 70, 100);
+    jim_voices_note_on(&vs, 71, 100);
+    CHECK_EQ_I(voice_of(&vs, 71), 0);
+    CHECK_EQ_I(voice_of(&vs, 70), -1);
+    /* unison: as many as the count allows, up to four, spread evenly */
+    for (unsigned count = 1; count <= JIM_VOICES; count++) {
+        jim_voices_init(&vs);
+        jim_voices_set(&vs, JIM_VOICE_COUNT, choice_of(count - 1u, JIM_VOICES));
+        set_mode(&vs, JIM_VOICE_UNISON_MODE);
+        jim_voices_set(&vs, JIM_VOICE_DETUNE, Q15_MAX);
+        jim_voices_note_on(&vs, 60, 100);
+        const unsigned stack = count < JIM_VOICE_UNISON ? count : JIM_VOICE_UNISON;
+        CHECK_EQ_I(sounding(&vs), stack);
+        int32_t offsets = 0, pans = 0;
+        for (unsigned i = 0; i < stack; i++) {
+            offsets += vs.voice[i].offset;
+            pans += vs.voice[i].pan;
+            CHECK(i == 0 || vs.voice[i].offset > vs.voice[i - 1].offset);
+        }
+        CHECK_EQ_I(offsets, 0);
+        CHECK_EQ_I(pans, 0);
+        if (stack == 1) { /* one voice: a mono voice, at its whole level */
+            CHECK_EQ_I(vs.voice[0].unison, 0);
+        } else {
+            CHECK(vs.voice[0].offset < -32000 && vs.voice[stack - 1].offset > 32000);
+        }
+    }
+}
+
+/* A tuning's steps for a note: tenths of a cent to the nearest 1/256 semitone, halves away from zero. */
+static int32_t tuning_steps(int32_t tenths)
+{
+    const int32_t steps = ((tenths < 0 ? -tenths : tenths) * 256 + 500) / 1000;
+    return tenths < 0 ? -steps : steps;
+}
+
+/* The tuning: an offset for each of the twelve notes and a reference, added to a note's pitch when it starts. */
+static void test_tuning(void)
+{
+    jim_voices vs;
+    jim_voices_init(&vs);
+    static jim_tuning t; /* the voices keep the pointer */
+    t = (jim_tuning){ { 0 }, 0, 0 };
+    jim_voices_set_tuning(&vs, &t);
+    CHECK_EQ_I(vs.tuned, 0); /* equal temperament: the pitch path is the default's */
+    jim_voices_note_on(&vs, 69, 100);
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 69)].pitch, 69 << 16);
+    jim_voices_stop(&vs);
+
+    t.reference = -318; /* A = 432 Hz */
+    jim_voices_set_tuning(&vs, &t);
+    CHECK_EQ_I(vs.tuned, 1);
+    jim_voices_note_on(&vs, 69, 100);
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 69)].pitch, (69 << 16) - 81 * 256);
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 69)].increment, jim_pitch_increment(69 * 256 - 81));
+    {
+        /* 432 Hz within a 1/256-semitone step (0.1 Hz): the increment against 440's */
+        const uint32_t a440 = jim_pitch_increment(69 * 256), a = vs.voice[voice_of(&vs, 69)].increment;
+        const uint32_t hz_x100 = (uint32_t)(((uint64_t)a * 44000u + a440 / 2u) / a440);
+        CHECK(hz_x100 >= 43190u && hz_x100 <= 43210u);
+    }
+    jim_voices_stop(&vs);
+
+    /* every note of 0..127 takes its own class's offset (and the reference) */
+    for (int i = 0; i < 12; i++) {
+        t.offset[i] = (int16_t)((i - 6) * 37 + 5);
+    }
+    t.reference = 79;
+    jim_voices_set_tuning(&vs, &t);
+    for (unsigned n = 0; n < 128; n++) {
+        jim_voices_note_on(&vs, (uint8_t)n, 100);
+        CHECK_EQ_I(vs.voice[voice_of(&vs, (uint8_t)n)].pitch,
+                   ((int32_t)n << 16) + tuning_steps(t.offset[n % 12] + 79) * 256);
+        jim_voices_note_off(&vs, (uint8_t)n);
+    }
+    /* the limits, both ways: an octave */
+    for (int i = 0; i < 12; i++) {
+        t.offset[i] = i & 1 ? JIM_TUNING_MAX : -JIM_TUNING_MAX;
+    }
+    t.reference = 0;
+    CHECK(jim_tuning_ok(&t));
+    jim_voices_set_tuning(&vs, &t);
+    jim_voices_note_on(&vs, 60, 100);
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 60)].pitch, 48 << 16);
+    jim_voices_note_on(&vs, 61, 100);
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 61)].pitch, 73 << 16);
+    jim_voices_stop(&vs);
+    /* one out of range, or with its padding set, isn't taken: the tuning before stays */
+    static jim_tuning bad;
+    bad = t;
+    bad.offset[5] = JIM_TUNING_MAX + 1;
+    CHECK(!jim_tuning_ok(&bad));
+    jim_voices_set_tuning(&vs, &bad);
+    CHECK(vs.tuning == &t);
+    bad = t;
+    bad.zero = 1;
+    CHECK(!jim_tuning_ok(&bad));
+    bad = t;
+    bad.reference = -JIM_TUNING_MAX - 1;
+    CHECK(!jim_tuning_ok(&bad));
+    /* none: equal temperament */
+    jim_voices_set_tuning(&vs, 0);
+    CHECK_EQ_I(vs.tuned, 0);
+    jim_voices_note_on(&vs, 61, 100);
+    CHECK_EQ_I(vs.voice[voice_of(&vs, 61)].pitch, 61 << 16);
+    /* mono glides to the tuned pitch; a tuning set while a note sounds is for the next note */
+    jim_voices_init(&vs);
+    t = (jim_tuning){ { 0 }, 500, 0 };
+    jim_voices_note_on(&vs, 60, 100);
+    jim_voices_set_tuning(&vs, &t);
+    jim_voice_tick(&vs, 0);
+    CHECK_EQ_I(vs.voice[0].pitch, 60 << 16);
+    jim_voices_note_on(&vs, 62, 100);
+    CHECK_EQ_I(vs.voice[1].pitch, (62 << 16) + 128 * 256);
+}
+
 static void test_bend(void)
 {
     jim_voices vs;
@@ -438,6 +894,13 @@ int main(void)
     RUN(test_stack_overflow);
     RUN(test_unison);
     RUN(test_glide);
+    RUN(test_defaults);
+    RUN(test_priority);
+    RUN(test_glide_options);
+    RUN(test_velocity);
+    RUN(test_key_tracking);
+    RUN(test_voice_count);
+    RUN(test_tuning);
     RUN(test_bend);
     RUN(test_edges);
     return test_summary();

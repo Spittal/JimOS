@@ -12246,3 +12246,56 @@ frame, `JIM_PLAY_STYLE_FOLLOW`): sink's `process()` is at the module limit, 400 
 **Result.** `scripts/check.sh`, `scripts/check.sh --device` and `./jimos test` (79 sessions) pass. Screen goldens
 changed on purpose: stack-synths.png (belt's memory reads 1.6 KB, was 1.5) and status-system.png (fast memory 2.4
 of 6.0 KB free, was 2.6 of 6.1); both looked at.
+
+## E293: The play style's settings since: priority, glide's options, velocity, key tracking, voices, tuning (2026-12-09, play-style lane)
+
+**Question.** docs/plans/play-style.md lists what a play style should be able to say beyond the envelope. Can the
+shared voices (`jim/dsp/voice.h`) take them as settings of the service, each default leaving the sound exactly as it
+is, and the default path's cost as E292 left it?
+
+**The settings.** The synth channel's row is 16 long (`JIM_PLAY_STYLE_SYNTH_SETTINGS`; it was 8), set through
+`jim_play_style_set` as the others, saved with the sound (`VOI2`, after `VOIC`, which is as it was: a sound from
+before has eight and the rest start as a channel does):
+
+| # | Setting | Default | What it does |
+|---|---|---|---|
+| 8 | note priority | last | mono, legato, unison: the held note that sounds is the last played, the lowest or the highest; another is held unheard and heard when that one goes |
+| 9 | glide when | always | or only a note played while another is held |
+| 10 | glide kind | fixed time | or a constant rate: an octave in glide's time (a table of the step a tick, `jim_voice_glide_rate_table`) |
+| 11 | velocity | on (all) | how much of the level velocity shapes: `full - (full - own) x amount`; 0: every note at full level |
+| 12 | velocity on times | none (centre) | the curve's speed by velocity: up to two octaves slower (or faster) for the softest note; 127 plays it as written |
+| 13 | key tracking, level | none (centre) | 6 dB an octave from middle C at either end, never past full level |
+| 14 | key tracking, times | none (centre) | an octave of speed an octave from middle C at either end |
+| 15 | voices | 8 | 1..8: poly's voices (the oldest taken for one more) and unison's stack (two, three or four, spread evenly; one is a mono voice) |
+
+**The tuning** is the second shape beside the curve (`jim_tuning`, 28 bytes: an offset for each of the twelve
+notes and a reference, tenths of a cent, each within an octave either way; `jim_play_style_set_tuning`, saved as
+`TUNE`). Chosen because a scale's twelve offsets and a concert pitch are what an owner sets (A = 432 Hz is a
+reference of -318), it is small enough to stage and check as the curve is, and a note's class is one multiply
+(`note * 43 >> 9` is `note / 12` for 0..127, tested for all 128). A table of 128 pitches (the MIDI tuning
+standard's shape) would be 256 or 512 bytes a channel and nothing here asks for it yet. A note takes its tuning when
+it starts, to the nearest 1/256 semitone; the voices read the table only when it isn't all zero (`tuned`), so the
+default's pitch path is one byte's test at a note-on and nothing a tick.
+
+**A curve at another speed** (settings 12 and 14): one of 49 steps an eighth of an octave apart, 1/16 to 4 times.
+The voice's stage says it is paced (its kind sends the tick to `jim_curve_tick_paced`, cold), which takes the steps
+owed on the curve's own clock: `floor(n * s / 256) - floor((n - 1) * s / 256)`, so the steps are the same ones as
+the curve as written, taken more or less often, and no rate is recomputed. A paced voice that reaches the wait goes
+back to the plain stage (nothing to pace there) and is paced again at its release.
+
+**Tests** (`tests/test_voice.c`): the defaults change nothing (a follow of the initial row, each note's level,
+pitch and speed); the priority's rules on note sequences; glide only when legato, and at a constant rate (the same
+step every tick, an octave in the shown time, two in twice it); velocity's amount (0, half, all) and its pacing (four
+times slower at the top, four times faster at the bottom, the same at 127); key tracking of level and times; the
+count for poly and for unison; every note's tuning, the limits, a refused table. `tests/test_sound_format.c`:
+`VOI2`, `CURV` and `TUNE` read back as written, the old file as before. Every engine's golden hash and every
+session pass unchanged with the sixteen settings at their defaults.
+
+**Cost** (Blackfin simulator, estimates). At the defaults, as E292: `jim_voice_tick` steady 80 cycles, gears held8
+41268, sine held8 9188, sink held8 47694, hottub held8 52701; core audio one channel 4817, two 6538. Off the
+defaults: a paced voice's tick in its attack 173 cycles at a quarter of the speed, 364 at four times (four steps);
+held at the wait 80, as a plain voice; a note-on with velocity and key tracking on level and times 2178 cycles
+(1298 at the defaults), a tuned note-on 1879.
+
+**Result.** `scripts/check.sh`, `scripts/check.sh --device`, `./jimos test` (80 sessions) pass. No audio golden
+changed. L1 code 2504 bytes free, the stack's worst case unchanged.

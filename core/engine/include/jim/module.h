@@ -766,7 +766,7 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
 typedef struct jim_curve jim_curve;   /* jim/dsp/curve.h */
 typedef struct jim_tuning jim_tuning; /* jim/dsp/voice.h */
 #define JIM_PLAY_STYLE_MAX 16u           /* settings a channel's play style can ever have */
-#define JIM_PLAY_STYLE_SYNTH_SETTINGS 8u /* the synth channel's today */
+#define JIM_PLAY_STYLE_SYNTH_SETTINGS 16u /* the synth channel's today (E293: eight more) */
 #define JIM_PLAY_STYLE_DRUM_SETTINGS 4u  /* the drum channel's today (JIM_DRUM_ENV_SETTINGS) */
 #define JIM_PLAY_STYLE_OWN 4u            /* the synth channel's first settings: the play-style module's own */
 typedef struct jim_play_style_status {

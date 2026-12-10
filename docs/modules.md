@@ -795,18 +795,32 @@ drum and a drum play style. Any other type gets null.
 `state->count`. `state->serial` changes whenever a setting does, and is never 0. `state->channel` is 0 for the synth
 channel, 1 for the drum's.
 
-The synth channel's settings (`count` 8; the numbers are `jim/dsp/voice.h`'s `jim_voice_setting`):
+The synth channel's settings (`count` 16; the numbers are `jim/dsp/voice.h`'s `jim_voice_setting`). The first four
+are the play-style module's own: the core keeps them and saves them with the sound, and plays nothing by them (the
+envelope it plays is the curve the module supplies, below). JimOS's page uses them for its four knobs:
 
 | # | Setting | Default | Range: what 0 to 32767 means |
 |---|---|---|---|
-| 0 | attack | 5570 (4.8 ms) | 1 ms to 10 s, exponential in the value |
-| 1 | decay | 26541 (2.4 s) | 5 ms to 10 s to fall 60 dB towards the sustain level |
-| 2 | sustain | 22936 (70 %) | the level held, linear, 0 to 1 |
-| 3 | release | 25230 (1.7 s) | 5 ms to 10 s to fall 60 dB |
+| 0 | the module's own (JimOS's page: attack) | 5570 (4.8 ms) | 1 ms to 10 s, exponential in the value |
+| 1 | the module's own (decay) | 26541 (2.4 s) | 5 ms to 10 s to fall 60 dB towards the sustain level |
+| 2 | the module's own (sustain) | 22936 (70 %) | the level held, linear, 0 to 1 |
+| 3 | the module's own (release) | 25230 (1.7 s) | 5 ms to 10 s to fall 60 dB |
 | 4 | play mode | 0 (poly) | one of four, at `i * 32767 / 3`: 0 poly, 10922 mono, 21844 legato, 32767 unison; a value between two is the nearer |
-| 5 | glide | 0 (off) | 0 is off; above it, a time constant from 5 ms to 2 s |
+| 5 | glide | 0 (off) | 0 is off; above it, a time from 5 ms to 2 s (what it is the time of: setting 10) |
 | 6 | unison | 9830 (15 cents) | the detune of unison's outer voices, 0 to 50 cents |
 | 7 | bend range | 2621 (2 semitones) | 0 to 24 semitones, rounded to whole ones |
+| 8 | note priority | 0 (last) | mono, legato and unison: which held note sounds. One of three, at `i * 32767 / 2`: last played, lowest, highest |
+| 9 | glide when | 0 (always) | one of two: 0 every note glides; 32767 only a note played while another is held (legato) |
+| 10 | glide kind | 0 (fixed time) | one of two: 0 the glide's time constant is the setting's time whatever the distance; 32767 a constant rate, an octave in the setting's time |
+| 11 | velocity | 32767 (on) | how much of a note's level its velocity shapes, linear: 0 none (every note at full level), 32767 all of it |
+| 12 | velocity on times | 16383 (none) | centred. Above: a softer note plays the curve slower, up to two octaves (4x) at velocity 0 with the setting at its top. Below: faster. A note at 127 always plays the curve as written |
+| 13 | key tracking, level | 16383 (none) | centred. At the top a note is 6 dB louder an octave above middle C (never past full level) and 6 dB quieter an octave below; at the bottom the other way |
+| 14 | key tracking, times | 16383 (none) | centred. At the top the curve plays twice as fast an octave above middle C and half as fast an octave below; at the bottom the other way |
+| 15 | voices | 32767 (8) | 1 to 8, at `(n - 1) * 32767 / 7`: the voices poly uses (the oldest is taken for one more) and unison stacks (up to its four) |
+
+- A curve's speed (settings 12 and 14) is one of 49 steps an eighth of an octave apart, from 1/16 to 4 times; the
+  steps of the curve are the same ones, taken more or less often.
+- Every default plays as JimOS did before the setting was there (E293).
 
 The drum channel's settings (`count` 4; `jim/dsp/drum_env.h`'s `jim_drum_env_setting`):
 

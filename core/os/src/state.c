@@ -20,8 +20,8 @@ JIM_COLD q15 jim_state_style_initial(unsigned channel, unsigned setting)
         return 0;
     }
     const int32_t v = channel == 0 ? jim_voice_initial[setting] : drum[setting];
-    if (channel == 0 && setting == JIM_VOICE_MODE) {
-        return (q15)v; /* a choice: one of its four values already */
+    if (channel == 0 && (setting == JIM_VOICE_MODE || setting >= JIM_VOICE_PRIORITY)) {
+        return (q15)v; /* a choice, or a setting whose default is exact (a centre, an end): as it is */
     }
     return (q15)(((v * 100 + Q15_MAX / 2) / Q15_MAX) * Q15_MAX / 100); /* on the grid of 101, as the page steps */
 }

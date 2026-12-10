@@ -407,6 +407,27 @@ static void test_voice_bank(void)
     CHECK_EQ_I(b.has_voice, 1);
     CHECK_EQ_I(b.voice[0], 7);
     CHECK_EQ_I(b.voice[7], 7007);
+    CHECK_EQ_I(b.voice_count, 8); /* E293: a sound from before the settings since: they start as a channel does */
+    /* with them: VOI2 after it, read back as written; VOIC is what it was, so an older JimOS reads its eight */
+    a.voice_count = 16;
+    for (int p = 8; p < 16; p++) {
+        a.voice[p] = (int16_t)(2000 * p + 3);
+    }
+    const int32_t more = encoded();
+    CHECK_EQ_I(more, n + 8 + 1 + 16 + 3);
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)more), JIM_SOUND_OK);
+    CHECK_EQ_I(b.voice_count, 16);
+    CHECK_EQ_I(b.voice[7], 7007);
+    CHECK_EQ_I(b.voice[8], 16003);
+    CHECK_EQ_I(b.voice[15], 30003);
+    a.voice_count = 11; /* fewer (a file from a version between): those, and the count */
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)encoded()), JIM_SOUND_OK);
+    CHECK_EQ_I(b.voice_count, 11);
+    CHECK_EQ_I(b.voice[10], 20003);
+    a.voice_count = 17; /* more than a play style can have: not written */
+    CHECK(encoded() < 0);
+    a.voice_count = 0;
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)encoded()), JIM_SOUND_OK);
     CHECK_EQ_I(b.has_curve, 0); /* a sound saved before E292: no curve in it (it plays the classic one of its four) */
     CHECK_EQ_I(b.has_tuning, 0);
     a.has_voice = 0;

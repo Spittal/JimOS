@@ -166,7 +166,8 @@ void jim_curve_play_classic(jim_curve_play *p, q15 rise, q15 fall, q15 level, q1
 /* A voice at `e` on a curve of `was_held` held and `was_released` released segments, put at the same place on `p`:
  * the same segment where there is one, else the wait (or the loop's segment), or the last released segment. */
 void jim_curve_play_moved(jim_curve_at *e, const jim_curve_play *p, unsigned was_held, unsigned was_released);
-/* A voice at another speed: its control tick. Returns the level. */
+/* A voice at another speed: its control tick. Returns the level. A voice that has come to the wait has nothing to
+ * pace: it waits at the plain stage, at the plain tick's cost, and its release is paced again (its `speed` says). */
 q31 jim_curve_tick_paced(jim_curve_at *e, const jim_curve_play *p);
 
 static inline int jim_curve_silent(const jim_curve_at *e)
@@ -187,7 +188,7 @@ static inline void jim_curve_gate_on(jim_curve_at *e, unsigned speed)
 static inline void jim_curve_gate_off(jim_curve_at *e, const jim_curve_play *p)
 {
     if (e->stage != 0) {
-        e->stage = (uint8_t)(p->held + 2u + (e->stage >= JIM_CURVE_STAGES ? JIM_CURVE_STAGES : 0u));
+        e->stage = (uint8_t)(p->held + 2u + (e->speed != JIM_CURVE_SPEED_ONE ? JIM_CURVE_STAGES : 0u));
         e->count = 0;
     }
 }

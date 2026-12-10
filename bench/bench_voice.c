@@ -89,5 +89,46 @@ int main(void)
         sink += jim_voice_take(&vs, i % JIM_VOICES);
     }
     report("jim_voices_note_on, poly, stealing", jim_cycles() - start, CALLS);
+
+    /* E293: the settings off their defaults. A voice whose curve is paced (velocity on its times, a soft note: a
+     * quarter of the speed) in its attack; a note with velocity and key tracking on level and times; a tuned note. */
+    jim_voices_init(&vs);
+    static jim_curve slow; /* an attack long enough to stay in */
+    jim_curve_classic(&slow, Q15_MAX, JIM_CURVE_INITIAL_FALL, Q15_MAX, JIM_CURVE_INITIAL_END);
+    jim_voices_set_curve(&vs, &slow);
+    jim_voices_set(&vs, JIM_VOICE_VELOCITY_TIME, Q15_MAX);
+    for (uint8_t n = 0; n < JIM_VOICES; n++) {
+        jim_voices_note_on(&vs, (uint8_t)(40 + 3 * n), 1);
+    }
+    report("jim_voice_tick, a paced curve at 1/4 speed, attack", tick_all(&vs, CALLS), CALLS * JIM_VOICES);
+    jim_voices_set(&vs, JIM_VOICE_VELOCITY_TIME, 0);
+    for (uint8_t n = 0; n < JIM_VOICES; n++) {
+        jim_voices_note_on(&vs, (uint8_t)(40 + 3 * n), 1);
+    }
+    report("jim_voice_tick, a paced curve at 4x speed, attack", tick_all(&vs, 64), 64 * JIM_VOICES);
+    tick_all(&vs, 4000); /* at the wait: nothing to pace */
+    report("jim_voice_tick, a paced curve, held", tick_all(&vs, CALLS), CALLS * JIM_VOICES);
+
+    jim_voices_init(&vs);
+    jim_voices_set(&vs, JIM_VOICE_VELOCITY, 16384);
+    jim_voices_set(&vs, JIM_VOICE_VELOCITY_TIME, Q15_MAX);
+    jim_voices_set(&vs, JIM_VOICE_KEY_LEVEL, Q15_MAX);
+    jim_voices_set(&vs, JIM_VOICE_KEY_TIME, Q15_MAX);
+    start = jim_cycles();
+    for (uint32_t i = 0; i < CALLS; i++) {
+        sink += jim_voices_note_on(&vs, (uint8_t)(36 + (i % 48u)), 60);
+        sink += jim_voice_take(&vs, i % JIM_VOICES);
+    }
+    report("jim_voices_note_on, velocity and key tracking on level and times", jim_cycles() - start, CALLS);
+
+    jim_voices_init(&vs);
+    static jim_tuning tuning = { { 0, -100, 39, 156, -137, -20, -117, 20, -78, -156, 176, -117 }, -318, 0 };
+    jim_voices_set_tuning(&vs, &tuning);
+    start = jim_cycles();
+    for (uint32_t i = 0; i < CALLS; i++) {
+        sink += jim_voices_note_on(&vs, (uint8_t)(36 + (i % 48u)), 100);
+        sink += jim_voice_take(&vs, i % JIM_VOICES);
+    }
+    report("jim_voices_note_on, tuned", jim_cycles() - start, CALLS);
     return 0;
 }

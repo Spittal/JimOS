@@ -226,7 +226,8 @@ CURVE_COLD void jim_curve_play_moved(jim_curve_at *e, const jim_curve_play *p, u
     if (to != s) {
         e->count = 0;
     }
-    e->stage = (uint8_t)(to + paced);
+    /* at another speed: paced on any stage but the wait */
+    e->stage = (uint8_t)(to + (e->speed != JIM_CURVE_SPEED_ONE && p->kind[to] != JIM_CURVE_WAIT ? JIM_CURVE_STAGES : 0u));
 }
 
 /* round(256 * 2^((k - 33) / 8)), k = 1..49; [0] is never read (speed 0 is "as written": not paced). */
@@ -256,7 +257,7 @@ CURVE_COLD q31 jim_curve_tick_paced(jim_curve_at *e, const jim_curve_play *p)
     while (steps-- && e->stage) {
         level = jim_curve_step(e, p, 0);
     }
-    if (e->stage) {
+    if (e->stage && p->kind[e->stage] != JIM_CURVE_WAIT) {
         e->stage = (uint8_t)(e->stage + JIM_CURVE_STAGES);
     }
     return level;

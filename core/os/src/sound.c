@@ -165,10 +165,13 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
             put16(&w, (uint16_t)sound->voice[p]);
         }
         chunk_end(&w, at);
-        if (JIM_PLAY_STYLE_SYNTH_SETTINGS > JIM_PARAM_COUNT) { /* E293: the settings since */
+        if (sound->voice_count > JIM_PARAM_COUNT) { /* E293: the settings since (a sound with none: as before) */
+            if (sound->voice_count > JIM_PLAY_STYLE_MAX) {
+                return -1;
+            }
             at = chunk_begin(&w, "VOI2");
-            put8(&w, JIM_PLAY_STYLE_SYNTH_SETTINGS - JIM_PARAM_COUNT);
-            for (unsigned p = JIM_PARAM_COUNT; p < JIM_PLAY_STYLE_SYNTH_SETTINGS; p++) {
+            put8(&w, (uint8_t)(sound->voice_count - JIM_PARAM_COUNT));
+            for (unsigned p = JIM_PARAM_COUNT; p < sound->voice_count; p++) {
                 put16(&w, (uint16_t)sound->voice[p]);
             }
             chunk_end(&w, at);
