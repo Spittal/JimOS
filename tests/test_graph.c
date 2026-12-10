@@ -688,7 +688,18 @@ static void click(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, 
                                     .init = tracks_init, .handle_event = one_event, .process = fn, __VA_ARGS__ }
 M5T(tape2, JIM_MODULE_TAPE, tape_process, .tracks = 2);
 M5T(mixer, JIM_MODULE_MIXER, mix_tracks);
-M5(recorder, JIM_MODULE_RECORDER, plus);
+/* What the recorder hears, the frames it records (E333: the click never among them): the largest sample a block. */
+static q31 recorded_peak;
+static void recording(void *state, const q31 *il, const q31 *ir, q31 *ol, q31 *or_, uint32_t n)
+{
+    recorded_peak = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        recorded_peak = il[i] > recorded_peak ? il[i] : recorded_peak;
+        recorded_peak = ir[i] > recorded_peak ? ir[i] : recorded_peak;
+    }
+    plus(state, il, ir, ol, or_, n); /* and its playback added */
+}
+M5(recorder, JIM_MODULE_RECORDER, recording);
 M5(album_rec, JIM_MODULE_RECORDER, plus, .bulk_size = 16u << 20); /* asks more than the album's share */
 static const jim_module metronome = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_CLOCK,
                                       .id = "test.metronome", .name = "metronome", .state_size = sizeof(one_state),
@@ -710,9 +721,11 @@ static void test_mixer_recorder_clock(void)
     const int16_t v[JIM_PARAM_COUNT] = { 50, -1, -1, -1, -1, -1, -1, -1 };
     jim_os_set_values(JIM_UNIT_RECORDER, 0, v);
     CHECK_EQ_I(block(), 500 + 50); /* after the master: its playback added */
+    CHECK_EQ_I(recorded_peak, 500);
     CHECK_EQ_I(jim_os_put(JIM_UNIT_CLOCK, 0, &metronome), 0);
     CHECK(seen_clock != 0);
-    CHECK_EQ_I(block(), 500 + 3 + 50); /* the click before the recorder: every output */
+    CHECK_EQ_I(block(), 500 + 50 + 3); /* the click: every output */
+    CHECK_EQ_I(recorded_peak, 500);    /* E333: after the recorder, so a recording made with the click on has none */
     jim_audio_collect(); /* the main loop: the tempo the state was asked for, followed */
     block();
     const uint32_t fpt = seen_clock->frames_per_tick_q16;

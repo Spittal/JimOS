@@ -67,7 +67,7 @@ module: the module hears its input itself.
 
 ## Looked at and left alone (2026-12-04)
 
-- **The slot graph by unit** (`audio.c`: tape before mixer, the input, the click, the recorder last): the signal's
+- **The slot graph by unit** (`audio.c`: tape before mixer, the input, the recorder, the click last: E333): the signal's
   topology, as a DAW's buses are, not shared state.
 - **The shell's keys to slots** (mode → unit, the over pages, the slot lists): navigation, the shell's own job.
 - **Kind checks when a module is put in** (a modulator's parameters, a synth's keys): validation.

@@ -167,7 +167,7 @@ Today (audio.c): channels → the tape, which hears them and writes **live + Σ 
    - With no mixer loaded, the host sums the tracks at centre and unity, which is today's sound.
 4. The master's effects, in place.
 5. **The recorder** captures this, then adds its playback, in place.
-6. A click set to headphones only (signal-flow.md) is added after the recorder, so it is never recorded.
+6. The click is added after the recorder, so it is never recorded (E333, the owner's decision of 2026-12-10).
 
 **What follows from it:**
 - **Track buffers:** N × 64 frames × 4 bytes. That is 2 KB of L1 for the tape's 8 tracks, and the

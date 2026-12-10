@@ -223,7 +223,7 @@ TYPES = {
               "starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the "
               "signal path its `process` comes after the mixer and before the master's effects rack (T3), which the "
               "master's modulators (T4) move: channels and tape, the mixer, the master, the master's effects, then "
-              "the click, the recorder, the output.",
+              "the recorder, the click (never recorded), the output.",
         keys={},
         capabilities=("output", "transport", "midi", "log"),
         calls="`init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks, "

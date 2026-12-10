@@ -291,7 +291,9 @@ effects". So:
 - with a `process()`, it is given the mixer's stereo sound and returns it in place, before the master's effects, which
   the master's modulators move:
 
-  `channels + tape -> mixer -> the master (T2) -> the master's effects (T3) -> + the click -> the recorder -> out`
+  `channels + tape -> mixer -> the master (T2) -> the master's effects (T3) -> the recorder -> + the click -> out`
+
+  (the click after the recorder, so never recorded: the owner's decision 3 of the same day, E333)
 
 - the overload guard bypasses it as an effect: the newest put or inserted first, its sound passed through, another go
   after a removal.

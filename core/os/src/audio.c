@@ -2648,15 +2648,17 @@ void jim_os_audio(q31 *left, q31 *right, uint32_t frames)
                 run(JIM_UNIT_MASTER, p, l, r, l, r, n);
             }
         }
-        if (graph[JIM_UNIT_CLOCK][0].module) { /* the click, to every output (the owner, ADR 0009) */
+        if (graph[JIM_UNIT_RECORDER][0].module) { /* the recorder hears the master and adds its playback */
+            run(JIM_UNIT_RECORDER, 0, l, r, l, r, n);
+        }
+        /* the click, to every output (the owner, ADR 0009), after the recorder: it never reaches a recording (E333,
+         * the owner's decision 3 of 2026-12-10) */
+        if (graph[JIM_UNIT_CLOCK][0].module) {
             run(JIM_UNIT_CLOCK, 0, 0, 0, tmp_left, tmp_right, n);
             for (uint32_t i = 0; i < n; i++) {
                 l[i] = q31_add_sat(l[i], tmp_left[i]);
                 r[i] = q31_add_sat(r[i], tmp_right[i]);
             }
-        }
-        if (graph[JIM_UNIT_RECORDER][0].module) { /* the recorder hears the master and adds its playback */
-            run(JIM_UNIT_RECORDER, 0, l, r, l, r, n);
         }
         if (output_metered) { /* E247: the output service's peak: what leaves the core */
             output_level = level_of(output_level, l, r, n);

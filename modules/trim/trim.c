@@ -3,7 +3,7 @@
  *
  * The example of the type master (ADR 0020, section 3; docs/modules.md, "The manifest by type"): the page on
  * mixer mode's T2 and, because it has a process(), the first stage on the master's stereo sound: after the mixer,
- * before the effects rack, the click, the recorder and the output. Small on purpose: one parameter, the page drawn by the core from it
+ * before the effects rack, the recorder, the click and the output. Small on purpose: one parameter, the page drawn by the core from it
  * (the kit's blocks). A master module without a process() would be a page only.
  *
  * The level glides to its new value (1/128 of the way each sample, about 3 ms), so a turn doesn't zipper and the

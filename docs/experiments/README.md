@@ -13600,6 +13600,24 @@ crumb reads "master / wheel".
 empty master place (the input-channel effect case) 10202 → 10212; a page-only master 10242 → 10232; one with a
 `process()` 10962 → 10976. The empty place costs a load and an untaken branch, 10 cycles a block (0.08 a frame).
 
+## E333: The click never reaches the recorder (2026-12-10, decide lane)
+
+**The decision** (docs/plans/owner-decisions-2026-12-10.md, 4): "The click never reaches the recorder: it joins after
+the recorder (or goes to headphones only, per the clock's setting), never on a path the album records."
+
+**What was there.** jim_os_audio added the clock module's sound (the click) to the master after its effects and
+before the recorder, so the album recorded it. The destination setting signal-flow.md planned (headphones only, or
+into the master) was never built: no clock has it, the click went to every output.
+
+**Built** (core/os/src/audio.c): the click is added after the recorder, before the output's meter: still every
+output (the speaker, the jacks, USB), never a recording. The tape never had it (it records the channels). A
+headphones-only destination stays the clock's setting to build; either way the album can't hear it now.
+signal-flow.md, docs/modules.md, ADR 0020's amendment, m5-mix.md, core-state.md and the headers say the new order.
+
+**Tests.** tests/test_graph.c `test_mixer_recorder_clock`: a recorder that keeps the largest sample it was handed
+hears 500 (the master) with the click on, the output 500 + its playback 50 + the click 3. Before, it heard 503.
+`./jimos test`: no session's sound or screen changed (86 of 86).
+
 ## E337: toad's and collage's tests in five shards, each about a minute (2026-12-10, decide lane)
 
 **The problem.** E328: `test_engine_toad_s0` and `test_engine_collage_s0` took about 125 s alone and over 3 minutes

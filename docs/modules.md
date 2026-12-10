@@ -371,7 +371,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | The master's own page and stage (E300, E332), open for whatever a module developer wants to do there (the owner, 2026-12-09): a page in mixer mode and, if it has a `process`, the first stage on the master's sound. None ships with JimOS. |
-| Its place and keys | Mixer mode's T2. Shift + T2: the installed master modules to choose from, and `none`. The place starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the signal path its `process` comes after the mixer and before the master's effects rack (T3), which the master's modulators (T4) move: channels and tape, the mixer, the master, the master's effects, then the click, the recorder, the output. |
+| Its place and keys | Mixer mode's T2. Shift + T2: the installed master modules to choose from, and `none`. The place starts empty and stays empty until the owner chooses one: with none installed T2 says so. In the signal path its `process` comes after the mixer and before the master's effects rack (T3), which the master's modulators (T4) move: channels and tape, the mixer, the master, the master's effects, then the recorder, the click (never recorded), the output. |
 | Settings of its own | none |
 | Capabilities it typically declares | `output`, `transport`, `midi`, `log` |
 | What the core calls | `init`, `handle_event` (turns, taps, the keys it asks for, shown), `draw` or the kit's blocks, `idle`; `save`, `load` (kept with the setup). `process` is optional: with one it is given the master's stereo sound and returns it in place, every block, on silence too; without one it is a page only and the audio path never calls it. It needs `init`, `handle_event`, and `draw` or a named first parameter. It may declare any capability, as any module; it runs isolated. |
@@ -423,7 +423,8 @@ it from shift + T2's list, where "none" empties the place again.
       -> the mixer
       -> the master's process()                                <- here
       -> the master's effects rack (T3, in order), moved by the master's modulators (T4)
-      -> + the click -> the recorder (the album records it, and adds its playback) -> the output's meter -> out
+      -> the recorder (the album records it, and adds its playback)
+      -> + the click (never recorded) -> the output's meter -> out
   ```
 
   So what it does is heard and recorded, the master's effects come after it (a compressor or a channel strip here,

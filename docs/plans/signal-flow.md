@@ -49,6 +49,9 @@ m4-modules.md differ, this is newer.
                                    │ RECORDER slot: the final capture │
                                    └──────────────┬───────────────────┘
                                                   ▼
+                                   + the click (after the recorder: never
+                                                  │  recorded, E333)
+                                                  ▼
                                        headphones / line out / USB
 
   UTILITY slots: settings pages (safe-area finder, tuner, meters, the sound
@@ -107,8 +110,11 @@ An effect module is written once and works as an insert or on the master.
   - It's a slot so that others can replace it: for example, a full Ableton
     Link package for JimOS, or MIDI clock sync. Keep its interface open
     enough for that.
-  - **The click's destination is a setting:** headphones only, or into the
-    master (recorded).
+  - **The click never reaches the recorder** (the owner, 2026-12-10,
+    replacing "headphones only, or into the master (recorded)"): it joins
+    after the recorder (E333), or, once the clock has the setting, goes to
+    the headphones only; never on a path the album records. Today it goes
+    to every output, after the recorder.
 - **Note effects** are their own kind ("performance" or "MIDI" effects),
   a chain per instrument before its source, as the OP-1's sequencers are:
   - arpeggiator;

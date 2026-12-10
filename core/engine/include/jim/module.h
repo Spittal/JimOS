@@ -535,7 +535,7 @@ static inline int jim_input_take(const jim_input_service *input, int32_t id)
 /* The output (capability "output"): what the unit's sound goes out through and how loud it is. Read only
  * (switching the speaker or what a computer hears over USB will be a capability of its own: ADR 0020's
  * `output-set`). The core keeps it in the main loop but the peak, which the audio path measures on what leaves the
- * core (after the master's effects, the click and the recorder; before the volume knob, which is the platform's). */
+ * core (after the master's effects, the recorder and the click; before the volume knob, which is the platform's). */
 typedef struct jim_output_status {
     uint8_t speaker;   /* the built-in speaker plays (off while a cable is in the output jack) */
     uint8_t cable;     /* a cable is in the output jack */
