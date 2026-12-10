@@ -123,16 +123,17 @@ COMMON_OPTIONAL = {
 TYPES = {
     "synth": dict(
         what="An instrument for the synth channel: it plays the notes it is sent.",
-        place="The synth channel's source: synth mode's T1. Shift + T1: the sound browser (the instruments and their "
-              "sounds). The first installed fills the place until another is chosen.",
+        place="The synth channel's source: synth mode's T1. Shift + T1: the engines, one chosen swapping the engine "
+              "alone (the expression, effects and modulators kept); shift + 1-8: a sound, loaded whole, in the sound "
+              "browser. The first installed fills the place until another is chosen.",
         keys={},
         capabilities=("expression", "input", "samples", "transport", "motion"),
         calls="`init`, `handle_event` (notes, parameters, taps, bend, stop), `process`; `draw` or the kit's blocks; "
               "`save`, `load`, `presets`."),
     "drum": dict(
         what="A drum instrument for the drum channel: the keyboard's 24 keys are its notes 36 to 59.",
-        place="The drum channel's source: drum mode's T1. Shift + T1: the sound browser. The first installed fills "
-              "the place.",
+        place="The drum channel's source: drum mode's T1. Shift + T1: the engines; shift + 1-8: a sound, in the "
+              "sound browser. The first installed fills the place.",
         keys={},
         capabilities=("expression", "input", "samples", "transport"),
         calls="As a synth."),

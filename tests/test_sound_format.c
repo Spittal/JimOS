@@ -6,6 +6,7 @@
 #include "jim/hal.h"
 #include "jim/os.h"
 #include "../core/os/src/sound.h"
+#include "../core/os/src/state.h"
 #include "support/test.h"
 
 /* ---- the HAL, as little as the core needs ---- */
@@ -559,6 +560,54 @@ static void test_factory_presets(void)
     }
 }
 
+/* E335: the expression module kept with a sound, by id (EXPR), read back as written; a file without it names none, so
+ * the channel keeps its own; an empty or overlong id in a file is refused. A factory preset of an instrument playing
+ * by the expression holds its settings at their start and names no module. */
+static void test_expression_module(void)
+{
+    const int32_t plain = encoded();
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)plain), JIM_SOUND_OK);
+    CHECK_EQ_I(b.expression[0], 0);
+    jim_str_copy(a.expression, (int)sizeof a.expression, "org.jimos.swell");
+    const int32_t n = encoded();
+    CHECK_EQ_I(n, plain + 8 + 1 + 15); /* tag and length, the id's length, the id (16 bytes: no padding) */
+    CHECK_EQ_I(jim_sound_decode(&b, file, (uint32_t)n), JIM_SOUND_OK);
+    CHECK(jim_str_equal(b.expression, "org.jimos.swell"));
+    CHECK(same_sound(&a, &b));
+    for (int32_t i = 0; i + 4 <= n; i++) { /* the id's length byte, after the tag and the chunk's length */
+        if (file[i] == 'E' && file[i + 1] == 'X' && file[i + 2] == 'P' && file[i + 3] == 'R') {
+            for (int32_t k = 0; k < n; k++) {
+                copy[k] = file[k];
+            }
+            copy[i + 8] = 0; /* no id */
+            const uint32_t body = (uint32_t)n - 16u;
+            const uint32_t crc = jim_sound_crc32(copy + 16, body);
+            for (int k = 0; k < 4; k++) {
+                copy[12 + k] = (uint8_t)(crc >> (8 * k));
+            }
+            CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_MALFORMED);
+            copy[i + 8] = 16; /* longer than its chunk */
+            const uint32_t crc2 = jim_sound_crc32(copy + 16, body);
+            for (int k = 0; k < 4; k++) {
+                copy[12 + k] = (uint8_t)(crc2 >> (8 * k));
+            }
+            CHECK_EQ_I(jim_sound_decode(&b, copy, (uint32_t)n), JIM_SOUND_MALFORMED);
+        }
+    }
+    a.expression[0] = 0;
+    jim_sound_from_preset(&b, JIM_SOUND_SYNTH, &jim_engine_sine, 0);
+    CHECK_EQ_I(b.has_voice, 1);
+    CHECK_EQ_I(b.voice_count, JIM_EXPRESSION_SYNTH_SETTINGS);
+    CHECK_EQ_I(b.voice[0], jim_state_style_initial(0, 0));
+    CHECK_EQ_I(b.voice[JIM_EXPRESSION_SYNTH_SETTINGS - 1], jim_state_style_initial(0, JIM_EXPRESSION_SYNTH_SETTINGS - 1));
+    CHECK_EQ_I(b.has_curve, 0); /* the classic curve of its four, as a channel starts */
+    CHECK_EQ_I(b.expression[0], 0);
+    jim_sound_from_preset(&b, JIM_SOUND_DRUM, &jim_engine_drumsynth, 0);
+    CHECK_EQ_I(b.has_voice, 0);
+    CHECK_EQ_I(b.has_drum_env, 1);
+    CHECK_EQ_I(b.drum_env[3], jim_state_style_initial(1, 3));
+}
+
 static void test_refusals(void)
 {
     const int32_t n = encoded();
@@ -635,6 +684,7 @@ int main(void)
     RUN(test_shapes);
     RUN(test_drum_env);
     RUN(test_factory_presets);
+    RUN(test_expression_module);
     RUN(test_refusals);
     RUN(test_unknown_chunk);
     RUN(test_encode_limits);

@@ -43,7 +43,7 @@ type that uses services only, and says a line in the log:
 
 | `--kind` | What you get | Where the owner finds it |
 |---|---|---|
-| `synth` | the saw, filter and envelope above (the default) | synth mode: shift + T1, the sound browser |
+| `synth` | the saw, filter and envelope above (the default) | synth mode: shift + T1, the engines |
 | `drum` | the same on the drum channel | drum mode: shift + T1 |
 | `effect` | a tone control, a dry/wet mix and a level; it passes its input at its initial values | shift + T3: the effects list of a channel or the master |
 | `input` | the line input (asked for through the input service) through the effect's code | shift + mic: the inputs |
@@ -241,7 +241,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | An instrument for the synth channel: it plays the notes it is sent. |
-| Its place and keys | The synth channel's source: synth mode's T1. Shift + T1: the sound browser (the instruments and their sounds). The first installed fills the place until another is chosen. |
+| Its place and keys | The synth channel's source: synth mode's T1. Shift + T1: the engines, one chosen swapping the engine alone (the expression, effects and modulators kept); shift + 1-8: a sound, loaded whole, in the sound browser. The first installed fills the place until another is chosen. |
 | Settings of its own | none |
 | Capabilities it typically declares | `expression`, `input`, `samples`, `transport`, `motion` |
 | What the core calls | `init`, `handle_event` (notes, parameters, taps, bend, stop), `process`; `draw` or the kit's blocks; `save`, `load`, `presets`. |
@@ -251,7 +251,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | A drum instrument for the drum channel: the keyboard's 24 keys are its notes 36 to 59. |
-| Its place and keys | The drum channel's source: drum mode's T1. Shift + T1: the sound browser. The first installed fills the place. |
+| Its place and keys | The drum channel's source: drum mode's T1. Shift + T1: the engines; shift + 1-8: a sound, in the sound browser. The first installed fills the place. |
 | Settings of its own | none |
 | Capabilities it typically declares | `expression`, `input`, `samples`, `transport` |
 | What the core calls | As a synth. |
@@ -1260,6 +1260,9 @@ static void background(void *state)                     /* every main-loop pass,
 - **Your settings are the row's first four** (`JIM_EXPRESSION_OWN`): the core keeps them and saves them with the
   sound and plays nothing by them. They mean what your module says (JimOS's page: attack, decay, sustain, release;
   swell: delay, rise, pulse, release). Another expression chosen on the same sound reads the same four its own way.
+- **A sound names its expression module** (E335): saved with it, by id, with the settings and the curve, and loaded
+  with it (shift + 1-8), so a sound made with yours comes back with yours. Shift + T1 swaps the engine alone and
+  leaves all of it as it is; a factory preset holds the settings at their start.
 - With no expression module installed the channel keeps the curve it has.
 
 **The limits.**

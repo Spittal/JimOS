@@ -198,11 +198,11 @@ enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
  * `master`): T2 the master (the master's place 0: empty until one is chosen), shift + T1 the mixers, shift + T2 the
  * master modules and "none": shift + a T key is the list of modules for that key's place, everywhere (E280). */
 enum { OVER_NONE, OVER_STYLE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_MASTER, OVER_TAPE_LIST,
-       OVER_INPUT_LIST, OVER_RECORDER_LIST, OVER_MIXER_LIST, OVER_MASTER_LIST, OVER_STYLE_LIST };
+       OVER_INPUT_LIST, OVER_RECORDER_LIST, OVER_MIXER_LIST, OVER_MASTER_LIST, OVER_STYLE_LIST, OVER_ENGINE_LIST };
 static const char *const over_names[] = { "", "expression", "sequencer", "sequencers", "tempo", "input", "album",
                                           "master", "multitracks", "inputs", "recorders", "mixers",
-                                          "masters", "expressions" };
-#define IS_SLOT_LIST(o) ((o) >= OVER_TAPE_LIST && (o) <= OVER_STYLE_LIST)
+                                          "masters", "expressions", "engines" };
+#define IS_SLOT_LIST(o) ((o) >= OVER_TAPE_LIST && (o) <= OVER_ENGINE_LIST)
 
 static int clamp(int v, int lo, int hi)
 {
@@ -456,7 +456,8 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
 static int shell_t_hints(jim_ui_hint *h, int n, int max)
 {
     if (os.mode != MODE_MASTER && n < max) {
-        h[n++] = jim_ui_key_hint(JIM_UI_KEY_T1, "sound", 0);
+        const int engines = os.mode == MODE_SYNTH || os.mode == MODE_DRUM; /* E335: shift + T1, the engines */
+        h[n++] = jim_ui_key_hint(JIM_UI_KEY_T1, "sound", engines ? "list" : 0);
         if (n < max && uses_style(mode_channel(os.mode))) { /* E283: the expression's page, shift: which */
             const jim_module *style = jim_os_slot_module(mode_channel(os.mode), JIM_STYLE_PLACE);
             h[n++] = jim_ui_key_hint(JIM_UI_KEY_T2, style ? style->name : "expression", "list");
@@ -796,7 +797,7 @@ static const struct {
     const char *title, *empty, *click;
     uint8_t kind, unit, key, fixed; /* the modules' kind, the slot's unit, the key's mark, the rows before them */
     const char *key_text;
-} slot_lists[6] = {
+} slot_lists[7] = {
     { "multitracks", "no multitracks installed", "use it", JIM_MODULE_TAPE, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0,
       "the tape" },
     { "inputs", "no inputs installed", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, 0, "monitor" },
@@ -808,13 +809,17 @@ static const struct {
       JIM_UI_KEY_T2, 1, "its page" },
     /* E283: the mode's channel's expressions (its kind and unit follow the mode: slot_kind, slot_unit) */
     { "expressions", "no expressions installed", "use it", 0, 0, JIM_UI_KEY_T2, 0, "its page" },
+    /* E335 (the owner, 2026-12-10; the OP-1 guide v2.2 5.2 and 5.7: shift + T1 changes only the engine): the mode's
+     * channel's engines, shift + T1: one chosen swaps the engine alone, the expression, effects and modulators kept
+     * (a sound, shift + 1-8, is loaded whole) */
+    { "engines", "no engines installed", "use it", 0, 0, JIM_UI_KEY_T1, 0, "sound" },
 };
-enum { LIST_TAPES, LIST_INPUTS, LIST_RECORDERS, LIST_MIXERS, LIST_MASTER, LIST_STYLES };
+enum { LIST_TAPES, LIST_INPUTS, LIST_RECORDERS, LIST_MIXERS, LIST_MASTER, LIST_STYLES, LIST_ENGINES };
 
 /* A slot list's place: its unit, the place in it, the kind it takes. */
 static jim_unit slot_unit(int l)
 {
-    return l == LIST_STYLES ? mode_channel(os.mode) : (jim_unit)slot_lists[l].unit;
+    return l == LIST_STYLES || l == LIST_ENGINES ? mode_channel(os.mode) : (jim_unit)slot_lists[l].unit;
 }
 
 static unsigned slot_place(int l)
@@ -833,9 +838,17 @@ static int slot_list_of(int over)
     return over - OVER_TAPE_LIST;
 }
 
-/* The catalogue's modules a slot list offers; how many. */
+/* The catalogue's modules a slot list offers; how many. The engines: the channel's instruments, as the browser's. */
 static unsigned slot_modules(int l, const jim_module **list)
 {
+    if (l == LIST_ENGINES) {
+        const jim_module *const *all;
+        const unsigned n = jim_os_instruments(slot_unit(l), &all);
+        for (unsigned i = 0; i < n && i < 16u; i++) {
+            list[i] = all[i];
+        }
+        return n < 16u ? n : 16u;
+    }
     return jim_audio_catalogue_of(slot_kind(l), list, 16u);
 }
 
@@ -1012,9 +1025,15 @@ static void slot_list_choose(void)
     }
     os.over = l == LIST_RECORDERS ? OVER_ALBUM : l == LIST_MASTER ? OVER_MASTER
               : l == LIST_STYLES ? OVER_STYLE : OVER_NONE;
-    if (l == LIST_MIXERS) {
+    if (l == LIST_MIXERS || l == LIST_ENGINES) { /* the mixer's page; E335: the engine's, the sound's T1 */
         os.view = VIEW_PAGE;
-        os.page[MODE_MASTER] = PAGE_SOURCE;
+        os.page[l == LIST_MIXERS ? MODE_MASTER : os.mode] = PAGE_SOURCE;
+    }
+    if (l == LIST_ENGINES) {
+        char line[JIM_UI_VALUE_MAX];
+        jim_str_copy(line, sizeof line, "engine: ");
+        jim_str_append(line, sizeof line, m->name);
+        jim_hal_log(JIM_LOG_INFO, "os", line);
     }
 }
 
@@ -2487,7 +2506,8 @@ static int stack_key(jim_key key, int down)
             jim_browser_close(); /* Presets hook: Platform to take or redo. T1, T3 and T4 leave the browser */
         }
         if (down && key == JIM_KEY_T1 && os.shift && mode != MODE_MASTER) {
-            /* Presets hook: Platform to take or redo. Shift + T1: the sound browser (as shift + T3 the effects list) */
+            /* Presets hook: Platform to take or redo. Shift + T1 outside synth and drum (their engines: pages_key,
+             * E335): the sound browser */
             os.view = VIEW_PAGE;
             os.page[mode] = PAGE_SOURCE;
             jim_browser_open(mode_unit(mode));
@@ -2601,6 +2621,10 @@ static int pages_key(jim_key key, int down)
     case JIM_KEY_T1:
         if (down && os.shift && os.mode == MODE_MASTER) { /* E280: shift + T1 in mixer mode, the mixers */
             open_slot_list(OVER_MIXER_LIST);
+            return 1;
+        }
+        if (down && os.shift && channel_mode) { /* E335: shift + T1 in synth and drum mode, the channel's engines */
+            open_slot_list(OVER_ENGINE_LIST);
             return 1;
         }
         /* fallthrough */

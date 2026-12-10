@@ -37,7 +37,7 @@ down help
 expect ui help == synth / gears         # its controls, left to right (ui-kit.md help conventions)
 expect ui hint.0 == blue turn: shape | shift: sub     # a control's shift variant on its line
 expect ui hint.3 == orange turn: grind | shift: grind after
-expect ui hint.6 == 1: sound          # E104: the T keys along the bottom, as numbers, shift below
+expect ui hint.6 == 1: sound | shift: list          # E104: the T keys along the bottom, as numbers, shift below
 expect ui hint.7 == 2: voice | shift: list   # E283: the expression's page; shift: the expressions installed
 expect ui hint.8 == 3: effects | shift: list
 expect ui hint.9 == 4: mods | shift: list

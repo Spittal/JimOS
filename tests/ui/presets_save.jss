@@ -15,7 +15,7 @@ press synth
 turn enc1 10                                # the sound edited: shape 33 -> 43 (blue)
 expect ui encoder.enc1 == 43
 down shift
-press t1
+press s1
 up shift
 press enc4                                  # gears' presets: init highlighted, nothing loads (gears is in play)
 turn enc4 10                                # down to the last row (gears has no presets while prototyped)
@@ -37,7 +37,7 @@ expect ui encoder.enc1 == 43
 
 # Saving again: the next free number
 down shift
-press t1
+press s1
 up shift
 expect ui right.selected == gears 01
 turn enc4 1

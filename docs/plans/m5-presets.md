@@ -47,8 +47,11 @@ Platform lane to take or redo.
 
 - **Shift + a number key** browses for that sound, and switches to it first, as stock does. Stock users already
   know it.
-- **Shift + T1** browses for the sound in play. It matches JimOS's own pattern, where shift + T3 is the effects
-  list, so shift + T1 is the list of what T1 can hold.
+- ~~**Shift + T1** browses for the sound in play.~~ **Shift + T1 is the engines alone** (E335, the owner,
+  2026-12-10: "If I hit shift + T1 to change engine it just swaps engine and nothing else"; 5.7 above): the list of
+  what T1 can hold, as every place's, and one chosen swaps the engine, the expression, effects and modulators kept.
+  A sound, shift + 1-8, is loaded whole: its engine, its expression module (by id, the EXPR chunk), its settings and
+  curve; a factory preset holds the expression at its start.
 - **Not shift + the mode key.** The mode key pressed again belongs to the module (`JIM_MKEY_MODE`, the tape's
   erase), and stock doesn't use it for this.
 

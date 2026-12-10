@@ -1,4 +1,4 @@
-# Drum kits in the sound browser (docs/plans/m5-presets.md): in drum mode shift + T1 lists the drum channel's engines,
+# Drum kits in the sound browser (docs/plans/m5-presets.md): in drum mode shift + 1 lists the drum channel's engines,
 # and a drumsynth preset is a kit: its 24 keys' controls, loaded through the module's load() (ABI 6). The factory kits
 # share one layout (kick, kick 2, snare...), so a sequence still makes sense after a kit change. Run: jimos test.
 # Goldens: golden/presets-drum-*.png, looked at before committing.
@@ -10,7 +10,7 @@ expect ui drumsynth.pitch == 50 hz
 expect ui drumsynth.decay == 450 ms
 
 down shift
-press t1
+press s1
 up shift
 expect ui bar.crumbs == drum / sound 1 / drumsynth
 expect ui left.rows == 2
@@ -35,7 +35,7 @@ expect screen golden/presets-drum-boomy.png
 
 # Another kit, same layout: key 2 is still the snare
 down shift
-press t1
+press s1
 up shift
 turn enc4 -1                                # boomy -> tight
 expect log loaded drumsynth / tight

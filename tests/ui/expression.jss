@@ -106,7 +106,7 @@ wait 2s
 expect audio active                              # its own envelope holds the note: the channel's expression isn't its
 up c4
 down help
-expect ui hint.0 == 1: sound
+expect ui hint.0 == 1: sound | shift: list
 expect ui hint.1 == 3: effects | shift: list      # no T2 list for an instrument without an expression
 up help
 down shift

@@ -13644,6 +13644,48 @@ play_style*.jss are expression*.jss and their goldens expression-*.png: three sc
 ("synth / expressions" over the list, "no expression" and "sine plays its own way", "no expression installed"),
 looked at; the rest are the same pixels under new names (expression-per-note.png was play-style-expression.png).
 
+## E335: Presets hold the expression; shift + T1 is the engines alone (2026-12-10, decide lane)
+
+**The decision** (docs/plans/owner-decisions-2026-12-10.md, 6): "Each synth engine should load a preset and these
+settings should live in a preset. If I hit shift + T1 to change engine it just swaps engine and nothing else. If I hit
+shift + 1 or shift + 2 etc. that loads a preset which will snap it back to whatever the preset's setting is." The
+OP-1 guide v2.2 agrees (5.7: "Shift + T1 changes only the engine; a sound (shift + 1-8) changes all of T1-T4"; 5.2,
+p. 9: the engine changed, the envelope kept).
+
+**What was there.** A sound file kept the expression's settings and curve (VOIC, VOI2, VOI3, CURV, TUNE; the drum's
+DENV) but not which expression module made them, so a sound loaded played its settings through whichever module the
+channel had. A factory preset (and sounds 2-8 before they were first picked, which start as one) carried no
+expression, so it kept the channel's. Shift + T1 opened the two-column sound browser, as shift + a number key does.
+
+**Built.**
+- **The sound names its expression module**: a new optional chunk, `EXPR` (u8 id length, the id; core/os/src/sound.c).
+  Captured for an instrument that plays by the expression (synth and drum); loaded with the sound, the module is put at
+  the channel's expression place if installed (else a "missing" log line and the channel's kept), before its settings
+  and curve. A sound without the chunk (every sound saved before) names none and keeps the channel's module, as
+  before; a JimOS from before skips the chunk. An empty or overlong id is a malformed file.
+- **A factory preset holds the expression at its start**: `jim_sound_from_preset` gives an instrument playing by the
+  expression the settings a channel starts with (`jim_state_style_initial`), the classic curve of them and equal
+  temperament (the drum: the dynamic envelope's start), naming no module. So shift + 1-8 loads a sound whole; sound 2
+  picked the first time no longer inherits sound 1's envelope.
+- **Shift + T1 in synth and drum mode is the engines** (os.c: `LIST_ENGINES`, `OVER_ENGINE_LIST`), the slot lists'
+  kind (the channel's instruments, as the browser's column; the one in use marked; orange scrolls, an orange click uses
+  it, blue goes back): one chosen is put at the source alone (`jim_os_put`), its initial values, and the expression,
+  effects and modulators stay. The browser is reached with shift + a number key, as before. Help's key row says
+  "1: sound | shift: list", as the other T keys.
+- **The settings are the sound's**: there is no other set. Choosing another expression module (shift + T2) keeps the
+  sound's settings, read the new module's way, as before; the next sound loaded brings its own module and settings.
+
+**Tests.** tests/test_sound_format.c `test_expression_module`: EXPR read back as written (24 bytes more), none without
+it, an empty or overlong id refused; a factory preset of sine has the settings at their start, of drumsynth the
+dynamic envelope's. tests/ui/presets_expression.jss (new, golden presets-expression-engines.png): the attack changed
+to 12 ms, shift + T1 lists the engines, sine chosen: the attack still 12 ms; shift + 2 (never picked): 4.8 ms, its
+start; shift + 1: sine and 12 ms; swell chosen on sound 1, sound 2 brings JimOS's own back and sound 1 swell (its
+first setting read swell's way, 270 ms). Sessions that reached the browser with shift + T1 (presets, presets_drum,
+presets_save) use shift + 1; mpe.jss chooses sine from the engines; expression_pages.jss and m5_pages.jss expect sound 2
+to start at the expression's start (voices 8, equal temperament; the release 3.7 s after ten detents), no longer
+sound 1's. Goldens changed: the help pages' key row, "shift 1: list" (shell-synth-help, sampler-help, drumsynth-help,
+drumsampler-help, drumsampler-cut-help), looked at. No audio golden changed.
+
 ## E337: toad's and collage's tests in five shards, each about a minute (2026-12-10, decide lane)
 
 **The problem.** E328: `test_engine_toad_s0` and `test_engine_collage_s0` took about 125 s alone and over 3 minutes

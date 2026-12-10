@@ -6,6 +6,7 @@
 
 #include "audio.h"
 #include "modules.h"
+#include "state.h" /* E335: the expression's settings at their start */
 #include "jim/hal.h"
 #include "jim/store.h"
 
@@ -214,6 +215,16 @@ JIM_COLD int32_t jim_sound_encode(const jim_sound *sound, uint8_t *out, uint32_t
         put16(&w, (uint16_t)sound->tuning.reference);
         chunk_end(&w, at);
     }
+    const uint32_t expression = length_of(sound->expression, sizeof sound->expression);
+    if (expression) { /* E335: the expression module, by id */
+        if (expression >= JIM_SOUND_ID_MAX) {
+            return -1;
+        }
+        at = chunk_begin(&w, "EXPR");
+        put8(&w, expression);
+        put_bytes(&w, sound->expression, expression);
+        chunk_end(&w, at);
+    }
     if (sound->has_drum_env) {
         at = chunk_begin(&w, "DENV");
         put8(&w, 4u);
@@ -346,6 +357,7 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
     sound->has_curve = 0;
     sound->has_tuning = 0;
     sound->has_drum_env = 0;
+    sound->expression[0] = 0;
     sound->mod_count = 0;
     uint32_t at = HEADER;
     const uint32_t end = HEADER + body;
@@ -442,6 +454,13 @@ JIM_COLD int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t byte
                 sound->drum_env[p] = (int16_t)get16(&r);
             }
             sound->has_drum_env = 1;
+        } else if (tag[0] == 'E' && tag[1] == 'X' && tag[2] == 'P' && tag[3] == 'R') {
+            const uint32_t id = get8(&r); /* E335: the expression module's id */
+            if (!id || id >= JIM_SOUND_ID_MAX) {
+                return JIM_SOUND_MALFORMED;
+            }
+            get_bytes(&r, sound->expression, id);
+            sound->expression[id] = 0;
         } /* any other chunk: from a newer JimOS, skipped */
         if (r.failed) {
             return JIM_SOUND_MALFORMED;
@@ -481,10 +500,21 @@ JIM_COLD void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim
     jim_str_copy(sound->name, (int)sizeof sound->name, preset ? preset->name : "init");
     sound->channel = channel;
     sound->count = 1;
-    sound->has_voice = 0; /* a factory preset leaves the channel's voice bank as it is */
-    sound->voice_count = 0;
+    /* E335 (the owner, 2026-12-10: a preset holds the expression, loaded whole): an instrument that plays by the
+     * channel's expression gets its settings at their start, the curve the classic one of them, equal temperament
+     * (E292); one that doesn't leaves the channel's as they are. No expression module named: the channel's kept. */
+    const int styled = (jim_os_module_capabilities(module) & JIM_MODFILE_CAP_EXPRESSION) != 0;
+    sound->has_voice = (uint8_t)(styled && channel == JIM_SOUND_SYNTH);
+    sound->voice_count = sound->has_voice ? JIM_EXPRESSION_SYNTH_SETTINGS : 0u;
+    for (unsigned p = 0; p < JIM_EXPRESSION_MAX; p++) {
+        sound->voice[p] = p < sound->voice_count ? jim_state_style_initial(0, p) : 0;
+    }
     sound->has_curve = sound->has_tuning = 0;
-    sound->has_drum_env = 0; /* and its dynamic envelope */
+    sound->has_drum_env = (uint8_t)(styled && channel == JIM_SOUND_DRUM);
+    for (unsigned p = 0; p < 4u; p++) {
+        sound->drum_env[p] = sound->has_drum_env ? jim_state_style_initial(1, p) : 0;
+    }
+    sound->expression[0] = 0;
     sound->mod_count = 0;
     jim_sound_module *m = &sound->modules[0];
     m->place = 0;
@@ -612,6 +642,9 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
     if (sound->has_drum_env) {
         jim_os_drum_env(sound->drum_env);
     }
+    /* E335: and its expression module, by id (the settings and shapes are read its way) */
+    const jim_module *expression = styled ? jim_os_slot_module(channel, JIM_STYLE_PLACE) : 0;
+    copy_id(sound->expression, expression ? expression->id : 0);
     sound->modules[0].place = 0;
     jim_sound_capture_place(channel, 0, source, &sound->modules[0]);
     jim_sound_capture_chain(channel, sound);
@@ -722,6 +755,18 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
     if (jim_os_set_source(channel, source, src->values, src->state, src->state_bytes, src->state_version,
                           src->sample) != 0) {
         return -1;
+    }
+    if (sound->expression[0]) { /* E335: the expression module it was made with, if installed (else the channel's) */
+        const jim_module *styles[16];
+        const unsigned k = jim_audio_catalogue_of(channel == JIM_UNIT_DRUM ? JIM_MODULE_DRUM_EXPRESSION
+                                                                           : JIM_MODULE_SYNTH_EXPRESSION,
+                                                  styles, 16u);
+        const jim_module *style = find(styles, k, sound->expression);
+        if (!style) {
+            jim_modules_missing("its expression", sound->expression);
+        } else if (style != jim_os_slot_module(channel, JIM_STYLE_PLACE)) {
+            (void)jim_os_put(channel, JIM_STYLE_PLACE, style);
+        }
     }
     if (sound->has_voice && channel == JIM_UNIT_SYNTH) {
         /* E283: asked of the core's expression, whole (os.c). E292: with its curve and tuning; a sound from before

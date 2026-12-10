@@ -31,6 +31,8 @@
  *           of a cent. Without it: equal temperament.
  *     DENV  the dynamic envelope (drum mode's T2, E163; optional): u8 count (4), the settings as q15 (i16), in
  *           jim/dsp/drum_env.h's order (attack, middle, release, region)
+ *     EXPR  the channel's expression module (T2, E335; optional): u8 id length, its id. Without it (a sound from
+ *           before, a factory preset) the channel keeps the expression module it has; a JimOS from before skips it.
  *
  * Unknown chunks are skipped, so an older JimOS reads a newer file's known parts; a newer format number is refused.
  * Encoding and decoding are pure functions of buffers: the host tests them byte for byte (tests/test_sound_format.c).
@@ -97,6 +99,7 @@ typedef struct jim_sound {
     jim_tuning tuning;
     uint8_t has_drum_env;             /* E163: the dynamic envelope is kept with the sound (a drum) */
     int16_t drum_env[4];              /* its settings, q15 (jim/dsp/drum_env.h's order) */
+    char expression[JIM_SOUND_ID_MAX]; /* E335: the expression module's id (T2), "": none named (the channel's kept) */
     jim_sound_module modules[JIM_SOUND_MODULES];
     uint8_t mod_count;                     /* modulators (2026-12-04), in their list's order */
     jim_sound_module mods[JIM_MODS_MAX];
@@ -109,7 +112,9 @@ int jim_sound_decode(jim_sound *sound, const uint8_t *in, uint32_t bytes);
 /* CRC-32 (IEEE, as zip and PNG), for the header and tests. */
 uint32_t jim_sound_crc32(const uint8_t *p, uint32_t bytes);
 
-/* A sound from a module's factory preset (`preset` null: "init", the module's initial values and no state). */
+/* A sound from a module's factory preset (`preset` null: "init", the module's initial values and no state). E335: for
+ * an instrument that plays by the channel's expression, the expression's settings at their start (a preset is loaded
+ * whole: the owner, 2026-12-10), naming no expression module (the channel keeps its own). */
 void jim_sound_from_preset(jim_sound *sound, uint8_t channel, const jim_module *module, const jim_module_preset *preset);
 
 /* What a channel holds now (main loop): its source and effects, its modulators and their targets, their values and what each one's save() writes, and
@@ -123,7 +128,8 @@ void jim_sound_capture_chain(jim_unit unit, jim_sound *sound);
 void jim_sound_apply_chain(jim_unit unit, const jim_sound *sound, unsigned first);
 /* One place's module into `m` (its id, values, state, sample, off): what capture does for each. */
 void jim_sound_capture_place(jim_unit unit, unsigned place, const jim_module *mod, jim_sound_module *m);
-/* Makes the channel hold `sound`: the source (from the channel's instruments); then, if the sound has effects, they
+/* Makes the channel hold `sound`: the source (from the channel's instruments); its expression module if it names one
+ * that is installed (E335), and its expression's settings and shapes; then, if the sound has effects, they
  * replace the channel's, in order (from the effects catalogue), each loaded and given its values. A sound with none
  * and no modulators
  * (every factory preset) leaves the channel's effects and modulators alone (docs/plans/m5-presets.md), unless `exact` (sounds 1-8:

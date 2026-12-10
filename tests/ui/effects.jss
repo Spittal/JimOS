@@ -18,7 +18,7 @@ expect ui empty.hint.0 == shift+3: effects list   # above key 3
 expect screen golden/effects-none.png
 down help
 expect ui help == synth / no effects
-expect ui hint.0 == 1: sound                # E104: keys as icons, never "shift + T3"; nothing added from here
+expect ui hint.0 == 1: sound | shift: list                # E104: keys as icons, never "shift + T3"; nothing added from here
 expect ui hint.1 == 2: voice | shift: list
 expect ui hint.2 == 3: effects | shift: list
 expect ui hint.3 == 4: mods | shift: list

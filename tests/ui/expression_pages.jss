@@ -145,20 +145,21 @@ press t1
 press t2
 expect ui voice.page == envelope
 
-# A sound keeps them: the second sound starts as this one is and is changed; the first comes back as it was left
+# A sound keeps them: the second sound, never picked, starts as a factory preset, its expression at its start (E335:
+# a preset is loaded whole) and is changed; the first comes back as it was left
 press s2
 press t1
 press t2
 press enc4
-expect ui voice.voices == 5
-turn enc1 3
 expect ui voice.voices == 8
+turn enc1 -2
+expect ui voice.voices == 6
 press enc4
-expect ui voice.scale == custom
-turn enc4 1                                      # from custom, up: equal
 expect ui voice.scale == equal
+turn enc4 1                                      # from equal, up: just
+expect ui voice.scale == just
 turn enc3 8
-expect ui voice.a == 440.0 hz
+expect ui voice.a == 448.0 hz
 press s1
 press t1
 press t2
@@ -176,8 +177,8 @@ press s2
 press t1
 press t2
 press enc4
-expect ui voice.voices == 8
+expect ui voice.voices == 6
 press enc4
-expect ui voice.scale == equal
-expect ui voice.a == 440.0 hz
+expect ui voice.scale == just
+expect ui voice.a == 448.0 hz
 expect visible

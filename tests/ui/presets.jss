@@ -2,7 +2,8 @@
 # highlighted engine's presets. Orange scrolls the column the cursor is in, as every list (the owner, 2026-12-03:
 # blue and green no longer scroll it; nothing loads while scrolling the engines, each preset plays as it is
 # highlighted), and its click enters the presets or keeps one; a blue click goes back, and from the engines out,
-# keeping what was loaded last. Shift + T1 opens it. Run: jimos test. Goldens: golden/presets-*.png, looked at before committing.
+# keeping what was loaded last. Shift + a number key opens it on
+# that sound (E335: shift + T1 is the engines alone). Run: jimos test. Goldens: golden/presets-*.png, looked at before committing.
 
 # Gears draws its own screen (E157); this session reads the synth page's encoder bars: the simple view (settings)
 down shift
@@ -12,9 +13,9 @@ turn enc4 1                                 # force simple synth view
 turn enc3 1                                 # on
 press synth
 
-# Shift + T1: the browser, on the engines (the sound came from no preset yet)
+# Shift + 1: the browser, on the engines (the sound came from no preset yet)
 down shift
-press t1
+press s1
 up shift
 expect ui columns.active == left
 expect ui left.selected == gears
@@ -90,7 +91,7 @@ expect screen golden/presets-kept.png
 
 # Opening again: straight to where it came from
 down shift
-press t1
+press s1
 up shift
 expect ui columns.active == right
 expect ui right.selected == organ
@@ -121,7 +122,7 @@ expect ui bar.crumbs == synth / sine: organ
 
 # The keyboard plays while browsing; a mode key leaves
 down shift
-press t1
+press s1
 up shift
 press c4
 expect audio active
@@ -140,7 +141,7 @@ press enc4
 press enc4                                  # add the drive
 expect ui bar.crumbs == synth / 1/1 drive
 down shift
-press t1
+press s1
 up shift
 turn enc4 -1                                # organ -> soft keys
 expect log loaded sine / soft keys

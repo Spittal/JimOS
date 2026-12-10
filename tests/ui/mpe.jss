@@ -6,14 +6,12 @@
 
 press synth
 down shift
-press t1                                         # the browser: sine, its init
+press t1                                         # the engines (E335): sine, the expression as it is
 up shift
 turn enc4 1
-expect ui left.selected == sine
+expect ui list.selected == sine
 press enc4
-expect log loaded sine / init
-press enc1
-press enc1
+expect log engine: sine
 
 # A plain stream: a note, and the pitch bend bends the whole instrument by the expression's bend range (2 semitones)
 midi 90 3c 64

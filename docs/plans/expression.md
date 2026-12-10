@@ -42,6 +42,12 @@ stays the shared code inside the instrument: no call per note, the audio path as
    modules and sequencers (endless today; the owner plans chord and key modes there).
 6. **Everything is documented for an expression module's author**: every setting, its range and its default ("so a
    module of the playstyle type knows how to mess around with it appropriately").
+7. **Presets hold the expression** (the owner, 2026-12-10: "Each synth engine should load a preset and these
+   settings should live in a preset. If I hit shift + T1 to change engine it just swaps engine and nothing else.";
+   built, E335). A sound carries its expression module (by id), that module's settings and its curve: shift + 1-8
+   loads it whole, a factory preset with the settings at their start. Shift + T1 lists the engines and swaps the
+   engine alone. The settings are the sound's: choosing another expression module (shift + T2) keeps them, read its
+   way, until another sound is loaded.
 
 ## Notes are JimOS's own events, MIDI's numbers
 
