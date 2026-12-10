@@ -523,7 +523,9 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->samples` | `samples` | `indexing()`; isolated: `state->done`, `state->result` | `count(folder)`, `entry(folder, index, out)`, `read(path, frame, into, max_bytes)` |
 | `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
 | `config->play_style` | `play-style` | `serial`, `channel`, `count`, `setting[]`: your channel's play style | `jim_play_style_set(style, setting, value)` |
-| `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
+| `config->tracks` | `tracks` | `count`, `lent`, `track[]`: each track's block of audio, for a mixer | none |
+| `config->album` | `album` | `saved`, `first`, `end`: the ring over a recording longer than a recorder's memory | none |
+| `config->midi` | `midi` | `received`, `queue[]` (read with a `jim_midi_reader`), `now`, `sent`, `dropped`, `listen`, `send_channel`, `mpe` | `jim_midi_note_on`, `_note_off`, `_control`, `_program`, `_bend`, `_pressure`, `_poly_pressure`, `_realtime` (all `jim_midi_send`) |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
 and is taken after the call, if your file declares the capability (16 requests a call).
@@ -857,13 +859,13 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
 
 ```c
 s->midi = config->midi;                                 /* in init */
-jim_midi_open(&s->in, s->midi);                         /* a jim_midi_reader in your state: your place in what arrives */
+jim_midi_open(&s->in, s->midi);                         /* a jim_midi_reader in your state: your place in it */
 
 jim_midi_message m;                                     /* in process(), idle() or background() */
 while (jim_midi_read(&s->in, &m)) {
     if (m.kind == JIM_MIDI_CONTROL && m.number == 1) { s->wheel = m.value; }   /* the mod wheel, 0-127 */
 }
-jim_midi_note_on(s->midi, 0, 60, 100);                  /* middle C out on channel 1; jim_midi_note_off(s->midi, 0, 60, 0) */
+jim_midi_note_on(s->midi, 0, 60, 100);                  /* middle C out on channel 1 (jim_midi_note_off ends it) */
 jim_midi_control(s->midi, 0, 74, 64);                   /* a controller out */
 jim_midi_bend(s->midi, 0, -8192);                       /* a bend out, -8192..8191 */
 jim_midi_realtime(s->midi, JIM_MIDI_CLOCK);             /* the clock, _START, _CONTINUE, _STOP */
@@ -896,6 +898,40 @@ jim_midi_realtime(s->midi, JIM_MIDI_CLOCK);             /* the clock, _START, _C
     `velocity` (1-127), `JIM_EVENT_NOTE_OFF` with `note` and the release velocity in `velocity`, `JIM_EVENT_BEND`
     with `value` the bend times 4 (the 14 bits as Q15, nothing rounded away). The unit's own keys make the same
     events at velocity 127.
+- **MPE** (per-note expression, E314). A plain stream is played exactly as above. Once the controller declares an
+  MPE lower zone (the MPE configuration message: registered parameter 6 on channel 1, `B0 65 00`, `B0 64 06`,
+  `B0 06 mm`, with mm the number of member channels; 0 ends the zone), `state->mpe` is mm and each member channel
+  (`channel` 1 to mm) is one note with expression of its own. What the core makes of it, for the instrument the
+  keyboard plays:
+
+  | On a member channel n | The event |
+  |---|---|
+  | a note on | `JIM_EVENT_NOTE_ON`, its id the channel (1 to 15), then the channel's standing values |
+  | a note off | `JIM_EVENT_NOTE_OFF` with the same id |
+  | a pitch bend `En` | `JIM_EVENT_EXPRESSION`: `JIM_EXPRESS_BEND`, the id, `value` the bend times 4 |
+  | channel pressure `Dn p` | `JIM_EXPRESS_PRESSURE`, the id, `value` p times 258 (0 to 32766) |
+  | controller 74 `Bn 4A v` | `JIM_EXPRESS_TIMBRE`, the id, `value` v times 258 |
+  | registered parameter 0 | the play style's note bend range, in semitones (0 to 96) |
+
+  - A note's id is `JIM_NOTE_ID(event)`: the note event's `value`. An expression event has the kind in `param`, the
+    id in `velocity`, and the value in `value`.
+  - The standing values: after a note on come the channel's bend, pressure and controller 74 as they stand, each if
+    one ever arrived on the channel, as `JIM_EVENT_EXPRESSION` with `JIM_EXPRESS_START` added to the kind (the note
+    starts there).
+  - A bend's `value` is Q15 of the play style's note bend range (setting 16): 48 semitones when a zone starts,
+    until registered parameter 0 on a member channel (`Bn 65 00`, `Bn 64 00`, `Bn 06 s`) makes it s.
+
+  - The master channel (1): its notes and its pitch bend are plain ones, for the whole instrument. Its channel
+    pressure and controller 74 are every note's: `JIM_EVENT_EXPRESSION` with id 0 and `note` `JIM_NOTE_ALL`.
+  - Poly pressure (`An note p`) is that note's pressure on any channel, zone or none: the id on a member channel,
+    else id 0 and the note's number. It is the one thing a plain stream does that it didn't before E314.
+  - Channels above the zone stay plain. An upper zone (the message on channel 16) is taken only as far as its member
+    channels leave the lower zone; its notes play as plain ones.
+  - A zone made, changed or ended ends every note MIDI started.
+  - Up to 16 notes with ids sound at once; one more ends the oldest.
+  - Every message is still in the queue as it arrived, whatever the core made of it.
+  - An instrument plays the events through the shared voices ("Per-note expression", under `play-style` below).
+    `sine` does; an instrument that doesn't takes the notes as plain ones and ignores the rest.
 - **Reading.** `state->received` counts every message since start and `state->queue` holds the last
   `JIM_MIDI_QUEUE` (64). A `jim_midi_reader` is your place in it: `jim_midi_open` at `init` (you start from what
   arrives after), then `jim_midi_read` until it returns 0. Every module has its own reader and sees every message,
@@ -941,7 +977,7 @@ drum and a drum play style. Any other type gets null.
 `state->count`. `state->serial` changes whenever a setting does, and is never 0. `state->channel` is 0 for the synth
 channel, 1 for the drum's.
 
-The synth channel's settings (`count` 16; the numbers are `jim/dsp/voice.h`'s `jim_voice_setting`). The first four
+The synth channel's settings (`count` 18; the numbers are `jim/dsp/voice.h`'s `jim_voice_setting`). The first four
 are the play-style module's own: the core keeps them and saves them with the sound, and plays nothing by them (the
 envelope it plays is the curve the module supplies, below). JimOS's page uses them for its four knobs:
 
@@ -963,6 +999,8 @@ envelope it plays is the curve the module supplies, below). JimOS's page uses th
 | 13 | key tracking, level | 16383 (none) | centred. At the top a note is 6 dB louder an octave above middle C (never past full level) and 6 dB quieter an octave below; at the bottom the other way |
 | 14 | key tracking, times | 16383 (none) | centred. At the top the curve plays twice as fast an octave above middle C and half as fast an octave below; at the bottom the other way |
 | 15 | voices | 32767 (8) | 1 to 8, at `(n - 1) * 32767 / 7`: the voices poly uses (the oldest is taken for one more) and unison stacks (up to its four) |
+| 16 | note bend range | 16383 (48 semitones) | 0 to 96 semitones, rounded to whole ones: the range of a note's own bend (per-note expression, below) |
+| 17 | pressure | 32767 (level) | one of two: 0 off, 32767 level: what a note's pressure does to its level |
 
 - A curve's speed (settings 12 and 14) is one of 49 steps an eighth of an octave apart, from 1/16 to 4 times; the
   steps of the curve are the same ones, taken more or less often.
@@ -981,8 +1019,9 @@ The drum channel's settings (`count` 4; `jim/dsp/drum_env.h`'s `jim_drum_env_set
   cent, semitones, the mode's number), for a page that shows it in words.
 - The defaults sit on a grid of 101 values (`n * 32767 / 100`, rounded down), the steps JimOS's own pages take. The
   state takes any value in range.
-- **Settings are only ever added at the end of a row.** `count` grows (up to `JIM_PLAY_STYLE_MAX`, 16); a setting
-  never changes its number or its meaning. Read the ones you know and ignore a larger count.
+- **Settings are only ever added at the end of a row.** `count` grows (up to `JIM_PLAY_STYLE_MAX`, 20); a setting
+  never changes its number or its meaning. Read the ones you know and ignore a larger count. E314 added 16 and 17;
+  a sound saved before then loads with their defaults.
 
 *An instrument* declares `"play-style"`, keeps a reader in its state and asks it at the start of `handle_event()`
 and of `process()`. It costs one load and a compare when nothing changed:
@@ -1014,6 +1053,53 @@ if (jim_play_style_changed(&s->style)) {                              /* at the 
 - An instrument that doesn't use the library can still read the row and play by it its own way. One that doesn't
   declare the capability plays however it likes, and T2 on its channel says that it doesn't use a play style.
 - The per-note work is the library's (`jim/dsp/voice.h`, `jim/dsp/drum_env.h`): don't write it again.
+
+*Per-note expression* (E314; MPE over USB MIDI, the `midi` section above). A note may carry an id, so the same
+pitch can sound twice, and each note may have its own bend, pressure and timbre. An instrument on the shared voices
+plays it with a block in its state and three lines:
+
+```c
+typedef struct hum_state {
+    jim_voices shared;
+    jim_voices_expression expression;   /* the notes' own bend, pressure and timbre: 112 bytes */
+} hum_state;
+
+jim_voices_expressive(&s->shared, &s->expression);                    /* in init, after jim_voices_init */
+
+case JIM_EVENT_NOTE_ON:
+    follow(s, jim_voices_note_on_id(&s->shared, event->note, event->velocity, JIM_NOTE_ID(event)));
+    break;
+case JIM_EVENT_NOTE_OFF:
+    follow(s, jim_voices_note_off_id(&s->shared, event->note, JIM_NOTE_ID(event)));
+    break;
+case JIM_EVENT_EXPRESSION:
+    jim_voices_express(&s->shared, event->velocity, event->note, event->param, event->value);
+    follow(s, 0);                                                     /* a bend at the note's start: its pitch now */
+    break;
+```
+
+- **The bend** is added to the voice's pitch, beside the channel's bend: `increment` and `moved` say so, as for any
+  pitch change. Its range is the play style's setting 16.
+- **The pressure** is in the voice's `velocity`, the factor you already multiply your level by: a quarter of the
+  level at no pressure, all of it at full (12 dB), when setting 17 is `level`. A note that never had a pressure keeps
+  its level. Nothing to add to `process()`.
+- **More**: `s->expression.note[i].pressure` and `.timbre` are voice i's, 0 to 127 as MIDI has them (timbre is 64
+  until one arrives). Read them at your control tick, after `jim_voices_tick`, for brightness or whatever your
+  instrument has.
+- A value that comes with the note's start (`JIM_EXPRESS_START`) lands at once; any other is approached, 1/16 of the
+  distance a tick (about 50 ms to settle), so a coarse controller doesn't step.
+- In mono, legato and unison the note that sounds has every voice and its expression goes to all of them; a held
+  note that isn't sounding has none.
+- Without the block the voices take every note as a plain one and ignore expression: `jim_voices_note_on_id` is
+  then `jim_voices_note_on`. The block is optional because a synth's fast state is 1664 bytes (docs/memory.md):
+  check your `state_size` before adding it.
+- A note effect that passes notes on keeps the event's `value` (the id) as it came.
+- Costs (the Blackfin simulator's cycles, an instruction-level estimate, E314): nothing arriving, 1 cycle a voice
+  a tick; an expression event about 1000; a tick with all eight notes' bend and pressure on their way about 450 a
+  voice (81 steady).
+- In a test: send the events to `handle_event` and render. In the simulator: `midi b0 65 00`, `midi b0 64 06`,
+  `midi b0 06 0f` declares the zone; `expect audio pitch 261.6` and `expect audio peak > 700` measure what sounds
+  (`tests/ui/mpe.jss`).
 
 *A play-style module* declares `"play-style"`, names a parameter for each setting it shows, marks them all `endless`
 (the values are the core's, so the host keeps none for you), and asks for a change on each turn:

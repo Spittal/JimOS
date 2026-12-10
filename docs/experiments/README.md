@@ -12952,6 +12952,113 @@ wheel seen moving; a computer receiving wheel's controller and note; the clock f
 
 **Result.** `scripts/check.sh --device` passes (160 host tests, 118 in the Blackfin simulator).
 
+## E314: Per-note expression (MPE): a note's id, its own bend, pressure and timbre (2026-12-09, midi lane)
+
+**The question.** docs/plans/play-style.md, "What MPE needs": can a note have its own bend and pressure, the same
+pitch sound twice, and an MPE controller over USB play that, with a plain stream and every instrument exactly as
+they were and the audio path no dearer?
+
+**Built.**
+- **The event.** A note's id is its note event's `value` (`JIM_NOTE_ID`; 0: none). `JIM_EVENT_EXPRESSION` (12)
+  carries one note's bend, pressure or timbre: the kind in `param` (`JIM_EXPRESS_BEND`, `_PRESSURE`, `_TIMBRE`;
+  `JIM_EXPRESS_START` added when it came with the note's start), the id in `velocity` (0: `note` names it, or
+  `JIM_NOTE_ALL`), the value in `value`. `jim_event` keeps its six fields.
+  - First tried: two new fields at the end of `jim_event` (the padding has room). Every positional initialiser in
+    the tree then fails `-Wmissing-field-initializers` under `-Werror`, and so would an author's module. The unused
+    fields of each event type carry it instead.
+- **The voices** (`jim/dsp/voice.h`): `jim_voices_note_on_id`, `jim_voices_note_off_id`, `jim_voices_express`,
+  `jim_voices_expressive`. The expression is kept in a `jim_voices_expression` block (112 bytes) the engine has in
+  its state and names once; the bank holds its offset, not a pointer, so the state can still move.
+  - First tried: the fields in `jim_voice` (20 bytes a voice, then 8). sink and hottub went over the synth's fast
+    share on the host's sizes, and Gears' state went to slow memory in the simulator (1652 of 1664 bytes before).
+    Hence the block, which only an instrument that plays expression carries. The bank itself grew 12 bytes.
+  - A note's bend: `value * range >> 7` in 1/256 semitone, added to the voice's `offset`, so `jim_voice_tick` and
+    the increment code are untouched. Pressure: kept as 7 bits; `touch` = 8192 + pressure * 258 * 3 / 4 (a quarter
+    of the level to all of it, 12 dB), multiplied into the voice's `velocity`, so an engine's `process()` is
+    untouched too. Both go 1/16 of the distance a tick, or land at once with `JIM_EXPRESS_START`.
+  - A voice taken for a new note drops the old note's expression lazily: the expression remembers the voice's `age`,
+    and the next tick or expression event forgets what belongs to another note. The note on does nothing for it.
+  - Found by the tests: a note that was bent but never pressed fell to a quarter of its level (touch read "pressure
+    0"). A `pressed` mask now says which notes had a pressure.
+- **The play style**: setting 16 (the notes' bend range, 0 to 96 semitones, default 48) and 17 (pressure: off,
+  level; default level). `JIM_PLAY_STYLE_MAX` 16 -> 20. At 24 the isolation test image's L1 data A overflowed by 4
+  bytes. A sound keeps the two in a new chunk, VOI3; VOI2 stays at eight, so an older JimOS reads a new sound (it
+  skips VOI3) and a new JimOS gives an old sound the defaults.
+- **The USB edge** (`core/os/src/mpe.c`, pure: status and data bytes in, up to four events out): the MPE
+  configuration message (registered parameter 6 on channel 1) makes a lower zone of 1 to 15 member channels; a
+  member channel's notes carry the channel as their id; its bend, channel pressure and controller 74 are its note's;
+  a note on is followed by the channel's standing values; registered parameter 0 on a member channel sets the
+  notes' bend range (the configuration message sets 48). The master channel's pressure and controller 74 are every
+  note's. An upper zone only takes its channels from the lower one. `state->mpe` (the midi service) is the member
+  count. os.c keeps up to 16 sounding notes with ids, for their note offs.
+  - A plain stream is taken as before with one addition: poly pressure is that note's pressure.
+- **sine** plays it: the block, ids on its note events, and the expression event handed to the voices. Nothing in
+  its `process()`. The other eight shared-voice instruments are unchanged.
+- **The simulator**: `expect audio pitch HZ` (upward zero crossings of left + right over the last 100 ms, within
+  1.5 %) and `expect audio peak > N` / `< N`.
+
+**Tests.**
+- `tests/test_voice.c`, five more: ids (the same number three times: two ids and a plain one, each ended alone);
+  the bend at eight ranges across the values against a 64-bit definition, and its approach (monotonic, no overshoot,
+  20 to 200 ticks); pressure against the definition, the setting off, with velocity and key tracking on; mono,
+  unison and a stolen voice; and 6000 random plain steps on a bank with the block and one without: every voice
+  field equal throughout.
+- `tests/test_mpe.c`: a plain stream on all 16 channels, a lower zone, zones of other sizes and an upper zone.
+- `tests/ui/mpe.jss`: the stream into the simulator with sine. Measured: a plain note 261.6 Hz, the channel bend
+  293.6; two notes of middle C on channels 2 and 3, channel 3's bent up an octave, channel 2's note off: 523.3 Hz
+  alone, then 130.8 bent down; pressure 0 -> 127 -> 0 on one note: peak 228 -> 911 -> 228 of 32767 (asserted < 400,
+  > 700); registered parameter 0 at 12 semitones: a full bend 523.2; the zone ended: a plain stream again.
+- `tests/test_sound_format.c`: VOI3 written and read back, VOI2 unchanged.
+- Audio goldens: none changed (160 host tests). One screen golden: `stack-all.png`, sine's tower one cube taller
+  (its file grew, to 4096 bytes); looked at.
+
+**Measured** (the Blackfin simulator's cycles: an instruction-level estimate, no cache or SDRAM model):
+
+| | Before | After |
+|---|---|---|
+| `jim_voice_tick`, steady (a voice, a tick) | 80 | 81 |
+| `jim_voice_tick`, gliding | 209 | 209 |
+| `jim_voice_tick`, a paced curve at 1/4, at 4x, held | 173, 364, 80 | 174, 365, 81 |
+| `jim_voices_note_on`, poly, stealing | 1298 | 1291 |
+| `jim_voices_note_on`, velocity and key tracking | 2178 | 2170 |
+| `jim_voices_note_on`, tuned | 1879 | 1872 |
+| sine, 8 held, a sustained 128-frame block | 9188 | 9191 |
+| sine, 8 held, worst block with the note ons | 20754 | 21267 |
+| gears, 8 held (and worst8) | 41268 (71803) | 41271 (71806) |
+| sink, 8 held | 47694 | 47697 |
+| hottub, 8 held | 52701 | 52704 |
+| bricks, a stack of 8 | 47018 | 47021 |
+| the sampler, eight voices | 18872 | 18875 |
+| drumsynth, eight | 37719 | 37719 |
+| core audio, one channel heard | 4822 | 4822 |
+
+- The tick's one cycle is the bank's test of one byte, shared by eight voices; a block's three are that, four
+  ticks a block.
+- New, for an instrument that plays expression: its note on (`jim_voices_note_on_id`) 1351, nothing expressed;
+  an expression event 1006; a note on with its starting pressure, taking an expressed voice, 2421; a tick with
+  all eight notes' bend and pressure on their way 449 a voice.
+- On the way there: the id passed as a fourth argument through a wrapper cost a plain note on 21 to 90 cycles,
+  depending on what the compiler then kept inline; the plain note on is now the whole function and one with an id
+  leaves the id in the bank first.
+- Memory: L1 code 3160 bytes free (2472 after E313: the mono stack's upkeep, which now also keeps ids, left L1
+  for the cold section; `play()` was there already), data A 744 (760), B 372 (388). The stack's worst case is
+  unchanged: 404 bytes free of a margin of 400. sine's handle_event needs 248 bytes of stack (276 allowed).
+  - Moving all of mono's note on out of L1 was tried and refused: one more frame took four instruments'
+    `handle_event` over a module's stack (284 to 296 of 276).
+
+**Not done on the unit** (another lane holds it). To check there:
+- A MIDI keyboard over USB: velocity heard (E297's open check), notes and bend as before.
+- `modules/wheel` installed: a controller's mod wheel seen on its page, its controller and note arriving at a
+  computer (E313).
+- An MPE controller, if there is one, with sine: two fingers on one pitch bent apart, pressure swelling a note;
+  the log and `state->mpe` after its configuration message; the load while eight notes move (the 449 cycles a
+  voice a tick above is a simulator figure, in cold code: expect more through the cache).
+- A keyboard with poly aftertouch with sine: pressure now changes a note's level.
+
+**Left.** The play-style page doesn't show settings 16 and 17. The other instruments don't play expression (Gears
+has no room in its fast share for the block). No instrument uses timbre. A range change and a note in the same
+main-loop pass: the note is bent by the old range (the play style is published a block later).
+
 ## E321: A scaffold for every type an author writes (2026-12-09, author-experience lane)
 
 **The question.** `jimos module new NAME --kind` wrote a synth, an effect or a master secondary. An author of a

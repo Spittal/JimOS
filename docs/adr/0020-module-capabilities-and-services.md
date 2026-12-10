@@ -198,6 +198,9 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
 - **`system`** has JimOS's version, the ABI, free memory (shared fast and the largest big block) and, in the module's
   own table, its id and version; `installed` (ADR 0015's list) moved here for utilities. Not built: storage used and
   free, each loaded module's privileges and CPU share, the unit's name (the field is there, null).
+- **Per-note expression (MPE; E314)** stands on `midi`: at the USB edge a lower zone's member channels become notes
+  with ids and `JIM_EVENT_EXPRESSION` events; the play style has the notes' bend range and what pressure does
+  (settings 16 and 17). No new service and no new capability: the instrument gets events, as it gets notes.
 
 **Order of building:** `log` first (the SDK needs it), then `radio` (moving what E212 put in the wrong place), `power`
 and `time` (new, read-only, small), `input` and `output`, then `transport` (the biggest move: every sequencer and the

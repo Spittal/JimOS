@@ -1,6 +1,6 @@
 # The general play style
 
-**Status:** built, 2026-12-09 (E292 to E296), but for MPE (decision 4; "What MPE needs", below). The curve and the
+**Status:** built, 2026-12-09 (E292 to E296; MPE, decision 4, E314: "What MPE needs", below). The curve and the
 shared code are E292, the settings E293, the keys at 127 E294, the page E295, the author's documentation
 (docs/modules.md, "The envelope's curve") and the example of a second play style (`modules/swell`) E296. Each entry
 has its numbers.
@@ -35,8 +35,8 @@ stays the shared code inside the instrument: no call per note, the audio path as
 3. **The unit's own keys send full velocity, 127** (today 100), to the instrument and out over USB MIDI: the keys
    sense none. A MIDI keyboard keeps its dynamics, because velocity sensitivity is on by default; a play style may
    switch it off or reshape it.
-4. **Per-note expression (MPE)**: each note its own bend and pressure. After the `midi` service; the unit's keys
-   can't send it.
+4. **Per-note expression (MPE)**: each note its own bend and pressure. Built (E314), after the `midi` service
+   (E313); the unit's keys can't send it.
 5. **Chord modes are not a play style.** One key becoming several notes happens before the instrument: the note
    modules and sequencers (endless today; the owner plans chord and key modes there).
 6. **Everything is documented for a play-style module's author**: every setting, its range and its default ("so a
@@ -57,24 +57,33 @@ with `midi`.
 
 ## What MPE needs
 
-Not built. From the code as it is after E293:
+Built, E314 (the `midi` service it stands on: E313). What each point became:
 
-1. **The event.** `jim_event` carries one bend for the channel (`JIM_EVENT_BEND`) and no pressure. MPE needs a bend,
-   a pressure and a third value (MIDI's controller 74) that name a note: either the note's number in the event or
-   an id the note-on gave. The frame stays, as for every event.
-2. **The voice.** `jim_voices` keeps one `bend` and `bend_target` for the bank, added to every voice at the control
-   tick. MPE needs them in each `jim_voice` (the bank's stays, as the channel's own bend, added to them), with the
-   same smoothing, and a per-voice pressure the engine can read beside `velocity`. That is a few bytes more a voice and
-   a little more work a tick: to measure (the tick is 80 cycles steady today, a simulator estimate).
-3. **Which voice.** A note's bend must find its voice: by note number today (one voice a note in poly), which fails
-   when the same note sounds twice; an id from the note-on is the sure way, and what the `midi` service would map a
-   MIDI channel to.
-4. **The `midi` service** (not built): the member channels' note-ons, bends and pressures become JimOS's events at
-   the USB edge, once, with the zone's bend range (48 semitones by MPE's default, beside setting 7's range for the
-   channel's own bend).
-5. **The play style.** A setting for the per-note bend range and one for what pressure does (nothing, level), added
-   at the end of the row: the row is full at 16 (`JIM_PLAY_STYLE_MAX`), so the row's maximum grows, or the two
-   become a shape as the tuning is.
-6. Mono, legato and unison play one note on several voices: a note's bend there goes to all of them.
+1. **The event.** A note carries an id in its event's `value` (`JIM_NOTE_ID`; 0: none, as every note until now), and
+   a new event, `JIM_EVENT_EXPRESSION`, carries one note's bend, pressure or timbre (controller 74), naming the note
+   by its id, or by its number, or every note. `jim_event` itself is what it was.
+2. **The voice.** Each note's bend, pressure and timbre are kept beside the voices, in a `jim_voices_expression`
+   block the instrument has in its state only if it plays expression (112 bytes: the instruments' states are near
+   the synth's fast share, Gears 12 bytes from it). The bend is added to the voice's pitch offset and the pressure is
+   in the voice's `velocity`, so the voice's tick is the code it was: 81 cycles steady (80 before; a simulator
+   estimate), and a plain note on costs what it did.
+3. **Which voice.** By the id the note on gave; two notes of one number with different ids are two notes.
+4. **The `midi` service** maps an MPE lower zone's member channels to ids at the USB edge
+   (`core/os/src/mpe.c`), with the zone's bend range (48 semitones, or what the controller sets).
+5. **The play style.** Settings 16 (the notes' bend range) and 17 (what pressure does: off, level) at the end of the
+   row, whose maximum is now 20. A sound keeps them in a chunk of their own (VOI3), which an older JimOS skips.
+6. Mono, legato and unison: the note that sounds has every voice, and its expression goes to all of them.
 
-The unit's own keys can't send any of it: it is for a MIDI keyboard, after `midi`.
+Left:
+
+- The play-style page (modules/playstyle) doesn't show settings 16 and 17 yet: they are at their defaults (48
+  semitones, pressure to the level) unless a controller sets the range or a module asks.
+- `sine` is the instrument that plays expression. The others take an MPE controller's notes as plain ones: each
+  needs the block (its state's size permitting) and the three lines in docs/modules.md, "Per-note expression".
+  Gears has 12 bytes of its fast share left, so its block needs the share grown or its state shrunk.
+- Timbre is kept for the instrument to read; no instrument uses it yet.
+- An upper zone's notes play as plain ones. A note effect (a sequencer, the arpeggiator) between the keyboard and
+  the instrument passes on what it makes: its notes carry no id unless it keeps the event's `value`.
+- On the unit, with an MPE controller: not tried (docs/experiments, E314's checks).
+
+The unit's own keys can't send any of it: it is for a MIDI keyboard.
