@@ -1185,7 +1185,7 @@ These are checked by the build, by `mkjmod`, or on the unit:
   never be late.
 - **The stack.** `mkjmod` measures each callback's deepest stack from the compiler's own figures. It refuses a file
   over the limits in `jim/modfile.h`'s `JIM_MODFILE_STACKS`: `process` 400 bytes, `handle_event` 276, `init` 136,
-  `draw` 1288, `visual` 1204, `idle` 1060, `show` 152, most others 128.
+  `draw` 1288, `visual` 1204, `idle` 1060, `background` 256, `show` 152, most others 128.
   - Keep big arrays in your state, not on the stack.
   - A call through a pointer `mkjmod` can't follow is counted from the SDK's `lib/stacks.json` (the services by name),
     or from a `stack_calls.json` in your folder (`calls`, `unreached`, `recursion`, as `tools/stack_calls.json` in the

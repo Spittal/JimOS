@@ -4,6 +4,7 @@
 # full.
 
 press tape
+wait 1s                           # the tape's table is read from the storage first (E303)
 down c4                     # the keyboard plays in every mode
 wait 300ms
 expect ui tape.meter == 38      # gears' saw at full velocity (E294; 35 at 100)

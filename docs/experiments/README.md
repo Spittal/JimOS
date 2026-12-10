@@ -12647,6 +12647,56 @@ while the song is busy. The sample library and the modules scan no longer start 
 
 No cycle figure yet: the steps' cost on the unit is E301's (an 8 KB read 1.4 ms, a 128 KB write call 5.7 ms).
 
+## E303: The tape on the song: a window of chunks in the memory, the rest on the storage (2026-12-09, tape6 lane)
+
+**Question.** E301's design, the module's half: can the tape play and record a pool longer than its memory, the
+audio path never waiting, its cost unchanged?
+
+**What was built (`modules/tape/tape.c`).** The pool is cut into chunks of 65,536 samples, each with its 256 peaks
+(131,328 bytes: a slot in the big memory, a file on the storage). The big memory's start holds the window's
+records, a map (chunk to slot) and, with a song, the table's buffer and the bitmap of chunks in use; the rest is
+slots (the unit's 24 MB: 182, 4.5 minutes of one track or 34 s of eight).
+- The audio path: a cursor is cut at a chunk's edge and points into its slot, so reading a sample is what it was
+  (`pool[base + p]`); a chunk that isn't here is silence (`missing`). Recording writes through a slot found once
+  a chunk; it ends with "storage slow" rather than write where it has no slot, and never records over sound that
+  isn't here to be heard (the overdub's old sound). One load and compare a block tells it the window changed.
+- The main loop (`background`, every pass; its stack limit raised from 128 to 256 bytes in
+  `JIM_MODFILE_STACKS`: the image's worst case is unchanged, 3676 of 4080): one request a pass at most. The chunk
+  the head is about to reach (nearer than 2.2 s: urgent); else a chunk recording filled (a whole one at once, the
+  pool's last when the recording is closed); else the nearest chunk wanted (20 s ahead the way the tape runs,
+  round the loop, 8 s behind, the selected track first); else the table, once every chunk it names is kept, with
+  the bitmap of chunks in use. The three chunks ahead of a recording always have empty slots.
+- The table: the tracks' segments, the clipboard, the pool's length, as one file of 5,208 bytes, copied by the
+  main loop and checked against a count the audio path moves at each change. At start the tape says "loading"
+  until the table is read (the simulator: 0.7 s after start; three sessions now wait a second first).
+- Without a song (a platform without storage, the host's tests) every chunk has its slot: the tape is as long
+  as its memory, as before.
+
+**Result (the host's tests, `modules/tape/tests/test_tape.c`, a storage in memory behind the song's requests, a
+memory of six chunks, 8.9 s).**
+- 20 s recorded: 14 chunks kept as they filled, then the table; from the start 12 s play back sample for sample;
+  after a fast forward, what plays is the take; after a restart on the same storage (the memory full of
+  something else) the same, with nothing written.
+- An overdub across chunks plays old + new exactly; the old take's chunks leave the storage after the table.
+- A loop of 12 s (longer than the memory) round three times, and 13 s backwards: every sample the take's.
+- Lift and drop further on: the same chunks play there; the clipboard is kept across a restart.
+- A slow storage (0.9 s a chunk): silence until the chunk is here, then the take, never wrong sound; recording
+  where the old sound isn't here waits ("storage slow") and the take is as it was.
+- A storage that takes nothing: "storage full", recording goes on into the memory until no slot can be given
+  up, then ends; no table is written naming chunks the storage hasn't; when it takes chunks again they are kept
+  and the table follows.
+- The tape's 29 earlier tests (the golden behaviours, two chunks of memory, no song) pass unchanged; the
+  simulator's six tape sessions pass with their goldens unchanged, now on the song.
+
+**The audio path's cost (bench_tape, Blackfin simulator cycles a frame: instruction counts, no cache or SDRAM
+model), before and after:** stopped 94.5 and 94.8; playing eight tracks 976.1 and 976.3; its tracks lent 1081.6
+and 1086.0; recording 1326.4 and 1366.6 (the slot's check, the old sound's, the pool's top: 40 cycles a frame,
+0.4 % of a frame's time). Not measured on the unit yet (stage 3).
+
+**Not built.** The peaks of chunks that aren't in the window (the lanes draw those takes as a thin band); the
+pool's numbering beyond 2^31 samples (13.5 hours recorded in all: the tape then says "tape full"); reusing the
+numbers of an emptied tape.
+
 ## E321: A scaffold for every type an author writes (2026-12-09, author-experience lane)
 
 **The question.** `jimos module new NAME --kind` wrote a synth, an effect or a master secondary. An author of a

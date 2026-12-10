@@ -15,7 +15,7 @@
 static uint64_t state[JIM_TAPE_STATE_BYTES / 8u];
 static int16_t pool[POOL];
 static jim_tracks_status lent; /* the tracks service's state (E285): `lent` 0 but where a test lends the tracks */
-static const jim_tracks_service lent_service = { .state = &lent };
+static const jim_tracks_service lent_service = { .state = &lent }; /* no song: the tape is as long as its memory */
 static q31 in_l[BLOCK], in_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
 static jim_rgb565 pixels[320 * 160];
 static int32_t ramp; /* the input: a rising count, so order and direction show in what is recorded */
@@ -1072,6 +1072,587 @@ static void test_no_pop_at_the_takes_edges(void)
     CHECK(punched <= 1520);
 }
 
+/* ---- E303: the tape longer than the memory, on a storage (the tracks service's song) ----
+ *
+ * A storage in memory behind the song's requests, as the core's (core/os/src/song.c: tests/test_song.c tests that
+ * one over the unit's filesystem): a queue of sixteen, a request carried out after so many main-loop passes, in
+ * order. It can be slow, and it can refuse to keep. The tape's big memory here holds six chunks (8.9 s of one
+ * track): everything longer goes through the storage. Host only (the storage is 8 MB). */
+#if defined(JIM_TEST_HOST)
+#define S_CHUNK 131328u /* a chunk's file: 65,536 samples and 256 peaks */
+#define S_CHUNKS 64u
+#define S_SLOTS 6u
+static uint8_t s_disk[S_CHUNKS][S_CHUNK], s_have[S_CHUNKS], s_table[JIM_SONG_TABLE_MAX];
+static uint32_t s_table_bytes, s_keeps, s_fetches, s_commits, s_removed;
+static _Alignas(32) uint8_t s_bulk[(JIM_SONG_CHUNKS * 2u + 8192u + JIM_SONG_CHUNKS / 8u + 4096u) + S_SLOTS * (S_CHUNK + 16u)];
+static jim_tracks_song s_song;
+static struct {
+    uint8_t op, urgent;
+    uint32_t chunk, at, bytes, extra, waited;
+} s_q[16];
+static uint32_t s_head, s_count;
+static uint32_t s_fetch_passes = 17, s_keep_passes = 1; /* E301: 8 KB a pass; a write is one call */
+static int s_refuse_keeps;
+
+static int s_ask(uint8_t op, uint32_t chunk, uint32_t at, uint32_t bytes, uint32_t extra)
+{
+    if (!s_song.ready || s_count >= 16u || at > sizeof s_bulk || bytes > sizeof s_bulk - at) {
+        return -1;
+    }
+    s_q[(s_head + s_count) % 16u] = (__typeof__(s_q[0])){ op, 0, chunk, at, bytes, extra, 0 };
+    s_count++;
+    s_song.asked++;
+    return 0;
+}
+
+static int s_fetch(const jim_tracks_service *t, uint32_t chunk, uint32_t at, uint32_t bytes, int urgent)
+{
+    (void)t;
+    (void)urgent;
+    return chunk < JIM_SONG_CHUNKS ? s_ask(1, chunk, at, bytes, 0) : -1;
+}
+
+static int s_keep(const jim_tracks_service *t, uint32_t chunk, uint32_t at, uint32_t bytes)
+{
+    (void)t;
+    return chunk < JIM_SONG_CHUNKS && bytes <= S_CHUNK ? s_ask(2, chunk, at, bytes, 0) : -1;
+}
+
+static int s_commit(const jim_tracks_service *t, uint32_t at, uint32_t bytes, uint32_t used_at)
+{
+    (void)t;
+    return bytes <= sizeof s_table && used_at <= sizeof s_bulk - JIM_SONG_CHUNKS / 8u ? s_ask(3, 0, at, bytes, used_at) : -1;
+}
+
+static int s_read_table(const jim_tracks_service *t, uint32_t at, uint32_t max)
+{
+    (void)t;
+    return s_ask(4, 0, at, max, 0);
+}
+
+static const jim_tracks_service song_service = { &lent, &s_song, s_fetch, s_keep, s_commit, s_read_table };
+
+/* The storage's step of a main-loop pass: the head request, once it has waited its passes. */
+static void s_step(void)
+{
+    if (!s_count) {
+        return;
+    }
+    __typeof__(s_q[0]) *r = &s_q[s_head];
+    if (++r->waited < (r->op == 1 ? s_fetch_passes : s_keep_passes)) {
+        return;
+    }
+    int32_t result = -1;
+    if (r->op == 1) {
+        const int there = r->chunk < S_CHUNKS && s_have[r->chunk];
+        for (uint32_t i = 0; i < r->bytes; i++) {
+            s_bulk[r->at + i] = there && i < S_CHUNK ? s_disk[r->chunk][i] : 0;
+        }
+        result = there ? (int32_t)r->bytes : 0;
+        s_fetches++;
+    } else if (r->op == 2) {
+        if (!s_refuse_keeps && r->chunk < S_CHUNKS) {
+            for (uint32_t i = 0; i < S_CHUNK; i++) {
+                s_disk[r->chunk][i] = i < r->bytes ? s_bulk[r->at + i] : 0;
+            }
+            s_have[r->chunk] = 1;
+            result = (int32_t)r->bytes;
+            s_keeps++;
+        }
+    } else if (r->op == 3) {
+        if (!s_refuse_keeps) {
+            for (uint32_t i = 0; i < r->bytes; i++) {
+                s_table[i] = s_bulk[r->at + i];
+            }
+            s_table_bytes = r->bytes;
+            for (uint32_t k = 0; k < S_CHUNKS; k++) { /* what the table doesn't use goes */
+                if (s_have[k] && !(s_bulk[r->extra + (k >> 3)] >> (k & 7u) & 1u)) {
+                    s_have[k] = 0;
+                    s_removed++;
+                }
+            }
+            result = (int32_t)r->bytes;
+            s_commits++;
+        }
+    } else {
+        const uint32_t n = s_table_bytes < r->bytes ? s_table_bytes : r->bytes;
+        for (uint32_t i = 0; i < n; i++) {
+            s_bulk[r->at + i] = s_table[i];
+        }
+        result = (int32_t)n;
+    }
+    s_song.result[s_song.done % JIM_SONG_RESULTS] = result;
+    s_song.done++;
+    s_head = (s_head + 1u) % 16u;
+    s_count--;
+}
+
+/* A main-loop pass: the tape's background, then the storage's step. */
+static void pass(void)
+{
+    jim_engine_tape.background(state);
+    s_step();
+}
+
+/* The tape started on the storage as it is (`wipe`: empty), as after a power-on. */
+static void song_start(int wipe)
+{
+    if (wipe) {
+        for (uint32_t k = 0; k < S_CHUNKS; k++) {
+            s_have[k] = 0;
+        }
+        s_table_bytes = 0;
+    }
+    s_keeps = s_fetches = s_commits = s_removed = 0;
+    s_head = s_count = 0;
+    s_fetch_passes = 17;
+    s_keep_passes = 1;
+    s_refuse_keeps = 0;
+    s_song = (jim_tracks_song){ .ready = 1, .chunks = JIM_SONG_CHUNKS, .chunk_max = JIM_SONG_CHUNK_MAX, .room_kb = 100000 };
+    for (unsigned i = 0; i < sizeof state / sizeof state[0]; i++) {
+        state[i] = 0;
+    }
+    for (uint32_t i = 0; i < sizeof s_bulk; i++) {
+        s_bulk[i] = 0x5A; /* whatever the memory held: the tape must not count on zeros */
+    }
+    lent.count = JIM_TAPE_TRACKS;
+    lent.lent = 0;
+    const jim_module_config config = { .max_frames = BLOCK, .bulk = s_bulk, .bulk_bytes = sizeof s_bulk,
+                                       .tracks = &song_service };
+    jim_engine_tape.init(state, &config);
+    jim_ui_set_safe((jim_rect){ 0, 0, 320, 160 });
+    const jim_event full = { 0, JIM_EVENT_PARAM, 0, 0, 3, Q15_MAX };
+    jim_engine_tape.handle_event(state, &full);
+    ramp = 1;
+}
+
+/* `frames` of audio (the ramp in, or silence), a main-loop pass every eight blocks (5.8 ms: the unit's passes are
+ * 5 to 8 ms with a screen running, E301). `check`: called with every output sample. */
+static uint32_t song_frames; /* frames since the last song_run began counting */
+static void song_run(uint32_t frames, int input, void (*check)(uint32_t frame, int32_t sample))
+{
+    uint32_t blocks = 0;
+    for (uint32_t done = 0; done < frames;) {
+        const uint32_t n = frames - done < BLOCK ? frames - done : BLOCK;
+        for (uint32_t i = 0; i < n; i++) {
+            const int32_t v = input ? ramp++ : 0;
+            in_l[i] = in_r[i] = (q31)(v & 0x3FFF) << 16;
+        }
+        jim_engine_tape.process(state, in_l, in_r, out_l, out_r, n);
+        for (uint32_t i = 0; check && i < n; i++) {
+            check(song_frames + i, out_l[i] >> 16);
+        }
+        song_frames += n;
+        done += n;
+        if (++blocks % 8u == 0) {
+            pass();
+        }
+    }
+}
+
+/* The tape at rest until the storage has nothing more to do: `passes` passes with nothing waiting. */
+static void song_settle(void)
+{
+    for (uint32_t quiet = 0, n = 0; quiet < 300u && n < 200000u; n++) {
+        song_run(BLOCK, 0, 0);
+        pass();
+        quiet = s_count ? 0u : quiet + 1u;
+    }
+}
+
+static void song_record(uint32_t frames)
+{
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    song_run(frames, 1, 0);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0); /* at once */
+}
+
+/* What plays: counted by the checks below. */
+#define RAMP_UP 512u /* the first frames after play: the head's signal rises with the tape's motion (not checked) */
+static struct {
+    uint32_t len, first, wrong, silent, right, loop, seen;
+    int32_t last;
+} heard;
+
+/* The first take's sample at tape position p: the ramp from `first`, faded at the take's two ends. */
+static int32_t take_at_pos(uint32_t p)
+{
+    return p < heard.len ? faded((int32_t)((heard.first + p) & 0x3FFFu), p, heard.len) : 0;
+}
+
+/* Playing from the tape's start (round the loop, if `heard.loop`): every sample is the take's. */
+static void check_from_start(uint32_t frame, int32_t sample)
+{
+    const int32_t want = take_at_pos(heard.loop ? frame % heard.loop : frame);
+    if (frame < RAMP_UP) {
+        return;
+    }
+    heard.right += sample == want;
+    if (sample != want && heard.wrong++ < 3u) {
+        test_print("    frame ");
+        test_print_int(frame);
+        test_print(": ");
+        test_print_int(sample);
+        test_print(" (wanted ");
+        test_print_int(want);
+        test_print(")\n");
+    }
+}
+
+/* Playing from anywhere: every sample is silence or the ramp's next (the take is one rising count: `last` + 1, or
+ * - 1 backwards), never anything else. */
+static int heard_step;
+static void check_ramp(uint32_t frame, int32_t sample)
+{
+    (void)frame;
+    if (heard.seen++ < RAMP_UP) {
+        heard.last = -1;
+        return;
+    }
+    if (sample == 0 && heard.last != 0x3FFF && heard.last != 1) {
+        heard.silent++;
+    } else if (heard.last >= 0 && sample != ((heard.last + heard_step) & 0x3FFF) && heard.last != 0) {
+        if (heard.wrong++ < 3u) {
+            test_print("    after ");
+            test_print_int(heard.last);
+            test_print(": ");
+            test_print_int(sample);
+            test_print("\n");
+        }
+    } else {
+        heard.right++;
+    }
+    heard.last = sample;
+}
+
+static void play_from_start(uint32_t frames)
+{
+    to_start();
+    song_settle();
+    heard.wrong = heard.right = heard.silent = 0;
+    song_frames = 0;
+    press(JIM_MKEY_PLAY, 0);
+    song_run(frames, 0, check_from_start);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+}
+
+/* Twenty seconds recorded through a memory of nine: every chunk reaches the storage as it fills, then the table;
+ * back at the start it plays, sample for sample; wound on to somewhere in the middle, it is there; and after a
+ * restart (the module started again on the same storage, its memory full of something else) the tape is as it was. */
+static void test_song_longer_than_the_memory(void)
+{
+    song_start(1);
+    CHECK(note_is("tape.say", "loading"));
+    song_settle();
+    CHECK(note_is("tape.say", "none"));
+    heard.first = 1;
+    heard.len = 20u * 44100u;
+    heard.loop = 0;
+    song_record(heard.len);
+    CHECK(note_is("tape.say", "none"));
+    CHECK(note_is("tape.takes", "1"));
+    song_settle();
+    CHECK_EQ_I(s_keeps, 14); /* 882,000 samples: thirteen whole chunks and the last */
+    CHECK(s_commits >= 1u && s_table_bytes > 5000u);
+    for (uint32_t k = 0; k < 14u; k++) {
+        CHECK(s_have[k]);
+    }
+    CHECK(!s_have[14]);
+    play_from_start(12u * 44100u); /* further than the memory holds: fetched ahead of the head */
+    CHECK_EQ_I(heard.wrong, 0);
+    CHECK_EQ_I(heard.right, 12u * 44100u - RAMP_UP);
+    /* fast forward (eight times: faster than any storage: silence, never wrong sound), then play where it stopped */
+    heard.last = -1;
+    heard_step = 1;
+    heard.wrong = heard.right = heard.silent = heard.seen = 0;
+    send(JIM_EVENT_KEY, JIM_MKEY_RIGHT, 1, 0, 0);
+    song_run(22050u, 0, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_RIGHT, 0, 0, 0);
+    song_settle();
+    press(JIM_MKEY_PLAY, 0);
+    song_run(2u * 44100u, 0, check_ramp);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    CHECK_EQ_I(heard.wrong, 0);
+    CHECK_EQ_I(heard.silent, 0);
+    CHECK(heard.right >= 2u * 44100u - RAMP_UP - 8u);
+    /* a restart */
+    song_settle();
+    const uint32_t commits = s_commits;
+    song_start(0);
+    CHECK(note_is("tape.takes", "0")); /* not read yet */
+    song_settle();
+    CHECK(note_is("tape.takes", "1"));
+    CHECK(note_is("tape.say", "none"));
+    heard.first = 1;
+    play_from_start(12u * 44100u);
+    CHECK_EQ_I(heard.wrong, 0);
+    CHECK_EQ_I(heard.right, 12u * 44100u - RAMP_UP);
+    song_settle();
+    CHECK_EQ_I(s_commits, 0); /* nothing changed: nothing written */
+    (void)commits;
+    CHECK_EQ_I(s_keeps, 0);
+}
+
+/* An overdub across chunks: the old take read through the window while the new one fills the pool's next chunks;
+ * what plays is the two added, exactly; the old take's chunks, no longer used, leave the storage after the table. */
+static uint32_t dub_first;
+static int32_t dubbed(uint32_t p)
+{
+    const uint32_t len = 4u * 44100u;
+    return p < len ? faded((int32_t)((1u + p) & 0x3FFFu), p, len) + faded((int32_t)((dub_first + p) & 0x3FFFu), p, len) : 0;
+}
+
+static void check_dubbed(uint32_t frame, int32_t sample)
+{
+    const int32_t want = dubbed(frame);
+    heard.right += frame >= RAMP_UP && sample == want;
+    heard.wrong += frame >= RAMP_UP && sample != want;
+}
+
+static void test_song_overdub_across_chunks(void)
+{
+    song_start(1);
+    song_settle();
+    song_record(4u * 44100u);
+    to_start();
+    song_settle();
+    dub_first = (uint32_t)ramp;
+    song_record(4u * 44100u);
+    CHECK(note_is("tape.say", "none"));
+    CHECK(note_is("tape.takes", "1"));
+    to_start();
+    song_settle();
+    heard.wrong = heard.right = 0;
+    song_frames = 0;
+    press(JIM_MKEY_PLAY, 0);
+    song_run(5u * 44100u, 0, check_dubbed);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    CHECK_EQ_I(heard.wrong, 0);
+    song_settle();
+    CHECK(!s_have[0] && !s_have[1]); /* the first take's whole chunks: nothing plays them now */
+    CHECK(s_have[3] && s_have[4]);
+    CHECK(s_removed >= 2u);
+    /* and after a restart the overdub is what is there */
+    song_start(0);
+    song_settle();
+    to_start();
+    song_settle();
+    heard.wrong = heard.right = 0;
+    song_frames = 0;
+    press(JIM_MKEY_PLAY, 0);
+    song_run(5u * 44100u, 0, check_dubbed);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    CHECK_EQ_I(heard.wrong, 0);
+    CHECK_EQ_I(heard.right, 5u * 44100u - RAMP_UP);
+}
+
+/* A loop longer than the memory (twelve seconds through nine): round it three times, every sample the take's, the
+ * loop's start fetched again before the head comes back to it. And backwards across the chunks' edges. */
+static void test_song_loop_and_reverse(void)
+{
+    song_start(1);
+    song_settle();
+    heard.first = 1;
+    heard.len = 14u * 44100u;
+    song_record(heard.len);
+    song_settle();
+    uint8_t settings[24] = { 0 };
+    CHECK_EQ_I(jim_engine_tape.save(state, settings, sizeof settings), 24);
+    const uint32_t loop_end = 12u * 44100u;
+    settings[12] = settings[13] = 1; /* the loop on, set: 0 to 12 s */
+    settings[16] = settings[17] = settings[18] = settings[19] = 0;
+    settings[20] = (uint8_t)loop_end, settings[21] = (uint8_t)(loop_end >> 8), settings[22] = (uint8_t)(loop_end >> 16);
+    settings[23] = 0;
+    CHECK_EQ_I(jim_engine_tape.load(state, settings, sizeof settings, 1), 0);
+    heard.loop = loop_end;
+    play_from_start(3u * loop_end + 1000u);
+    CHECK_EQ_I(heard.wrong, 0);
+    CHECK_EQ_I(heard.right, 3u * loop_end + 1000u - RAMP_UP);
+    heard.loop = 0;
+    settings[12] = 0;
+    CHECK_EQ_I(jim_engine_tape.load(state, settings, sizeof settings, 1), 0);
+    /* backwards from the take's end, across nine chunk edges */
+    send(JIM_EVENT_KEY, JIM_MKEY_STOP, 1, 0, 0);
+    press(JIM_MKEY_RIGHT, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_STOP, 0, 0, 0);
+    song_settle();
+    heard.last = -1;
+    heard_step = -1;
+    heard.wrong = heard.right = heard.silent = heard.seen = 0;
+    press(JIM_MKEY_PLAY, 1); /* shift + play: the other way */
+    song_run(13u * 44100u, 0, check_ramp);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    CHECK_EQ_I(heard.wrong, 0); /* (the take's faded end is within the frames not checked) */
+    CHECK_EQ_I(heard.silent, 0);
+    CHECK(heard.right >= 13u * 44100u - RAMP_UP - 8u);
+    press(JIM_MKEY_PLAY, 1); /* forwards again */
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+}
+
+/* A take lifted and dropped further on (table edits only: no sound moves): it plays there, from the same chunks;
+ * kept across a restart with the clipboard. */
+static void check_moved(uint32_t frame, int32_t sample)
+{
+    const uint32_t at = 5u * 44100u;
+    const int32_t want = frame >= at ? take_at_pos(frame - at) : 0;
+    heard.right += sample == want;
+    heard.wrong += sample != want;
+}
+
+static void test_song_lift_and_drop(void)
+{
+    song_start(1);
+    song_settle();
+    heard.first = 1;
+    heard.len = 4u * 44100u;
+    heard.loop = 0;
+    song_record(heard.len);
+    to_start();
+    song_settle();
+    press(JIM_MKEY_LIFT, 0);
+    CHECK(note_is("tape.takes", "0"));
+    press(JIM_MKEY_PLAY, 0);
+    song_run(5u * 44100u, 0, 0); /* on to 5 s */
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_DROP, 0);
+    CHECK(note_is("tape.takes", "1"));
+    song_settle();
+    for (int again = 0; again < 2; again++) {
+        to_start();
+        song_settle();
+        heard.wrong = heard.right = 0;
+        song_frames = 0;
+        press(JIM_MKEY_PLAY, 0);
+        song_run(10u * 44100u, 0, check_moved);
+        press(JIM_MKEY_STOP, 0);
+        press(JIM_MKEY_STOP, 0);
+        CHECK_EQ_I(heard.wrong, 0);
+        CHECK(note_is("tape.clip", "1"));
+        song_settle();
+        if (!again) {
+            song_start(0); /* a restart */
+            song_settle();
+        }
+    }
+    CHECK(s_have[0] && s_have[1] && s_have[2]);
+}
+
+/* A slow storage (a chunk takes 0.9 s to come): played at once after a jump, the tape is silent where the
+ * chunk isn't here yet, then right: never wrong sound. Recording over a place whose sound isn't here waits for it
+ * ("storage slow") and loses nothing of what was there. */
+static void check_right_or_silent(uint32_t frame, int32_t sample)
+{
+    const int32_t want = take_at_pos(frame);
+    if (frame < RAMP_UP) {
+        return;
+    }
+    if (sample == want) {
+        heard.right++;
+    } else if (sample == 0) {
+        heard.silent++;
+    } else {
+        heard.wrong++;
+    }
+}
+
+static void test_song_slow_storage(void)
+{
+    song_start(1);
+    song_settle();
+    heard.first = 1;
+    heard.len = 12u * 44100u;
+    heard.loop = 0;
+    song_record(heard.len);
+    song_settle(); /* at the take's end: its start has left the memory */
+    s_fetch_passes = 150; /* 0.9 s a chunk */
+    to_start();
+    heard.wrong = heard.right = heard.silent = 0;
+    song_frames = 0;
+    press(JIM_MKEY_PLAY, 0);
+    song_run(6u * 44100u, 0, check_right_or_silent);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    CHECK_EQ_I(heard.wrong, 0);
+    CHECK(heard.silent > 30000u); /* it waited */
+    CHECK(heard.right > 44100u);  /* and it came */
+    /* record at once at the far end's start: nothing is written until what is under the head is here */
+    song_settle();
+    send(JIM_EVENT_KEY, JIM_MKEY_STOP, 1, 0, 0);
+    press(JIM_MKEY_RIGHT, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_STOP, 0, 0, 0);
+    song_settle();
+    to_start(); /* the start has left the memory again */
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    song_run(BLOCK, 0, 0);
+    CHECK(note_is("tape.say", "storage slow"));
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    s_fetch_passes = 17;
+    CHECK(note_is("tape.takes", "1"));
+    play_from_start(4u * 44100u); /* the take is as it was */
+    CHECK_EQ_I(heard.wrong, 0);
+}
+
+/* A storage that takes nothing (full, or failing): recording goes on into the memory until it has no chunk left
+ * that could be given up, then ends with the warning; what was recorded plays, and reaches the storage when it takes
+ * chunks again. */
+static void test_song_storage_refuses(void)
+{
+    song_start(1);
+    song_settle();
+    s_refuse_keeps = 1;
+    heard.first = 1;
+    heard.loop = 0;
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 1, 0, 0);
+    press(JIM_MKEY_PLAY, 0);
+    send(JIM_EVENT_KEY, JIM_MKEY_REC, 0, 0, 0);
+    song_run(12u * 44100u, 1, 0); /* more than the memory's nine seconds */
+    CHECK(note_is("tape.say", "storage full"));
+    CHECK(note_is("tape.transport", "play")); /* the recording ended; the tape runs on */
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    CHECK(note_is("tape.takes", "1"));
+    CHECK_EQ_I(s_keeps, 0);
+    CHECK_EQ_I(s_commits, 0); /* never a table naming chunks the storage hasn't */
+    const char *span = note("tape.take");
+    (void)span;
+    /* what the memory holds plays: the take's start, exactly, for as long as it is (six chunks: 8.9 s at most) */
+    heard.len = 0xFFFFFFFFu; /* (no faded end to predict: only the start is checked) */
+    to_start();
+    for (uint32_t n = 0; n < 2000u; n++) {
+        song_run(BLOCK, 0, 0);
+        pass();
+    }
+    heard.wrong = heard.right = 0;
+    song_frames = 0;
+    press(JIM_MKEY_PLAY, 0);
+    song_run(5u * 44100u, 0, check_from_start);
+    press(JIM_MKEY_STOP, 0);
+    press(JIM_MKEY_STOP, 0);
+    CHECK_EQ_I(heard.wrong, 0);
+    s_refuse_keeps = 0; /* room again: it is kept, then the table */
+    for (uint32_t n = 0; n < 4000u; n++) {
+        song_run(BLOCK, 0, 0);
+        pass();
+    }
+    CHECK(s_keeps >= 5u);
+    CHECK_EQ_I(s_commits, 1);
+    CHECK(note_is("tape.say", "none"));
+}
+#endif
+
 int main(void)
 {
     test_print("test_tape\n");
@@ -1104,5 +1685,13 @@ int main(void)
     RUN(test_gain_shown);
     RUN(test_tracks_sum_to_process);
     RUN(test_no_pop_at_the_takes_edges);
+#if defined(JIM_TEST_HOST)
+    RUN(test_song_longer_than_the_memory);
+    RUN(test_song_overdub_across_chunks);
+    RUN(test_song_loop_and_reverse);
+    RUN(test_song_lift_and_drop);
+    RUN(test_song_slow_storage);
+    RUN(test_song_storage_refuses);
+#endif
     return test_summary();
 }

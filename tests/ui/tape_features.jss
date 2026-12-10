@@ -1,6 +1,7 @@
 # The tape's features through the shell's keys (tape.md T3-T8): every key reaches the tape as on the OP-1.
 
 press tape
+wait 1s                           # the tape's table is read from the storage first (E303)
 down c4                           # a take on track 1, 0:00-0:02
 down rec
 press play

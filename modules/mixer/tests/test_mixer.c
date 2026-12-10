@@ -141,7 +141,7 @@ static void test_defaults_are_the_sum(void)
 
 /* With the real tape: its process() with silence in equals its tracks through the mixer at its defaults. */
 static uint64_t tape_a[JIM_TAPE_STATE_BYTES / 8u], tape_b[JIM_TAPE_STATE_BYTES / 8u];
-static int16_t pool_a[44100], pool_b[44100];
+static int16_t pool_a[4 * 44100], pool_b[4 * 44100]; /* E303: the tape needs two chunks' room at least */
 
 static void tape_event(void *s, jim_event_type type, uint8_t param, int down, q15 value)
 {

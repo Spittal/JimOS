@@ -233,6 +233,22 @@
       "core/os/src/services.c:storage_write",
       "core/os/src/services.c:iso_storage_write"
     ],
+    "core/engine/include/jim/module.h fetch": [
+      "core/os/src/services.c:song_fetch",
+      "core/os/src/services.c:iso_song_fetch"
+    ],
+    "core/engine/include/jim/module.h keep": [
+      "core/os/src/services.c:song_keep",
+      "core/os/src/services.c:iso_song_keep"
+    ],
+    "core/engine/include/jim/module.h commit": [
+      "core/os/src/services.c:song_commit",
+      "core/os/src/services.c:iso_song_commit"
+    ],
+    "core/engine/include/jim/module.h table": [
+      "core/os/src/services.c:song_table",
+      "core/os/src/services.c:iso_song_table"
+    ],
     "core/engine/include/jim/module.h remove": [
       "core/os/src/services.c:storage_remove",
       "core/os/src/services.c:iso_storage_remove"
@@ -279,6 +295,10 @@
     "core/engine/include/jim/module.h safe_area": "ADR 0020's services (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request",
     "core/engine/include/jim/module.h list": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
     "core/engine/include/jim/module.h get": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
+    "core/engine/include/jim/module.h fetch": "ADR 0020's tracks service, the multitrack's song (E302; the inline helpers in jim/module.h): a privileged multitrack's table or an isolated one's (services.c); each only queues the request, the main loop carries it out a step a pass (song.c)",
+    "core/engine/include/jim/module.h keep": "ADR 0020's tracks service, the multitrack's song (E302; the inline helpers in jim/module.h): a privileged multitrack's table or an isolated one's (services.c); each only queues the request, the main loop carries it out a step a pass (song.c)",
+    "core/engine/include/jim/module.h commit": "ADR 0020's tracks service, the multitrack's song (E302; the inline helpers in jim/module.h): a privileged multitrack's table or an isolated one's (services.c); each only queues the request, the main loop carries it out a step a pass (song.c)",
+    "core/engine/include/jim/module.h table": "ADR 0020's tracks service, the multitrack's song (E302; the inline helpers in jim/module.h): a privileged multitrack's table or an isolated one's (services.c); each only queues the request, the main loop carries it out a step a pass (song.c)",
     "core/engine/include/jim/module.h put": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
     "core/engine/include/jim/module.h remove": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
     "core/engine/include/jim/module.h set": "ADR 0020's time-set service (E278) and play-style service (E283), both with a member `set` (the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only posts the request to the reducer",
@@ -394,6 +414,22 @@
     "put": [
       "core/os/src/services.c:storage_write",
       "core/os/src/services.c:iso_storage_write"
+    ],
+    "fetch": [
+      "core/os/src/services.c:song_fetch",
+      "core/os/src/services.c:iso_song_fetch"
+    ],
+    "keep": [
+      "core/os/src/services.c:song_keep",
+      "core/os/src/services.c:iso_song_keep"
+    ],
+    "commit": [
+      "core/os/src/services.c:song_commit",
+      "core/os/src/services.c:iso_song_commit"
+    ],
+    "table": [
+      "core/os/src/services.c:song_table",
+      "core/os/src/services.c:iso_song_table"
     ],
     "remove": [
       "core/os/src/services.c:storage_remove",

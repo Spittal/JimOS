@@ -21,6 +21,13 @@
  * The tape tricks that leave the tape running (break, reverse, chop) play from a second head, the voice, and give
  * the sound back to the true head on release: the tape stays in time.
  *
+ * The pool is longer than the memory (E303; tape.md, "The six-minute tape: the design"): it is cut into chunks of
+ * 65,536 samples, each with its 256 peaks, and the big memory holds some of them, a slot each: the window. Where
+ * there is storage (the tracks service's song) the rest are files there, and the main loop (background) asks the core
+ * to fetch the chunks the head is coming to and to keep the ones recording filled, then the table. The audio path
+ * only ever reads and writes the memory: a chunk that isn't here is silence, and nothing is recorded over sound that
+ * isn't here to be heard. Without storage every chunk has its slot and the tape is as long as the memory.
+ *
  * Fixed point throughout; no 64-bit products (AGENTS.md).
  */
 #include "jim/engines/tape.h"
@@ -93,7 +100,19 @@ enum { P_SCRUB, P_LOOP_END, P_SPEED, P_LEVEL, P_SLIDE, P_LOOP_START, P_STEPS, P_
 #define ZOOM_START 2
 static const uint8_t zoom_seconds[ZOOMS] = { 32, 16, 8, 4, 2, 1 };
 enum { TRICK_NONE, TRICK_BREAK, TRICK_REVERSE, TRICK_CHOP };
-enum { WARN_NONE, WARN_FULL, WARN_TAKES };
+enum { WARN_NONE, WARN_FULL, WARN_TAKES, WARN_SLOW };
+
+/* The window (E303). A chunk of the pool: 65,536 samples (1.49 s) and after them its peaks, a byte a 256 samples: a
+ * slot in the memory, and a file on the storage (E301: 128 KB is written in a 5.7 ms call and read 8 KB a pass). */
+#define CHUNK_SHIFT 16
+#define CHUNK (1u << CHUNK_SHIFT)
+#define SLOT_SAMPLES (CHUNK + (CHUNK >> (PEAK_SHIFT + 1)))
+#define SLOT_BYTES (SLOT_SAMPLES * 2u)
+#define NO_SLOT 0xFFFFu     /* the map: the chunk isn't in the window */
+#define SLOT_COMING 0xFFFEu /* nor yet: it is being fetched */
+#define NO_REC 0x80000000u  /* rec_lo: no slot found for the recording yet (past any pool index) */
+#define AWAY_PEAK 12u       /* the lanes draw a chunk that isn't here as a thin band */
+struct window;
 
 typedef struct seg {
     uint32_t start, len; /* tape samples */
@@ -102,11 +121,23 @@ typedef struct seg {
     uint8_t rev, pad;
 } seg;
 
-typedef struct cursor { /* what a track holds over [lo, hi): one segment, or silence */
+typedef struct cursor { /* what a track holds over [lo, hi): one segment's samples in one slot, or silence */
     uint32_t lo, hi;
-    int32_t base;
-    uint8_t rev, silent, pad[2];
+    int32_t base;                /* the index from `pool` of tape sample p: base + p, or base - p if rev */
+    uint8_t rev, silent, missing, pad; /* missing: silent because its chunk isn't in the window (E303) */
 } cursor;
+
+typedef struct table_file { /* E303: the tables as the storage has them (the unit's bytes: little-endian) */
+    uint32_t magic, pool_used;
+    uint16_t next_take;
+    uint8_t clip_count, clip_multi;
+    uint32_t clip_len;
+    uint8_t count[TRACKS];
+    seg segs[TRACKS][SEGS];
+    seg clip[CLIP];
+    uint8_t clip_track[CLIP];
+} table_file;
+#define TABLE_MAGIC 0x3150544Au /* "JTP1" */
 
 typedef struct memo {
     int32_t speed;
@@ -116,8 +147,8 @@ typedef struct memo {
 } memo;
 
 typedef struct tape_state {
-    int16_t *pool;
-    uint32_t pool_len, pool_used; /* samples */
+    int16_t *pool;                /* the window's slots (E303) */
+    uint32_t pool_len, pool_used; /* samples: the slots' in all (peaks counted); the pool's, used so far */
     uint32_t pos, frac;           /* the true head: a whole sample and a Q16 fraction */
     int32_t speed;                /* Q16: white's semitones, or shift + white's intervals, the last moved */
     int8_t semis;                 /* that speed in semitones (the owner, 2026-12-03: semitones, not multiples) */
@@ -140,7 +171,7 @@ typedef struct tape_state {
     uint8_t posted_running, posted_recording; /* what was last said of the transport */
     uint8_t seen_running, seen_recording;     /* the state's, at the last block: a change is someone else's ask */
     uint8_t cue_due;              /* the head jumped inside process(): LOCATE at the block's end */
-    uint8_t *peaks;               /* a byte a 256 pool samples: the loudest, >> 7 (after the pool in bulk) */
+    uint8_t *rec_peaks;           /* the peaks of the slot being recorded into: a byte a 256 samples, the loudest >> 7 */
     uint32_t flash;               /* frames left of the zoom's pop-up */
     uint32_t level_shown;         /* frames left of the record level's number by the meter, after it was turned */
     /* the count-in: on or off (green's click); while COUNTING, the beats to click before recording, the Q8 frames to
@@ -184,9 +215,124 @@ typedef struct tape_state {
     /* the tracks service's state (E285): the buffers a mixer is lent; null: none. Last: the fields above keep their
      * offsets, and handle_event its stack (276 bytes, the most a module's may take) */
     const jim_tracks_status *tracks;
+    /* E303: the window. `slot_of`: the map, a chunk's slot; `pool_max`: one past the last pool index there can be;
+     * `pool_top`: one past the last ever written (the audio path's word to the main loop); `win_gen`: the window's
+     * count of changes this side has seen; `table_gen`: counts the tables' changes (the main loop keeps a copy on the
+     * storage when it moves); `rec_lo`, `rec_at`: the chunk being recorded into, and its slot */
+    struct window *win;
+    uint16_t *slot_of;
+    const jim_tracks_service *svc;
+    uint32_t pool_max, pool_top, win_gen, table_gen, rec_lo, rec_at;
+    /* the main loop's words to the audio path, taken when the window's count moves: `apply`: the table read from the
+     * storage is ready; `halt`: the song went away (a computer has the files): stop. `loading`: no table yet */
+    uint8_t loading, apply, halt, pad2;
 } tape_state;
 
 _Static_assert(sizeof(tape_state) <= JIM_TAPE_STATE_BYTES, "JIM_TAPE_STATE_BYTES is too small");
+
+/* ---- the window (E303): what the main loop keeps of it, at the big memory's start ----
+ *
+ * The big memory: this, a record a slot, the map (a slot a chunk), with a song the table's buffer and the bitmap of
+ * chunks in use, then the slots. Written by the main loop only (init, background), but the map, which the audio path
+ * reads: an entry changes in one store, and `gen` moves after one is taken away, so the next block finds its cursors
+ * again before it reads a slot whose chunk has gone. (The audio path interrupts the main loop, never the other way.) */
+enum { W_RUN, W_WAIT, W_TABLE, W_APPLY };       /* with a song: waiting for it, the table asked for, the audio path to take it */
+enum { OP_FETCH = 1, OP_KEEP, OP_COMMIT, OP_TABLE };
+enum { SL_FREE, SL_COMING, SL_HERE };
+#define TABLE_MAX 8192u
+#define ASKS 16u                 /* requests the song lets wait */
+#define AHEAD (20u * RATE)       /* the window reaches this far the way the tape runs */
+#define BEHIND (8u * RATE)       /* and this far back */
+#define BEHIND_COST 8u           /* what is behind counts as this much further (units of 2^14 samples, 0.37 s) */
+#define NEAR 6u                  /* a chunk nearer than this is fetched first, in bigger steps */
+#define RESERVE 3u               /* chunks ahead of the recording that have their slots */
+#define COMING_MAX 2u            /* fetches asked at once: few, so the nearest stays next */
+#define RETRY_PASSES 256u        /* after the storage refused: again in about two seconds */
+#define COMMIT_PASSES 64u        /* the table at most twice a second */
+
+typedef struct slot_info {
+    uint16_t chunk;
+    uint8_t state, busy; /* SL_*; busy: the storage is reading it (a keep asked) */
+    uint8_t want, pad[3]; /* this pass: how far from the head it is wanted (0xFF: it isn't) */
+    uint32_t stamp;      /* the pass it was last wanted in */
+    uint32_t kept;       /* how many of its samples the storage has, or was asked to take */
+} slot_info;
+
+typedef struct ask_note {
+    uint8_t op, pad;
+    uint16_t slot;
+    uint32_t was; /* a keep: what `kept` was, if it fails */
+} ask_note;
+
+typedef struct window {
+    volatile uint32_t gen; /* first: the audio path reads it every block */
+    uint32_t slots, chunks;
+    uint32_t info_at, map_at, table_at, used_at, slots_at; /* offsets into the big memory */
+    uint8_t song, phase, pending, bad;
+    uint8_t keeping, coming, committing, dirty;
+    uint32_t pending_no, seen_done, pass, committed_gen, commit_gen, commit_pass, retry_pass;
+    uint32_t final;          /* this pass: pool samples below it will never be written again */
+    uint32_t best_d, best_k; /* this pass: the nearest chunk wanted that isn't here */
+    ask_note pending_note, note[ASKS];
+} window;
+
+static slot_info *slot_infos(const window *w)
+{
+    return (slot_info *)(void *)((uint8_t *)(uintptr_t)w + w->info_at);
+}
+
+static table_file *table_buffer(const tape_state *s)
+{
+    return (table_file *)(void *)((uint8_t *)s->win + s->win->table_at);
+}
+
+static JIM_COLD int storage_bad(const tape_state *s)
+{
+    return s->win && s->win->bad;
+}
+
+static JIM_COLD void window_init(tape_state *s, uint8_t *bulk, uint32_t bytes)
+{
+    window *w = (window *)(void *)bulk;
+    const jim_tracks_service *tr = s->svc;
+    const int song = tr && tr->song && tr->fetch && tr->keep && tr->commit && tr->table;
+    const uint32_t head = ((uint32_t)sizeof(window) + 31u) & ~31u;
+    const uint32_t fixed = head + 64u + (song ? JIM_SONG_CHUNKS * 2u + TABLE_MAX + JIM_SONG_CHUNKS / 8u : 0u);
+    uint32_t slots = bulk && bytes > fixed ? (bytes - fixed) / (SLOT_BYTES + (uint32_t)sizeof(slot_info) + 2u) : 0u;
+    slots = slots > 0x7FFFu ? 0x7FFFu : slots;
+    s->win = 0;
+    s->pool = 0;
+    s->pool_len = s->pool_max = 0;
+    s->rec_lo = NO_REC;
+    if (slots < 2u) {
+        return; /* no memory to speak of: the live sound passes */
+    }
+    for (uint32_t i = 0; i < head; i++) {
+        bulk[i] = 0;
+    }
+    w->slots = slots;
+    w->chunks = song ? JIM_SONG_CHUNKS : slots;
+    w->info_at = head;
+    w->map_at = w->info_at + slots * (uint32_t)sizeof(slot_info);
+    w->table_at = (w->map_at + w->chunks * 2u + 3u) & ~3u;
+    w->used_at = w->table_at + (song ? TABLE_MAX : 0u);
+    w->slots_at = (w->used_at + (song ? JIM_SONG_CHUNKS / 8u : 0u) + 31u) & ~31u;
+    w->song = (uint8_t)song;
+    w->phase = song ? W_WAIT : W_RUN;
+    s->slot_of = (uint16_t *)(void *)(bulk + w->map_at);
+    for (uint32_t i = 0; i < w->chunks; i++) { /* without a song every chunk has its slot, for good */
+        s->slot_of[i] = (uint16_t)(song ? NO_SLOT : i);
+    }
+    slot_info *in = slot_infos(w);
+    for (uint32_t i = 0; i < slots; i++) {
+        in[i] = (slot_info){ (uint16_t)(song ? NO_SLOT : i), song ? SL_FREE : SL_HERE, 0, 0xFF, { 0, 0, 0 }, 0, 0 };
+    }
+    s->win = w;
+    s->pool = (int16_t *)(void *)(bulk + w->slots_at);
+    s->pool_len = slots * SLOT_SAMPLES;
+    s->pool_max = w->chunks << CHUNK_SHIFT;
+    s->loading = (uint8_t)song; /* until the storage's table is read */
+}
 
 /* The speed in semitones (the owner, 2026-12-03: "in semitones not multiples"): white a semitone a detent, an octave
  * either way; shift + white the guide's "fixed steps" (8.10), as intervals: octave, fifth and fourth either way. */
@@ -200,12 +346,8 @@ static const int8_t steps[7] = { -12, -7, -5, 0, 5, 7, 12 };
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     tape_state *s = state;
-    s->pool = config->bulk;
-    /* the bulk: the pool, then its peaks, a byte a 256 samples (a 513th of the memory) */
-    const uint32_t total = config->bulk ? config->bulk_bytes / sizeof(int16_t) : 0u;
-    const uint32_t peak_samples = (((total + 255u) >> PEAK_SHIFT) + 1u) / 2u;
-    s->pool_len = total > peak_samples ? total - peak_samples : 0u;
-    s->peaks = s->pool_len ? (uint8_t *)(s->pool + s->pool_len) : 0;
+    s->svc = config->tracks;
+    window_init(s, config->bulk, config->bulk ? config->bulk_bytes : 0u);
     s->speed = UNITY;
     s->rec_level = Q15_MAX; /* what is heard is what is recorded */
     s->zoom = ZOOM_START;
@@ -295,6 +437,7 @@ static void update_end(tape_state *s)
 
 static void seg_insert(tape_state *s, unsigned t, unsigned at, const seg *g)
 {
+    s->table_gen++;
     for (unsigned i = s->count[t]; i > at; i--) {
         s->segs[t][i] = s->segs[t][i - 1u];
     }
@@ -304,6 +447,7 @@ static void seg_insert(tape_state *s, unsigned t, unsigned at, const seg *g)
 
 static void seg_remove(tape_state *s, unsigned t, unsigned at)
 {
+    s->table_gen++;
     for (unsigned i = at; i + 1u < s->count[t]; i++) {
         s->segs[t][i] = s->segs[t][i + 1u];
     }
@@ -322,6 +466,7 @@ static void seg_move(seg *g, uint32_t start)
 /* Clears [a, b) on track t, cutting segments that cross its edges. 0, or -1 if the table has no room for a cut. */
 static int carve(tape_state *s, unsigned t, uint32_t a, uint32_t b)
 {
+    s->table_gen++;
     for (unsigned i = 0; i < s->count[t]; i++) {
         seg *g = &s->segs[t][i];
         if (g->start < a && seg_end(g) > b) { /* across both: in two (a cut keeps `base`: the samples stay put) */
@@ -409,6 +554,7 @@ static int take_range(const tape_state *s, unsigned t, uint16_t take, unsigned *
 
 static void relabel(tape_state *s, unsigned t, uint16_t from, uint16_t to, uint32_t at_or_after)
 {
+    s->table_gen++;
     for (unsigned i = 0; i < s->count[t]; i++) {
         if (s->segs[t][i].take == from && s->segs[t][i].start >= at_or_after) {
             s->segs[t][i].take = to;
@@ -479,16 +625,25 @@ static void seek(tape_state *s, unsigned t, uint32_t p)
         const seg *g = &s->segs[t][i];
         if (seg_end(g) > p) {
             if (g->start <= p) {
-                c->lo = g->start;
-                c->hi = seg_end(g);
-                c->base = g->base;
+                /* E303: the part of the segment whose samples are in p's chunk of the pool: in one slot of the
+                 * window, or not here. `pa`: the tape sample of the chunk's first (reversed: its last) */
+                const uint32_t q = (uint32_t)(g->rev ? g->base - (int32_t)p : g->base + (int32_t)p);
+                const uint32_t first = q & ~(CHUNK - 1u);
+                /* (reversed: from the chunk's last index, q | 0xFFFF: no constant a module's check takes for an
+                 * address in the processor's registers, as -65535 in a pointer register is) */
+                const int32_t pa = g->rev ? g->base - (int32_t)(q | (CHUNK - 1u)) : (int32_t)first - g->base;
+                const uint32_t slot = q < s->pool_max ? s->slot_of[q >> CHUNK_SHIFT] : NO_SLOT;
+                c->lo = pa > (int32_t)g->start ? (uint32_t)pa : g->start;
+                c->hi = (uint32_t)(pa + (int32_t)CHUNK) < seg_end(g) ? (uint32_t)(pa + (int32_t)CHUNK) : seg_end(g);
+                c->base = (int32_t)((uint32_t)g->base + slot * SLOT_SAMPLES - first);
                 c->rev = g->rev;
-                c->silent = 0;
+                c->silent = c->missing = slot >= SLOT_COMING;
                 return;
             }
             c->lo = lo;
             c->hi = g->start;
             c->silent = 1;
+            c->missing = 0;
             return;
         }
         lo = seg_end(g);
@@ -496,6 +651,28 @@ static void seek(tape_state *s, unsigned t, uint32_t p)
     c->lo = lo;
     c->hi = 0xFFFFFFFFu;
     c->silent = 1;
+    c->missing = 0;
+}
+
+/* E303: where the pool's sample q is in the memory; null: its chunk isn't in the window. */
+static int16_t *pool_at(const tape_state *s, uint32_t q)
+{
+    const uint32_t slot = q < s->pool_max ? s->slot_of[q >> CHUNK_SHIFT] : NO_SLOT;
+    return slot >= SLOT_COMING ? 0 : &s->pool[slot * SLOT_SAMPLES + (q & (CHUNK - 1u))];
+}
+
+/* The slot the pool's sample q is recorded into. 0, or -1: none here (the main loop gives the chunks ahead of the
+ * recording their slots; it has none left while the storage is behind). */
+static int rec_seek(tape_state *s, uint32_t q)
+{
+    const uint32_t slot = q < s->pool_max ? s->slot_of[q >> CHUNK_SHIFT] : NO_SLOT;
+    if (slot >= SLOT_COMING) {
+        return -1;
+    }
+    s->rec_lo = q & ~(CHUNK - 1u);
+    s->rec_at = slot * SLOT_SAMPLES - s->rec_lo;
+    s->rec_peaks = (uint8_t *)&s->pool[slot * SLOT_SAMPLES + CHUNK];
+    return 0;
 }
 
 JIM_INLINE int32_t sample(tape_state *s, unsigned t, uint32_t p)
@@ -528,9 +705,11 @@ static void rec_close(tape_state *s, int ending)
     const uint32_t n = (s->rec_rev ? s->rec_start - s->rec_last : s->rec_last - s->rec_start) + 1u;
     for (uint32_t k = 0; ending && k < n && k < FADE; k++) {
         const uint32_t p = s->rec_rev ? s->rec_last + k : s->rec_last - k;
-        int16_t *w = &s->pool[s->rec_pool + (s->rec_rev ? s->rec_start - p : p - s->rec_start)];
+        int16_t *w = pool_at(s, s->rec_pool + (s->rec_rev ? s->rec_start - p : p - s->rec_start));
         const int32_t old = sample(s, s->track, p);
-        *w = (int16_t)(old + (((*w - old) * (int32_t)k) >> FADE_SHIFT)); /* between old and *w: no overflow */
+        if (w) { /* (its slot is still here: the main loop keeps a chunk only once nothing will write it again) */
+            *w = (int16_t)(old + (((*w - old) * (int32_t)k) >> FADE_SHIFT)); /* between old and *w: no overflow */
+        }
     }
     seg g = { s->rec_rev ? s->rec_last : s->rec_start, n,
               s->rec_rev ? (int32_t)(s->rec_pool + s->rec_start) : (int32_t)s->rec_pool - (int32_t)s->rec_start, 0, s->rec_rev,
@@ -546,17 +725,28 @@ static void rec_commit(tape_state *s)
     rec_close(s, 1);
 }
 
-/* Writes the input at tape sample p (old audio + x) into the open recording. 0, or -1 when the pool is full. */
+/* Writes the input at tape sample p (old audio + x) into the open recording. 0; -1 when the pool is full; -2 when
+ * the window hasn't what it takes (E303): no slot for the pool's next chunk, or the old sound under the head isn't
+ * here, and nothing is ever recorded over sound that wasn't heard. */
 static int rec_write(tape_state *s, uint32_t p, int32_t x)
 {
-    const uint32_t n = s->rec_rev ? s->rec_start - p : p - s->rec_start;
-    if (s->rec_pool + n >= s->pool_len) {
+    const uint32_t q = s->rec_pool + (s->rec_rev ? s->rec_start - p : p - s->rec_start);
+    if (q >= s->pool_max) {
         return -1;
     }
+    if (q - s->rec_lo >= CHUNK && rec_seek(s, q)) {
+        return -2;
+    }
     const int32_t v = sample(s, s->track, p) + x;
+    if (s->cur[s->track].missing) {
+        return -2;
+    }
     const int16_t w = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
-    s->pool[s->rec_pool + n] = w;
-    uint8_t *peak = &s->peaks[(s->rec_pool + n) >> PEAK_SHIFT]; /* the pool is only ever appended to: peaks only grow */
+    s->pool[q + s->rec_at] = w;
+    if (q >= s->pool_top) {
+        s->pool_top = q + 1u;
+    }
+    uint8_t *peak = &s->rec_peaks[(q & (CHUNK - 1u)) >> PEAK_SHIFT]; /* the pool is only ever appended to: peaks only grow */
     const uint32_t m = (uint32_t)(w < 0 ? -w : w) >> 7;
     if (m > *peak) {
         *peak = (uint8_t)(m > 255u ? 255u : m);
@@ -579,9 +769,19 @@ static void rec_moved(tape_state *s, int32_t from, int32_t to, int rev, int32_t 
             s->warn = WARN_TAKES;
             return;
         }
-        if (s->pool_used >= s->pool_len) {
+        if (s->pool_used >= s->pool_max) {
             s->warn = WARN_FULL;
             return;
+        }
+        /* E303: the recording starts once the window has its first slot and the sound under the head (a moment after
+         * a jump; until then nothing is written and the warning says why) */
+        (void)sample(s, s->track, (uint32_t)from);
+        if (s->loading || s->cur[s->track].missing || rec_seek(s, s->pool_used)) {
+            s->warn = WARN_SLOW;
+            return;
+        }
+        if (s->warn == WARN_SLOW) {
+            s->warn = WARN_NONE;
         }
         s->rec_open = 1;
         s->rec_rev = (uint8_t)rev;
@@ -597,10 +797,11 @@ static void rec_moved(tape_state *s, int32_t from, int32_t to, int rev, int32_t 
     }
     int32_t p = from; /* the sample under the head, then those crossed before `to` (signed: `to` may be -1) */
     for (int n = 0; n < FILL_MAX; n++) {
-        if (rec_write(s, (uint32_t)p, x)) {
+        const int refused = rec_write(s, (uint32_t)p, x);
+        if (refused) {
             rec_commit(s);
             s->transport = s->transport == ARMED ? STOPPED : PLAYING;
-            s->warn = WARN_FULL;
+            s->warn = refused == -1 ? WARN_FULL : WARN_SLOW;
             return;
         }
         p += rev ? -1 : 1;
@@ -650,6 +851,7 @@ static void jump(tape_state *s, uint32_t p)
 static void lift(tape_state *s, int all)
 {
     unsigned first_t = all ? 0u : s->track, last_t = all ? TRACKS - 1u : s->track;
+    s->table_gen++;
     if (s->loop_on && s->loop_end > s->loop_start) { /* looping: the region between the loop points */
         s->clip_count = 0;
         s->clip_multi = (uint8_t)all;
@@ -770,6 +972,47 @@ static void split(tape_state *s)
     invalidate(s, t);
 }
 
+/* E303: the window changed under the audio path (the main loop's count moved): every cursor is found again, and
+ * what the main loop left to do here is done. Once in a while: not inlined. */
+static __attribute__((noinline)) void window_changed(tape_state *s)
+{
+    s->win_gen = *(volatile uint32_t *)s->win; /* (the window's first word: its count) */
+    for (unsigned t = 0; t < TRACKS; t++) {
+        invalidate(s, t);
+    }
+    s->rec_lo = NO_REC;
+    if (s->halt) {
+        s->halt = 0;
+        s->rec_open = 0;
+        s->transport = STOPPED;
+        s->coast = s->push = 0;
+        s->punch = 0;
+        s->loading = 1;
+    }
+    if (s->apply) { /* the table from the storage (the main loop checked it): the tape as it was kept */
+        const table_file *f = table_buffer(s);
+        s->pool_used = s->pool_top = f->pool_used;
+        s->next_take = f->next_take;
+        s->clip_count = f->clip_count;
+        s->clip_multi = f->clip_multi;
+        s->clip_len = f->clip_len;
+        for (unsigned t = 0; t < TRACKS; t++) {
+            s->count[t] = f->count[t];
+            for (unsigned i = 0; i < SEGS; i++) {
+                s->segs[t][i] = f->segs[t][i];
+            }
+        }
+        for (unsigned i = 0; i < CLIP; i++) {
+            s->clip[i] = f->clip[i];
+            s->clip_track[i] = f->clip_track[i];
+        }
+        s->rec_open = 0;
+        update_end(s);
+        s->apply = 0;
+        s->loading = 0;
+    }
+}
+
 /* Shift + split: the take under the head joins the nearer of its neighbours. */
 static void join(tape_state *s)
 {
@@ -808,6 +1051,7 @@ static void slide(tape_state *s, int detents)
     for (unsigned i = f; i <= l; i++) {
         seg_move(&s->segs[t][i], (uint32_t)((int32_t)s->segs[t][i].start + d));
     }
+    s->table_gen++;
     invalidate(s, t);
     update_end(s);
 }
@@ -818,6 +1062,7 @@ static void erase(tape_state *s, unsigned t)
         stop_recording(s);
     }
     s->count[t] = 0;
+    s->table_gen++;
     invalidate(s, t);
     update_end(s);
 }
@@ -1600,6 +1845,9 @@ JIM_INLINE void run_parts(tape_state *s, const q31 *in_left, const q31 *in_right
 JIM_INLINE void run(tape_state *s, const q31 *in_left, const q31 *in_right, q31 *out_left, q31 *out_right,
                     q31 *const *tracks, uint32_t count, uint32_t frames)
 {
+    if (s->win && *(volatile uint32_t *)s->win != s->win_gen) { /* E303: a load and a compare a block */
+        window_changed(s);
+    }
     if (s->shared) {
         follow(s);
     }
@@ -1743,14 +1991,17 @@ static COLD jim_rgb565 dark(jim_rgb565 c)
 /* The loudest of the pool's samples [lo, hi] as the peaks keep it (0-255), looking at 16 peaks at most. */
 static COLD unsigned pool_peak(const tape_state *s, uint32_t lo, uint32_t hi)
 {
-    if (!s->peaks || lo >= s->pool_len) {
+    if (!s->pool_len || lo >= s->pool_max) {
         return 0;
     }
-    hi = hi < s->pool_len ? hi : s->pool_len - 1u;
+    hi = hi < s->pool_max ? hi : s->pool_max - 1u;
     const uint32_t a = lo >> PEAK_SHIFT, b = hi >> PEAK_SHIFT, stride = (b - a) / 16u + 1u;
     unsigned most = 0;
-    for (uint32_t i = a; i <= b; i += stride) {
-        most = s->peaks[i] > most ? s->peaks[i] : most;
+    for (uint32_t i = a; i <= b; i += stride) { /* E303: each chunk's peaks are in its slot; one not here: a thin band */
+        const uint32_t slot = s->slot_of[i >> (CHUNK_SHIFT - PEAK_SHIFT)];
+        const unsigned v = slot >= SLOT_COMING ? AWAY_PEAK
+                           : ((const uint8_t *)&s->pool[slot * SLOT_SAMPLES + CHUNK])[i & ((CHUNK >> PEAK_SHIFT) - 1u)];
+        most = v > most ? v : most;
     }
     return most;
 }
@@ -2075,8 +2326,9 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
     jim_ui_note("tape.dir", s->reverse ? "reverse" : "forward", a.x0, row, 70, 14);
 
     /* the right: the bar and beat, the time; under them the record level and the speed; or something to say */
-    static const char *const warnings[] = { "", "tape full", "too many takes" };
-    const char *say = s->erase_armed ? "erase track? 1-8" : warnings[s->warn];
+    static const char *const warnings[] = { "", "tape full", "too many takes", "storage slow" };
+    const char *say = s->erase_armed ? "erase track? 1-8" : s->loading ? "loading" : storage_bad(s) ? "storage full"
+                      : warnings[s->warn];
     jim_ui_note("tape.say", say[0] ? say : "none", x1 - 30, row, 30, JIM_GLYPH_H);
     {
         /* on the right, as tall as the icons (the owner, 2026-12-04): the time large; left of it, small, the bar and
@@ -2150,7 +2402,7 @@ static COLD void draw(const void *state, const struct jim_canvas *canvas)
 static JIM_COLD int animating(const void *state)
 {
     const tape_state *s = state;
-    return s->transport == PLAYING || s->transport == RECORDING || s->transport == COUNTING || s->push != 0 || s->coast != 0 ||
+    return s->loading || s->transport == PLAYING || s->transport == RECORDING || s->transport == COUNTING || s->push != 0 || s->coast != 0 ||
            s->wind != 0 || s->flash != 0 || s->level_shown != 0 || s->snap_flash != 0 ||
            s->trick != TRICK_NONE || s->meter != 0; /* the meter moving */
 }
@@ -2257,6 +2509,438 @@ static JIM_COLD uint32_t setting(const void *state, uint32_t index)
     return index == 0 ? s->inertia : index == 1 ? s->loop_dub : 0u;
 }
 
+/* ---- the window: the main loop (E303) ---- */
+
+/* How many of chunk k's samples will never be written again. */
+static JIM_COLD uint32_t filled(const tape_state *s, uint32_t k)
+{
+    const uint32_t first = k << CHUNK_SHIFT, final = s->win->final;
+    return final <= first ? 0u : final - first >= CHUNK ? CHUNK : final - first;
+}
+
+/* Chunk k is wanted, `d` away: here, its slot says so; not here, it is the one to fetch if it is the nearest. */
+static JIM_COLD void want_chunk(tape_state *s, uint32_t k, uint32_t d)
+{
+    window *w = s->win;
+    if (k >= w->chunks) {
+        return;
+    }
+    const uint32_t slot = s->slot_of[k];
+    d = d > 254u ? 254u : d;
+    if (slot < SLOT_COMING) {
+        slot_info *in = &slot_infos(w)[slot];
+        in->want = d < in->want ? (uint8_t)d : in->want;
+        in->stamp = w->pass;
+    } else if (slot == NO_SLOT && d < w->best_d) {
+        w->best_d = d;
+        w->best_k = k;
+    }
+}
+
+/* The tape's stretch [a, b) is wanted on every track: each chunk under it, as far away as its nearest sample is from
+ * a (`from_b`: from b), plus `cost`; the selected track's a step nearer than the others'. (The tables may change
+ * under this, the audio path's: a chunk wrongly wanted for a pass, never more than the stretch holds.) */
+static JIM_COLD void want_span(tape_state *s, uint32_t a, uint32_t b, uint32_t cost, int from_b)
+{
+    for (unsigned t = 0; t < TRACKS; t++) {
+        for (unsigned i = 0; i < s->count[t] && i < SEGS; i++) {
+            const seg *g = &s->segs[t][i];
+            const uint32_t oa = g->start > a ? g->start : a, ob = seg_end(g) < b ? seg_end(g) : b;
+            if (oa >= ob || ob - oa > AHEAD + BEHIND) {
+                continue;
+            }
+            /* the pool's samples under [oa, ob): qa the lowest, n of them */
+            const uint32_t qa = (uint32_t)(g->rev ? g->base - (int32_t)(ob - 1u) : g->base + (int32_t)oa), n = ob - oa;
+            for (uint32_t k = qa >> CHUNK_SHIFT; k <= (qa + n - 1u) >> CHUNK_SHIFT; k++) {
+                const uint32_t first = k << CHUNK_SHIFT, into = first > qa ? first - qa : 0u;
+                const uint32_t upto = first + CHUNK - 1u - qa < n - 1u ? first + CHUNK - 1u - qa : n - 1u;
+                const uint32_t lo = g->rev ? ob - 1u - upto : oa + into, hi = g->rev ? ob - 1u - into : oa + upto;
+                want_chunk(s, k, cost + ((from_b ? b - 1u - hi : lo - a) >> 14) + (t != s->track));
+            }
+        }
+    }
+}
+
+/* A slot for a chunk `d` away: a free one; else the one longest unwanted; else the one wanted from furthest, if that
+ * is further than this. Never one whose sound the storage hasn't, or which the storage is reading. Its chunk leaves
+ * the map (and the audio path finds its cursors again). NO_SLOT: none. */
+static JIM_COLD uint32_t victim(tape_state *s, uint32_t d)
+{
+    window *w = s->win;
+    slot_info *in = slot_infos(w);
+    uint32_t idle = NO_SLOT, idle_age = 0, far = NO_SLOT, far_want = d + 4u;
+    for (uint32_t i = 0; i < w->slots; i++) {
+        if (in[i].state == SL_FREE) {
+            return i;
+        }
+        if (in[i].state != SL_HERE || in[i].busy || filled(s, in[i].chunk) > in[i].kept) {
+            continue;
+        }
+        if (in[i].want == 0xFFu) {
+            if (idle == NO_SLOT || w->pass - in[i].stamp > idle_age) {
+                idle = i;
+                idle_age = w->pass - in[i].stamp;
+            }
+        } else if (in[i].want > far_want) {
+            far = i;
+            far_want = in[i].want;
+        }
+    }
+    idle = idle != NO_SLOT ? idle : far;
+    if (idle != NO_SLOT) {
+        s->slot_of[in[idle].chunk] = NO_SLOT;
+        in[idle].state = SL_FREE;
+        w->gen = w->gen + 1u;
+    }
+    return idle;
+}
+
+/* A request wasn't taken: what asking it changed, put back. */
+static JIM_COLD void ask_undo(tape_state *s, const ask_note *n)
+{
+    window *w = s->win;
+    slot_info *in = &slot_infos(w)[n->slot < w->slots ? n->slot : 0u];
+    if (n->op == OP_FETCH) {
+        s->slot_of[in->chunk] = NO_SLOT;
+        in->state = SL_FREE;
+        w->coming--;
+    } else if (n->op == OP_KEEP) {
+        in->busy = 0;
+        in->kept = n->was;
+        w->keeping--;
+    } else if (n->op == OP_COMMIT) {
+        w->committing = 0;
+    } else {
+        w->phase = W_WAIT;
+    }
+}
+
+/* What an ask answered: taken (0; an isolated module's is, until the core says otherwise: `asked` moves by the next
+ * pass or it wasn't), or refused. */
+static JIM_COLD void ask_sent(tape_state *s, int answer, unsigned op, uint32_t slot, uint32_t was)
+{
+    window *w = s->win;
+    w->pending_note = (ask_note){ (uint8_t)op, 0, (uint16_t)slot, was };
+    if (answer != 0) {
+        ask_undo(s, &w->pending_note);
+    } else {
+        w->pending = 1;
+    }
+}
+
+/* The table the storage gave (`bytes` of it; 0: there is none) is one this tape could have written: every segment
+ * on the tape and in the pool, in order. */
+static JIM_COLD int seg_ok(const seg *g, uint32_t pool_used)
+{
+    const uint32_t qa = (uint32_t)(g->rev ? g->base - (int32_t)(g->start + g->len - 1u) : g->base + (int32_t)g->start);
+    return g->len && g->len <= TAPE_LEN && g->start <= TAPE_LEN - g->len && qa <= pool_used && g->len <= pool_used - qa;
+}
+
+static JIM_COLD int table_ok(const tape_state *s, const table_file *f, int32_t bytes)
+{
+    if (bytes != (int32_t)sizeof(table_file) || f->magic != TABLE_MAGIC || f->pool_used > s->pool_max ||
+        f->clip_count > CLIP) {
+        return 0;
+    }
+    for (unsigned t = 0; t < TRACKS; t++) {
+        uint32_t end = 0;
+        if (f->count[t] > SEGS) {
+            return 0;
+        }
+        for (unsigned i = 0; i < f->count[t]; i++) {
+            const seg *g = &f->segs[t][i];
+            if (!seg_ok(g, f->pool_used) || g->start < end) {
+                return 0;
+            }
+            end = seg_end(g);
+        }
+    }
+    for (unsigned i = 0; i < f->clip_count; i++) {
+        if (!seg_ok(&f->clip[i], f->pool_used) || f->clip_track[i] >= TRACKS) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* A request the storage carried out. */
+static JIM_COLD void ask_done(tape_state *s, const ask_note *n, int32_t result)
+{
+    window *w = s->win;
+    slot_info *in = &slot_infos(w)[n->slot < w->slots ? n->slot : 0u];
+    if (n->op == OP_FETCH) { /* here now (unreadable: silence, as the storage left it) */
+        in->state = SL_HERE;
+        in->kept = filled(s, in->chunk);
+        in->stamp = w->pass;
+        s->slot_of[in->chunk] = n->slot;
+        w->coming--;
+        w->gen = w->gen + 1u;
+    } else if (n->op == OP_KEEP) {
+        in->busy = 0;
+        w->keeping--;
+        if (result < 0) {
+            in->kept = n->was;
+        }
+    } else if (n->op == OP_COMMIT) {
+        w->committing = 0;
+        if (result >= 0) {
+            w->committed_gen = w->commit_gen;
+        }
+    } else { /* the table: the audio path takes it at its next block */
+        table_file *f = table_buffer(s);
+        if (!table_ok(s, f, result)) { /* none, or not one of ours: an empty tape */
+            uint8_t *raw = (uint8_t *)f;
+            for (uint32_t i = 0; i < sizeof *f; i++) {
+                raw[i] = 0;
+            }
+            f->next_take = 1;
+        }
+        s->apply = 1;
+        w->phase = W_APPLY;
+        w->gen = w->gen + 1u;
+        return;
+    }
+    if (n->op != OP_FETCH) { /* the storage full or failing: said on the screen, tried again in a while */
+        w->bad = result < 0;
+        w->retry_pass = w->pass + RETRY_PASSES;
+    }
+}
+
+/* The song went away (a computer has the files, and may change them): nothing in the window can be trusted. The
+ * audio path stops the tape; the table is read again when the song is back. */
+static JIM_COLD void window_reset(tape_state *s)
+{
+    window *w = s->win;
+    slot_info *in = slot_infos(w);
+    for (uint32_t i = 0; i < w->chunks; i++) {
+        s->slot_of[i] = NO_SLOT;
+    }
+    for (uint32_t i = 0; i < w->slots; i++) {
+        in[i].state = SL_FREE;
+        in[i].busy = 0;
+    }
+    w->keeping = w->coming = w->committing = w->pending = w->bad = 0;
+    w->phase = W_WAIT;
+    s->halt = 1;
+    w->gen = w->gen + 1u;
+}
+
+/* What is wanted this pass, by how far it is from the head the way the tape runs: the chunks under the tracks AHEAD
+ * of it (round the loop, if it is on) and BEHIND it, and the chunks the recording is about to fill. */
+static JIM_COLD void wants(tape_state *s, uint32_t top)
+{
+    window *w = s->win;
+    slot_info *in = slot_infos(w);
+    for (uint32_t i = 0; i < w->slots; i++) {
+        in[i].want = 0xFFu;
+    }
+    w->best_d = 0xFFu;
+    for (uint32_t k = top >> CHUNK_SHIFT; k < (top >> CHUNK_SHIFT) + RESERVE; k++) {
+        if (k < w->chunks && (k << CHUNK_SHIFT) >= top && s->slot_of[k] == NO_SLOT) {
+            continue; /* nothing in it yet: given a slot below, with nothing to fetch */
+        }
+        want_chunk(s, k, 0);
+    }
+    const uint32_t h = s->pos;
+    const int looping = s->loop_on && s->loop_end > s->loop_start && h >= s->loop_start && h < s->loop_end;
+    const uint32_t lo = looping ? s->loop_start : 0u, hi = looping ? s->loop_end : TAPE_LEN;
+    const int back = s->wind < 0 || (s->wind == 0 && (s->transport == PLAYING || s->transport == RECORDING
+                                                          ? s->reverse : s->push < 0 || s->coast < 0));
+    if (!back) {
+        const uint32_t b = hi - h > AHEAD ? h + AHEAD : hi;
+        want_span(s, h, b, 0, 0);
+        if (looping && b - h < AHEAD) { /* round the loop: from its start, what is left of AHEAD */
+            want_span(s, lo, h - lo > AHEAD - (b - h) ? lo + AHEAD - (b - h) : h, (b - h) >> 14, 0);
+        }
+        want_span(s, h > BEHIND ? h - BEHIND : 0u, h, BEHIND_COST, 1);
+    } else {
+        const uint32_t a = h - lo > AHEAD ? h - AHEAD : lo;
+        want_span(s, a, h + 1u, 0, 1);
+        if (looping && h - a < AHEAD) {
+            want_span(s, hi - h > AHEAD - (h - a) ? hi - (AHEAD - (h - a)) : h, hi, (h - a) >> 14, 1);
+        }
+        want_span(s, h, TAPE_LEN - h > BEHIND ? h + BEHIND : TAPE_LEN, BEHIND_COST, 0);
+    }
+    /* the recording's next chunks: empty slots, mapped before the audio path reaches them */
+    for (uint32_t k = top >> CHUNK_SHIFT; k < (top >> CHUNK_SHIFT) + RESERVE && k < w->chunks; k++) {
+        if ((k << CHUNK_SHIFT) >= top && s->slot_of[k] == NO_SLOT) {
+            const uint32_t v = victim(s, 0);
+            if (v == NO_SLOT) {
+                break;
+            }
+            uint32_t *m = (uint32_t *)(void *)&s->pool[v * SLOT_SAMPLES];
+            for (uint32_t i = 0; i < SLOT_BYTES / 4u; i++) {
+                m[i] = 0;
+            }
+            in[v] = (slot_info){ (uint16_t)k, SL_HERE, 0, 0, { 0, 0, 0 }, w->pass, 0 };
+            s->slot_of[k] = (uint16_t)v;
+        }
+    }
+}
+
+/* The nearest chunk wanted that isn't here, asked for. 1 if it was. */
+static JIM_COLD int ask_fetch(tape_state *s)
+{
+    window *w = s->win;
+    const uint32_t v = w->coming < COMING_MAX ? victim(s, w->best_d) : NO_SLOT;
+    if (v == NO_SLOT) {
+        return 0;
+    }
+    slot_infos(w)[v] = (slot_info){ (uint16_t)w->best_k, SL_COMING, 0, (uint8_t)w->best_d, { 0, 0, 0 }, w->pass, 0 };
+    s->slot_of[w->best_k] = SLOT_COMING;
+    w->coming++;
+    w->pending_no = s->svc->song->asked;
+    ask_sent(s, jim_tracks_fetch(s->svc, w->best_k, w->slots_at + v * SLOT_BYTES, SLOT_BYTES, w->best_d < NEAR), OP_FETCH,
+             v, 0);
+    return 1;
+}
+
+/* A chunk with sound the storage hasn't, asked to be kept: a whole one at once, the pool's last when no recording is
+ * open (its end may still be faded). 1 if one was asked; `dirty` says whether any is left. */
+static JIM_COLD int ask_keep(tape_state *s, int closed)
+{
+    window *w = s->win;
+    slot_info *in = slot_infos(w);
+    w->dirty = 0;
+    for (uint32_t i = 0; i < w->slots; i++) {
+        const uint32_t f = in[i].state == SL_HERE ? filled(s, in[i].chunk) : 0u;
+        if (f <= in[i].kept) {
+            continue;
+        }
+        w->dirty = 1;
+        if (in[i].busy || (f < CHUNK && !closed) || w->keeping >= 4u) {
+            continue;
+        }
+        const uint32_t was = in[i].kept;
+        in[i].kept = f;
+        in[i].busy = 1;
+        w->keeping++;
+        w->pending_no = s->svc->song->asked;
+        ask_sent(s, jim_tracks_keep(s->svc, in[i].chunk, w->slots_at + i * SLOT_BYTES, SLOT_BYTES), OP_KEEP, i, was);
+        return 1;
+    }
+    return 0;
+}
+
+static JIM_COLD void used_mark(uint8_t *used, const seg *g)
+{
+    const uint32_t qa = (uint32_t)(g->rev ? g->base - (int32_t)(g->start + g->len - 1u) : g->base + (int32_t)g->start);
+    for (uint32_t k = qa >> CHUNK_SHIFT; k <= (qa + g->len - 1u) >> CHUNK_SHIFT && k < JIM_SONG_CHUNKS; k++) {
+        used[k >> 3] |= (uint8_t)(1u << (k & 7u));
+    }
+}
+
+/* The tables as they are now, to the storage, with which chunks they use (the rest are removed there after it): a
+ * copy the audio path didn't change while it was made, or none this pass. 1 if asked. */
+static JIM_COLD int ask_commit(tape_state *s)
+{
+    window *w = s->win;
+    table_file *f = table_buffer(s);
+    uint8_t *used = (uint8_t *)w + w->used_at;
+    w->commit_gen = s->table_gen;
+    f->magic = TABLE_MAGIC;
+    f->pool_used = s->pool_used;
+    f->next_take = s->next_take;
+    f->clip_count = s->clip_count;
+    f->clip_multi = s->clip_multi;
+    f->clip_len = s->clip_len;
+    for (unsigned t = 0; t < TRACKS; t++) {
+        f->count[t] = s->count[t];
+        for (unsigned i = 0; i < SEGS; i++) {
+            f->segs[t][i] = s->segs[t][i];
+        }
+    }
+    for (unsigned i = 0; i < CLIP; i++) {
+        f->clip[i] = s->clip[i];
+        f->clip_track[i] = s->clip_track[i];
+    }
+    if (s->table_gen != w->commit_gen || s->rec_open || !table_ok(s, f, (int32_t)sizeof *f)) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < JIM_SONG_CHUNKS / 8u; i++) {
+        used[i] = 0;
+    }
+    for (unsigned t = 0; t < TRACKS; t++) {
+        for (unsigned i = 0; i < f->count[t]; i++) {
+            used_mark(used, &f->segs[t][i]);
+        }
+    }
+    for (unsigned i = 0; i < f->clip_count; i++) {
+        used_mark(used, &f->clip[i]);
+    }
+    w->committing = 1;
+    w->commit_pass = w->pass;
+    w->pending_no = s->svc->song->asked;
+    ask_sent(s, jim_tracks_commit(s->svc, w->table_at, (uint32_t)sizeof *f, w->used_at), OP_COMMIT, 0, 0);
+    return 1;
+}
+
+/* Every main-loop pass (E303): what the storage answered; then one request at most: the chunk the head is about to
+ * reach; else a chunk to keep; else the nearest chunk wanted; else the table, once every chunk it names is kept. */
+static JIM_COLD void background(void *state)
+{
+    tape_state *s = state;
+    window *w = s->win;
+    if (!w || !w->song) {
+        return;
+    }
+    const jim_tracks_song *song = s->svc->song;
+    w->pass++;
+    if (!song->ready) {
+        if (w->phase != W_WAIT) {
+            window_reset(s);
+        }
+        return;
+    }
+    if (w->phase == W_WAIT) { /* the song is there: its table */
+        w->seen_done = song->done;
+        w->pending_no = song->asked;
+        w->phase = W_TABLE;
+        ask_sent(s, jim_tracks_table(s->svc, w->table_at, TABLE_MAX), OP_TABLE, 0, 0);
+        return;
+    }
+    if (w->pending) {
+        w->pending = 0;
+        if (song->asked != w->pending_no) {
+            w->note[w->pending_no % ASKS] = w->pending_note;
+        } else {
+            ask_undo(s, &w->pending_note);
+        }
+    }
+    while (w->seen_done != song->done) {
+        ask_done(s, &w->note[w->seen_done % ASKS], song->result[w->seen_done % JIM_SONG_RESULTS]);
+        w->seen_done++;
+    }
+    if (w->phase == W_APPLY && !s->apply) {
+        w->committed_gen = s->table_gen;
+        w->phase = W_RUN;
+    }
+    if (w->phase != W_RUN) {
+        return;
+    }
+    const uint32_t top = s->pool_top; /* read before rec_open: closed after it, everything below is final */
+    const int closed = !s->rec_open;
+    w->final = closed ? top : top > FADE ? top - FADE : 0u;
+    wants(s, top);
+    if (w->pending) {
+        return;
+    }
+    const int waiting = w->bad && (int32_t)(w->pass - w->retry_pass) < 0;
+    if (w->best_d < NEAR && ask_fetch(s)) {
+        return;
+    }
+    if (!waiting && ask_keep(s, closed)) {
+        return;
+    }
+    if (w->best_d < 0xFFu && ask_fetch(s)) {
+        return;
+    }
+    if (!waiting && !w->dirty && !w->keeping && !w->committing && closed && s->table_gen != w->committed_gen &&
+        w->pass - w->commit_pass >= COMMIT_PASSES) {
+        (void)ask_commit(s);
+    }
+}
+
 /* The descriptor's controls. */
 #define TAPE_ENDLESS ((1u << P_SCRUB) | (1u << P_LOOP_END) | (1u << P_SPEED) | (1u << P_SLIDE) | (1u << P_LOOP_START) | \
                       (1u << P_STEPS) | (1u << P_ZOOM))
@@ -2278,7 +2962,8 @@ const jim_module jim_engine_tape = {
     .state_version = SETTINGS_VERSION,
     .save = save,
     .load = load,
-    .bulk_size = 40u * 1024u * 1024u, /* the pool: about 7.9 minutes of mono audio in all (tape.md) */
+    .bulk_size = 40u * 1024u * 1024u, /* the window: at most 7.5 minutes of mono audio in the memory (tape.md) */
+    .background = background, /* E303: the window follows the head; what was recorded goes to the storage */
     .keys = JIM_MKEY_BIT(JIM_MKEY_REC) | JIM_MKEY_BIT(JIM_MKEY_PLAY) | JIM_MKEY_BIT(JIM_MKEY_STOP) |
             JIM_MKEY_BIT(JIM_MKEY_LEFT) | JIM_MKEY_BIT(JIM_MKEY_RIGHT) |
             JIM_MKEY_BIT(JIM_MKEY_T1) | JIM_MKEY_BIT(JIM_MKEY_T2) | JIM_MKEY_BIT(JIM_MKEY_T3) |

@@ -57,11 +57,12 @@
 /* The stack each of a module's callbacks may take with what it calls (ADR 0018), at most, in jim_module's order of its
  * function fields (JIM_MODFILE_FIELDS): what the built-in modules' deepest took when this was set (E215), at least 128.
  * tools/check_stack.py counts a module file taking exactly these in every image, so one within them never takes the
- * stack past what the image's check passed; mkjmod and the loader refuse one over any of them. */
+ * stack past what the image's check passed; mkjmod and the loader refuse one over any of them. E303: background 256
+ * (the tape's window, which asks the song of the core from there; the image's worst case didn't move). */
 #define JIM_MODFILE_FIELDS 18u /* init handle_event process draw animating idle save load bulk_used notes modulate
                                 * controls background bulk_recording bulk_wanted setting visual show */
 #define JIM_MODFILE_STACKS                                                                                            \
-    { 136, 276, 400, 1288, 128, 1060, 128, 128, 128, 180, 128, 128, 128, 128, 128, 128, 1204, 152 }
+    { 136, 276, 400, 1288, 128, 1060, 128, 128, 128, 180, 128, 128, 256, 128, 128, 128, 1204, 152 }
 #define JIM_MODFILE_ID_MAX 64u
 
 /* Relocation types: Blackfin's (GNU binutils' R_BFIN_*), as mkjmod writes them. A PC-relative reference inside the

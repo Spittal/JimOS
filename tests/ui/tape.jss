@@ -1,6 +1,7 @@
 # The tape (tape.md T2): record what is heard on a track, go back, play it.
 
 press tape
+wait 1s                           # the tape's table is read from the storage first (E303)
 expect ui bar.crumbs == multitrack / tape
 expect ui tape.transport == stop
 expect ui tape.track == 1

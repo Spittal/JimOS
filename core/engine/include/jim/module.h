@@ -319,6 +319,23 @@ typedef struct jim_tracks_service {
     int (*commit)(const struct jim_tracks_service *tracks, uint32_t at, uint32_t bytes, uint32_t used_at);
     int (*table)(const struct jim_tracks_service *tracks, uint32_t at, uint32_t max);
 } jim_tracks_service;
+/* The song's requests: -1 where there is no song (another module's table, a platform without storage). */
+static inline int jim_tracks_fetch(const jim_tracks_service *t, uint32_t chunk, uint32_t at, uint32_t bytes, int urgent)
+{
+    return t && t->fetch ? t->fetch(t, chunk, at, bytes, urgent) : -1;
+}
+static inline int jim_tracks_keep(const jim_tracks_service *t, uint32_t chunk, uint32_t at, uint32_t bytes)
+{
+    return t && t->keep ? t->keep(t, chunk, at, bytes) : -1;
+}
+static inline int jim_tracks_commit(const jim_tracks_service *t, uint32_t at, uint32_t bytes, uint32_t used_at)
+{
+    return t && t->commit ? t->commit(t, at, bytes, used_at) : -1;
+}
+static inline int jim_tracks_table(const jim_tracks_service *t, uint32_t at, uint32_t max)
+{
+    return t && t->table ? t->table(t, at, max) : -1;
+}
 
 /* The album (capability "album"): a recorder's memory as a ring over a recording longer than it (full-length album
  * sides), the core moving the audio between it and storage. The ring is the recorder's big memory (config.bulk): frame
