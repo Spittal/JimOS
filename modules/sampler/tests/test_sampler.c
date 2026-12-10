@@ -405,7 +405,7 @@ static const char *drawn(const char *name)
     const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_engine_sampler.idle(state);
     jim_ui_begin();
-    jim_engine_sampler.draw(state, &c);
+    jim_engine_sampler.visual(state, &c, 6, 6, 314, 70); /* the page area's top half */
     const jim_ui_item *item = jim_ui_find(name);
     return item ? item->value : "";
 }
@@ -451,6 +451,11 @@ static void test_screen(void)
     send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_TUNE, 7);
     send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_CENTS, -12);
     CHECK(text_is(drawn("sampler.tune"), "+7 -12 ct"));
+    char block[16]; /* the blocks: shift's layer too, each its own words */
+    CHECK(jim_engine_sampler.show(state, JIM_SAMPLER_CENTS, block, sizeof block) == 380);
+    CHECK(text_is(block, "-12 ct"));
+    CHECK(jim_engine_sampler.show(state, JIM_SAMPLER_END_FINE, block, sizeof block) == 1000);
+    CHECK(text_is(block, "0.50 s"));
     send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_LOOP, 5);
     CHECK(text_is(drawn("sampler.loop"), "ping-pong"));
     send(JIM_EVENT_TURN, 0, 0, JIM_SAMPLER_LOOP, -1);

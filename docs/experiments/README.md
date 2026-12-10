@@ -13763,3 +13763,28 @@ follow the page. The page dots are gone: the page shown is the blocks' names, an
 tuning"). The records (`voice.*`, `drumenv.*`) are unchanged, so every session's values passed as they were; the ten
 goldens of these pages changed in their look alone, each looked at. A choice's gauge is a bar (`show()` gives a
 position, not a kind of gauge).
+
+## E340: the samplers' pages on the UI kit's blocks (2026-12-10)
+
+The owner (2026-12-10): a module's encoder values are shown with the UI kit's blocks, not hand-drawn label and value
+rows. `sampler` and `drumsampler` drew their whole page; both now drop `draw()` and give `show()` (each block's words
+and gauge: "0.41 s" with its place in the recording, "ping-pong", "-5", "-7 st", "80%", "-51 db" with the threshold's
+travel) and `visual()` (the picture over the blocks). `controls()` still names each page's parameters, so the blocks
+follow the page: the sound/kit page's eight (shift: the fine points, the loop start, cents; direction and level), the
+sampling page's threshold and gain (blue and green empty, faint), the cut page's sensitivity alone.
+
+- Sampler, sound page: the waveform (or the auto-zoom's part of it) fills the top half, its ends blue and green, the
+  loop's start a white line under it, "<- reverse" at the top right when reversed. Nothing recorded: "no sample" and
+  its two hints (mic: sample; shift + mic: change input) in the picture, over the blocks.
+- Drum sampler, kit page: the waveform, the view bar while zoomed, the 24 keys under it (the key edited yellow). The
+  cut page's picture: the recording with the slice lines, the keys a slice goes to, "hits 2 rise +6 db over -18 db"
+  and the apply and cancel clicks on one line; the sensitivity is the orange block.
+- Sampling (both): the status, the input hint, the meter with the threshold's mark, the time used and its words.
+
+Every record the sessions read (`sampler.*`, `drumsampler.*`, `empty`) is kept, written from `visual()` with the
+blocks' words (whichever layer the encoders reach, as E339 did), so every `expect ui` passed as it was. One core
+change: the core called a module's `idle()` before a frame only when it had `draw()`; a page of blocks with a
+`visual()` needs it as much (module.h: "called once before each frame of its screen is drawn"). Without it the
+waveform's columns were never worked out and the drum sampler's cut was never applied (the second cut page was
+refused). `idle()` is now called for a module with `draw`, `visual` or `show`, the same test the frame clock's
+`animating` already used. The 16 goldens of these pages changed in their look alone, each looked at.

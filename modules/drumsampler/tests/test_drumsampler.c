@@ -422,7 +422,7 @@ static const char *drawn(const char *name)
     const jim_canvas c = { pixels, 320, 160, 320, 0, 0, 0 };
     jim_engine_drumsampler.idle(state);
     jim_ui_begin();
-    jim_engine_drumsampler.draw(state, &c);
+    jim_engine_drumsampler.visual(state, &c, 6, 6, 314, 70); /* the page area's top half */
     const jim_ui_item *item = jim_ui_find(name);
     return item ? item->value : "";
 }

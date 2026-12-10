@@ -3361,8 +3361,10 @@ void jim_os_tick(uint32_t now_ms)
     if (os.dirty) {
         const uint32_t frame_start = jim_hal_cycles(); /* E179: the frame's whole time, for the lock */
         const jim_module *module = mode_module(os.mode); /* ABI 3: its main-loop work, once before each frame */
-        if (module && module->idle && module->draw && !os.asleep && !os.standby && !os.settings &&
-            !os.crash_lines && !os.help) { /* E104: nor under help, where its screen isn't drawn */
+        /* its screen: its own draw(), or the kit's blocks with its visual() and show() (E340: idle() before either);
+         * E104: not under help, where its screen isn't drawn */
+        if (module && module->idle && (module->draw || module->visual || module->show) && !os.asleep &&
+            !os.standby && !os.settings && !os.crash_lines && !os.help) {
             void *state = jim_audio_slot_state_idle(mode_unit(os.mode), mode_place(os.mode));
             if (state) {
                 jim_module_call_idle(module, state);

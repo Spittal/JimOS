@@ -12,7 +12,8 @@
  *            voice's ordinary levels; several together saturate smoothly); unison's voices are not panned (mono)
  *   sampling the mic key or an orange click opens the sampling page; a key held there records the input (the capability "input")
  *            from when it crosses the threshold until the key is let go or the memory is full, then the page closes
- *   screen   the waveform zooms while start or end is turned (coarse: the region at 70 %; fine: max(region / 16,
+ *   screen   the kit's blocks (no draw(): show() gives each block's words, visual() the waveform above them, or the
+ *            sampling page's level and time); the waveform zooms while start or end is turned (coarse: the region at 70 %; fine: max(region / 16,
  *            10 ms) about the point), easing back 1.5 s after (the drum sampler's the same); idle() works out each
  *            column's highest and lowest sample, from the peaks or, zoomed in, from the samples
  *
@@ -776,41 +777,113 @@ static JIM_COLD void signed_text(char *out, int max, int32_t v, const char *unit
     jim_str_append(out, max, unit);
 }
 
-/* A value under its name, in a quarter of the width: the encoders' row. */
-static JIM_COLD void cell(const jim_canvas *c, int x, int y, jim_encoder enc, const char *name, const char *value,
-                          const char *record)
-{
-    jim_text(c, x, y, 1, name, jim_ui_encoder_colour(enc));
-    jim_text(c, x, y + JIM_GLYPH_H + 3, 1, value, JIM_UI_TEXT);
-    jim_ui_note(record, value, x, y, jim_text_width(1, name) > jim_text_width(1, value) ? jim_text_width(1, name)
-                                                                                         : jim_text_width(1, value),
-                2 * JIM_GLYPH_H + 3);
-}
-
 /* Where a frame falls across the view lo..hi drawn w wide (outside the view: left of x0 or right of x0 + w). */
 static JIM_COLD int frame_x(int32_t frame, int32_t lo, int32_t hi, int x0, int w)
 {
     return hi > lo ? x0 + (int)((frame - lo) * w / (hi - lo)) : x0;
 }
 
-static JIM_COLD void draw_sampling(const sampler *s, const jim_canvas *c, jim_rect a)
+/* A frame's place in the recording, 0-1000: a block's gauge (none without a recording). */
+static JIM_COLD int gauge_at(const sampler *s, int32_t frame)
 {
-    const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
-    const int bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
+    return s->length >= (uint32_t)MIN_REGION ? (int)(frame * 1000 / (int32_t)s->length) : -1;
+}
+
+/* The tune as one value: "-5", "+7 -12 ct". */
+static JIM_COLD void tune_text(const sampler *s, char *text, int max)
+{
+    signed_text(text, max, s->semis, "");
+    if (s->cents) {
+        char ct[12];
+        signed_text(ct, sizeof ct, s->cents, " ct");
+        jim_str_append(text, max, " ");
+        jim_str_append(text, max, ct);
+    }
+}
+
+/* A block's words and gauge (the core's standard page: docs/plans/ui-kit.md, "Blocks"); the parameters are the page
+ * shown's (`controls`): "0.41 s", "ping-pong", "-5", "-51 db". */
+static JIM_COLD int show(const void *state, uint32_t param, char *text, uint32_t max)
+{
+    const sampler *s = state;
+    const int m = (int)max;
+    if (s->page == JIM_SAMPLER_PAGE_SAMPLING) {
+        if (param == JIM_SAMPLER_THRESHOLD) {
+            if (s->threshold) {
+                signed_text(text, m, (int32_t)s->threshold * 3 - 63, " db");
+            } else {
+                jim_str_copy(text, m, "off");
+            }
+            return s->threshold * 1000 / (THRESHOLDS - 1);
+        }
+        if (param == JIM_SAMPLER_GAIN) {
+            signed_text(text, m, s->gain_db, " db");
+            return s->gain_db * 1000 / 24;
+        }
+        return -2;
+    }
+    static const char *const loops[3] = { "off", "loop", "ping-pong" };
+    switch (param) {
+    case JIM_SAMPLER_START:
+    case JIM_SAMPLER_START_FINE:
+        seconds(text, m, (uint32_t)s->start);
+        return gauge_at(s, s->start);
+    case JIM_SAMPLER_END:
+    case JIM_SAMPLER_END_FINE:
+        seconds(text, m, (uint32_t)s->end);
+        return gauge_at(s, s->end);
+    case JIM_SAMPLER_LOOP:
+        jim_str_copy(text, m, loops[s->loop_mode < 3u ? s->loop_mode : 0]);
+        return -1;
+    case JIM_SAMPLER_LOOP_START:
+        seconds(text, m, (uint32_t)s->loop_start);
+        return gauge_at(s, s->loop_start);
+    case JIM_SAMPLER_TUNE:
+        tune_text(s, text, m);
+        return -1;
+    case JIM_SAMPLER_CENTS:
+        signed_text(text, m, s->cents, " ct");
+        return (s->cents + 50) * 10;
+    default:
+        return -2;
+    }
+}
+
+/* The encoders' values in the record as their blocks show them ("sampler.start": "0.41 s"), whichever layer the
+ * encoders reach: what sessions ask for. Each over its block, under the picture. */
+static JIM_COLD void note_values(const sampler *s, const char *const *names, const uint32_t *params, int count, int x0,
+                                 int y1, int w)
+{
+    char text[24];
+    for (int i = 0; i < count; i++) {
+        (void)show(s, params[i], text, sizeof text);
+        jim_ui_note(names[i], text, x0 + (int)(params[i] % JIM_ENCODER_COUNT) * w / JIM_ENCODER_COUNT, y1,
+                    w / JIM_ENCODER_COUNT, JIM_GLYPH_H);
+    }
+}
+
+/* The sampling page's picture: what it is doing, the input's level with the threshold on it, the time used. */
+static JIM_COLD void sampling_visual(const sampler *s, const jim_canvas *c, int x0, int y0, int x1, int y1)
+{
+    const int w = x1 - x0;
     char text[32];
     const char *status = s->rec.state == JIM_SAMPLE_REC_WAITING ? "waiting for sound"
                          : s->rec.state == JIM_SAMPLE_REC_OFF  ? "hold a key to sample"
                                                                : "recording";
-    jim_text(c, x0, a.y0 + 6, 2, status, s->rec.state == JIM_SAMPLE_REC_OFF ? JIM_UI_TEXT : JIM_UI_ACCENT);
-    jim_ui_note("sampler.status", status, x0, a.y0 + 6, jim_text_width(2, status), 2 * JIM_GLYPH_H);
-    if (s->rec.state == JIM_SAMPLE_REC_OFF) { /* the owner (2026-12-04): which input it samples is shift + mic's */
+    jim_text(c, x0, y0 + 2, 2, status, s->rec.state == JIM_SAMPLE_REC_OFF ? JIM_UI_TEXT : JIM_UI_ACCENT);
+    jim_ui_note("sampler.status", status, x0, y0 + 2, jim_text_width(2, status), 2 * JIM_GLYPH_H);
+    const int hy = y0 + 2 + 2 * JIM_GLYPH_H + 4;
+    if (!s->capacity) {
+        jim_text(c, x0, hy, 1, "no memory", JIM_UI_ACCENT);
+        jim_ui_note("sampler.memory", "none", x0, hy, w, JIM_GLYPH_H);
+    } else if (s->rec.state == JIM_SAMPLE_REC_OFF) { /* the owner (2026-12-04): which input it samples is shift + mic's */
         static const char change[] = "shift + mic: change input";
-        jim_text(c, x0, a.y0 + 6 + 2 * JIM_GLYPH_H + 3, 1, change, JIM_UI_DIM);
-        jim_ui_note("sampler.input_hint", change, x0, a.y0 + 6 + 2 * JIM_GLYPH_H + 3, jim_text_width(1, change), JIM_GLYPH_H);
+        jim_text(c, x0, hy, 1, change, JIM_UI_DIM);
+        jim_ui_note("sampler.input_hint", change, x0, hy, jim_text_width(1, change), JIM_GLYPH_H);
     }
 
-    /* the input's level, the threshold a white mark on it */
-    const int my = a.y0 + 34, mh = 10;
+    /* the input's level, the threshold a mark on it in its encoder's colour (white) */
+    const int mh = 10, my = y1 - 3 - JIM_GLYPH_H - 7 - mh;
     jim_frame(c, x0, my, x1, my + mh, JIM_UI_LINE);
     const int32_t meter = s->meter > s->rec.meter ? s->meter : s->rec.meter;
     jim_fill(c, x0 + 1, my + 1, x0 + 1 + (w - 2) * meter / 32767, my + mh - 1, JIM_UI_TEXT);
@@ -820,64 +893,72 @@ static JIM_COLD void draw_sampling(const sampler *s, const jim_canvas *c, jim_re
     }
     jim_ui_note("sampler.meter", "", x0, my, w, mh);
 
-    /* the time used */
-    const int ty = my + mh + 8;
+    /* the time used: a line, and its words at the right */
+    const int ty = my + mh + 5;
     const uint32_t used = s->rec.state == JIM_SAMPLE_REC_OFF || s->rec.state == JIM_SAMPLE_REC_WAITING ? 0 : s->rec.frames;
-    jim_fill(c, x0, ty, x1, ty + 3, JIM_UI_LINE);
-    if (s->capacity) {
-        jim_fill(c, x0, ty, x0 + (int)((uint32_t)w * (used / 441u) / (s->capacity / 441u)), ty + 3, JIM_UI_ACCENT);
-    }
     seconds(text, sizeof text, used);
     jim_str_append(text, sizeof text, " / ");
     char most[12];
     seconds(most, sizeof most, s->capacity);
     jim_str_append(text, sizeof text, most);
-    jim_text(c, x0, ty + 7, 1, text, JIM_UI_DIM);
-    jim_ui_note("sampler.time", text, x0, ty + 7, jim_text_width(1, text), JIM_GLYPH_H);
+    const int tw = jim_text_width(1, text), lx1 = x1 - tw - 8;
+    jim_fill(c, x0, ty + 2, lx1, ty + 4, JIM_UI_LINE);
+    if (s->capacity) {
+        jim_fill(c, x0, ty + 2, x0 + (int)((uint32_t)(lx1 - x0) * (used / 441u) / (s->capacity / 441u)), ty + 4,
+                 JIM_UI_ACCENT);
+    }
+    jim_text(c, x1 - tw, ty, 1, text, JIM_UI_DIM);
+    jim_ui_note("sampler.time", text, x1 - tw, ty, tw, JIM_GLYPH_H);
 
-    const int row = bottom - 2 * JIM_GLYPH_H - 3, quarter = w / 4;
-    if (s->threshold) {
-        signed_text(text, sizeof text, (int32_t)s->threshold * 3 - 63, " db");
-    } else {
-        jim_str_copy(text, sizeof text, "off");
-    }
-    cell(c, x0 + 2 * quarter, row, JIM_ENCODER_3, "threshold", text, "sampler.threshold");
-    signed_text(text, sizeof text, s->gain_db, " db");
-    cell(c, x0 + 3 * quarter, row, JIM_ENCODER_4, "gain", text, "sampler.gain");
-    if (!s->capacity) {
-        jim_text(c, x0, row, 1, "no memory", JIM_UI_ACCENT);
-        jim_ui_note("sampler.memory", "none", x0, row, w, JIM_GLYPH_H);
-    }
+    static const char *const names[2] = { "sampler.threshold", "sampler.gain" };
+    static const uint32_t params[2] = { JIM_SAMPLER_THRESHOLD, JIM_SAMPLER_GAIN };
+    note_values(s, names, params, 2, x0, y1, w);
 }
 
-static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
+/* Nothing recorded: the words, and how to record (the mic key; shift + mic for what it samples). */
+static JIM_COLD void empty_visual(const jim_canvas *c, int x0, int y0, int x1, int y1)
+{
+    static const char title[] = "no sample", sample[] = "sample", change[] = "change input";
+    const int mid = (x0 + x1) / 2, tw = jim_text_width(2, title);
+    const int ty = y0 + (y1 - y0 - 2 * JIM_GLYPH_H - 22) / 2, cy = ty + 2 * JIM_GLYPH_H + 16;
+    jim_text(c, mid - tw / 2, ty, 2, title, JIM_UI_TEXT);
+    jim_ui_note("empty", title, mid - tw / 2, ty, tw, 2 * JIM_GLYPH_H);
+    const int w = 16 + jim_text_width(1, sample) + 20 + 28 + jim_text_width(1, change);
+    int x = mid - w / 2;
+    jim_ui_key_icon(c, x + 6, cy, JIM_UI_KEY_MIC); /* as jim_ui_empty spaces its hints */
+    jim_text(c, x + 16, cy - JIM_GLYPH_H / 2, 1, sample, JIM_UI_DIM);
+    x += 16 + jim_text_width(1, sample) + 20;
+    jim_ui_icon_shift(c, x + 4, cy);
+    jim_ui_key_icon(c, x + 18, cy, JIM_UI_KEY_MIC);
+    jim_text(c, x + 28, cy - JIM_GLYPH_H / 2, 1, change, JIM_UI_DIM);
+}
+
+/* The page's picture, over the encoders' blocks (the kit's page, docs/plans/ui-kit.md, "Blocks"): the recording, or
+ * the part the auto-zoom shows, its region bright, the rest dim; the region's ends blue and green, the loop's start
+ * white under it, the playheads; the sampling page's level and time. Records "sampler.page", the view, and each
+ * value the blocks show ("sampler.start": "0.41 s"). */
+static JIM_COLD void visual(const void *state, const jim_canvas *c, int x0, int y0, int x1, int y1)
 {
     const sampler *s = state;
-    const jim_canvas *c = canvas;
-    const jim_rect a = jim_ui_safe();
-    jim_ui_note("sampler.page", s->page == JIM_SAMPLER_PAGE_SAMPLING ? "sampling" : "sound", a.x0, a.y0, 1, 1);
+    jim_ui_note("sampler.page", s->page == JIM_SAMPLER_PAGE_SAMPLING ? "sampling" : "sound", x0, y0, 1, 1);
     if (s->page == JIM_SAMPLER_PAGE_SAMPLING) {
-        draw_sampling(s, c, a);
+        sampling_visual(s, c, x0, y0, x1, y1);
         return;
     }
+    const int w = x1 - x0;
+    static const char *const names[4] = { "sampler.start", "sampler.end", "sampler.loop", "sampler.tune" };
+    static const uint32_t params[4] = { JIM_SAMPLER_START, JIM_SAMPLER_END, JIM_SAMPLER_LOOP, JIM_SAMPLER_TUNE };
+    note_values(s, names, params, 4, x0, y1, w);
+    jim_ui_note("sampler.reverse", s->reverse ? "on" : "off", x0, y0, 1, 1);
     if (s->length == 0u) {
-        static const jim_ui_hint hints[] = {
-            { 0, -1, 0, JIM_UI_KEY_MIC, "sample", 0 },
-            { 1, -1, 0, JIM_UI_KEY_MIC, "change input", 0 }, /* the owner (2026-12-04): what it samples */
-        };
-        jim_ui_empty(c, "no sample", hints, 2);
+        empty_visual(c, x0, y0, x1, y1);
         return;
     }
-    const int x0 = a.x0 + JIM_UI_MARGIN, x1 = a.x1 - JIM_UI_MARGIN, w = x1 - x0;
-    const int bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
-    const int top = a.y0 + 8, height = 64, mid = top + height / 2;
+    const int top = y0 + 5, height = y1 - y0 - 12, mid = top + height / 2;
     char text[32];
-
-    /* the recording, or the part the auto-zoom shows: the region bright, the rest dim; its ends blue and green, the
-     * loop's start white; each column the highest and lowest sample in it */
     const int32_t lo = s->view_hi > s->view_lo ? s->view_lo : 0, hi = s->view_hi > s->view_lo ? s->view_hi : (int32_t)s->length;
     const int sx = frame_x(s->start, lo, hi, x0, w), ex = frame_x(s->end, lo, hi, x0, w);
-    for (int x = x0; x < x1; x++) {
+    for (int x = x0; x < x1; x++) { /* each column the highest and lowest sample in it */
         const unsigned col = (unsigned)(x - x0) * OVERVIEW / (unsigned)w;
         const int yh = mid - s->over_hi[col] * (height / 2) / 128, yl = mid - s->over_lo[col] * (height / 2) / 128;
         jim_fill(c, x, yh, x + 1, yl + 1, x >= sx && x < ex ? JIM_UI_TEXT : JIM_UI_LINE);
@@ -903,6 +984,10 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
             }
         }
     }
+    if (s->reverse) { /* orange's shift click: played backwards, said at the top right */
+        static const char rev[] = "<- reverse";
+        jim_text(c, x1 - jim_text_width(1, rev), y0, 1, rev, JIM_UI_ACCENT);
+    }
     /* what the view shows, for `expect ui`: the whole recording, or the stretch zoomed in on */
     if (lo == 0 && hi == (int32_t)s->length) {
         jim_str_copy(text, sizeof text, "whole");
@@ -919,25 +1004,6 @@ static JIM_COLD void draw(const void *state, const struct jim_canvas *canvas)
                 x0, top, 1, 1);
     seconds(text, sizeof text, s->length);
     jim_ui_note("sampler.length", text, x0, top, w, height);
-
-    /* the encoders' row */
-    const int row = bottom - 2 * JIM_GLYPH_H - 3, quarter = w / 4;
-    seconds(text, sizeof text, (uint32_t)s->start);
-    cell(c, x0, row, JIM_ENCODER_1, "start", text, "sampler.start");
-    seconds(text, sizeof text, (uint32_t)s->end);
-    cell(c, x0 + quarter, row, JIM_ENCODER_2, "end", text, "sampler.end");
-    static const char *const loops[3] = { "off", "loop", "ping-pong" };
-    jim_str_copy(text, sizeof text, loops[s->loop_mode]);
-    cell(c, x0 + 2 * quarter, row, JIM_ENCODER_3, s->reverse ? "loop, rev" : "loop", text, "sampler.loop");
-    signed_text(text, sizeof text, s->semis, "");
-    if (s->cents) {
-        char ct[12];
-        signed_text(ct, sizeof ct, s->cents, " ct");
-        jim_str_append(text, sizeof text, " ");
-        jim_str_append(text, sizeof text, ct);
-    }
-    cell(c, x0 + 3 * quarter, row, JIM_ENCODER_4, "tune", text, "sampler.tune");
-    jim_ui_note("sampler.reverse", s->reverse ? "on" : "off", x0 + 2 * quarter, row, 1, 1);
 }
 
 /* ---- the pages' controls ---- */
@@ -1032,7 +1098,8 @@ const jim_module jim_engine_sampler = {
     .init = init,
     .handle_event = handle_event,
     .process = process,
-    .draw = draw,
+    .visual = visual,
+    .show = show,
     .animating = animating,
     .idle = idle,
     .save = save,
