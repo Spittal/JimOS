@@ -203,17 +203,18 @@ def self_test() -> int:
     ]
     failures = 0
     WARNINGS.clear()
-    utility = {**descriptor, "kind": "utility"}
-    if not any("can't run isolated" in p for p in check_manifest({**good, "kind": "utility"}, utility, "case")):
-        failures += 1
-        print("self-test: a utility that doesn't declare privileged passed")
-    if check_manifest({**good, "kind": "utility", "privileged": True}, utility, "case") or WARNINGS:
-        failures += 1
-        print("self-test: a privileged utility is a problem or a warning")
-    for kind in ("tape", "mixer", "recorder"):  # E285: they run isolated on the tracks and album services
+    # E285: a tape, a mixer and a recorder run isolated on the tracks and album services; E288: a utility too. No kind
+    # needs privileges: none is a problem without them, each is warned about with them.
+    for kind in ("tape", "mixer", "recorder", "utility"):
         if check_manifest({**good, "kind": kind}, {**descriptor, "kind": kind}, "case") or WARNINGS:
             failures += 1
             print(f"self-test: a {kind} that doesn't declare privileged is a problem or a warning")
+        WARNINGS.clear()
+        if check_manifest({**good, "kind": kind, "privileged": True}, {**descriptor, "kind": kind}, "case") or \
+                len(WARNINGS) != 1:
+            failures += 1
+            print(f"self-test: a privileged {kind} isn't exactly a warning")
+        WARNINGS.clear()
     if check_manifest({**good, "privileged": True}, descriptor, "case") or len(WARNINGS) != 1:
         failures += 1
         print("self-test: a privileged synth isn't exactly a warning")

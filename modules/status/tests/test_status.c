@@ -55,7 +55,7 @@ static const jim_transport_service transport_service = JIM_TRANSPORT_QUIET(&song
 static jim_screen_status screen_status;
 static const jim_screen_service screen_service = { &screen_status };
 static jim_system_status system_status;
-static const jim_system_service system_service = { &system_status, "org.jimos.status", 1u << 16 | 1u << 8, 0, 0, 0, 0 };
+static const jim_system_service system_service = { &system_status, "org.jimos.status", 1u << 16 | 1u << 8, 0, 0, 0 };
 
 static void second_page(void)
 {

@@ -10,8 +10,6 @@
   "authors": [
     "JimOS contributors"
   ],
-  "privileged": true,
-  "privileged_reason": "A utility: its state is the core's, so its kind can't run isolated.",
   "capabilities": [
     "screen",
     "screen-set"

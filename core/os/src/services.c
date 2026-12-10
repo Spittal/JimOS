@@ -537,18 +537,33 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
     g->samples_state.done++;
 }
 
-/* E271: the system service's view of one installed module, for a utility that lists them (the stack). */
-JIM_COLD static int system_module(const jim_module *m, jim_system_module *out)
+/* E271, E288: the system service's list of what is installed, for a utility that lists it (the stack): copies the
+ * core makes each time a utility is given the table (its page opens: one utility is open at a time), so the utility
+ * holds no pointer into another module's file and reads the list isolated as it does privileged. */
+#define SYSTEM_INSTALLED 64u
+static jim_system_installed system_installed[SYSTEM_INSTALLED] MAIN_LOOP_DATA;
+
+JIM_COLD static uint32_t system_installed_fill(void)
 {
-    const int privileged = m && out ? jim_os_module_privileged(m) : -1;
-    if (privileged < 0) {
-        return -1; /* not a loaded module file */
+    const jim_module *const *list = 0;
+    uint32_t n = jim_audio_installed(&list);
+    n = n < SYSTEM_INSTALLED ? n : SYSTEM_INSTALLED;
+    for (uint32_t i = 0; i < n; i++) {
+        const jim_module *m = list[i];
+        jim_system_installed *out = &system_installed[i];
+        const int privileged = jim_os_module_privileged(m); /* -1: not a loaded module file */
+        const uint32_t declared = privileged < 0 ? 0u : jim_os_module_capabilities(m); /* E276: declared is given */
+        *out = (jim_system_installed){ .kind = (uint8_t)m->kind,
+                                       .runs = (uint8_t)(privileged < 0   ? JIM_SYSTEM_BUILT_IN
+                                                         : privileged != 0 ? JIM_SYSTEM_PRIVILEGED
+                                                                           : JIM_SYSTEM_ISOLATED),
+                                       .flags = m->flags,
+                                       .state_size = m->state_size,
+                                       .declared = declared,
+                                       .changes = declared & JIM_MODFILE_CAPS_CHANGING };
+        jim_str_copy(out->name, (int)sizeof out->name, m->name ? m->name : "");
     }
-    const uint32_t declared = jim_os_module_capabilities(m); /* E276: declared is given */
-    *out = (jim_system_module){ .privileged = (uint8_t)(privileged != 0),
-                                .declared = declared,
-                                .changes = declared & JIM_MODFILE_CAPS_CHANGING };
-    return 0;
+    return n;
 }
 
 JIM_COLD int jim_services_motion(const jim_module *m)
@@ -657,7 +672,7 @@ JIM_COLD static given_t *given_for(const jim_module *m)
     if (g) {
         g->transport = transport_table;
         g->transport.who = (uint8_t)(1u + (unsigned)(g - given));
-        g->system = (jim_system_service){ &jim_service_system, m->id, jim_os_module_version(m), 0, 0, 0, 0 };
+        g->system = (jim_system_service){ &jim_service_system, m->id, jim_os_module_version(m), 0, 0, 0 };
         g->storage = (jim_storage_service){ &g->storage_state, storage_list, storage_read, storage_write,
                                             storage_remove };
         g->samples = (jim_samples){ iso_samples_count, iso_samples_entry, iso_samples_read, iso_samples_indexing,
@@ -692,8 +707,8 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     config->transport = g && (caps & JIM_MODFILE_CAP_TRANSPORT) ? &g->transport : 0; /* every platform has the song */
     config->system = g && (caps & JIM_MODFILE_CAP_SYSTEM) ? &g->system : 0;
     if (config->system && m->kind == JIM_MODULE_UTILITY) { /* what is installed: a utility's to list (the stack) */
-        g->system.installed_count = jim_audio_installed(&g->system.installed);
-        g->system.module = system_module; /* E271: and how each runs, what it declares */
+        g->system.installed_count = system_installed_fill(); /* E271: and how each runs, what it declares */
+        g->system.installed = system_installed;
         g->system.capability = jim_os_capability_name;
     }
     config->screen = caps & JIM_MODFILE_CAP_SCREEN ? &screen_table : 0; /* and a screen */
@@ -743,16 +758,13 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     config->input = config->input ? &iso_input_table : 0;
     config->screen_set = config->screen_set ? &iso_screen_set_table : 0;
     config->time_set = config->time_set ? &iso_time_set_table : 0;
-    for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue; no list of what
-                                             * is installed (other modules' descriptors: not its to read) */
+    for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue. The system's
+                                             * list of what is installed stays (E288): the core's copies, and a
+                                             * function that reads the core's constants, nothing of another module's */
         if ((config->transport == &given[i].transport || config->system == &given[i].system) && given[i].m) {
             const uint8_t who = given[i].transport.who;
             given[i].transport = iso_transport_table;
             given[i].transport.who = who;
-            given[i].system.installed = 0;
-            given[i].system.installed_count = 0;
-            given[i].system.module = 0;
-            given[i].system.capability = 0;
         }
     }
 }

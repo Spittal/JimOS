@@ -11627,3 +11627,99 @@ No call needs an entry that isn't there.
 
 **Results.** `scripts/check.sh` and `--device` pass; L1 code 46312 of 49152 bytes (was 45234 at the last check here:
 `lend_set`, the multitrack's call, the miss handler's 24 bytes). On the unit: E290.
+
+## E288: Utilities isolated: no kind needs privileges (2026-12-09, tracks lane)
+
+**Question** (the owner, of the clock page: "clock being privileged is a big ol' hack"). The clock only uses
+services, and had to declare `"privileged": true` for one reason: `jim_isolate_unsupported`'s "a utility's state is
+the core's". What does a utility need to run isolated?
+
+**What "the core's" meant.** Three things, all in the shell (`core/os/src/os.c`) and the system service:
+- its state was a 4 KB array of the shell's, zeroed each time its page opened: memory an isolated module can't write;
+- the system service gave a utility `installed`, pointers to every module's descriptor, and `module()`, which read
+  the core's record of one: an isolated module can't read another module's file (its descriptor's strings are in
+  that module's block), so `jim_services_isolated` took the list away, and the stack showed nothing;
+- nothing else: its callbacks (init, the shown event, turns and taps, idle, animating, draw) already go through the
+  same calls as any module's, which run isolated when the module is; a whole-screen utility's drawing is a list
+  checked against the whole canvas, as an instrument's page is.
+
+**What was built.**
+- An isolated utility's state is its own memory (`jim_isolate_state`), taken when its page opens, zeroed, and given
+  back when it closes; a privileged one's (and any on a platform that isolates nothing) is the shell's array as
+  before. Its config goes through `jim_isolate_config` as a placed module's does: its requests (`screen-set`,
+  `time-set`, the log) leave its calls in the call's queue.
+- The system service's `installed` is a table of copies the core makes each time a utility is given the service:
+  `jim_system_installed` (name, cut to 24 characters; kind; flags; state size; how it runs: built in, isolated,
+  privileged; what it declares and what of that changes the unit). No pointer into another module's file. `module()`
+  is gone; `capability()` (a bit's name, from the core's constants) stays. The same table isolated and privileged.
+- `jim_isolate_unsupported` names no kind; `mkjmod.py`'s `PRIVILEGED_KINDS` is empty: a manifest that declares
+  `"privileged": true` is warned about whatever its kind. The clock, the status page, the stack and the safe-area
+  finder no longer declare it.
+
+**A bug isolation found.** On the unit the stack was stopped ("read outside its memory") when thirty detents were
+turned at once. Its list of things to draw held `MODS + MAX_CUBES + 4` items and two of its three pushes weren't
+bounded: with every tower letting go together it wrote past the array into the statics after it, then read a tower
+index from there (251) and the state's bytes that far out, across the end of its page. Privileged, nobody had
+noticed. The list now holds every tower's most (`MODS * MAX_CUBES`) and every push is bounded. Its statics grew
+from 7.4 KB to 14.1 KB (four small pages).
+
+**Results.** Host tests, the 78 sessions and `scripts/check.sh` pass; no golden changed. Sessions: `privileges.jss`
+(the status page isolated, then the same code under a manifest declaring privileges: the same page),
+`stack_runs.jss` (the stack isolated lists every module; the drive pushed as privileged is the one row that says
+so; the clock's row says `time-set`), `status.jss`, `safe_finder.jss`, `clock.jss` unchanged but for the word in
+the log. On the unit: E290.
+
+**Left privileged in the tree: the library alone** (`modules/library`): it lists and reads the sample library at
+once, while it draws; isolated, the samples service answers after the call (two requests a callback), which its
+`idle()` doesn't wait for yet. What it takes: its rows filled over several `idle()` calls (the count, then two
+entries a call, into its own state), and a sample loaded 8 KB a call (JIM_SAMPLES_READ_MAX; at 42 calls a second
+that is 340 KB a second, 3 s for a 1 MB sample, against one 64 KB piece a call now). Not built here.
+
+## E290: On the unit: the tape, the mixer, the recorder and the utilities isolated (2026-12-09, tracks lane)
+
+RAM runs of `jimos-os-nostore.ldr` (the gate passed each time; the storage never mounted, nothing installed,
+nothing written to the unit), the default set from the image, every module of it isolated but the library. Then the
+same code pushed under manifests declaring `"privileged": true` (copies of the three folders outside the tree), for
+the comparison. Input by `jimos do`, numbers from the unit's log (its `cpu: per mille` line, the mean over 10 s of
+each module's share of a block's 1.451 ms; 1 per mille is about 580 cycles a block at 400 MHz).
+
+**It works.** All 37 modules load isolated (`loaded org.jimos.tape (image), isolated`, the mixer, the recorder,
+the stack, the clock, the safe-area finder). A note recorded on track 1 and played back; a second track overdubbed
+while the first plays, both through the mixer; 21 s recorded on the album. The played-back peak is the same isolated
+and privileged (40698002, 3FFE8002). **Audio late 0 throughout, the display 42 frames a second**, no module stopped
+by its audio path.
+
+**The cost, a block** (per mille of the CPU; measured on the unit, not the simulator):
+
+| | isolated | privileged | more |
+|---|---|---|---|
+| tape, stopped (its eight tracks lent to the mixer) | 47-48 | 30-31 | 17 |
+| tape, one track playing | 123-124 | 108-114 | 10-15 |
+| tape, overdubbing a second track | 164-169 | 146 | 18-23 |
+| mixer | 22-24 | 11-12 | 11 |
+| recorder, idle / recording | 8 / 19 | 2 / 13 | 6 |
+| all modules: stopped | 116-118 | 80-81 | 36 |
+| all modules: playing | 195-197 | 160-166 | 33 |
+| all modules: overdubbing | 265-270 | 222-223 | 45 |
+| all modules: the album recording | 153 | 112 | 41 |
+
+So the three isolated cost about 3.5 to 4.5 % of the CPU more than privileged, every block, whatever they do: the
+tape's two page windows and its ten buffers copied in and out of the exchange (about 10,000 cycles), the mixer's
+call (6,400), the recorder's (3,500). That is more than the simulator's count of the copies (about 3,000 cycles for
+768 words) and the 800 cycles of an empty call (E220, E253): the rest is the data cache (the tape's state is
+in the arena, SDRAM, where privileged it was in L1's share; the exchange is 2.8 KB more through a 16 KB cache).
+Not broken down further here.
+Data CPLB misses: about 500 a second isolated (0.7 a block), none privileged.
+
+**The utilities.** The clock page, the safe-area finder (whole screen) and the stack open, draw and take turns
+isolated; the stack's second page lists every module "isolated" (the screenshot's rows: tape, mixer, recorder...).
+The stack was first stopped by its own bug (E288), found here; fixed, it takes thirty and forty detents at once,
+drops to 21 frames a second for the half second everything falls, and is back at 42. With its statics on four
+pages and its state on a fifth it takes about 350 data CPLB misses a frame (two windows, E252): about 0.15 ms a
+frame, no audio late.
+
+**Not checked on the unit:** a write by an isolated module to a page of the rotation it isn't lent (expected: a
+protection violation, the module stopped; `isolatetest` has no case for it yet); the six-minute album side streamed
+to the storage with the 4 MB ring (it needs the storage); the tape's 24 MB filled to its end; a main-loop call of
+the tape preempted by the audio path while it is lent (the code path is there, `finish()`); the clock set from its
+page isolated (the request is the simulator's and `test_services.c`'s; the owner's clock was left alone).

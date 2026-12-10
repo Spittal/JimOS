@@ -604,28 +604,34 @@ typedef struct jim_system_status {
     uint32_t fast_free, fast_bytes;
     uint32_t big_free;
 } jim_system_status;
-/* How one installed module runs (E271): `privileged` or isolated; the capabilities its file's manifest declares, as
- * bits, which it therefore has (`declared`; ADR 0020, section 1: declared is given, E276); `changes`: those of
- * `declared` that keep or change something on the unit (storage, screen-set), for a page that names them. */
-typedef struct jim_system_module {
-    uint8_t privileged;
-    uint8_t reserved[3];
-    uint32_t declared;
-    uint32_t reserved1; /* was `given` until E276, when it could be less than `declared`: 0 */
-    uint32_t changes;
-} jim_system_module;
+/* One installed module, as the core copied it when the table was given (E288): never a pointer into another module's
+ * file, so a utility reads it isolated as well as privileged. `runs`: how it runs (E271). `declared`: the capabilities
+ * its file's manifest declares, as bits, which it therefore has (ADR 0020, section 1: declared is given, E276);
+ * `changes`: those of `declared` that keep or change something on the unit (storage, screen-set, time-set), for a page
+ * that names them. Both 0 for a module that isn't a file. */
+#define JIM_SYSTEM_NAME_MAX 24u
+enum { JIM_SYSTEM_BUILT_IN = 0, JIM_SYSTEM_ISOLATED = 1, JIM_SYSTEM_PRIVILEGED = 2 };
+typedef struct jim_system_installed {
+    char name[JIM_SYSTEM_NAME_MAX]; /* its descriptor's name, cut to fit, ended */
+    uint8_t kind;                   /* jim_module_kind */
+    uint8_t runs;                   /* JIM_SYSTEM_* */
+    uint8_t reserved[2];
+    uint32_t flags;      /* its descriptor's */
+    uint32_t state_size; /* its descriptor's */
+    uint32_t declared, changes;
+} jim_system_installed;
 typedef struct jim_system_service {
     const jim_system_status *state;
     const char *id;   /* the module's own id (its descriptor's) */
     uint32_t version; /* its file's version: major << 16 | minor << 8 | patch; 0: not from a file */
-    /* What is installed, for a utility that isn't isolated (the stack): every module the platform gave the core (its
-     * instruments, the effects and the rest it offers, the modules in its fixed places, the utilities), each once, in
-     * the order given. Read-only; null and 0 for the others. */
-    const struct jim_module *const *installed;
+    /* What is installed, for a utility (the stack): every module the platform gave the core (its instruments, the
+     * effects and the rest it offers, the modules in its fixed places, the utilities), each once, in the order given,
+     * as the core copied them when the utility was given this table (its page opened). Read-only; null and 0 for the
+     * others. */
+    const jim_system_installed *installed;
     uint32_t installed_count;
-    /* For the same utility (null for the others), E271: how one of `installed` runs (0, or -1: not a module file), and
-     * a capability bit's manifest name ("storage"; null: no such capability. The bits are 0x100 << n, n from 0). */
-    int (*module)(const struct jim_module *m, jim_system_module *out);
+    /* For the same utility (null for the others), E271: a capability bit's manifest name ("storage"; null: no such
+     * capability. The bits are 0x100 << n, n from 0). */
     const char *(*capability)(uint32_t bit);
 } jim_system_service;
 

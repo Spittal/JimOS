@@ -92,7 +92,7 @@ static const char *const core_lines[] = { "audio and voices", "keys, encoders", 
 #define Q 4096                          /* the smoothed values' one */
 
 typedef struct stack_state {
-    const jim_module *mod[MODS];
+    const jim_system_installed *mod[MODS];
     uint32_t at[MODS]; /* when it was added (landing) or taken off (lifting), ms */
     uint8_t kind[MODS], cubes[MODS], col[MODS], row[MODS];
     uint8_t lifting[MODS]; /* taken off at `at` */
@@ -113,7 +113,7 @@ typedef struct stack_state {
 
 /* ---- what is installed, in the field's order --------------------------------------------------------------- */
 
-JIM_COLD static int kind_of(const jim_module *m)
+JIM_COLD static int kind_of(const jim_system_installed *m)
 {
     switch (m->kind) {
     case JIM_MODULE_SYNTH: return m->flags & JIM_FLAG_DRUM_ENV ? SK_DRUM : SK_SYNTH; /* a drum source: drums */
@@ -145,10 +145,7 @@ JIM_COLD static void init(void *state, const jim_module_config *config)
     uint32_t n = 0;
     const jim_system_service *sys = config ? config->system : 0; /* ADR 0020: what is installed is the system's */
     for (uint32_t i = 0; sys && i < sys->installed_count && n < MODS; i++) {
-        const jim_module *m = sys->installed[i];
-        if (!m) {
-            continue;
-        }
+        const jim_system_installed *m = &sys->installed[i]; /* the core's copy (E288): nothing of another module's */
         /* in the field's order, each kind's in the order given: insert after the last of its kind or earlier */
         const uint8_t k = (uint8_t)kind_of(m);
         uint32_t at = n;
@@ -459,7 +456,13 @@ typedef struct item {
     int16_t alpha;
 } item;
 
-static item items[MODS + MAX_CUBES + 4];
+/* E288: every push is bounded by ITEMS. Many towers let go at once (thirty detents in one turn) made more items than
+ * this holds: the landed and the lifting pushes weren't bounded, wrote past the array into `tops` and `landed`, and
+ * the drawing then read a tower index from there (251, say) and the state's bytes that far out. Privileged nobody
+ * noticed; isolated it was a read outside its memory, and the module was stopped (the unit, E290). It now holds
+ * every tower's most (it held MODS + MAX_CUBES + 4, and blocks past that weren't drawn while they fell). */
+static item items[MODS * MAX_CUBES]; /* a tower: its landed blocks as one item and each falling block, MAX_CUBES at most */
+#define ITEMS ((int)(sizeof items / sizeof items[0]))
 static pt tops[MODS]; /* each landed tower's top, for its kind's name */
 static uint8_t landed[MODS];
 
@@ -504,7 +507,7 @@ JIM_COLD static void draw_field(const stack_state *s, const jim_canvas *c, int d
         (void)project(&v, x + FOOT / 2, y + FOOT / 2, 0, &depth);
         const uint32_t age = now - s->at[i];
         if (i >= towers) {
-            if (s->lifting[i] && age < LIFT_MS) { /* rising, fading */
+            if (s->lifting[i] && age < LIFT_MS && n < ITEMS) { /* rising, fading */
                 const int32_t t = (int32_t)(age * 256u / LIFT_MS);
                 items[n++] = (item){ depth, DROP / 2 * t / 256 * t / 256, (uint8_t)i, 0, s->cubes[i],
                                      (int16_t)(256 - t) };
@@ -515,11 +518,11 @@ JIM_COLD static void draw_field(const stack_state *s, const jim_canvas *c, int d
         for (int j = 0; j < s->cubes[i]; j++) { /* blocks landed: each STAGGER_MS after the one below */
             down += age >= FALL_MS + (uint32_t)j * STAGGER_MS;
         }
-        if (down) {
+        if (down && n < ITEMS) {
             items[n++] = (item){ depth, 0, (uint8_t)i, 0, (uint8_t)down, 256 };
             landed[i] = 1;
         }
-        for (int j = down; j < s->cubes[i] && n < (int)(sizeof items / sizeof items[0]); j++) {
+        for (int j = down; j < s->cubes[i] && n < ITEMS; j++) {
             if (age < (uint32_t)j * STAGGER_MS) {
                 continue; /* not let go yet */
             }
@@ -706,21 +709,20 @@ static char runs_text[MODS][RUNS_TEXT];
 
 /* A module in words: "privileged"; isolated: each capability it declares that keeps or changes something on the unit
  * ("storage", "screen-set"), or "isolated" with neither; "built in": not a module file. */
-JIM_COLD static void runs_words(const stack_state *s, const jim_module *m, char *text)
+JIM_COLD static void runs_words(const stack_state *s, const jim_system_installed *m, char *text)
 {
     const jim_system_service *sys = s->system;
-    jim_system_module how;
-    if (!sys || !sys->module || !sys->capability || sys->module(m, &how)) {
+    if (!sys || !sys->capability || m->runs == JIM_SYSTEM_BUILT_IN) {
         jim_str_copy(text, RUNS_TEXT, "built in");
         return;
     }
-    if (how.privileged) {
+    if (m->runs == JIM_SYSTEM_PRIVILEGED) {
         jim_str_copy(text, RUNS_TEXT, "privileged");
         return;
     }
     text[0] = 0;
     for (uint32_t bit = 0x100u; bit; bit <<= 1) {
-        const char *name = how.changes & bit ? sys->capability(bit) : 0;
+        const char *name = m->changes & bit ? sys->capability(bit) : 0;
         if (name) {
             jim_str_append(text, RUNS_TEXT, text[0] ? ", " : "");
             jim_str_append(text, RUNS_TEXT, name);

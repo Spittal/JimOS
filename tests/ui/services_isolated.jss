@@ -6,8 +6,8 @@
 #   who asked.
 # - "screen-set" is given to a file that declares it, isolated or not (E276; the drive's code under a manifest
 #   declaring it): the core's limit on the request is the protection (tests/test_services.c). The finder itself is
-#   a utility, privileged: safe_finder.jss sets the safe area.
-# The status utility (a utility: its manifest declares privileged) shows the transport's state on its second page.
+#   a utility, isolated too (E288): safe_finder.jss sets the safe area.
+# The status utility (isolated as well) shows the transport's state on its second page.
 
 wait 700ms
 module load build:jmod/org.jimos.status.jmod

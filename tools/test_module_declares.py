@@ -80,15 +80,13 @@ def main() -> int:
     check("requests: both", mk.requests_word({"privileged": True, "capabilities": ["log", "screen-set"]}) ==
           1 | mk.CAPABILITIES["log"] | mk.CAPABILITIES["screen-set"])
     # what can't run isolated (jim_isolate_unsupported), and the warning for a privilege not needed
-    for kind in ("utility",):
-        check(f"{kind} needs privileges", mk.needs_privileges(kind))
-        check(f"{kind}: no warning", mk.privileged_warning({"privileged": True}, kind) is None)
-    for kind in ("synth", "effect", "input", "note", "modulator", "clock", "tape", "mixer", "recorder"):
+    check("no kind needs privileges (E288)", mk.PRIVILEGED_KINDS == ())
+    for kind in ("synth", "effect", "input", "note", "modulator", "clock", "tape", "mixer", "recorder", "utility"):
         check(f"{kind} runs isolated", not mk.needs_privileges(kind))
         check(f"{kind}: warned when privileged", bool(mk.privileged_warning({"privileged": True}, kind)))
         check(f"{kind}: no warning when isolated", mk.privileged_warning({}, kind) is None)
     check("no flag needs privileges (E285)", not mk.needs_privileges("effect", 0xFFFF))
-    check("tracks and album are capabilities", mk.requests_word({"capabilities": ["tracks", "album"]}) == 0x600000)
+    check("tracks and album are capabilities", mk.requests_word({"capabilities": ["tracks", "album"]}) == 0x1400000)
     isolate = (ROOT / "core" / "os" / "src" / "isolate.c").read_text()
     rule = isolate[isolate.index("jim_isolate_unsupported(const jim_module *m)\n{"):]
     rule = rule[:rule.index("\n}\n")]

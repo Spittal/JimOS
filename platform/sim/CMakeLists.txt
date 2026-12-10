@@ -82,8 +82,8 @@ function(jim_sim_test_jmod m version)
 endfunction()
 # And, for the services' sessions (ADR 0020), other versions of files to push over the default set's: input_radio
 # 1.0.1 (tests/ui/radio_isolated.jss); metronome 1.0.1 (tests/ui/services_isolated.jss: the transport) and drive
-# 3.0.0, whose manifest there declares "screen-set". For tests/ui/privileges.jss (E276): the status utility under a
-# manifest that doesn't declare privileges (refused), and the drive under one that does without needing to.
+# 3.0.0, whose manifest there declares "screen-set". For tests/ui/privileges.jss (E276, E288): the status utility and
+# the drive, each under a manifest that declares privileges without needing to.
 foreach(v drive:1.0.0 drive:1.0.1 delay:1.0.0 delay:1.0.1 chef:1.0.0 chef:1.0.1 chef:2.0.0 eq:1.0.0 halo:1.0.0
         input_radio:1.0.1 metronome:1.0.1)
   string(REPLACE ":" ";" mv ${v})
@@ -94,7 +94,7 @@ foreach(v drive:1.0.0 drive:1.0.1 delay:1.0.0 delay:1.0.1 chef:1.0.0 chef:1.0.1 
 endforeach()
 jim_sim_test_jmod(drive 3.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/drive_screen_set.json)
 list(APPEND jim_sim_test_jmods ${jim_sim_test_drive_3.0.0})
-jim_sim_test_jmod(status 9.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/status_not_privileged.json)
+jim_sim_test_jmod(status 9.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/status_privileged.json)
 list(APPEND jim_sim_test_jmods ${jim_sim_test_status_9.0.0})
 jim_sim_test_jmod(drive 4.0.0 ${PROJECT_SOURCE_DIR}/tests/ui/data/drive_privileged.json)
 list(APPEND jim_sim_test_jmods ${jim_sim_test_drive_4.0.0})

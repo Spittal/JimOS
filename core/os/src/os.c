@@ -1873,8 +1873,11 @@ static void storage_refresh(int walk)
 
 /* ---- utilities (ABI 7 amendment, the owner, 2026-12-07): modules about the unit itself, in settings ---- */
 
-/* The open utility's state: one at a time, given fresh each time it opens. Main loop only: SDRAM on the unit. */
-static _Alignas(32) uint8_t utility_state[UTILITY_STATE_MAX] MAIN_LOOP_DATA;
+/* The open utility's state: one at a time, given fresh each time it opens. Main loop only. A privileged utility's (and
+ * any on a platform that isolates nothing) is the shell's, `utility_own` (SDRAM on the unit); an isolated one's is its
+ * own memory, taken when its page opens and given back when it closes (E288, ADR 0019: it may write nothing else). */
+static _Alignas(32) uint8_t utility_own[UTILITY_STATE_MAX] MAIN_LOOP_DATA;
+static void *utility_state MAIN_LOOP_DATA;
 
 static void open_utility(const jim_module *m)
 {
@@ -1882,13 +1885,23 @@ static void open_utility(const jim_module *m)
         jim_hal_log(JIM_LOG_WARN, "utilities", "refused: its state is too big");
         return;
     }
-    for (uint32_t i = 0; i < m->state_size; i++) {
-        utility_state[i] = 0;
+    if (jim_isolate_has_memory(m)) {
+        utility_state = jim_isolate_state(m, m->state_size ? m->state_size : 4u, m->state_align); /* zeroed */
+        if (!utility_state) {
+            jim_hal_log(JIM_LOG_WARN, "utilities", "refused: no memory of its own left for its state");
+            return;
+        }
+    } else {
+        utility_state = utility_own;
+        for (uint32_t i = 0; i < m->state_size; i++) {
+            utility_own[i] = 0;
+        }
     }
     jim_module_config config;
     jim_audio_utility_config(&config);
     config.log = jim_log_given(m); /* ADR 0020: the log service, if it declared "log" */
     jim_services_config(m, &config); /* and the other services it declared */
+    jim_isolate_config(m, &config); /* E288: an isolated utility asks and logs through its call's queue */
     jim_ui_set_time(os.now_ms);
     jim_module_call_init(m, utility_state, &config);
     os.utility = m;
@@ -1908,6 +1921,10 @@ static void close_utility(void)
     const jim_event gone = { 0, JIM_EVENT_SHOWN, 0, 0, 0, 0 };
     jim_module_call_event(os.utility, utility_state, &gone);
     os.utility = 0;
+    if (utility_state != (void *)utility_own) {
+        (void)jim_isolate_free(utility_state); /* E288: an isolated utility's own memory back */
+    }
+    utility_state = utility_own;
     jim_hal_log(JIM_LOG_INFO, "utilities", "closed");
 }
 

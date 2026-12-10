@@ -1368,46 +1368,58 @@ static void system_only_with_the_capability(void)
     CHECK(c.system->id == hum.id); /* its own id and its file's version */
     CHECK_EQ_I(c.system->version, 0x010203);
     CHECK(c.system->installed == 0); /* not a utility */
-    CHECK(c.system->module == 0 && c.system->capability == 0);
+    CHECK(c.system->capability == 0);
     CHECK_EQ_I(c.system->installed_count, 0);
-    /* a utility is told what is installed (the stack); isolated, it isn't (other modules' descriptors) */
+    /* a utility is told what is installed (the stack): the core's copies, made when it is given the table (E288), with
+     * how each runs: privileged or not, what its file declares (which it has: E271, E276), and what of that keeps or
+     * changes something on the unit */
     static const jim_module page = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_UTILITY,
                                      .id = "com.example.page", .name = "page" };
+    static const jim_module long_name = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_EFFECT,
+                                          .id = "com.example.long", .state_size = 1234, .flags = JIM_FLAG_TAIL,
+                                          .name = "a name far longer than the table keeps" };
+    installed_list[0] = &hum;
+    installed_list[1] = &long_name;
     jim_module_config u = { 0 };
-    jim_services_config(&page, &u);
-    CHECK(u.system && u.system->installed == installed_list);
-    CHECK_EQ_I(u.system ? u.system->installed_count : 0u, 2);
-    CHECK(u.system && jim_str_equal(u.system->id, "com.example.page"));
-    /* E271, E276: and how each runs: privileged or not, what its file declares (which it has), and what of that
-     * keeps or changes something on the unit */
-    jim_system_module how = { 0 };
     module_privileged = 0;
     const uint32_t page_caps = caps; /* the stub answers with `caps` for any module */
-    caps = JIM_MODFILE_CAP_LOG | JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET;
-    CHECK(u.system && u.system->module && u.system->capability);
-    CHECK_EQ_I(u.system->module(&hum, &how), 0);
-    CHECK_EQ_I(how.privileged, 0);
-    CHECK_EQ_I(how.declared, caps);
-    CHECK_EQ_I(how.reserved1, 0);
-    CHECK_EQ_I(how.changes, JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET);
-    caps = JIM_MODFILE_CAP_LOG | JIM_MODFILE_CAP_TRANSPORT; /* nothing that changes the unit */
-    CHECK_EQ_I(u.system->module(&hum, &how), 0);
-    CHECK_EQ_I(how.declared, caps);
-    CHECK_EQ_I(how.changes, 0);
-    caps = page_caps;
-    CHECK(jim_str_equal(u.system->capability(JIM_MODFILE_CAP_STORAGE), "storage"));
-    CHECK(u.system->capability(0x80000000u) == 0);
-    module_privileged = 1;
-    CHECK_EQ_I(u.system->module(&hum, &how), 0);
-    CHECK_EQ_I(how.privileged, 1);
-    module_privileged = -1; /* not a module file */
-    CHECK_EQ_I(u.system->module(&hum, &how), -1);
-    CHECK_EQ_I(u.system->module(0, &how), -1);
+    caps = JIM_MODFILE_CAP_SYSTEM | JIM_MODFILE_CAP_LOG | JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET;
+    jim_services_config(&page, &u);
+    CHECK(u.system && u.system->installed && u.system->capability);
+    CHECK_EQ_I(u.system ? u.system->installed_count : 0u, 2);
+    CHECK(u.system && jim_str_equal(u.system->id, "com.example.page"));
+    if (u.system && u.system->installed) {
+        const jim_system_installed *in = u.system->installed;
+        CHECK((const void *)in != (const void *)installed_list); /* copies, not the descriptors */
+        CHECK(jim_str_equal(in[0].name, hum.name));
+        CHECK_EQ_I(in[0].kind, hum.kind);
+        CHECK_EQ_I(in[0].runs, JIM_SYSTEM_ISOLATED);
+        CHECK_EQ_I(in[0].declared, caps);
+        CHECK_EQ_I(in[0].changes, JIM_MODFILE_CAP_STORAGE | JIM_MODFILE_CAP_SCREEN_SET);
+        CHECK_EQ_I(in[1].kind, JIM_MODULE_EFFECT);
+        CHECK_EQ_I(in[1].state_size, 1234);
+        CHECK_EQ_I(in[1].flags, JIM_FLAG_TAIL);
+        CHECK_EQ_I(in[1].name[JIM_SYSTEM_NAME_MAX - 1u], 0); /* cut to fit, ended */
+        CHECK(jim_str_equal(in[1].name, "a name far longer than "));
+        caps = JIM_MODFILE_CAP_SYSTEM | JIM_MODFILE_CAP_TRANSPORT; /* nothing that changes the unit */
+        module_privileged = 1;
+        jim_services_config(&page, &u); /* given again (its page opened again): copied again */
+        CHECK_EQ_I(in[0].runs, JIM_SYSTEM_PRIVILEGED);
+        CHECK_EQ_I(in[0].declared, caps);
+        CHECK_EQ_I(in[0].changes, 0);
+        module_privileged = -1; /* not a module file */
+        jim_services_config(&page, &u);
+        CHECK_EQ_I(in[0].runs, JIM_SYSTEM_BUILT_IN);
+        CHECK_EQ_I(in[0].declared, 0);
+        CHECK(jim_str_equal(u.system->capability(JIM_MODFILE_CAP_STORAGE), "storage"));
+        CHECK(u.system->capability(0x80000000u) == 0);
+    }
     module_privileged = 0;
+    /* isolated, it reads the same list: the copies are the core's, nothing of another module's (E288) */
     jim_services_isolated(&page, &u);
-    CHECK(u.system && u.system->installed == 0);
-    CHECK(u.system && u.system->module == 0 && u.system->capability == 0);
-    CHECK_EQ_I(u.system ? u.system->installed_count : 1u, 0);
+    CHECK(u.system && u.system->installed != 0 && u.system->capability != 0);
+    CHECK_EQ_I(u.system ? u.system->installed_count : 0u, 2);
+    caps = page_caps;
     jim_services_forget(&page);
 }
 

@@ -916,15 +916,10 @@ JIM_COLD const jim_controls *jim_isolated_controls(const jim_module *m, const vo
 JIM_COLD const char *jim_isolate_unsupported(const jim_module *m)
 {
     /* E285: a multitrack, a mixer and a recorder run isolated (the tracks and the album are services; their big
-     * memory is lent). What is left: a utility. Its state is given fresh each time its page opens, by the shell, from
-     * the shell's own memory; it lists other modules' descriptors (the system service's `installed`, which an isolated
-     * module isn't given); and its turns and taps come as events the shell makes outside the audio graph. Isolated it
-     * would take: its state from its own pages (as a placed module's), a list of what is installed copied into its
-     * memory (ids, names, versions, how each runs: no pointers into other files), and its events through the
-     * isolated call. */
-    if (m->kind == JIM_MODULE_UTILITY) {
-        return "a utility's state is the core's";
-    }
+     * memory is lent). E288: a utility too (its state is its own memory while its page is open; what is installed
+     * comes as the system service's copies). No kind and no flag is left that needs privileges: a module declares
+     * "privileged" only for what no service gives yet, and says why (docs/modules.md). */
+    (void)m;
     return 0;
 }
 

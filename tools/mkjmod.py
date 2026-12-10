@@ -66,10 +66,10 @@ KINDS = {1: "synth", 2: "effect", 3: "input", 4: "tape", 5: "note", 6: "modulato
          9: "clock", 10: "utility"}
 SECTIONS = (".text", ".rodata", ".data", ".bss")
 PRIVILEGED = 0x1  # the requests word (offset 120), bit 0 (JIM_MODFILE_PRIVILEGED): ADR 0019, "privileged": true
-# What can't run isolated (core/os/src/isolate.c's jim_isolate_unsupported): this kind. Any other module should ship
-# isolated (E285: the tape, the mixer and the recorder run isolated on the tracks and album services; no flag needs
-# privileges any more).
-PRIVILEGED_KINDS = ("utility",)
+# What can't run isolated (core/os/src/isolate.c's jim_isolate_unsupported): no kind and no flag (E285: the tape, the
+# mixer and the recorder run isolated on the tracks and album services; E288: the utilities). Every module should ship
+# isolated; one that declares "privileged" is warned about.
+PRIVILEGED_KINDS = ()
 PRIVILEGED_FLAGS = 0
 # E254, bit 1 (JIM_MODFILE_DATA_APART): the loader may place the module's data and bss apart from its code and
 # constants (an isolated module's, in its own memory: ADR 0019). What makes that sound: the data starts 32-aligned and
@@ -830,8 +830,9 @@ def read_info(path: Path) -> dict:
     return dict(id=s(id_at), name=s(name_at), version=f"{version >> 16}.{version >> 8 & 255}.{version & 255}",
                 kind=KINDS.get(kind, kind), abi=abi, state_size=state_size, state_align=state_align,
                 bulk_size=bulk_size, bulk_min=bulk_min, flags=flags, state_version=state_version,
-                stack={f: v for f, v in zip(check_stack().module_file_stacks(),
-                                            struct.unpack_from("<19H", blob, struct.unpack_from("<I", blob, 124)[0]))
+                stack={f: v for f, v in zip(check_stack().module_file_stacks(),  # JIM_MODFILE_FIELDS of them
+                                            struct.unpack_from(f"<{len(check_stack().module_file_stacks())}H", blob,
+                                                               struct.unpack_from("<I", blob, 124)[0]))
                        if v},
                 bytes=size, block=block, relocations=nrel,
                 imports=[s(struct.unpack_from("<I", blob, imports_at + 4 * k)[0]) for k in range(nimp)],

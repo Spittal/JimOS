@@ -21,9 +21,9 @@ static jim_rgb565 strip[W * STRIP] __attribute__((aligned(4)));
 static uint16_t words[32768];
 static uint64_t state[4096 / 8];
 
-#define M(n, k, f, bytes)                                                                                          \
-    { .abi_version = JIM_MODULE_ABI_VERSION, .kind = (k), .name = (n), .flags = (f), .state_size = (bytes) }
-static const jim_module mods[] = {
+/* what is installed, as the system service gives it: the core's copies (E288) */
+#define M(n, k, f, bytes) { .name = n, .kind = (k), .runs = JIM_SYSTEM_ISOLATED, .flags = (f), .state_size = (bytes) }
+static const jim_system_installed mods[] = {
     M("gears", JIM_MODULE_SYNTH, 0, 1500),     M("sine", JIM_MODULE_SYNTH, 0, 400),
     M("sampler", JIM_MODULE_SYNTH, 0, 2200),   M("belt", JIM_MODULE_SYNTH, 0, 3000),
     M("toad", JIM_MODULE_SYNTH, 0, 1532),      M("collage", JIM_MODULE_SYNTH, 0, 2600),
@@ -71,13 +71,9 @@ static void report(const char *what, uint32_t total, uint32_t record, uint32_t u
 
 int main(void)
 {
-    static const jim_module *installed[COUNT];
-    for (unsigned i = 0; i < COUNT; i++) {
-        installed[i] = &mods[i];
-    }
     const jim_module *m = &jim_engine_stack;
     static jim_system_status status = { .os_version = "0.0.0", .abi = JIM_MODULE_ABI_VERSION };
-    const jim_system_service system = { &status, "org.jimos.stack", 0, installed, COUNT, 0, 0 };
+    const jim_system_service system = { &status, "org.jimos.stack", 0, mods, COUNT, 0 };
     const jim_module_config config = { .system = &system };
     uint32_t ms = 1000;
     jim_ui_set_time(ms);

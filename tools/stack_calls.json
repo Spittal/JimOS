@@ -228,9 +228,6 @@
       "core/os/src/services.c:storage_remove",
       "core/os/src/services.c:iso_storage_remove"
     ],
-    "modules/stack/stack.c module": [
-      "core/os/src/services.c:system_module"
-    ],
     "modules/stack/stack.c capability": [
       "jim_os_capability_name"
     ]
@@ -276,8 +273,7 @@
     "core/engine/include/jim/module.h get": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
     "core/engine/include/jim/module.h put": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
     "core/engine/include/jim/module.h remove": "ADR 0020's storage service (E270; the inline helpers in jim/module.h): a privileged module's table or an isolated module's (services.c); each only queues the request, the main loop carries it out after the call",
-    "modules/stack/stack.c module": "E271: the system service's view of an installed module, for a utility that isn't isolated (services.c)",
-    "modules/stack/stack.c capability": "E271: the system service's view of an installed module, for a utility that isn't isolated (services.c)"
+    "modules/stack/stack.c capability": "E271, E288: a capability bit's name, for a utility that lists what is installed (services.c gives it; the core's constants)"
   },
   "services": {
     "write": [
@@ -383,9 +379,6 @@
     "remove": [
       "core/os/src/services.c:storage_remove",
       "core/os/src/services.c:iso_storage_remove"
-    ],
-    "module": [
-      "core/os/src/services.c:system_module"
     ],
     "capability": [
       "jim_os_capability_name"

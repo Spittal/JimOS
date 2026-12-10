@@ -5,11 +5,12 @@
   "kind": "utility",
   "abi": 1,
   "name": "status",
-  "description": "The status utility, its manifest not declaring privileges, for tests/ui/privileges.jss.",
+  "description": "The status utility, its manifest declaring privileges it doesn't need, for tests/ui/privileges.jss.",
   "license": "MIT",
   "authors": [
     "JimOS contributors"
   ],
+  "privileged": true,
   "capabilities": [
     "power",
     "time",
