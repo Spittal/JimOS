@@ -3137,13 +3137,14 @@ void jim_os_tick(uint32_t now_ms)
     }
     jim_os_pass_mark("state");
     jim_audio_album();
+    jim_os_pass_mark("album");
     { /* E302: the multitrack's song on the storage: a step, into and out of its big memory */
         uint32_t bytes = 0;
         const void *bulk = jim_os_slot_bulk(JIM_UNIT_TAPE, 0, &bytes);
         jim_song_memory((uint8_t *)(uintptr_t)bulk, bulk ? bytes : 0u);
         jim_song_step(now_ms);
     }
-    jim_os_pass_mark("album");
+    jim_os_pass_mark("song");
     jim_samples_step(now_ms); /* E139: the sample library walks the drive, a step a pass */
     jim_os_pass_mark("library");
     follow_input();

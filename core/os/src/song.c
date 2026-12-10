@@ -52,6 +52,7 @@ static struct {
     int32_t scan_folder; /* -1: tape/ itself */
     uint32_t scan_at;
     uint32_t sweep_at;
+    uint32_t sweep_tries; /* E305: the passes the removal at sweep_at has been refused */
     uint32_t own;
 } song MAIN_LOOP_DATA;
 
@@ -214,6 +215,7 @@ JIM_COLD static void scan_step(void)
     }
 }
 
+#define SWEEP_TRIES 512u /* a removal refused this many passes running is left (about two seconds on the unit) */
 /* Chunks the last table doesn't name: one removed a pass, found SWEEP_BYTES of the bitmaps a pass. */
 JIM_COLD static void sweep_step(void)
 {
@@ -228,9 +230,15 @@ JIM_COLD static void sweep_step(void)
             }
             path_of(path, song.sweep_at * 8u + bit, 0);
             const uint32_t before = changes_now();
-            (void)jim_hal_store_remove(path); /* refused (disk mode, a full queue): it stays, found at the next table */
+            const int taken = jim_hal_store_remove(path) == 0;
             song.own += changes_now() - before;
-            song.stored[song.sweep_at] &= (uint8_t)~(1u << bit);
+            /* E305: refused (the store busy with it, its queue full): asked again at the next passes, so the chunk
+             * isn't left on the storage with nothing to say it is there; given up after SWEEP_TRIES (no such file,
+             * or one that can't be removed), and found again at the next start */
+            if (taken || ++song.sweep_tries >= SWEEP_TRIES) {
+                song.sweep_tries = 0;
+                song.stored[song.sweep_at] &= (uint8_t)~(1u << bit);
+            }
             return;
         }
     }
@@ -292,6 +300,7 @@ JIM_COLD static void write_step(req_t *r, const char *path, uint32_t now_ms)
         }
         song.sweeping = 1;
         song.sweep_at = 0;
+        song.sweep_tries = 0;
         jim_service_song.table_bytes = r->bytes;
     }
     answer((int32_t)r->bytes);

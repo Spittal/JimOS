@@ -1547,22 +1547,28 @@ JIM_INLINE void run_tape(tape_state *s, const q31 *in_left, const q31 *in_right,
                 others += t == rt ? 0 : a + (((b - a) * (int32_t)(s->frac >> 1)) >> 15);
             }
         }
+        /* E305: nothing of the state is read inside the loop (the stores to the tracks could alias it, so the
+         * compiler would read it again every frame), and the lent tracks are cleared a track at a time */
+        const int shown = s->shown, bounce = s->bounce;
+        for (uint32_t t = 0; tracks && t < count; t++) {
+            q31 *const track = tracks[t];
+            for (uint32_t i = 0; i < frames; i++) {
+                track[i] = 0;
+            }
+        }
         for (uint32_t i = 0; i < frames; i++) {
             const q31 l = in_left ? in_left[i] : 0, r = in_right ? in_right[i] : 0;
             if ((i & 3u) == 0) {
                 const int32_t mono = ((l >> 1) + (r >> 1)) >> 16;
-                const int32_t x = (int32_t)sat16(s->bounce ? mono + others : mono) * level >> 14, ax = x < 0 ? -x : x;
+                const int32_t x = (int32_t)sat16(bounce ? mono + others : mono) * level >> 14, ax = x < 0 ? -x : x;
                 meter = ax > meter ? ax : meter;
             }
-            const int32_t ll = s->shown ? (l >> 16) * level >> 14 : l >> 16;
-            const int32_t lr = s->shown ? (r >> 16) * level >> 14 : r >> 16;
+            const int32_t ll = shown ? (l >> 16) * level >> 14 : l >> 16;
+            const int32_t lr = shown ? (r >> 16) * level >> 14 : r >> 16;
             if (tracks) {
-                for (uint32_t t = 0; t < count; t++) {
-                    tracks[t][i] = 0;
-                }
                 if (out_left) {
-                    out_left[i] = s->shown ? (q31)sat16(ll) << 16 : l;
-                    out_right[i] = s->shown ? (q31)sat16(lr) << 16 : r;
+                    out_left[i] = shown ? (q31)sat16(ll) << 16 : l;
+                    out_right[i] = shown ? (q31)sat16(lr) << 16 : r;
                 }
             } else {
                 out_left[i] = (q31)sat16(ll) << 16;

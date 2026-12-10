@@ -12752,6 +12752,10 @@ isolated; its requests go from `background()`.
 | a frame's wall time, recording, mean/worst | 2.6/3.2 ms | 9.3-12.1/12.7 ms |
 | data CPLB misses a block, stopped / playing | 0.7 / 0.7 | 1.1 / 2.6 |
 
+**Corrected in E305.** Main's two rows "the main loop's longest pass, recording" and "a frame's wall time" were
+taken with the tape's page not shown (a key press was lost), so they aren't a comparison: with the page shown main's
+are 10.0-10.3 ms and 8.3 ms. And "stopped, its tracks lent" is 41-42 since E305.
+
 - **Stopped beside a mixer costs 20 per mille more, and the cause isn't found.** The Blackfin simulator counts the
   same instructions for that case (bench_tape's new "stopped, its tracks lent": 172.0 cycles a frame main's, 172.1
   this), so it is the memory on the unit, not the code. Moving the window's change count out of the big memory
@@ -12771,6 +12775,96 @@ metronome, isolated, with no mixer installed); not at the three later starts, no
 **Not done on the unit.** A real power-off (the installed firmware is an older JimOS: the owner's steps are in
 the report); a loop set across a window's edge and lift and drop there (the host's tests and the simulator's
 sessions cover them); the storage full.
+
+## E305: The slow device suite was the machine asleep; the stopped tape's 20 per mille; the long pass (2026-12-10, tape6 lane)
+
+**Questions.** (1) After E304 `scripts/check.sh --device` didn't finish in the main checkout: `test_modstore` and
+`test_tape_s0` to `s2` each "Timeout 925.76 sec", `bench_tape` and `bench_os_frame` over 15 minutes. What changed?
+(2) E304's two regressions: the stopped tape beside a mixer (+20 per mille) and the main loop's longest pass while
+recording (22-28 ms). (3) Does `background()` need 256 bytes of stack?
+
+**1. Nothing in the code: the machine was asleep.** `pmset -g log` shows the Mac in idle sleep from 23:42 with a
+dark wake of about 45 s every 16 minutes; its Sleep entries last 914 to 1068 s, and the "timeouts" (925.41, 925.76,
+1088 s) are those lengths: ctest's timer counts the wall clock, the test ran for seconds of it. The same tests,
+from a clean build of the Blackfin tier (the worktree's own `build/bfin-sim` removed), the machine kept awake
+(`caffeinate -i -s`), under `bfin-elf-run`:
+
+| | wall |
+|---|---|
+| test_tape_s2 | 15.4 s |
+| test_tape_s1 | 18.6 s |
+| test_modstore | 20.7 s |
+| test_tape_s0 | 23.5 s |
+| bench_tape | 72 s |
+| bench_os_frame | 87 s |
+
+`scripts/check.sh --device --full` from the clean build: exit 0, **321 s**, 146 of 146 passed. Its five slowest
+(run eight at a time, so each is slower than alone): test_engine_toad_s0 168.8 s, test_engine_collage_s0 159.8 s,
+bench_os_frame 120.5 s, bench_tape 99.0 s, test_filter 98.0 s: none of them the tape's tests. `scripts/check.sh
+--device` after this entry's changes (13 of 146 to run): exit 0, **101 s**; slowest bench_os_frame 87.2 s,
+bench_tape 73.0 s, test_tape_s0 23.8 s, test_modstore 21.8 s, test_tape_s1 19.0 s. Nothing was moved or shrunk:
+there was no slow case to move. To do (the owner's choice, not done here): run the tier under a wake assertion
+(`caffeinate -i scripts/check.sh --device`), since an agent's run at night meets the idle sleep.
+
+**2a. The stopped tape beside a mixer: found, 65-66 down to 41-42 per mille (main: 46-47).** The stopped loop read
+`s->shown` and `s->bounce` for every frame: the stores to the lent tracks could alias the state, so the compiler
+read them again each time, and on the unit the state is an isolated module's small page (a miss is about 180
+cycles, E290) fought over with the tracks' pages. Now both are read once before the loop and the lent tracks are
+cleared a track at a time. Blackfin simulator (instruction-level, bench_tape "stopped, its tracks lent"): 172.1
+cycles a frame before, **119.3** after. The unit (measured, 10 s means, same state and code addresses):
+`tape/tape` 65-66 before, **41-42** after. E304's reading "the same instructions, so the memory" was right as far
+as it went; the instructions were the cause of the memory's traffic.
+
+**2b. The longest pass while recording: the cause is known, not removed.** First the comparison put right (the
+tape's page shown in both, no log follower on USB; per mille and ms, the unit):
+
+| | main (b3350fa) | this |
+|---|---|---|
+| recording track 1: tape | 161 | 177 |
+| recording track 1: audio path mean/worst | 258/295 | 276/308-313 |
+| recording track 1: longest pass | 10.0-10.3 ms | 22.3 ms |
+| recording track 1: a frame's wall time | 8.3 ms | 9.3 ms |
+| recording track 2 over track 1: tape | 170 | 182 |
+| recording track 2 over track 1: audio path mean/worst | 268/314 | 282-283/324-325 |
+| recording track 2 over track 1: longest pass | 11.6-12.1 ms | 25.3-25.8 ms |
+| recording track 2 over track 1: a frame's wall time | 10.7 ms | 12.0 ms |
+| two tracks playing: tape | 127 | 138-145 |
+| two tracks playing: longest pass | 10.3-10.7 ms | 12.5-15 ms |
+| stopped, tracks lent: tape | 46-47 | 41-42 |
+
+Late 0 and 42 frames a second throughout, both. So the pass is 12 to 14 ms longer than main's, not the 20 E304
+said. The pass's stages (new marks "background", "album", "song" in the pass log) show what it is made of:
+`song 8.9 ms` (one chunk's write call: 131,328 bytes copied a word at a time into the store's queue, about
+14.7 MB/s) and `draw 8.1-8.5 ms`, with `background 2.6 ms` when the tape asks for a keep in the same pass. A frame
+(9-12 ms), a write (9 ms) and the rest (4-6 ms) don't leave room in one 23.8 ms refresh for the write to go in a
+pass of its own. Tried on the unit and taken out again:
+- the write held back until a pass that didn't draw (with a limit of passes): the long pass no shorter, since
+  nearly every pass draws at 42 a second;
+- the frame put off for the pass that writes: frames dropped (gaps of 40-49 ms, one second at 21 frames);
+- the write held to the pass after a frame: the same long pass, and in the simulator (one pass a frame) two
+  sessions changed.
+What would shorten it is the write call itself: the store copying with the memory DMA (114 MB/s, E152: about
+1.2 ms a chunk) or taking the chunk without a copy. That is the store's code in `platform/op1` (the Platform
+lane), not done here.
+
+**3. `background()`'s stack.** The tape's needs 220 bytes: its own frame 88, the span it asks for 80, the rest the
+call into the core. It can't be brought under 128 without moving the request's arguments into the state, so the
+limit of 256 (set in 23ed77d with the tape's first use of it) is needed by this tape. It is not in a commit of its
+own: it went in with the code that needs it, before this was asked, and that history is already on main's checkout.
+To drop it, `JIM_MODFILE_STACKS`' background figure in `core/os/include/jim/modfile.h` goes back to 128 and the
+tape no longer loads.
+
+**A chunk left behind, once.** After every track was erased on a song that had never written its table, one file
+(`tape/00/0000`) stayed on the unit's storage through several runs. Neither the simulator nor a new host test
+(`test_dropped_while_busy`: chunks dropped while the queue is full, and one dropped before the store wrote it)
+reproduces it. The sweep now tries a refused removal again on later passes (up to 512) before it forgets the
+chunk, instead of forgetting it at the first refusal. On a fresh song after that: two 32 s takes (44 chunks),
+both erased, `tape/00` empty within 10 s. Not proven to be the cause.
+
+**Seen beside this.** The tape's page keeps animating when stopped: its meter never falls to 0 below 64 (main's
+too), a list of 2.4-5.5 ms every frame. Not changed.
+
+**The unit after.** `tape/` removed with `jimos rm`; the root lists as before. RAM runs only.
 
 ## E321: A scaffold for every type an author writes (2026-12-09, author-experience lane)
 

@@ -495,6 +495,34 @@ static void test_refused(void)
     CHECK(fetched(0, CB, CB, 10));
 }
 
+/* E305: chunks dropped while the store's queue is full (a table and big chunks just written, as on the unit): their
+ * removals are refused for a while, and tried again until they are taken: none is left on the storage. */
+static void test_dropped_while_busy(void)
+{
+    boot(1);
+    (void)keep(0, 0, CB, 10);
+    (void)keep(1, CB, CB, 11);
+    (void)keep(2, 2u * CB, CB, 12);
+    static const uint32_t all[] = { 0, 1, 2 }, last[] = { 3 };
+    (void)commit(100, 20, all, 3);
+    settle();
+    CHECK(file_there("tape/00/0000") && file_there("tape/00/0001") && file_there("tape/00/0002"));
+    (void)keep(3, 0, 200000, 13); /* the queue's worth */
+    (void)commit(120, 21, last, 1);
+    settle();
+    static const uint32_t none[] = { 0 };
+    (void)keep(4, 0, CB, 14); /* kept, and dropped by a table before the store has written it */
+    (void)commit(140, 22, none, 0);
+    settle();
+    CHECK(!file_there("tape/00/0004"));
+    CHECK(!file_there("tape/00/0003"));
+    CHECK(!file_there("tape/00/0000"));
+    CHECK(!file_there("tape/00/0001"));
+    CHECK(!file_there("tape/00/0002"));
+    CHECK(table_is(140, 22));
+    CHECK_EQ_I(nand.violations, 0);
+}
+
 int main(void)
 {
     RUN(test_kept);
@@ -505,5 +533,6 @@ int main(void)
     RUN(test_slow_and_stuck);
     RUN(test_unreadable);
     RUN(test_refused);
+    RUN(test_dropped_while_busy);
     return test_summary();
 }
