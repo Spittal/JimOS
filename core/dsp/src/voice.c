@@ -162,6 +162,17 @@ VOICE_COLD uint32_t jim_voices_set(jim_voices *vs, unsigned setting, q15 value)
     return news_mask(vs);
 }
 
+VOICE_COLD uint32_t jim_voices_follow(jim_voices *vs, const q15 *settings)
+{
+    uint32_t news = 0;
+    for (unsigned s = 0; s < JIM_VOICE_SETTINGS; s++) {
+        if (settings[s] != vs->setting[s]) {
+            news = jim_voices_set(vs, s, settings[s]);
+        }
+    }
+    return news;
+}
+
 void jim_voices_bend(jim_voices *vs, q15 position)
 {
     const int32_t p = position < -Q15_MAX ? -Q15_MAX : position;

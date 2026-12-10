@@ -2,7 +2,7 @@
  * The sampler (M5, docs/plans/m5-sampler.md; the OP-1 guide v2.2's synth sampler, pp. 13-14, and sampling, pp. 37-38).
  *
  *   memory   bulk: the recording, 16-bit mono (12 s and a guard sample), then a peak byte per 256 frames (drawing)
- *   voices   the shared voice (jim/dsp/voice.h, JIM_FLAG_VOICE; E161): T2's envelope, play mode, glide, unison and
+ *   voices   the shared voice (jim/dsp/voice.h; the play-style service; E161): T2's envelope, play mode, glide, unison and
  *            bend, eight voices. A gate opening plays the region from start to end (from end to start, reversed)
  *            through the shared reader (jim/dsp/sample.h) at 2^((pitch - 60 + tune) / 12), the pitch the shared
  *            voice's (glide, bend and unison detune in it); legato only retunes. A voice still audible when its gate
@@ -10,7 +10,7 @@
  *   fades    a region played once also fades over its last 64 output frames, so its end never clicks
  *   mix      each voice at half scale (velocity 127: 0.5), the sum through the drumsynth's soft knee (unity for one
  *            voice's ordinary levels; several together saturate smoothly); unison's voices are not panned (mono)
- *   sampling the mic key or an orange click opens the sampling page; a key held there records the input (JIM_FLAG_INPUT)
+ *   sampling the mic key or an orange click opens the sampling page; a key held there records the input (the capability "input")
  *            from when it crosses the threshold until the key is let go or the memory is full, then the page closes
  *   screen   the waveform zooms while start or end is turned (coarse: the region at 70 %; fine: max(region / 16,
  *            10 ms) about the point), easing back 1.5 s after (the drum sampler's the same); idle() works out each
@@ -69,6 +69,7 @@ typedef struct sampler {
     jim_sample_recorder rec;
     voice voices[VOICES];
     jim_voices shared; /* voice i is shared.voice[i]: the host's voice bank (T2) */
+    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
     uint32_t tick_pos; /* frames since the last tick, 0..TICK-1 */
     uint32_t due;      /* a step boundary passed: the next span (in this block or the next) starts with the voices' steps */
     uint32_t awake;    /* voices to tick and render (bit i): a gate opened, until the shared voice and the region end */
@@ -354,9 +355,19 @@ static void want_input(sampler *s)
     }
 }
 
+/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+ * when its serial moved. A call of its own, so handle_event() carries only the check. */
+static __attribute__((noinline)) void restyle(sampler *s)
+{
+    follow(s, jim_voices_follow(&s->shared, s->style.state->setting));
+}
+
 static void handle_event(void *state, const jim_event *e)
 {
     sampler *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        restyle(s);
+    }
     switch (e->type) {
     case JIM_EVENT_NOTE_ON:
         if (s->page == JIM_SAMPLER_PAGE_SAMPLING) {
@@ -377,9 +388,6 @@ static void handle_event(void *state, const jim_event *e)
         } else {
             follow(s, jim_voices_note_off(&s->shared, e->note));
         }
-        break;
-    case JIM_EVENT_VOICE:
-        follow(s, jim_voices_set(&s->shared, e->param, e->value));
         break;
     case JIM_EVENT_BEND:
         jim_voices_bend(&s->shared, e->value);
@@ -419,6 +427,12 @@ static void handle_event(void *state, const jim_event *e)
 static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *left, q31 *right, uint32_t frames)
 {
     sampler *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
+         * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
+         * is still there for the next event's follow() */
+        (void)jim_voices_follow(&s->shared, s->style.state->setting);
+    }
     if (s->input && s->input->state->route != s->seen_route) { /* the input changed: an input module isn't sampled */
         s->seen_route = s->input->state->route;
         if (module_input(s) && s->page == JIM_SAMPLER_PAGE_SAMPLING && s->rec.state == JIM_SAMPLE_REC_OFF) {
@@ -516,6 +530,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
     s->rec.threshold = 0;
     s->end = MIN_REGION;
     jim_voices_init(&s->shared);
+    jim_play_style_open(&s->style, config ? config->play_style : 0);
 }
 
 static JIM_COLD uint32_t save(const void *state, void *out, uint32_t max)
@@ -1007,7 +1022,6 @@ const jim_module jim_engine_sampler = {
     .taps = { 0, 0, 0, "sample", 0, 0, 0, "reverse" },
     .help = { "a key plays the sample", "c4 plays it as recorded" }, /* notes only (ui-kit.md) */
     .key_help = sound_keys,
-    .flags = JIM_FLAG_VOICE, /* the shared voice: the envelope and play mode on T2 */
     .state_version = 1,
     .init = init,
     .handle_event = handle_event,

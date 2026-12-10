@@ -5,6 +5,7 @@
  * (docs/architecture.md, "What simulator cycle counts mean"): on the unit the samples are in SDRAM, uncached, and each
  * voice's two reads a frame cost more (the tape's streams: about 17 per mille each, E87).
  */
+#include "jim/play_style_host.h"
 #include "jim/dsp/osc_sine.h"
 #include "jim/dsp/sample.h"
 #include "jim/engines/drumsampler.h"
@@ -74,11 +75,14 @@ static void bench_engine(const jim_module *m, const char *name, const char *labe
     for (uint32_t i = 0; i < sizeof state / sizeof state[0]; i++) {
         state[i] = 0;
     }
-    jim_module_config config = { .max_frames = BLOCK, .bulk = bulk, .bulk_bytes = m->bulk_size };
+    static jim_play_style_host style; /* E283: the channel's play style, as the core keeps it */
+    jim_play_style_host_init_for(&style, m->kind);
+    jim_module_config config = { .max_frames = BLOCK, .bulk = bulk, .bulk_bytes = m->bulk_size,
+                                 .play_style = &style.service };
     m->init(state, &config);
     for (uint8_t p = 0; shaped && p < 4u; p++) { /* attack 20 %, middle 75 %, release 10 %, region 30 */
         static const q15 shape[4] = { 6553, 24575, 3276, 9830 };
-        event(m, JIM_EVENT_VOICE, 0, p, shape[p]);
+        jim_play_style_host_set(&style, p, shape[p]);
     }
     event(m, JIM_EVENT_TAP, 0, 3, 0); /* the sampling page */
     event(m, JIM_EVENT_NOTE_ON, 40, 0, 0);

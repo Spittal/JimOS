@@ -952,6 +952,15 @@ JIM_COLD static void apply_defaults(int first)
         { JIM_UNIT_INPUT, JIM_MODULE_INPUT, "the input" },    { JIM_UNIT_MASTER, JIM_MODULE_EFFECT, "the master bus" },
     };
     mods.arrived = 0;
+    for (unsigned c = 0; c < 2u; c++) { /* E283: each channel's play-style page (T2): the first installed of its type */
+        const jim_unit unit = c ? JIM_UNIT_DRUM : JIM_UNIT_SYNTH;
+        const jim_module *list[1];
+        if (!jim_os_slot_module(unit, JIM_STYLE_PLACE) &&
+            jim_audio_catalogue_of(c ? JIM_MODULE_DRUM_PLAY_STYLE : JIM_MODULE_SYNTH_PLAY_STYLE, list, 1u) &&
+            jim_os_put(unit, JIM_STYLE_PLACE, list[0])) {
+            say(JIM_LOG_WARN, list[0]->id, " refused at its place", "");
+        }
+    }
     for (unsigned i = 0; i < sizeof places / sizeof places[0]; i++) {
         const jim_unit unit = places[i].unit;
         if (jim_os_slot_module(unit, 0)) {

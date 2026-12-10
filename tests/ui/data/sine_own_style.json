@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "org.jimos.sine",
+  "version": "1.0.0",
+  "kind": "synth",
+  "abi": 1,
+  "name": "sine",
+  "description": "The sine, its manifest not declaring the play style, for tests/ui/play_style.jss: it plays its own way.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ]
+}

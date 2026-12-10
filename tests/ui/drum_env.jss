@@ -37,8 +37,8 @@ expect ui drumenv.attack == 20%
 
 down help
 expect ui help == drum / envelope
-expect ui hint.0 == blue turn: attack level
-expect ui hint.3 == orange turn: move the middle
+expect ui hint.0 == blue turn: attack
+expect ui hint.3 == orange turn: region
 expect screen golden/drum-env-help.png
 up help
 

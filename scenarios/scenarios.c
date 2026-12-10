@@ -1,10 +1,12 @@
 #include "jim/scenarios.h"
 
+#include "jim/play_style_host.h"
+
 #define MS(ms) ((uint32_t)((ms) * 441u / 10u))
 #define ON(ms, n) { .frame = MS(ms), .type = JIM_EVENT_NOTE_ON, .note = (n), .velocity = 100 }
 #define OFF(ms, n) { .frame = MS(ms), .type = JIM_EVENT_NOTE_OFF, .note = (n) }
 #define PARAM(ms, p, v) { .frame = MS(ms), .type = JIM_EVENT_PARAM, .param = (p), .value = (v) }
-#define VOICE(ms, p, v) { .frame = MS(ms), .type = JIM_EVENT_VOICE, .param = (p), .value = (v) }
+#define VOICE(ms, p, v) { .frame = MS(ms), .type = JIM_HOST_EVENT_PLAY_STYLE, .param = (p), .value = (v) }
 #define BEND(ms, v) { .frame = MS(ms), .type = JIM_EVENT_BEND, .value = (v) }
 #define STOP(ms) { .frame = MS(ms), .type = JIM_EVENT_STOP }
 
@@ -36,7 +38,7 @@ static const jim_event high16[] = {
     ON(0, 92), ON(0, 93), ON(0, 94), ON(0, 95), ON(0, 96), ON(0, 97), ON(0, 98), ON(0, 99),
 };
 
-/* The shared voice's play modes (jim/dsp/voice.h): the voice bank's settings 4-7 are play mode (0 poly, 10922
+/* The shared voice's play modes (jim/dsp/voice.h): the play style's settings 4-7 are play mode (0 poly, 10922
  * mono, 21845 legato, 32767 unison), glide, unison detune and bend range. */
 
 /* Mono with glide: a line of overlapping and separate notes, a return to a held note, then glide off. */

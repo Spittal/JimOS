@@ -11,7 +11,7 @@
  *   chord       unison, octaves, fifths, triad: each oscillator a note of it (a choice)
  *   brightness  a gentle low-pass, dark to open
  *   drift rate  how fast the energy's walk and wobble go
- * Eight voices, the shared voice bank (JIM_FLAG_VOICE); the drift is per oscillator slot, shared by the voices, so the
+ * Eight voices, the shared voice (the play-style service); the drift is per oscillator slot, shared by the voices, so the
  * state fits the synth's fast share. Control rate on Gears' absolute grid (TICK frames). No presets (prototype).
  */
 #include "jim/engines/collage.h"
@@ -60,6 +60,7 @@ typedef struct voice {
 typedef struct collage_state {
     voice voices[VOICES];
     jim_voices shared;
+    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
     uint32_t tick_pos;
     q15 count, spread, moves, energy, width, bright, rate;
     uint8_t chord;
@@ -125,7 +126,6 @@ static void set_param(collage_state *s, uint8_t index, q15 value)
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
-    (void)config;
     collage_state *s = state;
     s->rng = 0x2545F491u;
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
@@ -135,6 +135,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
         s->wobble[i] = (uint32_t)i * 0x2F2F2F2Fu;
     }
     jim_voices_init(&s->shared);
+    jim_play_style_open(&s->style, config ? config->play_style : 0);
 }
 
 static uint32_t random_next(uint32_t *x)
@@ -250,14 +251,23 @@ static void follow(collage_state *s, uint32_t mask)
     }
 }
 
+/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+ * when its serial moved. A call of its own, so handle_event() carries only the check. */
+static __attribute__((noinline)) void restyle(collage_state *s)
+{
+    follow(s, jim_voices_follow(&s->shared, s->style.state->setting));
+}
+
 static void handle_event(void *state, const jim_event *event)
 {
     collage_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        restyle(s);
+    }
     switch (event->type) {
     case JIM_EVENT_NOTE_ON: follow(s, jim_voices_note_on(&s->shared, event->note, event->velocity)); break;
     case JIM_EVENT_NOTE_OFF: follow(s, jim_voices_note_off(&s->shared, event->note)); break;
     case JIM_EVENT_PARAM: set_param(s, event->param, event->value); break;
-    case JIM_EVENT_VOICE: follow(s, jim_voices_set(&s->shared, event->param, event->value)); break;
     case JIM_EVENT_BEND: jim_voices_bend(&s->shared, event->value); break;
     case JIM_EVENT_STOP: follow(s, jim_voices_stop(&s->shared)); break;
     default: break;
@@ -325,6 +335,12 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left;
     (void)in_right;
     collage_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
+         * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
+         * is still there for the next event's follow() */
+        (void)jim_voices_follow(&s->shared, s->style.state->setting);
+    }
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;
         right[n] = 0;
@@ -404,7 +420,6 @@ const jim_module jim_engine_collage = {
     .name = "collage",
     .state_size = sizeof(collage_state),
     .state_align = _Alignof(collage_state),
-    .flags = JIM_FLAG_VOICE,
     .params = {
         { "count", 14043 },
         { "spread", 9830 },

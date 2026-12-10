@@ -75,7 +75,16 @@ typedef struct jim_action {
  * of day, jim/date.h's jim_date_pack (a real date, 2011-01-01 to 2099-09-18; anything else refused). It changes no
  * state: the main loop hands it to the platform, and the time service's state follows what the clock then reads. */
 #define JIM_ACTION_HOST_TIME_SET (JIM_ACTION_COUNT + 8)
-#define JIM_ACTION_HOST_COUNT (JIM_ACTION_COUNT + 9)
+/* The play style's (E283; the play-style service's request, and the core's own): one setting of a channel's,
+ * JIM_PLAY_STYLE_ACTION(channel, setting, value): refused for a channel or a setting there isn't, the value kept
+ * within 0..Q15_MAX. And the core's alone (a sound loaded): a channel's whole row at once, taken from
+ * jim_state_work's `style_staged` (the value: the channel). */
+#define JIM_ACTION_HOST_PLAY_STYLE (JIM_ACTION_COUNT + 9)
+#define JIM_ACTION_HOST_PLAY_STYLE_ALL (JIM_ACTION_COUNT + 10)
+#define JIM_ACTION_HOST_COUNT (JIM_ACTION_COUNT + 11)
+#define JIM_PLAY_STYLE_ACTION(channel, setting, value)                                                             \
+    ((int32_t)(((uint32_t)(channel) << 24) | ((uint32_t)(setting) << 16) | ((uint32_t)(value) & 0xFFFFu)))
+#define JIM_PLAY_STYLE_CHANNELS 2u /* 0 the synth channel's, 1 the drum channel's */
 
 #define JIM_STATE_TEMPO_MIN 4000u
 #define JIM_STATE_TEMPO_MAX 30000u
@@ -111,7 +120,18 @@ typedef struct jim_state_work {
     int32_t radio_value;
     uint8_t clock;          /* E278: a TIME_SET came: `clock_value` for the main loop to hand to the platform (the last) */
     int32_t clock_value;
+    /* E283: each channel's play style, the core's (jim/module.h's jim_play_style_status says what the settings are);
+     * `style_changed`: bit `channel` when one of its settings changed, for the publisher. `style_staged`: where the
+     * main loop leaves a whole row before it posts JIM_ACTION_HOST_PLAY_STYLE_ALL (the caller's; may be null). */
+    q15 style[JIM_PLAY_STYLE_CHANNELS][JIM_PLAY_STYLE_MAX];
+    uint8_t style_changed;
+    const volatile q15 (*style_staged)[JIM_PLAY_STYLE_MAX];
 } jim_state_work;
+
+/* How many settings a channel's play style has, and each one's value at start (as the pages' grid of 101 has the
+ * instruments' defaults: n * Q15_MAX / 100, rounded down). */
+unsigned jim_state_style_count(unsigned channel);
+q15 jim_state_style_initial(unsigned channel, unsigned setting);
 
 void jim_state_init(jim_state_work *w);
 /* Applies one action (any type the host knows; an unknown type or a value out of range changes nothing). */

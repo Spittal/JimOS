@@ -14,7 +14,7 @@
  *   (shift) decay      how long the sweep takes to fall back, 20 ms to 2 s
  *   (shift) master     the master oscillator (a saw) mixed in under the slave
  *   (shift) resonance  the low-pass's
- * Eight voices; the shared voice (jim/dsp/voice.h, JIM_FLAG_VOICE) plays them: the amp envelope, play mode, glide,
+ * Eight voices; the shared voice (jim/dsp/voice.h; the play-style service) plays them: the amp envelope, play mode, glide,
  * unison and bend are the host's voice bank (T2).
  *
  * Band-limiting: the slave's own wrap and the restart are both steps in the wave, at a point between two samples. Each
@@ -77,6 +77,7 @@ typedef struct voice {
 typedef struct sink_state {
     voice voices[VOICES];
     jim_voices shared;
+    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
     uint32_t tick_pos;
     int32_t sync;           /* 1/256 semitone */
     int32_t sweep_amount;   /* 1/256 semitone at the envelope's top */
@@ -131,6 +132,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
         set_param(s, i, jim_engine_sink.params[i].initial);
     }
     jim_voices_init(&s->shared);
+    jim_play_style_open(&s->style, config ? config->play_style : 0);
 }
 
 /* A norm kept within 1/64 of its increment (as Gears: remade only when the increment has moved more than that). */
@@ -230,14 +232,23 @@ static void follow(sink_state *s, uint32_t mask)
     }
 }
 
+/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+ * when its serial moved. A call of its own, so handle_event() carries only the check. */
+static __attribute__((noinline)) void restyle(sink_state *s)
+{
+    follow(s, jim_voices_follow(&s->shared, s->style.state->setting));
+}
+
 static void handle_event(void *state, const jim_event *event)
 {
     sink_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        restyle(s);
+    }
     switch (event->type) {
     case JIM_EVENT_NOTE_ON: follow(s, jim_voices_note_on(&s->shared, event->note, event->velocity)); break;
     case JIM_EVENT_NOTE_OFF: follow(s, jim_voices_note_off(&s->shared, event->note)); break;
     case JIM_EVENT_PARAM: set_param(s, event->param, event->value); break;
-    case JIM_EVENT_VOICE: follow(s, jim_voices_set(&s->shared, event->param, event->value)); break;
     case JIM_EVENT_BEND: jim_voices_bend(&s->shared, event->value); break;
     case JIM_EVENT_STOP: follow(s, jim_voices_stop(&s->shared)); break;
     default: break;
@@ -392,6 +403,12 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left; /* a synth: no input (ADR 0007) */
     (void)in_right;
     sink_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
+         * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
+         * is still there for the next event's follow() */
+        (void)jim_voices_follow(&s->shared, s->style.state->setting);
+    }
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;
         right[n] = 0;
@@ -514,7 +531,6 @@ const jim_module jim_engine_sink = {
     .state_size = sizeof(sink_state),
     .state_align = _Alignof(sink_state),
     .bulk_size = sizeof(sink_view), /* the screen's view: the state stays at the synth's share */
-    .flags = JIM_FLAG_VOICE,
     .params = {
         { "sync", 12000 },
         { "shape", 0 },

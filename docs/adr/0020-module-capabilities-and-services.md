@@ -4,7 +4,8 @@
 really solid core and then literally anything a module touches needs to be exposed to them via a service. I really
 like this a lot. And I want to make sure that as we move forward with JimOS this is the whole architecture."). It is
 docs/architecture.md's principle 8. Built in the order of section 2; each step's SAFETY.md change in its own commit.
-**Amended 2026-12-09** (section 1, "What a manifest declares is given": no owner's grant, no storage limits). The
+**Amended 2026-12-09** (section 1, "What a manifest declares is given": no owner's grant, no storage limits). **Section 3 replaced
+2026-12-09** (no flags, no roles: a type, capabilities and manifest settings; the play style a service). The
 owner asked for "a super expressive, flexible, and safe
 bunch of APIs for the modules to hook into", after a review of the module system found parts designed when every
 module was compiled into the image.
@@ -114,6 +115,7 @@ platform.
 | `midi` | notes and controllers received | send notes, controllers, clock | nothing (the core takes MIDI in for notes) | `midi` |
 | `tracks` | the multitrack's tracks while it processes | none | `JIM_FLAG_TRACKS`, privileged-only when isolated | `tracks` |
 | `album` | the recorder's ring and what's saved | none | `JIM_FLAG_ALBUM`, privileged-only when isolated | `album` |
+| `play-style` | its channel's play style: a row of settings (the synth's envelope, play mode, glide, unison, bend range; the drum's dynamic envelope) and a change serial | set a setting | the shell's voice bank, sent as `JIM_EVENT_VOICE` | `play-style` (section 3; E283) |
 
 - `jim_state` and the numbered actions go away as a module-facing thing: `transport` and `input` are their two
   halves, and the radio's part leaves for `radio`. The core's reducer (ADR 0012) stays as the one place state
@@ -220,19 +222,66 @@ changed, whether the frame is the same as the last, when it is presented. Isolat
 during the call and nothing else (ADR 0019's frame-buffer window). What is shared about the screen and isn't a
 picture (the safe area, its size, the frame clock) is the `screen` service.
 
-### 3. Roles instead of special flags
+### 3. A type, capabilities and settings: no flags, no roles
 
-What the core does with a module because of what it is goes in `module.json` as a role, one word the docs define:
+**Replaced 2026-12-09** (the owner: flags are "a relic of a time before we came up with the capabilities model").
+The first version of this section turned some flags into roles and kept the rest. Neither is left: a module has a
+**type**, the **capabilities** it declares, and for some types a few plain **settings** in its manifest. Built in
+E279-E284.
 
-| Today | Becomes |
+**The type** is the module's kind (`"kind"` in `module.json`, `kind` in its descriptor): one per module. It says which
+place the module can sit in and what the core calls it for. A place holds the first installed module of its type
+until the owner chooses another (shift + the place's T key lists them).
+
+| Type | Its place |
 |---|---|
-| `JIM_FLAG_EQ` | `"roles": ["master-eq"]`: the mixer key's T2 opens the first module with it |
-| `JIM_FLAG_INPUT_JACK` | the input module's declared route (`"route": "line"`): a cable in the jack chooses the module whose route is the line |
-| `JIM_FLAG_DRUM_ENV` | `"roles": ["drum-envelope"]` |
-| `JIM_FLAG_WHOLE_SCREEN` | stays a flag: it says how the module draws, which any module may want |
+| `synth`, `drum` | a channel's instrument (the synth's, the drum's) |
+| `effect` | a channel's effects; with `"master-bus": true`, the master bus's place |
+| `synth-play-style`, `drum-play-style` | the channel's play-style page (T2) |
+| `input`, `tape`, `mixer`, `recorder`, `clock`, `note`, `modulator`, `utility` | as before |
 
-The flags that describe a module's behaviour (`VOICE`, `INPUT`, `TAIL`, `LIVE_LOAD`) stay flags. The build copies
-roles and capabilities into the `.jmod` header (ADR 0016 section 2), so the unit never parses JSON.
+**Settings** are facts about one type, in the manifest, with defaults. An effect has two: `"master-bus"` (default
+false: whether it can sit in the master bus's place, as the EQ does) and `"effect-list"` (default true: whether the
+effects lists offer it). The tools have one table of every type's keys and defaults (`tools/mkjmod.py`'s `TYPES`);
+a key that isn't its type's is refused, and docs/modules.md's reference by type is written from the table.
+
+**What a manifest says travels in the `.jmod` header** (the requests word), never as a C flag: the unit never parses
+JSON, and a module's descriptor says nothing the manifest says. A module linked into a host test gets the same facts
+from its `module.json` through a generated header.
+
+What each flag became:
+
+| Was | Is |
+|---|---|
+| `JIM_FLAG_DRUM_ENV` | the type `drum` (a drum is what the drum channel's play style shapes) |
+| `JIM_FLAG_VOICE`, `JIM_EVENT_VOICE` | the `play-style` service (below) |
+| `JIM_FLAG_EQ` | the effect setting `"master-bus": true` |
+| `JIM_FLAG_INPUT` | the capability `input` on an instrument: it hears the input channel |
+| `JIM_FLAG_INPUT_JACK` | gone, with the behaviour (the owner: "yeah drop the auto switch for line in"): a cable in the jack is the input service's `cable` state, for whoever wants to act on it |
+| `JIM_FLAG_TAIL` | gone: a channel's effects always run (E282: the measured cost) |
+| `JIM_FLAG_WHOLE_SCREEN` | gone: a utility with its own `draw()` has the whole screen; one drawn with the kit's blocks gets the bar |
+| `JIM_FLAG_TRACKS`, `JIM_FLAG_ALBUM`, `JIM_FLAG_LIVE_LOAD` | the tracks and album services (their own change) |
+
+**The play style is the core's state behind a service, exactly as the transport is.** How a channel's notes are
+played (the synth's envelope, play mode, glide, unison and bend range; the drum's dynamic envelope) was a bank the
+shell kept and sent to the instrument as events. Now the core keeps each channel's play style in its state, saved
+with the sound; the capability is `play-style`:
+
+- **An instrument declares it and reads the state** (`config->play_style->state`): one load and a compare a block
+  when nothing changed. The per-note work stays the library's (`jim/dsp/voice.h`, `jim/dsp/drum_env.h`). An
+  instrument that doesn't declare it plays its own way, and T2 says so.
+- **A play-style module** (`synth-play-style`, `drum-play-style`) **is the page**: it shows the state and asks for
+  changes (`jim_play_style_set`), which the reducer carries out. It keeps no setting itself, so another module of
+  its type can take its place and the sound is the same. JimOS's own two (`modules/playstyle`, `modules/drumstyle`)
+  are ordinary isolated modules in the default set; the core names no page of its own.
+- **A module's table is its own channel's**: a synth and a synth's play style get the synth channel's, a drum and a
+  drum's play style the drum channel's. The core fills in the channel; a module can't ask for the other one.
+- **With no play-style module installed** T2 says so, and notes play with the settings the channel has.
+
+The state is a row of settings with a count (`jim_play_style_status`: up to 16 a channel), so the follow-up the
+owner asked for (the envelope as a curve the module supplies, velocity and key tracking, mono priority, glide
+options, the voice count, microtuning) adds settings without reshaping the service. docs/modules.md lists every
+setting with its default and range.
 
 ### 4. Controls without placeholders
 
@@ -245,8 +294,8 @@ limit on names stays: it is the screen's.
   module is rebuilt with the OS, so this costs nothing but the rebuild.
 - There is no grant file (amended 2026-12-09, E276).
 - `jimos module info`, `install` and `list` and the unit's module list show what each module declares.
-- The input modules, the EQ, the mixer, the recorder and the tape change: their flags become roles and capabilities,
-  and the FM module uses `config->radio`.
+- The input modules, the EQ, the mixer, the recorder and the tape change: their flags become types, settings and
+  capabilities (section 3), and the FM module uses `config->radio`.
 - SAFETY.md S10 says what each capability lets a module do, all through the core, and what a privileged module is
   (unfenced). Each change to it is a dedicated commit.
 

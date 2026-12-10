@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "org.jimos.drumstyle",
+  "version": "1.0.0",
+  "kind": "drum-play-style",
+  "abi": 1,
+  "name": "envelope",
+  "description": "The drum's play-style page: the dynamic envelope, the level over each hit (attack, middle, release) and where the middle sits.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "play-style"
+  ]
+}

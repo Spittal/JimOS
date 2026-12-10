@@ -35,6 +35,7 @@ jim_svf_design
 [jim/dsp/env.h] the ADSR envelope at control rate (inline)
 
 [jim/dsp/drum_env.h] the drum channel's dynamic envelope, for a drum source
+jim_drum_env_follow
 jim_drum_env_init
 jim_drum_env_length
 jim_drum_env_set
@@ -42,7 +43,9 @@ jim_drum_env_start
 
 [jim/dsp/voice.h] the shared voice bank: eight voices, glide, unison, bend, the OP-1's voice modes
 jim_voice_retune
+jim_voice_shown
 jim_voices_bend
+jim_voices_follow
 jim_voices_init
 jim_voices_note_off
 jim_voices_note_on

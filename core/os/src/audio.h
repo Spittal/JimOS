@@ -52,6 +52,8 @@ int jim_audio_settling(void);
 /* ADR 0012: an action from the host (the shell's keys; JIM_ACTION_*, or state.h's host types): 0, or -1 if the queue
  * is full. And the transport's state as published, a consistent copy. Main loop. */
 int jim_audio_post(uint8_t type, int32_t value);
+/* E283: a channel's whole play style asked for (a sound loaded): 0, or -1 (try again next pass). Main loop. */
+int jim_audio_play_style_all(unsigned channel, const q15 *values, unsigned count);
 void jim_audio_state(jim_transport_status *out);
 /* E246: the input channel's state as published (the core's own: state.h), a consistent copy. Main loop. */
 void jim_audio_input(jim_input_state *out);

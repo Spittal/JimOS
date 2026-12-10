@@ -130,9 +130,11 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
 
 1. A folder `modules/<name>/`, laid out as [docs/modules.md](docs/modules.md) says: `include/jim/engines/<name>.h`
    exporting `extern const jim_module jim_engine_<name>;` (the module ABI, `jim/module.h`, ADR 0007, ABI 1 until JimOS 1.0.0: kind
-   `JIM_MODULE_SYNTH`, help lines, `process`), its sources, and a `module.json` (ADR 0016: id, version, kind, abi,
-   name, description, license, authors) whose id, kind, name and abi equal the descriptor's (`scripts/check.sh`
-   checks them).
+   `JIM_MODULE_SYNTH`, or `JIM_MODULE_DRUM` for the drum channel's; help lines, `process`), its sources, and a
+   `module.json` (ADR 0016: id, version, kind, abi, name, description, license, authors) whose id, kind, name and abi
+   equal the descriptor's (`scripts/check.sh` checks them). A module has a type (its kind), capabilities and, for
+   some types, plain manifest settings; there are no flags (ADR 0020, section 3; docs/modules.md, "The manifest by
+   type").
 2. `CMakeLists.txt` linking only `jim_engine_api` and `jim_dsp` (and `jim_gfx`, `jim_ui` to draw); add it to the root.
    No module is linked into the image (ADR 0018): each is a `.jmod` file in the storage's `modules/`. To ship
    it, add its folder to `JIM_DEFAULT_MODULES` (the root CMakeLists.txt): the firmware package seeds that set. On
@@ -155,7 +157,11 @@ scripts/emu-gate.sh --confirmed S build/pkg/PANELDG.OP1   # gate for an owner-co
    A module with its own screen (`draw()`) follows [docs/drawing.md](docs/drawing.md): its style and its budget.
 7. The unit's motion (the accelerometer, ADR 0009's M7 amendment): declare the capability `motion` and read `config->motion`
    (milli-g x, y, z; `readings` changes with each new value). Test it in the simulator with `tilt X Y Z`.
-8. Use `core/dsp`'s operations; don't write them out again (E102). In `jim/dsp/fixed.h`: `q31_soft_clip` (the cubic
+8. An instrument plays by its channel's play style (T2: the envelope, play mode, glide; the drum's dynamic
+   envelope): declare the capability `play-style`, keep a `jim_play_style_reader`, and give the settings to
+   `jim/dsp/voice.h` (`jim_voices_follow`) or `jim/dsp/drum_env.h` (`jim_drum_env_follow`) when it reports a change
+   (docs/modules.md, "The services", `play-style`). The settings are the core's state; never keep your own copy.
+9. Use `core/dsp`'s operations; don't write them out again (E102). In `jim/dsp/fixed.h`: `q31_soft_clip` (the cubic
    clipper), `q31_crossfade` (a dry/wet mix) and `JIM_INLINE` for your own audio-path helpers. In `jim/dsp/svf.h`:
    `jim_svf_step` (a filter step returning band-pass and low-pass; `jim_svf_step_g` if you have g). A piece of DSP a
    second module needs moves to `core/dsp` with its semantics, tests and reference, then both call it.

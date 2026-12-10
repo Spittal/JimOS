@@ -11884,3 +11884,146 @@ has any (over zeroed buffers while its source isn't heard), and returns at once 
   the input channel now runs while the input isn't monitored, which it didn't.
 
 **Tests.** `test_graph` (`test_input_and_tails`: an insert on the unmonitored input channel runs; none: nothing).
+
+## E283: The play style is the core's state behind a service; its pages are modules (2026-12-09, play-style lane)
+
+**The owner (2026-12-09):** the play style is the core's state behind a service, exactly as the transport; the
+instruments read it; the page on T2 is a module of its own type, and the core names no page of its own. ADR 0020,
+section 3.
+
+**What was there.** The shell kept two banks (`os.voice`, `os.drum_env`), drew two pages of its own
+(`voice_page.c`, `drum_env_page.c`) and sent every setting to the channel's instrument as `JIM_EVENT_VOICE`, to
+those with `JIM_FLAG_VOICE` or `JIM_FLAG_DRUM_ENV`, again whenever a new instrument took the channel.
+
+**What is there now.**
+
+- **The state.** `jim_state_work.style[2][16]` (the synth channel's row, the drum channel's), changed only by the
+  reducer: `JIM_ACTION_HOST_PLAY_STYLE` (one setting: the channel, the setting and the value in the action's
+  word) and `JIM_ACTION_HOST_PLAY_STYLE_ALL` (a whole row the main loop staged: a sound loaded). Published to
+  `jim_service_play_style[2]` (L1 data, 40 bytes each) before the chunk, only after a change; `serial` moves on.
+  At start each row is the dsp's defaults on the pages' grid of 101, which is what the shell used to send first.
+- **The service.** Capability `play-style` (the requests word's 0x800000), `config->play_style`: the state and
+  `set(setting, value)`. `jim_services_config` gives a module its own channel's table by its type (a synth and a
+  synth play style: the synth's; a drum and a drum play style: the drum's; anything else: null), and
+  `jim_services_request` fills the channel in from the asker's type, so no module can ask for the other channel's.
+  Isolated, the request goes through the exchange as the transport's do.
+- **The instruments** (sine, gears, belt, toad, collage, fabric, sink, hottub, bricks, sampler, drumsynth,
+  drumsampler) declare `play-style`, keep a `jim_play_style_reader` and ask `jim_play_style_changed` at the start
+  of `handle_event()` and `process()`. On a change: `jim_voices_follow` (new, `jim/dsp/voice.h`: sets each setting
+  that differs) or `jim_drum_env_follow`. `JIM_FLAG_VOICE` and `JIM_EVENT_VOICE` are gone (event 7 is unused).
+- **The pages** are two modules in the default set, both isolated, both drawn with the UI kit:
+  `modules/playstyle` ("voice", type `synth-play-style`) and `modules/drumstyle` ("envelope", type
+  `drum-play-style`). They are the old pages' drawing moved, pixel for pixel (the voice goldens didn't change).
+  Every parameter is `endless`: a turn arrives as `JIM_EVENT_TURN` and the page asks the service, a detent a step
+  of the grid of 101 (play mode: a choice). They keep no setting.
+- **The shell.** A channel's play-style page sits at a place of its own in the graph (`JIM_STYLE_PLACE`), filled
+  at start with the first installed module of its type. T2 opens it; shift + T2 lists the installed ones (a slot
+  list, as the mixers and the master bus). With none installed T2 shows "no play style installed" and the notes
+  play with the settings the channel has. For an instrument that doesn't declare `play-style`, T2 shows "no play
+  style: <name> plays its own way", and help shows no T2 list. The core draws neither page's settings.
+- **Sounds** keep the play style as before (the VOIC and drum-envelope chunks, the same values): saving reads the
+  state, loading asks for the whole row (`jim_audio_play_style_all`), retried next pass if the actions' queue is
+  full; until the state shows it, reading gives what was asked, so a save straight after a load is right.
+- **A host without the core** (the runner, tests, benchmarks): `jim/play_style_host.h`, a play style at the dsp's
+  own defaults. The runner gives one to its engine, and a scenario's voice events are
+  `JIM_HOST_EVENT_PLAY_STYLE` entries the runner applies to it.
+
+**Two things found on the way.**
+
+- **The stack.** With the full handling in `process()` (the settings, then the engine's own `follow()` of the
+  voices' news), four synths' `process` went over a module's 400 bytes (sink 452, belt 428, gears 424; fabric's
+  `init` 140 of 136), and the image has 12 bytes to spare above its margin. So `process()` calls
+  `jim_voices_follow` alone (40 bytes deep) and `handle_event()` does the rest: a setting never starts a voice
+  (a play mode changed lets them all go; a unison voice moved), the voices take those at their next control tick,
+  and the news is still there for the next event's `follow()`. Every `process` is back at its old figure (sink
+  400, gears 368, belt 384, toad 348, fabric `init` 136).
+- **A page that wasn't drawn again.** A synth copied into an empty JimOS left "no synths installed" on screen
+  (tests/ui/no_modules.jss): the redraw had come from the voice bank being sent to the new instrument. Now the main
+  loop marks the screen when the module on the page changes under it. And a module that shows what shift does
+  (`JIM_MKEY_SHIFT`) is told when it missed shift going down or up while a list was over its page.
+
+**Golden audio hashes: none changed.** Every engine's scenario hash and session hash is the same, on the host and in
+the Blackfin simulator (`scripts/check.sh --device`), which is the check that a setting read from the state plays
+exactly as one sent as an event.
+
+**Goldens changed** (each looked at):
+
+| Golden | Why |
+|---|---|
+| `shell-synth-help`, `sampler-help`, `drumsynth-help`, `drumsampler-help`, `drumsampler-cut-help` | help's T2 line now has its shift: "2: voice / shift: list" |
+| `drum-env-help` | the envelope's help is built from the module's parameter names (attack, middle, release, region) and its note |
+| `stack-all`, `stack-synths` | two more modules installed (38); belt's state is 8 bytes bigger (the reader), which its figure rounds to 1.5 KB |
+| `status-system` | fast memory free 2.6 KB (was 2.7): the two pages' states and the readers |
+| `m5-mods-none` | the same page at another moment of its key icon's burst (the frame clock moved with the frames before it) |
+| new: `play-style-mode`, `play-style-list`, `play-style-none`, `play-style-own` | tests/ui/play_style.jss |
+
+**Tests.** `modules/playstyle/tests`, `modules/drumstyle/tests` (the pages against a play-style host: what they
+show, their turns asked of the service, nothing asked at an end or for a setting that isn't there);
+tests/ui/play_style.jss (the page and its shift layer, a held note dying when sustain goes to 0, the list, the
+page's file removed and copied back with the settings unchanged, the sine under a manifest without `play-style`);
+the instruments' own tests and `test_drum_env` now set the play style through a host.
+
+**For the unit** (after the merge): T2 in synth and drum mode shows the two pages and they turn; shift + T2 lists
+them; a sound saved before this loads with its envelope; the idle load and the audio load with eight gears voices
+are what they were (E284).
+
+## E284: What the play-style service costs the audio path (2026-12-09, play-style lane)
+
+**Question.** The instruments now read their play style from the core's state instead of being sent it (E283), and
+a channel's effects always run (E282). Is the audio cost what it was?
+
+**Measured** in the Blackfin simulator (`ctest --test-dir build/bfin-sim -R bench_ -V`): simulator cycles, compiled
+code in L1 with no cache or SDRAM model, so an estimate of the unit's (E11: compiled L1 code within 1 %). One
+32-frame block is 290,249 cycles of audio time at 400 MHz.
+
+Each instrument, the block's mean with its voices sounding (`bench_engine`, `bench_drumsynth`, `bench_sampler`,
+`bench_sink_hottub`, `bench_bricks`), before (main at a5f0894) and after:
+
+| Instrument, voices | before | after | more |
+|---|---|---|---|
+| sine, 8 held | 9100 | 9122 | +22 |
+| gears, 8 held | 41169 | 41190 | +21 |
+| gears, 8, the worst settings | 71704 | 71725 | +21 |
+| sink, 8 held | 47626 | 47648 | +22 |
+| hottub, 8 held | 52609 | 52630 | +21 |
+| bricks, 8 in a stack | 46953 | 47004 | +51 |
+| sampler, 8 | 18677 | 18726 | +49 |
+| sampler, idle | 280 | 299 | +19 |
+| drumsynth, 8 | 37671 | 37719 | +48 |
+| drumsynth, 8, the envelope shaped | 38729 | 38777 | +48 |
+| drumsampler, 8 | 16348 | 16367 | +19 |
+| drumsampler, 8, the envelope shaped | 17453 | 17472 | +19 |
+
+The core's own path (`bench_os_audio`, a 128-frame block, 1,161,000 cycles):
+
+| Case | before E279 | after E282 | after E283 |
+|---|---|---|---|
+| one channel heard | 4744 | 4767 | 4773 |
+| two channels heard | 6431 | 6476 | 6482 |
+| two, and the platform's input | 7804 | 7849 | 7855 |
+| the same, a near-free effect on the silent input channel | 7874 (skipped) | 10011 (run) | 10017 |
+
+The effects themselves are unchanged (`bench_effect`: the EQ flat 1193 a 32-frame block, two bands 14233; a drive
+7269; a reverb 14016; the same figures as before).
+
+**Result.**
+
+- **Peak: unchanged to within 0.02 %.** An instrument's block costs 19 to 51 cycles more (0.007 to 0.018 % of the
+  block): the check of the play style's serial at the start of `process()`, and for some the registers the compiler
+  now saves around it. The core's path costs 6 cycles more a 128-frame block (the check whether a play style
+  changed, in the reducer's pass). Every audio hash is the same (E283).
+- **A change costs once.** The block in which an instrument first reads its play style, or reads a changed one,
+  takes about 550 cycles more (sine: its worst block with eight note-ons 16834 before, 17380 after; gears 60118 and
+  60665): the settings compared and the voices looked over, once a change, not once a note.
+- **Idle.** With no effects on a silent channel nothing is added but the 6 cycles above. A silent channel with
+  effects costs 2137 cycles a 128-frame block (0.18 %) plus its effects (E282). The master bus's place now starts
+  with the EQ in it (E280): flat, it copies its input, 1193 cycles a 32-frame block (0.41 % of the audio time),
+  always.
+- **Memory.** L1 code 45,288 of 49,152 bytes (3864 free; +124 for the reducer's two cases, the rest of the service
+  is cold, in SDRAM). L1 data A 15,592 of 16,384 (792 free; +72: the two rows in the reducer's work). The stack's
+  worst case is unchanged: 3668 of 4080 bytes, 412 free against a margin of 400; no module's `process` is deeper
+  than before (E283).
+
+**Not measured here: the unit.** After the merge, read the idle load and the load with eight gears voices on the
+unit (`jimos log --target device`, the load meter) against the last readings; an isolated page's turn (the voice
+page asks the service through the exchange) should be checked there too.

@@ -304,6 +304,25 @@ JIM_COLD int jim_audio_post(uint8_t type, int32_t value)
     return type && type < JIM_ACTION_HOST_COUNT ? post_from(&a, 0) : -1;
 }
 
+/* E283: a whole row of a channel's play style, left here by the main loop for the reducer
+ * (JIM_ACTION_HOST_PLAY_STYLE_ALL): a sound loaded. Written again before the reducer took it: the later row wins, and
+ * its own action follows. */
+static volatile q15 style_staged[JIM_PLAY_STYLE_CHANNELS][JIM_PLAY_STYLE_MAX] MAIN_LOOP_DATA;
+
+/* E283: a channel's whole play style asked for at once (a sound loaded; main loop): `count` values, the rest of the
+ * row as it is. 0, or -1 (the actions' queue full: again next pass). */
+JIM_COLD int jim_audio_play_style_all(unsigned channel, const q15 *values, unsigned count)
+{
+    if (channel >= JIM_PLAY_STYLE_CHANNELS) {
+        return -1;
+    }
+    for (unsigned i = 0; i < JIM_PLAY_STYLE_MAX; i++) {
+        style_staged[channel][i] = i < count ? values[i] : jim_service_play_style[channel].setting[i];
+    }
+    __asm__ volatile("" ::: "memory");
+    return jim_audio_post(JIM_ACTION_HOST_PLAY_STYLE_ALL, (int32_t)channel);
+}
+
 JIM_COLD void jim_audio_state(jim_transport_status *out)
 {
     uint32_t before;
@@ -436,6 +455,27 @@ JIM_COLD int jim_audio_take(int32_t *id)
     return 1;
 }
 
+/* The play styles the reducer changed, published: the instruments read them in this chunk (one load and a compare of
+ * `serial` each when nothing changed). Off the audio path's usual way: only after a change. */
+JIM_COLD static __attribute__((noinline)) void publish_style(void)
+{
+    for (unsigned c = 0; c < JIM_PLAY_STYLE_CHANNELS; c++) {
+        if (!(work.style_changed & (1u << c))) {
+            continue;
+        }
+        jim_play_style_status *out = &jim_service_play_style[c];
+        out->channel = (uint8_t)c;
+        out->count = (uint8_t)jim_state_style_count(c);
+        for (unsigned i = 0; i < JIM_PLAY_STYLE_MAX; i++) {
+            out->setting[i] = work.style[c][i];
+        }
+        const uint32_t serial = out->serial + 1u;
+        __asm__ volatile("" ::: "memory");
+        out->serial = serial ? serial : 1u; /* never 0: a reader that has seen nothing sees this */
+    }
+    work.style_changed = 0;
+}
+
 /* Before a chunk: the main loop's actions, then the audio path's, in the order posted; a LOCATE moves the clock; then
  * the state published, the clock's ticks in it. */
 static void reduce_and_publish(void)
@@ -464,6 +504,9 @@ static void reduce_and_publish(void)
         safe_value = work.safe_value;
         __asm__ volatile("" ::: "memory");
         safe_count = safe_count + 1u;
+    }
+    if (work.style_changed) { /* E283: a play style's setting changed */
+        publish_style();
     }
     if (work.radio) { /* E212: the radio tuned or seeking: the main loop's to hand to the platform */
         radio_type = work.radio;
@@ -689,6 +732,7 @@ JIM_COLD static void ready(void)
         jim_hal_clear(view, sizeof view);
         jim_clock_init(&clock_counter, JIM_CLOCK_BPM_START, 4);
         jim_state_init(&work);
+        work.style_staged = style_staged;
         publish_input();
         input_level = 0;
         jim_service_input.peak = 0;

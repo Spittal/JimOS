@@ -1,10 +1,10 @@
 /*
  * The sampler (M5, docs/plans/m5-sampler.md): one mono recording, up to 12 s, played across the keyboard (C4 as
  * recorded), with start and end points, a loop (off, forwards, ping-pong), reverse and tune. The mic key (or an orange
- * click) opens the sampling page: hold a key to record from the input (JIM_FLAG_INPUT), from when it crosses the
+ * click) opens the sampling page: hold a key to record from the input (the capability "input"), from when it crosses the
  * threshold until the key is let go or the memory is full. With an input module as the input (the library), the host
  * shows that module's page instead, whose sample it loads here (the owner, 2026-12-05). It plays the shared voice
- * (JIM_FLAG_VOICE): the envelope and play mode are T2's (the owner, 2026-12-06; E161). Turning start or end zooms the
+ * (the play-style service, E283): the envelope and play mode are T2's (the owner, 2026-12-06; E161). Turning start or end zooms the
  * waveform on it.
  */
 #ifndef JIM_ENGINES_SAMPLER_H

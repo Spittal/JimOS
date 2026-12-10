@@ -3,7 +3,7 @@
  *
  * Musically trivial on purpose. It exists to prove the pipeline end to end:
  * engine ABI, event timing, bit-exact output on Mac and Blackfin, and cycle
- * measurement. It plays the shared voice (jim/dsp/voice.h, JIM_FLAG_VOICE):
+ * measurement. It plays the shared voice (jim/dsp/voice.h; the play-style service):
  * the envelope, play mode, glide, unison and bend are the host's voice bank
  * (T2). Its one parameter is the level.
  *
@@ -38,6 +38,7 @@ typedef struct voice {
 typedef struct sine_state {
     voice voices[VOICES];
     jim_voices shared;   /* voice i is shared.voice[i] */
+    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
     uint32_t tick_pos;   /* frames since the last tick, 0..TICK-1 */
     q15 level;
 } sine_state;
@@ -51,12 +52,12 @@ static void set_param(sine_state *s, uint8_t index, q15 value)
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
-    (void)config;
     sine_state *s = state;
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         set_param(s, i, jim_engine_sine.params[i].initial);
     }
     jim_voices_init(&s->shared);
+    jim_play_style_open(&s->style, config ? config->play_style : 0);
 }
 
 /* The voice's next level, and the ramp to it over `frames` frames. */
@@ -114,14 +115,23 @@ static void follow(sine_state *s, uint32_t mask)
     }
 }
 
+/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+ * when its serial moved. A call of its own, so handle_event() carries only the check. */
+static __attribute__((noinline)) void restyle(sine_state *s)
+{
+    follow(s, jim_voices_follow(&s->shared, s->style.state->setting));
+}
+
 static void handle_event(void *state, const jim_event *event)
 {
     sine_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        restyle(s);
+    }
     switch (event->type) {
     case JIM_EVENT_NOTE_ON: follow(s, jim_voices_note_on(&s->shared, event->note, event->velocity)); break;
     case JIM_EVENT_NOTE_OFF: follow(s, jim_voices_note_off(&s->shared, event->note)); break;
     case JIM_EVENT_PARAM: set_param(s, event->param, event->value); break;
-    case JIM_EVENT_VOICE: follow(s, jim_voices_set(&s->shared, event->param, event->value)); break;
     case JIM_EVENT_BEND: jim_voices_bend(&s->shared, event->value); break;
     case JIM_EVENT_STOP: follow(s, jim_voices_stop(&s->shared)); break;
     default: break;
@@ -154,6 +164,12 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left; /* a synth: no input (ADR 0007) */
     (void)in_right;
     sine_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
+         * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
+         * is still there for the next event's follow() */
+        (void)jim_voices_follow(&s->shared, s->style.state->setting);
+    }
     if (frames == 0) {
         return;
     }
@@ -211,7 +227,6 @@ const jim_module jim_engine_sine = {
     .name = "sine",
     .state_size = sizeof(sine_state),
     .state_align = _Alignof(sine_state),
-    .flags = JIM_FLAG_VOICE,
     .params = {
         { "level", 26000 },
         { "-", 0 },

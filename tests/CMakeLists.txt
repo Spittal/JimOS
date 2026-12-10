@@ -16,7 +16,6 @@ set(JIM_TESTS
     test_gfx_path:jim_gfx
     test_os_tiles:jim_os
     test_graph:jim_os,jim_engine_eq,jim_engine_drive
-    test_voice_page:jim_os
     test_storage_page:jim_os
     test_sound_format:jim_os,jim_engine_gears,jim_engine_sine,jim_engine_drumsynth
     test_clock:jim_os

@@ -26,6 +26,10 @@ extern jim_input_status jim_service_input;
 extern jim_output_status jim_service_output;
 /* The transport's (E257): the audio path's alone, published from the reducer's before each chunk under its serial. */
 extern jim_transport_status jim_service_transport;
+/* E283: each channel's play style (0 the synth's, 1 the drum's), published by the audio path when one changes. */
+extern jim_play_style_status jim_service_play_style[2];
+/* The channel whose play style a module of this type reads or shows (0, 1), or -1: none. */
+int jim_services_style_channel(uint32_t kind);
 /* The screen's and the system's (E258, E259): the main loop's. */
 extern jim_screen_status jim_service_screen;
 extern jim_system_status jim_service_system;

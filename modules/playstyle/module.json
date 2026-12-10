@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "org.jimos.playstyle",
+  "version": "1.0.0",
+  "kind": "synth-play-style",
+  "abi": 1,
+  "name": "voice",
+  "description": "The synth's play-style page: the envelope (attack, decay, sustain, release) and, with shift, play mode, glide, unison and bend range.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "play-style"
+  ]
+}

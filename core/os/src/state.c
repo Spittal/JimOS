@@ -3,7 +3,29 @@
  */
 #include "state.h"
 
-void jim_state_init(jim_state_work *w)
+#include "jim/dsp/drum_env.h"
+#include "jim/dsp/voice.h"
+
+unsigned jim_state_style_count(unsigned channel)
+{
+    return channel == 0 ? JIM_PLAY_STYLE_SYNTH_SETTINGS : channel == 1 ? JIM_PLAY_STYLE_DRUM_SETTINGS : 0u;
+}
+
+JIM_COLD q15 jim_state_style_initial(unsigned channel, unsigned setting)
+{
+    static const q15 drum[JIM_PLAY_STYLE_DRUM_SETTINGS] = { JIM_DRUM_ENV_INITIAL_LEVEL, JIM_DRUM_ENV_INITIAL_LEVEL,
+                                                            JIM_DRUM_ENV_INITIAL_LEVEL, JIM_DRUM_ENV_INITIAL_REGION };
+    if (setting >= jim_state_style_count(channel)) {
+        return 0;
+    }
+    const int32_t v = channel == 0 ? jim_voice_initial[setting] : drum[setting];
+    if (channel == 0 && setting == JIM_VOICE_MODE) {
+        return (q15)v; /* a choice: one of its four values already */
+    }
+    return (q15)(((v * 100 + Q15_MAX / 2) / Q15_MAX) * Q15_MAX / 100); /* on the grid of 101, as the page steps */
+}
+
+JIM_COLD void jim_state_init(jim_state_work *w)
 {
     jim_transport_status *s = &w->state;
     s->tempo_x100 = JIM_STATE_TEMPO_START;
@@ -29,6 +51,12 @@ void jim_state_init(jim_state_work *w)
     w->radio_value = 0;
     w->clock = 0;
     w->clock_value = 0;
+    for (unsigned c = 0; c < JIM_PLAY_STYLE_CHANNELS; c++) {
+        for (unsigned i = 0; i < JIM_PLAY_STYLE_MAX; i++) {
+            w->style[c][i] = jim_state_style_initial(c, i);
+        }
+    }
+    w->style_changed = (1u << JIM_PLAY_STYLE_CHANNELS) - 1u; /* published at once */
 }
 
 static int32_t clamp(int32_t v, int32_t lo, int32_t hi)
@@ -138,6 +166,25 @@ void jim_state_reduce(jim_state_work *w, const jim_action *a)
         }
         w->clock = 1;
         w->clock_value = v;
+        break;
+    case JIM_ACTION_HOST_PLAY_STYLE: { /* E283: one setting of a channel's play style */
+        const uint32_t channel = (uint32_t)v >> 24, setting = ((uint32_t)v >> 16) & 0xFFu;
+        const int32_t value = (int16_t)((uint32_t)v & 0xFFFFu);
+        if (channel >= JIM_PLAY_STYLE_CHANNELS || setting >= jim_state_style_count(channel)) {
+            return;
+        }
+        w->style[channel][setting] = (q15)clamp(value, 0, Q15_MAX);
+        w->style_changed |= (uint8_t)(1u << channel);
+        break;
+    }
+    case JIM_ACTION_HOST_PLAY_STYLE_ALL: /* a channel's whole row, as the main loop staged it (a sound loaded) */
+        if (v < 0 || v >= (int32_t)JIM_PLAY_STYLE_CHANNELS || !w->style_staged) {
+            return;
+        }
+        for (unsigned i = 0; i < jim_state_style_count((unsigned)v); i++) {
+            w->style[v][i] = (q15)clamp(w->style_staged[v][i], 0, Q15_MAX);
+        }
+        w->style_changed |= (uint8_t)(1u << v);
         break;
     default:
         return; /* not an action: nothing changed, nobody to name */

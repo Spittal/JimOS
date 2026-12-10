@@ -1,7 +1,7 @@
 /*
  * The line in (E212; the owner, 2026-12-08): an input module hearing the line input jack, passed through to the input
- * channel. A cable into the jack makes it the input, if the mic was (JIM_FLAG_INPUT_JACK: the core finds it by that
- * role). Its page: the sound as a scrolling waveform, whether it is monitored and its gain in the top row; gain on white
+ * channel. The owner chooses it (shift + mic): a cable in the jack no longer switches to it by itself (E281; the
+ * cable is the input service's `cable` state). Its page: the sound as a scrolling waveform, whether it is monitored and its gain in the top row; gain on white
  * (the input's, the core's state: the input service's set_gain, 1 dB a detent).
  */
 #ifndef JIM_ENGINES_INPUT_LINE_H

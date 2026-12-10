@@ -57,6 +57,7 @@ jim_transport_status jim_service_transport; /* E257: the audio path's, published
 /* E285: read a few times a chunk, by two modules: in the core's write-back page (L1 bank A has no room) */
 jim_tracks_status jim_service_tracks MAIN_LOOP_DATA, jim_service_tracks_lent MAIN_LOOP_DATA;
 jim_album_status jim_service_album MAIN_LOOP_DATA;
+jim_play_style_status jim_service_play_style[2]; /* E283: the audio path's, published when a setting changes */
 jim_screen_status jim_service_screen MAIN_LOOP_DATA;
 jim_system_status jim_service_system MAIN_LOOP_DATA;
 
@@ -304,6 +305,41 @@ JIM_COLD int jim_os_clock_set(uint32_t year, uint32_t month, uint32_t day, uint3
 
 static const jim_time_set_service time_set_table = { time_set };
 static const jim_time_set_service iso_time_set_table = { iso_time_set };
+
+/* The play style's one request (E283; the capability "play-style"): a setting of the table's own channel. A setting
+ * the channel doesn't have is refused here; the reducer keeps the value in range. The isolated table's goes through
+ * the call's queue, and the channel is set again from the asking module's type after the call (jim_services_request),
+ * whatever it wrote. */
+int jim_services_style_channel(uint32_t kind)
+{
+    return kind == JIM_MODULE_SYNTH || kind == JIM_MODULE_SYNTH_PLAY_STYLE ? 0
+           : kind == JIM_MODULE_DRUM || kind == JIM_MODULE_DRUM_PLAY_STYLE ? 1 : -1;
+}
+
+static int style_ok(const jim_play_style_service *style, uint32_t setting, int32_t value)
+{
+    return setting < style->state->count && value >= -32768 && value <= 32767;
+}
+
+static int play_style_set(const jim_play_style_service *style, uint32_t setting, int32_t value)
+{
+    return style_ok(style, setting, value)
+               ? jim_audio_request(JIM_ACTION_HOST_PLAY_STYLE,
+                                   JIM_PLAY_STYLE_ACTION(style->state->channel, setting, value)) : -1;
+}
+
+static int iso_play_style_set(const jim_play_style_service *style, uint32_t setting, int32_t value)
+{
+    return style_ok(style, setting, value)
+               ? jim_isolate_request(JIM_ACTION_HOST_PLAY_STYLE,
+                                     JIM_PLAY_STYLE_ACTION(style->state->channel, setting, value)) : -1;
+}
+
+static const jim_play_style_service play_style_tables[2] = { { &jim_service_play_style[0], play_style_set },
+                                                             { &jim_service_play_style[1], play_style_set } };
+static const jim_play_style_service iso_play_style_tables[2] = { { &jim_service_play_style[0], iso_play_style_set },
+                                                                 { &jim_service_play_style[1], iso_play_style_set } };
+
 static const jim_screen_service screen_table = { &jim_service_screen };
 static const jim_screen_set_service screen_set_table = { screen_set_safe_area };
 static const jim_screen_set_service iso_screen_set_table = { iso_screen_set_safe_area };
@@ -602,6 +638,8 @@ static uint32_t capability_of(uint8_t type)
         return JIM_MODFILE_CAP_SCREEN_SET;
     case JIM_ACTION_HOST_TIME_SET:
         return JIM_MODFILE_CAP_TIME_SET;
+    case JIM_ACTION_HOST_PLAY_STYLE: /* (the whole row at once, _ALL, is the core's alone) */
+        return JIM_MODFILE_CAP_PLAY_STYLE;
     default:
         return 0;
     }
@@ -638,6 +676,13 @@ int jim_services_request(const jim_module *who, const jim_action *a)
         }
     } else if (needs == JIM_MODFILE_CAP_TIME_SET && !jim_date_packed_ok((uint32_t)a->value)) {
         return -1; /* E278: a queue written by hand: not a time the clock may be set to */
+    }
+    if (needs == JIM_MODFILE_CAP_PLAY_STYLE) { /* E283: its own channel's, by its type, whatever it wrote */
+        const int channel = jim_services_style_channel(who->kind);
+        if (channel < 0) {
+            return -1;
+        }
+        return jim_audio_request(a->type, (int32_t)(((uint32_t)a->value & 0x00FFFFFFu) | ((uint32_t)channel << 24)));
     }
     return jim_audio_request_from(a->type, a->value, from);
 }
@@ -711,6 +756,9 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
         g->system.installed = system_installed;
         g->system.capability = jim_os_capability_name;
     }
+    /* E283: its channel's play style: an instrument's to read, a play-style module's to show and ask of */
+    const int style = caps & JIM_MODFILE_CAP_PLAY_STYLE ? jim_services_style_channel(m->kind) : -1;
+    config->play_style = style >= 0 ? &play_style_tables[style] : 0;
     config->screen = caps & JIM_MODFILE_CAP_SCREEN ? &screen_table : 0; /* and a screen */
     /* E258: its only request is the safe area, and the core refuses one leaving less than half the screen (os.c) */
     config->screen_set = caps & JIM_MODFILE_CAP_SCREEN_SET ? &screen_set_table : 0;
@@ -758,6 +806,7 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     config->input = config->input ? &iso_input_table : 0;
     config->screen_set = config->screen_set ? &iso_screen_set_table : 0;
     config->time_set = config->time_set ? &iso_time_set_table : 0;
+    config->play_style = config->play_style ? &iso_play_style_tables[config->play_style->state->channel] : 0;
     for (unsigned i = 0; i < GIVEN; i++) { /* its own set: the transport's requests through the queue. The system's
                                              * list of what is installed stays (E288): the core's copies, and a
                                              * function that reads the core's constants, nothing of another module's */

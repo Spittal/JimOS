@@ -1,5 +1,12 @@
 # The drum channel's dynamic envelope (T2 in drum mode)
 
+> **Moved (2026-12-09, E283; ADR 0020, section 3).** The four settings are no longer the shell's bank, sent to a
+> `JIM_FLAG_DRUM_ENV` source as `JIM_EVENT_VOICE`. They are the drum channel's **play style**: the core's state
+> behind the `play-style` service, which a drum (the type `drum`) reads (`jim_play_style_reader`,
+> `jim_drum_env_follow`) and a play-style module shows on T2. The page is `modules/drumstyle` (the core's
+> `drum_env_page.c` is gone). The per-hit work is still `jim/dsp/drum_env.h`, as below. The service:
+> docs/modules.md, "The services", `play-style`.
+
 **Status:** built (2026-12-06, the drum-envelope lane, E163). Parent: [m5-voice.md](m5-voice.md), whose T2 design
 this follows. The owner's request (2026-12-06): "create a drum envelope like the original firmware does."
 

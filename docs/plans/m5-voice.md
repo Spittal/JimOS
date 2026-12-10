@@ -1,5 +1,11 @@
 # M5, Voice lane: the envelope and play mode
 
+> **Moved (2026-12-09, E283; ADR 0020, section 3).** The voice bank is no longer the shell's, sent to the synth as
+> `JIM_EVENT_VOICE` under `JIM_FLAG_VOICE`. It is the synth channel's **play style**: the core's state behind the
+> `play-style` service, which an instrument reads (`jim_play_style_reader`, `jim_voices_follow`) and a play-style
+> module shows on T2. The page this plan describes is `modules/playstyle` (the core's `voice_page.c` is gone). The
+> per-note work is still `jim/dsp/voice.h`, as below. The service: docs/modules.md, "The services", `play-style`.
+
 **Status:** Phase 1, the plan (2026-12-02). No code yet. Parent: [m5-stock-parity.md](m5-stock-parity.md).
 
 Every melodic synth gets the same amp envelope (ADSR) and play mode (poly, mono, legato, unison; glide; pitch bend),

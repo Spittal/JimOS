@@ -501,13 +501,14 @@ JIM_COLD int jim_sound_capture(jim_unit channel, jim_sound *sound)
     jim_str_copy(sound->name, (int)sizeof sound->name, source->name);
     sound->channel = channel == JIM_UNIT_DRUM ? JIM_SOUND_DRUM : JIM_SOUND_SYNTH;
     sound->count = 1;
-    sound->has_voice = (uint8_t)((source->flags & JIM_FLAG_VOICE) != 0); /* T2's bank, kept with the sound */
+    /* E283: the channel's play style (T2), kept with the sound of an instrument that plays by it */
+    const int styled = (jim_os_module_capabilities(source) & JIM_MODFILE_CAP_PLAY_STYLE) != 0;
+    sound->has_voice = (uint8_t)(channel == JIM_UNIT_SYNTH && styled);
     if (sound->has_voice) {
         jim_os_voice_bank(channel, sound->voice);
     }
     /* E163: drum mode's T2, kept with the sound */
-    sound->has_drum_env = (uint8_t)(channel == JIM_UNIT_DRUM && !sound->has_voice &&
-                                    source->kind == JIM_MODULE_DRUM);
+    sound->has_drum_env = (uint8_t)(channel == JIM_UNIT_DRUM && styled);
     if (sound->has_drum_env) {
         jim_os_drum_env(sound->drum_env);
     }
@@ -622,8 +623,8 @@ JIM_COLD int jim_sound_apply(jim_unit channel, const jim_sound *sound, int exact
                           src->sample) != 0) {
         return -1;
     }
-    if (sound->has_voice) {
-        jim_os_set_voice_bank(channel, sound->voice); /* sent whole to the new source (os.c) */
+    if (sound->has_voice && channel == JIM_UNIT_SYNTH) {
+        jim_os_set_voice_bank(channel, sound->voice); /* E283: asked of the core's play style, whole (os.c) */
     }
     if (sound->has_drum_env && channel == JIM_UNIT_DRUM) {
         jim_os_set_drum_env(sound->drum_env); /* E163: likewise */

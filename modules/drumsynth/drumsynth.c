@@ -11,7 +11,7 @@
  *   voice   body and noise blended by `noise`, times one exponential decay (to -60 dB in `decay`) and the velocity,
  *           then saturated by `drive`
  *
- * T2, the dynamic envelope (jim/dsp/drum_env.h, JIM_FLAG_DRUM_ENV), shapes each hit over its decay time (T60): its
+ * T2, the dynamic envelope (jim/dsp/drum_env.h; the play-style service), shapes each hit over its decay time (T60): its
  * level scales the envelope's target at each tick. A voice still ends where its decay does.
  *
  * Eight voices, one-shot (note-offs are ignored), summed through a soft knee so coinciding hits saturate smoothly.
@@ -75,6 +75,7 @@ typedef struct drum_state {
     int16_t kit[JIM_DRUMSYNTH_KEYS][CONTROLS];
     voice voices[VOICES];
     jim_drum_env_shape shape; /* T2's dynamic envelope (the host's drum bank) */
+    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
     uint8_t current;        /* the key the encoders edit */
     uint32_t hits;          /* for the oldest voice, and noise seeds */
     uint32_t ages[VOICES];  /* hit order */
@@ -324,7 +325,6 @@ static void render_voice(voice *v, const jim_drum_env_shape *shape, q31 *mix, ui
 
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
-    (void)config;
     drum_state *s = state;
     for (unsigned k = 0; k < JIM_DRUMSYNTH_KEYS; k++) {
         for (unsigned c = 0; c < CONTROLS; c++) {
@@ -332,11 +332,22 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
         }
     }
     jim_drum_env_init(&s->shape);
+    jim_play_style_open(&s->style, config ? config->play_style : 0);
+}
+
+/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+ * when its serial moved. A call of its own, so handle_event() and process() carry only the check. */
+static __attribute__((noinline)) void restyle(drum_state *s)
+{
+    jim_drum_env_follow(&s->shape, s->style.state->setting);
 }
 
 static void handle_event(void *state, const jim_event *event)
 {
     drum_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        restyle(s);
+    }
     switch (event->type) {
     case JIM_EVENT_NOTE_ON: {
         unsigned note = event->note;
@@ -356,9 +367,6 @@ static void handle_event(void *state, const jim_event *event)
             s->kit[s->current][event->param] = (int16_t)(v < 0 ? 0 : v > Q15_MAX ? Q15_MAX : v);
         }
         break;
-    case JIM_EVENT_VOICE: /* T2: the dynamic envelope's settings (JIM_FLAG_DRUM_ENV) */
-        jim_drum_env_set(&s->shape, event->param, event->value);
-        break;
     default: /* note-offs: one-shot hits ring out */
         break;
     }
@@ -369,6 +377,9 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left; /* a synth: no input (ADR 0007) */
     (void)in_right;
     drum_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        restyle(s);
+    }
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;
     }

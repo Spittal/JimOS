@@ -1,6 +1,6 @@
 # The sampler (M5, docs/plans/m5-sampler.md) in synth mode: chosen at run time with a sample from the library (the
 # host fills its memory and loads it, ADR 0009), played and edited; the sampling page from the mic key, and help on
-# both pages. Recording itself waits for the host's input delivery (JIM_FLAG_INPUT): modules/sampler/tests/test_sampler.c covers it.
+# both pages. Recording itself waits for the host's input delivery (the capability "input"): modules/sampler/tests/test_sampler.c covers it.
 # Run: jimos test. Goldens: golden/sampler-*.png, looked at before committing.
 
 down synth                                  # the OS starts on tape (the owner, 2026-12-09): this session's synth page

@@ -1,22 +1,71 @@
-#include "voice_page.h"
+/*
+ * The synth channel's play-style page (ADR 0020, section 3; E283; the OP-1 guide's envelope and play mode screens,
+ * v2.2 p. 9): attack, decay, sustain, release on the four encoders, and with shift held play mode, glide, unison and
+ * bend range.
+ *
+ * The settings are the core's (the play-style service, jim/module.h): this module keeps none. It draws what the
+ * state says and asks for a change when an encoder turns; the instruments read the same state and play by it
+ * (jim/dsp/voice.h). Everything here is off the audio path's work: no process().
+ */
+#include "jim/engines/playstyle.h"
 
-#include "jim/input.h"
+#include "jim/dsp/voice.h"
+#include "jim/gfx.h"
+#include "jim/ui.h"
+
+#define GRID 100 /* a continuous setting's steps, one a detent */
+
+typedef struct page {
+    const jim_play_style_service *style;
+    /* the last change asked for, until the state shows it (its serial moves on): a second turn before then counts
+     * from this, not from the state's older value */
+    uint32_t asked_at;
+    uint8_t asked_setting;
+    q15 asked_value;
+    uint8_t shift; /* held: the play mode layer */
+} page;
 
 static const char *const mode_names[] = { "poly", "mono", "legato", "unison", 0 };
+static const char *const names[JIM_VOICE_SETTINGS] = { "attack", "decay", "sustain", "release",
+                                                       "play mode", "glide", "unison", "bend range" };
 
-const jim_voice_bank_info jim_voice_bank = {
-    .params = {
-        [JIM_VOICE_ATTACK] = { "attack", JIM_VOICE_INITIAL_ATTACK },
-        [JIM_VOICE_DECAY] = { "decay", JIM_VOICE_INITIAL_DECAY },
-        [JIM_VOICE_SUSTAIN] = { "sustain", JIM_VOICE_INITIAL_SUSTAIN },
-        [JIM_VOICE_RELEASE] = { "release", JIM_VOICE_INITIAL_RELEASE },
-        [JIM_VOICE_MODE] = { "play mode", JIM_VOICE_INITIAL_MODE },
-        [JIM_VOICE_GLIDE] = { "glide", JIM_VOICE_INITIAL_GLIDE },
-        [JIM_VOICE_DETUNE] = { "unison", JIM_VOICE_INITIAL_DETUNE },
-        [JIM_VOICE_BEND_RANGE] = { "bend range", JIM_VOICE_INITIAL_BEND_RANGE },
-    },
-    .choices = { [JIM_VOICE_MODE] = mode_names },
-};
+static JIM_COLD void init(void *state, const jim_module_config *config)
+{
+    page *p = state;
+    p->style = config ? config->play_style : 0;
+    p->asked_at = 0;
+    p->shift = 0;
+}
+
+/* A setting turned `delta` detents from `now`: play mode one choice a detent, the others one step of the grid. */
+static JIM_COLD q15 turned(unsigned setting, q15 now, int delta)
+{
+    const int32_t v = now < 0 ? 0 : now;
+    const int steps = setting == JIM_VOICE_MODE ? (int)JIM_VOICE_MODES - 1 : GRID;
+    int i = (int)((v * steps + Q15_MAX / 2) / Q15_MAX) + delta;
+    i = i < 0 ? 0 : i > steps ? steps : i;
+    return (q15)(i * Q15_MAX / steps);
+}
+
+static JIM_COLD void handle_event(void *state, const jim_event *event)
+{
+    page *p = state;
+    if (event->type == JIM_EVENT_KEY && event->param == JIM_MKEY_SHIFT) {
+        p->shift = event->velocity != 0;
+    } else if (event->type == JIM_EVENT_TURN && p->style && event->param < p->style->state->count &&
+               event->param < JIM_VOICE_SETTINGS) {
+        const jim_play_style_status *s = p->style->state;
+        const uint32_t serial = s->serial;
+        const q15 from = p->asked_at == serial && p->asked_setting == event->param ? p->asked_value
+                                                                                 : s->setting[event->param];
+        const q15 to = turned(event->param, from, event->value);
+        if (to != from && jim_play_style_set(p->style, event->param, to) == 0) {
+            p->asked_at = serial;
+            p->asked_setting = event->param;
+            p->asked_value = to;
+        }
+    }
+}
 
 /* "4.8 ms", "120 ms", "2.3 s", "10 s" from microseconds. */
 static JIM_COLD void format_time(uint32_t us, char *out, int max)
@@ -47,7 +96,8 @@ static JIM_COLD void format_time(uint32_t us, char *out, int max)
     }
 }
 
-JIM_COLD void jim_voice_page_format(unsigned setting, q15 value, char *out, int max)
+/* A setting's value as the page shows it: "4.8 ms", "2.3 s", "70%", "mono", "off", "15 cents", "2 st". */
+static JIM_COLD void format(unsigned setting, q15 value, char *out, int max)
 {
     const uint32_t shown = jim_voice_shown(setting, value);
     char n[12];
@@ -131,17 +181,26 @@ static JIM_COLD void draw_curve(const jim_canvas *c, const q15 v[JIM_VOICE_SETTI
     }
 }
 
-JIM_COLD void jim_voice_page_draw(const jim_canvas *c, const q15 values[JIM_VOICE_SETTINGS], int shift)
+/* The page: the envelope's curve and the four values, or with shift held the play mode layer. Records
+ * "voice.<name>" for each of the four values shown ("voice.attack": "4.8 ms") and "voice.layer" ("envelope" or
+ * "play mode"). The core draws the bar below it. */
+static JIM_COLD void draw(const void *state, const jim_canvas *c)
 {
+    const page *p = state;
+    q15 values[JIM_VOICE_SETTINGS];
+    for (unsigned s = 0; s < JIM_VOICE_SETTINGS; s++) { /* each one 16-bit load: always a whole value */
+        values[s] = p->style && s < p->style->state->count ? p->style->state->setting[s] : 0;
+    }
+    const int shift = p->shift;
     const jim_rect a = jim_ui_safe();
     const int cell = (a.x1 - a.x0) / JIM_ENCODER_COUNT, top = a.y0 + 6;
     const int bottom = a.y1 - JIM_UI_BAR_H - JIM_UI_ABOVE_BAR;
     const int value_y = bottom - JIM_GLYPH_H, label_y = value_y - JIM_GLYPH_H - 5;
-    const int layer = shift ? JIM_PARAM_SHIFT : 0;
+    const int layer = shift ? (int)JIM_PARAM_SHIFT : 0;
     jim_ui_note("voice.layer", shift ? "play mode" : "envelope", a.x0, top, a.x1 - a.x0, label_y - top);
     if (shift) { /* the play mode, large, where the curve is */
         char mode[16];
-        jim_voice_page_format(JIM_VOICE_MODE, values[JIM_VOICE_MODE], mode, (int)sizeof mode);
+        format(JIM_VOICE_MODE, values[JIM_VOICE_MODE], mode, (int)sizeof mode);
         const int y = top + (label_y - 8 - top - JIM_GLYPH_H * 3) / 2;
         jim_text(c, a.x0 + (a.x1 - a.x0 - jim_text_width(3, mode)) / 2, y, 3, mode, JIM_UI_TEXT);
     } else {
@@ -149,9 +208,9 @@ JIM_COLD void jim_voice_page_draw(const jim_canvas *c, const q15 values[JIM_VOIC
     }
     for (int e = 0; e < JIM_ENCODER_COUNT; e++) {
         const unsigned s = (unsigned)(layer + e);
-        const char *label = jim_voice_bank.params[s].name;
+        const char *label = names[s];
         char value[16], name[JIM_UI_NAME_MAX];
-        jim_voice_page_format(s, values[s], value, (int)sizeof value);
+        format(s, values[s], value, (int)sizeof value);
         const int x = a.x0 + e * cell;
         const int lx = x + (cell - jim_text_width(1, label)) / 2, vx = x + (cell - jim_text_width(1, value)) / 2;
         jim_text(c, lx, label_y, 1, label, JIM_UI_DIM);
@@ -162,18 +221,21 @@ JIM_COLD void jim_voice_page_draw(const jim_canvas *c, const q15 values[JIM_VOIC
     }
 }
 
-JIM_COLD int jim_voice_page_hints(jim_ui_hint *hints, int max)
-{
-    int n = 0;
-    for (int e = 0; e < JIM_ENCODER_COUNT && n < max; e++) {
-        hints[n++] = (jim_ui_hint){ 0, (int8_t)e, 0, JIM_UI_KEY_NONE, jim_voice_bank.params[e].name,
-                                    jim_voice_bank.params[JIM_PARAM_SHIFT + e].name };
-    }
-    if (n < max) {
-        hints[n++] = (jim_ui_hint){ 0, -1, 0, JIM_UI_KEY_LEFT, 0, "bend down" };
-    }
-    if (n < max) {
-        hints[n++] = (jim_ui_hint){ 0, -1, 0, JIM_UI_KEY_RIGHT, 0, "bend up" };
-    }
-    return n;
-}
+const jim_module jim_engine_playstyle = {
+    .abi_version = JIM_MODULE_ABI_VERSION,
+    .kind = JIM_MODULE_SYNTH_PLAY_STYLE,
+    .id = "org.jimos.playstyle",
+    .name = "voice",
+    .state_size = sizeof(page),
+    .state_align = _Alignof(page),
+    .keys = JIM_MKEY_BIT(JIM_MKEY_SHIFT), /* to show the play mode layer while shift is held */
+    .endless = 0xFFu, /* every setting is the core's: a turn asks for a change, no value is kept here */
+    .params = {
+        { "attack", 0 }, { "decay", 0 }, { "sustain", 0 }, { "release", 0 },
+        { "play mode", 0 }, { "glide", 0 }, { "unison", 0 }, { "bend range", 0 },
+    },
+    .help = { "shift + left, right: bend" },
+    .init = init,
+    .handle_event = handle_event,
+    .draw = draw,
+};

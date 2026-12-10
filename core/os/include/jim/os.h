@@ -186,12 +186,14 @@ void jim_os_mod_order(jim_unit unit, uint8_t order[JIM_MODS_MAX], int set);
 /* A module put at a place already loaded (a modulator from a sound), as jim_os_set_source does a source. 0, or -1. */
 int jim_os_put_loaded(jim_unit unit, unsigned place, const jim_module *module, const int16_t *values, const void *data,
                       uint32_t bytes, uint16_t version);
-/* The synth's or the drum's voice bank (T2; ADR 0009): its eight settings as q15, read, or set (and sent to a source
- * playing the shared voice). Sounds keep it (core/os/src/sound.c). */
+/* The synth channel's play style (T2; ADR 0020, section 3, E283): its eight settings as q15 (jim/module.h's
+ * jim_play_style_status), read, or asked for whole (the reducer applies it before the next chunk; until the state
+ * shows it, reading gives what was asked). Sounds keep it (core/os/src/sound.c). The drum channel has none of these:
+ * zeros, and setting it does nothing. */
 void jim_os_voice_bank(jim_unit channel, int16_t out[JIM_PARAM_COUNT]);
 void jim_os_set_voice_bank(jim_unit channel, const int16_t in[JIM_PARAM_COUNT]);
-/* E163: the drum channel's dynamic envelope (T2 in drum mode, jim/dsp/drum_env.h): its four settings as q15, read, or
- * set (and sent to a drum source taking it, JIM_FLAG_DRUM_ENV). Sounds keep it (core/os/src/sound.c). */
+/* The drum channel's play style (T2 in drum mode: the dynamic envelope, jim/dsp/drum_env.h): its four settings as
+ * q15, read, or asked for whole, the same way. Sounds keep it (core/os/src/sound.c). */
 void jim_os_drum_env(int16_t out[4]);
 void jim_os_set_drum_env(const int16_t in[4]);
 /* Fast memory modules may use inside process() (jim_module_config.audio_scratch): shared, not kept. Before any

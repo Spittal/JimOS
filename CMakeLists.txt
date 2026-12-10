@@ -62,6 +62,8 @@ add_subdirectory(modules/lfo)     # M5: the LFO, a modulator
 add_subdirectory(modules/drumsynth)
 add_subdirectory(modules/sampler)   # M5: the sampler and the drum sampler (m5-sampler.md)
 add_subdirectory(modules/drumsampler)
+add_subdirectory(modules/playstyle) # E283: the play-style pages (T2): the synth's voice, the drum's envelope
+add_subdirectory(modules/drumstyle)
 add_subdirectory(modules/library)   # the sample library's input module (ADR 0009)
 add_subdirectory(modules/input_mic)   # E212: the inputs as modules: the mic, the line in, a computer's sound, the radio
 add_subdirectory(modules/input_line)
@@ -80,7 +82,7 @@ add_subdirectory(modules/status)  # ADR 0020: the example of the services, a uti
 # modules folder, in the order the lists show them (each kind's list keeps this order: the synths, the drum's, the
 # effects, the note effects, the inputs, the rest). No module is linked into an image.
 set(JIM_DEFAULT_MODULES
-    gears sine sampler belt toad collage fabric sink hottub bricks drumsynth drumsampler
+    gears sine sampler belt toad collage fabric sink hottub bricks drumsynth drumsampler playstyle drumstyle
     drive eq delay reverb opto filter fwfft moon chef halo endless arp
     input_mic input_line input_usb input_radio library lfo tape recorder safearea stack clock mixer metronome)
 add_subdirectory(core/gfx)        # drawing: canvas, rectangles, text

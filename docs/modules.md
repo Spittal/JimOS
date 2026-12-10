@@ -26,7 +26,7 @@ own shape:
   - What your manifest declares, you have: nobody is asked (ADR 0020, section 1). `jimos module install`, `info` and
     `list` show the owner what you declared, so declare only what you use.
   - Built so far: `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen-set`, `system`,
-    `motion`, `samples`, `storage`, `time-set`.
+    `motion`, `samples`, `storage`, `time-set`, `play-style`.
 
 The state is yours. The OS gives you memory by role (your `state`, `bulk` for big buffers) and may move it between
 calls, so keep no pointers into it.
@@ -42,7 +42,7 @@ state (docs/architecture.md, principles 6 and 8).
 | `max_frames` | the contract: the largest block `process()` will be asked for |
 | `bulk`, `bulk_bytes` | your big memory (the descriptor's `bulk_size`), possibly less than asked |
 | `idle_scratch`, `audio_scratch` (and their `_bytes`) | fast memory lent for the length of one `idle()` or `process()` call |
-| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album` | the services, each null without its capability ("The services", below) |
+| `log`, `radio`, `power`, `time`, `input`, `output`, `transport`, `screen`, `screen_set`, `system`, `motion`, `samples`, `storage`, `time_set`, `tracks`, `album`, `play_style` | the services, each null without its capability ("The services", below) |
 
 ## Your first module
 
@@ -415,6 +415,7 @@ Every service but the log has the same three parts (ADR 0020, section 2):
 | `config->motion` | `motion` | `x_mg`, `y_mg`, `z_mg` (milli-g), `readings` (the table is the state) | none |
 | `config->samples` | `samples` | `indexing()`; isolated: `state->done`, `state->result` | `count(folder)`, `entry(folder, index, out)`, `read(path, frame, into, max_bytes)` |
 | `config->storage` | `storage` | `done`, `result`, `free_bytes`, `used`, `files` | `jim_storage_list`, `_read`, `_write`, `_remove`: your own folder, `data/<your id>/` |
+| `config->play_style` | `play-style` | `serial`, `channel`, `count`, `setting[]`: your channel's play style | `jim_play_style_set(style, setting, value)` |
 
 Isolated or privileged, a service works the same. Isolated, a request leaves your call in its exchange with the core
 and is taken after the call, if your file declares the capability (16 requests a call).
@@ -735,6 +736,106 @@ r = jim_storage_read(s->files, "settings", 0, s->text, sizeof s->text); /* from 
   a file, saved two seconds after the last turn) is the example to copy.
 - Don't write often: it is flash, and it wears. Save when something settled, not on every turn. Nothing stops you
   (the ration E270 built is gone with the other limits): it is yours to get right.
+
+**`play-style`**: how a channel's notes are played, the same for every instrument put on the channel (ADR 0020,
+section 3). The synth channel's is the envelope, the play mode, glide, unison and the bend range; the drum
+channel's is the dynamic envelope over each hit. It is the core's state, saved with the sound, exactly as the
+transport is the core's. Two types of module use it:
+
+- **An instrument** (`synth`, `drum`) reads it and plays by it.
+- **A play-style module** (`synth-play-style`, `drum-play-style`) is the page on T2 that shows it and asks for
+  changes. It keeps no setting itself.
+
+Your table is your own channel's: the synth channel's for a synth and a synth play style, the drum channel's for a
+drum and a drum play style. Any other type gets null.
+
+*The state* is a row of settings, each a Q15 value from 0 to `Q15_MAX` (32767): `state->setting[i]` for `i` below
+`state->count`. `state->serial` changes whenever a setting does, and is never 0. `state->channel` is 0 for the synth
+channel, 1 for the drum's.
+
+The synth channel's settings (`count` 8; the numbers are `jim/dsp/voice.h`'s `jim_voice_setting`):
+
+| # | Setting | Default | Range: what 0 to 32767 means |
+|---|---|---|---|
+| 0 | attack | 5570 (4.8 ms) | 1 ms to 10 s, exponential in the value |
+| 1 | decay | 26541 (2.4 s) | 5 ms to 10 s to fall 60 dB towards the sustain level |
+| 2 | sustain | 22936 (70 %) | the level held, linear, 0 to 1 |
+| 3 | release | 25230 (1.7 s) | 5 ms to 10 s to fall 60 dB |
+| 4 | play mode | 0 (poly) | one of four, at `i * 32767 / 3`: 0 poly, 10922 mono, 21844 legato, 32767 unison; a value between two is the nearer |
+| 5 | glide | 0 (off) | 0 is off; above it, a time constant from 5 ms to 2 s |
+| 6 | unison | 9830 (15 cents) | the detune of unison's outer voices, 0 to 50 cents |
+| 7 | bend range | 2621 (2 semitones) | 0 to 24 semitones, rounded to whole ones |
+
+The drum channel's settings (`count` 4; `jim/dsp/drum_env.h`'s `jim_drum_env_setting`):
+
+| # | Setting | Default | Range: what 0 to 32767 means |
+|---|---|---|---|
+| 0 | attack | 32767 (100 %) | the level at the hit's start, linear, 0 to 1 |
+| 1 | middle | 32767 (100 %) | the level over the plateau |
+| 2 | release | 32767 (100 %) | the level at the hit's end |
+| 3 | region | 16383 (the middle third) | where the plateau sits: it starts at value x 2/3 of the hit and lasts a third |
+
+- `jim_voice_shown(setting, value)` gives a synth setting in its unit (microseconds, tenths of a percent or of a
+  cent, semitones, the mode's number), for a page that shows it in words.
+- The defaults sit on a grid of 101 values (`n * 32767 / 100`, rounded down), the steps JimOS's own pages take. The
+  state takes any value in range.
+- **Settings are only ever added at the end of a row.** `count` grows (up to `JIM_PLAY_STYLE_MAX`, 16); a setting
+  never changes its number or its meaning. Read the ones you know and ignore a larger count.
+
+*An instrument* declares `"play-style"`, keeps a reader in its state and asks it at the start of `handle_event()`
+and of `process()`. It costs one load and a compare when nothing changed:
+
+```c
+#include "jim/dsp/voice.h"
+
+typedef struct hum_state {
+    jim_voices shared;             /* the library's eight voices: they play the settings */
+    jim_play_style_reader style;
+} hum_state;
+
+jim_play_style_open(&s->style, config ? config->play_style : 0);      /* in init, after jim_voices_init */
+
+if (jim_play_style_changed(&s->style)) {                              /* at the start of handle_event() */
+    follow(s, jim_voices_follow(&s->shared, s->style.state->setting)); /* your own handling of the voices' news */
+}
+if (jim_play_style_changed(&s->style)) {                              /* at the start of process() */
+    (void)jim_voices_follow(&s->shared, s->style.state->setting);     /* the settings alone: a shallow call */
+}
+```
+
+- A drum calls `jim_drum_env_follow(&s->shape, s->style.state->setting)` in both places.
+- Without the capability (or in a host that gives no play style) the reader never reports a change, and the
+  library plays its own defaults: the same values as the table's, but for sustain (22937).
+- An instrument that doesn't use the library can still read the row and play by it its own way. One that doesn't
+  declare the capability plays however it likes, and T2 on its channel says that it doesn't use a play style.
+- The per-note work is the library's (`jim/dsp/voice.h`, `jim/dsp/drum_env.h`): don't write it again.
+
+*A play-style module* declares `"play-style"`, names a parameter for each setting it shows, marks them all `endless`
+(the values are the core's, so the host keeps none for you), and asks for a change on each turn:
+
+```c
+static void handle_event(void *state, const jim_event *event)
+{
+    page *p = state;
+    if (event->type == JIM_EVENT_TURN && p->style && event->param < p->style->state->count) {
+        const int32_t now = p->style->state->setting[event->param];
+        jim_play_style_set(p->style, event->param, now + event->value * 327);   /* a detent about 1 % */
+    }
+}
+```
+
+- `jim_play_style_set` returns 0 (asked) or -1 (a setting your channel doesn't have, or the core's queue is full).
+  A value out of range is kept within 0 to 32767.
+- The reducer applies requests before the next chunk of audio, in the order asked. **Draw what the state says, never
+  your own copy**: a sound loaded changes the settings as a request does, and your page is drawn again when they
+  change.
+- Two turns can arrive before the state shows the first. JimOS's own pages remember the last value they asked for
+  until `serial` moves on, and count the second turn from it (`modules/playstyle/playstyle.c`).
+- Keep no setting in your state. Then another module of your type can take your place (shift + T2 on the unit) and
+  the sound is the same.
+- With no play-style module installed, T2 says so and notes play with the settings the channel has.
+- Test either kind against `jim/play_style_host.h`: a play style for a host without the core, which the runner uses
+  too (`JIM_HOST_EVENT_PLAY_STYLE` in a runner's timeline sets a setting).
 
 ## Drawing
 

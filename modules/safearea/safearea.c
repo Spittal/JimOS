@@ -8,7 +8,7 @@
  * asks the core for the safe area they enclose at every change (the screen-set service, which its manifest declares:
  * ADR 0020), reading the screen and the safe area from the screen service: the core applies it and
  * logs it ("safe: left 0 top 0 right 316 bottom 146 rect 0,0,317,147"), until the next start. It draws the whole
- * screen, the bottom bar's rows too (JIM_FLAG_WHOLE_SCREEN): the bar may be what the bezel hides. A blue click goes
+ * screen, the bottom bar's rows too (a utility with its own draw() has the whole screen: E281): the bar may be what the bezel hides. A blue click goes
  * back (the host's).
  */
 #include "jim/engines/safearea.h"

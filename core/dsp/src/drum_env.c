@@ -31,6 +31,20 @@ void jim_drum_env_set(jim_drum_env_shape *shape, unsigned index, q15 value)
     shape_update(shape);
 }
 
+/* Off the audio path's steady state (as voice.c's VOICE_COLD: this layer can't include JIM_COLD): only after a
+ * setting changed. On the unit it runs from SDRAM, keeping L1 for the per-hit code. */
+#if defined(__GNUC__)
+__attribute__((cold))
+#endif
+void jim_drum_env_follow(jim_drum_env_shape *shape, const q15 *settings)
+{
+    for (unsigned i = 0; i < JIM_DRUM_ENV_SETTINGS; i++) {
+        if (settings[i] != shape->settings[i]) {
+            jim_drum_env_set(shape, i, settings[i]);
+        }
+    }
+}
+
 void jim_drum_env_start(jim_drum_env *env, uint32_t length, uint32_t tick)
 {
     env->phase = 0;

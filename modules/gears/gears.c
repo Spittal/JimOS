@@ -11,7 +11,7 @@
  *   - grind: drive, a soft clip, then backlash (below), then make-up gain; before the filter or after it;
  *   - a trapezoidal state-variable low-pass with its own ADSR and half keyboard tracking;
  *   - every note in the centre of the stereo field (the owner, 2026-12-07; unison places its own).
- * Eight voices; the shared voice (jim/dsp/voice.h, JIM_FLAG_VOICE) plays them: the amp envelope, play mode, glide,
+ * Eight voices; the shared voice (jim/dsp/voice.h; the play-style service) plays them: the amp envelope, play mode, glide,
  * unison and bend are the host's voice bank (T2), the same on every engine.
  *
  * Backlash is the slack between two gears' teeth: when the driving gear turns back, the driven one doesn't move
@@ -116,6 +116,7 @@ typedef struct voice {
 typedef struct gears_state {
     voice voices[VOICES];
     jim_voices shared;  /* the amp envelope, play mode and pitch of each voice (voice i is shared.voice[i]) */
+    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
     uint32_t tick_pos;  /* frames since the last tick, 0..TICK-1 */
     /* The shape: which span, how far along it (Q15), and the second saw's offset in the pulse span. */
     uint32_t span;
@@ -215,11 +216,11 @@ static void set_param(gears_state *s, uint8_t index, q15 value)
 static JIM_COLD void init(void *state, const jim_module_config *config)
 {
     gears_state *s = state;
-    (void)config;
     for (uint8_t i = 0; i < JIM_PARAM_COUNT; i++) {
         set_param(s, i, jim_engine_gears.params[i].initial);
     }
     jim_voices_init(&s->shared);
+    jim_play_style_open(&s->style, config ? config->play_style : 0);
 }
 
 /* A polyBLEP norm kept within 1/64 of its increment: while glide or bend move the pitch every tick, it is remade only
@@ -339,9 +340,19 @@ static void follow(gears_state *s, uint32_t mask)
     }
 }
 
+/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+ * when its serial moved. A call of its own, so handle_event() carries only the check. */
+static __attribute__((noinline)) void restyle(gears_state *s)
+{
+    follow(s, jim_voices_follow(&s->shared, s->style.state->setting));
+}
+
 static void handle_event(void *state, const jim_event *event)
 {
     gears_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        restyle(s);
+    }
     switch (event->type) {
     case JIM_EVENT_NOTE_ON:
         follow(s, jim_voices_note_on(&s->shared, event->note, event->velocity));
@@ -363,9 +374,6 @@ static void handle_event(void *state, const jim_event *event)
             s->turning_left = TURNING_TIME;
         }
         s->fresh = true;
-        break;
-    case JIM_EVENT_VOICE:
-        follow(s, jim_voices_set(&s->shared, event->param, event->value));
         break;
     case JIM_EVENT_BEND:
         jim_voices_bend(&s->shared, event->value);
@@ -583,6 +591,12 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left; /* a synth: no input (ADR 0007) */
     (void)in_right;
     gears_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
+         * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
+         * is still there for the next event's follow() */
+        (void)jim_voices_follow(&s->shared, s->style.state->setting);
+    }
     if (s->turning_left) {
         s->turning_left = s->turning_left > frames ? s->turning_left - frames : 0;
         if (!s->turning_left) {
@@ -760,7 +774,6 @@ const jim_module jim_engine_gears = {
     .name = "gears",
     .state_size = sizeof(gears_state),
     .state_align = _Alignof(gears_state),
-    .flags = JIM_FLAG_VOICE,
     .params = {
         { "shape", SAW },
         { "cutoff", 14000 },

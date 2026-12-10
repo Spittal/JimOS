@@ -73,9 +73,10 @@ The owner's decisions (2026-12-08):
      name no module. At start the saved setup is restored if there is one. Before it (and in its place when there is
      none), once the first scan is done, each fixed place takes the **first installed module of its kind**, in the
      order the modules were read (the folder's; the image's payload's, in `JIM_DEFAULT_MODULES`' order, on a first
-     start): the tape (`JIM_MODULE_TAPE`), the mixer, the synth's source (the first synth without
-     `JIM_FLAG_DRUM_ENV`), the drum's source (the first synth with it: the core's existing split of instruments,
-     `jim_os_instrument_add`), the clock and the recorder. The chains (effects, modulators, note effects) start
+     start): the tape (`JIM_MODULE_TAPE`), the mixer, the synth's source (the first of type `synth`), the drum's source (the
+     first of type `drum`: ADR 0020 section 3, E279), each channel's play-style page (the first `synth-play-style`
+     and `drum-play-style`, E283), the master bus (the first effect whose manifest says `"master-bus": true`, E280),
+     the clock and the recorder. The chains (effects, modulators, note effects) start
      empty. A place with nothing of its kind is left empty, and the log says so. After a later scan an empty place
      is filled the same way (a synth copied into an empty JimOS plays at once). `core/os/src/modules.c`'s
      `apply_defaults`.

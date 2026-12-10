@@ -1,7 +1,8 @@
 /*
- * The shared voice: the amp envelope and play mode every melodic synth gets the same way (docs/plans/m5-voice.md,
- * ADR 0009's JIM_FLAG_VOICE). The host keeps the eight settings (the voice bank, T2) and sends them as
- * JIM_EVENT_VOICE; the engine owns a jim_voices in its state, hands it the notes, the bank, bend and stop, ticks it
+ * The shared voice: the amp envelope and play mode every melodic synth gets the same way (docs/plans/m5-voice.md;
+ * ADR 0020, section 3). The core keeps the eight settings (the synth channel's play style, T2) and an instrument
+ * reads them from the play-style service (jim/module.h; jim_voices_follow); the engine owns a jim_voices in its state,
+ * hands it the notes, the settings, bend and stop, ticks it
  * every JIM_VOICE_TICK frames on its absolute grid, and renders voice i with voice[i].increment and the level the
  * tick returns. The library allocates voices, runs the ADSR, glide, unison and bend; the engine keeps its own sound
  * (oscillators, filters, its own envelopes) and its own loops.
@@ -134,7 +135,10 @@ void jim_voices_init(jim_voices *vs);
 
 /* The return values below are a mask (bit i: voice i) of the voices with news to take. */
 
-/* One of the bank's settings (JIM_EVENT_VOICE). Changing the play mode releases every voice first. */
+/* The bank's settings as the play-style service's state has them (`settings`, JIM_VOICE_SETTINGS of them): each one
+ * that differs from the bank's is set (jim_voices_set). Returns the voices changed, as jim_voices_set does. */
+uint32_t jim_voices_follow(jim_voices *vs, const q15 *settings);
+/* One of the bank's settings. Changing the play mode releases every voice first. */
 uint32_t jim_voices_set(jim_voices *vs, unsigned setting, q15 value);
 uint32_t jim_voices_note_on(jim_voices *vs, uint8_t note, uint8_t velocity);
 uint32_t jim_voices_note_off(jim_voices *vs, uint8_t note);
@@ -173,7 +177,7 @@ static inline q31 jim_voice_tick(jim_voices *vs, unsigned i)
     return v->unison ? level >> 1 : level;
 }
 
-/* Off the audio path, for the T2 page (core/os/src/voice_page.c): what a value means. Times in microseconds
+/* Off the audio path, for a play-style page (modules/playstyle): what a value means. Times in microseconds
  * (glide 0: off), sustain in 1/1000, detune in 1/10 cent, bend range in semitones, the mode as jim_voice_mode. */
 uint32_t jim_voice_shown(unsigned setting, q15 value);
 

@@ -101,9 +101,7 @@ typedef enum jim_module_kind {
     JIM_MODULE_DRUM_PLAY_STYLE = 13,
 } jim_module_kind;
 
-/* `flags`: none of the play-style lane's are left (E279-E284: the type, the manifest's settings and the
- * capabilities say it all), and none of the multitrack's (E285: the tracks and album services). */
-#define JIM_FLAG_VOICE 0x1u /* a synth playing the shared voice: until E283 (the play-style service) */
+/* `flags`: there are none (E279-E285: the type, the manifest's settings and the capabilities say it all). */
 
 /* The keys a module may ask for (its `keys` mask, bit 1 << key), delivered as JIM_EVENT_KEY while its mode is on
  * screen (tape.md: the tape needs the transport, the track keys, its edit keys and 1-8). The host keeps the rest.
@@ -140,7 +138,7 @@ typedef enum jim_event_type {
                          * (signed); the host keeps no value for it (a scrub: tape.md) */
     JIM_EVENT_KEY = 5, /* a key the module asked for: `param` the jim_module_key, `velocity` 1 down 0 up, `note` 1 if
                         * shift was held */
-    JIM_EVENT_VOICE = 7, /* the voice bank's setting `param` (0-7), `value` Q15: until E283 (the play-style service) */
+    /* 7 was JIM_EVENT_VOICE until E283: the play style is a service's state now (config.play_style), read, not sent */
     JIM_EVENT_BEND = 8,  /* pitch bend, `value` signed Q15: -1..+1 of the bend range */
     JIM_EVENT_STOP = 9,  /* all notes off, now (a note effect off, swapped or removed) */
     JIM_EVENT_SHOWN = 10, /* the module's page came on screen (`value` 1) or went (0); a module that doesn't care
@@ -701,6 +699,88 @@ static inline int32_t jim_storage_remove(const jim_storage_service *s, const cha
     return s ? s->remove(s, name) : JIM_STORAGE_REFUSED;
 }
 
+/* The play style (capability "play-style"; ADR 0020, section 3, E283): how a channel's notes are played, the same
+ * for every instrument put on the channel. It is the core's state, kept with the sound, exactly as the transport is
+ * the core's: an instrument reads it and plays by it; a play-style module (JIM_MODULE_SYNTH_PLAY_STYLE,
+ * JIM_MODULE_DRUM_PLAY_STYLE) is the page that shows it and asks for changes. A module's table is its own channel's:
+ * the synth channel's for a synth and a synth play style, the drum channel's for a drum and a drum play style; null
+ * for any other type, and for a module that didn't declare the capability.
+ *
+ * The state is a row of settings, each a Q15 value 0..Q15_MAX, `count` of them. What each means is the channel's:
+ *
+ *   The synth channel (count 8; jim/dsp/voice.h's jim_voice_setting, played by jim_voices):
+ *     0 attack      default 5570    0..Q15_MAX: 1 ms .. 10 s, exponential in the value (jim_voice_shown: microseconds)
+ *     1 decay       default 26541   5 ms .. 10 s to -60 dB, towards the sustain level
+ *     2 sustain     default 22936   the level held, linear: 0 .. 1
+ *     3 release     default 25230   5 ms .. 10 s to -60 dB
+ *     4 play mode   default 0       a choice of four, at i * Q15_MAX / 3: 0 poly, 10922 mono, 21844 legato, 32767
+ *                                   unison (a value between two is the nearer)
+ *     5 glide       default 0       0: off; otherwise a time constant of 5 ms .. 2 s
+ *     6 unison      default 9830    the detune between unison's outer voices and the note: 0 .. 50 cents
+ *     7 bend range  default 2621    0 .. 24 semitones, rounded to whole ones (the default: 2)
+ *   The drum channel (count 4; jim/dsp/drum_env.h's jim_drum_env_setting, the dynamic envelope over each hit):
+ *     0 attack      default 32767   the level at the hit's start, linear: 0 .. 1
+ *     1 middle      default 32767   the plateau's level
+ *     2 release     default 32767   the level at the hit's end
+ *     3 region      default 16383   where the plateau sits: it starts at value x 2/3 of the hit and lasts a third
+ *
+ * The defaults and the values the pages step through are on a grid of 101 (n * Q15_MAX / 100, rounded down), as every
+ * parameter's; the state takes any value in range. Settings are only ever added at the end of a channel's row
+ * (`count` grows, up to JIM_PLAY_STYLE_MAX): a module reads the ones it knows and never minds a larger count.
+ *
+ * Reading. The core publishes the state before each chunk, so in process() and handle_event() it holds still. `serial`
+ * changes (and is never 0) whenever a setting changed: an instrument keeps a jim_play_style_reader in its state and
+ * asks jim_play_style_changed at the start of handle_event() and of process(): one load and a compare when nothing
+ * changed, and the settings applied (jim_voices_follow, jim_drum_env_follow) before the next note when something did.
+ * In process() a synth calls jim_voices_follow and nothing more (the call is shallow; process()'s stack is counted):
+ * what a change leaves for the voices is theirs at the next control tick, and the news it returns is still there for
+ * the next event's own follow. A host without the core (the runner, a test) gives jim/play_style_host.h's.
+ * In the main loop (draw) a setting is one 16-bit load: always a whole value.
+ *
+ * Asking. `set` asks for one setting; the core checks it (a setting the channel doesn't have: refused, -1; a value
+ * out of range: kept within 0..Q15_MAX) and the reducer applies it before the next chunk, in the order asked. 0:
+ * asked. From any callback. The settings are saved with the sound and come back with it: a sound loaded changes
+ * them as a request does, and the page shows what the state says, never its own copy. */
+#define JIM_PLAY_STYLE_MAX 16u           /* settings a channel's play style can ever have */
+#define JIM_PLAY_STYLE_SYNTH_SETTINGS 8u /* the synth channel's today (JIM_VOICE_SETTINGS) */
+#define JIM_PLAY_STYLE_DRUM_SETTINGS 4u  /* the drum channel's today (JIM_DRUM_ENV_SETTINGS) */
+typedef struct jim_play_style_status {
+    volatile uint32_t serial; /* changes with every change of a setting; never 0 */
+    uint8_t channel;          /* 0: the synth channel's; 1: the drum channel's */
+    uint8_t count;            /* how many settings the channel's play style has */
+    q15 setting[JIM_PLAY_STYLE_MAX]; /* 0..Q15_MAX each; those from `count` on are 0 */
+} jim_play_style_status;
+typedef struct jim_play_style_service {
+    const jim_play_style_status *state;
+    int (*set)(const struct jim_play_style_service *style, uint32_t setting, int32_t value);
+} jim_play_style_service;
+static inline int jim_play_style_set(const jim_play_style_service *style, uint32_t setting, int32_t value)
+{
+    return style ? style->set(style, setting, value) : -1;
+}
+/* An instrument's view of its channel's play style, in its state: jim_play_style_open at init (with config.play_style,
+ * which may be null: then nothing ever changes and the instrument plays its own defaults), jim_play_style_changed at
+ * the start of handle_event() and process(). */
+typedef struct jim_play_style_reader {
+    const jim_play_style_status *state;
+    uint32_t seen;
+} jim_play_style_reader;
+static inline void jim_play_style_open(jim_play_style_reader *r, const jim_play_style_service *style)
+{
+    r->state = style ? style->state : 0;
+    r->seen = 0;
+}
+/* 1 if a setting changed since this was last asked (and the first time): apply `r->state->setting` now. */
+static inline int jim_play_style_changed(jim_play_style_reader *r)
+{
+    const jim_play_style_status *state = r->state;
+    if (!state || state->serial == r->seen) {
+        return 0;
+    }
+    r->seen = state->serial;
+    return 1;
+}
+
 typedef struct jim_module_config {
     uint32_t max_frames; /* largest block process() will be asked for */
     void *bulk;          /* the big memory it asked for (bulk_size), zeroed; null if none was asked or none is free */
@@ -728,6 +808,7 @@ typedef struct jim_module_config {
     const jim_system_service *system;       /* JimOS's version, free memory, the module's own id ("system") */
     const jim_storage_service *storage;     /* its own folder of files ("storage"), or null */
     const jim_time_set_service *time_set;   /* setting the clock ("time-set"), or null */
+    const jim_play_style_service *play_style; /* its channel's play style ("play-style"), or null */
 } jim_module_config;
 
 /* A factory preset in a module's descriptor (the sound browser's). */

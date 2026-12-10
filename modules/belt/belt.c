@@ -17,7 +17,7 @@
  *   transpose  -24..+24 semitones, whole ones
  *   volume     the sample's level
  *
- * Eight voices; the shared voice (jim/dsp/voice.h, JIM_FLAG_VOICE) plays them: amp envelope, play modes, glide,
+ * Eight voices; the shared voice (jim/dsp/voice.h; the play-style service) plays them: amp envelope, play modes, glide,
  * unison and bend. Each voice: up to GRAINS grains, summed, through its low-pass, its level, its place in the stereo
  * field. Control rate as Gears: every TICK frames on an absolute grid, so the output doesn't depend on how the host
  * splits blocks. A voice's random numbers start from its slot at each note, so a render is the same every time.
@@ -78,6 +78,7 @@ typedef struct voice {
 typedef struct belt_state {
     voice voices[VOICES];
     jim_voices shared;
+    jim_play_style_reader style; /* the channel's play style, the core's (T2): read, E283 */
     uint32_t tick_pos;
     const int16_t *data; /* the sample, in big memory (a guard frame after it) */
     uint32_t capacity, length;
@@ -179,6 +180,7 @@ static JIM_COLD void init(void *state, const jim_module_config *config)
         set_param(s, i, jim_engine_belt.params[i].initial);
     }
     jim_voices_init(&s->shared);
+    jim_play_style_open(&s->style, config ? config->play_style : 0);
 }
 
 /* A sample on its own (the library's): `bytes` of 16-bit mono in big memory. No saved state of its own. */
@@ -326,14 +328,23 @@ static void follow(belt_state *s, uint32_t mask)
     }
 }
 
+/* The channel's play style (T2), as the core has it now (the play-style service, jim/module.h): taken
+ * when its serial moved. A call of its own, so handle_event() carries only the check. */
+static __attribute__((noinline)) void restyle(belt_state *s)
+{
+    follow(s, jim_voices_follow(&s->shared, s->style.state->setting));
+}
+
 static void handle_event(void *state, const jim_event *event)
 {
     belt_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        restyle(s);
+    }
     switch (event->type) {
     case JIM_EVENT_NOTE_ON: follow(s, jim_voices_note_on(&s->shared, event->note, event->velocity)); break;
     case JIM_EVENT_NOTE_OFF: follow(s, jim_voices_note_off(&s->shared, event->note)); break;
     case JIM_EVENT_PARAM: set_param(s, event->param, event->value); break;
-    case JIM_EVENT_VOICE: follow(s, jim_voices_set(&s->shared, event->param, event->value)); break;
     case JIM_EVENT_BEND: jim_voices_bend(&s->shared, event->value); break;
     case JIM_EVENT_STOP: follow(s, jim_voices_stop(&s->shared)); break;
     default: break;
@@ -468,6 +479,12 @@ static void process(void *state, const q31 *in_left, const q31 *in_right, q31 *l
     (void)in_left;
     (void)in_right;
     belt_state *s = state;
+    if (jim_play_style_changed(&s->style)) {
+        /* the settings only (a shallow call: process()'s stack is counted): what a change leaves for the voices (a
+         * play mode changed lets them all go, a unison voice moved) is theirs at the next control tick, and the news
+         * is still there for the next event's follow() */
+        (void)jim_voices_follow(&s->shared, s->style.state->setting);
+    }
     for (uint32_t n = 0; n < frames; n++) {
         left[n] = 0;
         right[n] = 0;
@@ -578,7 +595,6 @@ const jim_module jim_engine_belt = {
     .state_size = sizeof(belt_state),
     .state_align = _Alignof(belt_state),
     .bulk_size = (CAPACITY + 1u) * 2u + 8u + BELT_VIEW_BYTES, /* the sample, its guard, the screen's view */
-    .flags = JIM_FLAG_VOICE,
     .params = {
         { "position", 0 },
         { "size", 16384 },

@@ -42,7 +42,7 @@ HOST = ROOT / "build" / "host"
 BFIN = ROOT / "build" / "bfin-sim"
 TOOLCHAIN = ROOT / ".cache" / "toolchain" / "bfin"
 HEADERS = {  # published: the contract and the libraries (tools/check_layers.py: what a module may include)
-    "core/engine/include": ["jim/module.h"],
+    "core/engine/include": ["jim/module.h", "jim/play_style_host.h"],  # the second: for a module's tests (E283)
     "core/dsp/include": None,  # every jim/dsp/*.h
     "core/gfx/include": ["jim/gfx.h", "jim/path.h"],
     "core/ui/include": ["jim/ui.h"],
