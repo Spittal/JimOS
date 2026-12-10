@@ -50,7 +50,7 @@ static _Alignas(32) uint8_t audio_scratch[1024], idle_scratch[16384];
 static jim_album_status album_moving, album_still;
 static const jim_album_service album_moving_service = { &album_moving }, album_still_service = { &album_still };
 static jim_tracks_status lent; /* the tracks service's state (E285) */
-static const jim_tracks_service lent_service = { &lent };
+static const jim_tracks_service lent_service = { .state = &lent };
 static q31 in[BLOCK], left[BLOCK], right[BLOCK];
 static q31 track_mem[TRACKS][BLOCK];
 static q31 *const tracks[TRACKS] = { track_mem[0], track_mem[1], track_mem[2], track_mem[3],

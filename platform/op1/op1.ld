@@ -85,6 +85,7 @@ SECTIONS
         *libjim_os.a:isolate.c.obj(.text .text.*) /* ADR 0019: an isolated module's calls, through the cache as its code */
         *libjim_os.a:log.c.obj(.text .text.*) /* ADR 0020: the log service; from process() rarely, only queued there */
         *libjim_os.a:services.c.obj(.text .text.*) /* ADR 0020: the other services' requests: rare, only queued */
+        *libjim_os.a:song.c.obj(.text .text.*) /* E302: the song on the storage: the main loop's */
         *libjim_os.a:privilege.c.obj(.text .text.*)
         *libjim_op1_isolate_ops.a:*(.text .text.*)
         *libjim_ui.a:*(.text .text.*)
@@ -144,8 +145,8 @@ SECTIONS
      * EQ's coefficients). Not the FFT's twiddles: an FFT reads them
      * in bursts, and in SDRAM that shifted the picture (E101). Not the font (libjim_gfx): drawing reads it all the time. */
     .rodata : {
-        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *tapestore_test.c.obj *libjim_os.a:isolate.c.obj *libjim_os.a:log.c.obj *libjim_os.a:services.c.obj *libjim_os.a:privilege.c.obj *libjim_op1_isolate_ops.a:* ) .rodata
-          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *tapestore_test.c.obj *libjim_os.a:isolate.c.obj *libjim_os.a:log.c.obj *libjim_os.a:services.c.obj *libjim_os.a:privilege.c.obj *libjim_op1_isolate_ops.a:* ) .rodata.*)
+        *(EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *tapestore_test.c.obj *libjim_os.a:isolate.c.obj *libjim_os.a:log.c.obj *libjim_os.a:services.c.obj *libjim_os.a:song.c.obj *libjim_os.a:privilege.c.obj *libjim_op1_isolate_ops.a:* ) .rodata
+          EXCLUDE_FILE(*libjim_os.a:os.c.obj *libjim_os.a:voice_page.c.obj *libjim_os.a:storage_page.c.obj *libjim_os.a:sound.c.obj *libjim_os.a:browser.c.obj *libjim_os.a:store.c.obj *libjim_os.a:audio.c.obj *libjim_os.a:modules.c.obj *libjim_os.a:modfile.c.obj *libjim_ui.a:* *libjim_hal.a:* *libjim_scenarios.a:* *os_main.c.obj *hal_op1.c.obj *keys.c.obj *keys_decode.c.obj *keys_scan.c.obj *gauge.c.obj *radio.c.obj *rtc.c.obj *accel.c.obj *volume.c.obj *leds.c.obj *bulk.c.obj *panel.c.obj *twi.c.obj *usb.c.obj *codec.c.obj *op1_display.c.obj *screen_text.c.obj *coefs.c.obj *libjim_engine_*.a:* *libjim_dsp.a:groove.c.obj *disk.c.obj *disk_scsi.c.obj *disk_mode.c.obj *isolate_test.c.obj *tapestore_test.c.obj *libjim_os.a:isolate.c.obj *libjim_os.a:log.c.obj *libjim_os.a:services.c.obj *libjim_os.a:song.c.obj *libjim_os.a:privilege.c.obj *libjim_op1_isolate_ops.a:* ) .rodata.*)
     } > l1_data_b
     /* L1 data bank B's free space, not loaded or zeroed: buffers their owners fill (the audio ring, E48). */
     .l1b (NOLOAD) : { *(.l1b .l1b.*) } > l1_data_b
@@ -225,6 +226,7 @@ SECTIONS
         *libjim_os.a:isolate.c.obj(.rodata .rodata.*) /* E220: the stopped module's words, main loop only */
         *libjim_os.a:log.c.obj(.rodata .rodata.*) /* ADR 0020: the log service's lines, main loop only */
         *libjim_os.a:services.c.obj(.rodata .rodata.*) /* ADR 0020: the services' tables (a module reads one at a request) */
+        *libjim_os.a:song.c.obj(.rodata .rodata.*)
         *coefs.c.obj(.rodata .rodata.*)
         *libjim_dsp.a:groove.c.obj(.rodata .rodata.*) /* ADR 0014: the grooves' tables */
         *disk.c.obj(.rodata .rodata.*) /* disk mode: main loop only */

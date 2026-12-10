@@ -1,6 +1,8 @@
 /* Storage for the core and the sample library (jim/store.h, ADR 0009). Main loop only: JIM_COLD. */
 #include "jim/store.h"
 
+#include "song.h"
+
 #include "jim/gfx.h"
 #include "jim/hal.h"
 #include "jim/module.h"
@@ -472,8 +474,9 @@ JIM_COLD static void walk_step(void)
             continue;
         }
         if (stack[top].phase == 1 && !stack[top].path[0] &&
-            (jim_str_equal(name, "modules") || jim_str_equal(name, "system"))) {
-            stack[top].at++; /* ADR 0018: JimOS's module files and its seed record, never audio: not walked */
+            (jim_str_equal(name, "modules") || jim_str_equal(name, "system") || jim_str_equal(name, "tape"))) {
+            stack[top].at++; /* ADR 0018: JimOS's module files and its seed record, never audio: not walked; E302:
+                              * nor the multitrack's song (thousands of chunks, no file a sample) */
             continue;
         }
         if (stack[top].phase == 1) { /* a directory: walked now, this one's next entry after it */
@@ -520,7 +523,11 @@ JIM_COLD void jim_samples_step(uint32_t now_ms)
     }
     walk.next_poll = now_ms + POLL_MS;
     jim_storage_info info;
-    if (jim_hal_storage_info(&info) != 0 || !info.ready || (walk.have && !walk.dirty && info.changes == walk.changes)) {
+    if (jim_hal_storage_info(&info) != 0 || !info.ready) {
+        return;
+    }
+    info.changes -= jim_song_own_changes(); /* E302: the tape's chunks aren't the library's (E301: a walk a chunk) */
+    if (walk.have && !walk.dirty && info.changes == walk.changes) {
         return;
     }
     walk.walking = 1; /* from the root, into the index not shown */

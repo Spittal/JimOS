@@ -15,7 +15,7 @@ static uint64_t state[512];
 static q31 track_data[MAX_TRACKS][BLOCK];
 static q31 *tracks[MAX_TRACKS];
 static jim_tracks_status lent; /* the tracks service's state (E285) */
-static const jim_tracks_service lent_service = { &lent };
+static const jim_tracks_service lent_service = { .state = &lent };
 static q31 live_l[BLOCK], live_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
 static uint32_t seed;
 static jim_rgb565 pixels[320 * 160];
@@ -154,7 +154,7 @@ static void test_with_the_tape(void)
     start(JIM_TAPE_TRACKS);
     const jim_module_config ca = { .max_frames = BLOCK, .bulk = pool_a, .bulk_bytes = sizeof pool_a };
     static jim_tracks_status tape_lent; /* the second tape's: its tracks lent, into the mixer's buffers */
-    static const jim_tracks_service tape_service = { &tape_lent };
+    static const jim_tracks_service tape_service = { .state = &tape_lent };
     tape_lent.count = tape_lent.lent = JIM_TAPE_TRACKS;
     for (unsigned t = 0; t < JIM_TAPE_TRACKS; t++) {
         tape_lent.track[t] = tracks[t];

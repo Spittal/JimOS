@@ -12616,6 +12616,37 @@ column.
 Not measured here: the album recording while the tape records; a nearly full drive (the store collects before it
 writes when free blocks are near the reserve); the mount with a full tape. Stage 3.
 
+## E302: The song on the storage: the core's side, and the tracks service's requests (2026-12-09, tape6 lane)
+
+**Question.** E301's design, the core's half: can the multitrack's chunks and table be kept on the storage through
+the store's existing calls, a short step a main-loop pass, so that a power cut at any flash operation leaves a whole
+song?
+
+**What was built.** `core/os/src/song.c` (the main loop's; SDRAM on the unit): files `tape/NN/CCCC` (the chunk's
+number in hex, 256 names a folder) and `tape/table`; a queue of sixteen requests, the head carried out a step a pass:
+a read of 8 KB (32 KB urgent), or one write, or one removal. The tracks service (ADR 0020) gives them to the
+multitrack alone, and only where there is storage: state `song` (ready, the table's size, room, `asked`, `done`,
+eight results) and requests `fetch`, `keep`, `commit`, `table`, each naming a place by its offset in the
+multitrack's own big memory, so nothing of an isolated module's is trusted as a pointer. An isolated multitrack's
+go through its call's queue of asks. The chunks a table drops are removed after it (one a pass). A multitrack put
+or taken away, or the files given to a computer (disk mode), answers what waits with -1; disk mode isn't entered
+while the song is busy. The sample library and the modules scan no longer start again at each chunk (E301: a
+20 to 32 ms pass a file): the song counts its own changes and they subtract them, and the library doesn't walk
+`tape/`.
+
+**Result (the host's tests; `tests/test_song.c` over the unit's own store, yaffs_fs.c, on a NAND in memory).**
+- Kept and read back after a restart, chunk for chunk and the table; what the storage hasn't reads as zeros.
+- A fetch of 131,328 bytes takes 17 steps (5 urgent): the loop is never held for a chunk.
+- The power cut at each of the 78 flash operations of {a new chunk, a chunk kept again longer, a table naming them
+  and dropping another, the removal}: after 49 the old table with all its chunks as they were, after 30 the new
+  with all of its. Never a table naming a chunk that isn't there or holds other sound.
+- A full storage: the chunk is answered -1 in the same pass, the song there stays whole. A slow one (the store's
+  queue full): asked again each pass, kept when there is room. One that never drains: -1 after three seconds, and
+  the request behind it is carried out. A chunk with two wrong bits in a page: -1 and silence, never wrong sound.
+- `tests/test_services.c`: only a multitrack is given the song; another module's forged ask is carried nowhere.
+
+No cycle figure yet: the steps' cost on the unit is E301's (an 8 KB read 1.4 ms, a 128 KB write call 5.7 ms).
+
 ## E321: A scaffold for every type an author writes (2026-12-09, author-experience lane)
 
 **The question.** `jimos module new NAME --kind` wrote a synth, an effect or a master secondary. An author of a

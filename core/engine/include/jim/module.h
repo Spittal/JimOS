@@ -271,8 +271,53 @@ typedef struct jim_tracks_status {
     uint8_t reserved[2];
     q31 *track[JIM_TRACKS_MAX];
 } jim_tracks_status;
+/* The song (E302; docs/plans/tape.md, "The six-minute tape: the design"): what a multitrack keeps on the storage, as
+ * numbered chunks and one table, in a folder that is the core's. The multitrack's big memory (config.bulk) is then a
+ * window on it: the core moves chunks between the two when asked, in the main loop, and the audio path only ever
+ * reads and writes the memory. The multitrack's alone: `song` is null for every other module, and where the platform
+ * has no storage (the memory is then all there is).
+ *   ready        1 once the storage is mounted and the song's folder read (0 while it mounts, and during disk mode)
+ *   table_bytes  the table's size as the storage has it; 0: no song yet
+ *   chunks       chunk numbers are 0 to chunks - 1
+ *   chunk_max    the most bytes a chunk may have
+ *   room_kb      what the storage can still take, in KB (what it keeps in reserve left out)
+ *   asked, done  requests taken and carried out, counted from the start, in order; request n's answer is
+ *                result[n % JIM_SONG_RESULTS] once done > n: the bytes moved, or -1 (the storage refused: full, or
+ *                failing)
+ * The requests name a place in the module's own big memory by its offset `at`. Each is taken or refused (sixteen are
+ * waiting, the song isn't ready, the place isn't inside the memory, a number out of range, or asked from the audio
+ * path: ask from background()), and carried out later, a short step a main-loop pass, in the order asked. A request
+ * taken is `asked` going up by one, and its number is what `asked` was: an isolated module is answered 0 before the
+ * core has decided, so ask one a call and read `asked` at the next. The memory a request names is the core's to read
+ * or write until it is done:
+ *   fetch   chunk `chunk`'s first `bytes` bytes into memory, zeros where the storage has none (`urgent`: sooner, in
+ *           bigger steps)
+ *   keep    memory's `bytes` bytes to the storage as chunk `chunk`, replacing it
+ *   commit  the table (`bytes` bytes, at most JIM_SONG_TABLE_MAX), after every keep asked before it; then every
+ *           stored chunk whose bit isn't set in the bitmap at `used_at` (chunks / 8 bytes, chunk n bit n & 7 of byte
+ *           n >> 3) is removed
+ *   table   the table read back, at most `max` bytes
+ * So a song on the storage is always whole: a table is written after the chunks it names and before the ones it
+ * dropped are removed. */
+#define JIM_SONG_RESULTS 8u
+#define JIM_SONG_CHUNKS 32768u
+#define JIM_SONG_CHUNK_MAX (256u * 1024u)
+#define JIM_SONG_TABLE_MAX (64u * 1024u)
+typedef struct jim_tracks_song {
+    volatile uint8_t ready;
+    uint8_t reserved[3];
+    uint32_t chunks, chunk_max;
+    volatile uint32_t table_bytes, room_kb;
+    volatile uint32_t asked, done;
+    volatile int32_t result[JIM_SONG_RESULTS];
+} jim_tracks_song;
 typedef struct jim_tracks_service {
     const jim_tracks_status *state;
+    const jim_tracks_song *song;
+    int (*fetch)(const struct jim_tracks_service *tracks, uint32_t chunk, uint32_t at, uint32_t bytes, int urgent);
+    int (*keep)(const struct jim_tracks_service *tracks, uint32_t chunk, uint32_t at, uint32_t bytes);
+    int (*commit)(const struct jim_tracks_service *tracks, uint32_t at, uint32_t bytes, uint32_t used_at);
+    int (*table)(const struct jim_tracks_service *tracks, uint32_t at, uint32_t max);
 } jim_tracks_service;
 
 /* The album (capability "album"): a recorder's memory as a ring over a recording longer than it (full-length album

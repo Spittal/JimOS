@@ -22,7 +22,7 @@ static q31 in_l[BLOCK], in_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
 static q31 data[JIM_TAPE_TRACKS][BLOCK];
 static q31 *tracks[JIM_TAPE_TRACKS];
 static jim_tracks_status lent; /* the tracks service's state (E285) */
-static const jim_tracks_service lent_service = { &lent };
+static const jim_tracks_service lent_service = { .state = &lent };
 
 static void send(uint8_t type, uint8_t param, int down, int shift)
 {

@@ -28,6 +28,12 @@ void jim_hal_log(jim_log_level level, const char *module, const char *text)
     (void)text;
 }
 
+/* jim/hal.h's disk mode, which song.c asks of (the library asks it which changes were the tape's): off */
+void jim_hal_disk_info(jim_disk_info *out)
+{
+    memset(out, 0, sizeof *out);
+}
+
 static void ticks(uint32_t n)
 {
     for (uint32_t i = 0; i < n; i++) {

@@ -270,6 +270,24 @@ const jim_motion *jim_audio_motion(void)
     return &the_motion;
 }
 
+/* song.c's, recorded: tests/test_song.c tests the files themselves */
+jim_tracks_song jim_service_song;
+static struct {
+    unsigned calls;
+    uint32_t op, chunk, at, bytes, extra;
+} song_asked;
+int jim_song_ask(uint32_t op, uint32_t chunk, uint32_t at, uint32_t bytes, uint32_t extra)
+{
+    song_asked.calls++;
+    song_asked.op = op;
+    song_asked.chunk = chunk;
+    song_asked.at = at;
+    song_asked.bytes = bytes;
+    song_asked.extra = extra;
+    jim_service_song.asked++;
+    return 0;
+}
+
 static int hal_storage = 1; /* the platform has storage */
 int jim_hal_storage_info(jim_storage_info *out)
 {
@@ -1910,6 +1928,88 @@ static void play_style_shapes_isolated(void)
     CHECK_EQ_I(jim_services_request(&voice_page, &(jim_action){ JIM_ACTION_HOST_PLAY_STYLE_ALL, 0, 0, 0 }), -1);
 }
 
+/* E302: the song is the multitrack's alone, and only where there is storage: every other module that declares the
+ * tracks reads them and has nothing to ask. Its requests go to the song's queue, never from the audio path; isolated,
+ * through its call's queue of asks, where only a multitrack's are carried out. */
+static void the_song_is_the_multitracks(void)
+{
+    static const jim_module tape = { .abi_version = JIM_MODULE_ABI_VERSION, .kind = JIM_MODULE_TAPE,
+                                     .id = "com.example.tape", .name = "tape" };
+    fresh();
+    caps = JIM_MODFILE_CAP_TRACKS;
+    hal_storage = 1;
+    jim_module_config reader = { 0 }, c = { 0 };
+    jim_services_config(&hum, &reader);
+    CHECK(reader.tracks && reader.tracks->state == &jim_service_tracks);
+    CHECK(reader.tracks->song == 0 && reader.tracks->fetch == 0 && reader.tracks->keep == 0 &&
+          reader.tracks->commit == 0 && reader.tracks->table == 0);
+    jim_services_config(&tape, &c);
+    CHECK(c.tracks && c.tracks->song == &jim_service_song);
+    song_asked.calls = 0;
+    CHECK_EQ_I(c.tracks->fetch(c.tracks, 7, 4096, 1000, 1), 0);
+    CHECK(song_asked.calls == 1 && song_asked.op == JIM_SONG_FETCH && song_asked.chunk == 7 &&
+          song_asked.at == 4096 && song_asked.bytes == 1000 && song_asked.extra == 1);
+    CHECK_EQ_I(c.tracks->keep(c.tracks, 8, 16, 2000), 0);
+    CHECK(song_asked.calls == 2 && song_asked.op == JIM_SONG_KEEP && song_asked.chunk == 8 && song_asked.at == 16 &&
+          song_asked.bytes == 2000);
+    CHECK_EQ_I(c.tracks->commit(c.tracks, 32, 300, 8192), 0);
+    CHECK(song_asked.calls == 3 && song_asked.op == JIM_SONG_COMMIT && song_asked.at == 32 &&
+          song_asked.bytes == 300 && song_asked.extra == 8192);
+    CHECK_EQ_I(c.tracks->table(c.tracks, 64, 500), 0);
+    CHECK(song_asked.calls == 4 && song_asked.op == JIM_SONG_TABLE && song_asked.at == 64 && song_asked.bytes == 500);
+    in_audio_path = 1;
+    CHECK_EQ_I(c.tracks->fetch(c.tracks, 7, 4096, 1000, 0), -1);
+    CHECK_EQ_I(c.tracks->keep(c.tracks, 8, 16, 2000), -1);
+    CHECK_EQ_I(c.tracks->commit(c.tracks, 32, 300, 8192), -1);
+    CHECK_EQ_I(c.tracks->table(c.tracks, 64, 500), -1);
+    in_audio_path = 0;
+    CHECK_EQ_I(song_asked.calls, 4);
+    /* isolated: asked, carried out after the call */
+    jim_services_isolated(&tape, &c);
+    CHECK(c.tracks->state == &jim_service_tracks_lent && c.tracks->song == &jim_service_song);
+    CHECK_EQ_I(c.tracks->fetch(c.tracks, 7, 4096, 1000, 1), -1); /* no main-loop call in progress */
+    asks_open = 1;
+    CHECK_EQ_I(c.tracks->fetch(c.tracks, 9, 4096, 1000, 1), 0);
+    CHECK_EQ_I(c.tracks->keep(c.tracks, 10, 16, 2000), 0);
+    CHECK_EQ_I(song_asked.calls, 4);
+    asks_carried(&tape);
+    CHECK(song_asked.calls == 6 && song_asked.op == JIM_SONG_KEEP && song_asked.chunk == 10 && song_asked.at == 16 &&
+          song_asked.bytes == 2000);
+    asks_open = 1;
+    CHECK_EQ_I(c.tracks->fetch(c.tracks, 9, 4096, 1000, 1), 0);
+    asks_carried(&tape);
+    CHECK(song_asked.calls == 7 && song_asked.op == JIM_SONG_FETCH && song_asked.chunk == 9 &&
+          song_asked.at == 4096 && song_asked.bytes == 1000 && song_asked.extra == 1);
+    asks_open = 1;
+    CHECK_EQ_I(c.tracks->commit(c.tracks, 32, 300, 8192), 0);
+    CHECK_EQ_I(c.tracks->table(c.tracks, 64, 500), 0);
+    asks_carried(&tape);
+    CHECK(song_asked.calls == 9 && song_asked.op == JIM_SONG_TABLE && song_asked.at == 64 && song_asked.bytes == 500);
+    /* forged: another kind of module's queue, or one that doesn't declare the tracks */
+    asks[0] = (jim_ask){ JIM_ASK_SONG_KEEP, "", (void *)(uintptr_t)16, 3, 100 };
+    asks_used = 1;
+    asks_carried(&hum);
+    CHECK_EQ_I(song_asked.calls, 9);
+    caps = JIM_MODFILE_CAP_STORAGE;
+    asks[0] = (jim_ask){ JIM_ASK_SONG_KEEP, "", (void *)(uintptr_t)16, 3, 100 };
+    asks_used = 1;
+    asks_carried(&tape);
+    CHECK_EQ_I(song_asked.calls, 9);
+    /* no storage here: the multitrack has its tracks and no song */
+    caps = JIM_MODFILE_CAP_TRACKS;
+    hal_storage = 0;
+    jim_module_config bare = { 0 };
+    jim_services_config(&tape, &bare);
+    CHECK(bare.tracks && bare.tracks->song == 0 && bare.tracks->fetch == 0);
+    jim_services_isolated(&tape, &bare);
+    CHECK(bare.tracks->state == &jim_service_tracks_lent && bare.tracks->song == 0 && bare.tracks->fetch == 0);
+    asks[0] = (jim_ask){ JIM_ASK_SONG_KEEP, "", (void *)(uintptr_t)16, 3, 100 };
+    asks_used = 1;
+    asks_carried(&tape);
+    CHECK_EQ_I(song_asked.calls, 9);
+    hal_storage = 1;
+}
+
 int main(void)
 {
     RUN(play_style_shapes_are_checked);
@@ -1947,5 +2047,6 @@ int main(void)
     RUN(storage_forged_asks_are_refused);
     RUN(samples_and_motion_only_with_their_capabilities);
     RUN(samples_isolated_are_asked_and_bounded);
+    RUN(the_song_is_the_multitracks);
     return test_summary();
 }

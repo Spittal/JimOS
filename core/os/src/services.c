@@ -21,6 +21,7 @@
 
 #include "memory.h"
 #include "modstore.h"
+#include "song.h"
 #include "jim/store.h"
 #include "jim/ui.h"
 
@@ -387,8 +388,61 @@ static const jim_radio_service iso_radio_table = { &jim_service_radio, iso_radio
 static const jim_power_service power_table = { &jim_service_power };
 static const jim_time_service time_table = { &jim_service_time };
 static const jim_output_service output_table = { &jim_service_output };
-static const jim_tracks_service tracks_table = { &jim_service_tracks };
-static const jim_tracks_service iso_multitrack_table = { &jim_service_tracks_lent };
+/* E302: the song, the multitrack's alone: its chunks and table on the storage, moved to and from its own big memory
+ * (song.c). A privileged multitrack's requests go straight to the song's queue; an isolated one's through its call's
+ * queue of asks, where the core checks who asks (jim_services_ask). */
+JIM_COLD static int song_fetch(const jim_tracks_service *t, uint32_t chunk, uint32_t at, uint32_t bytes, int urgent)
+{
+    return t->song && !jim_audio_in_path() ? jim_song_ask(JIM_SONG_FETCH, chunk, at, bytes, urgent != 0) : -1;
+}
+
+JIM_COLD static int song_keep(const jim_tracks_service *t, uint32_t chunk, uint32_t at, uint32_t bytes)
+{
+    return t->song && !jim_audio_in_path() ? jim_song_ask(JIM_SONG_KEEP, chunk, at, bytes, 0) : -1;
+}
+
+JIM_COLD static int song_commit(const jim_tracks_service *t, uint32_t at, uint32_t bytes, uint32_t used_at)
+{
+    return t->song && !jim_audio_in_path() ? jim_song_ask(JIM_SONG_COMMIT, 0, at, bytes, used_at) : -1;
+}
+
+JIM_COLD static int song_table(const jim_tracks_service *t, uint32_t at, uint32_t max)
+{
+    return t->song && !jim_audio_in_path() ? jim_song_ask(JIM_SONG_TABLE, 0, at, max, 0) : -1;
+}
+
+JIM_COLD static int iso_song_fetch(const jim_tracks_service *t, uint32_t chunk, uint32_t at, uint32_t bytes, int urgent)
+{
+    return t->song && chunk < JIM_SONG_CHUNKS &&
+                   jim_isolate_ask(JIM_ASK_SONG_FETCH, 0, (void *)(uintptr_t)at, chunk | (urgent ? 1u << 31 : 0u),
+                                   bytes) == JIM_ASKED ? 0 : -1;
+}
+
+JIM_COLD static int iso_song_keep(const jim_tracks_service *t, uint32_t chunk, uint32_t at, uint32_t bytes)
+{
+    return t->song && jim_isolate_ask(JIM_ASK_SONG_KEEP, 0, (void *)(uintptr_t)at, chunk, bytes) == JIM_ASKED ? 0 : -1;
+}
+
+JIM_COLD static int iso_song_commit(const jim_tracks_service *t, uint32_t at, uint32_t bytes, uint32_t used_at)
+{
+    return t->song && jim_isolate_ask(JIM_ASK_SONG_COMMIT, 0, (void *)(uintptr_t)at, used_at, bytes) == JIM_ASKED ? 0
+                                                                                                                 : -1;
+}
+
+JIM_COLD static int iso_song_table(const jim_tracks_service *t, uint32_t at, uint32_t max)
+{
+    return t->song && jim_isolate_ask(JIM_ASK_SONG_TABLE, 0, (void *)(uintptr_t)at, 0, max) == JIM_ASKED ? 0 : -1;
+}
+
+/* Four tables: who only reads the tracks, and the multitrack (which writes them) where there is no storage; the
+ * multitrack with the song; and the multitrack isolated, the same two. */
+static const jim_tracks_service tracks_table = { &jim_service_tracks, 0, 0, 0, 0, 0 };
+static const jim_tracks_service multitrack_song_table = { &jim_service_tracks, &jim_service_song, song_fetch, song_keep,
+                                                          song_commit, song_table };
+static const jim_tracks_service iso_multitrack_table = { &jim_service_tracks_lent, 0, 0, 0, 0, 0 };
+static const jim_tracks_service iso_multitrack_song_table = { &jim_service_tracks_lent, &jim_service_song,
+                                                              iso_song_fetch, iso_song_keep, iso_song_commit,
+                                                              iso_song_table };
 static const jim_album_service album_table = { &jim_service_album };
 
 static given_t *given_of(const jim_module *m);
@@ -573,6 +627,24 @@ JIM_COLD void jim_services_ask(const jim_module *who, const jim_ask *ask)
         }
         if (curve ? jim_curve_ok(p) : jim_tuning_ok(p)) {
             (void)(curve ? jim_audio_play_curve(p) : jim_audio_play_tuning(p));
+        }
+        return;
+    }
+    if (ask->op >= JIM_ASK_SONG_FETCH && ask->op <= JIM_ASK_SONG_TABLE) { /* E302: the multitrack's song */
+        if (!(caps & JIM_MODFILE_CAP_TRACKS) || who->kind != JIM_MODULE_TAPE || !has_storage()) {
+            return; /* not the multitrack's, or it was given no song: the queue forged */
+        }
+        /* The place is an offset into the multitrack's big memory, which song.c holds and checks against: nothing
+         * of the module's is trusted as a pointer. */
+        const uint32_t at = (uint32_t)(uintptr_t)p;
+        if (ask->op == JIM_ASK_SONG_FETCH) {
+            (void)jim_song_ask(JIM_SONG_FETCH, ask->a & 0x7FFFFFFFu, at, ask->b, ask->a >> 31);
+        } else if (ask->op == JIM_ASK_SONG_KEEP) {
+            (void)jim_song_ask(JIM_SONG_KEEP, ask->a, at, ask->b, 0);
+        } else if (ask->op == JIM_ASK_SONG_COMMIT) {
+            (void)jim_song_ask(JIM_SONG_COMMIT, 0, at, ask->b, ask->a);
+        } else {
+            (void)jim_song_ask(JIM_SONG_TABLE, 0, at, ask->b, 0);
         }
         return;
     }
@@ -827,7 +899,8 @@ JIM_COLD void jim_services_config(const jim_module *m, jim_module_config *config
     config->motion = caps & JIM_MODFILE_CAP_MOTION ? jim_audio_motion() : 0;
     /* E285: the multitrack's tracks, to whoever declares them (the multitrack writes them, the others read); the
      * album's ring to a recorder (its big memory is the ring: audio.c) */
-    config->tracks = caps & JIM_MODFILE_CAP_TRACKS ? &tracks_table : 0;
+    config->tracks = !(caps & JIM_MODFILE_CAP_TRACKS) ? 0
+                     : m->kind == JIM_MODULE_TAPE && has_storage() ? &multitrack_song_table : &tracks_table;
     config->album = (caps & JIM_MODFILE_CAP_ALBUM) && m->kind == JIM_MODULE_RECORDER ? &album_table : 0;
     if (config->motion && !jim_services_motion(m) && motion_count < MOTION) {
         motion_given[motion_count++] = m;
@@ -843,7 +916,7 @@ JIM_COLD void jim_services_isolated(const jim_module *m, jim_module_config *conf
     }
     config->samples = own && config->samples ? &own->samples : 0; /* E272: the library, asked the same way */
     if (config->tracks && m->kind == JIM_MODULE_TAPE) { /* E285: the one that writes them: lent in its call's exchange */
-        config->tracks = &iso_multitrack_table;
+        config->tracks = config->tracks->song ? &iso_multitrack_song_table : &iso_multitrack_table;
     }
     config->radio = config->radio ? &iso_radio_table : 0;
     config->input = config->input ? &iso_input_table : 0;

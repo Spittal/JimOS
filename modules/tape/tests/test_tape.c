@@ -15,7 +15,7 @@
 static uint64_t state[JIM_TAPE_STATE_BYTES / 8u];
 static int16_t pool[POOL];
 static jim_tracks_status lent; /* the tracks service's state (E285): `lent` 0 but where a test lends the tracks */
-static const jim_tracks_service lent_service = { &lent };
+static const jim_tracks_service lent_service = { .state = &lent };
 static q31 in_l[BLOCK], in_r[BLOCK], out_l[BLOCK], out_r[BLOCK];
 static jim_rgb565 pixels[320 * 160];
 static int32_t ramp; /* the input: a rising count, so order and direction show in what is recorded */

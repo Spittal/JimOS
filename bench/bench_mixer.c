@@ -36,7 +36,7 @@ static int bench(const char *label, int set, int moving)
         state_memory[i] = 0;
     }
     static jim_tracks_status lent; /* the tracks service's state (E285), as the core has it while it mixes */
-    static const jim_tracks_service service = { &lent };
+    static const jim_tracks_service service = { .state = &lent };
     lent.count = lent.lent = TRACKS;
     for (uint32_t t = 0; t < TRACKS; t++) {
         lent.track[t] = tracks[t];

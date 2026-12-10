@@ -12,6 +12,7 @@
 #include "log.h"
 #include "services.h"
 #include "modules.h"
+#include "song.h"
 #include "jim/store.h"
 
 #include "arena.h"
@@ -723,7 +724,9 @@ JIM_COLD static void follow_clock(void)
 /* What a module at `unit` is given at init (ADR 0007, 0009). */
 JIM_COLD static jim_module_config config_for(unsigned unit, const jim_module *e, void *bulk, uint32_t bulk_bytes)
 {
-    (void)unit; /* ABI 7: what a module is given follows what it declares, not its slot */
+    if (unit == JIM_UNIT_TAPE) {
+        jim_song_reset(); /* E302: a multitrack starting: what the last one asked of the song is dropped */
+    }
     const jim_module_config config = {
         .max_frames = JIM_OS_AUDIO_MAX, .bulk = bulk, .bulk_bytes = bulk_bytes,
         .idle_scratch = idle_scratch, .idle_scratch_bytes = idle_scratch_bytes,

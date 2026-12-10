@@ -182,6 +182,18 @@ if(JIM_TARGET STREQUAL "host")
     set_tests_properties(test_store PROPERTIES LABELS unit TIMEOUT 300)
 endif()
 
+# The song on the storage (E302; core/os/src/song.c): the multitrack's chunks and table over the unit's storage on a
+# NAND in memory, power cuts included. Host only.
+if(JIM_TARGET STREQUAL "host")
+    add_executable(test_song test_song.c ../platform/op1/src/store_nand.c ../platform/op1/src/yaffs_fs.c
+                   ../platform/op1/src/yaffs_format.c support/nand_ram.c support/test.c support/test_io_host.c)
+    target_compile_definitions(test_song PRIVATE JIM_TEST_HOST)
+    target_include_directories(test_song PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/platform/op1/src)
+    target_link_libraries(test_song PRIVATE jim_os jim_gfx)
+    add_test(NAME test_song COMMAND test_song)
+    set_tests_properties(test_song PROPERTIES LABELS unit TIMEOUT 300)
+endif()
+
 
 # Disk mode's disk (docs/plans/disk-mode.md): the FAT16 volume over the filesystem, a computer's changes, the commit.
 if(JIM_TARGET STREQUAL "host")

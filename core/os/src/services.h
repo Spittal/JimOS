@@ -68,6 +68,10 @@ enum {
     JIM_ASK_SAMPLES_READ,     /* text: the path; p: where to; a: the frame; b: bytes at most */
     JIM_ASK_PLAY_CURVE,       /* E292: p: a jim_curve of the module's (the play-style service's set_curve) */
     JIM_ASK_PLAY_TUNING,      /* p: a jim_tuning of the module's */
+    JIM_ASK_SONG_FETCH,       /* E302: the tracks service's song. p: the offset `at`; a: the chunk, bit 31 urgent; b: bytes */
+    JIM_ASK_SONG_KEEP,        /* p: at; a: the chunk; b: bytes */
+    JIM_ASK_SONG_COMMIT,      /* p: at; a: used_at; b: bytes */
+    JIM_ASK_SONG_TABLE,       /* p: at; b: max */
 };
 #define JIM_ASK_TEXT 96u /* JIM_SAMPLE_PATH_MAX */
 typedef struct jim_ask {

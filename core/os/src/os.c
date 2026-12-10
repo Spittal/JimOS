@@ -14,6 +14,7 @@
 #include "services.h"
 #include "modules.h"
 #include "signal.h"
+#include "song.h"
 #include "state.h"
 #include "jim/store.h"
 #include "jim/dsp/drum_env.h"
@@ -2128,7 +2129,9 @@ static int settings_input(const jim_input *event)
     }
     if (storage.open && event->kind == JIM_INPUT_KEY_DOWN && event->id == JIM_KEY_T3) { /* disk mode (guide p. 40) */
         jim_live_save(); /* the setup as it is, before the computer has the files */
-        if (jim_hal_disk_mode(1) == 0) {
+        if (jim_song_busy()) { /* E302: the tape's chunks are still on their way to the storage: in a moment */
+            jim_hal_log(JIM_LOG_INFO, "settings", "disk mode: the tape is saving");
+        } else if (jim_hal_disk_mode(1) == 0) {
             disk.on = 1;
             disk.asked = 0;
             jim_hal_disk_info(&disk.info);
@@ -3134,6 +3137,12 @@ void jim_os_tick(uint32_t now_ms)
     }
     jim_os_pass_mark("state");
     jim_audio_album();
+    { /* E302: the multitrack's song on the storage: a step, into and out of its big memory */
+        uint32_t bytes = 0;
+        const void *bulk = jim_os_slot_bulk(JIM_UNIT_TAPE, 0, &bytes);
+        jim_song_memory((uint8_t *)(uintptr_t)bulk, bulk ? bytes : 0u);
+        jim_song_step(now_ms);
+    }
     jim_os_pass_mark("album");
     jim_samples_step(now_ms); /* E139: the sample library walks the drive, a step a pass */
     jim_os_pass_mark("library");
