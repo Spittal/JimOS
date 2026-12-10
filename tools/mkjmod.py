@@ -188,7 +188,8 @@ TYPES = {
         calls="`init`, `handle_event`, `process`, `background`; `draw`."),
     "clock": dict(
         what="The tempo's page and the click: it asks the transport for the tempo.",
-        place="The tempo key. The first installed fills the place.",
+        place="The tempo key. Shift + tempo: the clock modules to choose from, and `none` (E336). The first "
+              "installed fills the place until another is chosen.",
         keys={},
         capabilities=("transport",),
         calls="`init`, `handle_event`, `process` (the click); `draw` or the kit's blocks."),

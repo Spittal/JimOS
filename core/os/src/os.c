@@ -194,15 +194,16 @@ enum { VIEW_PAGE, VIEW_LIST, VIEW_ADD, VIEW_CONFIRM };
 /* ADR 0009: pages over a mode's: T2's expression (E283); the sequencer key's note effect, and shift + it the list of them; the
  * tempo key's clock; the mic key's input module (the library); the COM key's recorder (album). The slot lists (the
  * owner, 2026-12-04: one list for each kind of module a key holds): shift + tape the multitracks, shift + mic the
- * inputs, shift + COM the recorders. A mode key leaves. In mixer mode (E300, the owner, 2026-12-09; E332: the type
+ * inputs, shift + COM the recorders, shift + tempo the clocks (E336). A mode key leaves. In mixer mode (E300, the owner, 2026-12-09; E332: the type
  * `master`): T2 the master (the master's place 0: empty until one is chosen), shift + T1 the mixers, shift + T2 the
  * master modules and "none": shift + a T key is the list of modules for that key's place, everywhere (E280). */
 enum { OVER_NONE, OVER_STYLE, OVER_NOTE, OVER_NOTE_LIST, OVER_TEMPO, OVER_INPUT, OVER_ALBUM, OVER_MASTER, OVER_TAPE_LIST,
-       OVER_INPUT_LIST, OVER_RECORDER_LIST, OVER_MIXER_LIST, OVER_MASTER_LIST, OVER_STYLE_LIST, OVER_ENGINE_LIST };
+       OVER_INPUT_LIST, OVER_RECORDER_LIST, OVER_MIXER_LIST, OVER_MASTER_LIST, OVER_STYLE_LIST, OVER_ENGINE_LIST,
+       OVER_CLOCK_LIST };
 static const char *const over_names[] = { "", "expression", "sequencer", "sequencers", "tempo", "input", "album",
                                           "master", "multitracks", "inputs", "recorders", "mixers",
-                                          "masters", "expressions", "engines" };
-#define IS_SLOT_LIST(o) ((o) >= OVER_TAPE_LIST && (o) <= OVER_ENGINE_LIST)
+                                          "masters", "expressions", "engines", "clocks" };
+#define IS_SLOT_LIST(o) ((o) >= OVER_TAPE_LIST && (o) <= OVER_CLOCK_LIST)
 
 static int clamp(int v, int lo, int hi)
 {
@@ -410,8 +411,8 @@ static jim_ui_key ui_key(unsigned mkey)
         [JIM_MKEY_S6] = JIM_UI_KEY_TRICK_DOTS, [JIM_MKEY_S7] = JIM_UI_KEY_M1, [JIM_MKEY_S8] = JIM_UI_KEY_M2,
         [JIM_MKEY_MIC] = JIM_UI_KEY_MIC, [JIM_MKEY_SEQ] = JIM_UI_KEY_SEQ,
     };
-    if (mkey == JIM_MKEY_MODE) {
-        return (jim_ui_key)(JIM_UI_KEY_SYNTH + os.mode);
+    if (mkey == JIM_MKEY_MODE) { /* the mode key; on the tempo page the tempo key (E336) */
+        return os.over == OVER_TEMPO ? JIM_UI_KEY_TEMPO : (jim_ui_key)(JIM_UI_KEY_SYNTH + os.mode);
     }
     return mkey < JIM_MKEY_COUNT ? (jim_ui_key)keys[mkey] : JIM_UI_KEY_NONE;
 }
@@ -435,14 +436,18 @@ static int module_hints(const jim_controls *m, jim_ui_hint *h, int max)
         }
     }
     int tape_key = 0;
+    /* shift + the tape key is the shell's (the multitracks), whatever the tape module says of it; on the tempo page,
+     * shift + the tempo key (the clocks, E336) */
+    const char *shell_list = os.mode == MODE_MULTITRACK && !os.over ? "multitracks"
+                             : os.over == OVER_TEMPO               ? "clocks"
+                                                                   : 0;
     for (const jim_key_help *k = m->key_help; k && (k->text || k->shifted) && n < max; k++) {
-        /* shift + the tape key is the shell's (the multitracks), whatever the tape module says of it */
-        const int shell_shift = os.mode == MODE_MULTITRACK && !os.over && k->key == JIM_MKEY_MODE;
+        const int shell_shift = shell_list && k->key == JIM_MKEY_MODE;
         tape_key |= shell_shift;
-        h[n++] = jim_ui_key_hint(ui_key(k->key), k->text, shell_shift ? "multitracks" : k->shifted);
+        h[n++] = jim_ui_key_hint(ui_key(k->key), k->text, shell_shift ? shell_list : k->shifted);
     }
-    if (os.mode == MODE_MULTITRACK && !os.over && !tape_key && n < max) {
-        h[n++] = jim_ui_key_hint(JIM_UI_KEY_TAPE, 0, "multitracks");
+    if (shell_list && !tape_key && n < max) {
+        h[n++] = jim_ui_key_hint(os.over == OVER_TEMPO ? JIM_UI_KEY_TEMPO : JIM_UI_KEY_TAPE, 0, shell_list);
     }
     for (unsigned i = 0; m->help && i < JIM_HELP_LINES && n < max; i++) {
         if (m->help[i]) {
@@ -740,17 +745,20 @@ static void __attribute__((noinline)) draw_no_style(const jim_canvas *c)
     }
 }
 
-/* T2 in mixer mode with master modules installed and none chosen (E300): the place is empty, as an empty chain's
- * page (E104): what it is, and shift + T2 for the list, the only way to choose one. */
-static void __attribute__((noinline)) draw_no_master(const jim_canvas *c)
+/* T2 in mixer mode with master modules installed and none chosen (E300), or the tempo key with clocks installed and
+ * none chosen (E336): the place is empty, as an empty chain's page (E104): what it is, and shift + the key for the
+ * list, the only way to choose one. */
+static void __attribute__((noinline)) draw_none_chosen(const jim_canvas *c)
 {
-    jim_ui_bar(c, over_names[OVER_MASTER], "none", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
+    const int clock = os.over == OVER_TEMPO;
+    jim_ui_bar(c, over_names[os.over], "none", (int)jim_signal_get(JIM_SIGNAL_BATTERY),
                (int)jim_signal_get(JIM_SIGNAL_CHARGING), 0, 0);
-    const jim_ui_hint how[] = { jim_ui_key_hint(JIM_UI_KEY_T2, 0, "master list") };
-    jim_ui_empty(c, "no master", how, 1);
+    const jim_ui_hint how[] = { clock ? jim_ui_key_hint(JIM_UI_KEY_TEMPO, 0, "clock list")
+                                      : jim_ui_key_hint(JIM_UI_KEY_T2, 0, "master list") };
+    jim_ui_empty(c, clock ? "no clock" : "no master", how, 1);
     if (os.help) {
-        jim_ui_hint hints[4];
-        over_help(c, over_names[OVER_MASTER], hints, shell_t_hints(hints, 0, 4));
+        jim_ui_hint hints[4] = { how[0] };
+        over_help(c, over_names[os.over], hints, clock ? 1 : shell_t_hints(hints, 0, 4));
     }
 }
 
@@ -797,7 +805,7 @@ static const struct {
     const char *title, *empty, *click;
     uint8_t kind, unit, key, fixed; /* the modules' kind, the slot's unit, the key's mark, the rows before them */
     const char *key_text;
-} slot_lists[7] = {
+} slot_lists[8] = {
     { "multitracks", "no multitracks installed", "use it", JIM_MODULE_TAPE, JIM_UNIT_TAPE, JIM_UI_KEY_TAPE, 0,
       "the tape" },
     { "inputs", "no inputs installed", "use it", JIM_MODULE_INPUT, JIM_UNIT_INPUT, JIM_UI_KEY_MIC, 0, "monitor" },
@@ -813,8 +821,11 @@ static const struct {
      * channel's engines, shift + T1: one chosen swaps the engine alone, the expression, effects and modulators kept
      * (a sound, shift + 1-8, is loaded whole) */
     { "engines", "no engines installed", "use it", 0, 0, JIM_UI_KEY_T1, 0, "sound" },
+    /* E336 (the owner, 2026-12-10: "a shift + tempo list chooses the clock module, like every other place"): the
+     * clock modules after "none", shift + the tempo key from any mode */
+    { "clocks", "no clocks installed", "use it", JIM_MODULE_CLOCK, JIM_UNIT_CLOCK, JIM_UI_KEY_TEMPO, 1, "its page" },
 };
-enum { LIST_TAPES, LIST_INPUTS, LIST_RECORDERS, LIST_MIXERS, LIST_MASTER, LIST_STYLES, LIST_ENGINES };
+enum { LIST_TAPES, LIST_INPUTS, LIST_RECORDERS, LIST_MIXERS, LIST_MASTER, LIST_STYLES, LIST_ENGINES, LIST_CLOCKS };
 
 /* A slot list's place: its unit, the place in it, the kind it takes. */
 static jim_unit slot_unit(int l)
@@ -852,8 +863,8 @@ static unsigned slot_modules(int l, const jim_module **list)
     return jim_audio_catalogue_of(slot_kind(l), list, 16u);
 }
 
-/* The rows a slot list has before its `n` modules: the master modules' "none" (E300); none while nothing is
- * installed for it (the list is then its "none installed" page). */
+/* The rows a slot list has before its `n` modules: the master modules' and the clocks' "none" (E300, E336); none while
+ * nothing is installed for it (the list is then its "none installed" page). */
 static unsigned slot_fixed(int l, unsigned n)
 {
     return n ? slot_lists[l].fixed : 0u;
@@ -992,11 +1003,11 @@ static void slot_list_choose(void)
     if (os.list_row >= fixed + n) {
         return;
     }
-    if (os.list_row < fixed) { /* "none" (E300): the place emptied, and its page says so */
+    if (os.list_row < fixed) { /* "none" (E300, E336): the place emptied, and its page says so */
         if (jim_os_slot_module(slot_unit(l), slot_place(l)) && jim_os_put(slot_unit(l), slot_place(l), 0) != 0) {
             return;
         }
-        os.over = OVER_MASTER;
+        os.over = l == LIST_CLOCKS ? OVER_TEMPO : OVER_MASTER;
         return;
     }
     if (l == LIST_INPUTS) {
@@ -1024,7 +1035,7 @@ static void slot_list_choose(void)
         return;
     }
     os.over = l == LIST_RECORDERS ? OVER_ALBUM : l == LIST_MASTER ? OVER_MASTER
-              : l == LIST_STYLES ? OVER_STYLE : OVER_NONE;
+              : l == LIST_STYLES ? OVER_STYLE : l == LIST_CLOCKS ? OVER_TEMPO : OVER_NONE;
     if (l == LIST_MIXERS || l == LIST_ENGINES) { /* the mixer's page; E335: the engine's, the sound's T1 */
         os.view = VIEW_PAGE;
         os.page[l == LIST_MIXERS ? MODE_MASTER : os.mode] = PAGE_SOURCE;
@@ -1510,9 +1521,9 @@ static void draw_scene(const jim_canvas *c)
         draw_slot_list(c);
         return;
     }
-    if (os.over == OVER_MASTER && !jim_os_slot_module(JIM_UNIT_MASTER, 0) &&
-        kind_installed(JIM_MODULE_MASTER)) {
-        draw_no_master(c); /* E300: some installed, none chosen */
+    if ((os.over == OVER_MASTER && !jim_os_slot_module(JIM_UNIT_MASTER, 0) && kind_installed(JIM_MODULE_MASTER)) ||
+        (os.over == OVER_TEMPO && !jim_os_slot_module(JIM_UNIT_CLOCK, 0) && kind_installed(JIM_MODULE_CLOCK))) {
+        draw_none_chosen(c); /* E300, E336: some installed, none chosen */
         return;
     }
     if (os.over == OVER_NOTE && !jim_os_slot_module(mode_channel(os.mode), JIM_NOTE_PLACE) &&
@@ -2918,13 +2929,17 @@ void jim_os_input(const jim_input *event, uint32_t now_ms)
         }
     }
     if (os.shift && down && !os.settings && !os.help &&
-        (key == JIM_KEY_TAPE || key == JIM_KEY_MIC || key == JIM_KEY_USB)) {
+        (key == JIM_KEY_TAPE || key == JIM_KEY_MIC || key == JIM_KEY_USB || key == JIM_KEY_TEMPO)) {
         /* The slot lists (the owner, 2026-12-03 and 2026-12-04), from any mode: shift + tape the multitracks (in tape
-         * mode), shift + mic the inputs, shift + COM the recorders, over the page shown. Again: closed. */
+         * mode), shift + mic the inputs, shift + COM the recorders, shift + tempo the clocks (E336; the clock's own
+         * tap stays the tempo key alone), over the page shown. Again: closed. */
         if (key == JIM_KEY_TAPE && os.mode != MODE_MULTITRACK) {
             switch_mode(MODE_MULTITRACK);
         }
-        open_slot_list(key == JIM_KEY_TAPE ? OVER_TAPE_LIST : key == JIM_KEY_MIC ? OVER_INPUT_LIST : OVER_RECORDER_LIST);
+        open_slot_list(key == JIM_KEY_TAPE    ? OVER_TAPE_LIST
+                       : key == JIM_KEY_MIC   ? OVER_INPUT_LIST
+                       : key == JIM_KEY_TEMPO ? OVER_CLOCK_LIST
+                                              : OVER_RECORDER_LIST);
         os.dirty = 1;
         return;
     }

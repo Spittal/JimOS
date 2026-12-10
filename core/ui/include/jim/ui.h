@@ -227,6 +227,7 @@ typedef enum jim_ui_key {
     JIM_UI_KEY_COM,    /* the COM key (the recorders): a record */
     JIM_UI_KEY_BOUNCE, /* the tape's states: a bounce (out to in), an arrow turning back */
     JIM_UI_KEY_COUNT_IN, /* and the count-in, a metronome */
+    JIM_UI_KEY_TEMPO,    /* the tempo key (E336): the same metronome */
     JIM_UI_KEY_COUNT
 } jim_ui_key;
 void jim_ui_key_icon(const jim_canvas *c, int cx, int cy, jim_ui_key key);

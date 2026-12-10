@@ -50,7 +50,7 @@ type that uses services only, and says a line in the log:
 | `master` | the effect's code on the master, before its effects | mixer mode: shift + T2 |
 | `note` | a note effect: every note played, and a second note above it | synth or drum mode: shift + the sequencer key |
 | `modulator` | a triangle wave that moves another module's parameter | shift + T4: the modulators list |
-| `clock` | the tempo's page (the transport service) and a click on each beat | the tempo key, while it is the only clock installed |
+| `clock` | the tempo's page (the transport service) and a click on each beat | shift + tempo: the clocks |
 | `utility` | a page with no audio, counting an encoder's turns | settings (shift + help), utilities |
 | `synth-expression` | a page showing four of the synth channel's expression settings and asking for changes | synth mode: shift + T2 |
 | `drum-expression` | the same for the drum's dynamic envelope | drum mode: shift + T2 |
@@ -331,7 +331,7 @@ defaults filled in.
 | | |
 |---|---|
 | What it is | The tempo's page and the click: it asks the transport for the tempo. |
-| Its place and keys | The tempo key. The first installed fills the place. |
+| Its place and keys | The tempo key. Shift + tempo: the clock modules to choose from, and `none` (E336). The first installed fills the place until another is chosen. |
 | Settings of its own | none |
 | Capabilities it typically declares | `transport` |
 | What the core calls | `init`, `handle_event`, `process` (the click); `draw` or the kit's blocks. |

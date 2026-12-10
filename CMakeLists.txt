@@ -81,6 +81,7 @@ add_subdirectory(modules/status)  # ADR 0020: the example of the services, a uti
 add_subdirectory(modules/trim)    # E300: the example of the master type; not in the default set
 add_subdirectory(modules/swell)   # E296: the example of a second synth expression (its own curve); not in the default set
 add_subdirectory(modules/wheel)   # E313: the example of the midi service (a master module, a page only); not in the default set
+add_subdirectory(modules/beat)    # E336: the scaffold's clock, the second clock tests/ui/clocks.jss chooses; not in the default set
 # ADR 0018: the default set: the modules an image (and the simulator) carries as files and seeds into the storage's
 # modules folder, in the order the lists show them (each kind's list keeps this order: the synths, the drum's, the
 # effects, the note effects, the inputs, the rest). No module is linked into an image.

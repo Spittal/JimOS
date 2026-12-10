@@ -13686,6 +13686,28 @@ to start at the expression's start (voices 8, equal temperament; the release 3.7
 sound 1's. Goldens changed: the help pages' key row, "shift 1: list" (shell-synth-help, sampler-help, drumsynth-help,
 drumsampler-help, drumsampler-cut-help), looked at. No audio golden changed.
 
+## E336: A shift + tempo list: the clocks (2026-12-10, decide lane)
+
+**The decision** (docs/plans/owner-decisions-2026-12-10.md, 7): "A shift + tempo list chooses the clock module, like
+every other place."
+
+**What was there.** The tempo key opened the clock's page; the first clock installed filled the place and nothing
+chose another. On the tempo page the clock module takes the tempo key (tap tempo) with shift too, and its help showed
+the key as the mode's (a tape mark).
+
+**Built** (core/os/src/os.c): a slot list, `LIST_CLOCKS` (`OVER_CLOCK_LIST`), the clock modules after a row "none",
+as the masters' (E300): shift + the tempo key from any mode, before any module hears the key (the clock's tap stays
+the tempo key alone); the one in use marked, an orange click uses the row's and opens the tempo page, a blue click
+goes back. "none" empties the place; the tempo page then says "no clock" and "shift + tempo: clock list" (the masters'
+empty page, generalised: `draw_none_chosen`). Help on the tempo page gives the tempo key its own mark
+(`JIM_UI_KEY_TEMPO`, the count-in's metronome) and its shift, "clocks". modules/beat is the scaffold's clock
+(`jimos module new beat --kind clock`, its id org.jimos.beat), kept as the second clock to choose; not in the default
+set, so not shipped.
+
+**Tests.** tests/ui/clocks.jss (goldens clocks-list.png, clocks-none.png, looked at): beat put as a file; shift + tempo
+lists none, tempo (in use), beat; beat chosen: its page and its log line; its tempo turned to 125, the core's; back to
+tempo, which shows 125; none: the empty page; the list from synth mode too.
+
 ## E337: toad's and collage's tests in five shards, each about a minute (2026-12-10, decide lane)
 
 **The problem.** E328: `test_engine_toad_s0` and `test_engine_collage_s0` took about 125 s alone and over 3 minutes

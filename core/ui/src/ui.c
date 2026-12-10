@@ -650,6 +650,7 @@ static const key_mark marks[JIM_UI_KEY_COUNT] = {
     [JIM_UI_KEY_COM] = { "com", 0, { 0x0E, 0x11, 0x15, 0x1B, 0x15, 0x11, 0x0E }, 0, 0 },        /* a record */
     [JIM_UI_KEY_BOUNCE] = { "bounce", 0, { 0x04, 0x04, 0x04, 0x04, 0x15, 0x0E, 0x04 }, 0, 0 }, /* down: out to in */
     [JIM_UI_KEY_COUNT_IN] = { "count in", 0, { 0x04, 0x05, 0x0E, 0x0A, 0x12, 0x11, 0x1F }, 0, 0 }, /* a metronome */
+    [JIM_UI_KEY_TEMPO] = { "tempo", 0, { 0x04, 0x05, 0x0E, 0x0A, 0x12, 0x11, 0x1F }, 0, 0 }, /* the key's, E336 */
 };
 
 /* A key's mark, `scale` times its size, its top left at (x, y): its width x 7 pixels at scale 1. */

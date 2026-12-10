@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "org.jimos.beat",
+  "version": "1.0.0",
+  "kind": "clock",
+  "abi": 1,
+  "name": "beat",
+  "description": "The scaffold's clock (jimos module new --kind clock), kept as the second clock the shift + tempo list is tested with: the tempo, and a click on each beat.",
+  "license": "MIT",
+  "authors": [
+    "JimOS contributors"
+  ],
+  "capabilities": [
+    "log",
+    "transport"
+  ]
+}
