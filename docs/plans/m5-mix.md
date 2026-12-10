@@ -1,5 +1,10 @@
 # M5, the Mix lane: the mixer and album
 
+> **Moved (2026-12-09).** `process_tracks` is gone: a tape and a mixer use their plain `process()` and reach the
+> tracks through the tracks service, the recorder the album through the album service (E285; docs/modules.md,
+> "The services"). Mixer mode's T2 is no longer the EQ: it is the type `master-secondary`, empty until the owner
+> chooses one, and the EQ is an effect as any other (E300).
+
 **Status:** plan 2026-12-02 (phase 1 of [m5-stock-parity.md](m5-stock-parity.md)); building against
 ABI 6 ([ADR 0009](../adr/0009-abi-6-the-m5-contract.md)).
 

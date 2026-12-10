@@ -1,5 +1,9 @@
 # M4: The module platform
 
+> **Since (2026-12-09).** This is the plan as it stood on 2026-12-01. What a module is today (its type, its
+> capabilities and services, its manifest, its file, isolation) is ADR 0016, 0018, 0019 and 0020, and
+> [docs/modules.md](../modules.md) is the author's guide.
+
 **Status:** a plan, 2026-12-01 (M3's keys, sound, sound in and `jimos run` work). The order below; each step
 sim-first (ADR 0006), then on the unit, logged in docs/experiments.
 

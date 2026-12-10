@@ -1,5 +1,10 @@
 # Core state: one read-only state, changed only by requests (ABI 7)
 
+> **Moved (2026-12-09; ADR 0020, section 3).** The flags this plan gives things by (`JIM_FLAG_VOICE`, `_EQ`,
+> `_TRACKS`, `_ALBUM`, `_MOTION`) are gone: a module has a type and capabilities, each a service in its config
+> (docs/modules.md, "The manifest by type", "The services"). The voice bank is the play-style service (E283),
+> and mixer mode's T2 is no longer the master's EQ but the type `master-secondary` (E300).
+
 **Status:** built 2026-12-04 (ABI 7, [ADR 0012](../adr/0012-core-state-and-actions.md), accepted; E141): tasks 1-10
 done; 7b done 2026-12-05 (E142); 11 open (below).
 

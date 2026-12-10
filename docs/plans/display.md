@@ -1,5 +1,9 @@
 # The screen drawn whole: one draw a frame, only the changes sent
 
+> **Note (2026-12-09; ADR 0020, section 3).** `JIM_FLAG_KEEPS_SCREEN` below was planned as a descriptor flag and
+> isn't built. Modules have no flags now (a type and capabilities: docs/modules.md, "The manifest by type"), so
+> it would come another way.
+
 **Status:** a new direction, measured (2026-12-06, platform lane; E164). Stage 0 (E160) showed a whole canvas in
 SDRAM is slower than the strips. A **list** isn't: a screen is drawn in one call into a list of its drawing calls
 (`jim_list`, core/gfx), and the list is played into each strip in L1. Same pixels, and on the unit the tape's present

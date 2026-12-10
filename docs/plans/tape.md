@@ -1,5 +1,8 @@
 # The tape module (M4.7, first)
 
+> **Moved (2026-12-09, E285).** `process_tracks` below is gone: the tape gives its tracks through the tracks
+> service and uses its plain `process()` (docs/modules.md, "The services", `tracks`).
+
 **Status:** T1–T9 built, 2026-12-02 (E86, E87, E90); T10 measured on the unit (E90), the owner's playing to come. The owner's direction: the first tape recreates the original OP-1's tape, every
 feature in its guide, because it is the most demanding module and shows the platform's limits. Built from the
 guide's description of behaviour (`teenage.engineering/guides/op-1/original/tape-mode`, read 2026-12-01); none of

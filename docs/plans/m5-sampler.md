@@ -1,5 +1,8 @@
 # M5 Sampler lane: the sampler and the drum sampler
 
+> **Moved (2026-12-09, E283; ADR 0020, section 3).** `JIM_FLAG_VOICE` and the host's voice bank below are the
+> capability `play-style` and the channel's play style now (docs/modules.md, "The services", `play-style`).
+
 **Status:** steps 1 and 2 built on `lane/sampler`, 2026-12-02, against ABI 6 (ADR 0009, which took needs 1-6 below
 in its own form): `jim/dsp/sample.h` (the reader, regions, recording), `modules/sampler`, `modules/drumsampler`,
 their tests and `bench/bench_sampler.c`. Simulator only; the host's side (input delivery, choosing a source, the
