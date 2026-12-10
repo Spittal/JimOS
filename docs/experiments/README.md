@@ -12536,6 +12536,86 @@ settings being the same four (E296).
 as the simulator does, and a play style written outside the core changes the envelope of an instrument that knows
 nothing of it. Audio late 0. Open: sink's 3 to 4 per mille, and velocity from a MIDI keyboard.
 
+## E301: What the storage gives a six-minute tape, measured on the unit (2026-12-09, tape6 lane)
+
+**Question.** The tape is to be six minutes of eight tracks kept on the storage (docs/plans/tape.md): 254 MB, with
+the 24 MB the tape has as a window round the head. Before a design: how fast do files read and write through the
+store's own calls while the audio and the screen run, how long does a call and a main-loop pass take at worst, what
+does the store's housekeeping do, what room is there, and what does recording wear?
+
+**The manual.** Micron MT29F4G08ABBDA: "Endurance: 100,000 PROGRAM/ERASE cycles", "Data retention: 10 years"
+(Features, p. 1); Table 33, "Program/Erase Characteristics", p. 118: a page program 200 us typical, 600 us at most;
+a block erase 0.7 ms typical, 3 ms at most; 4 partial programs a page. The store (ADR 0011) programs a page a
+main-loop pass, so its write rate is the pass rate times 2 KB whatever the chip could do.
+
+**How.** `jimos-os-tapetest` (`platform/op1/src/tapestore_test.c`, JIM_TEST_TAPESTORE): jimos-os that, from 45 s
+after start, works through files in a folder of its own with `jim/hal.h`'s storage calls only (write, read, stream,
+remove; nothing names the NAND: SAFETY.md S3 untouched), a step a pass, and removes them. Its buffers are the first
+MB of the multitrack's share, kept from the core in this image (an isolated tape is lent from 0x00400000, E286).
+Four RAM runs (gate passed). The last with the conditions that matter: the tape's page on screen and animating, the
+tape rolling (97 per mille), a note held: the audio path at 16 to 17 % of a block, the screen at 42 frames a second
+before the test. The earlier three ran with a still screen (my `jimos do` missed the tape key): the "still screen"
+column.
+
+**Results** (the unit; each line 1 to 12 MB of files):
+
+| | still screen | the tape's page animating |
+|---|---|---|
+| main-loop passes a second while the store works | 330-370 | 128-216 |
+| write, 64 KB files, the next when the queue is empty | 505-580 KB/s | 296 KB/s |
+| write, 128 KB files | 590-658 KB/s | 282 KB/s |
+| write, 256 KB files | 630-699 KB/s | 242 KB/s |
+| stream (the album's way), 4 MB | 577-635 KB/s | 418 KB/s |
+| the write call itself (the copy into the queue): 64 / 128 / 256 KB | 3.0 / 5.2 / 9.8 ms | 3.3 / 5.7 / 10.7 ms (longest 3.9 / 5.8 / 11.0) |
+| read, 2 KB a pass | 1.05-1.16 MB/s | 0.76 MB/s |
+| read, 4 KB a pass | 1.7-1.9 MB/s | 1.23 MB/s |
+| read, 8 KB a pass | 2.2-2.4 MB/s | 1.68-1.80 MB/s |
+| read, 16 KB a pass | 3.0-3.4 MB/s | 2.24 MB/s |
+| read, 32 KB a pass | 3.9-4.3 MB/s | 2.98 MB/s |
+| read, 64 KB a pass | 4.4-4.9 MB/s | 3.23 MB/s |
+| the read call: 2 / 4 / 8 / 16 / 32 / 64 KB, mean (longest) | 0.38 / 0.71 / 1.2 / 2.4 / 4.8 / 8.5 ms | 0.42 (0.87) / 0.78 (1.18) / 1.40 (1.79) / 2.65 (3.40) / 5.2 (6.3) / 9.3 (12.2) ms |
+| the tape's own pattern, 20 s: 8 KB read every pass and a 128 KB file written every 1.45 s (88 KB/s) | reads 2.2-2.4 MB/s, the writes kept up | reads 1.08 MB/s, the writes kept up (140 passes a second) |
+| the longest main-loop pass while writing | 20-32 ms | 30-38 ms |
+| the longest pass while only reading | 4-17 ms | 10-22 ms |
+| frames a second | (still) | 37.8-42.3 (a frame's gap at most 61 ms: one refresh missed now and then while files are made) |
+| audio blocks late | 0 | 0 |
+| words read back wrong (one in 64 checked, 20 MB a run) | 0 | 0 |
+
+- **The read call's own rate** is 6 to 7 MB/s (E136's page mode, as the manual predicted); the main loop's pass rate
+  is what bounds a tape that reads a piece a pass.
+- **The store's housekeeping never held the loop**: with 12 MB written over three times (6,388 programs, 148 erases,
+  48 blocks collected) the longest pass was 32 ms, the same as writing fresh files. It is one NAND operation a pass
+  by design (ADR 0011), and that is what was seen: no pause of its own.
+- **Every new file costs one pass of 20 to 32 ms** (16 files, 16 such passes), though its copy is 3 to 11 ms. The
+  rest is the storage's change count: each file made restarts the sample library's walk of the drive (`samples:
+  library: ... steps 20` twice a second throughout) and the modules folder's scan. A tape writing a chunk every
+  1.5 s must not set those off (the design: the core counts its own changes).
+- **Room:** 461 MB in all (3,696 good blocks; 34 MB bad, 4 MB reserve), 445 MB free on this unit. A full tape
+  (254 MB) leaves about 190 MB.
+- **Mount:** 0.30 s with 132 blocks used (the page mode). A full tape adds about 2,000 blocks, each a 768-byte
+  summary: by E134's count about 2 MB more to read, under a second at the page mode's rate; to measure in stage 3.
+- **Wear.** Recording writes one track: 88.2 KB a second, 5.3 MB (41 blocks) a recorded minute at normal speed,
+  whatever is overdubbed (an overdub writes the track's new audio, not the tape). The store spreads writes over its
+  free blocks: with 190 MB free (1,500 blocks) a minute of recording is 0.027 of an erase cycle a block; the chip's
+  100,000 cycles are 3.6 million recorded minutes, seven years of recording without pause. With the whole area free
+  it is seventeen. Not a constraint.
+
+**What it means for the design.**
+- Reading: eight full tracks at normal speed need 705 KB/s, at +12 semitones 1.41 MB/s. 8 KB a pass gives 1.1 to
+  1.8 MB/s with the screen running; 32 KB a pass 3 MB/s at 5 ms a call. So: 8 KB a pass, 32 KB when the head is
+  near the window's edge. Fast wind (8 times, 5.6 MB/s) and a hard scrub (12 times) outrun any of it: beyond the
+  window they are silent.
+- Writing: one track at normal speed needs 88 KB/s, at +12 semitones 176 KB/s; the store gives 240 to 420 KB/s
+  with the screen running. Enough, with a margin under two at the top speed, and not enough for the album
+  recording (176 KB/s) at the same time as a tape recording at speed: the write-behind's room in RAM takes the
+  difference for a while.
+- A chunk of 128 KB (1.49 s of a track): its write call holds the loop 5.7 ms, a full tape is 1,938 files (the
+  store's index holds 4,096 objects, 1,024 a folder), and a power cut loses at most the chunk being filled and the
+  one being written: about two seconds.
+
+Not measured here: the album recording while the tape records; a nearly full drive (the store collects before it
+writes when free blocks are near the reserve); the mount with a full tape. Stage 3.
+
 ## E321: A scaffold for every type an author writes (2026-12-09, author-experience lane)
 
 **The question.** `jimos module new NAME --kind` wrote a synth, an effect or a master secondary. An author of a

@@ -192,6 +192,14 @@ jim_op1_image(jimos-os-nanddma SOURCES src/os_main.c src/radio.c src/hal_op1.c s
               LIBS ${JIM_OS_IMAGE_LIBS})
 target_compile_definitions(jimos-os-nanddma PRIVATE JIM_TEST_NAND_DMA=1)
 
+# jimos-os-tapetest (E301; docs/plans/tape.md): jimos-os that also measures what the storage gives a tape kept on it:
+# files of 64 to 256 KB written and read back through jim/hal.h's storage calls while the audio and the screen run,
+# in a folder of its own ("tape6"), removed at the end. Run from RAM; never installed.
+jim_op1_image(jimos-os-tapetest SOURCES src/os_main.c src/radio.c src/hal_op1.c src/log_ring.c src/keys.c src/keys_decode.c src/volume.c
+              src/gauge.c src/accel.c src/rtc.c src/leds.c src/bulk.c src/crash.c src/crash_entry.S src/audio_op1.c src/tapestore_test.c
+              ${JIM_OS_NAND_SOURCES} LIBS ${JIM_OS_IMAGE_LIBS})
+target_compile_definitions(jimos-os-tapetest PRIVATE JIM_TEST_TAPESTORE=1)
+
 # Diagnostic images (docs/first-flash.md): each shows what one part of the hardware did.
 # jimos-diag-panel (E20): the panel probes' answers, for an owner-confirmed variant A unit.
 jim_op1_image(jimos-diag-panel SOURCES src/diag_panel.c)

@@ -208,3 +208,171 @@ of them, docs/research):
 - it comes with the `tracks` service (ADR 0020): the core lends the tape its window.
 
 Order: after the `tracks` and `album` services, before `midi` unless the owner says otherwise.
+
+## The six-minute tape: the design (2026-12-09; measured first, E301)
+
+**What was measured** (the unit, the tape's page animating, the tape rolling, a note held; E301): the store reads
+8 KB in 1.4 ms (1.8 at worst), so a piece every main-loop pass is 1.1 to 1.8 MB/s and 32 KB a pass 3 MB/s; it
+writes 240 to 420 KB/s (a page a pass); a 128 KB file's write call holds the loop 5.7 ms; the store's collection
+never held it longer than a plain write does; audio late 0, the screen 38 to 42 frames a second; 445 MB free.
+The tape needs 705 KB/s read with eight full tracks (1.41 MB/s at +12 semitones) and 88 KB/s written (176).
+
+### What stays, and what changes
+
+The tape stays what E90 made it: **a pool** of mono 16-bit audio written only at its end, and per track **a table
+of segments** pointing into it. Every edit (lift, drop, split, join, slide, erase) is a change to table entries;
+overdub writes old plus new into new pool space. None of that changes, so none of it copies audio on the storage
+either.
+
+What changes is where the pool lives. It becomes a long row of **chunks**, each 65,536 samples (1.49 s of a track)
+and 256 bytes of its waveform's peaks, numbered from 0 as the pool grows. Chunks are **files on the storage**; the
+tape's big memory (24 MB on the unit) is no longer the pool but **slots**, each holding one chunk: the chunks near
+the head, the one being recorded, a loop's. A pool sample is chunk `index >> 16`, and it is in RAM if that chunk is
+in a slot.
+
+Only what was recorded exists: a tape with one minute on two tracks is 81 chunks, 10.6 MB.
+
+### On the storage (ADR 0011: files, written whole)
+
+```
+tape/table            the table: one file, written whole (the store's atomic write: the old one or the new)
+tape/00/0000 ...      chunk 0x0000: 256 bytes of peaks, then up to 131,072 bytes of samples (little-endian)
+tape/00/00ff
+tape/01/0100 ...      256 chunks a folder (the store lists 1,024 names a folder)
+```
+
+- **A chunk file** is written whole when its chunk is full, and once more if a recording ended inside it and a
+  later one filled it. The samples a file holds never change afterwards: the pool is only appended to.
+- **The table** is the tape's own (the core doesn't read it): a magic word, a version, a length and a checksum; the
+  head, the pool's end, the next take's number; each track's segments; the clipboard; and, while a recording is
+  open, where it started and how far it has got. About 5 KB. The loop, the speed and the levels stay in the setup
+  with the tape's other settings, as today.
+- **The order is the safety.** The store's queue is first in, first out (`yaffs_fs.c`, `queue_step`), and each file
+  is old or new, never half. The tape asks: the chunks, then the table that points at them, then the removal of
+  chunks the table no longer uses. So whatever the power does:
+  - before a chunk landed: the old table, which never mentions it;
+  - after the chunks, before the table: the old table; the new chunks are strays, removed after the next table;
+  - after the table, before the removals: the new table; the dead chunks are strays, removed after the next table.
+
+  A table never points at a chunk that isn't there, and no chunk a table points at is ever removed.
+- **What a power cut loses:** while recording, the table follows the recording a chunk behind: it is written each
+  time a chunk is, saying how far the open recording has got. At a cut the tape that loads has the recording up to
+  the last table: at most the chunk being filled and the one in the queue, about two seconds (1.5 s of audio and
+  the half second it takes to land). Stopped, an edit is on the storage within a second.
+- **Strays** (chunks no table uses) are removed by the core after each table is written, from the list of chunks
+  in use the tape gives with it; at start the first table written sweeps what a cut left.
+- **Wear:** 41 blocks a recorded minute, spread over the free blocks: no constraint (E301).
+
+### The service (ADR 0020: the tracks service's window)
+
+The module never touches the store. The `tracks` service gains a state and four requests, all about "the song":
+numbered chunks and one table, in a folder that is the core's (`tape/`).
+
+- **State** (`jim_tracks_song`, read only): `ready` (the storage is mounted and the song's folder read; 0 while it
+  mounts, and for ever where there is no storage: the memory is then all the tape there is, as before);
+  `table_bytes` (the table's size, 0: no tape yet); `asked` and `done`, counting requests taken and carried out, in
+  order; the last eight results; `chunk_max`, the largest chunk file; `room`, the chunks the storage can still take.
+- **Requests**, each naming a place in the module's own big memory by its offset (so there is no pointer to check,
+  isolated or not: the core checks offset + length against the memory it lent):
+  - `fetch(chunk, at, bytes, urgent)`: that chunk's first bytes into memory (zeros where the storage has none);
+  - `keep(chunk, at, bytes)`: memory to the storage as that chunk, replacing it;
+  - `commit(at, bytes, used_at, used_bytes)`: the table, then every stored chunk whose bit isn't set in the
+    `used` bitmap removed;
+  - `table(at, max)`: the table read back.
+
+  A request is taken (a place in a queue of 16) or refused (the queue is full: ask again next pass); the core
+  carries them out in order from the main loop, a bounded step a pass: a fetch reads 8 KB a pass (32 KB if
+  `urgent`: 5 ms, E301), a keep is one write call (5.7 ms), a commit one small write then a few removals a pass.
+  The module asks from `background()` (every main-loop pass), two a pass isolated.
+- **Isolation:** the window is the role's memory, already lent (E286). The core writes fetched audio into it and
+  reads kept audio from it; the module reaches nothing else. `storage` is not needed and not declared.
+- **The core's part** (`core/os/src/song.c`): the queue, the folder's paths, which chunks are stored (a bit each,
+  read from the folder at start and after disk mode), and its own count of the storage's changes, so that a chunk
+  file made every 1.5 s doesn't restart the sample library's walk and the module scan (E301: 20 to 32 ms a file).
+
+### The window (the tape's side)
+
+The big memory: a few tables (which slot holds which chunk, which chunks exist, their peaks for the lanes: 0.6 MB)
+and **178 slots** on the unit (24 MB). With all eight tracks full that is 22 chunks a track: **33 s of tape round
+the head**; with two tracks it is over two minutes.
+
+- **The audio path reads RAM only, by the same instructions as today.** A track's cursor (what it holds over a
+  stretch of tape: a segment's samples, or silence) is cut at chunk edges and points into the slot; a chunk that
+  isn't in a slot is a cursor that says "silent, and missing". The per-sample read is unchanged: no table lookup, no
+  branch added. A cursor is looked up again at each chunk edge (every 1.49 s a track) and when the window changes.
+  The read of the next sample for interpolation gets a cursor of its own, so a head resting on a chunk's edge
+  doesn't look up twice a frame.
+- **Fill-ahead**, by `background()`, every pass, in this order of need:
+  1. the chunk being recorded into and the next two (slots only: nothing to read);
+  2. the selected track's audio from the head 3 s on in the tape's direction (an overdub reads it);
+  3. every track's from the head 3 s on, and 1 s back;
+  4. while a loop is on, every track's over the loop, if it fits in half the slots;
+  5. every track's further on (to 20 s) and back (to 8 s), nearest first.
+
+  A wanted chunk not in a slot takes the slot of the least wanted chunk that isn't waiting to be written. The
+  distance ahead scales with the tape's speed. "Urgent" is anything within 2 s of the head.
+- **Write-behind.** Recording writes into the slot of the pool's last chunk. When a chunk is full (and past the
+  128 samples a recording's end may still fade), `background()` asks `keep`, then `commit`. A slot is free for
+  another chunk once its `keep` is carried out (the store has copied it). So the write-behind's queue **is the
+  window**: every slot not yet kept. At normal speed that is one or two slots; if the store stalls, up to all 178
+  (23 MB: four and a half minutes of recording) before anything gives.
+- **Never late audio, never lost audio. At an edge:**
+  - *Playing* into a chunk that hasn't come: that track is silent until it does; the tape keeps time (the head, the
+    clock and the other tracks go on). Nothing waits.
+  - *Recording* with no slot for the next chunk (every slot waiting to be written: the store has stalled for
+    minutes, or failed): the recording ends there, as at "tape full", and the screen says "storage slow". What was
+    recorded is kept.
+  - *Overdubbing* where the track's old audio hasn't come (it is asked for first, so this takes a store that isn't
+    answering): the recording ends there too. It never records over audio it couldn't read: that would lose it.
+  - *The storage full or failing* (a `keep` refused): the recording ends, "storage full"; the chunks not kept stay
+    in their slots and are asked again; nothing in a slot is given up while it isn't kept.
+- **Jumps.** Within the window (a bar back or on, a short loop, the tricks' second head: all within seconds of the
+  head) nothing is heard. A loop that fits half the slots stays loaded whole, so going round it is seamless: with
+  eight full tracks that is 16 s of loop, with four 33 s. A longer loop, stop + left or right, a drop far along:
+  the tracks come in as their chunks do, the nearest first: eight chunks, 1 MB, about half a second at 32 KB a
+  pass (E301: 3 MB/s). To be measured in stage 3.
+- **Reverse** is the same window the other way: "ahead" is the tape's direction.
+- **Varispeed** to +12 semitones needs 1.41 MB/s for eight full tracks: inside what 8 to 32 KB a pass gives.
+- **Fast wind (8 times) and a hard scrub (12 times)** need 5.6 to 8.5 MB/s: more than the store reads. The window's
+  33 s last four seconds of winding; past it the wind is silent, and the sound is back half a second after it
+  stops. (A wind heard all the way would need a small copy of the tape at a lower rate: not now.)
+- **Start:** the table is read once the storage is mounted (0.3 s, E301, plus the summaries of a full tape's
+  blocks); until then the tape shows "loading" and doesn't record. Then the chunks at the head. The lanes'
+  waveforms come from each chunk's peaks, read 256 bytes a chunk a pass: a full tape's in about 10 s.
+
+### Editing
+
+Lift, drop, split, join, slide and erase change segments, as now, and then the table is written. A chunk no
+segment and no clipboard entry uses is dead: it goes with the next table's removals. Erasing a track is a table
+write and its chunks' removal: no audio is read or written. The clipboard is in the table, so a lifted take
+survives a power-off.
+
+The pool's numbering only grows: 2^31 samples, 13.5 hours of recording on one tape, however much was erased since.
+At its end the tape says "tape full". Numbering the chunks again from 0 (renames, no audio copied) is not built.
+The tape is full, too, at 2,048 chunks in use (the lanes' peaks table): a full six minutes on eight tracks is
+1,938.
+
+### Disk mode, the album, the simulator
+
+- **Disk mode** shows the storage's files, so the owner sees a `tape` folder of numbered chunk files and `table`.
+  They can be copied off and back as a backup of the tape. They aren't audio files a computer opens (a 256-byte
+  head, raw 16-bit mono, a take's audio in pool order, not tape order): exporting tracks as audio files is a later
+  step. Disk mode doesn't start while the tape has chunks waiting to be written (as it doesn't while the album
+  records); while it is on, the store refuses writes, so the tape plays what it has loaded and doesn't record.
+  When it ends the core reads the folder again.
+- **The album and the tape at once.** The platform's one stream is the album's; the tape doesn't use it (its chunks
+  are whole files through the queue), so both can be written together. They share the queue's page a pass:
+  176 KB/s of album and 88 KB/s of tape is more than the 240 KB/s the store gives at worst with the screen running
+  (E301). The album's ring (24 s) and the tape's slots take the difference for a while; a long recording of both at
+  once will end one of them with "storage slow". A second page a pass when the queue is long would lift it (a
+  change to the main loop's budget in ADR 0011, not to the NAND driver): for the owner.
+- **The simulator** runs the same code: its store is a directory. `jimos sim` gains `store slow MS` (each storage
+  call answers "not yet" for that long), `store fail` (writes refused) and `tape reload` (the tape module's state
+  and memory given up and loaded again from the storage, as a restart does). The core's `song.c` is tested on the
+  host over a pretend store that can be slow, fail, fill, and cut the power between any two writes.
+
+### Without a storage
+
+Where there is no storage (a test calling the module alone, `jimos-os-nostore`), the window is the whole tape, as
+today: every chunk has its slot for good, the tape is as long as the memory, and nothing is kept. One code path:
+the short tape is the long tape with every chunk loaded.

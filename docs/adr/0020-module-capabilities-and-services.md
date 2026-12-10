@@ -151,7 +151,9 @@ numbered actions left the module ABI: a module's config holds its memory, `max_f
   left the descriptor. The buffers are lent for the call, as a canvas is to `draw()`. Isolated, the multitrack's
   are in its call's exchange and the core copies them out. A longer tape (a window over a song kept in the storage,
   as the album's) would add the window's frames to this state and a request for the part wanted; the memory is the
-  role's share, lent already.
+  role's share, lent already. Designed (docs/plans/tape.md, "The six-minute tape: the design"; E301): the song is
+  numbered chunks and a table in a folder of the core's; the state says what was asked and done; the requests are
+  `fetch`, `keep`, `commit` and `table`, each naming a place in the module's lent memory by its offset.
 - **`album`** (E285): `config->album`, a state alone: `saved`, `first`, `end`, written by the core in the main
   loop. The ring is the recorder's bulk; the core knows the recorder through the contract (`bulk_recording`,
   `bulk_used`, `bulk_wanted`).

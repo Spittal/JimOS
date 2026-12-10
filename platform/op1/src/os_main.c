@@ -38,6 +38,11 @@
 #include "jim/platform/op1_twi.h"
 #include "jim/platform/op1_usb.h"
 void jim_op1_isolation_start(void); /* isolate_ops.c (ADR 0019) */
+#ifdef JIM_TEST_TAPESTORE
+void jim_op1_tapestore_test(uint32_t now_ms, uint8_t *memory); /* tapestore_test.c (E301) */
+#define TAPESTORE_TEST_BYTES (1u << 20) /* the multitrack's share's first MB, kept from the core for the test: an
+                                         * isolated tape is lent from 0x00400000 (E286), so its 24 MB are as ever */
+#endif
 #ifdef JIM_TEST_ISOLATE
 void jim_op1_isolate_test_init(void);      /* isolate_test.c (E220) */
 void jim_op1_isolate_test_main(uint32_t now_ms);
@@ -1089,7 +1094,11 @@ static int __attribute__((noinline)) start(void)
         jim_os_audio_scratch(audio_scratch, sizeof audio_scratch);
         /* ADR 0009: the synth's L1 joins the fast arena; the core places sources there at run time (the browser) */
         jim_os_memory_fast_more(fast_b, sizeof fast_b);
+#ifdef JIM_TEST_TAPESTORE
+        jim_os_memory_big_more(jim_op1_bulk + TAPESTORE_TEST_BYTES, JIM_OP1_BULK_BYTES - TAPESTORE_TEST_BYTES);
+#else
         jim_os_memory_big_more(jim_op1_bulk, JIM_OP1_BULK_BYTES); /* 27 MB below the code (E235): cleared as given */
+#endif
     }
     { /* ADR 0018: no module is linked into the image. Its default set is a payload of module files (seed.S, made by
        * tools/mkseed.py from the image's own build; none in jimos-os-empty), written into the storage's modules folder
@@ -1661,6 +1670,9 @@ static void __attribute__((noinline, noreturn)) run(void)
 #else
         store_service(now_ms); /* ADR 0011: the storage's step */
         jim_op1_disk_service(now_ms); /* disk mode: the computer served, or its changes saved */
+#endif
+#ifdef JIM_TEST_TAPESTORE
+        jim_op1_tapestore_test(now_ms, (uint8_t *)jim_op1_bulk); /* jimos-os-tapetest (E301) */
 #endif
         jim_os_pass_mark("store");
         jim_os_pass_end();
