@@ -13725,3 +13725,29 @@ invariance) stay in every `scripts/check.sh`: 0.6 s and 0.3 s. Their benchmark r
 Blackfin tests, all passed, the longest `bench_os_frame` 180 s, `test_endless_s0` and `bench_tape` 146 s;
 `scripts/check.sh --device` with nothing changed 18 s. The `--device` run after the core changes of E331 to E336
 (with the shards then) passed first time, its longest `bench_os_frame` 142 s.
+
+## E338: 0.1.5: the six-minute tape, services, every module isolated, expression; the milestone checks (2026-12-10)
+
+`JIM015.OP1` (handed over as `JIMOS-0.1.5.OP1`; package sha256 1ff5fd8d…, 195,466 bytes; gate passed), the
+`jimos-os-empty` image from 9667dec plus the version. Since 0.1.4 (E232-E337): every service of ADR 0020, types and
+manifest settings instead of flags, every kind isolated with its own stack (E331), the six-minute tape on the storage
+(E301-E309), the clock set the normal way (E278), USB power (E277), MIDI and per-note expression (E313-E327), the
+expression (E283-E297, E334, E335), the master place (E332), the click after the recorder (E333), the clock list
+(E336). The status page's version expectations and `status-system.png` changed with the version.
+
+The release changed the crash path (`crash_entry.S`, the guard pages' misses) and the cache set-up (`cache.c`), so the
+milestone checks ran (docs/first-flash.md): `check.sh --device --full` passed (its Blackfin tests; the two status
+sessions failed on the version alone and were updated). The four safety nets from RAM each brought the unit back into
+the installed 0.1.4 by itself and were reported by the next start: hangtest ("no clean restart: hung"), nmitest (two
+NMIs at the 10 s report, the restart reported as a hang, as since E95), crashtest ("misaligned data access" at
+0006F5F8, 5 s in), stalltest ("the audio stopped for 2 s"). bursttest: all 20 "burst on" lines `amgctl 01F2` and
+`ppi 00080800`; then a restart.
+
+**The unit's modules.** `modules/` held 39 files from the lanes' earlier runs; the release image refused the mixer's
+("built for another JimOS"). The default set (`JIM_DEFAULT_MODULES`, 39) was installed fresh with `jimos module
+install --target device`, each the unit's copy kept in `build/modules/backup/`.
+
+**Run from RAM** on them: "JimOS 0.1.5 started", no refusal, "live: setup restored", the start screen down at 1800
+ms, late 0, cpu 121 per mille with the tape's window filling, stack least free 1452; c4 held 3 s: peak 0BCDCFE2, late
+0. Three "less big memory than it asked": the tape's and the recorder's (as since E197) and the mixer's, now loaded at
+start.
